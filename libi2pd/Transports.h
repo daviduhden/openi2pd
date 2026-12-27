@@ -118,8 +118,10 @@ namespace transport
 				if (head && head->deadline > now) break;
 				m_Datagrams.pop_front ();
 			}
-			if (bytes < 40 || bytes > 1500 || (ticket && (ticket->datagramBytes != bytes
-				|| ticket->generation != m_Generation || ticket->deadline <= now || m_Datagrams.empty ())))
+			if (bytes < 40 || bytes > 1500
+				|| (ticket
+					&& (ticket->datagramBytes != bytes || ticket->generation != m_Generation || ticket->deadline <= now
+						|| m_Datagrams.empty ())))
 				return Refuse (ticket);
 			const bool first = ticket && m_Datagrams.front ().lock () == ticket;
 			if ((first || m_Datagrams.empty ()) && Charge (bytes, false, false, now, m_Queue.empty ()))
@@ -146,8 +148,9 @@ namespace transport
 			std::lock_guard lock (m_Mutex);
 			Trim (now);
 			const bool first = ticket && !m_Queue.empty () && m_Queue.front ().lock () == ticket;
-			if (ticket && (ticket->datagramBytes || ticket->deadline <= now
-				|| ticket->generation != m_Generation || m_Queue.empty ()))
+			if (ticket
+				&& (ticket->datagramBytes || ticket->deadline <= now || ticket->generation != m_Generation
+					|| m_Queue.empty ()))
 				return Refuse (ticket);
 			if ((first || m_Queue.empty () || (control && !ticket))
 				&& Charge (bytes, true, control, now, first || m_Queue.empty ()))
@@ -379,11 +382,24 @@ namespace transport
 			PEER_TEST_INTERVAL + PEER_TEST_INTERVAL_VARIANCE + SSU2_PEER_TEST_EXPIRATION_TIMEOUT);
 		enum class Reason : uint8_t
 		{
-			Unknown = 0, Disabled = 1, Offline = 2, Restricted = 3,
-			Unbound = 4, Testing = 5, Reachable = 6, Filtered = 7,
-			FilteredMappingFailed = 8, FilteredMappingSeen = 9, ClockSkew = 10
+			Unknown = 0,
+			Disabled = 1,
+			Offline = 2,
+			Restricted = 3,
+			Unbound = 4,
+			Testing = 5,
+			Reachable = 6,
+			Filtered = 7,
+			FilteredMappingFailed = 8,
+			FilteredMappingSeen = 9,
+			ClockSkew = 10
 		};
-		enum class Mapping : uint8_t { Unknown, Failed, Seen };
+		enum class Mapping : uint8_t
+		{
+			Unknown,
+			Failed,
+			Seen
+		};
 		/// Discard observations older than one refresh plus
 		/// five minutes of scheduling and discovery tolerance.
 		static constexpr Mapping RecentMapping (bool observed, uint64_t state, uint64_t age)
@@ -411,7 +427,7 @@ namespace transport
 		{
 			std::lock_guard lock (m_Mutex);
 			++m_Generation;
-			m_Results = {};
+			m_Results = { };
 		}
 		/// Record a completed exchange with the expected Charlie.
 		/// An outgoing request alone never refreshes this clock.
@@ -431,12 +447,13 @@ namespace transport
 			if (!link.bound) return Reason::Unbound;
 			if (link.error == eRouterErrorClockSkew) return Reason::ClockSkew;
 			if (link.testing)
-				return link.attemptAge && link.attemptAge <= SSU2_PEER_TEST_EXPIRATION_TIMEOUT
-					? Reason::Testing : Reason::Unknown;
+				return link.attemptAge && link.attemptAge <= SSU2_PEER_TEST_EXPIRATION_TIMEOUT ? Reason::Testing
+																							   : Reason::Unknown;
 			std::lock_guard lock (m_Mutex);
 			const auto & result = m_Results[v4 ? 0 : 1];
-			if (result.status == eRouterStatusUnknown || result.status != link.status
-				|| now < result.stamp || now - result.stamp >= Lifetime) return Reason::Unknown;
+			if (result.status == eRouterStatusUnknown || result.status != link.status || now < result.stamp
+				|| now - result.stamp >= Lifetime)
+				return Reason::Unknown;
 			if (result.status == eRouterStatusOK) return Reason::Reachable;
 			if (v4 && link.mapping == Mapping::Failed) return Reason::FilteredMappingFailed;
 			if (v4 && link.mapping == Mapping::Seen) return Reason::FilteredMappingSeen;
@@ -446,12 +463,12 @@ namespace transport
 	private:
 		struct Result
 		{
-			Clock::time_point stamp {};
+			Clock::time_point stamp { };
 			RouterStatus status = eRouterStatusUnknown;
 		};
 		mutable std::mutex m_Mutex;
 		uint64_t m_Generation = 0;
-		std::array<Result, 2> m_Results {};
+		std::array<Result, 2> m_Results { };
 	};
 	const int PEER_TEST_DELAY_INTERVAL = 20; // in milliseconds
 	const int PEER_TEST_DELAY_INTERVAL_VARIANCE = 30; // in milliseconds
@@ -487,8 +504,7 @@ namespace transport
 		/// Call the borrowed selector synchronously for all five
 		/// attempts. A single eligible peer saves the whole round.
 		/// A thrown exception leaves the round incomplete.
-		template<typename Attempt>
-		bool Run (bool v4, Attempt && attempt)
+		template <typename Attempt> bool Run (bool v4, Attempt && attempt)
 		{
 			bool eligible = false;
 			for (int i = 0; i < 5; ++i)
@@ -498,10 +514,7 @@ namespace transport
 		}
 
 		/// May be sampled concurrently with either family's selection.
-		uint64_t Exhausted (bool v4) const noexcept
-		{
-			return m_Exhausted[v4 ? 0 : 1].load (std::memory_order_relaxed);
-		}
+		uint64_t Exhausted (bool v4) const noexcept { return m_Exhausted[v4 ? 0 : 1].load (std::memory_order_relaxed); }
 
 		/// Reset before admitting selections for the next run.
 		void Reset () noexcept
@@ -510,7 +523,7 @@ namespace transport
 		}
 
 	private:
-		std::atomic<uint64_t> m_Exhausted[2] {};
+		std::atomic<uint64_t> m_Exhausted[2] { };
 	};
 
 	const int IP_BAN_TIME = 1800; // in seconds
@@ -616,8 +629,8 @@ namespace transport
 		~Transports ();
 
 		/// Optional UDP backend lives for the entire SSU2 generation.
-		void Start (bool enableNTCP2 = true, bool enableSSU2 = true,
-			std::shared_ptr<DatagramTransport> network = {}, std::shared_ptr<StreamTransport> stream = {});
+		void Start (bool enableNTCP2 = true, bool enableSSU2 = true, std::shared_ptr<DatagramTransport> network = { },
+			std::shared_ptr<StreamTransport> stream = { });
 		void Stop ();
 		bool IsRunning () const { return m_IsRunning.load (std::memory_order_acquire); }
 
@@ -643,7 +656,12 @@ namespace transport
 		/// retain the session across shutdown. May silently drop.
 		void CorrectFloodfill (const i2p::data::IdentHash & peer, std::weak_ptr<TransportSession> source);
 
-		enum class BanResult { Full, Scheduled, Failed };
+		enum class BanResult
+		{
+			Full,
+			Scheduled,
+			Failed
+		};
 		/// Publish the ban and dispatch retirement under the same
 		/// admission lock. Failed leaves the ban in force.
 		BanResult BanRouter (const i2p::data::IdentHash & ident);
@@ -701,8 +719,8 @@ namespace transport
 		/// reuse and local capacity, never successful delivery.
 		SelectionStats GetSelectionStats () const
 		{
-			return { m_SelectedNTCP2.load (), m_SelectedSSU2.load (), m_SelectedMesh.load (),
-				m_Reused.load (), m_CapacityFallback.load (), m_Saturated.load () };
+			return { m_SelectedNTCP2.load (), m_SelectedSSU2.load (), m_SelectedMesh.load (), m_Reused.load (),
+				m_CapacityFallback.load (), m_Saturated.load () };
 		}
 		std::vector<PeerSnapshot> GetPeersSnapshot (size_t max) const;
 		/*
@@ -768,8 +786,8 @@ namespace transport
 		friend class SSU2PeerTestSession;
 		using LookupCompletion = std::function<void (std::shared_ptr<i2p::data::RouterInfo>)>;
 		LookupCompletion MakeLookupCompletion (const i2p::data::IdentHash & ident, const std::shared_ptr<Peer> & peer);
-		void HandleRequestComplete (std::shared_ptr<const i2p::data::RouterInfo> r,
-			const i2p::data::IdentHash & ident, const std::shared_ptr<Peer> & peer, uint64_t attempt);
+		void HandleRequestComplete (std::shared_ptr<const i2p::data::RouterInfo> r, const i2p::data::IdentHash & ident,
+			const std::shared_ptr<Peer> & peer, uint64_t attempt);
 		std::shared_ptr<TransportSession> PostMessages (
 			const i2p::data::IdentHash & ident, std::list<std::shared_ptr<i2p::I2NPMessage>> & msgs);
 		bool ConnectToPeer (const i2p::data::IdentHash & ident, std::shared_ptr<Peer> peer, size_t bytes = 0);
@@ -794,8 +812,8 @@ namespace transport
 		void HandlePeerTestTimer (const boost::system::error_code & ecode);
 		void HandleUpdateBandwidthTimer (const boost::system::error_code & ecode);
 		void HandleBanListCleanupTimer (const boost::system::error_code & ecode);
-		void UpdateBandwidthValues (int interval, std::atomic<uint64_t> & in, std::atomic<uint64_t> & out,
-			std::atomic<uint64_t> & transit);
+		void UpdateBandwidthValues (
+			int interval, std::atomic<uint64_t> & in, std::atomic<uint64_t> & out, std::atomic<uint64_t> & transit);
 
 		void DetectExternalIP ();
 
@@ -814,7 +832,7 @@ namespace transport
 		// so a wait handler that survived Stop()/Start() (the io_context is
 		// restarted, not rebuilt) cannot act on the new instance's servers.
 		std::atomic<uint64_t> m_RunGeneration { 0 };
-		std::atomic<uint64_t> m_TestRequest[2] {}, m_LastTest[2] {};
+		std::atomic<uint64_t> m_TestRequest[2] { }, m_LastTest[2] { };
 		PeerTestSelections m_PeerTestSelections;
 		ConnectivityEvidence m_Connectivity;
 		// Lifetime authority for deferred handlers. A stopped io_context
@@ -875,8 +893,8 @@ namespace transport
 
 		i2p::I2NPMessagesHandler m_LoopbackHandler;
 		std::mt19937 m_Rng;
-		std::atomic<uint64_t> m_SelectedNTCP2 { 0 }, m_SelectedSSU2 { 0 }, m_SelectedMesh { 0 },
-			m_Reused { 0 }, m_CapacityFallback { 0 }, m_Saturated { 0 };
+		std::atomic<uint64_t> m_SelectedNTCP2 { 0 }, m_SelectedSSU2 { 0 }, m_SelectedMesh { 0 }, m_Reused { 0 },
+			m_CapacityFallback { 0 }, m_Saturated { 0 };
 
 		std::map<boost::asio::ip::address, uint64_t> m_BanList; // ip->expiration time in seconds
 		mutable std::mutex m_BanListMutex;

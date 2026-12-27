@@ -38,11 +38,11 @@ using namespace i2p::data;
 
 namespace i2p::util
 {
-	MemoryPressure & RouterMemoryPressure () noexcept
-	{
-		static MemoryPressure state;
-		return state;
-	}
+MemoryPressure & RouterMemoryPressure () noexcept
+{
+	static MemoryPressure state;
+	return state;
+}
 }
 
 namespace i2p
@@ -468,8 +468,7 @@ namespace transport
 		m_PeerCleanupTimer->async_wait (BindRunTimer (&Transports::HandlePeerCleanupTimer));
 
 		m_UpdateBandwidthTimer->expires_after (std::chrono::seconds (1));
-		m_UpdateBandwidthTimer->async_wait (
-			BindRunTimer (&Transports::HandleUpdateBandwidthTimer));
+		m_UpdateBandwidthTimer->async_wait (BindRunTimer (&Transports::HandleUpdateBandwidthTimer));
 
 		if (m_IsNAT)
 		{
@@ -479,8 +478,7 @@ namespace transport
 		}
 		m_BanListCleanupTimer->expires_after (
 			std::chrono::seconds (BAN_LIST_CLEANUP_INTERVAL + m_Rng () % BAN_LIST_CLEANUP_INTERVAL_VARIANCE));
-		m_BanListCleanupTimer->async_wait (
-			BindRunTimer (&Transports::HandleBanListCleanupTimer));
+		m_BanListCleanupTimer->async_wait (BindRunTimer (&Transports::HandleBanListCleanupTimer));
 	}
 
 	void Transports::Stop ()
@@ -559,8 +557,8 @@ namespace transport
 		}
 	}
 
-	void Transports::UpdateBandwidthValues (int interval, std::atomic<uint64_t> & in, std::atomic<uint64_t> & out,
-		std::atomic<uint64_t> & transit)
+	void Transports::UpdateBandwidthValues (
+		int interval, std::atomic<uint64_t> & in, std::atomic<uint64_t> & out, std::atomic<uint64_t> & transit)
 	{
 		TrafficSample & sample1 = m_TrafficSamples[m_TrafficSamplePtr];
 		TrafficSample & sample2
@@ -575,7 +573,8 @@ namespace transport
 		const auto elapsed = static_cast<uint64_t> (delta);
 		in = SampleBandwidth (sample1.TotalReceivedBytes - sample2.TotalReceivedBytes, elapsed);
 		out = SampleBandwidth (sample1.TotalSentBytes - sample2.TotalSentBytes, elapsed);
-		transit = SampleBandwidth (sample1.TotalTransitTransmittedBytes - sample2.TotalTransitTransmittedBytes, elapsed);
+		transit
+			= SampleBandwidth (sample1.TotalTransitTransmittedBytes - sample2.TotalTransitTransmittedBytes, elapsed);
 	}
 
 	void Transports::HandleUpdateBandwidthTimer (const boost::system::error_code & ecode)
@@ -592,7 +591,7 @@ namespace transport
 			sample.TotalTransitTransmittedBytes = m_TotalTransitTransmittedBytes;
 			auto age = [] (const auto & health) -> std::optional<uint64_t>
 			{
-				if (!health || health->oldest.count () < 0) return {};
+				if (!health || health->oldest.count () < 0) return { };
 				return static_cast<uint64_t> (health->oldest.count ());
 			};
 			m_History.Sample ({ sample.TotalReceivedBytes, sample.TotalSentBytes, sample.TotalTransitTransmittedBytes },
@@ -604,8 +603,7 @@ namespace transport
 			UpdateBandwidthValues (300, m_InBandwidth5m, m_OutBandwidth5m, m_TransitBandwidth5m);
 
 			m_UpdateBandwidthTimer->expires_after (std::chrono::seconds (1));
-			m_UpdateBandwidthTimer->async_wait (
-				BindRunTimer (&Transports::HandleUpdateBandwidthTimer));
+			m_UpdateBandwidthTimer->async_wait (BindRunTimer (&Transports::HandleUpdateBandwidthTimer));
 		}
 	}
 
@@ -653,19 +651,20 @@ namespace transport
 		msgs.remove_if ([] (const auto & msg) { return !msg; });
 		if (msgs.empty () || !m_Service) return { }; // nothing to send
 		const auto generation = m_RunGeneration.load (std::memory_order_acquire);
-		if (!IsRunning ()) return {};
+		if (!IsRunning ()) return { };
 		const std::weak_ptr<PeerEventTarget> target = m_LifetimeToken;
 		const auto queued = util::OperationLatency::Clock::now ();
 		return boost::asio::post (*m_Service,
 			boost::asio::use_future (
-				[target, generation, queued, ident, msgs = std::move (msgs)] () mutable -> std::shared_ptr<TransportSession>
+				[target, generation, queued, ident,
+					msgs = std::move (msgs)] () mutable -> std::shared_ptr<TransportSession>
 				{
 					// Only the joined transport thread borrows the owner.
 					// A posted batch can survive a stopped executor.
 					auto owner = target.lock ();
-					if (!owner) return {};
+					if (!owner) return { };
 					auto & manager = owner->get ();
-					if (!manager.IsRunning () || generation != manager.m_RunGeneration.load ()) return {};
+					if (!manager.IsRunning () || generation != manager.m_RunGeneration.load ()) return { };
 					util::OperationLatency::Operation timing (manager.m_DispatchLatency, queued);
 					return manager.PostMessages (ident, msgs);
 				}));
@@ -824,8 +823,8 @@ namespace transport
 				IsCheckReserved () };
 			if (!bytes && !peer->delayedMessages.empty () && peer->delayedMessages.front ())
 				bytes = peer->delayedMessages.front ()->GetLength ();
-			const auto tcp = m_NTCP2Server ? m_NTCP2Server->GetSessionUsage () : NTCP2SessionUsage {};
-			const auto udp = m_SSU2Server ? m_SSU2Server->GetSessionUsage () : SSU2Capacity::Usage {};
+			const auto tcp = m_NTCP2Server ? m_NTCP2Server->GetSessionUsage () : NTCP2SessionUsage { };
+			const auto udp = m_SSU2Server ? m_SSU2Server->GetSessionUsage () : SSU2Capacity::Usage { };
 			const auto first = static_cast<size_t> (peer->numAttempts.load ());
 			while (first < peer->priority.size ())
 			{
@@ -836,10 +835,11 @@ namespace transport
 					const auto * connector = FindTransportConnector (type);
 					const auto address = GetConnectAddress (*peer->router, type);
 					const bool mesh = type == RouterInfo::eNTCP2V6Mesh;
-					if (!connector || !address || !TransportOffer::Matches (*address, type) ||
-						(!mesh && connectContext.IsReserved (address->host)) ||
-						(!address->host.is_unspecified () &&
-							(IsBlockedAddress (address->host) || IsBanned (address->host)))) continue;
+					if (!connector || !address || !TransportOffer::Matches (*address, type)
+						|| (!mesh && connectContext.IsReserved (address->host))
+						|| (!address->host.is_unspecified ()
+							&& (IsBlockedAddress (address->host) || IsBanned (address->host))))
+						continue;
 					TransportOffer offer;
 					offer.bytes = bytes;
 					offer.compatible = true;
@@ -885,10 +885,14 @@ namespace transport
 					std::rotate (begin, selected, selected + 1);
 					++peer->numAttempts;
 					if (choice.CapacityRefused ()) ++m_CapacityFallback;
-					if (choice.Pending ()) ++m_Reused;
-					else if (type == RouterInfo::eNTCP2V6Mesh) ++m_SelectedMesh;
-					else if (type == RouterInfo::eSSU2V4 || type == RouterInfo::eSSU2V6) ++m_SelectedSSU2;
-					else ++m_SelectedNTCP2;
+					if (choice.Pending ())
+						++m_Reused;
+					else if (type == RouterInfo::eNTCP2V6Mesh)
+						++m_SelectedMesh;
+					else if (type == RouterInfo::eSSU2V4 || type == RouterInfo::eSSU2V6)
+						++m_SelectedSSU2;
+					else
+						++m_SelectedNTCP2;
 					return true;
 				}
 				peer->localRefusal = true;
@@ -896,8 +900,8 @@ namespace transport
 			}
 
 			LogPrint (eLogInfo, "Transports: No compatible addresses available");
-			if (first && !peer->localRefusal && !i2p::context.IsLimitedConnectivity () &&
-				peer->router->IsReachableFrom (i2p::context.GetRouterInfo ()))
+			if (first && !peer->localRefusal && !i2p::context.IsLimitedConnectivity ()
+				&& peer->router->IsReachableFrom (i2p::context.GetRouterInfo ()))
 				i2p::data::netdb.SetUnreachable (
 					ident, true); // we are here because all connection attempts failed but router claimed them
 			{
@@ -920,8 +924,7 @@ namespace transport
 		else // otherwise request RI
 		{
 			LogPrint (eLogInfo, "Transports: RouterInfo for ", ident.ToBase64 (), " not found, requested");
-			i2p::data::netdb.RequestDestination (
-				ident, MakeLookupCompletion (ident, peer));
+			i2p::data::netdb.RequestDestination (ident, MakeLookupCompletion (ident, peer));
 		}
 		return true;
 	}
@@ -1012,21 +1015,22 @@ namespace transport
 		std::weak_ptr<boost::asio::io_context> executor = m_Service;
 		std::weak_ptr<PeerEventTarget> target = m_PeerEvents;
 		std::weak_ptr<Peer> pending = peer;
-		return [executor, target, pending, ident, attempt = ++peer->lookupAttempt]
-			(std::shared_ptr<i2p::data::RouterInfo> router)
+		return [executor, target, pending, ident, attempt = ++peer->lookupAttempt] (
+				   std::shared_ptr<i2p::data::RouterInfo> router)
 		{
 			// NetDb may finish after Stop or destruction. Pin only
 			// the executor here. The run and its sessions can only
 			// be borrowed on the joined transport thread.
 			if (target.expired () || pending.expired ()) return;
 			if (auto io = executor.lock ())
-				boost::asio::post (*io, [target, pending, ident, attempt, router = std::move (router)]
-				{
-					auto run = target.lock ();
-					if (!run || !run->get ().IsRunning ()) return;
-					if (auto waiting = pending.lock ())
-						run->get ().HandleRequestComplete (router, ident, waiting, attempt);
-				});
+				boost::asio::post (*io,
+					[target, pending, ident, attempt, router = std::move (router)]
+					{
+						auto run = target.lock ();
+						if (!run || !run->get ().IsRunning ()) return;
+						if (auto waiting = pending.lock ())
+							run->get ().HandleRequestComplete (router, ident, waiting, attempt);
+					});
 		};
 	}
 
@@ -1036,8 +1040,9 @@ namespace transport
 		{
 			std::lock_guard lock (m_PeersMutex);
 			auto it = m_Peers.find (ident);
-			if (it == m_Peers.end () || it->second != peer || attempt != peer->lookupAttempt
-				|| peer->isDone || peer->router || peer->IsConnected ()) return;
+			if (it == m_Peers.end () || it->second != peer || attempt != peer->lookupAttempt || peer->isDone
+				|| peer->router || peer->IsConnected ())
+				return;
 			if (r && (!r->GetIdentity () || r->GetIdentHash () != ident)) return;
 			if (!r) m_Peers.erase (it);
 		}
@@ -1085,7 +1090,8 @@ namespace transport
 		if (!IsRunning () || !IsOnline () || !IsBoundSSU2 () || !m_Service || !m_SSU2Server
 			|| m_SSU2Server->UsesProxy () || RoutesRestricted () || i2p::context.IsLimitedConnectivity ()
 			|| (v4 ? !i2p::context.SupportsV4 () || i2p::context.GetTesting ()
-				: !i2p::context.SupportsV6 () || i2p::context.GetTestingV6 ())) return false;
+				   : !i2p::context.SupportsV6 () || i2p::context.GetTestingV6 ()))
+			return false;
 		const auto generation = m_RunGeneration.load ();
 		const std::weak_ptr<void> lifetime = m_LifetimeToken;
 		auto & slot = m_TestRequest[v4 ? 0 : 1];
@@ -1094,13 +1100,14 @@ namespace transport
 		if ((last && (now <= last || now - last < 120)) || !slot.compare_exchange_strong (last, now)) return false;
 		try
 		{
-			boost::asio::post (*m_Service, [this, lifetime, generation, now, v4]
-			{
-				if (lifetime.expired () || !IsRunning () || generation != m_RunGeneration.load ()
-					|| !IsOnline () || TestClock () - now > 10
-					|| (v4 ? i2p::context.GetTesting () : i2p::context.GetTestingV6 ())) return;
-				PeerTest (v4, !v4);
-			});
+			boost::asio::post (*m_Service,
+				[this, lifetime, generation, now, v4]
+				{
+					if (lifetime.expired () || !IsRunning () || generation != m_RunGeneration.load () || !IsOnline ()
+						|| TestClock () - now > 10 || (v4 ? i2p::context.GetTesting () : i2p::context.GetTestingV6 ()))
+						return;
+					PeerTest (v4, !v4);
+				});
 		}
 		catch (...)
 		{
@@ -1129,46 +1136,47 @@ namespace transport
 			std::unordered_set<i2p::data::IdentHash> excluded;
 			excluded.insert (i2p::context.GetIdentHash ()); // don't pick own router
 			int testDelay = 0;
-			const bool eligible = m_PeerTestSelections.Run (true, [&]
-			{
-				auto router = i2p::data::netdb.GetRandomSSU2PeerTestRouter (true, excluded); // v4
-				if (router)
+			const bool eligible = m_PeerTestSelections.Run (true,
+				[&]
 				{
-					excluded.insert (router->GetIdentHash ());
-					const auto address = router->GetSSU2V4Address ();
-					if (!address || IsSSU2TestAddressTooClose (address->host)) return false;
-					if (!i2p::context.GetTesting ())
+					auto router = i2p::data::netdb.GetRandomSSU2PeerTestRouter (true, excluded); // v4
+					if (router)
 					{
-						i2p::context.SetTesting (true);
-						m_LastTest[0].store (TestClock ());
-						// send first peer test immediately
-						m_SSU2Server->StartPeerTest (router, true);
-					}
-					else
-					{
-						testDelay += PEER_TEST_DELAY_INTERVAL + m_Rng () % PEER_TEST_DELAY_INTERVAL_VARIANCE;
-						if (m_Service)
+						excluded.insert (router->GetIdentHash ());
+						const auto address = router->GetSSU2V4Address ();
+						if (!address || IsSSU2TestAddressTooClose (address->host)) return false;
+						if (!i2p::context.GetTesting ())
 						{
-							auto delayTimer = std::make_shared<boost::asio::steady_timer> (*m_Service);
-							delayTimer->expires_after (std::chrono::milliseconds (testDelay));
-							delayTimer->async_wait (
-								[this, router, generation, lifetime, delayTimer] (
-									const boost::system::error_code & ecode)
-								{
-									if (ecode == boost::asio::error::operation_aborted) return;
-									if (lifetime.expired ()) return;
-									if (!IsPeerTestRunCurrent (generation,
-											m_RunGeneration.load (std::memory_order_acquire),
-											m_IsRunning.load (std::memory_order_acquire), m_SSU2Server != nullptr))
-										return;
-									if (IsOnline ()) m_SSU2Server->StartPeerTest (router, true);
-								});
+							i2p::context.SetTesting (true);
+							m_LastTest[0].store (TestClock ());
+							// send first peer test immediately
+							m_SSU2Server->StartPeerTest (router, true);
 						}
+						else
+						{
+							testDelay += PEER_TEST_DELAY_INTERVAL + m_Rng () % PEER_TEST_DELAY_INTERVAL_VARIANCE;
+							if (m_Service)
+							{
+								auto delayTimer = std::make_shared<boost::asio::steady_timer> (*m_Service);
+								delayTimer->expires_after (std::chrono::milliseconds (testDelay));
+								delayTimer->async_wait (
+									[this, router, generation, lifetime, delayTimer] (
+										const boost::system::error_code & ecode)
+									{
+										if (ecode == boost::asio::error::operation_aborted) return;
+										if (lifetime.expired ()) return;
+										if (!IsPeerTestRunCurrent (generation,
+												m_RunGeneration.load (std::memory_order_acquire),
+												m_IsRunning.load (std::memory_order_acquire), m_SSU2Server != nullptr))
+											return;
+										if (IsOnline ()) m_SSU2Server->StartPeerTest (router, true);
+									});
+							}
+						}
+						return true;
 					}
-					return true;
-				}
-				return false;
-			});
+					return false;
+				});
 			if (!eligible) LogPrint (eLogWarning, "Transports: Can't find routers for peer test IPv4");
 		}
 		if (ipv6 && i2p::context.SupportsV6 ())
@@ -1177,46 +1185,47 @@ namespace transport
 			std::unordered_set<i2p::data::IdentHash> excluded;
 			excluded.insert (i2p::context.GetIdentHash ()); // don't pick own router
 			int testDelay = 0;
-			const bool eligible = m_PeerTestSelections.Run (false, [&]
-			{
-				auto router = i2p::data::netdb.GetRandomSSU2PeerTestRouter (false, excluded); // v6
-				if (router)
+			const bool eligible = m_PeerTestSelections.Run (false,
+				[&]
 				{
-					excluded.insert (router->GetIdentHash ());
-					const auto address = router->GetSSU2V6Address ();
-					if (!address || IsSSU2TestAddressTooClose (address->host)) return false;
-					if (!i2p::context.GetTestingV6 ())
+					auto router = i2p::data::netdb.GetRandomSSU2PeerTestRouter (false, excluded); // v6
+					if (router)
 					{
-						i2p::context.SetTestingV6 (true);
-						m_LastTest[1].store (TestClock ());
-						// send first peer test immediately
-						m_SSU2Server->StartPeerTest (router, false);
-					}
-					else
-					{
-						testDelay += PEER_TEST_DELAY_INTERVAL + m_Rng () % PEER_TEST_DELAY_INTERVAL_VARIANCE;
-						if (m_Service)
+						excluded.insert (router->GetIdentHash ());
+						const auto address = router->GetSSU2V6Address ();
+						if (!address || IsSSU2TestAddressTooClose (address->host)) return false;
+						if (!i2p::context.GetTestingV6 ())
 						{
-							auto delayTimer = std::make_shared<boost::asio::steady_timer> (*m_Service);
-							delayTimer->expires_after (std::chrono::milliseconds (testDelay));
-							delayTimer->async_wait (
-								[this, router, generation, lifetime, delayTimer] (
-									const boost::system::error_code & ecode)
-								{
-									if (ecode == boost::asio::error::operation_aborted) return;
-									if (lifetime.expired ()) return;
-									if (!IsPeerTestRunCurrent (generation,
-											m_RunGeneration.load (std::memory_order_acquire),
-											m_IsRunning.load (std::memory_order_acquire), m_SSU2Server != nullptr))
-										return;
-									if (IsOnline ()) m_SSU2Server->StartPeerTest (router, false);
-								});
+							i2p::context.SetTestingV6 (true);
+							m_LastTest[1].store (TestClock ());
+							// send first peer test immediately
+							m_SSU2Server->StartPeerTest (router, false);
 						}
+						else
+						{
+							testDelay += PEER_TEST_DELAY_INTERVAL + m_Rng () % PEER_TEST_DELAY_INTERVAL_VARIANCE;
+							if (m_Service)
+							{
+								auto delayTimer = std::make_shared<boost::asio::steady_timer> (*m_Service);
+								delayTimer->expires_after (std::chrono::milliseconds (testDelay));
+								delayTimer->async_wait (
+									[this, router, generation, lifetime, delayTimer] (
+										const boost::system::error_code & ecode)
+									{
+										if (ecode == boost::asio::error::operation_aborted) return;
+										if (lifetime.expired ()) return;
+										if (!IsPeerTestRunCurrent (generation,
+												m_RunGeneration.load (std::memory_order_acquire),
+												m_IsRunning.load (std::memory_order_acquire), m_SSU2Server != nullptr))
+											return;
+										if (IsOnline ()) m_SSU2Server->StartPeerTest (router, false);
+									});
+							}
+						}
+						return true;
 					}
-					return true;
-				}
-				return false;
-			});
+					return false;
+				});
 			if (!eligible) LogPrint (eLogWarning, "Transports: Can't find routers for peer test IPv6");
 		}
 	}
@@ -1350,10 +1359,9 @@ namespace transport
 	bool Transports::DisconnectBanned (const i2p::data::IdentHash & ident)
 	{
 		if (!IsRunning () || !m_PeerEvents || !m_Service || !i2p::data::IsRuntimeRouterBanned (ident)) return false;
-		if (auto found = m_BanRetirements.find (ident); found != m_BanRetirements.end ())
-			return !found->second->failed;
-		if (m_BanRetirements.size () >= i2p::data::OPERATOR_BLOCKLIST_MAX_RUNTIME_BANS
-			|| m_LastBanTicket == UINT64_MAX) return false;
+		if (auto found = m_BanRetirements.find (ident); found != m_BanRetirements.end ()) return !found->second->failed;
+		if (m_BanRetirements.size () >= i2p::data::OPERATOR_BLOCKLIST_MAX_RUNTIME_BANS || m_LastBanTicket == UINT64_MAX)
+			return false;
 		std::weak_ptr<PeerEventTarget> target = m_PeerEvents;
 		std::weak_ptr<Peer> authorized;
 		try
@@ -1369,62 +1377,70 @@ namespace transport
 			std::vector<std::shared_ptr<TransportSession>> retiring (owners.size ());
 			auto ticket = std::make_shared<BanRetirement> (++m_LastBanTicket);
 			m_BanRetirements.emplace (ident, ticket);
-			boost::asio::post (*m_Service, [target, ident, authorized, ticket, owners = std::move (owners),
-											  retiring = std::move (retiring)] () mutable
-			{
-				auto run = target.lock ();
-				if (!run || !run->get ().IsRunning ()) return;
-				auto & manager = run->get ();
-				std::shared_ptr<Peer> peer;
+			boost::asio::post (*m_Service,
+				[target, ident, authorized, ticket, owners = std::move (owners),
+					retiring = std::move (retiring)] () mutable
 				{
-					std::lock_guard lock (manager.m_PeersMutex);
-					auto active = manager.m_BanRetirements.find (ident);
-					if (active == manager.m_BanRetirements.end () || active->second != ticket) return;
-					if (!i2p::data::IsRuntimeRouterBanned (ident))
+					auto run = target.lock ();
+					if (!run || !run->get ().IsRunning ()) return;
+					auto & manager = run->get ();
+					std::shared_ptr<Peer> peer;
 					{
-						manager.m_BanRetirements.erase (active);
-						return;
-					}
-					auto it = manager.m_Peers.find (ident);
-					if (it != manager.m_Peers.end () && it->second != authorized.lock ())
-					{
-						ticket->failed = true;
-						return;
-					}
-					// Ordinary cleanup may already have detached a
-					// session whose transport still has Done queued.
-					size_t index = 0;
-					for (const auto & owner : owners)
-					{
-						if (auto session = owner.lock ())
+						std::lock_guard lock (manager.m_PeersMutex);
+						auto active = manager.m_BanRetirements.find (ident);
+						if (active == manager.m_BanRetirements.end () || active->second != ticket) return;
+						if (!i2p::data::IsRuntimeRouterBanned (ident))
 						{
-							session->ObserveRetirement (ticket);
-							retiring[index++] = std::move (session);
+							manager.m_BanRetirements.erase (active);
+							return;
+						}
+						auto it = manager.m_Peers.find (ident);
+						if (it != manager.m_Peers.end () && it->second != authorized.lock ())
+						{
+							ticket->failed = true;
+							return;
+						}
+						// Ordinary cleanup may already have detached a
+						// session whose transport still has Done queued.
+						size_t index = 0;
+						for (const auto & owner : owners)
+						{
+							if (auto session = owner.lock ())
+							{
+								session->ObserveRetirement (ticket);
+								retiring[index++] = std::move (session);
+							}
+						}
+						if (it != manager.m_Peers.end ())
+						{
+							auto & sessions = it->second->sessions;
+							sessions.remove_if ([&owners] (const auto & entry) { return owners.contains (entry); });
+							if (sessions.empty ())
+							{
+								peer = std::move (it->second);
+								manager.m_Peers.erase (it);
+							}
+							else
+								ticket->failed = true;
 						}
 					}
-					if (it != manager.m_Peers.end ())
+					// One failed post must not strand the other transport.
+					// Drops can reenter the registry. Never hold its lock.
+					for (const auto & session : retiring)
 					{
-						auto & sessions = it->second->sessions;
-						sessions.remove_if ([&owners] (const auto & entry) { return owners.contains (entry); });
-						if (sessions.empty ())
+						if (!session) continue;
+						try
 						{
-							peer = std::move (it->second);
-							manager.m_Peers.erase (it);
+							session->Done ();
 						}
-						else ticket->failed = true;
+						catch (...)
+						{
+							ticket->failed = true;
+						}
 					}
-				}
-				// One failed post must not strand the other transport.
-				// Drops can reenter the registry. Never hold its lock.
-				for (const auto & session : retiring)
-				{
-					if (!session) continue;
-					try { session->Done (); }
-					catch (...) { ticket->failed = true; }
-				}
-				ticket->dispatched = true;
-				if (peer) peer->Done ();
-			});
+					ticket->dispatched = true;
+					if (peer) peer->Done ();
+				});
 			return true;
 		}
 		catch (const std::exception &)
@@ -1446,7 +1462,7 @@ namespace transport
 	{
 		std::lock_guard lock (m_PeersMutex);
 		auto it = m_BanRetirements.find (ident);
-		if (it == m_BanRetirements.end () || !i2p::data::IsRuntimeRouterBanned (ident)) return {};
+		if (it == m_BanRetirements.end () || !i2p::data::IsRuntimeRouterBanned (ident)) return { };
 		const auto & item = *it->second;
 		return { item.ticket, item.admitted, item.closed.load (), item.dispatched.load (), item.failed.load () };
 	}
@@ -1488,8 +1504,14 @@ namespace transport
 				session->ObserveRetirement (ticket);
 			}
 			lock.unlock ();
-			try { session->Done (); }
-			catch (...) { if (ticket) ticket->failed = true; }
+			try
+			{
+				session->Done ();
+			}
+			catch (...)
+			{
+				if (ticket) ticket->failed = true;
+			}
 			return true;
 		};
 		std::shared_ptr<Peer> peer;
@@ -1827,8 +1849,7 @@ namespace transport
 			if (ipv4Testing || ipv6Testing) PeerTest (ipv4Testing, ipv6Testing);
 			m_PeerCleanupTimer->expires_after (
 				std::chrono::seconds (2 * SESSION_CREATION_TIMEOUT + m_Rng () % SESSION_CREATION_TIMEOUT));
-			m_PeerCleanupTimer->async_wait (
-				BindRunTimer (&Transports::HandlePeerCleanupTimer));
+			m_PeerCleanupTimer->async_wait (BindRunTimer (&Transports::HandlePeerCleanupTimer));
 			// cleanup and delete sessionsToRemove and peersToRemove here
 			for (auto & it : peersToRemove) it->Done ();
 		}
@@ -1865,8 +1886,7 @@ namespace transport
 			}
 			m_BanListCleanupTimer->expires_after (
 				std::chrono::seconds (BAN_LIST_CLEANUP_INTERVAL + m_Rng () % BAN_LIST_CLEANUP_INTERVAL_VARIANCE));
-			m_BanListCleanupTimer->async_wait (
-				BindRunTimer (&Transports::HandleBanListCleanupTimer));
+			m_BanListCleanupTimer->async_wait (BindRunTimer (&Transports::HandleBanListCleanupTimer));
 		}
 	}
 
@@ -2016,7 +2036,11 @@ namespace transport
 			[isHighBandwidth, this] (std::shared_ptr<const Peer> peer) -> bool
 			{
 				using Reason = SelectionDecisions::Transport;
-				auto reject = [] (Reason reason) { SelectionDecisions::Record (reason); return false; };
+				auto reject = [] (Reason reason)
+				{
+					SelectionDecisions::Record (reason);
+					return false;
+				};
 				if (!peer->IsConnected ()) return reject (Reason::Disconnected);
 				if (!peer->isEligible) return reject (Reason::Ineligible);
 				if (isHighBandwidth && !peer->isHighBandwidth) return reject (Reason::Bandwidth);

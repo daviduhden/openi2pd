@@ -50,10 +50,7 @@ struct SSU2ReassemblyTestAccess
 		assert (it != session.m_IncompleteMessages.end ());
 		return it->second->firstFragmentInsertTime;
 	}
-	static void CleanUp (SSU2Session & session, uint64_t ts)
-	{
-		session.CleanUp (ts);
-	}
+	static void CleanUp (SSU2Session & session, uint64_t ts) { session.CleanUp (ts); }
 };
 }
 

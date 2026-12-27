@@ -88,7 +88,7 @@ namespace transport
 		boost::asio::ip::udp::endpoint FromDatagramAddress (const DatagramAddress & address)
 		{
 			if (address.v6) return { boost::asio::ip::address_v6 (address.ip), address.port };
-			boost::asio::ip::address_v4::bytes_type bytes {};
+			boost::asio::ip::address_v4::bytes_type bytes { };
 			std::copy_n (address.ip.begin (), bytes.size (), bytes.begin ());
 			return { boost::asio::ip::address_v4 (bytes), address.port };
 		}
@@ -120,7 +120,7 @@ namespace transport
 			i2p::config::GetOption ("nettime.frompeers", m_IsSyncClockFromPeers);
 			bool found = false;
 			if (m_Network && m_IsThroughProxy) return;
-			std::array<DatagramAddress, 2> local {};
+			std::array<DatagramAddress, 2> local { };
 			size_t count = 0;
 			auto addresses = i2p::context.GetRouterInfo ().GetAddresses ();
 			if (!addresses) return;
@@ -170,7 +170,8 @@ namespace transport
 						{
 							found = true;
 							ComponentEvent (DiagnosticComponent::SSU2, eLogDebug, "SSU2: Opening IPv4 socket at Start");
-							const boost::asio::ip::udp::endpoint bindAddress (m_AddressV4, static_cast<uint16_t> (port));
+							const boost::asio::ip::udp::endpoint bindAddress (
+								m_AddressV4, static_cast<uint16_t> (port));
 							if (m_Network)
 							{
 								if (count >= local.size ()) return;
@@ -187,7 +188,8 @@ namespace transport
 						{
 							found = true;
 							ComponentEvent (DiagnosticComponent::SSU2, eLogDebug, "SSU2: Opening IPv6 socket at Start");
-							const boost::asio::ip::udp::endpoint bindAddress (m_AddressV6, static_cast<uint16_t> (port));
+							const boost::asio::ip::udp::endpoint bindAddress (
+								m_AddressV6, static_cast<uint16_t> (port));
 							if (m_Network)
 							{
 								if (count >= local.size ()) return;
@@ -209,8 +211,8 @@ namespace transport
 			{
 				// Reuse the per-run receive gate. Stop revokes it
 				// before joining the pump, outside the gate lock.
-				auto receive = [weak = std::weak_ptr<ProxyAuthority> (m_ProxyAuthority)]
-					(const DatagramAddress & source, DatagramTransport::Bytes bytes)
+				auto receive = [weak = std::weak_ptr<ProxyAuthority> (m_ProxyAuthority)] (
+								   const DatagramAddress & source, DatagramTransport::Bytes bytes)
 				{
 					auto authority = weak.lock ();
 					if (!authority || bytes.size () < 32 || bytes.size () > SSU2_MAX_PACKET_SIZE) return;
@@ -225,7 +227,8 @@ namespace transport
 					owner->InsertToReceivedPacketsQueue (std::move (packet));
 				};
 				if (!m_Network->Start ({ local.data (), count }, std::move (receive),
-						[] (size_t size) { transports.UpdateSentBytes (size); })) return;
+						[] (size_t size) { transports.UpdateSentBytes (size); }))
+					return;
 			}
 			else if (found)
 			{
@@ -244,8 +247,8 @@ namespace transport
 		return i2p::context.IsForcedFirewalled (v4);
 	}
 
-	bool SSU2Server::QueueSignature (i2p::data::SSU2SignatureInput input,
-		std::function<void (std::span<const uint8_t>)> complete)
+	bool SSU2Server::QueueSignature (
+		i2p::data::SSU2SignatureInput input, std::function<void (std::span<const uint8_t>)> complete)
 	{
 		if (!complete) return false;
 		const auto identity = i2p::context.GetIdentity ();
@@ -267,11 +270,15 @@ namespace transport
 		if (!m_SigningPool || !m_SigningRun || m_SigningRun->pending.load () >= 16) return false;
 		struct Ticket
 		{
-			explicit Ticket (std::shared_ptr<SigningRun> owner): run (std::move (owner)) { ++run->pending; }
+			explicit Ticket (std::shared_ptr<SigningRun> owner)
+				: run (std::move (owner))
+			{
+				++run->pending;
+			}
 			~Ticket () { --run->pending; }
 			std::shared_ptr<SigningRun> run;
-			std::chrono::steady_clock::time_point deadline =
-				std::chrono::steady_clock::now () + std::chrono::seconds (2);
+			std::chrono::steady_clock::time_point deadline
+				= std::chrono::steady_clock::now () + std::chrono::seconds (2);
 			bool Live () const { return run->live.load () && std::chrono::steady_clock::now () < deadline; }
 		};
 		// Stop joins the pool before the borrowed executor retires.
@@ -295,7 +302,10 @@ namespace transport
 							if (ticket->Live () && signature.size () > 0) complete (signature);
 						});
 				}
-				catch (...) { LogPrint (eLogWarning, "SSU2: Control signature unavailable"); }
+				catch (...)
+				{
+					LogPrint (eLogWarning, "SSU2: Control signature unavailable");
+				}
 			});
 		return true;
 	}
@@ -980,7 +990,8 @@ namespace transport
 		if (!session || session->IsTerminated ()) return false;
 		std::lock_guard<std::mutex> l (m_PendingOutgoingSessionsMutex);
 		if (m_PendingOutgoingSessions.contains (session->GetRemoteEndpoint ())
-			|| !m_Capacity.Admit (session->m_CapacitySlot, true)) return false;
+			|| !m_Capacity.Admit (session->m_CapacitySlot, true))
+			return false;
 		if (!m_PendingOutgoingSessions.emplace (session->GetRemoteEndpoint (), session).second) return false;
 		m_Closing.erase (session->GetConnID ());
 		return true;
@@ -1261,9 +1272,9 @@ namespace transport
 		const auto owner = m_Sessions.find (id);
 		const auto address = session.GetAddress ();
 		const auto endpoint = session.GetRemoteEndpoint ();
-		if (owner == m_Sessions.end () || owner->second.get () != &session ||
-			session.GetState () != eSSU2SessionStateClosing || session.m_SendPacketNum == UINT32_MAX ||
-			!address || !endpoint.port () || endpoint.address ().is_unspecified ())
+		if (owner == m_Sessions.end () || owner->second.get () != &session
+			|| session.GetState () != eSSU2SessionStateClosing || session.m_SendPacketNum == UINT32_MAX || !address
+			|| !endpoint.port () || endpoint.address ().is_unspecified ())
 			return;
 		const auto peer = owner->second->GetRemoteIdentity ();
 		if (!peer || m_Closing.contains (id)) return;
@@ -1294,13 +1305,11 @@ namespace transport
 		if (now >= m_LastCloseSweep && now - m_LastCloseSweep < 1000) return;
 		m_LastCloseSweep = now;
 		m_Expired += std::erase_if (m_Closing, [now] (const auto & item)
-		{
-			return now < item.second.created || now - item.second.created >= CloseLifetimeMs;
-		});
+			{ return now < item.second.created || now - item.second.created >= CloseLifetimeMs; });
 	}
 
-	bool SSU2Server::HandleClosed (uint64_t id, const uint8_t * buf, size_t len,
-		const boost::asio::ip::udp::endpoint & sender, uint64_t now)
+	bool SSU2Server::HandleClosed (
+		uint64_t id, const uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint & sender, uint64_t now)
 	{
 		auto it = m_Closing.find (id);
 		if (it == m_Closing.end ()) return false;
@@ -1313,11 +1322,16 @@ namespace transport
 			++m_Expired;
 			return true;
 		}
-		auto refuse = [this] { ++m_Refused; return true; };
+		auto refuse = [this]
+		{
+			++m_Refused;
+			return true;
+		};
 		if (!buf || len < SSU2_MIN_RECEIVED_PACKET_SIZE || len > SSU2_MAX_PACKET_SIZE || sender != entry.endpoint
 			|| transports.IsInReservedRange (sender.address ()) || transports.IsBanned (sender.address ())
 			|| data::IsBlockedAddress (sender.address ()) || data::IsOperatorBlockedRouter (entry.peer)
-			|| data::IsRuntimeRouterBanned (entry.peer)) return refuse ();
+			|| data::IsRuntimeRouterBanned (entry.peer))
+			return refuse ();
 
 		// ProcessNextPacket already recovered the first header
 		// half. Authenticate the full short header and body before
@@ -1335,7 +1349,8 @@ namespace transport
 		CreateNonce (number, nonce);
 		const auto size = len - 32;
 		if (!AEADChaCha20Poly1305Decrypt (buf + 16, size, header.buf, 16, entry.receive, nonce, plain, sizeof (plain))
-			|| !ValidateSSU2PayloadBlocks (eSSU2SessionStateClosing, plain, size)) return refuse ();
+			|| !ValidateSSU2PayloadBlocks (eSSU2SessionStateClosing, plain, size))
+			return refuse ();
 		bool respond = false;
 		for (size_t offset = 0; offset < size;)
 		{
@@ -1353,9 +1368,9 @@ namespace transport
 				entry.reason = eSSU2TerminationReasonTerminationReceived;
 				respond = true;
 			}
-			else if ((type == eSSU2BlkI2NPMessage && length >= 9)
-				|| (type == eSSU2BlkFirstFragment && length > 9)
-				|| (type == eSSU2BlkFollowOnFragment && length > 5)) respond = true;
+			else if ((type == eSSU2BlkI2NPMessage && length >= 9) || (type == eSSU2BlkFirstFragment && length > 9)
+				|| (type == eSSU2BlkFollowOnFragment && length > 5))
+				respond = true;
 			offset += length;
 		}
 		entry.highest = number;
@@ -1377,7 +1392,8 @@ namespace transport
 		entry.lastReply = now;
 		--entry.remaining;
 		uint8_t sealed[sizeof (reply) + 16];
-		if (!AEADChaCha20Poly1305Encrypt (reply, sizeof (reply), header.buf, 16, entry.send, nonce, sealed, sizeof (sealed)))
+		if (!AEADChaCha20Poly1305Encrypt (
+				reply, sizeof (reply), header.buf, 16, entry.send, nonce, sealed, sizeof (sealed)))
 		{
 			m_Closing.erase (it);
 			return refuse ();
@@ -1394,8 +1410,10 @@ namespace transport
 		header.ll[0] ^= firstMask;
 		header.ll[1] ^= secondMask;
 		if (!entry.remaining || entry.next == UINT32_MAX) m_Closing.erase (it);
-		if (Send (header.buf, 16, sealed, sizeof (sealed), sender)) ++m_Replied;
-		else ++m_Refused;
+		if (Send (header.buf, 16, sealed, sizeof (sealed), sender))
+			++m_Replied;
+		else
+			++m_Refused;
 		return true;
 	}
 
@@ -1439,7 +1457,8 @@ namespace transport
 				m_LastSession = nullptr;
 		}
 		if ((!m_LastSession || m_LastSession->GetState () == eSSU2SessionStateClosing) && !m_Closing.empty ()
-			&& HandleClosed (connID, buf, len, senderEndpoint, i2p::util::GetMonotonicMilliseconds ())) return;
+			&& HandleClosed (connID, buf, len, senderEndpoint, i2p::util::GetMonotonicMilliseconds ()))
+			return;
 		if (m_LastSession)
 		{
 			switch (m_LastSession->GetState ())
@@ -1558,8 +1577,8 @@ namespace transport
 		return SendGranted (header, headerLen, payload, payloadLen, to);
 	}
 
-	bool SSU2Server::SendGranted (const uint8_t * header, size_t headerLen, const uint8_t * payload,
-		size_t payloadLen, const boost::asio::ip::udp::endpoint & to)
+	bool SSU2Server::SendGranted (const uint8_t * header, size_t headerLen, const uint8_t * payload, size_t payloadLen,
+		const boost::asio::ip::udp::endpoint & to)
 	{
 		if (m_Network) return QueueDatagram (header, headerLen, nullptr, 0, payload, payloadLen, to);
 		if (m_IsThroughProxy)
@@ -1678,7 +1697,8 @@ namespace transport
 			if (isValidEndpoint)
 			{
 				if (transports.IsInReservedRange (address->host) || transports.IsBanned (address->host)
-					|| i2p::data::IsBlockedAddress (address->host)) return false;
+					|| i2p::data::IsBlockedAddress (address->host))
+					return false;
 				if (CheckPendingOutgoingSession (
 						boost::asio::ip::udp::endpoint (address->host, static_cast<uint16_t> (address->port)),
 						peerTest))
@@ -2045,10 +2065,8 @@ namespace transport
 		const uint64_t runCount = ++m_FirewallKeepAliveRunCount;
 		const bool proxy = UsesProxy () || i2p::context.GetStatus () == eRouterStatusProxy
 			|| i2p::context.GetStatusV6 () == eRouterStatusProxy;
-		const bool limited
-			= i2p::context.IsLimitedConnectivity () || i2p::context.GetStatusV6 () == eRouterStatusStan;
-		if (!ShouldRunSSU2FirewallKeepAlive (
-				transports.IsOnline (), proxy, transports.RoutesRestricted (), limited))
+		const bool limited = i2p::context.IsLimitedConnectivity () || i2p::context.GetStatusV6 () == eRouterStatusStan;
+		if (!ShouldRunSSU2FirewallKeepAlive (transports.IsOnline (), proxy, transports.RoutesRestricted (), limited))
 		{
 			ScheduleFirewallKeepAlive (SSU2_FIREWALL_KEEPALIVE_LONG_INTERVAL_MS);
 			return;
@@ -2061,13 +2079,12 @@ namespace transport
 		const auto usage = m_Capacity.GetUsage ();
 		const bool lowCapacity = IsSSU2FirewallKeepAliveLowCapacity (usage.occupied, usage.limit);
 		const bool floodfill = i2p::context.IsFloodfill ();
-		const int intervalMs
-			= GetSSU2FirewallKeepAliveIntervalMs (shouldPingFirewall, lowCapacity, floodfill);
+		const int intervalMs = GetSSU2FirewallKeepAliveIntervalMs (shouldPingFirewall, lowCapacity, floodfill);
 		if (shouldPingFirewall && !m_Sessions.empty ())
 		{
 			auto localV4Address = i2p::context.GetRouterInfo ().GetSSU2V4Address ();
-			const bool collapseIPv4 = ShouldCollapseSSU2IPv4FirewallPing (v4Active,
-				i2p::context.GetError () == eRouterErrorSymmetricNAT, localV4Address.get (), v4Port);
+			const bool collapseIPv4 = ShouldCollapseSSU2IPv4FirewallPing (
+				v4Active, i2p::context.GetError () == eRouterErrorSymmetricNAT, localV4Address.get (), v4Port);
 			const size_t total = m_Sessions.size ();
 			const size_t start = m_FirewallKeepAliveCursor % total;
 			const size_t cap = std::min (total, SSU2_FIREWALL_KEEPALIVE_MAX_PER_TICK);
@@ -2108,15 +2125,12 @@ namespace transport
 				candidate.expired = session->IsTerminationTimeoutExpired (nowSeconds);
 				candidate.terminated = session->IsTerminated ();
 				const auto state = session->GetState ();
-				candidate.closing = state == eSSU2SessionStateClosing
-					|| state == eSSU2SessionStateClosingConfirmed;
+				candidate.closing = state == eSSU2SessionStateClosing || state == eSSU2SessionStateClosingConfirmed;
 				candidate.migrating = session->IsMigrating ();
 				candidate.retiredByBan = session->RetiredByBan ();
 				candidate.blocked = i2p::data::IsBlockedAddress (address);
-				candidate.operatorBanned
-					= identity && i2p::data::IsOperatorBlockedRouter (identity->GetIdentHash ());
-				candidate.runtimeBanned
-					= identity && i2p::data::IsRuntimeRouterBanned (identity->GetIdentHash ());
+				candidate.operatorBanned = identity && i2p::data::IsOperatorBlockedRouter (identity->GetIdentHash ());
+				candidate.runtimeBanned = identity && i2p::data::IsRuntimeRouterBanned (identity->GetIdentHash ());
 				candidate.ipBanned = transports.IsBanned (address);
 				candidate.endpointPresent = endpoint.port () != 0 && !address.is_unspecified ();
 				candidate.pingedIPv4 = pingedIPv4;
@@ -2218,7 +2232,7 @@ namespace transport
 		const auto error = ep.address ().is_v4 () ? i2p::context.GetError () : i2p::context.GetErrorV6 ();
 		if (!m_Capacity.OfferReconnect (error == eRouterErrorSymmetricNAT)
 			|| (m_IncomingTokens.size () >= SSU2_MAX_INCOMING_TOKENS && !m_IncomingTokens.contains (ep)))
-			return {};
+			return { };
 		uint64_t token = 0;
 		if (RAND_bytes ((uint8_t *)&token, sizeof (token)) != 1)
 		{
@@ -2316,7 +2330,8 @@ namespace transport
 				= FindIntroducers (static_cast<int> (SSU2_MAX_NUM_INTRODUCERS - newList.size ()), v4, excluded);
 			if (sessions.empty () && !impliedList.empty ())
 			{
-				ComponentEvent (DiagnosticComponent::SSU2, eLogDebug, "SSU2: No new introducers found. Trying to reuse existing");
+				ComponentEvent (
+					DiagnosticComponent::SSU2, eLogDebug, "SSU2: No new introducers found. Trying to reuse existing");
 				for (const auto & it : impliedList)
 				{
 					auto session = FindSession (it.first);

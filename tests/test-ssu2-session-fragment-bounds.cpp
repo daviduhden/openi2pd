@@ -217,8 +217,7 @@ int main ()
 				const auto address = session->GetRemoteAddress ();
 				assert (!address.is_unspecified ());
 				const auto transport = session->GetTransportType ();
-				assert (transport == i2p::data::RouterInfo::eSSU2V4
-					|| transport == i2p::data::RouterInfo::eSSU2V6);
+				assert (transport == i2p::data::RouterInfo::eSSU2V4 || transport == i2p::data::RouterInfo::eSSU2V6);
 			} while (!endpointStop.load (std::memory_order_relaxed));
 		});
 	std::thread endpointWriter (

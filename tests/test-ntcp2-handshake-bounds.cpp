@@ -98,8 +98,7 @@ struct NTCP2AdmissionTestAccess
 		// Hold a write in flight so the real timeout path
 		// queues its reason without starting a socket write.
 		constexpr uint64_t now = 10000;
-		for (const auto & item : server.m_NTCP2Sessions)
-			item.second->SetLastActivityTimestamp (now);
+		for (const auto & item : server.m_NTCP2Sessions) item.second->SetLastActivityTimestamp (now);
 		successor->m_IsEstablished = true;
 		successor->m_IsSending = true;
 		successor->m_IdleJitter = 60;
@@ -156,10 +155,7 @@ struct NTCP2EstablishTestAccess
 	{
 		session.HandleEstablishDeadline (error, generation);
 	}
-	static void SetEstablished (NTCP2Session & session, bool established)
-	{
-		session.m_IsEstablished = established;
-	}
+	static void SetEstablished (NTCP2Session & session, bool established) { session.m_IsEstablished = established; }
 	static std::shared_ptr<NTCP2Establisher> HandshakeEstablisher (NTCP2Session & session)
 	{
 		return session.AcquireHandshake ().establisher;
@@ -314,8 +310,7 @@ void TestLengthReadDeadlineLifetime ()
 	// A stale generation and an aborted wait stay inert.
 	NTCP2EstablishTestAccess::CompletePartialLengthDeadline (*session, { }, previous + 1);
 	assert (!session->IsTerminated ());
-	NTCP2EstablishTestAccess::CompletePartialLengthDeadline (
-		*session, boost::asio::error::operation_aborted, previous);
+	NTCP2EstablishTestAccess::CompletePartialLengthDeadline (*session, boost::asio::error::operation_aborted, previous);
 	assert (!session->IsTerminated ());
 	// A stalled partial length closes an established session through the
 	// same reason-14 termination path as a stalled body.
@@ -344,7 +339,7 @@ int main ()
 		assert (second.Attach (right));
 		assert (!first.Socket ().is_open () && !second.Socket ().is_open ());
 		const std::array<uint8_t, 4> expected { 9, 8, 7, 6 };
-		std::array<uint8_t, 4> received {};
+		std::array<uint8_t, 4> received { };
 		boost::asio::async_write (first, boost::asio::buffer (expected),
 			[] (const boost::system::error_code & ec, size_t count) { assert (!ec && count == 4); });
 		boost::asio::async_read (second, boost::asio::buffer (received),

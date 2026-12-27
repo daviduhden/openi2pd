@@ -268,8 +268,8 @@ namespace transport
 		}
 	}
 
-	bool SSU2Session::SignControl (Purpose purpose, const uint8_t * other, std::span<const uint8_t> fields,
-		SignedControl complete)
+	bool SSU2Session::SignControl (
+		Purpose purpose, const uint8_t * other, std::span<const uint8_t> fields, SignedControl complete)
 	{
 		auto peer = GetRemoteIdentity ();
 		const auto identity = i2p::context.GetIdentity ();
@@ -277,7 +277,7 @@ namespace transport
 		const auto & local = identity->GetIdentHash ();
 		const auto & bob = purpose == Purpose::BobReject ? local : peer->GetIdentHash ();
 		const size_t prefix = other ? 64 : 32;
-		std::array<uint8_t, 96> payload {};
+		std::array<uint8_t, 96> payload { };
 		memcpy (payload.data (), bob.data (), 32);
 		if (other) memcpy (payload.data () + 32, other, 32);
 		memcpy (payload.data () + prefix, fields.data (), fields.size ());
@@ -290,7 +290,8 @@ namespace transport
 			{
 				auto self = weak.lock ();
 				if (!self || !self->IsEstablished () || self->GetRemoteIdentity () != peer
-					|| self->GetRemoteEndpoint () != endpoint) return;
+					|| self->GetRemoteEndpoint () != endpoint)
+					return;
 				const auto bytes = input.Payload ().subspan (prefix);
 				std::vector<uint8_t> result (bytes.begin (), bytes.end ());
 				result.insert (result.end (), signature.begin (), signature.end ());
@@ -336,7 +337,7 @@ namespace transport
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 		const auto charlie = session->GetRemoteIdentity ();
 		if (!charlie) return false;
-		std::array<uint8_t, 32> data {};
+		std::array<uint8_t, 32> data { };
 		htobe32buf (data.data (), nonce);
 		htobe32buf (data.data () + 4, relayTag);
 		htobe32buf (data.data () + 8, static_cast<uint32_t> (ts / 1000));
@@ -346,16 +347,18 @@ namespace transport
 		if (!asz) return false;
 		data[13] = static_cast<uint8_t> (asz);
 		return SignControl (Purpose::RelayRequest, charlie->GetIdentHash ().data (), { data.data (), 14 + asz },
-			[weak = session->weak_from_this (), charlie, nonce] (SSU2Session & self, std::span<const uint8_t> signedFields)
+			[weak = session->weak_from_this (), charlie, nonce] (
+				SSU2Session & self, std::span<const uint8_t> signedFields)
 			{
 				auto target = weak.lock ();
-				if (target && target->GetState () == eSSU2SessionStateIntroduced && target->GetRemoteIdentity () == charlie)
+				if (target && target->GetState () == eSSU2SessionStateIntroduced
+					&& target->GetRemoteIdentity () == charlie)
 					self.FinishIntroduction (target, nonce, signedFields);
 			});
 	}
 
-	void SSU2Session::FinishIntroduction (const std::shared_ptr<SSU2Session> & session, uint32_t nonce,
-		std::span<const uint8_t> signedFields)
+	void SSU2Session::FinishIntroduction (
+		const std::shared_ptr<SSU2Session> & session, uint32_t nonce, std::span<const uint8_t> signedFields)
 	{
 		if (signedFields.size () + 4 > m_MaxPayloadSize || m_RelaySessions.size () >= SSU2_MAX_RELAY_SESSIONS) return;
 		const auto ts = i2p::util::GetMillisecondsSinceEpoch ();
@@ -440,8 +443,9 @@ namespace transport
 		i2p::crypto::FillRandomBytes (std::span { reinterpret_cast<uint8_t *> (&nonce), sizeof (nonce) });
 		auto localAddress = FindLocalAddress ();
 		if (!localAddress || !localAddress->port || localAddress->host.is_unspecified ()
-			|| localAddress->host.is_v4 () != m_RemoteEndpoint.address ().is_v4 ()) return;
-		std::array<uint8_t, 28> data {};
+			|| localAddress->host.is_v4 () != m_RemoteEndpoint.address ().is_v4 ())
+			return;
+		std::array<uint8_t, 28> data { };
 		data[0] = 2;
 		htobe32buf (data.data () + 1, nonce);
 		htobe32buf (data.data () + 5, static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ()));
@@ -610,8 +614,8 @@ namespace transport
 			+ m_Server.GetRng () () % SSU2_ROUTERINFO_RESEND_INTERVAL_VARIANCE;
 		SendQueue ();
 		if (!m_RemoteEndpoint.address ().is_unspecified ())
-			RecentVersions ().Record (true, m_RemoteEndpoint.address ().is_v6 (), GetVersion (),
-				i2p::util::GetMonotonicSeconds ());
+			RecentVersions ().Record (
+				true, m_RemoteEndpoint.address ().is_v6 (), GetVersion (), i2p::util::GetMonotonicSeconds ());
 		transports.PeerConnected (shared_from_this ());
 
 		LogPrint (eLogDebug, "SSU2: Session with ", GetRemoteEndpoint (), " (",
@@ -792,7 +796,7 @@ namespace transport
 		// At most 64 fixed-size packet slabs per session, including
 		// fragments. Queued packets have no nonce or loss clock yet.
 		if (m_Waiting.size () >= 64) return false;
-		WaitingPacket item { packet, flags, {} };
+		WaitingPacket item { packet, flags, { } };
 		const auto result = transports.Budget (false).ReliableDatagram (packet->payloadSize + 32, item.ticket);
 		if (result == TransportBudget::Result::Granted) return SendGranted (item);
 		if (result == TransportBudget::Result::Refused) return false;
@@ -805,7 +809,8 @@ namespace transport
 		while (!m_Waiting.empty () && IsEstablished ())
 		{
 			auto & front = m_Waiting.front ();
-			const auto result = transports.Budget (false).ReliableDatagram (front.packet->payloadSize + 32, front.ticket);
+			const auto result
+				= transports.Budget (false).ReliableDatagram (front.packet->payloadSize + 32, front.ticket);
 			if (result == TransportBudget::Result::Wait) break;
 			auto item = std::move (front);
 			m_Waiting.pop_front ();
@@ -1100,8 +1105,8 @@ namespace transport
 			if (!m_Server.m_ByteWindow)
 				m_WindowSize = std::max (SSU2_MIN_WINDOW_SIZE, m_WindowSize / 2);
 			else if (newestLoss)
-				m_WindowSize = m_Congestion.Lost (*newestLoss, nextPacket, m_MaxPayloadSize,
-					m_RTT, SSU2ByteWindow::Clock::now ());
+				m_WindowSize = m_Congestion.Lost (
+					*newestLoss, nextPacket, m_MaxPayloadSize, m_RTT, SSU2ByteWindow::Clock::now ());
 		}
 		if (largest)
 		{
@@ -1118,8 +1123,8 @@ namespace transport
 		if (m_SentHandshakePacket)
 		{
 			m_Server.Send (m_SentHandshakePacket->header.buf, 16, m_SentHandshakePacket->headerX,
-				m_SentHandshakePacket->headerXLen, m_SentHandshakePacket->payload,
-				m_SentHandshakePacket->payloadSize, m_RemoteEndpoint);
+				m_SentHandshakePacket->headerXLen, m_SentHandshakePacket->payload, m_SentHandshakePacket->payloadSize,
+				m_RemoteEndpoint);
 			if (m_State == eSSU2SessionStateSessionConfirmedSent)
 			{
 				// Retransmit all SessionConfirmed fragments unchanged, including
@@ -1646,7 +1651,8 @@ namespace transport
 			payloadSize += 7;
 		}
 		const auto token = payloadSize <= maxPayloadSize && maxPayloadSize - payloadSize >= 15
-			? m_Server.NewIncomingToken (m_RemoteEndpoint) : std::pair<uint64_t, uint32_t> {};
+			? m_Server.NewIncomingToken (m_RemoteEndpoint)
+			: std::pair<uint64_t, uint32_t> { };
 		if (token.first && SSU2Capacity::FreshReconnect (ts, token.second))
 		{
 			payload[payloadSize] = eSSU2BlkNewToken;
@@ -2875,8 +2881,9 @@ namespace transport
 		// Once the cache owns the next nonce even a queued retry
 		// must never seal data using the old session.
 		const auto state = GetState ();
-		if (state == eSSU2SessionStateClosing || state == eSSU2SessionStateClosingConfirmed ||
-			state == eSSU2SessionStateTerminated) return false;
+		if (state == eSSU2SessionStateClosing || state == eSSU2SessionStateClosingConfirmed
+			|| state == eSSU2SessionStateTerminated)
+			return false;
 		// Previously assembled fragments retain their exact layout.
 		// A smaller probe budget only affects future packetization.
 		const auto limit = retry && retry->payload == buf && retry->payloadSize == len && m_PathMtu.Ceiling ()
@@ -2973,8 +2980,7 @@ namespace transport
 		// keepalives) must not refresh activity or idle termination.
 		// Nonconforming ACK-only replies and all normal packets keep the
 		// existing broad activity accounting.
-		const bool firewallPing
-			= IsSSU2FirewallPingPayload (m_State.load (), payload, payloadSize, header.h.flags[0]);
+		const bool firewallPing = IsSSU2FirewallPingPayload (m_State.load (), payload, payloadSize, header.h.flags[0]);
 		if (!firewallPing)
 		{
 			UpdateNumReceivedBytes (len);
@@ -3680,8 +3686,8 @@ namespace transport
 			// reject it before recording the observation.
 			if (ep.address ().is_unspecified () || !ep.port ())
 			{
-				LogPrint (eLogWarning, "SSU2: Unexpected our external address ", ep, " received from ",
-					m_RemoteEndpoint);
+				LogPrint (
+					eLogWarning, "SSU2: Unexpected our external address ", ep, " received from ", m_RemoteEndpoint);
 				return;
 			}
 			// The Address block reports the recipient's apparent endpoint, so it
@@ -3751,8 +3757,7 @@ namespace transport
 		std::shared_ptr<SSU2IncompleteMessage> m;
 		bool found = false;
 		auto it = m_IncompleteMessages.find (msgID);
-		if (it != m_IncompleteMessages.end ()
-			&& (!it->second || it->second->IsExpired (now)))
+		if (it != m_IncompleteMessages.end () && (!it->second || it->second->IsExpired (now)))
 		{
 			LogPrint (eLogWarning, "SSU2: message ", msgID, " was not completed in ",
 				SSU2_INCOMPLETE_MESSAGES_CLEANUP_TIMEOUT, " seconds, deleted");
@@ -3826,8 +3831,7 @@ namespace transport
 		memcpy (&msgID, buf + 1, 4);
 		const auto now = i2p::util::GetSecondsSinceEpoch ();
 		auto it = m_IncompleteMessages.find (msgID);
-		if (it != m_IncompleteMessages.end ()
-			&& (!it->second || it->second->IsExpired (now)))
+		if (it != m_IncompleteMessages.end () && (!it->second || it->second->IsExpired (now)))
 		{
 			LogPrint (eLogWarning, "SSU2: message ", msgID, " was not completed in ",
 				SSU2_INCOMPLETE_MESSAGES_CLEANUP_TIMEOUT, " seconds, deleted");
@@ -3948,10 +3952,8 @@ namespace transport
 			LogPrint (eLogWarning, "SSU2: RelayRequest length ", len, " does not match endpoint/signature");
 			return;
 		}
-		auto sendRelayResponse = [this, nonce] (SSU2RelayResponseCode code)
-		{
-			SendRelayResponse (code, nonce, {}, nullptr);
-		};
+		auto sendRelayResponse
+			= [this, nonce] (SSU2RelayResponseCode code) { SendRelayResponse (code, nonce, { }, nullptr); };
 		auto session = m_Server.FindRelaySession (relayTag);
 		if (!session)
 		{
@@ -4189,7 +4191,7 @@ namespace transport
 	void SSU2Session::SendRelayResponse (SSU2RelayResponseCode code, uint32_t nonce,
 		const boost::asio::ip::udp::endpoint & ep, std::shared_ptr<const i2p::data::RouterInfo::Address> addr)
 	{
-		std::array<uint8_t, 28> fields {};
+		std::array<uint8_t, 28> fields { };
 		htobe32buf (fields.data (), nonce);
 		htobe32buf (fields.data () + 4, static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ()));
 		fields[8] = 2;
@@ -4207,9 +4209,7 @@ namespace transport
 		const auto purpose = accept ? Purpose::CharlieAccept : code >= 64 ? Purpose::CharlieReject : Purpose::BobReject;
 		SignControl (purpose, nullptr, { fields.data (), 10 + size },
 			[code, nonce, ep, addr] (SSU2Session & self, std::span<const uint8_t> bytes)
-			{
-				self.FinishRelayResponse (code, nonce, ep, addr, bytes);
-			});
+			{ self.FinishRelayResponse (code, nonce, ep, addr, bytes); });
 	}
 
 	void SSU2Session::FinishRelayResponse (SSU2RelayResponseCode code, uint32_t nonce,
@@ -4361,8 +4361,7 @@ namespace transport
 			// source IP, like Java EstablishmentManager.receiveHolePunch().
 			// The source port wins if it differs behind a symmetric NAT.
 			boost::asio::ip::udp::endpoint signedEndpoint;
-			if (!ExtractEndpoint (buf + 12, csz, signedEndpoint)
-				|| !IsValidPeerTestEndpoint (signedEndpoint)
+			if (!ExtractEndpoint (buf + 12, csz, signedEndpoint) || !IsValidPeerTestEndpoint (signedEndpoint)
 				|| signedEndpoint.address () != m_RemoteEndpoint.address ()
 				|| !IsValidPeerTestEndpoint (m_RemoteEndpoint))
 			{
@@ -4386,8 +4385,8 @@ namespace transport
 			const auto now = i2p::util::GetSecondsSinceEpoch ();
 			const int timeout
 				= role == eSSU2RelayRoleAlice ? SSU2_RELAY_NONCE_EXPIRATION_ALICE : SSU2_RELAY_NONCE_EXPIRATION_BOB;
-			const bool expired = now < it->second.timestamp
-				|| now > it->second.timestamp + static_cast<uint64_t> (timeout);
+			const bool expired
+				= now < it->second.timestamp || now > it->second.timestamp + static_cast<uint64_t> (timeout);
 			m_RelaySessions.erase (it);
 			if (expired)
 			{
@@ -4500,15 +4499,13 @@ namespace transport
 							relaySession->Done ();
 							return;
 						}
-						const bool familyMatches = !targetAddress
-							|| targetAddress->IsV4 () == targetAddress->IsV6 ()
+						const bool familyMatches = !targetAddress || targetAddress->IsV4 () == targetAddress->IsV6 ()
 							|| endpoint.address ().is_v4 () == targetAddress->IsV4 ();
 						if (!familyMatches || !IsValidPeerTestEndpoint (endpoint)
 							|| !m_Server.IsSupported (endpoint.address ())
 							|| endpoint.address () == GetRemoteEndpoint ().address ())
 						{
-							LogPrint (
-								eLogWarning, "SSU2: RelayResponse invalid endpoint ", endpoint, " from Charlie");
+							LogPrint (eLogWarning, "SSU2: RelayResponse invalid endpoint ", endpoint, " from Charlie");
 							relaySession->Done ();
 							return;
 						}
@@ -4576,8 +4573,8 @@ namespace transport
 						const bool supported = endpointValid && m_Server.IsSupported (ep.address ());
 						// This endpoint is where Charlie will send msg 5, so
 						// it must be routable, supported and not blocked.
-						if (AllowSSU2PeerTestTarget (endpointValid, supported,
-								endpointValid && i2p::data::IsBlockedAddress (ep.address ()))
+						if (AllowSSU2PeerTestTarget (
+								endpointValid, supported, endpointValid && i2p::data::IsBlockedAddress (ep.address ()))
 							&& addr && i2p::context.GetRouterInfo ().IsSSU2PeerTesting (ep.address ().is_v4 ()))
 						{
 							if (!m_Server.IsConnectedRecently (ep)) // no alive hole punch
@@ -4595,12 +4592,11 @@ namespace transport
 										m_Server, 0, htobe64 (((uint64_t)nonce << 32) | nonce));
 									session->SetRemoteEndpoint (ep); // might be different
 									if (m_Server.AddSession (session))
-										session->SendPeerTest (
-											5, newSignedData.data (), newSignedData.size (), addr);
+										session->SendPeerTest (5, newSignedData.data (), newSignedData.size (), addr);
 									else
 									{
-										LogPrint (eLogWarning,
-											"SSU2: Could not register PeerTest session for nonce ", nonce);
+										LogPrint (
+											eLogWarning, "SSU2: Could not register PeerTest session for nonce ", nonce);
 										code = eSSU2PeerTestCodeCharlieLimitExceeded;
 									}
 								}
@@ -4648,9 +4644,8 @@ namespace transport
 		if (asz != 6 && asz != 18) return eSSU2PeerTestCodeBobSignatureFailure;
 		const size_t fieldsLen = 10 + asz;
 		const size_t sigLen = alice->GetSignatureLen ();
-		if (sigLen == 0 || signedData.size () != fieldsLen + sigLen)
-			return eSSU2PeerTestCodeBobSignatureFailure;
-		std::array<uint8_t, 32 + 10 + 18> payload {};
+		if (sigLen == 0 || signedData.size () != fieldsLen + sigLen) return eSSU2PeerTestCodeBobSignatureFailure;
+		std::array<uint8_t, 32 + 10 + 18> payload { };
 		memcpy (payload.data (), bob.data (), bob.len);
 		memcpy (payload.data () + 32, signedData.data (), fieldsLen);
 		const auto & aliceHash = alice->GetIdentHash ();
@@ -4787,7 +4782,7 @@ namespace transport
 			// identity so no netDb or disk lookup is needed here.
 			const auto localIdentity = i2p::context.GetIdentity ();
 			const i2p::data::IdentHash bobHash
-				= localIdentity ? localIdentity->GetIdentHash () : i2p::data::IdentHash {};
+				= localIdentity ? localIdentity->GetIdentHash () : i2p::data::IdentHash { };
 			const auto verification = VerifySSU2PeerTestMsg1 (
 				msg, remoteIdentity, bobHash, { buf + offset, len - offset }, i2p::util::GetSecondsSinceEpoch ());
 			if (verification != eSSU2PeerTestCodeAccept)
@@ -4886,11 +4881,9 @@ namespace transport
 			const auto tail = offset + length;
 			if (len - tail > 512) return;
 			SignControl (Purpose::CharlieTest, buf + 3, { buf + offset, length },
-				[nonce, alice = i2p::data::IdentHash (buf + 3), original = std::vector<uint8_t> (buf + tail, buf + len)]
-				(SSU2Session & self, std::span<const uint8_t> fields)
-				{
-					self.ReplyToPeerTest (nonce, alice, fields, original);
-				});
+				[nonce, alice = i2p::data::IdentHash (buf + 3),
+					original = std::vector<uint8_t> (buf + tail, buf + len)] (SSU2Session & self,
+					std::span<const uint8_t> fields) { self.ReplyToPeerTest (nonce, alice, fields, original); });
 			break;
 		}
 		case 3: // Bob from Charlie
@@ -5009,8 +5002,7 @@ namespace transport
 											session->Done ();
 											return;
 										}
-										if (!session->IsConnectedRecently ()
-											&& !m_Server.IsForcedFirewalled (v4))
+										if (!session->IsConnectedRecently () && !m_Server.IsForcedFirewalled (v4))
 											SetRouterStatus (eRouterStatusOK);
 										session->SetCharlieEndpoint (charlieEndpoint);
 										// send msg 6 immediately
@@ -5464,16 +5456,14 @@ namespace transport
 								// Packet numbers are uint32. Do not round-trip them
 								// through int: values above INT_MAX would wrap.
 								const uint32_t acks = receivedZero
-									? ((m_ReceivePacketNum >= (uint32_t)SSU2_MAX_NUM_ACNT)
-											  ? (uint32_t)SSU2_MAX_NUM_ACNT
-											  : m_ReceivePacketNum + 1)
+									? ((m_ReceivePacketNum >= (uint32_t)SSU2_MAX_NUM_ACNT) ? (uint32_t)SSU2_MAX_NUM_ACNT
+																						   : m_ReceivePacketNum + 1)
 									: 0;
 								// A nacks=0 range is still required when the
 								// contiguous received block directly borders the
 								// lowest out-of-sequence packet; omitting it left
 								// the contiguous block unacknowledged.
-								if ((nacks64 || acks)
-									&& numPackets + nacks64 + acks <= SSU2_MAX_NUM_ACK_PACKETS)
+								if ((nacks64 || acks) && numPackets + nacks64 + acks <= SSU2_MAX_NUM_ACK_PACKETS)
 								{
 									m_Ranges[numRanges * 2] = (uint8_t)nacks64;
 									m_Ranges[numRanges * 2 + 1] = (uint8_t)acks;
@@ -5588,8 +5578,6 @@ namespace transport
 		return payloadSize + 3;
 	}
 
-
-
 	size_t SSU2Session::CreatePeerTestBlock (uint8_t * buf, size_t len, uint8_t msg, SSU2PeerTestCode code,
 		const uint8_t * routerHash, const uint8_t * signedData, size_t signedDataLen)
 	{
@@ -5611,8 +5599,6 @@ namespace transport
 		if (signedDataLen) memcpy (buf + offset, signedData, signedDataLen);
 		return payloadSize + 3;
 	}
-
-
 
 	size_t SSU2Session::CreateTerminationBlock (uint8_t * buf, size_t len)
 	{
@@ -5871,7 +5857,7 @@ namespace transport
 			AdjustMaxPayloadSize ();
 			m_PathMtu.Reset (m_MaxPayloadSize, endpoint.address ().is_v6 (), GetVersion (), m_SendPacketNum, true);
 			m_MaxPayloadSize = m_PathMtu.Current ();
-			m_Congestion = SSU2ByteWindow {};
+			m_Congestion = SSU2ByteWindow { };
 			m_WindowSize = SSU2_MIN_WINDOW_SIZE;
 		}
 		else

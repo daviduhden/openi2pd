@@ -20,9 +20,15 @@ namespace i2p::transport
 class StreamHandle
 {
 public:
-	explicit StreamHandle (int fd = -1) noexcept : m_Fd (fd) {}
+	explicit StreamHandle (int fd = -1) noexcept
+		: m_Fd (fd)
+	{
+	}
 	StreamHandle (const StreamHandle &) = delete;
-	StreamHandle (StreamHandle && other) noexcept : m_Fd (other.Release ()) {}
+	StreamHandle (StreamHandle && other) noexcept
+		: m_Fd (other.Release ())
+	{
+	}
 	StreamHandle & operator= (StreamHandle other) noexcept
 	{
 		std::swap (m_Fd, other.m_Fd);
@@ -37,6 +43,7 @@ public:
 	int Get () const noexcept { return m_Fd; }
 	/// Transfer ownership to the caller.
 	int Release () noexcept { return std::exchange (m_Fd, -1); }
+
 private:
 	int m_Fd;
 };

@@ -326,8 +326,7 @@ namespace transport
 	 * acknowledging higher packets, so the header acnt check alone is not
 	 * sufficient for handshake completion.
 	 */
-	constexpr bool IsSSU2AckRangeCoveringPacketZero (
-		uint32_t firstPacketNum, uint32_t lastPacketNum, uint32_t acks)
+	constexpr bool IsSSU2AckRangeCoveringPacketZero (uint32_t firstPacketNum, uint32_t lastPacketNum, uint32_t acks)
 	{
 		return acks != 0 && firstPacketNum == 0 && lastPacketNum >= firstPacketNum;
 	}
@@ -773,8 +772,7 @@ namespace transport
 	 * required. Normal data, ACKs and immediate-ACK keepalives return
 	 * false and keep their existing activity accounting.
 	 */
-	inline bool IsSSU2FirewallPingPayload (
-		SSU2SessionState state, const uint8_t * buf, size_t len, uint8_t flags)
+	inline bool IsSSU2FirewallPingPayload (SSU2SessionState state, const uint8_t * buf, size_t len, uint8_t flags)
 	{
 		if (state != eSSU2SessionStateEstablished) return false;
 		if (flags & SSU2_FLAG_IMMEDIATE_ACK_REQUESTED) return false;
@@ -894,8 +892,8 @@ namespace transport
 		bool IsExpired (uint64_t nowSeconds) const noexcept
 		{
 			return firstFragmentInsertTime != 0
-				&& nowSeconds > static_cast<uint64_t> (firstFragmentInsertTime)
-						+ SSU2_INCOMPLETE_MESSAGES_CLEANUP_TIMEOUT;
+				&& nowSeconds
+				> static_cast<uint64_t> (firstFragmentInsertTime) + SSU2_INCOMPLETE_MESSAGES_CLEANUP_TIMEOUT;
 		}
 
 		bool AttachNextFragment (const uint8_t * fragment, size_t fragmentSize); // false on size overflow
@@ -1022,8 +1020,8 @@ namespace transport
 			if (m_Start && now - *m_Start <= std::chrono::seconds (5) && mtu && rttMs > 0 && rttMs < 60000)
 			{
 				const auto estimate = m_Rate * static_cast<uint64_t> (rttMs) / 1000 / mtu;
-				target = std::clamp<size_t> (static_cast<size_t> (std::min<uint64_t> (estimate, SSU2_MAX_WINDOW_SIZE)),
-					target, m_Limit * 3 / 4);
+				target = std::clamp<size_t> (
+					static_cast<size_t> (std::min<uint64_t> (estimate, SSU2_MAX_WINDOW_SIZE)), target, m_Limit * 3 / 4);
 			}
 			m_Credit = 0;
 			m_Threshold = m_Limit = std::max (SSU2_MIN_WINDOW_SIZE, target);
@@ -1141,6 +1139,7 @@ namespace transport
 		friend struct SSU2CloseTestAccess;
 		friend struct SSU2PeerTestTestAccess;
 		friend struct SSU2ReassemblyTestAccess;
+
 	protected:
 		/// First 16 bytes of an SSU2 long header, in wire order. `connID` is
 		/// the destination connection ID, `packetNum`/`type` follow, then
@@ -1382,9 +1381,9 @@ namespace transport
 		// Send to an explicit endpoint without publishing a migration.
 		// recordActivity=false preserves session activity/byte counters
 		// for firewall keepalive pings while still using server budget.
-		bool SendDataTo (const boost::asio::ip::udp::endpoint & to, const uint8_t * buf, size_t len,
-			uint8_t flags = 0, uint32_t * packetNum = nullptr, const SSU2SentPacket * retry = nullptr,
-			bool granted = false, bool recordActivity = true);
+		bool SendDataTo (const boost::asio::ip::udp::endpoint & to, const uint8_t * buf, size_t len, uint8_t flags = 0,
+			uint32_t * packetNum = nullptr, const SSU2SentPacket * retry = nullptr, bool granted = false,
+			bool recordActivity = true);
 		struct WaitingPacket
 		{
 			std::shared_ptr<SSU2SentPacket> packet;
@@ -1436,18 +1435,17 @@ namespace transport
 		size_t CreateRelayIntroBlock (uint8_t * buf, size_t len, const uint8_t * introData, size_t introDataLen);
 		using Purpose = i2p::data::SSU2SignatureInput::Purpose;
 		using SignedControl = std::function<void (SSU2Session &, std::span<const uint8_t>)>;
-		bool SignControl (Purpose purpose, const uint8_t * other, std::span<const uint8_t> fields,
-			SignedControl complete);
-		void SendRelayResponse (SSU2RelayResponseCode code, uint32_t nonce,
-			const boost::asio::ip::udp::endpoint & ep, std::shared_ptr<const i2p::data::RouterInfo::Address> addr);
-		void FinishRelayResponse (SSU2RelayResponseCode code, uint32_t nonce,
-			const boost::asio::ip::udp::endpoint & ep, std::shared_ptr<const i2p::data::RouterInfo::Address> addr,
-			std::span<const uint8_t> signedFields);
-		void FinishIntroduction (const std::shared_ptr<SSU2Session> & session, uint32_t nonce,
-			std::span<const uint8_t> signedFields);
+		bool SignControl (
+			Purpose purpose, const uint8_t * other, std::span<const uint8_t> fields, SignedControl complete);
+		void SendRelayResponse (SSU2RelayResponseCode code, uint32_t nonce, const boost::asio::ip::udp::endpoint & ep,
+			std::shared_ptr<const i2p::data::RouterInfo::Address> addr);
+		void FinishRelayResponse (SSU2RelayResponseCode code, uint32_t nonce, const boost::asio::ip::udp::endpoint & ep,
+			std::shared_ptr<const i2p::data::RouterInfo::Address> addr, std::span<const uint8_t> signedFields);
+		void FinishIntroduction (
+			const std::shared_ptr<SSU2Session> & session, uint32_t nonce, std::span<const uint8_t> signedFields);
 		void FinishPeerTest (uint32_t nonce, std::span<const uint8_t> signedFields);
-		void ReplyToPeerTest (uint32_t nonce, const i2p::data::IdentHash & alice,
-			std::span<const uint8_t> signedFields, std::span<const uint8_t> original);
+		void ReplyToPeerTest (uint32_t nonce, const i2p::data::IdentHash & alice, std::span<const uint8_t> signedFields,
+			std::span<const uint8_t> original);
 		size_t CreateTerminationBlock (uint8_t * buf, size_t len);
 
 	private:

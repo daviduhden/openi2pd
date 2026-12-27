@@ -65,7 +65,7 @@ namespace transport
 
 	private:
 		static constexpr size_t Slot (bool udp, bool ipv6) { return (udp ? 2 : 0) + (ipv6 ? 1 : 0); }
-		std::array<std::array<std::atomic<uint64_t>, 4>, 4> m_Last {};
+		std::array<std::array<std::atomic<uint64_t>, 4>, 4> m_Last { };
 	};
 
 	/// Shared by the two transport implementations in the core.
@@ -137,7 +137,10 @@ namespace transport
 	/// Transport executors acknowledge only their own retirements.
 	struct BanRetirement
 	{
-		explicit BanRetirement (uint64_t id) : ticket (id) {}
+		explicit BanRetirement (uint64_t id)
+			: ticket (id)
+		{
+		}
 		const uint64_t ticket;
 		uint64_t admitted = 0;
 		std::atomic<uint64_t> closed { 0 };

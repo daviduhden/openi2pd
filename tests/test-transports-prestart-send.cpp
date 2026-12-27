@@ -47,7 +47,7 @@ struct OperationLatencyTestAccess
 	{
 		using namespace std::chrono_literals;
 		OperationLatency latency;
-		const auto t = OperationLatency::Clock::time_point {} + 10min;
+		const auto t = OperationLatency::Clock::time_point { } + 10min;
 		const auto empty = latency.Read (t);
 		assert (!empty.wait.count && !empty.run.count);
 		for (unsigned i = 0; i < 100; ++i)
@@ -83,17 +83,17 @@ struct PeerLookupTestAccess
 			unsigned ticks = 0;
 			auto tick = [&ticks] (Transports &, const boost::system::error_code &) { ++ticks; };
 			auto oldTimer = manager.BindRunTimer (tick);
-			oldTimer ({});
+			oldTimer ({ });
 			assert (ticks == 1);
 			manager.m_IsRunning.store (false);
-			oldTimer ({});
+			oldTimer ({ });
 			++manager.m_RunGeneration;
 			manager.m_IsRunning.store (true);
-			oldTimer ({});
+			oldTimer ({ });
 			auto newTimer = manager.BindRunTimer (tick);
 			newTimer (boost::asio::error::operation_aborted);
 			assert (ticks == 1);
-			newTimer ({});
+			newTimer ({ });
 			assert (ticks == 2);
 			manager.m_PeerEvents = std::make_shared<Transports::PeerEventTarget> (manager);
 			i2p::data::IdentHash ident;
@@ -130,7 +130,11 @@ struct PeerLookupTestAccess
 			auto failed = manager.MakeLookupCompletion (ident, second);
 			unsigned drops = 0;
 			auto delayed = i2p::NewI2NPMessage ();
-			delayed->onDrop = [&] { assert (!manager.GetNumPeers ()); ++drops; };
+			delayed->onDrop = [&]
+			{
+				assert (!manager.GetNumPeers ());
+				++drops;
+			};
 			second->delayedMessages.push_back (delayed);
 			failed (nullptr);
 			failed (nullptr);
@@ -167,7 +171,7 @@ struct PeerLookupTestAccess
 			if (server.GetService ().stopped ()) server.GetService ().restart ();
 			auto incoming = std::make_shared<NTCP2Session> (server);
 			incoming->SetRemoteIdentity (remote);
-			manager.HandlePeerConnected (incoming, {});
+			manager.HandlePeerConnected (incoming, { });
 			assert (!manager.InspectBan (ident).Complete () && !manager.GetNumPeers ());
 			assert (server.GetService ().poll () && incoming->IsTerminated ());
 			assert (manager.InspectBan (ident).Complete () && manager.InspectBan (ident).closed == 3);
@@ -188,7 +192,7 @@ struct PeerLookupTestAccess
 			auto successor = std::make_shared<Peer> (nullptr, 3);
 			manager.m_Peers[ident] = successor;
 			manager.HandlePeerDisconnected (tcp);
-			manager.HandlePeerConnected (udp, {});
+			manager.HandlePeerConnected (udp, { });
 			assert (manager.m_Peers.at (ident) == successor && successor->sessions.empty ());
 			assert (manager.BanRouter (ident) == Result::Scheduled);
 			auto replacement = std::make_shared<Peer> (nullptr, 4);
@@ -228,7 +232,12 @@ struct EphemeralSupplierTestAccess
 	{
 		using Pair = i2p::crypto::X25519Keys;
 		static unsigned attempts = 0;
-		assert (!X25519KeysPairSupplier::Generate ([] (Pair &) { ++attempts; return false; }));
+		assert (!X25519KeysPairSupplier::Generate (
+			[] (Pair &)
+			{
+				++attempts;
+				return false;
+			}));
 		assert (attempts == 4);
 		assert (!X25519KeysPairSupplier::Generate ([] (Pair &) { return true; }));
 		std::shared_ptr<Pair> retained;
@@ -432,7 +441,12 @@ void CheckPeerTestSelections ()
 		for (unsigned round = 1; round <= 2; ++round)
 		{
 			unsigned calls = 0;
-			assert (!selections.Run (v4, [&] { ++calls; return false; }));
+			assert (!selections.Run (v4,
+				[&]
+				{
+					++calls;
+					return false;
+				}));
 			assert (calls == 5 && selections.Exhausted (v4) == round);
 		}
 		// An eligible first or last candidate preserves all attempts
@@ -463,7 +477,7 @@ void CheckConnectivityEvidence ()
 	Evidence evidence;
 	Evidence::Link link { true, true, false, true, false, 1, eRouterStatusOK, eRouterErrorNone, Mapping::Seen };
 	const auto generation = evidence.Generation ();
-	const auto now = Evidence::Clock::time_point {} + 1h;
+	const auto now = Evidence::Clock::time_point { } + 1h;
 	assert (evidence.Explain (true, link, now) == Reason::Unknown);
 	evidence.Complete (generation, true, true, now);
 	evidence.Complete (generation, false, false, now);
@@ -593,8 +607,8 @@ int main ()
 	using History = i2p::transport::TrafficHistory;
 	{
 		History history;
-		History::Clock::time_point now {};
-		History::Totals totals {};
+		History::Clock::time_point now { };
+		History::Totals totals { };
 		history.Sample (totals, now);
 		for (int i = 0; i < 480; ++i)
 		{
@@ -615,15 +629,15 @@ int main ()
 		History sample;
 		constexpr int64_t day = 86400;
 		constexpr int64_t epoch = 19723 * day;
-		const History::Clock::time_point origin {};
+		const History::Clock::time_point origin { };
 		assert (!sample.ArchiveSnapshot () && !sample.ArchiveRecord ());
-		sample.Sample ({}, origin, {}, {}, epoch);
-		assert (sample.EnableArchive ({}, epoch));
+		sample.Sample ({ }, origin, { }, { }, epoch);
+		assert (sample.EnableArchive ({ }, epoch));
 		assert (!sample.ArchiveRecord ());
 		for (int64_t tick = 5; tick <= day; tick += 5)
 		{
 			const auto n = static_cast<uint64_t> (tick);
-			sample.Sample ({ n, n * 2, n * 3 }, origin + std::chrono::seconds (tick), {}, {}, epoch + tick);
+			sample.Sample ({ n, n * 2, n * 3 }, origin + std::chrono::seconds (tick), { }, { }, epoch + tick);
 		}
 		const auto pages = sample.ArchiveSnapshot ();
 		assert (pages && (*pages)[0].Encode (0).ends_with ("-,1,1,1,1"));
@@ -643,18 +657,18 @@ int main ()
 		assert (!restored.EnableArchive (input.substr (1), epoch));
 		(*record)[8] = 0;
 		assert (!restored.EnableArchive (input, epoch + day));
-		sample.Sample ({}, origin + std::chrono::seconds (day + 1), {}, {}, epoch + day - 1);
+		sample.Sample ({ }, origin + std::chrono::seconds (day + 1), { }, { }, epoch + day - 1);
 		assert (!sample.ArchiveRecord ());
 		sample.Reset ();
 		assert (!sample.ArchiveSnapshot ());
 	}
 	History history;
-	const History::Clock::time_point start {};
+	const History::Clock::time_point start { };
 	for (int64_t tick = 0; tick <= 3600; ++tick)
 	{
 		const auto t = static_cast<uint64_t> (tick);
 		history.ObserveTunnel (tick % 2 ? 3000 : 5000);
-		history.Sample ({ t, t * 7, t * 3 }, start + std::chrono::seconds (tick), 0, {});
+		history.Sample ({ t, t * 7, t * 3 }, start + std::chrono::seconds (tick), 0, { });
 	}
 	const auto before = history.Snapshot ();
 	for (const auto & page : before)

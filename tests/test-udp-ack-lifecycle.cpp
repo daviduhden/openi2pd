@@ -38,9 +38,7 @@ struct TunnelInventoryTestAccess
 			auto & current = tls.m_ServerTunnels[key];
 			assert (tls.BackendTLSStatus (std::string (32, '0')).empty ());
 			auto installServer = [&]
-			{
-				current = std::make_shared<I2PServerTunnel> ("site", "127.0.0.1", 8080, destination, 1, false);
-			};
+			{ current = std::make_shared<I2PServerTunnel> ("site", "127.0.0.1", 8080, destination, 1, false); };
 			installServer ();
 			const auto ticket = tls.TunnelInventory ().at (0).ticket;
 			assert (tls.BackendTLSStatus (ticket) == "backend|off|idle");
@@ -104,8 +102,8 @@ struct TunnelInventoryTestAccess
 			auto & io = destination->GetService ();
 			auto makeDestination = [&]
 			{
-				auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
-					i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+				auto keys = i2p::data::PrivateKeys::CreateRandomKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
+					i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 				return std::make_shared<ClientDestination> (io, keys, false);
 			};
 			auto addServer = [&] (const char * name)
@@ -123,8 +121,8 @@ struct TunnelInventoryTestAccess
 			batch.m_ClientForwards[occupied] = std::make_shared<I2PUDPClientTunnel> (
 				"b", "unused.i2p", occupied, b, 1, false, i2p::datagram::eDatagramV3);
 			const auto snapshot = batch.TunnelInventory ();
-			const std::array<std::string_view, 3> group {
-				snapshot.at (0).ticket, snapshot.at (1).ticket, snapshot.at (2).ticket };
+			const std::array<std::string_view, 3> group { snapshot.at (0).ticket, snapshot.at (1).ticket,
+				snapshot.at (2).ticket };
 			auto d = addServer ("d");
 			assert (batch.ApplyTunnelBatch (group, Action::Start) == "afa");
 			assert (batch.ApplyTunnelBatch (group, Action::Start) == "sss");
@@ -145,8 +143,8 @@ struct TunnelInventoryTestAccess
 		auto & firstOwner = registry.m_ServerForwards.at (key);
 		const auto single = registry.TunnelInventory ().at (0);
 		const auto peerKey = std::make_pair (destination->GetIdentHash (), 2);
-		auto secondOwner = std::make_shared<I2PUDPServerTunnel> ("z", destination,
-			address_v4::loopback (), udp::endpoint (address_v4::loopback (), 2), 2, false);
+		auto secondOwner = std::make_shared<I2PUDPServerTunnel> (
+			"z", destination, address_v4::loopback (), udp::endpoint (address_v4::loopback (), 2), 2, false);
 		registry.m_ServerForwards[peerKey] = secondOwner;
 		const auto pair = registry.TunnelInventory ();
 		assert (pair.size () == 2 && pair[0].controllable && pair[1].controllable);
@@ -178,7 +176,7 @@ struct TunnelInventoryTestAccess
 		// An unrelated raw slot blocks both acquisitions. Releasing
 		// the conflict must suffice for a clean subsequent start.
 		auto datagrams = destination->CreateDatagramDestination (false);
-		auto conflict = datagrams->SetRawReceiver ([] (auto...) {}, 1);
+		auto conflict = datagrams->SetRawReceiver ([] (auto...) { }, 1);
 		assert (!registry.SetTunnelState (registry.TunnelInventory ().at (0).ticket, true));
 		assert (conflict && conflict.Reset ());
 		assert (registry.SetTunnelState (registry.TunnelInventory ().at (0).ticket, true));
@@ -562,18 +560,17 @@ static void TestStreamrSubscriptions ()
 	using namespace std::chrono_literals;
 	using Table = i2p::client::StreamrSubscriptions;
 	Table table;
-	const Table::Clock::time_point now {};
-	i2p::data::IdentHash peer {};
+	const Table::Clock::time_point now { };
+	i2p::data::IdentHash peer { };
 	const std::array<uint8_t, 1> subscribe { 0 }, remove { 1 }, invalid { 2 };
 	Table limited (1);
 	assert (limited.Apply (peer, 1, subscribe, now));
 	assert (!limited.Apply (peer, 2, subscribe, now));
 	assert (limited.Apply (peer, 2, subscribe, now + 61s));
-	assert (!table.Apply (peer, 1, {}, now));
+	assert (!table.Apply (peer, 1, { }, now));
 	assert (!table.Apply (peer, 1, invalid, now));
 	assert (!table.Apply (peer, 0, subscribe, now));
-	for (uint16_t port = 1; port <= 10; ++port)
-		assert (table.Apply (peer, port, subscribe, now));
+	for (uint16_t port = 1; port <= 10; ++port) assert (table.Apply (peer, port, subscribe, now));
 	assert (!table.Apply (peer, 11, subscribe, now));
 	assert (table.Apply (peer, 2, remove, now));
 	assert (!table.Apply (peer, 2, remove, now));

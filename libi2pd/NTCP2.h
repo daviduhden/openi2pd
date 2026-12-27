@@ -132,8 +132,7 @@ namespace transport
 		if (v6.is_v4_mapped ())
 			return boost::asio::ip::address_v4 (
 				boost::asio::ip::address_v4::bytes_type { bytes[12], bytes[13], bytes[14], bytes[15] });
-		if (bytes[0] == 0x02 || bytes[0] == 0x03)
-			return boost::asio::ip::address_v6 (bytes);
+		if (bytes[0] == 0x02 || bytes[0] == 0x03) return boost::asio::ip::address_v6 (bytes);
 		for (size_t i = 8; i < bytes.size (); ++i) bytes[i] = 0;
 		return boost::asio::ip::address_v6 (bytes);
 	}
@@ -343,15 +342,13 @@ namespace transport
 			const size_t headerOffset = m_Offset;
 			// Establish the frame's minimum size before subtracting
 			// the header width or forming a view at the cursor.
-			if (m_Payload.size () < NTCP2_BLOCK_HEADER_SIZE
-				|| m_Offset > m_Payload.size () - NTCP2_BLOCK_HEADER_SIZE)
+			if (m_Payload.size () < NTCP2_BLOCK_HEADER_SIZE || m_Offset > m_Payload.size () - NTCP2_BLOCK_HEADER_SIZE)
 				return i2p::unexpected (NTCP2BlockError::TruncatedHeader);
 			const auto header = m_Payload.subspan (m_Offset).first<NTCP2_BLOCK_HEADER_SIZE> ();
 			m_LastType = header[0];
 			m_LastSize = (static_cast<size_t> (header[1]) << 8) | header[2];
 			m_Offset += NTCP2_BLOCK_HEADER_SIZE;
-			if (m_LastSize > m_Payload.size () - m_Offset)
-				return i2p::unexpected (NTCP2BlockError::LengthOverflow);
+			if (m_LastSize > m_Payload.size () - m_Offset) return i2p::unexpected (NTCP2BlockError::LengthOverflow);
 			const auto payload = m_Payload.subspan (m_Offset, m_LastSize);
 			m_Offset += m_LastSize;
 			return NTCP2Block { m_LastType, headerOffset, payload };
@@ -495,7 +492,10 @@ namespace transport
 	public:
 		using Direct = boost::asio::ip::tcp::socket;
 		using executor_type = Direct::executor_type;
-		explicit NTCP2Stream (boost::asio::io_context & service) : m_Direct (service) {}
+		explicit NTCP2Stream (boost::asio::io_context & service)
+			: m_Direct (service)
+		{
+		}
 		Direct & Socket () { return m_Direct; }
 		executor_type get_executor () noexcept { return m_Direct.get_executor (); }
 
@@ -516,8 +516,7 @@ namespace transport
 #endif
 		}
 
-		template<typename Buffers, typename Handler>
-		void async_read_some (const Buffers & buffers, Handler && handler)
+		template <typename Buffers, typename Handler> void async_read_some (const Buffers & buffers, Handler && handler)
 		{
 #if defined(__linux__) && defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
 			if (m_Local)
@@ -529,7 +528,7 @@ namespace transport
 			m_Direct.async_read_some (buffers, std::forward<Handler> (handler));
 		}
 
-		template<typename Buffers, typename Handler>
+		template <typename Buffers, typename Handler>
 		void async_write_some (const Buffers & buffers, Handler && handler)
 		{
 #if defined(__linux__) && defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
@@ -655,8 +654,8 @@ namespace transport
 
 		// establish
 		using HandshakeHandler = void (NTCP2Session::*) (const boost::system::error_code &, size_t);
-		void TransferHandshake (bool inbound, const HandshakeContext & handshake,
-			boost::asio::mutable_buffer buffer, HandshakeHandler handler);
+		void TransferHandshake (bool inbound, const HandshakeContext & handshake, boost::asio::mutable_buffer buffer,
+			HandshakeHandler handler);
 		void SendSessionRequest (const HandshakeContext & handshake);
 		void SendSessionCreated (const HandshakeContext & handshake);
 		void SendSessionConfirmed (const HandshakeContext & handshake);
@@ -901,7 +900,11 @@ namespace transport
 		{
 			NTCP2Server & server;
 			boost::asio::steady_timer timer;
-			explicit StreamRun (NTCP2Server & owner) : server (owner), timer (owner.GetService ()) {}
+			explicit StreamRun (NTCP2Server & owner)
+				: server (owner)
+				, timer (owner.GetService ())
+			{
+			}
 		};
 		struct StreamAttempt
 		{
@@ -911,8 +914,8 @@ namespace transport
 		void StartStreams ();
 		void ScheduleStreams ();
 		void DrainStreams ();
-		void ConnectStream (const std::shared_ptr<NTCP2Session> & conn,
-			const std::shared_ptr<boost::asio::steady_timer> & timer);
+		void ConnectStream (
+			const std::shared_ptr<NTCP2Session> & conn, const std::shared_ptr<boost::asio::steady_timer> & timer);
 		std::shared_ptr<StreamTransport> m_Stream;
 		std::shared_ptr<StreamRun> m_StreamRun;
 		std::map<uint64_t, StreamAttempt> m_StreamAttempts;

@@ -195,9 +195,8 @@ namespace transport
 		// from signed msg 4 and a fresh transition to msg 7.
 		// A recently contacted peer cannot prove inbound access.
 		const bool v4 = sender.address ().is_v4 ();
-		if ((previous == 0 || previous == 5) && m_MsgNumReceived == 7 &&
-			sender == m_CharlieEndpoint && !m_IsConnectedRecently &&
-			!GetServer ().IsForcedFirewalled (v4) && transports.IsOnline ())
+		if ((previous == 0 || previous == 5) && m_MsgNumReceived == 7 && sender == m_CharlieEndpoint
+			&& !m_IsConnectedRecently && !GetServer ().IsForcedFirewalled (v4) && transports.IsOnline ())
 			transports.m_Connectivity.Complete (m_LinkGeneration, v4, previous == 5);
 		return true;
 	}
@@ -290,8 +289,8 @@ namespace transport
 		}
 		if (msg <= m_MsgNumReceived)
 		{
-			LogPrint (eLogDebug, "SSU2: PeerTest msg num ", (int)msg, " received after ", m_MsgNumReceived,
-				". Ignored");
+			LogPrint (
+				eLogDebug, "SSU2: PeerTest msg num ", (int)msg, " received after ", m_MsgNumReceived, ". Ignored");
 			return;
 		}
 		size_t offset = 3; // points to signed data after msg + code + flag
@@ -478,8 +477,7 @@ namespace transport
 		memset (n, 0, 12);
 		GetServer ().ChaCha20 (h + 16, 16, addr->i, n, h + 16);
 		// send
-		const bool sent
-			= GetServer ().Send (header.buf, 16, h + 16, 16, payload, payloadSize, GetRemoteEndpoint ());
+		const bool sent = GetServer ().Send (header.buf, 16, h + 16, 16, payload, payloadSize, GetRemoteEndpoint ());
 		if (sent) UpdateNumSentBytes (payloadSize + 32);
 		return sent;
 	}
@@ -591,8 +589,7 @@ namespace transport
 		htobe16buf (payload + 1, 4);
 		htobe32buf (payload + 3, static_cast<uint32_t> ((i2p::util::GetMillisecondsSinceEpoch () + 500) / 1000));
 		size_t payloadSize = 7;
-		const size_t addressSize
-			= CreateAddressBlock (payload + payloadSize, GetMaxPayloadSize () - payloadSize, ep);
+		const size_t addressSize = CreateAddressBlock (payload + payloadSize, GetMaxPayloadSize () - payloadSize, ep);
 		if (!addressSize)
 		{
 			LogPrint (eLogError, "SSU2: HolePunch address block cannot be built");

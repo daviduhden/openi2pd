@@ -117,8 +117,8 @@ void TestNegotiatedPadding ()
 	assert ((policy.SendRange (4096, 1000) == Range { 0, 128 }));
 	// A default snapshot cannot distinguish preservation from reset.
 	policy = policy.Merge (extended);
-	assert (i2p::transport::ValidateNTCP2SessionConfirmedPayload (
-		shortOptions.data (), shortOptions.size (), ri, &policy));
+	assert (
+		i2p::transport::ValidateNTCP2SessionConfirmedPayload (shortOptions.data (), shortOptions.size (), ri, &policy));
 	assert ((policy.ReceiveRatios () == Range { 0, 0 }));
 	assert ((policy.SendRange (4096, 1000) == Range { 240, 256 }));
 	Payload absent;
@@ -168,10 +168,8 @@ void TestBlockReader ()
 		suffix[0] = eNTCP2BlkOptions;
 		suffix[1] = 0;
 		suffix[2] = 0;
-		for (size_t i = 0; i < trailing; ++i)
-			suffix[NTCP2_BLOCK_HEADER_SIZE + i] = 0xff;
-		NTCP2BlockReader afterBlock (
-			std::span<const uint8_t> (suffix.data (), NTCP2_BLOCK_HEADER_SIZE + trailing));
+		for (size_t i = 0; i < trailing; ++i) suffix[NTCP2_BLOCK_HEADER_SIZE + i] = 0xff;
+		NTCP2BlockReader afterBlock (std::span<const uint8_t> (suffix.data (), NTCP2_BLOCK_HEADER_SIZE + trailing));
 		assert (afterBlock.Next ());
 		const auto tail = afterBlock.Next ();
 		assert (!tail && tail.error () == NTCP2BlockError::TruncatedHeader);
@@ -242,8 +240,7 @@ int main ()
 
 		// Neither overload may retain a length from a previous frame.
 		payload.pop_back ();
-		assert (!i2p::transport::ValidateNTCP2SessionConfirmedPayload (
-			std::span<const uint8_t> (payload), riDataSize));
+		assert (!i2p::transport::ValidateNTCP2SessionConfirmedPayload (std::span<const uint8_t> (payload), riDataSize));
 		assert (riDataSize == 0);
 		riDataSize = 16;
 		assert (!Validate (payload, riDataSize));

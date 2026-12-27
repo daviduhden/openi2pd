@@ -41,8 +41,7 @@ namespace i2p
 {
 struct RouterPersistenceTestAccess
 {
-	static void InstallDelegated (
-		const data::PrivateKeys & keys, std::shared_ptr<data::RouterInfoSigner> signer)
+	static void InstallDelegated (const data::PrivateKeys & keys, std::shared_ptr<data::RouterInfoSigner> signer)
 	{
 		context.m_Keys = keys;
 		context.m_RouterSigner = std::move (signer);
@@ -73,7 +72,7 @@ struct SSU2CloseTestAccess
 			return true;
 		}
 		uint16_t Port (bool) const noexcept override { return 0; }
-		void Stop () override {}
+		void Stop () override { }
 	};
 
 	static void CheckSignatureDomains ()
@@ -83,7 +82,7 @@ struct SSU2CloseTestAccess
 		constexpr uint32_t now = 12345678;
 		std::array<uint8_t, 32> local { 3 };
 		for (auto kind : { Kind::RelayRequest, Kind::BobReject, Kind::CharlieReject, Kind::CharlieAccept,
-				Kind::AliceTest, Kind::CharlieTest })
+				 Kind::AliceTest, Kind::CharlieTest })
 		{
 			const bool request = kind == Kind::RelayRequest;
 			const bool peerTest = kind == Kind::AliceTest || kind == Kind::CharlieTest;
@@ -116,8 +115,7 @@ struct SSU2CloseTestAccess
 				{
 					version = candidate;
 					const auto forwarded = Input::Decode (kind, payload, local, now);
-					const bool accepted = kind == Kind::CharlieTest
-						&& IsSSU2OutOfSessionVersionAccepted (candidate);
+					const bool accepted = kind == Kind::CharlieTest && IsSSU2OutOfSessionVersionAccepted (candidate);
 					assert (forwarded.has_value () == accepted);
 					if (forwarded)
 						assert (!std::memcmp (forwarded->Payload ().data (), payload.data (), payload.size ()));
@@ -185,8 +183,8 @@ struct SSU2CloseTestAccess
 		server.AdjustTimeOffset (500, b);
 		assert (server.m_PendingTimeOffset == 500 && server.m_PendingTimeOffsetFrom == b);
 		server.AdjustTimeOffset (0, nullptr);
-		assert (server.m_PendingTimeOffset == 0 && !server.m_PendingTimeOffsetFrom
-			&& server.m_PendingTimeOffsetAt == 0);
+		assert (
+			server.m_PendingTimeOffset == 0 && !server.m_PendingTimeOffsetFrom && server.m_PendingTimeOffsetAt == 0);
 	}
 
 	static void CheckAckBlock ()
@@ -194,8 +192,8 @@ struct SSU2CloseTestAccess
 		SSU2Server server;
 		auto session = std::make_shared<SSU2Session> (server);
 		auto check = [&] (uint32_t receive, bool receivedZero, std::initializer_list<uint32_t> outOfSequence,
-						  bool hasBlock, uint32_t expectedThrough, uint8_t expectedAcnt,
-						  std::vector<std::pair<uint8_t, uint8_t>> expectedRanges)
+						 bool hasBlock, uint32_t expectedThrough, uint8_t expectedAcnt,
+						 std::vector<std::pair<uint8_t, uint8_t>> expectedRanges)
 		{
 			session->m_ReceivePacketNum = receive;
 			session->m_ReceivedPacketZero = receivedZero;
@@ -265,7 +263,10 @@ struct SSU2CloseTestAccess
 	{
 		struct KeySigner final : data::RouterInfoSigner
 		{
-			explicit KeySigner (const data::PrivateKeys & keys_) : keys (keys_) { }
+			explicit KeySigner (const data::PrivateKeys & keys_)
+				: keys (keys_)
+			{
+			}
 			bool Load (data::PrivateKeys &) override { return false; }
 			bool Sign (std::span<const uint8_t>, std::span<uint8_t>) noexcept override { return false; }
 			bool AllowsSSU2 () const noexcept override { return true; }
@@ -294,8 +295,8 @@ struct SSU2CloseTestAccess
 		const auto now = i2p::util::GetSecondsSinceEpoch ();
 		htobe32buf (payload.data () + 36, static_cast<uint32_t> (now));
 		payload[40] = 2;
-		const auto input = data::SSU2SignatureInput::Decode (data::SSU2SignatureInput::Purpose::BobReject, payload,
-			{ local.data (), local.len }, now);
+		const auto input = data::SSU2SignatureInput::Decode (
+			data::SSU2SignatureInput::Purpose::BobReject, payload, { local.data (), local.len }, now);
 		assert (input);
 		SSU2Server server;
 		server.m_SigningRun = std::make_shared<SSU2Server::SigningRun> ();
@@ -344,7 +345,7 @@ struct SSU2CloseTestAccess
 			assert (server.AddSession (session));
 			session->RequestTermination (eSSU2TerminationReasonIdleTimeout);
 			assert (session->GetState () == eSSU2SessionStateClosing);
-			uint8_t retry[12] {};
+			uint8_t retry[12] { };
 			assert (!session->SendData (retry, sizeof (retry)));
 			std::weak_ptr<SSU2Session> owner = session;
 			session.reset ();
@@ -356,7 +357,7 @@ struct SSU2CloseTestAccess
 		auto packet = [&] (uint64_t id, uint32_t number, uint8_t reason)
 		{
 			const auto & entry = server.m_Closing.at (id);
-			SSU2Session::Header header {};
+			SSU2Session::Header header { };
 			header.ll[0] = id;
 			htobe32buf (header.buf + 8, number);
 			header.h.type = eSSU2Data;
@@ -364,9 +365,9 @@ struct SSU2CloseTestAccess
 			plain[11] = reason;
 			uint8_t nonce[12];
 			CreateNonce (number, nonce);
-			std::array<uint8_t, 44> bytes {};
-			assert (server.AEADChaCha20Poly1305Encrypt (plain, sizeof (plain), header.buf, 16, entry.receive,
-				nonce, bytes.data () + 16, bytes.size () - 16));
+			std::array<uint8_t, 44> bytes { };
+			assert (server.AEADChaCha20Poly1305Encrypt (
+				plain, sizeof (plain), header.buf, 16, entry.receive, nonce, bytes.data () + 16, bytes.size () - 16));
 			header.ll[1] ^= CreateHeaderMask (entry.receive + 32, bytes.data () + bytes.size () - 12);
 			std::memcpy (bytes.data (), header.buf, 16);
 			return bytes;
@@ -394,8 +395,8 @@ struct SSU2CloseTestAccess
 			assert (header.ll[0] == 9999 && bufbe32toh (header.buf + 8) == 6 && header.h.type == eSSU2Data);
 			uint8_t plain[20], nonce[12];
 			CreateNonce (6, nonce);
-			assert (server.AEADChaCha20Poly1305Decrypt (wire->last.data () + 16, sizeof (plain), header.buf,
-				16, entry.send, nonce, plain, sizeof (plain)));
+			assert (server.AEADChaCha20Poly1305Decrypt (
+				wire->last.data () + 16, sizeof (plain), header.buf, 16, entry.send, nonce, plain, sizeof (plain)));
 			assert (plain[0] == eSSU2BlkAck && bufbe32toh (plain + 3) == 11);
 			assert (plain[8] == eSSU2BlkTermination && plain[19] == eSSU2TerminationReasonTerminationReceived);
 		}
@@ -467,16 +468,15 @@ struct SSU2CloseTestAccess
 			session->m_ReceivedPacketZero = false;
 			session->m_IsFirstReceivePacket = true;
 			std::fill (session->m_KeyDataSend, session->m_KeyDataSend + sizeof (session->m_KeyDataSend), 0x33);
-			std::fill (session->m_KeyDataReceive,
-				session->m_KeyDataReceive + sizeof (session->m_KeyDataReceive), 0x44);
+			std::fill (session->m_KeyDataReceive, session->m_KeyDataReceive + sizeof (session->m_KeyDataReceive), 0x44);
 			session->SetState (eSSU2SessionStateEstablished);
 			session->SetTerminationTimeout (SSU2_TERMINATION_TIMEOUT);
 			return session;
 		};
 
 		// Decrypt one outgoing data packet from the capture transport.
-		auto decryptOutgoing = [&] (SSU2Server & server, SSU2Session & session,
-			const std::vector<uint8_t> & packet, SSU2Session::Header & header, std::vector<uint8_t> & plain)
+		auto decryptOutgoing = [&] (SSU2Server & server, SSU2Session & session, const std::vector<uint8_t> & packet,
+								   SSU2Session::Header & header, std::vector<uint8_t> & plain)
 		{
 			assert (packet.size () >= 40);
 			header = SSU2Session::Header { };
@@ -493,7 +493,7 @@ struct SSU2CloseTestAccess
 
 		// Build one inbound established data packet using the session keys.
 		auto buildInbound = [&] (SSU2Server & server, SSU2Session & session, uint32_t number, uint8_t flags,
-			const std::vector<uint8_t> & plain)
+								const std::vector<uint8_t> & plain)
 		{
 			SSU2Session::Header header { };
 			header.ll[0] = session.m_SourceConnID;
@@ -505,8 +505,7 @@ struct SSU2CloseTestAccess
 			std::vector<uint8_t> packet (16 + plain.size () + 16);
 			assert (server.AEADChaCha20Poly1305Encrypt (plain.data (), plain.size (), header.buf, 16,
 				session.m_KeyDataReceive, nonce, packet.data () + 16, packet.size () - 16));
-			header.ll[1] ^= CreateHeaderMask (
-				session.m_KeyDataReceive + 32, packet.data () + packet.size () - 12);
+			header.ll[1] ^= CreateHeaderMask (session.m_KeyDataReceive + 32, packet.data () + packet.size () - 12);
 			std::memcpy (packet.data (), header.buf, 16);
 			return packet;
 		};
@@ -599,8 +598,7 @@ struct SSU2CloseTestAccess
 			assert (!session->m_IsDataReceived);
 			assert (session->GetNumReceivedBytes () == receivedBefore);
 
-			auto keepAlivePacket
-				= buildInbound (server, *session, 1, SSU2_FLAG_IMMEDIATE_ACK_REQUESTED, padding);
+			auto keepAlivePacket = buildInbound (server, *session, 1, SSU2_FLAG_IMMEDIATE_ACK_REQUESTED, padding);
 			const auto nowBefore = i2p::util::GetSecondsSinceEpoch ();
 			session->ProcessData (keepAlivePacket.data (), keepAlivePacket.size (), remote);
 			assert (session->GetLastActivityTimestamp () >= nowBefore);
@@ -1089,7 +1087,7 @@ int main ()
 	{
 		using i2p::transport::SSU2ByteWindow;
 		SSU2ByteWindow window;
-		const SSU2ByteWindow::Clock::time_point start {};
+		const SSU2ByteWindow::Clock::time_point start { };
 		const auto sample = start + std::chrono::milliseconds (100);
 		assert (window.Delivered (999, 1000, start) == 16);
 		assert (window.Delivered (1, 1000, start) == 17);

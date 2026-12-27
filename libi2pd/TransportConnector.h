@@ -47,11 +47,11 @@ namespace transport
 			if (v4 ? !address.IsV4 () : !address.IsV6 ()) return false;
 			if (address.port < 0 || address.port > 65535) return false;
 			if (udp)
-				return address.IsSSU2 () && address.IsReachableSSU () &&
-					(!address.ssu->mtu || address.ssu->mtu >= data::MIN_SSU2_MTU);
+				return address.IsSSU2 () && address.IsReachableSSU ()
+					&& (!address.ssu->mtu || address.ssu->mtu >= data::MIN_SSU2_MTU);
 			if (type != RI::eNTCP2V4 && type != RI::eNTCP2V6 && type != RI::eNTCP2V6Mesh) return false;
-			return address.IsNTCP2 () && address.port && !address.host.is_unspecified () &&
-				(type == RI::eNTCP2V6Mesh ? util::net::IsYggdrasilAddress (address.host) : address.published);
+			return address.IsNTCP2 () && address.port && !address.host.is_unspecified ()
+				&& (type == RI::eNTCP2V6Mesh ? util::net::IsYggdrasilAddress (address.host) : address.published);
 		}
 
 		/// Lower is better. The hybrid tier dominates congestion,
@@ -59,12 +59,11 @@ namespace transport
 		/// already owns a slot and must not trigger a duplicate.
 		std::optional<unsigned> Cost (bool datagram) const
 		{
-			if (!compatible || Full () || limit > 8192) return {};
+			if (!compatible || Full () || limit > 8192) return { };
 			if (pending) return 0;
 			const unsigned pressure = static_cast<unsigned> (80 * occupied / limit);
 			const unsigned fragmentation = datagram && bytes > 1200 ? (bytes > 4096 ? 48U : 12U) : 0U;
-			return 1U + pressure + fragmentation + (hybrid ? 0U : 512U) + (direct ? 0U : 96U)
-				+ (proxy ? 0U : 16U);
+			return 1U + pressure + fragmentation + (hybrid ? 0U : 512U) + (direct ? 0U : 96U) + (proxy ? 0U : 16U);
 		}
 	};
 
@@ -146,7 +145,7 @@ namespace transport
 		/// hybrid connection. Reuse an existing attempt first.
 		std::optional<size_t> Best () const
 		{
-			if (m_FullHybrid && !m_Hybrid && !m_Pending) return {};
+			if (m_FullHybrid && !m_Hybrid && !m_Pending) return { };
 			return m_Index;
 		}
 		bool CapacityRefused () const { return m_Full; }

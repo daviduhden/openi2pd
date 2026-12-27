@@ -169,8 +169,7 @@ namespace transport
 	{
 		if (!shouldPingFirewall || symmetricNat || !listenPort || !address) return false;
 		if (address->transportStyle != i2p::data::RouterInfo::eTransportSSU2) return false;
-		if (!address->published || address->port <= 0 || address->port != static_cast<int> (listenPort))
-			return false;
+		if (!address->published || address->port <= 0 || address->port != static_cast<int> (listenPort)) return false;
 		return address->host.is_v4 () && !address->host.is_unspecified ();
 	}
 
@@ -252,10 +251,7 @@ namespace transport
 
 		/// Choose a single-run backend before Start. An installed
 		/// backend excludes direct socket and proxy fallback.
-		void SetNetworkTransport (std::shared_ptr<DatagramTransport> network)
-		{
-			m_Network = std::move (network);
-		}
+		void SetNetworkTransport (std::shared_ptr<DatagramTransport> network) { m_Network = std::move (network); }
 		void Start ();
 		void Stop ();
 		auto & GetService () { return GetIOService (); };
@@ -483,8 +479,8 @@ namespace transport
 		std::shared_ptr<SigningRun> m_SigningRun;
 		std::unique_ptr<boost::asio::thread_pool> m_SigningPool;
 		void StopSigning ();
-		bool QueueSignature (i2p::data::SSU2SignatureInput input,
-			std::function<void (std::span<const uint8_t>)> complete);
+		bool QueueSignature (
+			i2p::data::SSU2SignatureInput input, std::function<void (std::span<const uint8_t>)> complete);
 
 		struct ProxyAuthority
 		{
@@ -542,15 +538,15 @@ namespace transport
 			i2p::data::IdentHash peer;
 			uint64_t destination = 0, created = 0, lastReply = 0;
 			uint32_t next = 0, highest = 0;
-			uint8_t send[64] {}, receive[64] {}, intro[32] {};
+			uint8_t send[64] { }, receive[64] { }, intro[32] { };
 			uint8_t reason = 0, remaining = 3;
 		};
 		static constexpr size_t MaxClosing = 256;
 		static constexpr uint64_t CloseLifetimeMs = 120000;
 		void RememberClose (const SSU2Session & session, uint64_t now);
 		void ExpireClosed (uint64_t now);
-		bool HandleClosed (uint64_t id, const uint8_t * buf, size_t len,
-			const boost::asio::ip::udp::endpoint & sender, uint64_t now);
+		bool HandleClosed (
+			uint64_t id, const uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint & sender, uint64_t now);
 		bool SendGranted (const uint8_t * header, size_t headerLen, const uint8_t * payload, size_t payloadLen,
 			const boost::asio::ip::udp::endpoint & to);
 		friend struct SSU2ProxyTestAccess;
