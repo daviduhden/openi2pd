@@ -2562,9 +2562,10 @@ namespace stream
 			std::vector<i2p::tunnel::TunnelMessageBlock> msgs;
 			for (const auto & it : packets)
 			{
-				auto msg = m_RoutingSession->WrapSingleMessage (m_LocalDestination.CreateDataMessage (
+				auto msg = m_LocalDestination.CreateDataMessage (
 					it->GetBuffer (), it->GetLength (), m_Port.load (std::memory_order_relaxed),
-					!m_RoutingSession->IsRatchets (), it->IsSYN (), replyPort));
+					!m_RoutingSession->IsRatchets (), it->IsSYN (), replyPort);
+				if (msg) msg = m_RoutingSession->WrapSingleMessage (msg);
 				if (!msg)
 				{
 					LogPrint (eLogWarning, "Streaming: Failed to wrap outbound packet");
@@ -5372,6 +5373,8 @@ namespace stream
 		const uint8_t * payload, size_t len, uint16_t toPort, bool checksum, bool gzip,
 		std::optional<uint16_t> replyPort)
 	{
+		// Apply the receive ceiling before compression or narrowing.
+		if (!payload || !len || len > MAX_PACKET_SIZE) return nullptr;
 		size_t size;
 		auto msg = (len <= STREAMING_MTU_RATCHETS) ? m_I2NPMsgsPool.AcquireShared () : NewI2NPMessage ();
 		uint8_t * buf = msg->GetPayload ();

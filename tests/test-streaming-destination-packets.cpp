@@ -245,6 +245,9 @@ void TestCompressedInputBounds (StreamingDestination & destination)
 
 	// A maximum-size packet in its stored gzip form is exactly within the
 	// pre-inflate ceiling and is still delivered.
+	const std::array<uint8_t, MAX_PACKET_SIZE + 1> tooLarge {};
+	for (bool gzip : { false, true })
+		assert (!destination.CreateDataMessage (tooLarge.data (), tooLarge.size (), 5678, true, gzip));
 	constexpr uint32_t maxID = 0x11110001;
 	const auto maxWire = StoreWire (makeWirePacket (maxID, MAX_PACKET_SIZE));
 	assert (maxWire.size () == MAX_COMPRESSED_PACKET_SIZE);
