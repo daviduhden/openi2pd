@@ -19,7 +19,7 @@ platform check.
 
 ## Current blockers
 
-- **CMake platform gate.** [`build/CMakeLists.txt`](../../build/CMakeLists.txt)
+- **CMake platform gate.** [`build/CMakeLists.txt`](https://github.com/daviduhden/openi2pd/blob/main/build/CMakeLists.txt)
   allows only `Windows`, `Linux`, `OpenBSD` and `Android` before
   configuring targets and rejects `FreeBSD` with `FATAL_ERROR`.
   Bypassing that gate locally is forbidden; a real port requires a
@@ -28,7 +28,7 @@ platform check.
 - **Service-manager mismatch.** The selectable Linux definitions target
   fixed `/usr/bin/i2pd`, `/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`
   and `/usr/share/i2pd` paths with systemd, OpenRC, runit, s6, SysV or
-  dinit. The OpenBSD [`i2pd.rc`](../../contrib/openbsd/i2pd.rc) uses
+  dinit. The OpenBSD [`i2pd.rc`](https://github.com/daviduhden/openi2pd/blob/main/contrib/openbsd/i2pd.rc) uses
   OpenBSD `/etc/rc.d/rc.subr`, `_i2pd` login class and `/var/i2pd`;
   it is not a FreeBSD rc.d script. There is no FreeBSD `rc.d` service
   under `/usr/local/etc/rc.d`, no `/etc/rc.conf` integration and no
@@ -64,7 +64,7 @@ platform check.
 ## Prerequisites before a recipe
 
 1. Add a reviewed platform portability change to
-   [`build/CMakeLists.txt`](../../build/CMakeLists.txt) and the C++
+   [`build/CMakeLists.txt`](https://github.com/daviduhden/openi2pd/blob/main/build/CMakeLists.txt) and the C++
   sources, including socket, credential, locking, signal and sandbox
   implementations, then obtain a clean FreeBSD build and full CTest
   result in manual CI.

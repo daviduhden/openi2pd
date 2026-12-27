@@ -10,7 +10,7 @@ AppArmor/systemd defaults, debug-symbol naming and repository limits.
 
 # Ubuntu packages
 
-Ubuntu uses the common Debian source package in [`debian/`](../../debian);
+Ubuntu uses the common Debian source package in [`debian/`](https://github.com/daviduhden/openi2pd/tree/main/debian);
 there is no `ubuntu/` overlay. The package names, split, binary names,
 configuration and state paths are the same as in
 [Debian packages](DEBIAN.md): `i2pd` plus the separate `i2pd-tui` package.
@@ -33,7 +33,7 @@ Static distribution metadata for relevant releases is:
 | 26.10 Stonking | 15.2 | 14.5 | 4.3.4 | not recorded | debhelper 14.5 is present; container package build/install checks passed in run `51612707008` on `79cf34a95`, while exact Boost version and compat-13 behavior should be re-verified on a fresh image. |
 
 These versions are static research recorded in
-[`debian/README.source`](../../debian/README.source) and must be confirmed in
+[`debian/README.source`](https://github.com/daviduhden/openi2pd/blob/main/debian/README.source) and must be confirmed in
 a clean target container before relying on them. Static package-index
 research records that Ubuntu keeps `debhelper`, CMake, `libssl-dev`,
 `libncurses-dev`, `zlib1g-dev`, `libminiupnpc-dev` and

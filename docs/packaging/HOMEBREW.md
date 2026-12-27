@@ -40,7 +40,7 @@ brew install daviduhden/openi2pd/openi2pd
 ```
 
 For 4.2.0, the
-[`contrib/homebrew/Formula/openi2pd.rb`](../../contrib/homebrew/Formula/openi2pd.rb)
+[`contrib/homebrew/Formula/openi2pd.rb`](https://github.com/daviduhden/openi2pd/blob/main/contrib/homebrew/Formula/openi2pd.rb)
 formula uses `openi2pd-4.2.0-source.tar.gz` with SHA-256
 `23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1`.
 It requires `:linux` and has no
@@ -201,7 +201,7 @@ bottle builds remain optional evidence. Until a manual bottle run passes and
 bottles are published, installation builds from source as shown above.
 
 Formula and packaging metadata updates are maintained with
-[`tools/scripts/update-packaging-metadata.pl`](../../tools/scripts/update-packaging-metadata.pl)
+[`tools/scripts/update-packaging-metadata.pl`](https://github.com/daviduhden/openi2pd/blob/main/tools/scripts/update-packaging-metadata.pl)
 and a manual workflow. The workflow checks the installed tap copy using
 `--tap-formula "$HOMEBREW_TAP_DIR/Formula/openi2pd.rb"` and requires the
 canonical `etc/i2pd`, `share/i2pd` and `var/lib/i2pd` paths; noncanonical

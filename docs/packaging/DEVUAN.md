@@ -10,7 +10,7 @@ SysVinit operation and OpenRC/runit alternatives.
 
 # Devuan packages
 
-Devuan uses the common Debian source package in [`debian/`](../../debian);
+Devuan uses the common Debian source package in [`debian/`](https://github.com/daviduhden/openi2pd/tree/main/debian);
 there is no `devuan/` overlay. The package installs `i2pd` and `i2pd-tui`
 with the same binaries, configuration, state paths and preserved `i2pd`
 identifiers described in [Debian packages](DEBIAN.md).
@@ -46,7 +46,7 @@ and uses its standard snippets, whose `deb-systemd-invoke` actions are
 inert without systemd or when `policy-rc.d` denies them. `debian/postinst`
 creates the account with `getent`/`addgroup`/`adduser`. The
 Debian compatibility matrix and non-systemd decisions are summarized in
-[`debian/README.source`](../../debian/README.source) and await an actual
+[`debian/README.source`](https://github.com/daviduhden/openi2pd/blob/main/debian/README.source) and await an actual
 Devuan container/host run.
 
 ## Installation and service integration
@@ -106,7 +106,7 @@ validation, so use the root service action in the meantime.
 
 ## Autopkgtest and dependency behavior
 
-[`debian/tests/control`](../../debian/tests/control) now declares
+[`debian/tests/control`](https://github.com/daviduhden/openi2pd/blob/main/debian/tests/control) now declares
 `Depends: @, i2pd-tui, perl, openssl, apparmor-utils,
 desktop-file-utils, systemd | sysvinit-core`, so the control can resolve on
 Devuan and other non-systemd systems while

@@ -12,8 +12,8 @@ Artix Linux packages, their metadata updater and pacman behavior.
 
 Arch Linux and Artix Linux packages use the standard `PKGBUILD` and
 `.SRCINFO` formats built with `makepkg` and installed by `pacman`. The
-maintained recipes live under [`contrib/arch/`](../../contrib/arch) and
-[`contrib/artix/`](../../contrib/artix); distribution-specific instructions
+maintained recipes live under [`contrib/arch/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/arch) and
+[`contrib/artix/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/artix); distribution-specific instructions
 are in [Arch Linux packages](ARCH.md) and [Artix Linux packages](ARTIX.md).
 
 Use the stable recipes updated after the [4.2.0 release](../releases/4.2.0.md).

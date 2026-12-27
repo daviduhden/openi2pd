@@ -14,13 +14,13 @@ upgrade/uninstall checklist and pending validation.
 **Source review only.** Build and runtime tests are pending for this
 revision. Windows packaging combines a CMake/Ninja build, the runtime
 staging helper
-[`build/windows-runtime.sh`](../../build/windows-runtime.sh), the
-manual release helper [`build/build_mingw.cmd`](../../build/build_mingw.cmd),
+[`build/windows-runtime.sh`](https://github.com/daviduhden/openi2pd/blob/main/build/windows-runtime.sh), the
+manual release helper [`build/build_mingw.cmd`](https://github.com/daviduhden/openi2pd/blob/main/build/build_mingw.cmd),
 the compiled HTML Help target under
-[`build/windows-manual/`](../../build/windows-manual/CMakeLists.txt)
-and the Inno Setup script [`build/win_installer.iss`](../../build/win_installer.iss).
-The historical 4.1.0 Windows release artifacts and the
-[4.1.0 readiness register](../release/4.1.0-readiness.md) are separate
+[`build/windows-manual/`](https://github.com/daviduhden/openi2pd/blob/main/build/windows-manual/CMakeLists.txt)
+and the Inno Setup script [`build/win_installer.iss`](https://github.com/daviduhden/openi2pd/blob/main/build/win_installer.iss).
+The 4.2.0 Windows ZIP and the
+[Windows build record](../releases/4.2.0.md#release-evidence) are separate
 release evidence; they do not validate the current tree or the
 installer/upgrade checklist below. No current-worktree installer,
 upgrade, uninstall, service-start or AppContainer runtime result is

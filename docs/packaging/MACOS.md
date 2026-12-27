@@ -18,12 +18,12 @@ platform check.
 
 ## Current blockers
 
-- **CMake platform gate.** [`build/CMakeLists.txt`](../../build/CMakeLists.txt)
+- **CMake platform gate.** [`build/CMakeLists.txt`](https://github.com/daviduhden/openi2pd/blob/main/build/CMakeLists.txt)
   accepts only `Windows`, `Linux`, `OpenBSD` and `Android` before
   configuring targets and rejects Darwin. A real macOS port requires a
   reviewed port of the build system and platform-specific code.
 - **Homebrew formula is Linux-only.** The maintained
-  [`contrib/homebrew/Formula/openi2pd.rb`](../../contrib/homebrew/Formula/openi2pd.rb)
+  [`contrib/homebrew/Formula/openi2pd.rb`](https://github.com/daviduhden/openi2pd/blob/main/contrib/homebrew/Formula/openi2pd.rb)
   and tap declare `depends_on :linux`; no macOS bottle is built or
   published. On macOS, `brew install i2pd` installs the upstream
   PurpleI2P formula, not openi2pd. Do not change that guard or publish

@@ -10,9 +10,9 @@ identities and pending validation.
 
 # Nix and NixOS templates
 
-The Nix and NixOS templates live under [`contrib/nix/`](../../contrib/nix):
-[`openi2pd.nix`](../../contrib/nix/openi2pd.nix) is a local-source
-package expression and [`nixos-module.nix`](../../contrib/nix/nixos-module.nix)
+The Nix and NixOS templates live under [`contrib/nix/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/nix):
+[`openi2pd.nix`](https://github.com/daviduhden/openi2pd/blob/main/contrib/nix/openi2pd.nix) is a local-source
+package expression and [`nixos-module.nix`](https://github.com/daviduhden/openi2pd/blob/main/contrib/nix/nixos-module.nix)
 defines `services.openi2pd`. They target openi2pd 4.2.0 and are local
 templates rather than a published nixpkgs package, flake, binary cache
 or NixOS module.

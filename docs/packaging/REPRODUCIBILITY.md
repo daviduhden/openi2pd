@@ -215,5 +215,4 @@ Debian stable package-byte reproducibility is validated by run
 `51612724948` on `79cf34a95` for the artifact classes listed above; all
 other binary/package reproducibility remains **Pending CI** and the project
 claims only deterministic source archive generation, pinned published
-source checksums and that scoped Debian package result. No local
-verification was performed for this revision.
+source checksums and that scoped Debian package result.

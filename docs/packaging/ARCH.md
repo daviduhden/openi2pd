@@ -10,11 +10,11 @@ pacman validation commands and publication limits.
 
 # Arch Linux packages
 
-The Arch Linux recipes live under [`contrib/arch/`](../../contrib/arch):
+The Arch Linux recipes live under [`contrib/arch/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/arch):
 
-- [`contrib/arch/openi2pd/`](../../contrib/arch/openi2pd) — stable package
+- [`contrib/arch/openi2pd/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/arch/openi2pd) — stable package
   set built from the published openi2pd release source asset.
-- [`contrib/arch/openi2pd-git/`](../../contrib/arch/openi2pd-git) — rolling
+- [`contrib/arch/openi2pd-git/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/arch/openi2pd-git) — rolling
   package set built from a reviewed `main` commit, mirroring the stable
   split.
 

@@ -11,7 +11,7 @@ selection, preserved identifiers and pending validation.
 # Gentoo Linux overlay template
 
 The Gentoo/Portage overlay template lives under
-[`contrib/gentoo/`](../../contrib/gentoo). It is a local overlay
+[`contrib/gentoo/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/gentoo). It is a local overlay
 template for openi2pd 4.2.0, not a published Gentoo repository, overlay
 or binary package. No `emerge`, `pkgcheck`, Manifest generation or
 package installation has run on this revision.
@@ -22,16 +22,16 @@ the Manifest.
 
 ## Overlay layout
 
-- [`metadata/layout.conf`](../../contrib/gentoo/metadata/layout.conf)
+- [`metadata/layout.conf`](https://github.com/daviduhden/openi2pd/blob/main/contrib/gentoo/metadata/layout.conf)
   declares `masters = gentoo` and `thin-manifests = true`.
-- [`profiles/repo_name`](../../contrib/gentoo/profiles/repo_name) names
+- [`profiles/repo_name`](https://github.com/daviduhden/openi2pd/blob/main/contrib/gentoo/profiles/repo_name) names
   the overlay `openi2pd`.
-- [`net-vpn/openi2pd/`](../../contrib/gentoo/net-vpn/openi2pd) contains
+- [`net-vpn/openi2pd/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/gentoo/net-vpn/openi2pd) contains
   the category `net-vpn` package `openi2pd`; the checked-in ebuild is
-  [`openi2pd-4.2.0.ebuild`](../../contrib/gentoo/net-vpn/openi2pd/openi2pd-4.2.0.ebuild)
-  and [`metadata.xml`](../../contrib/gentoo/net-vpn/openi2pd/metadata.xml).
-- [`acct-group/i2pd/`](../../contrib/gentoo/acct-group/i2pd) and
-  [`acct-user/i2pd/`](../../contrib/gentoo/acct-user/i2pd) provide the
+  [`openi2pd-4.2.0.ebuild`](https://github.com/daviduhden/openi2pd/blob/main/contrib/gentoo/net-vpn/openi2pd/openi2pd-4.2.0.ebuild)
+  and [`metadata.xml`](https://github.com/daviduhden/openi2pd/blob/main/contrib/gentoo/net-vpn/openi2pd/metadata.xml).
+- [`acct-group/i2pd/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/gentoo/acct-group/i2pd) and
+  [`acct-user/i2pd/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/gentoo/acct-user/i2pd) provide the
   `i2pd` system group and non-login user with recorded home
   `/var/lib/i2pd`.
 

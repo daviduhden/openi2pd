@@ -211,5 +211,5 @@ only and never publish packages, repositories, bottles or images. See
 - [Dependencies](../dependencies.md)
 - [SELinux policy on Fedora](SELINUX.md)
 - [SELinux and AppArmor scope note](../security/privilege-separation.md)
-- [4.1.0 readiness register](../release/4.1.0-readiness.md) (published,
+- [4.2.0 release record](../releases/4.2.0.md) (published,
   validated historical evidence)

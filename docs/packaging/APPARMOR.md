@@ -10,15 +10,15 @@ model, worker re-exec limitation, local includes and validation limits.
 
 # AppArmor profiles
 
-AppArmor profiles are maintained under [`contrib/apparmor/`](../../contrib/apparmor):
+AppArmor profiles are maintained under [`contrib/apparmor/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/apparmor):
 
-- [`usr.bin.i2pd`](../../contrib/apparmor/usr.bin.i2pd) — the router daemon
+- [`usr.bin.i2pd`](https://github.com/daviduhden/openi2pd/blob/main/contrib/apparmor/usr.bin.i2pd) — the router daemon
   profile, installed as `/etc/apparmor.d/usr.bin.i2pd`.
-- [`usr.bin.i2pd-tui`](../../contrib/apparmor/usr.bin.i2pd-tui) — the
+- [`usr.bin.i2pd-tui`](https://github.com/daviduhden/openi2pd/blob/main/contrib/apparmor/usr.bin.i2pd-tui) — the
   interactive TUI client profile, shipped by the Debian/Devuan/Ubuntu
   `i2pd-tui` package as `/etc/apparmor.d/usr.bin.i2pd-tui` and installed by
   CMake when `I2PD_INSTALL_APPARMOR=ON` and the TUI is built.
-- [`docker-i2pd`](../../contrib/apparmor/docker-i2pd) — a container sample
+- [`docker-i2pd`](https://github.com/daviduhden/openi2pd/blob/main/contrib/apparmor/docker-i2pd) — a container sample
   profile for the image built from `contrib/docker/`, not installed by
   CMake or the Debian package.
 

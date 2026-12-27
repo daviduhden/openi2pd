@@ -5,8 +5,9 @@ and license details.
 
 # Project identity
 
-openi2pd is a native fork of PurpleI2P/i2pd. The binary, service and
-package identifier remains i2pd. Preserve data paths, the open-i2pd
+openi2pd is a native fork of PurpleI2P/i2pd. The router executable and
+service retain `i2pd`. Check distribution names separately, including
+`openi2pd` on Arch. Preserve data paths, the open-i2pd
 journal identifier and dev.uhden.i2pd application ID. A branding edit
 cannot authorize a migration.
 

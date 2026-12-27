@@ -10,10 +10,10 @@ and dinit variants without a mandatory systemd dependency.
 
 # Artix Linux packages
 
-Artix Linux recipes live under [`contrib/artix/`](../../contrib/artix).
+Artix Linux recipes live under [`contrib/artix/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/artix).
 The maintained set provides the base package under
-[`contrib/artix/openi2pd/`](../../contrib/artix/openi2pd) (with a rolling
-[`contrib/artix/openi2pd-git/`](../../contrib/artix/openi2pd-git) variant)
+[`contrib/artix/openi2pd/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/artix/openi2pd) (with a rolling
+[`contrib/artix/openi2pd-git/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/artix/openi2pd-git) variant)
 and separate init-variant packages under `contrib/artix/openi2pd-openrc/`,
 `contrib/artix/openi2pd-runit/`, `contrib/artix/openi2pd-s6/` and
 `contrib/artix/openi2pd-dinit/`, each with `PKGBUILD`, `.SRCINFO` and

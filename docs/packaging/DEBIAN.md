@@ -10,7 +10,7 @@ maintainer scripts, build flags, service integration and validation.
 
 # Debian packages
 
-The common Debian source package lives in [`debian/`](../../debian). It is
+The common Debian source package lives in [`debian/`](https://github.com/daviduhden/openi2pd/tree/main/debian). It is
 shared by Debian, [Devuan](DEVUAN.md) and [Ubuntu](UBUNTU.md); there is no
 separate distribution overlay directory. The package builds with
 debhelper, CMake and Ninja and produces the `i2pd` daemon package and the
@@ -25,7 +25,7 @@ fixture and the `policy-rc.d` check.
 
 ## Source format and build dependencies
 
-[`debian/source/format`](../../debian/source/format) is `3.0 (quilt)`, a
+[`debian/source/format`](https://github.com/daviduhden/openi2pd/blob/main/debian/source/format) is `3.0 (quilt)`, a
 non-native Debian source format. A source-package build therefore needs the
 corresponding upstream orig tarball beside the packaging tree; a binary-only
 build from the checked-out tree runs `dpkg-buildpackage` with `-b` and does
@@ -33,7 +33,7 @@ not require an orig tarball. The separate static Debian bundle under
 `contrib/static/debian/` is a native `3.0 (native)` source package with its
 own manifests and maintainer scripts; do not merge the two trees.
 
-[`debian/control`](../../debian/control) declares:
+[`debian/control`](https://github.com/daviduhden/openi2pd/blob/main/debian/control) declares:
 
 - `Build-Depends`: `debhelper-compat (= 13)`, `dh-apparmor`,
   `dh-sequence-installsysusers`, `cmake (>= 3.24)`, `ninja-build`,
@@ -64,7 +64,7 @@ own manifests and maintainer scripts; do not merge the two trees.
 The source-package compatibility notes (supported releases, Ubuntu
 `main`/`universe` split, Devuan/non-systemd behavior, AppArmor packaging
 and build flags) are maintained in
-[`debian/README.source`](../../debian/README.source) and must stay aligned
+[`debian/README.source`](https://github.com/daviduhden/openi2pd/blob/main/debian/README.source) and must stay aligned
 with `debian/control` and `debian/rules`.
 
 Compatibility guidance from current distribution metadata (static research;
@@ -104,8 +104,8 @@ subpackage.
 
 ## CMake/Ninja build and debhelper rules
 
-[`debian/rules`](../../debian/rules) delegates every build phase to
-[`debian/build-driver.sh`](../../debian/build-driver.sh), which uses one
+[`debian/rules`](https://github.com/daviduhden/openi2pd/blob/main/debian/rules) delegates every build phase to
+[`debian/build-driver.sh`](https://github.com/daviduhden/openi2pd/blob/main/debian/build-driver.sh), which uses one
 argument-list-safe CMake invocation and downloads nothing. The driver:
 
 - reads `dpkg-buildflags --get CFLAGS`, `CPPFLAGS`, `CXXFLAGS` and `LDFLAGS`
@@ -263,7 +263,7 @@ enable a hand-written unit and the package unit simultaneously.
 locally added trust anchors from `certificates.dpkg-old` into a custom
 directory and point `certsdir` at it, or keep the old directory and adjust
 the service arguments. Do not write into `/usr/share/i2pd/certificates`,
-which is package-owned and read-only. See [`debian/NEWS`](../../debian/NEWS)
+which is package-owned and read-only. See [`debian/NEWS`](https://github.com/daviduhden/openi2pd/blob/main/debian/NEWS)
 and [Upgrade and recovery](../user-guide/install.md#upgrade-and-recovery).
 
 ## AppArmor integration
@@ -275,10 +275,10 @@ creating `/etc/apparmor.d/local/usr.bin.i2pd` and
 a hard dependency; a host without AppArmor (or without the helper during a
 build) still ships both profile files without enforcement. The TUI profile
 is shipped by the `i2pd-tui` package from
-[`contrib/apparmor/usr.bin.i2pd-tui`](../../contrib/apparmor/usr.bin.i2pd-tui)
+[`contrib/apparmor/usr.bin.i2pd-tui`](https://github.com/daviduhden/openi2pd/blob/main/contrib/apparmor/usr.bin.i2pd-tui)
 and has its own narrow terminal/socket/owner-home rules. See
 [AppArmor profiles](APPARMOR.md) and
-[`contrib/apparmor/README.md`](../../contrib/apparmor/README.md) for the
+[`contrib/apparmor/README.md`](https://github.com/daviduhden/openi2pd/blob/main/contrib/apparmor/README.md) for the
 path model, worker re-exec limitation, local includes and enforcing-mode
 limits. Enforcing validation remains pending.
 
@@ -297,7 +297,7 @@ and modes again after reboot.
 
 ## Validation: lintian, autopkgtest and manual CI
 
-[`debian/tests/control`](../../debian/tests/control) defines the bounded
+[`debian/tests/control`](https://github.com/daviduhden/openi2pd/blob/main/debian/tests/control) defines the bounded
 DEP-8 test `smoke` with `Depends: @, i2pd-tui, perl, openssl,
 apparmor-utils, desktop-file-utils, systemd | sysvinit-core` and
 `Restrictions: allow-stderr`. `debian/tests/smoke`
@@ -309,8 +309,8 @@ starts the router, contacts the network or modifies state. The
 `systemd | sysvinit-core` alternative keeps the control resolvable on
 Devuan and other non-systemd systems; see [Devuan packages](DEVUAN.md).
 
-[`debian/i2pd.lintian-overrides`](../../debian/i2pd.lintian-overrides) and
-[`debian/i2pd-tui.lintian-overrides`](../../debian/i2pd-tui.lintian-overrides)
+[`debian/i2pd.lintian-overrides`](https://github.com/daviduhden/openi2pd/blob/main/debian/i2pd.lintian-overrides) and
+[`debian/i2pd-tui.lintian-overrides`](https://github.com/daviduhden/openi2pd/blob/main/debian/i2pd-tui.lintian-overrides)
 contain package-scoped `possible-gpl-code-linked-with-openssl` overrides for
 the historical GPL-2+ Debian changelog/background, not for the router code.
 Two deliberate Lintian diagnostics are classified as accepted without adding
@@ -322,7 +322,7 @@ does not report the newer zstd member default as `malformed-deb-archive`;
 newest known policy version precedes `Standards-Version: 4.7.4`. Lintian
 still runs with `--fail-on error`, and these warnings remain visible in the
 log rather than being hidden by a suppression file.
-[`debian/watch`](../../debian/watch) watches GitHub `vX.Y.Z` tags. The
+[`debian/watch`](https://github.com/daviduhden/openi2pd/blob/main/debian/watch) watches GitHub `vX.Y.Z` tags. The
 manual `packaging.yml` Debian job runs `dpkg-buildpackage -us -uc -b`,
 checks the DWARF transcript, runs `lintian --profile debian --fail-on error`,
 installs both packages, runs `systemd-analyze verify` and the smoke test,

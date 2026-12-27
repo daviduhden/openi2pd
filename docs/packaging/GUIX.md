@@ -10,9 +10,9 @@ identities and pending validation.
 
 # GNU Guix templates
 
-The GNU Guix templates live under [`contrib/guix/`](../../contrib/guix):
-[`openi2pd.scm`](../../contrib/guix/openi2pd.scm) contains the package
-template and [`openi2pd-service.scm`](../../contrib/guix/openi2pd-service.scm)
+The GNU Guix templates live under [`contrib/guix/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/guix):
+[`openi2pd.scm`](https://github.com/daviduhden/openi2pd/blob/main/contrib/guix/openi2pd.scm) contains the package
+template and [`openi2pd-service.scm`](https://github.com/daviduhden/openi2pd/blob/main/contrib/guix/openi2pd-service.scm)
 defines a Guix System service type. They target openi2pd 4.2.0 as local
 templates, not as a published Guix channel, substitute server or
 upstream Guix package.
