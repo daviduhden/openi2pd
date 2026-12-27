@@ -19,9 +19,18 @@ cmake --build out
 ctest --test-dir out --output-on-failure --no-tests=error
 ```
 
-These are local developer commands. Install the [dependencies](docs/dependencies.md)
-first. See the [developer guide](docs/development/README.md) for Windows,
+Install the [dependencies](docs/dependencies.md) before configuring CMake.
+See the [developer guide](docs/development/README.md) for Windows,
 OpenBSD and Android builds. Keep the source directory `build/` intact.
+
+## Find the right component
+
+| Change | Where to start | Check alongside it |
+|---|---|---|
+| Routing or message formats | `libi2pd/` | [Protocol contracts](docs/protocols/README.md) and fixtures in `tests/interop/` |
+| Client services and torrents | `libi2pd_client/` | Callers in `daemon/`, `tui/` and `android/` |
+| Worker operations | `privsep/` | Both endpoints and the [capability model](docs/security/process-capabilities.md) |
+| Tools and packages | `tools/`, `contrib/`, `debian/` | Install components, manual pages and [distribution scope](docs/packaging/COMPATIBILITY.md) |
 
 ## Write and review changes
 
@@ -40,6 +49,13 @@ OpenBSD and Android builds. Keep the source directory `build/` intact.
 - Submit a pull request against `main` with focused commits and short
   imperative subjects in US English. Explain user impact, compatibility,
   risks and rollback. Maintainers run additional manual CI as appropriate.
+
+## Submit a patch
+
+Separate mechanical formatting from behavior changes. For a bug fix,
+include the smallest input that reproduces it and explain what the
+regression test checks. For a user-visible change, update the relevant
+guide and the [documentation index](docs/index.md) when needed.
 
 All contributions are welcome, including AI-assisted changes. Disclosure
 is optional. Contributors remain responsible for testing and correctness.

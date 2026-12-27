@@ -14,15 +14,15 @@ Contributing
 Coding guideline
 ----------------
 
-1. Dependencies
-   - Files from `libi2pd` must not depend on files from `libi2pdclient` or
-     `i2pd`.
-   - Files from `libi2pdclient` may depend on `libi2pd` but not on `i2pd`.
+1. Keep dependencies pointed toward the core.
+   - Keep service and daemon headers out of `libi2pd/`.
+   - Client services in `libi2pd_client/` can use the core. Keep daemon
+     orchestration in `daemon/`.
    - Source lists are explicit in `build/CMakeLists.txt` and
      `tests/CMakeLists.txt`; the old `filelist.mk` is removed.
 2. Use C++23. The supported compiler floors are GCC 13, Clang 17 and MSVC
    19.35 (VS 2022 17.5). There is no C++17/C++20 fallback.
-3. Do not reinvent a wheel.
+3. Use existing abstractions.
    - Prefer an appropriate standard or Boost facility.
    - If a feature exists in both, prefer the standard library.
    - Keep the existing `std::expected` portability shim for OpenBSD libc++
@@ -30,8 +30,9 @@ Coding guideline
 4. Do not add a dependency without discussion. Boost, OpenSSL/LibreSSL and
    zlib are already part of the supported baseline; version floors are in
    [dependencies](../dependencies.md).
-5. Follow the surrounding style. There is no project-wide auto-formatter
-   requirement, but keep changes reviewable and consistent with adjacent code.
+5. Follow the surrounding style. Use the repository's `.clang-format`
+   for C++ and Java. Keep generated JNI headers intact. When reformatting
+   Perl or shell, review literal fixtures and preserve executable bits.
 6. When working with binary data, mind endianness. Use the facilities in
    `libi2pd/I2PEndian.h`; do not add compiler-specific byte-swap fallbacks.
 7. Use CMake/Ninja or the POSIX make front-end. Do not add GNU make rules,
