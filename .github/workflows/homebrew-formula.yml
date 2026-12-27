@@ -129,8 +129,24 @@ jobs:
             > brew-evidence/i2pd-version.txt \
             2> brew-evidence/i2pd-version.stderr || status=$?
           printf '%s\n' "$status" | tee brew-evidence/i2pd-version.status
+          if [ "$status" -eq 132 ] && [ -x /usr/bin/gdb ]; then
+            # Inspect only the public version probe, never a worker.
+            timeout --kill-after=5s 45s /usr/bin/gdb -nx -batch \
+              -iex 'set auto-load off' -iex 'set debuginfod enabled off' \
+              -ex 'set print frame-arguments none' -ex run \
+              -ex 'x/4i $pc' -ex 'info symbol $pc' \
+              -ex 'info sharedlibrary' -ex 'bt 12' \
+              --args "$router" --version \
+              > brew-evidence/version-diagnostic.txt 2>&1 || \
+              echo "Version diagnostic incomplete" >&2
+          fi
           if [ "$status" -ne 0 ]; then
             exit "$status"
+          fi
+          if grep -E '\((RUNPATH|RPATH)\).*\[(:|\])|\((RUNPATH|RPATH)\).*:(:|\])' \
+            brew-evidence/router-image.txt; then
+            echo 'Empty library search path component' >&2
+            exit 1
           fi
           installed_version=$(cat brew-evidence/i2pd-version.txt)
           if ! grep -Fq "openi2pd version $version " \

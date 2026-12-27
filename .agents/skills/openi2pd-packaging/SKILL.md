@@ -231,6 +231,9 @@ the predecessor because the source digest depends on the frozen tree.
   with the installed keg, retain image and CPU metadata and isolate
   the bounded version probe. Exit 132 alone cannot identify a faulting
   instruction or establish a CPU feature mismatch.
+  Inspect both the Homebrew compiler shim and CMake flags on ARM.
+  Check installed RUNPATH for empty components when two tools edit
+  the search path. A debugger repeat cannot clear the original failure.
 
 Review every Inno Setup userappdata entry in both directions. A
 non-overwriting installation still registers new files for deletion.
