@@ -576,5 +576,5 @@ jobs:
             --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
             /usr/bin/env -i HOME="$HOME" PATH="$PATH" RUNNER_TEMP="$RUNNER_TEMP" \
             LANG=C.UTF-8 LD_LIBRARY_PATH="${LD_LIBRARY_PATH:?}" \
-            timeout --kill-after=30s 1200s tests/interop/tunnel-proxy-exchange.sh \
+            timeout --kill-after=30s 2400s tests/interop/tunnel-proxy-exchange.sh \
             "$PWD/build-tunnel-proxy/i2pd" "$RUNNER_TEMP/i2p-java" "$classpath" java

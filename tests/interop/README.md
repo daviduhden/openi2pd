@@ -219,7 +219,7 @@ its own `prepare`, `run`, `seed` and `b32` modes.
 
 ```sh
 chmod +x tests/interop/tunnel-proxy-exchange.sh
-timeout --kill-after=30s 1200s tests/interop/tunnel-proxy-exchange.sh \
+timeout --kill-after=30s 2400s tests/interop/tunnel-proxy-exchange.sh \
   "$PWD/build-tunnel-proxy/i2pd" "$reference" "$classpath" java
 ```
 
@@ -297,10 +297,12 @@ tunnels from the Java reference tree, not synthetic peers.
   Java SOCKS, Java client tunnel and all native tunnels/proxies use persistent
   synthetic key files in the disposable tree; native key files use Ed25519
   signing with the X25519 identity certificate.
-- The helper's `run` mode waits for the native service destinations in a
-  private control file after starting its two server tunnels, then starts
-  the Java HTTP proxy, SOCKS proxy and client tunnel. Native `tunconf` sections
-  are written only after the Java destination marker is present.
+- Each direction uses a fresh pair of routers. The Java helper publishes
+  destination addresses and waits for native startup before launching
+  controllers. The first pair runs native clients against Java servers.
+  The second pair runs Java clients against native servers. Separate
+  transit budgets keep unused tunnels from competing with the probes.
+  Both directions must complete before the script reports success.
 - Integration prepared: `.github/workflows/build-linux.yml` has the opt-in
   `tunnel-proxy-interop` job (`java_mixed_interop`, OpenSSL 3.x/4.x) that
   builds Java `buildI2PTunnelJars`, compiles `I2PTunnelExchange.java` and runs

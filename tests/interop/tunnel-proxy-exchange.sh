@@ -54,6 +54,9 @@ command -v timeout >/dev/null 2>&1 || {
 	exit 2
 }
 
+# Use fresh identities and transit budgets for each direction.
+run_direction() (
+client_side=$1
 umask 077
 base=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
 work=$(mktemp -d "$base/openi2pd-tunnel-proxy.XXXXXXXX") || exit 1
@@ -353,7 +356,7 @@ start_java run run "$java_root" "$reference/installer/resources" \
 	"$java_http_backend" "$java_tcp_backend" \
 	"$java_http_dest" "$java_tcp_dest" \
 	"$java_http_proxy" "$java_socks" "$java_client" \
-	"$java_http_token" "$java_tcp_token"
+	"$java_http_token" "$java_tcp_token" "$client_side"
 i=0
 while [ ! -s "$java_root/ready" ] && [ "$i" -lt 120 ]; do
 	kill -0 "$java_pid" 2>/dev/null || {
@@ -387,48 +390,11 @@ java_tcp_b32=$(prop_value java.tcp.b32 \
 	exit 1
 }
 
-# Write the complete native tunnel configuration after Java destinations
-# are known but before the native router starts.
+# Reuse the server definitions that generated the native keys.
+if [ "$client_side" = java ]; then
+	cp "$native_root/prepare-tunnels.conf" "$native_root/run-tunnels.conf"
+else
 printf '%s\n' \
-	'[NATIVE-HTTP-SERVICE]' \
-	'type = http' \
-	'host = 127.0.0.1' \
-	"port = $native_http_backend" \
-	"inport = $native_http_dest" \
-	'keys = keys/native-http.dat' \
-	'signaturetype = 7' \
-	'cryptotype = 4' \
-	'i2cp.leaseSetType = 3' \
-	'i2cp.leaseSetEncType = 4' \
-	'inbound.length = 1' \
-	'inbound.quantity = 1' \
-	'inbound.lengthVariance = 0' \
-	'outbound.length = 1' \
-	'outbound.quantity = 1' \
-	'outbound.lengthVariance = 0' \
-	'i2p.streaming.profile = 2' \
-	'gzip = false' \
-	'keepalive.i2p = false' \
-	'' \
-	'[NATIVE-TCP-SERVICE]' \
-	'type = server' \
-	'host = 127.0.0.1' \
-	"port = $native_tcp_backend" \
-	"inport = $native_tcp_dest" \
-	'keys = keys/native-tcp.dat' \
-	'signaturetype = 7' \
-	'cryptotype = 4' \
-	'i2cp.leaseSetType = 3' \
-	'i2cp.leaseSetEncType = 4' \
-	'inbound.length = 1' \
-	'inbound.quantity = 1' \
-	'inbound.lengthVariance = 0' \
-	'outbound.length = 1' \
-	'outbound.quantity = 1' \
-	'outbound.lengthVariance = 0' \
-	'i2p.streaming.profile = 2' \
-	'gzip = false' \
-	'' \
 	'[NATIVE-HTTP-PROXY]' \
 	'type = httpproxy' \
 	'address = 127.0.0.1' \
@@ -483,6 +449,7 @@ printf '%s\n' \
 	'outbound.lengthVariance = 0' \
 	'i2p.streaming.profile = 2' \
 	'connecttimeout = 60' >"$native_root/run-tunnels.conf"
+fi
 
 elapsed=$(( $(date +%s) - java_started_at ))
 if [ "$elapsed" -lt 100 ]; then
@@ -561,6 +528,7 @@ run_probe() {
 	fi
 }
 
+if [ "$client_side" = native ]; then
 run_probe native-http-proxy-to-java-http http-proxy \
 	127.0.0.1 "$native_http_proxy" \
 	"$java_http_b32" "$java_http_dest" "$java_http_token" 150
@@ -570,6 +538,7 @@ run_probe native-socks-to-java-tcp socks \
 run_probe native-client-to-java-tcp tcp-tunnel \
 	127.0.0.1 "$native_client" "$java_tcp_token" 150
 
+else
 run_probe java-http-proxy-to-native-http http-proxy \
 	127.0.0.1 "$java_http_proxy" \
 	"$native_http_b32" "$native_http_dest" "$native_http_token" 150
@@ -579,6 +548,8 @@ run_probe java-socks-to-native-tcp socks \
 run_probe java-client-to-native-tcp tcp-tunnel \
 	127.0.0.1 "$java_client" "$native_tcp_token" 150
 
+fi
+if [ "$client_side" = native ]; then
 run_probe native-http-proxy-reject-loopback http-negative \
 	127.0.0.1 "$native_http_proxy" \
 	127.0.0.1 "$native_http_backend" 30 native
@@ -593,6 +564,7 @@ run_probe native-socks-reject-private socks-negative \
 run_probe native-socks-reject-clearnet socks-negative \
 	127.0.0.1 "$native_socks" 192.0.2.1 80 30 native
 
+else
 run_probe java-http-proxy-reject-loopback http-negative \
 	127.0.0.1 "$java_http_proxy" 127.0.0.1 "$java_http_backend" 30 java
 run_probe java-http-proxy-reject-private http-negative \
@@ -605,6 +577,7 @@ run_probe java-socks-reject-private socks-negative \
 	127.0.0.1 "$java_socks" 10.0.0.1 80 30 java
 run_probe java-socks-reject-clearnet socks-negative \
 	127.0.0.1 "$java_socks" 192.0.2.1 80 30 java
+fi
 
 stop_process "$serve_http_pid" backend || { serve_http_pid=; exit 1; }
 serve_http_pid=
@@ -614,4 +587,8 @@ stop_process "$native_pid" native || { native_pid=; exit 1; }
 native_pid=
 stop_process "$java_pid" java || { java_pid=; exit 1; }
 java_pid=
+)
+
+run_direction native
+run_direction java
 printf '%s\n' 'TUNNEL_PROXY_OK'

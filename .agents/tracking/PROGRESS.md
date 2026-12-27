@@ -12,6 +12,11 @@ Documents project documentation.
 
 ## REL-420 — December 27 candidate
 
+On 4c6e7f2b8 Android JVM and API 29 tests passed. Job 160888512696
+stopped at Javadoc after two Lint warnings. Jobs 160888512569 and
+160888512622 still stalled at SOCKS after staggering startup. The
+next fixture separates directions while retaining all 18 probes.
+
 On 63e07d946, MSYS2 passed with the I2PControl socket skip. Android
 API 29 passed but JVM job 160879291511 mixed up two tracker inputs.
 MSVC 160879291496 found a shadowed cursor. UBSan 160879292362

@@ -10,15 +10,14 @@
  *       <httpBackendPort> <tcpBackendPort>
  *       <httpDestPort> <tcpDestPort>
  *       <httpProxyPort> <socksPort> <clientPort>
- *       <httpToken> <tcpToken>
+ *       <httpToken> <tcpToken> <clientSide>
  *   seed <sourceRouterInfo> <targetDataRoot>
  *   b32 <keyFile>
  *
  * The prepare and run modes start a real Java 2.14.1 router on private
- * netid 42. The run mode publishes a loopback HTTP service and a loopback
- * TCP service with real Java server tunnels, then waits for a private
- * control file naming the native services before starting real Java HTTP
- * proxy, SOCKS proxy and client tunnel listeners. Synthetic Java keys for
+ * netid 42. After the native startup marker, clientSide native
+ * starts Java server tunnels. The java selection starts the HTTP
+ * proxy, SOCKS proxy and client tunnel instead. Synthetic Java keys for
  * server tunnels, SOCKS and the client tunnel are persistent Ed25519
  * destinations with the Java-required ElGamal key certificate and LeaseSet2
  * encryption explicitly restricted to ECIES X25519; the Java HTTP proxy
@@ -569,7 +568,7 @@ public final class I2PTunnelExchange {
     }
 
     private static void runTunnels(String[] args) throws Exception {
-        require(args.length == 15, "run arguments");
+        require(args.length == 16, "run arguments");
         var root = Path.of(args[1]).toAbsolutePath().normalize();
         var base = Path.of(args[2]).toAbsolutePath().normalize();
         int ntcpPort = requirePort(args[3], "ntcp port");
@@ -584,6 +583,8 @@ public final class I2PTunnelExchange {
         int clientPort = requirePort(args[12], "client port");
         String httpToken = args[13];
         String tcpToken = args[14];
+        boolean serve = "native".equals(args[15]);
+        require(serve || "java".equals(args[15]), "client side");
         requireToken(httpToken);
         requireToken(tcpToken);
 
@@ -649,44 +650,43 @@ public final class I2PTunnelExchange {
             var controlFile = root.resolve("control/native-targets.properties");
             NativeTargets targets = waitForNativeTargets(controlFile,
                     System.nanoTime() + TimeUnit.SECONDS.toNanos(600));
-            startTunnel(controllers, httpServerProps, "java httpserver start");
-            startTunnel(controllers, tcpServerProps, "java tcp server start");
+            if (serve) {
+                startTunnel(controllers, httpServerProps, "java httpserver start");
+                startTunnel(controllers, tcpServerProps, "java tcp server start");
+            } else {
+                var httpProxyProps = tunnelProperties("httpclient", "openi2pd-java-http-proxy",
+                        i2cpPort, keys.resolve("unused-http-proxy.dat"));
+                // TunnelController only persists a client key when requested;
+                // startHttpClient() itself always creates a transient session.
+                httpProxyProps.remove("privKeyFile");
+                httpProxyProps.remove("option.persistentClientKey");
+                httpProxyProps.setProperty("interface", "127.0.0.1");
+                httpProxyProps.setProperty("listenPort", Integer.toString(httpProxyPort));
+                httpProxyProps.setProperty("sharedClient", "false");
+                startTunnel(controllers, httpProxyProps, "java HTTP proxy start");
 
-            // The sole transit peer admits seven builds per 110 seconds.
-            // Separate the two servers and exploratory pair from the
-            // six client builds. Each controller still needs real tunnels.
-            System.out.println("TUNNEL_WAIT transit admission window");
-            TimeUnit.SECONDS.sleep(111);
+                var socksProps = tunnelProperties("sockstunnel", "openi2pd-java-socks",
+                        i2cpPort, keys.resolve("java-socks.dat"));
+                socksProps.setProperty("interface", "127.0.0.1");
+                socksProps.setProperty("listenPort", Integer.toString(socksPort));
+                socksProps.setProperty("sharedClient", "false");
+                startTunnel(controllers, socksProps, "java SOCKS proxy start");
 
-            var httpProxyProps = tunnelProperties("httpclient", "openi2pd-java-http-proxy",
-                    i2cpPort, keys.resolve("unused-http-proxy.dat"));
-            // TunnelController only persists a client key when requested;
-            // startHttpClient() itself always creates a transient session.
-            httpProxyProps.remove("privKeyFile");
-            httpProxyProps.remove("option.persistentClientKey");
-            httpProxyProps.setProperty("interface", "127.0.0.1");
-            httpProxyProps.setProperty("listenPort", Integer.toString(httpProxyPort));
-            httpProxyProps.setProperty("sharedClient", "false");
-            startTunnel(controllers, httpProxyProps, "java HTTP proxy start");
-
-            var socksProps = tunnelProperties("sockstunnel", "openi2pd-java-socks",
-                    i2cpPort, keys.resolve("java-socks.dat"));
-            socksProps.setProperty("interface", "127.0.0.1");
-            socksProps.setProperty("listenPort", Integer.toString(socksPort));
-            socksProps.setProperty("sharedClient", "false");
-            startTunnel(controllers, socksProps, "java SOCKS proxy start");
-
-            var clientProps = tunnelProperties("client", "openi2pd-java-client",
-                    i2cpPort, keys.resolve("java-client.dat"));
-            clientProps.setProperty("interface", "127.0.0.1");
-            clientProps.setProperty("listenPort", Integer.toString(clientPort));
-            clientProps.setProperty("sharedClient", "false");
-            clientProps.setProperty("targetDestination",
-                    targets.tcpB32 + ":" + Integer.toString(targets.tcpPort));
-            startTunnel(controllers, clientProps, "java client tunnel start");
+                var clientProps = tunnelProperties("client", "openi2pd-java-client",
+                        i2cpPort, keys.resolve("java-client.dat"));
+                clientProps.setProperty("interface", "127.0.0.1");
+                clientProps.setProperty("listenPort", Integer.toString(clientPort));
+                clientProps.setProperty("sharedClient", "false");
+                clientProps.setProperty("targetDestination",
+                        targets.tcpB32 + ":" + Integer.toString(targets.tcpPort));
+                // Keep the last pair beyond the first transit window.
+                TimeUnit.SECONDS.sleep(111);
+                startTunnel(controllers, clientProps, "java client tunnel start");
+            }
 
             var finalMarker = new LinkedHashMap<String, String>();
             finalMarker.put("state", "ready");
+            finalMarker.put("clientSide", args[15]);
             finalMarker.put("java.http.b32", javaHttpB32);
             finalMarker.put("java.tcp.b32", javaTcpB32);
             finalMarker.put("java.http.destinationPort", Integer.toString(httpDestPort));
