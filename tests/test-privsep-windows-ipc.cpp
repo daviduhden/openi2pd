@@ -46,6 +46,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "privsep/WindowsIpc.h"
@@ -194,19 +195,6 @@ void SendHello (WindowsChannel & channel, WindowsWorkerRole role, const std::str
 	auto payload = EncodeWorkerHelloFrame (role, nonce);
 	assert (payload.has_value ());
 	assert (channel.Send ({ MessageType::WorkerHello, requestId, *payload }, 5000).has_value ());
-}
-
-/*
- * Send one handshake on a connection the server is expected to reject on
- * identity *before* it reads a frame. The client's write races the
- * server's DisconnectNamedPipe, so a failed send is a legal outcome of
- * the rejection; only the server-side rejection is asserted.
- */
-void SendHelloAfterRejection (WindowsChannel & channel, WindowsWorkerRole role, const std::string & nonce)
-{
-	auto payload = EncodeWorkerHelloFrame (role, nonce);
-	assert (payload.has_value ());
-	(void)channel.Send ({ MessageType::WorkerHello, 1, *payload }, 5000);
 }
 
 /* Write one raw message-mode record, bypassing the frame encoders. */
@@ -540,29 +528,21 @@ void TestHelloRejectionsAndRearm ()
 	const std::string nonce = TestNonce ();
 	const std::wstring nonceHex = TestNonceHexA ();
 	const std::wstring otherNonce = OtherNonceHex ();
-	// A connection the server rejects on identity is closed before its
-	// handshake is read, so that sender must tolerate a failed write.
-	auto rejectedHello
-		= [&nonce] (WindowsChannel & channel) { SendHelloAfterRejection (channel, WindowsWorkerRole::Storage, nonce); };
-
-	// A handshake with the wrong nonce is rejected and the listener
-	// re-arms for the real worker, so an impostor can never starve the
-	// spawn.
+	// Create exposes one pipe instance. Queue the small hello in its inbound
+	// buffer before AcceptBound so the candidate cannot lose a scheduling
+	// race to the real worker or miss the identity rejection deadline.
+	auto connectCandidate = [] (const std::wstring & name)
 	{
-		const std::wstring name = MakeTestPipeName (L"bad-nonce");
+		auto candidate = WindowsChannel::ConnectBound (name, GetCurrentProcessId (), CurrentSessionId (), 5000);
+		assert (candidate.has_value ());
+		return std::move (*candidate);
+	};
+	auto checkRearm = [&] (const std::wstring & name, auto sendInvalidHello)
+	{
 		auto server = WindowsServer::Create (name);
 		assert (server.has_value ());
-		std::unique_ptr<WindowsChannel> impostor;
-		std::thread bad (StartTestWorker (
-			name,
-			[&] (WindowsChannel & channel)
-			{
-				auto bytes = DecodeWindowsWorkerNonce (NarrowHex (otherNonce));
-				assert (bytes.has_value ());
-				SendHello (channel, WindowsWorkerRole::Storage, *bytes, 1);
-			},
-			impostor));
-		std::this_thread::sleep_for (std::chrono::milliseconds (200));
+		auto impostor = connectCandidate (name);
+		sendInvalidHello (impostor);
 
 		std::unique_ptr<WindowsChannel> client;
 		std::thread good (StartTestWorker (
@@ -570,98 +550,54 @@ void TestHelloRejectionsAndRearm ()
 			client));
 		auto accepted = server->AcceptBound (
 			5000, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage, nonceHex, nullptr);
-		bad.join ();
 		good.join ();
 		assert (accepted.has_value ());
 		assert (client);
-		if (impostor) impostor->Close ();
+		impostor.Close ();
 		accepted->Close ();
 		client->Close ();
-	}
+	};
 
-	// The same re-arm applies to a short handshake and to a wrong role.
-	{
-		const std::wstring name = MakeTestPipeName (L"short-hello");
-		auto server = WindowsServer::Create (name);
-		assert (server.has_value ());
-		std::unique_ptr<WindowsChannel> impostor;
-		std::thread bad (StartTestWorker (
-			name,
-			[] (WindowsChannel & channel)
-			{
-				PayloadWriter writer;
-				writer.WriteU8 (static_cast<uint8_t> (WindowsWorkerRole::Storage));
-				writer.WriteU8 (16);
-				writer.WriteRaw (std::string (16, 'a'));
-				(void)channel.Send ({ MessageType::WorkerHello, 1, writer.Data () }, 5000);
-			},
-			impostor));
-		std::this_thread::sleep_for (std::chrono::milliseconds (200));
-
-		std::unique_ptr<WindowsChannel> client;
-		std::thread good (StartTestWorker (
-			name, [&nonce] (WindowsChannel & channel) { SendHello (channel, WindowsWorkerRole::Storage, nonce); },
-			client));
-		auto accepted = server->AcceptBound (
-			5000, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage, nonceHex, nullptr);
-		bad.join ();
-		good.join ();
-		assert (accepted.has_value ());
-		assert (client);
-		if (impostor) impostor->Close ();
-		accepted->Close ();
-		client->Close ();
-	}
-	{
-		const std::wstring name = MakeTestPipeName (L"wrong-role");
-		auto server = WindowsServer::Create (name);
-		assert (server.has_value ());
-		std::unique_ptr<WindowsChannel> impostor;
-		std::thread bad (StartTestWorker (
-			name, [&nonce] (WindowsChannel & channel) { SendHello (channel, WindowsWorkerRole::Network, nonce); },
-			impostor));
-		std::this_thread::sleep_for (std::chrono::milliseconds (200));
-
-		std::unique_ptr<WindowsChannel> client;
-		std::thread good (StartTestWorker (
-			name, [&nonce] (WindowsChannel & channel) { SendHello (channel, WindowsWorkerRole::Storage, nonce); },
-			client));
-		auto accepted = server->AcceptBound (
-			5000, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage, nonceHex, nullptr);
-		bad.join ();
-		good.join ();
-		assert (accepted.has_value ());
-		assert (client);
-		if (impostor) impostor->Close ();
-		accepted->Close ();
-		client->Close ();
-	}
+	checkRearm (MakeTestPipeName (L"bad-nonce"),
+		[&otherNonce] (WindowsChannel & channel)
+		{
+			auto bytes = DecodeWindowsWorkerNonce (NarrowHex (otherNonce));
+			assert (bytes.has_value ());
+			SendHello (channel, WindowsWorkerRole::Storage, *bytes);
+		});
+	checkRearm (MakeTestPipeName (L"short-hello"),
+		[] (WindowsChannel & channel)
+		{
+			PayloadWriter writer;
+			writer.WriteU8 (static_cast<uint8_t> (WindowsWorkerRole::Storage));
+			writer.WriteU8 (16);
+			writer.WriteRaw (std::string (16, 'a'));
+			assert (channel.Send ({ MessageType::WorkerHello, 1, writer.Data () }, 5000).has_value ());
+		});
+	checkRearm (MakeTestPipeName (L"wrong-role"),
+		[&nonce] (WindowsChannel & channel) { SendHello (channel, WindowsWorkerRole::Network, nonce); });
 
 	// A wrong expected PID is rejected without accepting the connection.
 	{
 		const std::wstring name = MakeTestPipeName (L"wrong-pid");
 		auto server = WindowsServer::Create (name);
 		assert (server.has_value ());
-		std::unique_ptr<WindowsChannel> client;
-		std::thread worker (StartTestWorker (name, rejectedHello, client));
+		auto client = connectCandidate (name);
+		SendHello (client, WindowsWorkerRole::Storage, nonce);
 		auto accepted = server->AcceptBound (
 			500, GetCurrentProcessId () + 1, CurrentSessionId (), WindowsWorkerRole::Storage, nonceHex, nullptr);
-		worker.join ();
 		assert (!accepted.has_value ());
-		if (client) client->Close ();
 	}
 	// A wrong expected session is rejected on the same grounds.
 	{
 		const std::wstring name = MakeTestPipeName (L"wrong-session");
 		auto server = WindowsServer::Create (name);
 		assert (server.has_value ());
-		std::unique_ptr<WindowsChannel> client;
-		std::thread worker (StartTestWorker (name, rejectedHello, client));
+		auto client = connectCandidate (name);
+		SendHello (client, WindowsWorkerRole::Storage, nonce);
 		auto accepted = server->AcceptBound (
 			500, GetCurrentProcessId (), CurrentSessionId () + 1, WindowsWorkerRole::Storage, nonceHex, nullptr);
-		worker.join ();
 		assert (!accepted.has_value ());
-		if (client) client->Close ();
 	}
 }
 
@@ -685,12 +621,11 @@ void TestMalformedHelloRearmsListener ()
 			// well-framed hello rejected later for its role or nonce.
 			(*frame)[0] ^= 1;
 			WriteRawRecord (malformed->Native (), *frame);
-			malformed->Close ();
-
-			// The original listener must survive that close and admit this
-			// second connection under the same PID/session/nonce policy.
+			// Keep the first peer alive through the server's rejection.
+			// Early disconnect could bypass the invalid magic check.
 			auto connected = WindowsChannel::ConnectBound (name, GetCurrentProcessId (), CurrentSessionId (), 5000);
 			assert (connected.has_value ());
+			malformed->Close ();
 			SendHello (*connected, WindowsWorkerRole::Storage, nonce);
 			client = std::make_unique<WindowsChannel> (std::move (*connected));
 		});
