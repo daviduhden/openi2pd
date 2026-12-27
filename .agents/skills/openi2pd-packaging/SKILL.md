@@ -232,6 +232,8 @@ the predecessor because the source digest depends on the frozen tree.
   the bounded version probe. Exit 132 alone cannot identify a faulting
   instruction or establish a CPU feature mismatch.
   Inspect both the Homebrew compiler shim and CMake flags on ARM.
+  Use a fixed compilation target for baseline builds. The Homebrew
+  runtime CPU detection switch requires actual runtime dispatch.
   Check installed RUNPATH for empty components when two tools edit
   the search path. A debugger repeat cannot clear the original failure.
 

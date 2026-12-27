@@ -65,11 +65,7 @@ class Openi2pd < Formula
 
     # Keep the executable portable across Linux ARM runner models.
     # Homebrew supplies the dependency runpath through its linker shim.
-    if Hardware::CPU.arm?
-      ENV.runtime_cpu_detection
-      args << "-DCMAKE_C_FLAGS=-march=armv8-a"
-      args << "-DCMAKE_CXX_FLAGS=-march=armv8-a"
-    end
+    ENV["HOMEBREW_OPTFLAGS"] = "-march=armv8-a" if Hardware::CPU.arm?
 
     system "cmake", "-S", "build", "-B", "build", "-G", "Ninja",
            *args, *std_cmake_args
