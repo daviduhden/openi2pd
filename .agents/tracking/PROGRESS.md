@@ -12,6 +12,12 @@ Documents project documentation.
 
 ## REL-420 — December 27 candidate
 
+On 132220039 mixed I2CP and all 18 proxy and tunnel cases passed
+with OpenSSL 3 and 4 (52041400691). Android unsigned builds and API 29
+passed (52041400542). Signing was canceled after MSVC job 160910821490
+reported C4456 in test-sybil-persistence. Rebuild on one revision and
+defer the production signing build until the checks pass.
+
 On e442f56d2 UBSan passed. Jobs 160903024659 and 160903024692
 passed all nine native client probes. The reverse HTTP SYN arrived
 without a usable return LeaseSet. Restore the Java default for

@@ -158,6 +158,10 @@ skill without abandoning pending tasks.
 
 ## Known issues and decisions
 
+Use sign_release=false for preliminary Android checks. The production
+unsigned artifact requires sign_release=true. Dispatch the full signing
+build on the unchanged SHA after the other required jobs pass.
+
 Pin the previous release by its peeled commit in the recovery job.
 Review both versions' startup markers and numeric bandwidth logs before
 changing the fixture. Verify applied settings separately from file
