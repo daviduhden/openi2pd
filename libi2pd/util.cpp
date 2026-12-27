@@ -10,7 +10,9 @@
  *
  */
 
+#include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <array>
 #include <unordered_set>
@@ -298,13 +300,12 @@ namespace util
 
 	size_t Mapping::WriteString (std::string_view str, uint8_t * buf, size_t len)
 	{
-		if (!len) return 0;
-		auto l = str.length ();
-		if (l + 1 >= len) l = len - 1;
-		if (l > 255) l = 255; // 1 byte max
-		buf[0] = static_cast<uint8_t> (l);
-		memcpy (buf + 1, str.data (), l);
-		return l + 1;
+		if (!buf || !len) return 0;
+		const auto size = std::min<size_t> ({ str.size (), len - 1, 255 });
+		buf[0] = static_cast<uint8_t> (size);
+		// An empty view may have a null data pointer.
+		if (size) std::memcpy (buf + 1, str.data (), size);
+		return size + 1;
 	}
 
 	size_t Mapping::WriteOption (std::string_view param, std::string_view value, uint8_t * buf, size_t len)

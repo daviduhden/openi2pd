@@ -4,11 +4,10 @@
  *
  * openi2pd: test bounded string copy.
  *
- * Exercises the fixed-buffer CopyString helper used for platform
- * interface
- * names and other C-style buffers. The test is prepared for manual CI.
+ * Exercises bounded copies into C strings and I2P string fields.
  */
 
+#include <cstdint>
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -27,6 +26,15 @@ bool Check (bool condition, const char * message)
 
 int main ()
 {
+	std::uint8_t wire[] { 0xff, 0xff, 0xff };
+	using i2p::util::Mapping;
+	if (!Check (Mapping::WriteString ({}, wire, sizeof (wire)) == 1 && wire[0] == 0 && wire[1] == 0xff,
+			"an empty view writes only a zero length"))
+		return 1;
+	if (!Check (Mapping::WriteString ("xy", wire, 2) == 2 && wire[0] == 1 && wire[1] == 'x' && wire[2] == 0xff,
+			"the length excludes a truncated suffix"))
+		return 1;
+
 	char buffer[8];
 	std::memset (buffer, 'X', sizeof (buffer));
 
