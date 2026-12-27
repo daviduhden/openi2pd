@@ -140,16 +140,19 @@ int main ()
 		check (MessageType::RouterStorageReadReply, 14 + 32768);
 		check (MessageType::DataStorageListRequest, 5);
 		check (MessageType::DataStorageListReply, 8202);
-		for (uint16_t version : { uint16_t { 1 }, uint16_t { 2 }, uint16_t { 3 }, uint16_t { 4 }, uint16_t { 5 },
-				 uint16_t { 6 }, uint16_t { 7 } })
+		auto checkMinimumVersion = [] (MessageType type, uint16_t minimum)
 		{
-			for (auto type : { MessageType::RouterStorageReadRequest, MessageType::RouterStorageReadReply,
-					 MessageType::DataStorageListRequest, MessageType::DataStorageListReply })
+			assert (MinVersionFor (type) == minimum);
+			for (uint16_t version = 1; version < minimum; ++version)
 			{
 				auto refused = Decode (Header (PROTOCOL_MAGIC, version, static_cast<uint16_t> (type), 1, 0));
 				assert (!refused && refused.error ().code == ErrorCode::UnsupportedVersion);
 			}
-		}
+		};
+		checkMinimumVersion (MessageType::RouterStorageReadRequest, 7);
+		checkMinimumVersion (MessageType::RouterStorageReadReply, 7);
+		checkMinimumVersion (MessageType::DataStorageListRequest, 8);
+		checkMinimumVersion (MessageType::DataStorageListReply, 8);
 		assert (Decode (Header (PROTOCOL_MAGIC, 7,
 			static_cast<uint16_t> (MessageType::RouterStorageReadRequest), 1, 0)));
 		assert (Decode (Header (PROTOCOL_MAGIC, 7,
