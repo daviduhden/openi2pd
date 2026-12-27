@@ -107,6 +107,8 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 Publish Java destination addresses before starting a one-hop server
 that needs the native peer. Keep final tunnel readiness separate.
+Size exploratory pools as well as service tunnels for the isolated
+two-router topology. Check transit admission before increasing waits.
 Inspect the network namespace, privilege drop and exact proxy refusal
 codes in both mixed jobs before accepting a negative result.
 

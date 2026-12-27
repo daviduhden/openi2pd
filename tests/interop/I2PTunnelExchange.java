@@ -100,6 +100,12 @@ public final class I2PTunnelExchange {
         props.setProperty("router.floodfillParticipant", "true");
         props.setProperty("router.hideFloodfillParticipant", "false");
         props.setProperty("router.reseedDisable", "true");
+        // Each router has exactly one eligible remote hop.
+        for (String pool : List.of("router.inboundPool.", "router.outboundPool.")) {
+            props.setProperty(pool + "length", "1");
+            props.setProperty(pool + "lengthVariance", "0");
+            props.setProperty(pool + "quantity", "1");
+        }
         // A private network ID alone does not disable host discovery
         // or time synchronization. Apply this on every router start.
         props.setProperty("time.disabled", "true");

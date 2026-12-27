@@ -106,6 +106,10 @@ printf '%s\n' \
 	'upnp.enabled = false' \
 	'reservedrange = false' \
 	'tunneldiversity = false' \
+	'exploratory.inbound.length = 1' \
+	'exploratory.outbound.length = 1' \
+	'exploratory.inbound.quantity = 1' \
+	'exploratory.outbound.quantity = 1' \
 	'floodfill = true' \
 	'reseed.disable = true' \
 	'addressbook.enabled = false' \

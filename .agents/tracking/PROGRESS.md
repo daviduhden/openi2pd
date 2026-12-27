@@ -12,6 +12,13 @@ Documents project documentation.
 
 ## REL-420 — December 27 candidate
 
+On 45a4ff2dc, both mixed I2CP exchanges passed. Tunnel controllers
+stalled before proxy probes (160871138996 and 160871139139). The
+two-router fixture now requests one exploratory hop per direction.
+Android test compilation (160871103050), tracker, blind cache, Sybil
+and Windows socket failures (160871532615 and 160871190831) have
+candidate corrections pending CI. Canceled jobs give no pass evidence.
+
 The second packaging run 52023180074 passed on bde9d14d1. Debian job
 160852515923 exposed a GCC 15 LTO warning through Boost's throwing
 endpoint query. ac5a9500 moves SAM peer observation to snapshots.
