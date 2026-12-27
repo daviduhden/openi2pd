@@ -158,8 +158,7 @@ namespace http
 		void UpdateHeader (const std::string & name, const std::string & value);
 		/// Remove every header whose name starts with @a name, except
 		/// an exact case-insensitive match for @a exempt.
-		void RemoveHeader (
-			const std::string & name, const std::string & exempt);
+		void RemoveHeader (const std::string & name, const std::string & exempt);
 		void RemoveHeader (const std::string & name) { RemoveHeader (name, ""); };
 		std::string GetHeader (std::string_view name) const;
 		size_t GetNumHeaders (std::string_view name) const;

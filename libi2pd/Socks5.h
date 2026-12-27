@@ -86,7 +86,8 @@ namespace transport
 							len += 2; // port
 							boost::asio::async_read (s, boost::asio::buffer (readbuff->data (), len),
 								boost::asio::transfer_all (),
-								[readbuff, handler, len] (const boost::system::error_code & bodyError, std::size_t bodyBytes)
+								[readbuff, handler, len] (
+									const boost::system::error_code & bodyError, std::size_t bodyBytes)
 								{
 									if (!bodyError && bodyBytes == len)
 										handler (boost::system::error_code ()); // success

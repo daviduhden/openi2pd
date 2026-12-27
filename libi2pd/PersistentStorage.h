@@ -99,18 +99,15 @@ inline constexpr std::string_view I2P_CONTROL_CREDENTIAL_ABSENT = "I2P0";
 inline constexpr char BLIND_CACHE_STORAGE_LEAF[] = "router.blindcache.dat";
 inline constexpr size_t BLIND_CACHE_STORAGE_MAX = 64 * 1024;
 inline constexpr std::string_view BLIND_CACHE_STORAGE_ABSENT = "BLC0";
-inline constexpr std::string_view BLIND_CACHE_STORAGE_SELECTOR =
-	"router.blindcache.dat";
+inline constexpr std::string_view BLIND_CACHE_STORAGE_SELECTOR = "router.blindcache.dat";
 /// Sybil analysis artifacts share one fixed directory and canonical
 /// timestamp leaf. Names stay synchronized with SybilPersistence.h
 /// without creating a storage-module dependency.
 inline constexpr char SYBIL_STORAGE_DIR[] = "sybil-analysis";
-inline constexpr char SYBIL_STORAGE_BLOCKLIST_LEAF[] =
-	"blocklist-sybil.txt";
+inline constexpr char SYBIL_STORAGE_BLOCKLIST_LEAF[] = "blocklist-sybil.txt";
 inline constexpr size_t SYBIL_STORAGE_BLOCKLIST_MAX = 1024 * 1024;
 inline constexpr std::string_view SYBIL_STORAGE_BLOCKLIST_ABSENT = "SYB0";
-inline constexpr char SYBIL_STORAGE_REPORT_DIR[] =
-	"sybil-analysis/results";
+inline constexpr char SYBIL_STORAGE_REPORT_DIR[] = "sybil-analysis/results";
 inline constexpr char SYBIL_STORAGE_REPORT_SUBDIR[] = "results";
 inline constexpr char SYBIL_STORAGE_REPORT_PREFIX[] = "sybil-";
 inline constexpr char SYBIL_STORAGE_REPORT_SUFFIX[] = ".txt.gz";
@@ -118,37 +115,28 @@ inline constexpr size_t SYBIL_STORAGE_REPORT_MAX = 1024 * 1024;
 /// Bound enumeration output and total directory entries scanned.
 inline constexpr size_t SYBIL_STORAGE_REPORT_LIST_LIMIT = 1024;
 inline constexpr size_t SYBIL_STORAGE_REPORT_SCAN_LIMIT = 4096;
-inline constexpr std::string_view SYBIL_STORAGE_BLOCKLIST_SELECTOR =
-	"sybil-analysis/blocklist-sybil.txt";
-inline constexpr std::string_view SYBIL_STORAGE_REPORT_SELECTOR_PREFIX =
-	"sybil-analysis/results/";
+inline constexpr std::string_view SYBIL_STORAGE_BLOCKLIST_SELECTOR = "sybil-analysis/blocklist-sybil.txt";
+inline constexpr std::string_view SYBIL_STORAGE_REPORT_SELECTOR_PREFIX = "sybil-analysis/results/";
 /// Highest private input class limit (1 MiB).
 inline constexpr size_t MAX_PRIVATE_INPUT_LIMIT = 1024 * 1024;
 
 /// Parse a canonical sybil-&lt;uint64&gt;.txt.gz leaf. Leading zeros,
 /// overflow, other prefixes/suffixes and separators are rejected.
-constexpr std::optional<uint64_t> ParseSybilStorageReportEpoch (
-	std::string_view name)
+constexpr std::optional<uint64_t> ParseSybilStorageReportEpoch (std::string_view name)
 {
 	const std::string_view prefix (SYBIL_STORAGE_REPORT_PREFIX);
 	const std::string_view suffix (SYBIL_STORAGE_REPORT_SUFFIX);
-	if (name.size () <= prefix.size () + suffix.size ())
-		return std::nullopt;
-	if (!name.starts_with (prefix) || !name.ends_with (suffix))
-		return std::nullopt;
-	const std::string_view digits = name.substr (prefix.size (),
-		name.size () - prefix.size () - suffix.size ());
+	if (name.size () <= prefix.size () + suffix.size ()) return std::nullopt;
+	if (!name.starts_with (prefix) || !name.ends_with (suffix)) return std::nullopt;
+	const std::string_view digits = name.substr (prefix.size (), name.size () - prefix.size () - suffix.size ());
 	if (digits.empty ()) return std::nullopt;
-	if (digits.size () > 1 && digits.front () == '0')
-		return std::nullopt;
+	if (digits.size () > 1 && digits.front () == '0') return std::nullopt;
 	uint64_t value = 0;
 	for (const char ch : digits)
 	{
 		if (ch < '0' || ch > '9') return std::nullopt;
 		const uint64_t digit = static_cast<uint64_t> (ch - '0');
-		if (value
-			> (std::numeric_limits<uint64_t>::max () - digit) / 10)
-			return std::nullopt;
+		if (value > (std::numeric_limits<uint64_t>::max () - digit) / 10) return std::nullopt;
 		value = value * 10 + digit;
 	}
 	return value;
@@ -161,15 +149,13 @@ constexpr bool IsCanonicalSybilStorageReportName (std::string_view name)
 
 inline std::string FormatSybilStorageReportName (uint64_t epoch)
 {
-	return std::string (SYBIL_STORAGE_REPORT_PREFIX)
-		+ std::to_string (epoch) + SYBIL_STORAGE_REPORT_SUFFIX;
+	return std::string (SYBIL_STORAGE_REPORT_PREFIX) + std::to_string (epoch) + SYBIL_STORAGE_REPORT_SUFFIX;
 }
 
 using ArtifactWriter
 	= std::function<bool (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)>;
 using ArtifactRemover = std::function<bool (StorageArtifact kind, std::string_view name)>;
-using ArtifactLister
-	= std::function<bool (std::vector<uint64_t> & epochs, bool & truncated)>;
+using ArtifactLister = std::function<bool (std::vector<uint64_t> & epochs, bool & truncated)>;
 
 /// Original classes use a single unframed payload.
 constexpr size_t MAX_ARTIFACT_SIZE = 16 * 1024;
@@ -225,14 +211,11 @@ inline constexpr std::string_view PROFILE_CACHE_INPUT = "pp-";
 /// (family, addressbook, sybil-analysis) are accepted.
 constexpr PrivateInputSpec ClassifyPrivateInput (std::string_view name) noexcept
 {
-	if (name == SYBIL_STORAGE_BLOCKLIST_SELECTOR)
-		return { 22, SYBIL_STORAGE_BLOCKLIST_MAX };
+	if (name == SYBIL_STORAGE_BLOCKLIST_SELECTOR) return { 22, SYBIL_STORAGE_BLOCKLIST_MAX };
 	if (name.starts_with (SYBIL_STORAGE_REPORT_SELECTOR_PREFIX)
-		&& IsCanonicalSybilStorageReportName (name.substr (
-			SYBIL_STORAGE_REPORT_SELECTOR_PREFIX.size ())))
+		&& IsCanonicalSybilStorageReportName (name.substr (SYBIL_STORAGE_REPORT_SELECTOR_PREFIX.size ())))
 		return { 23, SYBIL_STORAGE_REPORT_MAX };
-	if (name == BLIND_CACHE_STORAGE_SELECTOR)
-		return { 24, BLIND_CACHE_STORAGE_MAX };
+	if (name == BLIND_CACHE_STORAGE_SELECTOR) return { 24, BLIND_CACHE_STORAGE_MAX };
 	if (name == I2P_CONTROL_CREDENTIAL_LEAF) return { 21, I2P_CONTROL_CREDENTIAL_MAX };
 	if (name == FAMILY_REFERENCE_LEAF) return { 20, FAMILY_REFERENCE_MAX };
 	if (name == TRAFFIC_ARCHIVE_LEAF) return { 19, TRAFFIC_ARCHIVE_SIZE };
@@ -252,12 +235,13 @@ constexpr PrivateInputSpec ClassifyPrivateInput (std::string_view name) noexcept
 	if (name == "i2cp.key") return { 11, 16384 };
 	if (name == "tunnel.key") return { 12, 16384 };
 	if (name.starts_with ("family/") && name.ends_with (".key")
-		&& IsLocalFamilyName (name.substr (7, name.size () - 11))) return { 13, 16384 };
+		&& IsLocalFamilyName (name.substr (7, name.size () - 11)))
+		return { 13, 16384 };
 	// A 32-byte identity uses 43 symbols followed by '='. The
 	// last symbol's low two bits must be zero. The worker also
 	// decodes and re-encodes before deriving any path component.
-	if (name.size () == 47 && name.back () == '=' &&
-		(name.starts_with (ROUTER_CACHE_INPUT) || name.starts_with (PROFILE_CACHE_INPUT)))
+	if (name.size () == 47 && name.back () == '='
+		&& (name.starts_with (ROUTER_CACHE_INPUT) || name.starts_with (PROFILE_CACHE_INPUT)))
 	{
 		constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-~";
 		const auto hash = name.substr (3, 43);
@@ -324,13 +308,11 @@ constexpr bool ValidArtifactSize (StorageArtifact kind, std::string_view name, s
 	case StorageArtifact::I2PControlCredential:
 		return name == I2P_CONTROL_CREDENTIAL_LEAF && size > 0 && size <= I2P_CONTROL_CREDENTIAL_MAX;
 	case StorageArtifact::BlindCacheFile:
-		return name == BLIND_CACHE_STORAGE_LEAF && size > 0
-			&& size <= BLIND_CACHE_STORAGE_MAX;
+		return name == BLIND_CACHE_STORAGE_LEAF && size > 0 && size <= BLIND_CACHE_STORAGE_MAX;
 	case StorageArtifact::SybilBlocklist:
 		return name == SYBIL_STORAGE_BLOCKLIST_LEAF && size > 0 && size <= SYBIL_STORAGE_BLOCKLIST_MAX;
 	case StorageArtifact::SybilReport:
-		return IsCanonicalSybilStorageReportName (name) && size > 0
-			&& size <= SYBIL_STORAGE_REPORT_MAX;
+		return IsCanonicalSybilStorageReportName (name) && size > 0 && size <= SYBIL_STORAGE_REPORT_MAX;
 	case StorageArtifact::NetworkPlan: return name == "network-plan-v1" && size > 0 && size <= 128;
 	case StorageArtifact::Subscriptions: return size <= 64 * 1024;
 	case StorageArtifact::RouterInfoCache: return size && size <= ROUTER_CACHE_LIMIT;
@@ -397,8 +379,8 @@ bool AreArtifactWritesDelegated ();
  * private inputs once a writer, remover or lister is installed. There
  * is no direct fallback when privsep.artifacts is enabled.
  */
-void InstallArtifactStorage (ArtifactWriter writer, ArtifactRemover remover,
-	PrivateInputReader reader = {}, ArtifactLister lister = {});
+void InstallArtifactStorage (
+	ArtifactWriter writer, ArtifactRemover remover, PrivateInputReader reader = { }, ArtifactLister lister = { });
 /*
  * Drop the installed backend. Direct access still requires
  * privsep.artifacts to be disabled.

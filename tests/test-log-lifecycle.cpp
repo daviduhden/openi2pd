@@ -434,8 +434,7 @@ int main ()
 				records.emplace_back (text);
 			});
 		log.Start ();
-		for (int i = 0; i < 64; ++i)
-			Append (log, "burst-" + std::to_string (i));
+		for (int i = 0; i < 64; ++i) Append (log, "burst-" + std::to_string (i));
 		log.Stop ();
 		assert (records.size () == 64);
 		assert (records.front () == "burst-0");

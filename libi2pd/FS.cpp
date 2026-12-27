@@ -55,26 +55,24 @@ namespace fs
 	{
 		// Treat only a missing leaf as first startup. A permissions
 		// or device error must not trigger replacement of an identity.
-		if (buffer.empty () || buffer.size () > 65536)
-			throw std::invalid_argument ("Router: invalid key capacity");
+		if (buffer.empty () || buffer.size () > 65536) throw std::invalid_argument ("Router: invalid key capacity");
 #ifdef _WIN32
-		const auto handle = CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr,
-			OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+		const auto handle = CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+			FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 		if (handle == INVALID_HANDLE_VALUE)
 		{
 			if (GetLastError () == ERROR_FILE_NOT_FOUND) return 0;
 			throw std::runtime_error ("Router: cannot open key file");
 		}
 		auto closeFile = i2p::modern::ScopeExit ([handle] { CloseHandle (handle); });
-		BY_HANDLE_FILE_INFORMATION info {};
+		BY_HANDLE_FILE_INFORMATION info { };
 		if (GetFileType (handle) != FILE_TYPE_DISK || !GetFileInformationByHandle (handle, &info)
 			|| (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
 			|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || !info.nFileSizeLow
 			|| info.nFileSizeLow > buffer.size ())
 			throw std::runtime_error ("Router: unsafe key file");
 		DWORD received = 0;
-		if (!ReadFile (handle, buffer.data (), info.nFileSizeLow, &received, nullptr)
-			|| received != info.nFileSizeLow)
+		if (!ReadFile (handle, buffer.data (), info.nFileSizeLow, &received, nullptr) || received != info.nFileSizeLow)
 			throw std::runtime_error ("Router: incomplete key file");
 		return received;
 #else
@@ -85,9 +83,9 @@ namespace fs
 			throw std::runtime_error ("Router: cannot open key file");
 		}
 		auto closeFile = i2p::modern::ScopeExit ([fd] { close (fd); });
-		struct stat info {};
-		if (fstat (fd, &info) || !S_ISREG (info.st_mode) || info.st_nlink != 1
-			|| info.st_size <= 0 || static_cast<uintmax_t> (info.st_size) > buffer.size ())
+		struct stat info { };
+		if (fstat (fd, &info) || !S_ISREG (info.st_mode) || info.st_nlink != 1 || info.st_size <= 0
+			|| static_cast<uintmax_t> (info.st_size) > buffer.size ())
 			throw std::runtime_error ("Router: unsafe key file");
 		const auto size = static_cast<size_t> (info.st_size);
 		size_t offset = 0;
@@ -109,7 +107,8 @@ namespace fs
 	{
 		DWORD flags = 0;
 		if (!GetVolumeInformationByHandleW (file, nullptr, 0, nullptr, nullptr, &flags, nullptr, 0)
-			|| !(flags & FILE_PERSISTENT_ACLS)) return false;
+			|| !(flags & FILE_PERSISTENT_ACLS))
+			return false;
 		HANDLE token = nullptr;
 		if (!OpenProcessToken (GetCurrentProcess (), TOKEN_QUERY, &token)) return false;
 		auto closeToken = i2p::modern::ScopeExit ([&] { CloseHandle (token); });
@@ -122,14 +121,16 @@ namespace fs
 		PSID owner = nullptr;
 		PACL acl = nullptr;
 		PSECURITY_DESCRIPTOR descriptor = nullptr;
-		if (GetSecurityInfo (file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-				&owner, nullptr, &acl, nullptr, &descriptor) != ERROR_SUCCESS) return false;
+		if (GetSecurityInfo (file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
+				nullptr, &acl, nullptr, &descriptor)
+			!= ERROR_SUCCESS)
+			return false;
 		auto release = i2p::modern::ScopeExit ([&] { LocalFree (descriptor); });
 		SECURITY_DESCRIPTOR_CONTROL control = 0;
 		DWORD revision = 0;
 		if (!owner || !EqualSid (owner, user) || !acl || !IsValidAcl (acl)
-			|| !GetSecurityDescriptorControl (descriptor, &control, &revision)
-			|| !(control & SE_DACL_PROTECTED)) return false;
+			|| !GetSecurityDescriptorControl (descriptor, &control, &revision) || !(control & SE_DACL_PROTECTED))
+			return false;
 		// Accept only explicit, simple allow entries. An inherited
 		// or conditional ACE must not silently broaden this grant.
 		bool found = false;
@@ -141,8 +142,10 @@ namespace fs
 			if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE || ace->Header.AceFlags) return false;
 			PSID sid = &ace->SidStart;
 			if (!IsValidSid (sid)) return false;
-			if (EqualSid (sid, user)) found = true;
-			else if (!IsWellKnownSid (sid, WinLocalSystemSid)) return false;
+			if (EqualSid (sid, user))
+				found = true;
+			else if (!IsWellKnownSid (sid, WinLocalSystemSid))
+				return false;
 		}
 		return found;
 	}
@@ -205,24 +208,22 @@ namespace fs
 	const std::string GetUTF8DataDir ()
 	{
 #ifdef _WIN32
-		if (dataDir.empty ()) return {};
-		if (dataDir.size () > static_cast<size_t> (INT_MAX)) return {};
+		if (dataDir.empty ()) return { };
+		if (dataDir.size () > static_cast<size_t> (INT_MAX)) return { };
 		const int inputLen = static_cast<int> (dataDir.size ());
 		const int size = MultiByteToWideChar (CP_ACP, 0, dataDir.c_str (), inputLen, nullptr, 0);
-		if (size <= 0) return {};
+		if (size <= 0) return { };
 		std::wstring utf16Str (static_cast<size_t> (size), L'\0');
-		if (MultiByteToWideChar (CP_ACP, 0, dataDir.c_str (), inputLen, utf16Str.data (), size) != size)
-			return {};
-		if (utf16Str.size () > static_cast<size_t> (INT_MAX)) return {};
+		if (MultiByteToWideChar (CP_ACP, 0, dataDir.c_str (), inputLen, utf16Str.data (), size) != size) return { };
+		if (utf16Str.size () > static_cast<size_t> (INT_MAX)) return { };
 		const int utf16Len = static_cast<int> (utf16Str.size ());
-		const int utf8Size = WideCharToMultiByte (
-			CP_UTF8, 0, utf16Str.c_str (), utf16Len, nullptr, 0, nullptr, nullptr);
-		if (utf8Size <= 0) return {};
+		const int utf8Size
+			= WideCharToMultiByte (CP_UTF8, 0, utf16Str.c_str (), utf16Len, nullptr, 0, nullptr, nullptr);
+		if (utf8Size <= 0) return { };
 		std::string utf8Str (static_cast<size_t> (utf8Size), '\0');
-		if (WideCharToMultiByte (
-				CP_UTF8, 0, utf16Str.c_str (), utf16Len, utf8Str.data (), utf8Size, nullptr, nullptr)
+		if (WideCharToMultiByte (CP_UTF8, 0, utf16Str.c_str (), utf16Len, utf8Str.data (), utf8Size, nullptr, nullptr)
 			!= utf8Size)
-			return {};
+			return { };
 		return utf8Str;
 #else
 		return dataDir; // linux, osx, android uses UTF-8 by default
@@ -721,9 +722,12 @@ namespace fs
 		auto alternate = canonical.filename ().native ();
 		if (alternate.empty ()) return false;
 		auto & letter = alternate.back ();
-		if (letter >= L'a' && letter <= L'z') letter = static_cast<wchar_t> (letter - L'a' + L'A');
-		else if (letter >= L'A' && letter <= L'Z') letter = static_cast<wchar_t> (letter - L'A' + L'a');
-		else return false;
+		if (letter >= L'a' && letter <= L'z')
+			letter = static_cast<wchar_t> (letter - L'a' + L'A');
+		else if (letter >= L'A' && letter <= L'Z')
+			letter = static_cast<wchar_t> (letter - L'A' + L'a');
+		else
+			return false;
 		if (shard.filename ().native () != alternate) return false;
 
 		// Directories can opt into case sensitivity. Reject distinct
@@ -732,7 +736,8 @@ namespace fs
 		{
 			const auto attributes = GetFileAttributesW (directory->c_str ());
 			if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)
-				|| (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+				|| (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+				return false;
 		}
 		std::error_code ec;
 		return fs_lib::equivalent (shard, canonical, ec) && !ec;

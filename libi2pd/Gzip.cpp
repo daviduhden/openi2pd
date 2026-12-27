@@ -81,10 +81,9 @@ namespace data
 		if (in[3] == 0 && in[10] == 0x01)
 		{
 			const uint16_t len = bufle16toh (in + 11);
-			if (in[0] != 0x1f || in[1] != 0x8b || in[2] != Z_DEFLATED ||
-				inLen < 23U + len || (!allowStoredPrefix && len > outLen) ||
-				bufle16toh (in + 13) != 0xffff - len || bufle32toh (in + 19 + len) != len ||
-				bufle32toh (in + 15 + len) != crc32 (0, in + 15, len))
+			if (in[0] != 0x1f || in[1] != 0x8b || in[2] != Z_DEFLATED || inLen < 23U + len
+				|| (!allowStoredPrefix && len > outLen) || bufle16toh (in + 13) != 0xffff - len
+				|| bufle32toh (in + 19 + len) != len || bufle32toh (in + 15 + len) != crc32 (0, in + 15, len))
 			{
 				LogPrint (eLogError, "Gzip: Invalid stored member or insufficient output space");
 				return false;
@@ -150,8 +149,7 @@ namespace data
 			}
 			const size_t produced = GZIP_CHUNK_SIZE - m_Inflator.avail_out;
 			if (produced)
-				os.write (reinterpret_cast<const char *> (out.data ()),
-					static_cast<std::streamsize> (produced));
+				os.write (reinterpret_cast<const char *> (out.data ()), static_cast<std::streamsize> (produced));
 			if (!os) return;
 			if (ret == Z_STREAM_END) return;
 			if (m_Inflator.avail_out != 0)
@@ -205,8 +203,8 @@ namespace data
 				}
 				const size_t produced = GZIP_CHUNK_SIZE - m_Inflator.avail_out;
 				if (produced)
-					out.write (reinterpret_cast<const char *> (outBuf.data ()),
-						static_cast<std::streamsize> (produced));
+					out.write (
+						reinterpret_cast<const char *> (outBuf.data ()), static_cast<std::streamsize> (produced));
 				if (!out) return;
 				if (ret == Z_STREAM_END)
 				{

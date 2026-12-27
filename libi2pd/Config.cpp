@@ -59,13 +59,17 @@ namespace config
 		std::uint64_t value = 0;
 		const auto end = text.data () + text.size ();
 		const auto [suffix, error] = std::from_chars (text.data (), end, value);
-		if (error != std::errc{}) return std::nullopt;
+		if (error != std::errc { }) return std::nullopt;
 		const auto unit = text.substr (static_cast<std::size_t> (suffix - text.data ()));
 		std::uint64_t scale = 1;
-		if (unit == "b") value /= 1000;
-		else if (unit == "mb") scale = 1000;
-		else if (unit == "gb") scale = 1000000;
-		else if (!unit.empty () && unit != "kb") return std::nullopt;
+		if (unit == "b")
+			value /= 1000;
+		else if (unit == "mb")
+			scale = 1000;
+		else if (unit == "gb")
+			scale = 1000000;
+		else if (!unit.empty () && unit != "kb")
+			return std::nullopt;
 		constexpr std::uint64_t maxLimit = (std::numeric_limits<int>::max) ();
 		if (!value || value > maxLimit / scale) return std::nullopt;
 		return static_cast<int> (value * scale);
@@ -132,8 +136,8 @@ namespace config
 			bool_switch ()->default_value (false), "Enable communication through ipv6 (default: disabled)") ("address6",
 			value<std::string> ()->default_value (""),
 			"Local address to bind ipv6 transport sockets to") ("reservedrange", bool_switch ()->default_value (true),
-			"Check remote RI for being in blacklist of reserved IP ranges (default: enabled)") (
-			"tunneldiversity", bool_switch ()->default_value (true),
+			"Check remote RI for being in blacklist of reserved IP ranges (default: enabled)") ("tunneldiversity",
+			bool_switch ()->default_value (true),
 			"Require tunnel family and subnet diversity even on private networks (default: enabled)") (
 			"netid", value<int> ()->default_value (I2PD_NET_ID), "Specify NetID. Main I2P is 2") ("daemon",
 			bool_switch ()->default_value (false), "Router will go to background after start (default: disabled)") (
@@ -149,14 +153,13 @@ namespace config
 			bool_switch ()->default_value (false), "Reduce unsolicited older RouterInfo stores under pressure") (
 			"netdb.correctfloodfill", bool_switch ()->default_value (false), "Correct stale floodfill status") (
 			"trafficarchive", bool_switch ()->default_value (false),
-			"Keep local six-hour and daily traffic averages. Disable and restart to purge") (
-			"bandwidth", value<std::string> ()->default_value (""),
+			"Keep local six-hour and daily traffic averages. Disable and restart to purge") ("bandwidth",
+			value<std::string> ()->default_value (""),
 			"Router bandwidth in KB/s or class: K (12), L (48), M (64), N (128), O (256), P (2048), X (1000000)") (
 			"transport.inboundkib", value<uint32_t> ()->default_value (0), "Receive budget in KiB/s (0 unlimited)") (
 			"transport.outboundkib", value<uint32_t> ()->default_value (0), "Send budget in KiB/s (0 unlimited)") (
 			"transport.burstkib", value<uint32_t> ()->default_value (DEFAULT_TRANSPORT_BURST_KIB),
-			"Burst per direction in KiB (128..65536)") (
-			"share", value<int> ()->default_value (100),
+			"Burst per direction in KiB (128..65536)") ("share", value<int> ()->default_value (100),
 			"Limit of transit traffic from max bandwidth in percents. (default: 100)") ("ntcp",
 			bool_switch ()->default_value (false),
 			"Ignored. Always false") ("ssu", bool_switch ()->default_value (false), "Ignored. Always false") (
@@ -182,8 +185,8 @@ namespace config
 		options_description privsep ("Privilege-separation options (platform dependent)");
 		privsep.add_options () ("privsep.enabled", value<bool> ()->default_value (false),
 			"Enable isolated worker processes (log and opt-in storage) (default: false)") ("privsep.log",
-			value<bool> ()->default_value (true), "Isolate log writing in a worker process") (
-			"privsep.logrotate", value<bool> ()->default_value (false),
+			value<bool> ()->default_value (true),
+			"Isolate log writing in a worker process") ("privsep.logrotate", value<bool> ()->default_value (false),
 			"Enable acknowledged two-file rollover for an isolated POSIX log") ("privsep.routerstorage",
 			value<bool> ()->default_value (false), "Delegate fixed router state writes to a storage worker") (
 			"privsep.reseedverifier", value<bool> ()->default_value (false),
@@ -191,13 +194,14 @@ namespace config
 			"privsep.routersigner", value<bool> ()->default_value (false),
 			"Linux: delegate RouterInfo and enabled SSU2 control signing for pre-provisioned routers") (
 			"privsep.network", value<bool> ()->default_value (false),
-			"Delegate direct SSU2 datagrams to a Linux worker (default: disabled)") (
-			"privsep.ntcp2", value<bool> ()->default_value (false),
+			"Delegate direct SSU2 datagrams to a Linux worker (default: disabled)") ("privsep.ntcp2",
+			value<bool> ()->default_value (false),
 			"Delegate direct NTCP2 connections and listeners to a Linux worker (default: disabled)") (
 			"privsep.torrentroots", value<std::string> ()->default_value (""),
 			"OpenBSD: comma-separated worker reservations relative to the data directory's torrents folder") (
 			"privsep.artifacts", value<bool> ()->default_value (false),
-			"With privsep.enabled, delegate router artifacts, tag files and fixed address-book state") ("privsep.user", value<std::string> ()->default_value (""),
+			"With privsep.enabled, delegate router artifacts, tag files and fixed address-book state") ("privsep.user",
+			value<std::string> ()->default_value (""),
 			"Unprivileged account every privilege-separated worker runs as; resolved before the sandbox is installed "
 			"(default: keep the daemon identity)") ("privsep.group", value<std::string> ()->default_value (""),
 			"Group for privilege-separated workers; requires privsep.user (default: the account's primary group)");
@@ -209,7 +213,8 @@ namespace config
 		const bool tuiDefault = true;
 #endif
 		tui.add_options () ("tui.enabled", value<bool> ()->default_value (tuiDefault),
-			"Enable local TUI monitoring and administration over IPC") ("tui.socket", value<std::string> ()->default_value (""),
+			"Enable local TUI monitoring and administration over IPC") ("tui.socket",
+			value<std::string> ()->default_value (""),
 			"Local TUI IPC endpoint (default: datadir/i2pd-tui.sock; a named pipe is derived from it on Windows)");
 
 		options_description httpproxy ("HTTP Proxy options");
@@ -220,33 +225,33 @@ namespace config
 			"File to persist HTTP Proxy keys. Transient by default") ("httpproxy.signaturetype",
 			value<i2p::data::SigningKeyType> ()->default_value (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519),
 			"Signature type for new keys. 7 (EdDSA) by default") ("httpproxy.inbound.length",
-			value<std::string> ()->default_value ("3"), "HTTP proxy inbound tunnel length") (
-			"httpproxy.outbound.length", value<std::string> ()->default_value ("3"),
-			"HTTP proxy outbound tunnel length") ("httpproxy.inbound.quantity",
-			value<std::string> ()->default_value ("5"), "HTTP proxy inbound tunnels quantity") (
-			"httpproxy.outbound.quantity", value<std::string> ()->default_value ("5"),
-			"HTTP proxy outbound tunnels quantity") ("httpproxy.inbound.lengthVariance",
-			value<std::string> ()->default_value ("0"), "HTTP proxy inbound tunnels length variance") (
-			"httpproxy.outbound.lengthVariance", value<std::string> ()->default_value ("0"),
-			"HTTP proxy outbound tunnels length variance") ("httpproxy.latency.min",
-			value<std::string> ()->default_value ("0"), "HTTP proxy min latency for tunnels") ("httpproxy.latency.max",
-			value<std::string> ()->default_value ("0"), "HTTP proxy max latency for tunnels") ("httpproxy.outproxy",
-			value<std::string> ()->default_value (""), "HTTP proxy upstream out proxy url") ("httpproxy.outproxyaffinity",
-			value<bool> ()->default_value (false), "Keep bounded in-memory outproxy affinity per host and port") (
-			"httpproxy.httpoutproxy", value<std::string> (), "HTTP outproxy list. Empty disables HTTP exits") (
-			"httpproxy.connectoutproxy", value<std::string> (), "CONNECT outproxy list. Empty disables CONNECT exits") (
-			"httpproxy.httpgzip", value<bool> ()->default_value (false),
-			"Negotiate bounded x-i2p-gzip for direct public HTTP resources") (
-			"httpproxy.addresshelper",
-			value<bool> ()->default_value (true), "Enable or disable addresshelper") ("httpproxy.senduseragent",
-			value<bool> ()->default_value (false), "Pass through user's User-Agent if enabled. Disabled by default") (
-			"httpproxy.useragent.i2p", value<std::string> ()->default_value ("default"),
-			"Internal User-Agent profile (default, anonymous, browser, omit)") (
-			"httpproxy.useragent.exit", value<std::string> ()->default_value ("default"),
-			"Exit User-Agent profile (default, anonymous, browser, omit)") (
-			"httpproxy.auth.accounts", value<bool> ()->default_value (false),
-			"Use local http.auth accounts (requires auth.enabled and default realm)") (
-			"httpproxy.auth.enabled", value<bool> ()->default_value (false),
+			value<std::string> ()->default_value ("3"),
+			"HTTP proxy inbound tunnel length") ("httpproxy.outbound.length",
+			value<std::string> ()->default_value ("3"), "HTTP proxy outbound tunnel length") (
+			"httpproxy.inbound.quantity", value<std::string> ()->default_value ("5"),
+			"HTTP proxy inbound tunnels quantity") ("httpproxy.outbound.quantity",
+			value<std::string> ()->default_value ("5"), "HTTP proxy outbound tunnels quantity") (
+			"httpproxy.inbound.lengthVariance", value<std::string> ()->default_value ("0"),
+			"HTTP proxy inbound tunnels length variance") ("httpproxy.outbound.lengthVariance",
+			value<std::string> ()->default_value ("0"), "HTTP proxy outbound tunnels length variance") (
+			"httpproxy.latency.min", value<std::string> ()->default_value ("0"), "HTTP proxy min latency for tunnels") (
+			"httpproxy.latency.max", value<std::string> ()->default_value ("0"), "HTTP proxy max latency for tunnels") (
+			"httpproxy.outproxy", value<std::string> ()->default_value (""), "HTTP proxy upstream out proxy url") (
+			"httpproxy.outproxyaffinity", value<bool> ()->default_value (false),
+			"Keep bounded in-memory outproxy affinity per host and port") ("httpproxy.httpoutproxy",
+			value<std::string> (), "HTTP outproxy list. Empty disables HTTP exits") ("httpproxy.connectoutproxy",
+			value<std::string> (), "CONNECT outproxy list. Empty disables CONNECT exits") ("httpproxy.httpgzip",
+			value<bool> ()->default_value (false), "Negotiate bounded x-i2p-gzip for direct public HTTP resources") (
+			"httpproxy.addresshelper", value<bool> ()->default_value (true), "Enable or disable addresshelper") (
+			"httpproxy.senduseragent", value<bool> ()->default_value (false),
+			"Pass through user's User-Agent if enabled. Disabled by default") ("httpproxy.useragent.i2p",
+			value<std::string> ()->default_value ("default"),
+			"Internal User-Agent profile (default, anonymous, browser, omit)") ("httpproxy.useragent.exit",
+			value<std::string> ()->default_value ("default"),
+			"Exit User-Agent profile (default, anonymous, browser, omit)") ("httpproxy.auth.accounts",
+			value<bool> ()->default_value (false),
+			"Use local http.auth accounts (requires auth.enabled and default realm)") ("httpproxy.auth.enabled",
+			value<bool> ()->default_value (false),
 			"Require local proxy authentication (HTTP 407). Disabled by default") ("httpproxy.auth.type",
 			value<std::string> ()->default_value ("basic"),
 			"Local proxy authentication scheme: basic (RFC 7617) or digest (RFC 7616 qop=auth)") (
@@ -269,8 +274,8 @@ namespace config
 #endif
 				("httpproxy.i2cp.leaseSetPrivKey", value<std::string> ()->default_value (""), "LeaseSet private key") (
 					"httpproxy.i2cp.leaseSetSecret", value<std::string> ()->default_value (""),
-					"Encrypted LeaseSet blinding secret (base64 UTF-8)") (
-					"httpproxy.i2p.streaming.maxOutboundSpeed", value<std::string> ()->default_value ("1730000000"),
+					"Encrypted LeaseSet blinding secret (base64 UTF-8)") ("httpproxy.i2p.streaming.maxOutboundSpeed",
+					value<std::string> ()->default_value ("1730000000"),
 					"Max outbound speed of HTTP proxy stream in bytes/sec") ("httpproxy.i2p.streaming.maxInboundSpeed",
 					value<std::string> ()->default_value ("1730000000"),
 					"Max inbound speed of HTTP proxy stream in bytes/sec") ("httpproxy.i2p.streaming.profile",
@@ -285,12 +290,12 @@ namespace config
 					"HTTP Proxy idle timeout in milliseconds after which destination stops building tunnels. Disabled "
 					"by default(0)") ("httpproxy.i2cp.newDestOnResume", value<bool> ()->default_value (false),
 					"HTTP Proxy generate a new local destination when resuming from idle. false by default") (
-			"httpproxy.i2p.streaming.limitAction", value<std::string> (),
-			"HTTP proxy streaming limitAction (reset, drop, http, http503 or bounded custom response)") (
-			"httpproxy.i2cp.enableAccessList", value<std::string> (),
-			"HTTP proxy streaming access-list enable flag") ("httpproxy.i2cp.enableBlackList",
-			value<std::string> (), "HTTP proxy streaming blacklist enable flag") (
-			"httpproxy.i2cp.accessList", value<std::string> (), "HTTP proxy streaming peer list");
+					"httpproxy.i2p.streaming.limitAction", value<std::string> (),
+					"HTTP proxy streaming limitAction (reset, drop, http, http503 or bounded custom response)") (
+					"httpproxy.i2cp.enableAccessList", value<std::string> (),
+					"HTTP proxy streaming access-list enable flag") ("httpproxy.i2cp.enableBlackList",
+					value<std::string> (), "HTTP proxy streaming blacklist enable flag") (
+					"httpproxy.i2cp.accessList", value<std::string> (), "HTTP proxy streaming peer list");
 
 		options_description socksproxy ("SOCKS Proxy options");
 		socksproxy.add_options () ("socksproxy.enabled", value<bool> ()->default_value (true),
@@ -315,8 +320,8 @@ namespace config
 			value<bool> ()->default_value (false), "Enable or disable SOCKS outproxy") ("socksproxy.outproxy",
 			value<std::string> ()->default_value ("127.0.0.1"), "Upstream outproxy address for SOCKS Proxy") (
 			"socksproxy.outproxytype", value<std::string> ()->default_value ("auto"),
-			"Upstream transport: auto, socks5 or connect (explicit modes require I2P)") (
-			"socksproxy.outproxyport", value<uint16_t> ()->default_value (9050),
+			"Upstream transport: auto, socks5 or connect (explicit modes require I2P)") ("socksproxy.outproxyport",
+			value<uint16_t> ()->default_value (9050),
 			"Upstream outproxy port for SOCKS Proxy") ("socksproxy.auth.enabled", value<bool> ()->default_value (false),
 			"Require RFC 1929 username/password authentication on the SOCKS proxy. Disabled by default") (
 			"socksproxy.auth.username", value<std::string> ()->default_value (""),
@@ -334,8 +339,8 @@ namespace config
 #endif
 				("socksproxy.i2cp.leaseSetPrivKey", value<std::string> ()->default_value (""), "LeaseSet private key") (
 					"socksproxy.i2cp.leaseSetSecret", value<std::string> ()->default_value (""),
-					"Encrypted LeaseSet blinding secret (base64 UTF-8)") (
-					"socksproxy.i2p.streaming.maxOutboundSpeed", value<std::string> ()->default_value ("1730000000"),
+					"Encrypted LeaseSet blinding secret (base64 UTF-8)") ("socksproxy.i2p.streaming.maxOutboundSpeed",
+					value<std::string> ()->default_value ("1730000000"),
 					"Max outbound speed of SOCKS proxy stream in bytes/sec") (
 					"socksproxy.i2p.streaming.maxInboundSpeed", value<std::string> ()->default_value ("1730000000"),
 					"Max inbound speed of SOCKS proxy stream in bytes/sec") ("socksproxy.i2p.streaming.profile",
@@ -350,12 +355,12 @@ namespace config
 					"SOCKS Proxy idle timeout in milliseconds after which destination stops building tunnels. Disabled "
 					"by default(0)") ("socksproxy.i2cp.newDestOnResume", value<bool> ()->default_value (false),
 					"SOCKS Proxy generate a new local destination when resuming from idle. false by default") (
-			"socksproxy.i2p.streaming.limitAction", value<std::string> (),
-			"SOCKS proxy streaming limitAction (reset, drop, http, http503 or bounded custom response)") (
-			"socksproxy.i2cp.enableAccessList", value<std::string> (),
-			"SOCKS proxy streaming access-list enable flag") ("socksproxy.i2cp.enableBlackList",
-			value<std::string> (), "SOCKS proxy streaming blacklist enable flag") (
-			"socksproxy.i2cp.accessList", value<std::string> (), "SOCKS proxy streaming peer list");
+					"socksproxy.i2p.streaming.limitAction", value<std::string> (),
+					"SOCKS proxy streaming limitAction (reset, drop, http, http503 or bounded custom response)") (
+					"socksproxy.i2cp.enableAccessList", value<std::string> (),
+					"SOCKS proxy streaming access-list enable flag") ("socksproxy.i2cp.enableBlackList",
+					value<std::string> (), "SOCKS proxy streaming blacklist enable flag") (
+					"socksproxy.i2cp.accessList", value<std::string> (), "SOCKS proxy streaming peer list");
 
 		options_description shareddest ("Shared local destination options");
 		shareddest.add_options () ("shareddest.inbound.length", value<std::string> ()->default_value ("3"),
@@ -377,12 +382,12 @@ namespace config
 					"Shared local destination encrypted LeaseSet blinding secret (base64 UTF-8)") (
 					"shareddest.i2p.streaming.profile", value<std::string> ()->default_value ("2"),
 					"Shared local destination bandwidth usage profile. 1 - bulk(high), 2- interactive(low)") (
-			"shareddest.i2p.streaming.limitAction", value<std::string> (),
-			"Shared destination streaming limitAction (reset, drop, http, http503 or bounded custom response)") (
-			"shareddest.i2cp.enableAccessList", value<std::string> (),
-			"Shared destination streaming access-list enable flag") ("shareddest.i2cp.enableBlackList",
-			value<std::string> (), "Shared destination streaming blacklist enable flag") (
-			"shareddest.i2cp.accessList", value<std::string> (), "Shared destination streaming peer list");
+					"shareddest.i2p.streaming.limitAction", value<std::string> (),
+					"Shared destination streaming limitAction (reset, drop, http, http503 or bounded custom "
+					"response)") ("shareddest.i2cp.enableAccessList", value<std::string> (),
+					"Shared destination streaming access-list enable flag") ("shareddest.i2cp.enableBlackList",
+					value<std::string> (), "Shared destination streaming blacklist enable flag") (
+					"shareddest.i2cp.accessList", value<std::string> (), "Shared destination streaming peer list");
 
 		options_description streaming ("Streaming options");
 		streaming.add_options () ("i2p.streaming.blacklist", value<std::string> ()->default_value (""),
@@ -395,8 +400,8 @@ namespace config
 			value<uint16_t> ()->default_value (7656),
 			"SAM listen TCP port") ("sam.portudp", value<uint16_t> ()->default_value (0), "SAM listen UDP port") (
 			"sam.tls", value<bool> ()->default_value (false), "Require TLS for SAM TCP connections") (
-			"sam.auth", value<bool> ()->default_value (false), "Require SAM tokens from sam.auth") (
-			"sam.pinginterval", value<uint16_t> ()->default_value (0),
+			"sam.auth", value<bool> ()->default_value (false), "Require SAM tokens from sam.auth") ("sam.pinginterval",
+			value<uint16_t> ()->default_value (0),
 			"Idle SAM 3.2+ session PING interval and reply timeout in seconds (0 disables, 30-3600)") (
 			"sam.singlethread", value<bool> ()->default_value (true), "Sessions run in the SAM bridge's thread");
 
@@ -409,11 +414,11 @@ namespace config
 
 		options_description i2cp ("I2CP options");
 		i2cp.add_options () ("i2cp.enabled", value<bool> ()->default_value (false), "Enable or disable I2CP") (
-			"i2cp.tls", value<bool> ()->default_value (false), "Require TLS for I2CP TCP connections") (
-			"i2cp.auth", value<bool> ()->default_value (false), "Require I2CP tokens from i2cp.auth") (
-			"i2cp.authstrict", value<bool> ()->default_value (true), "Require I2CP authentication in GetDate") (
-			"i2cp.address", value<std::string> ()->default_value ("127.0.0.1"), "I2CP listen address") (
-			"i2cp.port", value<uint16_t> ()->default_value (7654), "I2CP listen port") (
+			"i2cp.tls", value<bool> ()->default_value (false), "Require TLS for I2CP TCP connections") ("i2cp.auth",
+			value<bool> ()->default_value (false), "Require I2CP tokens from i2cp.auth") ("i2cp.authstrict",
+			value<bool> ()->default_value (true), "Require I2CP authentication in GetDate") ("i2cp.address",
+			value<std::string> ()->default_value ("127.0.0.1"),
+			"I2CP listen address") ("i2cp.port", value<uint16_t> ()->default_value (7654), "I2CP listen port") (
 			"i2cp.singlethread", value<bool> ()->default_value (true), "Destinations run in the I2CP server's thread") (
 			"i2cp.maxconnections", value<uint32_t> ()->default_value (0),
 			"Maximum concurrent I2CP control connections. 0 uses the default of 50, capped at 2048") (
@@ -430,7 +435,8 @@ namespace config
 			"i2pcontrol.address", value<std::string> ()->default_value ("127.0.0.1"), "I2PCP listen address") (
 			"i2pcontrol.port", value<uint16_t> ()->default_value (7650), "I2PCP listen port") ("i2pcontrol.password",
 			value<std::string> ()->default_value ("itoopie"),
-			"I2PCP access password; legacy input when the hashed i2pcontrol.passwd artifact is absent") ("i2pcontrol.cert", value<std::string> ()->default_value ("i2pcontrol.crt.pem"),
+			"I2PCP access password; legacy input when the hashed i2pcontrol.passwd artifact is absent") (
+			"i2pcontrol.cert", value<std::string> ()->default_value ("i2pcontrol.crt.pem"),
 			"I2PCP connection certificate") ("i2pcontrol.key",
 			value<std::string> ()->default_value ("i2pcontrol.key.pem"), "I2PCP connection certificate key");
 
@@ -455,8 +461,8 @@ namespace config
 		options_description reseed ("Reseed options");
 		// Accept existing explicit true settings. The reseed reader
 		// independently authenticates every SU3 bundle.
-		reseed.add_options () ("reseed.verify", value<bool> ()->default_value (true), "Require SU3 signature (must be true)") (
-			"reseed.disable", value<bool> ()->default_value (false),
+		reseed.add_options () ("reseed.verify", value<bool> ()->default_value (true),
+			"Require SU3 signature (must be true)") ("reseed.disable", value<bool> ()->default_value (false),
 			"Disable reseed: no automatic or administrative RouterInfo bootstrap") (
 			"i2p.noReseed", value<bool> ()->default_value (false), "Alias for reseed.disable") ("reseed.threshold",
 			value<uint16_t> ()->default_value (25), "Minimum number of known routers before requesting reseed") (
@@ -503,16 +509,16 @@ namespace config
 
 		options_description sybil ("Sybil analysis options");
 		sybil.add_options () ("sybil.frequencyhours", value<uint32_t> ()->default_value (24),
-			"Hours between bounded Sybil analyses; 0 disables (minimum: 1, default: 24)") (
-			"sybil.threshold", value<double> ()->default_value (50.0),
-			"Minimum Sybil score for reporting/opt-in blocking (minimum: 12.01, default: 50)") (
-			"sybil.analyzeall", value<bool> ()->default_value (false),
-			"Score all known routers instead of floodfills only (default: disabled)") (
-			"sybil.enableblocking", value<bool> ()->default_value (false),
+			"Hours between bounded Sybil analyses; 0 disables (minimum: 1, default: 24)") ("sybil.threshold",
+			value<double> ()->default_value (50.0),
+			"Minimum Sybil score for reporting/opt-in blocking (minimum: 12.01, default: 50)") ("sybil.analyzeall",
+			value<bool> ()->default_value (false),
+			"Score all known routers instead of floodfills only (default: disabled)") ("sybil.enableblocking",
+			value<bool> ()->default_value (false),
 			"Opt in to timed router-hash and exact-address bans for high Sybil scores (default: disabled)") (
 			"sybil.blockhours", value<uint32_t> ()->default_value (168),
-			"Duration of Sybil bans in hours (1-720, default: 168)") (
-			"sybil.persistreports", value<bool> ()->default_value (false),
+			"Duration of Sybil bans in hours (1-720, default: 168)") ("sybil.persistreports",
+			value<bool> ()->default_value (false),
 			"Persist bounded gzipped analysis reports under the data directory (default: disabled)") (
 			"sybil.retentionhours", value<uint32_t> ()->default_value (0),
 			"Hours to retain persisted reports; 0 never deletes, nonzero clamps to 1-8760 (default: 0)") (
@@ -529,9 +535,8 @@ namespace config
 			"AddressBook subscription URL for initial setup") ("addressbook.subscriptions",
 			value<std::string> ()->default_value ("http://reg.i2p/hosts.txt"),
 			"AddressBook subscriptions URLs, separated by comma") ("addressbook.hostsfile",
-			value<std::string> ()->default_value (""),
-			"File to dump addresses in hosts.txt format") ("addressbook.updateintervalhours",
-			value<int> ()->default_value (ADDRESSBOOK_UPDATE_INTERVAL_HOURS_DEFAULT),
+			value<std::string> ()->default_value (""), "File to dump addresses in hosts.txt format") (
+			"addressbook.updateintervalhours", value<int> ()->default_value (ADDRESSBOOK_UPDATE_INTERVAL_HOURS_DEFAULT),
 			"AddressBook subscription update interval in hours (1-168, default: 12)");
 
 		options_description trust ("Trust options");
@@ -574,9 +579,8 @@ namespace config
 		options_description ssu2 ("SSU2 Options");
 		ssu2.add_options () ("ssu2.enabled", value<bool> ()->default_value (true), "Enable SSU2 (default: enabled)") (
 			"ssu2.bytewindow", value<bool> ()->default_value (false),
-			"Use experimental delivery-based SSU2 congestion control") (
-			"ssu2.maxsessions", value<int> ()->default_value (1024),
-			"Limit SSU2 sessions including pending connections (1-8192)") (
+			"Use experimental delivery-based SSU2 congestion control") ("ssu2.maxsessions",
+			value<int> ()->default_value (1024), "Limit SSU2 sessions including pending connections (1-8192)") (
 			"ssu2.published", value<bool> ()->default_value (true), "Publish SSU2 (default: enabled)") ("ssu2.port",
 			value<uint16_t> ()->default_value (0), "Port to listen for incoming SSU2 packets (default: auto)") (
 			"ssu2.mtu4", value<uint16_t> ()->default_value (0), "MTU for ipv4 address (default: detect)") (
@@ -711,8 +715,9 @@ namespace config
 			for (const char * key : { "httpproxy.outproxy", "httpproxy.httpoutproxy", "httpproxy.connectoutproxy" })
 			{
 				const auto found = options.find (key);
-				if (found != options.end () && !found->second.defaulted () &&
-					found->second.as<std::string> ().find ('@') != std::string::npos) return true;
+				if (found != options.end () && !found->second.defaulted ()
+					&& found->second.as<std::string> ().find ('@') != std::string::npos)
+					return true;
 			}
 			for (const auto & entry : options)
 			{
@@ -985,7 +990,8 @@ namespace config
 		if (GetOption ("reseed.verify", verify) && !verify)
 			throw std::invalid_argument ("SU3 verification is mandatory. Remove reseed.verify or set it to true.");
 		int interval = ADDRESSBOOK_UPDATE_INTERVAL_HOURS_DEFAULT;
-		if (GetOption ("addressbook.updateintervalhours", interval) && !IsValidAddressBookUpdateIntervalHours (interval))
+		if (GetOption ("addressbook.updateintervalhours", interval)
+			&& !IsValidAddressBookUpdateIntervalHours (interval))
 			throw std::invalid_argument ("addressbook.updateintervalhours must be between 1 and 168 hours.");
 	}
 

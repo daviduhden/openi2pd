@@ -198,8 +198,8 @@ namespace util
 		}
 	}
 
-	NTPReplyError ValidateNTPReply (std::span<const uint8_t> packet, uint64_t expectedOrigin,
-		uint32_t & serverSeconds, NTPReplyTimestamps & timestamps)
+	NTPReplyError ValidateNTPReply (std::span<const uint8_t> packet, uint64_t expectedOrigin, uint32_t & serverSeconds,
+		NTPReplyTimestamps & timestamps)
 	{
 		serverSeconds = 0;
 		timestamps = { };
@@ -216,8 +216,7 @@ namespace util
 		// reserved or unsynchronized.
 		if (packet[1] == 0 || packet[1] > 15) return NTPReplyError::Stratum;
 		const int32_t rootDelay = static_cast<int32_t> (bufbe32toh (packet.data () + 4));
-		if (rootDelay > NTP_MAX_ROOT_FIXED_ABS || rootDelay < -NTP_MAX_ROOT_FIXED_ABS)
-			return NTPReplyError::RootDelay;
+		if (rootDelay > NTP_MAX_ROOT_FIXED_ABS || rootDelay < -NTP_MAX_ROOT_FIXED_ABS) return NTPReplyError::RootDelay;
 		const int32_t rootDispersion = static_cast<int32_t> (bufbe32toh (packet.data () + 8));
 		if (rootDispersion > NTP_MAX_ROOT_FIXED_ABS || rootDispersion < -NTP_MAX_ROOT_FIXED_ABS)
 			return NTPReplyError::RootDispersion;
@@ -231,10 +230,9 @@ namespace util
 		if ((receive >> 32) == 0) return NTPReplyError::ReceiveTime;
 		// The server receive time is normally not later than its transmit
 		// time; tolerate a small step but reject clearly inconsistent replies.
-		const int32_t receiveDeltaSeconds = static_cast<int32_t> (
-			static_cast<uint32_t> (receive >> 32) - static_cast<uint32_t> (transmit >> 32));
-		if (receiveDeltaSeconds > 2)
-			return NTPReplyError::ReceiveTime;
+		const int32_t receiveDeltaSeconds
+			= static_cast<int32_t> (static_cast<uint32_t> (receive >> 32) - static_cast<uint32_t> (transmit >> 32));
+		if (receiveDeltaSeconds > 2) return NTPReplyError::ReceiveTime;
 		const uint64_t ntpSeconds = transmit >> 32;
 		// NTP counts from 1900 in a 32-bit second field: values below the
 		// Unix epoch delta belong to era 1 (after 2036).
@@ -253,8 +251,8 @@ namespace util
 		return ValidateNTPReply (packet, expectedOrigin, serverSeconds, timestamps);
 	}
 
-	std::optional<int64_t> ComputeNTPOffsetMilliseconds (uint64_t clientSendUnixMs,
-		uint64_t serverReceiveNtp, uint64_t serverTransmitNtp, uint64_t clientReceiveUnixMs)
+	std::optional<int64_t> ComputeNTPOffsetMilliseconds (
+		uint64_t clientSendUnixMs, uint64_t serverReceiveNtp, uint64_t serverTransmitNtp, uint64_t clientReceiveUnixMs)
 	{
 		int64_t receiveMs = 0, transmitMs = 0;
 		const int64_t reference = static_cast<int64_t> (clientReceiveUnixMs);
@@ -266,8 +264,7 @@ namespace util
 		const int64_t first = receiveMs - t1;
 		const int64_t second = transmitMs - t4;
 		const int64_t limitMs = ProtocolClock::MaxSeconds * 1000;
-		if (first < -limitMs || first > limitMs || second < -limitMs || second > limitMs)
-			return std::nullopt;
+		if (first < -limitMs || first > limitMs || second < -limitMs || second > limitMs) return std::nullopt;
 		return (first + second) / 2;
 	}
 
@@ -365,8 +362,7 @@ namespace util
 				// unpredictable nonce, while measuring T1 from the actual
 				// local send time so the offset formula is not biased.
 				const uint64_t sendLocalMs = GetLocalMillisecondsSinceEpoch ();
-				const uint64_t transmit
-					= MakeNTPTransmitTimestamp (sendLocalMs / 1000, i2p::crypto::RandomUInt32 ());
+				const uint64_t transmit = MakeNTPTransmitTimestamp (sendLocalMs / 1000, i2p::crypto::RandomUInt32 ());
 				BuildNTPRequest (request, transmit);
 				std::array<uint8_t, NTP_PACKET_SIZE> buf { };
 				size_t len = 0;

@@ -100,7 +100,7 @@ namespace log
 		enum LogType m_Destination;
 		std::atomic<LogLevel> m_MinLevel;
 		// One atomic snapshot per component. Low byte is the level.
-		std::array<std::atomic<uint64_t>, 8> m_Overrides {};
+		std::array<std::atomic<uint64_t>, 8> m_Overrides { };
 		std::shared_ptr<std::ostream> m_LogStream;
 		std::string m_Logfile;
 		std::time_t m_LastTimestamp;
@@ -153,8 +153,8 @@ namespace log
 		void Run ();
 		void Process (std::shared_ptr<LogMsg> msg);
 		void FlushStream ();
-		bool InstallFileStream (
-			const std::string & path, std::shared_ptr<std::ostream> stream, const std::shared_ptr<std::ostream> & expected);
+		bool InstallFileStream (const std::string & path, std::shared_ptr<std::ostream> stream,
+			const std::shared_ptr<std::ostream> & expected);
 
 		/*
 		 * @brief Format a Unix timestamp with the configured strftime
@@ -181,12 +181,11 @@ namespace log
 		/// at most 900 seconds. Zero seconds clears it; invalid input
 		/// fails. Start() and Stop() clear all overrides. ComponentEvent()
 		/// still suppresses events when the global level is eLogNone.
-		bool SetOverride (size_t component, LogLevel level, unsigned seconds,
-			Clock::time_point now = Clock::now ()) noexcept;
+		bool SetOverride (
+			size_t component, LogLevel level, unsigned seconds, Clock::time_point now = Clock::now ()) noexcept;
 		/// Remaining seconds round up and cap at 900. Returns the global
 		/// level with zero seconds when no override is active.
-		std::pair<LogLevel, unsigned> Override (size_t component,
-			Clock::time_point now = Clock::now ()) const noexcept;
+		std::pair<LogLevel, unsigned> Override (size_t component, Clock::time_point now = Clock::now ()) const noexcept;
 
 		void Start ();
 		void Stop ();
@@ -433,12 +432,21 @@ template <typename... TArgs> void ThrowFatal (TArgs &&... args) noexcept
 	f (ss.str ());
 }
 
-enum class DiagnosticComponent : uint8_t { NTCP2, SSU2, NetDb, Tunnel, Torrent, SAM, I2CP, Streaming };
+enum class DiagnosticComponent : uint8_t
+{
+	NTCP2,
+	SSU2,
+	NetDb,
+	Tunnel,
+	Torrent,
+	SAM,
+	I2CP,
+	Streaming
+};
 
 /// Only fixed producer events can be made more verbose at runtime.
 /// Operand-bearing diagnostics always remain under the global level.
-template <size_t N> void ComponentEvent (DiagnosticComponent component,
-	LogLevel level, const char (&event)[N]) noexcept
+template <size_t N> void ComponentEvent (DiagnosticComponent component, LogLevel level, const char (&event)[N]) noexcept
 {
 	auto & logger = i2p::log::Logger ();
 	const auto threshold = logger.Override (static_cast<size_t> (component)).first;
@@ -449,7 +457,9 @@ template <size_t N> void ComponentEvent (DiagnosticComponent component,
 		msg->tid = std::this_thread::get_id ();
 		logger.Append (msg);
 	}
-	catch (...) { /* Diagnostics cannot unwind the network executor. */ }
+	catch (...)
+	{ /* Diagnostics cannot unwind the network executor. */
+	}
 }
 
 #endif // LOG_H__

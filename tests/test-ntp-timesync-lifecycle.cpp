@@ -104,12 +104,11 @@ std::array<uint8_t, i2p::util::NTP_PACKET_SIZE> MakeReply (const ReplyFields & f
 	std::array<uint8_t, i2p::util::NTP_PACKET_SIZE> packet { };
 	packet[0] = static_cast<uint8_t> ((fields.leap << 6) | (fields.version << 3) | fields.mode);
 	packet[1] = fields.stratum;
-	PutBigEndian32 (packet, 4, fields.rootDelayFixed != 0
-		? static_cast<uint32_t> (fields.rootDelayFixed)
-		: fields.rootDelaySeconds << 16);
-	PutBigEndian32 (packet, 8, fields.rootDispersionFixed != 0
-		? static_cast<uint32_t> (fields.rootDispersionFixed)
-		: fields.rootDispersionSeconds << 16);
+	PutBigEndian32 (packet, 4,
+		fields.rootDelayFixed != 0 ? static_cast<uint32_t> (fields.rootDelayFixed) : fields.rootDelaySeconds << 16);
+	PutBigEndian32 (packet, 8,
+		fields.rootDispersionFixed != 0 ? static_cast<uint32_t> (fields.rootDispersionFixed)
+										: fields.rootDispersionSeconds << 16);
 	PutBigEndian64 (packet, 24, fields.origin);
 	const uint32_t receive = fields.ntpReceiveSeconds ? fields.ntpReceiveSeconds : fields.ntpSeconds;
 	PutBigEndian64 (packet, 32, static_cast<uint64_t> (receive) << 32);
@@ -282,17 +281,15 @@ int main ()
 		};
 		const uint64_t t1 = 1'000'000'000'000ULL + 1234;
 		const uint64_t t2 = t1 + 100; // 100 ms client -> server
-		const uint64_t t3 = t2 + 50;  // 50 ms server processing
+		const uint64_t t3 = t2 + 50; // 50 ms server processing
 		const uint64_t t4 = t1 + 300; // 300 ms total RTT
 		const auto offset = ComputeNTPOffsetMilliseconds (t1, unixMsToNtp (t2), unixMsToNtp (t3), t4);
-		Check (offset.has_value () && *offset == -25,
-			"RFC 2030 offset uses receive and transmit timestamps");
-		Check (!ComputeNTPOffsetMilliseconds (t1, 0, unixMsToNtp (t3), t4).has_value (),
-			"invalid NTP offset is rejected");
+		Check (offset.has_value () && *offset == -25, "RFC 2030 offset uses receive and transmit timestamps");
+		Check (
+			!ComputeNTPOffsetMilliseconds (t1, 0, unixMsToNtp (t3), t4).has_value (), "invalid NTP offset is rejected");
 		const uint64_t zeroDelayT1 = 1'000'000'000'000ULL;
-		const auto positive = ComputeNTPOffsetMilliseconds (zeroDelayT1,
-			unixMsToNtp (zeroDelayT1 + 1000), unixMsToNtp (zeroDelayT1 + 5000),
-			zeroDelayT1 + 6000);
+		const auto positive = ComputeNTPOffsetMilliseconds (
+			zeroDelayT1, unixMsToNtp (zeroDelayT1 + 1000), unixMsToNtp (zeroDelayT1 + 5000), zeroDelayT1 + 6000);
 		Check (positive.has_value () && *positive == 0, "symmetric four-timestamp offset is zero");
 	}
 

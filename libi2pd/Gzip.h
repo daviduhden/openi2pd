@@ -59,8 +59,8 @@ namespace data
 		void Inflate (std::istream & in, std::ostream & out);
 
 	private:
-		bool InflateFixed (const uint8_t * in, size_t inLen, uint8_t * out, size_t outLen,
-			size_t & resultLen, bool allowStoredPrefix);
+		bool InflateFixed (
+			const uint8_t * in, size_t inLen, uint8_t * out, size_t outLen, size_t & resultLen, bool allowStoredPrefix);
 		z_stream m_Inflator;
 		bool m_IsDirty;
 	};
@@ -91,8 +91,8 @@ namespace data
 	size_t GzipNoCompression (const uint8_t * in, uint16_t inLen, uint8_t * out, size_t outLen);
 	/// Multi-buffer variant; the total is at most 65535 bytes and each
 	/// non-empty piece must fit a 32-bit zlib CRC length.
-	size_t GzipNoCompression (const std::vector<std::pair<const uint8_t *, size_t>> & bufs, uint8_t * out,
-		size_t outLen);
+	size_t GzipNoCompression (
+		const std::vector<std::pair<const uint8_t *, size_t>> & bufs, uint8_t * out, size_t outLen);
 } // data
 } // i2p
 

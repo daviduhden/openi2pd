@@ -134,7 +134,10 @@ namespace util
 		template <typename... Args> static T * Construct (T * slot, Args &&... args)
 		{
 			if (!slot) return new T (std::forward<Args> (args)...);
-			try { return ::new (static_cast<void *> (slot)) T (std::forward<Args> (args)...); }
+			try
+			{
+				return ::new (static_cast<void *> (slot)) T (std::forward<Args> (args)...);
+			}
 			catch (...)
 			{
 				Free (slot);
@@ -193,8 +196,7 @@ namespace util
 
 		template <typename... TArgs> std::unique_ptr<T, Deleter> AcquireUnique (TArgs &&... args)
 		{
-			return std::unique_ptr<T, Deleter> (
-				Acquire (std::forward<TArgs> (args)...), Deleter (m_State));
+			return std::unique_ptr<T, Deleter> (Acquire (std::forward<TArgs> (args)...), Deleter (m_State));
 		}
 
 		/// Acquire with shared ownership. The returned object retains the

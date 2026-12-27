@@ -179,15 +179,15 @@ namespace util
 	// Validates one reply and extracts the server transmit time as Unix
 	// seconds. The legacy overload discards the server receive timestamp.
 	NTPReplyError ValidateNTPReply (std::span<const uint8_t> packet, uint64_t expectedOrigin, uint32_t & serverSeconds);
-	NTPReplyError ValidateNTPReply (std::span<const uint8_t> packet, uint64_t expectedOrigin,
-		uint32_t & serverSeconds, NTPReplyTimestamps & timestamps);
+	NTPReplyError ValidateNTPReply (std::span<const uint8_t> packet, uint64_t expectedOrigin, uint32_t & serverSeconds,
+		NTPReplyTimestamps & timestamps);
 	// RFC 4330/2030 offset in milliseconds:
 	// ((T2 - T1) + (T3 - T4)) / 2 where T1/T4 are local Unix milliseconds
 	// at request transmission and reply reception and T2/T3 are the server
 	// receive/transmit NTP timestamps. Uses a wrap-safe era conversion
 	// relative to T4 and rejects impossible values by returning 0.
-	std::optional<int64_t> ComputeNTPOffsetMilliseconds (uint64_t clientSendUnixMs,
-		uint64_t serverReceiveNtp, uint64_t serverTransmitNtp, uint64_t clientReceiveUnixMs);
+	std::optional<int64_t> ComputeNTPOffsetMilliseconds (
+		uint64_t clientSendUnixMs, uint64_t serverReceiveNtp, uint64_t serverTransmitNtp, uint64_t clientReceiveUnixMs);
 
 	/*
 	 * Agreement threshold for clock offsets. Small offsets are returned

@@ -45,22 +45,24 @@ namespace util
 			uint64_t count = 0;
 			unsigned p50 = 0, p95 = 0;
 		};
-		struct Snapshot { Summary wait, run; };
+		struct Snapshot
+		{
+			Summary wait, run;
+		};
 
 	private:
 		friend struct OperationLatencyTestAccess;
-		static constexpr std::array<unsigned, 14> ceilings {
-			0, 1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 5000, 60000, 60001
-		};
+		static constexpr std::array<unsigned, 14> ceilings { 0, 1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 5000, 60000,
+			60001 };
 		using Bins = std::array<std::atomic<uint64_t>, ceilings.size ()>;
 		struct Histogram
 		{
-			std::array<Bins, 6> minutes {};
+			std::array<Bins, 6> minutes { };
 
 			static uint64_t Minute (Clock::time_point now) noexcept
 			{
-				return static_cast<uint64_t> (std::chrono::duration_cast<std::chrono::minutes> (
-					now.time_since_epoch ()).count ());
+				return static_cast<uint64_t> (
+					std::chrono::duration_cast<std::chrono::minutes> (now.time_since_epoch ()).count ());
 			}
 
 			void Record (Clock::time_point start, Clock::time_point now) noexcept
@@ -86,7 +88,7 @@ namespace util
 			Summary Read (Clock::time_point now) const noexcept
 			{
 				const auto minute = Minute (now);
-				std::array<uint64_t, ceilings.size ()> counts {};
+				std::array<uint64_t, ceilings.size ()> counts { };
 				Summary result;
 				for (const auto & bins : minutes)
 					for (size_t i = 0; i < bins.size (); ++i)
@@ -121,7 +123,8 @@ namespace util
 		{
 		public:
 			Operation (OperationLatency & owner, Clock::time_point queued) noexcept
-				: m_Owner (owner), m_Start (Clock::now ())
+				: m_Owner (owner)
+				, m_Start (Clock::now ())
 			{
 				m_Owner.m_Wait.Record (queued, m_Start);
 			}
@@ -146,10 +149,12 @@ namespace util
 	{
 		size_t depth = 0, peak = 0, limit = 0;
 		uint64_t rejected = 0, completed = 0, polls = 0;
-		std::chrono::milliseconds oldest {}, lastWait {}, sinceProgress {};
+		std::chrono::milliseconds oldest { }, lastWait { }, sinceProgress { };
 		uint64_t pressureRejected = 0;
-		bool stalled () const { return depth && oldest >= std::chrono::seconds (10)
-			&& sinceProgress >= std::chrono::seconds (10); }
+		bool stalled () const
+		{
+			return depth && oldest >= std::chrono::seconds (10) && sinceProgress >= std::chrono::seconds (10);
+		}
 	};
 
 	/// Mutex-protected FIFO for nullable, copyable elements. Legacy
@@ -159,7 +164,8 @@ namespace util
 	{
 	public:
 		/// Unbounded insertion is unavailable for instrumented queues.
-		void Put (Element e) requires (Capacity == 0)
+		void Put (Element e)
+			requires (Capacity == 0)
 		{
 			std::unique_lock<std::mutex> l (m_QueueMutex);
 			m_Queue.push_back (std::move (e));
@@ -174,7 +180,7 @@ namespace util
 		 * supplied by the caller has already been moved from even when
 		 * admission fails.
 		 */
-		bool PutIfBelow (Element e, size_t limit, std::chrono::milliseconds ageLimit = {})
+		bool PutIfBelow (Element e, size_t limit, std::chrono::milliseconds ageLimit = { })
 		{
 			std::unique_lock<std::mutex> l (m_QueueMutex);
 			if constexpr (Capacity > 0)
@@ -203,7 +209,8 @@ namespace util
 			return true;
 		}
 
-		void Put (std::list<Element> & list) requires (Capacity == 0)
+		void Put (std::list<Element> & list)
+			requires (Capacity == 0)
 		{
 			if (!list.empty ())
 			{
@@ -228,8 +235,7 @@ namespace util
 		Element GetNextWithTimeout (int usec)
 		{
 			std::unique_lock<std::mutex> l (m_QueueMutex);
-			if (!m_NonEmpty.wait_for (l, std::chrono::milliseconds (usec),
-					[this] { return !m_Queue.empty (); }))
+			if (!m_NonEmpty.wait_for (l, std::chrono::milliseconds (usec), [this] { return !m_Queue.empty (); }))
 				return nullptr;
 			return GetNonThreadSafe ();
 		}
@@ -254,8 +260,8 @@ namespace util
 		{
 			std::unique_lock<std::mutex> l (m_QueueMutex);
 			if constexpr (Capacity > 0) Increment (m_Health.polls);
-			return m_NonEmpty.wait_for (l, std::chrono::seconds (sec) + std::chrono::milliseconds (usec),
-				[this] { return !m_Queue.empty (); });
+			return m_NonEmpty.wait_for (
+				l, std::chrono::seconds (sec) + std::chrono::milliseconds (usec), [this] { return !m_Queue.empty (); });
 		}
 
 		/// Wait for existing or arriving work until timeout or stop.
@@ -279,14 +285,16 @@ namespace util
 
 		/// Use one age threshold per queue. Critical work can bypass
 		/// the admission pause by omitting the PutIfBelow age limit.
-		bool UnderPressure (std::chrono::milliseconds limit) requires (Capacity > 0)
+		bool UnderPressure (std::chrono::milliseconds limit)
+			requires (Capacity > 0)
 		{
 			std::lock_guard lock (m_QueueMutex);
 			return UnderPressureLocked (limit);
 		}
 
 		/// Clear the previous run's hold after closing and draining.
-		void ResetPressure () requires (Capacity > 0)
+		void ResetPressure ()
+			requires (Capacity > 0)
 		{
 			std::lock_guard lock (m_QueueMutex);
 			m_ResumeAfter.reset ();
@@ -305,7 +313,8 @@ namespace util
 		}
 
 		/// Never wait for the producer. Absence means contention.
-		std::optional<QueueHealth> Health () const requires (Capacity > 0)
+		std::optional<QueueHealth> Health () const
+			requires (Capacity > 0)
 		{
 			std::unique_lock lock (m_QueueMutex, std::try_to_lock);
 			if (!lock) return std::nullopt;
@@ -374,7 +383,8 @@ namespace util
 		}
 
 	private:
-		bool UnderPressureLocked (std::chrono::milliseconds limit) requires (Capacity > 0)
+		bool UnderPressureLocked (std::chrono::milliseconds limit)
+			requires (Capacity > 0)
 		{
 			const auto now = Clock::now ();
 			const auto age = m_Queue.empty () ? std::chrono::milliseconds::zero () : Millis (now - m_Times[m_Head]);
@@ -398,7 +408,8 @@ namespace util
 			value = maximum - value < count ? maximum : value + count;
 		}
 
-		void RecordDrain (size_t count) requires (Capacity > 0)
+		void RecordDrain (size_t count)
+			requires (Capacity > 0)
 		{
 			if (!count) return;
 			m_Last = Clock::now ();
@@ -408,7 +419,7 @@ namespace util
 		}
 
 		QueueHealth m_Health;
-		std::array<typename Clock::time_point, Capacity> m_Times {};
+		std::array<typename Clock::time_point, Capacity> m_Times { };
 		std::optional<typename Clock::time_point> m_Last;
 		std::optional<typename Clock::time_point> m_ResumeAfter;
 		size_t m_Head = 0;

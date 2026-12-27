@@ -501,8 +501,7 @@ namespace log
 
 	bool Log::SetOverride (size_t component, LogLevel level, unsigned seconds, Clock::time_point now) noexcept
 	{
-		if (component >= m_Overrides.size () || seconds > 900 || level < eLogWarning || level > eLogDebug)
-			return false;
+		if (component >= m_Overrides.size () || seconds > 900 || level < eLogWarning || level > eLogDebug) return false;
 		const auto ticks = std::chrono::duration_cast<std::chrono::milliseconds> (now.time_since_epoch ()).count ();
 		if (ticks < 0 || static_cast<uint64_t> (ticks) > (UINT64_MAX >> 8) - 900000u) return false;
 		const auto expiry = static_cast<uint64_t> (ticks) + seconds * 1000u;
@@ -654,15 +653,15 @@ namespace log
 			std::lock_guard<std::mutex> l (m_LogMutex);
 			format = m_TimeFormat;
 		}
-		struct tm caltime {};
+		struct tm caltime { };
 #ifdef _WIN32
 		const bool converted = localtime_s (&caltime, &t) == 0;
 #else
 		const bool converted = localtime_r (&t, &caltime) != nullptr;
 #endif
 		m_LastDateTime[0] = 0;
-		if (!format.empty () &&
-			(!converted || !strftime (m_LastDateTime, sizeof (m_LastDateTime), format.c_str (), &caltime)))
+		if (!format.empty ()
+			&& (!converted || !strftime (m_LastDateTime, sizeof (m_LastDateTime), format.c_str (), &caltime)))
 		{
 			std::snprintf (m_LastDateTime, sizeof (m_LastDateTime), "%lld", static_cast<long long> (t));
 		}
@@ -724,8 +723,8 @@ namespace log
 			if (stream)
 			{
 				std::ostringstream line;
-				line << TimeAsString (msg->timestamp) << "@" << short_tid << "/" << g_LogLevelStr[msg->level]
-					 << " - " << msg->text << '\n';
+				line << TimeAsString (msg->timestamp) << "@" << short_tid << "/" << g_LogLevelStr[msg->level] << " - "
+					 << msg->text << '\n';
 				if (line) *stream << line.str () << std::flush;
 				std::lock_guard<std::mutex> lock (m_LogMutex);
 				if (m_LogStream == stream) m_FileStatus = line && *stream ? "writing" : "degraded";

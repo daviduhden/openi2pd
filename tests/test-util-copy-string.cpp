@@ -28,7 +28,7 @@ int main ()
 {
 	std::uint8_t wire[] { 0xff, 0xff, 0xff };
 	using i2p::util::Mapping;
-	if (!Check (Mapping::WriteString ({}, wire, sizeof (wire)) == 1 && wire[0] == 0 && wire[1] == 0xff,
+	if (!Check (Mapping::WriteString ({ }, wire, sizeof (wire)) == 1 && wire[0] == 0 && wire[1] == 0xff,
 			"an empty view writes only a zero length"))
 		return 1;
 	if (!Check (Mapping::WriteString ("xy", wire, 2) == 2 && wire[0] == 1 && wire[1] == 'x' && wire[2] == 0xff,

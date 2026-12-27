@@ -198,8 +198,8 @@ namespace
 		Invalid
 	};
 
-	DirectDirectoryState OpenDirectChildDirectory (int parent, std::string_view child, bool create,
-		bool ownerOnly, bool allowRootOwner, int & opened)
+	DirectDirectoryState OpenDirectChildDirectory (
+		int parent, std::string_view child, bool create, bool ownerOnly, bool allowRootOwner, int & opened)
 	{
 		opened = -1;
 		if (child.empty () || child == "." || child == ".." || child.find ('/') != std::string_view::npos
@@ -216,17 +216,15 @@ namespace
 				return DirectDirectoryState::Invalid;
 		}
 		if (!S_ISDIR (named.st_mode)) return DirectDirectoryState::Invalid;
-		DirectDirectoryFd fd { ::openat (parent, name.c_str (),
-			O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) };
+		DirectDirectoryFd fd { ::openat (parent, name.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) };
 		if (fd.value < 0) return DirectDirectoryState::Invalid;
 		struct stat actual { };
-		if (::fstat (fd.value, &actual) != 0 || !S_ISDIR (actual.st_mode)
-			|| actual.st_dev != named.st_dev || actual.st_ino != named.st_ino)
+		if (::fstat (fd.value, &actual) != 0 || !S_ISDIR (actual.st_mode) || actual.st_dev != named.st_dev
+			|| actual.st_ino != named.st_ino)
 			return DirectDirectoryState::Invalid;
 		if (allowRootOwner)
 		{
-			if (actual.st_uid != ::geteuid () && actual.st_uid != 0)
-				return DirectDirectoryState::Invalid;
+			if (actual.st_uid != ::geteuid () && actual.st_uid != 0) return DirectDirectoryState::Invalid;
 		}
 		else if (actual.st_uid != ::geteuid ())
 			return DirectDirectoryState::Invalid;
@@ -240,15 +238,15 @@ namespace
 		return DirectDirectoryState::Ok;
 	}
 
-	DirectDirectoryState OpenDirectSybilDirectory (StorageArtifact kind, bool create, bool ownerOnly,
-		bool allowRootOwner, int & opened)
+	DirectDirectoryState OpenDirectSybilDirectory (
+		StorageArtifact kind, bool create, bool ownerOnly, bool allowRootOwner, int & opened)
 	{
 		opened = -1;
 		DirectDirectoryFd root { ::open (i2p::fs::GetDataDir ().c_str (), O_RDONLY | O_DIRECTORY | O_CLOEXEC) };
 		if (root.value < 0) return DirectDirectoryState::Invalid;
 		int base = -1;
-		const auto baseState = OpenDirectChildDirectory (
-			root.value, SYBIL_STORAGE_DIR, create, ownerOnly, allowRootOwner, base);
+		const auto baseState
+			= OpenDirectChildDirectory (root.value, SYBIL_STORAGE_DIR, create, ownerOnly, allowRootOwner, base);
 		if (baseState != DirectDirectoryState::Ok) return baseState;
 		DirectDirectoryFd baseFd { base };
 		if (kind == StorageArtifact::SybilReport || create)
@@ -281,20 +279,17 @@ namespace
 				missing = true;
 				return false;
 			}
-			if (!CreateDirectoryW (path.c_str (), nullptr) && GetLastError () != ERROR_ALREADY_EXISTS)
-				return false;
+			if (!CreateDirectoryW (path.c_str (), nullptr) && GetLastError () != ERROR_ALREADY_EXISTS) return false;
 			attributes = GetFileAttributesW (path.c_str ());
 			if (attributes == INVALID_FILE_ATTRIBUTES) return false;
 		}
-		if (!(attributes & FILE_ATTRIBUTE_DIRECTORY) || (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
-			return false;
-		const HANDLE handle = CreateFileW (path.c_str (), FILE_READ_ATTRIBUTES,
-			FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-			FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+		if (!(attributes & FILE_ATTRIBUTE_DIRECTORY) || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+		const HANDLE handle
+			= CreateFileW (path.c_str (), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+				nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 		if (handle == INVALID_HANDLE_VALUE) return false;
 		BY_HANDLE_FILE_INFORMATION info { };
-		const bool valid = GetFileType (handle) == FILE_TYPE_DISK
-			&& GetFileInformationByHandle (handle, &info)
+		const bool valid = GetFileType (handle) == FILE_TYPE_DISK && GetFileInformationByHandle (handle, &info)
 			&& (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0
 			&& (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
 		CloseHandle (handle);
@@ -304,8 +299,7 @@ namespace
 	bool OpenDirectSybilDirectory (StorageArtifact kind, bool create, std::filesystem::path & base, bool & missing)
 	{
 		missing = false;
-		base = std::filesystem::path (i2p::fs::GetDataDir ())
-			/ std::filesystem::path (std::string (SYBIL_STORAGE_DIR));
+		base = std::filesystem::path (i2p::fs::GetDataDir ()) / std::filesystem::path (std::string (SYBIL_STORAGE_DIR));
 		if (!ValidateWindowsPrivateDirectory (base, create, missing)) return false;
 		if (kind == StorageArtifact::SybilReport || create)
 		{
@@ -323,8 +317,7 @@ namespace
 		truncated = false;
 #ifndef _WIN32
 		int results = -1;
-		const auto state = OpenDirectSybilDirectory (
-			StorageArtifact::SybilReport, false, false, true, results);
+		const auto state = OpenDirectSybilDirectory (StorageArtifact::SybilReport, false, false, true, results);
 		if (state == DirectDirectoryState::Missing) return true;
 		if (state != DirectDirectoryState::Ok) return false;
 		DirectDirectoryFd directory { results };
@@ -344,8 +337,7 @@ namespace
 				if (errno != 0) return false;
 				break;
 			}
-			if (std::strcmp (entry->d_name, ".") == 0 || std::strcmp (entry->d_name, "..") == 0)
-				continue;
+			if (std::strcmp (entry->d_name, ".") == 0 || std::strcmp (entry->d_name, "..") == 0) continue;
 			if (scanned >= SYBIL_STORAGE_REPORT_SCAN_LIMIT)
 			{
 				scanTruncated = true;
@@ -355,25 +347,21 @@ namespace
 			const auto epoch = ParseSybilStorageReportEpoch (std::string_view (entry->d_name));
 			if (!epoch) continue;
 			struct stat status { };
-			if (::fstatat (dirFd, entry->d_name, &status, AT_SYMLINK_NOFOLLOW) != 0)
-				continue;
+			if (::fstatat (dirFd, entry->d_name, &status, AT_SYMLINK_NOFOLLOW) != 0) continue;
 			if (!S_ISREG (status.st_mode) || status.st_nlink != 1
-				|| (status.st_uid != ::geteuid () && status.st_uid != 0)
-				|| (status.st_mode & 0077) || status.st_size <= 0
-				|| status.st_size > static_cast<off_t> (SYBIL_STORAGE_REPORT_MAX))
+				|| (status.st_uid != ::geteuid () && status.st_uid != 0) || (status.st_mode & 0077)
+				|| status.st_size <= 0 || status.st_size > static_cast<off_t> (SYBIL_STORAGE_REPORT_MAX))
 				continue;
 			found.push_back (*epoch);
 		}
 #else
 		std::filesystem::path base;
 		bool missing = false;
-		if (!OpenDirectSybilDirectory (StorageArtifact::SybilReport, false, base, missing))
-			return missing;
+		if (!OpenDirectSybilDirectory (StorageArtifact::SybilReport, false, base, missing)) return missing;
 		const auto pattern = base / std::filesystem::path (L"*");
 		WIN32_FIND_DATAW data { };
 		const HANDLE find = FindFirstFileW (pattern.c_str (), &data);
-		if (find == INVALID_HANDLE_VALUE)
-			return GetLastError () == ERROR_FILE_NOT_FOUND;
+		if (find == INVALID_HANDLE_VALUE) return GetLastError () == ERROR_FILE_NOT_FOUND;
 		auto closeFind = i2p::modern::ScopeExit ([find] () noexcept { FindClose (find); });
 		size_t scanned = 0;
 		bool scanTruncated = false;
@@ -464,8 +452,7 @@ namespace
 		case StorageArtifact::Subscriptions:
 		case StorageArtifact::I2PControlCredential:
 		case StorageArtifact::BlindCacheFile: return i2p::fs::DataDirPath (encoded);
-		case StorageArtifact::SybilBlocklist:
-			return i2p::fs::DataDirPath (SYBIL_STORAGE_DIR, encoded);
+		case StorageArtifact::SybilBlocklist: return i2p::fs::DataDirPath (SYBIL_STORAGE_DIR, encoded);
 		case StorageArtifact::SybilReport:
 			return i2p::fs::DataDirPath (SYBIL_STORAGE_DIR, SYBIL_STORAGE_REPORT_SUBDIR, encoded);
 		case StorageArtifact::DestinationKeys: return i2p::fs::DataDirPath ("destinations", encoded + ".dat");
@@ -497,14 +484,13 @@ namespace
 			if (std::filesystem::symlink_status (path, ec).type () != std::filesystem::file_type::not_found)
 				return false;
 		}
-		const std::string_view contents (bytes.empty () ? "" : reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
+		const std::string_view contents (
+			bytes.empty () ? "" : reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
 		// Destination keys, credentials and blind-cache data are secret
 		// material: the direct path keeps the private mode the worker
 		// uses and replaces the file atomically.
-		if (kind == StorageArtifact::DestinationKeys
-			|| kind == StorageArtifact::I2PControlCredential
-			|| kind == StorageArtifact::BlindCacheFile
-			|| UsesArtifactChunks (kind))
+		if (kind == StorageArtifact::DestinationKeys || kind == StorageArtifact::I2PControlCredential
+			|| kind == StorageArtifact::BlindCacheFile || UsesArtifactChunks (kind))
 			return i2p::fs::AtomicWritePrivate (path, contents);
 		return i2p::fs::AtomicWrite (path, contents);
 	}
@@ -524,10 +510,8 @@ namespace
 			if (state != DirectDirectoryState::Ok) return false;
 			DirectDirectoryFd guard { directory };
 			struct stat status { };
-			if (::fstatat (directory, leaf.c_str (), &status, AT_SYMLINK_NOFOLLOW) != 0)
-				return errno == ENOENT;
-			if (!S_ISREG (status.st_mode) || status.st_nlink != 1 || status.st_uid != ::geteuid ())
-				return false;
+			if (::fstatat (directory, leaf.c_str (), &status, AT_SYMLINK_NOFOLLOW) != 0) return errno == ENOENT;
+			if (!S_ISREG (status.st_mode) || status.st_nlink != 1 || status.st_uid != ::geteuid ()) return false;
 			return ::unlinkat (directory, leaf.c_str (), 0) == 0;
 #else
 			std::filesystem::path base;
@@ -538,24 +522,23 @@ namespace
 			const auto status = std::filesystem::symlink_status (target, ec);
 			if (status.type () == std::filesystem::file_type::not_found) return true;
 			if (ec || !std::filesystem::is_regular_file (status)
-				|| std::filesystem::hard_link_count (target, ec)
-					!= std::uintmax_t { 1 } || ec)
+				|| std::filesystem::hard_link_count (target, ec) != std::uintmax_t { 1 } || ec)
 				return false;
 			return std::filesystem::remove (target, ec) && !ec;
 #endif
 		}
 		if (kind == StorageArtifact::TrafficArchive || kind == StorageArtifact::FamilyReference
-			|| kind == StorageArtifact::I2PControlCredential
-			|| kind == StorageArtifact::BlindCacheFile)
+			|| kind == StorageArtifact::I2PControlCredential || kind == StorageArtifact::BlindCacheFile)
 		{
 			std::error_code ec;
 			const auto status = std::filesystem::symlink_status (path, ec);
 			if (status.type () == std::filesystem::file_type::not_found) return true;
 			if (ec || !std::filesystem::is_regular_file (status)
-				|| std::filesystem::hard_link_count (path, ec)
-					!= std::uintmax_t { 1 } || ec) return false;
+				|| std::filesystem::hard_link_count (path, ec) != std::uintmax_t { 1 } || ec)
+				return false;
 		}
-		else if (!i2p::fs::Exists (path)) return true;
+		else if (!i2p::fs::Exists (path))
+			return true;
 		return i2p::fs::Remove (path);
 	}
 }
@@ -667,8 +650,7 @@ std::optional<size_t> ReadDelegatedInput (std::string_view name, std::span<char>
 	{
 		std::lock_guard lock (artifactMutex);
 		reader = installedPrivateReader;
-		if (!reader && (installedArtifactWriter || installedArtifactRemover || installedArtifactLister))
-			return 0;
+		if (!reader && (installedArtifactWriter || installedArtifactRemover || installedArtifactLister)) return 0;
 	}
 	if (!reader)
 	{
@@ -685,16 +667,13 @@ BlindCacheStorageReadStatus ReadBlindCacheStorage (std::vector<uint8_t> & bytes)
 	if (!bytes.empty ()) OPENSSL_cleanse (bytes.data (), bytes.size ());
 	bytes.clear ();
 	std::vector<char> scratch (BLIND_CACHE_STORAGE_MAX + 1);
-	auto wipe = i2p::modern::ScopeExit ([&scratch] () noexcept
-		{ OPENSSL_cleanse (scratch.data (), scratch.size ()); });
-	if (auto count = ReadDelegatedInput (BLIND_CACHE_STORAGE_SELECTOR,
-			std::span<char> (scratch.data (), BLIND_CACHE_STORAGE_MAX)))
+	auto wipe = i2p::modern::ScopeExit ([&scratch] () noexcept { OPENSSL_cleanse (scratch.data (), scratch.size ()); });
+	if (auto count
+		= ReadDelegatedInput (BLIND_CACHE_STORAGE_SELECTOR, std::span<char> (scratch.data (), BLIND_CACHE_STORAGE_MAX)))
 	{
-		if (!*count || *count > BLIND_CACHE_STORAGE_MAX)
-			return BlindCacheStorageReadStatus::Error;
+		if (!*count || *count > BLIND_CACHE_STORAGE_MAX) return BlindCacheStorageReadStatus::Error;
 		const std::string_view data (scratch.data (), *count);
-		if (data == BLIND_CACHE_STORAGE_ABSENT)
-			return BlindCacheStorageReadStatus::Absent;
+		if (data == BLIND_CACHE_STORAGE_ABSENT) return BlindCacheStorageReadStatus::Absent;
 		bytes.assign (scratch.begin (), scratch.begin () + *count);
 		return BlindCacheStorageReadStatus::Loaded;
 	}
@@ -703,17 +682,12 @@ BlindCacheStorageReadStatus ReadBlindCacheStorage (std::vector<uint8_t> & bytes)
 	// refused above.
 	const std::string path = i2p::fs::DataDirPath (BLIND_CACHE_STORAGE_LEAF);
 #ifndef _WIN32
-	const int file = ::open (path.c_str (),
-		O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
-	if (file < 0)
-		return errno == ENOENT ? BlindCacheStorageReadStatus::Absent
-							   : BlindCacheStorageReadStatus::Error;
+	const int file = ::open (path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
+	if (file < 0) return errno == ENOENT ? BlindCacheStorageReadStatus::Absent : BlindCacheStorageReadStatus::Error;
 	auto closeFile = i2p::modern::ScopeExit ([file] () noexcept { ::close (file); });
 	struct stat before { };
-	if (::fstat (file, &before) != 0 || !S_ISREG (before.st_mode)
-		|| before.st_nlink != 1
-		|| (before.st_uid != ::geteuid () && before.st_uid != 0)
-		|| (before.st_mode & 0077) || before.st_size <= 0
+	if (::fstat (file, &before) != 0 || !S_ISREG (before.st_mode) || before.st_nlink != 1
+		|| (before.st_uid != ::geteuid () && before.st_uid != 0) || (before.st_mode & 0077) || before.st_size <= 0
 		|| before.st_size > static_cast<off_t> (BLIND_CACHE_STORAGE_MAX))
 		return BlindCacheStorageReadStatus::Error;
 	size_t used = 0;
@@ -725,14 +699,11 @@ BlindCacheStorageReadStatus ReadBlindCacheStorage (std::vector<uint8_t> & bytes)
 		if (count == 0) break;
 		used += static_cast<size_t> (count);
 	}
-	if (used == 0 || used > BLIND_CACHE_STORAGE_MAX
-		|| used != static_cast<size_t> (before.st_size))
+	if (used == 0 || used > BLIND_CACHE_STORAGE_MAX || used != static_cast<size_t> (before.st_size))
 		return BlindCacheStorageReadStatus::Error;
 	struct stat after { };
-	if (::fstat (file, &after) != 0 || after.st_dev != before.st_dev
-		|| after.st_ino != before.st_ino || after.st_size != before.st_size
-		|| after.st_nlink != 1
-		|| (after.st_uid != ::geteuid () && after.st_uid != 0)
+	if (::fstat (file, &after) != 0 || after.st_dev != before.st_dev || after.st_ino != before.st_ino
+		|| after.st_size != before.st_size || after.st_nlink != 1 || (after.st_uid != ::geteuid () && after.st_uid != 0)
 		|| (after.st_mode & 0077)
 #ifdef __APPLE__
 		|| after.st_mtimespec.tv_sec != before.st_mtimespec.tv_sec
@@ -740,40 +711,35 @@ BlindCacheStorageReadStatus ReadBlindCacheStorage (std::vector<uint8_t> & bytes)
 		|| after.st_ctimespec.tv_sec != before.st_ctimespec.tv_sec
 		|| after.st_ctimespec.tv_nsec != before.st_ctimespec.tv_nsec
 #else
-		|| after.st_mtim.tv_sec != before.st_mtim.tv_sec
-		|| after.st_mtim.tv_nsec != before.st_mtim.tv_nsec
-		|| after.st_ctim.tv_sec != before.st_ctim.tv_sec
-		|| after.st_ctim.tv_nsec != before.st_ctim.tv_nsec
+		|| after.st_mtim.tv_sec != before.st_mtim.tv_sec || after.st_mtim.tv_nsec != before.st_mtim.tv_nsec
+		|| after.st_ctim.tv_sec != before.st_ctim.tv_sec || after.st_ctim.tv_nsec != before.st_ctim.tv_nsec
 #endif
 	)
 		return BlindCacheStorageReadStatus::Error;
 #else
 	const auto widePath = std::filesystem::path (path).wstring ();
-	const HANDLE file = CreateFileW (widePath.c_str (), GENERIC_READ, FILE_SHARE_READ,
-		nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+	const HANDLE file = CreateFileW (widePath.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+		FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 	if (file == INVALID_HANDLE_VALUE)
 	{
 		const auto error = GetLastError ();
-		return (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
-			? BlindCacheStorageReadStatus::Absent
-			: BlindCacheStorageReadStatus::Error;
+		return (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) ? BlindCacheStorageReadStatus::Absent
+																				: BlindCacheStorageReadStatus::Error;
 	}
 	auto closeFile = i2p::modern::ScopeExit ([file] () noexcept { CloseHandle (file); });
 	BY_HANDLE_FILE_INFORMATION before { };
-	if (GetFileType (file) != FILE_TYPE_DISK
-		|| !GetFileInformationByHandle (file, &before)
+	if (GetFileType (file) != FILE_TYPE_DISK || !GetFileInformationByHandle (file, &before)
 		|| (before.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
 		|| before.nNumberOfLinks != 1 || before.nFileSizeHigh || !before.nFileSizeLow
-		|| before.nFileSizeLow > BLIND_CACHE_STORAGE_MAX
-		|| !i2p::fs::IsPrivateLeaseInput (file))
+		|| before.nFileSizeLow > BLIND_CACHE_STORAGE_MAX || !i2p::fs::IsPrivateLeaseInput (file))
 		return BlindCacheStorageReadStatus::Error;
 	DWORD count = 0;
-	if (!ReadFile (file, scratch.data (), static_cast<DWORD> (scratch.size ()), &count, nullptr)
-		|| !count || count > BLIND_CACHE_STORAGE_MAX || count != before.nFileSizeLow)
+	if (!ReadFile (file, scratch.data (), static_cast<DWORD> (scratch.size ()), &count, nullptr) || !count
+		|| count > BLIND_CACHE_STORAGE_MAX || count != before.nFileSizeLow)
 		return BlindCacheStorageReadStatus::Error;
 	BY_HANDLE_FILE_INFORMATION after { };
-	if (!GetFileInformationByHandle (file, &after) || after.nNumberOfLinks != 1
-		|| after.nFileSizeHigh || after.nFileSizeLow != count
+	if (!GetFileInformationByHandle (file, &after) || after.nNumberOfLinks != 1 || after.nFileSizeHigh
+		|| after.nFileSizeLow != count
 		|| (after.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
 		|| !i2p::fs::IsPrivateLeaseInput (file))
 		return BlindCacheStorageReadStatus::Error;
@@ -781,13 +747,12 @@ BlindCacheStorageReadStatus ReadBlindCacheStorage (std::vector<uint8_t> & bytes)
 #endif
 	// A stored absence marker cannot spoof a missing leaf.
 	const std::string_view data (scratch.data (), used);
-	if (data == BLIND_CACHE_STORAGE_ABSENT)
-		return BlindCacheStorageReadStatus::Error;
+	if (data == BLIND_CACHE_STORAGE_ABSENT) return BlindCacheStorageReadStatus::Error;
 	bytes.assign (scratch.begin (), scratch.begin () + used);
 	return BlindCacheStorageReadStatus::Loaded;
 }
-void InstallArtifactStorage (ArtifactWriter writer, ArtifactRemover remover, PrivateInputReader reader,
-	ArtifactLister lister)
+void InstallArtifactStorage (
+	ArtifactWriter writer, ArtifactRemover remover, PrivateInputReader reader, ArtifactLister lister)
 {
 	std::lock_guard lock (artifactMutex);
 	installedArtifactWriter = std::move (writer);
@@ -807,8 +772,7 @@ bool RequiresArtifactStorage ()
 {
 	{
 		std::lock_guard lock (artifactMutex);
-		if (installedArtifactWriter || installedArtifactRemover || installedPrivateReader
-			|| installedArtifactLister)
+		if (installedArtifactWriter || installedArtifactRemover || installedPrivateReader || installedArtifactLister)
 			return true;
 	}
 	return AreArtifactWritesDelegated ();
@@ -829,8 +793,7 @@ bool WriteArtifact (StorageArtifact kind, std::string_view name, std::span<const
 	{
 		std::lock_guard lock (artifactMutex);
 		writer = installedArtifactWriter;
-		if (!writer && (installedArtifactRemover || installedPrivateReader || installedArtifactLister))
-			return false;
+		if (!writer && (installedArtifactRemover || installedPrivateReader || installedArtifactLister)) return false;
 	}
 	if (writer)
 	{
@@ -898,8 +861,8 @@ bool ListSybilReports (std::vector<uint64_t> & epochs, bool & truncated)
 	{
 		std::lock_guard lock (artifactMutex);
 		lister = installedArtifactLister;
-		installed = installedArtifactWriter || installedArtifactRemover || installedPrivateReader
-			|| installedArtifactLister;
+		installed
+			= installedArtifactWriter || installedArtifactRemover || installedPrivateReader || installedArtifactLister;
 	}
 	bool ok = false;
 	if (lister)

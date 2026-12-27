@@ -96,10 +96,8 @@ static void TestDestinationExtents ()
 		SigningKeyType type;
 		size_t padding, signing, signature;
 	};
-	constexpr Layout layouts[] {
-		{ SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, 320, 32, 64 },
-		{ SIGNING_KEY_TYPE_ECDSA_SHA512_P521, 224, 132, 132 }
-	};
+	constexpr Layout layouts[] { { SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, 320, 32, 64 },
+		{ SIGNING_KEY_TYPE_ECDSA_SHA512_P521, 224, 132, 132 } };
 	for (const auto & layout : layouts)
 	{
 		const auto size = 32 + layout.padding + layout.signing + 7;
