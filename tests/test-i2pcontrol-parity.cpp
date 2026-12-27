@@ -55,8 +55,7 @@ bool DocumentContains (const std::string & document, std::string_view expected)
 	return document.find (expected) != std::string::npos;
 }
 
-const boost::property_tree::ptree * FindLiteralChild (
-	const boost::property_tree::ptree & tree, std::string_view key)
+const boost::property_tree::ptree * FindLiteralChild (const boost::property_tree::ptree & tree, std::string_view key)
 {
 	for (const auto & child : tree)
 		if (child.first == key) return &child.second;
@@ -71,9 +70,6 @@ void PutLiteral (boost::property_tree::ptree & tree, std::string_view key, std::
 }
 
 using i2p::client::AppendRouterInfoNetDbStat;
-using i2p::client::I2PControlKnownPeers;
-using i2p::client::I2PControlNetworkStatus;
-using i2p::client::I2PControlNetworkStatusFor;
 using i2p::client::CanRequestControlRestart;
 using i2p::client::ControlNetworkSettingEffect;
 using i2p::client::ControlNetworkSettingType;
@@ -86,6 +82,9 @@ using i2p::client::I2P_CONTROL_NETWORK_SETTINGS;
 using i2p::client::I2P_CONTROL_ROUTER_MANAGER_METHODS;
 using i2p::client::I2P_CONTROL_ROUTER_MANAGER_RESTART;
 using i2p::client::I2P_CONTROL_ROUTER_MANAGER_RESTART_GRACEFUL;
+using i2p::client::I2PControlKnownPeers;
+using i2p::client::I2PControlNetworkStatus;
+using i2p::client::I2PControlNetworkStatusFor;
 using i2p::client::IsControlShareApplyAccepted;
 using i2p::client::NetworkSettingPlan;
 using i2p::client::NetworkSettingState;
@@ -175,14 +174,11 @@ int main ()
 		const auto * highCapacityPeers = FindLiteralChild (parsed, "i2p.router.netdb.highcapacitypeers");
 		const auto * isReseeding = FindLiteralChild (parsed, "i2p.router.netdb.isreseeding");
 		Check (fastPeers && fastPeers->get_value<int> () == 7, "fastpeers numeric value");
-		Check (highCapacityPeers && highCapacityPeers->get_value<int> () == 11,
-			"highcapacitypeers numeric value");
-		Check (isReseeding && isReseeding->get_value<std::string> () == "true",
-			"isreseeding boolean value");
+		Check (highCapacityPeers && highCapacityPeers->get_value<int> () == 11, "highcapacitypeers numeric value");
+		Check (isReseeding && isReseeding->get_value<std::string> () == "true", "isreseeding boolean value");
 		Check (DocumentContains (document, "\"i2p.router.netdb.isreseeding\":true"),
 			"isreseeding is an unquoted JSON boolean");
-		Check (DocumentContains (document, "\"i2p.router.netdb.fastpeers\":7"),
-			"fastpeers is a JSON number");
+		Check (DocumentContains (document, "\"i2p.router.netdb.fastpeers\":7"), "fastpeers is a JSON number");
 		stats.isReseeding = false;
 		std::ostringstream off;
 		Check (AppendRouterInfoNetDbStat (off, I2P_CONTROL_NETDB_IS_RESEEDING, stats), "False state emitted");
@@ -191,14 +187,12 @@ int main ()
 		Check (I2PControlKnownPeers (0) == 0, "knownpeers empty table");
 		Check (I2PControlKnownPeers (1) == 0, "knownpeers excludes only local router");
 		Check (I2PControlKnownPeers (42) == 41, "knownpeers subtracts local router");
-		Check (I2PControlNetworkStatusFor (0, false) == I2PControlNetworkStatus::Ok,
-			"native OK maps to Java OK");
+		Check (I2PControlNetworkStatusFor (0, false) == I2PControlNetworkStatus::Ok, "native OK maps to Java OK");
 		Check (I2PControlNetworkStatusFor (1, false) == I2PControlNetworkStatus::Firewalled,
 			"native Firewalled maps to Java Firewalled ordinal");
 		Check (I2PControlNetworkStatusFor (2, false) == I2PControlNetworkStatus::Testing,
 			"native Unknown maps to Java Testing");
-		Check (I2PControlNetworkStatusFor (4, false) == I2PControlNetworkStatus::Ok,
-			"native Mesh maps to Java OK");
+		Check (I2PControlNetworkStatusFor (4, false) == I2PControlNetworkStatus::Ok, "native Mesh maps to Java OK");
 		Check (I2PControlNetworkStatusFor (0, true) == I2PControlNetworkStatus::Hidden,
 			"hidden router maps to Java Hidden");
 		Check (I2PControlNetworkStatusFor (1, false, true, true, true)
@@ -207,8 +201,8 @@ int main ()
 		Check (I2PControlNetworkStatusFor (1, false, false, true, true)
 				== I2PControlNetworkStatus::WarnFirewalledAndFloodfill,
 			"floodfill firewalled warning maps");
-		Check (I2PControlNetworkStatusFor (1, false, false, false, true)
-				== I2PControlNetworkStatus::WarnFirewalledAndFast,
+		Check (
+			I2PControlNetworkStatusFor (1, false, false, false, true) == I2PControlNetworkStatus::WarnFirewalledAndFast,
 			"fast firewalled warning maps");
 		Check (static_cast<int> (I2PControlNetworkStatus::Firewalled) == 2
 				&& static_cast<int> (I2PControlNetworkStatus::Testing) == 1,
@@ -223,8 +217,8 @@ int main ()
 		Check (shareSpec && shareSpec->effect == ControlNetworkSettingEffect::Runtime, "share runtime effect");
 		const auto * ntcpSpec = FindControlNetworkSettingSpec ("i2p.router.net.ntcp.port");
 		Check (ntcpSpec && ntcpSpec->configKey == "ntcp2.port", "NTCP port maps to native key");
-		Check (ntcpSpec && ntcpSpec->effect == ControlNetworkSettingEffect::RestartRequired,
-			"NTCP port restart required");
+		Check (
+			ntcpSpec && ntcpSpec->effect == ControlNetworkSettingEffect::RestartRequired, "NTCP port restart required");
 		const auto * ssuSpec = FindControlNetworkSettingSpec ("i2p.router.net.ssu.port");
 		Check (ssuSpec && ssuSpec->configKey == "ssu2.port", "SSU port maps to native key");
 		const auto * upnpSpec = FindControlNetworkSettingSpec ("i2p.router.net.upnp");
@@ -233,7 +227,8 @@ int main ()
 		for (const auto unsupported : { "AdvancedSettings", "i2p.router.net.ntcp.hostname",
 				 "i2p.router.net.ntcp.autoip", "i2p.router.net.ssu.hostname", "i2p.router.net.ssu.autoip",
 				 "i2p.router.net.ssu.detectedip", "i2p.router.net.laptopmode", "config", "option" })
-			Check (!FindControlNetworkSettingSpec (unsupported), std::string ("Unsupported setting refused: ") + unsupported);
+			Check (!FindControlNetworkSettingSpec (unsupported),
+				std::string ("Unsupported setting refused: ") + unsupported);
 		for (size_t i = 0; i < I2P_CONTROL_NETWORK_SETTINGS.size (); ++i)
 			for (size_t j = i + 1; j < I2P_CONTROL_NETWORK_SETTINGS.size (); ++j)
 				Check (I2P_CONTROL_NETWORK_SETTINGS[i].name != I2P_CONTROL_NETWORK_SETTINGS[j].name,
@@ -405,8 +400,7 @@ int main ()
 		const std::string savedDoc = "{" + saved.str () + "}";
 		boost::property_tree::ptree parsed;
 		Check (Parses (savedDoc, &parsed), "Password response valid JSON");
-		Check (FindLiteralChild (parsed, "i2pcontrol.password") != nullptr,
-			"Password response keeps legacy key");
+		Check (FindLiteralChild (parsed, "i2pcontrol.password") != nullptr, "Password response keeps legacy key");
 		Check (parsed.get<std::string> ("SettingsSaved") == "true", "Saved password reports SettingsSaved true");
 		Check (DocumentContains (savedDoc, "\"SettingsSaved\":true"), "Password SettingsSaved is boolean");
 		Check (i2p::client::I2PControlAllowsDefaultPassword (true, true, false, true),

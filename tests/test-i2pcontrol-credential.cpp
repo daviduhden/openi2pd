@@ -89,8 +89,8 @@ std::array<std::string, 5> SplitArtifact (const std::string & encoded)
 	while (start <= line.size () && index < fields.size ())
 	{
 		const auto separator = line.find (' ', start);
-		fields[index++]
-			= std::string (separator == std::string_view::npos ? line.substr (start) : line.substr (start, separator - start));
+		fields[index++] = std::string (
+			separator == std::string_view::npos ? line.substr (start) : line.substr (start, separator - start));
 		if (separator == std::string_view::npos) break;
 		start = separator + 1;
 	}
@@ -147,8 +147,8 @@ void TestKdfRoundTrip ()
 	Check (!first->Verify (""), "empty verification rejected");
 	Check (!first->Verify (std::string (i2p::client::I2P_CONTROL_MAX_PASSWORD_BYTES + 1, 'a')),
 		"oversized verification rejected");
-	Check (!Credential::Create (password, Credential::MIN_ITERATIONS - 1).has_value (),
-		"below-floor iterations rejected");
+	Check (
+		!Credential::Create (password, Credential::MIN_ITERATIONS - 1).has_value (), "below-floor iterations rejected");
 	Check (!Credential::Create (password, Credential::MAX_ITERATIONS + 1).has_value (),
 		"above-ceiling iterations rejected");
 	Check (!Credential::Create ("", iterations).has_value (), "empty password cannot create credential");
@@ -156,8 +156,7 @@ void TestKdfRoundTrip ()
 	std::string encoded;
 	Check (first->Encode (encoded), "credential encodes canonically");
 	Check (encoded.find (password) == std::string::npos, "artifact does not contain plaintext password");
-	Check (encoded.back () == '\n' && encoded.find ('\r') == std::string::npos,
-		"artifact uses one LF record");
+	Check (encoded.back () == '\n' && encoded.find ('\r') == std::string::npos, "artifact uses one LF record");
 	auto parsed = Credential::Parse (encoded);
 	Check (parsed.has_value () && parsed->IsValid (), "canonical artifact parses");
 	if (parsed)
@@ -181,15 +180,13 @@ void TestKdfRoundTrip ()
 	const auto path = temporary.path / "i2pcontrol.passwd";
 	auto absent = i2p::client::LoadI2PControlCredentialFile (path.string ());
 	Check (absent.status == Status::Absent, "missing artifact is absent");
-	Check (i2p::client::WriteI2PControlCredentialFile (path.string (), *first),
-		"private credential artifact written");
+	Check (i2p::client::WriteI2PControlCredentialFile (path.string (), *first), "private credential artifact written");
 	auto loaded = i2p::client::LoadI2PControlCredentialFile (path.string ());
 	Check (loaded.status == Status::Loaded, "written artifact loads");
 	Check (loaded.credential.Equals (*first), "loaded artifact matches written credential");
 #ifndef _WIN32
 	struct stat status { };
-	Check (::stat (path.c_str (), &status) == 0 && (status.st_mode & 0777) == 0600,
-		"credential artifact mode is 0600");
+	Check (::stat (path.c_str (), &status) == 0 && (status.st_mode & 0777) == 0600, "credential artifact mode is 0600");
 #endif
 
 	const auto malformed = temporary.path / "malformed";
@@ -272,8 +269,7 @@ void TestStrictParser ()
 		ExpectRejected (JoinArtifact (bad), "unknown KDF rejected");
 	}
 	for (const auto * iterations :
-		{ "99999", "2000001", "0100000", "100000x", "-100000", "+100000", "0", "",
-			"99999999999999999999" })
+		{ "99999", "2000001", "0100000", "100000x", "-100000", "+100000", "0", "", "99999999999999999999" })
 	{
 		auto bad = fields;
 		bad[2] = iterations;
@@ -362,7 +358,8 @@ void TestBootstrapPrecedence ()
 	int calls = 0;
 	auto delegated = i2p::client::BootstrapI2PControlCredential (
 		true, missing,
-		[&calls] (std::string & password) {
+		[&calls] (std::string & password)
+		{
 			++calls;
 			password = "legacy password";
 		},
@@ -373,7 +370,8 @@ void TestBootstrapPrecedence ()
 
 	auto legacy = i2p::client::BootstrapI2PControlCredential (
 		false, missing,
-		[&calls] (std::string & password) {
+		[&calls] (std::string & password)
+		{
 			++calls;
 			password = "legacy password";
 		},
@@ -387,9 +385,7 @@ void TestBootstrapPrecedence ()
 
 	auto defaultLegacy = i2p::client::BootstrapI2PControlCredential (
 		false, missing,
-		[] (std::string & password) {
-			password = std::string (i2p::client::I2P_CONTROL_DEFAULT_PASSWORD);
-		},
+		[] (std::string & password) { password = std::string (i2p::client::I2P_CONTROL_DEFAULT_PASSWORD); },
 		i2p::client::I2P_CONTROL_DEFAULT_PASSWORD);
 	Check (defaultLegacy.status == Status::Ok, "default legacy password bootstraps");
 	Check (defaultLegacy.isDefaultPassword, "default password is detected by verification");
@@ -400,9 +396,7 @@ void TestBootstrapPrecedence ()
 
 	auto oversizedLegacy = i2p::client::BootstrapI2PControlCredential (
 		false, missing,
-		[] (std::string & password) {
-			password.assign (i2p::client::I2P_CONTROL_MAX_PASSWORD_BYTES + 1, 'a');
-		},
+		[] (std::string & password) { password.assign (i2p::client::I2P_CONTROL_MAX_PASSWORD_BYTES + 1, 'a'); },
 		i2p::client::I2P_CONTROL_DEFAULT_PASSWORD);
 	Check (oversizedLegacy.status == Status::InvalidLegacyPassword, "oversized legacy password rejected");
 
@@ -420,7 +414,8 @@ void TestBootstrapPrecedence ()
 	int artifactCalls = 0;
 	auto fromArtifact = i2p::client::BootstrapI2PControlCredential (
 		false, artifactPath,
-		[&artifactCalls] (std::string & password) {
+		[&artifactCalls] (std::string & password)
+		{
 			++artifactCalls;
 			password = "legacy password";
 		},
@@ -437,7 +432,8 @@ void TestBootstrapPrecedence ()
 	int malformedCalls = 0;
 	auto malformed = i2p::client::BootstrapI2PControlCredential (
 		false, malformedPath.string (),
-		[&malformedCalls] (std::string & password) {
+		[&malformedCalls] (std::string & password)
+		{
 			++malformedCalls;
 			password = "legacy password";
 		},
@@ -493,15 +489,15 @@ void TestPasswordChange ()
 	Check (!state.locked && !state.hasArtifact, "unchanged password preserves state");
 	Check (state.credential.Verify ("initial password"), "unchanged password remains verifiable");
 
-	Check (i2p::client::ChangeI2PControlPassword (state, path.string (), "changed password", iterations)
-			== Change::Saved,
+	Check (
+		i2p::client::ChangeI2PControlPassword (state, path.string (), "changed password", iterations) == Change::Saved,
 		"password change saves artifact");
 	Check (state.hasArtifact && !state.locked, "saved change publishes artifact state");
 	Check (state.credential.Verify ("changed password"), "new password verifies");
 	Check (!state.credential.Verify ("initial password"), "old password no longer verifies");
 	auto savedFile = i2p::client::LoadI2PControlCredentialFile (path.string ());
-	Check (savedFile.status == i2p::client::I2PControlCredentialFileStatus::Loaded,
-		"saved change reloads from artifact");
+	Check (
+		savedFile.status == i2p::client::I2PControlCredentialFileStatus::Loaded, "saved change reloads from artifact");
 	Check (savedFile.credential.Equals (state.credential), "saved artifact matches active credential");
 
 	const auto missingParent = temporary.path / "missing" / "i2pcontrol.passwd";
@@ -511,16 +507,14 @@ void TestPasswordChange ()
 			== Change::WriteFailed,
 		"pre-commit write failure reports failed");
 	Check (!legacyState.locked, "intact absent state does not lock");
-	Check (!legacyState.hasArtifact && legacyState.credential.Equals (*initial),
-		"failed write retains old credential");
+	Check (!legacyState.hasArtifact && legacyState.credential.Equals (*initial), "failed write retains old credential");
 	Check (!std::filesystem::exists (missingParent), "failed write creates no artifact");
 
 	const auto directoryTarget = temporary.path / "credential-directory";
 	std::filesystem::create_directory (directoryTarget);
 	State ambiguousState;
 	ambiguousState.credential = *initial;
-	Check (i2p::client::ChangeI2PControlPassword (
-			   ambiguousState, directoryTarget.string (), "new password", iterations)
+	Check (i2p::client::ChangeI2PControlPassword (ambiguousState, directoryTarget.string (), "new password", iterations)
 			== Change::WriteAmbiguous,
 		"changed target state reports ambiguous failure");
 	Check (ambiguousState.locked, "ambiguous write locks further changes");
@@ -565,21 +559,22 @@ void TestDelegatedCredentialStorage ()
 	const auto path = (temporary.path / "i2pcontrol.passwd").string ();
 	Check (i2p::client::I2P_CONTROL_CREDENTIAL_LEAF == std::string_view (leaf),
 		"client and storage use the same credential leaf");
-	static_assert (i2p::client::I2PControlCredential::MAX_ARTIFACT_BYTES
-		== i2p::data::I2P_CONTROL_CREDENTIAL_MAX);
+	static_assert (i2p::client::I2PControlCredential::MAX_ARTIFACT_BYTES == i2p::data::I2P_CONTROL_CREDENTIAL_MAX);
 
 	std::string observedName;
 	// Delegated absence is the only input that consults legacy plaintext.
 	{
 		int calls = 0;
-		data::InstallArtifactStorage ({}, {},
-			[&] (std::string_view name, std::span<char> output) {
+		data::InstallArtifactStorage ({ }, { },
+			[&] (std::string_view name, std::span<char> output)
+			{
 				observedName.assign (name);
 				return copyTo (marker, output);
 			});
 		auto result = i2p::client::BootstrapI2PControlCredential (
 			true, path,
-			[&calls] (std::string & password) {
+			[&calls] (std::string & password)
+			{
 				++calls;
 				password = "legacy password";
 			},
@@ -604,14 +599,16 @@ void TestDelegatedCredentialStorage ()
 		Check (fixture.has_value () && fixture->Encode (encoded), "delegated artifact fixture created");
 		int calls = 0;
 		observedName.clear ();
-		data::InstallArtifactStorage ({}, {},
-			[&] (std::string_view name, std::span<char> output) {
+		data::InstallArtifactStorage ({ }, { },
+			[&] (std::string_view name, std::span<char> output)
+			{
 				observedName.assign (name);
 				return copyTo (encoded, output);
 			});
 		auto result = i2p::client::BootstrapI2PControlCredential (
 			true, path,
-			[&calls] (std::string & password) {
+			[&calls] (std::string & password)
+			{
 				++calls;
 				password = "legacy password";
 			},
@@ -630,25 +627,27 @@ void TestDelegatedCredentialStorage ()
 		int calls = 0;
 		const std::string malformed = "not a credential\n";
 		if (mode == 0)
-			data::InstallArtifactStorage ({}, {},
-				[&] (std::string_view, std::span<char> output) { return copyTo (malformed, output); });
+			data::InstallArtifactStorage (
+				{ }, { }, [&] (std::string_view, std::span<char> output) { return copyTo (malformed, output); });
 		else if (mode == 1)
-			data::InstallArtifactStorage ({}, {},
-				[&] (std::string_view name, std::span<char>) {
+			data::InstallArtifactStorage ({ }, { },
+				[&] (std::string_view name, std::span<char>)
+				{
 					observedName.assign (name);
 					return size_t { 0 };
 				});
 		else
-			data::InstallArtifactStorage ([] (auto, auto, auto) { return false; }, {}, {});
+			data::InstallArtifactStorage ([] (auto, auto, auto) { return false; }, { }, { });
 		auto result = i2p::client::BootstrapI2PControlCredential (
 			true, path,
-			[&calls] (std::string & password) {
+			[&calls] (std::string & password)
+			{
 				++calls;
 				password = "legacy password";
 			},
 			i2p::client::I2P_CONTROL_DEFAULT_PASSWORD);
-		Check (result.status == BootstrapStatus::InvalidArtifact,
-			"delegated malformed or refused artifact fails closed");
+		Check (
+			result.status == BootstrapStatus::InvalidArtifact, "delegated malformed or refused artifact fails closed");
 		Check (calls == 0, "delegated invalid artifact does not read legacy plaintext");
 		Check (!result.credential.IsValid (), "delegated invalid artifact returns no credential");
 		Check (!std::filesystem::exists (path), "delegated invalid read does not touch local storage");
@@ -688,12 +687,14 @@ void TestDelegatedCredentialStorage ()
 				store.present = true;
 				return true;
 			},
-			[&store] (data::StorageArtifact, std::string_view) {
+			[&store] (data::StorageArtifact, std::string_view)
+			{
 				store.present = false;
 				store.artifact.clear ();
 				return true;
 			},
-			[&] (std::string_view name, std::span<char> output) -> size_t {
+			[&] (std::string_view name, std::span<char> output) -> size_t
+			{
 				if (store.readerRefuses) return 0;
 				observedName.assign (name);
 				return store.present ? copyTo (store.artifact, output) : copyTo (marker, output);
@@ -706,11 +707,9 @@ void TestDelegatedCredentialStorage ()
 		installStore (store);
 		State state;
 		state.credential = *initial;
-		Check (i2p::client::ChangeI2PControlPassword (state, path, "changed password", iterations)
-				== Change::Saved,
+		Check (i2p::client::ChangeI2PControlPassword (state, path, "changed password", iterations) == Change::Saved,
 			"delegated password change saves artifact");
-		Check (store.writes == 1 && store.kind == data::StorageArtifact::I2PControlCredential
-				&& store.name == leaf,
+		Check (store.writes == 1 && store.kind == data::StorageArtifact::I2PControlCredential && store.name == leaf,
 			"delegated password change uses the fixed credential artifact");
 		Check (state.hasArtifact && !state.locked, "delegated save publishes credential state");
 		Check (state.credential.Verify ("changed password"), "delegated new password verifies");
@@ -730,8 +729,8 @@ void TestDelegatedCredentialStorage ()
 		installStore (store);
 		State state;
 		state.credential = *initial;
-		Check (i2p::client::ChangeI2PControlPassword (state, path, "changed password", iterations)
-				== Change::WriteFailed,
+		Check (
+			i2p::client::ChangeI2PControlPassword (state, path, "changed password", iterations) == Change::WriteFailed,
 			"delegated absent write failure reports failed");
 		Check (!state.locked && !state.hasArtifact && state.credential.Equals (*initial),
 			"delegated absent write failure retains prior credential");
@@ -749,8 +748,8 @@ void TestDelegatedCredentialStorage ()
 		State state;
 		state.credential = *initial;
 		state.hasArtifact = true;
-		Check (i2p::client::ChangeI2PControlPassword (state, path, "changed password", iterations)
-				== Change::WriteFailed,
+		Check (
+			i2p::client::ChangeI2PControlPassword (state, path, "changed password", iterations) == Change::WriteFailed,
 			"delegated intact write failure reports failed");
 		Check (!state.locked && state.hasArtifact && state.credential.Equals (*initial),
 			"delegated intact write failure retains old credential");
@@ -773,10 +772,8 @@ void TestDelegatedCredentialStorage ()
 		Check (i2p::client::ChangeI2PControlPassword (state, path, "changed password", iterations)
 				== Change::WriteAmbiguous,
 			"delegated ambiguous write reports uncertain state");
-		Check (state.locked && state.credential.Equals (*initial),
-			"delegated ambiguous write locks further changes");
-		Check (i2p::client::ChangeI2PControlPassword (state, path, "another password", iterations)
-				== Change::Locked,
+		Check (state.locked && state.credential.Equals (*initial), "delegated ambiguous write locks further changes");
+		Check (i2p::client::ChangeI2PControlPassword (state, path, "another password", iterations) == Change::Locked,
 			"delegated locked state refuses further changes");
 		data::ClearArtifactStorage ();
 	}
@@ -790,8 +787,7 @@ void TestNoSecretLogging ()
 	auto & logger = i2p::log::Logger ();
 	LogPrint (eLogWarning, "credential-log-capture-begin");
 	const auto before = logger.GetRecent (0, i2p::log::LOG_RECENT_CAPACITY);
-	Check (!before.empty () && before.back ().text == "credential-log-capture-begin",
-		"log capture marker recorded");
+	Check (!before.empty () && before.back ().text == "credential-log-capture-begin", "log capture marker recorded");
 	if (before.empty ()) return;
 	const uint64_t sequence = before.back ().sequence;
 	auto credential = Credential::Create (secret, Credential::MIN_ITERATIONS);
@@ -807,8 +803,7 @@ void TestNoSecretLogging ()
 	for (const auto & record : logger.GetRecent (sequence, i2p::log::LOG_RECENT_CAPACITY))
 	{
 		Check (record.text.find (secret) == std::string::npos, "password not logged");
-		Check (record.text.find ("wrong-secret-sentinel") == std::string::npos,
-			"rejected password not logged");
+		Check (record.text.find ("wrong-secret-sentinel") == std::string::npos, "rejected password not logged");
 		Check (record.text.find (encoded) == std::string::npos, "artifact not logged");
 		Check (record.text.find (fields[3]) == std::string::npos, "salt not logged");
 		Check (record.text.find (fields[4]) == std::string::npos, "derived key not logged");

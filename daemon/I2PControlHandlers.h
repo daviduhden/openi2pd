@@ -37,8 +37,8 @@ namespace client
 {
 	/// Select the last complete aggregate. Missing samples yield the
 	/// empty Java rate value. Unknown series never allocate a new rate.
-	inline std::optional<double> ControlRate (const boost::property_tree::ptree & params,
-		const i2p::transport::TrafficHistory & history)
+	inline std::optional<double> ControlRate (
+		const boost::property_tree::ptree & params, const i2p::transport::TrafficHistory & history)
 	{
 		using Catalog = i2p::transport::TrafficHistory;
 		if (params.count ("Stat") != 1 || params.count ("Period") != 1) return std::nullopt;
@@ -88,8 +88,7 @@ namespace client
 
 	// Java RouterInfo NetDb extensions and bounded snapshot scan.
 	inline constexpr std::string_view I2P_CONTROL_NETDB_FAST_PEERS = "i2p.router.netdb.fastpeers";
-	inline constexpr std::string_view I2P_CONTROL_NETDB_HIGH_CAPACITY_PEERS
-		= "i2p.router.netdb.highcapacitypeers";
+	inline constexpr std::string_view I2P_CONTROL_NETDB_HIGH_CAPACITY_PEERS = "i2p.router.netdb.highcapacitypeers";
 	inline constexpr std::string_view I2P_CONTROL_NETDB_IS_RESEEDING = "i2p.router.netdb.isreseeding";
 	inline constexpr size_t I2P_CONTROL_NETDB_PEER_SNAPSHOT_LIMIT = 1024;
 
@@ -97,10 +96,8 @@ namespace client
 	// deliberately absent.
 	inline constexpr std::string_view I2P_CONTROL_ROUTER_MANAGER_RESTART = "Restart";
 	inline constexpr std::string_view I2P_CONTROL_ROUTER_MANAGER_RESTART_GRACEFUL = "RestartGraceful";
-	inline constexpr std::array<std::string_view, 5> I2P_CONTROL_ROUTER_MANAGER_METHODS {
-		"Reseed", "Shutdown", "ShutdownGraceful", I2P_CONTROL_ROUTER_MANAGER_RESTART,
-		I2P_CONTROL_ROUTER_MANAGER_RESTART_GRACEFUL
-	};
+	inline constexpr std::array<std::string_view, 5> I2P_CONTROL_ROUTER_MANAGER_METHODS { "Reseed", "Shutdown",
+		"ShutdownGraceful", I2P_CONTROL_ROUTER_MANAGER_RESTART, I2P_CONTROL_ROUTER_MANAGER_RESTART_GRACEFUL };
 
 	namespace json
 	{
@@ -647,8 +644,8 @@ namespace client
 	/// 3 Proxy, 4 Mesh, 5 Stan) onto Java's NETWORK_STATUS ordinals.
 	/// Java's firewalled warning variants follow the published address,
 	/// floodfill role and fast/extra bandwidth capability.
-	inline I2PControlNetworkStatus I2PControlNetworkStatusFor (int nativeStatus, bool hidden,
-		bool hasInboundTcp = false, bool floodfill = false, bool fast = false)
+	inline I2PControlNetworkStatus I2PControlNetworkStatusFor (
+		int nativeStatus, bool hidden, bool hasInboundTcp = false, bool floodfill = false, bool fast = false)
 	{
 		if (hidden) return I2PControlNetworkStatus::Hidden;
 		switch (nativeStatus)
@@ -667,8 +664,7 @@ namespace client
 			return I2PControlNetworkStatus::Firewalled;
 		case 4: // eRouterStatusMesh
 			return I2PControlNetworkStatus::Ok;
-		default:
-			return I2PControlNetworkStatus::Testing;
+		default: return I2PControlNetworkStatus::Testing;
 		}
 	}
 
@@ -712,8 +708,7 @@ namespace client
 
 	/// Validate one operand without touching live router state.
 	inline NetworkSettingValidation ValidateNetworkSettingOperand (
-		std::string_view name, std::string_view value, const NetworkSettingValues & current,
-		NetworkSettingPlan & plan)
+		std::string_view name, std::string_view value, const NetworkSettingValues & current, NetworkSettingPlan & plan)
 	{
 		if (name == "i2p.router.net.bw.in" || name == "i2p.router.net.bw.out")
 		{
@@ -751,8 +746,7 @@ namespace client
 			uint16_t port = 0;
 			if (!ParseControlPort (value, port)) return NetworkSettingValidation::InvalidPort;
 			const bool ntcp = name == "i2p.router.net.ntcp.port";
-			if (port != (ntcp ? current.ntcpPort : current.ssuPort))
-				return NetworkSettingValidation::RestartRequired;
+			if (port != (ntcp ? current.ntcpPort : current.ssuPort)) return NetworkSettingValidation::RestartRequired;
 			return NetworkSettingValidation::Ok;
 		}
 		if (name == "i2p.router.net.upnp")
@@ -768,14 +762,12 @@ namespace client
 
 	/// Validate every request member before any live state is changed.
 	inline NetworkSettingValidation StageNetworkSettingWrites (
-		const boost::property_tree::ptree & params, const NetworkSettingValues & current,
-		NetworkSettingPlan & plan)
+		const boost::property_tree::ptree & params, const NetworkSettingValues & current, NetworkSettingPlan & plan)
 	{
 		NetworkSettingPlan staged;
 		for (const auto & entry : params)
 		{
-			const auto result = ValidateNetworkSettingOperand (
-				entry.first, entry.second.data (), current, staged);
+			const auto result = ValidateNetworkSettingOperand (entry.first, entry.second.data (), current, staged);
 			if (result != NetworkSettingValidation::Ok) return result;
 		}
 		plan = staged;
@@ -808,12 +800,10 @@ namespace client
 	// laptop-mode keys have no native runtime/config equivalent and stay
 	// outside this table, as does every generic configuration write.
 	inline constexpr std::array<ControlNetworkSettingSpec, 6> I2P_CONTROL_NETWORK_SETTINGS { {
-		{ "i2p.router.net.bw.in", "", ControlNetworkSettingType::BandwidthLimit,
-			ControlNetworkSettingEffect::Runtime },
+		{ "i2p.router.net.bw.in", "", ControlNetworkSettingType::BandwidthLimit, ControlNetworkSettingEffect::Runtime },
 		{ "i2p.router.net.bw.out", "", ControlNetworkSettingType::BandwidthLimit,
 			ControlNetworkSettingEffect::Runtime },
-		{ "i2p.router.net.bw.share", "", ControlNetworkSettingType::ShareRatio,
-			ControlNetworkSettingEffect::Runtime },
+		{ "i2p.router.net.bw.share", "", ControlNetworkSettingType::ShareRatio, ControlNetworkSettingEffect::Runtime },
 		{ "i2p.router.net.ntcp.port", "ntcp2.port", ControlNetworkSettingType::Port,
 			ControlNetworkSettingEffect::RestartRequired },
 		{ "i2p.router.net.ssu.port", "ssu2.port", ControlNetworkSettingType::Port,
@@ -911,8 +901,7 @@ namespace client
 		const i2p::util::SupervisedRestart & policy, bool running, bool supportsGraceful, int gracefulSeconds)
 	{
 		return running && supportsGraceful && gracefulSeconds <= 0
-			&& policy.Get () == i2p::util::SupervisedRestart::State::Ready
-			&& !policy.Generation ().empty ();
+			&& policy.Get () == i2p::util::SupervisedRestart::State::Ready && !policy.Generation ().empty ();
 	}
 
 	class I2PControlHandlers

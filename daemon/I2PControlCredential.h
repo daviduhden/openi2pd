@@ -225,8 +225,8 @@ namespace client
 		{
 			if (!m_Valid || !IsValidPassword (password)) return false;
 			std::array<uint8_t, KEY_BYTES> derived { };
-			auto wipe = i2p::modern::ScopeExit ([&] () noexcept
-				{ OPENSSL_cleanse (derived.data (), derived.size ()); });
+			auto wipe
+				= i2p::modern::ScopeExit ([&] () noexcept { OPENSSL_cleanse (derived.data (), derived.size ()); });
 			if (!Derive (password, m_Salt, m_Iterations, derived)) return false;
 			return CRYPTO_memcmp (derived.data (), m_Key.data (), m_Key.size ()) == 0;
 		}
@@ -235,8 +235,7 @@ namespace client
 		bool Equals (const I2PControlCredential & other) const
 		{
 			if (!m_Valid || !other.m_Valid || m_Iterations != other.m_Iterations) return false;
-			const int saltEqual
-				= CRYPTO_memcmp (m_Salt.data (), other.m_Salt.data (), m_Salt.size ());
+			const int saltEqual = CRYPTO_memcmp (m_Salt.data (), other.m_Salt.data (), m_Salt.size ());
 			const int keyEqual = CRYPTO_memcmp (m_Key.data (), other.m_Key.data (), m_Key.size ());
 			return (saltEqual | keyEqual) == 0;
 		}
@@ -270,8 +269,7 @@ namespace client
 		/// Parse one exact canonical artifact; rejects every deviation.
 		static std::optional<I2PControlCredential> Parse (std::string_view artifact)
 		{
-			if (artifact.size () < MAGIC.size () || artifact.size () > MAX_ARTIFACT_BYTES
-				|| artifact.back () != '\n')
+			if (artifact.size () < MAGIC.size () || artifact.size () > MAX_ARTIFACT_BYTES || artifact.back () != '\n')
 				return std::nullopt;
 			const auto line = artifact.substr (0, artifact.size () - 1);
 			for (const char ch : line)
@@ -286,7 +284,8 @@ namespace client
 			if (!ParseCanonicalIterations (fields[2], iterations)) return std::nullopt;
 			std::array<uint8_t, SALT_BYTES> salt { };
 			std::array<uint8_t, KEY_BYTES> key { };
-			auto wipe = i2p::modern::ScopeExit ([&] () noexcept
+			auto wipe = i2p::modern::ScopeExit (
+				[&] () noexcept
 				{
 					OPENSSL_cleanse (salt.data (), salt.size ());
 					OPENSSL_cleanse (key.data (), key.size ());
@@ -304,8 +303,8 @@ namespace client
 		static bool Derive (std::string_view password, const std::array<uint8_t, SALT_BYTES> & salt,
 			uint32_t iterations, std::array<uint8_t, KEY_BYTES> & key)
 		{
-			if (password.empty () || password.size () > I2P_CONTROL_MAX_PASSWORD_BYTES
-				|| iterations < MIN_ITERATIONS || iterations > MAX_ITERATIONS)
+			if (password.empty () || password.size () > I2P_CONTROL_MAX_PASSWORD_BYTES || iterations < MIN_ITERATIONS
+				|| iterations > MAX_ITERATIONS)
 				return false;
 			if (PKCS5_PBKDF2_HMAC (password.data (), static_cast<int> (password.size ()), salt.data (),
 					static_cast<int> (salt.size ()), static_cast<int> (iterations), EVP_sha256 (),
@@ -325,8 +324,8 @@ namespace client
 			while (true)
 			{
 				const auto separator = line.find (' ', start);
-				const auto token
-					= separator == std::string_view::npos ? line.substr (start) : line.substr (start, separator - start);
+				const auto token = separator == std::string_view::npos ? line.substr (start)
+																	   : line.substr (start, separator - start);
 				if (token.empty () || count >= fields.size ()) return false;
 				fields[count++] = token;
 				if (separator == std::string_view::npos) break;
@@ -424,19 +423,18 @@ namespace client
 		const int file = ::open (pathString.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
 		if (file < 0)
 		{
-			result.status = errno == ENOENT ? I2PControlCredentialFileStatus::Absent
-											: I2PControlCredentialFileStatus::Invalid;
+			result.status
+				= errno == ENOENT ? I2PControlCredentialFileStatus::Absent : I2PControlCredentialFileStatus::Invalid;
 			return result;
 		}
 		auto closeFile = i2p::modern::ScopeExit ([file] () noexcept { ::close (file); });
 		struct stat before { };
 		if (::fstat (file, &before) != 0 || !S_ISREG (before.st_mode) || before.st_nlink != 1
-			|| (before.st_uid != ::geteuid () && before.st_uid != 0) || (before.st_mode & 0077)
-			|| before.st_size <= 0 || before.st_size > static_cast<off_t> (I2PControlCredential::MAX_ARTIFACT_BYTES))
+			|| (before.st_uid != ::geteuid () && before.st_uid != 0) || (before.st_mode & 0077) || before.st_size <= 0
+			|| before.st_size > static_cast<off_t> (I2PControlCredential::MAX_ARTIFACT_BYTES))
 			return result;
 		std::vector<char> bytes (I2PControlCredential::MAX_ARTIFACT_BYTES + 1);
-		auto wipe = i2p::modern::ScopeExit ([&bytes] () noexcept
-			{ OPENSSL_cleanse (bytes.data (), bytes.size ()); });
+		auto wipe = i2p::modern::ScopeExit ([&bytes] () noexcept { OPENSSL_cleanse (bytes.data (), bytes.size ()); });
 		size_t used = 0;
 		while (used < bytes.size ())
 		{
@@ -489,8 +487,7 @@ namespace client
 			|| before.nFileSizeLow > I2PControlCredential::MAX_ARTIFACT_BYTES || !i2p::fs::IsPrivateLeaseInput (file))
 			return result;
 		std::vector<char> bytes (I2PControlCredential::MAX_ARTIFACT_BYTES + 1);
-		auto wipe = i2p::modern::ScopeExit ([&bytes] () noexcept
-			{ OPENSSL_cleanse (bytes.data (), bytes.size ()); });
+		auto wipe = i2p::modern::ScopeExit ([&bytes] () noexcept { OPENSSL_cleanse (bytes.data (), bytes.size ()); });
 		DWORD count = 0;
 		if (!ReadFile (file, bytes.data (), static_cast<DWORD> (bytes.size ()), &count, nullptr) || !count
 			|| count > I2PControlCredential::MAX_ARTIFACT_BYTES || count != before.nFileSizeLow)
@@ -513,7 +510,8 @@ namespace client
 	inline bool WriteI2PControlCredentialFile (std::string_view path, const I2PControlCredential & credential)
 	{
 		std::string encoded;
-		auto wipe = i2p::modern::ScopeExit ([&encoded] () noexcept
+		auto wipe = i2p::modern::ScopeExit (
+			[&encoded] () noexcept
 			{
 				if (!encoded.empty ()) OPENSSL_cleanse (encoded.data (), encoded.size ());
 			});
@@ -532,10 +530,9 @@ namespace client
 	{
 		I2PControlCredentialFileResult result;
 		std::array<char, I2PControlCredential::MAX_ARTIFACT_BYTES> bytes { };
-		auto wipe = i2p::modern::ScopeExit ([&bytes] () noexcept
-			{ OPENSSL_cleanse (bytes.data (), bytes.size ()); });
-		const auto count = i2p::data::ReadDelegatedInput (i2p::data::I2P_CONTROL_CREDENTIAL_LEAF,
-			std::span<char> (bytes.data (), bytes.size ()));
+		auto wipe = i2p::modern::ScopeExit ([&bytes] () noexcept { OPENSSL_cleanse (bytes.data (), bytes.size ()); });
+		const auto count = i2p::data::ReadDelegatedInput (
+			i2p::data::I2P_CONTROL_CREDENTIAL_LEAF, std::span<char> (bytes.data (), bytes.size ()));
 		if (!count || !*count || *count > bytes.size ()) return result;
 		const std::string_view artifact (bytes.data (), *count);
 		if (artifact == i2p::data::I2P_CONTROL_CREDENTIAL_ABSENT)
@@ -581,8 +578,7 @@ namespace client
 		std::string_view path, LegacyPasswordProvider && readLegacyPassword, std::string_view defaultPassword)
 	{
 		I2PControlCredentialBootstrapResult result;
-		auto file = delegatedStorage ? LoadDelegatedI2PControlCredential ()
-									 : LoadI2PControlCredentialFile (path);
+		auto file = delegatedStorage ? LoadDelegatedI2PControlCredential () : LoadI2PControlCredentialFile (path);
 		if (file.status == I2PControlCredentialFileStatus::Invalid)
 		{
 			result.status = I2PControlCredentialBootstrapStatus::InvalidArtifact;
@@ -599,7 +595,8 @@ namespace client
 		{
 			std::string legacy;
 			readLegacyPassword (legacy);
-			auto wipe = i2p::modern::ScopeExit ([&legacy] () noexcept
+			auto wipe = i2p::modern::ScopeExit (
+				[&legacy] () noexcept
 				{
 					if (!legacy.empty ()) OPENSSL_cleanse (legacy.data (), legacy.size ());
 				});
@@ -662,7 +659,8 @@ namespace client
 	 * authentication. Old secret material is cleansed on replacement.
 	 */
 	inline I2PControlPasswordChangeStatus ChangeI2PControlPassword (I2PControlCredentialState & state,
-		std::string_view path, std::string_view newPassword, uint32_t iterations = I2PControlCredential::DEFAULT_ITERATIONS)
+		std::string_view path, std::string_view newPassword,
+		uint32_t iterations = I2PControlCredential::DEFAULT_ITERATIONS)
 	{
 		if (state.locked) return I2PControlPasswordChangeStatus::Locked;
 		if (!state.credential.IsValid ())
@@ -677,7 +675,8 @@ namespace client
 		auto next = I2PControlCredential::Create (newPassword, iterations);
 		if (!next) return I2PControlPasswordChangeStatus::ProviderFailure;
 		std::string encoded;
-		auto wipeEncoded = i2p::modern::ScopeExit ([&encoded] () noexcept
+		auto wipeEncoded = i2p::modern::ScopeExit (
+			[&encoded] () noexcept
 			{
 				if (!encoded.empty ()) OPENSSL_cleanse (encoded.data (), encoded.size ());
 			});
@@ -687,11 +686,10 @@ namespace client
 		bool written = false;
 		if (delegated)
 		{
-			const auto bytes = std::span<const uint8_t> (
-				reinterpret_cast<const uint8_t *> (encoded.data ()), encoded.size ());
+			const auto bytes
+				= std::span<const uint8_t> (reinterpret_cast<const uint8_t *> (encoded.data ()), encoded.size ());
 			written = i2p::data::WriteArtifact (
-				i2p::data::StorageArtifact::I2PControlCredential,
-				i2p::data::I2P_CONTROL_CREDENTIAL_LEAF, bytes);
+				i2p::data::StorageArtifact::I2PControlCredential, i2p::data::I2P_CONTROL_CREDENTIAL_LEAF, bytes);
 		}
 		else
 			written = i2p::fs::AtomicWritePrivate (path, encoded);
@@ -705,8 +703,7 @@ namespace client
 		// a rename whose directory fsync failed. Read back through the
 		// same backend to distinguish an intact old artifact from an
 		// ambiguous or changed one.
-		auto current = delegated ? LoadDelegatedI2PControlCredential ()
-								 : LoadI2PControlCredentialFile (path);
+		auto current = delegated ? LoadDelegatedI2PControlCredential () : LoadI2PControlCredentialFile (path);
 		if (!state.hasArtifact)
 		{
 			if (current.status == I2PControlCredentialFileStatus::Absent)
@@ -714,8 +711,7 @@ namespace client
 			state.locked = true;
 			return I2PControlPasswordChangeStatus::WriteAmbiguous;
 		}
-		if (current.status == I2PControlCredentialFileStatus::Loaded
-			&& current.credential.Equals (state.credential))
+		if (current.status == I2PControlCredentialFileStatus::Loaded && current.credential.Equals (state.credential))
 			return I2PControlPasswordChangeStatus::WriteFailed;
 		state.locked = true;
 		return I2PControlPasswordChangeStatus::WriteAmbiguous;

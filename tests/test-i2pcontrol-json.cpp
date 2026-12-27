@@ -110,7 +110,7 @@ int main ()
 		{
 			history.ObserveTunnel (tick % 2 ? 2000 : 3000);
 			history.Sample ({ 0, static_cast<uint64_t> (tick * 5), 0 },
-				History::Clock::time_point {} + std::chrono::seconds (tick), 9, {});
+				History::Clock::time_point { } + std::chrono::seconds (tick), 9, { });
 		}
 		Check (i2p::client::ControlRate (args, history) == 5.0, "Average bytes per second");
 		args.put ("Stat", "tunnel.testSuccessTime");

@@ -44,8 +44,7 @@ namespace client
 			const auto self = i2p::context.GetIdentHash ();
 			const auto now = i2p::util::GetMonotonicSeconds ();
 			int count = 0;
-			for (const auto & router :
-				i2p::data::netdb.GetRouterInfosSnapshot (I2P_CONTROL_NETDB_PEER_SNAPSHOT_LIMIT))
+			for (const auto & router : i2p::data::netdb.GetRouterInfosSnapshot (I2P_CONTROL_NETDB_PEER_SNAPSHOT_LIMIT))
 			{
 				if (!router || router->GetIdentHash () == self) continue;
 				const auto profile = router->GetProfileIfExists ();
@@ -59,8 +58,7 @@ namespace client
 		{
 			const auto self = i2p::context.GetIdentHash ();
 			int count = 0;
-			for (const auto & router :
-				i2p::data::netdb.GetRouterInfosSnapshot (I2P_CONTROL_NETDB_PEER_SNAPSHOT_LIMIT))
+			for (const auto & router : i2p::data::netdb.GetRouterInfosSnapshot (I2P_CONTROL_NETDB_PEER_SNAPSHOT_LIMIT))
 			{
 				if (!router || router->GetIdentHash () == self || router->IsUnreachable ()) continue;
 				if (router->IsHighBandwidth () || router->IsExtraBandwidth ()) ++count;
@@ -116,9 +114,8 @@ namespace client
 				}
 				if (plan.hasShareRatio)
 				{
-					i2p::tui::AdminCommand command {
-						i2p::tui::AdminCommandKind::Share, static_cast<int32_t> (plan.shareRatio), false
-					};
+					i2p::tui::AdminCommand command { i2p::tui::AdminCommandKind::Share,
+						static_cast<int32_t> (plan.shareRatio), false };
 					if (!IsControlShareApplyAccepted (i2p::tui::TryEnqueueAdminCommand (command)))
 					{
 						if (appliedBandwidth) RestoreBandwidth (previousBandwidth);
@@ -148,8 +145,7 @@ namespace client
 		m_RouterInfoHandlers["i2p.router.netdb.activepeers"] = &I2PControlHandlers::NetDbActivePeersHandler;
 		m_RouterInfoHandlers["i2p.router.netdb.floodfills"] = &I2PControlHandlers::NetDbFloodfillsHandler;
 		m_RouterInfoHandlers["i2p.router.netdb.leasesets"] = &I2PControlHandlers::NetDbLeaseSetsHandler;
-		m_RouterInfoHandlers[std::string (I2P_CONTROL_NETDB_FAST_PEERS)]
-			= &I2PControlHandlers::NetDbFastPeersHandler;
+		m_RouterInfoHandlers[std::string (I2P_CONTROL_NETDB_FAST_PEERS)] = &I2PControlHandlers::NetDbFastPeersHandler;
 		m_RouterInfoHandlers[std::string (I2P_CONTROL_NETDB_HIGH_CAPACITY_PEERS)]
 			= &I2PControlHandlers::NetDbHighCapacityPeersHandler;
 		m_RouterInfoHandlers[std::string (I2P_CONTROL_NETDB_IS_RESEEDING)]
@@ -281,8 +277,7 @@ namespace client
 
 	// RouterInfo
 
-	void I2PControlHandlers::GetRateHandler (
-		const boost::property_tree::ptree & params, std::ostringstream & results)
+	void I2PControlHandlers::GetRateHandler (const boost::property_tree::ptree & params, std::ostringstream & results)
 	{
 		const auto rate = ControlRate (params, i2p::transport::transports.GetHistory ());
 		if (!rate) throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PARAMS, "Unknown statistic or period");
@@ -377,8 +372,8 @@ namespace client
 		const bool hasInboundTcp = router && router->HasNTCP2Address ();
 		const bool fast = router && (router->IsHighBandwidth () || router->IsExtraBandwidth ());
 		InsertParam (results, "i2p.router.net.status",
-			static_cast<int> (I2PControlNetworkStatusFor (static_cast<int> (i2p::context.GetStatus ()),
-				hidden, hasInboundTcp, i2p::context.IsFloodfill (), fast)));
+			static_cast<int> (I2PControlNetworkStatusFor (static_cast<int> (i2p::context.GetStatus ()), hidden,
+				hasInboundTcp, i2p::context.IsFloodfill (), fast)));
 	}
 
 	void I2PControlHandlers::NetStatusV6Handler (std::ostringstream & results)
@@ -388,8 +383,8 @@ namespace client
 		const bool hasInboundTcp = router && router->HasNTCP2Address ();
 		const bool fast = router && (router->IsHighBandwidth () || router->IsExtraBandwidth ());
 		InsertParam (results, "i2p.router.net.status.v6",
-			static_cast<int> (I2PControlNetworkStatusFor (static_cast<int> (i2p::context.GetStatusV6 ()),
-				hidden, hasInboundTcp, i2p::context.IsFloodfill (), fast)));
+			static_cast<int> (I2PControlNetworkStatusFor (static_cast<int> (i2p::context.GetStatusV6 ()), hidden,
+				hasInboundTcp, i2p::context.IsFloodfill (), fast)));
 	}
 
 	void I2PControlHandlers::NetErrorHandler (std::ostringstream & results)

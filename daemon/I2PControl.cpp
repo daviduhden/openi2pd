@@ -148,13 +148,10 @@ namespace client
 		const bool delegatedStorage = i2p::data::RequiresArtifactStorage ();
 		// A delegated service keeps no direct path, so a later write can
 		// never fall back to the local filesystem.
-		m_CredentialPath
-			= delegatedStorage ? std::string{} : i2p::fs::DataDirPath (I2P_CONTROL_CREDENTIAL_LEAF);
-		auto bootstrap = BootstrapI2PControlCredential (delegatedStorage, m_CredentialPath,
-			[] (std::string & legacyPassword) {
-				i2p::config::GetOption ("i2pcontrol.password", legacyPassword);
-			},
-			I2P_CONTROL_DEFAULT_PASSWORD);
+		m_CredentialPath = delegatedStorage ? std::string { } : i2p::fs::DataDirPath (I2P_CONTROL_CREDENTIAL_LEAF);
+		auto bootstrap = BootstrapI2PControlCredential (
+			delegatedStorage, m_CredentialPath, [] (std::string & legacyPassword)
+			{ i2p::config::GetOption ("i2pcontrol.password", legacyPassword); }, I2P_CONTROL_DEFAULT_PASSWORD);
 		switch (bootstrap.status)
 		{
 		case I2PControlCredentialBootstrapStatus::InvalidArtifact:
@@ -308,8 +305,7 @@ namespace client
 		m_RouterManagerHandlers["Reseed"] = &I2PControlService::ReseedHandler;
 		m_RouterManagerHandlers["Shutdown"] = &I2PControlService::ShutdownHandler;
 		m_RouterManagerHandlers["ShutdownGraceful"] = &I2PControlService::ShutdownGracefulHandler;
-		m_RouterManagerHandlers[std::string (I2P_CONTROL_ROUTER_MANAGER_RESTART)]
-			= &I2PControlService::RestartHandler;
+		m_RouterManagerHandlers[std::string (I2P_CONTROL_ROUTER_MANAGER_RESTART)] = &I2PControlService::RestartHandler;
 		m_RouterManagerHandlers[std::string (I2P_CONTROL_ROUTER_MANAGER_RESTART_GRACEFUL)]
 			= &I2PControlService::RestartGracefulHandler;
 	}
@@ -955,7 +951,8 @@ namespace client
 			throw I2PControlError (I2P_CONTROL_ERROR_API_UNSUPPORTED, "I2PControl API version not supported");
 		// The password is never logged or formatted anywhere in this handler.
 		std::string password = params.get<std::string> ("Password", "");
-		auto wipePassword = i2p::modern::ScopeExit ([&password] () noexcept
+		auto wipePassword = i2p::modern::ScopeExit (
+			[&password] () noexcept
 			{
 				if (!password.empty ()) OPENSSL_cleanse (password.data (), password.size ());
 				password.clear ();
@@ -1069,8 +1066,7 @@ namespace client
 
 	bool I2PControlService::PasswordHandler (const std::string & value)
 	{
-		const auto status
-			= ChangeI2PControlPassword (m_CredentialState, m_CredentialPath, value);
+		const auto status = ChangeI2PControlPassword (m_CredentialState, m_CredentialPath, value);
 		switch (status)
 		{
 		case I2PControlPasswordChangeStatus::Saved:

@@ -62,10 +62,9 @@ bool CheckCredentialDrop (int peer)
 	if (child < 0) return false;
 	if (child == 0)
 	{
-		if (setgroups (0, nullptr) || setgid (gid) || setuid (uid)
-			|| geteuid () != uid || getegid () != gid) _exit (2);
+		if (setgroups (0, nullptr) || setgid (gid) || setuid (uid) || geteuid () != uid || getegid () != gid) _exit (2);
 		if (IsSameUserPeer (peer)) _exit (3);
-		int local[2] {};
+		int local[2] { };
 		if (socketpair (AF_UNIX, SOCK_STREAM, 0, local) != 0) _exit (4);
 		const bool admitted = IsSameUserPeer (local[0]);
 		::close (local[0]);
@@ -74,7 +73,10 @@ bool CheckCredentialDrop (int peer)
 	}
 	int status = 0;
 	pid_t result;
-	do { result = waitpid (child, &status, 0); } while (result < 0 && errno == EINTR);
+	do
+	{
+		result = waitpid (child, &status, 0);
+	} while (result < 0 && errno == EINTR);
 	return result == child && WIFEXITED (status) && WEXITSTATUS (status) == 0;
 }
 
@@ -200,8 +202,7 @@ int main ()
 			Check (IsSameUserPeer (pair[0]), "own pair is a same-user peer");
 			Check (IsSameUserPeer (pair[1]), "both ends are same-user");
 			Check (!IsSameUserPeer (-1), "peer credential lookup fails closed");
-			if (geteuid () == 0)
-				Check (CheckCredentialDrop (pair[0]), "reject a root peer after dropping credentials");
+			if (geteuid () == 0) Check (CheckCredentialDrop (pair[0]), "reject a root peer after dropping credentials");
 			::close (pair[0]);
 			::close (pair[1]);
 		}
