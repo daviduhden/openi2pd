@@ -3198,8 +3198,9 @@ namespace data
 				return;
 			}
 			uint8_t uncompressed[MAX_RI_BUFFER_SIZE];
-			size_t uncompressedSize = m_Inflator.Inflate (buf + offset, size, uncompressed, MAX_RI_BUFFER_SIZE);
-			if (uncompressedSize && uncompressedSize <= MAX_RI_BUFFER_SIZE)
+			size_t uncompressedSize = 0;
+			if (m_Inflator.InflateChecked (buf + offset, size, uncompressed, sizeof (uncompressed), uncompressedSize)
+				&& uncompressedSize)
 			{
 				auto requests = GetRequests ();
 				const bool matchedLookupReply = requests && requests->IsPendingRouterInfoLookup (ident);

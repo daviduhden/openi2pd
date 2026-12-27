@@ -2630,8 +2630,9 @@ void RouterContext::ObservePublication (const I2NPMessage & message)
 	if (!size || size > data::MAX_RI_BUFFER_SIZE || size != len - DATABASE_STORE_HEADER_SIZE - 2) return;
 	uint8_t raw[data::MAX_RI_BUFFER_SIZE];
 	data::GzipInflator inflator;
-	const auto bytes = inflator.Inflate (buf + DATABASE_STORE_HEADER_SIZE + 2, size, raw, sizeof (raw));
-	if (!bytes || bytes > sizeof (raw)) return;
+	size_t bytes = 0;
+	if (!inflator.InflateChecked (buf + DATABASE_STORE_HEADER_SIZE + 2, size, raw, sizeof (raw), bytes)
+		|| !bytes) return;
 	const auto identitySize = receipt->snapshot->GetRouterIdentity ()->GetFullLen ();
 	if (bytes <= identitySize || std::memcmp (raw, receipt->snapshot->GetBuffer (), identitySize)) return;
 	const data::RouterInfo candidate (raw, bytes);
