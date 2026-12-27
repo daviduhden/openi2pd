@@ -99,6 +99,7 @@ public final class I2PTunnelExchange {
         props.setProperty("router.floodfillParticipant", "true");
         props.setProperty("router.hideFloodfillParticipant", "false");
         props.setProperty("router.reseedDisable", "true");
+        props.setProperty("i2p.naming.impl", "net.i2p.client.naming.HostsTxtNamingService");
         // Each router has exactly one eligible remote hop.
         for (String pool : List.of("router.inboundPool.", "router.outboundPool.")) {
             props.setProperty(pool + "length", "1");
@@ -407,7 +408,8 @@ public final class I2PTunnelExchange {
         props.setProperty("option.i2p.streaming.profile", "2");
         props.setProperty("option.i2ptunnel.gzip", "false");
         props.setProperty("option.i2cp.gzip", "false");
-        props.setProperty("option.shouldBundleReplyInfo", "false");
+        // Unpublished clients must provide a return route with the SYN.
+        props.setProperty("option.shouldBundleReplyInfo", "true");
         return props;
     }
 

@@ -1479,6 +1479,7 @@ foreach(tunnel_proxy_pin IN ITEMS
     "router.blocklist.enable"
     "i2np.allowLocal"
     "i2np.udp.status"
+    "props.setProperty(\"option.shouldBundleReplyInfo\", \"true\")"
     "TunnelController"
     "httpserver"
     "httpclient"

@@ -12,6 +12,11 @@ Documents project documentation.
 
 ## REL-420 — December 27 candidate
 
+On e442f56d2 UBSan passed. Jobs 160903024659 and 160903024692
+passed all nine native client probes. The reverse HTTP SYN arrived
+without a usable return LeaseSet. Restore the Java default for
+shouldBundleReplyInfo and repeat both directions before acceptance.
+
 On 08c838282 both native HTTP probes reached Java Streaming. Jobs
 160896922592 and 160896922630 show Destination.writeBytes failing
 while verifying the SYN signature. Retest with 256-byte identity

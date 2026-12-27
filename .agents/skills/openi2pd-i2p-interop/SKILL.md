@@ -113,6 +113,8 @@ Keep the native and Java client passes in separate disposable trees.
 Require three transfers and six refusal probes per client implementation.
 For Java 2.14.1 Streaming use type-0 destination encryption keys with
 type-4 LeaseSet2 encryption. Check both pins independently.
+Keep Java reply LeaseSet bundling enabled for unpublished clients.
+A received SYN alone does not establish a return route.
 Inspect the network namespace, privilege drop and exact proxy refusal
 codes in both mixed jobs before accepting a negative result.
 
