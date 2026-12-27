@@ -110,6 +110,10 @@ printf '%s\n' \
 	'exploratory.outbound.length = 1' \
 	'exploratory.inbound.quantity = 1' \
 	'exploratory.outbound.quantity = 1' \
+	'shareddest.inbound.length = 1' \
+	'shareddest.outbound.length = 1' \
+	'shareddest.inbound.quantity = 1' \
+	'shareddest.outbound.quantity = 1' \
 	'floodfill = true' \
 	'reseed.disable = true' \
 	'addressbook.enabled = false' \

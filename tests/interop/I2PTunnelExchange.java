@@ -652,6 +652,12 @@ public final class I2PTunnelExchange {
             startTunnel(controllers, httpServerProps, "java httpserver start");
             startTunnel(controllers, tcpServerProps, "java tcp server start");
 
+            // The sole transit peer admits seven builds per 110 seconds.
+            // Separate the two servers and exploratory pair from the
+            // six client builds. Each controller still needs real tunnels.
+            System.out.println("TUNNEL_WAIT transit admission window");
+            TimeUnit.SECONDS.sleep(111);
+
             var httpProxyProps = tunnelProperties("httpclient", "openi2pd-java-http-proxy",
                     i2cpPort, keys.resolve("unused-http-proxy.dat"));
             // TunnelController only persists a client key when requested;
