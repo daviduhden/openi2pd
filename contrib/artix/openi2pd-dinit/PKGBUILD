@@ -10,7 +10,7 @@
 # Maintainer: openi2pd maintainers <daviduhden@users.noreply.github.com>
 
 pkgname=openi2pd-dinit
-pkgver=4.1.0
+pkgver=4.2.0
 pkgrel=1
 pkgdesc='dinit service scripts for openi2pd'
 arch=('any')
@@ -22,7 +22,7 @@ conflicts=('init-openi2pd' 'init-i2pd' 'i2pd-dinit')
 source=(
   "https://github.com/daviduhden/openi2pd/releases/download/v${pkgver}/openi2pd-${pkgver}-source.tar.gz"
 )
-sha256sums=('c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3')
+sha256sums=('23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1')
 
 prepare() {
   local path

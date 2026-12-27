@@ -12,7 +12,7 @@
 
 pkgbase=openi2pd
 pkgname=('openi2pd' 'openi2pd-tui' 'openi2pd-tools' 'openi2pd-doc')
-pkgver=4.1.0
+pkgver=4.2.0
 pkgrel=1
 pkgdesc='C++ I2P router with native TUI, BitTorrent client and tools'
 arch=('x86_64')
@@ -34,7 +34,7 @@ options=('!debug')
 source=(
   "https://github.com/daviduhden/openi2pd/releases/download/v${pkgver}/openi2pd-${pkgver}-source.tar.gz"
 )
-sha256sums=('c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3')
+sha256sums=('23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1')
 
 _source_dir="openi2pd-${pkgver}"
 

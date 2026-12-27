@@ -221,11 +221,11 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
 
 ## Known issues and decisions
 
-For the 4.2.0 transition, check the exact predecessor digest in the
-CMake packaging contract, inventory and metadata updater together.
-After publication, advance the RPM digest, Homebrew and Pacman records
-as one reviewed change. Point local templates at the build/ source
-directory and give generated files a separate directory.
+After publication, compare the downloaded source asset with both release
+checksum lists. Apply the packaging-metadata write job patch as a unit
+across RPM, Homebrew and Pacman. Run the formula matrix on the new pin
+before copying it into the tap. The tagged formula can still point to
+the predecessor because the source digest depends on the frozen tree.
 
 - For Homebrew verification failures, compare the PATH executable
   with the installed keg, retain image and CPU metadata and isolate
