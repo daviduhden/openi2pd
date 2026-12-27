@@ -44,7 +44,7 @@ if [ "$FORMAT" = deb ]; then
 	DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends debhelper dpkg-dev lintian >/dev/null
 	PKG=$WORK/pkg
 	mkdir -p "$PKG/bin"
-	cp -r "$SRC/contrib/static/debian" "$PKG/debian"
+	cp -R "$SRC/contrib/static/debian" "$PKG/debian"
 	cat "$SRC/debian/copyright" "$PKG/debian/copyright-bundled" >"$PKG/debian/copyright"
 	rm "$PKG/debian/copyright-bundled"
 	cp "$SRC/contrib/i2pd.service" "$PKG/debian/i2pd.service"

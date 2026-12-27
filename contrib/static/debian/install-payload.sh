@@ -27,4 +27,4 @@ install -D -m 0644 src/contrib/tunnels.conf "$package_root/etc/i2pd/tunnels.conf
 install -D -m 0644 src/contrib/subscriptions.txt "$package_root/etc/i2pd/subscriptions.txt"
 install -D -m 0644 src/contrib/tunnels.d/README "$package_root/etc/i2pd/tunnels.conf.d/README"
 install -d "$package_root/usr/share/i2pd"
-cp -r src/contrib/certificates "$package_root/usr/share/i2pd/"
+cp -R src/contrib/certificates "$package_root/usr/share/i2pd/"
