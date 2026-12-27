@@ -228,8 +228,7 @@ void TestHopExclusions ()
 	b.Fill (2);
 	c.Fill (3);
 	std::array<TransitParticipation::Reservation, 12> active;
-	for (auto & slot : active)
-		assert (ledger.Reserve (slot, &a, b, false, false, 0) == TransitAdmission::Accept);
+	for (auto & slot : active) assert (ledger.Reserve (slot, &a, b, false, false, 0) == TransitAdmission::Accept);
 	TransitParticipation::Reservation entry, exit, excess;
 	assert (ledger.Reserve (entry, &a, c, true, false, 12) == TransitAdmission::Accept);
 	assert (ledger.Reserve (exit, &c, b, false, true, 13) == TransitAdmission::Accept);

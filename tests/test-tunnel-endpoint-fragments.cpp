@@ -80,9 +80,8 @@ public:
 		WriteData (data, size);
 	}
 
-	void AddFirstFragmentExtended (
-		uint32_t msgID, TunnelDeliveryType deliveryType, const uint8_t * toHash, const uint8_t * data,
-		uint16_t size, const std::vector<uint8_t> & options)
+	void AddFirstFragmentExtended (uint32_t msgID, TunnelDeliveryType deliveryType, const uint8_t * toHash,
+		const uint8_t * data, uint16_t size, const std::vector<uint8_t> & options)
 	{
 		// Fragmented + extended option flag on an initial fragment.
 		*m_Cursor++ = static_cast<uint8_t> (0x0C | (deliveryType << 5));
@@ -415,8 +414,7 @@ void TestInitialFragmentExtendedOptions ()
 	const std::vector<uint8_t> options { 1, 2, 3, 4, 5 };
 	{
 		TunnelDataCraft craft;
-		craft.AddFirstFragmentExtended (
-			44, eDeliveryTypeRouter, toHash, body.data (), firstSize, options);
+		craft.AddFirstFragmentExtended (44, eDeliveryTypeRouter, toHash, body.data (), firstSize, options);
 		assert (craft.HasRoomForTerminal ());
 		endpoint.HandleDecryptedTunnelDataMsg (craft.Finish ());
 	}

@@ -190,7 +190,8 @@ namespace tunnel
 		case TunnelPeerRole::Gateway:
 			// An inbound gateway is reached directly and must publish an IPv4
 			// transport, matching the first-hop rule of StandardSelectPeers.
-			if (inbound && !(router.IsV4 () && router.IsPublished (true))) return RejectHop (TunnelExclusion::Incompatible);
+			if (inbound && !(router.IsV4 () && router.IsPublished (true)))
+				return RejectHop (TunnelExclusion::Incompatible);
 			break;
 		default: break;
 		}
@@ -222,8 +223,8 @@ namespace tunnel
 		 * previously admitted RouterInfo. Roles stay indexed by path
 		 * selection order, matching StandardSelectPeers().
 		 */
-		bool ValidateTunnelPath (const std::vector<std::shared_ptr<const i2p::data::RouterInfo>> & hops,
-			bool inbound, bool clientTunnel, TunnelPathDiversity & diversity)
+		bool ValidateTunnelPath (const std::vector<std::shared_ptr<const i2p::data::RouterInfo>> & hops, bool inbound,
+			bool clientTunnel, TunnelPathDiversity & diversity)
 		{
 			const auto ourRouter = i2p::context.GetRouterInfoSnapshot ();
 			if (!ourRouter || !ourRouter->GetIdentity ()) return false;
@@ -394,9 +395,9 @@ namespace tunnel
 		const PoolShape shape { GetNumInboundHops (), GetNumOutboundHops (), m_InboundVariance.load (),
 			m_OutboundVariance.load (), GetNumInboundTunnels (), GetNumOutboundTunnels () };
 		const bool active = IsActive ();
-		const bool editable = active && m_LocalDestination.get () == &owner && shape.Valid () &&
-			GetDemand () == PoolDemand::Active && m_ExplicitPeers.empty () && m_TrustedRouters.empty () &&
-			!m_CustomPeerSelector.HasSelector ();
+		const bool editable = active && m_LocalDestination.get () == &owner && shape.Valid ()
+			&& GetDemand () == PoolDemand::Active && m_ExplicitPeers.empty () && m_TrustedRouters.empty ()
+			&& !m_CustomPeerSelector.HasSelector ();
 		return { shape, m_ConfigGeneration, active, editable };
 	}
 
@@ -406,7 +407,8 @@ namespace tunnel
 		return ReviewLocked (owner);
 	}
 
-	bool TunnelPool::ApplyShape (const i2p::garlic::GarlicDestination & owner, uint64_t generation, const PoolShape & shape)
+	bool TunnelPool::ApplyShape (
+		const i2p::garlic::GarlicDestination & owner, uint64_t generation, const PoolShape & shape)
 	{
 		if (!shape.Valid ()) return false;
 		std::scoped_lock lock (m_PeersConfigMutex, m_LocalDestinationMutex, m_CustomPeerSelectorMutex);
@@ -816,10 +818,8 @@ namespace tunnel
 		// Profile locks stay outside both tunnel list locks.
 		const auto sampledAt = i2p::util::GetMonotonicSeconds ();
 		for (const auto & inbound : inboundTunnels) inbound->SampleThroughput (sampledAt);
-		std::erase_if (inboundTunnels, [nowMs] (const auto & inbound)
-		{
-			return ShouldSkipTunnelTest (nowMs, inbound->GetLastReceiveTimeMs ());
-		});
+		std::erase_if (inboundTunnels,
+			[nowMs] (const auto & inbound) { return ShouldSkipTunnelTest (nowMs, inbound->GetLastReceiveTimeMs ()); });
 		if (inboundTunnels.empty ()) return;
 		{
 			std::lock_guard<std::mutex> l (m_RngMutex);
@@ -1073,7 +1073,8 @@ namespace tunnel
 					continue;
 				}
 				if (!compare || !tryClient) return hop;
-				const auto candidate = profile ? profile->Performance (now) : i2p::data::TunnelPerformance::Tier::Unknown;
+				const auto candidate
+					= profile ? profile->Performance (now) : i2p::data::TunnelPerformance::Tier::Unknown;
 				// Compare at most two random candidates. Ties
 				// retain the first draw. Admission and path
 				// diversity remain mandatory after selection.
@@ -1081,7 +1082,8 @@ namespace tunnel
 				preferred = hop;
 				tier = candidate;
 			}
-			else if (preferred) break;
+			else if (preferred)
+				break;
 			else if (tryClient)
 				tryClient = false;
 			else
@@ -1218,7 +1220,8 @@ namespace tunnel
 			// A matched destination may append a gateway. Check
 			// the complete path, including any custom suffix, in
 			// TunnelConfig hop order.
-			if (path.peers.size () < static_cast<size_t> (numHops) || path.peers.size () > static_cast<size_t> (maxHops))
+			if (path.peers.size () < static_cast<size_t> (numHops)
+				|| path.peers.size () > static_cast<size_t> (maxHops))
 				return false;
 			if (!isInbound) return ValidatePeers (path.peers, false);
 			std::reverse (path.peers.begin (), path.peers.end ());
@@ -1364,8 +1367,8 @@ namespace tunnel
 		// Avoid replacing every expiring path after a reduction.
 		// The normal build round will refill the reduced target.
 		if (GetDemand () != PoolDemand::Active) return;
-		if (!AcceptsInboundLength (tunnel->GetNumHops ()) || IsExploratory () ||
-			tunnel->IsSlow () || !CanReuseTunnelPeers (*tunnel))
+		if (!AcceptsInboundLength (tunnel->GetNumHops ()) || IsExploratory () || tunnel->IsSlow ()
+			|| !CanReuseTunnelPeers (*tunnel))
 		{
 			CreateInboundTunnel (i2p::util::GetSecondsSinceEpoch ());
 			return;
@@ -1449,8 +1452,8 @@ namespace tunnel
 		// Avoid replacing every expiring path after a reduction.
 		// The normal build round will refill the reduced target.
 		if (GetDemand () != PoolDemand::Active) return;
-		if (!AcceptsOutboundLength (tunnel->GetNumHops ()) || IsExploratory () ||
-			tunnel->IsSlow () || !CanReuseTunnelPeers (*tunnel))
+		if (!AcceptsOutboundLength (tunnel->GetNumHops ()) || IsExploratory () || tunnel->IsSlow ()
+			|| !CanReuseTunnelPeers (*tunnel))
 		{
 			CreateOutboundTunnel (i2p::util::GetSecondsSinceEpoch ());
 			return;

@@ -483,9 +483,11 @@ namespace tunnel
 		{
 			// Locally pending build replies have already been separated.
 			// Charge the authenticated neighbor before queueing work.
-			if (!m_RequestBudget.Admit (msg->GetBuildSender (), m_TransitTunnels.size (),
-					i2p::util::GetMonotonicMilliseconds ())) return;
-			if (!m_TunnelBuildMsgQueue.PutIfBelow (msg, TRANSIT_TUNNELS_BUILD_MSG_QUEUE_MAX_SIZE, TRANSIT_BUILD_QUEUE_LAG))
+			if (!m_RequestBudget.Admit (
+					msg->GetBuildSender (), m_TransitTunnels.size (), i2p::util::GetMonotonicMilliseconds ()))
+				return;
+			if (!m_TunnelBuildMsgQueue.PutIfBelow (
+					msg, TRANSIT_TUNNELS_BUILD_MSG_QUEUE_MAX_SIZE, TRANSIT_BUILD_QUEUE_LAG))
 				m_TunnelBuildMsgQueue.WakeUp (); // tell TBM thread to process queue
 		}
 	}
@@ -616,8 +618,8 @@ namespace tunnel
 					const bool hasRequest = buildOptions.Get (TRANSIT_TUNNEL_REQUESTED_BANDWIDTH, requested);
 					if (hasMinimum || hasRequest)
 					{
-						const auto offer = TransitBandwidthOffer (i2p::context,
-							i2p::transport::transports.GetTransitByteRate (), minimum, requested);
+						const auto offer = TransitBandwidthOffer (
+							i2p::context, i2p::transport::transports.GetTransitByteRate (), minimum, requested);
 						if (offer)
 							availableBandwidth = *offer;
 						else
@@ -933,8 +935,8 @@ namespace tunnel
 		}
 	}
 
-	TransitAdmission TransitTunnels::AddTransitTunnel (std::shared_ptr<TransitTunnel> tunnel,
-		const data::IdentHash * previous, bool gateway, bool endpoint)
+	TransitAdmission TransitTunnels::AddTransitTunnel (
+		std::shared_ptr<TransitTunnel> tunnel, const data::IdentHash * previous, bool gateway, bool endpoint)
 	{
 		if (!tunnel) return TransitAdmission::Reject;
 		// Keep the transit-list -> global-tunnel lock order used by
@@ -947,8 +949,8 @@ namespace tunnel
 		// duplicate or allocation failure releases both hop slots.
 		std::list<ActiveTunnel> candidate;
 		auto & entry = candidate.emplace_back (tunnel);
-		auto decision = m_Participation.Reserve (entry.reservation, previous, tunnel->GetNextIdentHash (),
-			gateway, endpoint, m_TransitTunnels.size ());
+		auto decision = m_Participation.Reserve (
+			entry.reservation, previous, tunnel->GetNextIdentHash (), gateway, endpoint, m_TransitTunnels.size ());
 		if (decision != TransitAdmission::Accept) return decision;
 		if (!tunnels.AddTunnel (tunnel))
 		{

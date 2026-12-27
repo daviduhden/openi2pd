@@ -72,17 +72,33 @@ void TestTunnelIDs ()
 	calls = 0;
 	try
 	{
-		GenerateTunnelID ([&] () -> uint32_t { ++calls; return 0; });
+		GenerateTunnelID (
+			[&] () -> uint32_t
+			{
+				++calls;
+				return 0;
+			});
 		assert (false);
 	}
-	catch (const std::runtime_error &) { assert (calls == 8); }
+	catch (const std::runtime_error &)
+	{
+		assert (calls == 8);
+	}
 	calls = 0;
 	try
 	{
-		GenerateTunnelID ([&] () -> uint32_t { ++calls; throw std::runtime_error ("provider"); });
+		GenerateTunnelID (
+			[&] () -> uint32_t
+			{
+				++calls;
+				throw std::runtime_error ("provider");
+			});
 		assert (false);
 	}
-	catch (const std::runtime_error &) { assert (calls == 1); }
+	catch (const std::runtime_error &)
+	{
+		assert (calls == 1);
+	}
 	const ZeroHopsTunnelConfig local;
 	assert (local.GetTunnelID () && local.GetTunnelID () == local.GetNextTunnelID ());
 }
@@ -158,7 +174,7 @@ void TestBuildEnvelopeAndDrop ()
 	auto makeCarrier = [] (const auto & endpoint)
 	{
 		std::vector<std::shared_ptr<const IdentityEx>> route { endpoint };
-		return std::make_shared<RecordingCarrier> (std::make_shared<TunnelConfig> (route, 1, IdentHash {}));
+		return std::make_shared<RecordingCarrier> (std::make_shared<TunnelConfig> (route, 1, IdentHash { }));
 	};
 	auto other = makeCarrier (MakePeer ());
 	auto rejected = makeBuild ();

@@ -71,8 +71,8 @@ namespace tunnel
 		{
 			return pool.SelectExplicitPeers (path, inbound);
 		}
-		static bool ValidatePeers (const TunnelPool & pool,
-			std::vector<std::shared_ptr<const i2p::data::IdentityEx>> & peers, bool inbound)
+		static bool ValidatePeers (
+			const TunnelPool & pool, std::vector<std::shared_ptr<const i2p::data::IdentityEx>> & peers, bool inbound)
 		{
 			return pool.ValidatePeers (peers, inbound);
 		}
@@ -133,9 +133,8 @@ void AppendParam (std::string & out, std::string_view key, std::string_view valu
 	out.push_back (';');
 }
 
-std::vector<uint8_t> BuildRouterInfo (const PrivateKeys & keys, const std::string & version,
-	const std::string & caps, bool withAddress, std::string_view style = "SSU2",
-	std::string_view host = "8.8.8.8")
+std::vector<uint8_t> BuildRouterInfo (const PrivateKeys & keys, const std::string & version, const std::string & caps,
+	bool withAddress, std::string_view style = "SSU2", std::string_view host = "8.8.8.8")
 {
 	std::vector<uint8_t> body;
 	AppendBe64 (body, i2p::util::GetMillisecondsSinceEpoch ());
@@ -148,8 +147,8 @@ std::vector<uint8_t> BuildRouterInfo (const PrivateKeys & keys, const std::strin
 		std::string options;
 		AppendParam (options, "host", host);
 		const bool ntcp = style == "NTCP2";
-		AppendParam (options, "i",
-			ByteStreamToBase64 (std::vector<uint8_t> (ntcp ? 16 : 32, 0x22).data (), ntcp ? 16 : 32));
+		AppendParam (
+			options, "i", ByteStreamToBase64 (std::vector<uint8_t> (ntcp ? 16 : 32, 0x22).data (), ntcp ? 16 : 32));
 		AppendParam (options, "port", "12345");
 		AppendParam (options, "s", ByteStreamToBase64 (std::vector<uint8_t> (32, 0x11).data (), 32));
 		AppendParam (options, "v", "2");
@@ -418,8 +417,7 @@ void TestExplicitAndReusePathAdmission ()
 	auto ssuC = MakeRouter (MakeEciesKeys (), "2.14.0", "O", true, "SSU2", "1.1.1.1");
 	assert (ssuA->GetCompatibleTransports (true) == RouterInfo::eSSU2V4);
 	assert (ntcpB->GetCompatibleTransports (true) == RouterInfo::eNTCP2V4);
-	for (const auto & router : { ssuA, ntcpB, ssuC })
-		NetDbLifecycleTestAccess::InsertStored (netdb, router);
+	for (const auto & router : { ssuA, ntcpB, ssuC }) NetDbLifecycleTestAccess::InsertStored (netdb, router);
 
 	auto pool = std::make_shared<TunnelPool> (2, 2, 1, 1, 0, 0, false);
 	using Access = TunnelPoolTestAccess;
@@ -436,7 +434,7 @@ void TestExplicitAndReusePathAdmission ()
 
 	// Inbound path selection order is local outward; CreateInboundTunnel
 	// reverses it into TunnelConfig hop order.
-	path = Path {};
+	path = Path { };
 	pool->SetExplicitPeers ({ ssuA->GetIdentHash (), ntcpB->GetIdentHash () });
 	assert (!Access::SelectExplicitPeers (*pool, path, true));
 	pool->SetExplicitPeers ({ ssuA->GetIdentHash (), ssuC->GetIdentHash () });
@@ -475,18 +473,18 @@ void TestRestrictedFirstHopAdmission ()
 	Path path;
 	pool->SetTrustedRouters ({ old->GetIdentHash () });
 	assert (!Access::SelectPeers (*pool, path, false));
-	path = Path {};
+	path = Path { };
 	pool->SetTrustedRouters ({ good->GetIdentHash () });
 	assert (Access::SelectPeers (*pool, path, false));
 	assert (path.peers.size () == 1 && path.peers.front ()->GetIdentHash () == good->GetIdentHash ());
 
 	// GetRestrictedPeer/GetRandomRouterInFamily output is only a
 	// candidate; the same admission predicate rejects an old router.
-	pool->SetTrustedRouters ({});
+	pool->SetTrustedRouters ({ });
 	i2p::transport::transports.RestrictRoutesToRouters ({ old->GetIdentHash () });
-	path = Path {};
+	path = Path { };
 	assert (!Access::SelectPeers (*pool, path, false));
-	i2p::transport::transports.RestrictRoutesToRouters ({});
+	i2p::transport::transports.RestrictRoutesToRouters ({ });
 	NetDbLifecycleTestAccess::ClearStored (netdb);
 }
 }

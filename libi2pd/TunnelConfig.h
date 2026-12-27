@@ -31,8 +31,7 @@ namespace tunnel
 {
 	/// Reserve zero for direct delivery. Propagate provider failures
 	/// and bound retries even if a source continually returns zero.
-	template <i2p::crypto::detail::RandomWordSource Next>
-	uint32_t GenerateTunnelID (Next && next)
+	template <i2p::crypto::detail::RandomWordSource Next> uint32_t GenerateTunnelID (Next && next)
 	{
 		for (int attempt = 0; attempt < 8; ++attempt)
 			if (const auto id = std::invoke (next)) return id;
@@ -212,7 +211,10 @@ namespace tunnel
 	class ZeroHopsTunnelConfig : public TunnelConfig
 	{
 	public:
-		ZeroHopsTunnelConfig () : m_TunnelID (GenerateTunnelID (i2p::crypto::RandomUInt32)) {}
+		ZeroHopsTunnelConfig ()
+			: m_TunnelID (GenerateTunnelID (i2p::crypto::RandomUInt32))
+		{
+		}
 
 		bool IsInbound () const { return true; }; // TODO:
 		uint32_t GetTunnelID () const { return m_TunnelID; };

@@ -95,8 +95,7 @@ namespace tunnel
 				// Provider exceptions must not retain a phony hop or leave the
 				// pending tunnel looking like an outstanding usable build.
 				if (phony) m_Config->DeletePhonyHop ();
-				if (ClaimPendingBuild (eTunnelStateBuildFailed))
-					m_NumBuildRecords.store (0, std::memory_order_relaxed);
+				if (ClaimPendingBuild (eTunnelStateBuildFailed)) m_NumBuildRecords.store (0, std::memory_order_relaxed);
 			});
 		if (plan.insertPhonyRecord) m_Config->CreatePhonyHop ();
 		const int numRecords = plan.numRecords;
@@ -441,12 +440,13 @@ namespace tunnel
 		if (!rate) return;
 		// Inbound delivery is a shared lower bound. Outbound
 		// offered traffic cannot prove remote delivery.
-		VisitTunnelHops ([rate, now] (auto peer)
-		{
-			if (peer)
-				if (auto profile = i2p::data::GetRouterProfileIfExists (peer->GetIdentHash ()))
-					profile->ObserveTunnel (0, rate, now);
-		});
+		VisitTunnelHops (
+			[rate, now] (auto peer)
+			{
+				if (peer)
+					if (auto profile = i2p::data::GetRouterProfileIfExists (peer->GetIdentHash ()))
+						profile->ObserveTunnel (0, rate, now);
+			});
 	}
 
 	bool InboundTunnel::Recreate ()
@@ -636,7 +636,7 @@ namespace tunnel
 			if (!sample.ms) continue;
 			if (now < sample.observed || now - sample.observed >= std::chrono::seconds (60))
 			{
-				sample = {};
+				sample = { };
 				continue;
 			}
 			total += sample.ms;
@@ -648,7 +648,8 @@ namespace tunnel
 		// For network responses use a tenth of the build deadline.
 		constexpr size_t targetMs = TUNNEL_CREATION_TIMEOUT * 100;
 		const size_t target = count < 4 || m_Status.meanMs <= targetMs
-			? MaxSlots : std::max<size_t> (1, MaxSlots * targetMs / m_Status.meanMs);
+			? MaxSlots
+			: std::max<size_t> (1, MaxSlots * targetMs / m_Status.meanMs);
 		if (target <= m_Status.limit)
 		{
 			m_Status.limit = target;
@@ -660,7 +661,8 @@ namespace tunnel
 			m_NextIncrease = now + std::chrono::seconds (TUNNEL_POOLS_MANAGE_INTERVAL);
 		}
 		m_Status.reason = m_Status.limit < target ? Reason::Recovering
-			: target < MaxSlots ? Reason::Slow : Reason::Normal;
+			: target < MaxSlots					  ? Reason::Slow
+												  : Reason::Normal;
 	}
 
 	TunnelBuildWindow::Status TunnelBuildWindow::Snapshot (size_t ceiling) const
@@ -942,8 +944,8 @@ namespace tunnel
 			m_PendingOutboundTunnels.clear ();
 			m_LastClientBuild.reset ();
 			m_BuildLagMs = m_BuildDeferrals = 0;
-			m_ClientWindow = {};
-			m_ExploratoryWindow = {};
+			m_ClientWindow = { };
+			m_ExploratoryWindow = { };
 		}
 	}
 
@@ -1082,8 +1084,7 @@ namespace tunnel
 					if ((i2p::util::RouterMemoryPressure ().Current () >= i2p::util::MemoryPressure::Elevated
 							&& ts - lastMemoryPoolTs >= 10)
 						|| ts - lastMemoryPoolTs >= TUNNEL_MEMORY_POOL_MANAGE_INTERVAL
-						|| ts + TUNNEL_MEMORY_POOL_MANAGE_INTERVAL
-							< lastMemoryPoolTs)
+						|| ts + TUNNEL_MEMORY_POOL_MANAGE_INTERVAL < lastMemoryPoolTs)
 					{
 						m_I2NPTunnelEndpointMessagesMemoryPool.CleanUpMt ();
 						m_I2NPTunnelMessagesMemoryPool.CleanUpMt ();
@@ -1274,8 +1275,7 @@ namespace tunnel
 					}
 					// delete
 					it = pendingTunnels.erase (it);
-					if (tunnel->m_BuildHandedOff.load ())
-						window.Observe (now, TUNNEL_CREATION_TIMEOUT * 1000);
+					if (tunnel->m_BuildHandedOff.load ()) window.Observe (now, TUNNEL_CREATION_TIMEOUT * 1000);
 					FailedTunnelCreation ();
 					if (pool) pool->TunnelBuildFailed ();
 				}
@@ -1552,7 +1552,8 @@ namespace tunnel
 		if (!AddPendingTunnel (replyMsgID, newTunnel)) return nullptr;
 		try
 		{
-			newTunnel->BuildForReplyPool (replyMsgID, outboundTunnel, pool, i2p::garlic::WrapECIESX25519MessageForRouter);
+			newTunnel->BuildForReplyPool (
+				replyMsgID, outboundTunnel, pool, i2p::garlic::WrapECIESX25519MessageForRouter);
 		}
 		catch (...)
 		{
@@ -1649,8 +1650,8 @@ namespace tunnel
 		if (pool && !pool->IsActive ()) return false;
 		// Each map node owns one reservation. A collision never
 		// overwrites another build, even across directions.
-		if (!GetBuildStatusLocked ().Allows (exploration)
-			|| m_PendingInboundTunnels.contains (replyMsgID) || m_PendingOutboundTunnels.contains (replyMsgID))
+		if (!GetBuildStatusLocked ().Allows (exploration) || m_PendingInboundTunnels.contains (replyMsgID)
+			|| m_PendingOutboundTunnels.contains (replyMsgID))
 		{
 			++m_BuildDeferrals;
 			return false;

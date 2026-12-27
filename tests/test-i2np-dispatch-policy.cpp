@@ -282,8 +282,8 @@ void TestFullHeaderChecksums ()
 	// Historical Java 2.13.0 i2np-header-bad-checksum.hex. The
 	// 2.14.1 typed DatabaseLookup reader is fast. Converting a
 	// preserved opaque message at a zero-hop gateway checks it.
-	std::array<uint8_t, I2NP_HEADER_SIZE + 67> wire {
-		2, 0x11, 0x22, 0x33, 0x44, 0, 0, 1, 0x8b, 0xcf, 0xe5, 0x68, 0, 0, 0x43, 0x2e };
+	std::array<uint8_t, I2NP_HEADER_SIZE + 67> wire { 2, 0x11, 0x22, 0x33, 0x44, 0, 0, 1, 0x8b, 0xcf, 0xe5, 0x68, 0, 0,
+		0x43, 0x2e };
 	for (uint8_t i = 0; i < 64; ++i) wire[I2NP_HEADER_SIZE + i] = i;
 	assert (ValidateFullI2NPMessage (wire));
 	assert (!ValidateFullI2NPMessage (wire, I2NPReadMode::ConvertOpaque));
@@ -293,8 +293,8 @@ void TestFullHeaderChecksums ()
 	assert (!ValidateFullI2NPMessage (wire, I2NPReadMode::ForwardOpaque));
 	assert (GetI2NPDispatchCounters ().invalidFullLength.load () == 3);
 
-	for (auto type : { eI2NPTunnelBuild, eI2NPTunnelBuildReply, eI2NPVariableTunnelBuild,
-			 eI2NPVariableTunnelBuildReply, eI2NPShortTunnelBuild, eI2NPShortTunnelBuildReply })
+	for (auto type : { eI2NPTunnelBuild, eI2NPTunnelBuildReply, eI2NPVariableTunnelBuild, eI2NPVariableTunnelBuildReply,
+			 eI2NPShortTunnelBuild, eI2NPShortTunnelBuildReply })
 	{
 		auto msg = CreateI2NPMessage (type, wire.data () + I2NP_HEADER_SIZE, 67, 1);
 		assert (msg);
@@ -308,8 +308,7 @@ void TestFullHeaderChecksums ()
 		const uint64_t originalExpiration = msg->GetExpiration ();
 		msg->ToNTCP2 ();
 		msg->FromNTCP2 ();
-		const uint64_t expectedExpiration
-			= ((originalExpiration + 500ULL) / 1000ULL) * 1000ULL + 500ULL;
+		const uint64_t expectedExpiration = ((originalExpiration + 500ULL) / 1000ULL) * 1000ULL + 500ULL;
 		assert (msg->GetExpiration () == expectedExpiration);
 		assert (msg->GetTypeID () == type && msg->GetSize () == 67);
 		assert (!msg->GetHeader ()[I2NP_HEADER_CHKS_OFFSET]);
@@ -363,18 +362,23 @@ void TestGarlicQueueBound ()
 		assert (msg);
 		return msg;
 	};
-	struct PostFailure { };
+	struct PostFailure
+	{
+	};
 	Ticket failed;
 	try
 	{
-		queue.Push (message (1), [&failed] (Ticket ticket)
+		queue.Push (message (1),
+			[&failed] (Ticket ticket)
 			{
 				failed = ticket;
-				throw PostFailure {};
+				throw PostFailure { };
 			});
 		assert (false);
 	}
-	catch (const PostFailure &) { }
+	catch (const PostFailure &)
+	{
+	}
 	assert (!failed.run.expired () && queue.Size () == 0 && queue.Dropped () == 0);
 
 	std::weak_ptr<I2NPMessage> oldest;
@@ -402,7 +406,8 @@ void TestGarlicQueueBound ()
 	assert (queue.Size () == MAX_INCOMING_GARLIC_QUEUE && queue.Dropped () == 1);
 	const auto first = pending;
 	uint32_t expected = 2;
-	queue.Drain (first, [&] (auto msg)
+	queue.Drain (first,
+		[&] (auto msg)
 		{
 			assert (msg->GetMsgID () == expected);
 			if (expected == 2) queue.Push (message (500), post);
@@ -429,7 +434,8 @@ void TestGarlicQueueBound ()
 	const auto retained = pending.run.lock ();
 	assert (retained);
 	size_t delivered = 0;
-	queue.Drain (pending, [&] (auto msg)
+	queue.Drain (pending,
+		[&] (auto msg)
 		{
 			++delivered;
 			assert (msg->GetMsgID () == 503);

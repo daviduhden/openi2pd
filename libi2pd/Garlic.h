@@ -94,7 +94,8 @@ namespace garlic
 		std::array<uint8_t, 32> publicKey { };
 
 		RatchetSessionKey () noexcept = default;
-		RatchetSessionKey (i2p::data::CryptoKeyType type, const uint8_t * key) noexcept : keyType (type)
+		RatchetSessionKey (i2p::data::CryptoKeyType type, const uint8_t * key) noexcept
+			: keyType (type)
 		{
 			if (key) memcpy (publicKey.data (), key, publicKey.size ());
 		}
@@ -264,7 +265,7 @@ namespace garlic
 
 		explicit operator bool () const noexcept { return m_Owner != nullptr; }
 		GarlicDestination * get () const noexcept { return m_Owner; }
-		GarlicDestination * operator-> () const noexcept { return m_Owner; }
+		GarlicDestination * operator->() const noexcept { return m_Owner; }
 		bool operator== (const GarlicDestination * other) const noexcept { return m_Owner == other; }
 		bool operator!= (const GarlicDestination * other) const noexcept { return m_Owner != other; }
 
@@ -303,7 +304,7 @@ namespace garlic
 		/// Wrap with one call's policy under the session lock.
 		/// Failure returns null. Never retain the policy for retries.
 		virtual std::shared_ptr<I2NPMessage> WrapSingleMessage (
-			std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options = {}) = 0;
+			std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options = { }) = 0;
 		virtual bool CleanupUnconfirmedTags ()
 		{
 			return false;
@@ -480,7 +481,7 @@ namespace garlic
 		~ElGamalAESSession () { };
 
 		std::shared_ptr<I2NPMessage> WrapSingleMessage (
-			std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options = {}) override;
+			std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options = { }) override;
 		void CancelDeliveryAcknowledgement (uint32_t token) override;
 
 		bool MessageConfirmed (uint32_t msgID) override;
@@ -488,8 +489,8 @@ namespace garlic
 		bool CleanupUnconfirmedTags () override; // true after deletion
 
 	private:
-		size_t CreateAESBlock (uint8_t * buf, size_t capacity, std::shared_ptr<const I2NPMessage> msg,
-			GarlicDeliveryOptions options);
+		size_t CreateAESBlock (
+			uint8_t * buf, size_t capacity, std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options);
 		size_t CreateGarlicPayload (uint8_t * payload, size_t capacity, std::shared_ptr<const I2NPMessage> msg,
 			std::unique_ptr<UnconfirmedTags> newTags, const GarlicDeliveryOptions & options);
 		size_t CreateGarlicClove (

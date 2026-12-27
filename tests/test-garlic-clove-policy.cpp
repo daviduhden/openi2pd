@@ -216,8 +216,8 @@ public:
 
 protected:
 	void HandleI2NPMessage (const uint8_t *, size_t) override { }
-	bool HandleCloveI2NPMessage (i2p::I2NPMessageType, const uint8_t *, size_t, uint32_t,
-		garlic::ECIESX25519AEADRatchetSession *) override
+	bool HandleCloveI2NPMessage (
+		i2p::I2NPMessageType, const uint8_t *, size_t, uint32_t, garlic::ECIESX25519AEADRatchetSession *) override
 	{
 		deliveredCloves.fetch_add (1, std::memory_order_relaxed);
 		return false;
@@ -231,7 +231,7 @@ std::vector<uint8_t> BuildSymmetricKeyMessage (
 	clove.push_back (withDelay ? 0x10 : 0x00); // local delivery, optional delay
 	if (withDelay) clove.insert (clove.end (), 4, 0);
 	clove.push_back (static_cast<uint8_t> (eI2NPData));
-	std::array<uint8_t, 4> encoded {};
+	std::array<uint8_t, 4> encoded { };
 	htobe32buf (encoded.data (), msgID);
 	clove.insert (clove.end (), encoded.begin (), encoded.end ());
 	htobe32buf (encoded.data (), static_cast<uint32_t> (expirationSeconds));
@@ -243,9 +243,8 @@ std::vector<uint8_t> BuildSymmetricKeyMessage (
 	std::vector<uint8_t> msg (8 + plaintext.size () + 16);
 	for (size_t i = 0; i < 8; i++) msg[i] = static_cast<uint8_t> (0xA0 + i);
 	uint8_t nonce[12] = { };
-	const bool encrypted = i2p::crypto::AEADChaCha20Poly1305 (
-		plaintext.data (), plaintext.size (), msg.data (), 8, key, nonce,
-		msg.data () + 8, plaintext.size () + 16, true);
+	const bool encrypted = i2p::crypto::AEADChaCha20Poly1305 (plaintext.data (), plaintext.size (), msg.data (), 8, key,
+		nonce, msg.data () + 8, plaintext.size () + 16, true);
 	assert (encrypted);
 	return msg;
 }
@@ -255,8 +254,7 @@ void TestSymmetricKeyTagSetOwnerRetirement ()
 	OwnerLifetimeDestination destination;
 	uint8_t key[32];
 	for (size_t i = 0; i < sizeof (key); i++) key[i] = static_cast<uint8_t> (0x30 + i);
-	const uint32_t expiration
-		= static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch () + 60);
+	const uint32_t expiration = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch () + 60);
 	auto tagset = std::make_shared<garlic::SymmetricKeyTagSet> (&destination, key);
 
 	auto liveMessage = BuildSymmetricKeyMessage (key, 0x11111111, expiration);
@@ -282,8 +280,7 @@ void TestECIESCloveDelayInstruction ()
 	OwnerLifetimeDestination destination;
 	uint8_t key[32];
 	for (size_t i = 0; i < sizeof (key); i++) key[i] = static_cast<uint8_t> (0x60 + i);
-	const uint32_t expiration
-		= static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch () + 60);
+	const uint32_t expiration = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch () + 60);
 	auto tagset = std::make_shared<garlic::SymmetricKeyTagSet> (&destination, key);
 	auto delayed = BuildSymmetricKeyMessage (key, 0x55555555, expiration, true);
 	assert (tagset->HandleNextMessage (delayed.data (), delayed.size (), 0));

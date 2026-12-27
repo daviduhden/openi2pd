@@ -501,10 +501,9 @@ namespace garlic
 		const auto priorLeaseSetStatus = GetLeaseSetUpdateStatus ();
 		const auto priorLeaseSetMsgID = GetLeaseSetUpdateMsgID ();
 		const auto priorLeaseSetTime = GetLeaseSetSubmissionTime ();
-		const bool hadUnconfirmedTags = options.deliveryToken
-			&& m_UnconfirmedTagsMsgs.contains (options.deliveryToken);
-		const bool hadDeliveryStatus = options.deliveryToken
-			&& GetOwner () && GetOwner ()->HasDeliveryStatusToken (options.deliveryToken);
+		const bool hadUnconfirmedTags = options.deliveryToken && m_UnconfirmedTagsMsgs.contains (options.deliveryToken);
+		const bool hadDeliveryStatus
+			= options.deliveryToken && GetOwner () && GetOwner ()->HasDeliveryStatusToken (options.deliveryToken);
 		const size_t blockSize = CreateAESBlock (buf, capacity - 4 - len, msg, options);
 		if (!blockSize)
 		{
@@ -548,8 +547,7 @@ namespace garlic
 			}
 			if (GetLeaseSetUpdateMsgID () == token)
 			{
-				if (GetLeaseSetUpdateStatus () == eLeaseSetSubmitted)
-					SetLeaseSetUpdateStatus (eLeaseSetUpdated);
+				if (GetLeaseSetUpdateStatus () == eLeaseSetSubmitted) SetLeaseSetUpdateStatus (eLeaseSetUpdated);
 				SetLeaseSetUpdateMsgID (0);
 				SetLeaseSetSubmissionTime (0);
 			}
@@ -561,13 +559,13 @@ namespace garlic
 		// one-time tags have been wiped.
 	}
 
-	size_t ElGamalAESSession::CreateAESBlock (uint8_t * buf, size_t capacity,
-		std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options)
+	size_t ElGamalAESSession::CreateAESBlock (
+		uint8_t * buf, size_t capacity, std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options)
 	{
 		size_t blockSize = 0;
 		auto owner = GetOwner ();
-		const int count = owner && options.NeedsTags (m_NumTags, m_SessionTags.size ())
-			? options.TagCount (m_NumTags) : 0;
+		const int count
+			= owner && options.NeedsTags (m_NumTags, m_SessionTags.size ()) ? options.TagCount (m_NumTags) : 0;
 		const size_t headerSize = 2 + 4 + 32 + 1; // tag count, payload size, hash, flag
 		const size_t tagsSize = static_cast<size_t> (count) * 32;
 		// Keep room for the worst-case PKCS#7-style block padding below.
@@ -594,8 +592,8 @@ namespace garlic
 		// Ownership of newTags moves into CreateGarlicPayload: it either
 		// stores the tags together with the DeliveryStatus message that
 		// confirms them or releases them on failure.
-		size_t len = CreateGarlicPayload (buf + blockSize, capacity - blockSize - maxPadding, msg,
-			std::move (newTags), options);
+		size_t len = CreateGarlicPayload (
+			buf + blockSize, capacity - blockSize - maxPadding, msg, std::move (newTags), options);
 		if (!len) return 0;
 		htobe32buf (payloadSize, static_cast<uint32_t> (len));
 		SHA256 (buf + blockSize, len, payloadHash);
@@ -1036,8 +1034,7 @@ namespace garlic
 		// thread could insert into it, and every map was destroyed under its
 		// mutex.
 		std::unordered_map<i2p::data::IdentHash, ElGamalAESSessionPtr> sessions;
-		std::unordered_map<RatchetSessionKey, ECIESX25519AEADRatchetSessionPtr, RatchetSessionKeyHash>
-			ratchetSessions;
+		std::unordered_map<RatchetSessionKey, ECIESX25519AEADRatchetSessionPtr, RatchetSessionKeyHash> ratchetSessions;
 		std::unordered_map<uint32_t, GarlicRoutingSessionPtr> deliveryStatusSessions;
 		std::unordered_map<SessionTag, std::shared_ptr<AESDecryption>, std::hash<i2p::data::Tag<32>>> tags;
 		std::unordered_map<uint64_t, ECIESX25519AEADRatchetIndexTagset> ratchetTags;
@@ -1602,15 +1599,14 @@ namespace garlic
 				uint8_t staticKey[32] { };
 				if (!destination->Encrypt (nullptr, staticKey)) // we are supposed to get static key
 				{
-					LogPrint (eLogError, "Garlic: Destination has no ratchet static key for type ",
-						(int)cryptoType);
+					LogPrint (eLogError, "Garlic: Destination has no ratchet static key for type ", (int)cryptoType);
 					return nullptr;
 				}
 				const RatchetSessionKey sessionKey (cryptoType, staticKey);
 				if (sessionKey.IsZero ())
 				{
-					LogPrint (eLogError, "Garlic: Destination has an empty ratchet static key for type ",
-						(int)cryptoType);
+					LogPrint (
+						eLogError, "Garlic: Destination has an empty ratchet static key for type ", (int)cryptoType);
 					return nullptr;
 				}
 				{
@@ -1639,8 +1635,8 @@ namespace garlic
 				}
 				if (session && !session->MatchesRemoteStaticKey (sessionKey))
 				{
-					LogPrint (eLogError, "Garlic: Session static key does not match its encryption type ",
-						(int)cryptoType);
+					LogPrint (
+						eLogError, "Garlic: Session static key does not match its encryption type ", (int)cryptoType);
 					session = nullptr;
 					requestNewIfNotFound = true;
 				}
@@ -1929,8 +1925,11 @@ namespace garlic
 		// a replacement in between redirect the secrets. This also keeps
 		// file I/O out of a lock that the tag receive path needs.
 		std::vector<uint8_t> contents;
-		i2p::modern::ScopeExit cleanse ([&contents]
-			{ if (!contents.empty ()) OPENSSL_cleanse (contents.data (), contents.size ()); });
+		i2p::modern::ScopeExit cleanse (
+			[&contents]
+			{
+				if (!contents.empty ()) OPENSSL_cleanse (contents.data (), contents.size ());
+			});
 		{
 			std::lock_guard<std::mutex> l (m_TagsMutex);
 			if (m_Tags.empty () || m_Tags.size () > MAX_INCOMING_ELGAMAL_TAGS) return;
@@ -2249,8 +2248,8 @@ namespace garlic
 			}
 			else
 			{
-				LogPrint (eLogInfo, "Garlic: ECIESx25519 session for encryption type ", (int)key.keyType,
-					" already exists");
+				LogPrint (
+					eLogInfo, "Garlic: ECIESx25519 session for encryption type ", (int)key.keyType, " already exists");
 				return;
 			}
 		}

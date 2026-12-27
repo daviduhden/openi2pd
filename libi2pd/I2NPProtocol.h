@@ -532,8 +532,8 @@ struct I2NPMessage
 		const uint64_t expiration = bufbe64toh (GetHeader () + I2NP_HEADER_EXPIRATION_OFFSET);
 		const uint64_t rounded = expiration > UINT64_MAX - 500ULL ? UINT64_MAX : expiration + 500ULL;
 		const uint64_t seconds = rounded / 1000ULL;
-		htobe32buf (ntcp2 + I2NP_HEADER_EXPIRATION_OFFSET,
-			static_cast<uint32_t> (seconds > UINT32_MAX ? UINT32_MAX : seconds));
+		htobe32buf (
+			ntcp2 + I2NP_HEADER_EXPIRATION_OFFSET, static_cast<uint32_t> (seconds > UINT32_MAX ? UINT32_MAX : seconds));
 		memcpy (ntcp2 + I2NP_HEADER_TYPEID_OFFSET, GetHeader () + I2NP_HEADER_TYPEID_OFFSET, 5); // typeid + msgid
 	}
 
@@ -728,7 +728,12 @@ std::shared_ptr<I2NPMessage> CreateTunnelGatewayMsg (uint32_t tunnelID, std::sha
 /// trigger it).
 size_t GetI2NPMessageLength (const uint8_t * msg, size_t len);
 /// Select the Java reader at the enclosing wire boundary.
-enum class I2NPReadMode { Typed, ForwardOpaque, ConvertOpaque };
+enum class I2NPReadMode
+{
+	Typed,
+	ForwardOpaque,
+	ConvertOpaque
+};
 /// Borrow one complete 16-byte-header message. Reject a size mismatch
 /// and check the payload digest where the selected reader requires it.
 /// Never use with a synthetic header reconstructed from NTCP2 or SSU2.

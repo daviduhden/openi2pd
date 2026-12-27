@@ -164,7 +164,12 @@ namespace tunnel
 		size_t m_Unknown = 0, m_Total = 0;
 	};
 
-	enum class TransitAdmission { Accept, Reject, Drop };
+	enum class TransitAdmission
+	{
+		Accept,
+		Reject,
+		Drop
+	};
 
 	/// Live participation in both directions shares a per-peer limit.
 	/// Only manager list nodes own reservations. Admin snapshots cannot
@@ -192,6 +197,7 @@ namespace tunnel
 			Reservation (const Reservation &) = delete;
 			Reservation & operator= (const Reservation &) = delete;
 			~Reservation ();
+
 		private:
 			friend class TransitParticipation;
 			Peers * owner = nullptr;
@@ -200,8 +206,8 @@ namespace tunnel
 
 		/// Borrow authenticated and validated hop identities. Exclude
 		/// the sender at an IBGW and the reply router at an OBEP.
-		TransitAdmission Reserve (Reservation & slot, const data::IdentHash * previous,
-			const data::IdentHash & next, bool gateway, bool endpoint, size_t active);
+		TransitAdmission Reserve (Reservation & slot, const data::IdentHash * previous, const data::IdentHash & next,
+			bool gateway, bool endpoint, size_t active);
 	};
 
 	// A transit build request is replayed when the same derived reply key
@@ -283,8 +289,8 @@ namespace tunnel
 
 	/// Evaluate both options against the same transit share and byte rate.
 	/// A zero offer omits the reply option. Only nullopt declines the build.
-	constexpr std::optional<uint32_t> TransitBandwidthOffer (const auto & router, uint64_t usedBytesPerSec,
-		uint32_t minimumKiB, uint32_t requestedKiB)
+	constexpr std::optional<uint32_t> TransitBandwidthOffer (
+		const auto & router, uint64_t usedBytesPerSec, uint32_t minimumKiB, uint32_t requestedKiB)
 	{
 		const auto limitKiB = router.GetTransitBandwidthLimit ();
 		const auto usedKiB = usedBytesPerSec / 1024;
@@ -326,14 +332,14 @@ namespace tunnel
 		int GetTransitTunnelsExpirationTimeout ();
 
 	private:
-		TransitAdmission AddTransitTunnel (std::shared_ptr<TransitTunnel> tunnel,
-			const data::IdentHash * previous, bool gateway, bool endpoint);
+		TransitAdmission AddTransitTunnel (
+			std::shared_ptr<TransitTunnel> tunnel, const data::IdentHash * previous, bool gateway, bool endpoint);
 		void ManageTransitTunnels (uint64_t ts);
 
 		void HandleShortTransitTunnelBuildMsg (std::shared_ptr<I2NPMessage> && msg);
 		void HandleVariableTransitTunnelBuildMsg (std::shared_ptr<I2NPMessage> && msg);
-		bool HandleBuildRequestRecords (int num, uint8_t * records, uint8_t * clearText,
-			const data::IdentHash * previous);
+		bool HandleBuildRequestRecords (
+			int num, uint8_t * records, uint8_t * clearText, const data::IdentHash * previous);
 
 		void Run ();
 
@@ -343,7 +349,10 @@ namespace tunnel
 		mutable std::mutex m_TransitTunnelsMutex;
 		struct ActiveTunnel
 		{
-			explicit ActiveTunnel (std::shared_ptr<TransitTunnel> value) : tunnel (std::move (value)) { }
+			explicit ActiveTunnel (std::shared_ptr<TransitTunnel> value)
+				: tunnel (std::move (value))
+			{
+			}
 			std::shared_ptr<TransitTunnel> tunnel;
 			TransitParticipation::Reservation reservation;
 		};

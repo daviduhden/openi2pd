@@ -44,8 +44,7 @@ int main ()
 		[&] ()
 		{
 			std::unique_lock lock (watchdogMutex);
-			if (!watchdogChanged.wait_for (
-					lock, std::chrono::seconds (30), [&] { return finished; }))
+			if (!watchdogChanged.wait_for (lock, std::chrono::seconds (30), [&] { return finished; }))
 			{
 				std::cerr << "tunnel restart timed out" << std::endl;
 				std::_Exit (2);
@@ -93,8 +92,7 @@ int main ()
 	{
 		tunnels.Start ();
 		tunnels.Start (); // second Start() must be a no-op
-		if (!tunnels.PostTunnelData (makeMessage ()))
-			return fail ("PostTunnelData rejected data after Start()");
+		if (!tunnels.PostTunnelData (makeMessage ())) return fail ("PostTunnelData rejected data after Start()");
 		std::list<std::shared_ptr<I2NPMessage>> batch { makeMessage (), makeMessage () };
 		if (!tunnels.PostTunnelData (batch) || !batch.empty ())
 			return fail ("running list post was not accepted and consumed");
@@ -154,8 +152,7 @@ int main ()
 		if (tunnels.CountInboundTunnels () != 0 || tunnels.CountOutboundTunnels () != 0
 			|| tunnels.CountTransitTunnels () != 0)
 			return fail ("Stop() left runtime tunnels in round " + std::to_string (round));
-		if (tunnels.GetExploratoryPool ())
-			return fail ("unexpected exploratory pool without transports");
+		if (tunnels.GetExploratoryPool ()) return fail ("unexpected exploratory pool without transports");
 	}
 
 	tunnels.Start ();

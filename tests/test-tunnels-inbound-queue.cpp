@@ -33,7 +33,7 @@ std::shared_ptr<i2p::I2NPMessage> MakeMessage ()
 
 struct QueueClock : std::chrono::steady_clock
 {
-	inline static time_point current {};
+	inline static time_point current { };
 	static time_point now () noexcept { return current; }
 };
 

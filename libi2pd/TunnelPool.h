@@ -222,7 +222,12 @@ namespace tunnel
 
 	/// Temporary build target for a dedicated client. The configured
 	/// quantities, hop lengths and existing tunnels remain untouched.
-	enum class PoolDemand : uint8_t { Active, Reduced, Suspended };
+	enum class PoolDemand : uint8_t
+	{
+		Active,
+		Reduced,
+		Suspended
+	};
 
 	/// Runtime policy for new builds. Admin edits cannot enable
 	/// zero-hop paths or silently clamp an out-of-range template.
@@ -235,12 +240,12 @@ namespace tunnel
 		constexpr bool Valid () const noexcept
 		{
 			// Check bases first so even hostile int extrema are safe.
-			return inboundHops >= 1 && inboundHops <= MAX_INBOUND_HOPS &&
-				outboundHops >= 1 && outboundHops <= MAX_NUM_RECORDS &&
-				inboundVariance >= 1 - inboundHops && inboundVariance <= MAX_INBOUND_HOPS - inboundHops &&
-				outboundVariance >= 1 - outboundHops && outboundVariance <= MAX_NUM_RECORDS - outboundHops &&
-				inboundQuantity >= 1 && inboundQuantity <= TUNNEL_POOL_MAX_INBOUND_TUNNELS_QUANTITY &&
-				outboundQuantity >= 1 && outboundQuantity <= TUNNEL_POOL_MAX_OUTBOUND_TUNNELS_QUANTITY;
+			return inboundHops >= 1 && inboundHops <= MAX_INBOUND_HOPS && outboundHops >= 1
+				&& outboundHops <= MAX_NUM_RECORDS && inboundVariance >= 1 - inboundHops
+				&& inboundVariance <= MAX_INBOUND_HOPS - inboundHops && outboundVariance >= 1 - outboundHops
+				&& outboundVariance <= MAX_NUM_RECORDS - outboundHops && inboundQuantity >= 1
+				&& inboundQuantity <= TUNNEL_POOL_MAX_INBOUND_TUNNELS_QUANTITY && outboundQuantity >= 1
+				&& outboundQuantity <= TUNNEL_POOL_MAX_OUTBOUND_TUNNELS_QUANTITY;
 		}
 	};
 

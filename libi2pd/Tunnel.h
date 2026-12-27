@@ -64,7 +64,13 @@ namespace tunnel
 	{
 	public:
 		using Time = std::chrono::steady_clock::time_point;
-		enum class Reason : uint8_t { Normal, Slow, Recovering, Lag };
+		enum class Reason : uint8_t
+		{
+			Normal,
+			Slow,
+			Recovering,
+			Lag
+		};
 		static constexpr size_t MaxSlots = 12;
 		struct Status
 		{
@@ -84,13 +90,13 @@ namespace tunnel
 	private:
 		struct Sample
 		{
-			Time observed {};
+			Time observed { };
 			uint32_t ms = 0;
 		};
-		std::array<Sample, 32> m_Samples {};
+		std::array<Sample, 32> m_Samples { };
 		size_t m_Cursor = 0;
-		Time m_NextIncrease {};
-		Status m_Status {};
+		Time m_NextIncrease { };
+		Status m_Status { };
 	};
 
 	/// Aggregate build capacity across both directions. Limits
@@ -102,7 +108,7 @@ namespace tunnel
 		size_t limit = 0;
 		uint64_t lagMs = 0;
 		uint64_t deferred = 0;
-		TunnelBuildWindow::Status clientWindow {}, exploratoryWindow {};
+		TunnelBuildWindow::Status clientWindow { }, exploratoryWindow { };
 
 		/// Java BuildExecutor bandwidth and scheduler lag bounds.
 		static size_t Limit (uint64_t outboundKiB, uint64_t lag, uint32_t uptime);

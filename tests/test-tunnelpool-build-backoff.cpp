@@ -248,7 +248,7 @@ void TestResponseWindow ()
 {
 	using namespace std::chrono_literals;
 	using Reason = TunnelBuildWindow::Reason;
-	const auto epoch = TunnelBuildWindow::Time {};
+	const auto epoch = TunnelBuildWindow::Time { };
 	TunnelBuildWindow clients, exploration;
 	for (int i = 0; i < 3; ++i) clients.Observe (epoch, 6000);
 	clients.Observe (epoch, 0);
