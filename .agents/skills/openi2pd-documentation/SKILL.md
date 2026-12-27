@@ -264,10 +264,10 @@ available.
 - Claims must distinguish static implementation, pending CI compilation,
   pending CI tests and validated-by-CI. Historical local-run rows in
   `docs/testing.md` are not current evidence.
-- Documentation is Markdown/MkDocs-compatible and English; preserve each
-  document's declared license. UI localization is owned by `openi2pd-i18n` and
-  does not translate docs.
-  do not add HTML/JS/web assets or duplicate AGENTS policy.
+- Write technical references in US English and preserve each license.
+  Keep user entry points in `docs/es`, `docs/ru` and `docs/zh-Hans` aligned
+  with the English guide. Preserve command spellings and distinguish
+  guide translations from UI catalogs. Use Markdown without runtime web assets.
 - `check-doc-links.pl`, `check-doc-nav.pl`, `agent-skills-static`,
   `language-modernization-static` and `security-integration-static` are the
   relevant compile-free checks; the latter two pin exact phrases and can break
@@ -349,7 +349,8 @@ available.
   gap (Java client send paths reject MetaLeaseSet with
   `STATUS_SEND_FAILURE_META_LEASESET` without following entries); wire
   version is `0.9.71` alongside Java `PUBLISHED_VERSION` while
-  product/release metadata stays 4.1.0 and historical artifacts stay 0.9.70.
+  the product version follows `libi2pd/version.h`. The 4.1.0 artifacts
+  retain wire version 0.9.70. See the [4.2.0 record](../../../docs/releases/4.2.0.md).
   Keep historical entries dated and append a source-correction note rather
   than silently rewriting chronology.
 - Moving a fixture directory requires matching `docs/file-headers.md` and

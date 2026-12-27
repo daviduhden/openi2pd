@@ -3,6 +3,8 @@ and license details. -->
 
 # Start your first I2P router
 
+English · [Español](../es/README.md) · [Русский](../ru/README.md) · [简体中文](../zh-Hans/README.md)
+
 I2P connects applications to destinations inside an overlay network.
 openi2pd runs the router on your machine. Each application chooses how to
 use it. Starting the router alone leaves your browser and system routes unchanged.
@@ -68,6 +70,7 @@ another account may be denied access. See [Windows console access](../TUI-WINDOW
    leave the console. Stop the router separately using the method above.
 
 See [proxies, names and tunnels](services.md) for other applications,
+[command-line status](services.md#read-router-status-from-the-command-line) for scripts,
 [native torrents](torrents.md) for file sharing and [troubleshooting](troubleshooting.md)
 for connection errors. Use `i2pd --help` and `i2pd-tui --help` for the
 options supported by your installed binaries.

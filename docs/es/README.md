@@ -31,6 +31,14 @@ En [Android](../user-guide/android.md) 10 o posterior, comprueba el origen, la f
 
 En Android, abre Torrents. En el ordenador, [configura una sesión](../user-guide/torrents.md) en `tunnels.conf`, reinicia el router y pulsa `4`. En la lista, usa `a` para añadir un enlace magnet, `A` para importar un archivo `.torrent` por su ruta absoluta y `p` para pausar o reanudar. Las transferencias solo usan I2P y pueden compartir partes verificadas durante la descarga.
 
+## Cambiar el puerto del proxy
+
+Guarda una copia privada de `i2pd.conf`. En la sección `[httpproxy]`, cambia `port` por un puerto libre, por ejemplo `port = 4445`. Mantén `address = 127.0.0.1`. Reinicia el router y actualiza el puerto del navegador. Si falla el arranque, restaura la copia y el puerto anterior en el navegador.
+
+## Conservar los archivos
+
+En Android, elige una carpeta dedicada para las descargas. Al cambiar de carpeta, los archivos anteriores permanecen en la original. En la consola de escritorio, pulsa `d` para retirar un torrent y conservar los datos. La opción `D` solicita borrar también los archivos.
+
 ## Si algo falla
 
 - Si la consola no conecta, comprueba la cuenta y el directorio de datos. Usa `--service` para las rutas del servicio.
