@@ -81,12 +81,10 @@ namespace tui
 		{
 			const auto now = std::chrono::steady_clock::now ();
 			if (now >= deadline) return 0;
-			const auto remaining
-				= std::chrono::duration_cast<std::chrono::milliseconds> (deadline - now).count ();
+			const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds> (deadline - now).count ();
 			if (remaining <= 0) return 1;
-			return remaining > static_cast<long long> (CLIENT_IO_TIMEOUT_MS)
-				? CLIENT_IO_TIMEOUT_MS
-				: static_cast<DWORD> (remaining);
+			return remaining > static_cast<long long> (CLIENT_IO_TIMEOUT_MS) ? CLIENT_IO_TIMEOUT_MS
+																			 : static_cast<DWORD> (remaining);
 		}
 
 		struct LocalFreeDeleter

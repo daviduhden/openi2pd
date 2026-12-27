@@ -244,13 +244,13 @@ namespace tui
 	 * daemon provider is installed (for example in a transport-only test).
 	 * The callback must be non-blocking and thread-safe.
 	 */
-	using I2PControlStatusProvider = RuntimeServiceAvailability (*)();
+	using I2PControlStatusProvider = RuntimeServiceAvailability (*) ();
 	void SetI2PControlStatusProvider (I2PControlStatusProvider provider);
 
 	/// Optional daemon-owned read callbacks for the bounded Sybil report.
 	/// The status callback must be non-blocking; the report callback copies
 	/// the last immutable analyzer report into the output argument.
-	using SybilStatusProvider = i2p::daemon::SybilServiceStatus (*)();
+	using SybilStatusProvider = i2p::daemon::SybilServiceStatus (*) ();
 	using SybilReportProvider = bool (*) (i2p::data::SybilReport & report);
 	void SetSybilProviders (SybilStatusProvider status, SybilReportProvider report);
 
@@ -323,8 +323,7 @@ namespace tui
 	/// ticket expiry. An empty callable restores the production clock.
 	/// The hook never changes ticket authority, revision or generation
 	/// checks.
-	void SetConfigPreviewTicketClockForTesting (
-		std::function<std::chrono::steady_clock::time_point ()> clock);
+	void SetConfigPreviewTicketClockForTesting (std::function<std::chrono::steady_clock::time_point ()> clock);
 
 	/*
 	 * Enqueue one typed command and wait up to timeout for its result.
@@ -377,7 +376,7 @@ namespace tui
 	 * one client, not unwind through std::thread and terminate the router.
 	 */
 	/// Omitting the owner disables reviewed file transfers.
-	DispatchResult Dispatch (std::string_view line, std::string_view owner = {});
+	DispatchResult Dispatch (std::string_view line, std::string_view owner = { });
 	// Embedded administration only: caller must establish the same local
 	// application authority as Dispatch. Bytes are metainfo, never a path.
 	DispatchResult ImportTorrent (uint32_t tunnelIndex, std::span<const uint8_t> content);

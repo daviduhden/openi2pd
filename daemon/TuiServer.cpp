@@ -270,8 +270,7 @@ namespace tui
 #endif
 				if (client < 0)
 				{
-					if (errno != EINTR && errno != EAGAIN)
-						LogPrint (eLogWarning, "TUI: accept: ", strerror (errno));
+					if (errno != EINTR && errno != EAGAIN) LogPrint (eLogWarning, "TUI: accept: ", strerror (errno));
 					continue;
 				}
 				int clientFlags = fcntl (client, F_GETFD);
@@ -297,7 +296,8 @@ namespace tui
 		struct ucred credentials { };
 		socklen_t length = sizeof (credentials);
 		if (getsockopt (clientFd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0
-			|| length != sizeof (credentials)) return false;
+			|| length != sizeof (credentials))
+			return false;
 		return credentials.uid == geteuid ();
 #elif defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__APPLE__)
 		uid_t uid = 0;
@@ -372,17 +372,14 @@ namespace tui
 			pending.reserve (MAX_REQUEST_LINE);
 			std::array<char, 1024> buffer { };
 			const auto sendDeadline = [&connectionDeadline] ()
-			{
-				return std::min (connectionDeadline, SteadyClock::now () + CLIENT_SEND_TIMEOUT);
-			};
+			{ return std::min (connectionDeadline, SteadyClock::now () + CLIENT_SEND_TIMEOUT); };
 			const auto handleLine = [&] (std::string_view line) -> bool
 			{
 				if (token.stop_requested ()) return false;
 				if (SteadyClock::now () >= connectionDeadline) return false;
 				if (++requests > MAX_REQUESTS_PER_CONNECTION)
 				{
-					SendAll (clientFd,
-						MakeErrorResponse (ErrorCode::Internal, "connection request limit reached"),
+					SendAll (clientFd, MakeErrorResponse (ErrorCode::Internal, "connection request limit reached"),
 						sendDeadline (), token);
 					return false;
 				}

@@ -80,8 +80,8 @@ static void TestRequests ()
 	assert (advancedV2->argument == "payload");
 	auto v2Absent = ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 - - payload");
 	assert (v2Absent && v2Absent->type == RequestType::TorrentCreateV2 && v2Absent->createPieceLength == 0);
-	assert (v2Absent->createTrackers.empty () && v2Absent->createComment.empty ()
-		&& v2Absent->createCreatedBy.empty () && v2Absent->argument == "payload");
+	assert (v2Absent->createTrackers.empty () && v2Absent->createComment.empty () && v2Absent->createCreatedBy.empty ()
+		&& v2Absent->argument == "payload");
 	auto v2TabNewline = ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 0961 0a payload");
 	assert (v2TabNewline && v2TabNewline->createComment == "\ta" && v2TabNewline->createCreatedBy == "\n");
 	assert (ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 67108864 public 0 - - payload").has_value ());
@@ -90,8 +90,8 @@ static void TestRequests ()
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 - payload"));
 	const auto rejectedV2 = [] (std::string_view commentHex, std::string_view createdByHex)
 	{
-		return !ParseRequest (std::string ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 ") + std::string (commentHex)
-								+ " " + std::string (createdByHex) + " payload")
+		return !ParseRequest (std::string ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 ") + std::string (commentHex) + " "
+			+ std::string (createdByHex) + " payload")
 					.has_value ();
 	};
 	assert (rejectedV2 ("4", "-"));
@@ -118,19 +118,19 @@ static void TestRequests ()
 	for (size_t i = 0; i < MAX_TORRENT_CREATE_CREATED_BY_BYTES; ++i) maxCreatedByHex += "62";
 	assert (maxCommentHex.size () == MAX_TORRENT_CREATE_COMMENT_HEX_LENGTH);
 	assert (maxCreatedByHex.size () == MAX_TORRENT_CREATE_CREATED_BY_HEX_LENGTH);
-	auto maxMeta = ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 " + maxCommentHex + " " + maxCreatedByHex
-								 + " payload");
+	auto maxMeta = ParseRequest (
+		"I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 " + maxCommentHex + " " + maxCreatedByHex + " payload");
 	assert (maxMeta && maxMeta->createComment == std::string (MAX_TORRENT_CREATE_COMMENT_BYTES, 'f'));
 	assert (maxMeta->createCreatedBy == std::string (MAX_TORRENT_CREATE_CREATED_BY_BYTES, 'b'));
 	assert (maxMeta->argument == "payload");
-	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 " + maxCommentHex + "66 " + maxCreatedByHex
-						   + " payload")
-				.has_value ());
-	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 " + maxCommentHex + " " + maxCreatedByHex
-						   + "62 payload")
-				.has_value ());
-	const std::string overlongV2 = "I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 - - "
-		+ std::string (MAX_REQUEST_LINE, 'a');
+	assert (!ParseRequest (
+		"I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 " + maxCommentHex + "66 " + maxCreatedByHex + " payload")
+			.has_value ());
+	assert (!ParseRequest (
+		"I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 " + maxCommentHex + " " + maxCreatedByHex + "62 payload")
+			.has_value ());
+	const std::string overlongV2
+		= "I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 - - " + std::string (MAX_REQUEST_LINE, 'a');
 	auto tooLongV2 = ParseRequest (overlongV2);
 	assert (!tooLongV2 && tooLongV2.error ().code == ErrorCode::MalformedRequest);
 	auto rates = ParseRequest ("I2PDTUI/1 TORRENT-LIMITS 2 0 1048576 200");
@@ -139,19 +139,20 @@ static void TestRequests ()
 		&& sorted->listFilter == "long name");
 	const auto resumed = ParseRequest ("I2PDTUI/1 TORRENT-PAGE 2 0 list 16 16 841 72 ratio asc");
 	assert (resumed && resumed->listCursor == 72 && resumed->pageRevision == 841 && resumed->listFilter.empty ());
-	for (auto bad : { "0 16 0 1 size asc", "0 16 3 0 size asc", "16 16 3 1 size asc term",
-			"0 16 0 0 size side", "0 16 0 0 unknown desc", "0 16 0 0 peers desc bad\tinput" })
+	for (auto bad : { "0 16 0 1 size asc", "0 16 3 0 size asc", "16 16 3 1 size asc term", "0 16 0 0 size side",
+			 "0 16 0 0 unknown desc", "0 16 0 0 peers desc bad\tinput" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-PAGE 2 0 list ") + bad));
-	assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-PAGE 2 0 list 0 16 0 0 name asc ") + std::string (257, 'x')));
+	assert (
+		!ParseRequest (std::string ("I2PDTUI/1 TORRENT-PAGE 2 0 list 0 16 0 0 name asc ") + std::string (257, 'x')));
 	const auto magnetPreview = ParseRequest ("I2PDTUI/1 TORRENT-MAGNET 2 7 841 1 512");
 	assert (magnetPreview && magnetPreview->type == RequestType::TorrentPage && magnetPreview->argument == "magnet"
 		&& magnetPreview->pageRevision == 841 && magnetPreview->magnetSlots == std::vector<uint32_t> ({ 1, 512 }));
 	for (auto bad : { "0 841 1", "7 0 1", "7 841", "7 841 0", "7 841 513", "7 841 1 1", "7 841 http://test.i2p/",
-			"7 841 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17" })
+			 "7 841 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-MAGNET 2 ") + bad));
 	auto page = ParseRequest ("I2PDTUI/1 TORRENT-PAGE 2 7 files 992 16 841");
-	assert (page && page->type == RequestType::TorrentPage && page->pageRevision == 841
-		&& page->pageOffset == 992 && page->argument == "files");
+	assert (page && page->type == RequestType::TorrentPage && page->pageRevision == 841 && page->pageOffset == 992
+		&& page->argument == "files");
 	auto fetch = ParseRequest ("I2PDTUI/1 TORRENT-FETCH 2 9 http://site.i2p/file");
 	assert (fetch && fetch->type == RequestType::TorrentFetch && fetch->pageRevision == 9
 		&& fetch->argument == "http://site.i2p/file");
@@ -218,8 +219,8 @@ static void TestRequests ()
 	assert (ParseTorrentOutcomes ("1:unknown 17:missing", 123, 123, { 1, 17 }).size () == 2);
 	assert (ParseTorrentOutcomes ("1:unchanged 17:blocked", 123, 123, { 1, 17 }).size () == 2);
 	assert (ParseTorrentOutcomes ("1:accepted 17:busy", 124, 123, { 1, 17 }).empty ());
-	for (auto bad : { "", "1:accepted", "1:accepted 1:accepted", "1:busy 17:busy 18:unknown",
-			 "1:unknown 17:other", "1:busy 18:blocked", "17:accepted 1:busy", "01:accepted 17:busy" })
+	for (auto bad : { "", "1:accepted", "1:accepted 1:accepted", "1:busy 17:busy 18:unknown", "1:unknown 17:other",
+			 "1:busy 18:blocked", "17:accepted 1:busy", "01:accepted 17:busy" })
 		assert (ParseTorrentOutcomes (bad, 123, 123, { 1, 17 }).empty ());
 	for (int mask = 0; mask <= 3; ++mask)
 	{
@@ -251,8 +252,8 @@ static void TestRequests ()
 		&& primary->trackerTier == 2 && primary->trackerPrimary && primary->pageRevision == 841);
 	assert (ParseRequest ("I2PDTUI/1 TORRENT-TRACKER-EDIT 2 7 841 1 0 2"));
 	assert (ParseRequest ("I2PDTUI/1 TORRENT-TRACKER-EDIT 2 7 841 0 1 0 http://a.i2p/announce"));
-	for (auto bad : { "0 1 0 1", "1 0 0 1", "1 0 0 2", "1 1 1 2", "1 513 0 1", "1 1 0 3",
-				 "1 1 0 2 http://a.i2p/", "1 1 0 1 http://a.i2p/ extra" })
+	for (auto bad : { "0 1 0 1", "1 0 0 1", "1 0 0 2", "1 1 1 2", "1 513 0 1", "1 1 0 3", "1 1 0 2 http://a.i2p/",
+			 "1 1 0 1 http://a.i2p/ extra" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-TRACKER-EDIT 2 7 ") + bad));
 	auto fileGroup = ParseRequest ("I2PDTUI/1 TORRENT-FILES-SET 2 7 841 files 0:1 9999:2");
 	assert (fileGroup && fileGroup->type == RequestType::TorrentFileSet && fileGroup->pageRevision == 841
@@ -268,13 +269,13 @@ static void TestRequests ()
 	auto edit = ParseRequest ("I2PDTUI/1 TORRENT-FILE-SET 2 7 841 1000 2");
 	assert (edit && edit->type == RequestType::TorrentFileSet && edit->argument == "1000 2");
 	for (const auto * invalid : { "PAGE 0 0 files 0 16 0", "PAGE 0 2 list 0 16 0", "PAGE 0 1 bogus 0 1 1",
-			 "PAGE 0 1 peers 5 1 0", "PAGE 0 1 trackers 0 17 1", "FILE-SET 0 2 0 1 2",
-			 "FILE-SET 0 2 7 10000 0", "FILE-SET 0 2 7 1 3", "FILE-SET 0 2 7 1 1 extra" })
+			 "PAGE 0 1 peers 5 1 0", "PAGE 0 1 trackers 0 17 1", "FILE-SET 0 2 0 1 2", "FILE-SET 0 2 7 10000 0",
+			 "FILE-SET 0 2 7 1 3", "FILE-SET 0 2 7 1 1 extra" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-") + invalid));
 	assert (rates && rates->type == RequestType::TorrentLimits && rates->tunnelIndex == 2);
 	assert (!rates->downloadKiB && rates->uploadKiB == 1048576 && rates->uploadSlots == 200);
-	for (const auto * bad : { "0 1 1", "0 1 -1 1", "0 +1 0 2", "0 0 0 0", "0 0 0 201",
-			 "0 1 1 1 files", "0 1048577 0 1", "0 0 1048577 1" })
+	for (const auto * bad :
+		{ "0 1 1", "0 1 -1 1", "0 +1 0 2", "0 0 0 0", "0 0 0 201", "0 1 1 1 files", "0 1048577 0 1", "0 0 1048577 1" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-LIMITS ") + bad));
 
 	auto create = ParseRequest ("I2PDTUI/1 TORRENT-CREATE 0 payload");
@@ -386,8 +387,8 @@ static void TestRequests ()
 	assert (savedFamily && savedFamily->type == RequestType::AdminSetFamily && savedFamily->enabled);
 	assert (ParseRequest ("I2PDTUI/1 ADMIN FAMILY-SAVE example -"));
 	assert (ParseRequest ("I2PDTUI/1 ADMIN FAMILY-SET example -"));
-	for (const char * invalid : { "- -", "same same", "a", "a b c", "a ../key", "- Upper", "- a..b",
-		"- com1", "- nul.test", "- 123456789012345678901234567890123" })
+	for (const char * invalid : { "- -", "same same", "a", "a b c", "a ../key", "- Upper", "- a..b", "- com1",
+			 "- nul.test", "- 123456789012345678901234567890123" })
 	{
 		assert (!ParseRequest (std::string ("I2PDTUI/1 ADMIN FAMILY-SET ") + invalid));
 		assert (!ParseRequest (std::string ("I2PDTUI/1 ADMIN FAMILY-SAVE ") + invalid));
@@ -464,8 +465,8 @@ static void TestRequests ()
 	assert (!ParseRequest ("I2PDTUI/1 STATE extra").has_value ());
 	// Invalid UTF-8 and C0/DEL/C1 controls are rejected before any command
 	// branch can copy them into a fixed operand.
-	for (const auto & bad : { std::string ("I2PDTUI/1 STATE\xFF"),
-			 std::string ("I2PDTUI/1 STATE\xC2\x80"), std::string ("I2PDTUI/1 STATE\t") })
+	for (const auto & bad : { std::string ("I2PDTUI/1 STATE\xFF"), std::string ("I2PDTUI/1 STATE\xC2\x80"),
+			 std::string ("I2PDTUI/1 STATE\t") })
 	{
 		const auto rejected = ParseRequest (bad);
 		assert (!rejected && rejected.error ().code == ErrorCode::BadArgument);
@@ -488,21 +489,17 @@ static void TestRequestLineFeed ()
 	};
 	const std::string prefix = "I2PDTUI/1";
 	const std::string suffix = "PING";
-	const std::string longLine
-		= prefix + std::string (3000, ' ') + suffix;
+	const std::string longLine = prefix + std::string (3000, ' ') + suffix;
 	std::string burst = longLine + "\n" + longLine + "\n";
 	assert (burst.size () > MAX_REQUEST_LINE + 1);
-	assert (FeedRequestLines (pending, std::string_view (burst).substr (0, 50), collect)
-		== RequestLineFeed::NeedMore);
-	assert (FeedRequestLines (pending, std::string_view (burst).substr (50), collect)
-		== RequestLineFeed::NeedMore);
+	assert (FeedRequestLines (pending, std::string_view (burst).substr (0, 50), collect) == RequestLineFeed::NeedMore);
+	assert (FeedRequestLines (pending, std::string_view (burst).substr (50), collect) == RequestLineFeed::NeedMore);
 	assert (pending.empty () && lines.size () == 2 && lines[0] == longLine && lines[1] == longLine);
 
 	// A CRLF line is delivered without the terminator, including an exact
 	// MAX_REQUEST_LINE line.
 	lines.clear ();
-	const std::string exact
-		= prefix + std::string (MAX_REQUEST_LINE - prefix.size () - suffix.size (), ' ') + suffix;
+	const std::string exact = prefix + std::string (MAX_REQUEST_LINE - prefix.size () - suffix.size (), ' ') + suffix;
 	assert (exact.size () == MAX_REQUEST_LINE);
 	assert (FeedRequestLines (pending, exact + "\r\n", collect) == RequestLineFeed::NeedMore);
 	assert (lines.size () == 1 && lines[0] == exact);
@@ -514,8 +511,7 @@ static void TestRequestLineFeed ()
 	pending = overlong;
 	assert (FeedRequestLines (pending, "\n", collect) == RequestLineFeed::TooLong);
 	assert (pending.empty () && lines.empty ());
-	assert (FeedRequestLines (pending, std::string (MAX_REQUEST_LINE + 2, 'A'), collect)
-		== RequestLineFeed::TooLong);
+	assert (FeedRequestLines (pending, std::string (MAX_REQUEST_LINE + 2, 'A'), collect) == RequestLineFeed::TooLong);
 	assert (pending.empty () && lines.empty ());
 
 	// A false callback stops immediately and discards queued bytes.
@@ -568,8 +564,8 @@ static void TestCommentRequests ()
 	for (int i = 0; i < 16; ++i) emojiOwner += emoji;
 	assert (ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-ADD 0 3 4 " + emojiOwner + "|x"));
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-ADD 0 3 4 " + emojiOwner + emoji + "|x"));
-	for (const auto * bad : { "6 a|b", "-1 a|b", "99999999999999999999 a|b", "4", "4 missing-pipe",
-			 "0 |", "0 a|", "4 a|b\xC2\x80", "4 a\xFF|b" })
+	for (const auto * bad : { "6 a|b", "-1 a|b", "99999999999999999999 a|b", "4", "4 missing-pipe", "0 |", "0 a|",
+			 "4 a|b\xC2\x80", "4 a\xFF|b" })
 	{
 		const auto rejected = ParseRequest (std::string ("I2PDTUI/1 TORRENT-COMMENT-ADD 0 3 ") + bad);
 		assert (!rejected && rejected.error ().code == ErrorCode::BadArgument);
@@ -580,20 +576,17 @@ static void TestCommentRequests ()
 	assert (unhide && unhide->type == RequestType::TorrentCommentUnhide && unhide->argument == "42");
 	const auto canonical = ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-HIDE 0 3 0042");
 	assert (canonical && canonical->argument == "42");
-	const auto maxId = ParseRequest (
-		"I2PDTUI/1 TORRENT-COMMENT-HIDE 0 3 " + std::to_string (MAX_TORRENT_COMMENT_ID));
+	const auto maxId = ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-HIDE 0 3 " + std::to_string (MAX_TORRENT_COMMENT_ID));
 	assert (maxId && maxId->argument == std::to_string (MAX_TORRENT_COMMENT_ID));
-	for (const char * command : { "I2PDTUI/1 TORRENT-COMMENT-HIDE 0 3",
-			 "I2PDTUI/1 TORRENT-COMMENT-UNHIDE 0 3" })
+	for (const char * command : { "I2PDTUI/1 TORRENT-COMMENT-HIDE 0 3", "I2PDTUI/1 TORRENT-COMMENT-UNHIDE 0 3" })
 	{
 		const auto missing = ParseRequest (command);
 		assert (!missing && missing.error ().code == ErrorCode::BadArgument);
 	}
-	for (const auto * bad : { "0", "-1", "42 extra", "18446744073709551616",
-			 "9223372036854775807", "999999999999999999999999999999" })
+	for (const auto * bad :
+		{ "0", "-1", "42 extra", "18446744073709551616", "9223372036854775807", "999999999999999999999999999999" })
 	{
-		for (const char * command : { "I2PDTUI/1 TORRENT-COMMENT-HIDE 0 3 ",
-				 "I2PDTUI/1 TORRENT-COMMENT-UNHIDE 0 3 " })
+		for (const char * command : { "I2PDTUI/1 TORRENT-COMMENT-HIDE 0 3 ", "I2PDTUI/1 TORRENT-COMMENT-UNHIDE 0 3 " })
 		{
 			const auto rejected = ParseRequest (std::string (command) + bad);
 			assert (!rejected && rejected.error ().code == ErrorCode::BadArgument);
@@ -619,11 +612,10 @@ static void TestTorrentCreateV3 ()
 	assert (v3Full->createPieceLength == 1048576 && !v3Full->createPrivate);
 	assert (v3Full->createTrackers.size () == 2 && v3Full->createTrackers.front ().size () == 1);
 	assert (v3Full->createComment == "hello" && v3Full->createCreatedBy == "openi2pd");
-	assert (v3Full->createWebSeeds
-		== std::vector<std::string> ({ "http://seed.i2p/files", "http://next.i2p:81/private" }));
+	assert (
+		v3Full->createWebSeeds == std::vector<std::string> ({ "http://seed.i2p/files", "http://next.i2p:81/private" }));
 	assert (v3Full->argument == "My files");
-	const auto v3Private = ParseRequest (
-		"I2PDTUI/1 TORRENT-CREATE-V3 0 0 private 1 0:http://a.i2p/a - - 0 payload");
+	const auto v3Private = ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V3 0 0 private 1 0:http://a.i2p/a - - 0 payload");
 	assert (v3Private && v3Private->type == RequestType::TorrentCreateV3 && v3Private->createPrivate);
 	assert (v3Private->createWebSeeds.empty () && v3Private->argument == "payload");
 
@@ -637,8 +629,7 @@ static void TestTorrentCreateV3 ()
 			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - -1 payload",
 			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 4294967296 payload",
 			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 33 payload",
-			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1 payload",
-			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1",
+			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1 payload", "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1",
 			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 0",
 			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1 http://seed.i2p/files" })
 	{
@@ -647,22 +638,20 @@ static void TestTorrentCreateV3 ()
 	}
 
 	const std::string maxUrl (MAX_TORRENT_CREATE_WEB_SEED_LENGTH, 'a');
-	auto maxWeb = ParseRequest (
-		"I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1 " + maxUrl + " payload");
+	auto maxWeb = ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1 " + maxUrl + " payload");
 	assert (maxWeb && maxWeb->createWebSeeds.size () == 1 && maxWeb->createWebSeeds.front () == maxUrl);
 	assert (maxWeb->argument == "payload");
 	const std::string overlongWebUrl = "http://" + std::string (MAX_TORRENT_CREATE_WEB_SEED_LENGTH, 'z');
-	auto overlongWeb = ParseRequest (
-		"I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1 " + overlongWebUrl + " payload");
+	auto overlongWeb = ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1 " + overlongWebUrl + " payload");
 	assert (!overlongWeb && overlongWeb.error ().code == ErrorCode::BadArgument);
 	assert (overlongWeb.error ().message.find (overlongWebUrl) == std::string_view::npos);
-	const auto controlWeb = ParseRequest (
-		"I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1 http://seed.i2p/a\x01 payload");
+	const auto controlWeb
+		= ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1 http://seed.i2p/a\x01 payload");
 	assert (!controlWeb && controlWeb.error ().code == ErrorCode::BadArgument);
 	assert (controlWeb.error ().message.find ("http://seed.i2p/a") == std::string_view::npos);
 
-	std::string manyPrefix = "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - "
-		+ std::to_string (MAX_TORRENT_CREATE_WEB_SEEDS);
+	std::string manyPrefix
+		= "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - " + std::to_string (MAX_TORRENT_CREATE_WEB_SEEDS);
 	std::vector<std::string> manyUrls;
 	for (size_t i = 0; i < MAX_TORRENT_CREATE_WEB_SEEDS; ++i)
 	{
@@ -673,8 +662,8 @@ static void TestTorrentCreateV3 ()
 	auto manyWeb = ParseRequest (manyPrefix);
 	assert (manyWeb && manyWeb->createWebSeeds == manyUrls && manyWeb->argument == "payload");
 
-	const std::string overlongV3 = "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 0 "
-		+ std::string (MAX_REQUEST_LINE, 'a');
+	const std::string overlongV3
+		= "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 0 " + std::string (MAX_REQUEST_LINE, 'a');
 	auto tooLongV3 = ParseRequest (overlongV3);
 	assert (!tooLongV3 && tooLongV3.error ().code == ErrorCode::MalformedRequest);
 
@@ -929,13 +918,11 @@ static void TestClockDiagnostics ()
 
 	// Overflowing decimals clamp to the documented bounds; malformed
 	// digits and excessive lengths are rejected.
-	report = ClockReport::Parse (
-		"1", "-259200001", "259200001", "0", "0");
+	report = ClockReport::Parse ("1", "-259200001", "259200001", "0", "0");
 	assert (report.known && report.synchronized);
 	assert (report.appliedMs == -CLOCK_MAX_OFFSET_MS);
 	assert (report.targetMs == CLOCK_MAX_OFFSET_MS);
-	report = ClockReport::Parse ("1",
-		"999999999999999999999999999999", "-999999999999999999999999999999", "1",
+	report = ClockReport::Parse ("1", "999999999999999999999999999999", "-999999999999999999999999999999", "1",
 		"999999999999999999999999999999");
 	assert (report.known && report.synchronized && report.consensus);
 	assert (report.appliedMs == CLOCK_MAX_OFFSET_MS);
@@ -1028,8 +1015,8 @@ static void TestAdminCommands ()
 	assert (blockReload && blockReload->type == RequestType::AdminBlocklistReload);
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN BLOCKLIST-RELOAD file"));
 	const auto serviceSet = ParseRequest ("I2PDTUI/1 ADMIN SERVICE-SET i2pcontrol OFF");
-	assert (serviceSet && serviceSet->type == RequestType::AdminServiceSet
-		&& !serviceSet->enabled && serviceSet->adminService == AdminServiceId::I2PControl);
+	assert (serviceSet && serviceSet->type == RequestType::AdminServiceSet && !serviceSet->enabled
+		&& serviceSet->adminService == AdminServiceId::I2PControl);
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN SERVICE-SET I2PControl OFF").has_value ());
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN SERVICE-SET sam maybe").has_value ());
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN SERVICE-SET sam ON extra").has_value ());
@@ -1054,12 +1041,12 @@ static void TestAdminCommands ()
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN RESEED now").has_value ());
 
 	const auto restartRequest = ParseRequest ("I2PDTUI/1 ADMIN RESTART GRACEFUL 0");
-	assert (restartRequest && restartRequest->type == RequestType::AdminRestart
-		&& !restartRequest->enabled && restartRequest->argument == "0");
+	assert (restartRequest && restartRequest->type == RequestType::AdminRestart && !restartRequest->enabled
+		&& restartRequest->argument == "0");
 	const auto quick = ParseRequest ("I2PDTUI/1 ADMIN RESTART IMMEDIATE 18446744073709551615");
 	assert (quick && quick->enabled);
-	for (const char * invalid : { "GRACEFUL", "GRACEFUL 00", "CANCEL 0", "GRACEFUL 7 8",
-		"IMMEDIATE -1", "IMMEDIATE 18446744073709551616", "IMMEDIATE /bin/router" })
+	for (const char * invalid : { "GRACEFUL", "GRACEFUL 00", "CANCEL 0", "GRACEFUL 7 8", "IMMEDIATE -1",
+			 "IMMEDIATE 18446744073709551616", "IMMEDIATE /bin/router" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 ADMIN RESTART ") + invalid));
 	auto graceful = ParseRequest ("I2PDTUI/1 ADMIN SHUTDOWN GRACEFUL");
 	assert (graceful.has_value () && graceful->type == RequestType::AdminShutdown);
@@ -1074,7 +1061,7 @@ static void TestAdminCommands ()
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN SHUTDOWN CANCEL now").has_value ());
 
 	auto retirement = ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-RETIRE "
-		"v1|0123456789abcdef0123456789abcdef|1|site|server|12000|80|-|1|0");
+									"v1|0123456789abcdef0123456789abcdef|1|site|server|12000|80|-|1|0");
 	assert (retirement && retirement->type == RequestType::AdminRetireTunnel);
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-RETIRE site"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-RETIRE ../site"));
@@ -1087,8 +1074,8 @@ static void TestAdminCommands ()
 		assert (!ParseRequest ("I2PDTUI/1 ADMIN POOL-APPLY " + ticket + " extra"));
 		assert (ParseRequest (preview + "7,8,-6,-7,16,16"));
 		assert (ParseRequest (preview + "1,1,0,0,1,1"));
-		for (auto bad : { "0,1,0,0,1,1", "3,3,-3,0,1,1", "3,8,0,1,1,1", "7,8,1,0,1,1",
-				"2,2,0,0,17,1", "2,2,0,0,1,1,", "2,2,0,0,1,01", "2,2,0,0,1", "2,2,0,-0,1,1" })
+		for (auto bad : { "0,1,0,0,1,1", "3,3,-3,0,1,1", "3,8,0,1,1,1", "7,8,1,0,1,1", "2,2,0,0,17,1", "2,2,0,0,1,1,",
+				 "2,2,0,0,1,01", "2,2,0,0,1", "2,2,0,-0,1,1" })
 			assert (!ParseRequest (preview + bad));
 	}
 	{
@@ -1194,13 +1181,13 @@ static void TestAdminCommands ()
 	assert (ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SAVE v2|new|0|chat|socks|12000|0|-|0|1|64|3|3|5|5|0|off"));
 	{
 		const std::string prefix = "I2PDTUI/1 ADMIN TUNNEL-SAVE "
-			"v3|new|0|site|http|12000|80|-|1|1|4|3|3|5|5|0|off|6|1|60|1200|0|";
+								   "v3|new|0|site|http|12000|80|-|1|1|4|3|3|5|5|0|off|6|1|60|1200|0|";
 		assert (ParseRequest (prefix + "_http._tcp=80,service=web:80"));
-		for (auto bad : { "a=", "=b", "a=x,", "a=x,a=y", "a=x,,b=y", "a=x|b", "a=b=c", "a=../b",
-			"sam.port=80", "I2CP.key=x", "Secret=x", "PassWord=x", "apiToken=x", "a=host:80@peer" })
+		for (auto bad : { "a=", "=b", "a=x,", "a=x,a=y", "a=x,,b=y", "a=x|b", "a=b=c", "a=../b", "sam.port=80",
+				 "I2CP.key=x", "Secret=x", "PassWord=x", "apiToken=x", "a=host:80@peer" })
 			assert (!ParseRequest (prefix + bad));
-		const auto full = "a=" + std::string (253, 'x') + ",b=" + std::string (253, 'y') +
-			",c=" + std::string (126, 'z');
+		const auto full
+			= "a=" + std::string (253, 'x') + ",b=" + std::string (253, 'y') + ",c=" + std::string (126, 'z');
 		assert (full.size () == 640 && ParseRequest (prefix + full));
 		assert (!ParseRequest (prefix + full + "x"));
 		assert (!ParseRequest (prefix + "a=" + std::string (254, 'x')));
@@ -1208,7 +1195,7 @@ static void TestAdminCommands ()
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SAVE v2|new|0|chat|client|12000|80|example.i2p|0|1"));
 	{
 		const std::string prefix = "I2PDTUI/1 ADMIN TUNNEL-SAVE v4|new|0|chat|client|12000|80|example.i2p|0|1|"
-			"64|3|3|5|5|0|off|";
+								   "64|3|3|5|5|0|off|";
 		assert (ParseRequest (prefix + "30|86400"));
 		for (const auto * bad : { "29|60", "60|60", "61|60", "30|86401", "30|40|", "30|0|1" })
 			assert (!ParseRequest (prefix + bad));
@@ -1312,12 +1299,12 @@ static void TestAdminCommands ()
 		assert (saved && saved->type == RequestType::AdminAddressNote && saved->argument2 == firstHash + noteText);
 		assert (EncodeAddressNote (noteText + "x").empty ());
 		assert (!ParseRequest (edit + std::string (512, '2')));
-		for (const auto * invalid : { "", "0a", "00", "1", "GG", "20 20" })
-			assert (!ParseRequest (edit + invalid));
+		for (const auto * invalid : { "", "0a", "00", "1", "GG", "20 20" }) assert (!ParseRequest (edit + invalid));
 		assert (ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-APPROVE " + ticket));
 		assert (!ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-APPROVE " + ticket + " extra"));
 		assert (!ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-REJECT " + ticket + "f"));
-		const auto selectRequest = ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-SELECT test.i2p " + firstHash + " " + secondHash);
+		const auto selectRequest
+			= ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-SELECT test.i2p " + firstHash + " " + secondHash);
 		assert (selectRequest && selectRequest->argument2 == "S" + firstHash + secondHash);
 		assert (!ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-DROP test.i2p " + firstHash + " " + firstHash));
 		assert (!ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-SELECT test.i2p " + firstHash));
@@ -1577,8 +1564,7 @@ static void TestAddressConflictVerbs ()
 	assert (adopt && adopt->type == RequestType::AdminAddressConflict);
 	assert (adopt->enabled && adopt->pageRevision == 42);
 	assert (adopt->argument == "site.i2p" && adopt->argument2 == offered);
-	auto keep = ParseRequest (
-		"I2PDTUI/1 ADMIN ADDRESS-CONFLICT-KEEP 18446744073709551615 site.i2p " + offered);
+	auto keep = ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-CONFLICT-KEEP 18446744073709551615 site.i2p " + offered);
 	assert (keep && keep->type == RequestType::AdminAddressConflict && !keep->enabled);
 	assert (keep->pageRevision == 18446744073709551615ULL);
 	assert (keep->argument == "site.i2p" && keep->argument2 == offered);
@@ -1632,16 +1618,16 @@ static void TestConfigRequests ()
 	assert (applyWrite.error ().code == ErrorCode::UnknownCommand);
 
 	// CONFIG-PREVIEW carries one allowlisted key and one bounded value.
-	for (const auto * preview : { "share 50", "bandwidth L", "notransit on", "loglevel info",
-			"netid 2", "port 65535", "family example", "limits.transittunnels 25000" })
+	for (const auto * preview : { "share 50", "bandwidth L", "notransit on", "loglevel info", "netid 2", "port 65535",
+			 "family example", "limits.transittunnels 25000" })
 	{
 		auto previewRequest = ParseRequest (std::string ("I2PDTUI/1 CONFIG-PREVIEW ") + preview);
 		assert (previewRequest.has_value ());
 		assert (previewRequest->type == RequestType::ConfigPreview);
 		assert (!previewRequest->argument.empty () && !previewRequest->argument2.empty ());
 	}
-	for (const auto * invalid : { "", "share", "share ", "unknown 1", "share 50 extra", "share 50 ",
-			"bandwidth L\nQUIT", "nonet 1" })
+	for (const auto * invalid :
+		{ "", "share", "share ", "unknown 1", "share 50 extra", "share 50 ", "bandwidth L\nQUIT", "nonet 1" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 CONFIG-PREVIEW ") + invalid).has_value ());
 	std::string longValue = "share " + std::string (MAX_CONFIG_VALUE_LENGTH + 1, '1');
 	assert (!ParseRequest ("I2PDTUI/1 CONFIG-PREVIEW " + longValue).has_value ());
@@ -1652,8 +1638,8 @@ static void TestConfigRequests ()
 	assert (apply.has_value ());
 	assert (apply->type == RequestType::AdminConfigApply);
 	assert (apply->argument == ticket);
-	for (const auto * invalid : { "", "abc", "0123456789abcdef0123456789abcdef extra",
-			"0123456789ABCDEF0123456789abcdef" })
+	for (const auto * invalid :
+		{ "", "abc", "0123456789abcdef0123456789abcdef extra", "0123456789ABCDEF0123456789abcdef" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 ADMIN CONFIG-APPLY ") + invalid).has_value ());
 
 	// The compiled metadata distinguishes live and restart actions and
@@ -1955,12 +1941,13 @@ static void TestIdentityArt ()
 	const std::string upperTicket (32, 'A');
 	const std::string base64Identity = std::string (43, 'A') + "=";
 	const std::string destination (516, 'A');
-	for (const auto & bad : { std::string (), std::string ("router extra"), std::string ("ROUTER"),
-			 std::string ("service"), std::string ("service " + ticket + " extra"), std::string ("service " + upperTicket),
-			 std::string ("service " + std::string (31, 'a')), std::string ("service " + std::string (33, 'a')),
-			 std::string ("service " + b32), std::string ("service " + base64Identity),
-			 std::string ("service " + destination), std::string ("service " + marker),
-			 std::string ("service ") + marker, std::string ("service " + ticket + "\nQUIT") })
+	for (const auto & bad :
+		{ std::string (), std::string ("router extra"), std::string ("ROUTER"), std::string ("service"),
+			std::string ("service " + ticket + " extra"), std::string ("service " + upperTicket),
+			std::string ("service " + std::string (31, 'a')), std::string ("service " + std::string (33, 'a')),
+			std::string ("service " + b32), std::string ("service " + base64Identity),
+			std::string ("service " + destination), std::string ("service " + marker),
+			std::string ("service ") + marker, std::string ("service " + ticket + "\nQUIT") })
 	{
 		auto rejected = ParseRequest ("I2PDTUI/1 IDENTITY-ART " + bad);
 		assert (!rejected);
@@ -1994,26 +1981,21 @@ static void TestIdentityArt ()
 	// Canonical identity encodings only.
 	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Router, serviceIdentity, rendered));
 	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, routerIdentity, rendered));
-	assert (!EncodeIdentityArtPayload (
-		IdentityArtSubject::Service, std::string (51, 'a') + "b", rendered));
+	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, std::string (51, 'a') + "b", rendered));
 	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, std::string (52, 'A'), rendered));
-	assert (!EncodeIdentityArtPayload (
-		IdentityArtSubject::Router, std::string (42, 'A') + "B=", rendered));
+	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Router, std::string (42, 'A') + "B=", rendered));
 	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Router, std::string (43, 'A'), rendered));
 
 	// Renderer output bounds: exact line count/width, printable ASCII,
 	// LF termination and the 4096-byte ceiling.
 	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, ""));
-	assert (!EncodeIdentityArtPayload (
-		IdentityArtSubject::Service, serviceIdentity, SampleIdentityArtRendered (8)));
-	assert (!EncodeIdentityArtPayload (
-		IdentityArtSubject::Service, serviceIdentity, SampleIdentityArtRendered (10)));
+	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, SampleIdentityArtRendered (8)));
+	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, SampleIdentityArtRendered (10)));
 	std::string noTerminator = rendered;
 	noTerminator.pop_back ();
 	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, noTerminator));
 	std::string crlf = rendered;
-	for (size_t pos = 0; (pos = crlf.find ('\n', pos)) != std::string::npos; pos += 2)
-		crlf.replace (pos, 1, "\r\n");
+	for (size_t pos = 0; (pos = crlf.find ('\n', pos)) != std::string::npos; pos += 2) crlf.replace (pos, 1, "\r\n");
 	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, crlf));
 	std::string shortLine = rendered;
 	shortLine.replace (shortLine.find ("|.................|"), 19, "|................|");
@@ -2029,8 +2011,7 @@ static void TestIdentityArt ()
 	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, oversized));
 	// Printable markup is data, not interpreted, and survives unchanged.
 	std::string htmlRendered = rendered;
-	htmlRendered.replace (
-		htmlRendered.find ("|.................|"), 19, "|" + std::string (17, '<') + "|");
+	htmlRendered.replace (htmlRendered.find ("|.................|"), 19, "|" + std::string (17, '<') + "|");
 	auto htmlPayload = EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, htmlRendered);
 	assert (htmlPayload);
 	auto htmlParsed = ParseIdentityArtPayload (*htmlPayload);
@@ -2045,13 +2026,11 @@ static void TestIdentityArt ()
 		text.replace (pos, from.size (), to);
 		return text;
 	};
-	for (const auto & bad : { std::string (),
-			 replaceOnce (*servicePayload, "art.count=11\n", ""),
+	for (const auto & bad : { std::string (), replaceOnce (*servicePayload, "art.count=11\n", ""),
 			 replaceOnce (*servicePayload, "art.count=11\n", "art.count=12\n"),
 			 replaceOnce (*servicePayload, "art.count=11\n", "art.count=11\nextra=1\n"),
 			 replaceOnce (*servicePayload, "art.subject=service\n", "art.subject=bad\n"),
-			 replaceOnce (*servicePayload, "art.identity=" + serviceIdentity,
-				 "art.identity=" + routerIdentity),
+			 replaceOnce (*servicePayload, "art.identity=" + serviceIdentity, "art.identity=" + routerIdentity),
 			 replaceOnce (*servicePayload, serviceIdentity, std::string (52, 'A')),
 			 replaceOnce (*servicePayload, "\n", "\r\n"),
 			 replaceOnce (*servicePayload, "|.................|", "|................|"),
@@ -2102,18 +2081,15 @@ static IdentityIconResponse MakeSampleIdentityIconResponse (
 	return response;
 }
 
-static IdentityIconResponse MakeNativeIdentityIconResponse (
-	IdentityArtSubject subject, const std::string & identity)
+static IdentityIconResponse MakeNativeIdentityIconResponse (IdentityArtSubject subject, const std::string & identity)
 {
 	std::array<uint8_t, 32> digest { };
-	for (size_t i = 0; i < digest.size (); ++i)
-		digest[i] = static_cast<uint8_t> (i * 7 + 3);
+	for (size_t i = 0; i < digest.size (); ++i) digest[i] = static_cast<uint8_t> (i * 7 + 3);
 	const auto code = i2p::identicon::JavaArraysHashCode (digest);
 	const auto descriptor = i2p::identicon::DescribeIdenticon (code, IDENTITY_ICON_SIZE);
 	const auto colorValue = [] (i2p::identicon::IdenticonColor color) -> uint32_t
 	{
-		return (static_cast<uint32_t> (color.red) << 16)
-			| (static_cast<uint32_t> (color.green) << 8)
+		return (static_cast<uint32_t> (color.red) << 16) | (static_cast<uint32_t> (color.green) << 8)
 			| static_cast<uint32_t> (color.blue);
 	};
 	IdentityIconResponse response;
@@ -2137,8 +2113,7 @@ static IdentityIconResponse MakeNativeIdentityIconResponse (
 			patch.stroked = geometry->stroked;
 			patch.vertexCount = geometry->vertexCount;
 			for (size_t i = 0; i < geometry->vertexCount; ++i)
-				patch.vertices[i] = IdentityIconPoint {
-					geometry->vertices[i].x, geometry->vertices[i].y };
+				patch.vertices[i] = IdentityIconPoint { geometry->vertices[i].x, geometry->vertices[i].y };
 		}
 	}
 	return response;
@@ -2148,8 +2123,7 @@ static void TestIdentityIcon ()
 {
 	static_assert (IDENTITY_ICON_MIN_SIZE == 16);
 	static_assert (IDENTITY_ICON_MAX_SIZE == 512);
-	static_assert (IDENTITY_ICON_SIZE >= IDENTITY_ICON_MIN_SIZE
-		&& IDENTITY_ICON_SIZE <= IDENTITY_ICON_MAX_SIZE);
+	static_assert (IDENTITY_ICON_SIZE >= IDENTITY_ICON_MIN_SIZE && IDENTITY_ICON_SIZE <= IDENTITY_ICON_MAX_SIZE);
 	static_assert (IDENTITY_ICON_PATCH_COUNT == 9);
 	static_assert (IDENTITY_ICON_MAX_RESPONSE_BYTES < MAX_RESPONSE_PAYLOAD);
 
@@ -2167,13 +2141,13 @@ static void TestIdentityIcon ()
 	const std::string upperTicket (32, 'A');
 	const std::string base64Identity = std::string (43, 'A') + "=";
 	const std::string destination (516, 'A');
-	for (const auto & bad : { std::string (), std::string ("router extra"),
-			 std::string ("ROUTER"), std::string ("service"), std::string ("service " + ticket + " extra"),
-			 std::string ("service " + upperTicket), std::string ("service " + std::string (31, 'a')),
-			 std::string ("service " + std::string (33, 'a')), std::string ("service " + b32),
-			 std::string ("service " + base64Identity), std::string ("service " + destination),
-			 std::string ("service " + marker), std::string ("service ") + marker,
-			 std::string ("service " + ticket + "\nQUIT") })
+	for (const auto & bad :
+		{ std::string (), std::string ("router extra"), std::string ("ROUTER"), std::string ("service"),
+			std::string ("service " + ticket + " extra"), std::string ("service " + upperTicket),
+			std::string ("service " + std::string (31, 'a')), std::string ("service " + std::string (33, 'a')),
+			std::string ("service " + b32), std::string ("service " + base64Identity),
+			std::string ("service " + destination), std::string ("service " + marker),
+			std::string ("service ") + marker, std::string ("service " + ticket + "\nQUIT") })
 	{
 		auto rejected = ParseRequest ("I2PDTUI/1 IDENTITY-ICON " + bad);
 		assert (!rejected);
@@ -2191,29 +2165,24 @@ static void TestIdentityIcon ()
 	// Canonical response encoding for both public subjects.
 	const std::string serviceIdentity (52, 'a');
 	const std::string routerIdentity = std::string (43, 'A') + "=";
-	const auto serviceSample = MakeSampleIdentityIconResponse (
-		IdentityArtSubject::Service, serviceIdentity);
+	const auto serviceSample = MakeSampleIdentityIconResponse (IdentityArtSubject::Service, serviceIdentity);
 	const auto servicePayload = EncodeIdentityIconPayload (serviceSample);
 	assert (servicePayload && servicePayload->size () <= IDENTITY_ICON_MAX_RESPONSE_BYTES);
 	assert (servicePayload->starts_with ("icon.subject=service\nicon.identity=" + serviceIdentity
 		+ "\nicon.size=128\nicon.foreground=123456\nicon.background=ffffff\n"
 		+ "icon.stroke=1\nicon.strokecolor=edcba9\n"));
-	assert (servicePayload->find ("icon.patch.0=1,2,1,1,3,0:4,4:0,0:0\n")
-		!= std::string::npos);
-	assert (servicePayload->find ("icon.patch.8=1,2,1,1,3,0:4,4:0,0:0\n")
-		!= std::string::npos);
+	assert (servicePayload->find ("icon.patch.0=1,2,1,1,3,0:4,4:0,0:0\n") != std::string::npos);
+	assert (servicePayload->find ("icon.patch.8=1,2,1,1,3,0:4,4:0,0:0\n") != std::string::npos);
 	const auto parsedService = ParseIdentityIconPayload (*servicePayload);
 	assert (parsedService && *parsedService == serviceSample);
-	const auto routerSample = MakeSampleIdentityIconResponse (
-		IdentityArtSubject::Router, routerIdentity);
+	const auto routerSample = MakeSampleIdentityIconResponse (IdentityArtSubject::Router, routerIdentity);
 	const auto routerPayload = EncodeIdentityIconPayload (routerSample);
 	assert (routerPayload && routerPayload->size () <= IDENTITY_ICON_MAX_RESPONSE_BYTES);
 	const auto parsedRouter = ParseIdentityIconPayload (*routerPayload);
 	assert (parsedRouter && *parsedRouter == routerSample);
 
 	// Stroke-free payloads omit the optional stroke color.
-	const auto plainSample = MakeSampleIdentityIconResponse (
-		IdentityArtSubject::Service, serviceIdentity, false);
+	const auto plainSample = MakeSampleIdentityIconResponse (IdentityArtSubject::Service, serviceIdentity, false);
 	const auto plainPayload = EncodeIdentityIconPayload (plainSample);
 	assert (plainPayload);
 	assert (plainPayload->find ("icon.stroke=0\n") != std::string::npos);
@@ -2222,15 +2191,13 @@ static void TestIdentityIcon ()
 	assert (parsedPlain && *parsedPlain == plainSample);
 
 	// Geometry derived by the native renderer survives the protocol.
-	const auto derivedSample = MakeNativeIdentityIconResponse (
-		IdentityArtSubject::Service, serviceIdentity);
+	const auto derivedSample = MakeNativeIdentityIconResponse (IdentityArtSubject::Service, serviceIdentity);
 	const auto derivedPayload = EncodeIdentityIconPayload (derivedSample);
 	assert (derivedPayload && derivedPayload->size () <= IDENTITY_ICON_MAX_RESPONSE_BYTES);
 	const auto parsedDerived = ParseIdentityIconPayload (*derivedPayload);
 	assert (parsedDerived && *parsedDerived == derivedSample);
 	assert (parsedDerived->size == IDENTITY_ICON_SIZE);
-	assert (static_cast<size_t> (parsedDerived->patches[1][1].type)
-		< i2p::identicon::IDENTICON_PATCH_COUNT);
+	assert (static_cast<size_t> (parsedDerived->patches[1][1].type) < i2p::identicon::IDENTICON_PATCH_COUNT);
 
 	// Canonical identity encodings only.
 	auto invalid = serviceSample;
@@ -2304,42 +2271,35 @@ static void TestIdentityIcon ()
 	};
 	const auto & base = *servicePayload;
 	const std::string patchRow = "1,2,1,1,3,0:4,4:0,0:0";
-	for (const auto & bad : { std::string (),
-			 replaceOnce (base, "icon.size=128\n", ""),
-			 replaceOnce (base, "icon.size=128\n", "icon.size=15\n"),
-			 replaceOnce (base, "icon.size=128\n", "icon.size=513\n"),
-			 replaceOnce (base, "icon.size=128\n", "icon.size=0128\n"),
-			 replaceOnce (base, "icon.foreground=123456\n", ""),
-			 replaceOnce (base, "icon.background=ffffff\n", ""),
-			 replaceOnce (base, "icon.stroke=1\n", "icon.stroke=2\n"),
-			 replaceOnce (base, "icon.stroke=1\n", "icon.stroke=0\n"),
-			 replaceOnce (base, "icon.strokecolor=edcba9\n", ""),
-			 replaceOnce (base, "icon.subject=service\n", "icon.subject=bad\n"),
-			 replaceOnce (base, "icon.subject=service\n", "icon.subject=router\n"),
-			 replaceOnce (base, serviceIdentity, std::string (52, 'A')),
-			 replaceOnce (base, "icon.foreground=123456\n", "icon.foreground=1234567\n"),
-			 replaceOnce (base, "icon.foreground=123456\n", "icon.foreground=ABCDEF\n"),
-			 replaceOnce (base, "icon.foreground=123456\n", "icon.foreground=#12345\n"),
-			 replaceOnce (base, "icon.background=ffffff\n", "icon.background=fffff\n"),
-			 replaceOnce (base, "icon.strokecolor=edcba9\n", "icon.strokecolor=GGGGGG\n"),
-			 replaceOnce (base, "icon.patch.0=", "icon.patch.9="),
-			 replaceOnce (base, "icon.patch.0=", "icon.patch.00="),
-			 replaceOnce (base, "icon.patch.8=", "icon.patch.09="),
-			 replaceOnce (base, patchRow, "1,2,1,1,3,0:4,4:0,5:0"),
-			 replaceOnce (base, patchRow, "1,2,1,1,3,0:4,4:0"),
-			 replaceOnce (base, patchRow, patchRow + ",0:0"),
-			 replaceOnce (base, patchRow, "16,2,1,1,3,0:4,4:0,0:0"),
-			 replaceOnce (base, patchRow, "1,4,1,1,3,0:4,4:0,0:0"),
-			 replaceOnce (base, patchRow, "1,2,1,0,3,0:4,4:0,0:0"),
-			 replaceOnce (base, patchRow, "1,2,2,1,3,0:4,4:0,0:0"),
-			 replaceOnce (base, patchRow, "1,2,1,1,3,0:4,40:0,0:0"),
-			 replaceOnce (base, patchRow, "1,2,1,1,3,0,4:4:0,0:0"),
-			 replaceOnce (base, "\n", "\r\n"),
-			 replaceOnce (base, "icon.subject=service\n", "icon.subject=service\nextra=1\n"),
-			 replaceOnce (base, "icon.background=ffffff\n",
-				 "icon.background=ffffff\nicon.background=ffffff\n"),
-			 base.substr (0, base.size () - 1),
-			 std::string (IDENTITY_ICON_MAX_RESPONSE_BYTES + 1, 'a') })
+	for (const auto & bad :
+		{ std::string (), replaceOnce (base, "icon.size=128\n", ""),
+			replaceOnce (base, "icon.size=128\n", "icon.size=15\n"),
+			replaceOnce (base, "icon.size=128\n", "icon.size=513\n"),
+			replaceOnce (base, "icon.size=128\n", "icon.size=0128\n"),
+			replaceOnce (base, "icon.foreground=123456\n", ""), replaceOnce (base, "icon.background=ffffff\n", ""),
+			replaceOnce (base, "icon.stroke=1\n", "icon.stroke=2\n"),
+			replaceOnce (base, "icon.stroke=1\n", "icon.stroke=0\n"),
+			replaceOnce (base, "icon.strokecolor=edcba9\n", ""),
+			replaceOnce (base, "icon.subject=service\n", "icon.subject=bad\n"),
+			replaceOnce (base, "icon.subject=service\n", "icon.subject=router\n"),
+			replaceOnce (base, serviceIdentity, std::string (52, 'A')),
+			replaceOnce (base, "icon.foreground=123456\n", "icon.foreground=1234567\n"),
+			replaceOnce (base, "icon.foreground=123456\n", "icon.foreground=ABCDEF\n"),
+			replaceOnce (base, "icon.foreground=123456\n", "icon.foreground=#12345\n"),
+			replaceOnce (base, "icon.background=ffffff\n", "icon.background=fffff\n"),
+			replaceOnce (base, "icon.strokecolor=edcba9\n", "icon.strokecolor=GGGGGG\n"),
+			replaceOnce (base, "icon.patch.0=", "icon.patch.9="), replaceOnce (base, "icon.patch.0=", "icon.patch.00="),
+			replaceOnce (base, "icon.patch.8=", "icon.patch.09="),
+			replaceOnce (base, patchRow, "1,2,1,1,3,0:4,4:0,5:0"), replaceOnce (base, patchRow, "1,2,1,1,3,0:4,4:0"),
+			replaceOnce (base, patchRow, patchRow + ",0:0"), replaceOnce (base, patchRow, "16,2,1,1,3,0:4,4:0,0:0"),
+			replaceOnce (base, patchRow, "1,4,1,1,3,0:4,4:0,0:0"),
+			replaceOnce (base, patchRow, "1,2,1,0,3,0:4,4:0,0:0"),
+			replaceOnce (base, patchRow, "1,2,2,1,3,0:4,4:0,0:0"),
+			replaceOnce (base, patchRow, "1,2,1,1,3,0:4,40:0,0:0"),
+			replaceOnce (base, patchRow, "1,2,1,1,3,0,4:4:0,0:0"), replaceOnce (base, "\n", "\r\n"),
+			replaceOnce (base, "icon.subject=service\n", "icon.subject=service\nextra=1\n"),
+			replaceOnce (base, "icon.background=ffffff\n", "icon.background=ffffff\nicon.background=ffffff\n"),
+			base.substr (0, base.size () - 1), std::string (IDENTITY_ICON_MAX_RESPONSE_BYTES + 1, 'a') })
 		assert (!ParseIdentityIconPayload (bad));
 	std::string missingPatch = base;
 	const auto patchLine = missingPatch.find ("icon.patch.8=");
@@ -2351,8 +2311,7 @@ static void TestIdentityIcon ()
 	duplicatePatch += "icon.patch.0=" + patchRow + "\n";
 	assert (!ParseIdentityIconPayload (duplicatePatch));
 	std::string plainWithColor = *plainPayload;
-	plainWithColor = replaceOnce (plainWithColor, "icon.stroke=0\n",
-		"icon.stroke=0\nicon.strokecolor=000000\n");
+	plainWithColor = replaceOnce (plainWithColor, "icon.stroke=0\n", "icon.stroke=0\nicon.strokecolor=000000\n");
 	assert (!ParseIdentityIconPayload (plainWithColor));
 	std::string control = base;
 	control[control.find ("icon.subject=service")] = '\x1b';

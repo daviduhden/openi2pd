@@ -451,8 +451,7 @@ namespace tui
 						continue;
 					}
 					if (reopenFailures)
-						LogPrint (
-							eLogInfo, "TUI: Named pipe serving again after ", reopenFailures, " failed attempts");
+						LogPrint (eLogInfo, "TUI: Named pipe serving again after ", reopenFailures, " failed attempts");
 					reopenFailures = 0;
 					lastReopenError.clear ();
 					reopenDelay = PIPE_REOPEN_MIN_MS;
@@ -469,8 +468,8 @@ namespace tui
 					// continuously owned on the normal path.
 					if (!DisconnectNamedPipe (pipe))
 					{
-						LogPrint (eLogWarning,
-							"TUI: Can't reset named pipe instance: ", Win32ErrorText (GetLastError ()));
+						LogPrint (
+							eLogWarning, "TUI: Can't reset named pipe instance: ", Win32ErrorText (GetLastError ()));
 						CloseHandle (pipe);
 						pipe = INVALID_HANDLE_VALUE;
 					}
@@ -672,9 +671,7 @@ namespace tui
 			const auto owner = NewHostsOwner ();
 			const auto connectionDeadline = std::chrono::steady_clock::now () + PIPE_MAX_CONNECTION_DURATION;
 			const auto sendDeadline = [&connectionDeadline] ()
-			{
-				return std::min (connectionDeadline, std::chrono::steady_clock::now () + PIPE_SEND_TIMEOUT);
-			};
+			{ return std::min (connectionDeadline, std::chrono::steady_clock::now () + PIPE_SEND_TIMEOUT); };
 			size_t requests = 0;
 			std::string pending;
 			pending.reserve (MAX_REQUEST_LINE);
@@ -685,8 +682,8 @@ namespace tui
 				if (std::chrono::steady_clock::now () >= connectionDeadline) return false;
 				if (++requests > PIPE_MAX_REQUESTS_PER_CONNECTION)
 				{
-					SendAll (pipe, ioEvent,
-						MakeErrorResponse (ErrorCode::Internal, "connection request limit reached"), sendDeadline ());
+					SendAll (pipe, ioEvent, MakeErrorResponse (ErrorCode::Internal, "connection request limit reached"),
+						sendDeadline ());
 					return false;
 				}
 				auto response = Dispatch (line, owner);

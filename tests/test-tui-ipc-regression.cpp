@@ -64,15 +64,13 @@ bool g_OrderStartedTwo = false;
 bool g_ReleaseOrderOne = false;
 bool g_ReleaseOrderTwo = false;
 
-template <typename Predicate>
-bool WaitForAdminChange (std::chrono::milliseconds timeout, Predicate predicate)
+template <typename Predicate> bool WaitForAdminChange (std::chrono::milliseconds timeout, Predicate predicate)
 {
 	std::unique_lock<std::mutex> lock (g_AdminMutex);
 	return g_AdminChanged.wait_for (lock, timeout, [&] { return predicate (); });
 }
 
-template <typename Predicate>
-bool WaitForOrderChange (std::chrono::milliseconds timeout, Predicate predicate)
+template <typename Predicate> bool WaitForOrderChange (std::chrono::milliseconds timeout, Predicate predicate)
 {
 	std::unique_lock<std::mutex> lock (g_OrderMutex);
 	return g_OrderChanged.wait_for (lock, timeout, [&] { return predicate (); });
@@ -537,8 +535,7 @@ void TestAdminQueueBounds ()
 	auto firstResult = i2p::tui::SubmitAdminCommand (first, std::chrono::milliseconds (1500));
 	assert (firstResult.code == i2p::tui::AdminResultCode::Accepted);
 
-	assert (WaitForAdminChange (std::chrono::milliseconds (1000),
-		[] { return g_AdminExecutorStarted; }));
+	assert (WaitForAdminChange (std::chrono::milliseconds (1000), [] { return g_AdminExecutorStarted; }));
 	const auto busyStatus = i2p::tui::GetAdminQueueStatus ();
 	assert (busyStatus.running && busyStatus.busy && busyStatus.pending >= 1);
 
@@ -592,8 +589,7 @@ void TestAdminQueueFifo ()
 		return i2p::tui::SubmitAdminCommand (command, std::chrono::milliseconds (20));
 	};
 	assert (submit (1).code == i2p::tui::AdminResultCode::Accepted);
-	assert (WaitForOrderChange (std::chrono::milliseconds (2000),
-		[] { return g_OrderStartedOne; }));
+	assert (WaitForOrderChange (std::chrono::milliseconds (2000), [] { return g_OrderStartedOne; }));
 	assert (submit (2).code == i2p::tui::AdminResultCode::Accepted);
 	assert (submit (3).code == i2p::tui::AdminResultCode::Accepted);
 
@@ -602,8 +598,7 @@ void TestAdminQueueFifo ()
 		g_ReleaseOrderOne = true;
 	}
 	g_OrderChanged.notify_all ();
-	assert (WaitForOrderChange (std::chrono::milliseconds (2000),
-		[] { return g_OrderStartedTwo; }));
+	assert (WaitForOrderChange (std::chrono::milliseconds (2000), [] { return g_OrderStartedTwo; }));
 	// Command 1 freed slot 0 while 2 runs and 3 is still queued. Command 4
 	// reuses slot 0 but must run after 3.
 	assert (submit (4).code == i2p::tui::AdminResultCode::Accepted);
@@ -612,12 +607,10 @@ void TestAdminQueueFifo ()
 		g_ReleaseOrderTwo = true;
 	}
 	g_OrderChanged.notify_all ();
-	assert (WaitForOrderChange (std::chrono::milliseconds (2000),
-		[] { return g_OrderCount >= 4; }));
+	assert (WaitForOrderChange (std::chrono::milliseconds (2000), [] { return g_OrderCount >= 4; }));
 	assert (g_OrderCount == 4);
 	i2p::tui::StopAdminCommandQueue ();
-	assert (g_OrderValues[0] == 1 && g_OrderValues[1] == 2 && g_OrderValues[2] == 3
-		&& g_OrderValues[3] == 4);
+	assert (g_OrderValues[0] == 1 && g_OrderValues[1] == 2 && g_OrderValues[2] == 3 && g_OrderValues[3] == 4);
 }
 
 void TestLogSanitization ()
@@ -648,8 +641,7 @@ void TestAdminQueueStopReleasesWaiter ()
 	i2p::tui::AdminCommand blockingCommand { i2p::tui::AdminCommandKind::Reseed, 0, false };
 	auto blockingResult = i2p::tui::SubmitAdminCommand (blockingCommand, std::chrono::milliseconds (100));
 	assert (blockingResult.code == i2p::tui::AdminResultCode::Accepted);
-	assert (WaitForAdminChange (std::chrono::milliseconds (2000),
-		[] { return g_AdminExecutorStarted; }));
+	assert (WaitForAdminChange (std::chrono::milliseconds (2000), [] { return g_AdminExecutorStarted; }));
 
 	i2p::tui::AdminResultCode waiterCode = i2p::tui::AdminResultCode::Ok;
 	std::chrono::steady_clock::duration waited { };
@@ -862,8 +854,7 @@ void TestClientLocalValidation (const std::string & path)
 
 void TestTorrentCommentHelpers ()
 {
-	const auto maximum
-		= i2p::tui::MAX_REQUEST_LINE - i2p::tui::REQUEST_LINE_PREFIX_SIZE;
+	const auto maximum = i2p::tui::MAX_REQUEST_LINE - i2p::tui::REQUEST_LINE_PREFIX_SIZE;
 	assert (i2p::tui::RequestLineFits (maximum));
 	assert (!i2p::tui::RequestLineFits (maximum + 1));
 
@@ -906,7 +897,9 @@ void TestRequestDeadline (const std::string & directory)
 			const int peer = ::accept (listener, nullptr, nullptr);
 			assert (peer >= 0);
 			char ch = 0;
-			while (::recv (peer, &ch, 1, 0) == 1 && ch != '\n') { }
+			while (::recv (peer, &ch, 1, 0) == 1 && ch != '\n')
+			{
+			}
 			// Send one byte every 800 ms without ever finishing the
 			// response header. A fresh per-call timeout would allow the
 			// whole ~8 s stream; the request deadline must stop near 3 s.

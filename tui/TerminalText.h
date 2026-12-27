@@ -31,14 +31,15 @@ namespace tui
 		{
 			if (name.size () < 5 || name.size () > 100 || !name.ends_with (".txt")) return false;
 			name.remove_suffix (4);
-			if (name.find_first_not_of ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != name.npos)
+			if (name.find_first_not_of ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+				!= name.npos)
 				return false;
 			std::string stem (name);
 			for (auto & c : stem)
 				if (c >= 'A' && c <= 'Z') c = static_cast<char> (c + ('a' - 'A'));
 			return stem != "con" && stem != "nul" && stem != "aux" && stem != "prn"
-				&& !(stem.size () == 4 && (stem.starts_with ("com") || stem.starts_with ("lpt"))
-					&& stem.back () >= '0' && stem.back () <= '9');
+				&& !(stem.size () == 4 && (stem.starts_with ("com") || stem.starts_with ("lpt")) && stem.back () >= '0'
+					&& stem.back () <= '9');
 		}
 
 		/*
@@ -89,8 +90,7 @@ namespace tui
 			/// replacement so they cannot reach the VT stream.
 			inline constexpr std::uint32_t DisplayCodePoint (std::uint32_t codePoint)
 			{
-				if (codePoint < 0x20 || codePoint == 0x7F || (codePoint >= 0x80 && codePoint <= 0x9F))
-					return '?';
+				if (codePoint < 0x20 || codePoint == 0x7F || (codePoint >= 0x80 && codePoint <= 0x9F)) return '?';
 				if (IsLineSeparator (codePoint)) return ' ';
 				if (IsDirectionalOrFormatControl (codePoint)) return '?';
 				return codePoint;
@@ -299,11 +299,13 @@ namespace tui
 				static constexpr std::size_t Limit = 4096;
 
 				/// Reject an oversized initial value in full.
-				bool Reset (std::string_view initial = {})
+				bool Reset (std::string_view initial = { })
 				{
 					m_Overflow = initial.size () > Limit;
-					if (m_Overflow || initial.empty ()) m_Value.clear ();
-					else m_Value.assign (initial);
+					if (m_Overflow || initial.empty ())
+						m_Value.clear ();
+					else
+						m_Value.assign (initial);
 					return !m_Overflow;
 				}
 
@@ -316,7 +318,8 @@ namespace tui
 						m_Overflow = true;
 						m_Value.clear ();
 					}
-					else m_Value.push_back (byte);
+					else
+						m_Value.push_back (byte);
 				}
 
 				void Backspace () { EraseLastUnit (m_Value); }

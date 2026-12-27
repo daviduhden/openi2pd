@@ -81,8 +81,7 @@ void FakeExecutor (const AdminCommand & command, AdminCommandResult & result)
 		if (g_PublishEffects)
 		{
 			static constexpr const char * names[] = { "none", "critical", "error", "warn", "info", "debug" };
-			if (command.value >= 0 && command.value < 6)
-				i2p::log::Logger ().SetLogLevel (names[command.value]);
+			if (command.value >= 0 && command.value < 6) i2p::log::Logger ().SetLogLevel (names[command.value]);
 		}
 		SetMessage (result, "daemon log level applied");
 		break;
@@ -118,8 +117,8 @@ std::map<std::string, std::string> Fields (const std::string & payload)
 	while (start < payload.size ())
 	{
 		const auto end = payload.find ('\n', start);
-		const auto line = std::string_view (payload).substr (
-			start, end == std::string::npos ? std::string::npos : end - start);
+		const auto line
+			= std::string_view (payload).substr (start, end == std::string::npos ? std::string::npos : end - start);
 		const auto equals = line.find ('=');
 		if (equals != std::string_view::npos && equals != 0)
 			fields[std::string (line.substr (0, equals))] = UnescapeValue (line.substr (equals + 1));
@@ -129,8 +128,8 @@ std::map<std::string, std::string> Fields (const std::string & payload)
 	return fields;
 }
 
-std::string OptionValue (const std::map<std::string, std::string> & fields, std::string_view suffix,
-	std::string_view name)
+std::string OptionValue (
+	const std::map<std::string, std::string> & fields, std::string_view suffix, std::string_view name)
 {
 	for (const auto & [key, value] : fields)
 	{
@@ -160,8 +159,8 @@ void TestSnapshot ()
 	assert (OptionValue (fields, ".type", "port") == "uint16");
 	assert (!OptionValue (fields, ".value", "share").empty ());
 	// Secrets, credentials, paths and URLs must stay outside the snapshot.
-	for (const auto * forbidden : { "password", "privatekey", "private key", "secret", "token",
-			"datadir", "logfile", "outproxy", "http://", "https://", "privsep.user", "auth." })
+	for (const auto * forbidden : { "password", "privatekey", "private key", "secret", "token", "datadir", "logfile",
+			 "outproxy", "http://", "https://", "privsep.user", "auth." })
 		assert (reply.payload.find (forbidden) == std::string::npos);
 }
 
@@ -248,8 +247,7 @@ void TestPreviewAndApply ()
 		const auto fields = Fields (preview.payload);
 		assert (fields.at ("config.preview.changed") == "0");
 		assert (fields.at ("config.preview.notice") == "unchanged");
-		const auto noop = SendRequest (
-			"I2PDTUI/1 ADMIN CONFIG-APPLY " + fields.at ("config.preview.ticket"));
+		const auto noop = SendRequest ("I2PDTUI/1 ADMIN CONFIG-APPLY " + fields.at ("config.preview.ticket"));
 		assert (noop.ok);
 		const auto outcome = Fields (noop.payload);
 		assert (outcome.at ("result") == "ok");
@@ -260,12 +258,10 @@ void TestPreviewAndApply ()
 	{
 		const auto first = Fields (SendRequest ("I2PDTUI/1 CONFIG-PREVIEW share 60").payload);
 		const auto second = Fields (SendRequest ("I2PDTUI/1 CONFIG-PREVIEW share 70").payload);
-		const auto applied = SendRequest (
-			"I2PDTUI/1 ADMIN CONFIG-APPLY " + second.at ("config.preview.ticket"));
+		const auto applied = SendRequest ("I2PDTUI/1 ADMIN CONFIG-APPLY " + second.at ("config.preview.ticket"));
 		assert (applied.ok);
 		assert (Fields (applied.payload).at ("result") == "ok");
-		const auto stale = SendRequest (
-			"I2PDTUI/1 ADMIN CONFIG-APPLY " + first.at ("config.preview.ticket"));
+		const auto stale = SendRequest ("I2PDTUI/1 ADMIN CONFIG-APPLY " + first.at ("config.preview.ticket"));
 		assert (stale.ok);
 		assert (Fields (stale.payload).at ("result") == "error");
 		assert (g_ExecutorCalls == 2);
@@ -274,8 +270,7 @@ void TestPreviewAndApply ()
 	{
 		const auto preview = Fields (SendRequest ("I2PDTUI/1 CONFIG-PREVIEW share 80").payload);
 		i2p::context.SetShareRatio (75);
-		const auto stale = SendRequest (
-			"I2PDTUI/1 ADMIN CONFIG-APPLY " + preview.at ("config.preview.ticket"));
+		const auto stale = SendRequest ("I2PDTUI/1 ADMIN CONFIG-APPLY " + preview.at ("config.preview.ticket"));
 		assert (stale.ok);
 		const auto fields = Fields (stale.payload);
 		assert (fields.at ("result") == "error");
@@ -299,8 +294,7 @@ void TestPreviewAndApply ()
 		assert (preview.at ("config.preview.action") == "live");
 		applied = SendRequest ("I2PDTUI/1 ADMIN CONFIG-APPLY " + preview.at ("config.preview.ticket"));
 		assert (Fields (applied.payload).at ("result") == "ok");
-		assert (g_Executed.back ().kind == AdminCommandKind::Bandwidth
-			&& g_Executed.back ().value == 'P');
+		assert (g_Executed.back ().kind == AdminCommandKind::Bandwidth && g_Executed.back ().value == 'P');
 		assert (i2p::context.GetBandwidthLimit () == i2p::data::EXTRA_BANDWIDTH_LIMIT);
 
 		preview = Fields (SendRequest ("I2PDTUI/1 CONFIG-PREVIEW loglevel debug").payload);
@@ -315,8 +309,7 @@ void TestPreviewAndApply ()
 		const auto preview = Fields (SendRequest ("I2PDTUI/1 CONFIG-PREVIEW share 55").payload);
 		StopAdminCommandQueue ();
 		assert (StartAdminCommandQueue (&FakeExecutor));
-		const auto stale = SendRequest (
-			"I2PDTUI/1 ADMIN CONFIG-APPLY " + preview.at ("config.preview.ticket"));
+		const auto stale = SendRequest ("I2PDTUI/1 ADMIN CONFIG-APPLY " + preview.at ("config.preview.ticket"));
 		assert (stale.ok);
 		const auto fields = Fields (stale.payload);
 		assert (fields.at ("result") == "error");
@@ -335,13 +328,12 @@ void TestPreviewAndApply ()
 	}
 	// Ticket TTL uses the daemon clock and expires closed.
 	{
-		std::chrono::steady_clock::time_point now = std::chrono::steady_clock::time_point { }
-			+ std::chrono::seconds (1000);
+		std::chrono::steady_clock::time_point now
+			= std::chrono::steady_clock::time_point { } + std::chrono::seconds (1000);
 		SetConfigPreviewTicketClockForTesting ([&now] { return now; });
 		const auto preview = Fields (SendRequest ("I2PDTUI/1 CONFIG-PREVIEW share 65").payload);
 		now += std::chrono::seconds (CONFIG_PREVIEW_TICKET_TTL_SECONDS + 1);
-		const auto expired = SendRequest (
-			"I2PDTUI/1 ADMIN CONFIG-APPLY " + preview.at ("config.preview.ticket"));
+		const auto expired = SendRequest ("I2PDTUI/1 ADMIN CONFIG-APPLY " + preview.at ("config.preview.ticket"));
 		assert (expired.ok);
 		const auto fields = Fields (expired.payload);
 		assert (fields.at ("result") == "error");
@@ -369,7 +361,7 @@ int main ()
 	assert (ParseBandwidthLimit ("100mb") == 100000);
 	assert (ParseBandwidthLimit ("2147gb") == 2147000000);
 	assert (ParseBandwidthLimit ("2147483647000b") == 2147483647);
-	for (const auto value : {"", "0", "999b", "-1", "1kb!", "2148gb", "2147483648", "18446744073709551616b"})
+	for (const auto value : { "", "0", "999b", "-1", "1kb!", "2148gb", "2147483648", "18446744073709551616b" })
 		assert (!ParseBandwidthLimit (value));
 	char arg0[] = "test-tui-live-config";
 	char * argv[] = { arg0 };

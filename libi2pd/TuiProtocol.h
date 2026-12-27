@@ -137,8 +137,7 @@ namespace tui
 	// dispatch.
 	inline constexpr size_t MAX_TORRENT_COMMENT_OWNER_UNITS = 32;
 	inline constexpr size_t MAX_TORRENT_COMMENT_TEXT_UNITS = 512;
-	inline constexpr uint64_t MAX_TORRENT_COMMENT_ID
-		= static_cast<uint64_t> (std::numeric_limits<int64_t>::max ()) - 1;
+	inline constexpr uint64_t MAX_TORRENT_COMMENT_ID = static_cast<uint64_t> (std::numeric_limits<int64_t>::max ()) - 1;
 
 	namespace detail
 	{
@@ -362,13 +361,11 @@ namespace tui
 	inline constexpr uint8_t IDENTITY_ICON_MAX_COORDINATE = 4;
 	inline constexpr size_t IDENTITY_ICON_MAX_RESPONSE_BYTES = 8 * 1024;
 	inline constexpr size_t IDENTITY_ICON_REQUIRED_FIELDS = 6;
-	inline constexpr size_t IDENTITY_ICON_MIN_FIELDS =
-		IDENTITY_ICON_REQUIRED_FIELDS + IDENTITY_ICON_PATCH_COUNT;
+	inline constexpr size_t IDENTITY_ICON_MIN_FIELDS = IDENTITY_ICON_REQUIRED_FIELDS + IDENTITY_ICON_PATCH_COUNT;
 	inline constexpr size_t IDENTITY_ICON_MAX_FIELDS = IDENTITY_ICON_MIN_FIELDS + 1;
 	static_assert (IDENTITY_ICON_MAX_RESPONSE_BYTES < MAX_RESPONSE_PAYLOAD,
 		"identity icon response must fit the protocol payload ceiling");
-	static_assert (IDENTITY_ICON_SIZE >= IDENTITY_ICON_MIN_SIZE
-		&& IDENTITY_ICON_SIZE <= IDENTITY_ICON_MAX_SIZE,
+	static_assert (IDENTITY_ICON_SIZE >= IDENTITY_ICON_MIN_SIZE && IDENTITY_ICON_SIZE <= IDENTITY_ICON_MAX_SIZE,
 		"identity icon size must be inside the clamped range");
 
 	/// Public identity subjects accepted by IDENTITY-ART/IDENTITY-ICON.
@@ -386,8 +383,8 @@ namespace tui
 	/// Only public server tunnel kinds publish a destination identity.
 	inline bool IsPublicIdentityArtServiceKind (std::string_view kind) noexcept
 	{
-		return kind == "server" || kind == "http" || kind == "irc" || kind == "httpbidirserver"
-			|| kind == "udpserver" || kind == "streamrserver";
+		return kind == "server" || kind == "http" || kind == "irc" || kind == "httpbidirserver" || kind == "udpserver"
+			|| kind == "streamrserver";
 	}
 
 	/// Closed set of built-in client services addressable by ADMIN SERVICE-SET.
@@ -499,7 +496,12 @@ namespace tui
 		AddressBookBlocked,
 		AddressConflicts,
 		Trust,
-		HostsBegin, HostsPart, HostsExport, HostsRead, HostsCancel, AdminHostsApply,
+		HostsBegin,
+		HostsPart,
+		HostsExport,
+		HostsRead,
+		HostsCancel,
+		AdminHostsApply,
 		AddressPending,
 		AddressChoices,
 		AddressFind,
@@ -682,8 +684,10 @@ namespace tui
 	inline bool HTTPCompressionOperand (std::string_view text)
 	{
 		if (text == "main") return true;
-		if (text.starts_with ("on:")) text.remove_prefix (3);
-		else if (text.starts_with ("off:")) text.remove_prefix (4);
+		if (text.starts_with ("on:"))
+			text.remove_prefix (3);
+		else if (text.starts_with ("off:"))
+			text.remove_prefix (4);
 		return TunnelTicket (text);
 	}
 
@@ -701,19 +705,22 @@ namespace tui
 		/// Views borrow the whole input through submission or display.
 		static std::optional<HTTPAgent> Parse (std::string_view input, bool report = false)
 		{
-			if (!report && (input == "main" || TunnelTicket (input))) return HTTPAgent { input, {}, {} };
+			if (!report && (input == "main" || TunnelTicket (input))) return HTTPAgent { input, { }, { } };
 			const char delimiter = report ? '|' : ':';
 			if (input.size () < 39 || input.size () > 52 || !TunnelTicket (input.substr (0, 32))
-				|| input[32] != delimiter) return {};
+				|| input[32] != delimiter)
+				return { };
 			const auto split = input.find (delimiter, 33);
-			if (split == input.npos) return {};
+			if (split == input.npos) return { };
 			HTTPAgent item { input.substr (0, 32), input.substr (33, split - 33), input.substr (split + 1) };
 			if (report)
 			{
-				if ((!Selectable (item.first) && item.first != "original") ||
-					(!Selectable (item.second) && item.second != "original")) return {};
+				if ((!Selectable (item.first) && item.first != "original")
+					|| (!Selectable (item.second) && item.second != "original"))
+					return { };
 			}
-			else if ((item.first != "i2p" && item.first != "exit") || !Selectable (item.second)) return {};
+			else if ((item.first != "i2p" && item.first != "exit") || !Selectable (item.second))
+				return { };
 			return item;
 		}
 	};
@@ -725,20 +732,21 @@ namespace tui
 		bool enabled;
 		static std::optional<HTTPGzipReport> Parse (std::string_view text)
 		{
-			if (text.size () < 38 || text.size () > 76 || !TunnelTicket (text.substr (0, 32))
-				|| text[32] != '|' || text[34] != '|' || (text[33] != '0' && text[33] != '1')) return {};
+			if (text.size () < 38 || text.size () > 76 || !TunnelTicket (text.substr (0, 32)) || text[32] != '|'
+				|| text[34] != '|' || (text[33] != '0' && text[33] != '1'))
+				return { };
 			const auto split = text.find ('|', 35);
-			if (split == text.npos) return {};
+			if (split == text.npos) return { };
 			const auto plainBytes = text.substr (35, split - 35), encodedBytes = text.substr (split + 1);
 			auto counter = [] (std::string_view value)
 			{
 				if (value.empty () || (value.size () > 1 && value.front () == '0')) return false;
-				uint64_t bytes {};
+				uint64_t bytes { };
 				const auto end = value.data () + value.size ();
 				const auto [ptr, error] = std::from_chars (value.data (), end, bytes);
-				return error == std::errc {} && ptr == end;
+				return error == std::errc { } && ptr == end;
 			};
-			if (!counter (plainBytes) || !counter (encodedBytes)) return {};
+			if (!counter (plainBytes) || !counter (encodedBytes)) return { };
 			return HTTPGzipReport { text.substr (0, 32), plainBytes, encodedBytes, text[33] == '1' };
 		}
 	};
@@ -748,28 +756,29 @@ namespace tui
 	struct PoolEdit
 	{
 		std::string_view ticket;
-		std::array<int, 6> values {};
+		std::array<int, 6> values { };
 		static std::optional<PoolEdit> Parse (std::string_view input)
 		{
 			PoolEdit result;
-			if (input.size () < 44 || input.size () > 48 || input[32] != ':') return {};
+			if (input.size () < 44 || input.size () > 48 || input[32] != ':') return { };
 			result.ticket = input.substr (0, 32);
-			if (!TunnelTicket (result.ticket)) return {};
+			if (!TunnelTicket (result.ticket)) return { };
 			input.remove_prefix (33);
 			for (size_t i = 0; i < result.values.size (); ++i)
 			{
 				const auto end = input.find (',');
-				if ((end == input.npos) != (i == 5)) return {};
+				if ((end == input.npos) != (i == 5)) return { };
 				const auto field = input.substr (0, end);
 				if (field.empty () || field.size () > 2 || field == "-0" || (field.size () > 1 && field[0] == '0'))
-					return {};
+					return { };
 				auto [ptr, error] = std::from_chars (field.data (), field.data () + field.size (), result.values[i]);
-				if (error != std::errc {} || ptr != field.data () + field.size ()) return {};
+				if (error != std::errc { } || ptr != field.data () + field.size ()) return { };
 				if (end != input.npos) input.remove_prefix (end + 1);
 			}
 			const auto & [in, out, vi, vo, qi, qo] = result.values;
-			if (in < 1 || in > 7 || out < 1 || out > 8 || in + vi < 1 || in + vi > 7 ||
-				out + vo < 1 || out + vo > 8 || qi < 1 || qi > 16 || qo < 1 || qo > 16) return {};
+			if (in < 1 || in > 7 || out < 1 || out > 8 || in + vi < 1 || in + vi > 7 || out + vo < 1 || out + vo > 8
+				|| qi < 1 || qi > 16 || qo < 1 || qo > 16)
+				return { };
 			return result;
 		}
 	};
@@ -778,24 +787,24 @@ namespace tui
 	struct TunnelBatch
 	{
 		std::string_view action;
-		std::array<std::string_view, 16> tickets {};
+		std::array<std::string_view, 16> tickets { };
 		size_t count = 0;
 
 		static std::optional<TunnelBatch> Parse (std::string_view input)
 		{
 			TunnelBatch result;
 			const auto colon = input.find (':');
-			if (colon == input.npos || input.size () > 535) return {};
+			if (colon == input.npos || input.size () > 535) return { };
 			result.action = input.substr (0, colon);
-			if (result.action != "start" && result.action != "stop" && result.action != "restart") return {};
+			if (result.action != "start" && result.action != "stop" && result.action != "restart") return { };
 			input.remove_prefix (colon + 1);
 			for (;;)
 			{
 				const auto comma = input.find (',');
 				const auto ticket = input.substr (0, comma);
-				if (!TunnelTicket (ticket) || result.count == result.tickets.size ()) return {};
+				if (!TunnelTicket (ticket) || result.count == result.tickets.size ()) return { };
 				for (size_t i = 0; i < result.count; ++i)
-					if (result.tickets[i] == ticket) return {};
+					if (result.tickets[i] == ticket) return { };
 				result.tickets[result.count++] = ticket;
 				if (comma == input.npos) return result;
 				input.remove_prefix (comma + 1);
@@ -812,8 +821,7 @@ namespace tui
 
 		/// Return the exclusive end of the next page, or the cursor
 		/// if an oversized group cannot be submitted as a unit.
-		template <typename Rows, typename Group>
-		size_t End (const Rows & rows, Group group) const
+		template <typename Rows, typename Group> size_t End (const Rows & rows, Group group) const
 		{
 			if (rows.size () > Limit || results.size () >= rows.size ()) return results.size ();
 			size_t end = std::min (rows.size (), results.size () + 16);
@@ -826,8 +834,7 @@ namespace tui
 		/// and distinguish unknown entries from unsent successors.
 		bool Record (size_t total, size_t end, std::string_view reply)
 		{
-			if (total > Limit || end > total || end <= results.size () || end - results.size () > 16)
-				return false;
+			if (total > Limit || end > total || end <= results.size () || end - results.size () > 16) return false;
 			if (reply.size () != end - results.size () || reply.find_first_not_of ("asf") != reply.npos)
 			{
 				results.resize (end, reply == "accepted" ? 'p' : 'u');
@@ -842,8 +849,8 @@ namespace tui
 	/// Bounded profile lookup accepts a service label, never a path.
 	inline bool ManagedLabel (std::string_view name)
 	{
-		return !name.empty () && name.size () <= 64 &&
-			name.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == name.npos;
+		return !name.empty () && name.size () <= 64
+			&& name.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == name.npos;
 	}
 
 	/// Validate control framing before copying into the queue. The
@@ -853,17 +860,17 @@ namespace tui
 		if (text.starts_with ("v4|")) return i2p::client::ManagedIdlePolicy::Parse (text).has_value ();
 		if (text.starts_with ("v3|")) return i2p::client::ManagedServerPolicy::Parse (text).has_value ();
 		const auto separators = std::count (text.begin (), text.end (), '|');
-		return ((text.starts_with ("v1|") && separators == 9) ||
-			(text.starts_with ("v2|") && separators == 16)) && text.size () <= 256 && !text.ends_with ('|') &&
-			text.find ("||") == text.npos &&
-			text.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.|") == text.npos;
+		return ((text.starts_with ("v1|") && separators == 9) || (text.starts_with ("v2|") && separators == 16))
+			&& text.size () <= 256 && !text.ends_with ('|') && text.find ("||") == text.npos
+			&& text.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.|")
+			== text.npos;
 	}
 
 	/// Accepted client inventory labels. Server rows carry quotas.
 	inline bool ClientDemand (std::string_view kind, std::string_view token)
 	{
 		return (kind == "client" || kind == "ircclient" || kind == "tlsclient" || kind == "tlsircclient"
-			|| kind == "httpproxy" || kind == "connectclient" || kind == "socksproxy" || kind == "socksirc")
+				   || kind == "httpproxy" || kind == "connectclient" || kind == "socksproxy" || kind == "socksirc")
 			&& (token == "active" || token == "reduced" || token == "suspended");
 	}
 
@@ -871,8 +878,7 @@ namespace tui
 	/// The engine independently decodes the resulting magnet.
 	constexpr bool IsBareInfoHash (std::string_view text)
 	{
-		if (text.size () == 40)
-			return text.find_first_not_of ("0123456789abcdefABCDEF") == text.npos;
+		if (text.size () == 40) return text.find_first_not_of ("0123456789abcdefABCDEF") == text.npos;
 		return text.size () == 32
 			&& text.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ234567") == text.npos;
 	}
@@ -989,11 +995,10 @@ namespace tui
 
 		// Strict lowercase even-length hex of validated UTF-8 metadata.
 		// The exact "-" token encodes absence; no error echoes the token.
-		inline i2p::expected<std::string, ProtocolError> DecodeMetainfoHex (
-			std::string_view token, size_t maxBytes)
+		inline i2p::expected<std::string, ProtocolError> DecodeMetainfoHex (std::string_view token, size_t maxBytes)
 		{
-			const auto invalid = [] { return i2p::unexpected (
-				ProtocolError { ErrorCode::BadArgument, "invalid creation metadata" }); };
+			const auto invalid = []
+			{ return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid creation metadata" }); };
 			if (token == "-") return std::string { };
 			if (token.empty () || token.size () % 2 || token.size () > maxBytes * 2) return invalid ();
 			auto hex = [] (char ch) -> int
@@ -1120,8 +1125,8 @@ namespace tui
 		{ "nat", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
 		{ "ipv4", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
 		{ "ipv6", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
-		{ "port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger, ConfigAction::RestartRequired, 0,
-			65535, 0 },
+		{ "port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger, ConfigAction::RestartRequired, 0, 65535,
+			0 },
 		{ "loglevel", ConfigValueKind::String, ConfigValueParser::LogLevel, ConfigAction::Live, 0, 0, 16 },
 		{ "logclftime", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
 		{ "family", ConfigValueKind::String, ConfigValueParser::FamilyName, ConfigAction::RestartRequired, 0, 0, 32 },
@@ -1129,12 +1134,12 @@ namespace tui
 		{ "stan", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
 		{ "ntcp2.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
 		{ "ntcp2.published", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
-		{ "ntcp2.port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger, ConfigAction::RestartRequired,
-			0, 65535, 0 },
+		{ "ntcp2.port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger, ConfigAction::RestartRequired, 0,
+			65535, 0 },
 		{ "ssu2.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
 		{ "ssu2.published", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
-		{ "ssu2.port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger, ConfigAction::RestartRequired,
-			0, 65535, 0 },
+		{ "ssu2.port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger, ConfigAction::RestartRequired, 0,
+			65535, 0 },
 		{ "ssu2.firewalled4", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
 		{ "ssu2.firewalled6", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
 		{ "upnp.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
@@ -1151,14 +1156,13 @@ namespace tui
 		// Service switches and public listen ports are bounded numbers
 		// or booleans; paths, credentials and upstream endpoints stay
 		// outside the snapshot.
-		{ "httpproxy.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1,
-			0 },
-		{ "httpproxy.port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger,
-			ConfigAction::RestartRequired, 0, 65535, 0 },
+		{ "httpproxy.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "httpproxy.port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger, ConfigAction::RestartRequired,
+			0, 65535, 0 },
 		{ "socksproxy.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1,
 			0 },
-		{ "socksproxy.port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger,
-			ConfigAction::RestartRequired, 0, 65535, 0 },
+		{ "socksproxy.port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger, ConfigAction::RestartRequired,
+			0, 65535, 0 },
 		{ "sam.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
 		{ "sam.port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger, ConfigAction::RestartRequired, 0,
 			65535, 0 },
@@ -1174,13 +1178,13 @@ namespace tui
 		{ "trafficarchive", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
 		{ "netdb.adaptiveadmission", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0,
 			1, 0 },
-		{ "netdb.correctfloodfill", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0,
-			1, 0 },
+		{ "netdb.correctfloodfill", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1,
+			0 },
 	};
 
 	inline constexpr size_t CONFIG_OPTION_COUNT = sizeof (CONFIG_OPTIONS) / sizeof (CONFIG_OPTIONS[0]);
-	static_assert (CONFIG_OPTION_COUNT <= MAX_CONFIG_RECORDS_PER_REQUEST,
-		"TUI configuration allowlist exceeds protocol limit");
+	static_assert (
+		CONFIG_OPTION_COUNT <= MAX_CONFIG_RECORDS_PER_REQUEST, "TUI configuration allowlist exceeds protocol limit");
 
 	inline std::string_view ConfigTypeName (ConfigValueKind kind) noexcept
 	{
@@ -1251,8 +1255,8 @@ namespace tui
 			uint64_t value = 0;
 			const auto result = std::from_chars (input.data (), input.data () + input.size (), value);
 			if (result.ec != std::errc () || result.ptr != input.data () + input.size ()) return false;
-			if (value < static_cast<uint64_t> (option.minimum)
-				|| value > static_cast<uint64_t> (option.maximum)) return false;
+			if (value < static_cast<uint64_t> (option.minimum) || value > static_cast<uint64_t> (option.maximum))
+				return false;
 			normalized = std::to_string (value);
 			return true;
 		}
@@ -1266,14 +1270,12 @@ namespace tui
 			case 'N':
 			case 'O':
 			case 'P':
-			case 'X':
-				normalized.assign (input);
-				return true;
+			case 'X': normalized.assign (input); return true;
 			default: return false;
 			}
 		case ConfigValueParser::LogLevel:
-			if (input != "none" && input != "critical" && input != "error" && input != "warn"
-				&& input != "info" && input != "debug")
+			if (input != "none" && input != "critical" && input != "error" && input != "warn" && input != "info"
+				&& input != "debug")
 				return false;
 			normalized.assign (input);
 			return true;
@@ -1298,23 +1300,24 @@ namespace tui
 		auto matches = [&] (std::string_view field)
 		{
 			return std::search (field.begin (), field.end (), filter.begin (), filter.end (),
-				[&] (char a, char b) { return fold (a) == fold (b); }) != field.end ();
+					   [&] (char a, char b) { return fold (a) == fold (b); })
+				!= field.end ();
 		};
 		return filter.empty () || matches (name) || matches (hash);
 	}
 
 	/// Bound a page walk to the current revision and reject
 	/// non-progressing or inconsistent continuation offsets.
-	inline std::optional<uint64_t> NextTorrentPage (bool forward, uint64_t revision, uint64_t offset,
-		uint64_t count, uint64_t total, uint64_t next)
+	inline std::optional<uint64_t> NextTorrentPage (
+		bool forward, uint64_t revision, uint64_t offset, uint64_t count, uint64_t total, uint64_t next)
 	{
-		if (!revision || !count || count > 16 || offset >= total || count > total - offset) return {};
+		if (!revision || !count || count > 16 || offset >= total || count > total - offset) return { };
 		if (!forward)
 		{
-			if (!offset) return {};
+			if (!offset) return { };
 			return offset > 16 ? offset - 16 : 0;
 		}
-		if (next != offset + count || next >= total) return {};
+		if (next != offset + count || next >= total) return { };
 		return next;
 	}
 
@@ -1324,42 +1327,37 @@ namespace tui
 	inline std::vector<std::pair<int, std::string>> ParseTorrentOutcomes (
 		std::string_view input, uint64_t revision, uint64_t expectedRevision, const std::set<int> & selected)
 	{
-		if (!revision || revision != expectedRevision || selected.empty () || selected.size () > 16) return {};
+		if (!revision || revision != expectedRevision || selected.empty () || selected.size () > 16) return { };
 		std::vector<std::pair<int, std::string>> result;
 		for (const int id : selected)
 		{
 			const auto item = detail::NextToken (input);
 			const auto colon = item.find (':');
-			if (id <= 0 || colon == std::string_view::npos || item.substr (0, colon) != std::to_string (id))
-				return {};
+			if (id <= 0 || colon == std::string_view::npos || item.substr (0, colon) != std::to_string (id)) return { };
 			const auto status = item.substr (colon + 1);
-			if (status != "accepted" && status != "unchanged" && status != "missing"
-				&& status != "busy" && status != "blocked" && status != "unknown") return {};
+			if (status != "accepted" && status != "unchanged" && status != "missing" && status != "busy"
+				&& status != "blocked" && status != "unknown")
+				return { };
 			result.emplace_back (id, status);
 		}
-		if (!input.empty ()) return {};
+		if (!input.empty ()) return { };
 		return result;
 	}
 
 	/// Stable IPC tokens shared by the parser and keyboard navigation.
-	inline constexpr std::array<std::string_view, 9> RouterFilters {
-		"all", "ff", "v4", "v6", "reachable", "family", "fast", "legacy", "modern"
-	};
-	inline constexpr std::array<std::string_view, 7> LeaseFilters {
-		"all", "valid", "expired", "ls1", "ls2", "encrypted", "meta"
-	};
+	inline constexpr std::array<std::string_view, 9> RouterFilters { "all", "ff", "v4", "v6", "reachable", "family",
+		"fast", "legacy", "modern" };
+	inline constexpr std::array<std::string_view, 7> LeaseFilters { "all", "valid", "expired", "ls1", "ls2",
+		"encrypted", "meta" };
 
 	/// Router queries may refine a capability with identity key
 	/// types. The numeric values are I2P identity codes, independent
 	/// of transport versions or local provider support.
 	struct RouterFilter
 	{
-		inline static constexpr std::array<std::string_view, 10> signatures {
-			"*", "7", "0", "1", "2", "3", "8", "9", "10", "11"
-		};
-		inline static constexpr std::array<std::string_view, 7> encryption {
-			"*", "4", "0", "1", "5", "6", "7"
-		};
+		inline static constexpr std::array<std::string_view, 10> signatures { "*", "7", "0", "1", "2", "3", "8", "9",
+			"10", "11" };
+		inline static constexpr std::array<std::string_view, 7> encryption { "*", "4", "0", "1", "5", "6", "7" };
 		std::string_view capability = "all";
 		int signature = -1, crypto = -1;
 
@@ -1369,22 +1367,23 @@ namespace tui
 			RouterFilter result;
 			const auto split = filter.find (':');
 			const auto cap = std::ranges::find (RouterFilters, filter.substr (0, split));
-			if (cap == RouterFilters.end ()) return {};
+			if (cap == RouterFilters.end ()) return { };
 			result.capability = *cap;
 			if (split == filter.npos) return result;
 			filter.remove_prefix (split + 1);
 			const auto colon = filter.find (':');
-			if (colon == filter.npos) return {};
+			if (colon == filter.npos) return { };
 			const auto decode = [] (const auto & values, std::string_view token, int & output)
 			{
 				if (token == "*") return true;
 				if (std::ranges::find (values, token) == values.end ()) return false;
 				const auto end = token.data () + token.size ();
 				auto [ptr, error] = std::from_chars (token.data (), end, output);
-				return error == std::errc {} && ptr == end;
+				return error == std::errc { } && ptr == end;
 			};
-			if (!decode (signatures, filter.substr (0, colon), result.signature) ||
-				!decode (encryption, filter.substr (colon + 1), result.crypto)) return {};
+			if (!decode (signatures, filter.substr (0, colon), result.signature)
+				|| !decode (encryption, filter.substr (colon + 1), result.crypto))
+				return { };
 			return result;
 		}
 
@@ -1421,10 +1420,8 @@ namespace tui
 	inline bool AddressHostName (std::string_view value)
 	{
 		if (value.size () < 5 || value.size () > MAX_ADDRESS_ADD_NAME_LENGTH) return false;
-		const auto lower = [] (char ch) noexcept
-		{
-			return ch >= 'A' && ch <= 'Z' ? static_cast<char> (ch - 'A' + 'a') : ch;
-		};
+		const auto lower
+			= [] (char ch) noexcept { return ch >= 'A' && ch <= 'Z' ? static_cast<char> (ch - 'A' + 'a') : ch; };
 		const auto size = value.size ();
 		if (value[size - 4] != '.' || lower (value[size - 3]) != 'i' || value[size - 2] != '2'
 			|| lower (value[size - 1]) != 'p')
@@ -1439,16 +1436,15 @@ namespace tui
 			const auto end = dot == std::string_view::npos ? core.size () : dot;
 			last = dot == std::string_view::npos;
 			const auto label = core.substr (start, end - start);
-			if (label.empty () || label.size () > 63 || label.front () == '-' || label.back () == '-')
-				return false;
+			if (label.empty () || label.size () > 63 || label.front () == '-' || label.back () == '-') return false;
 			for (const auto ch : label)
 			{
 				const auto folded = lower (ch);
 				if (!((folded >= 'a' && folded <= 'z') || (folded >= '0' && folded <= '9') || folded == '-'))
 					return false;
 			}
-			bool punycode = label.size () >= 4 && lower (label[0]) == 'x' && lower (label[1]) == 'n'
-				&& label[2] == '-' && label[3] == '-';
+			bool punycode = label.size () >= 4 && lower (label[0]) == 'x' && lower (label[1]) == 'n' && label[2] == '-'
+				&& label[3] == '-';
 			if (!punycode && label.find ("--") != std::string_view::npos) return false;
 			if (last) break;
 			start = dot + 1;
@@ -1457,15 +1453,12 @@ namespace tui
 		std::string normalized;
 		normalized.reserve (core.size ());
 		for (const auto ch : core) normalized.push_back (lower (ch));
-		if (normalized == "b32" || normalized.ends_with (".b32") || normalized.ends_with (".b33"))
-			return false;
+		if (normalized == "b32" || normalized.ends_with (".b32") || normalized.ends_with (".b33")) return false;
 		const auto lastDot = normalized.rfind ('.');
 		const auto finalLabel = lastDot == std::string::npos ? normalized : normalized.substr (lastDot + 1);
 		if (finalLabel.size () == 52) return false;
-		const auto reserved = [] (std::string_view label)
-		{
-			return label == "proxy" || label == "router" || label == "console";
-		};
+		const auto reserved
+			= [] (std::string_view label) { return label == "proxy" || label == "router" || label == "console"; };
 		if (reserved (normalized)) return false;
 		const std::array<std::string_view, 3> reservedSuffixes { ".proxy", ".router", ".console" };
 		for (const auto suffix : reservedSuffixes)
@@ -1476,7 +1469,7 @@ namespace tui
 	/// Lowercase hex preserves document line endings on one IPC line.
 	inline std::string EncodeHostsPart (std::string_view bytes)
 	{
-		if (bytes.empty () || bytes.size () > 448) return {};
+		if (bytes.empty () || bytes.size () > 448) return { };
 		constexpr std::string_view digits = "0123456789abcdef";
 		std::string result;
 		result.reserve (2 * bytes.size ());
@@ -1499,7 +1492,7 @@ namespace tui
 	inline std::string EncodeAddressNote (std::string_view text)
 	{
 		if (text.empty ()) return "*";
-		if (text.size () > 255) return {};
+		if (text.size () > 255) return { };
 		constexpr std::string_view digits = "0123456789abcdef";
 		std::string token;
 		token.reserve (2 * text.size ());
@@ -1515,7 +1508,7 @@ namespace tui
 	/// Decode framing only. The address book enforces UTF-8 policy.
 	inline std::optional<std::string> DecodeAddressNote (std::string_view token)
 	{
-		if (token == "*") return std::string {};
+		if (token == "*") return std::string { };
 		if (token.empty () || token.size () > 510 || token.size () % 2) return std::nullopt;
 		constexpr std::string_view digits = "0123456789abcdef";
 		std::string text;
@@ -1604,7 +1597,8 @@ namespace tui
 			const auto hash = detail::NextToken (rest);
 			if ((hash.size () != 43 && hash.size () != 44) || (hash.size () == 44 && hash.back () != '=')
 				|| hash.substr (0, 43).find_first_not_of (
-					"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-~+/") != hash.npos)
+					   "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-~+/")
+					!= hash.npos)
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid router hash" });
 			request.type = RequestType::NetDbBanStatus;
 			request.argument = hash;
@@ -1617,10 +1611,10 @@ namespace tui
 			const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
 			const bool routers = directory == "routers";
 			const auto filters = DirectoryFilters (routers);
-			if ((!routers && directory != "leases") || !offset || !revision || *offset >= 8192
-				|| *offset % 200 || (*offset && !*revision)
+			if ((!routers && directory != "leases") || !offset || !revision || *offset >= 8192 || *offset % 200
+				|| (*offset && !*revision)
 				|| (routers ? !RouterFilter::Parse (filter)
-					: std::find (filters.begin (), filters.end (), filter) == filters.end ()))
+							: std::find (filters.begin (), filters.end (), filter) == filters.end ()))
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid directory page" });
 			request.type = routers ? RequestType::NetDbRouters : RequestType::NetDbLeaseSets;
 			request.limit = MAX_NETDB_RECORDS_PER_REQUEST;
@@ -1669,8 +1663,8 @@ namespace tui
 		{
 			auto revision = detail::ParseUnsigned (detail::NextToken (rest));
 			auto offset = detail::ParseUnsigned (detail::NextToken (rest));
-			if (!revision || !*revision || *revision > std::numeric_limits<int32_t>::max () ||
-				!offset || *offset > 2048)
+			if (!revision || !*revision || *revision > std::numeric_limits<int32_t>::max () || !offset
+				|| *offset > 2048)
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid tunnel report page" });
 			request.type = RequestType::TunnelReport;
 			request.adminValue = static_cast<uint32_t> (*revision);
@@ -1704,8 +1698,7 @@ namespace tui
 			{
 				const auto ticket = detail::NextToken (rest);
 				if (!TunnelTicket (ticket))
-					return i2p::unexpected (
-						ProtocolError { ErrorCode::BadArgument, "invalid service ticket" });
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid service ticket" });
 				auto trailing = detail::RejectTrailing (rest);
 				if (trailing) return i2p::unexpected (*trailing);
 				request.identityArtSubject = IdentityArtSubject::Service;
@@ -1713,8 +1706,7 @@ namespace tui
 			}
 			else
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument,
-					icon ? "identity icon expects router or service"
-						: "identity art expects router or service" });
+					icon ? "identity icon expects router or service" : "identity art expects router or service" });
 			request.type = icon ? RequestType::IdentityIcon : RequestType::IdentityArt;
 		}
 		else if (command == "LOGS")
@@ -1764,8 +1756,10 @@ namespace tui
 			request.argument = std::string (key);
 			request.argument2 = std::string (value);
 		}
-		else if (command == "ACCESS-LIST") request.type = RequestType::AccessList;
-		else if (command == "ACCESS-PREPARE") request.type = RequestType::AccessPrepare;
+		else if (command == "ACCESS-LIST")
+			request.type = RequestType::AccessList;
+		else if (command == "ACCESS-PREPARE")
+			request.type = RequestType::AccessPrepare;
 		else if (command == "TRUST")
 		{
 			request.type = RequestType::Trust;
@@ -1792,8 +1786,10 @@ namespace tui
 			const auto mode = detail::NextToken (rest);
 			const auto prefix = detail::NextToken (rest);
 			if ((source != "a" && source != "u" && source != "f") || (mode != "all" && mode != "primary")
-				|| prefix.empty () || prefix.size () > 255 || (prefix != "*" &&
-				prefix.find_first_not_of ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != prefix.npos))
+				|| prefix.empty () || prefix.size () > 255
+				|| (prefix != "*"
+					&& prefix.find_first_not_of ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
+						!= prefix.npos))
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid export filter" });
 			request.type = RequestType::HostsExport;
 			if (prefix != "*") request.argument = prefix;
@@ -1850,12 +1846,14 @@ namespace tui
 			const auto after = detail::NextToken (rest);
 			auto valid = [] (std::string_view label)
 			{
-				return label == "*" || (!label.empty () && label.size () <= 255 &&
-					label.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_") == label.npos);
+				return label == "*"
+					|| (!label.empty () && label.size () <= 255
+						&& label.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")
+							== label.npos);
 			};
-			if ((source != "a" && source != "f" && source != "u" &&
-				!(source == "p" && command == "ADDRESS-FIND" && prefix.size () <= 67 && after.size () <= 67)) || !valid (prefix) ||
-				!revision || !valid (after) || (!*revision && after != "*"))
+			if ((source != "a" && source != "f" && source != "u"
+					&& !(source == "p" && command == "ADDRESS-FIND" && prefix.size () <= 67 && after.size () <= 67))
+				|| !valid (prefix) || !revision || !valid (after) || (!*revision && after != "*"))
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid address search" });
 			const bool aliases = command == "ADDRESS-ALIASES";
 			if (aliases && !AddressLabel (prefix))
@@ -1893,8 +1891,7 @@ namespace tui
 			request.limit = MAX_ADDRESS_CONFLICT_RECORDS_PER_REQUEST;
 			if (!rest.empty ())
 			{
-				auto limit = detail::ParseLimit (
-					detail::NextToken (rest), MAX_ADDRESS_CONFLICT_RECORDS_PER_REQUEST);
+				auto limit = detail::ParseLimit (detail::NextToken (rest), MAX_ADDRESS_CONFLICT_RECORDS_PER_REQUEST);
 				if (!limit) return i2p::unexpected (limit.error ());
 				request.limit = *limit;
 			}
@@ -1974,8 +1971,8 @@ namespace tui
 				const auto component = detail::NextToken (rest);
 				const auto level = detail::NextToken (rest);
 				const auto seconds = detail::ParseUnsigned (detail::NextToken (rest));
-				if (component.size () != 1 || component[0] < '0' || component[0] > '7'
-					|| level.size () != 1 || level[0] < '3' || level[0] > '5' || !seconds || *seconds > 900)
+				if (component.size () != 1 || component[0] < '0' || component[0] > '7' || level.size () != 1
+					|| level[0] < '3' || level[0] > '5' || !seconds || *seconds > 900)
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid diagnostic window" });
 				request.adminValue = static_cast<uint32_t> (component[0] - '0') * 10000u
 					+ static_cast<uint32_t> (level[0] - '0') * 1000u + static_cast<uint32_t> (*seconds);
@@ -2131,8 +2128,8 @@ namespace tui
 				request.argument = detail::NextToken (rest);
 				if (!TunnelTicket (request.argument))
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid listener ticket" });
-				request.type = action == "TUNNEL-TLS-APPLY"
-					? RequestType::AdminListenerTLSApply : RequestType::AdminListenerTLSPreview;
+				request.type = action == "TUNNEL-TLS-APPLY" ? RequestType::AdminListenerTLSApply
+															: RequestType::AdminListenerTLSPreview;
 			}
 			else if (action == "TUNNEL-BATCH")
 			{
@@ -2159,7 +2156,8 @@ namespace tui
 				request.argument = draft;
 				request.type = action == "TUNNEL-SAVE" ? RequestType::AdminSaveTunnel : RequestType::AdminRetireTunnel;
 			}
-			else if (action == "TUNNEL-PREVIEW") request.type = RequestType::AdminPreviewTunnels;
+			else if (action == "TUNNEL-PREVIEW")
+				request.type = RequestType::AdminPreviewTunnels;
 			else if (action == "TUNNEL-APPLY")
 			{
 				auto revision = detail::ParseUnsigned (detail::NextToken (rest));
@@ -2235,8 +2233,8 @@ namespace tui
 				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
 				const auto mode = detail::NextToken (rest);
 				const auto name = detail::NextToken (rest);
-				if (!revision || !*revision || (mode != "strict" && mode != "shadow") ||
-					!detail::IsSafeAdminText (name, MAX_ADDRESS_ADD_NAME_LENGTH))
+				if (!revision || !*revision || (mode != "strict" && mode != "shadow")
+					|| !detail::IsSafeAdminText (name, MAX_ADDRESS_ADD_NAME_LENGTH))
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid private binding" });
 				request.type = RequestType::AdminPrivateBinding;
 				request.pageRevision = *revision;
@@ -2245,9 +2243,11 @@ namespace tui
 				if (action == "PRIVATE-BIND")
 				{
 					const auto value = detail::NextToken (rest);
-					if (value.size () < 516 || value.size () > 616 ||
-						value.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-~=") != value.npos)
-						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid private destination" });
+					if (value.size () < 516 || value.size () > 616
+						|| value.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-~=")
+							!= value.npos)
+						return i2p::unexpected (
+							ProtocolError { ErrorCode::BadArgument, "invalid private destination" });
 					request.argument2 = value;
 				}
 			}
@@ -2273,10 +2273,11 @@ namespace tui
 				const auto choice = detail::NextToken (rest);
 				const auto valid = [] (std::string_view hash)
 				{
-					return hash.size () == 52 && hash.find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") == hash.npos;
+					return hash.size () == 52
+						&& hash.find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") == hash.npos;
 				};
-				if (!detail::IsSafeAdminText (name, MAX_ADDRESS_NAME_LENGTH)
-					|| !valid (current) || !valid (choice) || current == choice)
+				if (!detail::IsSafeAdminText (name, MAX_ADDRESS_NAME_LENGTH) || !valid (current) || !valid (choice)
+					|| current == choice)
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid address choice" });
 				request.type = RequestType::AdminAddressChoice;
 				request.argument = name;
@@ -2299,8 +2300,8 @@ namespace tui
 				request.argument = name;
 				request.argument2 = offered;
 			}
-			else if (action == "ADDRESS-ADD" || action == "ADDRESS-REPLACE" || action == "ADDRESS-CAS" || action == "ADDRESS-REMOVE"
-				|| action == "ADDRESS-BLOCK" || action == "ADDRESS-UNBLOCK")
+			else if (action == "ADDRESS-ADD" || action == "ADDRESS-REPLACE" || action == "ADDRESS-CAS"
+				|| action == "ADDRESS-REMOVE" || action == "ADDRESS-BLOCK" || action == "ADDRESS-UNBLOCK")
 			{
 				if (action == "ADDRESS-CAS")
 				{
@@ -2309,7 +2310,8 @@ namespace tui
 						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid address revision" });
 					request.pageRevision = *revision;
 				}
-				const bool changesDestination = action == "ADDRESS-ADD" || action == "ADDRESS-REPLACE" || action == "ADDRESS-CAS";
+				const bool changesDestination
+					= action == "ADDRESS-ADD" || action == "ADDRESS-REPLACE" || action == "ADDRESS-CAS";
 				const auto name = detail::NextToken (rest);
 				if (!detail::IsSafeAdminText (
 						name, changesDestination ? MAX_ADDRESS_ADD_NAME_LENGTH : MAX_ADDRESS_NAME_LENGTH))
@@ -2437,11 +2439,11 @@ namespace tui
 					if (!index || *index >= 10000 || split == std::string_view::npos || split + 2 != item.size ()
 						|| item.back () < '0' || item.back () > '2'
 						|| request.filePriorities.size () >= (request.fileFolder ? 1u : 128u)
-						|| std::ranges::any_of (request.filePriorities,
-							[&] (const auto & entry) { return entry.first == *index; }))
+						|| std::ranges::any_of (
+							request.filePriorities, [&] (const auto & entry) { return entry.first == *index; }))
 						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid file selection" });
-					request.filePriorities.emplace_back (static_cast<uint32_t> (*index),
-						static_cast<uint32_t> (item.back () - '0'));
+					request.filePriorities.emplace_back (
+						static_cast<uint32_t> (*index), static_cast<uint32_t> (item.back () - '0'));
 				} while (!rest.empty ());
 			}
 			else if (command == "TORRENT-TRACKER-EDIT")
@@ -2454,8 +2456,7 @@ namespace tui
 				if (!*id || !revision || !*revision || !slot || *slot > 512 || !tier || *tier > 512
 					|| (action != "0" && action != "1" && action != "2")
 					|| (action == "2" && (!*slot || *tier || !address.empty ()))
-					|| (address.empty () && (!*slot || (action == "0" && !*tier)))
-					|| address.size () > 2048)
+					|| (address.empty () && (!*slot || (action == "0" && !*tier))) || address.size () > 2048)
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid tracker edit" });
 				request.type = RequestType::TorrentEditTracker;
 				request.pageRevision = *revision;
@@ -2471,9 +2472,9 @@ namespace tui
 				const auto action = detail::NextToken (rest);
 				if (!*id || !revision || !*revision
 					|| (action != "sequence-on" && action != "sequence-off" && action != "history-on"
-						&& action != "history-off" && action != "history-clear"
-						&& action != "web-on" && action != "web-off" && action != "web-select"
-						&& action != "rating" && action != "comment-view"))
+						&& action != "history-off" && action != "history-clear" && action != "web-on"
+						&& action != "web-off" && action != "web-select" && action != "rating"
+						&& action != "comment-view"))
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid transfer policy" });
 				request.type = RequestType::TorrentPolicy;
 				request.argument = action;
@@ -2510,8 +2511,8 @@ namespace tui
 				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
 				if ((section != "list" && section != "files" && section != "peers" && section != "trackers"
 						&& section != "web")
-					|| (section == "list") != (*id == 0) || !offset || *offset > 2147483647
-					|| !limit || !*limit || *limit > 16 || !revision || (*offset && !*revision))
+					|| (section == "list") != (*id == 0) || !offset || *offset > 2147483647 || !limit || !*limit
+					|| *limit > 16 || !revision || (*offset && !*revision))
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid page" });
 				request.type = RequestType::TorrentPage;
 				request.argument = section;
@@ -2526,7 +2527,8 @@ namespace tui
 					if (!cursor || (*cursor ? !*revision : (*revision || *offset))
 						|| (order != "id" && order != "name" && order != "size" && order != "status"
 							&& order != "progress" && order != "ratio" && order != "down" && order != "up"
-							&& order != "peers") || (direction != "asc" && direction != "desc"))
+							&& order != "peers")
+						|| (direction != "asc" && direction != "desc"))
 						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid list cursor" });
 					request.listCursor = *cursor;
 					request.listOrder = order;
@@ -2553,8 +2555,7 @@ namespace tui
 				request.argument = std::to_string (*index) + " " + std::to_string (*priority);
 			}
 		}
-		else if (command == "TORRENT-FETCH" || command == "TORRENT-FETCH-CANCEL"
-			|| command == "TORRENT-FETCH-CONFIRM")
+		else if (command == "TORRENT-FETCH" || command == "TORRENT-FETCH-CANCEL" || command == "TORRENT-FETCH-CONFIRM")
 		{
 			const auto tunnel = detail::ParseIndex (detail::NextToken (rest));
 			const auto job = detail::ParseUnsigned (detail::NextToken (rest));
@@ -2572,7 +2573,7 @@ namespace tui
 			}
 			else
 				request.type = command == "TORRENT-FETCH-CANCEL" ? RequestType::TorrentFetchCancel
-																  : RequestType::TorrentFetchConfirm;
+																 : RequestType::TorrentFetchConfirm;
 		}
 		else if (command == "TORRENT-INBOX")
 		{
@@ -2605,7 +2606,8 @@ namespace tui
 			request.type = RequestType::TorrentCatalog;
 			request.tunnelIndex = *tunnel;
 			request.pageRevision = *revision;
-			if (action == "reset") request.argument = action;
+			if (action == "reset")
+				request.argument = action;
 			else if (action == "remove")
 			{
 				const auto index = detail::ParseUnsigned (detail::NextToken (rest));
@@ -2634,7 +2636,8 @@ namespace tui
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid catalog endpoint" });
 				request.argument.append (url);
 			}
-			else return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid catalog action" });
+			else
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid catalog action" });
 		}
 		else if (command == "TORRENT-IDLE")
 		{
@@ -2654,8 +2657,9 @@ namespace tui
 			const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
 			const auto action = detail::NextToken (rest);
 			const auto minutes = detail::ParseUnsigned (action);
-			if (!tunnel || !revision || !*revision || (action != "pause" && action != "history-on"
-				&& action != "history-off" && (!minutes || *minutes > 1440)))
+			if (!tunnel || !revision || !*revision
+				|| (action != "pause" && action != "history-on" && action != "history-off"
+					&& (!minutes || *minutes > 1440)))
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid startup policy" });
 			request.type = RequestType::TorrentStartup;
 			request.tunnelIndex = *tunnel;
@@ -2676,8 +2680,8 @@ namespace tui
 			const auto download = detail::ParseUnsigned (detail::NextToken (rest));
 			const auto upload = detail::ParseUnsigned (detail::NextToken (rest));
 			const auto slots = detail::ParseUnsigned (detail::NextToken (rest));
-			if (!index || !download || !upload || !slots || *download > 1048576 || *upload > 1048576
-				|| !*slots || *slots > 200)
+			if (!index || !download || !upload || !slots || *download > 1048576 || *upload > 1048576 || !*slots
+				|| *slots > 200)
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid transfer limits" });
 			request.type = RequestType::TorrentLimits;
 			request.tunnelIndex = *index;
@@ -2717,11 +2721,9 @@ namespace tui
 			|| command == "TORRENT-TRACKER-REMOVE" || command == "TORRENT-COMMENTS" || command == "TORRENT-COMMENT-ADD"
 			|| command == "TORRENT-COMMENT-HIDE" || command == "TORRENT-COMMENT-UNHIDE"
 			|| command == "TORRENT-FILE-PRIORITY" || command == "TORRENT-META-COMMENT"
-			|| command == "TORRENT-META-CREATED-BY" || command == "TORRENT-CREATE-V1"
-			|| command == "TORRENT-CREATE-V2" || command == "TORRENT-CREATE-V3" || command == "TORRENT-CREATE-CANCEL"
-			|| command == "TORRENT-CREATE"
-			|| command == "TORRENT-ADD-FILE"
-			|| command == "TORRENT-SESSION" || command == "TORRENT-DHT")
+			|| command == "TORRENT-META-CREATED-BY" || command == "TORRENT-CREATE-V1" || command == "TORRENT-CREATE-V2"
+			|| command == "TORRENT-CREATE-V3" || command == "TORRENT-CREATE-CANCEL" || command == "TORRENT-CREATE"
+			|| command == "TORRENT-ADD-FILE" || command == "TORRENT-SESSION" || command == "TORRENT-DHT")
 		{
 			if (rest.empty ())
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "missing tunnel index" });
@@ -2832,11 +2834,11 @@ namespace tui
 				}
 				if (request.type == RequestType::TorrentCreateV2 || request.type == RequestType::TorrentCreateV3)
 				{
-					auto comment = detail::DecodeMetainfoHex (
-						detail::NextToken (rest), MAX_TORRENT_CREATE_COMMENT_BYTES);
+					auto comment
+						= detail::DecodeMetainfoHex (detail::NextToken (rest), MAX_TORRENT_CREATE_COMMENT_BYTES);
 					if (!comment) return i2p::unexpected (comment.error ());
-					auto createdBy = detail::DecodeMetainfoHex (
-						detail::NextToken (rest), MAX_TORRENT_CREATE_CREATED_BY_BYTES);
+					auto createdBy
+						= detail::DecodeMetainfoHex (detail::NextToken (rest), MAX_TORRENT_CREATE_CREATED_BY_BYTES);
 					if (!createdBy) return i2p::unexpected (createdBy.error ());
 					request.createComment = std::move (*comment);
 					request.createCreatedBy = std::move (*createdBy);
@@ -2844,10 +2846,8 @@ namespace tui
 				if (request.type == RequestType::TorrentCreateV3)
 				{
 					auto webCount = detail::ParseUnsigned (detail::NextToken (rest));
-					if (!webCount || *webCount > MAX_TORRENT_CREATE_WEB_SEEDS
-						|| (request.createPrivate && *webCount))
-						return i2p::unexpected (
-							ProtocolError { ErrorCode::BadArgument, "invalid creation web seeds" });
+					if (!webCount || *webCount > MAX_TORRENT_CREATE_WEB_SEEDS || (request.createPrivate && *webCount))
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid creation web seeds" });
 					for (uint64_t webIndex = 0; webIndex < *webCount; ++webIndex)
 					{
 						auto webToken = detail::NextToken (rest);
@@ -2914,8 +2914,7 @@ namespace tui
 				{
 					auto mode = detail::ParseRestOfLine (rest);
 					if (!mode || (*mode != "ON" && *mode != "OFF"))
-						return i2p::unexpected (
-							ProtocolError { ErrorCode::BadArgument, "expected ON or OFF" });
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "expected ON or OFF" });
 					request.argument = std::move (*mode);
 					rest = { };
 				}
@@ -2923,8 +2922,7 @@ namespace tui
 				{
 					const auto rating = detail::ParseUnsigned (detail::NextToken (rest));
 					if (!rating || *rating > 5)
-						return i2p::unexpected (
-							ProtocolError { ErrorCode::BadArgument, "invalid comment rating" });
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid comment rating" });
 					const auto commentSeparator = rest.find ('|');
 					if (commentSeparator == std::string_view::npos)
 						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "expected owner|text" });
@@ -2943,7 +2941,8 @@ namespace tui
 					request.argument.append (text);
 					rest = { };
 				}
-				else if (request.type == RequestType::TorrentCommentHide || request.type == RequestType::TorrentCommentUnhide)
+				else if (request.type == RequestType::TorrentCommentHide
+					|| request.type == RequestType::TorrentCommentUnhide)
 				{
 					const auto token = detail::NextToken (rest);
 					const auto commentId = detail::ParseUnsigned (token);
@@ -2954,7 +2953,8 @@ namespace tui
 					request.argument = std::to_string (*commentId);
 					rest = { };
 				}
-				else if (request.type == RequestType::TorrentAddTracker || request.type == RequestType::TorrentRemoveTracker
+				else if (request.type == RequestType::TorrentAddTracker
+					|| request.type == RequestType::TorrentRemoveTracker
 					|| request.type == RequestType::TorrentFilePriority
 					|| request.type == RequestType::TorrentSetComment
 					|| request.type == RequestType::TorrentSetCreatedBy)
@@ -3002,8 +3002,7 @@ namespace tui
 	 * per-connection request cap) and clears the accumulator.
 	 */
 	template <typename OnLine>
-	inline RequestLineFeed FeedRequestLines (
-		std::string & pending, std::string_view chunk, OnLine && onLine)
+	inline RequestLineFeed FeedRequestLines (std::string & pending, std::string_view chunk, OnLine && onLine)
 	{
 		if (!chunk.empty ()) pending.append (chunk.data (), chunk.size ());
 		for (;;)
@@ -3143,8 +3142,8 @@ namespace tui
 		for (const char ch : name)
 		{
 			const auto value = static_cast<unsigned char> (ch);
-			if ((value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z')
-				|| (value >= '0' && value <= '9') || value == '.' || value == '_' || value == '-')
+			if ((value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z') || (value >= '0' && value <= '9')
+				|| value == '.' || value == '_' || value == '-')
 				continue;
 			return false;
 		}
@@ -3316,8 +3315,7 @@ namespace tui
 		AppendField (payload, "art.subject", IdentityArtSubjectName (subject));
 		AppendField (payload, "art.identity", identity);
 		AppendField (payload, "art.count", IDENTITY_ART_LINE_COUNT);
-		for (size_t i = 0; i < lines.size (); ++i)
-			AppendField (payload, "art.line." + std::to_string (i), lines[i]);
+		for (size_t i = 0; i < lines.size (); ++i) AppendField (payload, "art.line." + std::to_string (i), lines[i]);
 		if (payload.size () > IDENTITY_ART_MAX_RESPONSE_BYTES) return std::nullopt;
 		return payload;
 	}
@@ -3347,9 +3345,12 @@ namespace tui
 			if (name == "art.subject")
 			{
 				if (haveSubject) return std::nullopt;
-				if (value == "router") result.subject = IdentityArtSubject::Router;
-				else if (value == "service") result.subject = IdentityArtSubject::Service;
-				else return std::nullopt;
+				if (value == "router")
+					result.subject = IdentityArtSubject::Router;
+				else if (value == "service")
+					result.subject = IdentityArtSubject::Service;
+				else
+					return std::nullopt;
 				haveSubject = true;
 			}
 			else if (name == "art.identity")
@@ -3378,8 +3379,7 @@ namespace tui
 			else
 				return std::nullopt;
 		}
-		if (!haveSubject || !haveIdentity || !haveCount || fields != IDENTITY_ART_LINE_COUNT + 3)
-			return std::nullopt;
+		if (!haveSubject || !haveIdentity || !haveCount || fields != IDENTITY_ART_LINE_COUNT + 3) return std::nullopt;
 		for (const bool seen : haveLine)
 			if (!seen) return std::nullopt;
 		if (!IdentityArtResponse::ValidIdentity (result.subject, result.identity)) return std::nullopt;
@@ -3447,8 +3447,7 @@ namespace tui
 	{
 		constexpr char HEX_DIGITS[] = "0123456789abcdef";
 		std::string text (6, '0');
-		for (size_t i = 0; i < 6; ++i)
-			text[5 - i] = HEX_DIGITS[(color >> (4 * i)) & 0x0fu];
+		for (size_t i = 0; i < 6; ++i) text[5 - i] = HEX_DIGITS[(color >> (4 * i)) & 0x0fu];
 		return text;
 	}
 
@@ -3471,8 +3470,7 @@ namespace tui
 	}
 
 	// Canonical unsigned decimal without leading zeros or signs.
-	inline std::optional<uint32_t> ParseIdentityIconDecimal (
-		std::string_view text, uint32_t maximum) noexcept
+	inline std::optional<uint32_t> ParseIdentityIconDecimal (std::string_view text, uint32_t maximum) noexcept
 	{
 		if (text.empty () || text.size () > 10) return std::nullopt;
 		if (text.size () > 1 && text.front () == '0') return std::nullopt;
@@ -3495,8 +3493,8 @@ namespace tui
 		{
 			if (count >= tokens.size ()) return std::nullopt;
 			const auto comma = value.find (',', offset);
-			const auto token = comma == std::string_view::npos
-				? value.substr (offset) : value.substr (offset, comma - offset);
+			const auto token
+				= comma == std::string_view::npos ? value.substr (offset) : value.substr (offset, comma - offset);
 			if (token.empty ()) return std::nullopt;
 			tokens[count++] = token;
 			if (comma == std::string_view::npos) break;
@@ -3508,10 +3506,9 @@ namespace tui
 		const auto rotation = ParseIdentityIconDecimal (tokens[1], 3);
 		const auto invert = ParseIdentityIconDecimal (tokens[2], 1);
 		const auto stroked = ParseIdentityIconDecimal (tokens[3], 1);
-		const auto vertexCount = ParseIdentityIconDecimal (tokens[4],
-			static_cast<uint32_t> (IDENTITY_ICON_MAX_VERTICES));
-		if (!type || !rotation || !invert || !stroked || !vertexCount || *vertexCount < 3)
-			return std::nullopt;
+		const auto vertexCount
+			= ParseIdentityIconDecimal (tokens[4], static_cast<uint32_t> (IDENTITY_ICON_MAX_VERTICES));
+		if (!type || !rotation || !invert || !stroked || !vertexCount || *vertexCount < 3) return std::nullopt;
 		if (count != 5 + static_cast<size_t> (*vertexCount)) return std::nullopt;
 		IdentityIconPatch patch;
 		patch.type = static_cast<uint8_t> (*type);
@@ -3539,8 +3536,7 @@ namespace tui
 		for (size_t i = 0; i < patch.vertexCount; ++i)
 		{
 			const auto & point = patch.vertices[i];
-			if (point.x > IDENTITY_ICON_MAX_COORDINATE || point.y > IDENTITY_ICON_MAX_COORDINATE)
-				return false;
+			if (point.x > IDENTITY_ICON_MAX_COORDINATE || point.y > IDENTITY_ICON_MAX_COORDINATE) return false;
 		}
 		return true;
 	}
@@ -3550,10 +3546,8 @@ namespace tui
 	/// inconsistent stroke state.
 	inline std::optional<std::string> EncodeIdentityIconPayload (const IdentityIconResponse & response)
 	{
-		if (!IdentityArtResponse::ValidIdentity (response.subject, response.identity))
-			return std::nullopt;
-		if (response.size < IDENTITY_ICON_MIN_SIZE || response.size > IDENTITY_ICON_MAX_SIZE)
-			return std::nullopt;
+		if (!IdentityArtResponse::ValidIdentity (response.subject, response.identity)) return std::nullopt;
+		if (response.size < IDENTITY_ICON_MIN_SIZE || response.size > IDENTITY_ICON_MAX_SIZE) return std::nullopt;
 		if (!ValidIdentityIconColor (response.foreground) || !ValidIdentityIconColor (response.background)
 			|| !ValidIdentityIconColor (response.strokeColor))
 			return std::nullopt;
@@ -3568,18 +3562,21 @@ namespace tui
 		AppendField (payload, "icon.foreground", IdentityIconColorText (response.foreground));
 		AppendField (payload, "icon.background", IdentityIconColorText (response.background));
 		AppendField (payload, "icon.stroke", response.hasStroke ? "1" : "0");
-		if (response.hasStroke)
-			AppendField (payload, "icon.strokecolor", IdentityIconColorText (response.strokeColor));
+		if (response.hasStroke) AppendField (payload, "icon.strokecolor", IdentityIconColorText (response.strokeColor));
 		for (size_t row = 0; row < 3; ++row)
 		{
 			for (size_t column = 0; column < 3; ++column)
 			{
 				const auto & patch = response.patches[row][column];
 				std::string text = std::to_string (patch.type);
-				text += ','; text += std::to_string (patch.rotation);
-				text += ','; text += (patch.invert ? "1" : "0");
-				text += ','; text += (patch.stroked ? "1" : "0");
-				text += ','; text += std::to_string (patch.vertexCount);
+				text += ',';
+				text += std::to_string (patch.rotation);
+				text += ',';
+				text += (patch.invert ? "1" : "0");
+				text += ',';
+				text += (patch.stroked ? "1" : "0");
+				text += ',';
+				text += std::to_string (patch.vertexCount);
 				for (size_t i = 0; i < patch.vertexCount; ++i)
 				{
 					text += ',';
@@ -3598,8 +3595,7 @@ namespace tui
 	/// are validated before a result is returned.
 	inline std::optional<IdentityIconResponse> ParseIdentityIconPayload (std::string_view payload)
 	{
-		if (payload.empty () || payload.size () > IDENTITY_ICON_MAX_RESPONSE_BYTES)
-			return std::nullopt;
+		if (payload.empty () || payload.size () > IDENTITY_ICON_MAX_RESPONSE_BYTES) return std::nullopt;
 		IdentityIconResponse result;
 		bool haveSubject = false, haveIdentity = false, haveSize = false;
 		bool haveForeground = false, haveBackground = false, haveStroke = false;
@@ -3619,8 +3615,7 @@ namespace tui
 				if (byte < 0x20 || byte > 0x7e) return std::nullopt;
 			}
 			const auto equals = line.find ('=');
-			if (equals == std::string_view::npos || equals == 0 || equals > MAX_FIELD_NAME)
-				return std::nullopt;
+			if (equals == std::string_view::npos || equals == 0 || equals > MAX_FIELD_NAME) return std::nullopt;
 			const auto name = line.substr (0, equals);
 			if (!ValidFieldName (name)) return std::nullopt;
 			const auto value = UnescapeValue (line.substr (equals + 1));
@@ -3629,9 +3624,12 @@ namespace tui
 			if (name == "icon.subject")
 			{
 				if (haveSubject) return std::nullopt;
-				if (value == "router") result.subject = IdentityArtSubject::Router;
-				else if (value == "service") result.subject = IdentityArtSubject::Service;
-				else return std::nullopt;
+				if (value == "router")
+					result.subject = IdentityArtSubject::Router;
+				else if (value == "service")
+					result.subject = IdentityArtSubject::Service;
+				else
+					return std::nullopt;
 				haveSubject = true;
 			}
 			else if (name == "icon.identity")
@@ -3643,14 +3641,12 @@ namespace tui
 			else if (name == "icon.size")
 			{
 				if (haveSize) return std::nullopt;
-				const auto size = ParseIdentityIconDecimal (value,
-					static_cast<uint32_t> (IDENTITY_ICON_MAX_SIZE));
+				const auto size = ParseIdentityIconDecimal (value, static_cast<uint32_t> (IDENTITY_ICON_MAX_SIZE));
 				if (!size || *size < IDENTITY_ICON_MIN_SIZE) return std::nullopt;
 				result.size = static_cast<int32_t> (*size);
 				haveSize = true;
 			}
-			else if (name == "icon.foreground" || name == "icon.background"
-				|| name == "icon.strokecolor")
+			else if (name == "icon.foreground" || name == "icon.background" || name == "icon.strokecolor")
 			{
 				const auto color = ParseIdentityIconColor (value);
 				if (!color) return std::nullopt;
@@ -3676,16 +3672,19 @@ namespace tui
 			else if (name == "icon.stroke")
 			{
 				if (haveStroke) return std::nullopt;
-				if (value == "0") result.hasStroke = false;
-				else if (value == "1") result.hasStroke = true;
-				else return std::nullopt;
+				if (value == "0")
+					result.hasStroke = false;
+				else if (value == "1")
+					result.hasStroke = true;
+				else
+					return std::nullopt;
 				haveStroke = true;
 			}
 			else if (name.starts_with ("icon.patch."))
 			{
 				const auto indexText = name.substr (11);
-				const auto index = ParseIdentityIconDecimal (
-					indexText, static_cast<uint32_t> (IDENTITY_ICON_PATCH_COUNT - 1));
+				const auto index
+					= ParseIdentityIconDecimal (indexText, static_cast<uint32_t> (IDENTITY_ICON_PATCH_COUNT - 1));
 				if (!index) return std::nullopt;
 				const auto position = static_cast<size_t> (*index);
 				if (havePatch[position]) return std::nullopt;
@@ -3697,8 +3696,8 @@ namespace tui
 			else
 				return std::nullopt;
 		}
-		if (!haveSubject || !haveIdentity || !haveSize || !haveForeground
-			|| !haveBackground || !haveStroke) return std::nullopt;
+		if (!haveSubject || !haveIdentity || !haveSize || !haveForeground || !haveBackground || !haveStroke)
+			return std::nullopt;
 		if (haveStrokeColor != result.hasStroke) return std::nullopt;
 		if (fields != IDENTITY_ICON_MIN_FIELDS + (haveStrokeColor ? 1 : 0)) return std::nullopt;
 		for (const bool seen : havePatch)
@@ -3774,8 +3773,7 @@ namespace tui
 		}
 
 		static ClockReport Parse (std::string_view synchronizedValue, std::string_view appliedMsValue,
-			std::string_view targetMsValue, std::string_view consensusValue,
-			std::string_view consensusAgeSecondsValue)
+			std::string_view targetMsValue, std::string_view consensusValue, std::string_view consensusAgeSecondsValue)
 		{
 			ClockReport report;
 			const auto synchronized = ParseBooleanField (synchronizedValue);
@@ -3791,8 +3789,7 @@ namespace tui
 			const auto consensus = ParseBooleanField (consensusValue);
 			if (consensus && *consensus)
 			{
-				if (const auto age = ParseUnsignedClamped (
-						consensusAgeSecondsValue, CLOCK_MAX_CONSENSUS_AGE_SECONDS))
+				if (const auto age = ParseUnsignedClamped (consensusAgeSecondsValue, CLOCK_MAX_CONSENSUS_AGE_SECONDS))
 				{
 					report.consensus = true;
 					report.consensusAgeSeconds = *age;
@@ -3811,8 +3808,7 @@ namespace tui
 			while (!payload.empty () && count++ < 8192)
 			{
 				const auto newline = payload.find ('\n');
-				const auto line
-					= newline == std::string_view::npos ? payload : payload.substr (0, newline);
+				const auto line = newline == std::string_view::npos ? payload : payload.substr (0, newline);
 				if (newline == std::string_view::npos)
 					payload = { };
 				else
@@ -3822,11 +3818,16 @@ namespace tui
 				if (equals == std::string_view::npos || !equals || equals > MAX_FIELD_NAME) continue;
 				const auto name = line.substr (0, equals);
 				const auto value = line.substr (equals + 1);
-				if (name == "clock.synchronized") synchronized = value;
-				else if (name == "clock.applied_ms") applied = value;
-				else if (name == "clock.target_ms") target = value;
-				else if (name == "clock.consensus") consensus = value;
-				else if (name == "clock.consensus_age_s") age = value;
+				if (name == "clock.synchronized")
+					synchronized = value;
+				else if (name == "clock.applied_ms")
+					applied = value;
+				else if (name == "clock.target_ms")
+					target = value;
+				else if (name == "clock.consensus")
+					consensus = value;
+				else if (name == "clock.consensus_age_s")
+					age = value;
 			}
 			return Parse (synchronized, applied, target, consensus, age);
 		}

@@ -175,8 +175,8 @@ static void TestControlSanitization ()
 	// rendered cells; line separators become spaces, and C0/DEL/C1 become
 	// a visible replacement in the terminal backstop.
 	const std::uint32_t directional[] = { 0x061C, 0x180E, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x202A, 0x202B,
-		0x202C, 0x202D, 0x202E, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0x206A,
-		0x206F, 0xFEFF, 0xFFF9, 0xFFFA, 0xFFFB };
+		0x202C, 0x202D, 0x202E, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0x206A, 0x206F,
+		0xFEFF, 0xFFF9, 0xFFFA, 0xFFFB };
 	for (const auto codePoint : directional)
 	{
 		assert (text::IsDirectionalOrFormatControl (codePoint));
@@ -199,8 +199,8 @@ static void TestControlSanitization ()
 		assert (text::DisplayCodePoint (codePoint) == codePoint);
 	}
 	// Adjacent boundary code points stay outside the stripped ranges.
-	for (const auto codePoint : { 0x061BU, 0x180DU, 0x200AU, 0x2010U, 0x2029U, 0x202FU, 0x2065U, 0x2070U, 0xFEFEU,
-			 0x10000U })
+	for (const auto codePoint :
+		{ 0x061BU, 0x180DU, 0x200AU, 0x2010U, 0x2029U, 0x202FU, 0x2065U, 0x2070U, 0xFEFEU, 0x10000U })
 	{
 		if (codePoint == 0x2029U) continue;
 		assert (!text::IsDirectionalOrFormatControl (codePoint));
@@ -403,8 +403,7 @@ static void TestStatusClockDetail ()
 	assert (!report.known && !report.synchronized && !report.consensus);
 	report = i2p::tui::ClockReport::ParsePayload ("clock.synchronized=0\n");
 	assert (report.known && !report.synchronized && !report.consensus);
-	report = i2p::tui::ClockReport::ParsePayload (
-		"clock.synchronized=1\nclock.applied_ms=bad\nclock.target_ms=0\n");
+	report = i2p::tui::ClockReport::ParsePayload ("clock.synchronized=1\nclock.applied_ms=bad\nclock.target_ms=0\n");
 	assert (!report.known && !report.synchronized);
 	// Detail labels use display columns, not byte counts.
 	const std::string label = "Clock offset applied / target (ms)";
@@ -415,13 +414,13 @@ static void TestStatusClockDetail ()
 
 static void TestIdentityArtPresentation ()
 {
+	using i2p::tui::EncodeIdentityArtPayload;
+	using i2p::tui::IdentityArtDisplayLine;
 	using i2p::tui::IdentityArtFits;
 	using i2p::tui::IdentityArtResponse;
 	using i2p::tui::IdentityArtSubject;
 	using i2p::tui::IdentityArtView;
 	using i2p::tui::ParseIdentityArtPayload;
-	using i2p::tui::EncodeIdentityArtPayload;
-	using i2p::tui::IdentityArtDisplayLine;
 
 	static_assert (i2p::tui::IDENTITY_ART_LINE_COUNT == 11);
 	static_assert (i2p::tui::IDENTITY_ART_LINE_COLUMNS == 19);
@@ -490,7 +489,7 @@ int main ()
 	{
 		using namespace std::chrono_literals;
 		i2p::tui::ProgressWatch observer;
-		i2p::tui::ProgressWatch::Clock::time_point start {};
+		i2p::tui::ProgressWatch::Clock::time_point start { };
 		assert (observer.Observe (start, 1, false) == "sampling");
 		for (int i = 1; i < 15; ++i)
 			assert (observer.Observe (start + i * 2s, 1, false) == (i < 5 ? "progress" : "sampler-late"));
@@ -513,8 +512,8 @@ int main ()
 	assert (HostsFilename (std::string (96, 'x') + ".txt"));
 	assert (!HostsFilename (std::string (97, 'x') + ".txt"));
 	assert (!HostsFilename (std::string ("x\0y.txt", 7)));
-	for (const auto name : { ".txt", "..", "a/hosts.txt", "a\\hosts.txt", "a:x.txt", "Com1.txt",
-		"LPT9.txt", "NUL.txt", "prn.txt", "aux.txt", "con.txt", ".hidden.txt", "a .txt" })
+	for (const auto name : { ".txt", "..", "a/hosts.txt", "a\\hosts.txt", "a:x.txt", "Com1.txt", "LPT9.txt", "NUL.txt",
+			 "prn.txt", "aux.txt", "con.txt", ".hidden.txt", "a .txt" })
 		assert (!HostsFilename (name));
 	TestColorFgbgParsing ();
 	TestKeys ();

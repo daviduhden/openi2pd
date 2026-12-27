@@ -67,9 +67,8 @@ namespace tui
 				if ((next & 0xC0) != 0x80) return static_cast<size_t> (-1);
 				cp = (cp << 6) | (next & 0x3F);
 			}
-			if ((extra == 1 && cp < 0x80) || (extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000)
-				|| cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) || cp < 0x20
-				|| (cp >= 0x7F && cp <= 0x9F))
+			if ((extra == 1 && cp < 0x80) || (extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000) || cp > 0x10FFFF
+				|| (cp >= 0xD800 && cp <= 0xDFFF) || cp < 0x20 || (cp >= 0x7F && cp <= 0x9F))
 				return static_cast<size_t> (-1);
 			units += cp >= 0x10000 ? 2 : 1;
 		}
@@ -107,8 +106,7 @@ namespace tui
 	}
 
 	/// Bytes prepended before the command text in one request line.
-	inline constexpr size_t REQUEST_LINE_PREFIX_SIZE
-		= PROTOCOL_NAME.size () + 1 + DecimalDigits (PROTOCOL_VERSION) + 1;
+	inline constexpr size_t REQUEST_LINE_PREFIX_SIZE = PROTOCOL_NAME.size () + 1 + DecimalDigits (PROTOCOL_VERSION) + 1;
 
 	/// Whether a command fits the protocol's line ceiling.
 	inline constexpr bool RequestLineFits (size_t commandSize)
@@ -119,8 +117,8 @@ namespace tui
 	/// Reconcile the selected comment page after one torrent detail
 	/// response. A non-comment `TORRENT-PAGE` response carries a default
 	/// comments slice (offset 0) and must not rewind the selected page.
-	inline int NextTorrentCommentOffset (int current, bool commentResponse, bool hasComments, uint64_t total,
-		uint64_t count, uint64_t offset)
+	inline int NextTorrentCommentOffset (
+		int current, bool commentResponse, bool hasComments, uint64_t total, uint64_t count, uint64_t offset)
 	{
 		if (!hasComments || !commentResponse) return current;
 		total = std::min<uint64_t> (total, static_cast<uint64_t> (MAX_TORRENT_COMMENT_OFFSET) + 1);
@@ -129,8 +127,8 @@ namespace tui
 		if (count == 0 && total > 0 && offset > 0)
 		{
 			const auto page = static_cast<uint64_t> (MAX_TORRENT_COMMENT_RECORDS_PER_REQUEST);
-			const auto clamped = std::min<uint64_t> (
-				((total - 1) / page) * page, static_cast<uint64_t> (MAX_TORRENT_COMMENT_OFFSET));
+			const auto clamped
+				= std::min<uint64_t> (((total - 1) / page) * page, static_cast<uint64_t> (MAX_TORRENT_COMMENT_OFFSET));
 			return static_cast<int> (clamped);
 		}
 		return static_cast<int> (offset);
@@ -144,7 +142,7 @@ namespace tui
 		std::string language;
 		bool showHelp = false;
 		bool showVersion = false;
-		Dashboard dashboard {};
+		Dashboard dashboard { };
 		bool watchProgress = false;
 	};
 

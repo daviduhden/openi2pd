@@ -214,7 +214,11 @@ enum class PromptKind
 	PlanField,
 	ConfirmPlan,
 	Share,
-	HostsInput, HostsFilter, HostsAlternatives, HostsConfirm, HostsOutput,
+	HostsInput,
+	HostsFilter,
+	HostsAlternatives,
+	HostsConfirm,
+	HostsOutput,
 	AddressReview,
 	ConflictReview,
 	ConfirmConflict,
@@ -298,13 +302,13 @@ std::string OfflineWarning (std::string_view status)
 	if (status == "soon") return std::string (i2p::i18n::tr ("Offline signature expires within 30 days"));
 	if (status == "urgent") return std::string (i2p::i18n::tr ("Offline signature expires within 11 minutes"));
 	if (status == "expired") return std::string (i2p::i18n::tr ("Offline signature expired"));
-	return {};
+	return { };
 }
 
 struct TunnelServiceRow
 {
 	std::optional<uint32_t> postDenied;
-	std::string demand {};
+	std::string demand { };
 	std::string warning;
 	std::string ticket;
 	bool controllable = false;
@@ -317,7 +321,7 @@ struct TunnelServiceRow
 
 static std::string_view ServiceGroupKey (const TunnelServiceRow & row)
 {
-	return row.kind == "udpserver" ? std::string_view (row.destination) : std::string_view {};
+	return row.kind == "udpserver" ? std::string_view (row.destination) : std::string_view { };
 }
 
 struct NetDbLeaseSetRow
@@ -486,10 +490,7 @@ struct ConfigOptionRow
 	std::string action;
 	std::string value;
 
-	bool Live () const noexcept
-	{
-		return action == "live";
-	}
+	bool Live () const noexcept { return action == "live"; }
 };
 
 struct TorrentLayout
@@ -1153,8 +1154,8 @@ struct TorrentPageCursor
 
 	std::string Request (int tunnel, int id, std::string_view section) const
 	{
-		return "TORRENT-PAGE " + std::to_string (tunnel) + " " + std::to_string (id) + " "
-			+ std::string (section) + " " + std::to_string (offset) + " 16 " + std::to_string (revision);
+		return "TORRENT-PAGE " + std::to_string (tunnel) + " " + std::to_string (id) + " " + std::string (section) + " "
+			+ std::to_string (offset) + " 16 " + std::to_string (revision);
 	}
 
 	std::string Range () const
@@ -1611,8 +1612,7 @@ std::string_view TorrentStatusText (std::string_view status)
 std::string_view TorrentErrorText (std::string_view error)
 {
 	if (error == "Malformed metaInfo") return i2p::i18n::tr ("Malformed metaInfo");
-	if (error == "Torrent storage location unavailable")
-		return i2p::i18n::tr ("Torrent storage location unavailable");
+	if (error == "Torrent storage location unavailable") return i2p::i18n::tr ("Torrent storage location unavailable");
 	if (error == "Non-supported version") return i2p::i18n::tr ("Non-supported version");
 	if (error == "Filesystem error") return i2p::i18n::tr ("Filesystem error");
 	if (error == "Random source failure") return i2p::i18n::tr ("Random source failure");
@@ -1806,7 +1806,10 @@ private:
 	void EditPlan ();
 	void BeginSharePrompt ();
 	void BeginTunnelServicePrompt (bool start);
-	struct AddressReviewItem { std::string description, accept, decline, name, label; };
+	struct AddressReviewItem
+	{
+		std::string description, accept, decline, name, label;
+	};
 	struct AddressConflictRow
 	{
 		std::string name, offered, current, offeredSource, currentSource;
@@ -1890,8 +1893,8 @@ private:
 	void DrawDestinations (int top, int height, int width);
 	void DrawServices (int top, int height, int width);
 	void DrawIdentityArt (int top, int height, int width);
-	bool LoadIdentityArt (i2p::tui::IdentityArtSubject subject, std::string_view ticket,
-		const std::string & expectedIdentity);
+	bool LoadIdentityArt (
+		i2p::tui::IdentityArtSubject subject, std::string_view ticket, const std::string & expectedIdentity);
 	void DrawLogs (int top, int height, int width);
 	void DrawHelp (int top, int height, int width);
 	void DrawTorrentContext (int width);
@@ -1913,7 +1916,7 @@ private:
 	const Theme & m_Theme;
 	bool m_Connected = false;
 	std::string m_RestartPrompt, m_AwaitingRestart;
-	std::chrono::steady_clock::time_point m_RestartDeadline {};
+	std::chrono::steady_clock::time_point m_RestartDeadline { };
 	// True once a successful snapshot arrived. A disconnected client keeps
 	// the last snapshot for reference, but every panel marks it stale
 	// instead of presenting cached rows as live.
@@ -1979,7 +1982,11 @@ private:
 	std::vector<ServiceRow> m_Services;
 	std::vector<RuntimeServiceRow> m_RuntimeServices;
 	std::vector<TunnelServiceRow> m_TunnelServices;
-	struct PoolRow { std::string ticket, shape; bool active, editable; };
+	struct PoolRow
+	{
+		std::string ticket, shape;
+		bool active, editable;
+	};
 	std::vector<PoolRow> m_Pools;
 	bool m_PoolsOpen = false, m_PoolsMore = false;
 	size_t m_PoolOffset = 0, m_PoolSelection = 0;
@@ -2092,7 +2099,7 @@ private:
 	uint64_t m_ReplaceRevision = 0;
 	std::string m_PendingAddressDestination;
 	std::string m_PendingServiceTicket;
-	std::array<std::string, 23> m_Profile {};
+	std::array<std::string, 23> m_Profile { };
 	size_t m_ProfileColumn = 0;
 	// Last typed ADMIN outcome token
 	// (started/stopped/already-running/...); empty when the verb reports
@@ -2568,14 +2575,17 @@ void App::Refresh ()
 				if (fields.size () == 4 && ToU64 (fields[0]))
 				{
 					const auto phase = fields[1];
-					m_BanProgress = "#" + std::to_string (ToU64 (fields[0])) + " "
-						+ std::to_string (ToU64 (fields[2])) + "/" + std::to_string (ToU64 (fields[3])) + " ";
+					m_BanProgress = "#" + std::to_string (ToU64 (fields[0])) + " " + std::to_string (ToU64 (fields[2]))
+						+ "/" + std::to_string (ToU64 (fields[3])) + " ";
 					if (phase == "closed" && fields[2] == fields[3])
 						m_BanProgress += i2p::i18n::tr ("Sessions closed");
-					else if (phase == "pending") m_BanProgress += i2p::i18n::tr ("Closure pending");
-					else m_BanProgress += i2p::i18n::tr ("Closure not confirmed");
+					else if (phase == "pending")
+						m_BanProgress += i2p::i18n::tr ("Closure pending");
+					else
+						m_BanProgress += i2p::i18n::tr ("Closure not confirmed");
 				}
-				else m_BanProgress = i2p::i18n::tr ("No closure ticket");
+				else
+					m_BanProgress = i2p::i18n::tr ("No closure ticket");
 			}
 			return;
 		}
@@ -2584,11 +2594,11 @@ void App::Refresh ()
 			m_NextNetDbList = now + 5s;
 			auto filter = m_DirectoryFilter;
 			if (m_NetDbView == NetDbView::Routers)
-				filter += ":" + std::string (i2p::tui::RouterFilter::signatures[m_DirectorySignature])
-					+ ":" + std::string (i2p::tui::RouterFilter::encryption[m_DirectoryCrypto]);
-			const auto command = std::string (m_NetDbView == NetDbView::Routers
-				? "NETDB-PAGE routers " : "NETDB-PAGE leases ") + filter
-				+ " " + std::to_string (m_DirectoryOffset) + " "
+				filter += ":" + std::string (i2p::tui::RouterFilter::signatures[m_DirectorySignature]) + ":"
+					+ std::string (i2p::tui::RouterFilter::encryption[m_DirectoryCrypto]);
+			const auto command
+				= std::string (m_NetDbView == NetDbView::Routers ? "NETDB-PAGE routers " : "NETDB-PAGE leases ")
+				+ filter + " " + std::to_string (m_DirectoryOffset) + " "
 				+ std::to_string (m_DirectoryOffset ? m_DirectoryRevision : 0);
 			if (Request (command, payload))
 			{
@@ -2668,8 +2678,8 @@ void App::RefreshTorrents (std::chrono::steady_clock::time_point now)
 	{
 		m_NextTorrentList = now + 2s;
 		const auto page = m_ListCursor ? m_ListPage : TorrentPageCursor { };
-		auto command = page.Request (m_TorrentTunnel, 0, "list") + " " + std::to_string (m_ListCursor)
-			+ " " + SortName (m_TorrentSort) + (m_TorrentSortDescending ? " desc" : " asc");
+		auto command = page.Request (m_TorrentTunnel, 0, "list") + " " + std::to_string (m_ListCursor) + " "
+			+ SortName (m_TorrentSort) + (m_TorrentSortDescending ? " desc" : " asc");
 		if (!m_ListCursor && !m_TorrentFilter.empty ()) command += " " + m_TorrentFilter;
 		if (Request (command, payload)) ParseTorrents (payload);
 		return;
@@ -2697,7 +2707,8 @@ void App::RefreshTorrents (std::chrono::steady_clock::time_point now)
 		if (m_TorrentDetailTab != TorrentDetailTab::General && m_TorrentDetailTab != TorrentDetailTab::Comments)
 		{
 			const auto section = m_TorrentDetailTab == TorrentDetailTab::Files ? "files"
-				: m_TorrentDetailTab == TorrentDetailTab::Peers ? "peers" : "trackers";
+				: m_TorrentDetailTab == TorrentDetailTab::Peers				   ? "peers"
+																			   : "trackers";
 			if (Request (m_DetailPage.Request (m_TorrentTunnel, id, section), payload))
 				ParseTorrentDetail (payload, false);
 			return;
@@ -2779,11 +2790,12 @@ void App::ParseNetDbRouters (const std::string & payload)
 		auto parts = Split (value, '|');
 		if (parts.size () != 8 && parts.size () != 11 && parts.size () != 12) continue;
 		NetDbRouterRow row;
-		if (parts.size () == 12 && parts[11].size () <= 11 &&
-			parts[11].find_first_not_of ("0123456789/") == std::string_view::npos) row.types = parts[11];
+		if (parts.size () == 12 && parts[11].size () <= 11
+			&& parts[11].find_first_not_of ("0123456789/") == std::string_view::npos)
+			row.types = parts[11];
 		if (parts.size () >= 11)
-			row.profile = SanitizeText (std::string (parts[8])) + " +"
-				+ std::to_string (ToU64 (parts[9])) + " -" + std::to_string (ToU64 (parts[10]));
+			row.profile = SanitizeText (std::string (parts[8])) + " +" + std::to_string (ToU64 (parts[9])) + " -"
+				+ std::to_string (ToU64 (parts[10]));
 		row.hash = std::string (parts[0]);
 		row.version = ToLong (parts[1]);
 		row.caps = ToLong (parts[2]);
@@ -2962,8 +2974,7 @@ void App::ParseDestinations (const std::string & payload)
 		auto value = i2p::tui::UnescapeValue (line.substr (12));
 		auto separator = value.find ('|');
 		if (separator != std::string::npos) value.resize (separator);
-		if (m_LocalDestinations.size () < 600)
-			m_LocalDestinations.push_back (BoundUtf8 (value, 1024));
+		if (m_LocalDestinations.size () < 600) m_LocalDestinations.push_back (BoundUtf8 (value, 1024));
 	}
 	m_Dirty = true;
 }
@@ -2981,27 +2992,26 @@ void App::ReadPools (size_t offset)
 	std::string payload;
 	if (!Request ("POOL-LIST " + std::to_string (offset), payload)) return;
 	const auto lines = Split (payload, '\n');
-	if (lines.size () < 4 || lines.size () > 20 || !lines.back ().empty () ||
-		lines[0] != "offset=" + std::to_string (offset) ||
-		lines[1] != "count=" + std::to_string (lines.size () - 4) ||
-		(lines[2] != "more=0" && (lines[2] != "more=1" || lines.size () != 20 || offset > 65519)))
+	if (lines.size () < 4 || lines.size () > 20 || !lines.back ().empty ()
+		|| lines[0] != "offset=" + std::to_string (offset) || lines[1] != "count=" + std::to_string (lines.size () - 4)
+		|| (lines[2] != "more=0" && (lines[2] != "more=1" || lines.size () != 20 || offset > 65519)))
 		return SetStatus ("Invalid or expired pool edit", true);
 	std::vector<PoolRow> rows;
 	for (size_t i = 3; i + 1 < lines.size (); ++i)
 	{
 		if (!lines[i].starts_with ("pool=")) return SetStatus ("Invalid or expired pool edit", true);
 		const auto parts = Split (lines[i].substr (5), '|');
-		if (parts.size () != 4 || !i2p::tui::TunnelTicket (parts[0]) ||
-			(parts[1] != "0" && parts[1] != "1") || (parts[2] != "0" && parts[2] != "1") ||
-			parts[3].size () > 71 ||
-			std::any_of (rows.begin (), rows.end (), [&] (const auto & item) { return item.ticket == parts[0]; }))
+		if (parts.size () != 4 || !i2p::tui::TunnelTicket (parts[0]) || (parts[1] != "0" && parts[1] != "1")
+			|| (parts[2] != "0" && parts[2] != "1") || parts[3].size () > 71
+			|| std::any_of (rows.begin (), rows.end (), [&] (const auto & item) { return item.ticket == parts[0]; }))
 			return SetStatus ("Invalid or expired pool edit", true);
 		const auto shape = Split (parts[3], ',');
 		if (shape.size () != 6) return SetStatus ("Invalid or expired pool edit", true);
 		for (auto value : shape)
 		{
 			if (value.starts_with ('-')) value.remove_prefix (1);
-			if (value.empty () || value.size () > 10 || value.find_first_not_of ("0123456789") != std::string_view::npos)
+			if (value.empty () || value.size () > 10
+				|| value.find_first_not_of ("0123456789") != std::string_view::npos)
 				return SetStatus ("Invalid or expired pool edit", true);
 		}
 		rows.push_back ({ std::string (parts[0]), std::string (parts[3]), parts[1] == "1", parts[2] == "1" });
@@ -3068,10 +3078,10 @@ void App::ParseServices (const std::string & payload)
 			auto parts = Split (value, '|');
 			if (parts.size () != 3 || (parts[1] != "0" && parts[1] != "1") || (parts[2] != "0" && parts[2] != "1"))
 				continue;
-			if (parts[0] != "sam" && parts[0] != "bob" && parts[0] != "i2cp" && parts[0] != "i2pcontrol")
-				continue;
+			if (parts[0] != "sam" && parts[0] != "bob" && parts[0] != "i2cp" && parts[0] != "i2pcontrol") continue;
 			if (m_RuntimeServices.size () < 4)
-				m_RuntimeServices.push_back (RuntimeServiceRow { std::string (parts[0]), parts[1] == "1", parts[2] == "1" });
+				m_RuntimeServices.push_back (
+					RuntimeServiceRow { std::string (parts[0]), parts[1] == "1", parts[2] == "1" });
 			continue;
 		}
 		if (!line.starts_with ("service=")) continue;
@@ -3091,8 +3101,8 @@ void App::ParseServices (const std::string & payload)
 	m_Dirty = true;
 }
 
-bool App::LoadIdentityArt (i2p::tui::IdentityArtSubject subject, std::string_view ticket,
-	const std::string & expectedIdentity)
+bool App::LoadIdentityArt (
+	i2p::tui::IdentityArtSubject subject, std::string_view ticket, const std::string & expectedIdentity)
 {
 	const std::string command = subject == i2p::tui::IdentityArtSubject::Router
 		? std::string ("IDENTITY-ART router")
@@ -3104,8 +3114,7 @@ bool App::LoadIdentityArt (i2p::tui::IdentityArtSubject subject, std::string_vie
 		return false;
 	}
 	auto art = i2p::tui::ParseIdentityArtPayload (payload);
-	if (!art || art->subject != subject ||
-		(!expectedIdentity.empty () && art->identity != expectedIdentity))
+	if (!art || art->subject != subject || (!expectedIdentity.empty () && art->identity != expectedIdentity))
 	{
 		SetStatus ("Identity art unavailable", true);
 		return false;
@@ -3128,8 +3137,7 @@ void App::ParseAddressBook (const std::string & payload)
 		if (!parts[0].empty ()) names.insert (std::string (parts[0]));
 		std::string row = "book " + std::string (parts[0]) + " -> " + std::string (parts[1]);
 		if (parts[2] == "1") row.append (" (blinded)");
-		if (rows.size () < i2p::tui::MAX_ADDRESS_BOOK_RECORDS_PER_REQUEST)
-			rows.push_back (BoundUtf8 (row, 2048));
+		if (rows.size () < i2p::tui::MAX_ADDRESS_BOOK_RECORDS_PER_REQUEST) rows.push_back (BoundUtf8 (row, 2048));
 	}
 	m_AddressBookRows = std::move (rows);
 	m_AddressBookNames = std::move (names);
@@ -3206,8 +3214,7 @@ void App::ParseSybil (const std::string & payload)
 	const auto entries = MapValue (fields, "sybil.entries");
 	const auto over = MapValue (fields, "sybil.overthreshold");
 	const auto generated = MapValue (fields, "sybil.generated");
-	m_SybilState = enabled ? (running ? i2p::i18n::tr ("running") : i2p::i18n::tr ("idle"))
-						   : i2p::i18n::tr ("stopped");
+	m_SybilState = enabled ? (running ? i2p::i18n::tr ("running") : i2p::i18n::tr ("idle")) : i2p::i18n::tr ("stopped");
 	if (!entries.empty ()) m_SybilState += " " + std::string (entries);
 	if (!over.empty ()) m_SybilState += " / " + std::string (over);
 	if (!generated.empty ()) m_SybilState += "  " + TimestampAged (ToU64 (generated) / 1000);
@@ -3428,8 +3435,8 @@ void App::ParseTorrentSession (const std::string & payload)
 		if (MapValue (fields, prefix + ".private") == "1") item += " " + std::string (i2p::i18n::tr ("Private"));
 		m_TorrentSession.inbox.push_back (std::move (item));
 	}
-	m_TorrentSession.catalogRevision = MapValue (fields, "catalog.pending") == "1"
-		? 0 : ToU64 (MapValue (fields, "catalog.revision"));
+	m_TorrentSession.catalogRevision
+		= MapValue (fields, "catalog.pending") == "1" ? 0 : ToU64 (MapValue (fields, "catalog.revision"));
 	m_TorrentSession.catalogError = MapValue (fields, "catalog.error") == "1";
 	m_TorrentSession.catalog.clear ();
 	const auto entries = std::min<uint64_t> (16, ToU64 (MapValue (fields, "catalog.count")));
@@ -3439,33 +3446,36 @@ void App::ParseTorrentSession (const std::string & payload)
 		m_TorrentSession.catalog.push_back ("@" + MapValue (fields, prefix + ".id") + ":"
 			+ std::to_string (m_TorrentSession.catalogRevision) + " "
 			+ SanitizeText (MapValue (fields, prefix + ".scope")) + " "
-			+ SanitizeText (MapValue (fields, prefix + ".label")) + " "
-			+ SanitizeText (MapValue (fields, prefix)));
+			+ SanitizeText (MapValue (fields, prefix + ".label")) + " " + SanitizeText (MapValue (fields, prefix)));
 	}
 	m_TorrentSession.idleRevision = ToU64 (MapValue (fields, "session.idleRevision"));
 	m_TorrentSession.startupRevision = ToU64 (MapValue (fields, "session.startupRevision"));
 	m_TorrentSession.historyDefault = MapValue (fields, "session.historyDefault") == "1";
 	m_TorrentSession.limitsRevision = ToU64 (MapValue (fields, "session.limitsRevision"));
-	m_TorrentSession.startup = MapValue (fields, "session.startup") + " / "
-		+ MapValue (fields, "session.startupRemaining") + " s";
+	m_TorrentSession.startup
+		= MapValue (fields, "session.startup") + " / " + MapValue (fields, "session.startupRemaining") + " s";
 	m_TorrentSession.persistence = MapValue (fields, "session.limitsPersisted") == "1"
-		? i2p::i18n::tr ("Saved limits") : i2p::i18n::tr ("Runtime limits");
+		? i2p::i18n::tr ("Saved limits")
+		: i2p::i18n::tr ("Runtime limits");
 	if (MapValue (fields, "session.limitsClamped") == "1") m_TorrentSession.persistence += " [cap]";
 	if (MapValue (fields, "session.limitsConfigured") == "1") m_TorrentSession.persistence += " [cfg]";
 	for (const auto prefix : { std::string_view ("startup"), std::string_view ("limits") })
 	{
 		auto & display = prefix == "startup" ? m_TorrentSession.startup : m_TorrentSession.persistence;
 		const auto base = "session." + std::string (prefix);
-		if (MapValue (fields, base + "Pending") == "1") display += " […]";
-		else if (MapValue (fields, base + "Error") == "1") display += " [!]";
+		if (MapValue (fields, base + "Pending") == "1")
+			display += " […]";
+		else if (MapValue (fields, base + "Error") == "1")
+			display += " [!]";
 	}
 	m_TorrentSession.idleEnabled = MapValue (fields, "session.idleEnabled") == "1";
 	m_TorrentSession.idleAvailable = MapValue (fields, "session.idleAvailable") == "1";
 	const auto demand = MapValue (fields, "session.demand");
 	m_TorrentSession.demand = !m_TorrentSession.idleEnabled ? i2p::i18n::tr ("disabled")
-		: demand == "active" ? i2p::i18n::tr ("active")
-		: demand == "reduced" ? i2p::i18n::tr ("reduced")
-		: demand == "suspended" ? i2p::i18n::tr ("suspended") : i2p::i18n::tr ("not reported");
+		: demand == "active"								? i2p::i18n::tr ("active")
+		: demand == "reduced"								? i2p::i18n::tr ("reduced")
+		: demand == "suspended"								? i2p::i18n::tr ("suspended")
+															: i2p::i18n::tr ("not reported");
 	m_TorrentSession.creationJob = ToU64 (MapValue (fields, "creation.job"));
 	m_TorrentSession.creationBytesDone = ToU64 (MapValue (fields, "creation.bytesDone"));
 	m_TorrentSession.creationTotalBytes = ToU64 (MapValue (fields, "creation.totalBytes"));
@@ -3725,14 +3735,17 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 		const auto data = ParseFieldMap (payload);
 		const auto & record = MapValue (data, "profile");
 		if (record == "new")
-			fields = { "v2", "new", "0", input, "", "", "", "", "0", "0", "64", "3", "3", "5", "5", "0", "off", "6", "0", "60", "1200", "0", "-" };
+			fields = { "v2", "new", "0", input, "", "", "", "", "0", "0", "64", "3", "3", "5", "5", "0", "off", "6",
+				"0", "60", "1200", "0", "-" };
 		else
 		{
 			if (!i2p::tui::ManagedRecord (record)) return reject ();
 			const auto parts = Split (record, '|');
 			if ((parts.size () != 10 && parts.size () != 17 && parts.size () != 19 && parts.size () != fields.size ())
-				|| parts[3] != input) return reject ();
-			fields = { "", "", "", "", "", "", "", "", "", "", "64", "3", "3", "5", "5", "0", "off", "6", "0", "60", "1200", "0", "-" };
+				|| parts[3] != input)
+				return reject ();
+			fields = { "", "", "", "", "", "", "", "", "", "", "64", "3", "3", "5", "5", "0", "off", "6", "0", "60",
+				"1200", "0", "-" };
 			for (size_t i = 0; i < parts.size (); ++i) fields[i] = parts[i];
 		}
 		if (kind == PromptKind::RetireName)
@@ -3761,64 +3774,82 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 			if (!Request ("ADMIN TUNNEL-RETIRE " + record, payload)) return;
 			if (MapValue (ParseFieldMap (payload), "result") == "ok")
 				SetStatus ("Service retired. Stored keys retained.", false);
-			else SetStatus ("Retirement unconfirmed. Verify service status.", true);
+			else
+				SetStatus ("Retirement unconfirmed. Verify service status.", true);
 			return;
 		}
 		if (!Request ("ADMIN TUNNEL-SAVE " + record, payload)) return;
 		if (MapValue (ParseFieldMap (payload), "result") == "ok")
 			SetStatus ("Profile saved. Preview reload to apply.", false);
-		else SetStatus ("Profile save unconfirmed. Check before retrying.", true);
+		else
+			SetStatus ("Profile save unconfirmed. Check before retrying.", true);
 		return;
 	}
 	else
 	{
-		if (input.empty () || input.size () > (m_ProfileColumn == 22 ? 640u : 67u) || m_ProfileColumn < 4 || m_ProfileColumn >= fields.size ())
+		if (input.empty () || input.size () > (m_ProfileColumn == 22 ? 640u : 67u) || m_ProfileColumn < 4
+			|| m_ProfileColumn >= fields.size ())
 			return reject ();
 		switch (m_ProfileColumn)
 		{
 		case 4:
-			if (input != "client" && input != "ircclient" && input != "server" && input != "http"
-				&& input != "socks" && input != "socksirc" && input != "connectclient" && input != "httpproxy"
-				&& input != "irc" && input != "httpbidirserver" && input != "streamrclient" && input != "streamrserver")
+			if (input != "client" && input != "ircclient" && input != "server" && input != "http" && input != "socks"
+				&& input != "socksirc" && input != "connectclient" && input != "httpproxy" && input != "irc"
+				&& input != "httpbidirserver" && input != "streamrclient" && input != "streamrserver")
 				return reject ();
 			if (input.starts_with ("streamr")) fields[10] = "1";
 			break;
 		case 5:
 		case 6:
-			if (ToInt (input) < (m_ProfileColumn == 5 ? 1024 : 1) || ToInt (input) > 65535 ||
-				std::to_string (ToInt (input)) != input) return reject ();
+			if (ToInt (input) < (m_ProfileColumn == 5 ? 1024 : 1) || ToInt (input) > 65535
+				|| std::to_string (ToInt (input)) != input)
+				return reject ();
 			break;
 		case 7:
-			if (!input.ends_with (".i2p") ||
-				input.find_first_not_of ("abcdefghijklmnopqrstuvwxyz0123456789.-") != input.npos) return reject ();
+			if (!input.ends_with (".i2p")
+				|| input.find_first_not_of ("abcdefghijklmnopqrstuvwxyz0123456789.-") != input.npos)
+				return reject ();
 			break;
-		case 10: case 11: case 12: case 13: case 14: case 15:
+		case 10:
+		case 11:
+		case 12:
+		case 13:
+		case 14:
+		case 15:
 		{
 			constexpr int high[] = { 1024, 7, 8, 16, 16, 65535 };
 			const auto value = ToInt (input);
 			if (value < (m_ProfileColumn == 15 ? 1024 : 1) || value > high[m_ProfileColumn - 10]
-				|| std::to_string (value) != input) return reject ();
+				|| std::to_string (value) != input)
+				return reject ();
 			break;
 		}
 		case 16:
 			if (input != "off" && input != "listener" && input != "system") return reject ();
 			break;
-		case 17: case 18: case 19: case 20: case 21:
+		case 17:
+		case 18:
+		case 19:
+		case 20:
+		case 21:
 		{
 			const int value = ToInt (input);
 			if (fields[0] == "v4")
 			{
 				if ((value && (value < 30 || value > 86400)) || std::to_string (value) != input
-					|| (m_ProfileColumn == 18 && value && value <= ToInt (fields[17]))) return reject ();
+					|| (m_ProfileColumn == 18 && value && value <= ToInt (fields[17])))
+					return reject ();
 				break;
 			}
 			if (value < (m_ProfileColumn == 19 ? 1 : 0) || value > (m_ProfileColumn < 19 ? 65535 : 86400)
-				|| std::to_string (value) != input) return reject ();
+				|| std::to_string (value) != input)
+				return reject ();
 			break;
 		}
 		case 22:
 			if (input.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:=,-")
-				!= input.npos) return reject ();
+				!= input.npos)
+				return reject ();
 			break;
 		default:
 			if (input != "0" && input != "1") return reject ();
@@ -3843,7 +3874,8 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 		if (m_ProfileColumn == 16 && (proxy || type.starts_with ("streamr"))) ++m_ProfileColumn;
 		if (m_ProfileColumn == 17)
 		{
-			if (type == "http" || type == "httpbidirserver") fields[0] = "v3";
+			if (type == "http" || type == "httpbidirserver")
+				fields[0] = "v3";
 			else if (type == "server" || type == "irc")
 			{
 				fields[0] = "v3";
@@ -3854,7 +3886,8 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 				if (fields[0] != "v4") fields[17] = fields[18] = "0";
 				fields[0] = "v4";
 			}
-			else m_ProfileColumn = fields.size ();
+			else
+				m_ProfileColumn = fields.size ();
 		}
 		if (fields[0] == "v4" && m_ProfileColumn == 19) m_ProfileColumn = fields.size ();
 	}
@@ -3864,32 +3897,44 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 	case 5: BeginPrompt (PromptKind::ManagedField, "Loopback port (1024-65535): ", fields[5]); break;
 	case 6: BeginPrompt (PromptKind::ManagedField, "I2P port (1-65535): ", fields[6]); break;
 	case 7: BeginPrompt (PromptKind::ManagedField, "Destination (.i2p): ", fields[7]); break;
-	case 8: BeginPrompt (PromptKind::ManagedField, "Dedicated identity (1 persistent, 0 transient): ", fields[8]); break;
+	case 8:
+		BeginPrompt (PromptKind::ManagedField, "Dedicated identity (1 persistent, 0 transient): ", fields[8]);
+		break;
 	case 9: BeginPrompt (PromptKind::ManagedField, "Start on load (1 yes, 0 no): ", fields[9]); break;
 	case 10: BeginPrompt (PromptKind::ManagedField, "Session limit: ", fields[10]); break;
-	case 11: case 12: case 13: case 14:
+	case 11:
+	case 12:
+	case 13:
+	case 14:
 	{
 		const std::array names { i2p::i18n::tr ("Inbound hops"), i2p::i18n::tr ("Outbound hops"),
 			i2p::i18n::tr ("Inbound tunnels"), i2p::i18n::tr ("Outbound tunnels") };
-		BeginPrompt (PromptKind::ManagedField, std::string (names[m_ProfileColumn - 11]) + ": ", fields[m_ProfileColumn]);
+		BeginPrompt (
+			PromptKind::ManagedField, std::string (names[m_ProfileColumn - 11]) + ": ", fields[m_ProfileColumn]);
 		break;
 	}
 	case 15: BeginPrompt (PromptKind::ManagedField, "Second local port: ", fields[15]); break;
 	case 16: BeginPrompt (PromptKind::ManagedField, "TLS (off, listener, system): ", fields[16]); break;
-	case 17: case 18: case 19: case 20: case 21: case 22:
+	case 17:
+	case 18:
+	case 19:
+	case 20:
+	case 21:
+	case 22:
 	{
 		if (fields[0] == "v4")
 		{
-			const auto label = m_ProfileColumn == 17
-				? i2p::i18n::tr ("Reduce after idle seconds (30–86400, 0 off)")
-				: i2p::i18n::tr ("Suspend after idle seconds (later, 0 off)");
+			const auto label = m_ProfileColumn == 17 ? i2p::i18n::tr ("Reduce after idle seconds (30–86400, 0 off)")
+													 : i2p::i18n::tr ("Suspend after idle seconds (later, 0 off)");
 			BeginPrompt (PromptKind::ManagedField, std::string (label) + ": ", fields[m_ProfileColumn]);
 			break;
 		}
-		const std::array names { i2p::i18n::tr ("POST/PUT limit for all peers"), i2p::i18n::tr ("POST/PUT limit per peer"),
-			i2p::i18n::tr ("Window (seconds)"), i2p::i18n::tr ("Peer ban (seconds)"),
-			i2p::i18n::tr ("Global ban (seconds)"), i2p::i18n::tr ("Public LS2 records (key=value,key=value or -)") };
-		BeginPrompt (PromptKind::ManagedField, std::string (names[m_ProfileColumn - 17]) + ": ", fields[m_ProfileColumn]);
+		const std::array names { i2p::i18n::tr ("POST/PUT limit for all peers"),
+			i2p::i18n::tr ("POST/PUT limit per peer"), i2p::i18n::tr ("Window (seconds)"),
+			i2p::i18n::tr ("Peer ban (seconds)"), i2p::i18n::tr ("Global ban (seconds)"),
+			i2p::i18n::tr ("Public LS2 records (key=value,key=value or -)") };
+		BeginPrompt (
+			PromptKind::ManagedField, std::string (names[m_ProfileColumn - 17]) + ": ", fields[m_ProfileColumn]);
 		break;
 	}
 	default: BeginPrompt (PromptKind::ConfirmManaged, "Save managed service? [y/N] "); break;
@@ -3900,8 +3945,8 @@ void App::ReadTunnelReport (int position)
 {
 	std::string payload;
 	m_TunnelChanges.clear ();
-	if (m_TunnelTicket <= 0 || !Request ("TUNNEL-REPORT " + std::to_string (m_TunnelTicket)
-			+ " " + std::to_string (position), payload))
+	if (m_TunnelTicket <= 0
+		|| !Request ("TUNNEL-REPORT " + std::to_string (m_TunnelTicket) + " " + std::to_string (position), payload))
 	{
 		m_TunnelTicket = 0;
 		return;
@@ -3918,7 +3963,7 @@ void App::ReadTunnelReport (int position)
 		if (token == "restored") return i2p::i18n::tr ("Service restored");
 		if (token == "recovery-failed") return i2p::i18n::tr ("Recovery failed");
 		if (token == "skipped") return i2p::i18n::tr ("Removal skipped");
-		return {};
+		return { };
 	};
 	m_TunnelPosition = position;
 	m_TunnelTotal = ToInt (MapValue (fields, "total"), -1);
@@ -3932,10 +3977,10 @@ void App::ReadTunnelReport (int position)
 		if (title.empty ()) break;
 		m_TunnelChanges.push_back (std::string (title) + "  " + SanitizeText (parts[1]));
 	}
-	if (ToInt (MapValue (fields, "ticket")) != m_TunnelTicket ||
-		MapValue (fields, "preview") != (m_TunnelPreview ? "1" : "0") ||
-		ToInt (MapValue (fields, "offset"), -1) != position || m_TunnelTotal < position ||
-		m_TunnelTotal > 2048 || static_cast<int> (m_TunnelChanges.size ()) != std::min (16, m_TunnelTotal - position))
+	if (ToInt (MapValue (fields, "ticket")) != m_TunnelTicket
+		|| MapValue (fields, "preview") != (m_TunnelPreview ? "1" : "0")
+		|| ToInt (MapValue (fields, "offset"), -1) != position || m_TunnelTotal < position || m_TunnelTotal > 2048
+		|| static_cast<int> (m_TunnelChanges.size ()) != std::min (16, m_TunnelTotal - position))
 	{
 		m_TunnelTicket = 0;
 		SetStatus ("Reload report unavailable", true);
@@ -3944,14 +3989,9 @@ void App::ReadTunnelReport (int position)
 
 void App::EditPlan ()
 {
-	const std::array<std::string_view, 7> labels {
-		i2p::i18n::tr ("Download KiB/s"),
-		i2p::i18n::tr ("Upload KiB/s"),
-		i2p::i18n::tr ("Burst KiB"),
-		i2p::i18n::tr ("Inbound hops"),
-		i2p::i18n::tr ("Outbound hops"),
-		i2p::i18n::tr ("Inbound tunnels"),
-		i2p::i18n::tr ("Outbound tunnels") };
+	const std::array<std::string_view, 7> labels { i2p::i18n::tr ("Download KiB/s"), i2p::i18n::tr ("Upload KiB/s"),
+		i2p::i18n::tr ("Burst KiB"), i2p::i18n::tr ("Inbound hops"), i2p::i18n::tr ("Outbound hops"),
+		i2p::i18n::tr ("Inbound tunnels"), i2p::i18n::tr ("Outbound tunnels") };
 	m_PlanPreview = m_Guide ? i2p::i18n::tr ("Suggest rates from line speeds") : i2p::i18n::tr ("Network settings");
 	if (m_Guide && !m_ObservedRates.empty ())
 	{
@@ -3966,8 +4006,8 @@ void App::EditPlan ()
 	m_PlanPreview += " / ";
 	m_PlanPreview += i2p::i18n::tr ("Review changes");
 	for (size_t i = 0; i < labels.size (); ++i)
-		m_PlanPreview += " | " + std::string (labels[i]) + " " + std::to_string (m_ActivePlan.values[i])
-			+ "/" + std::to_string (m_StoredPlan.values[i]) + "/" + std::to_string (m_DraftPlan.values[i]);
+		m_PlanPreview += " | " + std::string (labels[i]) + " " + std::to_string (m_ActivePlan.values[i]) + "/"
+			+ std::to_string (m_StoredPlan.values[i]) + "/" + std::to_string (m_DraftPlan.values[i]);
 	m_PlanPreview += " | ";
 	m_PlanPreview += i2p::i18n::tr ("Fewer hops can reduce privacy. Zero rate means unlimited.");
 	const auto field = m_PlanIndex;
@@ -3981,8 +4021,8 @@ void App::EditPlan ()
 		BeginPrompt (PromptKind::ConfirmPlan, std::string (i2p::i18n::tr ("Save for next start")) + "? [y/N] ");
 		return;
 	}
-	auto label = std::string (labels[field]) + " (" + std::to_string (m_Guide ? 1u : m_DraftPlan.low[field])
-		+ ".." + std::to_string (m_DraftPlan.high[field]) + ") ";
+	auto label = std::string (labels[field]) + " (" + std::to_string (m_Guide ? 1u : m_DraftPlan.low[field]) + ".."
+		+ std::to_string (m_DraftPlan.high[field]) + ") ";
 	BeginPrompt (PromptKind::PlanField, label, m_Guide ? "" : std::to_string (m_DraftPlan.values[field]));
 }
 
@@ -4030,23 +4070,26 @@ HANDLE OpenHostsFile (const std::string & name, bool save)
 			FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 	HANDLE token = nullptr;
 	if (!OpenProcessToken (GetCurrentProcess (), TOKEN_QUERY, &token)) return INVALID_HANDLE_VALUE;
-	alignas (TOKEN_USER) std::array<BYTE, sizeof (TOKEN_USER) + SECURITY_MAX_SID_SIZE> storage {};
+	alignas (TOKEN_USER) std::array<BYTE, sizeof (TOKEN_USER) + SECURITY_MAX_SID_SIZE> storage { };
 	DWORD used = 0;
-	const auto fetched = GetTokenInformation (token, TokenUser, storage.data (), static_cast<DWORD> (storage.size ()), &used);
+	const auto fetched
+		= GetTokenInformation (token, TokenUser, storage.data (), static_cast<DWORD> (storage.size ()), &used);
 	CloseHandle (token);
 	if (!fetched) return INVALID_HANDLE_VALUE;
 	LPWSTR sid = nullptr;
 	if (!ConvertSidToStringSidW (reinterpret_cast<TOKEN_USER *> (storage.data ())->User.Sid, &sid))
 		return INVALID_HANDLE_VALUE;
-	std::array<wchar_t, 512> policy {};
+	std::array<wchar_t, 512> policy { };
 	const auto length = std::swprintf (policy.data (), policy.size (), L"O:%lsD:P(A;;FA;;;%ls)", sid, sid);
 	LocalFree (sid);
 	PSECURITY_DESCRIPTOR descriptor = nullptr;
-	if (length <= 0 || !ConvertStringSecurityDescriptorToSecurityDescriptorW (
-		policy.data (), SDDL_REVISION_1, &descriptor, nullptr)) return INVALID_HANDLE_VALUE;
+	if (length <= 0
+		|| !ConvertStringSecurityDescriptorToSecurityDescriptorW (
+			policy.data (), SDDL_REVISION_1, &descriptor, nullptr))
+		return INVALID_HANDLE_VALUE;
 	SECURITY_ATTRIBUTES attributes { sizeof (SECURITY_ATTRIBUTES), descriptor, FALSE };
-	auto handle = CreateFileW (path.c_str (), GENERIC_READ | GENERIC_WRITE, 0, &attributes, CREATE_NEW,
-		FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+	auto handle = CreateFileW (
+		path.c_str (), GENERIC_READ | GENERIC_WRITE, 0, &attributes, CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 	LocalFree (descriptor);
 	return handle;
 }
@@ -4059,16 +4102,17 @@ bool HostsFile (const std::string & name, std::string & data, bool save, bool re
 {
 	if (reseed)
 	{
-		if (!save || name != "i2preseed.zip" || data.size () > i2p::tui::MAX_RESEED_EXPORT ||
-			data.size () < 22 || !data.starts_with ("PK\003\004") ||
-			data.compare (data.size () - 22, 4, "PK\005\006")) return false;
+		if (!save || name != "i2preseed.zip" || data.size () > i2p::tui::MAX_RESEED_EXPORT || data.size () < 22
+			|| !data.starts_with ("PK\003\004") || data.compare (data.size () - 22, 4, "PK\005\006"))
+			return false;
 	}
-	else if (!HostsFilename (name) || (save && (data.empty () || data.size () > 1048576))) return false;
+	else if (!HostsFilename (name) || (save && (data.empty () || data.size () > 1048576)))
+		return false;
 	if (!save) data.reserve (262144);
 #ifdef _WIN32
 	auto handle = OpenHostsFile (name, save);
 	if (handle == INVALID_HANDLE_VALUE) return false;
-	BY_HANDLE_FILE_INFORMATION info {};
+	BY_HANDLE_FILE_INFORMATION info { };
 	bool ok = GetFileType (handle) == FILE_TYPE_DISK && GetFileInformationByHandle (handle, &info)
 		&& !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
 		&& info.nNumberOfLinks == 1 && !info.nFileSizeHigh;
@@ -4076,7 +4120,8 @@ bool HostsFile (const std::string & name, std::string & data, bool save, bool re
 	if (ok && save)
 	{
 		DWORD flags = 0;
-		ok = !info.nFileSizeLow && GetVolumeInformationByHandleW (handle, nullptr, 0, nullptr, nullptr, &flags, nullptr, 0)
+		ok = !info.nFileSizeLow
+			&& GetVolumeInformationByHandleW (handle, nullptr, 0, nullptr, nullptr, &flags, nullptr, 0)
 			&& (flags & FILE_PERSISTENT_ACLS)
 			&& WriteFile (handle, data.data (), static_cast<DWORD> (data.size ()), &count, nullptr)
 			&& count == data.size () && FlushFileBuffers (handle);
@@ -4094,11 +4139,12 @@ bool HostsFile (const std::string & name, std::string & data, bool save, bool re
 #else
 	const int flags = O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
 	const int fd = save ? ::open (name.c_str (), flags | O_WRONLY | O_CREAT | O_EXCL, 0600)
-		: ::open (name.c_str (), flags | O_RDONLY);
+						: ::open (name.c_str (), flags | O_RDONLY);
 	if (fd < 0) return false;
-	struct stat info {};
+	struct stat info { };
 	bool ok = !::fstat (fd, &info) && S_ISREG (info.st_mode) && info.st_nlink == 1;
-	if (save) ok = ok && !info.st_size && !(info.st_mode & 0077);
+	if (save)
+		ok = ok && !info.st_size && !(info.st_mode & 0077);
 	else if (ok)
 	{
 		ok = info.st_size > 0 && info.st_size <= 262144;
@@ -4107,9 +4153,11 @@ bool HostsFile (const std::string & name, std::string & data, bool save, bool re
 	for (size_t pos = 0; ok && pos < data.size ();)
 	{
 		const auto amount = save ? ::write (fd, data.data () + pos, data.size () - pos)
-			: ::read (fd, data.data () + pos, data.size () - pos);
-		if (amount <= 0) ok = false;
-		else pos += static_cast<size_t> (amount);
+								 : ::read (fd, data.data () + pos, data.size () - pos);
+		if (amount <= 0)
+			ok = false;
+		else
+			pos += static_cast<size_t> (amount);
 	}
 	char extra;
 	if (ok) ok = save ? ::fsync (fd) == 0 : ::read (fd, &extra, 1) == 0;
@@ -4119,7 +4167,7 @@ bool HostsFile (const std::string & name, std::string & data, bool save, bool re
 
 void App::DropHosts ()
 {
-	auto id = std::exchange (m_HostsTicket, std::string {});
+	auto id = std::exchange (m_HostsTicket, std::string { });
 	std::string ignored;
 	if (m_Connected && !id.empty ()) Request ("HOSTS-CANCEL " + id, ignored, false);
 }
@@ -4142,7 +4190,8 @@ bool App::PreviewHosts (const std::string & input, bool exporting)
 	else
 	{
 		std::string data;
-		if (!HostsFile (input, data, false) || !Request ("HOSTS-BEGIN " + std::to_string (data.size ()), payload, false))
+		if (!HostsFile (input, data, false)
+			|| !Request ("HOSTS-BEGIN " + std::to_string (data.size ()), payload, false))
 			return false;
 		auto id = MapValue (ParseFieldMap (payload), "ticket");
 		if (!i2p::tui::HostsTicket (id)) return false;
@@ -4151,12 +4200,14 @@ bool App::PreviewHosts (const std::string & input, bool exporting)
 		for (size_t pos = 0; pos < data.size (); pos += 448)
 		{
 			const auto part = std::string_view (data).substr (pos, 448);
-			if (g_Stop || std::chrono::steady_clock::now () >= deadline ||
-				!Request ("HOSTS-PART " + id + " " + std::to_string (pos) + " " + i2p::tui::EncodeHostsPart (part),
-					payload, false)) return false;
+			if (g_Stop || std::chrono::steady_clock::now () >= deadline
+				|| !Request ("HOSTS-PART " + id + " " + std::to_string (pos) + " " + i2p::tui::EncodeHostsPart (part),
+					payload, false))
+				return false;
 			const auto reply = ParseFieldMap (payload);
 			if (ToInt (MapValue (reply, "bytes"), -1) != static_cast<int> (pos + part.size ())
-				|| (MapValue (reply, "ticket") == id) == (pos + part.size () == data.size ())) return false;
+				|| (MapValue (reply, "ticket") == id) == (pos + part.size () == data.size ()))
+				return false;
 		}
 	}
 	const auto fields = ParseFieldMap (payload);
@@ -4166,18 +4217,19 @@ bool App::PreviewHosts (const std::string & input, bool exporting)
 	m_HostsBytes = ToInt (MapValue (fields, "bytes"), -1);
 	const auto records = ToInt (MapValue (fields, "records"), -1);
 	if (records < 0 || records > 2048 || m_HostsBytes < 0 || m_HostsBytes > 1048576) return false;
-	m_ReviewPreview = exporting
-		? i2p::i18n::tr ("Public entries: %d. Missing: %d. Private entries and notes excluded.",
-			records, ToInt (MapValue (fields, "missing")))
-		: i2p::i18n::tr ("New: %d. Duplicates: %d. Conflicts: %d. Blocked: %d. Last new entry wins. Existing names stay unchanged.",
-			records, ToInt (MapValue (fields, "duplicates")), ToInt (MapValue (fields, "conflicts")),
-			ToInt (MapValue (fields, "blocked")));
+	m_ReviewPreview = exporting ? i2p::i18n::tr ("Public entries: %d. Missing: %d. Private entries and notes excluded.",
+									  records, ToInt (MapValue (fields, "missing")))
+								: i2p::i18n::tr ("New: %d. Duplicates: %d. Conflicts: %d. Blocked: %d. Last new entry "
+												 "wins. Existing names stay unchanged.",
+									  records, ToInt (MapValue (fields, "duplicates")),
+									  ToInt (MapValue (fields, "conflicts")), ToInt (MapValue (fields, "blocked")));
 	if (!records)
 	{
 		DropHosts ();
 		SetStatus (m_ReviewPreview, false);
 	}
-	else BeginPrompt (PromptKind::HostsConfirm, "Confirm hosts.txt transfer? [y/N] ");
+	else
+		BeginPrompt (PromptKind::HostsConfirm, "Confirm hosts.txt transfer? [y/N] ");
 	return true;
 }
 
@@ -4194,9 +4246,10 @@ bool App::SaveHosts (const std::string & name)
 	data.reserve (static_cast<size_t> (m_HostsBytes));
 	for (int pos = 0; pos < m_HostsBytes; pos += 4096)
 	{
-		if (g_Stop || std::chrono::steady_clock::now () >= deadline ||
-			!Request ("HOSTS-READ " + m_HostsTicket + " " + std::to_string (pos), page, false)
-			|| page.size () != static_cast<size_t> (std::min (4096, m_HostsBytes - pos))) return false;
+		if (g_Stop || std::chrono::steady_clock::now () >= deadline
+			|| !Request ("HOSTS-READ " + m_HostsTicket + " " + std::to_string (pos), page, false)
+			|| page.size () != static_cast<size_t> (std::min (4096, m_HostsBytes - pos)))
+			return false;
 		data += page;
 	}
 	m_HostsTicket.clear ();
@@ -4222,7 +4275,8 @@ void App::ReviewAddresses (std::string name)
 			std::string description = SanitizeText (parts[1]) + " " + SanitizeText (parts[2]);
 			if (!parts[3].empty ()) description += " <- " + SanitizeText (parts[3]);
 			description += " (#" + SanitizeText (parts[4]) + ")";
-			m_Reviews.push_back ({ description, "ADMIN ADDRESS-APPROVE " + id, "ADMIN ADDRESS-REJECT " + id, {}, {} });
+			m_Reviews.push_back (
+				{ description, "ADMIN ADDRESS-APPROVE " + id, "ADMIN ADDRESS-REJECT " + id, { }, { } });
 		}
 		else if (!pending && line.starts_with ("choice="))
 		{
@@ -4235,18 +4289,20 @@ void App::ReviewAddresses (std::string name)
 			if (primary.empty ())
 			{
 				primary = label;
-				m_Reviews.push_back ({ name + " " + primary, {}, {}, name, label });
+				m_Reviews.push_back ({ name + " " + primary, { }, { }, name, label });
 			}
 			else
 			{
 				const auto operands = name + " " + primary + " " + label;
-				m_Reviews.push_back ({ name + " " + primary + " -> " + label,
-					"ADMIN ADDRESS-SELECT " + operands, "ADMIN ADDRESS-DROP " + operands, name, label });
+				m_Reviews.push_back ({ name + " " + primary + " -> " + label, "ADMIN ADDRESS-SELECT " + operands,
+					"ADMIN ADDRESS-DROP " + operands, name, label });
 			}
 		}
 	}
-	if (m_Reviews.empty ()) SetStatus ("No changes or alternatives", false);
-	else PromptReview ();
+	if (m_Reviews.empty ())
+		SetStatus ("No changes or alternatives", false);
+	else
+		PromptReview ();
 }
 
 void App::ClearConflictState ()
@@ -4316,8 +4372,7 @@ bool App::LoadConflicts ()
 			if (rows.size () >= i2p::tui::MAX_ADDRESS_CONFLICT_RECORDS_PER_REQUEST) return reject ();
 			const auto value = i2p::tui::UnescapeValue (line.substr (9));
 			const auto parts = Split (value, '|');
-			if (parts.size () != 5 || !i2p::tui::AddressHostName (parts[0])
-				|| !i2p::tui::AddressLabel (parts[1])
+			if (parts.size () != 5 || !i2p::tui::AddressHostName (parts[0]) || !i2p::tui::AddressLabel (parts[1])
 				|| (parts[2] != "-" && !i2p::tui::AddressLabel (parts[2])))
 				return reject ();
 			const auto source = [] (std::string_view raw) -> std::optional<std::string>
@@ -4342,8 +4397,7 @@ bool App::LoadConflicts ()
 		else
 			return reject ();
 	}
-	if (!haveRevision || !revision || !haveCount || !haveTruncated || count != rows.size ())
-		return reject ();
+	if (!haveRevision || !revision || !haveCount || !haveTruncated || count != rows.size ()) return reject ();
 	m_Conflicts = std::move (rows);
 	m_ConflictRevision = revision;
 	m_ConflictTruncated = truncated;
@@ -4374,15 +4428,14 @@ void App::PromptConflictReview ()
 	}
 	const auto & row = m_Conflicts[m_ConflictIndex];
 	const auto current = row.current.empty () ? std::string ("-") : row.current;
-	m_ReviewPreview = std::to_string (m_ConflictIndex + 1) + "/" + std::to_string (m_Conflicts.size ())
-		+ " " + SanitizeText (row.name) + " " + current + " -> " + row.offered + "  "
+	m_ReviewPreview = std::to_string (m_ConflictIndex + 1) + "/" + std::to_string (m_Conflicts.size ()) + " "
+		+ SanitizeText (row.name) + " " + current + " -> " + row.offered + "  "
 		+ std::string (i2p::i18n::tr ("Offered source")) + ": "
 		+ (row.offeredSource.empty () ? std::string (i2p::i18n::tr ("unknown")) : row.offeredSource) + "  "
 		+ std::string (i2p::i18n::tr ("Current source")) + ": "
-		+ (row.currentSource.empty () ? std::string (i2p::i18n::tr ("local or unknown")) : row.currentSource)
-		+ "  " + std::string (i2p::i18n::tr ("a adopt, k keep, Enter next"));
-	if (m_ConflictTruncated)
-		m_ReviewPreview += "  " + std::string (i2p::i18n::tr ("more conflicts exist"));
+		+ (row.currentSource.empty () ? std::string (i2p::i18n::tr ("local or unknown")) : row.currentSource) + "  "
+		+ std::string (i2p::i18n::tr ("a adopt, k keep, Enter next"));
+	if (m_ConflictTruncated) m_ReviewPreview += "  " + std::string (i2p::i18n::tr ("more conflicts exist"));
 	BeginPrompt (PromptKind::ConflictReview, std::string (i2p::i18n::tr ("a/k ")));
 }
 
@@ -4408,11 +4461,9 @@ void App::PrepareConflictResolution (bool adopt)
 	const auto current = row.current.empty () ? std::string ("-") : row.current;
 	std::string notice;
 	if (adopt)
-		notice = std::string (
-			i2p::i18n::tr ("Adopting replaces the current binding with the offered destination."));
+		notice = std::string (i2p::i18n::tr ("Adopting replaces the current binding with the offered destination."));
 	else
-		notice = std::string (
-			i2p::i18n::tr ("Keeping dismisses this conflict without changing the current binding."));
+		notice = std::string (i2p::i18n::tr ("Keeping dismisses this conflict without changing the current binding."));
 	m_ReviewPreview = row.name + " " + current + " -> " + row.offered + "  " + notice;
 	std::string label;
 	if (adopt)
@@ -4427,11 +4478,11 @@ void App::PromptReview ()
 {
 	const auto & item = m_Reviews.at (m_ReviewIndex);
 	const bool pending = item.accept.starts_with ("ADMIN ADDRESS-APPROVE ");
-	m_ReviewPreview = std::to_string (m_ReviewIndex + 1) + "/" + std::to_string (m_Reviews.size ())
-		+ " " + item.description + "   " + std::string (pending
-			? i2p::i18n::tr ("+ approve, - reject, Enter next")
-			: item.accept.empty () ? i2p::i18n::tr ("Aliases a all/f feed/u unknown, n note, Enter next")
-			: i2p::i18n::tr ("+ select, - drop, a/f/u aliases, n note, Enter next"));
+	m_ReviewPreview = std::to_string (m_ReviewIndex + 1) + "/" + std::to_string (m_Reviews.size ()) + " "
+		+ item.description + "   "
+		+ std::string (pending		   ? i2p::i18n::tr ("+ approve, - reject, Enter next")
+				: item.accept.empty () ? i2p::i18n::tr ("Aliases a all/f feed/u unknown, n note, Enter next")
+									   : i2p::i18n::tr ("+ select, - drop, a/f/u aliases, n note, Enter next"));
 	BeginPrompt (PromptKind::AddressReview, pending ? "+/- " : item.accept.empty () ? "a/f/u/n " : "+/-/a/f/u/n ");
 }
 
@@ -4774,8 +4825,10 @@ void App::ShowWebPage (int offset)
 		return;
 	}
 	std::string payload;
-	if (!Request ("TORRENT-PAGE " + std::to_string (m_TorrentTunnel) + " " + std::to_string (info.id)
-			+ " web " + std::to_string (offset) + " 3 " + m_PendingPolicy, payload)) return;
+	if (!Request ("TORRENT-PAGE " + std::to_string (m_TorrentTunnel) + " " + std::to_string (info.id) + " web "
+				+ std::to_string (offset) + " 3 " + m_PendingPolicy,
+			payload))
+		return;
 	const auto fields = ParseFieldMap (payload);
 	const auto count = ToInt (MapValue (fields, "page.count"));
 	m_WebTotal = ToInt (MapValue (fields, "page.total"));
@@ -4787,8 +4840,8 @@ void App::ShowWebPage (int offset)
 		return;
 	}
 	m_WebOffset = offset;
-	m_FetchPreview = std::to_string (offset + 1) + "-" + std::to_string (offset + count) + "/"
-		+ std::to_string (m_WebTotal);
+	m_FetchPreview
+		= std::to_string (offset + 1) + "-" + std::to_string (offset + count) + "/" + std::to_string (m_WebTotal);
 	for (int i = 0; i < count; ++i)
 	{
 		const auto prefix = "web." + std::to_string (i);
@@ -4852,10 +4905,10 @@ static std::string_view BookSourcePrompt (char source)
 {
 	switch (source)
 	{
-		case 'f': return i2p::i18n::tr ("Subscriptions · Tab · prefix: ");
-		case 'u': return i2p::i18n::tr ("No known source · Tab · prefix: ");
-		case 'p': return i2p::i18n::tr ("Private · Tab · prefix: ");
-		default: return i2p::i18n::tr ("All public · Tab · prefix: ");
+	case 'f': return i2p::i18n::tr ("Subscriptions · Tab · prefix: ");
+	case 'u': return i2p::i18n::tr ("No known source · Tab · prefix: ");
+	case 'p': return i2p::i18n::tr ("Private · Tab · prefix: ");
+	default: return i2p::i18n::tr ("All public · Tab · prefix: ");
 	}
 }
 
@@ -4990,10 +5043,9 @@ void App::CommitPrompt ()
 		if (!Request ("CONFIG-PREVIEW " + m_ConfigKey + " " + value, payload)) return;
 		const auto fields = ParseFieldMap (payload);
 		const auto action = ToLowerAscii (MapValue (fields, "config.preview.action"));
-		const auto current = BoundUtf8 (MapValue (fields, "config.preview.current"),
-			i2p::tui::MAX_CONFIG_VALUE_LENGTH);
-		const auto proposed = BoundUtf8 (MapValue (fields, "config.preview.proposed"),
-			i2p::tui::MAX_CONFIG_VALUE_LENGTH);
+		const auto current = BoundUtf8 (MapValue (fields, "config.preview.current"), i2p::tui::MAX_CONFIG_VALUE_LENGTH);
+		const auto proposed
+			= BoundUtf8 (MapValue (fields, "config.preview.proposed"), i2p::tui::MAX_CONFIG_VALUE_LENGTH);
 		const auto notice = ToLowerAscii (MapValue (fields, "config.preview.notice"));
 		m_ConfigPreview = m_ConfigKey + "\n" + std::string (i2p::i18n::tr ("current")) + ": " + current + "\n"
 			+ std::string (i2p::i18n::tr ("Value")) + ": " + proposed + "\n" + action;
@@ -5043,8 +5095,7 @@ void App::CommitPrompt ()
 		}
 		int height = 0, width = 0;
 		terminal::Dimensions (height, width);
-		if (height < 6 || width < 40
-			|| static_cast<int> (WrapUtf8 (m_ConfigPreview, width).size ()) > height - 4)
+		if (height < 6 || width < 40 || static_cast<int> (WrapUtf8 (m_ConfigPreview, width).size ()) > height - 4)
 		{
 			m_ConfigPreview.clear ();
 			SetStatus ("Terminal too small", true);
@@ -5091,11 +5142,11 @@ void App::CommitPrompt ()
 
 	if (kind == PromptKind::ChooseAgent || kind == PromptKind::ConfirmAgent)
 	{
-		auto edit = std::exchange (m_AgentApply, std::string {});
+		auto edit = std::exchange (m_AgentApply, std::string { });
 		int height = 0, width = 0;
 		terminal::Dimensions (height, width);
 		m_ServiceDetail.clear ();
-		auto heading = std::exchange (m_ServiceHeading, std::string {});
+		auto heading = std::exchange (m_ServiceHeading, std::string { });
 		if (height < 14 || width < 68) return SetStatus ("Terminal too small", true);
 		if (kind == PromptKind::ChooseAgent)
 		{
@@ -5106,8 +5157,10 @@ void App::CommitPrompt ()
 			const auto profile = profiles[choice % 3];
 			m_AgentApply = edit + (choice < 3 ? ":i2p:" : ":exit:") + profile;
 			m_ServiceHeading = std::move (heading);
-			m_ServiceDetail = (choice < 3 ? std::string ("I2P") : std::string (i2p::i18n::tr ("Exit proxy")))
-				+ " " + AgentLabel (profile) + "  " + std::string (i2p::i18n::tr ("A distinctive profile can identify you. Changes affect new connections until restart."));
+			m_ServiceDetail = (choice < 3 ? std::string ("I2P") : std::string (i2p::i18n::tr ("Exit proxy"))) + " "
+				+ AgentLabel (profile) + "  "
+				+ std::string (i2p::i18n::tr (
+					"A distinctive profile can identify you. Changes affect new connections until restart."));
 			return BeginPrompt (PromptKind::ConfirmAgent, "Apply profile? [y/N] ");
 		}
 		if (!IsAffirmative (Trim (input)) || !i2p::tui::HTTPAgent::Parse (edit) || edit.find (':') == edit.npos) return;
@@ -5115,15 +5168,19 @@ void App::CommitPrompt ()
 		RefreshSoon ();
 		if (!Request ("ADMIN HTTP-AGENT " + edit, payload)) return SetStatus ("Outcome unknown", true);
 		const auto result = MapValue (ParseFieldMap (payload), "agent.result");
-		if (result == "ok") SetStatus ("Applied", false);
-		else if (result == "accepted") SetStatus ("Pending", false);
-		else if (result == "failed") SetStatus ("Failed", true);
-		else SetStatus ("Outcome unknown", true);
+		if (result == "ok")
+			SetStatus ("Applied", false);
+		else if (result == "accepted")
+			SetStatus ("Pending", false);
+		else if (result == "failed")
+			SetStatus ("Failed", true);
+		else
+			SetStatus ("Outcome unknown", true);
 		return;
 	}
 	if (kind == PromptKind::ConfirmHTTPGzip)
 	{
-		auto edit = std::exchange (m_GzipApply, std::string {});
+		auto edit = std::exchange (m_GzipApply, std::string { });
 		m_ServiceHeading.clear ();
 		m_ServiceDetail.clear ();
 		if (!IsAffirmative (Trim (input))) return;
@@ -5133,18 +5190,21 @@ void App::CommitPrompt ()
 		if (!i2p::tui::HTTPCompressionOperand (edit) || edit.find (':') == edit.npos) return;
 		std::string payload;
 		RefreshSoon ();
-		if (!Request ("ADMIN HTTP-GZIP " + edit, payload))
-			return SetStatus ("Outcome unknown", true);
+		if (!Request ("ADMIN HTTP-GZIP " + edit, payload)) return SetStatus ("Outcome unknown", true);
 		const auto result = MapValue (ParseFieldMap (payload), "gzip.result");
-		if (result == "ok") SetStatus ("Applied", false);
-		else if (result == "accepted") SetStatus ("Pending", false);
-		else if (result == "failed") SetStatus ("Failed", true);
-		else SetStatus ("Outcome unknown", true);
+		if (result == "ok")
+			SetStatus ("Applied", false);
+		else if (result == "accepted")
+			SetStatus ("Pending", false);
+		else if (result == "failed")
+			SetStatus ("Failed", true);
+		else
+			SetStatus ("Outcome unknown", true);
 		return;
 	}
 	if (kind == PromptKind::ConfirmListenerTLS)
 	{
-		auto ticket = std::exchange (m_TLSApply, std::string {});
+		auto ticket = std::exchange (m_TLSApply, std::string { });
 		int height = 0, width = 0;
 		terminal::Dimensions (height, width);
 		m_ServiceHeading.clear ();
@@ -5154,13 +5214,16 @@ void App::CommitPrompt ()
 		if (!i2p::tui::TunnelTicket (ticket)) return;
 		std::string payload;
 		RefreshSoon ();
-		if (!Request ("ADMIN TUNNEL-TLS-APPLY " + ticket, payload))
-			return SetStatus ("Outcome unknown", true);
+		if (!Request ("ADMIN TUNNEL-TLS-APPLY " + ticket, payload)) return SetStatus ("Outcome unknown", true);
 		const auto result = MapValue (ParseFieldMap (payload), "listener.result");
-		if (result == "ok") SetStatus ("Applied", false);
-		else if (result == "accepted") SetStatus ("Pending", false);
-		else if (result == "failed") SetStatus ("Failed", true);
-		else SetStatus ("Outcome unknown", true);
+		if (result == "ok")
+			SetStatus ("Applied", false);
+		else if (result == "accepted")
+			SetStatus ("Pending", false);
+		else if (result == "failed")
+			SetStatus ("Failed", true);
+		else
+			SetStatus ("Outcome unknown", true);
 		return;
 	}
 	if (kind == PromptKind::PoolValues || kind == PromptKind::ConfirmPool)
@@ -5174,7 +5237,7 @@ void App::CommitPrompt ()
 		const bool apply = kind == PromptKind::ConfirmPool;
 		if (apply)
 		{
-			auto ticket = std::exchange (m_PoolApply, std::string {});
+			auto ticket = std::exchange (m_PoolApply, std::string { });
 			m_PoolDraft.clear ();
 			if (!IsAffirmative (Trim (input))) return ReadPools (m_PoolOffset);
 			m_PoolsOpen = false;
@@ -5212,21 +5275,21 @@ void App::CommitPrompt ()
 		}
 		m_PendingFamily = input;
 		if (m_SaveFamily)
-			BeginPrompt (PromptKind::ConfirmFamily, i2p::i18n::tr (
-				"Public link after restart: %s -> %s. Save? [y/N] ",
-				m_PreviousFamily.c_str (), m_PendingFamily.c_str ()));
+			BeginPrompt (PromptKind::ConfirmFamily,
+				i2p::i18n::tr ("Public link after restart: %s -> %s. Save? [y/N] ", m_PreviousFamily.c_str (),
+					m_PendingFamily.c_str ()));
 		else
-			BeginPrompt (PromptKind::ConfirmFamily, i2p::i18n::tr (
-				"Public link for this run: %s -> %s. Confirm? [y/N] ",
-				m_PreviousFamily.c_str (), m_PendingFamily.c_str ()));
+			BeginPrompt (PromptKind::ConfirmFamily,
+				i2p::i18n::tr ("Public link for this run: %s -> %s. Confirm? [y/N] ", m_PreviousFamily.c_str (),
+					m_PendingFamily.c_str ()));
 		return;
 	}
 	if (kind == PromptKind::ConfirmFamily)
 	{
 		if (IsAffirmative (ToLowerAscii (Trim (input))))
 		{
-			SendAdminCommand ((m_SaveFamily ? "ADMIN FAMILY-SAVE " : "ADMIN FAMILY-SET ")
-				+ m_PreviousFamily + " " + m_PendingFamily);
+			SendAdminCommand (
+				(m_SaveFamily ? "ADMIN FAMILY-SAVE " : "ADMIN FAMILY-SET ") + m_PreviousFamily + " " + m_PendingFamily);
 			m_Trust.clear ();
 		}
 		return;
@@ -5244,8 +5307,8 @@ void App::CommitPrompt ()
 		}
 		uint32_t value = 0;
 		auto result = std::from_chars (input.data (), input.data () + input.size (), value);
-		if (result.ec != std::errc {} || result.ptr != input.data () + input.size ()
-			|| value < m_DraftPlan.low[i] || value > m_DraftPlan.high[i] || (m_Guide && !value))
+		if (result.ec != std::errc { } || result.ptr != input.data () + input.size () || value < m_DraftPlan.low[i]
+			|| value > m_DraftPlan.high[i] || (m_Guide && !value))
 		{
 			EditPlan ();
 			return;
@@ -5261,11 +5324,12 @@ void App::CommitPrompt ()
 		terminal::Dimensions (height, width);
 		if (width < 40 || height < 6 || static_cast<int> (WrapUtf8 (m_PlanPreview, width).size ()) > height - 4)
 			SetStatus ("Terminal too small", true);
-		else if (IsAffirmative (Trim (input))) SendAdminCommand ("ADMIN NETWORK-POLICY " + m_DraftPlan.Encode ());
+		else if (IsAffirmative (Trim (input)))
+			SendAdminCommand ("ADMIN NETWORK-POLICY " + m_DraftPlan.Encode ());
 		return;
 	}
-	if (kind == PromptKind::RetireName || kind == PromptKind::ConfirmRetire ||
-		kind == PromptKind::ManagedName || kind == PromptKind::ManagedField || kind == PromptKind::ConfirmManaged)
+	if (kind == PromptKind::RetireName || kind == PromptKind::ConfirmRetire || kind == PromptKind::ManagedName
+		|| kind == PromptKind::ManagedField || kind == PromptKind::ConfirmManaged)
 		return EditProfile (kind, input);
 	if (kind == PromptKind::ConfirmFiles)
 	{
@@ -5309,7 +5373,8 @@ void App::CommitPrompt ()
 		auto parsed = i2p::tui::ParseRequest ("I2PDTUI/1 " + command);
 		if (!parsed || parsed->type != i2p::tui::RequestType::AdminLogWindow)
 			SetStatus ("invalid diagnostic window", true);
-		else SendAdminCommand (command);
+		else
+			SendAdminCommand (command);
 		return;
 	}
 	if (kind == PromptKind::LogFilter)
@@ -5351,8 +5416,10 @@ void App::CommitPrompt ()
 
 	if (kind == PromptKind::Dashboard)
 	{
-		if (!m_Options.dashboard.Set (input)) SetStatus ("Invalid dashboard order", true);
-		else m_Scroll = 0;
+		if (!m_Options.dashboard.Set (input))
+			SetStatus ("Invalid dashboard order", true);
+		else
+			m_Scroll = 0;
 		return;
 	}
 	if (kind == PromptKind::ConfirmAccessImport || kind == PromptKind::ConfirmAccessRevoke)
@@ -5364,9 +5431,11 @@ void App::CommitPrompt ()
 				std::string ready;
 				if (Request ("ACCESS-PREPARE", ready, false) && ready == "ready=1\n")
 					SendAdminCommand ("ADMIN ACCESS-IMPORT");
-				else SetStatus ("Transfer failed. Check filename, permissions and size.", true);
+				else
+					SetStatus ("Transfer failed. Check filename, permissions and size.", true);
 			}
-			else if (i2p::tui::TunnelTicket (m_AccessTicket)) SendAdminCommand ("ADMIN ACCESS-REVOKE " + m_AccessTicket);
+			else if (i2p::tui::TunnelTicket (m_AccessTicket))
+				SendAdminCommand ("ADMIN ACCESS-REVOKE " + m_AccessTicket);
 			m_Trust.clear ();
 		}
 		m_AccessTicket.clear ();
@@ -5405,8 +5474,7 @@ void App::CommitPrompt ()
 		}
 		std::string id = ToLowerAscii (normalized.substr (0, space));
 		const std::string mode = ToLowerAscii (Trim (normalized.substr (space + 1)));
-		if ((id != "sam" && id != "bob" && id != "i2cp" && id != "i2pcontrol")
-			|| (mode != "on" && mode != "off"))
+		if ((id != "sam" && id != "bob" && id != "i2cp" && id != "i2pcontrol") || (mode != "on" && mode != "off"))
 		{
 			SetStatus ("Profile unavailable or invalid", true);
 			return;
@@ -5421,15 +5489,16 @@ void App::CommitPrompt ()
 		terminal::Dimensions (height, width);
 		if (width < 64 || height < 12) return SetStatus ("Terminal too small", true);
 		std::string archive;
-		if (Request ("ADMIN RESEED-EXPORT ACK-CACHE-DISCLOSURE", archive, false) &&
-			HostsFile ("i2preseed.zip", archive, true, true))
+		if (Request ("ADMIN RESEED-EXPORT ACK-CACHE-DISCLOSURE", archive, false)
+			&& HostsFile ("i2preseed.zip", archive, true, true))
 			SetStatus ("Export saved", false);
-		else SetStatus ("ZIP export failed. Check sample and new file.", true);
+		else
+			SetStatus ("ZIP export failed. Check sample and new file.", true);
 		return;
 	}
 	if (kind == PromptKind::ConfirmCancelReseed)
 	{
-		auto ticket = std::exchange (m_PendingReseed, std::string {});
+		auto ticket = std::exchange (m_PendingReseed, std::string { });
 		if (IsAffirmative (Trim (input)) && i2p::tui::TunnelTicket (ticket))
 			SendAdminCommand ("ADMIN RESEED-CANCEL " + ticket);
 		return;
@@ -5442,8 +5511,8 @@ void App::CommitPrompt ()
 			SetStatus (std::string (i2p::i18n::tr ("reseed cancelled")), false);
 			return;
 		}
-		const bool accepted = SendAdminCommand (
-			kind == PromptKind::ConfirmLocalReseed ? "ADMIN RESEED-LOCAL" : "ADMIN RESEED");
+		const bool accepted
+			= SendAdminCommand (kind == PromptKind::ConfirmLocalReseed ? "ADMIN RESEED-LOCAL" : "ADMIN RESEED");
 		// The daemon starts the job and returns immediately; the typed
 		// outcome distinguishes a new request from an already running or
 		// disabled one.
@@ -5573,22 +5642,26 @@ void App::CommitPrompt ()
 		const auto name = Trim (input);
 		if (name.empty () || name.size () > 255 || name.find_first_of (" \r\n\t") != name.npos)
 			SetStatus ("address name must not be empty or contain spaces", true);
-		else ReviewAddresses (name);
+		else
+			ReviewAddresses (name);
 		return;
 	}
 	if (kind == PromptKind::AddressNote)
 	{
 		const auto token = i2p::tui::EncodeAddressNote (input);
-		auto command = std::exchange (m_NoteCommand, std::string {});
+		auto command = std::exchange (m_NoteCommand, std::string { });
 		m_ReviewPreview.clear ();
-		if (token.empty () || command.empty ()) SetStatus ("Invalid note (maximum 255 UTF-8 bytes)", true);
-		else SendAdminCommand (command + token);
+		if (token.empty () || command.empty ())
+			SetStatus ("Invalid note (maximum 255 UTF-8 bytes)", true);
+		else
+			SendAdminCommand (command + token);
 		return;
 	}
 	if (kind == PromptKind::HostsFilter)
 	{
 		if (input.size () < 3 || input[1] != ' ' || input.find (' ', 2) != input.npos
-			|| !i2p::tui::ParseRequest ("I2PDTUI/1 HOSTS-EXPORT " + input.substr (0, 1) + " primary " + input.substr (2)))
+			|| !i2p::tui::ParseRequest (
+				"I2PDTUI/1 HOSTS-EXPORT " + input.substr (0, 1) + " primary " + input.substr (2)))
 		{
 			SetStatus ("Invalid export filter", true);
 			return;
@@ -5600,7 +5673,8 @@ void App::CommitPrompt ()
 	if (kind == PromptKind::HostsInput || kind == PromptKind::HostsAlternatives || kind == PromptKind::HostsOutput)
 	{
 		bool ok = false;
-		if (kind == PromptKind::HostsInput) ok = PreviewHosts (input, false);
+		if (kind == PromptKind::HostsInput)
+			ok = PreviewHosts (input, false);
 		else if (kind == PromptKind::HostsOutput)
 		{
 			ok = SaveHosts (input);
@@ -5608,9 +5682,10 @@ void App::CommitPrompt ()
 		}
 		else if (m_HostsFilter.size () >= 3)
 		{
-			const auto filter = std::exchange (m_HostsFilter, std::string {});
-			ok = PreviewHosts ("HOSTS-EXPORT " + filter.substr (0, 1)
-				+ (IsAffirmative (input) ? " all " : " primary ") + filter.substr (2), true);
+			const auto filter = std::exchange (m_HostsFilter, std::string { });
+			ok = PreviewHosts ("HOSTS-EXPORT " + filter.substr (0, 1) + (IsAffirmative (input) ? " all " : " primary ")
+					+ filter.substr (2),
+				true);
 		}
 		if (!ok)
 		{
@@ -5629,8 +5704,7 @@ void App::CommitPrompt ()
 		ClearConflictState ();
 		int height = 0, width = 0;
 		terminal::Dimensions (height, width);
-		if (width < 40 || height < 6
-			|| static_cast<int> (WrapUtf8 (preview, width).size ()) > height - 4)
+		if (width < 40 || height < 6 || static_cast<int> (WrapUtf8 (preview, width).size ()) > height - 4)
 		{
 			m_ReviewPreview.clear ();
 			SetStatus ("Terminal too small", true);
@@ -5688,7 +5762,8 @@ void App::CommitPrompt ()
 	{
 		int height = 0, width = 0;
 		terminal::Dimensions (height, width);
-		if (!IsAffirmative (input) || m_HostsTicket.empty ()) CancelPrompt ();
+		if (!IsAffirmative (input) || m_HostsTicket.empty ())
+			CancelPrompt ();
 		else if (width < 40 || height < 6 || static_cast<int> (WrapUtf8 (m_ReviewPreview, width).size ()) > height - 4)
 		{
 			DropHosts ();
@@ -5696,7 +5771,8 @@ void App::CommitPrompt ()
 		}
 		else if (m_HostsExport)
 			BeginPrompt (PromptKind::HostsOutput, "New .txt file here: ", "hosts-export.txt");
-		else SendAdminCommand ("ADMIN HOSTS-APPLY " + std::exchange (m_HostsTicket, std::string {}));
+		else
+			SendAdminCommand ("ADMIN HOSTS-APPLY " + std::exchange (m_HostsTicket, std::string { }));
 		m_ReviewPreview.clear ();
 		return;
 	}
@@ -5716,8 +5792,7 @@ void App::CommitPrompt ()
 		}
 		int height = 0, width = 0;
 		terminal::Dimensions (height, width);
-		if (width < 40 || height < 6
-			|| static_cast<int> (WrapUtf8 (m_ReviewPreview, width).size ()) > height - 4)
+		if (width < 40 || height < 6 || static_cast<int> (WrapUtf8 (m_ReviewPreview, width).size ()) > height - 4)
 		{
 			ClearConflictState ();
 			m_ReviewPreview.clear ();
@@ -5751,8 +5826,8 @@ void App::CommitPrompt ()
 		terminal::Dimensions (height, width);
 		if (width < 40 || height < 6 || static_cast<int> (WrapUtf8 (m_ReviewPreview, width).size ()) > height - 4)
 			SetStatus ("Terminal too small", true);
-		else if (!m_Reviews[m_ReviewIndex].label.empty () &&
-			(input == "a" || input == "f" || input == "u" || input == "n"))
+		else if (!m_Reviews[m_ReviewIndex].label.empty ()
+			&& (input == "a" || input == "f" || input == "u" || input == "n"))
 		{
 			const auto item = m_Reviews[m_ReviewIndex];
 			m_Reviews.clear ();
@@ -5785,19 +5860,20 @@ void App::CommitPrompt ()
 			const auto item = m_Reviews[m_ReviewIndex];
 			SendAdminCommand (input == "+" ? item.accept : item.decline);
 		}
-		else SetStatus ("cancelled", false);
+		else
+			SetStatus ("cancelled", false);
 		m_Reviews.clear ();
 		m_ReviewPreview.clear ();
 		if (kind != PromptKind::BookNext) return;
 	}
 	if (kind == PromptKind::PrivateConfirm)
 	{
-		auto change = std::exchange (m_PrivateChange, std::string {});
+		auto change = std::exchange (m_PrivateChange, std::string { });
 		m_ReviewPreview.clear ();
 		if (change.empty () || (input != "!" && !IsAffirmative (Trim (input)))) return;
 		const bool add = change.front () == '+';
-		SendAdminCommand (std::string (add ? "ADMIN PRIVATE-BIND " : "ADMIN PRIVATE-REMOVE ") +
-			m_PrivateRevision + (input == "!" ? " shadow " : " strict ") + change.substr (2));
+		SendAdminCommand (std::string (add ? "ADMIN PRIVATE-BIND " : "ADMIN PRIVATE-REMOVE ") + m_PrivateRevision
+			+ (input == "!" ? " shadow " : " strict ") + change.substr (2));
 		return;
 	}
 	if (kind == PromptKind::BookPrefix || kind == PromptKind::BookNext)
@@ -5815,13 +5891,13 @@ void App::CommitPrompt ()
 			m_BookSearch = "ADDRESS-FIND " + input + " ";
 			m_BookNext = "0 *";
 		}
-		else if (m_BookSearch.starts_with ("ADDRESS-FIND p ") && !m_PrivateRevision.empty () &&
-			(input.starts_with ("+ ") || input.starts_with ("- ")))
+		else if (m_BookSearch.starts_with ("ADDRESS-FIND p ") && !m_PrivateRevision.empty ()
+			&& (input.starts_with ("+ ") || input.starts_with ("- ")))
 		{
 			if (input.find_first_of ("\r\n\t") != input.npos || input.size () < 3) return;
 			m_PrivateChange = input;
-			m_ReviewPreview = input.substr (0, input.find (' ', 2)) + " · ! " +
-				std::string (i2p::i18n::tr ("Allow hiding or revealing a public binding?"));
+			m_ReviewPreview = input.substr (0, input.find (' ', 2)) + " · ! "
+				+ std::string (i2p::i18n::tr ("Allow hiding or revealing a public binding?"));
 			BeginPrompt (PromptKind::PrivateConfirm, "[y/N] ");
 			return;
 		}
@@ -5868,15 +5944,21 @@ void App::CommitPrompt ()
 				const auto origin = row.substr (end + 1);
 				row.resize (aliases ? split : end);
 				row += " · ";
-				if (origin == "f") row += i2p::i18n::tr ("From subscription");
-				else if (origin == "u") row += i2p::i18n::tr ("Unattributed");
-				else if (origin == "p") row += i2p::i18n::tr ("Private entry");
-				else if (origin == "shadow") row += i2p::i18n::tr ("Hides a public entry");
-				else continue;
+				if (origin == "f")
+					row += i2p::i18n::tr ("From subscription");
+				else if (origin == "u")
+					row += i2p::i18n::tr ("Unattributed");
+				else if (origin == "p")
+					row += i2p::i18n::tr ("Private entry");
+				else if (origin == "shadow")
+					row += i2p::i18n::tr ("Hides a public entry");
+				else
+					continue;
 				// Resume at the last displayed name, even if a
 				// small terminal fits fewer than ten matches.
-				if (!lastName.empty () && static_cast<int> (WrapUtf8 (m_ReviewPreview + row + "  ", screenWidth).size ())
-					> screenHeight - 5)
+				if (!lastName.empty ()
+					&& static_cast<int> (WrapUtf8 (m_ReviewPreview + row + "  ", screenWidth).size ())
+						> screenHeight - 5)
 				{
 					m_BookNext = revision + " " + lastName;
 					break;
@@ -5886,9 +5968,10 @@ void App::CommitPrompt ()
 			}
 		if (lastName.empty ()) m_ReviewPreview += i2p::i18n::tr ("No matches on this page");
 		m_PrivateRevision = m_BookSearch.starts_with ("ADDRESS-FIND p ") ? revision : "";
-		BeginPrompt (PromptKind::BookNext, !m_PrivateRevision.empty () ? i2p::i18n::tr ("Private · + name destination or - name")
-			: m_BookNext.empty () ? i2p::i18n::tr ("Enter to close")
-			: i2p::i18n::tr ("Enter for next page"));
+		BeginPrompt (PromptKind::BookNext,
+			!m_PrivateRevision.empty () ? i2p::i18n::tr ("Private · + name destination or - name")
+				: m_BookNext.empty ()	? i2p::i18n::tr ("Enter to close")
+										: i2p::i18n::tr ("Enter for next page"));
 		return;
 	}
 	if (kind == PromptKind::AddressAdd)
@@ -5947,8 +6030,8 @@ void App::CommitPrompt ()
 			SetStatus (std::string (i2p::i18n::tr ("no address replacement pending")), true);
 			return;
 		}
-		const std::string command = "ADMIN ADDRESS-CAS " + std::to_string (m_ReplaceRevision)
-			+ " " + m_PendingAddressName + " " + m_PendingAddressDestination;
+		const std::string command = "ADMIN ADDRESS-CAS " + std::to_string (m_ReplaceRevision) + " "
+			+ m_PendingAddressName + " " + m_PendingAddressDestination;
 		if (SendAdminCommand (command)) SetStatus (std::string (i2p::i18n::tr ("address replaced")), false);
 		return;
 	}
@@ -6052,8 +6135,9 @@ void App::CommitPrompt ()
 			{
 				m_PendingTorrentTunnel = tunnel;
 				m_PendingInfoHash = input;
-				m_FetchPreview = input + " | " + std::string (i2p::i18n::tr (
-					"Discovery may share this hash with I2P trackers and DHT peers before privacy is known."));
+				m_FetchPreview = input + " | "
+					+ std::string (i2p::i18n::tr (
+						"Discovery may share this hash with I2P trackers and DHT peers before privacy is known."));
 			}
 			return;
 		}
@@ -6098,11 +6182,13 @@ void App::CommitPrompt ()
 			terminal::Dimensions (height, width);
 			if (height < 6 || width < 40 || static_cast<int> (WrapUtf8 (m_FetchPreview, width).size ()) > height - 4)
 				SetStatus ("Terminal too small", true);
-			else if (IsAffirmative (Trim (input))) SendTorrentCommand ("TORRENT-FETCH-CONFIRM " + target);
+			else if (IsAffirmative (Trim (input)))
+				SendTorrentCommand ("TORRENT-FETCH-CONFIRM " + target);
 		}
 		else if (input.starts_with ("http://") && input.find_first_of (" \r\n\t") == std::string::npos)
 			SendTorrentCommand ("TORRENT-FETCH " + target + " " + input);
-		else SetStatus ("Invalid I2P resource", true);
+		else
+			SetStatus ("Invalid I2P resource", true);
 		return;
 	}
 	if (kind == PromptKind::TorrentInbox || kind == PromptKind::ConfirmInbox)
@@ -6130,8 +6216,8 @@ void App::CommitPrompt ()
 		if (input == "*")
 		{
 			m_PendingPolicy += m_TorrentSession.inboxEnabled ? " off" : " on";
-			m_FetchPreview = m_TorrentSession.inboxEnabled
-				? i2p::i18n::tr ("Stop scanning the inbox?") : i2p::i18n::tr ("Scan .openi2pd-state/inbox?");
+			m_FetchPreview = m_TorrentSession.inboxEnabled ? i2p::i18n::tr ("Stop scanning the inbox?")
+														   : i2p::i18n::tr ("Scan .openi2pd-state/inbox?");
 		}
 		else if (m_InboxIndex < m_TorrentSession.inbox.size () && (input == "+" || input == "-"))
 		{
@@ -6140,7 +6226,8 @@ void App::CommitPrompt ()
 			m_FetchPreview += input == "+" ? i2p::i18n::tr ("Import and allow network activity?")
 										   : i2p::i18n::tr ("Discard this preview?");
 		}
-		else return;
+		else
+			return;
 		BeginPrompt (PromptKind::ConfirmInbox, "Confirm? [y/N] ");
 		return;
 	}
@@ -6179,14 +6266,14 @@ void App::CommitPrompt ()
 		else
 		{
 			const auto edit = m_PendingPolicy + " put " + input;
-			if (!i2p::tui::ParseRequest ("I2PDTUI/1 TORRENT-CATALOG " + std::to_string (m_TorrentTunnel)
-				+ " " + edit))
+			if (!i2p::tui::ParseRequest ("I2PDTUI/1 TORRENT-CATALOG " + std::to_string (m_TorrentTunnel) + " " + edit))
 			{
 				SetStatus ("Catalog error", true);
 				return;
 			}
 			m_PendingPolicy = edit;
-			m_FetchPreview = std::string (i2p::i18n::tr ("Use 0 for new, ID to edit. Scopes: manual, common (public), private."))
+			m_FetchPreview
+				= std::string (i2p::i18n::tr ("Use 0 for new, ID to edit. Scopes: manual, common (public), private."))
 				+ " " + SanitizeText (input);
 		}
 		BeginPrompt (PromptKind::ConfirmCatalog, "Confirm? [y/N] ");
@@ -6219,10 +6306,9 @@ void App::CommitPrompt ()
 		const auto command = value.starts_with ("start ")
 			? "TORRENT-STARTUP " + id + std::to_string (m_PromptStartup) + " " + value.substr (6)
 			: value.starts_with ("save ")
-				? "TORRENT-LIMITS-SAVE " + id + std::to_string (m_PromptLimits) + " " + value.substr (5)
-				: m_TorrentSession.peerCeiling
-					? "TORRENT-LIMITS-SET " + id + std::to_string (m_PromptLimits) + " " + value
-					: "TORRENT-LIMITS " + id + value;
+			? "TORRENT-LIMITS-SAVE " + id + std::to_string (m_PromptLimits) + " " + value.substr (5)
+			: m_TorrentSession.peerCeiling ? "TORRENT-LIMITS-SET " + id + std::to_string (m_PromptLimits) + " " + value
+										   : "TORRENT-LIMITS " + id + value;
 		if (!i2p::tui::ParseRequest ("I2PDTUI/1 " + command))
 		{
 			SetStatus ("Enter two rates (0-1048576 KiB/s), slots (1-200) and optional peer ceiling (1-40)", true);
@@ -6312,10 +6398,10 @@ void App::CommitPrompt ()
 		return;
 	}
 
-	if (kind == PromptKind::TorrentPolicy || kind == PromptKind::FilePriority
-		|| kind == PromptKind::CommentsToggle || kind == PromptKind::CommentAdd || kind == PromptKind::CommentRating
-		|| kind == PromptKind::CommentHide || kind == PromptKind::CommentUnhide
-		|| kind == PromptKind::TorrentMetaComment || kind == PromptKind::TorrentMetaCreatedBy)
+	if (kind == PromptKind::TorrentPolicy || kind == PromptKind::FilePriority || kind == PromptKind::CommentsToggle
+		|| kind == PromptKind::CommentAdd || kind == PromptKind::CommentRating || kind == PromptKind::CommentHide
+		|| kind == PromptKind::CommentUnhide || kind == PromptKind::TorrentMetaComment
+		|| kind == PromptKind::TorrentMetaCreatedBy)
 	{
 		const auto id = m_PendingTorrentId;
 		const auto tunnel = m_PendingTorrentTunnel;
@@ -6372,7 +6458,8 @@ void App::CommitPrompt ()
 				&& m_PendingFileRevision == m_MarkedFileRevision;
 			const auto visible = [&] (uint64_t index)
 			{
-				return index < 10000 && index >= m_DetailPage.offset && index - m_DetailPage.offset < m_DetailPage.count;
+				return index < 10000 && index >= m_DetailPage.offset
+					&& index - m_DetailPage.offset < m_DetailPage.count;
 			};
 			if (valid && value.starts_with ("+ "))
 			{
@@ -6381,8 +6468,10 @@ void App::CommitPrompt ()
 					SetStatus ("Invalid file mark or selection full", true);
 				else if (!m_MarkedFiles.erase (static_cast<long> (index)))
 				{
-					if (m_MarkedFiles.size () < 128) m_MarkedFiles.insert (static_cast<long> (index));
-					else SetStatus ("Invalid file mark or selection full", true);
+					if (m_MarkedFiles.size () < 128)
+						m_MarkedFiles.insert (static_cast<long> (index));
+					else
+						SetStatus ("Invalid file mark or selection full", true);
 				}
 				m_Dirty = true;
 				return;
@@ -6390,8 +6479,8 @@ void App::CommitPrompt ()
 			const bool folder = value.starts_with ("d ");
 			if (valid && (folder || value.starts_with ("* ")))
 			{
-				std::string batch = "TORRENT-FILES-SET " + std::to_string (tunnel) + " " + std::to_string (id)
-					+ " " + std::to_string (m_PendingFileRevision);
+				std::string batch = "TORRENT-FILES-SET " + std::to_string (tunnel) + " " + std::to_string (id) + " "
+					+ std::to_string (m_PendingFileRevision);
 				const auto priority = value.back ();
 				const auto separator = value.rfind (' ');
 				const auto anchor = folder && separator > 2 ? ToU64 (value.substr (2, separator - 2), 10000) : 10000;
@@ -6409,11 +6498,11 @@ void App::CommitPrompt ()
 					for (auto selected : m_MarkedFiles) batch += " " + std::to_string (selected) + ":" + priority;
 				}
 				m_FileBatch = std::move (batch);
-				BeginPrompt (PromptKind::ConfirmFiles, folder
-					? i2p::i18n::tr ("Folder of file %u and all subfolders, priority %d? [y/N] ",
-						static_cast<unsigned> (anchor), priority - '0')
-					: i2p::i18n::tr ("Marked files %u, priority %d? [y/N] ",
-						static_cast<unsigned> (m_MarkedFiles.size ()), priority - '0'));
+				BeginPrompt (PromptKind::ConfirmFiles,
+					folder ? i2p::i18n::tr ("Folder of file %u and all subfolders, priority %d? [y/N] ",
+								 static_cast<unsigned> (anchor), priority - '0')
+						   : i2p::i18n::tr ("Marked files %u, priority %d? [y/N] ",
+								 static_cast<unsigned> (m_MarkedFiles.size ()), priority - '0'));
 				return;
 			}
 			auto split = value.find (' ');
@@ -6502,15 +6591,17 @@ void App::CommitPrompt ()
 		}
 		if (kind == PromptKind::MagnetSources)
 		{
-			const auto command = "TORRENT-MAGNET " + std::to_string (tunnel) + " " + std::to_string (id)
-				+ " " + std::to_string (m_PendingTrackerRevision) + " " + Trim (input);
+			const auto command = "TORRENT-MAGNET " + std::to_string (tunnel) + " " + std::to_string (id) + " "
+				+ std::to_string (m_PendingTrackerRevision) + " " + Trim (input);
 			const auto query = i2p::tui::ParseRequest ("I2PDTUI/1 " + command);
-			if (!query || query->magnetSlots.empty () || m_PendingTrackerRevision != m_TorrentDetail.info.trackerRevision
-				|| !std::ranges::all_of (query->magnetSlots, [&] (uint32_t slot)
-				{
-					return std::ranges::any_of (m_TorrentDetail.trackers, [slot] (const auto & item)
-					{ return item.shareable && item.slot == static_cast<int> (slot); });
-				}))
+			if (!query || query->magnetSlots.empty ()
+				|| m_PendingTrackerRevision != m_TorrentDetail.info.trackerRevision
+				|| !std::ranges::all_of (query->magnetSlots,
+					[&] (uint32_t slot)
+					{
+						return std::ranges::any_of (m_TorrentDetail.trackers, [slot] (const auto & item)
+							{ return item.shareable && item.slot == static_cast<int> (slot); });
+					}))
 			{
 				SetStatus ("Invalid tracker selection or stale page", true);
 				return;
@@ -6536,13 +6627,14 @@ void App::CommitPrompt ()
 		}
 		if (kind == PromptKind::EditTracker)
 		{
-			const auto command = "TORRENT-TRACKER-EDIT " + std::to_string (tunnel) + " " + std::to_string (id)
-				+ " " + std::to_string (m_PendingTrackerRevision) + " " + Trim (input);
+			const auto command = "TORRENT-TRACKER-EDIT " + std::to_string (tunnel) + " " + std::to_string (id) + " "
+				+ std::to_string (m_PendingTrackerRevision) + " " + Trim (input);
 			const auto request = i2p::tui::ParseRequest ("I2PDTUI/1 " + command);
 			if (!request || request->type != i2p::tui::RequestType::TorrentEditTracker
 				|| m_PendingTrackerRevision != m_TorrentDetail.info.trackerRevision
-				|| (request->trackerSlot && !std::ranges::any_of (m_TorrentDetail.trackers,
-					[&] (const auto & item) { return item.slot == static_cast<int> (request->trackerSlot); })))
+				|| (request->trackerSlot
+					&& !std::ranges::any_of (m_TorrentDetail.trackers,
+						[&] (const auto & item) { return item.slot == static_cast<int> (request->trackerSlot); })))
 			{
 				SetStatus ("Invalid tracker edit or stale page", true);
 				return;
@@ -6714,7 +6806,8 @@ void App::CommitPrompt ()
 
 void App::CancelPrompt ()
 {
-	if (m_Prompt == PromptKind::ConfirmHTTPGzip || m_Prompt == PromptKind::ChooseAgent || m_Prompt == PromptKind::ConfirmAgent)
+	if (m_Prompt == PromptKind::ConfirmHTTPGzip || m_Prompt == PromptKind::ChooseAgent
+		|| m_Prompt == PromptKind::ConfirmAgent)
 	{
 		m_AgentApply.clear ();
 		m_GzipApply.clear ();
@@ -6882,12 +6975,8 @@ void App::CycleTorrentSort ()
 		m_TorrentSort = TorrentSort::Peers;
 		m_TorrentSortDescending = true;
 		break;
-	case TorrentSort::Peers:
-		m_TorrentSort = TorrentSort::Size;
-		break;
-	case TorrentSort::Size:
-		m_TorrentSort = TorrentSort::Ratio;
-		break;
+	case TorrentSort::Peers: m_TorrentSort = TorrentSort::Size; break;
+	case TorrentSort::Size: m_TorrentSort = TorrentSort::Ratio; break;
 	case TorrentSort::Ratio:
 		m_TorrentSort = TorrentSort::ID;
 		m_TorrentSortDescending = false;
@@ -7050,20 +7139,20 @@ void App::DrawFooter (int height, int width)
 	else if (m_Tab == Tab::NetDb)
 	{
 		if (!m_ShowTrust && m_NetDbView == NetDbView::Routers)
-			line += " | f " + std::string (i2p::i18n::tr ("Caps#")) + " " +
-				std::string (i2p::i18n::tr ("[,] signature")) + " " +
-				std::string (i2p::i18n::tr ("[.] encryption"));
-		line += std::string (i2p::i18n::tr (" | t certificates"))
-			+ std::string (i2p::i18n::tr (" i local SU3")) + std::string (i2p::i18n::tr (
-			" | n routers/leasesets b/u ban/unban e reseed | q quit, Tab/0-9 switch, r refresh, ? help"));
+			line += " | f " + std::string (i2p::i18n::tr ("Caps#")) + " "
+				+ std::string (i2p::i18n::tr ("[,] signature")) + " " + std::string (i2p::i18n::tr ("[.] encryption"));
+		line += std::string (i2p::i18n::tr (" | t certificates")) + std::string (i2p::i18n::tr (" i local SU3"))
+			+ std::string (i2p::i18n::tr (
+				" | n routers/leasesets b/u ban/unban e reseed | q quit, Tab/0-9 switch, r refresh, ? help"));
 	}
 	else if (m_Tab == Tab::Logs)
 		line += i2p::i18n::tr (
 			" | / filter c clear l level L daemon level O reopen log | q quit, Tab/0-9 switch, ? help");
 	else if (m_Tab == Tab::Destinations)
 		line += std::string (i2p::i18n::tr (" | / search")) + std::string (i2p::i18n::tr (" | I import E export"))
-			+ std::string (i2p::i18n::tr (" | p pending j alternatives")) + std::string (i2p::i18n::tr (
-			" | c conflicts a add d remove b/u block/unblock s/x subscriptions | q quit, Tab/0-9 switch, r refresh, ? help"));
+			+ std::string (i2p::i18n::tr (" | p pending j alternatives"))
+			+ std::string (i2p::i18n::tr (" | c conflicts a add d remove b/u block/unblock s/x subscriptions | q quit, "
+										  "Tab/0-9 switch, r refresh, ? help"));
 	else
 		line += i2p::i18n::tr (" | q quit, Tab/0-9 switch, r refresh, ? help");
 	PutLine (height - 1, line, width, m_Theme.Attributes (ThemeRole::StatusBar));
@@ -7108,7 +7197,8 @@ void App::DrawTorrentContext (int width)
 			line += i2p::i18n::tr ("session loading");
 		if (m_TorrentSession.uploadSlots > 0)
 			line += " | " + std::string (i2p::i18n::tr ("L slots")) + " "
-				+ std::to_string (m_TorrentSession.activeUploadSlots) + "/" + std::to_string (m_TorrentSession.uploadSlots);
+				+ std::to_string (m_TorrentSession.activeUploadSlots) + "/"
+				+ std::to_string (m_TorrentSession.uploadSlots);
 		if (m_TorrentSessionLoaded)
 			line += " | " + std::string (i2p::i18n::tr ("B Idle policy")) + " " + m_TorrentSession.demand;
 		if (m_TorrentSession.fetchPhase == "reading") line += i2p::i18n::tr (" | Fetching metainfo");
@@ -7160,17 +7250,14 @@ void App::DrawStatus (int top, int height, int width)
 			"Client builds · ms / samples / limit / reason",
 			"Exploratory builds · ms / samples / limit / reason",
 		};
-		constexpr std::array names { "netDb", "Tunnel", "Build", "Log", "NTCP2", "Tunnel",
-			"netDb", "SAM", "I2CP", "SAM", "SSU2", "NTCP2/SSU2", "NTCP2/SSU2", "Tunnel", "Tunnel" };
+		constexpr std::array names { "netDb", "Tunnel", "Build", "Log", "NTCP2", "Tunnel", "netDb", "SAM", "I2CP",
+			"SAM", "SSU2", "NTCP2/SSU2", "NTCP2/SSU2", "Tunnel", "Tunnel" };
 		constexpr std::array indices { 1, 1, 1, 1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 10, 11 };
 		static_assert (indices.size () == names.size ());
 		const auto stalled = ToU64 (Field ("queue.stalled"));
 		std::vector<std::string> lines;
 		lines.reserve (48);
-		auto put = [&] (const std::string & text)
-		{
-			lines.push_back (text);
-		};
+		auto put = [&] (const std::string & text) { lines.push_back (text); };
 		if (ToU64 (Field ("memory.pressure")))
 			put (std::string (i2p::i18n::tr ("Memory pressure")) + " " + Field ("memory.pressure") + "/3");
 		const auto unresponsive = ToU64 (Field ("progress.stalled"));
@@ -7200,8 +7287,8 @@ void App::DrawStatus (int top, int height, int width)
 			for (size_t i = 0; i < causes.size (); ++i)
 			{
 				const auto code = ToU64 (std::string (causes[i]));
-				put (std::string (i ? " IPv6 " : " IPv4 ") +
-					std::string (i2p::i18n::tr (reasons[code < reasons.size () ? code : 0])));
+				put (std::string (i ? " IPv6 " : " IPv4 ")
+					+ std::string (i2p::i18n::tr (reasons[code < reasons.size () ? code : 0])));
 			}
 		put (" SSU2 IPC " + Field ("network.udp") + " NTCP2 IPC " + Field ("network.tcp"));
 		const auto net = Split (Field ("reachability"), '/');
@@ -7211,9 +7298,10 @@ void App::DrawStatus (int top, int height, int width)
 			for (size_t i : { 3U, 8U })
 			{
 				const auto age = ToU64 (net[i + 3]);
-				put (std::string (i == 3 ? " p IPv4 " : " P IPv6 ") + Field (i == 3 ? "network.status4" : "network.status6")
-					+ " E" + std::string (net[i + 1]) + " PeerTest " + std::string (net[i + 2]) + " "
-					+ (age ? std::to_string (age - 1) + "s" : "-") + " MTU " + std::string (net[i + 4]));
+				put (std::string (i == 3 ? " p IPv4 " : " P IPv6 ")
+					+ Field (i == 3 ? "network.status4" : "network.status6") + " E" + std::string (net[i + 1])
+					+ " PeerTest " + std::string (net[i + 2]) + " " + (age ? std::to_string (age - 1) + "s" : "-")
+					+ " MTU " + std::string (net[i + 4]));
 			}
 		}
 		put (std::string (i2p::i18n::tr ("Peak share in tenths (0 unknown)")) + " "
@@ -7222,9 +7310,9 @@ void App::DrawStatus (int top, int height, int width)
 		if (trend.size () == 6)
 		{
 			put (std::string (i2p::i18n::tr ("Family / IPv4 / IPv6 · mean peak in tenths (0 unknown)")));
-			put (std::string (i2p::i18n::tr ("5 min · previous -> current")) + " " +
-				std::string (trend[0]) + "/" + std::string (trend[1]) + "/" + std::string (trend[2])
-				+ " -> " + std::string (trend[3]) + "/" + std::string (trend[4]) + "/" + std::string (trend[5]));
+			put (std::string (i2p::i18n::tr ("5 min · previous -> current")) + " " + std::string (trend[0]) + "/"
+				+ std::string (trend[1]) + "/" + std::string (trend[2]) + " -> " + std::string (trend[3]) + "/"
+				+ std::string (trend[4]) + "/" + std::string (trend[5]));
 		}
 		const auto & hybrid = Field ("hybrid");
 		if (hybrid.size () == 12 && hybrid.find_first_not_of ("CPDAM+.-") == std::string::npos)
@@ -7236,28 +7324,36 @@ void App::DrawStatus (int top, int height, int width)
 		}
 		for (size_t i = 0; i < names.size (); ++i)
 		{
-			if (!i || indices[i] != indices[i - 1])
-				put (" " + std::string (i2p::i18n::tr (titles[indices[i]])));
+			if (!i || indices[i] != indices[i - 1]) put (" " + std::string (i2p::i18n::tr (titles[indices[i]])));
 			const auto & fields = Field (i < 4 ? "queue." + std::to_string (i) : "metric." + std::to_string (i - 4));
 			std::string text = "  " + std::string (names[i]) + "  " + (fields.empty () ? "-" : fields);
 			if (i < 4 && (stalled & (uint64_t { 1 } << i))) text += " " + std::string (i2p::i18n::tr (titles[0]));
 			put (text);
 		}
-		put (std::string (i2p::i18n::tr ("Dispatch · wait and run (count / p50 / p95 ms)")) + " " + Field ("latency.0"));
-		put (std::string (i2p::i18n::tr ("RouterInfo save · wait and run (count / p50 / p95 ms)")) + " " + Field ("latency.1"));
-		put (std::string (i2p::i18n::tr ("Late closes · kept / replies / confirmed / refused / expired")) + " " + Field ("ssu2.closed"));
+		put (
+			std::string (i2p::i18n::tr ("Dispatch · wait and run (count / p50 / p95 ms)")) + " " + Field ("latency.0"));
+		put (std::string (i2p::i18n::tr ("RouterInfo save · wait and run (count / p50 / p95 ms)")) + " "
+			+ Field ("latency.1"));
+		put (std::string (i2p::i18n::tr ("Late closes · kept / replies / confirmed / refused / expired")) + " "
+			+ Field ("ssu2.closed"));
 		auto decisions = [&] (std::string_view title, std::string_view values)
 		{
 			const auto labels = Split (title, '/');
 			const auto counts = Split (values, '/');
 			if (labels.size () != 8 || counts.size () != 8) return;
-			for (size_t i = 0; i < counts.size (); ++i)
-				put (std::string (labels[i]) + "  " + std::string (counts[i]));
+			for (size_t i = 0; i < counts.size (); ++i) put (std::string (labels[i]) + "  " + std::string (counts[i]));
 		};
-		decisions (i2p::i18n::tr ("Profile · absent / unreachable / duplicate / declined / unproven / ratio / timeout / accepted"), Field ("selection.0"));
-		decisions (i2p::i18n::tr ("Hop · identity / blocklist / ban / policy / version / congestion / link / diversity"), Field ("selection.1"));
-		decisions (i2p::i18n::tr ("Transport · offline / ineligible / bandwidth / queue / slow / quota / subnet / accepted"), Field ("selection.2"));
-		m_Scroll = std::clamp (m_Scroll, 0, std::max (0, static_cast<int> (lines.size ()) - std::max (1, top + height - row)));
+		decisions (i2p::i18n::tr (
+					   "Profile · absent / unreachable / duplicate / declined / unproven / ratio / timeout / accepted"),
+			Field ("selection.0"));
+		decisions (
+			i2p::i18n::tr ("Hop · identity / blocklist / ban / policy / version / congestion / link / diversity"),
+			Field ("selection.1"));
+		decisions (
+			i2p::i18n::tr ("Transport · offline / ineligible / bandwidth / queue / slow / quota / subnet / accepted"),
+			Field ("selection.2"));
+		m_Scroll = std::clamp (
+			m_Scroll, 0, std::max (0, static_cast<int> (lines.size ()) - std::max (1, top + height - row)));
 		for (size_t i = static_cast<size_t> (m_Scroll); i < lines.size () && row < top + height; ++i)
 			PutLine (row++, lines[i], width);
 		return;
@@ -7275,16 +7371,16 @@ void App::DrawStatus (int top, int height, int width)
 	if (ToU64 (Field ("progress.stalled"))) alert ("Unresponsive services");
 	if (ToU64 (Field ("queue.stalled"))) alert ("Queue stalled");
 	if (ToU64 (Field ("memory.pressure"))) alert ("Memory pressure");
-	const auto alerts = alarm.empty () ? std::vector<std::string> {} : WrapUtf8 (alarm, width);
+	const auto alerts = alarm.empty () ? std::vector<std::string> { } : WrapUtf8 (alarm, width);
 	const bool restart = i2p::util::SupervisedRestart::ValidGeneration (Field ("restart.generation"));
 	const auto pinned = static_cast<size_t> (i2p::tui::Dashboard::PinnedAlerts (
 		static_cast<int> (alerts.size ()), std::max (0, height - (stale ? 1 : 0)), restart));
-	for (size_t i = 0; i < pinned; ++i)
-		PutLine (row++, alerts[i], width, m_Theme.Attributes (ThemeRole::Error));
+	for (size_t i = 0; i < pinned; ++i) PutLine (row++, alerts[i], width, m_Theme.Attributes (ThemeRole::Error));
 	if (row < top + height && restart)
-		PutLine (row++, Field ("restart.pending") == "1"
-			? i2p::i18n::tr ("Restart pending | c cancel")
-			: i2p::i18n::tr ("Restart | x after drain | X now"), width);
+		PutLine (row++,
+			Field ("restart.pending") == "1" ? i2p::i18n::tr ("Restart pending | c cancel")
+											 : i2p::i18n::tr ("Restart | x after drain | X now"),
+			width);
 	if (m_Prompt == PromptKind::Dashboard)
 	{
 		if (row < top + height)
@@ -7292,21 +7388,19 @@ void App::DrawStatus (int top, int height, int width)
 		constexpr std::array labels { "Router identity", "Bandwidth in / out", "Peers / connections",
 			"Tunnels in / out / transit", "Daemon log level", "Local time" };
 		for (size_t i = 0; i < labels.size () && row < top + height; ++i)
-			PutLine (row++, std::string (1, i2p::tui::Dashboard::Defaults[i]) + "  "
-				+ std::string (i2p::i18n::tr (labels[i])), width);
+			PutLine (row++,
+				std::string (1, i2p::tui::Dashboard::Defaults[i]) + "  " + std::string (i2p::i18n::tr (labels[i])),
+				width);
 		return;
 	}
 	std::vector<std::pair<std::string_view, std::string>> lines;
-	auto show = [&] (std::string_view label, std::string_view value)
-	{
-		lines.emplace_back (label, value);
-	};
+	auto show = [&] (std::string_view label, std::string_view value) { lines.emplace_back (label, value); };
 
-	for (size_t i = pinned; i < alerts.size (); ++i) show ({}, alerts[i]);
+	for (size_t i = pinned; i < alerts.size (); ++i) show ({ }, alerts[i]);
 	if (signer == "1" || signer == "2")
 	{
-		show ("RouterInfo signer", signer == "1" ? i2p::i18n::tr ("Last signature verified")
-												: i2p::i18n::tr ("Signing unavailable"));
+		show ("RouterInfo signer",
+			signer == "1" ? i2p::i18n::tr ("Last signature verified") : i2p::i18n::tr ("Signing unavailable"));
 		if (Field ("router.signer.ssu2") == "1") show ("SSU2 signing", i2p::i18n::tr ("Worker policy"));
 		show ("Signature refusals", Field ("router.signer.rejects"));
 	}
@@ -7321,12 +7415,11 @@ void App::DrawStatus (int top, int height, int width)
 			+ std::string (Field ("network.testing4") == "1" ? i2p::i18n::tr ("testing") : i2p::i18n::tr ("ok"))
 			+ ", v6 "
 			+ std::string (Field ("network.testing6") == "1" ? i2p::i18n::tr ("testing") : i2p::i18n::tr ("ok")));
-	const auto clock = i2p::tui::ClockReport::Parse (Field ("clock.synchronized"),
-		Field ("clock.applied_ms"), Field ("clock.target_ms"), Field ("clock.consensus"),
-		Field ("clock.consensus_age_s"));
+	const auto clock = i2p::tui::ClockReport::Parse (Field ("clock.synchronized"), Field ("clock.applied_ms"),
+		Field ("clock.target_ms"), Field ("clock.consensus"), Field ("clock.consensus_age_s"));
 	const bool clockSynced = clock.known && clock.synchronized;
 	show ("Clock synchronization",
-		!clock.known ? std::string (i2p::i18n::tr ("Unknown"))
+		!clock.known			 ? std::string (i2p::i18n::tr ("Unknown"))
 			: clock.synchronized ? std::string (i2p::i18n::tr ("Synchronized"))
 								 : std::string (i2p::i18n::tr ("Not synchronized")));
 	show ("Clock offset applied / target (ms)",
@@ -7346,8 +7439,8 @@ void App::DrawStatus (int top, int height, int width)
 		case 'R':
 			show ("Router identity", Field ("router.hash"));
 			show ("Version / net ID",
-				Field ("router.version") + " / " + Field ("router.netid") + " (" + std::string (i2p::i18n::tr ("protocol"))
-					+ " " + Field ("protocol") + ")");
+				Field ("router.version") + " / " + Field ("router.netid") + " ("
+					+ std::string (i2p::i18n::tr ("protocol")) + " " + Field ("protocol") + ")");
 			show ("Uptime", HumanUptime (ToLong (Field ("router.uptime"))));
 			show ("Capabilities", Field ("router.caps"));
 			show ("Floodfill", Field ("router.floodfill") == "1" ? i2p::i18n::tr ("yes") : i2p::i18n::tr ("no"));
@@ -7371,10 +7464,11 @@ void App::DrawStatus (int top, int height, int width)
 			show ("Reseeding", Field ("netdb.reseeding") == "1" ? i2p::i18n::tr ("active") : i2p::i18n::tr ("idle"));
 			break;
 		case 'T':
-			if (const auto & slots = Field ("storage.slots"); !slots.empty () && slots.size () <= 8
-				&& slots.find_first_not_of ("+-") == std::string::npos)
-				show ("Storage slots (+ free)", std::to_string (std::count (slots.begin (), slots.end (), '+'))
-					+ "/" + std::to_string (slots.size ()) + " " + slots);
+			if (const auto & slots = Field ("storage.slots");
+				!slots.empty () && slots.size () <= 8 && slots.find_first_not_of ("+-") == std::string::npos)
+				show ("Storage slots (+ free)",
+					std::to_string (std::count (slots.begin (), slots.end (), '+')) + "/"
+						+ std::to_string (slots.size ()) + " " + slots);
 			show ("Tunnels in / out / transit",
 				Field ("tunnels.inbound") + " / " + Field ("tunnels.outbound") + " / " + Field ("tunnels.transit"));
 			show ("Transit tunnels",
@@ -7382,26 +7476,26 @@ void App::DrawStatus (int top, int height, int width)
 														: i2p::i18n::tr ("declined (t to change)"));
 			show ("Tunnel creation success", Field ("tunnels.success") + "%");
 			show ("Tunnel queues",
-				Field ("tunnels.queue") + " " + std::string (i2p::i18n::tr ("data")) + " / " + Field ("tunnels.build_queue")
-					+ " " + std::string (i2p::i18n::tr ("build")));
+				Field ("tunnels.queue") + " " + std::string (i2p::i18n::tr ("data")) + " / "
+					+ Field ("tunnels.build_queue") + " " + std::string (i2p::i18n::tr ("build")));
 			break;
 		case 'L':
 			show ("Daemon log level", LogLevelText (m_DaemonLogLevel));
 			show ("Log queue drops", Field ("log.dropped") + " / " + Field ("log.file"));
 			if (!Field ("storage.fixed.delegated").empty ())
-				show ("Router files (4)", std::string (Field ("storage.fixed.delegated") == "1"
-					? i2p::i18n::tr ("Worker reads and writes") : i2p::i18n::tr ("Daemon reads and writes")));
+				show ("Router files (4)",
+					std::string (Field ("storage.fixed.delegated") == "1" ? i2p::i18n::tr ("Worker reads and writes")
+																		  : i2p::i18n::tr ("Daemon reads and writes")));
 			if (!Field ("storage.fixed.writer").empty ())
-				show ("Storage callbacks (fixed / artifacts)", Field ("storage.fixed.writer") + " / " + Field ("storage.artifact.writer"));
+				show ("Storage callbacks (fixed / artifacts)",
+					Field ("storage.fixed.writer") + " / " + Field ("storage.artifact.writer"));
 			if (Field ("log.worker.slot") == "1" || Field ("log.worker.slot") == "2")
 				show ("Last confirmed log slot", Field ("log.worker.slot"));
 			if (!Field ("log.worker.dropped").empty ()) show ("Worker log drops", Field ("log.worker.dropped"));
 			if (!Field ("log.worker.confirmed").empty ())
 				show ("Log confirmed / unknown", Field ("log.worker.confirmed") + " / " + Field ("log.worker.unknown"));
 			break;
-		case 'C':
-			show ("Local time", Timestamp (static_cast<long> (std::time (nullptr))));
-			break;
+		case 'C': show ("Local time", Timestamp (static_cast<long> (std::time (nullptr)))); break;
 		}
 	}
 	const bool bandwidth = m_Options.dashboard.Order ().find ('B') != std::string::npos;
@@ -7427,8 +7521,7 @@ void App::DrawStatus (int top, int height, int width)
 		auto text = TruncateUtf8 (SanitizeText (value), width - labelWidth - 1);
 		if (!text.empty ()) terminal::Put (text);
 	}
-	if (!m_Scroll && !m_RatePeriod && bandwidth)
-		DrawRateHistory (row, top, height, width);
+	if (!m_Scroll && !m_RatePeriod && bandwidth) DrawRateHistory (row, top, height, width);
 }
 
 void App::DrawRateHistory (int & row, int top, int height, int width)
@@ -7453,8 +7546,8 @@ void App::DrawRateHistory (int & row, int top, int height, int width)
 				values.push_back (value);
 			}
 			std::string line = "  ";
-			static constexpr std::array blocks { " ", "\xE2\x96\x81", "\xE2\x96\x82", "\xE2\x96\x83",
-				"\xE2\x96\x84", "\xE2\x96\x85", "\xE2\x96\x86", "\xE2\x96\x87" };
+			static constexpr std::array blocks { " ", "\xE2\x96\x81", "\xE2\x96\x82", "\xE2\x96\x83", "\xE2\x96\x84",
+				"\xE2\x96\x85", "\xE2\x96\x86", "\xE2\x96\x87" };
 			for (const auto & value : values)
 			{
 				const auto rate = ToU64 (value);
@@ -7464,7 +7557,8 @@ void App::DrawRateHistory (int & row, int top, int height, int width)
 			line += " " + std::string (i2p::i18n::tr (labels[i])) + " ";
 			if (!values.empty () && values.back () != "-")
 				line += delays ? std::to_string (ToU64 (values.back ())) + " ms" : HumanRate (ToU64 (values.back ()));
-			else line += "-";
+			else
+				line += "-";
 			PutLine (row++, line, width);
 		}
 		return;
@@ -7610,8 +7704,8 @@ void App::DrawNetDb (int top, int height, int width)
 	int row = top;
 	if (m_Prompt == PromptKind::ConfirmExportReseed)
 	{
-		for (const auto & line : WrapUtf8 (i2p::i18n::tr (
-			"Unsigned ZIP reveals 50 cached peers. Sharing it may link you to them."), width))
+		for (const auto & line :
+			WrapUtf8 (i2p::i18n::tr ("Unsigned ZIP reveals 50 cached peers. Sharing it may link you to them."), width))
 			if (row < top + height) PutLine (row++, line, width);
 		if (row < top + height) PutLine (row, "i2preseed.zip", width);
 		return;
@@ -7643,9 +7737,7 @@ void App::DrawNetDb (int top, int height, int width)
 		std::vector<PageLine> lines;
 		auto field = [&] (const std::string & key) { return MapValue (m_Trust, key); };
 		auto show = [&] (std::string_view label, std::string text)
-		{
-			lines.push_back ({ "  " + FitUtf8 (i2p::i18n::tr (label), 26) + std::move (text), 0 });
-		};
+		{ lines.push_back ({ "  " + FitUtf8 (i2p::i18n::tr (label), 26) + std::move (text), 0 }); };
 		auto line = [&] (std::string text) { lines.push_back ({ "  " + std::move (text), 0 }); };
 		if (m_ShowAccess)
 		{
@@ -7654,19 +7746,19 @@ void App::DrawNetDb (int top, int height, int width)
 			if (m_AccessIndex < count)
 			{
 				const auto prefix = "key." + std::to_string (m_AccessIndex);
-				line (std::to_string (m_AccessIndex + 1) + "/" + std::to_string (count)
-					+ "  " + field (prefix + ".alias") + "  " + field (prefix + ".type"));
+				line (std::to_string (m_AccessIndex + 1) + "/" + std::to_string (count) + "  "
+					+ field (prefix + ".alias") + "  " + field (prefix + ".type"));
 				show ("Expires (Unix time)", field (prefix + ".expires"));
 			}
-			else line ("0");
+			else
+				line ("0");
 			renderPage (lines);
 			return;
 		}
 		line (std::string (i2p::i18n::tr ("Trust at load time | t back | [ ] page")));
 		line (std::string (i2p::i18n::tr ("K encrypted destinations")));
 		const auto membership = field ("membership");
-		if (membership == "-" || i2p::data::IsLocalFamilyName (membership))
-			show ("Family | J change", membership);
+		if (membership == "-" || i2p::data::IsLocalFamilyName (membership)) show ("Family | J change", membership);
 		// The daemon omits savedMembership when no saved value exists;
 		// treat absence as the dash used by the save/remove dialog.
 		auto saved = field ("savedMembership");
@@ -7675,8 +7767,8 @@ void App::DrawNetDb (int top, int height, int width)
 		line (std::string (i2p::i18n::tr ("Loaded / rejected / revoked / date or digest alerts")));
 		for (const std::string purpose : { "family", "reseed" })
 		{
-			std::string counts = field (purpose + ".loaded") + " / " + field (purpose + ".rejected")
-				+ " / " + field (purpose + ".revoked") + " / " + field (purpose + ".warnings");
+			std::string counts = field (purpose + ".loaded") + " / " + field (purpose + ".rejected") + " / "
+				+ field (purpose + ".revoked") + " / " + field (purpose + ".warnings");
 			if (field (purpose + ".attempted") != "1")
 				counts = std::string (i2p::i18n::tr ("not loaded"));
 			else if (field (purpose + ".complete") != "1")
@@ -7688,11 +7780,12 @@ void App::DrawNetDb (int top, int height, int width)
 		{
 			const auto prefix = "anchor." + std::to_string (i);
 			const auto validity = field (prefix + ".window");
-			const auto label = field (prefix + ".purpose") == "family"
-				? i2p::i18n::tr ("Family certificates") : i2p::i18n::tr ("Reseed certificates");
-			show (label, std::string (validity == "valid" ? i2p::i18n::tr ("current")
-				: validity == "soon" ? i2p::i18n::tr ("expires within 30 days")
-				: i2p::i18n::tr ("outside validity window")));
+			const auto label = field (prefix + ".purpose") == "family" ? i2p::i18n::tr ("Family certificates")
+																	   : i2p::i18n::tr ("Reseed certificates");
+			show (label,
+				std::string (validity == "valid" ? i2p::i18n::tr ("current")
+						: validity == "soon"	 ? i2p::i18n::tr ("expires within 30 days")
+												 : i2p::i18n::tr ("outside validity window")));
 			const auto hash = field (prefix + ".sha256");
 			line (hash.empty () ? std::string (i2p::i18n::tr ("unknown")) : hash);
 		}
@@ -7711,13 +7804,9 @@ void App::DrawNetDb (int top, int height, int width)
 	{
 		std::vector<PageLine> lines;
 		auto show = [&] (std::string_view label, std::string text)
-		{
-			lines.push_back ({ "  " + FitUtf8 (i2p::i18n::tr (label), 26) + std::move (text), 0 });
-		};
-		auto hint = [&] (std::string text)
-		{
-			lines.push_back ({ std::move (text), m_Theme.Attributes (ThemeRole::Muted) });
-		};
+		{ lines.push_back ({ "  " + FitUtf8 (i2p::i18n::tr (label), 26) + std::move (text), 0 }); };
+		auto hint
+			= [&] (std::string text) { lines.push_back ({ std::move (text), m_Theme.Attributes (ThemeRole::Muted) }); };
 		if (!m_BanProgress.empty ()) show ("Ban retirement", m_BanProgress);
 		show ("Routers", value ("netdb.routers"));
 		show ("Floodfills", value ("netdb.floodfills"));
@@ -7728,14 +7817,17 @@ void App::DrawNetDb (int top, int height, int width)
 		const bool verifier = value ("netdb.reseed.verifier") == "1";
 		if (verifier || value ("netdb.reseed.local") == "1")
 			show (verifier ? "SU3 verifier" : "Local SU3",
-				value ("netdb.reseed.imported") + " / " + value ("netdb.reseed.skipped")
-				+ " " + std::string (i2p::i18n::tr ("imported / stale")));
+				value ("netdb.reseed.imported") + " / " + value ("netdb.reseed.skipped") + " "
+					+ std::string (i2p::i18n::tr ("imported / stale")));
 		const auto phase = value ("netdb.reseed.phase");
-		show ("Reseed phase", (phase.empty () ? std::string (i2p::i18n::tr ("unknown")) : phase)
-			+ (i2p::tui::TunnelTicket (value ("netdb.reseed.request")) ?
-				"  " + std::string (i2p::i18n::tr ("X cancel reseed")) : ""));
+		show ("Reseed phase",
+			(phase.empty () ? std::string (i2p::i18n::tr ("unknown")) : phase)
+				+ (i2p::tui::TunnelTicket (value ("netdb.reseed.request"))
+						? "  " + std::string (i2p::i18n::tr ("X cancel reseed"))
+						: ""));
 		show ("Reseed enabled",
-			std::string (value ("netdb.reseed.enabled") == "0" ? i2p::i18n::tr ("disabled") : i2p::i18n::tr ("enabled")));
+			std::string (
+				value ("netdb.reseed.enabled") == "0" ? i2p::i18n::tr ("disabled") : i2p::i18n::tr ("enabled")));
 		show ("Reseed attempts",
 			value ("netdb.reseed.attempts") + " (" + value ("netdb.reseed.succeeded") + " "
 				+ std::string (i2p::i18n::tr ("succeeded")) + ")");
@@ -7749,7 +7841,8 @@ void App::DrawNetDb (int top, int height, int width)
 		show ("Hidden mode",
 			value ("router.hidden") == "1" ? std::string (i2p::i18n::tr ("enabled"))
 										   : std::string (i2p::i18n::tr ("disabled")));
-		show ("Family", value ("router.family").empty () ? std::string (i2p::i18n::tr ("none")) : value ("router.family"));
+		show ("Family",
+			value ("router.family").empty () ? std::string (i2p::i18n::tr ("none")) : value ("router.family"));
 		show ("Peers / connections", value ("peers.count") + " / " + value ("connections.count"));
 		show ("Tunnel build queue", value ("tunnels.build_queue"));
 		const int v4Ranges = static_cast<int> (std::min<int64_t> (ToLong (value ("blocklist.ipv4")), 1000000));
@@ -7793,10 +7886,10 @@ void App::DrawNetDb (int top, int height, int width)
 	PutLine (row++, title, width, m_Theme.Attributes (ThemeRole::Primary));
 	if (routers && row < top + height)
 	{
-		const auto hint = std::string (i2p::i18n::tr ("[,] signature")) + " " +
-			std::string (i2p::tui::RouterFilter::signatures[m_DirectorySignature]) + "  " +
-			std::string (i2p::i18n::tr ("[.] encryption")) + " " +
-			std::string (i2p::tui::RouterFilter::encryption[m_DirectoryCrypto]);
+		const auto hint = std::string (i2p::i18n::tr ("[,] signature")) + " "
+			+ std::string (i2p::tui::RouterFilter::signatures[m_DirectorySignature]) + "  "
+			+ std::string (i2p::i18n::tr ("[.] encryption")) + " "
+			+ std::string (i2p::tui::RouterFilter::encryption[m_DirectoryCrypto]);
 		PutLine (row++, hint, width, m_Theme.Attributes (ThemeRole::Muted));
 	}
 	if (row >= top + height) return;
@@ -7831,12 +7924,11 @@ void App::DrawNetDb (int top, int height, int width)
 		{
 			const auto & router = m_NetDbRouters[i];
 			std::string line = "  " + FitUtf8 (router.types, 6) + FitUtf8 (router.hash, 42)
-				+ FitUtf8 (std::to_string (router.version), 5, true)
-				+ FitUtf8 (std::to_string (router.caps), 5, true) + FitUtf8 (router.floodfill ? "F" : "-", 2);
+				+ FitUtf8 (std::to_string (router.version), 5, true) + FitUtf8 (std::to_string (router.caps), 5, true)
+				+ FitUtf8 (router.floodfill ? "F" : "-", 2);
 			line += FitUtf8 (router.v4 ? "Y" : "-", 3) + FitUtf8 (router.v6 ? "Y" : "-", 3)
 				+ FitUtf8 (TimestampAged (router.timestamp), 12)
-				+ FitUtf8 (router.reachable ? i2p::i18n::tr ("yes") : i2p::i18n::tr ("no"), 6)
-				+ " " + router.profile;
+				+ FitUtf8 (router.reachable ? i2p::i18n::tr ("yes") : i2p::i18n::tr ("no"), 6) + " " + router.profile;
 			PutLine (row++, line, width);
 		}
 	}
@@ -7871,13 +7963,12 @@ void App::DrawConfig (int top, int height, int width)
 		if (static_cast<int> (lines.size ()) > height)
 			PutLine (top, i2p::i18n::tr ("Terminal too small"), width);
 		else
-			for (size_t i = 0; i < lines.size (); ++i)
-				PutLine (top + static_cast<int> (i), lines[i], width);
+			for (size_t i = 0; i < lines.size (); ++i) PutLine (top + static_cast<int> (i), lines[i], width);
 		return;
 	}
 	int row = top;
-	const bool anyLive = std::any_of (m_Config.begin (), m_Config.end (),
-		[] (const ConfigOptionRow & option) { return option.Live (); });
+	const bool anyLive = std::any_of (
+		m_Config.begin (), m_Config.end (), [] (const ConfigOptionRow & option) { return option.Live (); });
 	std::string title = "  " + std::string (i2p::i18n::tr ("Router configuration ("));
 	title += !m_ConfigReadOnly || anyLive ? std::string (i2p::i18n::tr ("snapshot"))
 										  : std::string (i2p::i18n::tr ("read-only"));
@@ -7916,10 +8007,8 @@ void App::DrawConfig (int top, int height, int width)
 		const auto & option = m_Config[i];
 		const bool selected = static_cast<size_t> (i) == m_ConfigSelection;
 		std::string line = (selected ? "> " : "  ") + FitUtf8 (option.name, nameColumns)
-			+ FitUtf8 (option.type + "/" + option.action, typeColumns)
-			+ FitUtf8 (option.value, valueColumns);
-		PutLine (row++, line, width,
-			selected ? m_Theme.Attributes (ThemeRole::SelectedRow) : 0);
+			+ FitUtf8 (option.type + "/" + option.action, typeColumns) + FitUtf8 (option.value, valueColumns);
+		PutLine (row++, line, width, selected ? m_Theme.Attributes (ThemeRole::SelectedRow) : 0);
 	}
 }
 
@@ -7933,12 +8022,14 @@ void App::DrawDestinations (int top, int height, int width)
 		auto preview = m_ReviewPreview;
 		if (m_Prompt == PromptKind::AddressNote) preview += "   " + SanitizeText (m_InputBuffer.View ());
 		const auto lines = WrapUtf8 (preview, width);
-		if (static_cast<int> (lines.size ()) > height) PutLine (top, i2p::i18n::tr ("Terminal too small"), width);
-		else for (size_t i = 0; i < lines.size (); ++i) PutLine (top + static_cast<int> (i), lines[i], width);
+		if (static_cast<int> (lines.size ()) > height)
+			PutLine (top, i2p::i18n::tr ("Terminal too small"), width);
+		else
+			for (size_t i = 0; i < lines.size (); ++i) PutLine (top + static_cast<int> (i), lines[i], width);
 		return;
 	}
-	const size_t counts[]
-		= { m_LocalDestinations.size (), m_AddressBookRows.size (), m_BlockedAddresses.size (), m_Subscriptions.size () };
+	const size_t counts[] = { m_LocalDestinations.size (), m_AddressBookRows.size (), m_BlockedAddresses.size (),
+		m_Subscriptions.size () };
 	const size_t total = counts[0] + counts[1] + counts[2] + counts[3];
 	if (!total)
 	{
@@ -7955,8 +8046,8 @@ void App::DrawDestinations (int top, int height, int width)
 		return;
 	}
 	std::string title = "  "
-		+ std::string (i2p::i18n::tr (
-			"Local destinations and address book (a add, d remove, b/u block/unblock, c conflicts)"));
+		+ std::string (
+			i2p::i18n::tr ("Local destinations and address book (a add, d remove, b/u block/unblock, c conflicts)"));
 	if (!m_Connected) title += " " + std::string (i2p::i18n::tr ("[stale]"));
 	PutLine (top, title, width, m_Theme.Attributes (ThemeRole::Primary));
 	const int visible = std::max (0, height - 1);
@@ -7982,8 +8073,8 @@ void App::DrawIdentityArt (int top, int height, int width)
 	const auto * art = m_IdentityArt.Get ();
 	if (!art) return;
 	int row = top;
-	const std::string identity = art->identity +
-		(art->subject == i2p::tui::IdentityArtSubject::Service ? ".b32.i2p" : "");
+	const std::string identity
+		= art->identity + (art->subject == i2p::tui::IdentityArtSubject::Service ? ".b32.i2p" : "");
 	const auto identityLines = WrapUtf8 (SanitizeText (identity), width);
 	if (!i2p::tui::IdentityArtFits (width, height, identityLines.size ()))
 	{
@@ -7991,18 +8082,15 @@ void App::DrawIdentityArt (int top, int height, int width)
 		if (row < top + height) PutLine (row, i2p::i18n::tr ("Esc close"), width);
 		return;
 	}
-	const auto title = art->subject == i2p::tui::IdentityArtSubject::Router
-		? i2p::i18n::tr ("Router identity")
-		: i2p::i18n::tr ("Destination");
+	const auto title = art->subject == i2p::tui::IdentityArtSubject::Router ? i2p::i18n::tr ("Router identity")
+																			: i2p::i18n::tr ("Destination");
 	const std::string heading = std::string (title) + " · RandomArt · Esc";
 	PutLine (row++, heading, width, m_Theme.Attributes (ThemeRole::Primary));
 	for (const auto & line : identityLines) PutLine (row++, line, width);
-	PutLine (row++,
-		i2p::i18n::tr ("Visual aid only, not identity proof. Verify the full address above."), width,
+	PutLine (row++, i2p::i18n::tr ("Visual aid only, not identity proof. Verify the full address above."), width,
 		m_Theme.Attributes (ThemeRole::Muted));
 	for (const auto & line : art->lines) PutLine (row++, i2p::tui::IdentityArtDisplayLine (line), width);
-	if (row < top + height)
-		PutLine (row, i2p::i18n::tr ("Esc close"), width, m_Theme.Attributes (ThemeRole::Primary));
+	if (row < top + height) PutLine (row, i2p::i18n::tr ("Esc close"), width, m_Theme.Attributes (ThemeRole::Primary));
 }
 
 void App::DrawServices (int top, int height, int width)
@@ -8015,13 +8103,13 @@ void App::DrawServices (int top, int height, int width)
 		{
 			if (row < bottom) PutLine (row++, text, width);
 		};
-		line (std::string (i2p::i18n::tr ("Destination pools")) + "  " +
-			std::string (i2p::i18n::tr ("Enter edit · [ ] page · r refresh · Esc back")));
+		line (std::string (i2p::i18n::tr ("Destination pools")) + "  "
+			+ std::string (i2p::i18n::tr ("Enter edit · [ ] page · r refresh · Esc back")));
 		line (std::string (i2p::i18n::tr ("Hops, variance, quantity · inbound then outbound")));
 		if (m_Prompt == PromptKind::ConfirmPool && m_PoolSelection < m_Pools.size ())
 		{
-			line ("#" + std::to_string (m_PoolOffset + m_PoolSelection + 1) + "  " +
-				m_Pools[m_PoolSelection].shape + " -> " + m_PoolDraft);
+			line ("#" + std::to_string (m_PoolOffset + m_PoolSelection + 1) + "  " + m_Pools[m_PoolSelection].shape
+				+ " -> " + m_PoolDraft);
 			line (std::string (i2p::i18n::tr ("Future builds only. Fewer hops can reduce privacy.")));
 			return;
 		}
@@ -8031,10 +8119,11 @@ void App::DrawServices (int top, int height, int width)
 		for (size_t i = first; i < m_Pools.size () && row < bottom; ++i)
 		{
 			const auto & item = m_Pools[i];
-			auto label = (m_PoolSelection == i ? "> #" : "  #") + std::to_string (m_PoolOffset + i + 1)
-				+ "  " + item.shape;
-			if (!item.editable) label += "  " + std::string (item.active ?
-				i2p::i18n::tr ("Read only") : i2p::i18n::tr ("Inactive pool"));
+			auto label
+				= (m_PoolSelection == i ? "> #" : "  #") + std::to_string (m_PoolOffset + i + 1) + "  " + item.shape;
+			if (!item.editable)
+				label
+					+= "  " + std::string (item.active ? i2p::i18n::tr ("Read only") : i2p::i18n::tr ("Inactive pool"));
 			line (label);
 		}
 		return;
@@ -8049,30 +8138,42 @@ void App::DrawServices (int top, int height, int width)
 	if (!m_GroupAction.empty ())
 	{
 		auto title = m_GroupAction == "start" ? i2p::i18n::tr ("Start selected services")
-			: m_GroupAction == "stop" ? i2p::i18n::tr ("Stop selected services")
-			: i2p::i18n::tr ("Restart active services");
-		PutLine (row++, std::string (title) + "  " + std::to_string (m_GroupPosition + 1) + "/"
-			+ std::to_string (m_ServiceGroup.size ()), width, m_Theme.Attributes (ThemeRole::Primary));
+			: m_GroupAction == "stop"		  ? i2p::i18n::tr ("Stop selected services")
+											  : i2p::i18n::tr ("Restart active services");
+		PutLine (row++,
+			std::string (title) + "  " + std::to_string (m_GroupPosition + 1) + "/"
+				+ std::to_string (m_ServiceGroup.size ()),
+			width, m_Theme.Attributes (ThemeRole::Primary));
 		const auto & item = m_ServiceGroup.at (m_GroupPosition);
 		for (const auto & line : WrapUtf8 (SanitizeText (item.name), width))
 			if (row < top + height) PutLine (row++, line, width);
-		PutLine (row++, item.kind + "  " + item.endpoint + "  " +
-			std::string (i2p::i18n::tr (item.running ? "running" : "stopped")), width);
+		PutLine (row++,
+			item.kind + "  " + item.endpoint + "  "
+				+ std::string (i2p::i18n::tr (item.running ? "running" : "stopped")),
+			width);
 		const size_t end = m_Review.End (m_ServiceGroup, ServiceGroupKey);
 		if (m_GroupPosition < m_Review.results.size ())
 		{
 			const auto code = m_Review.results.at (m_GroupPosition);
-			PutLine (row++, code == 'a' ? i2p::i18n::tr ("Applied")
-				: code == 'p' ? i2p::i18n::tr ("Pending")
-				: code == 'n' ? i2p::i18n::tr ("Not submitted")
-				: code == 'u' ? i2p::i18n::tr ("Outcome unknown")
-				: code == 'f' ? i2p::i18n::tr ("Failed") : i2p::i18n::tr ("Skipped"), width);
+			PutLine (row++,
+				code == 'a'		  ? i2p::i18n::tr ("Applied")
+					: code == 'p' ? i2p::i18n::tr ("Pending")
+					: code == 'n' ? i2p::i18n::tr ("Not submitted")
+					: code == 'u' ? i2p::i18n::tr ("Outcome unknown")
+					: code == 'f' ? i2p::i18n::tr ("Failed")
+								  : i2p::i18n::tr ("Skipped"),
+				width);
 		}
-		else PutLine (row++, std::string (i2p::i18n::tr ("Review page")) + " "
-			+ std::to_string (m_Review.results.size () + 1) + "-" + std::to_string (end), width);
-		PutLine (row, m_GroupPosition >= m_Review.results.size () && m_GroupPosition + 1 == end
-			? i2p::i18n::tr ("Up/Down browse, a apply, Esc cancel")
-			: i2p::i18n::tr ("Up/Down browse, Esc close"), width);
+		else
+			PutLine (row++,
+				std::string (i2p::i18n::tr ("Review page")) + " " + std::to_string (m_Review.results.size () + 1) + "-"
+					+ std::to_string (end),
+				width);
+		PutLine (row,
+			m_GroupPosition >= m_Review.results.size () && m_GroupPosition + 1 == end
+				? i2p::i18n::tr ("Up/Down browse, a apply, Esc cancel")
+				: i2p::i18n::tr ("Up/Down browse, Esc close"),
+			width);
 		return;
 	}
 	if (m_Prompt == PromptKind::ConfirmManaged || m_Prompt == PromptKind::ConfirmRetire
@@ -8086,26 +8187,32 @@ void App::DrawServices (int top, int height, int width)
 		PutLine (row++, std::string (i2p::i18n::tr ("Start on load (1 yes, 0 no): ")) + f[9], width);
 		if (m_Prompt == PromptKind::ManagedField)
 		{
-			for (const auto & line : WrapUtf8 ("client ircclient server http irc httpbidirserver socks socksirc httpproxy connectclient streamrclient streamrserver", width))
+			for (const auto & line : WrapUtf8 ("client ircclient server http irc httpbidirserver socks socksirc "
+											   "httpproxy connectclient streamrclient streamrserver",
+					 width))
 				if (row < top + height) PutLine (row++, line, width);
 			return;
 		}
 		if (f[0] == "v3")
 		{
-			const auto notice = i2p::i18n::tr ("These records will be public. Never enter secrets. Restart the router after changing records on an existing destination.");
+			const auto notice = i2p::i18n::tr ("These records will be public. Never enter secrets. Restart the router "
+											   "after changing records on an existing destination.");
 			for (const auto & line : WrapUtf8 (notice, width))
 				if (row < top + height) PutLine (row++, line, width);
 			for (const auto & line : WrapUtf8 ("LS2 " + f[22], width))
 				if (row < top + height) PutLine (row++, line, width);
 			if (f[4].starts_with ("http") && row < top + height)
-				PutLine (row++, "POST/PUT " + f[17] + "/" + f[18] + " " + f[19] + "s " + f[20] + "/" + f[21] + "s", width);
+				PutLine (
+					row++, "POST/PUT " + f[17] + "/" + f[18] + " " + f[19] + "s " + f[20] + "/" + f[21] + "s", width);
 		}
 		if (f[0] == "v4" && row < top + height)
-			PutLine (row++, std::string (i2p::i18n::tr ("Idle reduction / suspension (seconds)")) + "  "
-				+ f[17] + " / " + f[18], width);
+			PutLine (row++,
+				std::string (i2p::i18n::tr ("Idle reduction / suspension (seconds)")) + "  " + f[17] + " / " + f[18],
+				width);
 		if (f[0] == "v2" || f[0] == "v3" || f[0] == "v4")
 		{
-			std::string policy = std::string (i2p::i18n::tr ("Sessions / hops / quantities / second port / TLS")) + "  ";
+			std::string policy
+				= std::string (i2p::i18n::tr ("Sessions / hops / quantities / second port / TLS")) + "  ";
 			for (size_t i = 10; i < 17; ++i) policy += f[i] + " ";
 			for (const auto & line : WrapUtf8 (policy, width))
 				if (row < top + height) PutLine (row++, line, width);
@@ -8116,32 +8223,40 @@ void App::DrawServices (int top, int height, int width)
 	}
 	if (m_TunnelTicket > 0)
 	{
-		auto title = m_TunnelPreview ? i2p::i18n::tr ("Tunnel reload preview") : i2p::i18n::tr ("Tunnel reload results");
-		PutLine (row++, std::string (title) + "  " + std::to_string (m_TunnelTotal ? m_TunnelPosition + 1 : 0)
-			+ "/" + std::to_string (m_TunnelTotal), width, m_Theme.Attributes (ThemeRole::Primary));
+		auto title
+			= m_TunnelPreview ? i2p::i18n::tr ("Tunnel reload preview") : i2p::i18n::tr ("Tunnel reload results");
+		PutLine (row++,
+			std::string (title) + "  " + std::to_string (m_TunnelTotal ? m_TunnelPosition + 1 : 0) + "/"
+				+ std::to_string (m_TunnelTotal),
+			width, m_Theme.Attributes (ThemeRole::Primary));
 		for (const auto & change : m_TunnelChanges)
 		{
 			if (row >= top + height - 1) break;
 			PutLine (row++, "  " + change, width, m_Theme.Attributes (ThemeRole::Muted));
 		}
 		if (row < top + height)
-			PutLine (row, m_TunnelPreview ? i2p::i18n::tr ("Up/Down browse, a apply, Esc cancel")
-				: i2p::i18n::tr ("Up/Down browse, Esc close"), width, m_Theme.Attributes (ThemeRole::Primary));
+			PutLine (row,
+				m_TunnelPreview ? i2p::i18n::tr ("Up/Down browse, a apply, Esc cancel")
+								: i2p::i18n::tr ("Up/Down browse, Esc close"),
+				width, m_Theme.Attributes (ThemeRole::Primary));
 		return;
 	}
 	const std::string hint = m_ServiceGroup.empty ()
-		? std::string (i2p::i18n::tr ("P pools")) + "  " + std::string (i2p::i18n::tr ("u User-Agent, U main proxy")) + "  " +
-			std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  " + std::string (i2p::i18n::tr ("b mark, c TLS, p address/art"))
-			+ "  " + std::string (i2p::i18n::tr ("g HTTP gzip, G main proxy"))
-			+ "  " + std::string (i2p::i18n::tr ("o check offline signature"))
-		: std::to_string (m_ServiceGroup.size ()) + "  " + std::string (i2p::i18n::tr ("b mark, B clear, + start, - stop, R restart"));
+		? std::string (i2p::i18n::tr ("P pools")) + "  " + std::string (i2p::i18n::tr ("u User-Agent, U main proxy"))
+			+ "  " + std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  "
+			+ std::string (i2p::i18n::tr ("b mark, c TLS, p address/art")) + "  "
+			+ std::string (i2p::i18n::tr ("g HTTP gzip, G main proxy")) + "  "
+			+ std::string (i2p::i18n::tr ("o check offline signature"))
+		: std::to_string (m_ServiceGroup.size ()) + "  "
+			+ std::string (i2p::i18n::tr ("b mark, B clear, + start, - stop, R restart"));
 	std::string title = "  " + std::string (i2p::i18n::tr ("Configured client tunnels: "))
 		+ std::to_string (m_ServiceOffset + static_cast<int> (m_TunnelServices.size ())) + "/"
 		+ std::to_string (m_ServiceTotal);
 	if (const auto * current = SelectedTunnelService (); m_Connected && current && current->postDenied)
 		title += "  " + std::string (i2p::i18n::tr ("POST/PUT blocked")) + " " + std::to_string (*current->postDenied);
 	if (const auto * current = SelectedTunnelService (); m_Connected && current && !current->demand.empty ())
-		title += "  " + std::string (i2p::i18n::tr ("Pool demand")) + " " + std::string (i2p::i18n::tr (current->demand));
+		title
+			+= "  " + std::string (i2p::i18n::tr ("Pool demand")) + " " + std::string (i2p::i18n::tr (current->demand));
 	title += "  " + std::string (i2p::i18n::tr ("[ ] pages, Enter opens I2PSnark"));
 	if (!m_Connected) title += " [stale]";
 	PutLine (row++, title, width, m_Theme.Attributes (ThemeRole::Primary));
@@ -8168,14 +8283,15 @@ void App::DrawServices (int top, int height, int width)
 			const auto & service = m_TunnelServices[static_cast<size_t> (i)];
 			const bool selected = i == m_ServiceSelection;
 			std::string line = selected ? " > " : "   ";
-			if (!service.controllable) line[2] = '*';
-			else if (std::ranges::any_of (m_ServiceGroup,
-				[&] (const auto & item) { return item.ticket == service.ticket; })) line[2] = '+';
+			if (!service.controllable)
+				line[2] = '*';
+			else if (std::ranges::any_of (
+						 m_ServiceGroup, [&] (const auto & item) { return item.ticket == service.ticket; }))
+				line[2] = '+';
 			line += FitUtf8 (service.name, 25);
 			if (!service.warning.empty ()) line += service.warning + " ";
-			line += FitUtf8 (service.kind, 12)
-				+ FitUtf8 (i2p::i18n::tr (service.running ? "running" : "stopped"), 8) + FitUtf8 (service.endpoint, 26)
-				+ FitUtf8 (service.destination, 24);
+			line += FitUtf8 (service.kind, 12) + FitUtf8 (i2p::i18n::tr (service.running ? "running" : "stopped"), 8)
+				+ FitUtf8 (service.endpoint, 26) + FitUtf8 (service.destination, 24);
 			auto role = service.running ? ThemeRole::Success : ThemeRole::Muted;
 			if (selected) role = ThemeRole::Primary;
 			PutLine (row++, line, width, m_Theme.Attributes (role));
@@ -8211,18 +8327,16 @@ void App::DrawServices (int top, int height, int width)
 	}
 	if (!m_RuntimeServices.empty () && row < top + height)
 	{
-		PutLine (row++, "  " + std::string (i2p::i18n::tr ("Runtime services (k toggle)")),
-			width, m_Theme.Attributes (ThemeRole::Primary));
+		PutLine (row++, "  " + std::string (i2p::i18n::tr ("Runtime services (k toggle)")), width,
+			m_Theme.Attributes (ThemeRole::Primary));
 		for (const auto & service : m_RuntimeServices)
 		{
 			if (row >= top + height) break;
 			std::string line = "  " + FitUtf8 (service.id, 12)
-				+ (service.running ? std::string (i2p::i18n::tr ("running"))
-								   : std::string (i2p::i18n::tr ("stopped")))
+				+ (service.running ? std::string (i2p::i18n::tr ("running")) : std::string (i2p::i18n::tr ("stopped")))
 				+ " (" + std::string (service.configured ? i2p::i18n::tr ("enabled") : i2p::i18n::tr ("disabled"))
 				+ ")";
-			PutLine (row++, line, width,
-				m_Theme.Attributes (service.running ? ThemeRole::Success : ThemeRole::Muted));
+			PutLine (row++, line, width, m_Theme.Attributes (service.running ? ThemeRole::Success : ThemeRole::Muted));
 		}
 	}
 }
@@ -8252,9 +8366,9 @@ void App::DrawLogs (int top, int height, int width)
 			if (at != std::string::npos)
 			{
 				const auto fields = Split (entry, '/');
-				if (fields.size () != 6 ||
-					(at && ToLowerAscii (std::string (fields[3])) != filter.substr (0, at)) ||
-					ToU64 (fields[2]) < ToU64 (filter.substr (at + 1), UINT64_MAX)) continue;
+				if (fields.size () != 6 || (at && ToLowerAscii (std::string (fields[3])) != filter.substr (0, at))
+					|| ToU64 (fields[2]) < ToU64 (filter.substr (at + 1), UINT64_MAX))
+					continue;
 				lines.push_back (SanitizeText (entry));
 				continue;
 			}
@@ -8262,9 +8376,10 @@ void App::DrawLogs (int top, int height, int width)
 			if (filter.empty () || ToLowerAscii (line).find (filter) != std::string::npos)
 				lines.push_back (std::move (line));
 		}
-		PutLine (top, std::string (i2p::i18n::tr ("Router events")) + " #" + std::to_string (cursor)
-			+ " (-" + std::to_string (lost > m_EventFloor ? lost - m_EventFloor : 0)
-			+ ")  e / x", width);
+		PutLine (top,
+			std::string (i2p::i18n::tr ("Router events")) + " #" + std::to_string (cursor) + " (-"
+				+ std::to_string (lost > m_EventFloor ? lost - m_EventFloor : 0) + ")  e / x",
+			width);
 		const int maximum = std::max (0, static_cast<int> (lines.size ()) - height + 1);
 		m_Scroll = std::clamp (m_Scroll, 0, maximum);
 		for (int i = 0; i + 1 < height && i + m_Scroll < static_cast<int> (lines.size ()); ++i)
@@ -8330,8 +8445,7 @@ void App::DrawHelp (int top, int height, int width)
 		"  a / d                   add name.i2p + base64 destination (asks before replacing) / remove address",
 		"  b / u                   block/unblock subscription name or wildcard (e.g. *spam*.i2p)",
 		"  s / x                   add/remove an address-book subscription URL",
-		"  c                       list and resolve address-book conflicts (confirmed)",
-		"Config", "", "  Status (1)",
+		"  c                       list and resolve address-book conflicts (confirmed)", "Config", "", "  Status (1)",
 		"  e                       request a NetDb reseed from the network (confirmed)",
 		"  o                       bring transports online/offline (confirmed; router keeps running)",
 		"  H                       reload tunnel configuration (confirmed)",
@@ -8360,7 +8474,8 @@ void App::DrawHelp (int top, int height, int width)
 		"  a / A                   add magnet / add .torrent file path",
 		"  w / W                   fetch or confirm I2P metainfo / cancel",
 		"  n                       create from file/directory in torrent root",
-		"  N                       advanced creation: pieceBytes public|private trackerCount tier:URL... commentHex createdByHex webSeedCount webSeedURL... source",
+		"  N                       advanced creation: pieceBytes public|private trackerCount tier:URL... commentHex "
+		"createdByHex webSeedCount webSeedURL... source",
 		"                          pieceBytes 0=auto; tracker tiers contiguous 0..99",
 		"  K                       cancel creation for the selected torrent session",
 		"  , / .                   previous / next torrent page (sort and filter per page)",
@@ -8453,18 +8568,18 @@ void App::DrawTorrents (int top, int height, int width)
 
 	if (!m_BatchReport.empty ())
 	{
-		PutLine (top, std::string (i2p::i18n::tr ("Selection results | Up/Down | Enter to close")),
-			width, m_Theme.Attributes (ThemeRole::Primary));
+		PutLine (top, std::string (i2p::i18n::tr ("Selection results | Up/Down | Enter to close")), width,
+			m_Theme.Attributes (ThemeRole::Primary));
 		int row = top + 1;
 		for (size_t i = m_ReportOffset; i < m_BatchReport.size () && row < top + height; ++i)
 		{
 			const auto & [id, status] = m_BatchReport[i];
 			const auto label = status == "accepted" ? i2p::i18n::tr ("Change accepted")
-				: status == "unchanged" ? i2p::i18n::tr ("Already in requested state")
-				: status == "missing" ? i2p::i18n::tr ("Transfer no longer present")
-				: status == "busy" ? i2p::i18n::tr ("Session not ready")
-				: status == "blocked" ? i2p::i18n::tr ("Could not resume transfer")
-				: i2p::i18n::tr ("Outcome unknown, check before retrying");
+				: status == "unchanged"				? i2p::i18n::tr ("Already in requested state")
+				: status == "missing"				? i2p::i18n::tr ("Transfer no longer present")
+				: status == "busy"					? i2p::i18n::tr ("Session not ready")
+				: status == "blocked"				? i2p::i18n::tr ("Could not resume transfer")
+													: i2p::i18n::tr ("Outcome unknown, check before retrying");
 			const auto role = status == "accepted" || status == "unchanged" ? ThemeRole::Primary : ThemeRole::Warning;
 			PutLine (row++, std::to_string (id) + "  " + std::string (label), width, m_Theme.Attributes (role));
 		}
@@ -8637,8 +8752,10 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 		if (!info.webHost.empty ())
 		{
 			add ("g I2P web seed", info.webHost);
-			add ("HTTP source", info.webActive ? i2p::i18n::tr ("active")
-				: info.webEnabled ? i2p::i18n::tr ("enabled") : i2p::i18n::tr ("disabled"));
+			add ("HTTP source",
+				info.webActive		  ? i2p::i18n::tr ("active")
+					: info.webEnabled ? i2p::i18n::tr ("enabled")
+									  : i2p::i18n::tr ("disabled"));
 		}
 		if (info.historyEnabled)
 		{
@@ -8647,17 +8764,20 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 			add ("Added (Unix hour)", info.addedHour ? std::to_string (info.addedHour) : "-");
 			add ("Completed (Unix hour)", info.completedHour ? std::to_string (info.completedHour) : "-");
 		}
-		if (info.settingsError) add ("Settings", i2p::i18n::tr ("Save failed"));
-		else if (info.settingsPending) add ("Settings", i2p::i18n::tr ("Save pending"));
+		if (info.settingsError)
+			add ("Settings", i2p::i18n::tr ("Save failed"));
+		else if (info.settingsPending)
+			add ("Settings", i2p::i18n::tr ("Save pending"));
 	}
 	if (info.checkJob && info.checkDone <= info.checkTotal && info.checkTotal <= 1048576
 		&& info.checkInvalid <= info.checkDone && info.checkErrors <= info.checkDone - info.checkInvalid)
 	{
 		const auto filled = static_cast<size_t> (info.checkTotal ? 10 * info.checkDone / info.checkTotal : 0);
-		add (info.checkActive ? "Checking pieces"
-				: info.checkDone == info.checkTotal ? "Last check" : "Check interrupted",
-			"[" + std::string (filled, '#') + std::string (10 - filled, '.') + "] "
-				+ std::to_string (info.checkDone) + "/" + std::to_string (info.checkTotal));
+		add (info.checkActive						? "Checking pieces"
+				: info.checkDone == info.checkTotal ? "Last check"
+													: "Check interrupted",
+			"[" + std::string (filled, '#') + std::string (10 - filled, '.') + "] " + std::to_string (info.checkDone)
+				+ "/" + std::to_string (info.checkTotal));
 		add ("Invalid / errors", std::to_string (info.checkInvalid) + " / " + std::to_string (info.checkErrors));
 	}
 	add ("Full torrent verified",
@@ -8699,16 +8819,19 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 			{
 				add ("Peer ceiling per torrent", std::to_string (m_TorrentSession.peerCeiling));
 				if (m_TorrentSession.minEffective)
-					add ("Effective peer limits", std::to_string (m_TorrentSession.minEffective)
-						+ " - " + std::to_string (m_TorrentSession.maxEffective));
-				add ("BEP 9 bytes sent / rejections", std::to_string (m_TorrentSession.metadataUploaded)
-					+ " / " + std::to_string (m_TorrentSession.metadataRejected));
+					add ("Effective peer limits",
+						std::to_string (m_TorrentSession.minEffective) + " - "
+							+ std::to_string (m_TorrentSession.maxEffective));
+				add ("BEP 9 bytes sent / rejections",
+					std::to_string (m_TorrentSession.metadataUploaded) + " / "
+						+ std::to_string (m_TorrentSession.metadataRejected));
 			}
 			add (i2p::i18n::tr ("Startup (min)"), m_TorrentSession.startup);
 			add ("L History for new metadata", m_TorrentSession.historyDefault ? "history-on" : "history-off");
 			add ("L Saved policy", m_TorrentSession.persistence);
 			add ("Upload slots in use",
-				std::to_string (m_TorrentSession.activeUploadSlots) + " / " + std::to_string (m_TorrentSession.uploadSlots));
+				std::to_string (m_TorrentSession.activeUploadSlots) + " / "
+					+ std::to_string (m_TorrentSession.uploadSlots));
 		}
 		if (m_TorrentSession.creationJob)
 		{
@@ -8812,11 +8935,15 @@ void App::BuildDetailPeers (std::vector<std::string> & lines, const TorrentDetai
 void App::BuildDetailTrackers (std::vector<std::string> & lines, const TorrentDetail & detail, int width) const
 {
 	lines.push_back ("  " + std::string (i2p::i18n::tr ("Trackers")));
-	if (detail.info.trackerPending) lines.emplace_back (i2p::i18n::tr ("Save pending"));
-	else if (detail.info.trackerError) lines.emplace_back (i2p::i18n::tr ("Save failed"));
-	else if (detail.info.trackerEdited) lines.emplace_back (i2p::i18n::tr ("Tracker changes saved"));
+	if (detail.info.trackerPending)
+		lines.emplace_back (i2p::i18n::tr ("Save pending"));
+	else if (detail.info.trackerError)
+		lines.emplace_back (i2p::i18n::tr ("Save failed"));
+	else if (detail.info.trackerEdited)
+		lines.emplace_back (i2p::i18n::tr ("Tracker changes saved"));
 	if (!detail.info.privateTorrent)
-		lines.emplace_back (i2p::i18n::tr ("t Edit: slot (0 add), tier (0 keep), 0 keep/1 primary/2 delete, optional URL"));
+		lines.emplace_back (
+			i2p::i18n::tr ("t Edit: slot (0 add), tier (0 keep), 0 keep/1 primary/2 delete, optional URL"));
 	if (std::ranges::any_of (detail.trackers, [] (const auto & item) { return item.shareable; }))
 		lines.emplace_back (i2p::i18n::tr ("M Preview magnet with selected public trackers (+)"));
 	if (detail.trackers.empty ())
@@ -8846,8 +8973,8 @@ void App::BuildDetailTrackers (std::vector<std::string> & lines, const TorrentDe
 void App::BuildDetailComments (std::vector<std::string> & lines, const TorrentDetail & detail, int width) const
 {
 	lines.push_back ("  "
-		+ std::string (i2p::i18n::tr (
-			"c enable/disable | C add | j my rating | H/U hide/unhide (confirmed) | o/O text/ratings")));
+		+ std::string (
+			i2p::i18n::tr ("c enable/disable | C add | j my rating | H/U hide/unhide (confirmed) | o/O text/ratings")));
 	lines.push_back (
 		"  " + std::string (i2p::i18n::tr ("[ / ] previous/next comment page | author is an unverified pseudonym")));
 	if (detail.comments.empty ())
@@ -8874,7 +9001,8 @@ void App::BuildDetailComments (std::vector<std::string> & lines, const TorrentDe
 	const auto view = detail.comments.contains ("comments.view") ? summary ("comments.view") : "3";
 	const bool textVisible = view == "1" || view == "3";
 	const bool ratingsVisible = view == "2" || view == "3";
-	const auto flag = [] (bool on) { return std::string (on ? i2p::i18n::tr ("enabled") : i2p::i18n::tr ("disabled")); };
+	const auto flag
+		= [] (bool on) { return std::string (on ? i2p::i18n::tr ("enabled") : i2p::i18n::tr ("disabled")); };
 	if (detail.comments.contains ("comments.view") && !detail.info.privateTorrent)
 	{
 		lines.push_back ("  " + std::string (i2p::i18n::tr ("o Text: ")) + flag (textVisible) + " | "
@@ -8884,8 +9012,8 @@ void App::BuildDetailComments (std::vector<std::string> & lines, const TorrentDe
 	}
 	std::string state = "  " + std::string (i2p::i18n::tr ("Exchange: ")) + flag (commentsEnabled);
 	if (ratingsVisible)
-		state += " | " + std::string (i2p::i18n::tr ("ratings: ")) + summary ("comments.ratingCount")
-			+ " " + std::string (i2p::i18n::tr ("avg ")) + summary ("comments.average");
+		state += " | " + std::string (i2p::i18n::tr ("ratings: ")) + summary ("comments.ratingCount") + " "
+			+ std::string (i2p::i18n::tr ("avg ")) + summary ("comments.average");
 	lines.push_back (state);
 	std::string page = "  " + std::string (i2p::i18n::tr ("records "));
 	page += count ? std::to_string (offset + 1) + "-" + std::to_string (offset + count)
@@ -8929,9 +9057,8 @@ void App::BuildDetailComments (std::vector<std::string> & lines, const TorrentDe
 		if (owner.empty ()) owner = std::string (i2p::i18n::tr ("anonymous"));
 		std::string rating = SanitizeText (value (".rating"));
 		rating = rating == "0" || rating.empty () ? std::string (i2p::i18n::tr ("unrated")) : rating + "/5";
-		std::string header
-			= "  [" + id + "] " + (ratingsVisible ? rating + " | " : "") + owner + " | "
-				+ TimestampAged (ToU64 (value (".time")));
+		std::string header = "  [" + id + "] " + (ratingsVisible ? rating + " | " : "") + owner + " | "
+			+ TimestampAged (ToU64 (value (".time")));
 		if (localComment) header += " | " + std::string (i2p::i18n::tr ("yours"));
 		if (hidden) header += " | " + std::string (i2p::i18n::tr ("hidden locally (U unhides)"));
 		lines.push_back (TruncateUtf8 (header, std::max (8, width - 1), true));
@@ -8968,8 +9095,10 @@ void App::DrawTorrentDetails (int top, int height, int width)
 			tabs += " " + std::string (i2p::i18n::tr (tabNames[i])) + "  ";
 	}
 	tabs += " " + std::string (i2p::i18n::tr ("(Left/Right, Tab)"));
-	if (m_TorrentDetailTab == TorrentDetailTab::Comments) tabs += " " + std::string (i2p::i18n::tr ("[ / ] page"));
-	else if (m_DetailPage.revision) tabs = "  [ / ] " + m_DetailPage.Range () + " " + tabs;
+	if (m_TorrentDetailTab == TorrentDetailTab::Comments)
+		tabs += " " + std::string (i2p::i18n::tr ("[ / ] page"));
+	else if (m_DetailPage.revision)
+		tabs = "  [ / ] " + m_DetailPage.Range () + " " + tabs;
 	PutLine (row++, tabs, width);
 
 	std::vector<std::string> lines;
@@ -9000,8 +9129,7 @@ void App::DrawTorrentStatusLine (int height, int width)
 		int available = std::max (0, width - DisplayWidth (label) - 1);
 		auto input = TailUtf8 (m_InputBuffer.View (), available);
 		std::string line = " " + label + input;
-		if (m_InputBuffer.Overflowed ())
-			line = i2p::i18n::tr ("input exceeds 2048 bytes");
+		if (m_InputBuffer.Overflowed ()) line = i2p::i18n::tr ("input exceeds 2048 bytes");
 		terminal::SetAttribute (m_Theme.Attributes (ThemeRole::SelectedRow));
 		PutLine (row, line, width);
 		terminal::SetAttribute (terminal::ATTR_NORMAL);
@@ -9116,7 +9244,8 @@ void App::Draw ()
 			else
 				for (size_t i = 0; i < lines.size (); ++i) PutLine (top + static_cast<int> (i), lines[i], width);
 		}
-		else DrawStatus (top, contentHeight, width);
+		else
+			DrawStatus (top, contentHeight, width);
 		break;
 	case Tab::Peers: DrawPeers (top, contentHeight, width); break;
 	case Tab::Connections: DrawConnections (top, contentHeight, width); break;
@@ -9135,11 +9264,13 @@ void App::Draw ()
 				for (size_t offset = 0; offset < m_FetchPreview.size (); offset += columns)
 					PutLine (top + static_cast<int> (offset / columns), m_FetchPreview.substr (offset, columns), width);
 		}
-		else if (m_Prompt == PromptKind::WebPage || m_Prompt == PromptKind::TorrentInbox || m_Prompt == PromptKind::ConfirmInbox
-			|| m_Prompt == PromptKind::TorrentCatalog || m_Prompt == PromptKind::ConfirmCatalog
-			|| m_Prompt == PromptKind::ConfirmMagnet
-			|| m_Prompt == PromptKind::TorrentFetchConfirm || (m_Prompt == PromptKind::TorrentPolicy
-				&& (m_PendingPolicy.find (" web-select ") != std::string::npos || m_PendingPolicy.ends_with (" web-off"))))
+		else if (m_Prompt == PromptKind::WebPage || m_Prompt == PromptKind::TorrentInbox
+			|| m_Prompt == PromptKind::ConfirmInbox || m_Prompt == PromptKind::TorrentCatalog
+			|| m_Prompt == PromptKind::ConfirmCatalog || m_Prompt == PromptKind::ConfirmMagnet
+			|| m_Prompt == PromptKind::TorrentFetchConfirm
+			|| (m_Prompt == PromptKind::TorrentPolicy
+				&& (m_PendingPolicy.find (" web-select ") != std::string::npos
+					|| m_PendingPolicy.ends_with (" web-off"))))
 		{
 			const auto lines = WrapUtf8 (m_FetchPreview, width);
 			if (static_cast<int> (lines.size ()) > contentHeight)
@@ -9195,13 +9326,18 @@ void App::HandleKey (int key)
 			m_PoolsOpen = false;
 			m_Pools.clear ();
 		}
-		else if (key == 'r') ReadPools (m_PoolOffset);
-		else if (key == '[' && m_PoolOffset >= 16) ReadPools (m_PoolOffset - 16);
-		else if (key == ']' && m_PoolsMore) ReadPools (m_PoolOffset + 16);
-		else if (key == terminal::KEY_UP && m_PoolSelection) --m_PoolSelection;
-		else if (key == terminal::KEY_DOWN && m_PoolSelection + 1 < m_Pools.size ()) ++m_PoolSelection;
-		else if ((key == terminal::KEY_ENTER || key == '\r' || key == '\n') &&
-			m_PoolSelection < m_Pools.size () && m_Pools[m_PoolSelection].editable)
+		else if (key == 'r')
+			ReadPools (m_PoolOffset);
+		else if (key == '[' && m_PoolOffset >= 16)
+			ReadPools (m_PoolOffset - 16);
+		else if (key == ']' && m_PoolsMore)
+			ReadPools (m_PoolOffset + 16);
+		else if (key == terminal::KEY_UP && m_PoolSelection)
+			--m_PoolSelection;
+		else if (key == terminal::KEY_DOWN && m_PoolSelection + 1 < m_Pools.size ())
+			++m_PoolSelection;
+		else if ((key == terminal::KEY_ENTER || key == '\r' || key == '\n') && m_PoolSelection < m_Pools.size ()
+			&& m_Pools[m_PoolSelection].editable)
 		{
 			int height = 0, width = 0;
 			terminal::Dimensions (height, width);
@@ -9231,12 +9367,13 @@ void App::HandleKey (int key)
 				SendTorrentCommand ("TORRENT-FETCH-CANCEL " + std::to_string (m_TorrentTunnel) + " " + m_PendingPolicy);
 			else if (session.fetchPhase == "ready")
 			{
-				m_FetchPreview = i2p::i18n::tr ("Import %s from %s (%s, payload %s)?",
-					session.fetchHash.c_str (), session.fetchHost.c_str (), HumanBytes (session.fetchBytes).c_str (),
+				m_FetchPreview = i2p::i18n::tr ("Import %s from %s (%s, payload %s)?", session.fetchHash.c_str (),
+					session.fetchHost.c_str (), HumanBytes (session.fetchBytes).c_str (),
 					HumanBytes (session.fetchPayload).c_str ());
 				BeginPrompt (PromptKind::TorrentFetchConfirm, "Import? [y/N] ");
 			}
-			else if (session.fetchPhase == "reading") SetStatus ("Fetching metainfo, W cancels", false);
+			else if (session.fetchPhase == "reading")
+				SetStatus ("Fetching metainfo, W cancels", false);
 			else
 				BeginPrompt (PromptKind::TorrentFetch, "I2P metainfo URL (http://host.i2p/file): ");
 			return;
@@ -9251,7 +9388,8 @@ void App::HandleKey (int key)
 			m_FetchPreview = session.inboxEnabled ? i2p::i18n::tr ("Inbox enabled") : i2p::i18n::tr ("Inbox disabled");
 			if (session.inboxError) m_FetchPreview += " | " + std::string (i2p::i18n::tr ("Inbox unavailable"));
 			if (session.inboxFull) m_FetchPreview += " | " + std::string (i2p::i18n::tr ("Inbox limit reached"));
-			if (session.inbox.empty ()) m_FetchPreview += " | 0/8";
+			if (session.inbox.empty ())
+				m_FetchPreview += " | 0/8";
 			else
 			{
 				m_InboxIndex = (m_InboxIndex + 1) % session.inbox.size ();
@@ -9274,7 +9412,8 @@ void App::HandleKey (int key)
 			m_PendingPolicy = std::to_string (session.catalogRevision);
 			m_FetchPreview = i2p::i18n::tr ("Use 0 for new, ID to edit. Scopes: manual, common (public), private.");
 			if (session.catalogError) m_FetchPreview += " | " + std::string (i2p::i18n::tr ("Catalog error"));
-			if (session.catalog.empty ()) m_FetchPreview += " | 0/16";
+			if (session.catalog.empty ())
+				m_FetchPreview += " | 0/16";
 			else
 			{
 				m_CatalogIndex = (m_CatalogIndex + 1) % session.catalog.size ();
@@ -9294,11 +9433,11 @@ void App::HandleKey (int key)
 				return;
 			}
 			m_PendingTorrentTunnel = m_TorrentTunnel;
-			m_PendingPolicy = std::to_string (m_TorrentSession.idleRevision)
-				+ (m_TorrentSession.idleEnabled ? " off" : " on");
-			BeginPrompt (PromptKind::TorrentIdle, m_TorrentSession.idleEnabled
-				? i2p::i18n::tr ("Restore full tunnel count? [y/N] ")
-				: i2p::i18n::tr ("Reduce idle tunnels and suspend when stopped? [y/N] "));
+			m_PendingPolicy
+				= std::to_string (m_TorrentSession.idleRevision) + (m_TorrentSession.idleEnabled ? " off" : " on");
+			BeginPrompt (PromptKind::TorrentIdle,
+				m_TorrentSession.idleEnabled ? i2p::i18n::tr ("Restore full tunnel count? [y/N] ")
+											 : i2p::i18n::tr ("Reduce idle tunnels and suspend when stopped? [y/N] "));
 			return;
 		}
 		if (key == 'L')
@@ -9312,9 +9451,10 @@ void App::HandleKey (int key)
 			m_PendingTorrentTunnel = m_TorrentTunnel;
 			m_PromptStartup = m_TorrentSession.startupRevision;
 			m_PromptLimits = m_TorrentSession.limitsRevision;
-			BeginPrompt (PromptKind::TorrentLimits, "[save] down up slots [peers] | start 0-1440/pause/history-on/history-off: ",
-				std::to_string (m_TorrentSession.downloadKiB) + " " + std::to_string (m_TorrentSession.uploadKiB)
-					+ " " + std::to_string (m_TorrentSession.uploadSlots)
+			BeginPrompt (PromptKind::TorrentLimits,
+				"[save] down up slots [peers] | start 0-1440/pause/history-on/history-off: ",
+				std::to_string (m_TorrentSession.downloadKiB) + " " + std::to_string (m_TorrentSession.uploadKiB) + " "
+					+ std::to_string (m_TorrentSession.uploadSlots)
 					+ (m_TorrentSession.peerCeiling ? " " + std::to_string (m_TorrentSession.peerCeiling) : ""));
 			return;
 		}
@@ -9341,14 +9481,16 @@ void App::HandleKey (int key)
 				const auto & info = m_TorrentDetail.info;
 				if (!selected || m_TorrentDetailTab != TorrentDetailTab::Trackers || !m_TorrentDetail.loaded
 					|| info.id != selected->id || info.hash != selected->hash || info.privateTorrent
-					|| !info.trackerRevision || info.trackerPending || !RequireTorrentTunnel ()) return;
+					|| !info.trackerRevision || info.trackerPending || !RequireTorrentTunnel ())
+					return;
 				m_PendingTorrentId = info.id;
 				m_PendingTorrentTunnel = m_TorrentTunnel;
 				m_PendingTrackerHash = info.hash;
 				m_PendingTrackerRevision = info.trackerRevision;
 				if (key == 'M')
 					BeginPrompt (PromptKind::MagnetSources, "Confirmed public slots (+), separated by spaces: ");
-				else BeginPrompt (PromptKind::EditTracker, "Slot tier action [URL]: ");
+				else
+					BeginPrompt (PromptKind::EditTracker, "Slot tier action [URL]: ");
 				return;
 			}
 			case 'o':
@@ -9400,10 +9542,11 @@ void App::HandleKey (int key)
 						const auto view = MapValue (m_TorrentDetail.comments, "comments.view");
 						if (view.size () != 1 || view.front () < '0' || view.front () > '3') return;
 						const int mask = (view.front () - '0') ^ (key == 'o' ? 1 : 2);
-						m_PendingPolicy = std::to_string (info.policyRevision) + " comment-view " + std::to_string (mask);
-						BeginPrompt (PromptKind::TorrentPolicy, key == 'o'
-							? i2p::i18n::tr ("Toggle text display? [y/N] ")
-							: i2p::i18n::tr ("Toggle ratings display? [y/N] "));
+						m_PendingPolicy
+							= std::to_string (info.policyRevision) + " comment-view " + std::to_string (mask);
+						BeginPrompt (PromptKind::TorrentPolicy,
+							key == 'o' ? i2p::i18n::tr ("Toggle text display? [y/N] ")
+									   : i2p::i18n::tr ("Toggle ratings display? [y/N] "));
 						return;
 					}
 					if (key == 'j')
@@ -9424,13 +9567,15 @@ void App::HandleKey (int key)
 						return;
 					}
 					const auto action = key == 'I' ? (info.inOrder ? "sequence-off" : "sequence-on")
-						: key == 'J' ? (info.historyEnabled ? "history-off" : "history-on") : "history-clear";
+						: key == 'J'			   ? (info.historyEnabled ? "history-off" : "history-on")
+												   : "history-clear";
 					m_PendingPolicy = std::to_string (info.policyRevision) + " " + action;
-					BeginPrompt (PromptKind::TorrentPolicy, key == 'I'
-						? i2p::i18n::tr ("Toggle sequential download? [y/N] ")
-						: key == 'Y' ? i2p::i18n::tr ("Clear local transfer history? [y/N] ")
-						: info.historyEnabled ? i2p::i18n::tr ("Disable and erase history? [y/N] ")
-						: i2p::i18n::tr ("Save uploaded bytes and activity and completion hours locally? [y/N] "));
+					BeginPrompt (PromptKind::TorrentPolicy,
+						key == 'I'		 ? i2p::i18n::tr ("Toggle sequential download? [y/N] ")
+							: key == 'Y' ? i2p::i18n::tr ("Clear local transfer history? [y/N] ")
+							: info.historyEnabled
+							? i2p::i18n::tr ("Disable and erase history? [y/N] ")
+							: i2p::i18n::tr ("Save uploaded bytes and activity and completion hours locally? [y/N] "));
 					return;
 				}
 				if (key == 'f')
@@ -9653,8 +9798,10 @@ void App::HandleKey (int key)
 				if (id <= 0 || !m_ListPage.revision || !m_ListPage.count) return;
 				if (!m_Marked.erase (id))
 				{
-					if (m_Marked.size () == 16) SetStatus ("Selection limit: 16", true);
-					else m_Marked.insert (id);
+					if (m_Marked.size () == 16)
+						SetStatus ("Selection limit: 16", true);
+					else
+						m_Marked.insert (id);
 				}
 				m_Dirty = true;
 				return;
@@ -9790,8 +9937,10 @@ void App::HandleKey (int key)
 		}
 		if (key == 'e' || (m_ShowEvents && key == 'x'))
 		{
-			if (key == 'e') m_ShowEvents = !m_ShowEvents;
-			else m_EventFloor = ToU64 (Field ("events.cursor"));
+			if (key == 'e')
+				m_ShowEvents = !m_ShowEvents;
+			else
+				m_EventFloor = ToU64 (Field ("events.cursor"));
 			m_Scroll = 0;
 			m_Dirty = true;
 			return;
@@ -9846,14 +9995,15 @@ void App::HandleKey (int key)
 		{
 			if (key == '[' && m_AccessIndex) --m_AccessIndex;
 			if (key == ']' && m_AccessIndex + 1 < ToU64 (MapValue (m_Trust, "count"))) ++m_AccessIndex;
-			if (key == 'I') BeginPrompt (PromptKind::ConfirmAccessImport, "Import private lease-access for this run? [y/N] ");
+			if (key == 'I')
+				BeginPrompt (PromptKind::ConfirmAccessImport, "Import private lease-access for this run? [y/N] ");
 			if (key == 'X')
 			{
 				const auto prefix = "key." + std::to_string (m_AccessIndex);
 				m_AccessTicket = MapValue (m_Trust, prefix + ".ticket");
 				if (i2p::tui::TunnelTicket (m_AccessTicket))
-					BeginPrompt (PromptKind::ConfirmAccessRevoke, i2p::i18n::tr (
-						"Revoke access for %s? [y/N] ", MapValue (m_Trust, prefix + ".alias").c_str ()));
+					BeginPrompt (PromptKind::ConfirmAccessRevoke,
+						i2p::i18n::tr ("Revoke access for %s? [y/N] ", MapValue (m_Trust, prefix + ".alias").c_str ()));
 			}
 			m_Dirty = true;
 			return;
@@ -9880,26 +10030,38 @@ void App::HandleKey (int key)
 			if (m_PreviousFamily == "-" || i2p::data::IsLocalFamilyName (m_PreviousFamily))
 				BeginPrompt (PromptKind::FamilyName, "Installed family (- to leave): ");
 			return;
-		case 'b': case 'B': case 'u': case 'U': case 'f': case 'n': case 'N': return;
+		case 'b':
+		case 'B':
+		case 'u':
+		case 'U':
+		case 'f':
+		case 'n':
+		case 'N': return;
 		default: break;
 		}
 	}
-	if (m_Tab == Tab::NetDb && (key == '[' || key == ']' || key == 'f' ||
-		(m_NetDbView == NetDbView::Routers && (key == ',' || key == '.'))))
+	if (m_Tab == Tab::NetDb
+		&& (key == '[' || key == ']' || key == 'f'
+			|| (m_NetDbView == NetDbView::Routers && (key == ',' || key == '.'))))
 	{
 		if (key == 'f' || key == ',' || key == '.')
 		{
-			if (key == ',') m_DirectorySignature = (m_DirectorySignature + 1) % i2p::tui::RouterFilter::signatures.size ();
-			else if (key == '.') m_DirectoryCrypto = (m_DirectoryCrypto + 1) % i2p::tui::RouterFilter::encryption.size ();
-			else m_DirectoryFilter = i2p::tui::NextDirectoryFilter (
-				m_NetDbView == NetDbView::Routers, m_DirectoryFilter);
+			if (key == ',')
+				m_DirectorySignature = (m_DirectorySignature + 1) % i2p::tui::RouterFilter::signatures.size ();
+			else if (key == '.')
+				m_DirectoryCrypto = (m_DirectoryCrypto + 1) % i2p::tui::RouterFilter::encryption.size ();
+			else
+				m_DirectoryFilter
+					= i2p::tui::NextDirectoryFilter (m_NetDbView == NetDbView::Routers, m_DirectoryFilter);
 			m_DirectoryOffset = 0;
 			m_DirectoryRevision = m_DirectoryTotal = 0;
 		}
-		else if (key == '[' && m_DirectoryOffset >= 200) m_DirectoryOffset -= 200;
+		else if (key == '[' && m_DirectoryOffset >= 200)
+			m_DirectoryOffset -= 200;
 		else if (key == ']' && m_DirectoryRevision && m_DirectoryOffset + 200 < m_DirectoryTotal)
 			m_DirectoryOffset += 200;
-		else return;
+		else
+			return;
 		m_Scroll = 0;
 		m_NetDbScroll = 0;
 		m_NetDbRoutersLoaded = m_NetDbLeaseSetsLoaded = false;
@@ -9970,8 +10132,10 @@ void App::HandleKey (int key)
 			m_ServiceGroup.clear ();
 			m_Review.results.clear ();
 		}
-		else if (key == terminal::KEY_DOWN && m_GroupPosition + 1 < end) ++m_GroupPosition;
-		else if (key == terminal::KEY_UP && m_GroupPosition) --m_GroupPosition;
+		else if (key == terminal::KEY_DOWN && m_GroupPosition + 1 < end)
+			++m_GroupPosition;
+		else if (key == terminal::KEY_UP && m_GroupPosition)
+			--m_GroupPosition;
 		else if (key == 'a' && end > first && m_GroupPosition + 1 == end)
 		{
 			std::string command = "ADMIN TUNNEL-BATCH " + m_GroupAction + ":";
@@ -9984,10 +10148,12 @@ void App::HandleKey (int key)
 			const bool delivered = Request (command, payload);
 			const auto result = MapValue (ParseFieldMap (payload), "batch");
 			RefreshSoon ();
-			if (!m_Review.Record (m_ServiceGroup.size (), end, delivered ? result : std::string {}))
+			if (!m_Review.Record (m_ServiceGroup.size (), end, delivered ? result : std::string { }))
 			{
-				if (delivered && result == "accepted") SetStatus ("Batch pending. Refresh before retrying.", false);
-				else SetStatus ("Batch unavailable. Refresh before retrying.", true);
+				if (delivered && result == "accepted")
+					SetStatus ("Batch pending. Refresh before retrying.", false);
+				else
+					SetStatus ("Batch unavailable. Refresh before retrying.", true);
 			}
 			m_GroupPosition = first;
 		}
@@ -9995,7 +10161,8 @@ void App::HandleKey (int key)
 	}
 	if (m_Tab == Tab::Services && m_TunnelTicket > 0)
 	{
-		if (key == 27) m_TunnelTicket = 0;
+		if (key == 27)
+			m_TunnelTicket = 0;
 		else if (key == terminal::KEY_DOWN && m_TunnelPosition + 1 < m_TunnelTotal)
 			ReadTunnelReport (m_TunnelPosition + 1);
 		else if (key == terminal::KEY_UP && m_TunnelPosition > 0)
@@ -10015,8 +10182,8 @@ void App::HandleKey (int key)
 			if (key == 'u' && (!item || item->kind != "httpproxy"))
 				return SetStatus ("Profile unavailable or invalid", true);
 			const std::string target = item ? item->ticket : "main";
-			const std::string heading = item ? SanitizeText (item->name) :
-				std::string (i2p::i18n::tr ("Main HTTP proxy"));
+			const std::string heading
+				= item ? SanitizeText (item->name) : std::string (i2p::i18n::tr ("Main HTTP proxy"));
 			std::string payload;
 			if (!Request ("ADMIN HTTP-AGENT " + target, payload)) return;
 			const auto result = MapValue (ParseFieldMap (payload), "agent.result");
@@ -10026,10 +10193,10 @@ void App::HandleKey (int key)
 			m_AgentApply.assign (state->ticket);
 			m_ServiceHeading = heading;
 			const std::string external (i2p::i18n::tr ("Exit proxy"));
-			m_ServiceDetail = "I2P (" + AgentLabel (state->first) + ")  1 " + AgentLabel ("anonymous")
-				+ "  2 " + AgentLabel ("browser") + "  3 " + AgentLabel ("omit") + "     " + external
-				+ " (" + AgentLabel (state->second) + ")  4 " + AgentLabel ("anonymous")
-				+ "  5 " + AgentLabel ("browser") + "  6 " + AgentLabel ("omit");
+			m_ServiceDetail = "I2P (" + AgentLabel (state->first) + ")  1 " + AgentLabel ("anonymous") + "  2 "
+				+ AgentLabel ("browser") + "  3 " + AgentLabel ("omit") + "     " + external + " ("
+				+ AgentLabel (state->second) + ")  4 " + AgentLabel ("anonymous") + "  5 " + AgentLabel ("browser")
+				+ "  6 " + AgentLabel ("omit");
 			return BeginPrompt (PromptKind::ChooseAgent, "Select profile (1-6): ");
 		}
 		if (key == 'g' || key == 'G')
@@ -10040,8 +10207,8 @@ void App::HandleKey (int key)
 			const auto * item = key == 'g' ? SelectedTunnelService () : nullptr;
 			if (key == 'g' && !item) return;
 			const std::string target = item ? item->ticket : "main";
-			const std::string heading = item ? SanitizeText (item->name) :
-				std::string (i2p::i18n::tr ("Main HTTP proxy"));
+			const std::string heading
+				= item ? SanitizeText (item->name) : std::string (i2p::i18n::tr ("Main HTTP proxy"));
 			std::string payload;
 			if (!Request ("ADMIN HTTP-GZIP " + target, payload)) return;
 			const auto result = MapValue (ParseFieldMap (payload), "gzip.result");
@@ -10052,11 +10219,13 @@ void App::HandleKey (int key)
 			m_GzipApply = state->enabled ? "off:" : "on:";
 			m_GzipApply += state->ticket;
 			m_ServiceHeading = heading;
-			m_ServiceDetail = std::string (i2p::i18n::tr ("Plain / gzip bytes")) + "  " +
-				std::string (state->plain) + " / " + std::string (state->encoded) + "  " +
-				std::string (i2p::i18n::tr ("Compression can reveal content size. New requests only."));
-			if (state->enabled) BeginPrompt (PromptKind::ConfirmHTTPGzip, "Disable HTTP gzip? [y/N] ");
-			else BeginPrompt (PromptKind::ConfirmHTTPGzip, "Enable HTTP gzip? [y/N] ");
+			m_ServiceDetail = std::string (i2p::i18n::tr ("Plain / gzip bytes")) + "  " + std::string (state->plain)
+				+ " / " + std::string (state->encoded) + "  "
+				+ std::string (i2p::i18n::tr ("Compression can reveal content size. New requests only."));
+			if (state->enabled)
+				BeginPrompt (PromptKind::ConfirmHTTPGzip, "Disable HTTP gzip? [y/N] ");
+			else
+				BeginPrompt (PromptKind::ConfirmHTTPGzip, "Enable HTTP gzip? [y/N] ");
 			return;
 		}
 		if (key == 'P') return ReadPools (0);
@@ -10105,8 +10274,8 @@ void App::HandleKey (int key)
 		case 'p':
 		{
 			const auto * item = SelectedTunnelService ();
-			if (!item || !i2p::tui::IsPublicIdentityArtServiceKind (item->kind) ||
-				!i2p::tui::AddressLabel (item->destination) || !i2p::tui::TunnelTicket (item->ticket))
+			if (!item || !i2p::tui::IsPublicIdentityArtServiceKind (item->kind)
+				|| !i2p::tui::AddressLabel (item->destination) || !i2p::tui::TunnelTicket (item->ticket))
 				return;
 			LoadIdentityArt (i2p::tui::IdentityArtSubject::Service, item->ticket, item->destination);
 			return;
@@ -10119,17 +10288,20 @@ void App::HandleKey (int key)
 			if (!Request ("TUNNEL-OFFLINE " + item->ticket, reply)) return;
 			const auto state = MapValue (ParseFieldMap (reply), "offline");
 			auto warning = OfflineWarning (state);
-			if (state == "valid") SetStatus ("Offline signature valid", false);
-			else if (!warning.empty ()) SetStatus (warning, true);
-			else SetStatus ("Profile unavailable or invalid", true);
+			if (state == "valid")
+				SetStatus ("Offline signature valid", false);
+			else if (!warning.empty ())
+				SetStatus (warning, true);
+			else
+				SetStatus ("Profile unavailable or invalid", true);
 			return;
 		}
 		case 'c':
 		{
 			const auto * item = SelectedTunnelService ();
 			if (!item) return;
-			const bool backend = item->kind == "server" || item->kind == "http" ||
-				item->kind == "irc" || item->kind == "httpbidirserver";
+			const bool backend = item->kind == "server" || item->kind == "http" || item->kind == "irc"
+				|| item->kind == "httpbidirserver";
 			if (!backend && item->kind != "tlsclient" && item->kind != "tlsircclient") return;
 			std::string reply;
 			if (!Request ("TUNNEL-CERT " + item->ticket, reply)) return;
@@ -10140,23 +10312,32 @@ void App::HandleKey (int key)
 				std::string detail;
 				if (value == "backend|off|idle")
 					detail = i2p::i18n::tr ("Backend TLS disabled");
-				else if (fields.size () == 3 && fields[0] == "backend" &&
-					(fields[1] == "private" || fields[1] == "system"))
+				else if (fields.size () == 3 && fields[0] == "backend"
+					&& (fields[1] == "private" || fields[1] == "system"))
 				{
 					std::string_view result;
-					if (fields[2] == "idle") result = i2p::i18n::tr ("No connection result yet");
-					else if (fields[2] == "setup") result = i2p::i18n::tr ("Cannot configure backend TLS");
-					else if (fields[2] == "connect") result = i2p::i18n::tr ("Backend TCP connection failed");
-					else if (fields[2] == "timeout") result = i2p::i18n::tr ("TLS handshake timed out");
-					else if (fields[2] == "handshake") result = i2p::i18n::tr ("TLS handshake failed");
-					else if (fields[2] == "trust") result = i2p::i18n::tr ("Certificate chain rejected");
-					else if (fields[2] == "time") result = i2p::i18n::tr ("Certificate outside validity period");
-					else if (fields[2] == "identity") result = i2p::i18n::tr ("Certificate name or IP mismatch");
-					else if (fields[2] == "verified") result = i2p::i18n::tr ("Last connection verified");
+					if (fields[2] == "idle")
+						result = i2p::i18n::tr ("No connection result yet");
+					else if (fields[2] == "setup")
+						result = i2p::i18n::tr ("Cannot configure backend TLS");
+					else if (fields[2] == "connect")
+						result = i2p::i18n::tr ("Backend TCP connection failed");
+					else if (fields[2] == "timeout")
+						result = i2p::i18n::tr ("TLS handshake timed out");
+					else if (fields[2] == "handshake")
+						result = i2p::i18n::tr ("TLS handshake failed");
+					else if (fields[2] == "trust")
+						result = i2p::i18n::tr ("Certificate chain rejected");
+					else if (fields[2] == "time")
+						result = i2p::i18n::tr ("Certificate outside validity period");
+					else if (fields[2] == "identity")
+						result = i2p::i18n::tr ("Certificate name or IP mismatch");
+					else if (fields[2] == "verified")
+						result = i2p::i18n::tr ("Last connection verified");
 					if (!result.empty ())
 					{
 						detail = fields[1] == "private" ? i2p::i18n::tr ("Configured CA bundle")
-							: i2p::i18n::tr ("Default trust store");
+														: i2p::i18n::tr ("Default trust store");
 						detail += " · ";
 						detail += result;
 					}
@@ -10167,15 +10348,15 @@ void App::HandleKey (int key)
 				m_Dirty = true;
 				return;
 			}
-			if (fields.size () != 2 || fields[1].size () != 64 ||
-				fields[1].find_first_not_of ("0123456789abcdef") != std::string_view::npos)
+			if (fields.size () != 2 || fields[1].size () != 64
+				|| fields[1].find_first_not_of ("0123456789abcdef") != std::string_view::npos)
 			{
 				SetStatus ("Profile unavailable or invalid", true);
 				return;
 			}
 			const auto state = fields[0] == "current" ? i2p::i18n::tr ("current")
-				: fields[0] == "soon" ? i2p::i18n::tr ("expires within 30 days")
-				: i2p::i18n::tr ("outside validity window");
+				: fields[0] == "soon"				  ? i2p::i18n::tr ("expires within 30 days")
+													  : i2p::i18n::tr ("outside validity window");
 			m_ServiceHeading = "TLS SHA-256 · Esc · " + std::string (state);
 			if (item->running)
 			{
@@ -10193,13 +10374,19 @@ void App::HandleKey (int key)
 			const auto * item = SelectedTunnelService ();
 			if (!item || !item->controllable) return;
 			auto found = std::ranges::find (m_ServiceGroup, item->name, &TunnelServiceRow::name);
-			if (found != m_ServiceGroup.end ()) m_ServiceGroup.erase (found);
-			else if (m_ServiceGroup.size () < i2p::tui::ServiceReview::Limit) m_ServiceGroup.push_back (*item);
-			else SetStatus ("Selection limit: 64", true);
+			if (found != m_ServiceGroup.end ())
+				m_ServiceGroup.erase (found);
+			else if (m_ServiceGroup.size () < i2p::tui::ServiceReview::Limit)
+				m_ServiceGroup.push_back (*item);
+			else
+				SetStatus ("Selection limit: 64", true);
 			m_Dirty = true;
 			return;
 		}
-		case 'B': m_ServiceGroup.clear (); m_Dirty = true; return;
+		case 'B':
+			m_ServiceGroup.clear ();
+			m_Dirty = true;
+			return;
 		case '+':
 		case '-':
 		case 'R':
@@ -10207,8 +10394,8 @@ void App::HandleKey (int key)
 			std::stable_sort (m_ServiceGroup.begin (), m_ServiceGroup.end (),
 				[] (const auto & a, const auto & b) { return ServiceGroupKey (a) < ServiceGroupKey (b); });
 			for (size_t i = 16; i < m_ServiceGroup.size (); ++i)
-				if (!ServiceGroupKey (m_ServiceGroup[i]).empty () &&
-					ServiceGroupKey (m_ServiceGroup[i]) == ServiceGroupKey (m_ServiceGroup[i - 16]))
+				if (!ServiceGroupKey (m_ServiceGroup[i]).empty ()
+					&& ServiceGroupKey (m_ServiceGroup[i]) == ServiceGroupKey (m_ServiceGroup[i - 16]))
 					return SetStatus ("Batch unavailable. Refresh before retrying.", true);
 			m_GroupAction = key == '+' ? "start" : key == '-' ? "stop" : "restart";
 			m_GroupPosition = 0;
@@ -10223,8 +10410,8 @@ void App::HandleKey (int key)
 		case 'X': BeginTunnelServicePrompt (false); return;
 		case 'k':
 		case 'K':
-			BeginPrompt (PromptKind::ServiceSet,
-				i2p::i18n::tr ("Service id and state (sam|bob|i2cp|i2pcontrol ON|OFF): "));
+			BeginPrompt (
+				PromptKind::ServiceSet, i2p::i18n::tr ("Service id and state (sam|bob|i2cp|i2pcontrol ON|OFF): "));
 			return;
 		default: break;
 		}
@@ -10240,7 +10427,8 @@ void App::HandleKey (int key)
 		m_PendingReseed = MapValue (m_NetDb, "netdb.reseed.request");
 		if (i2p::tui::TunnelTicket (m_PendingReseed))
 			BeginPrompt (PromptKind::ConfirmCancelReseed, "Cancel this reseed before import? [y/N] ");
-		else SetStatus ("No cancellable reseed", true);
+		else
+			SetStatus ("No cancellable reseed", true);
 		return;
 	}
 	if (m_Tab == Tab::NetDb && (key == 'i' || key == 'I'))
@@ -10262,8 +10450,10 @@ void App::HandleKey (int key)
 	}
 	if (m_Tab == Tab::Destinations && (key == 'I' || key == 'E'))
 	{
-		if (key == 'I') BeginPrompt (PromptKind::HostsInput, "Local .txt file here: ", "hosts.txt");
-		else BeginPrompt (PromptKind::HostsFilter, "a all, f feeds, u other + prefix or *: ", "a *");
+		if (key == 'I')
+			BeginPrompt (PromptKind::HostsInput, "Local .txt file here: ", "hosts.txt");
+		else
+			BeginPrompt (PromptKind::HostsFilter, "a all, f feeds, u other + prefix or *: ", "a *");
 		return;
 	}
 	if (m_Tab == Tab::Destinations && (key == 'c' || key == 'C'))
@@ -10273,8 +10463,10 @@ void App::HandleKey (int key)
 	}
 	if (m_Tab == Tab::Destinations && (key == 'p' || key == 'j'))
 	{
-		if (key == 'p') ReviewAddresses ({ });
-		else BeginPrompt (PromptKind::AddressChoices, "Alternatives for name.i2p: ");
+		if (key == 'p')
+			ReviewAddresses ({ });
+		else
+			BeginPrompt (PromptKind::AddressChoices, "Alternatives for name.i2p: ");
 		return;
 	}
 	if (m_Tab == Tab::Destinations && (key == 'a' || key == 'A'))
@@ -10331,26 +10523,16 @@ void App::HandleKey (int key)
 	{
 		switch (key)
 		{
-		case 'U':
-			BeginPrompt (PromptKind::ConfirmHttpReload, "Reload HTTP accounts? [y/N] ");
-			return;
-		case 'K':
-			BeginPrompt (PromptKind::ConfirmSamReload, "Reload SAM accounts? [y/N] ");
-			return;
-		case 'L':
-			BeginPrompt (PromptKind::ConfirmBlocklistReload, "Reload operator blocklist? [y/N] ");
-			return;
+		case 'U': BeginPrompt (PromptKind::ConfirmHttpReload, "Reload HTTP accounts? [y/N] "); return;
+		case 'K': BeginPrompt (PromptKind::ConfirmSamReload, "Reload SAM accounts? [y/N] "); return;
+		case 'L': BeginPrompt (PromptKind::ConfirmBlocklistReload, "Reload operator blocklist? [y/N] "); return;
 		case 'e':
 		case 'E': BeginReseedPrompt (); return;
 		case 'o':
 		case 'O': BeginOnlinePrompt (); return;
 		case 'H': BeginReloadTunnelsPrompt (); return;
-		case 'i':
-			LoadIdentityArt (i2p::tui::IdentityArtSubject::Router, { }, Field ("router.hash"));
-			return;
-		case 'G':
-			m_RatePeriod = (m_RatePeriod + 1) % (Field ("rates.4.in").empty () ? 7u : 9u);
-			return;
+		case 'i': LoadIdentityArt (i2p::tui::IdentityArtSubject::Router, { }, Field ("router.hash")); return;
+		case 'G': m_RatePeriod = (m_RatePeriod + 1) % (Field ("rates.4.in").empty () ? 7u : 9u); return;
 		case 'w':
 		case 'W':
 		{
@@ -10379,10 +10561,11 @@ void App::HandleKey (int key)
 		}
 		case 'p': SendAdminCommand ("ADMIN PEERTEST 4"); return;
 		case 'P': SendAdminCommand ("ADMIN PEERTEST 6"); return;
-		case 'D':
-			BeginPrompt (PromptKind::Dashboard, "Order (0 resets): ", m_Options.dashboard.Order ());
+		case 'D': BeginPrompt (PromptKind::Dashboard, "Order (0 resets): ", m_Options.dashboard.Order ()); return;
+		case 'J':
+			m_ShowQueues = !m_ShowQueues;
+			m_Scroll = 0;
 			return;
-		case 'J': m_ShowQueues = !m_ShowQueues; m_Scroll = 0; return;
 		case 'x':
 		case 'X':
 			m_RestartPrompt = Field ("restart.generation");
@@ -10392,8 +10575,10 @@ void App::HandleKey (int key)
 				SetStatus ("Supervised restart unavailable", true);
 				return;
 			}
-			if (key == 'x') BeginPrompt (PromptKind::ConfirmRestart, "Restart after draining transit tunnels? [y/N] ");
-			else BeginPrompt (PromptKind::ConfirmRestartNow, "Restart now? Type RESTART to confirm: ");
+			if (key == 'x')
+				BeginPrompt (PromptKind::ConfirmRestart, "Restart after draining transit tunnels? [y/N] ");
+			else
+				BeginPrompt (PromptKind::ConfirmRestartNow, "Restart now? Type RESTART to confirm: ");
 			return;
 		case 's': BeginShutdownPrompt (false); return;
 		case 'S': BeginShutdownPrompt (true); return;
@@ -10684,7 +10869,10 @@ int main (int argc, char * argv[])
 			if (reason != previous)
 			{
 				if (std::printf ("%.*s %llu\n", static_cast<int> (reason.size ()), reason.data (),
-					static_cast<unsigned long long> (sequence)) < 0 || std::fflush (stdout)) return EXIT_FAILURE;
+						static_cast<unsigned long long> (sequence))
+						< 0
+					|| std::fflush (stdout))
+					return EXIT_FAILURE;
 				previous = reason;
 			}
 			for (int tick = 0; tick < 10 && !g_Stop; ++tick)
