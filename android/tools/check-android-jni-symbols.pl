@@ -29,9 +29,9 @@ $root = Cwd::abs_path($root);
 usage(2) unless defined $root;
 
 my $java = File::Spec->catfile(
-    $root,    'android', 'app', 'src',
-    'main',   'java',    'dev', 'uhden', 'i2pd',
-    'router', 'I2PD_JNI.java'
+    $root,  'android', 'app', 'src',
+    'main', 'java',    'dev', 'uhden',
+    'i2pd', 'router',  'I2PD_JNI.java'
 );
 my $native = File::Spec->catfile( $root, 'android', 'app', 'src', 'main', 'cpp',
     'i2pd_android.cpp' );

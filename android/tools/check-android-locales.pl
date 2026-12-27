@@ -157,7 +157,7 @@ sub untranslated_english {
     my ( $name, $source, $value ) = @_;
     return 0 unless $value eq $source;
     return 0 if $value =~ m{://}x;
-    return 0 if $name =~ /^pref_language_/x;
+    return 0 if $name  =~ /^pref_language_/x;
     return 0 if $value eq 'TLS (off, listener, system)';
 
     my $rest = $value;
@@ -290,8 +290,7 @@ sub check_plural_catalogs {
             my $want = placeholders( $base_plurals->{$name}{other} // '' );
             for my $quantity ( sort keys %{ $translated->{$name} } ) {
                 fail("unsupported $tag plurals $name quantity=$quantity")
-                  unless grep { $_ eq $quantity }
-                  @{ $plural_counts{$tag} };
+                  unless grep { $_ eq $quantity } @{ $plural_counts{$tag} };
                 my $value = $translated->{$name}{$quantity};
                 my $got   = placeholders($value);
                 fail( "placeholder mismatch for $tag plurals $name:$quantity",
@@ -299,8 +298,9 @@ sub check_plural_catalogs {
                   if $want ne $got;
                 fail("ASCII hyphen range in $tag plurals $name:$quantity")
                   if ascii_digit_range($value);
-                fail("non-positional placeholder in $tag plurals $name:$quantity")
-                  if non_positional_placeholder($value);
+                fail(
+                    "non-positional placeholder in $tag plurals $name:$quantity"
+                ) if non_positional_placeholder($value);
                 fail("untranslated $tag plurals $name quantity=$quantity")
                   if exists $base_plurals->{$name}{$quantity}
                   && untranslated_english( "plurals.$name.$quantity",
@@ -346,18 +346,20 @@ sub check_array_catalogs {
             next unless exists $translated->{$name};
             my $want_items = $base_arrays->{$name};
             my $got_items  = $translated->{$name};
-            fail( "array item count mismatch for $tag array $name (",
-                scalar(@$want_items) . " != " . scalar(@$got_items) . ")" )
-              if scalar(@$want_items) != scalar(@$got_items);
+            fail(
+                "array item count mismatch for $tag array $name (",
+                scalar(@$want_items) . " != " . scalar(@$got_items) . ")"
+            ) if scalar(@$want_items) != scalar(@$got_items);
             my $limit =
-              scalar(@$want_items) < scalar(@$got_items)
+                scalar(@$want_items) < scalar(@$got_items)
               ? scalar(@$want_items)
               : scalar(@$got_items);
             for my $index ( 0 .. $limit - 1 ) {
                 my $want = placeholders( $want_items->[$index] );
                 my $got  = placeholders( $got_items->[$index] );
-                fail("placeholder mismatch for $tag array $name:$index ($want != $got)")
-                  if $want ne $got;
+                fail(
+"placeholder mismatch for $tag array $name:$index ($want != $got)"
+                ) if $want ne $got;
                 fail("ASCII hyphen range in $tag array $name:$index")
                   if ascii_digit_range( $got_items->[$index] );
                 fail("non-positional placeholder in $tag array $name:$index")
