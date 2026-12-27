@@ -12,6 +12,11 @@ Documents project documentation.
 
 ## REL-420 — December 27 candidate
 
+On 08c838282 both native HTTP probes reached Java Streaming. Jobs
+160896922592 and 160896922630 show Destination.writeBytes failing
+while verifying the SYN signature. Retest with 256-byte identity
+keys and unchanged X25519 LeaseSet2 encryption.
+
 On 4c6e7f2b8 Android JVM and API 29 tests passed. Job 160888512696
 stopped at Javadoc after two Lint warnings. Jobs 160888512569 and
 160888512622 still stalled at SOCKS after staggering startup. The

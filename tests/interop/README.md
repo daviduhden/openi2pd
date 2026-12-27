@@ -237,7 +237,7 @@ use mode `0600` (`SecureFileOutputStream` or the native private atomic writer)
 for Ed25519 signing. LeaseSet2 encryption is explicitly restricted to ECIES
 X25519 (`option.i2cp.leaseSetEncType=4` on Java and `i2cp.leaseSetEncType=4`
 on native) so no ML-KEM parameter set is negotiated; native identities also use
-the X25519 certificate (`cryptotype=4`).
+the Java-compatible 256-byte ElGamal identity field (`cryptotype=0`).
 
 ### Matrix
 
@@ -296,7 +296,10 @@ tunnels from the Java reference tree, not synthetic peers.
   leaves `persistentClientKey` unset for that tunnel. Java server tunnels,
   Java SOCKS, Java client tunnel and all native tunnels/proxies use persistent
   synthetic key files in the disposable tree; native key files use Ed25519
-  signing with the X25519 identity certificate.
+  signing with the same ElGamal identity field. Java 2.14.1 Streaming
+  copies 256 bytes in `Destination.writeBytes` during SYN verification
+  and fails for a 32-byte X25519 identity key. This restriction is
+  independent of the LeaseSet2 encryption key.
 - Each direction uses a fresh pair of routers. The Java helper publishes
   destination addresses and waits for native startup before launching
   controllers. The first pair runs native clients against Java servers.

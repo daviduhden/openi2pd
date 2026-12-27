@@ -298,8 +298,9 @@ and Java uses empty hosts/clients config without subscriptions or console.
 Targets are `.b32.i2p` only. Synthetic keys use persistent Ed25519 files with
 LeaseSet2 encryption restricted to ECIES X25519 for Java server/SOCKS/client
 tunnels and native tunnels/proxies; the Java HTTP proxy remains transient
-because its client path ignores a key file. None of these rows has been
-executed or promoted to passing status. The opt-in
+because its client path ignores a key file. The initial type-4 identity failed Java Streaming SYN verification.
+The revised fixture uses type-0 identity keys. None of these rows has been
+promoted to passing status. The opt-in
 `tunnel-proxy-interop` job, Perl/CMake inventory and static isolation pins are
 prepared; only manual execution remains pending.
 

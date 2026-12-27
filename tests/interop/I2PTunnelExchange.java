@@ -22,7 +22,7 @@
  * destinations with the Java-required ElGamal key certificate and LeaseSet2
  * encryption explicitly restricted to ECIES X25519; the Java HTTP proxy
  * remains transient because startHttpClient() does not pass a key file. Native
- * keys use Ed25519 with an ECIES X25519 identity. No public network,
+ * keys use the same ElGamal identity field. No public network,
  * outproxy or web console is used.
  */
 
@@ -255,8 +255,7 @@ public final class I2PTunnelExchange {
             require(destination.getSigType() == SigType.EdDSA_SHA512_Ed25519,
                     "key signature type");
             EncType encryptionType = destination.getEncType();
-            require(encryptionType == EncType.ELGAMAL_2048
-                    || encryptionType == EncType.ECIES_X25519,
+            require(encryptionType == EncType.ELGAMAL_2048,
                     "key encryption type");
             destinationB32(destination);
             return destination;

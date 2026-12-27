@@ -130,7 +130,7 @@ printf '%s\n' \
 	"inport = $native_http_dest" \
 	'keys = keys/native-http.dat' \
 	'signaturetype = 7' \
-	'cryptotype = 4' \
+	'cryptotype = 0' \
 	'i2cp.leaseSetType = 3' \
 	'i2cp.leaseSetEncType = 4' \
 	'inbound.length = 1' \
@@ -150,7 +150,7 @@ printf '%s\n' \
 	"inport = $native_tcp_dest" \
 	'keys = keys/native-tcp.dat' \
 	'signaturetype = 7' \
-	'cryptotype = 4' \
+	'cryptotype = 0' \
 	'i2cp.leaseSetType = 3' \
 	'i2cp.leaseSetEncType = 4' \
 	'inbound.length = 1' \
@@ -401,7 +401,7 @@ printf '%s\n' \
 	"port = $native_http_proxy" \
 	'keys = keys/native-http-proxy.dat' \
 	'signaturetype = 7' \
-	'cryptotype = 4' \
+	'cryptotype = 0' \
 	'i2cp.leaseSetType = 3' \
 	'i2cp.leaseSetEncType = 4' \
 	'inbound.length = 1' \
@@ -419,7 +419,7 @@ printf '%s\n' \
 	"port = $native_socks" \
 	'keys = keys/native-socks.dat' \
 	'signaturetype = 7' \
-	'cryptotype = 4' \
+	'cryptotype = 0' \
 	'i2cp.leaseSetType = 3' \
 	'i2cp.leaseSetEncType = 4' \
 	'inbound.length = 1' \
@@ -438,7 +438,7 @@ printf '%s\n' \
 	"destinationport = $java_tcp_dest" \
 	'keys = keys/native-client.dat' \
 	'signaturetype = 7' \
-	'cryptotype = 4' \
+	'cryptotype = 0' \
 	'i2cp.leaseSetType = 3' \
 	'i2cp.leaseSetEncType = 4' \
 	'inbound.length = 1' \
