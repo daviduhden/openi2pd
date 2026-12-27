@@ -297,6 +297,10 @@ workflow, build or test.
 
 ## Known issues and decisions
 
+Inspect CodeQL extraction logs even on success. A cgo translation unit
+may fail before SWIG bindings can link. Compare the Linux floor link
+with the selected compiler, archive path and required exported symbol.
+
 When adding an MSVC test, align the build targets, literal filter,
 parser inventory and omission fixtures. Check the service contracts job
 even when the Windows compiler has yet to reach the new target.

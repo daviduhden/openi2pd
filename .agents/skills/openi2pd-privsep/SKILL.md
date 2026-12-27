@@ -107,6 +107,10 @@ Ask for:
   worker is not global separation.
 
 ## Known issues and decisions
+
+For Windows rejection fixtures, queue the invalid hello before starting
+the legitimate client. Retain the malformed peer until rearm so an
+early disconnect cannot stand in for a decoding failure.
 - Verify a monitor restart through `lastRestartGeneration` in the
   Ready snapshot. Polling a transient state can miss the whole backoff
   while the lifecycle lock is busy. Check the authenticated replacement

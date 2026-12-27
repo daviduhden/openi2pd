@@ -129,6 +129,10 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+Bound the physical SAF creation queue separately from the creation
+registry. A canceled owner can free its slot while its closure remains
+queued. Require rejection without running provider work on Binder.
+
 AIDL array parameters require direction even for strings and primitives.
 Check each creation input against the broker implementation. Array return
 values have no direction qualifier.

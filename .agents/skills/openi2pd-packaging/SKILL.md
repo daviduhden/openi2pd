@@ -221,6 +221,10 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
 
 ## Known issues and decisions
 
+Check installed ELF search paths before the first direct version probe.
+Exercise leading, trailing and interior empty components. A successful
+run on another ARM core leaves the original CPU case open.
+
 After publication, compare the downloaded source asset with both release
 checksum lists. Apply the packaging-metadata write job patch as a unit
 across RPM, Homebrew and Pacman. Run the formula matrix on the new pin

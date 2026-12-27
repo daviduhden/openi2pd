@@ -10,6 +10,12 @@ Documents project documentation.
 
 # Master TODO
 
+## REG-421 — Post-release regression checks
+
+P1. Implemented / static. Review the [cases](../../docs/BUILD-REGRESSIONS.md)
+on one main revision. Keep Neoverse-V3 startup and stalled SAF provider
+recovery open until the corresponding hardware and device cases run.
+
 ## REL-420 — Published
 
 Validated by CI on the [tagged commit](../../docs/releases/4.2.0.md#release-evidence).

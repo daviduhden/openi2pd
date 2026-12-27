@@ -10,6 +10,15 @@ Documents project documentation.
 
 # Progress log
 
+## REG-421 — Post-release source review
+
+Base `b5e405b5a`. Reviewed successful extraction diagnostics, failed
+Windows and Android jobs and the Linux formula evidence. Corrections
+through `73188fde4` cover gzip integrity, Streaming bounds, Windows
+handshake ordering, Android creation backpressure, cgo and ELF paths.
+See the [regression history](../../docs/BUILD-REGRESSIONS.md) for
+evidence. Pending CI compilation and tests.
+
 ## REL-420 — December 27 publication
 
 Validated by CI on 083c2f2357a6ffb9a871787410053f7f80e20a60. The

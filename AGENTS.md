@@ -13,6 +13,10 @@ Paths in backticks are repository-relative unless stated otherwise.
 
 ## Mandatory operating policy
 
+For CI triage, distinguish source extraction, adapter linkage and runtime
+coverage. Inspect successful jobs for missing headers and compare the
+actual installed archive and CPU model before closing a platform issue.
+
 One active task at a time. Launch several read-only specialists before
 editing. Give each writer exclusive paths. Review changes independently,
 resolve conflicts and wait for every descendant before answering or

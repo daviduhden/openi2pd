@@ -108,6 +108,11 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+Validate stored gzip lengths, complements and trailers before copying
+even a prefix. Preserve I2CP metadata in MTIME and OS. Use checked
+decompression for complete records and bound scatter lengths by
+remaining space before addition.
+
 Exercise empty wire fields with a default-constructed string view.
 Even for zero bytes, a null source violates the memcpy contract.
 Preserve the field length prefix and guard the payload copy.

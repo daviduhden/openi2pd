@@ -7,6 +7,18 @@ openi2pd: pending manual validation campaign.
 
 # Pending validations
 
+## REG-421
+
+| ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
+|---|---|---|---|---|---|---|---|
+| REG-421 | Native codecs and cgo | 57607effb | Linux, OpenSSL, OpenBSD, Validation | Native | P1 | Complete member checks, mixed peers and SWIG linkage | Pending CI tests |
+| REG-421-W | Pipe admission | 54704998f | Windows | MSVC and MSYS2 | P1 | Require actual invalid client before rearm | Pending CI tests |
+| REG-421-A | SAF | c8cb3653f | Android | API 29 | P1 | Separate executor saturation from provider recovery | Pending CI tests |
+| REG-421-H | ELF paths | 73188fde4 | Homebrew formula | Linux | P1 | Reject empty paths before launch and record CPU | Pending CI tests |
+
+The SHA column identifies the introducing changes. Compare dispatch
+results against the full published head before recording validation.
+
 ## DOC-SPLIT (historical prepublication status)
 
 Local implementation through 99235842d. Include these checks in the
