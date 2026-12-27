@@ -18,14 +18,14 @@ Makefile. The source is maintained in this repository and links the in-tree `lib
 library; `autoconf_i2pd` additionally links `libi2pdlang`.
 
 The imported-file manifest is
-[`contrib/upstream/tools-files.txt`](../../contrib/upstream/tools-files.txt).
+[`contrib/upstream/tools-files.txt`](https://github.com/daviduhden/openi2pd/blob/main/contrib/upstream/tools-files.txt).
 `contrib/upstream/sync.sh --tools` clones the pinned upstream commit into a
 temporary directory and prints diffs for manual review. It never overwrites
 the working tree.
 
 ## Licence and notices
 
-- Upstream tool provenance is recorded in [`tools/LICENSE`](../../tools/LICENSE),
+- Upstream tool provenance is recorded in [`tools/LICENSE`](https://github.com/daviduhden/openi2pd/blob/main/tools/LICENSE),
   the import manifest and repository history. Project-standard source headers
   point to the repository `LICENSE` instead of duplicating copyright/SPDX
   boilerplate.
