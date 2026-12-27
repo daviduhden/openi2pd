@@ -387,9 +387,9 @@ do_reload() {
 	if [ "$HAVE_START_STOP_DAEMON" -eq 1 ]; then
 		start-stop-daemon --stop --quiet --signal HUP \
 			--pidfile "$I2PD_PIDFILE" --exec "$DAEMON" || {
-			log_failure_msg "$NAME is not running"
-			return 1
-		}
+				log_failure_msg "$NAME is not running"
+				return 1
+			}
 		return 0
 	fi
 	_pid=$(read_pid) || _pid=
