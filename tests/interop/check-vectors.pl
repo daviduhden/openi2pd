@@ -18,7 +18,7 @@ use Digest::SHA  qw(sha256_hex);
 use JSON::PP;
 use File::Find qw(find);
 use File::Spec;
-use File::Temp ();
+use File::Temp     ();
 use File::Basename qw(dirname);
 use Cwd            ();
 
@@ -266,10 +266,12 @@ sub check_java_citation {
 sub check_i2np_checksum {
     my ( $payload, $checksum, $expected ) = @_;
     my $want = hex substr( sha256_hex($payload), 0, 2 );
-    if ( ref($expected) eq 'HASH' && exists $expected->{checksum_valid}
+    if (   ref($expected) eq 'HASH'
+        && exists $expected->{checksum_valid}
         && !$expected->{checksum_valid} )
     {
-        return sprintf( 'expected checksum mismatch but header matches %02x', $want )
+        return
+          sprintf( 'expected checksum mismatch but header matches %02x', $want )
           if $checksum == $want;
         return;
     }
@@ -295,7 +297,8 @@ sub check_i2np_fixture {
         if ( $expectation eq 'accept' ) {
             push @errors, "declared size $size != payload " . length($payload)
               if $size != length($payload);
-            push @errors, check_i2np_checksum( $payload, $chk, $c->{expect}{value} );
+            push @errors,
+              check_i2np_checksum( $payload, $chk, $c->{expect}{value} );
         }
         my $ev = $c->{expect}{value};
         if ( $expectation eq 'accept' && ref($ev) eq 'HASH' ) {
@@ -405,7 +408,7 @@ sub run_binary {
         $input = File::Spec->rel2abs( $temp->filename );
         binmode $temp;
         print {$temp} $bytes or croak "write: $!";
-        close $temp           or croak "close: $!";
+        close $temp          or croak "close: $!";
         1;
     } or return ( undef, "cannot stage decoded fixture input: $@" );
     my $pid = open my $ph, '-|', $bin, '--case', $c->{id}, $input
@@ -413,6 +416,7 @@ sub run_binary {
     my ( $out, $too_large, $closed, $wait_status );
     my $collect = sub {
         ( $out, $too_large ) = collect_harness_output($ph);
+
         # Stop a writer blocked on a full pipe before waiting for close, so
         # the output cap is reported instead of the alarm timeout.
         kill 'KILL', $pid if $too_large;

@@ -21,33 +21,29 @@ close $input or die "cannot close $report: $!\n";
 
 my %seen;
 my @errors;
-while ( $xml =~ m{ <testcase \b ([^>]*?) (?: /> | > (.*?) </testcase> ) }sgx )
-{
+while ( $xml =~ m{ <testcase \b ([^>]*?) (?: /> | > (.*?) </testcase> ) }sgx ) {
     my ( $attrs, $body ) = ( $1, defined $2 ? $2 : '' );
     my ($name) = $attrs =~ /\bname="([^"]+)"/x;
     next unless defined $name;
-    if ( $seen{$name}++ )
-    {
+    if ( $seen{$name}++ ) {
         push @errors, "duplicate testcase $name";
         continue;
     }
     my ($status) = $attrs =~ /\bstatus="([^"]+)"/x;
-    push @errors, "$name has status $status" if defined $status && $status ne 'run';
+    push @errors, "$name has status $status"
+      if defined $status && $status ne 'run';
     push @errors, "$name contains failure/error/skipped"
       if $body =~ m{ <(?:failure|error|skipped)\b }x;
     push @errors, "$name is disabled" if $attrs =~ /\bdisabled="(?:true|1)"/x;
 }
-for my $expected (@ARGV)
-{
+for my $expected (@ARGV) {
     push @errors, "missing testcase $expected" unless $seen{$expected};
 }
-for my $name ( sort keys %seen )
-{
+for my $name ( sort keys %seen ) {
     push @errors, "unexpected testcase $name"
       unless grep { $_ eq $name } @ARGV;
 }
-if (@errors)
-{
+if (@errors) {
     print STDERR "interop verdict failures:\n";
     print STDERR "  $_\n" for @errors;
     exit 1;
