@@ -53,8 +53,15 @@ namespace proxy
 		bool Select (bool internal, std::string_view profile);
 		/// Refuse duplicate or malformed values before forwarding.
 		bool Apply (i2p::http::HTTPReq & request, bool internal) const;
+
 	private:
-		enum class Mode { Original, Anonymous, Browser, Omit };
+		enum class Mode
+		{
+			Original,
+			Anonymous,
+			Browser,
+			Omit
+		};
 		static Mode Parse (std::string_view profile, bool internal, bool legacy);
 		Mode m_Internal, m_External;
 	};
@@ -608,7 +615,7 @@ namespace proxy
 		struct NonceState
 		{
 			std::int64_t expiresMs = 0;
-			std::array<std::uint32_t, MaxAccounts> lastNc {};
+			std::array<std::uint32_t, MaxAccounts> lastNc { };
 			std::string opaque;
 		};
 
@@ -653,8 +660,8 @@ namespace proxy
 		 * Verify one `Proxy-Authorization` value against @a method (needed
 		 * for H(A2)) at @a nowMs.
 		 */
-		ProxyDigestResult Verify (std::string_view value, std::string_view method, std::int64_t nowMs,
-			std::string_view requestUri = {});
+		ProxyDigestResult Verify (
+			std::string_view value, std::string_view method, std::int64_t nowMs, std::string_view requestUri = { });
 
 		std::size_t NonceCount () const;
 
@@ -666,7 +673,7 @@ namespace proxy
 			~Account ();
 		};
 		bool AdmitAttemptLocked ();
-		std::chrono::steady_clock::time_point m_Reset {};
+		std::chrono::steady_clock::time_point m_Reset { };
 		unsigned m_Failures = 0;
 		std::vector<std::unique_ptr<Account>> m_Accounts;
 		std::atomic<size_t> m_Count { 0 };
@@ -701,8 +708,9 @@ namespace proxy
 		/// The handler serializes all access and rejects a mismatch.
 		bool Admit (const ProxyRequestTarget & target, std::string_view label, size_t bytes)
 		{
-			if (!target.IsValid () || target.useConnect || target.host.empty () || !target.port
-				|| label.empty () || remaining < bytes || requests >= 8) return false;
+			if (!target.IsValid () || target.useConnect || target.host.empty () || !target.port || label.empty ()
+				|| remaining < bytes || requests >= 8)
+				return false;
 			if (requests && (target.host != host || target.port != port || label != destination)) return false;
 			host = target.host;
 			port = target.port;
@@ -731,8 +739,8 @@ namespace proxy
 		~OutproxyPool ();
 		/// Select once after authorization and target validation.
 		/// Return no ticket if no route is currently available.
-		std::optional<Ticket> Select (std::string_view host, uint16_t port, i2p::http::URL & route,
-			Clock::time_point now = Clock::now ());
+		std::optional<Ticket> Select (
+			std::string_view host, uint16_t port, i2p::http::URL & route, Clock::time_point now = Clock::now ());
 		/// Report connection establishment once to the issuing
 		/// pool. Older completions cannot reverse newer results.
 		/// Failed exits cool down in every pool; only an affinity
@@ -766,8 +774,8 @@ namespace proxy
 	/// empty group disables external forwarding for that method.
 	struct OutproxyGroups
 	{
-		OutproxyGroups (const std::string & common, bool affinity,
-			const std::optional<std::string> & http, const std::optional<std::string> & connect);
+		OutproxyGroups (const std::string & common, bool affinity, const std::optional<std::string> & http,
+			const std::optional<std::string> & connect);
 		std::shared_ptr<OutproxyPool> For (bool connect) const { return connect ? m_Connect : m_HTTP; }
 
 	private:
@@ -799,9 +807,8 @@ namespace proxy
 	public:
 		HTTPProxy (const std::string & name, const std::string & address, uint16_t port, const std::string & outproxy,
 			bool addresshelper, bool senduseragent, std::shared_ptr<i2p::client::ClientDestination> localDestination,
-			bool affinity = false, const std::optional<std::string> & http = {},
-			const std::optional<std::string> & connect = {},
-			ProxyAuthScope authScope = ProxyAuthScope::Global);
+			bool affinity = false, const std::optional<std::string> & http = { },
+			const std::optional<std::string> & connect = { }, ProxyAuthScope authScope = ProxyAuthScope::Global);
 		HTTPProxy (const std::string & name, const std::string & address, uint16_t port,
 			std::shared_ptr<i2p::client::ClientDestination> localDestination = nullptr)
 			: HTTPProxy (name, address, port, "", true, false, localDestination) { };
@@ -811,7 +818,11 @@ namespace proxy
 		/// Retain this listener's routing policy for one request.
 		std::shared_ptr<OutproxyPool> Routes (bool connect) const { return m_Routes.For (connect); }
 		/// Restrict this listener before publication.
-		void SetConnectOnly () { m_ConnectOnly = true; m_Addresshelper = false; }
+		void SetConnectOnly ()
+		{
+			m_ConnectOnly = true;
+			m_Addresshelper = false;
+		}
 		/// Enable bounded reuse of the browser socket before Start.
 		void EnableBrowserReuse () { m_BrowserReuse = true; }
 		bool BrowserReuse () const { return m_BrowserReuse && !m_ConnectOnly; }
@@ -886,7 +897,8 @@ namespace proxy
 		std::string m_Name;
 		const OutproxyGroups m_Routes;
 		bool m_Addresshelper;
-		const std::shared_ptr<i2p::client::HTTPGzipStats> m_Compression = std::make_shared<i2p::client::HTTPGzipStats> ();
+		const std::shared_ptr<i2p::client::HTTPGzipStats> m_Compression
+			= std::make_shared<i2p::client::HTTPGzipStats> ();
 		mutable std::mutex m_UserAgentMutex;
 		UserAgentPolicy m_UserAgents;
 		bool m_ConnectOnly = false, m_BrowserReuse = false;

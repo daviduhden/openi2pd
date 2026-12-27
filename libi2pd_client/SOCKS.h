@@ -39,7 +39,13 @@ namespace i2p
 {
 namespace proxy
 {
-	enum class SocksExitMode { Disabled, Local, Socks5, Connect };
+	enum class SocksExitMode
+	{
+		Disabled,
+		Local,
+		Socks5,
+		Connect
+	};
 
 	/// Select the upstream transport before opening the listener.
 	/// An I2P name may never reach the TCP resolver.
@@ -51,17 +57,34 @@ namespace proxy
 	class SocksExitHandshake
 	{
 	public:
-		enum class Step { Write, Read, Ready, Failed };
+		enum class Step
+		{
+			Write,
+			Read,
+			Ready,
+			Failed
+		};
 		Step Start (SocksExitMode mode, std::string_view host, uint16_t port);
 		Step Feed (std::string_view data);
 		std::string_view PendingWrite () const { return m_Write; }
 		const std::string & Payload () const { return m_Payload; }
 
 	private:
-		enum class Phase { New, Method, Reply, Http, Done };
+		enum class Phase
+		{
+			New,
+			Method,
+			Reply,
+			Http,
+			Done
+		};
 		Phase m_Phase = Phase::New;
 		std::string m_Write, m_Request, m_Input, m_Payload;
-		Step Fail () { m_Phase = Phase::Done; return Step::Failed; }
+		Step Fail ()
+		{
+			m_Phase = Phase::Done;
+			return Step::Failed;
+		}
 	};
 
 	/* RFC 1929 ULEN/PLEN ceiling. */
@@ -164,8 +187,8 @@ namespace proxy
 	 * fit in SOCKS_UDP_MAX_PACKET_SIZE; an invalid header or oversized
 	 * result returns false without writing output.
 	 */
-	bool BuildSocksUDPReply (std::span<const std::uint8_t> header,
-		std::span<const std::uint8_t> payload, std::vector<std::uint8_t> & output);
+	bool BuildSocksUDPReply (std::span<const std::uint8_t> header, std::span<const std::uint8_t> payload,
+		std::vector<std::uint8_t> & output);
 
 	/*
 	 * Bounded reply mapping for one UDP association. Entries are keyed
@@ -185,11 +208,10 @@ namespace proxy
 			std::uint64_t updatedMs = 0;
 		};
 
-		bool Bind (const i2p::data::IdentHash & identity, std::uint16_t port,
-			std::span<const std::uint8_t> header, const boost::asio::ip::udp::endpoint & client,
-			std::uint64_t nowMs);
-		bool Lookup (const i2p::data::IdentHash & identity, std::uint16_t port,
-			Entry & entry, std::uint64_t nowMs) const;
+		bool Bind (const i2p::data::IdentHash & identity, std::uint16_t port, std::span<const std::uint8_t> header,
+			const boost::asio::ip::udp::endpoint & client, std::uint64_t nowMs);
+		bool Lookup (
+			const i2p::data::IdentHash & identity, std::uint16_t port, Entry & entry, std::uint64_t nowMs) const;
 		bool Remove (const i2p::data::IdentHash & identity, std::uint16_t port);
 		void Clear ();
 		std::size_t Size () const;
@@ -524,8 +546,7 @@ namespace proxy
 		SOCKSServer (const std::string & name, const std::string & address, uint16_t port, bool outEnable,
 			const std::string & outAddress, uint16_t outPort,
 			std::shared_ptr<i2p::client::ClientDestination> localDestination = nullptr,
-			std::string_view outType = "auto",
-			ProxyAuthScope authScope = ProxyAuthScope::Global);
+			std::string_view outType = "auto", ProxyAuthScope authScope = ProxyAuthScope::Global);
 		~SOCKSServer () { };
 
 		/// Set only before publishing the listener. Restricts the

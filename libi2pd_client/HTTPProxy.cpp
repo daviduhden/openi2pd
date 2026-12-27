@@ -73,7 +73,8 @@ namespace proxy
 	}
 
 	UserAgentPolicy::UserAgentPolicy (std::string_view internal, std::string_view external, bool legacy)
-		: m_Internal (Parse (internal, true, legacy)), m_External (Parse (external, false, legacy))
+		: m_Internal (Parse (internal, true, legacy))
+		, m_External (Parse (external, false, legacy))
 	{
 	}
 
@@ -81,12 +82,12 @@ namespace proxy
 	{
 		switch (internal ? m_Internal : m_External)
 		{
-			case Mode::Original: return "original";
-			case Mode::Anonymous: return "anonymous";
-			case Mode::Browser: return "browser";
-			case Mode::Omit: return "omit";
+		case Mode::Original: return "original";
+		case Mode::Anonymous: return "anonymous";
+		case Mode::Browser: return "browser";
+		case Mode::Omit: return "omit";
 		}
-		return {};
+		return { };
 	}
 
 	bool UserAgentPolicy::Select (bool internal, std::string_view profile)
@@ -106,15 +107,14 @@ namespace proxy
 			if (c < 32 || c == 127) return false;
 		switch (request.method == "CONNECT" ? Mode::Omit : internal ? m_Internal : m_External)
 		{
-			case Mode::Original: break;
-			case Mode::Anonymous: request.UpdateHeader ("User-Agent", "MYOB/6.66 (AN/ON)"); break;
-			case Mode::Browser:
-				request.UpdateHeader ("User-Agent",
-					"Mozilla/5.0 (Windows NT 10.0; rv:109.0) Gecko/20100101 Firefox/115.0");
-				break;
-			case Mode::Omit:
-				request.headers.remove_if ([] (const auto & field) { return boost::iequals (field.first, "User-Agent"); });
-				break;
+		case Mode::Original: break;
+		case Mode::Anonymous: request.UpdateHeader ("User-Agent", "MYOB/6.66 (AN/ON)"); break;
+		case Mode::Browser:
+			request.UpdateHeader ("User-Agent", "Mozilla/5.0 (Windows NT 10.0; rv:109.0) Gecko/20100101 Firefox/115.0");
+			break;
+		case Mode::Omit:
+			request.headers.remove_if ([] (const auto & field) { return boost::iequals (field.first, "User-Agent"); });
+			break;
 		}
 		return true;
 	}
@@ -184,12 +184,13 @@ namespace proxy
 		bool ParseLegacyIpv4 (std::string_view host, std::array<std::uint8_t, 4> & bytes) noexcept
 		{
 			if (host.empty () || host.size () > 15) return false;
-			std::array<std::uint32_t, 4> parts {};
+			std::array<std::uint32_t, 4> parts { };
 			std::size_t count = 0, start = 0;
 			while (true)
 			{
 				const auto dot = host.find ('.', start);
-				const auto token = host.substr (start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
+				const auto token
+					= host.substr (start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
 				if (token.empty () || token.size () > 10 || count >= parts.size ()) return false;
 				std::uint64_t value = 0;
 				for (const char ch : token)
@@ -210,8 +211,7 @@ namespace proxy
 			const unsigned int leadingOctets = static_cast<unsigned int> (count - 1);
 			if (parts[count - 1] > (0xffffffffULL >> (leadingOctets * 8))) return false;
 			std::uint32_t address = parts[count - 1];
-			for (std::size_t i = 0; i + 1 < count; ++i)
-				address |= parts[i] << (8 * (3 - i));
+			for (std::size_t i = 0; i + 1 < count; ++i) address |= parts[i] << (8 * (3 - i));
 			bytes[0] = static_cast<std::uint8_t> (address >> 24);
 			bytes[1] = static_cast<std::uint8_t> (address >> 16);
 			bytes[2] = static_cast<std::uint8_t> (address >> 8);
@@ -232,7 +232,7 @@ namespace proxy
 		// name handling.
 		if (value.find_first_not_of ("0123456789.") == std::string::npos)
 		{
-			std::array<std::uint8_t, 4> shorthand {};
+			std::array<std::uint8_t, 4> shorthand { };
 			if (ParseLegacyIpv4 (value, shorthand)) return IsBlockedIpv4Bytes (shorthand.data ());
 		}
 		boost::system::error_code ec;
@@ -688,8 +688,7 @@ namespace proxy
 					bool reserved = false;
 					for (const auto name : { "upgrade", "transfer-encoding", "content-length", "host" })
 						if (EqualsIgnoreCase (token, name)) reserved = true;
-					if (!reserved && token.size () <= 128)
-						connectionOptions.emplace_back (token);
+					if (!reserved && token.size () <= 128) connectionOptions.emplace_back (token);
 				}
 				if (comma == std::string_view::npos) break;
 				value.remove_prefix (comma + 1);
@@ -1205,10 +1204,13 @@ namespace proxy
 			try
 			{
 				if (i2p::data::AreArtifactWritesDelegated ()) return false;
-				return i2p::fs::ReadPrivateLeaf ("http.auth", 8192,
-					[&auth] (std::string_view records) { return auth.ReplaceAccounts (records); });
+				return i2p::fs::ReadPrivateLeaf (
+					"http.auth", 8192, [&auth] (std::string_view records) { return auth.ReplaceAccounts (records); });
 			}
-			catch (...) { return false; }
+			catch (...)
+			{
+				return false;
+			}
 		}
 	}
 
@@ -1242,7 +1244,8 @@ namespace proxy
 	bool ProxyDigestAuth::ReplaceAccounts (std::string_view records)
 	{
 		if (!enabled || m_Prepared || !username.empty () || !password.empty () || realm != HTTP_PROXY_AUTH_REALM
-			|| records.empty () || records.size () > 8192) return false;
+			|| records.empty () || records.size () > 8192)
+			return false;
 		decltype (m_Accounts) next;
 		while (!records.empty ())
 		{
@@ -1256,8 +1259,8 @@ namespace proxy
 			if (!colon || colon > 32) return false;
 			const auto name = line.substr (0, colon);
 			const auto ha1 = line.substr (colon + 1);
-			if (name.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
-					!= name.npos || ha1.size () != 64 || ha1.find_first_not_of ("0123456789abcdef") != ha1.npos)
+			if (name.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != name.npos
+				|| ha1.size () != 64 || ha1.find_first_not_of ("0123456789abcdef") != ha1.npos)
 				return false;
 			for (const auto & account : next)
 				if (account->name == name) return false;
@@ -1291,17 +1294,20 @@ namespace proxy
 		if (!occurrences) return ProxyAuthResult::Missing;
 		if (occurrences != 1) return ProxyAuthResult::Duplicate;
 		std::string user, token, input, hash;
-		auto wipe = i2p::modern::ScopeExit ([&] {
-			CleanseString (user);
-			CleanseString (token);
-			CleanseString (input);
-			CleanseString (hash);
-		});
+		auto wipe = i2p::modern::ScopeExit (
+			[&]
+			{
+				CleanseString (user);
+				CleanseString (token);
+				CleanseString (input);
+				CleanseString (hash);
+			});
 		const auto parsed = ProxyBasicAuthDecode (value, user, token);
 		if (parsed != ProxyAuthResult::Accepted) return parsed;
 		std::lock_guard lock (m_Mutex);
 		if (m_Accounts.empty () || !AdmitAttemptLocked () || token.size () != 64 || user.size () > 32
-			|| token.find_first_not_of ("0123456789abcdef") != token.npos) return ProxyAuthResult::BadCredentials;
+			|| token.find_first_not_of ("0123456789abcdef") != token.npos)
+			return ProxyAuthResult::BadCredentials;
 		input.reserve (user.size () + token.size () + realm.size () + 2);
 		input.append (user).append (":").append (realm).append (":").append (token);
 		hash = ProxyDigestHashHex (input, ProxyDigestAlgorithm::Sha256);
@@ -1419,16 +1425,18 @@ namespace proxy
 		return m_Nonces.size ();
 	}
 
-	ProxyDigestResult ProxyDigestAuth::Verify (std::string_view value, std::string_view method, std::int64_t nowMs,
-		std::string_view requestUri)
+	ProxyDigestResult ProxyDigestAuth::Verify (
+		std::string_view value, std::string_view method, std::int64_t nowMs, std::string_view requestUri)
 	{
 		if (!HasUsableCredentials ()) return ProxyDigestResult::BadCredentials;
 
 		ProxyDigestCredentials credentials;
-		auto wipe = i2p::modern::ScopeExit ([&] {
-			CleanseString (credentials.username);
-			CleanseString (credentials.response);
-		});
+		auto wipe = i2p::modern::ScopeExit (
+			[&]
+			{
+				CleanseString (credentials.username);
+				CleanseString (credentials.response);
+			});
 		if (!ParseProxyDigestCredentials (value, credentials))
 			return StartsWithIgnoreCase (value, "digest") ? ProxyDigestResult::Malformed
 														  : ProxyDigestResult::UnsupportedScheme;
@@ -1480,18 +1488,33 @@ namespace proxy
 			for (size_t pos = 0; pos < m_Accounts.size (); ++pos)
 				if (ProxySecretEquals (credentials.username, m_Accounts[pos]->name)) index = pos;
 		}
-		else if (nc <= nonce->second.lastNc[0]) return ProxyDigestResult::Replayed;
+		else if (nc <= nonce->second.lastNc[0])
+			return ProxyDigestResult::Replayed;
 
-		const auto & ha1 = accounts ? m_Accounts[index]->ha1
-			: (algorithm == ProxyDigestAlgorithm::Sha256 ? m_Ha1Sha256 : m_Ha1Md5);
+		const auto & ha1
+			= accounts ? m_Accounts[index]->ha1 : (algorithm == ProxyDigestAlgorithm::Sha256 ? m_Ha1Sha256 : m_Ha1Md5);
 		const std::string ha2 = ProxyDigestHashHex (std::string (method) + ":" + credentials.uri, algorithm);
 		if (ha2.empty ()) return ProxyDigestResult::BadCredentials;
 		std::string kd, expected;
-		auto wipeProof = i2p::modern::ScopeExit ([&] { CleanseString (kd); CleanseString (expected); });
+		auto wipeProof = i2p::modern::ScopeExit (
+			[&]
+			{
+				CleanseString (kd);
+				CleanseString (expected);
+			});
 		kd.reserve (ha1.size () + credentials.nonce.size () + credentials.nc.size () + credentials.cnonce.size ()
 			+ credentials.qop.size () + ha2.size () + 5);
-		kd.append (ha1).append (":").append (credentials.nonce).append (":").append (credentials.nc)
-			.append (":").append (credentials.cnonce).append (":").append (credentials.qop).append (":").append (ha2);
+		kd.append (ha1)
+			.append (":")
+			.append (credentials.nonce)
+			.append (":")
+			.append (credentials.nc)
+			.append (":")
+			.append (credentials.cnonce)
+			.append (":")
+			.append (credentials.qop)
+			.append (":")
+			.append (ha2);
 		expected = ProxyDigestHashHex (kd, algorithm);
 		if (expected.empty ()) return ProxyDigestResult::BadCredentials;
 
@@ -1649,8 +1672,7 @@ namespace proxy
 		std::atomic<bool> m_RouteReported { false };
 		void ReportRoute (bool success)
 		{
-			if (m_Ticket && !m_RouteReported.exchange (true))
-				m_Routes->Report (*m_Ticket, success);
+			if (m_Ticket && !m_RouteReported.exchange (true)) m_Routes->Report (*m_Ticket, success);
 		}
 		bool m_Addresshelper;
 		UserAgentPolicy m_UserAgents;
@@ -1676,9 +1698,8 @@ namespace proxy
 		std::stringstream m_ClientRequestBuffer;
 
 	public:
-		HTTPReqHandler (
-			std::shared_ptr<i2p::client::I2PService> parent, std::shared_ptr<boost::asio::ip::tcp::socket> sock,
-			std::optional<BrowserSequence> sequence = std::nullopt)
+		HTTPReqHandler (std::shared_ptr<i2p::client::I2PService> parent,
+			std::shared_ptr<boost::asio::ip::tcp::socket> sock, std::optional<BrowserSequence> sequence = std::nullopt)
 			: I2PServiceHandler (parent)
 			, m_sock (sock)
 			, m_proxysock (std::make_shared<boost::asio::ip::tcp::socket> (parent->GetService ()))
@@ -1832,8 +1853,7 @@ namespace proxy
 
 	void HTTPReqHandler::GenericProxyError (std::string_view title, std::string_view description, int code)
 	{
-		if (code == HTTP_PROXY_STATUS_BAD_GATEWAY || code == HTTP_PROXY_STATUS_GATEWAY_TIMEOUT)
-			ReportRoute (false);
+		if (code == HTTP_PROXY_STATUS_BAD_GATEWAY || code == HTTP_PROXY_STATUS_GATEWAY_TIMEOUT) ReportRoute (false);
 		// Both arguments are plain text: every untrusted value must already
 		// be escaped by the caller, and the escaping happens here as well so
 		// a future call site cannot interpolate markup.
@@ -1941,8 +1961,8 @@ namespace proxy
 					HTTP_PROXY_STATUS_INTERNAL_ERROR);
 				return;
 			}
-			m_Response = HTTPProxyDigestChallengeResponse (m_AuthRealm, nonce, opaque, stale,
-				m_DigestAuth->UsesAccounts ());
+			m_Response
+				= HTTPProxyDigestChallengeResponse (m_AuthRealm, nonce, opaque, stale, m_DigestAuth->UsesAccounts ());
 		}
 		else
 			m_Response = HTTPProxyAuthChallengeResponse (m_AuthRealm);
@@ -1995,7 +2015,8 @@ namespace proxy
 		else
 		{
 			const ProxyAuthResult result = m_DigestAuth && m_DigestAuth->UsesAccounts ()
-				? m_DigestAuth->VerifyBasicAccount (provided, occurrences) : m_Auth.Verify (provided, occurrences);
+				? m_DigestAuth->VerifyBasicAccount (provided, occurrences)
+				: m_Auth.Verify (provided, occurrences);
 			CleanseString (provided);
 			if (ProxyAuthAllowed (result)) return true;
 			rejected = true;
@@ -2070,7 +2091,8 @@ namespace proxy
 			while (true)
 			{
 				const auto end = view.find ('&', start);
-				const auto segment = view.substr (start, end == std::string_view::npos ? std::string_view::npos : end - start);
+				const auto segment
+					= view.substr (start, end == std::string_view::npos ? std::string_view::npos : end - start);
 				visitor (segment);
 				if (end == std::string_view::npos) break;
 				start = end + 1;
@@ -2078,33 +2100,35 @@ namespace proxy
 		};
 
 		bool found = false, duplicate = false, update = false, malformed = false;
-		forEachSegment ([&] (std::string_view segment)
-		{
-			const auto equal = segment.find ('=');
-			const auto key = segment.substr (0, equal == std::string_view::npos ? segment.size () : equal);
-			if (keyMatches (key, "i2paddresshelper"))
+		forEachSegment (
+			[&] (std::string_view segment)
 			{
-				if (found)
+				const auto equal = segment.find ('=');
+				const auto key = segment.substr (0, equal == std::string_view::npos ? segment.size () : equal);
+				if (keyMatches (key, "i2paddresshelper"))
 				{
-					duplicate = true;
-					return;
+					if (found)
+					{
+						duplicate = true;
+						return;
+					}
+					found = true;
+					const auto value
+						= equal == std::string_view::npos ? std::string_view { } : segment.substr (equal + 1);
+					if (value.size () > 4096)
+					{
+						malformed = true;
+						return;
+					}
+					jump = i2p::http::UrlDecode (value);
 				}
-				found = true;
-				const auto value = equal == std::string_view::npos ? std::string_view { } : segment.substr (equal + 1);
-				if (value.size () > 4096)
+				else if (keyMatches (key, "update") && equal != std::string_view::npos)
 				{
-					malformed = true;
-					return;
+					if (segment.size () - equal - 1 <= 16
+						&& i2p::http::UrlDecode (segment.substr (equal + 1)) == "true")
+						update = true;
 				}
-				jump = i2p::http::UrlDecode (value);
-			}
-			else if (keyMatches (key, "update") && equal != std::string_view::npos)
-			{
-				if (segment.size () - equal - 1 <= 16
-					&& i2p::http::UrlDecode (segment.substr (equal + 1)) == "true")
-					update = true;
-			}
-		});
+			});
 
 		if (!found) return false;
 		if (duplicate || malformed || !IsValidAddressHelperValue (jump))
@@ -2120,21 +2144,22 @@ namespace proxy
 		std::string rebuilt;
 		rebuilt.reserve (query.size ());
 		bool first = true;
-		forEachSegment ([&] (std::string_view segment)
-		{
-			const auto equal = segment.find ('=');
-			const auto key = segment.substr (0, equal == std::string_view::npos ? segment.size () : equal);
-			bool drop = keyMatches (key, "i2paddresshelper");
-			if (!drop && keyMatches (key, "update") && equal != std::string_view::npos)
+		forEachSegment (
+			[&] (std::string_view segment)
 			{
-				drop = segment.size () - equal - 1 <= 16
-					&& i2p::http::UrlDecode (segment.substr (equal + 1)) == "true";
-			}
-			if (drop) return;
-			if (!first) rebuilt.push_back ('&');
-			first = false;
-			rebuilt.append (segment);
-		});
+				const auto equal = segment.find ('=');
+				const auto key = segment.substr (0, equal == std::string_view::npos ? segment.size () : equal);
+				bool drop = keyMatches (key, "i2paddresshelper");
+				if (!drop && keyMatches (key, "update") && equal != std::string_view::npos)
+				{
+					drop = segment.size () - equal - 1 <= 16
+						&& i2p::http::UrlDecode (segment.substr (equal + 1)) == "true";
+				}
+				if (drop) return;
+				if (!first) rebuilt.push_back ('&');
+				first = false;
+				rebuilt.append (segment);
+			});
 		query.swap (rebuilt);
 		confirm = update;
 		return true;
@@ -2173,8 +2198,11 @@ namespace proxy
 		req.RemoveHeader ("DNT"); // Useless DoNotTrack flag
 		req.RemoveHeader ("Accept", "Accept-Encoding"); // Accept*, but Accept-Encoding
 		req.RemoveHeader ("X-Accept-Encoding");
-		req.headers.remove_if ([] (const auto & field)
-			{ return boost::iequals (field.first, "Accept-Encoding") && boost::icontains (field.second, "x-i2p-gzip"); });
+		req.headers.remove_if (
+			[] (const auto & field)
+			{
+				return boost::iequals (field.first, "Accept-Encoding") && boost::icontains (field.second, "x-i2p-gzip");
+			});
 		/* drop proxy-disclosing headers */
 		req.RemoveHeader ("X-Forwarded");
 		req.RemoveHeader ("Proxy-"); // Proxy-*
@@ -2322,19 +2350,20 @@ namespace proxy
 		for (const auto & [name, value] : m_ClientRequest.headers)
 		{
 			if (i2p::client::HTTPGzipOffer::Sensitive (name) || boost::iequals (name, "Cache-Control")
-				|| boost::iequals (name, "X-Accept-Encoding")) publicGet = false;
-			if (boost::iequals (name, "Accept-Encoding") &&
-				(boost::icontains (value, "identity") || value.find ('*') != std::string::npos ||
-					boost::icontains (value, "x-i2p-gzip"))) publicGet = false;
+				|| boost::iequals (name, "X-Accept-Encoding"))
+				publicGet = false;
+			if (boost::iequals (name, "Accept-Encoding")
+				&& (boost::icontains (value, "identity") || value.find ('*') != std::string::npos
+					|| boost::icontains (value, "x-i2p-gzip")))
+				publicGet = false;
 		}
 		if (!AuthorizeClient ()) return true;
 
 		// Only the method and the validated destination host are logged: the
 		// request target may carry a query string, a session token or
 		// userinfo.
-		ProxyRequestTarget requestTarget
-			= ClassifyRequestTarget (m_ClientRequest.method, m_ClientRequest.uri, m_ClientRequest.GetHeader ("Host"),
-				m_ConnectOnly);
+		ProxyRequestTarget requestTarget = ClassifyRequestTarget (
+			m_ClientRequest.method, m_ClientRequest.uri, m_ClientRequest.GetHeader ("Host"), m_ConnectOnly);
 		if (m_ClientRequest.GetNumHeaders ("Host") > 1
 			|| (m_ConnectOnly
 				&& (m_ClientRequest.GetNumHeaders ("Transfer-Encoding")
@@ -2355,8 +2384,9 @@ namespace proxy
 		}
 		LogPrint (eLogDebug, "HTTPProxy: ", m_ClientRequest.method, " for host ", requestTarget.host, ":",
 			requestTarget.port);
-		if (m_Sequence && (!m_BrowserReuse || requestTarget.host != m_Sequence->host
-			|| requestTarget.port != m_Sequence->port || m_ClientRequest.method != "GET"))
+		if (m_Sequence
+			&& (!m_BrowserReuse || requestTarget.host != m_Sequence->host || requestTarget.port != m_Sequence->port
+				|| m_ClientRequest.method != "GET"))
 		{
 			Terminate ();
 			return true;
@@ -2462,8 +2492,8 @@ namespace proxy
 				book.InsertAddress (m_RequestURL.host, jump, m_Confirm);
 				if (!book.RecordExists (m_RequestURL.host, jump))
 				{
-					GenericProxyError (tr ("Invalid request"), tr ("Addresshelper is not supported"),
-						HTTP_PROXY_STATUS_BAD_REQUEST);
+					GenericProxyError (
+						tr ("Invalid request"), tr ("Addresshelper is not supported"), HTTP_PROXY_STATUS_BAD_REQUEST);
 					return true;
 				}
 				LogPrint (eLogInfo, "HTTPProxy: Added address from addresshelper for ", m_RequestURL.host);
@@ -2497,9 +2527,9 @@ namespace proxy
 		const uint16_t dest_port = requestTarget.port;
 		const bool useConnect = requestTarget.useConnect;
 		const auto connection = m_ClientRequest.GetHeader ("Connection");
-		const bool eligible = m_BrowserReuse && m_ClientRequest.method == "GET"
-			&& m_ClientRequest.version == "HTTP/1.1" && i2p::client::IsI2PHost (dest_host)
-			&& !m_ClientRequest.GetNumHeaders ("Upgrade") && !i2p::client::HasConnectionUpgradeToken (connection)
+		const bool eligible = m_BrowserReuse && m_ClientRequest.method == "GET" && m_ClientRequest.version == "HTTP/1.1"
+			&& i2p::client::IsI2PHost (dest_host) && !m_ClientRequest.GetNumHeaders ("Upgrade")
+			&& !i2p::client::HasConnectionUpgradeToken (connection)
 			&& (connection.empty () || boost::iequals (connection, "keep-alive"));
 		if (m_Sequence && !eligible)
 		{
@@ -2513,7 +2543,8 @@ namespace proxy
 			if (m_ClientRequest.GetNumHeaders ("Host") != 1
 				|| (!boost::iequals (host, expected) && !(dest_port == 80 && boost::iequals (host, dest_host)))
 				|| m_ClientRequest.GetNumHeaders ("Connection") > 1 || m_ClientRequest.GetNumHeaders ("Expect")
-				|| m_ClientRequest.GetNumHeaders ("Transfer-Encoding") || m_ClientRequest.GetNumHeaders ("Content-Length")
+				|| m_ClientRequest.GetNumHeaders ("Transfer-Encoding")
+				|| m_ClientRequest.GetNumHeaders ("Content-Length")
 				|| m_recv_buf.size () != static_cast<size_t> (m_req_len))
 			{
 				Terminate ();
@@ -2601,7 +2632,8 @@ namespace proxy
 			else
 			{
 				LogPrint (eLogWarning, "HTTPProxy: No available outproxy");
-				GenericProxyError (tr ("Outproxy failure"), tr ("Bad outproxy settings"), HTTP_PROXY_STATUS_BAD_GATEWAY);
+				GenericProxyError (
+					tr ("Outproxy failure"), tr ("Bad outproxy settings"), HTTP_PROXY_STATUS_BAD_GATEWAY);
 			}
 			return true;
 		}
@@ -2629,7 +2661,8 @@ namespace proxy
 					m_Compression = std::move (stats);
 					m_ClientRequest.RemoveHeader ("Accept-Encoding");
 					m_ClientRequest.AddHeader ("Accept-Encoding", "identity");
-					m_ClientRequest.AddHeader ("X-Accept-Encoding", std::string (i2p::client::HTTPGzipOffer::JavaOffer));
+					m_ClientRequest.AddHeader (
+						"X-Accept-Encoding", std::string (i2p::client::HTTPGzipOffer::JavaOffer));
 				}
 			}
 		}
@@ -2643,7 +2676,8 @@ namespace proxy
 		auto owner = GetOwner ();
 		if (!owner) return true;
 		owner->UpdateLastActivityTime ();
-		auto complete = std::bind (&HTTPReqHandler::HandleStreamRequestComplete, shared_from_this (), std::placeholders::_1);
+		auto complete
+			= std::bind (&HTTPReqHandler::HandleStreamRequestComplete, shared_from_this (), std::placeholders::_1);
 		if (bound)
 			owner->CreateStream (complete, bound, dest_port);
 		else
@@ -2705,7 +2739,8 @@ namespace proxy
 					m_ProxyURL.host, m_ProxyURL.port);
 			}
 			else
-				GenericProxyError (tr ("Outproxy failure"), tr ("Bad outproxy settings"), HTTP_PROXY_STATUS_BAD_GATEWAY);
+				GenericProxyError (
+					tr ("Outproxy failure"), tr ("Bad outproxy settings"), HTTP_PROXY_STATUS_BAD_GATEWAY);
 		}
 		else if (m_ProxyURL.schema == "socks" && !i2p::client::IsI2PHost (m_ProxyURL.host))
 		{
@@ -2936,13 +2971,13 @@ namespace proxy
 				m_send_buf = m_ClientResponse.to_string ();
 				const auto generation = ++m_UpstreamGeneration;
 				m_UpstreamTimer.expires_after (std::chrono::seconds (HTTP_PROXY_UPSTREAM_TIMEOUT));
-				m_UpstreamTimer.async_wait ([weak = weak_from_this (), generation] (
-					const boost::system::error_code & ec)
-				{
-					if (!ec)
-						if (auto self = weak.lock (); self && self->m_UpstreamGeneration == generation)
-							self->Terminate ();
-				});
+				m_UpstreamTimer.async_wait (
+					[weak = weak_from_this (), generation] (const boost::system::error_code & ec)
+					{
+						if (!ec)
+							if (auto self = weak.lock (); self && self->m_UpstreamGeneration == generation)
+								self->Terminate ();
+					});
 				boost::asio::async_write (*m_sock, boost::asio::buffer (m_send_buf),
 					[self = shared_from_this (), stream] (const boost::system::error_code & ec, size_t)
 					{
@@ -2966,7 +3001,8 @@ namespace proxy
 						try
 						{
 							bridge->I2PConnect (
-								data.empty () ? nullptr : reinterpret_cast<const uint8_t *> (data.data ()), data.size ());
+								data.empty () ? nullptr : reinterpret_cast<const uint8_t *> (data.data ()),
+								data.size ());
 						}
 						catch (...)
 						{
@@ -3168,30 +3204,33 @@ namespace proxy
 			using Result = i2p::client::HTTPGzipFilter::Result;
 			switch (m_Gzip.Feed (input, false, m_Compression.get ()))
 			{
-				case Result::Pending: return StreamReceive ();
-				case Result::Done:
+			case Result::Pending: return StreamReceive ();
+			case Result::Done:
+			{
+				// Keep the original deadline through the final
+				// write. Never resume reads for a second reply.
+				auto socket = GetSocket ();
+				if (!socket || !socket->is_open ()) return Terminate ();
+				const auto data = m_Gzip.Output ();
+				auto self = std::static_pointer_cast<HTTPProxyClientConnection> (shared_from_this ());
+				try
 				{
-					// Keep the original deadline through the final
-					// write. Never resume reads for a second reply.
-					auto socket = GetSocket ();
-					if (!socket || !socket->is_open ()) return Terminate ();
-					const auto data = m_Gzip.Output ();
-					auto self = std::static_pointer_cast<HTTPProxyClientConnection> (shared_from_this ());
-					try
-					{
-						boost::asio::async_write (*socket, boost::asio::buffer (data.data (), data.size ()),
-							[self] (const boost::system::error_code &, size_t)
-							{
-								self->m_Published = true;
-								self->CancelResponseTimer ();
-								self->Terminate ();
-							});
-					}
-					catch (...) { Terminate (); }
-					return;
+					boost::asio::async_write (*socket, boost::asio::buffer (data.data (), data.size ()),
+						[self] (const boost::system::error_code &, size_t)
+						{
+							self->m_Published = true;
+							self->CancelResponseTimer ();
+							self->Terminate ();
+						});
 				}
-				case Result::Pass:
-				case Result::Reject: return Terminate ();
+				catch (...)
+				{
+					Terminate ();
+				}
+				return;
+			}
+			case Result::Pass:
+			case Result::Reject: return Terminate ();
 			}
 		}
 
@@ -3246,16 +3285,19 @@ namespace proxy
 	// Relay exactly one fixed-length response. Nothing from this
 	// upstream can become the response to a subsequent request.
 	class BrowserTransaction final : public i2p::client::I2PServiceHandler,
-		public std::enable_shared_from_this<BrowserTransaction>
+									 public std::enable_shared_from_this<BrowserTransaction>
 	{
 	public:
 		using Socket = boost::asio::ip::tcp::socket;
 		using Stream = i2p::stream::Stream;
 		using Header = i2p::client::I2PTunnelHTTPHeader;
-		BrowserTransaction (const std::shared_ptr<i2p::client::I2PService> & owner,
-			std::shared_ptr<Socket> socket, std::shared_ptr<Stream> stream, BrowserSequence sequence)
-			: I2PServiceHandler (owner), m_Socket (std::move (socket)), m_Stream (std::move (stream)),
-			  m_Sequence (std::move (sequence)), m_Deadline (owner->GetService ())
+		BrowserTransaction (const std::shared_ptr<i2p::client::I2PService> & owner, std::shared_ptr<Socket> socket,
+			std::shared_ptr<Stream> stream, BrowserSequence sequence)
+			: I2PServiceHandler (owner)
+			, m_Socket (std::move (socket))
+			, m_Stream (std::move (stream))
+			, m_Sequence (std::move (sequence))
+			, m_Deadline (owner->GetService ())
 		{
 		}
 
@@ -3301,7 +3343,8 @@ namespace proxy
 		{
 			// A stopped executor may retain the receive callback.
 			// Keep its buffer alive independently of the transaction.
-			m_Stream->AsyncReceive (boost::asio::buffer (*m_Buffer),
+			m_Stream->AsyncReceive (
+				boost::asio::buffer (*m_Buffer),
 				[weak = weak_from_this (), buffer = m_Buffer] (const boost::system::error_code & ec, size_t count)
 				{
 					if (auto self = weak.lock ())
@@ -3309,7 +3352,8 @@ namespace proxy
 						if (ec || !count || count > buffer->size ()) return self->Terminate ();
 						self->Relay ({ buffer->data (), count });
 					}
-				}, HTTP_PROXY_RESPONSE_HEADER_TIMEOUT);
+				},
+				HTTP_PROXY_RESPONSE_HEADER_TIMEOUT);
 		}
 
 		void Relay (std::string_view data)
@@ -3339,11 +3383,13 @@ namespace proxy
 						}
 					}
 				}
-				else valid = false;
+				else
+					valid = false;
 			}
 			else if (data.size () <= *m_Length)
 				*m_Length -= data.size ();
-			else valid = false;
+			else
+				valid = false;
 			if (!valid)
 			{
 				lock.unlock ();
@@ -3511,8 +3557,14 @@ namespace proxy
 				return;
 			}
 			if (m_Sequence->requests > 1) std::static_pointer_cast<HTTPProxy> (owner)->RecordReuse ();
-			try { transaction->Begin (m_send_buf); }
-			catch (...) { transaction->Terminate (); }
+			try
+			{
+				transaction->Begin (m_send_buf);
+			}
+			catch (...)
+			{
+				transaction->Terminate ();
+			}
 			return;
 		}
 		auto connection = std::make_shared<HTTPProxyClientConnection> (owner, m_sock, stream);
@@ -3541,8 +3593,7 @@ namespace proxy
 	HTTPProxy::HTTPProxy (const std::string & name, const std::string & address, uint16_t port,
 		const std::string & outproxy, bool addresshelper, bool senduseragent,
 		std::shared_ptr<i2p::client::ClientDestination> localDestination, bool affinity,
-		const std::optional<std::string> & http, const std::optional<std::string> & connect,
-		ProxyAuthScope authScope)
+		const std::optional<std::string> & http, const std::optional<std::string> & connect, ProxyAuthScope authScope)
 		: TCPIPAcceptor (
 			  address, port, localDestination ? localDestination : i2p::client::context.GetSharedLocalDestination ())
 		, m_Name (name)
@@ -3602,8 +3653,8 @@ namespace proxy
 		if (accounts)
 		{
 			const bool digest = boost::iequals (authType, "digest");
-			if (!authEnabled || (!digest && !boost::iequals (authType, "basic"))
-				|| !m_Auth.username.empty () || !m_Auth.password.empty () || m_AuthRealm != HTTP_PROXY_AUTH_REALM)
+			if (!authEnabled || (!digest && !boost::iequals (authType, "basic")) || !m_Auth.username.empty ()
+				|| !m_Auth.password.empty () || m_AuthRealm != HTTP_PROXY_AUTH_REALM)
 				throw std::invalid_argument ("Conflicting HTTP account configuration");
 			std::lock_guard lock (accountMutex);
 			m_DigestAuth = activeAccounts.lock ();
@@ -3736,8 +3787,8 @@ namespace proxy
 		m_AuthFailureDelayMs = milliseconds;
 	}
 
-	OutproxyGroups::OutproxyGroups (const std::string & common, bool affinity,
-		const std::optional<std::string> & http, const std::optional<std::string> & connect)
+	OutproxyGroups::OutproxyGroups (const std::string & common, bool affinity, const std::optional<std::string> & http,
+		const std::optional<std::string> & connect)
 	{
 		// Inherit only on omission, never after failed selection.
 		const auto fallback = http && connect ? nullptr : std::make_shared<OutproxyPool> (common, affinity);
@@ -3753,8 +3804,10 @@ namespace proxy
 			for (unsigned char ch : url)
 				if (ch <= 0x20 || ch == 0x7f) return false;
 			const bool socks = url.starts_with ("socks://");
-			if (socks) url.remove_prefix (8);
-			else if (url.starts_with ("http://")) url.remove_prefix (7);
+			if (socks)
+				url.remove_prefix (8);
+			else if (url.starts_with ("http://"))
+				url.remove_prefix (7);
 			if (url.ends_with ('/')) url.remove_suffix (1);
 			if (url.find_first_of ("/?#") != url.npos) return false;
 			if (const auto at = url.find ('@'); at != url.npos)
@@ -3765,8 +3818,9 @@ namespace proxy
 			std::string host;
 			uint16_t port = 0;
 			ProxyTargetError error;
-			if (!ParseAuthority (url, false, host, port, error) ||
-				host.front () == '.' || host.find ("..") != host.npos) return false;
+			if (!ParseAuthority (url, false, host, port, error) || host.front () == '.'
+				|| host.find ("..") != host.npos)
+				return false;
 			if (host.find (':') != host.npos)
 			{
 				boost::system::error_code ec;
@@ -3790,7 +3844,7 @@ namespace proxy
 			for (auto & url : m_Urls) CleanseString (url);
 			throw std::invalid_argument ("Unsupported outproxy group");
 		}
-		std::erase (m_Urls, std::string {});
+		std::erase (m_Urls, std::string { });
 		m_Health.resize (m_Urls.size ());
 	}
 
@@ -3807,7 +3861,7 @@ namespace proxy
 		if (m_Serial == UINT64_MAX) return std::nullopt;
 		auto issue = [&] (size_t index) -> std::optional<Ticket>
 		{
-			route = {};
+			route = { };
 			if (!route.parse (m_Urls[index])) return std::nullopt;
 			return Ticket { index, ++m_Serial };
 		};

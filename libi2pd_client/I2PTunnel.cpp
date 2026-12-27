@@ -72,11 +72,11 @@ namespace client
 		std::string_view NextIrcToken (std::string_view & rest)
 		{
 			while (!rest.empty () && rest.front () == ' ') rest.remove_prefix (1);
-			if (rest.empty ()) return {};
+			if (rest.empty ()) return { };
 			const auto space = rest.find (' ');
 			const auto token = rest.substr (0, space == rest.npos ? rest.size () : space);
 			if (space == rest.npos)
-				rest = {};
+				rest = { };
 			else
 				rest.remove_prefix (space);
 			return token;
@@ -84,7 +84,7 @@ namespace client
 
 		bool ParseIRCLine (std::string_view line, bool outbound, IRCLineParts & parts)
 		{
-			parts = {};
+			parts = { };
 			if (line.empty ()) return false;
 			size_t pos = 0;
 			if (line[pos] == '@')
@@ -136,16 +136,14 @@ namespace client
 				if (!allowed) return false;
 			}
 			parts.verb = verb;
-			parts.rest = space == line.npos ? std::string_view {} : line.substr (space + 1);
+			parts.rest = space == line.npos ? std::string_view { } : line.substr (space + 1);
 			return true;
 		}
 
 		bool IsAllowedInboundCommand (std::string_view verb)
 		{
-			static constexpr std::string_view allowed[] = {
-				"PING", "MODE", "JOIN", "NICK", "QUIT", "PART", "WALLOPS", "ERROR", "KICK", "H",
-				"TOPIC", "AUTHENTICATE", "CAP", "PROTOCTL", "AWAY", "ACCOUNT", "CHGHOST"
-			};
+			static constexpr std::string_view allowed[] = { "PING", "MODE", "JOIN", "NICK", "QUIT", "PART", "WALLOPS",
+				"ERROR", "KICK", "H", "TOPIC", "AUTHENTICATE", "CAP", "PROTOCTL", "AWAY", "ACCOUNT", "CHGHOST" };
 			for (auto name : allowed)
 				if (IrcVerbEquals (verb, name)) return true;
 			return false;
@@ -153,22 +151,18 @@ namespace client
 
 		bool IsAllowedOutboundCommand (std::string_view verb)
 		{
-			static constexpr std::string_view allowed[] = {
-				"ACCEPT", "ADMIN", "AUTHENTICATE", "AWAY", "CAP", "COMMANDS", "CYCLE", "DCCALLOW",
-				"DEVOICE", "FPART", "HELPME", "HELPOP", "INVITE", "ISON", "JOIN", "KICK", "KNOCK",
-				"LINKS", "LIST", "LUSERS", "MAP", "MODE", "MOTD", "NAMES", "NICK", "OPER", "PASS",
-				"PONG", "PROTOCTL", "RULES", "SETNAME", "SILENCE", "SSLINFO", "STATS", "TBAN",
-				"TITLE", "TOPIC", "UNINVITE", "USERHOST", "USERS", "VHOST", "WATCH", "WHO", "WHOIS",
-				"WHOWAS", "BOTSERV", "BS", "CHANSERV", "CS", "HELPSERV", "HOSTSERV", "HS",
-				"MEMOSERV", "MS", "NICKSERV", "NS", "OPERSERV", "OS", "STATSERV", "ADCHAT",
-				"ADDMOTD", "ADDOMOTD", "CBAN", "CHATOPS", "CHECK", "CHGHOST", "CHGIDENT", "CHGNAME",
-				"CLOSE", "DCCDENY", "DIE", "ELINE", "FILTER", "GLINE", "GLOBOPS", "GZLINE", "HTM",
-				"JUMPSERVER", "KILL", "KLINE", "LOADMODULE", "LOCKSERV", "LOCOPS", "MKPASSWD",
-				"NACHAT", "NICKLOCK", "NICKUNLOCK", "OLINE", "OPERMOTD", "REHASH", "RELOADMODULE",
-				"RESTART", "RLINE", "SAJOIN", "SAKICK", "SAMODE", "SANICK", "SAPART", "SATOPIC",
-				"SDESC", "SETHOST", "SETIDENT", "SHUN", "SPAMFILTER", "SQUIT", "TEMPSHUN", "TLINE",
-				"UNDCCDENY", "UNLOCKSERV", "WALLOPS", "ZLINE"
-			};
+			static constexpr std::string_view allowed[] = { "ACCEPT", "ADMIN", "AUTHENTICATE", "AWAY", "CAP",
+				"COMMANDS", "CYCLE", "DCCALLOW", "DEVOICE", "FPART", "HELPME", "HELPOP", "INVITE", "ISON", "JOIN",
+				"KICK", "KNOCK", "LINKS", "LIST", "LUSERS", "MAP", "MODE", "MOTD", "NAMES", "NICK", "OPER", "PASS",
+				"PONG", "PROTOCTL", "RULES", "SETNAME", "SILENCE", "SSLINFO", "STATS", "TBAN", "TITLE", "TOPIC",
+				"UNINVITE", "USERHOST", "USERS", "VHOST", "WATCH", "WHO", "WHOIS", "WHOWAS", "BOTSERV", "BS",
+				"CHANSERV", "CS", "HELPSERV", "HOSTSERV", "HS", "MEMOSERV", "MS", "NICKSERV", "NS", "OPERSERV", "OS",
+				"STATSERV", "ADCHAT", "ADDMOTD", "ADDOMOTD", "CBAN", "CHATOPS", "CHECK", "CHGHOST", "CHGIDENT",
+				"CHGNAME", "CLOSE", "DCCDENY", "DIE", "ELINE", "FILTER", "GLINE", "GLOBOPS", "GZLINE", "HTM",
+				"JUMPSERVER", "KILL", "KLINE", "LOADMODULE", "LOCKSERV", "LOCOPS", "MKPASSWD", "NACHAT", "NICKLOCK",
+				"NICKUNLOCK", "OLINE", "OPERMOTD", "REHASH", "RELOADMODULE", "RESTART", "RLINE", "SAJOIN", "SAKICK",
+				"SAMODE", "SANICK", "SAPART", "SATOPIC", "SDESC", "SETHOST", "SETIDENT", "SHUN", "SPAMFILTER", "SQUIT",
+				"TEMPSHUN", "TLINE", "UNDCCDENY", "UNLOCKSERV", "WALLOPS", "ZLINE" };
 			for (auto name : allowed)
 				if (IrcVerbEquals (verb, name)) return true;
 			return false;
@@ -386,8 +380,7 @@ namespace client
 			}
 			else
 			{
-				if (m_Line.size () >= MAX_IRC_LINE_LENGTH + 1 || m_Line.ends_with ('\r') || ch == '\0')
-					return fail ();
+				if (m_Line.size () >= MAX_IRC_LINE_LENGTH + 1 || m_Line.ends_with ('\r') || ch == '\0') return fail ();
 				m_Line.push_back (ch);
 			}
 		}
@@ -398,8 +391,7 @@ namespace client
 	{
 		if (this == &other) return *this;
 		if (!cloakKey.empty ()) OPENSSL_cleanse (cloakKey.data (), cloakKey.size ());
-		if (!webircPassword.empty ())
-			OPENSSL_cleanse (webircPassword.data (), webircPassword.size ());
+		if (!webircPassword.empty ()) OPENSSL_cleanse (webircPassword.data (), webircPassword.size ());
 		method = other.method;
 		cloakKey = other.cloakKey;
 		fakeHostname = other.fakeHostname;
@@ -411,19 +403,19 @@ namespace client
 	IRCServerOptions::~IRCServerOptions ()
 	{
 		if (!cloakKey.empty ()) OPENSSL_cleanse (cloakKey.data (), cloakKey.size ());
-		if (!webircPassword.empty ())
-			OPENSSL_cleanse (webircPassword.data (), webircPassword.size ());
+		if (!webircPassword.empty ()) OPENSSL_cleanse (webircPassword.data (), webircPassword.size ());
 	}
 
 	namespace
 	{
 		std::string_view TrimIRCOption (std::string_view value)
 		{
-			while (!value.empty () && (value.front () == ' ' || value.front () == '\t' || value.front () == '\r'
-				|| value.front () == '\n'))
+			while (!value.empty ()
+				&& (value.front () == ' ' || value.front () == '\t' || value.front () == '\r'
+					|| value.front () == '\n'))
 				value.remove_prefix (1);
-			while (!value.empty () && (value.back () == ' ' || value.back () == '\t' || value.back () == '\r'
-				|| value.back () == '\n'))
+			while (!value.empty ()
+				&& (value.back () == ' ' || value.back () == '\t' || value.back () == '\r' || value.back () == '\n'))
 				value.remove_suffix (1);
 			return value;
 		}
@@ -439,8 +431,8 @@ namespace client
 					if (++i >= value.size () || (value[i] != 'f' && value[i] != 'c')) return false;
 					continue;
 				}
-				const bool allowed = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
-					|| (ch >= '0' && ch <= '9') || ch == '.' || ch == '-' || ch == '_';
+				const bool allowed = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+					|| ch == '.' || ch == '-' || ch == '_';
 				if (!allowed) return false;
 			}
 			return true;
@@ -496,8 +488,7 @@ namespace client
 			error = "invalid IRC webircSpoofIP address";
 			return false;
 		}
-		if (!options.webircPassword.empty ()
-			&& !ValidateIRCToken (options.webircPassword, 256))
+		if (!options.webircPassword.empty () && !ValidateIRCToken (options.webircPassword, 256))
 		{
 			error = "invalid IRC webircPassword";
 			return false;
@@ -508,8 +499,8 @@ namespace client
 			return false;
 		}
 		const auto cloak = TrimIRCOption (options.cloakKey);
-		if (options.cloakKey.size () > 256 || cloak.find ('\0') != cloak.npos
-			|| cloak.find ('\r') != cloak.npos || cloak.find ('\n') != cloak.npos)
+		if (options.cloakKey.size () > 256 || cloak.find ('\0') != cloak.npos || cloak.find ('\r') != cloak.npos
+			|| cloak.find ('\n') != cloak.npos)
 		{
 			error = "invalid IRC cloakKey";
 			return false;
@@ -520,7 +511,7 @@ namespace client
 	std::array<uint8_t, 32> DeriveIRCServerCloakKey (std::string_view passphrase)
 	{
 		const auto trimmed = TrimIRCOption (passphrase);
-		std::array<uint8_t, 32> key {};
+		std::array<uint8_t, 32> key { };
 		unsigned int length = 0;
 		if (EVP_Digest (trimmed.data (), trimmed.size (), key.data (), &length, EVP_sha256 (), nullptr) != 1
 			|| length != key.size ())
@@ -528,19 +519,19 @@ namespace client
 		return key;
 	}
 
-	std::string FormatIRCServerCloakHost (const i2p::data::IdentityEx & identity,
-		const std::array<uint8_t, 32> & cloakKey, std::string_view fakeHostname)
+	std::string FormatIRCServerCloakHost (
+		const i2p::data::IdentityEx & identity, const std::array<uint8_t, 32> & cloakKey, std::string_view fakeHostname)
 	{
 		const size_t identityLength = identity.GetFullLen ();
-		if (!identityLength || identityLength > 4096) return {};
+		if (!identityLength || identityLength > 4096) return { };
 		std::vector<uint8_t> input (identityLength + cloakKey.size ());
-		if (identity.ToBuffer (input.data (), identityLength) != identityLength) return {};
+		if (identity.ToBuffer (input.data (), identityLength) != identityLength) return { };
 		std::memcpy (input.data () + identityLength, cloakKey.data (), cloakKey.size ());
-		std::array<uint8_t, 32> digest {};
+		std::array<uint8_t, 32> digest { };
 		unsigned int digestLength = 0;
 		if (EVP_Digest (input.data (), input.size (), digest.data (), &digestLength, EVP_sha256 (), nullptr) != 1
 			|| digestLength != digest.size ())
-			return {};
+			return { };
 		const auto full = identity.GetIdentHash ().ToBase32 ();
 		const auto cloaked = i2p::data::ByteStreamToBase32 (digest.data (), digest.size ());
 		std::string result (fakeHostname);
@@ -558,24 +549,18 @@ namespace client
 		return result;
 	}
 
-	std::string FormatIRCServerWebIrcCommand (
-		const IRCServerOptions & options, std::string_view cloakedHostname)
+	std::string FormatIRCServerWebIrcCommand (const IRCServerOptions & options, std::string_view cloakedHostname)
 	{
-		if (options.method != IRCServerMethod::eWebirc || options.webircPassword.empty ()
-			|| cloakedHostname.empty () || !ValidateIRCToken (options.webircPassword, 256)
-			|| !ValidateIRCToken (options.webircSpoofIP, 64))
-			return {};
+		if (options.method != IRCServerMethod::eWebirc || options.webircPassword.empty () || cloakedHostname.empty ()
+			|| !ValidateIRCToken (options.webircPassword, 256) || !ValidateIRCToken (options.webircSpoofIP, 64))
+			return { };
 		std::string command = "WEBIRC ";
-		command.append (options.webircPassword)
-			.append (" cgiirc ")
-			.append (cloakedHostname)
-			.push_back (' ');
+		command.append (options.webircPassword).append (" cgiirc ").append (cloakedHostname).push_back (' ');
 		command.append (options.webircSpoofIP).append ("\r\n");
 		return command;
 	}
 
-	IRCServerRegistrationParser::IRCServerRegistrationParser (std::string cloakedHostname,
-		Clock::time_point started)
+	IRCServerRegistrationParser::IRCServerRegistrationParser (std::string cloakedHostname, Clock::time_point started)
 		: m_Hostname (std::move (cloakedHostname))
 		, m_Started (started)
 	{
@@ -632,8 +617,8 @@ namespace client
 				if (line.ends_with ('\r')) line.remove_suffix (1);
 				auto badProtocol = [] (std::string_view value)
 				{
-					static constexpr std::string_view bad[] = { "GET ", "HEAD ", "POST ",
-						"GNUTELLA CONNECT", "\023BitTorrent protocol" };
+					static constexpr std::string_view bad[]
+						= { "GET ", "HEAD ", "POST ", "GNUTELLA CONNECT", "\023BitTorrent protocol" };
 					for (auto prefix : bad)
 						if (value.starts_with (prefix)) return true;
 					return false;
@@ -648,8 +633,7 @@ namespace client
 				{
 					while (!value.empty () && (value.front () == ' ' || value.front () == '\t'))
 						value.remove_prefix (1);
-					while (!value.empty () && (value.back () == ' ' || value.back () == '\t'))
-						value.remove_suffix (1);
+					while (!value.empty () && (value.back () == ' ' || value.back () == '\t')) value.remove_suffix (1);
 					return value;
 				};
 				const auto trimmed = trim (line);
@@ -659,7 +643,7 @@ namespace client
 					Clear ();
 					return Result::eRegistrationError;
 				}
-				std::array<std::string_view, 5> fields {};
+				std::array<std::string_view, 5> fields { };
 				size_t count = 0, pos = 0;
 				while (pos < trimmed.size () && count < fields.size ())
 				{
@@ -726,8 +710,7 @@ namespace client
 					output.swap (m_Pending);
 					if (!m_Pending.empty ()) OPENSSL_cleanse (m_Pending.data (), m_Pending.size ());
 					m_Pending.clear ();
-					if (i + 1 < input.size ())
-						output.append (input.substr (i + 1));
+					if (i + 1 < input.size ()) output.append (input.substr (i + 1));
 					return Result::eComplete;
 				}
 				continue;
@@ -760,11 +743,12 @@ namespace client
 			return;
 		}
 		m_IRC->timer.expires_after (std::chrono::seconds (1));
-		m_IRC->timer.async_wait ([weak = weak_from_this ()] (const boost::system::error_code & ec)
-		{
-			if (!ec)
-				if (auto self = weak.lock ()) self->CheckIRCDeadline ();
-		});
+		m_IRC->timer.async_wait (
+			[weak = weak_from_this ()] (const boost::system::error_code & ec)
+			{
+				if (!ec)
+					if (auto self = weak.lock ()) self->CheckIRCDeadline ();
+			});
 	}
 
 	/* set standard socket options */
@@ -779,11 +763,12 @@ namespace client
 
 	std::shared_ptr<TunnelListenerTLS> TunnelListenerTLS::Load ()
 	{
-		return ReadPrivateLeaf ("tunnel.crt", 65536, [] (std::string_view chain)
-		{
-			return ReadPrivateLeaf ("tunnel.key", 16384, [chain] (std::string_view key)
-			{ return std::make_shared<TunnelListenerTLS> (chain, key); });
-		});
+		return ReadPrivateLeaf ("tunnel.crt", 65536,
+			[] (std::string_view chain)
+			{
+				return ReadPrivateLeaf ("tunnel.key", 16384,
+					[chain] (std::string_view key) { return std::make_shared<TunnelListenerTLS> (chain, key); });
+			});
 	}
 
 	TunnelListenerTLS::TunnelListenerTLS (std::string_view chain, std::string_view key)
@@ -820,7 +805,10 @@ namespace client
 			using lowest_layer_type = Transport;
 			using executor_type = Socket::executor_type;
 			explicit Transport (std::shared_ptr<Socket> socket)
-				: m_Socket (std::move (socket)), m_Executor (m_Socket->get_executor ()) {}
+				: m_Socket (std::move (socket))
+				, m_Executor (m_Socket->get_executor ())
+			{
+			}
 			Transport & lowest_layer () { return *this; }
 			const Transport & lowest_layer () const { return *this; }
 			executor_type get_executor () const noexcept { return m_Executor; }
@@ -851,7 +839,10 @@ namespace client
 
 	public:
 		TunnelTLSWire (std::shared_ptr<TunnelListenerTLS> identity, const std::shared_ptr<Socket> & socket)
-			: listener (std::move (identity)), stream (socket, listener->m_Context) {}
+			: listener (std::move (identity))
+			, stream (socket, listener->m_Context)
+		{
+		}
 		// Owner callbacks can synchronously re-enter Terminate.
 		// Gate precedes the inner socket lock. SSL operations
 		// themselves run only on the destination executor.
@@ -869,7 +860,7 @@ namespace client
 	std::unique_lock<std::recursive_mutex> I2PTunnelConnection::ListenerGuard ()
 	{
 		if (m_Listener) return std::unique_lock (m_Listener->gate);
-		return {};
+		return { };
 	}
 
 	I2PTunnelConnection::I2PTunnelConnection (std::shared_ptr<I2PService> owner,
@@ -909,8 +900,8 @@ namespace client
 			m_SSL = std::make_shared<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>> (*m_Socket, *sslCtx);
 			const auto * server = dynamic_cast<const I2PServerTunnel *> (owner.get ());
 			m_BackendTLS = server ? server->BackendTLS () : nullptr;
-			if (!server || !m_BackendTLS || !stream ||
-				!server->ConfigureBackendTLS (m_SSL->native_handle (), stream->GetLocalPort ()))
+			if (!server || !m_BackendTLS || !stream
+				|| !server->ConfigureBackendTLS (m_SSL->native_handle (), stream->GetLocalPort ()))
 			{
 				if (m_BackendTLS) m_BackendTLS->Record (BackendTLSObservation::Result::Setup);
 				throw std::runtime_error ("Unable to bind tunnel TLS peer identity");
@@ -934,8 +925,10 @@ namespace client
 			{
 				CheckIRCDeadline ();
 				if (m_Closed) return;
-				if (msg && !m_IRC->outgoing.Feed ({ reinterpret_cast<const char *> (msg), len }, filtered,
-					IRCClientFilter::Clock::now ())) return Terminate ();
+				if (msg
+					&& !m_IRC->outgoing.Feed (
+						{ reinterpret_cast<const char *> (msg), len }, filtered, IRCClientFilter::Clock::now ()))
+					return Terminate ();
 				msg = filtered.empty () ? nullptr : reinterpret_cast<const uint8_t *> (filtered.data ());
 				len = filtered.size ();
 			}
@@ -1083,7 +1076,8 @@ namespace client
 			m_Stream = nullptr;
 			stream->AsyncClose ();
 		}
-		if (m_Listener) m_Listener->Close ();
+		if (m_Listener)
+			m_Listener->Close ();
 		else if (m_Socket && m_Socket->is_open ())
 		{
 			boost::system::error_code ec;
@@ -1140,7 +1134,8 @@ namespace client
 			{
 				std::string filtered;
 				if (!m_IRC->outgoing.Feed ({ reinterpret_cast<const char *> (m_Buffer), bytes_transferred }, filtered,
-					IRCClientFilter::Clock::now ())) return Terminate ();
+						IRCClientFilter::Clock::now ()))
+					return Terminate ();
 				if (!filtered.empty ())
 					WriteToStream (reinterpret_cast<const uint8_t *> (filtered.data ()), filtered.size ());
 			}
@@ -1263,22 +1258,26 @@ namespace client
 			{
 				using Timer = boost::asio::steady_timer;
 				auto timer = std::make_shared<Timer> (m_Listener->stream.get_executor (), std::chrono::seconds (60));
-				timer->async_wait ([weak = weak_from_this (), active = std::weak_ptr<Timer> (timer)]
-					(const boost::system::error_code & ec)
-				{
-					if (ec) return;
-					if (auto self = weak.lock ())
+				timer->async_wait (
+					[weak = weak_from_this (), active = std::weak_ptr<Timer> (timer)] (
+						const boost::system::error_code & ec)
 					{
-						auto lock = self->ListenerGuard ();
-						if (auto wait = active.lock (); wait && self->m_Listener->deadline == wait)
-							self->Terminate ();
-					}
-				});
+						if (ec) return;
+						if (auto self = weak.lock ())
+						{
+							auto lock = self->ListenerGuard ();
+							if (auto wait = active.lock (); wait && self->m_Listener->deadline == wait)
+								self->Terminate ();
+						}
+					});
 				m_Listener->deadline = std::move (timer);
 				boost::asio::async_write (m_Listener->stream, boost::asio::buffer (buf, len),
 					std::bind (&I2PTunnelConnection::HandleWrite, shared_from_this (), std::placeholders::_1));
 			}
-			catch (const std::exception &) { return Terminate (); }
+			catch (const std::exception &)
+			{
+				return Terminate ();
+			}
 		}
 		else if (m_SSL)
 			boost::asio::async_write (*m_SSL, boost::asio::buffer (buf, len), boost::asio::transfer_all (),
@@ -1309,15 +1308,16 @@ namespace client
 					auto timer = std::make_shared<boost::asio::steady_timer> (
 						m_Socket->get_executor (), std::chrono::seconds (15));
 					m_HandshakePending = true;
-					timer->async_wait ([weak = weak_from_this ()] (const boost::system::error_code & error)
-					{
-						if (error) return;
-						if (auto self = weak.lock (); self && self->m_HandshakePending.exchange (false))
+					timer->async_wait (
+						[weak = weak_from_this ()] (const boost::system::error_code & error)
 						{
-							self->m_BackendTLS->Record (BackendTLSObservation::Result::Timeout);
-							self->Terminate ();
-						}
-					});
+							if (error) return;
+							if (auto self = weak.lock (); self && self->m_HandshakePending.exchange (false))
+							{
+								self->m_BackendTLS->Record (BackendTLSObservation::Result::Timeout);
+								self->Terminate ();
+							}
+						});
 					m_SSL->async_handshake (boost::asio::ssl::stream_base::client,
 						[self = shared_from_this (), timer] (const boost::system::error_code & error)
 						{
@@ -1383,14 +1383,14 @@ namespace client
 		}
 	}
 
-	void I2PHTTPServerSession::AddAction (std::vector<I2PHTTPServerAction> & actions,
-		I2PHTTPServerActionType type, std::string data)
+	void I2PHTTPServerSession::AddAction (
+		std::vector<I2PHTTPServerAction> & actions, I2PHTTPServerActionType type, std::string data)
 	{
 		actions.push_back (I2PHTTPServerAction { type, std::move (data) });
 	}
 
-	void I2PHTTPServerSession::AddErrorResponse (std::vector<I2PHTTPServerAction> & actions, int status,
-		std::string_view reason)
+	void I2PHTTPServerSession::AddErrorResponse (
+		std::vector<I2PHTTPServerAction> & actions, int status, std::string_view reason)
 	{
 		std::string response = "HTTP/1.1 " + std::to_string (status) + " " + std::string (reason)
 			+ "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
@@ -1490,8 +1490,8 @@ namespace client
 		m_Gzip.reset ();
 	}
 
-	void I2PHTTPServerSession::EmitErrorAndClose (int status, std::string_view reason,
-		std::vector<I2PHTTPServerAction> & actions)
+	void I2PHTTPServerSession::EmitErrorAndClose (
+		int status, std::string_view reason, std::vector<I2PHTTPServerAction> & actions)
 	{
 		AddErrorResponse (actions, status, reason);
 		AddAction (actions, I2PHTTPServerActionType::CloseClient);
@@ -1526,8 +1526,8 @@ namespace client
 		m_RequestKeepAlive = m_KeepAliveEnabled && parser.RequestKeepAliveEligible ();
 		m_RequestHead = parser.RequestMethod () == "HEAD";
 		m_RequestUpgrade = parser.RequestHasConnectionUpgrade ();
-		m_UseGzip = !m_RequestHead && !m_RequestUpgrade && m_GzipStats
-			&& m_GzipStats->enabled.load () && parser.GzipRequested ();
+		m_UseGzip = !m_RequestHead && !m_RequestUpgrade && m_GzipStats && m_GzipStats->enabled.load ()
+			&& parser.GzipRequested ();
 		if (parser.RequestIsChunked ())
 		{
 			m_RequestBodyKind = RequestBodyKind::Chunked;
@@ -1584,15 +1584,13 @@ namespace client
 		return true;
 	}
 
-	bool I2PHTTPServerSession::AppendRequestBody (std::string_view input,
-		std::vector<I2PHTTPServerAction> & actions)
+	bool I2PHTTPServerSession::AppendRequestBody (std::string_view input, std::vector<I2PHTTPServerAction> & actions)
 	{
 		if (m_RequestBodyKind == RequestBodyKind::None) return true;
 		if (m_RequestBodyKind == RequestBodyKind::ContentLength)
 		{
 			if (input.size () > m_RequestBodyRemaining) return false;
-			if (!input.empty ())
-				AddAction (actions, I2PHTTPServerActionType::WriteBackend, std::string (input));
+			if (!input.empty ()) AddAction (actions, I2PHTTPServerActionType::WriteBackend, std::string (input));
 			m_RequestBodyRemaining -= input.size ();
 			if (!m_RequestBodyRemaining) m_RequestBodyComplete = true;
 			return true;
@@ -1639,8 +1637,7 @@ namespace client
 		if (m_Phase == Phase::Closed || m_Phase == Phase::Idle) return actions;
 		if (m_Phase == Phase::Upgraded)
 		{
-			if (!input.empty ())
-				AddAction (actions, I2PHTTPServerActionType::WriteBackend, std::string (input));
+			if (!input.empty ()) AddAction (actions, I2PHTTPServerActionType::WriteBackend, std::string (input));
 			return actions;
 		}
 		if (m_Phase == Phase::WaitingClientFlush)
@@ -1675,9 +1672,7 @@ namespace client
 				m_DeferredClient.clear ();
 				m_RequestHeader.reset ();
 				return actions;
-			case I2PTunnelHTTPHeader::Result::Complete:
-				HandleClientHeaderComplete (actions);
-				return actions;
+			case I2PTunnelHTTPHeader::Result::Complete: HandleClientHeaderComplete (actions); return actions;
 			}
 		}
 		if (m_Phase != Phase::Active) return actions;
@@ -1710,8 +1705,7 @@ namespace client
 		return actions;
 	}
 
-	bool I2PHTTPServerSession::AppendResponseOutput (std::string_view input,
-		std::vector<I2PHTTPServerAction> & actions)
+	bool I2PHTTPServerSession::AppendResponseOutput (std::string_view input, std::vector<I2PHTTPServerAction> & actions)
 	{
 		if (input.empty ()) return true;
 		if (m_UseGzip)
@@ -1735,12 +1729,9 @@ namespace client
 				m_CompressionActive = true;
 				m_ResponseReusable = false;
 				m_GzipDone = true;
-				AddAction (actions, I2PHTTPServerActionType::WriteClient,
-					std::string (m_Gzip->Output ()));
+				AddAction (actions, I2PHTTPServerActionType::WriteClient, std::string (m_Gzip->Output ()));
 				return true;
-			case HTTPGzipFilter::Result::Reject:
-				FailClose (actions);
-				return false;
+			case HTTPGzipFilter::Result::Reject: FailClose (actions); return false;
 			}
 		}
 		AddAction (actions, I2PHTTPServerActionType::WriteClient, std::string (input));
@@ -1756,14 +1747,14 @@ namespace client
 			return;
 		}
 		m_ResponseComplete = true;
-		m_KeepAliveNext = m_ResponseReusable && !m_CompressionActive && !m_RequestUpgrade
-			&& m_RequestBodyComplete && m_RequestsStarted < I2P_TUNNEL_HTTP_MAX_REQUESTS;
+		m_KeepAliveNext = m_ResponseReusable && !m_CompressionActive && !m_RequestUpgrade && m_RequestBodyComplete
+			&& m_RequestsStarted < I2P_TUNNEL_HTTP_MAX_REQUESTS;
 		AddAction (actions, I2PHTTPServerActionType::CloseBackend);
 		m_Phase = Phase::WaitingClientFlush;
 	}
 
-	bool I2PHTTPServerSession::ProcessResponseHeader (std::vector<I2PHTTPServerAction> & actions,
-		std::string_view trailing)
+	bool I2PHTTPServerSession::ProcessResponseHeader (
+		std::vector<I2PHTTPServerAction> & actions, std::string_view trailing)
 	{
 		if (!m_ResponseHeader) return false;
 		auto & header = *m_ResponseHeader;
@@ -1774,8 +1765,7 @@ namespace client
 		{
 			std::string output (header.HeaderOutput ());
 			AddAction (actions, I2PHTTPServerActionType::WriteClient, std::move (output));
-			if (!trailing.empty ())
-				AddAction (actions, I2PHTTPServerActionType::WriteClient, std::string (trailing));
+			if (!trailing.empty ()) AddAction (actions, I2PHTTPServerActionType::WriteClient, std::string (trailing));
 			if (!m_Pending.empty ())
 			{
 				AddAction (actions, I2PHTTPServerActionType::WriteBackend, std::move (m_Pending));
@@ -1813,8 +1803,7 @@ namespace client
 		return true;
 	}
 
-	bool I2PHTTPServerSession::ProcessResponseBody (std::string_view input,
-		std::vector<I2PHTTPServerAction> & actions)
+	bool I2PHTTPServerSession::ProcessResponseBody (std::string_view input, std::vector<I2PHTTPServerAction> & actions)
 	{
 		switch (m_ResponseBodyMode)
 		{
@@ -1881,12 +1870,10 @@ namespace client
 	std::vector<I2PHTTPServerAction> I2PHTTPServerSession::FeedBackend (std::string_view input)
 	{
 		std::vector<I2PHTTPServerAction> actions;
-		if (m_Phase == Phase::Closed || m_Phase == Phase::WaitingClientFlush || m_Phase == Phase::Idle)
-			return actions;
+		if (m_Phase == Phase::Closed || m_Phase == Phase::WaitingClientFlush || m_Phase == Phase::Idle) return actions;
 		if (m_Phase == Phase::Upgraded)
 		{
-			if (!input.empty ())
-				AddAction (actions, I2PHTTPServerActionType::WriteClient, std::string (input));
+			if (!input.empty ()) AddAction (actions, I2PHTTPServerActionType::WriteClient, std::string (input));
 			return actions;
 		}
 		if (m_Phase != Phase::Active) return actions;
@@ -1938,8 +1925,7 @@ namespace client
 	std::vector<I2PHTTPServerAction> I2PHTTPServerSession::OnBackendFailure ()
 	{
 		std::vector<I2PHTTPServerAction> actions;
-		if (m_Phase == Phase::Closed || m_Phase == Phase::Idle || m_Phase == Phase::RequestHeader)
-			return actions;
+		if (m_Phase == Phase::Closed || m_Phase == Phase::Idle || m_Phase == Phase::RequestHeader) return actions;
 		FailClose (actions);
 		return actions;
 	}
@@ -2010,27 +1996,25 @@ namespace client
 		, m_SSLCtx (std::move (sslCtx))
 		, m_KeepAlive (keepAlive)
 	{
-		auto policyGate = [policy = m_Policy, weakStream = std::weak_ptr<i2p::stream::Stream> (stream)] (
-			std::string_view header)
+		auto policyGate
+			= [policy = m_Policy, weakStream = std::weak_ptr<i2p::stream::Stream> (stream)] (std::string_view header)
 		{
 			if (!policy) return I2PHTTPServerPolicyDecision::eAllow;
 			auto peerStream = weakStream.lock ();
 			auto origin = peerStream ? peerStream->GetRemoteIdentity () : nullptr;
-			switch (policy->Check (header, i2p::util::GetMonotonicSeconds (),
-				origin ? &origin->GetIdentHash () : nullptr))
+			switch (
+				policy->Check (header, i2p::util::GetMonotonicSeconds (), origin ? &origin->GetIdentHash () : nullptr))
 			{
-			case I2PServerTunnelRequestDecision::eForbidden:
-				return I2PHTTPServerPolicyDecision::eForbidden;
-			case I2PServerTunnelRequestDecision::eTooManyRequests:
-				return I2PHTTPServerPolicyDecision::eTooManyRequests;
+			case I2PServerTunnelRequestDecision::eForbidden: return I2PHTTPServerPolicyDecision::eForbidden;
+			case I2PServerTunnelRequestDecision::eTooManyRequests: return I2PHTTPServerPolicyDecision::eTooManyRequests;
 			case I2PServerTunnelRequestDecision::eAllow: break;
 			}
 			return I2PHTTPServerPolicyDecision::eAllow;
 		};
 		std::shared_ptr<HTTPGzipStats> stats;
 		if (auto service = GetOwner ()) stats = service->HTTPCompression ();
-		m_Session = std::make_unique<I2PHTTPServerSession> (m_Host, m_Identity, m_KeepAlive,
-			std::move (policyGate), std::move (stats));
+		m_Session = std::make_unique<I2PHTTPServerSession> (
+			m_Host, m_Identity, m_KeepAlive, std::move (policyGate), std::move (stats));
 	}
 
 	I2PServerTunnelConnectionHTTP::~I2PServerTunnelConnectionHTTP ()
@@ -2092,17 +2076,15 @@ namespace client
 	{
 		m_StreamReadActive = false;
 		if (m_Terminated || !m_Session) return;
-		const std::string_view input = len && buf
-			? std::string_view (reinterpret_cast<const char *> (buf), len)
-			: std::string_view {};
+		const std::string_view input
+			= len && buf ? std::string_view (reinterpret_cast<const char *> (buf), len) : std::string_view { };
 		ExecuteActions (m_Session->FeedClient (input));
 	}
 
 	void I2PServerTunnelConnectionHTTP::WriteToStream (const uint8_t * buf, size_t len)
 	{
 		if (m_Terminated || !m_Session || !buf || !len) return;
-		ExecuteActions (m_Session->FeedBackend (
-			std::string_view (reinterpret_cast<const char *> (buf), len)));
+		ExecuteActions (m_Session->FeedBackend (std::string_view (reinterpret_cast<const char *> (buf), len)));
 	}
 
 	void I2PServerTunnelConnectionHTTP::ExecuteActions (std::vector<I2PHTTPServerAction> actions)
@@ -2122,9 +2104,7 @@ namespace client
 				m_ClientReadWanted = false;
 				CloseBackend ();
 				break;
-			case I2PHTTPServerActionType::RequestClientData:
-				m_ClientReadWanted = true;
-				break;
+			case I2PHTTPServerActionType::RequestClientData: m_ClientReadWanted = true; break;
 			}
 		}
 		if (m_Terminated) return;
@@ -2145,8 +2125,7 @@ namespace client
 		auto backend = std::make_shared<BackendContext> (owner->GetService (), ++m_BackendGeneration);
 		m_Backend = backend;
 		boost::system::error_code ec;
-		const auto protocol = m_Target.address ().is_v6 () ? boost::asio::ip::tcp::v6 ()
-															: boost::asio::ip::tcp::v4 ();
+		const auto protocol = m_Target.address ().is_v6 () ? boost::asio::ip::tcp::v6 () : boost::asio::ip::tcp::v4 ();
 		bool opened = false;
 #ifdef __linux__
 		if (!m_LocalAddress && m_UniqueLocal && m_Target.address ().is_loopback ())
@@ -2238,8 +2217,8 @@ namespace client
 				[weak, backend] (const boost::system::error_code & error)
 				{
 					if (auto base = weak.lock ())
-						std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base)
-							->HandleBackendConnected (backend, error);
+						std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base)->HandleBackendConnected (
+							backend, error);
 				});
 		}
 		catch (const std::exception &)
@@ -2271,8 +2250,10 @@ namespace client
 	{
 		LogPrint (eLogError, "I2PTunnel: HTTP backend failure: ", reason);
 		if (tlsTimeout && m_Backend && m_Backend->tls) m_Backend->tls->Record (BackendTLSObservation::Result::Timeout);
-		if (m_Session) ExecuteActions (m_Session->OnBackendFailure ());
-		else Terminate ();
+		if (m_Session)
+			ExecuteActions (m_Session->OnBackendFailure ());
+		else
+			Terminate ();
 	}
 
 	void I2PServerTunnelConnectionHTTP::HandleBackendConnected (
@@ -2298,16 +2279,18 @@ namespace client
 					[weak, backend] (const boost::system::error_code & error)
 					{
 						if (auto base = weak.lock ())
-							std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base)
-								->HandleBackendHandshake (backend, error);
+							std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base)->HandleBackendHandshake (
+								backend, error);
 					});
 			}
 			catch (const std::exception &)
 			{
 				if (backend->tls) backend->tls->Record (BackendTLSObservation::Result::Setup);
 				LogPrint (eLogError, "I2PTunnel: HTTP backend TLS handshake setup failed");
-				if (m_Session) ExecuteActions (m_Session->OnBackendFailure ());
-				else Terminate ();
+				if (m_Session)
+					ExecuteActions (m_Session->OnBackendFailure ());
+				else
+					Terminate ();
 			}
 			return;
 		}
@@ -2320,8 +2303,7 @@ namespace client
 	{
 		if (m_Terminated || m_Backend != backend) return;
 		backend->handshaking = false;
-		if (!backend->tls || !backend->ssl
-			|| !backend->tls->Finish (backend->ssl->native_handle (), !ecode))
+		if (!backend->tls || !backend->ssl || !backend->tls->Finish (backend->ssl->native_handle (), !ecode))
 		{
 			LogPrint (eLogError, "I2PTunnel: HTTP backend TLS handshake failed");
 			if (m_Session) ExecuteActions (m_Session->OnBackendFailure ());
@@ -2341,8 +2323,7 @@ namespace client
 		}
 		constexpr size_t MAX_BACKEND_QUEUE = 128 * 1024;
 		const size_t activeBytes = m_BackendWriteActive ? m_BackendWriteActive->size () : 0;
-		if (data.size () > MAX_BACKEND_QUEUE
-			|| m_BackendQueuedBytes + activeBytes > MAX_BACKEND_QUEUE - data.size ())
+		if (data.size () > MAX_BACKEND_QUEUE || m_BackendQueuedBytes + activeBytes > MAX_BACKEND_QUEUE - data.size ())
 		{
 			LogPrint (eLogError, "I2PTunnel: HTTP backend request buffer exceeded");
 			Terminate ();
@@ -2356,8 +2337,8 @@ namespace client
 
 	void I2PServerTunnelConnectionHTTP::PumpBackendWrites ()
 	{
-		if (m_Terminated || !m_Backend || m_Backend->connecting || m_Backend->handshaking
-			|| m_BackendWriteActive || m_BackendWriteQueue.empty ())
+		if (m_Terminated || !m_Backend || m_Backend->connecting || m_Backend->handshaking || m_BackendWriteActive
+			|| m_BackendWriteQueue.empty ())
 			return;
 		auto backend = m_Backend;
 		auto buffer = std::move (m_BackendWriteQueue.front ());
@@ -2368,17 +2349,17 @@ namespace client
 		auto handler = [weak, backend, buffer] (const boost::system::error_code & error, size_t bytes)
 		{
 			if (auto base = weak.lock ())
-				std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base)
-					->HandleBackendWrite (backend, buffer, error, bytes);
+				std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base)->HandleBackendWrite (
+					backend, buffer, error, bytes);
 		};
 		try
 		{
 			if (backend->ssl)
-				boost::asio::async_write (*backend->ssl,
-					boost::asio::buffer (buffer->data (), buffer->size ()), std::move (handler));
+				boost::asio::async_write (
+					*backend->ssl, boost::asio::buffer (buffer->data (), buffer->size ()), std::move (handler));
 			else
-				boost::asio::async_write (*backend->socket,
-					boost::asio::buffer (buffer->data (), buffer->size ()), std::move (handler));
+				boost::asio::async_write (
+					*backend->socket, boost::asio::buffer (buffer->data (), buffer->size ()), std::move (handler));
 		}
 		catch (const std::exception &)
 		{
@@ -2387,9 +2368,8 @@ namespace client
 		}
 	}
 
-	void I2PServerTunnelConnectionHTTP::HandleBackendWrite (
-		const std::shared_ptr<BackendContext> & backend, const std::shared_ptr<std::string> & buffer,
-		const boost::system::error_code & ecode, size_t bytes)
+	void I2PServerTunnelConnectionHTTP::HandleBackendWrite (const std::shared_ptr<BackendContext> & backend,
+		const std::shared_ptr<std::string> & buffer, const boost::system::error_code & ecode, size_t bytes)
 	{
 		if (m_Terminated || m_Backend != backend) return;
 		if (m_BackendWriteActive == buffer) m_BackendWriteActive.reset ();
@@ -2408,13 +2388,11 @@ namespace client
 
 	void I2PServerTunnelConnectionHTTP::StartBackendRead ()
 	{
-		if (m_Terminated || !m_Backend || m_Backend->connecting || m_Backend->handshaking
-			|| m_Backend->reading || !m_Session || !m_Session->CanReadBackend ()
-			|| m_CloseClientAfterDrain)
+		if (m_Terminated || !m_Backend || m_Backend->connecting || m_Backend->handshaking || m_Backend->reading
+			|| !m_Session || !m_Session->CanReadBackend () || m_CloseClientAfterDrain)
 			return;
 		constexpr size_t CLIENT_WRITE_HIGH_WATER = 64 * 1024;
-		const size_t clientQueued = m_ClientQueuedBytes
-			+ (m_ClientWriteActive ? m_ClientWriteActive->size () : 0);
+		const size_t clientQueued = m_ClientQueuedBytes + (m_ClientWriteActive ? m_ClientWriteActive->size () : 0);
 		if (clientQueued >= CLIENT_WRITE_HIGH_WATER) return;
 		auto backend = m_Backend;
 		backend->reading = true;
@@ -2422,17 +2400,15 @@ namespace client
 		auto handler = [weak, backend] (const boost::system::error_code & error, size_t bytes)
 		{
 			if (auto base = weak.lock ())
-				std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base)
-					->HandleBackendRead (backend, error, bytes);
+				std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base)->HandleBackendRead (
+					backend, error, bytes);
 		};
 		try
 		{
 			if (backend->ssl)
-				backend->ssl->async_read_some (boost::asio::buffer (backend->readBuffer),
-					std::move (handler));
+				backend->ssl->async_read_some (boost::asio::buffer (backend->readBuffer), std::move (handler));
 			else
-				backend->socket->async_read_some (boost::asio::buffer (backend->readBuffer),
-					std::move (handler));
+				backend->socket->async_read_some (boost::asio::buffer (backend->readBuffer), std::move (handler));
 		}
 		catch (const std::exception &)
 		{
@@ -2442,8 +2418,7 @@ namespace client
 	}
 
 	void I2PServerTunnelConnectionHTTP::HandleBackendRead (
-		const std::shared_ptr<BackendContext> & backend, const boost::system::error_code & ecode,
-		size_t bytes)
+		const std::shared_ptr<BackendContext> & backend, const boost::system::error_code & ecode, size_t bytes)
 	{
 		if (m_Terminated || m_Backend != backend) return;
 		backend->reading = false;
@@ -2461,9 +2436,7 @@ namespace client
 		}
 		if (!bytes) return StartBackendRead ();
 		ArmIoTimer (I2P_TUNNEL_HTTP_IO_IDLE_TIMEOUT);
-		if (m_Session)
-			ExecuteActions (m_Session->FeedBackend (
-				std::string_view (backend->readBuffer.data (), bytes)));
+		if (m_Session) ExecuteActions (m_Session->FeedBackend (std::string_view (backend->readBuffer.data (), bytes)));
 		StartBackendRead ();
 	}
 
@@ -2472,8 +2445,7 @@ namespace client
 		if (m_Terminated || data.empty ()) return;
 		constexpr size_t MAX_CLIENT_QUEUE = 1024 * 1024;
 		const size_t activeBytes = m_ClientWriteActive ? m_ClientWriteActive->size () : 0;
-		if (data.size () > MAX_CLIENT_QUEUE
-			|| m_ClientQueuedBytes + activeBytes > MAX_CLIENT_QUEUE - data.size ())
+		if (data.size () > MAX_CLIENT_QUEUE || m_ClientQueuedBytes + activeBytes > MAX_CLIENT_QUEUE - data.size ())
 		{
 			Terminate ();
 			return;
@@ -2503,8 +2475,8 @@ namespace client
 				[weak, buffer] (const boost::system::error_code & error, size_t bytes)
 				{
 					if (auto base = weak.lock ())
-						std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base)
-							->HandleClientWrite (buffer, error, bytes);
+						std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base)->HandleClientWrite (
+							buffer, error, bytes);
 				});
 		}
 		catch (const std::exception &)
@@ -2514,8 +2486,8 @@ namespace client
 		}
 	}
 
-	void I2PServerTunnelConnectionHTTP::HandleClientWrite (const std::shared_ptr<std::string> & buffer,
-		const boost::system::error_code & ecode, size_t bytes)
+	void I2PServerTunnelConnectionHTTP::HandleClientWrite (
+		const std::shared_ptr<std::string> & buffer, const boost::system::error_code & ecode, size_t bytes)
 	{
 		if (m_Terminated) return;
 		if (m_ClientWriteActive != buffer) return;
@@ -2535,9 +2507,7 @@ namespace client
 
 	void I2PServerTunnelConnectionHTTP::RequestClientRead ()
 	{
-		if (m_Terminated || !m_ClientReadWanted || m_StreamReadActive || m_CloseClientAfterDrain
-			|| !m_Session)
-			return;
+		if (m_Terminated || !m_ClientReadWanted || m_StreamReadActive || m_CloseClientAfterDrain || !m_Session) return;
 		constexpr size_t MAX_BACKEND_QUEUE = 128 * 1024;
 		const size_t activeBytes = m_BackendWriteActive ? m_BackendWriteActive->size () : 0;
 		if (m_Backend
@@ -2558,8 +2528,7 @@ namespace client
 			Terminate ();
 			return;
 		}
-		if (m_Session && m_Session->WaitingClientFlush ())
-			ExecuteActions (m_Session->OnClientWritesDrained ());
+		if (m_Session && m_Session->WaitingClientFlush ()) ExecuteActions (m_Session->OnClientWritesDrained ());
 	}
 
 	void I2PServerTunnelConnectionHTTP::OnClientWritesDrained ()
@@ -2585,16 +2554,17 @@ namespace client
 		m_HeaderTimerSerial = m_Session ? m_Session->RequestSerial () : 0;
 		std::weak_ptr<I2PTunnelConnection> weak = weak_from_this ();
 		std::weak_ptr<boost::asio::steady_timer> active = timer;
-		timer->async_wait ([weak, active, token] (const boost::system::error_code & error)
-		{
-			if (error) return;
-			auto base = weak.lock ();
-			if (!base) return;
-			auto self = std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base);
-			if (self->m_HeaderTimer != active.lock () || self->m_HeaderTimerToken != token || self->m_Terminated)
-				return;
-			self->HandleHeaderTimeout ();
-		});
+		timer->async_wait (
+			[weak, active, token] (const boost::system::error_code & error)
+			{
+				if (error) return;
+				auto base = weak.lock ();
+				if (!base) return;
+				auto self = std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base);
+				if (self->m_HeaderTimer != active.lock () || self->m_HeaderTimerToken != token || self->m_Terminated)
+					return;
+				self->HandleHeaderTimeout ();
+			});
 	}
 
 	void I2PServerTunnelConnectionHTTP::CancelResponseTimer ()
@@ -2615,17 +2585,18 @@ namespace client
 		m_ResponseTimerSerial = m_Session ? m_Session->RequestSerial () : 0;
 		std::weak_ptr<I2PTunnelConnection> weak = weak_from_this ();
 		std::weak_ptr<boost::asio::steady_timer> active = timer;
-		timer->async_wait ([weak, active, token] (const boost::system::error_code & error)
-		{
-			if (error) return;
-			auto base = weak.lock ();
-			if (!base) return;
-			auto self = std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base);
-			if (self->m_ResponseTimer != active.lock () || self->m_ResponseTimerToken != token
-				|| self->m_Terminated)
-				return;
-			self->HandleResponseTimeout ();
-		});
+		timer->async_wait (
+			[weak, active, token] (const boost::system::error_code & error)
+			{
+				if (error) return;
+				auto base = weak.lock ();
+				if (!base) return;
+				auto self = std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base);
+				if (self->m_ResponseTimer != active.lock () || self->m_ResponseTimerToken != token
+					|| self->m_Terminated)
+					return;
+				self->HandleResponseTimeout ();
+			});
 	}
 
 	void I2PServerTunnelConnectionHTTP::CancelIoTimer ()
@@ -2644,16 +2615,16 @@ namespace client
 		m_IoTimer = timer;
 		std::weak_ptr<I2PTunnelConnection> weak = weak_from_this ();
 		std::weak_ptr<boost::asio::steady_timer> active = timer;
-		timer->async_wait ([weak, active, token] (const boost::system::error_code & error)
-		{
-			if (error) return;
-			auto base = weak.lock ();
-			if (!base) return;
-			auto self = std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base);
-			if (self->m_IoTimer != active.lock () || self->m_IoTimerToken != token || self->m_Terminated)
-				return;
-			self->HandleIoTimeout ();
-		});
+		timer->async_wait (
+			[weak, active, token] (const boost::system::error_code & error)
+			{
+				if (error) return;
+				auto base = weak.lock ();
+				if (!base) return;
+				auto self = std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base);
+				if (self->m_IoTimer != active.lock () || self->m_IoTimerToken != token || self->m_Terminated) return;
+				self->HandleIoTimeout ();
+			});
 	}
 
 	void I2PServerTunnelConnectionHTTP::UpdateDeadlines ()
@@ -2669,8 +2640,7 @@ namespace client
 			CancelResponseTimer ();
 		else if (m_ResponseTimerSerial != m_Session->RequestSerial () || !m_ResponseTimer)
 			ArmResponseTimer (I2P_TUNNEL_HTTP_RESPONSE_HEADER_TIMEOUT);
-		if (m_Session->AwaitingRequestHeader () && !m_Backend && !m_ClientWriteActive
-			&& m_ClientWriteQueue.empty ())
+		if (m_Session->AwaitingRequestHeader () && !m_Backend && !m_ClientWriteActive && m_ClientWriteQueue.empty ())
 			CancelIoTimer ();
 	}
 
@@ -2704,8 +2674,10 @@ namespace client
 			FailBackend ("timeout", m_Backend->handshaking);
 			return;
 		}
-		if (m_Session) ExecuteActions (m_Session->OnIoTimeout ());
-		else Terminate ();
+		if (m_Session)
+			ExecuteActions (m_Session->OnIoTimeout ());
+		else
+			Terminate ();
 	}
 
 	namespace
@@ -2723,13 +2695,14 @@ namespace client
 		const std::string & webircpass, std::shared_ptr<boost::asio::ssl::context> sslCtx)
 		: I2PTunnelConnection (owner, stream, target, sslCtx)
 		, m_From (stream ? stream->GetRemoteIdentity () : nullptr)
-		, m_Options ([&webircpass] ()
+		, m_Options (
+			  [&webircpass] ()
 			  {
 				  IRCServerOptions options;
 				  options.webircPassword = webircpass;
 				  options.method = webircpass.empty () ? IRCServerMethod::eUser : IRCServerMethod::eWebirc;
 				  return options;
-			  } ())
+			  }())
 	{
 		std::string error;
 		if (!ValidateIRCServerOptions (m_Options, error)) throw std::invalid_argument (error);
@@ -2805,23 +2778,23 @@ namespace client
 
 	std::string I2PTunnelConnectionIRC::BuildCloakedHostname () const
 	{
-		if (!m_From) return {};
+		if (!m_From) return { };
 		return FormatIRCServerCloakHost (*m_From, m_CloakKey, m_Options.fakeHostname);
 	}
 
 	void I2PTunnelConnectionIRC::ArmRegistrationTimer ()
 	{
-		if (m_Options.method != IRCServerMethod::eUser || m_RegistrationTimer || m_Terminated)
-			return;
+		if (m_Options.method != IRCServerMethod::eUser || m_RegistrationTimer || m_Terminated) return;
 		auto owner = GetOwner ();
 		if (!owner) return;
 		try
 		{
 			if (m_RegistrationStarted.time_since_epoch ().count () == 0)
 				m_RegistrationStarted = std::chrono::steady_clock::now ();
-			m_RegistrationTimer = std::make_unique<boost::asio::steady_timer> (owner->GetService (),
-				std::chrono::seconds (IRCServerRegistrationParser::TIMEOUT_SECONDS));
-			m_RegistrationTimer->async_wait ([weak = weak_from_this ()] (const boost::system::error_code & ec)
+			m_RegistrationTimer = std::make_unique<boost::asio::steady_timer> (
+				owner->GetService (), std::chrono::seconds (IRCServerRegistrationParser::TIMEOUT_SECONDS));
+			m_RegistrationTimer->async_wait (
+				[weak = weak_from_this ()] (const boost::system::error_code & ec)
 				{
 					if (ec) return;
 					if (auto self = std::static_pointer_cast<I2PTunnelConnectionIRC> (weak.lock ()))
@@ -2837,9 +2810,7 @@ namespace client
 
 	void I2PTunnelConnectionIRC::HandleRegistrationTimeout ()
 	{
-		if (m_Terminated || m_Failed || m_RegistrationDone
-			|| m_Options.method != IRCServerMethod::eUser)
-			return;
+		if (m_Terminated || m_Failed || m_RegistrationDone || m_Options.method != IRCServerMethod::eUser) return;
 		FailRegistration (IRC_ERR_TIMEOUT);
 	}
 
@@ -2872,8 +2843,7 @@ namespace client
 			StreamReceive ();
 			return;
 		}
-		I2PTunnelConnection::Write (
-			reinterpret_cast<const uint8_t *> (m_OutPacket.data ()), m_OutPacket.size ());
+		I2PTunnelConnection::Write (reinterpret_cast<const uint8_t *> (m_OutPacket.data ()), m_OutPacket.size ());
 	}
 
 	void I2PTunnelConnectionIRC::Established ()
@@ -2890,8 +2860,7 @@ namespace client
 
 	void I2PTunnelConnectionIRC::OnConnectionEnded ()
 	{
-		if (m_Terminated || m_Failed || m_RegistrationDone || m_Options.method != IRCServerMethod::eUser)
-			return;
+		if (m_Terminated || m_Failed || m_RegistrationDone || m_Options.method != IRCServerMethod::eUser) return;
 		m_Failed = true;
 		CancelRegistrationTimer ();
 		m_Registration.reset ();
@@ -2921,9 +2890,8 @@ namespace client
 			Terminate ();
 			return;
 		}
-		const std::string_view input = len && buf
-			? std::string_view (reinterpret_cast<const char *> (buf), len)
-			: std::string_view { };
+		const std::string_view input
+			= len && buf ? std::string_view (reinterpret_cast<const char *> (buf), len) : std::string_view { };
 		if (m_Options.method == IRCServerMethod::eWebirc && !m_RegistrationDone)
 		{
 			ClearOutput ();
@@ -2950,8 +2918,7 @@ namespace client
 				StreamReceive ();
 				return;
 			}
-			I2PTunnelConnection::Write (
-				reinterpret_cast<const uint8_t *> (m_OutPacket.data ()), m_OutPacket.size ());
+			I2PTunnelConnection::Write (reinterpret_cast<const uint8_t *> (m_OutPacket.data ()), m_OutPacket.size ());
 			return;
 		}
 		if (m_RegistrationDone)
@@ -2963,8 +2930,7 @@ namespace client
 				StreamReceive ();
 				return;
 			}
-			I2PTunnelConnection::Write (
-				reinterpret_cast<const uint8_t *> (m_OutPacket.data ()), m_OutPacket.size ());
+			I2PTunnelConnection::Write (reinterpret_cast<const uint8_t *> (m_OutPacket.data ()), m_OutPacket.size ());
 			return;
 		}
 		ArmRegistrationTimer ();
@@ -2976,8 +2942,8 @@ namespace client
 				FailRegistration (IRC_ERR_UNAVAILABLE);
 				return;
 			}
-			auto started = m_RegistrationStarted.time_since_epoch ().count ()
-				? m_RegistrationStarted : std::chrono::steady_clock::now ();
+			auto started = m_RegistrationStarted.time_since_epoch ().count () ? m_RegistrationStarted
+																			  : std::chrono::steady_clock::now ();
 			m_Registration = std::make_unique<IRCServerRegistrationParser> (host, started);
 		}
 		std::string output;
@@ -2992,9 +2958,7 @@ namespace client
 			}
 			StreamReceive ();
 			break;
-		case IRCServerRegistrationParser::Result::eComplete:
-			CompleteRegistration (output);
-			break;
+		case IRCServerRegistrationParser::Result::eComplete: CompleteRegistration (output); break;
 		case IRCServerRegistrationParser::Result::eTimeout:
 			if (!output.empty ()) OPENSSL_cleanse (output.data (), output.size ());
 			FailRegistration (IRC_ERR_TIMEOUT);
@@ -3022,7 +2986,9 @@ namespace client
 			, m_Address (address)
 			, m_DestinationPort (destinationPort)
 			, m_Socket (socket)
-			, m_Listener (identity ? std::make_shared<TunnelTLSWire> (identity, socket) : nullptr) { }
+			, m_Listener (identity ? std::make_shared<TunnelTLSWire> (identity, socket) : nullptr)
+		{
+		}
 		void Handle () override;
 		void Terminate () override;
 
@@ -3043,15 +3009,16 @@ namespace client
 			std::lock_guard admission (m_Listener->gate);
 			auto timer = std::make_shared<boost::asio::steady_timer> (
 				m_Listener->stream.get_executor (), std::chrono::seconds (15));
-			timer->async_wait ([weak = weak_from_this ()] (const boost::system::error_code & ec)
-			{
-				if (ec) return;
-				if (auto self = weak.lock ())
+			timer->async_wait (
+				[weak = weak_from_this ()] (const boost::system::error_code & ec)
 				{
-					std::lock_guard lock (self->m_Listener->gate);
-					if (self->m_Listener->deadline) self->Terminate ();
-				}
-			});
+					if (ec) return;
+					if (auto self = weak.lock ())
+					{
+						std::lock_guard lock (self->m_Listener->gate);
+						if (self->m_Listener->deadline) self->Terminate ();
+					}
+				});
 			m_Listener->deadline = std::move (timer);
 			m_Listener->stream.async_handshake (boost::asio::ssl::stream_base::server,
 				[self = shared_from_this ()] (const boost::system::error_code & ec)
@@ -3061,11 +3028,20 @@ namespace client
 					const auto expiry = self->m_Listener->deadline->expiry ();
 					self->m_Listener->deadline.reset ();
 					if (ec || std::chrono::steady_clock::now () >= expiry) return self->Terminate ();
-					try { self->OpenStream (); }
-					catch (const std::exception &) { self->Terminate (); }
+					try
+					{
+						self->OpenStream ();
+					}
+					catch (const std::exception &)
+					{
+						self->Terminate ();
+					}
 				});
 		}
-		catch (const std::exception &) { Terminate (); }
+		catch (const std::exception &)
+		{
+			Terminate ();
+		}
 	}
 
 	void I2PClientTunnelHandler::OpenStream ()
@@ -3094,8 +3070,8 @@ namespace client
 			auto owner = std::static_pointer_cast<I2PClientTunnel> (GetOwner ());
 			if (owner && m_Socket->is_open ())
 			{
-				auto connection = std::make_shared<I2PTunnelConnection> (
-					owner, m_Socket, stream, owner->FiltersIRC (), m_Listener);
+				auto connection
+					= std::make_shared<I2PTunnelConnection> (owner, m_Socket, stream, owner->FiltersIRC (), m_Listener);
 				successor = connection;
 				if (owner->ReplaceHandler (shared_from_this (), connection))
 				{
@@ -3104,8 +3080,11 @@ namespace client
 				}
 			}
 		}
-		catch (const std::exception &) { }
-		if (successor) successor->Terminate ();
+		catch (const std::exception &)
+		{
+		}
+		if (successor)
+			successor->Terminate ();
 		else
 		{
 			boost::system::error_code ignored;
@@ -3120,7 +3099,8 @@ namespace client
 		std::unique_lock<std::recursive_mutex> admission;
 		if (m_Listener) admission = std::unique_lock (m_Listener->gate);
 		if (Kill ()) return;
-		if (m_Listener) m_Listener->Close ();
+		if (m_Listener)
+			m_Listener->Close ();
 		else
 		{
 			boost::system::error_code ignored;
@@ -3159,8 +3139,8 @@ namespace client
 		m_ListenerTLS.Store (std::move (identity));
 	}
 
-	bool I2PClientTunnel::RotateListenerTLS (std::shared_ptr<TunnelListenerTLS> expected,
-		std::shared_ptr<TunnelListenerTLS> replacement)
+	bool I2PClientTunnel::RotateListenerTLS (
+		std::shared_ptr<TunnelListenerTLS> expected, std::shared_ptr<TunnelListenerTLS> replacement)
 	{
 		return expected && replacement && IsRunning () && replacement->ValidNow ()
 			&& m_ListenerTLS.CompareExchangeStrong (expected, std::move (replacement));
@@ -3168,7 +3148,8 @@ namespace client
 
 	void I2PClientTunnel::Start ()
 	{
-		if (auto tls = ListenerTLS (); tls && !tls->ValidNow ()) throw std::runtime_error ("Invalid listener certificate");
+		if (auto tls = ListenerTLS (); tls && !tls->ValidNow ())
+			throw std::runtime_error ("Invalid listener certificate");
 		TCPIPAcceptor::Start ();
 		GetAddress ();
 		std::lock_guard lock (m_AddressMutex);
@@ -3225,7 +3206,9 @@ namespace client
 				return std::make_shared<I2PClientTunnelHandler> (
 					shared_from_this (), address, m_DestinationPort, socket, std::move (identity));
 		}
-		catch (const std::exception &) { }
+		catch (const std::exception &)
+		{
+		}
 		return nullptr;
 	}
 
@@ -3322,8 +3305,7 @@ namespace client
 			// listener was acquired. Never publish a replacement
 			// that lost admission to an existing default
 			// listener.
-			if (!HasInstalledAcceptor ())
-				throw std::runtime_error ("Server listener unavailable");
+			if (!HasInstalledAcceptor ()) throw std::runtime_error ("Server listener unavailable");
 		}
 		catch (...)
 		{
@@ -3607,7 +3589,7 @@ namespace client
 	void I2PServerTunnel::SetLimitAction (std::string_view limitAction)
 	{
 		m_HTTPRejection = false;
-		m_HTTPConfig = {};
+		m_HTTPConfig = { };
 		if (limitAction.empty ())
 		{
 			// Filter denials are silent by default; streaming limits keep the
@@ -3680,15 +3662,10 @@ namespace client
 				outcome = complete && SSL_is_init_finished (session) ? Result::Verified : Result::Handshake;
 				break;
 			case X509_V_ERR_HOSTNAME_MISMATCH:
-			case X509_V_ERR_IP_ADDRESS_MISMATCH:
-				outcome = Result::Identity;
-				break;
+			case X509_V_ERR_IP_ADDRESS_MISMATCH: outcome = Result::Identity; break;
 			case X509_V_ERR_CERT_HAS_EXPIRED:
-			case X509_V_ERR_CERT_NOT_YET_VALID:
-				outcome = Result::Time;
-				break;
-			default:
-				outcome = Result::Trust;
+			case X509_V_ERR_CERT_NOT_YET_VALID: outcome = Result::Time; break;
+			default: outcome = Result::Trust;
 			}
 		}
 		Record (outcome);
@@ -3712,7 +3689,7 @@ namespace client
 		case Result::Identity: return prefix + "identity";
 		case Result::Verified: return prefix + "verified";
 		}
-		return {};
+		return { };
 	}
 
 	void I2PServerTunnel::EnableBackendTLS (const std::string & caFile)
@@ -3742,17 +3719,15 @@ namespace client
 		// rewrites must never select the TLS peer or its SNI.
 		const auto selected = m_Targets.Select (localPort);
 		if (selected.status == I2PServerTunnelTargetMap::Selection::Status::eReset) return false;
-		const auto & host = selected.status == I2PServerTunnelTargetMap::Selection::Status::eTarget
-			? selected.host : m_Address;
+		const auto & host
+			= selected.status == I2PServerTunnelTargetMap::Selection::Status::eTarget ? selected.host : m_Address;
 		if (host.empty () || host.size () > 253 || host.find ('\0') != std::string::npos) return false;
 		boost::system::error_code ec;
 		const auto ip = boost::asio::ip::make_address (host, ec);
 		if (!ec)
 		{
 			auto bindIP = [ssl] (const auto & bytes)
-			{
-				return X509_VERIFY_PARAM_set1_ip (SSL_get0_param (ssl), bytes.data (), bytes.size ()) == 1;
-			};
+			{ return X509_VERIFY_PARAM_set1_ip (SSL_get0_param (ssl), bytes.data (), bytes.size ()) == 1; };
 			return ip.is_v4 () ? bindIP (ip.to_v4 ().to_bytes ()) : bindIP (ip.to_v6 ().to_bytes ());
 		}
 		if (host.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.")
@@ -3799,8 +3774,7 @@ namespace client
 		// Armed one-shot acceptors do not occupy the persistent owner
 		// slot: a server tunnel may install its own persistent callback
 		// while an ACCEPT waiter is queued.
-		if (!m_PortAcceptor.token && !m_IsDefaultAcceptor
-			&& m_PortDestination->GetAcceptorToken () != 0)
+		if (!m_PortAcceptor.token && !m_IsDefaultAcceptor && m_PortDestination->GetAcceptorToken () != 0)
 		{
 			LogPrint (
 				eLogWarning, "I2PTunnel: ", m_Name, " does not take over an acceptor that another tunnel already owns");
@@ -3852,8 +3826,7 @@ namespace client
 		const auto filterAction = m_AccessRejectAction == TunnelAccessRejectAction::eReset
 			? i2p::stream::StreamAdmission::eReset
 			: i2p::stream::StreamAdmission::eDrop;
-		if (m_LimitActionConfigured)
-			policy.rejectionAction = filterAction;
+		if (m_LimitActionConfigured) policy.rejectionAction = filterAction;
 		if (m_HTTPRejection)
 		{
 			// Only tunnel lifecycle authority gates the HTTP reply. Filter
@@ -3861,25 +3834,24 @@ namespace client
 			// admission path, so a filter denial still follows the
 			// configured HTTP limitAction with Retry-After zero.
 			std::weak_ptr<I2PServerTunnel> weak = std::static_pointer_cast<I2PServerTunnel> (shared_from_this ());
-			policy.httpAllow = [weak, generation = m_Generation.load ()]
-				(const i2p::data::IdentHash &, uint16_t)
-				{
-					auto tunnel = weak.lock ();
-					return tunnel && tunnel->IsRunning () && tunnel->m_Generation.load () == generation;
-				};
+			policy.httpAllow = [weak, generation = m_Generation.load ()] (const i2p::data::IdentHash &, uint16_t)
+			{
+				auto tunnel = weak.lock ();
+				return tunnel && tunnel->IsRunning () && tunnel->m_Generation.load () == generation;
+			};
 			policy.httpConfig = m_HTTPConfig;
 		}
 		if (filter)
 		{
-			policy.admission =
-				[filter, filterAction] (const i2p::data::IdentHash & peer, uint16_t) -> i2p::stream::StreamAdmission
-				{
-					// Only the outcome is visible to the log; the
-					// definition, the file entries and the peer
-					// identity stay out of it.
-					auto decision = filter->EvaluateNow (peer);
-					return decision.allow ? i2p::stream::StreamAdmission::eAllow : filterAction;
-				};
+			policy.admission
+				= [filter, filterAction] (const i2p::data::IdentHash & peer, uint16_t) -> i2p::stream::StreamAdmission
+			{
+				// Only the outcome is visible to the log; the
+				// definition, the file entries and the peer
+				// identity stay out of it.
+				auto decision = filter->EvaluateNow (peer);
+				return decision.allow ? i2p::stream::StreamAdmission::eAllow : filterAction;
+			};
 			policy.authenticateAdmission = filter->GetDefinition ()->IsJavaV1 ();
 		}
 		return policy;
@@ -4001,8 +3973,9 @@ namespace client
 
 		// A mapped backend must never expose our proxy through
 		// the public server. Reject aliases before DNS resolution.
-		if (m_ProxyPort == GetPort () || std::ranges::any_of (GetTargets ().Entries (),
-			[this] (const auto & target) { return target.second.port == m_ProxyPort; }))
+		if (m_ProxyPort == GetPort ()
+			|| std::ranges::any_of (
+				GetTargets ().Entries (), [this] (const auto & target) { return target.second.port == m_ProxyPort; }))
 			throw std::invalid_argument ("Proxy and HTTP backend ports must differ");
 
 		class PairedProxy final : public i2p::proxy::HTTPProxy
@@ -4013,8 +3986,8 @@ namespace client
 		};
 		// Each start allocates a fresh listener. Pending accepts
 		// from an old generation cannot reach its successor.
-		m_Proxy = std::make_shared<PairedProxy> (GetName (), "127.0.0.1", m_ProxyPort, "", false, false,
-			GetLocalDestination ());
+		m_Proxy = std::make_shared<PairedProxy> (
+			GetName (), "127.0.0.1", m_ProxyPort, "", false, false, GetLocalDestination ());
 		try
 		{
 			m_Proxy->SetSessionLimit (SessionLimit ());
@@ -4093,13 +4066,16 @@ namespace client
 
 	I2PServerTunnelIRC::I2PServerTunnelIRC (const std::string & name, const std::string & address, uint16_t port,
 		std::shared_ptr<ClientDestination> localDestination, const std::string & webircpass, uint16_t inport, bool gzip)
-		: I2PServerTunnelIRC (name, address, port, std::move (localDestination), [&webircpass] ()
+		: I2PServerTunnelIRC (
+			  name, address, port, std::move (localDestination),
+			  [&webircpass] ()
 			  {
 				  IRCServerOptions options;
 				  options.webircPassword = webircpass;
 				  options.method = webircpass.empty () ? IRCServerMethod::eUser : IRCServerMethod::eWebirc;
 				  return options;
-			  } (), inport, gzip)
+			  }(),
+			  inport, gzip)
 	{
 	}
 
@@ -4353,8 +4329,8 @@ namespace client
 
 	void I2PServerTunnelHTTPPolicy::SetPostPolicy (int total, int perPeer, int window, int peerBan, int totalBan)
 	{
-		if (total < 0 || perPeer < 0 || window < 1 || window > 86400 ||
-			peerBan < 0 || peerBan > 86400 || totalBan < 0 || totalBan > 86400)
+		if (total < 0 || perPeer < 0 || window < 1 || window > 86400 || peerBan < 0 || peerBan > 86400 || totalBan < 0
+			|| totalBan > 86400)
 			throw std::invalid_argument ("Invalid server POST policy");
 		std::lock_guard lock (m_Mutex);
 		m_PostLimit = total;
@@ -4371,8 +4347,8 @@ namespace client
 	// pooled into a shared bucket, and a full origin table does not
 	// evict another peer's ban. Header bytes are only inspected and
 	// never logged.
-	I2PServerTunnelRequestDecision I2PServerTunnelHTTPPolicy::Check (std::string_view header, uint64_t nowSeconds,
-		const i2p::data::IdentHash * origin)
+	I2PServerTunnelRequestDecision I2PServerTunnelHTTPPolicy::Check (
+		std::string_view header, uint64_t nowSeconds, const i2p::data::IdentHash * origin)
 	{
 		const bool isPost = IsPostMethod (header);
 		std::lock_guard<std::mutex> lock (m_Mutex);
@@ -4451,14 +4427,13 @@ namespace client
 				m_WindowActive = true;
 				m_PostWindowStart = nowSeconds;
 				m_PostCount = 0;
-				std::erase_if (m_Origins, [nowSeconds] (const auto & item)
-					{ return item.second.blockedUntil <= nowSeconds; });
+				std::erase_if (
+					m_Origins, [nowSeconds] (const auto & item) { return item.second.blockedUntil <= nowSeconds; });
 				for (auto & item : m_Origins) item.second.count = 0;
 			}
 			if (m_PostLimit && m_PostCount >= static_cast<uint32_t> (m_PostLimit))
 			{
-				if (!m_BlockedUntil || m_BlockedUntil <= m_PostWindowStart)
-					m_BlockedUntil = nowSeconds + m_TotalBan;
+				if (!m_BlockedUntil || m_BlockedUntil <= m_PostWindowStart) m_BlockedUntil = nowSeconds + m_TotalBan;
 				return deny ();
 			}
 			if (m_PerPeer)

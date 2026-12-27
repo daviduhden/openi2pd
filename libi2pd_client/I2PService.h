@@ -58,7 +58,7 @@ namespace client
 
 		/// Optional HTTP content coding policy and counters. A
 		/// snapshot can outlive its service. Null means unsupported.
-		virtual std::shared_ptr<HTTPGzipStats> HTTPCompression () const { return {}; }
+		virtual std::shared_ptr<HTTPGzipStats> HTTPCompression () const { return { }; }
 		/// Change future negotiations only. Unsupported listeners
 		/// return false and never advertise the coding.
 		bool SetHTTPCompression (bool enabled);
@@ -475,8 +475,8 @@ namespace client
 		{
 			// Bind before publishing the running state. In particular,
 			// a failed bidirectional proxy must leave no live listener.
-			auto listener = std::make_shared<typename Protocol::acceptor> (GetService (), GetLocalEndpoint (),
-				ReuseAddress ());
+			auto listener
+				= std::make_shared<typename Protocol::acceptor> (GetService (), GetLocalEndpoint (), ReuseAddress ());
 			try
 			{
 				I2PService::Start ();
@@ -542,12 +542,13 @@ namespace client
 						return;
 					}
 					std::lock_guard admission (self->m_AcceptMutex);
-					if (!self->m_Acceptor || generation.lock () != self->m_Acceptor ||
-						ecode == boost::asio::error::operation_aborted) return;
+					if (!self->m_Acceptor || generation.lock () != self->m_Acceptor
+						|| ecode == boost::asio::error::operation_aborted)
+						return;
 					if (!ecode)
 					{
-						if (self->GetNumHandlers () >= MAX_ACCEPTED_HANDLERS ||
-							(self->SessionLimit () && self->GetNumHandlers () >= self->SessionLimit ()))
+						if (self->GetNumHandlers () >= MAX_ACCEPTED_HANDLERS
+							|| (self->SessionLimit () && self->GetNumHandlers () >= self->SessionLimit ()))
 						{
 							LogPrint (eLogWarning, "ServiceAcceptor: ", self->GetName (),
 								" rejected a connection at the active handler limit");
@@ -558,7 +559,8 @@ namespace client
 						}
 						LogPrint (eLogDebug, "ServiceAcceptor: ", self->GetName (), " accepted");
 						auto handler = self->CreateHandler (newSocket);
-						if (handler && self->AdmitSession (handler)) handler->Handle ();
+						if (handler && self->AdmitSession (handler))
+							handler->Handle ();
 						else
 							newSocket->close ();
 						self->Accept ();

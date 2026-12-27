@@ -85,7 +85,7 @@ namespace client
 			std::weak_ptr<void> owner;
 			std::weak_ptr<ClientDestination> destination;
 			std::function<bool ()> running;
-			Clock::time_point next {}, earliest {};
+			Clock::time_point next { }, earliest { };
 			std::string_view previous;
 			bool failed = false;
 			bool revoked = false;
@@ -111,14 +111,13 @@ namespace client
 			std::unique_lock gate (lifecycle);
 			while (!stopping)
 			{
-				auto selected = std::min_element (entries.begin (), entries.end (), [] (const auto & a, const auto & b)
-				{
-					return a.second->next < b.second->next;
-				});
+				auto selected = std::min_element (entries.begin (), entries.end (),
+					[] (const auto & a, const auto & b) { return a.second->next < b.second->next; });
 				const auto now = Clock::now ();
 				if (selected == entries.end () || selected->second->next > now)
 				{
-					const auto deadline = selected == entries.end () ? now + std::chrono::minutes (5) : selected->second->next;
+					const auto deadline
+						= selected == entries.end () ? now + std::chrono::minutes (5) : selected->second->next;
 					wake.wait_until (gate, deadline);
 					continue;
 				}
@@ -138,27 +137,37 @@ namespace client
 						parsed = ReadPrivateLeaf (entry->leaf.c_str (), spec.kind ? spec.limit : 65536,
 							[&] (std::string_view bytes)
 							{
-								return candidate.FromBuffer (reinterpret_cast<const uint8_t *> (bytes.data ()),
-									bytes.size ()) == bytes.size () && candidate.IsOfflineSignature ();
+								return candidate.FromBuffer (
+										   reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size ())
+									== bytes.size ()
+									&& candidate.IsOfflineSignature ();
 							});
 					}
 				}
-				catch (const std::exception &) {}
+				catch (const std::exception &)
+				{
+				}
 				gate.lock ();
 				// A replacement may reuse both name and identity.
 				// Only the same admission can finish this read.
-				if (stopping || entry->revoked || std::none_of (entries.begin (), entries.end (),
-					[&] (const auto & item) { return item.second == entry; }) || !entry->running ()) continue;
+				if (stopping || entry->revoked
+					|| std::none_of (
+						entries.begin (), entries.end (), [&] (const auto & item) { return item.second == entry; })
+					|| !entry->running ())
+					continue;
 				auto destination = entry->destination.lock ();
 				if (!destination) continue;
 				bool accepted = false;
 				try
 				{
 					const auto active = destination->GetPrivateKeysSnapshot ();
-					accepted = parsed && (candidate.GetOfflineSignature () == active->GetOfflineSignature ()
-						|| destination->UpdateOfflineSignature (candidate));
+					accepted = parsed
+						&& (candidate.GetOfflineSignature () == active->GetOfflineSignature ()
+							|| destination->UpdateOfflineSignature (candidate));
 				}
-				catch (const std::exception &) {}
+				catch (const std::exception &)
+				{
+				}
 				if (!accepted && !entry->failed)
 					LogPrint (eLogWarning, "Clients: Offline renewal unavailable, retaining current authorization");
 				entry->failed = !accepted;
@@ -172,8 +181,8 @@ namespace client
 	};
 
 	template <typename Service>
-	void ClientContext::WatchOffline (const std::string & name, const std::string & leaf,
-		const std::shared_ptr<Service> & service)
+	void ClientContext::WatchOffline (
+		const std::string & name, const std::string & leaf, const std::shared_ptr<Service> & service)
 	{
 		// Called on successful installation under m_TunnelLifecycle.
 		m_Offline->entries.erase (name);
@@ -188,8 +197,10 @@ namespace client
 			const auto spec = i2p::data::ClassifyPrivateInput (leaf);
 			const bool delegated = i2p::data::RequiresArtifactStorage ();
 			if ((i2p::data::IsManagedLeaf (i2p::data::StorageArtifact::TunnelIdentity, leaf)
-				|| (!spec.kind && !delegated)) && !leaf.empty () && leaf.size () <= 255 && leaf != "." && leaf != ".."
-				&& leaf.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == leaf.npos)
+					|| (!spec.kind && !delegated))
+				&& !leaf.empty () && leaf.size () <= 255 && leaf != "." && leaf != ".."
+				&& leaf.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+					== leaf.npos)
 				entry->leaf = leaf;
 			entry->owner = service;
 			entry->destination = destination;
@@ -212,8 +223,8 @@ namespace client
 		}
 	}
 
-	template void ClientContext::WatchOffline<I2PServerTunnel> (const std::string &, const std::string &,
-		const std::shared_ptr<I2PServerTunnel> &);
+	template void ClientContext::WatchOffline<I2PServerTunnel> (
+		const std::string &, const std::string &, const std::shared_ptr<I2PServerTunnel> &);
 
 	void ClientContext::StopOfflineReader ()
 	{
@@ -319,8 +330,7 @@ namespace client
 
 	RuntimeServiceTransition ClientContext::StopSamRuntime (std::string & error)
 	{
-		if (!m_PublishedSamBridge.load (std::memory_order_acquire))
-			return RuntimeServiceTransition::AlreadyStopped;
+		if (!m_PublishedSamBridge.load (std::memory_order_acquire)) return RuntimeServiceTransition::AlreadyStopped;
 		if (!m_SamBridge)
 		{
 			m_PublishedSamBridge.store (nullptr, std::memory_order_release);
@@ -384,8 +394,7 @@ namespace client
 
 	RuntimeServiceTransition ClientContext::StopBobRuntime (std::string & error)
 	{
-		if (!m_PublishedBobChannel.load (std::memory_order_acquire))
-			return RuntimeServiceTransition::AlreadyStopped;
+		if (!m_PublishedBobChannel.load (std::memory_order_acquire)) return RuntimeServiceTransition::AlreadyStopped;
 		if (!m_BOBCommandChannel)
 		{
 			m_PublishedBobChannel.store (nullptr, std::memory_order_release);
@@ -439,8 +448,7 @@ namespace client
 			i2p::config::GetOption ("i2cp.authstrict", strict);
 			auto policy = requireAuth ? LocalClientAuth::Load (LocalClientAuth::Service::I2CP) : nullptr;
 			auto tls = requireTLS ? LocalClientTLS::Load (LocalClientTLS::Service::I2CP) : nullptr;
-			auto candidate = std::make_unique<I2CPServer> (
-				i2cpAddr, i2cpPort, singleThread, policy, strict, tls);
+			auto candidate = std::make_unique<I2CPServer> (i2cpAddr, i2cpPort, singleThread, policy, strict, tls);
 			candidate->Start ();
 			m_I2CPServer = std::move (candidate);
 			m_PublishedI2CPServer.store (m_I2CPServer.get (), std::memory_order_release);
@@ -459,8 +467,7 @@ namespace client
 
 	RuntimeServiceTransition ClientContext::StopI2CPRuntime (std::string & error)
 	{
-		if (!m_PublishedI2CPServer.load (std::memory_order_acquire))
-			return RuntimeServiceTransition::AlreadyStopped;
+		if (!m_PublishedI2CPServer.load (std::memory_order_acquire)) return RuntimeServiceTransition::AlreadyStopped;
 		if (!m_I2CPServer)
 		{
 			m_PublishedI2CPServer.store (nullptr, std::memory_order_release);
@@ -503,15 +510,10 @@ namespace client
 		}
 		switch (service)
 		{
-		case RuntimeService::Sam:
-			return enabled ? StartSamRuntime (error) : StopSamRuntime (error);
-		case RuntimeService::Bob:
-			return enabled ? StartBobRuntime (error) : StopBobRuntime (error);
-		case RuntimeService::I2CP:
-			return enabled ? StartI2CPRuntime (error) : StopI2CPRuntime (error);
-		default:
-			error = "invalid runtime service";
-			return RuntimeServiceTransition::Failed;
+		case RuntimeService::Sam: return enabled ? StartSamRuntime (error) : StopSamRuntime (error);
+		case RuntimeService::Bob: return enabled ? StartBobRuntime (error) : StopBobRuntime (error);
+		case RuntimeService::I2CP: return enabled ? StartI2CPRuntime (error) : StopI2CPRuntime (error);
+		default: error = "invalid runtime service"; return RuntimeServiceTransition::Failed;
 		}
 	}
 
@@ -529,8 +531,8 @@ namespace client
 			const auto stats
 				= i2p::stream::ConfigureStreamingGlobalBlacklist (blacklist, MakeLocalPeerResolver (m_AddressBook));
 			if (stats.invalidEntries)
-				LogPrint (eLogWarning, "Clients: ignored ", stats.invalidEntries,
-					" invalid streaming blacklist entries");
+				LogPrint (
+					eLogWarning, "Clients: ignored ", stats.invalidEntries, " invalid streaming blacklist entries");
 			if (stats.oversized)
 				LogPrint (eLogWarning, "Clients: streaming blacklist exceeds bounds; all peers denied");
 		}
@@ -680,7 +682,7 @@ namespace client
 		m_TunnelTypes.clear ();
 		{
 			std::lock_guard lock (m_ReportMutex);
-			m_Report = {};
+			m_Report = { };
 			m_Managed.clear ();
 			m_ManagedOwners.clear ();
 			m_ManagedState = ManagedState::Unloaded;
@@ -796,7 +798,7 @@ namespace client
 		// plaintext copy of credentials between reloads.
 		std::array<unsigned char, 32> SectionDigest (const boost::property_tree::ptree & section)
 		{
-			std::array<unsigned char, 32> digest {};
+			std::array<unsigned char, 32> digest { };
 			std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> md (EVP_MD_CTX_new (), EVP_MD_CTX_free);
 			if (!md || EVP_DigestInit_ex (md.get (), EVP_sha256 (), nullptr) != 1)
 				throw std::runtime_error ("Unable to compare tunnel configuration");
@@ -881,13 +883,14 @@ namespace client
 		}
 
 		// A reused destination must keep one publication policy.
-		void CheckStreamingProfile (const i2p::util::Mapping & options,
-			const std::shared_ptr<ClientDestination> & destination)
+		void CheckStreamingProfile (
+			const i2p::util::Mapping & options, const std::shared_ptr<ClientDestination> & destination)
 		{
 			if (destination && !destination->MatchesServiceRecords (options))
 				throw std::invalid_argument ("LeaseSet service records conflict with existing destination");
 			if (!options.Contains (I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE)) return;
-			const auto ceiling = i2p::stream::ParseStreamingMessageSize (options[I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE]);
+			const auto ceiling
+				= i2p::stream::ParseStreamingMessageSize (options[I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE]);
 			if (!destination || !ceiling || *ceiling != destination->GetStreamingMessageSize ())
 				throw std::invalid_argument ("Streaming payload profile conflicts with existing destination");
 		}
@@ -999,7 +1002,7 @@ namespace client
 			if (auto local = service->GetLocalDestination ())
 				info.offline = OfflineState (local->GetPrivateKeysSnapshot ()->OfflineExpiration (), now);
 		};
-		auto append = [&] <class T> (TunnelServiceInfo info, std::shared_ptr<T> service)
+		auto append = [&]<class T> (TunnelServiceInfo info, std::shared_ptr<T> service)
 		{
 			expiry (info, service);
 			// TicketedServices also verifies shared receiver groups.
@@ -1008,12 +1011,15 @@ namespace client
 			else
 				info.controllable = service->GetLocalDestination ()->GetRefCounter () == 1;
 			services.push_back ({ std::move (info), service, [service] (bool start)
-			{
-				if (start) service->Start ();
-				else if constexpr (std::is_same_v<T, I2PServerTunnel>) service->Stop (true);
-				else service->Stop ();
-				return service->IsRunning () == start;
-			} });
+				{
+					if (start)
+						service->Start ();
+					else if constexpr (std::is_same_v<T, I2PServerTunnel>)
+						service->Stop (true);
+					else
+						service->Stop ();
+					return service->IsRunning () == start;
+				} });
 			if constexpr (!std::is_base_of_v<I2PService, T>)
 			{
 				auto & member = services.back ();
@@ -1127,12 +1133,11 @@ namespace client
 				info.name = torrent->GetName ();
 				info.running = torrent->IsRunning ();
 				expiry (info, torrent);
-				services.push_back ({ std::move (info), torrent, {} });
+				services.push_back ({ std::move (info), torrent, { } });
 			}
 #endif
 		}
-		std::sort (services.begin (), services.end (),
-			[] (const ServiceAdapter & first, const ServiceAdapter & second)
+		std::sort (services.begin (), services.end (), [] (const ServiceAdapter & first, const ServiceAdapter & second)
 			{ return first.info.name < second.info.name; });
 		return services;
 	}
@@ -1148,7 +1153,7 @@ namespace client
 	{
 		std::string NewTunnelIdentifier ()
 		{
-			std::array<uint8_t, 16> random {};
+			std::array<uint8_t, 16> random { };
 			i2p::crypto::FillRandomBytes (random);
 			constexpr std::string_view hex = "0123456789abcdef";
 			std::string value;
@@ -1189,7 +1194,11 @@ namespace client
 			if (rows.size () == limit) break;
 			const auto pool = owner ? owner->GetTunnelPool () : nullptr;
 			if (!pool) continue;
-			if (offset) { --offset; continue; }
+			if (offset)
+			{
+				--offset;
+				continue;
+			}
 			const auto review = pool->Review (*owner);
 			std::string token;
 			auto oldest = m_PoolTickets.end ();
@@ -1197,28 +1206,29 @@ namespace client
 			{
 				const auto & item = it->second;
 				if (item.desired) continue;
-				if (item.key == key && item.generation == review.generation &&
-					item.owner.lock () == owner && item.pool.lock () == pool)
+				if (item.key == key && item.generation == review.generation && item.owner.lock () == owner
+					&& item.pool.lock () == pool)
 				{
 					token = it->first;
 					break;
 				}
-				if ((oldest == m_PoolTickets.end () || item.expires < oldest->second.expires) &&
-					std::none_of (rows.begin (), rows.end (), [&] (const auto & row) { return row.ticket == it->first; }))
+				if ((oldest == m_PoolTickets.end () || item.expires < oldest->second.expires)
+					&& std::none_of (
+						rows.begin (), rows.end (), [&] (const auto & row) { return row.ticket == it->first; }))
 					oldest = it;
 			}
 			if (token.empty ())
 			{
 				token = NewTunnelIdentifier ();
-				if (m_PoolTickets.contains (token)) return {};
+				if (m_PoolTickets.contains (token)) return { };
 				// Paging can retire old views, never pending edits.
 				if (m_PoolTickets.size () >= 256)
 				{
-					if (oldest == m_PoolTickets.end ()) return {};
+					if (oldest == m_PoolTickets.end ()) return { };
 					m_PoolTickets.erase (oldest);
 				}
-				m_PoolTickets.emplace (token, PoolTicket { key, owner, pool, review.generation,
-					now + std::chrono::seconds (120), std::nullopt });
+				m_PoolTickets.emplace (token,
+					PoolTicket { key, owner, pool, review.generation, now + std::chrono::seconds (120), std::nullopt });
 			}
 			rows.push_back ({ std::move (token), review.active, review.editable, review.shape });
 		}
@@ -1227,20 +1237,22 @@ namespace client
 
 	std::string ClientContext::PreviewPool (std::string_view ticket, i2p::tunnel::PoolShape desired)
 	{
-		if (!ManagedTunnel::ValidId (ticket) || !desired.Valid ()) return {};
+		if (!ManagedTunnel::ValidId (ticket) || !desired.Valid ()) return { };
 		std::lock_guard lock (m_DestinationsMutex);
 		const auto it = m_PoolTickets.find (ticket);
-		if (it == m_PoolTickets.end () || it->second.desired) return {};
+		if (it == m_PoolTickets.end () || it->second.desired) return { };
 		auto & record = it->second;
 		const auto owner = ResolvePoolLocked (record);
-		if (!owner) return {};
+		if (!owner) return { };
 		const auto review = owner->GetTunnelPool ()->Review (*owner);
-		if (!review.editable || review.generation != record.generation || desired == review.shape) return {};
+		if (!review.editable || review.generation != record.generation || desired == review.shape) return { };
 		const auto now = PoolClock::now ();
-		if (std::count_if (m_PoolTickets.begin (), m_PoolTickets.end (), [now] (const auto & item)
-			{ return item.second.desired && item.second.expires > now; }) >= 64) return {};
+		if (std::count_if (m_PoolTickets.begin (), m_PoolTickets.end (),
+				[now] (const auto & item) { return item.second.desired && item.second.expires > now; })
+			>= 64)
+			return { };
 		auto token = NewTunnelIdentifier ();
-		if (m_PoolTickets.contains (token)) return {};
+		if (m_PoolTickets.contains (token)) return { };
 		auto prepared = record;
 		prepared.expires = now + std::chrono::seconds (120);
 		prepared.desired = desired;
@@ -1263,7 +1275,7 @@ namespace client
 
 	std::vector<ClientContext::ServiceAdapter> ClientContext::TicketedServices ()
 	{
-		if (m_Offline->stopping) return {};
+		if (m_Offline->stopping) return { };
 		auto services = CollectServices (true);
 		std::map<ClientDestination *, std::vector<ServiceAdapter *>> groups;
 		for (auto & service : services)
@@ -1275,20 +1287,20 @@ namespace client
 			bool safe = members.size () <= 16 && owner->GetRefCounter () == static_cast<int> (members.size ());
 			std::set<uint16_t> ports;
 			for (auto service : members)
-				if ((members.size () > 1 && !service->port) || !ports.insert (service->port).second)
-					safe = false;
+				if ((members.size () > 1 && !service->port) || !ports.insert (service->port).second) safe = false;
 			// Invalidate every sibling when even one socket,
 			// member or external reference changed since review.
-			const bool renew = std::any_of (members.begin (), members.end (), [&] (const auto * service)
-			{
-				auto old = m_ServiceTickets.find (service->info.name);
-				if (old == m_ServiceTickets.end ()) return true;
-				const auto & ticket = old->second;
-				return !ticket.Matches (service->owner, service->info.running)
-					|| ticket.udp.lock () != service->udp || ticket.members != members.size ()
-					|| ticket.controllable != safe || ticket.generation.owner_before (service->generation)
-					|| service->generation.owner_before (ticket.generation);
-			});
+			const bool renew = std::any_of (members.begin (), members.end (),
+				[&] (const auto * service)
+				{
+					auto old = m_ServiceTickets.find (service->info.name);
+					if (old == m_ServiceTickets.end ()) return true;
+					const auto & ticket = old->second;
+					return !ticket.Matches (service->owner, service->info.running) || ticket.udp.lock () != service->udp
+						|| ticket.members != members.size () || ticket.controllable != safe
+						|| ticket.generation.owner_before (service->generation)
+						|| service->generation.owner_before (ticket.generation);
+				});
 			for (auto service : members)
 			{
 				service->info.controllable = safe;
@@ -1306,10 +1318,14 @@ namespace client
 			// reusing the opaque identifier for this generation.
 			if (!service.renew && old != m_ServiceTickets.end () && old->second.Matches (service.owner, info.running))
 				info.ticket = old->second.token;
-			else info.ticket = NewTunnelIdentifier ();
-			if (!tokens.emplace (info.ticket).second ||
-				!current.emplace (info.name, ServiceTicket { service.owner, info.running, info.ticket,
-					service.udp, service.generation, service.members, info.controllable }).second)
+			else
+				info.ticket = NewTunnelIdentifier ();
+			if (!tokens.emplace (info.ticket).second
+				|| !current
+					.emplace (info.name,
+						ServiceTicket { service.owner, info.running, info.ticket, service.udp, service.generation,
+							service.members, info.controllable })
+					.second)
 				throw std::logic_error ("Ambiguous service inventory");
 		}
 		m_ServiceTickets.swap (current);
@@ -1324,32 +1340,33 @@ namespace client
 		return rows;
 	}
 
-	std::string ClientContext::HTTPAgentState (std::string_view target, std::string_view route,
-		std::string_view profile)
+	std::string ClientContext::HTTPAgentState (
+		std::string_view target, std::string_view route, std::string_view profile)
 	{
 		const bool global = target == "main";
 		if ((global && !route.empty ()) || (!global && !ManagedTunnel::ValidId (target))
 			|| (route.empty () != profile.empty ()) || (!route.empty () && route != "i2p" && route != "exit"))
-			return {};
+			return { };
 		std::lock_guard lifecycle (m_TunnelLifecycle);
-		if (m_Offline->stopping) return {};
+		if (m_Offline->stopping) return { };
 		std::lock_guard registry (m_ProxyMutex);
 		auto inspect = [&] (const auto & service, ServiceTicket & record) -> std::string
 		{
 			auto proxy = std::dynamic_pointer_cast<i2p::proxy::HTTPProxy> (service);
-			if (!proxy || proxy->IsConnectOnly () || !record.Matches (service, proxy->IsRunning ())) return {};
+			if (!proxy || proxy->IsConnectOnly () || !record.Matches (service, proxy->IsRunning ())) return { };
 			if (!route.empty ())
 			{
-				if (!proxy->SelectUserAgent (route == "i2p", profile)) return {};
-				record = ServiceTicket {};
+				if (!proxy->SelectUserAgent (route == "i2p", profile)) return { };
+				record = ServiceTicket { };
 				return "ok";
 			}
 			const auto policy = proxy->UserAgents ();
-			return record.token + "|" + std::string (policy.Profile (true)) + "|" + std::string (policy.Profile (false));
+			return record.token + "|" + std::string (policy.Profile (true)) + "|"
+				+ std::string (policy.Profile (false));
 		};
 		if (global)
 		{
-			if (!m_HttpProxy) return {};
+			if (!m_HttpProxy) return { };
 			const bool active = m_HttpProxy->IsRunning ();
 			if (!m_DefaultHTTPTicket.Matches (m_HttpProxy, active))
 				m_DefaultHTTPTicket = ServiceTicket { m_HttpProxy, active, NewTunnelIdentifier () };
@@ -1360,36 +1377,35 @@ namespace client
 		{
 			if (!service) continue;
 			auto it = m_ServiceTickets.find (service->GetName ());
-			if (it != m_ServiceTickets.end () && it->second.token == target)
-				return inspect (service, it->second);
+			if (it != m_ServiceTickets.end () && it->second.token == target) return inspect (service, it->second);
 		}
-		return {};
+		return { };
 	}
 
 	std::string ClientContext::HTTPCompressionState (std::string_view target, std::optional<bool> edit)
 	{
 		const bool global = target == "main";
-		if ((global && edit) || (!global && !ManagedTunnel::ValidId (target))) return {};
+		if ((global && edit) || (!global && !ManagedTunnel::ValidId (target))) return { };
 		std::lock_guard lifecycle (m_TunnelLifecycle);
-		if (m_Offline->stopping) return {};
+		if (m_Offline->stopping) return { };
 		std::lock_guard registry (m_ProxyMutex);
 		auto inspect = [&] (const auto & service, ServiceTicket & record) -> std::string
 		{
-			if (!service || !record.Matches (service, service->IsRunning ())) return {};
+			if (!service || !record.Matches (service, service->IsRunning ())) return { };
 			const auto stats = service->HTTPCompression ();
-			if (!stats) return {};
+			if (!stats) return { };
 			if (edit)
 			{
-				if (!service->SetHTTPCompression (*edit)) return {};
-				record = ServiceTicket {};
+				if (!service->SetHTTPCompression (*edit)) return { };
+				record = ServiceTicket { };
 				return "ok";
 			}
-			return record.token + (stats->enabled.load () ? "|1|" : "|0|")
-				+ std::to_string (stats->plain.load ()) + "|" + std::to_string (stats->encoded.load ());
+			return record.token + (stats->enabled.load () ? "|1|" : "|0|") + std::to_string (stats->plain.load ()) + "|"
+				+ std::to_string (stats->encoded.load ());
 		};
 		if (global)
 		{
-			if (!m_HttpProxy) return {};
+			if (!m_HttpProxy) return { };
 			const bool active = m_HttpProxy->IsRunning ();
 			if (!m_DefaultHTTPTicket.Matches (m_HttpProxy, active))
 				m_DefaultHTTPTicket = ServiceTicket { m_HttpProxy, active, NewTunnelIdentifier () };
@@ -1402,10 +1418,9 @@ namespace client
 			{
 				if (!service) continue;
 				auto it = m_ServiceTickets.find (service->GetName ());
-				if (it != m_ServiceTickets.end () && it->second.token == target)
-					return inspect (service, it->second);
+				if (it != m_ServiceTickets.end () && it->second.token == target) return inspect (service, it->second);
 			}
-			return {};
+			return { };
 		};
 		auto result = find (m_ClientTunnels);
 		return result.empty () ? find (m_ServerTunnels) : result;
@@ -1413,7 +1428,7 @@ namespace client
 
 	std::shared_ptr<I2PClientTunnel> ClientContext::FindTLSListener (std::string_view ticket)
 	{
-		if (!ManagedTunnel::ValidId (ticket) || m_Offline->stopping) return {};
+		if (!ManagedTunnel::ValidId (ticket) || m_Offline->stopping) return { };
 		for (const auto & [endpoint, service] : GetClientTunnelsSnapshot ())
 		{
 			if (!service) continue;
@@ -1424,39 +1439,46 @@ namespace client
 			auto tunnel = std::dynamic_pointer_cast<I2PClientTunnel> (service);
 			if (tunnel && tunnel->ListenerTLS ()) return tunnel;
 		}
-		return {};
+		return { };
 	}
 
 	i2p::data::TrustEntry ClientContext::ListenerCertificate (std::string_view ticket)
 	{
 		std::lock_guard lifecycle (m_TunnelLifecycle);
 		if (auto tunnel = FindTLSListener (ticket)) return tunnel->ListenerTLS ()->Certificate ();
-		return {};
+		return { };
 	}
 
 	std::string ClientContext::PreviewListenerTLS (std::string_view ticket)
 	{
 		std::lock_guard lifecycle (m_TunnelLifecycle);
 		const auto tunnel = FindTLSListener (ticket);
-		if (!tunnel || !tunnel->IsRunning ()) return {};
+		if (!tunnel || !tunnel->IsRunning ()) return { };
 		const auto now = std::chrono::steady_clock::now ();
-		std::erase_if (m_TLSReviews, [now] (const auto & entry)
-			{ return entry.second.expires <= now || entry.second.identity.expired (); });
-		if (m_TLSReviews.size () >= 16) return {};
+		std::erase_if (m_TLSReviews,
+			[now] (const auto & entry) { return entry.second.expires <= now || entry.second.identity.expired (); });
+		if (m_TLSReviews.size () >= 16) return { };
 		try
 		{
 			auto current = tunnel->ListenerTLS ();
 			auto candidate = TunnelListenerTLS::Load ();
-			if (!current || !candidate || current->ChainStamp () == candidate->ChainStamp ()) return {};
+			if (!current || !candidate || current->ChainStamp () == candidate->ChainStamp ()) return { };
 			const auto leaf = candidate->Certificate ();
-			if (!leaf.current || leaf.fingerprint.size () != 64) return {};
+			if (!leaf.current || leaf.fingerprint.size () != 64) return { };
 			const auto token = NewTunnelIdentifier ();
 			auto response = token + leaf.fingerprint;
-			if (!m_TLSReviews.emplace (token, TLSReview { std::string (ticket), current,
-				candidate->ChainStamp (), now + std::chrono::seconds (120) }).second) return {};
+			if (!m_TLSReviews
+					.emplace (token,
+						TLSReview {
+							std::string (ticket), current, candidate->ChainStamp (), now + std::chrono::seconds (120) })
+					.second)
+				return { };
 			return response;
 		}
-		catch (const std::exception &) { return {}; }
+		catch (const std::exception &)
+		{
+			return { };
+		}
 	}
 
 	bool ClientContext::ApplyListenerTLS (std::string_view review)
@@ -1476,19 +1498,23 @@ namespace client
 			const auto ticket = m_ServiceTickets.find (tunnel->GetName ());
 			if (ticket == m_ServiceTickets.end () || ticket->second.token != item.service) return false;
 			auto candidate = TunnelListenerTLS::Load ();
-			if (!candidate || candidate->ChainStamp () != item.chain ||
-				item.expires <= std::chrono::steady_clock::now () ||
-				!tunnel->RotateListenerTLS (std::move (expected), std::move (candidate))) return false;
+			if (!candidate || candidate->ChainStamp () != item.chain
+				|| item.expires <= std::chrono::steady_clock::now ()
+				|| !tunnel->RotateListenerTLS (std::move (expected), std::move (candidate)))
+				return false;
 			m_ServiceTickets.erase (ticket);
 			return true;
 		}
-		catch (const std::exception &) { return false; }
+		catch (const std::exception &)
+		{
+			return false;
+		}
 	}
 
 	std::string ClientContext::BackendTLSStatus (std::string_view ticket)
 	{
 		std::lock_guard lifecycle (m_TunnelLifecycle);
-		if (!ManagedTunnel::ValidId (ticket)) return {};
+		if (!ManagedTunnel::ValidId (ticket)) return { };
 		for (const auto & [endpoint, tunnel] : GetServerTunnelsSnapshot ())
 		{
 			if (!tunnel) continue;
@@ -1499,30 +1525,32 @@ namespace client
 			auto status = tunnel->BackendTLS ();
 			return status ? status->Snapshot () : "backend|off|idle";
 		}
-		return {};
+		return { };
 	}
 
 	std::string ClientContext::OfflineStatus (std::string_view ticket, bool refresh)
 	{
 		std::lock_guard gate (m_TunnelLifecycle);
-		if (!ManagedTunnel::ValidId (ticket)) return {};
+		if (!ManagedTunnel::ValidId (ticket)) return { };
 		for (const auto & service : CollectServices (true))
 		{
 			const auto found = m_ServiceTickets.find (service.info.name);
 			if (found == m_ServiceTickets.end () || found->second.token != ticket
-				|| !found->second.Matches (service.owner, service.info.running)) continue;
+				|| !found->second.Matches (service.owner, service.info.running))
+				continue;
 			if (!refresh) return service.info.offline;
 			const auto item = m_Offline->entries.find (service.info.name);
-			if (item == m_Offline->entries.end ()) return {};
+			if (item == m_Offline->entries.end ()) return { };
 			const auto & entry = item->second;
 			if (entry->owner.owner_before (service.owner) || service.owner.owner_before (entry->owner)
 				|| entry->owner.lock () != service.owner || !service.info.running || entry->leaf.empty ()
-				|| entry->destination.expired ()) return {};
+				|| entry->destination.expired ())
+				return { };
 			entry->next = entry->earliest;
 			m_Offline->wake.notify_one ();
 			return service.info.offline;
 		}
-		return {};
+		return { };
 	}
 
 	bool ClientContext::SetTunnelState (std::string_view ticket, bool start)
@@ -1532,21 +1560,21 @@ namespace client
 
 	std::string ClientContext::ApplyTunnelBatch (std::span<const std::string_view> tickets, TunnelAction action)
 	{
-		if (tickets.empty () || tickets.size () > 16 ||
-			(action != TunnelAction::Start && action != TunnelAction::Stop && action != TunnelAction::Restart))
-			return {};
+		if (tickets.empty () || tickets.size () > 16
+			|| (action != TunnelAction::Start && action != TunnelAction::Stop && action != TunnelAction::Restart))
+			return { };
 		for (size_t i = 0; i < tickets.size (); ++i)
 		{
-			if (!ManagedTunnel::ValidId (tickets[i])) return {};
+			if (!ManagedTunnel::ValidId (tickets[i])) return { };
 			for (size_t j = 0; j < i; ++j)
-				if (tickets[j] == tickets[i]) return {};
+				if (tickets[j] == tickets[i]) return { };
 		}
 		std::lock_guard lifecycle (m_TunnelLifecycle);
 		auto services = TicketedServices ();
 		std::string result (tickets.size (), 's');
 		// Freeze group admission before mutating the first socket.
 		// Reload and retirement use the same lifecycle barrier.
-		std::array<ServiceAdapter *, 16> admitted {};
+		std::array<ServiceAdapter *, 16> admitted { };
 		for (size_t i = 0; i < tickets.size (); ++i)
 		{
 			auto found = std::find_if (services.begin (), services.end (),
@@ -1554,11 +1582,12 @@ namespace client
 			if (found == services.end () || !found->info.controllable || !found->set) continue;
 			if (found->udp && found->members > 1)
 			{
-				const auto missing = std::any_of (services.begin (), services.end (), [&] (const auto & item)
-				{
-					return item.udp == found->udp &&
-						std::find (tickets.begin (), tickets.end (), item.info.ticket) == tickets.end ();
-				});
+				const auto missing = std::any_of (services.begin (), services.end (),
+					[&] (const auto & item)
+					{
+						return item.udp == found->udp
+							&& std::find (tickets.begin (), tickets.end (), item.info.ticket) == tickets.end ();
+					});
 				if (missing) continue;
 			}
 			if (found->info.running != (action == TunnelAction::Start)) admitted[i] = &*found;
@@ -1577,7 +1606,9 @@ namespace client
 				if (action == TunnelAction::Restart && !found->set (false)) continue;
 				if (found->set (action != TunnelAction::Stop)) result[i] = 'a';
 			}
-			catch (const std::exception &) { }
+			catch (const std::exception &)
+			{
+			}
 		}
 		return result;
 	}
@@ -1750,10 +1781,12 @@ namespace client
 		if (i2p::data::IsManagedLeaf (i2p::data::StorageArtifact::TunnelIdentity, filename))
 		{
 			const std::string leaf (filename);
-			return ReadPrivateLeaf (leaf.c_str (), 4096, [&] (std::string_view bytes)
-			{
-				return keys.FromBuffer (reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size ()) == bytes.size ();
-			});
+			return ReadPrivateLeaf (leaf.c_str (), 4096,
+				[&] (std::string_view bytes)
+				{
+					return keys.FromBuffer (reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size ())
+						== bytes.size ();
+				});
 		}
 		if (UsesTransientTunnelKeys (filename))
 		{
@@ -1808,7 +1841,8 @@ namespace client
 			std::vector<uint8_t> buf (len);
 			auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (buf.data (), buf.size ()); });
 			len = keys.ToBuffer (buf.data (), len);
-			if (!len || len != buf.size () || !i2p::fs::AtomicWritePrivate (
+			if (!len || len != buf.size ()
+				|| !i2p::fs::AtomicWritePrivate (
 					fullPath, std::string_view (reinterpret_cast<const char *> (buf.data ()), len)))
 			{
 				LogPrint (eLogCritical, "Clients: Unable to persist private keys file");
@@ -2059,8 +2093,7 @@ namespace client
 			options.Insert (I2CP_PARAM_STREAMING_LIMIT_ACTION, *value);
 		if (auto value = readRaw (I2CP_PARAM_ENABLE_ACCESS_LIST))
 			options.Insert (I2CP_PARAM_ENABLE_ACCESS_LIST, *value);
-		if (auto value = readRaw (I2CP_PARAM_ENABLE_BLACKLIST))
-			options.Insert (I2CP_PARAM_ENABLE_BLACKLIST, *value);
+		if (auto value = readRaw (I2CP_PARAM_ENABLE_BLACKLIST)) options.Insert (I2CP_PARAM_ENABLE_BLACKLIST, *value);
 		if (auto value = readRaw (I2CP_PARAM_ACCESS_LIST))
 			options.Insert (I2CP_PARAM_ACCESS_LIST,
 				i2p::stream::CanonicalizeStreamingPeerList (*value, MakeLocalPeerResolver (m_AddressBook)));
@@ -2161,8 +2194,7 @@ namespace client
 				i2p::stream::CanonicalizeStreamingPeerList (value, MakeLocalPeerResolver (m_AddressBook)));
 	}
 
-	IRCServerOptions ClientContext::ReadIRCServerOptions (
-		const boost::property_tree::ptree & section) const
+	IRCServerOptions ClientContext::ReadIRCServerOptions (const boost::property_tree::ptree & section) const
 	{
 		using Path = boost::property_tree::ptree::path_type;
 		auto option = [&section] (const char * name) -> std::optional<std::string>
@@ -2179,22 +2211,17 @@ namespace client
 			if (!ParseIRCServerMethod (*value, options.method))
 				throw std::invalid_argument ("Invalid IRC server method");
 		}
-		const std::string legacyPassword
-			= section.get<std::string> (Path (I2P_SERVER_TUNNEL_WEBIRC_PASSWORD, '/'), "");
+		const std::string legacyPassword = section.get<std::string> (Path (I2P_SERVER_TUNNEL_WEBIRC_PASSWORD, '/'), "");
 		if (auto value = option (I2P_SERVER_TUNNEL_IRCSERVER_WEBIRC_PASSWORD))
 			options.webircPassword = *value;
 		else
 			options.webircPassword = legacyPassword;
 		// Preserve the historical tunnel option: a nonempty webircpassword
 		// selected WEBIRC unless the new method option is explicit.
-		if (!methodSpecified && !legacyPassword.empty ())
-			options.method = IRCServerMethod::eWebirc;
-		if (auto value = option (I2P_SERVER_TUNNEL_IRCSERVER_CLOAK_KEY))
-			options.cloakKey = *value;
-		if (auto value = option (I2P_SERVER_TUNNEL_IRCSERVER_FAKE_HOSTNAME))
-			options.fakeHostname = *value;
-		if (auto value = option (I2P_SERVER_TUNNEL_IRCSERVER_WEBIRC_SPOOF_IP))
-			options.webircSpoofIP = *value;
+		if (!methodSpecified && !legacyPassword.empty ()) options.method = IRCServerMethod::eWebirc;
+		if (auto value = option (I2P_SERVER_TUNNEL_IRCSERVER_CLOAK_KEY)) options.cloakKey = *value;
+		if (auto value = option (I2P_SERVER_TUNNEL_IRCSERVER_FAKE_HOSTNAME)) options.fakeHostname = *value;
+		if (auto value = option (I2P_SERVER_TUNNEL_IRCSERVER_WEBIRC_SPOOF_IP)) options.webircSpoofIP = *value;
 		std::string error;
 		if (!ValidateIRCServerOptions (options, error)) throw std::invalid_argument (error);
 		return options;
@@ -2225,34 +2252,35 @@ namespace client
 			if (profile.Listener () && profile.kind != I2P_TUNNELS_SECTION_TYPE_BIDIR) return true;
 			// A browser or local control client cannot publish an
 			// arbitrary loopback service through the router.
-			return ReadPrivateLeaf ("managed-server-ports", 1024, [&] (std::string_view ports)
-			{
-				const auto selected = std::to_string (profile.port);
-				bool allowed = false;
-				while (!ports.empty ())
+			return ReadPrivateLeaf ("managed-server-ports", 1024,
+				[&] (std::string_view ports)
 				{
-					const auto end = ports.find ('\n');
-					const auto line = ports.substr (0, end);
-					if (line.empty () || line.size () > 5 || line.find_first_not_of ("0123456789") != line.npos)
-						return false;
-					if (line == selected) allowed = true;
-					if (end == ports.npos) break;
-					ports.remove_prefix (end + 1);
-				}
-				return allowed;
-			});
+					const auto selected = std::to_string (profile.port);
+					bool allowed = false;
+					while (!ports.empty ())
+					{
+						const auto end = ports.find ('\n');
+						const auto line = ports.substr (0, end);
+						if (line.empty () || line.size () > 5 || line.find_first_not_of ("0123456789") != line.npos)
+							return false;
+						if (line == selected) allowed = true;
+						if (end == ports.npos) break;
+						ports.remove_prefix (end + 1);
+					}
+					return allowed;
+				});
 		}
 
 		bool CreateManagedIdentity (const ManagedTunnel & profile)
 		{
 			auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
 				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
-			std::array<uint8_t, 4096> bytes {};
+			std::array<uint8_t, 4096> bytes { };
 			auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (bytes.data (), bytes.size ()); });
 			const auto len = keys.GetFullLen ();
 			if (!len || len > bytes.size () || keys.ToBuffer (bytes.data (), bytes.size ()) != len) return false;
-			return i2p::data::WriteArtifact (i2p::data::StorageArtifact::TunnelIdentity,
-				IdentityLeaf (profile), { bytes.data (), len });
+			return i2p::data::WriteArtifact (
+				i2p::data::StorageArtifact::TunnelIdentity, IdentityLeaf (profile), { bytes.data (), len });
 		}
 
 		bool StoreManaged (const ManagedTunnel & profile, std::string_view data)
@@ -2289,12 +2317,12 @@ namespace client
 			{
 				const auto file = entry.path ().filename ().string ();
 				if (!i2p::data::IsManagedLeaf (i2p::data::StorageArtifact::TunnelProfile, file)) continue;
-				const auto record = ReadPrivateLeaf (file.c_str (), 1024,
-					[] (std::string_view data) { return std::string (data); });
+				const auto record
+					= ReadPrivateLeaf (file.c_str (), 1024, [] (std::string_view data) { return std::string (data); });
 				if (record == "retired-v1") continue;
 				auto profile = ManagedTunnel::Parse (record);
-				if (!profile || !profile->revision || ProfileLeaf (*profile) != file ||
-					profiles.size () >= 128 || !profiles.emplace (profile->name, *profile).second)
+				if (!profile || !profile->revision || ProfileLeaf (*profile) != file || profiles.size () >= 128
+					|| !profiles.emplace (profile->name, *profile).second)
 					throw std::runtime_error ("Invalid managed tunnel profile");
 			}
 			std::lock_guard lock (m_ReportMutex);
@@ -2319,23 +2347,23 @@ namespace client
 			const bool create = profile->revision == 0;
 			if (create)
 			{
-				if (prior != m_Managed.end () || m_Managed.size () >= 128 ||
-					m_ServiceNames.Contains (profile->name) || m_ActiveSections.contains (profile->name)) return false;
+				if (prior != m_Managed.end () || m_Managed.size () >= 128 || m_ServiceNames.Contains (profile->name)
+					|| m_ActiveSections.contains (profile->name))
+					return false;
 				profile->id = NewTunnelIdentifier ();
 				for (const auto & leaf : { ProfileLeaf (*profile), IdentityLeaf (*profile) })
-					if (std::filesystem::symlink_status (i2p::fs::DataDirPath (leaf)).type () !=
-						std::filesystem::file_type::not_found) return false;
+					if (std::filesystem::symlink_status (i2p::fs::DataDirPath (leaf)).type ()
+						!= std::filesystem::file_type::not_found)
+						return false;
 			}
 			else
 			{
-				if (prior == m_Managed.end () || prior->second.id != profile->id ||
-					prior->second.revision != profile->revision || prior->second.kind != profile->kind ||
-					prior->second.dedicated != profile->dedicated ||
-					(prior->second.extended && !profile->extended) ||
-					(prior->second.publication && !profile->publication) ||
-					(prior->second.idle && !profile->idle) ||
-					profile->revision == std::numeric_limits<int32_t>::max () ||
-					!MatchesManagedFile (prior->second)) return false;
+				if (prior == m_Managed.end () || prior->second.id != profile->id
+					|| prior->second.revision != profile->revision || prior->second.kind != profile->kind
+					|| prior->second.dedicated != profile->dedicated || (prior->second.extended && !profile->extended)
+					|| (prior->second.publication && !profile->publication) || (prior->second.idle && !profile->idle)
+					|| profile->revision == std::numeric_limits<int32_t>::max () || !MatchesManagedFile (prior->second))
+					return false;
 			}
 			for (const auto & [name, other] : m_Managed)
 			{
@@ -2345,9 +2373,11 @@ namespace client
 				const auto listener = profile->Listener ();
 				const auto sibling = other.Listener ();
 				if ((listener && (listener == sibling || listener == other.port))
-					|| (sibling && sibling == profile->port)) return false;
-				if (profile->kind == I2P_TUNNELS_SECTION_TYPE_STREAMR_SERVER &&
-					other.kind == profile->kind && other.port == profile->port) return false;
+					|| (sibling && sibling == profile->port))
+					return false;
+				if (profile->kind == I2P_TUNNELS_SECTION_TYPE_STREAMR_SERVER && other.kind == profile->kind
+					&& other.port == profile->port)
+					return false;
 			}
 			++profile->revision;
 			if (!ManagedTunnel::Parse (profile->Encode ())) return false;
@@ -2362,12 +2392,15 @@ namespace client
 			if (!StoreManaged (*profile, profile->Encode ())) return false;
 			std::lock_guard lock (m_ReportMutex);
 			m_Managed.swap (next);
-			m_Report = {};
+			m_Report = { };
 			m_PreviewSections.clear ();
 			m_ManagedState = ManagedState::Ready;
 			return true;
 		}
-		catch (const std::exception &) { return false; }
+		catch (const std::exception &)
+		{
+			return false;
+		}
 	}
 
 	bool ClientContext::RetireManagedProfile (std::string_view record)
@@ -2380,8 +2413,8 @@ namespace client
 			if (!profile || !profile->revision) return false;
 			const auto & name = profile->name;
 			const auto current = m_Managed.find (name);
-			if (current == m_Managed.end () || current->second.Encode () != record ||
-				!MatchesManagedFile (*profile)) return false;
+			if (current == m_Managed.end () || current->second.Encode () != record || !MatchesManagedFile (*profile))
+				return false;
 			const auto owner = m_ManagedOwners.find (name);
 			if (owner != m_ManagedOwners.end () && owner->second != profile->id) return false;
 
@@ -2392,18 +2425,28 @@ namespace client
 			{
 				std::lock_guard lock (m_ReportMutex);
 				m_PreviewSections.clear ();
-				m_Report = {};
+				m_Report = { };
 			}
 			bool acknowledged = false;
-			try { acknowledged = StoreManaged (*profile, "retired-v1"); }
-			catch (const std::exception &) { }
+			try
+			{
+				acknowledged = StoreManaged (*profile, "retired-v1");
+			}
+			catch (const std::exception &)
+			{
+			}
 			if (!acknowledged)
 			{
 				// The rename may have completed. Only an exact
 				// read through the configured backend justifies
 				// keeping this revision active. Never replay.
-				try { if (MatchesManagedFile (*profile)) return false; }
-				catch (const std::exception &) { }
+				try
+				{
+					if (MatchesManagedFile (*profile)) return false;
+				}
+				catch (const std::exception &)
+				{
+				}
 			}
 			{
 				std::lock_guard lock (m_ReportMutex);
@@ -2439,7 +2482,10 @@ namespace client
 			if (acknowledged) m_ManagedState = ManagedState::Ready;
 			return acknowledged;
 		}
-		catch (const std::exception &) { return false; }
+		catch (const std::exception &)
+		{
+			return false;
+		}
 	}
 
 	boost::property_tree::ptree ClientContext::ManagedSections () const
@@ -2477,8 +2523,7 @@ namespace client
 					fields.put (Path (I2P_CLIENT_TUNNEL_CLOSE_IDLE_TIME, '/'), profile.idle->suspendSeconds * 1000ULL);
 				}
 				const auto options = profile.ServerOptions ();
-				for (const auto & [key, value] : options.GetOptions ())
-					fields.put (Path (key, '/'), value);
+				for (const auto & [key, value] : options.GetOptions ()) fields.put (Path (key, '/'), value);
 				fields.put (Path (I2CP_PARAM_INBOUND_TUNNEL_LENGTH, '/'), profile.pool.inboundHops);
 				fields.put (Path (I2CP_PARAM_OUTBOUND_TUNNEL_LENGTH, '/'), profile.pool.outboundHops);
 				fields.put (Path (I2CP_PARAM_INBOUND_TUNNELS_QUANTITY, '/'), profile.pool.inboundQuantity);
@@ -2502,15 +2547,16 @@ namespace client
 	{
 		// Import once per reload. The expanded bytes are part of
 		// both the preview digest and the applied section snapshot.
-		bool ExpandTunnelFilter (boost::property_tree::ptree & section,
-			std::optional<std::string> & list, size_t & budget)
+		bool ExpandTunnelFilter (
+			boost::property_tree::ptree & section, std::optional<std::string> & list, size_t & budget)
 		{
 			auto filter = section.get_optional<std::string> (I2P_SERVER_TUNNEL_FILTER_DEFINITION);
 			if (!filter || !filter->starts_with ("java-v1:")
-				|| filter->find (" file tunnel-filter.b32") == filter->npos) return true;
+				|| filter->find (" file tunnel-filter.b32") == filter->npos)
+				return true;
 			if (!list)
-				list = ReadPrivateLeaf ("tunnel-filter.b32", 16384,
-					[] (std::string_view input) { return std::string (input); });
+				list = ReadPrivateLeaf (
+					"tunnel-filter.b32", 16384, [] (std::string_view input) { return std::string (input); });
 			const auto before = filter->size ();
 			if (!FilterDefinition::ImportList (*filter, *list)) return false;
 			const auto growth = filter->size () > before ? filter->size () - before : 0;
@@ -2532,7 +2578,7 @@ namespace client
 		{
 			std::lock_guard lock (m_ReportMutex);
 			if (expected && (!m_Report.preview || expected != m_Report.ticket)) return false;
-			m_Report = {};
+			m_Report = { };
 			reviewed.swap (m_PreviewSections);
 		}
 		int numClientTunnels = 0, numServerTunnels = 0;
@@ -2565,7 +2611,8 @@ namespace client
 					sources.push_back (it);
 				}
 			}
-			else if (reload) return false;
+			else if (reload)
+				return false;
 		}
 
 		if (reload)
@@ -2592,7 +2639,8 @@ namespace client
 					for (auto & section : snapshot[i])
 					{
 						if (!ExpandTunnelFilter (section.second, list, budget)) return false;
-						const auto filter = section.second.get_optional<std::string> (I2P_SERVER_TUNNEL_FILTER_DEFINITION);
+						const auto filter
+							= section.second.get_optional<std::string> (I2P_SERVER_TUNNEL_FILTER_DEFINITION);
 						std::string error;
 						if (filter && (filter->empty () || !FilterDefinition::Parse (*filter, error))) return false;
 					}
@@ -2600,7 +2648,10 @@ namespace client
 				snapshot.push_back (ManagedSections ());
 				sources.emplace_back ("managed");
 			}
-			catch (const std::exception &) { return false; }
+			catch (const std::exception &)
+			{
+				return false;
+			}
 			Sections desired;
 			TunnelReloadReport report;
 			try
@@ -2608,8 +2659,8 @@ namespace client
 				for (const auto & file : snapshot)
 					for (const auto & section : file)
 					{
-						const auto type = NormalizeTunnelSectionType (
-							section.second.get<std::string> (I2P_TUNNELS_SECTION_TYPE));
+						const auto type
+							= NormalizeTunnelSectionType (section.second.get<std::string> (I2P_TUNNELS_SECTION_TYPE));
 						const auto name = MakeTunnelServiceName (
 							section.second.get<std::string> (I2P_TUNNEL_NAME, ""), section.first, type, "");
 						if (!IsValidTunnelServiceName (name) || desired.size () >= 1024) return false;
@@ -2622,8 +2673,10 @@ namespace client
 						if (!desired.emplace (name, stamp).second) return false;
 						const auto current = m_ActiveSections.find (name);
 						const auto action = current == m_ActiveSections.end () ? TunnelChange::Add
-							: current->second.Matches (stamp) && !section.second.count ("sslca") && !section.second.count ("listentls")
-								? TunnelChange::Keep : TunnelChange::Replace;
+							: current->second.Matches (stamp) && !section.second.count ("sslca")
+								&& !section.second.count ("listentls")
+							? TunnelChange::Keep
+							: TunnelChange::Replace;
 						report.entries.emplace (name, action);
 					}
 				for (const auto & [name, stamp] : m_ActiveSections)
@@ -2633,13 +2686,15 @@ namespace client
 						report.entries.emplace (name, TunnelChange::Remove);
 					}
 			}
-			catch (const std::exception &) { return false; }
+			catch (const std::exception &)
+			{
+				return false;
+			}
 			if (expected && reviewed != desired) return false;
 			if (preview)
 			{
 				if (m_NextPreview == std::numeric_limits<int32_t>::max ()) return false;
-				if (!m_NextPreview)
-					m_NextPreview = static_cast<int32_t> (i2p::crypto::RandomBelow (1U << 30));
+				if (!m_NextPreview) m_NextPreview = static_cast<int32_t> (i2p::crypto::RandomBelow (1U << 30));
 				report.ticket = ++m_NextPreview;
 				report.preview = true;
 				m_PreviewSections = std::move (desired);
@@ -2651,7 +2706,8 @@ namespace client
 			if (preview) return true;
 			m_ServiceNames.Clear ();
 			for (size_t i = 0; i < sources.size (); ++i)
-				ApplyTunnelSections (sources[i], snapshot[i], numClientTunnels, numServerTunnels, i + 1 == sources.size ());
+				ApplyTunnelSections (
+					sources[i], snapshot[i], numClientTunnels, numServerTunnels, i + 1 == sources.size ());
 			// A malformed rename must not retire the old service.
 			if (!m_ApplyFailure) RemoveAbsentTunnels ();
 			if (expected)
@@ -2754,7 +2810,9 @@ namespace client
 			{
 				if (ExpandTunnelFilter (section.second, list, budget)) continue;
 			}
-			catch (const std::exception &) { }
+			catch (const std::exception &)
+			{
+			}
 			throw std::runtime_error ("Tunnel filter import rejected");
 		}
 		ApplyTunnelSections (tunConf, pt, numClientTunnels, numServerTunnels);
@@ -2764,29 +2822,32 @@ namespace client
 		int & numClientTunnels, int & numServerTunnels, bool managed)
 	{
 		TunnelDestinationCache<ClientDestination> destinations;
-		auto publishIdentity = [this] (const std::shared_ptr<ClientDestination> & destination,
-			const i2p::util::Mapping & options)
+		auto publishIdentity
+			= [this] (const std::shared_ptr<ClientDestination> & destination, const i2p::util::Mapping & options)
 		{
 			CheckStreamingProfile (options, destination);
-			if (!m_Reloading) destination->SetPublic (true);
-			else if (!destination->IsPublic ()) throw std::invalid_argument ("Private identity");
+			if (!m_Reloading)
+				destination->SetPublic (true);
+			else if (!destination->IsPublic ())
+				throw std::invalid_argument ("Private identity");
 		};
 		for (auto & section : pt)
 		{
 			std::string name = section.first;
 			TunnelChange outcome = TunnelChange::Failed;
-			auto finish = i2p::modern::ScopeExit ([&]
-			{
-				if (outcome != TunnelChange::Keep && outcome != TunnelChange::Applied) m_ApplyFailure = true;
-				if (!m_Reloading) return;
-				std::lock_guard lock (m_ReportMutex);
-				auto found = m_Report.entries.find (name);
-				if (found != m_Report.entries.end ()) found->second = outcome;
-			});
+			auto finish = i2p::modern::ScopeExit (
+				[&]
+				{
+					if (outcome != TunnelChange::Keep && outcome != TunnelChange::Applied) m_ApplyFailure = true;
+					if (!m_Reloading) return;
+					std::lock_guard lock (m_ReportMutex);
+					auto found = m_Report.entries.find (name);
+					if (found != m_Report.entries.end ()) found->second = outcome;
+				});
 			try
 			{
-				std::string type = NormalizeTunnelSectionType (
-					section.second.get<std::string> (I2P_TUNNELS_SECTION_TYPE));
+				std::string type
+					= NormalizeTunnelSectionType (section.second.get<std::string> (I2P_TUNNELS_SECTION_TYPE));
 				const auto configuredName = section.second.get<std::string> (I2P_TUNNEL_NAME, "");
 				name = MakeTunnelServiceName (configuredName, section.first, type, "");
 				if (!m_ServiceNames.Register (name))
@@ -2797,8 +2858,8 @@ namespace client
 				bool listenTLS = false;
 				if (auto setting = section.second.get_optional<std::string> ("listentls"))
 				{
-					if ((type != I2P_TUNNELS_SECTION_TYPE_CLIENT && type != I2P_TUNNELS_SECTION_TYPE_IRCCLIENT) ||
-						(*setting != "true" && *setting != "false"))
+					if ((type != I2P_TUNNELS_SECTION_TYPE_CLIENT && type != I2P_TUNNELS_SECTION_TYPE_IRCCLIENT)
+						|| (*setting != "true" && *setting != "false"))
 						throw std::invalid_argument ("Invalid listener TLS option");
 					listenTLS = *setting == "true";
 				}
@@ -2807,7 +2868,8 @@ namespace client
 				if (current != m_ActiveSections.end ())
 				{
 					if (managed != m_ManagedOwners.contains (name)) continue;
-					if (current->second.Matches (digest) && !section.second.count ("sslca") && !section.second.count ("listentls"))
+					if (current->second.Matches (digest) && !section.second.count ("sslca")
+						&& !section.second.count ("listentls"))
 					{
 						outcome = TunnelChange::Keep;
 						continue;
@@ -2817,8 +2879,8 @@ namespace client
 					if (m_TunnelTypes.at (name) != type || type == I2P_TUNNELS_SECTION_TYPE_TORRENTS) continue;
 				}
 				if (m_Reloading && type == I2P_TUNNELS_SECTION_TYPE_TORRENTS) continue;
-				const bool enable = ShouldStartTunnelOnLoad (
-					section.second.get<bool> (I2P_TUNNEL_ENABLE, true), section.second.get<bool> (I2P_TUNNEL_START_ON_LOAD, true));
+				const bool enable = ShouldStartTunnelOnLoad (section.second.get<bool> (I2P_TUNNEL_ENABLE, true),
+					section.second.get<bool> (I2P_TUNNEL_START_ON_LOAD, true));
 				auto configure = [&] (I2PService & service)
 				{
 					if (!managed) return;
@@ -2841,22 +2903,25 @@ namespace client
 					m_TunnelTypes.emplace (name, type);
 					current = m_ActiveSections.emplace (name, ActiveSection { digest }).first;
 				}
-				auto publish = i2p::modern::ScopeExit ([&]
-				{
-					if (outcome != TunnelChange::Keep)
+				auto publish = i2p::modern::ScopeExit (
+					[&]
 					{
-						m_ServiceTickets.erase (name);
-						m_Offline->Invalidate (name);
-					}
-					if (outcome == TunnelChange::Applied) current->second = ActiveSection { digest };
-					else if (fresh)
-					{
-						m_TunnelTypes.erase (name);
-						m_ManagedOwners.erase (name);
-						m_ActiveSections.erase (current);
-					}
-					else if (outcome == TunnelChange::RecoveryFailed) current->second.needsRecovery = true;
-				});
+						if (outcome != TunnelChange::Keep)
+						{
+							m_ServiceTickets.erase (name);
+							m_Offline->Invalidate (name);
+						}
+						if (outcome == TunnelChange::Applied)
+							current->second = ActiveSection { digest };
+						else if (fresh)
+						{
+							m_TunnelTypes.erase (name);
+							m_ManagedOwners.erase (name);
+							m_ActiveSections.erase (current);
+						}
+						else if (outcome == TunnelChange::RecoveryFailed)
+							current->second.needsRecovery = true;
+					});
 				const bool producer = type == I2P_TUNNELS_SECTION_TYPE_STREAMR_SERVER;
 				if (producer || type == I2P_TUNNELS_SECTION_TYPE_STREAMR_CLIENT)
 				{
@@ -2883,7 +2948,8 @@ namespace client
 					ReadI2CPOptions (section, producer, options);
 					i2p::data::PrivateKeys identity;
 					if (!LoadPrivateKeys (identity, keys, i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
-						i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)) continue;
+							i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD))
+						continue;
 					std::shared_ptr<StreamrTunnel> previous;
 					{
 						std::lock_guard lock (m_ForwardsMutex);
@@ -2906,21 +2972,25 @@ namespace client
 						throw std::runtime_error ("Failed to register configured tunnel");
 					if (enable && outcome == TunnelChange::Applied)
 					{
-						if (producer) ++numServerTunnels;
-						else ++numClientTunnels;
+						if (producer)
+							++numServerTunnels;
+						else
+							++numClientTunnels;
 					}
 					continue;
 				}
 				const bool ircClient = type == I2P_TUNNELS_SECTION_TYPE_IRCCLIENT;
 				const bool socksIRC = type == I2P_TUNNELS_SECTION_TYPE_SOCKSIRC;
 				const bool connectOnly = type == I2P_TUNNELS_SECTION_TYPE_CONNECT;
-				if (ircClient || socksIRC || type == I2P_TUNNELS_SECTION_TYPE_CLIENT || type == I2P_TUNNELS_SECTION_TYPE_SOCKS
-					|| connectOnly || type == I2P_TUNNELS_SECTION_TYPE_WEBSOCKS || type == I2P_TUNNELS_SECTION_TYPE_HTTPPROXY
+				if (ircClient || socksIRC || type == I2P_TUNNELS_SECTION_TYPE_CLIENT
+					|| type == I2P_TUNNELS_SECTION_TYPE_SOCKS || connectOnly
+					|| type == I2P_TUNNELS_SECTION_TYPE_WEBSOCKS || type == I2P_TUNNELS_SECTION_TYPE_HTTPPROXY
 					|| type == I2P_TUNNELS_SECTION_TYPE_UDPCLIENT)
 				{
 					// mandatory params
 					std::string dest;
-					if (ircClient || type == I2P_TUNNELS_SECTION_TYPE_CLIENT || type == I2P_TUNNELS_SECTION_TYPE_UDPCLIENT)
+					if (ircClient || type == I2P_TUNNELS_SECTION_TYPE_CLIENT
+						|| type == I2P_TUNNELS_SECTION_TYPE_UDPCLIENT)
 						dest = section.second.get<std::string> (I2P_CLIENT_TUNNEL_DESTINATION);
 					uint16_t port = section.second.get<uint16_t> (I2P_CLIENT_TUNNEL_PORT);
 					// optional params
@@ -3004,8 +3074,7 @@ namespace client
 							LogPrint (eLogInfo, "Clients: UDP Client tunnel keep alive interval set to ", keepAlive);
 						}
 
-						outcome = InstallTunnel (m_ClientForwards, m_ForwardsMutex,
-							end, clientTunnel, enable);
+						outcome = InstallTunnel (m_ClientForwards, m_ForwardsMutex, end, clientTunnel, enable);
 						if (outcome == TunnelChange::Applied) WatchOffline (name, keys, clientTunnel);
 						if (!m_Reloading && outcome != TunnelChange::Applied)
 							throw std::runtime_error ("Failed to register configured tunnel");
@@ -3030,8 +3099,8 @@ namespace client
 								LogPrint (eLogError, "Clients: invalid SOCKS ipmapping entry in tunnel ", name);
 								continue;
 							}
-							auto tun = std::make_shared<i2p::proxy::SOCKSProxy> (
-								name, address, port, !outproxy.empty (), outproxy, destinationPort, localDestination,
+							auto tun = std::make_shared<i2p::proxy::SOCKSProxy> (name, address, port,
+								!outproxy.empty (), outproxy, destinationPort, localDestination,
 								section.second.get ("outproxytype", "auto"), i2p::proxy::ProxyAuthScope::Section);
 							tun->SetIpMappings (ipMappings);
 							if (socksIRC) tun->EnableIRCFilter ();
@@ -3055,8 +3124,8 @@ namespace client
 								if (auto authType = literal ("auth.type");
 									authType && ToLowerCopy (*authType) != "basic")
 									throw std::invalid_argument ("Unsupported SOCKS auth.type");
-								tun->SetAuth (literal ("auth.username").value_or (""),
-									literal ("auth.password").value_or (""));
+								tun->SetAuth (
+									literal ("auth.username").value_or (""), literal ("auth.password").value_or (""));
 							}
 							clientTunnel = tun;
 							clientEndpoint = tun->GetLocalEndpoint ();
@@ -3072,12 +3141,14 @@ namespace client
 								if (auto value = section.second.get_optional<std::string> (nameKey)) return *value;
 								return std::nullopt;
 							};
-							auto tun = std::make_shared<i2p::proxy::HTTPProxy> (
-								name, address, port, outproxy, addresshelper, senduseragent, localDestination,
-								section.second.get<bool> ("outproxyaffinity", false),
-								group ("httpoutproxy"), group ("connectoutproxy"), i2p::proxy::ProxyAuthScope::Section);
-							if (connectOnly) tun->SetConnectOnly ();
-							else if (section.second.get<bool> ("browserreuse", false)) tun->EnableBrowserReuse ();
+							auto tun = std::make_shared<i2p::proxy::HTTPProxy> (name, address, port, outproxy,
+								addresshelper, senduseragent, localDestination,
+								section.second.get<bool> ("outproxyaffinity", false), group ("httpoutproxy"),
+								group ("connectoutproxy"), i2p::proxy::ProxyAuthScope::Section);
+							if (connectOnly)
+								tun->SetConnectOnly ();
+							else if (section.second.get<bool> ("browserreuse", false))
+								tun->EnableBrowserReuse ();
 							using Path = boost::property_tree::ptree::path_type;
 							auto literal = [&section] (const char * key) -> std::optional<std::string>
 							{
@@ -3096,7 +3167,8 @@ namespace client
 							if (authEnabled)
 							{
 								const auto authType = ToLowerCopy (literal ("auth.type").value_or ("basic"));
-								tun->SetAuthRealm (literal ("auth.realm").value_or (std::string (i2p::proxy::HTTP_PROXY_AUTH_REALM)));
+								tun->SetAuthRealm (
+									literal ("auth.realm").value_or (std::string (i2p::proxy::HTTP_PROXY_AUTH_REALM)));
 								if (authType == "digest")
 								{
 									tun->SetDigestAuth (literal ("auth.username").value_or (""),
@@ -3169,8 +3241,7 @@ namespace client
 						}
 
 						configure (*clientTunnel);
-						outcome = InstallTunnel (m_ClientTunnels, m_ProxyMutex,
-							clientEndpoint, clientTunnel, enable);
+						outcome = InstallTunnel (m_ClientTunnels, m_ProxyMutex, clientEndpoint, clientTunnel, enable);
 						if (outcome == TunnelChange::Applied) WatchOffline (name, keys, clientTunnel);
 						if (!m_Reloading && outcome != TunnelChange::Applied)
 							throw std::runtime_error ("Failed to register configured tunnel");
@@ -3188,10 +3259,10 @@ namespace client
 					std::string keys = section.second.get<std::string> (I2P_SERVER_TUNNEL_KEYS);
 					const bool paired = type == I2P_TUNNELS_SECTION_TYPE_BIDIR;
 					uint16_t proxyPort = 0;
-					if (paired && (!section.second.get<bool> ("shareidentity", false) || keys.empty ()
-						|| keys == "shareddest" || !port
-						|| !ParseLocalPort (section.second.get<std::string> ("proxyport", ""), proxyPort)
-						|| !proxyPort || proxyPort == port))
+					if (paired
+						&& (!section.second.get<bool> ("shareidentity", false) || keys.empty () || keys == "shareddest"
+							|| !port || !ParseLocalPort (section.second.get<std::string> ("proxyport", ""), proxyPort)
+							|| !proxyPort || proxyPort == port))
 						throw std::invalid_argument ("Invalid paired proxy port or identity consent");
 					// optional params
 					uint16_t inPort = section.second.get<uint16_t> (I2P_SERVER_TUNNEL_INPORT, port);
@@ -3214,7 +3285,8 @@ namespace client
 					const bool ssl = tlsOption && *tlsOption;
 					const auto caFile = section.second.get_optional<std::string> ("sslca");
 					if ((!tlsOption && section.second.count (I2P_SERVER_TUNNEL_SSL))
-						|| (caFile && (!ssl || caFile->empty ())) || (ssl && type == I2P_TUNNELS_SECTION_TYPE_UDPSERVER))
+						|| (caFile && (!ssl || caFile->empty ()))
+						|| (ssl && type == I2P_TUNNELS_SECTION_TYPE_UDPSERVER))
 					{
 						LogPrint (eLogError, "Clients: Invalid server tunnel TLS options");
 						continue;
@@ -3247,7 +3319,8 @@ namespace client
 								localDestination = CreateNewLocalDestination (k, true, &options);
 								destinations.Remember (keys, localDestination);
 							}
-							else publishIdentity (localDestination, options);
+							else
+								publishIdentity (localDestination, options);
 						}
 					}
 					CheckStreamingProfile (options, localDestination);
@@ -3288,9 +3361,8 @@ namespace client
 							= section.second.get<std::string> (I2P_SERVER_TUNNEL_HOST_OVERRIDE, "");
 						bool i2pheaders = section.second.get (I2P_SERVER_TUNNEL_I2P_HEADERS, true);
 						const bool keepAlive = section.second.get (I2P_SERVER_TUNNEL_KEEPALIVE, true);
-						serverTunnel = std::make_shared<I2PServerTunnelHTTP> (
-							name, host, port, localDestination, hostOverride, inPort, gzip, i2pheaders, proxyPort,
-							keepAlive);
+						serverTunnel = std::make_shared<I2PServerTunnelHTTP> (name, host, port, localDestination,
+							hostOverride, inPort, gzip, i2pheaders, proxyPort, keepAlive);
 					}
 					else if (type == I2P_TUNNELS_SECTION_TYPE_IRC)
 					{
@@ -3308,7 +3380,7 @@ namespace client
 						LogPrint (eLogInfo, "Clients: Disabling loopback address mapping");
 						serverTunnel->SetUniqueLocal (isUniqueLocal);
 					}
-					if (ssl) serverTunnel->EnableBackendTLS (caFile ? *caFile : std::string {});
+					if (ssl) serverTunnel->EnableBackendTLS (caFile ? *caFile : std::string { });
 					serverTunnel->SetDefaultAcceptor (
 						section.second.get<bool> (I2P_SERVER_TUNNEL_DEFAULT_ACCEPTOR, false));
 					if (double delayOpen = section.second.get<double> (I2P_SERVER_TUNNEL_DELAY_OPEN, 0.0);
@@ -3345,7 +3417,8 @@ namespace client
 					if (section.second.count (I2P_SERVER_TUNNEL_FILTER_DEFINITION))
 					{
 						std::string error;
-						auto definition = filterDefinition.empty () ? nullptr : FilterDefinition::Parse (filterDefinition, error);
+						auto definition
+							= filterDefinition.empty () ? nullptr : FilterDefinition::Parse (filterDefinition, error);
 						if (!definition)
 						{
 							// An invalid definition must not fall back to an
@@ -3440,7 +3513,8 @@ namespace client
 							return section.second.get<int> (optionName);
 						};
 						const bool postConfigured = section.second.count ("maxPosts")
-							|| section.second.count ("maxTotalPosts") || section.second.count (I2P_SERVER_TUNNEL_POST_MAX);
+							|| section.second.count ("maxTotalPosts")
+							|| section.second.count (I2P_SERVER_TUNNEL_POST_MAX);
 						if (postConfigured)
 							httpTunnel->SetPostPolicy (
 								limit ("maxTotalPosts",
@@ -3448,7 +3522,8 @@ namespace client
 								limit ("maxPosts", 0),
 								limit ("postCheckTime", static_cast<int> (I2P_SERVER_TUNNEL_POST_WINDOW)),
 								limit ("postBanTime", static_cast<int> (I2P_SERVER_TUNNEL_DEFAULT_POST_BAN)),
-								limit ("postTotalBanTime", static_cast<int> (I2P_SERVER_TUNNEL_DEFAULT_POST_TOTAL_BAN)));
+								limit (
+									"postTotalBanTime", static_cast<int> (I2P_SERVER_TUNNEL_DEFAULT_POST_TOTAL_BAN)));
 					}
 					configure (*serverTunnel);
 					outcome = InstallTunnel (m_ServerTunnels, m_ProxyMutex,
@@ -3463,10 +3538,10 @@ namespace client
 #ifndef NO_TORRENTS
 					// mandatory params
 					std::string torrentsDir = section.second.get<std::string> (TORRENTS_TUNNEL_TORRENTS_DIR);
-					auto limits = i2p::torrents::TransferLimits::Parse (
-						section.second.get<std::string> ("downloadkib", "0"),
-						section.second.get<std::string> ("uploadkib", "0"),
-						section.second.get<std::string> ("uploadslots", "20"));
+					auto limits
+						= i2p::torrents::TransferLimits::Parse (section.second.get<std::string> ("downloadkib", "0"),
+							section.second.get<std::string> ("uploadkib", "0"),
+							section.second.get<std::string> ("uploadslots", "20"));
 					auto layeredLimits = i2p::torrents::LayeredTransferLimits::Parse (
 						section.second.get<std::string> ("torrentdownloadkib", "0"),
 						section.second.get<std::string> ("torrentuploadkib", "0"),
@@ -3477,8 +3552,8 @@ namespace client
 						LogPrint (eLogError, "Clients: Invalid torrent transfer limits");
 						continue;
 					}
-					const auto trackerPolicy = i2p::torrents::ParseTrackerPolicy (
-						section.second.get<std::string> ("trackerpolicy", "flat"));
+					const auto trackerPolicy
+						= i2p::torrents::ParseTrackerPolicy (section.second.get<std::string> ("trackerpolicy", "flat"));
 					const auto openTrackers
 						= i2p::torrents::ParseOpenTrackers (section.second.get<std::string> ("opentrackers", "false"));
 					if (!trackerPolicy || !openTrackers)
@@ -3528,7 +3603,8 @@ namespace client
 							localDestination = CreateNewLocalDestination (k, true, &options);
 							destinations.Remember (keys, localDestination);
 						}
-						else publishIdentity (localDestination, options);
+						else
+							publishIdentity (localDestination, options);
 					}
 					auto torrentsTunnel = std::make_shared<i2p::torrents::TorrentsTunnel> (name, localDestination,
 						torrentsDir, trackers, dht, dhtFileName, section.second.get<bool> ("isolatedstorage", false),
@@ -3581,8 +3657,7 @@ namespace client
 						WatchOffline (name, keys, torrentsTunnel);
 					}
 					else
-						LogPrint (
-							eLogError, "Clients: Refusing duplicate torrent identity");
+						LogPrint (eLogError, "Clients: Refusing duplicate torrent identity");
 #else
 					LogPrint (eLogError, "Clients: Torrents tunnels are not supported. Compile without NO_TORRENTS");
 #endif
@@ -3771,8 +3846,10 @@ namespace client
 				std::lock_guard lock (mutex);
 				for (auto it = registry.begin (); it != registry.end ();)
 				{
-					if (m_ServiceNames.Contains (it->second->GetName ())) ++it;
-					else removed.insert (registry.extract (it++));
+					if (m_ServiceNames.Contains (it->second->GetName ()))
+						++it;
+					else
+						removed.insert (registry.extract (it++));
 				}
 			}
 			for (auto & item : removed)

@@ -171,7 +171,7 @@ namespace client
 		/// Aggregate HTTP POST and PUT throttles. No peer labels.
 		uint32_t postDenied = 0;
 		/// Effective demand for a running client with idle thresholds.
-		std::string demand {};
+		std::string demand { };
 	};
 
 	/// Closed set of built-in client protocol services controllable at runtime.
@@ -241,7 +241,17 @@ namespace client
 		std::set<std::string> m_Names;
 	};
 
-	enum class TunnelChange { Keep, Add, Replace, Remove, Applied, Failed, Restored, RecoveryFailed };
+	enum class TunnelChange
+	{
+		Keep,
+		Add,
+		Replace,
+		Remove,
+		Applied,
+		Failed,
+		Restored,
+		RecoveryFailed
+	};
 	struct TunnelReloadReport
 	{
 		int32_t ticket = 0;
@@ -252,8 +262,7 @@ namespace client
 	/// The caller owns lifecycle serialization. Reserve publication
 	/// storage before calling. The old object remains registered on
 	/// failure so a failed rollback can be retried explicitly.
-	template <typename Service>
-	TunnelChange SwitchTunnel (Service * previous, Service & candidate, bool enable)
+	template <typename Service> TunnelChange SwitchTunnel (Service * previous, Service & candidate, bool enable)
 	{
 		const bool restore = previous && previous->IsRunning ();
 		if (restore)
@@ -262,7 +271,10 @@ namespace client
 			{
 				previous->Stop ();
 			}
-			catch (...) { return TunnelChange::RecoveryFailed; }
+			catch (...)
+			{
+				return TunnelChange::RecoveryFailed;
+			}
 			if (previous->IsRunning ()) return TunnelChange::RecoveryFailed;
 		}
 		try
@@ -281,7 +293,10 @@ namespace client
 				candidate.Stop ();
 				if (candidate.IsRunning ()) return TunnelChange::RecoveryFailed;
 			}
-			catch (...) { return TunnelChange::RecoveryFailed; }
+			catch (...)
+			{
+				return TunnelChange::RecoveryFailed;
+			}
 		}
 		if (!restore) return TunnelChange::Failed;
 		try
@@ -289,11 +304,18 @@ namespace client
 			previous->Start ();
 			if (previous->IsRunning ()) return TunnelChange::Restored;
 		}
-		catch (...) { }
+		catch (...)
+		{
+		}
 		// A second listener may fail before IsRunning becomes true.
 		// Always compensate the partially restored generation.
-		try { previous->Stop (); }
-		catch (...) { }
+		try
+		{
+			previous->Stop ();
+		}
+		catch (...)
+		{
+		}
 		return TunnelChange::RecoveryFailed;
 	}
 
@@ -385,14 +407,8 @@ namespace client
 		{
 			return m_PublishedBobChannel.load (std::memory_order_acquire);
 		};
-		const SAMBridge * GetSAMBridge () const
-		{
-			return m_PublishedSamBridge.load (std::memory_order_acquire);
-		};
-		const I2CPServer * GetI2CPServer () const
-		{
-			return m_PublishedI2CPServer.load (std::memory_order_acquire);
-		};
+		const SAMBridge * GetSAMBridge () const { return m_PublishedSamBridge.load (std::memory_order_acquire); };
+		const I2CPServer * GetI2CPServer () const { return m_PublishedI2CPServer.load (std::memory_order_acquire); };
 		/// Borrow only while a service is published running. A runtime
 		/// stopped generation stays retired until a full Stop() or
 		/// ClientContext destruction so a concurrent raw getter cannot
@@ -416,8 +432,7 @@ namespace client
 		/// with ReloadConfig and tunnel lifecycle by m_TunnelLifecycle.
 		/// Does not modify configuration. On failure `error` receives a
 		/// bounded non-secret description and the prior state is preserved.
-		RuntimeServiceTransition SetRuntimeService (
-			RuntimeService service, bool enabled, std::string & error);
+		RuntimeServiceTransition SetRuntimeService (RuntimeService service, bool enabled, std::string & error);
 
 		// --- administrative tunnel inventory and lifecycle
 		// ------------------- Legacy TCP and Streamr service inventory.
@@ -432,13 +447,13 @@ namespace client
 		/// ticket|enabled|plain|encoded. An edit requires the
 		/// returned ticket, consumes it and returns "ok". Stale
 		/// tickets and unsupported services return empty.
-		std::string HTTPCompressionState (std::string_view target, std::optional<bool> edit = {});
+		std::string HTTPCompressionState (std::string_view target, std::optional<bool> edit = { });
 
 		/// Read effective User-Agent IDs under the service lifecycle
 		/// lock. A route edit consumes a current proxy ticket.
 		/// Return ticket|i2p-profile|exit-profile, "ok" or empty.
-		std::string HTTPAgentState (std::string_view target, std::string_view route = {},
-			std::string_view profile = {});
+		std::string HTTPAgentState (
+			std::string_view target, std::string_view route = { }, std::string_view profile = { });
 
 		/// Up to 64 registered destination pools per page. Offsets
 		/// are for navigation only and never authorize mutation.
@@ -474,7 +489,12 @@ namespace client
 		/// Serialize a reviewed action with reload and consume the
 		/// ticket on admission. False also covers stale tickets.
 		bool SetTunnelState (std::string_view ticket, bool start);
-		enum class TunnelAction { Start, Stop, Restart };
+		enum class TunnelAction
+		{
+			Start,
+			Stop,
+			Restart
+		};
 		/// Execute up to 16 distinct reviewed tickets in order. A
 		/// result byte is a (applied), s (stale or ineligible) or
 		/// f (failed). Invalid sets return empty without mutation.
@@ -512,8 +532,8 @@ namespace client
 			TunnelServiceInfo info;
 			std::shared_ptr<void> owner;
 			std::function<bool (bool)> set;
-			std::shared_ptr<ClientDestination> udp {};
-			std::weak_ptr<void> generation {};
+			std::shared_ptr<ClientDestination> udp { };
+			std::weak_ptr<void> generation { };
 			uint16_t port = 0;
 			size_t members = 0;
 			bool renew = false;
@@ -523,19 +543,18 @@ namespace client
 			std::weak_ptr<void> owner;
 			bool running = false;
 			std::string token;
-			std::weak_ptr<ClientDestination> udp {};
-			std::weak_ptr<void> generation {};
+			std::weak_ptr<ClientDestination> udp { };
+			std::weak_ptr<void> generation { };
 			size_t members = 0;
 			bool controllable = false;
 
 			// The registry snapshot owns the live object. Compare both
 			// control block and stored pointer to reject replacement
 			// owners as well as a different alias of the same owner.
-			template <typename T>
-			bool Matches (const std::shared_ptr<T> & instance, bool active) const noexcept
+			template <typename T> bool Matches (const std::shared_ptr<T> & instance, bool active) const noexcept
 			{
-				if (!instance || running != active || owner.owner_before (instance) ||
-					instance.owner_before (owner)) return false;
+				if (!instance || running != active || owner.owner_before (instance) || instance.owner_before (owner))
+					return false;
 				const auto expected = owner.lock ();
 				return expected && expected.get () == instance.get ();
 			}
@@ -556,8 +575,8 @@ namespace client
 		std::vector<ServiceAdapter> TicketedServices ();
 		boost::property_tree::ptree ManagedSections () const;
 		bool ReadTunnels (bool reload = false, bool preview = false, int32_t expected = 0);
-		void ApplyTunnelSections (const std::string & tunConf, boost::property_tree::ptree & pt,
-			int & numClientTunnels, int & numServerTunnels, bool managed = false);
+		void ApplyTunnelSections (const std::string & tunConf, boost::property_tree::ptree & pt, int & numClientTunnels,
+			int & numServerTunnels, bool managed = false);
 		void ReadTunnels (const std::string & tunConf, int & numClientTunnels, int & numServerTunnels);
 		int ReadTunnelsBySection (const std::string & tunConf, boost::property_tree::ptree & pt);
 		void AddSection (
@@ -642,7 +661,12 @@ namespace client
 		std::map<std::string, ManagedTunnel> m_Managed;
 		// A scan cannot resolve ambiguous writes in a live
 		// generation. Stop must first revoke service ownership.
-		enum class ManagedState { Unloaded, Ready, Uncertain };
+		enum class ManagedState
+		{
+			Unloaded,
+			Ready,
+			Uncertain
+		};
 		ManagedState m_ManagedState = ManagedState::Unloaded;
 		std::map<std::string, std::string> m_ManagedOwners;
 		// The daemon owner alone touches stamps. They cover
@@ -673,7 +697,8 @@ namespace client
 		std::jthread m_OfflineReader;
 		void StopOfflineReader ();
 		template <typename Service>
-		void WatchOffline (const std::string & name, const std::string & leaf, const std::shared_ptr<Service> & service);
+		void WatchOffline (
+			const std::string & name, const std::string & leaf, const std::shared_ptr<Service> & service);
 		mutable std::mutex m_ReportMutex;
 		TunnelReloadReport m_Report;
 		bool m_Reloading = false;

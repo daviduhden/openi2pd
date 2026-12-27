@@ -59,8 +59,7 @@ namespace client
 				RequestDestination (ident,
 					[weak] (std::shared_ptr<i2p::data::LeaseSet> leaseSet)
 					{
-						if (auto self = weak.lock ();
-							self && self->m_Active.load (std::memory_order_acquire))
+						if (auto self = weak.lock (); self && self->m_Active.load (std::memory_order_acquire))
 							self->HandleFoundCurrentLeaseSet (std::move (leaseSet));
 					});
 			}
@@ -78,8 +77,7 @@ namespace client
 			[weak] (const boost::system::error_code & ec)
 			{
 				if (ec) return; // cancelled by Stop()/destruction
-				if (auto self = weak.lock ();
-					self && self->m_Active.load (std::memory_order_acquire))
+				if (auto self = weak.lock (); self && self->m_Active.load (std::memory_order_acquire))
 					self->ResolveCurrentLeaseSet ();
 			});
 	}

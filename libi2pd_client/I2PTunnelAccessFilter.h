@@ -201,8 +201,8 @@ namespace client
 		uint32_t NextRecordCountLocked (const i2p::data::IdentHash & peer, uint64_t nowSeconds) const;
 		uint32_t PeekRecordCountLocked (const i2p::data::IdentHash & peer) const;
 		Decision EvaluateInternal (const i2p::data::IdentHash & peer, uint64_t now, bool consumeRecord) const;
-		bool WithinInterval (const i2p::data::IdentHash & peer, FilterDefinition::Interval interval,
-			uint64_t now, bool consume) const;
+		bool WithinInterval (
+			const i2p::data::IdentHash & peer, FilterDefinition::Interval interval, uint64_t now, bool consume) const;
 
 	private:
 		std::shared_ptr<const FilterDefinition> m_Definition;

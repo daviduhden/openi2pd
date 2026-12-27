@@ -42,8 +42,8 @@ namespace i2p::stream
 {
 struct StreamingRegistrationTestAccess
 {
-	static void SetRemoteIdentity (const std::shared_ptr<Stream> & stream,
-		std::shared_ptr<const i2p::data::IdentityEx> identity)
+	static void SetRemoteIdentity (
+		const std::shared_ptr<Stream> & stream, std::shared_ptr<const i2p::data::IdentityEx> identity)
 	{
 		stream->m_RemoteIdentity = std::move (identity);
 	}
@@ -81,9 +81,8 @@ public:
 class RecordingIRCConnection : public i2p::client::I2PTunnelConnectionIRC
 {
 public:
-	RecordingIRCConnection (std::shared_ptr<i2p::client::I2PService> owner,
-		std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target,
-		const i2p::client::IRCServerOptions & options)
+	RecordingIRCConnection (std::shared_ptr<i2p::client::I2PService> owner, std::shared_ptr<i2p::stream::Stream> stream,
+		const boost::asio::ip::tcp::endpoint & target, const i2p::client::IRCServerOptions & options)
 		: I2PTunnelConnectionIRC (std::move (owner), std::move (stream), target, options)
 	{
 	}
@@ -149,7 +148,7 @@ int main ()
 	using i2p::client::I2PServerTunnel;
 	{
 		using Filter = i2p::client::IRCClientFilter;
-		const auto now = Filter::Clock::time_point {};
+		const auto now = Filter::Clock::time_point { };
 		std::string output;
 		auto pong = std::make_shared<std::string> ();
 		Filter client (true, pong), server (false, pong);
@@ -165,20 +164,23 @@ int main ()
 
 		// IRCv3 tags, PASS/AUTHENTICATE/CAP and the expanded command set.
 		assert (client.Feed ("@+typing=active PRIVMSG #chan :hello\r\n"
-			"PASS fixture-pass\r\nAUTHENTICATE +\r\nCAP REQ :sasl\r\n", output, now));
-		assert (output == "@+typing=active PRIVMSG #chan :hello\r\n"
-			"PASS fixture-pass\r\nAUTHENTICATE +\r\nCAP REQ :sasl\r\n");
+							 "PASS fixture-pass\r\nAUTHENTICATE +\r\nCAP REQ :sasl\r\n",
+			output, now));
+		assert (output
+			== "@+typing=active PRIVMSG #chan :hello\r\n"
+			   "PASS fixture-pass\r\nAUTHENTICATE +\r\nCAP REQ :sasl\r\n");
 		assert (server.Feed ("@time=2026-12-24T00:00:00.000Z :srv PING :abc\r\n"
-			"@msgid=1 :srv NOTICE n :hello\r\n", output, now));
-		assert (output == "@time=2026-12-24T00:00:00.000Z :srv PING :abc\r\n"
-			"@msgid=1 :srv NOTICE n :hello\r\n");
+							 "@msgid=1 :srv NOTICE n :hello\r\n",
+			output, now));
+		assert (output
+			== "@time=2026-12-24T00:00:00.000Z :srv PING :abc\r\n"
+			   "@msgid=1 :srv NOTICE n :hello\r\n");
 		assert (server.Feed ("AUTHENTICATE + 5\r\nCAP * ACK :sasl\r\n", output, now));
 		assert (output == "AUTHENTICATE + 5\r\nCAP * ACK :sasl\r\n");
 
 		// Bounded tags: no space or an oversized tagset is dropped.
 		assert (client.Feed ("@onlytag\r\n", output, now) && output.empty ());
-		assert (client.Feed ("@" + std::string (257, 'a') + " PRIVMSG #c :hi\r\n", output, now)
-			&& output.empty ());
+		assert (client.Feed ("@" + std::string (257, 'a') + " PRIVMSG #c :hi\r\n", output, now) && output.empty ());
 
 		// Stateful PONG expected token rewrite.
 		assert (client.Feed ("PING 1234567890 127.0.0.1\r\n", output, now));
@@ -220,7 +222,7 @@ int main ()
 		using Parser = i2p::client::IRCServerRegistrationParser;
 		using Result = Parser::Result;
 		using Clock = Parser::Clock;
-		const auto start = Clock::time_point {} + std::chrono::seconds (100);
+		const auto start = Clock::time_point { } + std::chrono::seconds (100);
 		std::string output;
 		Parser parser ("cloak.example", start);
 		assert (parser.Feed ("NICK alice\r", output, start) == Result::ePending && output.empty ());
@@ -244,8 +246,7 @@ int main ()
 		assert (tooLong.Feed (std::string (1024, 'a') + "\r\n", output, start) == Result::eRegistrationError);
 
 		Parser tooMany ("cloak.example", start);
-		for (int i = 0; i < 10; ++i)
-			assert (tooMany.Feed ("NICK a\r\n", output, start) == Result::ePending);
+		for (int i = 0; i < 10; ++i) assert (tooMany.Feed ("NICK a\r\n", output, start) == Result::ePending);
 		assert (tooMany.Feed ("NICK a\r\n", output, start) == Result::eRegistrationError);
 
 		Parser expiring ("cloak.example", start);
@@ -289,7 +290,7 @@ int main ()
 		const auto keyB = i2p::client::DeriveIRCServerCloakKey ("passphrase");
 		const auto keyC = i2p::client::DeriveIRCServerCloakKey ("other");
 		assert (keyA == keyB && keyA != keyC);
-		std::array<uint8_t, 32> expectedKey {};
+		std::array<uint8_t, 32> expectedKey { };
 		unsigned int digestLength = 0;
 		assert (EVP_Digest ("passphrase", 10, expectedKey.data (), &digestLength, EVP_sha256 (), nullptr) == 1
 			&& digestLength == expectedKey.size ());
@@ -305,9 +306,10 @@ int main ()
 		std::vector<uint8_t> cloakInput (identity->GetFullLen () + keyA.size ());
 		assert (identity->ToBuffer (cloakInput.data (), identity->GetFullLen ()) == identity->GetFullLen ());
 		std::memcpy (cloakInput.data () + identity->GetFullLen (), keyA.data (), keyA.size ());
-		std::array<uint8_t, 32> cloakDigest {};
-		assert (EVP_Digest (cloakInput.data (), cloakInput.size (), cloakDigest.data (), &digestLength,
-			EVP_sha256 (), nullptr) == 1);
+		std::array<uint8_t, 32> cloakDigest { };
+		assert (EVP_Digest (
+					cloakInput.data (), cloakInput.size (), cloakDigest.data (), &digestLength, EVP_sha256 (), nullptr)
+			== 1);
 		const auto expectedC = i2p::data::ByteStreamToBase32 (cloakDigest.data (), cloakDigest.size ()) + ".i2p";
 		assert (hostC == expectedC);
 		const auto combined = i2p::client::FormatIRCServerCloakHost (*identity, keyA, "%f.%c.i2p");
@@ -402,11 +404,16 @@ int main ()
 		assert (policy.Apply (request, true) && request.GetHeader ("User-Agent") == "MYOB/6.66 (AN/ON)");
 		assert (policy.Apply (request, false) && request.GetHeader ("User-Agent").starts_with ("Mozilla/"));
 		bool refused = false;
-		try { (void)i2p::proxy::UserAgentPolicy ("", "default", false); }
-		catch (const std::invalid_argument &) { refused = true; }
+		try
+		{
+			(void)i2p::proxy::UserAgentPolicy ("", "default", false);
+		}
+		catch (const std::invalid_argument &)
+		{
+			refused = true;
+		}
 		assert (refused);
 	}
-
 
 	// The default streaming destination is the port-0 destination. It has
 	// no
@@ -434,14 +441,19 @@ int main ()
 	{
 		using TCP = boost::asio::ip::tcp;
 		using Tunnel = i2p::client::I2PServerTunnelHTTP;
-		TCP::acceptor conflict (fixture.service,
-			TCP::endpoint (boost::asio::ip::address_v4::loopback (), 0), false);
+		TCP::acceptor conflict (fixture.service, TCP::endpoint (boost::asio::ip::address_v4::loopback (), 0), false);
 		const auto endpoint = conflict.local_endpoint ();
-		auto paired = std::make_shared<Tunnel> ("paired", "127.0.0.1", 80,
-			fixture.destination, "", 0, false, true, endpoint.port ());
+		auto paired = std::make_shared<Tunnel> (
+			"paired", "127.0.0.1", 80, fixture.destination, "", 0, false, true, endpoint.port ());
 		bool refused = false;
-		try { paired->Start (); }
-		catch (const boost::system::system_error &) { refused = true; }
+		try
+		{
+			paired->Start ();
+		}
+		catch (const boost::system::system_error &)
+		{
+			refused = true;
+		}
 		assert (refused && !paired->IsRunning () && !paired->HasBoundProxy ());
 		assert (!defaultDestination->IsAcceptorSet ());
 		conflict.close ();
@@ -449,8 +461,14 @@ int main ()
 		auto sibling = std::make_shared<I2PServerTunnel> ("sibling", "127.0.0.1", 8080, fixture.destination);
 		sibling->Start ();
 		refused = false;
-		try { paired->Start (); }
-		catch (const std::runtime_error &) { refused = true; }
+		try
+		{
+			paired->Start ();
+		}
+		catch (const std::runtime_error &)
+		{
+			refused = true;
+		}
 		assert (refused && !paired->IsRunning () && !paired->HasBoundProxy ());
 		assert (sibling->IsRunning () && defaultDestination->IsAcceptorSet ());
 		struct CopyFailure
@@ -458,13 +476,19 @@ int main ()
 			CopyFailure () = default;
 			CopyFailure (CopyFailure &&) noexcept = default;
 			CopyFailure (const CopyFailure &) { throw std::runtime_error ("acceptor copy"); }
-			void operator() (std::shared_ptr<i2p::stream::Stream>) const {}
+			void operator() (std::shared_ptr<i2p::stream::Stream>) const { }
 		};
-		const i2p::stream::StreamingDestination::Acceptor failing { CopyFailure {} };
+		const i2p::stream::StreamingDestination::Acceptor failing { CopyFailure { } };
 		const auto tokenBeforeFailure = defaultDestination->GetAcceptorToken ();
 		refused = false;
-		try { defaultDestination->SetAcceptor (failing); }
-		catch (const std::runtime_error &) { refused = true; }
+		try
+		{
+			defaultDestination->SetAcceptor (failing);
+		}
+		catch (const std::runtime_error &)
+		{
+			refused = true;
+		}
 		assert (refused && defaultDestination->IsAcceptorSet ());
 		assert (tokenBeforeFailure != 0);
 		assert (defaultDestination->GetAcceptorToken () == tokenBeforeFailure);
@@ -481,11 +505,17 @@ int main ()
 		assert (!paired->HasBoundProxy () && !defaultDestination->IsAcceptorSet ());
 		TCP::acceptor reclaimed (fixture.service, endpoint, false);
 
-		auto reflected = std::make_shared<Tunnel> ("reflected", "127.0.0.1", 80,
-			fixture.destination, "", 0, false, true, 80);
+		auto reflected
+			= std::make_shared<Tunnel> ("reflected", "127.0.0.1", 80, fixture.destination, "", 0, false, true, 80);
 		bool invalid = false;
-		try { reflected->Start (); }
-		catch (const std::invalid_argument &) { invalid = true; }
+		try
+		{
+			reflected->Start ();
+		}
+		catch (const std::invalid_argument &)
+		{
+			invalid = true;
+		}
 		assert (invalid && !reflected->IsRunning () && !reflected->HasBoundProxy ());
 	}
 
@@ -753,8 +783,8 @@ int main ()
 				if (stream) ++armedStreams;
 			});
 		assert (armedToken != 0);
-		auto owner = std::make_shared<I2PServerTunnel> (
-			"armed-owner", "127.0.0.1", 8087, fixture.destination, 0, false);
+		auto owner
+			= std::make_shared<I2PServerTunnel> ("armed-owner", "127.0.0.1", 8087, fixture.destination, 0, false);
 		owner->SetAccessFilter (i2p::client::FilterDefinition::DenyAll (), "drop");
 		owner->Start ();
 		assert (owner->IsRunning ());
@@ -770,19 +800,23 @@ int main ()
 		assert (defaultDestination->RemoveAcceptor (armedToken));
 		assert (!defaultDestination->IsAcceptorSet ());
 
-		auto winner = std::make_shared<I2PServerTunnel> (
-			"winner", "127.0.0.1", 8088, fixture.destination, 0, false);
+		auto winner = std::make_shared<I2PServerTunnel> ("winner", "127.0.0.1", 8088, fixture.destination, 0, false);
 		winner->SetAccessFilter (i2p::client::FilterDefinition::AllowAll (), "reset");
 		winner->Start ();
 		auto winnerToken = defaultDestination->GetAcceptorToken ();
 		assert (winnerToken != 0);
 		assert (defaultDestination->EvaluateAdmissionForTesting (peer) == i2p::stream::StreamAdmission::eAllow);
-		auto loser = std::make_shared<I2PServerTunnel> (
-			"loser", "127.0.0.1", 8089, fixture.destination, 0, false);
+		auto loser = std::make_shared<I2PServerTunnel> ("loser", "127.0.0.1", 8089, fixture.destination, 0, false);
 		loser->SetAccessFilter (i2p::client::FilterDefinition::DenyAll (), "drop");
 		bool loserRefused = false;
-		try { loser->Start (); }
-		catch (const std::runtime_error &) { loserRefused = true; }
+		try
+		{
+			loser->Start ();
+		}
+		catch (const std::runtime_error &)
+		{
+			loserRefused = true;
+		}
 		assert (loserRefused && !loser->IsRunning ());
 		assert (defaultDestination->IsAcceptorSet ());
 		assert (defaultDestination->GetAcceptorToken () == winnerToken);

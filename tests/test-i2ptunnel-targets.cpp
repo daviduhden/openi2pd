@@ -79,7 +79,7 @@ const std::string BasicGet = "GET / HTTP/1.1\r\nHost: peer\r\n\r\n";
 // Witness the real application handoff, before any stream receive or
 // WEBIRC injection can occur. The production connection owns all
 // network and handshake callbacks.
-struct BackendProbe final: i2p::client::I2PTunnelConnection
+struct BackendProbe final : i2p::client::I2PTunnelConnection
 {
 	using I2PTunnelConnection::I2PTunnelConnection;
 	bool admitted = false;
@@ -171,8 +171,7 @@ void CheckBackendTLS (Fixture & fixture)
 	{
 		Session client (SSL_new (ctx), SSL_free), peer (SSL_new (server.native_handle ()), SSL_free);
 		assert (client && peer && tunnel->ConfigureBackendTLS (client.get (), port));
-		if (expired)
-			X509_VERIFY_PARAM_set_time (SSL_get0_param (client.get ()), std::time (nullptr) + 7200);
+		if (expired) X509_VERIFY_PARAM_set_time (SSL_get0_param (client.get ()), std::time (nullptr) + 7200);
 		SSL_set_connect_state (client.get ());
 		SSL_set_accept_state (peer.get ());
 		for (auto * endpoint : { client.get (), peer.get () })
@@ -188,8 +187,7 @@ void CheckBackendTLS (Fixture & fixture)
 			auto * to = step % 2 ? client.get () : peer.get ();
 			ERR_clear_error ();
 			int rc = SSL_do_handshake (from);
-			if (rc == 1 && from == client.get ())
-				return tunnel->BackendTLS ()->Finish (from, true);
+			if (rc == 1 && from == client.get ()) return tunnel->BackendTLS ()->Finish (from, true);
 			if (rc != 1 && SSL_get_error (from, rc) != SSL_ERROR_WANT_READ)
 			{
 				assert (from == client.get () && SSL_get_verify_result (from) != X509_V_OK);
@@ -219,8 +217,8 @@ void CheckBackendTLS (Fixture & fixture)
 	assert (previous->Snapshot () == "backend|system|handshake");
 	assert (!handshake (80));
 	assert (previous->Snapshot () == "backend|system|trust");
-	const auto root = std::filesystem::temp_directory_path ()
-		/ ("openi2pd-tls-" + std::to_string (i2p::crypto::RandomUInt32 ()));
+	const auto root
+		= std::filesystem::temp_directory_path () / ("openi2pd-tls-" + std::to_string (i2p::crypto::RandomUInt32 ()));
 	assert (std::filesystem::create_directory (root));
 	const auto pem = (root / "ca.pem").string ();
 	auto invalid = [&] (const std::string & path)
@@ -230,7 +228,10 @@ void CheckBackendTLS (Fixture & fixture)
 			tunnel->EnableBackendTLS (path);
 			assert (false);
 		}
-		catch (const std::exception &) { ERR_clear_error (); }
+		catch (const std::exception &)
+		{
+			ERR_clear_error ();
+		}
 		assert (tunnel->GetSSLCtx ()->native_handle () == ctx && tunnel->BackendTLS () == previous);
 	};
 	invalid ("relative.pem");
@@ -251,25 +252,25 @@ void CheckBackendTLS (Fixture & fixture)
 		TCP::acceptor listener (io, TCP::endpoint (boost::asio::ip::address_v4::loopback (), 0));
 		auto port = std::make_shared<i2p::stream::StreamingDestination> (fixture.destination);
 		auto stream = std::make_shared<i2p::stream::Stream> (io, port);
-		auto connection = std::make_shared<BackendProbe> (tunnel, stream, listener.local_endpoint (),
-			tunnel->GetSSLCtx ());
+		auto connection
+			= std::make_shared<BackendProbe> (tunnel, stream, listener.local_endpoint (), tunnel->GetSSLCtx ());
 		auto peer = std::make_shared<boost::asio::ssl::stream<TCP::socket>> (io, server);
 		auto done = std::make_shared<bool> (false);
-		listener.async_accept (peer->next_layer (), [peer, done] (const boost::system::error_code & ec)
-		{
-			assert (!ec);
-			peer->async_handshake (boost::asio::ssl::stream_base::server,
-				[peer, done] (const boost::system::error_code &)
+		listener.async_accept (peer->next_layer (),
+			[peer, done] (const boost::system::error_code & ec)
 			{
-				assert (SSL_pending (peer->native_handle ()) == 0);
-				*done = true;
+				assert (!ec);
+				peer->async_handshake (boost::asio::ssl::stream_base::server,
+					[peer, done] (const boost::system::error_code &)
+					{
+						assert (SSL_pending (peer->native_handle ()) == 0);
+						*done = true;
+					});
 			});
-		});
 		connection->Connect (false);
 		io.run_for (std::chrono::seconds (10));
 		assert (*done && connection->admitted == trusted);
-		assert (tunnel->BackendTLS ()->Snapshot () == (trusted
-			? "backend|private|verified" : "backend|system|trust"));
+		assert (tunnel->BackendTLS ()->Snapshot () == (trusted ? "backend|private|verified" : "backend|system|trust"));
 		if (io.stopped ()) io.restart ();
 	};
 	loopback (false);
@@ -427,8 +428,14 @@ int main ()
 		policy.SetHostOverride (" override.example ");
 		assert (policy.HostFor (80) == "override.example");
 		bool threw = false;
-		try { policy.SetHostOverride ("bad\r\nX-Injected: 1"); }
-		catch (const std::invalid_argument &) { threw = true; }
+		try
+		{
+			policy.SetHostOverride ("bad\r\nX-Injected: 1");
+		}
+		catch (const std::invalid_argument &)
+		{
+			threw = true;
+		}
 		assert (threw && policy.HostFor (80) == "override.example");
 		I2PServerTunnelTargetMap targets;
 		std::string error;
@@ -463,8 +470,7 @@ int main ()
 		// next window resets the counter only after the hold expires.
 		assert (policy.Check (BasicPost, now + i2p::client::I2P_SERVER_TUNNEL_POST_WINDOW)
 			== I2PServerTunnelRequestDecision::eTooManyRequests);
-		assert (policy.Check (BasicPost,
-			now + 2 + i2p::client::I2P_SERVER_TUNNEL_DEFAULT_POST_TOTAL_BAN)
+		assert (policy.Check (BasicPost, now + 2 + i2p::client::I2P_SERVER_TUNNEL_DEFAULT_POST_TOTAL_BAN)
 			== I2PServerTunnelRequestDecision::eAllow);
 
 		policy.SetPostLimit (0); // disabled
@@ -480,8 +486,8 @@ int main ()
 		assert (parsed && parsed->publication);
 		const auto options = parsed->ServerOptions ();
 		assert (options["maxTotalPosts"] == "2" && options["maxPosts"] == "1");
-		assert (options["postCheckTime"] == "60" && options["postBanTime"] == "120" &&
-			options["postTotalBanTime"] == "0");
+		assert (
+			options["postCheckTime"] == "60" && options["postBanTime"] == "120" && options["postTotalBanTime"] == "0");
 		const auto & limits = *parsed->publication;
 		policy.SetPostPolicy (limits.total, limits.perOrigin, limits.window, limits.originBan, limits.totalBan);
 		i2p::data::IdentHash a, b;
@@ -524,15 +530,12 @@ int main ()
 		assert (!http->UsesHTTPRejection ());
 		http->SetLimitAction ("http503");
 		assert (http->UsesHTTPRejection ());
-		assert (http->GetHTTPRejectionConfig ().kind
-			== i2p::stream::HTTPRejectionConfig::Kind::e503);
+		assert (http->GetHTTPRejectionConfig ().kind == i2p::stream::HTTPRejectionConfig::Kind::e503);
 		http->SetLimitAction ("http");
-		assert (http->GetHTTPRejectionConfig ().kind
-			== i2p::stream::HTTPRejectionConfig::Kind::e429);
+		assert (http->GetHTTPRejectionConfig ().kind == i2p::stream::HTTPRejectionConfig::Kind::e429);
 		http->SetLimitAction ("HTTP/1.1 418 Teapot\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n");
 		assert (http->UsesHTTPRejection ());
-		assert (http->GetHTTPRejectionConfig ().kind
-			== i2p::stream::HTTPRejectionConfig::Kind::eCustom);
+		assert (http->GetHTTPRejectionConfig ().kind == i2p::stream::HTTPRejectionConfig::Kind::eCustom);
 		assert (http->GetHTTPRejectionConfig ().custom
 			== "HTTP/1.1 418 Teapot\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
 		http->SetLimitAction ("HTTP/1.1 200 OK\r\n\r\n"); // raw controls rejected
@@ -552,9 +555,7 @@ int main ()
 		assert (std::filesystem::create_directory (root));
 		const auto path = root / "tunnels.conf";
 		auto set = [] (const char * name, const std::string & value)
-		{
-			i2p::config::m_Options.insert_or_assign (name, boost::program_options::variable_value (value, false));
-		};
+		{ i2p::config::m_Options.insert_or_assign (name, boost::program_options::variable_value (value, false)); };
 		set ("tunconf", path.string ());
 		set ("tunnelsdir", (root / "unused").string ());
 		i2p::client::ClientContext client;
@@ -637,9 +638,7 @@ int main ()
 			bool ReuseAddress () const override { return false; }
 		};
 		auto make = [&] (uint16_t port)
-		{
-			return std::make_shared<Listener> ("reload", "", "127.0.0.1", port, fixture.destination, 80);
-		};
+		{ return std::make_shared<Listener> ("reload", "", "127.0.0.1", port, fixture.destination, 80); };
 		auto previous = make (0);
 		previous->SetKeepAliveInterval (60);
 		previous->Start ();
@@ -673,17 +672,14 @@ int main ()
 		assert (std::filesystem::create_directory (root));
 		const auto path = root / "tunnels.conf";
 		auto set = [] (const char * name, const std::string & value)
-		{
-			i2p::config::m_Options.insert_or_assign (name, boost::program_options::variable_value (value, false));
-		};
+		{ i2p::config::m_Options.insert_or_assign (name, boost::program_options::variable_value (value, false)); };
 		set ("tunconf", path.string ());
 		set ("tunnelsdir", (root / "unused").string ());
-		assert (std::ofstream (path)
-			<< "[hc]\ntype=httpclient\nport=12000\n"
-			   "[hs]\ntype=httpserver\nhost=127.0.0.1\nport=12001\n"
-			   "[st]\ntype=sockstunnel\nport=12002\nipmapping.192.0.2.1=example.i2p\n"
-			   "[sit]\ntype=socksirctunnel\nport=12003\n"
-			   "[is]\ntype=ircserver\nhost=127.0.0.1\nport=12004\n");
+		assert (std::ofstream (path) << "[hc]\ntype=httpclient\nport=12000\n"
+										"[hs]\ntype=httpserver\nhost=127.0.0.1\nport=12001\n"
+										"[st]\ntype=sockstunnel\nport=12002\nipmapping.192.0.2.1=example.i2p\n"
+										"[sit]\ntype=socksirctunnel\nport=12003\n"
+										"[is]\ntype=ircserver\nhost=127.0.0.1\nport=12004\n");
 		{
 			i2p::client::ClientContext client;
 			assert (client.PreviewTunnelReload () > 0);
@@ -691,30 +687,27 @@ int main ()
 			for (const auto * name : { "hc", "hs", "st", "sit", "is" })
 				assert (report.entries.at (name) == i2p::client::TunnelChange::Add);
 			// An invalid canonical IPv4 ipmapping key rejects the preview.
-			assert (std::ofstream (path)
-				<< "[st]\ntype=sockstunnel\nport=12002\n"
-				   "ipmapping.192.0.02.1=example.i2p\n");
+			assert (std::ofstream (path) << "[st]\ntype=sockstunnel\nport=12002\n"
+											"ipmapping.192.0.02.1=example.i2p\n");
 			assert (client.PreviewTunnelReload () == 0);
 			// A malformed mapped domain is rejected as well.
-			assert (std::ofstream (path)
-				<< "[st]\ntype=sockstunnel\nport=12002\n"
-				   "ipmapping.192.0.2.1=bad domain\n");
+			assert (std::ofstream (path) << "[st]\ntype=sockstunnel\nport=12002\n"
+											"ipmapping.192.0.2.1=bad domain\n");
 			assert (client.PreviewTunnelReload () == 0);
 		}
 		// Actual config load: alias normalization, dotted auth/ipmapping keys
 		// and section-scoped credentials must reach the instantiated
 		// services without starting listeners.
-		assert (std::ofstream (path)
-			<< "[cfg-socks]\ntype=sockstunnel\nport=12010\nkeys=transient\n"
-			   "enable=false\n"
-			   "ipmapping.203.0.113.10=alias.example.i2p\n"
-			   "auth.enabled=true\nauth.username=socks-user\n"
-			   "auth.password=socks-pass\n"
-			   "[cfg-digest]\ntype=httpclient\nport=12011\nkeys=transient\n"
-			   "enable=false\n"
-			   "auth.enabled=true\nauth.type=digest\n"
-			   "auth.username=digest-user\nauth.password=digest-pass\n"
-			   "auth.realm=digest-realm\nauth.failuredelay=125\n");
+		assert (std::ofstream (path) << "[cfg-socks]\ntype=sockstunnel\nport=12010\nkeys=transient\n"
+										"enable=false\n"
+										"ipmapping.203.0.113.10=alias.example.i2p\n"
+										"auth.enabled=true\nauth.username=socks-user\n"
+										"auth.password=socks-pass\n"
+										"[cfg-digest]\ntype=httpclient\nport=12011\nkeys=transient\n"
+										"enable=false\n"
+										"auth.enabled=true\nauth.type=digest\n"
+										"auth.username=digest-user\nauth.password=digest-pass\n"
+										"auth.realm=digest-realm\nauth.failuredelay=125\n");
 		{
 			i2p::client::ClientContext client;
 			const auto ticket = client.PreviewTunnelReload ();
@@ -826,18 +819,16 @@ int main ()
 		assert (ManagedTunnel::Parse (web + "0|0|1|0|0|-"));
 		assert (ManagedTunnel::Parse (
 			"v3|new|0|pair|httpbidirserver|12000|80|-|1|1|64|3|3|5|5|12001|system|6|1|60|1200|0|svc=foo:80"));
-		auto generic = ManagedTunnel::Parse (
-			"v3|new|0|svc|server|12000|80|-|1|1|64|3|3|5|5|0|off|6|0|60|1200|0|service=web");
+		auto generic
+			= ManagedTunnel::Parse ("v3|new|0|svc|server|12000|80|-|1|1|64|3|3|5|5|0|off|6|0|60|1200|0|service=web");
 		assert (generic && !generic->ServerOptions ().Contains ("maxPosts"));
-		assert (!ManagedTunnel::Parse (
-			"v3|new|0|svc|server|12000|80|-|1|1|64|3|3|5|5|0|off|6|1|60|1200|0|service=web"));
-		for (auto bad : { "65536|0|60|0|0|-", "0|65536|60|0|0|-", "0|0|0|0|0|-", "0|0|86401|0|0|-",
-			"0|0|1|86401|0|-", "0|0|1|0|86401|-", "00|0|1|0|0|-", "6|1|60|0|0|k=x,k=y" })
+		assert (
+			!ManagedTunnel::Parse ("v3|new|0|svc|server|12000|80|-|1|1|64|3|3|5|5|0|off|6|1|60|1200|0|service=web"));
+		for (auto bad : { "65536|0|60|0|0|-", "0|65536|60|0|0|-", "0|0|0|0|0|-", "0|0|86401|0|0|-", "0|0|1|86401|0|-",
+				 "0|0|1|0|86401|-", "00|0|1|0|0|-", "6|1|60|0|0|k=x,k=y" })
 			assert (!ManagedTunnel::Parse (web + bad));
 		const auto v2 = [] (std::string_view kind, std::string_view route)
-		{
-			return "v2|new|0|test|" + std::string (kind) + "|12000|" + std::string (route);
-		};
+		{ return "v2|new|0|test|" + std::string (kind) + "|12000|" + std::string (route); };
 		auto require = [&] (std::string_view kind, std::string_view route)
 		{
 			const auto text = v2 (kind, route);
@@ -862,8 +853,8 @@ int main ()
 		assert (!ManagedTunnel::Parse (v2 ("httpbidirserver", "80|-|1|1|10|3|3|5|5|12000|system")));
 		assert (!ManagedTunnel::Parse (v2 ("streamrserver", "9|-|1|1|11|3|3|5|5|12001|off")));
 		assert (!ManagedTunnel::Parse (v2 ("streamrclient", "9|radio.i2p|1|1|1|3|3|5|5|0|off")));
-		for (auto policy : { "0|3|3|5|5|0|off", "1025|3|3|5|5|0|off", "1|0|3|5|5|0|off",
-			"1|8|3|5|5|0|off", "1|3|9|5|5|0|off", "1|3|3|5|17|0|off", "1|3|3|5|5|0|../ca.pem" })
+		for (auto policy : { "0|3|3|5|5|0|off", "1025|3|3|5|5|0|off", "1|0|3|5|5|0|off", "1|8|3|5|5|0|off",
+				 "1|3|9|5|5|0|off", "1|3|3|5|17|0|off", "1|3|3|5|5|0|../ca.pem" })
 			assert (!ManagedTunnel::Parse (v2 ("server", std::string ("80|-|1|1|") + policy)));
 		assert (!ManagedTunnel::Parse ("v1|new|0|../chat|client|12000|80|example.i2p|1|0"));
 		assert (!ManagedTunnel::Parse ("v1|new|0|chat|client|12000|80|127.0.0.1|1|0"));
@@ -948,7 +939,9 @@ int main ()
 					}
 					if (disconnected) throw std::runtime_error ("storage disconnected");
 					return false;
-				}, {}, [&] (std::string_view name, std::span<char> output) -> size_t
+				},
+				{ },
+				[&] (std::string_view name, std::span<char> output) -> size_t
 				{
 					assert (name == filename && ++reads <= 2);
 					if (writes && disconnected) return 0;
@@ -972,7 +965,8 @@ int main ()
 				assert (live.empty ());
 				assert (!recovered.RetireManagedProfile (record));
 			}
-			else assert (live.size () == 1 && live.front () == record);
+			else
+				assert (live.size () == 1 && live.front () == record);
 		};
 		interrupt (reviewed, false, false);
 		interrupt (reviewed, false, true);

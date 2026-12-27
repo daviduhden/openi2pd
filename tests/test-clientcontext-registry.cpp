@@ -63,7 +63,7 @@ struct TunnelInventoryTestAccess
 
 	static void CheckReload ()
 	{
-		const ClientContext::SectionStamp stamp {};
+		const ClientContext::SectionStamp stamp { };
 		ClientContext::ActiveSection last { stamp };
 		assert (last.Matches (stamp));
 		last.needsRecovery = true;
@@ -84,15 +84,9 @@ struct TunnelInventoryTestAccess
 		using i2p::util::Mapping;
 		const std::string encodedSecret = "Y2xpZW50LXNlY3JldC1tYXJrZXI=";
 		auto set = [] (const char * name, const std::string & value)
-		{
-			i2p::config::m_Options.insert_or_assign (
-				name, boost::program_options::variable_value (value, false));
-		};
-		const char * prefixes[] = {
-			"httpproxy.i2cp.leaseSetSecret",
-			"socksproxy.i2cp.leaseSetSecret",
-			"shareddest.i2cp.leaseSetSecret"
-		};
+		{ i2p::config::m_Options.insert_or_assign (name, boost::program_options::variable_value (value, false)); };
+		const char * prefixes[]
+			= { "httpproxy.i2cp.leaseSetSecret", "socksproxy.i2cp.leaseSetSecret", "shareddest.i2cp.leaseSetSecret" };
 		for (const auto * key : prefixes) set (key, encodedSecret);
 		ClientContext registry;
 		Mapping http, socks, shared;
@@ -117,7 +111,7 @@ struct TunnelInventoryTestAccess
 		Mapping tunnel;
 		registry.ReadI2CPOptions (section, true, tunnel);
 		assert (std::string (tunnel[I2CP_PARAM_LEASESET_SECRET]) == encodedSecret);
-		std::pair<const std::string, boost::property_tree::ptree> emptySection { "empty-tunnel", {} };
+		std::pair<const std::string, boost::property_tree::ptree> emptySection { "empty-tunnel", { } };
 		Mapping noSecret;
 		registry.ReadI2CPOptions (emptySection, true, noSecret);
 		assert (!noSecret.Contains (I2CP_PARAM_LEASESET_SECRET));
@@ -131,7 +125,7 @@ struct TunnelInventoryTestAccess
 			bool thrown = false;
 			try
 			{
-				(void) registry.ReadIRCServerOptions (section);
+				(void)registry.ReadIRCServerOptions (section);
 			}
 			catch (const std::invalid_argument & error)
 			{
@@ -305,18 +299,19 @@ struct TunnelInventoryTestAccess
 		std::promise<void> entered, resume;
 		auto barrier = resume.get_future ();
 		std::atomic<unsigned> reads { 0 };
-		i2p::data::InstallArtifactStorage ({}, {}, [&] (std::string_view name, std::span<char> output) -> size_t
-		{
-			assert (name == leaf && output.size () == 4096);
-			const auto read = ++reads;
-			if (read == 2)
+		i2p::data::InstallArtifactStorage ({ }, { },
+			[&] (std::string_view name, std::span<char> output) -> size_t
 			{
-				entered.set_value ();
-				assert (barrier.wait_for (10s) == std::future_status::ready);
-			}
-			const auto & selected = read == 1 ? replacement : later;
-			return selected.ToBuffer (reinterpret_cast<uint8_t *> (output.data ()), output.size ());
-		});
+				assert (name == leaf && output.size () == 4096);
+				const auto read = ++reads;
+				if (read == 2)
+				{
+					entered.set_value ();
+					assert (barrier.wait_for (10s) == std::future_status::ready);
+				}
+				const auto & selected = read == 1 ? replacement : later;
+				return selected.ToBuffer (reinterpret_cast<uint8_t *> (output.data ()), output.size ());
+			});
 		auto install = [&]
 		{
 			std::lock_guard gate (registry.m_TunnelLifecycle);

@@ -63,8 +63,7 @@ struct Fixture
 	{
 		i2p::util::Mapping params;
 		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
-			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
-			i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 		destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false, &params);
 	}
 
@@ -149,8 +148,7 @@ void RunUntil (boost::asio::io_context & service, i2p::stream::Stream & stream, 
 	{
 		std::fprintf (stderr, "RunUntil failed: output=%zu bytes, stopped=%d\n", output.size (),
 			static_cast<int> (service.stopped ()));
-		for (const unsigned char ch : output)
-			std::fprintf (stderr, "%c", (ch >= 0x20 && ch < 0x7f) ? ch : '.');
+		for (const unsigned char ch : output) std::fprintf (stderr, "%c", (ch >= 0x20 && ch < 0x7f) ? ch : '.');
 		std::fprintf (stderr, "\n");
 		output.clear ();
 	}
@@ -191,9 +189,8 @@ void CheckTwoRequestKeepAlive (Fixture & fixture)
 	auto policy = std::make_shared<i2p::client::I2PServerTunnelHTTPPolicy> ();
 	policy->SetHostOverride ("local.example");
 	auto owner = std::make_shared<i2p::client::I2PService> (fixture.destination);
-	auto connection = std::make_shared<i2p::client::I2PServerTunnelConnectionHTTP> (
-		owner, stream, server.acceptor.local_endpoint (), "local.example",
-		"X-I2P-DestHash: trusted\r\n", nullptr, policy, true);
+	auto connection = std::make_shared<i2p::client::I2PServerTunnelConnectionHTTP> (owner, stream,
+		server.acceptor.local_endpoint (), "local.example", "X-I2P-DestHash: trusted\r\n", nullptr, policy, true);
 	connection->Connect (false);
 	RunUntil (fixture.service, *stream, output, SawBothResponses);
 	assert (requests.size () == 2);
@@ -227,9 +224,8 @@ void CheckDeniedSecondRequest (Fixture & fixture)
 	auto stream = std::make_shared<i2p::stream::Stream> (fixture.service, portDestination);
 	stream->SetPorts (1234, 80);
 	stream->SetStatusForTesting (i2p::stream::eStreamStatusOpen);
-	const std::string requestsText
-		= "GET /one HTTP/1.1\r\nHost: peer\r\n\r\n"
-		  "GET /blocked HTTP/1.1\r\nHost: peer\r\nUser-Agent: blocked\r\n\r\n";
+	const std::string requestsText = "GET /one HTTP/1.1\r\nHost: peer\r\n\r\n"
+									 "GET /blocked HTTP/1.1\r\nHost: peer\r\nUser-Agent: blocked\r\n\r\n";
 	i2p::stream::StreamReceiveTestAccess::Restore (*stream, requestsText);
 	auto policy = std::make_shared<i2p::client::I2PServerTunnelHTTPPolicy> ();
 	policy->SetHostOverride ("local.example");
@@ -237,9 +233,8 @@ void CheckDeniedSecondRequest (Fixture & fixture)
 	const bool configured = policy->SetRejectUserAgents ("blocked", error);
 	assert (configured);
 	auto owner = std::make_shared<i2p::client::I2PService> (fixture.destination);
-	auto connection = std::make_shared<i2p::client::I2PServerTunnelConnectionHTTP> (
-		owner, stream, server.acceptor.local_endpoint (), "local.example",
-		"X-I2P-DestHash: trusted\r\n", nullptr, policy, true);
+	auto connection = std::make_shared<i2p::client::I2PServerTunnelConnectionHTTP> (owner, stream,
+		server.acceptor.local_endpoint (), "local.example", "X-I2P-DestHash: trusted\r\n", nullptr, policy, true);
 	connection->Connect (false);
 	std::string output;
 	RunUntil (fixture.service, *stream, output, SawForbidden);

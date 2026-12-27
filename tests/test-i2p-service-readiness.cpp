@@ -148,10 +148,7 @@ struct Fixture
 		owner.reset ();
 		Drain ();
 	}
-	void Drain ()
-	{
-		i2p::test::DrainReadyHandlers (executor);
-	}
+	void Drain () { i2p::test::DrainReadyHandlers (executor); }
 	void Dispatch ()
 	{
 		auto ticket = Access::Snapshot (*owner);
@@ -567,7 +564,7 @@ void TestExclusiveIdlePhases ()
 	assert (service.GetIdleDemand () == Demand::Active);
 	const auto renewed = Access::IdleSnapshot (service);
 	assert (renewed && renewed != pendingClose);
-	Access::DeliverIdle (service, pendingClose, {});
+	Access::DeliverIdle (service, pendingClose, { });
 	assert (Access::IdleSnapshot (service) == renewed);
 	Access::Elapse (service, 59999);
 	assert (service.GetIdleDemand () == Demand::Reduced);

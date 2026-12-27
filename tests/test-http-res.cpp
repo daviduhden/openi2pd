@@ -130,8 +130,8 @@ int main ()
 	assert (injectedResponse.parse (injected, strlen (injected)) == -1);
 
 	/* status code must consume the whole token */
-	for (const char * badStatus : { "HTTP/1.1 200x OK\r\n\r\n", "HTTP/1.1 20 0 OK\r\n\r\n",
-			 "HTTP/1.1 +200 OK\r\n\r\n", "HTTP/1.1 700 OK\r\n\r\n" })
+	for (const char * badStatus : { "HTTP/1.1 200x OK\r\n\r\n", "HTTP/1.1 20 0 OK\r\n\r\n", "HTTP/1.1 +200 OK\r\n\r\n",
+			 "HTTP/1.1 700 OK\r\n\r\n" })
 	{
 		HTTPRes badResponse;
 		assert (badResponse.parse (badStatus, strlen (badStatus)) == -1);

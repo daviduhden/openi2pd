@@ -154,8 +154,7 @@ struct ProxyAuthFixture
 	ProxyAuthFixture ()
 	{
 		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
-			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD,
-			true);
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 		destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
 	}
 
@@ -195,8 +194,8 @@ void TestProxyAuthScopeMatrix ()
 	// A section with auth.enabled=false starts unauthenticated and does
 	// not inherit global credentials, realm or failure delay.
 	{
-		i2p::proxy::HTTPProxy section ("section-http", "127.0.0.1", 0, "", false, false, fixture.destination,
-			false, std::nullopt, std::nullopt, i2p::proxy::ProxyAuthScope::Section);
+		i2p::proxy::HTTPProxy section ("section-http", "127.0.0.1", 0, "", false, false, fixture.destination, false,
+			std::nullopt, std::nullopt, i2p::proxy::ProxyAuthScope::Section);
 		assert (section.GetAuthScheme () == i2p::proxy::ProxyAuthScheme::None);
 		assert (!section.GetBasicAuth ().IsEnabled ());
 		assert (section.GetBasicAuth ().username.empty ());
@@ -215,9 +214,8 @@ void TestProxyAuthScopeMatrix ()
 		assert (section.GetAuthRealm () == "section-realm");
 		assert (section.GetAuthFailureDelayMs () == 120);
 
-		i2p::proxy::HTTPProxy digestSection ("section-digest", "127.0.0.1", 0, "", false, false,
-			fixture.destination, false, std::nullopt, std::nullopt,
-			i2p::proxy::ProxyAuthScope::Section);
+		i2p::proxy::HTTPProxy digestSection ("section-digest", "127.0.0.1", 0, "", false, false, fixture.destination,
+			false, std::nullopt, std::nullopt, i2p::proxy::ProxyAuthScope::Section);
 		digestSection.SetAuthRealm ("digest-realm");
 		digestSection.SetDigestAuth ("digest-user", "digest-pass");
 		assert (digestSection.GetAuthScheme () == i2p::proxy::ProxyAuthScheme::Digest);
@@ -235,8 +233,7 @@ void TestProxyAuthScopeMatrix ()
 		bool rejected = false;
 		try
 		{
-			i2p::proxy::HTTPProxy global ("global-accounts", "127.0.0.1", 0, "", false, false,
-				fixture.destination);
+			i2p::proxy::HTTPProxy global ("global-accounts", "127.0.0.1", 0, "", false, false, fixture.destination);
 		}
 		catch (const std::invalid_argument &)
 		{
@@ -245,8 +242,8 @@ void TestProxyAuthScopeMatrix ()
 		assert (rejected);
 	}
 	{
-		i2p::proxy::HTTPProxy section ("section-accounts", "127.0.0.1", 0, "", false, false,
-			fixture.destination, false, std::nullopt, std::nullopt, i2p::proxy::ProxyAuthScope::Section);
+		i2p::proxy::HTTPProxy section ("section-accounts", "127.0.0.1", 0, "", false, false, fixture.destination, false,
+			std::nullopt, std::nullopt, i2p::proxy::ProxyAuthScope::Section);
 		assert (section.GetAuthScheme () == i2p::proxy::ProxyAuthScheme::None);
 		assert (!section.GetBasicAuth ().IsEnabled ());
 		section.SetBasicAuth ("section-http", "section-http-pass");
@@ -264,8 +261,8 @@ void TestProxyAuthScopeMatrix ()
 		assert (global.GetAuth ().password == "global-socks-pass");
 	}
 	{
-		i2p::proxy::SOCKSServer section ("section-socks", "127.0.0.1", 0, false, "", 0,
-			fixture.destination, "auto", i2p::proxy::ProxyAuthScope::Section);
+		i2p::proxy::SOCKSServer section ("section-socks", "127.0.0.1", 0, false, "", 0, fixture.destination, "auto",
+			i2p::proxy::ProxyAuthScope::Section);
 		assert (!section.GetAuth ().IsEnabled ());
 		assert (section.GetAuth ().username.empty ());
 		assert (section.GetAuth ().password.empty ());
@@ -279,10 +276,10 @@ void TestProxyAuthScopeMatrix ()
 		assert (section.GetIpMappings ().Lookup ("192.0.2.1") == "mapped.i2p");
 	}
 
-	for (const char * name : { "httpproxy.auth.enabled", "httpproxy.auth.type", "httpproxy.auth.username",
-			 "httpproxy.auth.password", "httpproxy.auth.realm", "httpproxy.auth.failuredelay",
-			 "httpproxy.auth.accounts", "socksproxy.auth.enabled", "socksproxy.auth.username",
-			 "socksproxy.auth.password" })
+	for (const char * name :
+		{ "httpproxy.auth.enabled", "httpproxy.auth.type", "httpproxy.auth.username", "httpproxy.auth.password",
+			"httpproxy.auth.realm", "httpproxy.auth.failuredelay", "httpproxy.auth.accounts", "socksproxy.auth.enabled",
+			"socksproxy.auth.username", "socksproxy.auth.password" })
 		i2p::config::m_Options.erase (name);
 }
 
@@ -478,9 +475,8 @@ void TestBlockedClearnetTargets ()
 	// outproxy would reach on the local network is refused in both.
 	// Non-globally-reachable IPv4 destinations.
 	for (const char * host : { "0.0.0.0", "10.1.2.3", "100.64.0.1", "127.0.0.1", "127.1.2.3", "169.254.169.254",
-			 "172.16.0.1", "172.31.255.255", "192.0.0.1", "192.168.1.1", "198.18.0.1", "198.19.255.255",
-			 "224.0.0.1", "255.255.255.255",
-			 "localhost", "localhost.", "app.localhost", "LOCALHOST", "127.1", "127.0.0.1.",
+			 "172.16.0.1", "172.31.255.255", "192.0.0.1", "192.168.1.1", "198.18.0.1", "198.19.255.255", "224.0.0.1",
+			 "255.255.255.255", "localhost", "localhost.", "app.localhost", "LOCALHOST", "127.1", "127.0.0.1.",
 			 "2130706433", "0" })
 		assert (i2p::proxy::IsBlockedClearnetTarget (host));
 
@@ -505,8 +501,7 @@ void TestBlockedClearnetTargets ()
 	// Globally reachable literals and plain names stay allowed; a name is
 	// resolved by the outproxy, so it cannot be classified here.
 	for (const char * host : { "1.1.1.1", "8.8.8.8", "198.20.0.0", "93.184.216.34", "2606:4700:4700::1111",
-			 "::ffff:8.8.8.8",
-			 "64:ff9b::808:808", "example.com", "example.i2p", "", "not-an-address", "8.8.8.8:80" })
+			 "::ffff:8.8.8.8", "64:ff9b::808:808", "example.com", "example.i2p", "", "not-an-address", "8.8.8.8:80" })
 		assert (!i2p::proxy::IsBlockedClearnetTarget (host));
 }
 
@@ -573,16 +568,22 @@ void TestStreamingExit ()
 	assert (SelectSocksExit ("exit.I2P", "auto") == Mode::Socks5);
 	assert (SelectSocksExit ("exit.i2p", "connect") == Mode::Connect);
 	assert (SelectSocksExit ("localhost", "auto") == Mode::Local);
-	for (const auto host : {"127.0.0.1", "localhost", "exit.i2p:80", "x@exit.i2p"})
+	for (const auto host : { "127.0.0.1", "localhost", "exit.i2p:80", "x@exit.i2p" })
 	{
 		bool denied = false;
-		try { (void)SelectSocksExit (host, "connect"); }
-		catch (const std::invalid_argument &) { denied = true; }
+		try
+		{
+			(void)SelectSocksExit (host, "connect");
+		}
+		catch (const std::invalid_argument &)
+		{
+			denied = true;
+		}
 		assert (denied);
 	}
-	for (const auto mode : {Mode::Socks5, Mode::Connect})
+	for (const auto mode : { Mode::Socks5, Mode::Connect })
 	{
-		for (const auto host : {"127.0.0.1", "127.1", "localhost", "localhost.", "::1", "site.i2p", "x\r\nY: z"})
+		for (const auto host : { "127.0.0.1", "127.1", "localhost", "localhost.", "::1", "site.i2p", "x\r\nY: z" })
 		{
 			Handshake bad;
 			assert (bad.Start (mode, host, 443) == Step::Failed);
@@ -590,7 +591,7 @@ void TestStreamingExit ()
 		}
 		Handshake eof;
 		assert (eof.Start (mode, "example.org", 443) == Step::Write);
-		assert (eof.Feed ({}) == Step::Failed);
+		assert (eof.Feed ({ }) == Step::Failed);
 		assert (eof.Feed ("late") == Step::Failed);
 	}
 	Handshake socks;
@@ -598,9 +599,13 @@ void TestStreamingExit ()
 	assert (socks.PendingWrite () == "\x05\x01\x00"sv);
 	assert (socks.Feed ("\x05") == Step::Read);
 	assert (socks.Feed ("\x00"sv) == Step::Write);
-	assert (socks.PendingWrite () == "\x05\x01\x00\x03\x0b" "example.org\x01\xbb"sv);
+	assert (socks.PendingWrite ()
+		== "\x05\x01\x00\x03\x0b"
+		   "example.org\x01\xbb"sv);
 	assert (socks.Feed ("\x05\x00\x00\x03\x03"sv) == Step::Read);
-	assert (socks.Feed ("abc\x00\x50" "early"sv) == Step::Ready);
+	assert (socks.Feed ("abc\x00\x50"
+						"early"sv)
+		== Step::Ready);
 	assert (socks.Payload () == "early");
 	Handshake challenge;
 	assert (challenge.Start (Mode::Socks5, "example.org", 80) == Step::Write);
@@ -645,8 +650,8 @@ void TestSocksTransportReply ()
 			result = ec;
 		};
 		if (negotiate)
-			i2p::transport::Socks5Handshake (client, tcp::endpoint (boost::asio::ip::address_v4::loopback (), 80),
-				complete);
+			i2p::transport::Socks5Handshake (
+				client, tcp::endpoint (boost::asio::ip::address_v4::loopback (), 80), complete);
 		else
 			i2p::transport::Socks5ReadReply (client, complete);
 		io.run ();
@@ -663,7 +668,7 @@ void TestSocksTransportReply ()
 	check (std::string ("\x05\x00"sv) + ipv4, true, true);
 	check (std::string ("\x04\x00"sv) + ipv4, false, true);
 	check (std::string ("\x05\x00\x00\x04"sv) + std::string (18, '\0'), true);
-	for (const auto length : {1, 127, 128, 254, 255})
+	for (const auto length : { 1, 127, 128, 254, 255 })
 	{
 		std::string reply ("\x05\x00\x00\x03"sv);
 		reply.push_back (static_cast<char> (length));
@@ -687,8 +692,7 @@ void TestSocksTransportReply ()
 }
 
 #if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
-template <typename Socket>
-bool ReadExact (Socket & socket, std::string & out, std::size_t size)
+template <typename Socket> bool ReadExact (Socket & socket, std::string & out, std::size_t size)
 {
 	out.assign (size, '\0');
 	boost::system::error_code ec;
@@ -696,8 +700,7 @@ bool ReadExact (Socket & socket, std::string & out, std::size_t size)
 	return !ec && out.size () == size;
 }
 
-template <typename Socket>
-bool WriteAll (Socket & socket, std::string_view data)
+template <typename Socket> bool WriteAll (Socket & socket, std::string_view data)
 {
 	boost::system::error_code ec;
 	boost::asio::write (socket, boost::asio::buffer (data.data (), data.size ()), ec);
@@ -722,7 +725,7 @@ void TestSocksAsyncPaths ()
 	// Winsock creates an NTFS reparse point at bind time. Use the
 	// local profile volume and native separators, since MSYS2 can
 	// redirect temporary files to a separate build volume.
-	wchar_t profile[MAX_PATH] {};
+	wchar_t profile[MAX_PATH] { };
 	const DWORD length = GetEnvironmentVariableW (L"LOCALAPPDATA", profile, MAX_PATH);
 	assert (length && length < MAX_PATH);
 	const auto parent = std::filesystem::path (profile).make_preferred ();
@@ -730,8 +733,8 @@ void TestSocksAsyncPaths ()
 #else
 	const auto parent = std::filesystem::temp_directory_path ();
 #endif
-	const auto root = parent
-		/ ("oi2p-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()));
+	const auto root
+		= parent / ("oi2p-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()));
 	assert (std::filesystem::create_directory (root));
 	const auto successPath = root / "ok.sock";
 	const auto stallPath = root / "wait.sock";
@@ -742,64 +745,64 @@ void TestSocksAsyncPaths ()
 	// Bind both unique paths before launching either blocking server.
 	// Neither local socket needs TCP address reuse.
 	boost::asio::io_context successIo, stallIo;
-	LocalAcceptor successListener (successIo, boost::asio::local::stream_protocol::endpoint (successPath.string ()), false);
+	LocalAcceptor successListener (
+		successIo, boost::asio::local::stream_protocol::endpoint (successPath.string ()), false);
 	LocalAcceptor stallListener (stallIo, boost::asio::local::stream_protocol::endpoint (stallPath.string ()), false);
 	std::promise<SocksUpstreamObservation> successDone;
-	std::thread successServer ([&] ()
-	{
-		SocksUpstreamObservation observation;
-		try
+	std::thread successServer (
+		[&] ()
 		{
-			LocalSocket socket (successIo);
-			successListener.accept (socket);
-			std::string greeting;
-			if (!ReadExact (socket, greeting, 3) || greeting != std::string ("\x05\x01\x00", 3))
-				throw std::runtime_error ("upstream greeting");
-			if (!WriteAll (socket, std::string_view ("\x05\x00", 2)))
-				throw std::runtime_error ("upstream method reply");
-			std::string head;
-			if (!ReadExact (socket, head, 4) || head[0] != '\x05' || head[1] != '\x01'
-				|| head[2] != '\x00' || head[3] != '\x03')
-				throw std::runtime_error ("upstream request header");
-			std::string lengthByte;
-			if (!ReadExact (socket, lengthByte, 1))
-				throw std::runtime_error ("upstream host length");
-			if (!ReadExact (socket, observation.host, static_cast<unsigned char> (lengthByte[0])))
-				throw std::runtime_error ("upstream host");
-			std::string portBytes;
-			if (!ReadExact (socket, portBytes, 2))
-				throw std::runtime_error ("upstream port");
-			observation.port = static_cast<std::uint16_t> (
-				(static_cast<std::uint16_t> (static_cast<unsigned char> (portBytes[0])) << 8)
-				| static_cast<unsigned char> (portBytes[1]));
-			if (!WriteAll (socket, std::string_view ("\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x01", 10)))
-				throw std::runtime_error ("upstream success reply");
-			const std::string expectedPing = "PING " + token + "\n";
-			if (!ReadExact (socket, observation.payload, expectedPing.size ())
-				|| observation.payload != expectedPing)
-				throw std::runtime_error ("upstream coalesced payload");
-			const std::string pong = "PONG " + token + "\n";
-			if (!WriteAll (socket, pong))
-				throw std::runtime_error ("upstream pong");
-			observation.ok = true;
-		}
-		catch (...)
-		{
-			observation.ok = false;
-		}
-		successDone.set_value (std::move (observation));
-	});
+			SocksUpstreamObservation observation;
+			try
+			{
+				LocalSocket socket (successIo);
+				successListener.accept (socket);
+				std::string greeting;
+				if (!ReadExact (socket, greeting, 3) || greeting != std::string ("\x05\x01\x00", 3))
+					throw std::runtime_error ("upstream greeting");
+				if (!WriteAll (socket, std::string_view ("\x05\x00", 2)))
+					throw std::runtime_error ("upstream method reply");
+				std::string head;
+				if (!ReadExact (socket, head, 4) || head[0] != '\x05' || head[1] != '\x01' || head[2] != '\x00'
+					|| head[3] != '\x03')
+					throw std::runtime_error ("upstream request header");
+				std::string lengthByte;
+				if (!ReadExact (socket, lengthByte, 1)) throw std::runtime_error ("upstream host length");
+				if (!ReadExact (socket, observation.host, static_cast<unsigned char> (lengthByte[0])))
+					throw std::runtime_error ("upstream host");
+				std::string portBytes;
+				if (!ReadExact (socket, portBytes, 2)) throw std::runtime_error ("upstream port");
+				observation.port = static_cast<std::uint16_t> (
+					(static_cast<std::uint16_t> (static_cast<unsigned char> (portBytes[0])) << 8)
+					| static_cast<unsigned char> (portBytes[1]));
+				if (!WriteAll (socket, std::string_view ("\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x01", 10)))
+					throw std::runtime_error ("upstream success reply");
+				const std::string expectedPing = "PING " + token + "\n";
+				if (!ReadExact (socket, observation.payload, expectedPing.size ())
+					|| observation.payload != expectedPing)
+					throw std::runtime_error ("upstream coalesced payload");
+				const std::string pong = "PONG " + token + "\n";
+				if (!WriteAll (socket, pong)) throw std::runtime_error ("upstream pong");
+				observation.ok = true;
+			}
+			catch (...)
+			{
+				observation.ok = false;
+			}
+			successDone.set_value (std::move (observation));
+		});
 
-	std::thread stallServer ([&] ()
-	{
-		LocalSocket socket (stallIo);
-		stallListener.accept (socket);
-		std::array<char, 256> ignored { };
-		boost::system::error_code ec;
-		// Hold the upstream handshake open without a method reply until
-		// the SOCKS handler's handshake deadline closes the connection.
-		boost::asio::read (socket, boost::asio::buffer (ignored), ec);
-	});
+	std::thread stallServer (
+		[&] ()
+		{
+			LocalSocket socket (stallIo);
+			stallListener.accept (socket);
+			std::array<char, 256> ignored { };
+			boost::system::error_code ec;
+			// Hold the upstream handshake open without a method reply until
+			// the SOCKS handler's handshake deadline closes the connection.
+			boost::asio::read (socket, boost::asio::buffer (ignored), ec);
+		});
 
 	i2p::proxy::SocksIpMapping mappings;
 	assert (mappings.Add ("203.0.113.10", mapped));
@@ -810,8 +813,8 @@ void TestSocksAsyncPaths ()
 	auto stallProxy = std::make_shared<i2p::proxy::SOCKSProxy> ("socks-stall", "127.0.0.1", 0, true,
 		stallPath.string (), 0, fixture.destination, "auto", i2p::proxy::ProxyAuthScope::Section);
 	stallProxy->Start ();
-	auto authProxy = std::make_shared<i2p::proxy::SOCKSProxy> ("socks-auth", "127.0.0.1", 0, false, "", 0,
-		fixture.destination, "auto", i2p::proxy::ProxyAuthScope::Section);
+	auto authProxy = std::make_shared<i2p::proxy::SOCKSProxy> (
+		"socks-auth", "127.0.0.1", 0, false, "", 0, fixture.destination, "auto", i2p::proxy::ProxyAuthScope::Section);
 	authProxy->SetAuth ("good", "pass");
 	authProxy->Start ();
 
@@ -872,7 +875,10 @@ void TestSocksAsyncPaths ()
 		std::string method;
 		assert (ReadExact (client, method, 2));
 		assert (method == std::string ("\x05\x02", 2));
-		const std::string credentials = std::string ("\x01\x03" "bad\x03" "bad", 9);
+		const std::string credentials = std::string ("\x01\x03"
+													 "bad\x03"
+													 "bad",
+			9);
 		assert (WriteAll (client, credentials));
 		std::string reply;
 		assert (ReadExact (client, reply, 2));
@@ -892,8 +898,8 @@ void TestSocksAsyncPaths ()
 		std::string method;
 		assert (ReadExact (client, method, 2));
 		assert (method == std::string ("\x05\x00", 2));
-		const std::string request = std::string ("\x05\x01\x00\x01", 4) + std::string ("\xcb\x00\x71\x0a", 4)
-			+ std::string ("\x1f\x90", 2);
+		const std::string request
+			= std::string ("\x05\x01\x00\x01", 4) + std::string ("\xcb\x00\x71\x0a", 4) + std::string ("\x1f\x90", 2);
 		assert (WriteAll (client, request));
 		const auto started = std::chrono::steady_clock::now ();
 		char ignored = 0;
@@ -1021,9 +1027,8 @@ void TestHttpAccounts ()
 {
 	ProxyDigestAuth auth;
 	auth.enabled = true;
-	const auto hash = [] (const std::string & input) {
-		return ProxyDigestHashHex (input, ProxyDigestAlgorithm::Sha256);
-	};
+	const auto hash
+		= [] (const std::string & input) { return ProxyDigestHashHex (input, ProxyDigestAlgorithm::Sha256); };
 	const std::string first (64, 'a'), second (64, 'b');
 	const auto a = hash ("one:openi2pd:" + first), b = hash ("two:openi2pd:" + second);
 	const auto one = "http:one:" + a + "\n", two = "http:two:" + b + "\n";
@@ -1035,7 +1040,8 @@ void TestHttpAccounts ()
 	assert (auth.AccountCount () == 2);
 	assert (auth.VerifyBasicAccount (BasicHeader ("one", first), 1) == ProxyAuthResult::Accepted);
 	assert (auth.VerifyBasicAccount (BasicHeader ("two", first), 1) == ProxyAuthResult::BadCredentials);
-	const auto header = [&] (const std::string & user, const std::string & ha1) {
+	const auto header = [&] (const std::string & user, const std::string & ha1)
+	{
 		return DigestHeader (user, "openi2pd", "/p", "SHA-256", "n", "00000001", "c",
 			hash (ha1 + ":n:00000001:c:auth:" + hash ("GET:/p")), "o");
 	};

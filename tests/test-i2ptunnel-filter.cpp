@@ -81,8 +81,8 @@ int main ()
 		assert (FilterDefinition::ImportList (rule, "# list\n" + target + "\n"));
 		assert (rule == "java-v1:deny default;3/5 explicit " + target);
 		std::string error;
-		auto definition = FilterDefinition::Parse ("java-v1:deny default;3/5 explicit " + target
-			+ ";allow explicit " + target, error);
+		auto definition = FilterDefinition::Parse (
+			"java-v1:deny default;3/5 explicit " + target + ";allow explicit " + target, error);
 		assert (definition && definition->IsJavaV1 () && error.empty ());
 		TunnelAccessFilter filter (definition);
 		assert (!filter.EvaluateMilliseconds (other, 1000).allow);
@@ -95,8 +95,8 @@ int main ()
 		filter.ClearRecords ();
 		assert (filter.GetNumRecords () == 0);
 		for (auto bad : { "java-v1:", "java-v1:allow default;deny default", "java-v1:2/0 default",
-			"java-v1:257/3 default", "java-v1:2/86401 default", "java-v1:2/3 record /tmp/log",
-			"java-v1:deny file /tmp/list", "java-v1:allow explicit *", "java-v1:allow default extra" })
+				 "java-v1:257/3 default", "java-v1:2/86401 default", "java-v1:2/3 record /tmp/log",
+				 "java-v1:deny file /tmp/list", "java-v1:allow explicit *", "java-v1:allow default extra" })
 		{
 			assert (!FilterDefinition::Parse (bad, error));
 			assert (!error.empty () && error.find ("/tmp") == error.npos);
@@ -248,8 +248,8 @@ int main ()
 		}
 		auto makeFilter = [&] (const std::filesystem::path & path)
 		{
-			auto definition = FilterDefinition::Parse (
-				std::string ("default=deny;file allow ") + path.string (), error);
+			auto definition
+				= FilterDefinition::Parse (std::string ("default=deny;file allow ") + path.string (), error);
 			assert (definition && error.empty ());
 			auto result = std::make_unique<TunnelAccessFilter> (definition);
 			result->SetFileCacheSeconds (0);
@@ -285,8 +285,7 @@ int main ()
 		std::error_code ignored;
 		std::filesystem::remove (path, ignored);
 		std::string error;
-		auto definition = FilterDefinition::Parse (
-			std::string ("default=deny;file allow ") + path.string (), error);
+		auto definition = FilterDefinition::Parse (std::string ("default=deny;file allow ") + path.string (), error);
 		assert (definition && error.empty ());
 		TunnelAccessFilter filter (definition);
 		assert (!Allows (filter, allowed, 1000));

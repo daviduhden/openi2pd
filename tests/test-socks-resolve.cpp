@@ -26,11 +26,19 @@
 
 namespace
 {
+using i2p::proxy::BuildSocksUDPReply;
+using i2p::proxy::IsSocksUDPAssociateTargetAllowed;
+using i2p::proxy::IsSocksUDPRequestTargetAllowed;
+using i2p::proxy::IsValidSocksMappingDomain;
+using i2p::proxy::ParseSocksMappingIpv4;
+using i2p::proxy::ParseSocksUDPRequest;
 using i2p::proxy::SOCKS5_CONNECT_REPLY_PORT;
 using i2p::proxy::SOCKS5_REPLY_LOOPBACK_ADDRESS;
 using i2p::proxy::SOCKS5_RESOLVE_REPLY_PORT;
 using i2p::proxy::SOCKS5ConnectSuccessReply;
 using i2p::proxy::SOCKS5UdpAssociateReply;
+using i2p::proxy::SOCKS_IP_MAPPING_MAX_ENTRIES;
+using i2p::proxy::SOCKS_IP_MAPPING_PREFIX;
 using i2p::proxy::SOCKS_RESOLVE_CACHE_MAX_ENTRIES;
 using i2p::proxy::SOCKS_RESOLVE_CACHE_TTL_MS;
 using i2p::proxy::SOCKS_RESOLVE_FAKE_PREFIX;
@@ -38,19 +46,11 @@ using i2p::proxy::SOCKS_UDP_HEADER_MAX_SIZE;
 using i2p::proxy::SOCKS_UDP_MAX_PACKET_SIZE;
 using i2p::proxy::SOCKS_UDP_MAX_REPLY_MAPPINGS;
 using i2p::proxy::SOCKS_UDP_REPLY_MAPPING_TTL_MS;
-using i2p::proxy::IsValidSocksMappingDomain;
-using i2p::proxy::ParseSocksMappingIpv4;
 using i2p::proxy::SocksFakeIPv4Address;
 using i2p::proxy::SocksIpMapping;
 using i2p::proxy::SocksResolveCache;
 using i2p::proxy::SocksUDPReplyMap;
-using i2p::proxy::SOCKS_IP_MAPPING_MAX_ENTRIES;
-using i2p::proxy::SOCKS_IP_MAPPING_PREFIX;
 using i2p::proxy::SocksUDPRequest;
-using i2p::proxy::BuildSocksUDPReply;
-using i2p::proxy::IsSocksUDPAssociateTargetAllowed;
-using i2p::proxy::IsSocksUDPRequestTargetAllowed;
-using i2p::proxy::ParseSocksUDPRequest;
 
 constexpr std::uint64_t NOW = 1'700'000'000'000;
 
@@ -166,17 +166,16 @@ void TestIpMapping ()
 	assert (address == 0xc0000201u);
 	assert (ParseSocksMappingIpv4 ("0.0.0.0", address));
 	assert (ParseSocksMappingIpv4 ("255.255.255.255", address));
-	for (const char * bad : { "", "192.0.2", "192.0.2.256", "192.0.02.1", "192.0.2.1.",
-			 " 192.0.2.1", "192.0.2.1 ", "::1", "127.1", "2130706433", "192.0.2.1:80" })
+	for (const char * bad : { "", "192.0.2", "192.0.2.256", "192.0.02.1", "192.0.2.1.", " 192.0.2.1", "192.0.2.1 ",
+			 "::1", "127.1", "2130706433", "192.0.2.1:80" })
 		assert (!ParseSocksMappingIpv4 (bad, address));
 
 	// Domains are validated syntactically and never resolved.
 	assert (IsValidSocksMappingDomain ("example.i2p"));
 	assert (IsValidSocksMappingDomain ("Sub.Example.I2P"));
 	assert (IsValidSocksMappingDomain ("a-b.c0.i2p"));
-	for (const char * bad : { "", ".example.i2p", "example.i2p.", "example..i2p", "exa mple.i2p",
-			 "example.i2p\n", "example/i2p", "example:80", "192.0.2.1", "123", "-bad.i2p",
-			 "bad-.i2p", "a..b" })
+	for (const char * bad : { "", ".example.i2p", "example.i2p.", "example..i2p", "exa mple.i2p", "example.i2p\n",
+			 "example/i2p", "example:80", "192.0.2.1", "123", "-bad.i2p", "bad-.i2p", "a..b" })
 		assert (!IsValidSocksMappingDomain (bad));
 	assert (!IsValidSocksMappingDomain (std::string (64, 'a') + ".i2p"));
 	assert (!IsValidSocksMappingDomain (std::string (256, 'a')));
@@ -206,8 +205,7 @@ void TestIpMapping ()
 	assert (!matched);
 	assert (mappings.AddOption ("IPMapping.203.0.113.9", "third.i2p", matched));
 	assert (matched && mappings.Lookup ("203.0.113.9") == "third.i2p");
-	assert (!mappings.AddOption (std::string (SOCKS_IP_MAPPING_PREFIX) + "203.0.113.10",
-		"bad domain", matched));
+	assert (!mappings.AddOption (std::string (SOCKS_IP_MAPPING_PREFIX) + "203.0.113.10", "bad domain", matched));
 	assert (matched && mappings.Lookup ("203.0.113.10").empty ());
 	assert (!mappings.AddOption ("ipmapping.", "example.i2p", matched));
 	assert (matched);
@@ -218,8 +216,8 @@ void TestIpMapping ()
 	SocksIpMapping bounded;
 	for (std::size_t i = 0; i < SOCKS_IP_MAPPING_MAX_ENTRIES; ++i)
 	{
-		const std::string ip = "10." + std::to_string ((i >> 16) & 0xff) + "."
-			+ std::to_string ((i >> 8) & 0xff) + "." + std::to_string (i & 0xff);
+		const std::string ip = "10." + std::to_string ((i >> 16) & 0xff) + "." + std::to_string ((i >> 8) & 0xff) + "."
+			+ std::to_string (i & 0xff);
 		assert (bounded.Add (ip, "host" + std::to_string (i) + ".i2p"));
 	}
 	assert (bounded.Size () == SOCKS_IP_MAPPING_MAX_ENTRIES);
@@ -353,10 +351,8 @@ void TestSocksUDPRequestParser ()
 	assert (!ParseSocksUDPRequest (std::vector<std::uint8_t> { 0, 0, 0, 3 }, request));
 	assert (!ParseSocksUDPRequest (std::vector<std::uint8_t> { 0, 0, 0, 3, 0 }, request));
 	assert (!ParseSocksUDPRequest (std::vector<std::uint8_t> { 0, 0, 0, 3, 4, 'a', 'b' }, request));
-	assert (!ParseSocksUDPRequest (
-		std::vector<std::uint8_t> { 0, 0, 0, 3, 4, 'a', 'b', 'c', 0, 80 }, request));
-	assert (!ParseSocksUDPRequest (
-		std::vector<std::uint8_t> { 0, 0, 0, 3, 4, 'a', 'b', 'c', 'd', 0 }, request));
+	assert (!ParseSocksUDPRequest (std::vector<std::uint8_t> { 0, 0, 0, 3, 4, 'a', 'b', 'c', 0, 80 }, request));
+	assert (!ParseSocksUDPRequest (std::vector<std::uint8_t> { 0, 0, 0, 3, 4, 'a', 'b', 'c', 'd', 0 }, request));
 
 	// Embedded NUL/control/space bytes in a domain name are refused.
 	for (const char * invalid : { "bad\0host.i2p", "bad host.i2p", "bad\nhost.i2p" })
@@ -469,8 +465,7 @@ void TestSocksUDPReplyMap ()
 
 	// Invalid header bytes are refused and do not allocate an entry.
 	assert (!map.Bind (first, 53, std::span<const std::uint8_t> (), client1, NOW));
-	assert (!map.Bind (first, 53, std::vector<std::uint8_t> { 1, 0, 0, 1, 0, 0, 0, 0, 0, 80 },
-		client1, NOW));
+	assert (!map.Bind (first, 53, std::vector<std::uint8_t> { 1, 0, 0, 1, 0, 0, 0, 0, 0, 80 }, client1, NOW));
 	assert (map.Size () == 0);
 
 	// The map is bounded and evicts the oldest entry when full.

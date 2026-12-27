@@ -170,14 +170,12 @@ namespace client
 			if (file == INVALID_HANDLE_VALUE)
 			{
 				const auto error = GetLastError ();
-				return (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
-					? FilterFileStatus::eMissing
-					: FilterFileStatus::eError;
+				return (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) ? FilterFileStatus::eMissing
+																						: FilterFileStatus::eError;
 			}
 			auto closeFile = i2p::modern::ScopeExit ([file] { CloseHandle (file); });
-			BY_HANDLE_FILE_INFORMATION before {};
-			if (!GetFileInformationByHandle (file, &before))
-				return FilterFileStatus::eError;
+			BY_HANDLE_FILE_INFORMATION before { };
+			if (!GetFileInformationByHandle (file, &before)) return FilterFileStatus::eError;
 			if (GetFileType (file) != FILE_TYPE_DISK
 				|| (before.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
 				|| before.nNumberOfLinks != 1)
@@ -194,9 +192,8 @@ namespace client
 				&& (!ReadFile (file, contents.data (), static_cast<DWORD> (contents.size ()), &used, nullptr)
 					|| used != static_cast<DWORD> (contents.size ())))
 				return FilterFileStatus::eError;
-			BY_HANDLE_FILE_INFORMATION after {};
-			if (!GetFileInformationByHandle (file, &after))
-				return FilterFileStatus::eError;
+			BY_HANDLE_FILE_INFORMATION after { };
+			if (!GetFileInformationByHandle (file, &after)) return FilterFileStatus::eError;
 			if (GetFileType (file) != FILE_TYPE_DISK
 				|| (after.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
 				|| after.nNumberOfLinks != 1)
@@ -215,7 +212,7 @@ namespace client
 				return FilterFileStatus::eError;
 			}
 			auto closeFile = i2p::modern::ScopeExit ([file] { close (file); });
-			struct stat before {};
+			struct stat before { };
 			if (fstat (file, &before) != 0) return FilterFileStatus::eError;
 			if (!S_ISREG (before.st_mode) || before.st_nlink != 1) return FilterFileStatus::eUnsafe;
 			if (before.st_size < 0 || static_cast<uintmax_t> (before.st_size) > FilterDefinition::MAX_FILE_BYTES)
@@ -231,10 +228,11 @@ namespace client
 				if (count <= 0) return FilterFileStatus::eError;
 				used += static_cast<size_t> (count);
 			}
-			struct stat after {};
-			if (fstat (file, &after) != 0 || !S_ISREG (after.st_mode) || after.st_nlink != 1) return FilterFileStatus::eUnsafe;
-			if (after.st_size < 0 || static_cast<uintmax_t> (after.st_size) != size
-				|| after.st_mtime != before.st_mtime || after.st_ctime != before.st_ctime)
+			struct stat after { };
+			if (fstat (file, &after) != 0 || !S_ISREG (after.st_mode) || after.st_nlink != 1)
+				return FilterFileStatus::eUnsafe;
+			if (after.st_size < 0 || static_cast<uintmax_t> (after.st_size) != size || after.st_mtime != before.st_mtime
+				|| after.st_ctime != before.st_ctime)
 				return FilterFileStatus::eError;
 #ifdef __APPLE__
 			if (after.st_mtimespec.tv_nsec != before.st_mtimespec.tv_nsec
@@ -372,8 +370,9 @@ namespace client
 	bool FilterDefinition::ImportList (std::string & definition, std::string_view contents)
 	{
 		constexpr std::string_view marker = " file tunnel-filter.b32";
-		if (!definition.starts_with ("java-v1:") || definition.size () > MAX_DEFINITION_LENGTH
-			|| contents.empty () || contents.size () > 16384 || contents.find ('\0') != contents.npos) return false;
+		if (!definition.starts_with ("java-v1:") || definition.size () > MAX_DEFINITION_LENGTH || contents.empty ()
+			|| contents.size () > 16384 || contents.find ('\0') != contents.npos)
+			return false;
 		const auto end = definition.find (marker);
 		if (end == definition.npos || end < 8) return false;
 		const auto previous = definition.find_last_of (";\n", end);
@@ -390,7 +389,8 @@ namespace client
 			if (line.empty () || line.front () == '#') continue;
 			if (line.size () != 60 || !line.ends_with (".b32.i2p")
 				|| line.substr (0, 52).find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") != line.npos
-				|| ++count > MAX_ELEMENTS) return false;
+				|| ++count > MAX_ELEMENTS)
+				return false;
 			if (count > 1) expanded += ';';
 			expanded.append (action).append (" explicit ").append (line);
 		}
@@ -411,7 +411,7 @@ namespace client
 			if (token.empty ()) return false;
 			const auto end = token.data () + token.size ();
 			const auto parsed = std::from_chars (token.data (), end, out);
-			return parsed.ec == std::errc {} && parsed.ptr == end;
+			return parsed.ec == std::errc { } && parsed.ptr == end;
 		};
 		error = "invalid java-v1 interval or destination";
 		while (!text.empty ())
@@ -429,14 +429,16 @@ namespace client
 			const auto threshold = next ();
 			const auto kind = next ();
 			Element entry;
-			if (EqualsIgnoreCase (threshold, "deny")) entry.allow = false;
+			if (EqualsIgnoreCase (threshold, "deny"))
+				entry.allow = false;
 			else if (!EqualsIgnoreCase (threshold, "allow"))
 			{
 				auto slash = threshold.find ('/');
 				auto & limit = entry.interval;
 				if (slash == threshold.npos || !number (threshold.substr (0, slash), limit.attempts)
-					|| !number (threshold.substr (slash + 1), limit.seconds)
-					|| !limit.seconds || limit.seconds > 86400 || limit.attempts > 256) return nullptr;
+					|| !number (threshold.substr (slash + 1), limit.seconds) || !limit.seconds || limit.seconds > 86400
+					|| limit.attempts > 256)
+					return nullptr;
 				entry.allow = limit.attempts > 1;
 			}
 			if (EqualsIgnoreCase (kind, "default"))
@@ -448,8 +450,8 @@ namespace client
 			}
 			else if (EqualsIgnoreCase (kind, "explicit"))
 			{
-				if (result->m_Elements.size () >= MAX_ELEMENTS || line.size () != 60
-					|| !line.ends_with (".b32.i2p")) return nullptr;
+				if (result->m_Elements.size () >= MAX_ELEMENTS || line.size () != 60 || !line.ends_with (".b32.i2p"))
+					return nullptr;
 				i2p::data::IdentHash peer;
 				const auto label = line.substr (0, 52);
 				if (peer.FromBase32 (label) != peer.len || peer.ToBase32 () != label) return nullptr;
@@ -605,7 +607,8 @@ namespace client
 					error = "file element path too long";
 					return nullptr;
 				}
-				if (value.find ('\0') != value.npos || value.find ('\n') != value.npos || value.find ('\r') != value.npos)
+				if (value.find ('\0') != value.npos || value.find ('\n') != value.npos
+					|| value.find ('\r') != value.npos)
 				{
 					error = "file element path contains an invalid character";
 					return nullptr;
@@ -638,8 +641,8 @@ namespace client
 		return EvaluateMilliseconds (peer, static_cast<uint64_t> (now));
 	}
 
-	TunnelAccessFilter::Decision TunnelAccessFilter::EvaluateMilliseconds (const i2p::data::IdentHash & peer,
-		uint64_t now)
+	TunnelAccessFilter::Decision TunnelAccessFilter::EvaluateMilliseconds (
+		const i2p::data::IdentHash & peer, uint64_t now)
 	{
 		return EvaluateInternal (peer, now, true);
 	}
@@ -647,8 +650,8 @@ namespace client
 	// AccessCounter.isBreached counts the current attempt, including
 	// denied attempts. Only the most recent N stamps can affect the
 	// next decision because earlier stamps expire first.
-	bool TunnelAccessFilter::WithinInterval (const i2p::data::IdentHash & peer, FilterDefinition::Interval interval,
-		uint64_t now, bool consume) const
+	bool TunnelAccessFilter::WithinInterval (
+		const i2p::data::IdentHash & peer, FilterDefinition::Interval interval, uint64_t now, bool consume) const
 	{
 		if (interval.attempts <= 1) return false;
 		const uint64_t window = interval.seconds * 1000ULL;
@@ -658,11 +661,12 @@ namespace client
 			if (m_Histories.size () >= MAX_RECORDS && now >= m_LastPurge && now - m_LastPurge >= 1000)
 			{
 				m_LastPurge = now;
-				std::erase_if (m_Histories, [now] (const auto & item)
+				std::erase_if (m_Histories,
+					[now] (const auto & item)
 					{
 						const auto & history = item.second;
-						return history.attempts.empty () || (now >= history.attempts.back ()
-							&& now - history.attempts.back () > history.window);
+						return history.attempts.empty ()
+							|| (now >= history.attempts.back () && now - history.attempts.back () > history.window);
 					});
 			}
 			if (m_Histories.size () >= MAX_RECORDS) return false;
@@ -751,8 +755,7 @@ namespace client
 		const bool wasLoaded = cache.loaded;
 		uint64_t mtime = 0, size = 0;
 		std::string contents;
-		const auto status = LoadFilterFile (
-			path, cache.loaded, cache.mtime, cache.size, mtime, size, contents);
+		const auto status = LoadFilterFile (path, cache.loaded, cache.mtime, cache.size, mtime, size, contents);
 		if (status == FilterFileStatus::eUnchanged)
 		{
 			cache.lastCheck = nowSeconds;
@@ -768,21 +771,21 @@ namespace client
 		};
 		switch (status)
 		{
-			case FilterFileStatus::eMissing:
-				if (wasLoaded)
-					LogPrint (eLogWarning, "I2PTunnel: a filter file became unreadable; its entries are inactive");
-				return inactive ();
-			case FilterFileStatus::eTooLarge:
-				LogPrint (eLogWarning, "I2PTunnel: a filter file exceeds the size limit; its entries are inactive");
-				return inactive ();
-			case FilterFileStatus::eUnsafe:
-				LogPrint (eLogWarning, "I2PTunnel: a filter file is not a safe regular file; its entries are inactive");
-				return inactive ();
-			case FilterFileStatus::eError:
-				LogPrint (eLogWarning, "I2PTunnel: a filter file could not be read; its entries are inactive");
-				return inactive ();
-			case FilterFileStatus::eUnchanged: return cache;
-			case FilterFileStatus::eLoaded: break;
+		case FilterFileStatus::eMissing:
+			if (wasLoaded)
+				LogPrint (eLogWarning, "I2PTunnel: a filter file became unreadable; its entries are inactive");
+			return inactive ();
+		case FilterFileStatus::eTooLarge:
+			LogPrint (eLogWarning, "I2PTunnel: a filter file exceeds the size limit; its entries are inactive");
+			return inactive ();
+		case FilterFileStatus::eUnsafe:
+			LogPrint (eLogWarning, "I2PTunnel: a filter file is not a safe regular file; its entries are inactive");
+			return inactive ();
+		case FilterFileStatus::eError:
+			LogPrint (eLogWarning, "I2PTunnel: a filter file could not be read; its entries are inactive");
+			return inactive ();
+		case FilterFileStatus::eUnchanged: return cache;
+		case FilterFileStatus::eLoaded: break;
 		}
 
 		FileCache reloaded;
@@ -795,8 +798,8 @@ namespace client
 		while (!remaining.empty () && entries < FilterDefinition::MAX_FILE_ENTRIES)
 		{
 			const auto newline = remaining.find ('\n');
-			const auto line = Trim (remaining.substr (
-				0, newline == std::string_view::npos ? std::string_view::npos : newline));
+			const auto line
+				= Trim (remaining.substr (0, newline == std::string_view::npos ? std::string_view::npos : newline));
 			remaining.remove_prefix (newline == std::string_view::npos ? remaining.size () : newline + 1);
 			if (line.empty () || line.front () == '#') continue;
 			std::string error;

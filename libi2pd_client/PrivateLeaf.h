@@ -10,6 +10,6 @@
 
 namespace i2p::client
 {
-	using i2p::fs::ReadPrivateLeaf;
+using i2p::fs::ReadPrivateLeaf;
 }
 #endif

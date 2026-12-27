@@ -245,7 +245,7 @@ void TestRequestTargetSchemes ()
 	assert (sequence.Admit (absolute, "first", 48));
 	assert (!sequence.Admit (defaults, "first", 48));
 	assert (!sequence.Admit (absolute, "other", 48));
-	const auto other = ClassifyRequestTarget ("GET", "http://other.i2p:8080/", {});
+	const auto other = ClassifyRequestTarget ("GET", "http://other.i2p:8080/", { });
 	assert (!sequence.Admit (other, "first", 48));
 	assert (sequence.Admit (absolute, "first", 48));
 	assert (sequence.requests == 2);
@@ -264,12 +264,12 @@ void TestConnectAuthority ()
 	using i2p::proxy::ProxyTargetError;
 
 	assert (ClassifyRequestTarget ("CONNECT", "example.i2p:443", "EXAMPLE.i2p:443", true).IsValid ());
-	assert (!ClassifyRequestTarget ("GET", "http://example.i2p/", {}, true).IsValid ());
-	assert (!ClassifyRequestTarget ("connect", "example.i2p:443", {}, true).IsValid ());
-	assert (!ClassifyRequestTarget ("CONNECT", "example.i2p:0", {}, true).IsValid ());
-	assert (!ClassifyRequestTarget ("CONNECT", "example.i2p:65536", {}, true).IsValid ());
+	assert (!ClassifyRequestTarget ("GET", "http://example.i2p/", { }, true).IsValid ());
+	assert (!ClassifyRequestTarget ("connect", "example.i2p:443", { }, true).IsValid ());
+	assert (!ClassifyRequestTarget ("CONNECT", "example.i2p:0", { }, true).IsValid ());
+	assert (!ClassifyRequestTarget ("CONNECT", "example.i2p:65536", { }, true).IsValid ());
 	assert (!ClassifyRequestTarget ("CONNECT", "example.i2p:80", "example.i2p:81", true).IsValid ());
-	assert (!ClassifyRequestTarget ("CONNECT", "example.i2p:443/path", {}, true).IsValid ());
+	assert (!ClassifyRequestTarget ("CONNECT", "example.i2p:443/path", { }, true).IsValid ());
 
 	const auto v6 = ClassifyRequestTarget ("CONNECT", "[::1]:443", { });
 	assert (v6.IsValid ());
@@ -405,7 +405,7 @@ void TestHtmlEscaping ()
 void TestOutproxyAffinity ()
 {
 	using i2p::proxy::OutproxyPool;
-	const auto now = OutproxyPool::Clock::time_point {};
+	const auto now = OutproxyPool::Clock::time_point { };
 	const std::string routes = "http://first.i2p, second.i2p:4444";
 	i2p::http::URL route;
 	OutproxyPool rotation (routes, false);
@@ -437,8 +437,7 @@ void TestOutproxyAffinity ()
 	assert (expiry.Select ("one.example", 80, route, now) && route.host == "first.i2p");
 	assert (expiry.Select ("one.example", 80, route, now + OutproxyPool::Lifetime) && route.host == "second.i2p");
 	OutproxyPool bounded (routes, true);
-	for (size_t i = 0; i < OutproxyPool::Capacity; ++i)
-		assert (bounded.Select (std::to_string (i), 80, route, now));
+	for (size_t i = 0; i < OutproxyPool::Capacity; ++i) assert (bounded.Select (std::to_string (i), 80, route, now));
 	assert (bounded.Select ("0", 80, route, now) && route.host == "first.i2p");
 	assert (bounded.Select ("new", 80, route, now));
 	assert (bounded.Select ("new", 443, route, now));
@@ -451,7 +450,7 @@ void TestOutproxyGroups ()
 	const auto get = ClassifyRequestTarget ("GET", "http://one.example/", "");
 	const auto tls = ClassifyRequestTarget ("CONNECT", "one.example:443", "");
 	assert (get.IsValid () && tls.IsValid ());
-	OutproxyGroups legacy ("a.i2p,b.i2p", false, {}, {});
+	OutproxyGroups legacy ("a.i2p,b.i2p", false, { }, { });
 	assert (legacy.For (false) == legacy.For (true) && legacy.For (true)->Count () == 2);
 	OutproxyGroups split ("common.i2p", true, "http://web.i2p:8080", "socks://[::1]:9050");
 	i2p::http::URL route;
@@ -462,14 +461,20 @@ void TestOutproxyGroups ()
 	split.For (true)->Report (*ticket, false);
 	assert (!split.For (true)->Select (tls.host, tls.port, route));
 	assert (split.For (false)->Select (get.host, get.port, route) && route.host == "web.i2p");
-	OutproxyGroups disabled ("common.i2p", false, {}, "");
+	OutproxyGroups disabled ("common.i2p", false, { }, "");
 	assert (disabled.For (false)->Count () == 1 && disabled.For (true)->Count () == 0);
 	for (const auto * bad : { "ftp://example.i2p", "http://example.org", "socks://example.I2P",
-		"socks://example.i2p.alt", "a.i2p,,b.i2p", "a.i2p:0", "b.i2p?query", "socks://[::1]x:9050" })
+			 "socks://example.i2p.alt", "a.i2p,,b.i2p", "a.i2p:0", "b.i2p?query", "socks://[::1]x:9050" })
 	{
 		bool rejected = false;
-		try { (void)OutproxyGroups ("a.i2p", false, bad, {}); }
-		catch (const std::invalid_argument &) { rejected = true; }
+		try
+		{
+			(void)OutproxyGroups ("a.i2p", false, bad, { });
+		}
+		catch (const std::invalid_argument &)
+		{
+			rejected = true;
+		}
 		assert (rejected);
 	}
 }
@@ -577,8 +582,8 @@ void TestBridgeStartupFailure ()
 	auto owner = std::make_shared<i2p::client::I2PService> ();
 	owner->Start ();
 	auto socket = std::make_shared<boost::asio::ip::tcp::socket> (owner->GetService ());
-	auto bridge = std::make_shared<i2p::client::I2PTunnelConnection> (
-		owner, socket, std::shared_ptr<i2p::stream::Stream> {});
+	auto bridge
+		= std::make_shared<i2p::client::I2PTunnelConnection> (owner, socket, std::shared_ptr<i2p::stream::Stream> { });
 	auto other = std::make_shared<NullStreamHandler> (owner);
 	assert (owner->AddHandler (other));
 	assert (owner->AddHandler (bridge));
@@ -759,8 +764,7 @@ static void CheckUserAgentRoutes ()
 	using i2p::proxy::UserAgentPolicy;
 	const UserAgentPolicy defaults ("default", "default", false);
 	auto changed = defaults;
-	for (auto bad : { "original", "default", "custom", "omit\n", "browser\r\n" })
-		assert (!changed.Select (true, bad));
+	for (auto bad : { "original", "default", "custom", "omit\n", "browser\r\n" }) assert (!changed.Select (true, bad));
 	assert (changed.Profile (true) == "anonymous" && changed.Profile (false) == "browser");
 	assert (changed.Select (false, "anonymous"));
 	assert (changed.Select (true, "omit"));
@@ -788,8 +792,14 @@ static void CheckUserAgentRoutes ()
 	request.headers.emplace_back ("User-Agent", "original");
 	assert (custom.Apply (request, false) && request.headers.empty ());
 	bool rejected = false;
-	try { (void)UserAgentPolicy ("default", "arbitrary", false); }
-	catch (const std::invalid_argument &) { rejected = true; }
+	try
+	{
+		(void)UserAgentPolicy ("default", "arbitrary", false);
+	}
+	catch (const std::invalid_argument &)
+	{
+		rejected = true;
+	}
 	assert (rejected);
 }
 

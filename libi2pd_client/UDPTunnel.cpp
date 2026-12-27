@@ -59,13 +59,13 @@ namespace client
 		return m_Peers;
 	}
 
-	bool StreamrSubscriptions::Apply (const i2p::data::IdentHash & peer, uint16_t port,
-		std::span<const uint8_t> data, Clock::time_point now)
+	bool StreamrSubscriptions::Apply (
+		const i2p::data::IdentHash & peer, uint16_t port, std::span<const uint8_t> data, Clock::time_point now)
 	{
 		if (data.size () != 1 || data[0] > 1 || !port) return false;
 		Live (now);
-		auto it = std::ranges::find_if (m_Peers, [&] (const auto & entry)
-			{ return entry.identity == peer && entry.port == port; });
+		auto it = std::ranges::find_if (
+			m_Peers, [&] (const auto & entry) { return entry.identity == peer && entry.port == port; });
 		if (data[0])
 		{
 			if (it == m_Peers.end ()) return false;
@@ -73,7 +73,8 @@ namespace client
 			return true;
 		}
 		const auto expires = now + std::chrono::seconds (60);
-		if (it != m_Peers.end ()) it->expires = expires;
+		if (it != m_Peers.end ())
+			it->expires = expires;
 		else
 		{
 			if (m_Peers.size () >= m_Limit) return false;
@@ -100,10 +101,14 @@ namespace client
 	{
 		using Clock = StreamrSubscriptions::Clock;
 		explicit Run (StreamrTunnel & owner)
-			: socket (owner.GetService ()), timer (owner.GetService ()), endpoint (owner.m_Endpoint),
-			  sourcePort (owner.m_SourcePort), servicePort (owner.m_ServicePort), remote (owner.m_Remote),
-			  datagrams (owner.GetLocalDestination ()->CreateDatagramDestination (false, i2p::datagram::eDatagramV1)),
-			  subscriptions (owner.SessionLimit ())
+			: socket (owner.GetService ())
+			, timer (owner.GetService ())
+			, endpoint (owner.m_Endpoint)
+			, sourcePort (owner.m_SourcePort)
+			, servicePort (owner.m_ServicePort)
+			, remote (owner.m_Remote)
+			, datagrams (owner.GetLocalDestination ()->CreateDatagramDestination (false, i2p::datagram::eDatagramV1))
+			, subscriptions (owner.SessionLimit ())
 		{
 		}
 
@@ -123,29 +128,33 @@ namespace client
 						if (!self || !data || protocol != i2p::datagram::DATAGRAM_RAW_PROTOCOL) return;
 						std::lock_guard lock (self->gate);
 						if (!self->active || from != self->servicePort || to != self->localPort
-							|| !self->subscriptions.Charge (length, 1, Clock::now ())) return;
+							|| !self->subscriptions.Charge (length, 1, Clock::now ()))
+							return;
 						// Nonblocking UDP drops backpressure, never queues it.
 						boost::system::error_code ignored;
 						self->socket.send_to (boost::asio::buffer (data, length), self->endpoint, 0, ignored);
-					}, localPort, i2p::datagram::DATAGRAM_RAW_PROTOCOL);
+					},
+					localPort, i2p::datagram::DATAGRAM_RAW_PROTOCOL);
 			}
 			else
 			{
 				receiver = datagrams->SetReceiver (
-					[weak] (const i2p::data::IdentityEx & from, uint16_t port, uint16_t target,
-						const uint8_t * data, size_t length, const i2p::util::Mapping *)
+					[weak] (const i2p::data::IdentityEx & from, uint16_t port, uint16_t target, const uint8_t * data,
+						size_t length, const i2p::util::Mapping *)
 					{
 						auto self = weak.lock ();
 						if (!self || !data || length != 1) return;
 						std::lock_guard lock (self->gate);
 						if (self->active && target == self->servicePort)
 							self->subscriptions.Apply (from.GetIdentHash (), port, { data, length }, Clock::now ());
-					}, servicePort, 17);
+					},
+					servicePort, 17);
 			}
 			if (!receiver) throw std::runtime_error ("Streamr receiver refused");
 			std::lock_guard lock (gate);
 			active = true;
-			if (remote) ScheduleLocked (std::chrono::seconds (0));
+			if (remote)
+				ScheduleLocked (std::chrono::seconds (0));
 			else
 			{
 				ReceiveLocked ();
@@ -156,27 +165,28 @@ namespace client
 		void ScheduleLocked (std::chrono::seconds delay)
 		{
 			timer.expires_after (delay);
-			timer.async_wait ([weak = weak_from_this ()] (const boost::system::error_code & ec)
-			{
-				auto self = weak.lock ();
-				if (!self || ec) return;
-				std::lock_guard lock (self->gate);
-				if (!self->active) return;
-				if (self->remote)
+			timer.async_wait (
+				[weak = weak_from_this ()] (const boost::system::error_code & ec)
 				{
-					const uint8_t control = 0;
-					self->subscribed = true;
-					self->datagrams->SendDatagramTo (&control, 1, *self->remote, self->localPort, self->servicePort,
-						i2p::datagram::eDatagramV1);
-					++self->subscribeRequests;
-					self->ScheduleLocked (StreamrSubscribeDelay (self->subscribeRequests));
-				}
-				else
-				{
-					self->subscriptions.Live (Clock::now ());
-					self->ScheduleLocked (std::chrono::seconds (10));
-				}
-			});
+					auto self = weak.lock ();
+					if (!self || ec) return;
+					std::lock_guard lock (self->gate);
+					if (!self->active) return;
+					if (self->remote)
+					{
+						const uint8_t control = 0;
+						self->subscribed = true;
+						self->datagrams->SendDatagramTo (
+							&control, 1, *self->remote, self->localPort, self->servicePort, i2p::datagram::eDatagramV1);
+						++self->subscribeRequests;
+						self->ScheduleLocked (StreamrSubscribeDelay (self->subscribeRequests));
+					}
+					else
+					{
+						self->subscriptions.Live (Clock::now ());
+						self->ScheduleLocked (std::chrono::seconds (10));
+					}
+				});
 		}
 
 		void ReceiveLocked ()
@@ -203,8 +213,8 @@ namespace client
 						auto peers = self->subscriptions.Live (now);
 						if (self->subscriptions.Charge (count, peers.size (), now))
 							for (const auto & peer : peers)
-								self->datagrams->SendRawDatagramTo (packet->bytes.data (), count,
-									peer.identity, self->servicePort, peer.port);
+								self->datagrams->SendRawDatagramTo (
+									packet->bytes.data (), count, peer.identity, self->servicePort, peer.port);
 					}
 					self->ReceiveLocked ();
 				});
@@ -230,8 +240,8 @@ namespace client
 				try
 				{
 					const uint8_t control = 1;
-					datagrams->SendDatagramTo (&control, 1, *remote, localPort, servicePort,
-						i2p::datagram::eDatagramV1);
+					datagrams->SendDatagramTo (
+						&control, 1, *remote, localPort, servicePort, i2p::datagram::eDatagramV1);
 				}
 				catch (...)
 				{
@@ -256,8 +266,12 @@ namespace client
 
 	StreamrTunnel::StreamrTunnel (std::shared_ptr<ClientDestination> local, std::string name, Endpoint endpoint,
 		uint16_t sourcePort, uint16_t servicePort, std::optional<i2p::data::IdentHash> remote)
-		: I2PService (local), m_Name (std::move (name)), m_Endpoint (endpoint),
-		  m_SourcePort (sourcePort), m_ServicePort (servicePort), m_Remote (remote)
+		: I2PService (local)
+		, m_Name (std::move (name))
+		, m_Endpoint (endpoint)
+		, m_SourcePort (sourcePort)
+		, m_ServicePort (servicePort)
+		, m_Remote (remote)
 	{
 		if (!local || !endpoint.address ().is_loopback () || !endpoint.port () || (!remote && !sourcePort))
 			throw std::invalid_argument ("Streamr requires a fixed loopback endpoint");
@@ -265,8 +279,13 @@ namespace client
 
 	StreamrTunnel::~StreamrTunnel ()
 	{
-		try { Stop (); }
-		catch (...) { }
+		try
+		{
+			Stop ();
+		}
+		catch (...)
+		{
+		}
 	}
 
 	void StreamrTunnel::Start ()
@@ -972,8 +991,8 @@ namespace client
 					if (!admission || admission->stopRequested.load (std::memory_order_acquire)) return;
 					owner->HandleRecvFromI2P (from, fromPort, toPort, buf, len, options);
 				},
-				[weakOwner, weakAdmission] (uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf,
-					size_t len)
+				[weakOwner, weakAdmission] (
+					uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len)
 				{
 					auto owner = weakOwner.lock ();
 					if (!owner) return;
@@ -1223,8 +1242,8 @@ namespace client
 					if (!admission || admission->stopRequested.load (std::memory_order_acquire)) return;
 					owner->HandleRecvFromI2P (from, fromPort, toPort, buf, len, options);
 				},
-				[weakOwner, weakAdmission] (uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf,
-					size_t len)
+				[weakOwner, weakAdmission] (
+					uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len)
 				{
 					auto owner = weakOwner.lock ();
 					if (!owner) return;

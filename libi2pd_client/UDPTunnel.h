@@ -50,7 +50,10 @@ namespace client
 	{
 	public:
 		/// A lower producer limit never raises the fanout ceiling.
-		explicit StreamrSubscriptions (size_t limit = 0) : m_Limit (limit && limit < 10 ? limit : 10) {}
+		explicit StreamrSubscriptions (size_t limit = 0)
+			: m_Limit (limit && limit < 10 ? limit : 10)
+		{
+		}
 		using Clock = std::chrono::steady_clock;
 		struct Peer
 		{
@@ -59,8 +62,8 @@ namespace client
 			Clock::time_point expires;
 		};
 		/// Process one signed subscribe (0) or unsubscribe (1) byte.
-		bool Apply (const i2p::data::IdentHash & peer, uint16_t port, std::span<const uint8_t> data,
-			Clock::time_point now);
+		bool Apply (
+			const i2p::data::IdentHash & peer, uint16_t port, std::span<const uint8_t> data, Clock::time_point now);
 		/// Borrow live entries through the next mutation only.
 		std::span<const Peer> Live (Clock::time_point now);
 		/// Charge all intended copies against the same one-second
@@ -70,7 +73,7 @@ namespace client
 	private:
 		std::vector<Peer> m_Peers;
 		size_t m_Limit;
-		Clock::time_point m_Window {};
+		Clock::time_point m_Window { };
 		size_t m_Bytes = 0, m_Copies = 0;
 	};
 

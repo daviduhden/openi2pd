@@ -225,8 +225,7 @@ public:
 				break;
 			case State::Complete:
 			case State::Failed:
-			case State::Data:
-				return Fail ();
+			case State::Data: return Fail ();
 			}
 		}
 		return m_State == State::Complete ? Result::Complete : Result::Incomplete;
@@ -254,8 +253,7 @@ private:
 
 	bool AppendChunkLine (char ch, size_t maxLength)
 	{
-		if (ch == '\0' || ch == 0x7f || (static_cast<unsigned char> (ch) < 0x20 && ch != '\r'))
-			return false;
+		if (ch == '\0' || ch == 0x7f || (static_cast<unsigned char> (ch) < 0x20 && ch != '\r')) return false;
 		if (m_Line.size () >= maxLength) return false;
 		m_Line.push_back (ch);
 		return true;
@@ -270,7 +268,7 @@ private:
 		if (sizeText.empty () || sizeText.size () > 16) return false;
 		uint64_t size = 0;
 		const auto parsed = std::from_chars (sizeText.data (), sizeText.data () + sizeText.size (), size, 16);
-		if (parsed.ec != std::errc {} || parsed.ptr != sizeText.data () + sizeText.size ()) return false;
+		if (parsed.ec != std::errc { } || parsed.ptr != sizeText.data () + sizeText.size ()) return false;
 		if constexpr (sizeof (size_t) < sizeof (uint64_t))
 			if (size > static_cast<uint64_t> (std::numeric_limits<size_t>::max ())) return false;
 		if (semi != std::string_view::npos)
@@ -400,12 +398,13 @@ public:
 				{
 					if (!m_StatusCode) return Reject ();
 					if (IsHTTPResponseBodylessStatus (m_StatusCode) && m_ResponseChunked) return Reject ();
-					m_ResponseReusable = m_ResponseHttp11 && !m_ResponseConnectionClose
-						&& !m_ResponseConnectionUpgrade && m_StatusCode >= 200;
+					m_ResponseReusable = m_ResponseHttp11 && !m_ResponseConnectionClose && !m_ResponseConnectionUpgrade
+						&& m_StatusCode >= 200;
 					if (m_ResponseReusable && m_StatusCode != 204 && m_StatusCode != 304)
 						m_ResponseReusable = m_Length.has_value () != m_ResponseChunked;
 					if (m_ResponseConnectionUpgrade)
-						m_Output += m_UpgradeConnectionLine.empty () ? "Connection: upgrade\r\n" : m_UpgradeConnectionLine;
+						m_Output
+							+= m_UpgradeConnectionLine.empty () ? "Connection: upgrade\r\n" : m_UpgradeConnectionLine;
 					else if (!m_ResponseReusable)
 					{
 						m_Output += "Connection: close\r\n";
@@ -430,9 +429,8 @@ public:
 					m_Output += m_Identity;
 				}
 				m_Output += "\r\n";
-				const size_t limit = m_Mode == Mode::ServerResponse
-					? I2P_TUNNEL_HTTP_MAX_HEADER_SIZE + 32
-					: I2P_TUNNEL_HTTP_MAX_HEADER_SIZE;
+				const size_t limit = m_Mode == Mode::ServerResponse ? I2P_TUNNEL_HTTP_MAX_HEADER_SIZE + 32
+																	: I2P_TUNNEL_HTTP_MAX_HEADER_SIZE;
 				if (m_Output.size () > limit) return Reject ();
 				if (i + 1 != input.size ()) m_CanGzip = false;
 				m_HeaderSize = m_Output.size ();
@@ -451,8 +449,10 @@ public:
 			if (m_Mode == Mode::ServerRequest)
 			{
 				auto line = std::string_view (m_Line);
-				if (!line.ends_with ('\r')) m_CanGzip = false;
-				else line.remove_suffix (1);
+				if (!line.ends_with ('\r'))
+					m_CanGzip = false;
+				else
+					line.remove_suffix (1);
 				if (m_Lines == 1)
 					m_CanGzip = m_Line.ends_with ('\r') && line.starts_with ("GET /")
 						&& line.find_first_of ("?#@") == line.npos
@@ -504,13 +504,12 @@ public:
 	/// Only the transformed header block; stable after Complete.
 	std::string_view HeaderOutput () const noexcept
 	{
-		return m_Result == Result::Complete ? std::string_view (m_Output.data (), m_HeaderSize)
-											: std::string_view {};
+		return m_Result == Result::Complete ? std::string_view (m_Output.data (), m_HeaderSize) : std::string_view { };
 	}
 	/// Bytes coalesced after the transformed header, unmodified.
 	std::string_view Trailing () const noexcept
 	{
-		if (m_Result != Result::Complete || m_Output.size () <= m_HeaderSize) return {};
+		if (m_Result != Result::Complete || m_Output.size () <= m_HeaderSize) return { };
 		return std::string_view (m_Output.data () + m_HeaderSize, m_Output.size () - m_HeaderSize);
 	}
 	/// Present only for a complete fixed-length sequential response.
@@ -560,13 +559,11 @@ public:
 	}
 	bool RequestKeepAliveEligible () const noexcept
 	{
-		if (m_Result != Result::Complete || m_Mode != Mode::ServerRequest || !m_RequestHttp11
-			|| m_RequestUpgrade || m_RequestChunked || (m_RequestLength && *m_RequestLength > 0))
+		if (m_Result != Result::Complete || m_Mode != Mode::ServerRequest || !m_RequestHttp11 || m_RequestUpgrade
+			|| m_RequestChunked || (m_RequestLength && *m_RequestLength > 0))
 			return false;
 		if (m_RequestMethod != "GET" && m_RequestMethod != "HEAD") return false;
-		if (m_RequestConnectionPresent
-			&& (!m_RequestConnectionKeepAlive || m_RequestConnectionClose))
-			return false;
+		if (m_RequestConnectionPresent && (!m_RequestConnectionKeepAlive || m_RequestConnectionClose)) return false;
 		return true;
 	}
 
@@ -643,7 +640,7 @@ private:
 		size_t parsed = 0;
 		const auto end = value.data () + value.size ();
 		const auto status = std::from_chars (value.data (), end, parsed);
-		if (status.ec != std::errc {} || status.ptr != end) return false;
+		if (status.ec != std::errc { } || status.ptr != end) return false;
 		result = parsed;
 		return true;
 	}
@@ -655,14 +652,17 @@ private:
 		while (pos <= value.size ())
 		{
 			const auto comma = value.find (',', pos);
-			const auto token = TrimOWS (value.substr (pos, comma == std::string_view::npos ? std::string_view::npos
-																						   : comma - pos));
+			const auto token
+				= TrimOWS (value.substr (pos, comma == std::string_view::npos ? std::string_view::npos : comma - pos));
 			if (token.empty ()) return false;
 			for (char ch : token)
 				if (!IsHTTPTokenCharacter (ch)) return false;
-			if (EqualsHTTPHeaderToken (token, "close")) close = true;
-			else if (EqualsHTTPHeaderToken (token, "keep-alive")) keepAlive = true;
-			else if (EqualsHTTPHeaderToken (token, "upgrade")) upgrade = true;
+			if (EqualsHTTPHeaderToken (token, "close"))
+				close = true;
+			else if (EqualsHTTPHeaderToken (token, "keep-alive"))
+				keepAlive = true;
+			else if (EqualsHTTPHeaderToken (token, "upgrade"))
+				upgrade = true;
 			if (comma == std::string_view::npos) break;
 			pos = comma + 1;
 		}
@@ -695,16 +695,18 @@ private:
 			const auto first = line.find (' ');
 			if (first == std::string_view::npos || !first) return false;
 			const auto second = line.find (' ', first + 1);
-			if (second == std::string_view::npos || second == first + 1 || second + 1 >= line.size ())
-				return false;
+			if (second == std::string_view::npos || second == first + 1 || second + 1 >= line.size ()) return false;
 			if (line.find (' ', second + 1) != std::string_view::npos) return false;
 			const auto method = line.substr (0, first);
 			const auto version = line.substr (second + 1);
 			for (char ch : method)
 				if (!IsHTTPTokenCharacter (ch)) return false;
-			if (version == "HTTP/1.1") m_RequestHttp11 = true;
-			else if (version == "HTTP/1.0") m_RequestHttp10 = true;
-			else return false;
+			if (version == "HTTP/1.1")
+				m_RequestHttp11 = true;
+			else if (version == "HTTP/1.0")
+				m_RequestHttp10 = true;
+			else
+				return false;
 			m_RequestMethod.assign (method);
 			return true;
 		}
@@ -743,9 +745,12 @@ private:
 		line.remove_suffix (1);
 		if (m_Lines == 1)
 		{
-			if (line.starts_with ("HTTP/1.1 ")) m_ResponseHttp11 = true;
-			else if (line.starts_with ("HTTP/1.0 ")) m_ResponseHttp10 = true;
-			else return false;
+			if (line.starts_with ("HTTP/1.1 "))
+				m_ResponseHttp11 = true;
+			else if (line.starts_with ("HTTP/1.0 "))
+				m_ResponseHttp10 = true;
+			else
+				return false;
 			const auto rest = line.substr (9);
 			if (rest.size () < 3) return false;
 			for (size_t i = 0; i < 3; ++i)
@@ -797,17 +802,22 @@ private:
 			if (ch < 32 || ch == 127) return false;
 		if (m_Lines == 1) return line.starts_with ("HTTP/1.1 200 ");
 		const auto colon = line.find (':');
-		if (!colon || colon == line.npos || line.substr (0, colon).find_first_not_of (
-			"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") != line.npos) return false;
-		if (StartsWith (line, "Transfer-Encoding:") || StartsWith (line, "Upgrade:")
-			|| StartsWith (line, "Trailer:")) return false;
+		if (!colon || colon == line.npos
+			|| line.substr (0, colon).find_first_not_of (
+				   "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")
+				!= line.npos)
+			return false;
+		if (StartsWith (line, "Transfer-Encoding:") || StartsWith (line, "Upgrade:") || StartsWith (line, "Trailer:"))
+			return false;
 		auto value = line.substr (colon + 1);
 		while (value.starts_with (' ')) value.remove_prefix (1);
 		while (value.ends_with (' ')) value.remove_suffix (1);
 		if (StartsWith (line, "Connection:"))
 		{
-			if (m_Connection || !((value.size () == 5 && StartsWith (value, "close"))
-				|| (value.size () == 10 && StartsWith (value, "keep-alive")))) return false;
+			if (m_Connection
+				|| !((value.size () == 5 && StartsWith (value, "close"))
+					|| (value.size () == 10 && StartsWith (value, "keep-alive"))))
+				return false;
 			m_Connection = true;
 		}
 		if (StartsWith (line, "Content-Length:"))
@@ -816,7 +826,7 @@ private:
 			size_t length = 0;
 			const auto end = value.data () + value.size ();
 			const auto result = std::from_chars (value.data (), end, length);
-			if (result.ec != std::errc {} || result.ptr != end) return false;
+			if (result.ec != std::errc { } || result.ptr != end) return false;
 			m_Length = length;
 		}
 		return true;
@@ -839,11 +849,11 @@ private:
 			// Hop-by-hop and proxy-only headers must not reach the local
 			// client. Transfer-Encoding stays untouched so the chunked or
 			// identity framing of the body is unchanged.
-			if (StartsWith (m_Line, "Proxy-") || StartsWith (m_Line, "Proxy:")
-				|| StartsWith (m_Line, "Keep-Alive:") || StartsWith (m_Line, "TE:") || StartsWith (m_Line, "Trailer:")
-				|| StartsWith (m_Line, "Forwarded:") || StartsWith (m_Line, "Via:")
-				|| StartsWith (m_Line, "X-Forwarded-") || StartsWith (m_Line, "X-Real-IP:")
-				|| StartsWith (m_Line, "Client-IP:") || StartsWith (m_Line, "X-Originating-IP:"))
+			if (StartsWith (m_Line, "Proxy-") || StartsWith (m_Line, "Proxy:") || StartsWith (m_Line, "Keep-Alive:")
+				|| StartsWith (m_Line, "TE:") || StartsWith (m_Line, "Trailer:") || StartsWith (m_Line, "Forwarded:")
+				|| StartsWith (m_Line, "Via:") || StartsWith (m_Line, "X-Forwarded-")
+				|| StartsWith (m_Line, "X-Real-IP:") || StartsWith (m_Line, "Client-IP:")
+				|| StartsWith (m_Line, "X-Originating-IP:"))
 				return;
 			if (StartsWith (m_Line, "Connection:"))
 			{
@@ -959,8 +969,7 @@ struct I2PHTTPServerAction
 class I2PHTTPServerSession
 {
 public:
-	I2PHTTPServerSession (std::string host, std::string identity, bool keepAlive,
-		I2PHTTPServerPolicyGate policy = {},
+	I2PHTTPServerSession (std::string host, std::string identity, bool keepAlive, I2PHTTPServerPolicyGate policy = { },
 		std::shared_ptr<HTTPGzipStats> gzipStats = nullptr);
 	~I2PHTTPServerSession ();
 
@@ -983,17 +992,13 @@ public:
 	bool WaitingClientFlush () const noexcept { return m_Phase == Phase::WaitingClientFlush; }
 	bool IsUpgraded () const noexcept { return m_Phase == Phase::Upgraded; }
 	bool IsClosed () const noexcept { return m_Phase == Phase::Closed; }
-	bool CanReadBackend () const noexcept
-	{
-		return m_Phase == Phase::Active || m_Phase == Phase::Upgraded;
-	}
+	bool CanReadBackend () const noexcept { return m_Phase == Phase::Active || m_Phase == Phase::Upgraded; }
 	bool KeepAliveEnabled () const noexcept { return m_KeepAliveEnabled; }
 	uint64_t RequestSerial () const noexcept { return m_RequestSerial; }
 	uint64_t RequestsStarted () const noexcept { return m_RequestsStarted; }
 	std::chrono::seconds HeaderTimeout () const noexcept
 	{
-		return m_RequestsStarted <= 1 ? I2P_TUNNEL_HTTP_FIRST_HEADER_TIMEOUT
-									  : I2P_TUNNEL_HTTP_KEEPALIVE_HEADER_TIMEOUT;
+		return m_RequestsStarted <= 1 ? I2P_TUNNEL_HTTP_FIRST_HEADER_TIMEOUT : I2P_TUNNEL_HTTP_KEEPALIVE_HEADER_TIMEOUT;
 	}
 
 private:
@@ -1021,15 +1026,13 @@ private:
 	bool AppendResponseOutput (std::string_view input, std::vector<I2PHTTPServerAction> & actions);
 	bool ProcessResponseBody (std::string_view input, std::vector<I2PHTTPServerAction> & actions);
 	void CompleteResponse (std::vector<I2PHTTPServerAction> & actions);
-	void EmitErrorAndClose (int status, std::string_view reason,
-		std::vector<I2PHTTPServerAction> & actions);
+	void EmitErrorAndClose (int status, std::string_view reason, std::vector<I2PHTTPServerAction> & actions);
 	void FailClose (std::vector<I2PHTTPServerAction> & actions);
 	void ResetRequestState ();
 	void ClearResponseState ();
-	static void AddAction (std::vector<I2PHTTPServerAction> & actions, I2PHTTPServerActionType type,
-		std::string data = {});
-	static void AddErrorResponse (std::vector<I2PHTTPServerAction> & actions, int status,
-		std::string_view reason);
+	static void AddAction (
+		std::vector<I2PHTTPServerAction> & actions, I2PHTTPServerActionType type, std::string data = { });
+	static void AddErrorResponse (std::vector<I2PHTTPServerAction> & actions, int status, std::string_view reason);
 
 	std::string m_Host, m_Identity;
 	bool m_KeepAliveEnabled;

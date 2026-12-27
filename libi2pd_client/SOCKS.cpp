@@ -63,8 +63,9 @@ namespace proxy
 		if (!i2pHost && type == "auto" && !address.empty ())
 		{
 			// A malformed I2P endpoint must not trigger DNS.
-			if (address.front () != '/' && (address.find ('@') != address.npos || address.find ('/') != address.npos
-				|| address.find ('\0') != address.npos || address.find_first_of (" \r\n\t") != address.npos))
+			if (address.front () != '/'
+				&& (address.find ('@') != address.npos || address.find ('/') != address.npos
+					|| address.find ('\0') != address.npos || address.find_first_of (" \r\n\t") != address.npos))
 				throw std::invalid_argument ("Malformed SOCKS endpoint");
 			if (address.front () != '/' && address.find (':') != address.npos)
 			{
@@ -120,7 +121,8 @@ namespace proxy
 		{
 			if (position >= ip.size ()) return false;
 			const auto dot = ip.find ('.', position);
-			const auto token = ip.substr (position, dot == std::string_view::npos ? std::string_view::npos : dot - position);
+			const auto token
+				= ip.substr (position, dot == std::string_view::npos ? std::string_view::npos : dot - position);
 			if (token.empty () || token.size () > 3) return false;
 			if (token.size () > 1 && token.front () == '0') return false;
 			unsigned int value = 0;
@@ -159,8 +161,7 @@ namespace proxy
 				lastHyphen = false;
 				continue;
 			}
-			if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
-					|| ch == '-'))
+			if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-'))
 				return false;
 			if (ch == '-')
 			{
@@ -233,7 +234,7 @@ namespace proxy
 		{
 			headerLength = 10;
 			if (packet.size () < headerLength) return false;
-			boost::asio::ip::address_v4::bytes_type bytes {};
+			boost::asio::ip::address_v4::bytes_type bytes { };
 			memcpy (bytes.data (), packet.data () + 4, bytes.size ());
 			host = i2p::util::net::FormatAddress (boost::asio::ip::address_v4 (bytes));
 		}
@@ -241,7 +242,7 @@ namespace proxy
 		{
 			headerLength = 22;
 			if (packet.size () < headerLength) return false;
-			boost::asio::ip::address_v6::bytes_type bytes {};
+			boost::asio::ip::address_v6::bytes_type bytes { };
 			memcpy (bytes.data (), packet.data () + 4, bytes.size ());
 			host = i2p::util::net::FormatAddress (boost::asio::ip::address_v6 (bytes));
 		}
@@ -275,13 +276,12 @@ namespace proxy
 		return !IsBlockedClearnetTarget (host);
 	}
 
-	bool BuildSocksUDPReply (std::span<const std::uint8_t> header,
-		std::span<const std::uint8_t> payload, std::vector<std::uint8_t> & output)
+	bool BuildSocksUDPReply (
+		std::span<const std::uint8_t> header, std::span<const std::uint8_t> payload, std::vector<std::uint8_t> & output)
 	{
 		output.clear ();
 		if (!IsValidSocksUDPHeaderBytes (header)) return false;
-		if (header.size () > SOCKS_UDP_MAX_PACKET_SIZE
-			|| payload.size () > SOCKS_UDP_MAX_PACKET_SIZE - header.size ())
+		if (header.size () > SOCKS_UDP_MAX_PACKET_SIZE || payload.size () > SOCKS_UDP_MAX_PACKET_SIZE - header.size ())
 			return false;
 		output.resize (header.size () + payload.size ());
 		memcpy (output.data (), header.data (), header.size ());
@@ -290,8 +290,7 @@ namespace proxy
 	}
 
 	bool SocksUDPReplyMap::Bind (const i2p::data::IdentHash & identity, std::uint16_t port,
-		std::span<const std::uint8_t> header, const boost::asio::ip::udp::endpoint & client,
-		std::uint64_t nowMs)
+		std::span<const std::uint8_t> header, const boost::asio::ip::udp::endpoint & client, std::uint64_t nowMs)
 	{
 		if (!IsValidSocksUDPHeaderBytes (header)) return false;
 		std::lock_guard lock (m_Mutex);
@@ -320,8 +319,8 @@ namespace proxy
 		return true;
 	}
 
-	bool SocksUDPReplyMap::Lookup (const i2p::data::IdentHash & identity, std::uint16_t port,
-		Entry & entry, std::uint64_t nowMs) const
+	bool SocksUDPReplyMap::Lookup (
+		const i2p::data::IdentHash & identity, std::uint16_t port, Entry & entry, std::uint64_t nowMs) const
 	{
 		std::lock_guard lock (m_Mutex);
 		PurgeExpiredLocked (nowMs);
@@ -353,8 +352,7 @@ namespace proxy
 	{
 		for (auto it = m_Entries.begin (); it != m_Entries.end ();)
 		{
-			if (it->second.updatedMs <= nowMs
-				&& nowMs - it->second.updatedMs >= SOCKS_UDP_REPLY_MAPPING_TTL_MS)
+			if (it->second.updatedMs <= nowMs && nowMs - it->second.updatedMs >= SOCKS_UDP_REPLY_MAPPING_TTL_MS)
 				it = m_Entries.erase (it);
 			else
 				++it;
@@ -364,9 +362,10 @@ namespace proxy
 	SocksExitHandshake::Step SocksExitHandshake::Start (SocksExitMode mode, std::string_view host, uint16_t port)
 	{
 		if (m_Phase != Phase::New || !port || host.empty () || host.size () > 255
-			|| host.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.:")
-				!= host.npos || host.front () == '.' || host.back () == '.' || host.find ("..") != host.npos
-			|| i2p::client::IsI2PHost (host) || IsBlockedClearnetTarget (host)) return Fail ();
+			|| host.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.:") != host.npos
+			|| host.front () == '.' || host.back () == '.' || host.find ("..") != host.npos
+			|| i2p::client::IsI2PHost (host) || IsBlockedClearnetTarget (host))
+			return Fail ();
 		boost::system::error_code ec;
 		const auto ip = boost::asio::ip::make_address (std::string (host), ec);
 		if (ec)
@@ -375,7 +374,8 @@ namespace proxy
 			const auto dot = host.rfind ('.');
 			const auto last = dot == host.npos ? host : host.substr (dot + 1);
 			if (host.find (':') != host.npos || last.find_first_not_of ("0123456789") == last.npos
-				|| boost::istarts_with (last, "0x")) return Fail ();
+				|| boost::istarts_with (last, "0x"))
+				return Fail ();
 		}
 		if (mode == SocksExitMode::Connect)
 		{
@@ -396,18 +396,22 @@ namespace proxy
 			}
 			else
 			{
-				auto append = [&] (char type, const auto & bytes) {
+				auto append = [&] (char type, const auto & bytes)
+				{
 					m_Request.push_back (type);
 					m_Request.append (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
 				};
-				if (ip.is_v6 ()) append (4, ip.to_v6 ().to_bytes ());
-				else append (1, ip.to_v4 ().to_bytes ());
+				if (ip.is_v6 ())
+					append (4, ip.to_v6 ().to_bytes ());
+				else
+					append (1, ip.to_v4 ().to_bytes ());
 			}
 			m_Request.push_back (static_cast<char> (port >> 8));
 			m_Request.push_back (static_cast<char> (port & 255));
 			m_Phase = Phase::Method;
 		}
-		else return Fail ();
+		else
+			return Fail ();
 		return Step::Write;
 	}
 
@@ -430,7 +434,8 @@ namespace proxy
 			length = end + 4;
 			i2p::http::HTTPRes response;
 			if (length > 8192 || (!m_Input.starts_with ("HTTP/1.1 200 ") && !m_Input.starts_with ("HTTP/1.0 200 "))
-				|| response.parse (m_Input.data (), length) != static_cast<int> (length)) return Fail ();
+				|| response.parse (m_Input.data (), length) != static_cast<int> (length))
+				return Fail ();
 		}
 		else if (m_Phase == Phase::Method)
 		{
@@ -601,11 +606,14 @@ namespace proxy
 		void AdvanceExit (SocksExitHandshake::Step step);
 
 		template <typename Socket> void SocksUpstreamSuccess (std::shared_ptr<Socket> upstreamSock);
-		template <typename Socket> void HandleUpstreamSuccessWritten (const boost::system::error_code & ecode,
-			std::size_t transferred, std::size_t expected, std::shared_ptr<Socket> upstreamSock);
-		template <typename Socket> void HandleUpstreamRemainingWritten (const boost::system::error_code & ecode,
-			std::size_t transferred, std::size_t expected, std::shared_ptr<Socket> upstreamSock);
-		template <typename Socket> void CompleteUpstreamHandover (
+		template <typename Socket>
+		void HandleUpstreamSuccessWritten (const boost::system::error_code & ecode, std::size_t transferred,
+			std::size_t expected, std::shared_ptr<Socket> upstreamSock);
+		template <typename Socket>
+		void HandleUpstreamRemainingWritten (const boost::system::error_code & ecode, std::size_t transferred,
+			std::size_t expected, std::shared_ptr<Socket> upstreamSock);
+		template <typename Socket>
+		void CompleteUpstreamHandover (
 			std::unique_lock<std::recursive_mutex> & lock, std::shared_ptr<Socket> upstreamSock);
 		template <typename Socket> void SendUpstreamRequest (std::shared_ptr<Socket> & upstreamSock);
 		void HandleUpstreamConnected (
@@ -676,12 +684,12 @@ namespace proxy
 		void StopUDPAssociation ();
 		void RecvFromUDP ();
 		void HandleUDPReceive (const boost::system::error_code & ecode, std::size_t len, uint64_t generation);
-		void HandleLocalUDPDatagram (const uint8_t * buf, std::size_t len,
-			const boost::asio::ip::udp::endpoint & sender);
+		void HandleLocalUDPDatagram (
+			const uint8_t * buf, std::size_t len, const boost::asio::ip::udp::endpoint & sender);
 		void HandleI2PUDPReply (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
 			const uint8_t * buf, std::size_t len);
-		void DeliverI2PUDPReply (const i2p::data::IdentHash & from, uint16_t fromPort, uint16_t toPort,
-			std::vector<uint8_t> payload);
+		void DeliverI2PUDPReply (
+			const i2p::data::IdentHash & from, uint16_t fromPort, uint16_t toPort, std::vector<uint8_t> payload);
 
 	public:
 		SOCKSHandler (std::shared_ptr<i2p::client::I2PService> parent,
@@ -884,7 +892,7 @@ namespace proxy
 					datagrams = localDest->CreateDatagramDestination (false, i2p::datagram::eDatagramV1);
 					auto weak = weak_from_this ();
 					auto receiver = [weak] (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
-									 const uint8_t * buf, size_t len, const i2p::util::Mapping *)
+										const uint8_t * buf, size_t len, const i2p::util::Mapping *)
 					{
 						if (auto self = weak.lock ()) self->HandleI2PUDPReply (from, fromPort, toPort, buf, len);
 					};
@@ -1005,8 +1013,8 @@ namespace proxy
 			m_UDPRelayPort, request.port, i2p::datagram::eDatagramV1);
 	}
 
-	void SOCKSHandler::HandleI2PUDPReply (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
-		const uint8_t * buf, std::size_t len)
+	void SOCKSHandler::HandleI2PUDPReply (
+		const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, std::size_t len)
 	{
 		if (!len || len > i2p::datagram::MAX_DATAGRAM_SIZE) return;
 		auto owner = GetOwner ();
@@ -1021,8 +1029,8 @@ namespace proxy
 			});
 	}
 
-	void SOCKSHandler::DeliverI2PUDPReply (const i2p::data::IdentHash & identity, uint16_t fromPort,
-		uint16_t toPort, std::vector<uint8_t> payload)
+	void SOCKSHandler::DeliverI2PUDPReply (
+		const i2p::data::IdentHash & identity, uint16_t fromPort, uint16_t toPort, std::vector<uint8_t> payload)
 	{
 		std::lock_guard lock (m_HandshakeMutex);
 		if (!m_UDPActive || !m_UDPSocket || toPort != m_UDPRelayPort) return;
@@ -1669,8 +1677,7 @@ namespace proxy
 							// anything else, to_v4 throws on v6, and nothing catches here
 							boost::system::error_code addrEcode;
 							auto addr = boost::asio::ip::make_address (m_address.dns.GetString (), addrEcode);
-							if (!addrEcode && addr.is_v4 ())
-								resolved = listener->GetResolvedAddress (addr.to_v4 ());
+							if (!addrEcode && addr.is_v4 ()) resolved = listener->GetResolvedAddress (addr.to_v4 ());
 						}
 					}
 					if (!resolved.empty ())
@@ -1795,8 +1802,8 @@ namespace proxy
 				if (owner && m_sock && m_sock->is_open () && m_stream)
 				{
 					if (Kill ()) return;
-					auto connection = std::make_shared<i2p::client::I2PTunnelConnection> (
-						owner, m_sock, m_stream, m_FilterIRC);
+					auto connection
+						= std::make_shared<i2p::client::I2PTunnelConnection> (owner, m_sock, m_stream, m_FilterIRC);
 					if (!owner->ReplaceHandler (shared_from_this (), connection))
 					{
 						connection->Terminate ();
@@ -1894,15 +1901,18 @@ namespace proxy
 			m_stream->Send (reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size ());
 		}
 		auto buffer = std::make_shared<std::array<char, 4096>> ();
-		m_stream->AsyncReceive (boost::asio::buffer (*buffer),
-			[weak = weak_from_this (), buffer] (const boost::system::error_code & ec, size_t count) {
+		m_stream->AsyncReceive (
+			boost::asio::buffer (*buffer),
+			[weak = weak_from_this (), buffer] (const boost::system::error_code & ec, size_t count)
+			{
 				auto self = weak.lock ();
 				if (!self) return;
 				std::lock_guard lock (self->m_HandshakeMutex);
 				if (!self->m_sock || !self->m_stream) return;
 				if (ec || !count || count > buffer->size ()) return self->AdvanceExit (Step::Failed);
 				self->AdvanceExit (self->m_Exit.Feed ({ buffer->data (), count }));
-			}, SOCKS_HANDSHAKE_TIMEOUT);
+			},
+			SOCKS_HANDSHAKE_TIMEOUT);
 	}
 
 	void SOCKSHandler::ForwardSOCKS ()
@@ -1917,10 +1927,15 @@ namespace proxy
 			if (std::chrono::steady_clock::now () >= m_HandshakeTimer.expiry ()) return Terminate ();
 			m_ExitStarted = true;
 			owner->UpdateLastActivityTime ();
-			owner->CreateStream ([weak = weak_from_this ()] (std::shared_ptr<i2p::stream::Stream> stream) {
-				if (auto self = weak.lock ()) self->HandleStreamRequestComplete (std::move (stream));
-				else if (stream) stream->AsyncClose ();
-			}, m_UpstreamProxyAddress, m_UpstreamProxyPort);
+			owner->CreateStream (
+				[weak = weak_from_this ()] (std::shared_ptr<i2p::stream::Stream> stream)
+				{
+					if (auto self = weak.lock ())
+						self->HandleStreamRequestComplete (std::move (stream));
+					else if (stream)
+						stream->AsyncClose ();
+				},
+				m_UpstreamProxyAddress, m_UpstreamProxyPort);
 			return;
 		}
 		if (m_UpstreamProxyPort) // TCP
@@ -2008,9 +2023,9 @@ namespace proxy
 		}
 		// Copy the reply out of m_response so no later parser state can
 		// overwrite the buffer while the async write is in flight.
-		auto payload = std::make_shared<std::vector<std::uint8_t>> (
-			static_cast<const std::uint8_t *> (response.data ()),
-			static_cast<const std::uint8_t *> (response.data ()) + response.size ());
+		auto payload
+			= std::make_shared<std::vector<std::uint8_t>> (static_cast<const std::uint8_t *> (response.data ()),
+				static_cast<const std::uint8_t *> (response.data ()) + response.size ());
 		m_UpstreamSuccessPending = true;
 		auto self = shared_from_this ();
 		try
@@ -2026,8 +2041,9 @@ namespace proxy
 		}
 	}
 
-	template <typename Socket> void SOCKSHandler::HandleUpstreamSuccessWritten (const boost::system::error_code & ecode,
-		std::size_t transferred, std::size_t expected, std::shared_ptr<Socket> upstreamSock)
+	template <typename Socket>
+	void SOCKSHandler::HandleUpstreamSuccessWritten (const boost::system::error_code & ecode, std::size_t transferred,
+		std::size_t expected, std::shared_ptr<Socket> upstreamSock)
 	{
 		std::unique_lock<std::recursive_mutex> lock (m_HandshakeMutex);
 		if (!m_UpstreamSuccessPending) return;
@@ -2067,13 +2083,9 @@ namespace proxy
 			auto self = shared_from_this ();
 			try
 			{
-				boost::asio::async_write (*upstreamSock, boost::asio::buffer (*remaining),
-					boost::asio::transfer_all (),
-					[self, upstreamSock, remaining] (const boost::system::error_code & writeError,
-						std::size_t written)
-					{
-						self->HandleUpstreamRemainingWritten (writeError, written, remaining->size (), upstreamSock);
-					});
+				boost::asio::async_write (*upstreamSock, boost::asio::buffer (*remaining), boost::asio::transfer_all (),
+					[self, upstreamSock, remaining] (const boost::system::error_code & writeError, std::size_t written)
+					{ self->HandleUpstreamRemainingWritten (writeError, written, remaining->size (), upstreamSock); });
 			}
 			catch (...)
 			{
@@ -2087,9 +2099,9 @@ namespace proxy
 		CompleteUpstreamHandover (lock, upstreamSock);
 	}
 
-	template <typename Socket> void SOCKSHandler::HandleUpstreamRemainingWritten (
-		const boost::system::error_code & ecode, std::size_t transferred, std::size_t expected,
-		std::shared_ptr<Socket> upstreamSock)
+	template <typename Socket>
+	void SOCKSHandler::HandleUpstreamRemainingWritten (const boost::system::error_code & ecode, std::size_t transferred,
+		std::size_t expected, std::shared_ptr<Socket> upstreamSock)
 	{
 		std::unique_lock<std::recursive_mutex> lock (m_HandshakeMutex);
 		if (!m_UpstreamSuccessPending) return;
@@ -2106,8 +2118,7 @@ namespace proxy
 			|| !upstreamSock->is_open ())
 		{
 			if (ecode)
-				LogPrint (eLogWarning, "SOCKS: Failed to forward coalesced upstream payload: ",
-					ecode.message ());
+				LogPrint (eLogWarning, "SOCKS: Failed to forward coalesced upstream payload: ", ecode.message ());
 			else if (transferred != expected)
 				LogPrint (eLogWarning, "SOCKS: Incomplete coalesced upstream payload");
 			else
@@ -2118,7 +2129,8 @@ namespace proxy
 		CompleteUpstreamHandover (lock, upstreamSock);
 	}
 
-	template <typename Socket> void SOCKSHandler::CompleteUpstreamHandover (
+	template <typename Socket>
+	void SOCKSHandler::CompleteUpstreamHandover (
 		std::unique_lock<std::recursive_mutex> & lock, std::shared_ptr<Socket> upstreamSock)
 	{
 		auto owner = GetOwner ();
@@ -2258,11 +2270,13 @@ namespace proxy
 			  address, port, localDestination ? localDestination : i2p::client::context.GetSharedLocalDestination ())
 		, m_Name (name)
 	{
-		if (outEnable && !outAddress.empty ()) SetUpstreamProxy (outAddress, outPort, outType);
-		else if (outEnable) throw std::invalid_argument ("Missing SOCKS exit");
+		if (outEnable && !outAddress.empty ())
+			SetUpstreamProxy (outAddress, outPort, outType);
+		else if (outEnable)
+			throw std::invalid_argument ("Missing SOCKS exit");
 
 		// Abort listener creation if the routing key cannot be drawn.
-		std::array<uint8_t, 16> resolveKey {};
+		std::array<uint8_t, 16> resolveKey { };
 		i2p::crypto::FillRandomBytes (resolveKey);
 		m_ResolveCache.SetKey (resolveKey);
 
@@ -2325,8 +2339,8 @@ namespace proxy
 	void SOCKSServer::SetUpstreamProxy (const std::string & addr, uint16_t port, std::string_view type)
 	{
 		// Preserve legacy relative Unix socket paths at port zero.
-		const auto mode = !port && type == "auto" && !i2p::client::IsI2PHost (addr)
-			? SocksExitMode::Local : SelectSocksExit (addr, type);
+		const auto mode = !port && type == "auto" && !i2p::client::IsI2PHost (addr) ? SocksExitMode::Local
+																					: SelectSocksExit (addr, type);
 		m_UpstreamProxyAddress = addr;
 		m_UpstreamProxyPort = port;
 		m_ExitMode = mode;

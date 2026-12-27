@@ -71,8 +71,7 @@ namespace client
 	{
 	public:
 		using Clock = std::chrono::steady_clock;
-		explicit IRCClientFilter (bool outbound,
-			std::shared_ptr<std::string> expectedPong = nullptr);
+		explicit IRCClientFilter (bool outbound, std::shared_ptr<std::string> expectedPong = nullptr);
 		~IRCClientFilter ();
 		/// Replace output with complete permitted lines. False
 		/// requires closing the connection and discarding output.
@@ -86,7 +85,7 @@ namespace client
 		bool m_Outbound;
 		std::shared_ptr<std::string> m_ExpectedPong;
 		std::string m_Line;
-		Clock::time_point m_Started {}, m_Window {};
+		Clock::time_point m_Started { }, m_Window { };
 		size_t m_Count = 0;
 	};
 
@@ -128,8 +127,7 @@ namespace client
 		const std::array<uint8_t, 32> & cloakKey, std::string_view fakeHostname);
 	/// Build the one-shot WEBIRC command for method=webirc; empty on
 	/// an invalid option combination. The password is never logged.
-	std::string FormatIRCServerWebIrcCommand (
-		const IRCServerOptions & options, std::string_view cloakedHostname);
+	std::string FormatIRCServerWebIrcCommand (const IRCServerOptions & options, std::string_view cloakedHostname);
 
 	/// Bounded registration parser for an IRC server tunnel (`method=user`).
 	/// It owns a persistent line buffer across feeds, only processes
@@ -151,8 +149,7 @@ namespace client
 		static constexpr size_t MAX_LINES = 10;
 		static constexpr size_t MAX_REGISTRATION_BYTES = MAX_LINES * (MAX_LINE_LENGTH + 2);
 		static constexpr int64_t TIMEOUT_SECONDS = 30;
-		explicit IRCServerRegistrationParser (std::string cloakedHostname,
-			Clock::time_point started = Clock::now ());
+		explicit IRCServerRegistrationParser (std::string cloakedHostname, Clock::time_point started = Clock::now ());
 		~IRCServerRegistrationParser ();
 		Result Feed (std::string_view input, std::string & output, Clock::time_point now);
 		bool Expired (Clock::time_point now) const;
@@ -183,7 +180,7 @@ namespace client
 
 	private:
 		friend class TunnelTLSWire;
-		std::array<uint8_t, 32> m_ChainStamp {};
+		std::array<uint8_t, 32> m_ChainStamp { };
 		mutable boost::asio::ssl::context m_Context { boost::asio::ssl::context::tls_server };
 	};
 
@@ -192,8 +189,22 @@ namespace client
 	class BackendTLSObservation final
 	{
 	public:
-		enum class Result { Idle, Setup, Connect, Timeout, Handshake, Trust, Time, Identity, Verified };
-		explicit BackendTLSObservation (bool custom): m_Custom (custom) {}
+		enum class Result
+		{
+			Idle,
+			Setup,
+			Connect,
+			Timeout,
+			Handshake,
+			Trust,
+			Time,
+			Identity,
+			Verified
+		};
+		explicit BackendTLSObservation (bool custom)
+			: m_Custom (custom)
+		{
+		}
 		void Record (Result result) noexcept { m_Result.store (result); }
 		/// Gate application IO on both transport and verification.
 		[[nodiscard]] bool Finish (SSL * session, bool complete) noexcept;
@@ -267,7 +278,7 @@ namespace client
 			std::string pendingWrite;
 			boost::asio::steady_timer timer;
 			using Clock = IRCClientFilter::Clock;
-			Clock::time_point writeStarted {}, expires = Clock::now () + std::chrono::hours (12);
+			Clock::time_point writeStarted { }, expires = Clock::now () + std::chrono::hours (12);
 		};
 		std::unique_ptr<IRCSession> m_IRC;
 		void CheckIRCDeadline ();
@@ -358,7 +369,7 @@ namespace client
 			std::shared_ptr<boost::asio::ip::tcp::socket> socket;
 			std::shared_ptr<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>> ssl;
 			std::shared_ptr<BackendTLSObservation> tls;
-			std::array<char, I2P_TUNNEL_CONNECTION_BUFFER_SIZE> readBuffer {};
+			std::array<char, I2P_TUNNEL_CONNECTION_BUFFER_SIZE> readBuffer { };
 			uint64_t generation;
 			bool connecting = false, handshaking = false, reading = false;
 		};
@@ -373,16 +384,16 @@ namespace client
 		void HandleBackendWrite (const std::shared_ptr<BackendContext> & backend,
 			const std::shared_ptr<std::string> & buffer, const boost::system::error_code & ecode, size_t bytes);
 		void StartBackendRead ();
-		void HandleBackendRead (const std::shared_ptr<BackendContext> & backend,
-			const boost::system::error_code & ecode, size_t bytes);
-		void HandleBackendConnected (const std::shared_ptr<BackendContext> & backend,
-			const boost::system::error_code & ecode);
-		void HandleBackendHandshake (const std::shared_ptr<BackendContext> & backend,
-			const boost::system::error_code & ecode);
+		void HandleBackendRead (
+			const std::shared_ptr<BackendContext> & backend, const boost::system::error_code & ecode, size_t bytes);
+		void HandleBackendConnected (
+			const std::shared_ptr<BackendContext> & backend, const boost::system::error_code & ecode);
+		void HandleBackendHandshake (
+			const std::shared_ptr<BackendContext> & backend, const boost::system::error_code & ecode);
 		void QueueClientWrite (std::string data);
 		void PumpClientWrites ();
-		void HandleClientWrite (const std::shared_ptr<std::string> & buffer,
-			const boost::system::error_code & ecode, size_t bytes);
+		void HandleClientWrite (
+			const std::shared_ptr<std::string> & buffer, const boost::system::error_code & ecode, size_t bytes);
 		void RequestClientRead ();
 		void MaybeNotifyClientDrained ();
 		void OnClientWritesDrained ();
@@ -446,8 +457,7 @@ namespace client
 			std::shared_ptr<boost::asio::ssl::context> sslCtx = nullptr);
 		I2PTunnelConnectionIRC (std::shared_ptr<I2PService> owner, std::shared_ptr<i2p::stream::Stream> stream,
 			const boost::asio::ip::tcp::endpoint & target, IRCServerOptions options,
-			const std::array<uint8_t, 32> & cloakKey,
-			std::shared_ptr<boost::asio::ssl::context> sslCtx = nullptr);
+			const std::array<uint8_t, 32> & cloakKey, std::shared_ptr<boost::asio::ssl::context> sslCtx = nullptr);
 		/// Cleanses credentials, keys and buffered registration text.
 		~I2PTunnelConnectionIRC ();
 		void Terminate () override;
@@ -475,7 +485,7 @@ namespace client
 		std::unique_ptr<IRCServerRegistrationParser> m_Registration;
 		std::unique_ptr<boost::asio::steady_timer> m_RegistrationTimer;
 		std::string m_OutPacket;
-		std::chrono::steady_clock::time_point m_RegistrationStarted {};
+		std::chrono::steady_clock::time_point m_RegistrationStarted { };
 		bool m_WebircSent = false;
 		bool m_RegistrationDone = false;
 		bool m_Failed = false;
@@ -512,8 +522,8 @@ namespace client
 		/// Serialize with listener lifecycle. Replace only the named
 		/// TLS context, preserving admitted handshakes and streams.
 		/// Refuse stale, invalid or plaintext listeners.
-		bool RotateListenerTLS (std::shared_ptr<TunnelListenerTLS> expected,
-			std::shared_ptr<TunnelListenerTLS> replacement);
+		bool RotateListenerTLS (
+			std::shared_ptr<TunnelListenerTLS> expected, std::shared_ptr<TunnelListenerTLS> replacement);
 		/// Set only before publishing the listener.
 		void EnableIRCFilter () { m_FilterIRC = true; }
 		bool FiltersIRC () const { return m_FilterIRC; }
@@ -643,7 +653,7 @@ namespace client
 
 		/// Configure before publication. A nonempty PEM file replaces
 		/// provider roots. Failure throws and leaves the context intact.
-		void EnableBackendTLS (const std::string & caFile = {});
+		void EnableBackendTLS (const std::string & caFile = { });
 		/// Bind a fresh client SSL to the configured target for this
 		/// port. Caller owns the SSL and must discard it on failure.
 		[[nodiscard]] bool ConfigureBackendTLS (SSL * ssl, uint16_t localPort) const;
@@ -812,8 +822,8 @@ namespace client
 
 		// Inspects one complete transformed request header (request line and
 		// header lines, CRLF or LF terminated).
-		I2PServerTunnelRequestDecision Check (std::string_view header, uint64_t nowSeconds,
-			const i2p::data::IdentHash * origin = nullptr);
+		I2PServerTunnelRequestDecision Check (
+			std::string_view header, uint64_t nowSeconds, const i2p::data::IdentHash * origin = nullptr);
 
 		/// Configure before accepting streams. Durations use seconds.
 		void SetPostPolicy (int total, int perPeer, int window, int peerBan, int totalBan);

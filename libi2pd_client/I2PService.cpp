@@ -92,8 +92,7 @@ namespace client
 	bool I2PService::AddHandler (std::shared_ptr<I2PServiceHandler> conn, uint64_t generation)
 	{
 		std::lock_guard lock (m_HandlersMutex);
-		if (!conn || !m_Running.load (std::memory_order_acquire) || !generation
-			|| generation != m_HandlerGeneration)
+		if (!conn || !m_Running.load (std::memory_order_acquire) || !generation || generation != m_HandlerGeneration)
 			return false;
 		if (!m_Handlers.insert (conn).second) return false;
 		conn->SetAdmissionGeneration (m_HandlerGeneration);
@@ -228,8 +227,7 @@ namespace client
 			terminateBatch (*batch);
 			return;
 		}
-		if (future.wait_for (std::chrono::seconds (STOP_ON_SERVICE_TIMEOUT))
-			!= std::future_status::ready)
+		if (future.wait_for (std::chrono::seconds (STOP_ON_SERVICE_TIMEOUT)) != std::future_status::ready)
 		{
 			// An externally managed executor that never runs cannot complete
 			// the posted teardown. The detached handlers remain owned by the
@@ -299,8 +297,8 @@ namespace client
 				// Keep builds suspended across fallible key generation.
 				auto replacement = i2p::data::PrivateKeys::CreateRandomKeys (
 					ident->GetSigningKeyType (), ident->GetCryptoKeyType (), true);
-				if (!m_Running.load () || !m_LocalDestination->IsIdling ()
-					|| m_LocalDestination->GetRefCounter () != 1) return;
+				if (!m_Running.load () || !m_LocalDestination->IsIdling () || m_LocalDestination->GetRefCounter () != 1)
+					return;
 				m_LocalDestination->SetPrivateKeys (replacement);
 				i2p::client::context.ReplaceLocalDestinationHash (
 					ident->GetIdentHash (), m_LocalDestination->GetIdentHash ());
@@ -308,8 +306,7 @@ namespace client
 		}
 		std::lock_guard idle (m_IdleMutex);
 		if (!m_Running.load () || !m_IdleCheckTimer || !m_LocalDestination->IsIdling ()) return;
-		if (m_LocalDestination->SetExclusiveDemand (i2p::tunnel::PoolDemand::Active))
-			ScheduleIdleCheckTimerLocked ();
+		if (m_LocalDestination->SetExclusiveDemand (i2p::tunnel::PoolDemand::Active)) ScheduleIdleCheckTimerLocked ();
 	}
 
 	void I2PService::AddReadyCallback (ReadyCallback cb)
@@ -510,8 +507,7 @@ namespace client
 		const auto reduce = m_ReduceIdleTime.load ();
 		const auto demand = GetIdleDemand ();
 		if (demand == i2p::tunnel::PoolDemand::Suspended) return 0;
-		if (demand == i2p::tunnel::PoolDemand::Active && reduce && (!close || reduce < close))
-			return reduce;
+		if (demand == i2p::tunnel::PoolDemand::Active && reduce && (!close || reduce < close)) return reduce;
 		return close;
 	}
 
