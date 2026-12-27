@@ -53,8 +53,8 @@ final class IdenticonView extends View {
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         int desired = preferredSide();
-        setMeasuredDimension(resolveSize(desired, widthMeasureSpec),
-                resolveSize(desired, heightMeasureSpec));
+        setMeasuredDimension(
+                resolveSize(desired, widthMeasureSpec), resolveSize(desired, heightMeasureSpec));
     }
 
     private static int opaque(int rgb) {
@@ -63,9 +63,11 @@ final class IdenticonView extends View {
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (icon == null || icon.patches().size() != 9) return;
+        if (icon == null || icon.patches().size() != 9)
+            return;
         int side = Math.min(Math.min(getWidth(), getHeight()), preferredSide());
-        if (side <= 0) return;
+        if (side <= 0)
+            return;
         float scale = side / VIEW_BOX;
         float left = (getWidth() - side) / 2f;
         float top = (getHeight() - side) / 2f;
@@ -82,15 +84,16 @@ final class IdenticonView extends View {
                 int background = patch.invert() ? icon.foreground() : icon.background();
                 int foreground = patch.invert() ? icon.background() : icon.foreground();
                 fill.setColor(opaque(background));
-                canvas.drawRect(originX, originY, originX + BLOCK,
-                        originY + BLOCK, fill);
+                canvas.drawRect(originX, originY, originX + BLOCK, originY + BLOCK, fill);
                 path.reset();
                 for (int i = 0; i < patch.vertices().size(); ++i) {
                     var point = patch.vertices().get(i);
                     float x = originX + point.x() * UNIT;
                     float y = originY + point.y() * UNIT;
-                    if (i == 0) path.moveTo(x, y);
-                    else path.lineTo(x, y);
+                    if (i == 0)
+                        path.moveTo(x, y);
+                    else
+                        path.lineTo(x, y);
                 }
                 path.close();
                 if (patch.stroked()) {

@@ -26,10 +26,12 @@ import java.util.List;
  * reply, then restored to ascending wire order on decode.</p>
  */
 final class RouterControlCodec {
-    private RouterControlCodec() {}
+    private RouterControlCodec() {
+    }
 
     static byte[] snapshot(RouterSnapshot value) throws IOException {
-        if (value == null) throw new IOException();
+        if (value == null)
+            throw new IOException();
         var bytes = new ByteArrayOutputStream();
         var out = new DataOutputStream(bytes);
         out.writeUTF(value.state().name());
@@ -54,7 +56,8 @@ final class RouterControlCodec {
         out.writeLong(value.totalReceived());
         out.writeLong(value.totalSent());
         out.writeLong(value.totalTransit());
-        if (value.addresses().size() > 256) throw new IOException();
+        if (value.addresses().size() > 256)
+            throw new IOException();
         out.writeInt(value.addresses().size());
         for (AddressInfo item : value.addresses()) {
             out.writeUTF(item.transport());
@@ -80,7 +83,8 @@ final class RouterControlCodec {
         out.writeBoolean(value.concentrationWarning());
         out.writeUTF(value.events());
         out.writeUTF(value.reachability());
-        if (bytes.size() > RouterControlOp.MAX_BYTES) throw new IOException();
+        if (bytes.size() > RouterControlOp.MAX_BYTES)
+            throw new IOException();
         return bytes.toByteArray();
     }
 
@@ -92,43 +96,45 @@ final class RouterControlCodec {
         } catch (IllegalArgumentException malformed) {
             throw new IOException("invalid snapshot state", malformed);
         }
-        var result = new RouterSnapshot(
-                state, in.readBoolean(),
-                in.readBoolean(), in.readUTF(), in.readInt(), in.readUTF(),
-                in.readLong(), in.readInt(), in.readInt(), in.readInt(),
-                in.readInt(), in.readInt(), in.readBoolean(), in.readBoolean(),
-                in.readBoolean(), in.readLong(), in.readLong(), in.readLong(),
-                in.readLong(), in.readLong(), in.readLong(), in.readLong(),
-                addresses(in), new ServiceStates(in.readBoolean(), in.readBoolean(),
-                        in.readBoolean(), in.readBoolean(), in.readBoolean()),
-                in.readLong(), in.readUTF(), in.readUTF(),
-                strings(in, 5), strings(in, RouterSnapshot.METRIC_ROWS), in.readInt(), in.readUTF(),
-                in.readInt(), in.readInt(), in.readBoolean(), in.readUTF(),
-                in.readUTF());
-        if (in.available() != 0) throw new IOException();
+        var result = new RouterSnapshot(state, in.readBoolean(), in.readBoolean(), in.readUTF(),
+                in.readInt(), in.readUTF(), in.readLong(), in.readInt(), in.readInt(), in.readInt(),
+                in.readInt(), in.readInt(), in.readBoolean(), in.readBoolean(), in.readBoolean(),
+                in.readLong(), in.readLong(), in.readLong(), in.readLong(), in.readLong(),
+                in.readLong(), in.readLong(), addresses(in),
+                new ServiceStates(in.readBoolean(), in.readBoolean(), in.readBoolean(),
+                        in.readBoolean(), in.readBoolean()),
+                in.readLong(), in.readUTF(), in.readUTF(), strings(in, 5),
+                strings(in, RouterSnapshot.METRIC_ROWS), in.readInt(), in.readUTF(), in.readInt(),
+                in.readInt(), in.readBoolean(), in.readUTF(), in.readUTF());
+        if (in.available() != 0)
+            throw new IOException();
         return result;
     }
 
     private static DataInputStream input(byte[] bytes) throws IOException {
-        if (bytes == null || bytes.length > RouterControlOp.MAX_BYTES) throw new IOException();
+        if (bytes == null || bytes.length > RouterControlOp.MAX_BYTES)
+            throw new IOException();
         return new DataInputStream(new ByteArrayInputStream(bytes));
     }
 
     private static void strings(DataOutputStream out, List<String> values) throws IOException {
         out.writeInt(values.size());
-        for (String value : values) out.writeUTF(value);
+        for (String value : values)
+            out.writeUTF(value);
     }
 
     private static int count(DataInputStream in, int bound) throws IOException {
         int count = in.readInt();
-        if (count < 0 || count > bound) throw new IOException();
+        if (count < 0 || count > bound)
+            throw new IOException();
         return count;
     }
 
     private static List<String> strings(DataInputStream in, int bound) throws IOException {
         int count = count(in, bound);
         List<String> result = new ArrayList<>(count);
-        for (int i = 0; i < count; ++i) result.add(in.readUTF());
+        for (int i = 0; i < count; ++i)
+            result.add(in.readUTF());
         return result;
     }
 
@@ -148,7 +154,8 @@ final class RouterControlCodec {
      * decode reverses the list back to chronological order.</p>
      */
     static byte[] logs(List<LogEntry> rows) throws IOException {
-        if (rows == null) throw new IOException();
+        if (rows == null)
+            throw new IOException();
         var bytes = new ByteArrayOutputStream();
         var row = new ByteArrayOutputStream();
         var out = new DataOutputStream(row);
@@ -159,7 +166,8 @@ final class RouterControlCodec {
             out.writeLong(entry.timestampSeconds());
             out.writeUTF(entry.level());
             out.writeUTF(entry.message());
-            if (row.size() > RouterControlOp.MAX_BYTES - bytes.size()) break;
+            if (row.size() > RouterControlOp.MAX_BYTES - bytes.size())
+                break;
             row.writeTo(bytes);
         }
         return bytes.toByteArray();
@@ -169,7 +177,8 @@ final class RouterControlCodec {
         var in = input(bytes);
         List<LogEntry> result = new ArrayList<>();
         while (in.available() > 0) {
-            if (result.size() >= 1000) throw new IOException();
+            if (result.size() >= 1000)
+                throw new IOException();
             result.add(new LogEntry(in.readLong(), in.readLong(), in.readUTF(), in.readUTF()));
         }
         Collections.reverse(result);

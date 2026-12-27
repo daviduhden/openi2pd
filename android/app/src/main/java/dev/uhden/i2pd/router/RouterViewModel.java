@@ -183,7 +183,8 @@ public class RouterViewModel extends AndroidViewModel {
         return importingTorrent;
     }
 
-    void torrentInbox(int tunnel, String selection, String action, java.util.function.Consumer<String> result) {
+    void torrentInbox(int tunnel, String selection, String action,
+            java.util.function.Consumer<String> result) {
         repository.torrentInbox(tunnel, selection, action, result);
     }
 
@@ -215,8 +216,8 @@ public class RouterViewModel extends AndroidViewModel {
      * Running values report hashed bytes. The service keeps metainfo
      * and returns a session-bound ticket or a localized error.
      */
-    public record SafCreation(boolean running, long bytes,
-            RouterControlClient.ExportTicket metadata, String error) {}
+    public record SafCreation(
+            boolean running, long bytes, RouterControlClient.ExportTicket metadata, String error) {}
     private final MutableLiveData<SafCreation> safCreation = new MutableLiveData<>();
     public LiveData<SafCreation> getSafCreation() {
         return safCreation;

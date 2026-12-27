@@ -871,7 +871,8 @@ public class DaemonWrapper {
     /** Run only on the service worker. Never retry an accepted write. */
     String tunnelAdmin(String action, String argument, int revision) {
         synchronized (lock) {
-            if (!state.isStartedOkay()) return "";
+            if (!state.isStartedOkay())
+                return "";
         }
         try {
             String page = I2PD_JNI.tunnelAdmin(action, argument, revision);

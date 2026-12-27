@@ -238,7 +238,7 @@ public class DashboardFragment extends Fragment {
                 cards[card].setVisibility(visible ? View.VISIBLE : View.GONE);
                 metrics.addView(cards[card]);
                 rows[i].setText(getString(visible ? R.string.dashboard_metric_visible
-                                                    : R.string.dashboard_metric_hidden,
+                                                  : R.string.dashboard_metric_hidden,
                         getString(labels[card])));
                 UiFactory.applyRowSemantics(rows[i], rows[i].getText());
             }
@@ -261,16 +261,21 @@ public class DashboardFragment extends Fragment {
                 if (position + 1 < rows.length)
                     actions.add(getString(R.string.dashboard_move_down));
                 editorDialog = new MaterialAlertDialogBuilder(context)
-                        .setTitle(labels[dashboard.card(position)])
-                        .setItems(actions.toArray(new String[0]), (dialog, which) -> {
-                            if (getView() != root || editorDialog != dialog)
-                                return;
-                            int delta = which == 0 ? 0 : (position > 0 && which == 1 ? -1 : 1);
-                            dashboard = delta == 0 ? dashboard.toggle(position)
-                                                   : dashboard.move(position, delta);
-                            save.run();
-                            rows[position + delta].requestFocus();
-                        }).create();
+                                       .setTitle(labels[dashboard.card(position)])
+                                       .setItems(actions.toArray(new String[0]),
+                                               (dialog, which) -> {
+                                                   if (getView() != root || editorDialog != dialog)
+                                                       return;
+                                                   int delta = which == 0
+                                                           ? 0
+                                                           : (position > 0 && which == 1 ? -1 : 1);
+                                                   dashboard = delta == 0
+                                                           ? dashboard.toggle(position)
+                                                           : dashboard.move(position, delta);
+                                                   save.run();
+                                                   rows[position + delta].requestFocus();
+                                               })
+                                       .create();
                 editorDialog.setOnDismissListener(dialog -> {
                     if (editorDialog == dialog)
                         editorDialog = null;
@@ -332,7 +337,8 @@ public class DashboardFragment extends Fragment {
             String[] queues = {"netDb", "Tunnel", "Build", "Log"};
             StringBuilder warning = new StringBuilder(getString(R.string.router_metric_0));
             for (int i = 0; i < queues.length; ++i)
-                if ((snapshot.stalled() & (1 << i)) != 0) warning.append(' ').append(queues[i]);
+                if ((snapshot.stalled() & (1 << i)) != 0)
+                    warning.append(' ').append(queues[i]);
             detail = detail.isEmpty() ? warning.toString() : detail + "\n" + warning;
         }
         boolean staleSampler = samplerWatch.observe(android.os.SystemClock.elapsedRealtime(),
@@ -344,7 +350,8 @@ public class DashboardFragment extends Fragment {
             String[] services = {"NTCP2/SSU2", "SAM", "I2CP", "netDb", "Tunnel", "Build", "Log"};
             StringBuilder warning = new StringBuilder(getString(R.string.progress_stalled));
             for (int i = 0; i < services.length; ++i)
-                if ((snapshot.unresponsive() & (1 << i)) != 0) warning.append(' ').append(services[i]);
+                if ((snapshot.unresponsive() & (1 << i)) != 0)
+                    warning.append(' ').append(services[i]);
             detail = detail.isEmpty() ? warning.toString() : detail + "\n" + warning;
         }
         if (UiFormat.hasLiveMetrics(snapshot) && snapshot.memoryPressure() > 0) {

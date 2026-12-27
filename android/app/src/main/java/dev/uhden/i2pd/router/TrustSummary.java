@@ -15,8 +15,8 @@ package dev.uhden.i2pd.router;
  * and treat labels as path-safe identifiers; no key material, anchor
  * or arbitrary path is carried.</p>
  */
-record TrustSummary(boolean attempted, boolean complete, int loaded, int rejected,
-        int revoked, int warnings) {
+record TrustSummary(
+        boolean attempted, boolean complete, int loaded, int rejected, int revoked, int warnings) {
     /** Return the verified-at-publication label, "-" or unknown. */
     static String membership(String raw) {
         return label(raw, "membership=");
@@ -27,11 +27,14 @@ record TrustSummary(boolean attempted, boolean complete, int loaded, int rejecte
      * duplicate, malformed or out-of-range line reports unknown (0).
      */
     static int regionCount(String raw) {
-        if (raw == null || raw.length() > 1024) return 0;
+        if (raw == null || raw.length() > 1024)
+            return 0;
         int count = 0;
         for (String line : raw.split("\n", 24)) {
-            if (!line.startsWith("regions=")) continue;
-            if (count != 0 || !line.matches("regions=[1-9][0-9]{0,5}")) return 0;
+            if (!line.startsWith("regions="))
+                continue;
+            if (count != 0 || !line.matches("regions=[1-9][0-9]{0,5}"))
+                return 0;
             count = Integer.parseInt(line.substring(8));
         }
         return count <= 262144 ? count : 0;
@@ -48,8 +51,10 @@ record TrustSummary(boolean attempted, boolean complete, int loaded, int rejecte
      * Windows reserved device name. This rejects path-like operands.
      */
     static boolean validLabel(String name) {
-        if (name == null) return false;
-        if (name.equals("-")) return true;
+        if (name == null)
+            return false;
+        if (name.equals("-"))
+            return true;
         return name.matches("[a-z0-9._-]{1,32}") && name.matches(".*[a-z0-9].*")
                 && !name.startsWith(".") && !name.endsWith(".") && !name.contains("..")
                 && !name.matches("(nul|con|aux|prn|com[0-9]|lpt[0-9])([.].*)?");
@@ -57,7 +62,8 @@ record TrustSummary(boolean attempted, boolean complete, int loaded, int rejecte
 
     /* Four-token family-save line with two distinct safe labels. */
     static boolean saveCommand(String line) {
-        if (!line.startsWith("ADMIN FAMILY-SAVE ")) return false;
+        if (!line.startsWith("ADMIN FAMILY-SAVE "))
+            return false;
         String[] parts = line.split(" ", 5);
         return parts.length == 4 && validLabel(parts[2]) && validLabel(parts[3])
                 && !parts[2].equals(parts[3]);
@@ -68,13 +74,17 @@ record TrustSummary(boolean attempted, boolean complete, int loaded, int rejecte
      * label or over-long reply is unknown (null), never the last value.
      */
     private static String label(String raw, String key) {
-        if (raw == null || raw.length() > 1024) return null;
+        if (raw == null || raw.length() > 1024)
+            return null;
         String found = null;
         for (String line : raw.split("\n", 24)) {
-            if (!line.startsWith(key)) continue;
-            if (found != null) return null;
+            if (!line.startsWith(key))
+                continue;
+            if (found != null)
+                return null;
             found = line.substring(key.length());
-            if (!validLabel(found)) return null;
+            if (!validLabel(found))
+                return null;
         }
         return found;
     }
@@ -85,25 +95,32 @@ record TrustSummary(boolean attempted, boolean complete, int loaded, int rejecte
      * ignored; a prefixed malformed line rejects the snapshot.
      */
     static TrustSummary parse(String raw, String prefix) {
-        if (raw == null || raw.length() > 1024) return null;
+        if (raw == null || raw.length() > 1024)
+            return null;
         var fields = new java.util.HashMap<String, String>();
         for (String line : raw.split("\n", 24)) {
-            if (!line.startsWith(prefix + ".")) continue;
+            if (!line.startsWith(prefix + "."))
+                continue;
             int split = line.indexOf('=');
             if (split < prefix.length() + 2 || !line.substring(split + 1).matches("[0-9]{1,9}"))
                 return null;
             if (fields.put(line.substring(prefix.length() + 1, split), line.substring(split + 1))
-                    != null) return null;
+                    != null)
+                return null;
         }
-        if (fields.size() != 6) return null;
+        if (fields.size() != 6)
+            return null;
         String attempted = fields.get("attempted");
         String complete = fields.get("complete");
         if (attempted == null || !attempted.matches("[01]") || complete == null
-                || !complete.matches("[01]")) return null;
+                || !complete.matches("[01]"))
+            return null;
         try {
             return new TrustSummary(attempted.equals("1"), complete.equals("1"),
-                    Integer.parseInt(fields.get("loaded")), Integer.parseInt(fields.get("rejected")),
-                    Integer.parseInt(fields.get("revoked")), Integer.parseInt(fields.get("warnings")));
+                    Integer.parseInt(fields.get("loaded")),
+                    Integer.parseInt(fields.get("rejected")),
+                    Integer.parseInt(fields.get("revoked")),
+                    Integer.parseInt(fields.get("warnings")));
         } catch (NumberFormatException ignored) {
             return null;
         }

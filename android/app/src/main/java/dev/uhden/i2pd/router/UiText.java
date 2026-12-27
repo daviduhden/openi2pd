@@ -114,8 +114,8 @@ final class UiText {
      * retained set to an empty page; an empty non-zero page is corrected
      * to the last page that still holds a record, as the native TUI does.
      */
-    record CommentPage(int offset, int count, int total, boolean truncated,
-            int correctionOffset, int newerOffset, int olderOffset) {
+    record CommentPage(int offset, int count, int total, boolean truncated, int correctionOffset,
+            int newerOffset, int olderOffset) {
         boolean needsCorrection() {
             return correctionOffset >= 0;
         }
@@ -163,8 +163,8 @@ final class UiText {
             if (truncated && safeCount > 0 && safeOffset + safeCount < safeTotal)
                 older = Math.min(maxOffset, safeOffset + safeCount);
         }
-        return new CommentPage(safeOffset, safeCount, safeTotal, truncated,
-                correction, newer, older);
+        return new CommentPage(
+                safeOffset, safeCount, safeTotal, truncated, correction, newer, older);
     }
 
     /*
@@ -198,12 +198,11 @@ final class UiText {
             case "Invalid comment or rating", "Invalid comment page" ->
                 R.string.torrent_invalid_comment;
             case "Invalid torrent session" -> R.string.torrent_invalid_session;
-            case "invalid comment view",
-                    "visible local comment and rating 0-5 required",
-                    "comment ID not found",
-                    "comment ID not found or visible comment budget full",
+            case "invalid comment view", "visible local comment and rating 0-5 required",
+                    "comment ID not found", "comment ID not found or visible comment budget full",
                     "comments disabled, duplicate, invalid or full",
-                    "invalid or oversized comment" -> R.string.torrent_invalid_comment;
+                    "invalid or oversized comment" ->
+                R.string.torrent_invalid_comment;
             case "comments disabled for private torrents" -> R.string.torrent_comments_private;
             case "Invalid control response", "Invalid control header", "Invalid response length",
                     "Invalid response field", "Duplicate response field", "malformed response",

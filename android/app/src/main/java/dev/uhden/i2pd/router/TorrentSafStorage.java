@@ -54,7 +54,7 @@ final class TorrentSafStorage {
         // lease cleanup could revoke a still-needed grant.
         private String uncertainKey;
 
-        synchronized <T> T read(String key, T unavailable, java.util.function.Supplier<T> lookup) {
+        synchronized<T> T read(String key, T unavailable, java.util.function.Supplier<T> lookup) {
             if (uncertainKey != null && (key == null || uncertainKey.equals(key)))
                 return unavailable;
             return lookup.get();
@@ -730,7 +730,8 @@ final class TorrentSafStorage {
             var prefs = app.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE);
             String previous = prefs.getString(key, null);
             if (!mappingAuthority.commit(key,
-                        () -> prefs.edit().putString(key, tree.toString()).commit(),
+                        ()
+                                -> prefs.edit().putString(key, tree.toString()).commit(),
                         () -> invalidateMapping(key)))
                 return false;
             if (previous != null && !previous.equals(tree.toString()))
@@ -911,8 +912,8 @@ final class TorrentSafStorage {
     private static boolean detachGrantLocked(Context app, String key) {
         var prefs = app.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE);
         String previous = prefs.getString(key, null);
-        if (!mappingAuthority.commit(key, () -> prefs.edit().remove(key).commit(),
-                    () -> invalidateMapping(key)))
+        if (!mappingAuthority.commit(
+                    key, () -> prefs.edit().remove(key).commit(), () -> invalidateMapping(key)))
             return false;
         releaseUnreferencedGrantLocked(prefs.getAll(), previous, key,
                 (uri, modes)
@@ -932,10 +933,12 @@ final class TorrentSafStorage {
      * private filesystem storage.</p>
      */
     static boolean hasAnyGrant() {
-        return mappingAuthority.read(null, true, () -> context == null
-                || !context.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE)
-                            .getAll()
-                            .isEmpty());
+        return mappingAuthority.read(null, true,
+                ()
+                        -> context == null
+                        || !context.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE)
+                                .getAll()
+                                .isEmpty());
     }
     /**
      * Whether the native backend must treat this torrent as
@@ -962,8 +965,9 @@ final class TorrentSafStorage {
             return true;
         String key = tunnel + ":" + hash.toLowerCase(java.util.Locale.ROOT);
         return mappingAuthority.read(key, true,
-                () -> context.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE)
-                              .contains(key));
+                ()
+                        -> context.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE)
+                                .contains(key));
     }
     /**
      * Create or return the local tree capability for one torrent's
@@ -1145,8 +1149,7 @@ final class TorrentSafStorage {
         return (int) value;
     }
 
-    private static <T> Outcome<T> creationCall(
-            Creation owner, Operation<T> action, T fallback) {
+    private static <T> Outcome<T> creationCall(Creation owner, Operation<T> action, T fallback) {
         if (owner == null)
             return Outcome.of(fallback, Failure.UNAVAILABLE);
         boolean canceled = owner.canceled();
@@ -1173,12 +1176,12 @@ final class TorrentSafStorage {
         String commentText = comment == null ? "" : comment;
         String createdByText = createdBy == null ? "" : createdBy;
         try {
-            TorrentSafCreator.validateCreation(
-                    pieceLength, trackerTiers, privateTorrent, commentText, createdByText, webSeeds);
+            TorrentSafCreator.validateCreation(pieceLength, trackerTiers, privateTorrent,
+                    commentText, createdByText, webSeeds);
             List<String> flat = TorrentControl.flattenTrackerTiers(trackerTiers);
             return new CreationSpec(flat.toArray(new String[0]),
-                    TorrentControl.trackerTierIndexes(trackerTiers), webSeeds.clone(),
-                    commentText, createdByText);
+                    TorrentControl.trackerTierIndexes(trackerTiers), webSeeds.clone(), commentText,
+                    createdByText);
         } catch (Exception invalid) {
             return null;
         }
@@ -1209,8 +1212,8 @@ final class TorrentSafStorage {
         } catch (Exception invalid) {
             return null;
         }
-        final java.util.function.LongConsumer progressSink =
-                progress == null ? ignored -> {} : progress;
+        final java.util.function.LongConsumer progressSink = progress == null ? ignored -> {
+        } : progress;
         final String[] trackers = spec.trackers();
         final int[] tierIndexes = spec.tierIndexes();
         final String[] seedList = spec.webSeeds();
@@ -1261,8 +1264,7 @@ final class TorrentSafStorage {
                         -> session.remote.creationStatus(jobToken, session.operation),
                         null);
                 long[] status = statusOutcome.value();
-                if (statusOutcome.failure() != Failure.NONE || status == null
-                        || status.length != 3)
+                if (statusOutcome.failure() != Failure.NONE || status == null || status.length != 3)
                     return null;
                 if (owner.canceled() || android.os.SystemClock.elapsedRealtime() >= deadline)
                     return null;
@@ -1350,13 +1352,14 @@ final class TorrentSafStorage {
         // truncating open is authorized by a one-shot capability that
         // binds this caller, this URI, this length and this document
         // identity.
-        long token = exportCall(owner, session
+        long token = exportCall(owner,
+                session
                 -> session.remote.prepareExport(target.toString(), owned.length, session.operation),
                 0L);
         if (token == 0)
             return false;
-        long handle =
-                exportCall(owner, session -> session.remote.openExport(token, session.operation), 0L);
+        long handle = exportCall(
+                owner, session -> session.remote.openExport(token, session.operation), 0L);
         if (handle == 0)
             return false;
         boolean committed = false;
@@ -1367,7 +1370,8 @@ final class TorrentSafStorage {
                 final int at = offset;
                 byte[] chunk =
                         java.util.Arrays.copyOfRange(owned, at, Math.min(owned.length, at + 16384));
-                if (!exportCall(owner, session
+                if (!exportCall(owner,
+                            session
                             -> session.remote.write(handle, at, chunk, session.operation),
                             false))
                     return false;
@@ -1380,8 +1384,10 @@ final class TorrentSafStorage {
                 try {
                     // Cancellation stops writes but must not suppress
                     // cleanup of a known handle on its original broker.
-                    call(session -> owner.canAbort(session.generation)
-                                    && session.remote.finishExport(handle, false, session.operation),
+                    call(session
+                            -> owner.canAbort(session.generation)
+                                    && session.remote.finishExport(
+                                            handle, false, session.operation),
                             false);
                 } catch (RuntimeException ignored) {
                 }
@@ -1442,16 +1448,18 @@ final class TorrentSafStorage {
     static final String STATUS_CONNECTED = "connected";
 
     static String status(String tunnel, String hash) {
-        if (tunnel == null || tunnel.isEmpty() || hash == null
-                || !hash.matches("[0-9a-fA-F]{40}"))
+        if (tunnel == null || tunnel.isEmpty() || hash == null || !hash.matches("[0-9a-fA-F]{40}"))
             return STATUS_UNAVAILABLE;
         synchronized (lock) {
             if (context == null)
                 return STATUS_UNAVAILABLE;
             String key = tunnel + ":" + hash.toLowerCase(java.util.Locale.ROOT);
             String uri = mappingAuthority.read(key, "",
-                    () -> context.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE)
-                                  .getString(key, null));
+                    ()
+                            -> context
+                                    .getSharedPreferences(
+                                            "torrent-saf-grants", Context.MODE_PRIVATE)
+                                    .getString(key, null));
             if ("".equals(uri))
                 return STATUS_UNAVAILABLE;
             if (uri == null)
@@ -1583,7 +1591,8 @@ final class TorrentSafStorage {
             var fields = TorrentControl.fields(I2PD_JNI.torrentCommand(
                     request.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
             String value = fields.getOrDefault("session.startupRevision", "");
-            if (!value.matches("[1-9][0-9]{0,18}")) throw new IllegalArgumentException();
+            if (!value.matches("[1-9][0-9]{0,18}"))
+                throw new IllegalArgumentException();
             return value;
         }
 
@@ -1591,7 +1600,8 @@ final class TorrentSafStorage {
             return call(session -> {
                 active = session;
                 try {
-                    if (closed || stale.getAsBoolean() || (binding != 0 && binding != session.generation))
+                    if (closed || stale.getAsBoolean()
+                            || (binding != 0 && binding != session.generation))
                         return null;
                     binding = session.generation;
                     T value = action.run(session);
@@ -1608,8 +1618,7 @@ final class TorrentSafStorage {
             String[] rows = transaction(session -> {
                 var response = session.remote.scanInbox(tree, session.operation);
                 if (response == null || response.length < 1 || response.length > 9
-                        || response[0] == null
-                        || !response[0].matches("[1-9][0-9]{0,18}"))
+                        || response[0] == null || !response[0].matches("[1-9][0-9]{0,18}"))
                     return null;
                 final long admitted;
                 try {
@@ -1617,17 +1626,21 @@ final class TorrentSafStorage {
                 } catch (NumberFormatException invalid) {
                     return null;
                 }
-                if (admitted <= 0) return null;
+                if (admitted <= 0)
+                    return null;
                 token = admitted;
-                if (closed) session.remote.closeInbox(admitted);
+                if (closed)
+                    session.remote.closeInbox(admitted);
                 return response;
             }, stale);
-            if (rows == null || token <= 0) return "";
+            if (rows == null || token <= 0)
+                return "";
             int remaining = TorrentControl.MAX_IMPORT_BYTES;
             var text = new StringBuilder("ready");
             for (int i = 1; i < rows.length; i++) {
                 var row = TorrentDocumentReader.preview(rows[i]);
-                if (row.size() > remaining) return "";
+                if (row.size() > remaining)
+                    return "";
                 remaining -= row.size();
                 sizes[i - 1] = row.size();
                 text.append('\n').append(rows[i]);
@@ -1636,42 +1649,52 @@ final class TorrentSafStorage {
         }
 
         String approve(int index, java.util.function.BooleanSupplier stale) {
-            if (closed || token <= 0 || index < 0 || index >= sizes.length || sizes[index] <= 0) return "";
+            if (closed || token <= 0 || index < 0 || index >= sizes.length || sizes[index] <= 0)
+                return "";
             byte[] data = new byte[sizes[index]];
             sizes[index] = 0;
             for (int offset = 0; offset < data.length;) {
                 final int start = offset;
-                byte[] part = transaction(session -> session.remote.readInbox(token, index, start,
-                        session.operation), stale);
-                if (part == null || part.length != Math.min(data.length - offset, TorrentSafPolicy.MAX_TRANSFER))
+                byte[] part = transaction(session
+                        -> session.remote.readInbox(token, index, start, session.operation),
+                        stale);
+                if (part == null
+                        || part.length
+                                != Math.min(data.length - offset, TorrentSafPolicy.MAX_TRANSFER))
                     return "";
                 System.arraycopy(part, 0, data, offset, part.length);
                 offset += part.length;
             }
             if (closed || stale.getAsBoolean() || revision == null
-                    || !revision.equals(sessionRevision())) return "";
+                    || !revision.equals(sessionRevision()))
+                return "";
             // This check commits admission against close and rebind.
             // Neither lock may be held across the native import.
             synchronized (lock) {
-                if (binding != generation || remote == null || closed || stale.getAsBoolean()) return "";
+                if (binding != generation || remote == null || closed || stale.getAsBoolean())
+                    return "";
             }
             return I2PD_JNI.importTorrent(tunnel, data);
         }
 
         void close() {
             synchronized (lock) {
-                if (closed) return;
+                if (closed)
+                    return;
                 closed = true;
             }
             Session operation = active;
-            if (operation != null) cancelOperation(operation);
+            if (operation != null)
+                cancelOperation(operation);
             final long ticket = token;
-            if (ticket <= 0) return;
+            if (ticket <= 0)
+                return;
             try {
                 calls.execute(() -> {
                     ITorrentSafStorage selected;
                     synchronized (lock) {
-                        if (binding != generation || remote == null) return;
+                        if (binding != generation || remote == null)
+                            return;
                         selected = remote;
                     }
                     try {
@@ -1691,10 +1714,12 @@ final class TorrentSafStorage {
     }
     private static <T> T exportCall(
             TorrentSafTransfer.Export owner, Operation<T> action, T fallback) {
-        if (owner.canceled()) return fallback;
+        if (owner.canceled())
+            return fallback;
         return call(session -> {
             Runnable cancel = () -> cancelOperation(session);
-            if (!owner.begin(session.generation, cancel)) return fallback;
+            if (!owner.begin(session.generation, cancel))
+                return fallback;
             try {
                 return action.run(session);
             } finally {

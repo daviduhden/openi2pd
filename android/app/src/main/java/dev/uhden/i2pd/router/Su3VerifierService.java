@@ -29,7 +29,8 @@ public final class Su3VerifierService extends Service {
     private final Su3Protocol.Session session = new Su3Protocol.Session();
     private int ownerUid, ownerPid;
     private final ISu3Verifier.Stub endpoint = new ISu3Verifier.Stub() {
-        @Override public byte[] step(long generation, int operation, int index, byte[] data) {
+        @Override
+        public byte[] step(long generation, int operation, int index, byte[] data) {
             synchronized (session) {
                 int uid = Binder.getCallingUid();
                 int pid = Binder.getCallingPid();
@@ -47,16 +48,20 @@ public final class Su3VerifierService extends Service {
      * claim the verifier role. Any failure disables the endpoint rather
      * than exposing a partially initialized verifier.
      */
-    @Override public IBinder onBind(Intent intent) {
+    @Override
+    public IBinder onBind(Intent intent) {
         try {
             int appUid = getApplicationInfo().uid;
             if (appUid <= 0 || appUid == Process.myUid()
-                    || checkSelfPermission(Manifest.permission.INTERNET) != PackageManager.PERMISSION_DENIED)
+                    || checkSelfPermission(Manifest.permission.INTERNET)
+                            != PackageManager.PERMISSION_DENIED)
                 return null;
             I2PD_JNI.loadLibraries();
-            if (!I2PD_JNI.initializeSu3Verifier()) return null;
+            if (!I2PD_JNI.initializeSu3Verifier())
+                return null;
             synchronized (session) {
-                if (ownerUid != 0 && ownerUid != appUid) return null;
+                if (ownerUid != 0 && ownerUid != appUid)
+                    return null;
                 ownerUid = appUid;
             }
             return endpoint;
@@ -66,7 +71,8 @@ public final class Su3VerifierService extends Service {
     }
 
     /* Drop the pending session state as soon as the last client unbinds. */
-    @Override public boolean onUnbind(Intent intent) {
+    @Override
+    public boolean onUnbind(Intent intent) {
         synchronized (session) {
             session.retire();
         }
@@ -74,7 +80,8 @@ public final class Su3VerifierService extends Service {
     }
 
     /* Drop the pending session state before the process goes idle. */
-    @Override public void onDestroy() {
+    @Override
+    public void onDestroy() {
         synchronized (session) {
             session.retire();
         }

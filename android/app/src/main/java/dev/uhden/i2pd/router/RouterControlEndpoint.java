@@ -83,7 +83,8 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
         }
         try {
             observer.asBinder().linkToDeath(session, 0);
-            if (session.live()) return id;
+            if (session.live())
+                return id;
             session.unlink();
         } catch (RemoteException | RuntimeException error) {
             session.binderDied();
@@ -93,7 +94,8 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
 
     /* Exact UID and PID match against the session that owns id. */
     private Session owner(long id) {
-        if (Binder.getCallingUid() != Process.myUid()) return null;
+        if (Binder.getCallingUid() != Process.myUid())
+            return null;
         synchronized (sessions) {
             Session value = sessions.get(id);
             return value != null && value.pid == Binder.getCallingPid() ? value : null;
@@ -104,7 +106,8 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
     public boolean submit(long generation, long request, int operation, int number, int flags,
             String[] arguments) {
         Session session = owner(generation);
-        if (session == null || arguments == null || arguments.length > 33) return false;
+        if (session == null || arguments == null || arguments.length > 33)
+            return false;
         String[] args = arguments.clone();
         RouterControlOp op = RouterControlOp.decode(operation, number, flags, args);
         return op != null && session.enqueue(request, op, number, flags, args);
@@ -119,13 +122,15 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
     @Override
     public void release(long generation, long delivery) {
         Session session = owner(generation);
-        if (session != null) session.release(delivery);
+        if (session != null)
+            session.release(delivery);
     }
 
     @Override
     public void close(long generation) {
         Session session = owner(generation);
-        if (session != null) session.binderDied();
+        if (session != null)
+            session.binderDied();
     }
 
     /** Revoke all clients at last unbind or permanent destruction. */
@@ -137,7 +142,8 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
             retired = new ArrayList<>(sessions.values());
             sessions.clear();
         }
-        for (Session session : retired) session.retire();
+        for (Session session : retired)
+            session.retire();
     }
 
     private static Uri document(String text) {
@@ -179,7 +185,8 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
         @Override
         public void binderDied() {
             synchronized (sessions) {
-                if (!sessions.remove(id, this)) return;
+                if (!sessions.remove(id, this))
+                    return;
             }
             main.post(this::retire);
         }
@@ -198,22 +205,27 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
          * clear timer callbacks and delivery state under its monitor.
          */
         void retire() {
-            if (!retired.compareAndSet(false, true)) return;
+            if (!retired.compareAndSet(false, true))
+                return;
             unlink();
             service.unregisterListener(this);
             var ownedInbox = inbox;
             inbox = null;
-            if (ownedInbox != null) ownedInbox.close();
+            if (ownedInbox != null)
+                ownedInbox.close();
             var stop = cancel;
             cancel = null;
-            if (stop != null) stop.run();
+            if (stop != null)
+                stop.run();
             metadata = null;
             watch = 0;
             creation = 0;
             ticket = 0;
             synchronized (this) {
-                for (Runnable expiry : requests.values()) main.removeCallbacks(expiry);
-                for (Page page : pages.values()) main.removeCallbacks(page.expiry());
+                for (Runnable expiry : requests.values())
+                    main.removeCallbacks(expiry);
+                for (Page page : pages.values())
+                    main.removeCallbacks(page.expiry());
                 requests.clear();
                 pages.clear();
                 retained = 0;
@@ -226,23 +238,23 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
          * post rolls the entry back. Dispatch runs on main outside the
          * monitor and rechecks active().
          */
-        synchronized boolean enqueue(long request, RouterControlOp op, int number, int flags,
-                String[] args) {
-            if (!live() || request <= lastRequest
-                    || requests.size() >= RouterControlOp.MAX_PENDING)
+        synchronized boolean enqueue(
+                long request, RouterControlOp op, int number, int flags, String[] args) {
+            if (!live() || request <= lastRequest || requests.size() >= RouterControlOp.MAX_PENDING)
                 return false;
             lastRequest = request;
             Runnable expiry = () -> finish(request, null);
             requests.put(request, expiry);
-            if (main.postDelayed(expiry, op.deadlineMillis())
-                    && main.post(() -> {
-                        if (!active(request)) return;
-                        try {
-                            dispatch(request, op, number, flags, args);
-                        } catch (RuntimeException ignored) {
-                            finish(request, null);
-                        }
-                    })) return true;
+            if (main.postDelayed(expiry, op.deadlineMillis()) && main.post(() -> {
+                    if (!active(request))
+                        return;
+                    try {
+                        dispatch(request, op, number, flags, args);
+                    } catch (RuntimeException ignored) {
+                        finish(request, null);
+                    }
+                }))
+                return true;
             main.removeCallbacks(expiry);
             requests.remove(request);
             return false;
@@ -255,7 +267,8 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
         synchronized byte[] page(long delivery, int offset) {
             Page page = pages.get(delivery);
             if (page == null || !live() || offset < 0 || offset >= page.bytes().length
-                    || offset % RouterControlOp.PAGE != 0) return null;
+                    || offset % RouterControlOp.PAGE != 0)
+                return null;
             return Arrays.copyOfRange(page.bytes(), offset,
                     Math.min(offset + RouterControlOp.PAGE, page.bytes().length));
         }
@@ -276,12 +289,14 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
          * retires this session.
          */
         void publish(long request, int kind, byte[] bytes) {
-            if (!live()) return;
+            if (!live())
+                return;
             long delivery;
             synchronized (this) {
-                if (!live()) return;
-                if (bytes == null || bytes.length > RouterControlOp.MAX_BYTES
-                        || pages.size() >= 20 || retained + bytes.length > 3 * RouterControlOp.MAX_BYTES
+                if (!live())
+                    return;
+                if (bytes == null || bytes.length > RouterControlOp.MAX_BYTES || pages.size() >= 20
+                        || retained + bytes.length > 3 * RouterControlOp.MAX_BYTES
                         || lastDelivery == Long.MAX_VALUE) {
                     kind = RouterControlOp.FAILURE;
                     bytes = new byte[0];
@@ -310,22 +325,25 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
         void finish(long request, String value) {
             synchronized (this) {
                 Runnable expiry = requests.remove(request);
-                if (expiry == null) return;
+                if (expiry == null)
+                    return;
                 main.removeCallbacks(expiry);
             }
             if (creation == request) {
                 var stop = value == null ? cancel : null;
                 creation = 0;
                 cancel = null;
-                if (stop != null) stop.run();
+                if (stop != null)
+                    stop.run();
             }
-            publish(request, RouterControlOp.TEXT, value == null ? null
-                    : value.getBytes(StandardCharsets.UTF_8));
+            publish(request, RouterControlOp.TEXT,
+                    value == null ? null : value.getBytes(StandardCharsets.UTF_8));
         }
 
         @Override
         public void onRouterSnapshot(RouterSnapshot value) {
-            if (watch == 0 || !live()) return;
+            if (watch == 0 || !live())
+                return;
             try {
                 publish(watch, RouterControlOp.SNAPSHOT, RouterControlCodec.snapshot(value));
             } catch (IOException ignored) {
@@ -335,7 +353,8 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
 
         @Override
         public void onRouterLogs(List<LogEntry> value) {
-            if (watch == 0 || !live()) return;
+            if (watch == 0 || !live())
+                return;
             try {
                 publish(watch, RouterControlOp.LOGS, RouterControlCodec.logs(value));
             } catch (IOException ignored) {
@@ -344,7 +363,8 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
         }
 
         void progress(long request, long bytes) {
-            if (!active(request)) return;
+            if (!active(request))
+                return;
             try {
                 observer.progress(id, request, bytes);
             } catch (RemoteException | RuntimeException error) {
@@ -352,128 +372,141 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
             }
         }
 
-        void dispatch(long request, RouterControlOp operation, int number, int flags,
-                String[] args) {
+        void dispatch(
+                long request, RouterControlOp operation, int number, int flags, String[] args) {
             Consumer<String> result = value -> finish(request, value);
             Consumer<Boolean> ok = success -> result.accept(success ? "1" : "0");
             boolean enabled = (flags & 1) != 0;
             switch (operation) {
-                case WATCH -> {
-                    watch = request;
-                    service.registerListener(this);
+            case WATCH -> {
+                watch = request;
+                service.registerListener(this);
+                result.accept("");
+            }
+            case UNWATCH -> {
+                watch = 0;
+                service.unregisterListener(this);
+                result.accept("");
+            }
+            case REFRESH -> {
+                service.refresh();
+                result.accept("");
+            }
+            case SETUP -> service.readSetupState(result);
+            case CLEAR_LOGS -> {
+                service.clearLogs();
+                result.accept("");
+            }
+            case LEASE_IMPORT ->
+                service.importLease(document(args[0]), () -> !active(request), result);
+            case LEASE_ACCESS -> service.leaseAccess(args[0], () -> !active(request), result);
+            case LOCAL_RESEED ->
+                service.importReseed(document(args[0]), () -> !active(request), result);
+            case RESEED_EXPORT ->
+                service.exportReseed(document(args[0]),
+                        ()
+                                -> !active(request),
+                        exported -> result.accept(exported ? "ok" : "failed"));
+            case RESEED -> service.requestReseed(result);
+            case TRANSIT -> service.setTransit(enabled, result);
+            case BANDWIDTH -> service.setBandwidth(args[0], result);
+            case SHARE -> service.setShareRatio(number, result);
+            case RESEED_STATUS -> service.readReseedStatus(result);
+            case SERVICES -> service.readTunnelServices(result);
+            case TUNNEL_ADMIN -> service.tunnelAdmin(args[0], args[1], number, result);
+            case TUNNEL -> service.tunnelCommand(args[0], enabled, result);
+            case BAN -> service.banCommand(args[0], enabled, result);
+            case LOG_LEVEL -> service.applyRuntimeLogLevel(args[0], ok);
+            case BOOK -> service.readAddressBook(result);
+            case REVIEW -> {
+                // Host-document reviews carry one content URI, so
+                // split them here. Other host actions get this
+                // session's owner prefix before dispatch.
+                String owner = "@" + id + " ";
+                String line = args[0];
+                if (line.startsWith("HOSTS-IMPORT ")) {
+                    service.hostsDocument(document(line.substring(13)), owner, "", 0,
+                            () -> !active(request), result);
+                } else if (line.startsWith("HOSTS-SAVE ")) {
+                    String[] parts = line.split(" ", 4);
+                    service.hostsDocument(document(parts[3]), owner, parts[1],
+                            Integer.parseInt(parts[2]), () -> !active(request), result);
+                } else if (line.startsWith("HOSTS-") || line.startsWith("ADMIN HOSTS-")) {
+                    service.addressReview(owner + line, result);
+                } else {
+                    service.addressReview(line, result);
+                }
+            }
+            case BLOCKED -> service.readBlockedAddresses(result);
+            case BLOCK -> service.blockAddress(args[0], ok);
+            case UNBLOCK -> service.unblockAddress(args[0], ok);
+            case REMOVE -> service.removeAddress(args[0], ok);
+            case ADD -> service.addAddressChecked(args[0], args[1], enabled, result);
+            case SUBSCRIPTIONS -> service.readSubscriptions(result);
+            case SUBSCRIBE -> service.subscriptionCommand(args[0], enabled, result);
+            case TORRENT -> service.torrentCommand(args[0], result);
+            case CREATE -> {
+                // One creation per session; ticket is request id.
+                if (creation != 0) {
+                    result.accept(null);
+                    return;
+                }
+                creation = request;
+                metadata = null;
+                cancel = service.createSafTorrent(document(args[0]), enabled, number,
+                        Arrays.copyOfRange(args, 1, args.length), (flags & 2) != 0,
+                        bytes -> progress(request, bytes), data -> {
+                            if (!active(request))
+                                return;
+                            metadata = data;
+                            ticket = request;
+                            result.accept(data == null ? null : Long.toString(request));
+                        });
+            }
+            case CANCEL_CREATE -> {
+                long pending = creation;
+                if (pending != 0)
+                    finish(pending, null);
+                else {
+                    var stop = cancel;
+                    cancel = null;
+                    if (stop != null)
+                        stop.run();
+                }
+                result.accept("");
+            }
+            case EXPORT -> {
+                if (metadata == null || !Long.toString(ticket).equals(args[1]))
+                    ok.accept(false);
+                else
+                    service.exportTorrent(document(args[0]), metadata, () -> !active(request), ok);
+            }
+            case INBOX -> {
+                // A URI starts or replaces the session's scan; a
+                // numeric action approves one entry; close ends it.
+                if (args[1].startsWith("content://")) {
+                    var previous = inbox;
+                    inbox = null;
+                    if (previous != null)
+                        previous.close();
+                    inbox = new TorrentSafStorage.Inbox(args[0], number);
+                }
+                var owner = inbox;
+                if (owner == null || !owner.selection.equals(args[0]) || owner.tunnel != number) {
                     result.accept("");
-                }
-                case UNWATCH -> {
-                    watch = 0;
-                    service.unregisterListener(this);
+                } else if (args[1].equals("close")) {
+                    inbox = null;
+                    owner.close();
                     result.accept("");
+                } else {
+                    service.readInbox(owner, args[1], () -> !active(request), result);
                 }
-                case REFRESH -> { service.refresh(); result.accept(""); }
-                case SETUP -> service.readSetupState(result);
-                case CLEAR_LOGS -> { service.clearLogs(); result.accept(""); }
-                case LEASE_IMPORT -> service.importLease(document(args[0]),
-                        () -> !active(request), result);
-                case LEASE_ACCESS -> service.leaseAccess(args[0], () -> !active(request), result);
-                case LOCAL_RESEED -> service.importReseed(document(args[0]),
-                        () -> !active(request), result);
-                case RESEED_EXPORT -> service.exportReseed(document(args[0]),
-                        () -> !active(request), exported -> result.accept(exported ? "ok" : "failed"));
-                case RESEED -> service.requestReseed(result);
-                case TRANSIT -> service.setTransit(enabled, result);
-                case BANDWIDTH -> service.setBandwidth(args[0], result);
-                case SHARE -> service.setShareRatio(number, result);
-                case RESEED_STATUS -> service.readReseedStatus(result);
-                case SERVICES -> service.readTunnelServices(result);
-                case TUNNEL_ADMIN -> service.tunnelAdmin(args[0], args[1], number, result);
-                case TUNNEL -> service.tunnelCommand(args[0], enabled, result);
-                case BAN -> service.banCommand(args[0], enabled, result);
-                case LOG_LEVEL -> service.applyRuntimeLogLevel(args[0], ok);
-                case BOOK -> service.readAddressBook(result);
-                case REVIEW -> {
-                    // Host-document reviews carry one content URI, so
-                    // split them here. Other host actions get this
-                    // session's owner prefix before dispatch.
-                    String owner = "@" + id + " ";
-                    String line = args[0];
-                    if (line.startsWith("HOSTS-IMPORT ")) {
-                        service.hostsDocument(document(line.substring(13)), owner, "", 0,
-                                () -> !active(request), result);
-                    } else if (line.startsWith("HOSTS-SAVE ")) {
-                        String[] parts = line.split(" ", 4);
-                        service.hostsDocument(document(parts[3]), owner, parts[1], Integer.parseInt(parts[2]),
-                                () -> !active(request), result);
-                    } else if (line.startsWith("HOSTS-") || line.startsWith("ADMIN HOSTS-")) {
-                        service.addressReview(owner + line, result);
-                    } else {
-                        service.addressReview(line, result);
-                    }
-                }
-                case BLOCKED -> service.readBlockedAddresses(result);
-                case BLOCK -> service.blockAddress(args[0], ok);
-                case UNBLOCK -> service.unblockAddress(args[0], ok);
-                case REMOVE -> service.removeAddress(args[0], ok);
-                case ADD -> service.addAddressChecked(args[0], args[1], enabled, result);
-                case SUBSCRIPTIONS -> service.readSubscriptions(result);
-                case SUBSCRIBE -> service.subscriptionCommand(args[0], enabled, result);
-                case TORRENT -> service.torrentCommand(args[0], result);
-                case CREATE -> {
-                    // One creation per session; ticket is request id.
-                    if (creation != 0) {
-                        result.accept(null);
-                        return;
-                    }
-                    creation = request;
-                    metadata = null;
-                    cancel = service.createSafTorrent(document(args[0]), enabled, number,
-                            Arrays.copyOfRange(args, 1, args.length), (flags & 2) != 0,
-                            bytes -> progress(request, bytes), data -> {
-                                if (!active(request)) return;
-                                metadata = data;
-                                ticket = request;
-                                result.accept(data == null ? null : Long.toString(request));
-                            });
-                }
-                case CANCEL_CREATE -> {
-                    long pending = creation;
-                    if (pending != 0) finish(pending, null);
-                    else {
-                        var stop = cancel;
-                        cancel = null;
-                        if (stop != null) stop.run();
-                    }
-                    result.accept("");
-                }
-                case EXPORT -> {
-                    if (metadata == null || !Long.toString(ticket).equals(args[1]))
-                        ok.accept(false);
-                    else
-                        service.exportTorrent(document(args[0]), metadata, () -> !active(request), ok);
-                }
-                case INBOX -> {
-                    // A URI starts or replaces the session's scan; a
-                    // numeric action approves one entry; close ends it.
-                    if (args[1].startsWith("content://")) {
-                        var previous = inbox;
-                        inbox = null;
-                        if (previous != null) previous.close();
-                        inbox = new TorrentSafStorage.Inbox(args[0], number);
-                    }
-                    var owner = inbox;
-                    if (owner == null || !owner.selection.equals(args[0]) || owner.tunnel != number) {
-                        result.accept("");
-                    } else if (args[1].equals("close")) {
-                        inbox = null;
-                        owner.close();
-                        result.accept("");
-                    } else {
-                        service.readInbox(owner, args[1], () -> !active(request), result);
-                    }
-                }
-                case IMPORT -> service.importTorrent(number, document(args[0]),
-                        () -> !active(request), result);
-                case TREE -> service.selectPayloadTree(args[0], args[1], document(args[2]), ok);
-                case DETACH -> service.detachPayload(args[0], args[1], ok);
-                case STORAGE -> service.readTorrentStorageStatus(args[0], args[1], result);
+            }
+            case IMPORT ->
+                service.importTorrent(number, document(args[0]), () -> !active(request), result);
+            case TREE -> service.selectPayloadTree(args[0], args[1], document(args[2]), ok);
+            case DETACH -> service.detachPayload(args[0], args[1], ok);
+            case STORAGE -> service.readTorrentStorageStatus(args[0], args[1], result);
             }
         }
     }

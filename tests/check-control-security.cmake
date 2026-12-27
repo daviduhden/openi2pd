@@ -1532,7 +1532,7 @@ endif()
 foreach(required IN ITEMS
     "class AndroidReseedVerifier final : public i2p::data::ReseedVerifier"
     "struct SafEnv"
-    "if (detached && m_VM->AttachCurrentThread (&env, nullptr) != JNI_OK) return {};"
+    "if (detached && m_VM->AttachCurrentThread (&env, nullptr) != JNI_OK) return { };"
     "if (detached) m_VM->DetachCurrentThread ();"
     "attached = vm->AttachCurrentThread (&env, nullptr) == JNI_OK;"
     "if (attached) vm->DetachCurrentThread ();")
@@ -3490,6 +3490,8 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "Android address-conflict parser contract missing: ${required}")
   endif()
 endforeach()
+string(REGEX REPLACE "showConflictActions[(]\n[ \t]+" "showConflictActions("
+  address_conflict_android_fragment "${address_conflict_android_fragment}")
 foreach(required IN ITEMS
     "loadConflicts()"
     "showConflictList(RuntimeAdminPolicy.AddressConflictPage page)"

@@ -70,7 +70,8 @@ public final class RouterRepository implements RouterService.Listener {
     /** A retired registration cannot detach or open its successor. */
     private final class Binding implements ServiceConnection {
         final Runnable timeout = () -> {
-            if (connection == this && service == null) bindingFailed();
+            if (connection == this && service == null)
+                bindingFailed();
         };
 
         void arm() {
@@ -80,19 +81,22 @@ public final class RouterRepository implements RouterService.Listener {
 
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
-            if (closed || connection != this || (!binding && !bound)) return;
+            if (closed || connection != this || (!binding && !bound))
+                return;
             binding = false;
             bound = true;
             detachClient();
-            if (closed || connection != this) return;
+            if (closed || connection != this)
+                return;
             arm();
-            var client = new RouterControlClient(IRouterControl.Stub.asInterface(binder),
-                    () -> {
-                        if (connection == this) bindingFailed();
-                    });
+            var client = new RouterControlClient(IRouterControl.Stub.asInterface(binder), () -> {
+                if (connection == this)
+                    bindingFailed();
+            });
             opening = client;
             client.open(() -> {
-                if (closed || connection != this || opening != client) return;
+                if (closed || connection != this || opening != client)
+                    return;
                 mainHandler.removeCallbacks(timeout);
                 opening = null;
                 service = client;
@@ -100,7 +104,8 @@ public final class RouterRepository implements RouterService.Listener {
                 mainHandler.postDelayed(stable, 30_000L);
                 var setup = pendingSetup;
                 pendingSetup = null;
-                if (setup != null) client.readSetupState(setup);
+                if (setup != null)
+                    client.readSetupState(setup);
                 if (uiVisible && !listening) {
                     client.registerListener(RouterRepository.this);
                     listening = true;
@@ -111,7 +116,8 @@ public final class RouterRepository implements RouterService.Listener {
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
-            if (connection != this) return;
+            if (connection != this)
+                return;
             // Keep the registration while Android restarts the
             // process, with a deadline if the callback never comes.
             arm();
@@ -120,12 +126,14 @@ public final class RouterRepository implements RouterService.Listener {
 
         @Override
         public void onBindingDied(ComponentName name) {
-            if (connection == this) bindingFailed();
+            if (connection == this)
+                bindingFailed();
         }
 
         @Override
         public void onNullBinding(ComponentName name) {
-            if (connection == this) bindingFailed();
+            if (connection == this)
+                bindingFailed();
         }
     }
 
@@ -134,7 +142,8 @@ public final class RouterRepository implements RouterService.Listener {
         connection = null;
         bound = false;
         binding = false;
-        if (current == null) return;
+        if (current == null)
+            return;
         mainHandler.removeCallbacks(current.timeout);
         try {
             appContext.unbindService(current);
@@ -145,9 +154,11 @@ public final class RouterRepository implements RouterService.Listener {
 
     private void detachClient() {
         mainHandler.removeCallbacks(stable);
-        if (opening != null) opening.close();
+        if (opening != null)
+            opening.close();
         opening = null;
-        if (service != null) service.close();
+        if (service != null)
+            service.close();
         service = null;
         listening = false;
         lastSnapshot = null;
@@ -160,11 +171,13 @@ public final class RouterRepository implements RouterService.Listener {
     private void completePendingSetup(String fallback) {
         var pending = pendingSetup;
         pendingSetup = null;
-        if (pending != null) pending.accept(fallback);
+        if (pending != null)
+            pending.accept(fallback);
     }
 
     private void bindingFailed() {
-        if (closed || retryPending) return;
+        if (closed || retryPending)
+            return;
         retryPending = true;
         releaseBinding();
         detachClient();
@@ -234,10 +247,13 @@ public final class RouterRepository implements RouterService.Listener {
             local.refresh();
         } else {
             runOnMain(() -> {
-                if (closed || opening != null || retryPending) return;
+                if (closed || opening != null || retryPending)
+                    return;
                 retries = 0;
-                if (bound) bindingFailed();
-                else ensureBound();
+                if (bound)
+                    bindingFailed();
+                else
+                    ensureBound();
             });
         }
     }
@@ -387,7 +403,8 @@ public final class RouterRepository implements RouterService.Listener {
         local.importTorrent(tunnel, document, callback);
     }
 
-    void torrentInbox(int tunnel, String selection, String action, java.util.function.Consumer<String> result) {
+    void torrentInbox(int tunnel, String selection, String action,
+            java.util.function.Consumer<String> result) {
         RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> result.accept(""));
@@ -697,14 +714,16 @@ public final class RouterRepository implements RouterService.Listener {
         // RouterControlClient verifies the watch on the main thread.
         // A later postValue could resurrect an expired generation.
         if (Looper.myLooper() != Looper.getMainLooper() || closed || service == null
-                || value == null || value.equals(lastSnapshot)) return;
+                || value == null || value.equals(lastSnapshot))
+            return;
         lastSnapshot = value;
         snapshot.setValue(value);
     }
 
     @Override
     public void onRouterLogs(List<LogEntry> value) {
-        if (Looper.myLooper() != Looper.getMainLooper() || closed || service == null) return;
+        if (Looper.myLooper() != Looper.getMainLooper() || closed || service == null)
+            return;
         allLogs = value == null ? Collections.emptyList() : value;
         logs.setValue(applyFilter(allLogs));
     }
@@ -723,10 +742,12 @@ public final class RouterRepository implements RouterService.Listener {
         try {
             Intent intent = new Intent(appContext, RouterService.class);
             if (!appContext.bindService(intent, attempt, Context.BIND_AUTO_CREATE)
-                    && connection == attempt) bindingFailed();
+                    && connection == attempt)
+                bindingFailed();
         } catch (RuntimeException e) {
             Log.e(TAG, "unable to bind router service", e);
-            if (connection == attempt) bindingFailed();
+            if (connection == attempt)
+                bindingFailed();
         }
     }
 

@@ -339,9 +339,11 @@ public class RouterService extends Service {
 
     private void sampleMemory(long generation) {
         if (destroyed || !routerRunning || generation != memoryGeneration
-                || !ServiceOwnerEpoch.isCurrent(ownerEpoch)) return;
+                || !ServiceOwnerEpoch.isCurrent(ownerEpoch))
+            return;
         enqueueControl(() -> {
-            if (generation != memoryGeneration || !routerRunning) return;
+            if (generation != memoryGeneration || !routerRunning)
+                return;
             boolean low = false;
             try {
                 ActivityManager manager = getSystemService(ActivityManager.class);
@@ -363,7 +365,8 @@ public class RouterService extends Service {
             final boolean reachEmergency = emergency;
             mainHandler.post(() -> {
                 if (destroyed || generation != memoryGeneration || !routerRunning
-                        || !ServiceOwnerEpoch.isCurrent(ownerEpoch)) return;
+                        || !ServiceOwnerEpoch.isCurrent(ownerEpoch))
+                    return;
                 if (reachEmergency) {
                     stopRouter();
                 } else {
@@ -385,7 +388,8 @@ public class RouterService extends Service {
             }
             routerRunning = newState.isStartedOkay();
             long generation = ++memoryGeneration;
-            if (memoryTick != null) mainHandler.removeCallbacks(memoryTick);
+            if (memoryTick != null)
+                mainHandler.removeCallbacks(memoryTick);
             if (routerRunning) {
                 memoryTick = () -> sampleMemory(generation);
                 mainHandler.post(memoryTick);
@@ -587,7 +591,8 @@ public class RouterService extends Service {
             if (hasPersistedRunState(this)) {
                 stopSelfIfIdle(startId);
             } else {
-                if (!ensureForegroundOrFail(startId)) return START_NOT_STICKY;
+                if (!ensureForegroundOrFail(startId))
+                    return START_NOT_STICKY;
                 beginRunRequest();
                 enqueueControl(this::startDaemonWithMulticast);
             }
@@ -811,11 +816,14 @@ public class RouterService extends Service {
         if (cancelImport != null)
             cancelImport.run();
         Runnable hostsCancel = cancelHostsDocument;
-        if (hostsCancel != null) hostsCancel.run();
+        if (hostsCancel != null)
+            hostsCancel.run();
         Runnable leaseCancel = cancelLeaseImport;
-        if (leaseCancel != null) leaseCancel.run();
+        if (leaseCancel != null)
+            leaseCancel.run();
         safWorker.shutdownNow();
-        if (memoryTick != null) mainHandler.removeCallbacks(memoryTick);
+        if (memoryTick != null)
+            mainHandler.removeCallbacks(memoryTick);
         mainHandler.removeCallbacks(pollTick);
         mainHandler.removeCallbacks(gracefulStopExpired);
         pendingDrainResumeMillis = -1L;
@@ -998,7 +1006,8 @@ public class RouterService extends Service {
      */
     private void enqueueRestart() {
         Object requestGeneration = restart.begin();
-        if (requestGeneration == null) return;
+        if (requestGeneration == null)
+            return;
         beginRunRequest();
         restartIntentGeneration = readRunState().generation();
         if (!enqueueControl(() -> performRestart(requestGeneration)))
@@ -1007,7 +1016,8 @@ public class RouterService extends Service {
 
     private void performRestart(Object requestGeneration) {
         final long requestOwnerEpoch = ownerEpoch;
-        if (!restart.current(requestGeneration)) return;
+        if (!restart.current(requestGeneration))
+            return;
         if (!readShouldRun()) {
             restart.retire(requestGeneration);
             return;
@@ -1023,7 +1033,8 @@ public class RouterService extends Service {
         try {
             daemon.restartDaemon(
                     worker, admission -> ServiceOwnerEpoch.runIfCurrent(requestOwnerEpoch, () -> {
-                        if (!destroyed) restart.admit(requestGeneration, admission);
+                        if (!destroyed)
+                            restart.admit(requestGeneration, admission);
                     }), completion);
         } catch (RuntimeException e) {
             Log.e(TAG, "unable to restart the router", e);
@@ -1034,10 +1045,13 @@ public class RouterService extends Service {
     private void finishRestart(Object requestGeneration, boolean launched) {
         // Publish the waiter before sampling the state. If native start
         // raced ahead, the sample observes its terminal outcome.
-        if (launched && !restart.launched(requestGeneration)) return;
+        if (launched && !restart.launched(requestGeneration))
+            return;
         DaemonWrapper.State state = daemon.getState();
-        if (launched && state == DaemonWrapper.State.starting) return;
-        if (!restart.retire(requestGeneration)) return;
+        if (launched && state == DaemonWrapper.State.starting)
+            return;
+        if (!restart.retire(requestGeneration))
+            return;
         if (!launched || !state.isStartedOkay()) {
             if (state == DaemonWrapper.State.stopped || state == DaemonWrapper.State.startFailed) {
                 releaseMulticastLock();
@@ -1127,9 +1141,9 @@ public class RouterService extends Service {
         boolean[] ensureRunning = {false};
         updateRunState(state -> {
             RouterRunState next = switch (state.phase()) {
-            case Draining -> state.cancelGraceful();
-            case Running -> state.running(wallClockNow());
-            case Stopped -> state;
+                case Draining -> state.cancelGraceful();
+                case Running -> state.running(wallClockNow());
+                case Stopped -> state;
             };
             ensureRunning[0] = next.phase() == RouterRunState.Phase.Running;
             return next;
@@ -1265,8 +1279,8 @@ public class RouterService extends Service {
                 local.stopDaemon();
             }
         }
-        case Reschedule -> beginGracefulShutdownOnWorker(
-                persisted.remainingDrainMs(now), persisted.generation());
+        case Reschedule ->
+            beginGracefulShutdownOnWorker(persisted.remainingDrainMs(now), persisted.generation());
         }
     }
 
@@ -2372,31 +2386,36 @@ public class RouterService extends Service {
      * handler.
      */
     public void importTorrent(int tunnel, android.net.Uri document,
-            java.util.function.BooleanSupplier revoked, java.util.function.Consumer<String> callback) {
+            java.util.function.BooleanSupplier revoked,
+            java.util.function.Consumer<String> callback) {
         importDocument(tunnel, document, false, revoked, callback);
     }
 
     // One SAF job shares import admission. No temporary tree grant
     // becomes a durable payload capability.
     void readInbox(TorrentSafStorage.Inbox owner, String action,
-            java.util.function.BooleanSupplier revoked, java.util.function.Consumer<String> callback) {
+            java.util.function.BooleanSupplier revoked,
+            java.util.function.Consumer<String> callback) {
         if (destroyed || revoked.getAsBoolean() || !torrentInFlight.compareAndSet(false, true)) {
             callback.accept("");
             return;
         }
         long epoch = ownerEpoch;
         long deadline = android.os.SystemClock.elapsedRealtime() + 30_000L;
-        java.util.function.BooleanSupplier stale = () -> destroyed || !ServiceOwnerEpoch.isCurrent(epoch)
-                || revoked.getAsBoolean() || android.os.SystemClock.elapsedRealtime() >= deadline;
+        java.util.function.BooleanSupplier stale = ()
+                -> destroyed || !ServiceOwnerEpoch.isCurrent(epoch) || revoked.getAsBoolean()
+                || android.os.SystemClock.elapsedRealtime() >= deadline;
         Runnable cancel = owner::close;
         cancelTorrentImport = cancel;
         try {
-            if (!mainHandler.postDelayed(cancel, 30_000L)) throw new RejectedExecutionException();
+            if (!mainHandler.postDelayed(cancel, 30_000L))
+                throw new RejectedExecutionException();
             safWorker.execute(() -> {
                 String output = "";
                 try {
                     if (!stale.getAsBoolean())
-                        output = action.startsWith("content://") ? owner.scan(action, stale)
+                        output = action.startsWith("content://")
+                                ? owner.scan(action, stale)
                                 : owner.approve(Integer.parseInt(action), stale);
                 } catch (RuntimeException | LinkageError failure) {
                     // Provider diagnostics may contain document identifiers.
@@ -2406,8 +2425,8 @@ public class RouterService extends Service {
                     torrentInFlight.set(false);
                 }
                 String result = stale.getAsBoolean() ? "" : output;
-                TorrentSafCallbackPublisher.post(epoch, command -> mainHandler.post(command),
-                        () -> callback.accept(result));
+                TorrentSafCallbackPublisher.post(
+                        epoch, command -> mainHandler.post(command), () -> callback.accept(result));
             });
         } catch (RejectedExecutionException failed) {
             mainHandler.removeCallbacks(cancel);
@@ -2423,7 +2442,7 @@ public class RouterService extends Service {
         long epoch = local == null ? -1 : local.leaseEpoch();
         runOnWorker(() -> {
             String result = epoch < 0 || revoked.getAsBoolean() ? "failed"
-                    : local.leaseAccess(epoch, ticket);
+                                                                : local.leaseAccess(epoch, ticket);
             mainHandler.post(() -> callback.accept(result));
         }, () -> callback.accept("failed"));
     }
@@ -2446,9 +2465,11 @@ public class RouterService extends Service {
         var signal = new android.os.CancellationSignal();
         var permit = new LeaseDocument.Permit();
         Runnable cancel = () -> {
-            if (permit.cancel()) signal.cancel();
+            if (permit.cancel())
+                signal.cancel();
         };
-        java.util.function.BooleanSupplier stale = () -> destroyed || signal.isCanceled()
+        java.util.function.BooleanSupplier stale = ()
+                -> destroyed || signal.isCanceled()
                 || android.os.SystemClock.elapsedRealtime() >= deadline
                 || !ServiceOwnerEpoch.isCurrent(owner) || revoked.getAsBoolean();
         if (!mainHandler.postDelayed(cancel, 20_000L)) {
@@ -2460,17 +2481,22 @@ public class RouterService extends Service {
             safWorker.execute(() -> {
                 String outcome;
                 try {
-                    if (stale.getAsBoolean() || !permit.open()) throw new java.io.IOException();
+                    if (stale.getAsBoolean() || !permit.open())
+                        throw new java.io.IOException();
                     try (var fd = getContentResolver().openFileDescriptor(source, "r", signal)) {
-                        if (fd == null || stale.getAsBoolean()) throw new java.io.IOException();
-                        var stat = android.system.Os.fstat(fd.getFileDescriptor());
-                        if (!android.system.OsConstants.S_ISREG(stat.st_mode)
-                                || stat.st_size <= 0 || stat.st_size > LeaseDocument.LIMIT)
+                        if (fd == null || stale.getAsBoolean())
                             throw new java.io.IOException();
-                        try (var input = new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd)) {
-                            outcome = LeaseDocument.consume(input, stale, (bytes, length) ->
-                                    length == stat.st_size && !stale.getAsBoolean()
-                                            ? local.importLease(epoch, bytes, length, permit, stale) : "failed");
+                        var stat = android.system.Os.fstat(fd.getFileDescriptor());
+                        if (!android.system.OsConstants.S_ISREG(stat.st_mode) || stat.st_size <= 0
+                                || stat.st_size > LeaseDocument.LIMIT)
+                            throw new java.io.IOException();
+                        try (var input = new android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                                     fd)) {
+                            outcome = LeaseDocument.consume(input, stale,
+                                    (bytes, length)
+                                            -> length == stat.st_size && !stale.getAsBoolean()
+                                            ? local.importLease(epoch, bytes, length, permit, stale)
+                                            : "failed");
                         }
                     }
                 } catch (Exception | LinkageError failure) {
@@ -2482,8 +2508,8 @@ public class RouterService extends Service {
                     cancelLeaseImport = null;
                 }
                 String result = outcome;
-                TorrentSafCallbackPublisher.post(owner, command -> mainHandler.post(command),
-                        () -> callback.accept(result));
+                TorrentSafCallbackPublisher.post(
+                        owner, command -> mainHandler.post(command), () -> callback.accept(result));
             });
         } catch (RejectedExecutionException rejected) {
             permit.cancel();
@@ -2499,10 +2525,12 @@ public class RouterService extends Service {
      * must all still authorize each JNI call and provider write.
      */
     void hostsDocument(android.net.Uri document, String session, String ticket, int bytes,
-            java.util.function.BooleanSupplier revoked, java.util.function.Consumer<String> callback) {
+            java.util.function.BooleanSupplier revoked,
+            java.util.function.Consumer<String> callback) {
         var local = daemon;
         if (local == null || destroyed || cancelHostsDocument != null || revoked.getAsBoolean()
-                || !"content".equals(document.getScheme()) || bytes < 0 || bytes > HostsTransfer.MAX_EXPORT) {
+                || !"content".equals(document.getScheme()) || bytes < 0
+                || bytes > HostsTransfer.MAX_EXPORT) {
             callback.accept("");
             return;
         }
@@ -2510,7 +2538,8 @@ public class RouterService extends Service {
         long deadline = android.os.SystemClock.elapsedRealtime() + 20_000L;
         var signal = new android.os.CancellationSignal();
         Runnable cancel = signal::cancel;
-        java.util.function.BooleanSupplier stale = () -> destroyed || signal.isCanceled()
+        java.util.function.BooleanSupplier stale = ()
+                -> destroyed || signal.isCanceled()
                 || android.os.SystemClock.elapsedRealtime() >= deadline
                 || !ServiceOwnerEpoch.isCurrent(owner) || revoked.getAsBoolean();
         if (!mainHandler.postDelayed(cancel, 20_000L)) {
@@ -2522,31 +2551,41 @@ public class RouterService extends Service {
             safWorker.execute(() -> {
                 String outcome;
                 try {
-                    java.util.function.Function<String, String> send = line ->
-                            stale.getAsBoolean() ? "" : local.addressReview(session + line);
-                    if (stale.getAsBoolean()) throw new java.io.IOException();
+                    java.util.function.Function<String, String> send =
+                            line -> stale.getAsBoolean() ? "" : local.addressReview(session + line);
+                    if (stale.getAsBoolean())
+                        throw new java.io.IOException();
                     boolean save = !ticket.isEmpty();
                     byte[] data = save ? HostsTransfer.download(ticket, bytes, send) : null;
-                    try (var fd = getContentResolver().openFileDescriptor(document, save ? "rw" : "r", signal)) {
-                        if (fd == null || stale.getAsBoolean()) throw new java.io.IOException();
+                    try (var fd = getContentResolver().openFileDescriptor(
+                                 document, save ? "rw" : "r", signal)) {
+                        if (fd == null || stale.getAsBoolean())
+                            throw new java.io.IOException();
                         var stat = android.system.Os.fstat(fd.getFileDescriptor());
-                        if (!android.system.OsConstants.S_ISREG(stat.st_mode)) throw new java.io.IOException();
+                        if (!android.system.OsConstants.S_ISREG(stat.st_mode))
+                            throw new java.io.IOException();
                         if (save) {
-                            if (stat.st_size != 0 || stale.getAsBoolean()) throw new java.io.IOException();
-                            try (var output = new android.os.ParcelFileDescriptor.AutoCloseOutputStream(fd)) {
+                            if (stat.st_size != 0 || stale.getAsBoolean())
+                                throw new java.io.IOException();
+                            try (var output = new android.os.ParcelFileDescriptor
+                                            .AutoCloseOutputStream(fd)) {
                                 output.write(data);
                                 output.flush();
-                                if (fd.getStatSize() != bytes) throw new java.io.IOException();
+                                if (fd.getStatSize() != bytes)
+                                    throw new java.io.IOException();
                             }
                             outcome = "ok";
                         } else {
-                            if (stat.st_size <= 0 || stat.st_size > HostsTransfer.LIMIT) throw new java.io.IOException();
-                            try (var input = new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd)) {
+                            if (stat.st_size <= 0 || stat.st_size > HostsTransfer.LIMIT)
+                                throw new java.io.IOException();
+                            try (var input = new android.os.ParcelFileDescriptor
+                                            .AutoCloseInputStream(fd)) {
                                 outcome = HostsTransfer.upload(input, (int) stat.st_size, send);
                             }
                         }
                     } finally {
-                        if (data != null) java.util.Arrays.fill(data, (byte) 0);
+                        if (data != null)
+                            java.util.Arrays.fill(data, (byte) 0);
                     }
                 } catch (Exception | LinkageError error) {
                     outcome = "";
@@ -2555,8 +2594,8 @@ public class RouterService extends Service {
                     cancelHostsDocument = null;
                 }
                 String result = stale.getAsBoolean() ? "" : outcome;
-                TorrentSafCallbackPublisher.post(owner, command -> mainHandler.post(command),
-                        () -> callback.accept(result));
+                TorrentSafCallbackPublisher.post(
+                        owner, command -> mainHandler.post(command), () -> callback.accept(result));
             });
         } catch (RejectedExecutionException error) {
             mainHandler.removeCallbacks(cancel);
@@ -2568,12 +2607,13 @@ public class RouterService extends Service {
     /** The caller supplies session revocation, never a storage path. */
     void importReseed(android.net.Uri source, java.util.function.BooleanSupplier revoked,
             java.util.function.Consumer<String> callback) {
-        importDocument(0, source, true, revoked, token -> callback.accept(
-                token.startsWith("I2PDTUI/") ? "failed" : token));
+        importDocument(0, source, true, revoked,
+                token -> callback.accept(token.startsWith("I2PDTUI/") ? "failed" : token));
     }
 
     private void importDocument(int tunnel, android.net.Uri document, boolean reseed,
-            java.util.function.BooleanSupplier revoked, java.util.function.Consumer<String> callback) {
+            java.util.function.BooleanSupplier revoked,
+            java.util.function.Consumer<String> callback) {
         final long requestOwnerEpoch = ownerEpoch;
         var cancellation = new android.os.CancellationSignal();
         final RuntimeAdminPolicy.ReseedRead read;
@@ -2633,10 +2673,12 @@ public class RouterService extends Service {
                                     () -> cancellation.isCanceled() || revoked.getAsBoolean());
                         }
                         cancellation.throwIfCanceled();
-                        if (destroyed || revoked.getAsBoolean() || !ServiceOwnerEpoch.isCurrent(requestOwnerEpoch)
-                                || (read != null && !read.handoff())) throw new java.io.IOException();
+                        if (destroyed || revoked.getAsBoolean()
+                                || !ServiceOwnerEpoch.isCurrent(requestOwnerEpoch)
+                                || (read != null && !read.handoff()))
+                            throw new java.io.IOException();
                         response = reseed ? I2PD_JNI.importReseed(metadata)
-                                : I2PD_JNI.importTorrent(tunnel, metadata);
+                                          : I2PD_JNI.importTorrent(tunnel, metadata);
                     }
                 } catch (Throwable error) {
                     // Provider exception text may contain document
@@ -2644,7 +2686,8 @@ public class RouterService extends Service {
                     // to peers/UI.
                     response = "I2PDTUI/1 ERR 4 13\nimport failed";
                 } finally {
-                    if (read != null) read.handoff();
+                    if (read != null)
+                        read.handoff();
                     signedRead = null;
                     mainHandler.removeCallbacks(cancel);
                     cancelTorrentImport = null;
@@ -2656,7 +2699,8 @@ public class RouterService extends Service {
                         command -> mainHandler.post(command), () -> callback.accept(result));
             });
         } catch (RejectedExecutionException error) {
-            if (read != null) read.handoff();
+            if (read != null)
+                read.handoff();
             signedRead = null;
             mainHandler.removeCallbacks(cancel);
             cancelTorrentImport = null;
@@ -2719,8 +2763,8 @@ public class RouterService extends Service {
         try {
             tiers = TorrentControl.legacyTrackerTiers(trackers);
         } catch (IllegalArgumentException invalid) {
-            TorrentSafCallbackPublisher.post(ownerEpoch,
-                    command -> mainHandler.post(command), () -> callback.accept(null));
+            TorrentSafCallbackPublisher.post(
+                    ownerEpoch, command -> mainHandler.post(command), () -> callback.accept(null));
             return null;
         }
         return createSafTorrent(source, tree, pieceLength, tiers, privateTorrent, comment,
@@ -2760,8 +2804,8 @@ public class RouterService extends Service {
         // Progress is optional reporting, not a precondition for the
         // creation itself: a caller that does not want it must not turn
         // an otherwise valid request into a failure on the SAF worker.
-        final java.util.function.LongConsumer sink =
-                progress == null ? ignored -> {} : progress;
+        final java.util.function.LongConsumer sink = progress == null ? ignored -> {
+        } : progress;
         final var owner = new TorrentSafStorage.Creation(
                 () -> destroyed || !ServiceOwnerEpoch.isCurrent(requestOwnerEpoch));
         final Runnable cancel = owner::cancel;
@@ -2778,8 +2822,7 @@ public class RouterService extends Service {
                     if (grantLease == null)
                         throw new java.io.IOException("Source grant unavailable");
                     metadata = TorrentSafStorage.createTorrent(source, tree, pieceLength,
-                            privateTorrent, trackerTiers, comment, createdBy, webSeeds,
-                            value -> {
+                            privateTorrent, trackerTiers, comment, createdBy, webSeeds, value -> {
                                 if (owner.canceled())
                                     return;
                                 TorrentSafCallbackPublisher.post(requestOwnerEpoch,
@@ -2822,7 +2865,8 @@ public class RouterService extends Service {
      * cleanup can itself fail.
      */
     public void exportTorrent(android.net.Uri target, byte[] metadata,
-            java.util.function.BooleanSupplier revoked, java.util.function.Consumer<Boolean> callback) {
+            java.util.function.BooleanSupplier revoked,
+            java.util.function.Consumer<Boolean> callback) {
         exportDocument(target, metadata, false, revoked, callback);
     }
 
@@ -2833,22 +2877,26 @@ public class RouterService extends Service {
     }
 
     private void exportDocument(android.net.Uri target, byte[] metadata, boolean reseed,
-            java.util.function.BooleanSupplier revoked, java.util.function.Consumer<Boolean> callback) {
+            java.util.function.BooleanSupplier revoked,
+            java.util.function.Consumer<Boolean> callback) {
         final long requestOwnerEpoch = ownerEpoch;
         if (target == null || !"content".equals(target.getScheme()) || destroyed
-                || (!reseed && (metadata == null || metadata.length > TorrentControl.MAX_IMPORT_BYTES))
+                || (!reseed
+                        && (metadata == null || metadata.length > TorrentControl.MAX_IMPORT_BYTES))
                 || !torrentInFlight.compareAndSet(false, true)) {
             TorrentSafCallbackPublisher.post(requestOwnerEpoch,
                     command -> mainHandler.post(command), () -> callback.accept(false));
             return;
         }
         long deadline = android.os.SystemClock.elapsedRealtime() + 20_000L;
-        var owner = new TorrentSafTransfer.Export(() -> destroyed
-                || !ServiceOwnerEpoch.isCurrent(requestOwnerEpoch) || revoked.getAsBoolean()
-                || android.os.SystemClock.elapsedRealtime() >= deadline);
+        var owner = new TorrentSafTransfer.Export(()
+                                                          -> destroyed
+                        || !ServiceOwnerEpoch.isCurrent(requestOwnerEpoch) || revoked.getAsBoolean()
+                        || android.os.SystemClock.elapsedRealtime() >= deadline);
         Runnable cancel = owner::cancel;
         cancelTorrentImport = cancel;
-        if (!mainHandler.postDelayed(cancel, 20_000L)) owner.cancel();
+        if (!mainHandler.postDelayed(cancel, 20_000L))
+            owner.cancel();
         try {
             if (destroyed)
                 throw new RejectedExecutionException();
@@ -2856,14 +2904,16 @@ public class RouterService extends Service {
                 boolean success = false;
                 TorrentSafGrantLeases.Token grantLease = null;
                 try {
-                    if (owner.canceled()) throw new java.io.IOException();
+                    if (owner.canceled())
+                        throw new java.io.IOException();
                     grantLease =
                             TorrentSafStorage.acquireTemporaryGrant(getApplicationContext(), target,
                                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                                             | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                     if (grantLease == null)
                         throw new java.io.IOException("Target grant unavailable");
-                    if (owner.canceled()) throw new java.io.IOException();
+                    if (owner.canceled())
+                        throw new java.io.IOException();
                     byte[] bytes = reseed ? I2PD_JNI.exportReseed() : metadata;
                     if (reseed && (bytes == null || bytes.length < 22 || bytes.length > 63 * 1024))
                         throw new java.io.IOException();
@@ -2924,8 +2974,7 @@ public class RouterService extends Service {
         }
         acquireMulticastLock();
         DaemonWrapper.State state = local.getState();
-        if (state == DaemonWrapper.State.stopped
-                || state == DaemonWrapper.State.startFailed) {
+        if (state == DaemonWrapper.State.stopped || state == DaemonWrapper.State.startFailed) {
             // Use the wrapper's deferred-start ticket when the previous
             // start thread may still be unwinding a canceled start. A
             // plain startDaemon() would be ignored while that thread
@@ -2934,14 +2983,11 @@ public class RouterService extends Service {
             restart.cancel();
             try {
                 local.restartDaemon(
-                        worker,
-                        admission -> ServiceOwnerEpoch.runIfCurrent(
-                                ownerEpoch, () -> {
-                                    if (!destroyed) {
-                                        admission.run();
-                                    }
-                                }),
-                        launched -> {
+                        worker, admission -> ServiceOwnerEpoch.runIfCurrent(ownerEpoch, () -> {
+                            if (!destroyed) {
+                                admission.run();
+                            }
+                        }), launched -> {
                             if (launched) {
                                 acquireMulticastLock();
                             } else if (!destroyed) {
@@ -3115,8 +3161,7 @@ public class RouterService extends Service {
      * was admitted. A concurrent cancel/start/stop leaves the durable
      * state untouched and lets its queued native command win.
      */
-    private boolean persistDrainingIfGeneration(
-            long expectedGeneration, long deadlineEpochMs) {
+    private boolean persistDrainingIfGeneration(long expectedGeneration, long deadlineEpochMs) {
         boolean[] saved = {false};
         updateRunState(state -> {
             if (state.generation() != expectedGeneration) {
@@ -3181,8 +3226,7 @@ public class RouterService extends Service {
                 return new RestorePlan(RestoreAction.STAY_STOPPED, 0L);
             }
             if (persisted.isDraining()) {
-                return new RestorePlan(
-                        RestoreAction.RESUME_DRAIN, persisted.remainingDrainMs(now));
+                return new RestorePlan(RestoreAction.RESUME_DRAIN, persisted.remainingDrainMs(now));
             }
             return new RestorePlan(RestoreAction.START_RUNNING, 0L);
         }

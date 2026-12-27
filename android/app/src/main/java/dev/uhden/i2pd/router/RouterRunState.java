@@ -183,8 +183,7 @@ public record RouterRunState(Phase phase, long gracefulDeadlineEpochMs, long gen
      * @return whether a running router is still wanted at {@code nowMs}
      */
     public boolean shouldRunAt(long nowMs) {
-        return phase == Phase.Running
-                || (phase == Phase.Draining && !isDrainExpired(nowMs));
+        return phase == Phase.Running || (phase == Phase.Draining && !isDrainExpired(nowMs));
     }
 
     /**
@@ -205,8 +204,7 @@ public record RouterRunState(Phase phase, long gracefulDeadlineEpochMs, long gen
         if (phase != Phase.Draining) {
             return DrainTimerDecision.Ignore;
         }
-        return isDrainExpired(nowMs) ? DrainTimerDecision.Stop
-                                     : DrainTimerDecision.Reschedule;
+        return isDrainExpired(nowMs) ? DrainTimerDecision.Stop : DrainTimerDecision.Reschedule;
     }
 
     /**

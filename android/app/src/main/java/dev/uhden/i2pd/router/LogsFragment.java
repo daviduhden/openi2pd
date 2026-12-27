@@ -178,24 +178,25 @@ public class LogsFragment extends Fragment {
 
         clearLogs.setOnClickListener(ignored -> {
             if (filterId == R.id.filter_events) {
-                if (!events.isEmpty()) eventFloor = events.get(events.size() - 1).sequence();
+                if (!events.isEmpty())
+                    eventFloor = events.get(events.size() - 1).sequence();
                 eventLost = 0;
                 events.clear();
                 applyFilters(false);
                 return;
             }
             new MaterialAlertDialogBuilder(requireContext())
-                        .setTitle(R.string.confirm_clear_logs_title)
-                        .setMessage(R.string.confirm_clear_logs_message)
-                        .setNegativeButton(R.string.action_cancel, null)
-                        .setPositiveButton(R.string.action_clear_logs,
-                                (dialog, which) -> {
-                                    viewModel.clearLogs();
-                                    Toast.makeText(requireContext(), R.string.logs_cleared,
-                                                 Toast.LENGTH_SHORT)
-                                            .show();
-                                })
-                        .show();
+                    .setTitle(R.string.confirm_clear_logs_title)
+                    .setMessage(R.string.confirm_clear_logs_message)
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .setPositiveButton(R.string.action_clear_logs,
+                            (dialog, which) -> {
+                                viewModel.clearLogs();
+                                Toast.makeText(requireContext(), R.string.logs_cleared,
+                                             Toast.LENGTH_SHORT)
+                                        .show();
+                            })
+                    .show();
         });
 
         viewModel.getSnapshot().observe(getViewLifecycleOwner(), snapshot -> {
@@ -203,8 +204,10 @@ public class LogsFragment extends Fragment {
             List<LogEntry> rows = RouterStatusParser.parseEvents(eventData);
             eventLost = 0;
             if (!rows.isEmpty()) {
-                String generation = eventData.substring(eventData.lastIndexOf(',') + 1).split("/", 3)[1];
-                if (!generation.equals(eventGeneration) || rows.get(rows.size() - 1).sequence() < eventFloor) {
+                String generation =
+                        eventData.substring(eventData.lastIndexOf(',') + 1).split("/", 3)[1];
+                if (!generation.equals(eventGeneration)
+                        || rows.get(rows.size() - 1).sequence() < eventFloor) {
                     eventFloor = 0;
                     eventGeneration = generation;
                 }
@@ -212,9 +215,11 @@ public class LogsFragment extends Fragment {
             }
             events.clear();
             for (LogEntry row : rows) {
-                if (row.sequence() > eventFloor) events.add(row);
+                if (row.sequence() > eventFloor)
+                    events.add(row);
             }
-            if (filterId == R.id.filter_events) applyFilters(true);
+            if (filterId == R.id.filter_events)
+                applyFilters(true);
         });
 
         progress.setContentDescription(getString(R.string.logs_loading));
@@ -267,11 +272,13 @@ public class LogsFragment extends Fragment {
         String normalizedQuery = query.toLowerCase(Locale.ROOT);
         if (filterId == R.id.filter_events && normalizedQuery.contains("@")) {
             filtered.addAll(RouterStatusParser.parseEvents(eventData, eventFloor, normalizedQuery));
-        } else for (LogEntry entry : selectedRows()) {
-            if ((filterId == R.id.filter_events || matchesLevel(entry)) && matchesQuery(entry, normalizedQuery)) {
-                filtered.add(entry);
+        } else
+            for (LogEntry entry : selectedRows()) {
+                if ((filterId == R.id.filter_events || matchesLevel(entry))
+                        && matchesQuery(entry, normalizedQuery)) {
+                    filtered.add(entry);
+                }
             }
-        }
 
         int start = Math.max(0, filtered.size() - MAX_VISIBLE_LOGS);
         List<LogEntry> visible =
@@ -360,14 +367,16 @@ public class LogsFragment extends Fragment {
         UiFormat.setTextIfChanged(summary,
                 getResources().getQuantityString(R.plurals.logs_summary, shown, shown, retained)
                         + (filterId == R.id.filter_events && eventLost > 0
-                                ? " · " + getString(R.string.event_loss, eventLost) : ""));
+                                        ? " · " + getString(R.string.event_loss, eventLost)
+                                        : ""));
     }
 
     private void updateClearButton() {
         if (clearLogs != null) {
             // Without a bound service there is no retained list to
             // clear.
-            clearLogs.setText(filterId == R.id.filter_events ? R.string.event_clear : R.string.action_clear_logs);
+            clearLogs.setText(filterId == R.id.filter_events ? R.string.event_clear
+                                                             : R.string.action_clear_logs);
             clearLogs.setEnabled(serviceConnected && !selectedRows().isEmpty());
         }
     }
@@ -375,32 +384,61 @@ public class LogsFragment extends Fragment {
     private void showWindows(View owner, View button) {
         button.setEnabled(false);
         viewModel.addressReview("LOG-WINDOWS", reply -> {
-            if (!isAdded() || getView() != owner) return;
+            if (!isAdded() || getView() != owner)
+                return;
             button.setEnabled(true);
-            String[] names = {"NTCP2", "SSU2", "netDb", "Tunnel", "I2PSnark", "SAM", "I2CP", "Streaming"};
+            String[] names = {
+                    "NTCP2", "SSU2", "netDb", "Tunnel", "I2PSnark", "SAM", "I2CP", "Streaming"};
             String[] lines = reply == null ? new String[0] : reply.split("\n");
-            if (lines.length != names.length) return;
+            if (lines.length != names.length)
+                return;
             for (int i = 0; i < names.length; ++i) {
-                if (!lines[i].matches("window[.]" + i + "=[0-5]/[0-9]{1,3}")) return;
+                if (!lines[i].matches("window[.]" + i + "=[0-5]/[0-9]{1,3}"))
+                    return;
                 names[i] += "   " + lines[i].substring(9);
             }
-            windows = new MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.log_window_detail).setItems(names, (source, which) -> {
-                        if (source != windows || getView() != owner) return;
-                        String[] levels = {"3 warn · 300 s", "4 info · 300 s", "5 debug · 300 s",
-                                getString(R.string.log_window_reset)};
-                        windows = new MaterialAlertDialogBuilder(requireContext()).setTitle(names[which])
-                                .setItems(levels, (dialog, choice) -> {
-                                    if (dialog != windows || getView() != owner) return;
-                                    windows = null;
-                                    button.setEnabled(false);
-                                    String suffix = choice == 3 ? "3 0" : (choice + 3) + " 300";
-                                    viewModel.addressReview("ADMIN LOG-WINDOW " + which + " " + suffix, result -> {
-                                        if (!isAdded() || getView() != owner) return;
-                                        showWindows(owner, button);
-                                    });
-                                }).setNegativeButton(R.string.action_cancel, null).show();
-                    }).setNegativeButton(R.string.action_cancel, null).show();
+            windows =
+                    new MaterialAlertDialogBuilder(requireContext())
+                            .setTitle(R.string.log_window_detail)
+                            .setItems(names,
+                                    (source, which) -> {
+                                        if (source != windows || getView() != owner)
+                                            return;
+                                        String[] levels = {"3 warn · 300 s", "4 info · 300 s",
+                                                "5 debug · 300 s",
+                                                getString(R.string.log_window_reset)};
+                                        windows =
+                                                new MaterialAlertDialogBuilder(requireContext())
+                                                        .setTitle(names[which])
+                                                        .setItems(levels,
+                                                                (dialog, choice) -> {
+                                                                    if (dialog != windows
+                                                                            || getView() != owner)
+                                                                        return;
+                                                                    windows = null;
+                                                                    button.setEnabled(false);
+                                                                    String suffix = choice == 3
+                                                                            ? "3 0"
+                                                                            : (choice + 3) + " 300";
+                                                                    viewModel.addressReview(
+                                                                            "ADMIN LOG-WINDOW "
+                                                                                    + which + " "
+                                                                                    + suffix,
+                                                                            result -> {
+                                                                                if (!isAdded()
+                                                                                        || getView()
+                                                                                                != owner)
+                                                                                    return;
+                                                                                showWindows(owner,
+                                                                                        button);
+                                                                            });
+                                                                })
+                                                        .setNegativeButton(
+                                                                R.string.action_cancel, null)
+                                                        .show();
+                                    })
+                            .setNegativeButton(R.string.action_cancel, null)
+                            .show();
         });
     }
 
@@ -408,7 +446,8 @@ public class LogsFragment extends Fragment {
     public void onDestroyView() {
         var old = windows;
         windows = null;
-        if (old != null) old.dismiss();
+        if (old != null)
+            old.dismiss();
         if (searchHandler != null) {
             searchHandler.removeCallbacksAndMessages(null);
             searchHandler = null;

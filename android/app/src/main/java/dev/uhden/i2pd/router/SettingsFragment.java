@@ -130,7 +130,8 @@ public class SettingsFragment extends PreferenceFragmentCompat {
             values.put("ipv6", localStore.getString("ipv6", "false"));
             values.put("ntcp2.enabled", localStore.getString("ntcp2.enabled", "true"));
             values.put("ntcp2.published", localStore.getString("ntcp2.published", "true"));
-            values.put("privsep.reseedverifier", localStore.getString("privsep.reseedverifier", "false"));
+            values.put("privsep.reseedverifier",
+                    localStore.getString("privsep.reseedverifier", "false"));
             values.put("ssu2.enabled", localStore.getString("ssu2.enabled", "true"));
             values.put("notransit", localStore.getString("notransit", "false"));
             values.put("floodfill", localStore.getString("floodfill", "false"));
@@ -447,7 +448,8 @@ public class SettingsFragment extends PreferenceFragmentCompat {
             RouterSnapshot snapshot = local.getSnapshot().getValue();
             Toast.makeText(requireContext(),
                          snapshot != null && snapshot.nativeStarted()
-                                 ? R.string.pref_log_level_failed : R.string.pref_apply_restart,
+                                 ? R.string.pref_log_level_failed
+                                 : R.string.pref_apply_restart,
                          Toast.LENGTH_SHORT)
                     .show();
         });

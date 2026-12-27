@@ -50,8 +50,7 @@ final class DisplayText {
             int codePoint;
             int width;
             if (Character.isHighSurrogate(first)) {
-                if (i + 1 < value.length()
-                        && Character.isLowSurrogate(value.charAt(i + 1))) {
+                if (i + 1 < value.length() && Character.isLowSurrogate(value.charAt(i + 1))) {
                     codePoint = Character.toCodePoint(first, value.charAt(i + 1));
                     width = 2;
                 } else {
@@ -66,8 +65,7 @@ final class DisplayText {
                 width = 1;
             }
             i += width;
-            if (Character.isISOControl(codePoint) || codePoint == 0x2028
-                    || codePoint == 0x2029) {
+            if (Character.isISOControl(codePoint) || codePoint == 0x2028 || codePoint == 0x2029) {
                 if (out.length() < maximum)
                     out.append(' ');
                 continue;

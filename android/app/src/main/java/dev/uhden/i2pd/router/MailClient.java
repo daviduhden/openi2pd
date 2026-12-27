@@ -36,17 +36,20 @@ final class MailClient implements Closeable {
      * service that must stay stable across connect.
      */
     enum Service {
-        READ(7660), SEND(7659);
+        READ(7660),
+        SEND(7659);
         final int port;
         Service(int port) {
             this.port = port;
         }
 
         String ticket(RuntimeAdminPolicy.Inventory inventory) {
-            if (inventory == null) return null;
+            if (inventory == null)
+                return null;
             for (var entry : inventory.services()) {
                 if (entry.running() && entry.kind().equals("client")
-                        && entry.local().equals("127.0.0.1:" + port)) return entry.ticket();
+                        && entry.local().equals("127.0.0.1:" + port))
+                    return entry.ticket();
             }
             return null;
         }
@@ -74,7 +77,8 @@ final class MailClient implements Closeable {
         output = socket.getOutputStream();
     }
 
-    @Override public void close() throws IOException {
+    @Override
+    public void close() throws IOException {
         socket.close();
     }
 
@@ -117,7 +121,8 @@ final class MailClient implements Closeable {
         for (int i = 0; i < value.length(); i++)
             require(value.charAt(i) >= 32 && value.charAt(i) <= 126);
         byte[] bytes = new byte[value.length()];
-        for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) value.charAt(i);
+        for (int i = 0; i < bytes.length; i++)
+            bytes[i] = (byte) value.charAt(i);
         return bytes;
     }
 
@@ -145,8 +150,10 @@ final class MailClient implements Closeable {
         var stat = pop().split(" ", 3);
         require(stat.length >= 2);
         int count = number(stat[1]);
-        if (count == 0) return null;
-        if (index == 0) index = count;
+        if (count == 0)
+            return null;
+        if (index == 0)
+            index = count;
         require(index <= count);
         send("LIST " + index + "\r\n");
         var list = pop().split(" ", 4);
@@ -158,7 +165,8 @@ final class MailClient implements Closeable {
         StringBuilder data = new StringBuilder();
         for (;;) {
             String row = line();
-            if (row.equals(".")) break;
+            if (row.equals("."))
+                break;
             if (row.startsWith(".")) {
                 require(row.startsWith(".."));
                 row = row.substring(1);
@@ -178,7 +186,8 @@ final class MailClient implements Closeable {
         for (int i = 0; i < 32; ++i) {
             String reply = line();
             require(reply.startsWith(code));
-            if (reply.length() == 3 || reply.charAt(3) == ' ') return;
+            if (reply.length() == 3 || reply.charAt(3) == ' ')
+                return;
             require(reply.charAt(3) == '-');
         }
         throw new IOException();

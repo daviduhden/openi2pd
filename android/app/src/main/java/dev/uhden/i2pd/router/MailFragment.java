@@ -64,17 +64,21 @@ public final class MailFragment extends Fragment {
     private View save, remove;
     private byte[] attached, received;
     private final androidx.activity.result.ActivityResultLauncher<String[]> select =
-            registerForActivityResult(new ActivityResultContracts.OpenDocument(), uri -> picked(uri, false));
+            registerForActivityResult(
+                    new ActivityResultContracts.OpenDocument(), uri -> picked(uri, false));
     private final androidx.activity.result.ActivityResultLauncher<String> create =
-            registerForActivityResult(new ActivityResultContracts.CreateDocument("text/plain"), uri -> picked(uri, true));
+            registerForActivityResult(new ActivityResultContracts.CreateDocument("text/plain"),
+                    uri -> picked(uri, true));
 
     /*
      * Install screenshot protection for the lifetime of this view and
      * build the transient form. View fields are intentionally not saved
      * across recreation.
      */
-    @Override @NonNull public View onCreateView(@NonNull LayoutInflater inflater,
-            @Nullable ViewGroup parent, @Nullable Bundle saved) {
+    @Override
+    @NonNull
+    public View onCreateView(
+            @NonNull LayoutInflater inflater, @Nullable ViewGroup parent, @Nullable Bundle saved) {
         dialogs.openView();
         var window = requireActivity().getWindow();
         int flag = WindowManager.LayoutParams.FLAG_SECURE;
@@ -84,20 +88,23 @@ public final class MailFragment extends Fragment {
         column = layout.content();
         column.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         if (android.os.Build.VERSION.SDK_INT >= 30)
-            column.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+            column.setImportantForContentCapture(
+                    View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
         column.setSaveFromParentEnabled(false);
         var notice = new MaterialTextView(requireContext());
         notice.setText(R.string.mail_notice);
         column.addView(notice);
         var token = dialogs.token();
         button(R.string.mail_enable, () -> {
-            if (ready(token)) enable(token);
+            if (ready(token))
+                enable(token);
         });
         return layout.scroll();
     }
 
     private boolean ready(UiDialogEpoch.Token token) {
-        return dialogs.maySubmit(token, column != null && isAdded() && isResumed(), active != null || pending != null);
+        return dialogs.maySubmit(token, column != null && isAdded() && isResumed(),
+                active != null || pending != null);
     }
 
     private View button(@StringRes int label, Runnable action) {
@@ -115,7 +122,8 @@ public final class MailFragment extends Fragment {
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         if (android.os.Build.VERSION.SDK_INT >= 30)
             input.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO);
-        input.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        input.setImeOptions(
+                EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         input.setInputType(flags);
         input.setFilters(new InputFilter[] {new InputFilter.LengthFilter(limit)});
         return input;
@@ -145,7 +153,8 @@ public final class MailFragment extends Fragment {
         column.addView(body);
         button(R.string.mail_attach, () -> picker(token, false));
         remove = button(R.string.mail_remove, () -> {
-            if (ready(token)) attachment(null);
+            if (ready(token))
+                attachment(null);
         });
         attachment(null);
         button(R.string.mail_send, () -> authorize(token, MailClient.Service.SEND));
@@ -168,8 +177,10 @@ public final class MailFragment extends Fragment {
      * in finally even on validation or start failure.
      */
     private void authorize(UiDialogEpoch.Token token, MailClient.Service service) {
-        if (!ready(token)) return;
-        String user = value(name), to = value(recipient), title = value(subject), draft = value(body);
+        if (!ready(token))
+            return;
+        String user = value(name), to = value(recipient), title = value(subject),
+               draft = value(body);
         String index = value(number);
         boolean send = service == MailClient.Service.SEND;
         byte[] file = send ? attached : null;
@@ -182,41 +193,52 @@ public final class MailFragment extends Fragment {
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         secret.setLongClickable(false);
         int prompt = file == null ? R.string.mail_confirm : R.string.mail_confirm_file;
-        var builder = new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(send ? R.string.mail_send : R.string.mail_read)
-                .setMessage(send ? getString(prompt, to) : getString(R.string.mail_account_confirm, user))
-                .setView(secret)
-                .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(send ? R.string.mail_send : R.string.mail_read, (dialog, which) -> {
-                    var editable = secret.getText();
-                    if (!ready(token) || editable == null) return;
-                    try {
-                        var model = new ViewModelProvider(requireActivity()).get(RouterViewModel.class);
-                        if (!send) {
-                            received = null;
-                            save.setVisibility(View.GONE);
-                            message.setText(null);
-                        }
-                        byte[] bytes = MailClient.password(editable);
-                        int failure = send ? R.string.mail_uncertain : R.string.mail_failed;
-                        if (!start(token, failure, task -> {
-                            try (var client = new MailClient(task)) {
-                                task.connect(client, model, service);
-                                if (send) {
-                                    client.submit(user, bytes, to, title, draft, file);
-                                    return new Notice(R.string.mail_sent);
-                                }
-                                return new Loaded(client.read(user, bytes, index.isEmpty() ? 0 : Integer.parseInt(index)));
-                            } finally {
-                                Arrays.fill(bytes, (byte) 0);
-                            }
-                        })) Arrays.fill(bytes, (byte) 0);
-                    } catch (IOException ignored) {
-                        status.setText(R.string.mail_failed);
-                    } finally {
-                        editable.clear();
-                    }
-                });
+        var builder =
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(send ? R.string.mail_send : R.string.mail_read)
+                        .setMessage(send ? getString(prompt, to)
+                                         : getString(R.string.mail_account_confirm, user))
+                        .setView(secret)
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton(
+                                send ? R.string.mail_send : R.string.mail_read, (dialog, which) -> {
+                                    var editable = secret.getText();
+                                    if (!ready(token) || editable == null)
+                                        return;
+                                    try {
+                                        var model = new ViewModelProvider(requireActivity())
+                                                            .get(RouterViewModel.class);
+                                        if (!send) {
+                                            received = null;
+                                            save.setVisibility(View.GONE);
+                                            message.setText(null);
+                                        }
+                                        byte[] bytes = MailClient.password(editable);
+                                        int failure = send ? R.string.mail_uncertain
+                                                           : R.string.mail_failed;
+                                        if (!start(token, failure, task -> {
+                                                try (var client = new MailClient(task)) {
+                                                    task.connect(client, model, service);
+                                                    if (send) {
+                                                        client.submit(user, bytes, to, title, draft,
+                                                                file);
+                                                        return new Notice(R.string.mail_sent);
+                                                    }
+                                                    return new Loaded(client.read(user, bytes,
+                                                            index.isEmpty()
+                                                                    ? 0
+                                                                    : Integer.parseInt(index)));
+                                                } finally {
+                                                    Arrays.fill(bytes, (byte) 0);
+                                                }
+                                            }))
+                                            Arrays.fill(bytes, (byte) 0);
+                                    } catch (IOException ignored) {
+                                        status.setText(R.string.mail_failed);
+                                    } finally {
+                                        editable.clear();
+                                    }
+                                });
         show(token, builder, secret);
     }
 
@@ -225,16 +247,21 @@ public final class MailFragment extends Fragment {
      * replacement or teardown dismisses it and revokes old callbacks.
      * Secure dialogs carry FLAG_SECURE; dismissal clears secret input.
      */
-    private void show(UiDialogEpoch.Token token, MaterialAlertDialogBuilder builder, TextInputEditText secret) {
-        if (!ready(token)) return;
+    private void show(UiDialogEpoch.Token token, MaterialAlertDialogBuilder builder,
+            TextInputEditText secret) {
+        if (!ready(token))
+            return;
         var dialog = builder.create();
         var window = dialog.getWindow();
-        if (window == null) return;
+        if (window == null)
+            return;
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         var registration = dialogs.replace(token, dialog::dismiss);
-        if (registration == null) return;
+        if (registration == null)
+            return;
         dialog.setOnDismissListener(ignored -> {
-            if (secret != null) secret.setText(null);
+            if (secret != null)
+                secret.setText(null);
             dialogs.dismissed(registration);
         });
         dialog.show();
@@ -246,12 +273,15 @@ public final class MailFragment extends Fragment {
      * a stale selection or export a message it never loaded.
      */
     private void picker(UiDialogEpoch.Token token, boolean export) {
-        if (!ready(token) || (export && received == null)) return;
+        if (!ready(token) || (export && received == null))
+            return;
         pending = token;
         selectingExport = export;
         try {
-            if (export) create.launch("attachment.txt");
-            else select.launch(new String[] {"text/plain"});
+            if (export)
+                create.launch("attachment.txt");
+            else
+                select.launch(new String[] {"text/plain"});
         } catch (RuntimeException ignored) {
             pending = null;
             status.setText(R.string.mail_failed);
@@ -259,7 +289,8 @@ public final class MailFragment extends Fragment {
     }
 
     private void picked(Uri uri, boolean export) {
-        if (pending == null || selectingExport != export) return;
+        if (pending == null || selectingExport != export)
+            return;
         if (uri == null) {
             pending = null;
             return;
@@ -268,13 +299,15 @@ public final class MailFragment extends Fragment {
         showPicked();
     }
 
-    @Override public void onResume() {
+    @Override
+    public void onResume() {
         super.onResume();
         showPicked();
     }
 
     private void showPicked() {
-        if (selected == null || pending == null || !isResumed()) return;
+        if (selected == null || pending == null || !isResumed())
+            return;
         var token = pending;
         Uri uri = selected;
         boolean export = selectingExport;
@@ -282,17 +315,24 @@ public final class MailFragment extends Fragment {
         selected = null;
         if (ready(token)) {
             byte[] file = export ? received : null;
-            if (export && file == null) return;
+            if (export && file == null)
+                return;
             var context = requireContext().getApplicationContext();
-            show(token, new MaterialAlertDialogBuilder(requireContext())
-                    .setMessage(export ? R.string.mail_confirm_save : R.string.mail_confirm_attach)
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(android.R.string.ok, (dialog, which) -> {
-                        if (ready(token)) start(token, R.string.mail_failed, task -> {
-                            byte[] data = task.document(context, uri, file);
-                            return export ? new Notice(R.string.mail_saved) : new Added(data);
-                        });
-                    }), null);
+            show(token,
+                    new MaterialAlertDialogBuilder(requireContext())
+                            .setMessage(export ? R.string.mail_confirm_save
+                                               : R.string.mail_confirm_attach)
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .setPositiveButton(android.R.string.ok,
+                                    (dialog, which) -> {
+                                        if (ready(token))
+                                            start(token, R.string.mail_failed, task -> {
+                                                byte[] data = task.document(context, uri, file);
+                                                return export ? new Notice(R.string.mail_saved)
+                                                              : new Added(data);
+                                            });
+                                    }),
+                    null);
         }
     }
 
@@ -344,7 +384,8 @@ public final class MailFragment extends Fragment {
     private static void deliver(WeakReference<MailFragment> ref, UiDialogEpoch.Token token,
             MailTask task, Outcome result) {
         MailFragment screen = ref.get();
-        if (screen == null || screen.active != task || !screen.dialogs.isCurrent(token)) return;
+        if (screen == null || screen.active != task || !screen.dialogs.isCurrent(token))
+            return;
         screen.active = null;
         screen.editing(true);
         screen.render(result);
@@ -352,27 +393,28 @@ public final class MailFragment extends Fragment {
 
     private void render(Outcome result) {
         switch (result) {
-            case Notice notice -> {
-                int label = notice.label();
-                status.setText(label);
-                if (label == R.string.mail_sent) {
-                    body.setText(null);
-                    subject.setText(null);
-                    attachment(null);
-                }
+        case Notice notice -> {
+            int label = notice.label();
+            status.setText(label);
+            if (label == R.string.mail_sent) {
+                body.setText(null);
+                subject.setText(null);
+                attachment(null);
             }
-            case Loaded loaded -> {
-                MailMessage mail = loaded.mail();
-                received = mail == null ? null : mail.attachment;
-                save.setVisibility(received == null ? View.GONE : View.VISIBLE);
-                message.setText(mail == null ? getString(R.string.mail_empty)
-                        : getString(R.string.mail_received, mail.from, mail.subject, mail.body));
-                status.setText(null);
-            }
-            case Added added -> {
-                attachment(added.data());
-                status.setText(R.string.mail_attached);
-            }
+        }
+        case Loaded loaded -> {
+            MailMessage mail = loaded.mail();
+            received = mail == null ? null : mail.attachment;
+            save.setVisibility(received == null ? View.GONE : View.VISIBLE);
+            message.setText(mail == null ? getString(R.string.mail_empty)
+                                         : getString(R.string.mail_received, mail.from,
+                                                   mail.subject, mail.body));
+            status.setText(null);
+        }
+        case Added added -> {
+            attachment(added.data());
+            status.setText(R.string.mail_attached);
+        }
         }
     }
 
@@ -381,19 +423,24 @@ public final class MailFragment extends Fragment {
      * reports an interrupted outcome; a late success cannot update the
      * detached view because the view epoch is also retired on destroy.
      */
-    @Override public void onStop() {
+    @Override
+    public void onStop() {
         if (active != null) {
             active.cancel();
             active = null;
-            if (column != null) editing(true);
-            if (status != null) status.setText(interrupted);
+            if (column != null)
+                editing(true);
+            if (status != null)
+                status.setText(interrupted);
         }
         super.onStop();
     }
 
-    @Override public void onDestroyView() {
+    @Override
+    public void onDestroyView() {
         dialogs.retireView();
-        if (active != null) active.cancel();
+        if (active != null)
+            active.cancel();
         active = null;
         pending = null;
         selected = null;
@@ -402,7 +449,8 @@ public final class MailFragment extends Fragment {
         message = status = null;
         save = remove = null;
         column = null;
-        if (secureAdded) requireActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        if (secureAdded)
+            requireActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
         super.onDestroyView();
     }
 }

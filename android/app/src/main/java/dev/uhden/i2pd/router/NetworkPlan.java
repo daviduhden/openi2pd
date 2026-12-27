@@ -30,7 +30,8 @@ record NetworkPlan(long revision, List<Integer> values) {
      * Rollback reuses previous values with the pending revision so the
      * daemon can accept the edit as the next revision.
      */
-    record Snapshot(NetworkPlan active, NetworkPlan pending, NetworkPlan previous, String observed) {
+    record Snapshot(
+            NetworkPlan active, NetworkPlan pending, NetworkPlan previous, String observed) {
         /*
          * Return previous values as a draft at the pending revision, or
          * null when the daemon did not report a previous policy.
@@ -46,33 +47,42 @@ record NetworkPlan(long revision, List<Integer> values) {
      * download ceiling. Any malformed line rejects the whole snapshot.
      */
     static Snapshot snapshot(String reply) {
-        if (reply == null || reply.length() > 512) return null;
+        if (reply == null || reply.length() > 512)
+            return null;
         NetworkPlan active = null;
         NetworkPlan pending = null;
         NetworkPlan previous = null;
         boolean writable = false;
         String observed = null;
         for (String line : reply.split("\n")) {
-            if (line.equals("policy.locked=0") && !writable) writable = true;
+            if (line.equals("policy.locked=0") && !writable)
+                writable = true;
             else if (line.startsWith("policy.active=") && active == null) {
                 active = parse(line.substring("policy.active=".length()));
-                if (active == null) return null;
+                if (active == null)
+                    return null;
             } else if (line.startsWith("policy.pending=") && pending == null) {
                 pending = parse(line.substring("policy.pending=".length()));
-                if (pending == null) return null;
+                if (pending == null)
+                    return null;
             } else if (line.startsWith("policy.previous=") && previous == null) {
                 previous = parse(line.substring("policy.previous=".length()));
-                if (previous == null) return null;
+                if (previous == null)
+                    return null;
             } else if (line.startsWith("policy.observed=") && observed == null) {
                 observed = line.substring("policy.observed=".length());
-                if (!observed.matches("[1-9][0-9]{0,6}/[1-9][0-9]{0,6}")) return null;
+                if (!observed.matches("[1-9][0-9]{0,6}/[1-9][0-9]{0,6}"))
+                    return null;
                 for (String rate : observed.split("/"))
-                    if (Integer.parseInt(rate) > HIGH[0]) return null;
-            } else return null;
+                    if (Integer.parseInt(rate) > HIGH[0])
+                        return null;
+            } else
+                return null;
         }
         return writable && active != null && pending != null && pending.revision >= active.revision
                         && (previous == null || previous.revision + 1 == pending.revision)
-                ? new Snapshot(active, pending, previous, observed) : null;
+                ? new Snapshot(active, pending, previous, observed)
+                : null;
     }
 
     /*
@@ -80,17 +90,22 @@ record NetworkPlan(long revision, List<Integer> values) {
      * 32-bit range; each value must be within its table bounds.
      */
     static NetworkPlan parse(String wire) {
-        if (wire == null || wire.length() > 100) return null;
+        if (wire == null || wire.length() > 100)
+            return null;
         String[] parts = wire.split("/", -1);
-        if (parts.length != 8) return null;
+        if (parts.length != 8)
+            return null;
         var values = new ArrayList<Integer>();
         for (int i = 0; i < parts.length; ++i) {
-            if (!parts[i].matches("0|[1-9][0-9]{0,9}")) return null;
+            if (!parts[i].matches("0|[1-9][0-9]{0,9}"))
+                return null;
             long value = Long.parseLong(parts[i]);
             if (i == 0) {
-                if (value > 4294967295L) return null;
+                if (value > 4294967295L)
+                    return null;
             } else {
-                if (value < LOW[i - 1] || value > HIGH[i - 1]) return null;
+                if (value < LOW[i - 1] || value > HIGH[i - 1])
+                    return null;
                 values.add((int) value);
             }
         }
@@ -109,14 +124,17 @@ record NetworkPlan(long revision, List<Integer> values) {
      * five fields.
      */
     NetworkPlan edit(List<String> fields, boolean guide) {
-        if (fields.size() != (guide ? 2 : 7)) return null;
+        if (fields.size() != (guide ? 2 : 7))
+            return null;
         var wire = new StringBuilder().append(revision);
         for (int i = 0; i < 7; ++i) {
             String field = i < fields.size() ? fields.get(i) : Integer.toString(values.get(i));
             if (guide && i < 2) {
-                if (!field.matches("[1-9][0-9]{0,6}")) return null;
+                if (!field.matches("[1-9][0-9]{0,6}"))
+                    return null;
                 int rate = Integer.parseInt(field);
-                if (rate > HIGH[i]) return null;
+                if (rate > HIGH[i])
+                    return null;
                 field = Integer.toString(rate - rate / 5);
             }
             wire.append('/').append(field);
@@ -127,7 +145,8 @@ record NetworkPlan(long revision, List<Integer> values) {
     /* Closed typed admin line consumed only by the native parser. */
     String command() {
         var line = new StringBuilder("ADMIN NETWORK-POLICY ").append(revision);
-        for (int value : values) line.append('/').append(value);
+        for (int value : values)
+            line.append('/').append(value);
         return line.toString();
     }
 }

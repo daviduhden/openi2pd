@@ -104,7 +104,7 @@ final class TorrentSafGrantLeases {
         if (uri == null || uri.isEmpty() || uri.length() > MAX_URI_LENGTH || requested <= 0
                 || (requested & ~SUPPORTED_MODES) != 0 || mapped == null || release == null)
             return null;
-        return acquire(uri, requested, () -> requested, modes -> { }, mapped, release);
+        return acquire(uri, requested, () -> requested, modes -> {}, mapped, release);
     }
 
     /*

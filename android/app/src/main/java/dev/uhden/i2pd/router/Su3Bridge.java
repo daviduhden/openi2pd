@@ -38,10 +38,11 @@ import java.util.concurrent.atomic.AtomicReference;
 final class Su3Bridge {
     private static volatile Context application;
     private static final AtomicLong NEXT = new AtomicLong();
-    private static final ThreadPoolExecutor WORKER = new ThreadPoolExecutor(
-            1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1));
+    private static final ThreadPoolExecutor WORKER =
+            new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1));
 
-    private Su3Bridge() {}
+    private Su3Bridge() {
+    }
 
     /* Stores only the application context at wrapper creation. */
     static void configure(Context context) {
@@ -60,7 +61,8 @@ final class Su3Bridge {
         final AtomicBoolean registered = new AtomicBoolean();
         final AtomicReference<ISu3Verifier> endpoint = new AtomicReference<>();
 
-        @Override public void onServiceConnected(ComponentName name, IBinder binder) {
+        @Override
+        public void onServiceConnected(ComponentName name, IBinder binder) {
             if (binder == null || retired.get()) {
                 invalidate();
                 return;
@@ -78,9 +80,18 @@ final class Su3Bridge {
             bound.countDown();
         }
 
-        @Override public void onServiceDisconnected(ComponentName name) { invalidate(); }
-        @Override public void onBindingDied(ComponentName name) { invalidate(); }
-        @Override public void onNullBinding(ComponentName name) { invalidate(); }
+        @Override
+        public void onServiceDisconnected(ComponentName name) {
+            invalidate();
+        }
+        @Override
+        public void onBindingDied(ComponentName name) {
+            invalidate();
+        }
+        @Override
+        public void onNullBinding(ComponentName name) {
+            invalidate();
+        }
 
         void release(Context context) {
             if (registered.compareAndSet(true, false)) {
@@ -93,7 +104,8 @@ final class Su3Bridge {
         }
 
         void check() throws InterruptedException {
-            if (retired.get() || Thread.currentThread().isInterrupted()) throw new InterruptedException();
+            if (retired.get() || Thread.currentThread().isInterrupted())
+                throw new InterruptedException();
         }
     }
 
@@ -103,10 +115,10 @@ final class Su3Bridge {
     }
 
     static byte[][] extract(byte[] signer, byte[] key, byte[] archive, boolean fresh) {
-        if (signer == null || key == null || archive == null
-                || signer.length < 1 || signer.length > 255
-                || key.length < 1 || key.length > 1024
-                || archive.length < 1 || archive.length > Su3Protocol.ARCHIVE) return null;
+        if (signer == null || key == null || archive == null || signer.length < 1
+                || signer.length > 255 || key.length < 1 || key.length > 1024 || archive.length < 1
+                || archive.length > Su3Protocol.ARCHIVE)
+            return null;
         return exchange(signer, key, archive, fresh);
     }
 
@@ -119,7 +131,8 @@ final class Su3Bridge {
     private static byte[][] exchange(byte[] signer, byte[] key, byte[] archive, boolean fresh) {
         Context context = application;
         long generation = NEXT.incrementAndGet();
-        if (context == null || generation <= 0) return null;
+        if (context == null || generation <= 0)
+            return null;
         var link = new Link();
         var job = new FutureTask<byte[][]>(() -> {
             link.check();
@@ -128,12 +141,15 @@ final class Su3Bridge {
                 link.registered.set(true);
                 boolean accepted = context.bindIsolatedService(target, Context.BIND_AUTO_CREATE,
                         "su3" + generation, context.getMainExecutor(), link);
-                if (!accepted) return null;
+                if (!accepted)
+                    return null;
                 link.check();
-                if (!link.bound.await(8, TimeUnit.SECONDS)) return null;
+                if (!link.bound.await(8, TimeUnit.SECONDS))
+                    return null;
                 link.check();
                 ISu3Verifier remote = link.endpoint.get();
-                if (remote == null) return null;
+                if (remote == null)
+                    return null;
                 var client = new Su3Protocol.Client(generation, (epoch, op, index, data) -> {
                     link.check();
                     byte[] answer = remote.step(epoch, op, index, data);
@@ -141,7 +157,8 @@ final class Su3Bridge {
                     return answer;
                 });
                 client.hello();
-                return archive == null ? new byte[0][] : client.extract(signer, key, archive, fresh);
+                return archive == null ? new byte[0][]
+                                       : client.extract(signer, key, archive, fresh);
             } finally {
                 link.invalidate();
                 link.release(context);

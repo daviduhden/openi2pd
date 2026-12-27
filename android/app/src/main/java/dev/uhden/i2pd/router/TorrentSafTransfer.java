@@ -33,10 +33,12 @@ final class TorrentSafTransfer {
         }
 
         boolean begin(long binding, Runnable cancel) {
-            if (canceled()) return false;
+            if (canceled())
+                return false;
             synchronized (this) {
                 if (stopped || revoked.getAsBoolean() || current != null || binding < 0
-                        || (generation >= 0 && generation != binding)) return false;
+                        || (generation >= 0 && generation != binding))
+                    return false;
                 generation = binding;
                 current = cancel;
                 return true;
@@ -44,7 +46,8 @@ final class TorrentSafTransfer {
         }
 
         synchronized void end(Runnable cancel) {
-            if (current == cancel) current = null;
+            if (current == cancel)
+                current = null;
         }
 
         synchronized boolean canAbort(long binding) {
@@ -54,12 +57,14 @@ final class TorrentSafTransfer {
         void cancel() {
             Runnable operation;
             synchronized (this) {
-                if (stopped) return;
+                if (stopped)
+                    return;
                 stopped = true;
                 operation = current;
             }
             // Never call Binder under the export monitor.
-            if (operation != null) operation.run();
+            if (operation != null)
+                operation.run();
         }
     }
 

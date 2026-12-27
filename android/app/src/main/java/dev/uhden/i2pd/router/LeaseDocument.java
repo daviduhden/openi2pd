@@ -15,7 +15,8 @@ import java.util.function.BooleanSupplier;
 final class LeaseDocument {
     static final int LIMIT = 512;
 
-    private LeaseDocument() {}
+    private LeaseDocument() {
+    }
 
     /**
      * Bound one picker request to one provider open and one handoff.
@@ -27,19 +28,22 @@ final class LeaseDocument {
         private State state = State.READY;
 
         synchronized boolean open() {
-            if (state != State.READY) return false;
+            if (state != State.READY)
+                return false;
             state = State.READING;
             return true;
         }
 
         synchronized boolean admit() {
-            if (state != State.READING) return false;
+            if (state != State.READING)
+                return false;
             state = State.CLOSED;
             return true;
         }
 
         synchronized boolean cancel() {
-            if (state == State.CLOSED) return false;
+            if (state == State.CLOSED)
+                return false;
             state = State.CLOSED;
             return true;
         }
@@ -58,14 +62,17 @@ final class LeaseDocument {
         try {
             int used = 0;
             while (used < buffer.length) {
-                if (revoked.getAsBoolean() || Thread.currentThread().isInterrupted()) return "failed";
+                if (revoked.getAsBoolean() || Thread.currentThread().isInterrupted())
+                    return "failed";
                 int read = input.read(buffer, used, buffer.length - used);
                 if (read == -1) {
-                    if (used == 0 || revoked.getAsBoolean() || Thread.currentThread().isInterrupted())
+                    if (used == 0 || revoked.getAsBoolean()
+                            || Thread.currentThread().isInterrupted())
                         return "failed";
                     return receiver.accept(buffer, used);
                 }
-                if (read <= 0 || read > buffer.length - used) return "failed";
+                if (read <= 0 || read > buffer.length - used)
+                    return "failed";
                 used += read;
             }
             return "failed";

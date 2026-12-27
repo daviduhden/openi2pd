@@ -176,8 +176,7 @@ public class MainActivity extends AppCompatActivity {
         if (savedInstanceState != null) {
             startAfterPermissionResult =
                     savedInstanceState.getBoolean(STATE_START_AFTER_PERMISSION, false);
-            incomingTorrentHandled =
-                    savedInstanceState.getBoolean(STATE_INCOMING_HANDLED, false);
+            incomingTorrentHandled = savedInstanceState.getBoolean(STATE_INCOMING_HANDLED, false);
             String restoredIncoming = savedInstanceState.getString(STATE_INCOMING_VALUE);
             if (restoredIncoming != null)
                 viewModel.queueIncomingTorrent(new TorrentIntent.Incoming(
@@ -418,8 +417,7 @@ public class MainActivity extends AppCompatActivity {
                 TorrentIntent.parse(intent.getAction(), intent.getDataString(), intent.getType());
         if (incoming == null)
             return false;
-        if (!incoming.magnet()
-                && (intent.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0)
+        if (!incoming.magnet() && (intent.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0)
             return false;
         viewModel.queueIncomingTorrent(incoming);
         return true;
@@ -571,9 +569,9 @@ public class MainActivity extends AppCompatActivity {
         }
 
         FragmentTransaction transaction = fragments.beginTransaction().setReorderingAllowed(true);
-        for (String existingTag :
-                new String[] {TAG_DASHBOARD, TAG_NETWORK, TAG_TUNNELS, TAG_STATISTICS, TAG_SETTINGS,
-                        TAG_LOGS, TAG_ABOUT, TAG_TORRENTS, TAG_ADDRESS_BOOK, TAG_MAIL, TAG_RUNTIME_ADMIN}) {
+        for (String existingTag : new String[] {TAG_DASHBOARD, TAG_NETWORK, TAG_TUNNELS,
+                     TAG_STATISTICS, TAG_SETTINGS, TAG_LOGS, TAG_ABOUT, TAG_TORRENTS,
+                     TAG_ADDRESS_BOOK, TAG_MAIL, TAG_RUNTIME_ADMIN}) {
             Fragment existing = fragments.findFragmentByTag(existingTag);
             if (existing != null && !existingTag.equals(tag)) {
                 transaction.hide(existing);

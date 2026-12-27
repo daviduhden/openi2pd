@@ -41,7 +41,8 @@ final class MailMessage {
     private int parts;
 
     static void require(boolean valid) throws IOException {
-        if (!valid) throw new IOException();
+        if (!valid)
+            throw new IOException();
     }
 
     static boolean account(String id) {
@@ -53,11 +54,15 @@ final class MailMessage {
         StringBuilder text = new StringBuilder();
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
-            if (multiline && c == '\r') continue;
-            if (multiline && c == '\n') text.append(c);
+            if (multiline && c == '\r')
+                continue;
+            if (multiline && c == '\n')
+                text.append(c);
             else if (Character.isISOControl(c) || Character.getType(c) == Character.FORMAT
-                    || c == '\u2028' || c == '\u2029') text.append(' ');
-            else text.append(c);
+                    || c == '\u2028' || c == '\u2029')
+                text.append(' ');
+            else
+                text.append(c);
         }
         return text.toString();
     }
@@ -84,7 +89,8 @@ final class MailMessage {
             int length = 0;
             while (length < buffer.length) {
                 int count = in.read(buffer, length, buffer.length - length);
-                if (count < 0) break;
+                if (count < 0)
+                    break;
                 require(count > 0 && count <= buffer.length - length);
                 length += count;
             }
@@ -120,36 +126,38 @@ final class MailMessage {
      */
     private static byte[] decode(String data, String encoding) throws IOException {
         switch (encoding.toLowerCase(Locale.ROOT)) {
-            case "", "7bit", "8bit" -> {
-                return data.getBytes(StandardCharsets.ISO_8859_1);
+        case "", "7bit", "8bit" -> {
+            return data.getBytes(StandardCharsets.ISO_8859_1);
+        }
+        case "base64" -> {
+            String compact =
+                    data.replace("\r", "").replace("\n", "").replace(" ", "").replace("\t", "");
+            require(compact.length() % 4 == 0);
+            try {
+                return Base64.getDecoder().decode(compact);
+            } catch (IllegalArgumentException ignored) {
+                throw new IOException();
             }
-            case "base64" -> {
-                String compact = data.replace("\r", "").replace("\n", "").replace(" ", "").replace("\t", "");
-                require(compact.length() % 4 == 0);
-                try {
-                    return Base64.getDecoder().decode(compact);
-                } catch (IllegalArgumentException ignored) {
-                    throw new IOException();
-                }
-            }
-            case "quoted-printable" -> {
-                var out = new ByteArrayOutputStream();
-                for (int i = 0; i < data.length(); ++i) {
-                    if (data.charAt(i) != '=') out.write(data.charAt(i));
-                    else {
-                        require(i + 2 < data.length());
-                        if (!data.startsWith(CRLF, i + 1)) {
-                            int hi = Character.digit(data.charAt(i + 1), 16);
-                            int lo = Character.digit(data.charAt(i + 2), 16);
-                            require(hi >= 0 && lo >= 0);
-                            out.write(hi * 16 + lo);
-                        }
-                        i += 2;
+        }
+        case "quoted-printable" -> {
+            var out = new ByteArrayOutputStream();
+            for (int i = 0; i < data.length(); ++i) {
+                if (data.charAt(i) != '=')
+                    out.write(data.charAt(i));
+                else {
+                    require(i + 2 < data.length());
+                    if (!data.startsWith(CRLF, i + 1)) {
+                        int hi = Character.digit(data.charAt(i + 1), 16);
+                        int lo = Character.digit(data.charAt(i + 2), 16);
+                        require(hi >= 0 && lo >= 0);
+                        out.write(hi * 16 + lo);
                     }
+                    i += 2;
                 }
-                return out.toByteArray();
             }
-            default -> throw new IOException();
+            return out.toByteArray();
+        }
+        default -> throw new IOException();
         }
     }
 
@@ -203,7 +211,8 @@ final class MailMessage {
         }
         String type = fields.getOrDefault("content-type", "text/plain");
         String media = type.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
-        String disposition = fields.getOrDefault("content-disposition", "inline").split(";", 2)[0].trim();
+        String disposition =
+                fields.getOrDefault("content-disposition", "inline").split(";", 2)[0].trim();
         String data = wire.substring(start + 4);
         if (media.startsWith("multipart/") && disposition.equalsIgnoreCase("inline")) {
             multipart(data, type, depth);
@@ -232,7 +241,8 @@ final class MailMessage {
         String delimiter = null;
         for (String field : type.split(";", 34)) {
             var pair = field.split("=", 2);
-            if (pair.length != 2 || !pair[0].trim().equalsIgnoreCase("boundary")) continue;
+            if (pair.length != 2 || !pair[0].trim().equalsIgnoreCase("boundary"))
+                continue;
             String value = pair[1].trim();
             if (value.length() > 1 && value.startsWith("\"") && value.endsWith("\""))
                 value = value.substring(1, value.length() - 1);
@@ -244,7 +254,8 @@ final class MailMessage {
         String finish = delimiter + "--";
         for (int offset = 0; offset < data.length();) {
             int end = data.indexOf(CRLF, offset);
-            if (end < 0) end = data.length();
+            if (end < 0)
+                end = data.length();
             String line = data.substring(offset, end);
             if (line.equals(delimiter) || line.equals(finish)) {
                 if (start >= 0) {
@@ -275,25 +286,29 @@ final class MailMessage {
      * injection, and an attachment is always named "attachment.txt".
      * </p>
      */
-    static String compose(String account, String recipient, String subject, String body, byte[] file)
-            throws IOException {
+    static String compose(String account, String recipient, String subject, String body,
+            byte[] file) throws IOException {
         require(account(account) && account(recipient) && !subject.isEmpty() && !body.isEmpty());
         byte[] title = subject.getBytes(StandardCharsets.UTF_8);
         require(title.length <= 45 && safe(subject, false).equals(subject)
-                && body.getBytes(StandardCharsets.UTF_8).length <= 16384 && safe(body, true).equals(body));
+                && body.getBytes(StandardCharsets.UTF_8).length <= 16384
+                && safe(body, true).equals(body));
         var date = new SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss '+0000'", Locale.US);
         date.setTimeZone(TimeZone.getTimeZone("UTC"));
         String header = "Date: " + date.format(new Date()) + "\r\nFrom: <" + account
                 + "@mail.i2p>\r\nTo: <" + recipient + "@mail.i2p>\r\nSubject: =?UTF-8?B?"
                 + Base64.getEncoder().encodeToString(title) + "?=\r\nMIME-Version: 1.0\r\n";
-        String plain = "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+        String plain = "Content-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: "
+                + "base64\r\n\r\n"
                 + encode(body.replace("\n", CRLF).getBytes(StandardCharsets.UTF_8));
-        if (file == null) return header + plain;
+        if (file == null)
+            return header + plain;
         validate(file);
         // Base64 payload lines cannot start with a dash.
         return header + "Content-Type: multipart/mixed; boundary=mail-part\r\n\r\n--mail-part\r\n"
                 + plain + "--mail-part\r\nContent-Type: text/plain; charset=UTF-8\r\n"
                 + "Content-Disposition: attachment; filename=\"attachment.txt\"\r\n"
-                + "Content-Transfer-Encoding: base64\r\n\r\n" + encode(file) + "--mail-part--\r\n";
+                + "Content-Transfer-Encoding: base64\r\n\r\n" + encode(file)
+                + "--mail-part--\r\n";
     }
 }

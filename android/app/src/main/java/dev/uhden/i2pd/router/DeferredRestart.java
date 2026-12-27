@@ -33,7 +33,8 @@ final class DeferredRestart {
         private boolean launched;
 
         synchronized Object begin() {
-            if (active != null) return null;
+            if (active != null)
+                return null;
             launched = false;
             active = new Object();
             return active;
@@ -49,11 +50,13 @@ final class DeferredRestart {
 
         // Only the short wrapper reservation may run under this lock.
         synchronized void admit(Object ticket, Runnable reserve) {
-            if (current(ticket)) reserve.run();
+            if (current(ticket))
+                reserve.run();
         }
 
         synchronized boolean launched(Object ticket) {
-            if (!current(ticket)) return false;
+            if (!current(ticket))
+                return false;
             launched = true;
             return true;
         }
@@ -63,7 +66,8 @@ final class DeferredRestart {
         }
 
         synchronized boolean retire(Object ticket) {
-            if (!current(ticket)) return false;
+            if (!current(ticket))
+                return false;
             cancel();
             return true;
         }

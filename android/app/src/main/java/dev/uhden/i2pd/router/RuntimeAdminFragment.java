@@ -89,36 +89,46 @@ public final class RuntimeAdminFragment extends Fragment {
                     source -> {
                         int expected = leasePicker;
                         leasePicker = -1;
-                        if (source == null || generation != expected || !isAdded() || status == null)
+                        if (source == null || generation != expected || !isAdded()
+                                || status == null)
                             return;
                         var token = dialogs.token();
-                        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                                .setTitle(R.string.lease_import)
-                                .setMessage(R.string.lease_confirm)
-                                .setNegativeButton(R.string.action_cancel, null)
-                                .setPositiveButton(R.string.lease_import, (dialog, which) -> {
-                                    if (!maySubmitDialog(token)) return;
-                                    busy = true;
-                                    model.importLease(source, result -> policyResult(token, result));
-                                }), true);
+                        showDialog(token,
+                                new MaterialAlertDialogBuilder(requireContext())
+                                        .setTitle(R.string.lease_import)
+                                        .setMessage(R.string.lease_confirm)
+                                        .setNegativeButton(R.string.action_cancel, null)
+                                        .setPositiveButton(R.string.lease_import,
+                                                (dialog, which) -> {
+                                                    if (!maySubmitDialog(token))
+                                                        return;
+                                                    busy = true;
+                                                    model.importLease(source,
+                                                            result -> policyResult(token, result));
+                                                }),
+                                true);
                     });
     private int exportGeneration = -1;
     private final androidx.activity.result.ActivityResultLauncher<String> reseedTarget =
             registerForActivityResult(
                     new androidx.activity.result.contract.ActivityResultContracts.CreateDocument(
-                            "application/zip"), target -> {
+                            "application/zip"),
+                    target -> {
                         int expected = exportGeneration;
                         exportGeneration = -1;
-                        if (target == null || !isAdded() || status == null || generation != expected)
+                        if (target == null || !isAdded() || status == null
+                                || generation != expected)
                             return;
                         var token = dialogs.token();
-                        if (!maySubmitDialog(token)) return;
+                        if (!maySubmitDialog(token))
+                            return;
                         busy = true;
                         model.exportReseed(target, outcome -> {
-                            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+                            if (!dialogs.isCurrent(token) || status == null || !isAdded())
+                                return;
                             busy = false;
                             status.setText("ok".equals(outcome) ? R.string.am_reseed_saved
-                                    : R.string.am_reseed_failure);
+                                                                  : R.string.am_reseed_failure);
                         });
                     });
     private int importGeneration = -1;
@@ -129,25 +139,30 @@ public final class RuntimeAdminFragment extends Fragment {
                     source -> {
                         int expected = importGeneration;
                         importGeneration = -1;
-                        if (source == null || !isAdded() || status == null || generation != expected)
+                        if (source == null || !isAdded() || status == null
+                                || generation != expected)
                             return;
                         var token = dialogs.token();
-                        if (!maySubmitDialog(token)) return;
-                        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                                .setTitle(R.string.local_su3)
-                                .setMessage(R.string.local_su3_confirm)
-                                .setNegativeButton(R.string.action_cancel, null)
-                                .setPositiveButton(R.string.local_su3, (dialog, which) -> {
-                                    if (!maySubmitDialog(token)) return;
-                                    readingBundle = true;
-                                    model.importReseed(source, outcome -> {
-                                        if (!isAdded() || generation != expected || status == null)
-                                            return;
-                                        readingBundle = false;
-                                        status.setText(reseedOutcomeLabel(outcome));
-                                        refresh();
-                                    });
-                                }));
+                        if (!maySubmitDialog(token))
+                            return;
+                        showDialog(token,
+                                new MaterialAlertDialogBuilder(requireContext())
+                                        .setTitle(R.string.local_su3)
+                                        .setMessage(R.string.local_su3_confirm)
+                                        .setNegativeButton(R.string.action_cancel, null)
+                                        .setPositiveButton(R.string.local_su3, (dialog, which) -> {
+                                            if (!maySubmitDialog(token))
+                                                return;
+                                            readingBundle = true;
+                                            model.importReseed(source, outcome -> {
+                                                if (!isAdded() || generation != expected
+                                                        || status == null)
+                                                    return;
+                                                readingBundle = false;
+                                                status.setText(reseedOutcomeLabel(outcome));
+                                                refresh();
+                                            });
+                                        }));
                     });
 
     @Nullable
@@ -197,11 +212,13 @@ public final class RuntimeAdminFragment extends Fragment {
         content.addView(manage);
         var gzip = UiFactory.button(requireContext());
         gzip.setText(R.string.service_gzip_main);
-        gzip.setOnClickListener(v -> showGzip(dialogs.token(), "main", getString(R.string.service_gzip_main)));
+        gzip.setOnClickListener(
+                v -> showGzip(dialogs.token(), "main", getString(R.string.service_gzip_main)));
         content.addView(gzip);
         var agents = UiFactory.button(requireContext());
         agents.setText(R.string.service_agent_main);
-        agents.setOnClickListener(v -> showAgents(dialogs.token(), "main", getString(R.string.service_agent_main)));
+        agents.setOnClickListener(
+                v -> showAgents(dialogs.token(), "main", getString(R.string.service_agent_main)));
         content.addView(agents);
         rows = new LinearLayout(requireContext());
         rows.setOrientation(LinearLayout.VERTICAL);
@@ -211,10 +228,11 @@ public final class RuntimeAdminFragment extends Fragment {
         var grant = UiFactory.button(requireContext());
         grant.setText(R.string.lease_import);
         grant.setOnClickListener(v -> {
-            if (busy || leasePicker != -1) return;
+            if (busy || leasePicker != -1)
+                return;
             leasePicker = generation;
             try {
-                leaseSource.launch(new String[]{"*/*"});
+                leaseSource.launch(new String[] {"*/*"});
             } catch (RuntimeException unavailable) {
                 leasePicker = -1;
                 status.setText(R.string.runtime_admin_control_failed);
@@ -236,10 +254,11 @@ public final class RuntimeAdminFragment extends Fragment {
         MaterialButton local = UiFactory.button(requireContext());
         local.setText(R.string.local_su3);
         local.setOnClickListener(ignored -> {
-            if (busy || readingBundle || importGeneration != -1) return;
+            if (busy || readingBundle || importGeneration != -1)
+                return;
             importGeneration = generation;
             try {
-                signedBundle.launch(new String[]{"*/*"});
+                signedBundle.launch(new String[] {"*/*"});
             } catch (RuntimeException unavailable) {
                 importGeneration = -1;
                 status.setText(R.string.runtime_admin_control_failed);
@@ -254,20 +273,23 @@ public final class RuntimeAdminFragment extends Fragment {
         exportZip.setText(R.string.am_reseed_export);
         exportZip.setOnClickListener(v -> {
             var token = dialogs.token();
-            if (!maySubmitDialog(token) || exportGeneration != -1) return;
-            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                    .setMessage(R.string.zip_disclosure)
-                    .setNegativeButton(R.string.action_cancel, null)
-                    .setPositiveButton(R.string.am_reseed_export, (dialog, which) -> {
-                        if (!maySubmitDialog(token) || exportGeneration != -1) return;
-                        exportGeneration = generation;
-                        try {
-                            reseedTarget.launch("i2preseed.zip");
-                        } catch (RuntimeException unavailable) {
-                            exportGeneration = -1;
-                            status.setText(R.string.am_reseed_failure);
-                        }
-                    }));
+            if (!maySubmitDialog(token) || exportGeneration != -1)
+                return;
+            showDialog(token,
+                    new MaterialAlertDialogBuilder(requireContext())
+                            .setMessage(R.string.zip_disclosure)
+                            .setNegativeButton(R.string.action_cancel, null)
+                            .setPositiveButton(R.string.am_reseed_export, (dialog, which) -> {
+                                if (!maySubmitDialog(token) || exportGeneration != -1)
+                                    return;
+                                exportGeneration = generation;
+                                try {
+                                    reseedTarget.launch("i2preseed.zip");
+                                } catch (RuntimeException unavailable) {
+                                    exportGeneration = -1;
+                                    status.setText(R.string.am_reseed_failure);
+                                }
+                            }));
         });
         content.addView(exportZip);
 
@@ -384,7 +406,8 @@ public final class RuntimeAdminFragment extends Fragment {
         readPage(serviceOffset);
         readRuntimeServices();
         readSybil();
-        if (!watchedBan.isEmpty()) readBanStatus();
+        if (!watchedBan.isEmpty())
+            readBanStatus();
         model.readReseedStatus(response -> {
             if (expected != generation || reseedStatus == null || !isAdded()) {
                 return;
@@ -394,27 +417,32 @@ public final class RuntimeAdminFragment extends Fragment {
     }
 
     private void cancelReseed(UiDialogEpoch.Token token) {
-        if (!maySubmitDialog(token)) return;
+        if (!maySubmitDialog(token))
+            return;
         busy = true;
         model.tunnelAdmin("reseed-job", "0", 0, ticket -> {
-            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            if (!dialogs.isCurrent(token) || status == null || !isAdded())
+                return;
             busy = false;
             if (ticket == null || !ticket.matches("(read-)?[a-f0-9]{32}")) {
                 status.setText(R.string.reseed_no_job);
                 return;
             }
-            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                    .setMessage(R.string.am_reseed_cancel_confirm)
-                    .setNegativeButton(R.string.action_cancel, null)
-                    .setPositiveButton(android.R.string.ok, (d, w) -> {
-                        if (!maySubmitDialog(token)) return;
-                        busy = true;
-                        model.tunnelAdmin("reseed-cancel", ticket, 0, result -> {
-                            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
-                            policyResult(token, result);
-                            refresh();
-                        });
-                    }));
+            showDialog(token,
+                    new MaterialAlertDialogBuilder(requireContext())
+                            .setMessage(R.string.am_reseed_cancel_confirm)
+                            .setNegativeButton(R.string.action_cancel, null)
+                            .setPositiveButton(android.R.string.ok, (d, w) -> {
+                                if (!maySubmitDialog(token))
+                                    return;
+                                busy = true;
+                                model.tunnelAdmin("reseed-cancel", ticket, 0, result -> {
+                                    if (!dialogs.isCurrent(token) || status == null || !isAdded())
+                                        return;
+                                    policyResult(token, result);
+                                    refresh();
+                                });
+                            }));
         });
     }
 
@@ -423,21 +451,26 @@ public final class RuntimeAdminFragment extends Fragment {
         button.setText(label);
         button.setOnClickListener(ignored -> {
             var token = dialogs.token();
-            if (!maySubmitDialog(token)) return;
-            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                    .setMessage(label)
-                    .setNegativeButton(R.string.action_cancel, null)
-                    .setPositiveButton(android.R.string.ok, (dialog, which) -> {
-                        if (!maySubmitDialog(token)) return;
-                        busy = true;
-                        model.tunnelAdmin(action, "0", 0, result -> policyResult(token, result));
-                    }));
+            if (!maySubmitDialog(token))
+                return;
+            showDialog(token,
+                    new MaterialAlertDialogBuilder(requireContext())
+                            .setMessage(label)
+                            .setNegativeButton(R.string.action_cancel, null)
+                            .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                                if (!maySubmitDialog(token))
+                                    return;
+                                busy = true;
+                                model.tunnelAdmin(
+                                        action, "0", 0, result -> policyResult(token, result));
+                            }));
         });
         return button;
     }
 
     private void policyResult(UiDialogEpoch.Token token, String result) {
-        if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+        if (!dialogs.isCurrent(token) || status == null || !isAdded())
+            return;
         busy = false;
         status.setText(controlOutcomeLabel(result));
     }
@@ -448,29 +481,36 @@ public final class RuntimeAdminFragment extends Fragment {
      * request counter so a late reply cannot overwrite a newer refresh.
      */
     private void readRuntimeServices() {
-        if (status == null || serviceRows == null) return;
+        if (status == null || serviceRows == null)
+            return;
         int expected = generation;
         int request = ++servicesGeneration;
         model.tunnelAdmin("runtime-services", "0", 0, response -> {
             if (expected != generation || request != servicesGeneration || status == null
-                    || serviceRows == null || !isAdded()) return;
+                    || serviceRows == null || !isAdded())
+                return;
             renderRuntimeServices(RuntimeAdminPolicy.parseRuntimeServices(response));
         });
     }
 
     private void readSybil() {
-        if (status == null || sybilStatus == null || sybilRows == null) return;
+        if (status == null || sybilStatus == null || sybilRows == null)
+            return;
         int expected = generation;
         int request = ++sybilGeneration;
-        model.tunnelAdmin("sybil", Integer.toString(RuntimeAdminPolicy.MAX_SYBIL_ROWS), 0, response -> {
-            if (expected != generation || request != sybilGeneration || status == null
-                    || sybilStatus == null || sybilRows == null || !isAdded()) return;
-            renderSybil(RuntimeAdminPolicy.parseSybil(response));
-        });
+        model.tunnelAdmin(
+                "sybil", Integer.toString(RuntimeAdminPolicy.MAX_SYBIL_ROWS), 0, response -> {
+                    if (expected != generation || request != sybilGeneration || status == null
+                            || sybilStatus == null || sybilRows == null || !isAdded())
+                        return;
+                    renderSybil(RuntimeAdminPolicy.parseSybil(response));
+                });
     }
 
-    private void renderRuntimeServices(java.util.List<RuntimeAdminPolicy.RuntimeServiceState> services) {
-        if (serviceRows == null || status == null || !isAdded()) return;
+    private void renderRuntimeServices(
+            java.util.List<RuntimeAdminPolicy.RuntimeServiceState> services) {
+        if (serviceRows == null || status == null || !isAdded())
+            return;
         serviceRows.removeAllViews();
         if (services.isEmpty()) {
             TextView unavailable = new TextView(requireContext());
@@ -510,32 +550,37 @@ public final class RuntimeAdminFragment extends Fragment {
 
     private void confirmServiceToggle(String id, boolean enabled) {
         var token = dialogs.token();
-        if (!maySubmitDialog(token) || status == null) return;
+        if (!maySubmitDialog(token) || status == null)
+            return;
         String operand = id + (enabled ? " on" : " off");
         if (!RuntimeAdminPolicy.validServiceSet(operand)) {
             status.setText(R.string.runtime_admin_control_invalid);
             return;
         }
         String name = serviceLabel(id);
-        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(name)
-                .setMessage(getString(enabled ? R.string.runtime_admin_service_start_confirm
-                                              : R.string.runtime_admin_service_stop_confirm, name))
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(enabled ? R.string.runtime_admin_service_start
-                                           : R.string.runtime_admin_service_stop,
-                        (dialog, which) -> {
-                            if (!maySubmitDialog(token)) return;
-                            busy = true;
-                            int expected = generation;
-                            model.tunnelAdmin("service-set", operand, 0, outcome -> {
-                                if (!dialogs.isCurrent(token) || expected != generation
-                                        || status == null || !isAdded()) return;
-                                busy = false;
-                                status.setText(serviceOutcomeLabel(outcome));
-                                readRuntimeServices();
-                            });
-                        }));
+        showDialog(token,
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(name)
+                        .setMessage(getString(enabled ? R.string.runtime_admin_service_start_confirm
+                                                      : R.string.runtime_admin_service_stop_confirm,
+                                name))
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(enabled ? R.string.runtime_admin_service_start
+                                                   : R.string.runtime_admin_service_stop,
+                                (dialog, which) -> {
+                                    if (!maySubmitDialog(token))
+                                        return;
+                                    busy = true;
+                                    int expected = generation;
+                                    model.tunnelAdmin("service-set", operand, 0, outcome -> {
+                                        if (!dialogs.isCurrent(token) || expected != generation
+                                                || status == null || !isAdded())
+                                            return;
+                                        busy = false;
+                                        status.setText(serviceOutcomeLabel(outcome));
+                                        readRuntimeServices();
+                                    });
+                                }));
     }
 
     private int serviceOutcomeLabel(String outcome) {
@@ -552,7 +597,8 @@ public final class RuntimeAdminFragment extends Fragment {
     }
 
     private void renderSybil(RuntimeAdminPolicy.SybilStatus sybil) {
-        if (sybilStatus == null || sybilRows == null || status == null || !isAdded()) return;
+        if (sybilStatus == null || sybilRows == null || status == null || !isAdded())
+            return;
         sybilRows.removeAllViews();
         if (sybil == null || !sybil.available()) {
             sybilStatus.setText(R.string.runtime_admin_sybil_unavailable);
@@ -580,11 +626,11 @@ public final class RuntimeAdminFragment extends Fragment {
             TextView row = new TextView(requireContext());
             String reasons = String.join("\n", entry.reasons());
             if (reasons.isEmpty()) {
-                row.setText(getString(R.string.runtime_admin_sybil_entry,
-                        entry.hash(), entry.points()));
+                row.setText(getString(
+                        R.string.runtime_admin_sybil_entry, entry.hash(), entry.points()));
             } else {
-                row.setText(getString(R.string.runtime_admin_sybil_entry_reasons,
-                        entry.hash(), entry.points(), reasons));
+                row.setText(getString(R.string.runtime_admin_sybil_entry_reasons, entry.hash(),
+                        entry.points(), reasons));
             }
             sybilRows.addView(row);
         }
@@ -592,28 +638,32 @@ public final class RuntimeAdminFragment extends Fragment {
 
     private void confirmSybilRun(boolean includeAll) {
         var token = dialogs.token();
-        if (!maySubmitDialog(token) || status == null) return;
+        if (!maySubmitDialog(token) || status == null)
+            return;
         int title = includeAll ? R.string.runtime_admin_sybil_run_all
                                : R.string.runtime_admin_sybil_run;
         int message = includeAll ? R.string.runtime_admin_sybil_run_all_confirm
                                  : R.string.runtime_admin_sybil_run_confirm;
         String operand = includeAll ? "all" : "0";
-        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(title)
-                .setMessage(message)
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(title, (dialog, which) -> {
-                    if (!maySubmitDialog(token)) return;
-                    busy = true;
-                    int expected = generation;
-                    model.tunnelAdmin("sybil-run", operand, 0, outcome -> {
-                        if (!dialogs.isCurrent(token) || expected != generation
-                                || status == null || !isAdded()) return;
-                        busy = false;
-                        status.setText(sybilOutcomeLabel(outcome));
-                        readSybil();
-                    });
-                }));
+        showDialog(token,
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(title)
+                        .setMessage(message)
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(title, (dialog, which) -> {
+                            if (!maySubmitDialog(token))
+                                return;
+                            busy = true;
+                            int expected = generation;
+                            model.tunnelAdmin("sybil-run", operand, 0, outcome -> {
+                                if (!dialogs.isCurrent(token) || expected != generation
+                                        || status == null || !isAdded())
+                                    return;
+                                busy = false;
+                                status.setText(sybilOutcomeLabel(outcome));
+                                readSybil();
+                            });
+                        }));
     }
 
     private int sybilOutcomeLabel(String outcome) {
@@ -637,10 +687,12 @@ public final class RuntimeAdminFragment extends Fragment {
     }
 
     private void reviewAccess(UiDialogEpoch.Token token) {
-        if (!maySubmitDialog(token)) return;
+        if (!maySubmitDialog(token))
+            return;
         busy = true;
         model.leaseAccess("list", raw -> {
-            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            if (!dialogs.isCurrent(token) || status == null || !isAdded())
+                return;
             busy = false;
             var entries = RuntimeAdminPolicy.accessList(raw);
             if (entries == null || entries.isEmpty()) {
@@ -654,21 +706,35 @@ public final class RuntimeAdminFragment extends Fragment {
                 labels[i] = item.alias() + " · " + item.mode() + "\n"
                         + getString(R.string.lease_expiry, expiryUtc(item.expires()));
             }
-            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.lease_review)
-                    .setNegativeButton(R.string.action_cancel, null)
-                    .setItems(labels, (ignored, index) -> {
-                        if (!maySubmitDialog(token) || index < 0 || index >= entries.size()) return;
-                        var item = entries.get(index);
-                        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                                .setTitle(item.alias()).setMessage(R.string.lease_revoke_confirm)
-                                .setNegativeButton(R.string.action_cancel, null)
-                                .setPositiveButton(R.string.lease_revoke, (dialog, which) -> {
-                                    if (!maySubmitDialog(token)) return;
-                                    busy = true;
-                                    model.leaseAccess(item.ticket(), result -> policyResult(token, result));
-                                }), true);
-                    }), true);
+            showDialog(token,
+                    new MaterialAlertDialogBuilder(requireContext())
+                            .setTitle(R.string.lease_review)
+                            .setNegativeButton(R.string.action_cancel, null)
+                            .setItems(labels,
+                                    (ignored, index) -> {
+                                        if (!maySubmitDialog(token) || index < 0
+                                                || index >= entries.size())
+                                            return;
+                                        var item = entries.get(index);
+                                        showDialog(token,
+                                                new MaterialAlertDialogBuilder(requireContext())
+                                                        .setTitle(item.alias())
+                                                        .setMessage(R.string.lease_revoke_confirm)
+                                                        .setNegativeButton(
+                                                                R.string.action_cancel, null)
+                                                        .setPositiveButton(R.string.lease_revoke,
+                                                                (dialog, which) -> {
+                                                                    if (!maySubmitDialog(token))
+                                                                        return;
+                                                                    busy = true;
+                                                                    model.leaseAccess(item.ticket(),
+                                                                            result
+                                                                            -> policyResult(
+                                                                                    token, result));
+                                                                }),
+                                                true);
+                                    }),
+                    true);
         });
     }
 
@@ -682,7 +748,8 @@ public final class RuntimeAdminFragment extends Fragment {
         int request = ++pageGeneration;
         model.tunnelAdmin("list", Integer.toString(offset), 0, response -> {
             if (request != pageGeneration || expected != generation || rows == null
-                    || status == null || !isAdded()) return;
+                    || status == null || !isAdded())
+                return;
             rows.removeAllViews();
             var page = RuntimeAdminPolicy.inventory(response, offset);
             if (page == null) {
@@ -713,7 +780,9 @@ public final class RuntimeAdminFragment extends Fragment {
             rows.addView(previous);
         }
         var eligible = new java.util.ArrayList<RuntimeAdminPolicy.Entry>();
-        for (var service : page.services()) if (service.controllable()) eligible.add(service);
+        for (var service : page.services())
+            if (service.controllable())
+                eligible.add(service);
         if (!eligible.isEmpty() || !marked.isEmpty()) {
             var batch = UiFactory.button(requireContext());
             batch.setText(R.string.service_group);
@@ -738,7 +807,8 @@ public final class RuntimeAdminFragment extends Fragment {
                 case "expired" -> R.string.offline_expired;
                 default -> 0;
             };
-            if (warning != 0) label.append("\n" + getString(warning));
+            if (warning != 0)
+                label.append("\n" + getString(warning));
             if (service.postDenied() >= 0)
                 label.append("\n" + getString(R.string.service_post_denied, service.postDenied()));
             if (!service.demand().isEmpty()) {
@@ -749,7 +819,8 @@ public final class RuntimeAdminFragment extends Fragment {
                 };
                 label.append("\n" + getString(target));
             }
-            if (!service.local().isEmpty()) label.append("\n" + service.local());
+            if (!service.local().isEmpty())
+                label.append("\n" + service.local());
             row.addView(label);
             String address = RuntimeAdminPolicy.publicAddress(service);
             if (!address.isEmpty()) {
@@ -765,17 +836,20 @@ public final class RuntimeAdminFragment extends Fragment {
             if ("httpproxy".equals(service.kind())) {
                 var agents = UiFactory.button(requireContext());
                 agents.setText(R.string.service_agent);
-                agents.setOnClickListener(v -> showAgents(dialogs.token(), service.ticket(), service.name()));
+                agents.setOnClickListener(
+                        v -> showAgents(dialogs.token(), service.ticket(), service.name()));
                 row.addView(agents);
             }
             if (service.kind().matches("httpproxy|http|httpbidirserver")) {
                 var gzip = UiFactory.button(requireContext());
                 gzip.setText(R.string.service_gzip);
-                gzip.setOnClickListener(v -> showGzip(dialogs.token(), service.ticket(), service.name()));
+                gzip.setOnClickListener(
+                        v -> showGzip(dialogs.token(), service.ticket(), service.name()));
                 row.addView(gzip);
             }
             boolean backend = service.kind().matches("server|http|httpbidirserver|irc");
-            if (backend || service.kind().equals("tlsclient") || service.kind().equals("tlsircclient")) {
+            if (backend || service.kind().equals("tlsclient")
+                    || service.kind().equals("tlsircclient")) {
                 var inspect = UiFactory.button(requireContext());
                 inspect.setText(backend ? R.string.backend_tls : R.string.service_certificate);
                 inspect.setOnClickListener(v -> showCertificate(dialogs.token(), service, backend));
@@ -785,7 +859,8 @@ public final class RuntimeAdminFragment extends Fragment {
                 var open = UiFactory.button(requireContext());
                 open.setText(R.string.torrent_title);
                 open.setOnClickListener(v -> {
-                    if (getActivity() instanceof MainActivity main) main.openTransfers();
+                    if (getActivity() instanceof MainActivity main)
+                        main.openTransfers();
                 });
                 row.addView(open);
                 rows.addView(row);
@@ -826,7 +901,8 @@ public final class RuntimeAdminFragment extends Fragment {
     /** Render one public label locally, including the QR quiet zone. */
     static android.graphics.Bitmap addressCode(RuntimeAdminPolicy.Entry service) {
         String address = RuntimeAdminPolicy.publicAddress(service);
-        if (address.isEmpty()) return null;
+        if (address.isEmpty())
+            return null;
         try {
             var bits = new com.google.zxing.qrcode.QRCodeWriter().encode(
                     address, com.google.zxing.BarcodeFormat.QR_CODE, 384, 384);
@@ -835,10 +911,10 @@ public final class RuntimeAdminFragment extends Fragment {
             int[] pixels = new int[width * height];
             for (int y = 0; y < height; ++y)
                 for (int x = 0; x < width; ++x)
-                    pixels[y * width + x] = bits.get(x, y)
-                            ? android.graphics.Color.BLACK : android.graphics.Color.WHITE;
-            return android.graphics.Bitmap.createBitmap(pixels, width, height,
-                    android.graphics.Bitmap.Config.ARGB_8888);
+                    pixels[y * width + x] = bits.get(x, y) ? android.graphics.Color.BLACK
+                                                           : android.graphics.Color.WHITE;
+            return android.graphics.Bitmap.createBitmap(
+                    pixels, width, height, android.graphics.Bitmap.Config.ARGB_8888);
         } catch (com.google.zxing.WriterException | IllegalArgumentException unavailable) {
             return null;
         }
@@ -851,7 +927,8 @@ public final class RuntimeAdminFragment extends Fragment {
      * path, and callbacks keep the dialog token and view generation.
      */
     private void showAddress(UiDialogEpoch.Token token, RuntimeAdminPolicy.Entry service) {
-        if (!maySubmitDialog(token)) return;
+        if (!maySubmitDialog(token))
+            return;
         String address = RuntimeAdminPolicy.publicAddress(service);
         String ticket = service.ticket();
         if (address.isEmpty() || ticket == null || !ticket.matches("[0-9a-f]{32}")) {
@@ -880,9 +957,9 @@ public final class RuntimeAdminFragment extends Fragment {
         IdenticonView icon = new IdenticonView(requireContext());
         icon.setContentDescription(getString(R.string.identity_icon_accessibility, address));
         icon.setVisibility(View.GONE);
-        content.addView(icon, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
+        content.addView(icon,
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
         TextView iconStatus = new TextView(requireContext());
         content.addView(iconStatus);
 
@@ -902,14 +979,15 @@ public final class RuntimeAdminFragment extends Fragment {
         trust.setText(R.string.identity_art_trust_note);
         content.addView(trust);
 
-        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(service.name())
-                .setView(column.scroll())
-                .setPositiveButton(android.R.string.ok, null));
+        showDialog(token,
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(service.name())
+                        .setView(column.scroll())
+                        .setPositiveButton(android.R.string.ok, null));
 
         model.addressReview("IDENTITY-ICON service " + ticket, reply -> {
-            if (!dialogs.isCurrent(token) || expected != generation
-                    || status == null || !isAdded()) return;
+            if (!dialogs.isCurrent(token) || expected != generation || status == null || !isAdded())
+                return;
             var data = RuntimeAdminPolicy.identityIcon(reply);
             if (data == null) {
                 icon.setVisibility(View.GONE);
@@ -921,8 +999,8 @@ public final class RuntimeAdminFragment extends Fragment {
             icon.setVisibility(View.VISIBLE);
         });
         model.addressReview("IDENTITY-ART service " + ticket, reply -> {
-            if (!dialogs.isCurrent(token) || expected != generation
-                    || status == null || !isAdded()) return;
+            if (!dialogs.isCurrent(token) || expected != generation || status == null || !isAdded())
+                return;
             var data = RuntimeAdminPolicy.identityArt(reply);
             if (data == null) {
                 artStatus.setText(R.string.identity_art_unavailable);
@@ -933,12 +1011,14 @@ public final class RuntimeAdminFragment extends Fragment {
         });
     }
 
-    private void showCertificate(UiDialogEpoch.Token token, RuntimeAdminPolicy.Entry service,
-            boolean backend) {
-        if (!maySubmitDialog(token)) return;
+    private void showCertificate(
+            UiDialogEpoch.Token token, RuntimeAdminPolicy.Entry service, boolean backend) {
+        if (!maySubmitDialog(token))
+            return;
         busy = true;
         model.tunnelAdmin("certificate", service.ticket(), 0, response -> {
-            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            if (!dialogs.isCurrent(token) || status == null || !isAdded())
+                return;
             busy = false;
             if (backend) {
                 var info = RuntimeAdminPolicy.backendTLS(response);
@@ -958,14 +1038,16 @@ public final class RuntimeAdminFragment extends Fragment {
                     case "verified" -> R.string.backend_verified;
                     default -> R.string.tunnel_reload_unavailable;
                 };
-                String body = info.source().equals("off") ? getString(R.string.backend_plain)
+                String body = info.source().equals("off")
+                        ? getString(R.string.backend_plain)
                         : getString(info.source().equals("system") ? R.string.backend_system
-                                                                  : R.string.backend_private)
+                                                                   : R.string.backend_private)
                                 + "\n" + getString(label);
-                showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                        .setTitle(service.name())
-                        .setMessage(body)
-                        .setPositiveButton(android.R.string.ok, null));
+                showDialog(token,
+                        new MaterialAlertDialogBuilder(requireContext())
+                                .setTitle(service.name())
+                                .setMessage(body)
+                                .setPositiveButton(android.R.string.ok, null));
                 return;
             }
             var details = RuntimeAdminPolicy.certificate(response);
@@ -978,13 +1060,14 @@ public final class RuntimeAdminFragment extends Fragment {
                 case "soon" -> R.string.service_soon;
                 default -> R.string.service_expired;
             };
-            var inspection = new MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(service.name())
-                    .setMessage(getString(label) + "\nSHA-256\n" + details.digest())
-                    .setPositiveButton(android.R.string.ok, null);
+            var inspection =
+                    new MaterialAlertDialogBuilder(requireContext())
+                            .setTitle(service.name())
+                            .setMessage(getString(label) + "\nSHA-256\n" + details.digest())
+                            .setPositiveButton(android.R.string.ok, null);
             if (service.running()) {
-                inspection.setNeutralButton(R.string.service_renew, (dialog, which) ->
-                        previewListenerTLS(token, service));
+                inspection.setNeutralButton(R.string.service_renew,
+                        (dialog, which) -> previewListenerTLS(token, service));
             }
             showDialog(token, inspection);
         });
@@ -1000,15 +1083,17 @@ public final class RuntimeAdminFragment extends Fragment {
     }
 
     private void showAgents(UiDialogEpoch.Token token, String target, String title) {
-        if (!maySubmitDialog(token)) return;
+        if (!maySubmitDialog(token))
+            return;
         busy = true;
         model.tunnelAdmin("http-agent", target, 0, response -> {
-            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            if (!dialogs.isCurrent(token) || status == null || !isAdded())
+                return;
             busy = false;
             var state = RuntimeAdminPolicy.agentReport(response);
             if (state == null || (!target.equals("main") && !target.equals(state.ticket()))) {
-                status.setText("accepted".equals(response)
-                        ? R.string.runtime_admin_control_queued : R.string.tunnel_reload_unavailable);
+                status.setText("accepted".equals(response) ? R.string.runtime_admin_control_queued
+                                                             : R.string.tunnel_reload_unavailable);
                 return;
             }
             String[] ids = {"anonymous", "browser", "omit"};
@@ -1016,98 +1101,127 @@ public final class RuntimeAdminFragment extends Fragment {
             String[] choices = new String[6];
             for (int i = 0; i < choices.length; ++i)
                 choices[i] = (i < 3 ? "I2P" : exit) + " · " + agentLabel(ids[i % 3]);
-            String current = title + "\nI2P · " + agentLabel(state.internal())
-                    + "\n" + exit + " · " + agentLabel(state.external());
-            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(current)
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setItems(choices, (dialog, index) -> {
-                        if (!maySubmitDialog(token)) return;
-                        String edit = state.ticket() + (index < 3 ? ":i2p:" : ":exit:") + ids[index % 3];
-                        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                                .setTitle(title)
-                                .setMessage(choices[index] + "\n" + getString(R.string.agent_warning))
-                                .setNegativeButton(android.R.string.cancel, null)
-                                .setPositiveButton(android.R.string.ok, (confirmation, which) -> {
-                                    if (!maySubmitDialog(token)) return;
-                                    busy = true;
-                                    model.tunnelAdmin("http-agent", edit, 0, result -> {
-                                        if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
-                                        busy = false;
-                                        status.setText(result == null || result.isEmpty()
-                                                ? R.string.service_unknown : controlOutcomeLabel(result));
-                                        readPage(serviceOffset);
-                                    });
-                                }));
-                    }));
+            String current = title + "\nI2P · " + agentLabel(state.internal()) + "\n" + exit + " · "
+                    + agentLabel(state.external());
+            showDialog(token,
+                    new MaterialAlertDialogBuilder(requireContext())
+                            .setTitle(current)
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .setItems(choices, (dialog, index) -> {
+                                if (!maySubmitDialog(token))
+                                    return;
+                                String edit = state.ticket() + (index < 3 ? ":i2p:" : ":exit:")
+                                        + ids[index % 3];
+                                showDialog(token,
+                                        new MaterialAlertDialogBuilder(requireContext())
+                                                .setTitle(title)
+                                                .setMessage(choices[index] + "\n"
+                                                        + getString(R.string.agent_warning))
+                                                .setNegativeButton(android.R.string.cancel, null)
+                                                .setPositiveButton(android.R.string.ok, (confirmation, which) -> {
+                                                    if (!maySubmitDialog(token))
+                                                        return;
+                                                    busy = true;
+                                                    model.tunnelAdmin("http-agent", edit, 0, result -> {
+                                                        if (!dialogs.isCurrent(token)
+                                                                || status == null || !isAdded())
+                                                            return;
+                                                        busy = false;
+                                                        status.setText(
+                                                                result == null || result.isEmpty()
+                                                                        ? R.string.service_unknown
+                                                                        : controlOutcomeLabel(
+                                                                                  result));
+                                                        readPage(serviceOffset);
+                                                    });
+                                                }));
+                            }));
         });
     }
 
     private void showGzip(UiDialogEpoch.Token token, String target, String title) {
-        if (!maySubmitDialog(token)) return;
+        if (!maySubmitDialog(token))
+            return;
         busy = true;
         model.tunnelAdmin("http-gzip", target, 0, response -> {
-            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            if (!dialogs.isCurrent(token) || status == null || !isAdded())
+                return;
             busy = false;
             var state = RuntimeAdminPolicy.gzipReport(response);
             if (state == null || (!target.equals("main") && !target.equals(state.ticket()))) {
-                status.setText("accepted".equals(response)
-                        ? R.string.runtime_admin_control_queued : R.string.tunnel_reload_unavailable);
+                status.setText("accepted".equals(response) ? R.string.runtime_admin_control_queued
+                                                             : R.string.tunnel_reload_unavailable);
                 return;
             }
-            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(title)
-                    .setMessage(getString(R.string.service_gzip_bytes, state.plain(), state.encoded()))
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(state.enabled() ? R.string.service_gzip_disable : R.string.service_gzip_enable,
-                            (dialog, which) -> {
-                                if (!maySubmitDialog(token)) return;
+            showDialog(token,
+                    new MaterialAlertDialogBuilder(requireContext())
+                            .setTitle(title)
+                            .setMessage(getString(
+                                    R.string.service_gzip_bytes, state.plain(), state.encoded()))
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .setPositiveButton(state.enabled() ? R.string.service_gzip_disable
+                                                               : R.string.service_gzip_enable,
+                                    (dialog, which) -> {
+                                        if (!maySubmitDialog(token))
+                                            return;
+                                        busy = true;
+                                        String edit =
+                                                (state.enabled() ? "off:" : "on:") + state.ticket();
+                                        model.tunnelAdmin("http-gzip", edit, 0, result -> {
+                                            if (!dialogs.isCurrent(token) || status == null
+                                                    || !isAdded())
+                                                return;
+                                            busy = false;
+                                            status.setText(result == null || result.isEmpty()
+                                                            ? R.string.service_unknown
+                                                            : controlOutcomeLabel(result));
+                                            readPage(serviceOffset);
+                                        });
+                                    }));
+        });
+    }
+
+    private void previewListenerTLS(UiDialogEpoch.Token token, RuntimeAdminPolicy.Entry service) {
+        if (!maySubmitDialog(token))
+            return;
+        busy = true;
+        model.tunnelAdmin("tls-preview", service.ticket(), 0, response -> {
+            if (!dialogs.isCurrent(token) || status == null || !isAdded())
+                return;
+            busy = false;
+            var review = RuntimeAdminPolicy.listenerReview(response);
+            if (review == null) {
+                status.setText("accepted".equals(response) ? R.string.runtime_admin_control_queued
+                                                             : R.string.tunnel_reload_unavailable);
+                return;
+            }
+            showDialog(token,
+                    new MaterialAlertDialogBuilder(requireContext())
+                            .setTitle(service.name())
+                            .setMessage(getString(R.string.service_replace) + "\nSHA-256\n"
+                                    + review.digest())
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                                if (!maySubmitDialog(token))
+                                    return;
                                 busy = true;
-                                String edit = (state.enabled() ? "off:" : "on:") + state.ticket();
-                                model.tunnelAdmin("http-gzip", edit, 0, result -> {
-                                    if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+                                model.tunnelAdmin("tls-apply", review.ticket(), 0, result -> {
+                                    if (!dialogs.isCurrent(token) || status == null || !isAdded())
+                                        return;
                                     busy = false;
                                     status.setText(result == null || result.isEmpty()
-                                            ? R.string.service_unknown : controlOutcomeLabel(result));
+                                                    ? R.string.service_unknown
+                                                    : controlOutcomeLabel(result));
                                     readPage(serviceOffset);
                                 });
                             }));
         });
     }
 
-    private void previewListenerTLS(UiDialogEpoch.Token token, RuntimeAdminPolicy.Entry service) {
-        if (!maySubmitDialog(token)) return;
-        busy = true;
-        model.tunnelAdmin("tls-preview", service.ticket(), 0, response -> {
-            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
-            busy = false;
-            var review = RuntimeAdminPolicy.listenerReview(response);
-            if (review == null) {
-                status.setText("accepted".equals(response)
-                        ? R.string.runtime_admin_control_queued : R.string.tunnel_reload_unavailable);
-                return;
-            }
-            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(service.name())
-                    .setMessage(getString(R.string.service_replace) + "\nSHA-256\n" + review.digest())
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(android.R.string.ok, (dialog, which) -> {
-                        if (!maySubmitDialog(token)) return;
-                        busy = true;
-                        model.tunnelAdmin("tls-apply", review.ticket(), 0, result -> {
-                            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
-                            busy = false;
-                            status.setText(result == null || result.isEmpty()
-                                    ? R.string.service_unknown : controlOutcomeLabel(result));
-                            readPage(serviceOffset);
-                        });
-                    }));
-        });
-    }
-
-    private void chooseGroup(UiDialogEpoch.Token token,
-            java.util.List<RuntimeAdminPolicy.Entry> entries) {
-        if (!maySubmitDialog(token)) return;
+    private void chooseGroup(
+            UiDialogEpoch.Token token, java.util.List<RuntimeAdminPolicy.Entry> entries) {
+        if (!maySubmitDialog(token))
+            return;
         String[] names = new String[entries.size()];
         boolean[] selected = new boolean[entries.size()];
         for (int i = 0; i < entries.size(); ++i) {
@@ -1117,39 +1231,53 @@ public final class RuntimeAdminFragment extends Fragment {
                     getString(row.running() ? R.string.runtime_admin_state_running
                                             : R.string.runtime_admin_state_stopped));
         }
-        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.service_group)
-                .setMultiChoiceItems(names, selected, (dialog, index, checked) -> selected[index] = checked)
-                .setNeutralButton(R.string.service_keep, (dialog, which) -> {
-                    if (maySubmitDialog(token)) saveMarks(entries, selected);
-                })
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.action_continue, (dialog, which) -> {
-                    if (!maySubmitDialog(token)) return;
-                    if (!saveMarks(entries, selected)) return;
-                    var group = new java.util.ArrayList<>(marked.values());
-                    if (group.isEmpty()) {
-                        status.setText(R.string.runtime_admin_control_invalid);
-                        return;
-                    }
-                    String[] actions = {"start", "stop", "restart"};
-                    String[] labels = {getString(R.string.runtime_admin_tunnel_start),
-                            getString(R.string.runtime_admin_tunnel_stop), getString(R.string.service_restart)};
-                    showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                            .setTitle(R.string.service_group)
-                            .setItems(labels, (d, index) ->
-                                    confirmGroup(token, new RuntimeAdminPolicy.ServiceReview(group),
-                                            actions[index], labels[index]))
-                            .setNegativeButton(R.string.action_cancel, null));
-                }));
+        showDialog(token,
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(R.string.service_group)
+                        .setMultiChoiceItems(names, selected,
+                                (dialog, index, checked) -> selected[index] = checked)
+                        .setNeutralButton(R.string.service_keep,
+                                (dialog, which) -> {
+                                    if (maySubmitDialog(token))
+                                        saveMarks(entries, selected);
+                                })
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(R.string.action_continue, (dialog, which) -> {
+                            if (!maySubmitDialog(token))
+                                return;
+                            if (!saveMarks(entries, selected))
+                                return;
+                            var group = new java.util.ArrayList<>(marked.values());
+                            if (group.isEmpty()) {
+                                status.setText(R.string.runtime_admin_control_invalid);
+                                return;
+                            }
+                            String[] actions = {"start", "stop", "restart"};
+                            String[] labels = {getString(R.string.runtime_admin_tunnel_start),
+                                    getString(R.string.runtime_admin_tunnel_stop),
+                                    getString(R.string.service_restart)};
+                            showDialog(token,
+                                    new MaterialAlertDialogBuilder(requireContext())
+                                            .setTitle(R.string.service_group)
+                                            .setItems(labels,
+                                                    (d, index)
+                                                            -> confirmGroup(token,
+                                                                    new RuntimeAdminPolicy
+                                                                            .ServiceReview(group),
+                                                                    actions[index], labels[index]))
+                                            .setNegativeButton(R.string.action_cancel, null));
+                        }));
     }
 
-    private boolean saveMarks(java.util.List<RuntimeAdminPolicy.Entry> entries, boolean[] selected) {
+    private boolean saveMarks(
+            java.util.List<RuntimeAdminPolicy.Entry> entries, boolean[] selected) {
         var next = new java.util.LinkedHashMap<>(marked);
         for (int i = 0; i < selected.length; ++i) {
             var row = entries.get(i);
-            if (selected[i]) next.put(row.name(), row);
-            else next.remove(row.name());
+            if (selected[i])
+                next.put(row.name(), row);
+            else
+                next.remove(row.name());
         }
         if (next.size() > RuntimeAdminPolicy.ServiceReview.LIMIT) {
             status.setText(R.string.service_limit);
@@ -1160,9 +1288,10 @@ public final class RuntimeAdminFragment extends Fragment {
         return true;
     }
 
-    private void confirmGroup(UiDialogEpoch.Token token,
-            RuntimeAdminPolicy.ServiceReview review, String action, String title) {
-        if (!maySubmitDialog(token)) return;
+    private void confirmGroup(UiDialogEpoch.Token token, RuntimeAdminPolicy.ServiceReview review,
+            String action, String title) {
+        if (!maySubmitDialog(token))
+            return;
         var group = review.page();
         if (group.isEmpty()) {
             status.setText(R.string.runtime_admin_control_invalid);
@@ -1170,36 +1299,47 @@ public final class RuntimeAdminFragment extends Fragment {
         }
         int offset = review.results().length();
         StringBuilder summary = new StringBuilder(getString(R.string.service_group_effect));
-        summary.append('\n').append(offset + 1).append('–').append(offset + group.size())
-                .append('/').append(review.entries().size());
+        summary.append('\n')
+                .append(offset + 1)
+                .append('–')
+                .append(offset + group.size())
+                .append('/')
+                .append(review.entries().size());
         StringBuilder command = new StringBuilder(action).append(':');
         for (var item : group) {
-            if (command.charAt(command.length() - 1) != ':') command.append(',');
+            if (command.charAt(command.length() - 1) != ':')
+                command.append(',');
             command.append(item.ticket());
-            summary.append('\n').append(getString(R.string.runtime_admin_tunnel_row,
-                    item.name(), item.kind(), getString(item.running()
-                            ? R.string.runtime_admin_state_running : R.string.runtime_admin_state_stopped)));
+            summary.append('\n').append(
+                    getString(R.string.runtime_admin_tunnel_row, item.name(), item.kind(),
+                            getString(item.running() ? R.string.runtime_admin_state_running
+                                                     : R.string.runtime_admin_state_stopped)));
         }
-        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(title).setMessage(summary.toString())
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(title, (dialog, which) -> {
-                    if (!maySubmitDialog(token)) return;
-                    busy = true;
-                    marked.clear();
-                    model.tunnelAdmin("batch", command.toString(), 0, response -> {
-                        if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
-                        busy = false;
-                        readPage(serviceOffset);
-                        review.record(offset, response);
-                        showGroupResults(token, review, action, title);
-                    });
-                }));
+        showDialog(token,
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(title)
+                        .setMessage(summary.toString())
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(title, (dialog, which) -> {
+                            if (!maySubmitDialog(token))
+                                return;
+                            busy = true;
+                            marked.clear();
+                            model.tunnelAdmin("batch", command.toString(), 0, response -> {
+                                if (!dialogs.isCurrent(token) || status == null || !isAdded())
+                                    return;
+                                busy = false;
+                                readPage(serviceOffset);
+                                review.record(offset, response);
+                                showGroupResults(token, review, action, title);
+                            });
+                        }));
     }
 
     private void showGroupResults(UiDialogEpoch.Token token,
             RuntimeAdminPolicy.ServiceReview review, String action, String title) {
-        if (!maySubmitDialog(token)) return;
+        if (!maySubmitDialog(token))
+            return;
         String outcomes = review.results();
         StringBuilder results = new StringBuilder();
         for (int i = 0; i < review.entries().size(); ++i) {
@@ -1211,15 +1351,18 @@ public final class RuntimeAdminFragment extends Fragment {
                 case 'n' -> R.string.service_unsent;
                 default -> R.string.tunnel_reload_failed;
             };
-            results.append(review.entries().get(i).name()).append(" · ")
-                    .append(getString(result)).append('\n');
+            results.append(review.entries().get(i).name())
+                    .append(" · ")
+                    .append(getString(result))
+                    .append('\n');
         }
         var report = new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(title).setMessage(results.toString())
-                .setNegativeButton(android.R.string.cancel, null);
+                             .setTitle(title)
+                             .setMessage(results.toString())
+                             .setNegativeButton(android.R.string.cancel, null);
         if (!review.page().isEmpty()) {
-            report.setPositiveButton(R.string.action_continue, (dialog, which) ->
-                    confirmGroup(token, review, action, title));
+            report.setPositiveButton(R.string.action_continue,
+                    (dialog, which) -> confirmGroup(token, review, action, title));
         } else {
             report.setPositiveButton(android.R.string.ok, null);
         }
@@ -1231,14 +1374,17 @@ public final class RuntimeAdminFragment extends Fragment {
      * ticket returned by a preview is required for pages and apply, and
      * the page summary is rebuilt from typed change tokens only.
      */
-    private void reload(UiDialogEpoch.Token token, String action, int ticket,
-            boolean preview, int offset) {
-        if (!maySubmitDialog(token)) return;
+    private void reload(
+            UiDialogEpoch.Token token, String action, int ticket, boolean preview, int offset) {
+        if (!maySubmitDialog(token))
+            return;
         busy = true;
         model.tunnelAdmin(action, Integer.toString(offset), ticket, response -> {
-            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            if (!dialogs.isCurrent(token) || status == null || !isAdded())
+                return;
             busy = false;
-            if ("apply".equals(action)) refresh();
+            if ("apply".equals(action))
+                refresh();
             if ("accepted".equals(response)) {
                 status.setText(R.string.tunnel_reload_pending);
                 return;
@@ -1266,23 +1412,33 @@ public final class RuntimeAdminFragment extends Fragment {
                 message.append('\n').append(getString(label)).append(" · ").append(item.name());
             }
             var builder = new MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(preview ? R.string.tunnel_reload_preview : R.string.tunnel_reload_results)
-                    .setMessage(message.toString()).setNegativeButton(R.string.action_cancel, null);
+                                  .setTitle(preview ? R.string.tunnel_reload_preview
+                                                    : R.string.tunnel_reload_results)
+                                  .setMessage(message.toString())
+                                  .setNegativeButton(R.string.action_cancel, null);
             if (offset > 0)
-                builder.setNeutralButton(R.string.torrent_previous_page, (dialog, which) ->
-                        reload(token, "report", page.ticket(), preview, offset - 16));
+                builder.setNeutralButton(R.string.torrent_previous_page,
+                        (dialog, which)
+                                -> reload(token, "report", page.ticket(), preview, offset - 16));
             if (offset + page.rows().size() < page.total())
-                builder.setPositiveButton(R.string.torrent_next_page, (dialog, which) ->
-                        reload(token, "report", page.ticket(), preview, offset + 16));
+                builder.setPositiveButton(R.string.torrent_next_page,
+                        (dialog, which)
+                                -> reload(token, "report", page.ticket(), preview, offset + 16));
             else if (preview)
-                builder.setPositiveButton(R.string.action_reload_tunnels_config, (dialog, which) -> {
-                    if (!maySubmitDialog(token)) return;
-                    showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                            .setMessage(R.string.tunnel_reload_confirm)
-                            .setNegativeButton(R.string.action_cancel, null)
-                            .setPositiveButton(R.string.action_reload_tunnels_config, (d, w) ->
-                                    reload(token, "apply", page.ticket(), false, 0)));
-                });
+                builder.setPositiveButton(
+                        R.string.action_reload_tunnels_config, (dialog, which) -> {
+                            if (!maySubmitDialog(token))
+                                return;
+                            showDialog(token,
+                                    new MaterialAlertDialogBuilder(requireContext())
+                                            .setMessage(R.string.tunnel_reload_confirm)
+                                            .setNegativeButton(R.string.action_cancel, null)
+                                            .setPositiveButton(
+                                                    R.string.action_reload_tunnels_config,
+                                                    (d, w)
+                                                            -> reload(token, "apply", page.ticket(),
+                                                                    false, 0)));
+                        });
             showDialog(token, builder);
         });
     }
@@ -1305,7 +1461,8 @@ public final class RuntimeAdminFragment extends Fragment {
         if (!status.imported().isEmpty())
             text.append('\n').append(getString(R.string.local_su3_counts,
                     boundedInt(status.imported()), boundedInt(status.skipped())));
-        if (status.isolated()) text.append('\n').append(getString(R.string.su3_isolated));
+        if (status.isolated())
+            text.append('\n').append(getString(R.string.su3_isolated));
         reseedStatus.setText(text.toString());
     }
 
@@ -1467,15 +1624,16 @@ public final class RuntimeAdminFragment extends Fragment {
                                         return;
                                     busy = true;
                                     int expected = generation;
-                                    model.tunnelAdmin(start ? "start" : "stop", service.ticket(), 0, outcome -> {
-                                        if (expected != generation || status == null
-                                                || !isAdded()) {
-                                            return;
-                                        }
-                                        busy = false;
-                                        status.setText(tunnelOutcomeLabel(outcome));
-                                        refresh();
-                                    });
+                                    model.tunnelAdmin(start ? "start" : "stop", service.ticket(), 0,
+                                            outcome -> {
+                                                if (expected != generation || status == null
+                                                        || !isAdded()) {
+                                                    return;
+                                                }
+                                                busy = false;
+                                                status.setText(tunnelOutcomeLabel(outcome));
+                                                refresh();
+                                            });
                                 }));
     }
 
@@ -1528,17 +1686,19 @@ public final class RuntimeAdminFragment extends Fragment {
                         .setTitle(ban ? R.string.runtime_admin_ban_action
                                       : R.string.runtime_admin_unban_action)
                         .setView(layout)
-                        .setNeutralButton(R.string.runtime_admin_ban_check, (dialog, which) -> {
-                            if (!maySubmitDialog(dialogToken)) return;
-                            String hash = String.valueOf(input.getText()).trim();
-                            if (!hash.matches("[A-Za-z0-9+~/-]{43}=?")) {
-                                status.setText(R.string.runtime_admin_ban_invalid);
-                                return;
-                            }
-                            watchedBan = hash;
-                            banStatus.setText(null);
-                            readBanStatus();
-                        })
+                        .setNeutralButton(R.string.runtime_admin_ban_check,
+                                (dialog, which) -> {
+                                    if (!maySubmitDialog(dialogToken))
+                                        return;
+                                    String hash = String.valueOf(input.getText()).trim();
+                                    if (!hash.matches("[A-Za-z0-9+~/-]{43}=?")) {
+                                        status.setText(R.string.runtime_admin_ban_invalid);
+                                        return;
+                                    }
+                                    watchedBan = hash;
+                                    banStatus.setText(null);
+                                    readBanStatus();
+                                })
                         .setNegativeButton(R.string.action_cancel, null)
                         .setPositiveButton(R.string.address_book_save, (dialog, which) -> {
                             if (!maySubmitDialog(dialogToken))
@@ -1581,17 +1741,19 @@ public final class RuntimeAdminFragment extends Fragment {
                         }));
     }
 
-    private TextInputEditText profileField(LinearLayout content, int hint,
-            String value, int limit, boolean numeric) {
+    private TextInputEditText profileField(
+            LinearLayout content, int hint, String value, int limit, boolean numeric) {
         var layout = new TextInputLayout(requireContext());
         layout.setHint(getString(hint));
         var input = new TextInputEditText(layout.getContext());
         input.setSingleLine();
         input.setInputType(numeric ? android.text.InputType.TYPE_CLASS_NUMBER
-                : android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+                                   : android.text.InputType.TYPE_CLASS_TEXT
+                                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         // Keep one overflow character so validation rejects a
         // pasted name or port instead of accepting its prefix.
-        input.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(limit + 1)});
+        input.setFilters(new android.text.InputFilter[] {
+                new android.text.InputFilter.LengthFilter(limit + 1)});
         input.setText(value);
         layout.addView(input);
         content.addView(layout);
@@ -1599,14 +1761,14 @@ public final class RuntimeAdminFragment extends Fragment {
     }
 
     private void routerFilters(UiDialogEpoch.Token token) {
-        if (!maySubmitDialog(token)) return;
+        if (!maySubmitDialog(token))
+            return;
         var column = UiFactory.scrollingColumn(requireContext());
         int[] labels = {R.string.am_router_cap, R.string.am_router_sig, R.string.am_router_enc};
         String[][] options = {
                 {"all", "ff", "v4", "v6", "reachable", "family", "fast", "legacy", "modern"},
                 {"*", "7", "0", "1", "2", "3", "8", "9", "10", "11"},
-                {"*", "4", "0", "1", "5", "6", "7"}
-        };
+                {"*", "4", "0", "1", "5", "6", "7"}};
         int[] selected = new int[labels.length];
         for (int i = 0; i < labels.length; ++i) {
             int index = i;
@@ -1615,19 +1777,26 @@ public final class RuntimeAdminFragment extends Fragment {
             String initial = prefix + options[i][0];
             button.setText(initial);
             button.setOnClickListener(v -> {
-                if (!maySubmitDialog(token)) return;
+                if (!maySubmitDialog(token))
+                    return;
                 selected[index] = (selected[index] + 1) % options[index].length;
                 String next = prefix + options[index][selected[index]];
                 button.setText(next);
             });
             column.content().addView(button);
         }
-        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.am_directory_title).setView(column.scroll())
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.action_continue, (d, w) -> readRouterTypes(token,
-                        String.join(":", options[0][selected[0]], options[1][selected[1]], options[2][selected[2]]),
-                        0, "0")));
+        showDialog(token,
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(R.string.am_directory_title)
+                        .setView(column.scroll())
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(R.string.action_continue,
+                                (d, w)
+                                        -> readRouterTypes(token,
+                                                String.join(":", options[0][selected[0]],
+                                                        options[1][selected[1]],
+                                                        options[2][selected[2]]),
+                                                0, "0")));
     }
 
     /*
@@ -1635,11 +1804,14 @@ public final class RuntimeAdminFragment extends Fragment {
      * and continuation revision. A stale or malformed page clears the
      * presentation instead of mixing rows from two revisions.
      */
-    private void readRouterTypes(UiDialogEpoch.Token token, String filter, int offset, String revision) {
-        if (!maySubmitDialog(token)) return;
+    private void readRouterTypes(
+            UiDialogEpoch.Token token, String filter, int offset, String revision) {
+        if (!maySubmitDialog(token))
+            return;
         busy = true;
         model.tunnelAdmin("router-types", filter + " " + offset + " " + revision, 0, raw -> {
-            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            if (!dialogs.isCurrent(token) || status == null || !isAdded())
+                return;
             busy = false;
             var page = RuntimeAdminPolicy.routerTypes(raw, offset, revision);
             if (page == null) {
@@ -1647,18 +1819,23 @@ public final class RuntimeAdminFragment extends Fragment {
                 return;
             }
             int end = offset + page.rows().size();
-            var text = new StringBuilder(filter).append("  ").append(end).append('/').append(page.total());
-            if (page.partial()) text.append('\n').append(getString(R.string.am_directory_partial));
+            var text = new StringBuilder(filter).append("  ").append(end).append('/').append(
+                    page.total());
+            if (page.partial())
+                text.append('\n').append(getString(R.string.am_directory_partial));
             text.append('\n').append(getString(R.string.am_directory_columns));
             for (int i = 0; i < page.rows().size(); ++i)
                 text.append("\n#").append(offset + i + 1).append("  ").append(page.rows().get(i));
             var builder = new MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.am_directory_title).setMessage(text)
-                    .setNegativeButton(R.string.action_cancel, null);
-            if (offset > 0) builder.setNeutralButton(R.string.torrent_previous_page,
-                    (d, w) -> readRouterTypes(token, filter, offset - 200, page.revision()));
-            if (end < page.total()) builder.setPositiveButton(R.string.torrent_next_page,
-                    (d, w) -> readRouterTypes(token, filter, end, page.revision()));
+                                  .setTitle(R.string.am_directory_title)
+                                  .setMessage(text)
+                                  .setNegativeButton(R.string.action_cancel, null);
+            if (offset > 0)
+                builder.setNeutralButton(R.string.torrent_previous_page,
+                        (d, w) -> readRouterTypes(token, filter, offset - 200, page.revision()));
+            if (end < page.total())
+                builder.setPositiveButton(R.string.torrent_next_page,
+                        (d, w) -> readRouterTypes(token, filter, end, page.revision()));
             showDialog(token, builder);
         });
     }
@@ -1669,10 +1846,12 @@ public final class RuntimeAdminFragment extends Fragment {
      * returns to offset zero.
      */
     private void readPools(UiDialogEpoch.Token token, int offset) {
-        if (!maySubmitDialog(token)) return;
+        if (!maySubmitDialog(token))
+            return;
         busy = true;
         model.tunnelAdmin("pools", Integer.toString(offset), 0, raw -> {
-            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            if (!dialogs.isCurrent(token) || status == null || !isAdded())
+                return;
             busy = false;
             var page = RuntimeAdminPolicy.pools(raw, offset);
             if (page == null) {
@@ -1691,8 +1870,10 @@ public final class RuntimeAdminFragment extends Fragment {
                 int ordinal = offset + i + 1;
                 var item = page.rows().get(i);
                 var button = UiFactory.button(requireContext());
-                String suffix = item.editable() ? "" : "  " + getString(
-                        item.active() ? R.string.pool_readonly : R.string.pool_inactive);
+                String suffix = item.editable() ? ""
+                                                : "  "
+                                + getString(item.active() ? R.string.pool_readonly
+                                                          : R.string.pool_inactive);
                 String label = "#" + ordinal + "  " + item.shape() + suffix;
                 button.setText(label);
                 button.setEnabled(item.editable());
@@ -1700,12 +1881,15 @@ public final class RuntimeAdminFragment extends Fragment {
                 column.content().addView(button);
             }
             var builder = new MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.pool_title).setView(column.scroll())
-                    .setNegativeButton(R.string.action_cancel, null);
-            if (offset > 0) builder.setNeutralButton(R.string.torrent_previous_page,
-                    (d, w) -> readPools(token, offset - 16));
-            if (page.more()) builder.setPositiveButton(R.string.torrent_next_page,
-                    (d, w) -> readPools(token, offset + 16));
+                                  .setTitle(R.string.pool_title)
+                                  .setView(column.scroll())
+                                  .setNegativeButton(R.string.action_cancel, null);
+            if (offset > 0)
+                builder.setNeutralButton(
+                        R.string.torrent_previous_page, (d, w) -> readPools(token, offset - 16));
+            if (page.more())
+                builder.setPositiveButton(
+                        R.string.torrent_next_page, (d, w) -> readPools(token, offset + 16));
             showDialog(token, builder);
         });
     }
@@ -1716,86 +1900,120 @@ public final class RuntimeAdminFragment extends Fragment {
      * or a re-resolved index, authorizes the apply.
      */
     private void editPool(UiDialogEpoch.Token token, RuntimeAdminPolicy.Pool item, int ordinal) {
-        if (!item.editable() || !maySubmitDialog(token)) return;
+        if (!item.editable() || !maySubmitDialog(token))
+            return;
         var column = UiFactory.scrollingColumn(requireContext());
         String title = getString(R.string.pool_title) + " #" + ordinal;
-        int[] hints = {R.string.am_pool_hops_in, R.string.am_pool_hops_out,
-                R.string.am_pool_var_in, R.string.am_pool_var_out,
-                R.string.am_pool_qty_in, R.string.am_pool_qty_out};
+        int[] hints = {R.string.am_pool_hops_in, R.string.am_pool_hops_out, R.string.am_pool_var_in,
+                R.string.am_pool_var_out, R.string.am_pool_qty_in, R.string.am_pool_qty_out};
         String[] values = item.shape().split(",", -1);
         var fields = new TextInputEditText[hints.length];
         for (int i = 0; i < hints.length; ++i) {
             fields[i] = profileField(column.content(), hints[i], "", 2, true);
-            if (i == 2 || i == 3) fields[i].setInputType(android.text.InputType.TYPE_CLASS_NUMBER
-                    | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+            if (i == 2 || i == 3)
+                fields[i].setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                        | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
             fields[i].setText(values[i]);
         }
-        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(title).setView(column.scroll()).setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.action_continue, (dialog, which) -> {
-                    if (!maySubmitDialog(token)) return;
-                    for (int i = 0; i < fields.length; ++i) values[i] = String.valueOf(fields[i].getText());
-                    String shape = String.join(",", values);
-                    String operand = item.ticket() + ":" + shape;
-                    if (!RuntimeAdminPolicy.validPoolEdit(operand) || item.shape().equals(shape)) {
-                        status.setText(R.string.pool_invalid);
-                        return;
-                    }
-                    busy = true;
-                    model.tunnelAdmin("pool-preview", operand, 0, result -> {
-                        if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
-                        busy = false;
-                        if (result == null || !result.matches("[0-9a-f]{32}")) {
-                            status.setText(controlOutcomeLabel(result));
-                            return;
-                        }
-                        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                                .setTitle(title).setMessage(getString(R.string.pool_order) + "\n"
-                                        + item.shape() + "\n→ " + shape + "\n" + getString(R.string.pool_warning))
-                                .setNegativeButton(R.string.action_cancel, null)
-                                .setPositiveButton(android.R.string.ok, (d, w) -> {
-                                    if (!maySubmitDialog(token)) return;
-                                    busy = true;
-                                    model.tunnelAdmin("pool-apply", result, 0, reply -> policyResult(token, reply));
-                                }));
-                    });
-                }));
+        showDialog(token,
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(title)
+                        .setView(column.scroll())
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(R.string.action_continue, (dialog, which) -> {
+                            if (!maySubmitDialog(token))
+                                return;
+                            for (int i = 0; i < fields.length; ++i)
+                                values[i] = String.valueOf(fields[i].getText());
+                            String shape = String.join(",", values);
+                            String operand = item.ticket() + ":" + shape;
+                            if (!RuntimeAdminPolicy.validPoolEdit(operand)
+                                    || item.shape().equals(shape)) {
+                                status.setText(R.string.pool_invalid);
+                                return;
+                            }
+                            busy = true;
+                            model.tunnelAdmin("pool-preview", operand, 0, result -> {
+                                if (!dialogs.isCurrent(token) || status == null || !isAdded())
+                                    return;
+                                busy = false;
+                                if (result == null || !result.matches("[0-9a-f]{32}")) {
+                                    status.setText(controlOutcomeLabel(result));
+                                    return;
+                                }
+                                showDialog(token,
+                                        new MaterialAlertDialogBuilder(requireContext())
+                                                .setTitle(title)
+                                                .setMessage(getString(R.string.pool_order) + "\n"
+                                                        + item.shape() + "\n→ " + shape + "\n"
+                                                        + getString(R.string.pool_warning))
+                                                .setNegativeButton(R.string.action_cancel, null)
+                                                .setPositiveButton(android.R.string.ok, (d, w) -> {
+                                                    if (!maySubmitDialog(token))
+                                                        return;
+                                                    busy = true;
+                                                    model.tunnelAdmin("pool-apply", result, 0,
+                                                            reply -> policyResult(token, reply));
+                                                }));
+                            });
+                        }));
     }
 
     private void lookupProfile(UiDialogEpoch.Token token) {
-        if (!maySubmitDialog(token)) return;
+        if (!maySubmitDialog(token))
+            return;
         var column = UiFactory.scrollingColumn(requireContext());
         var label = profileField(column.content(), R.string.profile_name, "", 64, false);
-        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.profile_manage).setView(column.scroll())
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.action_continue, (dialog, selected) -> {
-                    if (!maySubmitDialog(token)) return;
-                    String name = String.valueOf(label.getText());
-                    if (!name.matches("[A-Za-z0-9_-]{1,64}")) {
-                        status.setText(R.string.runtime_admin_control_invalid);
-                        return;
-                    }
-                    busy = true;
-                    model.tunnelAdmin("profile", name, 0, response -> {
-                        if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
-                        busy = false;
-                        if ("new".equals(response)) {
-                            String[] types = {"client", "ircclient", "server", "http", "socks", "socksirc",
-                                    "httpproxy", "connectclient", "irc", "httpbidirserver", "streamrclient", "streamrserver"};
-                            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                                    .setTitle(name).setItems(types, (d, index) ->
-                                            editProfile(token, new RuntimeAdminPolicy.Managed(
-                                                    "new", 0, name, types[index], "", "", "",
-                                                    !types[index].equals("streamrclient"), false, "")))
-                                    .setNegativeButton(R.string.action_cancel, null));
-                            return;
-                        }
-                        var profile = RuntimeAdminPolicy.managed(response, false);
-                        if (profile != null && name.equals(profile.name())) editProfile(token, profile);
-                        else status.setText(R.string.runtime_admin_control_failed);
-                    });
-                }));
+        showDialog(token,
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(R.string.profile_manage)
+                        .setView(column.scroll())
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(R.string.action_continue, (dialog, selected) -> {
+                            if (!maySubmitDialog(token))
+                                return;
+                            String name = String.valueOf(label.getText());
+                            if (!name.matches("[A-Za-z0-9_-]{1,64}")) {
+                                status.setText(R.string.runtime_admin_control_invalid);
+                                return;
+                            }
+                            busy = true;
+                            model.tunnelAdmin("profile", name, 0, response -> {
+                                if (!dialogs.isCurrent(token) || status == null || !isAdded())
+                                    return;
+                                busy = false;
+                                if ("new".equals(response)) {
+                                    String[] types = {"client", "ircclient", "server", "http",
+                                            "socks", "socksirc", "httpproxy", "connectclient",
+                                            "irc", "httpbidirserver", "streamrclient",
+                                            "streamrserver"};
+                                    showDialog(token,
+                                            new MaterialAlertDialogBuilder(requireContext())
+                                                    .setTitle(name)
+                                                    .setItems(types,
+                                                            (d, index)
+                                                                    -> editProfile(token,
+                                                                            new RuntimeAdminPolicy.Managed(
+                                                                                    "new", 0, name,
+                                                                                    types[index],
+                                                                                    "", "", "",
+                                                                                    !types[index].equals(
+                                                                                            "stream"
+                                                                                            + "rcli"
+                                                                                            + "en"
+                                                                                            + "t"),
+                                                                                    false, "")))
+                                                    .setNegativeButton(
+                                                            R.string.action_cancel, null));
+                                    return;
+                                }
+                                var profile = RuntimeAdminPolicy.managed(response, false);
+                                if (profile != null && name.equals(profile.name()))
+                                    editProfile(token, profile);
+                                else
+                                    status.setText(R.string.runtime_admin_control_failed);
+                            });
+                        }));
     }
 
     /*
@@ -1805,7 +2023,8 @@ public final class RuntimeAdminFragment extends Fragment {
      * authorization.
      */
     private void editProfile(UiDialogEpoch.Token token, RuntimeAdminPolicy.Managed item) {
-        if (!maySubmitDialog(token)) return;
+        if (!maySubmitDialog(token))
+            return;
         boolean server = item.kind().matches("server|http|irc|httpbidirserver|streamrserver");
         boolean proxy = item.kind().matches("socks|socksirc|httpproxy|connectclient");
         boolean stream = item.kind().startsWith("streamr");
@@ -1813,9 +2032,11 @@ public final class RuntimeAdminFragment extends Fragment {
         var column = UiFactory.scrollingColumn(requireContext());
         var content = column.content();
         var local = profileField(content, R.string.profile_local, item.local(), 5, true);
-        var remote = proxy ? null : profileField(content, R.string.profile_remote, item.remote(), 5, true);
-        var destination = server || proxy ? null : profileField(content, R.string.profile_destination,
-                item.destination(), 255, false);
+        var remote = proxy ? null
+                           : profileField(content, R.string.profile_remote, item.remote(), 5, true);
+        var destination = server || proxy ? null
+                                          : profileField(content, R.string.profile_destination,
+                                                    item.destination(), 255, false);
         var dedicated = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
         dedicated.setText(R.string.profile_dedicated);
         dedicated.setChecked(item.dedicated());
@@ -1826,73 +2047,106 @@ public final class RuntimeAdminFragment extends Fragment {
         start.setChecked(item.start());
         content.addView(start);
         String[] base = item.policy().isEmpty()
-                ? new String[]{stream ? "1" : "64", "3", "3", "5", "5", "0", "off"}
+                ? new String[] {stream ? "1" : "64", "3", "3", "5", "5", "0", "off"}
                 : item.policy().split("\\|");
         boolean publish = server && !stream;
         boolean clientIdle = !server && !stream;
         String[] policy = publish && base.length == 7
                 ? (String.join("|", base) + "|6|0|60|1200|0|-").split("\\|")
-                : clientIdle && base.length == 7 ? (String.join("|", base) + "|0|0").split("\\|") : base;
-        int[] hints = {R.string.profile_sessions, R.string.am_pool_hops_in, R.string.am_pool_hops_out,
-                R.string.am_pool_qty_in, R.string.am_pool_qty_out, R.string.profile_aux, R.string.profile_tls,
+                : clientIdle && base.length == 7 ? (String.join("|", base) + "|0|0").split("\\|")
+                                                 : base;
+        int[] hints = {R.string.profile_sessions, R.string.am_pool_hops_in,
+                R.string.am_pool_hops_out, R.string.am_pool_qty_in, R.string.am_pool_qty_out,
+                R.string.profile_aux, R.string.profile_tls,
                 clientIdle ? R.string.profile_reduce : R.string.profile_total_posts,
-                clientIdle ? R.string.profile_suspend : R.string.profile_peer_posts, R.string.profile_window,
-                R.string.profile_ban, R.string.profile_total_ban, R.string.profile_records};
+                clientIdle ? R.string.profile_suspend : R.string.profile_peer_posts,
+                R.string.profile_window, R.string.profile_ban, R.string.profile_total_ban,
+                R.string.profile_records};
         var extra = new TextInputEditText[hints.length];
         for (int i = 0; i < hints.length; i++) {
             if (i >= policy.length || i == 5 && !auxiliary || i == 6 && (proxy || stream)
-                    || i >= 7 && i < 12 && !clientIdle && !item.kind().startsWith("http")) continue;
-            extra[i] = profileField(content, hints[i], policy[i], i == 12 ? 640 : i == 6 ? 8 : 5, i != 6 && i != 12);
+                    || i >= 7 && i < 12 && !clientIdle && !item.kind().startsWith("http"))
+                continue;
+            extra[i] = profileField(content, hints[i], policy[i],
+                    i == 12 ? 640
+                            : i == 6 ? 8
+                                     : 5,
+                    i != 6 && i != 12);
         }
-        var builder = new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(item.name() + " · " + item.kind()).setView(column.scroll())
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.action_continue, (dialog, selected) -> {
-                    if (!maySubmitDialog(token)) return;
-                    for (int i = 0; i < hints.length; i++)
-                        if (extra[i] != null) policy[i] = String.valueOf(extra[i].getText());
-                    var draft = new RuntimeAdminPolicy.Managed(item.id(), item.revision(),
-                            item.name(), item.kind(), String.valueOf(local.getText()),
-                            remote == null ? "0" : String.valueOf(remote.getText()),
-                            destination == null ? "-" : String.valueOf(destination.getText()),
-                            dedicated.isChecked(), start.isChecked(), String.join("|", policy));
-                    if (RuntimeAdminPolicy.managed(draft.encode(), true) == null)
-                        status.setText(R.string.runtime_admin_control_invalid);
-                    else confirmProfile(token, draft, false);
-                });
-        if (item.revision() > 0) builder.setNeutralButton(R.string.tunnel_reload_remove,
-                (dialog, selected) -> confirmProfile(token, item, true));
+        var builder =
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(item.name() + " · " + item.kind())
+                        .setView(column.scroll())
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(R.string.action_continue, (dialog, selected) -> {
+                            if (!maySubmitDialog(token))
+                                return;
+                            for (int i = 0; i < hints.length; i++)
+                                if (extra[i] != null)
+                                    policy[i] = String.valueOf(extra[i].getText());
+                            var draft = new RuntimeAdminPolicy.Managed(item.id(), item.revision(),
+                                    item.name(), item.kind(), String.valueOf(local.getText()),
+                                    remote == null ? "0" : String.valueOf(remote.getText()),
+                                    destination == null ? "-"
+                                                        : String.valueOf(destination.getText()),
+                                    dedicated.isChecked(), start.isChecked(),
+                                    String.join("|", policy));
+                            if (RuntimeAdminPolicy.managed(draft.encode(), true) == null)
+                                status.setText(R.string.runtime_admin_control_invalid);
+                            else
+                                confirmProfile(token, draft, false);
+                        });
+        if (item.revision() > 0)
+            builder.setNeutralButton(R.string.tunnel_reload_remove,
+                    (dialog, selected) -> confirmProfile(token, item, true));
         showDialog(token, builder);
     }
 
-    private void confirmProfile(UiDialogEpoch.Token token, RuntimeAdminPolicy.Managed item,
-            boolean retire) {
-        if (!maySubmitDialog(token)) return;
-        String summary = item.kind() + " · #" + item.revision()
-                + "\n127.0.0.1:" + item.local() + " ↔ " + item.destination() + ":" + item.remote()
-                + "\n" + getString(R.string.profile_dedicated) + " · "
-                + getString(item.dedicated() ? R.string.value_yes : R.string.value_no)
-                + "\n" + getString(R.string.profile_start) + " · "
+    private void confirmProfile(
+            UiDialogEpoch.Token token, RuntimeAdminPolicy.Managed item, boolean retire) {
+        if (!maySubmitDialog(token))
+            return;
+        String summary = item.kind() + " · #" + item.revision() + "\n127.0.0.1:" + item.local()
+                + " ↔ " + item.destination() + ":" + item.remote() + "\n"
+                + getString(R.string.profile_dedicated) + " · "
+                + getString(item.dedicated() ? R.string.value_yes : R.string.value_no) + "\n"
+                + getString(R.string.profile_start) + " · "
                 + getString(item.start() ? R.string.value_yes : R.string.value_no)
-                + (item.policy().isEmpty() ? "" : "\n" + getString(R.string.profile_policy) + "\n" + item.policy())
-                + (!retire && item.encode().startsWith("v3|") ? "\n" + getString(R.string.profile_visibility) : "")
-                + "\n\n" + getString(retire ? R.string.profile_retain : item.kind().matches("server|http|irc|httpbidirserver|streamr.*")
-                        ? R.string.profile_publish : R.string.profile_client);
-        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(item.name()).setMessage(summary)
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(retire ? R.string.tunnel_reload_remove : R.string.address_book_save,
-                        (dialog, selected) -> {
-                            if (!maySubmitDialog(token)) return;
-                            busy = true;
-                            model.tunnelAdmin(retire ? "retire" : "save", item.encode(), 0, result -> {
-                                if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
-                                busy = false;
-                                status.setText("ok".equals(result) && !retire
-                                        ? R.string.profile_saved : controlOutcomeLabel(result));
-                                if (retire) refresh();
-                            });
-                        }));
+                + (item.policy().isEmpty()
+                                ? ""
+                                : "\n" + getString(R.string.profile_policy) + "\n" + item.policy())
+                + (!retire && item.encode().startsWith("v3|")
+                                ? "\n" + getString(R.string.profile_visibility)
+                                : "")
+                + "\n\n"
+                + getString(retire ? R.string.profile_retain
+                                : item.kind().matches("server|http|irc|httpbidirserver|streamr.*")
+                                ? R.string.profile_publish
+                                : R.string.profile_client);
+        showDialog(token,
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(item.name())
+                        .setMessage(summary)
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(
+                                retire ? R.string.tunnel_reload_remove : R.string.address_book_save,
+                                (dialog, selected) -> {
+                                    if (!maySubmitDialog(token))
+                                        return;
+                                    busy = true;
+                                    model.tunnelAdmin(retire ? "retire" : "save", item.encode(), 0,
+                                            result -> {
+                                                if (!dialogs.isCurrent(token) || status == null
+                                                        || !isAdded())
+                                                    return;
+                                                busy = false;
+                                                status.setText("ok".equals(result) && !retire
+                                                                ? R.string.profile_saved
+                                                                : controlOutcomeLabel(result));
+                                                if (retire)
+                                                    refresh();
+                                            });
+                                }));
     }
 
     private boolean maySubmitDialog(UiDialogEpoch.Token token) {
@@ -1909,13 +2163,15 @@ public final class RuntimeAdminFragment extends Fragment {
      * it. Sensitive detail dialogs (lease tickets and similar) carry
      * FLAG_SECURE; replacement or teardown dismisses the prior window.
      */
-    private void showDialog(UiDialogEpoch.Token token, MaterialAlertDialogBuilder builder, boolean privateDetail) {
+    private void showDialog(
+            UiDialogEpoch.Token token, MaterialAlertDialogBuilder builder, boolean privateDetail) {
         if (!maySubmitDialog(token))
             return;
         var dialog = builder.create();
         if (privateDetail) {
             var window = dialog.getWindow();
-            if (window == null) return;
+            if (window == null)
+                return;
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         }
         var registration = dialogs.replace(token, dialog::dismiss);

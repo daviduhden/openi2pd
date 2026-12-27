@@ -81,28 +81,32 @@ public class AboutFragment extends Fragment {
         dataDirectory.setText(dataDirectory(context));
         license.setText(R.string.about_license_summary);
         var model = new androidx.lifecycle.ViewModelProvider(requireActivity())
-                .get(RouterViewModel.class);
+                            .get(RouterViewModel.class);
         TextView trust = view.findViewById(R.id.text_trust);
         TextView family = view.findViewById(R.id.button_family);
         model.getServiceConnected().observe(getViewLifecycleOwner(), connected -> {
             dialogs.retireView();
             family.setVisibility(View.GONE);
             trust.setText(R.string.value_unknown);
-            if (!Boolean.TRUE.equals(connected)) return;
+            if (!Boolean.TRUE.equals(connected))
+                return;
             dialogs.openView();
             var token = dialogs.token();
             model.addressReview("TRUST", raw -> {
-                if (!dialogs.isCurrent(token) || !isAdded() || getView() != view) return;
+                if (!dialogs.isCurrent(token) || !isAdded() || getView() != view)
+                    return;
                 bindFamily(model, family, token, TrustSummary.savedMembership(raw));
                 String member = TrustSummary.membership(raw);
                 String label = member == null ? getString(R.string.value_unknown)
-                        : member.equals("-") ? getString(R.string.about_membership_none)
+                        : member.equals("-")
+                        ? getString(R.string.about_membership_none)
                         : getString(R.string.about_membership_verified, member);
                 trust.setText(getString(R.string.about_trust_summary, label,
                         trustLine(R.string.about_family, raw, "family"),
                         trustLine(R.string.about_reseed, raw, "reseed")));
                 int regions = TrustSummary.regionCount(raw);
-                if (regions > 0) trust.append("\n" + getString(R.string.about_regions) + " " + regions);
+                if (regions > 0)
+                    trust.append("\n" + getString(R.string.about_regions) + " " + regions);
             });
         });
 
@@ -112,7 +116,8 @@ public class AboutFragment extends Fragment {
                 .setOnClickListener(ignored -> openUrl(getString(R.string.license_url)));
     }
 
-    private void bindFamily(RouterViewModel model, TextView button, UiDialogEpoch.Token token, String before) {
+    private void bindFamily(
+            RouterViewModel model, TextView button, UiDialogEpoch.Token token, String before) {
         if (before == null) {
             button.setVisibility(View.GONE);
             return;
@@ -121,7 +126,8 @@ public class AboutFragment extends Fragment {
         button.setEnabled(true);
         button.setText(getString(R.string.about_family_next, before));
         button.setOnClickListener(v -> {
-            if (!dialogs.maySubmit(token, isAdded(), !button.isEnabled())) return;
+            if (!dialogs.maySubmit(token, isAdded(), !button.isEnabled()))
+                return;
             var column = UiFactory.scrollingColumn(requireContext());
             var box = new TextInputLayout(requireContext());
             box.setHint(getString(R.string.about_family_name));
@@ -129,26 +135,37 @@ public class AboutFragment extends Fragment {
             field.setSingleLine(true);
             // Keep one over-limit character so truncation cannot
             // turn an invalid name into a different valid name.
-            field.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(33) });
+            field.setFilters(
+                    new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(33)});
             field.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                     | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
             box.addView(field);
             column.content().addView(box);
             var prompt = new MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(getString(R.string.about_family_next, before)).setView(column.scroll())
-                    .setNegativeButton(R.string.action_cancel, null)
-                    .setPositiveButton(R.string.plan_review, (source, which) -> {
-                        if (!dialogs.maySubmit(token, isAdded(), !button.isEnabled())) return;
-                        var after = String.valueOf(field.getText());
-                        if (!TrustSummary.validLabel(after) || after.equals(before)) {
-                            Toast.makeText(requireContext(), R.string.about_family_invalid, Toast.LENGTH_LONG).show();
-                            return;
-                        }
-                        confirmFamily(model, button, token, before, after);
-                    }).create();
+                                 .setTitle(getString(R.string.about_family_next, before))
+                                 .setView(column.scroll())
+                                 .setNegativeButton(R.string.action_cancel, null)
+                                 .setPositiveButton(R.string.plan_review,
+                                         (source, which) -> {
+                                             if (!dialogs.maySubmit(
+                                                         token, isAdded(), !button.isEnabled()))
+                                                 return;
+                                             var after = String.valueOf(field.getText());
+                                             if (!TrustSummary.validLabel(after)
+                                                     || after.equals(before)) {
+                                                 Toast.makeText(requireContext(),
+                                                              R.string.about_family_invalid,
+                                                              Toast.LENGTH_LONG)
+                                                         .show();
+                                                 return;
+                                             }
+                                             confirmFamily(model, button, token, before, after);
+                                         })
+                                 .create();
             var registration = dialogs.replace(token, prompt::dismiss);
-            if (registration == null) return;
+            if (registration == null)
+                return;
             prompt.setOnDismissListener(ignored -> dialogs.dismissed(registration));
             prompt.show();
         });
@@ -156,27 +173,41 @@ public class AboutFragment extends Fragment {
 
     private void confirmFamily(RouterViewModel model, TextView button, UiDialogEpoch.Token token,
             String before, String after) {
-        var confirm = new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.plan_review)
-                .setMessage(getString(R.string.about_family_confirm, before, after))
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.plan_save, (source, which) -> {
-                    if (!dialogs.maySubmit(token, isAdded(), !button.isEnabled())) return;
-                    button.setEnabled(false);
-                    model.addressReview("ADMIN FAMILY-SAVE " + before + " " + after, result -> {
-                        if (!dialogs.isCurrent(token) || !isAdded()) return;
-                        model.addressReview("TRUST", raw -> {
-                            if (!dialogs.isCurrent(token) || !isAdded()) return;
-                            String saved = TrustSummary.savedMembership(raw);
-                            bindFamily(model, button, token, saved);
-                            boolean ok = result != null && result.contains("result=ok\n") && after.equals(saved);
-                            Toast.makeText(requireContext(), ok ? R.string.plan_saved : R.string.plan_fail,
-                                    Toast.LENGTH_LONG).show();
-                        });
-                    });
-                }).create();
+        var confirm =
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(R.string.plan_review)
+                        .setMessage(getString(R.string.about_family_confirm, before, after))
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(R.string.plan_save,
+                                (source, which) -> {
+                                    if (!dialogs.maySubmit(token, isAdded(), !button.isEnabled()))
+                                        return;
+                                    button.setEnabled(false);
+                                    model.addressReview(
+                                            "ADMIN FAMILY-SAVE " + before + " " + after, result -> {
+                                                if (!dialogs.isCurrent(token) || !isAdded())
+                                                    return;
+                                                model.addressReview("TRUST", raw -> {
+                                                    if (!dialogs.isCurrent(token) || !isAdded())
+                                                        return;
+                                                    String saved =
+                                                            TrustSummary.savedMembership(raw);
+                                                    bindFamily(model, button, token, saved);
+                                                    boolean ok = result != null
+                                                            && result.contains("result=ok\n")
+                                                            && after.equals(saved);
+                                                    Toast.makeText(requireContext(),
+                                                                 ok ? R.string.plan_saved
+                                                                    : R.string.plan_fail,
+                                                                 Toast.LENGTH_LONG)
+                                                            .show();
+                                                });
+                                            });
+                                })
+                        .create();
         var registration = dialogs.replace(token, confirm::dismiss);
-        if (registration == null) return;
+        if (registration == null)
+            return;
         confirm.setOnDismissListener(ignored -> dialogs.dismissed(registration));
         confirm.show();
     }
@@ -185,9 +216,10 @@ public class AboutFragment extends Fragment {
     private String trustLine(int purpose, String raw, String prefix) {
         var summary = TrustSummary.parse(raw, prefix);
         String status = summary == null ? getString(R.string.value_unknown)
-                : !summary.attempted() ? getString(R.string.about_trust_unloaded)
+                : !summary.attempted()
+                ? getString(R.string.about_trust_unloaded)
                 : getString(R.string.about_trust_counts, summary.loaded(), summary.rejected(),
-                        summary.revoked(), summary.warnings())
+                          summary.revoked(), summary.warnings())
                         + (summary.complete() ? "" : " " + getString(R.string.about_trust_failed));
         return getString(purpose) + " · " + status;
     }

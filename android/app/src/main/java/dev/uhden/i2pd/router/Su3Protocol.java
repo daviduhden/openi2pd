@@ -28,7 +28,8 @@ final class Su3Protocol {
     private static final int HEADER = 16;
     static final byte[] EMPTY = new byte[0];
 
-    private Su3Protocol() {}
+    private Su3Protocol() {
+    }
 
     interface Parser {
         byte[][] parse(byte[] signer, byte[] key, byte[] archive, boolean fresh);
@@ -39,11 +40,13 @@ final class Su3Protocol {
     }
 
     private static void require(boolean valid) {
-        if (!valid) throw new IllegalArgumentException();
+        if (!valid)
+            throw new IllegalArgumentException();
     }
 
     private static boolean valid(int signer, int key, int archive) {
-        return signer > 0 && signer <= 255 && key > 0 && key <= 1024 && archive > 0 && archive <= ARCHIVE;
+        return signer > 0 && signer <= 255 && key > 0 && key <= 1024 && archive > 0
+                && archive <= ARCHIVE;
     }
 
     /**
@@ -76,57 +79,67 @@ final class Su3Protocol {
 
         byte[] step(long epoch, int op, int index, byte[] data, Parser parser) {
             try {
-                require(op != 0 && op == expected && epoch > 0 && (op == HELLO || epoch == generation));
+                require(op != 0 && op == expected && epoch > 0
+                        && (op == HELLO || epoch == generation));
                 require(data != null && data.length <= BLOCK);
-                if (op != BEGIN && op != CHUNK) require(data.length == 0);
-                if (op != CHUNK && op != NEXT && op != FINISH) require(index == 0);
+                if (op != BEGIN && op != CHUNK)
+                    require(data.length == 0);
+                if (op != CHUNK && op != NEXT && op != FINISH)
+                    require(index == 0);
                 byte[] result = EMPTY;
                 switch (op) {
-                    case HELLO -> {
-                        generation = epoch;
-                        expected = BEGIN;
-                    }
-                    case BEGIN -> {
-                        var input = ByteBuffer.wrap(data);
-                        int size = input.getInt(), target = input.getInt(), length = input.getInt();
-                        byte flag = input.get();
-                        require(valid(target, length, size) && (flag == 0 || flag == 1)
-                                && input.remaining() == target + length);
-                        signer = new byte[target];
-                        key = new byte[length];
-                        input.get(signer).get(key);
-                        archive = new byte[size];
-                        fresh = flag == 1;
-                        expected = CHUNK;
-                    }
-                    case CHUNK -> {
-                        require(index == offset && data.length == Math.min(BLOCK, archive.length - offset));
-                        System.arraycopy(data, 0, archive, offset, data.length);
-                        offset += data.length;
-                        if (offset == archive.length) expected = EXTRACT;
-                    }
-                    case EXTRACT -> {
-                        records = parser.parse(signer, key, archive, fresh);
-                        signer = key = archive = null;
-                        require(records != null && records.length <= COUNT);
-                        for (byte[] record : records)
-                            require(record != null && record.length > 0 && record.length <= RECORD);
-                        result = ByteBuffer.allocate(4).putInt(records.length).array();
-                        expected = records.length == 0 ? FINISH : NEXT;
-                    }
-                    case NEXT -> {
-                        require(index == position);
-                        result = records[position++];
-                        if (position == records.length) expected = FINISH;
-                    }
-                    case FINISH -> {
-                        require(index == position && position == records.length);
-                        retire();
-                    }
-                    default -> throw new IllegalArgumentException();
+                case HELLO -> {
+                    generation = epoch;
+                    expected = BEGIN;
                 }
-                return ByteBuffer.allocate(HEADER + result.length).putLong(epoch).putInt(op)
-                        .putInt(index).put(result).array();
+                case BEGIN -> {
+                    var input = ByteBuffer.wrap(data);
+                    int size = input.getInt(), target = input.getInt(), length = input.getInt();
+                    byte flag = input.get();
+                    require(valid(target, length, size) && (flag == 0 || flag == 1)
+                            && input.remaining() == target + length);
+                    signer = new byte[target];
+                    key = new byte[length];
+                    input.get(signer).get(key);
+                    archive = new byte[size];
+                    fresh = flag == 1;
+                    expected = CHUNK;
+                }
+                case CHUNK -> {
+                    require(index == offset
+                            && data.length == Math.min(BLOCK, archive.length - offset));
+                    System.arraycopy(data, 0, archive, offset, data.length);
+                    offset += data.length;
+                    if (offset == archive.length)
+                        expected = EXTRACT;
+                }
+                case EXTRACT -> {
+                    records = parser.parse(signer, key, archive, fresh);
+                    signer = key = archive = null;
+                    require(records != null && records.length <= COUNT);
+                    for (byte[] record : records)
+                        require(record != null && record.length > 0 && record.length <= RECORD);
+                    result = ByteBuffer.allocate(4).putInt(records.length).array();
+                    expected = records.length == 0 ? FINISH : NEXT;
+                }
+                case NEXT -> {
+                    require(index == position);
+                    result = records[position++];
+                    if (position == records.length)
+                        expected = FINISH;
+                }
+                case FINISH -> {
+                    require(index == position && position == records.length);
+                    retire();
+                }
+                default -> throw new IllegalArgumentException();
+                }
+                return ByteBuffer.allocate(HEADER + result.length)
+                        .putLong(epoch)
+                        .putInt(op)
+                        .putInt(index)
+                        .put(result)
+                        .array();
             } catch (RuntimeException | LinkageError failure) {
                 retire();
                 return EMPTY;
@@ -169,14 +182,23 @@ final class Su3Protocol {
             call(HELLO, 0, EMPTY);
         }
 
-        byte[][] extract(byte[] signer, byte[] key, byte[] archive, boolean fresh) throws Exception {
+        byte[][] extract(byte[] signer, byte[] key, byte[] archive, boolean fresh)
+                throws Exception {
             require(signer != null && key != null && archive != null);
             require(valid(signer.length, key.length, archive.length));
-            call(BEGIN, 0, ByteBuffer.allocate(13 + signer.length + key.length)
-                    .putInt(archive.length).putInt(signer.length).putInt(key.length)
-                    .put((byte) (fresh ? 1 : 0)).put(signer).put(key).array());
+            call(BEGIN, 0,
+                    ByteBuffer.allocate(13 + signer.length + key.length)
+                            .putInt(archive.length)
+                            .putInt(signer.length)
+                            .putInt(key.length)
+                            .put((byte) (fresh ? 1 : 0))
+                            .put(signer)
+                            .put(key)
+                            .array());
             for (int offset = 0; offset < archive.length; offset += BLOCK)
-                call(CHUNK, offset, Arrays.copyOfRange(archive, offset, Math.min(archive.length, offset + BLOCK)));
+                call(CHUNK, offset,
+                        Arrays.copyOfRange(
+                                archive, offset, Math.min(archive.length, offset + BLOCK)));
             int count = ByteBuffer.wrap(call(EXTRACT, 0, EMPTY)).getInt();
             require(count >= 0 && count <= COUNT);
             byte[][] records = new byte[count][];

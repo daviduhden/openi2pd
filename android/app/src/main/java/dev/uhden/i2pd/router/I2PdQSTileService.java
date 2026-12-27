@@ -85,8 +85,8 @@ public class I2PdQSTileService extends TileService {
             return;
         }
         try {
-            TileService.requestListeningState(context,
-                    new ComponentName(context, I2PdQSTileService.class));
+            TileService.requestListeningState(
+                    context, new ComponentName(context, I2PdQSTileService.class));
         } catch (RuntimeException ignored) {
             // A device without quick-settings support need not fail the
             // service transition.
@@ -104,7 +104,8 @@ public class I2PdQSTileService extends TileService {
             tile.setLabel(localized.getString(R.string.app_name));
             tile.setContentDescription(localized.getString(R.string.tile_state_format,
                     localized.getString(R.string.app_name),
-                    localized.getString(running ? R.string.value_running : R.string.value_stopped)));
+                    localized.getString(
+                            running ? R.string.value_running : R.string.value_stopped)));
             tile.updateTile();
         } catch (RuntimeException e) {
             Log.w(TAG, "unable to update tile", e);

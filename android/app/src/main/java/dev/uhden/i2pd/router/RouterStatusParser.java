@@ -121,8 +121,9 @@ final class RouterStatusParser {
                 default -> i < 4 ? "queue." + i : "metric." + (i - 4);
             });
             String pattern = i == 23 ? "[1-9][0-9]{0,18}"
-                    : i == 22 ? "(10|[0-9])(/(10|[0-9])){5}"
-                    : i >= 19 ? "[0-9]{1,20}(/[0-9]{1,20}){7}" : "[0-9/]+";
+                    : i == 22        ? "(10|[0-9])(/(10|[0-9])){5}"
+                    : i >= 19        ? "[0-9]{1,20}(/[0-9]{1,20}){7}"
+                                     : "[0-9/]+";
             metrics.add(row != null && row.length() <= 168 && row.matches(pattern) ? row : "-");
         }
         appendClockRows(values, metrics);
@@ -130,14 +131,17 @@ final class RouterStatusParser {
                 uptime, peers, routers, inbound, outbound, transit, reseeding, ntcp2, ssu2, inRate,
                 outRate, inRate15, outRate15, totalIn, totalOut, totalTransit, addresses,
                 services == null ? ServiceStates.NONE : services, graceRemainingMillis, errorText,
-                startResult, values.containsKey("rates4") && values.containsKey("rates5")
+                startResult,
+                values.containsKey("rates4") && values.containsKey("rates5")
                         ? java.util.Arrays.asList(values.get("rates1"), values.get("rates2"),
-                                values.get("rates3"), values.get("rates4"), values.get("rates5"))
-                        : java.util.Arrays.asList(values.get("rates1"), values.get("rates2"), values.get("rates3")),
-                metrics, intValue(values.get("queue.stalled"), 0, false),
-                values.get("hybrid"), intValue(values.get("progress.stalled"), 0, false),
+                                  values.get("rates3"), values.get("rates4"), values.get("rates5"))
+                        : java.util.Arrays.asList(
+                                  values.get("rates1"), values.get("rates2"), values.get("rates3")),
+                metrics, intValue(values.get("queue.stalled"), 0, false), values.get("hybrid"),
+                intValue(values.get("progress.stalled"), 0, false),
                 intValue(values.get("memory.pressure"), 0, false),
-                "1".equals(values.get("diversity.warning")), values.get("events"), values.get("reachability"));
+                "1".equals(values.get("diversity.warning")), values.get("events"),
+                values.get("reachability"));
     }
 
     /** Decode a complete native event snapshot, rejecting gaps and arbitrary labels. */
@@ -149,25 +153,32 @@ final class RouterStatusParser {
     static List<LogEntry> parseEvents(String text, long floor, String filter) {
         String[] criteria = filter.split("@", 2);
         long since = criteria.length == 2 ? longValue(criteria[1], -1) : 0;
-        if (since < 0) return java.util.Collections.emptyList();
-        if (text == null || text.isEmpty() || text.length() > 3072) return java.util.Collections.emptyList();
+        if (since < 0)
+            return java.util.Collections.emptyList();
+        if (text == null || text.isEmpty() || text.length() > 3072)
+            return java.util.Collections.emptyList();
         String[] rows = text.split(",", 33);
-        if (rows.length > 32) return java.util.Collections.emptyList();
+        if (rows.length > 32)
+            return java.util.Collections.emptyList();
         List<LogEntry> result = new java.util.ArrayList<>();
         long last = 0;
         for (String row : rows) {
-            if (!row.matches("[0-9]{1,19}/[0-9]{1,19}/[0-9]{1,12}/(START|STOP|IPv4|IPv6|ONLINE)/[0-9]{1,3}/[0-9]{1,3}")) {
+            if (!row.matches("[0-9]{1,19}/[0-9]{1,19}/[0-9]{1,12}/(START|STOP|IPv4|IPv6|ONLINE)/"
+                        + "[0-9]{1,3}/[0-9]{1,3}")) {
                 return java.util.Collections.emptyList();
             }
             String[] parts = row.split("/", 6);
             long id = longValue(parts[0], 0);
-            if (id <= 0 || (last != 0 && id != last + 1)) return java.util.Collections.emptyList();
+            if (id <= 0 || (last != 0 && id != last + 1))
+                return java.util.Collections.emptyList();
             last = id;
             long observed = longValue(parts[2], 0);
             if (id <= floor || observed < since
-                    || (!criteria[0].isEmpty() && !parts[3].equalsIgnoreCase(criteria[0]))) continue;
+                    || (!criteria[0].isEmpty() && !parts[3].equalsIgnoreCase(criteria[0])))
+                continue;
             result.add(new LogEntry(id, observed, "info",
-                    "#" + id + " G" + parts[1] + " " + parts[3] + " " + parts[4] + " → " + parts[5]));
+                    "#" + id + " G" + parts[1] + " " + parts[3] + " " + parts[4] + " → "
+                            + parts[5]));
         }
         return result;
     }
@@ -263,37 +274,48 @@ final class RouterStatusParser {
     }
 
     private static Long parseClockOffset(String raw) {
-        if (raw == null) return null;
+        if (raw == null)
+            return null;
         String value = raw.trim();
-        if (value.isEmpty() || "-".equals(value) || "-0".equals(value)) return null;
+        if (value.isEmpty() || "-".equals(value) || "-0".equals(value))
+            return null;
         boolean negative = value.charAt(0) == '-';
         int start = negative ? 1 : 0;
         int digits = value.length() - start;
-        if (digits <= 0 || digits > 32) return null;
+        if (digits <= 0 || digits > 32)
+            return null;
         long bound = RouterSnapshot.CLOCK_MAX_OFFSET_MS;
         long parsed = 0L;
         for (int i = start; i < value.length(); ++i) {
             char ch = value.charAt(i);
-            if (ch < '0' || ch > '9') return null;
+            if (ch < '0' || ch > '9')
+                return null;
             int digit = ch - '0';
-            if (parsed > (bound - digit) / 10) parsed = bound;
-            else parsed = parsed * 10 + digit;
+            if (parsed > (bound - digit) / 10)
+                parsed = bound;
+            else
+                parsed = parsed * 10 + digit;
         }
         return negative ? -parsed : parsed;
     }
 
     private static Long parseClockAge(String raw) {
-        if (raw == null) return null;
+        if (raw == null)
+            return null;
         String value = raw.trim();
-        if (value.isEmpty() || value.length() > 32) return null;
+        if (value.isEmpty() || value.length() > 32)
+            return null;
         long bound = RouterSnapshot.CLOCK_MAX_CONSENSUS_AGE_SECONDS;
         long parsed = 0L;
         for (int i = 0; i < value.length(); ++i) {
             char ch = value.charAt(i);
-            if (ch < '0' || ch > '9') return null;
+            if (ch < '0' || ch > '9')
+                return null;
             int digit = ch - '0';
-            if (parsed > (bound - digit) / 10) parsed = bound;
-            else parsed = parsed * 10 + digit;
+            if (parsed > (bound - digit) / 10)
+                parsed = bound;
+            else
+                parsed = parsed * 10 + digit;
         }
         return parsed;
     }

@@ -427,13 +427,11 @@ bool InstallAndroidProcessSandbox () noexcept
 #else
 #error Unsupported Android seccomp architecture
 #endif
-		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_KILL),
-		BPF_STMT (BPF_LD | BPF_W | BPF_ABS, offsetof (seccomp_data, nr)),
+		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_KILL), BPF_STMT (BPF_LD | BPF_W | BPF_ABS, offsetof (seccomp_data, nr)),
 #if defined(__x86_64__)
-		BPF_JUMP (BPF_JMP | BPF_JSET | BPF_K, 0x40000000, 0, 1),
-		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+		BPF_JUMP (BPF_JMP | BPF_JSET | BPF_K, 0x40000000, 0, 1), BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
 #endif
-#define I2PD_ANDROID_DENY(number)                                                                                       \
+#define I2PD_ANDROID_DENY(number)                                                                                      \
 	BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, number, 0, 1), BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM)
 #ifdef __NR_socketcall
 		I2PD_ANDROID_DENY (__NR_socketcall),
@@ -657,8 +655,7 @@ std::string_view SubmitServiceSet (std::string_view input)
 {
 	if (input.size () > 32) return "invalid";
 	const auto space = input.find (' ');
-	if (space == std::string_view::npos || input.find (' ', space + 1) != std::string_view::npos)
-		return "invalid";
+	if (space == std::string_view::npos || input.find (' ', space + 1) != std::string_view::npos) return "invalid";
 	const auto service = input.substr (0, space);
 	const auto mode = input.substr (space + 1);
 	bool enabled = false;
@@ -736,9 +733,9 @@ std::string SybilPage (size_t limit)
 	const auto status = Daemon.GetSybilStatus ();
 	i2p::data::SybilReport report;
 	const bool haveReport = Daemon.GetSybilReport (report);
-	const bool available = status.enabled || status.running || status.haveReport || haveReport
-		|| status.enableBlocking || status.generation != 0 || status.lastRunTimeMs != 0
-		|| status.nextRunInMs != 0 || status.entryCount != 0 || status.overThresholdCount != 0;
+	const bool available = status.enabled || status.running || status.haveReport || haveReport || status.enableBlocking
+		|| status.generation != 0 || status.lastRunTimeMs != 0 || status.nextRunInMs != 0 || status.entryCount != 0
+		|| status.overThresholdCount != 0;
 	if (!available) return "sybil.available=0\n";
 	std::string out;
 	out.reserve (512);
@@ -1083,7 +1080,7 @@ static_assert (PublicationAge (3600001, 1) == 2 && PublicationAge (1, 2) == 3 &&
 std::string NetDbCounts ()
 {
 	constexpr size_t limit = 4096;
-	std::array<std::array<unsigned, 5>, 7> counts {};
+	std::array<std::array<unsigned, 5>, 7> counts { };
 	const auto & local = i2p::data::netdb;
 	const auto routers = local.GetRouterInfosSnapshot (limit + 1);
 	const auto leases = local.GetLeaseMetadata (limit + 1);
@@ -1123,8 +1120,7 @@ void AppendField (std::string & out, std::string_view key, std::string_view valu
 	out.push_back ('\n');
 }
 
-static_assert (requires (std::string & output, const std::string & generated)
-{
+static_assert (requires (std::string & output, const std::string & generated) {
 	AppendField (output, "queue.stalled", generated);
 	AppendField (output, generated, "0");
 	AppendField (output, std::string_view (generated), generated);
@@ -1172,8 +1168,7 @@ std::string BuildStatusSnapshot ()
 	{
 		const auto key = "rates" + std::to_string (i + 1);
 		auto rates = pages[i].Encode (0) + "|" + pages[i].Encode (1) + "|" + pages[i].Encode (2);
-		auto delays = "|" + pages[i].EncodeDelay (0) + "|" + pages[i].EncodeDelay (1)
-			+ "|" + pages[i].EncodeDelay (2);
+		auto delays = "|" + pages[i].EncodeDelay (0) + "|" + pages[i].EncodeDelay (1) + "|" + pages[i].EncodeDelay (2);
 		if (rates.size () + delays.size () <= 1024) rates += delays;
 		AppendField (out, key, rates);
 	}
@@ -1181,8 +1176,8 @@ std::string BuildStatusSnapshot ()
 		for (size_t i = 0; i < archive->size (); ++i)
 		{
 			const auto & page = (*archive)[i];
-			AppendField (out, "rates" + std::to_string (4 + i),
-				page.Encode (0) + "|" + page.Encode (1) + "|" + page.Encode (2));
+			AppendField (
+				out, "rates" + std::to_string (4 + i), page.Encode (0) + "|" + page.Encode (1) + "|" + page.Encode (2));
 		}
 	AppendField (out, "outRate", std::to_string (transports.GetOutBandwidth ()));
 	AppendField (out, "inRate15", std::to_string (transports.GetInBandwidth15s ()));
@@ -1245,146 +1240,155 @@ void DetachSafPayloads () noexcept;
 
 namespace
 {
-	std::atomic<bool> su3WorkerReady { false };
+std::atomic<bool> su3WorkerReady { false };
 
-	// Resolve the application class on the Java caller's thread.
-	// Only the VM and the class survive the start transition.
-	struct Su3Startup
-	{
-		inline static thread_local JNIEnv * current = nullptr;
-		explicit Su3Startup (JNIEnv * env) noexcept { current = env; }
-		~Su3Startup () { current = nullptr; }
-	};
+// Resolve the application class on the Java caller's thread.
+// Only the VM and the class survive the start transition.
+struct Su3Startup
+{
+	inline static thread_local JNIEnv * current = nullptr;
+	explicit Su3Startup (JNIEnv * env) noexcept { current = env; }
+	~Su3Startup () { current = nullptr; }
+};
 
-	jbyteArray Su3Bytes (JNIEnv * env, const void * data, size_t size)
+jbyteArray Su3Bytes (JNIEnv * env, const void * data, size_t size)
+{
+	if (!data || !size || size > i2p::data::MAX_SIGNED_RESEED_BYTES) return nullptr;
+	auto count = static_cast<jsize> (size);
+	ScopedLocalRef<jbyteArray> array (env, env->NewByteArray (count));
+	if (!array || env->ExceptionCheck ()) return nullptr;
+	env->SetByteArrayRegion (array.get (), 0, count, static_cast<const jbyte *> (data));
+	return env->ExceptionCheck () ? nullptr : array.release ();
+}
+
+bool Su3Input (JNIEnv * env, jbyteArray input, size_t limit, std::string & result)
+{
+	if (!env || !input) return false;
+	const auto size = env->GetArrayLength (input);
+	if (env->ExceptionCheck ())
 	{
-		if (!data || !size || size > i2p::data::MAX_SIGNED_RESEED_BYTES) return nullptr;
-		auto count = static_cast<jsize> (size);
-		ScopedLocalRef<jbyteArray> array (env, env->NewByteArray (count));
-		if (!array || env->ExceptionCheck ()) return nullptr;
-		env->SetByteArrayRegion (array.get (), 0, count, static_cast<const jbyte *> (data));
-		return env->ExceptionCheck () ? nullptr : array.release ();
+		ClearJniException (env);
+		return false;
+	}
+	if (size <= 0 || static_cast<size_t> (size) > limit) return false;
+	result.resize (static_cast<size_t> (size));
+	env->GetByteArrayRegion (input, 0, size, reinterpret_cast<jbyte *> (result.data ()));
+	if (env->ExceptionCheck ())
+	{
+		ClearJniException (env);
+		result.clear ();
+		return false;
+	}
+	return true;
+}
+
+class AndroidReseedVerifier final : public i2p::data::ReseedVerifier
+{
+public:
+	AndroidReseedVerifier (JavaVM * vm, jclass bridge, jmethodID method)
+		: m_VM (vm)
+		, m_Bridge (bridge)
+		, m_Method (method)
+	{
 	}
 
-	bool Su3Input (JNIEnv * env, jbyteArray input, size_t limit, std::string & result)
+	std::optional<i2p::data::ReseedBatch> Extract (std::string_view signer, std::span<const uint8_t> publicKey,
+		std::string_view signedBytes, std::span<const uint8_t> signature, bool fresh,
+		const std::stop_token & token) override
 	{
-		if (!env || !input) return false;
-		const auto size = env->GetArrayLength (input);
-		if (env->ExceptionCheck ())
-		{
-			ClearJniException (env);
-			return false;
-		}
-		if (size <= 0 || static_cast<size_t> (size) > limit) return false;
-		result.resize (static_cast<size_t> (size));
-		env->GetByteArrayRegion (input, 0, size, reinterpret_cast<jbyte *> (result.data ()));
-		if (env->ExceptionCheck ())
-		{
-			ClearJniException (env);
-			result.clear ();
-			return false;
-		}
-		return true;
-	}
-
-	class AndroidReseedVerifier final : public i2p::data::ReseedVerifier
-	{
-	public:
-		AndroidReseedVerifier (JavaVM * vm, jclass bridge, jmethodID method)
-			: m_VM (vm), m_Bridge (bridge), m_Method (method) {}
-
-		std::optional<i2p::data::ReseedBatch> Extract (std::string_view signer, std::span<const uint8_t> publicKey,
-			std::string_view signedBytes, std::span<const uint8_t> signature, bool fresh,
-			const std::stop_token & token) override
-		{
-			using namespace i2p::data;
-			if (token.stop_requested () || signer.empty () || signer.size () > 255 || publicKey.empty ()
-				|| publicKey.size () > 1024 || signedBytes.empty () || signedBytes.size () > MAX_LOCAL_RESEED_BYTES
-				|| signature.empty () || signature.size () > 512) return {};
-			JNIEnv * env = nullptr;
-			const auto status = m_VM->GetEnv (reinterpret_cast<void **> (&env), JNI_VERSION_1_6);
-			const bool detached = status == JNI_EDETACHED;
-			if (detached && m_VM->AttachCurrentThread (&env, nullptr) != JNI_OK) return {};
-			if ((!detached && status != JNI_OK) || !env) return {};
-			i2p::modern::ScopeExit release ([&] () noexcept
+		using namespace i2p::data;
+		if (token.stop_requested () || signer.empty () || signer.size () > 255 || publicKey.empty ()
+			|| publicKey.size () > 1024 || signedBytes.empty () || signedBytes.size () > MAX_LOCAL_RESEED_BYTES
+			|| signature.empty () || signature.size () > 512)
+			return { };
+		JNIEnv * env = nullptr;
+		const auto status = m_VM->GetEnv (reinterpret_cast<void **> (&env), JNI_VERSION_1_6);
+		const bool detached = status == JNI_EDETACHED;
+		if (detached && m_VM->AttachCurrentThread (&env, nullptr) != JNI_OK) return { };
+		if ((!detached && status != JNI_OK) || !env) return { };
+		i2p::modern::ScopeExit release (
+			[&] () noexcept
 			{
 				ClearJniException (env);
 				if (detached) m_VM->DetachCurrentThread ();
 			});
-			try
+		try
+		{
+			ScopedLocalRef<jbyteArray> id (env, Su3Bytes (env, signer.data (), signer.size ()));
+			if (!id) return { };
+			ScopedLocalRef<jbyteArray> key (env, Su3Bytes (env, publicKey.data (), publicKey.size ()));
+			if (!key) return { };
+			const auto length = static_cast<jsize> (signedBytes.size ());
+			const auto tail = static_cast<jsize> (signature.size ());
+			ScopedLocalRef<jbyteArray> archive (env, env->NewByteArray (length + tail));
+			if (!archive || env->ExceptionCheck ()) return { };
+			env->SetByteArrayRegion (archive.get (), 0, length, reinterpret_cast<const jbyte *> (signedBytes.data ()));
+			if (env->ExceptionCheck ()) return { };
+			env->SetByteArrayRegion (archive.get (), length, tail, reinterpret_cast<const jbyte *> (signature.data ()));
+			if (env->ExceptionCheck () || token.stop_requested ()) return { };
+			ScopedLocalRef<jobjectArray> result (env,
+				static_cast<jobjectArray> (env->CallStaticObjectMethod (
+					m_Bridge, m_Method, id.get (), key.get (), archive.get (), fresh ? JNI_TRUE : JNI_FALSE)));
+			if (env->ExceptionCheck () || !result || token.stop_requested ()) return { };
+			const auto count = env->GetArrayLength (result.get ());
+			if (env->ExceptionCheck () || count < 0 || static_cast<size_t> (count) > MAX_RESEED_ENTRIES) return { };
+			ReseedBatch records;
+			records.reserve (static_cast<size_t> (count));
+			for (jsize i = 0; i < count; ++i)
 			{
-				ScopedLocalRef<jbyteArray> id (env, Su3Bytes (env, signer.data (), signer.size ()));
-				if (!id) return {};
-				ScopedLocalRef<jbyteArray> key (env, Su3Bytes (env, publicKey.data (), publicKey.size ()));
-				if (!key) return {};
-				const auto length = static_cast<jsize> (signedBytes.size ());
-				const auto tail = static_cast<jsize> (signature.size ());
-				ScopedLocalRef<jbyteArray> archive (env, env->NewByteArray (length + tail));
-				if (!archive || env->ExceptionCheck ()) return {};
-				env->SetByteArrayRegion (archive.get (), 0, length, reinterpret_cast<const jbyte *> (signedBytes.data ()));
-				if (env->ExceptionCheck ()) return {};
-				env->SetByteArrayRegion (archive.get (), length, tail, reinterpret_cast<const jbyte *> (signature.data ()));
-				if (env->ExceptionCheck () || token.stop_requested ()) return {};
-				ScopedLocalRef<jobjectArray> result (env, static_cast<jobjectArray> (
-					env->CallStaticObjectMethod (m_Bridge, m_Method, id.get (), key.get (), archive.get (),
-						fresh ? JNI_TRUE : JNI_FALSE)));
-				if (env->ExceptionCheck () || !result || token.stop_requested ()) return {};
-				const auto count = env->GetArrayLength (result.get ());
-				if (env->ExceptionCheck () || count < 0 || static_cast<size_t> (count) > MAX_RESEED_ENTRIES) return {};
-				ReseedBatch records;
-				records.reserve (static_cast<size_t> (count));
-				for (jsize i = 0; i < count; ++i)
-				{
-					ScopedLocalRef<jbyteArray> record (env,
-						static_cast<jbyteArray> (env->GetObjectArrayElement (result.get (), i)));
-					if (env->ExceptionCheck () || !record || token.stop_requested ()) return {};
-					const auto size = env->GetArrayLength (record.get ());
-					if (env->ExceptionCheck () || size <= 0 || static_cast<size_t> (size) > MAX_RI_BUFFER_SIZE) return {};
-					auto & data = records.emplace_back (static_cast<size_t> (size));
-					env->GetByteArrayRegion (record.get (), 0, size, reinterpret_cast<jbyte *> (data.data ()));
-					if (env->ExceptionCheck ()) return {};
-				}
-				// Publish() retains the final cancellation point and
-				// netDb revalidates individual RouterInfos in core.
-				return records;
+				ScopedLocalRef<jbyteArray> record (
+					env, static_cast<jbyteArray> (env->GetObjectArrayElement (result.get (), i)));
+				if (env->ExceptionCheck () || !record || token.stop_requested ()) return { };
+				const auto size = env->GetArrayLength (record.get ());
+				if (env->ExceptionCheck () || size <= 0 || static_cast<size_t> (size) > MAX_RI_BUFFER_SIZE) return { };
+				auto & data = records.emplace_back (static_cast<size_t> (size));
+				env->GetByteArrayRegion (record.get (), 0, size, reinterpret_cast<jbyte *> (data.data ()));
+				if (env->ExceptionCheck ()) return { };
 			}
-			catch (...) { return {}; }
+			// Publish() retains the final cancellation point and
+			// netDb revalidates individual RouterInfos in core.
+			return records;
 		}
+		catch (...)
+		{
+			return { };
+		}
+	}
 
-	private:
-		JavaVM * m_VM;
-		jclass m_Bridge;
-		jmethodID m_Method;
-	};
+private:
+	JavaVM * m_VM;
+	jclass m_Bridge;
+	jmethodID m_Method;
+};
 }
 
 namespace i2p::android
 {
-	// Called only by the serialized daemon startup. Retain one
-	// process-lifetime global class, never an Activity or Service.
-	bool PrepareReseedVerifier ()
+// Called only by the serialized daemon startup. Retain one
+// process-lifetime global class, never an Activity or Service.
+bool PrepareReseedVerifier ()
+{
+	auto * env = Su3Startup::current;
+	if (!env || !HasProcessRole (ProcessRole::Router)) return false;
+	modern::ScopeExit clear ([&] () noexcept { ClearJniException (env); });
+	JavaVM * vm = nullptr;
+	if (env->GetJavaVM (&vm) != JNI_OK || !vm) return false;
+	static jclass bridge = nullptr;
+	if (!bridge)
 	{
-		auto * env = Su3Startup::current;
-		if (!env || !HasProcessRole (ProcessRole::Router)) return false;
-		modern::ScopeExit clear ([&] () noexcept { ClearJniException (env); });
-		JavaVM * vm = nullptr;
-		if (env->GetJavaVM (&vm) != JNI_OK || !vm) return false;
-		static jclass bridge = nullptr;
-		if (!bridge)
-		{
-			ScopedLocalRef<jclass> type (env, env->FindClass ("dev/uhden/i2pd/router/Su3Bridge"));
-			if (!type || env->ExceptionCheck ()) return false;
-			bridge = static_cast<jclass> (env->NewGlobalRef (type.get ()));
-			if (!bridge || env->ExceptionCheck ()) return false;
-		}
-		auto ready = env->GetStaticMethodID (bridge, "ready", "()Z");
-		if (!ready || env->ExceptionCheck ()) return false;
-		auto extract = env->GetStaticMethodID (bridge, "extract", "([B[B[BZ)[[B");
-		if (!extract || env->ExceptionCheck ()) return false;
-		const auto active = env->CallStaticBooleanMethod (bridge, ready);
-		if (env->ExceptionCheck () || !active || IsStartCancelRequested ()) return false;
-		return data::netdb.SetReseedVerifier (std::make_shared<AndroidReseedVerifier> (vm, bridge, extract));
+		ScopedLocalRef<jclass> type (env, env->FindClass ("dev/uhden/i2pd/router/Su3Bridge"));
+		if (!type || env->ExceptionCheck ()) return false;
+		bridge = static_cast<jclass> (env->NewGlobalRef (type.get ()));
+		if (!bridge || env->ExceptionCheck ()) return false;
 	}
+	auto ready = env->GetStaticMethodID (bridge, "ready", "()Z");
+	if (!ready || env->ExceptionCheck ()) return false;
+	auto extract = env->GetStaticMethodID (bridge, "extract", "([B[B[BZ)[[B");
+	if (!extract || env->ExceptionCheck ()) return false;
+	const auto active = env->CallStaticBooleanMethod (bridge, ready);
+	if (env->ExceptionCheck () || !active || IsStartCancelRequested ()) return false;
+	return data::netdb.SetReseedVerifier (std::make_shared<AndroidReseedVerifier> (vm, bridge, extract));
+}
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_initializeSu3Verifier (
@@ -1439,13 +1443,14 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_e
 	{
 		std::string name, der, bytes;
 		if (!Su3Input (env, signer, 255, name) || !Su3Input (env, key, 1024, der)
-			|| !Su3Input (env, archive, i2p::data::MAX_SIGNED_RESEED_BYTES, bytes)) return nullptr;
+			|| !Su3Input (env, archive, i2p::data::MAX_SIGNED_RESEED_BYTES, bytes))
+			return nullptr;
 		auto records = i2p::data::Reseeder::ExtractSigned (std::move (name), der, std::move (bytes), fresh == JNI_TRUE);
 		if (!records || records->size () > i2p::data::MAX_RESEED_ENTRIES) return nullptr;
 		ScopedLocalRef<jclass> type (env, env->FindClass ("[B"));
 		if (!type || env->ExceptionCheck ()) return nullptr;
-		ScopedLocalRef<jobjectArray> result (env,
-			env->NewObjectArray (static_cast<jsize> (records->size ()), type.get (), nullptr));
+		ScopedLocalRef<jobjectArray> result (
+			env, env->NewObjectArray (static_cast<jsize> (records->size ()), type.get (), nullptr));
 		if (!result || env->ExceptionCheck ()) return nullptr;
 		jsize index = 0;
 		for (const auto & record : *records)
@@ -1458,7 +1463,10 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_e
 		}
 		return result.release ();
 	}
-	catch (...) { return nullptr; }
+	catch (...)
+	{
+		return nullptr;
+	}
 }
 
 /*
@@ -1567,8 +1575,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_processRo
 	 * native lock: a start transition owns the native-call guard for its
 	 * whole duration, so a guarded stop request could never reach it.
 	 */
-extern "C" JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_requestStopNative (
-	JNIEnv * env, jclass) noexcept
+extern "C" JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_requestStopNative (JNIEnv * env, jclass) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return;
 	i2p::android::RequestStartCancel ();
@@ -1712,43 +1719,53 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_importLease (
 	JNIEnv * env, jclass, jbyteArray data, jint length) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
-	return JniStringCall (env, [&] () -> jstring
-	{
-		if (!data || length <= 0 || length > 512) return nullptr;
-		const auto capacity = env->GetArrayLength (data);
-		if (env->ExceptionCheck () || capacity != 513) return nullptr;
-		i2p::android::NativeCallGuard call;
-		if (!call.IsRunning ()) return nullptr;
-		std::array<char, 512> bytes {};
-		i2p::modern::ScopeExit wipe ([&] { OPENSSL_cleanse (bytes.data (), bytes.size ()); });
-		env->GetByteArrayRegion (data, 0, length, reinterpret_cast<jbyte *> (bytes.data ()));
-		if (env->ExceptionCheck ()) return nullptr;
-		return NewStringChecked (env, i2p::data::GetLeaseAccess ().Import (
-			std::string_view (bytes.data (), static_cast<size_t> (length))) ? "ok" : "failed");
-	}, "failed");
+	return JniStringCall (
+		env,
+		[&] () -> jstring
+		{
+			if (!data || length <= 0 || length > 512) return nullptr;
+			const auto capacity = env->GetArrayLength (data);
+			if (env->ExceptionCheck () || capacity != 513) return nullptr;
+			i2p::android::NativeCallGuard call;
+			if (!call.IsRunning ()) return nullptr;
+			std::array<char, 512> bytes { };
+			i2p::modern::ScopeExit wipe ([&] { OPENSSL_cleanse (bytes.data (), bytes.size ()); });
+			env->GetByteArrayRegion (data, 0, length, reinterpret_cast<jbyte *> (bytes.data ()));
+			if (env->ExceptionCheck ()) return nullptr;
+			return NewStringChecked (env,
+				i2p::data::GetLeaseAccess ().Import (std::string_view (bytes.data (), static_cast<size_t> (length)))
+					? "ok"
+					: "failed");
+		},
+		"failed");
 }
 
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_leaseAccess (
 	JNIEnv * env, jclass, jstring ticket) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
-	return JniStringCall (env, [&] () -> jstring
-	{
-		if (!ticket || !JavaStringWithin (env, ticket, 32)) return nullptr;
-		ScopedUtfChars id (env, ticket);
-		if (!id || (id.view () != "list" && (id.view ().size () != 32 ||
-			id.view ().find_first_not_of ("0123456789abcdef") != std::string_view::npos))) return nullptr;
-		i2p::android::NativeCallGuard call;
-		if (!call.IsRunning ()) return nullptr;
-		auto & access = i2p::data::GetLeaseAccess ();
-		if (id.view () != "list")
-			return NewStringChecked (env, access.Revoke (id.view ()) ? "ok" : "failed");
-		std::string result = "v1\n";
-		for (const auto & label : access.List ())
-			result += label.alias + "|" + (label.flag == 1 ? "DH" : "PSK") + "|" +
-				std::to_string (label.expires) + "|" + label.ticket + "\n";
-		return NewStringChecked (env, result);
-	}, "failed");
+	return JniStringCall (
+		env,
+		[&] () -> jstring
+		{
+			if (!ticket || !JavaStringWithin (env, ticket, 32)) return nullptr;
+			ScopedUtfChars id (env, ticket);
+			if (!id
+				|| (id.view () != "list"
+					&& (id.view ().size () != 32
+						|| id.view ().find_first_not_of ("0123456789abcdef") != std::string_view::npos)))
+				return nullptr;
+			i2p::android::NativeCallGuard call;
+			if (!call.IsRunning ()) return nullptr;
+			auto & access = i2p::data::GetLeaseAccess ();
+			if (id.view () != "list") return NewStringChecked (env, access.Revoke (id.view ()) ? "ok" : "failed");
+			std::string result = "v1\n";
+			for (const auto & label : access.List ())
+				result += label.alias + "|" + (label.flag == 1 ? "DH" : "PSK") + "|" + std::to_string (label.expires)
+					+ "|" + label.ticket + "\n";
+			return NewStringChecked (env, result);
+		},
+		"failed");
 }
 
 JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_exportReseed (JNIEnv * env, jclass) noexcept
@@ -1788,27 +1805,33 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_importReseed (
 	JNIEnv * env, jclass, jbyteArray data) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
-	return JniStringCall (env, [&] () -> jstring
-	{
-		const auto length = data ? env->GetArrayLength (data) : 0;
-		if (env->ExceptionCheck ()) return nullptr;
-		if (length <= 0 || static_cast<size_t> (length) > i2p::data::MAX_LOCAL_RESEED_BYTES)
-			return NewStringChecked (env, "failed");
-		std::string bytes (static_cast<size_t> (length), '\0');
-		env->GetByteArrayRegion (data, 0, length, reinterpret_cast<jbyte *> (bytes.data ()));
-		if (env->ExceptionCheck ()) return nullptr;
-		i2p::android::NativeCallGuard call;
-		if (!call.IsRunning ()) return NewStringChecked (env, "unavailable");
-		auto & netdb = i2p::data::netdb;
-		if (netdb.RequestLocalReseed (i2p::data::ReseedSource::Document, std::move (bytes)))
-			return NewStringChecked (env, "started");
-		return NewStringChecked (env, netdb.IsReseeding () ? "already-running"
-			: i2p::data::IsReseedEnabled () ? "busy" : "disabled");
-	}, "failed");
+	return JniStringCall (
+		env,
+		[&] () -> jstring
+		{
+			const auto length = data ? env->GetArrayLength (data) : 0;
+			if (env->ExceptionCheck ()) return nullptr;
+			if (length <= 0 || static_cast<size_t> (length) > i2p::data::MAX_LOCAL_RESEED_BYTES)
+				return NewStringChecked (env, "failed");
+			std::string bytes (static_cast<size_t> (length), '\0');
+			env->GetByteArrayRegion (data, 0, length, reinterpret_cast<jbyte *> (bytes.data ()));
+			if (env->ExceptionCheck ()) return nullptr;
+			i2p::android::NativeCallGuard call;
+			if (!call.IsRunning ()) return NewStringChecked (env, "unavailable");
+			auto & netdb = i2p::data::netdb;
+			if (netdb.RequestLocalReseed (i2p::data::ReseedSource::Document, std::move (bytes)))
+				return NewStringChecked (env, "started");
+			return NewStringChecked (env,
+				netdb.IsReseeding ()				? "already-running"
+					: i2p::data::IsReseedEnabled () ? "busy"
+													: "disabled");
+		},
+		"failed");
 }
 
 /* Change transit acceptance through the daemon-owned typed queue. */
-JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setTransit (JNIEnv * env, jclass, jboolean enabled) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setTransit (
+	JNIEnv * env, jclass, jboolean enabled) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
@@ -1825,7 +1848,8 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setTransit (JNIEn
 }
 
 /* Apply one closed bandwidth class without writing configuration. */
-JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setBandwidth (JNIEnv * env, jclass, jstring bandwidth) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setBandwidth (
+	JNIEnv * env, jclass, jstring bandwidth) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
@@ -1846,7 +1870,8 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setBandwidth (JNI
 }
 
 /* Apply a bounded share ratio without writing config. */
-JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setShareRatio (JNIEnv * env, jclass, jint percent) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setShareRatio (
+	JNIEnv * env, jclass, jint percent) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
@@ -1899,8 +1924,10 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getReseedStatus (
 					ch = ' ';
 			out.append (lastError);
 			if (state.source != i2p::data::ReseedSource::Configured)
-				out.append ("|").append (std::to_string (state.imported))
-					.append ("|").append (std::to_string (state.skippedStale));
+				out.append ("|")
+					.append (std::to_string (state.imported))
+					.append ("|")
+					.append (std::to_string (state.skippedStale));
 			if (state.isolated) out.append ("|isolated");
 			return NewStringChecked (env, out);
 		},
@@ -1957,20 +1984,21 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_tunnelAdmin (
 			using namespace i2p::tui;
 			ScopedUtfChars verb (env, action, 16);
 			ScopedUtfChars input (env, argument, 1024);
-			if (!verb || !input || revision < 0 || input.view ().size () > 1024)
-				return NewStringChecked (env, "");
+			if (!verb || !input || revision < 0 || input.view ().size () > 1024) return NewStringChecked (env, "");
 			i2p::android::NativeCallGuard call;
 			if (!call.IsRunning ()) return NewStringChecked (env, "");
 			if (!revision && input.view () == "0")
 			{
 				if (verb.view () == "sam-reload")
-					return NewStringChecked (env, SubmitAdminOutcome (AdminCommandKind::SamAccountsReload, {}, {}, false));
+					return NewStringChecked (
+						env, SubmitAdminOutcome (AdminCommandKind::SamAccountsReload, { }, { }, false));
 				if (verb.view () == "block-reload")
-					return NewStringChecked (env, SubmitAdminOutcome (AdminCommandKind::BlocklistReload, {}, {}, false));
+					return NewStringChecked (
+						env, SubmitAdminOutcome (AdminCommandKind::BlocklistReload, { }, { }, false));
 				if (verb.view () == "http-reload")
-					return NewStringChecked (env, SubmitAdminOutcome (AdminCommandKind::HttpAccountsReload, {}, {}, false));
-				if (verb.view () == "runtime-services")
-					return NewStringChecked (env, RuntimeServicesPage ());
+					return NewStringChecked (
+						env, SubmitAdminOutcome (AdminCommandKind::HttpAccountsReload, { }, { }, false));
+				if (verb.view () == "runtime-services") return NewStringChecked (env, RuntimeServicesPage ());
 			}
 			if (!revision && verb.view () == "service-set")
 				return NewStringChecked (env, SubmitServiceSet (input.view ()));
@@ -1983,31 +2011,28 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_tunnelAdmin (
 			}
 			if (!revision && verb.view () == "sybil-run")
 			{
-				if (input.view () != "0" && input.view () != "all")
-					return NewStringChecked (env, "invalid");
+				if (input.view () != "0" && input.view () != "all") return NewStringChecked (env, "invalid");
 				const bool includeAll = input.view () == "all";
-				std::string outcome = SubmitAdminOutcome (
-					AdminCommandKind::SybilRun, {}, {}, false, includeAll ? 1 : 0);
-				if (outcome == "unavailable")
-					outcome = RequestSybilRunOutcome (includeAll);
+				std::string outcome
+					= SubmitAdminOutcome (AdminCommandKind::SybilRun, { }, { }, false, includeAll ? 1 : 0);
+				if (outcome == "unavailable") outcome = RequestSybilRunOutcome (includeAll);
 				return NewStringChecked (env, outcome);
 			}
 			if (verb.view () == "http-agent" && !revision && HTTPAgent::Parse (input.view ()))
 				return NewStringChecked (env, SubmitHTTPAgent (input.view ()));
 			if (verb.view () == "http-gzip" && !revision && HTTPCompressionOperand (input.view ()))
 				return NewStringChecked (env, SubmitHTTPGzip (input.view ()));
-			if ((verb.view () == "tls-preview" || verb.view () == "tls-apply")
-				&& !revision && TunnelTicket (input.view ()))
+			if ((verb.view () == "tls-preview" || verb.view () == "tls-apply") && !revision
+				&& TunnelTicket (input.view ()))
 				return NewStringChecked (env, SubmitListenerTLS (verb.view () == "tls-apply", input.view ()));
 			if (verb.view () == "certificate" && !revision && TunnelTicket (input.view ()))
 				return NewStringChecked (env, TunnelCertificate (input.view ()));
-			if (verb.view () == "batch" && !revision)
-				return NewStringChecked (env, SubmitTunnelBatch (input.view ()));
+			if (verb.view () == "batch" && !revision) return NewStringChecked (env, SubmitTunnelBatch (input.view ()));
 			if (!revision && verb.view () == "reseed-job" && input.view () == "0")
 				return NewStringChecked (env, i2p::data::netdb.GetReseedState ().request);
 			if (!revision && verb.view () == "reseed-cancel" && TunnelTicket (input.view ()))
-				return NewStringChecked (env, SubmitAdminOutcome (AdminCommandKind::CancelReseed,
-					input.view (), {}, false));
+				return NewStringChecked (
+					env, SubmitAdminOutcome (AdminCommandKind::CancelReseed, input.view (), { }, false));
 			if (!revision && verb.view () == "router-types")
 				return NewStringChecked (env, RouterTypesPage (input.view ()));
 			if (!revision && (verb.view () == "pool-preview" || verb.view () == "pool-apply"))
@@ -2015,8 +2040,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_tunnelAdmin (
 			if (!revision && verb.view () == "pools")
 			{
 				const auto offset = i2p::tui::detail::ParseUnsigned (input.view ());
-				if (offset && *offset <= 65535)
-					return NewStringChecked (env, PoolPage (static_cast<size_t> (*offset)));
+				if (offset && *offset <= 65535) return NewStringChecked (env, PoolPage (static_cast<size_t> (*offset)));
 				return NewStringChecked (env, "");
 			}
 			if (verb.view () == "list" && revision == 0)
@@ -2027,13 +2051,15 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_tunnelAdmin (
 				return NewStringChecked (env, "");
 			}
 			if ((verb.view () == "start" || verb.view () == "stop") && !revision && TunnelTicket (input.view ()))
-				return NewStringChecked (env, SubmitAdminOutcome (AdminCommandKind::SetTunnel,
-					input.view (), {}, verb.view () == "start"));
+				return NewStringChecked (
+					env, SubmitAdminOutcome (AdminCommandKind::SetTunnel, input.view (), { }, verb.view () == "start"));
 			if (verb.view () == "profile" && revision == 0 && ManagedLabel (input.view ()))
 				return NewStringChecked (env, TunnelProfile (input.view ()));
 			if ((verb.view () == "save" || verb.view () == "retire") && !revision && ManagedRecord (input.view ()))
-				return NewStringChecked (env, SubmitAdminOutcome (verb.view () == "save" ?
-					AdminCommandKind::SaveTunnel : AdminCommandKind::RetireTunnel, {}, input.view (), false));
+				return NewStringChecked (env,
+					SubmitAdminOutcome (
+						verb.view () == "save" ? AdminCommandKind::SaveTunnel : AdminCommandKind::RetireTunnel, { },
+						input.view (), false));
 			if (verb.view () == "report" && revision > 0)
 			{
 				auto offset = i2p::tui::detail::ParseUnsigned (input.view ());
@@ -2041,15 +2067,17 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_tunnelAdmin (
 					return NewStringChecked (env, TunnelReportPage (revision, static_cast<size_t> (*offset)));
 				return NewStringChecked (env, "");
 			}
-			AdminCommand command {};
+			AdminCommand command { };
 			if (input.view () != "0") return NewStringChecked (env, "");
-			if (verb.view () == "preview" && revision == 0) command.kind = AdminCommandKind::PreviewTunnels;
+			if (verb.view () == "preview" && revision == 0)
+				command.kind = AdminCommandKind::PreviewTunnels;
 			else if (verb.view () == "apply" && revision > 0)
 			{
 				command.kind = AdminCommandKind::ApplyTunnels;
 				command.value = revision;
 			}
-			else return NewStringChecked (env, "");
+			else
+				return NewStringChecked (env, "");
 			const auto result = SubmitAdminCommand (command, ADMIN_COMMAND_TIMEOUT);
 			if (result.code == AdminResultCode::Accepted) return NewStringChecked (env, "accepted");
 			if (result.code != AdminResultCode::Ok && result.code != AdminResultCode::Failed)
@@ -2166,7 +2194,8 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getSubscriptions 
 }
 
 /* Add a validated subscription source through a typed daemon verb. */
-JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addSubscription (JNIEnv * env, jclass, jstring url) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addSubscription (
+	JNIEnv * env, jclass, jstring url) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
@@ -2185,7 +2214,8 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addSubscription (
 }
 
 /* Remove one subscription source by its exact URL. */
-JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_removeSubscription (JNIEnv * env, jclass, jstring url) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_removeSubscription (
+	JNIEnv * env, jclass, jstring url) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
@@ -2249,7 +2279,8 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_unbanRouter (JNIE
 	 * taken so an unknown name cannot change any router state. Nothing is
 	 * written to i2pd.conf and no restart is required.
 	 */
-JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setRuntimeLogLevel (JNIEnv * env, jclass, jstring jlevel) noexcept
+JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setRuntimeLogLevel (
+	JNIEnv * env, jclass, jstring jlevel) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return JNI_FALSE;
 	return JniScalarCall<jboolean> (
@@ -2428,87 +2459,88 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addressReview (
 	JNIEnv * env, jclass, jstring input) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
-	return JniStringCall (env, [&] () -> jstring
-	{
-		if (!JavaStringWithin (env, input, 1024)) return NewStringChecked (env, "");
-		ScopedUtfChars request (env, input);
-		if (!request || request.view ().size () > 1024) return NewStringChecked (env, "");
-		if (request.view () == "NETDB-COUNTS")
+	return JniStringCall (
+		env,
+		[&] () -> jstring
 		{
+			if (!JavaStringWithin (env, input, 1024)) return NewStringChecked (env, "");
+			ScopedUtfChars request (env, input);
+			if (!request || request.view ().size () > 1024) return NewStringChecked (env, "");
+			if (request.view () == "NETDB-COUNTS")
+			{
+				i2p::android::NativeCallGuard call;
+				if (!call.IsRunning ()) return NewStringChecked (env, "");
+				return NewStringChecked (env, NetDbCounts ());
+			}
+			auto operand = request.view ();
+			std::string owner;
+			if (operand.starts_with ("@"))
+			{
+				const auto end = operand.find (' ');
+				if (end < 2 || end > 20 || operand.substr (1, end - 1).find_first_not_of ("0123456789") != operand.npos)
+					return NewStringChecked (env, "");
+				owner = std::string ("android-").append (operand.substr (1, end - 1));
+				operand.remove_prefix (end + 1);
+			}
+			const auto line = std::string ("I2PDTUI/1 ").append (operand);
+			auto parsed = i2p::tui::ParseRequest (line);
+			if (!parsed) return NewStringChecked (env, "");
+			using Type = i2p::tui::RequestType;
+			bool transfer = false;
+			switch (parsed->type)
+			{
+			case Type::HostsBegin:
+			case Type::HostsPart:
+			case Type::HostsExport:
+			case Type::HostsCancel:
+			case Type::HostsRead:
+			case Type::AdminHostsApply: transfer = true; break;
+			case Type::AdminAddressReplace:
+				if (!parsed->pageRevision) return NewStringChecked (env, "");
+				break;
+			case Type::AddressFind:
+			case Type::NetDbBanStatus:
+			case Type::AddressAliases:
+			case Type::AddressNote:
+			case Type::AddressConflicts:
+			case Type::AdminPrivateBinding:
+			case Type::AdminAddressNote:
+			case Type::LogWindows:
+			case Type::AdminLogWindow:
+			case Type::NetworkPolicy:
+			case Type::AdminNetworkPolicy:
+			case Type::AdminPeerTest: break;
+			case Type::AdminAddressConflict:
+				// Resolution is revision-fenced and never owner-prefixed.
+				if (!parsed->pageRevision) return NewStringChecked (env, "");
+				break;
+			case Type::AdminSetFamily:
+				if (!parsed->enabled) return NewStringChecked (env, "");
+				break;
+			case Type::Trust:
+				if (parsed->limit) return NewStringChecked (env, "");
+				break;
+			case Type::AddressPending:
+			case Type::AddressChoices:
+			case Type::AdminAddressReview:
+			case Type::AdminAddressChoice:
+			case Type::IdentityArt:
+			case Type::IdentityIcon:
+				// Public identity visual aids; the protocol parser validates
+				// the subject and service ticket. Owner prefixes are refused
+				// below because these are non-transfer read requests.
+				break;
+			default: return NewStringChecked (env, "");
+			}
+			if (transfer != !owner.empty ()) return NewStringChecked (env, "");
 			i2p::android::NativeCallGuard call;
 			if (!call.IsRunning ()) return NewStringChecked (env, "");
-			return NewStringChecked (env, NetDbCounts ());
-		}
-		auto operand = request.view ();
-		std::string owner;
-		if (operand.starts_with ("@"))
-		{
-			const auto end = operand.find (' ');
-			if (end < 2 || end > 20 || operand.substr (1, end - 1).find_first_not_of ("0123456789") != operand.npos)
-				return NewStringChecked (env, "");
-			owner = std::string ("android-").append (operand.substr (1, end - 1));
-			operand.remove_prefix (end + 1);
-		}
-		const auto line = std::string ("I2PDTUI/1 ").append (operand);
-		auto parsed = i2p::tui::ParseRequest (line);
-		if (!parsed) return NewStringChecked (env, "");
-		using Type = i2p::tui::RequestType;
-		bool transfer = false;
-		switch (parsed->type)
-		{
-		case Type::HostsBegin:
-		case Type::HostsPart:
-		case Type::HostsExport:
-		case Type::HostsCancel:
-		case Type::HostsRead:
-		case Type::AdminHostsApply:
-			transfer = true;
-			break;
-		case Type::AdminAddressReplace:
-			if (!parsed->pageRevision) return NewStringChecked (env, "");
-			break;
-		case Type::AddressFind:
-		case Type::NetDbBanStatus:
-		case Type::AddressAliases:
-		case Type::AddressNote:
-		case Type::AddressConflicts:
-		case Type::AdminPrivateBinding:
-		case Type::AdminAddressNote:
-		case Type::LogWindows:
-		case Type::AdminLogWindow:
-		case Type::NetworkPolicy:
-		case Type::AdminNetworkPolicy:
-		case Type::AdminPeerTest: break;
-		case Type::AdminAddressConflict:
-			// Resolution is revision-fenced and never owner-prefixed.
-			if (!parsed->pageRevision) return NewStringChecked (env, "");
-			break;
-		case Type::AdminSetFamily:
-			if (!parsed->enabled) return NewStringChecked (env, "");
-			break;
-		case Type::Trust:
-			if (parsed->limit) return NewStringChecked (env, "");
-			break;
-		case Type::AddressPending:
-		case Type::AddressChoices:
-		case Type::AdminAddressReview:
-		case Type::AdminAddressChoice:
-		case Type::IdentityArt:
-		case Type::IdentityIcon:
-			// Public identity visual aids; the protocol parser validates
-			// the subject and service ticket. Owner prefixes are refused
-			// below because these are non-transfer read requests.
-			break;
-		default: return NewStringChecked (env, "");
-		}
-		if (transfer != !owner.empty ()) return NewStringChecked (env, "");
-		i2p::android::NativeCallGuard call;
-		if (!call.IsRunning ()) return NewStringChecked (env, "");
-		const auto result = i2p::tui::Dispatch (line, owner).response;
-		const auto start = result.find ('\n');
-		if (start == result.npos || !result.starts_with ("I2PDTUI/1 OK ")) return NewStringChecked (env, "");
-		return NewStringChecked (env, std::string_view (result).substr (start + 1));
-	}, "");
+			const auto result = i2p::tui::Dispatch (line, owner).response;
+			const auto start = result.find ('\n');
+			if (start == result.npos || !result.starts_with ("I2PDTUI/1 OK ")) return NewStringChecked (env, "");
+			return NewStringChecked (env, std::string_view (result).substr (start + 1));
+		},
+		"");
 }
 
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getAddressBook (JNIEnv * env, jclass) noexcept
@@ -2537,7 +2569,8 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getAddressBook (J
 		"");
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_removeAddress (JNIEnv * env, jclass, jstring name) noexcept
+JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_removeAddress (
+	JNIEnv * env, jclass, jstring name) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return JNI_FALSE;
 	return JniScalarCall<jboolean> (
@@ -2557,7 +2590,8 @@ JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_removeAddress (J
 		JNI_FALSE);
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_blockAddress (JNIEnv * env, jclass, jstring name) noexcept
+JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_blockAddress (
+	JNIEnv * env, jclass, jstring name) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return JNI_FALSE;
 	return JniScalarCall<jboolean> (
@@ -2577,7 +2611,8 @@ JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_blockAddress (JN
 		JNI_FALSE);
 }
 
-JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_unblockAddress (JNIEnv * env, jclass, jstring name) noexcept
+JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_unblockAddress (
+	JNIEnv * env, jclass, jstring name) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return JNI_FALSE;
 	return JniScalarCall<jboolean> (
@@ -2630,7 +2665,8 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getBlockedAddress
  * refused or unknown request is answered with a protocol error, never
  * an exception, and the router must be Running.
  */
-JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_torrentCommand (JNIEnv * env, jclass, jbyteArray request) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_torrentCommand (
+	JNIEnv * env, jclass, jbyteArray request) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
@@ -2738,26 +2774,30 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_importTorrent (
 
 // The broker parses bytes without attaching the torrent to any
 // service, creating files, or publishing identities.
-JNIEXPORT jlong JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_previewInbox (JNIEnv * env, jclass, jbyteArray metadata) noexcept
+JNIEXPORT jlong JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_previewInbox (
+	JNIEnv * env, jclass, jbyteArray metadata) noexcept
 {
 	if (!AdmitProcessRole (env, i2p::android::ProcessRole::StorageBroker)) return 0;
-	return JniScalarCall<jlong> (env, [&] () -> jlong
-	{
-		if (!metadata) return 0;
+	return JniScalarCall<jlong> (
+		env,
+		[&] () -> jlong
+		{
+			if (!metadata) return 0;
 #ifndef NO_TORRENTS
-		const auto size = env->GetArrayLength (metadata);
-		if (size <= 0 || size > 8 * 1024 * 1024) return 0;
-		std::string content (static_cast<size_t> (size), '\0');
-		env->GetByteArrayRegion (metadata, 0, size, reinterpret_cast<jbyte *> (content.data ()));
-		if (env->ExceptionCheck ()) return 0;
-		const auto preview = i2p::torrents::Torrent::PreviewMetainfo (content);
-		if (!preview) return 0;
-		const auto length = static_cast<jlong> (preview->length);
-		return preview->isPrivate ? -length : length;
+			const auto size = env->GetArrayLength (metadata);
+			if (size <= 0 || size > 8 * 1024 * 1024) return 0;
+			std::string content (static_cast<size_t> (size), '\0');
+			env->GetByteArrayRegion (metadata, 0, size, reinterpret_cast<jbyte *> (content.data ()));
+			if (env->ExceptionCheck ()) return 0;
+			const auto preview = i2p::torrents::Torrent::PreviewMetainfo (content);
+			if (!preview) return 0;
+			const auto length = static_cast<jlong> (preview->length);
+			return preview->isPrivate ? -length : length;
 #else
-		return 0;
+			return 0;
 #endif
-	}, 0);
+		},
+		0);
 }
 
 JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getHTTPProxyState (JNIEnv * env, jclass) noexcept
@@ -2825,9 +2865,9 @@ JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getI2CPState (JN
 		JNI_FALSE);
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_buildTorrentMetadataTiered (JNIEnv * env, jclass,
-	jbyteArray name, jobjectArray paths, jlongArray lengths, jint pieceLength, jbyteArray hashes, jobjectArray trackers,
-	jboolean privateTorrent, jbyteArray comment, jbyteArray createdBy, jobjectArray webSeeds,
+extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_buildTorrentMetadataTiered (JNIEnv * env,
+	jclass, jbyteArray name, jobjectArray paths, jlongArray lengths, jint pieceLength, jbyteArray hashes,
+	jobjectArray trackers, jboolean privateTorrent, jbyteArray comment, jbyteArray createdBy, jobjectArray webSeeds,
 	jintArray trackerTiers) noexcept
 {
 	if (!AdmitMetadataProcessRole (env)) return nullptr;
@@ -2835,8 +2875,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_bui
 	try
 	{
 		if (!env || !name || !paths || !lengths || !hashes || !trackers || !comment || !createdBy || !webSeeds
-			|| pieceLength < 16384 || pieceLength > 64 * 1024 * 1024
-			|| (pieceLength & (pieceLength - 1)))
+			|| pieceLength < 16384 || pieceLength > 64 * 1024 * 1024 || (pieceLength & (pieceLength - 1)))
 			return nullptr;
 		const auto count = env->GetArrayLength (paths);
 		if (env->ExceptionCheck ())
@@ -2988,8 +3027,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_bui
 		seedUrls.reserve (static_cast<size_t> (webSeedCount));
 		for (jsize i = 0; i < webSeedCount; ++i)
 		{
-			ScopedLocalRef<jbyteArray> seed (
-				env, static_cast<jbyteArray> (env->GetObjectArrayElement (webSeeds, i)));
+			ScopedLocalRef<jbyteArray> seed (env, static_cast<jbyteArray> (env->GetObjectArrayElement (webSeeds, i)));
 			if (env->ExceptionCheck ())
 			{
 				ClearJniException (env);
@@ -3001,8 +3039,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_bui
 		// The engine helper enforces the I2P HTTP grammar, distinctness
 		// and the raw 16 KiB url-list budget; failures stay generic and
 		// never echo a rejected URL.
-		if (!i2p::torrents::IsValidTorrentCreationWebSeeds (seedUrls, privateTorrent == JNI_TRUE))
-			return nullptr;
+		if (!i2p::torrents::IsValidTorrentCreationWebSeeds (seedUrls, privateTorrent == JNI_TRUE)) return nullptr;
 		i2p::torrents::Torrent::CreationMetadata creationMetadata;
 		creationMetadata.comment = std::move (commentText);
 		creationMetadata.createdBy = std::move (createdByText);

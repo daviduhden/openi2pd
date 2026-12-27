@@ -42,11 +42,10 @@ final class TorrentSafTaskExecutor {
     }
 
     private static ThreadPoolExecutor serial(ArrayBlockingQueue<Runnable> queue, String name) {
-        return new ThreadPoolExecutor(1, 1, 0L, TimeUnit.SECONDS,
-                queue, runnable -> {
-                    Thread thread = new Thread(runnable, name);
-                    thread.setDaemon(true);
-                    return thread;
-                }, new ThreadPoolExecutor.AbortPolicy());
+        return new ThreadPoolExecutor(1, 1, 0L, TimeUnit.SECONDS, queue, runnable -> {
+            Thread thread = new Thread(runnable, name);
+            thread.setDaemon(true);
+            return thread;
+        }, new ThreadPoolExecutor.AbortPolicy());
     }
 }

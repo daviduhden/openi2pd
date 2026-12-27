@@ -27,10 +27,7 @@ public final class Java25Probe {
 
     record Stopped(long at, String reason) implements Event {}
 
-    enum Mode {
-        RUNNING,
-        STOPPED
-    }
+    enum Mode { RUNNING, STOPPED }
 
     /* Exhaustive pattern switch over a sealed hierarchy. */
     static String describe(Event event) {

@@ -45,9 +45,9 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         boolean reseeding, boolean ntcp2, boolean ssu2, long inRate, long outRate, long inRate15,
         long outRate15, long totalReceived, long totalSent, long totalTransit,
         List<AddressInfo> addresses, ServiceStates services, long graceRemainingMillis,
-        String errorText, String startResult, List<String> ratePages, List<String> metrics, int stalled,
-        String hybrid, int unresponsive, int memoryPressure, boolean concentrationWarning,
-        String events, String reachability) {
+        String errorText, String startResult, List<String> ratePages, List<String> metrics,
+        int stalled, String hybrid, int unresponsive, int memoryPressure,
+        boolean concentrationWarning, String events, String reachability) {
     /** Legacy fixed diagnostics before the clock rows were appended. */
     static final int BASE_METRIC_ROWS = 24;
 
@@ -66,8 +66,8 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
      * values are presentation-only; routing authority is not derived from
      * them.
      */
-    public record ClockInfo(boolean valid, boolean synchronizedClock, long appliedMs,
-            long targetMs, boolean consensus, long consensusAgeSeconds) {
+    public record ClockInfo(boolean valid, boolean synchronizedClock, long appliedMs, long targetMs,
+            boolean consensus, long consensusAgeSeconds) {
         static final ClockInfo UNKNOWN = new ClockInfo(false, false, 0L, 0L, false, 0L);
 
         public ClockInfo {
@@ -82,10 +82,11 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
             }
             appliedMs = Math.max(-CLOCK_MAX_OFFSET_MS, Math.min(CLOCK_MAX_OFFSET_MS, appliedMs));
             targetMs = Math.max(-CLOCK_MAX_OFFSET_MS, Math.min(CLOCK_MAX_OFFSET_MS, targetMs));
-            if (!consensus) consensusAgeSeconds = 0L;
+            if (!consensus)
+                consensusAgeSeconds = 0L;
             else {
-                consensusAgeSeconds = Math.max(0L,
-                        Math.min(CLOCK_MAX_CONSENSUS_AGE_SECONDS, consensusAgeSeconds));
+                consensusAgeSeconds = Math.max(
+                        0L, Math.min(CLOCK_MAX_CONSENSUS_AGE_SECONDS, consensusAgeSeconds));
             }
         }
     }
@@ -97,7 +98,8 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         }
         try {
             long parsed = Long.parseLong(value);
-            if (parsed < -CLOCK_MAX_OFFSET_MS || parsed > CLOCK_MAX_OFFSET_MS) return null;
+            if (parsed < -CLOCK_MAX_OFFSET_MS || parsed > CLOCK_MAX_OFFSET_MS)
+                return null;
             return parsed;
         } catch (NumberFormatException unavailable) {
             return null;
@@ -106,7 +108,8 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
 
     /** Parse a bounded unsigned consensus age row or return null. */
     private static Long clockAge(String value) {
-        if (value == null || !value.matches("0|[1-9][0-9]{0,8}")) return null;
+        if (value == null || !value.matches("0|[1-9][0-9]{0,8}"))
+            return null;
         try {
             long parsed = Long.parseLong(value);
             return parsed <= CLOCK_MAX_CONSENSUS_AGE_SECONDS ? parsed : null;
@@ -121,7 +124,8 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
      * carries clamped offsets and an optional consensus age.
      */
     public ClockInfo clock() {
-        if (metrics.size() != METRIC_ROWS) return ClockInfo.UNKNOWN;
+        if (metrics.size() != METRIC_ROWS)
+            return ClockInfo.UNKNOWN;
         String state = metrics.get(BASE_METRIC_ROWS);
         String applied = metrics.get(BASE_METRIC_ROWS + 1);
         String target = metrics.get(BASE_METRIC_ROWS + 2);
@@ -129,16 +133,20 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         String age = metrics.get(BASE_METRIC_ROWS + 4);
         if ("0".equals(state)) {
             if (!"-".equals(applied) || !"-".equals(target) || !"-".equals(consensus)
-                    || !"-".equals(age)) return ClockInfo.UNKNOWN;
+                    || !"-".equals(age))
+                return ClockInfo.UNKNOWN;
             return new ClockInfo(true, false, 0L, 0L, false, 0L);
         }
-        if (!"1".equals(state)) return ClockInfo.UNKNOWN;
+        if (!"1".equals(state))
+            return ClockInfo.UNKNOWN;
         Long appliedMs = clockOffset(applied);
         Long targetMs = clockOffset(target);
-        if (appliedMs == null || targetMs == null) return ClockInfo.UNKNOWN;
+        if (appliedMs == null || targetMs == null)
+            return ClockInfo.UNKNOWN;
         if ("1".equals(consensus)) {
             Long ageSeconds = clockAge(age);
-            if (ageSeconds == null) return ClockInfo.UNKNOWN;
+            if (ageSeconds == null)
+                return ClockInfo.UNKNOWN;
             return new ClockInfo(true, true, appliedMs, targetMs, true, ageSeconds);
         }
         if ("0".equals(consensus) && "-".equals(age)) {
@@ -149,7 +157,8 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
 
     /** Zero marks an absent, retired or unreadable sampler. */
     long progressSequence() {
-        if (metrics.size() != METRIC_ROWS) return 0L;
+        if (metrics.size() != METRIC_ROWS)
+            return 0L;
         try {
             long sequence = Long.parseLong(metrics.get(23));
             return Math.max(0L, sequence);
@@ -160,7 +169,8 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
 
     /** Previous then current deciles for family, IPv4 and IPv6. */
     String diversityTrend() {
-        if (metrics.size() != METRIC_ROWS) return "";
+        if (metrics.size() != METRIC_ROWS)
+            return "";
         String row = metrics.get(22);
         return row.matches("(10|[0-9])(/(10|[0-9])){5}") ? row : "";
     }
@@ -168,29 +178,32 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
     /** Report an increase of two deciles into a majority share. */
     boolean concentrationRising() {
         String trend = diversityTrend();
-        if (trend.isEmpty()) return false;
+        if (trend.isEmpty())
+            return false;
         String[] parts = trend.split("/");
         for (int i = 0; i < 3; ++i) {
             int previous = Integer.parseInt(parts[i]);
             int current = Integer.parseInt(parts[i + 3]);
-            if (previous > 0 && current > 5 && current >= previous + 2) return true;
+            if (previous > 0 && current > 5 && current >= previous + 2)
+                return true;
         }
         return false;
     }
 
     /** Build a snapshot from a producer without aggregate traffic history. */
     public RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, boolean online,
-        String routerStatus, int routerStatusCode, String routerError, long uptimeSeconds,
-        int peers, int routers, int inboundTunnels, int outboundTunnels, int transitTunnels,
-        boolean reseeding, boolean ntcp2, boolean ssu2, long inRate, long outRate, long inRate15,
-        long outRate15, long totalReceived, long totalSent, long totalTransit,
-        List<AddressInfo> addresses, ServiceStates services, long graceRemainingMillis,
-        String errorText, String startResult) {
-        this(state, nativeStarted, online, routerStatus, routerStatusCode, routerError, uptimeSeconds,
-                peers, routers, inboundTunnels, outboundTunnels, transitTunnels, reseeding, ntcp2, ssu2,
-                inRate, outRate, inRate15, outRate15, totalReceived, totalSent, totalTransit, addresses,
-                services, graceRemainingMillis, errorText, startResult, Collections.emptyList(),
-                Collections.emptyList(), 0, "", 0, 0, false, "", "");
+            String routerStatus, int routerStatusCode, String routerError, long uptimeSeconds,
+            int peers, int routers, int inboundTunnels, int outboundTunnels, int transitTunnels,
+            boolean reseeding, boolean ntcp2, boolean ssu2, long inRate, long outRate,
+            long inRate15, long outRate15, long totalReceived, long totalSent, long totalTransit,
+            List<AddressInfo> addresses, ServiceStates services, long graceRemainingMillis,
+            String errorText, String startResult) {
+        this(state, nativeStarted, online, routerStatus, routerStatusCode, routerError,
+                uptimeSeconds, peers, routers, inboundTunnels, outboundTunnels, transitTunnels,
+                reseeding, ntcp2, ssu2, inRate, outRate, inRate15, outRate15, totalReceived,
+                totalSent, totalTransit, addresses, services, graceRemainingMillis, errorText,
+                startResult, Collections.emptyList(), Collections.emptyList(), 0, "", 0, 0, false,
+                "", "");
     }
 
     /** The live chart has no fixed sample period. */
@@ -209,15 +222,20 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
     long[] rates(int page, int column) {
         long[] result = new long[16];
         java.util.Arrays.fill(result, -1L);
-        if (page < 0 || page >= ratePages.size() || column < 0 || column >= 6) return result;
+        if (page < 0 || page >= ratePages.size() || column < 0 || column >= 6)
+            return result;
         String packed = ratePages.get(page);
-        if (packed == null || packed.length() > 1024) return result;
+        if (packed == null || packed.length() > 1024)
+            return result;
         String[] series = packed.split("\\|", 7);
-        if ((series.length != 3 && series.length != 6) || column >= series.length) return result;
+        if ((series.length != 3 && series.length != 6) || column >= series.length)
+            return result;
         String[] samples = series[column].split(",", 17);
-        if (samples.length != result.length) return result;
+        if (samples.length != result.length)
+            return result;
         for (int i = 0; i < samples.length; ++i) {
-            if (samples[i].equals("-")) continue;
+            if (samples[i].equals("-"))
+                continue;
             try {
                 result[i] = Math.max(-1L, Long.parseLong(samples[i]));
             } catch (NumberFormatException ignored) {
@@ -232,9 +250,11 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
 
     /** Return no policy when a row is missing, contradictory or outside the native width. */
     Listener listener(boolean sam) {
-        if (metrics.size() != METRIC_ROWS) return null;
+        if (metrics.size() != METRIC_ROWS)
+            return null;
         String row = metrics.get(sam ? 7 : 8);
-        if (row == null || !row.matches("[01]/[01]/[01]/(0|[1-9][0-9]{0,19})")) return null;
+        if (row == null || !row.matches("[01]/[01]/[01]/(0|[1-9][0-9]{0,19})"))
+            return null;
         String failures = row.substring(6);
         boolean auth = row.charAt(0) == '1';
         boolean tls = row.charAt(2) == '1';
@@ -248,7 +268,8 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
 
     /** Preserve positional gaps and keep every row safe for Binder writeUTF. */
     private static List<String> rows(List<String> source, int count, int limit, String missing) {
-        if (source == null || source.size() != count) return Collections.emptyList();
+        if (source == null || source.size() != count)
+            return Collections.emptyList();
         var result = new ArrayList<String>(count);
         for (String item : source) {
             result.add(item == null || item.length() > limit ? missing : item);
@@ -258,20 +279,26 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
 
     public RouterSnapshot {
         // Older same-app senders have no progress receipt or clock rows.
-        if (metrics != null && (metrics.size() == BASE_METRIC_ROWS - 1
-                || metrics.size() == BASE_METRIC_ROWS)) {
+        if (metrics != null
+                && (metrics.size() == BASE_METRIC_ROWS - 1 || metrics.size() == BASE_METRIC_ROWS)) {
             var padded = new ArrayList<>(metrics);
-            while (padded.size() < METRIC_ROWS) padded.add("-");
+            while (padded.size() < METRIC_ROWS)
+                padded.add("-");
             metrics = padded;
         }
         metrics = rows(metrics, METRIC_ROWS, 168, "-");
-        if (stalled < 0 || stalled > 15) stalled = 0;
-        if (unresponsive < 0 || unresponsive > 127) unresponsive = 0;
-        if (events == null || events.length() > 3072) events = "";
-        if (reachability == null || reachability.length() > 192
-                || !reachability.matches("[0-9/]+")) reachability = "";
-        if (memoryPressure < 0 || memoryPressure > 3) memoryPressure = 0;
-        if (hybrid == null || !hybrid.matches("[CPDAM+.-]{12}")) hybrid = "";
+        if (stalled < 0 || stalled > 15)
+            stalled = 0;
+        if (unresponsive < 0 || unresponsive > 127)
+            unresponsive = 0;
+        if (events == null || events.length() > 3072)
+            events = "";
+        if (reachability == null || reachability.length() > 192 || !reachability.matches("[0-9/]+"))
+            reachability = "";
+        if (memoryPressure < 0 || memoryPressure > 3)
+            memoryPressure = 0;
+        if (hybrid == null || !hybrid.matches("[CPDAM+.-]{12}"))
+            hybrid = "";
         ratePages = rows(ratePages, ratePages != null && ratePages.size() == 5 ? 5 : 3, 1024, "");
         state = state == null ? DaemonWrapper.State.uninitialized : state;
         routerStatus = routerStatus == null ? "" : routerStatus;

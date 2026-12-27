@@ -51,8 +51,8 @@ final class RouterControlClient {
     record ExportTicket(long generation, String id) {}
 
     /* Completion and timer state for one request; main thread only. */
-    private record Pending(Consumer<String> completion, String fallback,
-            LongConsumer progress, Runnable expiry, AtomicBoolean retired) {}
+    private record Pending(Consumer<String> completion, String fallback, LongConsumer progress,
+            Runnable expiry, AtomicBoolean retired) {}
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ThreadPoolExecutor io = new ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
@@ -108,9 +108,11 @@ final class RouterControlClient {
     /* Mark the binding unusable once and report disconnect on main. */
     private void lost() {
         // Fence the FIFO before posting teardown to the main thread.
-        if (!failed.compareAndSet(false, true)) return;
+        if (!failed.compareAndSet(false, true))
+            return;
         main.post(() -> {
-            if (closed) return;
+            if (closed)
+                return;
             listener = null;
             watch = 0;
             failPending();
@@ -159,7 +161,8 @@ final class RouterControlClient {
                     return;
                 }
                 main.post(() -> {
-                    if (!closed && !failed.get()) connected.run();
+                    if (!closed && !failed.get())
+                        connected.run();
                 });
             } catch (RuntimeException | RemoteException ignored) {
                 lost();
@@ -176,14 +179,16 @@ final class RouterControlClient {
      * recalled and may still complete at the peer.</p>
      */
     void close() {
-        if (closed) return;
+        if (closed)
+            return;
         closed = true;
         listener = null;
         watch = 0;
         io.getQueue().clear();
         execute(() -> {
             try {
-                if (generation > 0) control.close(generation);
+                if (generation > 0)
+                    control.close(generation);
             } catch (RuntimeException | RemoteException ignored) {
                 // A dead service cannot be asked to release pages.
             }
@@ -200,38 +205,40 @@ final class RouterControlClient {
      */
     private void receive(long id, long request, long delivery, int kind, int size) {
         try {
-            if (closed) return;
+            if (closed)
+                return;
             if (size < 0 || size > RouterControlOp.MAX_BYTES
                     || (size == 0 ? delivery != 0 : delivery <= 0))
                 throw new IOException();
             byte[] data = new byte[size];
             for (int offset = 0; offset < size; offset += RouterControlOp.PAGE) {
-                if (closed) return;
+                if (closed)
+                    return;
                 byte[] page = control.readPage(id, delivery, offset);
                 if (page == null || page.length != Math.min(RouterControlOp.PAGE, size - offset))
                     throw new IOException();
                 System.arraycopy(page, 0, data, offset, page.length);
             }
             switch (kind) {
-                case RouterControlOp.SNAPSHOT -> {
-                    var value = RouterControlCodec.snapshot(data);
-                    main.post(() -> {
-                        if (watch == request && listener != null && !failed.get())
-                            listener.onRouterSnapshot(value);
-                    });
-                }
-                case RouterControlOp.LOGS -> {
-                    var value = RouterControlCodec.logs(data);
-                    main.post(() -> {
-                        if (watch == request && listener != null && !failed.get())
-                            listener.onRouterLogs(value);
-                    });
-                }
-                case RouterControlOp.TEXT -> {
-                    String value = new String(data, StandardCharsets.UTF_8);
-                    main.post(() -> complete(request, value));
-                }
-                default -> main.post(() -> complete(request, null));
+            case RouterControlOp.SNAPSHOT -> {
+                var value = RouterControlCodec.snapshot(data);
+                main.post(() -> {
+                    if (watch == request && listener != null && !failed.get())
+                        listener.onRouterSnapshot(value);
+                });
+            }
+            case RouterControlOp.LOGS -> {
+                var value = RouterControlCodec.logs(data);
+                main.post(() -> {
+                    if (watch == request && listener != null && !failed.get())
+                        listener.onRouterLogs(value);
+                });
+            }
+            case RouterControlOp.TEXT -> {
+                String value = new String(data, StandardCharsets.UTF_8);
+                main.post(() -> complete(request, value));
+            }
+            default -> main.post(() -> complete(request, null));
             }
         } catch (IOException ignored) {
             main.post(() -> complete(request, null));
@@ -250,11 +257,13 @@ final class RouterControlClient {
 
     private void complete(long request, String value) {
         Pending item = pending.get(request);
-        if (item == null || closed) return;
+        if (item == null || closed)
+            return;
         synchronized (item) {
             item.retired().set(true);
         }
-        if (!pending.remove(request, item)) return;
+        if (!pending.remove(request, item))
+            return;
         main.removeCallbacks(item.expiry());
         item.completion().accept(value == null ? item.fallback() : value);
     }
@@ -263,8 +272,8 @@ final class RouterControlClient {
         send(op, result, fallback, 0, 0);
     }
 
-    private void send(RouterControlOp op, Consumer<String> result, String fallback,
-            int number, int flags, String... args) {
+    private void send(RouterControlOp op, Consumer<String> result, String fallback, int number,
+            int flags, String... args) {
         enqueue(op, result, fallback, null, number, flags, args);
     }
 
@@ -289,7 +298,8 @@ final class RouterControlClient {
             return;
         }
         long request = ++next;
-        if (op == RouterControlOp.WATCH) watch = request;
+        if (op == RouterControlOp.WATCH)
+            watch = request;
         Runnable expiry = () -> complete(request, null);
         var retired = new AtomicBoolean();
         Pending item = new Pending(result, fallback, progress, expiry, retired);
@@ -301,7 +311,8 @@ final class RouterControlClient {
                 // Synchronizing on the ticket makes the admission check
                 // mutually exclusive with timer or close retirement.
                 synchronized (item) {
-                    if (closed || failed.get() || retired.get()) return;
+                    if (closed || failed.get() || retired.get())
+                        return;
                 }
                 // An admitted call may still take effect and is never
                 // replayed after a timeout or disconnect.
@@ -316,16 +327,19 @@ final class RouterControlClient {
     void registerListener(RouterService.Listener value) {
         listener = value;
         send(RouterControlOp.WATCH, reply -> {
-            if (reply == null) lost();
+            if (reply == null)
+                lost();
         }, null);
     }
 
     void unregisterListener(RouterService.Listener value) {
-        if (listener != value) return;
+        if (listener != value)
+            return;
         listener = null;
         watch = 0;
         send(RouterControlOp.UNWATCH, reply -> {
-            if (reply == null) lost();
+            if (reply == null)
+                lost();
         }, null);
     }
 
@@ -344,9 +358,10 @@ final class RouterControlClient {
         String[] args = new String[1 + trackers.length];
         args[0] = source.toString();
         System.arraycopy(trackers, 0, args, 1, trackers.length);
-        enqueue(RouterControlOp.CREATE, token -> callback.accept(token == null ? null
-                : new ExportTicket(generation, token)), null, progress, pieceLength,
-                (tree ? 1 : 0) | (privateTorrent ? 2 : 0), args);
+        enqueue(RouterControlOp.CREATE,
+                token
+                -> callback.accept(token == null ? null : new ExportTicket(generation, token)),
+                null, progress, pieceLength, (tree ? 1 : 0) | (privateTorrent ? 2 : 0), args);
     }
 
     /* Export only metadata whose ticket matches this session. */
@@ -355,8 +370,10 @@ final class RouterControlClient {
             main.post(() -> result.accept(false));
             return;
         }
-        send(RouterControlOp.EXPORT, value -> result.accept("1".equals(value)), "0",
-                0, 0, target.toString(), ticket.id());
+        send(RouterControlOp.EXPORT,
+                value
+                -> result.accept("1".equals(value)),
+                "0", 0, 0, target.toString(), ticket.id());
     }
 
     void refresh() {
@@ -381,8 +398,8 @@ final class RouterControlClient {
     }
 
     void importLease(Uri source, Consumer<String> result) {
-        send(RouterControlOp.LEASE_IMPORT, result, "failed",
-                0, 0, source == null ? null : source.toString());
+        send(RouterControlOp.LEASE_IMPORT, result, "failed", 0, 0,
+                source == null ? null : source.toString());
     }
 
     void leaseAccess(String ticket, Consumer<String> result) {
@@ -395,8 +412,8 @@ final class RouterControlClient {
     }
 
     void importReseed(Uri source, Consumer<String> result) {
-        send(RouterControlOp.LOCAL_RESEED, result, "unavailable",
-                0, 0, source == null ? null : source.toString());
+        send(RouterControlOp.LOCAL_RESEED, result, "unavailable", 0, 0,
+                source == null ? null : source.toString());
     }
 
     void requestReseed(Consumer<String> result) {
@@ -404,18 +421,15 @@ final class RouterControlClient {
     }
 
     void setTransit(boolean enabled, Consumer<String> result) {
-        send(RouterControlOp.TRANSIT, result, "unavailable",
-                0, enabled ? 1 : 0);
+        send(RouterControlOp.TRANSIT, result, "unavailable", 0, enabled ? 1 : 0);
     }
 
     void setBandwidth(String bandwidth, Consumer<String> result) {
-        send(RouterControlOp.BANDWIDTH, result, "unavailable",
-                0, 0, bandwidth);
+        send(RouterControlOp.BANDWIDTH, result, "unavailable", 0, 0, bandwidth);
     }
 
     void setShareRatio(int percent, Consumer<String> result) {
-        send(RouterControlOp.SHARE, result, "unavailable",
-                percent, 0);
+        send(RouterControlOp.SHARE, result, "unavailable", percent, 0);
     }
 
     void readReseedStatus(Consumer<String> result) {
@@ -431,18 +445,16 @@ final class RouterControlClient {
     }
 
     void tunnelCommand(String name, boolean start, Consumer<String> result) {
-        send(RouterControlOp.TUNNEL, result, "unavailable",
-                0, start ? 1 : 0, name);
+        send(RouterControlOp.TUNNEL, result, "unavailable", 0, start ? 1 : 0, name);
     }
 
     void banCommand(String hash, boolean ban, Consumer<String> result) {
-        send(RouterControlOp.BAN, result, "unavailable",
-                0, ban ? 1 : 0, hash);
+        send(RouterControlOp.BAN, result, "unavailable", 0, ban ? 1 : 0, hash);
     }
 
     void applyRuntimeLogLevel(String level, Consumer<Boolean> result) {
-        send(RouterControlOp.LOG_LEVEL, value -> result.accept("1".equals(value)), "0",
-                0, 0, level);
+        send(RouterControlOp.LOG_LEVEL,
+                value -> result.accept("1".equals(value)), "0", 0, 0, level);
     }
 
     void readAddressBook(Consumer<String> result) {
@@ -450,8 +462,7 @@ final class RouterControlClient {
     }
 
     void addressReview(String request, Consumer<String> result) {
-        send(RouterControlOp.REVIEW, result, "",
-                0, 0, request);
+        send(RouterControlOp.REVIEW, result, "", 0, 0, request);
     }
 
     void readBlockedAddresses(Consumer<String> result) {
@@ -459,24 +470,20 @@ final class RouterControlClient {
     }
 
     void blockAddress(String name, Consumer<Boolean> result) {
-        send(RouterControlOp.BLOCK, value -> result.accept("1".equals(value)), "0",
-                0, 0, name);
+        send(RouterControlOp.BLOCK, value -> result.accept("1".equals(value)), "0", 0, 0, name);
     }
 
     void unblockAddress(String name, Consumer<Boolean> result) {
-        send(RouterControlOp.UNBLOCK, value -> result.accept("1".equals(value)), "0",
-                0, 0, name);
+        send(RouterControlOp.UNBLOCK, value -> result.accept("1".equals(value)), "0", 0, 0, name);
     }
 
     void removeAddress(String name, Consumer<Boolean> result) {
-        send(RouterControlOp.REMOVE, value -> result.accept("1".equals(value)), "0",
-                0, 0, name);
+        send(RouterControlOp.REMOVE, value -> result.accept("1".equals(value)), "0", 0, 0, name);
     }
 
-    void addAddressChecked(String name, String destination, boolean replace,
-            Consumer<String> result) {
-        send(RouterControlOp.ADD, result, "unavailable",
-                0, replace ? 1 : 0, name, destination);
+    void addAddressChecked(
+            String name, String destination, boolean replace, Consumer<String> result) {
+        send(RouterControlOp.ADD, result, "unavailable", 0, replace ? 1 : 0, name, destination);
     }
 
     void readSubscriptions(Consumer<String> result) {
@@ -484,13 +491,11 @@ final class RouterControlClient {
     }
 
     void subscriptionCommand(String url, boolean add, Consumer<String> result) {
-        send(RouterControlOp.SUBSCRIBE, result, "unavailable",
-                0, add ? 1 : 0, url);
+        send(RouterControlOp.SUBSCRIBE, result, "unavailable", 0, add ? 1 : 0, url);
     }
 
     void torrentCommand(String request, Consumer<String> result) {
-        send(RouterControlOp.TORRENT, result, RouterControlOp.STOPPED,
-                0, 0, request);
+        send(RouterControlOp.TORRENT, result, RouterControlOp.STOPPED, 0, 0, request);
     }
 
     void torrentInbox(int tunnel, String selection, String action, Consumer<String> result) {
@@ -498,22 +503,23 @@ final class RouterControlClient {
     }
 
     void importTorrent(int tunnel, Uri document, Consumer<String> result) {
-        send(RouterControlOp.IMPORT, result, RouterControlOp.STOPPED,
-                tunnel, 0, document == null ? null : document.toString());
+        send(RouterControlOp.IMPORT, result, RouterControlOp.STOPPED, tunnel, 0,
+                document == null ? null : document.toString());
     }
 
     void selectPayloadTree(String tunnel, String hash, Uri tree, Consumer<Boolean> result) {
-        send(RouterControlOp.TREE, value -> result.accept("1".equals(value)), "0",
-                0, 0, tunnel, hash, tree == null ? null : tree.toString());
+        send(RouterControlOp.TREE,
+                value
+                -> result.accept("1".equals(value)),
+                "0", 0, 0, tunnel, hash, tree == null ? null : tree.toString());
     }
 
     void detachPayload(String tunnel, String hash, Consumer<Boolean> result) {
-        send(RouterControlOp.DETACH, value -> result.accept("1".equals(value)), "0",
-                0, 0, tunnel, hash);
+        send(RouterControlOp.DETACH,
+                value -> result.accept("1".equals(value)), "0", 0, 0, tunnel, hash);
     }
 
     void readTorrentStorageStatus(String tunnel, String hash, Consumer<String> result) {
-        send(RouterControlOp.STORAGE, result, "",
-                0, 0, tunnel, hash);
+        send(RouterControlOp.STORAGE, result, "", 0, 0, tunnel, hash);
     }
 }

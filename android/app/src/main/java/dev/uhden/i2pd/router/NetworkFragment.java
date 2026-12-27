@@ -100,16 +100,21 @@ public class NetworkFragment extends Fragment {
         view.findViewById(R.id.button_refresh_network)
                 .setOnClickListener(ignored -> viewModel.refresh());
 
-        view.findViewById(R.id.peer_test_v4).setOnClickListener(button -> requestTest(view, button, 4));
-        view.findViewById(R.id.peer_test_v6).setOnClickListener(button -> requestTest(view, button, 6));
+        view.findViewById(R.id.peer_test_v4)
+                .setOnClickListener(button -> requestTest(view, button, 4));
+        view.findViewById(R.id.peer_test_v6)
+                .setOnClickListener(button -> requestTest(view, button, 6));
         view.findViewById(R.id.network_settings).setOnClickListener(button -> {
             button.setEnabled(false);
             viewModel.addressReview("NETWORK-POLICY", raw -> {
-                if (!isAdded() || getView() != view) return;
+                if (!isAdded() || getView() != view)
+                    return;
                 button.setEnabled(true);
                 var snapshot = NetworkPlan.snapshot(raw);
-                if (snapshot == null) notice(R.string.plan_fail);
-                else editPlan(view, snapshot, false);
+                if (snapshot == null)
+                    notice(R.string.plan_fail);
+                else
+                    editPlan(view, snapshot, false);
             });
         });
         render(null);
@@ -120,15 +125,18 @@ public class NetworkFragment extends Fragment {
     private static final int[] LABELS = {R.string.plan_down, R.string.plan_up, R.string.plan_burst,
             R.string.plan_in, R.string.plan_out, R.string.plan_iq, R.string.plan_oq};
 
-    @Override public void onDestroyView() {
+    @Override
+    public void onDestroyView() {
         var old = editor;
         editor = null;
-        if (old != null) old.dismiss();
+        if (old != null)
+            old.dismiss();
         super.onDestroyView();
     }
 
     private void notice(int message) {
-        android.widget.Toast.makeText(requireContext(), message, android.widget.Toast.LENGTH_LONG).show();
+        android.widget.Toast.makeText(requireContext(), message, android.widget.Toast.LENGTH_LONG)
+                .show();
     }
 
     private void editPlan(View owner, NetworkPlan.Snapshot snapshot, boolean guided) {
@@ -143,26 +151,32 @@ public class NetworkFragment extends Fragment {
                         + getString(R.string.plan_observed) + " " + snapshot.observed());
             var field = new TextInputEditText(box.getContext());
             field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-            field.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(7)});
-            if (!guided) field.setText(UiFormat.numericInput(snapshot.pending().values().get(i)));
+            field.setFilters(
+                    new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(7)});
+            if (!guided)
+                field.setText(UiFormat.numericInput(snapshot.pending().values().get(i)));
             box.addView(field);
             fields.add(field);
             column.content().addView(box);
         }
         var builder = new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(guided ? R.string.plan_speed : R.string.plan_title)
-                .setView(column.scroll()).setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.plan_review, null);
-        if (!guided) builder.setNeutralButton(R.string.plan_speed, (source, which) -> {
-            if (source == editor && getView() == owner) editPlan(owner, snapshot, true);
-        });
+                              .setTitle(guided ? R.string.plan_speed : R.string.plan_title)
+                              .setView(column.scroll())
+                              .setNegativeButton(R.string.action_cancel, null)
+                              .setPositiveButton(R.string.plan_review, null);
+        if (!guided)
+            builder.setNeutralButton(R.string.plan_speed, (source, which) -> {
+                if (source == editor && getView() == owner)
+                    editPlan(owner, snapshot, true);
+            });
         var dialog = builder.create();
         if (!guided && snapshot.previous() != null) {
             var restore = UiFactory.button(requireContext());
             restore.setText(R.string.plan_previous);
             column.content().addView(restore);
             restore.setOnClickListener(v -> {
-                if (editor != dialog || !dialog.isShowing() || getView() != owner) return;
+                if (editor != dialog || !dialog.isShowing() || getView() != owner)
+                    return;
                 dialog.dismiss();
                 reviewPlan(owner, snapshot, snapshot.rollback());
             });
@@ -170,9 +184,11 @@ public class NetworkFragment extends Fragment {
         editor = dialog;
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
-            if (editor != dialog || getView() != owner) return;
+            if (editor != dialog || getView() != owner)
+                return;
             var inputs = new java.util.ArrayList<String>();
-            for (var field : fields) inputs.add(String.valueOf(field.getText()));
+            for (var field : fields)
+                inputs.add(String.valueOf(field.getText()));
             var draft = snapshot.pending().edit(inputs, guided);
             if (draft == null) {
                 notice(R.string.plan_invalid);
@@ -184,42 +200,67 @@ public class NetworkFragment extends Fragment {
     }
 
     private void reviewPlan(View owner, NetworkPlan.Snapshot snapshot, NetworkPlan draft) {
-        var text = new StringBuilder(getString(R.string.plan_warn)).append("\n\n")
-                .append(getString(R.string.plan_current)).append(" / ")
-                .append(getString(R.string.plan_next)).append(" / ")
-                .append(getString(R.string.plan_review));
+        var text = new StringBuilder(getString(R.string.plan_warn))
+                           .append("\n\n")
+                           .append(getString(R.string.plan_current))
+                           .append(" / ")
+                           .append(getString(R.string.plan_next))
+                           .append(" / ")
+                           .append(getString(R.string.plan_review));
         for (int i = 0; i < LABELS.length; i++) {
-            text.append("\n").append(getString(LABELS[i])).append("  ")
-                    .append(snapshot.active().values().get(i)).append(" / ")
-                    .append(snapshot.pending().values().get(i)).append(" / ").append(draft.values().get(i));
+            text.append("\n")
+                    .append(getString(LABELS[i]))
+                    .append("  ")
+                    .append(snapshot.active().values().get(i))
+                    .append(" / ")
+                    .append(snapshot.pending().values().get(i))
+                    .append(" / ")
+                    .append(draft.values().get(i));
         }
-        editor = new MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.plan_review)
-                .setMessage(text).setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.plan_save, (source, which) -> {
-                    if (source != editor || getView() != owner) return;
-                    editor = null;
-                    viewModel.addressReview(draft.command(), reply -> {
-                        if (!isAdded() || getView() != owner) return;
-                        viewModel.addressReview("NETWORK-POLICY", raw -> {
-                            if (!isAdded() || getView() != owner) return;
-                            var observed = NetworkPlan.snapshot(raw);
-                            boolean saved = reply != null && reply.contains("result=ok\n")
-                                    && observed != null && observed.pending().revision() == draft.revision() + 1
-                                    && observed.pending().values().equals(draft.values());
-                            notice(saved ? R.string.plan_saved : R.string.plan_fail);
-                        });
-                    });
-                }).show();
+        editor = new MaterialAlertDialogBuilder(requireContext())
+                         .setTitle(R.string.plan_review)
+                         .setMessage(text)
+                         .setNegativeButton(R.string.action_cancel, null)
+                         .setPositiveButton(R.string.plan_save,
+                                 (source, which) -> {
+                                     if (source != editor || getView() != owner)
+                                         return;
+                                     editor = null;
+                                     viewModel.addressReview(draft.command(), reply -> {
+                                         if (!isAdded() || getView() != owner)
+                                             return;
+                                         viewModel.addressReview("NETWORK-POLICY", raw -> {
+                                             if (!isAdded() || getView() != owner)
+                                                 return;
+                                             var observed = NetworkPlan.snapshot(raw);
+                                             boolean saved = reply != null
+                                                     && reply.contains("result=ok\n")
+                                                     && observed != null
+                                                     && observed.pending().revision()
+                                                             == draft.revision() + 1
+                                                     && observed.pending().values().equals(
+                                                             draft.values());
+                                             notice(saved ? R.string.plan_saved
+                                                          : R.string.plan_fail);
+                                         });
+                                     });
+                                 })
+                         .show();
     }
 
     private void requestTest(View owner, View button, int family) {
         button.setEnabled(false);
         viewModel.addressReview("ADMIN PEERTEST " + family, reply -> {
-            if (!isAdded() || getView() != owner) return;
+            if (!isAdded() || getView() != owner)
+                return;
             button.setEnabled(true);
-            android.widget.Toast.makeText(requireContext(), reply != null && reply.contains("result=ok\n")
-                    ? R.string.peer_scheduled : R.string.peer_unavailable,
-                    android.widget.Toast.LENGTH_SHORT).show();
+            android.widget.Toast
+                    .makeText(requireContext(),
+                            reply != null && reply.contains("result=ok\n")
+                                    ? R.string.peer_scheduled
+                                    : R.string.peer_unavailable,
+                            android.widget.Toast.LENGTH_SHORT)
+                    .show();
             viewModel.refresh();
         });
     }
@@ -256,7 +297,8 @@ public class NetworkFragment extends Fragment {
         if (hasData) {
             String state = UiFormat.connectivity(context, snapshot);
             String clock = clockSummary(context, snapshot);
-            if (!clock.isEmpty()) state += "\n" + clock;
+            if (!clock.isEmpty())
+                state += "\n" + clock;
             UiFormat.setTextIfChanged(networkState, state);
         } else {
             UiFormat.setTextIfChanged(networkState,
@@ -286,14 +328,15 @@ public class NetworkFragment extends Fragment {
             String udp = UiFormat.transport(context, snapshot, false);
             if (!codes.isEmpty()) {
                 tcp += "\nIPv4 " + codes.substring(0, 3) + " · IPv6 " + codes.substring(3, 6);
-                udp += "\nIPv4 " + codes.substring(6, 9) + " · IPv6 " + codes.substring(9)
-                        + "\n" + getString(R.string.hybrid_codes) + "\n" + getString(R.string.hybrid_marks);
+                udp += "\nIPv4 " + codes.substring(6, 9) + " · IPv6 " + codes.substring(9) + "\n"
+                        + getString(R.string.hybrid_codes) + "\n"
+                        + getString(R.string.hybrid_marks);
             }
             String[] net = snapshot.reachability().split("/", 14);
             if (net.length == 13) {
                 udp += "\nUPnP " + net[0] + "/" + net[1] + " " + net[2] + "s"
-                        + "\nIPv4 " + net[3] + diagnostic(net, 3)
-                        + "\nIPv6 " + net[8] + diagnostic(net, 8);
+                        + "\nIPv4 " + net[3] + diagnostic(net, 3) + "\nIPv6 " + net[8]
+                        + diagnostic(net, 8);
             }
             if (snapshot.concentrationWarning()) {
                 tcp += "\n" + getString(R.string.diversity_notice);
@@ -301,10 +344,12 @@ public class NetworkFragment extends Fragment {
             String trend = snapshot.diversityTrend();
             if (!trend.isEmpty()) {
                 String[] parts = trend.split("/");
-                tcp += "\n" + getString(R.string.trend_order) + "\n" + getString(R.string.trend_windows)
-                        + "\n" + String.join("/", parts[0], parts[1], parts[2])
-                        + " → " + String.join("/", parts[3], parts[4], parts[5]);
-                if (trendAlert && snapshot.concentrationRising()) tcp += "\n" + getString(R.string.am_trend_rising);
+                tcp += "\n" + getString(R.string.trend_order) + "\n"
+                        + getString(R.string.trend_windows) + "\n"
+                        + String.join("/", parts[0], parts[1], parts[2]) + " → "
+                        + String.join("/", parts[3], parts[4], parts[5]);
+                if (trendAlert && snapshot.concentrationRising())
+                    tcp += "\n" + getString(R.string.am_trend_rising);
             }
             UiFormat.setTextIfChanged(textNtcp2, tcp);
             UiFormat.setTextIfChanged(textSsu2, udp);
@@ -324,21 +369,22 @@ public class NetworkFragment extends Fragment {
         setService(statusBob, R.string.services_bob, serviceData ? services.bob() : null, context);
         setService(statusSam, R.string.services_sam, serviceData ? services.sam() : null, context,
                 serviceData ? snapshot.listener(true) : null);
-        setService(
-                statusI2cp, R.string.services_i2cp, serviceData ? services.i2cp() : null, context,
-                serviceData ? snapshot.listener(false) : null);
+        setService(statusI2cp, R.string.services_i2cp, serviceData ? services.i2cp() : null,
+                context, serviceData ? snapshot.listener(false) : null);
     }
 
     private String clockSummary(@NonNull Context context, @Nullable RouterSnapshot snapshot) {
-        RouterSnapshot.ClockInfo clock = snapshot == null
-                ? RouterSnapshot.ClockInfo.UNKNOWN : snapshot.clock();
-        if (!clock.valid()) return getString(R.string.network_clock_unknown);
-        if (!clock.synchronizedClock()) return getString(R.string.network_clock_unsynchronized);
-        String offset = getString(R.string.network_clock_offset,
-                Long.toString(clock.appliedMs()), Long.toString(clock.targetMs()));
+        RouterSnapshot.ClockInfo clock =
+                snapshot == null ? RouterSnapshot.ClockInfo.UNKNOWN : snapshot.clock();
+        if (!clock.valid())
+            return getString(R.string.network_clock_unknown);
+        if (!clock.synchronizedClock())
+            return getString(R.string.network_clock_unsynchronized);
+        String offset = getString(R.string.network_clock_offset, Long.toString(clock.appliedMs()),
+                Long.toString(clock.targetMs()));
         String consensus = clock.consensus()
                 ? getString(R.string.network_clock_consensus,
-                        UiFormat.count(context, clock.consensusAgeSeconds()))
+                          UiFormat.count(context, clock.consensusAgeSeconds()))
                 : getString(R.string.network_clock_consensus_unknown);
         return getString(R.string.network_clock_synchronized) + "\n" + offset + "\n" + consensus;
     }
@@ -354,13 +400,18 @@ public class NetworkFragment extends Fragment {
                 running == null ? getString(R.string.value_unknown)
                                 : UiFormat.serviceState(context, running));
         if (Boolean.TRUE.equals(running) && policy != null) {
-            label += "\n" + getString(R.string.listener_policy,
-                    getString(policy.authenticated() ? R.string.value_yes : R.string.value_no),
-                    getString(policy.tls() ? R.string.value_enabled : R.string.value_disabled),
-                    policy.failures());
+            label += "\n"
+                    + getString(R.string.listener_policy,
+                            getString(policy.authenticated() ? R.string.value_yes
+                                                             : R.string.value_no),
+                            getString(policy.tls() ? R.string.value_enabled
+                                                   : R.string.value_disabled),
+                            policy.failures());
             if (policy.tls()) {
-                label += "\n" + getString(R.string.listener_validity,
-                        getString(policy.current() ? R.string.value_yes : R.string.value_no));
+                label += "\n"
+                        + getString(R.string.listener_validity,
+                                getString(
+                                        policy.current() ? R.string.value_yes : R.string.value_no));
             }
         }
         UiFormat.setTextIfChanged(view, label);

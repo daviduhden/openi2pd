@@ -191,17 +191,17 @@ final class TorrentSafCreator {
             LongConsumer progress, int pieceLength, List<List<String>> trackerTiers,
             boolean privateTorrent, String comment, String createdBy, String[] webSeeds,
             ProviderGate gate) throws Exception {
-        if (resolver == null || uri == null || !"content".equals(uri.getScheme())
-                || cancel == null || gate == null)
+        if (resolver == null || uri == null || !"content".equals(uri.getScheme()) || cancel == null
+                || gate == null)
             throw new IOException("Invalid source");
         TorrentSafCreationBudget.uri(uri.toString());
         validateCreation(pieceLength, trackerTiers, privateTorrent, comment, createdBy, webSeeds);
         byte[] commentBytes;
         byte[] createdBytes;
         try {
-            commentBytes = TorrentControl.metadataBytes(
-                    comment, TorrentControl.MAX_CREATE_COMMENT_BYTES,
-                    R.string.torrent_create_comment_invalid);
+            commentBytes =
+                    TorrentControl.metadataBytes(comment, TorrentControl.MAX_CREATE_COMMENT_BYTES,
+                            R.string.torrent_create_comment_invalid);
             createdBytes = TorrentControl.metadataBytes(createdBy,
                     TorrentControl.MAX_CREATE_CREATED_BY_BYTES,
                     R.string.torrent_create_created_by_invalid);
@@ -224,9 +224,10 @@ final class TorrentSafCreator {
         TorrentSafCreationBudget.uri(root.toString());
         String name;
         try (Cursor cursor = provider(gate, cancel,
-                     () -> resolver.query(root,
-                             new String[] {DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null,
-                             null, null, cancel))) {
+                     ()
+                             -> resolver.query(root,
+                                     new String[] {DocumentsContract.Document.COLUMN_DISPLAY_NAME},
+                                     null, null, null, cancel))) {
             if (cursor == null || !provider(gate, cancel, cursor::moveToFirst))
                 throw new IOException("Source unavailable");
             name = safe(cursor.getString(0));
@@ -253,8 +254,8 @@ final class TorrentSafCreator {
         for (int i = 0; i < files.size(); ++i) {
             Source source = files.get(i);
             paths[i] = source.path().getBytes(StandardCharsets.UTF_8);
-            ParcelFileDescriptor opened = provider(gate, cancel,
-                    () -> resolver.openFileDescriptor(source.uri(), "r", cancel));
+            ParcelFileDescriptor opened = provider(
+                    gate, cancel, () -> resolver.openFileDescriptor(source.uri(), "r", cancel));
             if (opened == null)
                 throw new IOException("Source unavailable");
             try (var input = new ParcelFileDescriptor.AutoCloseInputStream(opened)) {
@@ -337,7 +338,8 @@ final class TorrentSafCreator {
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id);
         String[] columns = {DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE};
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE};
         try (Cursor cursor = provider(gate, cancel,
                      () -> resolver.query(children, columns, null, null, null, cancel))) {
             if (cursor == null)
@@ -352,8 +354,8 @@ final class TorrentSafCreator {
                 if (!names.add(name))
                     throw new IOException("Duplicate source name");
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2)))
-                    enumerate(resolver, tree, child, path + "/", depth + 1, files, visited,
-                            cancel, budget, gate);
+                    enumerate(resolver, tree, child, path + "/", depth + 1, files, visited, cancel,
+                            budget, gate);
                 else {
                     if (files.size() >= MAX_FILES)
                         throw new IOException("Too many files");

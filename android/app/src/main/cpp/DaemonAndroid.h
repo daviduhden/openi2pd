@@ -95,8 +95,7 @@ namespace android
 	 */
 	inline bool IsKnownProcessRole (ProcessRole role) noexcept
 	{
-		return role == ProcessRole::Router || role == ProcessRole::StorageBroker
-			|| role == ProcessRole::Su3Verifier;
+		return role == ProcessRole::Router || role == ProcessRole::StorageBroker || role == ProcessRole::Su3Verifier;
 	}
 
 	/*

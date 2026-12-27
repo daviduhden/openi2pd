@@ -90,8 +90,7 @@ final class UiDialogEpoch {
 
     /* Keep a parent form while displaying one bounded nested choice. */
     Registration nest(Token token, Runnable dismiss) {
-        if (closing || !isCurrent(token) || dismiss == null
-                || visible.size() >= MAX_DIALOGS)
+        if (closing || !isCurrent(token) || dismiss == null || visible.size() >= MAX_DIALOGS)
             return null;
         Registration next = new Registration(dismiss);
         visible.add(next);

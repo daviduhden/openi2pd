@@ -40,8 +40,8 @@ import java.util.concurrent.atomic.AtomicReference;
  * provider signal; it is idempotent.</p>
  */
 final class MailTask {
-    private static final ThreadPoolExecutor EXECUTOR = new ThreadPoolExecutor(
-            1, 1, 30, TimeUnit.SECONDS, new SynchronousQueue<>());
+    private static final ThreadPoolExecutor EXECUTOR =
+            new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new SynchronousQueue<>());
     private static final ScheduledThreadPoolExecutor STOP = new ScheduledThreadPoolExecutor(2);
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private final AtomicBoolean canceled = new AtomicBoolean();
@@ -77,7 +77,8 @@ final class MailTask {
     }
 
     void cancel() {
-        if (!canceled.compareAndSet(false, true)) return;
+        if (!canceled.compareAndSet(false, true))
+            return;
         STOP.execute(() -> {
             Closeable resource = current.getAndSet(null);
             if (resource != null) {
@@ -123,7 +124,8 @@ final class MailTask {
         model.tunnelAdmin("list", Integer.toString(offset), 0, response -> {
             var inventory = RuntimeAdminPolicy.inventory(response, offset);
             String ticket = service.ticket(inventory);
-            if (ticket == null && inventory != null && offset + 16 < inventory.total() && offset < 240) {
+            if (ticket == null && inventory != null && offset + 16 < inventory.total()
+                    && offset < 240) {
                 scan(model, service, offset + 16, ready, result);
                 return;
             }
@@ -138,7 +140,8 @@ final class MailTask {
      * The client is registered as the cancellable resource before any
      * check.
      */
-    void connect(MailClient client, RouterViewModel model, MailClient.Service service) throws IOException {
+    void connect(MailClient client, RouterViewModel model, MailClient.Service service)
+            throws IOException {
         current.set(client);
         check();
         String ticket = listener(model, service);
@@ -155,9 +158,12 @@ final class MailTask {
      */
     byte[] document(Context context, Uri uri, byte[] export) throws IOException {
         check();
-        require(uri != null && "content".equals(uri.getScheme()) && DocumentsContract.isDocumentUri(context, uri));
-        if (export != null) MailMessage.validate(export);
-        try (var fd = context.getContentResolver().openFileDescriptor(uri, export == null ? "r" : "rw", signal)) {
+        require(uri != null && "content".equals(uri.getScheme())
+                && DocumentsContract.isDocumentUri(context, uri));
+        if (export != null)
+            MailMessage.validate(export);
+        try (var fd = context.getContentResolver().openFileDescriptor(
+                     uri, export == null ? "r" : "rw", signal)) {
             require(fd != null);
             current.set(fd);
             check();

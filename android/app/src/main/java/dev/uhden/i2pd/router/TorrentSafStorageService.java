@@ -288,7 +288,8 @@ public class TorrentSafStorageService extends Service {
         volatile boolean fenced;
         volatile boolean stallCanceled;
         volatile boolean started;
-        volatile Runnable cancelAction = () -> {};
+        volatile Runnable cancelAction = () -> {
+        };
         volatile ScheduledFuture<?> deadlineTask;
         volatile ScheduledFuture<?> stallTask;
         byte[] result;
@@ -331,9 +332,8 @@ public class TorrentSafStorageService extends Service {
                 boolean privateTorrent, String[] trackers, int[] trackerTiers, String comment,
                 String createdBy, String[] webSeeds, long deadline, long now) {
             pruneLocked(now);
-            if (token <= 0 || generation <= 0 || owner == null || control == null
-                    || operation <= 0 || source == null
-                    || source.isEmpty() || source.length() > MAX_TEXT
+            if (token <= 0 || generation <= 0 || owner == null || control == null || operation <= 0
+                    || source == null || source.isEmpty() || source.length() > MAX_TEXT
                     || !TorrentSafCreator.validPieceLength(pieceLength) || trackers == null
                     || trackers.length > TorrentControl.MAX_SAF_TRACKERS || webSeeds == null
                     || webSeeds.length > TorrentControl.MAX_CREATE_WEB_SEEDS || comment == null
@@ -372,8 +372,7 @@ public class TorrentSafStorageService extends Service {
             return jobs.size();
         }
 
-        synchronized CreationJob owned(
-                long token, long generation, Caller caller, Object control) {
+        synchronized CreationJob owned(long token, long generation, Caller caller, Object control) {
             CreationJob job = jobs.get(token);
             if (job == null || job.generation != generation || control == null
                     || job.control != control || !sameOwner(job.owner, caller))
@@ -412,8 +411,7 @@ public class TorrentSafStorageService extends Service {
         }
 
         synchronized boolean markRunning(CreationJob job, long now) {
-            if (!current(job) || job.state != CREATION_RUNNING || job.fenced
-                    || now >= job.deadline)
+            if (!current(job) || job.state != CREATION_RUNNING || job.fenced || now >= job.deadline)
                 return false;
             job.lastActivityAt = now;
             job.stallCanceled = false;
@@ -422,8 +420,7 @@ public class TorrentSafStorageService extends Service {
         }
 
         synchronized boolean activity(CreationJob job, long now) {
-            if (!current(job) || job.state != CREATION_RUNNING || job.fenced
-                    || now >= job.deadline)
+            if (!current(job) || job.state != CREATION_RUNNING || job.fenced || now >= job.deadline)
                 return false;
             job.lastActivityAt = now;
             return true;
@@ -489,16 +486,14 @@ public class TorrentSafStorageService extends Service {
         synchronized long[] status(CreationJob job) {
             if (!current(job))
                 return null;
-            long length = job.state == CREATION_READY && job.result != null
-                    ? job.result.length : 0;
+            long length = job.state == CREATION_READY && job.result != null ? job.result.length : 0;
             return new long[] {job.state, job.progress, length};
         }
 
         synchronized byte[] read(CreationJob job, int offset, int count) {
-            if (job == null || !current(job) || job.state != CREATION_READY
-                    || job.result == null || offset < 0 || count < 1
-                    || count > TorrentSafPolicy.MAX_TRANSFER || offset != job.nextOffset
-                    || offset > job.result.length - count)
+            if (job == null || !current(job) || job.state != CREATION_READY || job.result == null
+                    || offset < 0 || count < 1 || count > TorrentSafPolicy.MAX_TRANSFER
+                    || offset != job.nextOffset || offset > job.result.length - count)
                 return null;
             byte[] part = Arrays.copyOfRange(job.result, offset, offset + count);
             job.nextOffset = offset + count;
@@ -529,8 +524,8 @@ public class TorrentSafStorageService extends Service {
         }
 
         synchronized boolean requestStallCancel(CreationJob job, long now) {
-            if (!current(job) || job.state != CREATION_RUNNING || job.fenced
-                    || job.stallCanceled || now - job.lastActivityAt < CREATION_STALL_CANCEL_MS)
+            if (!current(job) || job.state != CREATION_RUNNING || job.fenced || job.stallCanceled
+                    || now - job.lastActivityAt < CREATION_STALL_CANCEL_MS)
                 return false;
             job.stallCanceled = true;
             return true;
@@ -616,9 +611,9 @@ public class TorrentSafStorageService extends Service {
         // IDs or rebind one document ID to a different inode. An exact
         // reopen must match all three indexes, even within one tree.
         boolean admit(long root, String relative, String authority, String id, StructStat stat) {
-            if (root < 0 || !OsConstants.S_ISREG(stat.st_mode)
-                    || authority == null || authority.isEmpty() || authority.length() > MAX_TEXT
-                    || id == null || id.isEmpty() || id.length() > MAX_TEXT
+            if (root < 0 || !OsConstants.S_ISREG(stat.st_mode) || authority == null
+                    || authority.isEmpty() || authority.length() > MAX_TEXT || id == null
+                    || id.isEmpty() || id.length() > MAX_TEXT
                     || (root != 0 && !validPath(relative)))
                 return false;
             var identity = new Identity(stat.st_dev, stat.st_ino);
@@ -630,8 +625,8 @@ public class TorrentSafStorageService extends Service {
             if (existing != null)
                 return existing == inodes.get(identity) && existing == documents.get(document);
             int cost = authority.length() + id.length() + relative.length();
-            if (names.size() >= LIMIT || cost > TEXT_LIMIT - text
-                    || inodes.containsKey(identity) || documents.containsKey(document))
+            if (names.size() >= LIMIT || cost > TEXT_LIMIT - text || inodes.containsKey(identity)
+                    || documents.containsKey(document))
                 return false;
             var claim = new Claim(identity, document, target, cost);
             names.put(target, claim);
@@ -910,9 +905,10 @@ public class TorrentSafStorageService extends Service {
         if (stat.st_nlink != 1 || uri.getAuthority() == null)
             return false;
         for (File open : files.values()) {
-            if (open.root == 0 && ((uri.getAuthority().equals(open.uri.getAuthority())
-                                          && open.documentId.equals(id))
-                        || sameDocumentIdentity(stat, Os.fstat(open.fd.getFileDescriptor()))))
+            if (open.root == 0
+                    && ((uri.getAuthority().equals(open.uri.getAuthority())
+                                && open.documentId.equals(id))
+                            || sameDocumentIdentity(stat, Os.fstat(open.fd.getFileDescriptor()))))
                 return false;
         }
         return claims.admit(root, relative, uri.getAuthority(), id, stat);
@@ -957,12 +953,16 @@ public class TorrentSafStorageService extends Service {
         }
     }
 
-    private byte[] inboxDocument(Inbox current, String id, int maximum, Operation op) throws IOException {
-        if (!ownsInbox(current, op) || !documentGrant(current.tree, false)) throw new IOException();
+    private byte[] inboxDocument(Inbox current, String id, int maximum, Operation op)
+            throws IOException {
+        if (!ownsInbox(current, op) || !documentGrant(current.tree, false))
+            throw new IOException();
         Uri uri = DocumentsContract.buildDocumentUriUsingTree(current.tree, id);
-        if (uri.toString().length() > MAX_TEXT || !documentGrant(uri, false)) throw new IOException();
+        if (uri.toString().length() > MAX_TEXT || !documentGrant(uri, false))
+            throw new IOException();
         var fd = getContentResolver().openFileDescriptor(uri, "r", op.signal);
-        if (fd == null) throw new IOException();
+        if (fd == null)
+            throw new IOException();
         try (var stream = new ParcelFileDescriptor.AutoCloseInputStream(fd)) {
             return TorrentDocumentReader.read(stream, maximum, () -> !ownsInbox(current, op));
         }
@@ -972,44 +972,55 @@ public class TorrentSafStorageService extends Service {
         String root = DocumentsContract.getTreeDocumentId(current.tree);
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(current.tree, root);
         String[] columns = {DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
                 DocumentsContract.Document.COLUMN_SIZE};
         var seen = new java.util.HashSet<String>();
         var budget = new TorrentDocumentReader.ScanBudget();
         int offset = 0;
-        for (int page = 0; page < 8 && offset < 64 && current.items.size() < 8 && budget.remaining() > 0; ++page) {
-            if (!ownsInbox(current, op)) return false;
+        for (int page = 0;
+                page < 8 && offset < 64 && current.items.size() < 8 && budget.remaining() > 0;
+                ++page) {
+            if (!ownsInbox(current, op))
+                return false;
             var options = new android.os.Bundle();
             options.putInt(android.content.ContentResolver.QUERY_ARG_OFFSET, offset);
             options.putInt(android.content.ContentResolver.QUERY_ARG_LIMIT, 64 - offset);
             int before = seen.size();
             try (Cursor rows = getContentResolver().query(children, columns, options, op.signal)) {
-                if (rows == null) return false;
+                if (rows == null)
+                    return false;
                 int idColumn = rows.getColumnIndexOrThrow(columns[0]);
                 int nameColumn = rows.getColumnIndexOrThrow(columns[1]);
                 int mimeColumn = rows.getColumnIndexOrThrow(columns[2]);
                 int sizeColumn = rows.getColumnIndex(columns[3]);
-                while (offset < 64 && current.items.size() < 8 && budget.remaining() > 0 && rows.moveToNext()) {
-                    if (!ownsInbox(current, op)) return false;
+                while (offset < 64 && current.items.size() < 8 && budget.remaining() > 0
+                        && rows.moveToNext()) {
+                    if (!ownsInbox(current, op))
+                        return false;
                     ++offset;
                     String id = rows.getString(idColumn);
                     String label = rows.getString(nameColumn);
-                    if (id == null || id.isEmpty() || id.length() > 1024 || id.equals(root) || !seen.add(id)
-                            || DocumentsContract.Document.MIME_TYPE_DIR.equals(rows.getString(mimeColumn))
+                    if (id == null || id.isEmpty() || id.length() > 1024 || id.equals(root)
+                            || !seen.add(id)
+                            || DocumentsContract.Document.MIME_TYPE_DIR.equals(
+                                    rows.getString(mimeColumn))
                             || !TorrentDocumentReader.inboxLabel(label)
                             || (sizeColumn >= 0 && !rows.isNull(sizeColumn)
                                     && rows.getLong(sizeColumn) > budget.remaining()))
                         continue;
                     byte[] data = inboxDocument(current, id, budget.remaining(), op);
                     byte[] digest = budget.charge(data);
-                    if (digest == null) continue;
+                    if (digest == null)
+                        continue;
                     long payload = I2PD_JNI.previewInbox(data);
                     if (payload != 0)
                         current.items.add(new InboxItem(id, label, data.length, payload, digest));
                 }
             }
             // Providers may ignore paging. Never reread their rows.
-            if (before == seen.size()) break;
+            if (before == seen.size())
+                break;
         }
         return documentGrant(current.tree, false) && ownsInbox(current, op);
     }
@@ -1018,24 +1029,29 @@ public class TorrentSafStorageService extends Service {
         @Override
         public String[] scanInbox(String tree, long operation) {
             Operation op = begin(operation, caller());
-            if (op == null) return null;
+            if (op == null)
+                return null;
             Inbox current = null;
             boolean published = false;
             try {
                 synchronized (ioLock) {
-                    if (!armWatchdog(op) || op.control == null || tree == null || tree.length() > MAX_TEXT)
+                    if (!armWatchdog(op) || op.control == null || tree == null
+                            || tree.length() > MAX_TEXT)
                         return null;
                     Uri uri = Uri.parse(tree);
                     if (!"content".equals(uri.getScheme()) || !DocumentsContract.isTreeUri(uri)
-                            || !documentGrant(uri, false)) return null;
+                            || !documentGrant(uri, false))
+                        return null;
                     Inbox old = inbox.get();
                     synchronized (operationLock) {
-                        if (activeControl != op.control || op.signal.isCanceled()) return null;
+                        if (activeControl != op.control || op.signal.isCanceled())
+                            return null;
                     }
                     retireInbox(old);
                     current = new Inbox(id(), op.control, uri);
                     inbox.set(current);
-                    if (!enumerateInbox(current, op)) return null;
+                    if (!enumerateInbox(current, op))
+                        return null;
                     String[] result = new String[current.items.size() + 1];
                     result[0] = Long.toString(current.token);
                     for (int i = 0; i < current.items.size(); ++i) {
@@ -1043,14 +1059,16 @@ public class TorrentSafStorageService extends Service {
                         result[i + 1] = item.size() + " " + item.payload() + " " + item.label();
                     }
                     final Inbox expiring = current;
-                    current.expiry = watchdog.schedule(() -> retireInbox(expiring), 120, TimeUnit.SECONDS);
+                    current.expiry =
+                            watchdog.schedule(() -> retireInbox(expiring), 120, TimeUnit.SECONDS);
                     published = true;
                     return result;
                 }
             } catch (Exception failure) {
                 return null;
             } finally {
-                if (!published) retireInbox(current);
+                if (!published)
+                    retireInbox(current);
                 end(op);
             }
         }
@@ -1058,7 +1076,8 @@ public class TorrentSafStorageService extends Service {
         @Override
         public byte[] readInbox(long token, int index, int offset, long operation) {
             Operation op = begin(operation, caller());
-            if (op == null) return null;
+            if (op == null)
+                return null;
             try {
                 synchronized (ioLock) {
                     Inbox current = inbox.get();
@@ -1066,23 +1085,29 @@ public class TorrentSafStorageService extends Service {
                             || index < 0 || index >= current.items.size() || offset < 0)
                         return null;
                     if (offset == 0) {
-                        if (current.consumed[index]) return null;
+                        if (current.consumed[index])
+                            return null;
                         current.consumed[index] = true;
                         current.approved = null;
                         var item = current.items.get(index);
                         byte[] bytes = inboxDocument(current, item.id(), item.size(), op);
                         if (bytes.length != item.size()
-                                || !TorrentDocumentReader.ScanBudget.same(item.digest(), bytes)) return null;
+                                || !TorrentDocumentReader.ScanBudget.same(item.digest(), bytes))
+                            return null;
                         current.selected = index;
                         current.nextOffset = 0;
                         current.approved = bytes;
                     }
-                    if (current.selected != index || current.nextOffset != offset || current.approved == null
-                            || !documentGrant(current.tree, false) || !ownsInbox(current, op)) return null;
-                    int end = Math.min(offset + TorrentSafPolicy.MAX_TRANSFER, current.approved.length);
+                    if (current.selected != index || current.nextOffset != offset
+                            || current.approved == null || !documentGrant(current.tree, false)
+                            || !ownsInbox(current, op))
+                        return null;
+                    int end = Math.min(
+                            offset + TorrentSafPolicy.MAX_TRANSFER, current.approved.length);
                     byte[] part = java.util.Arrays.copyOfRange(current.approved, offset, end);
                     current.nextOffset = end;
-                    if (end == current.approved.length) current.approved = null;
+                    if (end == current.approved.length)
+                        current.approved = null;
                     return part;
                 }
             } catch (Exception failure) {
@@ -1113,9 +1138,9 @@ public class TorrentSafStorageService extends Service {
             try {
                 synchronized (ioLock) {
                     if (identity.retired() || current.control == null || current.signal.isCanceled()
-                            || source == null
-                            || source.isEmpty() || source.length() > MAX_TEXT || trackers == null
-                            || trackers.length > TorrentControl.MAX_SAF_TRACKERS || comment == null
+                            || source == null || source.isEmpty() || source.length() > MAX_TEXT
+                            || trackers == null || trackers.length > TorrentControl.MAX_SAF_TRACKERS
+                            || comment == null
                             || comment.length() > TorrentControl.MAX_CREATE_COMMENT_BYTES
                             || createdBy == null
                             || createdBy.length() > TorrentControl.MAX_CREATE_CREATED_BY_BYTES
@@ -1177,8 +1202,8 @@ public class TorrentSafStorageService extends Service {
             if (current == null)
                 return null;
             try {
-                CreationJob job = creations.owned(
-                        token, identity.generation(), owner, current.control);
+                CreationJob job =
+                        creations.owned(token, identity.generation(), owner, current.control);
                 if (job == null)
                     return null;
                 expireCreation(job);
@@ -1195,8 +1220,8 @@ public class TorrentSafStorageService extends Service {
             if (current == null)
                 return null;
             try {
-                CreationJob job = creations.owned(
-                        token, identity.generation(), owner, current.control);
+                CreationJob job =
+                        creations.owned(token, identity.generation(), owner, current.control);
                 if (job == null)
                     return null;
                 expireCreation(job);
@@ -1213,8 +1238,8 @@ public class TorrentSafStorageService extends Service {
             if (current == null)
                 return false;
             try {
-                CreationJob job = creations.owned(
-                        token, identity.generation(), owner, current.control);
+                CreationJob job =
+                        creations.owned(token, identity.generation(), owner, current.control);
                 if (job == null)
                     return false;
                 boolean wasRunning = job.state == CREATION_RUNNING;
@@ -1236,8 +1261,8 @@ public class TorrentSafStorageService extends Service {
             if (current == null)
                 return false;
             try {
-                CreationJob job = creations.owned(
-                        token, identity.generation(), owner, current.control);
+                CreationJob job =
+                        creations.owned(token, identity.generation(), owner, current.control);
                 if (job == null)
                     return false;
                 if (!creations.cancel(job, SystemClock.elapsedRealtime()))
@@ -1328,8 +1353,9 @@ public class TorrentSafStorageService extends Service {
                     ParcelFileDescriptor fd = null;
                     try {
                         fd = getContentResolver().openFileDescriptor(uri, "rw", current.signal);
-                        if (fd == null || !admitDocument(0, "", uri, grant.documentId(),
-                                                  Os.fstat(fd.getFileDescriptor())))
+                        if (fd == null
+                                || !admitDocument(0, "", uri, grant.documentId(),
+                                        Os.fstat(fd.getFileDescriptor())))
                             return 0;
                         current.signal.throwIfCanceled();
                         Os.lseek(fd.getFileDescriptor(), 0, OsConstants.SEEK_SET);
@@ -1494,9 +1520,8 @@ public class TorrentSafStorageService extends Service {
                         }
                         current.signal.throwIfCanceled();
                         long key = id();
-                        files.put(key,
-                                new File(rootId, doc, fd, length, create,
-                                        documentId, owner));
+                        files.put(
+                                key, new File(rootId, doc, fd, length, create, documentId, owner));
                         fd = null;
                         return key;
                     } catch (Exception failure) {
@@ -1948,8 +1973,7 @@ public class TorrentSafStorageService extends Service {
     private void runCreation(CreationJob job, CancellationSignal signal) {
         final List<List<String>> tiers;
         try {
-            tiers = TorrentControl.trackerTiers(
-                    job.trackers, job.trackerTiers, job.privateTorrent);
+            tiers = TorrentControl.trackerTiers(job.trackers, job.trackerTiers, job.privateTorrent);
         } catch (RuntimeException invalid) {
             failCreationJob(job);
             return;
@@ -1960,14 +1984,14 @@ public class TorrentSafStorageService extends Service {
             return;
         }
         try {
-            job.deadlineTask = watchdog.schedule(
-                    () -> creationDeadline(job), Math.max(1L, job.deadline - now),
-                    TimeUnit.MILLISECONDS);
+            job.deadlineTask = watchdog.schedule(()
+                                                         -> creationDeadline(job),
+                    Math.max(1L, job.deadline - now), TimeUnit.MILLISECONDS);
             // Check elapsed time once after a process freeze.
             // Replaying missed ticks would delay other watchdogs.
-            job.stallTask = watchdog.scheduleWithFixedDelay(
-                    () -> checkCreationStall(job), CREATION_STALL_CHECK_MS,
-                    CREATION_STALL_CHECK_MS, TimeUnit.MILLISECONDS);
+            job.stallTask = watchdog.scheduleWithFixedDelay(()
+                                                                    -> checkCreationStall(job),
+                    CREATION_STALL_CHECK_MS, CREATION_STALL_CHECK_MS, TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException gone) {
             failCreationJob(job);
             return;
@@ -2000,7 +2024,8 @@ public class TorrentSafStorageService extends Service {
         byte[] metadata = null;
         try {
             metadata = TorrentSafCreator.create(getContentResolver(), source, job.tree, signal,
-                    value -> creations.progress(job, value, SystemClock.elapsedRealtime()),
+                    value
+                    -> creations.progress(job, value, SystemClock.elapsedRealtime()),
                     job.pieceLength, tiers, job.privateTorrent, job.comment, job.createdBy,
                     job.webSeeds, gate);
             if (!creations.publishResult(job, metadata, SystemClock.elapsedRealtime()))
@@ -2112,7 +2137,8 @@ public class TorrentSafStorageService extends Service {
             return false;
         try {
             StructStat stat = Os.fstat(file.fd.getFileDescriptor());
-            return documentIdentity(file, signal) && stat.st_nlink == 1 && stat.st_size == file.length;
+            return documentIdentity(file, signal) && stat.st_nlink == 1
+                    && stat.st_size == file.length;
         } catch (Exception failure) {
             return false;
         }
@@ -2142,8 +2168,8 @@ public class TorrentSafStorageService extends Service {
      * authorizes prepare, open, delete or IO.
      */
     static String observedDocumentId(Uri uri, CancellationSignal signal, DocumentIdQuery query) {
-        try (Cursor cursor = query.query(uri,
-                     new String[] {DocumentsContract.Document.COLUMN_DOCUMENT_ID}, signal)) {
+        try (Cursor cursor = query.query(
+                     uri, new String[] {DocumentsContract.Document.COLUMN_DOCUMENT_ID}, signal)) {
             if (cursor == null || !cursor.moveToFirst())
                 return null;
             return cursor.getString(0);

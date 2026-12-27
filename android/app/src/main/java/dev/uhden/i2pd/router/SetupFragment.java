@@ -74,9 +74,8 @@ public final class SetupFragment extends Fragment {
     });
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final ActivityResultLauncher<String[]> permissionRequest =
-            registerForActivityResult(new ActivityResultContracts.RequestMultiplePermissions(),
-                    ignored -> render());
+    private final ActivityResultLauncher<String[]> permissionRequest = registerForActivityResult(
+            new ActivityResultContracts.RequestMultiplePermissions(), ignored -> render());
 
     private final OnBackPressedCallback backCallback = new OnBackPressedCallback(true) {
         @Override
@@ -141,10 +140,10 @@ public final class SetupFragment extends Fragment {
         UiFactory.Column column = UiFactory.scrollingColumn(context);
         root = column.scroll();
         LinearLayout content = column.content();
-        content.addView(label(context, R.string.setup_title,
-                R.style.TextAppearance_OpenI2Pd_SectionTitle, true));
-        stepLabel = label(context, R.string.setup_step, R.style.TextAppearance_OpenI2Pd_Label,
-                false);
+        content.addView(label(
+                context, R.string.setup_title, R.style.TextAppearance_OpenI2Pd_SectionTitle, true));
+        stepLabel =
+                label(context, R.string.setup_step, R.style.TextAppearance_OpenI2Pd_Label, false);
         stepLabel.setId(R.id.setup_step_label);
         stepLabel.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         content.addView(stepLabel);
@@ -169,7 +168,8 @@ public final class SetupFragment extends Fragment {
         pages[PAGE_PERMISSIONS].addView(body(context, R.string.setup_permission_notifications));
         permissionNotificationStatus = label(context, R.string.setup_permission_denied,
                 R.style.TextAppearance_OpenI2Pd_Label, false);
-        permissionNotificationStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        permissionNotificationStatus.setAccessibilityLiveRegion(
+                View.ACCESSIBILITY_LIVE_REGION_POLITE);
         pages[PAGE_PERMISSIONS].addView(permissionNotificationStatus);
         pages[PAGE_PERMISSIONS].addView(body(context, R.string.setup_permission_local_network));
         permissionLocalStatus = label(context, R.string.setup_permission_denied,
@@ -186,8 +186,8 @@ public final class SetupFragment extends Fragment {
         pages[PAGE_BACKGROUND].addView(body(context, R.string.setup_background_body));
         startAtBoot = new SwitchCompat(context);
         startAtBoot.setText(R.string.setup_start_on_boot);
-        startAtBoot.setMinHeight(context.getResources().getDimensionPixelSize(
-                R.dimen.touch_target));
+        startAtBoot.setMinHeight(
+                context.getResources().getDimensionPixelSize(R.dimen.touch_target));
         startAtBoot.setChecked(autoStart);
         startAtBoot.setOnCheckedChangeListener((button, checked) -> autoStart = checked);
         pages[PAGE_BACKGROUND].addView(startAtBoot);
@@ -238,8 +238,8 @@ public final class SetupFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         viewDestroyed = false;
-        requireActivity().getOnBackPressedDispatcher()
-                .addCallback(getViewLifecycleOwner(), backCallback);
+        requireActivity().getOnBackPressedDispatcher().addCallback(
+                getViewLifecycleOwner(), backCallback);
         render();
     }
 
@@ -317,8 +317,7 @@ public final class SetupFragment extends Fragment {
         renderBattery();
         backButton.setVisibility(step > 0 ? View.VISIBLE : View.GONE);
         skipButton.setVisibility(step < PAGE_COUNT - 1 ? View.VISIBLE : View.GONE);
-        nextButton.setText(step == PAGE_COUNT - 1 ? R.string.setup_finish
-                                                  : R.string.setup_next);
+        nextButton.setText(step == PAGE_COUNT - 1 ? R.string.setup_finish : R.string.setup_next);
         nextButton.setEnabled(!saving);
         backButton.setEnabled(!saving);
         skipButton.setEnabled(!saving);
@@ -329,8 +328,8 @@ public final class SetupFragment extends Fragment {
     private void renderPermissions() {
         boolean notificationRequired = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU;
         boolean notificationGranted = !notificationRequired
-                || ContextCompat.checkSelfPermission(requireContext(),
-                           Manifest.permission.POST_NOTIFICATIONS)
+                || ContextCompat.checkSelfPermission(
+                           requireContext(), Manifest.permission.POST_NOTIFICATIONS)
                         == android.content.pm.PackageManager.PERMISSION_GRANTED;
         permissionNotificationStatus.setText(!notificationRequired
                         ? R.string.setup_permission_not_required
@@ -338,8 +337,8 @@ public final class SetupFragment extends Fragment {
                                                : R.string.setup_permission_denied));
         boolean localRequired = Build.VERSION.SDK_INT >= 37;
         boolean localGranted = !localRequired
-                || ContextCompat.checkSelfPermission(requireContext(),
-                           PERMISSION_ACCESS_LOCAL_NETWORK)
+                || ContextCompat.checkSelfPermission(
+                           requireContext(), PERMISSION_ACCESS_LOCAL_NETWORK)
                         == android.content.pm.PackageManager.PERMISSION_GRANTED;
         permissionLocalStatus.setText(!localRequired
                         ? R.string.setup_permission_not_required
@@ -356,21 +355,21 @@ public final class SetupFragment extends Fragment {
                 (PowerManager) requireContext().getSystemService(Context.POWER_SERVICE);
         boolean exempt = powerManager != null
                 && powerManager.isIgnoringBatteryOptimizations(requireContext().getPackageName());
-        batteryStatus.setText(exempt ? R.string.setup_battery_exempt
-                                     : R.string.setup_battery_optimized);
+        batteryStatus.setText(
+                exempt ? R.string.setup_battery_exempt : R.string.setup_battery_optimized);
         batteryButton.setVisibility(exempt ? View.GONE : View.VISIBLE);
     }
 
     private List<String> missingPermissions() {
         List<String> missing = new ArrayList<>(2);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                && ContextCompat.checkSelfPermission(requireContext(),
-                           Manifest.permission.POST_NOTIFICATIONS)
+                && ContextCompat.checkSelfPermission(
+                           requireContext(), Manifest.permission.POST_NOTIFICATIONS)
                         != android.content.pm.PackageManager.PERMISSION_GRANTED)
             missing.add(Manifest.permission.POST_NOTIFICATIONS);
         if (Build.VERSION.SDK_INT >= 37
-                && ContextCompat.checkSelfPermission(requireContext(),
-                           PERMISSION_ACCESS_LOCAL_NETWORK)
+                && ContextCompat.checkSelfPermission(
+                           requireContext(), PERMISSION_ACCESS_LOCAL_NETWORK)
                         != android.content.pm.PackageManager.PERMISSION_GRANTED)
             missing.add(PERMISSION_ACCESS_LOCAL_NETWORK);
         return missing;
@@ -387,8 +386,7 @@ public final class SetupFragment extends Fragment {
         try {
             permissionRequest.launch(missing.toArray(new String[0]));
         } catch (RuntimeException unavailable) {
-            Toast.makeText(requireContext(), R.string.setup_permission_failed,
-                         Toast.LENGTH_SHORT)
+            Toast.makeText(requireContext(), R.string.setup_permission_failed, Toast.LENGTH_SHORT)
                     .show();
         }
     }
@@ -440,8 +438,7 @@ public final class SetupFragment extends Fragment {
                 if (!saved) {
                     pendingCompletion = false;
                     render();
-                    Toast.makeText(requireContext(), R.string.setup_save_failed,
-                                 Toast.LENGTH_LONG)
+                    Toast.makeText(requireContext(), R.string.setup_save_failed, Toast.LENGTH_LONG)
                             .show();
                     return;
                 }

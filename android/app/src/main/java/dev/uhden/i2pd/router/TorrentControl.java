@@ -154,21 +154,23 @@ final class TorrentControl {
             boolean running = switch (fields.getOrDefault("detail.checkActive", "")) {
                 case "0" -> false;
                 case "1" -> true;
-                default -> throw new UserMessageException(R.string.torrent_operation_failed_generic);
+                default ->
+                    throw new UserMessageException(R.string.torrent_operation_failed_generic);
             };
             int total = Integer.parseInt(fields.getOrDefault("detail.checkTotal", "-1"));
             int done = Integer.parseInt(fields.getOrDefault("detail.checkDone", "-1"));
             int invalid = Integer.parseInt(fields.getOrDefault("detail.checkInvalid", "-1"));
             int errors = Integer.parseInt(fields.getOrDefault("detail.checkErrors", "-1"));
-            if (job < 0 || total < 0 || total > 1048576 || done < 0 || done > total
-                    || invalid < 0 || invalid > done || errors < 0 || errors > done - invalid)
+            if (job < 0 || total < 0 || total > 1048576 || done < 0 || done > total || invalid < 0
+                    || invalid > done || errors < 0 || errors > done - invalid)
                 throw new UserMessageException(R.string.torrent_operation_failed_generic);
             return new Check(job, running, total, done, invalid, errors);
         }
 
         boolean follows(Check earlier) {
             return earlier.active && generation == earlier.generation && total == earlier.total
-                    && done >= earlier.done && invalid >= earlier.invalid && errors >= earlier.errors;
+                    && done >= earlier.done && invalid >= earlier.invalid
+                    && errors >= earlier.errors;
         }
     }
 
@@ -183,15 +185,17 @@ final class TorrentControl {
             long payload = Long.parseLong(fields.getOrDefault("fetch.payload", "0"));
             if (job <= 0 || !phase.matches("idle|failed|reading|ready") || host.length() > 253
                     || (!"idle".equals(phase) && !host.matches("[A-Za-z0-9.-]+[.][iI]2[pP]"))
-                    || ("ready".equals(phase) && (!hash.matches("[a-f0-9]{40}") || payload < 0
-                            || bytes <= 0 || bytes > 8388608)))
+                    || ("ready".equals(phase)
+                            && (!hash.matches("[a-f0-9]{40}") || payload < 0 || bytes <= 0
+                                    || bytes > 8388608)))
                 throw new UserMessageException(R.string.torrent_fetch_failed);
             return new Fetch(job, phase, host, hash, bytes, payload);
         }
 
         String start(int tunnel, String resource) {
             if (tunnel < 0 || resource == null || resource.length() > 2048
-                    || !resource.matches("http://[A-Za-z0-9.-]+[.][iI]2[pP](:[0-9]{1,5})?/[A-Za-z0-9._~%/-]*"))
+                    || !resource.matches(
+                            "http://[A-Za-z0-9.-]+[.][iI]2[pP](:[0-9]{1,5})?/[A-Za-z0-9._~%/-]*"))
                 throw new UserMessageException(R.string.torrent_fetch_invalid);
             return "TORRENT-FETCH " + tunnel + " " + job + " " + resource;
         }
@@ -199,7 +203,8 @@ final class TorrentControl {
         String finish(int tunnel, boolean confirm) {
             if (tunnel < 0 || (confirm && !"ready".equals(phase)))
                 throw new UserMessageException(R.string.torrent_fetch_failed);
-            return (confirm ? "TORRENT-FETCH-CONFIRM " : "TORRENT-FETCH-CANCEL ") + tunnel + " " + job;
+            return (confirm ? "TORRENT-FETCH-CONFIRM " : "TORRENT-FETCH-CANCEL ") + tunnel + " "
+                    + job;
         }
     }
 
@@ -220,8 +225,8 @@ final class TorrentControl {
             long filesDone = Math.min(boundedLong(fields.get("creation.filesDone")), totalFiles);
             String message = DisplayText.bound(
                     fields.getOrDefault("creation.message", ""), CREATION_MESSAGE_LIMIT);
-            return new Creation(pending, success, torrentId, bytesDone, totalBytes,
-                    filesDone, totalFiles, message == null ? "" : message);
+            return new Creation(pending, success, torrentId, bytesDone, totalBytes, filesDone,
+                    totalFiles, message == null ? "" : message);
         }
 
         boolean cancelled() {
@@ -261,10 +266,11 @@ final class TorrentControl {
         CatalogEntry {
             if (id < 0 || id > 16 || label == null || label.isEmpty()
                     || label.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 48
-                    || label.codePoints().anyMatch(c -> c <= 32 || (c >= 127 && c <= 160)
-                            || (c >= 0x2000 && c <= 0x207f) || c == 0xfeff || c == 0x61c
-                            || "@?#=:/\\".indexOf(c) >= 0)
-                    || !("manual".equals(scope) || "private".equals(scope) || "common".equals(scope)))
+                    || label.codePoints().anyMatch(c
+                            -> c <= 32 || (c >= 127 && c <= 160) || (c >= 0x2000 && c <= 0x207f)
+                                    || c == 0xfeff || c == 0x61c || "@?#=:/\\".indexOf(c) >= 0)
+                    || !("manual".equals(scope) || "private".equals(scope)
+                            || "common".equals(scope)))
                 throw new UserMessageException(R.string.torrent_catalog_error);
             Catalog.validate(endpoint);
         }
@@ -274,23 +280,27 @@ final class TorrentControl {
         }
 
         private static int port(java.net.URI uri) {
-            return uri.getPort() > 0 ? uri.getPort() : "http".equalsIgnoreCase(uri.getScheme()) ? 80 : 6969;
+            return uri.getPort() > 0                             ? uri.getPort()
+                    : "http".equalsIgnoreCase(uri.getScheme()) ? 80
+                                                                 : 6969;
         }
 
         boolean matches(String tracker) {
             var a = java.net.URI.create(endpoint);
             var b = java.net.URI.create(tracker);
-            return a.getScheme().equalsIgnoreCase(b.getScheme()) && a.getHost().equalsIgnoreCase(b.getHost())
-                    && port(a) == port(b) && a.getRawPath().equals(b.getRawPath());
+            return a.getScheme().equalsIgnoreCase(b.getScheme())
+                    && a.getHost().equalsIgnoreCase(b.getHost()) && port(a) == port(b)
+                    && a.getRawPath().equals(b.getRawPath());
         }
     }
 
     /** Only common entries are defaults for future public transfers. */
-    record Catalog(long revision, java.util.List<CatalogEntry> entries, boolean pending, boolean failed) {
+    record Catalog(
+            long revision, java.util.List<CatalogEntry> entries, boolean pending, boolean failed) {
         private static void validate(String endpoint) {
             validateTracker(endpoint);
-            if (endpoint.length() > 384 || !(endpoint.startsWith("http://")
-                    || endpoint.startsWith("udp://")))
+            if (endpoint.length() > 384
+                    || !(endpoint.startsWith("http://") || endpoint.startsWith("udp://")))
                 throw new IllegalArgumentException("Invalid catalog endpoint");
             int slash = endpoint.indexOf('/', endpoint.indexOf("://") + 3);
             String path = slash < 0 ? "" : endpoint.substring(slash);
@@ -307,21 +317,27 @@ final class TorrentControl {
             for (int i = 0; i < count; ++i) {
                 String key = "catalog." + i;
                 int id = Integer.parseInt(fields.getOrDefault(key + ".id", "0"));
-                var entry = new CatalogEntry(id, fields.get(key + ".scope"), fields.get(key + ".label"),
-                        fields.get(key));
-                if (id == 0 || entries.stream().anyMatch(old -> old.id() == id || old.label().equals(entry.label())))
+                var entry = new CatalogEntry(id, fields.get(key + ".scope"),
+                        fields.get(key + ".label"), fields.get(key));
+                if (id == 0
+                        || entries.stream().anyMatch(
+                                old -> old.id() == id || old.label().equals(entry.label())))
                     throw new UserMessageException(R.string.torrent_catalog_error);
                 entries.add(entry);
             }
             return new Catalog(revision, java.util.Collections.unmodifiableList(entries),
-                    !"0".equals(fields.get("catalog.pending")), "1".equals(fields.get("catalog.error")));
+                    !"0".equals(fields.get("catalog.pending")),
+                    "1".equals(fields.get("catalog.error")));
         }
 
         String put(int tunnel, CatalogEntry entry) {
             if (tunnel < 0 || pending || (entry.id() == 0 && entries.size() >= 16)
-                    || (entry.id() != 0 && entries.stream().noneMatch(old -> old.id() == entry.id()))
-                    || entries.stream().anyMatch(old -> old.id() != entry.id()
-                            && (old.label().equals(entry.label()) || old.matches(entry.endpoint()))))
+                    || (entry.id() != 0
+                            && entries.stream().noneMatch(old -> old.id() == entry.id()))
+                    || entries.stream().anyMatch(old
+                            -> old.id() != entry.id()
+                                    && (old.label().equals(entry.label())
+                                            || old.matches(entry.endpoint()))))
                 throw new UserMessageException(R.string.torrent_catalog_error);
             return "TORRENT-CATALOG " + tunnel + " " + revision + " put " + entry.id() + " "
                     + entry.scope() + " " + entry.label() + " " + entry.endpoint();
@@ -370,8 +386,8 @@ final class TorrentControl {
                 case "suspended" -> R.string.torrent_idle_suspended;
                 default -> throw new IllegalArgumentException("Invalid idle state");
             };
-            return new IdlePolicy(revision, flag(fields, "idleAvailable"),
-                    flag(fields, "idleEnabled"), state);
+            return new IdlePolicy(
+                    revision, flag(fields, "idleAvailable"), flag(fields, "idleEnabled"), state);
         }
 
         String toggle(int tunnel) {
@@ -418,7 +434,8 @@ final class TorrentControl {
             return new PeerBudget(ceiling, low, high, sent, rejected);
         }
 
-        String update(int tunnel, long revision, boolean persist, String down, String up, String slots, String peers) {
+        String update(int tunnel, long revision, boolean persist, String down, String up,
+                String slots, String peers) {
             if (revision <= 0 || tunnel < 0)
                 throw new UserMessageException(R.string.torrent_limits_invalid);
             int requested;
@@ -427,9 +444,10 @@ final class TorrentControl {
             } catch (UserMessageException invalid) {
                 throw new UserMessageException(R.string.torrent_limits_peers);
             }
-            return (persist ? "TORRENT-LIMITS-SAVE " : "TORRENT-LIMITS-SET ") + tunnel + " " + revision + " "
-                    + SessionLimits.number(down, 0, 1048576) + " " + SessionLimits.number(up, 0, 1048576)
-                    + " " + SessionLimits.number(slots, 1, 200) + " " + requested;
+            return (persist ? "TORRENT-LIMITS-SAVE " : "TORRENT-LIMITS-SET ") + tunnel + " "
+                    + revision + " " + SessionLimits.number(down, 0, 1048576) + " "
+                    + SessionLimits.number(up, 0, 1048576) + " "
+                    + SessionLimits.number(slots, 1, 200) + " " + requested;
         }
     }
 
@@ -448,8 +466,8 @@ final class TorrentControl {
         static String save(int tunnel, long revision, String down, String up, String slots) {
             if (revision <= 0 || tunnel < 0)
                 throw new UserMessageException(R.string.torrent_limits_invalid);
-            return "TORRENT-LIMITS-SAVE " + tunnel + " " + revision + " "
-                    + number(down, 0, 1048576) + " " + number(up, 0, 1048576) + " " + number(slots, 1, 200);
+            return "TORRENT-LIMITS-SAVE " + tunnel + " " + revision + " " + number(down, 0, 1048576)
+                    + " " + number(up, 0, 1048576) + " " + number(slots, 1, 200);
         }
 
         static SessionLimits read(Map<String, String> fields) {
@@ -495,7 +513,8 @@ final class TorrentControl {
     }
 
     /** A redacted HTTP source from one revision of a public torrent. */
-    record WebChoice(long revision, int slot, String host, long retrySeconds, boolean enabled, boolean active) {
+    record WebChoice(long revision, int slot, String host, long retrySeconds, boolean enabled,
+            boolean active) {
         static WebChoice read(Page page, Map<String, String> fields, int index) {
             WebSource current = WebSource.read(fields);
             int selected = Integer.parseInt(fields.getOrDefault("detail.webSlot", "0"));
@@ -506,11 +525,12 @@ final class TorrentControl {
             long retry = Long.parseLong(fields.getOrDefault(prefix + "retry", "-1"));
             if (page.section() != Section.WEB || current.revision() != page.revision()
                     || selected <= 0 || selected > total || total != page.total() || total > 32
-                    || index < 0 || index >= page.count() || retry < 0 || slot != page.offset() + index + 1
-                    || !validWebHost(host) || (slot == selected && !current.host().equals(host)))
+                    || index < 0 || index >= page.count() || retry < 0
+                    || slot != page.offset() + index + 1 || !validWebHost(host)
+                    || (slot == selected && !current.host().equals(host)))
                 throw new UserMessageException(R.string.torrent_invalid_response);
-            return new WebChoice(page.revision(), slot, host, retry, slot == selected && current.enabled(),
-                    slot == selected && current.active());
+            return new WebChoice(page.revision(), slot, host, retry,
+                    slot == selected && current.enabled(), slot == selected && current.active());
         }
 
         String command(int tunnel, String id) {
@@ -528,7 +548,8 @@ final class TorrentControl {
 
     /** Local settings edits are bound to one observed transfer revision. */
     record TransferPolicy(long revision, boolean sequential, boolean history, String session,
-            String uploaded, String hour, String added, String completed, boolean pending, boolean failed) {
+            String uploaded, String hour, String added, String completed, boolean pending,
+            boolean failed) {
         private static boolean flag(Map<String, String> fields, String key) {
             return switch (fields.getOrDefault("detail." + key, "")) {
                 case "0" -> false;
@@ -569,8 +590,8 @@ final class TorrentControl {
             validateCommentId(comment);
             if (revision <= 0 || rating < 0 || rating > 5)
                 throw new IllegalArgumentException("Invalid rating");
-            return "TORRENT-POLICY " + tunnel + " " + id + " " + revision + " rating "
-                    + comment + " " + rating;
+            return "TORRENT-POLICY " + tunnel + " " + id + " " + revision + " rating " + comment
+                    + " " + rating;
         }
 
         String command(int tunnel, String id, int choice) {
@@ -586,8 +607,11 @@ final class TorrentControl {
     }
 
     enum Section {
-        LIST("list", "torrent"), FILES("files", "file"), PEERS("peers", "peer"),
-        TRACKERS("trackers", "tracker"), WEB("web", "web");
+        LIST("list", "torrent"),
+        FILES("files", "file"),
+        PEERS("peers", "peer"),
+        TRACKERS("trackers", "tracker"),
+        WEB("web", "web");
 
         final String token;
         final String row;
@@ -609,8 +633,8 @@ final class TorrentControl {
     }
 
     /** Preserve wire order for ordered pages. Legacy callers may sort locally. */
-    static java.util.List<TorrentRow> visible(Map<String, String> fields, int count,
-            String filter, boolean byName) {
+    static java.util.List<TorrentRow> visible(
+            Map<String, String> fields, int count, String filter, boolean byName) {
         if (count < 0 || count > 16 || filter.length() > 256)
             throw new IllegalArgumentException("Invalid list filter");
         String term = filter.toLowerCase(java.util.Locale.ROOT);
@@ -619,20 +643,26 @@ final class TorrentControl {
         for (int i = 0; i < count; ++i) {
             var row = TorrentRow.from(fields, "torrent." + i + ".");
             selection(0, row.id());
-            if (!Integer.toString(Integer.parseInt(row.id())).equals(row.id()) || !seen.add(row.id()))
+            if (!Integer.toString(Integer.parseInt(row.id())).equals(row.id())
+                    || !seen.add(row.id()))
                 throw new IllegalArgumentException("Invalid list ID");
             if (row.name().toLowerCase(java.util.Locale.ROOT).contains(term)
                     || row.hash().toLowerCase(java.util.Locale.ROOT).contains(term))
                 visible.add(row);
         }
         if (byName)
-            visible.sort(java.util.Comparator.comparing(TorrentRow::name,
-                    String.CASE_INSENSITIVE_ORDER));
+            visible.sort(java.util.Comparator.comparing(
+                    TorrentRow::name, String.CASE_INSENSITIVE_ORDER));
         return visible;
     }
 
     enum Outcome {
-        ACCEPTED, UNCHANGED, MISSING, BUSY, BLOCKED, UNKNOWN;
+        ACCEPTED,
+        UNCHANGED,
+        MISSING,
+        BUSY,
+        BLOCKED,
+        UNKNOWN;
 
         boolean confirmed() {
             return this == ACCEPTED || this == UNCHANGED;
@@ -644,7 +674,8 @@ final class TorrentControl {
         Batch {
             if (revision <= 0 || ids.isEmpty() || ids.size() > 16)
                 throw new IllegalArgumentException("Invalid batch");
-            var ordered = new java.util.TreeSet<String>(java.util.Comparator.comparingInt(Integer::parseInt));
+            var ordered = new java.util.TreeSet<String>(
+                    java.util.Comparator.comparingInt(Integer::parseInt));
             for (String id : ids) {
                 selection(tunnel, id);
                 if (!Integer.toString(Integer.parseInt(id)).equals(id))
@@ -659,8 +690,11 @@ final class TorrentControl {
         }
 
         String command() {
-            StringBuilder command = new StringBuilder("TORRENT-BATCH ").append(tunnel)
-                    .append(' ').append(revision).append(start ? " start" : " stop");
+            StringBuilder command = new StringBuilder("TORRENT-BATCH ")
+                                            .append(tunnel)
+                                            .append(' ')
+                                            .append(revision)
+                                            .append(start ? " start" : " stop");
             for (String id : ids)
                 command.append(' ').append(id);
             return command.toString();
@@ -708,9 +742,9 @@ final class TorrentControl {
 
         // Send the filter only once, outside the printable query record.
         String ordered(String order, boolean descending, String filter) {
-            if (!order.matches("id|name|status|progress|down|up|peers|size|ratio")
-                    || cursor < 0 || (cursor == 0 ? revision != 0 || offset != 0
-                                                  : revision <= 0 || !filter.isEmpty())
+            if (!order.matches("id|name|status|progress|down|up|peers|size|ratio") || cursor < 0
+                    || (cursor == 0 ? revision != 0 || offset != 0
+                                    : revision <= 0 || !filter.isEmpty())
                     || !validFilter(filter))
                 throw new IllegalArgumentException("Invalid list query");
             return command() + " " + cursor + " " + order + (descending ? " desc" : " asc")
@@ -769,7 +803,8 @@ final class TorrentControl {
                     || next != (offset + count < total ? offset + count : 0))
                 throw new IllegalArgumentException("Invalid page range");
             for (int i = 0; i < count; ++i) {
-                if (!Integer.toString(offset + i).equals(fields.get(section.row + "." + i + ".index")))
+                if (!Integer.toString(offset + i)
+                                .equals(fields.get(section.row + "." + i + ".index")))
                     throw new IllegalArgumentException("Invalid page index");
             }
             return new Page(section, total, offset, count, next, revision);
@@ -778,7 +813,8 @@ final class TorrentControl {
         /** Never consume a successor window as the requested one. */
         boolean matches(int requestedOffset, long requestedRevision) {
             return offset == requestedOffset
-                    && (requestedRevision == 0 ? requestedOffset == 0 : requestedRevision == revision);
+                    && (requestedRevision == 0 ? requestedOffset == 0
+                                               : requestedRevision == revision);
         }
 
         /** A search stops at a match, cancellation or collection edge. */
@@ -793,14 +829,19 @@ final class TorrentControl {
         }
 
         /** Absolute indices may span pages of this file revision. */
-        String priorities(int tunnel, String id, java.util.Set<Integer> indices,
-                int priority, boolean folder) {
+        String priorities(int tunnel, String id, java.util.Set<Integer> indices, int priority,
+                boolean folder) {
             selection(tunnel, id);
             if (section != Section.FILES || revision <= 0 || priority < 0 || priority > 2
                     || indices.isEmpty() || indices.size() > (folder ? 1 : 128))
                 throw new UserMessageException(R.string.torrent_invalid_response);
-            var command = new StringBuilder("TORRENT-FILES-SET ").append(tunnel).append(' ')
-                    .append(id).append(' ').append(revision).append(folder ? " folder" : " files");
+            var command = new StringBuilder("TORRENT-FILES-SET ")
+                                  .append(tunnel)
+                                  .append(' ')
+                                  .append(id)
+                                  .append(' ')
+                                  .append(revision)
+                                  .append(folder ? " folder" : " files");
             for (int index : indices) {
                 if (index < 0 || index >= total || index >= 10000
                         || (folder && (index < offset || index >= offset + count)))
@@ -815,17 +856,22 @@ final class TorrentControl {
             if (section != Section.FILES || row < 0 || row >= count || offset + row >= 10000
                     || priority < 0 || priority > 2 || revision <= 0)
                 throw new IllegalArgumentException("Invalid priority target");
-            return "TORRENT-FILE-SET " + tunnel + " " + id + " " + revision + " "
-                    + (offset + row) + " " + priority;
+            return "TORRENT-FILE-SET " + tunnel + " " + id + " " + revision + " " + (offset + row)
+                    + " " + priority;
         }
     }
 
-    static String previewMagnet(int tunnel, String id, long revision, java.util.Set<Integer> slots) {
+    static String previewMagnet(
+            int tunnel, String id, long revision, java.util.Set<Integer> slots) {
         selection(tunnel, id);
         if (revision <= 0 || slots.isEmpty() || slots.size() > 16)
             throw new IllegalArgumentException("Invalid source selection");
-        StringBuilder text = new StringBuilder("TORRENT-MAGNET ").append(tunnel).append(' ')
-                .append(id).append(' ').append(revision);
+        StringBuilder text = new StringBuilder("TORRENT-MAGNET ")
+                                     .append(tunnel)
+                                     .append(' ')
+                                     .append(id)
+                                     .append(' ')
+                                     .append(revision);
         for (int slot : slots) {
             if (slot < 1 || slot > 512)
                 throw new IllegalArgumentException("Invalid source slot");
@@ -841,7 +887,8 @@ final class TorrentControl {
             throw new UserMessageException(R.string.torrent_magnet_too_long);
         if (row.privateTorrent() || !minimalMagnet(row) || revision <= 0 || endpoints.isEmpty()
                 || endpoints.size() > 16 || !"ok".equals(fields.get("magnet.state"))
-                || !row.id().equals(fields.get("magnet.id")) || !row.hash().equals(fields.get("magnet.hash"))
+                || !row.id().equals(fields.get("magnet.id"))
+                || !row.hash().equals(fields.get("magnet.hash"))
                 || !Long.toString(revision).equals(fields.get("magnet.revision")))
             throw new UserMessageException(R.string.torrent_detail_stale);
         StringBuilder expected = new StringBuilder(row.magnet());
@@ -875,8 +922,9 @@ final class TorrentControl {
     }
 
     static boolean bareInfoHash(String value) {
-        return value != null && ((value.length() == 40 && value.matches("[0-9a-fA-F]{40}"))
-                || (value.length() == 32 && value.matches("[A-Za-z2-7]{32}")));
+        return value != null
+                && ((value.length() == 40 && value.matches("[0-9a-fA-F]{40}"))
+                        || (value.length() == 32 && value.matches("[A-Za-z2-7]{32}")));
     }
 
     static boolean acceptsMagnet(String magnet) {
@@ -989,8 +1037,8 @@ final class TorrentControl {
     /** A zero slot adds a tracker. A blank URL keeps the real,
      * possibly credential-bearing endpoint behind its numeric slot.
      */
-    static String editTracker(int tunnel, String id, long revision, int slot,
-            int tier, boolean primary, boolean remove, String address) {
+    static String editTracker(int tunnel, String id, long revision, int slot, int tier,
+            boolean primary, boolean remove, String address) {
         selection(tunnel, id);
         if (revision <= 0 || slot < 0 || slot > 512 || tier < 0 || tier > 512
                 || (remove && (primary || slot == 0 || tier != 0 || !address.isEmpty()))
@@ -998,8 +1046,11 @@ final class TorrentControl {
             throw new UserMessageException(R.string.torrent_invalid_tracker);
         if (!address.isEmpty())
             validateTracker(address);
-        return "TORRENT-TRACKER-EDIT " + tunnel + " " + id + " " + revision + " " + slot
-                + " " + tier + " " + (remove ? 2 : primary ? 1 : 0)
+        return "TORRENT-TRACKER-EDIT " + tunnel + " " + id + " " + revision + " " + slot + " "
+                + tier + " "
+                + (remove ? 2
+                                : primary ? 1
+                                          : 0)
                 + (address.isEmpty() ? "" : " " + address);
     }
 
@@ -1043,9 +1094,8 @@ final class TorrentControl {
     }
 
     private static boolean validCreateSource(String source) {
-        return source != null && !source.isEmpty() && source.length() <= 2048
-                && !source.equals(".") && !source.equals("..")
-                && source.indexOf('/') < 0 && source.indexOf('\\') < 0
+        return source != null && !source.isEmpty() && source.length() <= 2048 && !source.equals(".")
+                && !source.equals("..") && source.indexOf('/') < 0 && source.indexOf('\\') < 0
                 && source.chars().allMatch(value -> value >= 32 && value < 127);
     }
 
@@ -1150,8 +1200,8 @@ final class TorrentControl {
 
     static String createV1(int tunnel, int pieceBytes, boolean privateTorrent,
             List<List<String>> trackerTiers, String source) {
-        return buildCreateCommand("V1", tunnel, pieceBytes, privateTorrent, trackerTiers, null, null,
-                null, source);
+        return buildCreateCommand(
+                "V1", tunnel, pieceBytes, privateTorrent, trackerTiers, null, null, null, source);
     }
 
     /*
@@ -1179,8 +1229,8 @@ final class TorrentControl {
     }
 
     private static String buildCreateCommand(String version, int tunnel, int pieceBytes,
-            boolean privateTorrent, List<List<String>> trackerTiers, String comment, String createdBy,
-            List<String> webSeeds, String source) {
+            boolean privateTorrent, List<List<String>> trackerTiers, String comment,
+            String createdBy, List<String> webSeeds, String source) {
         if (tunnel < 0)
             throw new IllegalArgumentException("Invalid torrent session");
         if (pieceBytes != 0
@@ -1215,15 +1265,21 @@ final class TorrentControl {
         String commentToken = null;
         String createdByToken = null;
         if (!"V1".equals(version)) {
-            commentToken = encodeMetadataHex(comment, MAX_CREATE_COMMENT_BYTES,
-                    R.string.torrent_create_comment_invalid);
+            commentToken = encodeMetadataHex(
+                    comment, MAX_CREATE_COMMENT_BYTES, R.string.torrent_create_comment_invalid);
             createdByToken = encodeMetadataHex(createdBy, MAX_CREATE_CREATED_BY_BYTES,
                     R.string.torrent_create_created_by_invalid);
         }
-        StringBuilder command = new StringBuilder("TORRENT-CREATE-").append(version)
-                .append(' ').append(tunnel).append(' ').append(pieceBytes).append(' ')
-                .append(privateTorrent ? "private" : "public").append(' ')
-                .append(tokens.size());
+        StringBuilder command = new StringBuilder("TORRENT-CREATE-")
+                                        .append(version)
+                                        .append(' ')
+                                        .append(tunnel)
+                                        .append(' ')
+                                        .append(pieceBytes)
+                                        .append(' ')
+                                        .append(privateTorrent ? "private" : "public")
+                                        .append(' ')
+                                        .append(tokens.size());
         for (String token : tokens)
             command.append(' ').append(token);
         if (commentToken != null)
@@ -1395,8 +1451,8 @@ final class TorrentControl {
                 codePoint = current;
                 ++i;
             }
-            if ((codePoint < 0x20 && codePoint != '\t' && codePoint != '\n')
-                    || codePoint == 0x7f || (codePoint >= 0x80 && codePoint <= 0x9f))
+            if ((codePoint < 0x20 && codePoint != '\t' && codePoint != '\n') || codePoint == 0x7f
+                    || (codePoint >= 0x80 && codePoint <= 0x9f))
                 throw new UserMessageException(errorRes);
             bytes += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
             if (bytes > maxBytes)
@@ -1413,7 +1469,7 @@ final class TorrentControl {
         StringBuilder hex = new StringBuilder(data.length * 2);
         for (byte item : data) {
             int unsigned = item & 0xff;
-            hex.append(digits[unsigned >>> 4]).append(digits[unsigned & 0xf]);
+            hex.append(digits[unsigned >>> 4]).append(digits[unsigned& 0xf]);
         }
         return hex.toString();
     }
@@ -1458,8 +1514,8 @@ final class TorrentControl {
                     || (extra == 3 && codePoint < 0x10000) || codePoint > 0x10ffff
                     || (codePoint >= 0xd800 && codePoint <= 0xdfff))
                 return false;
-            if ((codePoint < 0x20 && codePoint != '\t' && codePoint != '\n')
-                    || codePoint == 0x7f || (codePoint >= 0x80 && codePoint <= 0x9f))
+            if ((codePoint < 0x20 && codePoint != '\t' && codePoint != '\n') || codePoint == 0x7f
+                    || (codePoint >= 0x80 && codePoint <= 0x9f))
                 return false;
         }
         return true;
@@ -1661,17 +1717,16 @@ final class TorrentControl {
         public List<List<String>> trackerTiers() {
             var copy = new java.util.ArrayList<List<String>>(trackerTiers.size());
             for (var tier : trackerTiers)
-                copy.add(java.util.Collections.unmodifiableList(
-                        new java.util.ArrayList<>(tier)));
+                copy.add(java.util.Collections.unmodifiableList(new java.util.ArrayList<>(tier)));
             return java.util.Collections.unmodifiableList(copy);
         }
     }
 
     private static String safCreationToken(String comment, String createdBy, String[] webSeeds) {
-        String commentHex = encodeMetadataHex(comment, MAX_CREATE_COMMENT_BYTES,
-                R.string.torrent_create_comment_invalid);
-        String createdByHex = encodeMetadataHex(createdBy, MAX_CREATE_CREATED_BY_BYTES,
-                R.string.torrent_create_created_by_invalid);
+        String commentHex = encodeMetadataHex(
+                comment, MAX_CREATE_COMMENT_BYTES, R.string.torrent_create_comment_invalid);
+        String createdByHex = encodeMetadataHex(
+                createdBy, MAX_CREATE_CREATED_BY_BYTES, R.string.torrent_create_created_by_invalid);
         if (webSeeds == null || webSeeds.length == 0) {
             if ("-".equals(commentHex) && "-".equals(createdByHex))
                 return null;
@@ -1692,8 +1747,8 @@ final class TorrentControl {
      * the existing 32-argument ceiling is preserved; with no seeds the
      * legacy v1 token is unchanged.
      */
-    static String[] safCreationArguments(String[] trackers, String comment, String createdBy,
-            String[] webSeeds) {
+    static String[] safCreationArguments(
+            String[] trackers, String comment, String createdBy, String[] webSeeds) {
         if (trackers == null || trackers.length > 32)
             throw new UserMessageException(R.string.torrent_create_trackers_invalid);
         for (String tracker : trackers)
@@ -1729,8 +1784,8 @@ final class TorrentControl {
      * metadata/web-seed payload. Legacy v1/v2/plain arguments keep their
      * old flat meaning (one tracker per tier).
      */
-    static String[] safCreationArguments(List<List<String>> trackerTiers, String comment,
-            String createdBy, String[] webSeeds) {
+    static String[] safCreationArguments(
+            List<List<String>> trackerTiers, String comment, String createdBy, String[] webSeeds) {
         if (trackerTiers == null)
             throw new UserMessageException(R.string.torrent_create_trackers_invalid);
         validateTrackerTiers(trackerTiers, false, MAX_SAF_TRACKERS);
@@ -1739,10 +1794,10 @@ final class TorrentControl {
         if (webSeeds.length > 0)
             validateCreationWebSeeds(java.util.Arrays.asList(webSeeds), false);
         List<String> flat = flattenTrackerTiers(trackerTiers);
-        String commentHex = encodeMetadataHex(comment, MAX_CREATE_COMMENT_BYTES,
-                R.string.torrent_create_comment_invalid);
-        String createdByHex = encodeMetadataHex(createdBy, MAX_CREATE_CREATED_BY_BYTES,
-                R.string.torrent_create_created_by_invalid);
+        String commentHex = encodeMetadataHex(
+                comment, MAX_CREATE_COMMENT_BYTES, R.string.torrent_create_comment_invalid);
+        String createdByHex = encodeMetadataHex(
+                createdBy, MAX_CREATE_CREATED_BY_BYTES, R.string.torrent_create_created_by_invalid);
         if (flat.isEmpty() && webSeeds.length == 0 && "-".equals(commentHex)
                 && "-".equals(createdByHex))
             return new String[0];
@@ -1766,8 +1821,8 @@ final class TorrentControl {
                 seeds.append(webSeeds[i]);
             }
         }
-        String token = SAF_METADATA_PREFIX_V3 + commentHex + ":" + createdByHex + ":" + counts
-                + ":" + seeds;
+        String token = SAF_METADATA_PREFIX_V3 + commentHex + ":" + createdByHex + ":" + counts + ":"
+                + seeds;
         if (token.length() > MAX_SAF_ARGUMENT_LENGTH)
             throw new UserMessageException(R.string.torrent_create_too_long);
         if (flat.isEmpty())
@@ -1779,8 +1834,8 @@ final class TorrentControl {
         return encoded;
     }
 
-    static String[] safCreationArguments(List<List<String>> trackerTiers, String comment,
-            String createdBy) {
+    static String[] safCreationArguments(
+            List<List<String>> trackerTiers, String comment, String createdBy) {
         return safCreationArguments(trackerTiers, comment, createdBy, new String[0]);
     }
 
@@ -1855,10 +1910,8 @@ final class TorrentControl {
         if (token.startsWith(SAF_METADATA_PREFIX_V3)) {
             String body = token.substring(SAF_METADATA_PREFIX_V3.length());
             int firstSeparator = body.indexOf(':');
-            int secondSeparator =
-                    firstSeparator < 0 ? -1 : body.indexOf(':', firstSeparator + 1);
-            int thirdSeparator =
-                    secondSeparator < 0 ? -1 : body.indexOf(':', secondSeparator + 1);
+            int secondSeparator = firstSeparator < 0 ? -1 : body.indexOf(':', firstSeparator + 1);
+            int thirdSeparator = secondSeparator < 0 ? -1 : body.indexOf(':', secondSeparator + 1);
             if (firstSeparator < 0 || secondSeparator < 0 || thirdSeparator < 0)
                 throw new IllegalArgumentException("Invalid creation metadata");
             String countsToken = body.substring(secondSeparator + 1, thirdSeparator);
@@ -1876,12 +1929,14 @@ final class TorrentControl {
                 validateCreationWebSeeds(java.util.Arrays.asList(parts), false);
                 webSeeds = parts;
             }
-            comment = new String(decodeMetadataHex(body.substring(0, firstSeparator),
-                    MAX_CREATE_COMMENT_BYTES, R.string.torrent_create_comment_invalid),
+            comment = new String(
+                    decodeMetadataHex(body.substring(0, firstSeparator), MAX_CREATE_COMMENT_BYTES,
+                            R.string.torrent_create_comment_invalid),
                     StandardCharsets.UTF_8);
-            createdBy = new String(decodeMetadataHex(
-                    body.substring(firstSeparator + 1, secondSeparator),
-                    MAX_CREATE_CREATED_BY_BYTES, R.string.torrent_create_created_by_invalid),
+            createdBy = new String(
+                    decodeMetadataHex(body.substring(firstSeparator + 1, secondSeparator),
+                            MAX_CREATE_CREATED_BY_BYTES,
+                            R.string.torrent_create_created_by_invalid),
                     StandardCharsets.UTF_8);
             String[] rest;
             if (tracker.isEmpty()) {
@@ -1896,8 +1951,7 @@ final class TorrentControl {
         } else if (token.startsWith(SAF_METADATA_PREFIX_V2)) {
             String body = token.substring(SAF_METADATA_PREFIX_V2.length());
             int firstSeparator = body.indexOf(':');
-            int secondSeparator =
-                    firstSeparator < 0 ? -1 : body.indexOf(':', firstSeparator + 1);
+            int secondSeparator = firstSeparator < 0 ? -1 : body.indexOf(':', firstSeparator + 1);
             if (firstSeparator < 0 || secondSeparator < 0)
                 throw new IllegalArgumentException("Invalid creation metadata");
             String seedList = body.substring(secondSeparator + 1);
@@ -1910,12 +1964,14 @@ final class TorrentControl {
                 if (part.isEmpty())
                     throw new IllegalArgumentException("Invalid creation metadata");
             validateCreationWebSeeds(java.util.Arrays.asList(parts), false);
-            comment = new String(decodeMetadataHex(body.substring(0, firstSeparator),
-                    MAX_CREATE_COMMENT_BYTES, R.string.torrent_create_comment_invalid),
+            comment = new String(
+                    decodeMetadataHex(body.substring(0, firstSeparator), MAX_CREATE_COMMENT_BYTES,
+                            R.string.torrent_create_comment_invalid),
                     StandardCharsets.UTF_8);
-            createdBy = new String(decodeMetadataHex(
-                    body.substring(firstSeparator + 1, secondSeparator),
-                    MAX_CREATE_CREATED_BY_BYTES, R.string.torrent_create_created_by_invalid),
+            createdBy = new String(
+                    decodeMetadataHex(body.substring(firstSeparator + 1, secondSeparator),
+                            MAX_CREATE_CREATED_BY_BYTES,
+                            R.string.torrent_create_created_by_invalid),
                     StandardCharsets.UTF_8);
             webSeeds = parts;
         } else if (token.startsWith(SAF_METADATA_PREFIX)) {
@@ -1926,11 +1982,13 @@ final class TorrentControl {
             int separator = body.indexOf(':');
             if (separator < 0 || body.indexOf(':', separator + 1) >= 0)
                 throw new IllegalArgumentException("Invalid creation metadata");
-            comment = new String(decodeMetadataHex(body.substring(0, separator),
-                    MAX_CREATE_COMMENT_BYTES, R.string.torrent_create_comment_invalid),
+            comment = new String(
+                    decodeMetadataHex(body.substring(0, separator), MAX_CREATE_COMMENT_BYTES,
+                            R.string.torrent_create_comment_invalid),
                     StandardCharsets.UTF_8);
-            createdBy = new String(decodeMetadataHex(body.substring(separator + 1),
-                    MAX_CREATE_CREATED_BY_BYTES, R.string.torrent_create_created_by_invalid),
+            createdBy = new String(
+                    decodeMetadataHex(body.substring(separator + 1), MAX_CREATE_CREATED_BY_BYTES,
+                            R.string.torrent_create_created_by_invalid),
                     StandardCharsets.UTF_8);
         } else {
             throw new IllegalArgumentException("Invalid creation metadata");

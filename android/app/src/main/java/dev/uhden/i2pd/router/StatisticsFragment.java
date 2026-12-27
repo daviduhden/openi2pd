@@ -140,34 +140,42 @@ public class StatisticsFragment extends Fragment {
      * the outstanding request and any previous aggregate.
      */
     private void refreshNetDb() {
-        if (netDbUptime < 0 || !netDbRefresh.isEnabled()) return;
+        if (netDbUptime < 0 || !netDbRefresh.isEnabled())
+            return;
         long expected = ++netDbRequest;
         netDbRefresh.setEnabled(false);
         netDbCounts.setText(R.string.logs_loading);
         viewModel.addressReview("NETDB-COUNTS", reply -> {
-            if (netDbRequest != expected || getView() == null || !isAdded()) return;
+            if (netDbRequest != expected || getView() == null || !isAdded())
+                return;
             netDbRefresh.setEnabled(true);
             var counts = NetDbCounts.parse(reply);
             if (counts == null) {
                 netDbCounts.setText(R.string.about_data_unavailable);
                 return;
             }
-            String[] types = {getString(R.string.netdb_regular), "Floodfill",
-                    "LeaseSet", "LeaseSet2", "EncryptedLeaseSet", "MetaLeaseSet",
+            String[] types = {getString(R.string.netdb_regular), "Floodfill", "LeaseSet",
+                    "LeaseSet2", "EncryptedLeaseSet", "MetaLeaseSet",
                     getString(R.string.netdb_other)};
             int[] ages = {R.string.netdb_recent, R.string.netdb_hour, R.string.netdb_older,
                     R.string.netdb_future, R.string.netdb_unknown};
             var text = new StringBuilder(getString(R.string.netdb_publication));
-            if (counts.routersPartial()) text.append('\n').append(getString(R.string.netdb_router_cap));
-            if (counts.leasesPartial()) text.append('\n').append(getString(R.string.netdb_lease_cap));
+            if (counts.routersPartial())
+                text.append('\n').append(getString(R.string.netdb_router_cap));
+            if (counts.leasesPartial())
+                text.append('\n').append(getString(R.string.netdb_lease_cap));
             for (int i = 0; i < types.length; ++i) {
                 var row = counts.rows().get(i);
-                text.append("\n\n").append(types[i]).append(" · ")
-                        .append(UiFormat.count(requireContext(), row.total()));
-                int[] values = {row.recent(), row.withinHour(), row.older(), row.future(), row.unknown()};
+                text.append("\n\n").append(types[i]).append(" · ").append(
+                        UiFormat.count(requireContext(), row.total()));
+                int[] values = {
+                        row.recent(), row.withinHour(), row.older(), row.future(), row.unknown()};
                 for (int j = 0; j < values.length; ++j) {
-                    if (values[j] == 0) continue;
-                    text.append('\n').append(getString(ages[j])).append(" · ")
+                    if (values[j] == 0)
+                        continue;
+                    text.append('\n')
+                            .append(getString(ages[j]))
+                            .append(" · ")
                             .append(UiFormat.count(requireContext(), values[j]));
                 }
             }
@@ -210,37 +218,35 @@ public class StatisticsFragment extends Fragment {
         netDbUptime = observed;
         StringBuilder rows = new StringBuilder();
         if (hasData && snapshot.metrics().size() == RouterSnapshot.METRIC_ROWS) {
-            String[] names = {"netDb", "Tunnel", "Build", "Log", "NTCP2", "Tunnel", "netDb",
-                    "SAM", "I2CP", "SAM", "SSU2", "NTCP2/SSU2", "NTCP2/SSU2", "Tunnel", "Tunnel",
+            String[] names = {"netDb", "Tunnel", "Build", "Log", "NTCP2", "Tunnel", "netDb", "SAM",
+                    "I2CP", "SAM", "SSU2", "NTCP2/SSU2", "NTCP2/SSU2", "Tunnel", "Tunnel",
                     "NTCP2/SSU2", "RouterInfo", "SSU2"};
             int[] labels = {R.string.router_metric_1, 0, 0, 0, R.string.router_metric_2,
-                    R.string.router_metric_3, R.string.router_metric_4, R.string.router_metric_5,
-                    0, R.string.router_metric_6, R.string.router_metric_7, R.string.router_metric_8,
+                    R.string.router_metric_3, R.string.router_metric_4, R.string.router_metric_5, 0,
+                    R.string.router_metric_6, R.string.router_metric_7, R.string.router_metric_8,
                     R.string.router_metric_9, R.string.router_metric_10, R.string.router_metric_11,
-                    R.string.router_metric_12, R.string.router_metric_13, R.string.router_metric_14};
-            int[] reasons = {R.string.router_path_0,
-                    R.string.router_path_1,
-                    R.string.router_path_2,
-                    R.string.router_path_3,
-                    R.string.router_path_4,
-                    R.string.router_path_5,
-                    R.string.router_path_6,
-                    R.string.router_path_7,
-                    R.string.router_path_8,
-                    R.string.router_path_9,
-                    R.string.router_path_10};
+                    R.string.router_metric_12, R.string.router_metric_13,
+                    R.string.router_metric_14};
+            int[] reasons = {R.string.router_path_0, R.string.router_path_1, R.string.router_path_2,
+                    R.string.router_path_3, R.string.router_path_4, R.string.router_path_5,
+                    R.string.router_path_6, R.string.router_path_7, R.string.router_path_8,
+                    R.string.router_path_9, R.string.router_path_10};
             String[] path = snapshot.metrics().get(18).split("/", -1);
             if (path.length == 2) {
                 for (int i = 0; i < path.length; ++i) {
                     int code = path[i].matches("[0-9]|10") ? Integer.parseInt(path[i]) : 0;
-                    rows.append(i == 0 ? "IPv4 " : "IPv6 ").append(getString(reasons[code])).append('\n');
+                    rows.append(i == 0 ? "IPv4 " : "IPv6 ")
+                            .append(getString(reasons[code]))
+                            .append('\n');
                 }
             }
             for (int i = 0; i < names.length; ++i) {
-                if (labels[i] != 0) rows.append(getString(labels[i])).append('\n');
+                if (labels[i] != 0)
+                    rows.append(getString(labels[i])).append('\n');
                 rows.append(names[i]).append("  ").append(snapshot.metrics().get(i)).append('\n');
             }
-            int[] selection = {R.string.select_profile, R.string.select_tunnel, R.string.select_transport};
+            int[] selection = {
+                    R.string.select_profile, R.string.select_tunnel, R.string.select_transport};
             for (int i = 0; i < selection.length; ++i) {
                 rows.append(getString(selection[i])).append('\n');
                 rows.append(snapshot.metrics().get(19 + i)).append('\n');
@@ -253,7 +259,8 @@ public class StatisticsFragment extends Fragment {
                 rows.append(getString(labels[i])).append('\n');
                 for (long value : snapshot.rates(period - 1, i)) {
                     rows.append(value < 0 ? getString(R.string.value_unknown)
-                            : UiFormat.rate(requireContext(), value)).append('\n');
+                                          : UiFormat.rate(requireContext(), value))
+                            .append('\n');
                 }
             }
         } else if (hasData && period != 0) {
@@ -261,7 +268,8 @@ public class StatisticsFragment extends Fragment {
             for (int i = 0; i < delayLabels.length; ++i) {
                 rows.append(getString(delayLabels[i])).append(" (ms)\n");
                 for (long value : snapshot.rates(period - 1, i + 3)) {
-                    rows.append(value < 0 ? "—" : UiFormat.count(requireContext(), value)).append(' ');
+                    rows.append(value < 0 ? "—" : UiFormat.count(requireContext(), value))
+                            .append(' ');
                 }
                 rows.append('\n');
             }
@@ -284,19 +292,19 @@ public class StatisticsFragment extends Fragment {
                 uploadNow, getString(R.string.statistics_now_format, uploadCurrent));
         int seconds = RouterSnapshot.intervalSeconds(period);
         String interval = seconds == 0 ? getString(R.string.statistics_chart_window)
-                : getString(R.string.statistics_period, seconds);
+                                       : getString(R.string.statistics_period, seconds);
         UiFormat.setTextIfChanged(window, interval);
         if (hasData && period != 0) {
             long[] received = snapshot.rates(period - 1, 0);
             long[] sent = snapshot.rates(period - 1, 1);
             trafficChart.showPage(received, sent);
             download = received[15] < 0 ? getString(R.string.value_unknown)
-                    : UiFormat.rate(requireContext(), received[15]);
+                                        : UiFormat.rate(requireContext(), received[15]);
             upload = sent[15] < 0 ? getString(R.string.value_unknown)
-                    : UiFormat.rate(requireContext(), sent[15]);
+                                  : UiFormat.rate(requireContext(), sent[15]);
         }
-        CharSequence chartDescription = interval + ". " +
-                getString(R.string.statistics_chart_description, download, upload);
+        CharSequence chartDescription = interval + ". "
+                + getString(R.string.statistics_chart_description, download, upload);
         if (!TextUtils.equals(trafficChart.getContentDescription(), chartDescription)) {
             trafficChart.setContentDescription(chartDescription);
         }
