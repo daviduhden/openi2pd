@@ -697,11 +697,7 @@ public class TorrentSafStorageService extends Service {
         thread.setDaemon(true);
         return thread;
     });
-    private final ExecutorService creationExecutor = Executors.newSingleThreadExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "saf-creation");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private final ExecutorService creationExecutor = TorrentSafTaskExecutor.createBrokerWorker();
     // Guarded by operationLock. Only this endpoint can affect live work.
     private Control activeControl;
 
@@ -1878,7 +1874,7 @@ public class TorrentSafStorageService extends Service {
     private void startCreation(CreationJob job, CancellationSignal signal) {
         try {
             creationExecutor.execute(() -> runCreation(job, signal));
-        } catch (RejectedExecutionException gone) {
+        } catch (RejectedExecutionException fullOrStopped) {
             failCreationJob(job);
         }
     }

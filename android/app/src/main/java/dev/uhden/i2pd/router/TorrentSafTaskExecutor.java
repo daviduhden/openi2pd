@@ -13,10 +13,8 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /*
- * Creates the service-owned SAF lane. One provider operation runs at a
- * time, with at most sixteen pending tasks retaining grants, status
- * consumers or import/export state. A small burst fits without letting
- * an unresponsive provider accumulate requests indefinitely.
+ * The router service and the storage broker own separate serial workers.
+ * Bound each queue independently of the lifetime of the calling client.
  */
 final class TorrentSafTaskExecutor {
     static final int MAX_QUEUED_TASKS = 16;
@@ -33,9 +31,20 @@ final class TorrentSafTaskExecutor {
      * interrupt the active task; providers may ignore interruption.
      */
     static ThreadPoolExecutor create() {
+        return serial(new ArrayBlockingQueue<>(MAX_QUEUED_TASKS), "openi2pd-saf");
+    }
+
+    // Canceling a creation frees its registry slot immediately. Its queued
+    // task may still hold metadata until the current hash operation ends.
+    static ThreadPoolExecutor createBrokerWorker() {
+        return serial(new ArrayBlockingQueue<>(TorrentSafStorageService.MAX_CREATION_JOBS),
+                "saf-creation");
+    }
+
+    private static ThreadPoolExecutor serial(ArrayBlockingQueue<Runnable> queue, String name) {
         return new ThreadPoolExecutor(1, 1, 0L, TimeUnit.SECONDS,
-                new ArrayBlockingQueue<>(MAX_QUEUED_TASKS), runnable -> {
-                    Thread thread = new Thread(runnable, "openi2pd-saf");
+                queue, runnable -> {
+                    Thread thread = new Thread(runnable, name);
                     thread.setDaemon(true);
                     return thread;
                 }, new ThreadPoolExecutor.AbortPolicy());

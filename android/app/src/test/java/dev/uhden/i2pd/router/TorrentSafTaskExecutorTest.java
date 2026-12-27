@@ -25,10 +25,21 @@ import org.junit.Test;
 public final class TorrentSafTaskExecutorTest {
     @Test
     public void blockedProviderBoundsQueueAndRejectsWithoutCallerExecution() throws Exception {
-        ThreadPoolExecutor executor = TorrentSafTaskExecutor.create();
+        checkSaturation(TorrentSafTaskExecutor.create(), TorrentSafTaskExecutor.MAX_QUEUED_TASKS,
+                "openi2pd-saf");
+    }
+
+    @Test
+    public void brokerBoundsQueuedCreationsAndRejectsWithoutCallerExecution() throws Exception {
+        checkSaturation(TorrentSafTaskExecutor.createBrokerWorker(),
+                TorrentSafStorageService.MAX_CREATION_JOBS, "saf-creation");
+    }
+
+    private static void checkSaturation(ThreadPoolExecutor executor, int capacity, String name)
+            throws Exception {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        CountDownLatch drained = new CountDownLatch(TorrentSafTaskExecutor.MAX_QUEUED_TASKS);
+        CountDownLatch drained = new CountDownLatch(capacity);
         AtomicBoolean rejectedTaskRan = new AtomicBoolean();
         var blocker = executor.submit(() -> {
             started.countDown();
@@ -37,9 +48,9 @@ public final class TorrentSafTaskExecutorTest {
         });
         try {
             assertTrue(started.await(5, TimeUnit.SECONDS));
-            for (int i = 0; i < TorrentSafTaskExecutor.MAX_QUEUED_TASKS; ++i)
+            for (int i = 0; i < capacity; ++i)
                 executor.execute(drained::countDown);
-            assertEquals(TorrentSafTaskExecutor.MAX_QUEUED_TASKS, executor.getQueue().size());
+            assertEquals(capacity, executor.getQueue().size());
             assertEquals(1, executor.getPoolSize());
             try {
                 executor.execute(() -> rejectedTaskRan.set(true));
@@ -50,7 +61,7 @@ public final class TorrentSafTaskExecutorTest {
             release.countDown();
             blocker.get(5, TimeUnit.SECONDS);
             assertTrue(drained.await(5, TimeUnit.SECONDS));
-            assertEquals("openi2pd-saf",
+            assertEquals(name,
                     executor.submit(() -> Thread.currentThread().getName())
                             .get(5, TimeUnit.SECONDS));
             assertFalse(rejectedTaskRan.get());
