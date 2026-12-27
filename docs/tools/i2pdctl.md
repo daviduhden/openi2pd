@@ -25,22 +25,27 @@ i2pdctl [-h] {exec,raw_info,info} ...
 ## Environment
 
 - `I2PCONTROL_URL` - default `https://127.0.0.1:7650/`. Only `http://` and
-  `https://` are accepted.
+  `https://` without embedded credentials are accepted. Explicit HTTP
+  sends the password in cleartext. Use it only on a trusted loopback link.
 - `I2PCONTROL_PASSWORD` - default `itoopie`; change it in the router
   configuration.
 - `I2PDCTL_TLS_BACKEND` - `auto` (default) or `openssl`. `auto` prefers
   `IO::Socket::SSL` through `HTTP::Tiny` and falls back to the shell-free
   `openssl s_client` transport. `openssl` forces the fallback and exists for
-  diagnostics and the regression tests. There is deliberately no cleartext
-  option, and an invalid value exits with status 1.
+  diagnostics and the regression tests. There is no automatic cleartext
+  downgrade. An invalid backend exits with status 1.
 
 ## Examples
 
 ```sh
 i2pdctl info
 i2pdctl raw_info RouterInfo ClientServicesInfo
-i2pdctl exec RouterManager '{"Shutdown":""}'
 ```
+
+Check the response as well as the exit status. For compatibility, an
+unsupported `raw_info` method or an invalid `exec` parameter object can
+print a diagnostic on standard output and return zero. Validate the JSON
+fields you requested before acting on a result.
 
 ## Security
 

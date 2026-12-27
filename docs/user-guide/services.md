@@ -20,6 +20,32 @@ I2P names. A working `.i2p` connection does not imply access to ordinary
 Internet sites. An external exit service adds another party to the route.
 To disconnect, restore the application's previous network settings.
 
+## Read router status from the command line
+
+For ongoing observation, use `i2pd-tui --watch-progress` with the same
+account and directory options as the [interactive console](terminal-interface.md).
+This works without an additional TCP listener.
+
+If you already operate a private [I2PControl endpoint](configuration.md#i2pcontrol-interface)
+and have the Perl client installed, use the following commands for a
+one-time summary and a machine-readable query.
+
+```sh
+i2pdctl info
+i2pdctl raw_info RouterInfo ClientServicesInfo
+```
+
+I2PControl is disabled by default. Keep it on loopback. The client
+defaults to `https://127.0.0.1:7650/` and accepts self-signed certificates
+without verifying the server identity. Supply `I2PCONTROL_PASSWORD`
+through a private process environment. Never include a password in a URL
+or paste the complete reply into a public report.
+
+If connection fails, check the configured listener and port. For
+authentication failures, check whether a stored credential supersedes
+the configuration value. When automating, check both the exit status
+and the expected JSON fields. See the [client reference](../tools/i2pdctl.md).
+
 ## Add a name you trust
 
 The address book maps a local name to a public I2P destination. Different

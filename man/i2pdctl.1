@@ -5,7 +5,7 @@
 .\"
 .\" Man page source for the i2pdctl I2PControl CLI client.
 .\"
-.Dd December 26, 2026
+.Dd December 27, 2026
 .Dt I2PDCTL 1
 .Os openi2pd 4.2.0
 .Sh NAME
@@ -73,11 +73,24 @@ The latter forces the shell-free
 s_client fallback for diagnostics and tests and still never uses cleartext.
 .El
 .Sh EXIT STATUS
-.Ex -std
+The client returns 1 for an endpoint, authentication or protocol
+failure and 2 for a usage error.
+Successful commands and help return 0.
+For compatibility, invalid JSON object arguments to
+.Cm exec
+and unknown methods passed to
+.Cm raw_info
+also return 0 with a diagnostic on standard output.
+Check the expected response fields in scripts.
 .Sh EXAMPLES
 Print a router summary:
 .Bd -literal -offset indent
 i2pdctl info
+.Ed
+.Pp
+Read router and client service details:
+.Bd -literal -offset indent
+i2pdctl raw_info RouterInfo ClientServicesInfo
 .Ed
 .Pp
 Execute a method and print raw JSON:
@@ -85,8 +98,9 @@ Execute a method and print raw JSON:
 i2pdctl exec -j RouterInfo '{}'
 .Ed
 .Sh SECURITY
-The default self-signed certificate is accepted by the compatibility client;
-this is deliberate behavior for the local I2PControl endpoint.
+The client does not verify the server certificate.
+Use HTTPS only over a trusted local connection.
+Encryption alone cannot establish which process answered.
 Plain
 .Li http://
 URLs are accepted only when explicitly configured and send credentials in
