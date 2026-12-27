@@ -1266,7 +1266,7 @@ final class TorrentControl {
             throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
         int colon = authority.indexOf(':');
         String host = colon < 0 ? authority : authority.substring(0, colon);
-        if (host.length() > 253 || host.startsWith('.') || !isI2pSeedHost(host))
+        if (host.length() > 253 || host.startsWith(".") || !isI2pSeedHost(host))
             throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
         if (colon >= 0) {
             String port = authority.substring(colon + 1);
