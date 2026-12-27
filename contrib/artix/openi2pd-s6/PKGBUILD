@@ -28,13 +28,13 @@ sha256sums=('23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1')
 prepare() {
   local path
   for path in \
-      contrib/s6-rc/source/i2pd/run \
-      contrib/s6-rc/source/i2pd/finish \
-      contrib/s6-rc/source/i2pd/type \
-      contrib/s6-rc/source/i2pd/down-signal \
-      contrib/s6-rc/source/i2pd/timeout-kill \
-      contrib/s6-rc/source/i2pd/timeout-finish \
-      LICENSE; do
+    contrib/s6-rc/source/i2pd/run \
+    contrib/s6-rc/source/i2pd/finish \
+    contrib/s6-rc/source/i2pd/type \
+    contrib/s6-rc/source/i2pd/down-signal \
+    contrib/s6-rc/source/i2pd/timeout-kill \
+    contrib/s6-rc/source/i2pd/timeout-finish \
+    LICENSE; do
     if [[ ! -f "${srcdir}/openi2pd-${pkgver}/${path}" ]]; then
       printf 'openi2pd-s6: missing expected source path: %s\n' "${path}" >&2
       return 1

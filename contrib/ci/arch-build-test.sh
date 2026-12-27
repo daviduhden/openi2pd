@@ -52,7 +52,7 @@ is_known_namcap_false_positive() {
       # namcap only inspects ELF/script references and cannot see hooks.
       case "$line" in
         "$prefix""Dependency included, but may not be needed ('esysusers')" | \
-        "$prefix""Dependency included, but may not be needed ('etmpfiles')")
+          "$prefix""Dependency included, but may not be needed ('etmpfiles')")
           return 0
           ;;
       esac
@@ -62,7 +62,7 @@ is_known_namcap_false_positive() {
       # dependency is a package relationship, not an ELF library link.
       case "$line" in
         "$prefix""Dependency included, but may not be needed ('openi2pd')" | \
-        "$prefix""Dependency included, but may not be needed ('openi2pd-git')")
+          "$prefix""Dependency included, but may not be needed ('openi2pd-git')")
           return 0
           ;;
       esac
@@ -70,7 +70,7 @@ is_known_namcap_false_positive() {
     openi2pd-openrc)
       case "$line" in
         "$prefix""Dependency included, but may not be needed ('openi2pd')" | \
-        "$prefix""Dependency included, but may not be needed ('openrc')")
+          "$prefix""Dependency included, but may not be needed ('openrc')")
           return 0
           ;;
       esac
@@ -78,7 +78,7 @@ is_known_namcap_false_positive() {
     openi2pd-runit)
       case "$line" in
         "$prefix""Dependency included, but may not be needed ('openi2pd')" | \
-        "$prefix""Dependency included, but may not be needed ('runit')")
+          "$prefix""Dependency included, but may not be needed ('runit')")
           return 0
           ;;
       esac
@@ -86,9 +86,9 @@ is_known_namcap_false_positive() {
     openi2pd-s6)
       case "$line" in
         "$prefix""Dependency included, but may not be needed ('openi2pd')" | \
-        "$prefix""Dependency included, but may not be needed ('execline')" | \
-        "$prefix""Dependency included, but may not be needed ('s6')" | \
-        "$prefix""Dependency included, but may not be needed ('s6-rc')")
+          "$prefix""Dependency included, but may not be needed ('execline')" | \
+          "$prefix""Dependency included, but may not be needed ('s6')" | \
+          "$prefix""Dependency included, but may not be needed ('s6-rc')")
           return 0
           ;;
       esac
@@ -96,7 +96,7 @@ is_known_namcap_false_positive() {
     openi2pd-dinit)
       case "$line" in
         "$prefix""Dependency included, but may not be needed ('openi2pd')" | \
-        "$prefix""Dependency included, but may not be needed ('dinit')")
+          "$prefix""Dependency included, but may not be needed ('dinit')")
           return 0
           ;;
       esac

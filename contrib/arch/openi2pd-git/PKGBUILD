@@ -38,7 +38,7 @@ sha256sums=('SKIP')
 _source_dir='openi2pd'
 
 pkgver() {
-  cd "${srcdir}/openi2pd"
+  cd "${srcdir}/openi2pd" || return 1
   git describe --long --abbrev=7 | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
 }
 
@@ -53,16 +53,16 @@ prepare() {
       ;;
   esac
 
-  cd "${srcdir}/${_source_dir}"
+  cd "${srcdir}/${_source_dir}" || return 1
   for path in \
-      build/CMakeLists.txt \
-      LICENSE NOTICE README.md ChangeLog \
-      docs/LICENSE assets/branding/symbol.svg \
-      contrib/artwork/openi2pd-256.png contrib/openi2pd.desktop \
-      tools/LICENSE tools/README.md \
-      contrib/i2pd.service \
-      contrib/sysusers.d/i2pd.conf contrib/tmpfiles.d/i2pd.conf \
-      contrib/i2pd.logrotate; do
+    build/CMakeLists.txt \
+    LICENSE NOTICE README.md ChangeLog \
+    docs/LICENSE assets/branding/symbol.svg \
+    contrib/artwork/openi2pd-256.png contrib/openi2pd.desktop \
+    tools/LICENSE tools/README.md \
+    contrib/i2pd.service \
+    contrib/sysusers.d/i2pd.conf contrib/tmpfiles.d/i2pd.conf \
+    contrib/i2pd.logrotate; do
     if [[ ! -f "${path}" ]]; then
       printf 'openi2pd-git: missing expected source path: %s\n' "${path}" >&2
       return 1
