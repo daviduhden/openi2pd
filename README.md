@@ -14,15 +14,15 @@ does not redirect all traffic from your device.
 
 ## Installation
 
-[Download the stable release, 4.1.0](https://github.com/daviduhden/openi2pd/releases/tag/v4.1.0).
+[Download the stable release, 4.2.0](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0).
 Match the asset to your operating system and CPU, then verify its checksum
 before installing. The [installation guide](docs/user-guide/install.md)
 distinguishes published packages, source builds and experimental recipes.
 
 The project maintains Linux, OpenBSD, Windows and Android builds.
 [FreeBSD](docs/packaging/FREEBSD.md) and [macOS](docs/packaging/MACOS.md)
-have separate portability notes. The [4.2.0 changes](docs/releases/4.2.0.md)
-are under review.
+have separate portability notes. Review the
+[4.2.0 upgrade instructions](docs/releases/4.2.0.md) before updating.
 
 ## Quick start
 

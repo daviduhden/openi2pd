@@ -7,9 +7,7 @@ openi2pd: Changelog.
 
 # Changelog
 
-## Unreleased
-
-### 4.2.0 release scope
+## 4.2.0 — 2026-12-27
 
 - **Proxy connections.** Handle long SOCKS5 bound names without
   consuming application data. Reject invalid versions and reserved
@@ -31,12 +29,13 @@ openi2pd: Changelog.
 - **Torrents and Android.** Configure tunnel and peer rates, choose
   ordered tracker tiers and cancel brokered torrent creation. Use the
   existing application ID and a higher build code for in-place updates.
-- **Distribution.** Prepare Debian 4.2.0-1, Fedora specs, OpenBSD port
-  metadata and local Gentoo, Guix and Nix templates. Keep the published
-  archive digest separate from temporary CI source archives.
+- **Distribution.** Ship Debian-family, Fedora, Arch and Artix packages,
+  Linux and OpenBSD archives, Windows ZIP and the signed Android arm64 APK.
+  Gentoo, Guix and Nix templates remain experimental.
 
 See the [upgrade instructions and known limits](docs/releases/4.2.0.md).
-Release validation and publication remain pending.
+The [release](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0)
+uses signed tag `v4.2.0` at `083c2f2357a6ffb9a871787410053f7f80e20a60`.
 
 ## 4.1.0 — 2026-12-23
 

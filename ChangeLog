@@ -9,6 +9,11 @@ Configures project configuration and integration.
 # for this file format description,
 # see https://github.com/olivierlacan/keep-a-changelog
 
+## [4.2.0] - 2026-12-27
+Native administration previews, I2P compatibility updates, tracker tiers,
+Android storage controls and new distribution packages. See CHANGELOG.md
+and docs/releases/4.2.0.md for upgrade instructions and validation limits.
+
 ## [4.1.0] - 2026-12-23
 Hardening and stability release on the 4.0.0 baseline; no wire or persisted
 format changes. Validated by the complete manual CI matrix and published from

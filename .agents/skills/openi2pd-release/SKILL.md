@@ -169,9 +169,13 @@ digests across the first upgraded launch and the following restart.
 Keep package and APK upgrades separate from the daemon-only result.
 
 Follow [the candidate checklist](../../../docs/releases/RELEASE-CHECKLIST.md).
-For 4.2.0, record the isolated tunnel exchange separately from router
-startup and static vectors. The 4.1.0 Android signing evidence supplies
-the certificate baseline only. Require a new signed arm64 artifact.
+Keep isolated tunnel exchanges separate from router startup and static
+vectors. Use [4.2.0 evidence](../../../docs/releases/4.2.0.md#release-evidence)
+for the arm64 certificate and version code baseline. Verify the signed
+APK digest independently of the artifact ZIP digest. Select only base
+Pacman packages and prefix each filename by its distribution and init
+variant before computing checksums. Identically named Artix packages
+can have different bytes. Exclude upgrade fixtures and debug packages.
 
 - openi2pd 4.1.0 is published at
   <https://github.com/daviduhden/openi2pd/releases/tag/v4.1.0> with 24

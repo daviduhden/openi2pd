@@ -12,14 +12,13 @@ Documents responsible vulnerability disclosure and supported versions.
 ## Supported versions
 
 Security fixes are developed and integrated on the `main` branch. The
-current stable release is `4.1.0`. The `4.2.0` version in
-`libi2pd/version.h` identifies the next build under review.
+current stable release is `4.2.0`.
 
 | Version / branch | Security updates |
 | --- | --- |
 | `main` | Yes. Development and security fixes land on `main`. |
-| `v4.1.0` | Current stable release; fixes are delivered through new immutable `vX.Y.Z` patch tags on `main`. |
-| `v4.0.0` and older versions or tags | No. This repository does not maintain older release lines or version branches. |
+| `v4.2.0` | Current stable release. Fixes ship as new immutable `vX.Y.Z` tags on `main`. |
+| `v4.1.0` and older versions or tags | No. This repository does not maintain older release lines or version branches. |
 
 Stable versions are identified by immutable annotated `vX.Y.Z` tags on
 validated `main` commits. No release or version branches are maintained.

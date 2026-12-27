@@ -23,5 +23,7 @@ or [简体中文](zh-Hans/README.md). See [language settings](i18n.md).
 | Check Java compatibility | [Features](FEATURE-PARITY.md) · [Interoperability](INTEROPERABILITY.md) |
 | Prepare a distribution | [Maintenance](maintainers/README.md) · [Packaging](packaging/COMPATIBILITY.md) · [Visual identity](branding/README.md) |
 
-Use the [4.1.0 release record](release/4.1.0-readiness.md) for historical
-build evidence. Development documentation also covers unreleased changes.
+Read the [4.2.0 release notes](releases/4.2.0.md) before upgrading.
+The [4.1.0 release record](release/4.1.0-readiness.md) retains the
+previous release's build evidence. Development documentation also covers
+unreleased changes.
