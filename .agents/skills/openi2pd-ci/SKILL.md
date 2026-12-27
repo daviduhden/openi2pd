@@ -297,6 +297,11 @@ workflow, build or test.
 
 ## Known issues and decisions
 
+Keep inline permission explanations with their YAML keys. The Android
+signer permission block is matched literally in check-workflows.pl.
+Review its negative mutation in maintenance-checkers.t whenever the
+comment changes. Check local composite actions alongside workflows.
+
 Inspect CodeQL extraction logs even on success. A cgo translation unit
 may fail before SWIG bindings can link. Compare the Linux floor link
 with the selected compiler, archive path and required exported symbol.
@@ -823,7 +828,8 @@ and termination stack still do not identify the failing initializer.
   status without a live bridge; it establishes no live SAM compatibility.
 - Ubuntu does not publish an `openrc` binary package, so the static service
   job installs `shellcheck` and `ksh`; it validates OpenRC/runit files with
-  `sh -n`, the OpenBSD rc.d template with `ksh -n` and ShellCheck. Never start
+  `sh -n` and the OpenBSD rc.d template with `ksh -n`. The latter
+  is outside the packaging workflow's ShellCheck lists. Never start
   a service manager in that job.
 
 

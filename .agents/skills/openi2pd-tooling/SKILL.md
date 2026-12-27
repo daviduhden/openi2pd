@@ -125,6 +125,21 @@ a TUI client.
 
 ## Known issues and decisions
 
+For an authorized formatting pass, use shfmt with Bash, two spaces
+and indented cases (`-i 2 -ci`) for contrib/ci and PKGBUILD files.
+Select Bash for ebuilds and the SAM version script, mksh for the
+OpenBSD rc script and POSIX for the other maintained shell scripts.
+Include sourced helpers without shebangs. Keep the Gentoo account
+group array in sync with the packaging inventory and its fixture.
+
+Run ShellCheck from the repository root with `-x -s sh` for the
+interop scripts so their source directives resolve. With Bash
+`pipefail`, capture filtered profile text before using `grep -q`.
+Early pipe closure can turn a forbidden match into a failed pipeline.
+Review PKGBUILD callbacks in makepkg context. It supplies srcdir
+and pkgdir and sets pkgname to the current split package. Indexing
+the original package list would misplace per-package notices.
+
 In extended Perl patterns, preserve literal spaces and hash marks with
 character classes or quoted operands. Review interpolated variables next
 to brackets for accidental array access. Check both the positive fixture

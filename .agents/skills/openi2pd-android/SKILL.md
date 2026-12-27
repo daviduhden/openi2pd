@@ -129,6 +129,11 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+After formatting Java, repeat clang-format in dry-run mode. Long
+concatenated regex and message literals may wrap again on a second
+pass. Check method signatures across line breaks in native source
+contracts and leave the generated JNI header untouched.
+
 Bound the physical SAF creation queue separately from the creation
 registry. A canceled owner can free its slot while its closure remains
 queued. Require rejection without running provider work on Binder.

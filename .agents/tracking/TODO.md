@@ -10,6 +10,15 @@ Documents project documentation.
 
 # Master TODO
 
+## FMT-01 — Pending CI tests
+
+Recheck AppArmor restrictions, interop exit cleanup, recursive Debian
+payload copies and Arch, Artix and Gentoo package callbacks in CI.
+
+Recheck JNI, Sybil, netDb, SELinux, Android signer and Gentoo inventory
+source contracts on the formatted revision. Include negative mutation
+fixtures. Formatting checks alone cannot confirm those assertions.
+
 ## REG-421 — Post-release regression checks
 
 P1. Implemented / static. Review the [cases](../../docs/BUILD-REGRESSIONS.md)

@@ -10,6 +10,24 @@ Documents project documentation.
 
 # Progress log
 
+## FMT-01 — Source and workflow formatting
+
+ShellCheck 0.12.0 follow-up covered the same 51 shell inputs.
+The 39 POSIX and Bash scripts passed after fixes to profile checks,
+recursive copies, CDPATH and trap visibility. The OpenBSD template
+passed with external rc.subr revision 1.182. Eleven package recipes
+retain framework diagnostics (SC2034, SC2154 and SC2128) after
+checking directory changes and quoting the CMake service argument.
+No packages or scripts ran.
+
+Starting from `221e16ef0`, an explicitly authorized local pass covered
+591 C++ sources and headers, 144 Java files, 41 Perl inputs and 51
+shell inputs. clang-format 23.1.8, perltidy 20260826 and shfmt 3.15.0
+reported clean final formatting. yamllint 1.38.0 in strict mode and
+zizmor 1.33.1 offline in all three personas passed for 18 workflows
+and four composite actions with existing exceptions. Compilation and
+source contract tests remain pending in manual CI.
+
 ## REG-421 — Post-release source review
 
 Base `b5e405b5a`. Reviewed successful extraction diagnostics, failed
