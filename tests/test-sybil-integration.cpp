@@ -11,9 +11,6 @@
  * writes, and report naming/gzip/retention selection. No network,
  * DNS, live peer, daemon start or real secret is used.
  *
- * Proposed CMake registration: compile daemon/SybilAdapter.cpp and
- * daemon/SybilService.cpp into this test target like the daemon
- * integration targets; daemon/Daemon.cpp is not linked.
  */
 
 #include <algorithm>
@@ -86,12 +83,6 @@ public:
 		Save (name);
 		i2p::config::m_Options.insert_or_assign (name,
 			boost::program_options::variable_value (value, false));
-	}
-
-	void Erase (const char * name)
-	{
-		Save (name);
-		i2p::config::m_Options.erase (name);
 	}
 
 private:
@@ -183,7 +174,7 @@ void TestConfigOptions ()
 			 "sybil.analyzeall", "sybil.enableblocking", "sybil.blockhours",
 			 "sybil.persistreports", "sybil.retentionhours",
 			 "sybil.loadblocklist", "sybil.persistblocklist" })
-		options.Erase (name);
+		assert (i2p::config::IsDefault (name));
 
 	const auto defaults = i2p::daemon::LoadSybilServiceConfig ();
 	assert (defaults.enabled);
@@ -919,6 +910,13 @@ void TestReportPersistenceAndRetention ()
 
 int main ()
 {
+	// GetOption clears absent values. Parse an empty command line
+	// to exercise the daemon's registered defaults.
+	char program[] = "test-sybil-integration";
+	char * argv[] = { program, nullptr };
+	i2p::config::Init ();
+	i2p::config::ParseCmdline (1, argv);
+	i2p::config::Finalize ();
 	TestConfigOptions ();
 	TestServiceSchedulingAndCallbacks ();
 	TestAdapterLoadAndApply ();
