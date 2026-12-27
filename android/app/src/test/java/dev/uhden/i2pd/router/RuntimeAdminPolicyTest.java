@@ -1099,7 +1099,8 @@ public class RuntimeAdminPolicyTest {
         assertThrows(UnsupportedOperationException.class, () -> patch.vertices().clear());
         assertEquals(router, RuntimeAdminPolicy.identityIcon(
                 sampleIdentityIcon("router", router, false)).identity());
-        var plain = RuntimeAdminPolicy.identityIcon(sampleIdentityIcon("service", service, false));
+        String plainPayload = sampleIdentityIcon("service", service, false);
+        var plain = RuntimeAdminPolicy.identityIcon(plainPayload);
         assertFalse(plain.stroke());
         assertEquals(0, plain.strokeColor());
         assertTrue(RuntimeAdminPolicy.identityIcon(payload).patches().get(8).stroked());
@@ -1159,10 +1160,9 @@ public class RuntimeAdminPolicyTest {
                 "x".repeat(RuntimeAdminPolicy.IDENTITY_ICON_MAX_BYTES + 1)})
             assertNull(RuntimeAdminPolicy.identityIcon(bad));
 
-        String plain = sampleIdentityIcon("service", service, false);
-        assertNull(RuntimeAdminPolicy.identityIcon(plain.replace(
+        assertNull(RuntimeAdminPolicy.identityIcon(plainPayload.replace(
                 "icon.stroke=0\n", "icon.stroke=0\nicon.strokecolor=000000\n")));
-        assertNull(RuntimeAdminPolicy.identityIcon(plain.replace(
+        assertNull(RuntimeAdminPolicy.identityIcon(plainPayload.replace(
                 "icon.stroke=0\n", "icon.stroke=1\n")));
         assertNull(RuntimeAdminPolicy.identityIcon(payload.replace(
                 "icon.strokecolor=edcba9\n", "")));

@@ -1095,7 +1095,7 @@ public class TorrentControlTest {
         assertEquals(2, TorrentControl.trackerTiers(
                 new String[] {a, b}, null, false).size());
         for (int[] invalid : new int[][] {{1}, {0, 2}, {0, -1}}) {
-            int[] trackers = invalid.length == 1
+            String[] trackers = invalid.length == 1
                     ? new String[] {a}
                     : new String[] {a, b};
             assertThrows(IllegalArgumentException.class,
