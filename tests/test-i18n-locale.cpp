@@ -163,11 +163,9 @@ int main ()
 	assert (i2p::i18n::tr ("Daemon log level") == "Nivel de registro del daemon");
 	assert (i2p::i18n::tr ("Language/Язык: ru, en, es, zh-Hans") == "Idioma: ru, en, es, zh-Hans");
 	assert (i2p::i18n::tr ("Save File: (\"i2pd_.conf\"):") == "Archivo a guardar: (\"i2pd_.conf\"):");
-	assert (i2p::i18n::tr ("missing or unreadable file name")
-		== "falta el nombre de archivo o no se puede leer");
+	assert (i2p::i18n::tr ("missing or unreadable file name") == "falta el nombre de archivo o no se puede leer");
 	assert (i2p::i18n::tr ("file name too long") == "el nombre de archivo es demasiado largo");
-	assert (i2p::i18n::tr ("file name contains a NUL byte")
-		== "el nombre de archivo contiene un byte NUL");
+	assert (i2p::i18n::tr ("file name contains a NUL byte") == "el nombre de archivo contiene un byte NUL");
 	assert (i2p::i18n::tr ("Cannot write configuration file: %s", "x.conf")
 		== "No se puede escribir el archivo de configuración: x.conf");
 
@@ -183,18 +181,16 @@ int main ()
 	assert (i2p::i18n::tr ("Magnet") == "Magnet-ссылка");
 	assert (i2p::i18n::tr ("No cancellable reseed") == "Нет отменяемого пересева");
 	assert (i2p::i18n::tr ("X cancel reseed") == "X отменить пересев");
-	assert (i2p::i18n::tr ("Cancel this reseed before import? [y/N] ")
-		== "Отменить этот пересев перед импортом? [д/Н] ");
-	assert (i2p::i18n::tr ("Z export unsigned reseed ZIP")
-		== "Z экспорт неподписанного ZIP для пересева");
+	assert (
+		i2p::i18n::tr ("Cancel this reseed before import? [y/N] ") == "Отменить этот пересев перед импортом? [д/Н] ");
+	assert (i2p::i18n::tr ("Z export unsigned reseed ZIP") == "Z экспорт неподписанного ZIP для пересева");
 	assert (i2p::i18n::tr ("Language/Язык: ru, en, es, zh-Hans") == "Язык: ru, en, es, zh-Hans");
 	assert (i2p::i18n::tr ("Save File: (\"i2pd_.conf\"):") == "Файл для сохранения: (\"i2pd_.conf\"):");
-	assert (i2p::i18n::tr ("missing or unreadable file name")
-		== "имя файла отсутствует или не читается");
+	assert (i2p::i18n::tr ("missing or unreadable file name") == "имя файла отсутствует или не читается");
 	assert (i2p::i18n::tr ("file name too long") == "имя файла слишком длинное");
 	assert (i2p::i18n::tr ("file name contains a NUL byte") == "имя файла содержит байт NUL");
-	assert (i2p::i18n::tr ("Cannot write configuration file: %s", "x.conf")
-		== "Не удалось записать файл настроек: x.conf");
+	assert (
+		i2p::i18n::tr ("Cannot write configuration file: %s", "x.conf") == "Не удалось записать файл настроек: x.conf");
 	// Russian uses one/few/many instead of English's two-form fallback.
 	assert (i2p::i18n::ntr ("node", "nodes", 1) == "узел");
 	assert (i2p::i18n::ntr ("node", "nodes", 2) == "узла");
@@ -225,8 +221,7 @@ int main ()
 	assert (i2p::i18n::tr ("Floodfill") == "洪泛节点");
 	assert (i2p::i18n::tr ("No cancellable reseed") == "没有可取消的重新播种任务");
 	assert (i2p::i18n::tr ("X cancel reseed") == "X 取消重新播种");
-	assert (i2p::i18n::tr ("Cancel this reseed before import? [y/N] ")
-		== "导入前取消本次重新播种？[y/N] ");
+	assert (i2p::i18n::tr ("Cancel this reseed before import? [y/N] ") == "导入前取消本次重新播种？[y/N] ");
 	assert (i2p::i18n::tr ("Z export unsigned reseed ZIP") == "Z 导出未签名的重新播种 ZIP");
 	assert (i2p::i18n::tr ("NetDb (5) also shows e   reseed phase, last error and last success; e requests a reseed")
 		== "NetDb (5) 还显示重新播种阶段、最近错误和成功时间；e 请求重新播种");
@@ -237,8 +232,7 @@ int main ()
 	assert (i2p::i18n::tr ("missing or unreadable file name") == "缺少文件名或无法读取文件名");
 	assert (i2p::i18n::tr ("file name too long") == "文件名过长");
 	assert (i2p::i18n::tr ("file name contains a NUL byte") == "文件名包含 NUL 字节");
-	assert (i2p::i18n::tr ("Cannot write configuration file: %s", "x.conf")
-		== "无法写入配置文件：x.conf");
+	assert (i2p::i18n::tr ("Cannot write configuration file: %s", "x.conf") == "无法写入配置文件：x.conf");
 	// Simplified Chinese has one plural form for every count.
 	assert (i2p::i18n::ntr ("node", "nodes", 1) == "节点");
 	assert (i2p::i18n::ntr ("node", "nodes", 5) == "节点");

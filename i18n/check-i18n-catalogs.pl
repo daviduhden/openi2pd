@@ -51,11 +51,12 @@ my @sources = map { File::Spec->catfile( $root, split m{ / }x, $_ ) } (
     'daemon/Daemon.cpp',    'tools/autoconf_i2pd.cpp',
     'tui/TerminalUnix.cpp', 'tui/TerminalWin32.cpp'
 );
+
 # The optional mail client is built only when its target is enabled. It is
 # still harvested whenever the source tree contains it; minimal checker
 # fixtures without a mail/ directory remain valid.
-my @optional_sources = map { File::Spec->catfile( $root, split m{ / }x, $_ ) }
-  ('mail/main.cpp');
+my @optional_sources =
+  map { File::Spec->catfile( $root, split m{ / }x, $_ ) } ('mail/main.cpp');
 
 my @errors;
 
@@ -117,7 +118,8 @@ sub protected_literals {
     if ( $key =~ / \b ON \b .* \b OFF \b /x ) {
         push @tokens, 'ON', 'OFF';
     }
-    for my $literal ( 'public|private', '[save]', 'history-on', 'history-off' ) {
+    for my $literal ( 'public|private', '[save]', 'history-on', 'history-off' )
+    {
         push @tokens, $literal if index( $key, $literal ) >= 0;
     }
     my %seen;
@@ -135,8 +137,9 @@ sub protected_literal_present {
           : 0;
     }
     if ( $literal =~ / \A (?: YES | SHUTDOWN | RESTART | ON | OFF ) \z /x ) {
-        return $value =~
-          / (?<![A-Za-z0-9_]) \Q$literal\E (?![A-Za-z0-9_]) /x ? 1 : 0;
+        return $value =~ / (?<![A-Za-z0-9_]) \Q$literal\E (?![A-Za-z0-9_]) /x
+          ? 1
+          : 0;
     }
     return index( $value, $literal ) >= 0 ? 1 : 0;
 }
@@ -315,8 +318,9 @@ sub check_translations {
         # passed back verbatim. Translating them produces a prompt the
         # parser rejects.
         for my $literal ( protected_literals($key) ) {
-            fail("protected literal '$literal' changed for '$key' in $catalog->{path}")
-              unless protected_literal_present( $value, $literal );
+            fail(
+"protected literal '$literal' changed for '$key' in $catalog->{path}"
+            ) unless protected_literal_present( $value, $literal );
         }
     }
     return;
@@ -418,6 +422,7 @@ sub add_literal_run {
 # Only fixed TUI tables and label helpers supply translation keys.
 sub harvest_tui_labels {
     my ( $text, $literal_run, $keys ) = @_;
+
     # These arrays and descriptions are trusted source prose.
     # Drawing helpers must never harvest or translate runtime/user
     # strings.
@@ -438,19 +443,20 @@ sub harvest_tui_labels {
             $keys->{$key} = 1 if length($key) && $key ne 'b / %';
         }
     }
+
     # The status/torrent renderers translate entries from these
     # fixed label tables through tr(table[index]).
     my $array_type = qr/ \b std::array \s* (?: <[^>;]*> )? \s* /x;
     my $label_name = qr/ \b (?: labels | titles | tabNames | reasons ) /x;
-    while ( $text =~ / $array_type $label_name \s* (?: = \s* )? \{ (.*?) \} ; /sgx )
+    while (
+        $text =~ / $array_type $label_name \s* (?: = \s* )? \{ (.*?) \} ; /sgx )
     {
         my $table = $1;
         while ( $table =~ /$literal_run/gx ) {
             add_literal_run( $keys, $1 );
         }
     }
-    while (
-        $text =~ /\boption\s*\(\s*"(?:[^"\\]|\\.)*"\s*,\s*$literal_run/gx )
+    while ( $text =~ /\boption\s*\(\s*"(?:[^"\\]|\\.)*"\s*,\s*$literal_run/gx )
     {
         add_literal_run( $keys, $1 );
     }
@@ -488,7 +494,8 @@ sub harvest {
     while ( $text =~ /\btr\s*\(\s*$literal_run/gx ) {
         add_literal_run( \%keys, $1 );
     }
-    while ( $text =~ /\btr\s*\(\s*\w[\w.>-]*\s*\?\s*$literal_run\s*:\s*$literal_run/gx )
+    while ( $text =~
+        /\btr\s*\(\s*\w[\w.>-]*\s*\?\s*$literal_run\s*:\s*$literal_run/gx )
     {
         my ( $true_label, $false_label ) = ( $1, $2 );
         add_literal_run( \%keys, $true_label );
@@ -509,7 +516,8 @@ sub harvest {
     # ASK* macros that call tr(A/B). Harvest those literal arguments;
     # the config-key operands (C/B) are deliberately not translated.
     if ( $source eq 'tools/autoconf_i2pd.cpp' ) {
-        while ( $text =~ /\bASKYN_MACRO\s*\(\s*$literal_run\s*,\s*$literal_run/gx )
+        while (
+            $text =~ /\bASKYN_MACRO\s*\(\s*$literal_run\s*,\s*$literal_run/gx )
         {
             my ( $confirmation, $prompt_label ) = ( $1, $2 );
             add_literal_run( \%keys, $confirmation );
@@ -520,7 +528,8 @@ sub harvest {
         }
     }
 
-    harvest_tui_labels( $text, $literal_run, \%keys ) if $source eq 'tui/main.cpp';
+    harvest_tui_labels( $text, $literal_run, \%keys )
+      if $source eq 'tui/main.cpp';
     return ( \%keys, \%plurals );
 }
 
@@ -532,7 +541,8 @@ sub check_source_literals {
         unless ( -f $source ) {
             if ( grep { $_ eq $source } @optional_sources ) {
                 my ( undef, $directory ) = File::Spec->splitpath($source);
-                fail("missing source $source") if length($directory) && -d $directory;
+                fail("missing source $source")
+                  if length($directory) && -d $directory;
                 next;
             }
             fail("missing source $source");
