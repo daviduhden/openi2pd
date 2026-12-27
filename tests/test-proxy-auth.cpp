@@ -32,6 +32,9 @@
 #include <boost/asio.hpp>
 #if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
 #include <boost/asio/local/stream_protocol.hpp>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #endif
 
 #include "Config.h"
@@ -715,29 +718,40 @@ void TestSocksAsyncPaths ()
 	using LocalSocket = boost::asio::local::stream_protocol::socket;
 	using LocalAcceptor = boost::asio::local::stream_protocol::acceptor;
 	ProxyAuthFixture fixture;
-	const auto root = std::filesystem::temp_directory_path ()
-		/ ("openi2pd-socks-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()));
+#ifdef _WIN32
+	// Winsock creates an NTFS reparse point at bind time. Use the
+	// local profile volume and native separators, since MSYS2 can
+	// redirect temporary files to a separate build volume.
+	wchar_t profile[MAX_PATH] {};
+	const DWORD length = GetEnvironmentVariableW (L"LOCALAPPDATA", profile, MAX_PATH);
+	assert (length && length < MAX_PATH);
+	const auto parent = std::filesystem::path (profile).make_preferred ();
+	assert (parent.is_absolute ());
+#else
+	const auto parent = std::filesystem::temp_directory_path ();
+#endif
+	const auto root = parent
+		/ ("oi2p-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()));
 	assert (std::filesystem::create_directory (root));
-	const auto successPath = root / "success.sock";
-	const auto stallPath = root / "stall.sock";
+	const auto successPath = root / "ok.sock";
+	const auto stallPath = root / "wait.sock";
 	const std::string token = "socktok";
 	const std::string mapped = "mapped.example";
 	const std::uint16_t destinationPort = 8080;
 
-	std::promise<void> successReady, stallReady;
+	// Bind both unique paths before launching either blocking server.
+	// Neither local socket needs TCP address reuse.
+	boost::asio::io_context successIo, stallIo;
+	LocalAcceptor successListener (successIo, boost::asio::local::stream_protocol::endpoint (successPath.string ()), false);
+	LocalAcceptor stallListener (stallIo, boost::asio::local::stream_protocol::endpoint (stallPath.string ()), false);
 	std::promise<SocksUpstreamObservation> successDone;
 	std::thread successServer ([&] ()
 	{
 		SocksUpstreamObservation observation;
-		bool ready = false;
 		try
 		{
-			boost::asio::io_context localIo;
-			LocalAcceptor acceptor (localIo, boost::asio::local::stream_protocol::endpoint (successPath.string ()));
-			successReady.set_value ();
-			ready = true;
-			LocalSocket socket (localIo);
-			acceptor.accept (socket);
+			LocalSocket socket (successIo);
+			successListener.accept (socket);
 			std::string greeting;
 			if (!ReadExact (socket, greeting, 3) || greeting != std::string ("\x05\x01\x00", 3))
 				throw std::runtime_error ("upstream greeting");
@@ -771,7 +785,6 @@ void TestSocksAsyncPaths ()
 		}
 		catch (...)
 		{
-			if (!ready) successReady.set_exception (std::current_exception ());
 			observation.ok = false;
 		}
 		successDone.set_value (std::move (observation));
@@ -779,28 +792,14 @@ void TestSocksAsyncPaths ()
 
 	std::thread stallServer ([&] ()
 	{
-		bool ready = false;
-		try
-		{
-			boost::asio::io_context localIo;
-			LocalAcceptor acceptor (localIo, boost::asio::local::stream_protocol::endpoint (stallPath.string ()));
-			stallReady.set_value ();
-			ready = true;
-			LocalSocket socket (localIo);
-			acceptor.accept (socket);
-			std::array<char, 256> ignored { };
-			boost::system::error_code ec;
-			// Hold the upstream handshake open without a method reply until
-			// the SOCKS handler's handshake deadline closes the connection.
-			boost::asio::read (socket, boost::asio::buffer (ignored), ec);
-		}
-		catch (...)
-		{
-			if (!ready) stallReady.set_exception (std::current_exception ());
-		}
+		LocalSocket socket (stallIo);
+		stallListener.accept (socket);
+		std::array<char, 256> ignored { };
+		boost::system::error_code ec;
+		// Hold the upstream handshake open without a method reply until
+		// the SOCKS handler's handshake deadline closes the connection.
+		boost::asio::read (socket, boost::asio::buffer (ignored), ec);
 	});
-	successReady.get_future ().get ();
-	stallReady.get_future ().get ();
 
 	i2p::proxy::SocksIpMapping mappings;
 	assert (mappings.Add ("203.0.113.10", mapped));
@@ -925,6 +924,8 @@ void TestSocksAsyncPaths ()
 	work.reset ();
 	fixture.service.stop ();
 	serviceThread.join ();
+	successListener.close ();
+	stallListener.close ();
 	std::filesystem::remove (successPath);
 	std::filesystem::remove (stallPath);
 	assert (std::filesystem::remove (root));
