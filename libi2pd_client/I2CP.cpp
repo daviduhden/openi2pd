@@ -37,6 +37,7 @@
 #include "Signature.h"
 #include "Config.h"
 #include "I2CP.h"
+#include "TunnelPool.h"
 #include "Modern.h"
 #include "SecureBytes.h"
 #include "BlindCache.h"
@@ -3532,6 +3533,14 @@ namespace client
 				// overrides. Credentials were stripped from both mappings.
 				for (const auto & [name, value] : primary->m_Params.GetOptions ())
 					if (!params.Contains (name)) params.Insert (name, value);
+			}
+			// Check the effective options after primary inheritance and before
+			// allocating a destination or reserving a session identifier.
+			if (!i2p::tunnel::TunnelPool::ValidPeerLists (
+					params[I2CP_PARAM_EXPLICIT_PEERS], params[I2CP_PARAM_TRUSTED_ROUTERS]))
+			{
+				SendSessionStatusMessage (eI2CPSessionStatusInvalid);
+				return;
 			}
 			m_Params = params;
 			auto destination = m_Owner.IsSingleThread ()

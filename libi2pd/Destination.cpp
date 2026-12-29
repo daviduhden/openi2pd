@@ -493,7 +493,7 @@ namespace client
 		CleanUp (); // GarlicDestination
 	}
 
-	bool LeaseSetDestination::Reconfigure (const i2p::util::Mapping & params)
+	bool LeaseSetDestination::MatchesPeerPolicy (const i2p::util::Mapping & params) const
 	{
 		auto pool = GetTunnelPool ();
 		auto supplied = [&params] (std::string_view key) -> std::optional<std::string_view>
@@ -501,9 +501,13 @@ namespace client
 			if (!params.Contains (key)) return std::nullopt;
 			return params[key];
 		};
-		if (!pool
-			|| !pool->MatchesPeerLists (supplied (I2CP_PARAM_EXPLICIT_PEERS), supplied (I2CP_PARAM_TRUSTED_ROUTERS)))
-			return false;
+		return pool && pool->MatchesPeerLists (supplied (I2CP_PARAM_EXPLICIT_PEERS), supplied (I2CP_PARAM_TRUSTED_ROUTERS));
+	}
+
+	bool LeaseSetDestination::Reconfigure (const i2p::util::Mapping & params)
+	{
+		if (!MatchesPeerPolicy (params)) return false;
+		auto pool = GetTunnelPool ();
 		bool dontPublishLeaseSet = !m_IsPublic;
 		params.Get (I2CP_PARAM_DONT_PUBLISH_LEASESET, dontPublishLeaseSet);
 		auto numTags = GetNumTags ();

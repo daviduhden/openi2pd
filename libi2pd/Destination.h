@@ -394,6 +394,8 @@ namespace client
 		virtual void Stop ();
 
 		/* i2cp reconfigure */
+		/// Omitted peer lists inherit the active policy. Supplied lists must match.
+		bool MatchesPeerPolicy (const i2p::util::Mapping & params) const;
 		virtual bool Reconfigure (const i2p::util::Mapping & i2cpOpts);
 		/// True when @a token is an active or recently reserved publication
 		/// token. I2CP delivery tokens must avoid it because an incoming

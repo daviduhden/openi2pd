@@ -42,6 +42,7 @@
 #include "Identity.h"
 #include "Log.h"
 #include "Destination.h"
+#include "TunnelPool.h"
 #include "ClientContext.h"
 #include "util.h"
 #include "SAM.h"
@@ -4074,6 +4075,9 @@ namespace client
 			if (!m_Auth->Active (principal)) return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
 			if (m_Sessions.contains (id)) return i2p::unexpected (SAMSessionCreateError::DuplicateId);
 		}
+		if (!i2p::tunnel::TunnelPool::ValidPeerLists (
+				params[I2CP_PARAM_EXPLICIT_PEERS], params[I2CP_PARAM_TRUSTED_ROUTERS]))
+			return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
 		std::shared_ptr<ClientDestination> localDestination = nullptr;
 		if (destination != "")
 		{
@@ -4083,7 +4087,8 @@ namespace client
 			localDestination = i2p::client::context.FindLocalDestination (keys.GetPublic ()->GetIdentHash ());
 			// A second application cannot inherit a live destination's
 			// handlers, even when presenting the same key material.
-			if (localDestination && (m_Auth || (ceiling && localDestination->GetStreamingMessageSize () != *ceiling)))
+			if (localDestination && (m_Auth || !localDestination->MatchesPeerPolicy (params)
+					|| (ceiling && localDestination->GetStreamingMessageSize () != *ceiling)))
 				return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
 			// Never mutate a shared destination's publish policy. CREATE
 			// and RECEIVE require an exact publish match; BOTH keeps the
@@ -4188,6 +4193,8 @@ namespace client
 		}
 		if (localDestination)
 		{
+			// A concurrent creator may have registered the same destination.
+			if (!localDestination->MatchesPeerPolicy (params)) return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
 			std::shared_ptr<SAMSession> session = (type == SAMSessionType::eSAMSessionTypeMaster)
 				? std::make_shared<SAMMasterSession> (*this, id, localDestination)
 				: std::make_shared<SAMSingleSession> (*this, id, type, localDestination);

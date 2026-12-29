@@ -279,6 +279,8 @@ namespace tunnel
 
 		std::shared_ptr<i2p::garlic::GarlicDestination> GetLocalDestination () const;
 		void SetLocalDestination (std::shared_ptr<i2p::garlic::GarlicDestination> destination);
+		/// Reject malformed or conflicting peer restrictions before session admission.
+		[[nodiscard]] static bool ValidPeerLists (std::string_view explicitPeers, std::string_view trustedRouters);
 		void SetExplicitPeers (std::vector<i2p::data::IdentHash> explicitPeers);
 		void SetTrustedRouters (std::vector<i2p::data::IdentHash> routers);
 		void SetInboundPeerOrderingKey (const uint8_t * key);

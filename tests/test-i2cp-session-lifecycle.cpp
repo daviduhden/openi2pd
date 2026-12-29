@@ -22,6 +22,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <string_view>
 #include <utility>
@@ -33,6 +34,7 @@
 #include "I2CP.h"
 #include "Log.h"
 #include "Config.h"
+#include "Destination.h"
 #include "Identity.h"
 #include "I2PEndian.h"
 #include "RouterContext.h"
@@ -1240,6 +1242,60 @@ void TestDelivery (bool fast)
 	assert (server.GetSessionsList ().empty ());
 }
 
+void TestSignedPeerLists (bool singleThread)
+{
+	using namespace i2p::client;
+	using namespace i2p::data;
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, singleThread);
+	server.Start ();
+	Socket socket (clients);
+	socket.connect (server.GetEndpoint ());
+	boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+	auto keys = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+	const auto ident = keys.GetPublic ()->GetIdentHash ();
+	IdentHash peer;
+	peer.Fill (7);
+	const auto encoded = peer.ToBase64 ();
+	// Sign the entire malformed mapping. A valid first entry must not
+	// hide a truncated second hash or consume the destination's slot.
+	for (const auto * option : { I2CP_PARAM_EXPLICIT_PEERS, I2CP_PARAM_TRUSTED_ROUTERS })
+	{
+		i2p::util::Mapping options;
+		assert (options.Insert (option, encoded + ",AQ=="));
+		assert (CreateSession (socket, keys, true, nullptr, eI2CPSessionStatusInvalid, false, { }, false, &options)
+			== 0xFFFF);
+		assert (server.GetSessionsList ().empty () && !server.FindSessionByIdentHash (ident));
+	}
+	i2p::util::Mapping valid;
+	assert (valid.Insert (I2CP_PARAM_TRUSTED_ROUTERS, encoded));
+	const auto id = CreateSession (socket, keys, true, nullptr, eI2CPSessionStatusCreated, false, { }, false, &valid);
+	{
+		const auto session = server.FindSessionByID (id);
+		assert (id != 0xFFFF && session && session == server.FindSessionByIdentHash (ident));
+		const auto destination = LeaseSetLookupTestAccess::Pin (*session);
+		assert (destination);
+		const auto pool = destination->GetTunnelPool ();
+		assert (pool && pool->IsActive () && pool->MatchesPeerLists (std::string_view { }, std::string_view (encoded)));
+	}
+	// A child's explicit first hop must match the inherited trusted list.
+	auto child = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+	const auto encryption = keys.GetPublic ()->GetEncryptionPublicKey ();
+	peer.Fill (8);
+	i2p::util::Mapping conflict;
+	assert (conflict.Insert (I2CP_PARAM_EXPLICIT_PEERS, peer.ToBase64 ()));
+	assert (CreateSession (socket, child, true, encryption, eI2CPSessionStatusInvalid, false, { }, false, &conflict)
+		== 0xFFFF);
+	assert (server.GetSessionsList ().size () == 1 && server.FindSessionByID (id));
+	i2p::util::Mapping compatible;
+	assert (compatible.Insert (I2CP_PARAM_EXPLICIT_PEERS, encoded));
+	const auto childID
+		= CreateSession (socket, child, true, encryption, eI2CPSessionStatusCreated, false, { }, false, &compatible);
+	assert (childID != 0xFFFF && childID != id && server.GetSessionsList ().size () == 2);
+	server.Stop ();
+	assert (server.GetSessionsList ().empty ());
+}
+
 void TestSubsessions (bool singleThread)
 {
 	using namespace i2p::client;
@@ -2356,6 +2412,8 @@ int main ()
 	TestSendStatuses ();
 	TestDelivery (false);
 	TestDelivery (true);
+	TestSignedPeerLists (true);
+	TestSignedPeerLists (false);
 	TestSubsessions (true);
 	TestSubsessions (false);
 	TestLeaseSetRequestFudgeFormula ();

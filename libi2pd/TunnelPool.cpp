@@ -27,7 +27,6 @@
 #include "ECIESX25519AEADRatchetSession.h"
 #include "Transports.h"
 #include "Log.h"
-#include "Tunnel.h"
 #include "TunnelPool.h"
 #include "Destination.h"
 
@@ -39,6 +38,33 @@ namespace tunnel
 	{
 		using Decisions = i2p::data::SelectionDecisions;
 		using TunnelExclusion = Decisions::Tunnel;
+
+		using RouterList = std::vector<i2p::data::IdentHash>;
+
+		bool AllowsAdjacentPeer (const RouterList & trusted, const i2p::data::IdentHash & peer)
+		{
+			return trusted.empty () || std::ranges::find (trusted, peer) != trusted.end ();
+		}
+
+		bool AllowsDirectTransport (const i2p::data::IdentHash & peer)
+		{
+			const auto & transports = i2p::transport::transports;
+			return !transports.RoutesRestricted () || transports.IsRestrictedPeer (peer);
+		}
+
+		struct DestinationPeerLists
+		{
+			std::optional<RouterList> peers, routers;
+			bool Valid () const
+			{
+				return peers && routers && (peers->empty () || AllowsAdjacentPeer (*routers, peers->front ()));
+			}
+		};
+
+		DestinationPeerLists ParsePeerLists (std::string_view peers, std::string_view routers)
+		{
+			return { i2p::data::ParseIdentHashes (peers), i2p::data::ParseIdentHashes (routers) };
+		}
 
 		bool RejectHop (TunnelExclusion reason)
 		{
@@ -309,17 +335,21 @@ namespace tunnel
 		m_NextManageTime = i2p::util::GetSecondsSinceEpoch () + m_Rng () % TUNNEL_POOL_MANAGE_INTERVAL;
 		// Validate the full policy before applying either list. Destinations
 		// retain a pool object for shutdown even when no build can be admitted.
-		auto peers = i2p::data::ParseIdentHashes (explicitPeers);
-		auto routers = i2p::data::ParseIdentHashes (trustedRouters);
-		if (!peers || !routers)
+		auto lists = ParsePeerLists (explicitPeers, trustedRouters);
+		if (!lists.Valid ())
 		{
 			m_PeerListsValid = false;
 			m_IsActive = false;
 			LogPrint (eLogError, "Tunnels: Invalid destination peer list, tunnel pool disabled");
 			return;
 		}
-		if (!peers->empty ()) SetExplicitPeers (std::move (*peers));
-		if (!routers->empty ()) SetTrustedRouters (std::move (*routers));
+		if (!lists.peers->empty ()) SetExplicitPeers (std::move (*lists.peers));
+		if (!lists.routers->empty ()) SetTrustedRouters (std::move (*lists.routers));
+	}
+
+	bool TunnelPool::ValidPeerLists (std::string_view explicitPeers, std::string_view trustedRouters)
+	{
+		return ParsePeerLists (explicitPeers, trustedRouters).Valid ();
 	}
 
 	TunnelPool::~TunnelPool ()
@@ -351,7 +381,7 @@ namespace tunnel
 		std::lock_guard<std::mutex> lock (m_PeersConfigMutex);
 		m_ExplicitPeers.swap (explicitPeers);
 		++m_ConfigGeneration;
-		int size = static_cast<int> (m_ExplicitPeers.size ());
+		const int size = static_cast<int> (std::min<size_t> (m_ExplicitPeers.size (), MAX_NUM_RECORDS));
 		if (size > 0)
 		{
 			if (m_NumInboundHops > size)
@@ -368,6 +398,8 @@ namespace tunnel
 			}
 			m_NumInboundTunnels = 1;
 			m_NumOutboundTunnels = 1;
+			m_InboundVariance = 0;
+			m_OutboundVariance = 0;
 		}
 	}
 
@@ -471,6 +503,14 @@ namespace tunnel
 			int outboundVariance = m_OutboundVariance.load (std::memory_order_relaxed);
 			ClampTunnelLength (inHops, inboundVariance, true);
 			ClampTunnelLength (outHops, outboundVariance, false);
+			if (!m_ExplicitPeers.empty ())
+			{
+				const int limit = static_cast<int> (std::min<size_t> (m_ExplicitPeers.size (), MAX_NUM_RECORDS));
+				inHops = std::min (inHops, limit);
+				outHops = std::min (outHops, limit);
+				inQuant = outQuant = 1;
+				inboundVariance = outboundVariance = 0;
+			}
 			m_NumInboundHops = inHops;
 			m_NumOutboundHops = outHops;
 			m_InboundVariance = inboundVariance;
@@ -1287,18 +1327,19 @@ namespace tunnel
 		{
 			std::lock_guard<std::mutex> lock (m_PeersConfigMutex);
 			explicitPeers = m_ExplicitPeers;
+			if (explicitPeers.empty () || !AllowsAdjacentPeer (m_TrustedRouters, explicitPeers.front ())) return false;
 		}
-		if (explicitPeers.empty ()) return false;
+		if (!AllowsDirectTransport (explicitPeers.front ())) return false;
 		int numHops = isInbound ? m_NumInboundHops.load (std::memory_order_relaxed)
 								: m_NumOutboundHops.load (std::memory_order_relaxed);
 		const int maxHops = isInbound ? MAX_INBOUND_HOPS : MAX_NUM_RECORDS;
 		if (numHops > maxHops) numHops = maxHops;
-		if (numHops > static_cast<int> (explicitPeers.size ())) return false;
+		if (static_cast<size_t> (numHops) > explicitPeers.size ()) return false;
 		std::vector<std::shared_ptr<const i2p::data::RouterInfo>> selected;
 		selected.reserve (static_cast<size_t> (numHops));
 		for (int i = 0; i < numHops; i++)
 		{
-			const auto & ident = explicitPeers[i];
+			const auto & ident = explicitPeers[static_cast<size_t> (i)];
 			auto r = i2p::data::netdb.FindRouter (ident);
 			if (!r)
 			{
@@ -1335,10 +1376,11 @@ namespace tunnel
 		size_t count = trustedRouters.size ();
 		if (!count) return nullptr;
 		std::shared_ptr<const i2p::data::RouterInfo> r;
-		int ind = tunnels.GetRng () % count;
+		const size_t ind = tunnels.GetRng () % count;
 		for (size_t i = 0; i < count; i++)
 		{
 			auto & ident = trustedRouters[(ind + i) % count];
+			if (!AllowsDirectTransport (ident)) continue;
 			if (inbound)
 			{
 				if (i2p::transport::transports.IsConnected (ident))
@@ -1562,6 +1604,24 @@ namespace tunnel
 		std::vector<std::shared_ptr<const i2p::data::IdentityEx>> & peers, bool inbound) const
 	{
 		if (!m_PeerListsValid) return false;
+		// Inbound TunnelConfig stores the local neighbor last. Custom
+		// selectors and renewals must keep the original local-outward order.
+		if (!peers.empty ())
+		{
+			const auto & adjacent = inbound ? peers.back () : peers.front ();
+			if (!adjacent || !AllowsDirectTransport (adjacent->GetIdentHash ())) return false;
+			std::lock_guard lock (m_PeersConfigMutex);
+			if (!AllowsAdjacentPeer (m_TrustedRouters, adjacent->GetIdentHash ())) return false;
+			if (!m_ExplicitPeers.empty ())
+			{
+				if (peers.size () > m_ExplicitPeers.size ()) return false;
+				for (size_t i = 0; i < peers.size (); ++i)
+				{
+					const auto & peer = peers[inbound ? peers.size () - 1 - i : i];
+					if (!peer || peer->GetIdentHash () != m_ExplicitPeers[i]) return false;
+				}
+			}
+		}
 		const bool clientTunnel = !IsExploratory ();
 		std::vector<std::shared_ptr<const i2p::data::RouterInfo>> hops;
 		hops.reserve (peers.size ());

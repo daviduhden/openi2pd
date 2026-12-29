@@ -855,11 +855,23 @@ void TestSAMStreamDirection ()
 			i2p::util::Mapping params;
 			auto publicKeys = i2p::data::PrivateKeys::CreateRandomKeys (
 				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+			i2p::util::Mapping malformed;
+			assert (malformed.Insert ("explicitPeers", "AQ=="));
+			auto refused = bridge.CreateSession ("share-public", SAMSessionType::eSAMSessionTypeStream,
+				publicKeys.ToBase64 (), malformed, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
+			assert (!refused && refused.error () == SAMSessionCreateError::InvalidDestination);
 			auto publicFirst = bridge.CreateSession ("share-public", SAMSessionType::eSAMSessionTypeStream,
 				publicKeys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
 			assert (publicFirst);
 			auto publicDest = (*publicFirst)->GetLocalDestination ();
 			assert (publicDest && publicDest->IsPublic ());
+			i2p::util::Mapping restricted;
+			i2p::data::IdentHash adjacent;
+			adjacent.Fill (1);
+			assert (restricted.Insert ("trustedRouters", adjacent.ToBase64 ()));
+			auto mismatch = bridge.CreateSession ("share-policy", SAMSessionType::eSAMSessionTypeStream,
+				publicKeys.ToBase64 (), restricted, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
+			assert (!mismatch && mismatch.error () == SAMSessionCreateError::InvalidDestination);
 			auto publicConflict = bridge.CreateSession ("share-public-create", SAMSessionType::eSAMSessionTypeStream,
 				publicKeys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionCreate);
 			assert (!publicConflict);

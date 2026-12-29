@@ -442,7 +442,9 @@ void TestExplicitAndReusePathAdmission ()
 	assert (Access::SelectExplicitPeers (*pool, path, true));
 
 	// Reuse validation receives TunnelConfig hop order (reverse of the
-	// selection order for inbound) and checks adjacent hops.
+	// selection order for inbound). Remove the fixed path so the mismatched
+	// transport cases below reach the adjacent-hop checks.
+	pool->SetExplicitPeers ({ });
 	std::vector<std::shared_ptr<const IdentityEx>> configValid { ssuA->GetRouterIdentity (),
 		ssuC->GetRouterIdentity () };
 	assert (Access::ValidatePeers (*pool, configValid, false));
@@ -457,6 +459,47 @@ void TestExplicitAndReusePathAdmission ()
 	std::vector<std::shared_ptr<const IdentityEx>> inboundMismatch { ntcpB->GetRouterIdentity (),
 		ssuA->GetRouterIdentity () };
 	assert (!Access::ValidatePeers (*pool, inboundMismatch, true));
+
+	// Both orders are transport-compatible. The local neighbor must still
+	// match the explicit sequence, then the destination and global policies.
+	pool->SetExplicitPeers ({ ssuA->GetIdentHash (), ssuC->GetIdentHash () });
+	assert (Access::ValidatePeers (*pool, configValid, false));
+	assert (Access::ValidatePeers (*pool, inboundValid, true));
+	assert (!Access::ValidatePeers (*pool, inboundValid, false));
+	assert (!Access::ValidatePeers (*pool, configValid, true));
+	pool->SetTrustedRouters ({ ssuC->GetIdentHash () });
+	path = Path { };
+	assert (!Access::SelectExplicitPeers (*pool, path, true));
+	assert (!Access::ValidatePeers (*pool, configValid, false));
+	pool->SetExplicitPeers ({ });
+	pool->SetTrustedRouters ({ ssuA->GetIdentHash () });
+	assert (Access::ValidatePeers (*pool, configValid, false));
+	assert (Access::ValidatePeers (*pool, inboundValid, true));
+	assert (!Access::ValidatePeers (*pool, configValid, true));
+	assert (!Access::ValidatePeers (*pool, inboundValid, false));
+	struct FixedSelector final : ITunnelPeerSelector
+	{
+		std::vector<Peer> order;
+		bool SelectPeers (Path & result, int, bool) override
+		{
+			result.peers = order;
+			return true;
+		}
+	} selector;
+	pool->SetCustomPeerSelector (&selector);
+	for (const bool inbound : { false, true })
+	{
+		path = Path { };
+		selector.order = inboundValid; // C first in local-outward selector order
+		assert (!Access::SelectPeers (*pool, path, inbound));
+		path = Path { };
+		selector.order = configValid; // A first
+		assert (Access::SelectPeers (*pool, path, inbound));
+	}
+	pool->UnsetCustomPeerSelector ();
+	i2p::transport::transports.RestrictRoutesToRouters ({ ssuC->GetIdentHash () });
+	assert (!Access::ValidatePeers (*pool, inboundValid, true));
+	i2p::transport::transports.RestrictRoutesToRouters ({ });
 	NetDbLifecycleTestAccess::ClearStored (netdb);
 }
 
@@ -494,9 +537,15 @@ void TestDestinationPeerLists ()
 	IdentHash hash;
 	hash.Fill (0x23);
 	const auto valid = hash.ToBase64 ();
+	hash.Fill (0x24);
+	const auto other = hash.ToBase64 ();
 	const auto mixed = valid + ",AQ==";
+	assert (TunnelPool::ValidPeerLists ("", ""));
+	assert (TunnelPool::ValidPeerLists (valid + "," + other, other + "," + valid));
+	assert (!TunnelPool::ValidPeerLists (valid + "," + other, other));
 	auto checkRejected = [] (std::string_view peers, std::string_view routers)
 	{
+		assert (!TunnelPool::ValidPeerLists (peers, routers));
 		auto pool = tunnels.CreateTunnelPool (0, 0, 1, 1, 0, 0, false, peers, routers);
 		assert (pool && !pool->IsActive ());
 		pool->SetActive (true);
@@ -517,6 +566,7 @@ void TestDestinationPeerLists ()
 	checkRejected ("", "AQ==");
 	checkRejected (mixed, valid);
 	checkRejected (valid, mixed);
+	checkRejected (valid, other);
 	checkRejected ("", valid + ",");
 
 	// A missing policy still allows intentional local paths. A valid
@@ -533,6 +583,9 @@ void TestDestinationPeerLists ()
 	assert (!fixed->MatchesPeerLists (mixed, std::nullopt));
 	assert (!fixed->MatchesPeerLists (std::nullopt, ""));
 	assert (fixed->MatchesPeerLists (std::nullopt, valid));
+	assert (fixed->Reconfigure (3, 4, 4, 3));
+	assert (fixed->GetNumInboundHops () == 1 && fixed->GetNumOutboundHops () == 1);
+	assert (fixed->GetNumInboundTunnels () == 1 && fixed->GetNumOutboundTunnels () == 1);
 	tunnels.DeleteTunnelPool (fixed);
 }
 }

@@ -844,8 +844,8 @@ inbound.randomKey             | Base64 encoded 16 or 32 bytes key used for inbou
 outbound.randomKey            | Base64 encoded 16 or 32 bytes key used for outbound tunnels peer ordering 
 crypto.tagsToSend             | Number of ElGamal/AES tags to send. 40 by default; too low value may cause problems with tunnel building
 crypto.ratchet.inboundTags    | Max number of generated inbound tags for tagset (default: 800, capped at 320 like Java's Elastic Session window)
-explicitPeers                 | List of comma-separated b64 addresses of peers to use (default: unset)
-trustedRouters                | List of comma-separated b64 addresses of routers to choose from for first hop (default: unset)
+explicitPeers                 | Comma-separated canonical I2P Base64 router hashes, nearest peer first. A nonempty list caps each direction at one tunnel and limits length to the available peers.
+trustedRouters                | Comma-separated canonical I2P Base64 hashes allowed next to this router. The first explicit peer must also be allowed. Invalid lists prevent pool activation. Recreate the destination to change either list.
 i2p.streaming.maxMessageSize | Payload ceiling in bytes on a native Streaming destination. Optional decimal 512..1812. The effective limit also respects the peer, route (1730 or 1812) and space left after SYN options and signatures in a 3072-byte frame. Set on creation. A live shared destination must already match.
 i2p.streaming.initialAckDelay | Milliseconds to wait before sending Ack. (default: 200)
 i2p.streaming.answerPings     | Enable sending pongs. 1 or true, 0 or false (default: 1)
