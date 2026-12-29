@@ -10,6 +10,11 @@ and update compatibility with explicit static/pending statuses.
 
 # Packaging compatibility matrix
 
+For Windows, verify the compiled manual before counting MSYS2 coverage.
+On [`b2aa4621b`](https://github.com/daviduhden/openi2pd/actions/runs/52615803850)
+MSVC passed, but mandoc stopped CHM generation and MSYS2 was skipped.
+The corrected section order awaits a new Windows run.
+
 Start with the [4.2.0 release evidence](../releases/4.2.0.md#release-evidence).
 The tagged source and distribution jobs used the same commit. Check
 the published archive digest when updating recipes. The daemon upgrade

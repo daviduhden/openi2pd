@@ -143,6 +143,10 @@ branding validators or a build.
 
 ## Known issues and decisions
 
+In the canonical mdoc pages, place FILES when present before EXIT STATUS,
+then EXAMPLES. Windows HTML Help stops on mandoc warnings before archive
+verification. Check all four pages when changing shared section order.
+
 Before moving policy text, distinguish file-specific required phrases in
 `.agent-knowledge-validator.toml` from the combined policy inputs read by
 `tests/check-agent-skills.cmake`. Satisfy both scopes.

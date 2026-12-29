@@ -1081,6 +1081,14 @@ assert_contains("${rpm_git}" "archive/%{git_hash}/openi2pd-%{git_hash}.tar.gz"
 foreach(page IN ITEMS i2pd i2pd-tui i2pdctl openi2pd-tools)
   read_file("${PROJECT_ROOT}/man/${page}.1" manual)
   assert_contains("${manual}" ".Os openi2pd ${_version}" "Manual product version")
+  # Windows HTML Help treats mandoc section-order warnings as fatal.
+  # FILES is optional (i2pdctl uses ENVIRONMENT instead).
+  string(FIND "${manual}" "\n.Sh FILES\n" files_pos)
+  string(FIND "${manual}" "\n.Sh EXIT STATUS\n" exit_pos)
+  string(FIND "${manual}" "\n.Sh EXAMPLES\n" examples_pos)
+  if(files_pos GREATER_EQUAL exit_pos OR exit_pos GREATER_EQUAL examples_pos)
+    message(FATAL_ERROR "man/${page}.1 must order FILES (if present), EXIT STATUS and EXAMPLES")
+  endif()
 endforeach()
 read_file("${PROJECT_ROOT}/tools/scripts/i2pdctl" ctl)
 assert_contains("${ctl}" "my $VERSION = '${_version}'" "CLI user agent")

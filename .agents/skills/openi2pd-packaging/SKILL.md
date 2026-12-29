@@ -221,6 +221,10 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
 
 ## Known issues and decisions
 
+Review the four canonical manuals in `tests/check-packaging.cmake`
+separately from alias stubs. The Windows MSYS2 job needs the verified
+CHM artifact. MSVC can pass independently.
+
 - Consult [distribution history](../../audits/packaging/distribution-history.md)
   for earlier job IDs. Use the public compatibility matrix for support
   limits. Check documentation links from the installed package root,

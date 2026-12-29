@@ -274,17 +274,6 @@ and
 in I2P base64.
 Share only the public key.
 Do not capture the private key in logs or support reports.
-.Sh EXAMPLES
-Read a public destination from a file and inspect its blinded address:
-.Bd -literal -offset indent
-b33address < destination.txt
-.Ed
-.Pp
-To verify a signed hosts entry, pass the entire record as one argument.
-Variable expansion must preserve the record as a single string.
-.Bd -literal -offset indent
-verifyhost "$record"
-.Ed
 .Sh FILES
 .Bl -tag -width Ds
 .It Pa /usr/share/doc/i2pd/docs/tools/
@@ -298,6 +287,17 @@ Nonzero indicates an invalid invocation, rejected input, unsupported
 algorithm, crypto-provider failure or file operation failure.
 Specific nonzero values differ between commands.
 Scripts should preserve the status of the selected command.
+.Sh EXAMPLES
+Read a public destination from a file and inspect its blinded address:
+.Bd -literal -offset indent
+b33address < destination.txt
+.Ed
+.Pp
+To verify a signed hosts entry, pass the entire record as one argument.
+Variable expansion must preserve the record as a single string.
+.Bd -literal -offset indent
+verifyhost "$record"
+.Ed
 .Sh SECURITY
 Use a private working directory for identity files.
 Review the output of the selected tool before redirecting it to a log.
