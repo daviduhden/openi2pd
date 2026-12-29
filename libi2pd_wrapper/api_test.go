@@ -4,6 +4,8 @@
 package api
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -34,5 +36,46 @@ func TestHostArgumentBoundary(t *testing.T) {
 	C_InitI2P(len(args), &args[0], "openi2pd-test")
 	if C_TryTerminateI2P() != 0 {
 		t.Fatal("rejected initialization left the adapter ready")
+	}
+}
+
+// Initialization may queue the signed descriptor before the host chooses
+// whether to start services. Keep all keys in an ephemeral test directory.
+func TestEmbeddedConfigurationAndDrain(t *testing.T) {
+	dir := t.TempDir()
+	state := filepath.Join(dir, "state")
+	config := filepath.Join(dir, "host.conf")
+	args := []string{"host", "--conf=" + config, "--datadir=" + state}
+	if C_TryStopI2P() != 0 || C_TryTerminateI2P() != 0 {
+		t.Fatal("idle router accepted a lifecycle operation")
+	}
+	for _, contents := range []string{"", "port=synthetic-marker\n", "[privsep]\nnetwork=true\n"} {
+		if contents != "" {
+			if err := os.WriteFile(config, []byte(contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := InitI2P(args, "openi2pd-test"); err == nil || strings.Contains(err.Error(), "synthetic-marker") {
+			t.Fatal("expected a redacted file or worker refusal")
+		}
+		if _, err := os.Stat(state); !os.IsNotExist(err) {
+			t.Fatal("rejected configuration touched the data directory")
+		}
+	}
+	if err := os.WriteFile(config, []byte("[privsep]\nenabled=false\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := InitI2P(args, "openi2pd-test"); err != nil {
+		t.Fatal(err)
+	}
+	if InitI2P(args, "openi2pd-test") == nil || C_TryStopI2P() != 0 {
+		t.Fatal("ready router accepted duplicate initialization or stop")
+	}
+	if C_TryTerminateI2P() != 1 || C_TryTerminateI2P() != 0 {
+		t.Fatal("expected one successful termination")
+	}
+	info, err := os.Stat(filepath.Join(state, "router.info"))
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		t.Fatal("initial descriptor not committed before termination")
 	}
 }
