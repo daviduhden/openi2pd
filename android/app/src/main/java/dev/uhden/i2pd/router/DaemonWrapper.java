@@ -16,14 +16,9 @@
 
 package dev.uhden.i2pd.router;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
-import java.io.FileReader;
-import java.io.FileWriter;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -56,7 +51,6 @@ import android.util.Log;
 public class DaemonWrapper {
     private static final String TAG = "open-i2pd";
     private static final String DATA_DIR_NAME = "open-i2pd";
-    private static final int COPY_BUFFER_SIZE = 8192;
 
     /*
      * Runtime log levels accepted by the native logger, in severity
@@ -1338,111 +1332,12 @@ public class DaemonWrapper {
      */
     private void processAssets() {
         synchronized (assetsLock) {
-            File appPath = dataDir;
-            Log.d(TAG, "checking app directory");
-            if (!appPath.exists() && !appPath.mkdirs() && !appPath.isDirectory()) {
-                Log.e(TAG, "unable to create app directory " + appPath);
-                return;
-            }
-
-            File holderFile = new File(appPath, "assets.ready");
-            String versionName = BuildConfig.VERSION_NAME;
-            String assetVersion = "";
-            if (holderFile.exists()) {
-                try (BufferedReader reader = new BufferedReader(new FileReader(holderFile))) {
-                    StringBuilder text = new StringBuilder();
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        text.append(line);
-                    }
-                    assetVersion = text.toString();
-                } catch (IOException e) {
-                    Log.e(TAG, "unable to read asset version marker", e);
-                }
-            }
-
-            if (assetVersion.contains(versionName)) {
-                return;
-            }
-
             try {
-                if (holderFile.exists() && !holderFile.delete()) {
-                    Log.w(TAG, "unable to delete stale asset version marker");
-                }
-                deleteRecursive(new File(appPath, "certificates"));
-
-                // Copy assets. Existing user-modified files are never
-                // overwritten.
-                copyAsset("addressbook");
-                copyAsset("certificates");
-                copyAsset("tunnels.d");
-                copyAsset("i2pd.conf");
-                copyAsset("tunnels.conf");
-
-                try (FileWriter writer = new FileWriter(holderFile)) {
-                    writer.append(versionName);
-                }
-            } catch (IOException tr) {
-                Log.e(TAG, "asset copying failed", tr);
+                new BundledAssets(assetManager::list, assetManager::open)
+                        .install(dataDir, BuildConfig.VERSION_NAME);
+            } catch (IOException | SecurityException error) {
+                Log.e(TAG, "Asset installation incomplete, will retry on next start", error);
             }
-        }
-    }
-
-    /*
-     * Copy the asset at the specified path to the app data directory.
-     * If the asset is a directory, its contents are also copied.
-     */
-    private void copyAsset(String path) {
-        if (path == null || path.contains("..")) {
-            Log.e(TAG, "refusing suspicious asset path");
-            return;
-        }
-        try {
-            String[] contents = assetManager.list(path);
-
-            // AssetManager.list() returns an empty array for files, not
-            // null.
-            if (contents == null || contents.length == 0) {
-                copyFileAsset(path);
-                return;
-            }
-
-            File directory = new File(dataDir, path);
-            if (!isInsideDataDir(directory)) {
-                Log.e(TAG, "refusing asset path outside data directory");
-                return;
-            }
-            if (!directory.mkdirs() && !directory.isDirectory()) {
-                Log.e(TAG, "unable to create asset directory " + path);
-                return;
-            }
-
-            for (String entry : contents) {
-                copyAsset(path + '/' + entry);
-            }
-        } catch (IOException e) {
-            Log.e(TAG, "asset directory copy failed for '" + path + "'", e);
-        }
-    }
-
-    private void copyFileAsset(String path) {
-        File file = new File(dataDir, path);
-        if (!isInsideDataDir(file)) {
-            Log.e(TAG, "refusing asset file outside data directory");
-            return;
-        }
-        if (file.exists()) {
-            return;
-        }
-        try (InputStream in = assetManager.open(path);
-                OutputStream out = new FileOutputStream(file)) {
-            byte[] buffer = new byte[COPY_BUFFER_SIZE];
-            int read;
-            while ((read = in.read(buffer)) != -1) {
-                out.write(buffer, 0, read);
-            }
-        } catch (IOException e) {
-            Log.e(TAG, "asset file copy failed for '" + path + "'", e);
         }
     }
 
@@ -1456,21 +1351,4 @@ public class DaemonWrapper {
         }
     }
 
-    private void deleteRecursive(File fileOrDirectory) {
-        if (fileOrDirectory == null || !fileOrDirectory.exists()
-                || !isInsideDataDir(fileOrDirectory)) {
-            return;
-        }
-        if (fileOrDirectory.isDirectory()) {
-            File[] files = fileOrDirectory.listFiles();
-            if (files != null) {
-                for (File child : files) {
-                    deleteRecursive(child);
-                }
-            }
-        }
-        if (!fileOrDirectory.delete() && fileOrDirectory.exists()) {
-            Log.w(TAG, "unable to delete " + fileOrDirectory.getName());
-        }
-    }
 }

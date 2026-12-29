@@ -13,6 +13,7 @@ development tree. Check the release notes before relying on a new feature.
 | Route I2P messages | C++ daemon, NTCP2 and SSU2 | Provider support determines available cryptographic modes. |
 | Connect an application | [Proxies and tunnels](user-guide/services.md), SAM, I2CP | Check the specific command, session style and port behavior. |
 | Manage the router | [Terminal](user-guide/terminal-interface.md), command line and [Android](user-guide/android.md) | Java console plugins cannot run in the native interface. |
+| Recover Android defaults | Startup retries incomplete asset installation and preserves existing configuration files | Certificate updates replace files individually. An interrupted update can leave the set incomplete until the next successful start. |
 | Send control requests | [i2pdctl](tools/i2pdctl.md) over I2PControl | HTTP POST requires one decimal Content-Length and no Transfer-Encoding. |
 | Resolve names | Local address book and subscriptions | A local alias is not a globally verified identity. |
 | Transfer files | [Native torrents](user-guide/torrents.md) | I2P peers only. Check storage and discovery differences before moving data. |
