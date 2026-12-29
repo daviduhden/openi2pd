@@ -29,8 +29,11 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <random>
 #include <set>
+#include <tuple>
 #include <utility>
+#include <vector>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 #include <boost/algorithm/string.hpp>
@@ -4699,10 +4702,19 @@ namespace torrents
 				return { };
 			}
 			uint8_t highest = 0;
+			size_t eligible = 0;
 			for (size_t index = 0; index < m_Pieces.size (); ++index)
 				if (conn->IsPieceAvailable (index) && (!skipRequested || !m_Pieces[index].IsRequested ())
 					&& m_Pieces[index].HasMissingBlock ())
-					highest = std::max (highest, GetPiecePriority (index));
+				{
+					const auto priority = GetPiecePriority (index);
+					if (priority > highest)
+					{
+						highest = priority;
+						eligible = 0;
+					}
+					if (priority == highest) ++eligible;
+				}
 			if (!highest) return { };
 			// Finish an active piece only while it has the highest eligible
 			// priority. New pieces retain rarest-first ordering within priority.
@@ -4716,33 +4728,31 @@ namespace torrents
 			}
 			// BEP6 suggestions must not override priority or rarity policy.
 			conn->ResetSuggestedPieceIndex ();
-			// try another piece if not current piece or no more blocks in
-			// current piece
-			using PieceNumPeers = std::tuple<uint32_t, size_t, uint_fast32_t>; // (index, num peers, random value)
-			std::set<PieceNumPeers, std::function<bool (const PieceNumPeers &, const PieceNumPeers &)>>
-			sortedByNumPeers (
-				[] (const PieceNumPeers & p1, const PieceNumPeers & p2) -> bool
-				{
-					if (std::get<1> (p1) != std::get<1> (p2)) return std::get<1> (p1) < std::get<1> (p2);
-					if (std::get<2> (p1) != std::get<2> (p2)) return std::get<2> (p1) < std::get<2> (p2);
-					return std::get<0> (p1) < std::get<0> (p2);
-				});
-			// sort eligible pieces by num peers
+			// Heapify once instead of allocating a tree node per piece.
+			// Retain the full bounded candidate set because a rare piece
+			// may lack scratch space while another already has a claim.
+			using Candidate = std::tuple<size_t, std::mt19937::result_type, uint32_t>; // peers, tie, index
+			std::vector<Candidate> candidates;
+			candidates.reserve (eligible);
 			std::mt19937 rng (i2p::util::GetRngSeed ());
 			uint32_t ind = 0;
 			for (auto & it : m_Pieces)
 			{
 				if (GetPiecePriority (ind) == highest && conn->IsPieceAvailable (ind)
 					&& (!skipRequested || !it.IsRequested ()) && it.HasMissingBlock ())
-					sortedByNumPeers.emplace (ind, it.GetNumPeers (), rng ());
+					candidates.emplace_back (it.GetNumPeers (), rng (), ind);
 				ind++;
 			}
-			for (const auto & it : sortedByNumPeers)
+			const std::greater<Candidate> rarerFirst;
+			std::make_heap (candidates.begin (), candidates.end (), rarerFirst);
+			while (!candidates.empty ())
 			{
-				const uint32_t pieceIndex = std::get<0> (it);
+				const auto pieceIndex = std::get<2> (candidates.front ());
 				if (const auto lease = m_Pieces[pieceIndex].AcquireBlockRequest ())
 					return RequestedBlockLease { pieceIndex, static_cast<uint32_t> (lease->offset),
 						static_cast<uint32_t> (lease->length), lease->epoch };
+				std::pop_heap (candidates.begin (), candidates.end (), rarerFirst);
+				candidates.pop_back ();
 			}
 		}
 		return { };

@@ -403,6 +403,24 @@ void TestEndGameCancelFailure ()
 	assert (fixture.torrent->GetDownloaded () == blockLength);
 }
 
+void TestRarestWithinPriority ()
+{
+	auto torrent = Torrent::CreateV1 ("rarity", { { "a", MIN_PIECE_LENGTH }, { "b", 2 * MIN_PIECE_LENGTH } },
+		MIN_PIECE_LENGTH, std::vector<Torrent::InfoHash> (3));
+	assert (torrent && torrent->SetFilePriorities ({ 1, 2 }));
+	auto peer = std::make_shared<PeerConnection> (nullptr, nullptr, torrent);
+	Access::Prepare (*peer, false, [] (std::span<const uint8_t>) { });
+	torrent->GetPiece (0).SetNumPeers (1);
+	torrent->GetPiece (1).SetNumPeers (3);
+	torrent->GetPiece (2).SetNumPeers (2);
+	for (const auto index : { 2u, 1u, 0u })
+	{
+		const auto lease = torrent->SelectNextBlockToRequest (peer, true);
+		assert (lease && lease->index == index);
+	}
+	assert (!torrent->SelectNextBlockToRequest (peer, true));
+}
+
 void TestSequentialWindow ()
 {
 	Fixture fixture (false, MIN_PIECE_LENGTH * 33);
@@ -984,6 +1002,7 @@ int main ()
 	TestEndGameWinner ();
 	TestEndGameRetirement ();
 	TestEndGameCancelFailure ();
+	TestRarestWithinPriority ();
 	TestSequentialWindow ();
 	TestEndGameThreshold ();
 	TestPipelineControllerThresholds ();

@@ -13,6 +13,15 @@ peers are never used.
 
 - Metainfo uses BEP 3 canonical dictionaries. BEP 9 metadata has a
   distinct 1,638,400-byte peer ceiling from the local 8 MiB import bound.
+- Paste `maggot://<btih>[:<metainfo-digest>]` into the TUI or Android
+  magnet dialog. As in Java 2.14.1 `MagnetURI`, the first field is a
+  40-digit hexadecimal or 32-character Base32 v1 hash. The optional
+  suffix is ignored after checking for exactly 40 hexadecimal digits.
+  Java ignores arbitrary suffixes. The native clients show the topic
+  for confirmation before discovery and send an ordinary BTIH magnet.
+  This adds no external intent handler or tracker. Exports remain
+  standard magnets for Java import. Check both directions with synthetic
+  metainfo before relying on compatibility.
 - Trackers support I2P HTTP and BEP 15 UDP with bounded deadlines and
   failure ladders. Private torrents never advertise metadata/comments or
   public discovery.
