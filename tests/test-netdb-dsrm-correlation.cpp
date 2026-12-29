@@ -30,6 +30,8 @@
 #include "Profiling.h"
 #include "RouterContext.h"
 #include "Timestamp.h"
+#include "Tunnel.h"
+#include "TunnelConfig.h"
 
 namespace i2p
 {
@@ -58,6 +60,17 @@ namespace i2p::data
 {
 struct NetDbLifecycleTestAccess
 {
+	static void CheckStoppedReplies (const IdentHash & target)
+	{
+		// With no transport service, even a well-formed acknowledgement
+		// cannot authorize a follow-up correction or a go-away.
+		for (const uint32_t tunnelID : { 0U, 1U })
+		{
+			auto status = CreateDeliveryStatusMsg (99);
+			assert (status && !netdb.SendDatabaseStoreReply (target, tunnelID, std::move (status)));
+		}
+	}
+
 	static void PublishLocal (bool present)
 	{
 		std::lock_guard lock (netdb.m_RouterInfosMutex);
@@ -155,7 +168,7 @@ struct NetDbRequestTestAccess
 			reply->UpdateChks ();
 			service->PostDatabaseSearchReplyMsg (std::move (reply));
 		};
-		auto request = service->CreateRequest (key, false, false);
+		auto request = service->CreateRequest (key, false, true);
 		assert (request->CreateRequestMessage (first));
 		assert (request->CreateRequestMessage (second));
 		request->m_DiscoveryBudget = 0;
@@ -163,13 +176,17 @@ struct NetDbRequestTestAccess
 		// LocalDestination. Neither a queued answer nor a new
 		// lookup may spend correlation state without local keys.
 		const auto keys = context.GetPrivateKeys ();
+		const auto inbound = std::make_shared<tunnel::ZeroHopsInboundTunnel> ();
 		post (first, { hint });
 		RouterPublicationTestAccess::WithdrawKeys ();
 		assert (!request->CreateRequestMessage (hint));
-		assert (!request->CreateRequestMessage (context.GetSharedRouterInfo (), nullptr));
+		assert (!request->CreateRequestMessage (context.GetSharedRouterInfo (), inbound));
 		assert (io.poll () == 1 && request->IsActive () && request->GetNumAttempts () == 2);
 		assert (!request->IsRequestedPeer (hint) && request->m_RepliedPeers.empty () && request->m_Referrals.empty ());
 		RouterPublicationTestAccess::Initialize (keys);
+		assert (!service->CreateRequest (key, false, false));
+		assert (!request->IsDirect () && !request->CreateRequestMessage (hint));
+		assert (request->IsSentDirectly () && request->GetNumAttempts () == 2);
 		post (hint, { first });
 		post (first, { key, first, second, context.GetIdentHash (), hint, hint });
 		post (first, { key });
@@ -183,13 +200,14 @@ struct NetDbRequestTestAccess
 		service->m_RequestedDestinations.erase (key);
 		request.reset ();
 		unsigned failures = 0;
-		auto replacement = service->CreateRequest (key, false, false,
+		auto replacement = service->CreateRequest (key, false, true,
 			[&] (auto router)
 			{
 				assert (!router);
 				++failures;
 			});
 		assert (replacement->CreateRequestMessage (second));
+		assert (!service->CreateRequest (key, false, false) && !replacement->IsDirect ());
 		assert (io.poll () == 1);
 		assert (replacement->m_RepliedPeers.empty () && replacement->m_Referrals.empty ());
 		replacement->m_Deadline = std::chrono::steady_clock::now ();
@@ -201,15 +219,31 @@ struct NetDbRequestTestAccess
 		service->Stop ();
 	}
 
-	static void CheckDiscoveredBounds (const IdentHash & key, const IdentHash & peer, bool allowDirect)
+	static IdentHash PrepareExploration (const std::shared_ptr<RequestedDestination> & request,
+		const IdentHash & directPeer)
+	{
+		assert (request && request->IsExploratory ());
+		if (request->IsDirect ())
+		{
+			assert (request->CreateRequestMessage (directPeer) && request->IsSentDirectly ());
+			return directPeer;
+		}
+		assert (!request->CreateRequestMessage (directPeer) && !request->GetNumAttempts ());
+		const auto peer = std::make_shared<LocalRouterInfo> ();
+		peer->SetRouterIdentity (PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, false).GetPublic ());
+		const auto message = request->CreateRequestMessage (peer, std::make_shared<tunnel::ZeroHopsInboundTunnel> ());
+		assert (message && message->GetTypeID () == eI2NPGarlic && !request->IsSentDirectly ());
+		return peer->GetIdentHash ();
+	}
+
+	static void CheckDiscoveredBounds (const IdentHash & key, const IdentHash & directPeer, bool allowDirect)
 	{
 		auto service = std::make_shared<NetDbRequests> ();
 		service->m_Accepting.store (true);
 		auto & io = service->GetIOService ();
 		auto request = service->CreateRequest (key, true, allowDirect);
-		assert (request && request->CreateRequestMessage (peer));
-		// A connected peer can receive the exploration directly under either policy.
-		assert (request->IsSentDirectly ());
+		const auto peer = PrepareExploration (request, directPeer);
 
 		std::vector<IdentHash> peers;
 		IdentHash zero;
@@ -272,6 +306,182 @@ struct NetDbRequestTestAccess
 		request.reset ();
 		service->Stop ();
 		assert (service->m_DiscoveredRouterHashes.empty ());
+	}
+
+	static void CheckExplorationPaths ()
+	{
+		using Path = NetDbRequests::ExplorationPath;
+		NetDbRequests service;
+		service.m_Accepting.store (true);
+		assert (service.SelectExplorationPath (false, false, false) == Path::Defer);
+		assert (service.SelectExplorationPath (false, false, true) == Path::Bootstrap);
+		assert (service.SelectExplorationPath (true, false, true) == Path::Defer);
+		assert (service.SelectExplorationPath (false, true, true) == Path::Defer);
+		assert (service.SelectExplorationPath (true, true, false) == Path::Tunnels);
+		assert (service.SelectExplorationPath (true, false, true) == Path::Defer);
+		assert (service.SelectExplorationPath (false, true, true) == Path::Defer);
+		assert (service.SelectExplorationPath (false, false, true) == Path::Defer);
+		assert (service.SelectExplorationPath (true, true, true) == Path::Tunnels);
+		// No tunnel service runs in this fixture. A complete loss
+		// after the first pair must not allocate a direct registration.
+		service.Explore (1);
+		assert (service.m_LastRegistration.load () == 0 && service.m_RequestedDestinations.empty ());
+		service.Stop ();
+		assert (service.SelectExplorationPath (false, false, true) == Path::Bootstrap);
+	}
+
+	static void CheckTunneledLookups (const IdentHash & key, const IdentHash & gateway, const IdentHash & prior)
+	{
+		struct ReplyPath final : tunnel::ZeroHopsTunnelConfig
+		{
+			ReplyPath (const IdentHash & hash, uint32_t id)
+				: peer (hash)
+				, replyID (id) { }
+			const IdentHash & GetNextIdentHash () const override { return peer; }
+			uint32_t GetNextTunnelID () const override { return replyID; }
+			IdentHash peer;
+			uint32_t replyID;
+		};
+		const auto path = [] (const IdentHash & hash, uint32_t id)
+		{ return std::make_shared<tunnel::InboundTunnel> (std::make_shared<ReplyPath> (hash, id)); };
+		const auto remote = path (gateway, 1234);
+		const auto peer = std::make_shared<LocalRouterInfo> ();
+		const auto identity = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, false).GetPublic ();
+		assert (identity);
+		const auto invalid = std::make_shared<IdentityEx> (*identity);
+		std::fill_n (invalid->GetEncryptionPublicKeyBuffer (), 32, 0);
+		const auto badPeer = std::make_shared<LocalRouterInfo> ();
+		badPeer->SetRouterIdentity (invalid);
+		RequestedDestination explore (key, true, false);
+		std::vector<tunnel::TunnelMessageBlock> blocks;
+		assert (!explore.AppendExploration (peer, remote, blocks)); // missing identity
+		peer->SetRouterIdentity (identity);
+		assert (!explore.CreateRequestMessage (peer, nullptr));
+		assert (!explore.AppendExploration (peer, path (gateway, 0), blocks));
+		IdentHash zero;
+		zero.Fill (0);
+		assert (!explore.AppendExploration (peer, path (zero, 1234), blocks));
+		// A rejected envelope must not escape as a plaintext DLM or
+		// give a peer authority to answer a request we could not send.
+		assert (!explore.AppendExploration (badPeer, remote, blocks));
+		assert (!explore.CreateRequestMessage (peer->GetIdentHash ()));
+		assert (blocks.empty () && explore.GetNumAttempts () == 0 && !explore.GetLastRequestTime ());
+		assert (!explore.HasRequestedPeers () && !explore.m_LastPeer && !explore.IsExcluded (peer->GetIdentHash ()));
+		explore.m_ExcludedPeers.insert (context.GetIdentHash ());
+		explore.m_ExcludedPeers.insert (prior);
+		const auto lookup = explore.BuildTunneledLookup (*remote);
+		assert (lookup && lookup->GetTypeID () == eI2NPDatabaseLookup && lookup->GetPayloadLength () == 103);
+		const auto * body = lookup->GetPayload ();
+		assert (!std::memcmp (body, key.data (), IdentHash::len));
+		assert (!std::memcmp (body + 32, gateway.data (), IdentHash::len));
+		assert (body[64] == (DATABASE_LOOKUP_TYPE_EXPLORATORY_LOOKUP | DATABASE_LOOKUP_DELIVERY_FLAG));
+		assert (bufbe32toh (body + 65) == 1234 && bufbe16toh (body + 69) == 1);
+		assert (!std::memcmp (body + 71, prior.data (), IdentHash::len));
+		assert (explore.IsExcluded (context.GetIdentHash ()) && !explore.HasRequestedPeers ());
+		// A remote gateway needs exactly one wrapped lookup, even
+		// when the floodfill has no connection to the initiator.
+		assert (explore.AppendExploration (peer, remote, blocks));
+		assert (blocks.size () == 1 && explore.GetNumAttempts () == 1 && !explore.IsSentDirectly ());
+		assert (explore.IsRequestedPeer (peer->GetIdentHash ()) && explore.IsExcluded (context.GetIdentHash ()));
+		RequestedDestination regular (key, false, false);
+		assert (!regular.CreateRequestMessage (badPeer, remote) && !regular.GetNumAttempts ());
+		const auto wrapped = regular.CreateRequestMessage (peer, remote);
+		assert (wrapped && wrapped->GetTypeID () == eI2NPGarlic && regular.GetNumAttempts () == 1);
+		assert (regular.IsRequestedPeer (peer->GetIdentHash ()) && !regular.IsSentDirectly ());
+
+		// A local zero-hop gateway is already named in the lookup.
+		// Supply its wrapped RI without assuming a direct session.
+		const auto local = std::make_shared<tunnel::ZeroHopsInboundTunnel> ();
+		assert (context.GetRouterInfo ().CreateBuffer (context.GetPrivateKeys ()));
+		RequestedDestination unknown (key, true, false);
+		assert (!unknown.AppendExploration (badPeer, local, blocks));
+		assert (blocks.size () == 1 && !unknown.HasRequestedPeers () && !unknown.GetNumAttempts ());
+		assert (unknown.AppendExploration (peer, local, blocks) && blocks.size () == 3);
+		assert (unknown.GetNumAttempts () == 1 && unknown.IsRequestedPeer (peer->GetIdentHash ()));
+		for (const auto & block : blocks)
+		{
+			assert (block.deliveryType == tunnel::eDeliveryTypeRouter && block.hash == peer->GetIdentHash ());
+			assert (block.tunnelID == 0 && block.data && block.data->GetTypeID () == eI2NPGarlic);
+		}
+		// The second eligible floodfill key type requires a full
+		// 514-byte ElGamal block, including on repeated lookups.
+		const auto legacy = std::make_shared<LocalRouterInfo> ();
+		legacy->SetRouterIdentity (PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, false).GetPublic ());
+		for (const bool exploratory : { true, false })
+		{
+			RequestedDestination request (key, exploratory, false);
+			const auto message = request.CreateRequestMessage (legacy, remote);
+			assert (message && message->GetTypeID () == eI2NPGarlic && message->GetPayloadLength () > 4 + 514);
+			assert (bufbe32toh (message->GetPayload ()) == message->GetPayloadLength () - 4);
+			assert (request.IsRequestedPeer (legacy->GetIdentHash ()) && !request.IsSentDirectly ());
+		}
+	}
+
+	static void CheckConsecutiveExplorations (
+		const std::array<IdentHash, 7> & hashes, bool firstDirect, bool secondDirect)
+	{
+		const auto & [firstKey, secondKey, firstPeer, secondPeer, common, older, newer] = hashes;
+		auto service = std::make_shared<NetDbRequests> ();
+		service->m_Accepting.store (true);
+		auto & io = service->GetIOService ();
+		// Existing RI requests let us inspect the actual drain decisions
+		// without starting transports. The pending direct attempt keeps
+		// its sender, deadline and callbacks even if future retries change.
+		unsigned failures = 0;
+		auto fail = [&] (auto router)
+		{
+			assert (!router);
+			++failures;
+		};
+		auto shared = service->CreateRequest (common, false, true, fail);
+		auto oldOnly = service->CreateRequest (older, false, true);
+		auto newOnly = service->CreateRequest (newer, false, true);
+		assert (shared && oldOnly && newOnly && shared->CreateRequestMessage (firstPeer));
+		const auto deadline = shared->m_Deadline;
+		const auto registration = shared->m_Registration;
+		auto post = [&] (const IdentHash & key, const IdentHash & peer, bool direct, const IdentHash & unique)
+		{
+			auto request = service->CreateRequest (key, true, direct);
+			const auto sender = PrepareExploration (request, peer);
+			auto reply = CreateDatabaseSearchReply (key, { common, unique, common });
+			assert (reply && reply->GetPayloadLength () >= IdentHash::len);
+			std::memcpy (
+				reply->GetPayload () + reply->GetPayloadLength () - IdentHash::len, sender.data (), IdentHash::len);
+			reply->UpdateChks ();
+			service->PostDatabaseSearchReplyMsg (std::move (reply));
+		};
+		// Submit both before the first timer is armed.
+		post (firstKey, firstPeer, firstDirect, older);
+		post (secondKey, secondPeer, secondDirect, newer);
+		const auto & queue = service->m_DiscoveredRouterHashes;
+		assert (io.poll_one () == 1 && !service->FindRequest (firstKey));
+		assert (queue.size () == 2 && queue.front ().hash == common && queue.back ().hash == older);
+		assert (queue.front ().allowDirect == firstDirect && queue.back ().allowDirect == firstDirect);
+		assert (io.poll_one () == 1 && !service->FindRequest (secondKey));
+		assert (queue.size () == 1 && queue.front ().hash == newer && queue.front ().allowDirect == secondDirect);
+		assert (service->FindRequest (common) == shared && shared->IsDirect () == (firstDirect && secondDirect));
+		assert (oldOnly->IsDirect () == firstDirect && newOnly->IsDirect ());
+		service->HandleDiscoveredRoutersTimer ({ });
+		assert (queue.empty () && newOnly->IsDirect () == secondDirect);
+		assert (!service->CreateRequest (common, false, true, fail));
+		assert (shared->IsDirect () == (firstDirect && secondDirect) && shared->IsSentDirectly ());
+		assert (shared->m_Deadline == deadline && shared->m_Registration == registration);
+		assert (shared->GetNumAttempts () == 1 && shared->IsRequestedPeer (firstPeer));
+		assert (!shared->IsRequestedPeer (secondPeer) && failures == 0);
+		// If tunnels come up and disappear before the next timer or
+		// drop, neither a deferred referral nor the retry of an older
+		// bootstrap request can spend a new direct attempt.
+		assert (service->SelectExplorationPath (true, true, true) == NetDbRequests::ExplorationPath::Tunnels);
+		const auto previous = service->m_LastRegistration.load ();
+		service->RequestRouter ({ firstKey, true });
+		assert (service->m_LastRegistration.load () == previous && !service->FindRequest (firstKey));
+		assert (service->SendNextRequest (shared) && shared->IsActive () && !shared->IsDirect ());
+		assert (shared->m_Deadline == deadline && shared->m_Registration == registration);
+		assert (shared->GetNumAttempts () == 1 && shared->IsRequestedPeer (firstPeer) && failures == 0);
+		service->Stop ();
+		assert (failures == 2);
 	}
 
 	static void CheckProfileAttribution ()
@@ -479,10 +689,10 @@ struct NetDbRequestTestAccess
 // I2NP DatabaseLookup flags bits 3-2 (11 = exploration) and bit 0
 // (tunnel).
 //   I2NP DatabaseSearchReply note: the "from" hash is unauthenticated.
-// Java 2.13.0 ExploreJob.buildMessage() sets Type.EXPL for a real
+// Java 2.14.1 ExploreJob.buildMessage() sets Type.EXPL for a real
 // explore
 //   even when replyTunnelId is null (direct path).
-//   Java 2.13.0 SearchReplyJob/SingleLookupJob suppress duplicates and
+//   Java 2.14.1 SearchReplyJob/SingleLookupJob suppress duplicates and
 //   follow only a bounded, deduplicated set of hashes.
 
 namespace
@@ -515,7 +725,7 @@ uint8_t LookupFlags (const std::shared_ptr<I2NPMessage> & msg)
 void TestDirectExploratoryLookupType ()
 {
 	// Regression: the direct overload used to hardcode exploratory=false,
-	// so an exploration sent directly at a connected floodfill was encoded
+	// so an exploration sent directly during initial startup was encoded
 	// as an RI lookup (0x08) instead of an exploration (0x0c).
 	RequestedDestination exploratory (MakeHash (0x1000), true, true);
 	const IdentHash firstFloodfill = MakeHash (0x1001);
@@ -628,6 +838,7 @@ void TestExcludedAndRequestedPeersAreSeparate ()
 int main ()
 {
 	InitializeLocalIdentity ();
+	i2p::data::NetDbLifecycleTestAccess::CheckStoppedReplies (MakeHash (64));
 	TestMissBounds ();
 	i2p::data::NetDbRequestTestAccess::CheckMisses (
 		i2p::context.GetIdentHash (), { MakeHash (62), MakeHash (63), MakeHash (64) });
@@ -635,11 +846,18 @@ int main ()
 	i2p::data::NetDbRequestTestAccess::CheckReferrals (MakeHash (81), MakeHash (82), MakeHash (83), MakeHash (84));
 	i2p::data::NetDbRequestTestAccess::CheckDiscoveredBounds (MakeHash (91), MakeHash (92), true);
 	i2p::data::NetDbRequestTestAccess::CheckDiscoveredBounds (MakeHash (91), MakeHash (92), false);
+	i2p::data::NetDbRequestTestAccess::CheckExplorationPaths ();
+	const std::array referrals { MakeHash (101), MakeHash (102), MakeHash (103), MakeHash (104), MakeHash (105),
+		MakeHash (106), MakeHash (107) };
+	for (const bool first : { false, true })
+		for (const bool second : { false, true })
+			i2p::data::NetDbRequestTestAccess::CheckConsecutiveExplorations (referrals, first, second);
 	i2p::data::NetDbRequestTestAccess::CheckProfileAttribution ();
 	i2p::data::NetDbRequestTestAccess::CheckDrops (MakeHash (41), MakeHash (42), MakeHash (43));
 	TestDirectExploratoryLookupType ();
 	TestResponseSenderTracking ();
 	TestSenderOutsideRequestedSet ();
 	TestExcludedAndRequestedPeersAreSeparate ();
+	i2p::data::NetDbRequestTestAccess::CheckTunneledLookups (MakeHash (111), MakeHash (112), MakeHash (113));
 	return 0;
 }

@@ -3020,13 +3020,11 @@ namespace data
 		const IdentHash & replyIdent, uint32_t replyTunnelID, std::shared_ptr<I2NPMessage> replyMsg)
 	{
 		if (!replyMsg || replyIdent.IsZero ()) return false;
+		const bool routeAllowed = !transports.RoutesRestricted () || transports.IsRestrictedPeer (replyIdent);
 		if (!replyTunnelID)
-		{
-			transports.SendMessage (replyIdent, std::move (replyMsg));
-			return true;
-		}
-		bool direct = true;
-		if (!i2p::transport::transports.IsConnected (replyIdent))
+			return routeAllowed && transports.SendMessage (replyIdent, std::move (replyMsg)).valid ();
+		bool direct = routeAllowed;
+		if (direct && !transports.IsConnected (replyIdent))
 		{
 			auto r = FindRouter (replyIdent);
 			if (r && !r->IsReachableFrom (i2p::context.GetRouterInfo ())) direct = false;
@@ -3035,8 +3033,7 @@ namespace data
 		{
 			auto gateway = i2p::CreateTunnelGatewayMsg (replyTunnelID, std::move (replyMsg));
 			if (!gateway) return false;
-			transports.SendMessage (replyIdent, std::move (gateway));
-			return true;
+			return transports.SendMessage (replyIdent, std::move (gateway)).valid ();
 		}
 		auto exploratoryPool = i2p::tunnel::tunnels.GetExploratoryPool ();
 		auto outbound = exploratoryPool ? exploratoryPool->GetNextOutboundTunnel () : nullptr;
@@ -3605,11 +3602,14 @@ namespace data
 					return;
 				}
 				if (!SendDatabaseStoreReply (replyIdent, replyTunnelID, replyMsg))
+				{
 					LogPrint (eLogDebug, "NetDb: DatabaseLookup reply was not sent to ", replyIdent.ToBase64 ());
+					return;
+				}
 			}
 			else
 			{
-				SendDatabaseStoreReply (replyIdent, 0, replyMsg);
+				if (!SendDatabaseStoreReply (replyIdent, 0, replyMsg)) return;
 				// Only a direct RI miss reached sendClosest. No
 				// correction for a self query or tunnel reply.
 				if (flag == DATABASE_LOOKUP_TYPE_ROUTERINFO_LOOKUP && !replyKeyAvailable

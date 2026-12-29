@@ -14,12 +14,17 @@
 
 #include <algorithm>
 #include <new>
+#include <span>
+#include <utility>
 #include "Log.h"
 #include "Profiling.h"
 #include "I2NPProtocol.h"
 #include "Transports.h"
 #include "NetDb.hpp"
+#include "Garlic.h"
 #include "ECIESX25519AEADRatchetSession.h"
+#include "Tunnel.h"
+#include "TunnelPool.h"
 #include "RouterContext.h"
 #include "Timestamp.h"
 #include "MemoryPressure.h"
@@ -31,6 +36,45 @@ namespace i2p
 {
 namespace data
 {
+	namespace
+	{
+		// Deferred work and retries bypass NetDb::RequestDestination.
+		// Recheck its live restrictions before choosing a carrier.
+		bool MayOpenDirectLookup ()
+		{
+			return !i2p::transport::transports.RoutesRestricted () && !i2p::context.IsLimitedConnectivity ();
+		}
+
+		bool MayExploreDirectly ()
+		{
+			// Java and native floodfills drop direct EXPL from known floodfills.
+			return !i2p::context.IsFloodfill () && MayOpenDirectLookup ();
+		}
+	}
+
+	std::shared_ptr<I2NPMessage> WrapForFloodfill (
+		const std::shared_ptr<const RouterInfo> & router, std::shared_ptr<I2NPMessage> message)
+	{
+		if (!message || !router) return nullptr;
+		const auto identity = router->GetIdentity ();
+		if (!identity || !identity->IsValid () || identity->GetIdentHash ().IsZero ()) return nullptr;
+		// Java MessageWrapper.wrap(ctx, message, router) uses a
+		// one-shot envelope. Do not share tags or attach a status
+		// clove with an unrelated return path to a netDb request.
+		switch (identity->GetCryptoKeyType ())
+		{
+		case CRYPTO_KEY_TYPE_ECIES_X25519_AEAD:
+			return i2p::garlic::WrapECIESX25519MessageForRouter (
+				std::move (message), identity->GetEncryptionPublicKey ());
+		case CRYPTO_KEY_TYPE_ELGAMAL:
+		{
+			i2p::garlic::ElGamalAESSession session (nullptr, router, 0, false);
+			return session.WrapSingleMessage (std::move (message));
+		}
+		default: return nullptr;
+		}
+	}
+
 	void RouterMissHistory::Miss (const IdentHash & key, Clock::time_point now) noexcept
 	{
 		try
@@ -106,41 +150,67 @@ namespace data
 		InvokeRequestComplete (nullptr);
 	}
 
+	std::shared_ptr<I2NPMessage> RequestedDestination::BuildTunneledLookup (
+		const i2p::tunnel::InboundTunnel & replyTunnel)
+	{
+		const auto local = i2p::context.GetIdentity ();
+		const auto id = replyTunnel.GetNextTunnelID ();
+		const auto & gateway = replyTunnel.GetNextIdentHash ();
+		if (!local || !id || gateway.IsZero ()) return nullptr;
+		// Java ExploreJob keeps our identity out of the wire exclusions.
+		// Retain the local exclusion for subsequent floodfill selection.
+		if (m_ExcludedPeers.contains (local->GetIdentHash ()))
+		{
+			auto excluded = m_ExcludedPeers;
+			excluded.erase (local->GetIdentHash ());
+			return i2p::CreateRouterInfoDatabaseLookupMsg (m_Destination, gateway, id, m_IsExploratory, &excluded);
+		}
+		return i2p::CreateRouterInfoDatabaseLookupMsg (m_Destination, gateway, id, m_IsExploratory, &m_ExcludedPeers);
+	}
+
 	std::shared_ptr<I2NPMessage> RequestedDestination::CreateRequestMessage (
 		std::shared_ptr<const RouterInfo> router, std::shared_ptr<const i2p::tunnel::InboundTunnel> replyTunnel)
 	{
-		const auto local = i2p::context.GetIdentity ();
-		if (!local || (router && !router->GetIdentity ())) return nullptr;
-		std::shared_ptr<I2NPMessage> msg;
-		if (replyTunnel)
-		{
-			// A broken tunnel must never select direct delivery.
-			const auto id = replyTunnel->GetNextTunnelID ();
-			if (!id) return nullptr;
-			msg = i2p::CreateRouterInfoDatabaseLookupMsg (
-				m_Destination, replyTunnel->GetNextIdentHash (), id, m_IsExploratory, &m_ExcludedPeers);
-		}
-		else
-			msg = i2p::CreateRouterInfoDatabaseLookupMsg (
-				m_Destination, local->GetIdentHash (), 0, m_IsExploratory, &m_ExcludedPeers);
+		if (!replyTunnel) return nullptr;
+		auto msg = WrapForFloodfill (router, BuildTunneledLookup (*replyTunnel));
 		if (!msg) return nullptr;
-		if (router)
-		{
-			if (m_ExcludedPeers.size () < MAX_TRACKED_REQUESTED_PEERS) m_ExcludedPeers.insert (router->GetIdentHash ());
-			if (m_RequestedPeers.size () < MAX_TRACKED_REQUESTED_PEERS)
-				m_RequestedPeers.insert (router->GetIdentHash ());
-			m_LastPeer = router->GetIdentHash ();
-		}
-		else
-			m_LastPeer.reset ();
+		if (m_ExcludedPeers.size () < MAX_TRACKED_REQUESTED_PEERS) m_ExcludedPeers.insert (router->GetIdentHash ());
+		if (m_RequestedPeers.size () < MAX_TRACKED_REQUESTED_PEERS) m_RequestedPeers.insert (router->GetIdentHash ());
+		m_LastPeer = router->GetIdentHash ();
 		m_LastRequestTime = i2p::util::GetMonotonicMilliseconds ();
 		m_NumAttempts++;
 		m_IsSentDirectly = false;
 		return msg;
 	}
 
+	bool RequestedDestination::AppendExploration (const std::shared_ptr<const RouterInfo> & floodfill,
+		const std::shared_ptr<const i2p::tunnel::InboundTunnel> & inbound,
+		std::vector<i2p::tunnel::TunnelMessageBlock> & messages)
+	{
+		const auto local = i2p::context.GetIdentity ();
+		if (!local || !inbound || !inbound->GetNextTunnelID ()) return false;
+		std::shared_ptr<I2NPMessage> store;
+		// Both implementations send the answer to the inbound gateway.
+		// Only a zero-hop gateway may need our RI. Never associate it
+		// with a remote exploratory gateway.
+		if (inbound->GetNextIdentHash () == local->GetIdentHash ())
+		{
+			const auto published = i2p::context.GetRouterInfo ().GetIdentity ();
+			if (!published || published->GetIdentHash () != local->GetIdentHash ()) return false;
+			store = WrapForFloodfill (floodfill, CreateDatabaseStoreMsg ());
+			if (!store) return false;
+		}
+		auto lookup = CreateRequestMessage (floodfill, inbound);
+		if (!lookup) return false;
+		const auto & peer = floodfill->GetIdentHash ();
+		if (store) messages.push_back ({ i2p::tunnel::eDeliveryTypeRouter, peer, 0, std::move (store) });
+		messages.push_back ({ i2p::tunnel::eDeliveryTypeRouter, peer, 0, std::move (lookup) });
+		return true;
+	}
+
 	std::shared_ptr<I2NPMessage> RequestedDestination::CreateRequestMessage (const IdentHash & floodfill)
 	{
+		if (!m_IsDirect || !(m_IsExploratory ? MayExploreDirectly () : MayOpenDirectLookup ())) return nullptr;
 		// The direct form must keep the lookup type too. Java ExploreJob sets
 		// Type.EXPL for a real exploration regardless of whether the lookup
 		// is sent directly or through tunnels (I2NP flags bits 3-2: 11 =
@@ -267,6 +337,7 @@ namespace data
 		ClearRequestIndex ();
 		m_Misses.Clear ();
 		m_DiscoveredRouterHashes.clear ();
+		m_HadExploratoryPair = false;
 		m_RefreshQueue.clear ();
 		m_SkippedRefreshes.store (0, std::memory_order_relaxed);
 		m_Refreshed = false;
@@ -332,6 +403,9 @@ namespace data
 			if (dest->IsActive ())
 			{
 				if (requestComplete) dest->AddRequestComplete (requestComplete);
+				// One registration owns the remaining attempts and deadline.
+				// A new waiter cannot grant direct access for existing waiters.
+				if (!isExploratory && !dest->IsExploratory ()) dest->m_IsDirect = dest->m_IsDirect && direct;
 				return nullptr;
 			}
 			m_RequestedDestinations.erase (it);
@@ -551,19 +625,24 @@ namespace data
 		auto count = dest->GetNumAttempts ();
 		if (!dest->IsExploratory () && count < MAX_NUM_REQUEST_ATTEMPTS)
 		{
-			// A hint cannot induce a new direct connection. For direct
-			// searches only bias peers already connected to this router.
-			std::vector<IdentHash> connected;
-			if (dest->IsDirect ())
-				for (const auto & id : dest->m_Referrals)
-					if (i2p::transport::transports.IsConnected (id)) connected.push_back (id);
-			auto nextFloodfill = netdb.SelectFloodfill (dest->GetDestination (), dest->GetExcludedPeers (), false,
-				dest->IsDirect () ? connected : dest->m_Referrals, StoreTargetKind::RouterInfo);
+			if (dest->m_FromExploration)
+			{
+				const auto path = DiscoveryPath (dest->IsDirect ());
+				dest->m_IsDirect = path == ExplorationPath::Bootstrap;
+				// ManageRequests owns the unchanged deadline. A gap
+				// consumes neither an attempt nor the in-flight answer.
+				if (path == ExplorationPath::Defer) return true;
+			}
+			// A transport peer may still be connecting or disconnect
+			// before dispatch. Only tunneled selections may use hints.
+			bool direct = dest->IsDirect () && MayOpenDirectLookup ();
+			std::span<const IdentHash> referrals;
+			if (!direct) referrals = dest->m_Referrals;
+			auto nextFloodfill = netdb.SelectFloodfill (
+				dest->GetDestination (), dest->GetExcludedPeers (), false, referrals, StoreTargetKind::RouterInfo);
 			if (nextFloodfill)
 			{
-				bool direct = dest->IsDirect ();
-				if (direct && !nextFloodfill->IsReachableFrom (i2p::context.GetRouterInfo ())
-					&& !i2p::transport::transports.IsConnected (nextFloodfill->GetIdentHash ()))
+				if (direct && !nextFloodfill->IsReachableFrom (i2p::context.GetRouterInfo ()))
 					direct = false; // floodfill can't be reached directly
 				if (direct)
 				{
@@ -573,7 +652,8 @@ namespace data
 					auto msg = dest->CreateRequestMessage (nextFloodfill->GetIdentHash ());
 					if (!msg) return false;
 					msg->onDrop = MakeDrop (dest);
-					i2p::transport::transports.SendMessage (nextFloodfill->GetIdentHash (), msg);
+					if (!i2p::transport::transports.SendMessage (nextFloodfill->GetIdentHash (), msg).valid ())
+						return false;
 				}
 				else
 				{
@@ -582,7 +662,7 @@ namespace data
 					{
 						auto outbound = pool->GetNextOutboundTunnel ();
 						auto inbound = pool->GetNextInboundTunnel ();
-						if (nextFloodfill && outbound && inbound)
+						if (outbound && inbound)
 						{
 							if (CheckLogLevel (eLogDebug))
 								LogPrint (eLogDebug, "NetDbReq: Try ", dest->GetDestination ().ToBase64 (), " at ",
@@ -590,22 +670,19 @@ namespace data
 									" through tunnels");
 							auto msg = dest->CreateRequestMessage (nextFloodfill, inbound);
 							if (!msg) return false;
-							msg = i2p::garlic::WrapECIESX25519MessageForRouter (
-								std::move (msg), nextFloodfill->GetIdentity ()->GetEncryptionPublicKey ());
-							if (!msg) return false;
 							msg->onDrop = MakeDrop (dest);
 							outbound->SendTunnelDataMsgTo (nextFloodfill->GetIdentHash (), 0, msg);
 						}
 						else
 						{
-							ret = false;
+							ret = dest->m_FromExploration;
 							if (!inbound) LogPrint (eLogWarning, "NetDbReq: No inbound tunnels");
 							if (!outbound) LogPrint (eLogWarning, "NetDbReq: No outbound tunnels");
 						}
 					}
 					else
 					{
-						ret = false;
+						ret = dest->m_FromExploration;
 						LogPrint (eLogWarning, "NetDbReq: Exploratory pool is not ready");
 					}
 				}
@@ -642,7 +719,11 @@ namespace data
 			ManageRequests ();
 			if (auto pool = i2p::tunnel::tunnels.GetExploratoryPool ())
 			{
-				if (pool->HasInboundTunnels () && pool->HasOutboundTunnels ()) RefreshOneRouter ();
+				if (pool->HasInboundTunnels () && pool->HasOutboundTunnels ())
+				{
+					m_HadExploratoryPair = true;
+					RefreshOneRouter ();
+				}
 			}
 		}
 	}
@@ -786,14 +867,9 @@ namespace data
 		if (reply.peers.size () > num)
 			LogPrint (eLogWarning, "NetDbReq: Too many peer hashes ", reply.peers.size (),
 				" in database search reply, reduced to ", num);
-		if (isExploratory && !m_DiscoveredRouterHashes.empty ())
-		{
-			// request outstanding routers
-			for (const auto & referral : m_DiscoveredRouterHashes) RequestRouter (referral);
-			m_DiscoveredRouterHashes.clear ();
-			++m_DiscoveryEpoch;
-			m_DiscoveredRoutersTimer.cancel ();
-		}
+		// Merge overlaps before dispatch. The old prefix keeps its FIFO
+		// position and inherits the stricter permission from either reply.
+		const auto pending = m_DiscoveredRouterHashes.size ();
 		const auto & ourIdent = local->GetIdentHash ();
 		std::unordered_set<IdentHash> seenPeers;
 		seenPeers.reserve (num);
@@ -810,8 +886,8 @@ namespace data
 
 			if (isExploratory)
 			{
-				// An existing connection may have carried the parent lookup
-				// directly even when new lookups must use tunnels.
+				// Carry the parent's permission until the executor checks
+				// the live route again when draining this referral.
 				QueueDiscoveredRouter (router, dest->IsDirect ());
 			}
 			else if (!dest->IsRequestedPeer (router)
@@ -828,9 +904,9 @@ namespace data
 				{
 					auto pool = i2p::tunnel::tunnels.GetExploratoryPool ();
 					if (!pool || !pool->HasInboundTunnels () || !pool->HasOutboundTunnels ()) continue;
-					--dest->m_DiscoveryBudget;
 					if (auto discovery = CreateRequest (router, false, false))
 					{
+						--dest->m_DiscoveryBudget;
 						discovery->m_DiscoveryBudget = 0;
 						if (!SendNextRequest (discovery)) FinishMiss (discovery, false);
 					}
@@ -839,6 +915,16 @@ namespace data
 		}
 		if (isExploratory)
 		{
+			if (pending)
+			{
+				++m_DiscoveryEpoch;
+				m_DiscoveredRoutersTimer.cancel ();
+				for (size_t i = 0; i < pending; ++i)
+				{
+					RequestRouter (m_DiscoveredRouterHashes.front ());
+					m_DiscoveredRouterHashes.pop_front ();
+				}
+			}
 			if (!m_DiscoveredRouterHashes.empty ()) ScheduleDiscoveredRoutersRequest ();
 			return;
 		}
@@ -861,10 +947,29 @@ namespace data
 		{
 			// router with ident not found or too old (1 hour)
 			LogPrint (eLogDebug, "NetDbReq: Found new/outdated router. Requesting RouterInfo...");
-			if (!IsRouterBanned (router))
-				RequestDestination (router, nullptr, referral.allowDirect);
-			else
+			if (IsRouterBanned (router))
+			{
 				LogPrint (eLogDebug, "NetDbReq: Router ", router.ToBase64 (), " is banned. Skipped");
+				return;
+			}
+			const auto path = DiscoveryPath (referral.allowDirect);
+			// Narrow a coalesced lookup even during a gap. It keeps its
+			// current responder and deadline, but cannot retry directly.
+			if (auto pending = FindRequest (router); pending && pending->IsActive ())
+			{
+				if (!pending->IsExploratory ())
+				{
+					pending->m_FromExploration = true;
+					pending->m_IsDirect = pending->IsDirect () && path == ExplorationPath::Bootstrap;
+				}
+				return;
+			}
+			if (path == ExplorationPath::Defer) return;
+			if (auto request = CreateRequest (router, false, path == ExplorationPath::Bootstrap))
+			{
+				request->m_FromExploration = true;
+				if (!SendNextRequest (request)) FinishMiss (request, false);
+			}
 		}
 		else
 			LogPrint (eLogDebug, "NetDbReq: [:|||:]");
@@ -902,13 +1007,39 @@ namespace data
 		}
 	}
 
+	NetDbRequests::ExplorationPath NetDbRequests::SelectExplorationPath (bool inbound, bool outbound, bool allowDirect)
+	{
+		if (inbound && outbound)
+		{
+			m_HadExploratoryPair = true;
+			return ExplorationPath::Tunnels;
+		}
+		if (!inbound && !outbound && !m_HadExploratoryPair && allowDirect) return ExplorationPath::Bootstrap;
+		return ExplorationPath::Defer;
+	}
+
+	NetDbRequests::ExplorationPath NetDbRequests::DiscoveryPath (bool allowDirect)
+	{
+		const auto pool = i2p::tunnel::tunnels.GetExploratoryPool ();
+		return SelectExplorationPath (pool && pool->HasInboundTunnels (), pool && pool->HasOutboundTunnels (),
+			allowDirect && MayExploreDirectly ());
+	}
+
 	void NetDbRequests::Explore (int numDestinations)
 	{
 		// new requests
 		auto exploratoryPool = i2p::tunnel::tunnels.GetExploratoryPool ();
 		auto outbound = exploratoryPool ? exploratoryPool->GetNextOutboundTunnel () : nullptr;
 		auto inbound = exploratoryPool ? exploratoryPool->GetNextInboundTunnel () : nullptr;
-		const bool throughTunnels = outbound && inbound;
+		// A peer-table entry cannot guarantee a session at dispatch.
+		// Always use the pair when available and reserve direct delivery
+		// for unrestricted startup with no tunnels in either direction.
+		const bool allowDirect = MayExploreDirectly ();
+		const auto path = SelectExplorationPath (inbound != nullptr, outbound != nullptr, allowDirect);
+		if (path == ExplorationPath::Defer) return;
+		// A pool may still hold tunnels that are no longer selectable.
+		// Treat that interval as a gap.
+		if (path == ExplorationPath::Bootstrap && DiscoveryPath (allowDirect) != ExplorationPath::Bootstrap) return;
 
 		uint8_t randomHash[32];
 		std::vector<i2p::tunnel::TunnelMessageBlock> msgs;
@@ -916,7 +1047,7 @@ namespace data
 		for (int i = 0; i < numDestinations; i++)
 		{
 			i2p::crypto::FillRandomBytes (randomHash);
-			auto dest = CreateRequest (randomHash, true, !throughTunnels); // exploratory
+			auto dest = CreateRequest (randomHash, true, path == ExplorationPath::Bootstrap);
 			if (!dest)
 			{
 				LogPrint (eLogWarning, "NetDbReq: Exploratory destination is requested already");
@@ -926,35 +1057,20 @@ namespace data
 				= netdb.GetClosestFloodfill (randomHash, dest->GetExcludedPeers (), false, StoreTargetKind::RouterInfo);
 			if (floodfill)
 			{
-				if (throughTunnels && !i2p::transport::transports.IsConnected (floodfill->GetIdentHash ()))
+				if (path == ExplorationPath::Tunnels)
 				{
-					// Queue the local RouterInfo and its lookup together.
-					// A failed store must not publish a null tunnel block.
-					auto store = CreateDatabaseStoreMsg ();
-					auto lookup = store ? dest->CreateRequestMessage (floodfill, inbound) : nullptr;
-					if (!lookup)
-					{
-						m_RequestedDestinations.erase (dest->GetDestination ());
-						UnindexRequest (dest->GetDestination ());
-						dest->Fail ();
-						continue;
-					}
-					msgs.push_back (i2p::tunnel::TunnelMessageBlock {
-						i2p::tunnel::eDeliveryTypeRouter, floodfill->GetIdentHash (), 0, std::move (store) });
-					msgs.push_back (i2p::tunnel::TunnelMessageBlock {
-						i2p::tunnel::eDeliveryTypeRouter, floodfill->GetIdentHash (), 0, std::move (lookup) });
+					if (!dest->AppendExploration (floodfill, inbound, msgs)) FinishMiss (dest, false);
 				}
 				else if (auto lookup = dest->CreateRequestMessage (floodfill->GetIdentHash ()))
-					i2p::transport::transports.SendMessage (floodfill->GetIdentHash (), std::move (lookup));
+				{
+					if (!i2p::transport::transports.SendMessage (floodfill->GetIdentHash (), std::move (lookup)).valid ())
+						FinishMiss (dest, false);
+				}
 				else
 					FinishMiss (dest, false);
 			}
 			else
-			{
-				m_RequestedDestinations.erase (dest->GetDestination ());
-				UnindexRequest (dest->GetDestination ());
-				dest->Fail ();
-			}
+				FinishMiss (dest, false);
 		}
 		if (!msgs.empty ()) outbound->SendTunnelDataMsgs (msgs);
 	}

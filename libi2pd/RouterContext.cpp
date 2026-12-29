@@ -2464,16 +2464,17 @@ uint64_t RouterContext::Publish ()
 		m_PublishAttempt->recipient = floodfill->GetIdentHash ();
 		LogPrint (eLogInfo, "Router: Publishing our RouterInfo to ",
 			i2p::data::GetIdentHashAbbreviation (floodfill->GetIdentHash ()));
-		if (i2p::transport::transports.IsConnected (floodfill->GetIdentHash ()) || // already connected
-			(floodfill->IsReachableFrom (i2p::context.GetRouterInfo ()) && // are we able to connect
-				!IsLimitedConnectivity () && // and not limited connectivity
-				!i2p::transport::transports.RoutesRestricted ())) // and routes not restricted
+		// SendMessage may open a fresh connection after dispatch. A peer
+		// record cannot grant permission to bypass the current route policy.
+		if (!IsLimitedConnectivity () && !i2p::transport::transports.RoutesRestricted ()
+			&& floodfill->IsReachableFrom (i2p::context.GetRouterInfo ()))
 		{
 			// send directly
 			auto msg = CreateDatabaseStoreMsg (snapshot, replyToken);
 			if (!msg) return ROUTER_INFO_INITIAL_PUBLISH_INTERVAL * 1000LL;
 			msg->onDrop = MakePublishDrop ();
-			i2p::transport::transports.SendMessage (floodfill->GetIdentHash (), msg);
+			if (!i2p::transport::transports.SendMessage (floodfill->GetIdentHash (), msg).valid ())
+				return ROUTER_INFO_INITIAL_PUBLISH_INTERVAL * 1000LL;
 		}
 		else
 		{
@@ -2490,8 +2491,7 @@ uint64_t RouterContext::Publish ()
 				// encrypt for floodfill
 				auto msg = CreateDatabaseStoreMsg (snapshot, replyToken, inbound);
 				if (!msg) return ROUTER_INFO_INITIAL_PUBLISH_INTERVAL * 1000LL;
-				msg = i2p::garlic::WrapECIESX25519MessageForRouter (
-					std::move (msg), floodfill->GetIdentity ()->GetEncryptionPublicKey ());
+				msg = i2p::data::WrapForFloodfill (floodfill, std::move (msg));
 				if (!msg) return ROUTER_INFO_INITIAL_PUBLISH_INTERVAL * 1000LL;
 				msg->onDrop = MakePublishDrop ();
 				outbound->SendTunnelDataMsgTo (floodfill->GetIdentHash (), 0, msg);
@@ -2605,8 +2605,7 @@ bool RouterContext::SendVerification (PublishAttempt & attempt, bool resend)
 		receipt->snapshot = attempt.snapshot;
 	}
 	if (!message) return false;
-	message = garlic::WrapECIESX25519MessageForRouter (
-		std::move (message), peer->GetIdentity ()->GetEncryptionPublicKey ());
+	message = data::WrapForFloodfill (peer, std::move (message));
 	if (!message) return false;
 	if (receipt)
 	{

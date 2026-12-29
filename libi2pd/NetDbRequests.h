@@ -33,6 +33,12 @@
 
 namespace i2p
 {
+struct I2NPMessage;
+namespace tunnel
+{
+	class InboundTunnel;
+	struct TunnelMessageBlock;
+}
 namespace data
 {
 	const int MAX_NUM_REQUEST_ATTEMPTS = 5;
@@ -67,6 +73,11 @@ namespace data
 	// lookup makes at most MAX_NUM_REQUEST_ATTEMPTS attempts; the cap
 	// also limits externally constructed RequestedDestination objects.
 	const size_t MAX_TRACKED_REQUESTED_PEERS = 16;
+
+	/// Wrap a netDb message once for a selected floodfill. The caller
+	/// supplies an eligible target and must discard the send on failure.
+	std::shared_ptr<I2NPMessage> WrapForFloodfill (
+		const std::shared_ptr<const RouterInfo> & router, std::shared_ptr<I2NPMessage> message);
 
 	/// Per-run RI history owned by the request executor. The
 	/// first miss starts a fixed window. Hits never extend it.
@@ -111,6 +122,8 @@ namespace data
 		int GetNumAttempts () const { return m_NumAttempts; };
 		void ClearExcludedPeers ();
 		bool IsExploratory () const { return m_IsExploratory; };
+		// Permission for future attempts. A coalesced lookup can only
+		// narrow it, independently of how the last attempt was sent.
 		bool IsDirect () const { return m_IsDirect; };
 		bool IsActive () const { return m_IsActive; };
 		bool IsSentDirectly () const { return m_IsSentDirectly; };
@@ -127,6 +140,8 @@ namespace data
 		bool MarkReplyFromPeer (const IdentHash & ident) { return m_RepliedPeers.insert (ident).second; };
 		uint64_t GetCreationTime () const { return m_CreationTime; };
 		uint64_t GetLastRequestTime () const { return m_LastRequestTime; };
+		/// The tunnel form returns a wrapped router message. Failure
+		/// never consumes an attempt or switches to direct delivery.
 		std::shared_ptr<I2NPMessage> CreateRequestMessage (
 			std::shared_ptr<const RouterInfo>, std::shared_ptr<const i2p::tunnel::InboundTunnel> replyTunnel);
 		std::shared_ptr<I2NPMessage> CreateRequestMessage (const IdentHash & floodfill);
@@ -142,12 +157,19 @@ namespace data
 	private:
 		friend class NetDbRequests;
 		friend struct NetDbRequestTestAccess;
+		std::shared_ptr<I2NPMessage> BuildTunneledLookup (const i2p::tunnel::InboundTunnel & replyTunnel);
+		bool AppendExploration (const std::shared_ptr<const RouterInfo> & floodfill,
+			const std::shared_ptr<const i2p::tunnel::InboundTunnel> & inbound,
+			std::vector<i2p::tunnel::TunnelMessageBlock> & messages);
 		void InvokeRequestComplete (std::shared_ptr<RouterInfo> r);
 
 	private:
 		IdentHash m_Destination;
 		bool m_IsExploratory, m_IsDirect, m_IsActive, m_IsSentDirectly;
 		bool m_HadLocalDrop = false;
+		// RI discovery may use direct bootstrap only until a pair
+		// becomes available, including on retries and local drops.
+		bool m_FromExploration = false;
 		// All three sets are bounded by MAX_TRACKED_REQUESTED_PEERS
 		// insertions or a subset of it; requested/replied peers are
 		// transport destinations, never untrusted wire claims.
@@ -212,6 +234,8 @@ namespace data
 		void IndexRequest (const IdentHash & ident);
 		void UnindexRequest (const IdentHash & ident);
 		void ClearRequestIndex ();
+		/// True keeps the request active, including when a tunnel gap
+		/// defers a discovery retry until the next management pass.
 		bool SendNextRequest (std::shared_ptr<RequestedDestination> dest);
 		// The exploratory request retires before deferred RI discovery.
 		// Copy its routing policy without retaining the parent request.
@@ -226,6 +250,14 @@ namespace data
 		void RequestRouter (const DiscoveredRouter & referral);
 		void RequestDestination (
 			const IdentHash & destination, const RequestedDestination::RequestComplete & requestComplete, bool direct);
+		enum class ExplorationPath : uint8_t
+		{
+			Defer,
+			Bootstrap,
+			Tunnels
+		};
+		ExplorationPath SelectExplorationPath (bool inbound, bool outbound, bool allowDirect);
+		ExplorationPath DiscoveryPath (bool allowDirect);
 		void Explore (int numDestinations);
 		void ManageRequests ();
 		void FinishMiss (const std::shared_ptr<RequestedDestination> & request, bool remote);
@@ -264,6 +296,9 @@ namespace data
 		std::unordered_set<IdentHash> m_PendingRouterInfoLookups;
 		RouterMissHistory m_Misses;
 		std::list<DiscoveredRouter> m_DiscoveredRouterHashes;
+		// Executor-owned. Losing a tunnel pair cannot reopen direct
+		// bootstrap discovery during the same run.
+		bool m_HadExploratoryPair = false;
 		// Service-thread cursor. Keep hashes only, so replacement
 		// never refreshes a superseded RouterInfo snapshot.
 		std::vector<IdentHash> m_RefreshQueue;
