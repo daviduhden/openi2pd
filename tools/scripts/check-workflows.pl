@@ -878,6 +878,28 @@ sub crypto_tsan_errors {
     return @violations;
 }
 
+sub floor_adapter_errors {
+    my ($job) = @_;
+    my $link = indented_named_step( $job,
+        'Link the cgo lifecycle adapter against the built core' ) // '';
+    my $upload = indented_named_step( $job,
+        'Upload distribution toolchain evidence' ) // '';
+    $link =~ s/\\\n[ \t]*/ /gx;
+    my ($command) = $link =~ /^[ \t]*(go[ ]build[ ].*)$/mx;
+    my @errors;
+    for my $flag (qw(-buildvcs=false -mod=readonly -linkmode=external
+        --require-defined=C_RunPeerTest ./tests/cgo))
+    {
+        push @errors, "build-linux.yml: cgo link missing $flag"
+          unless defined $command
+          && $command =~ /[\s",]\Q$flag\E(?:[\s"]|\z)/x;
+    }
+    push @errors, 'build-linux.yml: missing cgo source SHA evidence'
+      unless $job =~ /^[ \t]*printf[ ]'%s\\n'[ ]"\$GITHUB_SHA"[ ]>[ ]floor-source\.sha[ \t]*$/mx
+      && $upload =~ /^[ \t]*floor-source\.sha[ \t]*$/mx;
+    return @errors;
+}
+
 sub split_job_errors {
     my ( $dir, $files, $blocks_for ) = @_;
     my @violations;
@@ -907,6 +929,9 @@ sub split_job_errors {
         }
     }
 
+    if ( my $floor = $blocks_for->{'build-linux.yml'}{'system-openssl-floor'} ) {
+        push @violations, floor_adapter_errors($floor);
+    }
     if ( my $no_torrents = $blocks_for->{'build-linux.yml'}{'no-torrents'} ) {
         for my $required ( '-DWITH_TORRENTS=OFF',
             'ctest --test-dir build-no-torrents' )
@@ -2455,6 +2480,8 @@ C<skills-static>, C<perl-quality>, C<sanitizers>, C<fuzz-smoke>). A pinned
 job that appears in another workflow fails, and F<build.yml>/F<fuzz.yml> must
 not return. The expensive opt-in jobs C<android-ui> and C<perl-quality> must
 keep referencing their C<android_ui>/C<perl_style> input gate.
+The Linux floor job must link the cgo package without VCS stamping,
+require the native peer-test symbol and upload the dispatch SHA.
 
 =item *
 

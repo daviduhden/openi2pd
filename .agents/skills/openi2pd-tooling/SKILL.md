@@ -125,6 +125,10 @@ a TUI client.
 
 ## Known issues and decisions
 
+Check cgo flags on the joined build command in its named step. A
+comment or another step cannot establish that the link requires the
+exported symbol. Mutate the flags and source SHA evidence independently.
+
 For an authorized formatting pass, use shfmt with Bash, two spaces
 and indented cases (`-i 2 -ci`) for contrib/ci and PKGBUILD files.
 Select Bash for ebuilds and the SAM version script, mksh for the

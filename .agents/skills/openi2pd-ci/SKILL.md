@@ -297,6 +297,10 @@ workflow, build or test.
 
 ## Known issues and decisions
 
+For containerized Go builds, distinguish a Git status failure during
+VCS stamping from a compiler or linker diagnostic. Keep the floor
+adapter offline and check the uploaded source SHA for both compilers.
+
 When a source check stops at the first literal mismatch, inspect the
 remaining checks against the formatted sources. For wrapped calls, limit
 normalization to whitespace at the affected argument boundary and include

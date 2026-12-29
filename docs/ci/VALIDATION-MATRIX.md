@@ -18,7 +18,9 @@ before applying a result to another configuration.
 After 4.2.0, the Linux `linux_floor_toolchains` option also links
 `tests/cgo/main.go` with SWIG and the just-built core. Build the package
 from the root module with the module proxy disabled. The link requires
-`C_RunPeerTest` without executing it. For external Linux builds, set
+`C_RunPeerTest` without executing it. The temporary probe omits Go VCS
+stamping. Each compiler artifact includes `floor-source.sha` for comparison
+with the dispatch revision. For external Linux builds, set
 `CGO_LDFLAGS` to include the archive directory with `-L`.
 The historical results below predate this check.
 

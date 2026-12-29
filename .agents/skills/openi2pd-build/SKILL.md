@@ -29,6 +29,8 @@ source of build rules; the root Makefile is a POSIX front-end using Ninja.
 For the optional Linux cgo link, match the import in `tests/cgo/main.go`
 to the root module. Preserve offline resolution and the external linker's
 required symbol when changing the adapter or core archive.
+Only the disposable link probe uses `-buildvcs=false`. Match its
+`floor-source.sha` to the workflow head before recording a result.
 
 - `build/CMakeLists.txt`, root `CMakeLists.txt` if present, root `Makefile`,
   the `tests/Makefile` forwarding shim, `tests/CMakeLists.txt`,

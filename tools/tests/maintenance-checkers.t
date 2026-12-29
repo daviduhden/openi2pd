@@ -782,6 +782,17 @@ sub linux_floor_workflow_fixtures {
         qr/must[ ]stay[ ]gated[ ]on[ ]inputs\.linux_floor_toolchains/x,
         'diagnostic identifies the distribution toolchain gate'
     );
+    for my $token ( '-buildvcs=false', '--require-defined=C_RunPeerTest',
+        'floor-source.sha' )
+    {
+        my $changed = $floor_workflow_source;
+        ok( $changed =~ s/\Q$token\E//x, "remove $token from floor fixture" );
+        write_file( $linux, $changed );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, "reject floor job without $token" );
+        like( $out, qr/build-linux\.yml:[ ](?:missing[ ])?cgo/x,
+            'diagnostic identifies the cgo contract' );
+    }
     write_file( $linux, $floor_workflow_source );
     return;
 }

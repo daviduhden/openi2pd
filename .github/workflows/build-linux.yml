@@ -58,6 +58,7 @@ jobs:
       - name: Install Ubuntu development packages
         shell: bash
         run: |
+          printf '%s\n' "$GITHUB_SHA" > floor-source.sha
           packages=(gcc-13 g++-13 cmake ninja-build perl pkgconf openssl util-linux libxml2-utils
             libssl-dev libboost-program-options1.83-dev libboost-json1.83-dev
             libboost-url1.83-dev libboost-container1.83-dev libncurses-dev
@@ -139,7 +140,9 @@ jobs:
             *) exit 1 ;;
           esac
           export CGO_LDFLAGS="-L$PWD/build-floor"
-          go build -mod=readonly -ldflags="-linkmode=external -extldflags=-Wl,--require-defined=C_RunPeerTest" \
+          # This link-only executable is never shipped. The evidence records
+          # the dispatch SHA so Go need not inspect Git in the mounted checkout.
+          go build -buildvcs=false -mod=readonly -ldflags="-linkmode=external -extldflags=-Wl,--require-defined=C_RunPeerTest" \
             -o build-floor/adapter-link ./tests/cgo
       - name: Upload distribution toolchain evidence
         if: always()
@@ -147,6 +150,7 @@ jobs:
         with:
           name: ${{ matrix.compiler }}-system-openssl-evidence
           path: |
+            floor-source.sha
             floor-packages.tsv
             floor-configure.log
             floor-build.log
