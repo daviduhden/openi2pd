@@ -970,8 +970,10 @@ sub floor_adapter_errors {
           unless $link =~ /[|][ ]tee[ ]\Q$evidence\E[ \t]*$/mx
           && $upload =~ /^[ \t]*\Q$evidence\E[ \t]*$/mx;
     }
+    my $cases = join q{ },
+      qw(TestHostArgumentBoundary TestEmbeddedConfigurationAndDrain TestDirectoryLeaseRefusal);
     push @errors, 'build-linux.yml: cgo test case evidence missing'
-      unless index( $link, 'for name in TestHostArgumentBoundary TestEmbeddedConfigurationAndDrain; do' ) >= 0
+      unless index( $link, "for name in $cases; do" ) >= 0
       && index( $link, 'jq -se --arg name "$name"' ) >= 0
       && index( $link, 'select(.Action == "pass" and .Test == $name)] | length == 1' ) >= 0;
     my $sha_printf = qr/printf[ ]'%s\\n'[ ]"\$GITHUB_SHA"/x;

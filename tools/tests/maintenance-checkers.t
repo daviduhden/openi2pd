@@ -822,7 +822,7 @@ sub linux_floor_workflow_fixtures {
     for my $token (
         '-buildvcs=false', '-buildmode=pie', '-z,text',
         '--require-defined=C_RunPeerTest', './libi2pd_wrapper',
-        'TestEmbeddedConfigurationAndDrain', 'length == 1',
+        'TestEmbeddedConfigurationAndDrain', 'TestDirectoryLeaseRefusal', 'length == 1',
         'floor-source.sha', 'floor-adapter-link.log', 'floor-adapter-test.jsonl' )
     {
         my $changed = $floor_workflow_source;

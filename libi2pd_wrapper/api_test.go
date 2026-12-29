@@ -68,11 +68,19 @@ func TestEmbeddedConfigurationAndDrain(t *testing.T) {
 	if err := InitI2P(args, "openi2pd-test"); err != nil {
 		t.Fatal(err)
 	}
+	lease, err := os.Lstat(filepath.Join(state, "i2pd.lock"))
+	if err != nil || !lease.Mode().IsRegular() || lease.Size() != 0 {
+		t.Fatal("missing or invalid directory lease")
+	}
 	if InitI2P(args, "openi2pd-test") == nil || C_TryStopI2P() != 0 {
 		t.Fatal("ready router accepted duplicate initialization or stop")
 	}
 	if C_TryTerminateI2P() != 1 || C_TryTerminateI2P() != 0 {
 		t.Fatal("expected one successful termination")
+	}
+	current, err := os.Lstat(filepath.Join(state, "i2pd.lock"))
+	if err != nil || !os.SameFile(lease, current) {
+		t.Fatal("termination replaced the shared lock file")
 	}
 	info, err := os.Stat(filepath.Join(state, "router.info"))
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {

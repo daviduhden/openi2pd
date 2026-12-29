@@ -166,7 +166,7 @@ jobs:
           go test -buildmode=pie -buildvcs=false -mod=readonly -count=1 -json \
             -ldflags="-linkmode=external -extldflags=-Wl,-z,text" \
             ./libi2pd_wrapper | tee floor-adapter-test.jsonl
-          for name in TestHostArgumentBoundary TestEmbeddedConfigurationAndDrain; do
+          for name in TestHostArgumentBoundary TestEmbeddedConfigurationAndDrain TestDirectoryLeaseRefusal; do
             jq -se --arg name "$name" \
               '[.[] | select(.Action == "pass" and .Test == $name)] | length == 1' floor-adapter-test.jsonl
           done
