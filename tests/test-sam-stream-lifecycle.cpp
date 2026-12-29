@@ -847,6 +847,46 @@ void TestSAMStreamDirection ()
 		closeSession ("both-session", session);
 	}
 
+	// Attach a loopback control socket to a primary without waiting for
+	// public tunnel readiness. A rejected ADD must leave both ID and port
+	// available for a compatible request on the same connection.
+	{
+		io_context io;
+		ip::tcp::acceptor listener (io, ip::tcp::endpoint (ip::address_v4::loopback (), 0));
+		SamTestClient client (io, listener.local_endpoint ());
+		auto control = std::make_shared<SAMSocket> (bridge);
+		listener.accept (control->GetSocket ());
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				const auto keys = makeKeys ();
+				i2p::util::Mapping params;
+				auto primary = bridge.CreateSession (
+					"policy-master", SAMSessionType::eSAMSessionTypeMaster, keys.ToBase64 (), params);
+				assert (primary);
+				SAMDatagramTestAccess::ConfigureSession (*control, "policy-master");
+				control->ReceiveHandshake ();
+			});
+		client.Handshake ();
+		const std::string add = "SESSION ADD STYLE=STREAM ID=policy-child LISTEN_PORT=8123";
+		client.Write (add + " trustedRouters=AQ==\n");
+		assert (client.ReadLine () == "SESSION STATUS RESULT=I2P_ERROR ID=\"policy-child\" "
+			"MESSAGE=\"Incompatible tunnel peer policy\"\n");
+		client.Write (add + "\n");
+		assert (client.ReadLine () == "SESSION STATUS RESULT=OK ID=\"policy-child\"\n");
+		client.Write ("SESSION REMOVE ID=policy-child\n");
+		assert (client.ReadLine () == "SESSION STATUS RESULT=OK ID=\"policy-child\"\n");
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				const auto primary = bridge.FindSession ("policy-master");
+				assert (primary);
+				auto dest = primary->GetLocalDestination ();
+				control->Terminate ("fixture shutdown");
+				if (dest && dest->GetRefCounter () == 0) context.DeleteLocalDestination (dest);
+			});
+	}
+
 	// Shared destinations reject a conflicting direction without mutating
 	// the existing publish policy.
 	RunOnSAMService (bridge,
