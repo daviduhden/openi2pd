@@ -9,6 +9,14 @@ openi2pd: Changelog.
 
 ## Unreleased
 
+- Hold the router directory lock during initialization, cleanup and
+  final writes in both daemon and embedded use. Report configuration
+  failures to embedding hosts and support argument slices in Go.
+- Handle numeric IPv4 and IPv6 SOCKS5 relays for SSU2. Discard packets
+  from retired associations and avoid advertising direct proxy routes.
+- Keep restrictive referral paths and choose the floodfill's encryption
+  type for tunneled router lookups.
+
 - Reject unresolved route restrictions at startup and incompatible peer
   options during session creation. Check existing settings before upgrading.
 - Preserve tunnel routing for queued exploratory referrals and align SAM

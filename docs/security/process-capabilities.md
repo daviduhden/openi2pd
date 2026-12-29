@@ -12,13 +12,21 @@ Documents project documentation.
 
 ## Daemon data directory ownership
 
-The 4.0.0 daemon acquires an exclusive lock on a dedicated empty file
-before initializing identities. POSIX reserves a close-on-exec descriptor
+The daemon and the embedded router acquire the same exclusive lock on
+the empty `i2pd.lock` file before initializing identities or cleaning up
+session tags. POSIX reserves a close-on-exec descriptor
 above the worker bootstrap slots. Windows opens the file without sharing.
 The lock survives the startup transaction and protects the final write
 drain. A private, trusted directory is required. An advisory lock cannot
 constrain a process that ignores it or prevent pathname replacement by
-another writer. Embedded library callers must provide their own exclusion.
+another writer. Keep `tags` and `destinations` as real subdirectories.
+Startup refuses redirected children. Stopping services keeps the lock.
+An embedding host must serialize lifecycle calls, stop services and
+finish `TerminateI2P` before reusing the directory. A failed drain
+retains the lock for a retry. The checked C functions report refusal
+with zero. Go callers can pass an argument slice to `InitI2P` and must
+include the program name when supplying options. Only an explicit
+`--conf` selects a file. Use the daemon for worker policies.
 See [upgrade precautions](../user-guide/install.md).
 
 ## Deferred child ownership continuation

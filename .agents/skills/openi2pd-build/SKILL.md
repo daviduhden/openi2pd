@@ -13,6 +13,11 @@ and license details.
 
 # openi2pd build system
 
+Check the SWIG bridge at both ends. C argv entries require C storage
+and a null sentinel. Keep the Go slice wrapper distinct from SWIG's
+pointer bindings. Link Go in PIE mode when the host linker requires it
+and keep read-only relocation diagnostics fatal in the Linux floor lane.
+
 ## Activate when
 
 Use this skill for `build/CMakeLists.txt`, the root `Makefile`,

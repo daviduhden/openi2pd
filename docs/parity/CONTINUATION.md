@@ -8,6 +8,14 @@
 for rationale and [dependencies](dependencies.md) before changing any
 [implementation](implementation.md).
 
+The next local series starts at `f22e36ff6`. Java remains pinned to
+`i2p-2.14.1` at `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`.
+Follow [REG-0435 through REG-0438](../BUILD-REGRESSIONS.md) through
+`6fc85ece1` for the Go argument boundary, persistent directory lock,
+proxy association and floodfill wrapper. Compare both providers and
+both traffic directions using the [pending cases](../ci/PENDING-VALIDATIONS.md).
+These changes have not been built. The earlier series follows.
+
 The new source covers numeric SAM selection, deferred netDb routing,
 legacy torrent topics and new-piece ranking. Read [exceptions](exceptions.md)
 and [coverage](coverage.md) before interpreting historical results.

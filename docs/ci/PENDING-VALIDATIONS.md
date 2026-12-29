@@ -2,11 +2,18 @@
 
 # Pending validations
 
-All rows are **AWAITING_SUPERVISOR_APPROVAL**. The latest code
-candidate is `eb09d7628256cf69f218ef31e5e14ceb27434c86` on local main.
+All rows are **AWAITING_SUPERVISOR_APPROVAL**. The source revisions
+identify the latest change required by each case at the time of review.
 Select the full published descendant containing the final corrections
 and documentation. Apply the [approval prerequisites](SUPERVISOR-APPROVAL.md).
 No candidate is approved by this table.
+
+| ID | Component | SHA | Workflow | Platform | Priority | Reason and acceptance | Status |
+|---|---|---|---|---|---|---|---|
+| VALIDATION-0435 | Go and C API | e8a57a1c9 | build-linux.yml with linux_floor_toolchains | Linux GCC 13 and Clang 17 | P0 | Compare both PIE links with REG-0435. Require C_RunPeerTest, the source SHA, complete link logs and one JSON pass per named test. No native exit, diagnostic secret or missing router.info. | AWAITING_SUPERVISOR_APPROVAL |
+| VALIDATION-0436 | Directory ownership | e8a57a1c9 | build-linux.yml, build-openbsd.yml, build-windows.yml | Linux, OpenBSD, Windows | P0 | Observe competing opens, unsafe children, failed acquisition rollback and successful reacquisition. Retain daemon-recovery and static-key test outcomes without key files. | AWAITING_SUPERVISOR_APPROVAL |
+| VALIDATION-0437 | NTCP2 and SSU2 proxy | 6fc85ece1 | build-linux.yml, build-openbsd.yml, build-windows.yml, validation.yml | IPv4, IPv6, TSan | P0 | Require both SSU2 lifecycle fixtures, RouterInfo refresh, controlled proxy refusal and no direct packets after disconnect. Keep per-family results and sanitizer diagnostics. | AWAITING_SUPERVISOR_APPROVAL |
+| VALIDATION-0438 | Referral and envelope | 411b53baa | build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml | OpenSSL and LibreSSL | P1 | Keep DSRM correlation and garlic results. Require a separate isolated floodfill comparison with and without tunnels, both roles and key types. Mixed path instrumentation remains pending. | AWAITING_SUPERVISOR_APPROVAL |
 
 | ID | Priority | Workflow and platform | Required observations |
 |---|---|---|---|

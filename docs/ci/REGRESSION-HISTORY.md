@@ -10,3 +10,10 @@ predate the new SAM probe and trust admission changes. The
 had a successful manual build step for documentation. Neither observation
 establishes a complete platform pass. Match each [pending check](PENDING-VALIDATIONS.md)
 to its actual source SHA, job, inputs and artifact before updating coverage.
+
+On the same revision, both successful Linux system-toolchain jobs
+reported PIE link warnings. See REG-0435 before comparing adapters.
+Keep the [Android API 29](https://github.com/daviduhden/openi2pd/actions/runs/52628981691)
+protobuf Unsafe diagnostic and the [OpenSSL 4 Linux](https://github.com/daviduhden/openi2pd/actions/runs/52629004536)
+Homebrew Landlock ABI notice separate from warnings in native sources.
+Their provenance is external. No warning suppression is required.

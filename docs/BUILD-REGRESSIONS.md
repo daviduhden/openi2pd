@@ -5,6 +5,19 @@ and license details.
 
 # Diagnosing build and test regressions
 
+## December 30, 2026 follow-up
+
+The local review began at `f22e36ff6`. Historical Linux logs below come
+from `6a67a2fbd`. Each correction is STATICALLY_CORRECTED and needs the
+corresponding [pending validation](ci/PENDING-VALIDATIONS.md).
+
+| ID | Evidence | Cause and correction | Regression |
+|---|---|---|---|
+| REG-0435 | HISTORICALLY_CONFIRMED warning in [GCC 13](https://github.com/daviduhden/openi2pd/actions/runs/52628963199/job/162862163599) and linker warnings there and in [Clang 17](https://github.com/daviduhden/openi2pd/actions/runs/52628963199/job/162862163623) | The generated api_wrap.cxx read Go string storage as char**. The PIE link also reported a read-only relocation in .gopclntab and DT_TEXTREL. c194956a9 marshals each argument into C storage. d30d7b8ac requests PIE from Go and rejects text relocations. | TEST_PREPARED in 692bdec29 and e8a57a1c9. Preserve every case in the JSONL artifact. |
+| REG-0436 | STATICALLY_CONFIRMED daemon and embedded startup | FS cleanup preceded daemon exclusion. Embedded callers could bypass the lock, ignore explicit configuration or exit the host. f3e089a77 and 9815f35c7 return failures. 144037b82 moves exclusion before directory traversal and retains it through drain. | TEST_PREPARED in daemon-recovery.pl and lock_linux_test.go. |
+| REG-0437 | STATICALLY_CONFIRMED SSU2.cpp and RouterContext.cpp | A fixed IPv4 reply read ignored IPv6. Independent socket and relay changes let completions cross associations. cca155ee9 and 6fc85ece1 align publication, reply framing, source checks, shutdown ordering and delayed retry. | TEST_PREPARED in test-ssu2-proxy-lifecycle and test-ssu2-socket-lifecycle. |
+| REG-0438 | STATICALLY_CONFIRMED follow-up to REG-0427 | A subsequent referral or lost tunnel pair could relax routing. 812d79e4b preserves restrictions and selects the recipient's garlic envelope. 411b53baa cleans up temporary material on failure too. | TEST_PREPARED in test-netdb-dsrm-correlation. Mixed traffic remains unverified. |
+
 | Symptom | First evidence to collect | Next comparison |
 |---|---|---|
 | Configuration stops | First failed required probe and selected headers | Compare provider family, imported targets and cached paths in a clean build directory. |

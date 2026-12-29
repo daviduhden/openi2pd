@@ -16,6 +16,11 @@ paths and I2PSnark transfers in both directions. Track [remaining cases](docs/pa
 
 ## Reliability and upgrades
 
+Compare daemon and embedded ownership during contested startup, explicit
+configuration rejection, shutdown and retry. Exercise both relay families
+through a full SSU2 session and confirm that a stale datagram cannot
+reach the next association after control-channel loss.
+
 Exercise SSU2 timer retirement across restarts and Android recovery after
 interrupted asset installation. Track Go extraction, native adapter
 linkage and Windows manual assembly independently in the

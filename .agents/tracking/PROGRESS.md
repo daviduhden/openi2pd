@@ -10,6 +10,17 @@ Documents project documentation.
 
 # Progress log
 
+## REG-0435 through REG-0438 — December 30, 2026
+
+Reviewed successful Linux jobs for SWIG and PIE diagnostics. Changed the
+host argument boundary, lifecycle and evidence requirements. Reused the
+daemon directory lock in the API before cleanup. Followed transport
+publication and SOCKS5 control through relay reuse. Handled stricter
+referrals and selected the envelope for each floodfill. Independent review
+identified the shutdown ACK ordering and the need for delayed retry.
+See [commit details](../../docs/BUILD-REGRESSIONS.md). Pending CI
+compilation and tests. Managed CodeQL still prevents this push.
+
 ## REG-0424 through REG-0429 — Static review
 
 Reviewed SAM bounds, referral routing, legacy topics, piece ranking and

@@ -12,6 +12,10 @@ Current static development starts from main at
 Post-release recipe changes belong on main.
 Earlier Git, lint and CodeQL permissions have expired.
 
+The next review started at local `f22e36ff6`. Preserve the existing
+unpublished commits. Read REG-0435 through REG-0438 for the embedded
+host, directory lock, transport proxy and netDb decisions.
+
 Keep this series local while CodeQL default setup is configured. Resume
 from the [parity handoff](../../docs/parity/CONTINUATION.md) and review
 [pending cases](../../docs/ci/PENDING-VALIDATIONS.md) on the selected SHA.
@@ -33,7 +37,7 @@ from the [parity handoff](../../docs/parity/CONTINUATION.md) and review
   result follows from source review.
 - **References**. Java `i2p-2.14.1` at
   `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` is the stable comparison.
-  The router openssl review reaches `a45a00000d22be160018bb94393f0770a806f09c`.
+  The router openssl review reaches `27b219d8572f67720a93ba56717786ff85773ae9`.
   [Reference sources](../context/REFERENCES.md) distinguish imports,
   experimental Java work and fixture versions.
 

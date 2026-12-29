@@ -133,6 +133,11 @@ authority, platform sandboxes and compatibility. Never log credentials.
 Inspect [pending validations](.agents/tracking/PENDING-VALIDATIONS.md)
 before attributing any evidence to a revision.
 
+Trace startup policy through both the daemon and the embedded API.
+Keep the same data-directory lock from before session cleanup through
+the last persistence drain. Review proxy publication and actual socket
+selection together. A local relay fixture cannot establish Java traffic.
+
 ## Stable releases on main
 
 Preserve the working tree. Only the coordinator may perform specifically

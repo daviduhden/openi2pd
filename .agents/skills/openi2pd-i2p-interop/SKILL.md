@@ -13,6 +13,11 @@ and license details.
 
 # openi2pd I2P interoperability
 
+Trace each referral through delayed delivery, duplicate requests and
+tunnel withdrawal. Keep the narrowest direct-route permission. Compare
+the request envelope selected for the floodfill separately from the
+reply-key flag. A SOCKS association cannot prove SSU2 peer interoperability.
+
 ## Activate when
 
 Use this skill for protocol serialization, framing, negotiation, timestamps,

@@ -25,6 +25,21 @@ acknowledgments at the selected gateway. Confirm that a flagged zero
 lookup yields no direct reply. Repeat after tunnel replacement. Record
 the four outcomes independently of the parser tests.
 
+## Exploratory searches and referrals
+
+For INTEROP-0438, compare Java `ExploreJob`, `MessageWrapper` and
+`HandleDatabaseLookupMessageJob` with `RequestedDestination`,
+`WrapForFloodfill` and the native lookup handler. A tunneled request
+names the return gateway and nonzero tunnel ID. Its exclusion list must
+not identify the local router. The recipient's encryption type selects
+the garlic envelope. A zero-tag one-time ElGamal envelope is distinct
+from ECIES and from the optional reply key inside a lookup.
+
+Keep the strictest direct-routing permission on duplicate or deferred
+referrals. Losing a tunnel pair cannot silently switch the search to a
+direct connection. Verify the return route, optional encrypted replies
+and search termination separately with each floodfill implementation.
+
 ## Storage and selection
 
 - RouterInfo and LeaseSet storage enforce canonical artifact names,

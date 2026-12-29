@@ -28,6 +28,22 @@ openi2pd: interoperable transports.
   and peer tests. Session establishment alone gives no evidence about
   relay or hole punching.
 
+## Connecting through a transport proxy
+
+The [SOCKS5 association](https://www.rfc-editor.org/rfc/rfc1928.html#section-6)
+is a local routing choice. It does not change SSU2 framing on the I2P
+network. The TCP control peer, its numeric UDP relay and the I2P peer
+can have different address families. An unspecified bound address uses
+the control peer's address. A domain reply, zero port, fragment, nonzero
+reserved field or unexpected UDP source is refused. Association identity
+expires on TCP close, including queued packets when a later connection
+selects the same relay. A failed setup or disconnect uses delayed retry.
+
+The proxy applies to the selected transport. Confirm that no direct
+listener, address or fallback survives a restart, address change or
+failed handshake. Exercise both directions with a controlled relay.
+Loopback fixtures alone cannot verify reachability from a Java router.
+
 ## Local channels
 
 [SAM and I2CP](clients.md) connect applications to a router. The

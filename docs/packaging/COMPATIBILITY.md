@@ -10,6 +10,12 @@ and update compatibility with explicit static/pending statuses.
 
 # Packaging compatibility matrix
 
+For service upgrades retain the private data root, its `i2pd.lock`
+inode and real `tags` and `destinations` subdirectories. Check service
+ownership, SELinux and AppArmor denials on both fresh and reused
+roots. A redirected child now refuses initialization. See the
+[process contract](../security/process-capabilities.md).
+
 For the Debian and Devuan unstable dependency transition, see the [pending resolver checks](../ci/PENDING-VALIDATIONS.md). No package result is inferred from the source change.
 
 For Windows, verify the compiled manual before counting MSYS2 coverage.

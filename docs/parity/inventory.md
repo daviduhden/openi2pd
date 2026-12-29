@@ -2,7 +2,7 @@
 
 # Feature inventory for the current review
 
-These six entries extend the [project feature table](../FEATURE-PARITY.md).
+These entries extend the [project feature table](../FEATURE-PARITY.md).
 The states apply only to the named operation. See the [Java revision](reference.md)
 and [pending cases](validation.md).
 
@@ -14,6 +14,10 @@ and [pending cases](validation.md).
 | FEAT-0427 | Peers exchange block requests | Rank new pieces locally within file priority | STATICALLY_REVIEWED | INTEROP-0427 NOT_APPLICABLE | TESTS_WRITTEN |
 | FEAT-0428 | Local operator trust policy | Resolve both lists before transport startup | STATICALLY_REVIEWED | INTEROP-0428 NOT_APPLICABLE | TESTS_WRITTEN |
 | FEAT-0429 | TunnelPeerSelector.selectExplicit | Require compatible first hops for destination pools | STATICALLY_REVIEWED | INTEROP-0429 PARTIAL | TESTS_WRITTEN |
+| FEAT-0435 | Local native embedding | Checked lifecycle and explicit configuration through C++, C and Go | STATICALLY_REVIEWED | NOT_APPLICABLE | TESTS_WRITTEN |
+| FEAT-0436 | Local storage policy | Share directory ownership from first cleanup through final persistence | STATICALLY_REVIEWED | NOT_APPLICABLE | TESTS_WRITTEN |
+| FEAT-0437 | RFC 1928, local transport choice | Suppress direct publication, admit IPv4 and IPv6 relays and retire stale associations | STATICALLY_REVIEWED | INTEROP-0437 PARTIAL | TESTS_WRITTEN |
+| FEAT-0438 | ExploreJob, MessageWrapper | Select floodfill envelopes and retain the original referral path restrictions | STATICALLY_REVIEWED | INTEROP-0438 PARTIAL | TESTS_WRITTEN |
 
 SAM and netDb decisions belong to the router. The scheduler needs no
 additional user controls. Only topic import changes the control input.

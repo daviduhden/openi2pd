@@ -523,11 +523,11 @@ so asynchronous lookups complete even when registration is refused.
   neither contract authorizes a borrowed-owner callback after teardown.
 
 
-- SSU2 synchronous sends and receive-side reopen share a socket-object
-  mutex, distinct from callback authority. Keep proxy UDP nonblocking;
-  snapshot relay endpoints before socket admission and never acquire proxy
-  authority from a socket lock. Logs run after unlock. Preserve separate
-  tracking for ordinary raw-owner callbacks and analogous UDP tunnel seams.
+- Keep proxy UDP nonblocking. Publish, withdraw and use the SSU2 relay
+  and socket under the same socket mutex. Take control authority first
+  if both locks are needed. Recheck association identity at completion
+  and queue drain, even when the endpoint bytes match. Send the terminal
+  session ACK before revocation. Keep logging outside socket admission.
 
 
 - A terminal SOCKS method refusal must retire its handshake deadline too.

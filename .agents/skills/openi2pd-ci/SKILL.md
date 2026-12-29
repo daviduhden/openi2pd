@@ -13,6 +13,11 @@ and license details.
 
 # openi2pd manual CI
 
+For the opt-in Linux system compiler lane, inspect both PIE links and
+each named JSON test outcome. A zero exit from the host can bypass Go
+assertions. Keep command guards, negative fixtures and artifact paths
+in sync. Only the supervisor can authorize the selected revision.
+
 Linux requires the separate `validation-supervisor` gate before checkout.
 Check [external rules](../../../docs/ci/SUPERVISOR-APPROVAL.md) and the exact
 `LINUX_VALIDATION_SHA` without authorizing or dispatching a campaign.

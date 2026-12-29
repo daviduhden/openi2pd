@@ -7,6 +7,11 @@ openi2pd: manual validation matrix.
 
 # Manual validation matrix
 
+For changes after the release, use the [individual cases](PENDING-VALIDATIONS.md).
+The Linux system compiler lane must link both the adapter and the test
+binary as PIE. Inspect the argument, configuration and directory lease
+cases individually. A successful link cannot establish host behavior.
+
 Review [approval requirements](SUPERVISOR-APPROVAL.md), [pending cases](PENDING-VALIDATIONS.md)
 and [historical scope](REGRESSION-HISTORY.md) before selecting any jobs.
 

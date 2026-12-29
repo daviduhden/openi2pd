@@ -7,6 +7,12 @@ openi2pd: pending manual validation campaign.
 
 # Pending validations
 
+## VALIDATION-0435 through VALIDATION-0438
+
+The [source and platform matrix](../../docs/ci/PENDING-VALIDATIONS.md)
+covers host entry points, directory contention, SSU2 associations and
+referrals. All require supervisor approval on an exact published revision.
+
 ## VALIDATION-0424 through VALIDATION-0434
 
 Use the [case register](../../docs/ci/PENDING-VALIDATIONS.md) for this group.

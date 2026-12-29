@@ -13,6 +13,11 @@ and license details.
 
 # openi2pd privilege separation
 
+Hold the FS directory lock across daemon fork and final persistence.
+Keep the lock descriptor above worker bootstrap slots. Embedded callers
+share the lock but lack the daemon supervisor. Reject requested worker
+policies before touching storage instead of silently running in process.
+
 ## Activate when
 
 Use this skill for the supervisor/worker model, typed internal messages,

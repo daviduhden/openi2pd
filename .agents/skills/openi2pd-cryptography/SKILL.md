@@ -13,6 +13,11 @@ and license details.
 
 # openi2pd cryptography
 
+When adapting garlic envelopes, select the wrapper from the recipient's
+published key type. Clear temporary key and envelope material on every
+return and exception. Keep one-time wrapping distinct from reply-key
+advertisement and tag registration.
+
 ## Activate when
 
 Use this skill for key handling, signature verification, AEAD/ratchet state,

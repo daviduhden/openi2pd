@@ -13,6 +13,8 @@ development tree. Check the release notes before relying on a new feature.
 | Task | Native interface | Limits |
 |---|---|---|
 | Route I2P messages | C++ daemon, NTCP2 and SSU2 | Provider support determines available cryptographic modes. |
+| Route transports through a proxy | [NTCP2 and SSU2](interoperability/transports.md) | The proxy applies per transport. SSU2 requires a numeric SOCKS5 proxy and a numeric relay. |
+| Embed the native router | C++, checked C entry points and Go | Hold the [data directory](security/process-capabilities.md) exclusively. Worker options require the daemon. |
 | Connect an application | [Proxies and tunnels](user-guide/services.md), SAM, I2CP | Check the specific command, session style and port behavior. |
 | Manage the router | [Terminal](user-guide/terminal-interface.md), command line and [Android](user-guide/android.md) | Java console plugins cannot run in the native interface. |
 | Recover Android defaults | Startup retries incomplete asset installation and preserves existing configuration files | Certificate updates replace files individually. An interrupted update can leave the set incomplete until the next successful start. |

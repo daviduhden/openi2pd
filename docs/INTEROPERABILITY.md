@@ -7,6 +7,10 @@ and license details.
 
 See [version boundaries](interoperability/versions.md) and the [current review](parity/inventory.md) for SAM bounds, discovery paths and destination policy.
 
+Separate the [proxy association](interoperability/transports.md) from
+the Java peer's SSU2 session. For [floodfill requests](interoperability/netdb.md)
+record the request envelope, reply path and actual response on each leg.
+
 | Java reference | Revision |
 |---|---|
 | Current target tag | `i2p-2.14.1` |

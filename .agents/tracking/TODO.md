@@ -10,6 +10,13 @@ Documents project documentation.
 
 # Master TODO
 
+## FEAT-0435 through FEAT-0438
+
+Keep the native embedding host alive on every refusal. Follow lease
+ownership through rollback and restart, trace each association through
+TCP EOF and compare tunneled referral traffic under both floodfill roles.
+See [pending validations](../../docs/ci/PENDING-VALIDATIONS.md).
+
 ## FEAT-0424 through FEAT-0429
 
 Prioritize startup and session rejection, followed by mixed SAM and
