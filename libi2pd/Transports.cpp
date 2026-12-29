@@ -30,7 +30,6 @@
 #include "SSU2OutOfSession.h"
 #include "Config.h"
 #include "Profiling.h"
-#include "HTTP.h"
 #include "Blocklist.h"
 #include "util.h"
 
@@ -239,6 +238,19 @@ namespace transport
 	void Transports::Start (bool enableNTCP2, bool enableSSU2, std::shared_ptr<DatagramTransport> network,
 		std::shared_ptr<StreamTransport> stream)
 	{
+		// Recheck at the point of use as embedders may change options after
+		// Finalize(). Direct transport workers cannot implement a proxy.
+		using i2p::config::RouterTransport;
+		using i2p::config::TransportProxy;
+		const auto tcpProxy = enableNTCP2 ? TransportProxy::Read (RouterTransport::NTCP2) : TransportProxy { };
+		const auto udpProxy = enableSSU2 ? TransportProxy::Read (RouterTransport::SSU2) : TransportProxy { };
+		if (!tcpProxy || !udpProxy
+			|| ((stream || i2p::context.SupportsMesh ()) && tcpProxy->kind != TransportProxy::Kind::Direct)
+			|| (network && udpProxy->kind != TransportProxy::Kind::Direct))
+		{
+			LogPrint (eLogCritical, "Transports: Invalid or incompatible transport proxy configuration");
+			return;
+		}
 		bool expected = false;
 		if (!m_IsRunning.compare_exchange_strong (expected, true, std::memory_order_acq_rel))
 			return; // Start/Stop are single lifecycle calls; never replace a live thread
@@ -292,8 +304,6 @@ namespace transport
 		m_Connectivity.Reset ();
 		m_SelectedNTCP2 = m_SelectedSSU2 = m_SelectedMesh = 0;
 		m_Reused = m_CapacityFallback = m_Saturated = 0;
-		std::string ntcp2proxy;
-		i2p::config::GetOption ("ntcp2.proxy", ntcp2proxy);
 		int ntcp2version = 2, ssu2version = 2;
 #if OPENSSL_PQ
 		i2p::config::GetOption ("ntcp2.version", ntcp2version);
@@ -305,32 +315,24 @@ namespace transport
 		if (ssu2version == 3) ssu2version = 2; // ML-KEM-512 is unavailable
 #endif
 #endif
-		i2p::http::URL proxyurl;
 		// create NTCP2. TODO: move to acceptor
 		if (enableNTCP2 || i2p::context.SupportsMesh ())
 		{
-			// The server must exist independently of proxy configuration. An
-			// invalid or unsupported proxy URL disables the proxy, not NTCP2.
 			m_NTCP2Server = std::make_unique<NTCP2Server> ();
 			m_NTCP2Server->SetStreamTransport (std::move (stream));
 			m_HasNTCP2.store (true, std::memory_order_release);
-			if (!ntcp2proxy.empty () && enableNTCP2)
+			if (tcpProxy->kind != TransportProxy::Kind::Direct)
 			{
-				if (proxyurl.parse (ntcp2proxy))
+				const auto type = tcpProxy->kind == TransportProxy::Kind::Http
+					? NTCP2Server::eHTTPProxy : NTCP2Server::eSocksProxy;
+				if (!m_NTCP2Server->UseProxy (type, tcpProxy->host, tcpProxy->port, tcpProxy->user, tcpProxy->password))
 				{
-					if (proxyurl.schema == "socks" || proxyurl.schema == "http")
-					{
-						NTCP2Server::ProxyType proxytype = NTCP2Server::eSocksProxy;
-						if (proxyurl.schema == "http") proxytype = NTCP2Server::eHTTPProxy;
-						m_NTCP2Server->UseProxy (proxytype, proxyurl.host, proxyurl.port, proxyurl.user, proxyurl.pass);
-						i2p::context.SetStatus (eRouterStatusProxy);
-						if (ipv6) i2p::context.SetStatusV6 (eRouterStatusProxy);
-					}
-					else
-						LogPrint (eLogCritical, "Transports: Unsupported NTCP2 proxy scheme");
+					LogPrint (eLogCritical, "Transports: NTCP2 proxy unavailable");
+					Stop ();
+					return;
 				}
-				else
-					LogPrint (eLogCritical, "Transports: Invalid NTCP2 proxy configuration");
+				i2p::context.SetStatus (eRouterStatusProxy);
+				if (ipv6) i2p::context.SetStatusV6 (eRouterStatusProxy);
 			}
 			m_NTCP2Server->SetVersion (ntcp2version);
 		}
@@ -342,22 +344,16 @@ namespace transport
 			m_SSU2Server->SetNetworkTransport (std::move (network));
 			m_HasSSU2.store (true, std::memory_order_release);
 			m_SSU2Server->SetVersion (ssu2version);
-			std::string ssu2proxy;
-			i2p::config::GetOption ("ssu2.proxy", ssu2proxy);
-			if (!ssu2proxy.empty ())
+			if (udpProxy->kind != TransportProxy::Kind::Direct)
 			{
-				if (proxyurl.parse (ssu2proxy) && proxyurl.schema == "socks")
+				if (!m_SSU2Server->SetProxy (udpProxy->host, udpProxy->port))
 				{
-					if (m_SSU2Server->SetProxy (proxyurl.host, proxyurl.port))
-					{
-						i2p::context.SetStatus (eRouterStatusProxy);
-						if (ipv6) i2p::context.SetStatusV6 (eRouterStatusProxy);
-					}
-					else
-						LogPrint (eLogCritical, "Transports: SSU2 proxy configuration rejected");
+					LogPrint (eLogCritical, "Transports: SSU2 proxy configuration rejected");
+					Stop ();
+					return;
 				}
-				else
-					LogPrint (eLogCritical, "Transports: Invalid SSU2 proxy configuration");
+				i2p::context.SetStatus (eRouterStatusProxy);
+				if (ipv6) i2p::context.SetStatusV6 (eRouterStatusProxy);
 			}
 		}
 
@@ -2358,13 +2354,16 @@ namespace transport
 			}
 		}
 
+		bool ntcp2, ssu2;
+		i2p::config::GetOption ("ntcp2.enabled", ntcp2);
+		i2p::config::GetOption ("ssu2.enabled", ssu2);
 		if (ipv6 && i2p::util::net::GetClearnetIPV6Address ().is_unspecified ())
 		{
 			std::string ntcp2proxy;
 			i2p::config::GetOption ("ntcp2.proxy", ntcp2proxy);
 			std::string ssu2proxy;
 			i2p::config::GetOption ("ssu2.proxy", ssu2proxy);
-			if (ntcp2proxy.empty () && ssu2proxy.empty ())
+			if ((!ntcp2 || ntcp2proxy.empty ()) && (!ssu2 || ssu2proxy.empty ()))
 			{
 				LogPrint (eLogWarning, "Transports: Clearnet ipv6 not found. Disabled");
 				ipv6 = false;
@@ -2380,18 +2379,9 @@ namespace transport
 		i2p::context.SetSupportsV4 (ipv4);
 		i2p::context.SetSupportsMesh (ygg, yggaddr);
 
-		bool ntcp2;
-		i2p::config::GetOption ("ntcp2.enabled", ntcp2);
 		if (ntcp2)
 		{
-			bool published = false;
-			if (!stan) i2p::config::GetOption ("ntcp2.published", published);
-			if (published)
-			{
-				std::string ntcp2proxy;
-				i2p::config::GetOption ("ntcp2.proxy", ntcp2proxy);
-				if (!ntcp2proxy.empty ()) published = false;
-			}
+			const bool published = i2p::config::PublishTransport (i2p::config::RouterTransport::NTCP2);
 			int ntcp2version = 2;
 #if OPENSSL_PQ
 			i2p::config::GetOption ("ntcp2.version", ntcp2version);
@@ -2423,8 +2413,6 @@ namespace transport
 			i2p::context.UpdateNTCP2V6Address (yggaddr);
 			if (!ipv4 && !ipv6) i2p::context.SetStatus (eRouterStatusMesh);
 		}
-		bool ssu2;
-		i2p::config::GetOption ("ssu2.enabled", ssu2);
 		if (ssu2 && i2p::config::IsDefault ("ssu2.enabled") && !ipv4 && !ipv6)
 			ssu2 = false; // don't enable ssu2 for yggdrasil only router
 		if (ssu2)
@@ -2439,12 +2427,8 @@ namespace transport
 			uint16_t ssu2port;
 			i2p::config::GetOption ("ssu2.port", ssu2port);
 			if (!ssu2port && port) ssu2port = port;
-			bool published = false;
-			if (!stan) i2p::config::GetOption ("ssu2.published", published);
-			if (published)
-				i2p::context.PublishSSU2Address (ssu2port, true, ipv4, ipv6, ssu2version); // publish
-			else
-				i2p::context.PublishSSU2Address (ssu2port, false, ipv4, ipv6, ssu2version); // unpublish
+			const bool published = i2p::config::PublishTransport (i2p::config::RouterTransport::SSU2);
+			i2p::context.PublishSSU2Address (ssu2port, published, ipv4, ipv6, ssu2version);
 		}
 		if (stan) i2p::context.SetStatus (eRouterStatusStan);
 	}

@@ -84,7 +84,19 @@ namespace api
 			return;
 		}
 		LogPrint (eLogInfo, "API: Starting Transports");
-		i2p::transport::transports.Start ();
+		bool ntcp2, ssu2;
+		i2p::config::GetOption ("ntcp2.enabled", ntcp2);
+		i2p::config::GetOption ("ssu2.enabled", ssu2);
+		i2p::transport::transports.Start (ntcp2, ssu2);
+		if (!i2p::transport::transports.IsRunning ()
+			|| (!i2p::transport::transports.IsBoundSSU2 () && !i2p::transport::transports.IsBoundNTCP2 ()))
+		{
+			i2p::transport::transports.Stop ();
+			i2p::data::netdb.Stop ();
+			if (!i2p::context.DrainPersistence ()) LogPrint (eLogError, "API: Router persistence failed");
+			i2p::log::Logger ().Stop ();
+			return;
+		}
 		LogPrint (eLogInfo, "API: Starting Tunnels");
 		i2p::tunnel::tunnels.Start ();
 		LogPrint (eLogInfo, "API: Starting Router context");

@@ -156,7 +156,7 @@ ntcp2.published | Advertise the NTCP2 address in RouterInfo (default true).
 ntcp2.port                             | Port to listen for incoming NTCP2 connections (default: auto - port from general section)
 ntcp2.addressv6 | IPv6 address to publish for NTCP2. Leave unset for normal address selection. The registered default is `::`. An explicit setting follows the override path.
 ntcp2.maxsessions                      | Limit on NTCP2 peer identities, including direct and proxied outbound attempts (default 1024, clamped to 1–8192 at startup). The last 5% of slots, rounded down, admit only new outbound identities. An authenticated inbound replacement reuses its identity's slot. Pending incoming handshakes have a separate limit of 512 source prefixes.
-ntcp2.proxy | Optional proxy URL for NTCP2. Use `http://address:port` or `socks://address:port`. Empty by default.
+ntcp2.proxy | Leave empty for direct NTCP2. Use `http://host:port` for CONNECT or `socks://host:port` for SOCKS5. HTTP accepts Basic credentials. SOCKS5 requires a proxy that allows unauthenticated access. A proxy disables direct NTCP2 publication and cannot share its server with Yggdrasil or the direct TCP worker.
 ntcp2.version                          | Protocol version. 2 - standard crypto, 3 - ML-KEM-512, 4 - ML-KEM-768, 5 - ML-KEM-1024 (default: 4 with post-quantum support and 2 without post-quantum support) 
 
 Pending NTCP2 handshake admission uses IPv4 `/32` and ordinary IPv6 `/64`
@@ -172,13 +172,21 @@ ssu2.bytewindow                        | Experimental byte-based congestion cont
 ssu2.maxsessions                       | Limit pending and registered SSU2 sessions across both IP families (default 1024, range 1–8192). The last 5% rounded down are reserved for outbound sessions. Pending promotion uses one slot. Retained sessions count until destruction.
 ssu2.published | Advertise the SSU2 address in RouterInfo (default true).
 ssu2.port                              | Port to listen for incoming SSU2 connections (default: auto - 'port' from general section)
-ssu2.proxy | Optional SOCKS5 proxy URL for SSU2. Use `socks://address:port` with a proxy that supports UDP. Empty by default.
+ssu2.proxy | Leave empty for direct SSU2. Use `socks://127.0.0.1:1080` or another numeric address with a SOCKS5 UDP relay that allows unauthenticated access. Bracket IPv6 addresses. A proxy disables direct SSU2 publication and cannot use the direct UDP worker.
 ssu2.mtu4 | IPv4 maximum transmission unit in bytes. Unsigned 16-bit integer, default 0 for detection.
 ssu2.mtu6 | IPv6 maximum transmission unit in bytes. Unsigned 16-bit integer, default 0 for detection.
 ssu2.firewalled4                       | Set ipv4 network status to Firewalled even if OK (default: false)
 ssu2.firewalled6                       | Set ipv6 network status to Firewalled even if OK (default: false)
 ssu2.version                           | Protocol version. 2 - standard crypto, 3 - ML-KEM-512, 4 - ML-KEM-768 (default: 4 with post-quantum support, 2 without)
     
+
+An invalid proxy for an enabled transport stops startup. Check proxy settings
+before upgrading, especially SOCKS URLs with credentials and SSU2 hostnames.
+Only traffic for the named transport goes through this proxy. Proxy mode also
+affects router-wide peer testing and periodic RouterInfo publication. Review
+the other transport, reseed, time synchronization and UPnP separately.
+Put HTTP Basic credentials in the protected configuration file. Command-line
+proxy options reject URLs with user information, even for disabled transports.
 
 ### Local TUI
 

@@ -370,6 +370,24 @@ struct RouterPersistenceTestAccess
 			assert (router.DrainPersistence ());
 		}
 
+		// A positive reachability event must not restore a proxied
+		// transport's old direct addresses, even before status is Proxy.
+		{
+			RouterContext router;
+			prepare (router);
+			router.SetUnreachable (true, true);
+			assert (config::SetOption ("ssu2.proxy", std::string ("socks://127.0.0.1:1080")));
+			router.SetReachable (true, true);
+			auto & info = router.GetRouterInfo ();
+			assert (!info.GetSSU2V4Address ()->published);
+			assert (!info.GetSSU2V6Address ()->published);
+			assert (config::SetOption ("ssu2.proxy", std::string ()));
+			router.SetReachable (true, true);
+			assert (info.GetSSU2V4Address ()->published);
+			assert (info.GetSSU2V6Address ()->published);
+			assert (router.DrainPersistence ());
+		}
+
 		// Hidden mode and Proxy/Stan statuses preserve their publication
 		// and are not overwritten by the forced override.
 		{

@@ -884,7 +884,8 @@ namespace transport
 		void Connect (std::shared_ptr<NTCP2Session> conn);
 
 		bool UsingProxy () const { return m_ProxyType != eNoProxy; };
-		void UseProxy (ProxyType proxy, const std::string & address, uint16_t port, const std::string & user,
+		/// Resolve before the transport executor starts. Failure must abort startup.
+		[[nodiscard]] bool UseProxy (ProxyType proxy, const std::string & address, uint16_t port, const std::string & user,
 			const std::string & pass);
 
 		/// Install once before startup. A failed worker is terminal.
@@ -959,10 +960,8 @@ namespace transport
 		std::unordered_map<uint64_t, uint64_t> m_HandshakeReplayCacheOutgoing; // outgoing Y -> expiry
 
 		ProxyType m_ProxyType;
-		std::string m_ProxyAddress, m_ProxyAuthorization;
-		uint16_t m_ProxyPort;
-		boost::asio::ip::tcp::resolver m_Resolver;
-		std::unique_ptr<boost::asio::ip::tcp::endpoint> m_ProxyEndpoint;
+		std::string m_ProxyAuthorization;
+		std::optional<boost::asio::ip::tcp::endpoint> m_ProxyEndpoint;
 
 		std::shared_ptr<boost::asio::ip::tcp::endpoint> m_Address4, m_Address6, m_YggdrasilAddress;
 		std::mt19937 m_Rng;

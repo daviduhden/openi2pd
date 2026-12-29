@@ -3059,7 +3059,6 @@ namespace transport
 		: RunnableServiceWithWork ("NTCP2")
 		, m_TerminationTimer (GetService ())
 		, m_ProxyType (eNoProxy)
-		, m_Resolver (GetService ())
 		, m_Rng (i2p::util::GetRngSeed ())
 		, m_EstablisherService (m_Rng ())
 		, m_Version (2)
@@ -3229,19 +3228,13 @@ namespace transport
 			if (UsingProxy ())
 			{
 				ComponentEvent (DiagnosticComponent::NTCP2, eLogInfo, "NTCP2: Using proxy to connect to peers");
-				// TODO: resolve proxy until it is resolved
-				boost::system::error_code e;
-				auto itr = m_Resolver.resolve (m_ProxyAddress, std::to_string (m_ProxyPort), e);
-				if (e)
-					LogPrint (eLogCritical, "NTCP2: Failed to resolve proxy ", e.message ());
-				else
-				{
-					m_ProxyEndpoint.reset (new boost::asio::ip::tcp::endpoint (*itr.begin ()));
-					if (m_ProxyEndpoint) LogPrint (eLogDebug, "NTCP2: m_ProxyEndpoint ", *m_ProxyEndpoint);
-				}
+				// A restored RouterInfo can still contain an old listener.
+				// A proxied server only initiates outbound connections.
+				ScheduleTermination ();
+				m_IsReady = true;
+				return;
 			}
-			else
-				ComponentEvent (DiagnosticComponent::NTCP2, eLogInfo, "NTCP2: Proxy is not used");
+			ComponentEvent (DiagnosticComponent::NTCP2, eLogInfo, "NTCP2: Proxy is not used");
 			// start acceptors
 			auto addresses = context.GetRouterInfo ().GetAddresses ();
 			if (!addresses) return;
@@ -3356,7 +3349,6 @@ namespace transport
 			{
 				LogPrint (eLogError, "NTCP2: shutdown task failed: ", ex.what ());
 			}
-			m_ProxyEndpoint = nullptr;
 		}
 		else
 		{
@@ -3820,13 +3812,26 @@ namespace transport
 			});
 	}
 
-	void NTCP2Server::UseProxy (ProxyType proxytype, const std::string & addr, uint16_t port, const std::string & user,
+	bool NTCP2Server::UseProxy (ProxyType proxytype, const std::string & addr, uint16_t port, const std::string & user,
 		const std::string & pass)
 	{
+		if (IsRunning () || m_Stream || !port || addr.empty ()
+			|| (proxytype != eHTTPProxy && proxytype != eSocksProxy)
+			|| (proxytype == eSocksProxy && (!user.empty () || !pass.empty ())))
+			return false;
+		boost::asio::ip::tcp::resolver resolver (GetService ());
+		boost::system::error_code ec;
+		const auto results = resolver.resolve (addr, std::to_string (port), ec);
+		if (ec || results.empty ()) return false;
+		const auto endpoint = results.begin ()->endpoint ();
+		const auto ip = endpoint.address ();
+		if (ip.is_unspecified () || ip.is_multicast () || (ip.is_v6 () && ip.to_v6 ().is_v4_mapped ())) return false;
+		// The endpoint stays immutable through Stop, including any queued
+		// connection completions that outlive the last active session.
+		m_ProxyEndpoint = endpoint;
 		m_ProxyType = proxytype;
-		m_ProxyAddress = addr;
-		m_ProxyPort = port;
-		if (m_ProxyType == eHTTPProxy) m_ProxyAuthorization = i2p::http::CreateBasicAuthorizationString (user, pass);
+		m_ProxyAuthorization = proxytype == eHTTPProxy ? i2p::http::CreateBasicAuthorizationString (user, pass) : "";
+		return true;
 	}
 
 	void NTCP2Server::HandleProxyConnect (const boost::system::error_code & ecode, std::shared_ptr<NTCP2Session> conn,

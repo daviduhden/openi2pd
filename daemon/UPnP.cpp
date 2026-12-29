@@ -428,6 +428,9 @@ namespace transport
 			if (m_State.load (std::memory_order_acquire) != UPNP_STATE_RUNNING) break;
 			if (address && !address->host.is_v6 () && address->port)
 			{
+				const auto transport = address->IsSSU2 () ? i2p::config::RouterTransport::SSU2
+														  : i2p::config::RouterTransport::NTCP2;
+				if (!i2p::config::PublishTransport (transport)) continue;
 				if (!TryPortMapping (address)) failed = true;
 			}
 		}

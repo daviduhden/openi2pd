@@ -11,9 +11,11 @@
 #include <chrono>
 #include <future>
 #include <memory>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 #include "SSU2.h"
+#include "Config.h"
 #include "Log.h"
 #include "Modern.h"
 #include <string>
@@ -247,6 +249,75 @@ void TestMalformedProxyDiagnostic ()
 	assert (diagnostic.find ("opaque-password") == std::string::npos);
 }
 
+void TestTransportProxyPolicy ()
+{
+	using namespace i2p::config;
+	constexpr auto tcp = RouterTransport::NTCP2;
+	constexpr auto udp = RouterTransport::SSU2;
+	using Kind = TransportProxy::Kind;
+	for (const auto transport : { tcp, udp })
+	{
+		const auto direct = TransportProxy::Parse (transport, "");
+		assert (direct && direct->kind == Kind::Direct);
+		const auto v4 = TransportProxy::Parse (transport, "socks://127.0.0.1:1080");
+		assert (v4 && v4->kind == Kind::Socks && v4->port == 1080 && v4->host == "127.0.0.1");
+		const auto v6 = TransportProxy::Parse (transport, "socks://[::1]:65535/");
+		assert (v6 && v6->kind == Kind::Socks && v6->port == 65535 && v6->host == "::1");
+		for (const auto invalid : { "socks://", "socks://:1080", "127.0.0.1:1080", "socks://127.0.0.1",
+				 "socks://127.0.0.1:0", "socks://[::1]:65536", "socks://[::]:1", "socks://0.0.0.0:1",
+				 "socks://[::1]x:1", "socks://[127.0.0.1]:1", "socks://127.0.0.1:1/path",
+				 "socks://[::ffff:127.0.0.1]:1080", "socks://[ff02::1]:1", "socks://224.0.0.1:1",
+				 "socks://127.0.0.1:1/?flag", "socks://127.0.0.1:1/#", "socks://127.0.0.1:1\n",
+				 "socks://user:pass@127.0.0.1:1", "socks://@127.0.0.1:1", "https://127.0.0.1:1" })
+			assert (!TransportProxy::Parse (transport, invalid));
+		constexpr char embedded[] = "socks://127.0.0.1\0.invalid:1080";
+		assert (!TransportProxy::Parse (transport, std::string_view (embedded, sizeof (embedded) - 1)));
+	}
+	const auto http = TransportProxy::Parse (tcp, "http://example:synthetic@proxy.invalid:3128");
+	assert (http && http->kind == Kind::Http && http->user == "example" && http->password == "synthetic");
+	assert (TransportProxy::Parse (tcp, "socks://localhost:1080"));
+	assert (!TransportProxy::Parse (udp, "socks://localhost:1080"));
+	assert (!TransportProxy::Parse (udp, "http://127.0.0.1:3128"));
+
+	Init ();
+	char program[] = "test-ssu2-proxy-lifecycle";
+	char * argv[] = { program, nullptr };
+	ParseCmdline (1, argv);
+	Finalize ();
+	assert (PublishTransport (tcp) && PublishTransport (udp));
+	assert (SetOption ("ntcp2.proxy", std::string ("http://example:synthetic@proxy.invalid:3128")));
+	assert (!PublishTransport (tcp) && PublishTransport (udp));
+	assert (SetOption ("ssu2.proxy", std::string ("socks://[::1]:1080")));
+	Finalize ();
+	assert (!PublishTransport (tcp) && !PublishTransport (udp));
+	const auto next = TransportProxy::Read (udp);
+	assert (next && next->host == "::1" && next->user.empty () && next->password.empty ());
+
+	const auto rejects = [] ()
+	{
+		try
+		{
+			Finalize ();
+			return false;
+		}
+		catch (const std::invalid_argument & error)
+		{
+			return std::string_view (error.what ()).find ("synthetic") == std::string_view::npos;
+		}
+	};
+	assert (SetOption ("ssu2.proxy", std::string ("socks://synthetic@127.0.0.1:1")));
+	assert (rejects ());
+	assert (SetOption ("ssu2.proxy", std::string ()));
+	assert (SetOption ("meshnets.yggdrasil", true));
+	assert (rejects ());
+	assert (SetOption ("meshnets.yggdrasil", false));
+	assert (SetOption ("ntcp2.proxy", std::string ("socks://synthetic@127.0.0.1:1")));
+	assert (rejects ());
+	assert (SetOption ("ntcp2.proxy", std::string ()));
+	Finalize ();
+	assert (PublishTransport (tcp) && PublishTransport (udp));
+}
+
 int main ()
 {
 	{
@@ -266,4 +337,5 @@ int main ()
 	TestRevocationDrainsAdmission ();
 	TestUndrainedCallbackAfterOwner ();
 	TestMalformedProxyDiagnostic ();
+	TestTransportProxyPolicy ();
 }

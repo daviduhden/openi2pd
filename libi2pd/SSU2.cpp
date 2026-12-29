@@ -112,7 +112,7 @@ namespace transport
 				m_SigningPool = std::make_unique<boost::asio::thread_pool> (1);
 			}
 			i2p::config::GetOption ("ssu2.bytewindow", m_ByteWindow);
-			i2p::config::GetOption ("ssu2.published", m_IsPublished);
+			m_IsPublished = !m_IsThroughProxy && i2p::config::PublishTransport (i2p::config::RouterTransport::SSU2);
 			int sessionLimit = 1024;
 			i2p::config::GetOption ("ssu2.maxsessions", sessionLimit);
 			m_Capacity.Configure (sessionLimit);
@@ -2912,7 +2912,8 @@ namespace transport
 	{
 		boost::system::error_code ecode;
 		auto addr = boost::asio::ip::make_address (address, ecode);
-		if (!ecode && !addr.is_unspecified () && port)
+		if (!ecode && !addr.is_unspecified () && !addr.is_multicast ()
+			&& !(addr.is_v6 () && addr.to_v6 ().is_v4_mapped ()) && port)
 		{
 			m_IsThroughProxy = true;
 			m_ProxyEndpoint.reset (new boost::asio::ip::tcp::endpoint (addr, port));

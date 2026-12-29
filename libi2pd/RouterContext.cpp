@@ -444,19 +444,8 @@ void RouterContext::NewRouterInfo ()
 
 	if ((ntcp2 || ygg) && !m_NTCP2Keys) NewNTCP2Keys ();
 	if (ssu2 && !m_SSU2Keys) NewSSU2Keys ();
-	bool ntcp2Published = false;
-	if (ntcp2)
-	{
-		i2p::config::GetOption ("ntcp2.published", ntcp2Published);
-		if (ntcp2Published)
-		{
-			std::string ntcp2proxy;
-			i2p::config::GetOption ("ntcp2.proxy", ntcp2proxy);
-			if (!ntcp2proxy.empty ()) ntcp2Published = false;
-		}
-	}
-	bool ssu2Published = false;
-	if (ssu2) i2p::config::GetOption ("ssu2.published", ssu2Published);
+	const bool ntcp2Published = i2p::config::PublishTransport (i2p::config::RouterTransport::NTCP2);
+	const bool ssu2Published = i2p::config::PublishTransport (i2p::config::RouterTransport::SSU2);
 	uint8_t caps = 0;
 	if (ipv4)
 	{
@@ -1568,6 +1557,9 @@ void RouterContext::SetReachable (bool v4, bool v6)
 	const bool allowV4 = v4 && !m_ForcedFirewalled4.load (std::memory_order_relaxed);
 	const bool allowV6 = v6 && !m_ForcedFirewalled6.load (std::memory_order_relaxed);
 	if (!allowV4 && !allowV6) return;
+	const bool publishTCP = i2p::config::PublishTransport (i2p::config::RouterTransport::NTCP2);
+	const bool publishUDP = i2p::config::PublishTransport (i2p::config::RouterTransport::SSU2);
+	if (!publishTCP && !publishUDP) return;
 	std::lock_guard<std::mutex> l (m_RouterInfoMutex);
 	// update caps
 	uint8_t caps = m_RouterInfo.GetCaps ();
@@ -1581,10 +1573,8 @@ void RouterContext::SetReachable (bool v4, bool v6)
 	auto addresses = m_RouterInfo.CloneAddresses ();
 	if (addresses)
 	{
-		bool isSSU2Published;
-		i2p::config::GetOption ("ssu2.published", isSSU2Published);
 		for (auto & addr : *addresses)
-			if (addr && addr->ssu && isSSU2Published && ((allowV4 && addr->IsV4 ()) || (allowV6 && addr->IsV6 ())))
+			if (addr && addr->ssu && publishUDP && ((allowV4 && addr->IsV4 ()) || (allowV6 && addr->IsV6 ())))
 			{
 				addr->published = true;
 				UpdateSSU2AddressCapsIntroducer (addr, !m_IsFloodfill.load (std::memory_order_relaxed));
@@ -1596,27 +1586,20 @@ void RouterContext::SetReachable (bool v4, bool v6)
 				addressesUpdated = true;
 			}
 		// publish NTCP2
-		bool ntcp2;
-		i2p::config::GetOption ("ntcp2.enabled", ntcp2);
-		if (ntcp2)
+		if (publishTCP)
 		{
-			bool published;
-			i2p::config::GetOption ("ntcp2.published", published);
-			if (published)
-			{
-				uint16_t ntcp2Port;
-				i2p::config::GetOption ("ntcp2.port", ntcp2Port);
-				if (!ntcp2Port) ntcp2Port = port;
-				int ntcp2version = 2;
+			uint16_t ntcp2Port;
+			i2p::config::GetOption ("ntcp2.port", ntcp2Port);
+			if (!ntcp2Port) ntcp2Port = port;
+			int ntcp2version = 2;
 #if OPENSSL_PQ
-				i2p::config::GetOption ("ntcp2.version", ntcp2version);
+			i2p::config::GetOption ("ntcp2.version", ntcp2version);
 #ifdef LIBRESSL_VERSION_NUMBER
-				if (ntcp2version == 3) ntcp2version = 2; // ML-KEM-512 is unavailable
+			if (ntcp2version == 3) ntcp2version = 2; // ML-KEM-512 is unavailable
 #endif
 #endif
-				addressesUpdated |= PublishNTCP2AddressSnapshotLocked (
-					*addresses, ntcp2Port, true, allowV4, allowV6, false, ntcp2version);
-			}
+			addressesUpdated |= PublishNTCP2AddressSnapshotLocked (
+				*addresses, ntcp2Port, true, allowV4, allowV6, false, ntcp2version);
 		}
 		if (addressesUpdated) m_RouterInfo.InstallAddresses (std::move (addresses));
 	}
@@ -1666,8 +1649,7 @@ void RouterContext::SetSupportsV6 (bool supportsV6)
 				i2p::config::GetOption ("ntcp2.port", ntcp2Port);
 				if (!ntcp2Port) ntcp2Port = port;
 				bool added = false;
-				bool ntcp2Published;
-				i2p::config::GetOption ("ntcp2.published", ntcp2Published);
+				const bool ntcp2Published = i2p::config::PublishTransport (i2p::config::RouterTransport::NTCP2);
 				if (ntcp2Published && !m_ForcedFirewalled6.load (std::memory_order_relaxed))
 				{
 					std::string ntcp2Host;
@@ -1704,8 +1686,7 @@ void RouterContext::SetSupportsV6 (bool supportsV6)
 				i2p::config::GetOption ("ssu2.port", ssu2Port);
 				if (!ssu2Port) ssu2Port = port;
 				bool added = false;
-				bool ssu2Published;
-				i2p::config::GetOption ("ssu2.published", ssu2Published);
+				const bool ssu2Published = i2p::config::PublishTransport (i2p::config::RouterTransport::SSU2);
 				if (ssu2Published && ssu2Port && !m_ForcedFirewalled6.load (std::memory_order_relaxed))
 				{
 					std::string host;
@@ -1775,8 +1756,7 @@ void RouterContext::SetSupportsV4 (bool supportsV4)
 				i2p::config::GetOption ("ntcp2.port", ntcp2Port);
 				if (!ntcp2Port) ntcp2Port = port;
 				bool added = false;
-				bool ntcp2Published;
-				i2p::config::GetOption ("ntcp2.published", ntcp2Published);
+				const bool ntcp2Published = i2p::config::PublishTransport (i2p::config::RouterTransport::NTCP2);
 				if (ntcp2Published && ntcp2Port && !m_ForcedFirewalled4.load (std::memory_order_relaxed))
 				{
 					std::string host;
@@ -1810,8 +1790,7 @@ void RouterContext::SetSupportsV4 (bool supportsV4)
 				i2p::config::GetOption ("ssu2.port", ssu2Port);
 				if (!ssu2Port) ssu2Port = port;
 				bool added = false;
-				bool ssu2Published;
-				i2p::config::GetOption ("ssu2.published", ssu2Published);
+				const bool ssu2Published = i2p::config::PublishTransport (i2p::config::RouterTransport::SSU2);
 				std::string host;
 				i2p::config::GetOption ("host", host);
 				if (ssu2Published && ssu2Port && !m_ForcedFirewalled4.load (std::memory_order_relaxed))
@@ -2075,6 +2054,15 @@ bool RouterContext::Load ()
 	{
 		if (m_RouterSigner || !routerInfo || !expected || routerInfo->IsUnreachable () || !routerInfo->GetIdentity ()
 			|| routerInfo->GetIdentHash () != expected->GetIdentHash ())
+			return false;
+		// Load can sign and persist the restored snapshot before InitTransports
+		// reconciles addresses. Rebuild stale public endpoints and introducers
+		// with the loaded keys if the operator has withdrawn publication.
+		using RI = i2p::data::RouterInfo;
+		if ((routerInfo->IsPublishedOn (RI::eNTCP2V4 | RI::eNTCP2V6)
+				 && !i2p::config::PublishTransport (i2p::config::RouterTransport::NTCP2))
+			|| (routerInfo->IsReachableBy (RI::eSSU2V4 | RI::eSSU2V6)
+				&& !i2p::config::PublishTransport (i2p::config::RouterTransport::SSU2)))
 			return false;
 		std::lock_guard<std::mutex> l (m_RouterInfoMutex);
 		m_RouterInfo.SetRouterIdentity (expected);

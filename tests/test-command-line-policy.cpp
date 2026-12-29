@@ -156,7 +156,8 @@ int main (int argc, char * argv[])
 	}
 
 	// Defaults materialize in the real parser, but are not CLI operands.
-	for (const auto * option : { "--httpproxy.outproxy", "--httpproxy.httpoutproxy", "--httpproxy.connectoutproxy" })
+	for (const auto * option : { "--httpproxy.outproxy", "--httpproxy.httpoutproxy", "--httpproxy.connectoutproxy",
+			 "--ntcp2.proxy", "--ssu2.proxy", "--reseed.proxy", "--socksproxy.outproxy" })
 	{
 		assert (Classify ({ "i2pd", "--help", option, "http://example.i2p" }) == CmdlineOutcome::Help);
 		assert (Classify ({ "i2pd", "--help", option, "http://sentinel@example.i2p" }) == CmdlineOutcome::Proceed);

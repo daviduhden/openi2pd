@@ -26,6 +26,8 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
+#include <boost/asio/ip/address.hpp>
 #if defined(_WIN32)
 // GetStdHandle/GetFileType/SetLastError/WriteFile for the inherited
 // standard-handle informational path; the SDK macros come from the
@@ -41,6 +43,7 @@
 #include "Identity.h"
 #include "Crypto.h"
 #include "Config.h"
+#include "HTTP.h"
 #include "version.h"
 #include "Log.h"
 
@@ -52,6 +55,67 @@ namespace config
 {
 	options_description m_OptionsDesc;
 	variables_map m_Options;
+
+	std::optional<TransportProxy> TransportProxy::Parse (RouterTransport transport, std::string_view value)
+	{
+		if (value.empty ()) return TransportProxy { };
+		// The transport consumes an authority, never a request target. Use
+		// a fresh URL for each transport so optional fields cannot carry over.
+		if (value.find_first_of ("?#\\") != std::string_view::npos
+			|| std::any_of (value.begin (), value.end (),
+				[] (unsigned char ch) { return ch <= 0x20 || ch == 0x7f; }))
+			return std::nullopt;
+		i2p::http::URL url;
+		if (!url.parse (value) || url.host.empty () || !url.port || (!url.path.empty () && url.path != "/"))
+			return std::nullopt;
+		const bool tcp = transport == RouterTransport::NTCP2;
+		const bool http = tcp && url.schema == "http";
+		if (!http && url.schema != "socks") return std::nullopt;
+		// Both SOCKS handshakes offer only the no-authentication method.
+		const auto at = value.find ('@');
+		if (at != std::string_view::npos
+			&& (!http || (url.user.empty () && url.pass.empty ()) || value.rfind ('@') != at))
+			return std::nullopt;
+		if (url.ipv6 && (value.find ("]:") == std::string_view::npos || url.host.find ('%') != std::string::npos))
+			return std::nullopt;
+
+		boost::system::error_code ec;
+		const auto address = boost::asio::ip::make_address (url.host, ec);
+		if (ec)
+		{
+			// Only NTCP2 resolves a proxy hostname. Reject malformed IP
+			// literals rather than giving them to a more permissive resolver.
+			if (!tcp || url.ipv6 || url.host.find_first_not_of ("0123456789.") == std::string::npos
+				|| url.host.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_")
+					!= std::string::npos)
+				return std::nullopt;
+		}
+		else if (address.is_unspecified () || address.is_multicast () || address.is_v6 () != url.ipv6
+			|| (address.is_v6 () && address.to_v6 ().is_v4_mapped ()))
+			return std::nullopt;
+		return TransportProxy { http ? Kind::Http : Kind::Socks, std::move (url.host), std::move (url.user),
+			std::move (url.pass), url.port };
+	}
+
+	std::optional<TransportProxy> TransportProxy::Read (RouterTransport transport)
+	{
+		std::string value;
+		GetOption (transport == RouterTransport::NTCP2 ? "ntcp2.proxy" : "ssu2.proxy", value);
+		return Parse (transport, value);
+	}
+
+	bool PublishTransport (RouterTransport transport)
+	{
+		const bool tcp = transport == RouterTransport::NTCP2;
+		bool enabled, published, stan;
+		GetOption (tcp ? "ntcp2.enabled" : "ssu2.enabled", enabled);
+		GetOption (tcp ? "ntcp2.published" : "ssu2.published", published);
+		GetOption ("stan", stan);
+		if (!enabled || !published || stan) return false;
+		std::string proxy;
+		GetOption (tcp ? "ntcp2.proxy" : "ssu2.proxy", proxy);
+		return proxy.empty ();
+	}
 
 	std::optional<int> ParseBandwidthLimit (std::string_view text) noexcept
 	{
@@ -712,7 +776,8 @@ namespace config
 				const auto found = options.find (secret);
 				if (found != options.end () && !found->second.defaulted ()) return true;
 			}
-			for (const char * key : { "httpproxy.outproxy", "httpproxy.httpoutproxy", "httpproxy.connectoutproxy" })
+			for (const char * key : { "httpproxy.outproxy", "httpproxy.httpoutproxy", "httpproxy.connectoutproxy",
+					 "ntcp2.proxy", "ssu2.proxy", "reseed.proxy", "socksproxy.outproxy" })
 			{
 				const auto found = options.find (key);
 				if (found != options.end () && !found->second.defaulted ()
@@ -986,6 +1051,18 @@ namespace config
 	void Finalize ()
 	{
 		notify (m_Options);
+		bool enabled;
+		if (GetOption ("ntcp2.enabled", enabled) && enabled)
+		{
+			const auto proxy = TransportProxy::Read (RouterTransport::NTCP2);
+			if (!proxy)
+				throw std::invalid_argument ("Invalid NTCP2 proxy. Use http://host:port or socks://host:port.");
+			bool mesh;
+			if (proxy->kind != TransportProxy::Kind::Direct && GetOption ("meshnets.yggdrasil", mesh) && mesh)
+				throw std::invalid_argument ("The NTCP2 proxy cannot serve direct Yggdrasil connections.");
+		}
+		if (GetOption ("ssu2.enabled", enabled) && enabled && !TransportProxy::Read (RouterTransport::SSU2))
+			throw std::invalid_argument ("Invalid SSU2 proxy. Use socks://numeric-address:port.");
 		bool verify = true;
 		if (GetOption ("reseed.verify", verify) && !verify)
 			throw std::invalid_argument ("SU3 verification is mandatory. Remove reseed.verify or set it to true.");

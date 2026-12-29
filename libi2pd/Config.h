@@ -43,6 +43,34 @@ namespace config
 	/// are handled separately. Reject sub-unit and oversized rates.
 	std::optional<int> ParseBandwidthLimit (std::string_view text) noexcept;
 
+	enum class RouterTransport
+	{
+		NTCP2,
+		SSU2
+	};
+
+	/// An empty option explicitly selects direct transport. An invalid
+	/// option produces no plan and must stop startup before any traffic.
+	struct TransportProxy
+	{
+		enum class Kind
+		{
+			Direct,
+			Socks,
+			Http
+		};
+		Kind kind = Kind::Direct;
+		std::string host, user, password;
+		std::uint16_t port = 0;
+
+		static std::optional<TransportProxy> Parse (RouterTransport transport, std::string_view value);
+		static std::optional<TransportProxy> Read (RouterTransport transport);
+	};
+
+	/// Apply the same effective publication policy on initial creation,
+	/// address changes and recovery from a firewalled state.
+	bool PublishTransport (RouterTransport transport);
+
 	/// Bounds for addressbook.updateintervalhours, in hours.
 	inline constexpr int ADDRESSBOOK_UPDATE_INTERVAL_HOURS_MIN = 1;
 	inline constexpr int ADDRESSBOOK_UPDATE_INTERVAL_HOURS_MAX = 168;
@@ -156,7 +184,8 @@ namespace config
 
 	/*
 	 * @brief Notify option consumers and enforce startup policy.
-	 * @throws std::invalid_argument if SU3 verification is disabled.
+	 * @throws std::invalid_argument for an invalid transport proxy, a
+	 * disabled SU3 verifier or an out-of-range subscription interval.
 	 */
 	void Finalize ();
 
