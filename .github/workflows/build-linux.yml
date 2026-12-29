@@ -128,7 +128,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export CGO_ENABLED=1 GO111MODULE=off GOPROXY=off
+          export CGO_ENABLED=1 GO111MODULE=on GOPROXY=off GOWORK=off
           case "$FLOOR_COMPILER" in
             gcc-13) export CC=/usr/bin/gcc-13 CXX=/usr/bin/g++-13 ;;
             clang-17)
@@ -139,8 +139,8 @@ jobs:
             *) exit 1 ;;
           esac
           export CGO_LDFLAGS="-L$PWD/build-floor"
-          go build -ldflags="-linkmode=external -extldflags=-Wl,--require-defined=C_RunPeerTest" \
-            -o build-floor/adapter-link tests/cgo/main.go
+          go build -mod=readonly -ldflags="-linkmode=external -extldflags=-Wl,--require-defined=C_RunPeerTest" \
+            -o build-floor/adapter-link ./tests/cgo
       - name: Upload distribution toolchain evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

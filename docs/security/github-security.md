@@ -24,8 +24,9 @@ without a local commit.
 
 The project contains C++23, Java 25, AIDL, Android XML, Gradle, Perl, POSIX
 shell, CMake, Docker, and packaging/service definitions. There are no
-JavaScript, Python, Rust, Go module, .NET or Composer manifests. The only Go
-file is unwired legacy wrapper code with no `go.mod`; Ruby is limited to the
+JavaScript, Python, Rust, .NET or Composer manifests. The root Go module
+contains the cgo adapter and its link check with no third-party Go modules.
+Ruby is limited to the
 Homebrew formula (`contrib/homebrew/Formula/openi2pd.rb`).
 
 | Surface | Files | GitHub coverage | Notes |
@@ -170,8 +171,8 @@ deliberately after reviewing the current CodeQL configurations:
 2. Add a manual-only advanced workflow using SHA-pinned `github/codeql-action`
    steps and explicit C/C++ and Java build commands (the CMake entry point is
    `build/CMakeLists.txt`; Android requires JDK 25, SDK 37, NDK and vcpkg).
-3. Keep `language: actions`, `go` and `ruby` only if valuable; the Go file
-   is unwired and Ruby is limited to the Homebrew formula.
+3. Check extraction of the Go adapter and its consumer separately from
+   the Linux SWIG link. Ruby coverage is limited to the Homebrew formula.
 4. Do not add Python setup or Python commands to workflows: the repository's
    compile-free policy rejects Python in workflow text.
 5. Update `tools/scripts/check-workflows.pl` and the CI skill contracts before

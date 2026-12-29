@@ -16,7 +16,8 @@ before applying a result to another configuration.
 ## Build and test lanes
 
 After 4.2.0, the Linux `linux_floor_toolchains` option also links
-`tests/cgo/main.go` with SWIG and the just-built core. The link requires
+`tests/cgo/main.go` with SWIG and the just-built core. Build the package
+from the root module with the module proxy disabled. The link requires
 `C_RunPeerTest` without executing it. For external Linux builds, set
 `CGO_LDFLAGS` to include the archive directory with `-L`.
 The historical results below predate this check.

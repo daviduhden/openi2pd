@@ -4,6 +4,6 @@
 // Link the generated bindings without starting a router.
 package main
 
-import _ "../../libi2pd_wrapper"
+import _ "github.com/daviduhden/openi2pd/libi2pd_wrapper"
 
 func main() {}
