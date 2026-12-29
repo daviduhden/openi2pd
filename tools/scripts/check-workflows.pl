@@ -949,12 +949,26 @@ sub floor_adapter_errors {
     $link =~ s/\\\n[ \t]*/ /gx;
     my ($command) = $link =~ /^[ \t]*(go[ ]build[ ].*)$/mx;
     my @errors;
-    for my $flag (qw(-buildvcs=false -mod=readonly -linkmode=external
-        --require-defined=C_RunPeerTest ./tests/cgo))
+    for my $flag (
+        qw(-buildmode=pie -buildvcs=false -mod=readonly -linkmode=external ./tests/cgo),
+        '-extldflags=-Wl,-z,text,--require-defined=C_RunPeerTest' )
     {
         push @errors, "build-linux.yml: cgo link missing $flag"
           unless defined $command
           && $command =~ /[\s",]\Q$flag\E(?:[\s"]|\z)/x;
+    }
+    my ($test) = $link =~ /^[ \t]*(go[ ]test[ ].*)$/mx;
+    for my $flag (
+        qw(-buildmode=pie -buildvcs=false -mod=readonly -count=1 -json -linkmode=external ./libi2pd_wrapper),
+        '-extldflags=-Wl,-z,text' )
+    {
+        push @errors, "build-linux.yml: cgo test missing $flag"
+          unless defined $test && $test =~ /[\s"]\Q$flag\E(?:[\s"]|\z)/x;
+    }
+    for my $evidence (qw(floor-adapter-link.log floor-adapter-test.jsonl)) {
+        push @errors, "build-linux.yml: missing cgo evidence $evidence"
+          unless $link =~ /[|][ ]tee[ ]\Q$evidence\E[ \t]*$/mx
+          && $upload =~ /^[ \t]*\Q$evidence\E[ \t]*$/mx;
     }
     my $sha_printf = qr/printf[ ]'%s\\n'[ ]"\$GITHUB_SHA"/x;
     my $sha_output = qr/[ ]>[ ]floor-source\.sha/x;

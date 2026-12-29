@@ -156,8 +156,15 @@ jobs:
           export CGO_LDFLAGS="-L$PWD/build-floor"
           # This link-only executable is never shipped. The evidence records
           # the dispatch SHA so Go need not inspect Git in the mounted checkout.
-          go build -buildvcs=false -mod=readonly -ldflags="-linkmode=external -extldflags=-Wl,--require-defined=C_RunPeerTest" \
-            -o build-floor/adapter-link ./tests/cgo
+          # Compile Go for the same PIE model as the external linker. Reject
+          # text relocations in either executable, including Go metadata.
+          go build -buildmode=pie -buildvcs=false -mod=readonly \
+            -ldflags="-linkmode=external -extldflags=-Wl,-z,text,--require-defined=C_RunPeerTest" \
+            -o build-floor/adapter-link ./tests/cgo 2>&1 | tee floor-adapter-link.log
+          # The test package exercises only rejected initialization requests.
+          go test -buildmode=pie -buildvcs=false -mod=readonly -count=1 -json \
+            -ldflags="-linkmode=external -extldflags=-Wl,-z,text" \
+            ./libi2pd_wrapper | tee floor-adapter-test.jsonl
       - name: Upload distribution toolchain evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -168,6 +175,8 @@ jobs:
             floor-packages.tsv
             floor-configure.log
             floor-build.log
+            floor-adapter-link.log
+            floor-adapter-test.jsonl
             floor-ctest.xml
             floor-root-Testing
             build-floor/Testing

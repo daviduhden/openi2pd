@@ -819,8 +819,10 @@ sub linux_floor_workflow_fixtures {
         qr/must[ ]stay[ ]gated[ ]on[ ]inputs\.linux_floor_toolchains/x,
         'diagnostic identifies the distribution toolchain gate'
     );
-    for my $token ( '-buildvcs=false', '--require-defined=C_RunPeerTest',
-        'floor-source.sha' )
+    for my $token (
+        '-buildvcs=false', '-buildmode=pie', '-z,text',
+        '--require-defined=C_RunPeerTest', './libi2pd_wrapper',
+        'floor-source.sha', 'floor-adapter-link.log', 'floor-adapter-test.jsonl' )
     {
         my $changed = $floor_workflow_source;
         ok( $changed =~ s/\Q$token\E//x, "remove $token from floor fixture" );
