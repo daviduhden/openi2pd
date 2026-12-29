@@ -29,7 +29,6 @@
 #include <signal.h>
 #ifndef _WIN32
 #include <fcntl.h>
-#include <sys/file.h>
 #include <sys/stat.h>
 #include <pthread.h>
 #include <unistd.h>
@@ -137,60 +136,7 @@ namespace util
 	}
 #endif
 
-	// Initialization writes router keys before the Unix PID file
-	// exists. Hold a separate lock across initialization, any daemon
-	// fork and final persistence. Never unlink the shared lock inode.
-	class DataDirectoryLock final
-	{
-	public:
-		DataDirectoryLock () = default;
-		DataDirectoryLock (const DataDirectoryLock &) = delete;
-		DataDirectoryLock & operator= (const DataDirectoryLock &) = delete;
-		~DataDirectoryLock ()
-		{
-#ifdef _WIN32
-			if (m_Handle != INVALID_HANDLE_VALUE) CloseHandle (m_Handle);
-#else
-			if (m_Fd >= 0) close (m_Fd);
-#endif
-		}
-
-		// One attempt per guard. Failed admission is terminal.
-		bool Acquire ()
-		{
-			const std::filesystem::path path (i2p::fs::DataDirPath ("i2pd.lock"));
-#ifdef _WIN32
-			m_Handle = CreateFileW (path.c_str (), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
-				FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-			BY_HANDLE_FILE_INFORMATION info { };
-			return m_Handle != INVALID_HANDLE_VALUE && GetFileType (m_Handle) == FILE_TYPE_DISK
-				&& GetFileInformationByHandle (m_Handle, &info) && info.nNumberOfLinks == 1
-				&& !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
-				&& !info.nFileSizeHigh && !info.nFileSizeLow;
-#else
-			m_Fd = open (path.c_str (), O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY, 0600);
-			if (m_Fd < 0) return false;
-			if (m_Fd < 6)
-			{
-				const int reserved = m_Fd;
-				m_Fd = fcntl (reserved, F_DUPFD_CLOEXEC, 6);
-				close (reserved);
-				if (m_Fd < 0) return false;
-			}
-			struct stat st { }, named { };
-			return fstat (m_Fd, &st) == 0 && S_ISREG (st.st_mode) && st.st_uid == geteuid () && st.st_nlink == 1
-				&& st.st_size == 0 && flock (m_Fd, LOCK_EX | LOCK_NB) == 0 && lstat (path.c_str (), &named) == 0
-				&& named.st_nlink == 1 && st.st_dev == named.st_dev && st.st_ino == named.st_ino;
-#endif
-		}
-
-	private:
-#ifdef _WIN32
-		HANDLE m_Handle = INVALID_HANDLE_VALUE;
-#else
-		int m_Fd = -1;
-#endif
-	};
+	using i2p::fs::DataDirectoryLock;
 
 	// Startup owns the decision to retain local traffic history.
 	// Keep storage waits off network, UI and watchdog threads.
@@ -1804,7 +1750,6 @@ namespace util
 		if (!i2p::fs::GetDataDir ().empty ())
 			i2p::fs::DetectDataDir (std::filesystem::absolute (i2p::fs::GetDataDir ()).string (), IsService ());
 #endif
-		i2p::fs::Init ();
 #endif
 
 		datadir = i2p::fs::GetDataDir ();
@@ -1844,7 +1789,6 @@ namespace util
 		i2p::fs::DetectDataDir (configuredDataDir, IsService ());
 		i2p::fs::DetectDataDir (AbsolutePath (i2p::fs::GetDataDir ()), IsService ());
 		datadir = i2p::fs::GetDataDir ();
-		i2p::fs::Init ();
 		i2p::config::SetOption ("conf", AbsolutePath (config));
 		for (const char * option :
 			{ "tunconf", "tunnelsdir", "certsdir", "logfile", "pidfile", "reseed.file", "reseed.zipfile",
@@ -1861,6 +1805,9 @@ namespace util
 			std::cerr << "Daemon: Data directory lock unavailable" << std::endl;
 			return false;
 		}
+		// Init may remove expired garlic tags. Only the directory owner
+		// may do that, including during simultaneous first startup.
+		if (!i2p::fs::Init ()) return false;
 		if (!i2p::data::LoadRegionPolicy ())
 		{
 			LogPrint (eLogCritical, "Daemon: Invalid offline region policy");

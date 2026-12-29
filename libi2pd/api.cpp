@@ -12,6 +12,8 @@
  *
  */
 
+#include <filesystem>
+#include <memory>
 #include <string>
 #include <map>
 #include <stdexcept>
@@ -33,8 +35,14 @@ namespace i2p
 {
 namespace api
 {
+	// The embedding host serializes lifecycle calls. The C wrapper also
+	// enforces that requirement when callbacks reenter the host.
+	static std::unique_ptr<i2p::fs::DataDirectoryLock> directoryLock;
+	static bool servicesAdmitted = false;
+
 	void InitI2P (int argc, char * argv[], const char * appName)
 	{
+		if (directoryLock) throw std::logic_error ("API: router already initialized");
 		if (!appName || !*appName || argc < 0 || (argc && !argv))
 			throw std::invalid_argument ("API: invalid initialization arguments");
 		const std::string_view name (appName);
@@ -56,6 +64,9 @@ namespace api
 
 		i2p::fs::SetAppName (appName);
 		i2p::fs::DetectDataDir (datadir, false);
+		i2p::fs::DetectDataDir (std::filesystem::absolute (i2p::fs::GetDataDir ()).string (), false);
+		auto guard = std::make_unique<i2p::fs::DataDirectoryLock> ();
+		if (!guard->Acquire ()) throw std::runtime_error ("API: data directory lock unavailable");
 		if (!i2p::fs::Init ()) throw std::runtime_error ("API: data directory unavailable");
 		std::string certsdir;
 		i2p::config::GetOption ("certsdir", certsdir);
@@ -80,6 +91,7 @@ namespace api
 		try
 		{
 			i2p::context.Init ();
+			directoryLock = std::move (guard);
 		}
 		catch (...)
 		{
@@ -91,10 +103,13 @@ namespace api
 
 	void TerminateI2P ()
 	{
+		if (!directoryLock || servicesAdmitted)
+			throw std::logic_error ("API: expected an initialized router with stopped services");
 		// Init alone queues the initial signed descriptor. Keep the current
 		// configuration and data directory authoritative until it is durable.
 		if (!i2p::context.DrainPersistence ()) throw std::runtime_error ("API: router persistence failed");
 		i2p::crypto::TerminateCrypto ();
+		directoryLock.reset ();
 	}
 
 	static void StopLogging ()
@@ -112,7 +127,7 @@ namespace api
 	bool TryStartI2P (std::shared_ptr<std::ostream> logStream)
 	try
 	{
-		if (!i2p::log::Logger ().ResetDestination ()) return false;
+		if (!directoryLock || servicesAdmitted || !i2p::log::Logger ().ResetDestination ()) return false;
 		if (logStream)
 		{
 			if (!*logStream) return false;
@@ -120,6 +135,7 @@ namespace api
 		}
 		else if (!i2p::log::Logger ().TrySendTo (i2p::fs::DataDirPath (i2p::fs::GetAppName () + ".log")))
 			return false;
+		servicesAdmitted = true;
 		i2p::log::Logger ().Start ();
 		i2p::transport::InitTransports ();
 		LogPrint (eLogInfo, "API: Starting NetDB");
@@ -127,6 +143,7 @@ namespace api
 		{
 			if (!i2p::context.DrainPersistence ()) LogPrint (eLogError, "API: Router persistence failed");
 			StopLogging ();
+			servicesAdmitted = false;
 			return false;
 		}
 		LogPrint (eLogInfo, "API: Starting Transports");
@@ -141,6 +158,7 @@ namespace api
 			i2p::data::netdb.Stop ();
 			if (!i2p::context.DrainPersistence ()) LogPrint (eLogError, "API: Router persistence failed");
 			StopLogging ();
+			servicesAdmitted = false;
 			return false;
 		}
 		LogPrint (eLogInfo, "API: Starting Tunnels");
@@ -159,6 +177,7 @@ namespace api
 
 	void StopI2P ()
 	{
+		if (!servicesAdmitted) return;
 		LogPrint (eLogInfo, "API: Shutting down");
 		LogPrint (eLogInfo, "API: Stopping Router context");
 		i2p::context.Stop ();
@@ -171,6 +190,7 @@ namespace api
 		const bool persisted = i2p::context.DrainPersistence ();
 		StopLogging ();
 		if (!persisted) throw std::runtime_error ("API: router persistence failed");
+		servicesAdmitted = false;
 	}
 
 	void RunPeerTest ()

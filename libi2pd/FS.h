@@ -30,6 +30,28 @@ namespace fs
 {
 	extern std::string dirSep;
 
+	/// Hold the same data-directory lease for daemon and embedded routers.
+	/// Acquire once, after path selection and before Init or any identity
+	/// access. Keep it through the final persistence drain. Never unlink
+	/// the shared lock inode, even on a failed launch.
+	class DataDirectoryLock final
+	{
+	public:
+		DataDirectoryLock () = default;
+		DataDirectoryLock (const DataDirectoryLock &) = delete;
+		DataDirectoryLock & operator= (const DataDirectoryLock &) = delete;
+		~DataDirectoryLock ();
+		[[nodiscard]] bool Acquire ();
+
+	private:
+		bool m_Attempted = false;
+#ifdef _WIN32
+		void * m_Handle = nullptr;
+#else
+		int m_Fd = -1;
+#endif
+	};
+
 	/// Read a single-link regular file in a trusted, exclusive data
 	/// directory. Zero means absent. Unsafe paths, empty files, I/O
 	/// errors and sizes outside the caller's 1..65536 byte capacity
@@ -161,7 +183,8 @@ namespace fs
 	void SetCertsDir (const std::string & cmdline_certsdir);
 
 	/*
-	 * @brief Create subdirectories inside datadir
+	 * @brief Create private subdirectories under an exclusively held root.
+	 * @return False for a missing root, failed creation or a redirected child.
 	 */
 	bool Init ();
 

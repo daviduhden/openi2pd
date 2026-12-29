@@ -392,7 +392,8 @@ sub check_directory_guard {
     require_refusal( 'occupied', 30,
         'Daemon: Data directory lock unavailable' );
     die "directory contention did not block initialization\n"
-      if -e $keys || -l $keys || -e $pidfile || -l $pidfile;
+      if -e $keys || -l $keys || -e $pidfile || -l $pidfile
+      || -e "$data/destinations" || -e "$data/tags";
     close $owner or die "cannot release directory guard\n";
     return;
 }

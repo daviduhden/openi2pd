@@ -21,8 +21,10 @@ namespace i2p::api
 /// zero arguments or a vector starting with the host's program name.
 /// Errors throw. Host help and version flags never terminate the process.
 /// Only an explicit --conf selects a file. Worker options require the daemon.
+/// Serialize lifecycle calls. Init takes the daemon's exclusive directory
+/// lock before touching session state. Stop keeps it for a possible restart.
 void InitI2P (int argc, char * argv[], const char * appName);
-/// Release process-wide crypto state. Stop router services and
+/// Release process-wide crypto state and the directory lock. Stop router services and
 /// destroy destinations first. Failure to drain pending writes throws.
 /// Retry termination before changing directories or reinitializing.
 void TerminateI2P ();

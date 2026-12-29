@@ -33,6 +33,7 @@
 #include <codecvt>
 #else
 #include <fcntl.h>
+#include <sys/file.h>
 #include <unistd.h>
 #endif
 
@@ -50,6 +51,52 @@ namespace i2p
 namespace fs
 {
 	static std::mutex g_AtomicWriteMutex;
+
+	DataDirectoryLock::~DataDirectoryLock ()
+	{
+#ifdef _WIN32
+		if (m_Handle && m_Handle != INVALID_HANDLE_VALUE) CloseHandle (m_Handle);
+#else
+		if (m_Fd >= 0) close (m_Fd);
+#endif
+	}
+
+	bool DataDirectoryLock::Acquire ()
+	{
+		if (m_Attempted) return false;
+		m_Attempted = true;
+		const fs_lib::path root (GetDataDir ());
+		if (root.empty ()) return false;
+		const auto path = root / "i2pd.lock";
+#ifdef _WIN32
+		std::error_code error;
+		fs_lib::create_directory (root, error);
+		if (error) return false;
+		m_Handle = CreateFileW (path.c_str (), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+			FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+		BY_HANDLE_FILE_INFORMATION info { };
+		return m_Handle != INVALID_HANDLE_VALUE && GetFileType (m_Handle) == FILE_TYPE_DISK
+			&& GetFileInformationByHandle (m_Handle, &info) && info.nNumberOfLinks == 1
+			&& !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
+			&& !info.nFileSizeHigh && !info.nFileSizeLow;
+#else
+		if (mkdir (root.c_str (), 0700) && errno != EEXIST) return false;
+		m_Fd = open (path.c_str (), O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY, 0600);
+		if (m_Fd < 0) return false;
+		// The daemon reserves low descriptors for startup and worker IPC.
+		if (m_Fd < 6)
+		{
+			const int reserved = m_Fd;
+			m_Fd = fcntl (reserved, F_DUPFD_CLOEXEC, 6);
+			close (reserved);
+			if (m_Fd < 0) return false;
+		}
+		struct stat st { }, named { };
+		return fstat (m_Fd, &st) == 0 && S_ISREG (st.st_mode) && st.st_uid == geteuid () && st.st_nlink == 1
+			&& st.st_size == 0 && flock (m_Fd, LOCK_EX | LOCK_NB) == 0 && lstat (path.c_str (), &named) == 0
+			&& named.st_nlink == 1 && st.st_dev == named.st_dev && st.st_ino == named.st_ino;
+#endif
+	}
 
 	size_t ReadRouterKeyFile (const fs_lib::path & path, std::span<uint8_t> buffer)
 	{
@@ -319,17 +366,26 @@ namespace fs
 
 	bool Init ()
 	{
-		if (!fs_lib::exists (dataDir)) fs_lib::create_directory (dataDir);
-
-		std::string destinations = DataDirPath ("destinations");
-		if (!fs_lib::exists (destinations)) fs_lib::create_directory (destinations);
-
-		std::string tags = DataDirPath ("tags");
-		if (!fs_lib::exists (tags))
-			fs_lib::create_directory (tags);
-		else
-			i2p::garlic::CleanUpTagsFiles ();
-
+		// The root is chosen by the operator. Its two private children
+		// must be directories before cleanup traverses any existing tags.
+		const auto ensurePrivateChild = [] (const fs_lib::path & child)
+		{
+#ifdef _WIN32
+			std::error_code ec;
+			fs_lib::create_directory (child, ec);
+			if (ec) return false;
+			const auto attributes = GetFileAttributesW (child.c_str ());
+			return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)
+				&& !(attributes & FILE_ATTRIBUTE_REPARSE_POINT);
+#else
+			if (mkdir (child.c_str (), 0700) && errno != EEXIST) return false;
+			struct stat st { };
+			return lstat (child.c_str (), &st) == 0 && S_ISDIR (st.st_mode);
+#endif
+		};
+		if (!ensurePrivateChild (DataDirPath ("destinations")) || !ensurePrivateChild (DataDirPath ("tags")))
+			return false;
+		i2p::garlic::CleanUpTagsFiles ();
 		return true;
 	}
 
