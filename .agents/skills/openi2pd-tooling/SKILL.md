@@ -590,6 +590,10 @@ a false positive. This checker does not resolve C++ symbol tables.
 
 ## Prepare for CI
 
+Parenthesize adjacent Perl list operators in diagnostic lists. Check
+HTML and Markdown labels separately and count only present allowlisted
+pages outside navigation in the maintenance fixtures.
+
 - Keep `tools-inventory`, `tools-smoke`, `tools-regressions`,
   `perl-install-layout`, `test-routerinfo-firewall` and `tools/tests/*.t`
   coherent.

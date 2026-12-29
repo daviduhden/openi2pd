@@ -68,13 +68,19 @@ my %allowed = map { $_ => 1 } qw(
   devs/building/haikuos.md
 );
 my @unlisted;
+my $allowlisted = 0;
 find(
     {
         no_chdir => 1,
         wanted   => sub {
             return unless -f $_ && / \.md \z /x;
             my $rel = nav_relative($File::Find::name);
-            push @unlisted, $rel unless $navigated{$rel} || $allowed{$rel};
+            return if $navigated{$rel};
+            if ( $allowed{$rel} ) {
+                ++$allowlisted;
+                return;
+            }
+            push @unlisted, $rel;
         },
     },
     $docs
@@ -99,8 +105,8 @@ for my $asset (qw(img/logo.png img/favicon.ico)) {
 
 for my $problem (
     @missing,
-    map { "unlisted Markdown: $_" } @unlisted,
-    map { "HTML documentation remains: $_" } @html
+    ( map { "unlisted Markdown: $_" } @unlisted ),
+    ( map { "HTML documentation remains: $_" } @html )
   )
 {
     print STDERR "$problem\n";
@@ -109,7 +115,7 @@ exit 1 if @missing || @unlisted || @html;
 print "Documentation navigation OK ("
   . scalar(@nav)
   . " entries, "
-  . scalar(@unlisted)
+  . $allowlisted
   . " allowlisted)\n";
 
 =head1 NAME
@@ -134,8 +140,9 @@ exist because F<mkdocs.yml> references them.
 
 =head1 OUTPUT AND EXIT STATUS
 
-One diagnostic per problem on STDERR, followed by a one-line summary on
-STDOUT. Exit 0 when clean, 1 when anything was reported. A missing or
+One diagnostic per problem on STDERR. On success, the summary on STDOUT
+counts navigation entries and pages present only through the allowlist.
+Exit 0 when clean, 1 when anything was reported. A missing or
 unreadable F<mkdocs.yml> aborts through C<die>, so a wrong ROOT cannot be
 mistaken for a clean tree.
 

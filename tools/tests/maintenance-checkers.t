@@ -2733,6 +2733,7 @@ sub documentation_navigation_fixtures {
         "nav:\n  - Home: index.md\n" );
     write_file( File::Spec->catfile( $docs, 'index.md' ),        "# Home\n" );
     write_file( File::Spec->catfile( $docs, 'extra.md' ),        "# Extra\n" );
+    write_file( File::Spec->catfile( $docs, 'README.md' ),       "# Notes\n" );
     write_file( File::Spec->catfile( $docs, 'img', 'logo.png' ), '' );
     write_file( File::Spec->catfile( $docs, 'img', 'favicon.ico' ), '' );
 
@@ -2750,6 +2751,22 @@ sub documentation_navigation_fixtures {
     );
     ( $code, $out ) = run_checker( $nav_checker, $tmp );
     is( $code, 0, 'doc navigation checker accepts a listed page' );
+    like( $out, qr/\(2[ ]entries,[ ]1[ ]allowlisted\)/x,
+        'only present pages outside navigation count as allowlisted' );
+    write_file(
+        File::Spec->catfile( $docs, 'mkdocs.yml' ),
+        "nav:\n  - Home: index.md\n  - Extra: extra.md\n  - Notes: README.md\n"
+    );
+    ( $code, $out ) = run_checker( $nav_checker, $tmp );
+    is( $code, 0, 'allowlisted pages may appear in navigation' );
+    like( $out, qr/\(3[ ]entries,[ ]0[ ]allowlisted\)/x,
+        'a page in navigation is not counted twice' );
+
+    write_file( File::Spec->catfile( $docs, 'old.html' ), '<html></html>' );
+    ( $code, $out ) = run_checker( $nav_checker, $tmp );
+    is( $code, 1, 'doc navigation checker rejects HTML' );
+    like( $out, qr/^HTML[ ]documentation[ ]remains:[ ]old\.html\r?$/mx,
+        'HTML has its own diagnostic without a Markdown prefix' );
     return;
 }
 documentation_navigation_fixtures();
@@ -3942,7 +3959,8 @@ leaves the repository root must be reported as escaping it;
 
 F<tools/scripts/check-doc-nav.pl> must reject a Markdown page that is not in
 the navigation and accept it after it is listed, including a page in a
-nested directory (reported with C</> separators on every platform);
+nested directory (reported with C</> separators on every platform). It
+counts allowlisted pages outside navigation and reports HTML separately;
 
 =item *
 
