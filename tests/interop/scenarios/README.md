@@ -1,0 +1,79 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+-->
+
+# Isolated I2PSnark comparison plans
+
+[snark.tsv](snark.tsv) contains test specifications. All rows are
+`NOT_EXECUTED` and `AWAITING_SUPERVISOR_APPROVAL`. There is no live swarm
+runner here. The [mixed router harness](../README.md) alone cannot establish
+peer interoperability. A supervisor-approved campaign still needs application
+drivers for both clients, reachable tunnels, isolated discovery services,
+peer event counters and platform-specific storage controls.
+
+## Instances and fixtures
+
+The TSV has one header, tab-separated UTF-8 fields and one row per case.
+J means Java I2PSnark from `i2p-2.14.1` at
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. N means native openi2pd.
+A means N on Android with a real test document provider. The arrow points
+from source to sink for the operation under study. For each J>N or N>J
+case, obtain J>J and N>N controls with the same inputs and then swap the
+mixed roles as a separate observation. BOTH requires all four combinations.
+Keep each heterogeneous group and its two homogeneous controls distinct.
+For Android use desktop controls for peer behavior and N>A or A>N as the
+device control. Never attribute SAF behavior to the desktop controls.
+
+Use independent fresh identities, directories, ports and peer caches per
+instance. Deny external egress, Internet DNS, public reseeding, open trackers
+and web seeds. Supply only controlled I2P destinations and local router
+bootstrap material. Default to one private-lab I2P HTTP tracker and no
+DHT or PEX. Enable only the additional discovery paths specified per row.
+Observe attempted as well as completed connections. Any external attempt
+fails the case. Tear down processes, isolated storage and grants after
+collecting redacted evidence, even on timeout.
+
+* S is a synthetic file of 8 MiB plus 37 bytes. Concatenate consecutive
+  unsigned 64-bit big-endian integers beginning at zero and truncate to
+  this length. Each full block then identifies its own position.
+* M splits S in order into `a.bin` (1 MiB plus 7 bytes), `nested/b.bin`
+  (4 MiB) and `nested/c.bin` (remainder). For selection cases use a fixed
+  v1 metainfo fixture with 256 KiB pieces. For creation cases record the
+  creator's actual piece size and ordered file list. Never compare the hashes
+  of two independently created dictionaries as a substitute for import.
+
+## Evidence and verdict
+
+For each trial retain the case and role IDs, both full revisions, platform,
+architecture, compiler, crypto provider and version, topology, sanitized
+configuration, monotonic duration, cause, result and evidence references.
+Record a per-stage deadline before starting. Separate router reachability,
+discovery, metadata, block transfer, storage and control failures. Retain
+synthetic file sizes and digests, piece verification counts, peer-attributed
+byte counters, event order and row-specific evidence. Exclude keys, real
+URIs, private destination records and raw process dumps.
+
+Every positive transfer needs a fresh receiver, nonzero peer-attributed
+payload, completed piece checks and exact selected file bytes against the
+fixture. Require a verified read after reopening files. In social cases also
+transfer S between the peers exchanging the extension. For negative phases
+require an observed triggering event and a positive control before accepting
+absence of a forbidden action. Normalize ephemeral IDs, timestamps and
+ordering of independent events only. Preserve wire fields, data and outcomes.
+
+Use PASS only for a complete trial satisfying every assertion. Record FAIL
+for discrepancies, TIMEOUT for expired deadlines, BLOCKED for missing
+prerequisites, UNSUPPORTED for unavailable capabilities, INFRASTRUCTURE_ERROR
+for broken isolation or tooling and SKIP for explicitly omitted trials.
+None of these latter states establishes compatibility. See the [peer
+limits](../../../docs/interoperability/torrents.md) and [SAF recovery
+contract](../../../docs/torrent/saf-storage.md).
+
+For TEST-4706 also paste a synthetic legacy `maggot://` topic with and
+without a 40-hex suffix. Use a separate controlled DHT with no tracker.
+Cancel the native preview first and require zero discovery attempts.
+Repeat with confirmation and compare the resulting BTIH and payload.
+Reject a malformed suffix on native and record Java's more permissive
+parsing separately. For TEST-4711 distinguish an extension advertisement
+from actual topic disclosure. Java can advertise comments or DHT globally.
