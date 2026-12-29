@@ -213,12 +213,17 @@ namespace data
 		void UnindexRequest (const IdentHash & ident);
 		void ClearRequestIndex ();
 		bool SendNextRequest (std::shared_ptr<RequestedDestination> dest);
-		// Add one exploratory referral if it is non-zero, not already
-		// queued and below MAX_DISCOVERED_ROUTER_HASHES.
-		bool QueueDiscoveredRouter (const IdentHash & router);
+		// The exploratory request retires before deferred RI discovery.
+		// Copy its routing policy without retaining the parent request.
+		struct DiscoveredRouter
+		{
+			IdentHash hash;
+			bool allowDirect;
+		};
+		bool QueueDiscoveredRouter (const IdentHash & router, bool allowDirect);
 
 		void HandleDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg, uint64_t admittedThrough);
-		void RequestRouter (const IdentHash & router);
+		void RequestRouter (const DiscoveredRouter & referral);
 		void RequestDestination (
 			const IdentHash & destination, const RequestedDestination::RequestComplete & requestComplete, bool direct);
 		void Explore (int numDestinations);
@@ -258,7 +263,7 @@ namespace data
 		mutable std::mutex m_LookupIndexMutex;
 		std::unordered_set<IdentHash> m_PendingRouterInfoLookups;
 		RouterMissHistory m_Misses;
-		std::list<IdentHash> m_DiscoveredRouterHashes;
+		std::list<DiscoveredRouter> m_DiscoveredRouterHashes;
 		// Service-thread cursor. Keep hashes only, so replacement
 		// never refreshes a superseded RouterInfo snapshot.
 		std::vector<IdentHash> m_RefreshQueue;

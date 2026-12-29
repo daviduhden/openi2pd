@@ -46,6 +46,20 @@ the four outcomes independently of the parser tests.
 
 ## Lookup state and persistence
 
+Exploratory DatabaseSearchReply referrals keep the originating request's
+permission to contact floodfills directly. An already connected peer may
+receive the exploration directly without granting that permission for
+follow-up RouterInfo lookups. The timer and the next reply both drain
+entries with their own policy. Ordinary referrals still require tunnels.
+This adapts [upstream 10833e5f9](https://github.com/PurpleI2P/i2pd/commit/10833e5f9)
+as a local routing decision. The wire format stays unchanged.
+
+Pending supervisor approval, exercise both drain paths with a Java
+floodfill returning unknown hashes. For tunnel-only discovery, withdraw
+the tunnels before draining and check that no direct lookup replaces
+them. Repeat with an existing connection to the first floodfill.
+The native DSRM correlation fixture covers the queue policy and bounds.
+
 [NetDb.cpp](https://github.com/daviduhden/openi2pd/blob/main/libi2pd/NetDb.cpp) indexes pending LeaseSet lookups
 by identity. Each registration carries a generation and deadline. A
 matching store can complete that generation without canceling a newer

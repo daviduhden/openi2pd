@@ -440,12 +440,17 @@ namespace data
 		return nullptr;
 	}
 
-	bool NetDbRequests::QueueDiscoveredRouter (const IdentHash & router)
+	bool NetDbRequests::QueueDiscoveredRouter (const IdentHash & router, bool allowDirect)
 	{
 		if (router.IsZero ()) return false;
-		if (std::ranges::find (m_DiscoveredRouterHashes, router) != m_DiscoveredRouterHashes.end ()) return false;
+		auto queued = std::ranges::find (m_DiscoveredRouterHashes, router, &DiscoveredRouter::hash);
+		if (queued != m_DiscoveredRouterHashes.end ())
+		{
+			queued->allowDirect = queued->allowDirect && allowDirect;
+			return false;
+		}
 		if (m_DiscoveredRouterHashes.size () >= MAX_DISCOVERED_ROUTER_HASHES) return false;
-		m_DiscoveredRouterHashes.push_back (router);
+		m_DiscoveredRouterHashes.push_back ({ router, allowDirect });
 		return true;
 	}
 
@@ -784,7 +789,7 @@ namespace data
 		if (isExploratory && !m_DiscoveredRouterHashes.empty ())
 		{
 			// request outstanding routers
-			for (auto it : m_DiscoveredRouterHashes) RequestRouter (it);
+			for (const auto & referral : m_DiscoveredRouterHashes) RequestRouter (referral);
 			m_DiscoveredRouterHashes.clear ();
 			++m_DiscoveryEpoch;
 			m_DiscoveredRoutersTimer.cancel ();
@@ -805,8 +810,9 @@ namespace data
 
 			if (isExploratory)
 			{
-				// Postpone request, deduplicated and bounded across replies.
-				QueueDiscoveredRouter (router);
+				// An existing connection may have carried the parent lookup
+				// directly even when new lookups must use tunnels.
+				QueueDiscoveredRouter (router, dest->IsDirect ());
 			}
 			else if (!dest->IsRequestedPeer (router)
 				&& dest->m_Referrals.size () < NETDB_MAX_NUM_SEARCH_REPLY_PEER_HASHES
@@ -846,16 +852,17 @@ namespace data
 			FinishMiss (dest, false);
 	}
 
-	void NetDbRequests::RequestRouter (const IdentHash & router)
+	void NetDbRequests::RequestRouter (const DiscoveredRouter & referral)
 	{
 		if (netdb.PauseDiscovery ()) return;
+		const auto & router = referral.hash;
 		auto r = netdb.FindRouter (router);
 		if (!r || i2p::util::GetMillisecondsSinceEpoch () > r->GetTimestamp () + 3600 * 1000LL)
 		{
 			// router with ident not found or too old (1 hour)
 			LogPrint (eLogDebug, "NetDbReq: Found new/outdated router. Requesting RouterInfo...");
 			if (!IsRouterBanned (router))
-				RequestDestination (router, nullptr, true);
+				RequestDestination (router, nullptr, referral.allowDirect);
 			else
 				LogPrint (eLogDebug, "NetDbReq: Router ", router.ToBase64 (), " is banned. Skipped");
 		}

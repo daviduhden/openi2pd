@@ -201,13 +201,15 @@ struct NetDbRequestTestAccess
 		service->Stop ();
 	}
 
-	static void CheckDiscoveredBounds (const IdentHash & key, const IdentHash & peer)
+	static void CheckDiscoveredBounds (const IdentHash & key, const IdentHash & peer, bool allowDirect)
 	{
 		auto service = std::make_shared<NetDbRequests> ();
 		service->m_Accepting.store (true);
 		auto & io = service->GetIOService ();
-		auto request = service->CreateRequest (key, true, true);
+		auto request = service->CreateRequest (key, true, allowDirect);
 		assert (request && request->CreateRequestMessage (peer));
+		// A connected peer can receive the exploration directly under either policy.
+		assert (request->IsSentDirectly ());
 
 		std::vector<IdentHash> peers;
 		IdentHash zero;
@@ -242,12 +244,14 @@ struct NetDbRequestTestAccess
 		// first 16 entries produce eleven discovered hashes; hashes past the
 		// receiver cap are ignored.
 		assert (service->m_DiscoveredRouterHashes.size () == firstWindowUnique);
+		const auto & queue = service->m_DiscoveredRouterHashes;
 		for (size_t i = 0; i < firstWindowUnique; ++i)
-			assert (std::ranges::find (service->m_DiscoveredRouterHashes, unique[i])
-				!= service->m_DiscoveredRouterHashes.end ());
+		{
+			auto entry = std::ranges::find (queue, unique[i], &NetDbRequests::DiscoveredRouter::hash);
+			assert (entry != queue.end () && entry->allowDirect == allowDirect);
+		}
 		for (size_t i = firstWindowUnique; i < unique.size (); ++i)
-			assert (std::ranges::find (service->m_DiscoveredRouterHashes, unique[i])
-				== service->m_DiscoveredRouterHashes.end ());
+			assert (std::ranges::find (queue, unique[i], &NetDbRequests::DiscoveredRouter::hash) == queue.end ());
 
 		uint32_t next = 0x10000;
 		while (service->m_DiscoveredRouterHashes.size () < MAX_DISCOVERED_ROUTER_HASHES)
@@ -255,12 +259,15 @@ struct NetDbRequestTestAccess
 			IdentHash hash;
 			hash.Fill (0);
 			htobe32buf (hash, next++);
-			assert (service->QueueDiscoveredRouter (hash));
+			assert (service->QueueDiscoveredRouter (hash, true));
 		}
 		IdentHash overflow;
 		overflow.Fill (0xff);
-		assert (!service->QueueDiscoveredRouter (overflow));
-		assert (!service->QueueDiscoveredRouter (unique.front ()));
+		assert (!service->QueueDiscoveredRouter (overflow, false));
+		assert (!service->QueueDiscoveredRouter (unique.front (), false));
+		assert (!service->QueueDiscoveredRouter (unique.front (), true));
+		assert (queue.front ().hash == unique.front () && !queue.front ().allowDirect);
+		assert (queue.back ().allowDirect);
 		assert (service->m_DiscoveredRouterHashes.size () == MAX_DISCOVERED_ROUTER_HASHES);
 		request.reset ();
 		service->Stop ();
@@ -441,7 +448,7 @@ struct NetDbRequestTestAccess
 				++refused;
 			},
 			true);
-		service->m_DiscoveredRouterHashes.push_back (first);
+		assert (service->QueueDiscoveredRouter (first, false));
 		service->ScheduleDiscoveredRoutersRequest ();
 		service->Stop ();
 		assert (refused == 2 && old.expired () && service->m_DiscoveredRouterHashes.empty ());
@@ -626,7 +633,8 @@ int main ()
 		i2p::context.GetIdentHash (), { MakeHash (62), MakeHash (63), MakeHash (64) });
 	i2p::data::NetDbRequestTestAccess::CheckRefresh ();
 	i2p::data::NetDbRequestTestAccess::CheckReferrals (MakeHash (81), MakeHash (82), MakeHash (83), MakeHash (84));
-	i2p::data::NetDbRequestTestAccess::CheckDiscoveredBounds (MakeHash (91), MakeHash (92));
+	i2p::data::NetDbRequestTestAccess::CheckDiscoveredBounds (MakeHash (91), MakeHash (92), true);
+	i2p::data::NetDbRequestTestAccess::CheckDiscoveredBounds (MakeHash (91), MakeHash (92), false);
 	i2p::data::NetDbRequestTestAccess::CheckProfileAttribution ();
 	i2p::data::NetDbRequestTestAccess::CheckDrops (MakeHash (41), MakeHash (42), MakeHash (43));
 	TestDirectExploratoryLookupType ();
