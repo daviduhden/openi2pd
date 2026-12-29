@@ -17,7 +17,7 @@ implies a successful two-way transfer on the development revision.
 
 | Protocol | Native behavior | What to verify with Java |
 |---|---|---|
-| NTCP2 and SSU2 | Session establishment and encrypted transport | Swap initiator and responder, transfer payloads, exercise reconnect and packet loss. |
+| NTCP2 and SSU2 | Session establishment and encrypted transport | Swap initiator and responder, transfer payloads, exercise reconnect and packet loss. Repeat SSU2 traffic after restarting the native service with pending timers. |
 | I2NP and tunnels | Message delivery, forwarding and tunnel builds | Check expiry, renewal and delivery through mixed hops. |
 | netDb | RouterInfo and LeaseSet publication and lookup | Resolve from a cold cache, then refresh. Check complete gzip output in direct and SSU2 RouterInfo delivery. Meta entries do not provide ordinary client delivery. |
 | SAM and I2CP | Client sessions and destination lookup | Exercise each session style, result code and port mapping with the same client. |

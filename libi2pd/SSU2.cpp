@@ -112,13 +112,14 @@ namespace transport
 				m_SigningPool = std::make_unique<boost::asio::thread_pool> (1);
 			}
 			i2p::config::GetOption ("ssu2.bytewindow", m_ByteWindow);
-			StartIOService ();
 			i2p::config::GetOption ("ssu2.published", m_IsPublished);
 			int sessionLimit = 1024;
 			i2p::config::GetOption ("ssu2.maxsessions", sessionLimit);
 			m_Capacity.Configure (sessionLimit);
 			i2p::config::GetOption ("nettime.frompeers", m_IsSyncClockFromPeers);
+			StartIOService ();
 			bool found = false;
+			bool v4 = false, v6 = false;
 			if (m_Network && m_IsThroughProxy) return;
 			std::array<DatagramAddress, 2> local { };
 			size_t count = 0;
@@ -182,7 +183,7 @@ namespace transport
 								OpenSocket (bindAddress);
 								boost::asio::post (m_ReceiveService.GetService (), [this] () { Receive (m_SocketV4); });
 							}
-							ScheduleIntroducersUpdateTimer (); // wait for 30 seconds and decide if we need introducers
+							v4 = true;
 						}
 						if (address->IsV6 ())
 						{
@@ -200,7 +201,7 @@ namespace transport
 								OpenSocket (bindAddress);
 								boost::asio::post (m_ReceiveService.GetService (), [this] () { Receive (m_SocketV6); });
 							}
-							ScheduleIntroducersUpdateTimerV6 (); // wait for 30 seconds and decide if we need introducers
+							v6 = true;
 						}
 					}
 					else
@@ -235,10 +236,10 @@ namespace transport
 				if (m_IsThroughProxy) ConnectToProxy ();
 				m_ReceiveService.Start ();
 			}
-			ScheduleTermination ();
-			ScheduleCleanup ();
-			ScheduleResend (false);
-			ScheduleFirewallKeepAlive (SSU2_FIREWALL_KEEPALIVE_INITIAL_DELAY_MS);
+			// Start and Stop are serialized by the server owner. Finish
+			// installing waits on the service thread before Start returns.
+			boost::asio::post (GetService (), boost::asio::use_future ([this, v4, v6] () { StartTimers (v4, v6); }))
+				.get ();
 		}
 	}
 
@@ -332,13 +333,6 @@ namespace transport
 		RevokeProxyAuthority ();
 		if (IsRunning ())
 		{
-			m_TerminationTimer.cancel ();
-			m_CleanupTimer.cancel ();
-			m_ResendTimer.cancel ();
-			m_IntroducersUpdateTimer.cancel ();
-			m_IntroducersUpdateTimerV6.cancel ();
-			m_FirewallKeepAliveTimer.cancel ();
-
 			// Stop() is normally called from the transports thread while the
 			// SSU2 service thread is still running. Shut the sessions down on
 			// that thread and wait for it, otherwise RequestTermination()/Done()
@@ -349,6 +343,7 @@ namespace transport
 					boost::asio::use_future (
 						[this] ()
 						{
+							StopTimers ();
 							// Keep the sessions alive while they are being terminated.
 							auto sessions = m_Sessions;
 							for (auto & it : sessions)
@@ -1885,11 +1880,33 @@ namespace transport
 		return true;
 	}
 
+	void SSU2Server::StartTimers (bool v4, bool v6)
+	{
+		m_TimerRun = std::make_shared<TimerTarget> (*this);
+		if (v4) ScheduleIntroducersUpdateTimer ();
+		if (v6) ScheduleIntroducersUpdateTimerV6 ();
+		ScheduleTermination ();
+		ScheduleCleanup ();
+		ScheduleResend (false);
+		ScheduleFirewallKeepAlive (SSU2_FIREWALL_KEEPALIVE_INITIAL_DELAY_MS);
+	}
+
+	void SSU2Server::StopTimers ()
+	{
+		m_TimerRun.reset ();
+		m_TerminationTimer.cancel ();
+		m_CleanupTimer.cancel ();
+		m_ResendTimer.cancel ();
+		m_IntroducersUpdateTimer.cancel ();
+		m_IntroducersUpdateTimerV6.cancel ();
+		m_FirewallKeepAliveTimer.cancel ();
+	}
+
 	void SSU2Server::ScheduleTermination ()
 	{
 		m_TerminationTimer.expires_after (
 			std::chrono::seconds (SSU2_TERMINATION_CHECK_TIMEOUT + m_Rng () % SSU2_TERMINATION_CHECK_TIMEOUT_VARIANCE));
-		m_TerminationTimer.async_wait (std::bind (&SSU2Server::HandleTerminationTimer, this, std::placeholders::_1));
+		m_TerminationTimer.async_wait (BindRunTimer (&SSU2Server::HandleTerminationTimer));
 	}
 
 	void SSU2Server::HandleTerminationTimer (const boost::system::error_code & ecode)
@@ -1937,7 +1954,7 @@ namespace transport
 	void SSU2Server::ScheduleCleanup ()
 	{
 		m_CleanupTimer.expires_after (std::chrono::seconds (SSU2_CLEANUP_INTERVAL));
-		m_CleanupTimer.async_wait (std::bind (&SSU2Server::HandleCleanupTimer, this, std::placeholders::_1));
+		m_CleanupTimer.async_wait (BindRunTimer (&SSU2Server::HandleCleanupTimer));
 	}
 
 	void SSU2Server::HandleCleanupTimer (const boost::system::error_code & ecode)
@@ -2024,7 +2041,7 @@ namespace transport
 		m_ResendTimer.expires_after (std::chrono::milliseconds (more
 				? (SSU2_RESEND_CHECK_MORE_TIMEOUT + m_Rng () % SSU2_RESEND_CHECK_MORE_TIMEOUT_VARIANCE)
 				: (SSU2_RESEND_CHECK_TIMEOUT + m_Rng () % SSU2_RESEND_CHECK_TIMEOUT_VARIANCE)));
-		m_ResendTimer.async_wait (std::bind (&SSU2Server::HandleResendTimer, this, std::placeholders::_1));
+		m_ResendTimer.async_wait (BindRunTimer (&SSU2Server::HandleResendTimer));
 	}
 
 	void SSU2Server::HandleResendTimer (const boost::system::error_code & ecode)
@@ -2055,8 +2072,7 @@ namespace transport
 	{
 		if (!IsRunning ()) return;
 		m_FirewallKeepAliveTimer.expires_after (std::chrono::milliseconds (delayMs));
-		m_FirewallKeepAliveTimer.async_wait (
-			std::bind (&SSU2Server::HandleFirewallKeepAliveTimer, this, std::placeholders::_1));
+		m_FirewallKeepAliveTimer.async_wait (BindRunTimer (&SSU2Server::HandleFirewallKeepAliveTimer));
 	}
 
 	void SSU2Server::HandleFirewallKeepAliveTimer (const boost::system::error_code & ecode)
@@ -2412,22 +2428,20 @@ namespace transport
 		{
 			m_IntroducersUpdateTimer.expires_after (
 				std::chrono::seconds (SSU2_KEEP_ALIVE_INTERVAL + m_Rng () % SSU2_KEEP_ALIVE_INTERVAL_VARIANCE));
-			m_IntroducersUpdateTimer.async_wait (
-				std::bind (&SSU2Server::HandleIntroducersUpdateTimer, this, std::placeholders::_1, true));
+			m_IntroducersUpdateTimer.async_wait (BindRunTimer (&SSU2Server::HandleIntroducersUpdateTimer, true));
 		}
 	}
 
 	void SSU2Server::RescheduleIntroducersUpdateTimer ()
 	{
-		if (m_IsPublished)
+		if (m_TimerRun && m_IsPublished)
 		{
 			m_IntroducersUpdateTimer.cancel ();
 			i2p::context.ClearSSU2Introducers (true);
 			m_Introducers.clear ();
 			m_IntroducersUpdateTimer.expires_after (
 				std::chrono::seconds ((SSU2_KEEP_ALIVE_INTERVAL + m_Rng () % SSU2_KEEP_ALIVE_INTERVAL_VARIANCE) / 2));
-			m_IntroducersUpdateTimer.async_wait (
-				std::bind (&SSU2Server::HandleIntroducersUpdateTimer, this, std::placeholders::_1, true));
+			m_IntroducersUpdateTimer.async_wait (BindRunTimer (&SSU2Server::HandleIntroducersUpdateTimer, true));
 		}
 	}
 
@@ -2437,22 +2451,20 @@ namespace transport
 		{
 			m_IntroducersUpdateTimerV6.expires_after (
 				std::chrono::seconds (SSU2_KEEP_ALIVE_INTERVAL + m_Rng () % SSU2_KEEP_ALIVE_INTERVAL_VARIANCE));
-			m_IntroducersUpdateTimerV6.async_wait (
-				std::bind (&SSU2Server::HandleIntroducersUpdateTimer, this, std::placeholders::_1, false));
+			m_IntroducersUpdateTimerV6.async_wait (BindRunTimer (&SSU2Server::HandleIntroducersUpdateTimer, false));
 		}
 	}
 
 	void SSU2Server::RescheduleIntroducersUpdateTimerV6 ()
 	{
-		if (m_IsPublished)
+		if (m_TimerRun && m_IsPublished)
 		{
 			m_IntroducersUpdateTimerV6.cancel ();
 			i2p::context.ClearSSU2Introducers (false);
 			m_IntroducersV6.clear ();
 			m_IntroducersUpdateTimerV6.expires_after (
 				std::chrono::seconds ((SSU2_KEEP_ALIVE_INTERVAL + m_Rng () % SSU2_KEEP_ALIVE_INTERVAL_VARIANCE) / 2));
-			m_IntroducersUpdateTimerV6.async_wait (
-				std::bind (&SSU2Server::HandleIntroducersUpdateTimer, this, std::placeholders::_1, false));
+			m_IntroducersUpdateTimerV6.async_wait (BindRunTimer (&SSU2Server::HandleIntroducersUpdateTimer, false));
 		}
 	}
 

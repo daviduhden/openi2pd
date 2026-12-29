@@ -117,6 +117,10 @@ compile, run tests or run project scripts.
 
 ## Known issues and decisions
 
+When a service reuses its Asio context, check both canceled waits and
+successful completions queued before shutdown. Bind the latter to the
+original run and serialize timer operations on the owning executor.
+
 For rate limits, trace units from configuration through percentage
 calculations and wire replies. Widen before multiplying, bound against
 the request before narrowing, and test high rates. Individual atomic

@@ -412,6 +412,23 @@ namespace transport
 		void InsertToReceivedPacketsQueue (ReceiveBatch & batch);
 		void HandleReceivedPacketsQueue ();
 
+		// All waits and their cancellation run on the SSU2 service thread.
+		// A successful completion can already be queued when cancel runs,
+		// and the same io_context can dispatch it after a restart.
+		using TimerTarget = std::reference_wrapper<SSU2Server>;
+		std::shared_ptr<TimerTarget> m_TimerRun;
+		template <typename Handler, typename... Args> auto BindRunTimer (Handler handler, Args... args)
+		{
+			const std::weak_ptr<TimerTarget> target = m_TimerRun;
+			return [target, handler, args...] (const boost::system::error_code & ec)
+			{
+				const auto run = target.lock ();
+				if (run && ec != boost::asio::error::operation_aborted)
+					std::invoke (handler, run->get (), ec, args...);
+			};
+		}
+		void StartTimers (bool v4, bool v6);
+		void StopTimers ();
 		void ScheduleTermination ();
 		void HandleTerminationTimer (const boost::system::error_code & ecode);
 

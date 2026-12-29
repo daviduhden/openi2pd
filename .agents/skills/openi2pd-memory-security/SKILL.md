@@ -864,6 +864,9 @@ so asynchronous lookups complete even when registration is refused.
   message and 32 incomplete messages per session; keep them together and reset
   the counters when a pooled `SSU2IncompleteMessage` starts a new first
   fragment. Do not collapse the per-message and per-session limits.
+- Retire the SSU2 timer run on the service thread before canceling its
+  six waits. Exercise an already successful old completion after the same
+  executor restarts in `test-ssu2-socket-lifecycle`.
 - `SSU2Server` declares its packet/message pools before `ReceiveService` so
   reverse member destruction stops/destroys the service before releasing the
   storage its handlers may reference. Preserve this order when adding or

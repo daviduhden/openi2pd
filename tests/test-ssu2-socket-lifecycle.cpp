@@ -2,13 +2,14 @@
  * See the LICENSE file at the top of the project tree for copyright
  * and license details.
  *
- * Exercises SSU2 socket admission during concurrent send and reopen.
+ * Exercises SSU2 socket admission and timer retirement across restarts.
  */
 #include <array>
 #include <barrier>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -18,6 +19,50 @@ namespace i2p::transport
 {
 struct SSU2SocketTestAccess
 {
+	static void CheckTimerRestart ()
+	{
+		SSU2Server server;
+		unsigned calls = 0;
+		auto observe = [&calls] (SSU2Server &, const boost::system::error_code &, bool v4)
+		{
+			assert (v4);
+			++calls;
+		};
+		server.StartIOService ();
+		const auto stale = boost::asio::post (server.GetService (), boost::asio::use_future ([&] ()
+		{
+			server.StartTimers (true, true);
+			const auto handler = server.BindRunTimer (observe, true);
+			handler (boost::asio::error::operation_aborted);
+			assert (!calls);
+			handler ({ });
+			assert (calls == 1);
+			return handler;
+		})).get ();
+		server.Stop ();
+		assert (!server.m_TimerRun);
+		// Once the executor is joined, no wait may remain outstanding.
+		for (auto * timer : { &server.m_TerminationTimer, &server.m_CleanupTimer, &server.m_ResendTimer,
+				 &server.m_IntroducersUpdateTimer, &server.m_IntroducersUpdateTimerV6, &server.m_FirewallKeepAliveTimer })
+		{
+			const auto cancelled = timer->cancel ();
+			assert (cancelled == 0);
+		}
+
+		server.StartIOService ();
+		boost::asio::post (server.GetService (), boost::asio::use_future ([&] ()
+		{
+			server.StartTimers (true, true);
+			// A successful completion already queued before cancel must
+			// not enter the new run, even on the same io_context.
+			stale ({ });
+			assert (calls == 1);
+			server.BindRunTimer (observe, true) ({ });
+			assert (calls == 2);
+		})).get ();
+		server.Stop ();
+	}
+
 	static void OpenDirect (SSU2Server & server)
 	{
 		server.OpenSocket ({ boost::asio::ip::address_v4::loopback (), 0 });
@@ -100,6 +145,7 @@ void TestReopenDuringSend (bool throughProxy)
 
 int main ()
 {
+	SSU2SocketTestAccess::CheckTimerRestart ();
 	TestReopenDuringSend (false);
 	TestReopenDuringSend (true);
 }
