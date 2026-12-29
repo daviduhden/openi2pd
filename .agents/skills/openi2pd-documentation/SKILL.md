@@ -143,6 +143,10 @@ branding validators or a build.
 
 ## Known issues and decisions
 
+Before moving policy text, distinguish file-specific required phrases in
+`.agent-knowledge-validator.toml` from the combined policy inputs read by
+`tests/check-agent-skills.cmake`. Satisfy both scopes.
+
 - Keep user procedures, developer contracts and release evidence in
   docs/. Put task IDs, proposal tables and operational handoffs under
   .agents/ as indexed in .agents/README.md. Rebase relative links from

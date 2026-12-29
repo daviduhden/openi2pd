@@ -3268,6 +3268,24 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "Sybil reason-points/sanitization contract missing: ${required}")
   endif()
 endforeach()
+# Only join a wrapped first argument for the calls checked below. Keep
+# the callee, argument order and artifact kind in the same comparison.
+function(normalize_control_calls source output)
+  string(REGEX REPLACE "(WriteArtifact|ShouldAnswerCachedRouterInfo) [(]\r?\n[ \t]+"
+    "\\1 (" normalized "${source}")
+  set(${output} "${normalized}" PARENT_SCOPE)
+endfunction()
+
+normalize_control_calls("WriteArtifact (\n  kind)\nShouldAnswerCachedRouterInfo (\r\n\tfirst, second)" wrapped_calls)
+if(NOT wrapped_calls STREQUAL "WriteArtifact (kind)\nShouldAnswerCachedRouterInfo (first, second)")
+  message(FATAL_ERROR "Control call normalization changed arguments or missed a line break")
+endif()
+normalize_control_calls("WriteArtifact (\n  other, i2p::data::StorageArtifact::SybilBlocklist)\nShouldAnswerCachedRouterInfo (\n  isSelf, answerAllQueries)" wrong_calls)
+if(wrong_calls MATCHES "WriteArtifact [(]i2p::data::StorageArtifact::SybilBlocklist"
+    OR wrong_calls MATCHES "ShouldAnswerCachedRouterInfo [(]answerAllQueries, isSelf")
+  message(FATAL_ERROR "Control call normalization accepted misplaced arguments")
+endif()
+normalize_control_calls("${sybil_adapter_source}" sybil_adapter_calls)
 foreach(required IN ITEMS
     "GetRouterProfileIfExists"
     "IsSybilAddressBanEligible"
@@ -3284,7 +3302,7 @@ foreach(required IN ITEMS
     "WriteArtifact (i2p::data::StorageArtifact::SybilReport"
     "ListSybilReports"
     "RemoveArtifact")
-  string(FIND "${sybil_adapter_source}" "${required}" sybil_adapter_contract)
+  string(FIND "${sybil_adapter_calls}" "${required}" sybil_adapter_contract)
   if(sybil_adapter_contract EQUAL -1)
     message(FATAL_ERROR "Sybil adapter blocking/persistence contract missing: ${required}")
   endif()
@@ -3352,6 +3370,7 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "NetDb LeaseSet receipt API missing: ${required}")
   endif()
 endforeach()
+normalize_control_calls("${lease_receipt_netdb_source}" lease_receipt_netdb_calls)
 foreach(required IN ITEMS
     "MergeLeaseSetReceipt (it->second.receipt, incoming)"
     "FindAnswerableLeaseSetForLookup (ident, nowMs)"
@@ -3359,7 +3378,7 @@ foreach(required IN ITEMS
     "stored->second.receipt.receivedAsReply"
     "InstallLeaseSetLocked (innerKey, decryptedInner, LeaseSetReceipt { }, now)"
     "MakeLeaseSetDatabaseStoreReceipt (false)")
-  string(FIND "${lease_receipt_netdb_source}" "${required}" lease_receipt_netdb_source_contract)
+  string(FIND "${lease_receipt_netdb_calls}" "${required}" lease_receipt_netdb_source_contract)
   if(lease_receipt_netdb_source_contract EQUAL -1)
     message(FATAL_ERROR "NetDb LeaseSet receipt source contract missing: ${required}")
   endif()

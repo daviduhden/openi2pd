@@ -297,6 +297,11 @@ workflow, build or test.
 
 ## Known issues and decisions
 
+When a source check stops at the first literal mismatch, inspect the
+remaining checks against the formatted sources. For wrapped calls, limit
+normalization to whitespace at the affected argument boundary and include
+a negative fixture with reordered arguments.
+
 Keep inline permission explanations with their YAML keys. The Android
 signer permission block is matched literally in check-workflows.pl.
 Review its negative mutation in maintenance-checkers.t whenever the

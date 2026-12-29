@@ -107,6 +107,14 @@ applicable Agent Skills and documentation whenever reusable knowledge changes.
 Never run automated analysis or approve your own validation. Local
 commands in human guides are for developers only.
 
+Project scripts, source validators, generators and compile-free checkers;
+reserve all four for manual CI. Treat each diagnostic as a
+root-cause investigation trigger. Never consider a correction finished
+until you have checked equivalent consumers and recorded pending tests.
+When moving guidance, check both the file-specific phrases in
+`.agent-knowledge-validator.toml` and the combined policy text in
+`tests/check-agent-skills.cmake`.
+
 Respect [engineering constraints](.agents/context/CONSTRAINTS.md),
 [static development](.agents/workflows/STATIC-DEVELOPMENT.md) and
 [CI policy](.agents/workflows/CI-POLICY.md). Protect secrets, lifetime
