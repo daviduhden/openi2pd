@@ -21,3 +21,17 @@ For local components, check the per-message minimum in the
 [IPC protocol](../security/ipc-protocol.md) and upgrade the daemon and
 workers together. Features found only on Java development branches are
 outside this stable comparison.
+
+## Comparison boundaries on December 29, 2026
+
+* Stable [2.14.1](https://i2p.net/en/downloads/) remains the required
+  target. The November 4 announcement and November 6 GitHub publication
+  refer to the same [tag](../parity/reference.md). Keep 2.14.0 as the
+  previous stable comparison and 2.13.0 as historical corpus provenance.
+* Development snapshot [ad5c5e916](https://github.com/i2p/i2p.i2p/compare/i2p-2.14.1...ad5c5e91689d1ac5c01c191598d21ef006e28b86)
+  was 184 commits ahead. SAMHandlerFactory retained the asymmetric 3.0
+  comparison. Track SAM Unicode handling, SSU retry timing, Streaming
+  acknowledgments and netDb lookup policy separately from stable behavior.
+* The [Android base repository](https://i2pgit.org/I2P_Developers/i2p.android.base)
+  advertised HEAD `18e66758588f47c3b2c07559ceff4757075198f3`. This is a
+  discovery reference only. Legacy SAM 1 and 2 remain outside native scope.

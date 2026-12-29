@@ -5,6 +5,7 @@ and license details.
 
 # Continuous integration
 
+Read the [Linux approval prerequisites](ci/SUPERVISOR-APPROVAL.md).
 The [validation matrix](ci/VALIDATION-MATRIX.md) maps jobs to platforms.
 Entry workflows run manually. Select the intended revision and record
 the full commit, inputs and job identifiers with the results.

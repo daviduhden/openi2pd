@@ -5,6 +5,8 @@ and license details.
 
 # Communicating with I2P Java
 
+See [version boundaries](interoperability/versions.md) and the [current review](parity/inventory.md) for SAM bounds, discovery paths and destination policy.
+
 | Java reference | Revision |
 |---|---|
 | Current target tag | `i2p-2.14.1` |

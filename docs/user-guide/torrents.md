@@ -44,6 +44,7 @@ persistent limits, per-peer limits and tracker policy.
 |---|---|---|
 | Import metainfo | Press `A` and enter an absolute path to a readable regular file ending in `.torrent`. Avoid symlinks. | The router reads the file using its own account. Check the name and info hash. |
 | Add a magnet | Press `a` and paste the link. Retain the intended I2P tracker parameters. | Metadata may remain pending until an I2P peer supplies it. |
+| Import a legacy topic | Press `a` or use the Android magnet dialog and paste a [maggot link](../interoperability/torrents.md). | Review the displayed hash before allowing discovery. The optional digest adds no tracker. |
 | Fetch metainfo | Use `w` for an I2P HTTP URL. Press `w` again when ready to review the hash, source and size. `W` cancels a pending fetch. | The transfer appears only after you confirm the import. |
 | Inspect progress | Press Enter and cycle through the details with Tab. | Check file completion, peers, tracker results, transfer rates and errors. |
 | Pause or resume | Return to the list and press `p` on the selected row. | Check that the state changed. An active complete torrent can seed. |

@@ -13,6 +13,8 @@ Documents project documentation.
 
 # I2PSnark compatibility
 
+[Legacy topic import](../interoperability/torrents.md) is a strict subset. The 23 isolated swarm cases in `tests/interop/scenarios/snark.tsv` remain unexecuted.
+
 See [using torrents](../user-guide/torrents.md) for ordinary transfers.
 This comparison describes the native source and the
 [Java reference](../parity/reference.md). The native implementation has

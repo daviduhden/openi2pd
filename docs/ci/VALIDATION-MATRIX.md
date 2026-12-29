@@ -7,6 +7,9 @@ openi2pd: manual validation matrix.
 
 # Manual validation matrix
 
+Review [approval requirements](SUPERVISOR-APPROVAL.md), [pending cases](PENDING-VALIDATIONS.md)
+and [historical scope](REGRESSION-HISTORY.md) before selecting any jobs.
+
 See [CI](../ci.md) for workflow selection and how to interpret results.
 The [4.2.0 release record](../releases/4.2.0.md#release-evidence)
 links each result to a run on `083c2f235`. A successful workflow covers

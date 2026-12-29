@@ -10,6 +10,8 @@ and update compatibility with explicit static/pending statuses.
 
 # Packaging compatibility matrix
 
+For the Debian and Devuan unstable dependency transition, see the [pending resolver checks](../ci/PENDING-VALIDATIONS.md). No package result is inferred from the source change.
+
 For Windows, verify the compiled manual before counting MSYS2 coverage.
 On [`b2aa4621b`](https://github.com/daviduhden/openi2pd/actions/runs/52615803850)
 MSVC passed, but mandoc stopped CHM generation and MSYS2 was skipped.

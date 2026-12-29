@@ -23,3 +23,18 @@ openi2pd: interoperable tunnels.
 Prepared mixed-router scenarios are listed in
 [test-matrix.md](test-matrix.md). See also
 [INTEROPERABILITY.md](../INTEROPERABILITY.md).
+
+## Destination peer policy
+
+Java 2.14.1 [TunnelPeerSelector.selectExplicit](https://github.com/i2p/i2p.i2p/blob/i2p-2.14.1/router/java/src/net/i2p/router/tunnel/pool/TunnelPeerSelector.java)
+filters candidates and can shuffle or supplement the set. Native
+`explicitPeers` fixes the local-outward sequence. A Java configuration
+that treats these as hints requires manual review before import. Native
+`trustedRouters` limits the adjacent peer, including custom and reused
+paths. Do not rely on another router to enforce this local setting.
+
+A signed I2CP child inherits primary options before list validation.
+A SAM subsession shares the primary pool. Conflicts must fail before
+session registration. Reconfiguration may omit the lists or repeat
+them unchanged. A new policy requires a new destination. Check both
+directions of traffic with independently observed adjacent identities.

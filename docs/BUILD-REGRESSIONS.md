@@ -91,3 +91,17 @@ The fixes below need fresh results on the revision containing them.
 | `54704998f` | The valid worker could connect first. Run `test-privsep-windows-ipc` with invalid clients connected through rejection and require successful rearming. |
 | `c8cb3653f` | Canceled SAF jobs could leave unlimited queued metadata. Check saturation, rejection and recovery in `TorrentSafTaskExecutorTest`, then repeat cancellation with a stalled provider on a device. |
 | `73188fde4` | The Homebrew version probe ran before the path check. Exercise empty and valid ELF path elements before launching the installed router. |
+
+## December 29–30, 2026 review
+
+Baseline `6a67a2fbdb7d25f0aadf25b4a0f148be5dee5824`. Every changed
+path below requires new evidence. See [pending cases](ci/PENDING-VALIDATIONS.md).
+
+| ID | Evidence and scope | Cause and correction | Regression evidence required |
+|---|---|---|---|
+| REG-0424 | HISTORICALLY_CONFIRMED [Perl quality](https://github.com/daviduhden/openi2pd/actions/runs/52628975072/job/162862201807) | Test::More completed but Perl::Critic rejected the long source SHA expression in tools/scripts/check-workflows.pl. Split it into literal parts in bbd3956c4. | TEST_PREPARED. Preserve provenance and guard mutations in maintenance-checkers.t and run the complete profile. |
+| REG-0425 | HISTORICALLY_CONFIRMED external dependency failure on [Debian](https://github.com/daviduhden/openi2pd/actions/runs/52629030827/job/162862394130) and [Devuan](https://github.com/daviduhden/openi2pd/actions/runs/52629030827/job/162862394040) unstable | APT exited 100 before build. The devscripts chain required unavailable perl-openssl-abi-3. In contrib/ci/debian-derivative-test.sh bbd3956c4 resolves local build dependencies directly and checks them with dpkg. | REVALIDATION_REQUIRED. Other tools may still depend on the missing ABI. Retain Lintian and packaging checks. |
+| REG-0426 | STATICALLY_CONFIRMED SAM numeric ordering | SAM.h padded shorter bounds. 29698eec preserves length and handles bare MAX=3. | TEST_PREPARED. Framing cases and eight real bridge comparisons in VALIDATION-0424. |
+| REG-0427 | STATICALLY_CONFIRMED exploratory referrals | NetDbRequests.cpp queued only hashes and later forced direct requests. 25e8c451 keeps the original permission through both drains. | TEST_PREPARED. DSRM bounds, duplicate policy and isolated path observation. |
+| REG-0428 | STATICALLY_CORRECTED CFG-TRUST | Daemon resolved names before certificate loading. The API omitted restrictions. Identity.cpp accepted short decodes. 27fece02e requires current anchors, canonical hashes and successful startup policy installation. It also serializes shared transport RNG access. | TEST_PREPARED. VALIDATION-0428 and TSan. Exercise failed startup and retry with worker logging. |
+| REG-0429 | STATICALLY_CORRECTED destination admission | Destination.cpp published pools before setting restrictions. TunnelPool, SAM and I2CP could ignore incompatible neighbors or changed settings. 1966b65c, c5bea750 and e3432d75 validate construction, inheritance, sharing and renewal. | TEST_PREPARED. VALIDATION-0429 plus live SESSION ADD rejection without receiver side effects. |

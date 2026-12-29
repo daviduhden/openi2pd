@@ -5,6 +5,8 @@ and license details.
 
 # Native features and Java equivalents
 
+See the [reviewed operations](parity/inventory.md) and [coverage limits](parity/coverage.md).
+
 Use this table to choose a client or deployment model. It describes the
 development tree. Check the release notes before relying on a new feature.
 
