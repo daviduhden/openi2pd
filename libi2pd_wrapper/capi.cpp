@@ -4,50 +4,106 @@
  *
  * openi2pd: capi.
  *
- * Forwards the C entry points to i2p::api, keeping C++ types out of the
- * exported ABI. The wrappers add no error translation, so exceptions
- * from libi2pd cross the extern "C" boundary. C_StartI2P passes a null
- * log stream, which makes the core open <appName>.log in the detected
- * data directory; stop before calling TerminateI2P.
+ * The host owns the process. Do not let C++ exceptions unwind through
+ * C or Go frames, or let concurrent callers replace a live router.
  *
  */
 
+#include <atomic>
 #include "../libi2pd/RouterAPI.h"
 #include "capi.h"
 
-#ifdef __cplusplus
+namespace
+{
+	enum class Phase
+	{
+		Idle,
+		Ready,
+		Running,
+		NeedsStop
+	};
+
+	std::atomic_flag busy = ATOMIC_FLAG_INIT;
+	Phase phase = Phase::Idle;
+
+	// A callback may reenter the binding during teardown. Refuse concurrent
+	// calls instead of waiting for an operation that may be joining its caller.
+	template <typename Action>
+	int Apply (Action action) noexcept
+	{
+		if (busy.test_and_set (std::memory_order_acquire)) return 0;
+		bool success = false;
+		try
+		{
+			success = action ();
+		}
+		catch (...)
+		{
+			// A diagnostic from a dependency may contain host arguments.
+		}
+		busy.clear (std::memory_order_release);
+		return success ? 1 : 0;
+	}
+}
+
 extern "C"
 {
-#endif
-
-	void C_InitI2P (int argc, char * argv[], const char * appName)
+	int C_TryInitI2P (int argc, char * argv[], const char * appName)
 	{
-		return i2p::api::InitI2P (argc, argv, appName);
+		return Apply ([=] {
+			if (phase != Phase::Idle) return false;
+			i2p::api::InitI2P (argc, argv, appName);
+			phase = Phase::Ready;
+			return true;
+		});
 	}
 
-	void C_TerminateI2P ()
+	int C_TryTerminateI2P ()
 	{
-		return i2p::api::TerminateI2P ();
+		return Apply ([] {
+			if (phase != Phase::Ready) return false;
+			i2p::api::TerminateI2P ();
+			phase = Phase::Idle;
+			return true;
+		});
 	}
 
-	void C_StartI2P ()
+	int C_TryStartI2P ()
 	{
-		// Null selects the data-directory file sink assigned by
-		// i2p::api::StartI2P rather than a caller-owned stream.
-		std::shared_ptr<std::ostream> logStream;
-		return i2p::api::StartI2P (logStream);
+		return Apply ([] {
+			if (phase != Phase::Ready) return false;
+			// An exceptional rollback may itself fail. Require a completed
+			// stop before the caller can release crypto in that case.
+			phase = Phase::NeedsStop;
+			const bool started = i2p::api::TryStartI2P ();
+			phase = started ? Phase::Running : Phase::Ready;
+			return started;
+		});
 	}
 
-	void C_StopI2P ()
+	int C_TryStopI2P ()
 	{
-		return i2p::api::StopI2P ();
+		return Apply ([] {
+			if (phase != Phase::Running && phase != Phase::NeedsStop) return false;
+			phase = Phase::NeedsStop;
+			i2p::api::StopI2P ();
+			phase = Phase::Ready;
+			return true;
+		});
 	}
 
-	void C_RunPeerTest ()
+	int C_TryRunPeerTest ()
 	{
-		return i2p::api::RunPeerTest ();
+		return Apply ([] {
+			if (phase != Phase::Running) return false;
+			i2p::api::RunPeerTest ();
+			return true;
+		});
 	}
 
-#ifdef __cplusplus
+	void C_InitI2P (int argc, char * argv[], const char * appName) { C_TryInitI2P (argc, argv, appName); }
+	void C_TerminateI2P () { C_TryTerminateI2P (); }
+	void C_StartI2P () { C_TryStartI2P (); }
+	void C_StopI2P () { C_TryStopI2P (); }
+	void C_RunPeerTest () { C_TryRunPeerTest (); }
 }
-#endif

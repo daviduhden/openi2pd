@@ -9,11 +9,15 @@
  *
  */
 
-// See swig.org for more interface options,
-// e.g. map std::string to Go string
-
 %{
 #include "capi.h"
 %}
+
+#ifdef SWIGGO
+// The generic char ** mapping treats Go string descriptors as a C argv.
+// api.go owns both conversions and preserves the original Go call shape.
+%ignore C_InitI2P;
+%ignore C_TryInitI2P;
+#endif
 
 %include "capi.h"
