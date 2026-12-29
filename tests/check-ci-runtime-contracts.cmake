@@ -1260,6 +1260,16 @@ require_runtime_source("tests/test-ssu2-proxy-lifecycle.cpp"
   "TestUndrainedCallbackAfterOwner ();")
 require_runtime_source("tests/test-ssu2-proxy-lifecycle.cpp"
   "TestMalformedProxyDiagnostic ();")
+require_runtime_source("tests/test-ssu2-proxy-lifecycle.cpp"
+  "SSU2ProxyTestAccess::CheckAssociations ();")
+require_runtime_order("libi2pd/SSU2.cpp"
+  "void SSU2Server::ReadUDPAssociateReply (" "void SSU2Server::ReadUDPAssociateSocket ("
+  "TransferProxyBytes (attempt, 4, 0, false,"
+  "ProxyHeaderSize (current->handshake[3])" "current->handshake[2] || !size"
+  "TransferProxyBytes (attempt, size, 4, false," "DecodeProxyEndpoint ("
+  "owner.OpenProxySocket (relay)" "owner.Receive (owner.ProxySocket (relay), relay)"
+  "owner.ReadUDPAssociateSocket (current)" "current->handshakeComplete = true"
+  "owner.CancelProxyHandshakeDeadline (current)")
 file(READ "${PROJECT_ROOT}/libi2pd/SSU2.cpp" proxy_source)
 string(FIND "${proxy_source}" "void SSU2Server::RetireProxyAttempt (" proxy_begin)
 string(SUBSTRING "${proxy_source}" ${proxy_begin} -1 proxy_lifecycle_source)
@@ -1371,10 +1381,32 @@ require_runtime_order("libi2pd_client/I2CP.cpp"
 require_runtime_source("tests/test-i2cp-blinding-info.cpp"
   "TestOutboundFrameCapacity ();")
 require_runtime_order("libi2pd/SSU2.cpp"
-  "bool SSU2Server::OpenProxySocket (" "void SSU2Server::Receive ("
+  "void SSU2Server::Stop ()" "void SSU2Server::SetLocalAddress ("
+  "RequestTermination (eSSU2TerminationReasonRouterShutdown)" ".get ();" "RevokeProxyAuthority ();"
+  "m_ReceiveService.Stop ();")
+require_runtime_order("libi2pd/SSU2.cpp"
+  "bool SSU2Server::OpenProxySocket (" "void SSU2Server::CloseProxySocket ("
   "std::lock_guard socketLock (m_SocketMutex);"
-  "m_SocketV4.open (" "m_SocketV4.non_blocking (true, error);")
+  "socket.open (relay->protocol (), error)" "socket.non_blocking (true, error)"
+  "socket.bind (" "socket.close (ignored)" "m_ProxyRelayEndpoint = relay")
+require_runtime_order("libi2pd/SSU2.cpp"
+  "bool SSU2Server::SendThroughProxy (" "SSU2Server::DecodeProxyDatagram ("
+  "std::lock_guard socketLock (m_SocketMutex)" "if (!m_ProxyRelayEndpoint) return false"
+  "ProxySocket (m_ProxyRelayEndpoint).send_to (bufs, *m_ProxyRelayEndpoint, 0, ec)")
+require_runtime_order("libi2pd/SSU2.cpp"
+  "void SSU2Server::Receive (" "void SSU2Server::HandleReceivedPackets ("
+  "handler.packet->relay = relay" "socket.async_receive_from ("
+  "const auto relay = packet->relay" "IsCurrentProxyRelay (relay)"
+  "packet->from != *relay" "packet->relay = relay" "socket.receive_from (" "packet->from == *relay")
+require_runtime_order("libi2pd/SSU2.cpp"
+  "SSU2Server::DecodeProxyDatagram (" "void SSU2Server::RetireProxyAttempt ("
+  "!IsCurrentProxyRelay (packet.relay) || packet.from != *packet.relay"
+  "packet.len > SSU2_MAX_PACKET_SIZE" "bytes[0] || bytes[1] || bytes[2]" "DecodeProxyEndpoint (")
 require_runtime_source("tests/CMakeLists.txt" "test-ssu2-socket-lifecycle")
+require_runtime_source("tests/test-ssu2-socket-lifecycle.cpp"
+  "SSU2SocketTestAccess::CheckRelayGeneration (false);")
+require_runtime_source("tests/test-ssu2-socket-lifecycle.cpp"
+  "SSU2SocketTestAccess::CheckRelayGeneration (true);")
 require_runtime_source("tests/test-ssu2-proxy-lifecycle.cpp"
   "assert (SSU2ProxyTestAccess::AdmissionIsHeld (server));")
 

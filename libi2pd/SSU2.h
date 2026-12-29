@@ -17,6 +17,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -228,11 +229,17 @@ namespace transport
 	/// thread. The receive service only parses and queues packets.
 	class SSU2Server : private i2p::util::RunnableServiceWithWork
 	{
+		// Each successful association creates a distinct immutable endpoint.
+		// Receives and queued packets retain its identity across socket reuse
+		// without extending the control attempt or its executor's lifetime.
+		using ProxyRelay = std::shared_ptr<const boost::asio::ip::udp::endpoint>;
 		struct Packet
 		{
-			uint8_t buf[SSU2_MAX_PACKET_SIZE];
+			// A proxy read uses the extra byte to detect silent UDP truncation.
+			uint8_t buf[SSU2_MAX_PACKET_SIZE + 1];
 			size_t len;
 			boost::asio::ip::udp::endpoint from;
+			ProxyRelay relay;
 		};
 
 		class ReceiveService : public i2p::util::RunnableService
@@ -369,9 +376,11 @@ namespace transport
 	private:
 		boost::asio::ip::udp::socket & OpenSocket (const boost::asio::ip::udp::endpoint & localEndpoint);
 		void CloseSocket (boost::asio::ip::udp::socket & socket);
-		// Admit a nonblocking proxy socket or close it on setup failure.
-		bool OpenProxySocket (boost::system::error_code & error);
-		void Receive (boost::asio::ip::udp::socket & socket);
+		boost::asio::ip::udp::socket & ProxySocket (const ProxyRelay & relay);
+		bool OpenProxySocket (const ProxyRelay & relay);
+		void CloseProxySocket ();
+		bool IsCurrentProxyRelay (const ProxyRelay & relay) const;
+		void Receive (boost::asio::ip::udp::socket & socket, const ProxyRelay & relay = { });
 		// Own receive storage until completion hands it back to the pool.
 		// Undelivered handlers may die after the server and executor;
 		// their default deleter must not borrow either owner.
@@ -468,7 +477,12 @@ namespace transport
 
 		bool SendThroughProxy (const uint8_t * header, size_t headerLen, const uint8_t * headerX, size_t headerXLen,
 			const uint8_t * payload, size_t payloadLen, const boost::asio::ip::udp::endpoint & to);
-		void ProcessNextPacketFromProxy (uint8_t * buf, size_t len);
+		struct ProxyDatagram
+		{
+			boost::asio::ip::udp::endpoint source;
+			std::span<uint8_t> payload;
+		};
+		std::optional<ProxyDatagram> DecodeProxyDatagram (Packet & packet) const;
 		struct ProxyAttempt
 		{
 			explicit ProxyAttempt (boost::asio::io_context & service)
@@ -537,6 +551,7 @@ namespace transport
 			const std::shared_ptr<ProxyAttempt> & attempt, const boost::system::error_code & error);
 		void SendUDPAssociateRequest (const std::shared_ptr<ProxyAttempt> & attempt);
 		void ReadUDPAssociateReply (const std::shared_ptr<ProxyAttempt> & attempt);
+		void ReadUDPAssociateEndpoint (const std::shared_ptr<ProxyAttempt> & attempt, size_t size);
 		void ReadUDPAssociateSocket (const std::shared_ptr<ProxyAttempt> & attempt);
 		void ScheduleProxyHandshakeDeadline (const std::shared_ptr<ProxyAttempt> & attempt);
 		void CancelProxyHandshakeDeadline (const std::shared_ptr<ProxyAttempt> & attempt);
@@ -642,13 +657,10 @@ namespace transport
 
 		// proxy
 		bool m_IsThroughProxy;
-		// m_ProxyRelayEndpoint is published by the receive service and
-		// consumed by SendThroughProxy on the SSU2 service. Copy it under
-		// this lock before dereferencing so a reconnect cannot free it
-		// mid-send.
-		std::mutex m_ProxyRelayEndpointMutex;
+		// m_SocketMutex protects publication, withdrawal and use of the
+		// relay and corresponding UDP socket as a single association.
 		std::unique_ptr<boost::asio::ip::tcp::endpoint> m_ProxyEndpoint;
-		std::unique_ptr<boost::asio::ip::udp::endpoint> m_ProxyRelayEndpoint;
+		ProxyRelay m_ProxyRelayEndpoint;
 		std::shared_ptr<ProxyAuthority> m_ProxyAuthority;
 		// Retained operations must release before their slots can be
 		// reused. Fail closed rather than accumulating unlimited

@@ -475,6 +475,16 @@ namespace util
 
 	namespace net
 	{
+		/// SOCKS address fields cannot carry an interface scope. Apply the
+		/// same rule to literals, DNS results and numeric relay addresses.
+		inline bool IsProxyUnicast (const boost::asio::ip::address & address)
+		{
+			if (address.is_unspecified () || address.is_multicast ()) return false;
+			if (address.is_v4 ()) return address.to_v4 ().to_uint () != UINT32_MAX;
+			const auto v6 = address.to_v6 ();
+			return !v6.scope_id () && !v6.is_v4_mapped ();
+		}
+
 		int GetMTU (const boost::asio::ip::address & localAddress);
 		int GetMaxMTU (const boost::asio::ip::address_v6 & localAddress); // check tunnel broker for ipv6 address
 		const boost::asio::ip::address GetInterfaceAddress (const std::string & ifname, bool ipv6 = false);

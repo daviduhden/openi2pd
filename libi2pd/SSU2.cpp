@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <mutex>
 #include <random>
 #include <cstring>
@@ -24,6 +25,7 @@
 #include "Transports.h"
 #include "NetDb.hpp"
 #include "Config.h"
+#include "util.h"
 #include "Blocklist.h"
 #include "SSU2.h"
 #include "Modern.h"
@@ -91,6 +93,44 @@ namespace transport
 			boost::asio::ip::address_v4::bytes_type bytes { };
 			std::copy_n (address.ip.begin (), bytes.size (), bytes.begin ());
 			return { boost::asio::ip::address_v4 (bytes), address.port };
+		}
+
+		using i2p::util::net::IsProxyUnicast;
+
+		size_t ProxyHeaderSize (uint8_t type)
+		{
+			switch (type)
+			{
+			case SOCKS5_ATYP_IPV4: return SOCKS5_UDP_IPV4_REQUEST_HEADER_SIZE;
+			case SOCKS5_ATYP_IPV6: return SOCKS5_UDP_IPV6_REQUEST_HEADER_SIZE;
+			default: return 0; // No name resolution for a relay or an encapsulated peer.
+			}
+		}
+
+		// Both UDP ASSOCIATE replies and UDP frames have ATYP at byte 3.
+		// Only a control reply can substitute the TCP peer for a wildcard.
+		std::optional<boost::asio::ip::udp::endpoint> DecodeProxyEndpoint (
+			std::span<const uint8_t> header, const boost::asio::ip::address & control = { })
+		{
+			if (header.size () < 4 || header.size () != ProxyHeaderSize (header[3])) return std::nullopt;
+			const auto port = bufbe16toh (header.data () + header.size () - 2);
+			if (!port) return std::nullopt;
+			boost::asio::ip::address address;
+			if (header[3] == SOCKS5_ATYP_IPV4)
+			{
+				boost::asio::ip::address_v4::bytes_type bytes;
+				std::copy_n (header.data () + 4, bytes.size (), bytes.data ());
+				address = boost::asio::ip::address_v4 (bytes);
+			}
+			else
+			{
+				boost::asio::ip::address_v6::bytes_type bytes;
+				std::copy_n (header.data () + 4, bytes.size (), bytes.data ());
+				address = boost::asio::ip::address_v6 (bytes);
+			}
+			if (address.is_unspecified ()) address = control;
+			if (!IsProxyUnicast (address)) return std::nullopt;
+			return boost::asio::ip::udp::endpoint (address, port);
 		}
 	}
 
@@ -330,7 +370,6 @@ namespace transport
 	void SSU2Server::Stop ()
 	{
 		StopSigning ();
-		RevokeProxyAuthority ();
 		if (IsRunning ())
 		{
 			// Stop() is normally called from the transports thread while the
@@ -371,9 +410,12 @@ namespace transport
 			m_LastSession = nullptr;
 		}
 
+		// The last session ACK needs the association, including its TCP
+		// control connection. Revoke it after the session shutdown barrier.
+		RevokeProxyAuthority ();
 		if (m_Network) m_Network->Stop ();
 		m_ReceiveService.Stop ();
-		// Join both service threads before closing the sockets. A timer or
+		// Join both service threads before closing direct sockets. A timer or
 		// send handler that is still running must not use the sockets while
 		// they are being closed from this thread.
 		StopIOService ();
@@ -389,11 +431,6 @@ namespace transport
 
 		CloseSocket (m_SocketV4);
 		CloseSocket (m_SocketV6);
-
-		{
-			std::lock_guard<std::mutex> l (m_ProxyRelayEndpointMutex);
-			m_ProxyRelayEndpoint.reset (nullptr);
-		}
 
 		{
 			std::lock_guard<std::mutex> l (m_PendingOutgoingSessionsMutex);
@@ -456,7 +493,7 @@ namespace transport
 	{
 		std::lock_guard socketLock (m_SocketMutex);
 		if (m_Network) return m_Network->Port (addr.is_v6 ()) != 0;
-		if (m_IsThroughProxy) return m_SocketV4.is_open ();
+		if (m_IsThroughProxy) return m_ProxyRelayEndpoint != nullptr;
 		if (addr.is_v4 ())
 		{
 			if (m_SocketV4.is_open ()) return true;
@@ -472,9 +509,13 @@ namespace transport
 	{
 		if (m_Network) return m_Network->Port (!v4);
 		std::lock_guard socketLock (m_SocketMutex);
+		if (m_IsThroughProxy)
+		{
+			if (!m_ProxyRelayEndpoint) return 0;
+			v4 = m_ProxyRelayEndpoint->address ().is_v4 ();
+		}
 		boost::system::error_code ec;
-		boost::asio::ip::udp::endpoint ep
-			= (v4 || m_IsThroughProxy) ? m_SocketV4.local_endpoint (ec) : m_SocketV6.local_endpoint (ec);
+		const auto ep = v4 ? m_SocketV4.local_endpoint (ec) : m_SocketV6.local_endpoint (ec);
 		if (ec) return 0;
 		return ep.port ();
 	}
@@ -648,17 +689,47 @@ namespace transport
 		socket.close (ignored);
 	}
 
-	bool SSU2Server::OpenProxySocket (boost::system::error_code & error)
+	boost::asio::ip::udp::socket & SSU2Server::ProxySocket (const ProxyRelay & relay)
 	{
+		return relay->address ().is_v6 () ? m_SocketV6 : m_SocketV4;
+	}
+
+	bool SSU2Server::OpenProxySocket (const ProxyRelay & relay)
+	{
+		if (!relay || !relay->port () || !IsProxyUnicast (relay->address ())) return false;
 		std::lock_guard socketLock (m_SocketMutex);
-		m_SocketV4.open (boost::asio::ip::udp::v4 (), error);
-		if (!error) m_SocketV4.non_blocking (true, error);
+		if (m_ProxyRelayEndpoint) return false;
+		auto & socket = ProxySocket (relay);
+		boost::system::error_code error;
+		socket.open (relay->protocol (), error);
+		if (error) return false;
+		if (relay->address ().is_v6 ()) socket.set_option (boost::asio::ip::v6_only (true), error);
+		if (!error) socket.non_blocking (true, error);
+		// On Windows a receive cannot precede the first bind or send.
+		if (!error) socket.bind (boost::asio::ip::udp::endpoint (relay->protocol (), 0), error);
 		if (error)
 		{
 			boost::system::error_code ignored;
-			m_SocketV4.close (ignored);
+			socket.close (ignored);
+			return false;
 		}
-		return !error;
+		m_ProxyRelayEndpoint = relay;
+		return true;
+	}
+
+	void SSU2Server::CloseProxySocket ()
+	{
+		std::lock_guard socketLock (m_SocketMutex);
+		if (!m_ProxyRelayEndpoint) return;
+		boost::system::error_code ignored;
+		ProxySocket (m_ProxyRelayEndpoint).close (ignored);
+		m_ProxyRelayEndpoint.reset ();
+	}
+
+	bool SSU2Server::IsCurrentProxyRelay (const ProxyRelay & relay) const
+	{
+		std::lock_guard socketLock (m_SocketMutex);
+		return relay && relay == m_ProxyRelayEndpoint;
 	}
 
 	void SSU2Server::ReceiveHandler::operator() (const boost::system::error_code & error, size_t size)
@@ -675,14 +746,17 @@ namespace transport
 		return { this, ReceiveHandler::PacketOwner (m_PacketsPool.AcquireMt ()), &socket };
 	}
 
-	void SSU2Server::Receive (boost::asio::ip::udp::socket & socket)
+	void SSU2Server::Receive (boost::asio::ip::udp::socket & socket, const ProxyRelay & relay)
 	{
 		auto handler = MakeReceiveHandler (socket);
 		std::lock_guard socketLock (m_SocketMutex);
 		if (!socket.is_open ()) return;
+		if (relay != m_ProxyRelayEndpoint || (m_IsThroughProxy && !relay)) return;
+		handler.packet->relay = relay;
 		// Bind views before moving ownership into Asio. Closed admission or
 		// initiation failure destroys the packet without borrowing the pool.
 		auto buffer = boost::asio::buffer (handler.packet->buf, SSU2_MAX_PACKET_SIZE);
+		if (relay) buffer = boost::asio::buffer (handler.packet->buf);
 		auto & endpoint = handler.packet->from;
 		socket.async_receive_from (buffer, endpoint, std::move (handler));
 	}
@@ -690,9 +764,21 @@ namespace transport
 	void SSU2Server::HandleReceivedFrom (const boost::system::error_code & ecode, size_t bytes_transferred,
 		ReceiveHandler::PacketOwner packet, boost::asio::ip::udp::socket & socket)
 	{
+		// A completion queued before close can arrive after this same
+		// socket has been reused, even with an identical relay address.
+		const auto relay = packet->relay;
+		if (relay ? !IsCurrentProxyRelay (relay) : m_IsThroughProxy) return;
+		if (relay && ecode == boost::asio::error::message_size)
+		{
+			// Some systems report truncation as an error. An oversized
+			// datagram cannot force a new TCP association.
+			m_PacketsPool.ReleaseMt (packet.release ());
+			Receive (socket, relay);
+			return;
+		}
 		// Runs on the receive service (m_ReceiveService), never on the SSU2
-		// service: packets are only classified by size here and handed to the
-		// bounded queue, which the SSU2 service drains in
+		// service. Check the size and relay source before handing packets
+		// to the bounded queue, which the SSU2 service drains in
 		// ProcessNextPacket(). available() is used to coalesce a burst into
 		// one batch, capped at SSU2_MAX_NUM_PACKETS_PER_BATCH so one busy
 		// socket cannot monopolise the thread. ICMP-induced errors are
@@ -713,11 +799,11 @@ namespace transport
 		// and mark that router as unreachable
 		{
 			i2p::transport::transports.UpdateReceivedBytes (bytes_transferred);
-			if (bytes_transferred < SSU2_MIN_RECEIVED_PACKET_SIZE)
+			if (bytes_transferred < SSU2_MIN_RECEIVED_PACKET_SIZE || bytes_transferred > SSU2_MAX_PACKET_SIZE
+				|| (relay && (ecode || packet->from != *relay)))
 			{
-				// drop too short packets
 				m_PacketsPool.ReleaseMt (packet.release ());
-				Receive (socket);
+				Receive (socket, relay);
 				return;
 			}
 			packet->len = bytes_transferred;
@@ -726,36 +812,44 @@ namespace transport
 			size_t moreBytes;
 			{
 				std::lock_guard socketLock (m_SocketMutex);
+				if (relay != m_ProxyRelayEndpoint) return;
 				moreBytes = socket.available (ec);
 			}
 			if (!ec && moreBytes)
 			{
 				ReceiveBatch batch;
 				AppendReceivedPacket (batch, packet);
-				while (moreBytes && batch.packets.size () < SSU2_MAX_NUM_PACKETS_PER_BATCH)
+				// Count discarded datagrams too, including other senders.
+				for (size_t count = 1; moreBytes && count < SSU2_MAX_NUM_PACKETS_PER_BATCH; ++count)
 				{
 					packet.reset (m_PacketsPool.AcquireMt ());
+					packet->relay = relay;
 					{
 						std::lock_guard socketLock (m_SocketMutex);
+						if (relay != m_ProxyRelayEndpoint) return;
+						const auto capacity = relay ? sizeof (packet->buf) : SSU2_MAX_PACKET_SIZE;
 						packet->len = socket.receive_from (
-							boost::asio::buffer (packet->buf, SSU2_MAX_PACKET_SIZE), packet->from, 0, ec);
+							boost::asio::buffer (packet->buf, capacity), packet->from, 0, ec);
 					}
 					if (!ec)
 					{
 						i2p::transport::transports.UpdateReceivedBytes (packet->len);
-						if (packet->len >= SSU2_MIN_RECEIVED_PACKET_SIZE)
+						if (packet->len >= SSU2_MIN_RECEIVED_PACKET_SIZE && packet->len <= SSU2_MAX_PACKET_SIZE
+							&& (!relay || packet->from == *relay))
 							AppendReceivedPacket (batch, packet);
-						else // drop too short packets
+						else
 							m_PacketsPool.ReleaseMt (packet.release ());
 						{
 							std::lock_guard socketLock (m_SocketMutex);
+							if (relay != m_ProxyRelayEndpoint) return;
 							moreBytes = socket.available (ec);
 						}
 						if (ec) break;
 					}
 					else
 					{
-						LogPrint (eLogError, "SSU2: receive_from error: code ", ec.value (), ": ", ec.message ());
+						if (!relay || ec != boost::asio::error::message_size)
+							LogPrint (eLogError, "SSU2: receive_from error: code ", ec.value (), ": ", ec.message ());
 						m_PacketsPool.ReleaseMt (packet.release ());
 						break;
 					}
@@ -764,7 +858,7 @@ namespace transport
 			}
 			else
 				InsertToReceivedPacketsQueue (std::move (packet));
-			Receive (socket);
+			Receive (socket, relay);
 		}
 		else
 		{
@@ -774,12 +868,9 @@ namespace transport
 				LogPrint (eLogError, "SSU2: Receive error: code ", ecode.value (), ": ", ecode.message ());
 				if (m_IsThroughProxy)
 				{
-					{
-						std::lock_guard<std::mutex> l (m_ProxyRelayEndpointMutex);
-						m_ProxyRelayEndpoint.reset (nullptr);
-					}
-					CloseSocket (m_SocketV4);
-					ConnectToProxy ();
+					std::lock_guard admission (m_ProxyAuthority->mutex);
+					if (m_ProxyAuthority->owner && m_ProxyAuthority->current && IsCurrentProxyRelay (relay))
+						ReconnectToProxy (m_ProxyAuthority->current);
 				}
 				else
 				{
@@ -818,7 +909,11 @@ namespace transport
 		std::unique_ptr<std::list<Packet *>, decltype (releasePackets)> guard (&packets, releasePackets);
 
 		if (m_IsThroughProxy)
-			for (auto it : packets) ProcessNextPacketFromProxy (it->buf, it->len);
+		{
+			for (auto packet : packets)
+				if (const auto datagram = DecodeProxyDatagram (*packet))
+					ProcessNextPacket (datagram->payload.data (), datagram->payload.size (), datagram->source);
+		}
 		else
 			for (auto it : packets) ProcessNextPacket (it->buf, it->len, it->from);
 		guard.reset (); // release before FlushData, matching the previous order
@@ -2557,12 +2652,7 @@ namespace transport
 	bool SSU2Server::SendThroughProxy (const uint8_t * header, size_t headerLen, const uint8_t * headerX,
 		size_t headerXLen, const uint8_t * payload, size_t payloadLen, const boost::asio::ip::udp::endpoint & to)
 	{
-		boost::asio::ip::udp::endpoint relay;
-		{
-			std::lock_guard<std::mutex> l (m_ProxyRelayEndpointMutex);
-			if (!m_ProxyRelayEndpoint) return false;
-			relay = *m_ProxyRelayEndpoint;
-		}
+		if (!to.port () || !IsProxyUnicast (to.address ())) return false;
 		// Build the SOCKS5 UDP header locally. Each control attempt
 		// owns separate handshake bytes on the receive service; the
 		// SSU2 send thread never mutates those bytes.
@@ -2583,6 +2673,10 @@ namespace transport
 		}
 		htobe16buf (udpRequestHeader + requestHeaderSize - 2, to.port ());
 
+		const auto room = SSU2_MAX_PACKET_SIZE - requestHeaderSize;
+		if (headerLen > room || headerXLen > room - headerLen || payloadLen > room - headerLen - headerXLen
+			|| (headerLen && !header) || (headerXLen && !headerX) || (payloadLen && !payload))
+			return false;
 		std::vector<boost::asio::const_buffer> bufs;
 		bufs.push_back (boost::asio::buffer (udpRequestHeader, requestHeaderSize));
 		bufs.push_back (boost::asio::buffer (header, headerLen));
@@ -2592,9 +2686,10 @@ namespace transport
 		boost::system::error_code ec;
 		{
 			std::lock_guard socketLock (m_SocketMutex);
-			if (!m_SocketV4.is_open ()) return false;
-			m_SocketV4.send_to (bufs, relay, 0, ec);
-		} // The SOCKS UDP relay currently uses IPv4.
+			if (!m_ProxyRelayEndpoint) return false;
+			// The relay family is independent of the encapsulated peer.
+			ProxySocket (m_ProxyRelayEndpoint).send_to (bufs, *m_ProxyRelayEndpoint, 0, ec);
+		}
 		if (!ec)
 			i2p::transport::transports.UpdateSentBytes (headerLen + headerXLen + payloadLen);
 		else
@@ -2602,54 +2697,19 @@ namespace transport
 		return !ec;
 	}
 
-	void SSU2Server::ProcessNextPacketFromProxy (uint8_t * buf, size_t len)
+	std::optional<SSU2Server::ProxyDatagram> SSU2Server::DecodeProxyDatagram (Packet & packet) const
 	{
-		// The SOCKS5 UDP request header prefixes the SSU2
-		// frame inside the same receive buffer, so the total
-		// record is bounded by the maximum frame size. Reject
-		// before computing the payload offset.
-		if (len > SSU2_MAX_PACKET_SIZE)
-		{
-			LogPrint (eLogWarning, "SSU2: Oversized proxy packet ", len);
-			return;
-		}
-		if (len < SOCKS5_UDP_IPV4_REQUEST_HEADER_SIZE) return;
-		if (buf[2]) // FRAG
-		{
-			LogPrint (eLogWarning, "SSU2: Proxy packet fragmentation is not supported");
-			return;
-		}
-		size_t offset = 0;
-		boost::asio::ip::udp::endpoint ep;
-		switch (buf[3]) // ATYP
-		{
-		case SOCKS5_ATYP_IPV4:
-		{
-			offset = SOCKS5_UDP_IPV4_REQUEST_HEADER_SIZE;
-			if (offset > len) return;
-			boost::asio::ip::address_v4::bytes_type bytes;
-			memcpy (bytes.data (), buf + 4, 4);
-			uint16_t port = bufbe16toh (buf + 8);
-			ep = boost::asio::ip::udp::endpoint (boost::asio::ip::address_v4 (bytes), port);
-			break;
-		}
-		case SOCKS5_ATYP_IPV6:
-		{
-			offset = SOCKS5_UDP_IPV6_REQUEST_HEADER_SIZE;
-			if (offset > len) return;
-			boost::asio::ip::address_v6::bytes_type bytes;
-			memcpy (bytes.data (), buf + 4, 16);
-			uint16_t port = bufbe16toh (buf + 20);
-			ep = boost::asio::ip::udp::endpoint (boost::asio::ip::address_v6 (bytes), port);
-			break;
-		}
-		default:
-		{
-			LogPrint (eLogWarning, "SSU2: Unknown ATYP ", (int)buf[3], " from proxy relay");
-			return;
-		}
-		}
-		ProcessNextPacket (buf + offset, len - offset, ep);
+		// The queue can outlive an association. Admit each packet against
+		// its original relay before passing any payload to SSU2.
+		if (!IsCurrentProxyRelay (packet.relay) || packet.from != *packet.relay) return std::nullopt;
+		if (packet.len > SSU2_MAX_PACKET_SIZE || packet.len < 4) return std::nullopt;
+		const std::span<uint8_t> bytes (packet.buf, packet.len);
+		if (bytes[0] || bytes[1] || bytes[2]) return std::nullopt; // RSV and FRAG
+		const auto size = ProxyHeaderSize (bytes[3]);
+		if (!size || bytes.size () < size + SSU2_MIN_RECEIVED_PACKET_SIZE) return std::nullopt;
+		const auto source = DecodeProxyEndpoint (bytes.first (size));
+		if (!source) return std::nullopt;
+		return ProxyDatagram { *source, bytes.subspan (size) };
 	}
 
 	void SSU2Server::RetireProxyAttempt (const std::shared_ptr<ProxyAttempt> & attempt)
@@ -2674,6 +2734,7 @@ namespace transport
 			std::lock_guard admission (authority->mutex);
 			authority->owner = nullptr;
 			retired = std::move (authority->current);
+			CloseProxySocket ();
 		}
 		// No admitted callback can touch this attempt after revocation.
 		// Final operation/state destruction happens outside the gate.
@@ -2689,16 +2750,13 @@ namespace transport
 	void SSU2Server::ConnectToProxyLocked ()
 	{
 		if (!m_ProxyEndpoint) return;
+		CloseProxySocket ();
 		auto slot = std::find_if (m_ProxyAttempts.begin (), m_ProxyAttempts.end (),
 			[] (const auto & previous) { return previous.expired (); });
 		if (slot == m_ProxyAttempts.end ())
 		{
 			auto previous = std::move (m_ProxyAuthority->current);
 			RetireProxyAttempt (previous);
-			{
-				std::lock_guard relay (m_ProxyRelayEndpointMutex);
-				m_ProxyRelayEndpoint.reset ();
-			}
 			LogPrint (eLogError, "SSU2: Too many undrained proxy attempts");
 			return;
 		}
@@ -2706,10 +2764,6 @@ namespace transport
 		*slot = attempt;
 		auto previous = std::exchange (m_ProxyAuthority->current, attempt);
 		RetireProxyAttempt (previous);
-		{
-			std::lock_guard relay (m_ProxyRelayEndpointMutex);
-			m_ProxyRelayEndpoint.reset ();
-		}
 		try
 		{
 			ScheduleProxyHandshakeDeadline (attempt);
@@ -2826,12 +2880,13 @@ namespace transport
 
 	void SSU2Server::SendUDPAssociateRequest (const std::shared_ptr<ProxyAttempt> & attempt)
 	{
+		// The UDP endpoint is unknown until the proxy selects its relay.
+		// Request a wildcard in the family of the TCP control connection.
+		attempt->handshake.fill (0);
 		attempt->handshake[0] = SOCKS5_VER;
 		attempt->handshake[1] = SOCKS5_CMD_UDP_ASSOCIATE;
-		attempt->handshake[2] = 0;
-		attempt->handshake[3] = SOCKS5_ATYP_IPV4;
-		std::fill_n (attempt->handshake.data () + 4, 6, 0);
-		TransferProxyBytes (attempt, SOCKS5_UDP_IPV4_REQUEST_HEADER_SIZE, 0, true,
+		attempt->handshake[3] = m_ProxyEndpoint->address ().is_v6 () ? SOCKS5_ATYP_IPV6 : SOCKS5_ATYP_IPV4;
+		TransferProxyBytes (attempt, ProxyHeaderSize (attempt->handshake[3]), 0, true,
 			[] (SSU2Server & owner, const auto & current, const boost::system::error_code & error, size_t)
 			{
 				if (error)
@@ -2843,33 +2898,56 @@ namespace transport
 
 	void SSU2Server::ReadUDPAssociateReply (const std::shared_ptr<ProxyAttempt> & attempt)
 	{
-		TransferProxyBytes (attempt, SOCKS5_UDP_IPV4_REQUEST_HEADER_SIZE, 0, false,
+		// Keep the original deadline and attempt across both exact reads.
+		TransferProxyBytes (attempt, 4, 0, false,
 			[] (SSU2Server & owner, const auto & current, const boost::system::error_code & error, size_t)
 			{
+				const auto size = ProxyHeaderSize (current->handshake[3]);
 				if (error || current->handshake[0] != SOCKS5_VER || current->handshake[1]
-					|| current->handshake[3] != SOCKS5_ATYP_IPV4)
+					|| current->handshake[2] || !size)
 				{
 					owner.ReconnectToProxy (current);
 					return;
 				}
-				boost::asio::ip::address_v4::bytes_type bytes;
-				std::copy_n (current->handshake.data () + 4, bytes.size (), bytes.data ());
-				auto endpoint = std::make_unique<boost::asio::ip::udp::endpoint> (
-					boost::asio::ip::address_v4 (bytes), bufbe16toh (current->handshake.data () + 8));
+				owner.ReadUDPAssociateEndpoint (current, size);
+			});
+	}
+
+	void SSU2Server::ReadUDPAssociateEndpoint (const std::shared_ptr<ProxyAttempt> & attempt, size_t size)
+	{
+		TransferProxyBytes (attempt, size, 4, false,
+			[] (SSU2Server & owner, const auto & current, const boost::system::error_code & error, size_t bytes)
+			{
+				if (error)
 				{
-					std::lock_guard relay (owner.m_ProxyRelayEndpointMutex);
-					owner.m_ProxyRelayEndpoint = std::move (endpoint);
+					owner.ReconnectToProxy (current);
+					return;
+				}
+				const auto endpoint = DecodeProxyEndpoint (
+					{ current->handshake.data (), bytes }, owner.m_ProxyEndpoint->address ());
+				if (!endpoint)
+				{
+					owner.ReconnectToProxy (current);
+					return;
+				}
+				const auto relay = std::make_shared<const boost::asio::ip::udp::endpoint> (*endpoint);
+				if (!owner.OpenProxySocket (relay))
+				{
+					owner.ReconnectToProxy (current);
+					return;
+				}
+				try
+				{
+					owner.Receive (owner.ProxySocket (relay), relay);
+					owner.ReadUDPAssociateSocket (current);
+				}
+				catch (...)
+				{
+					owner.ReconnectToProxy (current);
+					throw;
 				}
 				current->handshakeComplete = true;
 				owner.CancelProxyHandshakeDeadline (current);
-				boost::system::error_code socketError;
-				if (!owner.OpenProxySocket (socketError))
-				{
-					owner.ReconnectToProxy (current);
-					return;
-				}
-				owner.Receive (owner.m_SocketV4);
-				owner.ReadUDPAssociateSocket (current);
 			});
 	}
 
@@ -2880,10 +2958,7 @@ namespace transport
 				[] (SSU2Server & owner, const auto & current, const boost::system::error_code & error, size_t)
 				{
 					if (error)
-					{
-						owner.CloseSocket (owner.m_SocketV4);
-						owner.ConnectToProxyLocked ();
-					}
+						owner.ReconnectToProxy (current);
 					else
 						owner.ReadUDPAssociateSocket (current);
 				}));
@@ -2891,12 +2966,9 @@ namespace transport
 
 	void SSU2Server::ReconnectToProxy (const std::shared_ptr<ProxyAttempt> & attempt)
 	{
+		CloseProxySocket ();
 		RetireProxyAttempt (attempt);
 		attempt->retrying = true;
-		{
-			std::lock_guard relay (m_ProxyRelayEndpointMutex);
-			m_ProxyRelayEndpoint.reset ();
-		}
 		attempt->retry = std::make_unique<boost::asio::steady_timer> (m_ReceiveService.GetService ());
 		attempt->retry->expires_after (std::chrono::seconds (SSU2_PROXY_CONNECT_RETRY_TIMEOUT));
 		attempt->retry->async_wait (MakeProxyHandler (
@@ -2910,13 +2982,15 @@ namespace transport
 
 	bool SSU2Server::SetProxy (const std::string & address, uint16_t port)
 	{
+		if (IsRunning () || m_Network || address.find ('\0') != std::string::npos
+			|| address.find ('%') != std::string::npos)
+			return false;
 		boost::system::error_code ecode;
 		auto addr = boost::asio::ip::make_address (address, ecode);
-		if (!ecode && !addr.is_unspecified () && !addr.is_multicast ()
-			&& !(addr.is_v6 () && addr.to_v6 ().is_v4_mapped ()) && port)
+		if (!ecode && IsProxyUnicast (addr) && port)
 		{
+			m_ProxyEndpoint = std::make_unique<boost::asio::ip::tcp::endpoint> (addr, port);
 			m_IsThroughProxy = true;
-			m_ProxyEndpoint.reset (new boost::asio::ip::tcp::endpoint (addr, port));
 		}
 		else
 		{

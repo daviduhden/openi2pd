@@ -43,6 +43,7 @@
 #include "Identity.h"
 #include "Crypto.h"
 #include "Config.h"
+#include "util.h"
 #include "HTTP.h"
 #include "version.h"
 #include "Log.h"
@@ -90,8 +91,7 @@ namespace config
 					!= std::string::npos)
 				return std::nullopt;
 		}
-		else if (address.is_unspecified () || address.is_multicast () || address.is_v6 () != url.ipv6
-			|| (address.is_v6 () && address.to_v6 ().is_v4_mapped ()))
+		else if (address.is_v6 () != url.ipv6 || !i2p::util::net::IsProxyUnicast (address))
 			return std::nullopt;
 		return TransportProxy { http ? Kind::Http : Kind::Socks, std::move (url.host), std::move (url.user),
 			std::move (url.pass), url.port };

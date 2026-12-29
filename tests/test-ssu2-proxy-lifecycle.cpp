@@ -2,15 +2,20 @@
  * See the LICENSE file at the top of the project tree for copyright
  * and license details.
  *
- * Exercises actual SSU2 proxy callback admission without opening a proxy.
+ * Exercises SSU2 proxy callback admission and SOCKS5 control exchanges
+ * against isolated loopback peers.
  */
 #include <algorithm>
 #include <array>
 #include <cassert>
 #include <functional>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <future>
 #include <memory>
+#include <mutex>
+#include <span>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -145,6 +150,128 @@ struct SSU2ProxyTestAccess
 		assert (completions == 1);
 		assert (std::equal (reply.begin (), reply.end (), attempt->handshake.begin ()));
 	}
+
+	static void CheckAssociateReply (std::span<const uint8_t> reply, bool controlV6,
+		const char * expected = nullptr, bool truncated = false)
+	{
+		using boost::asio::ip::tcp;
+		SSU2Server server;
+		auto & service = server.m_ReceiveService.GetService ();
+		const char * address = controlV6 ? "::1" : "127.0.0.1";
+		tcp::acceptor listener (service, tcp::endpoint (boost::asio::ip::make_address (address), 0));
+		assert (server.SetProxy (address, listener.local_endpoint ().port ()));
+		auto attempt = Publish (server);
+		attempt->socket->connect (listener.local_endpoint ());
+		tcp::socket peer (service);
+		listener.accept (peer);
+
+		const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+		const auto length = controlV6 ? SOCKS5_UDP_IPV6_REQUEST_HEADER_SIZE : SOCKS5_UDP_IPV4_REQUEST_HEADER_SIZE;
+		std::array<uint8_t, SOCKS5_UDP_IPV6_REQUEST_HEADER_SIZE> request { };
+		bool received = false;
+		boost::asio::async_read (peer, boost::asio::buffer (request.data (), length),
+			[&] (const boost::system::error_code & ec, size_t count)
+			{
+				assert (!ec && count == length);
+				received = true;
+			});
+		{
+			std::lock_guard admission (server.m_ProxyAuthority->mutex);
+			server.ScheduleProxyHandshakeDeadline (attempt);
+			server.SendUDPAssociateRequest (attempt);
+		}
+		while (!received && std::chrono::steady_clock::now () < deadline)
+			if (!service.run_one_until (deadline)) break;
+		assert (received && request[0] == SOCKS5_VER && request[1] == SOCKS5_CMD_UDP_ASSOCIATE);
+		assert (!request[2] && request[3] == (controlV6 ? SOCKS5_ATYP_IPV6 : SOCKS5_ATYP_IPV4));
+		assert (std::all_of (request.begin () + 4, request.end (), [] (uint8_t byte) { return !byte; }));
+
+		// Split the header and hold back the final port byte. A complete
+		// IPv4-sized prefix of an IPv6 reply cannot publish the relay.
+		assert (reply.size () >= 4);
+		const auto expires = attempt->deadline->expiry ();
+		boost::asio::write (peer, boost::asio::buffer (reply.data (), 2));
+		assert (service.run_one_until (deadline) == 1);
+		assert (!server.m_ProxyRelayEndpoint && !attempt->handshakeComplete && !attempt->retrying);
+		const auto prefix = expected ? reply.size () - 1 : reply.size ();
+		boost::asio::write (peer, boost::asio::buffer (reply.data () + 2, prefix - 2));
+		if (expected)
+		{
+			// The outstanding header and body require separate completions.
+			// Do not inspect the buffer while its final read is pending.
+			assert (service.run_one_until (deadline) == 1);
+			assert (service.run_one_until (deadline) == 1);
+			assert (!server.m_ProxyRelayEndpoint && !attempt->handshakeComplete && !attempt->retrying);
+			assert (attempt->deadline && attempt->deadline->expiry () == expires);
+			boost::asio::write (peer, boost::asio::buffer (reply.data () + prefix, 1));
+		}
+		if (truncated) peer.shutdown (tcp::socket::shutdown_send);
+		while (!attempt->handshakeComplete && !attempt->retrying && std::chrono::steady_clock::now () < deadline)
+			if (!service.run_one_until (deadline)) break;
+		assert (!attempt->deadline);
+		if (expected)
+		{
+			assert (attempt->handshakeComplete && !attempt->retrying && attempt->socket);
+			assert (server.m_ProxyRelayEndpoint && server.m_ProxyRelayEndpoint->port () == 12345);
+			assert (server.m_ProxyRelayEndpoint->address () == boost::asio::ip::make_address (expected));
+			assert (server.GetPort (true) && server.GetPort (true) == server.GetPort (false));
+			// EOF invalidates UDP immediately. Use the same delayed retry
+			// as a handshake failure so a closing peer cannot spin the loop.
+			peer.shutdown (tcp::socket::shutdown_send);
+			while (!attempt->retrying && std::chrono::steady_clock::now () < deadline)
+				if (!service.run_one_until (deadline)) break;
+			assert (Current (server, attempt) && !attempt->socket && !server.m_ProxyRelayEndpoint);
+			assert (attempt->retrying && attempt->retry && attempt->retry->expiry () > std::chrono::steady_clock::now ());
+			assert (!server.GetPort (true) && !server.GetPort (false));
+		}
+		else
+		{
+			assert (!attempt->handshakeComplete && attempt->retrying && attempt->retry && !attempt->socket);
+			assert (!server.m_ProxyRelayEndpoint && !server.GetPort (true) && !server.GetPort (false));
+		}
+		Revoke (server);
+		assert (!server.m_ProxyRelayEndpoint && !server.GetPort (true) && !server.GetPort (false));
+	}
+
+	static void CheckAssociations ()
+	{
+		std::array<uint8_t, 10> v4 { 5, 0, 0, 1, 127, 0, 0, 1, 0x30, 0x39 };
+		std::array<uint8_t, 22> v6 { 5, 0, 0, 4 };
+		v6[19] = 1;
+		v6[20] = 0x30;
+		v6[21] = 0x39;
+		CheckAssociateReply (v4, false, "127.0.0.1");
+		CheckAssociateReply (v6, true, "::1");
+		CheckAssociateReply (v6, false, "::1");
+		CheckAssociateReply (v4, true, "127.0.0.1");
+		CheckAssociateReply (std::span (v6).first (21), false, nullptr, true);
+
+		// Invalid headers fail immediately, even when the peer keeps the
+		// TCP connection open and never sends an address.
+		for (size_t field = 0; field < 4; ++field)
+		{
+			std::array<uint8_t, 4> invalid { 5, 0, 0, 1 };
+			invalid[field] = field == 3 ? SOCKS5_ATYP_NAME : uint8_t { 0xff };
+			CheckAssociateReply (invalid, false);
+		}
+		v4[4] = v4[7] = 0;
+		CheckAssociateReply (v4, true, "::1");
+		v6[19] = 0;
+		CheckAssociateReply (v6, false, "127.0.0.1");
+		v4[4] = 224;
+		CheckAssociateReply (v4, false);
+		std::fill_n (v4.begin () + 4, 4, uint8_t { 0xff });
+		CheckAssociateReply (v4, false);
+		v6[14] = v6[15] = 0xff;
+		v6[16] = 127;
+		v6[19] = 1;
+		CheckAssociateReply (v6, false);
+		v4[4] = 127;
+		v4[5] = v4[6] = 0;
+		v4[7] = 1;
+		v4[8] = v4[9] = 0;
+		CheckAssociateReply (v4, false);
+	}
 	static auto & Service (SSU2Server & server) { return server.m_ReceiveService.GetService (); }
 };
 }
@@ -247,6 +374,13 @@ void TestMalformedProxyDiagnostic ()
 	assert (diagnostic.find ("Invalid proxy address") != std::string::npos);
 	assert (diagnostic.find (operand) == std::string::npos);
 	assert (diagnostic.find ("opaque-password") == std::string::npos);
+	assert (!server.SetProxy ("127.0.0.1", 0));
+	assert (!server.SetProxy ("255.255.255.255", 1));
+	assert (!server.SetProxy ("::ffff:127.0.0.1", 1));
+	assert (!server.SetProxy ("::1%0", 1));
+	constexpr char embedded[] = "127.0.0.1\0.invalid";
+	assert (!server.SetProxy (std::string (embedded, sizeof (embedded) - 1), 1));
+	assert (!server.UsesProxy ());
 }
 
 void TestTransportProxyPolicy ()
@@ -265,7 +399,8 @@ void TestTransportProxyPolicy ()
 		assert (v6 && v6->kind == Kind::Socks && v6->port == 65535 && v6->host == "::1");
 		for (const auto invalid : { "socks://", "socks://:1080", "127.0.0.1:1080", "socks://127.0.0.1",
 				 "socks://127.0.0.1:0", "socks://[::1]:65536", "socks://[::]:1", "socks://0.0.0.0:1",
-				 "socks://[::1]x:1", "socks://[127.0.0.1]:1", "socks://127.0.0.1:1/path",
+				 "socks://255.255.255.255:1080", "socks://[::1]x:1", "socks://[127.0.0.1]:1",
+				 "socks://127.0.0.1:1/path",
 				 "socks://[::ffff:127.0.0.1]:1080", "socks://[ff02::1]:1", "socks://224.0.0.1:1",
 				 "socks://127.0.0.1:1/?flag", "socks://127.0.0.1:1/#", "socks://127.0.0.1:1\n",
 				 "socks://user:pass@127.0.0.1:1", "socks://@127.0.0.1:1", "https://127.0.0.1:1" })
@@ -336,6 +471,7 @@ int main ()
 	TestTerminalMethodRetiresDeadline ();
 	TestRevocationDrainsAdmission ();
 	TestUndrainedCallbackAfterOwner ();
+	SSU2ProxyTestAccess::CheckAssociations ();
 	TestMalformedProxyDiagnostic ();
 	TestTransportProxyPolicy ();
 }

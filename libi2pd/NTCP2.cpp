@@ -3825,7 +3825,7 @@ namespace transport
 		if (ec || results.empty ()) return false;
 		const auto endpoint = results.begin ()->endpoint ();
 		const auto ip = endpoint.address ();
-		if (ip.is_unspecified () || ip.is_multicast () || (ip.is_v6 () && ip.to_v6 ().is_v4_mapped ())) return false;
+		if (!i2p::util::net::IsProxyUnicast (ip)) return false;
 		// The endpoint stays immutable through Stop, including any queued
 		// connection completions that outlive the last active session.
 		m_ProxyEndpoint = endpoint;
