@@ -114,7 +114,8 @@ start_native() {
 		--host=127.0.0.1 --address4=127.0.0.1 \
 		--port=28601 --ntcp2.port=28601 --ssu2.port=28602 \
 		--httpproxy.enabled=0 --socksproxy.enabled=0 \
-		--sam.enabled=0 --bob.enabled=0 --tui.enabled=0 --i2pcontrol.enabled=0 \
+		--sam.enabled=1 --sam.address=127.0.0.1 --sam.port=28656 --sam.portudp=28658 \
+		--bob.enabled=0 --tui.enabled=0 --i2pcontrol.enabled=0 \
 		--i2cp.enabled=1 --i2cp.address=127.0.0.1 --i2cp.port=28654 \
 		--loglevel=info "$@" >"$work/native-$label.log" 2>&1 &
 	native_pid=$!
@@ -207,6 +208,7 @@ if ! timeout --kill-after=10s 480s "$java" -Xmx512m -Djava.io.tmpdir="$work" \
 	exit 1
 fi
 cat "$work/client.log"
+perl "$script_dir/sam-version-probe.pl" 28657 28656
 stop_process "$native_pid" native || {
 	native_pid=; exit 1
 }

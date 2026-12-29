@@ -276,6 +276,20 @@ void TestHandshakeNegotiation ()
 	assert (NegotiateSAMHandshake ("HELLO\tVERSION\tMIN=3.0\tMAX=3.2", version) == SAMHandshakeResult::eSAMHandshakeOk);
 	assert (version == SAM_VERSION_32);
 
+	// A bare MAX=3 still admits 3.0, even with an explicit MIN=3.0.
+	for (const char * line : { "HELLO VERSION MIN=3 MAX=3", "HELLO VERSION MIN=3.0 MAX=3" })
+	{
+		assert (NegotiateSAMHandshake (line, version) == SAMHandshakeResult::eSAMHandshakeOk);
+		assert (version == MAKE_SAM_VERSION_NUMBER (3, 0));
+	}
+	assert (NegotiateSAMHandshake ("HELLO VERSION MIN=3.3.0", version) == SAMHandshakeResult::eSAMHandshakeNoVersion);
+	assert (
+		NegotiateSAMHandshake ("HELLO VERSION MIN=3.2.0 MAX=3.2", version) == SAMHandshakeResult::eSAMHandshakeNoVersion);
+	assert (NegotiateSAMHandshake ("HELLO VERSION MIN=3.2.0 MAX=3.3", version) == SAMHandshakeResult::eSAMHandshakeOk);
+	assert (version == MAX_SAM_VERSION);
+	assert (NegotiateSAMHandshake ("HELLO VERSION MIN=3.2 MAX=3.2.0", version) == SAMHandshakeResult::eSAMHandshakeOk);
+	assert (version == SAM_VERSION_32);
+
 	// A well-formed range that selects nothing is NOVERSION.
 	assert (
 		NegotiateSAMHandshake ("HELLO VERSION MIN=3.4 MAX=3.9", version) == SAMHandshakeResult::eSAMHandshakeNoVersion);
@@ -291,7 +305,7 @@ void TestHandshakeNegotiation ()
 	// An arbitrarily long but in-range bound is not malformed. Java's
 	// SAMHandlerFactory.chooseBestVersion() compares MIN/MAX with
 	// net.i2p.util.VersionComparator, which reads every dotted component
-	// numerically, so "3.0.0...0.1" is 3.0 and a MIN-only handshake answers
+	// numerically, so "3.0.0...0.1" falls below 3.1 and a MIN-only handshake answers
 	// OK VERSION=3.3.
 	assert (NegotiateSAMHandshake ("HELLO VERSION MIN=3.0.0.0.0.0.0.0.0.0.0.0.1", version)
 		== SAMHandshakeResult::eSAMHandshakeOk);

@@ -25,6 +25,23 @@ connections for `STREAM CONNECT`, `STREAM ACCEPT` or `STREAM FORWARD`.
 Keep the session connection open and protect any private destination in
 its replies.
 
+For numeric bounds, the Java 2.14.1
+[version comparator](https://github.com/i2p/i2p.i2p/blob/i2p-2.14.1/core/java/src/net/i2p/util/VersionComparator.java)
+orders equal prefixes by component count. Thus `MIN=3.3.0` excludes 3.3.
+The [handler factory](https://github.com/i2p/i2p.i2p/blob/i2p-2.14.1/apps/sam/java/src/net/i2p/sam/SAMHandlerFactory.java)
+compares 3.0 as `3` against the upper bound only, so `MIN=3.0 MAX=3`
+selects 3.0. Native bounds must contain decimal components separated by
+dots. Legacy SAM 1 and 2 fall outside the native range.
+
+The pending differential probe `tests/interop/sam-version-probe.pl` takes
+the Java TCP port followed by the native TCP port. The supervisor must
+provide distinct, isolated, credential-free bridges on `127.0.0.1` and
+record the implementation and revision behind each listener. Each case
+opens a fresh connection to each bridge, sends the same greeting, and
+compares both replies with the expected version or refusal. Keep the TSV
+output and exit status. This covers negotiation only. Session setup and
+bidirectional payload delivery require separate evidence.
+
 From 3.2 onward, account for `FROM_PORT` and `TO_PORT` in peer headers.
 RAW sessions can request protocol and port headers. Subsession commands
 require 3.3. Parse payloads by length so embedded newlines remain data.

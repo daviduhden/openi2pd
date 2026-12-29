@@ -159,6 +159,12 @@ The optional `java_mixed_interop` job input runs
 a real Java 2.14.1 router and a native router on private netid 42 with
 bidirectional I2CP payload delivery. Neither path publishes, downloads into the
 repository, or contacts a live public I2P peer.
+The same namespace hosts Java SAM on loopback TCP 28657 and native SAM on
+TCP 28656 with UDP 28658. Include sam.jar, mstreaming.jar and streaming.jar
+on the helper classpath. After I2CP delivery, the same Perl client compares
+eight HELLO replies against independent expectations. Preserve the TSV and
+both revisions from the job log. This exercises no SAM session or stream.
+
 
 ## Signed destination exchange
 

@@ -781,18 +781,16 @@ namespace client
 
 	inline int CompareSAMVersion (int candidate, const std::vector<uint64_t> & other)
 	{
-		// Missing trailing components are zero, so "3", "3.0" and "3.0.0"
-		// select the same 3.0 handler.
-		uint64_t parts[2] = { (uint64_t)(candidate / 10), (uint64_t)(candidate % 10) };
-		size_t n = std::max<size_t> (2, other.size ());
-		for (size_t i = 0; i < n; i++)
+		// Java's VersionComparator orders equal prefixes by length,
+		// including when the next component is zero.
+		const uint64_t parts[] = { static_cast<uint64_t> (candidate / 10), static_cast<uint64_t> (candidate % 10) };
+		for (size_t i = 0; i < 2; i++)
 		{
-			uint64_t a = i < 2 ? parts[i] : 0;
-			uint64_t b = i < other.size () ? other[i] : 0;
-			if (a < b) return -1;
-			if (a > b) return 1;
+			if (i == other.size ()) return 1;
+			if (parts[i] < other[i]) return -1;
+			if (parts[i] > other[i]) return 1;
 		}
-		return 0;
+		return other.size () > 2 ? -1 : 0;
 	}
 
 	inline int ChooseSAMVersion (
@@ -803,7 +801,10 @@ namespace client
 		for (auto candidate : candidates)
 		{
 			if (hasMin && CompareSAMVersion (candidate, minVer) < 0) continue;
-			if (hasMax && CompareSAMVersion (candidate, maxVer) > 0) continue;
+			// SAMHandlerFactory compares 3.0 as "3" against MAX only.
+			const bool bareMax3 = candidate == MAKE_SAM_VERSION_NUMBER (3, 0)
+				&& maxVer.size () == 1 && maxVer.front () == 3;
+			if (hasMax && !bareMax3 && CompareSAMVersion (candidate, maxVer) > 0) continue;
 			return candidate;
 		}
 		return -1;
@@ -855,10 +856,8 @@ namespace client
 		if (params.Contains (SAM_PARAM_MAX))
 		{
 			hasMax = true;
-			// SAMHandlerFactory does not validate the bound syntax: an empty or
-			// unparsable bound simply matches no supported version and the
-			// client receives NOVERSION (not I2P_ERROR, which is reserved for a
-			// handshake that is not HELLO VERSION at all).
+			// Native bounds require dotted decimal components even where
+			// Java tolerates separators. Refuse malformed bounds with NOVERSION.
 			if (!ParseSAMVersionComponents (params[SAM_PARAM_MAX], maxVer))
 				return SAMHandshakeResult::eSAMHandshakeNoVersion;
 		}
@@ -868,7 +867,6 @@ namespace client
 			if (!ParseSAMVersionComponents (params[SAM_PARAM_MIN], minVer))
 				return SAMHandshakeResult::eSAMHandshakeNoVersion;
 		}
-		// A min > max range simply selects nothing (NOVERSION).
 		auto selected = ChooseSAMVersion (hasMin, minVer, hasMax, maxVer);
 		if (selected < 0) return SAMHandshakeResult::eSAMHandshakeNoVersion;
 		version = selected;

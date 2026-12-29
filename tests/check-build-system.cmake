@@ -1463,6 +1463,10 @@ assert_absent("${mixed_exchange}" "portOpen("
 assert_present("${mixed_exchange}" "i2p.streaming.profile"
   "Mixed-router I2CP session options must select interactive peer policy")
 read_required("${PROJECT_ROOT}/tests/interop/mixed-router-exchange.sh" mixed_script)
+assert_present("${mixed_exchange}" "new net.i2p.sam.SAMBridge"
+  "Mixed exchange must start the reference SAM listener")
+assert_present("${mixed_script}" "sam-version-probe.pl\" 28657 28656"
+  "Probe Java and native SAM endpoints in that order")
 assert_present("${mixed_script}" "sleep $((100 - elapsed))"
   "Mixed-router script must wait out Java's startup tunnel throttle before native")
 assert_present("${mixed_script}" "libjbigi-linux-none_64.so"

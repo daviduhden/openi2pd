@@ -474,10 +474,10 @@ jobs:
           rm -rf "$build" "$classes"
           cp -a "$reference" "$build"
           chmod -R u+w "$build"
-          (cd "$build" && ant -q buildCore buildrouter)
+          (cd "$build" && ant -q buildCore buildrouter buildStreaming buildSAM)
           mkdir -p "$classes"
           javac -proc:none -encoding UTF-8 \
-            -cp "$build/build/i2p.jar:$build/build/router.jar" \
+            -cp "$build/build/i2p.jar:$build/build/router.jar:$build/build/sam.jar:$build/build/mstreaming.jar:$build/build/streaming.jar" \
             -d "$classes" tests/interop/MixedRouterExchange.java
           cmake -S build -B build-mixed -G Ninja \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
@@ -489,7 +489,8 @@ jobs:
           INTEROP_MAJOR: ${{ matrix.major }}
         run: |
           set -euo pipefail
-          classpath="$RUNNER_TEMP/mixed-classes:$RUNNER_TEMP/i2p-java-build/build/i2p.jar:$RUNNER_TEMP/i2p-java-build/build/router.jar"
+          classpath="$RUNNER_TEMP/mixed-classes:$RUNNER_TEMP/i2p-java-build/build/i2p.jar:$RUNNER_TEMP/i2p-java-build/build/router.jar:$RUNNER_TEMP/i2p-java-build/build/sam.jar:$RUNNER_TEMP/i2p-java-build/build/mstreaming.jar:$RUNNER_TEMP/i2p-java-build/build/streaming.jar"
+          printf "native=%s java=%s openssl=%s\n" "$GITHUB_SHA" "$(git -C "$RUNNER_TEMP/i2p-java" rev-parse HEAD)" "$INTEROP_MAJOR"
           chmod +x tests/interop/mixed-router-exchange.sh
           # Only loopback exists in this namespace. Drop privileges
           # before restoring tool paths or running repository code.

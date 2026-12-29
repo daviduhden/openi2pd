@@ -205,6 +205,10 @@ public final class MixedRouterExchange {
                     && parsed.getAddresses() != null
                     && hasPublishedTransport(parsed, "NTCP2", ntcpPort)
                     && hasPublishedTransport(parsed, "SSU2", udpPort)) {
+                // Bind before publishing readiness. HELLO never creates an I2CP session.
+                var bridge = new net.i2p.sam.SAMBridge(router.getContext(), null,
+                        new String[] { root.resolve("sam.keys").toString(), "127.0.0.1", "28657" });
+                bridge.startup();
                 Files.writeString(ready, parsed.getIdentity().calculateHash().toBase64() + "\n");
                 System.out.println("ROUTER_READY " + parsed.getIdentity().calculateHash().toBase64()
                         + " " + describeTransports(parsed) + " caps=" + parsed.getCapabilities());
