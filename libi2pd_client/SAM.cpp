@@ -2425,6 +2425,14 @@ namespace client
 				}
 			}
 
+			// A subsession shares the primary pool. Check before creating
+			// a port-scoped destination or registering any receivers.
+			auto primaryDestination = masterSession->GetLocalDestination ();
+			if (!primaryDestination || !primaryDestination->MatchesPeerPolicy (params))
+			{
+				SendSubsessionError (id, "Incompatible tunnel peer policy");
+				return;
+			}
 			// STREAM subsessions route incoming connections by LISTEN_PORT;
 			// FROM_PORT remains the outgoing source port.
 			auto subsession = std::make_shared<SAMSubSession> (masterSession, id, type, listenPort, receiveProtocol);
@@ -2444,7 +2452,7 @@ namespace client
 					subsession->DatagramVersion = datagramVersion;
 					subsession->UDPEndpoint = forward;
 					auto dest
-						= masterSession->GetLocalDestination ()->CreateDatagramDestination (true, datagramVersion);
+						= primaryDestination->CreateDatagramDestination (true, datagramVersion);
 					if (type == SAMSessionType::eSAMSessionTypeDatagram)
 					{
 						// Identity receivers use the style protocol (17/19), the

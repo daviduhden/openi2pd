@@ -872,6 +872,9 @@ void TestSAMStreamDirection ()
 			auto mismatch = bridge.CreateSession ("share-policy", SAMSessionType::eSAMSessionTypeStream,
 				publicKeys.ToBase64 (), restricted, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
 			assert (!mismatch && mismatch.error () == SAMSessionCreateError::InvalidDestination);
+			const auto childOptions = ParseSAMParams ("ID=child STYLE=STREAM trustedRouters=" + adjacent.ToBase64 ());
+			assert (!publicDest->MatchesPeerPolicy (childOptions.values));
+			assert (publicDest->MatchesPeerPolicy (ParseSAMParams ("ID=child STYLE=STREAM").values));
 			auto publicConflict = bridge.CreateSession ("share-public-create", SAMSessionType::eSAMSessionTypeStream,
 				publicKeys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionCreate);
 			assert (!publicConflict);
