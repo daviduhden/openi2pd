@@ -10,6 +10,12 @@ Documents project documentation.
 
 # Master TODO
 
+## REG-422 — Pending CI tests
+
+Recheck AK002 and every skipped successor, wrapped Sybil and netDb calls,
+the OpenBSD install stage, offline cgo linkage, control framing, terminal
+resize and navigation diagnostics. See [pending checks](PENDING-VALIDATIONS.md).
+
 ## FMT-01 — Pending CI tests
 
 Recheck AppArmor restrictions, interop exit cleanup, recursive Debian

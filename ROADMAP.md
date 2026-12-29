@@ -10,6 +10,10 @@ describe planned work without promising a release date.
 
 ## Reliability and upgrades
 
+Repeat control request framing and terminal resize checks across platforms.
+Track Go source extraction separately from native adapter linkage in the
+[regression inventory](docs/BUILD-REGRESSIONS.md).
+
 Verify recovery from interrupted storage writes and worker exits. Exercise
 long-running routers, preserve existing identities and paused downloads
 during upgrades, and expand Android storage-provider coverage.

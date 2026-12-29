@@ -310,6 +310,9 @@ comment changes. Check local composite actions alongside workflows.
 Inspect CodeQL extraction logs even on success. A cgo translation unit
 may fail before SWIG bindings can link. Compare the Linux floor link
 with the selected compiler, archive path and required exported symbol.
+Check the Go import path against the root module even when the adapter
+linked in an earlier GOPATH build. Record extraction warnings separately
+from the workflow conclusion.
 
 When adding an MSVC test, align the build targets, literal filter,
 parser inventory and omission fixtures. Check the service contracts job

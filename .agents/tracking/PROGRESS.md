@@ -10,6 +10,14 @@ Documents project documentation.
 
 # Progress log
 
+## REG-422 — Implemented / static
+
+Compared `be9787c1b` with `221e16ef0`. Restored AK002 policy text and
+handled formatted first arguments in control-security-static. Aligned Go
+module resolution, bounded terminal scrolling and HTTP framing, and
+corrected navigation diagnostics. See the [regression inventory](../../docs/BUILD-REGRESSIONS.md).
+Compilation and tests remain pending.
+
 ## DOC-SPLIT — Audience and distribution follow-up
 
 Implemented / static against `2d41b35c2`. Reconciled user commands and

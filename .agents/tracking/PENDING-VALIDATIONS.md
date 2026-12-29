@@ -7,10 +7,23 @@ openi2pd: pending manual validation campaign.
 
 # Pending validations
 
+## REG-422 — Pending CI compilation and tests
+
+Base `be9787c1b` failed Agent Knowledge Validation and OpenBSD. The
+managed CodeQL setup was configured at review, blocking publication
+under AGENTS.md. Use a new published SHA for the following checks.
+
+| Scope | Manual evidence needed |
+|---|---|
+| Agent Knowledge Validation and Validation | AK002, remaining policy checks, navigation fixtures, control-security-static, sanitizer and fuzz results |
+| OpenBSD and packaging | CTest, credential cases, installation, port staging and provenance |
+| Linux and OpenSSL 3.x/4.x | Enable linux_floor_toolchains for both cgo links. Check HTTP framing and terminal tests. Review Go extraction separately. |
+| Windows and Android | Check Win32 scrolling, native headers and JNI consumer builds. Repeat resize interactively on both terminal backends. |
+
 ## Documentation and formatting follow-up
 
-The documentation edits are uncommitted on top of `2d41b35c2`. Select
-the actual review SHA before dispatch. No execution is authorized here.
+The documentation edits landed through `f3d996c28` after `2d41b35c2`.
+Carry the checks below forward with REG-422.
 
 | ID | Pending CI tests | Acceptance evidence |
 |---|---|---|

@@ -22,6 +22,27 @@ Keep the exact revision and toolchain with each report. Add a focused
 regression and repeat the failing configuration and its successful siblings.
 Consult the [test guide](testing.md) and [CI matrix](ci/VALIDATION-MATRIX.md).
 
+## REG-422 — December 29 review
+
+The last common successful manual revision was `221e16ef0`, including
+[agent checks](https://github.com/daviduhden/openi2pd/actions/runs/52106760572),
+[OpenBSD](https://github.com/daviduhden/openi2pd/actions/runs/52106753825) and
+[Linux](https://github.com/daviduhden/openi2pd/actions/runs/52106753730).
+Results below refer to `be9787c1b` unless noted. All corrections await CI.
+The fixes are `528ba7136` (policy and source checks), `96f1e1a6c`
+(Go), `f447b22a4` (I2PControl), `4b1470298` (terminal) and
+`287fcd074` (navigation).
+
+| Evidence and classification | Cause and correction | Required verification |
+|---|---|---|
+| [Agent Knowledge Validation](https://github.com/daviduhden/openi2pd/actions/runs/52599269099), CI failure | Moving guidance in `a477abb95` left three required phrases outside the scope of AK002. Restored them in AGENTS.md. | Check both validator scopes and the skills, workflow, navigation and packaging steps skipped after AK002. |
+| [OpenBSD 8.0](https://github.com/daviduhden/openi2pd/actions/runs/52599264052), CI failure | CTest 291 stopped at the wrapped Sybil blocklist write after `b4a956689`. The artifact call remained intact. The same issue in the later netDb lookup check is confirmed by source review. | Run control-security-static with wrapped and reordered argument fixtures, then stage the install and port recipe. The native and POSIX Make builds passed before this correction. |
+| [CodeQL](https://github.com/daviduhden/openi2pd/actions/runs/52599224315), CI warning also [present on the baseline](https://github.com/daviduhden/openi2pd/actions/runs/52106730340) | The Go extractor rejected the relative import in tests/cgo/main.go despite successful workflow status. Added a root module and used its import path in the offline Linux link check. | Inspect package extraction and independently link with GCC 13 and Clang 17 using linux_floor_toolchains. |
+| I2PControl, static finding | The HTTP reader accepted signed lengths through stoull and ignored transfer coding. I2PControlHandlers.h now requires a single bounded decimal length. | Run test-i2pcontrol-json and socket tests with complete and fragmented requests. |
+| Terminal, static finding | End could leave INT_MAX pending while a small window prevented drawing. Help and Torrent Details then incremented it. Terminal.h now saturates forward movement. | Build test-tui-terminal and repeat End, Down and Page Down across resize on ncursesw and Win32. |
+| Navigation, static finding | Adjacent Perl map expressions in check-doc-nav.pl mixed HTML and Markdown diagnostics. The summary counted unlisted pages instead of exceptions. | Run maintenance-checkers.t with HTML and both listed and unlisted exceptions. |
+| External warnings on `221e16ef0` | [Android](https://github.com/daviduhden/openi2pd/actions/runs/52106757267) reported protobuf-java 3.25.5 use of Unsafe. Linux reported Java reference deprecations and Landlock ABI 8 restrictions. | Track dependency and runner changes. Leave diagnostics enabled. |
+
 ## Regression history after 4.2.0
 
 The [release matrix](releases/4.2.0.md#release-evidence) records the last
