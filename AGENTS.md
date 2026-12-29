@@ -115,6 +115,11 @@ When moving guidance, check both the file-specific phrases in
 `.agent-knowledge-validator.toml` and the combined policy text in
 `tests/check-agent-skills.cmake`.
 
+For multi-stage jobs, record the last completed stage and any skipped
+dependents. Compare root and unprivileged test reports by case name.
+Keep source extraction, adapter linkage and package assembly separate
+when attributing validation to a revision.
+
 Respect [engineering constraints](.agents/context/CONSTRAINTS.md),
 [static development](.agents/workflows/STATIC-DEVELOPMENT.md) and
 [CI policy](.agents/workflows/CI-POLICY.md). Protect secrets, lifetime

@@ -7,18 +7,19 @@ openi2pd: pending manual validation campaign.
 
 # Pending validations
 
-## REG-422 — Pending CI compilation and tests
+## REG-423 — Pending CI compilation and tests
 
-Base `be9787c1b` failed Agent Knowledge Validation and OpenBSD. The
-managed CodeQL setup was configured at review, blocking publication
-under AGENTS.md. Use a new published SHA for the following checks.
+REG-422 reached main as `b2aa4621b`. Agent Knowledge Validation and
+OpenBSD passed. See the [inventory](../../docs/BUILD-REGRESSIONS.md)
+for the Linux and Windows failures. Assess these fixes on a new SHA.
 
 | Scope | Manual evidence needed |
 |---|---|
-| Agent Knowledge Validation and Validation | AK002, remaining policy checks, navigation fixtures, control-security-static, sanitizer and fuzz results |
-| OpenBSD and packaging | CTest, credential cases, installation, port staging and provenance |
-| Linux and OpenSSL 3.x/4.x | Enable linux_floor_toolchains for both cgo links. Check HTTP framing and terminal tests. Review Go extraction separately. |
-| Windows and Android | Check Win32 scrolling, native headers and JNI consumer builds. Repeat resize interactively on both terminal backends. |
+| Agent Knowledge Validation and Validation | cgo command mutations, manual section order, SSU2 timer restart under sanitizers |
+| OpenBSD and packaging | CTest, credential cases, installed manuals, port staging and provenance |
+| Linux and OpenSSL 3.x/4.x | Enable linux_floor_toolchains for both cgo links. Match floor-source.sha to HEAD and check SSU2 exchange after restart. |
+| Windows | Verify the CHM, Clang64 and MSVC lifecycle tests. Repeat terminal resize interactively on both terminal backends. |
+| Android | JVM stream and asset tests, JNI, Lint, API 29 UI. Exercise failed extraction and retry on both storage roots. |
 
 ## Documentation and formatting follow-up
 

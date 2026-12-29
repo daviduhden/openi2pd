@@ -10,6 +10,14 @@ Documents project documentation.
 
 # Progress log
 
+## REG-423 — Implemented / static
+
+Reviewed `b2aa4621b` against `221e16ef0`. Ten manual workflows passed.
+Linux stopped during Go VCS stamping and Windows stopped in mandoc.
+Corrected both and added preventive SSU2 timer and Android storage
+regressions. See the [inventory](../../docs/BUILD-REGRESSIONS.md) for
+fix revisions and the distinction between historical and pending tests.
+
 ## REG-422 — Implemented / static
 
 Compared `be9787c1b` with `221e16ef0`. Restored AK002 policy text and

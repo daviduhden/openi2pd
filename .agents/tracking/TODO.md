@@ -10,11 +10,11 @@ Documents project documentation.
 
 # Master TODO
 
-## REG-422 — Pending CI tests
+## REG-423 — Pending CI tests
 
-Recheck AK002 and every skipped successor, wrapped Sybil and netDb calls,
-the OpenBSD install stage, offline cgo linkage, control framing, terminal
-resize and navigation diagnostics. See [pending checks](PENDING-VALIDATIONS.md).
+Check both cgo links and source SHAs, Windows CHM and Clang64, SSU2
+restart and Android recovery. Keep interactive terminal resizing from
+REG-422 open. See [pending checks](PENDING-VALIDATIONS.md).
 
 ## FMT-01 — Pending CI tests
 

@@ -22,13 +22,40 @@ Keep the exact revision and toolchain with each report. Add a focused
 regression and repeat the failing configuration and its successful siblings.
 Consult the [test guide](testing.md) and [CI matrix](ci/VALIDATION-MATRIX.md).
 
+## REG-423 — Follow-up on `b2aa4621b`
+
+The last complete [Linux](https://github.com/daviduhden/openi2pd/actions/runs/52106753730)
+and [Windows](https://github.com/daviduhden/openi2pd/actions/runs/52106757263)
+runs before these failures used `221e16ef0`. All five changes below await CI.
+
+| Classification | Diagnosis and scope | Fix and regression coverage |
+|---|---|---|
+| [Linux](https://github.com/daviduhden/openi2pd/actions/runs/52615788069), confirmed by CI | After the switch to a module package in `96f1e1a6c`, Go stopped on Git status 128 before linking with GCC 13 and Clang 17. The underlying Git error is unknown. Both JUnit reports recorded 325 cases, zero failures and eight skips. The eight cases passed without privileges on each compiler. | `5651ae5bc` omits VCS stamping only for the disposable probe in build-linux.yml. Verify floor-source.sha and the external C_RunPeerTest link. maintenance-checkers.t removes flags and evidence in separate fixtures. |
+| [Windows](https://github.com/daviduhden/openi2pd/actions/runs/52615803850), confirmed by CI | After `7efcdfc3e`, mandoc warned about FILES following EXAMPLES in man/openi2pd-tools.1. CHM generation stopped before verification. MSVC passed and MSYS2 was skipped. | `4b86b9b0f` restores conventional order and checks all four manuals in tests/check-packaging.cmake. Require CHM verification and the dependent Clang64 job. |
+| SSU2, confirmed by source review | The caller of Stop could cancel six timers while the service thread rearmed them. No observed crash is attributed to this race. | `ebc326467` serializes timer operations in libi2pd/SSU2.cpp and binds waits to one run in SSU2.h. Exercise stale completions in test-ssu2-socket-lifecycle and repeat under TSan. |
+| Android reads, confirmed by source review | Invalid counts could terminate attachments early or reach copies and counters unchecked. | `3abc0ea92` checks each chunk in MailMessage, TorrentDocumentReader, TorrentSafCreator and RouterConfigStore. Exercise malformed counts after valid data and beyond the requested chunk in JVM tests. |
+| Android startup, confirmed by source review | DaemonWrapper could mark partial extraction complete or accept a substring version. | `e38ae515c` installs bundled files through temporary siblings and writes the marker last. BundledAssetsTest covers interruption, retry, edited defaults, symbolic links and stalled input. Check internal and app-specific external storage on API 29. The full certificate tree is not replaced atomically. |
+
+### REG-422 evidence on `b2aa4621b`
+
+[Agent checks](https://github.com/daviduhden/openi2pd/actions/runs/52615771816)
+and [OpenBSD](https://github.com/daviduhden/openi2pd/actions/runs/52615777149)
+passed. [Validation](https://github.com/daviduhden/openi2pd/actions/runs/52615782981)
+passed the Perl, sanitizer and bounded fuzz jobs. Linux ran the terminal,
+I2PControl JSON and control security cases successfully before the cgo
+step. [CodeQL](https://github.com/daviduhden/openi2pd/actions/runs/52615747287)
+extracted tests/cgo/main.go without the old relative import error. Its
+Go extractor ignored the Android certificate symlink. The successful
+[Android run](https://github.com/daviduhden/openi2pd/actions/runs/52615810088)
+still reported the external protobuf Unsafe warning.
+
 ## REG-422 — December 29 review
 
 The last common successful manual revision was `221e16ef0`, including
 [agent checks](https://github.com/daviduhden/openi2pd/actions/runs/52106760572),
 [OpenBSD](https://github.com/daviduhden/openi2pd/actions/runs/52106753825) and
 [Linux](https://github.com/daviduhden/openi2pd/actions/runs/52106753730).
-Results below refer to `be9787c1b` unless noted. All corrections await CI.
+Results below refer to `be9787c1b` unless noted. See REG-423 for retest results.
 The fixes are `528ba7136` (policy and source checks), `96f1e1a6c`
 (Go), `f447b22a4` (I2PControl), `4b1470298` (terminal) and
 `287fcd074` (navigation).

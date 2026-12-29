@@ -10,8 +10,9 @@ describe planned work without promising a release date.
 
 ## Reliability and upgrades
 
-Repeat control request framing and terminal resize checks across platforms.
-Track Go source extraction separately from native adapter linkage in the
+Exercise SSU2 timer retirement across restarts and Android recovery after
+interrupted asset installation. Track Go extraction, native adapter
+linkage and Windows manual assembly independently in the
 [regression inventory](docs/BUILD-REGRESSIONS.md).
 
 Verify recovery from interrupted storage writes and worker exits. Exercise
