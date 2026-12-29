@@ -249,17 +249,8 @@ namespace fs
 #ifdef _WIN32
 			wchar_t commonAppData[MAX_PATH];
 			if (SHGetFolderPathW (NULL, CSIDL_COMMON_APPDATA, NULL, 0, commonAppData) != S_OK)
-			{
-#ifdef WIN32_APP
-				MessageBox (
-					NULL, TEXT ("Unable to get common AppData path!"), TEXT ("openi2pd: error"), MB_ICONERROR | MB_OK);
-#else
-				fprintf (stderr, "Error: Unable to get common AppData path!");
-#endif
-				exit (1);
-			}
-			else
-				dataDir = (fs_lib::path (commonAppData) / appName).string ();
+				throw std::runtime_error ("Unable to get common AppData path");
+			dataDir = (fs_lib::path (commonAppData) / appName).string ();
 #elif defined(__OpenBSD__)
 			dataDir = "/var/" + appName;
 #else
@@ -274,37 +265,16 @@ namespace fs
 		wchar_t localAppData[MAX_PATH];
 
 		// check executable directory first
-		if (!GetModuleFileNameW (NULL, localAppData, MAX_PATH))
-		{
-#ifdef WIN32_APP
-			MessageBox (NULL, TEXT ("Unable to get application path!"), TEXT ("openi2pd: error"), MB_ICONERROR | MB_OK);
-#else
-			fprintf (stderr, "Error: Unable to get application path!");
-#endif
-			exit (1);
-		}
+		const DWORD length = GetModuleFileNameW (nullptr, localAppData, MAX_PATH);
+		if (!length || length >= MAX_PATH) throw std::runtime_error ("Unable to get application path");
+		auto execPath = fs_lib::path (localAppData).parent_path ();
+		if (fs_lib::exists (execPath / "i2pd.conf"))
+			dataDir = execPath.string ();
 		else
 		{
-			auto execPath = fs_lib::path (localAppData).parent_path ();
-
-			// if config file exists in .exe's folder use it
-			if (fs_lib::exists (execPath / "i2pd.conf")) // TODO: magic string
-				dataDir = execPath.string ();
-			else // otherwise %appdata%
-			{
-				if (SHGetFolderPathW (NULL, CSIDL_APPDATA, NULL, 0, localAppData) != S_OK)
-				{
-#ifdef WIN32_APP
-					MessageBox (
-						NULL, TEXT ("Unable to get AppData path!"), TEXT ("openi2pd: error"), MB_ICONERROR | MB_OK);
-#else
-					fprintf (stderr, "Error: Unable to get AppData path!");
-#endif
-					exit (1);
-				}
-				else
-					dataDir = (fs_lib::path (localAppData) / appName).string ();
-			}
+			if (SHGetFolderPathW (nullptr, CSIDL_APPDATA, nullptr, 0, localAppData) != S_OK)
+				throw std::runtime_error ("Unable to get AppData path");
+			dataDir = (fs_lib::path (localAppData) / appName).string ();
 		}
 		return;
 #else /* other unix */

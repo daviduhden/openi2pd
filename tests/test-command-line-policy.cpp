@@ -7,8 +7,10 @@
  */
 
 #include <cassert>
+#include <cstdint>
 #include <cstdio>
 #include <initializer_list>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -153,6 +155,31 @@ int main (int argc, char * argv[])
 	{
 		assert (Classify (MalformedArguments (kind)) == CmdlineOutcome::Proceed);
 		assert (diagnostics.messages.empty ());
+	}
+
+	// The host owns the process. It may use the same flags for itself,
+	// and must regain control even when the router rejects its arguments.
+	i2p::config::Init ();
+	Arguments host ({ "host", "--version", "--help", "--host-only", "--port=12345" });
+	i2p::config::ParseCmdline (host.Count (), host.Data (), true);
+	std::uint16_t port = 0;
+	assert (i2p::config::GetOption ("port", port) && port == 12345);
+	for (const auto * option : { "--port=sentinel", "--httpproxy.auth.password=sentinel",
+			 "--ntcp2.proxy=http://sentinel@localhost:3128", "--ssu2.proxy=socks://sentinel@127.0.0.1:1080" })
+	{
+		i2p::config::Init ();
+		Arguments invalid ({ "host", "--version", option });
+		bool rejected = false;
+		try
+		{
+			i2p::config::ParseCmdline (invalid.Count (), invalid.Data (), true);
+		}
+		catch (const std::invalid_argument & error)
+		{
+			rejected = true;
+			assert (std::string (error.what ()).find ("sentinel") == std::string::npos);
+		}
+		assert (rejected && diagnostics.messages.empty ());
 	}
 
 	// Defaults materialize in the real parser, but are not CLI operands.

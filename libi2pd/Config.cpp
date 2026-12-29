@@ -960,10 +960,9 @@ namespace config
 	 * select a different option. Proxy credentials are rejected here on
 	 * purpose: a command line value is visible in the process list and in
 	 * shell history and may also be echoed by a fatal parse diagnostic, so
-	 * the credential options are configuration-file only. Help and version
-	 * are answered and terminated without acquiring process state, and a
-	 * parse error is fatal because a partially applied configuration is
-	 * worse than a failed start.
+	 * the credential options are configuration-file only. Only a standalone
+	 * daemon owns process termination. The embedded parser reports failure
+	 * to its caller without invoking the daemon's fatal error callback.
 	 */
 	void ParseCmdline (int argc, char * argv[], bool ignoreUnknown)
 	{
@@ -980,6 +979,7 @@ namespace config
 		catch (const boost::program_options::error &)
 		{
 			// Parser exception text can contain rejected operands.
+			if (ignoreUnknown) throw std::invalid_argument ("Error while parsing arguments");
 			ThrowFatal ("Error while parsing arguments");
 			WriteParserError ("Error while parsing arguments\n");
 			exit (EXIT_FAILURE);
@@ -989,6 +989,7 @@ namespace config
 		// be visible in process listings and shell history.
 		if (HasCommandLineCredential (m_Options))
 		{
+			if (ignoreUnknown) throw std::invalid_argument ("Credentials are configuration-file only");
 			ThrowFatal (
 				"Proxy authentication credentials must be set in the configuration file, not on the command line");
 			WriteParserError ("Proxy credentials are configuration-file only\n");
@@ -1004,7 +1005,7 @@ namespace config
 			// already written the response synchronously.
 			std::_Exit (PublishInformationalResponse (CmdlineOutcome::Help));
 		}
-		else if (m_Options.count ("version"))
+		else if (!ignoreUnknown && m_Options.count ("version"))
 		{
 			std::_Exit (PublishInformationalResponse (CmdlineOutcome::Version));
 		}

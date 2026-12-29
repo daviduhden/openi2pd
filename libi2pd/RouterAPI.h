@@ -17,8 +17,9 @@ namespace i2p::api
 {
 /// Parse command-line options and finalize config, initialize
 /// directories, crypto and router state, and set the app name.
-/// Call before StartI2P(); crypto failure throws and option misuse
-/// exits.
+/// Call before StartI2P(). Supply a single application name and either
+/// zero arguments or a vector starting with the host's program name.
+/// Errors throw. Host help and version flags never terminate the process.
 void InitI2P (int argc, char * argv[], const char * appName);
 /// Release process-wide crypto state. Stop router services and
 /// destroy destinations first.
@@ -29,6 +30,9 @@ void TerminateI2P ();
 /// the router context. Invalid explicit routes stop startup before
 /// transport admission. This legacy void interface reports errors via the log.
 void StartI2P (std::shared_ptr<std::ostream> logStream = nullptr);
+/// Return false if the required services could not start. Exceptions
+/// propagate after rolling back partial startup.
+[[nodiscard]] bool TryStartI2P (std::shared_ptr<std::ostream> logStream = nullptr);
 /// Stop the router context, tunnels, transports, netDb and logger
 /// in reverse order. Does not terminate crypto.
 void StopI2P ();

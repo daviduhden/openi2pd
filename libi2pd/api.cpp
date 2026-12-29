@@ -15,6 +15,8 @@
 #include <string>
 #include <map>
 #include <stdexcept>
+#include <string_view>
+#include <utility>
 #include "Config.h"
 #include "Log.h"
 #include "NetDb.hpp"
@@ -33,8 +35,19 @@ namespace api
 {
 	void InitI2P (int argc, char * argv[], const char * appName)
 	{
+		if (!appName || !*appName || argc < 0 || (argc && !argv))
+			throw std::invalid_argument ("API: invalid initialization arguments");
+		const std::string_view name (appName);
+		if (name == "." || name == ".." || name.find_first_of ("/\\:") != std::string_view::npos)
+			throw std::invalid_argument ("API: expected an application name without a path");
+		for (int i = 0; i < argc; ++i)
+			if (!argv[i]) throw std::invalid_argument ("API: missing command-line argument");
+		// Boost skips argv[0]. A host with no command line still needs
+		// the default option map, without reading past an empty array.
+		char program[] = "openi2pd";
+		char * defaults[] = { program, nullptr };
 		i2p::config::Init ();
-		i2p::config::ParseCmdline (argc, argv, true); // ignore unknown options and help
+		i2p::config::ParseCmdline (argc ? argc : 1, argc ? argv : defaults, true);
 		i2p::config::Finalize ();
 
 		std::string datadir;
@@ -42,7 +55,10 @@ namespace api
 
 		i2p::fs::SetAppName (appName);
 		i2p::fs::DetectDataDir (datadir, false);
-		i2p::fs::Init ();
+		if (!i2p::fs::Init ()) throw std::runtime_error ("API: data directory unavailable");
+		std::string certsdir;
+		i2p::config::GetOption ("certsdir", certsdir);
+		i2p::fs::SetCertsDir (certsdir);
 
 		bool precomputation;
 		i2p::config::GetOption ("precomputation.elgamal", precomputation);
@@ -60,7 +76,16 @@ namespace api
 		i2p::config::GetOption ("tunneldiversity", diversity);
 		i2p::transport::transports.SetTunnelDiversity (diversity);
 
-		i2p::context.Init ();
+		try
+		{
+			i2p::context.Init ();
+		}
+		catch (...)
+		{
+			i2p::context.ResetAfterFailedInit ();
+			i2p::crypto::TerminateCrypto ();
+			throw;
+		}
 	}
 
 	void TerminateI2P ()
@@ -69,6 +94,12 @@ namespace api
 	}
 
 	void StartI2P (std::shared_ptr<std::ostream> logStream)
+	{
+		if (!TryStartI2P (std::move (logStream))) LogPrint (eLogError, "API: router startup failed");
+	}
+
+	bool TryStartI2P (std::shared_ptr<std::ostream> logStream)
+	try
 	{
 		if (logStream)
 			i2p::log::Logger ().SendTo (logStream);
@@ -81,7 +112,7 @@ namespace api
 		{
 			if (!i2p::context.DrainPersistence ()) LogPrint (eLogError, "API: Router persistence failed");
 			i2p::log::Logger ().Stop ();
-			return;
+			return false;
 		}
 		LogPrint (eLogInfo, "API: Starting Transports");
 		bool ntcp2, ssu2;
@@ -95,12 +126,20 @@ namespace api
 			i2p::data::netdb.Stop ();
 			if (!i2p::context.DrainPersistence ()) LogPrint (eLogError, "API: Router persistence failed");
 			i2p::log::Logger ().Stop ();
-			return;
+			return false;
 		}
 		LogPrint (eLogInfo, "API: Starting Tunnels");
 		i2p::tunnel::tunnels.Start ();
 		LogPrint (eLogInfo, "API: Starting Router context");
 		i2p::context.Start ();
+		return true;
+	}
+	catch (...)
+	{
+		// All Stop methods accept partial startup. Roll back admitted work
+		// before returning control to a host that may release crypto.
+		StopI2P ();
+		throw;
 	}
 
 	void StopI2P ()
@@ -114,6 +153,7 @@ namespace api
 		i2p::transport::transports.Stop ();
 		LogPrint (eLogInfo, "API: Stopping NetDB");
 		i2p::data::netdb.Stop ();
+		if (!i2p::context.DrainPersistence ()) LogPrint (eLogError, "API: Router persistence failed");
 		i2p::log::Logger ().Stop ();
 	}
 

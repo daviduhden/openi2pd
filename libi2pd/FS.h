@@ -134,6 +134,7 @@ namespace fs
 	 * @param cmdline_datadir Value of cmdline parameter
 	 *                        --datadir=&lt;something&gt;
 	 * @param isService Value of cmdline parameter --service
+	 * @throws std::runtime_error if Windows cannot supply a complete path.
 	 *
 	 * Examples of autodetected paths:
 	 *
