@@ -334,17 +334,17 @@ namespace garlic
 		{
 			//encrypt
 			uint8_t key[32], tag[32];
-			if (RAND_bytes (key, sizeof (key)) != 1 || RAND_bytes (tag, sizeof (tag)) != 1)
-			{
+			i2p::modern::ScopeExit eraseMaterial ([&key, &tag] {
 				OPENSSL_cleanse (key, sizeof (key));
 				OPENSSL_cleanse (tag, sizeof (tag));
+			});
+			if (RAND_bytes (key, sizeof (key)) != 1 || RAND_bytes (tag, sizeof (tag)) != 1)
+			{
 				LogPrint (eLogError, "Garlic: Can't generate DeliveryStatus session key");
 				return nullptr;
 			}
 			owner->SubmitSessionKey (key, tag);
 			ElGamalAESSession garlic (key, tag);
-			OPENSSL_cleanse (key, sizeof (key));
-			OPENSSL_cleanse (tag, sizeof (tag));
 			msg = garlic.WrapSingleMessage (msg);
 		}
 		return msg;
@@ -378,6 +378,10 @@ namespace garlic
 	ElGamalAESSession::ElGamalAESSession (const uint8_t * sessionKey, const SessionTag & sessionTag)
 		: m_NumTags (1)
 	{
+		// Allocate the list node before copying the key. A constructor
+		// that throws would skip the session destructor.
+		m_SessionTags.push_back (sessionTag);
+		m_SessionTags.back ().creationTime = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
 		if (sessionKey)
 		{
 			memcpy (m_SessionKey, sessionKey, 32);
@@ -386,8 +390,6 @@ namespace garlic
 		else
 			OPENSSL_cleanse (m_SessionKey, sizeof (m_SessionKey));
 		m_Encryption.SetKey (m_SessionKey);
-		m_SessionTags.push_back (sessionTag);
-		m_SessionTags.back ().creationTime = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
 	}
 
 	std::shared_ptr<I2NPMessage> ElGamalAESSession::WrapSingleMessage (
@@ -457,10 +459,10 @@ namespace garlic
 			// is part of the encrypted plaintext, so it must not carry
 			// uninitialised stack contents.
 			ElGamalBlock elGamal;
+			i2p::modern::ScopeExit eraseBlock ([&elGamal] { OPENSSL_cleanse (&elGamal, sizeof (elGamal)); });
 			memcpy (elGamal.sessionKey, m_SessionKey, 32);
 			if (RAND_bytes (elGamal.preIV, 32) != 1) // Pre-IV
 			{
-				OPENSSL_cleanse (&elGamal, sizeof (elGamal));
 				LogPrint (eLogError, "Garlic: Can't generate ElGamal pre-IV");
 				return nullptr;
 			}
@@ -469,7 +471,6 @@ namespace garlic
 			SHA256 (elGamal.preIV, 32, iv);
 			if (!m_Destination->Encrypt ((uint8_t *)&elGamal, buf))
 			{
-				OPENSSL_cleanse (&elGamal, sizeof (elGamal));
 				LogPrint (eLogError, "Garlic: Destination has no usable ElGamal encryptor");
 				return nullptr;
 			}
@@ -935,11 +936,6 @@ namespace garlic
 				// A failed later node must not publish a prefix that a repeated
 				// confirmation could admit again as one-time session tags.
 				std::list<SessionTag> pending;
-				i2p::modern::ScopeExit cleansePending (
-					[&pending] ()
-					{
-						for (auto & tag : pending) tag.Wipe ();
-					});
 				for (const auto & tag : tags->sessionTags)
 				{
 					if (checkpoint) checkpoint ();
@@ -1215,6 +1211,7 @@ namespace garlic
 				// AES tag not found. Handle depending on encryption type
 				// try ElGamal/AES first if leading block is 514
 				ElGamalBlock elGamal;
+				i2p::modern::ScopeExit eraseBlock ([&elGamal] { OPENSSL_cleanse (&elGamal, sizeof (elGamal)); });
 				if (mod == 2 && length >= 514 && SupportsEncryptionType (i2p::data::CRYPTO_KEY_TYPE_ELGAMAL)
 					&& Decrypt (buf, (uint8_t *)&elGamal, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL))
 				{

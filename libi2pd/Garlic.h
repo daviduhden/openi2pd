@@ -176,6 +176,9 @@ namespace garlic
 			: Tag<32> (buf)
 			, creationTime (ts) { };
 		SessionTag () = default;
+		// Copies live in pending lists, map keys and one-shot stack slots.
+		// Erase each copy on retirement, including failed admissions.
+		~SessionTag () { Wipe (); }
 		SessionTag (const SessionTag &) = default;
 		SessionTag & operator= (const SessionTag &) = default;
 #ifndef _WIN32
@@ -194,6 +197,7 @@ namespace garlic
 		{
 			SetKey (key);
 		}
+		~AESDecryption () { m_Key.Wipe (); }
 		const i2p::crypto::AESKey & GetKey () const { return m_Key; };
 
 	private:
@@ -478,7 +482,11 @@ namespace garlic
 		ElGamalAESSession (GarlicDestination * owner, std::shared_ptr<const i2p::data::RoutingDestination> destination,
 			int numTags, bool attachLeaseSet);
 		ElGamalAESSession (const uint8_t * sessionKey, const SessionTag & sessionTag); // one time encryption
-		~ElGamalAESSession () { };
+		~ElGamalAESSession () override
+		{
+			m_SessionKey.Wipe ();
+			m_IV.Wipe ();
+		}
 
 		std::shared_ptr<I2NPMessage> WrapSingleMessage (
 			std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options = { }) override;
