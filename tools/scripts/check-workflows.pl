@@ -80,6 +80,8 @@ use FindBin qw($Bin);
       map { $_ => job_blocks( [ split /\n/x, $texts{$_} ] ) } @files;
     push @errors, reusable_workflow_errors( \%blocks_for, \@files );
     push @errors, split_job_errors( $dir, \@files, \%blocks_for );
+    push @errors, linux_supervisor_errors( $texts{'build-linux.yml'},
+        $blocks_for{'build-linux.yml'} ) if exists $texts{'build-linux.yml'};
     push @errors,
       sanitizer_evidence_errors( $blocks_for{'validation.yml'}{'sanitizers'} )
       if exists $blocks_for{'validation.yml'}{'sanitizers'};
@@ -876,6 +878,66 @@ sub crypto_tsan_errors {
         }
     }
     return @violations;
+}
+
+# Keep the approval job small enough to compare literally. In particular,
+# no checkout, alternate shell or extra command may precede the SHA guard.
+# This checks the workflow shape, not the environment's reviewer settings.
+sub linux_supervisor_errors {
+    my ( $text, $jobs ) = @_;
+    my $guard = <<'GUARD';
+    name: Review Linux campaign for ${{ github.sha }}
+    runs-on: ubuntu-latest
+    environment: validation-supervisor
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Require the reviewed revision before checkout
+        env:
+          REVIEWED_SHA: ${{ vars.LINUX_VALIDATION_SHA }}
+        run: |
+          test -n "$REVIEWED_SHA" && test "$REVIEWED_SHA" = "$GITHUB_SHA" || exit 1
+GUARD
+    my @errors;
+    my $actual = $jobs->{supervisor} // '';
+    $actual =~ s/\n+\z/\n/x;
+    push @errors, 'build-linux.yml: supervisor SHA guard changed or missing'
+      if $actual ne $guard;
+
+    # Reject layouts that job_blocks cannot see. Linux keeps jobs last.
+    my ( undef, $body ) = split /^jobs:\n/mx, $text, 2;
+    push @errors, 'build-linux.yml: supervisor requires a jobs block'
+      unless defined $body;
+    my %seen;
+    for my $line ( split /\n/x, $body // '' ) {
+        next if $line =~ /^\s*$/x || $line =~ /^[ ]{4}/x;
+        push @errors, 'build-linux.yml: supervisor requires plain job keys'
+          unless $line =~ /^[ ]{2}([A-Za-z0-9_-]+):$/x
+          && exists $jobs->{$1} && !$seen{$1}++;
+    }
+
+    # An explicit status function such as always() can bypass the
+    # implicit success() condition on a dependency. Permit only opt-ins.
+    my %inputs = (
+        'system-openssl-floor' => 'linux_floor_toolchains',
+        'mixed-interop'        => 'java_mixed_interop',
+        'tunnel-proxy-interop' => 'java_mixed_interop',
+    );
+    for my $job ( sort keys %{$jobs} ) {
+        next if $job eq 'supervisor';
+        my @lines = split /\n/x, $jobs->{$job};
+        push @errors, "build-linux.yml: supervisor requires plain keys in $job"
+          if grep { /^[ ]{4}[^ #]/x && !/^[ ]{4}[a-z-]+:/x } @lines;
+        my @needs = grep { /^[ ]{4}needs:/x } @lines;
+        my @conditions = grep { /^[ ]{4}if:/x } @lines;
+        my $expected = exists $inputs{$job}
+          ? '    if: ${{ inputs.' . $inputs{$job} . ' }}'
+          : '';
+        push @errors, "build-linux.yml: supervisor dependency missing or bypassed in $job"
+          unless @needs == 1 && $needs[0] eq '    needs: supervisor'
+          && join( "\n", @conditions ) eq $expected;
+    }
+    return @errors;
 }
 
 sub floor_adapter_errors {
@@ -2484,6 +2546,10 @@ not return. The expensive opt-in jobs C<android-ui> and C<perl-quality> must
 keep referencing their C<android_ui>/C<perl_style> input gate.
 The Linux floor job must link the cgo package without VCS stamping,
 require the native peer-test symbol and upload the dispatch SHA.
+The Linux supervisor job must compare the environment SHA with the
+dispatch SHA before any checkout. All other Linux jobs require that
+job directly and may only use the listed input conditions. Repository
+reviewer protection remains an external prerequisite.
 
 =item *
 

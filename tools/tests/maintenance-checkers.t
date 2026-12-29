@@ -387,6 +387,7 @@ sub workflow_crash_fixtures {
     my ( $code, $out ) = run_checker($checker);
     is( $code, 0,
         'current workflow crash commands expose code locations only' );
+    linux_supervisor_fixtures( $tmp, $checker );
     linux_floor_workflow_fixtures( $tmp, $checker );
     android_workflow_fixtures( $tmp, $checker );
     stage_candidate_workflow_fixtures( $tmp, $checker );
@@ -760,6 +761,42 @@ sub reusable_workflow_fixtures {
         'secrets inherit diagnostic is explicit'
     );
     unlink $reusable, $caller or die "remove reusable workflow fixtures: $!\n";
+    return;
+}
+
+sub linux_supervisor_fixtures {
+    my ( $tmp, $checker ) = @_;
+    my $linux =
+      File::Spec->catfile( $tmp, '.github', 'workflows', 'build-linux.yml' );
+    my $source = read_fixture_file($linux);
+    my @cases = (
+        [ 'validation-supervisor', 'other-environment', 'wrong environment' ],
+        [ 'vars.LINUX_VALIDATION_SHA', 'github.sha', 'self-approved SHA' ],
+        [ ' = "$GITHUB_SHA"', ' != "$GITHUB_SHA"', 'inverted SHA guard' ],
+        [ '|| exit 1', '|| exit 0', 'ignored guard failure' ],
+        [ '    steps:', "    steps:\n      - run: echo early", 'extra supervisor step' ],
+        [ 'if: ${{ inputs.linux_floor_toolchains }}',
+            'if: ${{ always() && inputs.linux_floor_toolchains }}', 'status override' ],
+        [ '  interop:', "  unreviewed:\n    runs-on: ubuntu-latest\n"
+              . "    steps:\n      - run: echo early\n  interop:", 'new unguarded job' ],
+    );
+    for my $job (qw(system-openssl-floor no-torrents install-components
+        interop mixed-interop tunnel-proxy-interop))
+    {
+        push @cases, [ "  $job:\n    needs: supervisor", "  $job:",
+            "missing dependency in $job" ];
+    }
+    for my $case (@cases) {
+        my ( $before, $after, $label ) = @{$case};
+        my $changed = $source;
+        ok( $changed =~ s/\Q$before\E/$after/x, "mutate $label" );
+        write_file( $linux, $changed );
+        my ( $code, $out ) = run_checker($checker);
+        is( $code, 1, "reject $label" );
+        like( $out, qr/build-linux\.yml:[ ]supervisor/x,
+            "identify Linux supervisor violation for $label" );
+    }
+    write_file( $linux, $source );
     return;
 }
 
@@ -4016,6 +4053,9 @@ C<github.event.inputs> interpolation, inline write permissions, continued
 publication commands, missing document/concurrency/timeout/shell metadata and
 unresolved security review refs. The security resolver fixture exercises full
 SHA and short ref resolution plus malformed, unresolved and ambiguous refusal.
+Linux supervision fixtures change the environment, SHA comparison, step
+list, job conditions and individual dependencies. A new job without a
+supervisor dependency must also fail the check.
 
 =item *
 

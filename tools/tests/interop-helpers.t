@@ -11,6 +11,7 @@ use File::Spec;
 use File::Temp qw(tempdir tempfile);
 use IPC::Open3 qw(open3);
 use IO::Socket::INET;
+use JSON::PP qw(decode_json);
 use POSIX ();
 use Errno qw(EINTR);
 
@@ -96,6 +97,66 @@ unlike(
     qr/ SECRET_SENTINEL /x,
     'invalid request diagnostics are private'
 );
+# Invalid arguments must fail before the probe publishes even its header.
+for my $ports ( [ 0, 1 ], [ 1, 65_536 ], [ '01', 2 ], [ 3, '4x' ] ) {
+    ( $code, $out, $err ) = invoke( 'sam-version-probe.pl', @{$ports} );
+    isnt( $code, 0, 'malformed SAM port rejected' );
+    like( $err, qr/ invalid\ SAM\ port /x, 'argument failure before connect' );
+    is( $out, '', 'no probe output on argument failure' );
+}
+( $code, $out, $err ) = invoke( 'sam-version-probe.pl', 28_657, 28_657 );
+isnt( $code, 0, 'one listener cannot establish differential coverage' );
+like( $err, qr/ distinct\ SAM\ ports /x, 'listener collision diagnosed' );
+is( $out, '', 'no evidence for duplicate ports' );
+
+sub read_report {
+    my ( $dir, $file ) = @_;
+    my $path = File::Spec->catfile( $dir, $file );
+    open my $fh, '<:raw', $path or die "missing report $file\n";
+    my $size = read $fh, my $body, 32_769;
+    defined $size && $size <= 32_768 or die "invalid report size\n";
+    close $fh or die "close report failed\n";
+    return $body;
+}
+
+# Deliberately incomplete offline inputs. Preserve a genuine mismatch
+# even if later rows are missing. Never synthesize successful exchanges.
+my $report = File::Spec->catfile( 'reports', 'sam-report.pl' );
+my $native = '6a67a2fbdb7d25f0aadf25b4a0f148be5dee5824';
+my $java   = 'a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7';
+my $header = "case\texpected\tjava\tnative\n";
+my $broken = "MIN=3 MAX=3\t3.0\tINVALID\tINVALID\n";
+for my $case (
+    [ 'partial', $header . $broken, 1 ],
+    [ 'untrusted', $header . "MIN=3 MAX=3\t3.0\tREPLY_SECRET\tINVALID\n", 0 ],
+    [ 'overflow', $header . $broken . ( 'x' x 4097 ), 0 ],
+    [ 'empty', '', 0 ]
+  )
+{
+    my ( $name, $input, $failures ) = @{$case};
+    my $source = fixture( "$name.tsv", $input );
+    my $dir = File::Spec->catdir( $temporary, $name );
+    ( $code, $out, $err ) = invoke(
+        $report, $source, $dir, 0, $native, $java,
+        'Linux', 'x86_64', 'clang++', 'OpenSSL-3', 1
+    );
+    is( $code, 2, "$name evidence overrides a zero probe status" );
+    my $json = read_report( $dir, 'sam.json' );
+    my $xml  = read_report( $dir, 'sam.xml' );
+    my $md   = read_report( $dir, 'sam.md' );
+    unlike( $json . $xml . $md . $out . $err,
+        qr/ REPLY_SECRET | PASS /x, 'no untrusted text or false pass' );
+    my $data = decode_json($json);
+    is( $data->{result}, 'INFRASTRUCTURE_ERROR', 'incomplete evidence' );
+    my @results = map { $_->{result} } @{ $data->{cases} };
+    is( scalar @results, 8, 'all expected cases accounted for' );
+    is( scalar( grep { $_ eq 'FAIL' } @results ),
+        $failures, 'retains only observed mismatches' );
+    my $errors = 8 - $failures;
+    like( $xml, qr/ failures="$failures"\ errors="$errors" /x,
+        'JUnit separates failures and missing evidence' );
+    like( $md, qr/ INFRASTRUCTURE_ERROR /x, 'summary reports incomplete run' );
+}
 my $hello = fixture( 'hello.txt', "HELLO VERSION MIN=3.0 MAX=3.3\n" );
 
 for my $response (
