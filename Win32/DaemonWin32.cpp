@@ -74,8 +74,14 @@ namespace util
 		// aborts the start instead of running a GUI build without its shell.
 		if (!i2p::win32::StartWin32App (isDaemon)) return false;
 #endif
-		bool ret = Daemon_Singleton::start ();
-		if (ret && i2p::log::Logger ().GetLogType () == eLogFile)
+		if (!Daemon_Singleton::start ())
+		{
+#ifdef WIN32_APP
+			i2p::win32::StopWin32App ();
+#endif
+			return false;
+		}
+		if (i2p::log::Logger ().GetLogType () == eLogFile)
 		{
 			// TODO: find out where this garbage to console comes from
 			SetStdHandle (STD_OUTPUT_HANDLE, INVALID_HANDLE_VALUE);
@@ -86,7 +92,7 @@ namespace util
 		// Execution-state request, not a security control: it may be ignored
 		// by the OS or overridden by a later power policy.
 		if (insomnia) SetThreadExecutionState (ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-		return ret;
+		return true;
 	}
 
 	bool DaemonWin32::stop ()

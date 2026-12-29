@@ -31,23 +31,36 @@ namespace i2p
 {
 namespace data
 {
+	namespace
+	{
+		std::optional<std::vector<IdentHash>> ReadIdentHashes (std::string_view hashes, bool strict)
+		{
+			std::vector<IdentHash> result;
+			if (hashes.empty ()) return result;
+			for (;;)
+			{
+				const auto comma = hashes.find (',');
+				const auto token = hashes.substr (0, comma);
+				IdentHash hash;
+				if (token.size () == ((IdentHash::len + 2) / 3) * 4 && hash.FromBase64 (token) == IdentHash::len
+					&& !hash.IsZero () && hash.ToBase64 () == token)
+					result.push_back (hash);
+				else if (strict)
+					return std::nullopt;
+				if (comma == std::string_view::npos) return result;
+				hashes.remove_prefix (comma + 1);
+			}
+		}
+	}
+
 	std::vector<IdentHash> ExtractIdentHashes (std::string_view hashes)
 	{
-		std::vector<IdentHash> idents;
-		if (!hashes.empty ())
-		{
-			size_t pos = 0, comma;
-			do
-			{
-				comma = hashes.find (',', pos);
-				i2p::data::IdentHash ident;
-				if (ident.FromBase64 (
-						hashes.substr (pos, comma != std::string_view::npos ? comma - pos : std::string_view::npos)))
-					idents.push_back (ident);
-				pos = comma + 1;
-			} while (comma != std::string_view::npos);
-		}
-		return idents;
+		return ReadIdentHashes (hashes, false).value ();
+	}
+
+	std::optional<std::vector<IdentHash>> ParseIdentHashes (std::string_view hashes)
+	{
+		return ReadIdentHashes (hashes, true);
 	}
 
 	namespace

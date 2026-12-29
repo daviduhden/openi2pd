@@ -1103,9 +1103,12 @@ namespace data
 		}
 		if (hasFamilySignature)
 		{
-			if (netdb.GetFamilies ().VerifyFamily (family, GetIdentHash (), familySignature)) // TODO
+			// Only the classification that checked this signature can grant
+			// a family ID. Unknown claims remain untrusted for routing.
+			if (familyStatus == FamilyVerificationStatus::VerifiedKnownKey)
 				familyID = netdb.GetFamilies ().GetFamilyID (family);
-			else
+			else if (familyStatus != FamilyVerificationStatus::UnknownFamily
+				&& familyStatus != FamilyVerificationStatus::NoFamily)
 			{
 				LogPrint (eLogWarning, "RouterInfo: Family ", family, " signature verification failed");
 				valid = false;

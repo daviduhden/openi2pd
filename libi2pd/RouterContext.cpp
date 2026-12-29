@@ -259,6 +259,7 @@ void RouterContext::Init (std::shared_ptr<i2p::data::RouterInfoSigner> signer)
 	bool trust = false, hidden = false;
 	i2p::config::GetOption ("trust.enabled", trust);
 	if (trust) i2p::config::GetOption ("trust.hidden", hidden);
+	SetHidden (hidden);
 	if (hidden)
 	{
 		forced4 = false;

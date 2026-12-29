@@ -563,7 +563,7 @@ namespace data
 		NetDb ();
 		~NetDb ();
 
-		void Start ();
+		bool Start ();
 		void Stop ();
 
 		std::shared_ptr<const RouterInfo> AddRouterInfo (const uint8_t * buf, int len);

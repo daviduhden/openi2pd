@@ -47,6 +47,7 @@
 #include "RouterInfo.h"
 #include "I2NPProtocol.h"
 #include "Identity.h"
+#include "Family.h"
 #include "IdentMetrics.h"
 #include "util.h"
 
@@ -745,10 +746,10 @@ namespace transport
 		std::shared_ptr<const i2p::data::RouterInfo> GetRestrictedPeer ();
 		/* do we want to use restricted routes? */
 		bool RoutesRestricted () const;
-		/*
-		 * restrict routes to use only these router families for first hops
-		 */
-		void RestrictRoutesToFamilies (const std::vector<std::string_view> & families);
+		/// Apply both first-hop lists before startup, after loading the family registry.
+		/// Invalid entries preserve the previous policy and require the caller to abort startup.
+		[[nodiscard]] bool ConfigureTrustedRoutes (bool enabled, std::string_view families, std::string_view routers,
+			const i2p::data::Families & registry);
 		/* restrict routes to use only these routers for first hops */
 		void RestrictRoutesToRouters (const std::vector<i2p::data::IdentHash> & routers);
 
@@ -893,6 +894,13 @@ namespace transport
 
 		i2p::I2NPMessagesHandler m_LoopbackHandler;
 		std::mt19937 m_Rng;
+		// Tunnel selection and transport timers run on different threads.
+		std::mutex m_RngMutex;
+		std::mt19937::result_type NextRandom ()
+		{
+			std::lock_guard lock (m_RngMutex);
+			return m_Rng ();
+		}
 		std::atomic<uint64_t> m_SelectedNTCP2 { 0 }, m_SelectedSSU2 { 0 }, m_SelectedMesh { 0 }, m_Reused { 0 },
 			m_CapacityFallback { 0 }, m_Saturated { 0 };
 

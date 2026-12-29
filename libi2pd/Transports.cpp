@@ -473,11 +473,11 @@ namespace transport
 		if (m_IsNAT)
 		{
 			m_PeerTestTimer->expires_after (
-				std::chrono::seconds (PEER_TEST_INTERVAL + m_Rng () % PEER_TEST_INTERVAL_VARIANCE));
+				std::chrono::seconds (PEER_TEST_INTERVAL + NextRandom () % PEER_TEST_INTERVAL_VARIANCE));
 			m_PeerTestTimer->async_wait (BindRunTimer (&Transports::HandlePeerTestTimer));
 		}
 		m_BanListCleanupTimer->expires_after (
-			std::chrono::seconds (BAN_LIST_CLEANUP_INTERVAL + m_Rng () % BAN_LIST_CLEANUP_INTERVAL_VARIANCE));
+			std::chrono::seconds (BAN_LIST_CLEANUP_INTERVAL + NextRandom () % BAN_LIST_CLEANUP_INTERVAL_VARIANCE));
 		m_BanListCleanupTimer->async_wait (BindRunTimer (&Transports::HandleBanListCleanupTimer));
 	}
 
@@ -960,7 +960,7 @@ namespace transport
 				profile = peer->router->GetProfile ();
 		}
 		const bool isReal = !profile || profile->IsReal ();
-		const auto & priority = isReal && (m_Rng () & 1) ? ssu2Priority : ntcp2Priority;
+		const auto & priority = isReal && (NextRandom () & 1) ? ssu2Priority : ntcp2Priority;
 		if (directTransports)
 		{
 			// direct connections have higher priority
@@ -1154,7 +1154,7 @@ namespace transport
 						}
 						else
 						{
-							testDelay += PEER_TEST_DELAY_INTERVAL + m_Rng () % PEER_TEST_DELAY_INTERVAL_VARIANCE;
+							testDelay += PEER_TEST_DELAY_INTERVAL + NextRandom () % PEER_TEST_DELAY_INTERVAL_VARIANCE;
 							if (m_Service)
 							{
 								auto delayTimer = std::make_shared<boost::asio::steady_timer> (*m_Service);
@@ -1203,7 +1203,7 @@ namespace transport
 						}
 						else
 						{
-							testDelay += PEER_TEST_DELAY_INTERVAL + m_Rng () % PEER_TEST_DELAY_INTERVAL_VARIANCE;
+							testDelay += PEER_TEST_DELAY_INTERVAL + NextRandom () % PEER_TEST_DELAY_INTERVAL_VARIANCE;
 							if (m_Service)
 							{
 								auto delayTimer = std::make_shared<boost::asio::steady_timer> (*m_Service);
@@ -1825,7 +1825,7 @@ namespace transport
 							auto session = (!peer->sessions.empty ()) ? peer->sessions.front () : nullptr;
 							if (session) session->SendLocalRouterInfo (true);
 							peer->nextRouterInfoUpdateTime = ts + PEER_ROUTER_INFO_UPDATE_INTERVAL
-								+ m_Rng () % PEER_ROUTER_INFO_UPDATE_INTERVAL_VARIANCE;
+								+ NextRandom () % PEER_ROUTER_INFO_UPDATE_INTERVAL_VARIANCE;
 						}
 						++it;
 					}
@@ -1848,7 +1848,7 @@ namespace transport
 			// if still testing or unknown, repeat peer test
 			if (ipv4Testing || ipv6Testing) PeerTest (ipv4Testing, ipv6Testing);
 			m_PeerCleanupTimer->expires_after (
-				std::chrono::seconds (2 * SESSION_CREATION_TIMEOUT + m_Rng () % SESSION_CREATION_TIMEOUT));
+				std::chrono::seconds (2 * SESSION_CREATION_TIMEOUT + NextRandom () % SESSION_CREATION_TIMEOUT));
 			m_PeerCleanupTimer->async_wait (BindRunTimer (&Transports::HandlePeerCleanupTimer));
 			// cleanup and delete sessionsToRemove and peersToRemove here
 			for (auto & it : peersToRemove) it->Done ();
@@ -1861,7 +1861,7 @@ namespace transport
 		{
 			PeerTest ();
 			m_PeerTestTimer->expires_after (
-				std::chrono::seconds (PEER_TEST_INTERVAL + m_Rng () % PEER_TEST_INTERVAL_VARIANCE));
+				std::chrono::seconds (PEER_TEST_INTERVAL + NextRandom () % PEER_TEST_INTERVAL_VARIANCE));
 			m_PeerTestTimer->async_wait (BindRunTimer (&Transports::HandlePeerTestTimer));
 		}
 	}
@@ -1885,7 +1885,7 @@ namespace transport
 				}
 			}
 			m_BanListCleanupTimer->expires_after (
-				std::chrono::seconds (BAN_LIST_CLEANUP_INTERVAL + m_Rng () % BAN_LIST_CLEANUP_INTERVAL_VARIANCE));
+				std::chrono::seconds (BAN_LIST_CLEANUP_INTERVAL + NextRandom () % BAN_LIST_CLEANUP_INTERVAL_VARIANCE));
 			m_BanListCleanupTimer->async_wait (BindRunTimer (&Transports::HandleBanListCleanupTimer));
 		}
 	}
@@ -2061,17 +2061,48 @@ namespace transport
 			limited ? nullptr : peerOrdering, client && !limited);
 	}
 
-	void Transports::RestrictRoutesToFamilies (const std::vector<std::string_view> & families)
+	bool Transports::ConfigureTrustedRoutes (bool enabled, std::string_view families, std::string_view routers,
+		const i2p::data::Families & registry)
 	{
-		std::lock_guard<std::mutex> lock (m_FamilyMutex);
-		m_TrustedFamilies.clear ();
-		for (auto f : families)
+		// An absent list is optional, including for hidden-only configurations.
+		// An empty field inside a supplied list is always an error.
+		auto parseList = [] (std::string_view list, auto accept)
 		{
-			std::string fam (f);
-			boost::to_lower (fam);
-			auto id = i2p::data::netdb.GetFamilies ().GetFamilyID (fam);
-			if (id) m_TrustedFamilies.push_back (id);
+			if (list.empty ()) return true;
+			for (;;)
+			{
+				const auto comma = list.find (',');
+				const auto token = list.substr (0, comma);
+				if (token.empty () || !accept (token)) return false;
+				if (comma == std::string_view::npos) return true;
+				list.remove_prefix (comma + 1);
+			}
+		};
+		decltype (m_TrustedFamilies) resolved;
+		decltype (m_TrustedRouters) identities;
+		if (enabled)
+		{
+			auto addFamily = [&] (std::string_view token)
+			{
+				if (token.size () > 64 || token.find ('\0') != std::string_view::npos
+					|| token.find_first_of (" \t\r\n\v\f") != std::string_view::npos)
+					return false;
+				std::string name (token);
+				boost::to_lower (name);
+				const auto id = registry.GetRouteFamilyID (name);
+				if (!id) return false;
+				if (std::ranges::find (resolved, id) == resolved.end ()) resolved.push_back (id);
+				return true;
+			};
+			auto hashes = i2p::data::ParseIdentHashes (routers);
+			if (!hashes || !parseList (families, addFamily)) return false;
+			identities.insert (hashes->begin (), hashes->end ());
 		}
+		// Disabled startup must also retire both lists after an in-process restart.
+		std::scoped_lock lock (m_FamilyMutex, m_TrustedRoutersMutex);
+		m_TrustedFamilies.swap (resolved);
+		m_TrustedRouters.swap (identities);
+		return true;
 	}
 
 	void Transports::RestrictRoutesToRouters (const std::vector<i2p::data::IdentHash> & routers)
@@ -2094,7 +2125,6 @@ namespace transport
 		return false;
 	}
 
-	/* XXX: if routes are not restricted this dies */
 	std::shared_ptr<const i2p::data::RouterInfo> Transports::GetRestrictedPeer ()
 	{
 		{
@@ -2104,14 +2134,18 @@ namespace transport
 			if (sz > 1)
 			{
 				auto it = m_TrustedFamilies.begin ();
-				std::advance (it, m_Rng () % sz);
+				std::advance (it, NextRandom () % sz);
 				fam = *it;
 			}
 			else if (sz == 1)
 			{
 				fam = m_TrustedFamilies[0];
 			}
-			if (fam) return i2p::data::netdb.GetRandomRouterInFamily (fam);
+			if (fam)
+			{
+				auto peer = i2p::data::netdb.GetRandomRouterInFamily (fam);
+				if (peer) return peer;
+			}
 		}
 		{
 			std::lock_guard<std::mutex> l (m_TrustedRoutersMutex);
@@ -2119,7 +2153,7 @@ namespace transport
 			if (sz)
 			{
 				auto it = m_TrustedRouters.begin ();
-				if (sz > 1) std::advance (it, m_Rng () % sz);
+				if (sz > 1) std::advance (it, NextRandom () % sz);
 				return i2p::data::netdb.FindRouter (*it);
 			}
 		}
@@ -2128,11 +2162,8 @@ namespace transport
 
 	bool Transports::IsTrustedRouter (const i2p::data::IdentHash & ih) const
 	{
-		// The trusted-router set is replaced by RestrictRoutesToRouters() on
-		// the daemon startup thread while the netDb, tunnel and transport
-		// threads query it. Take the lock before the emptiness test; an
-		// unsynchronised empty() reads the container's size concurrently
-		// with clear()/insert().
+		// RestrictRoutesToRouters can replace this set while other threads
+		// query it. Even an emptiness test must hold the mutex.
 		std::lock_guard<std::mutex> l (m_TrustedRoutersMutex);
 		return m_TrustedRouters.contains (ih);
 	}
@@ -2210,7 +2241,7 @@ namespace transport
 
 	bool Transports::AddBan (const boost::asio::ip::address & addr)
 	{
-		auto ts = i2p::util::GetMonotonicSeconds () + IP_BAN_TIME + m_Rng () % IP_BAN_TIME_VARIANCE;
+		auto ts = i2p::util::GetMonotonicSeconds () + IP_BAN_TIME + NextRandom () % IP_BAN_TIME_VARIANCE;
 		std::lock_guard<std::mutex> l (m_BanListMutex);
 		return m_BanList.emplace (addr, ts).second;
 	}

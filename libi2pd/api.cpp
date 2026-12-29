@@ -77,7 +77,12 @@ namespace api
 		i2p::log::Logger ().Start ();
 		i2p::transport::InitTransports ();
 		LogPrint (eLogInfo, "API: Starting NetDB");
-		i2p::data::netdb.Start ();
+		if (!i2p::data::netdb.Start ())
+		{
+			if (!i2p::context.DrainPersistence ()) LogPrint (eLogError, "API: Router persistence failed");
+			i2p::log::Logger ().Stop ();
+			return;
+		}
 		LogPrint (eLogInfo, "API: Starting Transports");
 		i2p::transport::transports.Start ();
 		LogPrint (eLogInfo, "API: Starting Tunnels");

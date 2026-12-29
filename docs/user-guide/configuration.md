@@ -733,10 +733,12 @@ trust.family | Comma-separated family names, default empty. Use names known to t
 trust.routers | Comma-separated I2P Base64 router identity hashes, default empty. These identify routers rather than application destinations.
 trust.hidden | Boolean, default false. Request hidden router mode. This does not conceal all network activity.
 
-Check the selected families and hashes before relying on restricted
-routes. A direct peer may match either list. If neither list resolves
-to any entries, the transport treats routes as unrestricted. An empty
-list cannot serve as a deny-all policy.
+With trust enabled, a direct peer may match either list. Startup refuses
+unknown families, ambiguous or noncurrent anchors and malformed entries,
+even alongside valid ones. Use canonical padded I2P Base64 for each
+nonzero 32-byte router hash. Empty lists leave routing unrestricted,
+including when only hidden mode is requested. Disabling trust clears both
+lists and resets hidden mode at the next initialization.
 
 ### Exploratory tunnels
 

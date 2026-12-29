@@ -35,10 +35,35 @@
 #include "Modern.h"
 #include "Reseed.h"
 #include "Family.h"
+#include "Identity.h"
 #include "RouterContext.h"
+#include "Transports.h"
 
 namespace
 {
+void TestRouteHashes ()
+{
+	using i2p::data::ParseIdentHashes;
+	i2p::data::IdentHash first, second, zero;
+	first.Fill (1);
+	second.Fill (2);
+	zero.Fill (0);
+	const auto a = first.ToBase64 ();
+	const auto b = second.ToBase64 ();
+	const auto absent = ParseIdentHashes ("");
+	assert (absent && absent->empty ());
+	const auto ordered = ParseIdentHashes (b + "," + a);
+	assert (ordered && ordered->size () == 2 && ordered->front () == second && ordered->back () == first);
+	// With the last octet 0x01, the last sextet is E. F decodes to
+	// the same octet but has a nonzero unused bit before padding.
+	auto alias = a;
+	assert (alias.ends_with ("E="));
+	alias[alias.size () - 2] = 'F';
+	for (const auto & bad : { std::string ("AQ=="), zero.ToBase64 (), alias, a.substr (0, a.size () - 1),
+			 a + "=", "," + a, a + ",", a + ",," + b, a + ", " + b, a + ",AQ==," + b, a + "," + zero.ToBase64 () })
+		assert (!ParseIdentHashes (bad));
+}
+
 void TestCertificateReload (const std::filesystem::path & directory)
 {
 	const auto previous = i2p::fs::GetCertsDir ();
@@ -289,6 +314,26 @@ void TestMandatorySignature (const std::filesystem::path & directory, uint16_t t
 			std::unique_ptr<BIO, decltype (&BIO_free)> file (BIO_new_file (anchor.string ().c_str (), "w"), BIO_free);
 			assert (file && PEM_write_bio_X509 (file.get (), localCert.get ()) == 1);
 		}
+		assert (!families.GetRouteFamilyID ("team"));
+		families.LoadCertificates ();
+		const auto team = families.GetFamilyID ("team");
+		assert (team && families.GetRouteFamilyID ("team") == team);
+		assert (!families.GetRouteFamilyID ("missing"));
+		families.LoadCertificates ();
+		assert (families.GetRouteFamilyID ("team") == team);
+		// The synthetic registry is local to this fixture. Remove its
+		// policy before the global transport can select a peer by ID.
+		auto & routes = i2p::transport::transports;
+		assert (routes.ConfigureTrustedRoutes (true, "TEAM", "", families));
+		assert (routes.RoutesRestricted ());
+		assert (!routes.ConfigureTrustedRoutes (true, "team,missing", "", families));
+		assert (routes.RoutesRestricted ());
+		i2p::data::IdentHash trusted;
+		trusted.Fill (3);
+		assert (routes.ConfigureTrustedRoutes (true, "team", trusted.ToBase64 (), families));
+		assert (routes.IsTrustedRouter (trusted));
+		assert (routes.ConfigureTrustedRoutes (false, "", "", families));
+		assert (!routes.RoutesRestricted () && !routes.IsTrustedRouter (trusted));
 		i2p::RouterContext router;
 		router.Init ();
 		assert (!router.SetFamily ("other"));
@@ -307,6 +352,8 @@ void TestMandatorySignature (const std::filesystem::path & directory, uint16_t t
 			std::unique_ptr<BIO, decltype (&BIO_free)> file (BIO_new_file (anchor.string ().c_str (), "w"), BIO_free);
 			assert (file && PEM_write_bio_X509 (file.get (), localCert.get ()) == 1);
 		}
+		families.LoadCertificates ();
+		assert (families.GetFamilyID ("team") == team && !families.GetRouteFamilyID ("team"));
 		assert (!router.RestoreFamily ("", false) && router.GetFamily ().empty ());
 		assert (router.GetRouterInfoProperty ("family.sig").empty ());
 		assert (!router.SaveFamily ("-", "team"));
@@ -328,15 +375,37 @@ void TestMandatorySignature (const std::filesystem::path & directory, uint16_t t
 		assert (previousBody);
 		assert (!router.SetFamily ("", "stale"));
 		const auto duplicate = root / "family" / "duplicate.crt";
+		const auto retained = loaded.GetFamilyID ("team");
+		assert (retained && loaded.GetRouteFamilyID ("team") == retained);
 		std::filesystem::copy_file (anchor, duplicate);
+		loaded.LoadCertificates ();
+		assert (!loaded.GetRouteFamilyID ("team"));
 		assert (!router.SetFamily ("team"));
 		std::filesystem::remove (duplicate);
+		loaded.LoadCertificates ();
+		assert (loaded.GetRouteFamilyID ("team") == retained);
 		std::filesystem::remove (keyPath);
 		assert (!router.SetFamily ("team"));
 		assert (router.GetRouterInfo ().GetSharedBuffer () == previousBody);
 		assert (router.SetFamily ("", "team"));
 		assert (router.GetFamily ().empty () && router.GetRouterInfoProperty ("family.sig").empty ());
 		assert (router.GetRouterInfo ().GetSharedBuffer () != previousBody);
+		std::filesystem::remove (anchor);
+		loaded.LoadCertificates ();
+		assert (loaded.GetFamilyID ("team") == retained && !loaded.GetRouteFamilyID ("team"));
+		assert (X509_gmtime_adj (X509_getm_notBefore (localCert.get ()), -3600));
+		assert (X509_gmtime_adj (X509_getm_notAfter (localCert.get ()), -60));
+		assert (X509_sign (localCert.get (), key.get (), md) > 0);
+		{
+			std::unique_ptr<BIO, decltype (&BIO_free)> file (BIO_new_file (anchor.string ().c_str (), "w"), BIO_free);
+			assert (file && PEM_write_bio_X509 (file.get (), localCert.get ()) == 1);
+		}
+		i2p::data::Families expired;
+		expired.LoadCertificates ();
+		assert (expired.GetFamilyID ("team") && !expired.GetRouteFamilyID ("team"));
+		std::filesystem::rename (root / "family", root / "offline-family");
+		loaded.LoadCertificates ();
+		assert (!loaded.GetTrustInventory ().complete && !loaded.GetRouteFamilyID ("team"));
 	}
 	auto bytes = HeaderPrefix ();
 	AppendBe16 (bytes, 0);
@@ -783,6 +852,7 @@ void TestBundledReseedAnchor (const char * path, const char * expectedSerial, co
 
 int main ()
 {
+	TestRouteHashes ();
 	CheckTimeWindow ();
 	TestBundledReseedAnchor (
 		I2PD_TEST_RESEED_TIDEPEERS_CERT, "4C6BCE5AD82673D643B1BE271FC1BAD1", "operator@tidepeers.org");

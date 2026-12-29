@@ -26,7 +26,8 @@ void TerminateI2P ();
 /// Install @a logStream as the log destination, or `<appName>.log`
 /// in the data directory when null, then start the logger and
 /// initialize transports, then start netDb, transports, tunnels and
-/// the router context.
+/// the router context. Invalid explicit routes stop startup before
+/// transport admission. This legacy void interface reports errors via the log.
 void StartI2P (std::shared_ptr<std::ostream> logStream = nullptr);
 /// Stop the router context, tunnels, transports, netDb and logger
 /// in reverse order. Does not terminate crypto.

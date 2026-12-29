@@ -2283,47 +2283,6 @@ namespace util
 			if (explicitFamily || !family.empty () || !i2p::context.GetFamily ().empty ()) return false;
 		}
 
-		bool trust;
-		i2p::config::GetOption ("trust.enabled", trust);
-		if (trust)
-		{
-			LogPrint (eLogInfo, "Daemon: Explicit trust enabled");
-			std::string f;
-			i2p::config::GetOption ("trust.family", f);
-			std::string_view fam (f);
-			std::string routers;
-			i2p::config::GetOption ("trust.routers", routers);
-			bool restricted = false;
-			if (fam.length () > 0)
-			{
-				std::vector<std::string_view> fams;
-				size_t pos = 0, comma;
-				do
-				{
-					comma = fam.find (',', pos);
-					fams.push_back (fam.substr (pos, comma != std::string::npos ? comma - pos : std::string::npos));
-					pos = comma + 1;
-				} while (comma != std::string::npos);
-				i2p::transport::transports.RestrictRoutesToFamilies (fams);
-				restricted = fams.size () > 0;
-			}
-			if (!routers.empty ())
-			{
-				auto idents = i2p::data::ExtractIdentHashes (routers);
-				LogPrint (eLogInfo, "Daemon: Setting restricted routes to use ", idents.size (), " trusted routers");
-				i2p::transport::transports.RestrictRoutesToRouters (idents);
-				restricted = idents.size () > 0;
-			}
-			if (!restricted) LogPrint (eLogError, "Daemon: No trusted routers of families specified");
-			bool hidden;
-			i2p::config::GetOption ("trust.hidden", hidden);
-			if (hidden)
-			{
-				LogPrint (eLogInfo, "Daemon: Hidden mode enabled");
-				i2p::context.SetHidden (true);
-			}
-		}
-
 		std::string language;
 		i2p::config::GetOption ("lang", language);
 		i2p::i18n::SetLanguage (language);
@@ -2421,7 +2380,22 @@ namespace util
 #endif
 		i2p::log::Logger ().Start ();
 		LogPrint (eLogInfo, "Daemon: Starting NetDB");
-		i2p::data::netdb.Start ();
+		auto failStartup = [&] ()
+		{
+			if (!i2p::context.DrainPersistence ()) LogPrint (eLogError, "Daemon: Router persistence failed");
+			i2p::log::Logger ().Stop ();
+#if defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+			if (d->windowsLog)
+			{
+				i2p::log::Logger ().SetSink (nullptr);
+				d->windowsLog->Stop ();
+				d->windowsLog.reset ();
+			}
+#endif
+			StopPrivsepWorkers ();
+			return false;
+		};
+		if (!i2p::data::netdb.Start ()) return failStartup ();
 
 		bool upnp;
 		i2p::config::GetOption ("upnp.enabled", upnp);
@@ -2509,26 +2483,7 @@ namespace util
 			/* shut down netdb right away */
 			i2p::transport::transports.Stop ();
 			i2p::data::netdb.Stop ();
-			if (!i2p::context.DrainPersistence ()) LogPrint (eLogError, "Daemon: Router persistence failed");
-#if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
-			if (d->privsepLog)
-			{
-				// start() is not followed by stop() on failure; tear the sink
-				// down here so the logger callback cannot dangle.
-				i2p::log::Logger ().Stop ();
-				i2p::log::Logger ().SetSink (nullptr);
-				StopPrivsepLogWorker ();
-			}
-#elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
-			if (d->windowsLog)
-			{
-				i2p::log::Logger ().Stop ();
-				i2p::log::Logger ().SetSink (nullptr);
-				d->windowsLog->Stop ();
-				d->windowsLog.reset ();
-			}
-#endif
-			return false;
+			return failStartup ();
 		}
 
 		LogPrint (eLogInfo, "Daemon: Starting Tunnels");

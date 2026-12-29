@@ -26,11 +26,13 @@
 #include <list>
 #include <memory>
 #include <thread>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <array>
 
 #include "Blocklist.h"
+#include "Family.h"
 #include "Identity.h"
 #include "I2NPProtocol.h"
 #include "Transports.h"
@@ -522,6 +524,47 @@ void CheckPeerTestRunGeneration ()
 	assert (!IsPeerTestRunCurrent (7, 7, true, false)); // SSU2 disabled
 }
 
+void CheckTrustedRouteStartup ()
+{
+	auto & transports = i2p::transport::transports;
+	const i2p::data::Families registry;
+	i2p::data::IdentHash trusted, other, zero;
+	trusted.Fill (0x21);
+	other.Fill (0x22);
+	zero.Fill (0);
+	const auto first = trusted.ToBase64 ();
+	const auto second = other.ToBase64 ();
+
+	assert (transports.ConfigureTrustedRoutes (true, "", "", registry));
+	assert (!transports.RoutesRestricted ());
+	assert (!transports.ConfigureTrustedRoutes (true, "unknown", "", registry));
+	assert (transports.ConfigureTrustedRoutes (true, "", first + "," + first, registry));
+	assert (transports.RoutesRestricted () && transports.IsTrustedRouter (trusted));
+
+	// A short decode, a noncanonical final sextet or a malformed field
+	// cannot admit the other router or erase the existing restriction.
+	auto noncanonical = first;
+	assert (noncanonical.ends_with ("E="));
+	noncanonical[noncanonical.size () - 2] = 'F';
+	for (const auto & bad : { std::string ("AQ=="), zero.ToBase64 (), noncanonical, "," + second, second + ",",
+			 second + ",," + first, second + ",AQ==", second + ", " + first })
+	{
+		assert (!transports.ConfigureTrustedRoutes (true, "", bad, registry));
+		assert (transports.IsTrustedRouter (trusted) && !transports.IsTrustedRouter (other));
+	}
+	assert (!transports.ConfigureTrustedRoutes (true, "unknown", second, registry));
+	assert (transports.IsTrustedRouter (trusted) && !transports.IsTrustedRouter (other));
+	assert (transports.ConfigureTrustedRoutes (true, "", first + "," + second, registry));
+	assert (transports.IsTrustedRouter (trusted) && transports.IsTrustedRouter (other));
+	assert (transports.ConfigureTrustedRoutes (true, "", second, registry));
+	assert (!transports.IsTrustedRouter (trusted) && transports.IsTrustedRouter (other));
+	assert (transports.ConfigureTrustedRoutes (false, "unknown", "AQ==", registry));
+	assert (!transports.RoutesRestricted ());
+	assert (transports.ConfigureTrustedRoutes (true, "", first, registry));
+	assert (transports.ConfigureTrustedRoutes (true, "", "", registry));
+	assert (!transports.RoutesRestricted ());
+}
+
 void CheckTrustedRouterSnapshot ()
 {
 	i2p::transport::Transports & transports = i2p::transport::transports;
@@ -699,6 +742,7 @@ int main ()
 	i2p::transport::transports.PeerTest ();
 	assert (!i2p::transport::transports.PeerTestExhausted (true));
 	assert (!i2p::transport::transports.PeerTestExhausted (false));
+	CheckTrustedRouteStartup ();
 	CheckTrustedRouterSnapshot ();
 	return 0;
 }

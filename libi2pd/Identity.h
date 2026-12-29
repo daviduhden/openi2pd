@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <memory>
+#include <optional>
 #include <vector>
 #include <span>
 #include <openssl/crypto.h>
@@ -48,6 +49,8 @@ namespace data
 	/// Parse comma-separated Base64 identity hashes. Empty fields and
 	/// invalid entries are skipped; valid entries keep their order.
 	std::vector<IdentHash> ExtractIdentHashes (std::string_view hashes);
+	/// A supplied routing list must consist entirely of canonical nonzero hashes.
+	[[nodiscard]] std::optional<std::vector<IdentHash>> ParseIdentHashes (std::string_view hashes);
 
 	struct Keys
 	{

@@ -15,6 +15,8 @@
 
 #include <array>
 #include <cstring>
+#include <ctime>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <string_view>
@@ -111,6 +113,10 @@ namespace data
 			return;
 		}
 
+		// Count names before checking the key so a second certificate
+		// with an unsupported key cannot leave the first one authorized.
+		auto [route, unique] = m_RouteFingerprints.try_emplace (family);
+		if (!unique) route->second.clear ();
 		PkeyPtr pkey (X509_get_pubkey (cert.get ()), EVP_PKEY_free);
 		if (!pkey) return;
 		const int curve = GetFamilyKeyCurve (pkey.get ());
@@ -125,6 +131,7 @@ namespace data
 			&& X509_verify (cert.get (), pkey.get ()) == 1;
 		FamilySigningKey entry { std::move (pkey), static_cast<FamilyID> (m_SigningKeys.size () + 1),
 			TrustEntry::Observe (cert.get ()), local };
+		if (unique && entry.trust.current) route->second = entry.trust.fingerprint;
 		auto [it, inserted] = m_SigningKeys.emplace (family, std::move (entry));
 		if (!inserted)
 		{
@@ -167,8 +174,18 @@ namespace data
 		m_Trust.attempted = true;
 		m_Trust.complete = false;
 		m_Trust.rejected = 0;
+		m_RouteFingerprints.clear ();
 
-		if (!i2p::fs::ReadDir (certDir, files))
+		bool readable = false;
+		try
+		{
+			readable = i2p::fs::ReadDir (certDir, files);
+		}
+		catch (const std::filesystem::filesystem_error &)
+		{
+			// A partial listing cannot authorize any configured family.
+		}
+		if (!readable)
 		{
 			LogPrint (eLogWarning, "Family: Can't load family certificates from ", certDir);
 			return;
@@ -255,6 +272,19 @@ namespace data
 		auto it = m_SigningKeys.find (family);
 		if (it != m_SigningKeys.end ()) return it->second.id;
 		return 0;
+	}
+
+	FamilyID Families::GetRouteFamilyID (const std::string & family) const
+	{
+		std::shared_lock lock (m_SigningKeysMutex);
+		if (!m_Trust.complete) return 0;
+		const auto route = m_RouteFingerprints.find (family);
+		if (route == m_RouteFingerprints.end () || route->second.size () != 64) return 0;
+		const auto retained = m_SigningKeys.find (family);
+		if (retained == m_SigningKeys.end () || retained->second.trust.fingerprint != route->second) return 0;
+		const auto & trust = retained->second.trust;
+		if (!i2p::crypto::X509TimeWindow (trust.begins.get (), trust.ends.get (), std::time (nullptr))) return 0;
+		return retained->second.id;
 	}
 
 	bool Families::CanPublish (const std::string & family) const

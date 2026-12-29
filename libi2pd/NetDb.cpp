@@ -547,14 +547,14 @@ namespace data
 		Stop ();
 	}
 
-	void NetDb::Start ()
+	bool NetDb::Start ()
 	{
 		// A second Start() would destroy a joinable std::thread (and
 		// therefore call std::terminate), so treat repeated starts as a
 		// no-op. Serialize with Stop() because shutdown may come from another
 		// thread.
 		std::lock_guard<std::mutex> lifecycle (m_LifecycleMutex);
-		if (m_IsRunning.load (std::memory_order_relaxed) || m_Thread) return;
+		if (m_IsRunning.load (std::memory_order_relaxed) || m_Thread) return true;
 		{
 			// A standalone administrative import may predate Start.
 			// Join it before opening a new generation of cache state.
@@ -565,6 +565,27 @@ namespace data
 			m_DowntimeRequested.store (false);
 			m_DowntimeProgress.store (false);
 			m_Bootstrap.store (BootstrapPhase::Loading, std::memory_order_release);
+		}
+		// Resolve against this startup generation before launching reseed
+		// or accepting messages. Standalone databases never change the
+		// process-wide transport policy.
+		m_Families.LoadCertificates ();
+		if (this == &netdb)
+		{
+			bool enabled = false;
+			std::string families, routers;
+			i2p::config::GetOption ("trust.enabled", enabled);
+			if (enabled)
+			{
+				i2p::config::GetOption ("trust.family", families);
+				i2p::config::GetOption ("trust.routers", routers);
+			}
+			if (!i2p::transport::transports.ConfigureTrustedRoutes (enabled, families, routers, m_Families))
+			{
+				LogPrint (eLogCritical, "NetDb: Invalid explicit route restrictions, startup refused");
+				m_Bootstrap.store (BootstrapPhase::Stopped, std::memory_order_release);
+				return false;
+			}
 		}
 		{
 			std::lock_guard<std::mutex> storage (m_StorageMutex);
@@ -593,7 +614,6 @@ namespace data
 		i2p::config::GetOption ("netdb.correctfloodfill", correctFloodfill);
 		m_CorrectFloodfill.store (correctFloodfill, std::memory_order_relaxed);
 		InitProfilesStorage ();
-		m_Families.LoadCertificates ();
 		// Java Router.runRouter() reads the operator blocklist before netDb
 		// startup. The process owner also controls explicit reloads.
 		auto revokeOnFailure = modern::ScopeExit (
@@ -695,6 +715,7 @@ namespace data
 			m_AcceptMessages = true;
 		}
 		revokeOnFailure.dismiss ();
+		return true;
 	}
 
 	void NetDb::Stop ()

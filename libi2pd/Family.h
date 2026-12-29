@@ -67,6 +67,9 @@ namespace data
 		bool VerifyFamily (const std::string & family, const IdentHash & ident, std::string_view signature,
 			const char * key = nullptr) const;
 		FamilyID GetFamilyID (const std::string & family) const;
+		/// Resolve explicit trust only when the latest complete scan found
+		/// one current certificate matching the retained verification key.
+		FamilyID GetRouteFamilyID (const std::string & family) const;
 		/// A fresh registry can authorize local publication only for
 		/// a unique current self-signed anchor with matching names.
 		bool CanPublish (const std::string & family) const;
@@ -81,6 +84,9 @@ namespace data
 		mutable std::shared_mutex m_SigningKeysMutex;
 		TrustInventory m_Trust;
 		std::map<std::string, FamilySigningKey> m_SigningKeys; // family -> verification key and id
+		// Current scan only. An empty fingerprint marks an unusable or
+		// ambiguous name, including duplicates of the same certificate.
+		std::map<std::string, std::string> m_RouteFingerprints;
 	};
 
 	/// Read installed material and verify the resulting signature.
