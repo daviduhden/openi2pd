@@ -18,8 +18,8 @@
 #include <cstring>
 #include <ctime>
 #include <memory>
-#include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 #include <sstream>
 #include <iomanip>
@@ -41,7 +41,6 @@
 #endif
 
 #include <boost/property_tree/json_parser.hpp>
-#include <boost/algorithm/string.hpp>
 
 #include "FS.h"
 #include "Modern.h"
@@ -700,24 +699,9 @@ namespace client
 			const auto separator = request->find ("\r\n\r\n");
 			if (separator == std::string::npos || separator + 4 > I2P_CONTROL_MAX_REQUEST_SIZE)
 				throw std::runtime_error ("Malformed or oversized HTTP headers");
-			std::stringstream headers (request->substr (0, separator + 2));
-			std::string header;
-			std::optional<size_t> contentLength;
-			while (std::getline (headers, header))
-			{
-				auto colon = header.find (':');
-				if (colon != std::string::npos && boost::iequals (header.substr (0, colon), "Content-Length"))
-				{
-					if (contentLength) throw std::runtime_error ("Duplicate Content-Length");
-					const auto value = boost::algorithm::trim_copy (header.substr (colon + 1));
-					size_t parsed = 0;
-					const auto length = std::stoull (value, &parsed);
-					if (parsed != value.size () || length > I2P_CONTROL_MAX_CONTENT_LENGTH)
-						throw std::runtime_error ("Invalid Content-Length");
-					contentLength = static_cast<size_t> (length);
-				}
-			}
-			if (!contentLength) throw std::runtime_error ("Missing Content-Length");
+			const auto head = std::string_view (*request).substr (0, separator + 2);
+			const auto contentLength = ParseControlContentLength (head);
+			if (!contentLength) throw std::runtime_error ("Invalid HTTP framing");
 			const size_t bodyOffset = separator + 4;
 			const size_t received = request->size () - bodyOffset;
 			if (received > *contentLength) throw std::runtime_error ("Contradictory Content-Length");

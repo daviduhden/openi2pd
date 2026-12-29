@@ -4,7 +4,7 @@
  *
  * openi2pd: test i2pcontrol json.
  *
- * Compile-free regression for the I2PControl request envelope:
+ * Regression for I2PControl HTTP framing and the request envelope:
  * request-id typing, string escaping (including a SAM nickname that
  * tries to inject a member), the documented JSON-RPC error codes and
  * the bandwidth operand parser. No socket, certificate, router or
@@ -236,6 +236,21 @@ int main ()
 			Check (parsed.get<std::string> ("error.message") == "quote \" inside", "error message round-trips");
 			Check (!parsed.get_child_optional ("result"), "error object has no result");
 		}
+	}
+
+	{
+		using i2p::client::ParseControlContentLength;
+		const std::string prefix = "POST / HTTP/1.1\r\nHost: localhost\r\n";
+		Check (ParseControlContentLength (prefix + "Content-Length: 0\r\n") == 0u, "zero length");
+		Check (ParseControlContentLength (prefix + "coNTent-LENGTH:\t065536 \t\r\n") == 65536u, "maximum length");
+		Check (!ParseControlContentLength (prefix), "missing length");
+		for (const auto * value : { "", " \t", "-0", "+1", "1x", "1 2", "\v1", "65537", "18446744073709551616" })
+			Check (!ParseControlContentLength (prefix + "Content-Length: " + value + "\r\n"), "invalid length");
+		const auto framed = prefix + "Content-Length: 0\r\n";
+		Check (!ParseControlContentLength (framed + "content-length: 0\r\n"), "duplicate zero length");
+		Check (!ParseControlContentLength (framed + "Transfer-Encoding: chunked\r\n"), "conflicting framing");
+		Check (!ParseControlContentLength (framed + "Content-Length : 1\r\n"), "space before colon");
+		Check (!ParseControlContentLength (framed + "\t1\r\n"), "folded field");
 	}
 
 	// --- API / token operand parsing

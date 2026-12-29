@@ -1407,6 +1407,11 @@ so asynchronous lookups complete even when registration is refused.
 
 ## Prepare for CI
 
+For I2PControl HTTP requests, exercise one decimal Content-Length with
+optional surrounding spaces or tabs. Cover zero, duplicates, signs,
+overflow, folded fields and conflicting transfer coding separately from
+JSON envelope checks. Preserve the independent header and body limits.
+
 - Add deterministic regressions under `tests/` and register them with
   `memory` and/or `security` labels.
 - Extend an existing fuzzer or add one under `tests/fuzz/` when the parser

@@ -21,6 +21,7 @@ implies a successful two-way transfer on the development revision.
 | I2NP and tunnels | Message delivery, forwarding and tunnel builds | Check expiry, renewal and delivery through mixed hops. |
 | netDb | RouterInfo and LeaseSet publication and lookup | Resolve from a cold cache, then refresh. Check complete gzip output in direct and SSU2 RouterInfo delivery. Meta entries do not provide ordinary client delivery. |
 | SAM and I2CP | Client sessions and destination lookup | Exercise each session style, result code and port mapping with the same client. |
+| I2PControl | Fixed-length HTTP POST requests up to 65,536 body bytes | Compare the same client against both routers. Check byte counts for UTF-8 and record rejection of conflicting framing separately. |
 | Streaming and datagrams | Ordered streams and message delivery | Java 2.14.1 Streaming fails to verify a SYN with a type-4 destination identity. Use a type-0 identity for new interoperable tunnels. LeaseSet2 can still use X25519. Check closure, framing, size bounds and sender identity separately. |
 | BitTorrent over I2P | Peer transfer and metadata exchange | Exchange synthetic content in each direction and verify the resulting pieces after restart. |
 

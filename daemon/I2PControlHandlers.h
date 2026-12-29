@@ -10,7 +10,7 @@
  * InsertParam overloads. The header also owns the header-only JSON-RPC
  * envelope and parameter helpers, so escaping, request-id typing and
  * bandwidth validation have one implementation shared by the service
- * and its compile-free regression.
+ * and its regression test.
  */
 
 #ifndef I2P_CONTROL_HANDLERS_H__
@@ -18,7 +18,9 @@
 
 #include <array>
 #include <charconv>
+#include <cstddef>
 #include <cstdint>
+#include <locale>
 #include <map>
 #include <optional>
 #include <sstream>
@@ -26,6 +28,7 @@
 #include <string_view>
 #include <system_error>
 #include <utility>
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include "SupervisedRestart.h"
 #include "TrafficHistory.h"
@@ -512,6 +515,49 @@ namespace client
 				return { JSONIdKind::Invalid, { } };
 			}
 		}
+	}
+
+	inline constexpr std::size_t I2P_CONTROL_MAX_CONTENT_LENGTH = 65536;
+
+	/// Parse the bounded request head through the last field's CRLF.
+	/// The control service reads exactly one fixed-length body.
+	inline std::optional<std::size_t> ParseControlContentLength (std::string_view head)
+	{
+		std::optional<std::size_t> length;
+		bool requestLine = true;
+		while (!head.empty ())
+		{
+			const auto end = head.find ("\r\n");
+			if (end == head.npos || !end) return std::nullopt;
+			const auto line = head.substr (0, end);
+			head.remove_prefix (end + 2);
+			if (line.find_first_of ("\r\n\0", 0, 3) != line.npos) return std::nullopt;
+			if (requestLine)
+			{
+				requestLine = false;
+				continue;
+			}
+			const auto colon = line.find (':');
+			if (colon == line.npos || !colon) return std::nullopt;
+			const auto name = line.substr (0, colon);
+			constexpr std::string_view tokenChars
+				= "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'*+-.^_`|~";
+			if (name.find_first_not_of (tokenChars) != name.npos
+				|| boost::iequals (name, "Transfer-Encoding", std::locale::classic ()))
+				return std::nullopt;
+			if (!boost::iequals (name, "Content-Length", std::locale::classic ())) continue;
+			if (length) return std::nullopt;
+			const auto value = line.substr (colon + 1);
+			const auto first = value.find_first_not_of (" \t");
+			if (first == value.npos) return std::nullopt;
+			const auto * last = value.data () + value.find_last_not_of (" \t") + 1;
+			std::size_t parsed = 0;
+			const auto result = std::from_chars (value.data () + first, last, parsed);
+			if (result.ec != std::errc () || result.ptr != last || parsed > I2P_CONTROL_MAX_CONTENT_LENGTH)
+				return std::nullopt;
+			length = parsed;
+		}
+		return length;
 	}
 
 	// Strict unsigned decimal parser: no sign, no whitespace, no trailing

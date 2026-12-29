@@ -47,7 +47,6 @@ namespace client
 {
 	const size_t I2P_CONTROL_MAX_REQUEST_SIZE = 1024;
 	typedef std::array<char, I2P_CONTROL_MAX_REQUEST_SIZE> I2PControlBuffer;
-	const size_t I2P_CONTROL_MAX_CONTENT_LENGTH = 65536; // sanity limit on declared HTTP Content-Length
 	const size_t I2P_CONTROL_MAX_CONNECTIONS = 64;
 	const size_t I2P_CONTROL_MAX_TOKENS = 128;
 	const size_t I2P_CONTROL_MAX_AUTHENTICATIONS_PER_MINUTE = 32;
