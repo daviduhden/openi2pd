@@ -927,17 +927,35 @@ final class TorrentControl {
                         || (value.length() == 32 && value.matches("[A-Za-z2-7]{32}")));
     }
 
+    // Both forms need the same pre-discovery confirmation. Like I2PSnark,
+    // import only the v1 topic, never the optional metainfo digest.
+    static String importTopic(String value) {
+        if (bareInfoHash(value))
+            return value;
+        if (value == null || value.length() > 90 || !value.startsWith("maggot://"))
+            return null;
+        String topic = value.substring("maggot://".length());
+        int colon = topic.indexOf(':');
+        if (colon >= 0) {
+            if (!topic.substring(colon + 1).matches("[0-9a-fA-F]{40}"))
+                return null;
+            topic = topic.substring(0, colon);
+        }
+        return bareInfoHash(topic) ? topic : null;
+    }
+
     static boolean acceptsMagnet(String magnet) {
-        if (bareInfoHash(magnet))
-            magnet = "magnet:?xt=urn:btih:" + magnet;
+        if (importTopic(magnet) != null)
+            return true;
         return magnet != null && magnet.startsWith("magnet:?") && magnet.length() <= 2048
                 && magnet.getBytes(StandardCharsets.UTF_8).length <= 2048
                 && magnet.chars().noneMatch(value -> value <= 32 || value >= 127);
     }
 
     static String magnet(int tunnel, String magnet) {
-        if (bareInfoHash(magnet))
-            magnet = "magnet:?xt=urn:btih:" + magnet;
+        String topic = importTopic(magnet);
+        if (topic != null)
+            magnet = "magnet:?xt=urn:btih:" + topic;
         if (tunnel < 0 || !acceptsMagnet(magnet)) {
             throw new IllegalArgumentException("Invalid magnet link");
         }

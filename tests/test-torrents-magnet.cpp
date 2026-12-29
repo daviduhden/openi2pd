@@ -36,6 +36,17 @@ int main ()
 	{
 		auto bare = ParseTorrentMagnet (raw);
 		assert (bare && bare->infoHash == canonical->infoHash && bare->trackers.empty () && bare->name.empty ());
+		const auto legacy = std::string ("maggot://") + raw;
+		for (const auto & link : { legacy, legacy + ":" + std::string (40, 'F') })
+		{
+			const auto imported = ParseTorrentMagnet (link);
+			assert (imported && imported->infoHash == canonical->infoHash && imported->trackers.empty ()
+				&& imported->name.empty ());
+		}
+		for (const auto suffix : { ":", ":bad", "?tr=http://example.i2p/", ":1234:5678", " " })
+			assert (!ParseTorrentMagnet (legacy + suffix));
+		assert (!ParseTorrentMagnet (legacy + ":" + std::string (40, 'g')));
+		assert (!ParseTorrentMagnet ("maggot://:" + hash));
 		assert (!ParseTorrentMagnet (std::string (raw).substr (1)));
 		assert (!ParseTorrentMagnet (std::string (raw) + "0"));
 		assert (!ParseTorrentMagnet (std::string (raw) + "&dn=not-a-topic"));

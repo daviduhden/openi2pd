@@ -2049,11 +2049,12 @@ public final class TorrentsFragment extends Fragment {
                                 if (busy)
                                     return;
                                 dialog.dismiss();
-                                if (TorrentControl.bareInfoHash(raw)) {
+                                String topic = TorrentControl.importTopic(raw);
+                                if (topic != null) {
                                     dialogBuilder()
                                             .setTitle(R.string.torrent_add_magnet)
                                             .setMessage(
-                                                    getString(R.string.torrent_hash_preview, raw))
+                                                    getString(R.string.torrent_hash_preview, topic))
                                             .setNegativeButton(R.string.action_cancel, null)
                                             .setPositiveButton(android.R.string.ok,
                                                     (confirmation, which)

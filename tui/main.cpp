@@ -56,6 +56,7 @@
 #include "Terminal.h"
 #include "TerminalText.h"
 #include "Theme.h"
+#include "TorrentTopic.h"
 #include "TuiProtocol.h"
 #include "version.h"
 
@@ -6128,14 +6129,17 @@ void App::CommitPrompt ()
 				SendTorrentCommand ("TORRENT-ADD-MAGNET " + std::to_string (tunnel) + " magnet:?xt=urn:btih:" + hash);
 			return;
 		}
-		if (i2p::tui::IsBareInfoHash (input))
+		const auto topic = input.starts_with ("maggot://") ? i2p::torrents::MaggotTopic (input)
+														 : std::string_view (input);
+		if (i2p::tui::IsBareInfoHash (topic))
 		{
+			hash = topic;
 			BeginPrompt (PromptKind::ConfirmMagnet, "Import? [y/N] ");
 			if (m_Prompt == PromptKind::ConfirmMagnet)
 			{
 				m_PendingTorrentTunnel = tunnel;
-				m_PendingInfoHash = input;
-				m_FetchPreview = input + " | "
+				m_PendingInfoHash = hash;
+				m_FetchPreview = hash + " | "
 					+ std::string (i2p::i18n::tr (
 						"Discovery may share this hash with I2P trackers and DHT peers before privacy is known."));
 			}

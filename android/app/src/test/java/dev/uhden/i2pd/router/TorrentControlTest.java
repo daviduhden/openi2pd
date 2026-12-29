@@ -520,6 +520,15 @@ public class TorrentControlTest {
                 new String[] {"f".repeat(40), "A".repeat(40), "a".repeat(32), "7".repeat(32)}) {
             assertEquals("TORRENT-ADD-MAGNET 0 magnet:?xt=urn:btih:" + value,
                     TorrentControl.magnet(0, value));
+            String legacy = "maggot://" + value;
+            assertEquals(value, TorrentControl.importTopic(legacy));
+            assertEquals(TorrentControl.magnet(0, value),
+                    TorrentControl.magnet(0, legacy + ":" + "f".repeat(40)));
+            for (String suffix : new String[] {":", ":bad", ":" + "g".repeat(40),
+                         "?tr=http://example.i2p/", ":1234:5678", " "}) {
+                assertThrows(IllegalArgumentException.class,
+                        () -> TorrentControl.magnet(0, legacy + suffix));
+            }
             assertThrows(
                     IllegalArgumentException.class, () -> TorrentControl.magnet(0, value + " "));
             assertThrows(IllegalArgumentException.class,

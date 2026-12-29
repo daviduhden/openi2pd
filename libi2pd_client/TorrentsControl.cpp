@@ -15,6 +15,7 @@
 #ifndef NO_TORRENTS
 
 #include "TorrentsControl.h"
+#include "TorrentTopic.h"
 #include "Torrents.h"
 
 #include <fstream>
@@ -133,6 +134,7 @@ namespace torrents
 		// original ASCII digits, without decoding or trimming.
 		if (!uri.starts_with ("magnet:?"))
 		{
+			if (uri.starts_with ("maggot://")) uri = MaggotTopic (uri);
 			if (!parseHash (uri)) return std::nullopt;
 			return result;
 		}
