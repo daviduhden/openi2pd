@@ -147,8 +147,8 @@ workflow, build or test.
   (v6.3.0), `actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec`
   (v5.0.1), `cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18`
   (v7.0.0), `msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e`
-  (v2.35.0), and `vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3`
-  (v1.4.9). Resolve a replacement tag with
+  (v2.35.0), and `vmactions/openbsd-vm@e134fcc94e49365caeaf8934e490b79381d4b1b4`
+  (v1.5.0). Resolve a replacement tag with
   `git ls-remote https://github.com/OWNER/REPO refs/tags/TAG`, review the
   upstream release notes, and change the SHA and comment together. Do not
   replace the manual-only OpenBSD/Windows images: `windows-2022` supplies
