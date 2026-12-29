@@ -2,8 +2,8 @@
 
 # Pending validations
 
-All rows are **AWAITING_SUPERVISOR_APPROVAL**. The first implementation
-candidate is `e3432d75c1c0bef5d08c1375ad6219a83c2098cb` on local main.
+All rows are **AWAITING_SUPERVISOR_APPROVAL**. The latest code
+candidate is `eb09d7628256cf69f218ef31e5e14ceb27434c86` on local main.
 Select the full published descendant containing the final corrections
 and documentation. Apply the [approval prerequisites](SUPERVISOR-APPROVAL.md).
 No candidate is approved by this table.
@@ -11,7 +11,7 @@ No candidate is approved by this table.
 | ID | Priority | Workflow and platform | Required observations |
 |---|---|---|---|
 | VALIDATION-0428 | P0 | build-linux.yml with linux_floor_toolchains, build-openbsd.yml, build-windows.yml | Build core, API and daemon. Run test-su3-bounds and test-transports-prestart-send. Require fresh unique family anchors, canonical hashes and failure before admission. Record restart and logger cleanup separately. |
-| VALIDATION-0429 | P0 | build-linux-openssl3.yml and build-linux-openssl4.yml | Preserve CTest from test-tunnelpool-reuse-policy, test-sam-stream-lifecycle and test-i2cp-session-lifecycle. Reject invalid or conflicting peer options before reservation. Confirm valid retries, both executor modes and inbound reversal. |
+| VALIDATION-0429 | P0 | build-linux-openssl3.yml and build-linux-openssl4.yml | Preserve CTest from test-tunnelpool-reuse-policy, test-sam-stream-lifecycle and test-i2cp-session-lifecycle. Reject invalid or conflicting peer options before reservation. Confirm SESSION ADD rejection and retry on the same ID and port, both executor modes and inbound reversal. |
 | VALIDATION-0430 | P0 | validation.yml on Linux with perl_style | Require Perl::Critic and Test::More including approval mutations and malformed evidence. Keep findings and exact file inventory. |
 | VALIDATION-0424 | P1 | build-linux.yml with java_mixed_interop | Require [HELLO cases](../parity/validation.md) on both OpenSSL branches after I2CP delivery. Preserve SAM TSV, JSON, JUnit, summary and both SHAs. |
 | VALIDATION-0425 | P1 | Linux CTest plus isolated floodfill setup | Check DSRM bounds, duplicate policy and both queue drains. Require path observations during tunnel withdrawal. The mixed floodfill driver is still missing. |

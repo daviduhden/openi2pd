@@ -10,6 +10,14 @@ Documents project documentation.
 
 # Progress log
 
+## REG-0424 through REG-0429 — Static review
+
+Reviewed SAM bounds, referral routing, legacy topics, piece ranking and
+route restrictions. Independent review identified a subsession admission
+gap. e3432d75 checks the policy and eb09d762 covers rejection followed by
+reuse of the same ID and port. See the [handoff](../../docs/parity/CONTINUATION.md).
+Managed scanning blocks publication. No new validation ran.
+
 ## REG-423 — Implemented / static
 
 Reviewed `b2aa4621b` against `221e16ef0`. Ten manual workflows passed.

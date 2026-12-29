@@ -28,3 +28,10 @@ Trust follow-up includes 1f93f7be (guard fixtures), 27fece02e
 and e3432d75 (SAM subsessions). Review 0428 and 0429 before interpreting
 any new connectivity failure. A previously tolerated invalid policy may
 now prevent startup or session creation.
+
+The code and test revision is `eb09d7628256cf69f218ef31e5e14ceb27434c86`.
+The loopback fixture completes HELLO before checking that a rejected
+SESSION ADD leaves the port and ID available. Select a published descendant
+that includes the tracking updates for future review. Keep both Linux inputs
+`linux_floor_toolchains` and `java_mixed_interop` enabled for full coverage
+of this group. See the [external requirements](../ci/SUPERVISOR-APPROVAL.md).

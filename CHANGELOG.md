@@ -7,6 +7,15 @@ openi2pd: Changelog.
 
 # Changelog
 
+## Unreleased
+
+- Reject unresolved route restrictions at startup and incompatible peer
+  options during session creation. Check existing settings before upgrading.
+- Preserve tunnel routing for queued exploratory referrals and align SAM
+  numeric version bounds with the Java bridge.
+- Preview legacy I2PSnark topics in the terminal and Android app. Rank new
+  pieces by rarity within the selected file priority.
+
 ## 4.2.0 — 2026-12-27
 
 - **Proxy connections.** Handle long SOCKS5 bound names without

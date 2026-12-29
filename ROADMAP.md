@@ -8,6 +8,12 @@ and license details.
 The [changelog](CHANGELOG.md) covers delivered changes. These priorities
 describe planned work without promising a release date.
 
+## Route selection and mixed clients
+
+Check fail-closed routing across restarts and session reuse. Compare SAM
+negotiation on both bridges. Extend the isolated network to cover referral
+paths and I2PSnark transfers in both directions. Track [remaining cases](docs/parity/remaining-work.md).
+
 ## Reliability and upgrades
 
 Exercise SSU2 timer retirement across restarts and Android recovery after

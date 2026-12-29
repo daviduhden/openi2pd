@@ -13,6 +13,11 @@ and license details.
 
 # openi2pd manual CI
 
+Linux requires the separate `validation-supervisor` gate before checkout.
+Check [external rules](../../../docs/ci/SUPERVISOR-APPROVAL.md) and the exact
+`LINUX_VALIDATION_SHA` without authorizing or dispatching a campaign.
+Select both Linux opt-ins when comparing full CTest with the SAM TSV.
+
 ## Activate when
 
 Use this skill for `.github/workflows/**`, CTest label/workflow integration,

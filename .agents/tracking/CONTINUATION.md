@@ -7,10 +7,14 @@ and license details.
 
 Start at [AGENTS.md](../../AGENTS.md). The signed release tag
 `v4.2.0` fixes the baseline at `083c2f2357a6ffb9a871787410053f7f80e20a60`.
-Current documentation work starts from main at
-`2d41b35c2bec1c03a0dc0b78d74fe653c83c72d3`. Recheck HEAD and the diff.
+Current static development starts from main at
+`6a67a2fbdb7d25f0aadf25b4a0f148be5dee5824`. Recheck HEAD and the diff.
 Post-release recipe changes belong on main.
 Earlier Git, lint and CodeQL permissions have expired.
+
+Keep this series local while CodeQL default setup is configured. Resume
+from the [parity handoff](../../docs/parity/CONTINUATION.md) and review
+[pending cases](../../docs/ci/PENDING-VALIDATIONS.md) on the selected SHA.
 
 - **FMT-01 and REG-421**. Review the [validation register](PENDING-VALIDATIONS.md)
   before claiming coverage of the reformatted sources. Trace CFG-TRUST

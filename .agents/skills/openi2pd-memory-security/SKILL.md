@@ -13,6 +13,11 @@ and license details.
 
 # openi2pd memory and security
 
+Require a complete current scan for route trust. Parse every router hash
+to exactly 32 bytes and compare its canonical encoding. Install restrictions
+before admitting pools and check local adjacency on custom and reused paths.
+Never let an invalid list become an unrestricted policy on restart.
+
 ## Activate when
 
 Use this skill for protocol-bounds review, integer/allocation hardening,

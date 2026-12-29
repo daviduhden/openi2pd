@@ -13,6 +13,11 @@ and license details.
 
 # openi2pd torrent engine
 
+Legacy maggot topics share the bare BTIH confirmation path. Reject extra
+fields and discard the optional digest. Preserve fallback after an unavailable
+block lease when changing rarest-first ordering. Keep mixed swarm evidence
+separate from native request tests.
+
 ## Activate when
 
 Use this skill for `libi2pd_client/Torrents*`, the native torrent control

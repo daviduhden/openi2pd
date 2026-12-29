@@ -13,6 +13,10 @@ and license details.
 
 # openi2pd Android
 
+Keep TorrentControl.importTopic aligned with TorrentTopic.h. A pasted
+legacy topic requires the same preview as a bare hash. Preserve explicit
+confirmation and keep intent filters independent of pasted input.
+
 ## Activate when
 
 Use this skill for `android/`, JNI wrappers, the foreground service, Material

@@ -13,6 +13,10 @@ and license details.
 
 # openi2pd tools and Perl
 
+Keep the SAM probe and reporter tables independent. Negative fixtures must
+reject missing evidence and preserve observed mismatches. Register nested
+scripts in both CMake inventories and perl-portability.t discovery.
+
 ## Activate when
 
 Use this skill for `tools/**`, `tools/scripts/**`, `tools/tests/**`, the

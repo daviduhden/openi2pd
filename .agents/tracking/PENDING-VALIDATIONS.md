@@ -7,6 +7,12 @@ openi2pd: pending manual validation campaign.
 
 # Pending validations
 
+## VALIDATION-0424 through VALIDATION-0434
+
+Use the [case register](../../docs/ci/PENDING-VALIDATIONS.md) for this group.
+Resolve the Linux [environment prerequisites](../../docs/ci/SUPERVISOR-APPROVAL.md)
+before considering a campaign. All eleven cases await supervisor approval.
+
 ## REG-423 — Pending CI compilation and tests
 
 REG-422 reached main as `b2aa4621b`. Agent Knowledge Validation and

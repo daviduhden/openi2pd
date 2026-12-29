@@ -13,6 +13,10 @@ and license details.
 
 # openi2pd packaging and services
 
+Debian derivative jobs resolve the local control file through apt-get
+build-dep and dpkg-checkbuilddeps. Distinguish an unavailable distribution
+ABI from compiler failures. Retain Lintian and required installation checks.
+
 ## Activate when
 
 Use this skill for `debian/`, `contrib/static/`, `contrib/rpm/`,

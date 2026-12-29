@@ -10,6 +10,13 @@ Documents project documentation.
 
 # Master TODO
 
+## FEAT-0424 through FEAT-0429
+
+Prioritize startup and session rejection, followed by mixed SAM and
+netDb observations. Implement the isolated swarm driver for TEST-4701
+through TEST-4723. Keep the [case register](../../docs/ci/PENDING-VALIDATIONS.md)
+separate from any supervisor decision.
+
 ## REG-423 — Pending CI tests
 
 Check both cgo links and source SHAs, Windows CHM and Clang64, SSU2
@@ -46,11 +53,9 @@ installed documentation checks. Preserve internal records in sources.
 
 ### Findings outside the documentation change
 
-- CFG-TRUST (P0, Pending). In `daemon/Daemon.cpp`, startup counts family
-  strings before resolution. In `libi2pd/Transports.cpp`, only known IDs
-  enter the list. With both lists empty, `RoutesRestricted` returns false.
-  Review startup behavior for explicit unknown names. Require regression
-  cases for absent, unknown, mixed and valid entries before changing policy.
+- CFG-TRUST (P0, static changes pending validation). Require fresh
+  anchors at startup and peer checks before session admission. Exercise
+  invalid lists, retries and reuse in VALIDATION-0428 and VALIDATION-0429.
 - CLI-STATUS (P2, Compatibility review). `tools/scripts/i2pdctl` retains
   exit zero for unsupported `raw_info` methods and invalid `exec` parameter
   objects. Preserve this documented behavior unless migration is approved.

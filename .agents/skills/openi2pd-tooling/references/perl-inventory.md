@@ -33,6 +33,7 @@ so failed comparisons cannot print either operand.
 | `scripts/packaging/check-packaging-inventory.pl` | Read-only packaging inventory and contract checker (Debian/RPM/Homebrew/OpenBSD/Arch/Artix/AppArmor/docs) | Core Perl; `--root` fixtures; packaging.yml/validation lanes |
 | `tools/tests/packaging-inventory.t` | Negative mutation fixtures for the packaging inventory checker | Test::More/File::Temp; validation.yml skills-static and perl-quality |
 | `tests/interop/hex-to-binary.pl`, `tests/interop/sam-stream-send.pl` | Named corpus conversion and bounded loopback HELLO diagnostics | Core modules; fixture inputs, explicit output limits |
+| `tests/interop/sam-version-probe.pl`, `tests/interop/reports/sam-report.pl` | Differential SAM HELLO and bounded evidence conversion | IO::Socket::INET, JSON::PP and Fcntl. Distinct loopback listeners and eight ordered replies. |
 | `tools/tests/make-drivers.t`, `tools/tests/interop-helpers.t` | Driver argv and standalone helper regressions | Private recording fixtures; CI execution only |
 | `tools/tests/fixtures/*.pl`, `tests/agent_knowledge_validator/fixtures/*.pl` | Checked-in executable doubles copied into private test directories | Paths remain data; no generated interpreter source |
 | `android/tools/check-android-locales.pl` | en/es/ru/zh-CN resource parity and locale policy | Perl core modules; reads Android sources |

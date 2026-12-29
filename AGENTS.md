@@ -102,6 +102,12 @@ applicable Agent Skills and documentation whenever reusable knowledge changes.
   Spanish, including task IDs, changed files, decisions, unresolved findings,
   tests prepared but not run and required manual validations.
 
+- Track development, interoperability review and supervisor validation
+  separately using the [feature inventory](docs/parity/inventory.md). A
+  workflow gate or recorded SHA cannot authorize execution. For Linux,
+  verify [reviewer prerequisites](docs/ci/SUPERVISOR-APPROVAL.md) separately
+  from source checks. Keep incomplete evidence out of pass counts.
+
 ## Hard rules
 
 Never run automated analysis or approve your own validation. Local

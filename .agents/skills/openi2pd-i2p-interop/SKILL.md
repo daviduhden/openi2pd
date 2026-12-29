@@ -680,9 +680,9 @@ a new advertised network capability.
 - A RouterInfo option value is one length-prefixed string, so commas stay
   inside it (`pq=4,3`); two strings around a raw comma make the descriptor
   unparseable. Assert the sealed bytes.
-- SAM `MIN`/`MAX` use Java `VersionComparator`: any dotted depth is legal and
-  `3.0.0...0.1` is `3.0`; only a non-digit component is malformed. An RFC
-  7616 digest response is bound to `nc`.
+- For SAM numeric bounds, equal prefixes sort by length. A third
+  component makes 3.0.0 greater than 3.0. Java compares the candidate
+  3.0 as 3 only for MAX. Preserve the RFC 7616 binding to `nc`.
 - An encrypted LeaseSet2 layer-1 plaintext is one region of
   `1 + 32 + lenInner` inside the declared `lenOuterCiphertext`; the signature
   prefix must equal what the reader reconstructs.
@@ -1040,8 +1040,9 @@ a new advertised network capability.
 - Manual opt-in gates are policy: `build-linux.yml` `mixed-interop` is
   gated by `java_mixed_interop` (default false), and `check-workflows.pl`
   pins it. The job runs only on loopback/private netid 42 with seeded
-  RouterInfo files and disabled reseed/proxies/SAM/BOB/TUI/I2PControl; it
-  reads no credentials and starts no web console. Never call it executed
+  RouterInfo files and disabled reseed, proxies, BOB, TUI and I2PControl.
+  Two isolated SAM listeners serve the same eight HELLO cases after I2CP
+  transfer. The job reads no credentials and starts no web console. Never call it executed
   without the manual run.
 - Boost `bool_switch` options (`ipv4`, `ipv6`, `nat`, `reservedrange`,
   `tunneldiversity`, `floodfill`) reject `=value` on the command line; put
