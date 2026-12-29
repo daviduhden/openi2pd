@@ -894,8 +894,10 @@ sub floor_adapter_errors {
           unless defined $command
           && $command =~ /[\s",]\Q$flag\E(?:[\s"]|\z)/x;
     }
+    my $sha_printf = qr/printf[ ]'%s\\n'[ ]"\$GITHUB_SHA"/x;
+    my $sha_output = qr/[ ]>[ ]floor-source\.sha/x;
     push @errors, 'build-linux.yml: missing cgo source SHA evidence'
-      unless $job =~ /^[ \t]*printf[ ]'%s\\n'[ ]"\$GITHUB_SHA"[ ]>[ ]floor-source\.sha[ \t]*$/mx
+      unless $job =~ /^[ \t]*$sha_printf ${sha_output}[ \t]*$/mx
       && $upload =~ /^[ \t]*floor-source\.sha[ \t]*$/mx;
     return @errors;
 }

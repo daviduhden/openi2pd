@@ -174,7 +174,7 @@ fi
 
 apt-get -o Acquire::Retries=3 update -qq
 apt-get install -y --no-install-recommends \
-  build-essential ca-certificates dpkg-dev debhelper devscripts equivs \
+  build-essential ca-certificates dpkg-dev debhelper \
   fakeroot lintian apparmor apparmor-utils desktop-file-utils \
   openssl perl shellcheck
 
@@ -257,9 +257,9 @@ prepare_tree() {
 install_build_deps() {
   local tree=$1
   if ! (
-    cd "$tree"
-    mk-build-deps --install --remove \
-      --tool 'apt-get -y --no-install-recommends' debian/control
+    cd "$tree" || exit 1
+    # Resolve the local control file without pulling in the devscripts suite.
+    apt-get -y --no-install-recommends build-dep ./ && dpkg-checkbuilddeps
   ) >"$output_dir/build-deps.log" 2>&1; then
     cat "$output_dir/build-deps.log" >&2
     fail "cannot install Debian build dependencies"
