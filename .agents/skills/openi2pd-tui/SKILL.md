@@ -523,6 +523,11 @@ display pending or failed settings writes alongside the applied values.
 
 ## Prepare for CI
 
+Exercise End followed by Down and Page Down in Help and Torrent Details
+below six rows or forty columns. Drawing may skip viewport clamping.
+Check saturation in `test-tui-terminal` and restore the window size to
+verify that the final page appears.
+
 - Add/extend `test-tui-protocol`, `test-tui-ipc-regression`,
   `test-tui-terminal`, `test-tui-pipe-name`, `test-tui-win32-pipe`,
   `test-tui-live-config` as applicable; labels `tui`, `ipc`, `platform`.

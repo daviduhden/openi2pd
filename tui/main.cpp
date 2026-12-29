@@ -9641,7 +9641,7 @@ void App::HandleKey (int key)
 				m_Dirty = true;
 				return;
 			case terminal::KEY_DOWN:
-				++m_TorrentDetailScroll;
+				m_TorrentDetailScroll = terminal::AdvanceScroll (m_TorrentDetailScroll, 1);
 				m_Dirty = true;
 				return;
 			case terminal::KEY_PPAGE:
@@ -9649,7 +9649,7 @@ void App::HandleKey (int key)
 				m_Dirty = true;
 				return;
 			case terminal::KEY_NPAGE:
-				m_TorrentDetailScroll += 10;
+				m_TorrentDetailScroll = terminal::AdvanceScroll (m_TorrentDetailScroll, 10);
 				m_Dirty = true;
 				return;
 			case terminal::KEY_HOME:
@@ -10670,20 +10670,20 @@ void App::HandleKey (int key)
 			if (m_Scroll > 0) --m_Scroll;
 		}
 		else
-			m_Scroll = std::min (m_Scroll, INT_MAX - 1) + 1;
+			m_Scroll = terminal::AdvanceScroll (m_Scroll, 1);
 		m_Dirty = true;
 		return;
 	case terminal::KEY_DOWN:
 		if (m_Tab == Tab::Help)
-			++m_HelpScroll;
+			m_HelpScroll = terminal::AdvanceScroll (m_HelpScroll, 1);
 		else if (m_Tab == Tab::NetDb)
 		{
 			auto & scroll = (m_ShowTrust || NetDbOverviewVisible ()) ? m_NetDbScroll : m_Scroll;
-			scroll = std::min (scroll, INT_MAX - 1) + 1;
+			scroll = terminal::AdvanceScroll (scroll, 1);
 		}
 		else if (m_Tab == Tab::Status || m_Tab == Tab::Config || m_Tab == Tab::Destinations || m_Tab == Tab::Connections
 			|| m_Tab == Tab::Services)
-			m_Scroll = std::min (m_Scroll, INT_MAX - 1) + 1;
+			m_Scroll = terminal::AdvanceScroll (m_Scroll, 1);
 		else if (m_Scroll > 0)
 			--m_Scroll;
 		m_Dirty = true;
@@ -10700,20 +10700,20 @@ void App::HandleKey (int key)
 			|| m_Tab == Tab::Services)
 			m_Scroll = std::max (0, m_Scroll - 10);
 		else
-			m_Scroll = std::min (m_Scroll, INT_MAX - 10) + 10;
+			m_Scroll = terminal::AdvanceScroll (m_Scroll, 10);
 		m_Dirty = true;
 		return;
 	case terminal::KEY_NPAGE:
 		if (m_Tab == Tab::Help)
-			m_HelpScroll += 10;
+			m_HelpScroll = terminal::AdvanceScroll (m_HelpScroll, 10);
 		else if (m_Tab == Tab::NetDb)
 		{
 			auto & scroll = (m_ShowTrust || NetDbOverviewVisible ()) ? m_NetDbScroll : m_Scroll;
-			scroll = std::min (scroll, INT_MAX - 10) + 10;
+			scroll = terminal::AdvanceScroll (scroll, 10);
 		}
 		else if (m_Tab == Tab::Status || m_Tab == Tab::Config || m_Tab == Tab::Destinations || m_Tab == Tab::Connections
 			|| m_Tab == Tab::Services)
-			m_Scroll = std::min (m_Scroll, INT_MAX - 10) + 10;
+			m_Scroll = terminal::AdvanceScroll (m_Scroll, 10);
 		else if (m_Scroll > 10)
 			m_Scroll -= 10;
 		else

@@ -11,6 +11,7 @@
  */
 
 #include <cassert>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -53,6 +54,12 @@ static void TestColorFgbgParsing ()
 
 static void TestKeys ()
 {
+	static_assert (AdvanceScroll (7, 1) == 8);
+	static_assert (AdvanceScroll (7, 10) == 17);
+	static_assert (AdvanceScroll (INT_MAX - 9, 10) == INT_MAX);
+	static_assert (AdvanceScroll (INT_MAX, 1) == INT_MAX);
+	static_assert (AdvanceScroll (INT_MAX, 10) == INT_MAX);
+
 	static_assert (KEY_NONE < 0);
 	static_assert (KEY_CTRL_C == 3);
 

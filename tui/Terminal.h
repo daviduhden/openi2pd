@@ -14,6 +14,7 @@
 #ifndef OPENI2PD_TUI_TERMINAL_H
 #define OPENI2PD_TUI_TERMINAL_H
 
+#include <climits>
 #include <string_view>
 
 /*
@@ -37,6 +38,14 @@ namespace tui
 {
 	namespace terminal
 	{
+		// End can leave INT_MAX pending across key events when the
+		// terminal is too small to draw and clamp the viewport.
+		constexpr int AdvanceScroll (int offset, int rows) noexcept
+		{
+			if (rows <= 0) return offset;
+			return offset > INT_MAX - rows ? INT_MAX : offset + rows;
+		}
+
 		/*
 		 * Fixed key codes live outside the byte range because a printable
 		 * key is returned as the raw UTF-8 byte that the console appends to
