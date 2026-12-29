@@ -970,9 +970,14 @@ namespace config
 		{
 			const int style = CommandLineStyle ();
 			if (ignoreUnknown)
-				store (
-					command_line_parser (argc, argv).options (m_OptionsDesc).style (style).allow_unregistered ().run (),
-					m_Options);
+			{
+				const auto parsed
+					= command_line_parser (argc, argv).options (m_OptionsDesc).style (style).allow_unregistered ().run ();
+				for (const auto & option : parsed.options)
+					if (option.unregistered && option.string_key.starts_with ("privsep."))
+						throw std::invalid_argument ("Unknown privilege separation option");
+				store (parsed, m_Options);
+			}
 			else
 				store (parse_command_line (argc, argv, m_OptionsDesc, style), m_Options);
 		}
@@ -1011,7 +1016,7 @@ namespace config
 		}
 	}
 
-	void ParseConfig (const std::string & path)
+	static void ParseConfigFile (const std::string & path, bool embedded)
 	{
 		if (path == "") return;
 
@@ -1019,6 +1024,7 @@ namespace config
 
 		if (!config.is_open ())
 		{
+			if (embedded) throw std::invalid_argument ("Missing or unreadable config file");
 			ThrowFatal ("Missing or unreadable config file");
 			WriteParserError ("Missing or unreadable config file\n");
 			exit (EXIT_FAILURE);
@@ -1026,15 +1032,41 @@ namespace config
 
 		try
 		{
-			store (boost::program_options::parse_config_file (config, m_OptionsDesc), m_Options);
+			const auto parsed = boost::program_options::parse_config_file (config, m_OptionsDesc);
+			if (config.bad ()) throw boost::program_options::error ("Unreadable config file");
+			store (parsed, m_Options);
 		}
 		catch (const boost::program_options::error &)
 		{
 			// A malformed line or value can itself carry credentials.
+			if (embedded) throw std::invalid_argument ("Error while parsing config file");
 			ThrowFatal ("Error while parsing config file");
 			WriteParserError ("Error while parsing config file\n");
 			exit (EXIT_FAILURE);
-		};
+		}
+	}
+
+	void ParseConfig (const std::string & path)
+	{
+		ParseConfigFile (path, false);
+	}
+
+	void ParseEmbeddedConfig ()
+	{
+		std::string path;
+		GetOption ("conf", path);
+		if (!IsDefault ("conf") && path.empty ()) throw std::invalid_argument ("Missing config file path");
+		ParseConfigFile (path, true);
+		// Workers belong to the daemon supervisor. The embeddable core has
+		// no inherited worker channels. Check explicit requests before any
+		// filesystem initialization, key loading, logging or reseeding.
+		for (const auto & [key, option] : m_Options)
+		{
+			if (!key.starts_with ("privsep.") || option.defaulted ()) continue;
+			if (const auto * enabled = boost::any_cast<bool> (&option.value ()); enabled && !*enabled) continue;
+			if (const auto * text = boost::any_cast<std::string> (&option.value ()); text && text->empty ()) continue;
+			throw std::invalid_argument ("Privilege separation requires the daemon supervisor");
+		}
 	}
 
 	bool IsValidAddressBookUpdateIntervalHours (int hours) noexcept

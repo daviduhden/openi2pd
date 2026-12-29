@@ -182,6 +182,11 @@ namespace config
 	 */
 	void ParseConfig (const std::string & path);
 
+	/// Load an explicitly requested --conf for an embedded host. Refuse
+	/// unsupported worker policies before opening the data directory.
+	/// File errors and invalid options throw without echoing operands.
+	void ParseEmbeddedConfig ();
+
 	/*
 	 * @brief Notify option consumers and enforce startup policy.
 	 * @throws std::invalid_argument for an invalid transport proxy, a

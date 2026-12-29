@@ -872,6 +872,11 @@ namespace log
 
 	void Log::SendTo (const std::string & path)
 	{
+		(void)TrySendTo (path);
+	}
+
+	bool Log::TrySendTo (const std::string & path)
+	{
 		// Open outside the lock: a slow or blocking open must not stall the
 		// signal thread while it is reopening the log.
 		std::string error;
@@ -879,9 +884,9 @@ namespace log
 		if (!os)
 		{
 			LogPrint (eLogCritical, "Log: Can't securely open file: ", error);
-			return;
+			return false;
 		}
-		InstallFileStream (path, std::move (os), { });
+		return InstallFileStream (path, std::move (os), { });
 	}
 
 	bool Log::InstallFileStream (

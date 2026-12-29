@@ -206,6 +206,8 @@ namespace log
 			 * @param path Path to logfile
 			 */
 		void SendTo (const std::string & path);
+		/// Leave the destination unchanged if the private file cannot be opened.
+		[[nodiscard]] bool TrySendTo (const std::string & path);
 
 		/*
 			 * @brief Sets log destination to given output stream

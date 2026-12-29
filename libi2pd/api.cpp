@@ -48,6 +48,7 @@ namespace api
 		char * defaults[] = { program, nullptr };
 		i2p::config::Init ();
 		i2p::config::ParseCmdline (argc ? argc : 1, argc ? argv : defaults, true);
+		i2p::config::ParseEmbeddedConfig ();
 		i2p::config::Finalize ();
 
 		std::string datadir;
@@ -90,7 +91,17 @@ namespace api
 
 	void TerminateI2P ()
 	{
+		// Init alone queues the initial signed descriptor. Keep the current
+		// configuration and data directory authoritative until it is durable.
+		if (!i2p::context.DrainPersistence ()) throw std::runtime_error ("API: router persistence failed");
 		i2p::crypto::TerminateCrypto ();
+	}
+
+	static void StopLogging ()
+	{
+		auto & logger = i2p::log::Logger ();
+		logger.Stop ();
+		if (!logger.ResetDestination ()) throw std::runtime_error ("API: log worker still active");
 	}
 
 	void StartI2P (std::shared_ptr<std::ostream> logStream)
@@ -101,17 +112,21 @@ namespace api
 	bool TryStartI2P (std::shared_ptr<std::ostream> logStream)
 	try
 	{
+		if (!i2p::log::Logger ().ResetDestination ()) return false;
 		if (logStream)
+		{
+			if (!*logStream) return false;
 			i2p::log::Logger ().SendTo (logStream);
-		else
-			i2p::log::Logger ().SendTo (i2p::fs::DataDirPath (i2p::fs::GetAppName () + ".log"));
+		}
+		else if (!i2p::log::Logger ().TrySendTo (i2p::fs::DataDirPath (i2p::fs::GetAppName () + ".log")))
+			return false;
 		i2p::log::Logger ().Start ();
 		i2p::transport::InitTransports ();
 		LogPrint (eLogInfo, "API: Starting NetDB");
 		if (!i2p::data::netdb.Start ())
 		{
 			if (!i2p::context.DrainPersistence ()) LogPrint (eLogError, "API: Router persistence failed");
-			i2p::log::Logger ().Stop ();
+			StopLogging ();
 			return false;
 		}
 		LogPrint (eLogInfo, "API: Starting Transports");
@@ -125,7 +140,7 @@ namespace api
 			i2p::transport::transports.Stop ();
 			i2p::data::netdb.Stop ();
 			if (!i2p::context.DrainPersistence ()) LogPrint (eLogError, "API: Router persistence failed");
-			i2p::log::Logger ().Stop ();
+			StopLogging ();
 			return false;
 		}
 		LogPrint (eLogInfo, "API: Starting Tunnels");
@@ -153,8 +168,9 @@ namespace api
 		i2p::transport::transports.Stop ();
 		LogPrint (eLogInfo, "API: Stopping NetDB");
 		i2p::data::netdb.Stop ();
-		if (!i2p::context.DrainPersistence ()) LogPrint (eLogError, "API: Router persistence failed");
-		i2p::log::Logger ().Stop ();
+		const bool persisted = i2p::context.DrainPersistence ();
+		StopLogging ();
+		if (!persisted) throw std::runtime_error ("API: router persistence failed");
 	}
 
 	void RunPeerTest ()

@@ -162,9 +162,12 @@ int main (int argc, char * argv[])
 	i2p::config::Init ();
 	Arguments host ({ "host", "--version", "--help", "--host-only", "--port=12345" });
 	i2p::config::ParseCmdline (host.Count (), host.Data (), true);
+	i2p::config::ParseEmbeddedConfig ();
 	std::uint16_t port = 0;
 	assert (i2p::config::GetOption ("port", port) && port == 12345);
 	for (const auto * option : { "--port=sentinel", "--httpproxy.auth.password=sentinel",
+			 "--privsep.enabled=true", "--privsep.network=true", "--privsep.ntcp2=true", "--privsep.log=true",
+			 "--privsep.user=sentinel", "--privsep.reseedverifier=true", "--privsep.unknown=sentinel",
 			 "--ntcp2.proxy=http://sentinel@localhost:3128", "--ssu2.proxy=socks://sentinel@127.0.0.1:1080" })
 	{
 		i2p::config::Init ();
@@ -173,6 +176,7 @@ int main (int argc, char * argv[])
 		try
 		{
 			i2p::config::ParseCmdline (invalid.Count (), invalid.Data (), true);
+			i2p::config::ParseEmbeddedConfig ();
 		}
 		catch (const std::invalid_argument & error)
 		{
@@ -216,5 +220,6 @@ int main (int argc, char * argv[])
 		}
 	}
 	i2p::config::Init ();
+	std::puts ("command-line-policy-complete");
 	return 0;
 }

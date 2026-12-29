@@ -176,7 +176,7 @@ int main ()
 		const auto path
 			= std::filesystem::temp_directory_path () / ("openi2pd-log-reset-" + std::to_string (unique) + ".log");
 		i2p::log::Log log;
-		log.SendTo (path.string ());
+		assert (log.TrySendTo (path.string ()));
 		assert (log.GetLogType () == eLogFile);
 		const bool reset = log.ResetDestination ();
 		assert (reset);
@@ -203,7 +203,7 @@ int main ()
 		if (!error)
 		{
 			i2p::log::Log log;
-			log.SendTo (link.string ());
+			assert (!log.TrySendTo (link.string ()));
 			assert (log.GetLogType () == eLogStdout);
 			assert (ReadFile (target) == "preserve-target\n");
 		}

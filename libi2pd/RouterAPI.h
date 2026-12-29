@@ -20,9 +20,11 @@ namespace i2p::api
 /// Call before StartI2P(). Supply a single application name and either
 /// zero arguments or a vector starting with the host's program name.
 /// Errors throw. Host help and version flags never terminate the process.
+/// Only an explicit --conf selects a file. Worker options require the daemon.
 void InitI2P (int argc, char * argv[], const char * appName);
 /// Release process-wide crypto state. Stop router services and
-/// destroy destinations first.
+/// destroy destinations first. Failure to drain pending writes throws.
+/// Retry termination before changing directories or reinitializing.
 void TerminateI2P ();
 /// Install @a logStream as the log destination, or `<appName>.log`
 /// in the data directory when null, then start the logger and

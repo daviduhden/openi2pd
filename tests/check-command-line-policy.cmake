@@ -55,6 +55,20 @@ function(expect_policy_refusal label expected)
   endif()
 endfunction()
 
+# The daemon's help and version paths exit with success. A host must get
+# control back, so require evidence from the very end of the fixture.
+execute_process(
+  COMMAND "${TEST_BINARY}"
+  RESULT_VARIABLE host_status
+  OUTPUT_VARIABLE host_output
+  ERROR_VARIABLE host_error
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  TIMEOUT "${CHILD_TIMEOUT}")
+if(NOT host_status STREQUAL "0" OR NOT host_output STREQUAL "command-line-policy-complete"
+    OR NOT host_error STREQUAL "")
+  message(FATAL_ERROR "command-line policy: embedded host did not finish cleanly")
+endif()
+
 set(credential_error
   "Proxy authentication credentials must be set in the configuration file, not on the command line")
 foreach(index RANGE 0 3)
