@@ -9,7 +9,7 @@
 # Starts one Java 2.14.1 router and one native router on private netid
 # 42, seeds each other's signed RouterInfo, then exchanges real I2CP
 # application payloads in both directions through the two routers.
-# Everything runs on loopback; reseed, proxies, SAM, BOB, TUI and
+# Everything runs on loopback; reseed, proxies, BOB, TUI and
 # I2PControl are disabled. The script is for manual CI only.
 set -eu
 
@@ -208,7 +208,19 @@ if ! timeout --kill-after=10s 480s "$java" -Xmx512m -Djava.io.tmpdir="$work" \
 	exit 1
 fi
 cat "$work/client.log"
-perl "$script_dir/sam-version-probe.pl" 28657 28656
+if [ -n "${SAM_EVIDENCE:-}" ]; then
+	mkdir -m 700 "$SAM_EVIDENCE"
+	sam_start=$(date +%s)
+	sam_status=0
+	perl "$script_dir/sam-version-probe.pl" 28657 28656 >"$SAM_EVIDENCE/sam.tsv" || sam_status=$?
+	sam_end=$(date +%s)
+	cat "$SAM_EVIDENCE/sam.tsv"
+	perl "$script_dir/reports/sam-report.pl" "$SAM_EVIDENCE/sam.tsv" "$SAM_EVIDENCE/report" \
+		"$sam_status" "${NATIVE_SHA:?}" "${JAVA_SHA:?}" Linux "$(uname -m)" clang++ "OpenSSL-${INTEROP_MAJOR:?}" \
+		"$((sam_end - sam_start))"
+else
+	perl "$script_dir/sam-version-probe.pl" 28657 28656
+fi
 stop_process "$native_pid" native || {
 	native_pid=; exit 1
 }

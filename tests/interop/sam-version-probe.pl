@@ -10,7 +10,7 @@ use IO::Socket::INET;
 @ARGV == 2 or die "usage: sam-version-probe.pl JAVA_PORT NATIVE_PORT\n";
 for my $port (@ARGV) {
     die "invalid SAM port\n"
-      unless $port =~ /\A[1-9][0-9]{0,4}\z/ && $port <= 65535;
+      unless $port =~ /\A[1-9][0-9]{0,4}\z/x && $port <= 65535;
 }
 die "expected distinct SAM ports\n" if $ARGV[0] == $ARGV[1];
 
@@ -39,7 +39,8 @@ sub negotiate {
     }
     close $socket or die "SAM close failed on port $port\n";
     return 'NOVERSION' if $reply eq "HELLO REPLY RESULT=NOVERSION\n";
-    return $1 if $reply =~ /\AHELLO REPLY RESULT=OK VERSION=([0-9]+\.[0-9]+)\n\z/;
+    my $ok = qr/HELLO[ ]REPLY[ ]RESULT=OK[ ]VERSION=/x;
+    return $1 if $reply =~ /\A $ok ([0-9]+\.[0-9]+)\n\z/x;
     return 'INVALID';
 }
 
@@ -67,3 +68,18 @@ for my $case (@cases) {
 }
 alarm 0;
 exit $failed;
+
+__END__
+
+=head1 NAME
+
+sam-version-probe.pl - compare eight isolated SAM greetings
+
+=head1 CONTRACT
+
+Supply distinct loopback ports in Java and native order. One 30 second
+deadline covers all connections. Each reply is bounded to 128 bytes.
+Exit zero requires both bridges to match all independent expectations.
+TSV contains fixed case names, versions and classifications only.
+
+=cut

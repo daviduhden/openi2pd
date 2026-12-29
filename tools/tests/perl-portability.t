@@ -157,6 +157,8 @@ my @scripts = (
     'tools/tests/fixtures/signal-child.pl',
     'tests/interop/hex-to-binary.pl',
     'tests/interop/sam-stream-send.pl',
+    'tests/interop/sam-version-probe.pl',
+    'tests/interop/reports/sam-report.pl',
     'tests/interop/proxy-service-probe.pl',
     sort @perl_modules,
 );
@@ -168,6 +170,7 @@ my @discovered = map { repo_relative($_) }
     glob( File::Spec->catfile( $root, 'tools', 'tests',   '*.t' ) ),
     glob( File::Spec->catfile( $root, 'tools', 'tests', 'fixtures', '*.pl' ) ),
     glob( File::Spec->catfile( $root, 'tests',   'interop', '*.pl' ) ),
+    glob( File::Spec->catfile( $root, 'tests', 'interop', 'reports', '*.pl' ) ),
     glob( File::Spec->catfile( $root, 'android', 'tools',   '*.pl' ) ),
     glob( File::Spec->catfile( $root, 'i18n',    '*.pl' ) )
   );

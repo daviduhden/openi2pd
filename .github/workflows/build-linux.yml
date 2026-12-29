@@ -37,7 +37,21 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  supervisor:
+    name: Review Linux campaign for ${{ github.sha }}
+    runs-on: ubuntu-latest
+    environment: validation-supervisor
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+      - name: Require the reviewed revision before checkout
+        env:
+          REVIEWED_SHA: ${{ vars.LINUX_VALIDATION_SHA }}
+        run: |
+          test -n "$REVIEWED_SHA" && test "$REVIEWED_SHA" = "$GITHUB_SHA" || exit 1
+
   system-openssl-floor:
+    needs: supervisor
     name: ${{ matrix.compiler }} and system OpenSSL 3.0
     if: ${{ inputs.linux_floor_toolchains }}
     runs-on: ubuntu-latest
@@ -161,6 +175,7 @@ jobs:
           retention-days: 7
 
   no-torrents:
+    needs: supervisor
     name: Reduced build without BitTorrent
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -235,6 +250,7 @@ jobs:
           retention-days: 7
 
   install-components:
+    needs: supervisor
     name: Install components and consumer package
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -344,6 +360,7 @@ jobs:
           retention-days: 7
 
   interop:
+    needs: supervisor
     name: I2P Java interoperability (OpenSSL ${{ matrix.major }}.x)
     strategy:
       fail-fast: false
@@ -426,6 +443,7 @@ jobs:
           retention-days: 7
 
   mixed-interop:
+    needs: supervisor
     name: Mixed Java/native router exchange (OpenSSL ${{ matrix.major }}.x)
     if: ${{ inputs.java_mixed_interop }}
     strategy:
@@ -504,10 +522,30 @@ jobs:
             --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
             /usr/bin/env -i HOME="$HOME" PATH="$PATH" RUNNER_TEMP="$RUNNER_TEMP" \
             LANG=C.UTF-8 LD_LIBRARY_PATH="${LD_LIBRARY_PATH:?}" \
+            SAM_EVIDENCE="$RUNNER_TEMP/sam-evidence" NATIVE_SHA="$GITHUB_SHA" \
+            JAVA_SHA="$(git -C "$RUNNER_TEMP/i2p-java" rev-parse HEAD)" INTEROP_MAJOR="$INTEROP_MAJOR" \
             timeout --kill-after=30s 900s tests/interop/mixed-router-exchange.sh \
             "$PWD/build-mixed/i2pd" "$RUNNER_TEMP/i2p-java" "$classpath" java
+      - name: Summarize SAM observations
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/sam-evidence/report/sam.md"; then
+            cat "$RUNNER_TEMP/sam-evidence/report/sam.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'SAM evidence missing' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Preserve SAM evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: sam-openssl-${{ matrix.major }}-evidence
+          path: ${{ runner.temp }}/sam-evidence/
+          if-no-files-found: error
+          retention-days: 7
 
   tunnel-proxy-interop:
+    needs: supervisor
     name: Mixed Java/native I2PTunnel and proxy exchange (OpenSSL ${{ matrix.major }}.x)
     if: ${{ inputs.java_mixed_interop }}
     strategy:
