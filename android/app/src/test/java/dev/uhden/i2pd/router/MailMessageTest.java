@@ -78,6 +78,17 @@ public final class MailMessageTest {
     }
 
     @Test
+    public void malformedReadCannotTerminateAValidAttachmentPrefix() {
+        var input = new ByteArrayInputStream(new byte[] {'a'}) {
+            @Override
+            public synchronized int read(byte[] bytes, int offset, int length) {
+                return available() == 0 ? -2 : super.read(bytes, offset, length);
+            }
+        };
+        assertThrows(IOException.class, () -> MailMessage.readAttachment(input));
+    }
+
+    @Test
     public void missingStoppedOrWrongListenerCannotAuthorizeMail() {
         var read = MailClient.Service.READ;
         String ticket = "ab".repeat(16);

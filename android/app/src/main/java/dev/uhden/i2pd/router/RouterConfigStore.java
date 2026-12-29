@@ -324,6 +324,8 @@ public final class RouterConfigStore {
         int read;
         long total = 0L;
         while ((read = in.read(buffer)) != -1) {
+            if (read <= 0 || read > buffer.length)
+                throw new IOException("Invalid configuration read count");
             total += read;
             if (total > MAX_CONFIG_BYTES) {
                 throw new IOException("configuration file is too large");

@@ -145,14 +145,15 @@ final class TorrentDocumentReader {
             // Read one additional byte at the cap so exact-cap
             // documents are accepted only at EOF; a dishonest/unknown
             // provider length is safe.
-            int length = input.read(buffer, 0, Math.min(buffer.length, maximum - total + 1));
+            int requested = Math.min(buffer.length, maximum - total + 1);
+            int length = input.read(buffer, 0, requested);
             checkCancellation(canceled);
             if (length == -1)
                 break;
-            if (length == 0)
-                throw new IOException("Torrent provider made no progress");
+            if (length <= 0 || length > requested)
+                throw new IOException("Invalid torrent provider read count");
             if (length > maximum - total)
-                throw new IOException("Torrent exceeds the 8 MiB import limit");
+                throw new IOException("Torrent exceeds the requested import limit");
             output.write(buffer, 0, length);
             total += length;
         }

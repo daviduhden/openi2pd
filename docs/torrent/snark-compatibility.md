@@ -27,6 +27,7 @@ transfer cannot establish cross-client compatibility.
 | Priorities | Local selection and progress | A file can be selected independently of the pieces shared with adjacent files. |
 | Feedback | Optional comments and ratings | Author names are unverified. Local moderation and deduplication can differ. |
 | Persistence | [Native state](local-state.md) and [Android storage](saf-storage.md) | Recheck payloads before seeding. Java resume files are not an upgrade path. |
+| Android metadata import | Reject provider counts outside the requested chunk, except for EOF | Verify exact-limit files and partial reads locally before testing peer exchange. |
 
 ## Tracker selection
 

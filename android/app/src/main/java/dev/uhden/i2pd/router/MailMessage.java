@@ -89,7 +89,7 @@ final class MailMessage {
             int length = 0;
             while (length < buffer.length) {
                 int count = in.read(buffer, length, buffer.length - length);
-                if (count < 0)
+                if (count == -1)
                     break;
                 require(count > 0 && count <= buffer.length - length);
                 length += count;

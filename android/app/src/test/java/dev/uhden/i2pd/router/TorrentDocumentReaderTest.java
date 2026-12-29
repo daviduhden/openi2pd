@@ -90,6 +90,20 @@ public class TorrentDocumentReaderTest {
     }
 
     @Test
+    public void rejectsImpossibleProviderCountsBeforeCopying() {
+        for (boolean overread : new boolean[] {false, true}) {
+            var input = new ByteArrayInputStream(new byte[0]) {
+                @Override
+                public synchronized int read(byte[] bytes, int offset, int length) {
+                    return overread ? length + 1 : -2;
+                }
+            };
+            // An overreported chunk can still fit the total document budget.
+            assertThrows(IOException.class, () -> TorrentDocumentReader.read(input, 16384));
+        }
+    }
+
+    @Test
     public void propagatesProviderReadFailures() {
         assertThrows(IOException.class, () -> TorrentDocumentReader.read(new InputStream() {
             @Override

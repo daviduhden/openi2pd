@@ -129,6 +129,13 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+Treat only -1 as stream EOF. Check progress against the requested
+chunk before copying bytes or updating counters, including after a
+valid prefix. During asset installation, keep one directory snapshot,
+preserve operator files, and publish the exact version marker only
+after all trees succeed. Test interrupted extraction and certificate
+links with BundledAssetsTest and repeat on API 29 storage.
+
 After formatting Java, repeat clang-format in dry-run mode. Long
 concatenated regex and message literals may wrap again on a second
 pass. Check method signatures across line breaks in native source

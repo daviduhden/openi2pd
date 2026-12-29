@@ -266,8 +266,8 @@ final class TorrentSafCreator {
                     int count = provider(gate, cancel, () -> input.read(buffer, 0, want));
                     if (count == -1)
                         break;
-                    if (count == 0)
-                        throw new IOException("Provider stalled");
+                    if (count <= 0 || count > want)
+                        throw new IOException("Invalid provider read count");
                     if (total > MAX_BYTES - count)
                         throw new IOException("Source too large");
                     total += count;
