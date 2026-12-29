@@ -17,7 +17,9 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <stdexcept>
 #include <set>
 #include <span>
@@ -299,8 +301,11 @@ namespace client
 		int outVar = DEFAULT_OUTBOUND_TUNNELS_LENGTH_VARIANCE;
 		int numTags = DEFAULT_TAGS_TO_SEND;
 		bool isHighBandwidth = true;
-		std::shared_ptr<std::vector<i2p::data::IdentHash>> explicitPeers;
-		std::string_view explicitPeersStr, trustedRoutersStr, inboundRandomKeyStr, outboundRandomKeyStr;
+		// Read both restrictions independently of optional numeric conversions.
+		// A conversion error must never make a supplied list look absent.
+		const auto explicitPeers = params ? (*params)[I2CP_PARAM_EXPLICIT_PEERS] : std::string_view { };
+		const auto trustedRouters = params ? (*params)[I2CP_PARAM_TRUSTED_ROUTERS] : std::string_view { };
+		std::string_view inboundRandomKeyStr, outboundRandomKeyStr;
 		try
 		{
 			if (params)
@@ -321,8 +326,6 @@ namespace client
 						ratchetsInboundTags = i2p::garlic::ECIESX25519_MIN_NUM_GENERATED_TAGS;
 					SetNumRatchetInboundTags (ratchetsInboundTags);
 				}
-				explicitPeersStr = (*params)[I2CP_PARAM_EXPLICIT_PEERS];
-				trustedRoutersStr = (*params)[I2CP_PARAM_TRUSTED_ROUTERS];
 				inboundRandomKeyStr = (*params)[I2CP_PARAM_INBOUND_RANDOM_KEY];
 				outboundRandomKeyStr = (*params)[I2CP_PARAM_OUTBOUND_RANDOM_KEY];
 				m_Nickname = (*params)[I2CP_PARAM_INBOUND_NICKNAME];
@@ -388,9 +391,8 @@ namespace client
 			LogPrint (eLogError, "Destination: Unable to parse parameters for destination: ", ex.what ());
 		}
 		SetNumTags (numTags);
-		m_Pool = i2p::tunnel::tunnels.CreateTunnelPool (inLen, outLen, inQty, outQty, inVar, outVar, isHighBandwidth);
-		if (!explicitPeersStr.empty ()) m_Pool->SetExplicitPeers (i2p::data::ExtractIdentHashes (explicitPeersStr));
-		if (!trustedRoutersStr.empty ()) m_Pool->SetTrustedRouters (i2p::data::ExtractIdentHashes (trustedRoutersStr));
+		m_Pool = i2p::tunnel::tunnels.CreateTunnelPool (
+			inLen, outLen, inQty, outQty, inVar, outVar, isHighBandwidth, explicitPeers, trustedRouters);
 		if (!inboundRandomKeyStr.empty ())
 		{
 			uint8_t key[32]; // might be 32 bytes, but only first 16 bytes are used
@@ -493,14 +495,21 @@ namespace client
 
 	bool LeaseSetDestination::Reconfigure (const i2p::util::Mapping & params)
 	{
+		auto pool = GetTunnelPool ();
+		auto supplied = [&params] (std::string_view key) -> std::optional<std::string_view>
+		{
+			if (!params.Contains (key)) return std::nullopt;
+			return params[key];
+		};
+		if (!pool
+			|| !pool->MatchesPeerLists (supplied (I2CP_PARAM_EXPLICIT_PEERS), supplied (I2CP_PARAM_TRUSTED_ROUTERS)))
+			return false;
 		bool dontPublishLeaseSet = !m_IsPublic;
 		params.Get (I2CP_PARAM_DONT_PUBLISH_LEASESET, dontPublishLeaseSet);
-		m_IsPublic = !dontPublishLeaseSet;
 		auto numTags = GetNumTags ();
 		params.Get (I2CP_PARAM_TAGS_TO_SEND, numTags);
 		auto numRatchetInboundTags = GetNumRatchetInboundTags ();
 		params.Get (I2CP_PARAM_RATCHET_INBOUND_TAGS, numRatchetInboundTags);
-		auto pool = GetTunnelPool ();
 		auto inLen = pool->GetNumInboundHops ();
 		params.Get (I2CP_PARAM_INBOUND_TUNNEL_LENGTH, inLen);
 		auto outLen = pool->GetNumOutboundHops ();
@@ -514,10 +523,12 @@ namespace client
 		int maxLatency = 0;
 		params.Get (I2CP_PARAM_MAX_TUNNEL_LATENCY, maxLatency);
 
+		if (!pool->Reconfigure (inLen, outLen, inQuant, outQuant)) return false;
+		m_IsPublic = !dontPublishLeaseSet;
 		SetNumTags (numTags);
 		SetNumRatchetInboundTags (numRatchetInboundTags);
 		pool->RequireLatency (minLatency, maxLatency);
-		return pool->Reconfigure (inLen, outLen, inQuant, outQuant);
+		return true;
 	}
 
 	namespace
@@ -2104,9 +2115,9 @@ namespace client
 
 	bool ClientDestination::Reconfigure (const i2p::util::Mapping & i2cpOpts)
 	{
-		const bool result = LeaseSetDestination::Reconfigure (i2cpOpts);
+		if (!LeaseSetDestination::Reconfigure (i2cpOpts)) return false;
 		ApplyStreamingAdmissionOptions (i2cpOpts, true);
-		return result;
+		return true;
 	}
 
 	std::shared_ptr<const i2p::stream::StreamingAccessPolicy> ClientDestination::GetStreamingAccessPolicy () const

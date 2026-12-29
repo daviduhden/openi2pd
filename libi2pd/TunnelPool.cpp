@@ -266,6 +266,14 @@ namespace tunnel
 
 	TunnelPool::TunnelPool (int numInboundHops, int numOutboundHops, int numInboundTunnels, int numOutboundTunnels,
 		int inboundVariance, int outboundVariance, bool isHighBandwidth)
+		: TunnelPool (numInboundHops, numOutboundHops, numInboundTunnels, numOutboundTunnels, inboundVariance,
+			  outboundVariance, isHighBandwidth, { }, { })
+	{
+	}
+
+	TunnelPool::TunnelPool (int numInboundHops, int numOutboundHops, int numInboundTunnels, int numOutboundTunnels,
+		int inboundVariance, int outboundVariance, bool isHighBandwidth, std::string_view explicitPeers,
+		std::string_view trustedRouters)
 		: m_NumInboundHops (numInboundHops)
 		, m_NumOutboundHops (numOutboundHops)
 		, m_NumInboundTunnels (numInboundTunnels)
@@ -299,6 +307,19 @@ namespace tunnel
 		if (m_NumOutboundTunnels > TUNNEL_POOL_MAX_OUTBOUND_TUNNELS_QUANTITY)
 			m_NumOutboundTunnels = TUNNEL_POOL_MAX_OUTBOUND_TUNNELS_QUANTITY;
 		m_NextManageTime = i2p::util::GetSecondsSinceEpoch () + m_Rng () % TUNNEL_POOL_MANAGE_INTERVAL;
+		// Validate the full policy before applying either list. Destinations
+		// retain a pool object for shutdown even when no build can be admitted.
+		auto peers = i2p::data::ParseIdentHashes (explicitPeers);
+		auto routers = i2p::data::ParseIdentHashes (trustedRouters);
+		if (!peers || !routers)
+		{
+			m_PeerListsValid = false;
+			m_IsActive = false;
+			LogPrint (eLogError, "Tunnels: Invalid destination peer list, tunnel pool disabled");
+			return;
+		}
+		if (!peers->empty ()) SetExplicitPeers (std::move (*peers));
+		if (!routers->empty ()) SetTrustedRouters (std::move (*routers));
 	}
 
 	TunnelPool::~TunnelPool ()
@@ -424,8 +445,21 @@ namespace tunnel
 		return true;
 	}
 
+	bool TunnelPool::MatchesPeerLists (std::optional<std::string_view> explicitPeers,
+		std::optional<std::string_view> trustedRouters) const
+	{
+		if (!m_PeerListsValid) return false;
+		if (!explicitPeers && !trustedRouters) return true;
+		auto peers = i2p::data::ParseIdentHashes (explicitPeers.value_or (""));
+		auto routers = i2p::data::ParseIdentHashes (trustedRouters.value_or (""));
+		if (!peers || !routers) return false;
+		std::lock_guard lock (m_PeersConfigMutex);
+		return (!explicitPeers || *peers == m_ExplicitPeers) && (!trustedRouters || *routers == m_TrustedRouters);
+	}
+
 	bool TunnelPool::Reconfigure (int inHops, int outHops, int inQuant, int outQuant)
 	{
+		if (!m_PeerListsValid) return false;
 		if (inHops >= 0 && outHops >= 0 && inQuant > 0 && outQuant > 0)
 		{
 			std::lock_guard lock (m_PeersConfigMutex);
@@ -1094,6 +1128,7 @@ namespace tunnel
 
 	bool TunnelPool::StandardSelectPeers (Path & path, int numHops, bool inbound, SelectHopFunc nextHop)
 	{
+		if (!m_PeerListsValid) return false;
 		if (!path.peers.empty () || numHops <= 0 || numHops > (inbound ? MAX_INBOUND_HOPS : MAX_NUM_RECORDS))
 			return false;
 		TunnelPathDiversity diversity (m_DiversityRejections);
@@ -1186,6 +1221,7 @@ namespace tunnel
 
 	bool TunnelPool::SelectPeers (Path & path, bool isInbound)
 	{
+		if (!m_PeerListsValid) return false;
 		// explicit peers in use
 		bool hasExplicitPeers;
 		int numHops, variance;
@@ -1246,6 +1282,7 @@ namespace tunnel
 
 	bool TunnelPool::SelectExplicitPeers (Path & path, bool isInbound)
 	{
+		if (!m_PeerListsValid) return false;
 		std::vector<i2p::data::IdentHash> explicitPeers;
 		{
 			std::lock_guard<std::mutex> lock (m_PeersConfigMutex);
@@ -1513,6 +1550,7 @@ namespace tunnel
 
 	bool TunnelPool::CanReuseTunnelPeers (const Tunnel & tunnel) const
 	{
+		if (!m_PeerListsValid) return false;
 		// Reusing the peers of a tunnel that already failed would rebuild the
 		// same broken path; the test strikes are evidence that the path does
 		// not pass traffic even though the build succeeded.
@@ -1523,6 +1561,7 @@ namespace tunnel
 	bool TunnelPool::ValidatePeers (
 		std::vector<std::shared_ptr<const i2p::data::IdentityEx>> & peers, bool inbound) const
 	{
+		if (!m_PeerListsValid) return false;
 		const bool clientTunnel = !IsExploratory ();
 		std::vector<std::shared_ptr<const i2p::data::RouterInfo>> hops;
 		hops.reserve (peers.size ());

@@ -821,8 +821,18 @@ namespace tunnel
 	std::shared_ptr<TunnelPool> Tunnels::CreateTunnelPool (int numInboundHops, int numOutboundHops,
 		int numInboundTunnels, int numOutboundTunnels, int inboundVariance, int outboundVariance, bool isHighBandwidth)
 	{
+		return CreateTunnelPool (numInboundHops, numOutboundHops, numInboundTunnels, numOutboundTunnels,
+			inboundVariance, outboundVariance, isHighBandwidth, { }, { });
+	}
+
+	std::shared_ptr<TunnelPool> Tunnels::CreateTunnelPool (int numInboundHops, int numOutboundHops,
+		int numInboundTunnels, int numOutboundTunnels, int inboundVariance, int outboundVariance, bool isHighBandwidth,
+		std::string_view explicitPeers, std::string_view trustedRouters)
+	{
 		auto pool = std::make_shared<TunnelPool> (numInboundHops, numOutboundHops, numInboundTunnels,
-			numOutboundTunnels, inboundVariance, outboundVariance, isHighBandwidth);
+			numOutboundTunnels, inboundVariance, outboundVariance, isHighBandwidth, explicitPeers, trustedRouters);
+		// The management thread may start a build as soon as the pool is visible.
+		if (!pool->IsActive ()) return pool;
 		std::unique_lock<std::mutex> l (m_PoolsMutex);
 		m_Pools.push_back (pool);
 		return pool;
@@ -1586,6 +1596,7 @@ namespace tunnel
 	std::shared_ptr<InboundTunnel> Tunnels::CreateInboundTunnel (std::shared_ptr<TunnelConfig> config,
 		std::shared_ptr<TunnelPool> pool, std::shared_ptr<OutboundTunnel> outboundTunnel)
 	{
+		if (pool && !pool->IsActive ()) return nullptr;
 		if (config)
 			return CreateTunnel<InboundTunnel> (config, pool, outboundTunnel);
 		else
@@ -1595,6 +1606,7 @@ namespace tunnel
 	std::shared_ptr<OutboundTunnel> Tunnels::CreateOutboundTunnel (
 		std::shared_ptr<TunnelConfig> config, std::shared_ptr<TunnelPool> replyPool, std::shared_ptr<TunnelPool> owner)
 	{
+		if ((owner && !owner->IsActive ()) || (replyPool && !replyPool->IsActive ())) return nullptr;
 		if (config)
 			return CreateTunnel<OutboundTunnel> (config, replyPool, nullptr, owner);
 		else

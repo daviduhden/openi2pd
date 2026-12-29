@@ -24,6 +24,7 @@
 #include <list>
 #include <vector>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <mutex>
 #include <condition_variable>
@@ -471,6 +472,10 @@ namespace tunnel
 		bool CanStartBuild (const TunnelPool * pool);
 		std::shared_ptr<TunnelPool> CreateTunnelPool (int numInboundHops, int numOuboundHops, int numInboundTunnels,
 			int numOutboundTunnels, int inboundVariance, int outboundVariance, bool isHighBandwidth);
+		/// Invalid destination peer lists return an inactive, unregistered pool.
+		std::shared_ptr<TunnelPool> CreateTunnelPool (int numInboundHops, int numOutboundHops, int numInboundTunnels,
+			int numOutboundTunnels, int inboundVariance, int outboundVariance, bool isHighBandwidth,
+			std::string_view explicitPeers, std::string_view trustedRouters);
 		void DeleteTunnelPool (std::shared_ptr<TunnelPool> pool);
 		void StopTunnelPool (std::shared_ptr<TunnelPool> pool);
 

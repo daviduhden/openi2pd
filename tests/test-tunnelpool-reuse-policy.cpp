@@ -18,6 +18,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -487,6 +488,53 @@ void TestRestrictedFirstHopAdmission ()
 	i2p::transport::transports.RestrictRoutesToRouters ({ });
 	NetDbLifecycleTestAccess::ClearStored (netdb);
 }
+
+void TestDestinationPeerLists ()
+{
+	IdentHash hash;
+	hash.Fill (0x23);
+	const auto valid = hash.ToBase64 ();
+	const auto mixed = valid + ",AQ==";
+	auto checkRejected = [] (std::string_view peers, std::string_view routers)
+	{
+		auto pool = tunnels.CreateTunnelPool (0, 0, 1, 1, 0, 0, false, peers, routers);
+		assert (pool && !pool->IsActive ());
+		pool->SetActive (true);
+		assert (!pool->IsActive ());
+		assert (!pool->Reconfigure (1, 1, 1, 1));
+		Path path;
+		assert (!TunnelPoolTestAccess::SelectPeers (*pool, path, true));
+		assert (!TunnelPoolTestAccess::SelectPeers (*pool, path, false));
+		assert (path.peers.empty ());
+		ZeroHopsOutboundTunnel previous;
+		assert (!TunnelPoolTestAccess::CanReusePeers (*pool, previous));
+		assert (!tunnels.CreateInboundTunnel (nullptr, pool, nullptr));
+		assert (!tunnels.CreateOutboundTunnel (nullptr, pool));
+		assert (!tunnels.CreateOutboundTunnel (nullptr, nullptr, pool));
+		tunnels.DeleteTunnelPool (pool);
+	};
+	checkRejected ("AQ==", "");
+	checkRejected ("", "AQ==");
+	checkRejected (mixed, valid);
+	checkRejected (valid, mixed);
+	checkRejected ("", valid + ",");
+
+	// A missing policy still allows intentional local paths. A valid
+	// explicit path must have applied its length cap before registration.
+	auto local = tunnels.CreateTunnelPool (0, 0, 1, 1, 0, 0, false, "", "");
+	Path path;
+	assert (local->IsActive () && TunnelPoolTestAccess::SelectPeers (*local, path, false));
+	assert (path.peers.empty ());
+	tunnels.DeleteTunnelPool (local);
+	auto fixed = tunnels.CreateTunnelPool (2, 2, 2, 2, 0, 0, false, valid, valid);
+	assert (fixed->IsActive () && fixed->GetNumInboundHops () == 1 && fixed->GetNumOutboundHops () == 1);
+	assert (fixed->MatchesPeerLists (std::nullopt, std::nullopt));
+	assert (fixed->MatchesPeerLists (valid, valid));
+	assert (!fixed->MatchesPeerLists (mixed, std::nullopt));
+	assert (!fixed->MatchesPeerLists (std::nullopt, ""));
+	assert (fixed->MatchesPeerLists (std::nullopt, valid));
+	tunnels.DeleteTunnelPool (fixed);
+}
 }
 
 int main ()
@@ -499,5 +547,6 @@ int main ()
 	TestNoReuseOfFailedPath ();
 	TestExplicitAndReusePathAdmission ();
 	TestRestrictedFirstHopAdmission ();
+	TestDestinationPeerLists ();
 	return 0;
 }

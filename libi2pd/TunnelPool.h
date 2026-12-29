@@ -19,6 +19,7 @@
 #include <atomic>
 #include <algorithm>
 #include <set>
+#include <string_view>
 #include <vector>
 #include <utility>
 #include <mutex>
@@ -271,6 +272,9 @@ namespace tunnel
 	public:
 		TunnelPool (int numInboundHops, int numOutboundHops, int numInboundTunnels, int numOutboundTunnels,
 			int inboundVariance, int outboundVariance, bool isHighBandwidth);
+		TunnelPool (int numInboundHops, int numOutboundHops, int numInboundTunnels, int numOutboundTunnels,
+			int inboundVariance, int outboundVariance, bool isHighBandwidth, std::string_view explicitPeers,
+			std::string_view trustedRouters);
 		~TunnelPool ();
 
 		std::shared_ptr<i2p::garlic::GarlicDestination> GetLocalDestination () const;
@@ -303,6 +307,7 @@ namespace tunnel
 		bool IsActive () const { return m_IsActive.load (std::memory_order_relaxed); };
 		void SetActive (bool isActive)
 		{
+			if (!m_PeerListsValid) return;
 			std::lock_guard lock (m_PeersConfigMutex);
 			if (m_IsActive.exchange (isActive) != isActive) ++m_ConfigGeneration;
 		}
@@ -337,6 +342,10 @@ namespace tunnel
 		}
 
 		/* i2cp reconfigure */
+		/// A live pool may retain its initial peer policy, never replace it
+		/// while tunnels admitted under that policy still exist.
+		bool MatchesPeerLists (std::optional<std::string_view> explicitPeers,
+			std::optional<std::string_view> trustedRouters) const;
 		bool Reconfigure (int inboundHops, int outboundHops, int inboundQuant, int outboundQuant);
 
 		/// Inspect the current shape under the pool locks. Only
@@ -451,6 +460,8 @@ namespace tunnel
 		uint64_t m_ConfigGeneration = 0;
 		PoolReview ReviewLocked (const i2p::garlic::GarlicDestination & owner) const;
 		std::vector<i2p::data::IdentHash> m_ExplicitPeers, m_TrustedRouters;
+		// Written only during construction. Restart cannot repair an invalid policy.
+		bool m_PeerListsValid = true;
 		mutable std::mutex m_InboundTunnelsMutex;
 		std::set<std::shared_ptr<InboundTunnel>, TunnelCreationTimeCmp> m_InboundTunnels; // recent tunnel appears first
 		mutable std::mutex m_OutboundTunnelsMutex;
