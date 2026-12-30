@@ -48,6 +48,7 @@ public final class SnarkExchange {
     private volatile boolean closing;
     private volatile boolean listening;
     private volatile boolean trackerFailed;
+    private volatile Throwable trackerFailure;
     private String trackerHost;
     private String announce;
     // Only the tracker thread learns these across successive topics.
@@ -318,6 +319,7 @@ public final class SnarkExchange {
                 }
             }
         } catch (Throwable failure) {
+            trackerFailure = failure;
             trackerFailed = true;
         }
     }
@@ -495,6 +497,8 @@ public final class SnarkExchange {
                 tracker.destroySocketManager();
             }
         }
+        if (trackerFailure != null)
+            throw trackerFailure;
         require(!worker.isAlive() && !trackerFailed && swarms.size() == 3);
         for (Swarm swarm : swarms.values()) {
             require(swarm.registered && swarm.discovered && !swarm.seed.equals(swarm.sink));
@@ -504,7 +508,22 @@ public final class SnarkExchange {
         publish("complete", "1");
     }
 
+    private void recordFailure(Throwable failure) {
+        try {
+            var text = new StringBuilder(failure.getClass().getSimpleName());
+            StackTraceElement[] frames = failure.getStackTrace();
+            for (int i = 0; i < Math.min(frames.length, 4); ++i) {
+                StackTraceElement frame = frames[i];
+                text.append(' ').append(frame.getClassName()).append('.')
+                        .append(frame.getMethodName()).append(':').append(frame.getLineNumber());
+            }
+            Files.writeString(root.resolve("failure"), text.toString(), StandardCharsets.US_ASCII);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void main(String[] args) {
+        SnarkExchange exchange = null;
         try {
             InteropIsolation.requirePrivateNetwork();
             require(args.length == 3 && args[0].equals("--isolated-netid-42") && args[2].matches("[JN]{2}"));
@@ -513,10 +532,13 @@ public final class SnarkExchange {
             InteropIsolation.setStandaloneDirectories(root);
             InteropIsolation.prepareClientFiles(root);
             System.setProperty("time.disabled", "true");
-            new SnarkExchange(root).run(args[2]);
+            exchange = new SnarkExchange(root);
+            exchange.run(args[2]);
             System.exit(0);
         } catch (Throwable failure) {
             // Router, tracker and peer exceptions can contain destination data.
+            if (exchange != null)
+                exchange.recordFailure(failure);
             System.exit(1);
         }
     }

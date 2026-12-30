@@ -1023,7 +1023,8 @@ namespace data
 		bool ImportReseedRouter (const uint8_t * buf, int len);
 
 		std::shared_ptr<const RouterInfo> AddRouterInfo (const IdentHash & ident, const uint8_t * buf, int len,
-			bool & updated, RouterInfoStoreSource source = RouterInfoStoreSource::Ordinary);
+			bool & updated, RouterInfoStoreSource source = RouterInfoStoreSource::Ordinary,
+			bool * structurallyValid = nullptr);
 
 		template <typename Filter> std::shared_ptr<const RouterInfo> GetRandomRouter (Filter filter) const;
 		std::shared_ptr<RouterInfo> FindStoredRouter (const IdentHash & ident) const;

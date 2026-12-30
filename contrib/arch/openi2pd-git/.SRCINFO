@@ -1,6 +1,6 @@
 pkgbase = openi2pd-git
 	pkgdesc = C++ I2P router with native TUI, BitTorrent client and tools (git)
-	pkgver = 4.3.0
+	pkgver = 4.2.0
 	pkgrel = 1
 	url = https://github.com/daviduhden/openi2pd
 	arch = x86_64
@@ -30,7 +30,7 @@ pkgname = openi2pd-git
 	depends = zlib
 	optdepends = ca-certificates: TLS trust store for HTTPS reseed and outproxy connections
 	optdepends = logrotate: rotate /var/log/i2pd/i2pd.log when file logging is configured
-	provides = openi2pd=4.3.0
+	provides = openi2pd=4.2.0
 	provides = i2pd
 	provides = i2p-router
 	conflicts = openi2pd
@@ -46,13 +46,13 @@ pkgname = openi2pd-git
 
 pkgname = openi2pd-git-tui
 	pkgdesc = ncurses TUI client for the openi2pd-git router
-	depends = openi2pd-git=4.3.0-1
+	depends = openi2pd-git=4.2.0-1
 	depends = glibc
 	depends = hicolor-icon-theme
 	depends = libgcc
 	depends = libstdc++
 	depends = ncurses
-	provides = openi2pd-tui=4.3.0
+	provides = openi2pd-tui=4.2.0
 	conflicts = openi2pd-tui
 
 pkgname = openi2pd-git-tools
@@ -65,11 +65,11 @@ pkgname = openi2pd-git-tools
 	depends = perl>=5.16
 	depends = zlib
 	optdepends = perl-io-socket-ssl: native TLS in i2pdctl (openssl s_client is used otherwise)
-	provides = openi2pd-tools=4.3.0
+	provides = openi2pd-tools=4.2.0
 	conflicts = openi2pd-tools
 
 pkgname = openi2pd-git-doc
 	pkgdesc = Documentation and branding assets for openi2pd-git
 	arch = any
-	provides = openi2pd-doc=4.3.0
+	provides = openi2pd-doc=4.2.0
 	conflicts = openi2pd-doc

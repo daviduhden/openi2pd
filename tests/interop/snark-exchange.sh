@@ -59,6 +59,10 @@ on_exit() {
 	stop_process "$java_pid" java || true
 	if [ "$status" -ne 0 ]; then
 		printf 'Snark %s stopped during %s (status %s)\n' "$SNARK_ROLES" "$phase" "$status" >&2
+		if [ -f "$lab/failure" ]; then
+			failure_text=$(head -c 240 "$lab/failure")
+			printf 'Snark failure location: %s\n' "$failure_text" >&2
+		fi
 	fi
 	cd /
 	rm -rf "$work"

@@ -1214,9 +1214,11 @@ namespace data
 	}
 
 	std::shared_ptr<const RouterInfo> NetDb::AddRouterInfo (
-		const IdentHash & ident, const uint8_t * buf, int len, bool & updated, RouterInfoStoreSource source)
+		const IdentHash & ident, const uint8_t * buf, int len, bool & updated, RouterInfoStoreSource source,
+		bool * structurallyValid)
 	{
 		updated = false;
+		if (structurallyValid) *structurallyValid = false;
 		// Scoped by HandleDatabaseStoreMsg for a direct DatabaseStore;
 		// null for reseed and other internal inserts.
 		const auto replyResponder = GetDatabaseStoreResponder ();
@@ -1285,6 +1287,7 @@ namespace data
 			if (requests) requests->RequestComplete (ident, nullptr, replyResponder);
 			return nullptr;
 		}
+		if (structurallyValid) *structurallyValid = true;
 
 		// Only an unsolicited publication is sampled, independent of
 		// wire reply-token presence. Never charge updates, matched lookup
@@ -3101,6 +3104,7 @@ namespace data
 				DiagnosticComponent::NetDb, eLogDebug, "NetDb: Database store reply token cleared for tunnel origin");
 		bool directAcknowledgement = false;
 		bool acknowledgementSent = false;
+		bool acknowledgementPending = false;
 		IdentHash acknowledgementPeer;
 		uint32_t acknowledgementTunnel = 0;
 		size_t offset = DATABASE_STORE_HEADER_SIZE;
@@ -3123,27 +3127,37 @@ namespace data
 				}
 				acknowledgementPeer = replyIdent;
 				acknowledgementTunnel = tunnelID;
-				auto deliveryStatus = CreateDeliveryStatusMsg (replyToken);
-				if (!deliveryStatus)
-					LogPrint (eLogError, "NetDb: Failed to create DatabaseStore acknowledgement");
-				else
-				{
-					const bool sent = SendDatabaseStoreReply (replyIdent, tunnelID, std::move (deliveryStatus));
-					acknowledgementSent = sent;
-					if (!tunnelID) directAcknowledgement = sent;
-				}
+				acknowledgementPending = true;
 			}
 			offset += 32;
 		}
-		// we must send reply back before this check
+		auto sendAcknowledgement = [&] ()
+		{
+			if (!acknowledgementPending) return;
+			acknowledgementPending = false;
+			auto deliveryStatus = CreateDeliveryStatusMsg (replyToken);
+			if (!deliveryStatus)
+			{
+				LogPrint (eLogError, "NetDb: Failed to create DatabaseStore acknowledgement");
+				return;
+			}
+			const bool sent = SendDatabaseStoreReply (acknowledgementPeer, acknowledgementTunnel, std::move (deliveryStatus));
+			acknowledgementSent = sent;
+			if (!acknowledgementTunnel) directAcknowledgement = sent;
+		};
+		// Own RouterInfo publication is observed and acknowledged before the
+		// store-key check, matching the existing publication path.
 		if (ident == local->GetIdentHash ())
 		{
+			sendAcknowledgement ();
 			i2p::context.ObservePublication (*m);
 			ComponentEvent (
 				DiagnosticComponent::NetDb, eLogDebug, "NetDb: Database store with own RouterInfo received, dropped");
 			return;
 		}
 		bool updated = false;
+		bool structurallyValid = false;
+		bool floodfillCorrectionCandidate = false;
 		std::shared_ptr<const RouterInfo> acceptedRouter;
 		std::shared_ptr<LeaseSet> acceptedLeaseSet;
 		// Java ignores the upper four bits of the DatabaseStore type byte.
@@ -3175,6 +3189,7 @@ namespace data
 					result = StoreLeaseSet (ident, buf + offset, static_cast<int> (len - offset), receipt);
 				else
 					result = StoreLeaseSet2 (ident, buf + offset, static_cast<int> (len - offset), storeType, receipt);
+				structurallyValid = result.outcome != LeaseSetStoreOutcome::Rejected;
 				// A reply token cannot turn a matched reply into a
 				// publication. Keep the exact verified object for flooding.
 				if (result.outcome == LeaseSetStoreOutcome::Installed && result.leaseSet
@@ -3223,13 +3238,9 @@ namespace data
 				std::optional<IdentHash> storeResponder;
 				if (const auto * sender = m->GetNetDbPeer ()) storeResponder = *sender;
 				DatabaseStoreResponderScope responderScope (std::move (storeResponder));
-				acceptedRouter
-					= AddRouterInfo (ident, uncompressed, static_cast<int> (uncompressedSize), updated, source);
-				// The optional descriptor must pass the original
-				// session and budget checks in CorrectFloodfill.
-				if (directAcknowledgement && updated && size == len - offset
-					&& MayCorrectFloodfill (*m, ident, acknowledgementPeer))
-					transports.CorrectFloodfill (acknowledgementPeer, m->immediateTransport);
+				acceptedRouter = AddRouterInfo (ident, uncompressed, static_cast<int> (uncompressedSize), updated,
+					source, &structurallyValid);
+				floodfillCorrectionCandidate = size == len - offset;
 			}
 			else
 			{
@@ -3237,6 +3248,16 @@ namespace data
 				return;
 			}
 		}
+
+		// Acknowledge only after the DatabaseStore entry passed structural
+		// validation. Malformed payloads must not produce a DeliveryStatus.
+		if (!structurallyValid) return;
+		sendAcknowledgement ();
+		// The optional descriptor must pass the original session and budget
+		// checks in CorrectFloodfill.
+		if (directAcknowledgement && updated && floodfillCorrectionCandidate
+			&& MayCorrectFloodfill (*m, ident, acknowledgementPeer))
+			transports.CorrectFloodfill (acknowledgementPeer, m->immediateTransport);
 
 		// Java sendAck() returns our RouterInfo as a go-away after the
 		// DatabaseStore entry passed structural validation. Emit it only

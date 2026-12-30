@@ -2411,6 +2411,16 @@ namespace
 	}
 }
 
+bool IsLocalWindowsPipeName (const std::wstring & name)
+{
+	return IsLocalPipeName (name);
+}
+
+bool IsSafeWindowsCommandLineToken (const std::wstring & token)
+{
+	return IsSafeCommandLineToken (token);
+}
+
 i2p::expected<WindowsWorkerProcess, std::string> SpawnWindowsWorker (const std::wstring & executable,
 	WindowsWorkerRole role, const std::wstring & pipeName, DWORD parentProcessId, DWORD parentSessionId,
 	const std::wstring & nonceHex, const WindowsAppContainer * container, const WindowsWorkerPolicy & policy)

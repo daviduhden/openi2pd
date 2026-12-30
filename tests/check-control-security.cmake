@@ -3891,6 +3891,15 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "NetDb LeaseSet outcome contract missing: ${required}")
   endif()
 endforeach()
+foreach(required IN ITEMS
+    "structurallyValid = result.outcome != LeaseSetStoreOutcome::Rejected;"
+    "if (!structurallyValid) return;"
+    "sendAcknowledgement ();")
+  string(FIND "${dec26_netdb_source}" "${required}" dec26_store_ack_contract)
+  if(dec26_store_ack_contract EQUAL -1)
+    message(FATAL_ERROR "NetDb DatabaseStore acknowledgement contract missing: ${required}")
+  endif()
+endforeach()
 string(REGEX REPLACE ",\n[ \t]+" ", " cached_ri_declaration "${dec26_netdb_header}")
 foreach(required IN ITEMS
     "ShouldAnswerCachedRouterInfo (bool floodfillEnabled, bool isSelf, bool requestedFloodfill, uint64_t timestampMs")
@@ -4103,6 +4112,15 @@ foreach(required IN ITEMS
   string(FIND "${dec26_daemon_source}" "${required}" dec26_monitor_wiring_contract)
   if(dec26_monitor_wiring_contract EQUAL -1)
     message(FATAL_ERROR "daemon Windows monitor wiring missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "worker executable path must not contain a quote"
+    "IsLocalWindowsPipeName (m_Config.pipeName)"
+    "IsSafeWindowsCommandLineToken (m_Config.pipeName)")
+  string(FIND "${dec26_windows_supervisor_source}" "${required}" dec26_windows_validation_contract)
+  if(dec26_windows_validation_contract EQUAL -1)
+    message(FATAL_ERROR "Windows supervisor preflight validation missing: ${required}")
   endif()
 endforeach()
 foreach(required IN ITEMS

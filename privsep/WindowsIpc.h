@@ -369,6 +369,11 @@ i2p::expected<WindowsWorkerProcess, std::string> SpawnWindowsWorker (const std::
 /// absolute path without embedded NUL or device-namespace ambiguity.
 bool IsAbsoluteWindowsExecutablePath (const std::wstring & path);
 
+/// Whether a worker pipe name is a local \\.\pipe\ name that can be
+/// interpolated into the authenticated worker command line as one token.
+bool IsLocalWindowsPipeName (const std::wstring & name);
+bool IsSafeWindowsCommandLineToken (const std::wstring & token);
+
 /// Whether this build has an actual worker loop for the role. Policy-only
 /// roles (Network, Crypto, Admin) are refused before spawning instead of
 /// reporting a successful control-only worker.

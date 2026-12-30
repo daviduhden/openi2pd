@@ -12,7 +12,7 @@
 
 pkgbase=openi2pd-git
 pkgname=('openi2pd-git' 'openi2pd-git-tui' 'openi2pd-git-tools' 'openi2pd-git-doc')
-pkgver=4.3.0
+pkgver=4.2.0
 pkgrel=1
 pkgdesc='C++ I2P router with native TUI, BitTorrent client and tools (git)'
 arch=('x86_64')

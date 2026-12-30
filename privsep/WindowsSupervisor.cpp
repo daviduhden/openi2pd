@@ -122,6 +122,16 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::Start ()
 		return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, "empty worker executable");
 	if (!IsAbsoluteWindowsExecutablePath (m_Config.executable))
 		return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, "worker executable path is not absolute");
+	if (m_Config.executable.find (L'"') != std::wstring::npos)
+		return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, "worker executable path must not contain a quote");
+	if (!m_Config.pipeName.empty ())
+	{
+		if (!IsLocalWindowsPipeName (m_Config.pipeName))
+			return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, "worker pipe name is not local");
+		if (!IsSafeWindowsCommandLineToken (m_Config.pipeName))
+			return FailTerminal (
+				WindowsWorkerFailureKind::Spawn, 0, "worker pipe name must not contain quotes or whitespace");
+	}
 	if (!WindowsWorkerRoleHasBackend (m_Config.role))
 		return FailTerminal (
 			WindowsWorkerFailureKind::Spawn, 0, "Windows worker role has no implemented backend");
