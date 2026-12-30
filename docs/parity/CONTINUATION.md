@@ -17,12 +17,21 @@ PGP/MIME shared part budget, Perl::Critic expression complexity, Unix port
 archives and required test inventories, Windows private-input directory
 pinning, log worker dot components and tracker datagram failure accounting.
 All cases are listed in
-[BUILD-REGRESSIONS](../BUILD-REGRESSIONS.md) REG-0439 through REG-0448 and
-in [PENDING-VALIDATIONS](../ci/PENDING-VALIDATIONS.md). No build, test,
-validator, workflow, device or mixed-peer result exists for these changes;
-every pending row remains `AWAITING_SUPERVISOR_APPROVAL`. Publication is
-still withheld because GitHub-managed CodeQL default setup remains
-configured, per the repository Git policy.
+[BUILD-REGRESSIONS](../BUILD-REGRESSIONS.md) REG-0439 through REG-0452 and
+in [PENDING-VALIDATIONS](../ci/PENDING-VALIDATIONS.md). The uncommitted
+follow-up REG-0449 through REG-0452 adds destination start rollback,
+closed tunnel-test/SSU2 flush boundaries, post-parse netDb go-away,
+nested-garlic hardening, Windows ancestor/role/LPAC/reparse and Linux
+Admin read confinement, OpenBSD imsg local-copy wipe, TUI accepted/error
+receipt validation, off-thread Android autostart, 50-torrent tracker
+batching, upload queue-full CHOKE, tracker never-announced stats, stable
+RPC table/UTF-8 paths and the admin-settings load gate. No `v4.3.0` tag
+or release exists; the comparison baseline remains local
+`13b3a4b64` plus these uncommitted edits. No build, test, validator,
+workflow, device or mixed-peer result exists for these changes; every
+pending row remains `AWAITING_SUPERVISOR_APPROVAL`. Publication is still
+withheld because GitHub-managed CodeQL default setup remains configured,
+per the repository Git policy.
 
 Remaining implementation priorities after this pass: Windows AppContainer
 role backends for Network, Crypto and Admin (currently fail closed),

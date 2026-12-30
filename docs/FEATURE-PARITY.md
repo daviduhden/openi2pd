@@ -38,9 +38,14 @@ sender-bound netDb authority, non-floodfill go-away RouterInfo replies are
 restored, SSU2 and tunnel-test provider failures fail closed per packet or
 job, TUI administrative receipts accept only their own fields, Android
 autostart stays usable during configuration loading, PGP/MIME enforces one
-32-part tree budget, Windows private reads pin the data directory, and
-experimental Unix port archives retain hidden files except `.git`.
-None of these source corrections has runtime evidence yet.
+32-part tree budget, Windows private reads pin the data directory and all
+ancestors, policy-only Windows worker roles refuse before process creation,
+TUI receipts validate accepted/error/unknown/foreign fields, tracker initial
+jitter scales in 50-torrent batches, RPC table headers stay aligned and JSON
+paths use UTF-8, and experimental Unix port archives retain hidden files
+except `.git`. Nested garlic cloves are rejected as a documented hardening
+divergence from Java 2.14.1. None of these source corrections has runtime
+evidence yet.
 
 See [how features are compared](parity/README.md) and
 [communication between implementations](INTEROPERABILITY.md).

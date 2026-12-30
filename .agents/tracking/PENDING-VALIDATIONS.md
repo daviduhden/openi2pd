@@ -7,10 +7,15 @@ openi2pd: pending manual validation campaign.
 
 # Pending validations
 
-## VALIDATION-0439 through VALIDATION-0448 and VALIDATION-4501
+## VALIDATION-0439 through VALIDATION-0452 and VALIDATION-4501
 
-All current changes await a separately authorized manual campaign. Use
-the [active register](TASKS.md) for source paths and acceptance conditions.
+All current changes await a separately authorized manual campaign. The
+second static pass on uncommitted work over `13b3a4b64` adds
+VALIDATION-0449 through VALIDATION-0452 for core lifecycle/netDb/garlic,
+platform privilege separation, TUI/Android receipt-autostart and
+torrents/RPC plus the admin-settings load gate. `uncommitted on 13b3a4b64`
+means a descendant containing that worktree, never the baseline alone. Use the [active register](TASKS.md) for source paths and
+acceptance conditions.
 Record the exact revision and actual test selection, including omissions.
 Keep isolated mixed-peer exchanges separate from parser tests. Require
 device evidence for Android rotation, resizing, revoked SAF access and

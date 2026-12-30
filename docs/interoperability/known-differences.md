@@ -21,6 +21,13 @@ Intentional, documented differences (not interoperability defects):
   never full subscription URLs or HTML anchors.
 - Native Android application ID remains `dev.uhden.i2pd` with Java 25
   source/API-29 floor. It is not a Java Android fork.
+- A router garlic clove carrying another garlic message (type 11) is
+  rejected in `RouterContext::HandleCloveI2NPMessage` before allocation as
+  a hardening divergence from Java 2.14.1, which queues a nested local
+  garlic; the generic Java-shaped clove allow-list still includes the
+  type. Valid direct garlic still propagates outer peer and session
+  authority to its non-garlic cloves; tunnel-delivered garlic never gains
+  netDb reply authority.
 
 See the [application comparison](applications.md) for mailbox limitations,
 [netDb](netdb.md) for cache and publication behavior, and

@@ -78,11 +78,12 @@ Response (JSON object):
 ## 3. IDs and "all torrents"
 
 - Torrent ids are integers (`int64`).
-- For `torrent-stop`, `torrent-start`, `torrent-reannounce`: if `arguments.ids` is absent or empty,
+- For `torrent-stop`, `torrent-start`, `torrent-reannounce`: if `arguments.ids` is absent,
   the action applies to **all** torrents (server calls `StopAllTorrents()`, `StartAllTorrents()`,
-  `ReannounceAllTorrents()` respectively).
-- For `torrent-remove`: if `ids` is absent or empty, **all** torrents are removed.
-- `ids` may be a single integer or an array of integers.
+  `ReannounceAllTorrents()` respectively). An empty array selects no torrents and is a no-op.
+- For `torrent-remove`: if `ids` is absent, **all** torrents are removed; an empty array is a no-op.
+- `ids` may be a single integer or an array of integers (`1..INT_MAX`, at most 1024 entries).
+  Non-integer, out-of-range or oversized values return `"Invalid torrent ids"`.
 
 ## 4. Authentication (Basic Auth) {#auth}
 
@@ -124,7 +125,7 @@ Errors: `"invalid or corrupt torrent file"` if the torrent cannot be parsed / ad
 
 Arguments:
 
-- `ids` (int or int[]): torrent ids to remove. If absent/empty → remove **all**.
+- `ids` (int or int[]): torrent ids to remove. If absent → remove **all**; an empty array is a no-op.
 - `delete-local-data` (bool, default false): also delete local files.
 
 Response `arguments`: empty object.
@@ -137,8 +138,10 @@ Arguments:
 
 - `fields` (array of strings, **required**): list of field names to include. `id` is
   always added by the server regardless of this list.
-- `ids` (int or int[], optional): subset of torrents. If absent, or if `ids` is not an
-  integer/array (e.g. a string), **all** torrents are returned.
+- `ids` (int or int[], optional): subset of torrents. If absent, **all**
+  torrents are returned. A non-integer/array value (e.g. a string), an
+  out-of-range ID, or more than the bounded ID count is rejected with
+  `"Invalid torrent ids"`; an empty array returns only the table header in table format.
 - `format` (string, optional): `"table"` to request tabular output
   (`torrents` is an array whose first element is the header array `["id", ...fields...]`
   and remaining elements are row arrays). Default format is an array of objects.
@@ -151,7 +154,7 @@ See [§6 Torrent fields](#torrent-fields).
 
 Arguments:
 
-- `ids` (int or int[], optional): torrents to stop. If absent or empty → stop **all** torrents.
+- `ids` (int or int[], optional): torrents to stop. If absent → stop **all** torrents; an empty array is a no-op.
 
 Response `arguments`: empty object.
 
@@ -159,7 +162,7 @@ Response `arguments`: empty object.
 
 Arguments:
 
-- `ids` (int or int[], optional): torrents to start. If absent or empty → start **all** torrents.
+- `ids` (int or int[], optional): torrents to start. If absent → start **all** torrents; an empty array is a no-op.
 
 Response `arguments`: empty object.
 
@@ -183,7 +186,7 @@ Response `arguments`: empty object.
 
 Arguments:
 
-- `ids` (int or int[], optional): torrents to reannounce. If absent or empty → reannounce **all** torrents.
+- `ids` (int or int[], optional): torrents to reannounce. If absent → reannounce **all** torrents; an empty array is a no-op.
 
 Response `arguments`: empty object. Triggers an immediate tracker announce for the given torrents (or all torrents when `ids` is omitted).
 
@@ -335,7 +338,7 @@ server returns a non-null value. `id` is always present. Unknown/invalid fields 
 | `labels` | array | empty (TODO) |
 | `seedRatioMode` | int | 0 (follow global) (TODO) |
 | `seedRatioLimit` | int | 0 (TODO) |
-| `downloadDir` | string | `""` (TODO → torrents dir) |
+| `downloadDir` | string | The tunnel's configured torrents directory |
 | `pieces` | string | Base64 bitfield of pieces this client holds |
 | `piecesAvailable` | string | Base64 union of established peers' advertised bitfields, clamped to the local piece count |
 | `comment` | string | Metainfo `comment`, or empty when absent or invalid display text |
@@ -444,7 +447,7 @@ Only trackers for which `torrent->GetNextTrackerRequestTime(i)` is non-zero are 
 | `host` | string | parsed host of the announce URL |
 | `announceState` | int | 1 (placeholder) |
 | `scrapeState` | int | 0 (placeholder: no scrape) |
-| `hasAnnounced` | bool | true (placeholder) |
+| `hasAnnounced` | bool | true after a real announce timestamp is recorded |
 | `hasScraped` | bool | false |
 | `isBackup` | bool | false |
 | `downloadCount` | int | -1 |
@@ -452,11 +455,11 @@ Only trackers for which `torrent->GetNextTrackerRequestTime(i)` is non-zero are 
 | `seederCount` | int | `GetNumSeeders(trackerID)` |
 | `leecherCount` | int | `GetNumLeechers(trackerID)`; may be -1/sentinel-ish upstream value |
 | `lastAnnouncePeerCount` | int | `GetNumPeers(trackerID)` |
-| `lastAnnounceResult` | string | `"Success"` or `GetTrackerError()` |
-| `lastAnnounceSucceeded` | bool | true if `GetTrackerError()` empty |
+| `lastAnnounceResult` | string | `GetTrackerError()` when failed, `""` before the first response, otherwise `"Success"` |
+| `lastAnnounceSucceeded` | bool | true only after a real success with no current error |
 | `lastAnnounceTimedOut` | bool | false (TODO) |
 | `nextAnnounceTime` | int (unix seconds) | estimated next announce time (rounded down to seconds) |
-| `lastAnnounceTime` | int (seconds since epoch, **not** multiplied) | `GetLastTrackerUpdateTime()` — note the unit mismatch vs. `nextAnnounceTime` |
+| `lastAnnounceTime` | int (seconds since epoch, **not** multiplied) | `GetLastTrackerUpdateTime()`, 0 until the first real announce — note the unit mismatch vs. `nextAnnounceTime` |
 | `lastAnnounceStartTime` | int | (same as `lastAnnounceTime`, TODO) |
 | `lastScrapeTime` | int | 0 |
 | `lastScrapeStartTime` | int | 0 |
@@ -487,7 +490,7 @@ Use 1000 as the base for sizes and speeds, 1024 for memory.
 - Missing/wrong `Authorization` on an authenticated path → HTTP `401 Unauthorized`.
 - `torrent-add` failures → `result: "invalid or corrupt torrent file"`, HTTP 200.
 - `torrent-remove` with no ids removes **all** torrents.
-- `torrent-get` with a non-array/non-integer `ids` value falls back to **all** torrents.
+- `torrent-get` with a non-array/non-integer, out-of-range or oversized `ids` value is rejected with `"Invalid torrent ids"` (the same bounded ID parser is used by the other torrent verbs).
 - `torrent-stop`/`torrent-start`/`torrent-reannounce` with no `ids` act on **all** torrents.
 - `torrent-set` only honors `trackerAdd`; unknown keys are ignored.
 - Field names are case-sensitive. Duplicate field keys in the server map: `errorString`

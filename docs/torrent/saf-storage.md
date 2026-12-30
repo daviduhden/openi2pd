@@ -243,7 +243,9 @@ minutes. On approval, the broker rereads the exact selected document,
 compares length and SHA-256 digest and transfers the matching bytes in
 consecutive 16 KiB chunks. The service checks the binding and original
 session revision before importing. A changed document, lost broker or
-stale approval needs a fresh review.
+stale approval needs a fresh review. Approval consumes the broker
+preview; a failed provider read or refused import requires a fresh
+review before retrying.
 
 The local scan or approval deadline is 30 seconds. Each transaction
 retains its own client deadline. Closing the review retires its capability.

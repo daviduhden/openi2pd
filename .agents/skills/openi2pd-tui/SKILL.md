@@ -735,5 +735,11 @@ floodfill decisions. Do not expose NTP server names or credentials.
 
 Administrative receipt validation is per verb: accept only the fields that
 `BuildAdminCommandResult` emits for that command and return `Unknown` for a
-field from another verb, even when its value is empty. Keep a regression in
+field from another verb, an unknown key, or a contradictory state token on
+completed/accepted receipts, even when a value is empty. Error receipts keep
+`result=error` but still reject unknown keys and foreign fields. Accepted
+receipts remain `Pending`; `outcome` is allowed only for the closed set of
+terminal admin actions (`reseed`, `tunnel-start`, `tunnel-stop`, `tunnel-set`,
+`address-add`, `address-replace`, `config-apply`, `service-set`, `sybil-run`)
+and is rejected on `status`, `name`, etc. Keep a regression in
 `test-tui-console` for each new administrative verb or field.

@@ -973,6 +973,22 @@ A typed null completion and an allocation exception are separate paths.
   from announce even after an owner expires. Check local port and action
   before retirement. Select datagram framing per send and keep raw tracker
   errors out of diagnostics and snapshots.
+- Initial tracker announce jitter scales with the live torrent count in
+  50-torrent batches (`TrackerInitialRequestVariance`, 31 s range per batch)
+  rather than spreading every swarm uniformly over one 31 s window. A
+  tracker's `lastUpdateTime` starts at 0 so never-announced stats are not
+  reported as a current success; RPC `lastAnnounceResult` stays empty and
+  `lastAnnounceSucceeded=false` until a real response. A full incoming upload
+  queue sends the Fast reject and revokes the unchoked slot through
+  `SetUploadAllowed(false)` (CHOKE plus queued/in-flight cancellation) instead
+  of leaving queued work live. `torrent-get` table format always emits a
+  stable header with one column per requested field even when the first row
+  has null values. JSON paths use UTF-8 conversion including per-torrent
+  `downloadDir`, which reports the tunnel torrents directory. Valid
+  torrents gate start, stop, reannounce and discovery on a loaded admin
+  settings state so RPC/facade work during the asynchronous load cannot
+  overwrite unread priorities/comments/history or announce before pause
+  policy is restored.
 - A private-swarm discovery purges DHT peers, rendezvous state, tokens and
   outstanding queries; a bounded private-hash set refuses later inbound
   get_peers/announce_peer. Locally known stopped/removed/private swarms are

@@ -29,7 +29,13 @@ commits, and a shallow mirror may include unrelated earlier history.
 
 These are source dispositions. The older tables preserve proposals and
 observations at the time of each review. Apply later decisions first when
-assessing today's consumers. The [public guide](../../docs/upstream-sync.md)
+assessing today's consumers. In the uncommitted working tree on top of
+`13b3a4b64`, rows 035 (50-torrent initial tracker jitter batching), 092
+(upload queue-full Fast reject plus `SetUploadAllowed(false)` CHOKE) and
+165/166 (reject nested garlic cloves before allocation, with a documented
+hardening divergence from Java 2.14.1) are implemented statically and
+need prepared CI cases VALIDATION-0449/VALIDATION-0452; the December 30
+second-pass rows remain the historical findings. The [public guide](../../docs/upstream-sync.md)
 describes current effects. The [reference register](../context/REFERENCES.md)
 owns the Java target. GitHub's [latest stable release](https://github.com/i2p/i2p.i2p/releases/tag/i2p-2.14.1)
 still identified `i2p-2.14.1`, annotated tag `1e85daffd1d5ab4add91a0fc7af30525dcca2808`

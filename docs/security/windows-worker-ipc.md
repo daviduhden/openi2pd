@@ -168,13 +168,16 @@ non-low-privilege AppContainer with `internetClient` and
 it must spawn children. `CreateWindowsAppContainer` creates or derives the
 durable per-role profile (`openi2pd.<role>`) and capability SIDs.
 Worker startup never grants persistent directory ACLs. `GrantAppContainerPath`
-is a standalone helper with no production caller; only the isolation test
-exercises it. Storage and log workers receive parent-pinned per-operation
-handle delegation after authentication, not a directory grant. The
-role table rejects any role that combines an Internet capability with a write
-root. `SpawnWindowsWorker` refuses a container role without a container, a
-container for a non-container role, or a persistent-write role without a
-delegated root parameter, and uses
+is a standalone helper with no production caller; it refuses reparse-point
+paths and only the isolation test exercises it. Storage and log workers
+receive parent-pinned per-operation handle delegation after authentication,
+not a directory grant. The role table rejects any role that combines an
+Internet capability with a write root. `SpawnWindowsWorker` and the
+supervisor require an absolute executable path without NUL/device ambiguity
+and refuse a container role without a container, a container for a
+non-container role, a persistent-write role without a delegated root
+parameter, or a policy-only Network/Crypto/Admin role before creating a
+profile, pipe or process, and use
 `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` plus the LPAC all-applications
 opt-out for containers. A restricted token is never
 silently substituted for a role that requires a container. Profiles are durable

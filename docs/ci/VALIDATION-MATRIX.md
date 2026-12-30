@@ -8,9 +8,10 @@ openi2pd: manual validation matrix.
 # Manual validation matrix
 
 For changes after the release, use the [individual cases](PENDING-VALIDATIONS.md),
-including the December 30 static corrections REG-0439 through REG-0448 in
+including the December 30 static corrections REG-0439 through REG-0452 in
 [BUILD-REGRESSIONS](../BUILD-REGRESSIONS.md) and their cases VALIDATION-0439
-through VALIDATION-0448.
+through VALIDATION-0452 (the second pass REG-0449 through REG-0452 is
+uncommitted on top of `13b3a4b64`; no `v4.3.0` tag or release exists).
 The Linux system compiler lane must link both the adapter and the test
 binary as PIE. Inspect the argument, configuration and directory lease
 cases individually. A successful link cannot establish host behavior.

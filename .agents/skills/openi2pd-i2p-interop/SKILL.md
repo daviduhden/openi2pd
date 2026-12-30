@@ -1347,9 +1347,15 @@ advertised MTU and the last attempted test. None proves a live mapping.
   RouterInfo artifact identity-length locals must be mutable before they
   are validated and hashed.
 - A clove of a garlic received directly from an authenticated transport
-  inherits that outer peer and session through `RouterContext`, including
-  nested direct garlic; a clove of tunnel-delivered garlic must never gain
-  netDb reply authority. Non-floodfill store acknowledgements and search
-  replies return the RouterInfo go-away only when visible and not storing
+  inherits that outer peer and session through `RouterContext`; a clove of
+  tunnel-delivered garlic must never gain netDb reply authority. Nested
+  garlic cloves (type 11) are rejected in `RouterContext::HandleCloveI2NPMessage`
+  before message allocation as documented upstream hardening diverging
+  from Java 2.14.1; the generic Java-shaped clove allow-list still names
+  the type and the destination handler retains its default rejection. Do
+  not re-enable nested router cloves without a replacement recursion
+  bound and behavioral tests. Non-floodfill store
+  acknowledgements and search replies return the RouterInfo go-away only
+  after structural DatabaseStore validation, when visible and not storing
   our own key. Compare both directions with Java 2.14.1 before claiming
   wire parity.

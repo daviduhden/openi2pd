@@ -1790,6 +1790,8 @@ sub unix_inventory_fixtures {
       test-privsep-protocol test-privsep-credentials
       test-datastorage-protocol test-netdb-persistence test-routerinfo-update-transaction
       test-i2pcontrol-socket test-tui-ipc-regression test-tui-pty test-tui-preference-store
+      test-tui-line-editor test-tui-workspace test-tui-console test-tui-navigation
+      test-tui-snapshot-channel
       test-irc-protocol test-irc-session test-irc-isolated test-irc-tunnel test-irc-workspace
       test-mail test-mail-workspace test-mail-imap test-mail-pgp-mime unix-services-static
     );
@@ -1839,6 +1841,7 @@ sub unix_port_fixtures {
         [ $workflow, 'perl git-base pkgconf', 'perl pkgconf' ],
         [ $workflow, 'exit "$status"', 'exit 0' ],
         [ $workflow, 'if: always()', 'if: success()' ],
+        [ $workflow, 'tar --exclude=./.git -cf "$archive" .', 'tar -cf "$archive" ./*' ],
         [ $driver, '--unix-tests "$system"', '--unix-tests Darwin' ],
         [ $driver, 'id -u', 'id -g' ],
         [ $driver, 'ctest --help', 'ctest --version' ],
@@ -2502,6 +2505,13 @@ sub packaging_workflow_fixtures {
             $packaging_source,
             'contrib/ci/unix-port-test.sh',
             'contrib/ci/missing-helper.sh',
+            'shellcheck list missing helper'
+        ],
+        [
+            $packaging,
+            $packaging_source,
+            'contrib/ci/linux-worker-tests.sh',
+            'contrib/ci/missing-worker-helper.sh',
             'shellcheck list missing helper'
         ],
         [

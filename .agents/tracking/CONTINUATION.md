@@ -6,17 +6,19 @@ and license details.
 # Resume work
 
 Start at [AGENTS.md](../../AGENTS.md). The December 30 static review
-pass adds corrections REG-0439 through REG-0448 in
+passes add corrections REG-0439 through REG-0452 in
 [BUILD-REGRESSIONS](../../docs/BUILD-REGRESSIONS.md) and pending cases
-VALIDATION-0439 through VALIDATION-0448 in
-[PENDING-VALIDATIONS](../../docs/ci/PENDING-VALIDATIONS.md). The current
-worktree still has no dynamic result; CodeQL default setup remains
-configured, so publication stays local. The signed release tag
-`v4.2.0` fixes the baseline at `083c2f2357a6ffb9a871787410053f7f80e20a60`.
-Local main is `fa134dfc8a58e4d332c22641d91a85ad60ddd609` with substantial
-uncommitted and new files. The last inspected origin/main was
-`6a67a2fbdb7d25f0aadf25b4a0f148be5dee5824`. Recheck HEAD and the diff.
-Post-release recipe changes belong on main.
+VALIDATION-0439 through VALIDATION-0452 in
+[PENDING-VALIDATIONS](../../docs/ci/PENDING-VALIDATIONS.md). The committed
+local baseline is `13b3a4b64fe5c8fd0371e110176ba6a8a97d4604`; later
+static work (REG-0449 through REG-0452) is uncommitted on top of it. No
+`v4.3.0` tag or release exists; the signed release tag `v4.2.0` fixes the
+comparison baseline at
+`083c2f2357a6ffb9a871787410053f7f80e20a60`. The last inspected
+origin/main was `6a67a2fbdb7d25f0aadf25b4a0f148be5dee5824`, 39 commits
+behind local main. The worktree still has no dynamic result; CodeQL
+default setup remains configured, so publication stays local. Recheck
+HEAD and the diff. Post-release recipe changes belong on main.
 Earlier Git, lint and CodeQL permissions have expired.
 
 Preserve all unpublished commits and working files. Start with the

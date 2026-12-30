@@ -632,6 +632,10 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "Missing weak SAM datagram callback ownership: ${required}")
   endif()
 endforeach()
+string(FIND "${sam_source}" "SAM: Bridge bound to TCP endpoint" sam_bound_log)
+if(sam_bound_log EQUAL -1)
+  message(FATAL_ERROR "Missing SAM actual bound TCP endpoint log")
+endif()
 # The SESSION CREATE line carries private keys and the HELLO line may
 # carry USER/PASSWORD: neither may ever be passed to a log call.
 string(REGEX MATCH "LogPrint[^\n]*\"SAM: Session create: \"[^\n]*buf" sam_secret_log "${sam_source}")
@@ -1340,10 +1344,22 @@ foreach(required IN ITEMS
     "DuplicateHandle"
     "WindowsRouterStorage::Serve"
     "MessageType::WindowsRouterWrite"
-    "TerminateJobObject")
+    "TerminateJobObject"
+    "IsAbsoluteWindowsExecutablePath"
+    "WindowsWorkerRoleHasBackend"
+    "lowPrivilegeAppContainer != container->LowPrivilege ()")
   string(FIND "${windows_ipc_source}" "${required}" position)
   if(position EQUAL -1)
     message(FATAL_ERROR "Missing Windows IPC hardening: ${required}")
+  endif()
+endforeach()
+file(READ "${PROJECT_ROOT}/privsep/WindowsIsolation.cpp" windows_isolation_source)
+foreach(required IN ITEMS
+    "AppContainer grant path is a reparse point"
+    "FILE_ATTRIBUTE_REPARSE_POINT")
+  string(FIND "${windows_isolation_source}" "${required}" position)
+  if(position EQUAL -1)
+    message(FATAL_ERROR "Missing Windows isolation hardening: ${required}")
   endif()
 endforeach()
 string(FIND "${windows_ipc_source}" "GrantAppContainerPath" broad_grant)
@@ -4201,6 +4217,7 @@ require_runtime_source("libi2pd/RouterContext.cpp" "OPENSSL_cleanse (m_SSU2Keys.
 require_runtime_source("tests/test-routercontext-update-race.cpp" "CheckFixedKeyWrites ();")
 require_runtime_source("tests/test-routercontext-static-keys.cpp" "CheckReload (const RouterContext & source)")
 require_runtime_source("libi2pd/RouterContext.cpp" "ScopedByteCleanse secret (sharedSecret)")
+require_runtime_source("libi2pd/RouterContext.cpp" "if (typeID == eI2NPGarlic)")
 require_runtime_source("tests/test-routercontext-static-keys.cpp" "CheckHandshake (*ssu2[i], peer)")
 require_runtime_source("tests/test-secure-bytes.cpp" "TestScopedByteCleanse ();")
 

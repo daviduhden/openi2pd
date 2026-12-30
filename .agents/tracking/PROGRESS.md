@@ -10,6 +10,54 @@ Documents project documentation.
 
 # Progress log
 
+## December 30 second static pass (uncommitted on 13b3a4b64)
+
+A second read-only review wave covered the working-tree corrections and
+integration contracts. No build, test, workflow or project-script run
+occurred; nothing was committed or pushed.
+
+- Extended `TunnelPool::TestTunnels`'s fail-closed try/catch over test
+  message creation, ECIES wrapping, key admission and send, and isolated
+  the final SSU2 `FlushData()`. `ClientDestination::Start()` now rolls
+  back started listeners and LeaseSet state on partial failure.
+  Non-floodfill DatabaseStore go-away moved after structural parsing.
+  Nested garlic cloves are rejected before allocation and documented as a
+  deliberate hardening divergence from Java 2.14.1 in
+  `docs/interoperability/known-differences.md`.
+- Hardened privilege separation: Windows private reads pin every ancestor
+  directory handle; Windows spawn/supervisor require absolute executable
+  paths without NUL/device ambiguity; policy-only Network/Crypto/Admin
+  roles fail before profile/pipe/process creation (with tests); accepted
+  pipes require matching AppContainer LPAC status and reject SID-lookup
+  failure; AppContainer grants refuse reparse points; Linux Admin profile
+  restricts filesystem reads; OpenBSD imsg payload is cleansed on all
+  exits; Apple/NetBSD use `arc4random_buf`; LogWorker `..` regression was
+  added to `test-privsep-log`. `O_NOCTTY` guards were added to changed
+  open sites.
+- Tightened TUI `ClientDisposition` for accepted/error receipts, unknown
+  keys, foreign fields, accepted service/running fields and all terminal
+  outcome actions (`sybil-run`, `tunnel-set`); timeout-accepted receipts
+  omit synthetic applied-state fields. Android reads the autostart marker
+  on `CONFIG_IO` with a separate read generation; compile-free Android
+  source checks pin the off-thread read and generation fencing.
+- Corrected torrent tracker initialization (`lastUpdateTime` zero until a
+  real announce, RPC last-announce empty/false), 50-torrent initial jitter
+  batching, upload queue-full CHOKE via `SetUploadAllowed(false)`,
+  stable `torrent-get` table headers, UTF-8 RPC paths and documented
+  `downloadDir`. RPC/facade start, stop and reannounce now wait for the
+  admin settings load for valid torrents, and discovery rejects a
+  not-yet-loaded state; `test-torrents-admission` covers the gate. SAM
+  logs its actual bound TCP endpoint.
+- Recorded REG-0449 through REG-0452 in
+  [BUILD-REGRESSIONS](../../docs/BUILD-REGRESSIONS.md) and
+  VALIDATION-0449 through VALIDATION-0452 in
+  [PENDING-VALIDATIONS](../../docs/ci/PENDING-VALIDATIONS.md), with
+  skills, parity continuation, feature parity and tracking synchronized.
+  The baseline remains local main `13b3a4b64`; all later work is
+  uncommitted. No `v4.3.0` tag/release exists, Java remains pinned to
+  `i2p-2.14.1`, publication remains blocked by configured CodeQL default
+  setup, and every dynamic case remains `AWAITING_SUPERVISOR_APPROVAL`.
+
 ## December 30 static completion and review pass
 
 A parallel reconnaissance wave covered transports, client protocols and

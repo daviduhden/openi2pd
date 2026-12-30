@@ -232,21 +232,24 @@ container with `internetClient`/`privateNetworkClientServer`. Worker startup
 never grants a persistent directory ACL: the parent pins the file or root and
 delegates parent-backed per-operation file handles after authentication (an
 append-only log handle; fixed-file staging, read and mapping handles).
-`GrantAppContainerPath` is a standalone helper with no production caller and
-is exercised only by the isolation test. The supervisor uses a restricted
-token because it must spawn children. `WindowsIsolation.cpp` is the single
-role authority and rejects any role that combines an Internet capability with
-a write root; `SpawnWindowsWorker` refuses a container role without a
-container, a container for a non-container role, or a persistent-write role
-without a delegated root parameter.
+`GrantAppContainerPath` is a standalone helper with no production caller,
+refuses reparse-point paths, and is exercised only by the isolation test.
+The supervisor uses a restricted token because it must spawn children.
+`WindowsIsolation.cpp` is the single role authority and rejects any role
+that combines an Internet capability with a write root; `SpawnWindowsWorker`
+requires an absolute executable path without NUL/device ambiguity and refuses
+a container role without a container, a container for a non-container role,
+a persistent-write role without a delegated root parameter, and policy-only
+roles without an implemented worker backend.
 
 The pipe is message-mode, `PIPE_REJECT_REMOTE_CLIENTS`, protected DACL (service
 user, SYSTEM and the exact container SID), `FILE_FLAG_FIRST_PIPE_INSTANCE`, and
 one frame per record. `AcceptBound` impersonates the client to read
 `TokenUser`/`TokenIsAppContainer`/`TokenAppContainerSid`/`TokenIntegrityLevel`,
 requires the spawned PID/session and, for a container role, the exact container
-SID, then consumes one `WorkerHello` carrying the role and the 32-byte CSPRNG
-nonce before binding the role. `WindowsChannel::Receive` enforces the shared
+SID and matching LPAC/less-privileged-AppContainer status (a peer SID lookup
+failure rejects the channel), then consumes one `WorkerHello` carrying the
+role and the 32-byte CSPRNG nonce before binding the role. `WindowsChannel::Receive` enforces the shared
 registry per role and answers one typed `Error` under the eight-violation
 budget. A completed-during-cancel record is delivered rather than discarded.
 The worker entry (`--privsep-worker`) connects bound to the parent PID/session,
@@ -554,10 +557,15 @@ a second implementation.
 On Windows the parent creates the staging file and publishes the four
 fixed router files after a successful worker reply. Network, Crypto, Admin,
 torrent and artifact workers remain pending backend integration; roles
-without a backend fail closed with a typed refusal. Log, fixed-router-storage
-and ReseedVerifier loops are wired. Direct-leaf private reads pin the
-configured data directory even when the selector names no intermediate
-directory. Runtime validation of
+without a backend fail closed with a typed refusal before creating an
+AppContainer, pipe or process. Log, fixed-router-storage and ReseedVerifier
+loops are wired. Windows spawn validates an absolute executable path without
+NUL or device-namespace ambiguity; accepted pipes require the exact
+AppContainer SID and matching LPAC status, and a failed peer SID lookup
+rejects the channel. AppContainer path grants refuse reparse points.
+Private reads pin the configured data directory and every intermediate
+ancestor handle, including direct-leaf selectors, until the leaf read
+completes. Runtime validation of
 AppContainer/LPAC policy, service accounts, cross-user denial and per-operation
 handle delegation remains pending manual CI; see
 [windows-worker-ipc.md](windows-worker-ipc.md). No full Windows separation is

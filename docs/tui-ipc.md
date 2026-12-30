@@ -698,10 +698,14 @@ submissions are rejected as queue-full when every slot is occupied.
 An `OK` frame means the daemon sent a response. To show a completed
 write, check the operation, a single `result=ok` and its matching
 `code=ok`. A queued request may still take effect. Refresh the relevant
-view before retrying. An unexpected action, truncated message or repeated
-field leaves the outcome unknown. A torrent write uses `tunnel` and
-`result` instead of `admin` and `code`. Read-only pages carry separate
-section and revision fields. Command receipts have at most 32 fields.
+view before retrying. An unexpected action, truncated message, repeated
+field, unknown key or a field belonging to another administrative verb
+leaves the outcome unknown; this stricter receipt check applies to
+accepted and error replies as well as completed ones. Terminal
+`outcome` values are accepted only for the closed set of actions that
+emit them. A torrent write uses `tunnel` and `result` instead of `admin`
+and `code`. Read-only pages carry separate section and revision fields.
+Command receipts have at most 32 fields.
 
 `ADMIN ONLINE` calls `Transports::SetOnline` and reports the applied state; it does not stop the router or the IPC service. `ADMIN LOG-REOPEN` reopens the daemon log sink and reports success. `ADMIN TRANSIT` updates the atomic `RouterContext` acceptance flag only. It
 does not create, tear down or modify existing tunnels. `ADMIN LOGLEVEL` updates

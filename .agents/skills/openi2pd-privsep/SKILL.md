@@ -680,8 +680,13 @@ the direct file as a fallback.
 - Windows separation is AppContainer-based: low-privilege containers without
   `internetClient` for storage/log/crypto/admin, an Internet-capable container
   for network, and no role with both an Internet capability and a write root.
-  Grant only the delegated root to the container SID. Supervisor uses a
-  restricted token; never silently substitute it for a container role.
+  Grant only the delegated root to the container SID and refuse reparse-point
+  grant paths. Supervisor uses a restricted token; never silently substitute
+  it for a container role. Accepted pipe peers must match the requested
+  AppContainer LPAC status and SID; a peer SID lookup failure rejects the
+  channel. Worker spawn accepts only absolute executable paths without NUL,
+  drive-relative prefixes or device-namespace ambiguity, and policy-only
+  Network/Crypto/Admin roles fail before profile or process creation.
 - `WindowsWorkerSupervisor` owns one role and restarts under the shared budget
   with generation fencing; `StartMonitor()` is an opt-in single-use
   `std::jthread` that observes idle worker death, is refused for the one-shot
@@ -928,6 +933,10 @@ A malformed later entry must invalidate the entire candidate.
 
 Every worker path walk rejects `..` components. Windows AppContainer
 Network, Crypto and Admin roles have no process backend yet and must fail
-closed with a typed refusal; only Log, fixed-router-storage and
-ReseedVerifier loops are wired. Direct-leaf private reads pin the data
-directory even without intermediate components.
+closed with a typed refusal; only the Supervisor control loop, Log,
+fixed-router-storage and ReseedVerifier loops are wired. Windows private
+reads retain a no-delete
+handle for the data directory and every intermediate component, including
+direct-leaf selectors, until the leaf read completes. Supervisor and
+direct IPC spawn refuse policy-only roles before creating an AppContainer,
+pipe or process, and AppContainer path grants refuse reparse points.

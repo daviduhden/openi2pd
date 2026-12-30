@@ -238,8 +238,11 @@ sub check_windows_launchers {
           unless grep { $_ eq $expected } @languages;
         my $file = $files{$lang};
         my $probe = qq{#ifexist AddBackslash(CompilerPath) + "Languages\\$file.isl"};
+        my $language_define = qr/^\h*\Q$probe\E\s+\#define\h+I2Pd_$file\s+/mx;
+        my $language_end = qr/\Q$expected\E\s+\#endif$/mx;
+        my $language_guard = qr/$language_define$language_end/mx;
         launcher_error("installer language guard $lang")
-          unless $setup =~ /^\h*\Q$probe\E\s+\#define\h+I2Pd_$file\s+\Q$expected\E\s+\#endif$/mx
+          unless $setup =~ $language_guard
           && $setup =~ /^\#ifdef\h+I2Pd_$file\n(?:$lang\.\w+=[^\n]*\n){4}\#endif$/mx;
     }
     return;

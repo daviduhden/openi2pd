@@ -51,6 +51,8 @@ open by the logger.
   syslog policies deny `fchmod` after setup. Syslog retains local
   socket creation. The only configured
   read exception is the optional system time zone at `/etc/localtime`.
+  The Admin profile also restricts filesystem reads and denies new sockets;
+  it keeps no filesystem authority.
 - On Windows, `WindowsIpc` implements a message-mode local Named Pipe with a
   protected DACL, `PIPE_REJECT_REMOTE_CLIENTS`, peer PID/session and token SID
   checks, and an impersonated container-SID check where a role uses an
@@ -63,7 +65,10 @@ open by the logger.
   with a write root; no weaker-token fallback is allowed.
   `WindowsWorkerSupervisor` has serialized lifecycle/channel snapshots and
   restart bounds, and opt-in Windows log and fixed-router-storage workers are
-  wired. Network/artifact backends and runtime AppContainer/LPAC, ACL and
+  wired. Policy-only Network/Crypto/Admin roles refuse before profile, pipe
+  or process creation; accepted pipes require matching AppContainer LPAC
+  status and reject SID-lookup failures; path grants refuse reparse points.
+  Network/artifact backends and runtime AppContainer/LPAC, ACL and
   service-account validation remain pending.
 
 ## Experimental Unix ports

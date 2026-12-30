@@ -27,6 +27,23 @@ them in the supervisor campaign described by
 [PENDING-VALIDATIONS](../../docs/ci/PENDING-VALIDATIONS.md). No build or
 runtime result exists for the worktree.
 
+The subsequent uncommitted pass adds REG-0449 through REG-0452 and
+VALIDATION-0449 through VALIDATION-0452: extended tunnel-test/SSU2
+fail-closed boundaries, destination start rollback, post-parse netDb
+go-away and nested-garlic rejection; Windows ancestor pinning, absolute
+executable validation, policy-only role refusal, LPAC/SID/reparse checks,
+Linux Admin read confinement, OpenBSD imsg wipe and Apple/NetBSD RNG;
+TUI accepted/error/unknown-field receipts, Android off-thread autostart;
+tracker initial batching, never-announced stats, upload queue-full choke,
+stable RPC table headers, UTF-8 paths and the valid-torrent admin-settings
+gate for RPC/facade start/stop/reannounce and discovery. Behavioral tests
+still required: nested router clove guard, destination start rollback,
+SSU2 flush/provider failure, Windows reparse/absolute/LPAC/SID paths,
+RPC table/UTF-8/tracker-stats/queue-full CHOKE. Residual feature gaps
+remain the Windows Network/Crypto/Admin backends, OpenBSD imsg production
+wiring, BOB/SAM UDP hostname resolution, the full Transmission RPC field
+set and Android IRC OTR/mail OpenPGP parity.
+
 ## Active cross-component reviews
 
 Recheck Unix MAIL-4502 snapshot lifetime, private directory separation,

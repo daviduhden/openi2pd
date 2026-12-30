@@ -18,11 +18,15 @@ and changes to the technical status column.
 
 ## Scope and evidence
 
-The baseline is local main `fa134dfc8a58e4d332c22641d91a85ad60ddd609`
-plus the uncommitted changes. Preserve all prior work. No working-tree
-result can be attributed to that SHA. The last inspected remote baseline
-was `6a67a2fbdb7d25f0aadf25b4a0f148be5dee5824`. The pinned tagged Java
-source is `i2p-2.14.1` at `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`.
+The committed baseline is local main `13b3a4b64fe5c8fd0371e110176ba6a8a97d4604`,
+which includes `fa134dfc8a58e4d332c22641d91a85ad60ddd609` plus the
+December 30 thematic commits; the working tree was clean at that point.
+Later uncommitted edits are recorded separately and cannot be attributed
+to that SHA. The last inspected remote baseline was
+`6a67a2fbdb7d25f0aadf25b4a0f148be5dee5824`; local main is 39 commits ahead.
+The pinned tagged Java source is `i2p-2.14.1` at
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. No `v4.3.0` tag or release
+exists in local, remote or GitHub release metadata as of this review.
 Published packages and active source can have different interfaces.
 
 Origin codes below identify standing requests, without storing prompts.
@@ -231,9 +235,14 @@ torrents, Android/TUI/CLI, build/packaging/CI, optional applications and
 privilege separation, and test/tracking consistency. Its corrections are
 REG-0439 through REG-0448 in
 [BUILD-REGRESSIONS](../../docs/BUILD-REGRESSIONS.md), with prepared cases
-VALIDATION-0439 through VALIDATION-0448. No dynamic result or new
-publication authority was produced. The work register states remain
-unchanged; CodeQL default setup still governs push eligibility.
+VALIDATION-0439 through VALIDATION-0448. A follow-up wave over the
+uncommitted worktree at baseline `13b3a4b64` added REG-0449 through
+REG-0452 and VALIDATION-0449 through VALIDATION-0452 covering core
+lifecycle/netDb/garlic/SAM, platform privilege separation, TUI/Android
+receipt/autostart/SAF and torrents/RPC. No dynamic result or new
+publication authority was produced. No `v4.3.0` tag or release exists.
+The work register states remain unchanged; CodeQL default setup still
+governs push eligibility.
 
 The earlier publication grant is `SUPERSEDED` by later explicit prohibitions.
 The editorial task limits changes inside editorial patches. The subsequent

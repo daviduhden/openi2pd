@@ -1340,5 +1340,9 @@ surrogates.
 
 Keep app-private controls such as the autostart marker independent of the
 asynchronous RouterConfigStore load: exclude them from the configuration
-row lock, bind their listener before loading and use a separate callback
-generation so a failed configuration load cannot disable them.
+row lock, bind their listener before loading, read the marker on the
+`CONFIG_IO` executor rather than the UI thread, and use a separate callback
+generation so a failed configuration load or a pending marker read cannot
+overwrite a newer toggle. SAF inbox approval consumes the broker preview
+before the native import; a failed read or refused import requires a fresh
+review rather than an unconfirmed local retry.
