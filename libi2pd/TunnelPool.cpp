@@ -924,58 +924,65 @@ namespace tunnel
 					OPENSSL_cleanse (&tag, sizeof (tag));
 				});
 			// Generate every secret before publishing test/key correlation.
-			// The guard also cleans the key if tag generation throws.
+			// The guard also cleans the key if tag generation throws. Cover
+			// the complete test construction because message-header helpers
+			// may draw their own random IDs through the same provider.
 			try
 			{
 				i2p::crypto::FillRandomBytes ({ reinterpret_cast<uint8_t *> (&msgID), sizeof (msgID) });
 				i2p::crypto::FillRandomBytes (key);
 				i2p::crypto::FillRandomBytes ({ reinterpret_cast<uint8_t *> (&tag), sizeof (tag) });
+				auto msg = CreateTunnelTestMsg (msgID);
+				if (!msg) continue;
+				const auto sentTime = bufbe64toh (msg->GetPayload () + TUNNEL_TEST_TIMESTAMP_OFFSET);
+				msg = i2p::garlic::WrapECIESX25519Message (msg, key, tag);
+				if (!msg)
+				{
+					LogPrint (eLogWarning, "TunnelPool: Cannot encrypt tunnel test");
+					continue;
+				}
+				// Reserve the local test id before admitting reply material.
+				// A duplicate cannot occupy an otherwise unused receive tag.
+				TunnelTest test;
+				test.authority = std::make_shared<const TunnelTestAuthority> ();
+				test.reply.emplace (run);
+				test.outbound = it.first;
+				test.inbound = it.second;
+				test.sentTime = sentTime;
+				test.expiration = sentTime
+					+ 1000ULL * GetTunnelTestTimeout (
+						it.first->GetNumHops () + it.second->GetNumHops (), i2p::transport::transports.GetLocalDelay ());
+				{
+					std::unique_lock<std::mutex> l (m_TestsMutex);
+					// A random ID collision must not replace another live attempt.
+					if (!m_Tests.emplace (msgID, test).second) continue;
+				}
+				bool submitted = false;
+				auto retireUnsentTest = i2p::modern::ScopeExit (
+					[&]
+					{
+						if (submitted) return;
+						(void)RetireTunnelTest (msgID, test.authority);
+					});
+				auto s = shared_from_this ();
+				msg->onDrop = [msgID, authority = test.authority, s] () { s->HandleTunnelTestDrop (msgID, authority); };
+				// A failed local registration says nothing about either peer.
+				// The guard retires only this test, without scoring the route.
+				if (!IsCurrentTunnelTest (test) || destination != GetLocalDestination ()
+					|| !destination->AddECIESx25519Key (key, tag, run)) continue;
+				it.first->SendTunnelDataMsgTo (it.second->GetNextIdentHash (), it.second->GetNextTunnelID (), msg);
+				submitted = true;
 			}
-			catch (const std::runtime_error &)
+			catch (const std::exception &)
 			{
-				LogPrint (eLogError, "TunnelPool: Tunnel test randomness unavailable");
+				LogPrint (eLogError, "TunnelPool: Tunnel test preparation failed");
 				break;
 			}
-			auto msg = CreateTunnelTestMsg (msgID);
-			if (!msg) continue;
-			const auto sentTime = bufbe64toh (msg->GetPayload () + TUNNEL_TEST_TIMESTAMP_OFFSET);
-			msg = i2p::garlic::WrapECIESX25519Message (msg, key, tag);
-			if (!msg)
+			catch (...)
 			{
-				LogPrint (eLogWarning, "TunnelPool: Cannot encrypt tunnel test");
-				continue;
+				LogPrint (eLogError, "TunnelPool: Tunnel test preparation failed");
+				break;
 			}
-			// Reserve the local test id before admitting reply material.
-			// A duplicate cannot occupy an otherwise unused receive tag.
-			TunnelTest test;
-			test.authority = std::make_shared<const TunnelTestAuthority> ();
-			test.reply.emplace (run);
-			test.outbound = it.first;
-			test.inbound = it.second;
-			test.sentTime = sentTime;
-			test.expiration = sentTime
-				+ 1000ULL * GetTunnelTestTimeout (
-					it.first->GetNumHops () + it.second->GetNumHops (), i2p::transport::transports.GetLocalDelay ());
-			{
-				std::unique_lock<std::mutex> l (m_TestsMutex);
-				// A random ID collision must not replace another live attempt.
-				if (!m_Tests.emplace (msgID, test).second) continue;
-			}
-			bool submitted = false;
-			auto retireUnsentTest = i2p::modern::ScopeExit (
-				[&]
-				{
-					if (submitted) return;
-					(void)RetireTunnelTest (msgID, test.authority);
-				});
-			auto s = shared_from_this ();
-			msg->onDrop = [msgID, authority = test.authority, s] () { s->HandleTunnelTestDrop (msgID, authority); };
-			// A failed local registration says nothing about either peer.
-			// The guard retires only this test, without scoring the route.
-			if (!IsCurrentTunnelTest (test) || destination != GetLocalDestination ()
-				|| !destination->AddECIESx25519Key (key, tag, run)) continue;
-			it.first->SendTunnelDataMsgTo (it.second->GetNextIdentHash (), it.second->GetNextTunnelID (), msg);
-			submitted = true;
 		}
 	}
 

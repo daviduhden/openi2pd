@@ -4068,6 +4068,10 @@ namespace client
 			m_DatagramSocket.bind (m_DatagramEndpoint);
 			m_DatagramSender = std::make_shared<DatagramSender> (m_DatagramSocket);
 		}
+		// Report the actual bound endpoint after port 0 resolution so
+		// external applications can discover the selected local port from
+		// the log.
+		LogPrint (eLogInfo, "SAM: Bridge bound to TCP endpoint ", GetEndpoint ());
 	}
 
 	SAMBridge::~SAMBridge ()

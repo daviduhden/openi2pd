@@ -956,7 +956,19 @@ namespace transport
 		guard.reset (); // release before FlushData, matching the previous order
 		// Re-check after processing: the last packet may have terminated the
 		// session, and FlushData must not emit from a terminated session.
-		if (m_LastSession && m_LastSession->GetState () != eSSU2SessionStateTerminated) m_LastSession->FlushData ();
+		try
+		{
+			if (m_LastSession && m_LastSession->GetState () != eSSU2SessionStateTerminated)
+				m_LastSession->FlushData ();
+		}
+		catch (const std::exception &)
+		{
+			LogPrint (eLogError, "SSU2: Session flush failed");
+		}
+		catch (...)
+		{
+			LogPrint (eLogError, "SSU2: Session flush failed");
+		}
 	}
 
 	void SSU2Server::AppendReceivedPacket (ReceiveBatch & batch, ReceiveHandler::PacketOwner & packet)

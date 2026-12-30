@@ -817,7 +817,11 @@ namespace data
 		if (!info.nFileSizeLow) return false;
 		bytes.resize (info.nFileSizeLow);
 #else
-		const int fd = open (path.c_str (), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY);
+		int flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW;
+#ifdef O_NOCTTY
+		flags |= O_NOCTTY;
+#endif
+		const int fd = open (path.c_str (), flags);
 		if (fd < 0) return false;
 		auto closeFile = i2p::modern::ScopeExit ([fd] { close (fd); });
 		struct stat info { };

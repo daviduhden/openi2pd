@@ -80,7 +80,9 @@ void TestCloveOriginMatrix ()
 	assert (!IsDirectDatabaseStoreOrigin (DatabaseStoreOrigin::Tunnel));
 	assert (!IsDatabaseLookupDispatchAllowed (tunnelGarlic));
 
-	// A nested garlic clove keeps its parent's origin.
+	// Origin metadata alone still classifies a nested garlic message; the
+	// router clove handler rejects this type before allocation
+	// (check-control-security.cmake pins that guard).
 	const uint8_t garlicPayload[1] = { 0 };
 	auto nested = CreateI2NPMessage (eI2NPGarlic, garlicPayload, sizeof (garlicPayload), 7);
 	assert (nested);

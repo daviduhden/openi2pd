@@ -9,6 +9,7 @@
 
 #ifdef _WIN32
 #include <filesystem>
+#include <utility>
 #include <windows.h>
 
 namespace i2p::fs::detail
@@ -21,6 +22,19 @@ public:
 	WindowsPrivateDirectory () = default;
 	WindowsPrivateDirectory (const WindowsPrivateDirectory &) = delete;
 	WindowsPrivateDirectory & operator= (const WindowsPrivateDirectory &) = delete;
+	WindowsPrivateDirectory (WindowsPrivateDirectory && other) noexcept
+		: m_Handle (std::exchange (other.m_Handle, INVALID_HANDLE_VALUE))
+	{
+	}
+	WindowsPrivateDirectory & operator= (WindowsPrivateDirectory && other) noexcept
+	{
+		if (this != &other)
+		{
+			if (m_Handle != INVALID_HANDLE_VALUE) CloseHandle (m_Handle);
+			m_Handle = std::exchange (other.m_Handle, INVALID_HANDLE_VALUE);
+		}
+		return *this;
+	}
 	~WindowsPrivateDirectory ()
 	{
 		if (m_Handle != INVALID_HANDLE_VALUE) CloseHandle (m_Handle);

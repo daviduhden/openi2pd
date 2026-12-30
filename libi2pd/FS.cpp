@@ -85,7 +85,11 @@ namespace fs
 			&& !info.nFileSizeHigh && !info.nFileSizeLow;
 #else
 		if (mkdir (root.c_str (), 0700) && errno != EEXIST) return false;
-		m_Fd = open (path.c_str (), O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY, 0600);
+		int lockFlags = O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+#ifdef O_NOCTTY
+		lockFlags |= O_NOCTTY;
+#endif
+		m_Fd = open (path.c_str (), lockFlags, 0600);
 		if (m_Fd < 0) return false;
 		// The daemon reserves low descriptors for startup and worker IPC.
 		if (m_Fd < 6)
@@ -179,7 +183,10 @@ namespace fs
 				shard = ::open (parent.c_str (), flags);
 			if (shard < 0) throw std::runtime_error ("FS: Cannot open cache shard");
 		}
-		constexpr int flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY | (config ? 0 : O_NOFOLLOW);
+		int flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | (config ? 0 : O_NOFOLLOW);
+#ifdef O_NOCTTY
+		flags |= O_NOCTTY;
+#endif
 		const int fd = shard >= 0 ? ::openat (shard, path.filename ().c_str (), flags) : ::open (path.c_str (), flags);
 		if (fd < 0)
 		{

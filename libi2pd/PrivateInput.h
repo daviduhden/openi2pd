@@ -143,15 +143,19 @@ template <typename Consumer> auto ReadPrivateLeaf (const char * name, size_t lim
 	size_t used = 0;
 #ifdef _WIN32
 	std::filesystem::path directoryPath (i2p::fs::GetDataDir ());
-	detail::WindowsPrivateDirectory directory;
-	// Pin the configured data directory even when the selector names a
-	// direct leaf. Holding it without delete sharing prevents a rename or
-	// junction replacement while the leaf is resolved and read.
-	if (!directory.Open (directoryPath)) invalid ();
+	// Pin the configured data directory and every intermediate directory
+	// until the leaf read completes. Holding each handle without delete
+	// sharing prevents ancestor rename or junction replacement while the
+	// full leaf path is resolved.
+	std::vector<detail::WindowsPrivateDirectory> directories;
+	directories.reserve (parts.directories.size () + 1);
+	directories.emplace_back ();
+	if (!directories.back ().Open (directoryPath)) invalid ();
 	for (const auto component : parts.directories)
 	{
 		directoryPath /= std::filesystem::path (std::string (component));
-		if (!directory.Open (directoryPath)) invalid ();
+		directories.emplace_back ();
+		if (!directories.back ().Open (directoryPath)) invalid ();
 	}
 	const std::filesystem::path path (i2p::fs::DataDirPath (name));
 	// Reject reparse points, multiply-linked files, non-disk types
@@ -203,8 +207,11 @@ template <typename Consumer> auto ReadPrivateLeaf (const char * name, size_t lim
 		directory.Reset (next);
 	}
 	const std::string leafName (parts.leaf);
-	const int file = ::openat (
-		directory.value, leafName.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
+	int fileFlags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+#ifdef O_NOCTTY
+	fileFlags |= O_NOCTTY;
+#endif
+	const int file = ::openat (directory.value, leafName.c_str (), fileFlags);
 	if (file < 0 && errno == ENOENT && destinationKeys) return consume (i2p::data::DESTINATION_KEY_ABSENT);
 	if (file < 0 && errno == ENOENT && sybilBlocklist) return consume (i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT);
 	if (file < 0) invalid ();

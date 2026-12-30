@@ -168,10 +168,10 @@ namespace
 	// RouterContext::ProcessGarlicMessage() posts to the router service
 	// and PostGarlicMessage() decrypts synchronously there, so every clove
 	// callback of that garlic runs on the same thread before the enclosing
-	// call returns. A nested garlic is posted again, never decrypted
-	// inline, so the value cannot leak into an unrelated garlic. Java
-	// makes the same distinction between HandleGarlicMessageJob and
-	// InboundMessageDistributor.
+	// call returns. A garlic clove cannot carry another garlic message;
+	// HandleCloveI2NPMessage rejects nested garlic to stop recursive
+	// processing. Java makes the same distinction between
+	// HandleGarlicMessageJob and InboundMessageDistributor.
 	thread_local bool g_IncomingGarlicFromTunnel = false;
 	// A garlic received directly from an authenticated transport may
 	// carry netDb messages whose replies must stay bound to that outer
@@ -2184,6 +2184,17 @@ void RouterContext::HandleI2NPMessage (const uint8_t * buf, size_t len)
 bool RouterContext::HandleCloveI2NPMessage (I2NPMessageType typeID, const uint8_t * payload, size_t len, uint32_t msgID,
 	i2p::garlic::ECIESX25519AEADRatchetSession * /* from */)
 {
+	// A garlic clove must not carry another garlic message. Rejecting it
+	// before allocation stops recursive garlic processing and bounds the
+	// clove dispatch path.
+	if (typeID == eI2NPGarlic)
+	{
+		static I2NPDropCounter nestedGarlicDrops;
+		if (nestedGarlicDrops.Record ())
+			LogPrint (eLogWarning, "Router: Nested garlic clove rejected (", nestedGarlicDrops.GetCount (),
+				" such cloves)");
+		return false;
+	}
 	if (typeID == eI2NPTunnelTest)
 	{
 		// TunnelTest payloads carry msgID and timestamp; a garlic clove can
@@ -2244,8 +2255,9 @@ void RouterContext::PostGarlicMessage (std::shared_ptr<I2NPMessage> msg)
 	// Publish the enclosing garlic's delivery path for the clove callbacks
 	// below. Direct transport garlic has no InboundTunnel; a
 	// tunnel-delivered one is marked so a clove cannot be mistaken for a
-	// direct message. A garlic clove can itself contain a garlic message,
-	// so the marker has to survive that nesting as well.
+	// direct message. Nested garlic cloves are rejected by
+	// HandleCloveI2NPMessage; keep the origin marker correct for every
+	// permitted clove type.
 	const bool previousOrigin = g_IncomingGarlicFromTunnel;
 	const auto previousTransport = g_IncomingGarlicTransport;
 	const auto previousPeer = g_IncomingGarlicPeer;

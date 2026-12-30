@@ -2818,14 +2818,35 @@ namespace client
 		try
 		{
 			LeaseSetDestination::Start ();
+			for (auto & it : targets) it->Start ();
 		}
 		catch (...)
 		{
+			// Roll back every listener and LeaseSet substate that may have
+			// started before the failure. Stop() leaves a listener in the
+			// restartable Stopped state; no listener is retired here.
+			for (auto it = targets.rbegin (); it != targets.rend (); ++it)
+			{
+				try
+				{
+					(*it)->Stop ();
+				}
+				catch (...)
+				{
+				}
+			}
+			try
+			{
+				LeaseSetDestination::Stop ();
+			}
+			catch (...)
+			{
+			}
 			std::lock_guard<std::mutex> lock (m_StreamingDestinationsMutex);
 			m_StreamingStarted = false;
+			m_StreamingStopped = false;
 			throw;
 		}
-		for (auto & it : targets) it->Start ();
 	}
 
 	void ClientDestination::Stop ()

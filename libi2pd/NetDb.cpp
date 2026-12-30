@@ -3100,7 +3100,9 @@ namespace data
 			ComponentEvent (
 				DiagnosticComponent::NetDb, eLogDebug, "NetDb: Database store reply token cleared for tunnel origin");
 		bool directAcknowledgement = false;
+		bool acknowledgementSent = false;
 		IdentHash acknowledgementPeer;
+		uint32_t acknowledgementTunnel = 0;
 		size_t offset = DATABASE_STORE_HEADER_SIZE;
 		if (wireReplyToken) // the block is present on the wire even when ignored
 		{
@@ -3120,26 +3122,15 @@ namespace data
 					return;
 				}
 				acknowledgementPeer = replyIdent;
+				acknowledgementTunnel = tunnelID;
 				auto deliveryStatus = CreateDeliveryStatusMsg (replyToken);
 				if (!deliveryStatus)
 					LogPrint (eLogError, "NetDb: Failed to create DatabaseStore acknowledgement");
 				else
 				{
 					const bool sent = SendDatabaseStoreReply (replyIdent, tunnelID, std::move (deliveryStatus));
+					acknowledgementSent = sent;
 					if (!tunnelID) directAcknowledgement = sent;
-					// Java sendAck() returns our RouterInfo as a go-away to
-					// a non-floodfill just after the acknowledgement,
-					// independent of store acceptance. Hidden routers do not
-					// advertise themselves.
-					if (sent && !context.IsHidden ()
-						&& ShouldSendStoreGoAway (context.IsFloodfill (), ident, local->GetIdentHash ()))
-					{
-						auto goAway = CreateDatabaseStoreMsg (i2p::context.GetRouterInfoSnapshot ());
-						if (!goAway)
-							LogPrint (eLogError, "NetDb: Failed to build go-away RouterInfo");
-						else if (!SendDatabaseStoreReply (replyIdent, tunnelID, std::move (goAway)))
-							LogPrint (eLogDebug, "NetDb: Go-away RouterInfo was not sent");
-					}
 				}
 			}
 			offset += 32;
@@ -3247,6 +3238,19 @@ namespace data
 			}
 		}
 
+		// Java sendAck() returns our RouterInfo as a go-away after the
+		// DatabaseStore entry passed structural validation. Emit it only
+		// after the type-specific parse above, and never from a hidden
+		// router or for our own key.
+		if (acknowledgementSent && !context.IsHidden ()
+			&& ShouldSendStoreGoAway (context.IsFloodfill (), ident, local->GetIdentHash ()))
+		{
+			auto goAway = CreateDatabaseStoreMsg (i2p::context.GetRouterInfoSnapshot ());
+			if (!goAway)
+				LogPrint (eLogError, "NetDb: Failed to build go-away RouterInfo");
+			else if (!SendDatabaseStoreReply (acknowledgementPeer, acknowledgementTunnel, std::move (goAway)))
+				LogPrint (eLogDebug, "NetDb: Go-away RouterInfo was not sent");
+		}
 		// Only a direct store may be relayed: a tunnel-origin store has
 		// already lost its reply token, so it is stored and stops here (no
 		// cleartext DeliveryStatus, no reflection, no flood).
