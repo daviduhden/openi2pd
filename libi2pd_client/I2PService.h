@@ -23,6 +23,7 @@
 #include <stdexcept>
 #include <functional>
 #include <vector>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <boost/asio.hpp>
@@ -222,10 +223,16 @@ namespace client
 				, timer (dest->GetService ())
 			{
 			}
+			ClientDestination::SessionRun Session () const
+			{
+				const auto owner = destination.lock ();
+				return owner ? owner->GetSessionRun () : nullptr;
+			}
 			std::weak_ptr<ClientDestination> destination;
 			boost::asio::steady_timer timer;
 			std::mutex mutex;
 			std::atomic<bool> accepting { true };
+			std::atomic<size_t> pendingResume { 0 };
 			std::vector<std::pair<ReadyCallback, uint64_t>> callbacks;
 			std::shared_ptr<ReadyWait> wait;
 			void (*checkpointForTesting) (ReadyCheckpoint) = nullptr;
@@ -236,6 +243,8 @@ namespace client
 		// user code under either lock. Timers retain neither service nor
 		// destination; canceled completions still require executor drainage.
 		std::shared_ptr<ReadyGeneration> GetReadyGeneration () const;
+		void OpenStream (const std::shared_ptr<ReadyGeneration> & generation, StreamRequestComplete complete,
+			std::shared_ptr<const Address> address, uint16_t port);
 		void ResetReadyGeneration (bool accepting, bool preserveClosed = false);
 		void RegisterReadyCallback (const std::shared_ptr<ReadyGeneration> & generation, ReadyCallback cb);
 		// Called with generation->mutex held. Publish wait authority only
@@ -243,12 +252,17 @@ namespace client
 		static void TriggerReadyCheckTimer (const std::shared_ptr<ReadyGeneration> & generation);
 		static void HandleReadyCheckTimer (const boost::system::error_code & ec,
 			const std::shared_ptr<ReadyGeneration> & generation, const std::shared_ptr<ReadyWait> & wait);
-		static StreamRequestComplete GuardStreamCompletion (
-			const std::shared_ptr<ReadyGeneration> & generation, StreamRequestComplete complete);
+		static StreamRequestComplete GuardStreamCompletion (const std::shared_ptr<ReadyGeneration> & generation,
+			const ClientDestination::SessionRun & run, StreamRequestComplete complete);
 		static void InvokeReadyCallback (ReadyCallback & callback, const boost::system::error_code & ec);
 		friend struct I2PServiceReadinessTestAccess;
 		struct IdleWait
 		{
+		};
+		struct ResumeAttempt
+		{
+			std::weak_ptr<ReadyGeneration> service;
+			ClientDestination::SuspensionPtr suspension;
 		};
 		// Timer mutation and wait identity share this gate. Callbacks borrow
 		// the service and cannot retain its destination or owned executor.
@@ -260,7 +274,9 @@ namespace client
 		void ApplyIdleLocked (uint64_t elapsed);
 		void RetireIdleCheckTimer ();
 		void HandleIdleCheckTimer (const boost::system::error_code & ec, const std::shared_ptr<IdleWait> & wait);
-		void Resume ();
+		void UpdateLastActivityTime (const std::shared_ptr<ReadyGeneration> & generation);
+		void Resume (const std::shared_ptr<ReadyGeneration> & generation);
+		void RenewIdleIdentity (const std::shared_ptr<ResumeAttempt> & token);
 
 	private:
 		std::shared_ptr<ClientDestination> m_LocalDestination;
@@ -279,6 +295,7 @@ namespace client
 		mutable std::mutex m_IdleMutex;
 		std::unique_ptr<boost::asio::steady_timer> m_IdleCheckTimer;
 		std::shared_ptr<IdleWait> m_IdleWait;
+		std::shared_ptr<ResumeAttempt> m_ResumeToken;
 		std::atomic<bool> m_Running { false };
 
 		static constexpr size_t NEVER_TIMES_OUT = 0;
@@ -482,6 +499,7 @@ namespace client
 				I2PService::Start ();
 				std::lock_guard admission (m_AcceptMutex);
 				m_LocalEndpoint = listener->local_endpoint ();
+				m_ListenerTicket.clear ();
 				m_Acceptor = std::move (listener);
 				Accept ();
 			}
@@ -500,6 +518,7 @@ namespace client
 					boost::system::error_code ignored;
 					m_Acceptor->close (ignored);
 					m_Acceptor.reset ();
+					m_ListenerTicket.clear ();
 				}
 			}
 			// Retire the accept generation before snapshotting handlers.
@@ -510,6 +529,17 @@ namespace client
 		{
 			std::lock_guard admission (m_AcceptMutex);
 			return m_LocalEndpoint;
+		}
+
+		/// Identify a live bind, even when the same service object stops
+		/// and starts between two observations. This identifier cannot
+		/// authorize a tunnel mutation. The issuer only obtains randomness.
+		std::string ListenerTicket (const typename Protocol::endpoint & expected, std::string (*issue) ())
+		{
+			std::lock_guard admission (m_AcceptMutex);
+			if (!m_Acceptor || !IsRunning () || expected != m_LocalEndpoint || !issue) return { };
+			if (m_ListenerTicket.empty ()) m_ListenerTicket = issue ();
+			return m_ListenerTicket;
 		}
 
 		const char * GetName () const override { return "Generic TCP/IP accepting daemon"; }
@@ -575,6 +605,7 @@ namespace client
 		typename Protocol::endpoint m_LocalEndpoint;
 		mutable std::mutex m_AcceptMutex;
 		std::shared_ptr<typename Protocol::acceptor> m_Acceptor;
+		std::string m_ListenerTicket;
 	};
 
 	class TCPIPAcceptor : public ServiceAcceptor<boost::asio::ip::tcp>

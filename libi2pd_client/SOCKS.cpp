@@ -27,6 +27,7 @@
 #include <boost/algorithm/string/predicate.hpp>
 #include <openssl/crypto.h>
 #include "Random.h"
+#include "Modern.h"
 #include "SOCKS.h"
 #include "SOCKSAddress.h"
 #include "Identity.h"
@@ -274,6 +275,13 @@ namespace proxy
 		if (!port || !IsValidSocksUDPHostChars (host)) return false;
 		if (!i2p::client::IsI2PHost (host)) return false;
 		return !IsBlockedClearnetTarget (host);
+	}
+
+	std::shared_ptr<const i2p::client::Address> SocksUDPRequest::Resolve (i2p::client::AddressBook & book) const
+	{
+		if (!IsSocksUDPRequestTargetAllowed (host, port)) return nullptr;
+		auto address = book.GetAddress (host);
+		return address && address->IsIdentHash () ? address : nullptr;
 	}
 
 	bool BuildSocksUDPReply (
@@ -674,21 +682,32 @@ namespace proxy
 		i2p::datagram::DatagramDestination::ReceiverRegistration m_UDPDatagramReceiver;
 		i2p::datagram::DatagramDestination::ReceiverRegistration m_UDPRawReceiver;
 		SocksUDPReplyMap m_UDPReplies;
-		boost::asio::ip::udp::endpoint m_UDPReceiveEndpoint;
-		std::array<uint8_t, SOCKS_UDP_MAX_PACKET_SIZE + 1> m_UDPReceiveBuffer { };
+		// The outstanding read owns its storage through cancellation.
+		// A replacement association never reuses a previous buffer or grant.
+		struct UDPAssociation
+		{
+			UDPAssociation (const boost::asio::ip::address & peer, uint16_t port) : client (peer, port) {}
+			SocksUDPClient client;
+			boost::asio::ip::udp::endpoint relay, sender;
+			std::array<uint8_t, SOCKS_UDP_MAX_PACKET_SIZE + 1> buffer { };
+			std::atomic<bool> stopped { false };
+			std::atomic<size_t> pendingReplies { 0 };
+		};
+		std::shared_ptr<UDPAssociation> m_Association;
 		uint16_t m_UDPRelayPort = 0;
-		uint64_t m_UDPGeneration = 0;
 		bool m_UDPPortHeld = false;
 		bool m_UDPActive = false;
 		void StartUDPAssociation ();
 		void StopUDPAssociation ();
 		void RecvFromUDP ();
-		void HandleUDPReceive (const boost::system::error_code & ecode, std::size_t len, uint64_t generation);
+		void HandleUDPReceive (const boost::system::error_code & ecode, std::size_t len,
+			const std::shared_ptr<UDPAssociation> & association);
 		void HandleLocalUDPDatagram (
 			const uint8_t * buf, std::size_t len, const boost::asio::ip::udp::endpoint & sender);
-		void HandleI2PUDPReply (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
+		void HandleI2PUDPReply (const std::shared_ptr<UDPAssociation> & association,
+			const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
 			const uint8_t * buf, std::size_t len);
-		void DeliverI2PUDPReply (
+		void DeliverI2PUDPReply (const std::shared_ptr<UDPAssociation> & association,
 			const i2p::data::IdentHash & from, uint16_t fromPort, uint16_t toPort, std::vector<uint8_t> payload);
 
 	public:
@@ -828,7 +847,8 @@ namespace proxy
 
 	void SOCKSHandler::StopUDPAssociation ()
 	{
-		++m_UDPGeneration;
+		if (m_Association) m_Association->stopped.store (true, std::memory_order_release);
+		m_Association.reset ();
 		m_UDPActive = false;
 		auto datagramReceiver = std::move (m_UDPDatagramReceiver);
 		auto rawReceiver = std::move (m_UDPRawReceiver);
@@ -851,14 +871,13 @@ namespace proxy
 			if (auto server = GetServer ()) server->ReleaseLocalUDPPort (m_UDPRelayPort);
 		}
 		m_UDPRelayPort = 0;
-		m_UDPReceiveEndpoint = { };
 	}
 
 	void SOCKSHandler::StartUDPAssociation ()
 	{
 		auto owner = GetOwner ();
 		auto server = GetServer ();
-		if (!owner || !server)
+		if (!owner || !server || !m_sock)
 		{
 			Terminate ();
 			return;
@@ -870,16 +889,25 @@ namespace proxy
 			return;
 		}
 		StopUDPAssociation ();
-		std::vector<uint16_t> failedPorts;
-		auto releaseFailedPorts = [this, &failedPorts] ()
-		{
-			if (auto srv = GetServer ())
-				for (auto port : failedPorts) srv->ReleaseLocalUDPPort (port);
-			failedPorts.clear ();
-		};
-		for (int attempt = 0; attempt < 16 && !m_UDPSocket; ++attempt)
+		boost::system::error_code addressError;
+		const auto peer = m_sock->remote_endpoint (addressError);
+		if (addressError || peer.address ().is_unspecified ()) return Terminate ();
+		const auto local = m_sock->local_endpoint (addressError);
+		if (addressError || local.address ().is_unspecified ()) return Terminate ();
+		const auto association = std::make_shared<UDPAssociation> (peer.address (), m_port);
+		// Keep failed candidates reserved during the bounded scan so
+		// the next attempt cannot immediately select the same busy port.
+		std::array<uint16_t, 16> candidates { };
+		auto rollback = i2p::modern::ScopeExit ([&] {
+			for (auto port : candidates)
+				if (port) server->ReleaseLocalUDPPort (port);
+		});
+		for (auto & port : candidates)
 		{
 			auto endpoint = server->GetNextLocalUDPEndpoint ();
+			if (!endpoint.port ()) break;
+			port = endpoint.port ();
+			endpoint.address (local.address ());
 			auto socket = std::make_shared<boost::asio::ip::udp::socket> (owner->GetService ());
 			boost::system::error_code ec;
 			socket->open (endpoint.protocol (), ec);
@@ -890,11 +918,12 @@ namespace proxy
 				try
 				{
 					datagrams = localDest->CreateDatagramDestination (false, i2p::datagram::eDatagramV1);
+					if (!datagrams) break;
 					auto weak = weak_from_this ();
-					auto receiver = [weak] (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
+					auto receiver = [weak, association] (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
 										const uint8_t * buf, size_t len, const i2p::util::Mapping *)
 					{
-						if (auto self = weak.lock ()) self->HandleI2PUDPReply (from, fromPort, toPort, buf, len);
+						if (auto self = weak.lock ()) self->HandleI2PUDPReply (association, from, fromPort, toPort, buf, len);
 					};
 					auto rawReceiver = [] (uint8_t, uint16_t, uint16_t, const uint8_t *, size_t) { };
 					auto claimed = datagrams->ClaimTunnelReceivers (receiver, rawReceiver, endpoint.port ());
@@ -905,7 +934,6 @@ namespace proxy
 						claimed.second.Reset ();
 						boost::system::error_code ignored;
 						socket->close (ignored);
-						failedPorts.push_back (endpoint.port ());
 						continue;
 					}
 					m_UDPSocket = std::move (socket);
@@ -915,22 +943,21 @@ namespace proxy
 					m_UDPRelayPort = endpoint.port ();
 					m_UDPPortHeld = true;
 					m_UDPActive = true;
-					++m_UDPGeneration;
+					association->relay = endpoint;
+					m_Association = association;
+					port = 0; // StopUDPAssociation owns this reservation.
 					break;
 				}
 				catch (const std::exception &)
 				{
 					boost::system::error_code ignored;
 					socket->close (ignored);
-					failedPorts.push_back (endpoint.port ());
 					continue;
 				}
 			}
 			boost::system::error_code ignored;
 			socket->close (ignored);
-			failedPorts.push_back (endpoint.port ());
 		}
-		releaseFailedPorts ();
 		if (!m_UDPSocket)
 		{
 			LogPrint (eLogError, "SOCKS: Unable to allocate local UDP relay endpoint");
@@ -939,27 +966,28 @@ namespace proxy
 		}
 		auto self = shared_from_this ();
 		boost::asio::post (owner->GetService (),
-			[self] ()
+			[self, association] ()
 			{
 				std::lock_guard lock (self->m_HandshakeMutex);
-				if (self->m_sock && self->m_UDPActive) self->SocksRequestSuccess ();
+				if (self->m_sock && self->m_Association == association) self->SocksRequestSuccess ();
 			});
 	}
 
 	void SOCKSHandler::RecvFromUDP ()
 	{
-		if (!m_UDPActive || !m_UDPSocket) return;
+		if (!m_UDPActive || !m_UDPSocket || !m_Association) return;
 		auto self = shared_from_this ();
-		const auto generation = m_UDPGeneration;
-		m_UDPSocket->async_receive_from (boost::asio::buffer (m_UDPReceiveBuffer), m_UDPReceiveEndpoint,
-			[self, generation] (const boost::system::error_code & ecode, std::size_t len)
-			{ self->HandleUDPReceive (ecode, len, generation); });
+		const auto association = m_Association;
+		m_UDPSocket->async_receive_from (boost::asio::buffer (association->buffer), association->sender,
+			[self, association] (const boost::system::error_code & ecode, std::size_t len)
+			{ self->HandleUDPReceive (ecode, len, association); });
 	}
 
-	void SOCKSHandler::HandleUDPReceive (const boost::system::error_code & ecode, std::size_t len, uint64_t generation)
+	void SOCKSHandler::HandleUDPReceive (const boost::system::error_code & ecode, std::size_t len,
+		const std::shared_ptr<UDPAssociation> & association)
 	{
 		std::lock_guard lock (m_HandshakeMutex);
-		if (!m_UDPActive || generation != m_UDPGeneration || !m_UDPSocket) return;
+		if (!m_UDPActive || association != m_Association || !m_UDPSocket) return;
 		if (ecode)
 		{
 			if (ecode == boost::asio::error::operation_aborted) return;
@@ -976,7 +1004,8 @@ namespace proxy
 			RecvFromUDP ();
 			return;
 		}
-		if (len) HandleLocalUDPDatagram (m_UDPReceiveBuffer.data (), len, m_UDPReceiveEndpoint);
+		if (len && association->client.Accepts (association->sender))
+			HandleLocalUDPDatagram (association->buffer.data (), len, association->sender);
 		RecvFromUDP ();
 	}
 
@@ -989,53 +1018,66 @@ namespace proxy
 			LogPrint (eLogWarning, "SOCKS: Invalid UDP request header");
 			return;
 		}
-		if (!IsSocksUDPRequestTargetAllowed (request.host, request.port))
-		{
-			LogPrint (eLogWarning, "SOCKS: Rejected non-I2P or invalid UDP destination");
-			return;
-		}
 		if (request.payload.size () > i2p::datagram::MAX_DATAGRAM_SIZE || !m_UDPDatagrams)
 		{
 			LogPrint (eLogWarning, "SOCKS: UDP payload rejected");
 			return;
 		}
-		auto address = i2p::client::context.GetAddressBook ().GetTunnelAddress (request.host);
-		if (!address || !address->IsIdentHash ())
+		const auto association = m_Association;
+		if (!association || !association->client.Accepts (sender)) return;
+		auto address = request.Resolve (i2p::client::context.GetAddressBook ());
+		if (!address)
 		{
-			LogPrint (eLogWarning, "SOCKS: UDP destination not found");
+			LogPrint (eLogWarning, "SOCKS: UDP destination unavailable");
 			return;
 		}
-		const auto now = i2p::util::GetMillisecondsSinceEpoch ();
-		if (!m_UDPReplies.Bind (address->identHash, request.port,
-				std::span<const uint8_t> (request.header.data (), request.headerLength), sender, now))
+		i2p::datagram::DatagramDelivery delivery;
+		delivery.cancellation = std::shared_ptr<std::atomic<bool>> (association, &association->stopped);
+		delivery.deadline = i2p::datagram::DatagramDelivery::Clock::now ()
+			+ std::chrono::milliseconds (SOCKS_UDP_REPLY_MAPPING_TTL_MS);
+		// Delivery of replies is serialized by m_HandshakeMutex. Only
+		// admitted sends can change the client's endpoint or reply map.
+		if (!m_UDPDatagrams->SendDatagramTo (request.payload.data (), request.payload.size (), address->identHash,
+				m_UDPRelayPort, request.port, i2p::datagram::eDatagramV1, delivery))
 			return;
-		m_UDPDatagrams->SendDatagramTo (request.payload.data (), request.payload.size (), address->identHash,
-			m_UDPRelayPort, request.port, i2p::datagram::eDatagramV1);
+		if (m_Association != association || !association->client.Bind (sender)) return;
+		m_UDPReplies.Bind (address->identHash, request.port,
+			std::span<const uint8_t> (request.header.data (), request.headerLength), sender,
+			i2p::util::GetMonotonicMilliseconds ());
 	}
 
-	void SOCKSHandler::HandleI2PUDPReply (
+	void SOCKSHandler::HandleI2PUDPReply (const std::shared_ptr<UDPAssociation> & association,
 		const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, std::size_t len)
 	{
-		if (!len || len > i2p::datagram::MAX_DATAGRAM_SIZE) return;
+		if ((!buf && len) || len > i2p::datagram::MAX_DATAGRAM_SIZE || association->stopped.load ()) return;
 		auto owner = GetOwner ();
 		if (!owner) return;
-		std::vector<uint8_t> payload (buf, buf + len);
-		auto identity = from.GetIdentHash ();
+		// No handler lock on the datagram thread. Stop drains the
+		// registration while holding it. A discarded executor callback
+		// still returns its reservation.
+		const auto pending = association->pendingReplies.fetch_add (1, std::memory_order_relaxed);
+		auto release = i2p::modern::ScopeExit (
+			[association] { association->pendingReplies.fetch_sub (1, std::memory_order_relaxed); });
+		if (pending >= i2p::datagram::DATAGRAM_SEND_QUEUE_MAX_SIZE) return;
+		std::vector<uint8_t> payload;
+		if (len) payload.assign (buf, buf + len);
 		boost::asio::post (owner->GetService (),
-			[weak = weak_from_this (), identity, fromPort, toPort, payload = std::move (payload)] () mutable
+			[weak = weak_from_this (), association, identity = from.GetIdentHash (), fromPort, toPort,
+				payload = std::move (payload), release = std::move (release)] () mutable
 			{
+				(void)release;
 				if (auto self = weak.lock ())
-					self->DeliverI2PUDPReply (identity, fromPort, toPort, std::move (payload));
+					self->DeliverI2PUDPReply (association, identity, fromPort, toPort, std::move (payload));
 			});
 	}
 
-	void SOCKSHandler::DeliverI2PUDPReply (
+	void SOCKSHandler::DeliverI2PUDPReply (const std::shared_ptr<UDPAssociation> & association,
 		const i2p::data::IdentHash & identity, uint16_t fromPort, uint16_t toPort, std::vector<uint8_t> payload)
 	{
 		std::lock_guard lock (m_HandshakeMutex);
-		if (!m_UDPActive || !m_UDPSocket || toPort != m_UDPRelayPort) return;
+		if (!m_UDPActive || !m_UDPSocket || m_Association != association || toPort != m_UDPRelayPort) return;
 		SocksUDPReplyMap::Entry entry;
-		const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+		const auto now = i2p::util::GetMonotonicMilliseconds ();
 		if (!m_UDPReplies.Lookup (identity, fromPort, entry, now)) return;
 		std::vector<uint8_t> wrapped;
 		if (!BuildSocksUDPReply (entry.header, payload, wrapped))
@@ -1209,14 +1251,12 @@ namespace proxy
 			break;
 		case SOCKS5:
 			LogPrint (eLogInfo, "SOCKS: v5 connection success");
-			if (m_cmd == CMD_UDP && m_UDPSocket && m_UDPRelayPort)
+			if (m_cmd == CMD_UDP)
 			{
-				// RFC 1928 BND.ADDR/BND.PORT of the UDP relay: the loopback
-				// address, never a wildcard, so the client has an address it
-				// can actually send to (matches I2P Java handleUDP()).
-				const auto reply = SOCKS5UdpAssociateReply (m_UDPRelayPort);
-				std::copy (reply.begin (), reply.end (), m_response);
-				response = boost::asio::const_buffer (m_response, reply.size ());
+				if (!m_Association || !m_UDPSocket || !m_UDPRelayPort) return Terminate ();
+				const auto size = SOCKS5UdpAssociateReply (m_Association->relay, m_response);
+				if (!size) return Terminate ();
+				response = boost::asio::const_buffer (m_response, size);
 			}
 			else
 			{
@@ -1285,7 +1325,7 @@ namespace proxy
 		if (m_addrtype == ADDR_IPV4)
 		{
 			auto value = i2p::util::net::FormatAddress (boost::asio::ip::address_v4 (m_address.ip));
-			std::string mapped = m_IpMappings.Lookup (value);
+			std::string mapped = m_cmd == CMD_UDP ? std::string { } : m_IpMappings.Lookup (value);
 			if (!mapped.empty ())
 			{
 				LogPrint (eLogDebug, "SOCKS: Applied configured IPv4-to-domain mapping");
@@ -1643,6 +1683,9 @@ namespace proxy
 		std::lock_guard lock (m_HandshakeMutex);
 		if (!m_sock) return;
 		LogPrint (eLogDebug, "SOCKS: Received ", len, " bytes");
+		// After UDP ASSOCIATE the TCP socket only owns the lifetime.
+		// Extra bytes must never reenter the request state machine.
+		if (m_UDPActive) return Terminate ();
 		if (ecode)
 		{
 			LogPrint (eLogWarning, "SOCKS: Recv got error: ", ecode);
@@ -1661,7 +1704,7 @@ namespace proxy
 				// operation; the local upstream path has no other deadline.
 				const auto listener = GetServer ();
 				if (!listener) return Terminate ();
-				if (!m_FilterIRC && listener->HasResolvedAddresses ())
+				if (m_cmd != CMD_UDP && !m_FilterIRC && listener->HasResolvedAddresses ())
 				{
 					std::string resolved;
 					if (m_addrtype == ADDR_IPV4)
@@ -1682,10 +1725,7 @@ namespace proxy
 					}
 					if (!resolved.empty ())
 					{
-						if (m_addrtype == ADDR_DNS)
-							LogPrint (eLogInfo, "SOCKS: Replaced ", m_address.dns.GetString (), " to ", resolved);
-						else
-							LogPrint (eLogInfo, "SOCKS: Replaced to ", resolved);
+						LogPrint (eLogDebug, "SOCKS: Applied a cached address mapping");
 						if (!m_address.dns.SetString (resolved))
 						{
 							LogPrint (eLogError, "SOCKS: resolved destination is too large");
@@ -1714,7 +1754,7 @@ namespace proxy
 				{
 					// resolve to 255.x.x.x address
 					CancelHandshakeTimer ();
-					LogPrint (eLogInfo, "SOCKS: Resolve ", addr);
+					LogPrint (eLogDebug, "SOCKS: Local name resolution requested");
 					auto owner = GetOwner ();
 					if (!owner)
 					{
@@ -2348,16 +2388,16 @@ namespace proxy
 
 	boost::asio::ip::udp::endpoint SOCKSServer::GetNextLocalUDPEndpoint ()
 	{
-		const auto & localEndpoint = GetLocalEndpoint ();
-		uint16_t port = localEndpoint.port ();
-		while (m_UDPPorts.contains (port)) port++;
-		m_UDPPorts.insert (port);
-
-		return boost::asio::ip::udp::endpoint (localEndpoint.address (), port); // use proxy address
+		const auto localEndpoint = GetLocalEndpoint ();
+		std::lock_guard lock (m_UDPPortsMutex);
+		const auto port = NextSocksUDPPort (localEndpoint.port (), m_UDPPorts);
+		if (port) m_UDPPorts.insert (port);
+		return boost::asio::ip::udp::endpoint (localEndpoint.address (), port);
 	}
 
 	void SOCKSServer::ReleaseLocalUDPPort (uint16_t port)
 	{
+		std::lock_guard lock (m_UDPPortsMutex);
 		m_UDPPorts.erase (port);
 	}
 

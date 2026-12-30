@@ -60,6 +60,8 @@ namespace i2p
 {
 namespace torrents
 {
+	class TorrentGrant;
+
 	/// Service-thread hysteresis fed by the status timer in monotonic
 	/// seconds. Ineligible or busy activity resets both windows. After
 	/// 4*63 s idle an eligible tunnel reduces its pool demand; suspending
@@ -525,15 +527,23 @@ namespace torrents
 		///      and waits.
 		/// @return nullopt if posting, execution or the bounded wait fails.
 		std::optional<TorrentsSnapshot> GetControlSnapshot (std::chrono::milliseconds timeout, ControlPage page = { });
-		/// Post an administrative command to the tunnel service and wait at
-		/// most
-		/// @a timeout for its result. The posted closure owns the tunnel and
-		/// command.
+		/// Post an administrative command and wait at most @a timeout for
+		/// its result. Expiry cancels a queued operation. If the service
+		/// already admitted it, the outcome is unknown until refreshed.
 		/// @pre Call from another thread to avoid blocking the service
 		///      executor.
-		/// @warning A timeout does not cancel a queued command: it may still
-		///          run.
 		TorrentCommandResult ExecuteControlCommand (const TorrentCommand & command, std::chrono::milliseconds timeout);
+		/// Reserve a paused row for the current Android picker ticket.
+		/// Call off the service thread, before requesting a provider grant.
+		bool PreparePayloadMapping (uint64_t ticket, int id, uint64_t revision);
+		/// Pin queued RPC work to the tunnel run as well as the listener.
+		/// Generation zero is valid before the first start.
+		std::optional<uint64_t> ControlGeneration () const
+		{
+			const auto generation = m_TransferGeneration.load ();
+			if (m_Stopping) return std::nullopt;
+			return generation;
+		}
 
 		const std::filesystem::path & GetTorrentsDir () const { return m_TorrentsDir; }
 		/// Operator ceiling. Per-torrent snapshots carry the
@@ -594,12 +604,13 @@ namespace torrents
 		/// info dictionary arrives (UpdateTorrentInfo).
 		std::pair<std::shared_ptr<Torrent>, int> AddMagnet (
 			std::string_view magnet, bool * duplicate = nullptr); // return (torrent, id)
-		// RPC entry points marshal to the tunnel service thread; they never
-		// touch m_Torrents from an HTTP I/O thread. A timeout returns
-		// a value-initialized failure with no id or error detail.
+		// These import entry points marshal to the tunnel service thread.
+		// A timed-out magnet import returns an empty pair.
 		TorrentCommandResult AddTorrentFromRpc (std::string_view torrentFileContent);
 		std::pair<std::shared_ptr<Torrent>, int> AddMagnetFromRpc (std::string_view magnet);
-		void UpdateTorrentInfo (std::shared_ptr<Torrent> torrent, std::string_view info); // magnet
+		/// Resolve one magnet on the service thread. Keep its original
+		/// hash and expire list reviews before reserving payload paths.
+		void UpdateTorrentInfo (std::shared_ptr<Torrent> torrent, std::string_view info);
 		/// Remove one torrent. The instance is tombstoned immediately, its
 		/// trackers/dials/candidates are retired and payload deletion (when
 		/// requested) is delegated to the storage service. The infohash stays
@@ -607,6 +618,9 @@ namespace torrents
 		/// that point is refused rather than racing the old files.
 		bool RemoveTorrent (int id, bool deleteFiles);
 		void RemoveAllTorrents (bool deleteFiles);
+		/// Transmission RPC already runs on the service. Missing IDs are
+		/// ignored, and only an omitted ID selection means all torrents.
+		bool RemoveTorrentsFromRpc (std::span<const int> ids, bool all, bool deleteFiles);
 		bool StopTorrent (int id);
 		void StopAllTorrents ();
 		bool StartTorrent (int id);
@@ -632,13 +646,14 @@ namespace torrents
 		{
 			return { m_DHT ? m_DHT->GetPort () : 0, m_DHT ? m_DHT->GetRPort () : 0 };
 		}
-		bool SupportsDHT () const { return (bool)m_DHT; }
+		bool SupportsDHT () const { return m_DHT && m_DHT->IsListening (); }
 		const std::unique_ptr<TorrentsDHT> & GetDHT () const { return m_DHT; }
 
 		const char * GetName () const override { return m_Name.c_str (); }
 
 	private:
 		friend class PeerConnection;
+		friend class TorrentsDHT;
 		void ScheduleTransfers (bool limited);
 		void RunTransfers ();
 		// One completion handshake belongs to one stop request of one run.
@@ -680,6 +695,8 @@ namespace torrents
 		bool SelectOrdered (const ControlPage & page, ControlSlice & slice,
 			std::vector<std::pair<int, std::shared_ptr<Torrent>>> & selected);
 		TorrentCommandResult ExecuteControlCommandOnService (const TorrentCommand & command);
+		bool PreparePayloadMappingOnService (uint64_t ticket, int id, uint64_t revision);
+		bool QueuePayloadRecheck (const std::shared_ptr<Torrent> & torrent);
 		TorrentCommandResult QueueTorrentCreation (const TorrentCommand & command);
 		void LoadTorrentAdminState (const std::shared_ptr<Torrent> & torrent);
 		void SaveTorrentAdminState (const std::shared_ptr<Torrent> & torrent, bool final = false);
@@ -835,7 +852,29 @@ namespace torrents
 		void ResumeWithCapacity (const std::shared_ptr<Torrent> & torrent);
 		std::pair<int, bool> InsertTorrent (std::shared_ptr<Torrent> torrent, bool * locationFailure = nullptr);
 		TorrentCommandResult ImportOnService (std::string_view content);
-		void RemoveTorrent (std::shared_ptr<Torrent> torrent, bool deleteFiles);
+		void RefreshGrantEpochLocked ();
+		enum class RemovalResult
+		{
+			Queued,
+			Missing,
+			Stale,
+			Busy
+		};
+		struct Removal
+		{
+			int id;
+			std::shared_ptr<Torrent> torrent;
+			std::shared_ptr<TorrentGrant> grant;
+			bool deleteFiles;
+		};
+		// Compare under the membership lock that also tombstones the
+		// selected owners. A zero revision is reserved for legacy calls.
+		RemovalResult RemoveAtRevision (std::span<const int> ids, bool all, bool deleteFiles, uint64_t revision);
+		void DispatchRemovals ();
+		void AbandonRemovals ();
+		void RemoveOnService (const std::shared_ptr<Removal> & removal);
+		bool RemoveOnDisk (const Removal & removal, bool hasMetadata);
+		bool QueueTransferAction (std::optional<int> id, TorrentCommandKind action);
 		int FindTorrentID (std::shared_ptr<Torrent> torrent) const; // 0 if not found
 		bool CreateAndReserveFile (const std::filesystem::path & filePath, size_t reserve);
 		void CompleteTorrent (std::shared_ptr<Torrent> torrent);
@@ -1002,12 +1041,17 @@ namespace torrents
 		void ScheduleLocalVerification (const std::shared_ptr<Torrent> & torrent);
 		void VerifyNextLocalPiece (const std::shared_ptr<Torrent> & torrent);
 
-		/// Install the raw datagram receiver with weak owner lifetime. The
-		/// destination owns the callback slot; it must never retain the
-		/// tunnel strongly.
+		// Exact RAW ports share admission and executor limits.
+		// A DHT restart revokes its own posts even while this tunnel
+		// and its tracker listener remain active.
+		i2p::datagram::DatagramDestination::ReceiverRegistration ClaimRawDatagramReceiver (
+			const std::shared_ptr<i2p::datagram::DatagramDestination> & destination, uint16_t port,
+			const std::shared_ptr<DHTServiceState> & dht = { });
 		void RegisterRawDatagramReceiver (const std::shared_ptr<i2p::datagram::DatagramDestination> & destination);
-		void HandleRecvFromI2PRaw (
-			uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len);
+		void ResetTrackerReceiver ();
+		std::shared_ptr<i2p::datagram::DatagramDestination> TrackerDatagrams (uint16_t fromPort) const;
+		void HandleRecvFromI2PRaw (uint8_t protocol, uint16_t fromPort, uint16_t toPort,
+			const uint8_t * buf, size_t len, uint64_t generation, const std::shared_ptr<DHTServiceState> & dht = { });
 		void ConnectToDatagramTracker (size_t trackerID, std::string_view dest, uint16_t port,
 			std::shared_ptr<Torrent> torrent = nullptr, TrackerAnnounceEvent event = eTrackerAnnounceEventNone);
 		void HandleConnectResponse (const uint8_t * buf, size_t len, uint16_t fromPort, uint16_t toPort);
@@ -1072,6 +1116,7 @@ namespace torrents
 			TrackerWait,
 			TrackerParameters,
 			TrackerDispatch,
+			Removal,
 			StartupRestoreLimits
 		};
 		void (*m_RegistryCheckpointForTesting) (RegistryCheckpoint) = nullptr;
@@ -1102,10 +1147,11 @@ namespace torrents
 		std::map<Torrent::InfoHash, std::shared_ptr<Torrent>> m_Torrents;
 		std::map<int, std::weak_ptr<Torrent>> m_TorrentsByID;
 		uint64_t m_ListRevision = NextPageRevision (); // m_TorrentsMutex
+		uint64_t m_GrantEpoch = 0; // m_TorrentsMutex
 		mutable std::mutex m_TorrentsMutex;
-		// Protected by m_TorrentsMutex; re-add is rejected until serialized
-		// cleanup succeeds. Failures retain the reservation until restart.
-		std::set<Torrent::InfoHash> m_RemovingTorrents;
+		// The disk queue borrows the admitted job. A null value retains
+		// the hash quarantine after abandoned or failed cleanup.
+		std::map<Torrent::InfoHash, std::shared_ptr<Removal>> m_RemovingTorrents; // m_TorrentsMutex
 		// Held under m_TorrentsMutex through serialized removal. The
 		// process registry is a leaf lock shared across tunnel roots.
 		struct PathLease;
@@ -1114,6 +1160,9 @@ namespace torrents
 			std::shared_ptr<PathLease> state, payload;
 		};
 		std::map<Torrent::InfoHash, PathClaims> m_PathLeases;
+		// Native callers may revoke an owner outside the service thread.
+		// Shutdown takes these jobs before stopping the disk worker.
+		std::list<std::shared_ptr<Removal>> m_PendingRemovals; // m_TorrentsMutex
 		bool ReservePayloadLocked (const std::shared_ptr<Torrent> & torrent);
 		boost::asio::steady_timer m_TrackerRequestsCheckTimer, m_KeepAliveCheckTimer, m_ReconnectCheckTimer,
 			m_TorrentsStatusUpdateTimer, m_TransferTimer;
@@ -1149,6 +1198,8 @@ namespace torrents
 		std::shared_ptr<PieceScratch> m_PieceScratch;
 		std::shared_ptr<TorrentStorageWorker> m_DHTStorageWorker;
 		i2p::datagram::DatagramDestination::ReceiverRegistration m_RawDatagramReceiver;
+		std::weak_ptr<i2p::datagram::DatagramDestination> m_TrackerDatagrams;
+		uint16_t m_TrackerReplyPort = 0;
 		std::shared_ptr<RawDatagramAdmission> m_RawDatagramAdmission;
 		struct DatagramTrackerRequest
 		{
@@ -1172,6 +1223,8 @@ namespace torrents
 			uint64_t requestDeadline = 0; // overall connect+announce budget
 			uint64_t nextResend = 0;
 			uint32_t resends = 0;
+			// A replacement attempt revokes a queued copy still awaiting a route.
+			std::shared_ptr<std::atomic<bool>> cancellation;
 		};
 		// Keep the transaction type even after the owner expires.
 		// Every entry pins its tracker until response or retirement.
@@ -1180,7 +1233,8 @@ namespace torrents
 		bool AdmitDatagramRequest (uint32_t id, size_t trackerID, uint16_t fromPort,
 			const std::shared_ptr<Torrent> & torrent, bool connect = false,
 			TrackerAnnounceEvent event = eTrackerAnnounceEventNone);
-		bool SendDatagramTrackerTransaction (const DatagramTrackerRequest & request);
+		uint32_t NewTrackerTransactionID () const;
+		bool SendDatagramTrackerTransaction (DatagramTrackerRequest & request);
 		DatagramRequests::iterator RetireDatagramRequest (DatagramRequests::iterator it);
 		DatagramRequests::iterator FailDatagramTrackerRequest (
 			DatagramRequests::iterator it, bool incrementFailure, bool clearConnection, std::string_view reason);
@@ -1248,6 +1302,8 @@ namespace torrents
 			bool loaded = false;
 			bool pending = false;
 			bool dirty = false;
+			// Meaningful only after a successful load or completed write.
+			bool savedStopped = false;
 			bool initialDiscoveryPending = false;
 			bool initialDiscoveryReady = false;
 			std::weak_ptr<Torrent> initialDiscoveryOwner;

@@ -2359,9 +2359,8 @@ namespace proxy
 		}
 		if (!AuthorizeClient ()) return true;
 
-		// Only the method and the validated destination host are logged: the
-		// request target may carry a query string, a session token or
-		// userinfo.
+		// Even a valid destination reveals browsing history. Keep identifiers,
+		// request text and address-helper values out of the diagnostic ring.
 		ProxyRequestTarget requestTarget = ClassifyRequestTarget (
 			m_ClientRequest.method, m_ClientRequest.uri, m_ClientRequest.GetHeader ("Host"), m_ConnectOnly);
 		if (m_ClientRequest.GetNumHeaders ("Host") > 1
@@ -2372,8 +2371,7 @@ namespace proxy
 			requestTarget.error = ProxyTargetError::Malformed;
 		if (!requestTarget.IsValid ())
 		{
-			LogPrint (eLogWarning, "HTTPProxy: Rejected ", m_ClientRequest.method, " request (",
-				static_cast<int> (requestTarget.error), ")");
+			LogPrint (eLogWarning, "HTTPProxy: Rejected request, code ", static_cast<int> (requestTarget.error));
 			CleanseString (m_recv_buf);
 			if (requestTarget.error == ProxyTargetError::UnsupportedScheme)
 				GenericProxyError (tr ("Unsupported request"),
@@ -2382,8 +2380,6 @@ namespace proxy
 				GenericProxyError (tr ("Invalid request"), tr ("Invalid request URI"), HTTP_PROXY_STATUS_BAD_REQUEST);
 			return true;
 		}
-		LogPrint (eLogDebug, "HTTPProxy: ", m_ClientRequest.method, " for host ", requestTarget.host, ":",
-			requestTarget.port);
 		if (m_Sequence
 			&& (!m_BrowserReuse || requestTarget.host != m_Sequence->host || requestTarget.port != m_Sequence->port
 				|| m_ClientRequest.method != "GET"))
@@ -2457,8 +2453,7 @@ namespace proxy
 					const std::string escapedJump = EscapeHTML (jump);
 					if (m_Confirm) // Attempt to forced overwriting by link with "&update=true" from harmful URL
 					{
-						LogPrint (eLogWarning, "HTTPProxy: Address update from addresshelper rejected for ",
-							m_RequestURL.host, " (referer is ", m_RequestURL.host.empty () ? "empty" : "harmful", ")");
+						LogPrint (eLogWarning, "HTTPProxy: Address helper update requires local confirmation");
 						std::string full_url = EscapeHTML (m_RequestURL.to_string ());
 						std::stringstream ss;
 						ss << tr (
@@ -2473,8 +2468,7 @@ namespace proxy
 					}
 					else // Preventing unauthorized additions to the address book
 					{
-						LogPrint (eLogDebug, "HTTPProxy: Adding address from addresshelper for ", m_RequestURL.host,
-							" (generate refer-base page)");
+						LogPrint (eLogDebug, "HTTPProxy: Requesting address helper confirmation");
 						std::string full_url = EscapeHTML (m_RequestURL.to_string ());
 						std::stringstream ss;
 						ss << tr ("To add host <b>%s</b> in router's addressbook, click here: <a "
@@ -2489,14 +2483,13 @@ namespace proxy
 				}
 
 				auto & book = i2p::client::context.GetAddressBook ();
-				book.InsertAddress (m_RequestURL.host, jump, m_Confirm);
-				if (!book.RecordExists (m_RequestURL.host, jump))
+				if (!book.InsertAddress (m_RequestURL.host, jump, m_Confirm))
 				{
 					GenericProxyError (
 						tr ("Invalid request"), tr ("Addresshelper is not supported"), HTTP_PROXY_STATUS_BAD_REQUEST);
 					return true;
 				}
-				LogPrint (eLogInfo, "HTTPProxy: Added address from addresshelper for ", m_RequestURL.host);
+				LogPrint (eLogInfo, "HTTPProxy: Address helper binding confirmed");
 				std::string full_url = EscapeHTML (m_RequestURL.to_string ());
 				std::stringstream ss;
 				ss << tr ("Host %s added to router's addressbook from helper. Click here to proceed: <a "
@@ -2672,7 +2665,7 @@ namespace proxy
 		m_send_buf = m_ClientRequest.to_string ();
 		m_send_buf.append (m_recv_buf);
 		/* connect to destination */
-		LogPrint (eLogDebug, "HTTPProxy: Connecting to host ", dest_host, ":", dest_port);
+		LogPrint (eLogDebug, "HTTPProxy: Opening upstream connection");
 		auto owner = GetOwner ();
 		if (!owner) return true;
 		owner->UpdateLastActivityTime ();
@@ -2937,7 +2930,7 @@ namespace proxy
 
 	void HTTPReqHandler::HTTPConnect (std::string_view host, uint16_t port)
 	{
-		LogPrint (eLogDebug, "HTTPProxy: CONNECT ", host, ":", port);
+		LogPrint (eLogDebug, "HTTPProxy: Handling CONNECT");
 		if (!i2p::client::IsI2PHost (host) && IsBlockedClearnetTarget (host))
 		{
 			GenericProxyError (tr ("Blocked target"), tr ("Loopback and private clearnet targets are not allowed"),
@@ -3529,8 +3522,7 @@ namespace proxy
 			CloseSockets ();
 			return;
 		}
-		LogPrint (eLogDebug, "HTTPProxy: Created new I2PTunnel stream, sSID=", stream->GetSendStreamID (),
-			", rSID=", stream->GetRecvStreamID ());
+		LogPrint (eLogDebug, "HTTPProxy: Created tunnel stream");
 		auto owner = GetOwner ();
 		if (!owner)
 		{
@@ -3695,7 +3687,7 @@ namespace proxy
 			}
 			m_DigestAuth = std::move (digest);
 			m_AuthScheme = ProxyAuthScheme::Digest;
-			LogPrint (eLogInfo, "HTTPProxy: Local Digest authentication enabled for ", m_Name);
+			LogPrint (eLogInfo, "HTTPProxy: Local Digest authentication enabled");
 			return;
 		}
 
@@ -3714,7 +3706,7 @@ namespace proxy
 
 		m_AuthScheme = ProxyAuthScheme::Basic;
 		if (m_Auth.HasUsableCredentials ())
-			LogPrint (eLogInfo, "HTTPProxy: Local Basic authentication enabled for ", m_Name);
+			LogPrint (eLogInfo, "HTTPProxy: Local Basic authentication enabled");
 		else
 			LogPrint (eLogCritical,
 				"HTTPProxy: httpproxy.auth.enabled is set but httpproxy.auth.username/password are empty "

@@ -254,14 +254,22 @@ namespace client
 		bool IsClosed () const { return m_Closed; }
 
 		void Receive ();
+		/// Queue at most one destination read. A local write retains
+		/// the received bytes until its completion resumes the pump.
 		void StreamReceive ();
 		void HandleStreamReceive (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		virtual void Write (const uint8_t * buf, size_t len); // can be overloaded
 		virtual void WriteToStream (const uint8_t * buf, size_t len); // can be overloaded
 
 		std::shared_ptr<boost::asio::ip::tcp::socket> GetSocket () const { return m_Socket; };
-		std::shared_ptr<i2p::stream::Stream> GetStream () const { return m_Stream; };
-		uint8_t * GetStreamBuffer () { return m_StreamBuffer; };
+		std::shared_ptr<i2p::stream::Stream> GetStream () const
+		{
+			auto admission = ListenerGuard ();
+			return m_Stream;
+		}
+		uint8_t * GetStreamBuffer () { return m_StreamBuffer.get (); };
+		bool IsWritingSocket () const { return m_WritingSocket; }
+		std::unique_lock<std::recursive_mutex> ListenerGuard () const;
 
 	private:
 		struct IRCSession
@@ -286,19 +294,35 @@ namespace client
 		void HandleHandshake (const boost::system::error_code & ecode);
 		void HandleReceive (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void HandleWrite (const boost::system::error_code & ecode);
+		bool CanSendStreamData () const;
+		void KeepTransferExecutorsRunning ();
+		void HandleStreamWrite (const boost::system::error_code & error, size_t sent, size_t expected);
 
 	private:
-		uint8_t m_Buffer[I2P_TUNNEL_CONNECTION_BUFFER_SIZE], m_StreamBuffer[I2P_TUNNEL_CONNECTION_STREAM_BUFFER_SIZE];
+		uint8_t m_Buffer[I2P_TUNNEL_CONNECTION_BUFFER_SIZE];
+		// A posted stream read can outlive the tunnel and its socket.
+		std::shared_ptr<uint8_t[]> m_StreamBuffer
+			= std::make_shared<uint8_t[]> (I2P_TUNNEL_CONNECTION_STREAM_BUFFER_SIZE);
 		std::shared_ptr<boost::asio::ip::tcp::socket> m_Socket;
 		std::shared_ptr<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>> m_SSL;
 		std::shared_ptr<TunnelTLSWire> m_Listener;
 		std::shared_ptr<BackendTLSObservation> m_BackendTLS;
-		std::unique_lock<std::recursive_mutex> ListenerGuard ();
+		// Plain sockets and backend TLS need the same teardown exclusion
+		// as accepted TLS listeners when the two executors differ.
+		mutable std::recursive_mutex m_SocketGate;
+		std::optional<boost::asio::executor_work_guard<boost::asio::ip::tcp::socket::executor_type>> m_SocketWork;
 		std::atomic<bool> m_HandshakePending { false };
 		std::atomic<bool> m_Closed { false };
 		std::shared_ptr<i2p::stream::Stream> m_Stream;
+		// During a final drain the local socket can be the only pending
+		// I/O. Its completion will submit another read or close the stream.
+		std::optional<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> m_StreamWork;
 		boost::asio::ip::tcp::endpoint m_RemoteEndpoint;
 		bool m_IsReceiving;
+		bool m_ReadingStream = false, m_WritingSocket = false;
+		size_t m_PendingSendBytes = 0;
+		friend struct I2PTunnelTransferTestAccess;
+		void (*m_SubmissionCheckpointForTesting) () = nullptr;
 	};
 
 	/// Client-side HTTP tunnel connection: it parses the first header
@@ -478,6 +502,7 @@ namespace client
 		void FailRegistration (std::string_view reply);
 		void CompleteRegistration (std::string & output);
 		void ClearOutput ();
+		friend struct I2PTunnelIRCWriteTestAccess;
 
 		std::shared_ptr<const i2p::data::IdentityEx> m_From;
 		IRCServerOptions m_Options;
@@ -536,6 +561,7 @@ namespace client
 		// Configured destination names, in round-robin order, for the
 		// administrative inventory.
 		const std::vector<std::string> & GetDestinations () const { return m_Destinations; }
+		uint16_t GetDestinationPort () const { return m_DestinationPort; }
 
 	private:
 		std::shared_ptr<const Address> GetAddress ();
@@ -664,7 +690,7 @@ namespace client
 
 		const std::string & GetAddress () const { return m_Address; }
 		uint16_t GetPort () const { return m_Port; };
-		uint16_t GetLocalPort () const { return m_PortDestination->GetLocalPort (); };
+		uint16_t GetLocalPort () const { return m_LocalPort; };
 		const boost::asio::ip::tcp::endpoint & GetEndpoint () const { return m_Endpoint; }
 		// Local target for a stream accepted on `localPort`. Returns false
 		// when the port has no usable target and the stream must be reset:
@@ -712,6 +738,7 @@ namespace client
 		// weak owner plus the start generation. Copy or post failure
 		// leaves the previous owner and policy untouched.
 		void InstallAcceptor (const std::shared_ptr<i2p::stream::StreamingDestination> & destination);
+		bool HasCurrentPort () const;
 		// Builds this tunnel's owner-scoped policy before publication.
 		i2p::stream::StreamingDestination::AcceptorPolicy BuildAdmissionPolicy ();
 		// Resolves `targetForPort` hostnames asynchronously; a nameless (IP
@@ -726,6 +753,7 @@ namespace client
 		bool m_IsDefaultAcceptor; // this tunnel is the one accepting on the destination
 		std::string m_Name, m_Address;
 		uint16_t m_Port;
+		const uint16_t m_LocalPort;
 		boost::asio::ip::tcp::endpoint m_Endpoint;
 		std::shared_ptr<i2p::stream::StreamingDestination> m_PortDestination;
 		// Main registration: the port-specific destination, or the

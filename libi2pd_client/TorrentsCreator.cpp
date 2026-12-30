@@ -80,13 +80,17 @@ namespace
 	int OpenRelative (int root, const std::filesystem::path & path, bool directory = false)
 	{
 		if (!IsSafeRelativePath (path)) return -1;
-		Descriptor current (::dup (root));
+		Descriptor current (::fcntl (root, F_DUPFD_CLOEXEC, 3));
 		if (current.value < 0) return -1;
 		for (auto it = path.begin (); it != path.end (); ++it)
 		{
 			const bool last = std::next (it) == path.end ();
-			auto fd = ::openat (current.value, it->c_str (),
-				O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | ((!last || directory) ? O_DIRECTORY : 0));
+			int flags
+				= O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | ((!last || directory) ? O_DIRECTORY : 0);
+#ifdef O_NOCTTY
+			flags |= O_NOCTTY;
+#endif
+			auto fd = ::openat (current.value, it->c_str (), flags);
 			if (fd < 0) return -1;
 			::close (current.value);
 			current.value = fd;

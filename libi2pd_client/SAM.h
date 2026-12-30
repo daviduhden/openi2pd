@@ -58,6 +58,12 @@ namespace client
 	const size_t SAM_SOCKET_BUFFER_SIZE = 49152;
 	const size_t SAM_STREAM_BUFFER_SIZE = 65536;
 	const size_t SAM_STREAM_MAX_SEND_BUFFER_SIZE = 65536;
+	// Bound per-send overhead even when each TCP read returns one byte.
+	const size_t SAM_STREAM_MAX_PENDING_SENDS = 128;
+	// One spare byte lets an ACCEPT at the control buffer limit
+	// distinguish an immediate EOF from more application data.
+	const size_t SAM_PENDING_ACCEPT_CAPACITY = SAM_SOCKET_BUFFER_SIZE + 1;
+	static_assert (SAM_PENDING_ACCEPT_CAPACITY <= SAM_STREAM_MAX_SEND_BUFFER_SIZE);
 	const int SAM_SOCKET_CONNECTION_MAX_IDLE = 3600; // in seconds
 	const int SAM_SESSION_READINESS_CHECK_INTERVAL = 3; // in seconds
 	const int SAM_SESSION_CLEANUP_CHECK_INTERVAL = 5; // in seconds
@@ -66,6 +72,9 @@ namespace client
 	// control connection per session, accept and forward socket; the cap
 	// is admission-only and further connections are closed immediately.
 	const size_t SAM_MAX_CONTROL_CONNECTIONS = 64;
+	// A persistent FORWARD listener can hand off many streams without
+	// opening more control sockets. Bound pending local connects too.
+	inline constexpr size_t SAM_MAX_PENDING_FORWARDS = 64;
 	// Each queued receive owns at most MAX_DATAGRAM_SIZE bytes (the
 	// 61 KiB direct datagram ceiling). The fixed post count bounds the
 	// per-socket receive queue; UDP forwarding also needs room for the
@@ -107,10 +116,14 @@ namespace client
 	constexpr std::string_view SAM_STREAM_STATUS_INVALID_KEY { "STREAM STATUS RESULT=INVALID_KEY\n" };
 	const char SAM_STREAM_STATUS_CANT_REACH_PEER[] = "STREAM STATUS RESULT=CANT_REACH_PEER MESSAGE=\"%s\"\n";
 	const char SAM_STREAM_STATUS_I2P_ERROR[] = "STREAM STATUS RESULT=I2P_ERROR MESSAGE=\"%s\"\n";
-	// SAM v3 distinguishes an expired connect from an unreachable peer and
-	// a second ACCEPT/FORWARD from a protocol error.
+	// SAM v3 distinguishes an expired connect from an unreachable peer.
 	constexpr std::string_view SAM_STREAM_STATUS_TIMEOUT { "STREAM STATUS RESULT=TIMEOUT\n" };
-	constexpr std::string_view SAM_STREAM_STATUS_ALREADY_ACCEPTING { "STREAM STATUS RESULT=ALREADY_ACCEPTING\n" };
+	// Java acknowledges ACCEPT before the session detects a forwarder.
+	// Emit both lines in one write so a failed ACCEPT never becomes a stream.
+	constexpr std::string_view SAM_STREAM_STATUS_ALREADY_ACCEPTING {
+		"STREAM STATUS RESULT=OK\nSTREAM STATUS RESULT=ALREADY_ACCEPTING "
+		"MESSAGE=\"a forwarding server is already defined for this destination\"\n"
+	};
 	// Java SAMStreamSession rejects connect on a receive-only session with
 	// SAMInvalidDirectionException, reported as INVALID_DIRECTION.
 	constexpr std::string_view SAM_STREAM_STATUS_INVALID_DIRECTION { "STREAM STATUS RESULT=INVALID_DIRECTION\n" };
@@ -1050,10 +1063,10 @@ namespace client
 
 	class SAMBridge;
 	struct SAMSession;
-	/// One SAM TCP control or stream socket. The bridge is borrowed and
-	/// must outlive this socket and its callbacks; shared handlers retain
-	/// the socket. Terminate releases its admission slot, receivers,
-	/// stream and socket once.
+	/// One SAM TCP control or stream socket. Its Asio objects borrow
+	/// the bridge executor. Only local operations may retain the socket.
+	/// Foreign callbacks post through a revocable gate and acquire the
+	/// socket on the SAM executor.
 	class SAMSocket : public std::enable_shared_from_this<SAMSocket>
 	{
 	public:
@@ -1075,6 +1088,11 @@ namespace client
 		// Listen port an ACCEPT/FORWARD socket is armed on. Used to re-arm
 		// the next queued ACCEPT of that port and to reset only its acceptor.
 		uint16_t GetAcceptListenPort () const { return m_ListenPort; };
+		// Read only while the accept queue holds this socket.
+		bool IsWaitingOn (const std::shared_ptr<i2p::stream::StreamingDestination> & listener) const
+		{
+			return m_ArmedAcceptorDestination.lock () == listener;
+		}
 		// Set once the bridge admitted this socket against
 		// SAM_MAX_CONTROL_CONNECTIONS; Terminate() or the destructor releases
 		// the slot through the bridge's shared counter.
@@ -1096,8 +1114,6 @@ namespace client
 		void SetID (std::string_view id);
 
 	private:
-		void TerminateClose () { Terminate (nullptr); }
-
 		// Control-protocol parsing. The SAM service thread is the only owner
 		// of the input buffer; every entry point appends at most
 		// SAM_SOCKET_BUFFER_SIZE bytes and then drains complete frames.
@@ -1136,35 +1152,44 @@ namespace client
 			const boost::system::error_code & ecode, std::size_t bytes_transferred, bool close);
 		void Receive ();
 		void HandleReceived (const boost::system::error_code & ecode, std::size_t bytes_transferred);
+		bool CanSendStreamData () const;
+		void SendStreamData (const uint8_t * data, size_t len);
 		// Forwarders do not parse commands, but they must observe control
 		// connection EOF so the armed acceptor and session count are released.
 		void ReceiveForwardMonitor ();
 		void HandleForwardMonitor (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 
 		void I2PReceive ();
-		// Event entry points. These may be invoked from a destination/stream
-		// thread; they copy their payload and post the actual work to the SAM
-		// service, which is the only owner of m_Socket, m_Stream and the
-		// per-socket write queue.
-		void HandleI2PReceive (const boost::system::error_code & ecode, std::size_t bytes_transferred);
-		void HandleI2PAccept (std::shared_ptr<i2p::stream::Stream> stream);
-		void HandleI2PForward (std::shared_ptr<i2p::stream::Stream> stream, boost::asio::ip::tcp::endpoint ep);
-		// sessionID is the session the datagram belongs to, a subsession has
-		// its own
-		void HandleI2PDatagramReceive (std::string sessionID, const i2p::data::IdentityEx & from, uint16_t fromPort,
-			uint16_t toPort, const uint8_t * buf, size_t len, const i2p::util::Mapping * options);
-		void HandleI2PDatagram3Receive (std::string sessionID, const i2p::data::IdentHash & from, uint16_t fromPort,
-			uint16_t toPort, const uint8_t * buf, size_t len, const i2p::util::Mapping * options);
-		void HandleI2PRawDatagramReceive (std::string sessionID, uint8_t protocol, uint16_t fromPort, uint16_t toPort,
-			const uint8_t * buf, size_t len);
-		template <typename Origin, typename Handler>
-		void PostDatagram (std::string sessionID, const Origin & origin, uint16_t fromPort, uint16_t toPort,
-			const uint8_t * buf, size_t len, Handler handler);
+		// Build callbacks on SAM. A destination can retain its copy past
+		// session removal, bridge shutdown and replacement.
+		i2p::stream::StreamingDestination::Acceptor MakeStreamAcceptor (const std::shared_ptr<SAMSession> & session,
+			std::optional<boost::asio::ip::tcp::endpoint> forward = { });
+		template <typename Handler>
+		auto MakeDatagramReceiver (const std::shared_ptr<SAMSession> & session, Handler handler);
+		using RawDatagramCallback = std::function<void (uint8_t, uint16_t, uint16_t, const uint8_t *, size_t)>;
+		RawDatagramCallback MakeRawDatagramReceiver (const std::shared_ptr<SAMSession> & session);
+		bool BindDatagramReceiver (const std::shared_ptr<SAMSession> & session, uint8_t receiveProtocol);
+		bool RegisterDatagramReceiver (const std::shared_ptr<SAMSession> & session,
+			const std::shared_ptr<i2p::datagram::DatagramDestination> & destination, uint8_t receiveProtocol);
 
 		// SAM-service-only implementations.
-		void HandleI2PReceiveOnService (const boost::system::error_code & ecode, std::size_t bytes_transferred);
+		void HandleI2PReceiveOnService (std::shared_ptr<uint8_t[]> data,
+			const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void HandleI2PAcceptOnService (std::shared_ptr<i2p::stream::Stream> stream);
-		void HandleI2PForwardOnService (std::shared_ptr<i2p::stream::Stream> stream, boost::asio::ip::tcp::endpoint ep);
+		// Transfer one reservation through both executors. Destruction
+		// releases it even when a queued handler never runs.
+		struct PendingForward
+		{
+			std::shared_ptr<std::atomic<size_t>> count;
+			PendingForward () = default;
+			PendingForward (PendingForward &&) noexcept = default;
+			~PendingForward ()
+			{
+				if (count) count->fetch_sub (1);
+			}
+		};
+		void HandleI2PForwardOnService (std::shared_ptr<i2p::stream::Stream> stream,
+			boost::asio::ip::tcp::endpoint ep, PendingForward pending);
 		void HandleI2PDatagramReceiveOnService (std::string sessionID, const i2p::data::IdentityEx & from,
 			uint16_t fromPort, uint16_t toPort, std::vector<uint8_t> payload);
 		void HandleI2PDatagram3ReceiveOnService (std::string sessionID, const i2p::data::IdentHash & from,
@@ -1176,16 +1201,20 @@ namespace client
 		void ProcessStreamConnect (std::string_view buf, const char * payload, size_t rem);
 		void ProcessStreamAccept (std::string_view buf);
 		void ProcessStreamForward (std::string_view buf);
+		std::shared_ptr<i2p::stream::StreamingDestination> PrepareForwardDestination (
+			const std::shared_ptr<SAMSession> & session, uint16_t listenPort);
+		uint64_t ArmForwardDeadline ();
+		bool FinishForwardOperation (uint64_t generation);
+		void HandleForwardTimeout (uint64_t generation);
 		void CompleteStreamForward (const std::shared_ptr<SAMSession> & session, uint16_t listenPort,
 			const std::string & id, bool silent, const boost::asio::ip::tcp::endpoint & ep);
-		void HandleStreamForwardResolved (std::weak_ptr<SAMSession> session, uint16_t listenPort, std::string id,
-			bool silent, uint64_t generation, const boost::system::error_code & ec,
-			boost::asio::ip::tcp::resolver::results_type endpoints);
+		void HandleStreamForwardResolved (std::weak_ptr<SAMSession> session, uint16_t listenPort, const std::string & id,
+			bool silent, uint64_t generation, std::optional<boost::asio::ip::tcp::endpoint> endpoint);
 		void ProcessDestGenerate (std::string_view buf);
 		void ProcessNamingLookup (std::string_view buf);
 		void ProcessSessionAdd (std::string_view buf);
 		void ProcessSessionRemove (std::string_view buf);
-		void TrackDatagramReceiver (
+		bool TrackDatagramReceiver (
 			std::string_view sessionID, i2p::datagram::DatagramDestination::ReceiverRegistration registration);
 		void ResetDatagramReceivers (std::string_view sessionID);
 		void ResetAllDatagramReceivers ();
@@ -1207,25 +1236,28 @@ namespace client
 		size_t ProcessDatagramSend (std::string_view line, const char * payload, size_t available);
 
 		void Connect (std::shared_ptr<const i2p::data::LeaseSet> remote, std::shared_ptr<SAMSession> session = nullptr);
-		void HandleConnectLeaseSetRequestComplete (
-			std::shared_ptr<i2p::data::LeaseSet> leaseSet, std::shared_ptr<SAMSession> session);
+		using LookupCallback = std::function<void (std::shared_ptr<i2p::data::LeaseSet>)>;
+		LookupCallback MakeConnectCallback (const std::shared_ptr<SAMSession> & session,
+			LeaseSetDestination::BlindedReplyCheck check = { });
+		LookupCallback MakeNamingCallback (std::string name, bool options, bool plain,
+			const std::shared_ptr<SAMSession> & session, LeaseSetDestination::BlindedReplyCheck check = { });
 		void SendNamingLookupReply (
 			const std::string & name, const std::shared_ptr<i2p::data::LeaseSet> & leaseSet, bool options);
 		void HandleSessionReadinessCheckTimer (const boost::system::error_code & ecode);
+		void AbortPendingConnect ();
+		void ScheduleConnectCheck (std::chrono::steady_clock::time_point when);
 		void HandleStreamConnectTimer (const boost::system::error_code & ecode);
 		void SendSessionCreateReplyOk ();
 
 		// Single in-flight write queue for data sent to the SAM client. The
 		// completion handler keeps the owning buffer alive.
 		void WriteI2PData (size_t sz);
-		void WriteI2PDataImmediate (std::shared_ptr<uint8_t[]> buff, size_t sz);
 		void QueueI2PData (const uint8_t * data, size_t len);
 		void QueueI2PData (std::shared_ptr<uint8_t[]> buff, size_t len);
 		void QueueI2PWrite (std::shared_ptr<uint8_t[]> buff, size_t len,
 			std::function<void (const boost::system::error_code &)> && onSent);
 		void StartNextI2PWrite ();
 		void HandleI2PWriteCompleted (const boost::system::error_code & ec, std::size_t bytes_transferred);
-		void HandleStreamSend (const boost::system::error_code & ec);
 
 	private:
 		SAMBridge & m_Owner;
@@ -1246,11 +1278,13 @@ namespace client
 		// Scratch buffer for replies and for the STREAM CONNECT pre-connect
 		// payload (m_BufferOffset bytes).
 		char m_Buffer[SAM_SOCKET_BUFFER_SIZE + 1];
-		size_t m_BufferOffset; // for session only
+		size_t m_BufferOffset; // pending STREAM CONNECT payload
 		// Bounded control input, retained across reads so that pipelined
 		// commands and split lines are parsed without dropping bytes.
-		char m_InputBuffer[SAM_SOCKET_BUFFER_SIZE + 1];
+		// After STREAM ACCEPT only binary payload may accumulate here.
+		char m_InputBuffer[SAM_PENDING_ACCEPT_CAPACITY];
 		size_t m_InputSize; // pending bytes at the start of m_InputBuffer
+		// Datagram framing scratch space. Async stream reads own their bytes.
 		uint8_t m_StreamBuffer[SAM_STREAM_BUFFER_SIZE];
 
 		struct OutputBuffer
@@ -1269,12 +1303,15 @@ namespace client
 		bool m_IsSilent;
 		bool m_IsAccepting; // armed acceptor/forwarder owns the streaming acceptor
 		bool m_IsReceiving; // for eSAMSocketTypeStream only
+		// Include sends posted to the stream executor before it queues them.
+		size_t m_PendingStreamSendBytes = 0;
+		size_t m_PendingStreamSends = 0;
+		std::shared_ptr<uint8_t[]> m_StreamReadBuffer;
 		bool m_IsI2PReceiving = false; // one outstanding I2P-side read
-		bool m_IsReading = false; // one outstanding control read
-		// Offset used by the control read that may complete after STREAM
-		// CONNECT switched the socket to stream mode. m_InputSize is consumed
-		// by the command parser while the read is still outstanding, so the
-		// completion handler must not recompute this offset.
+		bool m_I2PReadDeferred = false; // wait for preceding TCP/TLS writes
+		bool m_IsReading = false; // one outstanding control or ACCEPT read
+		// The ACCEPT read may finish after adoption consumed the buffered
+		// prefix. The tail still starts at this original offset.
 		size_t m_ControlReadOffset = 0;
 		bool m_IsHandshakeDone = false;
 		bool m_IsDispatching = false; // inside ProcessBufferedCommands
@@ -1284,18 +1321,16 @@ namespace client
 		// Listen port this socket accepts/forwards on (0 is the default
 		// streaming destination), recorded when ACCEPT/FORWARD is armed.
 		uint16_t m_ListenPort = 0;
-		// STREAM FORWARD hostname resolution authority. A terminated
-		// socket revokes the generation and cancels the resolver.
+		// STREAM FORWARD races resolution or a target connection against
+		// its own timer. The winner and Terminate retire the generation.
 		std::shared_ptr<boost::asio::ip::tcp::resolver> m_ForwardResolver;
 		uint64_t m_ForwardGeneration = 0;
-		// Exact destination and token for the persistent STREAM
-		// FORWARD acceptor. The weak owner avoids a cycle while the
-		// installed callback retains this socket; a stale token never
-		// clears a successor's registration.
+		// Both the FORWARD listener and its callback use weak owners.
+		// A stale token never clears a successor's registration.
 		std::weak_ptr<i2p::stream::StreamingDestination> m_ForwardAcceptorDestination;
 		i2p::stream::StreamingDestination::AcceptorToken m_ForwardAcceptorToken = 0;
-		// Exact destination and token for the armed one-shot STREAM
-		// ACCEPT.
+		// Bind ACCEPT to a listener before queuing. Only an armed
+		// one-shot has a token. Never transfer a waiter on port reuse.
 		std::weak_ptr<i2p::stream::StreamingDestination> m_ArmedAcceptorDestination;
 		i2p::stream::StreamingDestination::AcceptorToken m_ArmedAcceptorToken = 0;
 		// Admission slot of this control connection: a shared counter so the
@@ -1307,7 +1342,8 @@ namespace client
 			m_DatagramReceivers;
 		std::shared_ptr<i2p::stream::Stream> m_Stream;
 		int m_Version;
-		int m_ConnectAttempts;
+		// One deadline covers lookup, SYN and completion on the SAM executor.
+		std::optional<std::chrono::steady_clock::time_point> m_ConnectDeadline;
 		uint16_t m_ConnectFromPort, m_ConnectToPort;
 	};
 
@@ -1578,8 +1614,10 @@ namespace client
 		// expire with age, matching Java; the arguments are retained for
 		// source compatibility with the former expiry implementation.
 		std::shared_ptr<SAMSocket> TakeNextAccept (uint64_t now, std::list<std::shared_ptr<SAMSocket>> & expired);
-		// Returns the oldest queued acceptor whose ACCEPT targets `port`.
-		std::shared_ptr<SAMSocket> TakeNextAcceptOnPort (uint16_t port);
+		// Leave eligible waiters queued while their listener is busy.
+		std::shared_ptr<SAMSocket> TakeNextAcceptOnPort (
+			uint16_t port, const std::shared_ptr<i2p::stream::StreamingDestination> & busy = nullptr);
+		bool HasQueuedAcceptOnPort (uint16_t port) const;
 		std::size_t GetAcceptQueueSize () const;
 
 		// STREAM FORWARD tracking, guarded like the accept queue.
@@ -1633,9 +1671,15 @@ namespace client
 		SAMSubSession (std::shared_ptr<SAMMasterSession> master, std::string_view name, SAMSessionType type,
 			uint16_t port, uint8_t listenProtocol = 0);
 		~SAMSubSession () override;
+		bool AcquireListenPort ();
 		// implements SAMSession
 		std::shared_ptr<ClientDestination> GetLocalDestination () override;
 		void StopLocalDestination () override;
+
+	private:
+		// The port can be registered again before delayed session cleanup.
+		// Only the object that won admission may detach that generation.
+		std::shared_ptr<i2p::stream::StreamingDestination> m_Listener;
 	};
 
 	enum class SAMSessionCreateError
@@ -1738,7 +1782,12 @@ namespace client
 
 	private:
 		friend class SAMSocket;
+		friend struct SAMSession;
 		friend struct SAMDatagramTestAccess;
+		// One gate per bridge. Stop permanently retires the executor
+		// before it closes registrations or waits for a destination.
+		struct CallbackGate;
+		const std::shared_ptr<CallbackGate> m_Callbacks;
 		struct ReloadGate
 		{
 			std::mutex mutex;

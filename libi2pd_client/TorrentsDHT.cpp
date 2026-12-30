@@ -15,6 +15,7 @@
 #ifndef NO_TORRENTS
 
 #include <openssl/rand.h>
+#include <chrono>
 #include <string.h>
 #include <vector>
 #include <fstream>
@@ -726,6 +727,7 @@ namespace torrents
 
 	void TorrentsDHT::RetireServiceState ()
 	{
+		m_Listening.store (false, std::memory_order_release);
 		auto state = m_ServiceState;
 		state->stopping.store (true, std::memory_order_release);
 		state->stopping.notify_all ();
@@ -734,6 +736,11 @@ namespace torrents
 			state->owner = nullptr;
 			state->waits.fill (nullptr);
 		}
+		// Revoke queued sends before waiting for disk activity.
+		// Receiver reset may wait for a callback taking ownerMutex.
+		m_Datagrams.reset ();
+		m_Queries.clear ();
+		m_ResponseReceiver.Reset ();
 		// Drained admission prevents callback access to these timers.
 		// Lifecycle serializes Start; cancellation runs unlocked.
 		// Revocation also covers queued successful completions.
@@ -788,6 +795,10 @@ namespace torrents
 			m_Incoming.clear ();
 		}
 		m_ServiceState = std::move (nextState);
+		auto releasePorts = i2p::modern::ScopeExit ([this] {
+			m_ResponseReceiver.Reset ();
+			m_DatagramReceiver.Reset ();
+		});
 		std::lock_guard admission (m_ServiceState->ownerMutex);
 		m_ServiceState->owner = this;
 		auto revokeFailedStart = i2p::modern::ScopeExit (
@@ -822,14 +833,22 @@ namespace torrents
 				// service thread. The shared state makes a late dispatch after
 				// teardown fail closed.
 				auto state = m_ServiceState;
-				m_DatagramReceiver = dgramDest->SetReceiver (
+				m_DatagramReceiver = dgramDest->ClaimReceiver (
 					[state] (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
 						const uint8_t * buf, size_t len, const i2p::util::Mapping * options)
 					{
 						std::lock_guard admission (state->ownerMutex);
 						if (state->stopping.load (std::memory_order_acquire) || !state->owner) return;
 						state->owner->EnqueueIncomingDatagram (from, fromPort, toPort, buf, len, options);
-					});
+					}, GetPort (), i2p::client::PROTOCOL_TYPE_DATAGRAM);
+				if (m_DatagramReceiver)
+					m_ResponseReceiver = m_Tunnel.ClaimRawDatagramReceiver (dgramDest, GetRPort (), state);
+				if (!m_DatagramReceiver || !m_ResponseReceiver)
+				{
+					LogPrint (eLogWarning, "TorrentsDHT: Datagram listener unavailable");
+					return;
+				}
+				m_Datagrams = dgramDest;
 			}
 		}
 		ScheduleDHTUpdateCheck ();
@@ -838,7 +857,9 @@ namespace torrents
 		ScheduleDHTQueryExpirationCheck ();
 		ScheduleDHTIncomingDrain ();
 		ScheduleDHTStateSave ();
+		m_Listening.store (!m_Datagrams.expired (), std::memory_order_release);
 		revokeFailedStart.dismiss ();
+		releasePorts.dismiss ();
 	}
 
 	void TorrentsDHT::Stop ()
@@ -1781,62 +1802,54 @@ namespace torrents
 			LogPrint (eLogError, "TorrentsDHT: Announced torrent not found");
 	}
 
-	void TorrentsDHT::SendDatagram (std::string_view msg, const i2p::data::IdentHash & toIdent, uint16_t toPort)
+	bool TorrentsDHT::SendDatagram (
+		std::string_view msg, const i2p::data::IdentHash & toIdent, uint16_t toPort, bool raw,
+		const std::shared_ptr<std::atomic<bool>> & cancellation)
 	{
 		auto dest = m_Tunnel.GetLocalDestination ();
-		if (dest)
-		{
-			if (toIdent != dest->GetIdentHash ())
-			{
-				auto dgramDest = dest->GetDatagramDestination ();
-				if (dgramDest)
-					dgramDest->SendDatagramTo ((const uint8_t *)msg.data (), msg.size (), toIdent, m_Port, toPort);
-			}
-			else
-				LogPrint (eLogWarning, "TorrentsDHT: Can't send datagram to self");
-		}
+		if (!dest || !toPort || toIdent == dest->GetIdentHash ()) return false;
+		auto datagrams = m_Datagrams.lock ();
+		if (!IsListening () || !datagrams || datagrams != dest->GetDatagramDestination ()) return false;
+		const auto * data = reinterpret_cast<const uint8_t *> (msg.data ());
+		i2p::datagram::DatagramDelivery delivery;
+		delivery.cancellation = cancellation;
+		delivery.deadline = i2p::datagram::DatagramDelivery::Clock::now ()
+			+ std::chrono::seconds (DHT_QUERY_EXPIRATION_TIME);
+		// Java KRPC selects protocol 17 for requests and suppresses
+		// LeaseSet bundling for raw replies and token-bound announces.
+		// A UDP tracker can share this session using versions 2 and 3.
+		delivery.garlic.bundleLeaseSet = !raw;
+		return raw
+			? datagrams->SendRawDatagramTo (data, msg.size (), toIdent, m_Port, toPort,
+				  i2p::datagram::DATAGRAM_RAW_PROTOCOL, delivery)
+			: datagrams->SendDatagramTo (data, msg.size (), toIdent, m_Port, toPort,
+				  i2p::datagram::eDatagramV1, delivery);
 	}
 
-	void TorrentsDHT::SendRawDatagram (std::string_view msg, const i2p::data::IdentHash & toIdent, uint16_t toPort)
-	{
-		auto dest = m_Tunnel.GetLocalDestination ();
-		if (dest)
-		{
-			if (toIdent != dest->GetIdentHash ())
-			{
-				auto dgramDest = dest->GetDatagramDestination ();
-				if (dgramDest)
-					dgramDest->SendRawDatagramTo ((const uint8_t *)msg.data (), msg.size (), toIdent, m_Port, toPort);
-			}
-			else
-				LogPrint (eLogWarning, "TorrentsDHT: Can't send raw datagram to self");
-		}
-	}
-
-	void TorrentsDHT::SendQueryMsg (KRPCQuery query, std::string_view arguments, const i2p::data::IdentHash & toIdent,
+	bool TorrentsDHT::SendQueryMsg (KRPCQuery query, std::string_view arguments, const i2p::data::IdentHash & toIdent,
 		uint16_t toPort, bool isRaw, std::shared_ptr<RequestInfo> info)
 	{
-		if (m_Queries.size () >= MAX_DHT_QUERIES) return;
+		if (m_Queries.size () >= MAX_DHT_QUERIES) return false;
 		uint64_t transactionID;
 		do
 		{
 			if (RAND_bytes (
 					reinterpret_cast<unsigned char *> (&transactionID), static_cast<int> (sizeof (transactionID)))
 				!= 1)
-				return;
+				return false;
 		} while (m_Queries.contains (transactionID));
 		auto msg = CreateDictionary ({ { "a", arguments }, { "q", CreateByteString (KRPCQueryStr[query]) },
 			{ "t", CreateByteString (std::string_view ((const char *)&transactionID, sizeof (transactionID))) },
 			{ "y", CreateByteString ("q") } });
-		if (!m_Queries
-				.try_emplace (transactionID,
-					PendingQuery { toIdent, toPort, query, std::move (info), i2p::util::GetMonotonicSeconds () })
-				.second)
-			return;
-		if (isRaw)
-			SendRawDatagram (msg, toIdent, toPort);
-		else
-			SendDatagram (msg, toIdent, toPort);
+		const auto [it, inserted] = m_Queries.try_emplace (transactionID,
+			PendingQuery { toIdent, toPort, query, std::move (info), i2p::util::GetMonotonicSeconds () });
+		if (!inserted) return false;
+		// Expiration can retire a routing-table peer. A local refusal
+		// must never enter the peer timeout or failure accounting path.
+		auto rollback = i2p::modern::ScopeExit ([&] { m_Queries.erase (transactionID); });
+		if (!SendDatagram (msg, toIdent, toPort, isRaw, it->second.cancellation)) return false;
+		rollback.dismiss ();
+		return true;
 	}
 
 	void TorrentsDHT::SendResponseMsg (std::string_view response, std::string_view transactionID,
@@ -1844,7 +1857,8 @@ namespace torrents
 	{
 		auto msg = CreateDictionary (
 			{ { "r", response }, { "t", CreateByteString (transactionID) }, { "y", CreateByteString ("r") } });
-		SendRawDatagram (msg, toIdent, toPort);
+		SendDatagram (msg, toIdent, toPort, true,
+			std::shared_ptr<std::atomic<bool>> (m_ServiceState, &m_ServiceState->stopping));
 	}
 
 	void TorrentsDHT::SendPingQuery (const i2p::data::IdentHash & toIdent, uint16_t toPort)
@@ -1864,14 +1878,14 @@ namespace torrents
 			transactionID, toIdent, toPort);
 	}
 
-	void TorrentsDHT::SendGetPeersQuery (
+	bool TorrentsDHT::SendGetPeersQuery (
 		std::shared_ptr<RequestInfo> info, const i2p::data::IdentHash & toIdent, uint16_t toPort)
 	{
-		if (!info || !CanPublish (info->torrent)) return;
+		if (!info || !CanPublish (info->torrent)) return false;
 		const auto & infoHash = info->torrent->GetInfoHash ();
 		// noseed filters sources for our selected files. It makes
 		// no claim about what we can supply to others.
-		SendQueryMsg (eKRPCQueryGetPeers,
+		return SendQueryMsg (eKRPCQueryGetPeers,
 			CreateDictionary (
 				{ { "id", CreateByteString (std::string_view ((const char *)m_NodeID.data (), m_NodeID.size ())) },
 					{ "noseed", CreateInteger (info->torrent->IsComplete () ? 1 : 0) },
@@ -1892,8 +1906,7 @@ namespace torrents
 				nextNode = info->GetNextNode ();
 			if (nextNode)
 			{
-				sent = true;
-				SendGetPeersQuery (info, nextNode->peer, nextNode->port);
+				sent = SendGetPeersQuery (info, nextNode->peer, nextNode->port);
 			}
 			else
 				LogPrint (eLogDebug, "TorrentsDHT: No more nodes to send get_peers");
@@ -1908,8 +1921,9 @@ namespace torrents
 			int numAnnounces = 0;
 			for (const auto & [distance, node, token] : info->tokens)
 			{
-				SendAnnouncePeerQuery (info, token, node->peer, node->port + 1); // to rport
-				numAnnounces++;
+				if (node->port == std::numeric_limits<uint16_t>::max ()) continue;
+				if (SendAnnouncePeerQuery (info, token, node->peer, static_cast<uint16_t> (node->port + 1)))
+					++numAnnounces;
 				if (numAnnounces >= DHT_MAX_NUM_CLOSEST_NODES_TO_ANNOUNCE) break;
 			}
 			if (numAnnounces > 0)
@@ -1994,12 +2008,12 @@ namespace torrents
 				{ "token", CreateByteString (token) } });
 	}
 
-	void TorrentsDHT::SendAnnouncePeerQuery (
+	bool TorrentsDHT::SendAnnouncePeerQuery (
 		std::shared_ptr<RequestInfo> info, GetPeersToken token, const i2p::data::IdentHash & toIdent, uint16_t toPort)
 	{
-		if (!info || !CanPublish (info->torrent)) return;
+		if (!info || !CanPublish (info->torrent)) return false;
 		auto args = DHTTorrent::AnnounceArguments (m_NodeID, *info->torrent, token);
-		if (!args.empty ()) SendQueryMsg (eKRPCQueryAnnouncePeer, args, toIdent, toPort, true, info);
+		return !args.empty () && SendQueryMsg (eKRPCQueryAnnouncePeer, args, toIdent, toPort, true, info);
 	}
 
 	void TorrentsDHT::Explore ()

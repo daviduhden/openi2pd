@@ -34,6 +34,9 @@ public:
 	/// Document providers use final names; filesystem backends retain
 	/// .part staging.
 	virtual bool UsesFinalNames () const { return false; }
+	/// Disk worker only. A mapping change needs an accessible root even
+	/// when every individual document is missing from an empty directory.
+	virtual bool ReadyForVerification () { return true; }
 	/// Open an authorized relative name with the declared file length.
 	/// @return A nonzero backend-local handle, or 0 on failure; @a error
 	///         may describe the cause.

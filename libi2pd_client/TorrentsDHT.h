@@ -664,6 +664,9 @@ namespace torrents
 		TorrentsDHT & operator= (const TorrentsDHT &) = delete;
 		/// True only after a random node identity has a routing table.
 		bool IsInitialized () const { return static_cast<bool> (m_RoutingTable); }
+		/// The query and reply ports must both belong to this run
+		/// before its port pair can be advertised to peers.
+		bool IsListening () const { return m_Listening.load (std::memory_order_acquire); }
 
 		// Set before Start. Delegated persistence never falls back to parent
 		// IO.
@@ -827,14 +830,14 @@ namespace torrents
 		void HandleAnnouncePeerResponse (std::shared_ptr<RequestInfo> info);
 		void HandleAnnouncePeer (std::string_view transactionID, const NodeID & nodeID,
 			const Torrent::InfoHash & infoHash, const GetPeersToken & token, bool seed, uint16_t fromPort);
-		void SendDatagram (std::string_view msg, const i2p::data::IdentHash & toIdent, uint16_t toPort);
-		void SendRawDatagram (std::string_view msg, const i2p::data::IdentHash & toIdent, uint16_t toPort);
-		void SendQueryMsg (KRPCQuery query, std::string_view arguments, const i2p::data::IdentHash & toIdent,
+		bool SendDatagram (std::string_view msg, const i2p::data::IdentHash & toIdent, uint16_t toPort, bool raw,
+			const std::shared_ptr<std::atomic<bool>> & cancellation);
+		bool SendQueryMsg (KRPCQuery query, std::string_view arguments, const i2p::data::IdentHash & toIdent,
 			uint16_t toPort, bool isRaw = false, std::shared_ptr<RequestInfo> info = nullptr);
 		void SendFindNodeQuery (
 			std::shared_ptr<RequestInfo> info, const i2p::data::IdentHash & toIdent, uint16_t toPort);
 		void SendNextFindNodeQuery (std::shared_ptr<RequestInfo> info);
-		void SendGetPeersQuery (
+		bool SendGetPeersQuery (
 			std::shared_ptr<RequestInfo> info, const i2p::data::IdentHash & toIdent, uint16_t toPort);
 		void SendNextGetPeersQuery (std::shared_ptr<RequestInfo> info);
 		void SendResponseMsg (std::string_view response, std::string_view transactionID,
@@ -846,7 +849,7 @@ namespace torrents
 			const i2p::data::IdentHash & toIdent, uint16_t toPort);
 		void SendFindNodeResponse (std::string_view transactionID, std::string_view nodes,
 			const i2p::data::IdentHash & toIdent, uint16_t toPort);
-		void SendAnnouncePeerQuery (std::shared_ptr<RequestInfo> info, GetPeersToken token,
+		bool SendAnnouncePeerQuery (std::shared_ptr<RequestInfo> info, GetPeersToken token,
 			const i2p::data::IdentHash & toIdent, uint16_t toPort);
 
 		std::filesystem::path GetDHTFilePath (std::string_view filename) const;
@@ -897,12 +900,16 @@ namespace torrents
 			KRPCQuery query;
 			std::shared_ptr<RequestInfo> request;
 			uint64_t sentAtSeconds;
+			std::shared_ptr<std::atomic<bool>> cancellation = std::make_shared<std::atomic<bool>> (false);
 		};
 		std::unordered_map<uint64_t, PendingQuery> m_Queries;
 		std::map<Torrent::InfoHash, std::shared_ptr<DHTTorrent>> m_Torrents;
 		PrivateInfoHashSet m_PrivateInfoHashes;
 		DHTQueryLimiter m_QueryLimiter;
 		i2p::datagram::DatagramDestination::ReceiverRegistration m_DatagramReceiver;
+		i2p::datagram::DatagramDestination::ReceiverRegistration m_ResponseReceiver;
+		std::weak_ptr<i2p::datagram::DatagramDestination> m_Datagrams;
+		std::atomic<bool> m_Listening { false };
 		std::shared_ptr<DHTServiceState> m_ServiceState = std::make_shared<DHTServiceState> ();
 		mutable std::mutex m_IncomingMutex;
 		std::deque<IncomingDatagram> m_Incoming;

@@ -420,6 +420,9 @@ namespace torrents
 	struct TorrentsSnapshot
 	{
 		ControlSlice page;
+		// Detail pages have a separate file, peer or tracker revision.
+		// A storage picker needs the list revision that selected the row.
+		uint64_t listRevision = 0;
 		bool magnetTooLong = false;
 		std::string tunnelName;
 		std::vector<TorrentInfo> torrents;
@@ -531,6 +534,9 @@ namespace torrents
 		// Closed static tokens, one per ID in ascending order.
 		// Acceptance never promises a durable write.
 		std::vector<std::pair<int, std::string_view>> outcomes { };
+		// Once claimed by the service, a missing reply cannot prove
+		// cancellation. Preserve this across IPC without parsing prose.
+		bool uncertain = false;
 	};
 
 	// True only for a lexical I2P host name ending in ".i2p". The suffix

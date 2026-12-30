@@ -19,8 +19,8 @@
  * operator cannot hijack a locally curated .i2p name. Duplicate lines
  * inside one source still follow last-wins (properties-style), and an
  * explicit local add/replace is an operator action that may re-point a
- * name. Declined offers are counted in a saturating in-memory counter
- * and logged at warning level, bounded per merge. Bounded conflict rows
+ * name. Declined offers are counted in a saturating in-memory counter.
+ * The diagnostic contains aggregate counts only. Bounded conflict rows
  * keep the name, full public destination and sanitized source host in
  * the merge-conflicts.txt sidecar; explicit local resolution adopts or
  * dismisses one row without leaking source URLs or destinations in
@@ -28,8 +28,8 @@
  *
  * Feed retraction: a subscription may ask for the removal of a name it
  * created with the legacy feed form
- * "&lt;name&gt;=&lt;destination&gt;#!action=delete". The origin of
- * every feed-supplied entry is remembered in memory and in the bounded
+ * "&lt;name&gt;=&lt;destination&gt;#!action=delete". An origin must
+ * be recorded both in memory and, for persistent books, in the bounded
  * entry-sources.txt sidecar, so the index keeps its legacy
  * "name,destination" columns and old readers stay compatible. A name
  * without a recorded origin (locally added, loaded from hosts.txt or
@@ -63,9 +63,9 @@
 #include <limits>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
+#include <set>
 #include <filesystem>
-#include <fstream>
+#include <sstream>
 #include <chrono>
 #include <charconv>
 #include <cerrno>
@@ -77,7 +77,6 @@
 #include <utility>
 #include <openssl/sha.h>
 #include <future>
-#include <utility>
 #include <openssl/rand.h>
 #include <openssl/err.h>
 #include <openssl/pem.h>
@@ -102,7 +101,6 @@
 #include "AddressBook.h"
 #include "I2CP.h"
 
-#include <filesystem>
 namespace fs_lib = std::filesystem;
 
 namespace i2p
@@ -213,11 +211,8 @@ namespace client
 		}
 
 		constexpr size_t MAX_SUBSCRIPTION_BODY = 5 * 1024 * 1024;
+		constexpr size_t MAX_LOCAL_HOSTS = 32 * 1024 * 1024;
 		constexpr size_t MAX_SUBSCRIPTION_ENTRIES = 10000;
-		// Conflict diagnostics are bounded: a hostile source may offer a
-		// conflicting destination for every entry, and per-entry warnings
-		// would flood the log.
-		constexpr size_t MAX_CONFLICT_LOG_LINES = 8;
 		// subscriptions.txt is a small operator file: cap the bytes and lines
 		// read so a corrupt or hostile file cannot force a large allocation.
 		constexpr size_t MAX_SUBSCRIPTION_FILE = 64 * 1024;
@@ -241,7 +236,19 @@ namespace client
 		// with room for the origin column.
 		constexpr size_t MAX_ADDRESS_SOURCE_FILE = 1024 * 1024;
 		constexpr size_t MAX_ADDRESS_SOURCE_ENTRIES = 20000;
+		constexpr std::string_view SOURCE_HEADER
+			= "# Origin of address-book entries supplied by a subscription; name<TAB>origin.\n";
 		constexpr size_t MAX_SUBSCRIPTION_FETCH_FILE = 64;
+		constexpr size_t MAX_SUBSCRIPTION_VALIDATORS = 16 * 1024;
+
+		// These two lines become HTTP request fields on the next download.
+		bool ValidSubscriptionValidators (std::string_view etag, std::string_view modified)
+		{
+			auto control = [] (unsigned char c) { return c < 0x20 || c == 0x7f; };
+			return etag.size () <= MAX_SUBSCRIPTION_VALIDATORS - 2
+				&& modified.size () <= MAX_SUBSCRIPTION_VALIDATORS - 2 - etag.size ()
+				&& std::ranges::none_of (etag, control) && std::ranges::none_of (modified, control);
+		}
 
 		// Last-fetched state lives in a private atomic sidecar next to the
 		// per-subscription ETag records. Its leaf is a canonical base32
@@ -584,20 +591,6 @@ namespace client
 			return true;
 		}
 
-		// Diagnostic label for a subscription source: scheme and authority
-		// only. Validated sources carry no userinfo, while paths and
-		// queries are operator-chosen and may carry credentials or
-		// tokens, so those never reach a log line or an error string.
-		std::string SubscriptionLabel (std::string_view url)
-		{
-			auto schemeEnd = url.find ("://");
-			if (schemeEnd == std::string_view::npos) return "subscription";
-			const auto authorityStart = schemeEnd + 3;
-			auto authorityEnd = url.find_first_of ("/?#", authorityStart);
-			if (authorityEnd == std::string_view::npos) authorityEnd = url.size ();
-			return std::string (url.substr (0, authorityEnd));
-		}
-
 		bool ParseSubscriptionURLHost (std::string_view link, std::string & host)
 		{
 			std::string relaxed (link);
@@ -839,9 +832,80 @@ namespace client
 				return identity;
 			}
 		};
-		// One persisted "name&lt;TAB&gt;origin" line. Names and origins are
-		// host names, so a tab (which neither can contain) is an unambiguous
-		// separator.
+		// A batch owns all input retained for the later locked merge.
+		struct HostBatch
+		{
+			struct Offer
+			{
+				std::string name;
+				std::shared_ptr<const i2p::data::IdentityEx> identity;
+				bool retract;
+			};
+			std::vector<Offer> offers;
+			std::vector<std::string> actions;
+		};
+
+		// Read outside the book mutex. No borrowed text, partially read batch
+		// or signature request can escape a failed read. A malformed complete
+		// record is skippable. A damaged final record could mean truncation.
+		bool ReadHostBatch (std::istream & input, bool update, HostBatch & batch)
+		{
+			size_t remaining = update ? MAX_SUBSCRIPTION_BODY : MAX_LOCAL_HOSTS;
+			std::array<char, MAX_HOST_LINE + 2> buffer; // optional CR and terminator
+			for (;;)
+			{
+				input.getline (buffer.data (), static_cast<std::streamsize> (buffer.size ()));
+				if (input.bad ()) return false;
+				const auto count = static_cast<size_t> (input.gcount ());
+				if (count > remaining) return false;
+				remaining -= count;
+				if (input.fail ())
+				{
+					if (input.eof ()) return !count;
+					if (count != buffer.size () - 1) return false;
+					input.clear ();
+					input.ignore (static_cast<std::streamsize> (remaining + 1), '\n');
+					const auto skipped = static_cast<size_t> (input.gcount ());
+					if (!input.good () || skipped > remaining) return false;
+					remaining -= skipped;
+					continue;
+				}
+				if (!count) return input.eof ();
+				// getline includes the delimiter in gcount, unless it saw EOF.
+				std::string_view line (buffer.data (), count - (input.eof () ? 0u : 1u));
+				if (!input.eof () && line.ends_with ('\r')) line.remove_suffix (1);
+				if (line.empty () || line.starts_with (';') || (line.starts_with ('#') && !line.starts_with ("#!")))
+					continue;
+				HostLine parsed;
+				if (!parsed.Parse (line))
+				{
+					if (input.eof ()) return false;
+					continue;
+				}
+				const auto hash = line.find ('#');
+				const bool retract = hash != line.npos && line.substr (hash) == "#!action=delete";
+				if (!parsed.hasPrefix || (!retract && parsed.HasActionProperty ()))
+				{
+					if (batch.actions.size () < MAX_SIGNED_ACTIONS) batch.actions.emplace_back (line);
+					continue;
+				}
+				if (!IsValidHostName (parsed.name))
+				{
+					if (input.eof ()) return false;
+					continue;
+				}
+				auto identity = HostLine::Decode (parsed.destination);
+				if (!identity)
+				{
+					if (input.eof ()) return false;
+					continue;
+				}
+				if (batch.offers.size () == MAX_SUBSCRIPTION_ENTRIES) return false;
+				batch.offers.push_back ({ NormalizeHostName (parsed.name), std::move (identity), retract });
+			}
+		}
+
+		// Stored names and origins cannot contain the tab separator.
 		bool ParseAddressSourceLine (std::string_view line, std::string & name, std::string & origin)
 		{
 			auto tab = line.find ('\t');
@@ -935,7 +999,7 @@ namespace client
 			if (error) return false;
 			if (std::filesystem::is_regular_file (status)) return true;
 			if (std::filesystem::exists (status))
-				LogPrint (eLogWarning, "Addressbook: Ignoring non-regular file ", path);
+				LogPrint (eLogWarning, "Addressbook: Ignoring non-regular storage entry");
 			return false;
 		}
 	}
@@ -1841,133 +1905,139 @@ namespace client
 		return false;
 	}
 
-	bool AddressBook::RemoveDeletedMatchesLocked (std::string_view name)
-	{
-		const auto before = m_DeletedHosts.size ();
-		std::erase_if (
-			m_DeletedHosts, [name] (const std::string & pattern) { return MatchesDeletedPattern (pattern, name); });
-		return before != m_DeletedHosts.size ();
-	}
-
 	bool AddressBook::SaveDeletedHostsLocked ()
 	{
 		return m_Storage && m_Storage->SaveDeletedHosts (m_DeletedHosts);
 	}
 
-	bool AddressBook::IsFeedOriginLocked (std::string_view name, std::string_view source) const
+	bool AddressBook::CommitPublicLocked (AddressBookStorage::Addresses & next, Origins origins,
+		std::vector<std::string> deleted)
 	{
-		if (source.empty ()) return false;
-		auto it = m_AddressSources.find (name);
-		if (it == m_AddressSources.end ()) return false;
-		return EqualIgnoreCase (it->second, source);
-	}
-
-	bool AddressBook::SaveAddressSourcesLocked ()
-	{
-		if (!m_Storage) return false;
-		// Only origins of names that still exist are persisted, so a removed
-		// entry cannot leave a stale sidecar line behind.
-		std::map<std::string, std::string, std::less<>> current;
-		for (const auto & [name, origin] : m_AddressSources)
-			if (m_Addresses.find (name) != m_Addresses.end ()) current.emplace (name, origin);
-		return m_Storage->SaveAddressSources (current);
-	}
-
-	void AddressBook::ForgetAddressSourceLocked (std::string_view name)
-	{
-		auto it = m_AddressSources.find (name);
-		if (it == m_AddressSources.end ()) return;
-		m_SearchRevision = 0;
-		m_AddressSources.erase (it);
-		LogPrint (eLogDebug, "Addressbook: Forgot the subscription origin of ", name);
-		// Persisting here keeps a later feed from being able to retract a
-		// name after an administrative add took it over.
-		if (m_Storage && !SaveAddressSourcesLocked ())
-			LogPrint (eLogWarning, "Addressbook: Could not persist entry origins");
-	}
-
-	bool AddressBook::ApplyFeedDeleteLocked (std::string_view key, std::string_view name)
-	{
-		auto it = m_Addresses.find (key);
-		if (it == m_Addresses.end ()) return false;
-		auto previous = it->second;
-		if (previous && !previous->alternatives.empty ()) return false;
-		m_SearchRevision = 0;
-		m_Addresses.erase (it);
-		if (m_Storage && m_Storage->Save (m_Addresses) < 0)
+		// Each file has an atomic replacement, but there is no cross-file
+		// transaction. Narrow feed authority first. A local replacement must
+		// never become retractable by the former supplier after a restart.
+		auto retained = m_AddressSources;
+		std::erase_if (retained, [&origins] (const auto & item)
 		{
-			m_Addresses[std::string (key)] = previous;
-			LogPrint (eLogWarning, "Addressbook: Could not persist the retraction of ", name);
-			return false;
+			auto it = origins.find (item.first);
+			return it == origins.end () || it->second != item.second;
+		});
+		if (origins.size () > retained.size ())
+		{
+			// Reserve prior grants first. Additional names still resolve when
+			// the sidecar fills, but cannot be retracted by a feed.
+			size_t bytes = SOURCE_HEADER.size (), count = retained.size ();
+			for (const auto & [name, origin] : retained) bytes += name.size () + origin.size () + 2;
+			const auto omitted = std::erase_if (origins, [&] (const auto & item)
+			{
+				if (retained.contains (item.first)) return false;
+				const auto width = item.first.size () + item.second.size () + 2;
+				if (count >= MAX_ADDRESS_SOURCE_ENTRIES || bytes + width > MAX_ADDRESS_SOURCE_FILE) return true;
+				++count;
+				bytes += width;
+				return false;
+			});
+			if (omitted) LogPrint (eLogWarning, "Addressbook: Entry origin limit reached");
 		}
-		// The retraction is persistent: the same tombstone an administrative
-		// remove records keeps another feed from resurrecting the name. A
-		// full tombstone list only means the record is not kept; the removal
-		// still applies.
-		if (!IsDeletedHostLocked (key) && m_DeletedHosts.size () < 256)
+		if (m_Storage)
 		{
-			m_DeletedHosts.push_back (std::string (key));
-			if (!SaveDeletedHostsLocked ()) m_DeletedHosts.pop_back ();
-		}
-		ForgetAddressSourceLocked (key);
-		m_NegativeCache.Clear ();
-		if (PruneMergeConflictsLocked () && m_Storage && !SaveMergeConflictsLocked ())
-			LogPrint (eLogWarning, "Addressbook: Could not persist pruned merge conflicts");
-		if (previous && previous->IsIdentHash () && m_Storage)
-		{
-			bool referenced = false;
-			for (const auto & [unused, address] : m_Addresses)
-				if (address && address->References (previous->identHash))
+			if (m_Storage->PublicWriteUnconfirmed ()) return false;
+			const bool revoked = retained != m_AddressSources;
+			const bool changed = deleted != m_DeletedHosts;
+			if (revoked && !m_Storage->SaveAddressSources (retained))
+			{
+				if (m_Storage->PublicWriteUnconfirmed ())
 				{
-					referenced = true;
-					break;
+					m_AddressSources.swap (retained);
+					m_SearchRevision = 0;
 				}
-			if (!referenced) m_Storage->RemoveAddress (previous->identHash);
+				return false;
+			}
+			const bool staged = !changed || m_Storage->SaveDeletedHosts (deleted);
+			if (!staged || m_Storage->Save (next) < 0)
+			{
+				// A lost acknowledgment can follow the index replacement.
+				// Never restore old grants over a possibly new binding.
+				if (revoked && (m_Storage->PublicWriteUnconfirmed ()
+					|| !m_Storage->SaveAddressSources (m_AddressSources)))
+				{
+					m_AddressSources.swap (retained);
+					m_SearchRevision = 0;
+					LogPrint (eLogWarning, "Addressbook: Entry origins remain restricted after a failed update");
+				}
+				if (changed && staged && (m_Storage->PublicWriteUnconfirmed ()
+					|| !m_Storage->SaveDeletedHosts (m_DeletedHosts)))
+				{
+					if (deleted.size () > m_DeletedHosts.size ()) m_DeletedHosts.swap (deleted);
+					m_SearchRevision = 0;
+					LogPrint (eLogWarning, "Addressbook: Could not restore the blocked host list");
+				}
+				return false;
+			}
+			// A new origin is optional. Only grant it after publication and
+			// only if it can be recorded. A retry cannot claim a local name.
+			if (origins != retained && !m_Storage->SaveAddressSources (origins))
+			{
+				origins.swap (retained);
+				LogPrint (eLogWarning, "Addressbook: Could not confirm new subscription origins");
+			}
 		}
-		LogPrint (eLogInfo, "Addressbook: Subscription retracted ", name);
+		m_Addresses.swap (next);
+		m_AddressSources.swap (origins);
+		m_DeletedHosts.swap (deleted);
+		m_SearchRevision = 0;
+		m_NegativeCache.Clear ();
+		m_IsLoaded = true;
 		return true;
 	}
 
-	void AddressBook::LoadDeletedHosts ()
+	void AddressBook::RetireIdentityLocked (const i2p::data::IdentHash & hash)
 	{
-		if (!m_Storage) return;
+		if (m_Storage && !m_Storage->PublicWriteUnconfirmed () && std::ranges::none_of (m_Addresses,
+			[&hash] (const auto & entry) { return entry.second && entry.second->References (hash); }))
+			m_Storage->RemoveAddress (hash);
+	}
+
+	bool AddressBook::LoadDeletedHosts ()
+	{
 		std::vector<std::string> loaded;
-		if (!m_Storage->LoadDeletedHosts (loaded)) return;
+		if (!m_Storage->LoadDeletedHosts (loaded)) return false;
 		std::lock_guard<std::mutex> l (m_AddressBookMutex);
-		m_DeletedHosts.clear ();
+		std::vector<std::string> patterns;
 		for (const auto & raw : loaded)
 		{
 			auto pattern = NormalizeHostName (raw);
-			if (!IsValidDeletedPattern (pattern)) continue;
-			if (std::find (m_DeletedHosts.begin (), m_DeletedHosts.end (), pattern) == m_DeletedHosts.end ())
-				m_DeletedHosts.push_back (std::move (pattern));
-			if (m_DeletedHosts.size () >= 256) break;
+			if (!IsValidDeletedPattern (pattern)) return false;
+			if (std::find (patterns.begin (), patterns.end (), pattern) != patterns.end ()) continue;
+			if (patterns.size () >= 256) return false;
+			patterns.push_back (std::move (pattern));
 		}
+		m_DeletedHosts.swap (patterns);
 		if (!m_DeletedHosts.empty ())
 			LogPrint (eLogInfo, "Addressbook: ", m_DeletedHosts.size (), " deleted-host patterns loaded");
+		return true;
 	}
 
-	void AddressBook::LoadAddressSources ()
+	bool AddressBook::LoadAddressSources ()
 	{
-		if (!m_Storage) return;
-		std::map<std::string, std::string, std::less<>> loaded;
-		if (!m_Storage->LoadAddressSources (loaded)) return;
+		Origins loaded;
+		if (!m_Storage->LoadAddressSources (loaded)) return false;
 		std::lock_guard<std::mutex> l (m_AddressBookMutex);
-		m_SearchRevision = 0;
-		m_AddressSources.clear ();
-		size_t stale = 0;
-		for (auto & [name, origin] : loaded)
+		// A missing index has no feed-owned names. Remove unmatched
+		// grants before importing hosts.txt or accepting any new names.
+		const auto stale = std::erase_if (loaded, [this] (const auto & entry)
 		{
-			if (m_Addresses.find (name) == m_Addresses.end ())
-			{
-				stale++;
-				continue;
-			}
-			m_AddressSources.emplace (name, std::move (origin));
-		}
+			const auto binding = m_Addresses.find (entry.first);
+			return binding == m_Addresses.end () || !binding->second || !binding->second->IsIdentHash ()
+				|| !binding->second->alternatives.empty ();
+		});
+		if (stale && !m_Storage->SaveAddressSources (loaded)) return false;
+		m_SearchRevision = 0;
+		m_AddressSources.swap (loaded);
 		if (!m_AddressSources.empty ())
 			LogPrint (eLogInfo, "Addressbook: ", m_AddressSources.size (), " subscription origins loaded");
-		if (stale) LogPrint (eLogInfo, "Addressbook: ", stale, " stale subscription origins ignored");
+		if (stale) LogPrint (eLogInfo, "Addressbook: ", stale, " stale subscription origins retired");
+		return true;
 	}
 
 	void AddressBook::LoadMergeConflicts ()
@@ -2101,12 +2171,15 @@ namespace client
 			[now] (const auto & entry)
 			{
 				auto created = entry.second.Created;
-				return now < created || now - created >= TIMEOUT_SECONDS;
+				if (now >= created && now - created < TIMEOUT_SECONDS) return false;
+				entry.second.Revoke ();
+				return true;
 			});
 	}
 
 	bool detail::AddressLookupRequests::Insert (
-		uint32_t nonce, std::string_view name, const i2p::data::IdentHash & resolver, uint64_t now)
+		uint32_t nonce, std::string_view name, const i2p::data::IdentHash & resolver, uint64_t now,
+		std::weak_ptr<const std::atomic<bool>> * grant)
 	{
 		if (name.empty () || name.size () > 255) return false;
 		auto key = NormalizeHostName (name);
@@ -2115,7 +2188,21 @@ namespace client
 		if (m_Requests.size () >= MAX_PENDING) return false;
 		for (const auto & [unused, request] : m_Requests)
 			if (request.Name == key && request.Resolver == resolver) return false;
-		return m_Requests.emplace (nonce, Request { std::move (key), resolver, now }).second;
+		auto [it, inserted] = m_Requests.try_emplace (
+			nonce, Request { std::move (key), resolver, now, std::make_shared<std::atomic<bool>> (false) });
+		if (inserted && grant) *grant = it->second.lifetime;
+		return inserted;
+	}
+
+	void detail::AddressLookupRequests::Cancel (uint32_t nonce, const std::weak_ptr<const std::atomic<bool>> & grant)
+	{
+		std::lock_guard lock (m_Mutex);
+		auto it = m_Requests.find (nonce);
+		if (it == m_Requests.end ()) return;
+		const auto & current = it->second.lifetime;
+		if (grant.owner_before (current) || current.owner_before (grant)) return;
+		it->second.Revoke ();
+		m_Requests.erase (it);
 	}
 
 	std::optional<std::string> detail::AddressLookupRequests::Take (
@@ -2127,6 +2214,7 @@ namespace client
 		// An unrelated authenticated sender must not consume the real
 		// request.
 		if (it == m_Requests.end () || it->second.Resolver != resolver) return std::nullopt;
+		it->second.Revoke ();
 		auto name = std::move (it->second.Name);
 		m_Requests.erase (it);
 		return name;
@@ -2135,6 +2223,7 @@ namespace client
 	void detail::AddressLookupRequests::Clear ()
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
+		for (const auto & [nonce, request] : m_Requests) request.Revoke ();
 		m_Requests.clear ();
 	}
 
@@ -2227,10 +2316,11 @@ namespace client
 		bool SavePrivate (const Personal & entries) override;
 		int Load (Addresses & addresses) override;
 		int LoadLocal (Addresses & addresses) override;
-		int Save (const Addresses & addresses) override { return SaveIndex (addresses, false); }
+		int Save (const Addresses & addresses) override { return SaveIndex (addresses); }
+		bool PublicWriteUnconfirmed () const override { return m_PublicWriteUnconfirmed; }
 		bool SaveImport (const Addresses & addresses) override
 		{
-			return m_IsPersist && SaveIndex (addresses, true) >= 0;
+			return m_IsPersist && SaveIndex (addresses) >= 0;
 		}
 
 		void SaveEtag (const i2p::data::IdentHash & subscription, const std::string & etag,
@@ -2251,7 +2341,10 @@ namespace client
 
 	private:
 		using Notes = std::map<NoteKey, std::string>;
-		int SaveIndex (const Addresses & addresses, bool importing);
+		bool WritePublicState (std::string_view leaf, std::string_view contents);
+		bool m_PublicWriteUnconfirmed = false;
+		int SaveIndex (const Addresses & addresses);
+		bool ExportHosts (const Addresses & addresses);
 		static constexpr size_t MaxNotes = 256;
 		std::optional<Notes> m_Notes;
 		bool m_PendingPrune = false;
@@ -2283,21 +2376,36 @@ namespace client
 	bool AddressBookFilesystemStorage::Init ()
 	{
 		storage.SetPlace (i2p::fs::GetDataDir ());
-		// init storage
-		if (DelegatedStorage () || storage.Init (i2p::data::GetBase32SubstitutionTable ()))
+		const auto alphabet = i2p::data::GetBase32SubstitutionTable ();
+		const bool delegated = DelegatedStorage ();
+		using Type = std::filesystem::file_type;
+		// The storage worker creates its directories on demand. Missing
+		// directories are expected there. A redirected or uninspectable
+		// directory must never become the source of a startup snapshot.
+		const auto valid = [delegated] (const std::string & path)
 		{
-			// init ETags
-			etagsPath = i2p::fs::StorageRootPath (storage, "etags");
-			if (!DelegatedStorage () && !i2p::fs::Exists (etagsPath)) i2p::fs::CreateDirectory (etagsPath);
-			// init address files
-			indexPath = i2p::fs::StorageRootPath (storage, "addresses.csv");
-			localPath = i2p::fs::StorageRootPath (storage, "local.csv");
-			deletedPath = i2p::fs::StorageRootPath (storage, "deleted.txt");
-			sourcesPath = i2p::fs::StorageRootPath (storage, "entry-sources.txt");
-			mergeConflictsPath = i2p::fs::StorageRootPath (storage, "merge-conflicts.txt");
-			return true;
+			const auto type = i2p::fs::StorageEntryType (path);
+			return type == Type::directory || (delegated && type == Type::not_found);
+		};
+		if (!delegated && !storage.Init (alphabet)) return false;
+		if (!valid (storage.GetRoot ())) return false;
+		if (delegated)
+			for (const auto letter : alphabet)
+				if (!valid (i2p::fs::StorageRootPath (storage, "b" + std::string (1, letter)))) return false;
+		etagsPath = i2p::fs::StorageRootPath (storage, "etags");
+		if (!delegated && i2p::fs::StorageEntryType (etagsPath) == Type::not_found)
+		{
+			std::error_code error;
+			std::filesystem::create_directory (etagsPath, error);
+			if (error) return false;
 		}
-		return false;
+		if (!valid (etagsPath)) return false;
+		indexPath = i2p::fs::StorageRootPath (storage, "addresses.csv");
+		localPath = i2p::fs::StorageRootPath (storage, "local.csv");
+		deletedPath = i2p::fs::StorageRootPath (storage, "deleted.txt");
+		sourcesPath = i2p::fs::StorageRootPath (storage, "entry-sources.txt");
+		mergeConflictsPath = i2p::fs::StorageRootPath (storage, "merge-conflicts.txt");
+		return true;
 	}
 
 	std::shared_ptr<const i2p::data::IdentityEx> AddressBookFilesystemStorage::GetAddress (
@@ -2322,19 +2430,19 @@ namespace client
 		std::string filename = storage.Path (ident.ToBase32 ());
 		if (!IsRegularArtifact (filename))
 		{
-			LogPrint (eLogDebug, "Addressbook: Requested, but not found: ", filename);
+			LogPrint (eLogDebug, "Addressbook: No stored identity");
 			return nullptr;
 		}
 		std::string bytes;
 		if (!ReadRegularSnapshot (filename, 64 * 1024, bytes))
 		{
-			LogPrint (eLogDebug, "Addressbook: Requested, but not found: ", filename);
+			LogPrint (eLogDebug, "Addressbook: Cannot read identity snapshot");
 			return nullptr;
 		}
 		const auto length = bytes.size ();
 		if (length < i2p::data::DEFAULT_IDENTITY_SIZE)
 		{
-			LogPrint (eLogError, "Addressbook: File ", filename, " is too short: ", length);
+			LogPrint (eLogError, "Addressbook: Truncated identity file");
 			return nullptr;
 		}
 		const auto * data = reinterpret_cast<const uint8_t *> (bytes.data ());
@@ -2344,7 +2452,7 @@ namespace client
 		// as the key material of the requested hash.
 		if (address->GetFullLen () != length || address->GetIdentHash () != ident)
 		{
-			LogPrint (eLogError, "Addressbook: Identity file does not match its name: ", filename);
+			LogPrint (eLogError, "Addressbook: Identity does not match its storage key");
 			return nullptr;
 		}
 		{
@@ -2397,8 +2505,16 @@ namespace client
 	// so a backup is never silently replaced by a partial index.
 	int AddressBookFilesystemStorage::LoadFromFile (const std::string & filename, Addresses & addresses)
 	{
-		const bool hasBackup = filename == indexPath && IsRegularArtifact (indexPath + ".previous");
-		if (!IsRegularArtifact (filename)) return hasBackup ? -2 : -1;
+		using Type = std::filesystem::file_type;
+		const auto backup = filename == indexPath ? i2p::fs::StorageEntryType (indexPath + ".previous")
+			: Type::not_found;
+		const bool hasBackup = backup == Type::regular;
+		if (!hasBackup && backup != Type::not_found) return -2;
+		const auto type = i2p::fs::StorageEntryType (filename);
+		// An unrelated symlink is never read. Keep the existing atomic
+		// replacement behavior when no prior snapshot needs recovery.
+		if (type == Type::not_found || type == Type::symlink) return hasBackup ? -2 : -1;
+		if (type != Type::regular) return -2;
 		std::string bytes;
 		if (!ReadRegularSnapshot (filename, MaxIndexSize, bytes)) return -2;
 		Addresses candidate;
@@ -2438,9 +2554,13 @@ namespace client
 				|| line.find ('\0') != line.npos || line.size () > 1024)
 				return -2;
 			const auto name = NormalizeHostName (line.substr (0, pos));
+			if (name.find_first_of ("=*") != name.npos
+				|| std::ranges::any_of (name, [] (unsigned char c) { return c <= 0x20 || c == 0x7f; }))
+				return -2;
 			const auto label = line.substr (pos + 1);
 			current = std::make_shared<Address> (label);
 			if (!current->IsValid () || (versioned && current->ToBase32 () != label)
+				|| (!versioned && current->IsIdentHash () && !EqualIgnoreCase (current->ToBase32 (), label))
 				|| !candidate.emplace (name, current).second)
 				return -2;
 		}
@@ -2680,10 +2800,9 @@ namespace client
 		LoadNotes (addresses, num >= 0);
 		if (num < 0)
 		{
-			LogPrint (eLogWarning, "Addressbook: Can't open ", indexPath);
+			LogPrint (eLogInfo, "Addressbook: No address index yet");
 			return -1;
 		}
-		LogPrint (eLogInfo, "Addressbook: Using index file ", indexPath);
 		LogPrint (eLogInfo, "Addressbook: ", num, " addresses loaded from storage");
 
 		return num;
@@ -2697,8 +2816,79 @@ namespace client
 		return num;
 	}
 
-	int AddressBookFilesystemStorage::SaveIndex (const Addresses & addresses, bool importing)
+	bool AddressBookFilesystemStorage::ExportHosts (const Addresses & addresses)
 	{
+		// An operator-supplied export is a secondary copy. Do not let a
+		// mistaken path replace the public index, a private sidecar, a shard
+		// or fetch metadata, even through an alias of the storage directory.
+		const fs_lib::path output (m_HostsFile);
+		std::error_code error;
+		const auto parent = fs_lib::canonical (output.has_parent_path () ? output.parent_path () : ".", error);
+		if (error || output.filename ().empty ()) return false;
+		const auto root = fs_lib::canonical (storage.GetRoot (), error);
+		if (error) return false;
+		auto leaf = output.filename ().string ();
+		boost::algorithm::to_lower (leaf);
+#ifdef _WIN32
+		// Avoid ambiguous trailing characters, streams and 8.3 aliases
+		// of protected files under the managed directories.
+		if (leaf.ends_with ('.') || leaf.ends_with (' ') || leaf.find (':') != leaf.npos) return false;
+#endif
+		if (fs_lib::equivalent (root.parent_path (), parent, error))
+		{
+			if (leaf == "subscriptions.txt" || leaf == "i2pd.lock") return false;
+#ifdef _WIN32
+			if (leaf.find ('~') != leaf.npos) return false;
+#endif
+		}
+		if (error) return false;
+		if (fs_lib::equivalent (root, parent, error))
+		{
+			if (leaf == "local.csv" || i2p::data::IsAddressBookState (leaf)) return false;
+#ifdef _WIN32
+			if (leaf.find ('~') != leaf.npos) return false;
+#endif
+		}
+		if (error) return false;
+		if (parent.has_parent_path () && fs_lib::equivalent (root, parent.parent_path (), error))
+		{
+			auto directory = parent.filename ().string ();
+			boost::algorithm::to_lower (directory);
+			if (directory == "etags" || (directory.size () == 2 && directory.front () == 'b')) return false;
+		}
+		if (error) return false;
+
+		std::string hosts;
+		for (const auto & [name, address] : addresses)
+		{
+			if (!address->IsIdentHash ()) continue;
+			auto identity = GetAddress (address->identHash);
+			if (!identity) continue; // a hash-only jump has no full identity
+			const auto encoded = identity->ToBase64 ();
+			if (name.size () + encoded.size () + 2 > MAX_LOCAL_HOSTS - hosts.size ()) return false;
+			hosts.append (name).append ("=").append (encoded).push_back ('\n');
+		}
+		return i2p::fs::AtomicWritePrivate (m_HostsFile, hosts);
+	}
+
+	bool AddressBookFilesystemStorage::WritePublicState (std::string_view leaf, std::string_view contents)
+	{
+		// POSIX directory sync and delegated receipts can fail after
+		// replacement. Preserve both generations for startup recovery.
+		if (m_PublicWriteUnconfirmed) return false;
+		m_PublicWriteUnconfirmed = true;
+		if (!WriteBook (StorageArtifact::AddressBookState, leaf, contents))
+		{
+			LogPrint (eLogWarning, "Addressbook: Unconfirmed public write, restart to reload the index");
+			return false;
+		}
+		m_PublicWriteUnconfirmed = false;
+		return true;
+	}
+
+	int AddressBookFilesystemStorage::SaveIndex (const Addresses & addresses)
+	{
+		if (m_PublicWriteUnconfirmed) return -1;
 		// Finish any previous retirement before permitting a
 		// re-add of the same (name, hash) in a later index.
 		if (m_PendingPrune)
@@ -2740,51 +2930,22 @@ namespace client
 				return -1;
 		}
 
-		std::optional<std::string> prepared;
+		if (!WritePublicState ("addresses.csv", index))
+		{
+			LogPrint (eLogWarning, "Addressbook: Could not replace the address index");
+			return -1;
+		}
+		m_LastIndex.swap (index);
+		// A refused index write never changes the external snapshot. Once
+		// committed, keep serving the new index if the export needs a retry.
 		if (!m_HostsFile.empty () && DelegatedStorage ())
 			LogPrint (eLogWarning, "Addressbook: External hosts export requires direct storage");
 		else if (!m_HostsFile.empty ())
 		{
-			// dump full hosts.txt
-			std::string hosts;
-			for (const auto & it : addresses)
-			{
-				std::shared_ptr<const i2p::data::IdentityEx> addr;
-				if (it.second->IsIdentHash ())
-				{
-					addr = GetAddress (it.second->identHash);
-					if (addr)
-					{
-						hosts.append (it.first);
-						hosts.push_back ('=');
-						hosts.append (addr->ToBase64 ());
-						hosts.push_back ('\n');
-					}
-				}
-			}
-			if (importing)
-				prepared.emplace (std::move (hosts));
-			else if (!i2p::fs::AtomicWrite (m_HostsFile, hosts))
-			{
-				LogPrint (eLogWarning, "Addressbook: Could not write ", m_HostsFile);
-				return -1;
-			}
-		}
-
-		if (!WriteBook (StorageArtifact::AddressBookState, "addresses.csv", index))
-		{
-			LogPrint (eLogWarning, "Addressbook: Could not replace ", indexPath);
-			return -1;
-		}
-		m_LastIndex.swap (index);
-		// Once the public index is committed a failed secondary
-		// copy must not roll the in-memory book back.
-		if (prepared)
-		{
 			bool written = false;
 			try
 			{
-				written = i2p::fs::AtomicWrite (m_HostsFile, *prepared);
+				written = ExportHosts (addresses);
 			}
 			catch (const std::exception &)
 			{
@@ -2814,13 +2975,13 @@ namespace client
 	void AddressBookFilesystemStorage::SaveEtag (
 		const i2p::data::IdentHash & subscription, const std::string & etag, const std::string & lastModified)
 	{
-		std::string fname = etagsPath + i2p::fs::dirSep + subscription.ToBase32 () + ".txt";
+		if (!ValidSubscriptionValidators (etag, lastModified)) return;
 		std::string contents (etag);
 		contents.push_back ('\n');
 		contents.append (lastModified);
 		contents.push_back ('\n');
 		if (!WriteBook (StorageArtifact::AddressEtag, subscription.ToBase32 (), contents))
-			LogPrint (eLogError, "Addressbook: Could not write ", fname);
+			LogPrint (eLogError, "Addressbook: Could not save subscription metadata");
 	}
 
 	bool AddressBookFilesystemStorage::GetEtag (
@@ -2829,31 +2990,52 @@ namespace client
 		std::string fname = etagsPath + i2p::fs::dirSep + subscription.ToBase32 () + ".txt";
 		if (!IsRegularArtifact (fname)) return false;
 		std::string contents;
-		if (!ReadRegularSnapshot (fname, 16 * 1024, contents) || contents.empty ()) return false;
+		if (!ReadRegularSnapshot (fname, MAX_SUBSCRIPTION_VALIDATORS, contents) || contents.empty ()) return false;
 		const auto firstEnd = contents.find ('\n');
 		if (firstEnd == std::string::npos) return false;
-		etag.assign (contents, 0, firstEnd);
-		const auto secondStart = firstEnd + 1;
-		const auto secondEnd = contents.find ('\n', secondStart);
-		if (secondEnd == std::string::npos)
-			lastModified.assign (contents, secondStart, contents.size () - secondStart);
-		else
-			lastModified.assign (contents, secondStart, secondEnd - secondStart);
+		auto first = std::string_view (contents).substr (0, firstEnd);
+		auto second = std::string_view (contents).substr (firstEnd + 1);
+		if (first.ends_with ('\r')) first.remove_suffix (1);
+		if (second.ends_with ('\n'))
+		{
+			second.remove_suffix (1);
+			if (second.ends_with ('\r')) second.remove_suffix (1);
+		}
+		if (!ValidSubscriptionValidators (first, second)) return false;
+		etag.assign (first);
+		lastModified.assign (second);
 		return true;
 	}
 
 	void AddressBookFilesystemStorage::ResetEtags ()
 	{
-		LogPrint (eLogError, "Addressbook: Resetting eTags");
+		// A partial inventory cannot authorize cleanup. A delegated
+		// worker may not have created its metadata directory yet.
+		const auto directory = i2p::fs::StorageEntryType (etagsPath);
+		if (directory != fs_lib::file_type::directory) return;
+		constexpr size_t maxFiles = 4096;
+		std::vector<std::string> names;
 		std::error_code error;
 		for (fs_lib::directory_iterator it (etagsPath, error); !error && it != fs_lib::directory_iterator ();
 			it.increment (error))
 		{
-			if (!fs_lib::is_regular_file (it->symlink_status (error)) || it->path ().extension () != ".txt") continue;
-			const auto name = it->path ().stem ().string ();
-			if (i2p::data::IsValidArtifactName (StorageArtifact::AddressEtag, name))
-				i2p::data::RemoveArtifact (StorageArtifact::AddressEtag, name);
+			if (it->path ().extension () != ".txt") continue;
+			auto name = it->path ().stem ().string ();
+			if (!i2p::data::IsValidArtifactName (StorageArtifact::AddressEtag, name)) continue;
+			if (names.size () >= maxFiles || i2p::fs::StorageEntryType (it->path ()) != fs_lib::file_type::regular)
+			{
+				LogPrint (eLogWarning, "Addressbook: Cannot safely reset subscription metadata");
+				return;
+			}
+			names.push_back (std::move (name));
 		}
+		if (error)
+		{
+			LogPrint (eLogWarning, "Addressbook: Incomplete subscription metadata inventory");
+			return;
+		}
+		for (const auto & name : names)
+			if (!i2p::data::RemoveArtifact (StorageArtifact::AddressEtag, name)) return;
 	}
 
 	bool AddressBookFilesystemStorage::SaveSubscriptionFetched (
@@ -2898,16 +3080,19 @@ namespace client
 	bool AddressBookFilesystemStorage::LoadDeletedHosts (std::vector<std::string> & patterns)
 	{
 		patterns.clear ();
-		if (!IsRegularArtifact (deletedPath)) return false;
+		const auto type = i2p::fs::StorageEntryType (deletedPath);
+		if (type == fs_lib::file_type::not_found) return true;
+		if (type != fs_lib::file_type::regular) return false;
 		std::string contents;
 		if (!ReadRegularSnapshot (deletedPath, 64 * 1024, contents))
 		{
-			LogPrint (eLogWarning, "Addressbook: ", deletedPath, " is unavailable or exceeds 64 KiB; ignored");
+			LogPrint (eLogWarning, "Addressbook: Deleted-host list unavailable or larger than 64 KiB");
 			return false;
 		}
 		size_t offset = 0, lines = 0;
-		while (offset < contents.size () && lines++ < 4096)
+		while (offset < contents.size ())
 		{
+			if (++lines > 4096) return false;
 			auto end = contents.find ('\n', offset);
 			if (end == std::string::npos) end = contents.size ();
 			std::string line = contents.substr (offset, end - offset);
@@ -2917,9 +3102,11 @@ namespace client
 			if (first == std::string::npos || line[first] == '#') continue;
 			auto last = line.find_last_not_of (" \t");
 			line = line.substr (first, last - first + 1);
-			if (line.empty () || line.size () > 255) continue;
-			if (std::find (patterns.begin (), patterns.end (), line) == patterns.end ()) patterns.push_back (line);
-			if (patterns.size () >= 256) break;
+			if (line.empty () || line.size () > 255) return false;
+			line = NormalizeHostName (line);
+			if (std::find (patterns.begin (), patterns.end (), line) != patterns.end ()) continue;
+			if (patterns.size () >= 256) return false;
+			patterns.push_back (std::move (line));
 		}
 		return true;
 	}
@@ -2927,17 +3114,17 @@ namespace client
 	bool AddressBookFilesystemStorage::SaveDeletedHosts (const std::vector<std::string> & patterns)
 	{
 		std::string contents ("# Deleted address-book hosts; one name or wildcard pattern per line.\n");
-		size_t count = 0;
+		if (patterns.size () > 256) return false;
 		for (const auto & pattern : patterns)
 		{
-			if (count++ >= 256 || pattern.empty () || pattern.size () > 255) continue;
-			if (contents.size () + pattern.size () + 1 > 64 * 1024 - 128) break;
+			if (pattern.empty () || pattern.size () > 255 || contents.size () + pattern.size () + 1 > 64 * 1024)
+				return false;
 			contents.append (pattern);
 			contents.push_back ('\n');
 		}
-		if (!WriteBook (StorageArtifact::AddressBookState, "deleted.txt", contents))
+		if (!WritePublicState ("deleted.txt", contents))
 		{
-			LogPrint (eLogWarning, "Addressbook: Could not replace ", deletedPath);
+			LogPrint (eLogWarning, "Addressbook: Could not replace the deleted-host list");
 			return false;
 		}
 		return true;
@@ -2946,37 +3133,33 @@ namespace client
 	bool AddressBookFilesystemStorage::LoadAddressSources (std::map<std::string, std::string, std::less<>> & sources)
 	{
 		sources.clear ();
-		if (!IsRegularArtifact (sourcesPath)) return false;
+		const auto type = i2p::fs::StorageEntryType (sourcesPath);
+		if (type == fs_lib::file_type::not_found) return true;
+		if (type != fs_lib::file_type::regular) return false;
 		std::string contents;
 		if (!ReadRegularSnapshot (sourcesPath, MAX_ADDRESS_SOURCE_FILE, contents))
 		{
-			LogPrint (eLogWarning, "Addressbook: ", sourcesPath,
-				" is unavailable or exceeds its size bound; entry origins ignored");
+			LogPrint (eLogWarning, "Addressbook: Entry origins unavailable or over the size limit");
 			return false;
 		}
-		size_t offset = 0, lines = 0;
-		while (offset < contents.size () && lines++ < MAX_ADDRESS_SOURCE_ENTRIES)
+		std::string_view remaining (contents);
+		while (!remaining.empty ())
 		{
-			auto end = contents.find ('\n', offset);
-			if (end == std::string::npos) end = contents.size ();
-			std::string line = contents.substr (offset, end - offset);
-			offset = end == contents.size () ? contents.size () : end + 1;
-			if (!line.empty () && line.back () == '\r') line.pop_back ();
-			if (line.empty () || line[0] == '#') continue;
+			const auto end = remaining.find ('\n');
+			auto line = remaining.substr (0, end);
+			if (end == remaining.npos)
+				remaining = { };
+			else
+				remaining.remove_prefix (end + 1);
+			if (line.ends_with ('\r')) line.remove_suffix (1);
+			if (line.empty () || line.starts_with ('#')) continue;
 			std::string name, origin;
-			if (!ParseAddressSourceLine (line, name, origin)) continue;
-			if (!IsValidHostName (name)) continue;
-			// The origin is a subscription host label, never a URL or a
-			// credential: refuse anything that is not a plain host name.
-			bool printable = true;
-			for (char ch : origin)
-				if (static_cast<unsigned char> (ch) <= 0x20 || static_cast<unsigned char> (ch) >= 0x7f)
-				{
-					printable = false;
-					break;
-				}
-			if (!printable) continue;
-			sources[name] = std::move (origin);
+			if (sources.size () >= MAX_ADDRESS_SOURCE_ENTRIES || !ParseAddressSourceLine (line, name, origin)
+				|| !IsValidHostName (name))
+				return false;
+			auto host = SanitizeMergeSource (origin);
+			if (host.empty () || !EqualIgnoreCase (host, origin) || !sources.emplace (name, std::move (host)).second)
+				return false;
 		}
 		return true;
 	}
@@ -2984,31 +3167,21 @@ namespace client
 	bool AddressBookFilesystemStorage::SaveAddressSources (
 		const std::map<std::string, std::string, std::less<>> & sources)
 	{
-		std::string contents ("# Origin of address-book entries supplied by a subscription; name<TAB>origin.\n");
-		size_t written = 0;
-		size_t truncated = 0;
+		// A partial acknowledgment would grant the running book more feed
+		// authority than a restarted one. Keep the previous file intact.
+		if (sources.size () > MAX_ADDRESS_SOURCE_ENTRIES) return false;
+		std::string contents (SOURCE_HEADER);
 		for (const auto & [name, origin] : sources)
 		{
-			if (written >= MAX_ADDRESS_SOURCE_ENTRIES || name.empty () || name.size () > 255 || origin.empty ()
-				|| origin.size () > 255)
-				continue;
-			if (contents.size () + name.size () + origin.size () + 2 > MAX_ADDRESS_SOURCE_FILE)
-			{
-				truncated++;
-				continue;
-			}
-			contents.append (name);
-			contents.push_back ('\t');
-			contents.append (origin);
-			contents.push_back ('\n');
-			written++;
+			if (name.empty () || name.size () > 255 || origin.empty () || origin.size () > 255
+				|| name.size () + origin.size () + 2 > MAX_ADDRESS_SOURCE_FILE - contents.size ())
+				return false;
+			contents.append (name).push_back ('\t');
+			contents.append (origin).push_back ('\n');
 		}
-		if (truncated)
-			LogPrint (eLogWarning, "Addressbook: ", truncated,
-				" entry origins exceed the entry-sources.txt bound; those names are treated as locally added");
-		if (!WriteBook (StorageArtifact::AddressBookState, "entry-sources.txt", contents))
+		if (!WritePublicState ("entry-sources.txt", contents))
 		{
-			LogPrint (eLogWarning, "Addressbook: Could not replace ", sourcesPath);
+			LogPrint (eLogWarning, "Addressbook: Could not replace entry origins");
 			return false;
 		}
 		return true;
@@ -3086,6 +3259,11 @@ namespace client
 	//---------------------------------------------------------------------
 
 	Address::Address (std::string_view b32)
+		: Address (b32, { })
+	{
+	}
+
+	Address::Address (std::string_view b32, const SecretResolver & resolve)
 		: addressType (eAddressInvalid)
 	{
 		if (b32.length () <= B33_ADDRESS_THRESHOLD)
@@ -3108,12 +3286,18 @@ namespace client
 				bool bound = false;
 				if (blindedPublicKey->IsValid ())
 				{
-					I2CPBlindingInfo info;
-					if (FindI2CPBlindingInfoBySigningKey (blindedPublicKey->GetSigType (),
-							blindedPublicKey->GetPublicKey (), blindedPublicKey->GetPublicKeyLen (), info)
-						&& info.hasSecret && !info.secret.empty ())
+					SecureBytes secret;
+					if (resolve)
+						resolve (*blindedPublicKey, secret);
+					else
 					{
-						auto resolved = blindedPublicKey->WithSecret (info.secret);
+						I2CPBlindingInfo info;
+						if (FindI2CPBlindingInfoByBlindedKey (*blindedPublicKey, info) && info.hasSecret)
+							secret.assign (info.secret);
+					}
+					if (!secret.empty ())
+					{
+						auto resolved = blindedPublicKey->WithSecret (secret.as_string_view ());
 						if (resolved && resolved->IsValid () && resolved->RequiresSecret () && resolved->HasSecret ())
 						{
 							blindedPublicKey = std::move (resolved);
@@ -3198,7 +3382,9 @@ namespace client
 	{
 		struct AddressResolverState
 		{
-			std::weak_ptr<ClientDestination> destination;
+			std::weak_ptr<i2p::datagram::DatagramDestination> datagrams;
+			std::atomic<bool> stopped { false };
+			i2p::datagram::DatagramVersion version = i2p::datagram::eDatagramV1;
 			std::mutex mutex;
 			std::map<std::string, i2p::data::IdentHash> addresses;
 		};
@@ -3228,8 +3414,10 @@ namespace client
 			boost::system::error_code error;
 		};
 
+		// Construct under the source lock, after the last worker retired.
 		AddressBookSubscriptionJob (AddressBook & owner, std::shared_ptr<AddressBookSubscription> source)
-			: book (&owner)
+			: completion (owner.m_DownloadAdmission)
+			, book (&owner)
 			, subscription (std::move (source))
 		{
 			if (this->subscription)
@@ -3384,7 +3572,7 @@ namespace client
 				}
 				if (!addr || !addr->IsIdentHash ())
 				{
-					LogPrint (eLogError, "Addressbook: Can't resolve ", url.host);
+					LogPrint (eLogError, "Addressbook: Cannot resolve subscription destination");
 					CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 					return;
 				}
@@ -3393,6 +3581,13 @@ namespace client
 					if (stopRequested || token.stop_requested () || !book) return;
 					if (originalSource)
 					{
+						// A local replacement may have rebound the same URL
+						// to a different destination since the previous fetch.
+						if (!hasIdentity || identity != addr->identHash)
+						{
+							etag.clear ();
+							lastModified.clear ();
+						}
 						identity = addr->identHash;
 						hasIdentity = true;
 					}
@@ -3404,7 +3599,7 @@ namespace client
 					if (etag.empty () && lastModified.empty ())
 					{
 						book->GetEtag (identity, etag, lastModified);
-						LogPrint (eLogDebug, "Addressbook: Loaded cached subscription metadata for ", sourceLabel);
+						LogPrint (eLogDebug, "Addressbook: Loaded cached subscription metadata");
 					}
 					etagValue = etag;
 					lastModifiedValue = lastModified;
@@ -3428,32 +3623,35 @@ namespace client
 				{
 					std::lock_guard<std::mutex> guard (mutex);
 					if (stopRequested || token.stop_requested () || !book) return;
-					destination = local;
 					streamReady = false;
 					createdStream.reset ();
-					pendingIdentity = addr->identHash;
-					hasPendingIdentity = true;
 				}
 
 				auto job = shared_from_this ();
 				local->CreateStream (
-					[job] (std::shared_ptr<i2p::stream::Stream> s)
+					[weak = weak_from_this ()] (std::shared_ptr<i2p::stream::Stream> s)
 					{
+						auto pending = weak.lock ();
+						if (!pending)
+						{
+							if (s) CloseStream (std::move (s));
+							return;
+						}
 						std::shared_ptr<i2p::stream::Stream> rejected;
 						{
-							std::lock_guard<std::mutex> guard (job->mutex);
-							if (job->stopRequested || job->completed || job->finished || !job->book)
+							std::lock_guard<std::mutex> guard (pending->mutex);
+							if (pending->stopRequested || pending->completed || pending->finished || !pending->book)
 								rejected = std::move (s);
 							else
 							{
-								job->createdStream = std::move (s);
-								job->streamReady = true;
+								pending->createdStream = std::move (s);
+								pending->streamReady = true;
 							}
 						}
 						if (rejected) CloseStream (std::move (rejected));
-						job->changed.notify_all ();
+						pending->changed.notify_all ();
 					},
-					addr->identHash, url.EffectivePort ());
+					addr->identHash, url.EffectivePort (), token);
 
 				std::shared_ptr<i2p::stream::Stream> requestStream;
 				{
@@ -3462,24 +3660,17 @@ namespace client
 						overallDeadline, std::chrono::steady_clock::now () + SUBSCRIPTION_STREAM_WAIT_TIMEOUT);
 					changed.wait_until (guard, streamDeadline,
 						[&] { return stopRequested || token.stop_requested () || !book || streamReady; });
-					if (stopRequested || token.stop_requested () || !book)
-					{
-						hasPendingIdentity = false;
-						guard.unlock ();
-						// A cancellation may have raced with our CreateStream post;
-						// cancel the lookup it queued before leaving the worker.
-						local->CancelDestinationRequest (addr->identHash, false);
-						return;
-					}
-					hasPendingIdentity = false;
+					if (stopRequested || token.stop_requested () || !book) return;
 					streamReady = false;
 					requestStream = std::move (createdStream);
 					if (requestStream) this->stream = requestStream;
 				}
 				if (!requestStream)
 				{
-					local->CancelDestinationRequest (addr->identHash, false);
-					LogPrint (eLogWarning, "Addressbook: LeaseSet for address ", url.host, " not found");
+					// Other services may be waiting on the same LeaseSet.
+					// Withdraw only the subscription's stream request.
+					stopSource.request_stop ();
+					LogPrint (eLogWarning, "Addressbook: Subscription LeaseSet unavailable");
 					CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 					return;
 				}
@@ -3503,7 +3694,7 @@ namespace client
 				auto & service = local->GetService ();
 				if (service.stopped ())
 				{
-					LogPrint (eLogWarning, "Addressbook: HTTP request to ", url.host, " was not sent");
+					LogPrint (eLogWarning, "Addressbook: Subscription request was not sent");
 					CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 					return;
 				}
@@ -3515,8 +3706,7 @@ namespace client
 						std::string tlsError;
 						if (!CreateSubscriptionTLSContext (tlsContext, tlsError))
 						{
-							LogPrint (
-								eLogWarning, "Addressbook: HTTPS subscription TLS setup failed for ", sourceLabel);
+							LogPrint (eLogWarning, "Addressbook: Subscription TLS setup failed");
 							CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 							return;
 						}
@@ -3583,13 +3773,13 @@ namespace client
 						guard.unlock ();
 						if (!done)
 						{
-							LogPrint (eLogWarning, "Addressbook: TLS handshake timed out for ", url.host);
+							LogPrint (eLogWarning, "Addressbook: Subscription TLS handshake timed out");
 							CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 							return;
 						}
 						if (setupFailed || handshakeError)
 						{
-							LogPrint (eLogWarning, "Addressbook: TLS handshake failed for ", url.host);
+							LogPrint (eLogWarning, "Addressbook: Subscription TLS handshake failed");
 							CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 							return;
 						}
@@ -3630,7 +3820,7 @@ namespace client
 					{
 						if (this->exchange == requestExchange) this->exchange.reset ();
 						guard.unlock ();
-						LogPrint (eLogWarning, "Addressbook: HTTP response from ", url.host, " was not received");
+						LogPrint (eLogWarning, "Addressbook: No subscription response");
 						CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 						return;
 					}
@@ -3645,18 +3835,18 @@ namespace client
 				if (writeFailed)
 				{
 					if (writeError || writeBytes)
-						LogPrint (eLogWarning, "Addressbook: Send HTTP request exception: ", writeError.message ());
+						LogPrint (eLogWarning, "Addressbook: Subscription write failed, code ", writeError.value ());
 					else
-						LogPrint (eLogWarning, "Addressbook: HTTP request to ", url.host, " was not sent");
+						LogPrint (eLogWarning, "Addressbook: Subscription request was not sent");
 					CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 					return;
 				}
 				if (readError || !readBytes || !response)
 				{
 					if (readError)
-						LogPrint (eLogWarning, "Addressbook: Receive HTTP response exception: ", readError.message ());
+						LogPrint (eLogWarning, "Addressbook: Subscription read failed, code ", readError.value ());
 					else
-						LogPrint (eLogWarning, "Addressbook: HTTP response from ", url.host, " was not received");
+						LogPrint (eLogWarning, "Addressbook: No subscription response");
 					CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 					return;
 				}
@@ -3667,7 +3857,7 @@ namespace client
 					const auto & fields = res.base ();
 					if (fields.count (boost::beast::http::field::location) != 1u)
 					{
-						LogPrint (eLogWarning, "Addressbook: Redirect from ", url.host, " has no single Location");
+						LogPrint (eLogWarning, "Addressbook: Subscription redirect needs one Location");
 						CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 						return;
 					}
@@ -3676,19 +3866,19 @@ namespace client
 					if (!ResolveSubscriptionRedirect (
 							url.ToString (), location, redirectsFollowed, nextUrl, redirectError))
 					{
-						LogPrint (eLogWarning, "Addressbook: Rejected redirect from ", url.host, ": ", redirectError);
+						LogPrint (eLogWarning, "Addressbook: Subscription redirect refused");
 						CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 						return;
 					}
 					SubscriptionURL next;
 					if (!ParseSubscriptionURL (nextUrl, next, redirectError))
 					{
-						LogPrint (eLogWarning, "Addressbook: Invalid redirect target from ", url.host);
+						LogPrint (eLogWarning, "Addressbook: Invalid subscription redirect target");
 						CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 						return;
 					}
 					++redirectsFollowed;
-					LogPrint (eLogInfo, "Addressbook: Redirecting subscription from ", url.host, " to ", next.host);
+					LogPrint (eLogInfo, "Addressbook: Following subscription redirect");
 					requestStream.reset ();
 					url = std::move (next);
 					CloseActiveStream ();
@@ -3696,19 +3886,25 @@ namespace client
 				}
 				if (action == SubscriptionResponseAction::NotModified)
 				{
-					LogPrint (eLogInfo, "Addressbook: No updates from ", url.host, ", code 304");
+					if (!originalSource || (etagValue.empty () && lastModifiedValue.empty ()))
+					{
+						LogPrint (eLogWarning, "Addressbook: Unsolicited subscription status 304");
+						CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
+						return;
+					}
+					LogPrint (eLogInfo, "Addressbook: Subscription unchanged, code 304");
 					CompleteDownload (AddressBookDownloadResult::NotModified, { }, { });
 					return;
 				}
 				if (action != SubscriptionResponseAction::Success)
 				{
-					LogPrint (eLogWarning, "Addressbook: Response code ", res.result_int (), " from ", url.host);
+					LogPrint (eLogWarning, "Addressbook: Subscription response code ", res.result_int ());
 					CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 					return;
 				}
 				const std::string newEtag (res[boost::beast::http::field::etag]);
 				const std::string newLastModified (res[boost::beast::http::field::last_modified]);
-				LogPrint (eLogInfo, "Addressbook: Got update from ", sourceLabel);
+				LogPrint (eLogInfo, "Addressbook: Received subscription update");
 				bool parsed = false;
 				if (boost::iequals (res[boost::beast::http::field::content_encoding], "gzip")
 					|| boost::iequals (res[boost::beast::http::field::content_encoding], "x-i2p-gzip"))
@@ -3728,17 +3924,18 @@ namespace client
 					parsed = book->LoadHostsFromStream (
 						std::stringstream (
 							std::string (reinterpret_cast<const char *> (unzipped.data ()), unzippedLen)),
-						true, sourceLabel);
+						true, sourceLabel) && book->m_IsLoaded;
 				}
 				else
 				{
 					std::lock_guard<std::mutex> guard (mutex);
 					if (stopRequested || token.stop_requested () || !book) return;
-					parsed = book->LoadHostsFromStream (std::stringstream (res.body ()), true, sourceLabel);
+					parsed = book->LoadHostsFromStream (std::stringstream (res.body ()), true, sourceLabel)
+						&& book->m_IsLoaded;
 				}
 				if (!parsed)
 				{
-					LogPrint (eLogWarning, "Addressbook: Malformed or truncated hosts database from ", sourceLabel);
+					LogPrint (eLogWarning, "Addressbook: Cannot apply subscription update");
 					CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 					return;
 				}
@@ -3751,7 +3948,6 @@ namespace client
 			AddressBookDownloadResult result, const std::string & newEtag, const std::string & newLastModified)
 		{
 			std::shared_ptr<i2p::stream::Stream> leftover, extra;
-			AddressBook * owner = nullptr;
 			i2p::data::IdentHash nameIdentity;
 			std::string resultEtag, resultLastModified;
 			{
@@ -3760,8 +3956,14 @@ namespace client
 				completed = true;
 				if (result == AddressBookDownloadResult::Updated)
 				{
-					if (!newEtag.empty ()) etag = newEtag;
-					if (!newLastModified.empty ()) lastModified = newLastModified;
+					// Only a 304 may keep validators absent from this response.
+					etag.clear ();
+					lastModified.clear ();
+					if (ValidSubscriptionValidators (newEtag, newLastModified))
+					{
+						etag = newEtag;
+						lastModified = newLastModified;
+					}
 					if (subscription)
 					{
 						subscription->m_Etag = etag;
@@ -3769,24 +3971,20 @@ namespace client
 						if (hasIdentity) subscription->m_Ident = identity;
 					}
 				}
-				owner = book;
 				book = nullptr;
 				nameIdentity = identity;
 				resultEtag = etag;
 				resultLastModified = lastModified;
 				subscription.reset ();
-				destination.reset ();
 				leftover = std::move (stream);
 				extra = std::move (createdStream);
 				if (extra && leftover == extra) extra.reset ();
 				exchange.reset ();
 				handshake.reset ();
-				hasPendingIdentity = false;
 			}
-			// AddressBook callbacks acquire subscription/rearm locks; never
-			// invoke them while holding the job mutex (Stop takes them in the
-			// opposite order through StartSubscriptionDownload/ReloadToken).
-			if (owner) owner->DownloadComplete (result, nameIdentity, resultEtag, resultLastModified);
+			// A detached worker can arrive after Stop or a later Start.
+			// Do not carry a raw book pointer out of the job mutex.
+			completion->Complete (result, nameIdentity, resultEtag, resultLastModified);
 			if (leftover) CloseStream (std::move (leftover));
 			if (extra) CloseStream (std::move (extra));
 		}
@@ -3806,26 +4004,11 @@ namespace client
 		{
 			stopSource.request_stop ();
 			std::shared_ptr<i2p::stream::Stream> leftover, extra;
-			std::shared_ptr<ClientDestination> local;
-			i2p::data::IdentHash key;
-			bool keyValid = false;
 			{
 				std::lock_guard<std::mutex> guard (mutex);
 				stopRequested = true;
 				book = nullptr;
 				subscription.reset ();
-				local = std::move (destination);
-				if (hasPendingIdentity)
-				{
-					key = pendingIdentity;
-					keyValid = true;
-					hasPendingIdentity = false;
-				}
-				else
-				{
-					key = identity;
-					keyValid = hasIdentity;
-				}
 				leftover = std::move (stream);
 				extra = std::move (createdStream);
 				if (extra && leftover == extra) extra.reset ();
@@ -3835,41 +4018,42 @@ namespace client
 			changed.notify_all ();
 			if (leftover) CloseStream (std::move (leftover));
 			if (extra) CloseStream (std::move (extra));
-			if (local && keyValid) local->CancelDestinationRequest (key, false);
 		}
 
 		void MarkFinished ()
 		{
+			stopSource.request_stop ();
+			// Only signal a joinable completion after releasing streams.
+			auto signal = i2p::modern::ScopeExit ([this]
+			{
+				std::lock_guard lock (mutex);
+				finished.store (true, std::memory_order_release);
+				finishedChanged.notify_all ();
+			});
 			std::shared_ptr<i2p::stream::Stream> leftover, extra;
 			{
 				std::lock_guard<std::mutex> guard (mutex);
-				finished = true;
 				book = nullptr;
 				subscription.reset ();
-				destination.reset ();
 				leftover = std::move (stream);
 				extra = std::move (createdStream);
 				if (extra && leftover == extra) extra.reset ();
 				exchange.reset ();
 				handshake.reset ();
-				hasPendingIdentity = false;
 				changed.notify_all ();
-				finishedChanged.notify_all ();
 			}
 			if (leftover) CloseStream (std::move (leftover));
 			if (extra) CloseStream (std::move (extra));
 		}
 
-		bool IsFinished () const
-		{
-			std::lock_guard<std::mutex> guard (mutex);
-			return finished;
-		}
+		// Timer dispatch must not wait on a worker holding its job
+		// mutex during a feed merge or a storage request.
+		bool IsFinished () const { return finished.load (std::memory_order_acquire); }
 
 		bool WaitForFinished (std::chrono::steady_clock::duration timeout)
 		{
 			std::unique_lock<std::mutex> guard (mutex);
-			return finishedChanged.wait_for (guard, timeout, [&] { return finished; });
+			return finishedChanged.wait_for (guard, timeout, [&] { return IsFinished (); });
 		}
 
 	private:
@@ -3877,13 +4061,11 @@ namespace client
 		std::condition_variable changed;
 		std::condition_variable finishedChanged;
 		std::stop_source stopSource;
+		const std::shared_ptr<AddressBook::DownloadAdmission> completion;
 		AddressBook * book = nullptr;
 		std::shared_ptr<AddressBookSubscription> subscription;
-		std::shared_ptr<ClientDestination> destination;
-		i2p::data::IdentHash identity;
-		i2p::data::IdentHash pendingIdentity;
+		i2p::data::IdentHash identity { };
 		bool hasIdentity = false;
-		bool hasPendingIdentity = false;
 		std::string link;
 		std::string etag, lastModified;
 		std::shared_ptr<i2p::stream::Stream> stream;
@@ -3893,7 +4075,7 @@ namespace client
 		bool streamReady = false;
 		bool stopRequested = false;
 		bool completed = false;
-		bool finished = false;
+		std::atomic<bool> finished { false };
 	};
 
 	struct SubscriptionDownloadWorker
@@ -3928,7 +4110,9 @@ namespace client
 
 	void AddressBook::Start ()
 	{
-		i2p::config::GetOption ("addressbook.enabled", m_IsEnabled);
+		bool enabled = true;
+		i2p::config::GetOption ("addressbook.enabled", enabled);
+		m_IsEnabled = enabled;
 		m_IsLoaded.store (false);
 		m_NumRetries.store (0);
 		{
@@ -3937,24 +4121,34 @@ namespace client
 		}
 		if (m_IsEnabled)
 		{
-			{
-				std::lock_guard<std::mutex> admission (m_RearmAdmission->mutex);
-				std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
-				if (m_ReloadAlive) m_ReloadAlive->store (false, std::memory_order_release);
-				m_ReloadAlive = std::make_shared<std::atomic<bool>> (true);
-				m_RearmAdmission->owner = this;
-			}
 			if (!m_Storage) m_Storage = std::make_unique<AddressBookFilesystemStorage> ();
-			m_Storage->Init ();
+			if (!m_Storage->Init ())
+			{
+				// No fallback to hosts.txt, subscriptions, lookups or a
+				// shutdown save after storage admission failed.
+				m_IsEnabled = false;
+				m_Storage.reset ();
+				LogPrint (eLogError, "Addressbook: Storage initialization failed, check the data directory");
+				return;
+			}
 			{
 				std::lock_guard lock (m_AddressBookMutex);
 				m_Private = m_Storage->LoadPrivate ();
 				m_PrivateRevision = 0;
 				if (!m_Private) LogPrint (eLogWarning, "Addressbook: Private bindings unavailable");
 			}
-			LoadDeletedHosts ();
 			LoadHosts (); /* try storage, then hosts.txt, then download */
 			if (!m_Storage) return;
+			{
+				std::lock_guard<std::mutex> admission (m_RearmAdmission->mutex);
+				std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
+				if (m_ReloadAlive) m_ReloadAlive->store (false, std::memory_order_release);
+				m_ReloadAlive = std::make_shared<std::atomic<bool>> (true);
+				m_DownloadAdmission = std::make_shared<DownloadAdmission> ();
+				m_DownloadAdmission->owner = this;
+				m_SubscriptionWait.reset ();
+				m_RearmAdmission->owner = this;
+			}
 			StartSubscriptions ();
 			// Populate the in-memory fetch-time cache once, off the io_context.
 			// Timer and scheduling paths only read this cache.
@@ -3971,11 +4165,12 @@ namespace client
 
 	void AddressBook::StartResolvers ()
 	{
-		LoadLocal ();
+		if (m_IsEnabled) LoadLocal ();
 	}
 
 	void AddressBook::Stop ()
 	{
+		m_IsEnabled = false;
 		// Cancellation cannot revoke a successful completion already queued.
 		// Drain admitted cache access before any storage teardown.
 		{
@@ -3991,10 +4186,13 @@ namespace client
 		// Drain admitted re-arms before releasing timer/source state. A post
 		// may outlive this book; it owns only the revoked admission state.
 		// Never acquire admission while holding the subscription mutex.
+		std::shared_ptr<DownloadAdmission> completion;
 		{
 			std::lock_guard<std::mutex> admission (m_RearmAdmission->mutex);
 			std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
 			m_RearmAdmission->owner = nullptr;
+			completion = std::move (m_DownloadAdmission);
+			m_SubscriptionWait.reset ();
 			if (m_ReloadAlive) m_ReloadAlive->store (false, std::memory_order_release);
 			m_ReloadAlive.reset ();
 			if (m_SubscriptionsUpdateTimer)
@@ -4002,6 +4200,11 @@ namespace client
 				m_SubscriptionsUpdateTimer->cancel ();
 				m_SubscriptionsUpdateTimer = nullptr;
 			}
+		}
+		if (completion)
+		{
+			std::lock_guard lock (completion->mutex);
+			completion->owner = nullptr;
 		}
 		StopLookups ();
 		StopSubscriptions ();
@@ -4011,12 +4214,13 @@ namespace client
 			m_SubscriptionFetchTimes.clear ();
 		}
 		std::shared_ptr<AddressBookStorage> retiredStorage;
+		decltype (m_Resolvers) retiredResolvers;
 		{
 			std::lock_guard lock (m_AddressBookMutex);
 			// Do not materialise an empty index when no index existed at
 			// startup. Otherwise a clean shutdown would make an empty
 			// addresses.csv authoritative and permanently mask hosts.txt.
-			if (m_IsLoaded && m_Storage) m_Storage->Save (m_Addresses);
+			if (m_IsLoaded && m_Storage && !m_Storage->PublicWriteUnconfirmed ()) m_Storage->Save (m_Addresses);
 			m_IsLoaded.store (false);
 			m_Private.reset ();
 			m_HostsPlans.clear ();
@@ -4025,8 +4229,11 @@ namespace client
 			// in-flight GetFullAddress snapshot can finish and destroy it
 			// only after its own cache mutex is released.
 			retiredStorage = std::move (m_Storage);
+			m_Resolvers.swap (retiredResolvers);
 			m_Addresses.clear ();
 		}
+		// Revoking a resolver may drain an admitted callback.
+		retiredResolvers.clear ();
 		m_DefaultSubscription = nullptr;
 		m_NegativeCache.Clear ();
 		{
@@ -4044,7 +4251,6 @@ namespace client
 			m_AddressSources.clear ();
 			m_MergeConflicts.clear ();
 			m_DeletedHosts.clear ();
-			m_Resolvers.clear ();
 			m_PendingActions.clear ();
 			m_ReviewedActions.clear ();
 		}
@@ -4063,6 +4269,12 @@ namespace client
 
 	std::shared_ptr<const Address> AddressBook::GetAddress (std::string_view address)
 	{
+		return GetAddress (address, { });
+	}
+
+	std::shared_ptr<const Address> AddressBook::GetAddress (
+		std::string_view address, const Address::SecretResolver & resolve)
+	{
 		// Java lowercases the host before the .b32.i2p check, and the suffix
 		// must terminate the address (not merely occur in the middle). Host
 		// names are ASCII case-insensitive; base64 destinations are not and
@@ -4072,7 +4284,7 @@ namespace client
 		if (HasSuffixIgnoreCase (normalized, ".i2p.alt")) normalized.resize (normalized.size () - 4);
 		if (normalized.ends_with (".b32.i2p"))
 		{
-			auto addr = std::make_shared<const Address> (normalized.substr (0, normalized.size () - 8));
+			auto addr = std::make_shared<const Address> (normalized.substr (0, normalized.size () - 8), resolve);
 			return addr->IsValid () ? addr : nullptr;
 		}
 		else if (normalized.ends_with (".i2p"))
@@ -4099,7 +4311,7 @@ namespace client
 				// type, so reserved or unsigned types fail closed here instead
 				// of falling through to base64 parsing.
 				if (label.size () <= B33_ADDRESS_THRESHOLD || label.size () > B33_LABEL_MAX_LENGTH) return nullptr;
-				auto addr = std::make_shared<const Address> (label);
+				auto addr = std::make_shared<const Address> (label, resolve);
 				return addr->IsValid () ? addr : nullptr;
 			}
 			if (!m_IsEnabled) return nullptr;
@@ -4116,7 +4328,7 @@ namespace client
 				const auto now = i2p::util::GetMonotonicSeconds ();
 				if (!m_NegativeCache.IsCached (normalized, now))
 				{
-					LookupAddress (normalized); // TODO:
+					LookupAddress (normalized);
 					m_NegativeCache.Insert (normalized, now);
 				}
 			}
@@ -4159,14 +4371,14 @@ namespace client
 	bool AddressBook::RecordExists (const std::string & address, const std::string & jump)
 	{
 		auto addr = FindAddress (address);
-		if (!addr) return false;
+		if (!addr || !addr->IsIdentHash ()) return false;
 
 		if (jump.ends_with (".b32.i2p"))
 		{
 			i2p::data::IdentHash identHash;
 			const auto label = std::string_view (jump).substr (0, jump.size () - 8);
 			if (label.size () == B32_HASH_LABEL_LENGTH && identHash.FromBase32 (label) == identHash.len
-				&& identHash == addr->identHash)
+				&& EqualIgnoreCase (identHash.ToBase32 (), label) && identHash == addr->identHash)
 				return true;
 		}
 		else if (auto ident = HostLine::Decode (jump); ident && ident->GetIdentHash () == addr->identHash)
@@ -4175,64 +4387,49 @@ namespace client
 		return false;
 	}
 
-	void AddressBook::InsertAddress (const std::string & address, const std::string & jump, bool confirmed)
+	bool AddressBook::InsertAddress (const std::string & address, const std::string & jump, bool confirmed)
 	{
-		// Store under the normalised key; the jump link and the log keep the
-		// original spelling.
-		auto key = NormalizeHostName (address);
-		std::lock_guard<std::mutex> l (m_AddressBookMutex);
-		if (auto it = m_Addresses.find (key);
-			it != m_Addresses.end () && (!confirmed || !it->second || !it->second->alternatives.empty ()))
-			return;
-		if (IsDeletedHostLocked (key))
-		{
-			LogPrint (eLogInfo, "Addressbook: Refusing blocked host ", address);
-			return;
-		}
-		bool changed = false;
+		if (!IsValidHostName (address)) return false;
+		const auto key = NormalizeHostName (address);
+		std::shared_ptr<const i2p::data::IdentityEx> identity;
+		std::shared_ptr<Address> candidate;
 		if (jump.ends_with (".b32.i2p"))
 		{
-			// The label is decoded, never stored as text: a jump link whose
-			// base32 does not decode to a destination must not persist an
-			// unusable index row that later lookups would treat as a hit.
-			auto candidate = std::make_shared<Address> (std::string_view (jump).substr (0, jump.size () - 8));
-			if (!candidate->IsValid ())
-			{
-				LogPrint (eLogError, "Addressbook: Rejected jump-link base32 destination for ", address);
-				return;
-			}
-			m_SearchRevision = 0;
-			m_Addresses[key] = candidate;
-			changed = true;
-			LogPrint (eLogInfo, "Addressbook: Added ", address, " -> ", jump);
+			const auto label = std::string_view (jump).substr (0, jump.size () - 8);
+			if (label.size () != B32_HASH_LABEL_LENGTH) return false;
+			candidate = std::make_shared<Address> (label);
+			if (!candidate->IsIdentHash () || !EqualIgnoreCase (candidate->ToBase32 (), label)) return false;
 		}
 		else
 		{
-			// assume base64
-			if (!IsValidDestinationLength (jump))
-			{
-				LogPrint (eLogError, "Addressbook: Rejected jump-link destination for ", address, " of length ",
-					jump.size (), " (expected ", MIN_DESTINATION_BASE64_LENGTH, "..", MAX_DESTINATION_BASE64_LENGTH,
-					")");
-				return;
-			}
-			auto ident = HostLine::Decode (jump);
-			if (ident)
-			{
-				if (m_Storage) m_Storage->AddAddress (ident);
-				m_SearchRevision = 0;
-				m_Addresses[key] = std::make_shared<Address> (ident->GetIdentHash ());
-				changed = true;
-				LogPrint (eLogInfo, "Addressbook: Added ", address, " -> ", ToAddress (ident->GetIdentHash ()));
-			}
-			else
-				// The jump value is an identity, so it is never logged.
-				LogPrint (eLogError, "Addressbook: Malformed jump-link destination for ", address);
+			identity = HostLine::Decode (jump);
+			if (!identity) return false;
+			candidate = std::make_shared<Address> (identity->GetIdentHash ());
 		}
-		ForgetAddressSourceLocked (key);
-		m_NegativeCache.Clear ();
-		if (m_Storage) m_Storage->Save (m_Addresses);
-		if (changed) PruneAndPersistMergeConflictsLocked ();
+
+		std::lock_guard lock (m_AddressBookMutex);
+		if (!m_IsEnabled || IsDeletedHostLocked (key) || (m_Storage && m_Storage->PublicWriteUnconfirmed ()))
+			return false;
+		const auto it = m_Addresses.find (key);
+		const auto previous = it == m_Addresses.end () ? nullptr : it->second;
+		if (it != m_Addresses.end () && (!confirmed || !previous || !previous->alternatives.empty ()))
+			return false;
+		const bool staged = identity && m_Storage && !m_Storage->GetAddress (identity->GetIdentHash ());
+		if (identity && m_Storage && !m_Storage->StoreIdentity (identity)) return false;
+		auto next = m_Addresses;
+		auto origins = m_AddressSources;
+		next[key] = std::move (candidate);
+		origins.erase (key);
+		if (!CommitPublicLocked (next, std::move (origins), m_DeletedHosts))
+		{
+			if (staged) RetireIdentityLocked (identity->GetIdentHash ());
+			LogPrint (eLogWarning, "Addressbook: Could not store a jump link");
+			return false;
+		}
+		if (previous && previous->IsIdentHash ()) RetireIdentityLocked (previous->identHash);
+		PruneAndPersistMergeConflictsLocked ();
+		LogPrint (eLogInfo, "Addressbook: Stored a jump link");
+		return true;
 	}
 
 	void AddressBook::InsertFullAddress (std::shared_ptr<const i2p::data::IdentityEx> address)
@@ -4247,7 +4444,12 @@ namespace client
 				MIN_IDENTITY_LENGTH, "..", MAX_IDENTITY_LENGTH, ")");
 			return;
 		}
-		if (m_Storage) m_Storage->AddAddress (address);
+		std::shared_ptr<AddressBookStorage> storage;
+		{
+			std::lock_guard lock (m_AddressBookMutex);
+			storage = m_Storage;
+		}
+		if (storage) storage->AddAddress (std::move (address));
 	}
 
 	bool AddressBook::ValidNote (std::string_view text)
@@ -4656,7 +4858,7 @@ namespace client
 		if (found == m_HostsPlans.end () || found->second.owner != owner || !found->second.revision) return false;
 		auto node = m_HostsPlans.extract (found);
 		const auto & plan = node.mapped ();
-		if (!m_Storage || m_SearchRevision != plan.revision) return false;
+		if (!m_Storage || m_Storage->PublicWriteUnconfirmed () || m_SearchRevision != plan.revision) return false;
 		if (plan.additions.empty ()) return true;
 		auto next = m_Addresses;
 		for (const auto & [name, identity] : plan.additions)
@@ -4916,7 +5118,7 @@ namespace client
 		using Result = AddressBookMutationResult;
 		if (!IsValidHostName (name)) return Result::InvalidName;
 		std::lock_guard lock (m_AddressBookMutex);
-		if (!m_Storage) return Result::Unavailable;
+		if (!m_Storage || m_Storage->PublicWriteUnconfirmed ()) return Result::Unavailable;
 		auto it = m_Addresses.find (NormalizeHostName (name));
 		if (it == m_Addresses.end () || !it->second || !it->second->IsIdentHash ()) return Result::NotFound;
 		if (current != it->second->identHash.ToBase32 ()) return Result::Exists;
@@ -4930,10 +5132,9 @@ namespace client
 			replacement->alternatives.erase (pos);
 		auto next = m_Addresses;
 		next[it->first] = std::move (replacement);
-		if (m_Storage->Save (next) < 0) return Result::Unavailable;
-		m_SearchRevision = 0;
-		m_Addresses.swap (next);
-		m_NegativeCache.Clear ();
+		auto origins = m_AddressSources;
+		origins.erase (it->first);
+		if (!CommitPublicLocked (next, std::move (origins), m_DeletedHosts)) return Result::Unavailable;
 		PruneAndPersistMergeConflictsLocked ();
 		return Result::Ok;
 	}
@@ -4960,7 +5161,7 @@ namespace client
 		auto key = NormalizeHostName (cleaned);
 		if (!IsValidDeletedPattern (key)) return AddressBookMutationResult::InvalidName;
 		std::lock_guard<std::mutex> l (m_AddressBookMutex);
-		if (!m_Storage) return AddressBookMutationResult::Unavailable;
+		if (!m_Storage || m_Storage->PublicWriteUnconfirmed ()) return AddressBookMutationResult::Unavailable;
 		if (std::find (m_DeletedHosts.begin (), m_DeletedHosts.end (), key) != m_DeletedHosts.end ())
 			return AddressBookMutationResult::Ok;
 		// A wildcard may already cover this name. Record the exact pattern
@@ -4973,7 +5174,7 @@ namespace client
 			m_DeletedHosts.pop_back ();
 			return AddressBookMutationResult::Unavailable;
 		}
-		LogPrint (eLogInfo, "Addressbook: Blocked ", key);
+		LogPrint (eLogInfo, "Addressbook: Blocked a host pattern");
 		m_SearchRevision = 0;
 		m_NegativeCache.Clear ();
 		PruneAndPersistMergeConflictsLocked ();
@@ -4986,7 +5187,7 @@ namespace client
 		if (cleaned.empty () || cleaned.size () > 255) return AddressBookMutationResult::InvalidName;
 		auto key = NormalizeHostName (cleaned);
 		std::lock_guard<std::mutex> l (m_AddressBookMutex);
-		if (!m_Storage) return AddressBookMutationResult::Unavailable;
+		if (!m_Storage || m_Storage->PublicWriteUnconfirmed ()) return AddressBookMutationResult::Unavailable;
 		auto before = m_DeletedHosts;
 		auto it = std::find (m_DeletedHosts.begin (), m_DeletedHosts.end (), key);
 		if (it == m_DeletedHosts.end ()) return AddressBookMutationResult::NotFound;
@@ -4996,7 +5197,7 @@ namespace client
 			m_DeletedHosts = std::move (before);
 			return AddressBookMutationResult::Unavailable;
 		}
-		LogPrint (eLogInfo, "Addressbook: Unblocked ", key);
+		LogPrint (eLogInfo, "Addressbook: Unblocked a host pattern");
 		m_SearchRevision = 0;
 		m_NegativeCache.Clear ();
 		PruneAndPersistMergeConflictsLocked ();
@@ -5012,14 +5213,14 @@ namespace client
 		// value.
 		if (!IsValidDestinationLength (destination))
 		{
-			LogPrint (eLogWarning, "Addressbook: Rejected destination for ", name, " of length ", destination.size (),
+			LogPrint (eLogWarning, "Addressbook: Rejected destination of length ", destination.size (),
 				" (expected ", MIN_DESTINATION_BASE64_LENGTH, "..", MAX_DESTINATION_BASE64_LENGTH, ")");
 			return AddressAddResult::InvalidDestination;
 		}
 		auto identity = HostLine::Decode (destination);
 		if (!identity)
 		{
-			LogPrint (eLogWarning, "Addressbook: Rejected destination for ", name, ": not a canonical base64 identity");
+			LogPrint (eLogWarning, "Addressbook: Rejected a noncanonical destination");
 			return AddressAddResult::InvalidDestination;
 		}
 		const auto key = NormalizeHostName (name);
@@ -5033,65 +5234,42 @@ namespace client
 		const std::shared_ptr<const i2p::data::IdentityEx> & identity, bool replace, uint64_t revision)
 	{
 		if (!identity) return AddressAddResult::InvalidDestination;
-		if (!m_Storage) return AddressAddResult::Unavailable;
+		if (!m_IsEnabled || !m_Storage || m_Storage->PublicWriteUnconfirmed ()) return AddressAddResult::Unavailable;
 		if (revision && (revision != m_SearchRevision || !replace || !m_Addresses.contains (key)))
 			return AddressAddResult::Unavailable;
 		const auto hash = identity->GetIdentHash ();
-		auto it = m_Addresses.find (key);
-		if (it != m_Addresses.end () && it->second)
+		const auto it = m_Addresses.find (key);
+		const auto previous = it != m_Addresses.end () ? it->second : nullptr;
+		auto deleted = m_DeletedHosts;
+		std::erase_if (deleted, [&key] (const auto & pattern) { return MatchesDeletedPattern (pattern, key); });
+		if (previous)
 		{
-			if (it->second->IsIdentHash () && it->second->identHash == hash)
+			if (previous->IsIdentHash () && previous->identHash == hash)
 			{
-				if (RemoveDeletedMatchesLocked (key) && !SaveDeletedHostsLocked ())
-					LogPrint (eLogWarning, "Addressbook: Could not persist cleared deleted-host pattern for ", key);
+				if (deleted != m_DeletedHosts)
+				{
+					if (!m_Storage->SaveDeletedHosts (deleted)) return AddressAddResult::Unavailable;
+					m_DeletedHosts.swap (deleted);
+					m_SearchRevision = 0;
+				}
 				return AddressAddResult::Ok;
 			}
-			// Without an explicit replace the existing destination is kept and
-			// the entry is not touched at all.
-			if (!replace || !it->second->alternatives.empty ()) return AddressAddResult::Exists;
+			if (!replace || !previous->alternatives.empty ()) return AddressAddResult::Exists;
 		}
 
-		std::shared_ptr<Address> previous = it != m_Addresses.end () ? it->second : nullptr;
-		m_Storage->AddAddress (identity);
-		m_SearchRevision = 0;
-		m_Addresses[key] = std::make_shared<Address> (hash);
-		if (m_Storage->Save (m_Addresses) < 0)
+		auto next = m_Addresses;
+		auto origins = m_AddressSources;
+		next[key] = std::make_shared<Address> (hash);
+		origins.erase (key);
+		const bool existed = static_cast<bool> (m_Storage->GetAddress (hash));
+		if (!m_Storage->StoreIdentity (identity)) return AddressAddResult::Unavailable;
+		if (!CommitPublicLocked (next, std::move (origins), std::move (deleted)))
 		{
-			if (previous)
-				m_Addresses[key] = previous;
-			else
-				m_Addresses.erase (key);
-			// Do not leave an identity file orphaned when the index write
-			// failed, unless another name already references it.
-			bool referenced = false;
-			for (const auto & [unused, address] : m_Addresses)
-				if (address && address->References (hash))
-				{
-					referenced = true;
-					break;
-				}
-			if (!referenced) m_Storage->RemoveAddress (hash);
+			if (!existed) RetireIdentityLocked (hash);
 			return AddressAddResult::Unavailable;
 		}
-		if (previous && previous->IsIdentHash () && previous->identHash != hash)
-		{
-			bool referenced = false;
-			for (const auto & [unused, address] : m_Addresses)
-				if (address && address->References (previous->identHash))
-				{
-					referenced = true;
-					break;
-				}
-			if (!referenced) m_Storage->RemoveAddress (previous->identHash);
-		}
-		// An explicit add is local authority: the name is no longer
-		// retractable by the feed that may have supplied the previous
-		// destination.
-		ForgetAddressSourceLocked (key);
-		m_NegativeCache.Clear ();
-		if (RemoveDeletedMatchesLocked (key) && !SaveDeletedHostsLocked ())
-			LogPrint (eLogWarning, "Addressbook: Could not persist cleared deleted-host pattern for ", key);
-		LogPrint (eLogInfo, "Addressbook: Added ", key, " -> ", hash.ToBase32 ());
+		if (previous && previous->IsIdentHash ()) RetireIdentityLocked (previous->identHash);
+		LogPrint (eLogInfo, "Addressbook: Stored a local binding");
 		return AddressAddResult::Ok;
 	}
 
@@ -5120,51 +5298,28 @@ namespace client
 		// learned from subscriptions and therefore are not valid ADD targets.
 		if (name.empty () || name.size () > 255) return AddressBookMutationResult::InvalidName;
 		const auto key = NormalizeHostName (name);
+		if (!IsValidDeletedPattern (key) || key.find ('*') != key.npos) return AddressBookMutationResult::InvalidName;
 		std::lock_guard<std::mutex> l (m_AddressBookMutex);
-		if (!m_Storage) return AddressBookMutationResult::Unavailable;
+		if (!m_Storage || m_Storage->PublicWriteUnconfirmed ()) return AddressBookMutationResult::Unavailable;
 		auto it = m_Addresses.find (key);
 		if (it == m_Addresses.end ()) return AddressBookMutationResult::NotFound;
 		auto previous = it->second;
 		if (previous && !previous->alternatives.empty ()) return AddressBookMutationResult::Exists;
-		auto previousDeleted = m_DeletedHosts;
-		const bool alreadyBlocked = IsDeletedHostLocked (key);
-		if (!alreadyBlocked)
+		auto deleted = m_DeletedHosts;
+		if (!IsDeletedHostLocked (key))
 		{
-			if (m_DeletedHosts.size () >= 256) return AddressBookMutationResult::Unavailable;
-			m_DeletedHosts.push_back (key);
-			if (!SaveDeletedHostsLocked ())
-			{
-				m_DeletedHosts = std::move (previousDeleted);
-				return AddressBookMutationResult::Unavailable;
-			}
+			if (deleted.size () >= 256) return AddressBookMutationResult::Unavailable;
+			deleted.push_back (key);
 		}
-		m_SearchRevision = 0;
-		m_Addresses.erase (it);
-		if (m_Storage->Save (m_Addresses) < 0)
-		{
-			m_Addresses[key] = previous;
-			if (!alreadyBlocked)
-			{
-				m_DeletedHosts = std::move (previousDeleted);
-				SaveDeletedHostsLocked ();
-			}
+		auto next = m_Addresses;
+		auto origins = m_AddressSources;
+		next.erase (key);
+		origins.erase (key);
+		if (!CommitPublicLocked (next, std::move (origins), std::move (deleted)))
 			return AddressBookMutationResult::Unavailable;
-		}
-		if (previous && previous->IsIdentHash ())
-		{
-			bool referenced = false;
-			for (const auto & [unused, address] : m_Addresses)
-				if (address && address->References (previous->identHash))
-				{
-					referenced = true;
-					break;
-				}
-			if (!referenced) m_Storage->RemoveAddress (previous->identHash);
-		}
-		ForgetAddressSourceLocked (key);
-		m_NegativeCache.Clear ();
+		if (previous && previous->IsIdentHash ()) RetireIdentityLocked (previous->identHash);
 		PruneAndPersistMergeConflictsLocked ();
-		LogPrint (eLogInfo, "Addressbook: Removed ", key);
+		LogPrint (eLogInfo, "Addressbook: Removed a binding");
 		return AddressBookMutationResult::Ok;
 	}
 
@@ -5187,18 +5342,20 @@ namespace client
 		m_SearchRevision = 0;
 		m_Addresses.clear ();
 		const int indexed = m_Storage->Load (m_Addresses);
-		if (indexed == -2)
+		if (indexed < -1 || !LoadDeletedHosts () || !LoadAddressSources ())
 		{
-			// Do not resurrect deleted names from an older snapshot.
-			LogPrint (eLogError, "Addressbook: Invalid index, manual recovery required");
-			m_Storage.reset ();
+			// A damaged authority file must not cause a fallback import,
+			// subscription fetch or shutdown rewrite of the index.
+			LogPrint (eLogError, "Addressbook: Invalid index or policy, manual recovery required");
 			m_IsEnabled = false;
 			m_IsLoaded = false;
+			std::lock_guard lock (m_AddressBookMutex);
+			m_Storage.reset ();
 			m_SearchRevision = 0;
-			{
-				std::lock_guard<std::mutex> l (m_AddressBookMutex);
-				m_MergeConflicts.clear ();
-			}
+			m_Private.reset ();
+			m_DeletedHosts.clear ();
+			m_AddressSources.clear ();
+			m_MergeConflicts.clear ();
 			m_Addresses.clear ();
 			return;
 		}
@@ -5207,19 +5364,19 @@ namespace client
 			// An existing empty index is authoritative: the last entry was
 			// explicitly removed and must not be resurrected from hosts.txt.
 			m_IsLoaded = true;
-			LoadAddressSources ();
 			LoadMergeConflicts ();
 			return;
 		}
 
-		// No index yet: try hosts.txt
-		std::ifstream f (i2p::fs::DataDirPath ("hosts.txt"), std::ifstream::in); // in text mode
-		if (f.is_open ())
+		// The fallback must have a complete, bounded regular snapshot too.
+		const auto fallback = i2p::fs::DataDirPath ("hosts.txt");
+		const auto fallbackType = i2p::fs::StorageEntryType (fallback);
+		if (fallbackType != fs_lib::file_type::not_found)
 		{
-			if (LoadHostsFromStream (std::move (f), false))
-				m_IsLoaded = true;
-			else
-				LogPrint (eLogWarning, "Addressbook: hosts.txt is truncated or unreadable");
+			std::string contents;
+			if (fallbackType != fs_lib::file_type::regular || !ReadRegularSnapshot (fallback, MAX_LOCAL_HOSTS, contents)
+				|| !LoadHostsFromStream (std::istringstream (std::move (contents)), false))
+				LogPrint (eLogWarning, "Addressbook: Could not import the local hosts file");
 		}
 		if (m_IsLoaded)
 			LoadMergeConflicts ();
@@ -5409,7 +5566,7 @@ namespace client
 			m_PendingActions.erase (it);
 			return Result::Ok;
 		}
-		if (!m_Storage) return Result::Unavailable;
+		if (!m_Storage || m_Storage->PublicWriteUnconfirmed ()) return Result::Unavailable;
 		const auto & action = it->second;
 		const auto & row = action.review;
 		std::vector<std::string> removals;
@@ -5446,19 +5603,7 @@ namespace client
 			origins.erase (row.name);
 			if (!m_Storage->StoreIdentity (action.identity)) return Result::Unavailable;
 		}
-		// Sidecars may only narrow feed authority before publication.
-		// Each artifact is atomic. A failed index write can leave a
-		// stricter sidecar or an unreferenced identity on disk.
-		if (origins != m_AddressSources && !m_Storage->SaveAddressSources (origins)) return Result::Unavailable;
-		m_SearchRevision = 0;
-		m_AddressSources.swap (origins);
-		if (deleted != m_DeletedHosts && !m_Storage->SaveDeletedHosts (deleted)) return Result::Unavailable;
-		m_DeletedHosts.swap (deleted);
-		if (m_Storage->Save (next) < 0) return Result::Unavailable;
-		m_SearchRevision = 0;
-		m_Addresses.swap (next);
-		m_NegativeCache.Clear ();
-		m_IsLoaded = true;
+		if (!CommitPublicLocked (next, std::move (origins), std::move (deleted))) return Result::Unavailable;
 		PruneAndPersistMergeConflictsLocked ();
 		m_PendingActions.erase (it);
 		return Result::Ok;
@@ -5469,247 +5614,120 @@ namespace client
 		return LoadHostsFromStream (std::move (f), is_update, std::string_view ());
 	}
 
-	// Parse and merge one hosts.txt-shaped stream.
-	//
-	// Rules that must survive a change: - name keys are normalised,
-	// `b32.i2p` names and non-`.i2p` names are skipped, and the
-	// destination must be a canonical full base64 identity within the
-	// destination and identity bounds; a rejected value is never logged
-	// because it is an identity; - an
-	// automatic merge never re-points a name that already had a
-	// destination before the stream started; only an explicit local
-	// add/replace may do that, and a conflict is counted and logged at
-	// most a few times; - inside one source a later line may refine an
-	// earlier one (last value wins), but never for an entry that predates
-	// the stream, and a DSA destination never replaces an existing non-DSA
-	// one; - the `#!action=delete` form retracts a name only when `source`
-	// is the recorded origin of that entry and this is an update; a name
-	// without an origin, a local name or another feed's name is kept; -
-	// tombstones are honoured before the entry is added.
-	//
-	// Returns false when the stream ended in the middle of an entry or the
-	// read failed, so a truncated download is not marked as loaded.
 	bool AddressBook::LoadHostsFromStream (std::istream && f, bool is_update, std::string_view source)
 	{
-		std::unique_lock<std::mutex> l (m_AddressBookMutex);
-		int numAddresses = 0;
-		size_t deletions = 0;
-		bool sourcesChanged = false;
-		bool conflictRowsChanged = false;
-		bool conflictCapacityWarned = false;
-		bool incomplete = false;
-		const auto conflictSource = SanitizeMergeSource (source);
-		const std::string sourceLabel = conflictSource.empty () ? "Bulk source" : conflictSource;
-		// Precedence: an automatic merge never overwrites a name that already
-		// had a destination when the stream started. Duplicate lines inside
-		// one source may refine each other (last value wins, like a
-		// properties file), because a source that controls both values cannot
-		// gain authority over a locally curated name that way.
-		std::unordered_set<std::string> batchNames;
-		size_t conflicts = 0;
-		size_t conflictLogs = 0;
-		std::string s;
-		size_t signedAttempts = 0;
-		while (std::getline (f, s))
+		std::shared_ptr<AddressBookStorage> storage;
 		{
-			if (s.ends_with ('\r')) s.pop_back ();
-			if (s.empty ()) continue;
-			if (s[0] == ';') continue;
-			if (s[0] == '#')
+			std::lock_guard lock (m_AddressBookMutex);
+			if (!m_IsEnabled) return false;
+			storage = m_Storage;
+		}
+		const auto label = SanitizeMergeSource (source);
+		// A diagnostic URL may identify a conflict, but the caller must
+		// supply a plain resolved host before it can own or retract a name.
+		const bool feed = is_update && !label.empty () && EqualIgnoreCase (source, label);
+		HostBatch batch;
+		if (!ReadHostBatch (f, is_update, batch))
+		{
+			LogPrint (eLogWarning, "Addressbook: Incomplete or oversized host list");
+			return false;
+		}
+
+		std::lock_guard lock (m_AddressBookMutex);
+		if (!m_IsEnabled || storage != m_Storage || (storage && storage->PublicWriteUnconfirmed ())) return false;
+		auto next = m_Addresses;
+		auto origins = m_AddressSources;
+		auto deleted = m_DeletedHosts;
+		std::map<std::string, const HostBatch::Offer *, std::less<>> added;
+		std::vector<const HostBatch::Offer *> conflicts;
+		std::set<i2p::data::IdentHash> retired;
+		size_t retractions = 0;
+		for (const auto & offer : batch.offers)
+		{
+			const auto & key = offer.name;
+			const auto & hash = offer.identity->GetIdentHash ();
+			auto it = next.find (key);
+			if (offer.retract)
 			{
-				// Java HostTxtIterator allows command-only removal lines
-				// starting with "#!"; ordinary comments are ignored.
-				if (s.starts_with ("#!"))
+				auto supplier = origins.find (key);
+				if (!feed || supplier == origins.end () || !EqualIgnoreCase (supplier->second, label)
+					|| it == next.end () || !it->second || !it->second->IsIdentHash ()
+					|| it->second->identHash != hash || !it->second->alternatives.empty ())
+					continue;
+				if (std::ranges::none_of (deleted,
+					[&key] (const auto & pattern) { return MatchesDeletedPattern (pattern, key); }))
 				{
-					if (signedAttempts++ < MAX_SIGNED_ACTIONS) StageHostActionLocked (s);
+					if (deleted.size () >= 256) return false;
+					deleted.push_back (key);
 				}
+				if (!added.erase (key)) retired.insert (hash);
+				origins.erase (supplier);
+				next.erase (it);
+				++retractions;
 				continue;
 			}
 
-			HostLine parsed;
-			const auto firstHash = s.find ('#');
-			const bool legacyDelete
-				= firstHash != s.npos && std::string_view (s).substr (firstHash) == "#!action=delete";
-			if (!parsed.Parse (s))
-			{
-				if (s.find ('=') == s.npos) incomplete = f.eof ();
+			if (std::ranges::any_of (deleted,
+				[&key] (const auto & pattern) { return MatchesDeletedPattern (pattern, key); }))
 				continue;
-			}
-			if (legacyDelete)
+			if (it != next.end ())
 			{
-				if (!parsed.hasPrefix)
+				if (it->second && it->second->References (hash)) continue;
+				// Only duplicate names introduced in this very batch may
+				// change. An intervening administrative edit always wins.
+				if (!added.contains (key))
 				{
-					if (signedAttempts++ < MAX_SIGNED_ACTIONS) StageHostActionLocked (s);
+					conflicts.push_back (&offer);
 					continue;
 				}
-				const std::string_view name = parsed.name;
-				if (!IsValidHostName (name))
-				{
-					LogPrint (eLogWarning, "Addressbook: Invalid subscription host name");
-					continue;
-				}
-				auto key = NormalizeHostName (name);
-				// Only the feed that supplied a name may retract it, and only
-				// while merging a fetched source. A locally added name, a name
-				// from another feed and a name without a recorded origin are
-				// always kept.
-				if (!is_update || source.empty ())
-				{
-					LogPrint (eLogInfo, "Addressbook: Ignoring retraction of ", name, " outside a subscription merge");
-					continue;
-				}
-				if (!IsFeedOriginLocked (key, source))
-				{
-					LogPrint (eLogWarning, "Addressbook: ", sourceLabel, " asked to retract ", name,
-						" which it did not supply; keeping it");
-					continue;
-				}
-				const auto claimed = HostLine::Decode (parsed.destination);
-				const auto entry = m_Addresses.find (key);
-				if (!claimed || entry == m_Addresses.end () || !entry->second || !entry->second->IsIdentHash ()
-					|| entry->second->identHash != claimed->GetIdentHash ())
-					continue;
-				if (ApplyFeedDeleteLocked (key, name))
-					deletions++;
-				else
-					ForgetAddressSourceLocked (key); // the entry is already gone
-				continue;
+				if (offer.identity->GetSigningKeyType () == i2p::data::SIGNING_KEY_TYPE_DSA_SHA1) continue;
 			}
+			next[key] = std::make_shared<Address> (hash);
+			added[key] = &offer;
+			if (feed) origins[key] = label;
+		}
 
-			// A command-only record or any record carrying signed-action
-			// metadata stays on the explicit review path. Java would
-			// validate and merge a signed ordinary-properties entry; this
-			// implementation never persists arbitrary properties, so
-			// ordinary property-bearing entries below are merged without
-			// their properties after strict syntax and size checks.
-			if (!parsed.hasPrefix || parsed.HasActionProperty ())
+		if (!added.empty () || retractions)
+		{
+			if (storage)
 			{
-				if (signedAttempts++ < MAX_SIGNED_ACTIONS) StageHostActionLocked (s);
-				continue;
+				// Only stage the final value for each name. A refused write
+				// must leave the previous index and all its identities usable.
+				std::set<i2p::data::IdentHash> staged;
+				for (const auto & [name, value] : added)
+					if (staged.insert (value->identity->GetIdentHash ()).second
+						&& !storage->StoreIdentity (value->identity))
+						return false;
 			}
-
-			if (numAddresses >= (int)MAX_SUBSCRIPTION_ENTRIES)
+			if (!CommitPublicLocked (next, std::move (origins), std::move (deleted))) return false;
+			if (storage && !retired.empty ())
 			{
-				LogPrint (eLogWarning, "Addressbook: Subscription entry limit reached");
-				break;
-			}
-			const std::string_view name = parsed.name;
-			const std::string_view addr = parsed.destination;
-			if (!IsValidHostName (name))
-			{
-				LogPrint (eLogWarning, "Addressbook: Invalid subscription host name");
-				continue;
-			}
-			// The map key is the normalised name; the original spelling is
-			// kept in diagnostics (and in the jump-link writer's output).
-			auto key = NormalizeHostName (name);
-			if (is_update && IsDeletedHostLocked (key))
-			{
-				LogPrint (eLogInfo, "Addressbook: Skipping deleted host ", name);
-				continue;
-			}
-			if (key.ends_with (".b32.i2p"))
-			{
-				LogPrint (eLogError, "Addressbook: Skipped adding of b32 address: ", name);
-				continue;
-			}
-
-			if (!key.ends_with (".i2p"))
-			{
-				LogPrint (eLogError, "Addressbook: Malformed domain: ", name);
-				continue;
-			}
-
-			// Java bounds the base64 destination before decoding it. The value
-			// is an identity, so a rejection never logs it.
-			if (!IsValidDestinationLength (addr))
-			{
-				LogPrint (eLogError, "Addressbook: Rejected destination for ", name, " of length ", addr.size (),
-					" (expected ", MIN_DESTINATION_BASE64_LENGTH, "..", MAX_DESTINATION_BASE64_LENGTH, ")");
-				incomplete = f.eof ();
-				continue;
-			}
-
-			auto ident = HostLine::Decode (addr);
-			if (!ident)
-			{
-				LogPrint (eLogError, "Addressbook: Malformed destination for ", name);
-				incomplete = f.eof ();
-				continue;
-			}
-			numAddresses++;
-			auto it = m_Addresses.find (key);
-			if (it != m_Addresses.end ()) // already exists ?
-			{
-				const bool sameDestination = it->second && it->second->References (ident->GetIdentHash ());
-				if (!batchNames.contains (key))
+				for (const auto & [name, address] : m_Addresses)
 				{
-					// The name was known before this merge: keep it. Only an
-					// explicit local add/replace may re-point it.
-					if (!sameDestination)
-					{
-						conflicts++;
-						RecordMergeConflict ();
-						if (AddMergeConflictLocked (key, ident, conflictSource, conflictCapacityWarned))
-							conflictRowsChanged = true;
-						if (conflictLogs++ < MAX_CONFLICT_LOG_LINES)
-							LogPrint (eLogWarning, "Addressbook: ", sourceLabel, " offers another destination for ",
-								name, "; keeping the existing entry");
-					}
+					if (!address || !address->IsIdentHash ()) continue;
+					retired.erase (address->identHash);
+					for (const auto & alternate : address->alternatives) retired.erase (alternate);
+					if (retired.empty ()) break;
 				}
-				else if (!sameDestination && it->second && it->second->IsIdentHash ()
-					&& // address changed inside this source?
-					ident->GetSigningKeyType () != i2p::data::SIGNING_KEY_TYPE_DSA_SHA1) // don't replace by DSA
-				{
-					const auto old = it->second->identHash;
-					if (m_Storage && !m_Storage->StoreIdentity (ident)) continue;
-					m_SearchRevision = 0;
-					it->second = std::make_shared<Address> (ident->GetIdentHash ());
-					if (m_Storage
-						&& std::ranges::none_of (m_Addresses,
-							[&old] (const auto & item) { return item.second && item.second->References (old); }))
-						m_Storage->RemoveAddress (old);
-					LogPrint (eLogInfo, "Addressbook: Updated host: ", name);
-				}
-			}
-			else
-			{
-				batchNames.insert (key);
-				m_SearchRevision = 0;
-				m_Addresses.emplace (key, std::make_shared<Address> (ident->GetIdentHash ()));
-				if (m_Storage) m_Storage->AddAddress (ident);
-				// Remember that this feed supplied the name, so only that feed
-				// may retract it later.
-				if (!source.empty ())
-				{
-					m_AddressSources[key] = std::string (source);
-					sourcesChanged = true;
-				}
-				if (is_update) LogPrint (eLogInfo, "Addressbook: Added new host: ", name);
+				for (const auto & hash : retired) storage->RemoveAddress (hash);
 			}
 		}
-		if (f.bad ()) incomplete = true;
-		if (conflicts > MAX_CONFLICT_LOG_LINES)
-			LogPrint (eLogWarning, "Addressbook: ", conflicts, " subscription entries for ",
-				conflictSource.empty () ? "this source" : conflictSource, " were declined; local destinations kept");
-		if (deletions > 0)
-			LogPrint (eLogInfo, "Addressbook: ", deletions, " entries retracted by ",
-				conflictSource.empty () ? "this source" : conflictSource);
-		LogPrint (eLogInfo, "Addressbook: ", numAddresses, " addresses processed");
-		if (numAddresses > 0 || deletions > 0 || conflictRowsChanged)
+
+		bool changed = PruneMergeConflictsLocked ();
+		bool capacityWarned = false;
+		for (const auto * offer : conflicts)
 		{
-			if (!incomplete) m_IsLoaded = true;
-			if (sourcesChanged && m_Storage && !SaveAddressSourcesLocked ())
-				LogPrint (eLogWarning, "Addressbook: Could not persist entry origins");
-			if (conflictRowsChanged && m_Storage && !SaveMergeConflictsLocked ())
-				LogPrint (eLogWarning, "Addressbook: Could not persist merge conflicts");
-			if (m_Storage) m_Storage->Save (m_Addresses);
-			// The merge changed what the book knows, so a cached miss may now be
-			// a hit.
-			if (conflictRowsChanged) m_SearchRevision = 0;
-			m_NegativeCache.Clear ();
+			RecordMergeConflict ();
+			if (m_Addresses.contains (offer->name)
+				&& AddMergeConflictLocked (offer->name, offer->identity, label, capacityWarned))
+				changed = true;
 		}
-		return !incomplete;
+		if (changed && storage && !SaveMergeConflictsLocked ())
+			LogPrint (eLogWarning, "Addressbook: Could not persist merge conflicts");
+		for (const auto & action : batch.actions) StageHostActionLocked (action);
+		LogPrint (eLogInfo, "Addressbook: Added ", added.size (), " bindings, retracted ", retractions,
+			", retained ", conflicts.size (), " conflicting bindings");
+		return true;
 	}
 
 	std::vector<std::string> AddressBook::ReadSubscriptionSources ()
@@ -5862,6 +5880,11 @@ namespace client
 		if (!IsValidSubscriptionURL (cleaned, error)) return false;
 		{
 			std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
+			if (!m_IsEnabled)
+			{
+				error = "address book unavailable";
+				return false;
+			}
 			if (std::find (m_SubscriptionURLs.begin (), m_SubscriptionURLs.end (), cleaned)
 				!= m_SubscriptionURLs.end ())
 			{
@@ -5885,7 +5908,7 @@ namespace client
 			RebuildSubscriptionsLocked ();
 			m_ForcedRefreshURL = cleaned;
 		}
-		LogPrint (eLogInfo, "Addressbook: Added subscription ", SubscriptionLabel (cleaned));
+		LogPrint (eLogInfo, "Addressbook: Added subscription");
 		// Never fetch or block here: the destination's io_context re-arms the
 		// subscription timer and picks the new source up from the list.
 		PostSubscriptionsRearm (SUBSCRIPTION_RELOAD_DELAY);
@@ -5899,6 +5922,11 @@ namespace client
 		if (!IsValidSubscriptionURL (cleaned, error)) return false;
 		{
 			std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
+			if (!m_IsEnabled)
+			{
+				error = "address book unavailable";
+				return false;
+			}
 			auto it = std::find (m_SubscriptionURLs.begin (), m_SubscriptionURLs.end (), cleaned);
 			if (it == m_SubscriptionURLs.end ())
 			{
@@ -5915,7 +5943,7 @@ namespace client
 			if (m_ForcedRefreshURL == cleaned) m_ForcedRefreshURL.clear ();
 			RebuildSubscriptionsLocked ();
 		}
-		LogPrint (eLogInfo, "Addressbook: Removed subscription ", SubscriptionLabel (cleaned));
+		LogPrint (eLogInfo, "Addressbook: Removed subscription");
 		PostSubscriptionsRearm (SUBSCRIPTION_RELOAD_DELAY);
 		return true;
 	}
@@ -5940,10 +5968,10 @@ namespace client
 
 	void AddressBook::PostSubscriptionsRearm (std::chrono::seconds delay)
 	{
+		auto token = ReloadToken ();
+		if (!token || !token->load (std::memory_order_acquire)) return;
 		auto dest = i2p::client::context.GetSharedLocalDestination ();
 		if (!dest) return; // Start()/ResetTimers() read the persisted list instead
-		auto token = ReloadToken ();
-		if (!token) return;
 		auto admission = m_RearmAdmission;
 		auto & service = dest->GetService ();
 		boost::asio::post (service,
@@ -5958,6 +5986,26 @@ namespace client
 			});
 	}
 
+	AddressBook::UpdateWait AddressBook::NewSubscriptionWaitLocked ()
+	{
+		// cancel() cannot recall a success already queued on a stopped
+		// executor. Invalidate every prior wait, even within one Start().
+		m_SubscriptionWait = std::make_shared<const RearmAdmission::Wait> ();
+		return [admission = m_RearmAdmission, wait = m_SubscriptionWait] (const boost::system::error_code & ec)
+		{
+			std::lock_guard lock (admission->mutex);
+			auto * owner = admission->owner;
+			if (!owner) return;
+			{
+				std::lock_guard sources (owner->m_SubscriptionsMutex);
+				if (owner->m_SubscriptionWait != wait) return;
+				owner->m_SubscriptionWait.reset ();
+			}
+			if (ec) return;
+			owner->HandleSubscriptionsUpdateTimer (ec);
+		};
+	}
+
 	bool AddressBook::ArmSubscriptionsUpdateTimerLocked (std::chrono::seconds delay, boost::asio::io_context * service)
 	{
 		if (!m_ReloadAlive || !m_ReloadAlive->load (std::memory_order_relaxed)) return false;
@@ -5968,8 +6016,7 @@ namespace client
 		}
 		m_SubscriptionsUpdateTimer->cancel (); // a pending wait resumes as operation_aborted
 		m_SubscriptionsUpdateTimer->expires_after (delay);
-		m_SubscriptionsUpdateTimer->async_wait (
-			std::bind (&AddressBook::HandleSubscriptionsUpdateTimer, this, std::placeholders::_1));
+		m_SubscriptionsUpdateTimer->async_wait (NewSubscriptionWaitLocked ());
 		return true;
 	}
 
@@ -5993,47 +6040,56 @@ namespace client
 
 	void AddressBook::LoadLocal ()
 	{
-		if (!m_Storage) return;
-		AddressBookStorage::Addresses localAddresses;
-		m_Storage->LoadLocal (localAddresses);
-		for (const auto & it : localAddresses)
+		std::shared_ptr<AddressBookStorage> storage;
 		{
-			if (!it.second->IsIdentHash ()) continue; // skip blinded for now
-			auto dot = it.first.find ('.');
-			if (dot != std::string::npos)
+			std::lock_guard lock (m_AddressBookMutex);
+			storage = m_Storage;
+		}
+		if (!storage) return;
+		AddressBookStorage::Addresses localAddresses;
+		storage->LoadLocal (localAddresses);
+		for (const auto & [name, address] : localAddresses)
+		{
+			if (!address || !address->IsIdentHash ()) continue;
+			const auto dot = name.find ('.');
+			if (dot == std::string::npos) continue;
+			const auto domain = NormalizeHostName (std::string_view (name).substr (dot + 1));
+			auto owner = FindAddress (domain);
+			if (!owner || !owner->IsIdentHash ()) continue;
+			auto dest = context.FindLocalDestination (owner->identHash);
+			if (!dest) continue;
+			// Lookups and subscriptions may already change the domain
+			// while local records load. Commit only to the same book
+			// and binding, without holding its lock across storage I/O.
+			std::shared_ptr<AddressResolver> resolver;
+			std::lock_guard lock (m_AddressBookMutex);
+			if (storage != m_Storage) return;
+			const auto current = m_Addresses.find (domain);
+			if (current == m_Addresses.end () || current->second != owner) continue;
+			const auto existing = m_Resolvers.find (owner->identHash);
+			if (existing != m_Resolvers.end ())
+				resolver = existing->second;
+			else
 			{
-				auto domain = it.first.substr (dot + 1);
-				auto it1 = m_Addresses.find (domain); // find domain in our addressbook
-				if (it1 != m_Addresses.end () && it1->second->IsIdentHash ())
-				{
-					auto dest = context.FindLocalDestination (it1->second->identHash);
-					if (dest)
-					{
-						// address is ours
-						std::shared_ptr<AddressResolver> resolver;
-						auto it2 = m_Resolvers.find (it1->second->identHash);
-						if (it2 != m_Resolvers.end ())
-							resolver = it2->second; // resolver exists
-						else
-						{
-							// create new resolver
-							resolver = std::make_shared<AddressResolver> (dest);
-							m_Resolvers.insert (std::make_pair (it1->second->identHash, resolver));
-						}
-						resolver->AddAddress (it.first, it.second->identHash);
-					}
-				}
+				resolver = std::make_shared<AddressResolver> (dest);
+				if (!resolver->IsRegistered ()) continue;
+				m_Resolvers.emplace (owner->identHash, resolver);
 			}
+			resolver->AddAddress (name, address->identHash);
 		}
 	}
 
 	bool AddressBook::GetEtag (
 		const i2p::data::IdentHash & subscription, std::string & etag, std::string & lastModified)
 	{
-		if (m_Storage)
-			return m_Storage->GetEtag (subscription, etag, lastModified);
-		else
-			return false;
+		// A stale validator must never suppress a required bootstrap.
+		std::shared_ptr<AddressBookStorage> storage;
+		{
+			std::lock_guard lock (m_AddressBookMutex);
+			if (!m_IsLoaded) return false;
+			storage = m_Storage;
+		}
+		return storage && storage->GetEtag (subscription, etag, lastModified);
 	}
 
 	uint64_t AddressBook::GetSubscriptionUpdateIntervalSeconds () const
@@ -6305,11 +6361,8 @@ namespace client
 			// ResetTimers() on the administration thread; all writers share the
 			// subscription mutex.
 			std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
-			if (!m_ReloadAlive || !m_ReloadAlive->load (std::memory_order_relaxed)) return;
-			m_SubscriptionsUpdateTimer = std::make_unique<boost::asio::steady_timer> (dest->GetService ());
-			m_SubscriptionsUpdateTimer->expires_after (std::chrono::minutes (INITIAL_SUBSCRIPTION_UPDATE_TIMEOUT));
-			m_SubscriptionsUpdateTimer->async_wait (
-				std::bind (&AddressBook::HandleSubscriptionsUpdateTimer, this, std::placeholders::_1));
+			ArmSubscriptionsUpdateTimerLocked (
+				std::chrono::minutes (INITIAL_SUBSCRIPTION_UPDATE_TIMEOUT), &dest->GetService ());
 		}
 		else
 			LogPrint (eLogCritical, "Addressbook: Can't start subscriptions: missing shared local destination");
@@ -6318,6 +6371,7 @@ namespace client
 	void AddressBook::StopSubscriptions ()
 	{
 		std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
+		m_SubscriptionWait.reset ();
 		if (m_SubscriptionsUpdateTimer) m_SubscriptionsUpdateTimer->cancel ();
 	}
 
@@ -6327,29 +6381,27 @@ namespace client
 		return m_DownloadWorker && m_DownloadWorker->job && !m_DownloadWorker->job->IsFinished ();
 	}
 
-	void AddressBook::ReapFinishedSubscriptionDownload ()
+	void AddressBook::DownloadAdmission::Complete (AddressBookDownloadResult result,
+		const i2p::data::IdentHash & identity, const std::string & etag, const std::string & lastModified)
 	{
-		std::unique_ptr<SubscriptionDownloadWorker> finished;
-		{
-			std::lock_guard<std::mutex> guard (m_DownloadMutex);
-			if (m_DownloadWorker && m_DownloadWorker->job && m_DownloadWorker->job->IsFinished ())
-				finished = std::move (m_DownloadWorker);
-		}
-		if (finished && finished->thread.joinable ()) finished->thread.join ();
+		std::lock_guard lock (mutex);
+		if (owner && owner->m_IsEnabled) owner->DownloadComplete (result, identity, etag, lastModified);
 	}
 
 	bool AddressBook::StartSubscriptionDownload (const std::shared_ptr<AddressBookSubscription> & subscription)
 	{
 		if (!subscription) return false;
-		auto job = std::make_shared<AddressBookSubscriptionJob> (*this, subscription);
 		std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
-		if (!m_ReloadAlive || !m_ReloadAlive->load (std::memory_order_relaxed)) return false;
+		if (!m_DownloadAdmission || !m_ReloadAlive || !m_ReloadAlive->load (std::memory_order_relaxed)) return false;
 		std::lock_guard<std::mutex> download (m_DownloadMutex);
 		if (m_DownloadWorker)
 		{
 			if (!m_DownloadWorker->job || !m_DownloadWorker->job->IsFinished ()) return false;
+			// The prior worker released its owner. Leave its final stream
+			// cleanup to the worker instead of joining on the event loop.
 			m_DownloadWorker.reset ();
 		}
+		auto job = std::make_shared<AddressBookSubscriptionJob> (*this, subscription);
 		auto worker = std::make_unique<SubscriptionDownloadWorker> ();
 		worker->job = job;
 		try
@@ -6426,25 +6478,24 @@ namespace client
 		// miss is no longer trustworthy either.
 		m_NegativeCache.Clear ();
 		{
-			// ReloadConfig() runs on the daemon-owned administration thread
-			// while the timer handler and RearmSubscriptionsTimer() run on the
-			// shared destination's io_context. Serialize the pointer replacement
-			// and respect the shutdown token so a reload cannot resurrect a
-			// stopped subscription timer.
+			// Drain any callback using the previous destination before a
+			// replacement timer is published to its own executor.
+			std::lock_guard admission (m_RearmAdmission->mutex);
+			if (m_RearmAdmission->owner != this) return;
 			std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
+			// A posted re-arm on the old executor may already be queued.
+			auto token = std::make_shared<std::atomic<bool>> (true);
+			m_ReloadAlive->store (false, std::memory_order_release);
+			m_ReloadAlive = std::move (token);
+			m_SubscriptionWait.reset ();
 			if (m_SubscriptionsUpdateTimer)
 			{
 				m_SubscriptionsUpdateTimer->cancel ();
 				m_SubscriptionsUpdateTimer = nullptr;
-				if (dest && m_ReloadAlive && m_ReloadAlive->load (std::memory_order_relaxed))
-				{
-					m_SubscriptionsUpdateTimer = std::make_unique<boost::asio::steady_timer> (dest->GetService ());
-					m_SubscriptionsUpdateTimer->expires_after (
-						std::chrono::minutes (INITIAL_SUBSCRIPTION_UPDATE_TIMEOUT));
-					m_SubscriptionsUpdateTimer->async_wait (
-						std::bind (&AddressBook::HandleSubscriptionsUpdateTimer, this, std::placeholders::_1));
-				}
 			}
+			if (dest && (!m_Subscriptions.empty () || !m_IsLoaded))
+				ArmSubscriptionsUpdateTimerLocked (
+					std::chrono::minutes (INITIAL_SUBSCRIPTION_UPDATE_TIMEOUT), &dest->GetService ());
 		}
 		{
 			std::lock_guard<std::mutex> cache (m_CacheAdmission->mutex);
@@ -6469,7 +6520,6 @@ namespace client
 			LogPrint (eLogWarning, "Addressbook: Missing local destination, skip subscription update");
 			return;
 		}
-		ReapFinishedSubscriptionDownload ();
 		bool isDownloading = HasActiveSubscriptionDownload ();
 		// Copy the source list so a concurrent administration reload cannot
 		// invalidate the chosen object; the entry keeps it alive while the
@@ -6547,18 +6597,16 @@ namespace client
 
 	void AddressBook::StartLookups ()
 	{
-		m_LookupReceiver.Reset ();
-		{
-			std::lock_guard<std::mutex> lock (m_LookupAdmission->mutex);
-			m_LookupAdmission->owner = this;
-		}
+		StopLookups ();
 		auto dest = i2p::client::context.GetSharedLocalDestination ();
 		if (dest)
 		{
 			auto datagram = dest->GetDatagramDestination ();
 			if (!datagram) datagram = dest->CreateDatagramDestination ();
+			const auto keys = dest->GetPrivateKeysSnapshot ();
+			if (!datagram || !keys) return;
 			auto admission = m_LookupAdmission;
-			m_LookupReceiver = datagram->SetReceiver (
+			m_LookupReceiver = datagram->ClaimReceiver (
 				[admission] (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
 					const uint8_t * buf, size_t len, const i2p::util::Mapping *)
 				{
@@ -6583,12 +6631,29 @@ namespace client
 						});
 					book->HandleLookupResponse (from, fromPort, toPort, buf, len);
 				},
-				ADDRESS_RESPONSE_DATAGRAM_PORT);
+				ADDRESS_RESPONSE_DATAGRAM_PORT, 0);
+			if (!m_LookupReceiver)
+			{
+				LogPrint (eLogWarning, "Addressbook: Lookup response port unavailable");
+				return;
+			}
+			// A request needs a full sender identity. Never inherit
+			// Datagram3 from a different client of this destination.
+			std::lock_guard lock (admission->mutex);
+			admission->version = keys->IsOfflineSignature () ? i2p::datagram::eDatagramV2 : i2p::datagram::eDatagramV1;
+			admission->datagrams = datagram;
+			admission->owner = this;
 		}
 	}
 
 	void AddressBook::StopLookups ()
 	{
+		{
+			std::lock_guard lock (m_LookupAdmission->mutex);
+			m_LookupAdmission->owner = nullptr;
+			m_LookupAdmission->datagrams.reset ();
+			m_Lookups.Clear ();
+		}
 		// Reset deactivates the receiver even when it returns false inside a
 		// receiver callback; the admission gate below supplies the actual
 		// lifetime barrier for callbacks already admitted to the book.
@@ -6596,56 +6661,56 @@ namespace client
 		const bool fromOwnLookup = g_ActiveAddressBookLookupAdmission == m_LookupAdmission.get ();
 		{
 			std::unique_lock<std::mutex> lock (m_LookupAdmission->mutex);
-			m_LookupAdmission->owner = nullptr;
 			// The receiver callback admits itself under this gate and keeps
 			// the owner alive until it releases. Waiting here is a destruction
 			// barrier; it is skipped only for a reentrant call from the same
 			// book callback where waiting would deadlock on itself.
 			if (!fromOwnLookup) m_LookupAdmission->drained.wait (lock, [&] { return m_LookupAdmission->active == 0; });
 		}
-		m_Lookups.Clear ();
 	}
 
 	void AddressBook::LookupAddress (std::string_view address)
 	{
+		// The response may become an index row and a later tombstone.
+		// Do not send a resolver query for an unrepresentable name.
+		if (!IsValidDeletedPattern (address) || address.find ('*') != address.npos) return;
 		std::shared_ptr<const Address> addr;
 		auto dot = address.find ('.');
 		if (dot != std::string::npos) addr = FindAddress (address.substr (dot + 1));
 		if (!addr || !addr->IsIdentHash ()) // TODO:
 		{
-			LogPrint (eLogError, "Addressbook: Can't find domain for ", address);
+			LogPrint (eLogError, "Addressbook: Resolver domain not found");
 			return;
 		}
 
-		auto dest = i2p::client::context.GetSharedLocalDestination ();
-		if (dest)
+		// Insertion and retirement share a gate. The weak grant
+		// prevents a deferred send after the nonce is consumed.
+		std::shared_ptr<i2p::datagram::DatagramDestination> datagram;
+		i2p::datagram::DatagramVersion version;
+		i2p::datagram::DatagramDelivery delivery;
+		uint32_t nonce;
 		{
-			auto datagram = dest->GetDatagramDestination ();
-			if (datagram)
-			{
-				// The wire format stores the requested name length in a single
-				// byte, so refuse names that cannot be represented instead of
-				// silently truncating them.
-				if (address.length () > 255)
-				{
-					LogPrint (eLogError, "Addressbook: Lookup name is too long ", address.length ());
-					return;
-				}
-				uint32_t nonce;
-				if (RAND_bytes (reinterpret_cast<unsigned char *> (&nonce), sizeof (nonce)) != 1) return;
-				if (!m_Lookups.Insert (nonce, address, addr->identHash, i2p::util::GetMonotonicSeconds ())) return;
-				LogPrint (eLogDebug, "Addressbook: Lookup of ", address, " to ", addr->identHash.ToBase32 ());
-				// reserved (4) || nonce (4) || name length (1) || name
-				std::vector<uint8_t> buf (address.length () + 9, 0);
-				htobe32buf (buf.data () + 4, nonce);
-				buf[8] = static_cast<uint8_t> (address.length ());
-				memcpy (buf.data () + 9, address.data (), address.length ());
-				// SendDatagramTo has no span overload; pass the contiguous buffer
-				// explicitly. It copies the payload before buf is destroyed.
-				datagram->SendDatagramTo (buf.data (), buf.size (), addr->identHash, ADDRESS_RESPONSE_DATAGRAM_PORT,
-					ADDRESS_RESOLVER_DATAGRAM_PORT);
-			}
+			std::lock_guard lock (m_LookupAdmission->mutex);
+			if (m_LookupAdmission->owner != this) return;
+			datagram = m_LookupAdmission->datagrams.lock ();
+			if (!datagram || RAND_bytes (reinterpret_cast<unsigned char *> (&nonce), sizeof (nonce)) != 1) return;
+			version = m_LookupAdmission->version;
+			delivery.deadline = i2p::datagram::DatagramDelivery::Clock::now ()
+				+ std::chrono::seconds (detail::AddressLookupRequests::TIMEOUT_SECONDS);
+			if (!m_Lookups.Insert (nonce, address, addr->identHash, i2p::util::GetMonotonicSeconds (),
+					&delivery.cancellation.emplace ())) return;
 		}
+		auto rollback = i2p::modern::ScopeExit ([&] { m_Lookups.Cancel (nonce, *delivery.cancellation); });
+		auto current = context.GetSharedLocalDestination ();
+		if (!current || current->GetDatagramDestination () != datagram) return;
+		// reserved (4) || nonce (4) || name length (1) || name
+		std::vector<uint8_t> buf (address.length () + 9, 0);
+		htobe32buf (buf.data () + 4, nonce);
+		buf[8] = static_cast<uint8_t> (address.length ());
+		memcpy (buf.data () + 9, address.data (), address.length ());
+		if (datagram->SendDatagramTo (buf.data (), buf.size (), addr->identHash,
+				ADDRESS_RESPONSE_DATAGRAM_PORT, ADDRESS_RESOLVER_DATAGRAM_PORT, version, delivery))
+			rollback.dismiss ();
 	}
 
 	void AddressBook::HandleLookupResponse (
@@ -6658,7 +6723,7 @@ namespace client
 			return;
 		}
 		uint32_t nonce = bufbe32toh (buf + 4);
-		LogPrint (eLogDebug, "Addressbook: Lookup response received from ", from.GetIdentHash ().ToBase32 ());
+		LogPrint (eLogDebug, "Addressbook: Resolver reply received");
 		auto address = m_Lookups.Take (nonce, from.GetIdentHash (), i2p::util::GetMonotonicSeconds ());
 		if (address)
 		{
@@ -6670,14 +6735,14 @@ namespace client
 				// A successful lookup answers the recent miss.
 				m_NegativeCache.Erase (key);
 				if (IsDeletedHostLocked (key))
-					LogPrint (eLogInfo, "Addressbook: Ignoring blocked lookup response for ", *address);
+					LogPrint (eLogInfo, "Addressbook: Ignoring blocked lookup response");
 				else
 				{
 					if (m_Addresses.try_emplace (key, std::make_shared<Address> (hash)).second) m_SearchRevision = 0;
 				}
 			}
 			else
-				LogPrint (eLogInfo, "AddressBook: Lookup response: ", *address, " not found");
+				LogPrint (eLogInfo, "Addressbook: Lookup returned no address");
 		}
 	}
 
@@ -6719,22 +6784,27 @@ namespace client
 	AddressResolver::AddressResolver (std::shared_ptr<ClientDestination> destination)
 	{
 		m_State = std::make_shared<detail::AddressResolverState> ();
-		m_State->destination = destination;
 		if (destination)
 		{
 			auto datagram = destination->GetDatagramDestination ();
 			if (!datagram) datagram = destination->CreateDatagramDestination ();
+			const auto keys = destination->GetPrivateKeysSnapshot ();
+			if (!datagram || !keys) return;
 			auto state = m_State;
-			m_RequestReceiver = datagram->SetReceiver (
+			state->datagrams = datagram;
+			state->version = keys->IsOfflineSignature () ? i2p::datagram::eDatagramV2 : i2p::datagram::eDatagramV1;
+			m_RequestReceiver = datagram->ClaimReceiver (
 				[state] (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort, const uint8_t * buf,
 					size_t len, const i2p::util::Mapping *)
 				{ AddressResolver::HandleRequest (state, from, fromPort, toPort, buf, len); },
-				ADDRESS_RESOLVER_DATAGRAM_PORT);
+				ADDRESS_RESOLVER_DATAGRAM_PORT, 0);
+			if (!m_RequestReceiver) LogPrint (eLogWarning, "Addressbook: Resolver port unavailable");
 		}
 	}
 
 	AddressResolver::~AddressResolver ()
 	{
+		m_State->stopped.store (true, std::memory_order_release);
 		// The callback retains only shared state, never this resolver. Reset()
 		// returning false means it ran inside a receiver callback; that only
 		// deactivates the slot, and the in-flight invocation keeps the state
@@ -6745,9 +6815,9 @@ namespace client
 	void AddressResolver::HandleRequest (const std::shared_ptr<detail::AddressResolverState> & state,
 		const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len)
 	{
-		if (!state) return;
-		auto local = state->destination.lock ();
-		if (!local) return;
+		if (!state || !buf || state->stopped.load (std::memory_order_acquire)) return;
+		auto datagram = state->datagrams.lock ();
+		if (!datagram) return;
 		if (len < 9 || len < buf[8] + 9U)
 		{
 			LogPrint (eLogError, "Addressbook: Address request is too short ", len);
@@ -6785,8 +6855,12 @@ namespace client
 		else
 			memset (response + 8, 0, 32); // not found
 		memset (response + 40, 0, 4); // set expiration time to zero
-		if (auto datagram = local->GetDatagramDestination ())
-			datagram->SendDatagramTo (response, 44, from.GetIdentHash (), toPort, fromPort);
+		i2p::datagram::DatagramDelivery delivery;
+		delivery.cancellation = std::shared_ptr<std::atomic<bool>> (state, &state->stopped);
+		delivery.deadline = i2p::datagram::DatagramDelivery::Clock::now ()
+			+ std::chrono::seconds (detail::AddressLookupRequests::TIMEOUT_SECONDS);
+		datagram->SendDatagramTo (response, sizeof (response), from.GetIdentHash (), toPort, fromPort,
+			state->version, delivery);
 	}
 
 	void AddressResolver::AddAddress (const std::string & name, const i2p::data::IdentHash & ident)

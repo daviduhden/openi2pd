@@ -60,12 +60,15 @@ namespace client
 			i2p::data::IdentHash identity;
 			uint16_t port;
 			Clock::time_point expires;
+			std::shared_ptr<std::atomic<bool>> canceled = std::make_shared<std::atomic<bool>> (false);
 		};
 		/// Process one signed subscribe (0) or unsubscribe (1) byte.
 		bool Apply (
 			const i2p::data::IdentHash & peer, uint16_t port, std::span<const uint8_t> data, Clock::time_point now);
 		/// Borrow live entries through the next mutation only.
 		std::span<const Peer> Live (Clock::time_point now);
+		/// Revoke all pending deliveries before closing the producer.
+		void Retire ();
 		/// Charge all intended copies against the same one-second
 		/// payload and packet quotas, or refuse the entire fanout.
 		bool Charge (size_t bytes, size_t copies, Clock::time_point now);
@@ -119,6 +122,9 @@ namespace client
 	struct UDPPeriodicAdmission
 	{
 		std::atomic<bool> stopRequested { false };
+		// Registration can expose callbacks before startup succeeds.
+		// Open both receivers together after the last fallible step.
+		std::atomic<bool> ready { false };
 		std::mutex mutex;
 		std::array<std::shared_ptr<const uint8_t>, 2> waits;
 		boost::system::error_code cancellationError;
@@ -155,6 +161,7 @@ namespace client
 			std::lock_guard lock (state->mutex);
 			if (state->stopRequested.load () || state->waits[index] != wait) return;
 			state->waits[index].reset ();
+			if (!state->ready.load ()) return;
 			if (!error) action (*retained, error);
 		};
 		admission->waits[index] = std::move (wait);
@@ -162,10 +169,10 @@ namespace client
 	}
 
 	/// Check elapsed keepalive time without adding to a timestamp.
-	/// Widen seconds before conversion; backward clock steps are not due.
+	/// Widen seconds before conversion. Zero disables keepalives.
 	inline constexpr bool UDPKeepAliveDue (uint64_t nowMs, uint64_t lastMs, uint32_t intervalSeconds)
 	{
-		return nowMs > lastMs && nowMs - lastMs > static_cast<uint64_t> (intervalSeconds) * 1000;
+		return intervalSeconds && nowMs >= lastMs && nowMs - lastMs >= static_cast<uint64_t> (intervalSeconds) * 1000;
 	}
 
 	/* 2 minute timeout for udp sessions */
@@ -202,36 +209,29 @@ namespace client
 	const size_t I2P_UDP_SOCKET_BUFFER_SIZE = 4 * 1024 * 1024;
 #endif
 
-	// Reliability state of one datagram conversation. Both tunnel
-	// directions share it: the client tunnel keeps one per local UDP
-	// conversation, the server tunnel one per (from port, to port) pair.
+	// Each connection is bound to the full identity and both ports.
+	// An ACK or timeout on one pair cannot release a different pair.
 	//
-	// The send side numbers repliable datagrams from 1 and keeps them in
-	// one ascending unacknowledged list. That list is the window: a full
-	// list stops new sends instead of dropping the oldest entry, and the
-	// window is a configured value clamped to 500..8192. RTT samples feed
-	// an RFC 6298 style estimator; the retransmission timeout is `srtt +
-	// 4*rttvar` and is clamped between the minimum ack timeout and the
-	// maximum unacked time. Ack, receive, send and timeout are the only
-	// state transitions; keep them together and keep them on the owning
-	// service thread.
+	// Number admitted packets from 1, skipping zero at wrap. Retain
+	// requests in send order so a cumulative ACK can cover a wrap.
+	// RTT samples feed an RFC 6298 style estimator. Every timestamp
+	// below uses monotonic milliseconds on the owning service thread.
 	//
 	// Socket handlers retain their connection while queued. ACK waits use
 	// weak ownership to avoid destination retention by an undrained loop.
 	struct UDPConnection : public std::enable_shared_from_this<UDPConnection>
 	{
 		std::shared_ptr<i2p::datagram::DatagramDestination> m_Destination;
-		std::weak_ptr<i2p::datagram::DatagramSession> m_LastDatagramSession;
+		const uint16_t LocalPort, RemotePort;
 		uint64_t m_LastRepliableDatagramTime; // milliseconds
 		i2p::data::IdentHash Identity;
-		// The resolver publishes Identity once per drained run.
-		std::atomic<bool> isIdentity { false };
+		bool isIdentity = false;
+		std::shared_ptr<const i2p::data::LeaseSet> m_BlindedPeer;
 		uint32_t m_NextSendPacketNum = 1, m_LastReceivedPacketNum = 0;
-		std::list<std::pair<uint32_t, uint64_t>>
-			m_UnackedDatagrams; // list of sent but not acked repliable datagrams(seqn, timestamp) in ascending order
+		std::list<std::pair<uint32_t, uint64_t>> m_UnackedDatagrams;
 		uint64_t m_RTT = 0, m_RTTVar = 0; // milliseconds, smoothed
 		uint64_t m_MinRTT = 0, m_MinRTTCandidate = 0, m_MinRTTUpdateTime = 0; // path delay, without queueing
-		uint64_t m_LastReceivedTime = 0; // milliseconds, any datagram from the peer
+		uint64_t m_LastReceivedTime = 0; // silence starts at first send
 		uint64_t m_SendRateUpdateTime = 0, m_SendRateMaxTime = 0; // milliseconds
 		uint32_t m_NumSentSinceRateUpdate = 0, m_SendRate = 0; // datagrams per second
 		size_t m_MaxWindow = I2P_UDP_MIN_MAX_NUM_UNACKED_DATAGRAMS;
@@ -247,9 +247,12 @@ namespace client
 		/** Construct service-bound state; ACK waits require shared ownership.
 		 * The owning service serializes other connection state transitions.
 		 */
-		UDPConnection (
-			boost::asio::io_context & service, std::shared_ptr<i2p::datagram::DatagramDestination> destination)
-			: m_Destination (destination)
+		UDPConnection (boost::asio::io_context & service,
+			std::shared_ptr<i2p::datagram::DatagramDestination> destination, uint16_t localPort = 0,
+			uint16_t remotePort = 0)
+			: m_Destination (std::move (destination))
+			, LocalPort (localPort)
+			, RemotePort (remotePort)
 			, m_LastRepliableDatagramTime (0)
 			, m_AckTimer (service) { };
 		void SetIdentity (const i2p::data::IdentHash & ident)
@@ -263,19 +266,25 @@ namespace client
 		virtual void Start ();
 		virtual void Stop ();
 
-		/// Remove @a seqn from the unacknowledged list and sample its RTT.
-		/// The first ack also ends the "first packet" state that suppresses
-		/// sending while an unconfirmed session is still being probed.
+		/// Release requests through a matching packet or probe. Reject
+		/// unknown, expired and out-of-window acknowledgments.
 		void Acked (uint32_t seqn);
-		/// Arm the single outstanding ack timer; @a seqn is the datagram
-		/// being timed and only one timer runs at a time. The deadline is the
-		/// current RTO shifted by the consecutive-timeout count and capped by
-		/// the maximum unacked time. On expiry it counts the timeout and
-		/// probes the peer with an ack-request flag; the shared routing path
-		/// (and the lease set) is reset only after several consecutive
-		/// timeouts and actual silence, because timeouts also happen under
-		/// congestion. Each wait has distinct revocable authority; Stop
-		/// waits for admitted actions; cancellation retires queued success.
+		/// Queue a payload for this port pair on the service thread.
+		/// True means local admission, without a delivery guarantee.
+		/// Client bursts use signed requests for version 1 and
+		/// await the first ACK for version 3. The caller flushes the
+		/// batch. An idle keepalive never starts an ACK exchange.
+		bool SendPacket (const std::shared_ptr<i2p::datagram::DatagramSession> & session,
+			std::span<const uint8_t> payload, i2p::datagram::DatagramVersion version, uint64_t now,
+			bool fromClient, bool keepAlive = false);
+		/// Process optional control fields only after authenticating
+		/// the sender and checking the port pair. Borrows options.
+		void ReceiveControl (const i2p::util::Mapping * options, i2p::datagram::DatagramVersion version);
+		/// Arm one wait for @a seqn, or zero for a probe. Back off
+		/// from the first-packet interval until RTT samples arrive.
+		/// On timeout probe only if real data is still outstanding.
+		/// Reset routing after repeated timeouts and peer silence.
+		/// Stop drains admitted actions and revokes queued success.
 		void ScheduleAckTimer (uint32_t seqn);
 		/// Revoke an ACK wait before resetting connection state.
 		void CancelAckTimer ();
@@ -296,16 +305,15 @@ namespace client
 		uint64_t GetWindowProbeInterval () const;
 		size_t GetMaxNumUnackedDatagrams () const;
 		bool IsWindowFull () const;
-		/// Drop unacknowledged entries older than the maximum unacked time.
-		/// The list stays ascending, so this removes a prefix and never
-		/// reorders it.
+		/// Drop expired requests in send order and revoke the timer
+		/// when no data remains.
 		void ExpireUnackedDatagrams (uint64_t ts);
+		/// Discard ACK authority when this route changes framing.
+		void ResetWindow ();
 
-		/// Current datagram session of this conversation, resolving it from
-		/// the destination on first use and caching a weak reference
-		/// afterwards. Returns `nullptr` while the remote identity is unknown
-		/// or the session is gone; callers must handle that instead of
-		/// assuming a live path.
+		/// Request a current send session. Missing identity, a stopped
+		/// destination or capacity pressure can leave this null.
+		/// A status query must use FindSession to avoid creating state.
 		std::shared_ptr<i2p::datagram::DatagramSession> GetDatagramSession ();
 
 	protected:
@@ -329,19 +337,32 @@ namespace client
 		virtual void HandleAckTimeout ();
 
 	private:
+		friend struct UDPPeriodicTestAccess;
+		void AdvanceSequence ();
+		void ResetWindowLocked ();
+		void PopRequestLocked ();
+		void RevokeProbeLocked () noexcept;
+		void ExpireUnackedDatagramsLocked (uint64_t now);
+		void ProbeLocked (uint64_t now);
 		void ScheduleAckTimerLocked (uint32_t seqn);
 		void CancelAckTimerLocked () noexcept;
+		uint32_t m_ProbeSequence = 0, m_ProbeThrough = 0;
+		// Completing the covered data cancels a deferred probe.
+		// Newer payloads may still need the same destination lookup.
+		std::shared_ptr<std::atomic<bool>> m_ProbeCanceled;
+		// Deferred delivery on a shared destination must never
+		// outlive the route or a change in its framing.
+		std::shared_ptr<std::atomic<bool>> m_Canceled = std::make_shared<std::atomic<bool>> (false);
 	};
 
 	struct UDPSession : public UDPConnection // for server side
 	{
 		boost::asio::ip::udp::socket IPSocket;
 		boost::asio::ip::udp::endpoint FromEndpoint;
-		boost::asio::ip::udp::endpoint SendEndpoint;
-		uint64_t LastActivity; // milliseconds
-
-		uint16_t LocalPort;
-		uint16_t RemotePort;
+		const boost::asio::ip::udp::endpoint SendEndpoint;
+		const boost::asio::ip::udp::endpoint BoundEndpoint;
+		std::atomic<uint64_t> LastActivity; // milliseconds
+		i2p::datagram::DatagramVersion replyVersion = i2p::datagram::eDatagramV1;
 
 		uint8_t m_Buffer[I2P_UDP_MAX_MTU];
 
@@ -355,6 +376,8 @@ namespace client
 		void Stop () override;
 		void HandleReceived (const boost::system::error_code & ecode, std::size_t len);
 		void Receive ();
+		/// A successful unbound RAW delivery cannot renew the route.
+		bool Forward (std::span<const uint8_t> payload, bool bound = true);
 
 	private:
 		void ReceiveLocked ();
@@ -388,7 +411,7 @@ namespace client
 		/* client's udp endpoint */
 		boost::asio::ip::udp::endpoint RemoteEndpoint;
 		/* how long has this conversation been idle in ms */
-		uint64_t idle;
+		uint64_t idle = 0;
 	};
 
 	typedef std::shared_ptr<UDPSession> UDPSessionPtr;
@@ -396,7 +419,7 @@ namespace client
 	/// Server-side datagram tunnel: many I2P senders to one local UDP
 	/// service.
 	///
-	/// Each conversation is keyed by its `(from port, to port)` pair and
+	/// Each conversation is keyed by its identity and both ports. It
 	/// owns a local UDP socket, so two destinations using the same port
 	/// pair cannot share state. One receiver token is registered for
 	/// repliable datagrams and one for raw datagrams, and both are
@@ -437,7 +460,7 @@ namespace client
 		boost::system::error_code GetPeriodicCancellationError () const;
 
 		/// Called by the serialized daemon lifecycle owner.
-		bool IsRunning () const { return m_IsStarted; }
+		bool IsRunning () const { return m_IsStarted && !m_StartCleanupFailed && m_PeriodicAdmission->ready.load (); }
 		const char * GetName () const { return m_Name.c_str (); }
 		/// Snapshot under the daemon lifecycle lock. Each Start
 		/// reserves a fresh generation before opening any slot.
@@ -456,14 +479,16 @@ namespace client
 		void RetirePeriodicTimers () noexcept;
 		void StartImpl (void (*checkpoint) ());
 
-		void HandleRecvFromI2P (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
+		void HandleRecvFromI2P (const i2p::data::IdentityEx & from, uint8_t protocol, uint16_t fromPort, uint16_t toPort,
 			const uint8_t * buf, size_t len, const i2p::util::Mapping * options);
-		void HandleRecvFromI2PRaw (
-			uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len);
+		void HandleRecvFromI2PRaw (const i2p::data::IdentHash * peer, uint8_t protocol, uint16_t fromPort,
+			uint16_t toPort, const uint8_t * buf, size_t len);
 		UDPSessionPtr ObtainUDPSession (const i2p::data::IdentityEx & from, uint16_t localPort, uint16_t remotePort);
+		UDPSessionPtr FindSessionLocked (
+			const i2p::data::IdentHash * peer, uint16_t fromPort, uint16_t toPort) const;
 		uint32_t GetSessionIndex (uint16_t fromPort, uint16_t toPort) const
 		{
-			return ((uint32_t)fromPort << 16) + toPort;
+			return (static_cast<uint32_t> (fromPort) << 16) | toPort;
 		}
 
 		void ScheduleStatsTimer ();
@@ -477,9 +502,10 @@ namespace client
 		boost::asio::ip::address m_LocalAddress;
 		boost::asio::ip::udp::endpoint m_RemoteEndpoint;
 		std::mutex m_SessionsMutex;
-		std::unordered_map<uint32_t, UDPSessionPtr> m_Sessions; // (from port, to port)->session
+		// RAW has no embedded source identity. Preserve every owner of
+		// the pair so a missing session binding cannot select one at random.
+		std::unordered_multimap<uint32_t, UDPSessionPtr> m_Sessions;
 		std::shared_ptr<i2p::client::ClientDestination> m_LocalDest;
-		UDPSessionPtr m_LastSession;
 		uint16_t m_inPort;
 		bool m_Gzip;
 		bool m_StartCleanupFailed = false;
@@ -504,12 +530,12 @@ namespace client
 	/// tokens before clearing sessions. The destination name resolves
 	/// on a dedicated thread that Stop() joins, because resolution may
 	/// block; the thread observes m_cancel_resolve and must exit before
-	/// the socket and receivers are gone.
+	/// the tunnel object is destroyed.
 	///
-	/// The datagram version (and gzip framing) is fixed at construction
-	/// and applies to every send of this tunnel; it is never inferred per
-	/// datagram.
-	class I2PUDPClientTunnel : public UDPConnection
+	/// Each local port has its own ACK window and probe timer. Request
+	/// the configured version on every repliable send, including on a
+	/// shared destination created with a different default.
+	class I2PUDPClientTunnel : public std::enable_shared_from_this<I2PUDPClientTunnel>
 	{
 	public:
 		I2PUDPClientTunnel (std::string_view name, std::string_view remoteDest,
@@ -524,13 +550,13 @@ namespace client
 		/// resources; a shared destination's startup is not rolled back.
 		/// Unexpected cleanup failure preserves the startup exception and
 		/// requires Stop to complete before retry.
-		void Start () override;
-		void Stop () override;
+		void Start ();
+		void Stop ();
 		/// Query on the service or while quiescent, outside timer actions.
 		boost::system::error_code GetPeriodicCancellationError () const;
 
 		/// Called by the serialized daemon lifecycle owner.
-		bool IsRunning () const { return m_IsStarted; }
+		bool IsRunning () const { return m_IsStarted && !m_StartCleanupFailed && m_PeriodicAdmission->ready.load (); }
 		const char * GetName () const { return m_Name.c_str (); }
 		std::vector<std::shared_ptr<DatagramSessionInfo>> GetSessions ();
 
@@ -554,6 +580,7 @@ namespace client
 
 		void ExpireStale (const uint64_t delta = I2P_UDP_SESSION_TIMEOUT);
 		void SetKeepAliveInterval (uint32_t keepAliveInterval);
+		void SetMaxWindow (size_t w) { m_MaxWindow = w; }
 
 	private:
 		friend struct UDPPeriodicTestAccess;
@@ -562,7 +589,26 @@ namespace client
 		void RetirePeriodicTimers () noexcept;
 		void StartImpl (void (*checkpoint) ());
 
-		typedef std::pair<boost::asio::ip::udp::endpoint, uint64_t> UDPConvo;
+		struct UDPConvo : UDPConnection
+		{
+			UDPConvo (I2PUDPClientTunnel & owner, const boost::asio::ip::udp::endpoint & sender)
+				: UDPConnection (owner.m_LocalDest->GetService (), owner.m_Destination, sender.port (), owner.RemotePort)
+				, endpoint (sender)
+			{
+				SetIdentity (owner.Identity);
+				m_BlindedPeer = owner.m_BlindedPeer;
+				SetMaxWindow (owner.m_MaxWindow);
+			}
+			const boost::asio::ip::udp::endpoint endpoint;
+			uint64_t lastActivity = 0;
+		};
+		// Only the serialized receive path publishes new routes.
+		std::shared_ptr<UDPConvo> SelectLocal (const boost::asio::ip::udp::endpoint & sender, uint64_t now);
+		void TrackLocal (const std::shared_ptr<UDPConvo> & route, uint64_t now);
+		bool ExpiredLocked (const UDPConvo & route, uint64_t now, uint64_t delta) const;
+		std::shared_ptr<UDPConvo> FindConversation (
+			const i2p::data::IdentHash * peer, uint16_t fromPort, uint16_t toPort);
+		void Deliver (const std::shared_ptr<UDPConvo> & conversation, std::span<const uint8_t> payload, bool bound);
 		void RecvFromLocal ();
 		struct LocalReceive
 		{
@@ -573,13 +619,20 @@ namespace client
 			const std::shared_ptr<LocalReceive> & receive);
 		// Only real receive completions may drain the socket or rearm it.
 		void ForwardLocalDatagram (
-			std::span<uint8_t> buffer, size_t transferred, boost::asio::ip::udp::endpoint sender, bool drainLocal);
+			std::span<uint8_t> buffer, size_t transferred, boost::asio::ip::udp::endpoint sender);
 		void SendKeepAlive ();
-		void HandleRecvFromI2P (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
+		void SendKeepAliveAt (uint64_t now);
+		void HandleRecvFromI2P (const i2p::data::IdentityEx & from, uint8_t protocol, uint16_t fromPort, uint16_t toPort,
 			const uint8_t * buf, size_t len, const i2p::util::Mapping * options);
-		void HandleRecvFromI2PRaw (
-			uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len);
-		void TryResolving ();
+		void HandleRecvFromI2PRaw (const i2p::data::IdentHash * peer, uint8_t protocol, uint16_t fromPort,
+			uint16_t toPort, const uint8_t * buf, size_t len);
+		struct BlindedQuery;
+		void TryResolving () noexcept;
+		void ResolveTarget ();
+		std::shared_ptr<const i2p::data::LeaseSet> ResolveBlinded (
+			const std::shared_ptr<const i2p::data::BlindedPublicKey> & target);
+		bool AcceptBlindedReply (const LeaseSetDestination::BlindedLookup & lookup, bool suppliedAuth,
+			const std::shared_ptr<const i2p::data::LeaseSet> & reply) const;
 
 		void ScheduleKeepAliveTimer ();
 		void HandleKeepAliveTimer (const boost::system::error_code & ecode);
@@ -593,16 +646,24 @@ namespace client
 		std::unordered_map<uint16_t, std::shared_ptr<UDPConvo>> m_Sessions; // maps i2p port -> local udp convo
 		const std::string m_RemoteDest;
 		std::shared_ptr<i2p::client::ClientDestination> m_LocalDest;
+		std::shared_ptr<i2p::datagram::DatagramDestination> m_Destination;
+		// Resolver publication and retirement share m_SessionsMutex.
+		i2p::data::IdentHash Identity;
+		std::shared_ptr<const i2p::data::LeaseSet> m_BlindedPeer;
+		std::atomic<bool> isIdentity { false };
+		size_t m_MaxWindow = I2P_UDP_MIN_MAX_NUM_UNACKED_DATAGRAMS;
 		const boost::asio::ip::udp::endpoint m_LocalEndpoint;
+		boost::asio::ip::udp::endpoint m_BoundEndpoint;
 		std::optional<std::thread> m_ResolveThread;
 		std::unique_ptr<boost::asio::ip::udp::socket> m_LocalSocket;
 		// Access under periodic admission, or during quiescent startup.
 		// Each operation owns its outputs until its completion is released.
 		std::shared_ptr<LocalReceive> m_LocalReceive;
-		uint16_t RemotePort, m_LastPort;
+		const uint16_t RemotePort;
 		std::atomic<bool> m_cancel_resolve;
 		std::mutex m_ResolveMutex;
 		std::condition_variable m_ResolveWake;
+		std::shared_ptr<BlindedQuery> m_ResolveQuery;
 		bool m_Gzip;
 		bool m_StartCleanupFailed = false;
 		bool m_IsStarted = false; // see the comment in I2PUDPServerTunnel

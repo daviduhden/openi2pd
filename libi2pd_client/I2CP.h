@@ -62,7 +62,6 @@ namespace client
 	const uint64_t I2CP_LEASESET_REFRESH_MARGIN_MS = 2 * 60 * 1000;
 	const int I2CP_DESTINATION_READINESS_CHECK_INTERVAL = 5; // in seconds
 	const int I2CP_SESSION_ACK_REQUEST_INTERVAL = 12100; // in milliseconds
-	const int I2CP_RATCHETS_RESPONSE_TIMEOUT = 1000; // in milliseconds
 	// Per-message delivery correlation. One session may have at most this
 	// many unsettled messages; each entry has one bounded timer and is
 	// removed on ACK, timeout, stop or destruction.
@@ -467,7 +466,9 @@ namespace client
 	I2CPBlindingInfoResult ParseI2CPBlindingInfoMessage (
 		const uint8_t * buf, size_t len, I2CPBlindingInfo & info, std::string & error);
 
-	// Bounded, mutex-guarded registry. Records are keyed by the unblinded
+	// Bounded, mutex-guarded shared registry. Authenticated connections
+	// register separately and share only with their own subsessions.
+	// Shared records are keyed by the unblinded
 	// signing key (ClientMessageEventListener.handleBlindingInfo keeps the
 	// same association in the router's netDb) and expire at the announced
 	// time. Every read prunes expired records.
@@ -518,22 +519,20 @@ namespace client
 
 		void Start () override;
 		void Stop () override;
+		bool MatchesLeaseSetPolicy (const i2p::util::Mapping & params, bool reconfigure = false) const override;
 
 		void SetEncryptionPrivateKey (i2p::data::CryptoKeyType keyType, const uint8_t * key, size_t keyLen = 0);
 		void SetECIESx25519EncryptionPrivateKey (
 			i2p::data::CryptoKeyType keyType, const uint8_t * key, size_t keyLen = 0);
-		// Derives the public key of a staged private key without installing
-		// it and reports whether the LeaseSet2 advertises exactly that key.
-		// Types whose public key cannot be re-derived from the stored scalar
-		// (ElGamal, P-256) return "not verifiable" so the caller can keep the
-		// install-time check for them instead of rejecting a valid set.
+		// Verify the advertised public/private pair without installation.
+		// The output flag distinguishes unsupported encryption types from
+		// malformed or mismatched keys of a supported type.
 		bool IsAdvertisedEncryptionKey (i2p::data::CryptoKeyType keyType, const uint8_t * key, size_t keyLen,
 			const i2p::data::LeaseSet2 & ls, bool & verifiable) const;
 		// Construct one validated encryption key without mutating the
 		// destination. Returns null for unsupported types, bad lengths,
-		// zero material or a decryptor/provider failure. ECIES/ML-KEM types
-		// require provider support; legacy ElGamal/P-256 require a nonzero
-		// scalar and a usable decryptor.
+		// zero material or a decryptor/provider failure. An ElGamal key
+		// still needs the signed public section before installation.
 		std::shared_ptr<i2p::crypto::LocalEncryptionKey> PrepareEncryptionPrivateKey (
 			i2p::data::CryptoKeyType keyType, const uint8_t * key, size_t keyLen) const;
 		// Install a complete set of prepared keys under one map lock. Every
@@ -547,7 +546,7 @@ namespace client
 		// runs on a separate thread. A nonzero @a requestGeneration must
 		// match the active pending request generation; it settles that
 		// request exactly once. Zero is only a direct/untracked client
-		// publication while no request is pending; stale or repeated
+		// publication before the first request. Stale or repeated
 		// generations never overwrite the active request or installed set.
 		void LeaseSetCreated (const uint8_t * buf, size_t len, uint64_t expiration = 0, uint64_t requestGeneration = 0);
 		void LeaseSet2Created (uint8_t storeType, const uint8_t * buf, size_t len, uint64_t expiration = 0,
@@ -587,15 +586,16 @@ namespace client
 		bool Decrypt (
 			const uint8_t * encrypted, uint8_t * data, i2p::data::CryptoKeyType preferredCrypto) const override;
 		bool SupportsEncryptionType (i2p::data::CryptoKeyType keyType) const override;
-		const uint8_t * GetEncryptionPublicKey (i2p::data::CryptoKeyType keyType) const override; // for 4 only
+		/// Thread-local snapshot valid until the next successful query.
+		const uint8_t * GetEncryptionPublicKey (i2p::data::CryptoKeyType keyType) const override;
 		std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return m_Identity; };
 
 	protected:
 		// GarlicDestination
 		i2p::data::CryptoKeyType GetRatchetsHighestCryptoType () const override;
-		void ScheduleSessionResponseTimer (
-			std::shared_ptr<i2p::garlic::ECIESX25519AEADRatchetSession> session) override;
 		// LeaseSetDestination
+		void SendRatchetResponse (std::shared_ptr<I2NPMessage> garlic,
+			std::shared_ptr<i2p::tunnel::OutboundTunnel> tunnel, std::shared_ptr<const i2p::data::Lease> lease) override;
 		void CleanupDestination () override;
 		i2p::data::CryptoKeyType GetPreferredCryptoType () const override;
 		// I2CP
@@ -657,15 +657,19 @@ namespace client
 			bool sent = false;
 		};
 		LookupCompletion MakeSendCompletion (std::shared_ptr<I2NPMessage> msg, const i2p::data::IdentHash & ident,
-			uint32_t nonce, I2CPSendPolicy policy = { }, uint32_t deliveryToken = 0);
+			uint32_t nonce, I2CPSendPolicy policy = { }, uint32_t deliveryToken = 0,
+			std::optional<i2p::data::IdentHash> requestedStoreKey = std::nullopt, bool fromCache = false,
+			BlindedReplyCheck check = { });
 		void SendMsgToTracked (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident, uint32_t nonce,
-			std::shared_ptr<const i2p::data::BlindedPublicKey> blinded, SecureBytes && secret, I2CPSendPolicy policy,
-			uint32_t deliveryToken);
+			const BlindedLookup & lookup, SecureBytes && secret, I2CPSendPolicy policy, uint32_t deliveryToken);
+		std::shared_ptr<i2p::data::LeaseSet> FindSendLeaseSet (
+			const i2p::data::IdentHash & ident, const BlindedLookup & lookup, const SecureBytes & secret);
 		I2CPMessageStatus SendMsg (std::shared_ptr<I2NPMessage> msg, std::shared_ptr<const i2p::data::LeaseSet> remote,
-			I2CPSendPolicy policy, uint32_t deliveryToken = 0);
+			I2CPSendPolicy policy, uint32_t deliveryToken, std::optional<i2p::data::IdentHash> cacheKey);
 		I2CPMessageStatus SendMsgTracked (const uint8_t * payload, size_t len,
 			std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession, I2CPSendPolicy policy,
-			uint32_t deliveryToken);
+			uint32_t deliveryToken, std::shared_ptr<const i2p::data::LeaseSet> record = nullptr,
+			std::optional<i2p::data::IdentHash> cacheKey = std::nullopt);
 		bool SendMsg (std::shared_ptr<I2NPMessage> garlic, std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel,
 			std::shared_ptr<const i2p::data::Lease> remoteLease, I2CPSendPolicy policy = { });
 		std::optional<I2CPMessageStatus> CheckLocalSendFailure (bool requireAcknowledgement) const;
@@ -690,8 +694,15 @@ namespace client
 			bool isLeaseSet2, LeaseSetLeaseSnapshot & snapshot, uint64_t currentEarliest, uint64_t nowMilliseconds);
 		static std::chrono::seconds GetLeaseSetRetryDelay (uint32_t consecutiveFailures);
 		uint64_t GetActiveLeaseSetRequestGeneration () const;
-		bool AcquireLeaseSetCompletion (uint64_t requestGeneration, uint64_t & fallbackExpiration);
-		bool CommitLeaseSetCompletion (uint64_t requestGeneration);
+		using PreparedLeaseKeys = std::vector<std::shared_ptr<i2p::crypto::LocalEncryptionKey>>;
+		static bool ValidPreparedKeys (const PreparedLeaseKeys & keys);
+		bool IsCurrentLeaseSetRequestLocked (uint64_t requestGeneration) const;
+		std::shared_ptr<i2p::data::LocalLeaseSet> PrepareLeaseSet2 (
+			uint8_t storeType, const uint8_t * buf, size_t len) const;
+		void PublishLeaseSet (std::shared_ptr<i2p::data::LocalLeaseSet> leaseSet, uint64_t expiration,
+			uint64_t requestGeneration, PreparedLeaseKeys keys);
+		void CommitLeaseSetCompletion (const std::shared_ptr<const i2p::data::LocalLeaseSet> & leaseSet,
+			uint64_t requestGeneration, const PreparedLeaseKeys & keys, const std::shared_ptr<const void> & run);
 		void HandleLeaseSetRequestTimeout (uint64_t generation);
 		void ArmLeaseSetRetryTimer (std::chrono::seconds delay);
 		void HandleLeaseSetRetryTimer (uint64_t serial);
@@ -727,9 +738,8 @@ namespace client
 		uint32_t m_ConsecutiveLeaseSetFailures = 0;
 		uint64_t m_LeaseSetRetrySerial = 0;
 		bool m_LeaseSetRetryArmed = false;
-		// First selectable type of i2cp.leaseSetEncType (Java publication
-		// order).
-		i2p::data::CryptoKeyType m_ConfiguredPreferredCryptoType = 0;
+		// The enabled types and publication preference belong to this session.
+		LeaseSetEncryptionTypes m_ConfiguredEncryption;
 		boost::asio::steady_timer m_LeaseSetCreationTimer, m_LeaseSetRetryTimer, m_ReadinessCheckTimer;
 		// Pending I2CP message reliability. Entries are keyed by CSPRNG
 		// token for ACK routing and indexed by (owner generation, nonce)
@@ -848,8 +858,8 @@ namespace client
 		// `sessionID` defaults to this session's identifier; a BAD_SESSION
 		// status echoes the identifier the client used instead.
 		void SendMessageStatusMessage (uint32_t nonce, I2CPMessageStatus status, uint16_t sessionID = 0xFFFF);
-		void AddRoutingSession (
-			const i2p::data::IdentHash & identHash, std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession);
+		void AddRoutingSession (const std::shared_ptr<const i2p::data::LeaseSet> & record,
+			std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession);
 		void CleanupRoutingSessions ();
 		// Connection-shared GetDate client version. Child sessions
 		// borrow the primary state pointer. Values are capped at
@@ -878,6 +888,7 @@ namespace client
 
 	private:
 		friend struct LeaseSetLookupTestAccess;
+		friend class I2CPDestination;
 		// Pin for session operations without holding the destination lock
 		// across destination calls. Stop may detach the owner.
 		std::shared_ptr<I2CPDestination> PinDestination () const
@@ -961,8 +972,13 @@ namespace client
 		mutable std::mutex m_DestinationMutex;
 		std::shared_ptr<I2CPDestination> m_Destination;
 		std::mutex m_RoutingSessionsMutex;
-		std::unordered_map<i2p::data::IdentHash, std::shared_ptr<i2p::garlic::GarlicRoutingSession>>
-			m_RoutingSessions; // destination ident hash -> session
+		struct CachedRoutingSession
+		{
+			std::shared_ptr<i2p::garlic::GarlicRoutingSession> session;
+			// Cache eviction or a new signed record invalidates this binding.
+			std::weak_ptr<const i2p::data::LeaseSet> record;
+		};
+		std::unordered_map<i2p::data::IdentHash, CachedRoutingSession> m_RoutingSessions;
 		std::atomic<uint16_t> m_SessionID;
 		std::atomic<bool> m_IsSendAccepted;
 		std::atomic<bool> m_Terminated { false };

@@ -734,6 +734,7 @@ namespace client
 
 	void I2PTunnelConnection::CheckIRCDeadline ()
 	{
+		auto admission = ListenerGuard ();
 		if (m_Closed || !m_IRC) return;
 		const auto now = IRCClientFilter::Clock::now ();
 		if (m_IRC->incoming.Expired (now) || m_IRC->outgoing.Expired (now) || now >= m_IRC->expires
@@ -857,10 +858,10 @@ namespace client
 		}
 	};
 
-	std::unique_lock<std::recursive_mutex> I2PTunnelConnection::ListenerGuard ()
+	std::unique_lock<std::recursive_mutex> I2PTunnelConnection::ListenerGuard () const
 	{
 		if (m_Listener) return std::unique_lock (m_Listener->gate);
-		return { };
+		return std::unique_lock (m_SocketGate);
 	}
 
 	I2PTunnelConnection::I2PTunnelConnection (std::shared_ptr<I2PService> owner,
@@ -932,8 +933,12 @@ namespace client
 				msg = filtered.empty () ? nullptr : reinterpret_cast<const uint8_t *> (filtered.data ());
 				len = filtered.size ();
 			}
-			if (msg)
-				m_Stream->Send (msg, len); // connect and send
+			if (msg && len)
+			{
+				// Preprocessed proxy data may be larger than the normal
+				// read window. Charge it until the stream consumes it.
+				I2PTunnelConnection::WriteToStream (msg, len);
+			}
 			else
 			{
 				// An empty send starts the SYN without waiting for local data.
@@ -989,6 +994,8 @@ namespace client
 
 	void I2PTunnelConnection::Connect (bool isUniqueLocal)
 	{
+		auto admission = ListenerGuard ();
+		if (m_Closed) return;
 #ifndef __linux__
 		(void)isUniqueLocal; // unique-local loopback mapping is Linux-only
 #endif
@@ -1039,6 +1046,8 @@ namespace client
 
 	void I2PTunnelConnection::Connect (const boost::asio::ip::address & localAddress)
 	{
+		auto admission = ListenerGuard ();
+		if (m_Closed) return;
 		if (m_Socket)
 		{
 			boost::system::error_code ec;
@@ -1067,14 +1076,24 @@ namespace client
 		// Keep the TLS stream alive until composed operations drain.
 		m_Closed = true;
 		m_HandshakePending = false;
-		if (m_Stream)
+		m_SocketWork.reset ();
+		if (auto stream = std::move (m_Stream))
 		{
-			// Close() mutates the stream state and belongs to the destination
-			// thread; a stop driven by the administrative inventory or daemon
-			// shutdown runs elsewhere, so the close is posted to that thread.
-			auto stream = m_Stream;
-			m_Stream = nullptr;
-			stream->AsyncClose ();
+			// Keep destination work through close submission. A rejected
+			// post cannot prevent socket closure or registry removal.
+			try
+			{
+				if (stream->GetStatus () != i2p::stream::eStreamStatusTerminated)
+				{
+					if (m_SubmissionCheckpointForTesting) m_SubmissionCheckpointForTesting ();
+					stream->AsyncClose ();
+				}
+			}
+			catch (...)
+			{
+				LogPrint (eLogError, "I2PTunnel: Unable to submit stream close");
+			}
+			m_StreamWork.reset ();
 		}
 		if (m_Listener)
 			m_Listener->Close ();
@@ -1082,54 +1101,73 @@ namespace client
 		{
 			boost::system::error_code ec;
 			m_Socket->shutdown (boost::asio::ip::tcp::socket::shutdown_send, ec); // avoid RST
-			m_Socket->close ();
+			m_Socket->close (ec);
 		}
 		Done (shared_from_this ());
+	}
+
+	bool I2PTunnelConnection::CanSendStreamData () const
+	{
+		if (!m_Stream) return false;
+		const auto status = m_Stream->GetStatus ();
+		return status == i2p::stream::eStreamStatusNew || status == i2p::stream::eStreamStatusOpen;
+	}
+
+	void I2PTunnelConnection::KeepTransferExecutorsRunning ()
+	{
+		if (!m_SocketWork) m_SocketWork.emplace (m_Socket->get_executor ());
+		if (!m_StreamWork) m_StreamWork.emplace (m_Stream->GetService ().get_executor ());
 	}
 
 	void I2PTunnelConnection::Receive ()
 	{
 		auto admission = ListenerGuard ();
-		if (m_Closed || m_IsReceiving) return; // already receiving
-		size_t bufSize = I2P_TUNNEL_CONNECTION_BUFFER_SIZE;
-		size_t unsentSize = m_Stream ? m_Stream->GetSendBufferSize () : 0;
-		if (unsentSize)
-		{
-			if (unsentSize >= I2P_TUNNEL_CONNECTION_STREAM_MAX_SEND_BUFFER_SIZE) return; // buffer is full
-			if (unsentSize > I2P_TUNNEL_CONNECTION_STREAM_MAX_SEND_BUFFER_SIZE - I2P_TUNNEL_CONNECTION_BUFFER_SIZE)
-				bufSize = I2P_TUNNEL_CONNECTION_STREAM_MAX_SEND_BUFFER_SIZE - unsentSize;
-		}
+		if (m_Closed || m_IsReceiving || !CanSendStreamData ()) return;
+		if (!m_Socket) return Terminate ();
+		// Count every tunnel send from submission through completion.
+		// A stream queue snapshot misses pending posts and can still
+		// include retired bytes when the executors run concurrently.
+		// IRC filtering may expand a chunk, so serialize those sends.
+		if (m_IRC && m_PendingSendBytes) return;
+		if (m_PendingSendBytes >= I2P_TUNNEL_CONNECTION_STREAM_MAX_SEND_BUFFER_SIZE) return;
+		const size_t bufSize = std::min (
+			I2P_TUNNEL_CONNECTION_BUFFER_SIZE, I2P_TUNNEL_CONNECTION_STREAM_MAX_SEND_BUFFER_SIZE - m_PendingSendBytes);
 		m_IsReceiving = true;
-		if (m_Listener)
-			m_Listener->stream.async_read_some (boost::asio::buffer (m_Buffer, bufSize),
-				std::bind (&I2PTunnelConnection::HandleReceive, shared_from_this (), std::placeholders::_1,
-					std::placeholders::_2));
-		else if (m_SSL)
-			m_SSL->async_read_some (boost::asio::buffer (m_Buffer, bufSize),
-				std::bind (&I2PTunnelConnection::HandleReceive, shared_from_this (), std::placeholders::_1,
-					std::placeholders::_2));
-		else
-			m_Socket->async_read_some (boost::asio::buffer (m_Buffer, bufSize),
-				std::bind (&I2PTunnelConnection::HandleReceive, shared_from_this (), std::placeholders::_1,
-					std::placeholders::_2));
+		try
+		{
+			auto buffer = boost::asio::buffer (m_Buffer, bufSize);
+			auto complete = [self = shared_from_this ()] (const boost::system::error_code & ec, size_t count)
+			{
+				self->HandleReceive (ec, count);
+			};
+			if (m_Listener)
+				m_Listener->stream.async_read_some (buffer, std::move (complete));
+			else if (m_SSL)
+				m_SSL->async_read_some (buffer, std::move (complete));
+			else
+				m_Socket->async_read_some (buffer, std::move (complete));
+		}
+		catch (const std::exception &)
+		{
+			m_IsReceiving = false;
+			Terminate ();
+		}
 	}
 
 	void I2PTunnelConnection::HandleReceive (const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
 		auto admission = ListenerGuard ();
 		m_IsReceiving = false;
-		if (ecode)
+		if (m_Closed || !CanSendStreamData ()) return;
+		if (ecode || !bytes_transferred || bytes_transferred > sizeof (m_Buffer))
 		{
-			if (ecode != boost::asio::error::operation_aborted)
-			{
-				if (ecode != boost::asio::error::bad_descriptor && ecode != boost::asio::error::eof)
-					LogPrint (eLogError, "I2PTunnel: Read error: ", ecode.message ());
-				Terminate ();
-			}
+			if (ecode && ecode != boost::asio::error::operation_aborted && ecode != boost::asio::error::bad_descriptor
+				&& ecode != boost::asio::error::eof)
+				LogPrint (eLogError, "I2PTunnel: Read error: ", ecode.message ());
+			Terminate ();
 		}
 		else
 		{
-			if (m_Closed) return;
 			if (m_IRC)
 			{
 				std::string filtered;
@@ -1148,36 +1186,76 @@ namespace client
 	void I2PTunnelConnection::WriteToStream (const uint8_t * buf, size_t len)
 	{
 		auto admission = ListenerGuard ();
-		if (m_Stream)
+		if (m_Closed || !CanSendStreamData () || !len) return;
+		constexpr size_t limit = I2P_TUNNEL_CONNECTION_STREAM_MAX_SEND_BUFFER_SIZE;
+		if (!buf || !m_Socket || m_PendingSendBytes >= limit
+			|| (m_PendingSendBytes && len > limit - m_PendingSendBytes))
+			return Terminate ();
+		m_PendingSendBytes += len;
+		try
 		{
+			KeepTransferExecutorsRunning ();
 			m_Stream->AsyncSend (buf, len,
-				[s = shared_from_this ()] (const boost::system::error_code & ecode, size_t)
+				[weak = weak_from_this (), len] (
+					const boost::system::error_code & error, size_t sent)
 				{
-					if (!ecode)
-						s->Receive ();
-					else
-						s->Terminate ();
+					// Resume reads outside send queue retirement. If the
+					// submission fails, retire the tunnel immediately.
+					auto tunnel = weak.lock ();
+					if (!tunnel) return;
+					auto lock = tunnel->ListenerGuard ();
+					if (tunnel->IsClosed ()) return;
+					try
+					{
+						if (tunnel->m_SubmissionCheckpointForTesting) tunnel->m_SubmissionCheckpointForTesting ();
+						boost::asio::post (tunnel->m_Socket->get_executor (),
+							[weak, error, sent, len]
+							{
+								if (auto self = weak.lock ()) self->HandleStreamWrite (error, sent, len);
+							});
+					}
+					catch (...)
+					{
+						tunnel->Terminate ();
+					}
 				});
-			auto owner = GetOwner ();
-			if (owner) owner->UpdateLastActivityTime ();
 		}
+		catch (const std::exception &)
+		{
+			m_PendingSendBytes -= len;
+			return Terminate ();
+		}
+		if (auto owner = GetOwner ()) owner->UpdateLastActivityTime ();
+	}
+
+	void I2PTunnelConnection::HandleStreamWrite (const boost::system::error_code & error, size_t sent, size_t expected)
+	{
+		auto admission = ListenerGuard ();
+		if (m_Closed) return;
+		if (expected > m_PendingSendBytes) return Terminate ();
+		m_PendingSendBytes -= expected;
+		if (!m_PendingSendBytes && !m_ReadingStream) m_SocketWork.reset ();
+		// A FIN can cancel a queued send while a final reply is
+		// still being forwarded. Let the read side finish that reply.
+		if (!CanSendStreamData ()) return;
+		if (error || sent != expected) return Terminate ();
+		Receive ();
 	}
 
 	void I2PTunnelConnection::HandleWrite (const boost::system::error_code & ecode)
 	{
 		auto admission = ListenerGuard ();
+		m_WritingSocket = false;
 		if (m_Listener) m_Listener->deadline.reset ();
 		OnWriteCompleted ();
+		if (m_Closed) return;
 		if (ecode)
 		{
-			if (ecode != boost::asio::error::operation_aborted)
-			{
-				if (ecode != boost::asio::error::bad_descriptor)
-					LogPrint (eLogError, "I2PTunnel: Write error: ", ecode.message ());
-				Terminate ();
-			}
+			if (ecode != boost::asio::error::operation_aborted && ecode != boost::asio::error::bad_descriptor)
+				LogPrint (eLogError, "I2PTunnel: Write error: ", ecode.message ());
+			Terminate ();
 		}
-		else if (!m_Closed)
+		else
 		{
 			if (m_IRC) m_IRC->pendingWrite.clear ();
 			StreamReceive ();
@@ -1187,28 +1265,44 @@ namespace client
 	void I2PTunnelConnection::StreamReceive ()
 	{
 		auto admission = ListenerGuard ();
-		if (m_Stream)
+		if (m_Closed || !m_Stream || m_ReadingStream || m_WritingSocket) return;
+		if (!m_Socket) return Terminate ();
+		m_ReadingStream = true;
+		try
 		{
-			if (m_Stream->GetStatus () == i2p::stream::eStreamStatusNew
-				|| m_Stream->GetStatus () == i2p::stream::eStreamStatusOpen) // regular
-			{
-				m_Stream->AsyncReceive (boost::asio::buffer (m_StreamBuffer, I2P_TUNNEL_CONNECTION_STREAM_BUFFER_SIZE),
-					std::bind (&I2PTunnelConnection::HandleStreamReceive, shared_from_this (), std::placeholders::_1,
-						std::placeholders::_2),
-					I2P_TUNNEL_CONNECTION_MAX_IDLE);
-			}
-			else // closed by peer
-			{
-				// get remaining data
-				auto len = m_Stream->ReadSome (m_StreamBuffer, I2P_TUNNEL_CONNECTION_STREAM_BUFFER_SIZE);
-				if (len > 0) // still some data
-					Write (m_StreamBuffer, len);
-				else // no more data
+			KeepTransferExecutorsRunning ();
+			// AsyncReceive drains a closed stream before reporting EOF.
+			// Each read posts to the destination, including parser retries
+			// that consume a chunk without starting a local socket write.
+			m_Stream->AsyncReceive (boost::asio::buffer (GetStreamBuffer (), I2P_TUNNEL_CONNECTION_STREAM_BUFFER_SIZE),
+				[weak = weak_from_this (), data = m_StreamBuffer] (
+					const boost::system::error_code & ec, size_t count)
 				{
-					OnConnectionEnded ();
-					Terminate ();
-				}
-			}
+					auto tunnel = weak.lock ();
+					if (!tunnel) return;
+					auto lock = tunnel->ListenerGuard ();
+					if (tunnel->IsClosed ()) return;
+					try
+					{
+						if (tunnel->m_SubmissionCheckpointForTesting) tunnel->m_SubmissionCheckpointForTesting ();
+						boost::asio::dispatch (tunnel->m_Socket->get_executor (),
+							[weak, data, ec, count]
+							{
+								if (auto self = weak.lock (); self && self->m_StreamBuffer == data)
+									self->HandleStreamReceive (ec, count);
+							});
+					}
+					catch (...)
+					{
+						tunnel->Terminate ();
+					}
+				},
+				I2P_TUNNEL_CONNECTION_MAX_IDLE);
+		}
+		catch (const std::exception &)
+		{
+			m_ReadingStream = false;
+			Terminate ();
 		}
 	}
 
@@ -1216,32 +1310,25 @@ namespace client
 		const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
 		auto admission = ListenerGuard ();
-		if (ecode)
-		{
-			if (ecode != boost::asio::error::operation_aborted)
-			{
-				LogPrint (eLogError, "I2PTunnel: Stream read error: ", ecode.message ());
-				if (bytes_transferred > 0)
-					Write (m_StreamBuffer, bytes_transferred); // postpone termination
-				else if (ecode == boost::asio::error::timed_out && m_Stream && m_Stream->IsOpen ())
-					StreamReceive ();
-				else
-				{
-					OnConnectionEnded ();
-					Terminate ();
-				}
-			}
-			else
-				Terminate ();
-		}
-		else
-			Write (m_StreamBuffer, bytes_transferred);
+		m_ReadingStream = false;
+		if (!m_PendingSendBytes) m_SocketWork.reset ();
+		if (m_Closed || !m_Stream) return;
+		if (bytes_transferred > I2P_TUNNEL_CONNECTION_STREAM_BUFFER_SIZE) return Terminate ();
+		if (bytes_transferred)
+			return Write (GetStreamBuffer (), bytes_transferred);
+		if (ecode == boost::asio::error::operation_aborted) return Terminate ();
+		if (ecode == boost::asio::error::timed_out && m_Stream->IsOpen ()) return StreamReceive ();
+		if (ecode && ecode != boost::asio::error::eof)
+			LogPrint (eLogError, "I2PTunnel: Stream read error: ", ecode.message ());
+		OnConnectionEnded ();
+		Terminate ();
 	}
 
 	void I2PTunnelConnection::Write (const uint8_t * buf, size_t len)
 	{
 		auto admission = ListenerGuard ();
 		if (m_Closed) return;
+		if (m_WritingSocket || !buf || !len) return Terminate ();
 		if (m_IRC)
 		{
 			auto & filtered = m_IRC->pendingWrite;
@@ -1252,9 +1339,10 @@ namespace client
 			buf = reinterpret_cast<const uint8_t *> (filtered.data ());
 			len = filtered.size ();
 		}
-		if (m_Listener)
+		m_WritingSocket = true;
+		try
 		{
-			try
+			if (m_Listener)
 			{
 				using Timer = boost::asio::steady_timer;
 				auto timer = std::make_shared<Timer> (m_Listener->stream.get_executor (), std::chrono::seconds (60));
@@ -1274,23 +1362,25 @@ namespace client
 				boost::asio::async_write (m_Listener->stream, boost::asio::buffer (buf, len),
 					std::bind (&I2PTunnelConnection::HandleWrite, shared_from_this (), std::placeholders::_1));
 			}
-			catch (const std::exception &)
-			{
-				return Terminate ();
-			}
+			else if (m_SSL)
+				boost::asio::async_write (*m_SSL, boost::asio::buffer (buf, len), boost::asio::transfer_all (),
+					std::bind (&I2PTunnelConnection::HandleWrite, shared_from_this (), std::placeholders::_1));
+			else
+				boost::asio::async_write (*m_Socket, boost::asio::buffer (buf, len), boost::asio::transfer_all (),
+					std::bind (&I2PTunnelConnection::HandleWrite, shared_from_this (), std::placeholders::_1));
 		}
-		else if (m_SSL)
-			boost::asio::async_write (*m_SSL, boost::asio::buffer (buf, len), boost::asio::transfer_all (),
-				std::bind (&I2PTunnelConnection::HandleWrite, shared_from_this (), std::placeholders::_1));
-		else
-			boost::asio::async_write (*m_Socket, boost::asio::buffer (buf, len), boost::asio::transfer_all (),
-				std::bind (&I2PTunnelConnection::HandleWrite, shared_from_this (), std::placeholders::_1));
+		catch (const std::exception &)
+		{
+			m_WritingSocket = false;
+			return Terminate ();
+		}
 		auto owner = GetOwner ();
 		if (owner) owner->UpdateLastActivityTime ();
 	}
 
 	void I2PTunnelConnection::HandleConnect (const boost::system::error_code & ecode)
 	{
+		auto admission = ListenerGuard ();
 		if (m_Closed) return;
 		if (ecode)
 		{
@@ -1339,6 +1429,7 @@ namespace client
 
 	void I2PTunnelConnection::HandleHandshake (const boost::system::error_code & ecode)
 	{
+		auto admission = ListenerGuard ();
 		if (!m_HandshakePending.exchange (false) || m_Closed) return;
 		if (!m_BackendTLS->Finish (m_SSL->native_handle (), !ecode))
 		{
@@ -2870,12 +2961,15 @@ namespace client
 
 	void I2PTunnelConnectionIRC::Terminate ()
 	{
+		auto admission = ListenerGuard ();
 		if (!m_Terminated)
 		{
 			m_Terminated = true;
 			CancelRegistrationTimer ();
 			m_Registration.reset ();
-			ClearOutput ();
+			// The outstanding composed write borrows m_OutPacket until
+			// OnWriteCompleted, including after socket cancellation.
+			if (!IsWritingSocket ()) ClearOutput ();
 		}
 		I2PTunnelConnection::Terminate ();
 	}
@@ -3268,14 +3362,13 @@ namespace client
 		, m_Name (name)
 		, m_Address (address)
 		, m_Port (port)
+		, m_LocalPort (inport)
+		, m_PortDestination (GetLocalDestination ()->CreateStreamingDestination (inport, gzip))
 		, m_IsAccessList (false)
 		, m_AccessRejectAction (TunnelAccessRejectAction::eDrop)
 		, m_LimitActionConfigured (false)
 		, m_Generation (0)
 	{
-		m_PortDestination = localDestination->GetStreamingDestination (inport);
-		if (!m_PortDestination) // default destination
-			m_PortDestination = localDestination->CreateStreamingDestination (inport, gzip);
 	}
 
 	void I2PServerTunnel::Start ()
@@ -3317,9 +3410,15 @@ namespace client
 		}
 	}
 
+	bool I2PServerTunnel::HasCurrentPort () const
+	{
+		auto local = GetLocalDestination ();
+		return local && m_PortDestination && local->GetStreamingDestination (m_LocalPort) == m_PortDestination;
+	}
+
 	bool I2PServerTunnel::HasInstalledAcceptor () const
 	{
-		return m_PortAcceptor.token != 0 && m_PortAcceptor.destination
+		return m_PortAcceptor.token != 0 && HasCurrentPort () && m_PortAcceptor.destination == m_PortDestination
 			&& m_PortAcceptor.destination->GetAcceptorToken () == m_PortAcceptor.token;
 	}
 
@@ -3745,19 +3844,22 @@ namespace client
 
 	void I2PServerTunnel::Accept ()
 	{
-		if (!m_PortDestination)
+		if (!IsRunning () || !HasCurrentPort ())
 		{
-			LogPrint (eLogError, "I2PTunnel: Local destination not set for server tunnel");
+			LogPrint (eLogError, "I2PTunnel: Server streaming port unavailable");
 			return;
 		}
-		const bool isPortSpecific = m_PortDestination->GetLocalPort () != 0;
-		if (isPortSpecific)
+		if (m_LocalPort)
 		{
+			// Ports created after ClientDestination::Start need their
+			// own cleanup timer and final packet retention. The registry
+			// owns the port across listener replacements and active drains.
+			m_PortDestination->Start ();
 			// A port-specific tunnel owns only its own streaming port. It used
 			// to become the default acceptor when the destination had none and
 			// then received every unregistered port.
 			InstallAcceptor (m_PortDestination);
-			if (m_IsDefaultAcceptor)
+			if (m_IsDefaultAcceptor && HasInstalledAcceptor ())
 			{
 				// Explicit `defaultacceptor=true` also claims the default
 				// streaming destination, taking it over deterministically.
@@ -3799,7 +3901,7 @@ namespace client
 			[weakSelf, generation] (std::shared_ptr<i2p::stream::Stream> stream)
 			{
 				auto self = weakSelf.lock ();
-				if (!self || self->m_Generation.load () != generation)
+				if (!self || self->m_Generation.load () != generation || !self->HasCurrentPort ())
 				{
 					if (stream) stream->AbortWithReset ();
 					return;
@@ -3837,7 +3939,8 @@ namespace client
 			policy.httpAllow = [weak, generation = m_Generation.load ()] (const i2p::data::IdentHash &, uint16_t)
 			{
 				auto tunnel = weak.lock ();
-				return tunnel && tunnel->IsRunning () && tunnel->m_Generation.load () == generation;
+				return tunnel && tunnel->IsRunning () && tunnel->m_Generation.load () == generation
+					&& tunnel->HasCurrentPort ();
 			};
 			policy.httpConfig = m_HTTPConfig;
 		}
@@ -3969,7 +4072,13 @@ namespace client
 	void I2PServerTunnelHTTP::Start ()
 	{
 		if (!m_ProxyPort) return I2PServerTunnel::Start ();
-		if (IsRunning () && HasBoundProxy ()) return;
+		if (IsRunning () && HasBoundProxy ())
+		{
+			// A live local proxy can outlast the public registration.
+			if (HasInstalledAcceptor ()) return;
+			Stop (true);
+			throw std::runtime_error ("Paired server unavailable");
+		}
 
 		// A mapped backend must never expose our proxy through
 		// the public server. Reject aliases before DNS resolution.

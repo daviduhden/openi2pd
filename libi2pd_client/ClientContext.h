@@ -38,6 +38,7 @@
 #include <boost/property_tree/ptree_fwd.hpp>
 #include "Destination.h"
 #include "ManagedTunnel.h"
+#include "ApplicationRoute.h"
 #include "I2PService.h"
 #include "I2PTunnel.h"
 #include "UDPTunnel.h"
@@ -394,7 +395,9 @@ namespace client
 			const i2p::data::IdentHash & oldIdentHash, const i2p::data::IdentHash & newIdentHash);
 		std::shared_ptr<ClientDestination> FindLocalDestination (const i2p::data::IdentHash & destination) const;
 		/// Load destination keys or generate a transient identity.
-		/// Only ordinary key files support creation on first use.
+		/// Only absent operator-named files support create-only
+		/// publication on first use without delegated storage.
+		/// Invalid or unreadable ordinary files return false.
 		/// Managed identities require a complete private read
 		/// through the selected storage backend. Missing or
 		/// unsafe managed inputs throw. Invalid keys return false.
@@ -442,6 +445,8 @@ namespace client
 		/// Sorted full inventory. Tickets authorize one operation on
 		/// the observed owner and state, never on a successor.
 		std::vector<TunnelServiceInfo> TunnelInventory ();
+		/// Return an opaque listener generation only on an exact match.
+		std::string ApplicationRouteTicket (const i2p::app::ApplicationRoute & route);
 
 		/// Inspect "main" or a current tunnel ticket. Returns
 		/// ticket|enabled|plain|encoded. An edit requires the
@@ -520,6 +525,12 @@ namespace client
 		friend struct TunnelInventoryTestAccess;
 		friend struct AddressBookCadenceTestAccess;
 		friend struct RuntimeServiceTestAccess;
+		friend class I2PService;
+		friend struct IdleIdentityTestAccess;
+		/// The caller owns an active idle-resume operation. No stream
+		/// callback or filesystem operation may run under the registry lock.
+		bool CommitIdleIdentity (const std::shared_ptr<ClientDestination> & destination,
+			const ClientDestination::IdleReplacement & replacement);
 		static constexpr size_t MAX_RETIRED_RUNTIME_SERVICES = 8;
 		RuntimeServiceTransition StartSamRuntime (std::string & error);
 		RuntimeServiceTransition StopSamRuntime (std::string & error);
@@ -575,12 +586,8 @@ namespace client
 		std::vector<ServiceAdapter> TicketedServices ();
 		boost::property_tree::ptree ManagedSections () const;
 		bool ReadTunnels (bool reload = false, bool preview = false, int32_t expected = 0);
-		void ApplyTunnelSections (const std::string & tunConf, boost::property_tree::ptree & pt, int & numClientTunnels,
-			int & numServerTunnels, bool managed = false);
-		void ReadTunnels (const std::string & tunConf, int & numClientTunnels, int & numServerTunnels);
-		int ReadTunnelsBySection (const std::string & tunConf, boost::property_tree::ptree & pt);
-		void AddSection (
-			boost::property_tree::ptree & pt, const std::string & name, const std::string & chunk, int & numSections);
+		void ApplyTunnelSections (boost::property_tree::ptree & pt,
+			int & numClientTunnels, int & numServerTunnels, bool managed = false);
 		void ReadHttpProxy ();
 		void ReadSocksProxy ();
 		// take the proxy out under the lock, so it can be stopped without
@@ -610,12 +617,15 @@ namespace client
 		void CreateNewSharedLocalDestination ();
 		/// Publish and start the registry winner, serializing factory starts.
 		/// Start runs outside the registry lock. This does not serialize Stop.
-		std::shared_ptr<ClientDestination> AddLocalDestination (
-			std::shared_ptr<ClientDestination> localDestination, const i2p::data::PrivateKeys * keys = nullptr);
+		std::shared_ptr<ClientDestination> AddLocalDestination (std::shared_ptr<ClientDestination> localDestination,
+			const i2p::util::Mapping * params, const i2p::data::PrivateKeys * keys = nullptr);
 
 #ifndef NO_TORRENTS
-		std::shared_ptr<i2p::torrents::TorrentsRPCServer> CreateTorrentsRPCServer (
-			std::string_view address, uint16_t port);
+		/// The startup owner publishes a new listener only after adding
+		/// its first route. An existing port requires the same address.
+		std::shared_ptr<i2p::torrents::TorrentsRPCServer> PrepareTorrentsRPCServer (
+			const boost::property_tree::ptree & section, const std::shared_ptr<i2p::torrents::TorrentsTunnel> & tunnel,
+			bool auth);
 #endif
 
 	private:
@@ -707,6 +717,9 @@ namespace client
 #ifndef NO_TORRENTS
 		std::unordered_map<i2p::data::IdentHash, std::shared_ptr<i2p::torrents::TorrentsTunnel>>
 			m_TorrentsTunnels; // local destination -> torrents tunnel
+		// Disabled torrent engines have no runtime start verb. Keep
+		// status rows without acquiring keys or storage authority.
+		std::vector<std::shared_ptr<TunnelServiceInfo>> m_DisabledTorrents;
 		mutable std::mutex m_TorrentsTunnelsMutex;
 		std::unordered_map<uint16_t, std::shared_ptr<i2p::torrents::TorrentsRPCServer>> m_TorrentsRPCServers;
 #endif
@@ -772,7 +785,7 @@ namespace client
 			return { m_ServerForwards.begin (), m_ServerForwards.end () };
 		}
 #ifndef NO_TORRENTS
-		// Stable, sorted copy of the configured torrents tunnels. Callers
+		// Stable, sorted copy of activated torrent tunnels. Callers
 		// iterate this without holding any ClientContext lock; the TUI
 		// tunnel index is an index into this vector.
 		std::vector<std::shared_ptr<i2p::torrents::TorrentsTunnel>> GetTorrentsTunnelsSnapshot () const

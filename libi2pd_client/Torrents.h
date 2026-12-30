@@ -929,6 +929,7 @@ namespace torrents
 		void SetIsSending (bool isSending);
 		bool IsSending () const;
 		uint64_t GetLastActivityTimestamp () const;
+		/// True while at least one block still has a request holder.
 		bool IsRequested () const;
 		size_t GetNumPeers () const;
 		void SetNumPeers (size_t numPeers);
@@ -954,7 +955,8 @@ namespace torrents
 		/// this epoch. Earlier file fragments may have reached disk.
 		bool WriteVerifiedPayload (
 			std::span<const PieceFileFragment> fragments, uint64_t epoch, bool * hashMismatch = nullptr);
-		/// Install only on idle, large pieces before download.
+		/// Install only on idle, large pieces before download. A null
+		/// argument revokes the capability once no claim depends on it.
 		void SetScratch (const std::shared_ptr<PieceScratch> & scratch);
 		/// True when this piece currently holds a scratch capability.
 		bool HasScratch () const;
@@ -987,8 +989,22 @@ namespace torrents
 		/// Reserve a missing block and capture its epoch under one lock.
 		/// Deferred release must use this epoch, never a later snapshot.
 		std::optional<BlockRequestLease> AcquireBlockRequest ();
+		/// Reserve only if the ranked piece still owns this epoch.
+		/// A reset or recheck invalidates the earlier ranking.
+		std::optional<BlockRequestLease> AcquireBlockRequest (uint64_t epoch);
 		/// True if ordinary work remains in this piece.
 		bool HasMissingBlock () const;
+		struct RequestRank
+		{
+			size_t peers;
+			uint64_t epoch;
+			bool partial;
+		};
+		/// Snapshot a candidate with a missing block under the piece
+		/// lock. Exclude live requests on the first pass. Only applied
+		/// blocks count as progress, including those staged on disk.
+		/// Selection still requires a successful AcquireBlockRequest.
+		std::optional<RequestRank> GetRequestRank (bool skipRequested) const;
 		/// Add a holder to a live block in the same epoch. The
 		/// service thread must exclude repeated peer tuples first.
 		bool ShareBlockRequest (size_t offset, size_t length, uint64_t epoch);
@@ -1017,6 +1033,7 @@ namespace torrents
 		bool CoversPayload (std::span<const PieceFileFragment> fragments) const;
 		bool IsAvailableLocked (int block) const;
 		size_t GetNumBlocks (size_t len) const;
+		std::optional<BlockRequestLease> AcquireBlockRequestLocked ();
 		void NewDataBufferLocked ();
 		void DeleteDataBufferLocked ();
 		void MarkCorruptLocked ();
@@ -1033,7 +1050,12 @@ namespace torrents
 		std::unique_ptr<uint8_t[]> m_Data;
 		uint8_t m_Hash[SHA_DIGEST_LENGTH];
 		std::unique_ptr<std::vector<BlockStatus>> m_Blocks;
-		bool m_IsSending, m_IsRequested, m_IsVerified;
+		// Count distinct requested blocks. Endgame holders share a
+		// single entry until receipt or release by the last holder.
+		// Download credit limits each piece before the first request.
+		static_assert (std::in_range<uint16_t> ((MAX_PIECE_LENGTH + REQUEST_BLOCK_SIZE - 1) / REQUEST_BLOCK_SIZE));
+		uint16_t m_RequestedBlocks = 0;
+		bool m_IsSending, m_IsVerified;
 		bool m_IsSaving = false;
 		bool m_IsVerificationPending = false;
 		uint64_t m_LastActivityTimestamp; // monotonic seconds
@@ -1407,6 +1429,11 @@ namespace torrents
 		// recheck. Disk jobs only consume snapshots.
 		bool m_CapacityManaged = false, m_CapacityPending = false, m_CapacityAgain = false;
 		bool m_AnnounceAfterCapacity = false;
+		// A paused storage change blocks resume, promotion and deletion
+		// until the disk worker resolves the backend and verifies its data.
+		std::atomic<uint64_t> m_PayloadChange { 0 };
+		std::atomic<bool> m_PayloadRefreshPending { false }, m_PayloadAdmitted { false };
+		bool m_PayloadChecking = false; // service only
 		// Held items are stopped for networking while retaining
 		// their saved running intent until an explicit pause.
 		bool m_RecoveryHeld = false;
@@ -1462,17 +1489,11 @@ namespace torrents
 
 		Torrent (std::string_view buf);
 		Torrent (const InfoHash & infoHash);
-		/// Parse one `info` dictionary as a value prefix and derive the
-		/// length, piece length, piece map, files and privacy flag.
-		/// @param buf Encoded info dictionary; trailing bytes are not
-		///            consumed.
-		/// @return Bytes consumed, or 0 when the dictionary itself is
-		///         malformed.
-		/// @post The raw info bytes and their infohash are retained
-		///       even when a policy check (version, name, file layout)
-		///       recorded m_Error, because a caller may still report the
-		///       failure; the torrent is stopped in that case and must not be
-		///       inserted as usable.
+		/// Resolve a magnet on its service thread. Verify the complete
+		/// BEP 9 dictionary against the original hash before parsing
+		/// names, files or privacy. A resolved owner cannot be rebound.
+		/// @return Bytes consumed, or zero for a rejected dictionary.
+		///         Check GetError() for a policy failure after decoding.
 		size_t ParseInfo (std::string_view buf);
 		/// Rebuild the .torrent bencode from the retained info bytes plus the
 		/// current trackers, comment, created-by, creation date and bounded
@@ -1769,9 +1790,12 @@ namespace torrents
 		std::unordered_set<i2p::data::IdentHash> GetNonConnectedPeers ();
 		std::unordered_set<i2p::data::IdentHash> GetNonConnectedPeers (size_t trackerID);
 		/// Pick the next outbound block for one connection. The highest
-		/// eligible piece priority wins; within it the active piece is
-		/// continued and new pieces are ordered rarest-first with a random
-		/// tiebreak. BEP 6 suggestions never override that policy.
+		/// eligible piece priority wins. In rarest-first mode continue
+		/// the active piece within that priority, then prefer fewer
+		/// peers, applied partial data and finally a random tie break.
+		/// If every reservation fails, a lower-priority partial piece
+		/// can use its existing credit to finish.
+		/// BEP 6 suggestions never override that policy.
 		/// @param conn Connection whose remote bitfield constrains
 		///             eligibility; null produces no selection.
 		/// @param skipRequested Exclude pieces already requested elsewhere.
@@ -2017,6 +2041,9 @@ namespace torrents
 		// The optional source is private for isolated provider-failure tests.
 		// Production initialization always selects RAND_bytes.
 		void InitPeerID (int (*source) (unsigned char *, int) = nullptr);
+		// The outer metainfo parser passes a value prefix. Magnets
+		// supply exactly one dictionary after checking their identity.
+		size_t ParseInfoDictionary (std::string_view buf);
 		size_t ParsePieces (std::string_view buf);
 		/// Parse one tracker "peers" value into @a peers.
 		///
@@ -2071,7 +2098,7 @@ namespace torrents
 		std::filesystem::path m_FullPath;
 		size_t m_Length, m_PieceLength;
 		std::vector<uint8_t> m_Info; // for BEP9
-		InfoHash m_InfoHash; // SHA1
+		InfoHash m_InfoHash { }; // SHA-1 of the original info bytes, immutable after construction
 		MetadataDownload m_MetadataDownload;
 		// Service-thread BEP 9 totals exclude headers and never
 		// enter the tracker payload counters or share history.
@@ -2233,7 +2260,7 @@ namespace torrents
 		bool IsPieceAvailable (size_t ind) const;
 		std::shared_ptr<i2p::stream::Stream> GetStream () const { return m_Stream; }
 		std::shared_ptr<Torrent> GetTorrent () const { return m_Torrent; }
-		int GetLastRequestedPieceIndex () const { return m_LastRequestedPieceIndex; }
+		int GetLastRequestedPieceIndex () const { return m_LastRequestedPiece.index; }
 		bool IsEstablishedAndIdle () const
 		{
 			return m_IsEstablished && !IsDownloading () && !IsUploading () && !m_IsInterested && !m_IsRemoteInterested;
@@ -2296,6 +2323,8 @@ namespace torrents
 		void ScheduleHandshakeReceiveTimer ();
 		std::shared_ptr<TorrentsTunnel> GetTorrentsTunnel () const;
 
+		bool CanWriteToStream () const;
+		bool CanSendMessage () const;
 		void WriteToStream (const uint8_t * buf, size_t len);
 		void StreamReceive ();
 		void HandleStreamReceive (const boost::system::error_code & ecode, size_t bytes_transferred);
@@ -2436,15 +2465,24 @@ namespace torrents
 		// A disk completion that cannot reach the service retires quota
 		// immediately; the service closes this connection on its next turn.
 		std::atomic<bool> m_UploadDispatchFailed { false };
+		// Close revokes both upload authority and the rest of the current
+		// receive batch before it posts teardown to the destination.
 		std::atomic<bool> m_UploadClosing { false };
-		int m_LastRequestedPieceIndex;
+		// After the pipeline drains, continue this piece only if
+		// this connection supplied a block in the same epoch.
+		struct ActivePiece
+		{
+			uint64_t epoch = 0;
+			int index = -1;
+			bool contributed = false;
+		} m_LastRequestedPiece;
 		std::unique_ptr<boost::asio::steady_timer> m_HandshakeReceiveTimer;
 		// BEP10
 		std::unordered_map<uint8_t, PeerConnection::ExtendedMessageHandler> m_ExtendedMessageHandlers;
 		// Only the first well-formed BEP10 handshake negotiates and triggers
 		// extensions; a repeated ID-0 frame must not re-run the trigger
 		// block.
-		bool m_ExtendedHandshakeReceived = false;
+		bool m_ExtensionsNegotiated = false, m_ExtendedHandshakeReceived = false;
 		uint8_t m_RemoteMsgIDUtMetadata, m_RemoteMsgIDI2PPEX, m_RemoteMsgIDI2PDHT;
 		// ut_comment: peer capability does not imply local consent.
 		uint8_t m_RemoteMsgIDComment = 0;
@@ -2463,7 +2501,9 @@ namespace torrents
 		size_t m_RemoteMetadataSize;
 		MetadataDownload::Owner m_MetadataOwner = 0;
 		size_t m_MetadataRequests = 0, m_MetadataRejects = 0;
-		// BEP6
+		// BEP 6 requires both advertised bits. Freeze our offer when the
+		// handshake leaves, even if another peer supplies metadata meanwhile.
+		bool m_FastAdvertised = false;
 		bool m_IsFast;
 		int m_SuggestedPieceIndex;
 		// BEP11: bounded incremental announcement bookkeeping.

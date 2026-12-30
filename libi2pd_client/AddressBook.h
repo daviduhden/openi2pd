@@ -21,12 +21,12 @@
  *
  * A source may retract a name it created with the legacy feed
  * hosts.txt form "&lt;name&gt;=&lt;destination&gt;#!action=delete". To
- * honour that without letting a feed delete a locally curated name, the
- * book records which subscription first supplied each entry. The legacy
+ * honor that without letting a feed delete a locally curated name, the
+ * book records the supplier when the origin fits the sidecar. The
  * "name,destination" index columns are kept byte-compatible, so the
- * origin is persisted in a separate "entry-sources.txt" sidecar; a
- * missing or unreadable sidecar means no entry has a feed origin and
- * therefore no feed can delete anything.
+ * origin is persisted in a separate "entry-sources.txt" sidecar.
+ * A missing sidecar grants no authority. A malformed or unreadable
+ * policy file prevents admission until the operator repairs it.
  *
  * Signed feed actions follow Java HostTxtParser canonicalization
  * (trimmed lower-case name, trimmed destination, sorted properties)
@@ -59,6 +59,7 @@
 #include <iostream>
 #include <mutex>
 #include <condition_variable>
+#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
@@ -70,6 +71,7 @@
 #include "Log.h"
 #include "Destination.h"
 #include "LeaseSet.h"
+#include "SecureBytes.h"
 
 namespace i2p
 {
@@ -136,7 +138,11 @@ namespace client
 		std::vector<i2p::data::IdentHash> alternatives;
 		std::shared_ptr<i2p::data::BlindedPublicKey> blindedPublicKey;
 
+		/// Resolve the required secret synchronously. The key is a
+		/// borrowed probe for its signing key and flags only.
+		using SecretResolver = std::function<void (const i2p::data::BlindedPublicKey &, SecureBytes &)>;
 		Address (std::string_view b32);
+		Address (std::string_view b32, const SecretResolver & resolve);
 		Address (const i2p::data::IdentHash & hash);
 		/// Include inactive alternatives when retiring identity files.
 		bool References (const i2p::data::IdentHash & hash) const;
@@ -355,7 +361,12 @@ namespace client
 		public:
 			static constexpr size_t MAX_PENDING = 256;
 			static constexpr uint64_t TIMEOUT_SECONDS = 120;
-			bool Insert (uint32_t nonce, std::string_view name, const i2p::data::IdentHash & resolver, uint64_t now);
+			/// A successful insertion can supply a weak send grant.
+			/// Taking, expiring or clearing the request revokes it.
+			bool Insert (uint32_t nonce, std::string_view name, const i2p::data::IdentHash & resolver, uint64_t now,
+				std::weak_ptr<const std::atomic<bool>> * grant = nullptr);
+			/// Roll back only the insertion that owned this send.
+			void Cancel (uint32_t nonce, const std::weak_ptr<const std::atomic<bool>> & grant);
 			std::optional<std::string> Take (uint32_t nonce, const i2p::data::IdentHash & resolver, uint64_t now);
 			void Clear ();
 
@@ -365,6 +376,9 @@ namespace client
 				std::string Name;
 				i2p::data::IdentHash Resolver;
 				uint64_t Created;
+				std::shared_ptr<std::atomic<bool>> lifetime;
+				// A concurrent delivery check may still hold a strong reference.
+				void Revoke () const { lifetime->store (true, std::memory_order_release); }
 			};
 			void Prune (uint64_t now); // caller holds m_Mutex
 			std::mutex m_Mutex;
@@ -432,10 +446,17 @@ namespace client
 		 */
 		virtual void CleanUpCache () = 0;
 
+		/// Complete storage admission before loading the index or allowing
+		/// lookups. A false result disables this book for the current run.
 		virtual bool Init () = 0;
 		virtual int Load (Addresses & addresses) = 0;
 		virtual int LoadLocal (Addresses & addresses) = 0;
 		virtual int Save (const Addresses & addresses) = 0;
+		/// A negative save normally leaves the old index in place. If
+		/// publication may have succeeded, retain staged identities and
+		/// refuse further public writes until the next storage admission.
+		/// The caller holds the book mutex across the save and this query.
+		virtual bool PublicWriteUnconfirmed () const { return false; }
 		/// Publish the entire reviewed index in one replacement.
 		/// Secondary exports cannot precede this commit.
 		virtual bool SaveImport (const Addresses & addresses) { return Save (addresses) >= 0; }
@@ -462,13 +483,12 @@ namespace client
 			return true;
 		}
 
-		// Deleted-host tombstones are a small, read-only-at-startup policy
-		// list. The default implementation keeps custom storages usable; the
-		// filesystem backend persists them in deleted.txt.
+		/// Return an empty list for an absent policy. Reject incomplete
+		/// reads so restart cannot silently drop a block.
 		virtual bool LoadDeletedHosts (std::vector<std::string> & patterns)
 		{
-			(void)patterns;
-			return false;
+			patterns.clear ();
+			return true;
 		}
 		virtual bool SaveDeletedHosts (const std::vector<std::string> & patterns)
 		{
@@ -479,14 +499,13 @@ namespace client
 		// Per-name origin of an entry learned from a subscription feed, used
 		// to decide whether "action=delete" may retract it. The persisted
 		// index keeps the legacy "name,destination" columns, so the origin
-		// lives in a separate sidecar file. A missing or unreadable sidecar
-		// means no entry has a feed origin, and a feed can then delete
-		// nothing: fail closed. The default implementation keeps custom
-		// storages usable.
+		// lives in a separate sidecar file. Absence grants no authority.
+		// A read failure must stop publication before a stale grant can
+		// attach to a new name.
 		virtual bool LoadAddressSources (std::map<std::string, std::string, std::less<>> & sources)
 		{
-			(void)sources;
-			return false;
+			sources.clear ();
+			return true;
 		}
 		virtual bool SaveAddressSources (const std::map<std::string, std::string, std::less<>> & sources)
 		{
@@ -549,6 +568,9 @@ namespace client
 		/// a short, bounded time; a b33 label is never cached and never
 		/// resolved through the local `www.` alias.
 		std::shared_ptr<const Address> GetAddress (std::string_view address);
+		/// A private resolver replaces the shared lookup for secret b33
+		/// labels. Neither the resolver nor the result enters the book.
+		std::shared_ptr<const Address> GetAddress (std::string_view address, const Address::SecretResolver & resolve);
 		/// Only for operator-configured targets. The private layer
 		/// takes precedence over ordinary host names. Proxies, SAM,
 		/// I2CP, subscriptions and resolver replies use GetAddress.
@@ -570,7 +592,8 @@ namespace client
 		/// name is refused, and the value is never logged.
 		/// Jump links cannot replace names unless explicitly confirmed.
 		/// Multi-destination entries require native administration.
-		void InsertAddress (const std::string & address, const std::string & jump, bool confirmed = false);
+		/// Return true only if this call published the binding.
+		bool InsertAddress (const std::string & address, const std::string & jump, bool confirmed = false);
 		void InsertFullAddress (std::shared_ptr<const i2p::data::IdentityEx> address);
 
 		/// True when the stored destination for @a address equals the one in
@@ -684,11 +707,8 @@ namespace client
 		/// Unavailable; missing rows return NotFound.
 		AddressBookMutationResult ResolveConflict (
 			std::string_view name, std::string_view offered, uint64_t revision, bool adopt);
-		// Administrative add. The rejected destination value is never logged;
-		// only the reason and the name are. AddAddress() keeps the historical
-		// AddressBookMutationResult contract for the existing callers and is
-		// equivalent to AddAddressChecked(); replace=false never touches an
-		// existing entry and reports Exists instead.
+		/// Add a public binding. A different destination requires replace.
+		/// Neither the name nor destination is logged on refusal.
 		AddressAddResult AddAddressChecked (
 			std::string_view name, std::string_view destination, bool replace, uint64_t revision = 0);
 		AddressBookMutationResult AddAddress (std::string_view name, std::string_view destination, bool replace);
@@ -717,12 +737,13 @@ namespace client
 		// only; bounded rows live in the conflict sidecar.
 		uint64_t GetMergeConflicts () const { return m_MergeConflictCount.load (std::memory_order_relaxed); }
 
+		/// A completed merge can be empty. A damaged or oversized batch
+		/// or a refused public commit returns false.
 		bool LoadHostsFromStream (std::istream && f, bool is_update);
 		// Source-aware merge used by subscription downloads. `source` is a
-		// non-secret diagnostic label (the resolved subscription host). It is
-		// recorded as the entry origin, appears in conflict log lines, and
-		// only a line whose "action=delete" matches that origin may retract
-		// the name.
+		// resolved subscription host. Keep it in the local origin and conflict
+		// records, out of diagnostics. A retraction must match both the
+		// recorded origin and the current destination.
 		bool LoadHostsFromStream (std::istream && f, bool is_update, std::string_view source);
 		void DownloadComplete (bool success, const i2p::data::IdentHash & subscription, const std::string & etag,
 			const std::string & lastModified);
@@ -753,8 +774,8 @@ namespace client
 		void StopSubscriptions ();
 
 		void LoadHosts ();
-		void LoadDeletedHosts ();
-		void LoadAddressSources ();
+		bool LoadDeletedHosts ();
+		bool LoadAddressSources ();
 		void LoadMergeConflicts ();
 		void LoadSubscriptions ();
 		void LoadLocal ();
@@ -775,17 +796,29 @@ namespace client
 			std::chrono::seconds delay, boost::asio::io_context * service = nullptr);
 		// Any thread: hands a re-arm to the io_context. Admission retains no
 		// owner; Stop() revokes it and waits for an admitted re-arm. The
-		// per-Start token rejects callbacks from an earlier generation.
+		// token rejects callbacks from an earlier run or executor.
 		void PostSubscriptionsRearm (std::chrono::seconds delay);
 		std::shared_ptr<std::atomic<bool>> ReloadToken () const;
 
-		// Lock order: admission before m_SubscriptionsMutex. Only the posted
-		// re-arm holds admission while invoking the owner; that path must
-		// never call Start(), Stop() or external callbacks synchronously.
+		// Both posted re-arms and timer dispatch take admission before
+		// m_SubscriptionsMutex. Neither may reenter a lifecycle operation.
 		struct RearmAdmission
+		{
+			struct Wait { };
+			std::mutex mutex;
+			AddressBook * owner = nullptr;
+		};
+		using UpdateWait = std::function<void (const boost::system::error_code &)>;
+		UpdateWait NewSubscriptionWaitLocked ();
+
+		// One gate per run. Worker completion can call storage and post
+		// a re-arm. Drain it outside the timer and job locks.
+		struct DownloadAdmission
 		{
 			std::mutex mutex;
 			AddressBook * owner = nullptr;
+			void Complete (AddressBookDownloadResult result, const i2p::data::IdentHash & identity,
+				const std::string & etag, const std::string & lastModified);
 		};
 
 		// Independent leaf barrier: never acquire another book lifecycle
@@ -819,17 +852,14 @@ namespace client
 		static bool IsValidDeletedPattern (std::string_view pattern);
 		static bool MatchesDeletedPattern (std::string_view pattern, std::string_view name);
 		bool IsDeletedHostLocked (std::string_view name) const;
-		bool RemoveDeletedMatchesLocked (std::string_view name);
 		bool SaveDeletedHostsLocked ();
 
-		// Entry origins (name -> subscription label), guarded by
-		// m_AddressBookMutex. These helpers require that lock.
-		bool IsFeedOriginLocked (std::string_view name, std::string_view source) const;
-		bool SaveAddressSourcesLocked ();
-		void ForgetAddressSourceLocked (std::string_view name);
-		// Retracts an entry that its own feed asked to delete. Requires the
-		// lock; returns true when the entry was removed.
-		bool ApplyFeedDeleteLocked (std::string_view key, std::string_view name);
+		using Origins = std::map<std::string, std::string, std::less<>>;
+		// Under m_AddressBookMutex, revoke feed authority before a local
+		// replacement. Publish the new bindings only after the index commit.
+		bool CommitPublicLocked (AddressBookStorage::Addresses & next, Origins origins,
+			std::vector<std::string> deleted);
+		void RetireIdentityLocked (const i2p::data::IdentHash & hash);
 
 		void HandleSubscriptionsUpdateTimer (const boost::system::error_code & ecode);
 		// Fetched timestamps are cached in memory so timer and scheduling paths
@@ -863,12 +893,13 @@ namespace client
 			std::mutex mutex;
 			std::condition_variable drained;
 			AddressBook * owner = nullptr;
+			std::weak_ptr<i2p::datagram::DatagramDestination> datagrams;
+			i2p::datagram::DatagramVersion version = i2p::datagram::eDatagramV1;
 			size_t active = 0;
 		};
 		bool StartSubscriptionDownload (const std::shared_ptr<AddressBookSubscription> & subscription);
 		void StopSubscriptionDownload ();
 		bool HasActiveSubscriptionDownload () const;
-		void ReapFinishedSubscriptionDownload ();
 		void HandleLookupResponse (
 			const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len);
 
@@ -935,7 +966,7 @@ namespace client
 		std::vector<std::string> m_DeletedHosts;
 		// Origin of entries that a subscription supplied; see the file
 		// comment.
-		std::map<std::string, std::string, std::less<>> m_AddressSources;
+		Origins m_AddressSources; // name to canonical subscription host
 		std::map<std::pair<std::string, i2p::data::IdentHash>, MergeConflictRecord> m_MergeConflicts;
 		detail::NegativeAddressCache m_NegativeCache;
 		std::map<i2p::data::IdentHash, std::shared_ptr<AddressResolver>> m_Resolvers; // local destination->resolver
@@ -973,11 +1004,14 @@ namespace client
 		std::shared_ptr<AddressBookSubscription> m_DefaultSubscription; // in case if we don't know any addresses yet
 		// Immutable handle; queued posts can retain it beyond destruction.
 		const std::shared_ptr<RearmAdmission> m_RearmAdmission;
+		std::shared_ptr<DownloadAdmission> m_DownloadAdmission;
+		// One token per wait. Guarded by m_SubscriptionsMutex.
+		std::shared_ptr<const RearmAdmission::Wait> m_SubscriptionWait;
 		const std::shared_ptr<CacheAdmission> m_CacheAdmission;
 		std::shared_ptr<std::atomic<bool>> m_ReloadAlive; // see PostSubscriptionsRearm()
 		std::atomic<uint64_t> m_MergeConflictCount;
 		std::unique_ptr<boost::asio::steady_timer> m_SubscriptionsUpdateTimer, m_AddressCacheUpdateTimer;
-		bool m_IsEnabled;
+		std::atomic<bool> m_IsEnabled;
 	};
 
 	class AddressBookSubscription
@@ -989,7 +1023,7 @@ namespace client
 	private:
 		friend class AddressBookSubscriptionJob;
 		std::string m_Link, m_Etag, m_LastModified;
-		i2p::data::IdentHash m_Ident;
+		i2p::data::IdentHash m_Ident { };
 		// m_Etag must be surrounded by ""
 	};
 
@@ -998,6 +1032,8 @@ namespace client
 	public:
 		AddressResolver (std::shared_ptr<ClientDestination> destination);
 		~AddressResolver ();
+		/// False if this resolver failed to claim its request port.
+		bool IsRegistered () const { return static_cast<bool> (m_RequestReceiver); }
 		void AddAddress (const std::string & name, const i2p::data::IdentHash & ident);
 
 	private:

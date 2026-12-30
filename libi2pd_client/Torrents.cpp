@@ -431,6 +431,9 @@ namespace torrents
 					// service; regular files ignore it. The descriptor is
 					// checked with fstat by the caller.
 					flags = O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK;
+#ifdef O_NOCTTY
+					flags |= O_NOCTTY;
+#endif
 					switch (access)
 					{
 					case FileAccess::eRead: flags |= O_RDONLY; break;
@@ -1040,7 +1043,11 @@ namespace torrents
 		auto valid = [length] (const struct stat & info)
 		{ return S_ISREG (info.st_mode) && info.st_size >= 0 && static_cast<uint64_t> (info.st_size) == length; };
 		struct stat source { }, target { }, current { };
-		const int fd = ::openat (directory, from.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+		int sourceFlags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+#ifdef O_NOCTTY
+		sourceFlags |= O_NOCTTY;
+#endif
+		const int fd = ::openat (directory, from.c_str (), sourceFlags);
 		if (fd < 0)
 			return !recoverOnly && errno == ENOENT && !::fstatat (directory, to.c_str (), &target, AT_SYMLINK_NOFOLLOW)
 				&& valid (target) && target.st_nlink == 1;
@@ -1909,7 +1916,16 @@ namespace torrents
 	void Piece::SetScratch (const std::shared_ptr<PieceScratch> & scratch)
 	{
 		std::lock_guard lock (m_Mutex);
-		if (m_Size > PieceScratch::Threshold && !m_IsRequested && !m_Data && !m_Claim && m_Blocks) m_Scratch = scratch;
+		if (!scratch)
+		{
+			// A complete piece has no block map. If verification in a
+			// new tree invalidates it, its next download must not reuse
+			// the former private scratch capability.
+			if (!m_Claim) m_Scratch.reset ();
+			return;
+		}
+		if (m_Size > PieceScratch::Threshold && !m_RequestedBlocks && !m_Data && !m_Claim && m_Blocks)
+			m_Scratch = scratch;
 	}
 
 	bool Piece::HasScratch () const
@@ -1928,7 +1944,6 @@ namespace torrents
 		: m_Size (size)
 		, m_Data (nullptr)
 		, m_IsSending (false)
-		, m_IsRequested (false)
 		, m_IsVerified (false)
 		, m_IsVerificationPending (false)
 		, m_LastActivityTimestamp (0)
@@ -1942,7 +1957,6 @@ namespace torrents
 		: m_Size (other.m_Size)
 		, m_Data (nullptr)
 		, m_IsSending (false)
-		, m_IsRequested (false)
 		, m_IsVerified (false)
 		, m_IsVerificationPending (false)
 		, m_LastActivityTimestamp (0)
@@ -1958,14 +1972,13 @@ namespace torrents
 		m_Data = std::move (other.m_Data);
 		m_Blocks = std::move (other.m_Blocks);
 		m_IsSending = other.m_IsSending;
-		m_IsRequested = other.m_IsRequested;
+		m_RequestedBlocks = std::exchange (other.m_RequestedBlocks, uint16_t { 0 });
 		m_IsVerified = other.m_IsVerified;
 		m_IsSaving = other.m_IsSaving;
 		m_IsVerificationPending = other.m_IsVerificationPending;
 		m_LastActivityTimestamp = other.m_LastActivityTimestamp;
 		m_NumPeers = other.m_NumPeers;
 		other.m_IsSending = false;
-		other.m_IsRequested = false;
 		other.m_IsVerified = false;
 		other.m_IsSaving = false;
 		other.m_IsVerificationPending = false;
@@ -1992,7 +2005,7 @@ namespace torrents
 		++m_BlockEpoch;
 		DeleteDataBufferLocked ();
 		m_Blocks.reset ();
-		m_IsRequested = false;
+		m_RequestedBlocks = 0;
 		m_IsSaving = pendingVerification;
 		// A new resume claim needs its own digest check. Earlier
 		// uploads cannot verify or invalidate the replacement.
@@ -2036,7 +2049,7 @@ namespace torrents
 		++m_BlockEpoch;
 		DeleteDataBufferLocked ();
 		m_Blocks.reset ();
-		m_IsRequested = false;
+		m_RequestedBlocks = 0;
 		m_IsSaving = false;
 		m_IsVerificationPending = false;
 		m_IsVerified = true;
@@ -2062,7 +2075,7 @@ namespace torrents
 		std::lock_guard<std::mutex> l (m_Mutex);
 		++m_BlockEpoch;
 		m_Blocks.reset ();
-		m_IsRequested = false;
+		m_RequestedBlocks = 0;
 		m_IsSaving = false;
 		m_IsVerified = false;
 		m_IsVerificationPending = true;
@@ -2193,7 +2206,7 @@ namespace torrents
 	bool Piece::IsRequested () const
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
-		return m_IsRequested;
+		return m_RequestedBlocks != 0;
 	}
 
 	size_t Piece::GetNumPeers () const
@@ -2262,6 +2275,9 @@ namespace torrents
 			m_IsVerified = false; // the bytes changed since any earlier hash check
 			m_LastActivityTimestamp = i2p::util::GetMonotonicSeconds ();
 			(*m_Blocks)[blockIndex] = BlockStatus::Available;
+			// A receipt consumes all holders of this block. A partial
+			// piece with no other requests can now rejoin the first pass.
+			--m_RequestedBlocks;
 			if (std::find_if (m_Blocks->begin (), m_Blocks->end (),
 					[] (BlockStatus status) { return status != BlockStatus::Available; })
 				== m_Blocks->end ())
@@ -2269,7 +2285,6 @@ namespace torrents
 				// all blocks are available
 				LogPrint (eLogDebug, "Torrents: piece complete");
 				m_Blocks.reset ();
-				m_IsRequested = false;
 			}
 			return true;
 		}
@@ -2483,6 +2498,18 @@ namespace torrents
 	std::optional<Piece::BlockRequestLease> Piece::AcquireBlockRequest ()
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
+		return AcquireBlockRequestLocked ();
+	}
+
+	std::optional<Piece::BlockRequestLease> Piece::AcquireBlockRequest (uint64_t epoch)
+	{
+		std::lock_guard lock (m_Mutex);
+		if (epoch != m_BlockEpoch) return { };
+		return AcquireBlockRequestLocked ();
+	}
+
+	std::optional<Piece::BlockRequestLease> Piece::AcquireBlockRequestLocked ()
+	{
 		if (m_Blocks)
 		{
 			size_t ind = 0;
@@ -2500,7 +2527,7 @@ namespace torrents
 					it = BlockStatus::Requested;
 					auto offset = ind * REQUEST_BLOCK_SIZE;
 					m_LastActivityTimestamp = i2p::util::GetMonotonicSeconds ();
-					m_IsRequested = true;
+					++m_RequestedBlocks;
 					return BlockRequestLease { offset,
 						(offset + REQUEST_BLOCK_SIZE <= m_Size) ? REQUEST_BLOCK_SIZE : m_Size - offset, m_BlockEpoch };
 				}
@@ -2514,6 +2541,19 @@ namespace torrents
 	{
 		std::lock_guard lock (m_Mutex);
 		return m_Blocks && std::find (m_Blocks->begin (), m_Blocks->end (), BlockStatus::Missing) != m_Blocks->end ();
+	}
+
+	std::optional<Piece::RequestRank> Piece::GetRequestRank (bool skipRequested) const
+	{
+		std::lock_guard lock (m_Mutex);
+		if (!m_Blocks || (skipRequested && m_RequestedBlocks)
+			|| std::ranges::find (*m_Blocks, BlockStatus::Missing) == m_Blocks->end ())
+			return { };
+		// Avoid scanning untouched pieces. A scratch claim can precede
+		// the first receipt, so the block map decides the tie.
+		const bool partial = (m_Data || m_Claim)
+			&& std::ranges::find (*m_Blocks, BlockStatus::Available) != m_Blocks->end ();
+		return RequestRank { m_NumPeers, m_BlockEpoch, partial };
 	}
 
 	bool Piece::ShareBlockRequest (size_t offset, size_t length, uint64_t epoch)
@@ -2541,7 +2581,7 @@ namespace torrents
 		std::lock_guard<std::mutex> l (m_Mutex);
 		if (!m_Blocks) return;
 		++m_BlockEpoch;
-		m_IsRequested = false;
+		m_RequestedBlocks = 0;
 		std::fill (m_Blocks->begin (), m_Blocks->end (), BlockStatus::Missing);
 		DeleteDataBufferLocked ();
 	}
@@ -2560,9 +2600,8 @@ namespace torrents
 			return;
 		}
 		(*m_Blocks)[block] = BlockStatus::Missing;
-		m_IsRequested = std::any_of (
-			m_Blocks->begin (), m_Blocks->end (), [] (BlockStatus item) { return item >= BlockStatus::Requested; });
-		if (!m_IsRequested && !m_Data
+		--m_RequestedBlocks;
+		if (!m_RequestedBlocks && !m_Data
 			&& (!m_Claim
 				|| std::find (m_Blocks->begin (), m_Blocks->end (), BlockStatus::Available) == m_Blocks->end ()))
 			DeleteDataBufferLocked ();
@@ -2579,7 +2618,7 @@ namespace torrents
 		++m_BlockEpoch;
 		m_Blocks = std::make_unique<std::vector<BlockStatus>> (GetNumBlocks (m_Size), BlockStatus::Missing);
 		DeleteDataBufferLocked ();
-		m_IsRequested = false;
+		m_RequestedBlocks = 0;
 		m_IsVerified = false;
 		m_IsSaving = false;
 		m_IsVerificationPending = false;
@@ -2616,7 +2655,7 @@ namespace torrents
 		if (m_Blocks)
 		{
 			++m_BlockEpoch;
-			m_IsRequested = false;
+			m_RequestedBlocks = 0;
 			std::fill (m_Blocks->begin (), m_Blocks->end (), BlockStatus::Missing);
 			DeleteDataBufferLocked ();
 		}
@@ -2880,7 +2919,20 @@ namespace torrents
 					return outerLen;
 				}
 				else if (key == "info")
-					return ParseInfo (buf);
+				{
+					const auto len = ParseInfoDictionary (buf);
+					if (!len || m_PreviewOnly) return len;
+					// Only construction may assign the registry key. The
+					// outer dictionary can contain fields after this prefix.
+					if (!SHA1 (m_Info.data (), len, m_InfoHash.data ()))
+					{
+						m_InfoHash.fill (0);
+						m_Error = eTorrentErrorMalformedMetaInfo;
+						m_IsStopped = true;
+						return 0;
+					}
+					return len;
+				}
 				else if (key == "comment")
 				{
 					auto [comment, l] = ExtractByteString (buf);
@@ -3069,11 +3121,32 @@ namespace torrents
 
 	size_t Torrent::ParseInfo (std::string_view buf)
 	{
+		if (!m_Info.empty ()) return 0;
+		// A removal can read this owner's hash from another thread.
+		// Even writing the same digest back into m_InfoHash would race.
+		// Reject trailing data before adopting any part of the layout.
+		InfoHash digest { };
+		if (buf.empty () || buf.size () > MAX_TORRENT_METADATA_SIZE || ParseDictionary (buf) != buf.size ()
+			|| !SHA1 (reinterpret_cast<const uint8_t *> (buf.data ()), buf.size (), digest.data ())
+			|| digest != m_InfoHash)
+		{
+			m_Error = eTorrentErrorMalformedMetaInfo;
+			m_IsStopped = true;
+			return 0;
+		}
+		return ParseInfoDictionary (buf);
+	}
+
+	size_t Torrent::ParseInfoDictionary (std::string_view buf)
+	{
 		if (buf.empty () || buf.size () > MAX_TORRENT_METADATA_SIZE)
 		{
 			m_Error = eTorrentErrorMalformedMetaInfo;
 			return 0;
 		}
+		// A pending magnet carries an untrusted display hint (dn) or a
+		// fallback hash. Only info.name can supply the payload root.
+		m_Name.clear ();
 		int version = 0; // unknown
 		std::string_view piecesValue;
 		bool hasPieces = false, hasFiles = false, hasLength = false;
@@ -3209,9 +3282,14 @@ namespace torrents
 			LogPrint (eLogError, "Torrents: Both length and files are present");
 			m_Error = eTorrentErrorMalformedMetaInfo;
 		}
-		if (hasPieces)
+		if (!m_Error && version == 1 && m_Name.empty ())
+		{
+			LogPrint (eLogError, "Torrents: Missing or empty torrent name");
+			m_Error = eTorrentErrorMalformedMetaInfo;
+		}
+		if (!m_Error && hasPieces)
 			ParsePieces (piecesValue);
-		else if (version == 1)
+		else if (!m_Error && version == 1)
 		{
 			LogPrint (eLogError, "Torrents: v1 torrent without pieces");
 			m_Error = eTorrentErrorMalformedMetaInfo;
@@ -3220,14 +3298,6 @@ namespace torrents
 		{
 			LogPrint (eLogError, "Torrents: Torrent version ", version, " is not supported");
 			m_Error = eTorrentErrorNonSupportedVersion;
-		}
-		// Every supported (v1/hybrid) metainfo requires a non-empty root
-		// name. Without it the download path would be the torrents directory
-		// itself and the torrent would have no usable file entry.
-		if (m_Error == eTorrentErrorNoError && m_Name.empty ())
-		{
-			LogPrint (eLogError, "Torrents: Missing or empty torrent name");
-			m_Error = eTorrentErrorMalformedMetaInfo;
 		}
 		if (m_PreviewOnly)
 		{
@@ -3278,14 +3348,6 @@ namespace torrents
 		// save info
 		m_Info.resize (len);
 		memcpy (m_Info.data (), (const uint8_t *)buf.data (), len);
-		// calculate info hash
-		if (!SHA1 (m_Info.data (), len, m_InfoHash.data ()))
-		{
-			m_InfoHash.fill (0);
-			m_Error = eTorrentErrorMalformedMetaInfo;
-			m_IsStopped = true;
-			return 0;
-		}
 		// Commit the private marker only after the complete info dictionary
 		// validated; a truncated value such as "i1" can consume the enclosing
 		// dictionary terminator and fail otherwise.
@@ -4704,55 +4766,80 @@ namespace torrents
 			uint8_t highest = 0;
 			size_t eligible = 0;
 			for (size_t index = 0; index < m_Pieces.size (); ++index)
-				if (conn->IsPieceAvailable (index) && (!skipRequested || !m_Pieces[index].IsRequested ())
-					&& m_Pieces[index].HasMissingBlock ())
-				{
-					const auto priority = GetPiecePriority (index);
-					if (priority > highest)
-					{
-						highest = priority;
-						eligible = 0;
-					}
-					if (priority == highest) ++eligible;
-				}
-			if (!highest) return { };
-			// Finish an active piece only while it has the highest eligible
-			// priority. New pieces retain rarest-first ordering within priority.
-			int lastIndex = conn->GetLastRequestedPieceIndex ();
-			if (lastIndex >= 0 && static_cast<size_t> (lastIndex) < m_Pieces.size ()
-				&& conn->IsPieceAvailable (lastIndex) && GetPiecePriority (lastIndex) >= highest)
 			{
-				if (const auto lease = m_Pieces[lastIndex].AcquireBlockRequest ())
-					return RequestedBlockLease { static_cast<uint32_t> (lastIndex),
-						static_cast<uint32_t> (lease->offset), static_cast<uint32_t> (lease->length), lease->epoch };
+				const auto priority = GetPiecePriority (index);
+				if (!priority || priority < highest || !conn->IsPieceAvailable (index)
+					|| !m_Pieces[index].GetRequestRank (skipRequested))
+					continue;
+				if (priority > highest)
+				{
+					highest = priority;
+					eligible = 0;
+				}
+				++eligible;
 			}
+			// A rejected request or reset can leave the last index
+			// pointing at a fresh piece. Continue only the same epoch
+			// with applied data or this peer's own live requests.
+			const auto & last = conn->m_LastRequestedPiece;
+			const auto lastPriority = last.index >= 0 ? GetPiecePriority (static_cast<size_t> (last.index)) : 0;
+			if (lastPriority && lastPriority >= highest && static_cast<size_t> (last.index) < m_Pieces.size ()
+				&& conn->IsPieceAvailable (static_cast<size_t> (last.index)))
+			{
+				const auto index = static_cast<uint32_t> (last.index);
+				const bool pending = std::ranges::any_of (conn->m_OutgoingRequests, [index, &last] (const auto & request)
+					{ return !request.cancelled && request.index == index && request.epoch == last.epoch; });
+				const auto rank = m_Pieces[index].GetRequestRank (skipRequested && !pending);
+				if (rank && rank->epoch == last.epoch && (pending || (last.contributed && rank->partial)))
+					if (const auto lease = m_Pieces[index].AcquireBlockRequest (last.epoch))
+						return RequestedBlockLease { index, static_cast<uint32_t> (lease->offset),
+							static_cast<uint32_t> (lease->length), lease->epoch };
+			}
+			if (!highest) return { };
 			// BEP6 suggestions must not override priority or rarity policy.
 			conn->ResetSuggestedPieceIndex ();
-			// Heapify once instead of allocating a tree node per piece.
+			// Heapify each priority instead of allocating tree nodes.
 			// Retain the full bounded candidate set because a rare piece
 			// may lack scratch space while another already has a claim.
-			using Candidate = std::tuple<size_t, std::mt19937::result_type, uint32_t>; // peers, tie, index
+			// Partial progress breaks rarity ties only. Randomize within
+			// each class, including between partially downloaded pieces.
+			struct Candidate
+			{
+				uint64_t epoch;
+				size_t peers;
+				std::mt19937::result_type tie;
+				uint32_t index;
+				bool fresh;
+			};
 			std::vector<Candidate> candidates;
 			candidates.reserve (eligible);
 			std::mt19937 rng (i2p::util::GetRngSeed ());
-			uint32_t ind = 0;
-			for (auto & it : m_Pieces)
+			const auto rarerFirst = [] (const Candidate & a, const Candidate & b)
 			{
-				if (GetPiecePriority (ind) == highest && conn->IsPieceAvailable (ind)
-					&& (!skipRequested || !it.IsRequested ()) && it.HasMissingBlock ())
-					candidates.emplace_back (it.GetNumPeers (), rng (), ind);
-				ind++;
-			}
-			const std::greater<Candidate> rarerFirst;
-			std::make_heap (candidates.begin (), candidates.end (), rarerFirst);
-			while (!candidates.empty ())
+				return std::tie (a.peers, a.fresh, a.tie, a.index) > std::tie (b.peers, b.fresh, b.tie, b.index);
+			};
+			for (uint8_t priority = highest; priority; --priority)
 			{
-				const auto pieceIndex = std::get<2> (candidates.front ());
-				if (const auto lease = m_Pieces[pieceIndex].AcquireBlockRequest ())
-					return RequestedBlockLease { pieceIndex, static_cast<uint32_t> (lease->offset),
-						static_cast<uint32_t> (lease->length), lease->epoch };
-				std::pop_heap (candidates.begin (), candidates.end (), rarerFirst);
-				candidates.pop_back ();
+				// A priority change can leave all credit or the sole
+				// scratch slot with a lower-priority piece. Let it
+				// finish only after all higher reservations fail.
+				for (uint32_t index = 0; index < m_Pieces.size (); ++index)
+				{
+					if (GetPiecePriority (index) != priority || !conn->IsPieceAvailable (index)) continue;
+					const auto rank = m_Pieces[index].GetRequestRank (skipRequested);
+					if (rank && (priority == highest || rank->partial))
+						candidates.push_back ({ rank->epoch, rank->peers, rng (), index, !rank->partial });
+				}
+				std::make_heap (candidates.begin (), candidates.end (), rarerFirst);
+				while (!candidates.empty ())
+				{
+					const auto & best = candidates.front ();
+					if (const auto lease = m_Pieces[best.index].AcquireBlockRequest (best.epoch))
+						return RequestedBlockLease { best.index, static_cast<uint32_t> (lease->offset),
+							static_cast<uint32_t> (lease->length), lease->epoch };
+					std::pop_heap (candidates.begin (), candidates.end (), rarerFirst);
+					candidates.pop_back ();
+				}
 			}
 		}
 		return { };
@@ -5506,7 +5593,6 @@ namespace torrents
 		, m_LastSendTime (0)
 		, m_NumRequests (0)
 		, m_NumPieces (0)
-		, m_LastRequestedPieceIndex (-1)
 		, m_RemoteMsgIDUtMetadata (0)
 		, m_RemoteMsgIDI2PPEX (0)
 		, m_RemoteMsgIDI2PDHT (0)
@@ -5546,7 +5632,7 @@ namespace torrents
 		}
 		if (m_Stream)
 		{
-			m_Stream->Close ();
+			if (m_Stream->GetStatus () != i2p::stream::eStreamStatusTerminated) m_Stream->Close ();
 			m_Stream = nullptr;
 		}
 		if (m_HandshakeReceiveTimer)
@@ -5597,7 +5683,7 @@ namespace torrents
 		ResetStats ();
 		ReleaseOutgoingRequests (true);
 		m_RequestPipeline.Reset ();
-		m_LastRequestedPieceIndex = -1;
+		m_LastRequestedPiece = { };
 		if (m_IsInterested)
 		{
 			m_IsInterested = false;
@@ -5607,10 +5693,16 @@ namespace torrents
 
 	void PeerConnection::ScheduleHandshakeReceiveTimer ()
 	{
+		const auto tunnel = GetTorrentsTunnel ();
+		if (!tunnel)
+		{
+			Terminate ();
+			return;
+		}
 		if (m_HandshakeReceiveTimer)
 			m_HandshakeReceiveTimer->cancel ();
 		else
-			m_HandshakeReceiveTimer = std::make_unique<boost::asio::steady_timer> (GetTorrentsTunnel ()->GetService ());
+			m_HandshakeReceiveTimer = std::make_unique<boost::asio::steady_timer> (tunnel->GetService ());
 		m_HandshakeReceiveTimer->expires_after (std::chrono::seconds (HANDSHAKE_RECEIVE_TIMEOUT));
 		m_HandshakeReceiveTimer->async_wait (
 			[s = shared_from_this ()] (const boost::system::error_code & ecode)
@@ -5637,20 +5729,37 @@ namespace torrents
 		return m_RemoteBitfield.test (ind);
 	}
 
+	bool PeerConnection::CanWriteToStream () const
+	{
+		if (!m_Stream || m_UploadClosing.load (std::memory_order_acquire)) return false;
+		const auto status = m_Stream->GetStatus ();
+		return status == i2p::stream::eStreamStatusNew || status == i2p::stream::eStreamStatusOpen;
+	}
+
+	bool PeerConnection::CanSendMessage () const
+	{
+		// A streamless fixture can capture encoded messages. A real
+		// stream's shutdown always takes precedence over interception.
+		if (m_Stream) return CanWriteToStream ();
+		return m_WriteObserverForTesting && !m_UploadClosing.load (std::memory_order_acquire);
+	}
+
 	void PeerConnection::WriteToStream (const uint8_t * buf, size_t len)
 	{
+		if (!CanSendMessage ()) return;
 		if (m_WriteObserverForTesting)
 		{
 			m_WriteObserverForTesting ({ buf, len });
 			m_LastSendTime = i2p::util::GetMonotonicSeconds ();
 			return;
 		}
-		if (!m_Stream) return;
 		LogPrint (eLogDebug, "Torrents: Sending ", len, " bytes");
 		m_Stream->AsyncSend (buf, len,
 			[s = shared_from_this ()] (const boost::system::error_code & ecode, size_t)
 			{
-				if (ecode || !s->m_Stream) s->Terminate ();
+				// A FIN or RESET also cancels outstanding writes. Let the
+				// receive loop drain the peer's last frames before teardown.
+				if (ecode && s->CanWriteToStream ()) s->Terminate ();
 			});
 		m_LastSendTime = i2p::util::GetMonotonicSeconds ();
 	}
@@ -5688,27 +5797,33 @@ namespace torrents
 
 	void PeerConnection::Close ()
 	{
-		// StopTorrent queues teardown, but disk authority is revoked now.
+		// StopTorrent queues teardown, but reads and disk work stop now.
 		// The leaf ledger is synchronized even for an external caller.
 		m_UploadClosing.store (true, std::memory_order_release);
 		m_UploadLoads.Close ();
-		boost::asio::post (GetTorrentsTunnel ()->GetService (), [s = shared_from_this ()] () { s->Terminate (); });
+		// Once the owner has expired, its handler retirement owns teardown.
+		// Never call Terminate inline from a foreign thread.
+		if (auto tunnel = GetTorrentsTunnel ())
+			boost::asio::post (tunnel->GetService (), [s = shared_from_this ()] () { s->Terminate (); });
 	}
 
 	void PeerConnection::CheckKeepAlive (uint64_t ts)
 	{
+		if (m_UploadClosing.load (std::memory_order_acquire)) return;
 		if (m_UploadDispatchFailed.load (std::memory_order_acquire))
 		{
 			Close ();
 			return;
 		}
-		if (m_IsEstablished && m_Torrent && !m_Torrent->IsValid ()) RequestUtMetadata ();
-		if (m_IsEstablished) RequestComments ();
-		// Incremental PEX refresh. Private swarms are suppressed inside
-		// NotifyPEXPeers(), and the announcement set is bounded.
-		if (m_IsEstablished && m_RemoteMsgIDI2PPEX && ts > m_LastPEXTime + PEER_PEX_SEND_INTERVAL) NotifyPEXPeers ();
 		if (m_IsEstablished)
 		{
+			if (CanWriteToStream ())
+			{
+				if (m_Torrent && !m_Torrent->IsValid ()) RequestUtMetadata ();
+				RequestComments ();
+				// NotifyPEXPeers enforces private swarm and announcement limits.
+				if (m_RemoteMsgIDI2PPEX && ts > m_LastPEXTime + PEER_PEX_SEND_INTERVAL) NotifyPEXPeers ();
+			}
 			// Java PeerCheckerTask disconnects when max(lastSent,
 			// lastRcvd) silence exceeds MAX_SEED_INACTIVE for a seed we do
 			// not want, otherwise MAX_INACTIVE.
@@ -5718,7 +5833,7 @@ namespace torrents
 				LogPrint (eLogInfo, "Torrent: Peer timeout expired");
 				Close (); // Terminate shouldn't be called from IterateHandler directly
 			}
-			else
+			else if (CanWriteToStream ())
 			{
 				// Per-request deadline. It fires well before the blanket
 				// release below, so a peer that keeps sending keep-alives (or
@@ -5756,62 +5871,50 @@ namespace torrents
 
 	void PeerConnection::StreamReceive ()
 	{
-		if (m_Stream && m_ReceiveBufferOffset < PEER_CONNECTION_RECEIVE_BUFFER_SIZE)
+		if (!m_Stream || m_UploadClosing.load (std::memory_order_acquire)) return;
+		const auto tunnel = GetTorrentsTunnel ();
+		if (!tunnel || tunnel->m_Stopping || m_ReceiveBufferOffset >= sizeof (m_ReceiveBuffer))
 		{
-			if (m_Stream->GetStatus () == i2p::stream::eStreamStatusNew
-				|| m_Stream->GetStatus () == i2p::stream::eStreamStatusOpen) // regular
-			{
-				m_Stream->AsyncReceive (boost::asio::buffer (m_ReceiveBuffer + m_ReceiveBufferOffset,
-											PEER_CONNECTION_RECEIVE_BUFFER_SIZE - m_ReceiveBufferOffset),
-					std::bind (&PeerConnection::HandleStreamReceive, shared_from_this (), std::placeholders::_1,
-						std::placeholders::_2),
-					PEER_CONNECTION_MAX_IDLE,
-					m_NextMsgLength > m_ReceiveBufferOffset ? m_NextMsgLength - m_ReceiveBufferOffset : 0);
-			}
-			else // closed by peer
-			{
-				// get remaining data
-				auto len = m_Stream->ReadSome (m_ReceiveBuffer + m_ReceiveBufferOffset,
-					PEER_CONNECTION_RECEIVE_BUFFER_SIZE - m_ReceiveBufferOffset);
-				if (len > 0) // still some data
-				{
-					m_ReceiveBufferOffset += len;
-					HandleReceived ();
-				}
-				else // no more data*/
-					Terminate ();
-			}
+			Terminate ();
+			return;
 		}
+		// AsyncReceive drains queued bytes on the destination executor
+		// before reporting EOF or RESET. Keep the peer's buffer alive for
+		// each read, including the last partial frame after a remote FIN.
+		const auto available = sizeof (m_ReceiveBuffer) - m_ReceiveBufferOffset;
+		m_Stream->AsyncReceive (boost::asio::buffer (m_ReceiveBuffer + m_ReceiveBufferOffset, available),
+			std::bind (&PeerConnection::HandleStreamReceive, shared_from_this (), std::placeholders::_1,
+				std::placeholders::_2),
+			PEER_CONNECTION_MAX_IDLE,
+			m_NextMsgLength > m_ReceiveBufferOffset ? m_NextMsgLength - m_ReceiveBufferOffset : 0);
 	}
 
 	void PeerConnection::HandleStreamReceive (const boost::system::error_code & ecode, size_t bytes_transferred)
 	{
 		if (!m_Stream) return;
-		if (ecode)
+		// Close() can revoke this metadata-era peer before its queued
+		// termination runs. Discard any final read from the old session.
+		const auto tunnel = GetTorrentsTunnel ();
+		if (!tunnel || tunnel->m_Stopping || m_UploadClosing.load (std::memory_order_acquire)
+			|| ecode == boost::asio::error::operation_aborted || m_ReceiveBufferOffset > sizeof (m_ReceiveBuffer)
+			|| bytes_transferred > sizeof (m_ReceiveBuffer) - m_ReceiveBufferOffset)
 		{
-			if (ecode != boost::asio::error::operation_aborted)
-			{
-				LogPrint (eLogInfo, "Torrents: Stream read error: ", ecode.message ());
-				if (bytes_transferred > 0)
-				{
-					m_ReceiveBufferOffset += bytes_transferred;
-					HandleReceived ();
-				}
-				else if (ecode == boost::asio::error::timed_out && m_Stream && m_Stream->IsOpen ())
-					StreamReceive ();
-				else
-					Terminate ();
-			}
+			Terminate ();
+			return;
+		}
+		if (!bytes_transferred)
+		{
+			// A timeout racing a remote close may still leave queued data.
+			if (ecode == boost::asio::error::timed_out && m_Stream->GetStatus () != i2p::stream::eStreamStatusNew)
+				StreamReceive ();
 			else
 				Terminate ();
+			return;
 		}
-		else
-		{
-			LogPrint (eLogDebug, "Torrents: Received ", bytes_transferred, " bytes");
-			m_ReceiveBufferOffset += bytes_transferred;
-			HandleReceived ();
-			StreamReceive ();
-		}
+		LogPrint (eLogDebug, "Torrents: Received ", bytes_transferred, " bytes");
+		m_ReceiveBufferOffset += bytes_transferred;
+		HandleReceived ();
+		StreamReceive ();
 	}
 
 	void PeerConnection::HandleReceived ()
@@ -5819,7 +5922,14 @@ namespace torrents
 		m_LastReceiveTime = i2p::util::GetMonotonicSeconds ();
 		if (m_NextMsgLength > 0 && m_ReceiveBufferOffset < m_NextMsgLength) return; // not enough received
 		size_t offset = 0;
-		while (size_t len = HandleNextMsg (offset)) offset += len;
+		// A handler may call Close() and defer Terminate(). No later
+		// message in this read belongs to a live peer in that case.
+		while (m_Stream && !m_UploadClosing.load (std::memory_order_acquire))
+		{
+			const auto len = HandleNextMsg (offset);
+			if (!len) break;
+			offset += len;
+		}
 
 		if (offset)
 		{
@@ -5887,34 +5997,41 @@ namespace torrents
 		offset += 4;
 		if (msgLen >= 1)
 		{
-			if (m_Origin == ePeerConnectionOriginIncoming)
+			// A dialed peer and an inbound peer have the same framing
+			// obligations. Only inbound faults affect admission backoff.
+			const auto type = m_ReceiveBuffer[offset];
+			uint32_t expected = 0;
+			switch (type)
 			{
-				uint32_t expected = 0;
-				switch (m_ReceiveBuffer[offset])
-				{
-				case eMessageTypeChoke:
-				case eMessageTypeUnchoke:
-				case eMessageTypeInterested:
-				case eMessageTypeNotInterested:
-				case eMessageTypeHaveAll:
-				case eMessageTypeHaveNone: expected = 1; break;
-				case eMessageTypeHave:
-				case eMessageTypeSuggestPiece:
-				case eMessageTypeAllowedFast: expected = 5; break;
-				case eMessageTypePort: expected = 3; break;
-				case eMessageTypeRequest:
-				case eMessageTypeCancel:
-				case eMessageTypeRejectRequest: expected = 13; break;
-				default: break;
-				}
-				if (expected && expected != msgLen)
-				{
-					RejectMalformedPeer ();
-					return 0;
-				}
+			case eMessageTypeChoke:
+			case eMessageTypeUnchoke:
+			case eMessageTypeInterested:
+			case eMessageTypeNotInterested:
+			case eMessageTypeHaveAll:
+			case eMessageTypeHaveNone: expected = 1; break;
+			case eMessageTypeHave:
+			case eMessageTypeSuggestPiece:
+			case eMessageTypeAllowedFast: expected = 5; break;
+			case eMessageTypePort: expected = 3; break;
+			case eMessageTypeRequest:
+			case eMessageTypeCancel:
+			case eMessageTypeRejectRequest: expected = 13; break;
+			default: break;
 			}
-			LogPrint (eLogDebug, "Torrents: Received msg type ", (int)m_ReceiveBuffer[offset], " len ", msgLen);
-			switch (m_ReceiveBuffer[offset])
+			if (expected && expected != msgLen)
+			{
+				RejectMalformedPeer ();
+				return 0;
+			}
+			// BEP 6 assigns consecutive opcodes 13..17. Reject all five
+			// before they can change availability or request ownership.
+			if (!m_IsFast && type >= eMessageTypeSuggestPiece && type <= eMessageTypeAllowedFast)
+			{
+				Terminate ();
+				return 0;
+			}
+			LogPrint (eLogDebug, "Torrents: Received msg type ", (int)type, " len ", msgLen);
+			switch (type)
 			{
 			case eMessageTypeRequest: HandleRequestMsg (m_ReceiveBuffer + offset + 1, msgLen - 1); break;
 			case eMessageTypeCancel: HandleCancelMsg (m_ReceiveBuffer + offset + 1, msgLen - 1); break;
@@ -5939,7 +6056,9 @@ namespace torrents
 			case eMessageTypeBitfield: HandleBitfieldMsg (m_ReceiveBuffer + offset + 1, msgLen - 1); break;
 			case eMessageTypeHaveAll: HandleHaveAllMsg (); break;
 			case eMessageTypeHaveNone: HandleHaveNoneMsg (); break;
-			case eMessageTypeExtended: HandleExtendedMsg (m_ReceiveBuffer + offset + 1, msgLen - 1); break;
+			case eMessageTypeExtended:
+				if (m_ExtensionsNegotiated) HandleExtendedMsg (m_ReceiveBuffer + offset + 1, msgLen - 1);
+				break;
 			case eMessageTypeSuggestPiece: HandleSuggestPieceMsg (m_ReceiveBuffer + offset + 1, msgLen - 1); break;
 			case eMessageTypePort: HandlePortMsg (m_ReceiveBuffer + offset + 1, msgLen - 1); break;
 			case eMessageTypeRejectRequest: HandleRejectRequestMsg (m_ReceiveBuffer + offset + 1, msgLen - 1); break;
@@ -5969,11 +6088,16 @@ namespace torrents
 			RejectMalformedPeer ();
 			return 0;
 		}
-		if (GetTorrentsTunnel ())
+		const auto tunnel = GetTorrentsTunnel ();
+		if (!tunnel || tunnel->m_Stopping || m_UploadClosing.load (std::memory_order_acquire))
+		{
+			Terminate ();
+			return 0;
+		}
 		{
 			Torrent::InfoHash infoHash;
 			memcpy (infoHash.data (), m_ReceiveBuffer + 28, 20);
-			auto torrent = GetTorrentsTunnel ()->FindTorrent (infoHash);
+			auto torrent = tunnel->FindTorrent (infoHash);
 			if (!torrent)
 			{
 				std::string hexHash;
@@ -5982,18 +6106,27 @@ namespace torrents
 				Terminate ();
 				return 0;
 			}
-			if (torrent->IsStopped ())
+			if (torrent->IsStopped () || torrent->IsRemoved ())
 			{
 				LogPrint (eLogInfo, "Torrents: Torrent ", torrent->GetName (), " is stopped");
 				Terminate ();
 				return 0;
 			}
+			// I2PSnark rejects its own peer ID. Check before admission so
+			// a loopback connection cannot rotate an idle peer out.
+			memcpy (m_RemotePeerID.data (), m_ReceiveBuffer + 48, m_RemotePeerID.size ());
+			if (m_RemotePeerID == torrent->GetPeerID ())
+			{
+				Terminate ();
+				return 0;
+			}
 			if (m_Torrent)
 			{
-				// outgoing
-				if (m_Torrent->GetInfoHash () != infoHash)
+				// Removing and re-adding the same info hash cannot transfer
+				// an outstanding dial to the replacement torrent.
+				if (m_Torrent != torrent || m_Torrent->GetInfoHash () != infoHash)
 				{
-					LogPrint (eLogWarning, "Torrents: InfoHash mistmatch for ", torrent->GetName ());
+					LogPrint (eLogWarning, "Torrents: Peer handshake no longer matches the dialed torrent");
 					Terminate ();
 					return 0;
 				}
@@ -6001,8 +6134,7 @@ namespace torrents
 			else
 			{
 				// incoming
-				auto tunnel = GetTorrentsTunnel ();
-				if (tunnel && torrent->AddConnection (shared_from_this (), tunnel->PendingFor (*torrent)))
+				if (torrent->AddConnection (shared_from_this (), tunnel->PendingFor (*torrent)))
 					m_Torrent = torrent;
 				else
 				{
@@ -6016,21 +6148,25 @@ namespace torrents
 				}
 			}
 		}
-		memcpy (m_RemotePeerID.data (), m_ReceiveBuffer + 48, m_RemotePeerID.size ());
 		// respond with handshake if incoming
 		if (!m_IsHandshakeSent) SendHandshakeMsg ();
+		if (!m_IsHandshakeSent || !m_Stream)
+		{
+			Terminate ();
+			return 0;
+		}
 		// BEP10
-		if (m_ReceiveBuffer[20 + 5] & 0x10) // bit 20 of reserved
+		m_ExtensionsNegotiated = (m_ReceiveBuffer[20 + 5] & 0x10) != 0;
+		if (m_ExtensionsNegotiated)
 			SendExtendedMsg (); // extended handshake if peer supports BEP10
-		else if (!m_Torrent->GetLength ()) // we are magnet without info
+		else if (!m_Torrent->IsValid ()) // we are magnet without info
 		{
 			LogPrint (eLogInfo, "Torrents: Magnet doesn't have info yet, but BEP10 is not supported by this peer");
 			Terminate ();
 			return 0;
 		}
-		// BEP6
-		if (m_ReceiveBuffer[20 + 7] & 0x04) // bit 61 of reserved
-			m_IsFast = true;
+		if (!m_Stream) return 0;
+		m_IsFast = m_FastAdvertised && (m_ReceiveBuffer[20 + 7] & 0x04) != 0;
 		m_IsEstablished = true;
 		// send bitfield, have all or have none
 		auto [bitfield, have] = m_Torrent->CreateBitfield (BitfieldUse::Advertise);
@@ -6050,12 +6186,17 @@ namespace torrents
 	void PeerConnection::SendHandshakeMsg ()
 	{
 		if (!m_Torrent || !m_Stream || !m_Torrent->HasPeerID ()) return;
+		if (!CanWriteToStream ()) return;
 		uint8_t buf[HANDSHAKE_MSG_LENGTH];
 		buf[0] = 19;
 		memcpy (buf + 1, "BitTorrent protocol", 19);
 		memset (buf + 20, 0, 8); // reserved
 		buf[20 + 5] |= 0x10; // bit 20 of reserved, BEP10
-		buf[20 + 7] |= 0x04; // bit 61 of reserved, BEP6
+		// Like I2PSnark, withhold Fast until the piece count is known.
+		// Otherwise a complete seed replies with HAVE_ALL during BEP 9
+		// and a zero-piece availability decision can close our only source.
+		m_FastAdvertised = m_Torrent->IsValid () && m_Torrent->GetNumPieces () != 0;
+		if (m_FastAdvertised) buf[20 + 7] |= 0x04;
 		memcpy (buf + 28, m_Torrent->GetInfoHash ().data (), 20);
 		// Per-torrent random peer id; the tunnel-wide identity is never used.
 		memcpy (buf + 48, m_Torrent->GetPeerID ().data (), 20);
@@ -6095,7 +6236,7 @@ namespace torrents
 		// bitfield as initialized by the first HAVE).
 		m_RemoteBitfieldReceived = true;
 		RefreshInterest ();
-		if (m_IsInterested && m_LastRequestedPieceIndex < 0 && !m_IsChoked) RequestNextBlocks ();
+		if (m_IsInterested && m_LastRequestedPiece.index < 0 && !m_IsChoked) RequestNextBlocks ();
 	}
 
 	void PeerConnection::SendHaveMsg (uint32_t index)
@@ -6114,7 +6255,12 @@ namespace torrents
 
 	void PeerConnection::HandleBitfieldMsg (const uint8_t * buf, size_t len)
 	{
-		if (!m_Torrent || !m_Torrent->GetLength ()) return; // we are magnet and don't have torrent info yet
+		if (!m_Torrent || !buf) return;
+		// Metadata-era peers reconnect after BEP 9 verification. Until
+		// then there is no piece count against which to check a bitfield.
+		// A wrong width must never consume the initial availability slot.
+		const size_t numPieces = m_Torrent->GetNumPieces ();
+		if (!numPieces || len != (numPieces + 7) / 8) return;
 		if (m_RemoteBitfieldReceived)
 		{
 			// BEP 3 allows one bitfield right after the handshake; Java
@@ -6126,7 +6272,6 @@ namespace torrents
 		// the only signal that lets later `.all()` checks mean "remote is a
 		// seed".
 		m_RemoteBitfieldReceived = true;
-		size_t numPieces = m_Torrent->GetNumPieces ();
 		m_RemoteBitfield.resize (numPieces);
 		m_RemoteBitfield.reset ();
 		size_t idx = 0;
@@ -6161,7 +6306,7 @@ namespace torrents
 
 	void PeerConnection::HandleHaveAllMsg ()
 	{
-		if (!m_Torrent) return;
+		if (!m_Torrent || !m_Torrent->GetNumPieces ()) return;
 		if (m_RemoteBitfieldReceived)
 		{
 			LogPrint (eLogDebug, "Torrents: Ignoring HAVE_ALL after the peer bitfield");
@@ -6187,7 +6332,7 @@ namespace torrents
 
 	void PeerConnection::HandleHaveNoneMsg ()
 	{
-		if (!m_Torrent) return;
+		if (!m_Torrent || !m_Torrent->GetNumPieces ()) return;
 		if (m_RemoteBitfieldReceived)
 		{
 			LogPrint (eLogDebug, "Torrents: Ignoring HAVE_NONE after the peer bitfield");
@@ -6318,6 +6463,9 @@ namespace torrents
 			{
 				bool shared = false;
 				applied = piece.BlockReceived (buf + 8, len, offset, lease.epoch, shared);
+				if (applied && m_LastRequestedPiece.index == static_cast<int> (index)
+					&& m_LastRequestedPiece.epoch == lease.epoch)
+					m_LastRequestedPiece.contributed = true;
 				if (applied && shared) m_Torrent->CancelSiblingRequests (*this, lease);
 				if (applied && piece.IsComplete () && !piece.IsSaving ())
 				{
@@ -6378,7 +6526,7 @@ namespace torrents
 
 	void PeerConnection::SendPieceMsg (uint32_t index, uint32_t offset, const uint8_t * data, size_t len)
 	{
-		if (!m_Stream) return;
+		if (!CanWriteToStream ()) return;
 		std::array<uint8_t, PIECE_MSG_LENGTH> header { };
 		htobe32buf (header.data (), static_cast<uint32_t> (len + 8 + 1)); // length
 		header[4] = eMessageTypePiece; // msg ID
@@ -6402,7 +6550,7 @@ namespace torrents
 						= AddPeerRateSample (s->m_UploadRate, s->m_LastBlockUploadTimestamp, ts, blockLength);
 					s->m_LastBlockUploadTimestamp = ts;
 				}
-				else
+				else if (ecode && s->CanWriteToStream ())
 					s->Terminate ();
 			});
 		m_Stream->Send (std::move (sendBuffer));
@@ -6474,8 +6622,9 @@ namespace torrents
 
 	void PeerConnection::HandleRequestMsg (const uint8_t * buf, size_t len)
 	{
-		if (m_UploadClosing.load (std::memory_order_acquire)) return;
-		if (!m_Torrent || !m_Stream || !m_IsEstablished || m_Torrent->IsRemoved () || m_Torrent->IsStopped ()) return;
+		if (!CanWriteToStream () || !m_Torrent || !m_IsEstablished || m_Torrent->IsRemoved ()
+			|| m_Torrent->IsStopped ())
+			return;
 		if (len != REQUEST_MSG_PAYLOAD_LENGTH)
 		{
 			LogPrint (eLogWarning, "Torrents: Unexpected length of request message ", len);
@@ -6529,14 +6678,14 @@ namespace torrents
 
 	void PeerConnection::ProcessUploadRequests ()
 	{
-		if (m_UploadClosing.load (std::memory_order_acquire)) return;
+		if (!CanWriteToStream ()) return;
 		if (m_UploadDispatchFailed.load (std::memory_order_acquire))
 		{
 			Close ();
 			return;
 		}
 		auto tunnel = GetTorrentsTunnel ();
-		if (!tunnel || !m_Stream || !m_IsEstablished || m_IsRemoteChoked || !m_Torrent || m_Torrent->IsRemoved ()
+		if (!tunnel || !m_IsEstablished || m_IsRemoteChoked || !m_Torrent || m_Torrent->IsRemoved ()
 			|| m_Torrent->IsStopped ())
 			return;
 		while (!m_IncomingRequestsQueue.empty () && m_NumPieces + m_UploadLoads.Size () < MAX_NUM_PIECES)
@@ -6661,8 +6810,7 @@ namespace torrents
 
 	bool PeerConnection::SendRequestedBlock (const RequestedBlock & requestedBlock, uint64_t epoch)
 	{
-		if (m_UploadClosing.load (std::memory_order_acquire)) return false;
-		if (!m_Stream || !m_IsEstablished || !m_Torrent || m_IsRemoteChoked || m_Torrent->IsRemoved ()
+		if (!CanWriteToStream () || !m_IsEstablished || !m_Torrent || m_IsRemoteChoked || m_Torrent->IsRemoved ()
 			|| m_Torrent->IsStopped ())
 			return false;
 		bool ret = true;
@@ -6695,8 +6843,7 @@ namespace torrents
 	{
 		// BEP 3 CANCEL does not require Fast negotiation. Teardown retires
 		// local authority without attempting another wire submission.
-		if ((!m_Stream && !m_WriteObserverForTesting) || !m_IsEstablished
-			|| m_UploadClosing.load (std::memory_order_acquire) || !m_Torrent || m_Torrent->IsStopped ()
+		if (!CanSendMessage () || !m_IsEstablished || !m_Torrent || m_Torrent->IsStopped ()
 			|| m_Torrent->IsRemoved ())
 			return;
 		std::array<uint8_t, CANCEL_MSG_LENGTH> frame;
@@ -6733,7 +6880,7 @@ namespace torrents
 
 	bool PeerConnection::IsUploadSlotCandidate () const
 	{
-		return m_Stream && m_IsEstablished && m_IsRemoteInterested && !m_UploadClosing.load (std::memory_order_acquire)
+		return CanWriteToStream () && m_IsEstablished && m_IsRemoteInterested
 			&& !m_UploadDispatchFailed.load (std::memory_order_acquire);
 	}
 
@@ -6810,7 +6957,7 @@ namespace torrents
 		m_RequestPipeline.ResetTarget ();
 		// BEP 6 Choke does not implicitly reject pending Fast requests.
 		if (!m_IsFast) ReleaseOutgoingRequests ();
-		m_LastRequestedPieceIndex = -1;
+		m_LastRequestedPiece = { };
 		m_DownloadRate = 0;
 		m_LastBlockDownloadTimestamp = 0;
 	}
@@ -6833,7 +6980,7 @@ namespace torrents
 		m_RemoteBitfieldReceived = true;
 		m_SuggestedPieceIndex = static_cast<int> (index);
 		RefreshInterest ();
-		if (m_IsInterested && m_LastRequestedPieceIndex < 0 && !m_IsChoked) RequestNextBlocks ();
+		if (m_IsInterested && m_LastRequestedPiece.index < 0 && !m_IsChoked) RequestNextBlocks ();
 	}
 
 	void PeerConnection::HandleAllowedFastMsg (const uint8_t *, size_t)
@@ -6844,7 +6991,9 @@ namespace torrents
 
 	void PeerConnection::HandlePortMsg (const uint8_t * buf, size_t len)
 	{
-		if (!m_Torrent || !m_IsEstablished || m_Torrent->IsPrivate ()) return;
+		if (!m_Torrent || !m_IsEstablished || m_Torrent->IsPrivate () || m_Torrent->IsStopped ()
+			|| m_Torrent->IsRemoved ())
+			return;
 		const auto port = DecodeLegacyDHTPort (buf, len);
 		if (!port) return;
 		// Only an established connection with an authenticated remote
@@ -6864,12 +7013,9 @@ namespace torrents
 		if (len < 1) return;
 		if (!buf[0]) // Handshake
 		{
-			// BEP10 negotiates the extension map once. A repeated ID-0 frame
-			// must not re-run the trigger block below: every re-run would
-			// request the metadata again, clear the bounded PEX announcement set
-			// and advertise the DHT endpoint again, so one frame could amplify
-			// four outgoing messages. Write-once extension IDs keep whatever the
-			// first handshake installed.
+			// BEP 10 permits ignoring later ID-0 frames. Pin the first
+			// valid map so updates cannot reroute replies or retrigger
+			// metadata, PEX, DHT and comment requests.
 			if (m_ExtendedHandshakeReceived)
 			{
 				LogPrint (eLogDebug, "Torrents: Ignoring a repeated BEP10 handshake");
@@ -6985,6 +7131,7 @@ namespace torrents
 					LogPrint (
 						eLogInfo, "Torrents: Magnet doesn't have info yet, but BEP9 is not supported by this peer");
 					Close ();
+					return;
 				}
 			}
 			// BEP11: answer both outgoing and incoming peers. The private-swarm
@@ -7058,12 +7205,12 @@ namespace torrents
 			std::vector<std::pair<std::string_view, std::string_view>> extensions;
 			if (!m_Torrent->IsPrivate ())
 			{
-				if (GetTorrentsTunnel ()->SupportsDHT ()) extensions.emplace_back (EXTENSION_NAME_I2P_DHT, dht);
+				if (auto tunnel = GetTorrentsTunnel (); tunnel && tunnel->SupportsDHT ())
+					extensions.emplace_back (EXTENSION_NAME_I2P_DHT, dht);
 				extensions.emplace_back (EXTENSION_NAME_I2P_PEX, pex);
 			}
-			// Omit the key entirely when comments are disabled/private.
-			// Advertising ut_comment:0 is not "disabled" in BEP10 and Java
-			// treats key presence as capability.
+			// BEP 10 allows ID zero to disable an extension, but Java
+			// PeerState tests for key presence. Omit disabled comments.
 			if (comments) extensions.emplace_back (COMMENT_EXTENSION_NAME, comment);
 			// BEP 9 serves only metadata within the peer ceiling. A valid
 			// info dict above MAX_PEER_METADATA_SIZE is not advertised.
@@ -7144,8 +7291,8 @@ namespace torrents
 
 	void PeerConnection::RefreshComments ()
 	{
-		if (!m_IsEstablished || !m_Torrent) return;
-		SendExtendedMsg (); // BEP10 subsequent handshake updates support, including ID=0.
+		if (!m_IsEstablished || !m_Torrent || !m_ExtensionsNegotiated) return;
+		SendExtendedMsg ();
 		RequestComments ();
 	}
 
@@ -7246,10 +7393,9 @@ namespace torrents
 
 	template <typename Charge> void PeerConnection::ReplyMetadataWithCharge (size_t index, Charge && charge)
 	{
-		if (!m_Torrent || !m_RemoteMsgIDUtMetadata || !m_IsEstablished || m_UploadClosing.load ()
-			|| m_UploadDispatchFailed.load () || (!m_Stream && !m_WriteObserverForTesting) || m_Torrent->IsStopped ()
-			|| m_Torrent->IsRemoved () || m_Torrent->IsPrivate ()
-			|| index > std::numeric_limits<size_t>::max () / REQUEST_BLOCK_SIZE)
+		if (!CanSendMessage () || !m_Torrent || !m_RemoteMsgIDUtMetadata || !m_IsEstablished
+			|| m_UploadDispatchFailed.load () || m_Torrent->IsStopped () || m_Torrent->IsRemoved ()
+			|| m_Torrent->IsPrivate () || index > std::numeric_limits<size_t>::max () / REQUEST_BLOCK_SIZE)
 			return;
 		// Hold the session object across possible stream teardown.
 		const auto torrent = m_Torrent;
@@ -7367,18 +7513,7 @@ namespace torrents
 		{
 			auto info = download.TakeVerified ();
 			const auto bytes = std::string_view (reinterpret_cast<const char *> (info.data ()), info.size ());
-			// A matching hash does not make trailing bytes a valid dictionary.
-			const auto consumed
-				= ParseDictionary (bytes, [] (std::string_view, std::string_view) -> size_t { return 0; });
-			if (consumed == bytes.size ())
-			{
-				if (auto tunnel = GetTorrentsTunnel ()) tunnel->UpdateTorrentInfo (m_Torrent, bytes);
-			}
-			else
-			{
-				m_Torrent->SetError (eTorrentErrorMalformedMetaInfo);
-				m_Torrent->SetStopped (true);
-			}
+			if (auto tunnel = GetTorrentsTunnel ()) tunnel->UpdateTorrentInfo (m_Torrent, bytes);
 			// Reconnect metadata-era peers to receive correctly sized bitfields.
 			for (const auto & connection : m_Torrent->GetConnections ()) connection->Close ();
 			Terminate ();
@@ -7387,8 +7522,8 @@ namespace torrents
 
 	void PeerConnection::RequestUtMetadata ()
 	{
-		if (!m_Torrent || m_Torrent->IsValid () || m_Torrent->IsStopped () || m_Torrent->IsRemoved ()
-			|| !m_RemoteMsgIDUtMetadata || !m_RemoteMetadataSize)
+		if (!CanWriteToStream () || !m_Torrent || m_Torrent->IsValid () || m_Torrent->IsStopped ()
+			|| m_Torrent->IsRemoved () || !m_RemoteMsgIDUtMetadata || !m_RemoteMetadataSize)
 			return;
 		if (!m_MetadataOwner) m_MetadataOwner = m_Torrent->AllocateMetadataOwner ();
 		auto piece = m_Torrent->GetMetadataDownload ().Request (
@@ -7400,13 +7535,11 @@ namespace torrents
 
 	void PeerConnection::HandleI2PPEXExtension (const uint8_t * buf, size_t len)
 	{
-		if (!m_Torrent || m_Torrent->IsPrivate ()) return;
+		const auto tunnel = GetTorrentsTunnel ();
+		if (!tunnel || !m_Torrent || m_Torrent->IsPrivate () || m_Torrent->IsStopped () || m_Torrent->IsRemoved ())
+			return;
 		const auto now = i2p::util::GetMonotonicSeconds ();
-		if (m_Torrent->IsComplete ())
-		{
-			auto tunnel = GetTorrentsTunnel ();
-			if (!tunnel || !tunnel->NeedsCommentDiscovery (m_Torrent, now)) return;
-		}
+		if (m_Torrent->IsComplete () && !tunnel->NeedsCommentDiscovery (m_Torrent, now)) return;
 		if (!m_PexReceiveWindow || now >= m_PexReceiveWindow + PEER_PEX_RECEIVE_WINDOW)
 		{
 			m_PexReceiveWindow = now;
@@ -7431,12 +7564,15 @@ namespace torrents
 		}
 		if (newPeers.empty ()) return;
 		LogPrint (eLogDebug, "Torrents: I2P_PEX ", newPeers.size (), " new peers received");
-		GetTorrentsTunnel ()->ConnectToNewPeers (m_Torrent, newPeers, ePeerConnectionOriginPEX);
+		tunnel->ConnectToNewPeers (m_Torrent, newPeers, ePeerConnectionOriginPEX);
 	}
 
 	void PeerConnection::HandleI2PDHTExtension (const uint8_t * buf, size_t len)
 	{
-		if (!m_Torrent || m_Torrent->IsPrivate ()) return;
+		const auto tunnel = GetTorrentsTunnel ();
+		if (!tunnel || !tunnel->SupportsDHT () || !m_Torrent || m_Torrent->IsPrivate () || m_Torrent->IsStopped ()
+			|| m_Torrent->IsRemoved ())
+			return;
 		auto decoded = DecodeDHTHint (std::string_view ((const char *)buf, len));
 		if (decoded.malformed || !decoded.port) return;
 		// Only an established connection with a transport-authenticated
@@ -7458,12 +7594,14 @@ namespace torrents
 		const auto now = i2p::util::GetMonotonicSeconds ();
 		if (m_LastDHTHintTime && now < m_LastDHTHintTime + PEER_DHT_HINT_INTERVAL) return;
 		m_LastDHTHintTime = now;
-		GetTorrentsTunnel ()->SendDHTPingQuery (*ident, *decoded.port);
+		tunnel->SendDHTPingQuery (*ident, *decoded.port);
 	}
 
 	void PeerConnection::NotifyPEXPeers ()
 	{
-		if (!m_Torrent || m_Torrent->IsPrivate () || !m_RemoteMsgIDI2PPEX || !m_Stream) return;
+		if (!m_Torrent || m_Torrent->IsPrivate () || m_Torrent->IsStopped () || m_Torrent->IsRemoved ()
+			|| !m_RemoteMsgIDI2PPEX || !m_Stream)
+			return;
 		const auto now = i2p::util::GetMonotonicSeconds ();
 		// One announcement per interval per connection. The handshake path
 		// used to call this unconditionally: a repeated handshake cleared the
@@ -7499,7 +7637,7 @@ namespace torrents
 
 	void PeerConnection::SendDHTPortAdvertisement ()
 	{
-		if (!m_Torrent || m_Torrent->IsPrivate ()) return;
+		if (!m_Torrent || m_Torrent->IsPrivate () || m_Torrent->IsStopped () || m_Torrent->IsRemoved ()) return;
 		// Peer advertisement is only meaningful to a peer that negotiated the
 		// extension and only from a node that runs a DHT at all.
 		if (!m_RemoteMsgIDI2PDHT) return;
@@ -7524,10 +7662,7 @@ namespace torrents
 										   : m_Torrent->SelectNextBlockToRequest (shared_from_this (), false);
 		if (block1) return block1;
 		if (auto shared = m_Torrent->SelectEndGameBlock (*this)) return shared;
-		if (m_LastRequestedPieceIndex >= 0)
-		{
-			m_LastRequestedPieceIndex = -1; // no request
-		}
+		m_LastRequestedPiece = { };
 		RefreshInterest ();
 		return { };
 	}
@@ -7572,9 +7707,10 @@ namespace torrents
 
 	bool PeerConnection::RequestNextBlocksInternal (bool allowBootstrap, uint64_t nowMilliseconds)
 	{
-		if (!m_IsEstablished || m_IsChoked || !m_Torrent || m_Torrent->IsStopped () || m_Torrent->IsRemoved ()
-			|| m_Torrent->IsComplete () || m_RequestRetirementTimedOut
-			|| m_UploadClosing.load (std::memory_order_acquire))
+		// Draining a final HAVE or UNCHOKE must not reserve a block
+		// for a request that can no longer go out on the wire.
+		if (!CanSendMessage () || !m_IsEstablished || m_IsChoked || !m_Torrent || m_Torrent->IsStopped ()
+			|| m_Torrent->IsRemoved () || m_Torrent->IsComplete () || m_RequestRetirementTimedOut)
 			return false;
 		if (m_MaxNumRequests > MAX_NUM_REQUESTS)
 		{
@@ -7601,7 +7737,7 @@ namespace torrents
 		uint8_t buf[REQUEST_MSG_LENGTH * MAX_NUM_REQUESTS];
 		size_t bufOffset = 0;
 		const auto now = i2p::util::GetMonotonicSeconds ();
-		const auto previousPiece = m_LastRequestedPieceIndex;
+		const auto previousPiece = m_LastRequestedPiece;
 		auto firstStaged = m_OutgoingRequests.end ();
 		bool staged = false;
 		auto rollbackBatch = i2p::modern::ScopeExit (
@@ -7614,7 +7750,7 @@ namespace torrents
 					it = m_OutgoingRequests.erase (it);
 					if (m_NumRequests) --m_NumRequests;
 				}
-				m_LastRequestedPieceIndex = previousPiece;
+				m_LastRequestedPiece = previousPiece;
 			});
 		while (m_NumRequests < target)
 		{
@@ -7659,7 +7795,8 @@ namespace torrents
 			releaseSelection.dismiss ();
 			FillRequestMsg (buf + bufOffset, index, offset, len);
 			bufOffset += REQUEST_MSG_LENGTH;
-			m_LastRequestedPieceIndex = index;
+			if (m_LastRequestedPiece.index != static_cast<int> (index) || m_LastRequestedPiece.epoch != epoch)
+				m_LastRequestedPiece = { epoch, static_cast<int> (index), false };
 		}
 		// Once submission begins a thrown stream operation does not prove
 		// that no frame reached the wire. Retain the admitted response slots.

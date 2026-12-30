@@ -378,7 +378,7 @@ namespace torrents
 		response["blocklist-size"] = 0;
 		response["blocklist-url"] = "";
 		response["cache-size-mb"] = 4;
-		response["config-dir"] = i2p::fs::GetUTF8DataDir (); // TODO:
+		response["config-dir"] = i2p::fs::GetUTF8DataDir ();
 		response["default-trackers"] = "";
 
 		response["dht-enabled"] = m_Tunnel->SupportsDHT ();
@@ -514,14 +514,12 @@ namespace torrents
 		}
 		std::vector<int> torrentIds;
 		if (!GetTorrentIds (arguments, torrentIds)) return ErrorResponse (GetTag (jsonRequest), "Invalid torrent ids");
-		if (arguments.contains ("ids"))
-		{
-			// An explicit empty list is a no-op; only a missing ids member means
-			// all.
-			for (auto id : torrentIds) m_Tunnel->RemoveTorrent (id, deleteFiles);
-		}
-		else
-			m_Tunnel->RemoveAllTorrents (deleteFiles);
+		// The engine already admitted this request on the service thread.
+		// Acquire all selected grants together before revoking any ID.
+		const auto outcome = RunEngineOperation (
+			[&] { return m_Tunnel->RemoveTorrentsFromRpc (torrentIds, !arguments.contains ("ids"), deleteFiles); });
+		if (!outcome.success || !outcome.value)
+			return ErrorResponse (GetTag (jsonRequest), RPC_SERVICE_FAILURE_ERROR);
 		boost::json::object response; // always empty
 		return SuccessResponse (GetTag (jsonRequest), std::move (response));
 	}
@@ -634,6 +632,9 @@ namespace torrents
 
 	boost::json::value JSONRPCHandler::GetFieldValue (std::string_view field, std::shared_ptr<Torrent> torrent) const
 	{
+		// Per-torrent downloadDir follows the tunnel's configured storage
+		// root rather than a static placeholder.
+		if (field == "downloadDir") return boost::json::value (m_Tunnel->GetTorrentsDir ().string ());
 		const static std::map<std::string_view, std::function<boost::json::value (std::shared_ptr<Torrent>)>> fields = {
 			{ "name", [] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->GetName ()); } },
 			{ "status", [] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->GetStatus ()); } },
@@ -759,7 +760,6 @@ namespace torrents
 			{ "seedRatioMode", [] (std::shared_ptr<Torrent>) { return boost::json::value (0); } },
 			{ "seedRatioLimit", [] (std::shared_ptr<Torrent>) { return boost::json::value (0); } },
 
-			{ "downloadDir", [] (std::shared_ptr<Torrent>) { return boost::json::value (""); } }, // TODO: torrentsdir
 			{ "webseedsSendingToUs", [] (std::shared_ptr<Torrent> torrent)
 				{ return boost::json::value (torrent->IsWebSeedActive () ? 1 : 0); } },
 			{ "peers", &JSONRPCHandler::GetPeers },
@@ -1294,6 +1294,8 @@ namespace torrents
 		auto state = m_State.lock ();
 		if (!state) return Close ();
 		auto dispatch = state->dispatch;
+		const auto run = tunnel->ControlGeneration ();
+		if (!run) return SendResponse (boost::beast::http::status::service_unavailable);
 		try
 		{
 			const auto expires = std::chrono::steady_clock::now () + RPC_SERVICE_TIMEOUT;
@@ -1338,10 +1340,10 @@ namespace torrents
 			// tunnel to avoid a cycle with its executor.
 			boost::asio::post (tunnel->GetService (),
 				[weak = weak_from_this (), target = std::weak_ptr<TorrentsTunnel> (tunnel), work = m_EngineWork,
-					body = std::move (request.body ())] ()
+					run, body = std::move (request.body ())] ()
 				{
 					auto engine = target.lock ();
-					if (!engine) return;
+					if (!engine || engine->ControlGeneration () != run) return;
 					auto & gate = *work->dispatch;
 					{
 						std::lock_guard lock (gate.mutex);

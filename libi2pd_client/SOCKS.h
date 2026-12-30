@@ -14,6 +14,7 @@
 #ifndef SOCKS_H__
 #define SOCKS_H__
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -96,13 +97,9 @@ namespace proxy
 	/*
 	 * Success replies.
 	 *
-	 * RFC 1928 requires BND.ADDR/BND.PORT in a success reply. The proxy
-	 * has no meaningful bound endpoint for an I2P stream or for a UDP
-	 * relay that is not a wildcard, so it answers with the loopback
-	 * address like I2P Java `SOCKS5Server.confirmConnection()` (127.0.0.1,
-	 * port 1) and `handleUDP()` (127.0.0.1, relay port). A wildcard
-	 * 0.0.0.0 must never be sent: a client could otherwise try to connect
-	 * back to its own wildcard.
+	 * I2P streams have no bound IP endpoint. Use the same CONNECT
+	 * sentinel as I2P Java. A UDP association reports its concrete
+	 * relay address, including on a wildcard TCP listener.
 	 */
 	inline constexpr std::uint32_t SOCKS5_REPLY_LOOPBACK_ADDRESS = 0x7F000001; // 127.0.0.1
 	inline constexpr std::uint16_t SOCKS5_CONNECT_REPLY_PORT = 1;
@@ -123,6 +120,74 @@ namespace proxy
 	{
 		return { 0x05, 0x00, 0x00, 0x01, 0x7f, 0x00, 0x00, 0x01, static_cast<std::uint8_t> (port >> 8),
 			static_cast<std::uint8_t> (port & 0xff) };
+	}
+
+	/// Return the exact serialized length. No truncated or wildcard
+	/// success reply can be published to the control channel.
+	inline std::size_t SOCKS5UdpAssociateReply (
+		const boost::asio::ip::udp::endpoint & relay, std::span<std::uint8_t> output)
+	{
+		const auto ip = relay.address ();
+		const auto port = relay.port ();
+		const std::size_t size = ip.is_v4 () ? 10 : 22;
+		if (!port || ip.is_unspecified () || output.size () < size) return 0;
+		const auto header = SOCKS5UdpAssociateReply (port);
+		std::copy_n (header.begin (), 4, output.begin ());
+		if (ip.is_v4 ())
+		{
+			const auto bytes = ip.to_v4 ().to_bytes ();
+			std::copy (bytes.begin (), bytes.end (), output.begin () + 4);
+		}
+		else
+		{
+			output[3] = 4;
+			const auto bytes = ip.to_v6 ().to_bytes ();
+			std::copy (bytes.begin (), bytes.end (), output.begin () + 4);
+		}
+		output[size - 2] = header[8];
+		output[size - 1] = header[9];
+		return size;
+	}
+
+	/// RFC 1928 section 7 requires the source address of the TCP
+	/// peer. A zero bind hint leaves only the UDP port to learn.
+	class SocksUDPClient
+	{
+	public:
+		SocksUDPClient (const boost::asio::ip::address & peer, uint16_t port) : m_Expected (peer, port) {}
+
+		bool Accepts (const boost::asio::ip::udp::endpoint & sender) const
+		{
+			return sender.port () && !m_Expected.address ().is_unspecified ()
+				&& sender.address () == m_Expected.address ()
+				&& (!m_Expected.port () || m_Expected.port () == sender.port ());
+		}
+
+		/// Commit only after validating the datagram and admitting its send.
+		bool Bind (const boost::asio::ip::udp::endpoint & sender)
+		{
+			if (!Accepts (sender)) return false;
+			m_Expected = sender;
+			return true;
+		}
+
+	private:
+		boost::asio::ip::udp::endpoint m_Expected;
+	};
+
+	/// Choose a nonprivileged port. Return zero on exhaustion, even
+	/// when scanning from the last representable port.
+	inline std::uint16_t NextSocksUDPPort (std::uint16_t start, const std::set<std::uint16_t> & held)
+	{
+		constexpr unsigned first = 1024, last = 65535;
+		unsigned port = std::max<unsigned> (first, start);
+		for (unsigned left = last - first + 1; left; --left)
+		{
+			const auto candidate = static_cast<std::uint16_t> (port);
+			if (!held.contains (candidate)) return candidate;
+			port = port == last ? first : port + 1;
+		}
+		return 0;
 	}
 
 	/*
@@ -149,6 +214,9 @@ namespace proxy
 		std::string host;
 		std::uint16_t port = 0;
 		std::span<const std::uint8_t> payload;
+		/// Client-supplied names use the public address book.
+		/// Only configured tunnels may resolve private bindings.
+		std::shared_ptr<const i2p::client::Address> Resolve (i2p::client::AddressBook & book) const;
 	};
 
 	/*
@@ -560,13 +628,8 @@ namespace proxy
 		void SetIpMappings (const SocksIpMapping & mappings);
 		const SocksIpMapping & GetIpMappings () const noexcept { return m_IpMappings; }
 		SocksExitMode ExitMode () const noexcept { return m_ExitMode; }
-		/// Allocate a local UDP port for a UDP ASSOCIATE relay. The scan
-		/// starts at the listener's own port and takes the first port not
-		/// currently held by this listener, so the relay endpoint stays on
-		/// the proxy address. The held set grows with the live associations
-		/// and has no eviction: a port stays reserved until its owner calls
-		/// ReleaseLocalUDPPort(), which is why the association teardown path
-		/// must release it exactly once.
+		/// Reserve a candidate until teardown or a failed bind. Zero
+		/// indicates exhaustion. Bind on the accepted TCP local address.
 		boost::asio::ip::udp::endpoint GetNextLocalUDPEndpoint ();
 		/// Return a relay port allocated by GetNextLocalUDPEndpoint() so a
 		/// later client can reuse it. Must not be called twice for one
@@ -609,6 +672,7 @@ namespace proxy
 		bool m_FilterIRC = false;
 		SOCKSUserPassAuth m_Auth;
 		SocksIpMapping m_IpMappings;
+		std::mutex m_UDPPortsMutex;
 		std::set<uint16_t> m_UDPPorts;
 		SocksResolveCache m_ResolveCache;
 	};

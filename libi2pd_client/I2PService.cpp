@@ -129,6 +129,7 @@ namespace client
 			if (m_LocalDestination && (m_IdleHandover || m_LocalDestination->GetRefCounter () == 1))
 			{
 				std::lock_guard idle (m_IdleMutex);
+				m_ResumeToken.reset ();
 				if (!m_IdleCheckTimer)
 					m_IdleCheckTimer.reset (new boost::asio::steady_timer (m_LocalDestination->GetService ()));
 				m_LastActivityTime = i2p::util::GetMonotonicMilliseconds ();
@@ -263,12 +264,20 @@ namespace client
 
 	void I2PService::UpdateLastActivityTime ()
 	{
+		// Inline renewal can invoke a handler that releases the last
+		// external service owner. Stack services have no weak owner.
+		[[maybe_unused]] auto keepAlive = weak_from_this ().lock ();
+		UpdateLastActivityTime (GetReadyGeneration ());
+	}
+
+	void I2PService::UpdateLastActivityTime (const std::shared_ptr<ReadyGeneration> & generation)
+	{
 		bool resume = false;
 		{
 			// Restore reduced demand before stream admission. Full
 			// suspension can require a separate identity renewal.
 			std::lock_guard idle (m_IdleMutex);
-			if (m_Running.load () && m_IdleCheckTimer)
+			if (generation && generation->accepting.load () && m_Running.load () && m_IdleCheckTimer)
 			{
 				m_LastActivityTime = i2p::util::GetMonotonicMilliseconds ();
 				resume = m_LocalDestination->IsIdling ();
@@ -279,34 +288,101 @@ namespace client
 				}
 			}
 		}
-		if (resume) Resume ();
+		if (resume) Resume (generation);
 	}
 
-	void I2PService::Resume ()
+	void I2PService::Resume (const std::shared_ptr<ReadyGeneration> & generation)
 	{
-		// Identity replacement can stop streams and invoke their
-		// completions. Never hold the idle gate across these calls.
-		if (!m_Running.load () || !m_LocalDestination->IsIdling ()) return;
-		if (m_CloseIdleTime && m_NewDestOnResume && m_LocalDestination->GetRefCounter () == 1)
+		std::unique_lock idle (m_IdleMutex);
+		if (!generation->accepting.load () || !m_Running.load () || !m_IdleCheckTimer
+			|| !m_LocalDestination->IsIdling () || m_ResumeToken)
+			return;
+		// An offline grant can be renewed only by its issuer. An ordinary
+		// resume preserves that identity and all of its encryption sections.
+		if (!m_CloseIdleTime || !m_NewDestOnResume || m_LocalDestination->GetPrivateKeysSnapshot ()->IsOfflineSignature ())
 		{
-			const auto signing = m_LocalDestination->GetPrivateKeysSnapshot ();
-			auto ident = signing->GetPublic ();
-			// A temporary identity cannot replace an offline grant.
-			if (ident && !signing->IsOfflineSignature ())
+			if (m_LocalDestination->SetExclusiveDemand (i2p::tunnel::PoolDemand::Active)) ScheduleIdleCheckTimerLocked ();
+			return;
+		}
+		auto & service = m_LocalDestination->GetService ();
+		if (service.stopped ()) return;
+		std::shared_ptr<ResumeAttempt> token;
+		try
+		{
+			const auto suspension = m_LocalDestination->GetSuspension ();
+			if (!suspension) return;
+			token = std::make_shared<ResumeAttempt> (ResumeAttempt { generation, suspension });
+			m_ResumeToken = token;
+			if (!service.get_executor ().running_in_this_thread ())
 			{
-				// Keep builds suspended across fallible key generation.
-				auto replacement = i2p::data::PrivateKeys::CreateRandomKeys (
-					ident->GetSigningKeyType (), ident->GetCryptoKeyType (), true);
-				if (!m_Running.load () || !m_LocalDestination->IsIdling () || m_LocalDestination->GetRefCounter () != 1)
-					return;
-				m_LocalDestination->SetPrivateKeys (replacement);
-				i2p::client::context.ReplaceLocalDestinationHash (
-					ident->GetIdentHash (), m_LocalDestination->GetIdentHash ());
+				const auto owner = weak_from_this ();
+				if (owner.expired ())
+					m_ResumeToken.reset ();
+				else
+					boost::asio::post (service, [owner, token]
+						{
+							if (auto self = owner.lock ()) self->RenewIdleIdentity (token);
+						});
+				return;
 			}
 		}
-		std::lock_guard idle (m_IdleMutex);
-		if (!m_Running.load () || !m_IdleCheckTimer || !m_LocalDestination->IsIdling ()) return;
-		if (m_LocalDestination->SetExclusiveDemand (i2p::tunnel::PoolDemand::Active)) ScheduleIdleCheckTimerLocked ();
+		catch (...)
+		{
+			m_ResumeToken.reset ();
+			LogPrint (eLogError, "I2PService: Failed to schedule idle identity renewal");
+			return;
+		}
+		idle.unlock ();
+		RenewIdleIdentity (token);
+	}
+
+	void I2PService::RenewIdleIdentity (const std::shared_ptr<ResumeAttempt> & token)
+	{
+		// Key generation is fallible and stream teardown may reenter the
+		// service. Only registry publication needs the idle gate. Shutdown
+		// revokes the token even if the same listener immediately restarts.
+		std::unique_lock idle (m_IdleMutex);
+		if (!token || token != m_ResumeToken) return;
+		const auto generation = token->service.lock ();
+		const auto destination = generation ? generation->destination.lock () : nullptr;
+		auto current = [&] ()
+		{
+			return destination && destination == m_LocalDestination && generation->accepting.load ()
+				&& m_Running.load () && m_IdleCheckTimer && destination->IsIdling () && m_CloseIdleTime
+				&& m_NewDestOnResume && token == m_ResumeToken && token->suspension == destination->GetSuspension ();
+		};
+		try
+		{
+			if (current ())
+			{
+				idle.unlock ();
+				auto replacement = destination->PrepareIdleReplacement (token->suspension);
+				idle.lock ();
+				bool committed = false;
+				if (replacement)
+				{
+					// Stop and ClearHandlers revoke readiness under this gate.
+					// Never keep it while a stream or lookup callback runs.
+					std::lock_guard publication (m_ReadinessMutex);
+					committed = generation == m_ReadyGeneration && current ()
+						&& context.CommitIdleIdentity (destination, *replacement);
+				}
+				if (committed)
+				{
+					idle.unlock ();
+					destination->RetireIdleSessions (*replacement);
+					idle.lock ();
+					if (current () && destination->SetExclusiveDemand (i2p::tunnel::PoolDemand::Active))
+						ScheduleIdleCheckTimerLocked ();
+				}
+			}
+		}
+		catch (...)
+		{
+			if (!idle.owns_lock ()) idle.lock ();
+			LogPrint (eLogError, "I2PService: Idle identity renewal failed");
+		}
+		if (token == m_ResumeToken) m_ResumeToken.reset ();
 	}
 
 	void I2PService::AddReadyCallback (ReadyCallback cb)
@@ -479,14 +555,15 @@ namespace client
 		}
 	}
 
-	StreamRequestComplete I2PService::GuardStreamCompletion (
-		const std::shared_ptr<ReadyGeneration> & generation, StreamRequestComplete complete)
+	StreamRequestComplete I2PService::GuardStreamCompletion (const std::shared_ptr<ReadyGeneration> & generation,
+		const ClientDestination::SessionRun & run, StreamRequestComplete complete)
 	{
 		std::weak_ptr<ReadyGeneration> authority = generation;
-		return [authority, complete = std::move (complete)] (std::shared_ptr<i2p::stream::Stream> stream)
+		return [authority, run, complete = std::move (complete)] (std::shared_ptr<i2p::stream::Stream> stream)
 		{
-			auto generation = authority.lock ();
-			if (!generation || !generation->accepting.load (std::memory_order_acquire))
+			auto current = authority.lock ();
+			auto dest = current ? current->destination.lock () : nullptr;
+			if (!dest || !dest->IsCurrentSession (run) || !current->accepting.load (std::memory_order_acquire))
 			{
 				if (stream) stream->AsyncClose ();
 				stream = nullptr;
@@ -556,6 +633,7 @@ namespace client
 		std::unique_ptr<boost::asio::steady_timer> retired;
 		{
 			std::lock_guard idle (m_IdleMutex);
+			m_ResumeToken.reset ();
 			m_IdleWait.reset ();
 			retired = std::move (m_IdleCheckTimer);
 			if (retired)
@@ -617,23 +695,79 @@ namespace client
 	}
 
 	void I2PService::CreateStream (
-		StreamRequestComplete streamRequestComplete, std::shared_ptr<const Address> address, uint16_t port)
+		StreamRequestComplete complete, std::shared_ptr<const Address> address, uint16_t port)
 	{
-		assert (streamRequestComplete);
+		assert (complete);
 		auto generation = GetReadyGeneration ();
-		auto complete = GuardStreamCompletion (generation, std::move (streamRequestComplete));
 		if (!generation || !generation->accepting.load (std::memory_order_acquire))
 		{
 			complete (nullptr);
 			return;
 		}
 		auto localDestination = generation->destination.lock ();
-		if (!localDestination)
+		if (!address || !address->IsValid () || !localDestination)
 		{
 			complete (nullptr);
 			return;
 		}
-		UpdateLastActivityTime ();
+		// If stream teardown is needed it must finish on the destination
+		// executor before the request can observe a replacement identity.
+		auto & service = localDestination->GetService ();
+		if (localDestination->IsIdling () && m_NewDestOnResume && !service.get_executor ().running_in_this_thread ())
+		{
+			if (generation->pendingResume.fetch_add (1) < MAX_SERVICE_READY_CALLBACKS && !service.stopped ())
+			{
+				try
+				{
+					std::weak_ptr<ReadyGeneration> authority = generation;
+					auto suspension = localDestination->GetSuspension ();
+					boost::asio::post (service,
+						[owner = weak_from_this (), authority, suspension, complete, address, port] () mutable
+						{
+							auto current = authority.lock ();
+							if (current) --current->pendingResume;
+							auto dest = current ? current->destination.lock () : nullptr;
+							if (auto self = owner.lock (); self && current && current->accepting.load () && suspension
+								&& dest && dest == self->m_LocalDestination && suspension == dest->GetSuspension ())
+								self->OpenStream (current, std::move (complete), std::move (address), port);
+							else
+								complete (nullptr);
+						});
+					return;
+				}
+				catch (...)
+				{
+					LogPrint (eLogWarning, "I2PService: Failed to queue stream resumption");
+				}
+			}
+			--generation->pendingResume;
+			complete (nullptr);
+			return;
+		}
+		OpenStream (generation, std::move (complete), std::move (address), port);
+	}
+
+	void I2PService::OpenStream (const std::shared_ptr<ReadyGeneration> & generation,
+		StreamRequestComplete complete, std::shared_ptr<const Address> address, uint16_t port)
+	{
+		[[maybe_unused]] auto keepAlive = weak_from_this ().lock ();
+		auto localDestination = generation->destination.lock ();
+		if (!localDestination || !generation->accepting.load ())
+		{
+			complete (nullptr);
+			return;
+		}
+		UpdateLastActivityTime (generation);
+		// The stream belongs to the identity selected by the resume. Both
+		// readiness and a later lookup must still refer to that exact run.
+		const auto run = generation->Session ();
+		if (!localDestination->IsCurrentSession (run) || localDestination->GetService ().stopped ()
+			|| !generation->accepting.load (std::memory_order_acquire))
+		{
+			complete (nullptr);
+			return;
+		}
+		complete = GuardStreamCompletion (generation, run, std::move (complete));
 		if (m_ConnectTimeout.load (std::memory_order_relaxed) && !localDestination->IsReady ())
 		{
 			// Readiness and the eventual stream result borrow the same
@@ -641,21 +775,22 @@ namespace client
 			std::weak_ptr<ReadyGeneration> authority = generation;
 			std::weak_ptr<ClientDestination> destination = localDestination;
 			RegisterReadyCallback (generation,
-				[authority, destination, complete = std::move (complete), address, port] (
+				[authority, destination, run, complete = std::move (complete), address, port] (
 					const boost::system::error_code & ec)
 				{
 					auto current = authority.lock ();
-					auto localDestination = destination.lock ();
-					if (ec || !current || !localDestination || !current->accepting.load (std::memory_order_acquire))
+					auto dest = destination.lock ();
+					if (ec || !current || !dest || !dest->IsCurrentSession (run)
+						|| !current->accepting.load (std::memory_order_acquire))
 					{
 						complete (nullptr);
 					}
 					else
 					{
 						if (address->IsIdentHash ())
-							localDestination->CreateStream (complete, address->identHash, port);
+							dest->CreateStream (complete, address->identHash, port);
 						else
-							localDestination->CreateStream (complete, address->blindedPublicKey, port);
+							dest->CreateStream (complete, address->blindedPublicKey, port);
 					}
 				});
 		}
