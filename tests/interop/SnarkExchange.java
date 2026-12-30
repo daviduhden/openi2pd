@@ -573,7 +573,7 @@ public final class SnarkExchange {
                 return;
             var text = new StringBuilder(failure.getClass().getSimpleName());
             String detail = failure.getMessage();
-            if (detail != null && detail.matches("[A-Za-z0-9 _.:=,-]{1,200}"))
+            if (detail != null && detail.matches("[A-Za-z0-9 _.:=,-]{1,400}"))
                 text.append(" detail=").append(detail);
             StackTraceElement[] frames = failure.getStackTrace();
             for (int i = 0; i < Math.min(frames.length, 4); ++i) {
