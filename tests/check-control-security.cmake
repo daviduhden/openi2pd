@@ -803,6 +803,7 @@ foreach(required IN ITEMS
     "EscapeHTML"
     "ClassifyRequestTarget"
     "StripHopByHopHeaders"
+    "req.AddHeader (\"Connection\""
     "ProxyDigestAuth"
     "HTTP_PROXY_UPSTREAM_TIMEOUT")
   string(FIND "${http_proxy_header}" "${required}" position)
