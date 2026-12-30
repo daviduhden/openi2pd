@@ -121,6 +121,29 @@
 
 namespace i2p::privsep
 {
+bool IsAbsoluteWindowsExecutablePath (const std::wstring & path)
+{
+	if (path.size () < 3 || path.find (L'\0') != std::wstring::npos) return false;
+	const auto asciiLetter = [] (wchar_t ch) { return (ch >= L'A' && ch <= L'Z') || (ch >= L'a' && ch <= L'z'); };
+	if (asciiLetter (path[0]) && path[1] == L':' && (path[2] == L'\\' || path[2] == L'/')) return true;
+	if (path[0] != L'\\' || path[1] != L'\\') return false;
+	if (path.size () >= 4 && path[2] == L'?' && path[3] == L'\\')
+	{
+		if (path.size () >= 7 && asciiLetter (path[4]) && path[5] == L':' && (path[6] == L'\\' || path[6] == L'/'))
+			return true;
+		return path.size () >= 8 && path.compare (4, 4, L"UNC\\") == 0;
+	}
+	if (path.size () >= 4 && path[2] == L'.' && path[3] == L'\\') return false;
+	const auto separator = path.find (L'\\', 2);
+	return separator != std::wstring::npos && separator != 2;
+}
+
+bool WindowsWorkerRoleHasBackend (WindowsWorkerRole role) noexcept
+{
+	return role == WindowsWorkerRole::Supervisor || role == WindowsWorkerRole::Log
+		|| role == WindowsWorkerRole::Storage || role == WindowsWorkerRole::ReseedVerifier;
+}
+
 namespace
 {
 	constexpr DWORD PIPE_BUFFER_SIZE = 64 * 1024;
@@ -1366,6 +1389,8 @@ i2p::expected<WindowsChannel, std::string> WindowsServer::AcceptBound (DWORD tim
 			rejection = "worker pipe peer session does not match the spawned worker";
 		else if (peer->appContainer != containerExpected)
 			rejection = "worker pipe peer AppContainer state does not match the spawn policy";
+		else if (containerExpected && peer->lowPrivilegeAppContainer != container->LowPrivilege ())
+			rejection = "worker pipe peer AppContainer privilege level does not match";
 		else if (containerExpected && peer->appContainerSid != container->SidString ())
 			rejection = "worker pipe peer AppContainer SID does not match";
 		if (rejection.empty ())
@@ -1780,7 +1805,8 @@ i2p::expected<WindowsPeer, std::string> WindowsChannel::Peer () const
 	DWORD flag = 0;
 	peer.appContainer = TokenDword (token, TokenIsAppContainer, flag) && flag != 0;
 	peer.lowPrivilegeAppContainer = TokenDword (token, I2PD_TOKEN_IS_LESS_PRIVILEGED_APPCONTAINER, flag) && flag != 0;
-	if (peer.appContainer) (void)TokenAppContainerSid (token, peer.appContainerSid);
+	if (peer.appContainer && !TokenAppContainerSid (token, peer.appContainerSid))
+		return i2p::unexpected ("GetTokenInformation(peer AppContainer SID): " + Win32ErrorText (GetLastError ()));
 	(void)TokenIntegrityLevel (token, peer.integrityLevel);
 	TOKEN_ELEVATION elevation { };
 	DWORD elevationSize = sizeof (elevation);
@@ -2028,6 +2054,8 @@ namespace
 	{
 		const bool workerMode = mode == WindowsSpawnMode::Worker;
 		if (executable.empty ()) return i2p::unexpected ("empty worker executable");
+		if (!IsAbsoluteWindowsExecutablePath (executable))
+			return i2p::unexpected ("worker executable path must be an absolute path without NUL");
 		if (executable.find (L'"') != std::wstring::npos)
 			return i2p::unexpected ("worker executable path must not contain a quote");
 		if (workerMode)
@@ -2044,6 +2072,8 @@ namespace
 			return i2p::unexpected ("invalid startup probe authority");
 		if (!IsKnownRole (role) || !IsSafeCommandLineToken (RoleName (role)))
 			return i2p::unexpected ("unknown or unusable worker role");
+		if (workerMode && !WindowsWorkerRoleHasBackend (role))
+			return i2p::unexpected ("Windows worker role has no implemented backend");
 		// Containment is not an option: a worker outside a Job Object cannot be
 		// stopped as a tree, cannot be bounded and is not covered by
 		// KILL_ON_JOB_CLOSE. Refuse the policy instead of spawning an

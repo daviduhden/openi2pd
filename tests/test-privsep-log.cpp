@@ -562,6 +562,23 @@ void TestLogSetupRefusals (const std::string & directory)
 		assert (lstat (file.c_str (), &info) == -1 && errno == ENOENT);
 	}
 
+	// Parent traversal is refused before any component is opened, for
+	// both fixed and rotating log configurations.
+	{
+		const auto traversal = directory + "/sub/../private.log";
+		auto pair = Channel::CreatePair ();
+		assert (pair);
+		LogSink sink (std::move (pair->first));
+		assert (!sink.Configure (false, traversal, "test") && !sink.IsOpen ());
+		for (const auto type : { MessageType::ConfigureLog, MessageType::ConfigureRotatingLog })
+			RunScenario ([&] (Channel & channel)
+				{
+					assert (channel.Send ({ type, 1, LogConfig (false, traversal, "test") }));
+					assert (!channel.Receive (3000));
+				}, 1);
+		assert (lstat (file.c_str (), &info) == -1 && errno == ENOENT);
+	}
+
 	const auto alias = directory + "/alias";
 	const auto redirected = alias + "/private.log";
 	assert (symlink (directory.c_str (), alias.c_str ()) == 0);

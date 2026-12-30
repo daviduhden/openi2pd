@@ -552,6 +552,10 @@ int main ()
 	assert (fileLog.denySocketCreation && !fileLog.denyInetSockets);
 	assert (fileLog.restrictFilesystemReads && fileLog.writablePaths.empty () && fileLog.readablePaths.empty ());
 
+	auto admin = GetLinuxSandboxProfile (WorkerClass::Admin);
+	assert (!admin.allowNetwork && !admin.allowPersistentWrites);
+	assert (admin.restrictFilesystemReads);
+	assert (admin.denySocketCreation && !admin.denyInetSockets);
 	auto supervisor = GetLinuxSandboxProfile (WorkerClass::Supervisor);
 	assert (!supervisor.allowNetwork);
 	assert (!supervisor.allowPersistentWrites);

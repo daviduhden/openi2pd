@@ -120,24 +120,23 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::Start ()
 	m_StartAttempted = true;
 	if (m_Config.executable.empty ())
 		return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, "empty worker executable");
+	if (!IsAbsoluteWindowsExecutablePath (m_Config.executable))
+		return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, "worker executable path is not absolute");
+	if (!WindowsWorkerRoleHasBackend (m_Config.role))
+		return FailTerminal (
+			WindowsWorkerFailureKind::Spawn, 0, "Windows worker role has no implemented backend");
 	if (!m_StopEvent.IsValid ()) return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, "stop event unavailable");
 	const auto isolation = GetWindowsRoleIsolation (m_Config.role);
-	// Validate the write root before creating the AppContainer profile: a
-	// configuration error must not leave a durable profile or one-time
-	// userenv/runtime handles behind. The test measures exactly this
-	// fail-closed path.
-	if (isolation.persistentWrites && m_Config.persistentWriteRoot.empty ())
-		return FailTerminal (
-			WindowsWorkerFailureKind::Spawn, 0, "role requires an explicitly delegated persistent-write root");
-	if (isolation.appContainer)
-	{
-		auto container = CreateWindowsAppContainer (m_Config.role);
-		if (!container) return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, container.error ());
-		m_Container.emplace (std::move (*container));
-	}
+	// Validate and open the delegated write root before creating the
+	// AppContainer profile: a configuration error must not leave a durable
+	// profile or one-time userenv/runtime handles behind. The test measures
+	// exactly this fail-closed path.
 	if (isolation.persistentWrites)
 	{
-		if (!m_Container)
+		if (m_Config.persistentWriteRoot.empty ())
+			return FailTerminal (
+				WindowsWorkerFailureKind::Spawn, 0, "role requires an explicitly delegated persistent-write root");
+		if (!isolation.appContainer)
 			return FailTerminal (WindowsWorkerFailureKind::Spawn, 0,
 				"role requires an AppContainer identity and cannot run with a restricted token");
 		if (m_Config.role == WindowsWorkerRole::Log)
@@ -151,6 +150,12 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::Start ()
 			if (!m_RouterFiles.emplace ().Bind (m_Config.persistentWriteRoot))
 				return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, "invalid router storage directory");
 		}
+	}
+	if (isolation.appContainer)
+	{
+		auto container = CreateWindowsAppContainer (m_Config.role);
+		if (!container) return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, container.error ());
+		m_Container.emplace (std::move (*container));
 	}
 	const uint32_t generation = m_Policy.BeginGeneration ();
 	return SpawnGeneration (generation);

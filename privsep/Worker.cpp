@@ -301,7 +301,7 @@ namespace
 			done += static_cast<size_t> (count);
 		}
 		return true;
-#elif defined(__OpenBSD__) || defined(__FreeBSD__)
+#elif defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__APPLE__) || defined(__NetBSD__)
 		::arc4random_buf (buffer, size);
 		return true;
 #else

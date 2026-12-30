@@ -562,6 +562,8 @@ i2p::expected<void, std::string> GrantAppContainerPath (
 	const DWORD attributes = GetFileAttributesW (path.c_str ());
 	if (attributes == INVALID_FILE_ATTRIBUTES)
 		return i2p::unexpected ("AppContainer grant path does not exist: " + Win32ErrorText (GetLastError ()));
+	if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0)
+		return i2p::unexpected ("AppContainer grant path is a reparse point; refusing a path grant");
 
 	// A local copy keeps the const API of this function while still
 	// matching the non-const parameter of the security APIs. They do not

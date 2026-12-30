@@ -830,6 +830,10 @@ LinuxSandboxProfile GetLinuxSandboxProfile (WorkerClass workerClass)
 		profile.restrictFilesystemReads = true;
 		[[fallthrough]];
 	case WorkerClass::Admin:
+		// The administrative backend is IPC-only and has no filesystem
+		// authority; keep read confinement independent of the supervisor.
+		profile.restrictFilesystemReads = true;
+		[[fallthrough]];
 	case WorkerClass::Supervisor:
 		profile.allowNetwork = false;
 		profile.allowPersistentWrites = false;

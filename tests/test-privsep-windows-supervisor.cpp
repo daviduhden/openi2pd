@@ -763,6 +763,33 @@ void TestSpawnAcceptsSessionZero ()
 	assert (!refused.has_value ());
 }
 
+/* Policy-only roles must be refused before any profile, pipe or process. */
+void TestUnsupportedWorkerRolesRefused ()
+{
+	const auto executable = SelfExecutable ();
+	assert (!executable.empty ());
+	const DWORD baseline = HandleCount ();
+	for (const auto role :
+		{ WindowsWorkerRole::Network, WindowsWorkerRole::Crypto, WindowsWorkerRole::Admin })
+	{
+		SupervisorStatus status;
+		WindowsWorkerSupervisorConfig config;
+		config.executable = executable;
+		config.role = role;
+		{
+			WindowsWorkerSupervisor supervisor ("test-unsupported-role", config, status);
+			auto started = supervisor.Start ();
+			assert (!started.has_value ());
+			assert (supervisor.IsTerminal ());
+			assert (supervisor.Diagnostic ().find ("backend") != std::string::npos);
+			assert (supervisor.PipeName ().empty ());
+			assert (supervisor.WorkerProcessId () == 0);
+			assert (!supervisor.ChannelSnapshot ().has_value ());
+		}
+		assert (HandleCount () == baseline);
+	}
+}
+
 /*
  * A spawn that cannot succeed must terminate every intermediate object:
  * the listener, the stop event and the Job Object. One warm-up call
@@ -774,7 +801,9 @@ void TestFailedSpawnLeavesNoHandles ()
 {
 	WindowsWorkerSupervisorConfig config;
 	config.executable = L"\\\\?\\C:\\openi2pd\\does-not-exist\\openi2pd-worker.exe";
-	config.role = WindowsWorkerRole::Admin;
+	// Use a role with an implemented backend so the failure reaches the
+	// process-spawn cleanup path instead of the policy-only role refusal.
+	config.role = WindowsWorkerRole::Supervisor;
 
 	auto attempt = [&config] () -> bool
 	{
@@ -1307,6 +1336,7 @@ int main (int argc, char ** argv)
 	TestMonitorStartRequirements ();
 	TestStartStopRace ();
 	TestDestructorStop ();
+	TestUnsupportedWorkerRolesRefused ();
 	TestFailedSpawnLeavesNoHandles ();
 	TestSpawnAcceptsSessionZero ();
 	TestServiceDrainContract ();

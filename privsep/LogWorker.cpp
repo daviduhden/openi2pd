@@ -81,6 +81,17 @@ namespace
 			errno = EINVAL;
 			return -1;
 		}
+		const auto parentPath = target.parent_path ().relative_path ();
+		// Reject traversal components before opening any directory.
+		for (const auto & component : parentPath)
+		{
+			if (component.empty () || component == ".") continue;
+			if (component == "..")
+			{
+				errno = EINVAL;
+				return -1;
+			}
+		}
 		constexpr int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 		int parent = ::open (target.is_absolute () ? "/" : ".", flags);
 		if (parent < 0) return -1;
@@ -90,14 +101,9 @@ namespace
 			::close (parent);
 			errno = saved;
 		});
-		for (const auto & component : target.parent_path ().relative_path ())
+		for (const auto & component : parentPath)
 		{
 			if (component.empty () || component == ".") continue;
-			if (component == "..")
-			{
-				errno = EINVAL;
-				return -1;
-			}
 			const int next = ::openat (parent, component.c_str (), flags);
 			if (next < 0) return -1;
 			::close (parent);

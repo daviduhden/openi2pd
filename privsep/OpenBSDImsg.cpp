@@ -18,6 +18,7 @@
 #include "Modern.h"
 
 #include <algorithm>
+#include <openssl/crypto.h>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -474,6 +475,11 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> ImsgChannel::Receive 
 		if (length > MAX_MESSAGE_SIZE || length > MAX_IMSGSIZE - IMSG_HEADER_SIZE)
 			return i2p::unexpected ("frame exceeds MAX_IMSGSIZE");
 		std::string payload (length, '\0');
+		auto wipePayload = i2p::modern::ScopeExit (
+			[&payload]
+			{
+				if (!payload.empty ()) OPENSSL_cleanse (payload.data (), payload.size ());
+			});
 		if (length > 0 && imsg_get_data (&message, payload.data (), length) != 0)
 			return i2p::unexpected ("invalid imsg payload");
 		if (receivedFd >= 0)

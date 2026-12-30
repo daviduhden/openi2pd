@@ -365,6 +365,15 @@ i2p::expected<WindowsWorkerProcess, std::string> SpawnWindowsWorker (const std::
 	WindowsWorkerRole role, const std::wstring & pipeName, DWORD parentProcessId, DWORD parentSessionId,
 	const std::wstring & nonceHex, const WindowsAppContainer * container, const WindowsWorkerPolicy & policy);
 
+/// Whether one executable path is a local drive, UNC or extended-length
+/// absolute path without embedded NUL or device-namespace ambiguity.
+bool IsAbsoluteWindowsExecutablePath (const std::wstring & path);
+
+/// Whether this build has an actual worker loop for the role. Policy-only
+/// roles (Network, Crypto, Admin) are refused before spawning instead of
+/// reporting a successful control-only worker.
+bool WindowsWorkerRoleHasBackend (WindowsWorkerRole role) noexcept;
+
 enum class WindowsStartupProbeConsole
 {
 	WorkerDefault,
