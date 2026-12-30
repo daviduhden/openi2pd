@@ -2205,17 +2205,29 @@ sub archive_identity {
     # Check published downloads independently of candidate product files.
     # Never allow a write to relabel the known predecessor archive.
     my $archive_version = $target_version;
-    my $previous_sha =
-      'c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3';
-    if ( $target_version eq '4.2.0' ) {
+    my %published_predecessor = (
+        '4.2.0' => [
+            '4.1.0',
+'c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3'
+        ],
+        '4.3.0' => [
+            '4.2.0',
+'23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1'
+        ],
+    );
+    my ($previous_version, $previous_sha) =
+      @{ $published_predecessor{$target_version} // [] };
+    if ( defined $previous_sha ) {
         if (   $mode eq 'check'
             && defined $source_sha
             && $source_sha eq $previous_sha )
         {
-            $archive_version = '4.1.0';
+            $archive_version = $previous_version;
         }
         if ( $mode eq 'write' && $checksum_arg eq $previous_sha ) {
-            problem_text('cannot reuse the 4.1.0 source digest for 4.2.0');
+            problem_text(
+                "cannot reuse the $previous_version source digest for $target_version"
+            );
             exit 1;
         }
     }
@@ -2625,9 +2637,10 @@ local source entries or empty source arrays. Every recipe's F<pkgver>
 must match the published archive version. Each F<pkgrel> must be a positive
 Arch revision.
 
-During 4.2.0 preparation, C<--check> accepts the pinned 4.1.0 digest
-only with 4.1.0 download metadata. Product files still follow the
-4.2.0 header. C<--write> requires a new digest for 4.2.0.
+During 4.3.0 preparation, C<--check> accepts the pinned 4.2.0 digest
+only with 4.2.0 download metadata. Product files still follow the
+4.3.0 header. C<--write> requires a new digest for 4.3.0. The same
+transition rule covers the earlier 4.2.0/4.1.0 fixture.
 
 Stable release sources must be named
 C<openi2pd-X.Y.Z-source.tar.gz>, use the GitHub release URL for the matching

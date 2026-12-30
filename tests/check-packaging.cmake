@@ -1180,6 +1180,10 @@ if(_version STREQUAL "4.2.0" AND _rpm_source_digest STREQUAL
     "c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3")
   set(_archive_version "4.1.0")
 endif()
+if(_version STREQUAL "4.3.0" AND _rpm_source_digest STREQUAL
+    "23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1")
+  set(_archive_version "4.2.0")
+endif()
 if(NOT rpm_source_checksum_stripped STREQUAL
     "${_rpm_source_digest}  openi2pd-${_archive_version}-source.tar.gz")
   message(FATAL_ERROR "RPM source digest and archive version disagree")

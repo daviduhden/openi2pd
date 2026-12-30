@@ -1610,7 +1610,7 @@ q{artifact-ids: ${{ inputs.unsigned_artifact_id || needs.android.outputs.unsigne
         q{github-token: ${{ github.token }}},
         q{V3.0 Signer: certificate SHA-256 digest: $EXPECTED_CERT},
         q{grep -Eiq 'certificate DN:.*CN=Android Debug'},
-        q{grep -Fxq 'version=4.2.0' signing-input/BUILDINFO},
+        q{grep -Fxq 'version=4.3.0' signing-input/BUILDINFO},
         q{grep -Fxq 'platform=android-arm64-unsigned' signing-input/BUILDINFO},
         q{grep -Fxq "commit=$EXPECTED_COMMIT" signing-input/BUILDINFO},
         q{grep -Fxq "run=$UNSIGNED_RUN_ID" signing-input/BUILDINFO}
@@ -1630,7 +1630,7 @@ q{artifact-ids: ${{ inputs.unsigned_artifact_id || needs.android.outputs.unsigne
     my $package_check =
 q{grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='[0-9]+'" <<<"$badging"};
     my $version_check =
-q{grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='4020003' versionName='4[.]2[.]0'( |$)" <<<"$badging"};
+q{grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='4030003' versionName='4[.]3[.]0'( |$)" <<<"$badging"};
     my $api_floor = q{grep -Fxq "minSdkVersion:'29'" <<<"$badging"};
     for my $step ( 'Inspect and align production APK',
         'Verify production certificate and APK integrity' )

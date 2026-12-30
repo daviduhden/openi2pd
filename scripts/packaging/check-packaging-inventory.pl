@@ -1620,6 +1620,13 @@ sub validate_rpm {
             {
                 $archive_version = '4.1.0';
             }
+            if (   $version eq '4.3.0'
+                && $sha eq
+'23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1'
+              )
+            {
+                $archive_version = '4.2.0';
+            }
             add_error( $RPM_SOURCE_SHA,
 "source version $checksum_version does not match $archive_version"
             ) unless $checksum_version eq $archive_version;
@@ -4148,10 +4155,11 @@ rejects Python sources or invocations, inline interpreter source, GNU make
 and hidden network downloads, fabricated hashes, Manifests, distinfo and
 lockfiles in maintained packaging files.
 
-For the 4.2.0 candidate, the verified 4.1.0 source digest pins Homebrew
-and Pacman to the published version. The current RPM specs, Debian
-changelog, platform templates and product files follow the candidate.
+For the 4.3.0 candidate, the verified 4.2.0 source digest pins Homebrew
+and Pacman to the published 4.2.0 archive while the current RPM specs,
+Debian changelog, platform templates and product files follow 4.3.0.
 An archive with a different digest must match the product version.
+The earlier 4.2.0/4.1.0 transition remains accepted for its fixtures.
 
 Missing files are reported as diagnostics with exit status 1 so partially
 assembled trees fail with clear paths rather than an execution error. The

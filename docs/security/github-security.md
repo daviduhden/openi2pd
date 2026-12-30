@@ -9,9 +9,11 @@ Documents repository security features, local configuration and administrator ac
 
 # GitHub security integration
 
-The [4.2.0 release record](../releases/4.2.0.md#release-evidence)
-identifies the signed `v4.2.0` tag, the Android signing job and the
-checksums for the source archive and signed APK.
+The [4.3.0 release record](../releases/4.3.0.md#release-evidence)
+identifies the signed `v4.3.0` tag, the Android signing job and the
+checksums for the source archive and signed APK. The
+[4.2.0 release record](../releases/4.2.0.md#release-evidence) remains the
+historical baseline for the previous signed tag.
 
 This page records the audited GitHub security configuration and the local
 integration added to the repository. Local configuration is versioned here;

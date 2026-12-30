@@ -12,12 +12,12 @@ Documents responsible vulnerability disclosure and supported versions.
 ## Supported versions
 
 Security fixes are developed and integrated on the `main` branch. The
-current stable release is `4.2.0`.
+current stable release is `4.3.0`.
 
 | Version / branch | Security updates |
 | --- | --- |
 | `main` | Yes. Development and security fixes land on `main`. |
-| `v4.2.0` | Current stable release. Fixes ship as new immutable `vX.Y.Z` tags on `main`. |
+| `v4.3.0` | Current stable release. Fixes ship as new immutable `vX.Y.Z` tags on `main`. |
 | `v4.1.0` and older versions or tags | No. This repository does not maintain older release lines or version branches. |
 
 Stable versions are identified by immutable annotated `vX.Y.Z` tags on

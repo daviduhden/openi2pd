@@ -32,7 +32,7 @@
                        #:select? (lambda (path _stat)
                                    (not (member (basename path)
                                                 '(".git" ".agents" "AGENTS.md"))))))
-          (version "4.2.0")
+          (version "4.3.0")
           (mail? #f)
           (irc? #f)
           (otr? #f))

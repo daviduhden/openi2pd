@@ -1,3 +1,11 @@
+i2pd (4.3.0-1) unstable; urgency=medium
+
+  * Upgrade i2pd and i2pd-tui together. Existing service and data paths,
+    configuration and persisted formats remain compatible; restart the
+    service after upgrading.
+
+ -- David Uhden Collado <david@uhden.dev>  Wed, 30 Dec 2026 00:00:00 +0000
+
 i2pd (4.2.0-1) unstable; urgency=medium
 
   * Upgrade i2pd and i2pd-tui together. The router and its workers now

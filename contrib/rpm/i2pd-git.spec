@@ -28,7 +28,7 @@
 %endif
 
 Name:          i2pd-git
-Version:       4.2.0
+Version:       4.3.0
 Release:       git%{git_hash}%{?dist}
 Summary:       C++ daemon for accessing the I2P network (git snapshot)
 Conflicts:     i2pd
@@ -509,6 +509,11 @@ fi
 
 
 %changelog
+* Wed Dec 30 2026 openi2pd maintainers <daviduhden@users.noreply.github.com> - 4.3.0-1
+- Release openi2pd 4.3.0 with native mail, IRC and OTR clients,
+  Android storage and UI updates, platform hardening and protocol fixes.
+- Upgrade-compatible with existing configuration, data and service paths.
+
 * Sat Dec 26 2026 openi2pd maintainers <daviduhden@users.noreply.github.com> - 4.2.0-1
 - Prepare the router, terminal interface and tools for openi2pd 4.2.0.
 

@@ -30,7 +30,7 @@
     filter = path: _type:
       !(builtins.elem (baseNameOf path) [ ".git" ".agents" "AGENTS.md" ]);
   }
-, version ? "4.2.0"
+, version ? "4.3.0"
 }:
 
 assert lib.assertMsg (!withOtr || withIrc) "withOtr requires withIrc";
