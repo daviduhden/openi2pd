@@ -516,24 +516,29 @@ public final class SnarkExchange {
             require(TrackerClient.isValidAnnounce(announce));
             worker.start();
             await(() -> listening);
-            try (var sender = openPeer("seed", roles.charAt(0));
-                    var receiver = openPeer("sink", roles.charAt(1))) {
-                try {
-                    var source = sender.manager();
-                    var target = receiver.manager();
-                    require(!address.equals(identity(source)) && !address.equals(identity(target))
-                            && (source == null || !identity(source).equals(identity(target))));
-                    publish("tracker", trackerHost);
-                    for (String name : List.of("sample.bin", "bundle", "metadata"))
-                        exchange(name, source, target);
-                    awaitFile("verified");
-                    requireSignal("verified");
-                } catch (Throwable failure) {
-                    // Record the exchange failure before closing the peers;
-                    // a best-effort stop may issue a late tracker announce.
-                    recordFailure(failure);
-                    throw failure;
-                }
+            Peer sender = null, receiver = null;
+            try {
+                sender = openPeer("seed", roles.charAt(0));
+                receiver = openPeer("sink", roles.charAt(1));
+                var source = sender.manager();
+                var target = receiver.manager();
+                require(!address.equals(identity(source)) && !address.equals(identity(target))
+                        && (source == null || !identity(source).equals(identity(target))));
+                publish("tracker", trackerHost);
+                for (String name : List.of("sample.bin", "bundle", "metadata"))
+                    exchange(name, source, target);
+                awaitFile("verified");
+                requireSignal("verified");
+            } catch (Throwable failure) {
+                // Record the exchange failure before closing the peers;
+                // a best-effort stop may issue a late tracker announce.
+                recordFailure(failure);
+                throw failure;
+            } finally {
+                if (receiver != null)
+                    receiver.close();
+                if (sender != null)
+                    sender.close();
             }
         } finally {
             closing = true;
@@ -554,7 +559,7 @@ public final class SnarkExchange {
         publish("complete", "1");
     }
 
-    private void recordFailure(Throwable failure) {
+    private synchronized void recordFailure(Throwable failure) {
         try {
             Path failurePath = root.resolve("failure");
             if (Files.exists(failurePath, LinkOption.NOFOLLOW_LINKS))

@@ -31,9 +31,9 @@ namespace i2p
 {
 struct RouterPublicationTestAccess
 {
-	static void InstallService (const std::shared_ptr<RouterContext::RouterService> & service)
+	static void InstallFreshService ()
 	{
-		context.m_Service.Store (service);
+		context.m_Service.Store (std::make_shared<RouterContext::RouterService> ());
 	}
 	static void ClearService () { context.m_Service.Store (std::shared_ptr<RouterContext::RouterService> { }); }
 };
@@ -392,8 +392,7 @@ int main ()
 	// never starts; use the documented offline state so the request is
 	// dropped instead of being posted to a non-existent io_context.
 	i2p::transport::transports.SetOnline (false);
-	auto routerService = std::make_shared<i2p::RouterContext::RouterService> ();
-	i2p::RouterPublicationTestAccess::InstallService (routerService);
+	i2p::RouterPublicationTestAccess::InstallFreshService ();
 	TestClampTunnelLength ();
 	TestReconfigureClamp ();
 	TestBuildRequestLadder ();
