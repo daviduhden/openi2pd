@@ -1,0 +1,133 @@
+.\" See the LICENSE file at the top of the project tree for copyright
+.\" and license details.
+.Dd December 30, 2026
+.Dt I2PD-IRC 1
+.Os openi2pd 4.2.0
+.Sh NAME
+.Nm i2pd-irc
+.Nd use IRC over I2P in a Unix terminal
+.Sh SYNOPSIS
+.Nm
+.Op Fl -lang Ar language
+.Op Fl -keymap Ar profile
+.Op Fl -socket Ar path | Fl -trust-external-tunnel
+.Fl -network Ar label destination local-port service-port nickname
+.Op Fl -join Ar channel
+.Op Fl -connect
+.Op Fl -reconnect
+.Op Fl -otr-profile Ar directory
+.Op Ar additional-networks
+.Nm
+.Fl -network Ar label destination local-port service-port nickname
+.Fl -otr-profile Ar directory
+.Fl -create-identity Ar label
+.Nm
+.Fl h | Fl -help
+.Sh DESCRIPTION
+.Nm
+is an optional interactive client for Unix systems.
+Use a private UTF-8 terminal.
+For each network configure a dedicated
+.Cm ircclient
+tunnel bound to 127.0.0.1 and run the program under the same account
+as the router.
+The program checks each listener before and after connecting.
+It starts offline unless you request a connection.
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl -lang Ar language
+Select en, es, ru or zh-Hans.
+.It Fl -keymap Ar profile
+Select default, vi or emacs editing.
+.It Fl -socket Ar path
+Select the local console socket by absolute path.
+.It Fl -trust-external-tunnel
+Skip the native listener checks for all networks.
+Use only with independently verified I2P tunnels.
+.It Fl -network Ar label destination local-port service-port nickname
+Define a local label, I2P destination, loopback listener port,
+remote I2P service port and IRC nickname.
+Repeat the group for up to eight networks.
+Use distinct labels, local ports and profile directories.
+The following connection and profile options apply to the preceding network.
+.It Fl -join Ar channel
+Request a channel after registration.
+Repeat for additional channels.
+Quote channel names starting with a number sign in the shell.
+.It Fl -connect
+Connect at startup.
+.It Fl -reconnect
+Retry lost connections with increasing delays.
+.It Fl -otr-profile Ar directory
+Use a private Off-the-Record Messaging (OTR) profile by absolute path.
+This option requires a build with OTR support.
+.It Fl -create-identity Ar label
+Create an identity offline for the single named network after confirmation
+with F8.
+Use an existing private parent and an unused directory name.
+Omit tunnel, channel and connection options.
+.It Fl h , Fl -help
+Print usage and exit.
+.El
+.Sh COMMANDS
+Use
+.Ic /connect
+and wait for registration.
+Enter
+.Ic /join #garden
+to request a channel or
+.Ic /query Robin
+to select a private peer.
+Check the active target before sending.
+Use F1 for help, F2 to cycle networks, F3 to cycle conversations,
+F4 for participants and F5 for security details.
+Use
+.Ic /disconnect
+to close the current network and
+.Ic /quit
+to exit.
+.Pp
+The default private message policy requires encryption but permits
+an unverified peer.
+Use
+.Ic /otr status
+to inspect protection and
+.Ic /otr start
+to request a session in a private conversation.
+Compare complete fingerprints over an independently authenticated
+channel before using
+.Ic /otr verify
+with the peer fingerprint.
+Review the identity and press F8 to confirm or Esc to cancel.
+Use
+.Ic /otr policy verified
+and confirm to require a verified peer on that network.
+The client never retries a refused message as plaintext automatically.
+An IRC nickname alone cannot establish identity.
+.Sh FILES
+A private OTR profile directory has mode 0700.
+It holds
+.Pa identity.key
+and
+.Pa verified
+with mode 0600.
+Keep the profile and all backups private.
+.Sh EXIT STATUS
+.Ex -std
+.Sh EXAMPLES
+After configuring a dedicated tunnel, replace the example destination
+and service port with the values for your network.
+.Bd -literal -offset indent
+i2pd-irc --network garden chat.example.i2p 16669 6667 Finch
+.Ed
+.Sh SECURITY
+The server can record account names, channel traffic and routing metadata.
+OTR protects private conversations between compatible clients.
+It does not protect group channels or encrypt the local profile on disk.
+The terminal can retain decrypted text.
+Keep credentials out of launch arguments and messages.
+An unrelated local listener could receive your traffic if you trust
+an external port without verifying its owner and route.
+.Sh SEE ALSO
+.Xr i2pd 1 ,
+.Xr i2pd-tui 1

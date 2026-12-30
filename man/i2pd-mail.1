@@ -1,0 +1,193 @@
+.\" See the LICENSE file at the top of the project tree for copyright
+.\" and license details.
+.Dd December 30, 2026
+.Dt I2PD-MAIL 1
+.Os openi2pd 4.2.0
+.Sh NAME
+.Nm i2pd-mail
+.Nd read and submit mail through I2P client tunnels in a Unix terminal
+.Sh SYNOPSIS
+.Nm
+.Op Fl -socket Ar path
+.Op Fl -imap Ar destination
+.Op Fl -attachments Ar directory
+.Op Fl -drafts Ar directory
+.Op Fl -openpgp Ar directory
+.Op Fl -keymap Ar profile
+.Op Fl -lang Ar language
+.Nm
+.Fl -trust-external-tunnel
+.Op Fl -attachments Ar directory
+.Op Fl -drafts Ar directory
+.Op Fl -openpgp Ar directory
+.Op Fl -keymap Ar profile
+.Op Fl -lang Ar language
+.Nm
+.Fl -help
+.Sh DESCRIPTION
+.Nm
+is an optional interactive client for Unix systems.
+Run it in a private UTF-8 terminal under the account running the router.
+Configure an ordinary
+.Cm client
+tunnel bound to 127.0.0.1 for each service you intend to use.
+.Bl -tag -width "POP3"
+.It POP3
+Local port 7660 forwards to pop.postman.i2p on port 110.
+.It SMTP
+Local port 7659 forwards to smtp.postman.i2p on port 25.
+.It IMAP
+Local port 7661 forwards to the selected I2P destination on port 143.
+.El
+.Pp
+By default the program checks the listener with the router before and
+after connecting to the loopback port.
+It asks for a password for each transaction.
+Account lists, unsaved drafts and sent copies are lost when you quit.
+Reading mail leaves the messages on the server.
+.Sh OPTIONS
+.Bl -tag -width Ds
+.It Fl -socket Ar path
+Select the local console socket by absolute path.
+.It Fl -imap Ar destination
+Use the named I2P service for a read-only IMAP inbox instead of POP3.
+The server must support IMAP4rev1 or IMAP4rev2 and SASL PLAIN.
+The client rejects STARTTLS and LOGINDISABLED advertisements.
+Outgoing mail still uses Postman SMTP.
+The account name must serve as both the IMAP login and the local
+part of your Postman address.
+Check the service at each password prompt and use separate passwords.
+.It Fl -trust-external-tunnel
+Use independently verified POP3 and SMTP listeners without router checks.
+This option excludes
+.Fl -socket
+and
+.Fl -imap .
+.It Fl -attachments Ar directory
+Allow file exchange under an existing, absolute, user-owned directory
+with mode 0700 and no symbolic links.
+.It Fl -drafts Ar directory
+Allow explicit draft copies in a separate private directory.
+Use the same permissions as for attachments.
+Keep the draft, attachment and OpenPGP trees separate.
+Each copy contains the account name, message fields and any attachments
+in an unencrypted file of up to 160 KiB.
+You cannot save a protected draft, a draft with blind copies or one
+whose delivery is uncertain.
+.It Fl -openpgp Ar directory
+Enable the optional GPGME helper when listed by
+.Fl -help .
+Use a private absolute directory outside the attachment tree.
+Its existing per-account subdirectories must match the exact account
+names and contain separate GnuPG homes.
+Both directory levels must be owned by the current user with mode 0700.
+Use an unprivileged user and provision keys separately.
+.It Fl -keymap Ar profile
+Select default, vi or emacs editing.
+.It Fl -lang Ar language
+Select en, es, ru or zh-Hans.
+.It Fl -help
+Print usage and exit.
+.El
+.Sh KEYS
+Press
+.Ic a
+to add an account without the @mail.i2p suffix.
+Press Enter to open the inbox,
+.Ic l
+to refresh headers or
+.Ic m
+for a smaller listing.
+Select a row with the arrow keys and press Enter to read it.
+With IMAP or POP3 with UIDL, press
+.Ic h
+to fetch headers for that message and up to eleven older messages.
+While reading, press
+.Ic r
+to reply,
+.Ic R
+to reply to all eligible recipients,
+.Ic f
+to forward or
+.Ic x
+to save an attachment under a new name.
+.Pp
+From the account list, press
+.Ic w
+to compose,
+.Ic d
+to reopen drafts or
+.Ic s
+to see accepted submissions.
+Finish multiline input with a line containing a single period.
+In the draft editor, press
+.Ic a
+to attach a file or
+.Ic s
+to review the submission before confirming.
+Use
+.Ic q
+to return or quit and
+.Ic ?
+to display help.
+.Pp
+With
+.Fl -drafts ,
+press
+.Ic b
+in the editor or Drafts to save a copy under a new name.
+In Drafts, press
+.Ic o
+and enter the saved name under the same account.
+Inspect the contents before restoring.
+The restored draft starts locked.
+Check whether it has already been delivered before unlocking it.
+Sending requires a separate review.
+.Pp
+With OpenPGP enabled, press
+.Ic p
+in the account list to inspect public keys, in a draft to select
+signing or encryption and in a PGP/MIME message to open protected content.
+Compare full fingerprints before use.
+Every new draft starts in plain mail mode.
+An encrypted submission leaves no Sent copy.
+.Sh FILES
+Imported files must be regular files owned by the user with a single
+link and mode 0400 or 0600.
+An interrupted save may leave
+.Pa .openi2pd-mail.part
+or the requested file in the attachment or draft directory.
+Inspect both before retrying.
+Remove saved drafts separately.
+Sending, removing the account and quitting all leave these copies on disk.
+.Sh EXIT STATUS
+Exit status 0 indicates a normal exit or a usage request, 2 indicates
+invalid options or endpoint selection, and 1 indicates startup failure
+or an unhandled error.
+A normal exit says nothing about delivery of an individual message.
+.Sh EXAMPLES
+Read and compose mail using the default listeners.
+.Bd -literal -offset indent
+i2pd-mail
+.Ed
+.Pp
+Select an independently verified IMAP tunnel for incoming mail.
+Replace the example destination with the configured one.
+.Bd -literal -offset indent
+i2pd-mail --imap inbox.example.i2p --keymap vi
+.Ed
+.Sh SECURITY
+The mail service receives recoverable credentials and all envelope addresses.
+The client does not add TLS.
+Ordinary and signed mail remain readable by the service.
+OpenPGP encryption protects the MIME entity, leaving outer headers visible.
+Treat the sender and subject as unverified, even with a valid signature.
+Verify both endpoints yourself before trusting an external tunnel.
+Review all recipients before sending.
+Blind copies go in the envelope only.
+Canceling or losing a connection during submission can leave delivery
+uncertain.
+Check the result with the provider before resending.
+.Sh SEE ALSO
+.Xr i2pd 1 ,
+.Xr i2pd-tui 1
