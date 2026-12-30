@@ -37,6 +37,11 @@ releases were executed.
   default-setup push block, unprotected `validation-supervisor` environment
   and fixed repository variables in `BLOCKERS.md`, `CONTINUATION.md`,
   `TASKS.md` and `SUPERVISOR-APPROVAL.md`.
+- Committed the reviewed work in three local signed commits on `main`
+  (`6a601d980`, `8f8044ef3`, `35c5ac1f0`) plus a tracking follow-up; not
+  pushed because managed CodeQL default setup remains configured. Retained
+  upstream trust-anchor/pin/example review and optional-client packaging or
+  confinement gaps in TODO for later authorized work.
 
 ## December 30 Windows optional applications and experimental portability (local commits after d309dd6ef)
 

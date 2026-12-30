@@ -15,11 +15,25 @@ dependencies and next actions across requests. This file owns detailed
 backlog entries and historical IDs. Reconcile dated claims with current
 source and [validation evidence](PENDING-VALIDATIONS.md) before closing them.
 
+## December 30 release reconnaissance follow-ups (post-4.3.0 candidate)
+
+Unresolved non-blocking findings retained from read-only release audits:
+review the missing upstream `contrib/certificates/family/PuszkaPandory.crt`
+trust anchor before importing it and update the OpenBSD PLIST/file-header
+inventory with its exact bytes; review stale `i2pd_docs_en` and `i2pd-tools`
+upstream pins plus copied tunnel example fixes (`signaturetype`, quoted
+values and PSK examples); review Arch/Artix README version/digest drift;
+plan optional-client SELinux/AppArmor confinement and Windows installer
+staging/service registration only with separate manual validation authority;
+Android store metadata remains English-only. Live Java I2PSnark exchange
+failure in run `52772305414` and all fresh 4.3.0 candidate validation remain
+open.
+
 ## December 30 4.3.0 release preparation (REL-4501)
 
 Release notes, changelog, checklist, Android signing, security, packaging,
 install-transition documentation and release/portability skills were
-aligned statically for the 4.3.0 candidate on the uncommitted worktree.
+aligned statically for the 4.3.0 candidate in local unpushed commits after `d309dd6ef`.
 Checksum-dependent Arch/Artix, Homebrew and RPM manifests remain pinned to
 verified 4.2.0 until a real 4.3.0 source archive exists. Pending: resolve
 managed CodeQL default-setup push block, configure protected
