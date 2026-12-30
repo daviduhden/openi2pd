@@ -20,6 +20,7 @@
 #endif
 #include "privsep-test-executable.h"
 #include "capability-skip.h"
+#include "TemporaryDirectory.h"
 
 int main (int argc, char ** argv)
 {
@@ -82,17 +83,8 @@ int main (int argc, char ** argv)
 		return i2p::test::SkipCapability ("worker spawn requires no foreign supplementary groups");
 	const auto support = i2p::privsep::ProbeLinuxIsolation ();
 	if (!support.filesystem || !support.seccompFilter) return 77;
-	auto root = std::filesystem::temp_directory_path () / ("openi2pd-dht-persistence-" + std::to_string (::getpid ()));
-	assert (std::filesystem::create_directory (root));
-	struct Cleanup
-	{
-		std::filesystem::path root;
-		~Cleanup ()
-		{
-			std::error_code ec;
-			std::filesystem::remove_all (root, ec);
-		}
-	} cleanup { root };
+	const i2p::test::TemporaryDirectory temporary;
+	const auto root = temporary.CreateWorkerRoot ();
 	TorrentStorageWorker worker;
 	std::string error;
 	assert (worker.Start (root, error));

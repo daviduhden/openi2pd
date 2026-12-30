@@ -5,6 +5,7 @@
  * Pins LeaseSet publication, provenance, Meta replies and cache expiry.
  */
 
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
@@ -12,6 +13,8 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <stop_token>
+#include <string>
 #include <vector>
 
 #include <boost/asio.hpp>
@@ -23,6 +26,7 @@
 #include "I2PEndian.h"
 #include "Identity.h"
 #include "I2CP.h"
+#include "LeaseAccess.h"
 #include "LeaseSet.h"
 #include "Timestamp.h"
 #include "i2cp-meta-fixture.h"
@@ -32,6 +36,208 @@ namespace i2p::client
 // Admit both kinds of waiter without running a tunnel or a floodfill.
 struct LeaseSetLookupTestAccess
 {
+	static void CheckGrantLifetime (LeaseSetDestination & destination, const data::PrivateKeys & remote)
+	{
+		destination.StartPublishing ();
+		auto & access = data::GetLeaseAccess ();
+		const auto target = std::make_shared<data::BlindedPublicKey> (remote.GetPublic (), true);
+		const auto registration = "v1 synthetic " + destination.GetIdentHash ().ToBase32 () + " " + target->ToB33 ()
+			+ " psk " + std::to_string (util::GetSecondsSinceEpoch () + 600) + "\n" + std::string (32, 'x');
+		assert (access.Import (registration));
+		auto prepare = [&]
+		{
+			auto lookup = destination.PrepareBlindedLookup (target);
+			// A daily grant can roll between address selection and
+			// acquisition. Retry that admission with the new UTC day.
+			if (!lookup.m_ClientGrant) lookup = destination.PrepareBlindedLookup (target);
+			assert (lookup.m_ClientGrant && lookup.m_ClientGrant->lock ());
+			return lookup;
+		};
+		const auto selected = prepare ();
+		const auto old = selected.m_ClientGrant->lock ();
+		const auto grants = access.List ();
+		assert (grants.size () == 1);
+		unsigned refused = 0;
+		AdmitWithCompletion (destination, selected.StoreHash (), [&] (auto reply) { assert (!reply); ++refused; });
+		auto pending = destination.m_LeaseSetRequests.at (selected.StoreHash ());
+		pending->blinded = selected;
+		pending->attempt = 1;
+		pending->requestTime = util::GetMonotonicMilliseconds () - MAX_LEASESET_REQUEST_TIMEOUT;
+		// Hold the old entry through reimport. A live reference alone
+		// must never let a retired request borrow the next grant.
+		assert (access.Revoke (grants.front ().ticket));
+		assert (access.Import (registration));
+		const auto fresh = prepare ();
+		assert (old && old != fresh.m_ClientGrant->lock () && !selected.IsCurrent (destination));
+		destination.HandleRequestTimeoutTimer ({ }, selected.StoreHash ());
+		assert (refused == 1 && !HasPendingRequest (destination, selected.StoreHash ()));
+		assert (!destination.m_NegativeCache.Size (util::GetMonotonicMilliseconds ()));
+		access.Clear ();
+		assert (!fresh.IsCurrent (destination));
+		destination.StopPublishing ();
+	}
+
+	static void CheckLookupInterests (LeaseSetDestination & destination)
+	{
+		destination.StartPublishing ();
+		const auto run = destination.ReplyKeyGeneration ();
+		assert (run);
+		using Request = LeaseSetDestination::LeaseSetRequest;
+		auto & requests = destination.m_LeaseSetRequests;
+		data::IdentHash dest;
+		dest.Fill (0x4b);
+		auto install = [&]
+		{
+			auto request = std::make_shared<Request> (destination.GetService (), run);
+			request->requestTime = util::GetMonotonicMilliseconds ();
+			assert (requests.emplace (dest, request).second);
+			return request;
+		};
+		auto add = [&] (unsigned & completed, const std::stop_token & cancel)
+		{
+			destination.RequestLeaseSet (dest, run,
+				[&completed] (auto response) { assert (!response); ++completed; },
+				nullptr, { }, { }, { }, cancel);
+		};
+
+		unsigned retired = 0, active = 0, refused = 0;
+		std::stop_source first;
+		auto pending = install ();
+		add (retired, first.get_token ());
+		add (active, { });
+		first.request_stop ();
+		add (retired, first.get_token ());
+		assert (pending->PruneWaiters () && pending->requestComplete.size () == 1);
+		destination.RetireLookup (dest, run, true);
+		assert (active == 1 && !retired && requests.empty ());
+
+		// The listener can disappear after joining a lookup triggered by
+		// an independent cache refresh. Preserve the latter's interest.
+		pending = install ();
+		std::stop_source refresh;
+		add (retired, refresh.get_token ());
+		destination.RequestLeaseSet (dest, run, nullptr);
+		refresh.request_stop ();
+		assert (pending->PruneWaiters () && pending->requestComplete.empty ());
+		destination.RetireLookup (dest, run, false);
+
+		// Canceling the final waiter cannot penalize the destination
+		// even when the network deadline has already elapsed.
+		pending = install ();
+		std::stop_source last;
+		add (retired, last.get_token ());
+		last.request_stop ();
+		pending->attempt = 1;
+		pending->requestTime -= MAX_LEASESET_REQUEST_TIMEOUT;
+		destination.HandleRequestTimeoutTimer ({ }, dest);
+		assert (!retired && requests.empty ());
+		assert (!destination.m_NegativeCache.Size (util::GetMonotonicMilliseconds ()));
+
+		// Completing an expired group can synchronously revoke the
+		// incoming waiter before that waiter registers or sends.
+		pending = install ();
+		std::stop_source successor;
+		pending->requestTime -= MAX_LEASESET_REQUEST_TIMEOUT;
+		pending->requestComplete.push_back (
+			{ [&] (auto reply) { assert (!reply); successor.request_stop (); }, { }, { } });
+		add (retired, successor.get_token ());
+		assert (successor.stop_requested () && !retired && requests.empty ());
+
+		pending = install ();
+		std::stop_source batch;
+		for (size_t n = 0; n < MAX_LOOKUP_WAITERS; ++n) add (retired, batch.get_token ());
+		add (refused, { });
+		assert (refused == 1 && pending->requestComplete.size () == MAX_LOOKUP_WAITERS);
+		batch.request_stop ();
+		add (active, { });
+		assert (pending->requestComplete.size () == 1);
+		destination.RetireLookup (dest, run, false);
+		assert (active == 1 && !retired && pending->requestComplete.empty ());
+
+		// Fill the registry using one shared fixture. No timers,
+		// payloads or network operations are needed to check capacity.
+		for (size_t n = 0; n < MAX_DESTINATION_LOOKUPS; ++n)
+		{
+			data::IdentHash other { };
+			other ()[0] = static_cast<uint8_t> (n);
+			other ()[1] = static_cast<uint8_t> (n >> 8);
+			assert (requests.emplace (other, pending).second);
+		}
+		add (refused, { });
+		assert (refused == 2 && requests.size () == MAX_DESTINATION_LOOKUPS && !requests.contains (dest));
+		requests.clear ();
+		destination.StopPublishing ();
+	}
+
+	static void CheckReplyKeys (LeaseSetDestination & destination)
+	{
+		const std::array<uint8_t, 32> key { 11 }, tag { 12 };
+		destination.StartPublishing ();
+		const auto run = destination.ReplyKeyGeneration ();
+		assert (run);
+		assert (!destination.SubmitSessionKey (nullptr, tag.data ()));
+		assert (!destination.SubmitECIESx25519Key (nullptr, 15));
+		assert (destination.SubmitSessionKey (key.data (), tag.data ()));
+		assert (!destination.SubmitSessionKey (key.data (), tag.data ()));
+		assert (destination.SubmitECIESx25519Key (key.data (), 15));
+		assert (!destination.SubmitECIESx25519Key (key.data (), 15));
+		data::IdentHash dest;
+		dest.Fill (0x56);
+		auto lookup = std::make_shared<LeaseSetDestination::LeaseSetRequest> (destination.GetService (), run);
+		lookup->attempt = 2;
+		assert (destination.m_LeaseSetRequests.emplace (dest, lookup).second);
+		assert (destination.IsCurrentLeaseSetAttempt (dest, lookup, 2));
+		assert (!destination.IsCurrentLeaseSetAttempt (dest, lookup, 1));
+		destination.StopPublishing ();
+		assert (!destination.IsCurrentLeaseSetAttempt (dest, lookup, 2));
+		assert (!destination.SubmitECIESx25519Key (key.data (), 16));
+		destination.StartPublishing ();
+		assert (!destination.IsCurrentLeaseSetAttempt (dest, lookup, 2));
+		const auto replacement = destination.ReplyKeyGeneration ();
+		assert (replacement && replacement != run);
+		auto current = std::make_shared<LeaseSetDestination::LeaseSetRequest> (destination.GetService (), replacement);
+		int retired = 0, completed = 0, refused = 0;
+		lookup->requestComplete.push_back ({ [&] (auto result)
+			{
+				assert (!result && ++retired == 1 && !destination.m_LeaseSetRequests.contains (dest));
+				// A callback may install the new run's lookup immediately.
+				current->requestTime = util::GetMonotonicMilliseconds ();
+				current->attempt = 1;
+				assert (destination.m_LeaseSetRequests.emplace (dest, current).second);
+			},
+			{ }, { } });
+		destination.RequestLeaseSet (dest, replacement, [&] (auto result) { assert (!result); ++completed; });
+		assert (retired == 1 && !completed && current->requestComplete.size () == 1);
+		destination.RequestLeaseSet (dest, replacement, [&] (auto result) { assert (!result); ++refused; },
+			nullptr, SecureBytes (key.data (), key.size ()));
+		assert (refused == 1 && current->requestComplete.size () == 1);
+		destination.SendNextLeaseSetRequest (dest, lookup);
+		assert (destination.IsCurrentLeaseSetAttempt (dest, current, 1));
+		// Exhaustion after a local drop must not count as a remote failure.
+		destination.SendNextLeaseSetRequest (dest, current);
+		assert (completed == 1 && !destination.m_LeaseSetRequests.contains (dest));
+		assert (!destination.m_NegativeCache.Size (util::GetMonotonicMilliseconds ()));
+		assert (!destination.AddECIESx25519Key (key.data (), 16, run));
+		assert (destination.SubmitECIESx25519Key (key.data (), 16));
+		destination.StopPublishing ();
+	}
+
+	static void CheckReferralLifetime (LeaseSetDestination & destination)
+	{
+		LeaseSetDestination::LeaseSetRequest request (destination.GetService (), destination.ReplyKeyGeneration ());
+		data::IdentHash first, second;
+		first.Fill (0x41);
+		second.Fill (0x42);
+		assert (!request.ConsumeReferral (first));
+		request.referralPeer = first;
+		assert (!request.ConsumeReferral (second));
+		request.referralPeer = second;
+		assert (!request.ConsumeReferral (first));
+		assert (request.ConsumeReferral (second));
+		assert (!request.ConsumeReferral (second));
+		assert (!request.ConsumeReferral (first));
+	}
+
 	static void CheckPublication (LeaseSetDestination & destination)
 	{
 		using Phase = LeaseSetDestination::PublishPhase;
@@ -182,7 +388,10 @@ struct LeaseSetLookupTestAccess
 	static void AdmitWithCompletion (LeaseSetDestination & destination, const data::IdentHash & key,
 		std::function<void (std::shared_ptr<data::LeaseSet>)> complete)
 	{
-		auto request = std::make_shared<LeaseSetDestination::LeaseSetRequest> (destination.GetService ());
+		destination.StartPublishing ();
+		assert (destination.ReplyKeyGeneration ());
+		auto request = std::make_shared<LeaseSetDestination::LeaseSetRequest> (
+			destination.GetService (), destination.ReplyKeyGeneration ());
 		request->requestComplete.push_back ({ std::move (complete), { }, { } });
 		assert (destination.m_LeaseSetRequests.emplace (key, request).second);
 	}
@@ -203,7 +412,10 @@ struct LeaseSetLookupTestAccess
 	static void Admit (
 		LeaseSetDestination & destination, const data::IdentHash & key, int & direct, int & meta, int & legacy)
 	{
-		auto request = std::make_shared<LeaseSetDestination::LeaseSetRequest> (destination.GetService ());
+		destination.StartPublishing ();
+		assert (destination.ReplyKeyGeneration ());
+		auto request = std::make_shared<LeaseSetDestination::LeaseSetRequest> (
+			destination.GetService (), destination.ReplyKeyGeneration ());
 		request->requestComplete.push_back ({ [&direct] (auto) { ++direct; },
 			[&meta, key] (const auto & identity)
 			{
@@ -275,6 +487,13 @@ int main ()
 		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
 	auto destination = std::make_shared<DestinationFixture> (service, localKeys, false);
 	{
+		auto owner = std::make_shared<DestinationFixture> (service, localKeys, false);
+		i2p::client::LeaseSetLookupTestAccess::CheckReplyKeys (*owner);
+		i2p::client::LeaseSetLookupTestAccess::CheckLookupInterests (*owner);
+		i2p::client::LeaseSetLookupTestAccess::CheckGrantLifetime (*owner, remoteKeys);
+	}
+	i2p::client::LeaseSetLookupTestAccess::CheckReferralLifetime (*destination);
+	{
 		auto publisher = std::make_shared<DestinationFixture> (service, localKeys, true);
 		i2p::client::LeaseSetLookupTestAccess::CheckPublication (*publisher);
 		i2p::client::LeaseSetLookupTestAccess::CheckVerification (
@@ -284,6 +503,22 @@ int main ()
 	const auto & remote = remoteKeys.GetPublic ()->GetIdentHash ();
 	const auto expires = i2p::util::GetMillisecondsSinceEpoch () + 300000;
 	auto payload = MakeStore (remoteKeys, expires);
+	{
+		// Isolate the cache read from all unrelated timers. LS1 expiry
+		// includes the local routing margin after the signed lease date.
+		boost::asio::io_context reads;
+		auto reader = std::make_shared<DestinationFixture> (reads, localKeys, false);
+		reader->Store (MakeStore (remoteKeys,
+			i2p::util::GetMillisecondsSinceEpoch () - LEASE_ENDDATE_THRESHOLD + 5000), nullptr);
+		auto record = reader->FindLeaseSet (remote, false, false);
+		assert (record && record->ExpiresSoon () && !reader->FindLeaseSet (remote, true, false));
+		assert (reads.poll_one () == 0);
+		if (reads.stopped ()) reads.restart ();
+		// The ordinary API still posts its prefetch. The fixture has no
+		// tunnels, so the handler cannot send any network traffic.
+		assert (reader->FindLeaseSet (remote, false) == record);
+		assert (reads.poll_one () == 1);
+	}
 
 	static_assert (i2p::client::eI2CPMessageStatusMetaLeaseSet == 22);
 	static_assert (i2p::client::eI2CPMessageStatusNoLeaseSet == 21);
@@ -464,12 +699,16 @@ int main ()
 		capDest->Store (capPayloadB, nullptr);
 		auto capCachedB = capDest->FindLeaseSet (capIdentB);
 		assert (capCachedB);
+		assert (capDest->IsCurrentRemoteLeaseSet (capIdentB, capCachedB));
+		assert (!capDest->IsCurrentRemoteLeaseSet (capIdentB, capCachedA));
+		assert (!capDest->IsCurrentRemoteLeaseSet (capIdentB, nullptr));
 		auto capReceiptB = capDest->GetRemoteLeaseSetReceipt (capIdentB);
 		assert (capReceiptB && !capReceiptB->receivedAsPublished && !capReceiptB->receivedAsReply);
 		capDest->Store (capPayloadC, nullptr);
 		assert (capDest->FindLeaseSet (capIdentA) == capCachedA);
 		assert (capDest->GetRemoteLeaseSetReceipt (capIdentA)->receivedAsReply);
 		assert (!capDest->FindLeaseSet (capIdentB));
+		assert (!capDest->IsCurrentRemoteLeaseSet (capIdentB, capCachedB));
 		assert (!capDest->GetRemoteLeaseSetReceipt (capIdentB).has_value ());
 		assert (capDest->FindLeaseSet (capIdentC));
 		assert (capDest->GetNumRemoteLeaseSets () == 2);

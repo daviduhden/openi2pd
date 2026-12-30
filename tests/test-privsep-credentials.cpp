@@ -17,7 +17,7 @@
  * this file must not be executed locally.
  */
 
-#if !defined(__OpenBSD__) && !defined(__linux__)
+#if defined(_WIN32) || defined(__ANDROID__)
 
 #include <cstdio>
 

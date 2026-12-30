@@ -101,7 +101,9 @@ int main ()
 	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRelayTag, std::vector<uint8_t> (3, 0))));
 	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRelayTag, std::vector<uint8_t> (4, 0))));
 	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRouterInfo, std::vector<uint8_t> (1, 0))));
-	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRouterInfo, std::vector<uint8_t> (2, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRouterInfo, { 0, 0 })));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRouterInfo, { 0, 1 })));
+	assert (!Validate (eSSU2SessionStateSessionConfirmedSent, Block (eSSU2BlkRouterInfo, { 0, 0x12 })));
 	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkI2NPMessage, std::vector<uint8_t> (8, 0))));
 	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkI2NPMessage, std::vector<uint8_t> (9, 0))));
 	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkFirstFragment, std::vector<uint8_t> (9, 0))));
@@ -111,6 +113,26 @@ int main ()
 	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkAck, std::vector<uint8_t> (4, 0))));
 	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkAck, std::vector<uint8_t> (6, 0))));
 	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkAck, std::vector<uint8_t> (5, 0))));
+	// No ACK range may cross packet zero or consume zero positions.
+	// A terminal NACK-only range can consume the last missing number.
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkAck, { 0, 0, 0, 1, 2 })));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkAck, { 0, 0, 0, 3, 0, 0, 0 })));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkAck, { 0, 0, 0, 3, 0, 2, 2 })));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkAck, { 0, 0, 0, 3, 0, 2, 1, 1, 0 })));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkAck, { 0, 0, 0, 3, 0, 3, 0 })));
+
+	// The range below a NACK gap acknowledges packet 0 only if its
+	// count is nonzero. The same ACK cannot confirm an unsent packet.
+	auto first = Block (eSSU2BlkAck, { 0, 0, 0, 3, 0, 2, 1 });
+	SSU2PayloadInfo info;
+	assert (ValidateSSU2PayloadBlocks (eSSU2SessionStateSessionConfirmedSent, first.data (), first.size (), &info));
+	assert (info.ConfirmsSession (4) && !info.ConfirmsSession (3));
+	Append (first, Block (eSSU2BlkTermination, std::vector<uint8_t> (9, 0)));
+	assert (ValidateSSU2PayloadBlocks (eSSU2SessionStateSessionConfirmedSent, first.data (), first.size (), &info));
+	assert (!info.ConfirmsSession (4) && info.termination == 0);
+	first = Block (eSSU2BlkAck, { 0, 0, 0, 3, 0, 3, 0 });
+	assert (ValidateSSU2PayloadBlocks (eSSU2SessionStateSessionConfirmedSent, first.data (), first.size (), &info));
+	assert (!info.ConfirmsSession (4));
 	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathChallenge, std::vector<uint8_t> (7, 0))));
 	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathChallenge, std::vector<uint8_t> (9, 0))));
 	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathChallenge, std::vector<uint8_t> (8, 0))));

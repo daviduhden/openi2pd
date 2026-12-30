@@ -24,6 +24,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <stdexcept>
 #include <vector>
 #include <cstdint>
 #include <memory>
@@ -397,6 +398,59 @@ void TestAccessPolicySemantics ()
 	assert (policy.action == StreamAdmission::eReset && !policy.http);
 }
 
+void TestPublicationPolicy ()
+{
+	using namespace i2p::client;
+	using i2p::util::Mapping;
+	i2p::data::AuthPublicKey key;
+	key.Fill (0x15);
+	const auto first = key.ToBase64 ();
+	key.Fill (0x35);
+	const auto second = key.ToBase64 ();
+	const std::string group = I2CP_PARAM_LEASESET_CLIENT_PSK;
+	const Mapping policy { { I2CP_PARAM_LEASESET_TYPE, "5" }, { I2CP_PARAM_LEASESET_AUTH_TYPE, "2" },
+		{ I2CP_PARAM_DONT_PUBLISH_LEASESET, "TrUe" }, { I2CP_PARAM_LEASESET_SECRET, "aGVsbG8=" },
+		{ I2CP_PARAM_LEASESET_PRIV_KEY, second }, { group + ".0", "client:" + first }, { group + ".1", second } };
+	Fixture fixture (policy);
+	assert (!fixture.owner->IsPublic () && fixture.owner->IsEncryptedLeaseSet () && fixture.owner->IsPerClientAuth ());
+	assert (fixture.owner->WasPublicationDisabled ());
+	assert (fixture.owner->MatchesLeaseSetPolicy (policy));
+	assert (fixture.owner->MatchesLeaseSetPolicy (Mapping { { group + ".0", first }, { group + ".1", second } }));
+	assert (fixture.owner->MatchesLeaseSetPolicy (Mapping { }));
+	for (const auto & bad : { Mapping { { I2CP_PARAM_LEASESET_TYPE, "3" } },
+			 Mapping { { I2CP_PARAM_LEASESET_SECRET, "d29ybGQ=" } },
+			 Mapping { { I2CP_PARAM_LEASESET_PRIV_KEY, first } }, Mapping { { I2CP_PARAM_LEASESET_AUTH_TYPE, "0" } },
+			 Mapping { { group + ".1", second } }, Mapping { { group + ".0", first } },
+			 Mapping { { group + ".0", first }, { group + ".1", first } },
+			 Mapping { { group + ".00", first } }, Mapping { { group + ".32", second } },
+			 Mapping { { group + ".0", first }, { group + ".1", "AQ==" } } })
+	{
+		Mapping update = bad;
+		assert (update.Insert (I2CP_PARAM_DONT_PUBLISH_LEASESET, "false"));
+		assert (!fixture.owner->Reconfigure (update));
+		assert (!fixture.owner->IsPublic () && fixture.owner->MatchesLeaseSetPolicy (policy));
+	}
+	for (const auto & bad : { Mapping { { I2CP_PARAM_LEASESET_TYPE, "7" } },
+			 Mapping { { I2CP_PARAM_ENABLE_BLACKLIST, "false!" } },
+			 Mapping { { I2CP_PARAM_LEASESET_AUTH_TYPE, "0" }, { group + ".0", first } },
+			 Mapping { { I2CP_PARAM_LEASESET_AUTH_TYPE, "2" } },
+			 Mapping { { I2CP_PARAM_LEASESET_TYPE, "5" }, { I2CP_PARAM_LEASESET_AUTH_TYPE, "1" } },
+			 Mapping { { I2CP_PARAM_LEASESET_TYPE, "5" }, { I2CP_PARAM_LEASESET_AUTH_TYPE, "2" },
+				 { group + ".0", first }, { group + ".2", second } } })
+	{
+		bool rejected = false;
+		try
+		{
+			Fixture invalid (bad);
+		}
+		catch (const std::invalid_argument &)
+		{
+			rejected = true;
+		}
+		assert (rejected);
+	}
+}
+
 void TestDestinationOptionsAndReconfigure ()
 {
 	using namespace i2p::stream;
@@ -412,6 +466,11 @@ void TestDestinationOptionsAndReconfigure ()
 	};
 	Fixture fixture (params);
 	auto & defaultDestination = *fixture.defaultDestination;
+	assert (fixture.owner->MatchesLeaseSetPolicy (params));
+	assert (fixture.owner->MatchesLeaseSetPolicy ({ { i2p::client::I2CP_PARAM_ENABLE_ACCESS_LIST, "1" } }));
+	assert (!fixture.owner->MatchesLeaseSetPolicy ({ { i2p::client::I2CP_PARAM_ENABLE_ACCESS_LIST, "false" } }));
+	assert (!fixture.owner->MatchesLeaseSetPolicy ({ { i2p::client::I2CP_PARAM_ENABLE_BLACKLIST, "true" } }));
+	assert (!fixture.owner->MatchesLeaseSetPolicy ({ { i2p::client::I2CP_PARAM_ACCESS_LIST, other.ToBase32 () } }));
 	auto portDestination = fixture.owner->CreateStreamingDestination (6001);
 	assert (portDestination);
 	assert (defaultDestination.EvaluateAccessForTesting (allowed) == StreamRejectionReason::eNone);
@@ -420,6 +479,15 @@ void TestDestinationOptionsAndReconfigure ()
 	assert (portDestination->EvaluateAccessForTesting (other) == StreamRejectionReason::eAccessListDenied);
 	assert (defaultDestination.GetRejectionAction () == StreamAdmission::eDrop);
 	assert (portDestination->GetRejectionAction () == StreamAdmission::eDrop);
+
+	for (const auto * option : { i2p::client::I2CP_PARAM_ENABLE_ACCESS_LIST,
+			 i2p::client::I2CP_PARAM_ENABLE_BLACKLIST, i2p::client::I2CP_PARAM_DONT_PUBLISH_LEASESET })
+	{
+		const i2p::util::Mapping invalid { { option, "0suffix" }, { i2p::client::I2CP_PARAM_ACCESS_LIST, "" } };
+		assert (!fixture.owner->Reconfigure (invalid) && !fixture.owner->IsPublic ());
+		assert (defaultDestination.EvaluateAccessForTesting (allowed) == StreamRejectionReason::eNone);
+		assert (portDestination->EvaluateAccessForTesting (other) == StreamRejectionReason::eAccessListDenied);
+	}
 
 	i2p::util::Mapping independent {
 		{ i2p::client::I2CP_PARAM_ENABLE_BLACKLIST, "true" },
@@ -840,6 +908,7 @@ int main ()
 	otherDestination->StopForTesting ();
 	TestPeerListParsing ();
 	TestAccessPolicySemantics ();
+	TestPublicationPolicy ();
 	TestDestinationOptionsAndReconfigure ();
 	TestAccessDeniedBeforeCounters ();
 	TestFilterRejectionActions ();

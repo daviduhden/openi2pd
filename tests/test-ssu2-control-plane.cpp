@@ -19,6 +19,7 @@
 #include <cstring>
 #include <future>
 #include <initializer_list>
+#include <list>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -26,6 +27,7 @@
 #include <vector>
 
 #include "Base.h"
+#include "I2NPProtocol.h"
 #include "Identity.h"
 #include "RouterContext.h"
 #include "RouterInfo.h"
@@ -41,6 +43,13 @@ namespace i2p
 {
 struct RouterPersistenceTestAccess
 {
+	static void InstallIntro ()
+	{
+		assert (!context.m_SSU2Keys);
+		context.m_SSU2Keys = std::make_unique<RouterContext::SSU2PrivateKeys> ();
+		std::memset (context.m_SSU2Keys->intro, 7, sizeof (context.m_SSU2Keys->intro));
+	}
+	static void ResetIntro () { context.m_SSU2Keys.reset (); }
 	static void InstallDelegated (const data::PrivateKeys & keys, std::shared_ptr<data::RouterInfoSigner> signer)
 	{
 		context.m_Keys = keys;
@@ -187,48 +196,210 @@ struct SSU2CloseTestAccess
 			server.m_PendingTimeOffset == 0 && !server.m_PendingTimeOffsetFrom && server.m_PendingTimeOffsetAt == 0);
 	}
 
+	static void CheckConnectRetirement (const std::shared_ptr<const data::IdentityEx> & identity)
+	{
+		SSU2Server server;
+		server.m_Capacity.Configure (1);
+		auto session = std::make_shared<SSU2Session> (server);
+		session->SetRemoteIdentity (identity);
+		session->m_SourceConnID = 147;
+		assert (session->WaitForIntroduction ());
+		const auto introduction = session->m_ConnectGeneration;
+		assert (server.GetSessionUsage ().occupied == 1);
+		assert (!server.IsInboundAdmissionAllowed () && !server.IsPeerTestSessionAdmissionAllowed ());
+		auto refused = std::make_shared<SSU2Session> (server);
+		assert (!refused->WaitForIntroduction () && refused->IsTerminated ());
+		assert (server.AddSession (session));
+		assert (server.GetSessionUsage ().occupied == 1 && server.m_WaitingForIntroduction.empty ());
+
+		// Deliver an already queued success from the introduction timer
+		// during establishment, then the second success after promotion.
+		session->ScheduleConnectTimer ();
+		const auto connecting = session->m_ConnectGeneration;
+		session->HandleConnectTimer (introduction, { });
+		assert (!session->IsTerminated ());
+		session->SetState (eSSU2SessionStateSessionConfirmedSent);
+		session->Established ();
+		session->HandleConnectTimer (connecting, { });
+		assert (session->IsEstablished ());
+		unsigned callbacks = 0;
+		session->AddOnEstablished ([&] { ++callbacks; });
+		unsigned drops = 0;
+		std::list<std::shared_ptr<I2NPMessage>> queued { NewI2NPShortMessage () };
+		queued.front ()->onDrop = [&] { ++drops; };
+		session->SendI2NPMessages (queued);
+		assert (queued.empty () && session->m_IntermediateQueue.size () == 1);
+		session->Terminate ();
+		assert (drops == 1 && session->m_IntermediateQueue.empty ());
+		queued.push_back (NewI2NPShortMessage ());
+		session->SendI2NPMessages (queued);
+		assert (queued.empty () && session->m_IntermediateQueue.empty ());
+		session->AddOnEstablished ([&] { ++callbacks; });
+		session->SetOnEstablished ([&] { ++callbacks; });
+		assert (!session->GetOnEstablished () && !server.GetSessionUsage ().occupied);
+		assert (server.IsInboundAdmissionAllowed () && server.IsPeerTestSessionAdmissionAllowed ());
+		server.GetService ().poll ();
+		assert (!callbacks);
+
+		auto replacement = std::make_shared<SSU2Session> (server);
+		assert (replacement->WaitForIntroduction ());
+		replacement->HandleConnectTimer (replacement->m_ConnectGeneration, { });
+		assert (replacement->IsTerminated () && !server.GetSessionUsage ().occupied);
+		assert (server.m_WaitingForIntroduction.empty ());
+		struct Probe final : SSU2Session
+		{
+			using SSU2Session::SSU2Session;
+			unsigned calls = 0;
+			void Connect () override { ++calls; }
+		};
+		auto stale = std::make_shared<Probe> (server);
+		server.QueueConnect (stale, true);
+		server.AdjustTimeOffset (100, identity);
+		server.Stop ();
+		assert (!server.m_PendingTimeOffset && !server.m_PendingTimeOffsetFrom && !server.m_PendingTimeOffsetAt);
+		if (server.GetService ().stopped ()) server.GetService ().restart ();
+		auto current = std::make_shared<Probe> (server);
+		server.QueueConnect (current, true);
+		server.GetService ().poll ();
+		assert (!stale->calls && current->calls == 1);
+	}
+
+	static void CheckSessionOwnership (const std::shared_ptr<const data::IdentityEx> & identity)
+	{
+		SSU2Server server;
+		auto address = std::make_shared<data::RouterInfo::Address> ();
+		address->transportStyle = data::RouterInfo::eTransportSSU2;
+		address->caps = data::RouterInfo::eV4 | data::RouterInfo::eSSUTesting | data::RouterInfo::eSSUIntroducer;
+		address->host = boost::asio::ip::make_address ("8.8.8.8");
+		address->port = 12345;
+		auto makeSession = [&] (uint64_t id)
+		{
+			auto session = std::make_shared<SSU2Session> (server);
+			session->SetAddress (address);
+			session->SetRemoteEndpoint ({ address->host, 12345 });
+			session->SetRemoteIdentity (identity);
+			session->m_SourceConnID = id;
+			session->SetState (eSSU2SessionStateSessionConfirmedSent);
+			return session;
+		};
+		const auto & peer = identity->GetIdentHash ();
+		auto other = peer;
+		other ()[0] ^= 1;
+		auto via = makeSession (4500);
+		assert (server.AddPendingOutgoingSession (via));
+		auto target = makeSession (4501);
+		target->SetState (eSSU2SessionStateUnknown);
+		assert (target->WaitForIntroduction ());
+		data::RouterInfo::Introducer intro;
+		intro.iH = other;
+		intro.iTag = 123;
+		intro.iExp = UINT32_MAX;
+		assert (!server.QueuePeerTest (via, other, true));
+		assert (!server.QueuePeerTest (via, peer, false));
+		assert (!server.QueueIntroduction (via, target, intro));
+		intro.iH = peer;
+		intro.iExp = 1;
+		assert (!server.QueueIntroduction (via, target, intro));
+		assert (!via->GetOnEstablished ());
+		intro.iExp = UINT32_MAX;
+		assert (server.QueuePeerTest (via, peer, true));
+		assert (server.QueueIntroduction (via, target, intro));
+		std::weak_ptr<SSU2Session> weak = via;
+		server.RemovePendingOutgoingSession (via->GetRemoteEndpoint (), via);
+		via.reset ();
+		assert (weak.expired ());
+		target->Terminate ();
+
+		// Reusing a connection ID invalidates a delayed completion.
+		// A pending replacement cannot displace an established owner.
+		auto live = makeSession (4502);
+		live->SetState (eSSU2SessionStateEstablished);
+		assert (server.AddSession (live));
+		// A delayed refusal for a consumed introduction cannot close
+		// the session already established via HolePunch.
+		auto relay = makeSession (4504);
+		relay->SetState (eSSU2SessionStateEstablished);
+		relay->m_RelaySessions.emplace (123,
+			SSU2Session::RelaySession { live, 0, SSU2Session::eSSU2RelayRoleAlice });
+		std::array<uint8_t, 52> late { 0, 1, 0, 0, 0, 123 };
+		htobe32buf (late.data () + 6, static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ()));
+		late[10] = 2;
+		relay->HandleRelayResponse (late.data (), late.size (), nullptr);
+		server.GetService ().poll ();
+		assert (relay->m_RelaySessions.empty () && live->IsEstablished ());
+		auto stale = makeSession (4503);
+		assert (server.AddSession (stale) && server.FindSession (peer) == live);
+		server.RemoveSession (stale->GetConnID (), stale);
+		auto successor = makeSession (4503);
+		assert (server.AddSession (successor));
+		stale->Established ();
+		assert (stale->IsTerminated () && server.FindSession (peer) == live);
+		std::list<std::shared_ptr<I2NPMessage>> queued { NewI2NPShortMessage () };
+		queued.front ()->SetExpiration (i2p::util::GetMillisecondsSinceEpoch () + 1000);
+		live->SendI2NPMessages (queued);
+		successor->Established ();
+		assert (server.FindSession (peer) == successor);
+		assert (live->m_IntermediateQueue.empty () && successor->m_IntermediateQueue.size () == 1);
+		live->Terminate ();
+		assert (server.FindSession (peer) == successor);
+		successor->Terminate ();
+	}
+
 	static void CheckAckBlock ()
 	{
 		SSU2Server server;
 		auto session = std::make_shared<SSU2Session> (server);
-		auto check = [&] (uint32_t receive, bool receivedZero, std::initializer_list<uint32_t> outOfSequence,
-						 bool hasBlock, uint32_t expectedThrough, uint8_t expectedAcnt,
-						 std::vector<std::pair<uint8_t, uint8_t>> expectedRanges)
+		auto check = [&] (size_t capacity, uint32_t through, uint8_t acnt, std::initializer_list<uint8_t> ranges)
 		{
-			session->m_ReceivePacketNum = receive;
-			session->m_ReceivedPacketZero = receivedZero;
-			session->m_OutOfSequencePackets.clear ();
-			for (auto value : outOfSequence) session->m_OutOfSequencePackets.insert (value);
-			session->m_NumRanges = 0;
-			std::array<uint8_t, 256> buf { };
-			const size_t size = session->CreateAckBlock (buf.data (), buf.size ());
-			if (!hasBlock)
-			{
-				assert (size == 0);
-				return;
-			}
-			assert (size == 8 + expectedRanges.size () * 2);
-			assert (buf[0] == eSSU2BlkAck);
-			assert (bufbe16toh (buf.data () + 1) == 5 + expectedRanges.size () * 2);
-			assert (bufbe32toh (buf.data () + 3) == expectedThrough);
-			assert (buf[7] == expectedAcnt);
-			for (size_t i = 0; i < expectedRanges.size (); ++i)
-			{
-				assert (buf[8 + i * 2] == expectedRanges[i].first);
-				assert (buf[9 + i * 2] == expectedRanges[i].second);
-			}
+			std::array<uint8_t, 128> buf;
+			buf.fill (0xDA);
+			const size_t size = session->CreateAckBlock (buf.data (), capacity);
+			assert (size == 8 + ranges.size () && size <= capacity);
+			assert (buf[0] == eSSU2BlkAck && bufbe16toh (buf.data () + 1) == size - 3);
+			assert (bufbe32toh (buf.data () + 3) == through && buf[7] == acnt);
+			assert (std::equal (ranges.begin (), ranges.end (), buf.begin () + 8));
+			assert (buf[size] == 0xDA);
+			assert (ValidateSSU2PayloadBlocks (eSSU2SessionStateEstablished, buf.data (), size));
 		};
-		// No received packet: do not claim packet 0.
-		check (0, false, { }, false, 0, 0, { });
-		// A contiguous received block directly bordering a reordered packet
-		// still needs a nacks=0 range to acknowledge the contiguous block.
-		check (10, true, { 11 }, true, 11, 0, { { 0, 11 } });
-		check (10, true, { 11, 12 }, true, 12, 1, { { 0, 11 } });
-		check (10, true, { 12 }, true, 12, 0, { { 1, 11 } });
-		// Without packet 0 there is no contiguous block to acknowledge.
-		check (0, false, { 11 }, true, 11, 0, { { 11, 0 } });
-		// A gap larger than 255 uses NACK-only chunks before the final ACK.
-		check (0, true, { 300 }, true, 300, 0, { { 255, 0 }, { 44, 1 } });
+		std::array<uint8_t, 8> header { };
+		assert (!session->CreateAckBlock (header.data (), header.size ()));
+		assert (session->UpdateReceivePacketNum (11));
+		assert (!session->CreateAckBlock (header.data (), header.size () - 1));
+		check (80, 11, 0, { 11, 0 });
+		assert (session->UpdateReceivePacketNum (0));
+		assert (!session->UpdateReceivePacketNum (0));
+		assert (!session->UpdateReceivePacketNum (11));
+		check (80, 11, 0, { 10, 1 });
+		for (uint32_t n = 1; n <= 10; ++n) assert (session->UpdateReceivePacketNum (n));
+		check (80, 11, 11, { });
+		assert (session->UpdateReceivePacketNum (13));
+		check (80, 13, 0, { 1, 12 });
+		assert (session->UpdateReceivePacketNum (12));
+		check (80, 13, 13, { });
+
+		// A gap over 255 needs a NACK-only pair. A caller with space
+		// for a partial range cannot truncate the next full ACK.
+		assert (session->UpdateReceivePacketNum (300));
+		check (9, 300, 0, { });
+		check (10, 300, 0, { 255, 0 });
+		check (80, 300, 0, { 255, 0, 31, 14 });
+
+		// Lose packet 0 permanently. Retransmission in SSU2 uses a
+		// new packet number and must still work after many windows.
+		session = std::make_shared<SSU2Session> (server);
+		for (uint32_t n = 1; n <= 511; ++n) assert (session->UpdateReceivePacketNum (n));
+		check (80, 511, 255, { 0, 255, 1, 0 });
+		for (uint32_t n = 512; n <= 2048; ++n) assert (session->UpdateReceivePacketNum (n));
+		assert (!session->UpdateReceivePacketNum (0));
+		assert (!session->UpdateReceivePacketNum (2047));
+		check (80, 2048, 255, { 0, 255, 0, 1 });
+
+		// Exactly the oldest retained number can fill a hole. Jumping
+		// near the end of the sequence space must not wrap below zero.
+		assert (session->UpdateReceivePacketNum (UINT32_MAX - 1));
+		assert (!session->UpdateReceivePacketNum (UINT32_MAX - 513));
+		assert (session->UpdateReceivePacketNum (UINT32_MAX - 512));
+		check (80, UINT32_MAX - 1, 0, { 255, 0, 255, 1 });
 	}
 
 	static void CheckTokenRequestRetransmit ()
@@ -256,7 +427,44 @@ struct SSU2CloseTestAccess
 		const auto first = wire->last;
 		session->ResendHandshakePacket ();
 		assert (wire->sent == 2 && wire->last == first);
+		// A stale DateTime invalidates the Retry before its termination
+		// block can select a fallback for the pending request.
+		const std::array<uint8_t, 19> staleRetry { eSSU2BlkDateTime, 0, 4, 0, 0, 0, 1,
+			eSSU2BlkTermination, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, eSSU2TerminationReasonIncompatibleVersion };
+		session->m_State = eSSU2SessionStateTokenReceived;
+		session->HandlePayload (staleRetry.data (), staleRetry.size ());
+		assert (session->m_IsInvalidMessage && !session->m_ReceivedTermination);
+		assert (session->m_SentHandshakePacket && wire->sent == 2);
+		session->SetState (eSSU2SessionStateUnknown);
+		RouterPersistenceTestAccess::InstallIntro ();
+		auto bob = std::make_shared<SSU2Session> (server);
+		bob->SetRemoteEndpoint (remote);
+		bob->m_SourceConnID = 200;
+		bob->m_DestConnID = 100;
+		assert (bob->SetVersion (2));
+		bob->SendRetry ();
+		assert (wire->sent == 3);
+		auto retry = wire->last;
+		auto stale = retry;
+		assert (session->ProcessRetry (retry.data (), retry.size ()));
+		assert (session->GetState () == eSSU2SessionStateSessionRequestSent && wire->sent == 4);
+		assert (!server.FindOutgoingToken (remote));
 		server.RemovePendingOutgoingSession (remote, session);
+		assert (!session->ProcessRetry (stale.data (), stale.size ()) && wire->sent == 4);
+
+		// A different source port cannot retire the pending handshake.
+		bob->SetState (eSSU2SessionStateSessionCreatedSent);
+		assert (server.AddSession (bob));
+		std::array<uint8_t, 40> invalid { };
+		const uint64_t id = bob->GetConnID () ^ CreateHeaderMask (context.GetSSU2IntroKey (), invalid.data () + 16);
+		std::memcpy (invalid.data (), &id, sizeof (id));
+		server.ProcessNextPacket (invalid.data (), invalid.size (), { remote.address (), 12346 });
+		assert (server.m_LastSession == bob && !bob->IsTerminated ());
+		server.ProcessNextPacket (invalid.data (), invalid.size (), remote);
+		assert (!server.m_LastSession);
+		server.GetService ().poll ();
+		assert (bob->IsTerminated ());
+		RouterPersistenceTestAccess::ResetIntro ();
 	}
 
 	static void CheckDelegatedSignatureLength ()
@@ -338,7 +546,7 @@ struct SSU2CloseTestAccess
 			session->m_SourceConnID = id;
 			session->m_DestConnID = 9999;
 			session->m_SendPacketNum = 5;
-			session->m_ReceivePacketNum = 10;
+			assert (session->UpdateReceivePacketNum (10));
 			crypto::FillRandomBytes (session->m_KeyDataReceive);
 			crypto::FillRandomBytes (session->m_KeyDataSend);
 			session->m_State = eSSU2SessionStateEstablished;
@@ -444,7 +652,7 @@ struct SSU2CloseTestAccess
 		assert (server.m_Closing.empty ());
 	}
 
-	static void CheckFirewallKeepAlive ()
+	static void CheckDataPackets (const std::shared_ptr<const data::IdentityEx> & identity)
 	{
 		using Endpoint = boost::asio::ip::udp::endpoint;
 		const Endpoint remote (boost::asio::ip::make_address ("8.8.8.8"), 12345);
@@ -464,9 +672,6 @@ struct SSU2CloseTestAccess
 			session->m_SourceConnID = sourceId;
 			session->m_DestConnID = destId;
 			session->m_SendPacketNum = 5;
-			session->m_ReceivePacketNum = 0;
-			session->m_ReceivedPacketZero = false;
-			session->m_IsFirstReceivePacket = true;
 			std::fill (session->m_KeyDataSend, session->m_KeyDataSend + sizeof (session->m_KeyDataSend), 0x33);
 			std::fill (session->m_KeyDataReceive, session->m_KeyDataReceive + sizeof (session->m_KeyDataReceive), 0x44);
 			session->SetState (eSSU2SessionStateEstablished);
@@ -491,7 +696,7 @@ struct SSU2CloseTestAccess
 				session.m_KeyDataSend, nonce, plain.data (), plain.size ()));
 		};
 
-		// Build one inbound established data packet using the session keys.
+		// Build one inbound Data packet using the synthetic session keys.
 		auto buildInbound = [&] (SSU2Server & server, SSU2Session & session, uint32_t number, uint8_t flags,
 								const std::vector<uint8_t> & plain)
 		{
@@ -509,6 +714,224 @@ struct SSU2CloseTestAccess
 			std::memcpy (packet.data (), header.buf, 16);
 			return packet;
 		};
+
+		const std::vector<uint8_t> ackZero { eSSU2BlkAck, 0, 5, 0, 0, 0, 0, 0 };
+		{
+			// A rejected path cannot consume an authenticated number.
+			// A valid change needs the challenge from that endpoint.
+			auto wire = std::make_shared<Capture> ();
+			SSU2Server server;
+			server.SetNetworkTransport (wire);
+			auto session = makeSession (server, 88, 188);
+			session->SetRemoteIdentity (identity);
+			const Endpoint candidate (remote.address (), 12346);
+			auto packet = buildInbound (server, *session, 1, 0, ackZero);
+			for (const auto & invalid : { Endpoint (remote.address (), 443), Endpoint (remote.address (), 7657),
+					 Endpoint (boost::asio::ip::make_address ("2001:4860:4860::8888"), 12345) })
+			{
+				session->ProcessData (packet.data (), packet.size (), invalid);
+				assert (!session->IsMigrating () && session->m_ReceivedPackets.none () && !wire->sent);
+			}
+			session->ProcessData (packet.data (), packet.size (), candidate);
+			assert (session->IsMigrating () && session->GetRemoteEndpoint () == remote && wire->sent == 1);
+			server.UpdateOutgoingToken (remote, 42, UINT32_MAX);
+			assert (server.GetIncomingToken (remote));
+			std::vector<uint8_t> token { eSSU2BlkNewToken, 0, 12, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 1 };
+			packet = buildInbound (server, *session, 2, 0, token);
+			session->ProcessData (packet.data (), packet.size (), candidate);
+			assert (server.m_OutgoingTokens.at (remote).first == 42 && !server.m_OutgoingTokens.contains (candidate));
+			std::vector<uint8_t> response { eSSU2BlkPathResponse, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0 };
+			htobuf64 (response.data () + 3, session->m_PathChallenge->challenge);
+			packet = buildInbound (server, *session, 3, 0, response);
+			session->ProcessData (packet.data (), packet.size (), candidate);
+			assert (!session->IsMigrating () && session->GetRemoteEndpoint () == candidate);
+			assert (!server.m_OutgoingTokens.contains (remote) && !server.m_IncomingTokens.contains (remote));
+		}
+		{
+			// Bob reserves the grant through SessionCreated and repeats
+			// it in ACK 0 before an establishment callback can send data.
+			auto wire = std::make_shared<Capture> ();
+			SSU2Server server;
+			server.SetNetworkTransport (wire);
+			auto bob = makeSession (server, 90, 190);
+			bob->SetRemoteIdentity (identity);
+			bob->SetState (eSSU2SessionStateSessionCreatedSent);
+			assert (server.AddSession (bob));
+			bob->m_SendPacketNum = 0;
+			constexpr uint32_t tag = 0x01020304;
+			assert (server.AddRelay (tag, bob));
+			bob->m_RelayTag = tag;
+			assert (!server.FindRelaySession (tag));
+			auto other = makeSession (server, 89, 189);
+			assert (!server.AddRelay (tag, other));
+			assert (bob->UpdateReceivePacketNum (0));
+			std::array<uint8_t, 96> confirmed { 1, 2, 3 };
+			bob->RememberSessionConfirmed (confirmed.data (), 87);
+			assert (!bob->m_InboundConfirmation);
+			bob->RememberSessionConfirmed (confirmed.data (), confirmed.size ());
+			bob->AddOnEstablished ([&] { assert (wire->sent == 1); });
+			bob->Established ();
+			server.RemoveRelay (tag, other);
+			assert (server.FindRelaySession (tag) == bob);
+			SSU2Session::Header header { };
+			std::vector<uint8_t> plain;
+			decryptOutgoing (server, *bob, wire->last, header, plain);
+			assert (header.h.packetNum == 0 && plain.size () >= 15);
+			assert (std::equal (ackZero.begin (), ackZero.end (), plain.begin ()));
+			assert (plain[8] == eSSU2BlkRelayTag && bufbe16toh (plain.data () + 9) == 4);
+			assert (bufbe32toh (plain.data () + 11) == tag);
+			assert (!bob->UpdateReceivePacketNum (0));
+
+			// An established request repeats the grant in a small reply.
+			const uint8_t request[] { eSSU2BlkRelayTagRequest, 0, 0 };
+			bob->HandlePayload (request, sizeof (request));
+			assert (wire->sent == 2);
+			decryptOutgoing (server, *bob, wire->last, header, plain);
+			assert (plain.size () >= 10 && plain.size () <= 20);
+			assert (plain[0] == eSSU2BlkRelayTag && bufbe32toh (plain.data () + 3) == tag);
+			assert (ValidateSSU2PayloadBlocks (eSSU2SessionStateEstablished, plain.data (), plain.size ()));
+			// A repeated SessionConfirmed never runs callbacks again.
+			// Only the same wire image and endpoint can repeat ACK 0.
+			assert (bob->m_InboundConfirmation);
+			bob->m_InboundConfirmation->next = 0;
+			bob->ProcessData (confirmed.data (), confirmed.size (), Endpoint (remote.address (), 12346));
+			auto corrupt = confirmed;
+			corrupt[32] ^= 1;
+			bob->ProcessData (corrupt.data (), corrupt.size (), remote);
+			assert (wire->sent == 2);
+			const auto bytes = bob->GetNumSentBytes ();
+			for (unsigned i = 0; i < 3; ++i)
+			{
+				assert (bob->m_InboundConfirmation);
+				bob->m_InboundConfirmation->next = 0;
+				bob->ProcessData (confirmed.data (), confirmed.size (), remote);
+				assert (wire->sent == 3 + i && wire->last.size () <= confirmed.size ());
+				decryptOutgoing (server, *bob, wire->last, header, plain);
+				assert (bufbe32toh (header.buf + 8) == 2 + i && plain.size () >= 15);
+				assert (std::equal (ackZero.begin (), ackZero.end (), plain.begin ()));
+				assert (plain[8] == eSSU2BlkRelayTag && bufbe32toh (plain.data () + 11) == tag);
+				if (bob->m_InboundConfirmation) bob->m_InboundConfirmation->next = UINT64_MAX;
+				bob->ProcessData (confirmed.data (), confirmed.size (), remote);
+				assert (wire->sent == 3 + i && bob->GetNumSentBytes () == bytes);
+			}
+			assert (!bob->m_InboundConfirmation);
+			bob->Terminate ();
+			assert (!server.FindRelaySession (tag) && server.AddRelay (tag, other));
+			server.RemoveRelay (tag, bob);
+			assert (server.FindRelaySession (tag) == other);
+			server.RemoveRelay (tag, other);
+		}
+		for (bool lost : { false, true })
+		{
+			SSU2Server server;
+			auto session = makeSession (server, 91, 191);
+			session->SetRemoteIdentity (identity);
+			session->SetState (eSSU2SessionStateSessionConfirmedSent);
+			assert (server.AddSession (session));
+			session->m_SendPacketNum = 1;
+			session->m_SentHandshakePacket = std::make_unique<SSU2Session::HandshakePacket> ();
+			int established = 0;
+			session->AddOnEstablished ([&] { ++established; });
+			const std::vector<uint8_t> data { eSSU2BlkPadding, 0, 5, 0, 0, 0, 0, 0 };
+			auto packet = buildInbound (server, *session, lost ? 1 : 0, 0, lost ? data : ackZero);
+			session->ProcessData (packet.data (), packet.size (), Endpoint (remote.address (), 12346));
+			assert (!established && session->m_SentHandshakePacket);
+			auto corrupt = packet;
+			corrupt[16] ^= 1;
+			session->ProcessData (corrupt.data (), corrupt.size (), remote);
+			assert (!established && session->m_SentHandshakePacket);
+			session->ProcessData (packet.data (), packet.size (), remote);
+			assert (established == 1 && session->IsEstablished () && !session->m_SentHandshakePacket);
+			if (lost)
+			{
+				auto late = buildInbound (server, *session, 0, 0, ackZero);
+				session->ProcessData (late.data (), late.size (), remote);
+				assert (session->GetHighestReceivedPacketNum () == 1);
+			}
+			const auto bytes = session->GetNumReceivedBytes ();
+			session->ProcessData (packet.data (), packet.size (), remote);
+			assert (session->GetNumReceivedBytes () == bytes && established == 1);
+		}
+		{
+			SSU2Server server;
+			auto session = makeSession (server, 92, 192);
+			session->SetRemoteIdentity (identity);
+			session->SetState (eSSU2SessionStateSessionConfirmedSent);
+			assert (server.AddSession (session));
+			session->m_SendPacketNum = 1;
+			session->m_SentHandshakePacket = std::make_unique<SSU2Session::HandshakePacket> ();
+			const std::vector<uint8_t> later { eSSU2BlkAck, 0, 5, 0, 0, 0, 1, 0 };
+			auto packet = buildInbound (server, *session, 1, 0, later);
+			session->ProcessData (packet.data (), packet.size (), remote);
+			assert (session->GetState () == eSSU2SessionStateSessionConfirmedSent && session->m_SentHandshakePacket);
+			auto valid = buildInbound (server, *session, 0, 0, ackZero);
+			session->ProcessData (valid.data (), valid.size (), remote);
+			assert (session->IsEstablished () && !session->m_SentHandshakePacket);
+		}
+		{
+			SSU2Server server;
+			auto session = makeSession (server, 95, 195);
+			session->SetRemoteIdentity (identity);
+			session->SetState (eSSU2SessionStateSessionConfirmedSent);
+			assert (server.AddSession (session));
+			session->m_SendPacketNum = 4;
+			session->m_SentHandshakePacket = std::make_unique<SSU2Session::HandshakePacket> ();
+			auto sent = std::make_shared<SSU2SentPacket> ();
+			sent->numResends = 1;
+			session->m_SentPackets.emplace (1, sent);
+			session->m_SentPackets.emplace (3, sent);
+			const std::vector<uint8_t> later { eSSU2BlkAck, 0, 5, 0, 0, 0, 1, 0 };
+			auto packet = buildInbound (server, *session, 1, 0, later);
+			session->ProcessData (packet.data (), packet.size (), remote);
+			assert (!session->IsEstablished () && session->m_SentHandshakePacket);
+			assert (!session->m_SentPackets.contains (1) && session->m_SentPackets.contains (3));
+			session->AddOnEstablished ([&] { assert (session->m_SentPackets.empty ()); });
+			const std::vector<uint8_t> range { eSSU2BlkAck, 0, 7, 0, 0, 0, 3, 0, 2, 1 };
+			packet = buildInbound (server, *session, 2, 0, range);
+			session->ProcessData (packet.data (), packet.size (), remote);
+			assert (session->IsEstablished () && !session->m_SentHandshakePacket);
+		}
+		for (bool closing : { false, true })
+		{
+			auto wire = std::make_shared<Capture> ();
+			SSU2Server server;
+			server.SetNetworkTransport (wire);
+			auto session = makeSession (server, 93, 193);
+			session->SetRemoteIdentity (identity);
+			session->SetState (eSSU2SessionStateSessionConfirmedSent);
+			assert (server.AddSession (session));
+			session->m_SendPacketNum = 1;
+			int established = 0;
+			session->AddOnEstablished ([&] { ++established; });
+			auto first = ackZero;
+			if (closing)
+				first.insert (first.end (), { eSSU2BlkTermination, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0 });
+			else
+				first.push_back (eSSU2BlkPadding); // truncated trailing block
+			auto packet = buildInbound (server, *session, 0, 0, first);
+			session->ProcessData (packet.data (), packet.size (), remote);
+			assert (session->GetState () == eSSU2SessionStateFailed && !established);
+			assert (wire->sent == (closing ? 1u : 0u));
+			assert (server.GetService ().poll () && session->IsTerminated () && !established);
+		}
+		{
+			SSU2Server server;
+			auto session = makeSession (server, 94, 194);
+			for (uint32_t n = 0; n < 5; ++n)
+			{
+				auto sent = std::make_shared<SSU2SentPacket> ();
+				sent->numResends = 1; // no RTT or MTU sampling
+				session->m_SentPackets.emplace (n, sent);
+			}
+			// A later invalid pair cannot retire a valid prefix.
+			const std::vector<uint8_t> invalid { eSSU2BlkAck, 0, 7, 0, 0, 0, 4, 1, 1, 3 };
+			session->HandlePayload (invalid.data (), invalid.size ());
+			assert (session->HasInvalidPayload () && session->m_SentPackets.size () == 5);
+			const std::vector<uint8_t> valid { eSSU2BlkAck, 0, 7, 0, 0, 0, 4, 1, 1, 2 };
+			session->HandlePayload (valid.data (), valid.size ());
+			assert (!session->HasInvalidPayload () && session->m_SentPackets.size () == 1);
+			assert (session->m_SentPackets.contains (2));
+		}
 
 		{
 			auto wire = std::make_shared<Capture> ();
@@ -590,7 +1013,7 @@ struct SSU2CloseTestAccess
 			session->SetLastActivityTimestamp (oldActivity);
 			session->m_IsDataReceived = false;
 			const std::vector<uint8_t> padding { eSSU2BlkPadding, 0, 5, 0, 0, 0, 0, 0 };
-			// ProcessData decrypts each inbound packet in place.
+			// Each inbound packet has its own sequence number.
 			auto pingPacket = buildInbound (server, *session, 0, 0, padding);
 			const size_t receivedBefore = session->GetNumReceivedBytes ();
 			session->ProcessData (pingPacket.data (), pingPacket.size (), remote);
@@ -959,7 +1382,7 @@ void TestPayloadBlockValidator ()
 	const uint8_t i2np[] = { eSSU2BlkI2NPMessage, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 	const uint8_t relayTagRequest[] = { eSSU2BlkRelayTagRequest, 0, 0 };
 	const uint8_t newToken[] = { eSSU2BlkNewToken, 0, 12, 0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8 };
-	const uint8_t routerInfo[] = { eSSU2BlkRouterInfo, 0, 2, 0, 0 };
+	const uint8_t routerInfo[] = { eSSU2BlkRouterInfo, 0, 2, 0, SSU2_ROUTER_INFO_FRAG_SINGLE };
 	const uint8_t options[] = { eSSU2BlkOptions, 0, 0 };
 	const uint8_t termination[] = { eSSU2BlkTermination, 0, 9, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
@@ -1121,11 +1544,13 @@ int main ()
 	static_assert (!SSU2Capacity::FreshReconnect (1001000, 999));
 	SSU2Capacity::Slot inbound[19], waiting;
 	for (auto & slot : inbound) assert (capacity.Admit (slot, false));
+	assert (!capacity.GetUsage ().CanAdmit (false) && capacity.GetUsage ().CanAdmit (true));
 	assert (!capacity.OfferReconnect (false));
 	assert (!capacity.Admit (waiting, false));
 	{
 		SSU2Capacity::Slot pending;
 		assert (capacity.Admit (pending, true));
+		assert (!capacity.GetUsage ().CanAdmit (true));
 		assert (capacity.Admit (pending, false));
 		assert (!capacity.Admit (waiting, true));
 	}
@@ -1142,10 +1567,12 @@ int main ()
 	i2p::transport::SSU2CloseTestAccess::CheckSignatureDomains ();
 	i2p::transport::SSU2CloseTestAccess::CheckMTUClamp ();
 	i2p::transport::SSU2CloseTestAccess::CheckTimeOffset ();
+	i2p::transport::SSU2CloseTestAccess::CheckConnectRetirement (keys.GetPublic ());
+	i2p::transport::SSU2CloseTestAccess::CheckSessionOwnership (keys.GetPublic ());
 	i2p::transport::SSU2CloseTestAccess::CheckAckBlock ();
 	i2p::transport::SSU2CloseTestAccess::CheckTokenRequestRetransmit ();
 	i2p::transport::SSU2CloseTestAccess::Exercise (keys.GetPublic ());
-	i2p::transport::SSU2CloseTestAccess::CheckFirewallKeepAlive ();
+	i2p::transport::SSU2CloseTestAccess::CheckDataPackets (keys.GetPublic ());
 	TestDualFamilyAddressSplit (keys);
 	TestUnpublishedAddressWithoutEndpointIsNotReachable ();
 	TestPQPublicationUsesPerFamilyMTU (keys);

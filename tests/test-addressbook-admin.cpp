@@ -86,7 +86,12 @@ public:
 	std::map<i2p::data::IdentHash, std::shared_ptr<const i2p::data::IdentityEx>> identities;
 	std::vector<AddressBookStorage::ConflictRecord> conflictRows;
 	int saveCount = 0;
+	bool refuseIdentity = false;
 	bool refuseSave = false;
+	bool StoreIdentity (std::shared_ptr<const i2p::data::IdentityEx> address) override
+	{
+		return !refuseIdentity && AddressBookStorage::StoreIdentity (std::move (address));
+	}
 	bool refuseConflictSave = false;
 };
 
@@ -189,6 +194,10 @@ void TestAddReplaceRemove ()
 	i2p::client::AddressBook book (std::move (storage));
 
 	using Result = i2p::client::AddressBookMutationResult;
+	fake->refuseIdentity = true;
+	assert (book.AddAddress ("site.i2p", Base64 (keyA), false) == Result::Unavailable);
+	assert (!book.FindAddress ("site.i2p") && fake->saveCount == 0);
+	fake->refuseIdentity = false;
 	assert (book.AddAddress ("site.i2p", Base64 (keyA), false) == Result::Ok);
 	assert (fake->saveCount == 1);
 	assert (book.FindAddress ("SITE.I2P")->identHash == hashA);
@@ -206,6 +215,10 @@ void TestAddReplaceRemove ()
 	// replace.
 	assert (book.AddAddress ("site.i2p", Base64 (keyA), false) == Result::Ok);
 	assert (book.AddAddress ("site.i2p", Base64 (keyB), false) == Result::Exists);
+	fake->refuseIdentity = true;
+	assert (book.AddAddress ("site.i2p", Base64 (keyB), true) == Result::Unavailable);
+	assert (book.FindAddress ("site.i2p")->identHash == hashA && !fake->identities.contains (hashB));
+	fake->refuseIdentity = false;
 	assert (fake->saveCount == 1);
 	assert (book.AddAddress ("site.i2p", Base64 (keyB), true) == Result::Ok);
 	assert (fake->saveCount == 2);

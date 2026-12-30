@@ -46,10 +46,15 @@ std::string MakeB33 (const i2p::data::PrivateKeys & keys)
 
 class MemoryStorage final : public i2p::client::AddressBookStorage
 {
+	std::shared_ptr<const i2p::data::IdentityEx> m_Identity;
+
 public:
-	std::shared_ptr<const i2p::data::IdentityEx> GetAddress (const i2p::data::IdentHash &) override { return nullptr; }
-	void AddAddress (std::shared_ptr<const i2p::data::IdentityEx>) override { }
-	void RemoveAddress (const i2p::data::IdentHash &) override { }
+	std::shared_ptr<const i2p::data::IdentityEx> GetAddress (const i2p::data::IdentHash & hash) override
+	{
+		return m_Identity && m_Identity->GetIdentHash () == hash ? m_Identity : nullptr;
+	}
+	void AddAddress (std::shared_ptr<const i2p::data::IdentityEx> value) override { m_Identity = std::move (value); }
+	void RemoveAddress (const i2p::data::IdentHash & hash) override { if (GetAddress (hash)) m_Identity.reset (); }
 	void CleanUpCache () override { }
 	bool Init () override { return true; }
 	int Load (Addresses &) override { return 0; }

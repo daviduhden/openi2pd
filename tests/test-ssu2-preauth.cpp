@@ -170,7 +170,7 @@ void TestPayloadValidatorRejectsPreAuthInjection ()
 	const auto relayTagRequest = MakeBlock (eSSU2BlkRelayTagRequest, 0);
 	const auto newToken = MakeBlock (eSSU2BlkNewToken, 12);
 	const auto relayTag = MakeBlock (eSSU2BlkRelayTag, 4);
-	const auto routerInfo = MakeBlock (eSSU2BlkRouterInfo, 2);
+	const auto routerInfo = MakeBlock (eSSU2BlkRouterInfo, 2, SSU2_ROUTER_INFO_FRAG_SINGLE);
 	const auto options = MakeBlock (eSSU2BlkOptions, 0);
 	const auto i2np = MakeBlock (eSSU2BlkI2NPMessage, 9);
 	const auto firstFragment = MakeBlock (eSSU2BlkFirstFragment, 10);
@@ -238,10 +238,8 @@ void TestPayloadValidatorRejectsPreAuthInjection ()
 
 void TestRetryVersionAuthorisation ()
 {
-	// The Retry header "ver" byte is authenticated only with the peer's
-	// published intro key, so a forged lower value must never be adopted.
-	// The
-	// signed RouterInfo "pq" option is the only authority.
+	// Retry uses the published introduction key. Version changes still
+	// require the signed RouterInfo and the configured local maximum.
 	const uint8_t v2Only = GetSSU2AdvertisedVersionMask (0);
 	const uint8_t v2v3 = GetSSU2AdvertisedVersionMask (1u << 3);
 	const uint8_t v2v4 = GetSSU2AdvertisedVersionMask (1u << 4);
@@ -256,19 +254,21 @@ void TestRetryVersionAuthorisation ()
 	assert (GetHighestSSU2Version (v2v3v4) == 4);
 
 	// Adopting only the peer's advertised maximum is allowed.
-	assert (IsSSU2RetryVersionAccepted (2, v2Only));
-	assert (IsSSU2RetryVersionAccepted (3, v2v3));
-	assert (IsSSU2RetryVersionAccepted (4, v2v3v4));
-	assert (IsSSU2RetryVersionAccepted (3, v2v3v4) == false); // not the maximum
-	assert (IsSSU2RetryVersionAccepted (2, v2v3v4) == false); // PQ downgrade
-	assert (IsSSU2RetryVersionAccepted (2, v2v3) == false); // PQ downgrade
-	assert (IsSSU2RetryVersionAccepted (3, v2v4) == false); // not advertised
-	assert (IsSSU2RetryVersionAccepted (4, v2v3) == false); // not advertised
-	for (int version = 5; version < 256; ++version) assert (!IsSSU2RetryVersionAccepted (version, v2v3v4));
-	assert (!IsSSU2RetryVersionAccepted (0, v2Only));
-	assert (!IsSSU2RetryVersionAccepted (1, v2Only));
+	assert (IsSSU2RetryVersionAccepted (2, v2Only, 2));
+	assert (IsSSU2RetryVersionAccepted (3, v2v3, 3));
+	assert (IsSSU2RetryVersionAccepted (4, v2v3v4, 4));
+	assert (!IsSSU2RetryVersionAccepted (3, v2v3, 2));
+	assert (!IsSSU2RetryVersionAccepted (4, v2v3v4, 3));
+	assert (!IsSSU2RetryVersionAccepted (3, v2v3v4, 3)); // below the advertised maximum
+	assert (!IsSSU2RetryVersionAccepted (2, v2v3v4, 4));
+	assert (!IsSSU2RetryVersionAccepted (2, v2v3, 4));
+	assert (!IsSSU2RetryVersionAccepted (3, v2v4, 4));
+	assert (!IsSSU2RetryVersionAccepted (4, v2v3, 4));
+	for (int version = 5; version < 256; ++version) assert (!IsSSU2RetryVersionAccepted (version, v2v3v4, 4));
+	assert (!IsSSU2RetryVersionAccepted (0, v2Only, 2));
+	assert (!IsSSU2RetryVersionAccepted (1, v2Only, 2));
 
-	// The authenticated IncompatibleVersion fallback may only select a
+	// The IncompatibleVersion fallback may only select a
 	// version the peer advertised, and only ever downwards.
 	assert (GetSSU2FallbackVersion (4, v2v3v4) == 3);
 	assert (GetSSU2FallbackVersion (4, v2v4) == 2); // 3 was not advertised
@@ -285,9 +285,8 @@ void TestRetryVersionAuthorisation ()
 void TestAckHandshakeCoverage ()
 {
 	// The ACK covers [ackThrough - acnt, ackThrough] and packet 0 is the
-	// SessionConfirmed. Only an ACK that reaches packet 0 may call
-	// Established(), and the ACK ranges are processed first so packet 0 is
-	// retired from the sent-packet map before the data phase starts.
+	// SessionConfirmed. An explicit ACK must cover packet zero before
+	// the session can retire the saved handshake and enter the data phase.
 	assert (IsSSU2AckCoveringPacketZero (0, 0));
 	assert (IsSSU2AckCoveringPacketZero (5, 5));
 	assert (!IsSSU2AckCoveringPacketZero (5, 4));

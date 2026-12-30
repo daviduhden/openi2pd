@@ -11,6 +11,7 @@
 #include <new>
 #include "Destination.h"
 #include "Streaming.h"
+#include "io-context-drain.h"
 
 namespace i2p::stream
 {
@@ -32,8 +33,43 @@ struct StreamingRegistrationTestAccess
 		stream->SetStreamIDsForTesting (peer, local);
 		return stream;
 	}
+	static void CheckPreRegisteredStart ()
+	{
+		boost::asio::io_context service;
+		service.stop ();
+		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		auto owner = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+		auto defaultDestination = owner->CreateStreamingDestination (0);
+		auto portDestination = owner->CreateStreamingDestination (4545);
+		assert (defaultDestination && portDestination);
+		assert (!defaultDestination->IsStarted () && !portDestination->IsStarted ());
+		// Listeners installed before Start must still start with the
+		// LeaseSet service and receive only one lifecycle transition.
+		owner->Start ();
+		assert (defaultDestination->IsStarted () && portDestination->IsStarted ());
+		owner->Start ();
+		assert (owner->GetDefaultStreamingDestination () == defaultDestination);
+		assert (owner->GetStreamingDestination (4545) == portDestination);
+		assert (defaultDestination->IsStarted () && portDestination->IsStarted ());
+		owner->Stop ();
+		assert (!defaultDestination->IsStarted () && !portDestination->IsStarted ());
+	}
+
 	static void Run (const std::shared_ptr<StreamingDestination> & destination)
 	{
+		// Refuse a missing callback or a failed wake without retaining a
+		// one-shot registration, even for an unbounded synchronous wait.
+		assert (!destination->AcceptOnce ({ }));
+		destination->m_AcceptorPostCheckpointForTesting = &FailSecondIndex;
+		auto owner = std::make_shared<int> (1);
+		std::weak_ptr<int> borrowed = owner;
+		assert (!destination->AcceptOnce ([owner] (std::shared_ptr<Stream>) { assert (!*owner); }));
+		owner.reset ();
+		assert (borrowed.expired () && observed == 1 && !destination->GetNumArmedAcceptorsForTesting ());
+		assert (!destination->AcceptStream (0));
+		assert (observed == 2 && !destination->GetNumArmedAcceptorsForTesting ());
+		destination->m_AcceptorPostCheckpointForTesting = nullptr;
 		PathEstimate hint;
 		const PathEstimate::Clock::time_point epoch { };
 		assert (!hint.Fresh (epoch));
@@ -160,6 +196,26 @@ struct StreamingRegistrationTestAccess
 		assert (destination->m_Streams.at (22) == delivered);
 		destination->DeleteStream (delivered);
 
+		// A later arrival cannot postpone the first deadline. A delayed
+		// accept wake skips an expired stream without consuming the token.
+		auto overdue = Make (destination, 24, 25);
+		auto current = Make (destination, 26, 27);
+		assert (destination->AddPendingIncomingStream (overdue));
+		const auto firstDeadline = destination->m_PendingIncomingTimer.expiry ();
+		assert (destination->AddPendingIncomingStream (current));
+		assert (destination->m_PendingIncomingTimer.expiry () == firstDeadline);
+		assert (destination->m_PendingIncomingStreams.front ().deadline == firstDeadline);
+		destination->m_PendingIncomingStreams.front ().deadline = { };
+		unsigned received = 0;
+		assert (destination->AcceptOnce ([&] (std::shared_ptr<Stream> stream)
+			{
+				assert (stream == current);
+				++received;
+			}));
+		i2p::test::DrainReadyHandlers (destination->GetOwner ()->GetService ());
+		assert (received == 1 && overdue->GetStatus () == eStreamStatusTerminated);
+		assert (destination->m_PendingIncomingStreams.empty ());
+
 		using namespace std::chrono_literals;
 		const auto retain = [&]
 		{
@@ -181,7 +237,8 @@ struct StreamingRegistrationTestAccess
 			assert (released.expired ());
 			return destination->m_FinalExchanges.at (29);
 		};
-		destination->m_Started = true;
+		destination->StartInternal ();
+		assert (destination->IsStarted ());
 		unsigned matched = 0, canceled = 0;
 		auto probe = [&] (uint32_t id, size_t length)
 		{
@@ -282,12 +339,17 @@ struct StreamingRegistrationTestAccess
 		assert (canceled == 3 && destination->m_Probes.empty ());
 		destination->TickFinal (stopped, stopped->deadline);
 		assert (destination->m_FinalExchanges.empty () && destination->ExpiredCloses () == 1);
+		// An undrained accept wake must not retain this destination.
+		destination->StartInternal ();
+		assert (destination->AcceptOnce ([] (std::shared_ptr<Stream> stream) { assert (!stream); }));
+		destination->StopForTesting ();
 	}
 };
 }
 
 int main ()
 {
+	i2p::stream::StreamingRegistrationTestAccess::CheckPreRegisteredStart ();
 	auto service = std::make_unique<boost::asio::io_context> ();
 	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);

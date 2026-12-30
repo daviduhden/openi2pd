@@ -37,8 +37,23 @@
 #endif
 #include "privsep-test-executable.h"
 #include "capability-skip.h"
+#include "TemporaryDirectory.h"
 
 #if defined(__linux__) && !defined(__ANDROID__)
+#ifndef NO_TORRENTS
+namespace i2p::torrents
+{
+struct PeerRequestLedgerTestAccess
+{
+	static void OfferAll (PeerConnection & peer)
+	{
+		peer.m_RemoteBitfield.resize (peer.m_Torrent->GetNumPieces ());
+		peer.m_RemoteBitfield.set ();
+	}
+};
+}
+#endif
+
 namespace
 {
 struct RawTorrentStorageWorker
@@ -74,20 +89,9 @@ struct RawTorrentStorageWorker
 void TestInvalidPathsAfterMissing ()
 {
 	using namespace i2p::privsep;
-	const auto rawRoot
-		= std::filesystem::temp_directory_path () / ("openi2pd-storage-raw-" + std::to_string (::getpid ()));
-	std::filesystem::create_directory (rawRoot);
-	struct RawCleanup
-	{
-		std::filesystem::path path;
-		~RawCleanup ()
-		{
-			std::error_code ec;
-			std::filesystem::remove_all (path, ec);
-		}
-	} cleanup { rawRoot };
-	const auto absolute = std::filesystem::canonical (rawRoot);
-	const int rootFd = ::open (absolute.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	const i2p::test::TemporaryDirectory temporary;
+	const auto rawRoot = temporary.CreateWorkerRoot ();
+	const int rootFd = ::open (rawRoot.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 	assert (rootFd >= 0);
 	struct stat rootStatus { };
 	assert (::fstat (rootFd, &rootStatus) == 0);
@@ -96,7 +100,7 @@ void TestInvalidPathsAfterMissing ()
 	RawTorrentStorageWorker raw;
 	raw.process = std::move (*child);
 	PayloadWriter setup;
-	assert (setup.WritePath (absolute.string ()));
+	assert (setup.WritePath (rawRoot.string ()));
 	setup.WriteU64BE (static_cast<uint64_t> (rootStatus.st_dev));
 	setup.WriteU64BE (static_cast<uint64_t> (rootStatus.st_ino));
 	const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
@@ -215,22 +219,14 @@ int main (int argc, char ** argv)
 	if (::geteuid () == 0) return i2p::test::SkipCapability ("storage workers refuse a root runner");
 	if (!i2p::test::CurrentIdentityAllowsWorkerSpawn ())
 		return i2p::test::SkipCapability ("worker spawn requires no foreign supplementary groups");
-	auto root = std::filesystem::temp_directory_path () / ("openi2pd-storage-worker-" + std::to_string (::getpid ()));
-	std::filesystem::create_directory (root);
-	struct Cleanup
-	{
-		std::filesystem::path path;
-		~Cleanup ()
-		{
-			std::error_code ec;
-			std::filesystem::remove_all (path, ec);
-		}
-	} cleanup { root };
-	i2p::torrents::TorrentStorageWorker worker;
-	std::string error;
 	auto support = ProbeLinuxIsolation ();
 	if (!support.filesystem) return i2p::test::SkipCapability ("kernel lacks required filesystem isolation");
 	if (!support.seccompFilter) return i2p::test::SkipCapability ("kernel lacks required seccomp filtering");
+	// Reserve a private sibling for cross-root link checks.
+	std::optional<i2p::test::TemporaryDirectory> temporary (std::in_place);
+	const auto root = temporary->CreateWorkerRoot ();
+	i2p::torrents::TorrentStorageWorker worker;
+	std::string error;
 	assert (worker.Start (root, error));
 	{
 		const auto name = ".openi2pd-state/" + std::string (40, 'a') + ".magnet";
@@ -325,9 +321,11 @@ int main (int argc, char ** argv)
 		assert (file.Load (0, received.data (), received.size ()) && received == sent);
 		using namespace i2p::torrents;
 		std::function<void ()> held;
+		bool admit = false;
 		auto slot = PieceScratch::Open (root, backend,
-			[&held] (std::function<void ()> job)
+			[&held, &admit] (std::function<void ()> job)
 			{
+				if (!admit) return false;
 				assert (!held);
 				held = std::move (job);
 				return true;
@@ -336,15 +334,41 @@ int main (int argc, char ** argv)
 		std::vector<uint8_t> data (PieceScratch::Threshold + 1, 0x66);
 		std::array<uint8_t, SHA_DIGEST_LENGTH> hash;
 		assert (SHA1 (data.data (), data.size (), hash.data ()));
-		Piece large (data.size (), hash.data ()), blocked (data.size (), hash.data ());
+		constexpr size_t pieceLength = 2 * PieceScratch::Threshold;
+		auto torrent = Torrent::CreateV1 ("staged", { { "a", pieceLength }, { "b", data.size () } }, pieceLength,
+			{ Torrent::InfoHash { }, hash });
+		assert (torrent && torrent->SetFilePriorities ({ 1, 1 }));
+		auto peer = std::make_shared<PeerConnection> (nullptr, nullptr, torrent);
+		PeerRequestLedgerTestAccess::OfferAll (*peer);
+		auto & blocked = torrent->GetPiece (0);
+		auto & large = torrent->GetPiece (1);
 		large.SetScratch (slot);
 		blocked.SetScratch (slot);
 		const auto first = large.AcquireBlockRequest ();
 		assert (first && !blocked.AcquireBlockRequest ());
+		const auto reserved = large.GetRequestRank (false);
+		assert (reserved && !reserved->partial && !large.GetRequestRank (true));
+		assert (!large.BlockReceived (data.data (), first->length, 0) && !held);
+		const auto refused = large.GetRequestRank (false);
+		assert (refused && !refused->partial && large.IsRequested () && !large.HasBlock (0));
+		admit = true;
 		assert (large.BlockReceived (data.data (), first->length, 0));
+		const auto staged = large.GetRequestRank (true);
+		assert (staged && staged->partial && !large.HasData () && held);
+		assert (!large.IncludeInBitfield (BitfieldUse::Advertise));
+		// The first piece now has higher priority but cannot open
+		// another scratch slot. Continue the piece holding the slot.
+		assert (torrent->SetFilePriorities ({ 2, 1 }));
+		const auto continuation = torrent->SelectNextBlockToRequest (peer);
+		assert (continuation && continuation->index == 1 && continuation->offset == first->length);
+		large.ReleaseBlock (continuation->offset, continuation->epoch);
+		assert (!large.IsRequested () && large.HasBlock (0) && !blocked.AcquireBlockRequest ());
 		large.Reset ();
+		const auto reset = large.GetRequestRank (true);
+		assert (reset && !reset->partial && !large.AcquireBlockRequest (staged->epoch));
 		auto stale = std::exchange (held, nullptr);
-		assert (blocked.AcquireBlockRequest ());
+		const auto preferred = torrent->SelectNextBlockToRequest (peer);
+		assert (preferred && preferred->index == 0 && preferred->offset == 0);
 		stale ();
 		blocked.ClearAllRequests ();
 		auto output = std::make_shared<TorrentFile> (root / "nested/large", data.size ());
@@ -358,6 +382,7 @@ int main (int argc, char ** argv)
 			std::exchange (held, nullptr) ();
 		}
 		assert (large.IsComplete () && large.NeedsDiskHash () && !large.IsVerified ());
+		assert (!large.GetRequestRank (false));
 		assert (!large.IncludeInBitfield (BitfieldUse::Resume));
 		large.SetIsSaving (true);
 		assert (large.WriteVerifiedPayload (layout, large.GetBlockEpoch ()));
@@ -371,11 +396,12 @@ int main (int argc, char ** argv)
 	assert (!worker.Read (handle, UINT64_MAX, received, error));
 	assert (!worker.Read (handle + 1, 0, received, error));
 	assert (!worker.Register ("../escape", 1, error));
-	std::filesystem::create_symlink (root.parent_path (), root / "redirect");
+	std::filesystem::create_symlink (temporary->Path (), root / "redirect");
 	assert (!worker.Register ("redirect/escape", 1, error, true));
+	assert (!std::filesystem::exists (temporary->Path () / "escape"));
 	// An existing hardlink must not allow mutation of an inode outside the
 	// root.
-	auto outside = root.parent_path () / (root.filename ().string () + "-outside");
+	const auto outside = temporary->Path () / "outside";
 	{
 		auto fd = ::open (outside.c_str (), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
 		assert (fd >= 0);
@@ -399,16 +425,22 @@ int main (int argc, char ** argv)
 	assert (!worker.AvailableBytes ());
 	assert (!worker.Read (handle, 0, received, error));
 	TestInvalidPathsAfterMissing ();
+	// This file is readable by the test identity and outside the delegated root.
+	const int probe = ::open (outside.c_str (), O_CREAT | O_EXCL | O_RDONLY | O_CLOEXEC, 0600);
+	assert (probe >= 0);
+	::close (probe);
 	auto pid = ::fork ();
 	assert (pid >= 0);
 	if (!pid)
 	{
+		// Destroy the copied guard before confinement. The parent still owns the tree.
+		temporary.reset ();
 		auto profile = GetLinuxSandboxProfile (WorkerClass::Storage);
 		profile.restrictFilesystemReads = true;
 		profile.writablePaths = { root.string () };
 		if (!ApplyLinuxSandbox (profile)) ::_exit (1);
 		errno = 0;
-		auto forbidden = ::open ("/etc/passwd", O_RDONLY | O_CLOEXEC);
+		auto forbidden = ::open (outside.c_str (), O_RDONLY | O_CLOEXEC);
 		if (forbidden >= 0)
 		{
 			::close (forbidden);
@@ -444,6 +476,7 @@ int main (int argc, char ** argv)
 	int status = 0;
 	assert (::waitpid (pid, &status, 0) == pid);
 	assert (WIFEXITED (status) && WEXITSTATUS (status) == 0);
+	assert (std::filesystem::is_regular_file (root / "nested/piece.bin"));
 	return 0;
 #else
 	return i2p::test::SkipCapability ("storage isolation fixture requires desktop Linux");

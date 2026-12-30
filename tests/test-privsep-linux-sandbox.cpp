@@ -44,7 +44,7 @@ using namespace i2p::privsep;
 #if !defined(__linux__)
 int main ()
 {
-	return 0;
+	return 77;
 }
 #else
 namespace
@@ -191,34 +191,39 @@ int ExpectStorageDeniesOutsideRead ()
 	return (errno == EACCES || errno == EPERM) ? 0 : 3;
 }
 
-int ExpectLogWorkerAllowsLogAndLocaltime (
-	const std::string & logFile, const std::string & deniedKey, bool checkLocaltime)
+int ExpectFileLogUsesDescriptors (int primary, int reserve, const std::string & logFile,
+	const std::string & nextFile, const std::string & deniedKey, bool checkLocaltime)
 {
-	const int fd = open (logFile.c_str (), O_WRONLY | O_APPEND | O_CLOEXEC);
-	if (fd < 0) return 2;
-	if (write (fd, "log", 3) != 3)
+	const int flags = fcntl (primary, F_GETFL);
+	if (flags < 0 || !(flags & O_APPEND)) return 12;
+	if (fcntl (primary, F_SETFL, flags & ~O_APPEND) == 0 || errno != EACCES) return 13;
+	if (fcntl (primary, F_SETFL, flags) < 0) return 14;
+	if (fchmod (primary, 0644) == 0 || errno != EACCES) return 15;
+	if (chmod (deniedKey.c_str (), 0644) == 0 || errno != EACCES) return 16;
+	if (utimensat (AT_FDCWD, deniedKey.c_str (), nullptr, 0) == 0 || errno != EACCES) return 17;
+	// fchmodat2, setxattrat, removexattrat, file_setattr on the two
+	// supported native ABIs. Invalid arguments must never reach the VFS.
+	for (const int number : { 452, 463, 466, 469 })
+		if (::syscall (number, -1L, 0L, 0L, 0L, 0L, 0L) != -1 || errno != EACCES) return 19;
+	if (write (primary, "log", 3) != 3 || write (reserve, "next", 4) != 4) return 2;
+	for (const auto * path : { &logFile, &nextFile, &deniedKey })
 	{
-		close (fd);
-		return 3;
+		for (int openFlags : { O_RDONLY, O_WRONLY | O_APPEND })
+		{
+			const int fd = open (path->c_str (), openFlags | O_CLOEXEC);
+			if (fd >= 0)
+			{
+				close (fd);
+				return 3;
+			}
+			if (errno != EACCES && errno != EPERM) return 4;
+		}
 	}
-	if (close (fd) != 0) return 4;
-	const int readBack = open (logFile.c_str (), O_RDONLY | O_CLOEXEC);
-	if (readBack < 0) return 5;
-	char byte = 0;
-	if (read (readBack, &byte, 1) != 1)
-	{
-		close (readBack);
-		return 6;
-	}
-	close (readBack);
-	errno = 0;
-	const int denied = open (deniedKey.c_str (), O_RDONLY | O_CLOEXEC);
-	if (denied >= 0)
-	{
-		close (denied);
-		return 7;
-	}
-	if (errno != EACCES && errno != EPERM) return 8;
+	if (socket (AF_UNIX, SOCK_DGRAM, 0) >= 0 || errno != EACCES) return 5;
+	if (ExpectStorageDeniesNetwork () != 0) return 6;
+	if (ExpectStorageDeniesFork () != 0) return 7;
+	if (ftruncate (primary, 0) == 0 || errno != EACCES) return 8;
+	if (truncate (deniedKey.c_str (), 0) == 0 || errno != EACCES) return 11;
 	if (checkLocaltime)
 	{
 		const int zone = open ("/etc/localtime", O_RDONLY | O_CLOEXEC);
@@ -236,6 +241,7 @@ int ExpectLogWorkerAllowsLogAndLocaltime (
 
 int ExpectLocaltimeOnlyAllowsRead (const std::string & deniedKey, bool checkLocaltime)
 {
+	if (chmod (deniedKey.c_str (), 0644) == 0 || errno != EACCES) return 7;
 	errno = 0;
 	const int writeDenied = open (deniedKey.c_str (), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
 	if (writeDenied >= 0)
@@ -342,6 +348,18 @@ int ExpectStorageAllowsWritablePath (const std::string & file)
 		close (fd);
 		return 3;
 	}
+	// The torrent worker uses the pinned descriptor. Deny path-based
+	// truncation even inside a writable Landlock tree.
+	if (truncate (file.c_str (), 0) == 0 || errno != EACCES || ftruncate (fd, 0) != 0)
+	{
+		close (fd);
+		return 4;
+	}
+	if (fchmod (fd, 0644) == 0 || errno != EACCES)
+	{
+		close (fd);
+		return 5;
+	}
 	close (fd);
 	return 0;
 }
@@ -440,6 +458,10 @@ int ExpectLogDeniesInetAllowsUnix ()
 		return 2;
 	}
 	if (errno != EACCES && errno != EPERM) return 3;
+	if (socket (AF_INET6, SOCK_DGRAM, 0) >= 0 || errno != EACCES) return 5;
+	if (socket (AF_NETLINK, SOCK_DGRAM, 0) >= 0 || errno != EACCES) return 6;
+	int fds[2] { };
+	if (socketpair (AF_INET, SOCK_STREAM, 0, fds) == 0 || errno != EACCES) return 7;
 	const int unixSocket = socket (AF_UNIX, SOCK_DGRAM, 0);
 	if (unixSocket < 0) return 4;
 	close (unixSocket);
@@ -455,17 +477,19 @@ int ExpectSupervisorAllowsUnixSocketpair ()
 	return 0;
 }
 
-int ExpectSupervisorBootstrapPreservesDelegation ()
+int ExpectLogSupervisorBootstrap ()
 {
-	// The supervisor must drop capabilities without installing an
-	// inherited Landlock/seccomp/netns domain: exec'ed storage and network
-	// workers can only become stricter, so a supervisor restriction here
-	// would silently break their delegated capability.
+	// Only log processes descend from this supervisor. Verify a replacement
+	// can still start and inherits the same local-only socket boundary.
 	if (ExpectNoEffectiveCapabilities () != 0) return 2;
 	if (ExpectSupervisorAllowsUnixSocketpair () != 0) return 3;
-	if (ExpectNetworkCanCreateSocket () != 0) return 4;
-	// A write-deny Landlock domain would also be inherited; verify a new
-	// temporary file can still be created for a delegated child.
+	if (ExpectLogDeniesInetAllowsUnix () != 0) return 4;
+	const pid_t child = fork ();
+	if (child < 0) return 6;
+	if (child == 0) _exit (ExpectLogDeniesInetAllowsUnix ());
+	int status = 0;
+	if (waitpid (child, &status, 0) != child || !WIFEXITED (status) || WEXITSTATUS (status) != 0) return 7;
+	// The child opens the configured sink before installing Landlock.
 	char path[] = "/tmp/openi2pd-supervisor-bootstrap-XXXXXX";
 	const int fd = mkstemp (path);
 	if (fd < 0) return 5;
@@ -482,7 +506,7 @@ ChildResult RunSupervisorBootstrapChild ()
 	{
 		auto applied = ApplyLinuxSupervisorSandbox ();
 		if (!applied) _exit (77);
-		_exit (ExpectSupervisorBootstrapPreservesDelegation ());
+		_exit (ExpectLogSupervisorBootstrap ());
 	}
 	int status = 0;
 	assert (waitpid (pid, &status, 0) == pid);
@@ -491,11 +515,8 @@ ChildResult RunSupervisorBootstrapChild ()
 
 void RequireExitZero (ChildResult result, const char * name, int phase = 0)
 {
-	// A 77 from the supervisor-bootstrap child is an unsupported-kernel
-	// failure, not a skip: the parent already made the explicit filesystem
-	// capability probe and this helper is only used for the negative
-	// policy
-	// checks that must run when the kernel supports them.
+	// Once the parent has selected a supported policy, treat a failed
+	// child installation as a regression.
 	if (!WIFEXITED (result.status) || WEXITSTATUS (result.status) != 0)
 		std::fprintf (stderr, "sandbox probe %s phase=%d signal=%d exit=%d status=%d\n", name, phase,
 			WIFSIGNALED (result.status) ? WTERMSIG (result.status) : 0,
@@ -526,6 +547,10 @@ int main ()
 	assert (!log.denySocketCreation);
 	assert (log.writablePaths.empty ());
 	assert (log.readablePaths.empty ());
+	const auto fileLog = GetLinuxSandboxProfile (WorkerClass::FileLog);
+	assert (!fileLog.allowNetwork && !fileLog.allowPersistentWrites);
+	assert (fileLog.denySocketCreation && !fileLog.denyInetSockets);
+	assert (fileLog.restrictFilesystemReads && fileLog.writablePaths.empty () && fileLog.readablePaths.empty ());
 
 	auto supervisor = GetLinuxSandboxProfile (WorkerClass::Supervisor);
 	assert (!supervisor.allowNetwork);
@@ -539,13 +564,32 @@ int main ()
 	contradictory.allowPersistentWrites = true;
 	auto rejected = ApplyLinuxSandbox (contradictory);
 	assert (!rejected.has_value ());
-
-	// The supervisor bootstrap is capability-only. Its exec'ed children
-	// apply
-	// their own role policy, so it must not install an inherited domain.
-	RequireExitZero (RunSupervisorBootstrapChild (), "supervisor bootstrap");
+	auto assertRejected = [] (const LinuxSandboxProfile & profile)
+	{
+		assert (!ApplyLinuxIpcLockdown (profile));
+		assert (!ApplyLinuxSandbox (profile));
+	};
+	assertRejected (GetLinuxSandboxProfile (static_cast<WorkerClass> (255)));
+	auto unsafeStorage = storage;
+	unsafeStorage.denySocketCreation = false;
+	assertRejected (unsafeStorage);
+	unsafeStorage.denyInetSockets = true;
+	assertRejected (unsafeStorage);
+	unsafeStorage = storage;
+	unsafeStorage.restrictFilesystemReads = false;
+	assertRejected (unsafeStorage);
+	auto unsafeLog = log;
+	unsafeLog.writablePaths = { "/tmp" };
+	assertRejected (unsafeLog);
+	unsafeLog = log;
+	unsafeLog.requireNetworkNamespace = true;
+	assertRejected (unsafeLog);
 
 	const auto support = ProbeLinuxIsolation ();
+	if (!support.seccompFilter) return 77;
+	// The log supervisor installs seccomp independently of Landlock.
+	RequireExitZero (RunSupervisorBootstrapChild (), "supervisor bootstrap");
+
 	if (!support.filesystem)
 	{
 		// The static policy assertions above ran, but the negative Landlock
@@ -586,6 +630,12 @@ int main ()
 	RequireExitZero (RunChild (storageProfile, &ExpectWorkerPrivileges), "storage privileges");
 	RequireExitZero (RunChild (storageProfile, &ExpectNoEffectiveCapabilities), "storage capabilities");
 	RequireExitZero (RunChild (storageProfile, [] () { return 0; }), "storage start");
+	RequireExitZero (RunChild (storageProfile, [&]
+		{
+			if (symlink ("inside", writable.c_str ()) == 0 || errno != EACCES) return 2;
+			if (mkfifo (writable.c_str (), 0600) == 0 || errno != EACCES) return 3;
+			return 0;
+		}), "storage denies special entries");
 
 	// A socket created before the sandbox must not be usable to connect
 	// either:
@@ -612,13 +662,17 @@ int main ()
 
 	LinuxSandboxProfile logProfile = log;
 	RequireExitZero (RunChild (logProfile, &ExpectLogDeniesInetAllowsUnix), "log inet/unix");
+	RequireExitZero (RunChild (logProfile, &ExpectStorageDeniesFork), "syslog fork");
+	RequireExitZero (RunChild (logProfile, &ExpectStorageDeniesExec), "syslog exec");
 
 	{
 		const std::string logFile = std::string (created) + "/isolated-log.txt";
+		const std::string nextFile = logFile + ".next";
 		const std::string deniedKey = std::string (created) + "/router.keys";
-		const int logFd = open (logFile.c_str (), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
-		assert (logFd >= 0);
-		close (logFd);
+		constexpr int logFlags = O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC;
+		const int logFd = open (logFile.c_str (), logFlags, 0600);
+		const int nextFd = open (nextFile.c_str (), logFlags, 0600);
+		assert (logFd >= 0 && nextFd >= 0);
 		const int keyFd = open (deniedKey.c_str (), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
 		assert (keyFd >= 0);
 		assert (write (keyFd, "secret", 6) == 6);
@@ -626,20 +680,45 @@ int main ()
 
 		struct stat localtimeStatus { };
 		const bool hasLocaltime = stat ("/etc/localtime", &localtimeStatus) == 0;
-		LinuxSandboxProfile logWorkerProfile = log;
-		logWorkerProfile.allowPersistentWrites = true;
-		logWorkerProfile.writablePaths = { logFile };
-		logWorkerProfile.readablePaths = { logFile };
+		LinuxSandboxProfile logWorkerProfile = fileLog;
 		if (hasLocaltime) logWorkerProfile.readablePaths.push_back ("/etc/localtime");
-		RequireExitZero (RunChild (logWorkerProfile,
-							 [&] { return ExpectLogWorkerAllowsLogAndLocaltime (logFile, deniedKey, hasLocaltime); }),
-			"log worker read/write");
+		// Match RunLogWorker's two phases. Reusing the bootstrap filter
+		// without stacking the stricter file profile would leave AF_UNIX.
+		const pid_t logger = fork ();
+		assert (logger >= 0);
+		if (!logger)
+		{
+			if (!ApplyLinuxIpcLockdown (log) || ExpectLogDeniesInetAllowsUnix ()) _exit (11);
+			if (fchmod (logFd, 0600) != 0 || fchmod (nextFd, 0600) != 0) _exit (18);
+			if (!ApplyLinuxSandbox (logWorkerProfile)) _exit (12);
+			if (!ApplyLinuxIpcLockdown (log)) _exit (13);
+			_exit (ExpectFileLogUsesDescriptors (logFd, nextFd, logFile, nextFile, deniedKey, hasLocaltime));
+		}
+		int loggerStatus = 0;
+		assert (waitpid (logger, &loggerStatus, 0) == logger);
+		RequireExitZero (ChildResult { loggerStatus }, "file log descriptors");
+		struct stat state { };
+		assert (fstat (logFd, &state) == 0 && state.st_size == 3 && (state.st_mode & 0777) == 0600);
+		assert (fstat (nextFd, &state) == 0 && state.st_size == 4 && (state.st_mode & 0777) == 0600);
+		assert (stat (deniedKey.c_str (), &state) == 0 && state.st_size == 6 && (state.st_mode & 0077) == 0);
+		close (logFd);
+		close (nextFd);
+		assert (unlink (nextFile.c_str ()) == 0);
 
 		LinuxSandboxProfile localtimeProfile = log;
 		if (hasLocaltime) localtimeProfile.readablePaths = { "/etc/localtime" };
-		RequireExitZero (
-			RunChild (localtimeProfile, [&] { return ExpectLocaltimeOnlyAllowsRead (deniedKey, hasLocaltime); }),
-			"log localtime only");
+		const pid_t syslogger = fork ();
+		assert (syslogger >= 0);
+		if (!syslogger)
+		{
+			if (!ApplyLinuxIpcLockdown (log)) _exit (8);
+			if (!ApplyLinuxSandbox (localtimeProfile)) _exit (9);
+			if (ExpectLogDeniesInetAllowsUnix ()) _exit (10);
+			_exit (ExpectLocaltimeOnlyAllowsRead (deniedKey, hasLocaltime));
+		}
+		int syslogStatus = 0;
+		assert (waitpid (syslogger, &syslogStatus, 0) == syslogger);
+		RequireExitZero (ChildResult { syslogStatus }, "syslog localtime only");
 
 		LinuxSandboxProfile readableFileProfile = log;
 		readableFileProfile.readablePaths = { logFile };

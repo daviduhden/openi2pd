@@ -44,7 +44,7 @@ set(chinese "${PROJECT_ROOT}/i18n/ChineseSimplified.cpp")
 set(autoconf "${PROJECT_ROOT}/tools/autoconf_i2pd.cpp")
 set(mail "${PROJECT_ROOT}/mail/main.cpp")
 set(tui "${PROJECT_ROOT}/tui/main.cpp")
-set(tui_client "${PROJECT_ROOT}/tui/TuiClient.cpp")
+set(tui_client "${PROJECT_ROOT}/tui/ConsoleOptions.h")
 set(android_gradle "${PROJECT_ROOT}/android/app/build.gradle")
 set(locales "${PROJECT_ROOT}/android/app/src/main/res/xml/locales_config.xml")
 set(android_guard "${PROJECT_ROOT}/android/tools/check-android-locales.pl")
@@ -155,6 +155,7 @@ assert_present("${mail_text}" [=[tr ("Mail accepted by server")]=]
 # tr literals, and must keep command syntax verbatim in translations.
 read_required("${PROJECT_ROOT}/i18n/check-i18n-catalogs.pl" native_guard)
 assert_present("${native_guard}" "mail/main.cpp" "mail client harvest source")
+assert_present("${native_guard}" "irc/main.cpp" "IRC client harvest source")
 assert_present("${native_guard}" "ASKYN_MACRO" "autoconf macro harvest")
 assert_present("${native_guard}" [=[ntr\s*\(]=] "plural source-key harvest")
 assert_present("${native_guard}" "leading space mismatch" "leading separator check")
@@ -279,6 +280,8 @@ assert_present("${native_fixtures}"
   "rendered operands remain outside trusted label harvesting"
   "source harvesting must exclude rendered user data")
 read_required("${PROJECT_ROOT}/tests/i18n-catalog-fixtures.t" i18n_fixtures)
+assert_present("${i18n_fixtures}" "registry descriptions and keyboard hints"
+  "native i18n fixtures distinguish labels from keyboard command tokens")
 assert_present("${i18n_fixtures}" "autoconf ASK* macro literals"
   "native i18n fixtures cover wizard macro harvesting")
 assert_present("${i18n_fixtures}" "plural lookup is keyed by the English plural operand"

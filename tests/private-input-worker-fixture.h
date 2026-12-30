@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "CryptoKey.h"
 #include "PrivateInput.h"
 #include "Identity.h"
 #include "LeaseAccess.h"
@@ -78,6 +79,47 @@ void ExercisePrivateInputs (i2p::privsep::DataStorageClient & worker, const std:
 	assert (worker.ReadPrivate (identity, bytes) == record.size ());
 	assert (std::equal (record.begin (), record.end (), bytes.begin ()));
 
+	// Both platforms provision this directory before confinement.
+	// Exercise create-only publication and exact reads after lockdown.
+	{
+		using namespace i2p::data;
+		const auto kind = StorageArtifact::DestinationKeys;
+		const auto absent = DESTINATION_KEY_ABSENT;
+		for (const auto type : std::string_view ("04567"))
+		{
+			const auto name = std::string (51, 'a') + "q." + type;
+			const auto selector = "destinations/" + name + ".dat";
+			const auto path = directory / selector;
+			assert (worker.ReadPrivate (selector, bytes) == absent.size ());
+			assert (std::string_view (bytes.data (), absent.size ()) == absent);
+			const size_t length = type == '0' ? 512 : 64;
+			const std::vector<uint8_t> original (length, 41), changed (length, 42);
+			assert (worker.Write (kind, name, original));
+			assert (!worker.Write (kind, name, changed));
+			assert (fs::hard_link_count (path) == 1);
+			assert (worker.ReadPrivate (selector, bytes) == length);
+			assert (std::equal (original.begin (), original.end (), bytes.begin ()));
+			refused (selector, length - 1);
+			const std::string wrong (type == '0' ? 64 : 511, 'x');
+			store (selector.c_str (), wrong);
+			refused (selector, bytes.size ());
+			assert (!worker.Write (kind, name, original));
+			assert (fs::file_size (path) == wrong.size ());
+			store (selector.c_str (), absent);
+			refused (selector, bytes.size ());
+			store (selector.c_str (), std::string (512, 'p'));
+			if (type == '4' || type == '0')
+			{
+				assert (worker.ReadPrivate (selector, bytes) == bytes.size ());
+				assert (std::ranges::all_of (bytes, [] (char byte) { return byte == 'p'; }));
+			}
+			else
+				refused (selector, bytes.size ());
+			assert (fs::remove (path));
+		}
+		assert (fs::is_empty (directory / "destinations"));
+	}
+
 	// Cache lookups never create missing shards. Both classes
 	// derive disjoint full paths from the same canonical hash.
 	const auto hash = std::string (43, 'A') + '=';
@@ -85,8 +127,20 @@ void ExercisePrivateInputs (i2p::privsep::DataStorageClient & worker, const std:
 	const auto profile = "pp-" + hash;
 	const auto netShard = directory / "netDb" / "rA";
 	const auto peerShard = directory / "peerProfiles" / "pA";
+	const auto expectNewProfile = [&]
+	{
+		std::vector<char> data (i2p::data::PROFILE_CACHE_LIMIT, 'x');
+		const auto count = worker.ReadPrivate (profile, data);
+		assert (count == i2p::data::PROFILE_CACHE_ABSENT.size ());
+		assert (std::string_view (data.data (), count) == i2p::data::PROFILE_CACHE_ABSENT);
+	};
 	refused (info, 4096);
+	expectNewProfile ();
+	assert (!fs::exists (peerShard));
+	// A wrong-type component must never authorize a new profile.
+	assert (i2p::fs::AtomicWritePrivate (peerShard.string (), "unexpected"));
 	refused (profile, 16384);
+	assert (fs::remove (peerShard));
 	assert (worker.Remove (i2p::data::StorageArtifact::RouterInfoCache, hash));
 	assert (worker.Remove (i2p::data::StorageArtifact::PeerProfile, hash));
 	assert (!fs::exists (netShard) && !fs::exists (peerShard));
@@ -123,7 +177,18 @@ void ExercisePrivateInputs (i2p::privsep::DataStorageClient & worker, const std:
 	assert (worker.Remove (i2p::data::StorageArtifact::RouterInfoCache, hash));
 	assert (!fs::exists (target));
 	assert (worker.Remove (i2p::data::StorageArtifact::PeerProfile, hash));
+	expectNewProfile ();
+	const auto absentProfile = i2p::data::PROFILE_CACHE_ABSENT;
+	assert (!worker.Write (i2p::data::StorageArtifact::PeerProfile, hash,
+		std::vector<uint8_t> (absentProfile.begin (), absentProfile.end ())));
+	assert (!fs::exists (profileFile));
+	assert (i2p::fs::AtomicWritePrivate (profileFile.string (), i2p::data::PROFILE_CACHE_ABSENT));
 	refused (profile, 16384);
+	assert (fs::remove (profileFile));
+	assert (!::chmod (peerShard.c_str (), 0770));
+	refused (profile, 16384);
+	assert (!::chmod (peerShard.c_str (), 0700));
+	expectNewProfile ();
 
 	// Sybil selectors use classes 22/23 and the raised private-input
 	// ceiling; a 70 KiB blocklist exercises multi-frame reads.
@@ -183,6 +248,34 @@ void ExercisePrivateInputs (i2p::privsep::DataStorageClient & worker, const std:
 	assert (active && ring.Revoke (active->label.ticket));
 	assert (!ring.Acquire (local, authorized, authorized.GetStoreHash ()));
 	assert (fs::exists (leaf));
+
+	// Use a disposable provider key through the production dispatcher.
+	// No private bytes may outlive their borrowed read or secure owner.
+	InstallArtifactStorage (
+		[&worker] (auto kind, auto name, auto input) { return worker.Write (kind, name, input); },
+		[&worker] (auto kind, auto name) { return worker.Remove (kind, name); },
+		[&worker] (auto name, auto output) { return worker.ReadPrivate (name, output); });
+	{
+		const auto kind = StorageArtifact::DestinationKeys;
+		const auto name = local.ToBase32 () + ".4";
+		const auto selector = "destinations/" + name + ".dat";
+		i2p::crypto::LocalEncryptionKey created (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		assert (created.GenerateKeys ());
+		i2p::SecureBytes pair;
+		pair.reserve (created.pub.size () + created.priv.size ());
+		pair.append (created.pub.data (), created.pub.size ());
+		pair.append (created.priv.data (), created.priv.size ());
+		assert (WriteArtifact (kind, name, pair.view ()));
+		pair.clear ();
+		i2p::crypto::LocalEncryptionKey restored (created.keyType);
+		assert (i2p::fs::ReadPrivateLeaf (selector.c_str (), DESTINATION_KEY_LIMIT,
+			[&restored] (std::string_view input) { return restored.LoadPersisted (input); }));
+		assert (created.pub == restored.pub && created.priv == restored.priv);
+		restored.CreateDecryptor ();
+		assert (restored.decryptor);
+		assert (RemoveArtifact (kind, name));
+		assert (!fs::exists (directory / selector));
+	}
 	i2p::data::ClearArtifactStorage ();
 }
 }

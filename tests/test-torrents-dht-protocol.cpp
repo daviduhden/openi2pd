@@ -136,12 +136,50 @@ struct TorrentAdmissionTestAccess
 	static void RawDatagram (
 		TorrentsTunnel & tunnel, uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * data, size_t len)
 	{
-		tunnel.HandleRecvFromI2PRaw (protocol, fromPort, toPort, data, len);
+		tunnel.HandleRecvFromI2PRaw (protocol, fromPort, toPort, data, len, tunnel.m_TransferGeneration.load ());
 	}
-	static void RegisterRawReceiver (
+	static uint16_t RegisterRawReceiver (
 		TorrentsTunnel & tunnel, const std::shared_ptr<i2p::datagram::DatagramDestination> & destination)
 	{
 		tunnel.RegisterRawDatagramReceiver (destination);
+		return tunnel.m_TrackerReplyPort;
+	}
+	static void TrackerFrames (TorrentsTunnel & tunnel, const i2p::data::IdentHash & peer)
+	{
+		const auto port = tunnel.m_TrackerReplyPort;
+		auto endpoint = tunnel.TrackerDatagrams (port);
+		assert (endpoint);
+		auto session = endpoint->GetSession (peer);
+		assert (session);
+		size_t frames = 0;
+		session->SetSendObserverForTesting ([&] (const i2p::I2NPMessage & msg)
+			{
+				assert (msg.GetPayloadLength () >= 14);
+				const auto * header = msg.GetPayload () + 4;
+				assert (bufbe16toh (header + 4) == port && bufbe16toh (header + 6) == 6969);
+				assert (header[9] == (!frames ? i2p::client::PROTOCOL_TYPE_DATAGRAM2
+					: i2p::client::PROTOCOL_TYPE_DATAGRAM3));
+				++frames;
+			});
+		TorrentsTunnel::DatagramTrackerRequest request;
+		request.destination = peer;
+		request.toPort = 6969;
+		request.fromPort = port + 1;
+		request.connect = true;
+		request.payload.assign (16, 1);
+		request.deadline = i2p::util::GetMonotonicMilliseconds () + 60000;
+		assert (!tunnel.SendDatagramTrackerTransaction (request));
+		request.fromPort = port;
+		assert (tunnel.SendDatagramTrackerTransaction (request));
+		std::weak_ptr<std::atomic<bool>> attempt = request.cancellation;
+		assert (!attempt.expired ());
+		request.connect = false;
+		request.payload.assign (98, 2);
+		assert (tunnel.SendDatagramTrackerTransaction (request));
+		assert (attempt.expired () && frames == 2);
+		request.deadline = i2p::util::GetMonotonicMilliseconds ();
+		assert (!tunnel.SendDatagramTrackerTransaction (request) && frames == 2);
+		session->SetSendObserverForTesting ({ });
 	}
 	static bool AdmitRawTracker (TorrentsTunnel & tunnel, uint32_t id, size_t trackerID, uint16_t fromPort)
 	{
@@ -749,22 +787,80 @@ void TestPortSafety ()
 
 void TestGetPeersAnnounceOnce ()
 {
-	TorrentsTunnel tunnel ("dht-announce-once", nullptr, "/unused-authority", "", false);
+	boost::asio::io_context service;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto owner = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+	auto tunnel = std::make_shared<TorrentsTunnel> ("dht-announce-once", owner, "/unused-authority", "", true);
 	auto torrent = Torrent::CreateV1 ("dht-announce", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x91) });
 	assert (torrent && torrent->HasPeerID ());
 	torrent->SetStopped (false);
-	TorrentAdmissionTestAccess::Register (tunnel, torrent);
-	TorrentsDHT dht (tunnel, 1234, std::string_view { });
+	TorrentAdmissionTestAccess::Register (*tunnel, torrent);
+	assert (tunnel->GetDHT ());
+	auto & dht = *tunnel->GetDHT ();
 	DHTLifecycleTestAccess::SetupRouting (dht);
+	dht.SetPersistence ([] (const auto &, auto &, auto &) { return false; },
+		[] (const auto &, auto, auto &) { return true; });
 
 	const auto responder = MakePeer (0x41);
 	const auto nextPeer = MakePeer (0x42);
 	auto info = std::make_shared<RequestInfo> (torrent, 1);
-	auto nextNode = std::make_shared<Node> (MakeNodeID (nextPeer, 2346, 0x02), nextPeer, 2346);
+	auto nextNode = std::make_shared<Node> (MakeNodeID (nextPeer, 2347, 0x02), nextPeer, 2347);
 	assert (info->AddNode (nextNode));
 	info->lastNode = std::make_shared<Node> (MakeNodeID (responder, 2345, 0x01), responder, 2345);
 	const GetPeersToken token (8, 't');
 	std::vector<std::string_view> noPeers;
+
+	// No local datagram destination yet. A token survives a local
+	// refusal, with no pending transaction that can penalize a peer.
+	auto refused = std::make_shared<RequestInfo> (torrent, 0);
+	assert (refused->AddNodeToken (info->lastNode, token));
+	DHTLifecycleTestAccess::ValuesResponse (dht, refused, noPeers, std::nullopt);
+	assert (!refused->announced && !DHTLifecycleTestAccess::PendingQueries (dht));
+	owner->SetNumRatchetInboundTags (24);
+	auto datagrams = owner->CreateDatagramDestination (false, i2p::datagram::eDatagramV3);
+	assert (owner->GetNumRatchetInboundTags () == 24 && owner->GetEffectiveNumRatchetInboundTags () == 24);
+	assert (datagrams);
+	// Either occupied half must prevent publication and leave the
+	// other half free. No local failure can penalize a remote peer.
+	auto raw = [] (auto...) { };
+	auto occupied = datagrams->ClaimRawReceiver (raw, dht.GetRPort (), i2p::datagram::DATAGRAM_RAW_PROTOCOL);
+	assert (occupied);
+	dht.Start ();
+	assert (!tunnel->SupportsDHT ());
+	DHTLifecycleTestAccess::ValuesResponse (dht, refused, noPeers, std::nullopt);
+	assert (!refused->announced && !DHTLifecycleTestAccess::PendingQueries (dht));
+	auto query = datagrams->ClaimReceiver (raw, dht.GetPort (), i2p::client::PROTOCOL_TYPE_DATAGRAM);
+	assert (query && occupied.Reset ());
+	dht.Start ();
+	assert (!tunnel->SupportsDHT ());
+	occupied = datagrams->ClaimRawReceiver (raw, dht.GetRPort (), i2p::datagram::DATAGRAM_RAW_PROTOCOL);
+	assert (occupied && occupied.Reset () && query.Reset ());
+	dht.Start ();
+	assert (tunnel->SupportsDHT ());
+	assert (!datagrams->ClaimReceiver (raw, dht.GetPort (), i2p::client::PROTOCOL_TYPE_DATAGRAM));
+	assert (!datagrams->ClaimRawReceiver (raw, dht.GetRPort (), i2p::datagram::DATAGRAM_RAW_PROTOCOL));
+	auto other = datagrams->ClaimReceiver (raw, dht.GetPort (), i2p::client::PROTOCOL_TYPE_DATAGRAM2);
+	assert (other && other.Reset ());
+	size_t frames = 0;
+	const auto observe = [&] (const i2p::data::IdentHash & peer)
+	{
+		auto session = datagrams->GetSession (peer);
+		assert (session);
+		session->SetSendObserverForTesting ([&frames, &dht] (const i2p::I2NPMessage & msg)
+			{
+				assert (msg.GetPayloadLength () >= 14);
+				const auto * member = msg.GetPayload () + 4;
+				assert (bufbe16toh (member + 4) == dht.GetPort ());
+				assert (member[9] == (!frames ? i2p::client::PROTOCOL_TYPE_DATAGRAM
+					: i2p::datagram::DATAGRAM_RAW_PROTOCOL));
+				if (!frames) assert (bufbe16toh (member + 6) == 2347);
+				else if (frames == 1) assert (bufbe16toh (member + 6) == 2346);
+				++frames;
+			});
+	};
+	observe (responder);
+	observe (nextPeer);
 
 	// A values response only collects the token (and peers) and keeps
 	// discovering; it must not send an inline announce_peer per response.
@@ -788,6 +884,7 @@ void TestGetPeersAnnounceOnce ()
 	for (uint8_t i = 0; i < DHT_MAX_NUM_CLOSEST_NODES_TO_ANNOUNCE + 2; ++i)
 	{
 		const auto peer = MakePeer (static_cast<uint8_t> (0xa0 + i));
+		observe (peer);
 		auto node = std::make_shared<Node> (
 			MakeNodeID (peer, static_cast<uint16_t> (0x3000 + i), i), peer, static_cast<uint16_t> (0x3000 + i));
 		assert (bounded->AddNodeToken (node, GetPeersToken (8, static_cast<char> ('a' + i))));
@@ -799,6 +896,11 @@ void TestGetPeersAnnounceOnce ()
 	DHTLifecycleTestAccess::ValuesResponse (dht, bounded, noPeers, std::nullopt);
 	assert (DHTLifecycleTestAccess::CountQueries (dht, eKRPCQueryAnnouncePeer)
 		== 1 + DHT_MAX_NUM_CLOSEST_NODES_TO_ANNOUNCE);
+	assert (frames == 2 + DHT_MAX_NUM_CLOSEST_NODES_TO_ANNOUNCE);
+	dht.Stop ();
+	assert (!tunnel->SupportsDHT () && !DHTLifecycleTestAccess::PendingQueries (dht));
+	service.stop ();
+	owner->Stop ();
 }
 
 void TestStateRecords ()
@@ -1032,7 +1134,8 @@ void TestRawDatagramAdmission ()
 			{
 				while (!start.load (std::memory_order_acquire)) std::this_thread::yield ();
 				for (size_t n = 0; n < perThread; ++n)
-					TorrentAdmissionTestAccess::RawDatagram (*tunnel, 0, 1, otherPort, small.data (), small.size ());
+					TorrentAdmissionTestAccess::RawDatagram (
+						*tunnel, i2p::datagram::DATAGRAM_RAW_PROTOCOL, 1, otherPort, small.data (), small.size ());
 			});
 	start.store (true, std::memory_order_release);
 	for (auto & thread : threads) thread.join ();
@@ -1056,12 +1159,14 @@ void TestRawDatagramAdmission ()
 	const size_t fullFrames = MAX_PENDING_RAW_DATAGRAM_BYTES / large.size ();
 	assert (fullFrames < MAX_PENDING_RAW_DATAGRAMS);
 	for (size_t i = 0; i < fullFrames; ++i)
-		TorrentAdmissionTestAccess::RawDatagram (*tunnel, 0, 1, dhtPort, large.data (), large.size ());
+		TorrentAdmissionTestAccess::RawDatagram (
+			*tunnel, i2p::datagram::DATAGRAM_RAW_PROTOCOL, 1, dhtPort, large.data (), large.size ());
 	stats = tunnel->GetRawDatagramStats ();
 	assert (stats.pendingFrames == fullFrames);
 	assert (stats.pendingBytes == MAX_PENDING_RAW_DATAGRAM_BYTES);
 	const auto droppedBefore = stats.dropped;
-	TorrentAdmissionTestAccess::RawDatagram (*tunnel, 0, 1, dhtPort, large.data (), large.size ());
+	TorrentAdmissionTestAccess::RawDatagram (
+		*tunnel, i2p::datagram::DATAGRAM_RAW_PROTOCOL, 1, dhtPort, large.data (), large.size ());
 	stats = tunnel->GetRawDatagramStats ();
 	assert (stats.pendingFrames == fullFrames);
 	assert (stats.pendingBytes == MAX_PENDING_RAW_DATAGRAM_BYTES);
@@ -1080,6 +1185,10 @@ void TestRawDatagramAdmission ()
 	htobe32buf (trackerFrame.data (), eDatagramTrackerActionError);
 	htobe32buf (trackerFrame.data () + 4, trackerTransaction);
 	TorrentAdmissionTestAccess::RawDatagram (*tunnel, 0, 6969, trackerPort, trackerFrame.data (), trackerFrame.size ());
+	assert (tunnel->GetRawDatagramStats ().accepted == beforeTracker.accepted);
+	assert (TorrentAdmissionTestAccess::PendingRawTrackerTransactions (*tunnel) == 1);
+	TorrentAdmissionTestAccess::RawDatagram (
+		*tunnel, i2p::datagram::DATAGRAM_RAW_PROTOCOL, 6969, trackerPort, trackerFrame.data (), trackerFrame.size ());
 	DrainService (service);
 	assert (TorrentAdmissionTestAccess::PendingRawTrackerTransactions (*tunnel) == 0);
 	stats = tunnel->GetRawDatagramStats ();
@@ -1090,7 +1199,8 @@ void TestRawDatagramAdmission ()
 	// A legitimate DHT raw frame still reaches the DHT budget after drain.
 	const auto beforeDhtRaw = DHTLifecycleTestAccess::RawFrameCount (*tunnel->GetDHT ());
 	const uint8_t dhtFrame[] = { 'e' };
-	TorrentAdmissionTestAccess::RawDatagram (*tunnel, 0, 2345, dhtPort, dhtFrame, sizeof (dhtFrame));
+	TorrentAdmissionTestAccess::RawDatagram (
+		*tunnel, i2p::datagram::DATAGRAM_RAW_PROTOCOL, 2345, dhtPort, dhtFrame, sizeof (dhtFrame));
 	DrainService (service);
 	assert (DHTLifecycleTestAccess::RawFrameCount (*tunnel->GetDHT ()) == beforeDhtRaw + 1);
 	stats = tunnel->GetRawDatagramStats ();
@@ -1267,30 +1377,73 @@ void TestRawReceiverWeakLifetime ()
 	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
-	auto datagram
-		= std::make_shared<i2p::datagram::DatagramDestination> (destination, false, i2p::datagram::eDatagramV1);
+	assert (!destination->GetNumRatchetInboundTags ());
+	auto datagram = destination->CreateDatagramDestination (false, i2p::datagram::eDatagramV1);
+	assert (datagram);
+	assert (!destination->GetNumRatchetInboundTags ());
+	assert (destination->GetEffectiveNumRatchetInboundTags () == i2p::garlic::ECIESX25519_DEFAULT_INBOUND_TAGS);
+	assert (destination->CreateDatagramDestination () == datagram && !destination->GetNumRatchetInboundTags ());
 	std::weak_ptr<TorrentsTunnel> weak;
+	uint16_t trackerPort = 0;
 	{
-		auto tunnel = std::make_shared<TorrentsTunnel> ("raw-weak", destination, "/unused-authority", "", false);
+		auto tunnel = std::make_shared<TorrentsTunnel> ("raw-weak", destination, "/unused-authority", "", true);
 		weak = tunnel;
-		TorrentAdmissionTestAccess::RegisterRawReceiver (*tunnel, datagram);
+		assert (tunnel->GetDHT ());
+		auto & dht = *tunnel->GetDHT ();
+		dht.SetPersistence ([] (const auto &, auto &, auto &) { return false; },
+			[] (const auto &, auto, auto &) { return true; });
+		dht.Start ();
+		assert (tunnel->SupportsDHT ());
+		trackerPort = TorrentAdmissionTestAccess::RegisterRawReceiver (*tunnel, datagram);
+		assert (trackerPort >= 6000 && trackerPort < 7000);
+		assert (trackerPort != dht.GetRPort ());
+		TorrentAdmissionTestAccess::TrackerFrames (*tunnel, MakePeer (0x62));
 		const uint8_t payload[] = { 1, 2, 3, 4 };
 		const auto compressed = StoredRawPayload (payload, sizeof (payload));
 		datagram->HandleDataMessagePayload (
 			0, 77, compressed.data (), compressed.size (), i2p::client::PROTOCOL_TYPE_RAW, nullptr);
+		datagram->HandleDataMessagePayload (0, trackerPort, compressed.data (), compressed.size (), 42, nullptr);
+		assert (!tunnel->GetRawDatagramStats ().accepted);
+		datagram->HandleDataMessagePayload (
+			0, trackerPort, compressed.data (), compressed.size (), i2p::client::PROTOCOL_TYPE_RAW, nullptr);
 		DrainService (service);
 		const auto stats = tunnel->GetRawDatagramStats ();
 		assert (stats.accepted == 1 && stats.pendingFrames == 0 && stats.dispatched == 1);
 		assert (stats.failed == 0 && stats.dropped == 0);
+
+		// A posted KRPC response belongs to its DHT run. The same
+		// tunnel and tracker remain live across this restart.
+		const uint8_t frame[] = { 'e' };
+		const auto krpc = StoredRawPayload (frame, sizeof (frame));
+		const auto receive = [&] {
+			datagram->HandleDataMessagePayload (
+				2345, dht.GetRPort (), krpc.data (), krpc.size (), i2p::client::PROTOCOL_TYPE_RAW, nullptr);
+		};
+		receive ();
+		assert (tunnel->GetRawDatagramStats ().pendingFrames == 1);
+		dht.Stop ();
+		dht.Start ();
+		assert (tunnel->SupportsDHT ());
+		DrainService (service);
+		assert (tunnel->GetRawDatagramStats ().dispatched == stats.dispatched);
+		assert (!DHTLifecycleTestAccess::RawFrameCount (dht));
+		receive ();
+		DrainService (service);
+		assert (DHTLifecycleTestAccess::RawFrameCount (dht) == 1);
+		dht.Stop ();
 	}
 	// Dropping the owner without Stop must break the receiver cycle.
 	assert (weak.expired ());
 	const uint8_t stale[] = { 5, 6, 7, 8 };
 	const auto compressed = StoredRawPayload (stale, sizeof (stale));
 	datagram->HandleDataMessagePayload (
-		0, 77, compressed.data (), compressed.size (), i2p::client::PROTOCOL_TYPE_RAW, nullptr);
+		0, trackerPort, compressed.data (), compressed.size (), i2p::client::PROTOCOL_TYPE_RAW, nullptr);
 	DrainService (service);
 	assert (weak.expired ());
+	auto released = datagram->ClaimRawReceiver ([] (auto...) { }, trackerPort, i2p::client::PROTOCOL_TYPE_RAW);
+	assert (released && released.Reset ());
+	service.stop ();
+	destination->Stop ();
 }
 
 } // namespace

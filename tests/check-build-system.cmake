@@ -71,6 +71,123 @@ read_required("${test_makefile}" test_make)
 read_required("${top_cmake}" top_cmake_text)
 read_required("${tools_cmake}" tools_cmake_text)
 read_required("${tests_cmake}" tests_cmake_text)
+read_required("${PROJECT_ROOT}/build/cmake/Hardening.cmake" protections)
+read_required("${PROJECT_ROOT}/build/cmake/HardenedHeaders.h" hardened_headers)
+read_required("${PROJECT_ROOT}/tests/check-elf-hardening.cmake" elf_policy)
+read_required("${PROJECT_ROOT}/contrib/ci/linux-worker-tests.sh" worker_recheck)
+read_required("${PROJECT_ROOT}/.github/workflows/build-linux.yml" linux_image_ci)
+read_required("${PROJECT_ROOT}/.github/actions/linux-openssl-build/action.yml" linux_branch_ci)
+read_required("${fuzz_workflow}" sanitizer_ci)
+foreach(contract IN ITEMS "i2pd_extend_hardening(i2pd_warnings)" "i2pd_check_leak_sanitizer()"
+    "option(WITH_LEAKSANITIZER" [=[target_link_options(${target} PRIVATE -fsanitize=leak)]=])
+  assert_present("${top_cmake_text}" "${contract}" "Target hardening and sanitizer integration")
+endforeach()
+assert_absent("${top_cmake_text}" "INTERFACE _FORTIFY_SOURCE=2" "Preserve distribution fortification levels")
+assert_present("${hardened_headers}" "(_FORTIFY_SOURCE + 0) < 2" "Preserve stronger definitions")
+foreach(contract IN ITEMS [=[check_linker_flag(CXX "${probe_options}" ${answer})]=]
+    "list(APPEND probe_options /WX)" [=[list(APPEND probe_options "LINKER:--fatal-warnings")]=]
+    [=[target_link_options(${target} INTERFACE "${option}")]=]
+    "check_cxx_compiler_flag(" "check_pie_supported(LANGUAGES CXX"
+    [=[unset(${answer})]=] [=[unset(${answer} CACHE)]=]
+    "set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)" "unset(I2PD_HAVE_STANDALONE_LSAN)"
+    "set(CMAKE_POSITION_INDEPENDENT_CODE ON PARENT_SCOPE)"
+    [=[set(CMAKE_CXX_LINK_PIE_SUPPORTED "${CMAKE_CXX_LINK_PIE_SUPPORTED}" PARENT_SCOPE)]=]
+    "$<COMPILE_LANGUAGE:C,CXX>:SHELL:-include" "$<COMPILE_LANGUAGE:CXX>:"
+    "INTERFACE_POSITION_INDEPENDENT_CODE ON" "CMAKE_CURRENT_FUNCTION_LIST_DIR" "-z,noexecstack"
+    "-mbranch-protection=standard" "-fcf-protection=full" "/CETCOMPAT" "LINKER:--high-entropy-va"
+    "-fstack-clash-protection" "-ftrivial-auto-var-init=zero" "CMAKE_REQUIRED_LINK_OPTIONS -fsanitize=leak"
+    "__lsan_do_recoverable_leak_check()" "if(NOT I2PD_HAVE_STANDALONE_LSAN)")
+  assert_present("${protections}" "${contract}" "Toolchain protection capability checks")
+endforeach()
+foreach(contract IN ITEMS "elf-hardening-policy" "test-openssl-capabilities-restricted"
+    "COMMAND test-openssl-capabilities --restricted-provider")
+  assert_present("${tests_cmake_text}" "${contract}" "Hardening regression registration")
+endforeach()
+foreach(contract IN ITEMS "GNU_STACK" "GNU_RELRO" "BIND_NOW" "TEXTREL" "writable_code"
+    "executable_code" "interpreter" "PIE" "Flags: NOW PIE" "Shared library: [(BIND_NOW)]")
+  assert_present("${elf_policy}" "${contract}" "Linked ELF policy")
+endforeach()
+foreach(contract IN ITEMS "-DWITH_HARDENING=ON -DWITH_TORRENTS=ON"
+    "-DWITH_LIBRARY=ON -DWITH_BINARY=ON -DWITH_HARDENING=ON"
+    "-DWITH_HARDENING=ON -DCMAKE_POSITION_INDEPENDENT_CODE=OFF"
+    [=[-DIMAGE="$PWD/build-floor/$name" -P tests/check-elf-hardening.cmake]=]
+    [=[-DIMAGE="$PWD/build-no-torrents/i2pd" -P tests/check-elf-hardening.cmake]=]
+    [=[-DIMAGE="$prefix/bin/$name" -P tests/check-elf-hardening.cmake]=]
+    "steps.floor_build.outcome == 'success'" "steps.floor_results.outcome == 'success'"
+    "steps.reduced_build.outcome == 'success'"
+    "linux-worker-tests.sh build-no-torrents reduced")
+  assert_present("${linux_image_ci}" "${contract}" "Linux installed binaries and reduced worker checks")
+endforeach()
+foreach(contract IN ITEMS "-DWITH_HARDENING=ON" "linux-worker-tests.sh build-output full"
+    [=[-DIMAGE="$PWD/build-output/$name" -P tests/check-elf-hardening.cmake]=])
+  assert_present("${linux_branch_ci}" "${contract}" "OpenSSL branch executable and worker checks")
+endforeach()
+foreach(contract IN ITEMS
+    "name: asan\n            flags: \"-DWITH_ADDRSANITIZER=ON\""
+    "name: asan-ubsan\n            flags: \"-DWITH_ADDRSANITIZER=ON -DWITH_UNDEFSANITIZER=ON\""
+    "name: lsan\n            flags: \"-DWITH_LEAKSANITIZER=ON\""
+    "name: ubsan\n            flags: \"-DWITH_UNDEFSANITIZER=ON\""
+    "name: tsan\n            flags: \"-DWITH_THREADSANITIZER=ON\""
+    [=[LSAN_OPTIONS: ${{ matrix.lsan_options }}]=] "detect_leaks=1:exitcode=23"
+    [=[export OPENSSL_ROOT_DIR="$TSAN_OPENSSL_PREFIX"]=]
+    [=[export OPENSSL_MODULES="$TSAN_OPENSSL_PREFIX/lib/ossl-modules"]=]
+    [=[export LD_LIBRARY_PATH="$TSAN_OPENSSL_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"]=]
+    [=[--output-junit "$PWD/ctest-sanitizers-${SANITIZER_NAME}.xml" || suite_status=$?]=]
+    "linux-worker-tests.sh build-sanitizers full" [=[exit "$suite_status"]=])
+  assert_present("${sanitizer_ci}" "${contract}" "Separate sanitizer and unprivileged runs")
+endforeach()
+foreach(contract IN ITEMS "--clear-groups" "--no-new-privs" "--bounding-set=-all" "--summary-junit"
+    "test-privsep-worker-identity" "test-privsep-credentials" "test-torrent-storage-worker"
+    "test-torrent-storage-lifecycle" "test-router-storage" "test-datastorage-worker"
+    "test-datastorage-client" [=[full) set -- "$@" test-torrents-dht-persistence]=]
+    "reduced)" [=[LSAN_OPTIONS="${LSAN_OPTIONS:-}"]=] [=[TSAN_OPTIONS="${TSAN_OPTIONS:-}"]=]
+    [=[OPENSSL_MODULES="$OPENSSL_MODULES"]=] [=[LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}"]=]
+    [=[--no-tests=error --output-junit "$raw" || result=$?]=]
+    [=[perl tests/interop/check-ctest-verdicts.pl --summary-junit "$raw" "$@" > "$summary"]=]
+    [=[exit "$result"]=])
+  assert_present("${worker_recheck}" "${contract}" "Linux worker recheck coverage")
+endforeach()
+assert_absent("${worker_recheck}" "present+=" "A missing worker test is a failure")
+assert_present("${top_cmake_text}" "target_link_libraries(i2pd PRIVATE user32 ole32 uuid gdi32)"
+  "Windows desktop window and font APIs require explicit system libraries")
+
+# Experimental ports must opt in explicitly and link against the target
+# SDK. A header-only or archive-only probe cannot certify these calls.
+read_required("${PROJECT_ROOT}/build/cmake/UnixPort.cmake" unix_probes)
+read_required("${PROJECT_ROOT}/.github/workflows/build-unix-ports.yml" unix_ci)
+read_required("${PROJECT_ROOT}/contrib/ci/unix-port-test.sh" unix_driver)
+read_required("${PROJECT_ROOT}/tests/interop/check-ctest-verdicts.pl" unix_verdicts)
+foreach(contract IN ITEMS
+    [=[option(I2PD_EXPERIMENTAL_UNIX "Allow development builds on FreeBSD, NetBSD and macOS" OFF)]=]
+    [=[if(NOT I2PD_EXPERIMENTAL_UNIX OR NOT CMAKE_SYSTEM_NAME MATCHES "^(FreeBSD|NetBSD|Darwin)$")]=]
+    [=[if(I2PD_UNIX_PORT AND NOT I2PD_SERVICE_MANAGER STREQUAL "none")]=]
+    "i2pd_check_unix_port()" "i2pd_check_port_terminal(_i2pd_has_wide_ncurses)"
+    "privsep/FreeBSDSandbox.cpp")
+  assert_present("${top_cmake_text}" "${contract}" "Unix port admission or target contract")
+endforeach()
+foreach(contract IN ITEMS
+    "set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)" "i2p::ipc::HasUnixPeerCredentials"
+    "cap_enter()" "cap_ioctls_limit(" "cap_fcntls_limit(" "LOCAL_CREDS_PERSISTENT"
+    "if(NOT I2PD_PORT_HAS_UNIX_PEER)" "if(NOT I2PD_PORT_HAS_CAPSICUM)"
+    "wadd_wch(" "wget_wch(")
+  assert_present("${unix_probes}" "${contract}" "Unix port API probes")
+endforeach()
+foreach(contract IN ITEMS
+    "test-unix-port-policy" "test-freebsd-capsicum" "test-unix-peer"
+    "test-unix-interfaces" "test-tunnel-storage-scan" "test-tunnel-config-input"
+    "test-routerinfo-update-transaction" "unix-services-static")
+  assert_present("${tests_cmake_text}" "${contract}" "Unix port regression registration")
+  assert_present("${unix_verdicts}" "${contract}" "Unix port verdict inventory")
+endforeach()
+foreach(contract IN ITEMS "entry: build-unix-ports.yml"
+    "uses: ./.github/workflows/reusable-supervisor.yml"
+    "needs.supervisor.outputs.attempt == github.run_attempt"
+    "persist-credentials: false" "fail-fast: false")
+  assert_present("${unix_ci}" "${contract}" "Unix port campaign approval or visibility")
+endforeach()
+foreach(contract IN ITEMS "--unix-tests" "--tests-from-file" "--no-tests=error" "--output-junit" "--summary-junit")
+  assert_present("${unix_driver}" "${contract}" "Unix port mandatory tests and summary")
+endforeach()
 
 # The CMake project starts in build/, not at the repository root.
 # Pin the registered invocation as well as the direct workflow command.
@@ -416,11 +533,19 @@ assert_present("${top_cmake_text}" "-Wl,--dynamicbase -Wl,--nxcompat"
 assert_present("${top_cmake_text}"
   "option(I2PD_WARNINGS_AS_ERRORS \"Treat project target warnings as errors\"    OFF)"
   "strict diagnostics must remain an explicit opt-in")
-assert_present("${top_cmake_text}"
-  "if(I2PD_WARNINGS_AS_ERRORS)\n  if(MSVC)\n    target_compile_options(i2pd_warnings INTERFACE /WX)\n  else()\n    target_compile_options(i2pd_warnings INTERFACE -Werror)\n  endif()\nendif()"
+assert_present("${top_cmake_text}" [=[if(I2PD_WARNINGS_AS_ERRORS)
+  if(MSVC)
+    target_compile_options(i2pd_warnings INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:/WX>")
+  else()
+    target_compile_options(i2pd_warnings INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror>")
+  endif()
+endif()]=]
   "strict diagnostics must apply through the project warning interface")
-assert_present("${top_cmake_text}" "target_compile_options(i2pd_warnings INTERFACE /GS /sdl /guard:cf)"
+assert_present("${top_cmake_text}" [=["$<$<COMPILE_LANGUAGE:C,CXX>:/GS;/sdl;/guard:cf>"]=]
   "MSVC hardening must enable stack checks, SDL checks and Control Flow Guard")
+assert_present("${top_cmake_text}"
+  [=["$<$<COMPILE_LANGUAGE:C,CXX>:-fstack-protector-strong;-Wformat;-Wformat-security;-Werror=format-security>"]=]
+  "GNU-style hardening must exclude the Windows resource compiler")
 assert_present("${top_cmake_text}" "target_link_options(i2pd_warnings INTERFACE /guard:cf /DYNAMICBASE /NXCOMPAT)"
   "MSVC hardening must enable Control Flow Guard, ASLR and DEP")
 assert_present("${top_cmake_text}" "target_link_options(i2pd_warnings INTERFACE /HIGHENTROPYVA)"
@@ -572,6 +697,8 @@ foreach(payload IN ITEMS
     "RENAME LICENSE.i2pd-tools"
     "man/i2pd.1"
     "man/i2pd-tui.1"
+    "man/i2pd-mail.1"
+    "man/i2pd-irc.1"
     "man/i2pdctl.1")
   string(FIND "${top_cmake_text}" "${payload}" payload_position)
   if(payload_position EQUAL -1)
@@ -637,6 +764,8 @@ endif()
 foreach(page_owner IN ITEMS
     "man/i2pd.1|Runtime"
     "man/i2pd-tui.1|Tui"
+    "man/i2pd-mail.1|Mail"
+    "man/i2pd-irc.1|Irc"
     "man/i2pdctl.1|Tools")
   string(REPLACE "|" ";" page_pair "${page_owner}")
   list(GET page_pair 0 page_name)
@@ -1372,14 +1501,15 @@ if(filter_error)
 endif()
 foreach(required_test IN ITEMS
     test-tui-protocol test-tui-terminal test-tui-pipe-name test-tui-win32-pipe
+    test-tui-line-editor test-tui-workspace test-tui-console test-tui-navigation test-tui-pty test-tui-snapshot-channel test-tui-preference-store
     test-privsep-windows-ipc test-privsep-windows-isolation test-privsep-windows-supervisor
     test-win32-com-contracts test-win32-shutdown-deadline test-profile-static-lifetime test-i2p-service-readiness
     test-tunnel-destination-cache test-destination-leaseset-session test-deadline-mutex
     test-child-stop-budget test-atomic-shared-ptr test-kad-dht test-udp-ack-lifecycle
-    test-ssu2-proxy-lifecycle test-ssu2-socket-lifecycle test-ssu2-receive-lifecycle test-streaming-sendstate test-streaming-packet-ownership test-streaming-destination-packets test-streaming-registration test-ratchet-tag-publication test-ratchet-key-transaction test-torrents-admission test-torrents-requests test-eddsa
+    test-ssu2-proxy-lifecycle test-ssu2-socket-lifecycle test-ssu2-receive-lifecycle test-streaming-sendstate test-streaming-packet-ownership test-streaming-destination-packets test-streaming-registration test-ratchet-tag-publication test-ratchet-key-transaction test-torrents-admission test-torrent-grant test-torrents-requests test-eddsa
     test-signature-identity-hardening test-crypto-audit-bounds test-signed-data-bounds
     test-command-line-policy test-release-assertions test-sybil-persistence
-    test-sybil-integration command-line-policy-rejections
+    test-sybil-integration test-routercontext-static-keys command-line-policy-rejections
     i2pd-command-line-policy)
   if(NOT "${required_test}" MATCHES "${assertion_filter}")
     message(FATAL_ERROR "Selective MSVC CTest excludes ${required_test}")
@@ -1387,13 +1517,13 @@ foreach(required_test IN ITEMS
 endforeach()
 
 # Prepared text-only parser regressions run with this contract in CI.
-set(valid_filter_fixture "$testPattern = '^' + '(test-(tui-protocol|tui-terminal|tui-pipe-name|tui-win32-pipe|privsep-windows-(ipc|isolation|supervisor)|win32-com-contracts|win32-shutdown-deadline|profile-static-lifetime|i2p-service-readiness|tunnel-destination-cache|destination-leaseset-session|deadline-mutex|child-stop-budget|atomic-shared-ptr|kad-dht|udp-ack-lifecycle|ssu2-proxy-lifecycle|ssu2-socket-lifecycle|ssu2-receive-lifecycle|streaming-sendstate|streaming-packet-ownership|streaming-destination-packets|streaming-registration|ratchet-tag-publication|ratchet-key-transaction|torrents-admission|torrents-requests|eddsa|signature-identity-hardening|crypto-audit-bounds|signed-data-bounds|command-line-policy|release-assertions|sybil-persistence|sybil-integration)|command-line-policy-rejections|i2pd-command-line-policy)' + '$'\nctest -R $testPattern\n")
+set(valid_filter_fixture "$testPattern = '^' + '(test-(tui-protocol|tui-terminal|tui-line-editor|tui-workspace|tui-console|tui-navigation|tui-pty|tui-snapshot-channel|tui-preference-store|tui-pipe-name|tui-win32-pipe|privsep-windows-(ipc|isolation|supervisor)|win32-com-contracts|win32-shutdown-deadline|profile-static-lifetime|i2p-service-readiness|tunnel-destination-cache|destination-leaseset-session|deadline-mutex|child-stop-budget|atomic-shared-ptr|kad-dht|udp-ack-lifecycle|ssu2-proxy-lifecycle|ssu2-socket-lifecycle|ssu2-receive-lifecycle|streaming-sendstate|streaming-packet-ownership|streaming-destination-packets|streaming-registration|ratchet-tag-publication|ratchet-key-transaction|torrents-admission|torrent-grant|torrents-requests|eddsa|signature-identity-hardening|crypto-audit-bounds|signed-data-bounds|command-line-policy|release-assertions|sybil-persistence|sybil-integration|routercontext-static-keys)|command-line-policy-rejections|i2pd-command-line-policy)' + '$'\nctest -R $testPattern\n")
 read_msvc_test_pattern("${valid_filter_fixture}" fixture_pattern fixture_error)
 if(fixture_error OR NOT fixture_pattern STREQUAL assertion_filter)
   message(FATAL_ERROR "MSVC literal concatenation fixture failed")
 endif()
-foreach(mutation IN ITEMS variable command no_consumer release-assertions
-    sybil-persistence sybil-integration duplicate_consumer chained_consumer)
+foreach(mutation IN ITEMS variable command no_consumer release-assertions torrent-grant
+    sybil-persistence sybil-integration routercontext-static-keys duplicate_consumer chained_consumer)
   set(mutated_filter "${valid_filter_fixture}")
   if(mutation STREQUAL variable)
     string(REPLACE " + '$'" " + $unexpected" mutated_filter "${mutated_filter}")
@@ -1401,7 +1531,7 @@ foreach(mutation IN ITEMS variable command no_consumer release-assertions
     string(REPLACE " + '$'" " + $(Get-Content secret)" mutated_filter "${mutated_filter}")
   elseif(mutation STREQUAL no_consumer)
     string(REPLACE "-R $testPattern" "-R '.*'" mutated_filter "${mutated_filter}")
-  elseif(mutation MATCHES "^(release-assertions|sybil-persistence|sybil-integration)$")
+  elseif(mutation MATCHES "^(release-assertions|torrent-grant|sybil-persistence|sybil-integration|routercontext-static-keys)$")
     string(REPLACE "|${mutation}" "" mutated_filter "${mutated_filter}")
   elseif(mutation STREQUAL duplicate_consumer)
     string(REPLACE "-R $testPattern" "-R $testPattern -R '.*'" mutated_filter "${mutated_filter}")
@@ -1478,6 +1608,10 @@ assert_present("${mixed_script}" "--trust.enabled=true --trust.routers=\"$java_h
 read_required("${PROJECT_ROOT}/tests/interop/I2PTunnelExchange.java"
   tunnel_proxy_exchange)
 foreach(tunnel_proxy_pin IN ITEMS
+    "props.setProperty(\"targetPort\", \"1\")"
+    "props.setProperty(\"option.targetForPort.\" + destinationPort, \"127.0.0.1:\" + backendPort)"
+    "routeServicePort(httpServerProps, httpDestPort, httpBackendPort)"
+    "routeServicePort(tcpServerProps, tcpDestPort, tcpBackendPort)"
     "router.networkID"
     "router.reseedDisable"
     "router.blocklist.enable"
@@ -1497,6 +1631,7 @@ assert_absent("${tunnel_proxy_exchange}" "portOpen("
 read_required("${PROJECT_ROOT}/tests/interop/tunnel-proxy-exchange.sh"
   tunnel_proxy_script)
 foreach(tunnel_proxy_script_pin IN ITEMS
+    "run_direction native\nrun_direction java"
     "--netid=42"
     "reseed.disable = true"
     "addressbook.enabled = false"
@@ -1509,6 +1644,10 @@ endforeach()
 read_required("${PROJECT_ROOT}/tests/interop/proxy-service-probe.pl"
   tunnel_proxy_probe)
 foreach(tunnel_proxy_probe_pin IN ITEMS
+    "read_to_eof( $sock, $deadline, $buffer, int($length) )"
+    "defined read_to_eof( $sock, $deadline, $buffer, 0 )"
+    "read_pong( $sock, $deadline, $buffer, $token )"
+    "read_pong( $sock, $deadline, '', $token )"
     "PeerAddr => '127.0.0.1'"
     "valid_b32"
     "http-negative"
@@ -1518,20 +1657,57 @@ foreach(tunnel_proxy_probe_pin IN ITEMS
     "I2PTunnel proxy probe must remain loopback-only and allowlisted")
 endforeach()
 read_required("${PROJECT_ROOT}/.github/workflows/build-linux.yml" build_linux_workflow)
+read_required("${PROJECT_ROOT}/tests/interop/InteropIsolation.java" java_isolation)
+read_required("${PROJECT_ROOT}/tests/interop/lib/Openi2pd/InteropIsolation.pm" perl_isolation)
+foreach(pin IN ITEMS
+    "Files.isSameFile(Path.of(\"/run/netns/interop\"), Path.of(\"/proc/self/ns/net\"))"
+    "info.readBytes(input, true)"
+    "info.getNetworkId() != NETWORK_ID"
+    "readFixtureFile(source, RouterInfo.MAX_UNCOMPRESSED_SIZE)"
+    "verifyPeer(javaRoot, nativeRoot)"
+    "verifyPeer(nativeRoot, javaRoot)"
+    "List.of(\"router.inboundPool.\", \"router.outboundPool.\")"
+    "props.setProperty(pool + \"length\", \"1\")"
+    "props.setProperty(pool + \"lengthVariance\", \"0\")"
+    "props.setProperty(pool + \"quantity\", \"1\")")
+  assert_present("${java_isolation}" "${pin}" "Require isolated Java peers and exploratory tunnels")
+endforeach()
+foreach(pin IN ITEMS
+    "I2PClient.PROP_TCP_HOST + \"=127.0.0.1\""
+    "I2PClient.PROP_TCP_PORT + \"=\" + i2cpPort"
+    "StandardCharsets.UTF_8), 1234, 2345)"
+    "StandardCharsets.UTF_8), 2345, 1234)")
+  assert_present("${mixed_exchange}" "${pin}" "Pin the SAM bridge to the fixture and verify port reversal")
+endforeach()
+foreach(pin IN ITEMS "CapInh CapPrm CapEff CapBnd CapAmb" "NoNewPrivs" "/run/netns/interop"
+    "/proc/self/ns/net" "check_privileges( read_snapshot" "check_interfaces( read_snapshot")
+  assert_present("${perl_isolation}" "${pin}" "Require a loopback-only unprivileged process")
+endforeach()
+foreach(exchange IN ITEMS MixedRouterExchange I2PTunnelExchange)
+  assert_present("${build_linux_workflow}" "tests/interop/${exchange}.java tests/interop/InteropIsolation.java"
+    "Build both mixed runners with the isolation helper")
+endforeach()
 foreach(helper IN ITEMS mixed_exchange tunnel_proxy_exchange)
+  foreach(pin IN ITEMS "InteropIsolation.requirePrivateNetwork()"
+      "case \"seed\", \"verify\" -> InteropIsolation.runPeerInfo(args)"
+      "InteropIsolation.configureExploratoryPools(props)" "InteropIsolation.prepareClientFiles(root)")
+    assert_present("${${helper}}" "${pin}" "Every Java helper must enter the private topology")
+  endforeach()
   assert_present("${${helper}}" "props.setProperty(\"time.disabled\", \"true\")"
     "Mixed Java routers must disable NTP")
   assert_present("${${helper}}" "props.setProperty(\"i2np.upnp.enable\", \"false\")"
     "Mixed Java routers must disable UPnP")
 endforeach()
 foreach(driver IN ITEMS mixed_script tunnel_proxy_script)
+  assert_present("${${driver}}" "clients/sam-stream-exchange.pl\" --check-isolation"
+    "Check isolation before starting either mixed driver")
   assert_present("${${driver}}" "nettime.enabled = false" "Disable native NTP")
   assert_present("${${driver}}" "upnp.enabled = false" "Disable native UPnP")
 endforeach()
 foreach(driver IN ITEMS mixed-router-exchange tunnel-proxy-exchange)
   string(REPLACE "\\\n" " " joined "${build_linux_workflow}")
   if(NOT joined MATCHES
-      "sudo ip netns exec interop /usr/bin/setpriv [^\n]*--no-new-privs [^\n]*timeout --kill-after=30s [0-9]+s tests/interop/${driver}[.]sh")
+      "sudo ip netns exec interop /usr/bin/setpriv [^\n]*--bounding-set=-all --inh-caps=-all --ambient-caps=-all [^\n]*--no-new-privs [^\n]*timeout --kill-after=30s [0-9]+s tests/interop/${driver}[.]sh")
     message(FATAL_ERROR "Run ${driver} unprivileged in the isolated network")
   endif()
 endforeach()

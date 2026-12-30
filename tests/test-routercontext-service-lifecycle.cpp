@@ -5,11 +5,12 @@
  * openi2pd: test routercontext service lifecycle.
  *
  * Overlaps SubmitECIESx25519Key() and uptime reads with repeated
- * idempotent Start()/Stop() cycles, requiring posts to observe a live
- * or null service and never a reset pointer.
+ * idempotent Start()/Stop() cycles. Admission must be synchronous and
+ * bound to the exact service generation which initiated the operation.
  *
  */
 
+#include <array>
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -44,6 +45,11 @@ struct RouterPublicationTestAccess
 			return run;
 		};
 		auto run = install ();
+		const std::array<uint8_t, 32> key { 31 }, tag { 48 };
+		assert (router.SubmitECIESx25519Key (key.data (), 9));
+		assert (!router.SubmitECIESx25519Key (key.data (), 9));
+		assert (router.SubmitSessionKey (key.data (), tag.data ()));
+		assert (!router.SubmitSessionKey (key.data (), tag.data ()));
 		const auto first = router.m_PublishAttempt;
 		assert (first && !first->replyToken);
 		auto zero = CreateDeliveryStatusMsg (1);
@@ -87,7 +93,15 @@ struct RouterPublicationTestAccess
 		router.Stop ();
 		assert (!router.m_PublishAttempt);
 		assert (!router.GetPublicationStats ().pending);
+		assert (!router.SubmitECIESx25519Key (key.data (), 9));
+		assert (!router.SubmitSessionKey (key.data (), tag.data ()));
 		auto next = install ();
+		assert (!router.AddECIESx25519Key (key.data (), 9, run));
+		assert (!router.AddSessionKey (key.data (), tag.data (), run));
+		assert (!router.SubmitECIESx25519Key (nullptr, 9));
+		assert (!router.SubmitSessionKey (key.data (), nullptr));
+		assert (router.SubmitECIESx25519Key (key.data (), 9));
+		assert (router.SubmitSessionKey (key.data (), tag.data ()));
 		const auto fourth = router.m_PublishAttempt;
 		retired ();
 		run->GetService ().poll ();

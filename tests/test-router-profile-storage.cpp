@@ -28,6 +28,7 @@
 #include "FS.h"
 #include "PersistentStorage.h"
 #include "Profiling.h"
+#include "TemporaryDirectory.h"
 #include "Timestamp.h"
 
 namespace
@@ -73,10 +74,8 @@ i2p::data::ArtifactRemover RecordingRemover (RecordedRemove & record, bool resul
 
 int main ()
 {
-	const auto root = std::filesystem::temp_directory_path ()
-		/ ("openi2pd-profile-storage-"
-			+ std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()));
-	std::filesystem::create_directories (root);
+	i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
 	const auto abandonedStage = root / "peerProfiles" / "pA" / "profile-stale.txt.tmp-previous";
 	std::filesystem::create_directories (abandonedStage.parent_path ());
 	std::ofstream (abandonedStage) << "interrupted write";
@@ -251,7 +250,7 @@ int main ()
 		assert (!expired.IsReal ());
 	}
 
-	const auto alternateRoot = root.string () + "-alternate";
+	const auto alternateRoot = (root / "alternate").string ();
 	bool rejectedRootChange = false;
 	try
 	{
@@ -262,6 +261,13 @@ int main ()
 		rejectedRootChange = true;
 	}
 	assert (rejectedRootChange);
+	// A refused root change cannot redirect a direct artifact write.
+	i2p::fs::DetectDataDir (alternateRoot, false);
+	const auto moved = std::filesystem::path (alternateRoot) / profilePath.lexically_relative (root);
+	assert (std::filesystem::create_directories (moved.parent_path ()));
+	assert (!profile.Save (ident) && !std::filesystem::exists (moved));
+	i2p::fs::DetectDataDir (root.string (), false);
+	std::filesystem::remove_all (alternateRoot);
 	i2p::data::InitProfilesStorage ((root / ".").string ());
 	assert (profile.Save (ident));
 	assert (std::filesystem::exists (profilePath));
@@ -323,7 +329,32 @@ int main ()
 	i2p::data::RouterProfile dirty;
 	dirty.Connected ();
 	dirty.Load (ident);
-	assert (dirty.IsUpdated ());
+	assert (dirty.IsUpdated () && !dirty.Save (ident));
+	const auto checkReadFailure = [&] (const std::string & bytes)
+	{
+		writeProfile (ident, bytes);
+		i2p::data::RouterProfile blocked;
+		blocked.Load (ident);
+		blocked.Connected ();
+		assert (blocked.IsUpdated () && !blocked.Save (ident));
+		assert (!blocked.MarkPersistenceDue (nowSeconds) && !blocked.ShouldSaveOnShutdown (nowSeconds));
+		const auto later = nowSeconds + 2 * i2p::data::PEER_PROFILE_EXPIRATION_TIMEOUT;
+		assert (blocked.IsExpiredFromCache (later) && blocked.IsExpiredByLifetime (later));
+		std::ifstream saved (profilePath, std::ios::binary);
+		const std::string actual ((std::istreambuf_iterator<char> (saved)), std::istreambuf_iterator<char> ());
+		assert (actual == bytes);
+	};
+	checkReadFailure ("malformed [ profile");
+	checkReadFailure (std::string (i2p::data::PROFILE_CACHE_ABSENT));
+	checkReadFailure ("lastupdatetimestamp=-1\n[usage]\nconnected=true\n");
+	checkReadFailure ("lastupdatetimestamp=42949672960000000000\n");
+	checkReadFailure (contents + '\0' + "incomplete");
+	checkReadFailure (contents + std::string (i2p::data::PROFILE_CACHE_LIMIT, ' '));
+	assert (std::filesystem::remove (profilePath));
+	i2p::data::RouterProfile firstUse;
+	firstUse.Load (ident);
+	firstUse.Connected ();
+	assert (firstUse.Save (ident));
 
 	// A delegated writer receives the profile instead of the data
 	// directory.
@@ -355,7 +386,7 @@ int main ()
 		[&] (std::string_view selector, std::span<char> output) -> size_t
 		{
 			++reads;
-			assert (output.size () == i2p::data::MAX_ARTIFACT_SIZE);
+			assert (output.size () == i2p::data::PROFILE_CACHE_LIMIT);
 			if (selector == "pp-" + ident.ToBase64 ()) return 0;
 			assert (selector == "pp-" + writerIdent.ToBase64 ());
 			std::memcpy (output.data (), delegatedIni.data (), delegatedIni.size ());
@@ -365,11 +396,63 @@ int main ()
 	fromWorker.Load (writerIdent);
 	unavailable.Load (ident);
 	assert (reads == 2 && fromWorker.IsReal () && !fromWorker.IsUpdated () && !unavailable.IsReal ());
+	write.called = false;
+	unavailable.Connected ();
+	assert (!unavailable.Save (ident) && !write.called);
+	assert (!unavailable.MarkPersistenceDue (nowSeconds) && !unavailable.ShouldSaveOnShutdown (nowSeconds));
 	auto delegatedCleanup = i2p::data::DeleteObsoleteProfiles ();
 	assert (delegatedCleanup.valid ());
 	delegatedCleanup.get ();
 	assert (remove.called && remove.kind == i2p::data::StorageArtifact::PeerProfile);
 	assert (remove.name == ident.ToBase64 () && std::filesystem::exists (profilePath));
+
+	// A reply racing worker teardown cannot authorize a direct
+	// replacement of a different backend's existing history.
+	const auto beforeRetirement = std::filesystem::last_write_time (profilePath);
+	i2p::data::InstallArtifactStorage ({ }, { },
+		[&] (std::string_view selector, std::span<char> output)
+		{
+			assert (selector == "pp-" + ident.ToBase64 ());
+			const auto absent = i2p::data::PROFILE_CACHE_ABSENT;
+			std::memcpy (output.data (), absent.data (), absent.size ());
+			i2p::data::ClearArtifactStorage ();
+			return absent.size ();
+		});
+	i2p::data::RouterProfile retired;
+	retired.Load (ident);
+	retired.Connected ();
+	assert (!retired.Save (ident) && std::filesystem::last_write_time (profilePath) == beforeRetirement);
+
+	// Only a confirmed worker absence authorizes a first write.
+	// Exercise the real asynchronous claim and retry path as well.
+	unsigned attempts = 0;
+	i2p::data::IdentHash fresh;
+	fresh.Fill (0x78);
+	i2p::data::InstallArtifactStorage (
+		[&] (i2p::data::StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)
+		{
+			assert (kind == i2p::data::StorageArtifact::PeerProfile && name == fresh.ToBase64 ());
+			assert (!bytes.empty () && bytes.size () <= i2p::data::PROFILE_CACHE_LIMIT);
+			if (++attempts == 1) throw std::runtime_error ("synthetic refusal");
+			return true;
+		}, { },
+		[&] (std::string_view selector, std::span<char> output)
+		{
+			assert (selector == "pp-" + fresh.ToBase64 ());
+			const auto absent = i2p::data::PROFILE_CACHE_ABSENT;
+			std::memcpy (output.data (), absent.data (), absent.size ());
+			return absent.size ();
+		});
+	auto freshProfile = i2p::data::GetRouterProfile (fresh);
+	freshProfile->Connected ();
+	i2p::data::PersistProfiles ().get ();
+	assert (attempts == 1 && freshProfile->IsUpdated () && !freshProfile->GetLastPersistTime ());
+	i2p::data::PersistProfiles ().get ();
+	assert (attempts == 2 && !freshProfile->IsUpdated () && freshProfile->GetLastPersistTime ());
+	freshProfile.reset ();
+	i2p::data::SaveProfiles ();
+	assert (attempts == 3 && !i2p::data::GetRouterProfileIfExists (fresh));
+	assert (!std::filesystem::exists (profilePathFor (fresh)));
 
 	// A failing writer returns false and keeps the profile dirty so the
 	// persistence pass retries instead of losing the update.
@@ -384,6 +467,5 @@ int main ()
 	i2p::data::ClearArtifactStorage ();
 	assert (!i2p::data::IsArtifactStorageInstalled ());
 
-	std::filesystem::remove_all (root);
 	return 0;
 }

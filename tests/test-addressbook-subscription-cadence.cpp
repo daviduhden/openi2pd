@@ -7,8 +7,8 @@
  * Offline checks for the bounded subscription update interval, pure
  * due/delay scheduling, private atomic last-fetched persistence, recent
  * skip and stale fetch decisions, corrupt and symlinked sidecar refusal
- * and 304/retry preservation. Only an isolated temporary data directory
- * is used; no destination, resolver, socket, thread or network starts.
+ * and 304/retry preservation. The resolver uses synthetic destinations
+ * and a local send observer. No I2P network is required.
  */
 
 #include <atomic>
@@ -34,6 +34,7 @@
 #include "Config.h"
 #include "FS.h"
 #include "Identity.h"
+#include "I2PEndian.h"
 #include "Log.h"
 #include "Timestamp.h"
 
@@ -43,6 +44,31 @@ namespace i2p::client
 {
 struct AddressBookCadenceTestAccess
 {
+	static void StartLookups (AddressBook & book) { book.StartLookups (); }
+	static void StopLookups (AddressBook & book) { book.StopLookups (); }
+	static auto PendingWait (AddressBook & book)
+	{
+		std::lock_guard lock (book.m_SubscriptionsMutex);
+		return book.NewSubscriptionWaitLocked ();
+	}
+	static auto WaitToken (AddressBook & book)
+	{
+		std::lock_guard lock (book.m_SubscriptionsMutex);
+		return book.m_SubscriptionWait;
+	}
+	static auto PendingCompletion (AddressBook & book)
+	{
+		std::lock_guard lock (book.m_SubscriptionsMutex);
+		return book.m_DownloadAdmission;
+	}
+	static auto ReloadToken (AddressBook & book) { return book.ReloadToken (); }
+	static void PostRearm (AddressBook & book) { book.PostSubscriptionsRearm (std::chrono::seconds (1)); }
+	static void Restart (AddressBook & book, std::unique_ptr<AddressBookStorage> storage)
+	{
+		book.Stop ();
+		book.m_Storage = std::move (storage);
+		book.Start ();
+	}
 	static int Retries (const AddressBook & book) { return book.m_NumRetries.load (); }
 	static std::chrono::seconds ApplyDownload (AddressBook & book, AddressBookDownloadResult result,
 		const i2p::data::IdentHash & identity, const std::string & etag = { }, const std::string & lastModified = { })
@@ -119,6 +145,63 @@ i2p::data::PrivateKeys MakeKeys ()
 std::string Base64 (const i2p::data::PrivateKeys & keys)
 {
 	return keys.GetPublic ()->ToBase64 ();
+}
+
+void TestLookupListenerOwnership (bool offline)
+{
+	using namespace i2p::client;
+	using Access = AddressBookCadenceTestAccess;
+	boost::asio::io_context service;
+	auto keys = MakeKeys ();
+	if (offline) keys = keys.CreateOfflineKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, UINT32_MAX);
+	assert (keys.IsOfflineSignature () == offline);
+	auto local = std::make_shared<ClientDestination> (service, keys, false);
+	Access::SetSharedDestination (local);
+	auto datagrams = local->CreateDatagramDestination (false, i2p::datagram::eDatagramV3);
+	assert (datagrams);
+	auto resolver = MakeKeys ();
+	AddressBook book;
+	book.InsertAddress ("resolver.i2p", Base64 (resolver));
+	auto session = datagrams->GetSession (resolver.GetPublic ()->GetIdentHash ());
+	assert (session);
+	unsigned sent = 0;
+	session->SetSendObserverForTesting ([&] (const i2p::I2NPMessage & msg)
+		{
+			assert (msg.GetPayloadLength () >= 14);
+			const auto * header = msg.GetPayload () + 4;
+			assert (header[9] == (offline ? PROTOCOL_TYPE_DATAGRAM2 : PROTOCOL_TYPE_DATAGRAM));
+			assert (bufbe16toh (header + 4) == ADDRESS_RESPONSE_DATAGRAM_PORT);
+			assert (bufbe16toh (header + 6) == ADDRESS_RESOLVER_DATAGRAM_PORT);
+			++sent;
+		});
+	auto conflict = datagrams->ClaimReceiver ([] (auto...) { }, ADDRESS_RESPONSE_DATAGRAM_PORT,
+		PROTOCOL_TYPE_DATAGRAM);
+	assert (conflict);
+	Access::StartLookups (book);
+	book.LookupAddress ("host.resolver.i2p");
+	assert (!sent && conflict.Reset ());
+	Access::StartLookups (book);
+	book.LookupAddress ("host.resolver.i2p");
+	book.LookupAddress ("host.resolver.i2p");
+	assert (sent == 1);
+	Access::StopLookups (book);
+	book.LookupAddress ("host.resolver.i2p");
+	assert (sent == 1);
+	Access::StartLookups (book);
+	book.LookupAddress ("host.resolver.i2p");
+	assert (sent == 2);
+	book.Stop ();
+	session->SetSendObserverForTesting (nullptr);
+	{
+		AddressResolver first (local), second (local);
+		assert (first.IsRegistered () && !second.IsRegistered ());
+	}
+	auto released = datagrams->ClaimReceiver ([] (auto...) { }, ADDRESS_RESOLVER_DATAGRAM_PORT,
+		PROTOCOL_TYPE_DATAGRAM);
+	assert (released && released.Reset ());
+	Access::SetSharedDestination (nullptr);
+	service.stop ();
+	local->Stop ();
 }
 
 size_t CountStagingFiles (const fs::path & directory)
@@ -207,6 +290,38 @@ public:
 	std::mutex mutex;
 	std::map<i2p::data::IdentHash, uint64_t> fetched;
 };
+
+void TestResolverStorageLifetime ()
+{
+	struct PausedStorage final : TestStorage
+	{
+		std::promise<void> entered;
+		std::shared_future<void> resume;
+		std::shared_ptr<int> lifetime = std::make_shared<int> (0);
+
+		int LoadLocal (Addresses &) override
+		{
+			auto wait = resume;
+			entered.set_value ();
+			assert (wait.wait_for (std::chrono::seconds (5)) == std::future_status::ready);
+			return 0;
+		}
+	};
+
+	std::promise<void> release;
+	auto storage = std::make_unique<PausedStorage> ();
+	auto entered = storage->entered.get_future ();
+	storage->resume = release.get_future ().share ();
+	std::weak_ptr<int> lifetime = storage->lifetime;
+	i2p::client::AddressBook book (std::move (storage));
+	std::thread reader ([&] { book.StartResolvers (); });
+	assert (entered.wait_for (std::chrono::seconds (5)) == std::future_status::ready);
+	book.Stop ();
+	assert (!lifetime.expired ());
+	release.set_value ();
+	reader.join ();
+	assert (lifetime.expired ());
+}
 
 void TestIntervalBounds (const fs::path & root)
 {
@@ -299,6 +414,18 @@ void TestPersistenceAndGating (const fs::path & root)
 		std::string etag, lastModified;
 		assert (book.GetEtag (hash, etag, lastModified));
 		assert (etag == "\"etag-1\"" && lastModified == "last-modified-1");
+
+		// Metadata can become HTTP request fields. Reject malformed or
+		// surplus lines without returning either partial field.
+		WriteFile (etagPath, "\"bad\"\rfield\nmodified\n");
+		assert (!book.GetEtag (hash, etag, lastModified));
+		WriteFile (etagPath, "\"bad\"\nmodified\nextra\n");
+		assert (!book.GetEtag (hash, etag, lastModified));
+		assert (etag == "\"etag-1\"" && lastModified == "last-modified-1");
+		WriteFile (etagPath, "\"etag-1\"\r\nlast-modified-1\r\n");
+		assert (book.GetEtag (hash, etag, lastModified));
+		assert (etag == "\"etag-1\"" && lastModified == "last-modified-1");
+		WriteFile (etagPath, "\"etag-1\"\nlast-modified-1\n");
 
 		const auto sidecar = FindFetchSidecar (etagsPath, hashB32 + ".txt");
 		assert (!sidecar.empty () && fs::is_regular_file (sidecar));
@@ -501,6 +628,71 @@ void TestFirstDownloadDueAndForced (const fs::path & root)
 	}
 }
 
+void TestRevokedSubscriptionWait (const fs::path & root)
+{
+	using namespace i2p::client;
+	using Access = AddressBookCadenceTestAccess;
+	const auto dir = root / "timer-generation";
+	fs::create_directories (dir);
+	InitializeSubscriptionConfig (dir, "addressbook.updateintervalhours = 12\n", { MakeSubscriptionURL (MakeKeys ()) });
+	i2p::fs::DetectDataDir (dir.string (), false);
+	boost::asio::io_context service;
+	auto keys = MakeKeys ();
+	auto destination = std::make_shared<ClientDestination> (service, keys, false);
+	Access::SetSharedDestination (destination);
+	// Deliver a successful completion after its timer has been canceled.
+	// No network activity is needed. The synthetic destination stays idle.
+	auto book = std::make_unique<AddressBook> (std::make_unique<TestStorage> ());
+	book->Start ();
+	const auto replaced = Access::PendingWait (*book);
+	const auto token = Access::ReloadToken (*book);
+	Access::PostRearm (*book);
+	book->ResetTimers ();
+	assert (token && !token->load () && Access::ReloadToken (*book) != token);
+	const auto current = Access::WaitToken (*book);
+	assert (current);
+	replaced ({});
+	service.poll ();
+	assert (Access::WaitToken (*book) == current);
+	const auto canceled = Access::PendingWait (*book);
+	canceled (boost::asio::error::operation_aborted);
+	assert (!Access::WaitToken (*book));
+	canceled ({});
+	assert (!Access::WaitToken (*book));
+	const auto superseded = Access::PendingWait (*book);
+	const auto previous = Access::PendingWait (*book);
+	const auto before = Access::WaitToken (*book);
+	superseded ({});
+	assert (Access::WaitToken (*book) == before);
+	const auto completion = Access::PendingCompletion (*book);
+	assert (completion);
+	const auto hash = keys.GetPublic ()->GetIdentHash ();
+	completion->Complete (AddressBookDownloadResult::Failed, hash, { }, { });
+	assert (Access::Retries (*book) == 1);
+	Access::Restart (*book, std::make_unique<TestStorage> ());
+	const auto restarted = Access::WaitToken (*book);
+	assert (restarted && restarted != before);
+	previous ({});
+	completion->Complete (AddressBookDownloadResult::Updated, hash, "retired", "retired");
+	completion->Complete (AddressBookDownloadResult::Failed, hash, { }, { });
+	service.poll ();
+	uint64_t fetched = 0;
+	assert (!book->GetSubscriptionLastFetched (hash, fetched));
+	assert (Access::Retries (*book) == 0);
+	assert (Access::WaitToken (*book) == restarted);
+	assert (!Access::HasDownloading (*book));
+	const auto retired = Access::PendingWait (*book);
+	const auto retiredCompletion = Access::PendingCompletion (*book);
+	assert (retiredCompletion && retiredCompletion != completion);
+	book.reset ();
+	retired ({});
+	retiredCompletion->Complete (AddressBookDownloadResult::Failed, hash, { }, { });
+	service.stop ();
+	destination->Stop ();
+	i2p::test::DrainReadyHandlers (service);
+	Access::SetSharedDestination (nullptr);
+}
+
 void TestDownloadExceptionRearmsRetry (const fs::path & root)
 {
 	using namespace i2p::client;
@@ -693,6 +885,10 @@ int main ()
 	TestPersistenceAndGating (root);
 	TestSchedulingCacheAndFailedPersistence (root);
 	TestFirstDownloadDueAndForced (root);
+	TestLookupListenerOwnership (false);
+	TestLookupListenerOwnership (true);
+	TestResolverStorageLifetime ();
+	TestRevokedSubscriptionWait (root);
 	TestDownloadExceptionRearmsRetry (root);
 	TestHttpsSubscriptionCancellation (root);
 	TestMetadataKeyedToOriginalIdentity (root);

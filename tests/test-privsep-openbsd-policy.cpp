@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
 #include <limits.h>
 #include <netinet/in.h>
@@ -58,7 +59,8 @@ namespace
 OpenBSDPolicyConfig BaseConfig ()
 {
 	OpenBSDPolicyConfig config;
-	config.useUnveil = false;
+	config.preopenedStorageIpc = true;
+	config.dataDir = "/var/empty";
 	config.usePledge = true;
 	return config;
 }
@@ -80,7 +82,7 @@ bool HasPromiseText (std::string_view list, std::string_view name)
  * Every generated token must be reviewable without applying the policy:
  * a promise name from the pledge(2) table, and an unveil rule naming an
  * absolute path below the filesystem root with a permission subset of
- * "rwcx". A typo or a widened root is otherwise caught only at run time
+ * "rwc". A typo or a widened root is otherwise caught only at run time
  * on OpenBSD, where pledge(2) is EINVAL and unveil grants too much.
  */
 void ExpectReviewablePolicy (const OpenBSDPolicy & policy)
@@ -103,7 +105,7 @@ void ExpectReviewablePolicy (const OpenBSDPolicy & policy)
 		assert (rule.path.find ('\0') == std::string::npos);
 		assert (!rule.permissions.empty ());
 		for (char permission : rule.permissions)
-			assert (std::string_view ("rwcx").find (permission) != std::string_view::npos);
+			assert (std::string_view ("rwc").find (permission) != std::string_view::npos);
 	}
 }
 
@@ -135,16 +137,12 @@ template <typename Action> void ExpectPledgeViolation (OpenBSDWorkerRole role, A
 	assert (WTERMSIG (status) == SIGABRT);
 }
 
-/* Run @a body under @a policy in a child and assert a clean exit. */
-template <typename Body> void ExpectPolicyExit (const OpenBSDPolicy & policy, Body body)
+/* Keep irreversible kernel changes in a child and assert a clean exit. */
+template <typename Body> void ExpectCleanExit (Body body)
 {
 	const pid_t pid = fork ();
 	assert (pid >= 0);
-	if (pid == 0)
-	{
-		if (!ApplyOpenBSDPolicy (policy)) _exit (2);
-		_exit (body ());
-	}
+	if (pid == 0) _exit (body ());
 	int status = 0;
 	pid_t reaped;
 	do reaped = waitpid (pid, &status, 0);
@@ -161,7 +159,8 @@ void TestPolicySeparation ()
 	assert (!storage->HasExternalNetwork ());
 	assert (storage->HasPersistentWrite ());
 	assert (!storage->HasProcessCreation ());
-	assert (storage->HasLocalIpc ());
+	assert (!storage->HasLocalIpc ());
+	assert (storage->pledge == "stdio rpath wpath cpath");
 	// The storage role must never carry an external-network promise, even
 	// through a future configuration flag.
 	for (const char * promise : { "inet", "dns", "mcast", "route" })
@@ -170,12 +169,14 @@ void TestPolicySeparation ()
 	missingRoot.useUnveil = true;
 	missingRoot.dataDir.clear ();
 	assert (!BuildOpenBSDPolicy (OpenBSDWorkerRole::Storage, missingRoot).has_value ());
-	auto inheritedConfig = BaseConfig ();
-	inheritedConfig.preopenedStorageIpc = true;
-	auto inheritedStorage = BuildOpenBSDPolicy (OpenBSDWorkerRole::Storage, inheritedConfig);
-	assert (inheritedStorage && !inheritedStorage->HasExternalNetwork ());
-	assert (inheritedStorage->HasPersistentWrite () && !inheritedStorage->HasProcessCreation ());
-	assert (!inheritedStorage->HasLocalIpc ()); // No new UNIX endpoints/fd reception.
+	auto missingChannel = BaseConfig ();
+	missingChannel.preopenedStorageIpc = false;
+	assert (!BuildOpenBSDPolicy (OpenBSDWorkerRole::Storage, missingChannel));
+	auto missingPledge = BaseConfig ();
+	missingPledge.usePledge = false;
+	assert (!BuildOpenBSDPolicy (OpenBSDWorkerRole::Storage, missingPledge));
+	assert (!BuildOpenBSDPolicy (OpenBSDWorkerRole::Supervisor, missingPledge));
+	assert (!BuildOpenBSDPolicy (static_cast<OpenBSDWorkerRole> (255), BaseConfig ()));
 
 	auto network = BuildOpenBSDPolicy (OpenBSDWorkerRole::Network, BaseConfig ());
 	assert (network.has_value ());
@@ -236,6 +237,7 @@ void TestPolicySeparation ()
 		config.dataDir = "/var/i2pd";
 		config.certsDir = "/var/i2pd/certificates";
 		config.logPath = "/var/i2pd/i2pd.log";
+		config.preopenedLog = role == OpenBSDWorkerRole::Log;
 		auto policy = BuildOpenBSDPolicy (role, config);
 		assert (policy.has_value ());
 		assert (!(policy->HasExternalNetwork () && policy->HasPersistentWrite ()));
@@ -273,9 +275,15 @@ void TestPolicySeparation ()
 			config.dataDir = "/var/i2pd";
 			config.certsDir = "/var/i2pd/certificates";
 			config.logPath = "/var/i2pd/i2pd.log";
+			config.preopenedLog = role == OpenBSDWorkerRole::Log;
 			config.extraReadPaths = { "/etc/ssl" };
 			config.extraWritePaths = { "/var/i2pd/torrents" };
 			auto policy = BuildOpenBSDPolicy (role, config);
+			if (role == OpenBSDWorkerRole::Storage && !config.useUnveil)
+			{
+				assert (!policy);
+				continue;
+			}
 			assert (policy.has_value ());
 			ExpectReviewablePolicy (*policy);
 		}
@@ -289,6 +297,11 @@ void TestPolicySeparation ()
 	assert (!BuildOpenBSDPolicy (OpenBSDWorkerRole::Storage, rootConfig).has_value ());
 	rootConfig.dataDir = "///";
 	assert (!BuildOpenBSDPolicy (OpenBSDWorkerRole::Storage, rootConfig).has_value ());
+	for (const auto * alias : { "/.", "/var/..", "/var/../tmp", "/var/./i2pd", "/var//i2pd", "/var/i2pd/" })
+	{
+		rootConfig.dataDir = alias;
+		assert (!BuildOpenBSDPolicy (OpenBSDWorkerRole::Storage, rootConfig));
+	}
 	rootConfig.dataDir = "/var/i2pd";
 	rootConfig.certsDir = "/";
 	assert (!BuildOpenBSDPolicy (OpenBSDWorkerRole::Storage, rootConfig).has_value ());
@@ -311,18 +324,37 @@ void TestPolicySeparation ()
 	assert (!syslogPolicy->HasExternalNetwork ());
 	assert (!syslogPolicy->HasPersistentWrite ());
 	assert (!syslogPolicy->HasProcessCreation ());
-	assert (syslogPolicy->unveil.size () == 1);
-	assert (syslogPolicy->unveil[0].path == "/dev/log");
+	assert (!syslogPolicy->HasLocalIpc ());
+	assert (syslogPolicy->pledge == "stdio");
+	assert (syslogPolicy->unveil.empty ());
+	logConfig.preopenedLog = true;
+	assert (!BuildOpenBSDPolicy (OpenBSDWorkerRole::Log, logConfig));
 
 	logConfig = { };
 	logConfig.useUnveil = true;
 	logConfig.logPath = "/var/i2pd/i2pd.log";
+	assert (!BuildOpenBSDPolicy (OpenBSDWorkerRole::Log, logConfig));
 	logConfig.preopenedLog = true;
 	auto fdPolicy = BuildOpenBSDPolicy (OpenBSDWorkerRole::Log, logConfig);
 	assert (fdPolicy.has_value ());
 	assert (!fdPolicy->HasPersistentWrite ());
-	assert (fdPolicy->unveil.size () == 1);
-	assert (fdPolicy->unveil[0].path == "/etc/localtime");
+	assert (!fdPolicy->HasLocalIpc ());
+	assert (fdPolicy->pledge == "stdio");
+	assert (fdPolicy->unveil.empty ());
+	// Match LogWorker's formatting after pledge. Use a named zone so
+	// reading the system localtime file alone cannot satisfy the probe.
+	ExpectCleanExit ([&] () -> int
+	{
+		if (!ApplyOpenBSDPolicy (*fdPolicy)) return 2;
+		if (setenv ("TZ", "America/New_York", 1) != 0) return 3;
+		tzset ();
+		const std::time_t epoch = 0;
+		std::tm local { };
+		char stamp[32] { };
+		if (!localtime_r (&epoch, &local)) return 4;
+		if (!std::strftime (stamp, sizeof (stamp), "%Y-%m-%d %H:%M:%S", &local)) return 5;
+		return std::string_view (stamp) == "1969-12-31 19:00:00" ? 0 : 6;
+	});
 
 	// The worker's stdio is pinned to /dev/null, so the former foreground
 	// stdout policy is refused instead of silently discarding records.
@@ -608,6 +640,10 @@ void TestStorageRootPathIdentity ()
 	assert (!VerifyOpenBSDStorageRootPath (fd, "/").has_value ());
 	assert (!VerifyOpenBSDStorageRootPath (fd, "relative").has_value ());
 	assert (!VerifyOpenBSDStorageRootPath (fd, directory + "/").has_value ());
+	assert (!VerifyOpenBSDStorageRootPath (fd, directory + "/."));
+	assert (!VerifyOpenBSDStorageRootPath (fd, directory + std::string ("\0extra", 6)));
+	assert (!OpenPreopenedDirectory ("/"));
+	assert (!OpenPreopenedDirectory (directory + "/.."));
 	// A permission downgrade on the same inode is still refused.
 	assert (chmod (directory.c_str (), 0777) == 0);
 	assert (!VerifyOpenBSDStorageRootPath (fd, directory).has_value ());
@@ -616,6 +652,15 @@ void TestStorageRootPathIdentity ()
 	// A final symlink cannot substitute for the verified directory.
 	assert (symlink (directory.c_str (), link.c_str ()) == 0);
 	assert (!VerifyOpenBSDStorageRootPath (fd, link).has_value ());
+	// A symlink in an ancestor must also fail when the leaf is genuine.
+	const auto child = directory + "/child";
+	assert (mkdir (child.c_str (), 0700) == 0);
+	const auto childFd = OpenPreopenedDirectory (child);
+	assert (childFd && VerifyOpenBSDStorageRootPath (*childFd, child));
+	assert (!VerifyOpenBSDStorageRootPath (*childFd, link + "/child"));
+	assert (!OpenPreopenedDirectory (link + "/child"));
+	close (*childFd);
+	assert (rmdir (child.c_str ()) == 0);
 	assert (unlink (link.c_str ()) == 0);
 	// Replacing the pathname with a different directory breaks identity.
 	assert (rename (directory.c_str (), moved.c_str ()) == 0);
@@ -645,16 +690,17 @@ void TestStorageCannotFork ()
 
 void TestNetworkCannotWritePersistentFile ()
 {
+	char pattern[] = "/tmp/openi2pd-privsep-network-write-XXXXXX";
+	const int original = mkstemp (pattern);
+	assert (original >= 0);
+	close (original);
 	ExpectPledgeViolation (OpenBSDWorkerRole::Network,
-		[]
+		[&]
 		{
-			const int fd = open ("/tmp/openi2pd-privsep-network-write", O_WRONLY | O_CREAT | O_TRUNC, 0600);
-			if (fd >= 0)
-			{
-				close (fd);
-				unlink ("/tmp/openi2pd-privsep-network-write");
-			}
+			const int fd = open (pattern, O_WRONLY | O_NOFOLLOW);
+			if (fd >= 0) close (fd);
 		});
+	assert (unlink (pattern) == 0);
 }
 
 /*
@@ -684,14 +730,47 @@ void TestSupervisorCannotReopenUnveil ()
 /* After the explicit lock, a second unveil call is EPERM. */
 void TestUnveilLockIsFinal ()
 {
-	OpenBSDPolicy policy;
-	policy.useUnveil = true;
-	policy.usePledge = true;
-	policy.pledge = "stdio unveil";
-	policy.unveil.push_back ({ "/tmp", "r" });
-	ExpectPolicyExit (policy,
+	// A malformed later rule must fail before an earlier rule can
+	// irreversibly narrow this child. Widening /tmp would then fail.
+	ExpectCleanExit ([] () -> int
+	{
+		OpenBSDPolicy malformed;
+		malformed.role = OpenBSDWorkerRole::Storage;
+		malformed.unveil = { { "/tmp", "r" } };
+		malformed.pledge = "   ";
+		if (ApplyOpenBSDPolicy (malformed)) return 3;
+		malformed.pledge = "stdio rpath wpath cpath";
+		malformed.unveil = { { "/tmp", "r" }, { "/etc", "x" } };
+		if (ApplyOpenBSDPolicy (malformed)) return 4;
+		malformed.unveil.back ().permissions = std::string ("r\0w", 3);
+		if (ApplyOpenBSDPolicy (malformed)) return 5;
+		malformed.unveil.pop_back ();
+		malformed.usePledge = false;
+		if (ApplyOpenBSDPolicy (malformed)) return 6;
+		malformed.usePledge = true;
+		malformed.useUnveil = false;
+		if (ApplyOpenBSDPolicy (malformed)) return 7;
+		malformed.useUnveil = true;
+		for (const auto * extra : { "inet", "unix", "recvfd", "proc", "exec", "error", "unveil" })
+		{
+			malformed.pledge = std::string ("stdio rpath wpath cpath ") + extra;
+			if (ApplyOpenBSDPolicy (malformed)) return 8;
+		}
+		malformed.role = OpenBSDWorkerRole::Log;
+		malformed.pledge = "stdio";
+		if (ApplyOpenBSDPolicy (malformed)) return 9;
+		malformed.unveil.clear ();
+		malformed.pledge = "stdio unix";
+		if (ApplyOpenBSDPolicy (malformed)) return 10;
+		return unveil ("/tmp", "rwc") == 0 ? 0 : 11;
+	});
+
+	// Exercise the kernel lock independently. No worker role may
+	// retain the unveil promise just to make a probe recoverable.
+	ExpectCleanExit (
 		[] () -> int
 		{
+			if (unveil ("/tmp", "r") != 0 || unveil (nullptr, nullptr) != 0) return 2;
 			if (unveil ("/etc", "r") == 0) return 3;
 			if (errno != EPERM) return 4;
 			return 0;
@@ -723,7 +802,9 @@ int main (int argc, char * argv[])
 	TestStorageRootPathIdentity ();
 	TestPreopenedSocketValidation ();
 	TestStorageCannotUseExternalNetwork ();
+	ExpectPledgeViolation (OpenBSDWorkerRole::Storage, [] { (void)socket (AF_UNIX, SOCK_DGRAM, 0); });
 	TestStorageCannotFork ();
+	ExpectPledgeViolation (OpenBSDWorkerRole::Log, [] { (void)socket (AF_UNIX, SOCK_DGRAM, 0); });
 	TestNetworkCannotWritePersistentFile ();
 	TestSupervisorCannotExec ();
 	TestSupervisorCannotReopenUnveil ();

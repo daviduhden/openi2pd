@@ -421,6 +421,143 @@ void TestRarestWithinPriority ()
 	assert (!torrent->SelectNextBlockToRequest (peer, true));
 }
 
+void TestPartialPieceSelection ()
+{
+	constexpr size_t size = 4 * REQUEST_BLOCK_SIZE;
+	auto torrent = Torrent::CreateV1 (
+		"partial", { { "a", size }, { "b", size } }, size, std::vector<Torrent::InfoHash> (2));
+	assert (torrent && torrent->SetFilePriorities ({ 1, 1 }));
+	auto peer = std::make_shared<PeerConnection> (nullptr, nullptr, torrent);
+	Access::Prepare (*peer, false, [] (std::span<const uint8_t>) { });
+	auto & fresh = torrent->GetPiece (0);
+	auto & partial = torrent->GetPiece (1);
+	fresh.SetNumPeers (2);
+	partial.SetNumPeers (2);
+	const auto first = partial.AcquireBlockRequest ();
+	const auto second = partial.AcquireBlockRequest ();
+	assert (first && second && partial.ShareBlockRequest (first->offset, first->length, first->epoch));
+	const auto reserved = partial.GetRequestRank (false);
+	assert (reserved && !reserved->partial && !partial.GetRequestRank (true));
+
+	std::array<uint8_t, REQUEST_BLOCK_SIZE> bytes { };
+	bool shared = false;
+	assert (partial.BlockReceived (bytes.data (), bytes.size (), first->offset, first->epoch, shared) && shared);
+	partial.ReleaseBlock (first->offset, first->epoch); // late sibling
+	assert (partial.IsRequested () && !partial.GetRequestRank (true));
+	const auto active = partial.GetRequestRank (false);
+	assert (active && active->partial);
+	const auto expect = [&] (uint32_t index, size_t offset, bool skipRequested = true)
+	{
+		const auto lease = torrent->SelectNextBlockToRequest (peer, skipRequested);
+		assert (lease && lease->index == index && lease->offset == offset);
+		torrent->GetPiece (static_cast<int> (index)).ReleaseBlock (lease->offset, lease->epoch);
+	};
+	expect (0, 0); // another block is still held
+	expect (1, 2 * REQUEST_BLOCK_SIZE, false);
+	assert (partial.BlockReceived (bytes.data (), bytes.size (), second->offset, second->epoch, shared) && !shared);
+	assert (!partial.IsRequested () && !partial.IsVerified () && !partial.IncludeInBitfield (BitfieldUse::Advertise));
+	expect (1, 2 * REQUEST_BLOCK_SIZE);
+
+	// Priority and rarity outrank progress. Releasing a reservation
+	// leaves the original applied blocks eligible for another peer.
+	fresh.SetNumPeers (1);
+	expect (0, 0);
+	{
+		// The rarest piece needs new credit. Fall back to the partial
+		// piece, which already owns its reservation.
+		DownloadPieceCredit busy;
+		assert (busy.Reserve (MAX_PIECE_LENGTH - DownloadPieceCredit::Used ()));
+		expect (1, 2 * REQUEST_BLOCK_SIZE);
+	}
+	expect (0, 0);
+	fresh.SetNumPeers (3);
+	assert (torrent->SetFilePriorities ({ 2, 1 }));
+	expect (0, 0);
+	{
+		// Changing priorities cannot make an earlier reservation
+		// impossible to finish when no new piece fits.
+		DownloadPieceCredit busy;
+		assert (busy.Reserve (MAX_PIECE_LENGTH - DownloadPieceCredit::Used ()));
+		expect (1, 2 * REQUEST_BLOCK_SIZE);
+	}
+	expect (0, 0);
+	assert (torrent->SetFilePriorities ({ 1, 1 }));
+	fresh.SetNumPeers (2);
+	expect (1, 2 * REQUEST_BLOCK_SIZE);
+	Access::Sequential (*torrent);
+	expect (0, 0);
+
+	partial.ClearAllRequests ();
+	const auto reset = partial.GetRequestRank (true);
+	assert (reset && !reset->partial && !partial.HasBlock (0) && reset->epoch != active->epoch);
+	assert (!partial.AcquireBlockRequest (active->epoch) && !partial.IsRequested ());
+	const auto next = partial.AcquireBlockRequest (reset->epoch);
+	assert (next && next->epoch != first->epoch && next->offset == 0);
+	partial.ReleaseBlock (first->offset, first->epoch);
+	assert (!partial.BlockReceived (bytes.data (), bytes.size (), first->offset, first->epoch, shared));
+	assert (partial.IsRequested () && !partial.GetRequestRank (true));
+	assert (partial.ShareBlockRequest (next->offset, next->length, next->epoch));
+	partial.ReleaseBlock (next->offset, next->epoch);
+	assert (partial.IsRequested ());
+	partial.ReleaseBlock (next->offset, next->epoch);
+	assert (!partial.IsRequested ());
+	partial.Complete (true);
+	assert (!partial.GetRequestRank (false));
+}
+
+void TestActivePiecePreference ()
+{
+	constexpr size_t size = 4 * REQUEST_BLOCK_SIZE;
+	auto torrent = Torrent::CreateV1 (
+		"active", { { "a", size }, { "b", size } }, size, std::vector<Torrent::InfoHash> (2));
+	assert (torrent && torrent->SetFilePriorities ({ 1, 1 }));
+	torrent->SetStopped (false);
+	auto peer = std::make_shared<PeerConnection> (nullptr, nullptr, torrent);
+	Access::Prepare (*peer, true, [] (std::span<const uint8_t>) { });
+	Access::SetMaxRequests (*peer, 1);
+	auto & first = torrent->GetPiece (0);
+	auto & other = torrent->GetPiece (1);
+	const auto start = [&]
+	{
+		first.SetNumPeers (1);
+		other.SetNumPeers (2);
+		assert (Access::Refill (*peer) && Access::RequestedPiece (*peer) == 0);
+		first.SetNumPeers (3);
+	};
+	const auto expect = [&] (uint32_t index, size_t offset)
+	{
+		const auto lease = torrent->SelectNextBlockToRequest (peer);
+		assert (lease && lease->index == index && lease->offset == offset);
+		torrent->GetPiece (static_cast<int> (index)).ReleaseBlock (lease->offset, lease->epoch);
+	};
+	start ();
+	expect (0, REQUEST_BLOCK_SIZE); // continue our live pipeline
+	Access::Reject (*peer, REQUEST_BLOCK_SIZE);
+	assert (!first.IsRequested () && !Access::Count (*peer));
+	expect (1, 0); // a rejection leaves no activity at the old index
+
+	const std::vector<uint8_t> bytes (REQUEST_BLOCK_SIZE);
+	// Another connection can start this piece in the same epoch.
+	// Its progress still comes after rarity for the rejecting peer.
+	const auto foreign = first.AcquireBlockRequest ();
+	assert (foreign && first.BlockReceived (bytes.data (), bytes.size (), foreign->offset));
+	expect (1, 0);
+	first.Reset ();
+	start ();
+	Access::Deliver (*peer, 0, 0, bytes);
+	assert (!first.IsRequested () && first.HasBlock (0));
+	expect (0, REQUEST_BLOCK_SIZE);
+	assert (torrent->SetFilePriorities ({ 1, 2 }));
+	expect (1, 0);
+	assert (torrent->SetFilePriorities ({ 1, 1 }));
+	// Another peer starts the same piece after a reset. Its partial
+	// data cannot restore the first connection's preference.
+	first.Reset ();
+	const auto next = first.AcquireBlockRequest ();
+	assert (next && first.BlockReceived (bytes.data (), bytes.size (), next->offset));
+	expect (1, 0);
+}
+
 void TestSequentialWindow ()
 {
 	Fixture fixture (false, MIN_PIECE_LENGTH * 33);
@@ -1003,6 +1140,8 @@ int main ()
 	TestEndGameRetirement ();
 	TestEndGameCancelFailure ();
 	TestRarestWithinPriority ();
+	TestPartialPieceSelection ();
+	TestActivePiecePreference ();
 	TestSequentialWindow ();
 	TestEndGameThreshold ();
 	TestPipelineControllerThresholds ();

@@ -190,12 +190,12 @@ void TestLogTextSanitization ()
 }
 
 /*
- * The sanitizer matrix: UTF-8 awareness, C1 neutralisation and the
+ * The sanitizer matrix: UTF-8 awareness, C1 neutralization and the
  * bound.
  */
 void TestLogSanitizerMatrix ()
 {
-	// C0 controls other than tab, DEL and NUL are neutralised one for one.
+	// C0 controls other than tab, DEL and NUL are neutralized one for one.
 	std::string controls = "a\tb\nc\rd";
 	controls.push_back ('\x1b');
 	controls.push_back ('\x7f');
@@ -255,6 +255,14 @@ void TestLogSanitizerMatrix ()
 	assert (straddled.ends_with (LOG_TRUNCATION_MARKER));
 	assert (straddled.find (static_cast<char> ('\xC3')) == std::string::npos);
 
+	// Reserve space for the marker only on overflow. When inserting
+	// the marker, rewind past an entire scalar at the new boundary.
+	const auto exact = std::string (MAX_TEXT_SIZE - 2, 'x') + "\xC3\xA9";
+	assert (SanitizeLogText (exact) == exact);
+	const std::string prefix (MAX_TEXT_SIZE - LOG_TRUNCATION_MARKER.size () - 1, 'x');
+	const auto clipped = SanitizeLogText (prefix + "\xC3\xA9" + std::string (32, 'y'));
+	assert (clipped == prefix + std::string (LOG_TRUNCATION_MARKER));
+
 	// Short text is never marked.
 	assert (SanitizeLogText ("short").find (LOG_TRUNCATION_MARKER) == std::string::npos);
 }
@@ -270,9 +278,31 @@ void TestLogRedaction ()
 	assert (RedactLogSecrets ("Password:Hunter2") == "Password:<redacted>");
 	assert (RedactLogSecrets ("TOKEN=abc") == "TOKEN=<redacted>");
 	assert (RedactLogSecrets ("secret=\"a b\"") == "secret=<redacted>");
+	assert (RedactLogSecrets (R"({"Token": "a\" b", "id": 7})") == R"({"Token": <redacted>, "id": 7})");
+	assert (RedactLogSecrets (R"('secret'='a\' b' next=1)") == "'secret'=<redacted> next=1");
+	assert (RedactLogSecrets (R"("password"="a\\" next=1)") == R"("password"=<redacted> next=1)");
+	assert (RedactLogSecrets (R"(token="a\" without closing quote)") == "token=<redacted>");
 	assert (RedactLogSecrets ("privateKey: abc123;next=1") == "privateKey: <redacted>;next=1");
 	assert (RedactLogSecrets ("private key=abc") == "private key=<redacted>");
+	assert (RedactLogSecrets ("private_key=abc api-key=def") == "private_key=<redacted> api-key=<redacted>");
+	assert (RedactLogSecrets ("Authorization: Bearer synthetic") == "Authorization: <redacted>");
+	assert (RedactLogSecrets ("Set-Cookie: id=a; second=b") == "Set-Cookie: <redacted>");
+	assert (SanitizeLogText ("safe\xE2\x80\xA8" "next") == "safe next");
 	assert (RedactLogSecrets ("passphrase=topsecret rest") == "passphrase=<redacted> rest");
+	assert (RedactLogSecrets (R"({"auth_token":"first", "id":1})") == R"({"auth_token":<redacted>, "id":1})");
+	assert (RedactLogSecrets (R"({"Proxy-Authorization":"Basic first", "id":1})")
+		== R"({"Proxy-Authorization":<redacted>)");
+	assert (RedactLogSecrets (R"(token=one\ two left=1)") == "token=<redacted> left=1");
+	assert (RedactLogSecrets (R"(token="one"suffix item=1)") == "token=<redacted> item=1");
+	assert (RedactLogSecrets (R"(secret=["first","second"] item=1)") == "secret=<redacted>");
+	assert (RedactLogSecrets (R"(secret={"nested":"first"} item=1)") == "secret=<redacted>");
+	assert (RedactLogSecrets ("password=first\r\nitem=1") == "password=<redacted>\r\nitem=1");
+	assert (RedactLogSecrets ("apiKey=a accessToken=b refreshToken=c psk=d passwd=e")
+		== "apiKey=<redacted> accessToken=<redacted> refreshToken=<redacted> psk=<redacted> passwd=<redacted>");
+	assert (SanitizeLogText (RedactLogSecrets ("psk\xC2\x9B=\xEF\xBB\xBF value")) == "psk =  <redacted>");
+	assert (SanitizeLogText (RedactLogSecrets ("psk=\xFF value")) == "psk=? <redacted>");
+	const auto cut = RedactLogSecrets ("password=" + std::string (MAX_TEXT_SIZE * 2, 'x'));
+	assert (cut == "password=<redacted>...[truncated]" && RedactLogSecrets (cut) == cut);
 
 	// Non-secret text is never touched.
 	for (const std::string_view plain : { "user=david tokens=5 passwordless=1", "path=/var/lib/i2pd/router.info",
@@ -303,6 +333,7 @@ void TestLogRedaction ()
 	assert (redactions == MAX_LOG_REDACTIONS);
 	assert (capped.find ("token=x") == std::string::npos);
 	assert (capped.ends_with (LOG_TRUNCATION_MARKER));
+	assert (RedactLogSecrets (capped) == capped);
 }
 
 /*
@@ -311,6 +342,11 @@ void TestLogRedaction ()
  */
 void TestLogSinkBudget ()
 {
+	const std::string maximumPath (MAX_PATH_SIZE - 5, 'x');
+	assert (IsValidRotatingLog (false, maximumPath));
+	assert (!IsValidRotatingLog (false, maximumPath + "x"));
+	assert (!IsValidRotatingLog (false, ""));
+	assert (!IsValidRotatingLog (true, maximumPath));
 	assert (MAX_LOG_SINK_BYTES == 64u * 1024u * 1024u);
 	assert (FitsLogSinkBudget (0, 10, 100));
 	assert (FitsLogSinkBudget (90, 10, 100));
@@ -398,6 +434,195 @@ void TestBoundedChildStop ()
 	}
 }
 
+void TestLogWireRedaction ()
+{
+	const std::string exact (MAX_TEXT_SIZE, 'x');
+	auto pair = Channel::CreatePair ();
+	assert (pair);
+	LogSink sink (std::move (pair->first));
+	std::thread peer ([&]
+	{
+		auto configure = pair->second.Receive (2000);
+		assert (configure && *configure && (**configure).type == MessageType::ConfigureLog);
+		auto ping = pair->second.Receive (2000);
+		assert (ping && *ping && (**ping).type == MessageType::Ping);
+		assert (pair->second.Send ({ MessageType::Pong, (**ping).requestId, { } }));
+		auto record = pair->second.Receive (2000);
+		assert (record && *record && (**record).type == MessageType::LogRecord);
+		auto decoded = DecodeLogRecord ((**record).payload);
+		assert (decoded && std::get<2> (*decoded) == R"({"Token": <redacted>} next)");
+		for (const auto & expected : { exact, std::string ("password=<redacted>...[truncated]") })
+		{
+			auto next = pair->second.Receive (2000);
+			assert (next && *next && (**next).type == MessageType::LogRecord && !(**next).requestId);
+			auto parsed = DecodeLogRecord ((**next).payload);
+			assert (parsed && std::get<2> (*parsed) == expected);
+		}
+		auto stop = pair->second.Receive (2000);
+		assert (stop && *stop && (**stop).type == MessageType::Shutdown);
+	});
+	assert (sink.ConfigureProxy (true, "", "test"));
+	assert (!sink.Write (6, 1, "invalid level"));
+	assert (sink.Write (4, 1, R"({"Token": "a\" b"})" "\nnext") == 3);
+	assert (sink.Write (4, 2, exact) == 3);
+	assert (sink.Write (4, 3, "password=" + exact) == 3);
+	assert (sink.Shutdown () && sink.Shutdown ());
+	peer.join ();
+	assert (!sink.Write (4, 4, "closed"));
+	assert (!sink.IsOpen () && sink.IsShutdown () && sink.DroppedCount () == 2 && !sink.GetWorkerDroppedCount ());
+}
+
+void TestLogReplacement ()
+{
+	auto original = Channel::CreatePair ();
+	auto candidate = Channel::CreatePair ();
+	assert (original && candidate);
+	LogSink sink (std::move (original->first));
+	auto probe = [] (Channel & peer)
+	{
+		const auto setup = peer.Receive (3000);
+		assert (setup && *setup && (**setup).type == MessageType::ConfigureLog);
+		const auto ping = peer.Receive (3000);
+		assert (ping && *ping && (**ping).type == MessageType::Ping);
+		return (**ping).requestId;
+	};
+	auto configure = std::async (std::launch::async, [&] { return sink.ConfigureProxy (true, "", "test"); });
+	const auto firstId = probe (original->second);
+	assert (original->second.Send ({ MessageType::Pong, firstId, { } }));
+	assert (configure.get ());
+
+	// A send-only record must not cross the replacement handshake.
+	// Status and drop counters stay readable while Pong is outstanding.
+	auto replacing = std::async (std::launch::async, [&] { return sink.ReattachProxy (std::move (candidate->first)); });
+	const auto secondId = probe (candidate->second);
+	assert (secondId > firstId && sink.IsOpen ());
+	assert (!sink.Write (4, 1, "during replacement"));
+	assert (sink.DroppedCount () == 1 && !sink.GetWorkerDroppedCount ());
+	auto pending = original->second.Receive (0);
+	assert (pending && !*pending);
+	assert (candidate->second.Send ({ MessageType::Pong, secondId, { } }));
+	assert (replacing.get ());
+	assert (sink.Write (4, 2, "current") == 3);
+	auto record = candidate->second.Receive (3000);
+	assert (record && *record && (**record).type == MessageType::LogRecord);
+	const auto parsed = DecodeLogRecord ((**record).payload);
+	assert (parsed && std::get<2> (*parsed) == "current");
+	assert (sink.Shutdown ());
+}
+
+void TestDeliveryReceipts (const std::string & directory)
+{
+	auto pair = Channel::CreatePair ();
+	assert (pair);
+	LogSink sink (std::move (pair->first));
+	std::thread peer ([&]
+		{
+			const auto setup = pair->second.Receive (3000);
+			assert (setup && *setup && (**setup).type == MessageType::ConfigureRotatingLog);
+			const auto ping = pair->second.Receive (3000);
+			assert (ping && *ping && (**ping).type == MessageType::Ping);
+			auto last = (**ping).requestId;
+			assert (pair->second.Send ({ MessageType::Pong, last, { } }));
+			for (const char slot : { '\0', '\1', '\2' })
+			{
+				const auto record = pair->second.Receive (3000);
+				assert (record && *record && (**record).type == MessageType::LogRecord);
+				assert ((**record).requestId > last);
+				const auto id = slot == 2 ? last : (**record).requestId;
+				assert (pair->second.Send ({ MessageType::LogDelivery, id, std::string (1, slot) }));
+				last = (**record).requestId;
+			}
+			// A stale receipt leaves delivery uncertain. The sender must
+			// withdraw this channel without replaying the record.
+			assert (!pair->second.Receive (3000));
+		});
+	assert (sink.ConfigureProxy (false, directory + "/unused.log", "test", true));
+	assert (!sink.Write (4, 1, "capacity") && sink.IsOpen ());
+	assert (sink.Write (4, 2, "confirmed") == 1);
+	assert (!sink.Write (4, 3, "uncertain") && !sink.IsOpen ());
+	assert (sink.DroppedCount () == 2 && sink.GetWorkerDroppedCount () == 2);
+	peer.join ();
+}
+
+void TestLogSetupRefusals (const std::string & directory)
+{
+	const auto file = directory + "/private.log";
+	struct stat info { };
+	for (const auto tag : { "line\nsuffix", "token=synthetic", "bad\xFF" })
+	{
+		auto pair = Channel::CreatePair ();
+		assert (pair);
+		LogSink sink (std::move (pair->first));
+		assert (!sink.Configure (false, file, tag) && !sink.IsOpen ());
+		RunScenario ([&] (Channel & channel)
+			{
+				assert (channel.Send ({ MessageType::ConfigureLog, 1, LogConfig (false, file, tag) }));
+				assert (!channel.Receive (3000));
+			}, 1);
+		assert (lstat (file.c_str (), &info) == -1 && errno == ENOENT);
+	}
+
+	const auto alias = directory + "/alias";
+	const auto redirected = alias + "/private.log";
+	assert (symlink (directory.c_str (), alias.c_str ()) == 0);
+	auto pair = Channel::CreatePair ();
+	assert (pair);
+	LogSink sink (std::move (pair->first));
+	assert (!sink.Configure (false, redirected, "test"));
+	for (const auto type : { MessageType::ConfigureLog, MessageType::ConfigureRotatingLog })
+		RunScenario ([&] (Channel & channel)
+			{
+				assert (channel.Send ({ type, 1, LogConfig (false, redirected, "test") }));
+				assert (!channel.Receive (3000));
+			}, 1);
+	assert (lstat (file.c_str (), &info) == -1 && errno == ENOENT);
+	assert (lstat ((file + ".next").c_str (), &info) == -1 && errno == ENOENT);
+
+	// The supplied descriptor points to the exact inode reached through
+	// the alias. Reject the path before changing that inode's mode.
+	const int fd = OpenLogDescriptor (file);
+	assert (fchmod (fd, 0640) == 0);
+	RunScenario ([&] (Channel & channel)
+		{
+			assert (channel.SendWithFd ({ MessageType::ConfigureLogFd, 1, LogConfig (false, redirected, "test") }, fd));
+			assert (!channel.Receive (3000));
+		}, 1);
+	assert (fstat (fd, &info) == 0 && (info.st_mode & 0777) == 0640 && info.st_size == 0);
+	close (fd);
+	assert (unlink (alias.c_str ()) == 0);
+
+	// Refuse a hard link before transferring any writable authority.
+	assert (link (file.c_str (), alias.c_str ()) == 0);
+	auto direct = Channel::CreatePair ();
+	assert (direct);
+	LogSink linked (std::move (direct->first));
+	assert (!linked.Configure (false, alias, "test"));
+	assert (!direct->second.ReceiveWithFd (3000));
+	assert (lstat (file.c_str (), &info) == 0 && (info.st_mode & 0777) == 0640 && info.st_size == 0);
+	assert (unlink (alias.c_str ()) == 0 && unlink (file.c_str ()) == 0);
+}
+
+void TestRetainedDescriptor (const std::string & directory)
+{
+	const auto file = directory + "/retained.log";
+	const auto alias = file + ".alias";
+	const int fd = OpenLogDescriptor (file);
+	RunScenario ([&] (Channel & channel)
+		{
+			assert (channel.SendWithFd ({ MessageType::ConfigureLogFd, 1, LogConfig (false, file, "test") }, fd));
+			assert (channel.Send ({ MessageType::Ping, 2, { } }));
+			const auto ready = channel.Receive (3000);
+			assert (ready && *ready && (**ready).type == MessageType::Pong && (**ready).requestId == 2);
+			assert (link (file.c_str (), alias.c_str ()) == 0);
+			assert (channel.Send ({ MessageType::LogRecord, 3, EncodeLogRecord (4, 1, "unsafe") }));
+			assert (channel.Send ({ MessageType::Shutdown, 4, { } }));
+		}, 0);
+	struct stat info { };
+	assert (fstat (fd, &info) == 0 && info.st_nlink == 2 && info.st_size == 0);
+	close (fd);
+	assert (unlink (alias.c_str ()) == 0 && unlink (file.c_str ()) == 0);
+}
+
 void TestLostWaitAuthority ()
 {
 	// ECHILD on a positive PID is loss of wait authority, not exit proof.
@@ -443,6 +668,11 @@ int main ()
 	char dirTemplate[] = "/tmp/i2pd-privsep-log-XXXXXX";
 	char * dir = mkdtemp (dirTemplate);
 	assert (dir);
+	TestLogWireRedaction ();
+	TestLogReplacement ();
+	TestDeliveryReceipts (dir);
+	TestLogSetupRefusals (dir);
+	TestRetainedDescriptor (dir);
 
 	// Baseline: configure, record, clean shutdown, file mode 0600.
 	{
@@ -498,7 +728,18 @@ int main ()
 		unlink (path.c_str ());
 	}
 
-	// A record before configuration is a protocol error.
+	// A new sink owns a channel but must not publish a record before
+	// configuration. The raw worker independently rejects early records.
+	{
+		auto pair = Channel::CreatePair ();
+		assert (pair);
+		LogSink sink (std::move (pair->first));
+		assert (!sink.IsOpen ());
+		assert (sink.Write (4, 1, "before readiness") == 0);
+		assert (sink.GetWorkerDroppedCount () == 1);
+		auto pending = pair->second.Receive (0);
+		assert (pending && !*pending);
+	}
 	{
 		const std::string path = std::string (dir) + "/early.log";
 		RunScenario (
@@ -511,21 +752,32 @@ int main ()
 		unlink (path.c_str ());
 	}
 
-	// Configuration is accepted exactly once.
+	// A duplicate cannot change the sink. Observe the correlated refusal
+	// and delivery through the original descriptor before a clean stop.
 	{
 		const std::string path = std::string (dir) + "/duplicate.log";
+		const auto replacement = path + ".replacement";
 		RunScenario (
-			[&path] (Channel & channel)
+			[&] (Channel & channel)
 			{
 				const Message configure { MessageType::ConfigureLog, 1, LogConfig (false, path, "test") };
 				assert (channel.Send (configure).has_value ());
-				// Wait until the worker has opened the file, which proves the first
-				// configuration was processed before the duplicate is sent.
-				assert (WaitForFile (path, 1000));
-				assert (channel.Send (configure).has_value ());
+				assert (channel.Send ({ MessageType::Ping, 2, { } }));
+				const auto ready = channel.Receive (3000);
+				assert (ready && *ready && (**ready).type == MessageType::Pong && (**ready).requestId == 2);
+				assert (channel.Send ({ MessageType::ConfigureLog, 3, LogConfig (false, replacement, "test") }));
+				const auto refusal = channel.Receive (3000);
+				assert (refusal && *refusal && IsCorrelatedError (**refusal, MessageType::ConfigureLog, 3));
+				const auto error = DecodeError ((**refusal).payload);
+				assert (error && std::get<1> (*error) == ErrorCode::BadField);
+				assert (channel.Send ({ MessageType::LogRecord, 4, EncodeLogRecord (4, 1, "original sink") }));
+				assert (channel.Send ({ MessageType::Shutdown, 5, { } }));
 			},
-			1);
-		unlink (path.c_str ());
+			0);
+		assert (ReadFile (path).find ("original sink") != std::string::npos);
+		struct stat info { };
+		assert (lstat (replacement.c_str (), &info) == -1 && errno == ENOENT);
+		assert (unlink (path.c_str ()) == 0);
 	}
 
 	// Malformed record payloads are rejected.
@@ -610,6 +862,33 @@ int main ()
 				close (fd);
 			},
 			1);
+	}
+
+	// A regular file with the correct pathname is insufficient. Descriptor
+	// passing shares the open file description, so an invalid mode must
+	// fail before fdopen can enable append or fchmod can alter the file.
+	for (const int mode : { O_RDONLY, O_WRONLY, O_RDWR | O_APPEND })
+	{
+		const std::string path = std::string (dir) + "/wrong-mode.log";
+		const int fd = open (path.c_str (), mode | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+		assert (fd >= 0);
+		assert (fchmod (fd, 0640) == 0);
+		const int originalFlags = fcntl (fd, F_GETFL);
+		assert (originalFlags >= 0);
+		RunScenario (
+			[&path, fd] (Channel & channel)
+			{
+				assert (channel.SendWithFd ({ MessageType::ConfigureLogFd, 1, LogConfig (false, path, "test") }, fd));
+				// A successful configure would wait for the next request.
+				// The invalid descriptor must instead cause immediate EOF.
+				assert (!channel.Receive (3000));
+			},
+			1);
+		struct stat info { };
+		assert (fstat (fd, &info) == 0 && (info.st_mode & 0777) == 0640 && info.st_size == 0);
+		assert (fcntl (fd, F_GETFL) == originalFlags);
+		close (fd);
+		assert (unlink (path.c_str ()) == 0);
 	}
 
 	// Out-of-range levels are rejected by the worker.
@@ -697,6 +976,20 @@ int main ()
 			1);
 	}
 
+	// The direct sender must validate before creating a file, even when
+	// the malformed field is the tag and the path itself is valid.
+	for (const bool invalidPath : { true, false })
+	{
+		const auto target = std::string (dir) + "/rejected-before-open.log";
+		const std::string suffix ("\0ignored", 8);
+		auto pair = Channel::CreatePair ();
+		assert (pair);
+		LogSink sink (std::move (pair->first));
+		assert (!sink.Configure (false, invalidPath ? target + suffix : target, invalidPath ? "test" : "test" + suffix));
+		struct stat info { };
+		assert (lstat (target.c_str (), &info) == -1 && errno == ENOENT);
+	}
+
 	// Control messages are safe before configuration: Ping gets a Pong and
 	// Shutdown before Configure is a clean exit rather than a protocol
 	// error.
@@ -781,6 +1074,11 @@ int main ()
 			if (descriptorsBeforeConfigure >= 0) assert (CountOpenFds () == descriptorsBeforeConfigure);
 #endif
 			assert (!sink.Configure (false, path, "test").has_value ()); // once
+			{
+				auto wrong = Channel::CreatePair ();
+				assert (wrong && !sink.ReattachProxy (std::move (wrong->first)));
+			}
+			assert (sink.IsOpen ());
 			sink.Write (4, 1, "first worker");
 			assert (WaitForContent (path, "first worker", 1000));
 
@@ -821,7 +1119,7 @@ int main ()
 		unlink (path.c_str ());
 	}
 
-	// Redaction and C1 neutralisation happen before a record reaches the
+	// Redaction and C1 neutralization happen before a record reaches the
 	// sink. A secret value must never be written, and the C1 CSI byte must
 	// not reach the file or a terminal that later displays it.
 	{
@@ -847,6 +1145,27 @@ int main ()
 		assert (contents.find (static_cast<char> ('\x9b')) == std::string::npos);
 		assert (CountChar (contents, '\n') == 1);
 		unlink (path.c_str ());
+	}
+
+	// OpenBSD configures the standby before the active worker appends.
+	// Simulate reaching the cap between configuration and promotion.
+	{
+		const std::string path = std::string (dir) + "/standby.log";
+		RunScenario (
+			[&path] (Channel & channel)
+			{
+				assert (channel.Send ({ MessageType::ConfigureLog, 1, LogConfig (false, path, "test") }));
+				assert (channel.Send ({ MessageType::Ping, 2, { } }));
+				const auto ready = channel.Receive (3000);
+				assert (ready && *ready && (**ready).type == MessageType::Pong && (**ready).requestId == 2);
+				assert (truncate (path.c_str (), static_cast<off_t> (MAX_LOG_SINK_BYTES)) == 0);
+				assert (channel.Send ({ MessageType::LogRecord, 3, EncodeLogRecord (4, 1, "standby") }));
+				assert (channel.Send ({ MessageType::Shutdown, 4, { } }));
+			},
+			0);
+		struct stat info { };
+		assert (stat (path.c_str (), &info) == 0 && static_cast<uint64_t> (info.st_size) == MAX_LOG_SINK_BYTES);
+		assert (unlink (path.c_str ()) == 0);
 	}
 
 	// The file sink stops appending at its byte budget. The test presents
@@ -935,7 +1254,9 @@ int main ()
 
 	// The proxy path is what the supervisor uses: the sink never opens the
 	// log path locally, the worker opens it itself, and a replacement
-	// worker is attached with ReattachProxy.
+	// worker is attached with ReattachProxy. Keep that authority and
+	// the acknowledged slot behavior unchanged across replacement.
+	for (const bool rotate : { false, true })
 	{
 		const std::string path = std::string (dir) + "/proxy.log";
 		auto first = Channel::CreatePair ();
@@ -951,10 +1272,24 @@ int main ()
 
 		{
 			LogSink sink (std::move (first->first));
-			assert (sink.ConfigureProxy (false, path, "test").has_value ());
+			assert (sink.ConfigureProxy (false, path, "test", rotate).has_value ());
 			assert (sink.IsOpen ());
 			assert (!sink.ConfigureProxy (false, path, "test").has_value ()); // once
-			sink.Write (4, 1, "proxy first");
+			{
+				auto wrong = Channel::CreatePair ();
+				assert (wrong && !sink.Reattach (std::move (wrong->first)));
+			}
+			// A stale Pong followed by a refusal cannot replace a live sink.
+			{
+				auto refused = Channel::CreatePair ();
+				assert (refused && refused->second.Send ({ MessageType::Pong, 123, { } }));
+				const auto type = rotate ? MessageType::ConfigureRotatingLog : MessageType::ConfigureLog;
+				assert (refused->second.Send (
+					{ MessageType::Error, 3, EncodeError (type, ErrorCode::BadField, "rejected") }));
+				assert (!sink.ReattachProxy (std::move (refused->first)));
+			}
+			assert (sink.IsOpen ());
+			assert (sink.Write (4, 1, "proxy first") == (rotate ? 1 : 3));
 			assert (WaitForContent (path, "proxy first", 1000));
 
 			auto second = Channel::CreatePair ();
@@ -969,7 +1304,7 @@ int main ()
 			second->second.Close ();
 			assert (sink.ReattachProxy (std::move (second->first)).has_value ());
 			assert (sink.IsOpen ());
-			sink.Write (4, 2, "proxy second");
+			assert (sink.Write (4, 2, "proxy second") == (rotate ? 1 : 3));
 			assert (WaitForContent (path, "proxy second", 1000));
 			assert (sink.Shutdown ().has_value ());
 
@@ -985,6 +1320,7 @@ int main ()
 		assert (contents.find ("proxy first") != std::string::npos);
 		assert (contents.find ("proxy second") != std::string::npos);
 		unlink (path.c_str ());
+		if (rotate) assert (unlink ((path + ".next").c_str ()) == 0);
 	}
 
 	// A slow worker must not hold the router's log mutex: Write()

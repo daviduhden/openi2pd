@@ -919,14 +919,14 @@ static void TestTrackerKnownFieldTypes ()
 	}
 }
 
-// Connection limits must stay internally consistent: dials are the
-// smaller bound and a session may hold more peers than a single
-// torrent.
 static void TestPeerBitfieldInitialization ()
 {
 	auto torrent = MakeVerifiedTorrent ("bitfield-once", false).torrent;
 	torrent->SetStopped (false);
 	PeerConnection repeated (nullptr, nullptr, torrent);
+	PeerExtendedHandshakeTestAccess::Bitfield (repeated, { });
+	PeerExtendedHandshakeTestAccess::Bitfield (repeated, { 0x80, 0x00 });
+	assert (!repeated.IsRemoteBitfieldReceived ());
 	PeerExtendedHandshakeTestAccess::Bitfield (repeated, { 0x80 });
 	assert (repeated.IsPieceAvailable (0) && !repeated.IsPieceAvailable (1));
 	PeerExtendedHandshakeTestAccess::Bitfield (repeated, { 0x40 });
@@ -967,13 +967,20 @@ static void TestPeerBitfieldInitialization ()
 	PeerExtendedHandshakeTestAccess::Bitfield (invalidSuggest, { 0x80 });
 	assert (invalidSuggest.IsPieceAvailable (0) && invalidSuggest.ResetSuggestedPieceIndex () == -1);
 
-	// A metadata-less magnet has no pieces and cannot report selected
-	// verification completion.
-	Torrent::InfoHash magnetHash { };
-	Torrent magnet (magnetHash);
-	assert (!magnet.AreAllSelectedPiecesVerified ());
+	// No availability message has a usable piece count on a magnet.
+	// In particular, HAVE_ALL must not trigger seed-to-seed teardown.
+	auto magnet = std::make_shared<Torrent> (torrent->GetInfoHash ());
+	assert (!magnet->AreAllSelectedPiecesVerified ());
+	auto awaitingMetadata = std::make_shared<PeerConnection> (nullptr, nullptr, magnet);
+	PeerExtendedHandshakeTestAccess::HaveAll (*awaitingMetadata);
+	PeerExtendedHandshakeTestAccess::HaveNoneRaw (*awaitingMetadata);
+	PeerExtendedHandshakeTestAccess::Bitfield (*awaitingMetadata, { 0x80 });
+	PeerExtendedHandshakeTestAccess::Have (*awaitingMetadata, 0);
+	assert (!awaitingMetadata->IsRemoteBitfieldReceived () && !awaitingMetadata->IsRemoteSeed ());
 }
 
+// Dials have a smaller bound than peers and a session may hold more
+// peers than a single torrent.
 static void TestConnectionLimitRelations ()
 {
 	static_assert (MAX_DIALS_PER_TORRENT < MAX_PEERS_PER_TORRENT, "dials are bounded below the peer limit");

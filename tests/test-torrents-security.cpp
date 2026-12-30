@@ -36,7 +36,9 @@
 #include <boost/json.hpp>
 
 #include "Base.h"
+#include "I2PEndian.h"
 #include "io-context-drain.h"
+#include "TorrentGrant.h"
 #include "Torrents.h"
 #include "TorrentsControl.h"
 #include "TorrentsDHT.h"
@@ -56,6 +58,10 @@ struct StreamReceiveTestAccess
 	static void SetIdentity (Stream & stream, std::shared_ptr<const i2p::data::IdentityEx> identity)
 	{
 		stream.m_RemoteIdentity = std::move (identity);
+	}
+	static void Queue (Stream & stream, std::span<const uint8_t> bytes)
+	{
+		stream.PushBackReceived (bytes.data (), bytes.size ());
 	}
 };
 }
@@ -126,6 +132,51 @@ struct TorrentInboundAcceptTestAccess
 		peer.m_NextMsgLength = 0;
 	}
 	static void Handshake (PeerConnection & peer) { peer.HandleHandshakeMsg (); }
+	static void EchoHandshake (PeerConnection & peer, const Torrent & torrent)
+	{
+		PrepareHandshake (peer, torrent);
+		std::memcpy (peer.m_ReceiveBuffer + 48, torrent.GetPeerID ().data (), torrent.GetPeerID ().size ());
+		peer.HandleReceived ();
+	}
+	static void CompleteHandshakeRead (PeerConnection & peer, const Torrent & torrent)
+	{
+		PrepareHandshake (peer, torrent);
+		peer.m_ReceiveBufferOffset = 0;
+		peer.HandleStreamReceive ({ }, HANDSHAKE_MSG_LENGTH);
+	}
+	static void Negotiate (PeerConnection & peer, const Torrent & torrent, bool fast, bool extended = true)
+	{
+		if (peer.m_Origin != ePeerConnectionOriginIncoming) peer.SendHandshakeMsg ();
+		PrepareHandshake (peer, torrent);
+		if (extended) peer.m_ReceiveBuffer[25] = 0x10;
+		if (fast) peer.m_ReceiveBuffer[27] = 0x04;
+		peer.HandleReceived ();
+	}
+	static bool Fast (const PeerConnection & peer) { return peer.m_IsFast; }
+	static void StartRead (PeerConnection & peer) { peer.StreamReceive (); }
+	static void QueuePiece (PeerConnection & peer)
+	{
+		const uint8_t byte = 0;
+		peer.SendPieceMsg (0, 0, &byte, 1);
+		assert (peer.m_NumPieces == 1);
+	}
+	static void CheckDrainOnly (PeerConnection & peer)
+	{
+		TransferBudget budget;
+		ReplyMetadata (peer, 0, budget);
+		assert (!peer.m_MetadataRequests && !peer.m_MetadataRejects);
+		peer.m_BeforeRequestAdmissionForTesting = [] { assert (false && "request after stream close"); };
+	}
+	static void Receive (PeerConnection & peer, MessageType type, std::string_view payload = { })
+	{
+		assert (peer.m_ReceiveBufferOffset == 0 && payload.size () <= sizeof (peer.m_ReceiveBuffer) - 5);
+		htobe32buf (peer.m_ReceiveBuffer, static_cast<uint32_t> (payload.size () + 1));
+		peer.m_ReceiveBuffer[4] = static_cast<uint8_t> (type);
+		if (!payload.empty ()) std::memcpy (peer.m_ReceiveBuffer + 5, payload.data (), payload.size ());
+		peer.m_ReceiveBufferOffset = 5 + payload.size ();
+		peer.HandleReceived ();
+	}
+	static void Disconnect (PeerConnection & peer) { peer.Terminate (); }
 	static void ObserveWrites (PeerConnection & peer, std::function<void (std::span<const uint8_t>)> observer)
 	{
 		peer.m_WriteObserverForTesting = std::move (observer);
@@ -154,6 +205,22 @@ struct TorrentInboundAcceptTestAccess
 		outgoing->HandleReceived ();
 		assert (!outgoing->GetStream ());
 		assert (!strikes ());
+		// Check framing symmetrically without charging outgoing peers
+		// to the incoming admission window.
+		auto malformed = std::make_shared<PeerConnection> (tunnel, makeStream (), std::shared_ptr<Torrent> { });
+		malformed->m_IsEstablished = true;
+		Receive (*malformed, eMessageTypeRequest);
+		assert (!malformed->GetStream () && !strikes ());
+		for (auto type : { eMessageTypeSuggestPiece, eMessageTypeHaveAll, eMessageTypeHaveNone,
+				 eMessageTypeRejectRequest, eMessageTypeAllowedFast })
+		{
+			auto unnegotiated = std::make_shared<PeerConnection> (tunnel, makeStream ());
+			unnegotiated->m_IsEstablished = true;
+			const size_t length = type == eMessageTypeRejectRequest ? 12U
+				: (type == eMessageTypeSuggestPiece || type == eMessageTypeAllowedFast ? 4U : 0U);
+			Receive (*unnegotiated, type, std::string (length, '\0'));
+			assert (!unnegotiated->GetStream () && !strikes ());
+		}
 		for (unsigned i = 0; i < 3; ++i)
 		{
 			auto peer = std::make_shared<PeerConnection> (tunnel, makeStream ());
@@ -886,6 +953,230 @@ void TestPeerMetadataCeilingSplit ()
 	auto magnet = std::make_shared<Torrent> (Torrent::InfoHash { });
 	assert (!magnet->IsValid () && magnet->GetInfo ().empty ());
 	CheckMetadataAdvertisement (*tunnel, magnet, true, std::nullopt);
+}
+
+void TestPeerTerminalDrain ()
+{
+	using Access = TorrentInboundAcceptTestAccess;
+	using StreamAccess = i2p::stream::StreamReceiveTestAccess;
+	TempDir dir { MakeTempDir () };
+	boost::asio::io_context service;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+	auto streaming = std::make_shared<i2p::stream::StreamingDestination> (destination);
+	auto tunnel = std::make_shared<TorrentsTunnel> ("peer-drain", destination, dir.path.string (), "", false);
+	auto torrent = std::make_shared<Torrent> (MakeSingleFileTorrent ());
+	Access::RegisterTorrent (*tunnel, torrent);
+	for (const auto status : { i2p::stream::eStreamStatusClosed, i2p::stream::eStreamStatusReset,
+			 i2p::stream::eStreamStatusTerminated })
+		for (const size_t split : { 2U, 6U })
+		{
+			auto stream = std::make_shared<i2p::stream::Stream> (service, streaming);
+			StreamAccess::SetIdentity (*stream, keys.GetPublic ());
+			auto peer = std::make_shared<PeerConnection> (tunnel, stream, torrent);
+			assert (torrent->AddConnection (peer, 0));
+			// Both control and piece writes have their own completion.
+			// Their cancellation must not preempt the pending receive.
+			Access::Negotiate (*peer, *torrent, false, false);
+			assert (peer->IsEstablished ());
+			Access::QueuePiece (*peer);
+
+			// Place a final UNCHOKE and HAVE after an ignored extension.
+			// The HAVE spans buffers in either its prefix or its index.
+			const size_t have = PEER_CONNECTION_RECEIVE_BUFFER_SIZE - split;
+			std::vector<uint8_t> bytes (have + 9);
+			htobe32buf (bytes.data (), static_cast<uint32_t> (have - 5 - 4));
+			bytes[4] = eMessageTypeExtended;
+			htobe32buf (bytes.data () + have - 5, 1);
+			bytes[have - 1] = eMessageTypeUnchoke;
+			htobe32buf (bytes.data () + have, 5);
+			bytes[have + 4] = eMessageTypeHave;
+			StreamAccess::Queue (*stream, bytes);
+			stream->SetStatusForTesting (status);
+			Access::CheckDrainOnly (*peer);
+			const auto queued = stream->GetReceiveQueueSize ();
+			Access::StartRead (*peer);
+			assert (queued && stream->GetReceiveQueueSize () == queued && !peer->IsPieceAvailable (0));
+			i2p::test::DrainReadyHandlers (service);
+			assert (!stream->GetReceiveQueueSize () && !peer->IsChoked () && peer->IsPieceAvailable (0));
+			assert (!peer->GetStream () && torrent->GetConnections ().empty ());
+		}
+	TorrentDiscoveryTestAccess::Finish (*tunnel);
+}
+
+void TestMagnetFastNegotiation ()
+{
+	using Access = TorrentInboundAcceptTestAccess;
+	// A display hint cannot repair a missing name in a hash-matching
+	// BEP 9 response. Preview, ordinary import and the live magnet
+	// path must all reject that same dictionary.
+	const auto nameless = Dict ({ { "length", "i16384e" }, { "piece length", "i16384e" },
+		{ "pieces", Bytes (std::string (SHA_DIGEST_LENGTH, 'A')) } });
+	const auto invalid = MakeTorrentFromInfo (nameless);
+	assert (!Torrent::PreviewMetainfo (invalid));
+	const Torrent rejected (invalid);
+	assert (rejected.GetError () == eTorrentErrorMalformedMetaInfo && !rejected.IsValid ());
+	Torrent pending (rejected.GetInfoHash ());
+	pending.SetName ("display.bin");
+	assert (pending.ParseInfo (nameless) == nameless.size () && pending.GetInfoHash () == rejected.GetInfoHash ());
+	assert (pending.GetError () == eTorrentErrorMalformedMetaInfo && pending.IsStopped () && !pending.IsValid ());
+	assert (pending.GetName ().empty () && pending.GetFiles ().empty () && !pending.GetNumPieces ());
+
+	TempDir dir { MakeTempDir () };
+	boost::asio::io_context service;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+	auto streaming = std::make_shared<i2p::stream::StreamingDestination> (destination);
+	auto tunnel = std::make_shared<TorrentsTunnel> ("magnet-fast", destination, dir.path.string (), "", false);
+	const auto makeStream = [&]
+	{
+		auto stream = std::make_shared<i2p::stream::Stream> (service, streaming);
+		i2p::stream::StreamReceiveTestAccess::SetIdentity (*stream, keys.GetPublic ());
+		return stream;
+	};
+	const auto drain = [&]
+	{
+		for (unsigned pass = 0; pass < 16; ++pass)
+		{
+			i2p::test::DrainReadyHandlers (tunnel->GetDiskIOService ());
+			i2p::test::DrainReadyHandlers (service);
+		}
+	};
+	std::vector<std::vector<uint8_t>> frames;
+	const auto observe
+		= [&frames] (std::span<const uint8_t> bytes) { frames.emplace_back (bytes.begin (), bytes.end ()); };
+	const auto checkOffer = [&frames] (bool fast)
+	{
+		assert (frames.size () >= 2 && frames[0].size () == HANDSHAKE_MSG_LENGTH);
+		assert ((frames[0][25] & 0x10) != 0 && ((frames[0][27] & 0x04) != 0) == fast);
+		assert (frames[1].size () > 6 && frames[1][4] == eMessageTypeExtended && frames[1][5] == 0);
+	};
+	const Torrent source (MakeSingleFileTorrent ());
+	assert (source.IsValid () && source.GetNumPieces () == 1);
+	const auto & info = source.GetInfo ();
+	auto [magnet, id] = tunnel->AddMagnet (ToHexString (source.GetInfoHash ()));
+	assert (magnet && id > 0 && !magnet->IsValid ());
+	drain ();
+
+	// Missing metadata_size queues Close(). Ignore the INTERESTED in
+	// that same read and leave the next read's bytes in the stream.
+	const auto extensions = Dict ({ { "ut_metadata", "i1e" } });
+	const auto noSize = std::string (1, '\0') + Dict ({ { "m", extensions } });
+	auto stream = makeStream ();
+	auto incapable = std::make_shared<PeerConnection> (tunnel, stream, magnet);
+	assert (magnet->AddConnection (incapable, 0));
+	Access::ObserveWrites (*incapable, observe);
+	Access::Negotiate (*incapable, *magnet, false);
+	assert (incapable->IsEstablished () && frames.size () == 2);
+	std::vector<uint8_t> batch (PEER_CONNECTION_RECEIVE_BUFFER_SIZE + 4);
+	htobe32buf (batch.data (), static_cast<uint32_t> (noSize.size () + 1));
+	batch[4] = eMessageTypeExtended;
+	std::memcpy (batch.data () + 5, noSize.data (), noSize.size ());
+	const auto interested = 5 + noSize.size ();
+	htobe32buf (batch.data () + interested, 1);
+	batch[interested + 4] = eMessageTypeInterested;
+	i2p::stream::StreamReceiveTestAccess::Queue (*stream, batch);
+	Access::StartRead (*incapable);
+	drain ();
+	assert (!incapable->GetStream () && !incapable->IsRemoteInterested ());
+	assert (stream->GetReceiveQueueSize () && frames.size () == 2 && magnet->GetConnections ().empty ());
+	frames.clear ();
+
+	// I2PSnark PeerConnectionOut sends HAVE_ALL to a Fast peer when
+	// complete. Our magnet must solicit a regular bitfield instead.
+	auto receiver = std::make_shared<PeerConnection> (tunnel, makeStream (), magnet);
+	assert (magnet->AddConnection (receiver, 0));
+	Access::ObserveWrites (*receiver, observe);
+	Access::Negotiate (*receiver, *magnet, true);
+	assert (receiver->IsEstablished () && !Access::Fast (*receiver));
+	checkOffer (false);
+	assert (frames.size () == 2);
+	const auto size = CreateInteger (static_cast<int64_t> (info.size ()));
+	const auto offer = std::string (1, '\0') + Dict ({ { "m", extensions }, { "metadata_size", size } });
+	const auto request = std::string (1, '\1') + Dict ({ { "msg_type", "i0e" }, { "piece", "i0e" } });
+	const auto data = std::string (1, '\1')
+		+ Dict ({ { "msg_type", "i1e" }, { "piece", "i0e" }, { "total_size", size } })
+		+ std::string (info.begin (), info.end ());
+	Access::Receive (*receiver, eMessageTypeExtended, offer);
+	Access::Receive (*receiver, eMessageTypeBitfield, "\x80");
+	assert (receiver->IsEstablished () && !receiver->IsRemoteBitfieldReceived ());
+	assert (frames.size () == 3 && frames[2].size () == 5 + request.size () && frames[2][4] == eMessageTypeExtended);
+	assert (std::string (frames[2].begin () + 5, frames[2].end ()) == request);
+	Access::Receive (*receiver, eMessageTypeExtended, data);
+	assert (!receiver->GetStream () && magnet->IsValid () && magnet->GetInfo () == info);
+	assert (magnet->GetInfoHash () == source.GetInfoHash () && magnet->GetConnections ().empty ());
+	drain ();
+
+	// A fresh connection with a known piece count may negotiate Fast.
+	frames.clear ();
+	auto reconnected = std::make_shared<PeerConnection> (tunnel, makeStream ());
+	Access::ObserveWrites (*reconnected, observe);
+	Access::Negotiate (*reconnected, *magnet, true);
+	assert (reconnected->IsEstablished () && Access::Fast (*reconnected));
+	checkOffer (true);
+	assert (frames.size () == 3 && frames[2].size () == 5 && frames[2][4] == eMessageTypeHaveNone);
+	Access::Receive (*reconnected, eMessageTypeHaveAll);
+	assert (reconnected->IsRemoteSeed () && reconnected->IsInterested ());
+	Access::Disconnect (*reconnected);
+
+	// Reverse direction. A Java magnet offers BEP 10 without Fast or
+	// metadata_size. It can obtain our exact verified info dictionary.
+	frames.clear ();
+	auto sender = std::make_shared<PeerConnection> (tunnel, makeStream ());
+	Access::ObserveWrites (*sender, observe);
+	Access::Negotiate (*sender, *magnet, false);
+	assert (sender->IsEstablished () && !Access::Fast (*sender));
+	checkOffer (true);
+	assert (frames.size () == 2);
+	Access::Receive (*sender, eMessageTypeExtended, noSize);
+	Access::Receive (*sender, eMessageTypeExtended, request);
+	assert (frames.size () == 3 && frames[2].size () == 5 + data.size () && frames[2][4] == eMessageTypeExtended);
+	assert (std::string (frames[2].begin () + 5, frames[2].end ()) == data);
+	Access::Disconnect (*sender);
+
+	// A plain BEP 3 peer never opted into extension handshakes or
+	// comment updates, even if it sends an unsolicited extension frame.
+	frames.clear ();
+	auto plain = std::make_shared<PeerConnection> (tunnel, makeStream ());
+	Access::ObserveWrites (*plain, observe);
+	Access::Negotiate (*plain, *magnet, false, false);
+	assert (plain->IsEstablished () && frames.size () == 1);
+	Access::Receive (*plain, eMessageTypeExtended, offer);
+	Access::Receive (*plain, eMessageTypeExtended, request);
+	plain->RefreshComments ();
+	assert (frames.size () == 1);
+	Access::Disconnect (*plain);
+
+	// Match Peer.handshake's self-connection check before admission.
+	frames.clear ();
+	auto loop = std::make_shared<PeerConnection> (tunnel, makeStream ());
+	Access::ObserveWrites (*loop, observe);
+	Access::EchoHandshake (*loop, *magnet);
+	assert (!loop->GetStream () && frames.empty () && magnet->GetConnections ().empty ());
+
+	// A posted close revokes an outstanding read immediately, even
+	// before the service has delivered the termination callback.
+	auto closing = std::make_shared<PeerConnection> (tunnel, makeStream ());
+	Access::ObserveWrites (*closing, observe);
+	closing->Close ();
+	Access::CompleteHandshakeRead (*closing, *magnet);
+	assert (!closing->GetStream () && frames.empty () && magnet->GetConnections ().empty ());
+
+	// A delayed reply cannot bind a dial to a different registration
+	// merely because the same info hash was imported again.
+	frames.clear ();
+	auto stale = std::make_shared<Torrent> (MakeSingleFileTorrent ());
+	assert (stale->GetInfoHash () == magnet->GetInfoHash ());
+	auto dial = std::make_shared<PeerConnection> (tunnel, makeStream (), stale);
+	assert (stale->AddConnection (dial, 0));
+	Access::ObserveWrites (*dial, observe);
+	Access::Negotiate (*dial, *stale, true);
+	assert (!dial->GetStream () && frames.size () == 1);
+	assert (stale->GetConnections ().empty () && magnet->GetConnections ().empty ());
+	drain ();
+	TorrentDiscoveryTestAccess::Finish (*tunnel);
 }
 
 void TestLocalHttpMetainfoCeiling ()
@@ -2315,6 +2606,19 @@ void TestRPCDuplicatePaddingAndErrors ()
 	assert (resultText (call (R"({"method":"torrent-get"})")) == "Invalid Request");
 	assert (resultText (call (R"({"method":"torrent-get","arguments":null})")) == "Invalid Request");
 	assert (resultText (call (R"({"method":"torrent-add"})")) == "Invalid Request");
+	// A missing selection means all. Empty and unknown selections are
+	// no-ops, and a repeated ID is admitted exactly once.
+	assert (resultText (call (R"({"method":"torrent-remove","arguments":{"ids":[]}})")) == "success");
+	assert (resultText (call (R"({"method":"torrent-remove","arguments":{"ids":[2147483647]}})")) == "success");
+	assert (resultText (call (R"({"method":"torrent-remove","arguments":{"delete-local-data":1}})"))
+		== "Invalid Request");
+	assert (tunnel->GetTorrents ().size () == 2 && !paddedTorrent->IsRemoved ());
+	const auto selected = std::to_string (paddedId);
+	assert (resultText (call ("{\"method\":\"torrent-remove\",\"arguments\":{\"ids\":[" + selected + ","
+		+ selected + "]}}")) == "success");
+	assert (paddedTorrent->IsRemoved () && tunnel->GetTorrents ().size () == 1);
+	assert (resultText (call (R"({"method":"torrent-remove"})")) == "success");
+	assert (tunnel->GetTorrents ().empty ());
 	server.Stop ();
 }
 
@@ -2390,6 +2694,25 @@ void TestRemovalQueueAndReadd ()
 	assert (!std::filesystem::exists (dir.path / state));
 	assert (!std::filesystem::exists (dir.path / "queued.torrent"));
 	assert (std::filesystem::exists (dir.path / "queued" / "file.bin"));
+	struct GrantChecks
+	{
+		bool matches = true, release = true;
+		unsigned checked = 0, retired = 0;
+	};
+	auto grants = std::make_shared<GrantChecks> ();
+	TorrentGrant::Install (
+		[grants] (const std::string & name, const std::string &, bool documents)
+		{
+			assert (name == "remove-test" && !documents && !TorrentGrant::BeginChange ());
+			++grants->checked;
+			return grants->matches;
+		},
+		[grants] (const std::string & name, const std::string &)
+		{
+			assert (name == "remove-test" && !TorrentGrant::BeginChange ());
+			++grants->retired;
+			return grants->release;
+		});
 	auto [replacement, replacementID] = tunnel->AddTorrent (content);
 	assert (replacement && replacement != torrent && replacementID > 0 && !replacement->IsRemoved ());
 	// Simulate a disk transaction that passed authorization before
@@ -2407,6 +2730,7 @@ void TestRemovalQueueAndReadd ()
 		});
 	pump ();
 	assert (!std::filesystem::exists (dir.path / state));
+	assert (!grants->checked && grants->retired == 1);
 	// Named cleanup leaves unrelated files in the reserved
 	// subtree untouched, even when removing the payload.
 	auto [owned, ownedId] = tunnel->AddTorrent (MakeMultiFileTorrent ("mixed", { "owned" }, 32768, 2));
@@ -2426,9 +2750,42 @@ void TestRemovalQueueAndReadd ()
 	assert (std::filesystem::hard_link_count (dir.path / "mixed" / "owned") == 1);
 #endif
 	assert (tunnel->RemoveTorrent (ownedId, true));
+	assert (!TorrentGrant::BeginChange ());
 	pump ();
 	assert (!std::filesystem::exists (dir.path / "mixed" / "owned"));
 	assert (std::filesystem::file_size (dir.path / "mixed" / "foreign") == 4);
+	assert (grants->checked == 1 && grants->retired == 2);
+
+	// The picker changed storage before the transfer switched backend.
+	// Preserve recovery data and the old payload together.
+	const auto changed = MakeMultiFileTorrent ("changed", { "owned" }, 32768, 2);
+	auto [stale, staleID] = tunnel->AddTorrent (changed);
+	assert (stale && staleID > 0);
+	std::filesystem::create_directories (dir.path / "changed");
+	assert (CreateFileWithSizeNoFollow (dir.path / "changed" / "owned", 32768));
+	pump ();
+	grants->matches = false;
+	assert (tunnel->RemoveTorrent (staleID, true));
+	pump ();
+	assert (grants->checked == 2 && grants->retired == 2);
+	assert (std::filesystem::exists (dir.path / "changed.torrent"));
+	assert (std::filesystem::file_size (dir.path / "changed" / "owned") == 32768);
+	assert (!tunnel->AddTorrent (changed).first);
+
+	// A failed provider release keeps both leases even after a successful
+	// metadata-only cleanup. Other removals may still acquire the gate.
+	const auto retained = MakeMultiFileTorrent ("retained", { "owned" }, 32768, 2);
+	auto [blocked, blockedID] = tunnel->AddTorrent (retained);
+	assert (blocked && blockedID > 0);
+	pump ();
+	grants->release = false;
+	assert (tunnel->RemoveTorrent (blockedID, false));
+	pump ();
+	assert (grants->checked == 2 && grants->retired == 3);
+	assert (!std::filesystem::exists (dir.path / "retained.torrent"));
+	assert (!tunnel->AddTorrent (retained).first);
+	assert (!other->AddTorrent (MakeMultiFileTorrent ("retained", { "other" })).first);
+	grants->release = true;
 	auto [last, lastID] = tunnel->AddTorrent (content);
 	assert (last && lastID > 0);
 	assert (tunnel->RemoveTorrent (lastID, false));
@@ -2443,6 +2800,9 @@ void TestRemovalQueueAndReadd ()
 	}
 	pump ();
 	assert (std::filesystem::exists (dir.path / state / "keep"));
+	assert (grants->retired == 3);
+	const auto change = TorrentGrant::BeginChange ();
+	assert (change && TorrentGrant::EndChange (change));
 	assert (!tunnel->AddTorrent (content).first);
 	assert (!other->AddTorrent (conflict).first);
 	tunnel.reset ();
@@ -2581,6 +2941,8 @@ int main ()
 	RUN_TEST (TestCorruptResumeBitfield);
 	RUN_TEST (TestInfoIsNotCopied);
 	RUN_TEST (TestPeerMetadataCeilingSplit);
+	RUN_TEST (TestPeerTerminalDrain);
+	RUN_TEST (TestMagnetFastNegotiation);
 	RUN_TEST (TestLocalHttpMetainfoCeiling);
 	RUN_TEST (TestRoutingTableOwnership);
 	RUN_TEST (TestDHTRequestBounds);

@@ -4,14 +4,14 @@
  *
  * openi2pd: test tui terminal.
  *
- * Verifies the shared terminal key/attribute contract: special keys
- * stay above printable bytes, and attribute, color-pair and color bits
- * do not overlap; ncurses/Win32 rendering is not exercised.
+ * Exercises the shared input decoder, text limits, key codes, colors
+ * and presentation helpers without opening a native console.
  *
  */
 
 #include <cassert>
 #include <climits>
+#include <clocale>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
@@ -21,6 +21,7 @@
 #include "Dashboard.h"
 #include "ProgressWatch.h"
 #include "Terminal.h"
+#include "TerminalInput.h"
 #include "TerminalText.h"
 #include "Theme.h"
 #include "TuiProtocol.h"
@@ -64,8 +65,8 @@ static void TestKeys ()
 	static_assert (KEY_CTRL_C == 3);
 
 	constexpr int keys[] = { KEY_RESIZE, KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT, KEY_HOME, KEY_END, KEY_PPAGE, KEY_NPAGE,
-		KEY_ENTER, KEY_BACKSPACE, KEY_DC, KEY_IC, KEY_BTAB, KEY_F1, KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7,
-		KEY_F8, KEY_F9, KEY_F10, KEY_F11, KEY_F12 };
+		KEY_ENTER, KEY_BACKSPACE, KEY_DC, KEY_IC, KEY_BTAB, KEY_POINTER, KEY_MARK, KEY_PASTE, KEY_PASTE_REJECTED, KEY_F1,
+		KEY_F2, KEY_F3, KEY_F4, KEY_F5, KEY_F6, KEY_F7, KEY_F8, KEY_F9, KEY_F10, KEY_F11, KEY_F12 };
 	constexpr size_t count = sizeof (keys) / sizeof (keys[0]);
 	for (size_t i = 0; i < count; ++i)
 	{
@@ -74,6 +75,292 @@ static void TestKeys ()
 		for (size_t j = i + 1; j < count; ++j) assert (keys[i] != keys[j]);
 	}
 	assert (KEY_F12 > KEY_F1);
+}
+
+// A single sequence must not leak any earlier byte as an action.
+static int FeedSequence (input::Decoder & decoder, std::string_view sequence)
+{
+	int event = KEY_NONE;
+	for (const char byte : sequence)
+	{
+		assert (event == KEY_NONE);
+		event = decoder.Feed (static_cast<unsigned char> (byte), 24, 80);
+	}
+	return event;
+}
+
+static void TestEditorKeys ()
+{
+	input::Utf16 utf16;
+	assert (utf16.Feed (0x4E2D) == 0x4E2D);
+	assert (utf16.Feed (0xD83D) == input::Utf16::Pending);
+	assert (utf16.Feed (0xDE00) == 0x1F600);
+	assert (utf16.Feed (0xDBFF) == input::Utf16::Pending);
+	assert (utf16.Feed (0xDFFF) == 0x10FFFF);
+	assert (utf16.Feed (0xDC00) == input::Utf16::Invalid);
+	assert (utf16.Feed (0xD800) == input::Utf16::Pending);
+	assert (utf16.Feed ('\r') == input::Utf16::Invalid);
+	assert (utf16.Feed (0xDC00) == input::Utf16::Invalid);
+	assert (utf16.Feed ('a') == 'a');
+	assert (utf16.Feed ('a', 0) == input::Utf16::Invalid);
+	assert (utf16.Feed (0xD83D, 2) == input::Utf16::Invalid);
+	assert (utf16.Feed (0xDE00) == input::Utf16::Invalid);
+	assert (utf16.Feed (0xD83D) == input::Utf16::Pending);
+	assert (utf16.Feed (0xDE00, 2) == input::Utf16::Invalid);
+	assert (utf16.Feed (0xDE00) == input::Utf16::Invalid);
+	assert (utf16.Feed ('b', 2) == 'b');
+
+	static_assert (input::MetaLetter ('X', 0, true, false, false) == 'x');
+	static_assert (input::MetaLetter ('X', 0, true, false, true) == 'X');
+	static_assert (input::MetaLetter ('B', 'f', true, false, false) == 'f');
+	static_assert (input::MetaLetter ('Q', '@', true, true, false) == KEY_NONE);
+	static_assert (input::MetaLetter ('Q', 0x00F1, true, false, false) == KEY_NONE);
+	static_assert (input::MetaLetter ('X', 'x', false, false, false) == KEY_NONE);
+
+	input::Decoder decoder;
+	assert (decoder.Feed (0, 24, 80) == KEY_MARK);
+	for (int key : { 8, 127, KEY_BACKSPACE, 24, KEY_CTRL_C, 19, 17, KEY_BTAB, KEY_F12 })
+		assert (decoder.Feed (key, 24, 80) == key);
+	assert (FeedSequence (decoder, "\x1b") == KEY_NONE);
+	assert (decoder.AwaitingEscape () && decoder.FlushEscape () == 27);
+	assert (decoder.FlushEscape () == KEY_NONE);
+	assert (FeedSequence (decoder, "\x1bx") == 27);
+	assert (!decoder.IsMetaContinuation ());
+	assert (decoder.BeginRead () == 'x' && decoder.IsMetaContinuation ());
+	assert (decoder.BeginRead () == KEY_NONE && !decoder.IsMetaContinuation ());
+	assert (FeedSequence (decoder, "\x1bO") == KEY_NONE);
+	assert (decoder.FlushEscape () == 27 && decoder.BeginRead () == 'O');
+	assert (FeedSequence (decoder, "\x1b[A") == KEY_UP);
+	assert (FeedSequence (decoder, "\x1bOD") == KEY_LEFT);
+	assert (FeedSequence (decoder, "\x1b[3~") == KEY_DC);
+	assert (FeedSequence (decoder, "\x1b[6~") == KEY_NPAGE);
+	assert (FeedSequence (decoder, "\x1b[Z") == KEY_BTAB);
+	assert (FeedSequence (decoder, "\x1bOP") == KEY_F1);
+	assert (FeedSequence (decoder, "\x1b[24~") == KEY_F12);
+	assert (FeedSequence (decoder, "\x1b[99~") == KEY_NONE);
+	assert (FeedSequence (decoder, std::string ("\x1b[") + std::string (60, '1') + "q") == KEY_NONE);
+	assert (FeedSequence (decoder, "r") == 'r');
+}
+
+static void TestDiscardedSequences ()
+{
+	input::Decoder decoder;
+	decoder.SetMouse (true);
+	for (const auto sequence : { "\x1b[MqX!", "\x1b[[A", "\x1b(0", "\x1b[12\rq", "\x1b[999;1~",
+			 "\x1b[S", "\x1b[1P", "\x1bO21~", "\x1bO1Q",
+			 "\x1b]0;:quit\r\x07", "\x1bPq\x07y\r\x1b\\", "\x1bXq\x1b\\", "\x1b^s\x1b\\", "\x1b_y\x1b\\",
+			 "\x1b\xC3\xB1", "\x1b\xF0\x9F\x98\x80" })
+	{
+		assert (FeedSequence (decoder, sequence) == KEY_NONE);
+		assert (decoder.BeginRead () == KEY_NONE && !decoder.IsMetaContinuation ());
+		assert (FeedSequence (decoder, "r") == 'r');
+	}
+	assert (FeedSequence (decoder, "\x1b]0;") == KEY_NONE);
+	assert (decoder.Feed (KEY_RESIZE, 24, 80) == KEY_RESIZE);
+	assert (decoder.Pointer ({ 0, 0 }, 24, 80) == KEY_NONE);
+	assert (decoder.BeginRead () == KEY_NONE && decoder.FlushEscape () == KEY_NONE);
+	assert (FeedSequence (decoder, "q\r\x1b\\") == KEY_NONE);
+	assert (FeedSequence (decoder, "\x1b\xE4") == KEY_NONE);
+	assert (decoder.Feed (KEY_RESIZE, 24, 80) == KEY_RESIZE);
+	assert (FeedSequence (decoder, "\xB8\xAD") == KEY_NONE);
+	assert (FeedSequence (decoder, "r") == 'r');
+	for (const int introducer : { ']', 'P', 'X', '^', '_' })
+	{
+		// Expiring Escape cannot turn a delayed title or reply
+		// into a new series of keyboard actions.
+		assert (decoder.Feed (27, 24, 80) == KEY_NONE && decoder.FlushEscape () == 27);
+		assert (decoder.BeginRead (true) == KEY_RESIZE);
+		assert (decoder.Feed (introducer, 24, 80) == KEY_NONE);
+		assert (FeedSequence (decoder, "q\r\x18\x1Ayes\r") == KEY_NONE);
+		assert (decoder.BeginRead () == KEY_NONE);
+		assert (decoder.Feed (KEY_CTRL_C, 24, 80) == KEY_PASTE_REJECTED);
+		assert (decoder.BeginRead () == KEY_NONE && !decoder.IsMetaContinuation ());
+		assert (FeedSequence (decoder, "r") == 'r');
+	}
+}
+
+static void TestNativeRepeats ()
+{
+	input::Decoder decoder;
+	assert (decoder.RepeatText ('0', 2) == KEY_PASTE);
+	const auto value = decoder.TakePaste ();
+	assert (value == "00" && decoder.TakePaste ().empty ());
+	assert (decoder.BeginRead () == KEY_NONE);
+	assert (decoder.RepeatText ('q', 2) == KEY_PASTE);
+	assert (decoder.BeginRead () == KEY_NONE && decoder.TakePaste ().empty ());
+	assert (decoder.RepeatText (0x4E2D, 2) == KEY_PASTE);
+	assert (decoder.TakePaste () == "\xE4\xB8\xAD\xE4\xB8\xAD");
+	assert (decoder.BeginRead () == KEY_NONE);
+	for (const auto scalar : { 0u, 13u, 27u, 127u, 0xD800u, 0x202Eu, 0x110000u })
+	{
+		assert (decoder.RepeatText (scalar, 2) == KEY_PASTE_REJECTED);
+		assert (decoder.TakePaste ().empty () && decoder.BeginRead () == KEY_NONE);
+	}
+	assert (decoder.RepeatText ('x', 0) == KEY_PASTE_REJECTED);
+	assert (decoder.RepeatText ('x', UINT16_MAX) == KEY_PASTE_REJECTED);
+	assert (decoder.RepeatText ('x', 4096) == KEY_PASTE);
+	assert (decoder.TakePaste ().size () == text::PromptBuffer::Limit);
+	assert (decoder.BeginRead () == KEY_NONE);
+	assert (decoder.RepeatText (0x4E2D, 1366) == KEY_PASTE_REJECTED);
+
+	assert (decoder.Feed (27, 24, 80) == KEY_NONE && decoder.FlushEscape () == 27);
+	assert (decoder.RepeatText (']', 2) == KEY_NONE);
+	assert (FeedSequence (decoder, "q\r\x07") == KEY_NONE);
+	assert (FeedSequence (decoder, "r") == 'r');
+	decoder.InterruptedEscape ();
+	assert (decoder.Feed (KEY_PASTE_REJECTED, 24, 80) == KEY_PASTE_REJECTED);
+	assert (decoder.BeginRead () == KEY_NONE && decoder.FlushEscape () == KEY_NONE);
+	assert (FeedSequence (decoder, "[200~q") == KEY_NONE);
+	decoder.InterruptedEscape ();
+	assert (decoder.Feed (KEY_PASTE_REJECTED, 24, 80) == KEY_NONE);
+	assert (FeedSequence (decoder, "[201~") == KEY_PASTE_REJECTED);
+	assert (decoder.BeginRead () == KEY_NONE && decoder.FlushEscape () == KEY_NONE);
+	assert (FeedSequence (decoder, "r") == 'r');
+	assert (FeedSequence (decoder, "\x1b[2") == KEY_NONE);
+	assert (decoder.RepeatText ('0', 2) == KEY_NONE);
+	assert (FeedSequence (decoder, "~1") == KEY_NONE);
+	assert (decoder.RepeatText ('0', 2) == KEY_NONE);
+	assert (decoder.BeginRead (true) == KEY_RESIZE);
+	assert (FeedSequence (decoder, "\x1b[201~") == KEY_PASTE);
+	assert (decoder.TakePaste () == "100");
+	assert (decoder.BeginRead () == KEY_NONE);
+	assert (FeedSequence (decoder, "\x1b[200~a") == KEY_NONE);
+	assert (decoder.RepeatText ('b', 4096) == KEY_NONE);
+	assert (FeedSequence (decoder, "yes\r\x1b[201~") == KEY_PASTE_REJECTED);
+	assert (decoder.TakePaste ().empty ());
+	assert (FeedSequence (decoder, "\x1b]title\x1b[2") == KEY_NONE);
+	assert (decoder.RepeatText ('0', 2) == KEY_NONE);
+	assert (FeedSequence (decoder, "~\x03q\r\x1b[201~") == KEY_PASTE_REJECTED);
+	assert (decoder.BeginRead () == KEY_NONE);
+	assert (FeedSequence (decoder, "\x1b[") == KEY_NONE);
+	assert (decoder.RepeatText ('1', UINT16_MAX) == KEY_NONE);
+	assert (FeedSequence (decoder, "~") == KEY_NONE);
+	assert (FeedSequence (decoder, "r") == 'r');
+}
+
+static void TestPointer ()
+{
+	input::Decoder decoder;
+	assert (!decoder.MouseEnabled ());
+	assert (decoder.Pointer ({ 0, 0 }, 24, 80) == KEY_NONE);
+	assert (FeedSequence (decoder, "\x1b[<0;1;1M") == KEY_NONE);
+	decoder.SetMouse (true);
+	assert (decoder.Pointer ({ 33, 99, PointerAction::Activate }, 24, 80, 10, 20) == KEY_POINTER);
+	auto event = decoder.LastPointer ();
+	assert (event.row == 23 && event.column == 79 && event.action == PointerAction::Activate);
+	assert (decoder.BeginRead () == KEY_NONE && decoder.LastPointer ().row < 0);
+	assert (decoder.Pointer ({ 9, 20 }, 24, 80, 10, 20) == KEY_NONE);
+	assert (decoder.Pointer ({ 10, 19 }, 24, 80, 10, 20) == KEY_NONE);
+	assert (decoder.Pointer ({ 10, 100 }, 24, 80, 10, 20) == KEY_NONE);
+	assert (decoder.Pointer ({ 34, 20 }, 24, 80, 10, 20) == KEY_NONE);
+	assert (decoder.Pointer ({ INT_MIN, INT_MAX }, 24, 80, INT_MIN, 0) == KEY_NONE);
+	assert (decoder.Pointer ({ 0, 0 }, 0, 0) == KEY_NONE);
+	assert (FeedSequence (decoder, "\x1b[<0;80;24M") == KEY_POINTER);
+	event = decoder.LastPointer ();
+	assert (event.row == 23 && event.column == 79 && event.action == PointerAction::Select);
+	assert (FeedSequence (decoder, "\x1b[<64;1;1M") == KEY_POINTER);
+	event = decoder.LastPointer ();
+	assert (event.row == 0 && event.column == 0 && event.action == PointerAction::ScrollUp);
+	assert (FeedSequence (decoder, "\x1b[<65;4;3M") == KEY_POINTER);
+	assert (decoder.LastPointer ().action == PointerAction::ScrollDown);
+	for (const auto invalid : { "\x1b[<0;1;1m", "\x1b[<32;1;1M", "\x1b[<1;1;1M", "\x1b[<4;1;1M", "\x1b[<-0;1;1M",
+			 "\x1b[<0;81;24M", "\x1b[<0;80;25M", "\x1b[<0;0;1M", "\x1b[<0;1;1;1M", "\x1b[<0;4294967296;1M" })
+	{
+		assert (decoder.BeginRead () == KEY_NONE);
+		assert (FeedSequence (decoder, invalid) == KEY_NONE && decoder.LastPointer ().row < 0);
+	}
+	decoder.SetMouse (false);
+	assert (decoder.Pointer ({ 0, 0 }, 24, 80) == KEY_NONE);
+}
+
+static void TestBracketedPaste ()
+{
+	static_assert (input::SupportsBracketedPaste ("xterm-256color"));
+	static_assert (input::SupportsBracketedPaste ("screen.xterm-256color"));
+	static_assert (input::SupportsBracketedPaste ("tmux"));
+	static_assert (!input::SupportsBracketedPaste ("dumb"));
+	static_assert (!input::SupportsBracketedPaste ("xtermish"));
+
+	input::Decoder decoder;
+	decoder.SetMouse (true);
+	const std::string start = "\x1b[200~";
+	const std::string finish = "\x1b[201~";
+	const std::string sample = "q:s! \xC3\xB1 \xD0\x94 \xE4\xB8\xAD \xF0\x9F\x98\x80";
+	assert (text::IsPromptText (sample) && text::IsPromptText (""));
+	assert (!text::IsPromptText ("yes\r\n") && !text::IsPromptText ("\x80"));
+	assert (FeedSequence (decoder, start + sample + finish) == KEY_PASTE);
+	assert (decoder.TakePaste () == sample && decoder.TakePaste ().empty ());
+	// A delayed opener cannot leak the payload even if the native
+	// Escape timer already expired or a resize interrupted the frame.
+	assert (decoder.Feed (27, 24, 80) == KEY_NONE && decoder.FlushEscape () == 27);
+	assert (decoder.BeginRead () == KEY_NONE);
+	assert (decoder.Feed (KEY_RESIZE, 24, 80) == KEY_RESIZE);
+	assert (FeedSequence (decoder, "[200~q\ry" + finish) == KEY_PASTE_REJECTED);
+	assert (FeedSequence (decoder, "\x1b]title" + start + "\x07q\r" + finish) == KEY_PASTE_REJECTED);
+
+	// Split a UTF-8 scalar and the closing sequence over several
+	// reads. A resize is visible, the text and pointer are not.
+	assert (FeedSequence (decoder, start + "\xE4") == KEY_NONE);
+	assert (decoder.BeginRead () == KEY_NONE && decoder.TakePaste ().empty ());
+	assert (decoder.BeginRead (true) == KEY_RESIZE && decoder.TakePaste ().empty ());
+	assert (decoder.Feed (KEY_RESIZE, 6, 40) == KEY_RESIZE);
+	assert (decoder.Pointer ({ 1, 2 }, 6, 40) == KEY_NONE);
+	assert (FeedSequence (decoder, "\xB8\xAD\x1b") == KEY_NONE);
+	assert (!decoder.AwaitingEscape () && decoder.FlushEscape () == KEY_NONE);
+	assert (decoder.BeginRead () == KEY_NONE);
+	assert (FeedSequence (decoder, "[201~") == KEY_PASTE);
+	assert (decoder.TakePaste () == "\xE4\xB8\xAD");
+
+	const std::string full (text::PromptBuffer::Limit, 'a');
+	assert (FeedSequence (decoder, start + full + finish) == KEY_PASTE);
+	assert (decoder.TakePaste () == full);
+	const std::string invalid[] = { "", "\nq", "yes\r\nS", "q\t", "\x03", "\x18\x03", "\x7F", "\xC2\x85",
+		"\xE2\x80\xA8", "\xE2\x80\xAE", "\xE4\xB8", std::string ("a\0b", 3), "\x1b[<0;1;1M", "\x1b[A",
+		start + "nested" + finish + "yes\r", full + "yes" };
+	for (const auto & value : invalid)
+	{
+		assert (FeedSequence (decoder, start + value + finish) == KEY_PASTE_REJECTED);
+		assert (decoder.TakePaste ().empty () && decoder.BeginRead () == KEY_NONE);
+		assert (FeedSequence (decoder, "r") == 'r');
+	}
+	assert (FeedSequence (decoder, start) == KEY_NONE);
+	assert (decoder.Feed (KEY_ENTER, 24, 80) == KEY_NONE);
+	assert (FeedSequence (decoder, "yes" + finish) == KEY_PASTE_REJECTED);
+	assert (FeedSequence (decoder, start + "prefix") == KEY_NONE);
+	decoder.InvalidUnit ();
+	assert (FeedSequence (decoder, "suffix" + finish) == KEY_PASTE_REJECTED);
+	assert (FeedSequence (decoder, start + "yes") == KEY_NONE);
+	assert (decoder.Feed (KEY_PASTE_REJECTED, 24, 80) == KEY_NONE);
+	assert (FeedSequence (decoder, finish) == KEY_PASTE_REJECTED);
+	assert (decoder.TakePaste ().empty ());
+	assert (FeedSequence (decoder, start + "accepted" + finish) == KEY_PASTE);
+	// Ignoring an event in normal mode cannot replay it in a prompt.
+	assert (decoder.BeginRead () == KEY_NONE && decoder.TakePaste ().empty ());
+	assert (FeedSequence (decoder, start + "accepted" + finish) == KEY_PASTE);
+	assert (decoder.BeginRead (true) == KEY_RESIZE && decoder.TakePaste ().empty ());
+	assert (FeedSequence (decoder, start + "interrupted") == KEY_NONE);
+	decoder.Reset ();
+	assert (decoder.TakePaste ().empty () && !decoder.MouseEnabled ());
+	assert (FeedSequence (decoder, "r") == 'r');
+}
+
+static void TestStaleInput ()
+{
+	input::Decoder decoder;
+	assert (FeedSequence (decoder, "\x1b[200~yes\x1b[201~") == KEY_PASTE);
+	assert (decoder.DiscardForResize (KEY_PASTE) == KEY_RESIZE && decoder.TakePaste ().empty ());
+	assert (decoder.BeginRead (true) == KEY_RESIZE);
+	assert (decoder.BeginRead () == KEY_PASTE_REJECTED && !decoder.IsMetaContinuation ());
+	assert (decoder.BeginRead () == KEY_NONE);
+	assert (FeedSequence (decoder, "\x1bx") == 27);
+	assert (decoder.DiscardForResize (27) == KEY_RESIZE);
+	assert (decoder.BeginRead () == KEY_PASTE_REJECTED && !decoder.IsMetaContinuation ());
+	assert (decoder.BeginRead () == KEY_NONE);
+	for (int key : { KEY_NONE, KEY_POINTER, KEY_RESIZE })
+	{
+		assert (decoder.DiscardForResize (key) == KEY_RESIZE);
+		assert (decoder.BeginRead () == KEY_NONE);
+	}
 }
 
 static void TestAttributes ()
@@ -110,10 +397,7 @@ static void TestAttributes ()
 
 static void TestTextDecoding ()
 {
-	// The Windows backend owns its own UTF-8 decode because the VT stream
-	// has no locale-backed width function; these cases pin the policy,
-	// including the strict rejection of forms that must never reach the
-	// console or the cell buffer.
+	// Both backends decode UTF-8 independently of the host locale.
 	{
 		const auto unit = text::Decode ("A", 0);
 		assert (unit.codePoint == 'A' && unit.length == 1 && unit.width == 1);
@@ -165,9 +449,12 @@ static void TestTextDecoding ()
 		assert (unit.codePoint == text::REPLACEMENT_CHARACTER && unit.length == 1);
 	}
 
-	// Width is the column contract shared with Put().
+	// Windows and headless C-locale tests use the portable width table.
 	assert (text::Width ('A') == 1);
 	assert (text::Width (0x0301) == 0); // combining acute accent
+	assert (text::Width (0x0483) == 0);
+	assert (text::Width (0x3099) == 0);
+	assert (text::Width (0xE0100) == 0);
 	assert (text::Width (0x20DD) == 0); // combining enclosing circle
 	assert (text::Width (0x041D) == 1);
 	assert (text::Width (0x4E2D) == 2);
@@ -176,19 +463,42 @@ static void TestTextDecoding ()
 	assert (text::Width (text::REPLACEMENT_CHARACTER) == 1);
 }
 
+static void TestRenderBuffers ()
+{
+	for (const size_t size : { 0u, 3u, 4096u })
+	{
+		std::string bytes (size, 'x');
+		std::wstring wide (size, L'x');
+		{
+			text::EraseOnExit clear (bytes);
+		}
+		assert (bytes == std::string (size, '\0'));
+		try
+		{
+			text::EraseOnExit clear (wide);
+			throw 1;
+		}
+		catch (int)
+		{
+			assert (wide == std::wstring (size, L'\0'));
+		}
+	}
+}
+
 static void TestControlSanitization ()
 {
 	// Invisible directional and format controls must not reorder or hide
 	// rendered cells; line separators become spaces, and C0/DEL/C1 become
 	// a visible replacement in the terminal backstop.
-	const std::uint32_t directional[] = { 0x061C, 0x180E, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x202A, 0x202B,
-		0x202C, 0x202D, 0x202E, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0x206A, 0x206F,
-		0xFEFF, 0xFFF9, 0xFFFA, 0xFFFB };
+	const std::uint32_t directional[] = { 0x00AD, 0x034F, 0x061C, 0x180E, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F,
+		0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2066, 0x2067, 0x2068,
+		0x2069, 0x206A, 0x206F, 0xFEFF, 0xFFF9, 0xFFFA, 0xFFFB, 0xE0001, 0xE0020, 0xE007F };
 	for (const auto codePoint : directional)
 	{
 		assert (text::IsDirectionalOrFormatControl (codePoint));
 		assert (!text::IsLineSeparator (codePoint));
 		assert (text::DisplayCodePoint (codePoint) == '?');
+		assert (!text::IsPromptText (text::Encode (codePoint)));
 	}
 	for (const auto codePoint : { 0x2028U, 0x2029U })
 	{
@@ -212,6 +522,46 @@ static void TestControlSanitization ()
 		if (codePoint == 0x2029U) continue;
 		assert (!text::IsDirectionalOrFormatControl (codePoint));
 	}
+}
+
+static void TestDisplayUnits ()
+{
+	const std::string_view input ("a\0\x80\x1b\xC2\x85\xE2\x80\xAE\xE2\x80\xA8", 12);
+	std::string displayed;
+	for (size_t offset = 0; offset < input.size ();)
+	{
+		const auto unit = text::DisplayUnit (input, offset);
+		assert (unit.width == 1);
+		displayed += text::Encode (unit.codePoint);
+		offset += unit.length;
+	}
+	assert (displayed == "a????? ");
+	assert (text::DiagnosticLine (input) == displayed);
+	assert (text::DiagnosticLine ("x\r\ny\x1b[2J") == "x??y?[2J");
+	assert (text::DiagnosticLine (std::string (600, 'x')) == std::string (512, 'x'));
+	const std::string boundary (511, 'a');
+	assert (text::DiagnosticLine (boundary + "\xE4\xB8\xAD") == boundary);
+	assert (text::FitLength (input, 6) == 9);
+	assert (text::FitLength ("a\xCD\x8F", 1) == 1);
+#ifndef _WIN32
+	// Exercise the actual ncurses width policy without a device.
+	const std::string original (std::setlocale (LC_CTYPE, nullptr));
+	for (const auto * locale : { "", "C.UTF-8", "en_US.UTF-8", "UTF-8" })
+		if (std::setlocale (LC_CTYPE, locale) && text::HasUtf8Locale ()) break;
+	assert (text::HasUtf8Locale ());
+	for (const auto cp : { 0x0301U, 0x0483U, 0x4E2DU, 0x1F600U, 0x10FFFFU })
+	{
+		const auto value = text::Encode (cp);
+		const auto unit = text::DisplayUnit (value, 0);
+		const int columns = ::wcwidth (static_cast<wchar_t> (cp));
+		assert (unit.length == value.size () && unit.width == (columns < 0 ? 1 : columns));
+		assert (unit.codePoint == (columns < 0 ? '?' : cp));
+		assert (text::IsPromptText (value) == (columns >= 0));
+		assert (text::FitLength ("a" + value, 1 + unit.width) == 1 + value.size ());
+		assert (text::FitLength ("a" + value, unit.width) == (unit.width ? 1u : 0u));
+	}
+	assert (std::setlocale (LC_CTYPE, original.c_str ()));
+#endif
 }
 
 static void TestTextEncoding ()
@@ -524,9 +874,17 @@ int main ()
 		assert (!HostsFilename (name));
 	TestColorFgbgParsing ();
 	TestKeys ();
+	TestEditorKeys ();
+	TestDiscardedSequences ();
+	TestNativeRepeats ();
+	TestPointer ();
+	TestBracketedPaste ();
+	TestStaleInput ();
 	TestAttributes ();
 	TestTextDecoding ();
+	TestRenderBuffers ();
 	TestControlSanitization ();
+	TestDisplayUnits ();
 	TestTextEncoding ();
 	TestColumnBudget ();
 	TestUtf8Backspace ();

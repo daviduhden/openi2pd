@@ -12,6 +12,7 @@
  *       <httpProxyPort> <socksPort> <clientPort>
  *       <httpToken> <tcpToken> <clientSide>
  *   seed <sourceRouterInfo> <targetDataRoot>
+ *   verify <javaDataRoot> <nativeDataRoot>
  *   b32 <keyFile>
  *
  * The prepare and run modes start a real Java 2.14.1 router on private
@@ -26,7 +27,7 @@
  * outproxy or web console is used.
  */
 
-import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.EOFException;
 import java.io.FileInputStream;
@@ -41,6 +42,7 @@ import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
@@ -51,6 +53,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
@@ -63,12 +66,15 @@ import net.i2p.data.Destination;
 import net.i2p.data.router.RouterInfo;
 import net.i2p.i2ptunnel.TunnelController;
 import net.i2p.router.Router;
-import net.i2p.util.SecureFileOutputStream;
 
 public final class I2PTunnelExchange {
-    private static final int NETWORK_ID = 42;
-    private static final Pattern B32_PATTERN = Pattern.compile("[a-z2-7]{52}\\.b32\\.i2p");
-    private static final Pattern TOKEN_PATTERN = Pattern.compile("[A-Za-z0-9._-]{1,64}");
+    private static final int NETWORK_ID = InteropIsolation.NETWORK_ID;
+    private static final Pattern B32_PATTERN = Pattern.compile("[a-z2-7]{51}[aq]\\.b32\\.i2p");
+    private static final Pattern NATIVE_TARGETS = Pattern.compile(
+            "native\\.http\\.b32=(" + B32_PATTERN.pattern() + ")\n"
+            + "native\\.tcp\\.b32=(" + B32_PATTERN.pattern() + ")\n"
+            + "native\\.http\\.destinationPort=8080\n"
+            + "native\\.tcp\\.destinationPort=9090\n");
 
     private I2PTunnelExchange() {
     }
@@ -101,12 +107,7 @@ public final class I2PTunnelExchange {
         props.setProperty("router.hideFloodfillParticipant", "false");
         props.setProperty("router.reseedDisable", "true");
         props.setProperty("i2p.naming.impl", "net.i2p.client.naming.HostsTxtNamingService");
-        // Each router has exactly one eligible remote hop.
-        for (String pool : List.of("router.inboundPool.", "router.outboundPool.")) {
-            props.setProperty(pool + "length", "1");
-            props.setProperty(pool + "lengthVariance", "0");
-            props.setProperty(pool + "quantity", "1");
-        }
+        InteropIsolation.configureExploratoryPools(props);
         // A private network ID alone does not disable host discovery
         // or time synchronization. Apply this on every router start.
         props.setProperty("time.disabled", "true");
@@ -118,9 +119,12 @@ public final class I2PTunnelExchange {
         props.setProperty("i2np.allowLocal", "true");
         props.setProperty("i2np.ntcp.hostname", "127.0.0.1");
         props.setProperty("i2np.udp.host", "127.0.0.1");
+        props.setProperty("i2np.ntcp.bindInterface", "127.0.0.1");
+        props.setProperty("i2np.udp.bindInterface", "127.0.0.1");
         props.setProperty("i2np.ntcp.ipv6", "disable");
         props.setProperty("i2np.udp.ipv6", "disable");
         props.setProperty("i2cp.hostname", "127.0.0.1");
+        props.setProperty("i2cp.tcp.bindAllInterfaces", "false");
         return props;
     }
 
@@ -190,30 +194,10 @@ public final class I2PTunnelExchange {
         writeTextAtomic(target, text.toString());
     }
 
-    private static Properties readProperties(Path path) throws IOException {
-        var props = new Properties();
-        try (var reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-            props.load(reader);
-        }
-        return props;
-    }
-
-    private static RouterInfo readRouterInfo(Path path) throws Exception {
-        var info = new RouterInfo();
-        try (var input = new FileInputStream(path.toFile())) {
-            info.readBytes(input);
-        }
-        require(info.verifySignature(), "RouterInfo signature");
-        require(info.getIdentity() != null && info.getIdentity().calculateHash() != null,
-                "RouterInfo identity");
-        require(info.getNetworkId() == NETWORK_ID, "RouterInfo network id");
-        return info;
-    }
-
     private static boolean hasPublishedTransport(RouterInfo info, String style, int port) {
         for (var address : info.getAddresses())
             if (style.equals(address.getTransportStyle()) && address.getPort() == port
-                    && address.getIP() != null && address.getHost() != null)
+                    && address.getIP() != null && "127.0.0.1".equals(address.getHost()))
                 return true;
         return false;
     }
@@ -239,10 +223,6 @@ public final class I2PTunnelExchange {
         return port;
     }
 
-    private static void requireToken(String value) {
-        require(value != null && TOKEN_PATTERN.matcher(value).matches(), "invalid token");
-    }
-
     private static String destinationB32(Destination destination) {
         String raw = destination.toBase32();
         require(raw != null, "destination hash");
@@ -257,9 +237,13 @@ public final class I2PTunnelExchange {
     }
 
     private static Destination readKeyDestination(Path path) throws Exception {
-        require(Files.isRegularFile(path), "key file missing");
-        try (var input = new BufferedInputStream(new FileInputStream(path.toFile()))) {
-            Destination destination = Destination.create(input);
+        require(Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS), "key file missing");
+        try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            // These fixtures use a 384-byte public prefix and a seven-byte
+            // key certificate. Keep all private bytes out of the parser.
+            var prefix = new ByteArrayInputStream(input.readNBytes(391));
+            Destination destination = Destination.create(prefix);
+            require(prefix.read() == -1, "trailing public key data");
             require(destination != null, "key destination");
             require(destination.getSigType() == SigType.EdDSA_SHA512_Ed25519, "key signature type");
             EncType encryptionType = destination.getEncType();
@@ -272,16 +256,13 @@ public final class I2PTunnelExchange {
     private static Destination createSyntheticKeyFile(Path path) throws Exception {
         Files.createDirectories(path.getParent());
         setPrivatePermissions(path.getParent(), true);
-        if (Files.exists(path)) {
-            setPrivatePermissions(path, false);
-            return readKeyDestination(path);
-        }
         I2PClient client = I2PClientFactory.createClient();
         Destination created;
-        try (var output = new SecureFileOutputStream(path.toFile())) {
+        try (var output = Files.newOutputStream(path, StandardOpenOption.CREATE_NEW,
+                StandardOpenOption.WRITE)) {
+            setPrivatePermissions(path, false);
             created = client.createDestination(output, SigType.EdDSA_SHA512_Ed25519);
         }
-        setPrivatePermissions(path, false);
         Destination parsed = readKeyDestination(path);
         require(destinationB32(created).equals(destinationB32(parsed)), "synthetic key round trip");
         return parsed;
@@ -289,13 +270,13 @@ public final class I2PTunnelExchange {
 
     private static Router startRouter(Path root, Path base, int ntcpPort, int udpPort, int i2cpPort)
             throws Exception {
+        require(ntcpPort == 28611 && udpPort == 28612 && i2cpPort == 28655,
+                "unexpected Java router listener");
         Files.createDirectories(root);
         Files.createDirectories(root.resolve("state"));
         setPrivatePermissions(root, true);
         setPrivatePermissions(root.resolve("state"), true);
-        Files.writeString(root.resolve("hosts.txt"), "");
-        if (!Files.exists(root.resolve("clients.config")))
-            Files.writeString(root.resolve("clients.config"), "");
+        InteropIsolation.prepareClientFiles(root);
         Files.deleteIfExists(root.resolve("ready"));
         Files.deleteIfExists(root.resolve("router.ping"));
         var config = root.resolve("router.config");
@@ -311,12 +292,12 @@ public final class I2PTunnelExchange {
         var ready = root.resolve("ready");
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
         RouterInfo readyInfo = null;
-        while (System.nanoTime() < deadline) {
+        while (deadline - System.nanoTime() > 0) {
             RouterInfo parsed = null;
             try {
                 if (Files.isRegularFile(infoPath) && Files.size(infoPath) > 0) {
                     RouterInfo memory = router.getRouterInfo();
-                    parsed = memory != null ? memory : readRouterInfo(infoPath);
+                    parsed = memory != null ? memory : InteropIsolation.readRouterInfo(infoPath);
                 }
             } catch (Exception malformed) {
                 // RouterInfo is rebuilt during startup; retry until the deadline.
@@ -340,7 +321,7 @@ public final class I2PTunnelExchange {
         marker.put("state", "ready");
         marker.put("router.hash", hash);
         writeProperties(root.resolve("state/router.properties"), marker);
-        System.out.println("JAVA_ROUTER_READY " + hash + " " + describeTransports(readyInfo)
+        System.out.println("JAVA_ROUTER_READY " + describeTransports(readyInfo)
                 + " caps=" + readyInfo.getCapabilities());
         System.out.flush();
         return router;
@@ -358,36 +339,11 @@ public final class I2PTunnelExchange {
             Thread.sleep(1000);
     }
 
-    private static void setStandaloneDirectories(Path root) {
-        System.setProperty("i2p.dir.base", root.toString());
-        System.setProperty("i2p.dir.config", root.toString());
-        System.setProperty("i2p.dir.router", root.toString());
-        System.setProperty("i2p.dir.app", root.toString());
-        System.setProperty("i2p.dir.log", root.toString());
-        System.setProperty("i2p.dir.pid", root.toString());
-        System.setProperty("I2P_DISABLE_OUTPUT_OVERRIDE", "true");
-    }
-
-    private static void runSeed(String[] args) throws Exception {
-        require(args.length == 3, "seed arguments");
-        var source = Path.of(args[1]).toAbsolutePath().normalize();
-        var targetRoot = Path.of(args[2]).toAbsolutePath().normalize();
-        setStandaloneDirectories(targetRoot);
-        var info = readRouterInfo(source);
-        String b64 = info.getIdentity().calculateHash().toBase64();
-        var shard = targetRoot.resolve("netDb").resolve("r" + b64.charAt(0));
-        Files.createDirectories(shard);
-        Files.copy(source, shard.resolve("routerInfo-" + b64 + ".dat"),
-                StandardCopyOption.REPLACE_EXISTING);
-        System.out.println("SEEDED " + b64 + " caps=" + info.getCapabilities()
-                + " addresses=" + describeTransports(info));
-    }
-
     private static void runB32(String[] args) throws Exception {
         require(args.length == 2, "b32 arguments");
         var source = Path.of(args[1]).toAbsolutePath().normalize();
         Path parent = source.getParent();
-        setStandaloneDirectories(parent != null ? parent : source);
+        InteropIsolation.setStandaloneDirectories(parent != null ? parent : source);
         System.out.println(destinationB32(readKeyDestination(source)));
         System.out.flush();
     }
@@ -414,6 +370,8 @@ public final class I2PTunnelExchange {
         props.setProperty("option.i2p.streaming.profile", "2");
         props.setProperty("option.i2ptunnel.gzip", "false");
         props.setProperty("option.i2cp.gzip", "false");
+        // HTTP and SOCKS otherwise consult a local outproxy plugin by default.
+        props.setProperty("option.i2ptunnel.useLocalOutproxy", "false");
         // Unpublished clients must provide a return route with the SYN.
         props.setProperty("option.shouldBundleReplyInfo", "true");
         return props;
@@ -428,6 +386,15 @@ public final class I2PTunnelExchange {
         require(controller.getIsRunning(), phase);
         System.out.println("TUNNEL_RUNNING " + phase);
         return controller;
+    }
+
+    private static void routeServicePort(Properties props, int destinationPort, int backendPort) {
+        // I2PTunnelServer.getSocket() uses targetPort for every unmapped
+        // incoming port, including zero. No fixture listens on TCP port 1.
+        // Only a stream carrying the expected port may reach the backend.
+        props.setProperty("targetHost", "127.0.0.1");
+        props.setProperty("targetPort", "1");
+        props.setProperty("option.targetForPort." + destinationPort, "127.0.0.1:" + backendPort);
     }
 
     private static final class LocalBackend implements AutoCloseable {
@@ -451,7 +418,6 @@ public final class I2PTunnelExchange {
         private void acceptLoop() {
             while (!closed.get()) {
                 try (Socket socket = server.accept()) {
-                    socket.setSoTimeout(15000);
                     if (http)
                         handleHttp(socket);
                     else
@@ -468,13 +434,12 @@ public final class I2PTunnelExchange {
 
         private void handleHttp(Socket socket) throws IOException {
             String header = readHeader(socket, 8192);
-            if (header == null)
-                return;
             int lineEnd = header.indexOf("\r\n");
             String requestLine = lineEnd >= 0 ? header.substring(0, lineEnd) : "";
             byte[] body = (token + "\n").getBytes(StandardCharsets.US_ASCII);
             String response;
-            if (requestLine.startsWith("GET /" + token + " HTTP/1.")) {
+            if (requestLine.equals("GET /" + token + " HTTP/1.1")
+                    || requestLine.equals("GET /" + token + " HTTP/1.0")) {
                 response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
                         + "Content-Length: " + body.length + "\r\nCache-Control: no-store\r\n"
                         + "Connection: close\r\n\r\n";
@@ -491,8 +456,6 @@ public final class I2PTunnelExchange {
 
         private void handleTcp(Socket socket) throws IOException {
             String line = readLine(socket, 256);
-            if (line == null)
-                return;
             if (line.equals("PING " + token + "\n")) {
                 OutputStream out = socket.getOutputStream();
                 out.write(("PONG " + token + "\n").getBytes(StandardCharsets.US_ASCII));
@@ -500,15 +463,29 @@ public final class I2PTunnelExchange {
             }
         }
 
+        // A per-read timeout alone can be extended by sending one byte
+        // at a time. Use the same deadline for the complete request.
+        private static int readByte(Socket socket, InputStream input, long deadline) throws IOException {
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0)
+                throw new IOException("backend request timeout");
+            socket.setSoTimeout((int) Math.max(1, TimeUnit.NANOSECONDS.toMillis(remaining)));
+            int value = input.read();
+            if (deadline - System.nanoTime() <= 0)
+                throw new IOException("backend request timeout");
+            if (value < 0)
+                throw new EOFException();
+            return value;
+        }
+
         private static String readHeader(Socket socket, int maximum) throws IOException {
             InputStream input = socket.getInputStream();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
             var bytes = new ByteArrayOutputStream();
             byte[] tail = new byte[4];
             int tailLength = 0;
             while (bytes.size() < maximum) {
-                int value = input.read();
-                if (value < 0)
-                    throw new EOFException();
+                int value = readByte(socket, input, deadline);
                 bytes.write(value);
                 tail[0] = tail[1];
                 tail[1] = tail[2];
@@ -525,11 +502,10 @@ public final class I2PTunnelExchange {
 
         private static String readLine(Socket socket, int maximum) throws IOException {
             InputStream input = socket.getInputStream();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
             var bytes = new ByteArrayOutputStream();
             while (bytes.size() < maximum) {
-                int value = input.read();
-                if (value < 0)
-                    throw new EOFException();
+                int value = readByte(socket, input, deadline);
                 bytes.write(value);
                 if (value == '\n')
                     return new String(bytes.toByteArray(), StandardCharsets.ISO_8859_1);
@@ -564,21 +540,15 @@ public final class I2PTunnelExchange {
 
     private static NativeTargets waitForNativeTargets(Path controlFile, long deadline)
             throws Exception {
-        while (System.nanoTime() < deadline) {
-            if (Files.isRegularFile(controlFile) && Files.size(controlFile) > 0) {
-                Properties props = readProperties(controlFile);
-                String httpB32 = props.getProperty("native.http.b32", "");
-                String tcpB32 = props.getProperty("native.tcp.b32", "");
-                String httpPort = props.getProperty("native.http.destinationPort", "");
-                String tcpPort = props.getProperty("native.tcp.destinationPort", "");
-                if (!httpB32.isEmpty() && !tcpB32.isEmpty() && !httpPort.isEmpty()
-                        && !tcpPort.isEmpty()) {
-                    require(B32_PATTERN.matcher(httpB32).matches(), "native http b32");
-                    require(B32_PATTERN.matcher(tcpB32).matches(), "native tcp b32");
-                    return new NativeTargets(httpB32, tcpB32,
-                            requirePort(httpPort, "native http port"),
-                            requirePort(tcpPort, "native tcp port"));
-                }
+        while (deadline - System.nanoTime() > 0) {
+            if (Files.exists(controlFile, LinkOption.NOFOLLOW_LINKS)) {
+                // The supervisor publishes a complete file by rename.
+                // Reject duplicate fields, aliases, escapes and extra data.
+                var bytes = InteropIsolation.readFixtureFile(controlFile, 512);
+                var targets = NATIVE_TARGETS.matcher(new String(bytes, StandardCharsets.US_ASCII));
+                require(targets.matches(), "invalid native targets");
+                require(deadline - System.nanoTime() > 0, "native targets control file timeout");
+                return new NativeTargets(targets.group(1), targets.group(2), 8080, 9090);
             }
             Thread.sleep(500);
         }
@@ -603,8 +573,13 @@ public final class I2PTunnelExchange {
         String tcpToken = args[14];
         boolean serve = "native".equals(args[15]);
         require(serve || "java".equals(args[15]), "client side");
-        requireToken(httpToken);
-        requireToken(tcpToken);
+        require(httpBackendPort == 28701 && tcpBackendPort == 28702
+                        && httpDestPort == 8080 && tcpDestPort == 9090
+                        && httpProxyPort == 28711 && socksPort == 28712 && clientPort == 28713,
+                "unexpected tunnel listener roles");
+        require("openi2pd-java-http-ok".equals(httpToken)
+                        && "openi2pd-java-tcp-ok".equals(tcpToken),
+                "unexpected backend token");
 
         startRouter(root, base, ntcpPort, udpPort, i2cpPort);
         var keys = root.resolve("keys");
@@ -636,19 +611,19 @@ public final class I2PTunnelExchange {
         };
         Runtime.getRuntime().addShutdownHook(new Thread(cleanup, "I2PTunnelExchangeCleanup"));
         try {
-            backends.add(new LocalBackend(httpBackendPort, true, httpToken));
-            backends.add(new LocalBackend(tcpBackendPort, false, tcpToken));
+            if (serve) {
+                backends.add(new LocalBackend(httpBackendPort, true, httpToken));
+                backends.add(new LocalBackend(tcpBackendPort, false, tcpToken));
+            }
 
             var httpServerProps = tunnelProperties(
                     "httpserver", "openi2pd-java-http", i2cpPort, keys.resolve("java-http.dat"));
-            httpServerProps.setProperty("targetHost", "127.0.0.1");
-            httpServerProps.setProperty("targetPort", Integer.toString(httpBackendPort));
+            routeServicePort(httpServerProps, httpDestPort, httpBackendPort);
             httpServerProps.setProperty("spoofedHost", "openi2pd-java-http.i2p");
 
             var tcpServerProps = tunnelProperties(
                     "server", "openi2pd-java-tcp", i2cpPort, keys.resolve("java-tcp.dat"));
-            tcpServerProps.setProperty("targetHost", "127.0.0.1");
-            tcpServerProps.setProperty("targetPort", Integer.toString(tcpBackendPort));
+            routeServicePort(tcpServerProps, tcpDestPort, tcpBackendPort);
 
             // The peer needs both addresses before it can join and
             // participate in building the first one-hop tunnels.
@@ -663,12 +638,14 @@ public final class I2PTunnelExchange {
             serviceMarker.put("java.http.backendPort", Integer.toString(httpBackendPort));
             serviceMarker.put("java.tcp.backendPort", Integer.toString(tcpBackendPort));
             writeProperties(root.resolve("state/java-services.properties"), serviceMarker);
-            System.out.println("JAVA_DESTINATIONS_READY " + javaHttpB32 + " " + javaTcpB32);
+            System.out.println("JAVA_DESTINATIONS_READY");
             System.out.flush();
             // Synchronous startup needs the sole transit peer online.
             var controlFile = root.resolve("control/native-targets.properties");
             NativeTargets targets = waitForNativeTargets(
                     controlFile, System.nanoTime() + TimeUnit.SECONDS.toNanos(600));
+            require(Set.copyOf(List.of(javaHttpB32, javaTcpB32, targets.httpB32, targets.tcpB32))
+                    .size() == 4, "repeated service destination");
             if (serve) {
                 startTunnel(controllers, httpServerProps, "java httpserver start");
                 startTunnel(controllers, tcpServerProps, "java tcp server start");
@@ -733,20 +710,20 @@ public final class I2PTunnelExchange {
         if (args.length == 0)
             throw new IllegalArgumentException("missing mode");
         try {
+            InteropIsolation.requirePrivateNetwork();
             switch (args[0]) {
             case "prepare" -> runPrepare(args);
             case "run" -> runTunnels(args);
-            case "seed" -> runSeed(args);
+            case "seed", "verify" -> InteropIsolation.runPeerInfo(args);
             case "b32" -> runB32(args);
             default -> throw new IllegalArgumentException("unknown mode");
             }
         } catch (Throwable failure) {
             System.err.println("I2PTunnelExchange failed: " + failure.getClass().getName());
-            failure.printStackTrace(System.err);
             Runtime.getRuntime().halt(1);
             return;
         }
-        if (args[0].equals("seed") || args[0].equals("b32"))
+        if (args[0].equals("seed") || args[0].equals("verify") || args[0].equals("b32"))
             Runtime.getRuntime().halt(0);
     }
 }

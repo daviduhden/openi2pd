@@ -19,10 +19,12 @@
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "Decimal.h"
 #include "Identicon.h"
 #include "TuiProtocol.h"
 // The daemon-side header is self-contained and declares only enums plus
@@ -39,9 +41,37 @@
 
 using namespace i2p::tui;
 
+static void TestDecimalFields ()
+{
+	using namespace std::string_view_literals;
+	using i2p::util::ReadCanonicalDecimal;
+	using i2p::util::ReadDecimal;
+	static_assert (!i2p::util::DecimalInteger<bool> && !i2p::util::DecimalInteger<float>);
+	uint16_t port = 17;
+	for (const auto text : { ""sv, "+1"sv, "-1"sv, " 1"sv, "1 "sv, "1\0"sv, "1\n"sv, "1.0"sv, "65536"sv })
+		assert (!ReadDecimal (text, port) && port == 17);
+	assert (!ReadCanonicalDecimal ("00001", port) && port == 17);
+	assert (ReadDecimal ("00001", port) && port == 1);
+	assert (ReadCanonicalDecimal ("65535", port) && port == 65535);
+	int32_t delta = 9;
+	for (const auto text : { "-0"sv, "00"sv, "-01"sv, "-2147483649"sv, "2147483648"sv })
+		assert (!ReadCanonicalDecimal (text, delta) && delta == 9);
+	assert (ReadCanonicalDecimal ("-2147483648", delta) && delta == (std::numeric_limits<int32_t>::min) ());
+	assert (ReadDecimal ("-0", delta) && !delta);
+	uint64_t bytes = 7;
+	assert (!ReadCanonicalDecimal ("18446744073709551616", bytes) && bytes == 7);
+	assert (ReadCanonicalDecimal ("18446744073709551615", bytes)
+		&& bytes == (std::numeric_limits<uint64_t>::max) ());
+	assert (ReadCanonicalDecimal ("0", bytes) && !bytes);
+}
+
 static void TestRequests ()
 {
 	assert (ServiceField ("").empty ());
+	assert (IsReviewableTunnelName ("Туннель 线路"));
+	for (const auto name : { "", "  ", "x|y", "x\n", "a\xC2\x80", "a\xFF", "a\xE2\x80\xAE", "a\xE2\x80\xA8" })
+		assert (!IsReviewableTunnelName (name));
+	assert (!IsReviewableTunnelName (std::string (MAX_TUNNEL_SERVICE_NAME_LENGTH + 1, 'a')));
 	assert (ServiceField ("a|\n\r\x7f") == "a    ");
 	// Invalid UTF-8 is replaced and C1 controls become spaces, never
 	// passed through as malformed display bytes.
@@ -213,6 +243,64 @@ static void TestRequests ()
 	for (auto bad : { "0 start 1", "3 stop", "4 remove 1", "4 stop 0", "4 stop 3 03",
 			 "4 stop 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-BATCH 0 ") + bad));
+	assert (ParseCommandDisposition ("result=ok\nid=42\ntunnel=3\n", "3") == CommandDisposition::Ok);
+	assert (ParseCommandDisposition ("result=ok\ntunnel=0\n", "3") == CommandDisposition::Unknown);
+	assert (ParseCommandDisposition ("admin=\ncode=\nresult=ok\ntunnel=3\n", "3") == CommandDisposition::Unknown);
+	assert (ParseCommandDisposition ("admin=transit\ntunnel=\nresult=ok\ncode=ok\n") == CommandDisposition::Unknown);
+	assert (ParseCommandDisposition ("admin=.\nresult=ok\ncode=ok\n") == CommandDisposition::Unknown);
+	assert (ParseCommandDisposition ("admin=online\nresult=ok\ncode=ok\n", {}, "ADMIN TRANSIT OFF")
+		== CommandDisposition::Unknown);
+	assert (ParseCommandDisposition ("admin=online\nresult=ok\ncode=ok\n", {}, "ADMIN ONLINE OFF")
+		== CommandDisposition::Ok);
+	assert (MatchesAdminAction ("address-replace", "ADMIN ADDRESS-CAS 1 name label"));
+	assert (MatchesAdminAction ("private-binding", "ADMIN PRIVATE-BIND 1 name label"));
+	assert (MatchesAdminAction ("private-binding", "ADMIN PRIVATE-REMOVE 1 name label"));
+	assert (MatchesAdminAction ("lease-access", "ADMIN ACCESS-IMPORT"));
+	assert (MatchesAdminAction ("lease-access", "ADMIN ACCESS-REVOKE unused"));
+	assert (MatchesAdminAction ("reseed", "ADMIN RESEED-LOCAL"));
+	assert (MatchesAdminAction ("reload-tunnels", "ADMIN RELOAD TUNNELS"));
+	assert (!MatchesAdminAction ("reseed", "ADMIN RESEED-CANCEL"));
+	assert (!MatchesAdminAction ("reseed", "OTHER RESEED"));
+	assert (ParseCommandDisposition ("result=ok\n", "3") == CommandDisposition::Unknown);
+	assert (ParseCommandDisposition ("result=accepted\ntunnel=3\n", "3") == CommandDisposition::Unknown);
+	assert (ParseCommandDisposition ("result=ok\ntunnel=3\npage.stale=1\n", "3") == CommandDisposition::Unknown);
+	assert (ParseCommandDisposition ("result=error\ntunnel=3\npage.stale=1\n", "3") == CommandDisposition::Error);
+	assert (ParseCommandDisposition ("result=error\ntunnel=3\ncommand.unknown=1\n", "3") == CommandDisposition::Unknown);
+	assert (ParseCommandDisposition ("result=error\ntunnel=3\nmessage=command outcome unknown\n", "3")
+		== CommandDisposition::Unknown);
+	assert (ParseCommandDisposition ("admin=transit\nresult=accepted\ncode=accepted\n")
+		== CommandDisposition::Accepted);
+	assert (ParseCommandDisposition ("admin=transit\nresult=ok\ncode=failed\n") == CommandDisposition::Unknown);
+	for (const auto * outcome : { "started", "stopped", "already-running", "already-stopped", "noop" })
+	{
+		const auto tail = std::string ("outcome=") + outcome + "\n";
+		assert (ParseCommandDisposition ("admin=service-set\nresult=ok\ncode=ok\n" + tail) == CommandDisposition::Ok);
+		assert (ParseCommandDisposition ("admin=service-set\nresult=error\ncode=failed\n" + tail)
+			== CommandDisposition::Unknown);
+	}
+	for (const auto * outcome : { "unknown", "exists", "disabled" })
+	{
+		const auto tail = std::string ("outcome=") + outcome + "\n";
+		assert (ParseCommandDisposition ("admin=reseed\nresult=error\ncode=failed\n" + tail)
+			== CommandDisposition::Error);
+		assert (ParseCommandDisposition ("admin=reseed\nresult=ok\ncode=ok\n" + tail) == CommandDisposition::Unknown);
+	}
+	assert (ParseCommandDisposition ("admin=reseed\nresult=accepted\ncode=accepted\noutcome=started\n")
+		== CommandDisposition::Unknown);
+	assert (ParseCommandDisposition ("result=ok\ntunnel=3\noutcome=started\n", "3") == CommandDisposition::Unknown);
+	assert (ParseCommandDisposition ("admin=online\nresult=ok\ncode=ok\n") == CommandDisposition::Ok);
+	assert (ParseCommandDisposition ("admin=online\nresult=error\ncode=failed\nmessage=x\\nresult=ok\n")
+		== CommandDisposition::Error);
+	assert (ParseCommandDisposition ("result=error\n") == CommandDisposition::Error);
+	for (const auto * bad : { "", "message=result=ok\n", "other.result=ok\n", "result=OK\n", "result=ok",
+			 "result=ok\nresult=ok\n", "result=error\nresult=ok\n", "result=ok\nid=1\nid=2\n",
+			 "result=ok\r\n", "result=ok\nbad name=ok\n", "result=ok\nbroken" })
+		assert (ParseCommandDisposition (std::string ("admin=online\ncode=ok\n") + bad) == CommandDisposition::Unknown);
+	assert (ParseCommandDisposition (std::string ("admin=online\ncode=ok\n") + std::string ("result=ok\nx=\0\n", 14))
+		== CommandDisposition::Unknown);
+	std::string crowded = "admin=online\nresult=ok\ncode=ok\n";
+	for (unsigned i = 0; i < 32; ++i) crowded += std::to_string (i) + "=x\n";
+	assert (ParseCommandDisposition (crowded) == CommandDisposition::Unknown);
 	const auto outcomes = ParseTorrentOutcomes ("1:accepted 17:busy", 123, 123, { 1, 17 });
 	assert (outcomes.size () == 2 && outcomes[0].first == 1 && outcomes[0].second == "accepted"
 		&& outcomes[1].first == 17 && outcomes[1].second == "busy");
@@ -454,6 +542,25 @@ static void TestRequests ()
 	auto clampedServices = ParseRequest ("I2PDTUI/1 SERVICES 201");
 	assert (clampedServices.has_value () && clampedServices->limit == MAX_SERVICE_RECORDS_PER_REQUEST);
 	assert (!ParseRequest ("I2PDTUI/1 SERVICES 1 extra").has_value ());
+
+	const std::string runtimePrefix =
+		"service=sam|SAM bridge|local control||1\nservice.count=1\nservice.truncated=1\n"
+		"runtime.service=sam|1|0\nruntime.service=bob|0|1\nruntime.service=i2cp|0|0\n";
+	const std::string runtimeCount = "runtime.service.count=4\n";
+	const auto runtimePayload = runtimePrefix + "runtime.service=i2pcontrol|1|1\n";
+	const auto rows = ParseRuntimeServices (runtimePayload + runtimeCount);
+	assert (rows.size () == 4);
+	assert (rows[0].id == "sam" && rows[0].running && !rows[0].configured);
+	assert (rows[1].id == "bob" && !rows[1].running && rows[1].configured);
+	assert (rows[2].id == "i2cp" && !rows[2].running && !rows[2].configured);
+	assert (rows[3].id == "i2pcontrol" && rows[3].running && rows[3].configured);
+	assert (ParseRuntimeServices (runtimePrefix + runtimeCount).empty ());
+	assert (ParseRuntimeServices (runtimePayload).empty ());
+	assert (ParseRuntimeServices (runtimePayload + runtimeCount + runtimeCount).empty ());
+	assert (ParseRuntimeServices (runtimePayload + "runtime.service.count=3\n").empty ());
+	for (const auto *invalid : { "sam|1|1", "unknown|1|0", "i2pcontrol|2|0",
+			 "i2pcontrol|1|2", "i2pcontrol|1", "i2pcontrol|1|1|", "i2pcontrol" })
+		assert (ParseRuntimeServices (runtimePrefix + "runtime.service=" + invalid + "\n" + runtimeCount).empty ());
 
 	// Bounds, versions and surface syntax are validated before dispatch.
 	assert (!ParseRequest ("I2PDTUI/2 STATE").has_value ());
@@ -798,6 +905,7 @@ static void TestResponseHeader ()
 
 	assert (!ParseResponseHeader ("I2PDTUI/1 OK 999999999").has_value ());
 	assert (!ParseResponseHeader ("I2PDTUI/1 ERR 999 1").has_value ());
+	assert (!ParseResponseHeader ("I2PDTUI/1 ERR 0 1").has_value ());
 	assert (!ParseResponseHeader ("I2PDTUI/1 OK -1").has_value ());
 	assert (!ParseResponseHeader ("I2PDTUI/1 OK 1 extra").has_value ());
 
@@ -1171,6 +1279,20 @@ static void TestAdminCommands ()
 	assert (ParseRequest ("I2PDTUI/1 TUNNEL-LIST 16"));
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-LIST 65536"));
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-LIST"));
+	{
+		for (const std::string operand : { "irc 1024 0 test.i2p", "mail 65535 65535 x.y.i2p" })
+		{
+			const auto routeQuery = ParseRequest ("I2PDTUI/1 APP-ROUTE " + operand);
+			assert (routeQuery && routeQuery->type == RequestType::ApplicationRoute && routeQuery->route);
+			assert (routeQuery->route->Encode () == operand);
+		}
+		for (const std::string operand : { "smtp 7660 110 a.i2p", "mail 0 25 a.i2p", "mail 7660 -1 test.i2p",
+				 "irc 65536 0 test.i2p", "irc 07660 0 test.i2p", "mail 7659 25 domain.test", "mail 7659 25 .i2p",
+				 "irc 1024 1 host.i2p other", "irc 1024 0 router.i2p", "irc 1024  0 test.i2p", "irc 1024" })
+			assert (!ParseRequest ("I2PDTUI/1 APP-ROUTE " + operand));
+		assert (ParseRequest ("I2PDTUI/1 APP-ROUTE irc 1024 0 " + std::string (52, 'a') + ".b32.i2p"));
+		assert (!ParseRequest ("I2PDTUI/1 APP-ROUTE irc 1024 0 " + std::string (52, 'b') + ".b32.i2p"));
+	}
 	assert (ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SET start 0123456789abcdef0123456789abcdef"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SET delete 0123456789abcdef0123456789abcdef"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SET start web"));
@@ -1784,8 +1906,20 @@ static void TestTorrentRequests ()
 	assert (remove->deleteFiles);
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-REMOVE 0 3 all").has_value ());
 
-	// TORRENT-REMOVE-ALL is addressed by the tunnel index alone. The only
-	// accepted option is the exact token "files"; no torrent id is parsed.
+	const auto reviewed = ParseRequest ("I2PDTUI/1 TORRENT-REMOVE 0 3 if-revision 16");
+	assert (reviewed && reviewed->pageRevision == 16 && reviewed->torrentId == 3 && !reviewed->deleteFiles);
+	const auto withData = ParseRequest ("I2PDTUI/1 TORRENT-REMOVE 0 3 if-revision 16 files");
+	assert (withData && withData->pageRevision == 16 && withData->deleteFiles);
+	for (const auto * suffix : { "if-revision", "if-revision 0", "if-revision -1", "if-revision 9223372036854775808",
+			 "if-revision 2 data", "if-revision 2 files files", "files if-revision 2", "if-revision 1 if-revision 1" })
+	{
+		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-REMOVE 0 3 ") + suffix));
+		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-REMOVE-ALL 0 ") + suffix));
+	}
+	const auto reviewedAll = ParseRequest ("I2PDTUI/1 TORRENT-REMOVE-ALL 4 if-revision 9223372036854775807 files");
+	assert (reviewedAll && reviewedAll->type == RequestType::TorrentRemoveAll && reviewedAll->deleteFiles
+		&& reviewedAll->pageRevision == 9223372036854775807ULL && reviewedAll->tunnelIndex == 4);
+	// Legacy session-wide requests still have no per-torrent ID.
 	auto removeAll = ParseRequest ("I2PDTUI/1 TORRENT-REMOVE-ALL 2");
 	assert (removeAll.has_value () && removeAll->type == RequestType::TorrentRemoveAll);
 	assert (removeAll->tunnelIndex == 2 && !removeAll->deleteFiles && removeAll->torrentId == 0);
@@ -2346,6 +2480,7 @@ int main ()
 		std::fflush (stderr);
 		test ();
 	};
+	run ("decimal-fields", &TestDecimalFields);
 	run ("requests", &TestRequests);
 	run ("torrent-create-v3", &TestTorrentCreateV3);
 	run ("request-line-feed", &TestRequestLineFeed);

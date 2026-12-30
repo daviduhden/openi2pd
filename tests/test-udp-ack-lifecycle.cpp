@@ -6,6 +6,7 @@
  * use loopback only; retained handlers model queued timer completions.
  */
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -19,9 +20,18 @@
 #include <stdexcept>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 #include <boost/system/system_error.hpp>
 #include "UDPTunnel.h"
+#include "BlindCache.h"
+#include "Blinding.h"
 #include "ClientContext.h"
+#include "I2PEndian.h"
+#include "I2NPProtocol.h"
+#include "LeaseSet.h"
+#include "NetDb.hpp"
+#include "Timestamp.h"
+#include "Tunnel.h"
 
 namespace i2p::client
 {
@@ -184,12 +194,455 @@ struct TunnelInventoryTestAccess
 	}
 };
 
+struct LeaseSetLookupTestAccess
+{
+	static LeaseSetDestination::BlindedLookup At (LeaseSetDestination & destination,
+		std::shared_ptr<const data::BlindedPublicKey> target, uint32_t timestamp)
+	{
+		destination.StartPublishing ();
+		return { destination, std::move (target), destination.ReplyKeyGeneration (), timestamp };
+	}
+
+	static void Install (LeaseSetDestination & destination, const data::IdentHash & store,
+		const std::shared_ptr<data::LeaseSet2> & record)
+	{
+		std::lock_guard lock (destination.m_RemoteLeaseSetsMutex);
+		destination.InstallRemoteLeaseSetLocked (store, record, { });
+	}
+
+	static void Retire (LeaseSetDestination & destination) { destination.StopPublishing (); }
+};
+
 struct UDPPeriodicTestAccess
 {
+	static void CheckBlindedReply ()
+	{
+		using namespace i2p::data;
+		using Access = LeaseSetLookupTestAccess;
+		boost::asio::io_context io;
+		auto local = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		auto peer = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		auto owner = std::make_shared<ClientDestination> (io, local, false);
+		auto client = std::make_shared<I2PUDPClientTunnel> ("blinded", "unused.i2p", boost::asio::ip::udp::endpoint { },
+			owner, 0, false, i2p::datagram::eDatagramV3);
+		Activate (*client);
+		const auto now = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+		auto key = std::make_shared<i2p::crypto::LocalEncryptionKey> (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		key->pub.assign (32, 0x44);
+		auto inbound = std::make_shared<i2p::tunnel::ZeroHopsInboundTunnel> ();
+		inbound->SetCreationTime (now);
+		auto inner = std::make_shared<LocalLeaseSet2> (NETDB_STORE_TYPE_STANDARD_LEASESET2, peer,
+			LocalLeaseSet2::EncryptionKeys { key }, std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> { inbound },
+			true, now, true);
+		LocalEncryptedLeaseSet2 outer (inner, peer);
+		assert (outer.GetBuffer () && outer.GetBufferLen ());
+		auto target = std::make_shared<BlindedPublicKey> (peer.GetPublic ());
+		auto open = [&] { return std::make_shared<LeaseSet2> (outer.GetBuffer (), outer.GetBufferLen (), target); };
+		auto remote = open ();
+		assert (remote->HasEncryptedOuter () && !remote->IsExpired ());
+		// Pin the actual publication day even if this fixture spans midnight.
+		const auto published = remote->GetPublishedTimestamp ();
+		const auto lookup = Access::At (*owner, target, published);
+		assert (lookup.StoreHash () == outer.GetStoreHash ());
+		Access::Install (*owner, lookup.StoreHash (), remote);
+		assert (client->AcceptBlindedReply (lookup, false, remote));
+		assert (!client->AcceptBlindedReply (lookup, true, remote));
+		auto restricted = std::make_shared<BlindedPublicKey> (peer.GetPublic (), true);
+		assert (!client->AcceptBlindedReply (Access::At (*owner, restricted, published), false, remote));
+		assert (!client->AcceptBlindedReply (Access::At (*owner, target, published - 86400), false, remote));
+		// A byte-identical replacement is a different cached snapshot.
+		auto replacement = open ();
+		Access::Install (*owner, lookup.StoreHash (), replacement);
+		assert (!client->AcceptBlindedReply (lookup, false, remote));
+		assert (client->AcceptBlindedReply (lookup, false, replacement));
+		// Credential policy can change while the resolver is waking,
+		// without replacing the record in the destination's cache.
+		BlindCacheUpdate update;
+		update.destination = peer.GetPublic ();
+		update.unblindedKey.type = update.destination->GetSigningKeyType ();
+		assert (update.destination->GetSigningPublicKeyLen () == update.unblindedKey.publicKey.size ());
+		std::copy_n (update.destination->GetSigningPublicKeyBuffer (), update.unblindedKey.publicKey.size (),
+			update.unblindedKey.publicKey.begin ());
+		update.secretRequired = true;
+		assert (netdb.AddBlindingInfo (update));
+		assert (!client->AcceptBlindedReply (lookup, false, replacement));
+		netdb.ClearBlindingInfos ();
+		assert (client->AcceptBlindedReply (lookup, false, replacement));
+		Access::Retire (*owner);
+		const auto current = Access::At (*owner, target, published);
+		assert (!client->AcceptBlindedReply (lookup, false, replacement));
+		assert (client->AcceptBlindedReply (current, false, replacement));
+		client->Stop ();
+		assert (!client->AcceptBlindedReply (current, false, replacement));
+	}
+
+	struct Frame
+	{
+		uint16_t from, to;
+		uint8_t protocol;
+		uint32_t sequence = 0, ack = 0;
+		size_t bytes = 0;
+	};
+
+	static Frame Decode (const i2p::I2NPMessage & msg)
+	{
+		// The fixtures use stored gzip blocks. The member carries
+		// I2CP ports and protocol even on an empty control packet.
+		assert (msg.GetTypeID () == i2p::eI2NPData && msg.GetPayloadLength () >= 4 + 23);
+		const auto member = msg.GetPayload () + 4;
+		assert (member[10] == 1);
+		const auto len = static_cast<size_t> (bufle16toh (member + 11));
+		assert (len + 4 + 23 == msg.GetPayloadLength ());
+		Frame result { bufbe16toh (member + 4), bufbe16toh (member + 6), member[9] };
+		size_t offset = 0;
+		if (result.protocol == PROTOCOL_TYPE_DATAGRAM3)
+		{
+			const auto body = member + 15;
+			assert (len >= 34);
+			offset = 34;
+			if (body[33] & i2p::datagram::DATAGRAM3_FLAG_OPTIONS)
+			{
+				i2p::util::Mapping options;
+				assert (i2p::datagram::ParseDatagramOptions (options, body, len, offset));
+				options.Get ("seqn", result.sequence);
+				options.Get ("acked", result.ack);
+			}
+		}
+		result.bytes = len - offset;
+		return result;
+	}
+
+	static void TimeoutAt (UDPConnection & connection, uint64_t now)
+	{
+		std::lock_guard lock (connection.m_AckAdmission->mutex);
+		assert (connection.m_AckAdmission->wait);
+		connection.CancelAckTimerLocked ();
+		connection.ProbeLocked (now);
+	}
+
+	static void CheckWindowAndProbes ()
+	{
+		using namespace i2p::datagram;
+		using boost::asio::ip::address_v4;
+		using boost::asio::ip::udp;
+		boost::asio::io_context io;
+		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		auto owner = std::make_shared<ClientDestination> (io, keys, false);
+		auto peerKeys = i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		const auto peer = peerKeys.GetPublic ();
+		const auto & identity = peer->GetIdentHash ();
+		const udp::endpoint local (address_v4::loopback (), 0);
+		const udp::endpoint first (local.address (), 8020), second (local.address (), 8021);
+		auto client = std::make_shared<I2PUDPClientTunnel> ("window", "unused.i2p", local, owner, 0, false, eDatagramV3);
+		Activate (*client);
+		client->Identity = identity;
+		client->isIdentity = true;
+		// A paused executor keeps the lookup pending. Refused queue
+		// admission cannot authorize replies to a new local port.
+		auto datagrams = std::make_shared<DatagramDestination> (owner, false, eDatagramV1);
+		client->m_Destination = datagrams;
+		auto session = datagrams->GetSession (identity);
+		assert (session && session->GetVersion () == eDatagramV1);
+		for (size_t i = 0; i < DATAGRAM_SEND_QUEUE_MAX_SIZE; ++i)
+			assert (session->SendMsg (std::make_shared<i2p::I2NPMessage> ()));
+		assert (session->GetSendQueueSizeForTesting () == DATAGRAM_SEND_QUEUE_MAX_SIZE);
+		std::array<uint8_t, 3> data { 1, 0, 3 };
+		client->ForwardLocalDatagram (data, data.size (), first);
+		assert (client->GetSessions ().empty () && !client->m_LastSession);
+		auto rejected = client->SelectLocal (first, i2p::util::GetMonotonicMilliseconds ());
+		assert (rejected && !rejected->SendPacket (session, data, eDatagramV3, 10, true));
+		assert (!rejected->m_AckAdmission->wait && rejected->m_UnackedDatagrams.empty ());
+		assert (rejected->m_IsSendingAllowed && rejected->m_NextSendPacketNum == 1);
+		session->Stop ();
+		std::vector<Frame> sent;
+		session->SetSendObserverForTesting ([&] (const i2p::I2NPMessage & msg) { sent.push_back (Decode (msg)); });
+		// The Java UDP server base accepts only protocol 17. Even
+		// a second packet in the same drain must carry its signature.
+		assert (rejected->SendPacket (session, data, eDatagramV1, 10, true));
+		assert (rejected->SendPacket (session, data, eDatagramV1, 10, true));
+		assert (sent.size () == 2 && !rejected->m_AckAdmission->wait);
+		for (const auto & frame : sent)
+		{
+			assert (frame.protocol == PROTOCOL_TYPE_DATAGRAM && frame.from == first.port () && !frame.to);
+			assert (frame.bytes == keys.GetPublic ()->GetFullLen () + keys.GetSignatureLen () + data.size ());
+		}
+		std::vector<uint8_t> tooLarge (DATAGRAM_MAX_WIRE_SIZE);
+		assert (!rejected->SendPacket (session, tooLarge, eDatagramV1, 11, true));
+		assert (sent.size () == 2 && rejected->m_NextSendPacketNum == 3);
+		rejected->ResetWindow ();
+		assert (rejected->SendPacket (session, data, eDatagramV2, 20, true));
+		assert (rejected->SendPacket (session, data, eDatagramV2, 20, true));
+		assert (sent.size () == 4 && sent[2].protocol == PROTOCOL_TYPE_DATAGRAM2);
+		assert (sent.back ().protocol == PROTOCOL_TYPE_RAW && sent.back ().bytes == data.size ());
+		assert (!rejected->m_AckAdmission->wait && rejected->m_IsSendingAllowed);
+		sent.clear ();
+		client->ForwardLocalDatagram (data, data.size (), first);
+		client->ForwardLocalDatagram (data, data.size (), second);
+		auto a = client->FindConversation (&identity, 0, first.port ());
+		auto b = client->FindConversation (&identity, 0, second.port ());
+		assert (a && b && a != b && !a->m_IsSendingAllowed && !b->m_IsSendingAllowed);
+		assert (sent.size () == 2 && sent[0].from == first.port () && sent[1].from == second.port ());
+		for (const auto & frame : sent)
+			assert (frame.protocol == PROTOCOL_TYPE_DATAGRAM3 && !frame.to && frame.sequence == 1 && frame.bytes == 3);
+		const auto now = a->lastActivity;
+		assert (!a->SendPacket (session, data, eDatagramV3, now + 1, true));
+		i2p::util::Mapping valid { { "acked", "1" } };
+		i2p::util::Mapping malformed { { "acked", "1x" } };
+		i2p::util::Mapping future { { "acked", "2" } };
+		client->HandleRecvFromI2P (*peer, PROTOCOL_TYPE_DATAGRAM3, 0, first.port (), nullptr, 0, &malformed);
+		client->HandleRecvFromI2P (*peer, PROTOCOL_TYPE_DATAGRAM3, 0, first.port (), nullptr, 0, &future);
+		client->HandleRecvFromI2P (*peer, PROTOCOL_TYPE_DATAGRAM3, 1, first.port (), nullptr, 0, &valid);
+		client->HandleRecvFromI2P (*peer, PROTOCOL_TYPE_DATAGRAM2, 0, first.port (), nullptr, 0, &valid);
+		client->HandleRecvFromI2P (*owner->GetIdentity (), PROTOCOL_TYPE_DATAGRAM3, 0, first.port (), nullptr, 0, &valid);
+		assert (!a->m_IsSendingAllowed && !b->m_IsSendingAllowed && sent.size () == 2);
+		TimeoutAt (*a, now + 1000);
+		assert (sent.size () == 3 && sent.back ().sequence == 2 && !sent.back ().bytes);
+		assert (sent.back ().from == first.port () && !sent.back ().to && !sent.back ().ack);
+		assert (a->m_UnackedDatagrams.size () == 1 && a->m_AckAdmission->wait);
+		const auto probe = a->m_ProbeCanceled;
+		assert (probe && !probe->load ());
+		assert (a->SendPacket (session, data, eDatagramV3, now + 2950, true));
+		assert (sent.back ().sequence == 3);
+		// An ACK was just requested by the payload. Keep timing
+		// the window without emitting a redundant empty request.
+		TimeoutAt (*a, now + 3000);
+		assert (sent.size () == 4 && !probe->load () && a->m_AckAdmission->wait);
+		// A late probe ACK must leave the later request outstanding.
+		client->HandleRecvFromI2P (*peer, PROTOCOL_TYPE_DATAGRAM3, 0, first.port (), nullptr, 0, &future);
+		assert (a->m_IsSendingAllowed && !b->m_IsSendingAllowed);
+		assert (probe->load () && !a->m_ProbeCanceled && !a->m_Canceled->load ());
+		assert (a->m_UnackedDatagrams.size () == 1 && a->m_UnackedDatagrams.front ().first == 3);
+		a->Acked (1);
+		assert (a->m_UnackedDatagrams.size () == 1);
+		a->Acked (3);
+		assert (a->m_UnackedDatagrams.empty () && !a->m_AckAdmission->wait);
+		// Reply to the addressed port even when the most recent
+		// admitted local packet came from a different one.
+		i2p::util::Mapping request { { "seqn", "7" }, { "flags", "2" } };
+		client->HandleRecvFromI2P (*peer, PROTOCOL_TYPE_DATAGRAM3, 0, first.port (), nullptr, 0, &request);
+		assert (sent.back ().from == first.port () && !sent.back ().to && sent.back ().ack == 7);
+		assert (!sent.back ().sequence && !sent.back ().bytes && client->m_LastSession == b);
+		const auto before = sent.size ();
+		TimeoutAt (*b, b->lastActivity + I2P_UDP_MAX_UNACKED_DATAGRAM_TIME);
+		assert (b->m_UnackedDatagrams.empty () && !b->m_AckAdmission->wait && !b->m_AckTimerSeqn);
+		assert (sent.size () == before && b->m_IsFirstPacket && b->m_IsSendingAllowed);
+		client->m_KeepAliveInterval = 121;
+		const auto deadline = b->lastActivity + 121000;
+		assert (!client->ExpiredLocked (*b, deadline, I2P_UDP_SESSION_TIMEOUT));
+		assert (client->ExpiredLocked (*a, deadline, I2P_UDP_SESSION_TIMEOUT));
+		client->SendKeepAliveAt (deadline - 1);
+		assert (sent.size () == before);
+		client->SendKeepAliveAt (deadline);
+		client->SendKeepAliveAt (deadline);
+		assert (sent.size () == before + 1 && sent.back ().from == second.port () && !sent.back ().to);
+		assert (!sent.back ().sequence && !sent.back ().bytes && !b->m_AckAdmission->wait);
+		assert (b->SendPacket (session, data, eDatagramV3, deadline + 1, true));
+		assert (sent.back ().sequence == 2 && !b->m_IsSendingAllowed);
+
+		// A send and a cumulative ACK can both cross the wrap. The
+		// outstanding window still measures distance without zero.
+		constexpr auto last = std::numeric_limits<uint32_t>::max ();
+		a->m_NextSendPacketNum = last;
+		assert (a->SendPacket (session, data, eDatagramV3, now + 4000, true));
+		assert (a->m_NextSendPacketNum == 1 && !a->IsWindowFull ());
+		assert (a->SendPacket (session, data, eDatagramV3, now + 4200, true));
+		assert (a->m_UnackedDatagrams.size () == 2 && sent.back ().sequence == 1);
+		a->Acked (1);
+		assert (a->m_UnackedDatagrams.empty () && !a->m_AckAdmission->wait);
+		a->m_UnackedDatagrams.emplace_back (last, now);
+		a->m_NextSendPacketNum = static_cast<uint32_t> (a->GetMaxNumUnackedDatagrams ());
+		assert (a->IsWindowFull ());
+		--a->m_NextSendPacketNum;
+		assert (!a->IsWindowFull ());
+		a->UpdateSendRate (last, now + 4500);
+		assert (a->GetMaxNumUnackedDatagrams () <= I2P_UDP_MAX_NUM_UNACKED_DATAGRAMS);
+		// A paused LeaseSet request can outlive a sender. Stopping
+		// that route revokes pending traffic on the shared destination.
+		session->SetSendObserverForTesting (nullptr);
+		client->ForwardLocalDatagram (data, data.size (), { local.address (), 8022 });
+		auto pending = client->m_LastSession;
+		assert (pending && pending->LocalPort == 8022 && session->GetSendQueueSizeForTesting () == 1);
+		TimeoutAt (*pending, pending->lastActivity + 1000);
+		assert (session->GetSendQueueSizeForTesting () == 2);
+		const auto replaced = pending->m_ProbeCanceled;
+		TimeoutAt (*pending, pending->lastActivity + 3000);
+		assert (replaced && replaced->load () && session->GetSendQueueSizeForTesting () == 2);
+		pending->Acked (1);
+		datagrams->FlushSendQueue (session);
+		assert (!pending->m_ProbeCanceled && session->GetSendQueueSizeForTesting () == 1);
+		assert (!pending->m_Canceled->load ());
+		client->Stop ();
+		assert (pending->m_Canceled->load () && !b->m_AckAdmission->wait && b->m_AckAdmission->stopRequested.load ());
+		datagrams->FlushSendQueue (session);
+		assert (!session->GetSendQueueSizeForTesting () && !session->GetNumDroppedNoPath ());
+		datagrams->Stop ();
+	}
+
+	static void CheckPortOwnership (const std::shared_ptr<ClientDestination> & destination)
+	{
+		using boost::asio::ip::address_v4;
+		using boost::asio::ip::udp;
+		const udp::endpoint local (address_v4::loopback (), 0);
+		// Isolate the loopback sink from the paused destination.
+		// No forwarding test should target an unrelated local service.
+		boost::asio::io_context loopback;
+		udp::socket sink (loopback, local);
+		const auto service = sink.local_endpoint ();
+		const uint8_t sample = 1;
+		auto receive = [&] (udp::endpoint expected)
+		{
+			struct Packet
+			{
+				std::array<uint8_t, 2> data { };
+				udp::endpoint sender;
+			};
+			auto packet = std::make_shared<Packet> ();
+			if (loopback.stopped ()) loopback.restart ();
+			sink.async_receive_from (boost::asio::buffer (packet->data), packet->sender,
+				[packet, expected] (const boost::system::error_code & ec, size_t count)
+				{
+					assert (!ec && count == 1 && packet->sender == expected);
+				});
+			const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+			const auto completed = loopback.run_one_until (deadline);
+			assert (completed == 1 && packet->data[0] == sample);
+		};
+		const auto first = destination->GetIdentHash ();
+		auto second = first;
+		second ()[31] ^= 1; // equal first word, distinct full identity
+		const auto datagrams = destination->GetDatagramDestination ();
+		assert (datagrams && !datagrams->FindSession (second));
+		auto server = std::make_shared<I2PUDPServerTunnel> (
+			"ownership", destination, local.address (), service, 7, false);
+		Activate (*server);
+		auto a = std::make_shared<UDPSession> (local, destination, service, first, 7, 0);
+		auto b = std::make_shared<UDPSession> (local, destination, service, second, 7, 0);
+		const auto key = server->GetSessionIndex (0, 7);
+		server->m_Sessions.emplace (key, a);
+		assert (server->FindSessionLocked (nullptr, 0, 7) == a);
+		assert (!server->FindSessionLocked (&second, 0, 7));
+		assert (!server->FindSessionLocked (&first, 7, 0));
+		a->LastActivity.store (std::numeric_limits<uint64_t>::max ());
+		server->HandleRecvFromI2PRaw (nullptr, PROTOCOL_TYPE_RAW, 0, 7, &sample, 1);
+		receive (a->BoundEndpoint);
+		assert (a->LastActivity.load () == std::numeric_limits<uint64_t>::max () && !a->m_LastReceivedTime);
+		server->m_Sessions.emplace (key, b);
+		assert (server->FindSessionLocked (&second, 0, 7) == b);
+		assert (!server->FindSessionLocked (nullptr, 0, 7));
+		server->HandleRecvFromI2PRaw (&second, PROTOCOL_TYPE_RAW, 0, 7, &sample, 1);
+		receive (b->BoundEndpoint);
+		assert (server->ObtainUDPSession (*destination->GetIdentity (), 7, 0) == a);
+		assert (server->m_Sessions.size () == 2);
+		assert (a->LocalPort == 7 && a->RemotePort == 0);
+		const auto peer = destination->GetIdentity ();
+		auto session = datagrams->GetSession (first);
+		assert (session);
+		std::vector<Frame> sent;
+		session->SetSendObserverForTesting ([&] (const i2p::I2NPMessage & msg) { sent.push_back (Decode (msg)); });
+		i2p::util::Mapping request { { "seqn", "7" }, { "flags", "2" } };
+		server->HandleRecvFromI2P (*peer, PROTOCOL_TYPE_DATAGRAM3, 0, 7, nullptr, 0, nullptr);
+		const auto previous = a->m_Canceled;
+		a->LastActivity.store (std::numeric_limits<uint64_t>::max ());
+		server->HandleRecvFromI2P (*peer, PROTOCOL_TYPE_DATAGRAM3, 0, 8, nullptr, 0, &request);
+		server->HandleRecvFromI2P (*peer, PROTOCOL_TYPE_DATAGRAM3, 1, 7, nullptr, 0, &request);
+		server->HandleRecvFromI2P (*peer, PROTOCOL_TYPE_DATAGRAM2, 0, 7, nullptr, 0, &request);
+		assert (sent.empty () && server->m_Sessions.size () == 2 && !previous->load ());
+		server->HandleRecvFromI2P (*peer, PROTOCOL_TYPE_DATAGRAM3, 0, 7, nullptr, 0, &request);
+		assert (sent.size () == 1 && sent.front ().protocol == PROTOCOL_TYPE_DATAGRAM3);
+		assert (sent.front ().ack == 7 && sent.front ().from == 7 && !sent.front ().to && !sent.front ().bytes);
+		assert (a->m_LastReceivedPacketNum == 7 && !b->m_LastReceivedPacketNum);
+		assert (a->LastActivity.load () == std::numeric_limits<uint64_t>::max ());
+		server->HandleRecvFromI2P (*peer, PROTOCOL_TYPE_DATAGRAM, 0, 7, nullptr, 0, nullptr);
+		assert (previous->load () && !a->m_Canceled->load () && !a->m_LastReceivedPacketNum);
+		// The Java client base sends protocol 17 and accepts both
+		// protocol 17 and raw replies, including a zero return port.
+		const std::array<uint8_t, 1> reply { 1 };
+		assert (a->SendPacket (session, reply, a->replyVersion, 10, false));
+		assert (a->SendPacket (session, reply, a->replyVersion, 10, false));
+		assert (sent.size () == 3 && sent[1].protocol == PROTOCOL_TYPE_DATAGRAM);
+		assert (sent[2].protocol == PROTOCOL_TYPE_RAW && !a->m_AckAdmission->wait);
+		for (const auto & frame : sent) assert (frame.from == 7 && !frame.to);
+		a->FromEndpoint = local;
+		a->HandleReceived ({ }, reply.size ());
+		assert (sent.size () == 3);
+		session->SetSendObserverForTesting (nullptr);
+		a->LastActivity.store (1);
+		server->HandleRecvFromI2PRaw (&first, 47, 0, 7, &sample, 1);
+		server->HandleRecvFromI2PRaw (nullptr, PROTOCOL_TYPE_RAW, 0, 7, &sample, 1);
+		assert (a->LastActivity.load () == 1 && server->m_NumRawNoSession == 1);
+		auto snapshot = server->GetSessions ();
+		assert (snapshot.size () == 2 && snapshot[0]->RemoteEndpoint == service);
+		assert (snapshot[0]->LocalEndpoint != snapshot[1]->LocalEndpoint);
+		assert (!datagrams->FindSession (second));
+		b->LastActivity.store (std::numeric_limits<uint64_t>::max ());
+		server->ExpireStale (1);
+		assert (!a->IPSocket.is_open () && !a->Forward ({ }));
+		assert (server->FindSessionLocked (nullptr, 0, 7) == b);
+		server->Stop ();
+		assert (!b->IPSocket.is_open () && server->m_Sessions.empty ());
+
+		auto client = std::make_shared<I2PUDPClientTunnel> ("local", "unused.i2p", local, destination, 7,
+			false, i2p::datagram::eDatagramV3);
+		Activate (*client);
+		client->m_Destination = datagrams;
+		client->Identity = second;
+		client->isIdentity = true;
+		const udp::endpoint sender (address_v4::loopback (), 8020);
+		const udp::endpoint other (boost::asio::ip::make_address ("127.0.0.2"), 8020);
+		const auto now = i2p::util::GetMonotonicMilliseconds ();
+		assert (!client->SelectLocal (local, now));
+		auto selected = client->SelectLocal (sender, now);
+		assert (selected && !client->FindConversation (&second, 7, 8020));
+		client->TrackLocal (selected, now);
+		assert (client->SelectLocal (sender, now) == selected);
+		assert (!client->SelectLocal (other, now));
+		assert (!client->FindConversation (&first, 7, 8020));
+		assert (!client->FindConversation (&second, 0, 8020));
+		assert (!client->FindConversation (&second, 7, 8021));
+		auto route = client->FindConversation (&second, 7, 8020);
+		assert (route && route->endpoint == sender && route->lastActivity == now);
+		client->HandleRecvFromI2PRaw (&first, PROTOCOL_TYPE_RAW, 7, 8020, &sample, 1);
+		client->HandleRecvFromI2PRaw (&second, 47, 7, 8020, &sample, 1);
+		assert (!route->m_LastReceivedTime);
+		snapshot = client->GetSessions ();
+		assert (snapshot.size () == 1 && snapshot.front ()->RemoteEndpoint == sender);
+		assert (*snapshot.front ()->RemoteIdent == second && !datagrams->FindSession (second));
+		client->ExpireStale (0);
+		assert (!client->m_LastSession && client->GetSessions ().empty ());
+		assert (route->m_AckAdmission->stopRequested.load ());
+		auto successor = client->SelectLocal (other, now);
+		assert (successor && successor != route);
+		client->TrackLocal (successor, now);
+		for (size_t port = 1; port < i2p::datagram::DATAGRAM_SESSIONS_MAX_SIZE; ++port)
+		{
+			auto next = client->SelectLocal ({ sender.address (), static_cast<uint16_t> (port) }, now);
+			assert (next);
+			client->TrackLocal (next, now);
+		}
+		assert (!client->SelectLocal ({ sender.address (), 8021 }, now));
+		assert (client->SelectLocal (other, now) == successor);
+		client->ExpireStale (0);
+		client->m_LocalSocket = std::make_unique<udp::socket> (destination->GetService (), local);
+		client->m_LocalSocket->non_blocking (true);
+		auto player = client->SelectLocal (service, now);
+		assert (player);
+		client->TrackLocal (player, std::numeric_limits<uint64_t>::max ());
+		client->HandleRecvFromI2PRaw (nullptr, PROTOCOL_TYPE_RAW, 7, service.port (), &sample, 1);
+		receive (client->m_LocalSocket->local_endpoint ());
+		assert (player->lastActivity == std::numeric_limits<uint64_t>::max () && !player->m_LastReceivedTime);
+		client->Stop ();
+		assert (!client->FindConversation (&second, 7, 8020) && successor->m_AckAdmission->stopRequested.load ());
+	}
+
 	template <typename Owner> static void Activate (Owner & owner)
 	{
 		owner.RetirePeriodicTimers ();
 		owner.m_PeriodicAdmission = std::make_shared<UDPPeriodicAdmission> ();
+		owner.m_PeriodicAdmission->ready.store (true);
 		owner.m_IsStarted = true;
 	}
 	template <typename Owner> static void ArmStats (Owner & owner)
@@ -212,13 +665,14 @@ struct UDPPeriodicTestAccess
 	template <typename Owner> static bool IsStopped (const Owner & owner)
 	{
 		return !owner.m_IsStarted && !owner.m_StartCleanupFailed && owner.m_PeriodicAdmission->stopRequested.load ()
-			&& !owner.m_DatagramReceiver && !owner.m_RawReceiver;
+			&& !owner.m_PeriodicAdmission->ready.load () && !owner.m_DatagramReceiver && !owner.m_RawReceiver;
 	}
 	static bool ClientResourcesRetired (const I2PUDPClientTunnel & owner)
 	{
 		return (!owner.m_LocalSocket || !owner.m_LocalSocket->is_open ()) && !owner.m_LocalReceive
 			&& !owner.m_ResolveThread && owner.m_cancel_resolve.load () && owner.m_Sessions.empty ()
-			&& !owner.m_LastSession && !owner.m_LastPort;
+			&& !owner.m_LastSession && !owner.m_Destination && !owner.isIdentity
+			&& !owner.m_ResolveQuery && !owner.m_BlindedPeer;
 	}
 	static auto CheckPendingRead (I2PUDPClientTunnel & owner)
 	{
@@ -234,18 +688,15 @@ struct UDPPeriodicTestAccess
 		// No completed conversation must not invent a port-zero session.
 		owner.SendKeepAlive ();
 		assert (!owner.m_LastSession && owner.m_LocalReceive == pending);
-		owner.m_LastSession = std::make_shared<I2PUDPClientTunnel::UDPConvo> (
-			boost::asio::ip::udp::endpoint (boost::asio::ip::address_v4::loopback (), 1234), 0);
-		owner.m_LastPort = 1234;
-		owner.isIdentity = false;
+		owner.Identity = owner.m_LocalDest->GetIdentHash ();
+		owner.m_KeepAliveInterval = 30;
+		auto route = owner.SelectLocal ({ boost::asio::ip::address_v4::loopback (), 1234 }, 0);
+		assert (route);
+		owner.TrackLocal (route, i2p::util::GetMonotonicMilliseconds ());
 		for (unsigned i = 0; i < 3; ++i) owner.SendKeepAlive ();
 		assert (owner.m_LocalReceive == pending);
 		owner.isIdentity = true;
-		owner.m_IsSendingAllowed = false;
-		owner.m_IsFirstPacket = false;
-		// A bounded future timestamp makes this branch independent of the
-		// runner's speed without overflowing the production timeout sum.
-		owner.m_LastRepliableDatagramTime = std::numeric_limits<uint64_t>::max () - I2P_UDP_SESSION_TIMEOUT;
+		route->lastActivity = std::numeric_limits<uint64_t>::max ();
 		owner.SendKeepAlive ();
 		assert (owner.m_LocalReceive == pending);
 		return pending;
@@ -312,6 +763,13 @@ template <typename Owner> void CheckPeriodicAdmission (std::shared_ptr<Owner> ow
 	unsigned actions = 0;
 	std::function<void (Owner &, const boost::system::error_code &)> action
 		= [&actions] (Owner &, const boost::system::error_code &) { ++actions; };
+	activeState->ready.store (false);
+	assert (!owner->IsRunning ());
+	auto starting = UDPPeriodicTestAccess::Prepare (*owner, UDPPeriodicSlot::Stats, action);
+	starting ({ });
+	activeState->ready.store (true);
+	starting ({ });
+	assert (!actions && owner->IsRunning ());
 	for (auto slot : { UDPPeriodicSlot::Stats, UDPPeriodicSlot::Maintenance })
 	{
 		auto old = UDPPeriodicTestAccess::Prepare (*owner, slot, action);
@@ -435,6 +893,7 @@ void TestFailedStartupRollback ()
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 	auto destination = std::make_shared<ClientDestination> (service, keys, false);
 	TunnelInventoryTestAccess::Check (destination);
+	UDPPeriodicTestAccess::CheckPortOwnership (destination);
 	CheckFailedStartup (
 		std::make_shared<I2PUDPServerTunnel> ("failed-server", destination, boost::asio::ip::address_v4::loopback (),
 			boost::asio::ip::udp::endpoint (boost::asio::ip::address_v4::loopback (), 1), 1, false));
@@ -459,6 +918,15 @@ void TestFailedStartupRollback ()
 	std::weak_ptr<I2PUDPClientTunnel> weakClient = client;
 	CheckFailedStartup (client);
 	client.reset ();
+	const auto retained = destination->GetDatagramDestination ();
+	assert (retained);
+	destination->Stop ();
+	assert (!destination->GetDatagramDestination ());
+	assert (!destination->CreateDatagramDestination (false));
+	assert (!retained->GetSession (destination->GetIdentHash ()));
+	destination->Start ();
+	const auto restarted = destination->CreateDatagramDestination (false);
+	assert (restarted && restarted != retained && !retained->GetSession (destination->GetIdentHash ()));
 	destination->Stop ();
 	// Drain canceled reads before destroying their borrowed executor.
 	service.restart ();
@@ -501,12 +969,14 @@ void TestKeepAliveDeadlineBounds ()
 	using i2p::client::UDPKeepAliveDue;
 	constexpr auto longest = std::numeric_limits<uint32_t>::max ();
 	constexpr auto delay = static_cast<uint64_t> (longest) * 1000;
-	assert (!UDPKeepAliveDue (delay, 0, longest));
+	assert (!UDPKeepAliveDue (delay - 1, 0, longest));
+	assert (UDPKeepAliveDue (delay, 0, longest));
 	assert (UDPKeepAliveDue (delay + 1, 0, longest));
 	constexpr auto latest = std::numeric_limits<uint64_t>::max ();
 	assert (!UDPKeepAliveDue (latest, latest - 500, 1));
 	assert (!UDPKeepAliveDue (1000, 2000, 1));
-	assert (!UDPKeepAliveDue (2000, 1000, 1));
+	assert (!UDPKeepAliveDue (2000, 1000, 0));
+	assert (UDPKeepAliveDue (2000, 1000, 1));
 	assert (UDPKeepAliveDue (2001, 1000, 1));
 }
 
@@ -565,14 +1035,21 @@ static void TestStreamrSubscriptions ()
 	const std::array<uint8_t, 1> subscribe { 0 }, remove { 1 }, invalid { 2 };
 	Table limited (1);
 	assert (limited.Apply (peer, 1, subscribe, now));
+	const auto expired = limited.Live (now).front ().canceled;
 	assert (!limited.Apply (peer, 2, subscribe, now));
 	assert (limited.Apply (peer, 2, subscribe, now + 61s));
+	const auto pending = limited.Live (now + 61s).front ().canceled;
+	assert (expired->load () && !pending->load ());
+	limited.Retire ();
+	assert (pending->load () && limited.Live (now + 61s).empty ());
 	assert (!table.Apply (peer, 1, { }, now));
 	assert (!table.Apply (peer, 1, invalid, now));
 	assert (!table.Apply (peer, 0, subscribe, now));
 	for (uint16_t port = 1; port <= 10; ++port) assert (table.Apply (peer, port, subscribe, now));
 	assert (!table.Apply (peer, 11, subscribe, now));
+	const auto removed = table.Live (now)[1].canceled;
 	assert (table.Apply (peer, 2, remove, now));
+	assert (removed->load ());
 	assert (!table.Apply (peer, 2, remove, now));
 	assert (table.Apply (peer, 11, subscribe, now));
 	assert (table.Apply (peer, 1, subscribe, now + 10s));
@@ -598,6 +1075,8 @@ int main ()
 {
 	TestStreamrSubscriptions ();
 	TestKeepAliveReadAuthority ();
+	i2p::client::UDPPeriodicTestAccess::CheckBlindedReply ();
+	i2p::client::UDPPeriodicTestAccess::CheckWindowAndProbes ();
 	TestFailedStartupRollback ();
 	TestKeepAliveDeadlineBounds ();
 	TestTunnelPeriodicAdmission ();
@@ -605,6 +1084,7 @@ int main ()
 	auto connection = std::make_shared<AckFixture> (service);
 
 	// Acknowledgment retires a successful completion before its dispatch.
+	connection->m_UnackedDatagrams.emplace_back (7, i2p::util::GetMonotonicMilliseconds ());
 	auto acknowledged = connection->Prepare (7);
 	connection->Acked (7);
 	acknowledged ({ });
@@ -624,7 +1104,7 @@ int main ()
 	// A zero-sequence probe is still a real wait. Clearing its whole
 	// outstanding window must revoke that wait before a queued success.
 	auto probe = connection->Prepare (0);
-	connection->m_UnackedDatagrams.push_back ({ 9, 1 });
+	connection->m_UnackedDatagrams.emplace_back (9, i2p::util::GetMonotonicMilliseconds ());
 	connection->Acked (9);
 	probe ({ });
 	assert (connection->Actions () == 1);
@@ -638,9 +1118,11 @@ int main ()
 	assert (connection->Actions () == 1);
 
 	// Restart cannot revive a completion admitted by a prior run.
+	connection->m_UnackedDatagrams.emplace_back (10, i2p::util::GetMonotonicMilliseconds ());
 	auto stopped = connection->Prepare (10);
 	connection->Stop ();
 	connection->Start ();
+	assert (connection->m_UnackedDatagrams.empty () && connection->m_IsFirstPacket);
 	auto restarted = connection->Prepare (11);
 	stopped ({ });
 	assert (connection->Actions () == 1);

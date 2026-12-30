@@ -2,8 +2,7 @@
 # and license details.
 #
 # Pin the queued administration re-arm's revocable lifetime authority.
-# Also pin cache-timer admission; subscription timer callbacks remain
-# outside this contract.
+# Pin the separate cache timer and one-shot subscription wait as well.
 
 if(NOT DEFINED SOURCE_DIR)
   get_filename_component(SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
@@ -39,7 +38,9 @@ section("void AddressBook::Start ()" "void AddressBook::StartResolvers ()" start
 section("void AddressBook::Stop ()"
   "std::shared_ptr<const Address> AddressBook::GetAddress (" stop)
 section("void AddressBook::PostSubscriptionsRearm ("
-  "void AddressBook::RearmSubscriptionsTimer (" post)
+  "AddressBook::UpdateWait AddressBook::NewSubscriptionWaitLocked (" post)
+section("AddressBook::UpdateWait AddressBook::NewSubscriptionWaitLocked ("
+  "void AddressBook::RearmSubscriptionsTimer (" subscription_wait)
 
 foreach(body IN ITEMS start stop)
   require_order("${${body}}" "admission (m_RearmAdmission->mutex)"
@@ -66,6 +67,50 @@ endif()
 
 section("void AddressBook::ResetTimers ()"
   "void AddressBook::HandleSubscriptionsUpdateTimer (" reset)
+require_order("${stop}" "m_SubscriptionWait.reset ()" "m_SubscriptionsUpdateTimer->cancel ()")
+require_order("${reset}" "admission (m_RearmAdmission->mutex)" "l (m_SubscriptionsMutex)")
+require_order("${reset}" "m_ReloadAlive->store (false" "m_ReloadAlive = std::move (token)")
+require_order("${reset}" "m_SubscriptionWait.reset ()" "ArmSubscriptionsUpdateTimerLocked (")
+require_order("${post}" "auto token = ReloadToken ()" "GetSharedLocalDestination ()")
+require_order("${subscription_wait}" "[admission = m_RearmAdmission, wait = m_SubscriptionWait]"
+  "lock (admission->mutex)")
+require_order("${subscription_wait}" "lock (admission->mutex)" "auto * owner = admission->owner")
+require_order("${subscription_wait}" "if (!owner) return" "sources (owner->m_SubscriptionsMutex)")
+require_order("${subscription_wait}" "if (owner->m_SubscriptionWait != wait) return"
+  "owner->m_SubscriptionWait.reset ()")
+require_order("${subscription_wait}" "owner->m_SubscriptionWait.reset ()"
+  "if (ec) return")
+require_order("${subscription_wait}" "if (ec) return"
+  "owner->HandleSubscriptionsUpdateTimer (ec)")
+require_order("${subscription_wait}" "m_SubscriptionsUpdateTimer->expires_after"
+  "m_SubscriptionsUpdateTimer->async_wait (NewSubscriptionWaitLocked ())")
+
+# Do not forward cached request headers across an identity replacement.
+section("const bool originalSource = redirectsFollowed == 0" "void CompleteDownload (" request)
+require_order("${request}" "if (!hasIdentity || identity != addr->identHash)" "etag.clear ()")
+require_order("${request}" "lastModified.clear ()" "identity = addr->identHash")
+require_order("${request}" "identity = addr->identHash" "book->GetEtag (identity")
+
+# A completion can outlive a detached worker's five-second stop wait.
+# Drain that run outside the timer and source locks.
+section("void CompleteDownload (" "void ReportWorkerException ()" finish)
+section("void AddressBook::DownloadAdmission::Complete ("
+  "bool AddressBook::StartSubscriptionDownload (" completion)
+section("void AddressBook::HandleSubscriptionsUpdateTimer ("
+  "void AddressBook::StartLookups ()" dispatch)
+require_order("${start}" "m_DownloadAdmission = std::make_shared<DownloadAdmission> ()"
+  "m_DownloadAdmission->owner = this")
+require_order("${stop}" "completion = std::move (m_DownloadAdmission)" "lock (completion->mutex)")
+require_order("${stop}" "lock (completion->mutex)" "completion->owner = nullptr")
+require_order("${stop}" "completion->owner = nullptr" "StopSubscriptionDownload ()")
+require_order("${finish}" "book = nullptr" "completion->Complete (result, nameIdentity")
+require_order("${completion}" "lock (mutex)" "if (owner && owner->m_IsEnabled)")
+require_order("${completion}" "if (owner && owner->m_IsEnabled)" "owner->DownloadComplete (")
+if(finish MATCHES "AddressBook \\* owner|owner->DownloadComplete" OR
+   dispatch MATCHES "ReapFinishedSubscriptionDownload|\\.join \\(" OR
+   NOT source MATCHES "finished.load \\(std::memory_order_acquire\\)")
+  message(FATAL_ERROR "Timer dispatch must not wait for a worker or leak the job's owner")
+endif()
 section("void AddressBook::ScheduleCacheUpdateLocked ()"
   "AddressBookSubscription::AddressBookSubscription (" cache_wait)
 require_order("${start}" "cache (m_CacheAdmission->mutex)"
@@ -132,13 +177,20 @@ foreach(required IN ITEMS
     "g_ActiveAddressBookLookupAdmission"
     "WaitForFinished"
     "worker->thread.detach ()"
+    "addr->identHash, url.EffectivePort (), token);"
+    "stopSource.request_stop ();"
     "detail::AddressResolverState")
   string(FIND "${source}${header}" "${required}" found)
   if(found EQUAL -1)
     message(FATAL_ERROR "Missing address-book lifecycle contract: ${required}")
   endif()
 endforeach()
+string(FIND "${source}" "CancelDestinationRequest (" cancel_group)
+if(NOT cancel_group EQUAL -1)
+  message(FATAL_ERROR "A subscription must withdraw only its own stream waiter")
+endif()
 foreach(forbidden IN ITEMS
+    "std::bind (&AddressBook::HandleSubscriptionsUpdateTimer, this"
     "std::bind (&AddressBook::HandleLookupResponse, this"
     "std::bind (&AddressResolver::HandleRequest, this")
   string(FIND "${source}" "${forbidden}" raw_owner)

@@ -10,6 +10,7 @@
  *
  */
 
+#include <algorithm>
 #include <atomic>
 #include <barrier>
 #include <cassert>
@@ -31,14 +32,228 @@
 #include "HTTPProxy.h"
 #include "Destination.h"
 #include "Identity.h"
+#include "LeaseSet.h"
 #include "Modern.h"
 #include "PersistentStorage.h"
 #include "Timestamp.h"
+#include "Tunnel.h"
+#include "TunnelPool.h"
+#include "io-context-drain.h"
 
 namespace i2p::client
 {
+struct IdleIdentityTestAccess
+{
+	static void Check (ClientContext & registry)
+	{
+		// Commit and teardown have the same executor ownership as a real
+		// idle resume. No network thread or wall clock wait is involved.
+		boost::asio::io_context service;
+		bool completed = false;
+		boost::asio::post (service, [&]
+			{
+				CheckOnExecutor (registry, service);
+				completed = true;
+			});
+		i2p::test::DrainReadyHandlers (service);
+		assert (completed);
+	}
+
+	static void CheckOnExecutor (ClientContext & registry, boost::asio::io_context & service)
+	{
+		using Demand = i2p::tunnel::PoolDemand;
+		const auto create = [&]
+		{
+			auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+			return registry.CreateNewLocalDestination (service, keys, false);
+		};
+		auto owner = create ();
+		auto other = create ();
+		assert (owner && other && owner->Acquire () == 1);
+		// A factory that lost registration must check the winner before
+		// touching its signer or pool, even when the caller skipped lookup.
+		const auto signer = owner->GetPrivateKeysSnapshot ();
+		const auto originalRun = owner->GetSessionRun ();
+		i2p::util::Mapping conflict { { I2CP_PARAM_ENABLE_ACCESS_LIST, "true" } };
+		bool refused = false;
+		try
+		{
+			(void)registry.CreateNewLocalDestination (service, *signer, false, &conflict);
+		}
+		catch (const std::invalid_argument &)
+		{
+			refused = true;
+		}
+		assert (refused && owner->GetPrivateKeysSnapshot () == signer && owner->GetSessionRun () == originalRun);
+		assert (registry.FindLocalDestination (owner->GetIdentHash ()) == owner && !owner->GetStreamingAccessPolicy ());
+		const auto prepare = [&] { return owner->PrepareIdleReplacement (owner->GetSuspension ()); };
+		assert (!prepare ());
+		const auto old = owner->GetIdentHash ();
+		const auto occupied = other->GetIdentHash ();
+		assert (owner->SetExclusiveDemand (Demand::Suspended, true));
+		auto replacement = prepare ();
+		assert (replacement && replacement->previous->sections.size () == replacement->next->sections.size ());
+		const auto next = replacement->next->signing->GetPublic ()->GetIdentHash ();
+		assert (next != old && next != occupied);
+		for (const auto & [type, section] : replacement->next->sections)
+		{
+			const auto previous = replacement->previous->sections.at (type);
+			assert (section && section->decryptor && previous && section->pub != previous->pub);
+		}
+		// Reserve the candidate hash in another registry record. Neither
+		// the signer nor the old name may escape on a failed commit.
+		assert (registry.ReplaceLocalDestinationHash (occupied, next));
+		assert (!registry.CommitIdleIdentity (owner, *replacement));
+		assert (owner->GetIdentHash () == old && registry.FindLocalDestination (next) == other);
+		assert (owner->GetDefaultStreamingDestination () == replacement->streaming && owner->IsIdling ());
+		assert (owner->m_Keys.Load () == replacement->previous && registry.FindLocalDestination (old) == owner);
+		assert (registry.ReplaceLocalDestinationHash (next, occupied));
+		unsigned released = 0;
+		const auto acceptor = replacement->streaming->SetAcceptorWithToken (
+			[&released] (auto stream)
+			{
+				assert (!stream);
+				++released;
+			});
+		assert (acceptor && !registry.CommitIdleIdentity (owner, *replacement));
+		assert (!released && replacement->streaming->GetAcceptorToken () == acceptor);
+		assert (replacement->streaming->RemoveAcceptor (acceptor) && released == 1);
+		auto port = owner->TryCreateStreamingDestination (123);
+		assert (port && !registry.CommitIdleIdentity (owner, *replacement));
+		assert (owner->RemoveStreamingDestination (123, port) == port);
+		port->Stop ();
+		assert (owner->Acquire () == 2);
+		assert (!registry.CommitIdleIdentity (owner, *replacement));
+		assert (!registry.FindLocalDestination (next) && owner->GetPrivateKeysSnapshot () == replacement->previous->signing);
+		assert (owner->Release () == 1);
+		assert (owner->SetExclusiveDemand (Demand::Suspended, true));
+		// Returning to one owner and then to Suspended cannot restore an
+		// earlier candidate. Restarting the destination also changes its run.
+		assert (!registry.CommitIdleIdentity (owner, *replacement));
+		assert (!registry.FindLocalDestination (next) && owner->GetIdentHash () == old);
+		replacement = prepare ();
+		assert (replacement);
+		owner->Stop ();
+		assert (!registry.CommitIdleIdentity (owner, *replacement));
+		owner->Start ();
+		const auto attach = [&]
+		{
+			auto tunnel = std::make_shared<i2p::tunnel::ZeroHopsInboundTunnel> ();
+			tunnel->SetState (i2p::tunnel::eTunnelStateEstablished);
+			tunnel->SetTunnelPool (owner->GetTunnelPool ());
+			owner->GetTunnelPool ()->TunnelCreated (tunnel);
+			return tunnel;
+		};
+		const auto priorTunnel = attach ();
+		const auto priorRecord = owner->GetLeaseSet ();
+		assert (priorRecord && priorRecord->GetIdentHash () == old);
+		assert (owner->SetExclusiveDemand (Demand::Suspended, true));
+		assert (!registry.CommitIdleIdentity (owner, *replacement));
+		assert (owner->GetInstalledLeaseSet () == priorRecord);
+		replacement = prepare ();
+		assert (replacement);
+		const auto resumed = replacement->next->signing->GetPublic ()->GetIdentHash ();
+		assert (registry.CommitIdleIdentity (owner, *replacement));
+		assert (!registry.CommitIdleIdentity (owner, *replacement));
+		assert (owner->GetIdentHash () == resumed && owner->GetPrivateKeysSnapshot () == replacement->next->signing);
+		assert (replacement->previous->signing->GetPublic ()->GetIdentHash () == old);
+		assert (!registry.FindLocalDestination (old) && registry.FindLocalDestination (resumed) == owner);
+		assert (registry.FindLocalDestination (occupied) == other && owner->IsIdling ());
+		assert (owner->GetDefaultStreamingDestination () == replacement->nextStreaming);
+		assert (owner->GetSessionRun () == replacement->nextRun);
+		assert (owner->Acquire () == 2 && owner->IsIdling ());
+		owner->RetireIdleSessions (*replacement);
+		assert (!owner->IsIdling () && owner->GetTunnelPool ()->GetDemand () == Demand::Active);
+		assert (!priorTunnel->GetTunnelPool () && !owner->GetInstalledLeaseSet ());
+		owner->CreateNewLeaseSet ({ priorTunnel });
+		assert (!owner->GetInstalledLeaseSet ());
+		attach ();
+		const auto record = owner->GetLeaseSet ();
+		assert (record && record->GetIdentHash () == resumed && priorRecord->GetIdentHash () == old);
+		i2p::data::LeaseSet2 parsed (record->GetStoreType (), record->GetBuffer (), record->GetBufferLen (), false);
+		assert (parsed.IsValid () && parsed.GetIdentHash () == resumed);
+		assert (parsed.GetNumEncryptionKeys () == replacement->next->sections.size ());
+		for (const auto & [type, section] : replacement->next->sections)
+		{
+			assert (parsed.IsEncryptionKey (type, section->pub.data ()));
+			assert (!parsed.IsEncryptionKey (type, replacement->previous->sections.at (type)->pub.data ()));
+		}
+		assert (owner->Release () == 1);
+		assert (owner->Release () == 0);
+		registry.DeleteLocalDestination (owner);
+		registry.DeleteLocalDestination (other);
+		assert (registry.GetDestinationsList ().empty ());
+
+		// An explicitly unusable encryption list must not be repaired by
+		// silently installing a default section on resume.
+		i2p::util::Mapping invalid;
+		invalid.Insert (I2CP_PARAM_LEASESET_ENCRYPTION_TYPE, "invalid");
+		auto missing = registry.CreateNewLocalDestination (service, false,
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, &invalid);
+		const auto prior = missing->m_Keys.Load ();
+		assert (prior->sections.empty () && missing->Acquire () == 1);
+		assert (missing->SetExclusiveDemand (Demand::Suspended, true));
+		assert (!missing->PrepareIdleReplacement (missing->GetSuspension ()));
+		assert (missing->m_Keys.Load () == prior && missing->IsIdling ());
+		assert (registry.FindLocalDestination (prior->signing->GetPublic ()->GetIdentHash ()) == missing);
+		assert (missing->Release () == 0);
+		registry.DeleteLocalDestination (missing);
+		assert (registry.GetDestinationsList ().empty ());
+
+		assert (ClientDestination::NextLeaseSetTimestamp (1000, 0) == 1000);
+		assert (ClientDestination::NextLeaseSetTimestamp (1000, 1000) == 1001);
+		assert (ClientDestination::NextLeaseSetTimestamp (1000, 1001) == 1002);
+		const auto margin = i2p::data::LEASESET2_CLOCK_FUDGE / 1000;
+		assert (ClientDestination::NextLeaseSetTimestamp (1000, 999 + margin) == 1000 + margin);
+		assert (!ClientDestination::NextLeaseSetTimestamp (1000, 1000 + margin));
+		constexpr uint64_t last = (std::numeric_limits<uint32_t>::max) ();
+		assert (ClientDestination::NextLeaseSetTimestamp (last, last - 1) == last);
+		assert (!ClientDestination::NextLeaseSetTimestamp (last + 1, 0));
+		assert (!ClientDestination::NextLeaseSetTimestamp (1000, last));
+	}
+};
+
 struct TunnelInventoryTestAccess
 {
+	static void CheckApplicationRoutes (ClientContext & registry, const std::shared_ptr<ClientDestination> & owner)
+	{
+		using Route = i2p::app::ApplicationRoute;
+		// Bind real loopback listeners on ephemeral ports without opening
+		// an I2P stream or consulting the address book.
+		for (const bool irc : { false, true })
+		{
+			auto listener = std::make_shared<I2PClientTunnel> ("app", "synthetic.i2p", "127.0.0.1", 0, owner, 123);
+			if (irc) listener->EnableIRCFilter ();
+			listener->TCPIPAcceptor::Start ();
+			const auto endpoint = listener->GetLocalEndpoint ();
+			assert (registry.m_ClientTunnels.emplace (endpoint, listener).second);
+			const Route route {
+				irc ? Route::Kind::Irc : Route::Kind::Mail, endpoint.port (), 123, "synthetic.i2p"
+			};
+			const auto first = registry.ApplicationRouteTicket (route);
+			assert (first.size () == 32 && registry.ApplicationRouteTicket (route) == first);
+			assert (registry.TunnelInventory ().at (0).ticket != first);
+			auto wrong = route;
+			wrong.kind = irc ? Route::Kind::Mail : Route::Kind::Irc;
+			assert (registry.ApplicationRouteTicket (wrong).empty ());
+			wrong = route;
+			wrong.remote = 0;
+			assert (registry.ApplicationRouteTicket (wrong).empty ());
+			wrong = route;
+			wrong.destination = "other.i2p";
+			assert (registry.ApplicationRouteTicket (wrong).empty ());
+			listener->Stop ();
+			assert (registry.ApplicationRouteTicket (route).empty ());
+			listener->TCPIPAcceptor::Start ();
+			const auto rebound = registry.ApplicationRouteTicket (route);
+			assert (rebound.size () == 32 && rebound != first);
+			listener->Stop ();
+			registry.m_ClientTunnels.erase (endpoint);
+			assert (registry.ApplicationRouteTicket (route).empty ());
+		}
+	}
+
 	static void CheckAgentTickets (ClientContext & registry, const std::shared_ptr<ClientDestination> & owner)
 	{
 		auto proxy = std::make_shared<i2p::proxy::HTTPProxy> ("main", "127.0.0.1", 0, owner);
@@ -88,20 +303,28 @@ struct TunnelInventoryTestAccess
 		const char * prefixes[]
 			= { "httpproxy.i2cp.leaseSetSecret", "socksproxy.i2cp.leaseSetSecret", "shareddest.i2cp.leaseSetSecret" };
 		for (const auto * key : prefixes) set (key, encodedSecret);
+		const char * privateOption = "httpproxy.i2cp.leaseSetPrivKey";
+		i2p::data::Tag<32> synthetic;
+		synthetic.Fill (0x62);
+		const auto encodedKey = synthetic.ToBase64 ();
+		set (privateOption, encodedKey);
 		ClientContext registry;
 		Mapping http, socks, shared;
 		registry.ReadI2CPOptionsFromConfig ("httpproxy.", http);
 		registry.ReadI2CPOptionsFromConfig ("socksproxy.", socks);
 		registry.ReadI2CPOptionsFromConfig ("shareddest.", shared);
 		assert (std::string (http[I2CP_PARAM_LEASESET_SECRET]) == encodedSecret);
+		assert (http[I2CP_PARAM_LEASESET_PRIV_KEY] == encodedKey && !socks.Contains (I2CP_PARAM_LEASESET_PRIV_KEY));
 		assert (std::string (socks[I2CP_PARAM_LEASESET_SECRET]) == encodedSecret);
 		assert (std::string (shared[I2CP_PARAM_LEASESET_SECRET]) == encodedSecret);
 
 		// An empty/unset option is not forwarded as a present secret.
 		set ("httpproxy.i2cp.leaseSetSecret", "");
+		set (privateOption, "");
 		Mapping emptyConfig;
 		registry.ReadI2CPOptionsFromConfig ("httpproxy.", emptyConfig);
-		assert (!emptyConfig.Contains (I2CP_PARAM_LEASESET_SECRET));
+		assert (!emptyConfig.Contains (I2CP_PARAM_LEASESET_SECRET) && !emptyConfig.Contains (I2CP_PARAM_LEASESET_PRIV_KEY));
+		i2p::config::m_Options.erase (privateOption);
 		for (const auto * key : prefixes) i2p::config::m_Options.erase (key);
 
 		// Tunnel-section parsing forwards the same option verbatim.
@@ -115,6 +338,30 @@ struct TunnelInventoryTestAccess
 		Mapping noSecret;
 		registry.ReadI2CPOptions (emptySection, true, noSecret);
 		assert (!noSecret.Contains (I2CP_PARAM_LEASESET_SECRET));
+		assert (!noSecret.Contains (I2CP_PARAM_LEASESET_AUTH_TYPE) && !noSecret.Contains (I2CP_PARAM_LEASESET_TYPE));
+
+		// A configuration adapter must forward the complete policy, even
+		// when the supplied key group conflicts with explicit no-auth.
+		const auto clientKey = std::string (I2CP_PARAM_LEASESET_CLIENT_PSK) + ".0";
+		PutLiteral (section.second, I2CP_PARAM_DONT_PUBLISH_LEASESET, "TrUe");
+		PutLiteral (section.second, I2CP_PARAM_LEASESET_AUTH_TYPE, "0");
+		PutLiteral (section.second, "option." + clientKey, "invalid");
+		Mapping explicitSettings;
+		registry.ReadI2CPOptions (section, true, explicitSettings);
+		assert (explicitSettings[I2CP_PARAM_DONT_PUBLISH_LEASESET] == "TrUe");
+		assert (explicitSettings[I2CP_PARAM_LEASESET_AUTH_TYPE] == "0" && explicitSettings.Contains (clientKey));
+		PutLiteral (section.second, clientKey, "other");
+		bool duplicate = false;
+		try
+		{
+			Mapping conflicting;
+			registry.ReadI2CPOptions (section, true, conflicting);
+		}
+		catch (const std::invalid_argument &)
+		{
+			duplicate = true;
+		}
+		assert (duplicate);
 	}
 
 	static void CheckIRCServerOptions ()
@@ -278,6 +525,26 @@ struct TunnelInventoryTestAccess
 		const auto prior = local->GetPrivateKeysSnapshot ();
 		const auto other = PrivateKeys::CreateRandomKeys (type, encryption, true).CreateOfflineKeys (type, now + 7200);
 		assert (other.IsOfflineSignature () && !local->UpdateOfflineSignature (other));
+		assert (local->AcceptSharedKeys (initial) && !local->AcceptSharedKeys (other));
+		// A second service can share a signer but cannot silently drop
+		// its B33 delegation when presenting a new offline signature.
+		{
+			const auto size = initial.GetFullLen ();
+			i2p::SecureBytes encoded (size + i2p::data::B33_OFFLINE_KEYS_HEADER_LENGTH);
+			assert (initial.ToBuffer (encoded.data (), size) == size);
+			encoded[size] = i2p::data::B33_OFFLINE_KEYS_VERSION;
+			const auto & hash = root.GetPublic ()->GetIdentHash ();
+			std::copy_n (hash.data (), hash.len, encoded.data () + size + 1);
+			PrivateKeys bound;
+			assert (bound.FromBuffer (encoded.data (), encoded.size ()) == encoded.size ());
+			auto owner = std::make_shared<ClientDestination> (io, bound, false);
+			owner->Start ();
+			const auto generation = owner->GetPrivateKeysSnapshot ();
+			assert (generation->GetB33OfflineKeys ().GetLen () == i2p::data::B33_OFFLINE_KEYS_HEADER_LENGTH);
+			assert (owner->AcceptSharedKeys (bound) && !owner->AcceptSharedKeys (replacement));
+			assert (owner->GetPrivateKeysSnapshot () == generation);
+			owner->Stop ();
+		}
 		assert (!local->UpdateOfflineSignature (root));
 		assert (!local->UpdateOfflineSignature (root.CreateOfflineKeys (type, now + 3600)));
 		std::vector<uint8_t> bytes (replacement.GetFullLen ());
@@ -366,6 +633,7 @@ int main ()
 	std::thread serviceThread ([&service] { service.run (); });
 
 	ClientContext context;
+	i2p::client::IdleIdentityTestAccess::Check (context);
 
 	// Concurrent creators of one identity must all receive the started
 	// registry winner, never an unregistered losing candidate.
@@ -389,6 +657,7 @@ int main ()
 		for (const auto & result : results) assert (result == winner);
 		assert (context.GetDestinationsList ().size () == 1);
 		i2p::client::TunnelInventoryTestAccess::CheckAgentTickets (context, winner);
+		i2p::client::TunnelInventoryTestAccess::CheckApplicationRoutes (context, winner);
 		i2p::client::TunnelInventoryTestAccess::CheckPool (context, winner);
 		context.DeleteLocalDestination (winner);
 		assert (context.PoolInventory ().empty ());

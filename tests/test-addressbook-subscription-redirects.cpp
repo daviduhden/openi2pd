@@ -191,15 +191,17 @@ void TestLogRedaction ()
 		assert (error.empty ());
 	}
 	const bool infoEnabled = logger.GetLogLevel () <= eLogInfo;
-	bool sawLabel = false;
+	bool sawAdd = false, sawRemoval = false;
 	for (const auto & record : logger.GetRecent (sequence, i2p::log::LOG_RECENT_CAPACITY))
 	{
 		assert (record.text.find ("SECRETPATH") == std::string::npos);
 		assert (record.text.find ("SECRET123") == std::string::npos);
 		assert (record.text.find ("token=") == std::string::npos);
-		if (record.text.find ("https://stats.i2p") != std::string::npos) sawLabel = true;
+		assert (record.text.find ("stats.i2p") == std::string::npos);
+		if (record.text.find ("Added subscription") != std::string::npos) sawAdd = true;
+		if (record.text.find ("Removed subscription") != std::string::npos) sawRemoval = true;
 	}
-	if (infoEnabled) assert (sawLabel);
+	if (infoEnabled) assert (sawAdd && sawRemoval);
 	std::error_code ignored;
 	std::filesystem::remove_all (root, ignored);
 }

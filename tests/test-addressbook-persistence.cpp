@@ -19,8 +19,10 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <span>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -32,6 +34,7 @@
 #include "HTTP.h"
 #include "Identity.h"
 #include "PersistentStorage.h"
+#include "SOCKS.h"
 
 namespace fs = std::filesystem;
 
@@ -114,6 +117,142 @@ size_t CountStagingFiles (const fs::path & directory)
 	}
 	return staging;
 }
+
+void TestAuthorityRecovery (const fs::path & root, const std::string & destination)
+{
+	using namespace i2p::client;
+	const auto storage = root / "addressbook";
+	fs::create_directories (storage);
+	i2p::fs::DetectDataDir (root.string (), false);
+	InitialiseConfig (root, root / "subscriptions.txt");
+	const auto index = storage / "addresses.csv";
+	const auto origins = storage / "entry-sources.txt";
+	const auto deleted = storage / "deleted.txt";
+	const auto fallback = root / "hosts.txt";
+	const std::string subscription = "http://feed.i2p/hosts.txt\n";
+	WriteFile (root / "subscriptions.txt", subscription);
+	WriteFile (fallback, "local.i2p=" + destination + "\nblocked.i2p=" + destination + "\n");
+	WriteFile (deleted, "blocked.i2p\n");
+	WriteFile (origins, "local.i2p\tfeed.i2p\n");
+	const auto tags = storage / "etags";
+	fs::create_directories (tags);
+	const auto retained = tags / (MakeKeys ().GetPublic ()->GetIdentHash ().ToBase32 () + ".txt");
+	const auto obstacle = tags / (MakeKeys ().GetPublic ()->GetIdentHash ().ToBase32 () + ".txt");
+	WriteFile (retained, "keep\n");
+	fs::create_directory (obstacle);
+
+	// No index means no grants, even if a fallback imports the same
+	// destination. A subsequent restart must preserve that decision.
+	AddressBook book;
+	book.Start ();
+	assert (book.IsEnabled () && book.FindAddress ("local.i2p") && !book.FindAddress ("blocked.i2p"));
+	assert (ReadFile (retained) == "keep\n" && fs::is_directory (obstacle));
+	assert (ReadFile (origins).find ("local.i2p") == std::string::npos);
+	book.Stop ();
+	assert (ReadFile (root / "subscriptions.txt") == subscription);
+	WriteFile (origins, "new.i2p\tfeed.i2p\n");
+	book.Start ();
+	assert (book.InsertAddress ("new.i2p", destination));
+	book.Stop ();
+	book.Start ();
+	for (const std::string name : { "local.i2p", "new.i2p" })
+	{
+		assert (book.LoadHostsFromStream (
+			std::istringstream (name + "=" + destination + "#!action=delete\n"), true, "feed.i2p"));
+		assert (book.FindAddress (name));
+	}
+	book.Stop ();
+	const auto saved = ReadFile (index);
+	// A damaged index cannot be treated as an absent one. In particular
+	// it cannot authorize pruning old grants before manual recovery.
+	const auto corrupted = "bad=name.i2p," + MakeKeys ().GetPublic ()->GetIdentHash ().ToBase32 () + "\n";
+	WriteFile (index, corrupted);
+	WriteFile (origins, "local.i2p\tfeed.i2p\n");
+	book.Start ();
+	assert (!book.IsEnabled () && !book.FindAddress ("local.i2p"));
+	book.Stop ();
+	assert (ReadFile (index) == corrupted && ReadFile (origins) == "local.i2p\tfeed.i2p\n");
+	WriteFile (index, saved);
+	const std::string duplicate = "local.i2p\tfeed.i2p\nLOCAL.i2p\tother.i2p\n";
+	WriteFile (origins, duplicate);
+	book.Start ();
+	assert (!book.IsEnabled () && !book.FindAddress ("local.i2p"));
+	std::string error;
+	assert (!book.AddSubscription ("http://other.i2p/hosts", error));
+	book.Stop ();
+	assert (ReadFile (origins) == duplicate && ReadFile (index) == saved);
+	assert (ReadFile (root / "subscriptions.txt") == subscription);
+
+	// A refused policy read cannot turn into a partial or empty block list.
+	fs::remove (origins);
+	WriteFile (deleted, "blocked.i2p\ninvalid pattern\n");
+	book.Start ();
+	assert (!book.IsEnabled () && !book.FindAddress ("local.i2p"));
+	book.Stop ();
+	assert (ReadFile (index) == saved);
+	std::string full;
+	for (size_t i = 0; i < 255; ++i)
+	{
+		auto pattern = "block" + std::to_string (i);
+		pattern.resize (251, 'x');
+		full.append (pattern).append (".i2p\n");
+	}
+	WriteFile (deleted, full);
+	book.Start ();
+	assert (book.GetDeletedHosts (256).size () == 255);
+	assert (book.BlockAddress (std::string (251, 'z') + ".i2p") == AddressBookMutationResult::Unavailable);
+	assert (book.GetDeletedHosts (256).size () == 255 && ReadFile (deleted) == full);
+	book.Stop ();
+}
+
+void TestDelegatedRecovery (const fs::path & root, const std::string & destination)
+{
+	using namespace i2p::client;
+	using i2p::data::StorageArtifact;
+	fs::create_directories (root);
+	i2p::fs::DetectDataDir (root.string (), false);
+	const auto storage = root / "addressbook";
+	const auto output = root / "export.txt";
+	InitialiseConfig (root, output);
+	std::vector<StorageArtifact> writes;
+	unsigned removed = 0;
+	i2p::data::InstallArtifactStorage (
+		[&] (StorageArtifact kind, std::string_view leaf, std::span<const uint8_t>)
+		{
+			writes.push_back (kind);
+			// The receipt for the second index never arrives.
+			return leaf != "addresses.csv" || writes.size () == 2;
+		},
+		[&] (StorageArtifact, std::string_view)
+		{
+			++removed;
+			return true;
+		});
+	{
+		AddressBook book;
+		book.Start ();
+		assert (book.IsEnabled () && !fs::exists (storage));
+		assert (book.InsertAddress ("known.i2p", destination));
+		assert (writes.size () == 2 && writes[0] == StorageArtifact::AddressIdentity
+			&& writes[1] == StorageArtifact::AddressBookState);
+		assert (!book.InsertAddress ("other.i2p", Base64 (MakeKeys ())));
+		assert (book.FindAddress ("known.i2p") && !book.FindAddress ("other.i2p"));
+		assert (!book.InsertAddress ("retry.i2p", destination));
+		book.Stop ();
+		assert (writes.size () == 4 && !removed && !fs::exists (storage) && !fs::exists (output));
+	}
+	// Delegated directories may be absent, but cannot be files.
+	fs::create_directories (storage);
+	WriteFile (storage / "ba", "obstacle");
+	{
+		AddressBook book;
+		book.Start ();
+		assert (!book.IsEnabled ());
+		book.Stop ();
+		assert (writes.size () == 4 && ReadFile (storage / "ba") == "obstacle");
+	}
+	i2p::data::ClearArtifactStorage ();
+}
 } // namespace
 
 int main ()
@@ -141,6 +280,28 @@ int main ()
 	const auto conflictsPath = storageRoot / "merge-conflicts.txt";
 	const auto etagsPath = storageRoot / "etags";
 	const auto identityPath = storageRoot / ("b" + std::string (1, b32[0])) / (b32 + ".b32");
+
+	// Refuse a wrong-type directory before loading a fallback snapshot,
+	// publishing a resolver or materializing an empty index at shutdown.
+	fs::create_directories (storageRoot);
+	const auto fallback = root / "hosts.txt";
+	WriteFile (fallback, "fallback.i2p=" + destination + "\n");
+	for (const auto & obstacle : { identityPath.parent_path (), etagsPath, indexPath })
+	{
+		if (obstacle == indexPath) fs::create_directory (obstacle);
+		else WriteFile (obstacle, "preserve");
+		i2p::client::AddressBook rejected;
+		rejected.Start ();
+		rejected.StartResolvers ();
+		assert (!rejected.IsEnabled () && !rejected.FindAddress ("fallback.i2p"));
+		assert (rejected.AddAddressChecked ("site.i2p", destination, false)
+			== i2p::client::AddressAddResult::Unavailable);
+		rejected.Stop ();
+		if (obstacle == indexPath) assert (fs::is_directory (obstacle));
+		else assert (ReadFile (obstacle) == "preserve" && !fs::exists (indexPath));
+		fs::remove (obstacle);
+	}
+	fs::remove (fallback);
 
 	// An empty index is not materialised: a clean shutdown must not turn
 	// an absent index into an authoritative empty one.
@@ -185,6 +346,22 @@ int main ()
 #ifndef _WIN32
 		assert (ReadFile (victim) == victimIndex);
 #endif
+	}
+
+	// The external export must never get ahead of a refused index.
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		const auto saved = ReadFile (hostsDump);
+		const auto displaced = root / "saved-index";
+		fs::rename (indexPath, displaced);
+		fs::create_directory (indexPath);
+		assert (book.AddAddressChecked ("denied.i2p", Base64 (feedKeys), false)
+			== i2p::client::AddressAddResult::Unavailable);
+		assert (!book.FindAddress ("denied.i2p") && ReadFile (hostsDump) == saved);
+		fs::remove (indexPath);
+		fs::rename (displaced, indexPath);
+		book.Stop ();
 	}
 
 	// The identity file, the hosts.txt dump, deleted.txt, the ETag file
@@ -300,6 +477,16 @@ int main ()
 		assert (!book.FindAddress ("fromfeed.i2p"));
 		// A locally added name stays.
 		assert (book.FindAddress ("artifact.i2p"));
+		book.Stop ();
+	}
+
+	// An origin sidecar without a trailing newline still names a complete
+	// final entry; rejecting it would disable the whole address book.
+	{
+		WriteFile (sourcesPath, "artifact.i2p\tstats.i2p");
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (book.IsEnabled () && book.FindAddress ("artifact.i2p"));
 		book.Stop ();
 	}
 
@@ -473,6 +660,15 @@ int main ()
 		assert (stale.stale && !stale.revision && stale.entries.empty ());
 		assert (!book.FindAddress ("private.i2p"));
 		assert (book.GetTunnelAddress ("private.i2p")->ToBase32 () == b32);
+		i2p::proxy::SocksUDPRequest request;
+		request.port = 53;
+		request.host = "private.i2p";
+		assert (!request.Resolve (book));
+		request.host = "single.i2p";
+		const auto resolved = request.Resolve (book);
+		assert (resolved && resolved->ToBase32 () == choice);
+		request.port = 0;
+		assert (!request.Resolve (book));
 		const auto publicOnly = book.PreviewExport ("ui", "private.", 'a', true);
 		assert (!publicOnly.ticket.empty () && !publicOnly.records && !publicOnly.missing);
 		const auto shared = book.PreviewExport ("ui", "single.", 'a', false);
@@ -647,6 +843,19 @@ int main ()
 		book.Stop ();
 	}
 
+	// An accidental export into the index must not corrupt it after a
+	// successful commit or on a repeated shutdown save.
+	InitialiseConfig (root, storageRoot / "." / "addresses.csv");
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (book.AddAddressChecked ("index.i2p", destination, false)
+			== i2p::client::AddressAddResult::Ok);
+		book.Stop ();
+		assert (ReadFile (indexPath) == "index.i2p," + b32 + "\n");
+	}
+	TestAuthorityRecovery (root / "authority", destination);
+	TestDelegatedRecovery (root / "delegated", destination);
 	std::error_code ignored;
 	fs::remove_all (root, ignored);
 	return 0;

@@ -47,7 +47,7 @@ namespace tunnel
 			TunnelPool::TunnelTest test;
 			test.outbound = outbound;
 			test.inbound = inbound;
-			test.sentTime = i2p::util::GetMillisecondsSinceEpoch ();
+			test.sentTime = i2p::util::GetMonotonicMicroseconds ();
 			test.expiration = test.sentTime; // already expired
 			std::lock_guard<std::mutex> l (pool.m_TestsMutex);
 			pool.m_Tests[0x5A5A5A5AU] = test;
@@ -72,6 +72,19 @@ namespace tunnel
 
 int main ()
 {
+	// A direct router tunnel and a detached client tunnel may both
+	// have no current pool, but only the former was always direct.
+	{
+		auto tunnel = std::make_shared<i2p::tunnel::ZeroHopsInboundTunnel> ();
+		assert (!tunnel->GetTunnelPool () && !tunnel->HadTunnelPool ());
+		tunnel->SetTunnelPool (nullptr);
+		assert (!tunnel->HadTunnelPool ());
+		auto owner = std::make_shared<i2p::tunnel::TunnelPool> (0, 0, 1, 1, 0, 0, false);
+		tunnel->SetTunnelPool (owner);
+		assert (tunnel->HadTunnelPool () && tunnel->GetTunnelPool () == owner);
+		tunnel->SetTunnelPool (nullptr);
+		assert (tunnel->HadTunnelPool () && !tunnel->GetTunnelPool ());
+	}
 	using namespace i2p::tunnel;
 
 	// The path shape decides whether an inbound tunnel is required at all.

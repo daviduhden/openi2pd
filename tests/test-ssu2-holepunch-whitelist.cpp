@@ -120,7 +120,7 @@ void TestPayloadValidation ()
 	const auto pathChallenge = MakeBlock (eSSU2BlkPathChallenge, 8);
 	const auto ack = MakeBlock (eSSU2BlkAck, 5);
 	const auto newToken = MakeBlock (eSSU2BlkNewToken, 12);
-	const auto routerInfo = MakeBlock (eSSU2BlkRouterInfo, 2);
+	const auto routerInfo = MakeBlock (eSSU2BlkRouterInfo, 2, SSU2_ROUTER_INFO_FRAG_SINGLE);
 
 	for (const auto * forbidden :
 		{ &i2np, &firstFragment, &relayRequest, &peerTest, &pathChallenge, &ack, &newToken, &routerInfo })

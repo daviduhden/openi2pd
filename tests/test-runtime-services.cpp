@@ -232,6 +232,7 @@ void TestAdminDispatch ()
 	assert (response.ok);
 	const auto fields = Fields (response.payload);
 	assert (fields.at ("admin") == "service-set");
+	assert (fields.at ("service") == "bob");
 	assert (fields.at ("result") == "ok");
 	assert (fields.at ("code") == "ok");
 	assert (fields.at ("outcome") == "stopped");

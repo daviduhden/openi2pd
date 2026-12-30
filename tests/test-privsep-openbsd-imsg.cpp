@@ -11,6 +11,7 @@
 
 #include <cassert>
 #include <cerrno>
+#include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -20,6 +21,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "libi2pd/util.h"
@@ -30,17 +32,176 @@ using namespace i2p::privsep;
 #if !defined(__OpenBSD__)
 int main ()
 {
-	return 0;
+	return 77;
 }
 #else
+namespace
+{
+void TestIdleHandoff ()
+{
+	for (const int type : { SOCK_STREAM, SOCK_SEQPACKET })
+	{
+		int pair[2] { };
+		assert (socketpair (AF_UNIX, type, 0, pair) == 0);
+		assert (write (pair[1], "x", 1) == 1);
+		assert (!ImsgChannel::AdoptValidated (pair[0], geteuid ()));
+		assert (fcntl (pair[0], F_GETFD) == -1 && errno == EBADF);
+		close (pair[1]);
+
+		assert (socketpair (AF_UNIX, type, 0, pair) == 0);
+		close (pair[1]);
+		assert (!ImsgChannel::AdoptValidated (pair[0], geteuid ()));
+		assert (fcntl (pair[0], F_GETFD) == -1 && errno == EBADF);
+
+		assert (socketpair (AF_UNIX, type, 0, pair) == 0);
+		auto idle = ImsgChannel::AdoptValidated (pair[0], geteuid ());
+		assert (idle);
+		const int flags = fcntl (idle->Fd (), F_GETFD);
+		assert (flags >= 0 && (flags & FD_CLOEXEC));
+		close (pair[1]);
+	}
+}
+
+void TestBlockedSend (int timeoutMs)
+{
+	int pair[2] { };
+	assert (socketpair (AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+	const int capacity = 4096;
+	assert (setsockopt (pair[0], SOL_SOCKET, SO_SNDBUF, &capacity, sizeof (capacity)) == 0);
+	auto writer = ImsgChannel::AdoptValidated (pair[0], geteuid ());
+	assert (writer);
+	// Leave the peer open without draining it. A timeout after compose
+	// must discard the queue and preclude a later retry on this channel.
+	const Message request { MessageType::TorrentStorageRequest, 17, std::string (4096, 'x') };
+	for (int attempt = 0; attempt < 64; ++attempt)
+	{
+		auto sent = writer->Send (request, -1, timeoutMs);
+		if (sent) continue;
+		assert (sent.error () == "imsg send timeout");
+		assert (!writer->IsOpen ());
+		assert (fcntl (pair[0], F_GETFD) == -1 && errno == EBADF);
+		assert (!writer->Send (request, -1, 0));
+		close (pair[1]);
+		return;
+	}
+	assert (false);
+}
+
+void TestDisconnectedSend ()
+{
+	// libutil uses sendmsg without MSG_NOSIGNAL. Keep signal disposition
+	// local to a child, as an eventual imsg worker must do before use.
+	const auto child = fork ();
+	assert (child >= 0);
+	if (!child)
+	{
+		if (std::signal (SIGPIPE, SIG_IGN) == SIG_ERR) _exit (1);
+		int pair[2] { };
+		if (socketpair (AF_UNIX, SOCK_STREAM, 0, pair) != 0) _exit (2);
+		auto writer = ImsgChannel::AdoptValidated (pair[0], geteuid ());
+		if (!writer) _exit (3);
+		char name[] = "/tmp/openi2pd-imsg-disconnect-XXXXXX";
+		const int fd = mkstemp (name);
+		if (fd < 0 || unlink (name) != 0) _exit (4);
+		close (pair[1]);
+		if (writer->Send ({ MessageType::ConfigureLogFd, 27, { } }, fd, 1000)) _exit (5);
+		if (writer->IsOpen () || fcntl (pair[0], F_GETFD) != -1 || errno != EBADF) _exit (6);
+		// Once composed, queue cleanup owns the caller's descriptor.
+		if (fcntl (fd, F_GETFD) != -1 || errno != EBADF) _exit (7);
+		_exit (0);
+	}
+	int status = 0;
+	pid_t result;
+	do result = waitpid (child, &status, 0);
+	while (result < 0 && errno == EINTR);
+	assert (result == child && WIFEXITED (status) && WEXITSTATUS (status) == 0);
+}
+
+void TestRejectedDescriptor ()
+{
+	int pair[2] { };
+	assert (socketpair (AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+	auto receiver = ImsgChannel::AdoptValidated (pair[0], geteuid ());
+	assert (receiver);
+	// Use a native sender so the local encoder's descriptor check
+	// cannot mask a missing check or a leak on the receiving side.
+	struct imsgbuf sender { };
+	assert (imsgbuf_init (&sender, pair[1]) == 0);
+	imsgbuf_allow_fdpass (&sender);
+	const auto frame = Encode ({ MessageType::Ping, 29, { } });
+	assert (frame);
+	const int before = getdtablecount ();
+	const int fd = open ("/dev/null", O_RDONLY | O_CLOEXEC);
+	assert (fd >= 0);
+	assert (imsg_compose (&sender, 0, 29, getpid (), fd, frame->data (), frame->size ()) != -1);
+	assert (imsgbuf_write (&sender) == 0 && imsgbuf_queuelen (&sender) == 0);
+	assert (getdtablecount () == before);
+	const auto rejected = receiver->Receive (1000);
+	assert (!rejected && rejected.error () == "protocol: descriptor is not allowed on this message type");
+	assert (!receiver->IsOpen () && getdtablecount () == before - 1);
+	assert (fcntl (pair[0], F_GETFD) < 0 && errno == EBADF);
+	imsgbuf_clear (&sender);
+	close (pair[1]);
+}
+
+void TestRejectedEnvelope (uint32_t type, uint32_t id)
+{
+	int pair[2] { };
+	assert (socketpair (AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+	auto receiver = ImsgChannel::AdoptValidated (pair[0], geteuid ());
+	assert (receiver);
+	struct imsgbuf sender { };
+	assert (imsgbuf_init (&sender, pair[1]) == 0);
+	const auto frame = Encode ({ MessageType::Ping, 29, { } });
+	assert (frame);
+	// A later valid frame must never cross the failed protocol boundary.
+	assert (imsg_compose (&sender, type, id, getpid (), -1, frame->data (), frame->size ()) != -1);
+	assert (imsg_compose (&sender, 0, 29, getpid (), -1, frame->data (), frame->size ()) != -1);
+	assert (imsgbuf_flush (&sender) == 0);
+	const auto rejected = receiver->Receive (1000);
+	assert (!rejected && rejected.error () == "protocol: imsg envelope does not match the frame");
+	assert (!receiver->IsOpen () && !receiver->Receive (0));
+	assert (fcntl (pair[0], F_GETFD) < 0 && errno == EBADF);
+	imsgbuf_clear (&sender);
+	close (pair[1]);
+}
+
+void TestFragmentedEof ()
+{
+	int pair[2] { };
+	assert (socketpair (AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+	auto receiver = ImsgChannel::AdoptValidated (pair[0], geteuid ());
+	assert (receiver);
+	assert (write (pair[1], "x", 1) == 1);
+	const auto fragment = receiver->Receive (0);
+	assert (fragment && !*fragment && receiver->IsOpen ());
+	close (pair[1]);
+	assert (!receiver->Receive (1000));
+	assert (!receiver->IsOpen ());
+	assert (fcntl (pair[0], F_GETFD) < 0 && errno == EBADF);
+}
+}
+
 int main ()
 {
+	TestIdleHandoff ();
+	TestBlockedSend (0);
+	TestBlockedSend (50);
+	TestDisconnectedSend ();
+	TestRejectedDescriptor ();
+	TestRejectedEnvelope (1, 29);
+	TestRejectedEnvelope (0, 30);
+	TestFragmentedEof ();
 	int fds[2] = { -1, -1 };
 	assert (socketpair (AF_UNIX, SOCK_STREAM, 0, fds) == 0);
 	auto left = ImsgChannel::AdoptValidated (fds[0], geteuid ());
 	auto right = ImsgChannel::Adopt (fds[1]);
 	assert (left.has_value ());
 	assert (right.has_value ());
+	const int adoptedFlags = fcntl (right->Fd (), F_GETFD);
+	assert (adoptedFlags >= 0 && (adoptedFlags & FD_CLOEXEC));
+	auto idle = right->Receive (0);
+	assert (idle && !*idle && right->IsOpen ());
 
 	auto uid = left->PeerUid ();
 	assert (uid.has_value ());
@@ -86,9 +247,8 @@ int main ()
 		unlink (socketPath);
 	}
 
-	// A failed oversized compose keeps caller descriptor ownership;
-	// storage
-	// callers must be able to close their own descriptor exactly once.
+	// The message fits the registry ceiling. The imsg header takes it
+	// past the smaller transport limit, before descriptor transfer.
 	{
 		int local[2] = { -1, -1 };
 		assert (socketpair (AF_UNIX, SOCK_STREAM, 0, local) == 0);
@@ -96,9 +256,11 @@ int main ()
 		assert (channel.has_value ());
 		const int fd = open ("/dev/null", O_RDONLY | O_CLOEXEC);
 		assert (fd >= 0);
-		std::string payload (MAX_IMSGSIZE + 1, 'x');
-		auto sent = channel->Send (Message { MessageType::LogRecord, 7, payload }, fd);
-		assert (!sent.has_value ());
+		const Message large { MessageType::TorrentStorageRequest, 7, std::string (MAX_IMSGSIZE - HEADER_SIZE, 'x') };
+		assert (Encode (large));
+		auto sent = channel->Send (large);
+		assert (!sent && sent.error () == "frame exceeds MAX_IMSGSIZE");
+		assert (!channel->Send (large, fd));
 		assert (fcntl (fd, F_GETFD) >= 0);
 		close (fd);
 		close (local[1]);
@@ -163,11 +325,14 @@ int main ()
 	// sender. ConfigureLogFd is the registry type that may carry a regular
 	// file descriptor, and both ends enforce its RequiredFile policy.
 	assert (left->Send (Message { MessageType::ConfigureLogFd, 8, { } }, fd).has_value ());
+	assert (fcntl (fd, F_GETFD) == -1 && errno == EBADF);
 	auto withFd = right->Receive (1000);
 	assert (withFd.has_value ());
 	assert (withFd->has_value ());
 	assert ((*withFd)->message.type == MessageType::ConfigureLogFd);
 	assert ((*withFd)->fd >= 0);
+	const int receivedFlags = fcntl ((*withFd)->fd, F_GETFD);
+	assert (receivedFlags >= 0 && (receivedFlags & FD_CLOEXEC));
 	struct stat info { };
 	assert (fstat ((*withFd)->fd, &info) == 0);
 	assert (S_ISREG (info.st_mode));

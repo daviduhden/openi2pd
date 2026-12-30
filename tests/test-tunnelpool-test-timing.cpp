@@ -19,6 +19,7 @@
 #include <mutex>
 #include <vector>
 
+#include "I2PEndian.h"
 #include "Tunnel.h"
 #include "TunnelPool.h"
 #include "Timestamp.h"
@@ -36,13 +37,15 @@ namespace tunnel
 		};
 
 		static AttemptCallbacks InsertTest (TunnelPool & pool, uint32_t msgID, std::shared_ptr<OutboundTunnel> outbound,
-			std::shared_ptr<InboundTunnel> inbound, uint64_t expiration)
+			std::shared_ptr<InboundTunnel> inbound, uint64_t expiration,
+			uint64_t sentTime = i2p::util::GetMonotonicMicroseconds ())
 		{
 			TunnelPool::TunnelTest test;
 			test.authority = std::make_shared<const TunnelPool::TunnelTestAuthority> ();
 			test.outbound = std::move (outbound);
 			test.inbound = std::move (inbound);
-			test.sentTime = i2p::util::GetMillisecondsSinceEpoch ();
+			if (auto owner = pool.GetLocalDestination ()) test.reply.emplace (owner->ReplyKeyGeneration ());
+			test.sentTime = sentTime;
 			test.expiration = expiration;
 			{
 				std::lock_guard<std::mutex> l (pool.m_TestsMutex);
@@ -125,8 +128,8 @@ void TestPendingTestsSurviveTicks ()
 	TunnelPoolTestAccess::AddOutbound (*pool, pair.outbound);
 	TunnelPoolTestAccess::AddInbound (*pool, pair.inbound);
 
-	const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
-	TunnelPoolTestAccess::InsertTest (*pool, 1, pair.outbound, pair.inbound, now + 5000);
+	const uint64_t now = i2p::util::GetMonotonicMicroseconds ();
+	TunnelPoolTestAccess::InsertTest (*pool, 1, pair.outbound, pair.inbound, now + 5000000);
 	assert (TunnelPoolTestAccess::NumTests (*pool) == 1);
 
 	using Access = TunnelPoolTestAccess;
@@ -148,7 +151,7 @@ void TestStrikeLadder ()
 	TunnelPoolTestAccess::AddOutbound (*pool, pair.outbound);
 	TunnelPoolTestAccess::AddInbound (*pool, pair.inbound);
 
-	const uint64_t past = i2p::util::GetMillisecondsSinceEpoch () - 1;
+	const uint64_t past = i2p::util::GetMonotonicMicroseconds ();
 	for (int strike = 1; strike < TUNNEL_POOL_TEST_STRIKES; ++strike)
 	{
 		TunnelPoolTestAccess::InsertTest (*pool, static_cast<uint32_t> (strike), pair.outbound, pair.inbound, past);
@@ -184,9 +187,9 @@ void TestSuccessfulTestResetsStrikes ()
 	pair.inbound->AddTestStrike ();
 	assert (pair.outbound->GetTestStrikes () == 1);
 
-	const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
-	TunnelPoolTestAccess::InsertTest (*pool, 7, pair.outbound, pair.inbound, now + 60000);
-	assert (pool->ProcessTunnelTest (7, i2p::util::GetMonotonicMicroseconds ()));
+	const uint64_t now = i2p::util::GetMonotonicMicroseconds ();
+	TunnelPoolTestAccess::InsertTest (*pool, 7, pair.outbound, pair.inbound, now + 60000000, now);
+	assert (pool->ProcessTunnelTest (7, now));
 	assert (pair.outbound->GetTestStrikes () == 0);
 	assert (pair.inbound->GetTestStrikes () == 0);
 	assert (pair.outbound->GetState () == eTunnelStateEstablished);
@@ -229,7 +232,7 @@ void TestStaleDropCannotRetireReplacement ()
 	auto pair = MakeEstablishedPair ();
 	TunnelPoolTestAccess::AddOutbound (*pool, pair.outbound);
 	TunnelPoolTestAccess::AddInbound (*pool, pair.inbound);
-	const uint64_t deadline = i2p::util::GetMillisecondsSinceEpoch () + 60000;
+	const uint64_t deadline = i2p::util::GetMonotonicMicroseconds () + 60000000;
 	auto old = TunnelPoolTestAccess::InsertTest (*pool, 77, pair.outbound, pair.inbound, deadline);
 	assert (old.retire ());
 	// Reuse the same wire ID, tunnel pair and deadline. Only local attempt
@@ -249,6 +252,97 @@ void TestStaleDropCannotRetireReplacement ()
 	assert (!replacement.retire ());
 	tunnels.DeleteTunnelPool (pool);
 }
+
+void TestEchoCorrelation ()
+{
+	auto pool = std::make_shared<TunnelPool> (1, 1, 1, 1, 0, 0, false);
+	auto pair = MakeEstablishedPair ();
+	auto other = MakeEstablishedPair ();
+	pair.outbound->AddTestStrike ();
+	pair.inbound->AddTestStrike ();
+	auto echo = i2p::CreateTunnelTestMsg (78);
+	assert (echo);
+	const auto sent = bufbe64toh (echo->GetPayload () + i2p::TUNNEL_TEST_TIMESTAMP_OFFSET);
+	auto old = TunnelPoolTestAccess::InsertTest (*pool, 78, pair.outbound, pair.inbound, sent, sent);
+	// No housekeeping tick yet. A matching but expired echo still
+	// cannot convert a timeout into a successful test.
+	assert (!pool->ProcessTunnelTest (78, sent));
+	assert (old.retire ());
+	TunnelPoolTestAccess::InsertTest (*pool, 78, pair.outbound, pair.inbound, sent + 7500000, sent);
+	assert (!pool->ProcessTunnelTest (78, sent ? sent - 1 : sent + 1));
+	pool->ProcessTunnelTest (nullptr);
+	pool->ProcessTunnelTest (echo);
+	echo->from = other.inbound;
+	pool->ProcessTunnelTest (echo);
+	echo->from = pair.inbound;
+	--echo->len;
+	pool->ProcessTunnelTest (echo);
+	echo->len += 2;
+	pool->ProcessTunnelTest (echo);
+	--echo->len;
+	assert (TunnelPoolTestAccess::NumTests (*pool) == 1);
+	assert (pair.outbound->GetTestStrikes () == 1 && pair.inbound->GetTestStrikes () == 1);
+	pool->ProcessTunnelTest (echo);
+	assert (!TunnelPoolTestAccess::NumTests (*pool));
+	assert (!pair.outbound->GetTestStrikes () && !pair.inbound->GetTestStrikes ());
+	assert (!pool->ProcessTunnelTest (78, sent));
+	tunnels.DeleteTunnelPool (pool);
+}
+
+class TestOwner final : public i2p::garlic::GarlicDestination
+{
+public:
+	std::shared_ptr<const void> run = std::make_shared<const int> (1);
+	std::shared_ptr<const void> ReplyKeyGeneration () const override { return run; }
+	bool Decrypt (const uint8_t *, uint8_t *, CryptoKeyType) const override { return false; }
+	std::shared_ptr<const IdentityEx> GetIdentity () const override { return nullptr; }
+	std::shared_ptr<const LocalLeaseSet> GetLeaseSet () override { return nullptr; }
+	std::shared_ptr<TunnelPool> GetTunnelPool () const override { return nullptr; }
+
+protected:
+	void HandleI2NPMessage (const uint8_t *, size_t) override { }
+	bool HandleCloveI2NPMessage (i2p::I2NPMessageType, const uint8_t *, size_t, uint32_t,
+		i2p::garlic::ECIESX25519AEADRatchetSession *) override
+	{
+		return false;
+	}
+};
+
+void TestRetiredOwnerCannotScoreTunnels ()
+{
+	auto pool = std::make_shared<TunnelPool> (1, 1, 1, 1, 0, 0, false);
+	auto pair = MakeEstablishedPair ();
+	auto owner = std::make_shared<TestOwner> ();
+	pool->SetLocalDestination (owner);
+	pair.outbound->SetTunnelPool (pool);
+	pair.inbound->SetTunnelPool (pool);
+	const auto sent = i2p::util::GetMonotonicMicroseconds ();
+	using Access = TunnelPoolTestAccess;
+	pair.outbound->AddTestStrike ();
+	pair.inbound->AddTestStrike ();
+	Access::InsertTest (*pool, 79, pair.outbound, pair.inbound, sent + 7500000, sent);
+	auto dropped = Access::InsertTest (*pool, 80, pair.outbound, pair.inbound, sent + 7500000, sent);
+	Access::InsertTest (*pool, 81, pair.outbound, pair.inbound, sent, sent);
+	const auto previous = owner->run;
+	owner->run = std::make_shared<const int> (2);
+	assert (previous != owner->run);
+	assert (!pool->ProcessTunnelTest (79, sent));
+	dropped.drop ();
+	Access::RunTestTunnels (*pool, i2p::util::GetSecondsSinceEpoch ());
+	assert (!Access::NumTests (*pool));
+	assert (pair.outbound->GetState () == eTunnelStateEstablished);
+	assert (pair.outbound->GetTestStrikes () == 1 && pair.inbound->GetTestStrikes () == 1);
+	Access::InsertTest (*pool, 82, pair.outbound, pair.inbound, sent + 7500000, sent);
+	assert (pool->ProcessTunnelTest (82, sent));
+	assert (!pair.outbound->GetTestStrikes () && !pair.inbound->GetTestStrikes ());
+	auto detached = Access::InsertTest (*pool, 83, pair.outbound, pair.inbound, sent + 7500000, sent);
+	pair.inbound->SetTunnelPool (nullptr);
+	detached.drop ();
+	assert (!Access::NumTests (*pool));
+	assert (pair.outbound->GetState () == eTunnelStateEstablished);
+	pair.outbound->SetTunnelPool (nullptr);
+	tunnels.DeleteTunnelPool (pool);
+}
 }
 
 int main ()
@@ -259,5 +353,7 @@ int main ()
 	TestTestFailedTunnelsAreNotPublished ();
 	TestRecentInboundTrafficSkipsTesting ();
 	TestStaleDropCannotRetireReplacement ();
+	TestEchoCorrelation ();
+	TestRetiredOwnerCannotScoreTunnels ();
 	return 0;
 }

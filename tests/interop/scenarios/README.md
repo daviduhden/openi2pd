@@ -6,11 +6,27 @@ and license details.
 # Isolated I2PSnark comparison plans
 
 [snark.tsv](snark.tsv) contains test specifications. All rows are
-`NOT_EXECUTED` and `AWAITING_SUPERVISOR_APPROVAL`. There is no live swarm
-runner here. The [mixed router harness](../README.md) alone cannot establish
-peer interoperability. A supervisor-approved campaign still needs application
-drivers for both clients, reachable tunnels, isolated discovery services,
-peer event counters and platform-specific storage controls.
+`NOT_EXECUTED` and `AWAITING_SUPERVISOR_APPROVAL`. The [Linux Snark
+driver](../README.md#isolated-i2psnark-file-exchange) prepares the following
+checks in each ordered pair. Keep the [fixture results](../FIXTURES.md#12-isolated-i2psnark-file-exchange)
+separate from the verdict on a full row.
+
+| Cases | Driver coverage and limits |
+|---|---|
+| TEST-4701–4704 | Exercise both creators, exchange the resulting metainfo and transfer files from the only seed. Check both directions and both controls. |
+| TEST-4706–4708 | Resolve a hex magnet for M and check the recovered info bytes. Observe tracker referral on S and rediscovery on M. Base32, legacy syntax, S magnets, pre-payload event timing and a separate S reconnect remain open. |
+| TEST-4711 | Transfer private S and M with the primary tracker. Public-discovery observers and negotiated extension traces remain open. |
+| TEST-4713 | Verify the two shared boundaries, including the fixed 256 KiB layout for M. |
+| TEST-4717 | Invalidate one piece on a stopped receiver and reacquire it from the same seed. A partial-session restart after file loss still needs its own trial. |
+| TEST-4723 | Build each Linux role pair with OpenSSL 3.x and 4.x. Mixed providers, LibreSSL and capability traces remain open. |
+
+TEST-4705, TEST-4709–4710, TEST-4712, TEST-4714–4716 and TEST-4718–4722
+still need separate arrangements for multiple peers, discovery, scheduling,
+in-flight pause, bad peer data, social extensions and Android storage.
+The driver checks the two senders at its tracker. During the magnet
+trial the peers may negotiate PEX because the torrent omits the private
+flag. No intermediary supplies peers. The driver cannot observe every
+attempted connection or attribute every block in a multi-peer swarm.
 
 ## Instances and fixtures
 

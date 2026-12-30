@@ -18,7 +18,6 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
-#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -38,6 +37,7 @@
 #include "PersistentStorage.h"
 #include "PrivateInput.h"
 #include "NetworkPlan.h"
+#include "TemporaryDirectory.h"
 #ifdef _WIN32
 #include <sddl.h>
 #else
@@ -61,15 +61,6 @@ std::string ReadFile (const fs::path & path)
 std::string AsString (const std::vector<uint8_t> & bytes)
 {
 	return std::string (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
-}
-
-fs::path MakeRoot (const char * tag)
-{
-	const auto root = fs::temp_directory_path ()
-		/ (std::string ("openi2pd-artifact-") + tag + "-"
-			+ std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()));
-	fs::create_directories (root);
-	return root;
 }
 
 // The option registry is global and defaults are applied by Finalize(),
@@ -134,7 +125,11 @@ fs::path DirectPath (const fs::path & root, StorageArtifact kind, const std::str
 // classes do, so the fixture prepares them.
 void PrepareDirectRoot (const fs::path & root, StorageArtifact kind, const std::string & name)
 {
-	fs::create_directories (DirectPath (root, kind, name).parent_path ());
+	const auto parent = DirectPath (root, kind, name).parent_path ();
+	fs::create_directories (parent);
+#ifndef _WIN32
+	if (kind == StorageArtifact::DestinationKeys) fs::permissions (parent, fs::perms::owner_all);
+#endif
 }
 
 struct RecordedWrite
@@ -388,7 +383,8 @@ void TestNameFormats ()
 
 void TestWriterReceivesArtifact ()
 {
-	const auto root = MakeRoot ("writer");
+	const i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
 	const auto name = MakeIdent (0x31).ToBase64 ();
 	InitialiseConfig (root, false);
 	// Point the direct backend at the fixture so "the delegated write did
@@ -407,6 +403,9 @@ void TestWriterReceivesArtifact ()
 	InstallArtifactStorage (RecordingWriter (write, true), RecordingRemover (remove, true));
 	assert (IsArtifactStorageInstalled ());
 
+	const std::vector<uint8_t> noProfile (PROFILE_CACHE_ABSENT.begin (), PROFILE_CACHE_ABSENT.end ());
+	assert (!WriteArtifact (StorageArtifact::PeerProfile, name, noProfile));
+	assert (!write.called && ReadFile (path) == "previous profile");
 	assert (WriteArtifact (StorageArtifact::PeerProfile, name, bytes));
 	assert (write.called);
 	assert (write.kind == StorageArtifact::PeerProfile);
@@ -442,13 +441,12 @@ void TestWriterReceivesArtifact ()
 
 	ClearArtifactStorage ();
 	assert (!IsArtifactStorageInstalled ());
-	fs::remove_all (root);
 }
 
 #ifdef _WIN32
 // Set the token user explicitly. An elevated default owner can
 // instead be Administrators. This file contains only public text.
-void CreateLeaseFixture (const fs::path & leaf, bool shared)
+void CreateLeaseFixture (const fs::path & leaf, bool shared, std::string_view contents = "fixture")
 {
 	HANDLE token = nullptr;
 	assert (OpenProcessToken (GetCurrentProcess (), TOKEN_QUERY, &token));
@@ -471,14 +469,16 @@ void CreateLeaseFixture (const fs::path & leaf, bool shared)
 	LocalFree (descriptor);
 	assert (output != INVALID_HANDLE_VALUE);
 	DWORD written = 0;
-	assert (WriteFile (output, "fixture", 7, &written, nullptr) && written == 7);
+	assert (WriteFile (output, contents.data (), static_cast<DWORD> (contents.size ()), &written, nullptr)
+		&& written == contents.size ());
 	assert (CloseHandle (output));
 }
 #endif
 
 void TestNoFallbackOnWriterFailure ()
 {
-	const auto root = MakeRoot ("nofallback");
+	const i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
 	const auto ident = MakeIdent (0x32);
 	const auto name = ident.ToBase64 ();
 	const auto keyName = ident.ToBase32 () + ".4";
@@ -581,12 +581,12 @@ void TestNoFallbackOnWriterFailure ()
 	fs::permissions (leaf, fs::perms::group_read, fs::perm_options::add);
 #endif
 	refused ();
-	fs::remove_all (root);
 }
 
 void TestDirectFallback ()
 {
-	const auto root = MakeRoot ("direct");
+	const i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
 	const auto ident = MakeIdent (0x33);
 	const auto name = ident.ToBase64 ();
 	const auto keyName = ident.ToBase32 () + ".4";
@@ -697,47 +697,90 @@ void TestDirectFallback ()
 #endif
 	assert (RemoveArtifact (StorageArtifact::DestinationKeys, keyName));
 	assert (!fs::exists (keyPath));
+	assert (RemoveArtifact (StorageArtifact::DestinationKeys, keyName));
 
 	// No staging leftovers: the atomic writers replace in place.
 	size_t leaves = 0;
 	for (const auto & entry : fs::recursive_directory_iterator (root))
 		if (entry.is_regular_file () && entry.path ().extension () != ".conf") leaves++;
 	assert (leaves == 0);
-	fs::remove_all (root);
 }
 
 // Destination key persistence: "<b32 identity>.<decimal keyType>"
-// carrying exactly pub||priv, which is what the unchanged loader in
-// Destination.cpp reads back.
+// carrying exactly pub||priv. The provider tests verify the pair itself.
 void TestDestinationKeyArtifact ()
 {
-	const auto root = MakeRoot ("destkeys");
+	const i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
 	InitialiseConfig (root, false);
 	ClearArtifactStorage ();
 	i2p::fs::DetectDataDir (root.string (), false);
-	fs::create_directories (root / "destinations");
+	assert (fs::create_directory (root / "destinations", root));
 
 	const auto ident = MakeIdent (0x34);
 	const auto base32 = ident.ToBase32 ();
 	assert (base32.size () == 52);
 	i2p::crypto::LocalEncryptionKey keys (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
-	// A deterministic pair keeps the test independent of the crypto
-	// provider:
-	// only the storage layout is under test. The size must not be 512,
-	// because
-	// that length selects the ElGamal pub||priv branch in the loader.
+	// Synthetic fields keep this storage test independent of the provider.
 	assert (keys.pub.size () != 512 && keys.pub.size () == keys.priv.size ());
 	for (size_t i = 0; i < keys.pub.size (); i++) keys.pub[i] = static_cast<uint8_t> (0x40 + i);
 	for (size_t i = 0; i < keys.priv.size (); i++) keys.priv[i] = static_cast<uint8_t> (0x80 + i);
 
 	const auto name = base32 + "." + std::to_string (keys.keyType);
 	assert (IsValidArtifactName (StorageArtifact::DestinationKeys, name));
+	const auto selector = "destinations/" + name + ".dat";
+	const auto read = [&]
+	{
+		return i2p::fs::ReadPrivateLeaf (selector.c_str (), DESTINATION_KEY_LIMIT,
+			[] (std::string_view value) { return std::string (value); });
+	};
+	const auto refused = [&]
+	{
+		try
+		{
+			(void)read ();
+			return false;
+		}
+		catch (const std::runtime_error &)
+		{
+			return true;
+		}
+	};
+	assert (read () == DESTINATION_KEY_ABSENT);
+	const auto rejectSelector = [] (const std::string & input, size_t limit)
+	{
+		bool consumed = false;
+		try
+		{
+			i2p::fs::ReadPrivateLeaf (input.c_str (), limit, [&] (std::string_view) { consumed = true; });
+			assert (false);
+		}
+		catch (const std::runtime_error &)
+		{
+		}
+		assert (!consumed);
+	};
+	rejectSelector (selector, DESTINATION_KEY_ABSENT.size () - 1);
+	rejectSelector (selector, DESTINATION_KEY_LIMIT + 1);
+	rejectSelector ("destinations/" + base32 + ".04.dat", DESTINATION_KEY_LIMIT);
+	// Reserved IDs keep their historical opaque write contract. A
+	// stored file must never make that name a private read selector.
+	const auto reserved = base32 + ".3";
+	const std::vector<uint8_t> opaque (96, 42);
+	assert (WriteArtifact (StorageArtifact::DestinationKeys, reserved, opaque));
+	rejectSelector ("destinations/" + reserved + ".dat", DESTINATION_KEY_LIMIT);
+	assert (RemoveArtifact (StorageArtifact::DestinationKeys, reserved));
 	std::vector<uint8_t> blob = keys.pub;
 	blob.insert (blob.end (), keys.priv.begin (), keys.priv.end ());
 	assert (WriteArtifact (StorageArtifact::DestinationKeys, name, blob));
 
 	const auto path = DirectPath (root, StorageArtifact::DestinationKeys, name);
 	assert (ReadFile (path) == AsString (blob));
+	assert (read () == AsString (blob));
+	auto alternate = blob;
+	alternate.front () ^= 1;
+	assert (!WriteArtifact (StorageArtifact::DestinationKeys, name, alternate));
+	assert (read () == AsString (blob));
 #ifndef _WIN32
 	// Secret material is written with the private mode the worker uses.
 	const auto permissions = fs::status (path).permissions ();
@@ -746,22 +789,11 @@ void TestDestinationKeyArtifact ()
 		== fs::perms::none);
 #endif
 
-	// The loader reads pub and priv at their exact sizes from the same
-	// file.
-	{
-		std::ifstream input (path, std::ifstream::binary);
-		std::vector<uint8_t> pub (keys.pub.size ()), priv (keys.priv.size ());
-		input.read (reinterpret_cast<char *> (pub.data ()), static_cast<std::streamsize> (pub.size ()));
-		input.read (reinterpret_cast<char *> (priv.data ()), static_cast<std::streamsize> (priv.size ()));
-		assert (input);
-		assert (pub == keys.pub);
-		assert (priv == keys.priv);
-	}
-
 	// A delegated write sends the same name and bytes to the writer.
 	RecordedWrite write;
 	RecordedRemove remove;
 	InstallArtifactStorage (RecordingWriter (write, true), RecordingRemover (remove, true));
+	assert (refused ()); // A missing delegated reader cannot read the direct copy.
 	assert (WriteArtifact (StorageArtifact::DestinationKeys, name, blob));
 	assert (write.called);
 	assert (write.kind == StorageArtifact::DestinationKeys);
@@ -769,12 +801,93 @@ void TestDestinationKeyArtifact ()
 	assert (write.bytes == blob);
 	ClearArtifactStorage ();
 
-	fs::remove_all (root);
+	// Refusal, a malformed reply and a missing reader after retirement
+	// must never expose the existing direct copy.
+	std::string answer;
+	InstallArtifactStorage ({ }, { },
+		[&] (std::string_view leaf, std::span<char> output)
+		{
+			assert (leaf == selector && output.size () == DESTINATION_KEY_LIMIT);
+			std::copy_n (answer.begin (), std::min (answer.size (), output.size ()), output.begin ());
+			return answer.size ();
+		});
+	assert (refused ());
+	answer = "DK01";
+	assert (refused ());
+	answer.assign (63, 's');
+	assert (refused ());
+	answer.assign (513, 's');
+	assert (refused ());
+	answer.assign (DESTINATION_KEY_ABSENT);
+	assert (read () == DESTINATION_KEY_ABSENT);
+	assert (!WriteArtifact (StorageArtifact::DestinationKeys, name, alternate));
+	answer = AsString (alternate);
+	assert (read () == answer);
+	InitialiseConfig (root, true);
+	ClearArtifactStorage ();
+	assert (refused ());
+	assert (!WriteArtifact (StorageArtifact::DestinationKeys, name, alternate));
+	InitialiseConfig (root, false);
+	assert (read () == AsString (blob));
+
+	fs::create_hard_link (path, root / "alias");
+	assert (refused ());
+	assert (!WriteArtifact (StorageArtifact::DestinationKeys, name, blob));
+	assert (!RemoveArtifact (StorageArtifact::DestinationKeys, name));
+	assert (fs::remove (root / "alias"));
+#ifdef _WIN32
+	assert (fs::remove (path));
+	CreateLeaseFixture (path, true, std::string (64, 'x'));
+	assert (refused ());
+	assert (!RemoveArtifact (StorageArtifact::DestinationKeys, name));
+#else
+	fs::permissions (path, fs::perms::group_read, fs::perm_options::add);
+	assert (refused ());
+	assert (!RemoveArtifact (StorageArtifact::DestinationKeys, name));
+	assert (fs::remove (path));
+	fs::create_symlink ("missing", path);
+	assert (refused ());
+	assert (!WriteArtifact (StorageArtifact::DestinationKeys, name, blob));
+	assert (!RemoveArtifact (StorageArtifact::DestinationKeys, name));
+	assert (fs::is_symlink (path));
+#endif
+	assert (fs::remove (path));
+	for (const auto & damaged : { std::string (DESTINATION_KEY_ABSENT), std::string (63, 's'),
+			 std::string (65, 's'), std::string (511, 's'), std::string (513, 's') })
+	{
+		assert (i2p::fs::AtomicWritePrivate (path.string (), damaged));
+		assert (refused ());
+		assert (!WriteArtifact (StorageArtifact::DestinationKeys, name, blob));
+		assert (ReadFile (path) == damaged);
+	}
+	const std::string padded (512, 'p');
+	assert (i2p::fs::AtomicWritePrivate (path.string (), padded));
+	assert (read () == padded);
+	assert (fs::remove (path));
+#ifndef _WIN32
+	fs::permissions (path.parent_path (), fs::perms::group_write, fs::perm_options::add);
+	assert (refused ());
+	assert (!WriteArtifact (StorageArtifact::DestinationKeys, name, blob));
+	assert (!RemoveArtifact (StorageArtifact::DestinationKeys, name));
+	fs::permissions (path.parent_path (), fs::perms::group_write, fs::perm_options::remove);
+	assert (WriteArtifact (StorageArtifact::DestinationKeys, name, blob));
+	fs::rename (path.parent_path (), root / "original");
+	fs::create_directory_symlink ("original", path.parent_path ());
+	assert (refused ());
+	assert (!WriteArtifact (StorageArtifact::DestinationKeys, name, blob));
+	assert (!RemoveArtifact (StorageArtifact::DestinationKeys, name));
+	assert (ReadFile (root / "original" / path.filename ()) == AsString (blob));
+#endif
+	assert (fs::remove (path.parent_path ()));
+	assert (refused ());
+	assert (!WriteArtifact (StorageArtifact::DestinationKeys, name, blob));
+	assert (!fs::exists (path.parent_path ()));
 }
 
 void TestSybilListerDispatch ()
 {
-	const auto root = MakeRoot ("sybillister");
+	const i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
 	InitialiseConfig (root, false);
 	ClearArtifactStorage ();
 	i2p::fs::DetectDataDir (root.string (), false);
@@ -832,12 +945,12 @@ void TestSybilListerDispatch ()
 	InitialiseConfig (root, false);
 	assert (ListSybilReports (epochs, truncated));
 	assert ((epochs == std::vector<uint64_t> { 20, 10 }) && !truncated);
-	fs::remove_all (root);
 }
 
 void TestSybilDirectFallback ()
 {
-	const auto root = MakeRoot ("sybildirect");
+	const i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
 	InitialiseConfig (root, false);
 	ClearArtifactStorage ();
 	i2p::fs::DetectDataDir (root.string (), false);
@@ -1103,12 +1216,12 @@ void TestSybilDirectFallback ()
 	assert (truncated);
 	assert (epochs.size () == SYBIL_STORAGE_REPORT_LIST_LIMIT);
 	assert (epochs.front () == 1025 && epochs.back () == 2);
-	fs::remove_all (root);
 }
 
 void TestBlindCacheArtifact ()
 {
-	const auto root = MakeRoot ("blindcache");
+	const i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
 	InitialiseConfig (root, false);
 	ClearArtifactStorage ();
 	i2p::fs::DetectDataDir (root.string (), false);
@@ -1209,7 +1322,6 @@ void TestBlindCacheArtifact ()
 	assert (readBytes.empty ());
 	ClearArtifactStorage ();
 	assert (fs::remove (path));
-	fs::remove_all (root);
 }
 }
 

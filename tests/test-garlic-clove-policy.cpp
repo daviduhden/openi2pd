@@ -8,7 +8,9 @@
  * and continue, skip a clove for another destination, stop on broken
  * framing), the clove-count bound, the destination-hash check, the
  * bounded clove replay filter, the per-thread HKDF context and the
- * serialized ElGamal wrapping path. No sockets and no sleeps are used;
+ * serialized ElGamal wrapping path. Reply keys are checked across
+ * service replacement, tag pressure and the in-memory storage snapshot.
+ * No sockets and no sleeps are used;
  * the concurrency checks are deterministic and TSan-ready.
  *
  */
@@ -20,6 +22,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <vector>
 
@@ -32,6 +35,52 @@
 #include "Tag.h"
 #include "Timestamp.h"
 #include "TunnelPool.h"
+
+namespace i2p::garlic
+{
+struct RatchetTagPublicationTestAccess
+{
+	static void CheckStaleRegistration (GarlicDestination & destination, const std::shared_ptr<const void> & oldRun)
+	{
+		auto session = std::make_shared<ElGamalAESSession> (&destination, nullptr, 1, false);
+		std::lock_guard lock (session->m_StateMutex);
+		ElGamalAESSession::PreparedPayload prepared;
+		prepared.owner = session->GetOwner ();
+		prepared.replyRun = oldRun;
+		prepared.replyKey.Fill (0x71);
+		prepared.replyTag.Fill (0x72);
+		prepared.msgID = 73;
+		prepared.statusClove = true;
+		prepared.tags = std::make_unique<ElGamalAESSession::UnconfirmedTags> (1);
+		assert (!session->CommitPreparedPayload (prepared));
+		assert (!session->m_UnconfirmedTagsMsgs.contains (prepared.msgID));
+		assert (!destination.HasDeliveryStatusToken (prepared.msgID));
+		assert (!destination.GetNumIncomingTags ());
+	}
+
+	static void CheckStorageSnapshot (GarlicDestination & destination)
+	{
+		std::vector<uint8_t> records;
+		destination.CollectPersistentTags (records);
+		assert (records.empty ());
+		const auto created = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+		const std::array<uint8_t, 32> tag { 0x35 }, key { 0x36 };
+		const SessionTag negotiated (tag.data (), created);
+		{
+			std::lock_guard<std::mutex> l (destination.m_TagsMutex);
+			assert (destination.m_Tags.emplace (negotiated, std::make_shared<AESDecryption> (key.data ())).second);
+		}
+		destination.CollectPersistentTags (records);
+		assert (records.size () == 68);
+		assert (!std::memcmp (records.data (), &created, sizeof (created)));
+		assert (!std::memcmp (records.data () + 4, tag.data (), tag.size ()));
+		assert (!std::memcmp (records.data () + 36, key.data (), key.size ()));
+		OPENSSL_cleanse (records.data (), records.size ());
+		std::lock_guard<std::mutex> l (destination.m_TagsMutex);
+		assert (destination.m_Tags.erase (negotiated) == 1);
+	}
+};
+}
 
 namespace
 {
@@ -200,6 +249,13 @@ void TestSecondWrapFailsClosed ()
 	const uint8_t payload[8] = { 0 };
 	auto msg = CreateI2NPMessage (eI2NPData, payload, sizeof (payload), 0x05060708);
 	assert (msg);
+	const auto length = msg->len;
+	msg->len = msg->offset + I2NP_HEADER_SIZE - 1;
+	assert (!session.WrapSingleMessage (msg));
+	assert (session.GetNumOutgoingTags () == 1);
+	assert (!garlic::WrapECIESX25519Message (msg, sessionKey, 1));
+	assert (!garlic::WrapECIESX25519MessageForRouter (msg, sessionKey));
+	msg->len = length;
 	assert (session.WrapSingleMessage (msg) != nullptr);
 	assert (session.WrapSingleMessage (msg) == nullptr);
 }
@@ -208,6 +264,8 @@ class OwnerLifetimeDestination final : public garlic::GarlicDestination
 {
 public:
 	std::atomic<int> deliveredCloves { 0 };
+	std::shared_ptr<const void> run;
+	std::shared_ptr<const void> ReplyKeyGeneration () const override { return run; }
 
 	bool Decrypt (const uint8_t *, uint8_t *, i2p::data::CryptoKeyType) const override { return false; }
 	std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return nullptr; }
@@ -215,7 +273,7 @@ public:
 	std::shared_ptr<i2p::tunnel::TunnelPool> GetTunnelPool () const override { return nullptr; }
 
 protected:
-	void HandleI2NPMessage (const uint8_t *, size_t) override { }
+	void HandleI2NPMessage (const uint8_t *, size_t) override { deliveredCloves.fetch_add (1); }
 	bool HandleCloveI2NPMessage (
 		i2p::I2NPMessageType, const uint8_t *, size_t, uint32_t, garlic::ECIESX25519AEADRatchetSession *) override
 	{
@@ -223,6 +281,89 @@ protected:
 		return false;
 	}
 };
+
+void TestReplyKeyGenerations ()
+{
+	OwnerLifetimeDestination destination;
+	const std::array<uint8_t, 32> key { 0x31 }, tag { 0x32 };
+	const garlic::SessionTag aesTag (tag.data ());
+	uint32_t id = 0x17350000;
+	auto admit = [&]
+	{
+		auto run = destination.ReplyKeyGeneration ();
+		assert (run);
+		assert (destination.AddSessionKey (key.data (), aesTag, run));
+		assert (destination.AddECIESx25519Key (key.data (), 17, run));
+	};
+	auto receive = [&]
+	{
+		const uint8_t payload[] { 0x73, 0x74 };
+		garlic::ElGamalAESSession aes (key.data (), aesTag);
+		auto first = aes.WrapSingleMessage (CreateI2NPMessage (eI2NPData, payload, sizeof (payload), ++id));
+		auto second = garlic::WrapECIESX25519Message (
+			CreateI2NPMessage (eI2NPData, payload, sizeof (payload), ++id), key.data (), 17);
+		assert (first && second);
+		destination.ProcessGarlicMessage (first);
+		destination.ProcessGarlicMessage (second);
+		assert (!destination.GetNumIncomingTags () && !destination.GetNumIncomingECIESx25519Tags ());
+	};
+	destination.run = std::make_shared<const int> (1);
+	admit ();
+	garlic::RatchetTagPublicationTestAccess::CheckStorageSnapshot (destination);
+	// A posted callback may still hold the old service after replacement.
+	const auto previous = destination.run;
+	destination.run = std::make_shared<const int> (2);
+	receive ();
+	assert (!destination.deliveredCloves.load ());
+	garlic::RatchetTagPublicationTestAccess::CheckStaleRegistration (destination, previous);
+	admit ();
+	receive ();
+	assert (destination.deliveredCloves.load () == 2);
+	admit ();
+	std::weak_ptr<const void> retired = destination.run;
+	destination.run.reset ();
+	assert (retired.expired ());
+	receive ();
+	assert (destination.deliveredCloves.load () == 2);
+	destination.run = std::make_shared<const int> (3);
+	assert (!destination.AddSessionKey (key.data (), aesTag, previous));
+	assert (!destination.AddECIESx25519Key (key.data (), 17, previous));
+	admit ();
+	destination.run.reset ();
+	destination.CleanupExpiredTags ();
+	assert (!destination.GetNumIncomingTags () && !destination.GetNumIncomingECIESx25519Tags ());
+}
+
+void TestReplyKeyCapacity ()
+{
+	OwnerLifetimeDestination destination;
+	destination.run = std::make_shared<const int> (1);
+	const std::array<uint8_t, 32> key { 0x41 }, root { 0x42 };
+	constexpr uint64_t limit = 8192;
+	for (uint64_t tag = 1; tag <= limit; ++tag)
+		assert (destination.AddECIESx25519Key (key.data (), tag, destination.run));
+	assert (!destination.AddECIESx25519Key (key.data (), limit + 1, destination.run));
+	auto session = std::make_shared<garlic::ECIESX25519AEADRatchetSession> (&destination, false);
+	auto window = std::make_shared<garlic::ReceiveRatchetTagSet> (session);
+	assert (window->DHInitialize (root.data (), key.data ()));
+	assert (window->NextSessionTagRatchet ());
+	assert (!destination.AddECIESx25519SessionNextTag (window));
+	assert (destination.GetNumIncomingECIESx25519Tags () == limit);
+	const uint8_t payload[] { 0x51 };
+	auto reply = garlic::WrapECIESX25519Message (
+		CreateI2NPMessage (eI2NPData, payload, sizeof (payload), 0x17360001), key.data (), 1);
+	assert (reply);
+	destination.ProcessGarlicMessage (reply);
+	assert (destination.deliveredCloves.load () == 1);
+	assert (destination.AddECIESx25519SessionNextTag (window));
+	assert (!destination.AddECIESx25519SessionNextTag (window));
+	assert (window->GetNextIndex () == 1);
+	assert (destination.AddECIESx25519Key (key.data (), limit + 1, destination.run));
+	assert (destination.GetNumIncomingECIESx25519Tags () == limit);
+	destination.run = std::make_shared<const int> (2);
+	assert (destination.AddECIESx25519Key (key.data (), limit + 2, destination.run));
+	assert (destination.GetNumIncomingECIESx25519Tags () == 1);
+}
 
 std::vector<uint8_t> BuildSymmetricKeyMessage (
 	const uint8_t * key, uint32_t msgID, uint64_t expirationSeconds, bool withDelay = false)
@@ -371,6 +512,8 @@ int main ()
 	TestSecondWrapFailsClosed ();
 	TestOwnerLifetimeAcrossCleanup ();
 	TestSharedOwnerLeasePinsDestination ();
+	TestReplyKeyGenerations ();
+	TestReplyKeyCapacity ();
 	TestSymmetricKeyTagSetOwnerRetirement ();
 	TestECIESCloveDelayInstruction ();
 	TestECIESOwnerRetirementFailsClosed ();

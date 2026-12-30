@@ -35,11 +35,13 @@
 #include <unistd.h>
 
 #include "TuiProtocol.h"
+#include "UnixPeer.h"
 #include "LeaseAccess.h"
 #include "tui/PosixConnectRetry.h"
 #include "daemon/TuiServer.h"
 #include "daemon/TuiServerCommon.h"
 #include "tui/TuiClient.h"
+#include "applications/RouteGuard.h"
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
@@ -147,6 +149,12 @@ void FakeAdminExecutor (const i2p::tui::AdminCommand & command, i2p::tui::AdminC
 		assert (!ring.Consume (command.name));
 	}
 	result.value = command.value;
+	if (command.kind == i2p::tui::AdminCommandKind::Bandwidth)
+	{
+		// The production executor returns the selected kB/s limit.
+		assert (command.value == 'P' || command.value == 'L');
+		result.value = command.value == 'P' ? 2048 : 48;
+	}
 	result.enabled = command.enabled;
 	std::snprintf (result.message, sizeof (result.message), "fake admin command executed");
 	result.messageLength = std::strlen (result.message);
@@ -266,6 +274,50 @@ void ServeReply (int listener, std::string wire)
 	::close (peer);
 }
 
+void TestRouteGuard (const std::string & directory)
+{
+	using namespace i2p::app;
+	const auto path = directory + "/route.sock";
+	const ApplicationRoute route { ApplicationRoute::Kind::Mail, 7660, 110, "synthetic.i2p" };
+	assert (!ResolveEndpoint (path, true) && !ResolveEndpoint ("relative", false));
+	const auto endpoint = ResolveEndpoint (path, false);
+	assert (endpoint && !endpoint->external);
+	RouteGuard managed (*endpoint, route);
+	assert (!managed.BeforeConnect () && !managed.AfterConnect ());
+	const auto external = ResolveEndpoint ({ }, true);
+	assert (external && external->external);
+	RouteGuard manual (*external, route);
+	assert (!manual.AfterConnect () && manual.BeforeConnect () && manual.AfterConnect () && !manual.AfterConnect ());
+	assert (manual.BeforeConnect ());
+	manual.Cancel ();
+	assert (!manual.AfterConnect ());
+	const int listener = ListenRaw (path);
+	const std::string live (32, 'a'), replaced (32, 'b');
+	for (const auto & next : { live, replaced, std::string ("unavailable") })
+	{
+		std::jthread responder ([&]
+		{
+			const int peer = ::accept (listener, nullptr, nullptr);
+			assert (peer >= 0);
+			constexpr std::string_view request = "I2PDTUI/1 APP-ROUTE mail 7660 110 synthetic.i2p\n";
+			for (const auto & reply : { live, next })
+			{
+				std::string line (request.size (), '\0');
+				assert (ReceiveExact (peer, line.data (), line.size ()) && line == request);
+				assert (SendAll (peer, i2p::tui::MakeResponse (i2p::tui::ResponseStatus::Ok, reply)));
+			}
+			::close (peer);
+		});
+		assert (managed.BeforeConnect ());
+		assert (managed.Generation ().empty ());
+		assert (managed.AfterConnect () == (next == live));
+		assert (managed.Generation () == (next == live ? live : std::string { }));
+		assert (!managed.AfterConnect ());
+	}
+	::close (listener);
+	assert (::unlink (path.c_str ()) == 0);
+}
+
 void TestClientResponseHeaderBounds (const std::string & directory)
 {
 	const std::string prefix = std::string (i2p::tui::PROTOCOL_NAME) + "/1 OK 1";
@@ -323,6 +375,8 @@ void TestClientRoundTrip (const std::string & path)
 	assert (!client.Request ("ACCESS-PREPARE"));
 	const auto applied = client.Request ("ADMIN ACCESS-IMPORT");
 	assert (applied && applied->find ("result=ok") != std::string::npos);
+	assert (i2p::tui::ParseCommandDisposition (*applied, { }, "ADMIN ACCESS-IMPORT")
+		== i2p::tui::CommandDisposition::Ok);
 	assert (!client.Request ("ADMIN ACCESS-IMPORT"));
 
 	// Read-only directory views must dispatch without requiring a running
@@ -353,6 +407,14 @@ void TestClientRoundTrip (const std::string & path)
 	auto services = client.Request ("SERVICES 5");
 	assert (services.has_value ());
 	assert (services->find ("service.count=") != std::string::npos);
+	// Limiting proxy rows must leave the entire runtime inventory intact.
+	// A ticket-bearing tunnel page cannot authorize runtime service edits.
+	const auto runtime = client.Request ("SERVICES 1");
+	assert (runtime && i2p::tui::ParseRuntimeServices (*runtime).size () == 4);
+	const auto tunnelPage = client.Request ("TUNNEL-LIST 0");
+	assert (tunnelPage && i2p::tui::ParseRuntimeServices (*tunnelPage).empty ());
+	const auto routeCheck = client.Request ("APP-ROUTE mail 7660 110 synthetic.i2p");
+	assert (routeCheck && *routeCheck == "unavailable");
 	auto netdbState = client.Request ("NETDB");
 	assert (netdbState.has_value ());
 	assert (netdbState->find ("netdb.router_age.sampled=") != std::string::npos);
@@ -365,6 +427,7 @@ void TestClientRoundTrip (const std::string & path)
 	assert (admin.has_value ());
 	assert (admin->find ("result=ok") != std::string::npos);
 	assert (admin->find ("code=ok") != std::string::npos);
+	assert (i2p::tui::ParseCommandDisposition (*admin, { }, "ADMIN LOGLEVEL info") == i2p::tui::CommandDisposition::Ok);
 
 	// Every typed router-wide command travels through the fixed-size
 	// daemon
@@ -379,10 +442,12 @@ void TestClientRoundTrip (const std::string & path)
 		assert (response.has_value ());
 		assert (response->find ("result=ok") != std::string::npos);
 		assert (response->find ("code=ok") != std::string::npos);
+		assert (i2p::tui::ParseCommandDisposition (*response, { }, command) == i2p::tui::CommandDisposition::Ok);
 	}
 	auto bandwidth = client.Request ("ADMIN BANDWIDTH P");
 	assert (bandwidth.has_value ());
-	assert (bandwidth->find ("value=80") != std::string::npos); // ASCII 'P'
+	assert (bandwidth->find ("value=2048\n") != std::string::npos);
+	assert (i2p::tui::ClientDisposition (*bandwidth, { }, "ADMIN BANDWIDTH P") == i2p::tui::CommandDisposition::Ok);
 
 	// A well-formed remote error keeps the connection usable.
 	auto unknown = client.Request ("BOGUS");
@@ -623,6 +688,16 @@ void TestLogSanitization ()
 	assert (redacted.find ("<redacted>") != std::string::npos);
 	assert (redacted.find ("safe=1") != std::string::npos);
 	assert (redacted.find ("mytoken=2") != std::string::npos);
+	assert (i2p::tui::SanitizeTuiLogText (R"({"Token": "a\" b", "id": 7})")
+		== R"({"Token": <redacted>, "id": 7})");
+	assert (i2p::tui::SanitizeTuiLogText (R"('secret'='a\' b' next=1)") == "'secret'=<redacted> next=1");
+	assert (i2p::tui::SanitizeTuiLogText (R"(token="a\" without closing quote)") == "token=<redacted>");
+	assert (i2p::tui::SanitizeTuiLogText ("Proxy-Authorization: Basic synthetic, more")
+		== "Proxy-Authorization: <redacted>");
+	assert (i2p::tui::SanitizeTuiLogText ("ok\xE2\x80\xAE" "hidden") == "ok hidden");
+	std::string volume;
+	for (int index = 0; index < 8; ++index) volume += "token=a ";
+	assert (i2p::tui::SanitizeTuiLogText (volume + "token=synthetic").find ("synthetic") == std::string::npos);
 	const auto sanitized = i2p::tui::SanitizeTuiLogText (std::string ("a\xC2\x80\xFF\tb", 6));
 	assert (sanitized == "a ? b");
 	assert (i2p::tui::SanitizeTuiLogText (std::string (600, 'x')).size () <= 512);
@@ -691,19 +766,26 @@ void TestBoundedStop (const std::string & directory)
 	i2p::tui::Server server (path);
 	assert (server.Start ());
 
-	// Keep one connection open with an incomplete line: Stop() must not
-	// wait for the old five-second receive timeout.
-	int fd = ConnectRaw (path);
-	assert (fd >= 0);
-	assert (SendAll (fd, "I2PDTUI/1 PI"));
-	std::this_thread::sleep_for (std::chrono::milliseconds (50));
+	// Complete one request in each slot to prove admission. Leave eight
+	// independent partial lines pending through shutdown.
+	std::array<int, 8> peers { };
+	for (auto & fd : peers)
+	{
+		fd = ConnectRaw (path);
+		assert (fd >= 0);
+		assert (SendAll (fd, "I2PDTUI/1 PING\nI2PDTUI/1 PI"));
+		i2p::tui::ResponseHeader header { };
+		std::string payload;
+		assert (ReadFrame (fd, header, payload));
+		assert (payload.starts_with ("pong="));
+	}
 
 	const auto started = std::chrono::steady_clock::now ();
 	server.Stop ();
 	const auto elapsed = std::chrono::steady_clock::now () - started;
 	assert (elapsed < std::chrono::seconds (3));
 
-	::close (fd);
+	for (const int fd : peers) ::close (fd);
 	struct stat info { };
 	assert (lstat (path.c_str (), &info) != 0 && errno == ENOENT);
 }
@@ -770,7 +852,24 @@ void TestConnectIsBounded (const std::string & path)
 	assert (pong.has_value ());
 	assert (pong->starts_with ("pong="));
 
-	// Release the one real client and verify a fresh connection still works.
+	// An application must be able to check its tunnel while the terminal
+	// remains open. Pipelined data belongs to its original connection.
+	int partial = ConnectRaw (path);
+	assert (partial >= 0);
+	assert (SendAll (partial, "I2PDTUI/1 PI"));
+	i2p::tui::Client other (path);
+	assert (other.Connect ().has_value ());
+	const auto route = other.Request ("APP-ROUTE irc 7668 0 example.i2p");
+	assert (route.has_value () && *route == "unavailable");
+	assert (served.Request ("PING").has_value ());
+	assert (SendAll (partial, "NG\r\nI2PDTUI/1 QUIT\n"));
+	i2p::tui::ResponseHeader header { };
+	std::string response;
+	assert (ReadFrame (partial, header, response) && response.starts_with ("pong="));
+	assert (ReadFrame (partial, header, response) && response.empty ());
+	::close (partial);
+	assert (other.Request ("PING").has_value ());
+	other.Disconnect ();
 	served.Disconnect ();
 
 	i2p::tui::Client recovered (path);
@@ -831,6 +930,25 @@ void TestClientOptionParsing (const std::string & directory)
 	assert (explicitResult.has_value ());
 	assert (explicitResult->socketPath == "/tmp/explicit.sock");
 	assert (explicitResult->language == "es");
+	{
+		std::ofstream config (configPath);
+		config << "lang=ru\ntui.socket=global.sock\ndatadir=/other\n[other]\ndatadir=/wrong\n";
+	}
+	const auto pinned = parse ({ "i2pd-tui", "--datadir", directory.c_str () });
+	assert (pinned && pinned->explicitDataDir);
+	const auto selected = i2p::tui::ResolveSocket (*pinned);
+	assert (selected && selected->socketPath == directory + "/global.sock" && selected->language == "ru");
+	{
+		std::ofstream config (configPath);
+		config << "[other]\ndatadir=/wrong\n[tui]\nsocket=local.sock";
+	}
+	const auto scoped = i2p::tui::ResolveSocket (resolved);
+	assert (scoped && scoped->socketPath == directory + "/local.sock");
+	{
+		std::ofstream config (configPath);
+		config << "[tui]\nsocket=truncated" << '\0' << ".sock\n";
+	}
+	assert (!i2p::tui::ResolveSocket (resolved));
 	std::remove (configPath.c_str ());
 }
 
@@ -940,6 +1058,19 @@ void TestIdempotentLifecycle (const std::string & directory)
 	assert (lstat (path.c_str (), &info) == 0);
 	assert (S_ISSOCK (info.st_mode));
 
+	// A second service with the same UID must not unlink a live
+	// listener. The original socket remains reachable after the probe.
+	i2p::tui::Server duplicate (path);
+	assert (!duplicate.Start ());
+	i2p::tui::Client original (path);
+	assert (original.Connect () && original.Request ("PING"));
+	original.Disconnect ();
+	const auto truncated = path + '\0' + "other";
+	i2p::tui::Server invalidServer (truncated);
+	i2p::tui::Client invalidClient (truncated);
+	assert (!invalidServer.Start () && !invalidClient.Connect ());
+	assert (!i2p::ipc::SameUnixUser (-1));
+
 	server.Stop ();
 	server.Stop ();
 	assert (lstat (path.c_str (), &info) != 0 && errno == ENOENT);
@@ -982,6 +1113,7 @@ int main ()
 		TestRawFraming (socketPath);
 		TestOverlongLine (socketPath);
 		TestClientResponseHeaderBounds (directory);
+		TestRouteGuard (directory);
 		TestAbortedClient (socketPath);
 		TestConnectIsBounded (socketPath);
 		TestClientLocalValidation (socketPath);

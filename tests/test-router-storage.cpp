@@ -31,8 +31,8 @@
 #include <unistd.h>
 #include "privsep-test-executable.h"
 #include "capability-skip.h"
+#include "TemporaryDirectory.h"
 #ifdef __OpenBSD__
-#include <cstdlib>
 #include "private-input-worker-fixture.h"
 #endif
 
@@ -141,14 +141,13 @@ int main (int argc, char ** argv)
 	if (!i2p::test::CurrentIdentityAllowsWorkerSpawn ())
 		return i2p::test::SkipCapability ("worker spawn requires no foreign supplementary groups");
 	ExerciseVerifier ();
-	char folder[] = "/tmp/openi2pd-private-XXXXXX";
-	assert (::mkdtemp (folder));
+	const i2p::test::TemporaryDirectory temporary;
+	const auto folder = temporary.CreateWorkerRoot ();
 	i2p::privsep::DataStorageClient storage;
 	std::string storageError;
 	assert (storage.Start (folder, storageError));
 	ExercisePrivateInputs (storage, folder);
 	storage.Stop ();
-	std::filesystem::remove_all (folder);
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)
 	if (::geteuid () == 0) return 77;
@@ -157,17 +156,8 @@ int main (int argc, char ** argv)
 	const auto support = i2p::privsep::ProbeLinuxIsolation ();
 	if (!support.filesystem || !support.seccompFilter) return 77;
 	ExerciseVerifier ();
-	auto root = std::filesystem::temp_directory_path () / ("openi2pd-router-storage-" + std::to_string (::getpid ()));
-	assert (std::filesystem::create_directory (root));
-	struct Cleanup
-	{
-		std::filesystem::path path;
-		~Cleanup ()
-		{
-			std::error_code ec;
-			std::filesystem::remove_all (path, ec);
-		}
-	} cleanup { root };
+	const i2p::test::TemporaryDirectory temporary;
+	const auto root = temporary.CreateWorkerRoot ();
 	{
 		using namespace i2p::data;
 		const auto keyPath = (root / "router.keys").string ();
@@ -389,8 +379,13 @@ int main (int argc, char ** argv)
 	// A worker-level rejection (here an unsafe symlink target) must not
 	// poison the channel: the following request uses the same ready
 	// worker.
+	const auto outsidePath = temporary.Path () / "outside-keys";
+	{
+		std::ofstream outside (outsidePath);
+		outside << "unchanged";
+	}
 	std::filesystem::remove (root / "router.keys");
-	std::filesystem::create_symlink ("/etc/passwd", root / "router.keys");
+	std::filesystem::create_symlink (outsidePath, root / "router.keys");
 	assert (!client.Read (File::RouterKeys, { }));
 	output = { 9, 9, 9, 9, 9 };
 	assert (!client.Read (File::RouterKeys, output));
@@ -417,26 +412,21 @@ int main (int argc, char ** argv)
 		[] (File, std::span<uint8_t>) -> std::optional<size_t> { return std::nullopt; });
 	assert (!i2p::data::WriteRouterPersistentFile (File::RouterKeys, bytes));
 	i2p::data::InstallRouterPersistenceReader ({ });
-	const auto outsidePath = root / "outside-keys";
-	{
-		std::ofstream outside (outsidePath);
-		outside << "unchanged";
-	}
 	std::filesystem::remove (directPath);
 	std::filesystem::create_symlink (outsidePath, directPath);
 	assert (i2p::data::WriteRouterPersistentFile (File::RouterKeys, bytes));
 	assert (!std::filesystem::is_symlink (directPath));
-	std::ifstream outside (outsidePath);
-	std::string outsideContents;
-	outside >> outsideContents;
-	assert (outsideContents == "unchanged");
 	struct stat directStatus { };
 	assert (::stat (directPath.c_str (), &directStatus) == 0 && (directStatus.st_mode & 0777) == 0600);
 	// Link substitution is rejected; the outside object remains unchanged.
 	std::filesystem::remove (root / "router.keys");
-	std::filesystem::create_symlink ("/etc/passwd", root / "router.keys");
+	std::filesystem::create_symlink (outsidePath, root / "router.keys");
 	assert (client.Start (root, error));
 	assert (!client.Write (File::RouterKeys, bytes));
 	client.Stop ();
+	std::ifstream outside (outsidePath);
+	std::string outsideContents;
+	outside >> outsideContents;
+	assert (outsideContents == "unchanged" && std::filesystem::file_size (outsidePath) == outsideContents.size ());
 #endif
 }

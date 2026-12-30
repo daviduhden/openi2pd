@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <exception>
 #include <new>
 #include <vector>
@@ -30,6 +31,7 @@
 #include "Destination.h"
 #include "Streaming.h"
 #include "Modern.h"
+#include "io-context-drain.h"
 
 namespace i2p::stream
 {
@@ -48,6 +50,81 @@ struct StreamReceiveTestAccess
 	inline static unsigned callsBeforeFailure = 0;
 	inline static std::shared_ptr<const unsigned> failure;
 	static void Restore (Stream & stream, const uint8_t * data, size_t len) { stream.PushBackReceived (data, len); }
+	template <typename Handler>
+	static void Expire (Stream & stream, boost::asio::mutable_buffer buffer, Handler && handler, int remaining)
+	{
+		stream.m_SizeToReceive = 1;
+		stream.HandleReceiveTimer ({ }, buffer, std::forward<Handler> (handler),
+			std::chrono::steady_clock::now () + std::chrono::seconds (remaining));
+		assert (!stream.m_SizeToReceive);
+	}
+	template <typename Handler>
+	static void WaitUntil (Stream & stream, boost::asio::mutable_buffer buffer, Handler && handler)
+	{
+		const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (30);
+		stream.WaitForReceive (buffer, std::forward<Handler> (handler), deadline);
+		assert (stream.m_ReceiveTimer.expiry () == deadline);
+	}
+	static void Queue (Stream & stream, std::shared_ptr<SendBuffer> buffer)
+	{
+		stream.m_SendBuffer.Add (std::move (buffer));
+	}
+	static void CheckLateTimers (Stream & stream)
+	{
+		const auto status = stream.GetStatus ();
+		const auto expiry = stream.m_SendTimer.expiry ();
+		stream.m_IsSendTime = false;
+		stream.m_IsTimeOutResend = false;
+		stream.m_LastSendTime = 0;
+		stream.m_LastReceivedSequenceNumber = -1;
+		stream.m_IsAckSendScheduled = true;
+		stream.HandleSendTimer ({ });
+		stream.HandleResendTimer ({ }, stream.m_ResendGeneration);
+		stream.HandleAckSendTimer ({ }, stream.m_AckGeneration);
+		assert (stream.m_SendTimer.expiry () == expiry);
+		assert (!stream.m_IsSendTime && !stream.m_IsTimeOutResend);
+		assert (stream.GetStatus () == status);
+		stream.m_IsAckSendScheduled = false;
+	}
+	static void CheckReplacedTimers (Stream & stream)
+	{
+		stream.SetStatusForTesting (eStreamStatusOpen);
+		stream.SetStreamIDsForTesting (3, 5);
+		stream.m_LastReceivedSequenceNumber = 0;
+		stream.m_SequenceNumber = 1;
+		stream.m_IsSendTime = false;
+		stream.m_NumResendAttempts = 2;
+		auto syn = std::make_unique<Packet> ();
+		syn->len = 22;
+		std::memset (syn->buf, 0, syn->len);
+		htobe16buf (syn->buf + 18, PACKET_FLAG_SYNCHRONIZE);
+		stream.m_SentPackets.push_back (syn.get ());
+		syn.release ();
+		assert (stream.IsInitialSynPending ());
+
+		stream.ScheduleResend ();
+		const auto oldResend = stream.m_ResendGeneration;
+		stream.ScheduleAck (INITIAL_RTO);
+		const auto oldAck = stream.m_AckGeneration;
+		stream.ApplyDelayRequest (0);
+		stream.CancelAck ();
+		assert (!stream.m_IsAckSendScheduled && oldAck != stream.m_AckGeneration);
+		stream.ScheduleAck (INITIAL_RTO);
+		stream.ScheduleResend ();
+		assert (oldResend != stream.m_ResendGeneration);
+		stream.HandleAckSendTimer ({ }, oldAck);
+		stream.HandleResendTimer ({ }, oldResend);
+		i2p::test::DrainReadyHandlers (stream.GetService ());
+		assert (stream.IsOpen () && stream.m_IsAckSendScheduled && !stream.m_LastACKSendTime);
+		assert (!stream.m_IsSendTime && !stream.m_IsTimeOutResend && stream.m_NumResendAttempts == 2);
+
+		const auto current = stream.m_AckGeneration;
+		stream.HandleAckSendTimer (boost::asio::error::operation_aborted, current);
+		stream.HandleAckSendTimer ({ }, current);
+		assert (stream.IsOpen () && !stream.m_IsAckSendScheduled);
+		stream.ScheduleAck (INITIAL_RTO);
+		stream.ApplyDelayRequest (0);
+	}
 	static void FailAt (Checkpoint point)
 	{
 		if (point != failurePoint) return;
@@ -113,13 +190,9 @@ struct SendResult
 
 // Queues one write and runs the posted send work. AsyncSend() posts the
 // buffer onto the stream's io_context, so the completion is delivered
-// from a handler, never from the call itself. poll() drains all handlers
-// ready on this single-threaded service context.
+// from a handler, never from the call itself.
 void Write (boost::asio::io_context & service, i2p::stream::Stream & stream, std::shared_ptr<SendResult> result)
 {
-	// poll() stops the context after its ready queue is drained. Each call
-	// here starts a new asynchronous write after the preceding poll cycle.
-	if (service.stopped ()) service.restart ();
 	stream.AsyncSend (TEST_PAYLOAD, sizeof (TEST_PAYLOAD),
 		[result] (const boost::system::error_code & ecode, size_t len)
 		{
@@ -127,7 +200,7 @@ void Write (boost::asio::io_context & service, i2p::stream::Stream & stream, std
 			result->transferred = len;
 			result->called = true;
 		});
-	service.poll ();
+	i2p::test::DrainReadyHandlers (service);
 }
 
 void TestPushBackReceivedAllocationFailures (Fixture & fixture)
@@ -171,6 +244,111 @@ void TestPushBackReceivedAllocationFailures (Fixture & fixture)
 		assert (!stream->GetReceiveQueueSize ());
 	}
 }
+void TestTerminalCompletions (Fixture & fixture)
+{
+	using namespace i2p::stream;
+	using Access = StreamReceiveTestAccess;
+	for (const auto status : { eStreamStatusClosed, eStreamStatusReset })
+		for (const int remaining : { 0, 1 })
+		{
+			auto stream = std::make_shared<Stream> (fixture.service, fixture.destination);
+			Access::Restore (*stream, TEST_PAYLOAD, sizeof (TEST_PAYLOAD));
+			stream->SetStatusForTesting (status);
+			Access::CheckLateTimers (*stream);
+			unsigned canceled = 0;
+			Access::Queue (*stream, std::make_shared<SendBuffer> (TEST_PAYLOAD, sizeof (TEST_PAYLOAD),
+				[stream, &canceled] (const auto & ec, size_t bytes)
+				{
+					assert (ec == boost::asio::error::operation_aborted && !bytes);
+					assert (!stream->GetSendBufferSize () && stream->GetStatus () == eStreamStatusTerminated);
+					++canceled;
+				}));
+			stream->Terminate (false);
+			stream->Terminate (false);
+			Access::CheckLateTimers (*stream);
+			assert (canceled == 1);
+
+			// A timer completion can be ready before cancellation. Deliver
+			// the bytes first even if the remaining wait is nonzero.
+			std::array<uint8_t, sizeof (TEST_PAYLOAD)> out { };
+			unsigned calls = 0;
+			Access::Expire (*stream, boost::asio::buffer (out),
+				[&] (const auto & ec, size_t bytes)
+				{
+					assert (!ec && bytes == out.size () && !std::memcmp (out.data (), TEST_PAYLOAD, bytes));
+					++calls;
+				}, remaining);
+			Access::Expire (*stream, boost::asio::buffer (out),
+				[&] (const auto & ec, size_t bytes)
+				{
+					assert (!bytes);
+					if (status == eStreamStatusReset)
+						assert (ec == boost::asio::error::connection_reset);
+					else
+						assert (ec == boost::asio::error::eof);
+					++calls;
+				}, remaining);
+			assert (calls == 2);
+			std::weak_ptr<Stream> released = stream;
+			stream.reset ();
+			assert (released.expired ());
+		}
+}
+
+void TestReplacedRead (Fixture & fixture)
+{
+	using namespace i2p::stream;
+	auto stream = std::make_shared<Stream> (fixture.service, fixture.destination);
+	stream->SetStatusForTesting (eStreamStatusOpen);
+	std::array<uint8_t, sizeof (TEST_PAYLOAD)> old { }, next { };
+	unsigned canceled = 0, received = 0;
+	stream->AsyncReceive (boost::asio::buffer (old),
+		[&] (const auto & ec, size_t bytes)
+		{
+			assert (ec == boost::asio::error::operation_aborted && !bytes);
+			++canceled;
+		}, MAX_RECEIVE_TIMEOUT + 1);
+	boost::asio::post (fixture.service,
+		[stream] { StreamReceiveTestAccess::Restore (*stream, TEST_PAYLOAD, sizeof (TEST_PAYLOAD)); });
+	stream->AsyncReceive (boost::asio::buffer (next),
+		[&, token = std::make_unique<int> (42)] (const auto & ec, size_t bytes)
+		{
+			assert (*token == 42 && !ec && bytes == next.size ());
+			++received;
+		}, MAX_RECEIVE_TIMEOUT + 1);
+	i2p::test::DrainReadyHandlers (fixture.service);
+	assert (received == 1 && canceled == 1 && !std::memcmp (next.data (), TEST_PAYLOAD, next.size ()));
+	assert (std::all_of (old.begin (), old.end (), [] (uint8_t value) { return !value; }));
+
+	// Explicit cancellation differs from a data-ready wake. Bytes
+	// already queued must stay available for the next operation.
+	StreamReceiveTestAccess::WaitUntil (*stream, boost::asio::buffer (old),
+		[&] (const auto & ec, size_t bytes)
+		{
+			assert (ec == boost::asio::error::operation_aborted && !bytes);
+			++canceled;
+		});
+	StreamReceiveTestAccess::Restore (*stream, TEST_PAYLOAD, sizeof (TEST_PAYLOAD));
+	stream->Cancel ();
+	i2p::test::DrainReadyHandlers (fixture.service);
+	assert (canceled == 2 && stream->GetReceiveQueueSize () == 1);
+	assert (std::all_of (old.begin (), old.end (), [] (uint8_t value) { return !value; }));
+	StreamReceiveTestAccess::Expire (*stream, boost::asio::buffer (old),
+		[&] (const auto & ec, size_t bytes)
+		{
+			assert (!ec && bytes == old.size ());
+			++received;
+		}, 0);
+	assert (received == 2 && old == next);
+	unsigned expired = 0;
+	StreamReceiveTestAccess::Expire (*stream, boost::asio::buffer (old),
+		[&] (const auto & ec, size_t bytes)
+		{
+			assert (ec == boost::asio::error::timed_out && !bytes);
+			++expired;
+		}, 0);
+	assert (expired == 1);
+}
 } // namespace
 
 int main ()
@@ -182,13 +360,43 @@ int main ()
 
 	Fixture f;
 	TestPushBackReceivedAllocationFailures (f);
+	TestTerminalCompletions (f);
+	TestReplacedRead (f);
+	{
+		auto stream = std::make_shared<Stream> (f.service, f.destination);
+		i2p::stream::StreamReceiveTestAccess::CheckReplacedTimers (*stream);
+		// Queued immediate, ACK and retransmit work must release
+		// the owner even when the executor has stopped draining.
+		std::weak_ptr<Stream> retired = stream;
+		stream.reset ();
+		assert (retired.expired ());
+		i2p::test::DrainReadyHandlers (f.service);
+	}
+	// A nonempty null buffer cannot start a SYN or consume queued data.
+	{
+		auto stream = std::make_shared<Stream> (f.service, f.destination);
+		i2p::stream::StreamReceiveTestAccess::Restore (*stream, TEST_PAYLOAD, sizeof (TEST_PAYLOAD));
+		unsigned invalid = 0;
+		auto failed = [&] (const boost::system::error_code & ec, size_t count)
+		{
+			assert (ec == boost::asio::error::invalid_argument && !count);
+			++invalid;
+		};
+		assert (!stream->Send (nullptr, 1));
+		stream->AsyncSend (nullptr, 1, failed);
+		assert (!stream->ReadSome (nullptr, 1));
+		stream->AsyncReadSome (nullptr, 1, failed);
+		stream->AsyncReceive (boost::asio::mutable_buffer (nullptr, 1), failed, 1);
+		assert (!invalid);
+		i2p::test::DrainReadyHandlers (f.service);
+		assert (invalid == 3 && !stream->GetSendQueueSize () && stream->GetReceiveQueueSize () == 1);
+	}
 	// Tunnel setup may initiate the handshake before any local payload
 	// arrives. An empty send must still build the SYN asynchronously.
 	{
 		auto stream = std::make_shared<Stream> (f.service, f.destination);
 		stream->Send (nullptr, 0);
-		if (f.service.stopped ()) f.service.restart ();
-		f.service.poll ();
+		i2p::test::DrainReadyHandlers (f.service);
 		assert (stream->GetSendQueueSize () == 1);
 	}
 
@@ -274,11 +482,9 @@ int main ()
 
 		// Run the abandoned read, then drop its timer so the stream does not
 		// outlive this block through a pending handler.
-		if (f.service.stopped ()) f.service.restart ();
-		f.service.poll ();
+		i2p::test::DrainReadyHandlers (f.service);
 		stream->Cancel ();
-		if (f.service.stopped ()) f.service.restart ();
-		f.service.poll ();
+		i2p::test::DrainReadyHandlers (f.service);
 
 		for (auto value : probe.guard) assert (value == 0xAA);
 		for (auto value : probe.buffer) assert (value == 0xBB);
@@ -286,11 +492,9 @@ int main ()
 		// The stream still accepts a new blocking read after an abandoned
 		// one; a repeated call is not a permanently armed read.
 		assert (stream->Receive (probe.buffer, sizeof (probe.buffer), 1) == 0);
-		if (f.service.stopped ()) f.service.restart ();
-		f.service.poll ();
+		i2p::test::DrainReadyHandlers (f.service);
 		stream->Cancel ();
-		if (f.service.stopped ()) f.service.restart ();
-		f.service.poll ();
+		i2p::test::DrainReadyHandlers (f.service);
 	}
 
 	return 0;

@@ -30,7 +30,9 @@ my @sources  = (
     'tui/main.cpp',         'libi2pd_client/HTTPProxy.cpp',
     'daemon/Daemon.cpp',    'tools/autoconf_i2pd.cpp',
     'tui/TerminalUnix.cpp', 'tui/TerminalWin32.cpp',
-    'mail/main.cpp'
+    'mail/main.cpp',        'tui/Commands.h',
+    'irc/main.cpp',         'Win32/Win32App.cpp',
+    'Win32/DaemonWin32.cpp'
 );
 
 sub write_file {
@@ -133,6 +135,70 @@ is( $code, 0, 'clean fixture passes the native catalog contract' );
 like( $out, qr/1[ ]keys/x, 'clean fixture reports coverage' );
 
 ( $code, $out ) = fixture_result(
+    \@base, [],
+    {
+        'tui/Commands.h' =>
+          '{ Action::Files, "torrent-files", "torrent files", "Show " "files", Scope::Transfer },',
+        'tui/main.cpp' => 'hint (ui::Action::Files, "File hint");'
+    },
+    {}
+);
+is( $code, 1, 'registry descriptions and keyboard hints require translations' );
+like( $out, missing_literal("missing source literal 'Show files'"),
+    'concatenated display text is harvested' );
+like( $out, missing_literal("missing source literal 'File hint'"),
+    'status bar labels are harvested' );
+unlike( $out, qr/torrent[- ]files/x, 'command ID and alias stay literal' );
+
+( $code, $out ) = fixture_result( \@base, [],
+    { 'Win32/Win32App.cpp' => 'CopyWindowText (nid.szInfo, tr ("Check the local log."));' }, {} );
+is( $code, 1, 'Windows router error notification requires translation' );
+like( $out, missing_literal("missing source literal 'Check the local log.'"),
+    'fixed Windows router error is harvested' );
+
+my $tray = {
+    'Win32/Win32App.cpp' => 'item (ID_APP, tr ("Show " "&status"));'
+      . "\n" . 'item (ID_EXIT, tr ("E&xit now"));'
+};
+my @tray_labels = (
+    [ 'Show &status', 'Показать &состояние' ],
+    [ 'E&xit now',    '&Выйти' ]
+);
+( $code, $out ) = fixture_result( \@tray_labels, [], $tray, {} );
+is( $code, 0, 'Windows menu mnemonics use whole Unicode letters' );
+
+( $code, $out ) = fixture_result( \@base, [], $tray, {} );
+is( $code, 1, 'Windows tray labels require catalog entries' );
+like( $out, missing_literal("missing source literal 'Show &status'"),
+    'Windows menu entries preserve the full adjacent key' );
+
+for my $case (
+    [ '&Сразу выйти', 'duplicate Windows menu mnemonic' ],
+    [ 'Выйти',        'invalid Windows menu mnemonic' ],
+    [ 'В&&ыйти',      'invalid Windows menu mnemonic' ],
+    [ "E&xit\xD8\x9C", 'invalid Windows menu mnemonic' ],
+    [ "E&xit\xE2\x80\xA8", 'invalid Windows menu mnemonic' ],
+    [ "E&xit\xE2\x80\xA9", 'invalid Windows menu mnemonic' ],
+    [ '&X' . ( "\xF0\x9F\x8C\x90" x 63 ), 'Windows menu label too long' ]
+  )
+{
+    my ( $label, $issue ) = @$case;
+    ( $code, $out ) = fixture_result(
+        [ $tray_labels[0], [ 'E&xit now', $label ] ],
+        [], $tray, {}
+    );
+    is( $code, 1, "Windows tray rejects $issue" );
+    like( $out, missing_literal("$issue for ID_EXIT"),
+        'the affected command is identified' );
+}
+
+( $code, $out ) = fixture_result( \@base, [],
+    { 'Win32/Win32App.cpp' => 'item (ID_APP, "Show &status");' }, {} );
+is( $code, 1, 'a direct English menu label bypasses translation' );
+like( $out, missing_literal('untranslated Windows menu command ID_APP'),
+    'literal bypass names the affected menu item' );
+
+( $code, $out ) = fixture_result(
     \@base,
     [],
     {
@@ -172,6 +238,15 @@ like(
     $out,
     missing_literal("missing source literal 'Mail probe'"),
     'mail/main.cpp is harvested when present'
+);
+
+( $code, $out ) = fixture_result( \@base, [],
+    { 'irc/main.cpp' => 'return tr ("IRC probe");' . "\n" }, {}, );
+is( $code, 1, 'optional IRC client literals require catalog entries' );
+like(
+    $out,
+    missing_literal("missing source literal 'IRC probe'"),
+    'irc/main.cpp is harvested when present'
 );
 
 ( $code, $out ) = fixture_result(
@@ -255,6 +330,8 @@ like(
     [
         [ '--lang requires a language', '--language requiere un idioma' ],
         [ 'Type YES to confirm',        'Escriba Sí para confirmar' ],
+        [ 'Start openi2pd',             'Iniciar openi2pd2' ],
+        [ q{Use 'minimize'},            q{Usa 'minimizar'} ],
         [
 '[save] down up slots | start 0-1440/pause/history-on/history-off: ',
 '[guardar] down up slots | start 0-1440/pausa/history-on/history-off: '
@@ -275,6 +352,10 @@ like(
     qr/protected[ ]literal[ ]'YES'[ ]changed/x,
     'confirmation command word is protected'
 );
+like( $out, missing_literal("protected literal 'openi2pd' changed"),
+    'the product name cannot acquire a suffix' );
+like( $out, missing_literal("protected literal ''minimize'' changed"),
+    'the Windows configuration value stays literal' );
 like(
     $out,
     qr/protected[ ]literal[ ]'\[save\]'[ ]changed/x,
@@ -298,6 +379,18 @@ like(
     qr/control[ ]character[ ]in[ ]value/x,
     'bidi control diagnostic identifies the value'
 );
+
+( $code, $out ) = fixture_result(
+    \@base, [ [ '%d files', '%d file', "%d files\xD8\x9C" ] ], {},
+    {
+        'Russian.cpp' =>
+          catalog_text( \@base, [ [ '%d files', '%d file', '%d files', '%d files' ] ] ),
+        'ChineseSimplified.cpp' => catalog_text( \@base, [ [ '%d files', '%d files' ] ] )
+    }
+);
+is( $code, 1, 'a bidi mark in plural text is rejected' );
+like( $out, missing_literal('control character in plural form in es'),
+    'plural control rejection is independent of the number of forms' );
 
 ( $code, $out ) = fixture_result( [ [ 'Status', '' ] ], [], {}, {} );
 is( $code, 1, 'an empty translation is rejected' );

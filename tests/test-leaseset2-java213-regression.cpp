@@ -323,6 +323,20 @@ void TestStandardLeaseFreshness ()
 	auto now = static_cast<uint32_t> (i2p::util::GetMillisecondsSinceEpoch () / 1000);
 	std::vector<uint8_t> key (32, 0x66);
 
+	// Routing handles must not extend an earlier signed header expiry.
+	{
+		auto buffer = BuildLeaseSet2 (
+			keys, now - 60, 180, 0, { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, key } }, { now + 300 });
+		auto cached = ParseLeaseSet2 (buffer);
+		auto routed = ParseLeaseSet2 (buffer, true);
+		assert (cached.IsValid () && routed.IsValid ());
+		assert (cached.GetExpirationTime () == (now + 120) * 1000ULL);
+		assert (routed.GetExpirationTime () == cached.GetExpirationTime ());
+		assert (routed.GetNonExpiredLeases ().size () == 1);
+		routed.ExpireLease ();
+		assert (routed.IsExpired () && routed.GetNonExpiredLeases ().empty ());
+	}
+
 	// Java validates the earliest lease (<= now - 10 min rejects), not
 	// only the latest lease.
 	{
@@ -341,8 +355,17 @@ void TestStandardLeaseFreshness ()
 		assert (leaseSet.IsValid ());
 	}
 
-	// A stale earliest lease plus one current lease is also rejected for
-	// LS1.
+	// A recent earliest lease cannot save an LS1 with every lease
+	// outside the clock fudge.
+	{
+		auto buffer = BuildLeaseSet1 (keys, { (now - 120) * 1000ULL });
+		uint64_t expires = 1;
+		assert (!LeaseSetBufferValidate (buffer.data (), buffer.size (), expires));
+		assert (expires == 0);
+		assert (!LeaseSet (buffer.data (), buffer.size (), false).IsValid ());
+	}
+
+	// A stale earliest lease plus one current lease is also rejected for LS1.
 	{
 		auto buffer = BuildLeaseSet1 (keys, { now * 1000ULL + 300000, now * 1000ULL - 660000 });
 		uint64_t expires = 0;
@@ -443,11 +466,19 @@ void TestLeaseSet1CanonicalBuffer ()
 	padded.insert (padded.end (), 64, 0x5A);
 	LeaseSet leaseSet (padded.data (), padded.size (), false);
 	assert (leaseSet.IsValid ());
-	// The signature covers only the canonical body; trailing
-	// unauthenticated
-	// bytes must not be stored or re-served by a floodfill.
+	// The floodfill stores and serves only the signed body.
 	assert (leaseSet.GetBufferLen () == canonical.size ());
 	assert (!std::memcmp (leaseSet.GetBuffer (), canonical.data (), canonical.size ()));
+	// I2CP keeps the supplied span and needs an exact signed body.
+	uint64_t expires = 0;
+	assert (LeaseSetBufferValidate (canonical.data (), canonical.size (), expires));
+	assert (expires == now + 300000);
+	assert (!LeaseSetBufferValidate (padded.data (), padded.size (), expires));
+	assert (expires == 0);
+	canonical.back () ^= 1;
+	expires = 1;
+	assert (!LeaseSetBufferValidate (canonical.data (), canonical.size (), expires));
+	assert (expires == 0);
 
 	// The cached-LS refresh path calls PopulateLeases(). For LS2 this must
 	// be a no-op rather than re-running the LS1 parser over the LS2 body.

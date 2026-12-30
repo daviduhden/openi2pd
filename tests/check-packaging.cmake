@@ -94,6 +94,7 @@ read_file("${PROJECT_ROOT}/debian/postrm" debian_postrm)
 read_file("${PROJECT_ROOT}/debian/i2pd.sysusers" debian_sysusers)
 read_file("${PROJECT_ROOT}/debian/tests/control" debian_tests_control)
 read_file("${PROJECT_ROOT}/debian/tests/smoke" debian_tests_smoke)
+include("${PROJECT_ROOT}/tests/check-debian-openpgp.cmake")
 read_file("${PROJECT_ROOT}/debian/watch" debian_watch)
 read_file("${PROJECT_ROOT}/contrib/docker/Dockerfile" docker)
 
@@ -149,6 +150,26 @@ assert_contains("${top_cmake}" "Windows and Android are managed by their native"
 
 foreach(spec IN ITEMS "${rpm}" "${rpm_git}")
   assert_contains("${spec}" "BuildRequires: cmake >= 3.24" "RPM must require CMake 3.24")
+  foreach(client IN ITEMS mail irc)
+    assert_contains("${spec}" "%bcond_with ${client}" "RPM clients must be opt-in")
+    assert_contains("${spec}" "%if %{with ${client}}\n%package ${client}\n"
+      "RPM client package must follow the selected build")
+    assert_contains("${spec}"
+      "%if %{with ${client}}\n%files ${client}\n%license LICENSE NOTICE\n%{_bindir}/i2pd-${client}\n%{_mandir}/man1/i2pd-${client}.1*\n%endif"
+      "RPM client packages must own only their executable, manual and notices")
+    string(TOUPPER "${client}" option)
+    assert_contains("${spec}" "-DI2PD_BUILD_${option}=%{with ${client}}"
+      "RPM must map each client independently")
+  endforeach()
+  foreach(token IN ITEMS "%bcond_with otr" "%if %{with otr} && %{without irc}"
+      "%if %{with otr}\nBuildRequires: pkgconfig(libotr) >= 4.1.1\nBuildRequires: pkgconfig(libotr) < 5\nBuildRequires: pkgconfig(libgcrypt)\n%endif"
+      "-DI2PD_WITH_OTR=%{with otr}" "-DI2PD_APPLICATIONS_REQUIRED=ON"
+      "-DCMAKE_EXPORT_COMPILE_COMMANDS=%{with irc}"
+      [=[grep -Fq 'I2PD_HAVE_OTR=1' "%{_vpath_builddir}/compile_commands.json"]=]
+      [=[test "$provider_status" -eq %{without otr}]=]
+      "-DI2PD_BUILD_TUI=ON %{?client_flags}")
+    assert_contains("${spec}" "${token}" "RPM provider and strict selection")
+  endforeach()
   assert_contains("${spec}" "BuildRequires: ninja-build" "RPM must require Ninja")
   assert_contains("${spec}" "BuildRequires: boost-json" "RPM must require Boost.JSON headers")
   assert_contains("${spec}" "BuildRequires: boost-url" "RPM must require Boost.URL headers")
@@ -285,8 +306,20 @@ assert_absent("${debian_control}" "Testsuite: autopkgtest"
   "obsolete Testsuite field must be declared through debian/tests/control")
 assert_contains("${debian_tests_control}" "Tests: smoke"
   "DEP-8 control must declare the smoke test")
-assert_contains("${debian_tests_control}" "Depends: @, i2pd-tui"
-  "DEP-8 control must depend on the package and TUI")
+assert_contains("${debian_tests_control}" "Depends: i2pd, i2pd-tui"
+  "DEP-8 must select the default packages explicitly")
+assert_absent("${debian_tests_control}" "Depends: @"
+  "DEP-8 cannot require both conflicting IRC variants")
+foreach(package IN ITEMS i2pd-mail i2pd-irc i2pd-irc-otr)
+  string(REGEX REPLACE "-otr$" "" binary "${package}")
+  read_file("${PROJECT_ROOT}/debian/${package}.install" client_manifest)
+  assert_contains("${client_manifest}" "usr/bin/${binary}\nusr/share/man/man1/${binary}.1"
+    "Debian ${package} must include the executable and manual")
+  assert_contains("${client_manifest}" "NOTICE usr/share/doc/${package}"
+    "Debian ${package} must carry the notice")
+  assert_absent("${debian_i2pd_install}" "usr/bin/${binary}" "Debian daemon split")
+  assert_absent("${debian_tui_install}" "usr/bin/${binary}" "Debian TUI split")
+endforeach()
 assert_contains("${debian_tests_control}" "Restrictions: allow-stderr"
   "DEP-8 control must retain allow-stderr")
 assert_contains("${debian_changelog}"
@@ -398,6 +431,9 @@ assert_absent("${debian_i2pd_install}" "i2pd-tui.1"
 foreach(man_page IN ITEMS
     "man/i2pd[.]1|Runtime"
     "man/i2pd-tui[.]1|Tui"
+    "man/i2pd-mail[.]1|Mail"
+    "man/i2pd-irc[.]1|Irc"
+    "man/openi2pd-tools[.]1|Tools"
     "man/i2pdctl[.]1|Tools")
   string(REPLACE "|" ";" man_parts "${man_page}")
   list(GET man_parts 0 man_path)
@@ -457,6 +493,11 @@ endforeach()
 foreach(required IN ITEMS
     "-DI2PD_INSTALL_DOCS=ON"
     "-DI2PD_INSTALL_CONFIG=ON"
+    "-DI2PD_APPLICATIONS_REQUIRED=ON"
+    "-DI2PD_BUILD_MAIL=$build_mail"
+    "-DI2PD_BUILD_IRC=$build_irc"
+    "-DI2PD_WITH_OTR=$with_otr"
+    "pkg.i2pd.otr requires pkg.i2pd.irc"
     "-DI2PD_OPENSSL_EXPECT=OpenSSL"
     "-DI2PD_SERVICE_MANAGER=none")
   assert_contains("${debian_driver}" "${required}" "Debian build driver")
@@ -494,8 +535,7 @@ foreach(required IN ITEMS
     "! -name 'certificates.dpkg-old*'"
     "dpkg-statoverride --list"
     "has_statoverride"
-    "-m 0700"
-    "-m 0600")
+    "-m 0700")
   assert_contains("${debian_postinst}" "${required}"
     "postinst must create or repair the packaged paths idempotently")
 endforeach()
@@ -536,6 +576,13 @@ assert_contains("${debian_preinst}" "certificates.dpkg-old"
   "preinst must preserve existing certificate backup directories")
 assert_contains("${debian_preinst}" ".dpkg-old.\$stamp"
   "preinst must choose a unique certificate backup name on collision")
+foreach(token IN ITEMS [=[[ -L /var/lib/i2pd ]]=]
+    [=[mv -nT -- "$CERTDIR" "$LEGACY"]=]
+    [=[[ ! -d "$LEGACY" ] || [ -L "$LEGACY" ]]=]
+    "refusing to replace a non-directory")
+  assert_contains("${debian_preinst}" "${token}"
+    "preserve administrator certificate paths before unpack")
+endforeach()
 foreach(required IN ITEMS
     "install -D -m 0644 debian/i2pd.sysusers"
     "debian/i2pd/usr/lib/sysusers.d/i2pd.conf"
@@ -560,6 +607,8 @@ assert_contains("${debian_copyright}" "Files-Excluded: debian"
   "Debian copyright must exclude debian/ from the upstream orig tarball")
 assert_contains("${debian_watch}" "Files-Excluded"
   "Debian watch notes must document the Files-Excluded repack")
+assert_contains("${packaging_workflow}" [=[cmake -DPROJECT_ROOT="$PWD" -P tests/check-unix-services.cmake]=]
+  "Packaging must inspect the experimental Unix service templates without installing them")
 assert_contains("${packaging_workflow}" "check-packaging-inventory.pl"
   "packaging workflow must run the packaging inventory checker")
 assert_contains("${packaging_workflow}" "update-packaging-metadata.pl --check"
@@ -612,6 +661,51 @@ assert_contains("${arch_build_script}" "bsdtar -xf"
   "Arch/Artix validation must extract package payload for path checks")
 assert_contains("${debian_derivative_script}" "assert_policy_rc_d"
   "derivative validation must assert policy-rc.d before package operations")
+foreach(token IN ITEMS [=[export DEB_BUILD_PROFILES="${profiles[*]}"]=]
+    [=[profile_args=(-P"${profiles[*]}")]=]
+    [=[apt-get -y --no-install-recommends "${profile_args[@]}" build-dep ./]=]
+    [=[dpkg-checkbuilddeps "${profile_args[@]}"]=]
+    [=[dpkg-buildpackage -us -uc -sa "${profile_args[@]}"]=]
+    [=[printf 'build_profiles=%s\n' "$DEB_BUILD_PROFILES"]=])
+  assert_contains("${debian_derivative_script}" "${token}"
+    "use the requested profiles for APT, dpkg, debhelper and build evidence")
+endforeach()
+assert_absent("${debian_derivative_script}" "mk-build-deps"
+  "the build must not pull in the devscripts TLS dependency chain")
+assert_absent("${debian_derivative_script}" "fakeroot lintian"
+  "Lintian package resolution belongs after the build")
+foreach(tree IN ITEMS src src-base)
+  assert_contains("${debian_derivative_script}"
+    "collect_artifacts \"$work_dir/${tree}\" \"$output_dir/base\"\n  install_lintian\n  run_lintian \"$work_dir/${tree}\""
+    "preserve package evidence before the required Lintian check")
+endforeach()
+foreach(token IN ITEMS "fail \"required Lintian unavailable after build"
+    "lintian-dependencies.txt" "libnet-ssleay-perl" "perl-openssl-defaults"
+    "lintian --profile debian --fail-on error")
+  assert_contains("${debian_derivative_script}" "${token}"
+    "Lintian remains mandatory with separate resolver diagnostics")
+endforeach()
+foreach(token IN ITEMS "dh_listpackages differs from the requested client profiles"
+    "binary package set differs from dh_listpackages"
+    "lifecycle_packages+=(i2pd-mail)" "lifecycle_packages+=(i2pd-irc)"
+    "lifecycle_packages+=(i2pd-irc-otr)" "pkg.i2pd.otr requires pkg.i2pd.irc"
+    [=[select_packages "$work_dir/src-upgrade"]=]
+    [=[ln -T -- "$fixture" /var/log/i2pd/i2pd.log]=]
+    "package operation replaced or changed the administrator log"
+    [=[apt-get remove -y "${lifecycle_packages[@]}"]=]
+    [=[config-files) remaining+=("$package")]=]
+    [=[apt-get purge -y "${remaining[@]}"]=])
+  assert_contains("${debian_derivative_script}" "${token}"
+    "check the selected package set throughout the installed lifecycle")
+endforeach()
+assert_absent("${debian_derivative_script}" [=[apt-get purge -y "${lifecycle_packages[@]}"]=]
+  "APT cannot purge unknown local packages already removed by dpkg")
+foreach(token IN ITEMS [=[timeout 30 "/usr/bin/$command_name" --help </dev/null]=]
+    [=[if [ "$package" = i2pd-irc-otr ]; then]=]
+    "expected an execline script"
+    "for library in libotr libgcrypt" "does not own its executable" "does not own its manual")
+  assert_contains("${debian_tests_smoke}" "${token}" "installed Debian client checks")
+endforeach()
 assert_contains("${debian_derivative_script}"
   [=[returned $status instead of 101]=]
   "derivative validation must require policy-rc.d to return 101")
@@ -703,8 +797,7 @@ foreach(required IN ITEMS
     "\"$I2PDHOME\""
     "-mindepth 1 -maxdepth 1"
     "! -name certificates"
-    "-m 0700"
-    "-m 0600")
+    "-m 0700")
   assert_contains("${static_debian_postinst}" "${required}"
     "static postinst must keep the packaged phase and directory policy")
 endforeach()
@@ -719,6 +812,25 @@ assert_contains("${static_debian_postinst}" "dpkg-statoverride --list"
   "static postinst must honor administrator statoverride entries")
 assert_contains("${static_debian_postinst}" "has_statoverride"
   "static postinst must guard repair operations with statoverride checks")
+foreach(script IN ITEMS debian_postinst static_debian_postinst)
+  foreach(token IN ITEMS
+      [=[[ -L "$directory" ]]=] [=[if [ "$attributes" != 0:0:755 ]]=]
+      [=[entry=$(find "$directory" -mindepth 1 -maxdepth 1 "$@" -printf 1 -quit)]=]
+      [=[prepare_directory "$I2PDHOME"]=]
+      [=[prepare_directory "$LOGDIR"]=] [=[prepare_directory "$RUNDIR"]=])
+    assert_contains("${${script}}" "${token}" "${script} private directory policy")
+  endforeach()
+  foreach(token IN ITEMS "LOGFILE" "i2pd.log" "/dev/null \"$")
+    assert_absent("${${script}}" "${token}"
+      "${script} must never create or change a service log file as root")
+  endforeach()
+endforeach()
+assert_contains("${static_debian_rules}" "override_dh_installtmpfiles:"
+  "avoid reapplying tmpfiles modes during static package upgrades")
+assert_contains("${static_debian_rules}" "$(PKG)/usr/lib/tmpfiles.d/i2pd.conf"
+  "static package must still ship its boot policy")
+assert_absent("${static_debian_rules}" "\tdh_installtmpfiles\n"
+  "the static package must not add tmpfiles postinst snippets")
 assert_contains("${static_debian_postrm}" "#DEBHELPER#"
   "static postrm must run debhelper cleanup")
 string(FIND "${static_debian_postrm}" "#DEBHELPER#" static_postrm_marker)
@@ -808,6 +920,8 @@ foreach(required IN ITEMS
     "/etc/i2pd/** r,"
     "owner @{HOME}/.i2pd/i2pd.conf r,"
     "owner @{HOME}/.i2pd/i2pd-tui.sock rw,"
+    "owner @{HOME}/ r,"
+    "owner @{HOME}/.openi2pd-tui.{conf,keys,tmp} rw,"
     "/var/lib/i2pd/i2pd-tui.sock rw,"
     "/dev/tty rw,"
     "#include if exists <local/usr.bin.i2pd-tui>")
@@ -815,6 +929,10 @@ foreach(required IN ITEMS
 endforeach()
 assert_absent("${apparmor_tui_profile}" "/var/lib/i2pd/**"
   "TUI AppArmor profile must not grant router state access")
+foreach(glob IN ITEMS "@{HOME}/*" "@{HOME}/.openi2pd-tui.*")
+  assert_absent("${apparmor_tui_profile}" "${glob}"
+    "TUI AppArmor home files must keep fixed, owner-scoped names")
+endforeach()
 assert_absent("${apparmor_tui_profile}" "abstractions/nameservice"
   "TUI AppArmor profile must not include nameservice/network abstractions")
 foreach(required IN ITEMS
@@ -852,6 +970,7 @@ foreach(required IN ITEMS
     "/etc/apparmor.d/usr.bin.i2pd-tui"
     "owner @{HOME}/.i2pd/i2pd.conf r"
     "owner @{HOME}/.i2pd/i2pd-tui.sock rw"
+    "owner @{HOME}/.openi2pd-tui.{conf,keys,tmp} rw"
     "#include <abstractions/ssl_certs>"
     "/var/lib/i2pd/ rwk")
   assert_contains("${debian_tests_smoke}" "${required}"
@@ -1078,7 +1197,7 @@ foreach(spec IN ITEMS "${rpm}" "${rpm_git}")
 endforeach()
 assert_contains("${rpm_git}" "archive/%{git_hash}/openi2pd-%{git_hash}.tar.gz"
   "Snapshot source and package revision must agree")
-foreach(page IN ITEMS i2pd i2pd-tui i2pdctl openi2pd-tools)
+foreach(page IN ITEMS i2pd i2pd-tui i2pd-mail i2pd-irc i2pdctl openi2pd-tools)
   read_file("${PROJECT_ROOT}/man/${page}.1" manual)
   assert_contains("${manual}" ".Os openi2pd ${_version}" "Manual product version")
   # Windows HTML Help treats mandoc section-order warnings as fatal.
@@ -1267,20 +1386,55 @@ foreach(parity_entry IN LISTS parity_data)
   endif()
 endforeach()
 
+# Local package expressions can use the development checkout. Activation
+# still belongs to the service module, independently of client selection.
+read_file("${PROJECT_ROOT}/contrib/nix/openi2pd.nix" nix_package)
+read_file("${PROJECT_ROOT}/contrib/nix/nixos-module.nix" nix_module)
+read_file("${PROJECT_ROOT}/contrib/guix/openi2pd.scm" guix_package)
+read_file("${PROJECT_ROOT}/contrib/guix/openi2pd-service.scm" guix_service)
+foreach(package IN ITEMS "${nix_package}" "${guix_package}")
+  foreach(setting IN ITEMS I2PD_BUILD_MAIL I2PD_BUILD_IRC I2PD_WITH_OTR
+      CMAKE_EXPORT_COMPILE_COMMANDS compile_commands.json I2PD_HAVE_OTR=1
+      I2PD_APPLICATIONS_REQUIRED=ON I2PD_SERVICE_MANAGER=none
+      I2PD_INSTALL_CONFIG=OFF BUILD_TESTING=OFF [=[".git" ".agents" "AGENTS.md"]=])
+    assert_contains("${package}" "${setting}" "local package selection")
+  endforeach()
+endforeach()
+foreach(token IN ITEMS "withMail ? false" "withIrc ? false" "withOtr ? false"
+    [=[test "$providerStatus" = ${if withOtr then "0" else "1"}]=]
+    "!withOtr || withIrc" "lib.optional withOtr pkg-config"
+    "lib.optionals withOtr [ libotr libgcrypt ]")
+  assert_contains("${nix_package}" "${token}" "Nix client dependencies")
+endforeach()
+foreach(token IN ITEMS "(mail? #f)" "(irc? #f)" "(otr? #f)"
+    [=[(equal? (status:exit-val status) (if #$otr? 0 1))]=]
+    "(and otr? (not irc?))" "(if otr? (list (specification->package \"pkg-config\"))"
+    "(if otr? (map specification->package '(\"libotr\" \"libgcrypt\"))")
+  assert_contains("${guix_package}" "${token}" "Guix client dependencies")
+endforeach()
+assert_contains("${nix_module}" [=[ExecReload = "${pkgs.coreutils}/bin/kill -HUP $MAINPID";]=]
+  "NixOS service reload must use a store executable")
+foreach(token IN ITEMS [=[#$(file-append package "/share/i2pd/certificates")]=]
+    "(service-extension activation-service-type openi2pd-activation)"
+    "(openi2pd-configuration-log-directory config)" "(check-parent (dirname directory))"
+    "(lstat directory)" "(chown directory uid gid)" "(chmod directory #o700)")
+  assert_contains("${guix_service}" "${token}" "Guix path resolution and account activation")
+endforeach()
+foreach(service IN ITEMS "${nix_module}" "${guix_service}")
+  foreach(binary IN ITEMS i2pd-mail i2pd-irc)
+    assert_absent("${service}" "${binary}" "interactive applications cannot be services")
+  endforeach()
+endforeach()
+
 # New static packaging templates/design docs are source contracts too:
 # every page carries the static-only status wording and the key platform
 # facts pinned by the inventory checker's mutation suite.
 foreach(new_packaging_doc IN ITEMS
-    GENTOO.md NIX.md GUIX.md WINDOWS.md FREEBSD.md MACOS.md)
+    GENTOO.md NIX.md GUIX.md WINDOWS.md FREEBSD.md NETBSD.md MACOS.md)
   read_file("${PROJECT_ROOT}/docs/packaging/${new_packaging_doc}"
     new_packaging_doc_text)
-  if(new_packaging_doc MATCHES "^(FREEBSD|MACOS)[.]md$")
-    set(test_status "blocked")
-  else()
-    set(test_status "pending")
-  endif()
   foreach(required IN ITEMS
-      "Source review only." "Build and runtime tests are ${test_status}")
+      "Source review only." "Build and runtime tests are pending")
     assert_contains("${new_packaging_doc_text}" "${required}"
       "packaging guidance must distinguish review from build and runtime tests")
   endforeach()

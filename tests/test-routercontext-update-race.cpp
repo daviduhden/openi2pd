@@ -29,7 +29,9 @@
 #include <utility>
 #include <vector>
 #include "Config.h"
+#include "Modern.h"
 #include "PersistentStorage.h"
+#include "SecureBytes.h"
 #include "version.h"
 #include <cstdint>
 #include <string>
@@ -168,6 +170,101 @@ struct RouterPersistenceTestAccess
 		}
 		assert (i2p::config::SetOption ("privsep.routerstorage", false));
 		data::InstallRouterPersistenceReader ({ });
+	}
+
+	static void CheckFixedKeyWrites ()
+	{
+		using File = data::RouterPersistentFile;
+		// Only the retry owns a retained copy. Observe its full
+		// capacity after erasure, without keeping any private bytes.
+		static const uint8_t * retained = nullptr;
+		static size_t capacity = 0;
+		SecureBytes::SetWipeObserverForTest (
+			[] (const uint8_t * storage, size_t length) noexcept
+			{
+				if (storage != retained) return;
+				assert (length == capacity);
+				for (size_t i = 0; i < length; ++i) assert (!storage[i]);
+				retained = nullptr;
+			});
+		auto clearObserver = modern::ScopeExit ([] { SecureBytes::SetWipeObserverForTest (nullptr); });
+		File expected = File::NTCP2Keys;
+		unsigned attempts = 0;
+		bool accept = false, throwOnReplacement = false;
+		std::array<uint8_t, 32> publicKey { };
+		data::InstallRouterPersistenceWriter (
+			[&] (File file, std::span<const uint8_t> bytes)
+			{
+				assert (file == expected);
+				const auto recordSize = file == File::NTCP2Keys ? sizeof (RouterContext::NTCP2PrivateKeys)
+					: sizeof (RouterContext::SSU2PrivateKeys);
+				assert (bytes.size () == recordSize);
+				if (++attempts == 2)
+				{
+					assert (!std::memcmp (publicKey.data (), bytes.data (), publicKey.size ()));
+					retained = bytes.data ();
+					capacity = bytes.size ();
+				}
+				if (attempts == 3 && throwOnReplacement)
+				{
+					assert (!retained);
+					throw std::runtime_error ("synthetic key writer lost the acknowledgment");
+				}
+				if (attempts == 3 && retained) assert (retained == bytes.data ());
+				std::memcpy (publicKey.data (), bytes.data (), publicKey.size ());
+				return accept;
+			});
+		auto clearWriter = modern::ScopeExit ([] { data::InstallRouterPersistenceWriter ({ }); });
+		RouterContext router;
+		auto refused = [&] (File file)
+		{
+			try
+			{
+				if (file == File::NTCP2Keys)
+					(void)router.GetNTCP2StaticKeys ();
+				else
+					(void)router.GetSSU2StaticKeys ();
+			}
+			catch (const std::runtime_error &)
+			{
+				return true;
+			}
+			return false;
+		};
+		assert (refused (File::NTCP2Keys) && attempts == 2 && retained);
+		assert (!router.m_NTCP2Keys && !router.m_NTCP2StaticKeys);
+		// A second file cannot take the slot while the first is pending.
+		assert (refused (File::SSU2Keys) && attempts == 2 && retained);
+		assert (!router.m_SSU2Keys && !router.m_SSU2StaticKeys);
+		accept = true;
+		const auto & installed = router.GetNTCP2StaticKeys ();
+		assert (!retained && attempts == 3 && installed.HasPrivateKey ());
+		assert (!std::memcmp (installed.GetPublicKey (), publicKey.data (), publicKey.size ()));
+		assert (router.DrainPersistence () && attempts == 3);
+
+		// Rollback wipes an unacknowledged write without sending it.
+		expected = File::SSU2Keys;
+		attempts = 0;
+		accept = false;
+		assert (refused (expected) && attempts == 2 && retained);
+		router.ResetAfterFailedInit ();
+		assert (!retained && router.DrainPersistence () && attempts == 2);
+
+		// If a replacement throws after submission, never replay the old key.
+		attempts = 0;
+		throwOnReplacement = true;
+		assert (refused (expected) && attempts == 2 && retained);
+		assert (refused (expected) && attempts == 3 && !retained);
+		assert (!router.m_SSU2Keys && !router.m_SSU2StaticKeys);
+		assert (router.DrainPersistence () && attempts == 3);
+		throwOnReplacement = false;
+
+		// A successful explicit drain retires exactly one copy.
+		attempts = 0;
+		assert (refused (expected) && attempts == 2 && retained);
+		accept = true;
+		assert (router.DrainPersistence () && attempts == 3 && !retained);
+		assert (router.DrainPersistence () && attempts == 3);
 	}
 
 	static void CheckDrain ()
@@ -861,6 +958,7 @@ int main ()
 	i2p::RouterPersistenceTestAccess::CheckControlSignature ();
 	i2p::RouterPersistenceTestAccess::CheckReads ();
 	i2p::RouterPersistenceTestAccess::CheckDelegatedStorageGuard ();
+	i2p::RouterPersistenceTestAccess::CheckFixedKeyWrites ();
 	i2p::RouterPersistenceTestAccess::CheckDrain ();
 	i2p::RouterPersistenceTestAccess::CheckForcedFirewalled ();
 	i2p::RouterContext router;

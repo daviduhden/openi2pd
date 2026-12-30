@@ -1,13 +1,15 @@
 <!-- See the LICENSE file at the top of the project tree for copyright and license details. -->
 
-# SAM HELLO evidence
+# SAM HELLO and STREAM evidence
 
-The supervisor can use `sam-report.pl` to summarize a single approved
-[SAM probe](../sam-version-probe.pl) run for TEST-0424. It reads a completed
-local TSV and never contacts either bridge. No sample results are bundled.
+The [mixed supervisor](../mixed-router-exchange.sh) uses `sam-report.pl`
+twice per approved run. The [HELLO probe](../sam-version-probe.pl)
+produces TEST-0424 observations and the [stream client](../clients/sam-stream-exchange.pl)
+produces TEST-0439 observations. The reporter reads local TSV files and
+never contacts either bridge. No sample results are bundled.
 
 ```text
-perl tests/interop/reports/sam-report.pl TSV NEW_DIR STATUS NATIVE_SHA JAVA_SHA PLATFORM ARCH COMPILER PROVIDER SECONDS
+perl tests/interop/reports/sam-report.pl [--stream] TSV NEW_DIR STATUS NATIVE_SHA JAVA_SHA PLATFORM ARCH COMPILER PROVIDER SECONDS
 ```
 
 Capture stdout directly in a fresh regular TSV file, keep stderr separate
@@ -19,24 +21,37 @@ The next four arguments identify the native build and accept 1 to 64 ASCII
 letters, digits, periods, underscores, plus signs or hyphens. Record the
 probe's total elapsed time in whole seconds from 0 to 3600.
 
-The reporter expects the LF-terminated header and all eight cases in probe
-order, up to 4096 bytes total. It checks each requested range and expected
-reply against its own table. Update both tables together after reviewing
-any protocol change. Both listeners must meet every expectation.
+Each file requires its exact LF-terminated header and ordered cases within
+4096 bytes. The HELLO report checks eight version ranges and expected
+replies on both listeners against its own table. The `--stream` report
+checks the four connector/acceptor routes, both port numbers and both
+byte counts against the [stream contract](../README.md#private-router-pair-and-sam-streams).
+Each count includes an 11-byte prefix and a 66,048-byte body. Update the
+independent tables together after reviewing any protocol change.
 
 | Exit | Meaning |
 |---|---|
-| 0 | All replies matched and the probe exited successfully. |
-| 1 | At least one observed reply differed and the probe returned 1. |
+| 0 | All cases matched and the probe exited successfully. |
+| 1 | At least one observed HELLO reply differed and the probe returned 1. |
 | 2 | Evidence is missing, malformed, incomplete or inconsistent with the probe exit status. |
 
 Argument and output errors also terminate unsuccessfully. Preserve the
-original TSV and logs with `sam.json`, JUnit `sam.xml` and `sam.md`. The latter
-can be appended to the GitHub job summary. On incomplete runs, observed
-mismatches in intact rows remain failures and all other rows are errors.
-Do not treat partial output as an accepted run. Record process provenance
-separately. The reporter cannot authenticate the listeners, verify the
-build metadata or confirm payload delivery.
+original `sam.tsv` and `sam.status` with the files in `report/`. Keep
+`sam-stream.tsv`, `sam-stream.status` and `sam-stream-meta.tsv` with
+`stream-report/`. Each report directory contains `sam.json`, JUnit
+`sam.xml` and `sam.md` for the job summary. Keep router logs, session
+keys, destinations and arbitrary peer text out of evidence.
+
+On incomplete HELLO runs, observed mismatches in intact rows remain
+failures and all other rows are errors. STREAM publishes its four rows
+together after both directions and both same-router controls finish.
+A stream timeout (probe exit 124) yields `TIMEOUT` for the run and
+`INCONCLUSIVE` for each route. The reporter returns 2, and the supervisor
+preserves the original probe status. Other incomplete or inconsistent
+stream records yield `INFRASTRUCTURE_ERROR`. Partial output can never
+establish a pass. The reporter cannot authenticate listeners, verify
+build metadata or independently confirm payload delivery. The job still
+requires clean router shutdown and final identity checks.
 
 Pending supervisor checks include truncated, repeated, reordered and
 oversized input, changed expected values, both peers returning the same

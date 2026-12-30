@@ -88,6 +88,38 @@ namespace transport
 		{
 			session.HandlePeerTest (block.data (), block.size ());
 		}
+		static void CheckTestSource ()
+		{
+			using Endpoint = boost::asio::ip::udp::endpoint;
+			const Endpoint charlie (boost::asio::ip::make_address ("8.8.8.8"), 12345);
+			const Endpoint other (charlie.address (), 12346);
+			constexpr uint32_t nonce = 0x01020304;
+			SSU2Server server;
+			const auto id = htobe64 ((static_cast<uint64_t> (nonce) << 32) | nonce);
+			auto session = std::make_shared<SSU2PeerTestSession> (server, id, 0);
+			session->SetRemoteEndpoint (charlie);
+			std::array<uint8_t, 19> block { 7, 0, 0, 2 };
+			block[12] = 6;
+			htobe32buf (block.data () + 4, nonce);
+			htobe32buf (block.data () + 8, static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ()));
+			// Msg 7 cannot finish before msg 4 or from a different port.
+			session->HandlePeerTest (block.data (), block.size (), &charlie);
+			assert (!session->GetMsgNumReceived ());
+			session->SetCharlieEndpoint (charlie);
+			session->HandlePeerTest (block.data (), block.size (), &other);
+			assert (!session->GetMsgNumReceived () && session->GetRemoteEndpoint () == charlie);
+			// The complementary ID cannot turn Alice into Charlie.
+			block[0] = 6;
+			htobe32buf (block.data () + 4, ~nonce);
+			session->HandlePeerTest (block.data (), block.size (), &other);
+			assert (!session->GetMsgNumReceived () && session->GetRemoteEndpoint () == charlie);
+			block[0] = 7;
+			htobe32buf (block.data () + 4, nonce);
+			session->HandlePeerTest (block.data (), block.size (), &charlie);
+			assert (session->GetMsgNumReceived () == 7);
+			session->Terminate ();
+			assert (!session->SendPeerTest (6));
+		}
 		static bool HasScheduledPeerTestResend (SSU2PeerTestSession & session)
 		{
 			// A default-constructed Asio steady_timer has epoch expiry; only
@@ -593,19 +625,27 @@ void TestPeerTestStateExpiry ()
 	const uint64_t now = i2p::util::GetSecondsSinceEpoch ();
 	const uint32_t fresh = 0x1111;
 	const uint32_t stale = 0x2222;
-	assert (server.AddPeerTest (fresh, session, now) == SSU2PeerTestAdmission::Accepted);
-	assert (server.GetPeerTest (fresh) == session);
-	assert (!server.GetPeerTest (fresh)); // single use after retrieval
-	assert (server.AddPeerTest (stale, session, now - SSU2_PEER_TEST_EXPIRATION_TIMEOUT - 1)
+	auto responder = std::make_shared<SSU2Session> (server);
+	assert (server.AddPeerTest (fresh, session, responder, now) == SSU2PeerTestAdmission::Accepted);
+	assert (!server.GetPeerTest (fresh, *session));
+	assert (server.GetPeerTest (fresh, *responder) == session);
+	assert (!server.GetPeerTest (fresh, *responder)); // single use after retrieval
+	assert (server.AddPeerTest (stale, session, responder, now - SSU2_PEER_TEST_EXPIRATION_TIMEOUT - 1)
 		== SSU2PeerTestAdmission::Accepted);
-	assert (!server.GetPeerTest (stale));
+	assert (!server.GetPeerTest (stale, *responder));
 	const uint32_t requestedFresh = 0x3333;
 	const uint32_t requestedStale = 0x4444;
 	auto peerTest = std::make_shared<SSU2PeerTestSession> (server, 1, 2);
-	assert (server.AddRequestedPeerTest (requestedFresh, peerTest, now));
-	assert (server.GetRequestedPeerTest (requestedFresh) == peerTest);
-	assert (server.AddRequestedPeerTest (requestedStale, peerTest, now - SSU2_PEER_TEST_EXPIRATION_TIMEOUT - 1));
-	assert (!server.GetRequestedPeerTest (requestedStale));
+	assert (server.AddRequestedPeerTest (requestedFresh, peerTest, responder, now));
+	assert (!server.GetRequestedPeerTest (requestedFresh, *session));
+	assert (server.GetRequestedPeerTest (requestedFresh, *responder) == peerTest);
+	assert (server.AddRequestedPeerTest (
+		requestedStale, peerTest, responder, now - SSU2_PEER_TEST_EXPIRATION_TIMEOUT - 1));
+	assert (!server.GetRequestedPeerTest (requestedStale, *responder));
+	for (uint32_t i = 0; i < SSU2_MAX_REQUESTED_PEER_TESTS; ++i)
+		assert (server.AddRequestedPeerTest (i, peerTest, responder, now));
+	assert (!server.AddRequestedPeerTest (requestedFresh, peerTest, responder, now));
+	assert (server.GetRequestedPeerTest (0, *responder) == peerTest);
 }
 
 void TestOutOfSessionBlockBuildFailure ()
@@ -743,6 +783,7 @@ int main ()
 	TestFirewallKeepAlivePayload ();
 	TestPeerTestMsg1Verification ();
 	TestPeerTestStateExpiry ();
+	i2p::transport::SSU2PeerTestTestAccess::CheckTestSource ();
 	TestOutOfSessionBlockBuildFailure ();
 	TestPeerTestMsg1HandlerOrdering ();
 	return 0;

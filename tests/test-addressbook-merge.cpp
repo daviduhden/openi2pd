@@ -26,6 +26,7 @@
 #include "AddressBook.h"
 #include "Base.h"
 #include "Identity.h"
+#include "Log.h"
 #include "Timestamp.h"
 
 namespace
@@ -43,6 +44,10 @@ public:
 	{
 		if (address) identities[address->GetIdentHash ()] = std::move (address);
 	}
+	bool StoreIdentity (std::shared_ptr<const i2p::data::IdentityEx> identity) override
+	{
+		return !refuseIdentity && AddressBookStorage::StoreIdentity (std::move (identity));
+	}
 
 	void RemoveAddress (const i2p::data::IdentHash & ident) override { identities.erase (ident); }
 	void CleanUpCache () override { }
@@ -52,8 +57,15 @@ public:
 	int Save (const Addresses & addresses) override
 	{
 		saveCount++;
+		if (loseReceipt)
+		{
+			unconfirmed = true;
+			return -1;
+		}
+		if (refuseSave) return -1;
 		return static_cast<int> (addresses.size ());
 	}
+	bool PublicWriteUnconfirmed () const override { return unconfirmed; }
 	void SaveEtag (const i2p::data::IdentHash &, const std::string &, const std::string &) override { }
 	bool GetEtag (const i2p::data::IdentHash &, std::string &, std::string &) override { return false; }
 	void ResetEtags () override { }
@@ -66,7 +78,14 @@ public:
 	}
 	bool SaveDeletedHosts (const std::vector<std::string> & patterns) override
 	{
+		if (refuseDeleted) return false;
 		deleted = patterns;
+		return true;
+	}
+	bool SaveAddressSources (const std::map<std::string, std::string, std::less<>> & rows) override
+	{
+		if (refuseOrigins) return false;
+		origins = rows;
 		return true;
 	}
 	bool LoadMergeConflicts (std::vector<AddressBookStorage::ConflictRecord> & conflicts) override
@@ -83,6 +102,9 @@ public:
 
 	std::map<i2p::data::IdentHash, std::shared_ptr<const i2p::data::IdentityEx>> identities;
 	std::vector<std::string> deleted;
+	std::map<std::string, std::string, std::less<>> origins;
+	bool refuseIdentity = false, refuseSave = false, refuseDeleted = false, refuseOrigins = false;
+	bool loseReceipt = false, unconfirmed = false;
 	std::vector<AddressBookStorage::ConflictRecord> conflictRows;
 	bool refuseConflicts = false;
 	int saveCount = 0;
@@ -282,6 +304,137 @@ void TestInvalidJumpLinkIsNeverStored ()
 	assert (fake->saveCount == 1);
 	assert (book.RecordExists ("good.i2p", destination.ToBase32 () + ".b32.i2p"));
 	assert (!book.RecordExists ("good.i2p", destination.ToBase32 () + ".b32.i2p.evil"));
+}
+
+void TestTransactionalFeed ()
+{
+	auto first = MakeKeys ();
+	auto second = MakeKeys ();
+	auto storage = std::make_unique<MemoryStorage> ();
+	auto * fake = storage.get ();
+	i2p::client::AddressBook book (std::move (storage));
+	const auto add = "first.i2p=" + Base64 (first);
+	const auto retract = add + "#!action=delete\n";
+	const auto another = "second.i2p=" + Base64 (second) + "\n";
+	auto merge = [&book] (const std::string & text)
+	{ return book.LoadHostsFromStream (std::istringstream (text), true, "feed.i2p"); };
+
+	assert (!merge (add + "\r\nunfinished.i2p=bad"));
+	assert (!merge (add + "\ninvalid=" + Base64 (second)));
+	assert (!merge (add + "\r"));
+	assert (!merge (add + "\n" + std::string (9000, 'a')));
+	assert (!merge (add + "\n#" + std::string (5 * 1024 * 1024, 'x') + "\n"));
+	// Use the larger local byte budget to exercise the entry cap itself.
+	// Repeated names consume offer slots before the last-wins merge.
+	std::string entries;
+	for (size_t i = 0; i < 10001; ++i) entries.append (add).push_back ('\n');
+	assert (!book.LoadHostsFromStream (std::istringstream (std::move (entries)), false));
+	assert (fake->saveCount == 0 && fake->identities.empty () && fake->origins.empty ());
+	assert (!book.FindAddress ("first.i2p"));
+	std::string atLimit = "#";
+	atLimit.resize (5 * 1024 * 1024 - add.size () - 1, 'x');
+	atLimit.append ("\n").append (add);
+	assert (!merge (atLimit + "\n") && !book.FindAddress ("first.i2p"));
+	// A complete invalid line is skipped, including all of its tail.
+	assert (merge (atLimit));
+	assert (merge (std::string (9000, 'a') + another + add));
+	assert (book.FindAddress ("first.i2p") && !book.FindAddress ("second.i2p"));
+	assert (fake->origins.at ("first.i2p") == "feed.i2p");
+	const auto before = fake->saveCount;
+	assert (!merge (retract + "partial.i2p"));
+	assert (!merge (another + "first.i2p=" + Base64 (second) + "\ntruncated"));
+	assert (book.GetMergeConflicts () == 0 && book.GetConflicts (0).entries.empty ());
+	assert (fake->saveCount == before);
+
+	fake->refuseIdentity = true;
+	assert (!merge (retract + another));
+	book.InsertAddress ("first.i2p", Base64 (second), true);
+	assert (fake->saveCount == before && fake->deleted.empty ());
+	fake->refuseIdentity = false;
+	fake->refuseSave = true;
+	assert (!book.InsertAddress ("first.i2p", Base64 (second), true));
+	assert (!fake->identities.contains (Hash (second)));
+	assert (!merge (retract + another));
+	book.InsertAddress ("first.i2p", Hash (second).ToBase32 () + ".b32.i2p", true);
+	assert (fake->deleted.empty () && fake->origins.at ("first.i2p") == "feed.i2p");
+	assert (book.FindAddress ("first.i2p")->identHash == Hash (first));
+	assert (!book.FindAddress ("second.i2p") && fake->identities.contains (Hash (first)));
+	fake->refuseSave = false;
+	fake->refuseDeleted = true;
+	assert (!merge (retract));
+	fake->refuseDeleted = false;
+	fake->refuseOrigins = true;
+	book.InsertAddress ("first.i2p", Base64 (second), true);
+	assert (book.FindAddress ("first.i2p")->identHash == Hash (first));
+	assert (!merge (retract));
+	// Failed grant after publication leaves the added name local.
+	assert (merge (another));
+	assert (book.FindAddress ("second.i2p") && !fake->origins.contains ("second.i2p"));
+	fake->refuseOrigins = false;
+	assert (merge ("second.i2p=" + Base64 (second) + "#!action=delete\n"));
+	assert (book.FindAddress ("second.i2p"));
+	book.InsertAddress ("first.i2p", std::string (520, '!'), true);
+	assert (merge (retract));
+	assert (!book.FindAddress ("first.i2p") && !fake->identities.contains (Hash (first)));
+}
+
+void TestUnconfirmedReplacement ()
+{
+	using namespace i2p::client;
+	auto first = MakeKeys ();
+	auto second = MakeKeys ();
+	auto storage = std::make_unique<MemoryStorage> ();
+	auto * fake = storage.get ();
+	AddressBook book (std::move (storage));
+	assert (book.LoadHostsFromStream (
+		std::istringstream ("prior.i2p=" + Base64 (first) + "\n"), true, "feed.i2p"));
+	assert (fake->origins.contains ("prior.i2p"));
+	fake->loseReceipt = true;
+	assert (book.AddAddressChecked ("prior.i2p", Base64 (second), true) == AddressAddResult::Unavailable);
+	// Either generation may be on disk. A replacement must retain both
+	// identities and must never restore the old supplier's grant.
+	assert (book.FindAddress ("prior.i2p")->identHash == Hash (first));
+	assert (fake->origins.empty () && book.Search ("prior", 'f', 0, { }).entries.empty ());
+	assert (fake->identities.contains (Hash (first)) && fake->identities.contains (Hash (second)));
+	const auto saves = fake->saveCount;
+	fake->loseReceipt = false;
+	assert (!book.InsertAddress ("prior.i2p", Base64 (second), true));
+	assert (book.BlockAddress ("other.i2p") == AddressBookMutationResult::Unavailable);
+	assert (book.RemoveAddress ("prior.i2p") == AddressBookMutationResult::Unavailable);
+	assert (fake->deleted.empty ());
+	assert (!book.LoadHostsFromStream (
+		std::istringstream ("prior.i2p=" + Base64 (first) + "#!action=delete\n"), true, "feed.i2p"));
+	assert (fake->saveCount == saves && book.FindAddress ("prior.i2p"));
+}
+
+void TestFeedPrivacy ()
+{
+	auto original = MakeKeys ();
+	auto other = MakeKeys ();
+	auto storage = std::make_unique<MemoryStorage> ();
+	auto * fake = storage.get ();
+	i2p::client::AddressBook book (std::move (storage));
+	auto & logger = i2p::log::Logger ();
+	const auto before = logger.GetRecent (0, i2p::log::LOG_RECENT_CAPACITY);
+	const uint64_t cursor = before.empty () ? 0 : before.back ().sequence;
+	const std::string name = "private-name.i2p";
+	assert (book.LoadHostsFromStream (std::istringstream (name + "=" + Base64 (original) + "\n"),
+		true, "https://operator:SECRET@private-feed.i2p/path"));
+	assert (fake->origins.empty ());
+	assert (book.LoadHostsFromStream (std::istringstream (name + "=" + Base64 (other) + "\n"),
+		true, "private-feed.i2p"));
+	assert (book.GetMergeConflicts () == 1);
+	book.InsertAddress (name, Base64 (other), true);
+	assert (book.FindAddress (name)->identHash == Hash (other));
+	assert (book.RemoveAddress (name) == i2p::client::AddressBookMutationResult::Ok);
+	for (const auto & record : logger.GetRecent (cursor, i2p::log::LOG_RECENT_CAPACITY))
+	{
+		assert (record.text.find (name) == std::string::npos);
+		assert (record.text.find ("private-feed.i2p") == std::string::npos);
+		assert (record.text.find ("SECRET") == std::string::npos);
+		assert (record.text.find (Hash (other).ToBase32 ()) == std::string::npos);
+		assert (record.text.find (Base64 (original)) == std::string::npos);
+	}
 }
 
 void TestConflictCounterIsPerEntry ()
@@ -494,6 +647,9 @@ int main ()
 	TestTombstoneBlocksMerge ();
 	TestAliasAndWwwFallbackUnaffected ();
 	TestInvalidJumpLinkIsNeverStored ();
+	TestTransactionalFeed ();
+	TestUnconfirmedReplacement ();
+	TestFeedPrivacy ();
 	TestConflictCounterIsPerEntry ();
 	TestConflictSourceSanitizedAndDeduplicated ();
 	TestAlternativeOfferIsKnown ();

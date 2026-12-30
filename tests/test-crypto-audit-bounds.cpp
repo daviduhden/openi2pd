@@ -17,6 +17,9 @@
 #include <initializer_list>
 #include <limits>
 #include <memory>
+#include <type_traits>
+#include <utility>
+#include <vector>
 
 #include <openssl/obj_mac.h>
 
@@ -254,6 +257,43 @@ void TestAESRejectsInvalidLengths ()
 	for (size_t i = 0; i < 16; ++i) assert (out[i] == 0);
 }
 
+void TestTunnelCipherOwnership ()
+{
+	using namespace i2p::crypto;
+	static_assert (!std::is_copy_constructible_v<ECBEncryption> && !std::is_copy_assignable_v<ECBEncryption>);
+	static_assert (!std::is_copy_constructible_v<CBCEncryption> && !std::is_copy_assignable_v<CBCEncryption>);
+	static_assert (!std::is_copy_constructible_v<ECBDecryption> && !std::is_copy_assignable_v<ECBDecryption>);
+	static_assert (!std::is_copy_constructible_v<CBCDecryption> && !std::is_copy_assignable_v<CBCDecryption>);
+	static_assert (!std::is_copy_constructible_v<TunnelEncryption>);
+	static_assert (!std::is_copy_constructible_v<TunnelDecryption>);
+	static_assert (std::is_nothrow_move_constructible_v<TunnelDecryption>);
+
+	AESKey layerKey, ivKey;
+	layerKey.Fill (0x19);
+	ivKey.Fill (0x72);
+	std::array<uint8_t, 1024> cell { }, ciphertext { }, recovered { };
+	cell.fill (0x53);
+	TunnelEncryption sender;
+	sender.SetKeys (layerKey, ivKey);
+	sender.Encrypt (cell.data (), ciphertext.data ());
+	assert (cell != ciphertext);
+
+	// Tunnel hops are vector elements. Force a reallocation after
+	// using both provider contexts, then move the hop once more.
+	std::vector<TunnelDecryption> hops (1);
+	hops.front ().SetKeys (layerKey, ivKey);
+	hops.front ().Decrypt (ciphertext.data (), recovered.data ());
+	assert (cell == recovered);
+	hops.reserve (hops.capacity () + 1);
+	TunnelDecryption receiver (std::move (hops.front ()));
+	hops.front ().Decrypt (ciphertext.data (), recovered.data ());
+	for (auto byte : recovered) assert (byte == 0);
+	receiver.Decrypt (ciphertext.data (), recovered.data ());
+	assert (cell == recovered);
+	layerKey.Wipe ();
+	ivKey.Wipe ();
+}
+
 void TestGostSigningRejectsInvalidInputs ()
 {
 	using namespace i2p::crypto;
@@ -414,6 +454,7 @@ int main ()
 	TestECIESIntegrityPublication ();
 	TestAEADBounds ();
 	TestAESRejectsInvalidLengths ();
+	TestTunnelCipherOwnership ();
 	TestGostSigningRejectsInvalidInputs ();
 	TestGostVerificationAndRecoveryBounds ();
 	return 0;

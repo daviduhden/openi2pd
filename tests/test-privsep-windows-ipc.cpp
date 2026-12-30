@@ -51,6 +51,7 @@
 
 #include "privsep/WindowsIpc.h"
 #include "privsep/ReseedVerifier.h"
+#include "TemporaryDirectory.h"
 
 using namespace i2p::privsep;
 
@@ -1170,9 +1171,9 @@ void TestReconnectAfterClose ()
 static void TestRouterFileDelegation ()
 {
 	namespace fs = std::filesystem;
-	auto root = fs::temp_directory_path () / ("openi2pd-storage-" + std::to_string (GetCurrentProcessId ()));
+	const i2p::test::TemporaryDirectory temporary;
+	const auto root = temporary.CreateWorkerRoot ();
 	const auto second = root / "second";
-	assert (fs::create_directory (root));
 	assert (fs::create_directory (second));
 	{
 		WindowsRouterStorage a, b;
@@ -1259,14 +1260,14 @@ static void TestRouterFileDelegation ()
 		assert (fs::remove (second / "router.keys"));
 	}
 	assert (fs::remove (second));
-	assert (fs::remove (root));
+	assert (fs::is_empty (root));
 }
 
 static void TestLogFileDelegation ()
 {
 	namespace fs = std::filesystem;
-	auto root = fs::temp_directory_path () / ("openi2pd-log-" + std::to_string (GetCurrentProcessId ()));
-	assert (fs::create_directory (root));
+	const i2p::test::TemporaryDirectory temporary;
+	const auto root = temporary.CreateWorkerRoot ();
 	auto path = root / "worker.log";
 	assert (!OpenWindowsLogFile (path.native () + L":ads.log"));
 	assert (!OpenWindowsLogFile ((root / ".." / "escape.log").native ()));
@@ -1309,7 +1310,7 @@ static void TestLogFileDelegation ()
 	assert (fs::remove (link));
 	assert (OpenWindowsLogFile (path.native ()));
 	assert (fs::remove (path));
-	assert (fs::remove (root));
+	assert (fs::is_empty (root));
 }
 
 int main ()

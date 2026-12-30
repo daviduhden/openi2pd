@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <openssl/sha.h>
 #include "Torrents.h"
 
 #ifndef NO_TORRENTS
@@ -272,11 +273,6 @@ void TestCandidateTable ()
 	// then for both the integer and BEP 27 legacy string markers.
 	for (const auto & marker : { CreateInteger (1), CreateByteString ("1") })
 	{
-		Torrent::InfoHash infoHash { }; // magnet: no metainfo yet
-		Torrent torrent (infoHash);
-		assert (!torrent.IsPrivate () && !torrent.IsValid ());
-		assert (torrent.AddPeerCandidate (MakeHash (9), ePeerConnectionOriginDHT, 1000));
-		assert (torrent.GetNumPeerCandidates () == 1);
 		std::string bytes (MIN_PIECE_LENGTH, 'a');
 		Torrent::InfoHash pieceHash;
 		SHA1 (reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size (), pieceHash.data ());
@@ -286,6 +282,12 @@ void TestCandidateTable ()
 				CreateByteString (
 					std::string_view (reinterpret_cast<const char *> (pieceHash.data ()), pieceHash.size ())) },
 			{ "private", marker } });
+		Torrent::InfoHash infoHash { };
+		assert (SHA1 (reinterpret_cast<const uint8_t *> (info.data ()), info.size (), infoHash.data ()));
+		Torrent torrent (infoHash);
+		assert (!torrent.IsPrivate () && !torrent.IsValid ());
+		assert (torrent.AddPeerCandidate (MakeHash (9), ePeerConnectionOriginDHT, 1000));
+		assert (torrent.GetNumPeerCandidates () == 1);
 		assert (torrent.ParseInfo (info) == info.size ());
 		assert (torrent.IsPrivate () && torrent.IsValid () && torrent.GetNumPeerCandidates () == 0);
 		assert (!torrent.AddPeerCandidate (MakeHash (10), ePeerConnectionOriginPEX, 1000));

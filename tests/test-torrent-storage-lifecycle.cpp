@@ -19,6 +19,7 @@
 #endif
 #include "privsep-test-executable.h"
 #include "capability-skip.h"
+#include "TemporaryDirectory.h"
 
 int main (int argc, char ** argv)
 {
@@ -32,18 +33,8 @@ int main (int argc, char ** argv)
 	auto support = i2p::privsep::ProbeLinuxIsolation ();
 	if (!support.filesystem) return i2p::test::SkipCapability ("kernel lacks required filesystem isolation");
 	if (!support.seccompFilter) return i2p::test::SkipCapability ("kernel lacks required seccomp filtering");
-	auto root
-		= std::filesystem::temp_directory_path () / ("openi2pd-storage-lifecycle-" + std::to_string (::getpid ()));
-	std::filesystem::create_directory (root);
-	struct Cleanup
-	{
-		std::filesystem::path root;
-		~Cleanup ()
-		{
-			std::error_code ec;
-			std::filesystem::remove_all (root, ec);
-		}
-	} cleanup { root };
+	const i2p::test::TemporaryDirectory temporary;
+	const auto root = temporary.CreateWorkerRoot ();
 	i2p::torrents::TorrentStorageWorker worker;
 	std::string error;
 	assert (worker.Start (root, error));

@@ -8,7 +8,9 @@ use warnings;
 use JSON::PP;
 use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
 
-@ARGV == 10 or die "usage: sam-report.pl TSV NEW_DIR STATUS NATIVE_SHA JAVA_SHA PLATFORM ARCH COMPILER PROVIDER SECONDS\n";
+my $stream = @ARGV && $ARGV[0] eq '--stream';
+shift @ARGV if $stream;
+@ARGV == 10 or die "usage: sam-report.pl [--stream] TSV NEW_DIR STATUS NATIVE_SHA JAVA_SHA PLATFORM ARCH COMPILER PROVIDER SECONDS\n";
 my ( $input, $dir, $status, $native, $java, $os, $arch, $compiler, $provider, $seconds ) = @ARGV;
 die "invalid native revision\n" unless $native =~ /\A[0-9a-f]{40}\z/x && $native ne ('0' x 40);
 die "unexpected Java revision\n" unless $java eq 'a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7';
@@ -48,13 +50,41 @@ sub read_evidence {
 
 my @lines = split /\n/x, read_evidence($input), -1;
 my $header = shift @lines;
-my $valid_header = defined $header && $header eq "case\texpected\tjava\tnative";
+my $expected_header = $stream
+  ? "case\tfrom_port\tto_port\tforward_bytes\treverse_bytes\tresult"
+  : "case\texpected\tjava\tnative";
+my $valid_header = defined $header && $header eq $expected_header;
+if ($stream) {
+    # Independent of the probe's case table. Include both binary prefixes,
+    # not just the 256 numbered blocks of 258 bytes in each direction.
+    @contract = (
+        [ 'java-to-native',   31001, 41001 ],
+        [ 'native-to-java',   31002, 41002 ],
+        [ 'java-to-java',     31003, 41003 ],
+        [ 'native-to-native', 31004, 41004 ],
+    );
+}
 my $last = pop @lines;
 my $invalid = !$valid_header || !defined $last || $last ne '' || @lines != @contract;
 my $reply = qr/(?:[0-9]+\.[0-9]+|INVALID|NOVERSION)/x;
 my @cases;
 my $failures = 0;
 for my $i ( 0 .. $#contract ) {
+    if ($stream) {
+        my ( $route, $from, $to ) = @{ $contract[$i] };
+        my $row = {
+            route => $route, from_port => $from, to_port => $to,
+            expected_bytes_per_direction => 66_059, result => 'INFRASTRUCTURE_ERROR',
+        };
+        push @cases, $row;
+        my $line = join "\t", $route, $from, $to, 66_059, 66_059, 'PASS';
+        if ( !$valid_header || !defined $lines[$i] || $lines[$i] ne $line ) {
+            $invalid = 1;
+            next;
+        }
+        $row->{forward_bytes} = $row->{reverse_bytes} = 66_059;
+        next;
+    }
     my ( $bounds, $expected ) = @{ $contract[$i] };
     my $row = { bounds => $bounds, expected => $expected, result => 'INFRASTRUCTURE_ERROR' };
     push @cases, $row;
@@ -88,25 +118,51 @@ for my $row (@cases) {
     else { $row->{result} = 'PASS' }
 }
 my $result = $invalid ? 'INFRASTRUCTURE_ERROR' : $failures ? 'FAIL' : 'PASS';
+if ( $stream && $status == 124 ) {
+    # The stream driver publishes its rows together. An expired deadline
+    # cannot attribute a timeout to every individual unobserved route.
+    $result = 'TIMEOUT';
+    $_->{result} = 'INCONCLUSIVE' for @cases;
+}
+my $scenario = $stream ? 'TEST-0439' : 'TEST-0424';
+my $operation = $stream ? 'STREAM' : 'HELLO';
 my %meta = (
-    scenario => 'TEST-0424', java_sha => $java, native_sha => $native,
+    scenario => $scenario, java_sha => $java, native_sha => $native,
     platform => $os, architecture => $arch, compiler => $compiler, provider => $provider,
     topology => 'isolated-loopback', roles => 'Perl-client.Java-and-native-bridges',
     configuration => 'SAM-HELLO-no-auth', probe_status => 0 + $status,
     duration_seconds => 0 + $seconds, result => $result,
 );
+if ($stream) {
+    $meta{roles} = 'SAM-connector-and-acceptor';
+    $meta{configuration} = 'SAM-3.2-STREAM-netid-42';
+}
 my $json = JSON::PP->new->canonical->pretty->encode({ %meta, cases => \@cases });
 my $tests = scalar @cases;
-my $xml = qq{<testsuite name="TEST-0424" tests="$tests" failures="$failures" errors="$errors" time="$seconds">\n<properties>\n};
-my $md = "## SAM HELLO ($result)\n\n";
+my $xml = qq{<testsuite name="$scenario" tests="$tests" failures="$failures" errors="$errors" time="$seconds">\n<properties>\n};
+my $md = "## SAM $operation ($result)\n\n";
 # Only allowlisted ASCII values and fixed contract strings reach XML or Markdown.
 for my $key ( sort keys %meta ) {
     $xml .= qq{<property name="$key" value="$meta{$key}"/>\n};
     $md .= "- $key = $meta{$key}\n";
 }
 $xml .= "</properties>\n";
-$md .= "\n| Bounds | Expected | Java | Native | Result |\n|---|---|---|---|---|\n";
+$md .= $stream
+  ? "\n| Connector to acceptor | Ports | Forward bytes | Reverse bytes | Result |\n"
+  : "\n| Bounds | Expected | Java | Native | Result |\n";
+$md .= "|---|---|---|---|---|\n";
 for my $row (@cases) {
+    if ($stream) {
+        my ( $route, $from, $to, $sent, $received, $verdict ) =
+          @{$row}{qw(route from_port to_port forward_bytes reverse_bytes result)};
+        $sent //= '-';
+        $received //= '-';
+        $md .= "| $route | $from to $to | $sent | $received | $verdict |\n";
+        $xml .= qq{<testcase classname="SAM.STREAM" name="$route">};
+        $xml .= qq{<error message="Unconfirmed stream exchange ($result)"/>} if $verdict ne 'PASS';
+        $xml .= "</testcase>\n";
+        next;
+    }
     my ( $bounds, $expected, $j, $n, $verdict ) = @{$row}{qw(bounds expected java native result)};
     $j //= '-';
     $n //= '-';

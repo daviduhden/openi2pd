@@ -40,8 +40,7 @@
 
 namespace i2p
 {
-// Local router keys are required for the DatabaseStore handler's
-// self-key and go-away comparisons.
+// The store and lookup handlers compare against the local identity.
 struct RouterPublicationTestAccess
 {
 	static void Initialize (const data::PrivateKeys & keys)
@@ -957,12 +956,27 @@ void TestMetaLeaseSetNetDbAdmission ()
 	NetDb db;
 	const uint32_t published = nowSec - 120;
 	auto canonical = BuildMetaLeaseSet (keys, published, static_cast<uint16_t> (latest - published), entries);
-	assert (db.AddLeaseSet2 (ident, canonical.data () + 1, canonical.size () - 1, NETDB_STORE_TYPE_META_LEASESET2));
+	IdentHash wrongKey = ident;
+	wrongKey ()[0] ^= 1;
+	assert (!db.AddLeaseSet2 (wrongKey, canonical.data () + 1, canonical.size () - 1, NETDB_STORE_TYPE_META_LEASESET2));
+	assert (!db.FindLeaseSet (wrongKey) && !db.FindLeaseSet (ident));
+
+	// Mixing LS1 and Meta uses the earliest entry, even when the LS1
+	// has a later final expiration.
+	auto olderLS1 = BuildLeaseSet1 (keys, { (nowSec + 200) * 1000ULL, (nowSec + 700) * 1000ULL });
+	assert (db.AddLeaseSet (ident, olderLS1.data (), olderLS1.size ()));
+	auto padded = canonical;
+	padded.push_back (0xAC);
+	assert (db.AddLeaseSet2 (ident, padded.data () + 1, padded.size () - 1, NETDB_STORE_TYPE_META_LEASESET2));
 	auto stored = db.FindLeaseSet (ident);
 	assert (stored && stored->IsValid ());
 	assert (stored->GetStoreType () == NETDB_STORE_TYPE_META_LEASESET2);
 	assert (stored->GetExpirationTime () == static_cast<uint64_t> (latest) * 1000);
 	assert (stored->GetEarliestLeaseDate () == static_cast<uint64_t> (earliest) * 1000);
+	assert (stored->GetBufferLen () == canonical.size () - 1);
+	assert (!memcmp (stored->GetBuffer (), canonical.data () + 1, stored->GetBufferLen ()));
+	assert (!db.AddLeaseSet (ident, olderLS1.data (), olderLS1.size ()));
+	assert (NetDbLifecycleTestAccess::FindAnswerableLeaseSet (db, ident, nowSec * 1000ULL) == stored);
 
 	// Java isCurrent(CLOCK_FUDGE_FACTOR): the canonical Meta expiry
 	// remains usable through the 60-second clock fudge and is stale at
@@ -1009,6 +1023,12 @@ void TestMetaLeaseSetNetDbAdmission ()
 		{ { mismatchedLatest, NETDB_STORE_TYPE_STANDARD_LEASESET2, 1 } });
 	assert (!db.AddLeaseSet2 (ident, mismatched.data () + 1, mismatched.size () - 1, NETDB_STORE_TYPE_META_LEASESET2));
 	assert (db.FindLeaseSet (ident) == updated);
+	auto newerLS1 = BuildLeaseSet1 (keys, { (nowSec + 400) * 1000ULL, (nowSec + 500) * 1000ULL });
+	assert (db.AddLeaseSet (ident, newerLS1.data (), newerLS1.size ()));
+	auto current = db.FindLeaseSet (ident);
+	assert (current && current->GetStoreType () == NETDB_STORE_TYPE_LEASESET);
+	assert (!db.AddLeaseSet2 (ident, newer.data () + 1, newer.size () - 1, NETDB_STORE_TYPE_META_LEASESET2));
+	assert (db.FindLeaseSet (ident) == current);
 }
 
 void TestNonFloodfillLeaseSetStore ()
@@ -1516,16 +1536,35 @@ void TestRequestDestinationBuildsCompletion ()
 	assert (completed);
 }
 
-void TestFloodfillGoAwayPredicates ()
+void TestLookupReplyRoutePolicy ()
 {
-	IdentHash local, other;
-	local.Fill (0x11);
-	other.Fill (0x22);
-	assert (!ShouldSendStoreGoAway (true, other, local));
-	assert (!ShouldSendStoreGoAway (false, local, local));
-	assert (ShouldSendStoreGoAway (false, other, local));
-	assert (!ShouldSendLookupGoAway (true));
-	assert (ShouldSendLookupGoAway (false));
+	IdentHash own, other;
+	own.Fill (1);
+	other.Fill (2);
+	assert (ShouldSendStoreGoAway (false, other, own));
+	assert (!ShouldSendStoreGoAway (true, other, own));
+	assert (!ShouldSendStoreGoAway (false, own, own));
+	assert (ShouldSendLookupGoAway (false) && !ShouldSendLookupGoAway (true));
+	IdentHash gateway, zero;
+	gateway.Fill (0x11);
+	zero.Fill (0);
+	i2p::I2NPMessage msg;
+	// No direct peer is available. A gateway on a supplied reply
+	// tunnel does not need to be the immediate peer.
+	assert (!IsDatabaseLookupReplyRouteAllowed (msg, gateway, 0, false));
+	assert (IsDatabaseLookupReplyRouteAllowed (msg, gateway, 1, false));
+	msg.fromClove = true;
+	assert (!IsDatabaseLookupReplyRouteAllowed (msg, gateway, 0, false));
+	assert (IsDatabaseLookupReplyRouteAllowed (msg, gateway, 0, true));
+	for (const bool floodfill : { false, true })
+	{
+		msg.fromTunnel = false;
+		assert (IsDatabaseLookupReplyRouteAllowed (msg, gateway, 1, floodfill));
+		assert (!IsDatabaseLookupReplyRouteAllowed (msg, zero, 1, floodfill));
+		msg.fromTunnel = true;
+		assert (!IsDatabaseLookupReplyRouteAllowed (msg, gateway, 1, floodfill));
+		assert (!IsDatabaseLookupReplyRouteAllowed (msg, gateway, 0, floodfill));
+	}
 }
 
 void TestCachedRouterInfoLookupGate ()
@@ -1589,7 +1628,11 @@ void TestDatabaseLookupReplyKeyParser ()
 	block[32] = i2p::DATABASE_LOOKUP_MAX_NUM_TAGS + 1;
 	assert (!ParseDatabaseLookupReplyKey (block.data (), 33 + 32, i2p::DATABASE_LOOKUP_ENCRYPTION_FLAG, parsed));
 
-	// 0x10: 32-byte key, count, count*8-byte ECIES tags.
+	// I2NP permits multiple legacy tags. ECIES requires one tag.
+	block[32] = 2;
+	assert (ParseDatabaseLookupReplyKey (block.data (), 33 + 64, i2p::DATABASE_LOOKUP_ENCRYPTION_FLAG, parsed));
+	assert (!ParseDatabaseLookupReplyKey (block.data (), 33 + 16, i2p::DATABASE_LOOKUP_RATCHET_FLAG, parsed));
+	assert (parsed.mode == DatabaseLookupReplyKey::Mode::None);
 	block[32] = 1;
 	assert (ParseDatabaseLookupReplyKey (block.data (), 33 + 8, i2p::DATABASE_LOOKUP_RATCHET_FLAG, parsed));
 	assert (parsed.mode == DatabaseLookupReplyKey::Mode::ECIESAEAD);
@@ -1597,7 +1640,7 @@ void TestDatabaseLookupReplyKeyParser ()
 	assert (!ParseDatabaseLookupReplyKey (block.data (), 33, i2p::DATABASE_LOOKUP_RATCHET_FLAG, parsed));
 	assert (!ParseDatabaseLookupReplyKey (block.data (), 33 + 7, i2p::DATABASE_LOOKUP_RATCHET_FLAG, parsed));
 
-	// 0x12: proposal 154 derived keys are TBD. Java 2.14.0 parses the mode
+	// 0x12: proposal 154 derived keys are TBD. Java 2.14.1 parses the mode
 	// but has no sender/KDF and answers in cleartext; this implementation
 	// stays fail-closed and must never produce a cleartext reply.
 	const uint8_t derivedKeyFlags = i2p::DATABASE_LOOKUP_ENCRYPTION_FLAG | i2p::DATABASE_LOOKUP_RATCHET_FLAG;
@@ -1627,8 +1670,13 @@ void TestDatabaseLookupReplyKeyParser ()
 	block[32] = 1;
 	assert (ParseDatabaseLookupReplyKey (block.data (), 33 + 32, i2p::DATABASE_LOOKUP_ENCRYPTION_FLAG, parsed));
 	assert (CanEncryptDatabaseLookupReply (i2p::DATABASE_LOOKUP_ENCRYPTION_FLAG, parsed));
+	assert (!CanEncryptDatabaseLookupReply (i2p::DATABASE_LOOKUP_RATCHET_FLAG, parsed));
+	assert (!CanEncryptDatabaseLookupReply (derivedKeyFlags, parsed));
+	assert (!CanEncryptDatabaseLookupReply (0, parsed));
 	assert (ParseDatabaseLookupReplyKey (block.data (), 33 + 8, i2p::DATABASE_LOOKUP_RATCHET_FLAG, parsed));
 	assert (CanEncryptDatabaseLookupReply (i2p::DATABASE_LOOKUP_RATCHET_FLAG, parsed));
+	assert (!CanEncryptDatabaseLookupReply (i2p::DATABASE_LOOKUP_ENCRYPTION_FLAG, parsed));
+	assert (!CanEncryptDatabaseLookupReply (derivedKeyFlags | i2p::DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP, parsed));
 	assert (ParseDatabaseLookupReplyKey (nullptr, 0, 0, parsed));
 	assert (CanEncryptDatabaseLookupReply (0, parsed));
 }
@@ -1656,7 +1704,7 @@ int main ()
 	TestPendingLeaseSetRejectedStores ();
 	TestPendingLeaseSetDuplicateAndOlder ();
 	TestRequestDestinationBuildsCompletion ();
-	TestFloodfillGoAwayPredicates ();
+	TestLookupReplyRoutePolicy ();
 	TestCachedRouterInfoLookupGate ();
 	TestDatabaseLookupReplyKeyParser ();
 	return 0;

@@ -2,28 +2,34 @@
  * See the LICENSE file at the top of the project tree for copyright
  * and license details.
  *
- * Allocation-failure transactions in the tracker and DHT registries.
- * No executor runs and no live peer is required. Checkpoints precede real
- * allocating operations and every fixture witnesses its injected fault.
+ * Admission and allocation-failure transactions in the torrent registries.
+ * Fixtures need no live peer. Removal tests join the service and disk
+ * workers. Checkpoints precede the corresponding allocating operations.
  */
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <initializer_list>
 #include <memory>
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <vector>
+#include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
+#include <boost/asio/post.hpp>
 #include <openssl/sha.h>
 #include "Destination.h"
 #include "I2PEndian.h"
+#include "TorrentGrant.h"
 #include "TorrentsDHT.h"
 #include "TorrentsTunnel.h"
 
@@ -64,7 +70,9 @@ struct TorrentPeerIDTestAccess
 struct AdmissionCountingStorage final : TorrentPayloadStorage
 {
 	size_t opens = 0, removes = 0;
+	bool ready = true;
 	bool UsesFinalNames () const override { return true; }
+	bool ReadyForVerification () override { return ready; }
 	uint64_t Open (const std::filesystem::path &, uint64_t, bool, std::string &) override
 	{
 		++opens;
@@ -488,6 +496,7 @@ struct TorrentAdmissionTestAccess
 		const auto hash = torrent->GetInfoHash ();
 		tunnel.m_Torrents.emplace (hash, torrent);
 		tunnel.RegisterTorrentTrackers (*torrent, true);
+		tunnel.m_TrackerReplyPort = 6000;
 		tunnel.m_DatagramSendForTesting = &DatagramSendHook;
 
 		auto & tracker = tunnel.m_Trackers[0];
@@ -571,6 +580,7 @@ struct TorrentAdmissionTestAccess
 		assert (datagramSendPayloads.size () == 1 && datagramSendConnect.back () == false);
 		const auto & announce = tunnel.m_DatagramTrackerTransactions.begin ()->second;
 		assert (!announce.connect && announce.payload.size () == 98);
+		assert (secondFromPort == tunnel.m_TrackerReplyPort && bufbe16toh (announce.payload.data () + 96) == secondFromPort);
 		assert (announce.deadline == overallDeadline && announce.requestDeadline == overallDeadline);
 		assert (announce.deadline - afterConnect <= 30000 && announce.deadline > afterConnect);
 		assert (std::get<2> (tracker) == 0x1122334455667788ULL);
@@ -669,6 +679,16 @@ struct TorrentAdmissionTestAccess
 		assert (datagramSendPayloads.size () == static_cast<size_t> (DATAGRAM_TRACKER_MAX_RESENDS));
 		assert (tunnel.m_DatagramTrackerTransactions.contains (0x5555));
 		tunnel.CancelAllTrackerRequests ();
+
+		// Refusal by the local queue during a retry must not penalize the tracker.
+		ResetDatagramSend ();
+		const auto beforeLocalFailure = tunnel.DatagramTrackerFailureCount (0);
+		assert (tunnel.RequestTracker (0, torrent, eTrackerAnnounceEventNone));
+		assert (tunnel.m_DatagramTrackerTransactions.size () == 1);
+		datagramSendSucceeds = false;
+		tunnel.ExpireDatagramRequests (tunnel.m_DatagramTrackerTransactions.begin ()->second.nextResend);
+		assert (tunnel.m_DatagramTrackerTransactions.empty ());
+		assert (tunnel.DatagramTrackerFailureCount (0) == beforeLocalFailure);
 
 		// A fast stopped connect uses the 5 s budget for both its connect
 		// phase and its overall request window.
@@ -1536,6 +1556,20 @@ struct TorrentAdmissionTestAccess
 		result = tunnel.ExecuteControlCommandOnService (batch);
 		assert (!result.success && result.stalePage && result.outcomes.empty ());
 		assert (replacement->IsStopped () && tunnel.FindTorrentByID (1)->IsStopped ());
+		// Consent for the previous owner cannot remove a replacement or
+		// the rest of the session, even with an explicit data request.
+		for (const bool filesToo : { false, true })
+		{
+			for (auto kind : { TorrentCommandKind::Remove, TorrentCommandKind::RemoveAll })
+			{
+				TorrentCommand removal { kind, kind == TorrentCommandKind::Remove ? 202 : 0, filesToo };
+				removal.listRevision = batch.listRevision;
+				const auto rejected = tunnel.ExecuteControlCommandOnService (removal);
+				assert (!rejected.success && rejected.stalePage);
+				assert (tunnel.FindTorrentByID (202) == replacement && !replacement->IsRemoved ());
+				assert (tunnel.FindTorrentByID (1) && !tunnel.FindTorrentByID (1)->IsRemoved ());
+			}
+		}
 		tunnel.m_TorrentsByID.clear ();
 		tunnel.m_Torrents.clear ();
 		tunnel.m_PathLeases.clear ();
@@ -2245,6 +2279,494 @@ struct TorrentAdmissionTestAccess
 			}
 	}
 
+	static void MagnetRemovalReview ()
+	{
+		Torrent::InfoHash pieceHash { };
+		assert (SHA1 (reinterpret_cast<const uint8_t *> ("keep"), 4, pieceHash.data ()));
+		const auto source = Torrent::CreateV1 ("payload.bin", { { "", 4 } }, MIN_PIECE_LENGTH, { pieceHash });
+		assert (source && source->IsValid ());
+		const auto hash = source->GetInfoHash ();
+		const auto & encoded = source->GetInfo ();
+		const std::string info (reinterpret_cast<const char *> (encoded.data ()), encoded.size ());
+		auto different = hash;
+		different.front () ^= 1;
+		const auto rejected = [] (const Torrent::InfoHash & key, const std::string & bytes)
+		{
+			Torrent magnet (key);
+			magnet.SetName ("display");
+			assert (!magnet.ParseInfo (bytes));
+			assert (magnet.GetInfoHash () == key && magnet.GetName () == "display");
+			assert (magnet.GetError () == eTorrentErrorMalformedMetaInfo && magnet.IsStopped ());
+			assert (magnet.GetInfo ().empty () && magnet.GetFiles ().empty () && !magnet.IsValid ());
+		};
+		rejected (different, info);
+		// A hash of the entire message does not authorize a valid prefix.
+		const auto trailing = info + "e";
+		Torrent::InfoHash trailingHash { };
+		assert (SHA1 (reinterpret_cast<const uint8_t *> (trailing.data ()), trailing.size (), trailingHash.data ()));
+		rejected (trailingHash, trailing);
+
+		for (const bool concurrent : { false, true })
+		{
+			InitTempDir dir;
+			const auto payload = dir.path / "payload.bin";
+			{
+				std::ofstream out (payload, std::ios::binary);
+				out << "keep";
+				assert (out);
+			}
+			boost::asio::io_context service;
+			auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+			auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+			auto tunnel = std::make_shared<TorrentsTunnel> ("resolve", destination, dir.path.string (), "", false);
+			auto [magnet, id] = tunnel->AddMagnet ("magnet:?xt=urn:btih:" + ToHexString (hash) + "&dn=display");
+			assert (magnet && id > 0 && !magnet->IsValid ());
+			ControlPage ranked { PageSection::List, 0, 0, 1 };
+			ranked.order = "name";
+			const auto review = tunnel->BuildControlSnapshot (ranked);
+			assert (review && review->page.cursor && review->torrents.size () == 1);
+			assert (review->torrents.front ().name == "display");
+			ranked.revision = review->page.revision;
+			ranked.cursor = review->page.cursor;
+
+			// A native caller may revoke the magnet while the service is
+			// parsing. Either the old review wins with no payload authority
+			// or the new reservation makes that review stale.
+			using Result = TorrentsTunnel::RemovalResult;
+			auto result = Result::Stale;
+			std::jthread remover;
+			if (concurrent)
+				remover = std::jthread ([&]
+				{
+					result = tunnel->RemoveAtRevision ({ &id, 1 }, false, true, ranked.revision);
+				});
+			tunnel->UpdateTorrentInfo (magnet, info);
+			if (remover.joinable ()) remover.join ();
+			assert (magnet->GetInfoHash () == hash);
+			auto drain = [&]
+			{
+				for (unsigned pass = 0; pass < 16; ++pass)
+				{
+					service.restart ();
+					service.poll ();
+					tunnel->GetDiskIOService ().restart ();
+					tunnel->GetDiskIOService ().poll ();
+				}
+			};
+			drain ();
+			assert (std::filesystem::file_size (payload) == 4);
+			if (result == Result::Queued)
+			{
+				assert (concurrent && magnet->IsRemoved () && magnet->GetFullPath ().empty ());
+				assert (!tunnel->FindTorrent (hash) && !tunnel->m_RemovingTorrents.contains (hash));
+				continue;
+			}
+			assert (result == Result::Stale && tunnel->FindTorrentByID (id) == magnet);
+			assert (magnet->GetFullPath () == payload && magnet->GetInfo () == encoded);
+			assert (!magnet->ParseInfo (info) && magnet->GetFiles ().size () == 1);
+			const auto expired = tunnel->BuildControlSnapshot (ranked);
+			assert (expired && expired->page.stale && expired->torrents.empty ());
+			for (auto kind : { TorrentCommandKind::Remove, TorrentCommandKind::RemoveAll })
+			{
+				TorrentCommand command { kind, kind == TorrentCommandKind::Remove ? id : 0, true };
+				command.listRevision = ranked.revision;
+				const auto stale = tunnel->ExecuteControlCommandOnService (command);
+				assert (!stale.success && stale.stalePage);
+			}
+			assert (!magnet->IsRemoved () && tunnel->m_PendingRemovals.empty ());
+			const auto updated = tunnel->BuildControlSnapshot ({ });
+			assert (updated && updated->page.revision != ranked.revision && updated->torrents.size () == 1);
+			assert (updated->torrents.front ().id == id && updated->torrents.front ().name == "payload.bin");
+			TorrentCommand keep { TorrentCommandKind::Remove, id, false };
+			keep.listRevision = updated->page.revision;
+			assert (tunnel->ExecuteControlCommandOnService (keep).success);
+			drain ();
+			assert (!tunnel->FindTorrent (hash) && !tunnel->m_RemovingTorrents.contains (hash));
+			assert (std::filesystem::file_size (payload) == 4);
+		}
+	}
+
+	static void QueuedTransferOwnership ()
+	{
+		InitTempDir dir;
+		boost::asio::io_context service;
+		auto tunnel = MakeInitTunnel (service, "deferred", dir.path);
+		auto original = std::make_shared<Torrent> (Hash (40));
+		original->SetStopped (false);
+		RegisterTorrent (*tunnel, original, 1);
+		assert (tunnel->StopTorrent (1));
+		tunnel->StopAllTorrents ();
+		UnregisterTorrent (*tunnel, original, 1);
+		auto replacement = std::make_shared<Torrent> (Hash (40));
+		replacement->SetStopped (false);
+		RegisterTorrent (*tunnel, replacement, 1);
+		service.poll ();
+		assert (!original->IsStopped () && !replacement->IsStopped ());
+		assert (!tunnel->m_AdminState.at (Hash (40)).generation);
+
+		// Even a retained instance cannot inherit a previous run's start.
+		replacement->SetStopped (true);
+		assert (tunnel->StartTorrent (1));
+		tunnel->StartAllTorrents ();
+		++tunnel->m_TransferGeneration;
+		service.restart ();
+		service.poll ();
+		assert (replacement->IsStopped () && !tunnel->m_AdminState.at (Hash (40)).generation);
+		const std::weak_ptr<TorrentsTunnel> owner = tunnel;
+		assert (tunnel->ReannounceTorrent (1));
+		tunnel->ReannounceAllTorrents ();
+		tunnel.reset ();
+		assert (owner.expired ());
+		service.restart ();
+		service.poll ();
+	}
+
+	static void PayloadMappingReview ()
+	{
+		InitTempDir dir;
+		boost::asio::io_context service;
+		auto tunnel = MakeInitTunnel (service, "picker", dir.path);
+		auto drain = [&]
+		{
+			for (unsigned pass = 0; pass < 16; ++pass)
+			{
+				service.restart ();
+				service.poll ();
+				tunnel->GetDiskIOService ().restart ();
+				tunnel->GetDiskIOService ().poll ();
+			}
+		};
+		Torrent::InfoHash hash { };
+		assert (SHA1 (reinterpret_cast<const uint8_t *> ("keep"), 4, hash.data ()));
+		const auto source = Torrent::CreateV1 ("payload.bin", { { "", 4 } }, MIN_PIECE_LENGTH, { hash });
+		assert (source && source->IsValid ());
+		const auto path = dir.path / "payload.bin";
+		{
+			std::ofstream out (path, std::ios::binary);
+			out << "keep";
+			assert (out);
+		}
+		auto [torrent, initialId] = tunnel->AddTorrent (source->CreateTorrentFileContent ());
+		assert (torrent && initialId == 1);
+		assert (!tunnel->RemoveTorrent (initialId, true));
+		auto file = torrent->GetFiles ().front ();
+		drain ();
+		assert (file->GetFullFilePath () == path && torrent->GetPiece (0).IsVerified ());
+		const auto documents = std::make_shared<bool> (false);
+		TorrentGrant::Install (
+			[documents] (const std::string & name, const std::string &, bool selected)
+			{
+				assert (name == "picker" && !TorrentGrant::BeginChange ());
+				return selected == *documents;
+			},
+			[] (const std::string &, const std::string &) { assert (false); return false; });
+		auto storage = std::make_shared<AdmissionCountingStorage> ();
+		bool providerFault = false;
+		SetTorrentPayloadStorageFactory (
+			[&] (const std::string & name, const std::string & key) -> std::shared_ptr<TorrentPayloadStorage>
+			{
+				assert (name == "picker" && key == ToHexString (torrent->GetInfoHash ()));
+				if (providerFault) throw std::runtime_error ("provider unavailable");
+				return *documents ? storage : nullptr;
+			});
+		const auto revision = [&] { return tunnel->BuildControlSnapshot ({ PageSection::Detail, 1 })->listRevision; };
+		auto ticket = TorrentGrant::BeginChange ();
+		const auto original = revision ();
+		assert (ticket && TorrentGrant::Changing (ticket));
+		auto prepare = [&] { return tunnel->PreparePayloadMappingOnService (ticket, 1, original); };
+		torrent->SetStopped (false);
+		assert (!prepare ());
+		tunnel->m_StartupPolicy = { true, 0 };
+		tunnel->RestoreIntent (*torrent, false, true);
+		assert (torrent->IsStopped () && !prepare ());
+		assert (tunnel->ExecuteControlCommandOnService ({ TorrentCommandKind::Pause, 1 }).success);
+		assert (!prepare ()); // pause persistence still queued
+		drain ();
+		assert (!tunnel->PreparePayloadMappingOnService (ticket + 1, 1, original));
+		assert (!tunnel->PreparePayloadMappingOnService (ticket, 1, original + 1));
+		TorrentPeerIDTestAccess::SetCapacity (*torrent, true, true);
+		assert (!prepare ());
+		TorrentPeerIDTestAccess::SetCapacity (*torrent, false, true);
+		torrent->GetPiece (0).SetIsSaving (true);
+		assert (!prepare ());
+		torrent->GetPiece (0).SetIsSaving (false);
+		assert (prepare ());
+		const TorrentCommand resume { TorrentCommandKind::Resume, 1 };
+		const TorrentCommand recheck { TorrentCommandKind::Recheck, 1 };
+		assert (!tunnel->ExecuteControlCommandOnService (resume).success);
+		assert (!tunnel->ExecuteControlCommandOnService (recheck).success);
+		assert (TorrentGrant::EndChange (ticket) && !TorrentGrant::Changing (ticket));
+		// A canceled first selection leaves a confirmed private path.
+		assert (tunnel->ExecuteControlCommandOnService (recheck).success);
+		drain ();
+		assert (!file->HasPayloadStorage () && torrent->GetPiece (0).IsVerified ());
+		assert (TorrentPeerIDTestAccess::CapacityManaged (*torrent) && torrent->IsStopped ());
+
+		ticket = TorrentGrant::BeginChange ();
+		assert (ticket && !prepare ()); // a previous picker expired the original review
+		TorrentCommand removal { TorrentCommandKind::Remove, 1, true };
+		removal.listRevision = revision ();
+		assert (tunnel->PreparePayloadMappingOnService (ticket, 1, removal.listRevision));
+		*documents = true;
+		assert (TorrentGrant::EndChange (ticket));
+		assert (tunnel->ExecuteControlCommandOnService (removal).stalePage);
+		assert (!tunnel->RemoveTorrent (1, true));
+		assert (!tunnel->ExecuteControlCommandOnService (resume).success);
+		providerFault = true;
+		assert (tunnel->ExecuteControlCommandOnService (recheck).success);
+		drain ();
+		assert (!file->HasPayloadStorage () && !storage->opens);
+		assert (!tunnel->ExecuteControlCommandOnService (resume).success);
+		providerFault = false;
+		storage->ready = false;
+		assert (tunnel->ExecuteControlCommandOnService (recheck).success);
+		drain ();
+		assert (!file->HasPayloadStorage () && !storage->opens);
+		assert (!tunnel->ExecuteControlCommandOnService (resume).success);
+		storage->ready = true;
+		assert (tunnel->ExecuteControlCommandOnService (recheck).success);
+		assert (!tunnel->ExecuteControlCommandOnService (recheck).success);
+		tunnel->ResumeWithCapacity (torrent);
+		assert (torrent->IsStopped ());
+		drain ();
+		assert (file->HasFinalNameStorage () && !file->IsPart () && storage->opens == 1 && !storage->removes);
+		assert (!TorrentPeerIDTestAccess::CapacityManaged (*torrent) && !torrent->GetPiece (0).IsVerified ());
+		assert (torrent->Verification ().checked == 1 && torrent->Verification ().errors == 1);
+		assert (tunnel->ExecuteControlCommandOnService (resume).success && !torrent->IsStopped ());
+		assert (tunnel->ExecuteControlCommandOnService ({ TorrentCommandKind::Pause, 1 }).success);
+		drain ();
+		// A second document selection probes the new tree. Losing
+		// the mapping cannot silently return to the private file.
+		torrent->SetError (eTorrentErrorFilesystem);
+		ticket = TorrentGrant::BeginChange ();
+		assert (ticket && tunnel->PreparePayloadMappingOnService (ticket, 1, revision ()));
+		*documents = false;
+		assert (TorrentGrant::EndChange (ticket));
+		assert (tunnel->ExecuteControlCommandOnService (recheck).success);
+		drain ();
+		assert (!tunnel->ExecuteControlCommandOnService (resume).success && file->HasFinalNameStorage ());
+		assert (torrent->GetError () == eTorrentErrorFilesystem);
+		storage = std::make_shared<AdmissionCountingStorage> ();
+		ticket = TorrentGrant::BeginChange ();
+		assert (ticket && tunnel->PreparePayloadMappingOnService (ticket, 1, revision ()));
+		*documents = true;
+		assert (TorrentGrant::EndChange (ticket));
+		assert (tunnel->ExecuteControlCommandOnService (recheck).success);
+		drain ();
+		assert (storage->opens == 1 && !storage->removes && !torrent->GetPiece (0).IsVerified ());
+		assert (torrent->GetError () == eTorrentErrorNoError);
+		std::ifstream input (path, std::ios::binary);
+		std::string preserved;
+		assert ((input >> preserved) && preserved == "keep");
+		SetTorrentPayloadStorageFactory ({ });
+
+		// A paused magnet can select storage before it owns any files.
+		// Only the matching completion permits metadata discovery.
+		auto [magnet, id] = tunnel->AddMagnetState ({ Hash (41), "future", { }, true }, true);
+		assert (magnet && id > 1 && !magnet->IsValid () && magnet->IsStopped ());
+		ticket = TorrentGrant::BeginChange ();
+		assert (ticket && tunnel->PreparePayloadMappingOnService (ticket, id, revision ()));
+		const TorrentCommand start { TorrentCommandKind::Start, id };
+		assert (!tunnel->ExecuteControlCommandOnService (start).success && magnet->IsStopped ());
+		assert (TorrentGrant::EndChange (ticket));
+		assert (tunnel->ExecuteControlCommandOnService (start).success && !magnet->IsStopped ());
+		drain ();
+	}
+
+	static void RemovalAdmission ()
+	{
+		InitTempDir dir;
+		boost::asio::io_context service;
+		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+		auto tunnel = std::make_shared<TorrentsTunnel> ("removal", destination, dir.path.string (), "", false);
+		auto first = std::make_shared<Torrent> (Hash (1));
+		auto second = std::make_shared<Torrent> (Hash (2));
+		assert (tunnel->InsertTorrent (first).second && tunnel->InsertTorrent (second).second);
+		auto retired = std::make_shared<unsigned> (0);
+		TorrentGrant::Install ({ },
+			[retired] (const std::string & name, const std::string & hash)
+			{
+				assert (name == "removal" && !TorrentGrant::BeginChange ());
+				assert (hash == ToHexString (Hash (*retired + 1)));
+				++*retired;
+				return true;
+			});
+		const auto unchanged = [&]
+		{
+			assert (!first->IsRemoved () && !second->IsRemoved ());
+			assert (tunnel->FindTorrentByID (1) == first && tunnel->FindTorrentByID (2) == second);
+			assert (tunnel->m_PendingRemovals.empty () && tunnel->m_RemovingTorrents.empty ());
+			assert (tunnel->m_PathLeases.size () == 2 && !*retired);
+		};
+		const auto initial = tunnel->BuildControlSnapshot ({ });
+		assert (initial && initial->page.total == 2);
+		const auto beforePicker = tunnel->BuildControlSnapshot ({ PageSection::Detail, 1 });
+		assert (beforePicker && beforePicker->listRevision == initial->page.revision);
+		TorrentCommand command { TorrentCommandKind::RemoveAll, 0, true };
+		command.listRevision = initial->page.revision;
+
+		// Expired queued work must stay inert after the executor resumes.
+		const auto timeout = tunnel->ExecuteControlCommand (command, std::chrono::milliseconds (0));
+		assert (!timeout.success && !timeout.uncertain && timeout.message == "command timed out");
+		ControlPage abandonedPage { PageSection::List, 0, 0, 1 };
+		abandonedPage.order = "id";
+		assert (!tunnel->GetControlSnapshot (std::chrono::milliseconds (0), abandonedPage));
+		assert (service.poll () >= 2 && !tunnel->m_ListQueries);
+		unchanged ();
+
+		// A second reservation fails after the first was prepared. Neither
+		// an allocation fault nor a competing owner may publish a prefix.
+		FailRegistry (*tunnel, RegistryPoint::Removal, 1, [&] { tunnel->RemoveAllTorrents (true); });
+		unchanged ();
+		auto conflict = TorrentGrant::Removing ("removal", ToHexString (Hash (2)));
+		assert (conflict);
+		const auto rejected = tunnel->ExecuteControlCommandOnService (command);
+		assert (!rejected.success && !rejected.stalePage);
+		service.restart ();
+		boost::asio::post (service,
+			[&]
+			{
+				const int ids[] = { 1, 2 };
+				assert (!tunnel->RemoveTorrentsFromRpc (ids, false, true));
+			});
+		service.poll ();
+		unchanged ();
+		assert (command.listRevision == tunnel->m_ListRevision);
+		assert (TorrentGrant::Removing ("removal", ToHexString (Hash (1))));
+		conflict.reset ();
+
+		// Editing the storage mapping leaves the numeric IDs untouched.
+		// Invalidate both direct commands and each kind of list read.
+		auto change = TorrentGrant::BeginChange ();
+		assert (change && !TorrentGrant::EndChange (change + 1));
+		assert (!tunnel->RemoveTorrent (1, true));
+		// Looking up the original row under the change ticket must
+		// still see the captured revision. Only completion expires it.
+		const auto duringPicker = tunnel->BuildControlSnapshot ({ PageSection::Detail, 1 });
+		assert (duringPicker && duringPicker->listRevision == beforePicker->listRevision);
+		assert (TorrentGrant::EndChange (change));
+		const auto afterPicker = tunnel->BuildControlSnapshot ({ PageSection::Detail, 1 });
+		assert (afterPicker && afterPicker->listRevision != beforePicker->listRevision);
+		assert (tunnel->ExecuteControlCommandOnService (command).stalePage);
+		unchanged ();
+		ControlPage ranked { PageSection::List, 0, 0, 1 };
+		ranked.order = "id";
+		const auto ordered = tunnel->BuildControlSnapshot (ranked);
+		assert (ordered && ordered->page.cursor && ordered->page.revision != command.listRevision);
+		assert (ordered->listRevision == ordered->page.revision && ordered->listRevision == afterPicker->listRevision);
+		ranked.cursor = ordered->page.cursor;
+		ranked.revision = ordered->page.revision;
+		ranked.offset = 1;
+		change = TorrentGrant::BeginChange ();
+		assert (change && TorrentGrant::EndChange (change));
+		const auto expired = tunnel->BuildControlSnapshot (ranked);
+		assert (expired && expired->page.stale && expired->torrents.empty ());
+		change = TorrentGrant::BeginChange ();
+		assert (change && TorrentGrant::EndChange (change));
+		const auto updated = tunnel->BuildControlSnapshot ({ PageSection::List, 0, 1, 1, expired->page.revision });
+		assert (updated && updated->page.stale && !updated->page.offset && updated->page.total == 2);
+
+		// Hold an admitted command until its caller times out. It must
+		// report uncertainty and dispatch cleanup during this one turn.
+		command.kind = TorrentCommandKind::Remove;
+		command.torrentId = 1;
+		command.listRevision = updated->page.revision;
+		service.restart ();
+		{
+			std::promise<void> ready, release;
+			auto started = ready.get_future ();
+			static std::future<void> resume;
+			resume = release.get_future ();
+			tunnel->m_RegistryCheckpointForTesting = [] (RegistryPoint point)
+			{
+				if (point == RegistryPoint::Removal)
+					assert (resume.wait_for (std::chrono::seconds (10)) == std::future_status::ready);
+			};
+			auto work = boost::asio::make_work_guard (service);
+			std::jthread worker (
+				[&]
+				{
+					ready.set_value ();
+					service.run_one ();
+				});
+			assert (started.wait_for (std::chrono::seconds (5)) == std::future_status::ready);
+			const auto unknown = tunnel->ExecuteControlCommand (command, CONTROL_DEFAULT_TIMEOUT);
+			release.set_value ();
+			work.reset ();
+			worker.join ();
+			tunnel->m_RegistryCheckpointForTesting = nullptr;
+			assert (!unknown.success && unknown.uncertain && unknown.message == "command outcome unknown");
+		}
+		assert (tunnel->m_PendingRemovals.empty () && first->IsRemoved ());
+		assert (!*retired && !TorrentGrant::BeginChange ());
+		assert (tunnel->m_RemovingTorrents.contains (Hash (1)) && tunnel->m_PathLeases.contains (Hash (1)));
+		// An unresolved magnet retires its grant without a payload callback.
+		tunnel->GetDiskIOService ().poll ();
+		assert (*retired == 1 && !tunnel->m_RemovingTorrents.contains (Hash (1)));
+		assert (!tunnel->m_PathLeases.contains (Hash (1)));
+
+		// A native caller revokes immediately, then shutdown overtakes
+		// the service wake. Join real disk work before observing retirement.
+		assert (tunnel->RemoveTorrent (2, false) && second->IsRemoved ());
+		assert (tunnel->m_PendingRemovals.size () == 1 && !TorrentGrant::BeginChange ());
+		service.stop ();
+		tunnel->m_DiskIOService.Start ();
+		tunnel->Stop ();
+		assert (tunnel->IsStopComplete () && *retired == 2);
+		assert (tunnel->m_PendingRemovals.empty () && tunnel->m_RemovingTorrents.empty ());
+		assert (tunnel->m_PathLeases.empty ());
+		service.restart ();
+		service.poll ();
+		assert (*retired == 2 && !tunnel->RemoveTorrent (2, false));
+		change = TorrentGrant::BeginChange ();
+		assert (change && TorrentGrant::EndChange (change));
+		assert (!tunnel->ControlGeneration ());
+
+		// An abandoned disk queue cannot retain its own executor through
+		// the tunnel. Losing that queue abandons the transient grant only.
+		auto abandoned = std::make_shared<TorrentsTunnel> ("removal", destination, dir.path.string (), "", false);
+		assert (abandoned->InsertTorrent (std::make_shared<Torrent> (Hash (3))).second);
+		assert (abandoned->RemoveTorrent (1, true));
+		service.restart ();
+		service.poll ();
+		assert (abandoned->m_PendingRemovals.empty () && !TorrentGrant::BeginChange ());
+		std::weak_ptr<TorrentsTunnel> released = abandoned;
+		abandoned.reset ();
+		assert (released.expired () && *retired == 2);
+		change = TorrentGrant::BeginChange ();
+		assert (change && TorrentGrant::EndChange (change));
+
+		// With no disk worker, stop cannot drain a posted deletion. The
+		// old handler must stay inert even if the same context runs later.
+		auto stopped = std::make_shared<TorrentsTunnel> ("removal", destination, dir.path.string (), "", false);
+		const auto hash = Hash (3);
+		assert (stopped->InsertTorrent (std::make_shared<Torrent> (hash)).second);
+		assert (stopped->RemoveTorrent (1, true));
+		service.restart ();
+		service.poll ();
+		assert (stopped->m_PendingRemovals.empty () && !TorrentGrant::BeginChange ());
+		service.stop ();
+		stopped->Stop ();
+		assert (stopped->IsStopComplete () && !stopped->m_RemovingTorrents.at (hash));
+		assert (stopped->m_PathLeases.contains (hash));
+		change = TorrentGrant::BeginChange ();
+		assert (change && TorrentGrant::EndChange (change));
+		const auto state = dir.path / ".openi2pd-state" / (ToHexString (hash) + ".magnet");
+		std::filesystem::create_directories (state.parent_path ());
+		{
+			std::ofstream out (state, std::ios::binary);
+			out << "keep";
+			assert (out);
+		}
+		stopped->GetDiskIOService ().restart ();
+		assert (stopped->GetDiskIOService ().poll () > 0);
+		assert (std::filesystem::file_size (state) == 4 && *retired == 2);
+		assert (!stopped->m_RemovingTorrents.at (hash) && stopped->m_PathLeases.contains (hash));
+	}
+
 	static void StartupRecoveryFailure ()
 	{
 		boost::asio::io_context service;
@@ -2606,6 +3128,19 @@ struct TorrentAdmissionTestAccess
 		{
 			assert (tunnel->m_PieceScratch == plannedScratch);
 			assert (torrent->GetPiece (0).HasScratch ());
+			torrent->GetPiece (0).SetScratch ({ });
+			assert (!torrent->GetPiece (0).HasScratch () && tunnel->m_PieceScratch == plannedScratch);
+			// A paused partial download can still own a private slot.
+			// Recheck discards the claim before switching to documents.
+			auto partial = Torrent::CreateV1 ("partial", { { "", large } }, large, { Hash (27) });
+			assert (partial && partial->GetNumPieces () == 1);
+			auto & piece = partial->GetPiece (0);
+			piece.SetScratch (plannedScratch);
+			assert (piece.HasScratch () && piece.AcquireBlockRequest ());
+			partial->SetStopped (true);
+			partial->RequestLocalVerification (true, true);
+			piece.SetScratch ({ });
+			assert (piece.IsVerificationPending () && !piece.HasScratch ());
 		}
 		else
 		{
@@ -2912,4 +3447,8 @@ int main ()
 	i2p::torrents::TorrentAdmissionTestAccess::CreationWebSeedAdmission ();
 	i2p::torrents::TorrentAdmissionTestAccess::LayeredLimits ();
 	i2p::torrents::TorrentAdmissionTestAccess::PaddingFiles ();
+	i2p::torrents::TorrentAdmissionTestAccess::MagnetRemovalReview ();
+	i2p::torrents::TorrentAdmissionTestAccess::QueuedTransferOwnership ();
+	i2p::torrents::TorrentAdmissionTestAccess::PayloadMappingReview ();
+	i2p::torrents::TorrentAdmissionTestAccess::RemovalAdmission ();
 }

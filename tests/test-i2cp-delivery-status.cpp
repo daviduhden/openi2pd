@@ -30,6 +30,7 @@
 #include "ClientContext.h"
 #include "Config.h"
 #include "Crypto.h"
+#include "CryptoKey.h"
 #include "Destination.h"
 #include "ECIESX25519AEADRatchetSession.h"
 #include "Garlic.h"
@@ -39,6 +40,7 @@
 #include "LeaseSet.h"
 #include "Log.h"
 #include "RouterContext.h"
+#include "SecureBytes.h"
 #include "Timestamp.h"
 #include "Transports.h"
 #include "Tunnel.h"
@@ -72,10 +74,54 @@ namespace garlic
 	// Existing test access name is already a friend of the ratchet session.
 	struct RatchetSessionKeyTestAccess
 	{
+		static void Expire (ReceiveRatchetTagSet & tagset)
+		{
+			tagset.m_ExpirationTimestamp.store (1, std::memory_order_release);
+		}
+
 		static size_t DeliveryAckCount (const ECIESX25519AEADRatchetSession & session)
 		{
 			std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
 			return session.m_DeliveryAcks.size ();
+		}
+	};
+	struct RatchetTagPublicationTestAccess
+	{
+		static void ExpireReplyTag (GarlicDestination & destination, uint64_t tag)
+		{
+			std::lock_guard lock (destination.m_TagsMutex);
+			RatchetSessionKeyTestAccess::Expire (*destination.m_ECIESx25519Tags.at (tag).tagset);
+		}
+
+		static void ExpireReplyTag (GarlicDestination & destination, const SessionTag & tag)
+		{
+			std::lock_guard lock (destination.m_TagsMutex);
+			auto node = destination.m_Tags.extract (tag);
+			assert (!node.empty ());
+			node.key ().creationTime = 1;
+			destination.m_Tags.insert (std::move (node));
+		}
+
+		static void ExpireAnnouncement (ElGamalAESSession & session, uint32_t token)
+		{
+			std::lock_guard lock (session.m_StateMutex);
+			session.m_UnconfirmedTagsMsgs.at (token)->tagsCreationTime
+				= static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ()) - OUTGOING_TAGS_CONFIRMATION_TIMEOUT;
+		}
+
+		static void RejectAESBlock (ElGamalAESSession & session, std::shared_ptr<const I2NPMessage> message,
+			GarlicDeliveryOptions options)
+		{
+			std::lock_guard lock (session.m_StateMutex);
+			ElGamalAESSession::PreparedPayload prepared;
+			std::array<uint8_t, 4096> buf { };
+			// A null IV makes the checked CBC operation fail after the
+			// reply clove and the tag announcement have been prepared.
+			assert (!session.CreateAESBlock (buf.data (), buf.size (), nullptr, std::move (message), options, prepared));
+			assert (prepared.statusClove && prepared.tags && prepared.msgID);
+			assert (!session.m_UnconfirmedTagsMsgs.contains (prepared.msgID));
+			assert (prepared.owner && !prepared.owner->HasDeliveryStatusToken (prepared.msgID));
+			assert (!prepared.owner->GetNumIncomingTags ());
 		}
 	};
 } // namespace garlic
@@ -85,6 +131,22 @@ namespace client
 	struct LeaseSetLookupTestAccess
 	{
 		static auto Pin (I2CPSession & session) { return session.PinDestination (); }
+
+		static void BindPublisher (I2CPSession & session, const std::shared_ptr<I2CPDestination> & destination)
+		{
+			destination->StartPublishing ();
+			std::lock_guard lock (session.m_DestinationMutex);
+			session.m_Destination = destination;
+		}
+
+		static auto Installed (const I2CPDestination & destination) { return destination.GetInstalledLeaseSet (); }
+		static void ReplacePublisher (I2CPDestination & destination)
+		{
+			destination.StopPublishing ();
+			destination.StartPublishing ();
+		}
+
+		static void RetirePublisher (I2CPSession & session) { session.TerminateInOwnerThread (); }
 
 		static void InstallLocalLeaseSet (I2CPDestination & destination)
 		{
@@ -104,11 +166,19 @@ namespace client
 			destination.SetLeaseSet (leaseSet);
 		}
 
-		static void SetRoutingSession (I2CPSession & owner, const data::IdentHash & key,
+		static void InstallRecord (I2CPDestination & destination, const std::shared_ptr<data::LeaseSet> & record)
+		{
+			std::lock_guard lock (destination.m_RemoteLeaseSetsMutex);
+			destination.InstallRemoteLeaseSetLocked (record->GetIdentHash (), record, { });
+		}
+
+		static void SetRoutingSession (I2CPSession & owner, const std::shared_ptr<data::LeaseSet> & record,
 			std::shared_ptr<i2p::garlic::GarlicRoutingSession> session)
 		{
-			std::lock_guard lock (owner.m_RoutingSessionsMutex);
-			owner.m_RoutingSessions[key] = std::move (session);
+			auto destination = owner.PinDestination ();
+			assert (destination);
+			InstallRecord (*destination, record);
+			owner.AddRoutingSession (record, std::move (session));
 		}
 
 		static void ClearRoutingSessions (I2CPSession & owner)
@@ -120,6 +190,44 @@ namespace client
 
 	struct I2CPDeliveryTestAccess
 	{
+		static void SetReceipt (I2CPDestination & destination, uint64_t generation, bool expired = false)
+		{
+			std::lock_guard lock (destination.m_LeaseSetRequestMutex);
+			destination.m_NextLeaseSetRequestGeneration = generation;
+			auto & receipt = destination.m_PendingLeaseSetRequest.emplace ();
+			receipt.generation = generation;
+			receipt.deadline = std::chrono::steady_clock::now ();
+			if (!expired) receipt.deadline += std::chrono::seconds (60);
+		}
+
+		static void ExpireDelivery (I2CPDestination & destination, uint32_t token)
+		{
+			std::lock_guard lock (destination.m_DeliveryMutex);
+			destination.m_PendingDeliveries.at (token).deadline = I2CPSendPolicy::Clock::now ();
+		}
+
+		static void CompleteBlinded (I2CPDestination & destination, const std::shared_ptr<data::LeaseSet> & record,
+			uint32_t nonce, uint32_t token)
+		{
+			const auto key = record->GetIdentHash ();
+			auto completion = destination.MakeSendCompletion (nullptr, key, nonce, { }, token, key);
+			completion.complete (record);
+			completion.onNoTunnels ();
+		}
+
+		static auto CachedCompletion (I2CPDestination & destination, const data::IdentHash & peer, uint32_t token)
+		{
+			return destination.MakeSendCompletion (nullptr, peer, 106, { }, token, std::nullopt, true);
+		}
+
+		static I2CPMessageStatus SendCached (I2CPDestination & destination,
+			const std::shared_ptr<i2p::garlic::GarlicRoutingSession> & session,
+			const std::shared_ptr<const data::LeaseSet> & record)
+		{
+			const uint8_t payload = 0x31;
+			return destination.SendMsgTracked (&payload, 1, session, { }, 0, record, record->GetIdentHash ());
+		}
+
 		static std::optional<I2CPMessageStatus> CheckRemote (
 			I2CPDestination & destination, const i2p::data::LeaseSet & leaseSet, const i2p::data::IdentHash & expected)
 		{
@@ -275,14 +383,31 @@ public:
 	std::shared_ptr<i2p::I2NPMessage> WrapSingleMessage (
 		std::shared_ptr<const i2p::I2NPMessage> msg, i2p::garlic::GarlicDeliveryOptions options) override
 	{
-		std::lock_guard lock (m_Mutex);
-		++m_Wrapped;
-		m_Tokens.push_back (options.deliveryToken);
+		std::function<void ()> action;
+		{
+			std::lock_guard lock (m_Mutex);
+			++m_Wrapped;
+			m_Tokens.push_back (options.deliveryToken);
+			action = std::exchange (m_OnWrap, { });
+		}
 		assert (msg);
+		if (action) action ();
 		return i2p::NewI2NPMessage ();
 	}
 
+	void OnNextWrap (std::function<void ()> action)
+	{
+		std::lock_guard lock (m_Mutex);
+		m_OnWrap = std::move (action);
+	}
+
 	bool IsReadyToSend () const override { return true; }
+	void RecordSubmission (uint32_t token, uint64_t time = i2p::util::GetMillisecondsSinceEpoch ())
+	{
+		SetLeaseSetUpdateStatus (eLeaseSetSubmitted);
+		SetLeaseSetUpdateMsgID (token);
+		SetLeaseSetSubmissionTime (time);
+	}
 
 	std::vector<uint32_t> Tokens () const
 	{
@@ -298,6 +423,7 @@ public:
 private:
 	mutable std::mutex m_Mutex;
 	std::vector<uint32_t> m_Tokens;
+	std::function<void ()> m_OnWrap;
 	size_t m_Wrapped = 0;
 };
 
@@ -309,7 +435,45 @@ std::shared_ptr<i2p::garlic::GarlicRoutingPath> MakeCapturePath (std::shared_ptr
 	lease->endDate = i2p::util::GetMillisecondsSinceEpoch () + 60 * 1000;
 	lease->isUpdated = false;
 	return std::make_shared<i2p::garlic::GarlicRoutingPath> (
-		i2p::garlic::GarlicRoutingPath { tunnel, lease, 10000, 0 });
+		i2p::garlic::GarlicRoutingPath { tunnel, lease, 10000, 0, lease->endDate });
+}
+
+void TestSharedPathLifetime ()
+{
+	auto outbound = std::make_shared<CaptureOutboundTunnel> ();
+	auto candidate = MakeCapturePath (outbound);
+	CaptureRoutingSession session (nullptr, candidate);
+	const auto first = session.GetSharedRoutingPath ();
+	assert (first && first->IsCurrent () && first->leaseSetExpiry == candidate->leaseSetExpiry);
+	candidate->outboundTunnel.reset ();
+	assert (first->outboundTunnel == outbound && session.GetSharedRoutingPath () == first);
+	session.RecordSubmission (1, 1);
+	const auto second = session.SetSharedRoutingPath (MakeCapturePath (outbound));
+	assert (second && second != first);
+	session.CleanupUnconfirmedLeaseSet (i2p::util::GetSecondsSinceEpoch ());
+	assert (session.IsLeaseSetUpdated () && !session.MessageConfirmed (1));
+	assert (session.GetSharedRoutingPath () == second);
+	assert (!session.ClearSharedRoutingPath (nullptr));
+	assert (!session.ClearSharedRoutingPath (first));
+	session.TouchSharedRoutingPath (first);
+	assert (session.GetSharedRoutingPath () == second);
+	assert (session.ClearSharedRoutingPath (second) && !session.GetSharedRoutingPath ());
+	assert (!session.ClearSharedRoutingPath (second));
+	const auto third = session.SetSharedRoutingPath (MakeCapturePath (outbound));
+	assert (third);
+	session.RecordSubmission (2);
+	session.SetLeaseSetUpdated ();
+	assert (!session.MessageConfirmed (2) && session.IsLeaseSetUpdated ());
+	session.RecordSubmission (3, 1);
+	// A still-live individual lease cannot extend its signed record.
+	auto expiredPath = MakeCapturePath (outbound);
+	expiredPath->leaseSetExpiry = i2p::util::GetMillisecondsSinceEpoch ();
+	assert (!session.SetSharedRoutingPath (expiredPath));
+	assert (session.GetSharedRoutingPath () == third);
+	assert (!session.MessageConfirmed (3) && session.IsLeaseSetUpdated ());
+	assert (!session.GetSharedRoutingPath () && !session.HasSharedRoutingPath ());
+	session.TouchSharedRoutingPath (second);
+	assert (!session.GetSharedRoutingPath ());
 }
 
 void InstallListener (I2CPDestination & destination)
@@ -325,14 +489,15 @@ void InstallListener (I2CPDestination & destination)
 }
 
 // ElGamal routing destination backed by a signed LS1 with a live lease.
-std::vector<uint8_t> BuildLeaseSet1 (const PrivateKeys & keys, uint64_t leaseEnd)
+std::vector<uint8_t> BuildLeaseSet1 (
+	const PrivateKeys & keys, uint64_t leaseEnd, const uint8_t * encryptionKey = nullptr)
 {
 	std::vector<uint8_t> buffer;
 	std::array<uint8_t, 1024> identity { };
 	const auto identityLen = keys.GetPublic ()->ToBuffer (identity.data (), identity.size ());
 	assert (identityLen);
 	buffer.insert (buffer.end (), identity.data (), identity.data () + identityLen);
-	const uint8_t * encryptionKey = keys.GetPublic ()->GetEncryptionPublicKey ();
+	if (!encryptionKey) encryptionKey = keys.GetPublic ()->GetEncryptionPublicKey ();
 	assert (encryptionKey);
 	buffer.insert (buffer.end (), encryptionKey, encryptionKey + 256);
 	buffer.resize (buffer.size () + keys.GetPublic ()->GetSigningPublicKeyLen (), 0);
@@ -348,6 +513,30 @@ std::vector<uint8_t> BuildLeaseSet1 (const PrivateKeys & keys, uint64_t leaseEnd
 	assert (keys.Sign (buffer.data (), static_cast<int> (buffer.size ()), signature.data ()));
 	buffer.insert (buffer.end (), signature.begin (), signature.end ());
 	return buffer;
+}
+
+std::shared_ptr<CaptureRoutingSession> InstallCaptureSession (I2CPSession & owner, I2CPDestination & destination,
+	const PrivateKeys & remote, const IdentHash & key, const std::shared_ptr<CaptureOutboundTunnel> & outbound)
+{
+	auto bytes = BuildLeaseSet1 (remote, i2p::util::GetMillisecondsSinceEpoch () + 300000);
+	auto record = std::make_shared<LeaseSet> (bytes.data (), bytes.size (), true);
+	assert (record->IsValid () && record->GetIdentHash () == key);
+	auto leases = record->GetNonExpiredLeases ();
+	assert (leases.size () == 1);
+	auto path = MakeCapturePath (outbound);
+	path->remoteLease = leases.front ();
+	path->leaseSetExpiry = record->GetExpirationTime ();
+	auto routing = std::make_shared<CaptureRoutingSession> (&destination, path);
+	auto snapshot = routing->GetSharedRoutingPath ();
+	assert (snapshot && snapshot->MatchesLeaseSet (*record));
+	++path->leaseSetExpiry;
+	snapshot = routing->SetSharedRoutingPath (path);
+	assert (snapshot && !snapshot->MatchesLeaseSet (*record));
+	--path->leaseSetExpiry;
+	snapshot = routing->SetSharedRoutingPath (path);
+	assert (snapshot && snapshot->MatchesLeaseSet (*record));
+	LeaseSetLookupTestAccess::SetRoutingSession (owner, record, routing);
+	return routing;
 }
 
 class ElGamalOwner final : public i2p::garlic::GarlicDestination
@@ -370,6 +559,11 @@ public:
 	std::shared_ptr<const IdentityEx> GetIdentity () const override { return m_Identity; }
 	std::shared_ptr<const LocalLeaseSet> GetLeaseSet () override { return nullptr; }
 	std::shared_ptr<i2p::tunnel::TunnelPool> GetTunnelPool () const override { return m_Pool; }
+	bool SubmitSessionKey (const uint8_t * key, const uint8_t * tag) override
+	{
+		return !refuseReplyKey && GarlicDestination::SubmitSessionKey (key, tag);
+	}
+	bool refuseReplyKey = false;
 
 	void HandleDeliveryStatusAcknowledgement (uint32_t token) override
 	{
@@ -453,7 +647,11 @@ public:
 	}
 
 protected:
-	void HandleI2NPMessage (const uint8_t *, size_t) override { }
+	void HandleI2NPMessage (const uint8_t *, size_t) override
+	{
+		std::lock_guard lock (m_Mutex);
+		++m_Received;
+	}
 	bool HandleCloveI2NPMessage (
 		i2p::I2NPMessageType, const uint8_t *, size_t, uint32_t, i2p::garlic::ECIESX25519AEADRatchetSession *) override
 	{
@@ -607,9 +805,6 @@ void TestEnumAndImmediateChecks ()
 	expired = makeRequest (5000, 0, 4);
 	assert (ParseI2CPSendMessage (expired.data (), expired.size (), true, request));
 	assert (CheckI2CPSendMessage (request, 0x0102, true, 5000) == I2CPSendMessageCheck::Ok);
-
-	// BuildLeaseSet1 is declared below and exercised in the remote
-	// classification test.
 }
 
 void TestReliabilityNoneAndNonceZero ()
@@ -646,6 +841,155 @@ void TestReliabilityNoneAndNonceZero ()
 	server.Stop ();
 }
 
+void CheckLeaseSetPublicationAdmission (bool requireEncrypted, bool requireAuth)
+{
+	// Drive the control connection and the destination separately. The
+	// test can expire or replace a receipt between parsing and dispatch
+	// without relying on the scheduler or waiting for the real timer.
+	boost::asio::io_context service;
+	auto work = boost::asio::make_work_guard (service);
+	I2CPServer server ("127.0.0.1", 0, false);
+	auto socket = std::make_shared<Socket> (server.GetService ());
+	auto session = std::make_shared<I2CPSession> (server, socket);
+	assert (server.InsertSession (session, 17));
+	auto keys = MakeKeys ();
+	AuthPublicKey client;
+	client.Fill (0x51);
+	i2p::util::Mapping params;
+	if (requireEncrypted) assert (params.Insert (I2CP_PARAM_LEASESET_TYPE, "5"));
+	if (requireAuth)
+	{
+		assert (params.Insert (I2CP_PARAM_LEASESET_AUTH_TYPE, "2"));
+		assert (params.Insert (I2CP_PARAM_LEASESET_PRIV_KEY, client.ToBase64 ()));
+	}
+	auto destination = std::make_shared<I2CPDestination> (service, session, keys.GetPublic (), false, false, params);
+	LeaseSetLookupTestAccess::BindPublisher (*session, destination);
+	auto installed = [&] { return LeaseSetLookupTestAccess::Installed (*destination); };
+	const auto expiry = i2p::util::GetMillisecondsSinceEpoch () + 300000;
+	auto baseline = BuildLeaseSet1 (keys, expiry);
+	destination->LeaseSetCreated (baseline.data (), baseline.size (), expiry);
+	assert (!installed () && service.poll_one () == (requireEncrypted ? 0u : 1u));
+	auto original = installed ();
+	if (requireEncrypted)
+		assert (!original);
+	else
+		assert (original && original->GetExpirationTime () == expiry && service.poll_one () == 0);
+
+	const auto type = CRYPTO_KEY_TYPE_ECIES_X25519_AEAD;
+	auto advertised = std::make_shared<i2p::crypto::LocalEncryptionKey> (type);
+	auto other = std::make_shared<i2p::crypto::LocalEncryptionKey> (type);
+	assert (advertised->GenerateKeys () && other->GenerateKeys ());
+	auto inbound = std::make_shared<i2p::tunnel::ZeroHopsInboundTunnel> ();
+	inbound->SetState (i2p::tunnel::eTunnelStateEstablished);
+	auto inner = std::make_shared<LocalLeaseSet2> (NETDB_STORE_TYPE_STANDARD_LEASESET2, keys,
+		LocalLeaseSet2::EncryptionKeys { advertised },
+		std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> { inbound }, false,
+		i2p::util::GetSecondsSinceEpoch (), true);
+	assert (inner->GetBuffer () && !inner->IsExpired ());
+	auto clients = std::make_shared<std::vector<AuthPublicKey>> (1, client);
+	LocalEncryptedLeaseSet2 outer (inner, keys,
+		requireAuth ? ENCRYPTED_LEASESET_AUTH_TYPE_PSK : ENCRYPTED_LEASESET_AUTH_TYPE_NONE, clients);
+	assert (outer.GetBuffer () && outer.GetBufferLen ());
+	assert (destination->ValidateEncryptedLeaseSet2 (outer.GetBuffer (), outer.GetBufferLen ()));
+	if (requireAuth)
+	{
+		// The same client key participates in distinct PSK and DH
+		// envelopes. Only the requested mode can admit the publication.
+		LocalEncryptedLeaseSet2 unrestricted (inner, keys);
+		assert (unrestricted.GetBuffer ());
+		assert (!destination->ValidateEncryptedLeaseSet2 (
+			unrestricted.GetBuffer (), unrestricted.GetBufferLen ()));
+		i2p::crypto::X25519Keys dh (client.data (), nullptr);
+		assert (dh.HasPrivateKey ());
+		auto publicKeys = std::make_shared<std::vector<AuthPublicKey>> ();
+		publicKeys->emplace_back (dh.GetPublicKey ());
+		LocalEncryptedLeaseSet2 restricted (inner, keys, ENCRYPTED_LEASESET_AUTH_TYPE_DH, publicKeys);
+		assert (restricted.GetBuffer ());
+		assert (!destination->ValidateEncryptedLeaseSet2 (restricted.GetBuffer (), restricted.GetBufferLen ()));
+		i2p::util::Mapping dhParams { { I2CP_PARAM_LEASESET_TYPE, "5" },
+			{ I2CP_PARAM_LEASESET_AUTH_TYPE, "1" }, { I2CP_PARAM_LEASESET_PRIV_KEY, client.ToBase64 () } };
+		auto peer = std::make_shared<I2CPDestination> (service, session, keys.GetPublic (), false, false, dhParams);
+		assert (peer->ValidateEncryptedLeaseSet2 (restricted.GetBuffer (), restricted.GetBufferLen ()));
+		assert (!peer->ValidateEncryptedLeaseSet2 (outer.GetBuffer (), outer.GetBufferLen ()));
+		clients->front ().Fill (0x84);
+		LocalEncryptedLeaseSet2 wrong (inner, keys, ENCRYPTED_LEASESET_AUTH_TYPE_PSK, clients);
+		assert (wrong.GetBuffer ());
+		assert (!destination->ValidateEncryptedLeaseSet2 (wrong.GetBuffer (), wrong.GetBufferLen ()));
+	}
+	if (requireEncrypted)
+	{
+		destination->LeaseSet2Created (inner->GetStoreType (), inner->GetBuffer (), inner->GetBufferLen (), expiry);
+		assert (!service.poll_one () && !installed ());
+	}
+	auto submit = [&] (const i2p::SecureBytes * key)
+	{
+		const auto end = 3 + outer.GetBufferLen ();
+		i2p::SecureBytes frame (end + 1 + (key ? 4 + key->size () : 0));
+		htobe16buf (frame.data (), session->GetSessionID ());
+		frame[2] = NETDB_STORE_TYPE_ENCRYPTED_LEASESET2;
+		memcpy (frame.data () + 3, outer.GetBuffer (), outer.GetBufferLen ());
+		frame[end] = key ? 1 : 0;
+		if (key)
+		{
+			htobe16buf (frame.data () + end + 1, type);
+			htobe16buf (frame.data () + end + 3, static_cast<uint16_t> (key->size ()));
+			memcpy (frame.data () + end + 5, key->data (), key->size ());
+		}
+		session->CreateLeaseSet2MessageHandler (frame.data (), frame.size ());
+	};
+	auto unchanged = [&]
+	{
+		assert (installed () == original && !destination->SupportsEncryptionType (type));
+	};
+	I2CPDeliveryTestAccess::SetReceipt (*destination, 1);
+	submit (nullptr);
+	submit (&other->priv);
+	assert (!service.poll_one ());
+	unchanged ();
+
+	submit (&advertised->priv);
+	unchanged ();
+	I2CPDeliveryTestAccess::SetReceipt (*destination, 1, true);
+	assert (service.poll_one () == 1);
+	unchanged ();
+	submit (&advertised->priv);
+	assert (!service.poll_one ());
+	unchanged ();
+	I2CPDeliveryTestAccess::SetReceipt (*destination, 2);
+	submit (&advertised->priv);
+	I2CPDeliveryTestAccess::SetReceipt (*destination, 3);
+	assert (service.poll_one () == 1);
+	unchanged ();
+	submit (&advertised->priv);
+	LeaseSetLookupTestAccess::ReplacePublisher (*destination);
+	assert (service.poll_one () == 1);
+	unchanged ();
+	submit (&advertised->priv);
+	assert (service.poll_one () == 1 && !service.poll_one ());
+	const auto published = installed ();
+	assert (published && published != original && published->GetInnerLeaseSet ());
+	const auto * active = destination->GetEncryptionPublicKey (type);
+	assert (active && !memcmp (active, advertised->pub.data (), advertised->pub.size ()));
+	std::array<uint8_t, 514> input { };
+	memcpy (input.data (), other->pub.data (), other->pub.size ());
+	std::array<uint8_t, 222> output;
+	output.fill (0x4f);
+	const auto prior = output;
+	assert (!destination->Decrypt (input.data (), output.data (), CRYPTO_KEY_TYPE_ELGAMAL));
+	assert (output == prior);
+	submit (&advertised->priv);
+	assert (!service.poll_one () && installed () == published);
+	LeaseSetLookupTestAccess::RetirePublisher (*session);
+	assert (!server.FindSessionByID (17));
+}
+
+void TestLeaseSetPublicationAdmission ()
+{
+	CheckLeaseSetPublicationAdmission (false, false);
+	CheckLeaseSetPublicationAdmission (true, false);
+	CheckLeaseSetPublicationAdmission (true, true);
+}
+
 void TestPendingStateAndTimeout ()
 {
 	boost::asio::io_context clients;
@@ -670,6 +1014,8 @@ void TestPendingStateAndTimeout ()
 	I2CPMessageStatus failure = eI2CPMessageStatusGuaranteedFailure;
 	assert (destination->BeginDelivery (100, policy, token, failure));
 	assert (token != 0 && destination->GetPendingDeliveryCount () == 1);
+	destination->HandleDeliveryStatusAcknowledgement (token);
+	assert (destination->GetPendingDeliveryCount () == 1);
 	session->SendMessageStatusMessage (100, eI2CPMessageStatusAccepted);
 	assert (destination->MarkDeliverySent (token));
 	ReadStatusFrame (socket, id, 100, eI2CPMessageStatusAccepted);
@@ -711,6 +1057,19 @@ void TestPendingStateAndTimeout ()
 	ReadStatusFrame (socket, id, 102, eI2CPMessageStatusBestEffortFailure);
 	destination->HandleDeliveryStatusAcknowledgement (timeoutToken);
 	Barrier (socket);
+
+	// Expiration wins even when the ACK beats the timer callback.
+	for (const bool sent : { false, true })
+	{
+		const uint32_t nonce = sent ? 103 : 104;
+		assert (destination->BeginDelivery (nonce, policy, token, failure));
+		if (sent) assert (destination->MarkDeliverySent (token));
+		I2CPDeliveryTestAccess::ExpireDelivery (*destination, token);
+		destination->HandleDeliveryStatusAcknowledgement (token);
+		ReadStatusFrame (socket, id, nonce,
+			sent ? eI2CPMessageStatusBestEffortFailure : eI2CPMessageStatusSendFailureExpired);
+		assert (!destination->GetPendingDeliveryCount ());
+	}
 
 	// Overflow and duplicate active nonce refusal are typed and bounded.
 	std::vector<uint32_t> tokens;
@@ -842,9 +1201,7 @@ void TestReliabilityNoneAndAckE2E ()
 	std::vector<uint8_t> remoteBytes (remote.GetPublic ()->GetFullLen ());
 	assert (remote.GetPublic ()->ToBuffer (remoteBytes.data (), remoteBytes.size ()) == remoteBytes.size ());
 	const auto remoteIdent = GetI2CPRoutingSessionKey (remoteBytes.data (), remoteBytes.size ());
-	auto routingSession
-		= std::make_shared<CaptureRoutingSession> (destination.get (), MakeCapturePath (outboundCapture));
-	LeaseSetLookupTestAccess::SetRoutingSession (*session, remoteIdent, routingSession);
+	auto routingSession = InstallCaptureSession (*session, *destination, remote, remoteIdent, outboundCapture);
 
 	// reliability=none suppresses all statuses but still queues the
 	// payload with no forced I2CP acknowledgement token.
@@ -878,8 +1235,7 @@ void TestAcceptedOnlyAckAndLocalDelivery ()
 	std::vector<uint8_t> remoteBytes (remote.GetPublic ()->GetFullLen ());
 	assert (remote.GetPublic ()->ToBuffer (remoteBytes.data (), remoteBytes.size ()) == remoteBytes.size ());
 	const auto remoteIdent = GetI2CPRoutingSessionKey (remoteBytes.data (), remoteBytes.size ());
-	auto routing = std::make_shared<CaptureRoutingSession> (destination.get (), MakeCapturePath (outboundCapture));
-	LeaseSetLookupTestAccess::SetRoutingSession (*session, remoteIdent, routing);
+	auto routing = InstallCaptureSession (*session, *destination, remote, remoteIdent, outboundCapture);
 
 	// Two concurrent sends: Accepted only, then each matching ACK emits
 	// exactly one GuaranteedSuccess even when duplicated/reordered.
@@ -984,9 +1340,21 @@ void TestElGamalAcknowledgementCorrelation ()
 	const uint32_t token2 = 0x33334444;
 	i2p::garlic::GarlicDeliveryOptions first;
 	first.deliveryToken = token1;
+	using i2p::garlic::RatchetTagPublicationTestAccess;
+	RatchetTagPublicationTestAccess::RejectAESBlock (*session, DataMessage (0x10), first);
+	RatchetTagPublicationTestAccess::RejectAESBlock (*session, DataMessage (0x10), {});
+	owner->refuseReplyKey = true;
+	assert (!session->WrapSingleMessage (DataMessage (0x10), first));
+	assert (!owner->HasDeliveryStatusToken (token1) && !owner->GetNumIncomingTags ());
+	owner->refuseReplyKey = false;
 	auto m1 = session->WrapSingleMessage (DataMessage (0x11), first);
 	assert (m1);
 	assert (owner->HasDeliveryStatusToken (token1));
+	assert (!session->WrapSingleMessage (DataMessage (0x11), first));
+	auto contender = std::make_shared<i2p::garlic::ElGamalAESSession> (owner.get (), routing, 32, true);
+	assert (!contender->WrapSingleMessage (DataMessage (0x11), first));
+	contender->CancelDeliveryAcknowledgement (token1);
+	assert (owner->HasDeliveryStatusToken (token1) && owner->GetNumIncomingTags () == 1);
 	i2p::garlic::GarlicDeliveryOptions second;
 	second.deliveryToken = token2;
 	auto m2 = session->WrapSingleMessage (DataMessage (0x12), second);
@@ -996,7 +1364,11 @@ void TestElGamalAcknowledgementCorrelation ()
 	assert (!owner->HasDeliveryStatusToken (token1));
 	assert (owner->HasDeliveryStatusToken (token2));
 	assert (owner->Acks ().size () == 1 && owner->Acks ().front () == token1);
+	const auto confirmedTags = session->GetNumOutgoingTags ();
+	assert (confirmedTags);
+	RatchetTagPublicationTestAccess::ExpireAnnouncement (*session, token2);
 	owner->DeliverToken (token2);
+	assert (session->GetNumOutgoingTags () == confirmedTags);
 	assert (!owner->HasDeliveryStatusToken (token2));
 	assert (owner->Acks ().size () == 2 && owner->Acks ().back () == token2);
 	(void)m1;
@@ -1012,6 +1384,88 @@ void TestElGamalAcknowledgementCorrelation ()
 	assert (!noInboundOwner->HasDeliveryStatusToken (failed.deliveryToken));
 }
 
+void TestElGamalKeyRenewal ()
+{
+	ElGamalOwner owner (true);
+	auto identity = MakeKeys (CRYPTO_KEY_TYPE_ELGAMAL);
+	auto rotated = MakeKeys (CRYPTO_KEY_TYPE_ELGAMAL);
+	const auto * replacementKey = rotated.GetPublic ()->GetEncryptionPublicKey ();
+	assert (replacementKey);
+	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+	auto record = [&] (uint64_t seconds, const uint8_t * key = nullptr)
+	{
+		auto bytes = BuildLeaseSet1 (identity, now + seconds * 1000, key);
+		auto leaseSet = std::make_shared<LeaseSet> (bytes.data (), bytes.size (), true);
+		assert (leaseSet->IsValid () && !leaseSet->IsExpired ());
+		return leaseSet;
+	};
+	auto original = record (200);
+	auto renewal = record (250);
+	auto conflict = record (250, replacementKey);
+	auto successor = record (300, replacementKey);
+	auto unrelatedBytes = BuildLeaseSet1 (rotated, now + 300000, replacementKey);
+	LeaseSet unrelated (unrelatedBytes.data (), unrelatedBytes.size (), true);
+	assert (unrelated.IsValid () && !successor->HasSameElGamalKey (unrelated));
+	auto session = owner.GetRoutingSession (original, true);
+	assert (session);
+	i2p::garlic::GarlicDeliveryOptions options;
+	options.deliveryToken = 0x170001;
+	assert (session->WrapSingleMessage (DataMessage (0x51), options));
+	owner.DeliverToken (options.deliveryToken);
+	const auto tags = session->GetNumOutgoingTags ();
+	assert (tags && owner.GetRoutingSession (renewal, true) == session && session->GetNumOutgoingTags () == tags);
+	assert (!owner.GetRoutingSession (conflict, true) && !session->IsTerminated ());
+	auto next = owner.GetRoutingSession (successor, true);
+	assert (next && next != session && !next->GetNumOutgoingTags ());
+	assert (session->IsTerminated () && !session->WrapSingleMessage (DataMessage (0x52)));
+	assert (!owner.GetRoutingSession (renewal, true));
+	assert (owner.GetRoutingSession (successor, true) == next);
+}
+
+void TestOneShotReplyAdmission ()
+{
+	RatchetDestination destination;
+	std::array<uint8_t, 32> key { }, other { };
+	key.fill (0x4a);
+	other.fill (0xc1);
+	constexpr uint64_t tag = 0x123456789abcdef0ULL;
+	assert (!destination.AddECIESx25519Key (nullptr, tag));
+	assert (destination.AddECIESx25519Key (key.data (), tag));
+	assert (!destination.AddECIESx25519Key (other.data (), tag));
+	assert (destination.GetNumIncomingECIESx25519Tags () == 1);
+	auto reply = i2p::garlic::WrapECIESX25519Message (DataMessage (0x41), key.data (), tag);
+	assert (reply);
+	destination.ProcessGarlicMessage (reply);
+	assert (destination.ReceivedCount () == 1 && !destination.GetNumIncomingECIESx25519Tags ());
+
+	assert (destination.AddECIESx25519Key (other.data (), tag));
+	i2p::garlic::RatchetTagPublicationTestAccess::ExpireReplyTag (destination, tag);
+	reply = i2p::garlic::WrapECIESX25519Message (DataMessage (0x42), other.data (), tag);
+	assert (reply);
+	destination.ProcessGarlicMessage (reply);
+	assert (destination.ReceivedCount () == 1 && !destination.GetNumIncomingECIESx25519Tags ());
+
+	i2p::garlic::SessionTag aesTag;
+	aesTag.Fill (0x39);
+	assert (!destination.AddSessionKey (nullptr, aesTag));
+	assert (!destination.AddSessionKey (key.data (), nullptr));
+	assert (destination.AddSessionKey (key.data (), aesTag));
+	assert (!destination.AddSessionKey (other.data (), aesTag));
+	i2p::garlic::ElGamalAESSession aesReply (key.data (), aesTag);
+	reply = aesReply.WrapSingleMessage (DataMessage (0x43));
+	assert (reply);
+	destination.ProcessGarlicMessage (reply);
+	assert (destination.ReceivedCount () == 2 && !destination.GetNumIncomingTags ());
+
+	assert (destination.AddSessionKey (other.data (), aesTag));
+	i2p::garlic::RatchetTagPublicationTestAccess::ExpireReplyTag (destination, aesTag);
+	i2p::garlic::ElGamalAESSession expiredReply (other.data (), aesTag);
+	reply = expiredReply.WrapSingleMessage (DataMessage (0x44));
+	assert (reply);
+	destination.ProcessGarlicMessage (reply);
+	assert (destination.ReceivedCount () == 2 && !destination.GetNumIncomingTags ());
+}
+
 void TestECIESAcknowledgementCorrelation ()
 {
 	RatchetPeer alice = MakeRatchetPeer ();
@@ -1019,6 +1473,11 @@ void TestECIESAcknowledgementCorrelation ()
 	EstablishRatchet (alice, bob);
 	auto aliceSession = alice.session;
 	assert (aliceSession);
+	auto other = MakeRatchetPeer ();
+	auto conflict = std::make_shared<RatchetRoutingDestination> (
+		other.destination->GetIdentity (), bob.destination->GetPublicKey ());
+	assert (!alice.destination->GetRoutingSession (conflict, true));
+	assert (alice.destination->GetRoutingSession (bob.routing, true) == aliceSession);
 
 	const uint32_t token1 = 0x77778888;
 	const uint32_t token2 = 0x9999aaaa;
@@ -1112,20 +1571,68 @@ void TestRemoteClassificationAndLocalStatuses ()
 	other.Fill (0x77);
 	status = I2CPDeliveryTestAccess::CheckRemote (*destination, valid, other);
 	assert (status && *status == eI2CPMessageStatusBadLeaseSet);
+	InstallListener (*destination);
+	// An authentic LS1 for the right peer cannot satisfy a blinded
+	// request. The late refusal must leave the single reply intact.
+	uint32_t token = 0;
+	I2CPMessageStatus failure = eI2CPMessageStatusGuaranteedFailure;
+	assert (destination->BeginDelivery (105, { }, token, failure));
+	I2CPDeliveryTestAccess::CompleteBlinded (*destination,
+		std::make_shared<LeaseSet> (bytes.data (), bytes.size (), true), 105, token);
+	ReadStatusFrame (socket, id, 105, eI2CPMessageStatusBadLeaseSet);
+	Barrier (socket);
+	// Replacement from the wrapping callback revokes this handoff. A
+	// stale failure must leave the new route available to the next send.
+	auto oldTunnel = std::make_shared<CaptureOutboundTunnel> ();
+	auto newTunnel = std::make_shared<CaptureOutboundTunnel> ();
+	auto routing = std::make_shared<CaptureRoutingSession> (destination.get (), MakeCapturePath (oldTunnel));
+	routing->OnNextWrap ([&] { routing->SetSharedRoutingPath (MakeCapturePath (newTunnel)); });
+	const uint8_t payload = 0x31;
+	assert (!destination->SendMsg (&payload, 1, routing, { }));
+	assert (!oldTunnel->Count () && !newTunnel->Count ());
+	assert (routing->GetSharedRoutingPath () && routing->GetSharedRoutingPath ()->outboundTunnel == newTunnel);
+	assert (destination->SendMsg (&payload, 1, routing, { }));
+	assert (!oldTunnel->Count () && newTunnel->Count () == 1);
+	// Change the signed record while keeping the route and deadline.
+	// Both a handoff in progress and an older posted cache hit lose
+	// their authority, even while the old snapshot remains alive.
+	auto record = std::make_shared<LeaseSet> (bytes.data (), bytes.size (), true);
+	auto changed = BuildLeaseSet1 (remote, nowMs + 300 * 1000, local.GetPublic ()->GetEncryptionPublicKey ());
+	auto replacement = std::make_shared<LeaseSet> (changed.data (), changed.size (), true);
+	assert (!record->HasSameElGamalKey (*replacement));
+	auto path = MakeCapturePath (oldTunnel);
+	path->remoteLease = record->GetNonExpiredLeases ().front ();
+	path->leaseSetExpiry = record->GetExpirationTime ();
+	const auto observed = routing->SetSharedRoutingPath (path);
+	assert (observed && observed->MatchesLeaseSet (*record) && observed->MatchesLeaseSet (*replacement));
+	LeaseSetLookupTestAccess::InstallRecord (*destination, record);
+	assert (destination->BeginDelivery (106, { }, token, failure));
+	auto queued = I2CPDeliveryTestAccess::CachedCompletion (*destination, record->GetIdentHash (), token);
+	routing->OnNextWrap ([&] { LeaseSetLookupTestAccess::InstallRecord (*destination, replacement); });
+	assert (I2CPDeliveryTestAccess::SendCached (*destination, routing, record) == eI2CPMessageStatusNoLeaseSet);
+	assert (!oldTunnel->Count () && routing->GetSharedRoutingPath () == observed);
+	queued.complete (record);
+	ReadStatusFrame (socket, id, 106, eI2CPMessageStatusNoLeaseSet);
+	assert (destination->IsCurrentRemoteLeaseSet (replacement->GetIdentHash (), replacement));
 	server.Stop ();
+	assert (!destination->SendMsg (&payload, 1, routing, { }) && newTunnel->Count () == 1);
 }
 } // namespace
 
 int main ()
 {
 	TestEnumAndImmediateChecks ();
+	TestSharedPathLifetime ();
 	TestReliabilityNoneAndNonceZero ();
+	TestLeaseSetPublicationAdmission ();
 	TestPendingStateAndTimeout ();
 	TestWireDeliveryStatuses ();
 	TestReliabilityNoneAndAckE2E ();
 	TestAcceptedOnlyAckAndLocalDelivery ();
 	TestPublicationTokenIsNotAnI2CPToken ();
 	TestElGamalAcknowledgementCorrelation ();
+	TestElGamalKeyRenewal ();
+	TestOneShotReplyAdmission ();
 	TestECIESAcknowledgementCorrelation ();
 	TestRemoteClassificationAndLocalStatuses ();
 	return 0;

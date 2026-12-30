@@ -19,19 +19,25 @@
 #include <cstdint>
 #include <cstring>
 #include <list>
+#include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <unordered_set>
 #include <vector>
 
+#include "Base.h"
 #include "Blocklist.h"
+#include "FS.h"
 #include "I2PEndian.h"
 #include "Identity.h"
 #include "NetDb.hpp"
+#include "PersistentStorage.h"
 #include "Profiling.h"
 #include "RouterContext.h"
 #include "RouterInfo.h"
+#include "TemporaryDirectory.h"
 #include "Timestamp.h"
 
 namespace i2p::data
@@ -85,7 +91,7 @@ struct NetDbLifecycleTestAccess
 	static bool Evict (NetDb & database, const std::shared_ptr<RouterInfo> & candidate)
 	{
 		std::list<std::string> removals;
-		const bool removed = database.RemoveForPressure (candidate, 0, removals);
+		const bool removed = database.RemoveForPressure (candidate, removals);
 		assert (removed ? removals.size () == 1 && removals.front () == candidate->GetIdentHash ().ToBase64 ()
 						: removals.empty ());
 		return removed;
@@ -188,6 +194,32 @@ std::vector<uint8_t> BuildRouterInfo (const PrivateKeys & keys, uint64_t publish
 	keys.Sign (buffer.data (), static_cast<int> (buffer.size ()), signature.data ());
 	buffer.insert (buffer.end (), signature.begin (), signature.end ());
 	return buffer;
+}
+
+void TestRestoredPeerFinalWrite ()
+{
+	const auto keys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto bytes = BuildRouterInfo (keys, i2p::util::GetMillisecondsSinceEpoch (), "O", true);
+	auto router = std::make_shared<RouterInfo> (bytes.data (), bytes.size ());
+	assert (router->IsUpdated () && router->GetCompatibleTransports (true));
+	router->SetUnreachable (true);
+	NetDb database;
+	NetDbLifecycleTestAccess::InsertStored (database, router);
+	unsigned writes = 0;
+	InstallArtifactStorage (
+		[&] (StorageArtifact kind, std::string_view name, std::span<const uint8_t> snapshot)
+		{
+			assert (kind == StorageArtifact::RouterInfoCache && name == router->GetIdentHashBase64 ());
+			assert (snapshot.size () == bytes.size () && !std::memcmp (snapshot.data (), bytes.data (), bytes.size ()));
+			++writes;
+			return true;
+		}, { });
+	// The minimum peer floor revives the only reachable transport.
+	// Its signed buffer still belongs to the final write pass.
+	database.Stop ();
+	ClearArtifactStorage ();
+	assert (writes == 1 && !router->IsUpdated () && !router->IsUnreachable ());
 }
 
 void TestAutomaticFloodfill ()
@@ -312,8 +344,18 @@ void TestRouterInfoStoreCap ()
 
 	NetDb database;
 	auto original = BuildRouterInfo (keys, now - 60 * 1000, "O");
+	// A valid identity prefix can precede an oversized descriptor.
+	// Reject it before consulting an absent candidate identity.
+	auto oversized = original;
+	oversized.resize (MAX_RI_BUFFER_SIZE + 1);
+	bool updated = true;
+	assert (!database.AddRouterInfo (oversized.data (), oversized.size (), updated));
+	assert (!updated && !database.AddRouterInfo (ident, oversized.data (), oversized.size ()));
+	assert (!NetDbLifecycleTestAccess::Import (database, oversized) && !database.GetNumRouters ());
 	assert (database.AddRouterInfo (ident, original.data (), original.size ()));
 	assert (database.GetNumRouters () == 1);
+	assert (!database.AddRouterInfo (oversized.data (), oversized.size (), updated));
+	assert (!updated && database.GetNumRouters () == 1);
 
 	// The global test context is not a floodfill, so the ordinary cap
 	// applies.
@@ -324,7 +366,7 @@ void TestRouterInfoStoreCap ()
 	auto otherKeys
 		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
 	auto other = BuildRouterInfo (otherKeys, now, "O");
-	bool updated = false;
+	updated = false;
 	assert (!database.AddRouterInfo (other.data (), other.size (), updated));
 	assert (database.GetRouterAgeStatus ().rejectedCapacity == 1);
 	assert (!updated);
@@ -642,9 +684,16 @@ void TestDatabaseStoreSourceClassification ()
 
 int main ()
 {
+	// Standalone databases flush accepted imports on destruction.
+	i2p::test::TemporaryDirectory temporary;
+	i2p::fs::DetectDataDir (temporary.Path ().string (), false);
+	i2p::fs::HashedStorage cache ("netDb", "r", "routerInfo-", "dat");
+	cache.SetPlace (temporary.Path ().string ());
+	assert (cache.Init (i2p::data::GetBase64SubstitutionTable ()));
 	TestAutomaticFloodfill ();
 	TestPublicationPressure ();
 	TestRouterInfoStoreCap ();
+	TestRestoredPeerFinalWrite ();
 	TestTransportFloodAdmission ();
 	TestRouterFreshness ();
 	TestSelectionDoesNotLoadProfiles ();

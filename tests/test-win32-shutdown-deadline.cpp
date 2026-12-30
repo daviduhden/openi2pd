@@ -2,18 +2,104 @@
  * See the LICENSE file at the top of the project tree for copyright
  * and license details.
  *
- * openi2pd: Win32 shutdown deadline arithmetic.
+ * openi2pd: Win32 host teardown, service controls and shutdown deadlines.
  *
  */
 
 #include <cassert>
 #include <cstdint>
+#include <latch>
 #include <limits>
+#include <thread>
 
 #include "Win32/GracefulShutdown.h"
+#include "Win32/ServiceControl.h"
+
+static void TestHostShutdown ()
+{
+	using i2p::win32::HostShutdown;
+	for (const bool clean : { false, true })
+	{
+		HostShutdown host;
+		int drains = 0;
+		const auto result = host.Stop ([&]
+		{
+			++drains;
+			// A reentrant rollback has no successful verdict yet.
+			assert (!host.Stop ([&] { ++drains; return true; }));
+			return clean;
+		});
+		assert (result == clean);
+		assert (host.Stop ([&] { ++drains; return !clean; }) == clean);
+		assert (drains == 1);
+	}
+
+	HostShutdown failed;
+	struct DrainFailure {};
+	try
+	{
+		failed.Stop ([] () -> bool { throw DrainFailure {}; });
+		assert (false);
+	}
+	catch (const DrainFailure &)
+	{
+	}
+	assert (!failed.Stop ([] { return true; }));
+}
+
+static void TestServiceControl ()
+{
+	using i2p::win32::ServiceControl;
+	using Request = ServiceControl::Request;
+	ServiceControl requests;
+	assert (!requests.CanRun (false));
+	assert (requests.CanRun (true));
+	assert (!requests.Post (Request::None));
+	assert (requests.Next (true) == Request::None);
+	assert (requests.Post (Request::Pause));
+	assert (requests.Post (Request::Resume));
+	assert (requests.CanRun (true));
+	assert (requests.Next (true) == Request::Resume);
+	assert (requests.Next (true) == Request::None);
+	assert (requests.Post (Request::Pause));
+	assert (requests.Next (false) == Request::Stop);
+	assert (!requests.CanRun (true));
+	assert (!requests.Post (Request::Resume));
+	assert (requests.Next (true) == Request::Stop);
+
+	ServiceControl machine;
+	assert (machine.Post (Request::Shutdown));
+	assert (!machine.CanRun (true));
+	assert (!machine.Post (Request::Stop));
+	assert (machine.Next (false) == Request::Shutdown);
+
+	// An SCM stop and a router health stop racing the control callback
+	// select one terminal reason. A late resume cannot reopen the slot.
+	for (int round = 0; round < 16; ++round)
+	{
+		ServiceControl racing;
+		std::latch ready (2);
+		std::jthread dispatcher ([&racing, &ready]
+		{
+			assert (racing.Post (Request::Pause));
+			ready.arrive_and_wait ();
+			racing.Post (Request::Shutdown);
+			assert (!racing.Post (Request::Resume));
+		});
+		ready.arrive_and_wait ();
+		const auto finalRequest = racing.Next (false);
+		assert (ServiceControl::Terminal (finalRequest));
+		dispatcher.join ();
+		assert (!racing.CanRun (true));
+		assert (!racing.Post (Request::Pause));
+		assert (racing.Next (true) == finalRequest);
+	}
+}
 
 int main ()
 {
+	TestHostShutdown ();
+	TestServiceControl ();
 	using i2p::win32::GetGracefulShutdownRemainingMilliseconds;
 	using i2p::win32::GRACEFUL_SHUTDOWN_TIMEOUT_MS;
 

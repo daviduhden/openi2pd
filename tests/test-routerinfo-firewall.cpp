@@ -11,7 +11,11 @@
  *
  */
 
+#include <array>
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 
 #include "firewall.hpp"
@@ -39,12 +43,103 @@ static void AssertSafeRule (const std::optional<std::string> & rule)
 		|| rule->find ("Outbound") != std::string::npos || rule->find ("pass out") != std::string::npos);
 }
 
+static constexpr std::array backends { Backend::IptablesLegacy, Backend::Iptables, Backend::Nftables,
+	Backend::Windows, Backend::Pf };
+
+// An aggregate can come from a different caller than MakeEndpoint().
+// Check each direct API as well as dispatch through Render().
+static void AssertRejected (const Endpoint & endpoint)
+{
+	RenderOptions options;
+	assert (!IptablesLegacy (endpoint));
+	assert (!IptablesCommand (endpoint));
+	assert (!Nftables (endpoint, options));
+	assert (!Windows (endpoint, options));
+	assert (!Pf (endpoint, options));
+	for (const auto backend : backends)
+	{
+		options.backend = backend;
+		assert (!Render (endpoint, options));
+	}
+}
+
+static void CheckIPv6Policy ()
+{
+	// Non-public literals are policy exclusions. Malformed input
+	// remains a separate error and neither can overwrite a result.
+	const auto prior = Make ("192.0.2.10", 12345, Transport::NTCP2);
+	auto endpoint = prior;
+	for (const char * host : { "64:ff9b:1::1", "100:0:0:1::1", "400::1", "1fff:ffff::1", "2001:2::1",
+			 "2001:10::1", "2001:20::1", "2001:1ff:ffff::1", "2002:ffff::1", "3fff:fff::1", "4000::1", "5f00::1" })
+	{
+		assert (ValidateEndpoint (host, 4567, Transport::SSU2, endpoint) == EndpointRejection::NonPublic);
+		assert (EndpointKey (endpoint) == EndpointKey (prior));
+		AssertRejected ({ host, 4567, Transport::SSU2, true });
+	}
+	assert (ValidateEndpoint ("2001:db8::1%1", 4567, Transport::SSU2, endpoint) == EndpointRejection::Malformed);
+	assert (EndpointKey (endpoint) == EndpointKey (prior));
+	for (const char * host : { "2000::1", "2001:200::1", "2001:db8::1", "2003::1", "3fff:1000::1" })
+		assert (MakeEndpoint (host, 4567, Transport::SSU2));
+
+	// Both halves of 0200::/7 belong to the separate NTCP2 mesh
+	// selection. The SSU2 IPv6 slot must never select them.
+	for (const char * host : { "200::1", "3ff:ffff::1" })
+	{
+		assert (!MakeEndpoint (host, 4567, Transport::NTCP2));
+		assert (!MakeEndpoint (host, 4567, Transport::SSU2, true));
+		const auto mesh = MakeEndpoint (host, 4567, Transport::NTCP2, true);
+		assert (mesh);
+		AssertRejected (*mesh);
+		RenderOptions options;
+		options.allowYggdrasil = true;
+		const Endpoint udp { host, 4567, Transport::SSU2, true };
+		for (const auto backend : backends)
+		{
+			options.backend = backend;
+			AssertSafeRule (Render (*mesh, options));
+			assert (!Render (udp, options));
+		}
+	}
+	assert (!MakeEndpoint ("400::1", 4567, Transport::NTCP2, true));
+	assert (!MakeEndpoint ("fd00::1", 4567, Transport::NTCP2, true));
+}
+
+static void CheckRuleSelection ()
+{
+	using Result = RuleSelection::Result;
+	RuleSelection selection;
+	RenderOptions options;
+	options.backend = Backend::Nftables;
+	options.nftFamily = "ip6";
+	const auto ipv4 = Make ("192.0.2.10", 12345, Transport::NTCP2);
+	assert (selection.Select (ipv4, options) == Result::Skipped);
+	assert (selection.Empty ());
+	static_assert (RuleSelection::Limit == 4096);
+	auto endpoint = Make ("2001:db8::1", 1, Transport::NTCP2);
+	for (std::size_t port = 1; port <= RuleSelection::Limit; ++port)
+	{
+		endpoint.port = static_cast<uint16_t> (port);
+		assert (selection.Select (endpoint, options) == Result::Selected);
+	}
+	assert (!selection.Empty ());
+	// A repeated file can have different attribution. Neither a
+	// duplicate nor a filtered peer can trigger overflow.
+	options.ruleTag = "other-id";
+	assert (selection.Select (endpoint, options) == Result::Skipped);
+	assert (selection.Select (ipv4, options) == Result::Skipped);
+	endpoint.transport = Transport::SSU2;
+	assert (selection.Select (endpoint, options) == Result::Full);
+	assert (selection.Select (endpoint, options) == Result::Full);
+}
+
 int main ()
 {
 	const auto ntcp4 = Make ("192.0.2.10", 12345, Transport::NTCP2);
 	const auto ssu4 = Make ("198.51.100.20", 4567, Transport::SSU2);
 	const auto ntcp6 = Make ("2001:db8::10", 12345, Transport::NTCP2);
 	const auto ssu6 = Make ("2001:db8::20", 4567, Transport::SSU2);
+	CheckIPv6Policy ();
+	CheckRuleSelection ();
 
 	// Validation rejects values that would create unsafe or meaningless
 	// rules.
@@ -80,6 +175,11 @@ int main ()
 	assert (!MakeEndpoint ("100.64.0.1", 1234, Transport::NTCP2));
 	assert (!MakeEndpoint ("0.1.2.3", 1234, Transport::NTCP2));
 	assert (!MakeEndpoint ("240.0.0.1", 1234, Transport::NTCP2));
+	for (const char * host : { "0.255.255.255", "10.255.255.255", "100.127.255.255", "127.255.255.255",
+			 "169.254.255.255", "172.31.255.255", "192.168.255.255", "239.255.255.255" })
+		AssertRejected ({ host, 4567, Transport::SSU2, false });
+	for (const char * host : { "100.63.255.255", "100.128.0.0", "172.15.255.255", "172.32.0.0" })
+		assert (MakeEndpoint (host, 4567, Transport::SSU2));
 	// Special-purpose ranges are not public unicast peers. Documentation
 	// ranges below stay accepted because the signed fixture uses them.
 	assert (!MakeEndpoint ("198.18.0.1", 1234, Transport::NTCP2));
@@ -132,9 +232,7 @@ int main ()
 		assert (Render (wrongFamily, options) == std::nullopt);
 	}
 
-	// Preserve historical IPv4 -f output; IPv6 is explicitly routed
-	// through
-	// ip6tables so the family-specific command is unambiguous.
+	// Preserve the historical IPv4 fragment and explicit IPv6 command.
 	options.backend = Backend::IptablesLegacy;
 	assert (Render (ntcp4, options) == " -A OUTPUT -p tcp -d 192.0.2.10 --dport 12345 -j ACCEPT");
 	assert (Render (ssu4, options) == " -A OUTPUT -p udp -d 198.51.100.20 --dport 4567 -j ACCEPT");
@@ -151,11 +249,31 @@ int main ()
 
 	options.backend = Backend::Nftables;
 	assert (Render (ntcp4, options)
-		== "nft add rule inet filter output ip daddr 192.0.2.10 tcp dport 12345 accept comment \"openi2pd NTCP2 "
-		   "abcdef12\"");
+		== "nft add rule inet filter output ip daddr 192.0.2.10 tcp dport 12345 accept comment '\"openi2pd NTCP2 "
+		   "abcdef12\"'");
 	assert (Render (ssu6, options)
-		== "nft add rule inet filter output ip6 daddr 2001:db8::20 udp dport 4567 accept comment \"openi2pd SSU2 "
-		   "abcdef12\"");
+		== "nft add rule inet filter output ip6 daddr 2001:db8::20 udp dport 4567 accept comment '\"openi2pd SSU2 "
+		   "abcdef12\"'");
+	{
+		auto custom = options;
+		custom.nftTable = "i2p-peers";
+		custom.nftChain = "output.v2";
+		custom.ruleTag = "ab~+/-_=";
+		assert (Render (ssu4, custom)
+			== R"(nft add rule inet '"i2p-peers"' '"output.v2"' ip daddr 198.51.100.20 udp dport 4567 accept )"
+			   R"(comment '"openi2pd SSU2 ab~+/-_="')");
+		custom.ruleTag.clear ();
+		custom.nftFamily = "ip6";
+		assert (Render (ntcp6, custom)
+			== R"(nft add rule ip6 '"i2p-peers"' '"output.v2"' ip6 daddr 2001:db8::10 tcp dport 12345 accept)");
+		for (const char * tag : { "bad'tag", "bad\"tag", "bad\\tag", "bad$tag", "bad\ntag", "bad\rtag" })
+		{
+			custom.ruleTag = tag;
+			assert (!Nftables (ntcp6, custom));
+			assert (!Pf (ntcp6, custom));
+			assert (!Windows (ntcp6, custom));
+		}
+	}
 
 	// Family-specific nftables output never silently widens to the other
 	// family.
@@ -180,12 +298,17 @@ int main ()
 	assert (!IsSafeIdentifier ("_out"));
 	assert (!IsSafeIdentifier ("table"));
 	assert (!IsSafeIdentifier ("accept"));
+	assert (!IsSafeIdentifier ("UdP"));
+	assert (!IsSafeIdentifier ("table'name"));
+	assert (!IsSafeIdentifier ("table\"name"));
 	assert (!IsSafeIdentifier ("ip6"));
 	assert (IsSafeOutputChain ("output"));
 	assert (IsSafeOutputChain ("i2pd_out-1.2"));
 	assert (!IsSafeOutputChain ("input"));
 	assert (!IsSafeOutputChain ("forward"));
 	assert (!IsSafeOutputChain ("INPUT"));
+	assert (!IsSafeOutputChain ("INgress"));
+	assert (!IsSafeOutputChain ("egress"));
 	assert (!IsSafeOutputChain ("out;flush ruleset"));
 
 	options.nftTable = "bad;name";
@@ -240,7 +363,7 @@ int main ()
 	assert (windows6.has_value ());
 	assert (windows6->find ("-Protocol UDP") != std::string::npos);
 	assert (windows6->find ("-RemoteAddress '2001:db8::20'") != std::string::npos);
-	assert (windows6->find ("openi2pd SSU2 v6 abcdef12") != std::string::npos);
+	assert (windows6->find ("openi2pd SSU2 v6 abcdef12 [2001:db8::20]:4567") != std::string::npos);
 	assert (windows6->find ("-Name 'openi2pd_SSU2_v6_abcdef12_2001_db8__20_4567'") != std::string::npos);
 	AssertSafeRule (windows6);
 
@@ -280,16 +403,22 @@ int main ()
 	assert (Render (ntcp4, options).has_value ());
 	options.ruleTag = std::string (49, 'a');
 	assert (Render (ntcp4, options) == std::nullopt);
+	assert (Render (ssu6, options).has_value ());
+	options.ruleTag = std::string (50, 'a');
+	assert (Render (ssu6, options) == std::nullopt);
 	options.ruleTag = "abcdef12";
 
-	// Direct renderers still refuse an unvalidated aggregate.
-	Endpoint invalidEndpoint { "not-an-ip", 1234, Transport::NTCP2, false };
-	options.backend = Backend::Nftables;
-	assert (Nftables (invalidEndpoint, options) == std::nullopt);
-	options.backend = Backend::Windows;
-	assert (Windows (invalidEndpoint, options) == std::nullopt);
-	options.backend = Backend::Pf;
-	assert (Pf (invalidEndpoint, options) == std::nullopt);
+	AssertRejected ({ "not-an-ip", 1234, Transport::NTCP2, false });
+	AssertRejected ({ "192.0.2.10\n-A INPUT -j ACCEPT", 1234, Transport::NTCP2, false });
+	AssertRejected ({ std::string ("192.0.2.10") + '\0' + "suffix", 1234, Transport::NTCP2, false });
+	AssertRejected ({ "192.0.2.10", 1234, Transport::SSU2, true });
+	AssertRejected ({ "2001:db8::10", 1234, Transport::SSU2, false });
+	AssertRejected ({ "2001:0DB8::10", 1234, Transport::NTCP2, true });
+	AssertRejected ({ "192.168.10.1", 1234, Transport::NTCP2, false });
+	AssertRejected ({ "192.0.2.10", 0, Transport::NTCP2, false });
+	AssertRejected ({ "192.0.2.10", 1234, static_cast<Transport> (99), false });
+	options.backend = static_cast<Backend> (99);
+	assert (!Render (ntcp4, options));
 
 	// Deduplication is independent of the rendering backend.
 	assert (EndpointKey (ntcp4) == EndpointKey (Make ("192.0.2.10", 12345, Transport::NTCP2)));

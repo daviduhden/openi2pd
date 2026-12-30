@@ -23,6 +23,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -33,6 +34,36 @@
 
 namespace
 {
+void TestScopedByteCleanse ()
+{
+	using Guard = i2p::ScopedByteCleanse<32>;
+	static_assert (!std::is_constructible_v<Guard, uint8_t *>);
+	static_assert (!std::is_constructible_v<Guard, uint8_t (&)[31]>);
+	static_assert (!std::is_move_constructible_v<Guard> && !std::is_copy_constructible_v<Guard>);
+	static_assert (std::is_nothrow_destructible_v<Guard>);
+	uint8_t storage[3][32] {};
+	std::memset (storage, 0x7d, sizeof (storage));
+	auto write = [&] (bool fail)
+	{
+		const i2p::ScopedByteCleanse guard (storage[1]);
+		guard.Clear ();
+		for (auto value : storage[1]) assert (!value);
+		std::memset (storage[1], 0x4c, fail ? 8 : 32);
+		if (fail) throw std::runtime_error ("synthetic partial write");
+	};
+	write (false);
+	for (auto value : storage[1]) assert (!value);
+	try
+	{
+		write (true);
+		assert (false);
+	}
+	catch (const std::runtime_error &) {}
+	for (auto value : storage[1]) assert (!value);
+	for (auto value : storage[0]) assert (value == 0x7d);
+	for (auto value : storage[2]) assert (value == 0x7d);
+}
+
 struct WipeRecord
 {
 	const uint8_t * data = nullptr;
@@ -606,6 +637,7 @@ void TestLeaseSetSecretParserWipe ()
 
 int main ()
 {
+	TestScopedByteCleanse ();
 	TestBasics ();
 	TestDestructorWipe ();
 	TestClearWipe ();

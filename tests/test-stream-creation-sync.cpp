@@ -11,6 +11,7 @@
 #include <cassert>
 #include <future>
 #include <memory>
+#include <stop_token>
 #include <thread>
 
 #include <boost/asio.hpp>
@@ -27,6 +28,16 @@ int main ()
 	i2p::data::IdentHash remote;
 	remote.Fill (0);
 	std::shared_ptr<const i2p::data::BlindedPublicKey> blinded;
+	// A subscription or a synchronous waiter can retire independently.
+	// Revocation before submission suppresses even immediate refusal.
+	std::stop_source canceled;
+	canceled.request_stop ();
+	bool delivered = false;
+	auto unexpected = [&] (auto) { delivered = true; };
+	destination->CreateStream (unexpected, remote, 0, canceled.get_token ());
+	destination->CreateStream (unexpected, blinded, 0, canceled.get_token ());
+	service.poll ();
+	assert (!delivered);
 	std::thread executor ([&service] { service.run (); });
 
 	// Exercise both synchronous template instantiations while completions
@@ -56,6 +67,7 @@ int main ()
 
 	work.reset ();
 	executor.join ();
+	assert (!delivered);
 
 	// A stopped executor never runs a posted lease callback. Synchronous
 	// stream creation must return a bounded nullptr and a callback request

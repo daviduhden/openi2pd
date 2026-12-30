@@ -4,9 +4,8 @@
  *
  * openi2pd: test win32 com contracts.
  *
- * Windows-only checks for the Network List Manager connectivity mapping
- * helpers. It does not create a COM object, touch the desktop tray or
- * require a live network state.
+ * Windows-only checks for connectivity mapping and tray text.
+ * No COM object, desktop session or live network is required.
  */
 
 #ifndef _WIN32
@@ -24,9 +23,12 @@
 #endif
 
 #include <windows.h>
+#include <array>
 #include <cassert>
+#include <string_view>
 
 #include "Win32/Win32NetState.h"
+#include "Win32/WindowText.h"
 
 namespace
 {
@@ -51,10 +53,44 @@ void TestConnectivityMapping ()
 	assert (!IsInternetConnectedFlag (VARIANT_FALSE));
 	assert (IsInternetConnectedFlag (VARIANT_TRUE));
 }
+
+void TestWindowText ()
+{
+	using i2p::win32::CopyWindowText;
+	wchar_t label[4];
+	assert (CopyWindowText (label, "\xC3\xB1\xD0\xAF\xE4\xB8\xAD"));
+	assert (std::wstring_view (label) == L"\u00F1\u042F\u4E2D");
+	assert (CopyWindowText (label, "A\xF0\x9F\x8C\x90"));
+	assert (std::wstring_view (label) == L"A\U0001F310");
+	assert (!CopyWindowText (label, "AB\xF0\x9F\x8C\x90"));
+	assert (label[0] == L'\0');
+	assert (!CopyWindowText (label, std::string_view ("A\0B", 3)));
+	assert (label[0] == L'\0');
+	assert (!CopyWindowText (label, "A\xC0\x80"));
+	assert (label[0] == L'\0');
+	assert (!CopyWindowText (label, "\xED\xA0\x80"));
+	assert (label[0] == L'\0');
+	assert (!CopyWindowText (label, "A\nB"));
+	assert (label[0] == L'\0');
+	using i2p::win32::WindowTextLayout;
+	assert (CopyWindowText (label, "A\nB", WindowTextLayout::Multiline));
+	assert (std::wstring_view (label) == L"A\nB");
+	constexpr std::array controls { "\t", "\r", "\x1b", "\x7f", "\xC2\x9B", "\xD8\x9C", "\xE2\x80\x8F",
+		"\xE2\x80\xA8", "\xE2\x80\xA9", "\xE2\x80\xAE", "\xE2\x81\xA8", "\xEF\xBB\xBF" };
+	for (const auto * control : controls)
+	{
+		assert (CopyWindowText (label, "old"));
+		assert (!CopyWindowText (label, control, WindowTextLayout::Multiline));
+		assert (label[0] == L'\0');
+	}
+	assert (CopyWindowText (label, ""));
+	assert (label[0] == L'\0');
+}
 }
 
 int main ()
 {
 	TestConnectivityMapping ();
+	TestWindowText ();
 	return 0;
 }

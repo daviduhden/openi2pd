@@ -73,6 +73,7 @@ bool ReadBack (const std::filesystem::path & path, std::vector<uint8_t> & bytes)
 
 #include "privsep-test-executable.h"
 #include "capability-skip.h"
+#include "TemporaryDirectory.h"
 
 int main (int argc, char ** argv)
 {
@@ -85,18 +86,8 @@ int main (int argc, char ** argv)
 		return i2p::test::SkipCapability ("worker spawn requires no foreign supplementary groups");
 	const auto support = i2p::privsep::ProbeLinuxIsolation ();
 	if (!support.filesystem || !support.seccompFilter) return 77;
-	const auto root
-		= std::filesystem::temp_directory_path () / ("openi2pd-data-storage-" + std::to_string (::getpid ()));
-	std::filesystem::create_directory (root);
-	struct Cleanup
-	{
-		std::filesystem::path path;
-		~Cleanup ()
-		{
-			std::error_code ec;
-			std::filesystem::remove_all (path, ec);
-		}
-	} cleanup { root };
+	const i2p::test::TemporaryDirectory temporary;
+	const auto root = temporary.CreateWorkerRoot ();
 
 	DataStorageClient client;
 	std::string error;
@@ -171,6 +162,51 @@ int main (int argc, char ** argv)
 		std::vector<uint8_t> read;
 		assert (ReadBack (path, read));
 		assert (read == bytes);
+	}
+
+	{
+		const auto kind = StorageArtifact::DestinationKeys;
+		const auto key = Base32Identity (21) + ".4";
+		const auto selector = "destinations/" + key + ".dat";
+		const auto path = root / selector;
+		std::array<char, i2p::data::DESTINATION_KEY_LIMIT> record { };
+		assert (client.ReadPrivate (selector, record) == 4 && std::string_view (record.data (), 4) == "DK00");
+		const auto original = Bytes (17, 64);
+		assert (!client.Write (kind, key, Bytes (17, 4)));
+		assert (!client.Write (kind, key, Bytes (17, 65)));
+		assert (client.Write (kind, key, original));
+		assert (!client.Write (kind, key, Bytes (19, 64)));
+		assert (client.ReadPrivate (selector, record) == original.size ());
+		assert (std::string_view (record.data (), original.size ())
+			== std::string_view (reinterpret_cast<const char *> (original.data ()), original.size ()));
+		assert (::chmod (path.c_str (), 0644) == 0);
+		assert (!client.ReadPrivate (selector, record));
+		assert (!client.Remove (kind, key));
+		assert (::chmod (path.c_str (), 0600) == 0);
+		const auto copy = root / "destinations" / "second-link";
+		std::filesystem::create_hard_link (path, copy);
+		assert (!client.ReadPrivate (selector, record));
+		assert (!client.Remove (kind, key));
+		assert (std::filesystem::remove (copy));
+		assert (std::filesystem::remove (path));
+		std::filesystem::create_symlink ("missing", path);
+		assert (!client.ReadPrivate (selector, record));
+		assert (!client.Write (kind, key, original));
+		assert (!client.Remove (kind, key));
+		assert (std::filesystem::remove (path));
+		{
+			std::ofstream out (path, std::ios::binary);
+			out.write ("DK00", 4);
+		}
+		assert (::chmod (path.c_str (), 0600) == 0);
+		assert (!client.ReadPrivate (selector, record));
+		assert (!client.Write (kind, key, original));
+		assert (std::filesystem::remove (path));
+		assert (std::filesystem::create_directory (root / "parked"));
+		std::filesystem::rename (root / "destinations", root / "parked" / "original");
+		assert (!client.ReadPrivate (selector, record));
+		std::filesystem::rename (root / "parked" / "original", root / "destinations");
+		assert (std::filesystem::remove (root / "parked"));
 	}
 
 	{
@@ -557,22 +593,20 @@ int main (int argc, char ** argv)
 		assert (client.Write (StorageArtifact::RouterInfoCache, infoName, Bytes (3, 16)));
 	}
 
-	// Symlink, hardlink and directory targets are refused; the outside
-	// object
-	// is never touched and the worker stays usable.
+	// The worker must refuse redirected writes and leave the sibling file intact.
 	{
 		const auto path = root / ArtifactRelativePath (StorageArtifact::RouterInfoCache, infoName);
-		std::filesystem::remove (path);
-		std::filesystem::create_symlink ("/etc/passwd", path);
-		assert (!client.Write (StorageArtifact::RouterInfoCache, infoName, Bytes (4, 16)));
-		assert (std::filesystem::is_symlink (path));
-		std::filesystem::remove (path);
-
-		const auto outside = root / "outside.bin";
+		const auto outside = temporary.Path () / "outside.bin";
 		{
 			std::ofstream out (outside, std::ios::binary);
 			out.write ("outside", 7);
 		}
+		std::filesystem::remove (path);
+		std::filesystem::create_symlink (outside, path);
+		assert (!client.Write (StorageArtifact::RouterInfoCache, infoName, Bytes (4, 16)));
+		assert (std::filesystem::is_symlink (path));
+		std::filesystem::remove (path);
+
 		std::filesystem::create_hard_link (outside, path);
 		assert (!client.Write (StorageArtifact::RouterInfoCache, infoName, Bytes (5, 16)));
 		std::vector<uint8_t> read;
@@ -642,7 +676,7 @@ int main (int argc, char ** argv)
 	// A stale generation list request is answered with typed Rejected
 	// while a matching request on the same worker succeeds.
 	{
-		const int rootFd = ::open (root.c_str (), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+		const int rootFd = ::open (root.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 		assert (rootFd >= 0);
 		struct stat rootStatus { };
 		assert (::fstat (rootFd, &rootStatus) == 0);
@@ -650,7 +684,7 @@ int main (int argc, char ** argv)
 		assert (worker);
 		auto & channel = worker->ChannelFd ();
 		channel.SetEnforcementPolicy (EnforcementPolicy::Endpoint);
-		auto setup = EncodeConfigureDataStorage (std::filesystem::canonical (root).string (),
+		auto setup = EncodeConfigureDataStorage (root.string (),
 			static_cast<uint64_t> (rootStatus.st_dev), static_cast<uint64_t> (rootStatus.st_ino), 77);
 		assert (setup);
 		const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
@@ -681,6 +715,33 @@ int main (int argc, char ** argv)
 		auto listed = DecodeDataStorageListReply ((**listedReply).payload);
 		assert (listed && listed->status == DataStorageStatus::Ok && listed->generation == 77
 			&& listed->epochs.size () == i2p::data::SYBIL_STORAGE_REPORT_LIST_LIMIT && listed->truncated);
+		// Send syntactically valid frames directly to the worker. A
+		// wrong generation or class must never authorize this leaf.
+		const auto selector = "destinations/" + Base32Identity (21) + ".4.dat";
+		const auto readRequest = [&] (uint32_t id, uint32_t generation, uint8_t kind)
+		{
+			auto payload = EncodeReadPrivateInput (generation, 0, kind, selector);
+			assert (payload);
+			assert (channel.SendUntil ({ MessageType::ReadPrivateInput, id, *payload }, deadline));
+			auto reply = channel.ReceiveUntil (deadline);
+			assert (reply && *reply && (**reply).requestId == id);
+			if (generation != 77 || kind != 25)
+			{
+				assert (IsCorrelatedError (**reply, MessageType::ReadPrivateInput, id));
+				return;
+			}
+			assert ((**reply).type == MessageType::PrivateInputReply);
+			const std::string_view response = (**reply).payload;
+			assert (response.starts_with (*payload));
+			PayloadReader fields (response.substr (payload->size ()));
+			auto total = fields.ReadU32 ();
+			assert (total && *total == i2p::data::DESTINATION_KEY_ABSENT.size ());
+			auto marker = fields.ReadRaw (*total);
+			assert (marker && *marker == i2p::data::DESTINATION_KEY_ABSENT && fields.Done ());
+		};
+		readRequest (4, 76, 25);
+		readRequest (5, 77, 24);
+		readRequest (6, 77, 25);
 		worker->Stop ();
 	}
 #endif

@@ -16,11 +16,13 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <mutex>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -67,6 +69,175 @@ std::filesystem::path UniquePath (std::string_view prefix)
 		^ static_cast<long long> (std::random_device { }());
 	return std::filesystem::temp_directory_path () / (std::string (prefix) + std::to_string (unique) + ".log");
 }
+
+struct DelayedField
+{
+	std::promise<void> & entered;
+	std::future<void> & release;
+};
+
+std::ostream & operator<< (std::ostream & stream, DelayedField field)
+{
+	field.entered.set_value ();
+	field.release.wait ();
+	return stream << "delayed";
+}
+
+void TestDelayedProducer (bool delayFormatting)
+{
+	std::promise<void> entered, resume;
+	auto ready = entered.get_future ();
+	auto release = resume.get_future ();
+	auto oldOutput = std::make_shared<std::ostringstream> ();
+	auto newOutput = std::make_shared<std::ostringstream> ();
+	i2p::log::Log log;
+	log.SendTo (oldOutput);
+	if (!delayFormatting)
+		log.SetSynchronousSink ([&] (LogLevel, std::time_t, std::string_view text)
+			{
+				if (text != "delayed") return;
+				entered.set_value ();
+				release.wait ();
+			});
+	log.Start ();
+	std::thread producer ([&]
+		{
+			if (delayFormatting)
+				log.AppendFormatted (eLogInfo, DelayedField { entered, release });
+			else
+				Append (log, "delayed");
+		});
+	const bool blocked = ready.wait_for (std::chrono::seconds (5)) == std::future_status::ready;
+	log.Stop ();
+	log.SendTo (newOutput);
+	log.Start ();
+	resume.set_value ();
+	producer.join ();
+	assert (blocked);
+	Append (log, "current");
+	log.Stop ();
+	assert (oldOutput->str ().empty ());
+	assert (CountLines (newOutput->str ()) == 1 && newOutput->str ().find ("current") != std::string::npos);
+	assert (log.GetDroppedCount () == 1 && !log.GetQueueDrops ());
+	const auto recent = log.GetRecent (0, 2);
+	assert (recent.size () == (delayFormatting ? 1u : 2u) && recent.back ().text == "current");
+	if (!delayFormatting) assert (recent.front ().text == "delayed");
+}
+
+void TestFailingDestinations ()
+{
+	struct RejectFlush final : std::stringbuf
+	{
+		int sync () override { return -1; }
+	} buffer;
+	auto out = std::make_shared<std::ostream> (&buffer);
+	out->exceptions (std::ios::badbit | std::ios::failbit);
+	int diagnostic = 0, delivered = 0;
+	i2p::log::Log log;
+	log.SendTo (out);
+	log.Start ();
+	Append (log, "failed");
+	log.Stop ();
+	assert (log.GetDroppedCount () == 1);
+
+	// Copying a callback may throw or call back into the owner. A
+	// published snapshot must be usable without copying the target.
+	struct Callback
+	{
+		int & calls;
+		explicit Callback (int & count) : calls (count) { }
+		Callback (Callback &&) noexcept = default;
+		Callback (const Callback & other) : calls (other.calls) { throw std::runtime_error ("unexpected copy"); }
+		void operator() (LogLevel, std::time_t, std::string_view) const { ++calls; }
+	};
+	log.SetSynchronousSink (Callback (diagnostic));
+	log.SetSink (Callback (delivered));
+	const auto path = UniquePath ("openi2pd-log-delegated-");
+	assert (!log.TrySendTo (path.string ()) && !std::filesystem::exists (path));
+	assert (!log.Reopen () && std::string_view (log.FileStatus ()) == "delegated");
+	log.Start ();
+	Append (log, "recovered");
+	log.Stop ();
+	assert (diagnostic == 1 && delivered == 1 && log.GetDroppedCount () == 1);
+}
+
+void TestAnchoredFile ()
+{
+	const auto root = UniquePath ("openi2pd-log-directory-");
+	const auto original = std::filesystem::current_path ();
+	if (!std::filesystem::create_directory (root)) throw std::runtime_error ("cannot create log test directory");
+	const auto cleanup = i2p::modern::ScopeExit ([&]
+		{
+			std::error_code error;
+			std::filesystem::current_path (original, error);
+			std::filesystem::remove (root / "chosen.log", error);
+			std::filesystem::remove (root / "second", error);
+			std::filesystem::remove (root, error);
+		});
+	std::filesystem::create_directory (root / "second");
+	std::filesystem::current_path (root);
+	i2p::log::Log log;
+	assert (log.TrySendTo ("chosen.log"));
+	std::filesystem::current_path (root / "second");
+	assert (log.Reopen ());
+	assert (!log.TrySendTo (std::string ("other\0.log", 10)));
+#ifdef _WIN32
+	assert (!log.TrySendTo ((root / "chosen.log").string () + ":alternate"));
+#else
+	// Lexically removing the alias and ".." before the no-follow walk
+	// would silently accept a redirected parent component.
+	std::filesystem::create_directory_symlink (root / "second", root / "alias");
+	assert (!log.TrySendTo ((root / "alias" / ".." / "other").string ()));
+	assert (!std::filesystem::exists (root / "other"));
+	std::filesystem::remove (root / "alias");
+#endif
+	assert (!std::filesystem::exists ("other"));
+	log.Start ();
+	Append (log, "anchored");
+	log.Stop ();
+	assert (!std::filesystem::exists ("chosen.log"));
+	assert (ReadFile (root / "chosen.log").find ("anchored") != std::string::npos);
+}
+
+void TestAbandonedStartup ()
+{
+	i2p::log::Log log;
+	auto output = std::make_shared<std::ostringstream> ();
+	Append (log, "abandoned");
+	const auto old = log.GetRecent (0, 1);
+	assert (old.size () == 1 && log.ResetDestination ());
+	assert (log.GetRecent (0, 1).empty () && log.GetDroppedCount () == 1 && !log.GetQueueDrops ());
+	log.SendTo (output);
+	log.SetTimeFormat ("prefix\npsk=synthetic");
+	Append (log, "retry");
+	log.Start ();
+	log.Stop ();
+	const auto recent = log.GetRecent (old.front ().sequence, 1);
+	assert (recent.size () == 1 && recent.front ().text == "retry");
+	assert (CountLines (output->str ()) == 1 && output->str ().find ("retry") != std::string::npos);
+	assert (output->str ().starts_with ("prefix psk=<redacted>@"));
+}
+
+#ifndef _WIN32
+void TestLinkAfterOpen ()
+{
+	const auto path = UniquePath ("openi2pd-log-first-");
+	const auto link = UniquePath ("openi2pd-log-second-");
+	{
+		i2p::log::Log log;
+		assert (log.TrySendTo (path.string ()));
+		std::filesystem::create_hard_link (path, link);
+		assert (!log.Reopen ());
+		log.Start ();
+		Append (log, "refused");
+		log.Stop ();
+		assert (log.GetDroppedCount () == 1 && std::string_view (log.FileStatus ()) == "degraded");
+		assert (std::filesystem::file_size (link) == 0);
+	}
+	std::filesystem::remove (link);
+	std::filesystem::remove (path);
+}
+#endif
 
 #ifdef _WIN32
 bool HasPrivateWindowsDacl (const std::filesystem::path & path)
@@ -121,9 +292,10 @@ bool HasPrivateWindowsDacl (const std::filesystem::path & path)
 	return hasUser && hasSystem;
 }
 #endif
-}
 
-int main ()
+// Each logger owns a fixed array of queue timestamps. Keep independent
+// groups off the same stack frame even in unoptimized builds.
+void TestWriterLifecycle ()
 {
 	// Repeated Start()/Stop() must not replace a joinable thread or lose
 	// the records queued in each cycle.
@@ -185,7 +357,10 @@ int main ()
 		const bool removed = std::filesystem::remove (path, error);
 		assert (removed && !error);
 	}
+}
 
+void TestPrivateFiles ()
+{
 	// A path whose final component is a symlink must be rejected without
 	// replacing the target or installing the linked file as the log sink.
 	{
@@ -291,6 +466,51 @@ int main ()
 #endif
 		std::filesystem::remove (path, error);
 	}
+}
+
+void TestRecordSnapshots ()
+{
+	// A retained producer alias must not change an admitted record. The
+	// direct sink and the ring both receive the sanitized snapshot.
+	{
+		i2p::log::Log log;
+		auto out = std::make_shared<std::ostringstream> ();
+		log.SendTo (out);
+		auto msg = std::make_shared<i2p::log::LogMsg> (eLogInfo, 1234567890, "password=first\r\nitem=1");
+		log.Append (msg);
+		msg->text = "second";
+		msg->level = eNumLogLevels;
+		log.Append (msg);
+		assert (log.GetDroppedCount () == 1);
+		auto recent = log.GetRecent (0, 4);
+		assert (log.GetRecent (0, 0).empty ());
+		assert (recent.size () == 1 && recent.front ().text == "password=<redacted>  item=1");
+		log.Start ();
+		log.Stop ();
+		const auto line = out->str ();
+		assert (line.find ("first") == std::string::npos && line.find ("second") == std::string::npos);
+		assert (line.find (recent.front ().text) != std::string::npos && CountLines (line) == 1);
+	}
+
+	// A throwing external sink cannot unwind the writer, leak its record
+	// into a local destination, or stop delivery of the next record.
+	{
+		i2p::log::Log log;
+		auto out = std::make_shared<std::ostringstream> ();
+		log.SendTo (out);
+		std::string last;
+		log.SetSink ([&] (LogLevel, std::time_t, std::string_view value)
+			{
+				if (value == "fail") throw std::runtime_error ("synthetic failure");
+				last.assign (value);
+			});
+		log.Start ();
+		Append (log, "fail");
+		Append (log, "token=value");
+		log.Stop ();
+		assert (last == "token=<redacted>");
+		assert (log.GetDroppedCount () == 1 && out->str ().empty ());
+	}
 
 	// Sink installation and replacement are observed by the writer thread
 	// without leaving a callback pointing at a replaced object.
@@ -340,7 +560,10 @@ int main ()
 			assert (out->str ().find (record) != std::string::npos);
 		}
 	}
+}
 
+void TestDrainAndRotation ()
+{
 	// A logger destroyed without an explicit Stop() must drain, flush and
 	// join instead of terminating on a joinable thread.
 	{
@@ -363,7 +586,9 @@ int main ()
 		for (size_t i = 0; i < i2p::log::LOG_QUEUE_MAX_RECORDS; ++i) Append (log, "queued-" + std::to_string (i));
 		assert (log.GetDroppedCount () == 0);
 		for (int i = 0; i < 5; ++i) Append (log, "dropped-" + std::to_string (i));
-		assert (log.GetDroppedCount () == 5);
+		assert (log.GetDroppedCount () == 5 && log.GetQueueDrops () == 5);
+		const auto recent = log.GetRecent (0, i2p::log::LOG_RECENT_CAPACITY + 1);
+		assert (recent.size () == i2p::log::LOG_RECENT_CAPACITY && recent.back ().text == "dropped-4");
 		assert (log.GetWorkerDrops () == 0);
 		log.RecordWorkerDrop ();
 		assert (log.GetWorkerDrops () == 1);
@@ -477,6 +702,22 @@ int main ()
 		std::filesystem::remove (path, error);
 		std::filesystem::remove (rotated, error);
 	}
+}
+}
 
+int main ()
+{
+	TestDelayedProducer (true);
+	TestDelayedProducer (false);
+	TestFailingDestinations ();
+	TestAnchoredFile ();
+	TestAbandonedStartup ();
+#ifndef _WIN32
+	TestLinkAfterOpen ();
+#endif
+	TestWriterLifecycle ();
+	TestPrivateFiles ();
+	TestRecordSnapshots ();
+	TestDrainAndRotation ();
 	return 0;
 }

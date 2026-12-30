@@ -16,11 +16,14 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <barrier>
 #include <cassert>
 #include <climits>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <span>
+#include <stop_token>
 #include <string_view>
 #include <thread>
 #include <type_traits>
@@ -34,7 +37,9 @@
 #include "Crypto.h"
 #include "CryptoKey.h"
 #include "Elligator.h"
+#include "Modern.h"
 #include "PostQuantum.h"
+#include "SecureBytes.h"
 
 namespace
 {
@@ -139,12 +144,12 @@ void TestX25519 ()
 	assert (reloaded.HasPrivateKey ());
 	assert (memcmp (reloaded.GetPublicKey (), a.GetPublicKey (), 32) == 0);
 
-	// The two-argument constructor must verify a caller-supplied public
-	// key
-	// against the private key instead of trusting it.
+	// Check the public half against the imported private key.
 	i2p::crypto::X25519Keys matched (privateA, a.GetPublicKey ());
 	assert (matched.HasPrivateKey ());
 	assert (memcmp (matched.GetPublicKey (), a.GetPublicKey (), 32) == 0);
+	assert (matched.Agree (b.GetPublicKey (), shared));
+	assert (CRYPTO_memcmp (shared, sharedBA, sizeof (shared)) == 0);
 	uint8_t mismatched[32];
 	memcpy (mismatched, a.GetPublicKey (), sizeof (mismatched));
 	mismatched[0] ^= 0x01;
@@ -187,9 +192,29 @@ void TestX25519 ()
 
 	i2p::crypto::X25519Keys pooled;
 	assert (pooled.GenerateKeys ());
+	assert (pooled.Agree (b.GetPublicKey (), shared));
 	pooled.SetElligatorIneligible ();
 	assert (pooled.GenerateKeys ());
 	assert (!pooled.IsElligatorIneligible ());
+	// The old agreement context must not supply the previous
+	// local key after regeneration or raw import.
+	assert (pooled.Agree (b.GetPublicKey (), sharedAB));
+	assert (b.Agree (pooled.GetPublicKey (), sharedBA));
+	assert (CRYPTO_memcmp (sharedAB, sharedBA, sizeof (sharedAB)) == 0);
+	assert (CRYPTO_memcmp (sharedAB, shared, sizeof (sharedAB)) != 0);
+	pooled.SetPrivateKey (privateA);
+	assert (pooled.Agree (b.GetPublicKey (), sharedAB));
+	assert (b.Agree (a.GetPublicKey (), sharedBA));
+	assert (CRYPTO_memcmp (sharedAB, sharedBA, sizeof (sharedAB)) == 0);
+	pooled.SetPrivateKey (nullptr);
+	assert (!pooled.HasPrivateKey () && IsAllZero (pooled.GetPublicKey (), 32));
+	assert (!pooled.Agree (b.GetPublicKey (), sharedAB));
+	assert (IsAllZero (sharedAB, sizeof (sharedAB)));
+	OPENSSL_cleanse (privateA, sizeof (privateA));
+	OPENSSL_cleanse (privateB, sizeof (privateB));
+	OPENSSL_cleanse (shared, sizeof (shared));
+	OPENSSL_cleanse (sharedAB, sizeof (sharedAB));
+	OPENSSL_cleanse (sharedBA, sizeof (sharedBA));
 }
 
 void TestElligator ()
@@ -278,6 +303,10 @@ void TestElligator ()
 
 void TestHKDFAndNoise ()
 {
+	static_assert (!std::is_copy_constructible_v<i2p::crypto::HKDFContext>);
+	static_assert (!std::is_copy_assignable_v<i2p::crypto::HKDFContext>);
+	static_assert (!std::is_move_constructible_v<i2p::crypto::HKDFContext>);
+	static_assert (!std::is_move_assignable_v<i2p::crypto::HKDFContext>);
 	uint8_t salt[32], ikm[32];
 	for (size_t i = 0; i < 32; ++i)
 	{
@@ -302,8 +331,18 @@ void TestHKDFAndNoise ()
 	assert (IsAllZero (out, sizeof (out)));
 	i2p::crypto::HKDFContext reused;
 	assert (reused (salt, nullptr, 0, "first", out, sizeof (out)));
+	RefHKDF (salt, nullptr, 0, "first", reference, sizeof (reference));
+	assert (memcmp (out, reference, sizeof (out)) == 0);
+	assert (!reused (salt, nullptr, 1, "invalid", out, sizeof (out)));
+	assert (IsAllZero (out, sizeof (out)));
+	memset (out, 0xA5, sizeof (out));
+	assert (!reused (salt, ikm, static_cast<size_t> (INT_MAX) + 1, {}, out, sizeof (out)));
+	assert (IsAllZero (out, sizeof (out)));
 	assert (reused (salt, ikm, sizeof (ikm), "", out, sizeof (out)));
 	RefHKDF (salt, ikm, sizeof (ikm), "", reference, sizeof (reference));
+	assert (memcmp (out, reference, sizeof (out)) == 0);
+	assert (reused (salt, nullptr, 0, "second", out, sizeof (out)));
+	RefHKDF (salt, nullptr, 0, "second", reference, sizeof (reference));
 	assert (memcmp (out, reference, sizeof (out)) == 0);
 
 	uint8_t pub[32];
@@ -411,6 +450,8 @@ void TestHKDFAndNoise ()
 
 void TestAEADAndChaCha20 ()
 {
+	static_assert (!std::is_copy_constructible_v<i2p::crypto::ChaCha20Context>);
+	static_assert (!std::is_copy_assignable_v<i2p::crypto::ChaCha20Context>);
 	uint8_t key[32], nonce[12];
 	for (size_t i = 0; i < sizeof (key); ++i) key[i] = (uint8_t)(i + 1);
 	for (size_t i = 0; i < sizeof (nonce); ++i) nonce[i] = (uint8_t)(i + 7);
@@ -436,6 +477,30 @@ void TestAEADAndChaCha20 ()
 	// is large enough that only the INT_MAX check can reject it.
 	assert (!i2p::crypto::AEADChaCha20Poly1305 (
 		msg, (size_t)INT_MAX + 1, nullptr, 0, key, nonce, encrypted, (size_t)INT_MAX + 17, true));
+
+	// No provider write or failure cleanup can use an oversized
+	// fragment. Wipe both valid neighbors and only the 16-byte tag.
+	constexpr size_t oversized = static_cast<size_t> (INT_MAX) + 1;
+	uint8_t first[8], last[8], invalid[8], tag[18];
+	memset (first, 0xA5, sizeof (first));
+	memset (last, 0xA5, sizeof (last));
+	memset (invalid, 0xA5, sizeof (invalid));
+	memset (tag, 0xA5, sizeof (tag));
+	i2p::crypto::AEADChaCha20Poly1305Encryptor encryptor;
+	const std::vector<std::pair<uint8_t *, size_t>> fragments
+		= { { first, sizeof (first) }, { invalid, oversized }, { nullptr, 0 }, { last, sizeof (last) } };
+	assert (!encryptor.Encrypt (fragments, key, nonce, tag + 1));
+	assert (IsAllZero (first, sizeof (first)) && IsAllZero (last, sizeof (last)));
+	assert (IsAllValue (invalid, sizeof (invalid), 0xA5));
+	assert (tag[0] == 0xA5 && IsAllZero (tag + 1, 16) && tag[17] == 0xA5);
+
+	i2p::crypto::ChaCha20Context reusable;
+	reusable (msg, oversized, key, nonce, invalid);
+	assert (IsAllValue (invalid, sizeof (invalid), 0xA5));
+	i2p::crypto::ChaCha20 (msg, oversized, key, nonce, invalid);
+	assert (IsAllValue (invalid, sizeof (invalid), 0xA5));
+	reusable (msg, sizeof (invalid) - 2, nullptr, nonce, invalid + 1);
+	assert (invalid[0] == 0xA5 && IsAllZero (invalid + 1, 6) && invalid[7] == 0xA5);
 
 	// In-place ChaCha20 is a stream XOR: applying it twice restores the
 	// input.
@@ -464,7 +529,7 @@ void TestSharedAeadEncryptorAcrossThreads ()
 	constexpr int THREADS = 4;
 	constexpr int ROUNDS = 64;
 	std::atomic<int> failures { 0 };
-	std::vector<std::thread> workers;
+	std::vector<std::jthread> workers;
 	workers.reserve (THREADS);
 	for (int thread = 0; thread < THREADS; ++thread)
 		workers.emplace_back (
@@ -497,12 +562,72 @@ void TestSharedAeadEncryptorAcrossThreads ()
 	assert (failures.load () == 0);
 }
 
+void TestSharedRatchetDecryptor ()
+{
+	using namespace i2p::crypto;
+	uint8_t privateKey[32], publicKey[32];
+	const i2p::ScopedByteCleanse clearPrivate (privateKey);
+	assert (CreateECIESX25519AEADRatchetRandomKeys (privateKey, publicKey));
+	ECIESX25519AEADRatchetDecryptor decryptor (privateKey);
+	clearPrivate.Clear ();
+	assert (decryptor.HasPrivateKey ());
+
+	// Each worker has a different peer. All workers borrow the same
+	// static key, as concurrent tunnel build requests can do.
+	std::array<X25519Keys, 4> peers;
+	std::array<std::array<uint8_t, 32>, 4> expected { };
+	auto clearExpected = i2p::modern::ScopeExit (
+		[&] () noexcept
+		{
+			for (auto & secret : expected) OPENSSL_cleanse (secret.data (), secret.size ());
+		});
+	for (size_t i = 0; i < peers.size (); ++i)
+	{
+		assert (peers[i].GenerateKeys ());
+		assert (peers[i].Agree (publicKey, expected[i].data ()));
+	}
+	std::barrier<> start (4);
+	std::atomic<bool> ready { false };
+	std::atomic<unsigned> failures { };
+	std::array<std::jthread, 4> workers;
+	for (size_t i = 0; i < workers.size (); ++i)
+		workers[i] = std::jthread (
+			[&, i] (std::stop_token stop)
+			{
+				// A partial launch must never strand a worker at the barrier.
+				while (!ready.load (std::memory_order_acquire))
+				{
+					if (stop.stop_requested ()) return;
+					std::this_thread::yield ();
+				}
+				uint8_t shared[32] { };
+				const i2p::ScopedByteCleanse clearShared (shared);
+				for (int round = 0; round < 32; ++round)
+				{
+					start.arrive_and_wait ();
+					if (!decryptor.Decrypt (peers[i].GetPublicKey (), shared)
+						|| CRYPTO_memcmp (shared, expected[i].data (), sizeof (shared)) != 0)
+						++failures;
+					if (decryptor.Decrypt (nullptr, shared) || !IsAllZero (shared, sizeof (shared))) ++failures;
+				}
+			});
+	ready.store (true, std::memory_order_release);
+	for (auto & worker : workers) worker.join ();
+	assert (failures.load () == 0);
+}
+
 void TestCryptoKeyLengthsAndECIES ()
 {
 	using namespace i2p::data;
 	using i2p::crypto::GetCryptoPrivateKeyLen;
 	using i2p::crypto::GetCryptoPublicKeyLen;
 
+	// Provider handles and private keys stay with one owner.
+	static_assert (!std::is_copy_constructible_v<i2p::crypto::ElGamalDecryptor>);
+	static_assert (!std::is_copy_constructible_v<i2p::crypto::ECIESP256Encryptor>);
+	static_assert (!std::is_copy_constructible_v<i2p::crypto::ECIESP256Decryptor>);
+	static_assert (!std::is_copy_constructible_v<i2p::crypto::ECIESGOSTR3410Encryptor>);
+	static_assert (!std::is_copy_constructible_v<i2p::crypto::ECIESGOSTR3410Decryptor>);
 	assert (GetCryptoPrivateKeyLen (CRYPTO_KEY_TYPE_ELGAMAL) == 256);
 	assert (GetCryptoPublicKeyLen (CRYPTO_KEY_TYPE_ELGAMAL) == 256);
 	assert (GetCryptoPrivateKeyLen (CRYPTO_KEY_TYPE_ECIES_P256_SHA256_AES256CBC) == 256);
@@ -530,8 +655,75 @@ void TestCryptoKeyLengthsAndECIES ()
 	assert (local.pub.size () == 32 && local.priv.size () == 32);
 	assert (local.GenerateKeys ());
 	assert (!IsAllZero (local.pub.data (), local.pub.size ()));
+	{
+		// Exact and legacy padded fields represent the same synthetic pair.
+		// Parsing failure cannot partially replace a usable destination key.
+		i2p::crypto::LocalEncryptionKey reloaded (local.keyType);
+		i2p::SecureBytes record;
+		record.append (local.pub.data (), local.pub.size ());
+		record.append (local.priv.data (), local.priv.size ());
+		assert (reloaded.LoadPersisted (record.as_string_view ()));
+		assert (reloaded.pub == local.pub && reloaded.priv.equals (local.priv.view ()));
+		assert (!reloaded.LoadPersisted (record.as_string_view ().substr (1)));
+		record.data ()[0] ^= 1;
+		assert (!reloaded.LoadPersisted (record.as_string_view ()));
+		record.resize (65);
+		assert (!reloaded.LoadPersisted (record.as_string_view ()));
+		record.assign (512, 0);
+		assert (!reloaded.LoadPersisted (record.as_string_view ()));
+		memcpy (record.data (), local.pub.data (), local.pub.size ());
+		memcpy (record.data () + 256, local.priv.data (), local.priv.size ());
+		assert (reloaded.LoadPersisted (record.as_string_view ()));
+		assert (reloaded.pub == local.pub && reloaded.priv.equals (local.priv.view ()));
+		i2p::crypto::LocalEncryptionKey hybrid (CRYPTO_KEY_TYPE_ECIES_MLKEM768_X25519_AEAD);
+		assert (!hybrid.LoadPersisted (record.as_string_view ()));
+	}
+	{
+		std::array<uint8_t, 34> privateOutput { }, publicOutput { };
+		for (const size_t length : { size_t (31), size_t (32) })
+		{
+			privateOutput.fill (0xAB);
+			publicOutput.fill (0xCD);
+			const auto type = length == 31 ? local.keyType : CRYPTO_KEY_TYPE_ELGAMAL;
+			assert (!PrivateKeys::GenerateCryptoKeyPairInto (type, std::span (privateOutput).subspan (1, length),
+				std::span (publicOutput).subspan (1, 32)));
+			assert (IsAllZero (privateOutput.data () + 1, length));
+			assert (IsAllZero (publicOutput.data () + 1, 32));
+			assert (privateOutput.front () == 0xAB && privateOutput[length + 1] == 0xAB);
+			assert (publicOutput.front () == 0xCD && publicOutput.back () == 0xCD);
+		}
+		// Adjacent compact spans are independent. Overlap, a short
+		// public field or an unknown type must clear only the spans.
+		std::array<uint8_t, 66> adjacent;
+		auto left = std::span (adjacent).subspan (1, 32);
+		auto right = std::span (adjacent).subspan (33, 32);
+		adjacent.fill (0xEF);
+		assert (PrivateKeys::GenerateCryptoKeyPairInto (local.keyType, left, right));
+		assert (adjacent.front () == 0xEF && adjacent.back () == 0xEF);
+		assert (!PrivateKeys::GenerateCryptoKeyPairInto (static_cast<CryptoKeyType> (8), left, right));
+		assert (IsAllZero (adjacent.data () + 1, 64));
+		assert (adjacent.front () == 0xEF && adjacent.back () == 0xEF);
+		adjacent.fill (0xEF);
+		assert (!PrivateKeys::GenerateCryptoKeyPairInto (local.keyType, left, right.first (31)));
+		assert (IsAllZero (adjacent.data () + 1, 63));
+		assert (adjacent.front () == 0xEF && adjacent[64] == 0xEF && adjacent.back () == 0xEF);
+		adjacent.fill (0xEF);
+		assert (!PrivateKeys::GenerateCryptoKeyPairInto (local.keyType, left, std::span (adjacent).subspan (32, 32)));
+		assert (IsAllZero (adjacent.data () + 1, 63));
+		assert (adjacent.front () == 0xEF && adjacent[64] == 0xEF && adjacent.back () == 0xEF);
+		adjacent.fill (0xEF);
+		assert (!PrivateKeys::GenerateCryptoKeyPairInto (local.keyType, { }, right));
+		assert (IsAllValue (adjacent.data (), 33, 0xEF));
+		assert (IsAllZero (right.data (), right.size ()) && adjacent.back () == 0xEF);
+	}
 	local.CreateDecryptor ();
 	assert (local.decryptor);
+	assert (!local.LoadPersisted (std::string_view ()));
+	local.priv.resize (31);
+	local.priv.data ()[0] = 1;
+	local.CreateDecryptor ();
+	assert (!local.decryptor);
+	assert (!local.GenerateKeys () && local.priv.empty () && IsAllZero (local.pub.data (), local.pub.size ()));
 
 	// A zeroed private key is the fail-closed result of a failed
 	// generation
@@ -540,6 +732,7 @@ void TestCryptoKeyLengthsAndECIES ()
 	assert (IsAllZero (empty.priv.data (), empty.priv.size ()));
 	empty.CreateDecryptor ();
 	assert (!empty.decryptor);
+	assert (!PrivateKeys::CreateDecryptor (empty.keyType, empty.priv.data ()));
 
 	// PrivateKeys::GenerateCryptoKeyPair() must report a usable pair for
 	// every supported type and fail closed for an unsupported one.
@@ -557,6 +750,23 @@ void TestCryptoKeyLengthsAndECIES ()
 			assert (privLen && pubLen);
 			assert (!IsAllZero (priv, privLen));
 			assert (!IsAllZero (pub, pubLen));
+			assert (IsAllZero (priv + privLen, sizeof (priv) - privLen));
+			assert (IsAllZero (pub + pubLen, sizeof (pub) - pubLen));
+			i2p::SecureBytes record;
+			record.append (pub, pubLen);
+			record.append (priv, privLen);
+			i2p::crypto::LocalEncryptionKey loaded (type);
+			assert (loaded.LoadPersisted (record.as_string_view ()));
+			record.data ()[0] ^= 1;
+			assert (!loaded.LoadPersisted (record.as_string_view ()));
+			assert (std::equal (loaded.pub.begin (), loaded.pub.end (), pub));
+			assert (loaded.priv.equals (std::span<const uint8_t> (priv, privLen)));
+			record.data ()[0] ^= 1;
+			OPENSSL_cleanse (record.data () + pubLen, privLen);
+			assert (!loaded.LoadPersisted (record.as_string_view ()));
+			assert (!loaded.LoadPersisted (record.as_string_view ().substr (1)));
+			assert (loaded.priv.equals (std::span<const uint8_t> (priv, privLen)));
+			OPENSSL_cleanse (priv, sizeof (priv));
 		}
 		memset (priv, 0xA5, sizeof (priv));
 		memset (pub, 0xA5, sizeof (pub));
@@ -565,8 +775,22 @@ void TestCryptoKeyLengthsAndECIES ()
 		assert (IsAllZero (pub, sizeof (pub)));
 	}
 
+	// A missing output must clear just the other 256-byte field.
+	for (auto generate : { i2p::crypto::GenerateElGamalKeyPair, i2p::crypto::CreateECIESP256RandomKeys,
+			 i2p::crypto::CreateECIESGOSTR3410RandomKeys })
+	{
+		uint8_t field[258];
+		memset (field, 0xA5, sizeof (field));
+		generate (field + 1, nullptr);
+		assert (field[0] == 0xA5 && IsAllZero (field + 1, 256) && field[257] == 0xA5);
+		memset (field, 0xA5, sizeof (field));
+		generate (nullptr, field + 1);
+		assert (field[0] == 0xA5 && IsAllZero (field + 1, 256) && field[257] == 0xA5);
+	}
+
 	// ECIES P256 valid round trip.
 	uint8_t p256Priv[256], p256Pub[256];
+	const i2p::ScopedByteCleanse clearP256Private (p256Priv);
 	i2p::crypto::CreateECIESP256RandomKeys (p256Priv, p256Pub);
 	assert (!IsAllZero (p256Priv, 32));
 	assert (!IsAllZero (p256Pub, 64));
@@ -591,6 +815,8 @@ void TestCryptoKeyLengthsAndECIES ()
 
 	// X25519 ratchet wrapper: static-key agree and public-key copy.
 	uint8_t ratchetPriv[32], ratchetPub[32], ephemeralPriv[32], ephemeralPub[32];
+	const i2p::ScopedByteCleanse clearRatchetPrivate (ratchetPriv);
+	const i2p::ScopedByteCleanse clearEphemeralPrivate (ephemeralPriv);
 	assert (i2p::crypto::CreateECIESX25519AEADRatchetRandomKeys (ratchetPriv, ratchetPub));
 	assert (i2p::crypto::CreateECIESX25519AEADRatchetRandomKeys (ephemeralPriv, ephemeralPub));
 	assert (!IsAllZero (ratchetPriv, 32) && !IsAllZero (ratchetPub, 32));
@@ -617,8 +843,10 @@ void TestCryptoKeyLengthsAndECIES ()
 	i2p::crypto::ECIESX25519AEADRatchetDecryptor ratchetDecryptor (ratchetPriv, false);
 	assert (memcmp (ratchetDecryptor.GetPubicKey (), ratchetPub, 32) == 0);
 	uint8_t ratchetShared[32];
+	const i2p::ScopedByteCleanse clearRatchetShared (ratchetShared);
 	assert (ratchetDecryptor.Decrypt (ephemeralPub, ratchetShared));
 	uint8_t directShared[32];
+	const i2p::ScopedByteCleanse clearDirectShared (directShared);
 	i2p::crypto::X25519Keys ephemeral (ephemeralPriv, nullptr);
 	assert (ephemeral.Agree (ratchetPub, directShared));
 	assert (memcmp (ratchetShared, directShared, 32) == 0);
@@ -957,6 +1185,7 @@ int main ()
 	TestHKDFAndNoise ();
 	TestAEADAndChaCha20 ();
 	TestSharedAeadEncryptorAcrossThreads ();
+	TestSharedRatchetDecryptor ();
 	TestCryptoKeyLengthsAndECIES ();
 #if OPENSSL_PQ
 	TestMLKEM ();

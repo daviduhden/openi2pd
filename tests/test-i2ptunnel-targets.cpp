@@ -12,15 +12,18 @@
  *
  */
 
+#include <algorithm>
 #include <cassert>
 #include <chrono>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <new>
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 #include <boost/asio.hpp>
 #include <openssl/err.h>
@@ -40,6 +43,66 @@
 #include "Identity.h"
 #include "PersistentStorage.h"
 #include "io-context-drain.h"
+
+namespace i2p::stream
+{
+struct StreamReceiveTestAccess
+{
+	static void Restore (Stream & stream, std::string_view data)
+	{
+		stream.PushBackReceived (reinterpret_cast<const uint8_t *> (data.data ()), data.size ());
+	}
+	static void Identify (Stream & stream, std::shared_ptr<const i2p::data::IdentityEx> peer)
+	{
+		stream.m_RemoteIdentity = std::move (peer);
+	}
+};
+
+struct StreamingRegistrationTestAccess
+{
+	static bool Started (const StreamingDestination & port) { return port.IsStarted (); }
+	static bool HasFinal (const StreamingDestination & port) { return port.m_FinalExchanges.contains (29); }
+	static void RetainFinal (const std::shared_ptr<StreamingDestination> & port)
+	{
+		// Build the signed final packet without sending it over the network.
+		auto stream = std::make_shared<Stream> (port->GetOwner ()->GetService (), port);
+		stream->SetStreamIDsForTesting (31, 29);
+		stream->SetPorts (81, port->GetLocalPort ());
+		stream->m_RemoteIdentity = port->GetOwner ()->GetIdentity ();
+		stream->m_SequenceNumber = 7;
+		stream->m_LastReceivedSequenceNumber = 8;
+		port->RegisterStream (stream, 31);
+		auto fin = stream->CreateClosePacket ();
+		assert (fin);
+		port->RetainFinal (*stream, std::move (fin), false);
+		port->DeleteStream (stream);
+		assert (HasFinal (*port) && port->m_FinalExchanges.at (29)->localPort == port->GetLocalPort ());
+	}
+};
+}
+
+namespace i2p::client
+{
+struct I2PTunnelTransferTestAccess
+{
+	inline static unsigned attempts = 0;
+
+	static void RejectSubmissions (I2PTunnelConnection & connection)
+	{
+		attempts = 0;
+		connection.m_SubmissionCheckpointForTesting = []
+		{
+			++attempts;
+			throw std::bad_alloc { };
+		};
+	}
+};
+
+struct I2PTunnelIRCWriteTestAccess
+{
+	static size_t Pending (const I2PTunnelConnectionIRC & connection) { return connection.m_OutPacket.size (); }
+};
+}
 
 namespace
 {
@@ -89,6 +152,244 @@ struct BackendProbe final : i2p::client::I2PTunnelConnection
 		Terminate ();
 	}
 };
+
+struct DrainProbe final : i2p::client::I2PTunnelConnection
+{
+	using I2PTunnelConnection::I2PTunnelConnection;
+	using I2PTunnelConnection::IsClosed;
+	using I2PTunnelConnection::Receive;
+	using I2PTunnelConnection::StreamReceive;
+	using I2PTunnelConnection::WriteToStream;
+	std::string received;
+	unsigned ended = 0;
+	bool writing = false;
+
+	void Write (const uint8_t * data, size_t count) override
+	{
+		// Incomplete HTTP and IRC headers request their next chunk
+		// directly from Write. A closed stream must not recurse.
+		assert (!writing && count && !IsClosed ());
+		writing = true;
+		received.append (reinterpret_cast<const char *> (data), count);
+		StreamReceive ();
+		writing = false;
+	}
+	void OnConnectionEnded () override
+	{
+		assert (!writing);
+		++ended;
+	}
+};
+
+struct IRCWriteProbe final : i2p::client::I2PTunnelConnectionIRC
+{
+	using I2PTunnelConnectionIRC::I2PTunnelConnectionIRC;
+	using I2PTunnelConnectionIRC::Write;
+};
+
+void CheckPortLifecycle ()
+{
+	using Access = i2p::stream::StreamingRegistrationTestAccess;
+	using i2p::test::DrainReadyHandlers;
+	struct Listener final : I2PServerTunnel
+	{
+		using I2PServerTunnel::I2PServerTunnel;
+		using I2PServerTunnel::HasInstalledAcceptor;
+	};
+	Fixture fixture;
+	constexpr uint16_t inport = 9090;
+	auto make = [&]
+	{
+		auto tunnel = std::make_shared<Listener> ("port", "127.0.0.1", 8080, fixture.destination, inport, false);
+		tunnel->SetDefaultAcceptor (true);
+		return tunnel;
+	};
+	auto refused = [] (const std::shared_ptr<Listener> & tunnel)
+	{
+		try
+		{
+			tunnel->Start ();
+		}
+		catch (const std::runtime_error &)
+		{
+			return !tunnel->IsRunning () && !tunnel->HasInstalledAcceptor ();
+		}
+		return false;
+	};
+	auto fallback = fixture.destination->CreateStreamingDestination (0);
+	auto stale = make ();
+	stale->Start ();
+	auto retired = fixture.destination->GetStreamingDestination (inport);
+	assert (retired && stale->HasInstalledAcceptor ());
+	// Retire the exact port before its queued start can execute.
+	assert (fixture.destination->RemoveStreamingDestination (inport, retired) == retired);
+	assert (!stale->HasInstalledAcceptor ());
+	auto active = make ();
+	active->Start ();
+	auto port = fixture.destination->GetStreamingDestination (inport);
+	assert (port && port != retired && active->HasInstalledAcceptor ());
+	const auto token = fallback->GetAcceptorToken ();
+	assert (token && refused (stale) && fallback->GetAcceptorToken () == token);
+	DrainReadyHandlers (fixture.service);
+	assert (!Access::Started (*retired) && Access::Started (*port));
+	boost::asio::post (fixture.service,
+		[retired, port]
+		{
+			retired->Stop ();
+			Access::RetainFinal (port);
+		});
+	DrainReadyHandlers (fixture.service);
+
+	// Replacing a listener on the same live registration must preserve
+	// final acknowledgments until the destination itself stops.
+	auto successor = make ();
+	successor->Start ();
+	active->Stop ();
+	assert (successor->HasInstalledAcceptor () && Access::HasFinal (*port));
+	successor->Stop ();
+	assert (!port->IsAcceptorSet () && Access::HasFinal (*port));
+
+	// A still-bound loopback proxy cannot stand in for a retired port.
+	using TCP = boost::asio::ip::tcp;
+	TCP::acceptor reserve (fixture.service, TCP::endpoint (boost::asio::ip::address_v4::loopback (), 0), false);
+	const auto endpoint = reserve.local_endpoint ();
+	reserve.close ();
+	auto paired = std::make_shared<i2p::client::I2PServerTunnelHTTP> (
+		"paired", "127.0.0.1", endpoint.port () == 80 ? 81 : 80, fixture.destination, "", inport, false, true,
+		endpoint.port ());
+	paired->Start ();
+	paired->Start ();
+	assert (paired->HasBoundProxy () && port->IsAcceptorSet ());
+	fixture.service.stop ();
+	fixture.destination->Stop ();
+	bool rejected = false;
+	try
+	{
+		paired->Start ();
+	}
+	catch (const std::runtime_error &)
+	{
+		rejected = true;
+	}
+	assert (rejected && !paired->IsRunning () && !paired->HasBoundProxy ());
+	TCP::acceptor reclaimed (fixture.service, endpoint, false);
+	DrainReadyHandlers (fixture.service);
+	assert (!Access::Started (*port) && !Access::HasFinal (*port));
+	auto unavailable = make ();
+	assert (unavailable->GetLocalPort () == inport && refused (unavailable));
+	assert (!fixture.destination->GetStreamingDestination (inport));
+}
+
+void CheckStreamDrain (Fixture & fixture)
+{
+	using namespace i2p::stream;
+	using i2p::test::DrainReadyHandlers;
+	using TCP = boost::asio::ip::tcp;
+	auto owner = std::make_shared<i2p::client::I2PService> (fixture.destination);
+	auto port = std::make_shared<StreamingDestination> (fixture.destination);
+	boost::asio::io_context local;
+	auto & service = fixture.service;
+	constexpr size_t chunk = i2p::client::I2P_TUNNEL_CONNECTION_STREAM_BUFFER_SIZE;
+	{
+		auto stream = std::make_shared<Stream> (service, port);
+		auto socket = std::make_shared<TCP::socket> (local);
+		auto connection = std::make_shared<DrainProbe> (owner, socket, stream);
+		const std::string outgoing (i2p::client::I2P_TUNNEL_CONNECTION_STREAM_MAX_SEND_BUFFER_SIZE, 'x');
+		connection->WriteToStream (reinterpret_cast<const uint8_t *> (outgoing.data ()), outgoing.size ());
+		assert (!stream->GetSendBufferSize ());
+		// The outstanding post already fills the send window. A read
+		// from this unopened socket would fail and close the tunnel.
+		connection->Receive ();
+		DrainReadyHandlers (local);
+		assert (!local.stopped () && !connection->IsClosed ());
+
+		const std::string payload = std::string (chunk, 'a') + std::string (chunk, 'b') + "end";
+		StreamReceiveTestAccess::Restore (*stream, payload);
+		stream->SetStatusForTesting (eStreamStatusClosed);
+		const auto queued = stream->GetReceiveQueueSize ();
+		connection->StreamReceive ();
+		connection->StreamReceive ();
+		assert (queued && stream->GetReceiveQueueSize () == queued && connection->received.empty ());
+		// The queued send fails after FIN. The receive path must still
+		// transfer each chunk exactly once on the socket executor.
+		for (size_t pos = 0; pos < payload.size (); pos += chunk)
+		{
+			DrainReadyHandlers (service);
+			// A restart by the drain helper would mask a lost worker.
+			assert (!service.stopped () && !local.stopped ());
+			assert (connection->received.size () == pos && !connection->ended);
+			DrainReadyHandlers (local);
+			assert (!service.stopped () && !local.stopped ());
+			assert (connection->received == payload.substr (0, std::min (pos + chunk, payload.size ())));
+			assert (!connection->IsClosed ());
+		}
+		DrainReadyHandlers (service);
+		assert (!service.stopped ());
+		DrainReadyHandlers (local);
+		assert (connection->ended == 1 && connection->IsClosed () && connection->received == payload);
+		DrainReadyHandlers (service);
+		assert (service.stopped () && local.stopped ());
+	}
+	for (bool queuedLocally : { false, true })
+	{
+		auto stream = std::make_shared<Stream> (service, port);
+		StreamReceiveTestAccess::Restore (*stream, "retired");
+		auto connection = std::make_shared<DrainProbe> (owner, std::make_shared<TCP::socket> (local), stream);
+		connection->StreamReceive ();
+		if (queuedLocally) DrainReadyHandlers (service);
+		connection->Terminate ();
+		std::weak_ptr<DrainProbe> retired = connection;
+		connection.reset ();
+		assert (retired.expired ());
+		DrainReadyHandlers (service);
+		DrainReadyHandlers (local);
+		assert (!stream->GetReceiveQueueSize ());
+	}
+	owner->Start ();
+	for (bool reading : { false, true })
+	{
+		// Reject both the callback submission and the subsequent close.
+		// The socket, executor guards and registry slot must still retire.
+		using Access = i2p::client::I2PTunnelTransferTestAccess;
+		if (local.stopped ()) local.restart ();
+		if (service.stopped ()) service.restart ();
+		auto stream = std::make_shared<Stream> (service, port);
+		auto socket = std::make_shared<TCP::socket> (local, TCP::v4 ());
+		auto connection = std::make_shared<DrainProbe> (owner, socket, stream);
+		assert (owner->AdmitSession (connection));
+		Access::RejectSubmissions (*connection);
+		if (reading)
+			connection->StreamReceive ();
+		else
+		{
+			const uint8_t byte = 1;
+			connection->WriteToStream (&byte, 1);
+		}
+		stream->SetStatusForTesting (eStreamStatusClosed);
+		DrainReadyHandlers (service);
+		DrainReadyHandlers (local);
+		assert (Access::attempts == 2 && connection->IsClosed () && !socket->is_open ());
+		assert (!owner->GetNumHandlers () && service.stopped () && local.stopped ());
+	}
+	owner->Stop ();
+	{
+		// The failed write on an unopened socket completes asynchronously.
+		// Stop must retain the WEBIRC buffer until the completion releases it.
+		using Access = i2p::client::I2PTunnelIRCWriteTestAccess;
+		auto stream = std::make_shared<Stream> (service, port);
+		StreamReceiveTestAccess::Identify (*stream, fixture.destination->GetIdentity ());
+		auto connection = std::make_shared<IRCWriteProbe> (
+			owner, stream, TCP::endpoint (boost::asio::ip::address_v4::loopback (), 6667), std::string ("fixture"));
+		constexpr std::string_view line = "NICK test\r\n";
+		connection->Write (reinterpret_cast<const uint8_t *> (line.data ()), line.size ());
+		const auto pending = Access::Pending (*connection);
+		assert (pending > line.size ());
+		connection->Terminate ();
+		assert (Access::Pending (*connection) == pending);
+		DrainReadyHandlers (service);
+		assert (!Access::Pending (*connection));
+	}
+}
 
 // Generate a private, short-lived test identity in memory. Handshake
 // both endpoints over memory BIOs so a successful control also proves
@@ -336,7 +637,9 @@ int main ()
 
 	// --- target selection through a tunnel
 	// --------------------------------
+	CheckPortLifecycle ();
 	Fixture fixture;
+	CheckStreamDrain (fixture);
 	CheckBackendTLS (fixture);
 	auto tunnel = std::make_shared<I2PServerTunnel> ("targets", "127.0.0.1", 8080, fixture.destination, 0, false);
 	tunnel->Start ();

@@ -12,19 +12,68 @@
 
 #include <cassert>
 #include <cstdint>
+#include <list>
 #include <map>
 #include <memory>
 #include <vector>
 
 #include "I2PEndian.h"
+#include "I2NPProtocol.h"
 #include "Identity.h"
 #include "NTCP2.h"
+#include "Timestamp.h"
 
 namespace i2p::transport
 {
 // Isolate the service-thread registry from global transport callbacks.
 struct NTCP2AdmissionTestAccess
 {
+	static void CheckServerLifetime ()
+	{
+		NTCP2Server server;
+		auto pending = std::make_shared<NTCP2Session> (server);
+		unsigned drops = 0;
+		std::list<std::shared_ptr<I2NPMessage>> queued { NewI2NPShortMessage () };
+		queued.front ()->onDrop = [&] { ++drops; };
+		pending->SendI2NPMessages (queued);
+		assert (queued.empty () && pending->m_IntermediateQueue.size () == 1);
+		auto timer = server.ScheduleConnectDeadline (pending);
+		const auto connecting = pending->m_EstablishGeneration.load ();
+		timer->cancel ();
+		pending->ScheduleEstablishDeadline ();
+		pending->HandleEstablishDeadline ({ }, connecting);
+		assert (!pending->IsTerminated ());
+
+		// Hold both acceptor objects without opening a network listener.
+		// Stop must release them and retire externally held sessions even
+		// when startup never reached the socket service.
+		using Acceptor = boost::asio::ip::tcp::acceptor;
+		server.m_NTCP2Acceptor = std::make_unique<Acceptor> (server.GetService ());
+		server.m_NTCP2V6Acceptor = std::make_unique<Acceptor> (server.GetService ());
+		const auto address = boost::asio::ip::make_address ("192.0.2.2");
+		pending->SetRemoteEndpoint ({ address, 12345 });
+		assert (server.m_PendingIncomingSessions.emplace (address, pending).second);
+		unsigned calls = 0;
+		auto observe = [&calls] (const boost::system::error_code &) { ++calls; };
+		const auto stale = server.BindServerWait (observe);
+		stale (boost::asio::error::operation_aborted);
+		assert (!calls);
+		stale ({ });
+		assert (calls == 1);
+		server.Stop ();
+		assert (!server.m_NTCP2Acceptor && !server.m_NTCP2V6Acceptor);
+		assert (server.m_PendingIncomingSessions.empty () && pending->IsTerminated ());
+		server.HandleConnect ({ }, pending, timer);
+		assert (drops == 1 && pending->m_IntermediateQueue.empty ());
+		queued.push_back (NewI2NPShortMessage ());
+		pending->SendI2NPMessages (queued);
+		assert (queued.empty () && pending->m_IntermediateQueue.empty ());
+		stale ({ });
+		assert (calls == 1);
+		server.BindServerWait (observe) ({ });
+		assert (calls == 2);
+	}
+
 	static void Check ()
 	{
 		NTCP2Server server;
@@ -74,6 +123,14 @@ struct NTCP2AdmissionTestAccess
 		server.RemoveNTCP2Session (refused);
 		assert (server.RegisterSession (successor, true, replaced));
 		assert (replaced == outbound);
+		std::list<std::shared_ptr<I2NPMessage>> queued { NewI2NPShortMessage (), NewI2NPShortMessage () };
+		queued.front ()->SetExpiration (i2p::util::GetMillisecondsSinceEpoch () + 1000);
+		queued.back ()->SetExpiration (0);
+		unsigned expired = 0;
+		queued.back ()->onDrop = [&] { ++expired; };
+		outbound->SendI2NPMessages (queued);
+		replaced->MoveSendQueue (successor);
+		assert (expired == 1 && replaced->m_IntermediateQueue.empty () && successor->m_IntermediateQueue.size () == 1);
 		server.RemoveNTCP2Session (outbound);
 		assert (server.FindNTCP2Session (identity->GetIdentHash ()) == successor);
 		assert (server.GetSessionUsage ().occupied == 20);
@@ -140,6 +197,7 @@ struct NTCP2AdmissionTestAccess
 		assert (active->m_PendingTerminationReason == eNTCP2IdleTimeout);
 		server.Stop ();
 		assert (server.GetSessionUsage ().occupied == 0);
+		assert (refused->IsTerminated ());
 	}
 };
 
@@ -351,6 +409,7 @@ int main ()
 	}
 #endif
 	TestAdmissionPrefixes ();
+	i2p::transport::NTCP2AdmissionTestAccess::CheckServerLifetime ();
 	i2p::transport::NTCP2AdmissionTestAccess::Check ();
 	TestEstablishDeadlineLifetime ();
 	TestHandshakeOwnership ();

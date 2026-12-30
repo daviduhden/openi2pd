@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -388,6 +389,41 @@ void TestSocksUDPRequestParser ()
 	assert (!IsSocksUDPAssociateTargetAllowed ("bad\nhost"));
 }
 
+void TestSocksUDPAssociation ()
+{
+	using boost::asio::ip::make_address;
+	using Endpoint = boost::asio::ip::udp::endpoint;
+	using i2p::proxy::NextSocksUDPPort;
+	using i2p::proxy::SocksUDPClient;
+	const auto client = make_address ("192.0.2.3");
+	const auto v6 = make_address ("2001:db8::4");
+	SocksUDPClient dynamic (client, 0);
+	assert (!dynamic.Bind (Endpoint (make_address ("192.0.2.4"), 32000)));
+	assert (!dynamic.Accepts (Endpoint (client, 0)));
+	assert (dynamic.Accepts (Endpoint (client, 32000)));
+	assert (dynamic.Bind (Endpoint (client, 32001)));
+	assert (!dynamic.Bind (Endpoint (client, 32000)));
+	assert (dynamic.Accepts (Endpoint (client, 32001)));
+	SocksUDPClient fixed (v6, 10001);
+	assert (!fixed.Accepts (Endpoint (client, 10001)));
+	assert (!fixed.Accepts (Endpoint (v6, 10002)));
+	assert (fixed.Bind (Endpoint (v6, 10001)));
+
+	std::array<uint8_t, 22> response { };
+	assert (!SOCKS5UdpAssociateReply (Endpoint (client, 0), response));
+	assert (!SOCKS5UdpAssociateReply (Endpoint (make_address ("::"), 1234), response));
+	assert (!SOCKS5UdpAssociateReply (Endpoint (v6, 1234), std::span (response).first (21)));
+	assert (SOCKS5UdpAssociateReply (Endpoint (client, 0x1234), response) == 10);
+	assert (response[3] == 1 && response[4] == 192 && response[7] == 3 && response[8] == 0x12 && response[9] == 0x34);
+	assert (SOCKS5UdpAssociateReply (Endpoint (v6, 0x4567), response) == 22);
+	assert (response[3] == 4 && response[4] == 0x20 && response[19] == 4 && response[20] == 0x45 && response[21] == 0x67);
+	assert (NextSocksUDPPort (65535, { 65535, 1024 }) == 1025);
+	assert (NextSocksUDPPort (80, { }) == 1024);
+	std::set<uint16_t> all;
+	for (unsigned port = 1024; port <= 65535; ++port) all.insert (static_cast<uint16_t> (port));
+	assert (!NextSocksUDPPort (65535, all));
+}
+
 void TestSocksUDPReplyWrapper ()
 {
 	const auto header = MakeDomainUDPHeader ("example.i2p", 53);
@@ -494,6 +530,7 @@ int main ()
 	TestIpMapping ();
 	TestSuccessReplies ();
 	TestSocksUDPRequestParser ();
+	TestSocksUDPAssociation ();
 	TestSocksUDPReplyWrapper ();
 	TestSocksUDPReplyMap ();
 	return 0;

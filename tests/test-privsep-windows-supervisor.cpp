@@ -55,10 +55,12 @@ int main ()
 #include <initializer_list>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
 #include "privsep/WindowsSupervisor.h"
+#include "Decimal.h"
 
 using namespace i2p::privsep;
 
@@ -1266,23 +1268,26 @@ int main (int argc, char ** argv)
 	// re-implementation: a hand-rolled loop would silently skip the
 	// `WorkerHello` spawn proof that `AcceptBound` requires, which made the
 	// live-worker check unreachable while still reporting a skip.
-	for (int index = 1; index < argc; ++index)
+	if (argc > 1)
 	{
-		const std::string argument = argv[index];
+		const std::string_view argument = argv[1];
 		if (argument == "--wait-child")
 		{
-			const int waitMs = (index + 1 < argc) ? std::atoi (argv[index + 1]) : 1000;
-			Sleep (waitMs > 0 ? static_cast<DWORD> (waitMs) : 1000);
+			DWORD waitMs = 0;
+			if (argc != 3 || !i2p::util::ReadCanonicalDecimal (argv[2], waitMs)
+				|| !waitMs || waitMs > 60000)
+				return 2;
+			Sleep (waitMs);
 			return 0;
 		}
 		if (argument == "--privsep-worker")
 		{
 			if (!HasUsableWorkerStandardHandles ()) return 3;
 			// role pipe parentPid parentSession nonce
-			if (index + 5 >= argc) return 2;
-			return RunWindowsWorker (
-				argv[index + 1], argv[index + 2], argv[index + 3], argv[index + 4], argv[index + 5]);
+			if (argc != 7) return 2;
+			return RunWindowsWorker (argv[2], argv[3], argv[4], argv[5], argv[6]);
 		}
+		return 2;
 	}
 
 	TestRestartLadder ();

@@ -67,6 +67,16 @@ int main ()
 	assert (destination.GetNumArmedAcceptorsForTesting () == 0);
 	assert (!destination.IsAcceptorSet ());
 
+	// Reset detached the registration in the gap between timeout
+	// cancellation and token removal. A null notification is terminal.
+	auto resetState = std::make_shared<SyncAcceptState> ();
+	auto resetToken = destination.StartSyncAcceptForTesting (resetState);
+	assert (resetToken && resetState->Cancel ());
+	destination.ResetAcceptor ();
+	assert (!destination.RemoveAcceptor (resetToken));
+	i2p::test::DrainReadyHandlers (f.service);
+	assert (!resetState->GetStream () && !destination.GetNumPendingIncomingForTesting ());
+
 	// A registration preserved past its cancellation must not write the
 	// result of the finished wait. The registration owns the wait state
 	// through a shared_ptr, so this is a logical no-op and not a

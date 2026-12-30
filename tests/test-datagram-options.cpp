@@ -225,6 +225,9 @@ int main ()
 		assert (over.Insert (key ? longString : "a", key ? "b" : longString));
 		assert (!over.ToBufferExact (large));
 		assert (large.front () == 0xcc);
+		assert (over.ToBuffer (large.data (), large.size ()) == 2);
+		assert (large[0] == 0 && large[1] == 0 && large[2] == 0xcc);
+		large[0] = large[1] = 0xcc;
 	}
 	i2p::util::Mapping full;
 	for (int i = 100; i < 355; ++i) assert (full.Insert (std::to_string (i), std::string (250, 'v')));
@@ -232,6 +235,9 @@ int main ()
 	assert (large[0] == 255 && large[1] == 255 && large.back () == 0xcc);
 	assert (full.Insert ("z", ""));
 	assert (!full.EncodedSize ());
+	large.resize (65542, 0xcc);
+	assert (full.ToBuffer (large.data (), large.size ()) == 65537);
+	assert (large[0] == 255 && large[1] == 255 && large[65537] == 0xcc);
 
 	// Zero-length Mapping: two length bytes, no properties.
 	const uint8_t empty[] = { 0x00, 0x00, 0xff };

@@ -20,7 +20,7 @@ daemon-recovery.pl - exercise Linux router recovery after a crash
 Run as an unprivileged user in a network namespace with only loopback
 up and core dumps disabled. Supply an absolute executable path and the
 hold duration in seconds. No standard input is required. The driver
-checks hard-link refusal, readiness, signals, log rotation, recovery
+checks PID and log hard-link refusal, readiness, signals, log rotation, recovery
 after SIGKILL with the same keys, orderly shutdown and PID cleanup.
 After shutdown, each damaged key fixture must produce exit status 1
 within 30 seconds. The driver checks the bytes left on disk, restores
@@ -398,6 +398,23 @@ sub check_directory_guard {
     return;
 }
 
+sub check_log_alias {
+    my $guard = "$root/private-log-guard";
+    my $alias = "$root/alias.log";
+    write_fixture( $guard, "unchanged\n" );
+    link $guard, $alias or die "cannot create log hard link\n";
+    require_refusal( 'alias', 30, 'Daemon: Cannot open private log file' );
+    die "damaged log alias or unexpected identity\n"
+      unless read_private( $guard, 32 ) eq "unchanged\n"
+      && ( stat $guard )[3] == 2
+      && ( stat $guard )[1] == ( stat $alias )[1]
+      && !-e "$data/router.keys" && !-e $pidfile;
+    die "log refusal disclosed the configured log path\n"
+      if index( read_private( "$root/alias.stderr", $log_limit ), $alias ) >= 0;
+    unlink $alias or die "cannot release log hard link\n";
+    return;
+}
+
 sub start_ready {
     my ( $phase, $program ) = @_;
     my $log = launch( $phase, $program );
@@ -489,6 +506,7 @@ sub exercise_upgrade {
 
 check_pid_alias();
 check_directory_guard();
+check_log_alias();
 exercise_crash_recovery();
 exercise_key_refusals();
 exercise_upgrade() if defined $previous;

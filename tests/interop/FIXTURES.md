@@ -196,6 +196,14 @@ loopback capture; none has been executed.
 
 ## 7. SAM 3.0 / 3.1 / 3.2 / 3.3
 
+The [private router pair](README.md#private-router-pair-and-sam-streams)
+adds separate Java 2.14.1 and native HELLO observations (TEST-0424) and
+four SAM 3.2 STREAM routes (TEST-0439). The stream fixture checks the
+session's public identity, peer header, port pair, two 66,059-byte binary
+transfers and exact EOF. The approved Linux job must produce both
+[reports](reports/README.md) for the candidate revision. No session key
+or raw bridge transcript belongs in a checked-in fixture.
+
 | Fixture | Status | Derivation |
 |---|---|---|
 | `sam-hello-*` — MIN/MAX negotiation for 3.0, 3.1, 3.2, 3.3-only (new), max-only, min-only, NOVERSION, single-digit `31`; garbage remains a known parser divergence | Checked in / one known gap | `SAMHandlerFactory.java:26,64-100,133-155`; C++ `SAM.cpp::ReceiveHandshake` |
@@ -205,6 +213,11 @@ loopback capture; none has been executed.
 | `sam-forward-accept-raw` (3.2 ports/headers/protocol) | Dynamic | `SAMv3Handler.java:89-96,920-948`; SAM-102 |
 
 ## 8. I2CP
+
+The mixed fixture sends distinct protocol 17 payloads through independent
+Java TCP clients on ports 28655 and 28654. Receivers require source and
+destination ports 1234 to 2345 for Java to native, and 2345 to 1234 for
+native to Java. Embedded Java SAM can use the internal I2CP queue.
 
 | Fixture | Status | Derivation |
 |---|---|---|
@@ -313,3 +326,28 @@ prepared; only manual execution remains pending.
 | `i2ptunnel-java-socks-to-native-tcp` | Dynamic pending (prepared, not executed) | Java `I2PSOCKSTunnel` and Java router | Native `I2PTunnelServer` TCP tunnel -> native loopback TCP backend; exact `PONG openi2pd-native-tcp-ok\n` through `proxy-service-probe.pl socks`. |
 | `i2ptunnel-java-client-to-native-tcp` | Dynamic pending (prepared, not executed) | Java `I2PTunnelClient` and Java router | Native `I2PTunnelServer` TCP tunnel -> native loopback TCP backend; exact `PONG openi2pd-native-tcp-ok\n` through `proxy-service-probe.pl tcp-tunnel`. |
 | `i2ptunnel-proxy-negative-rejection` | Dynamic pending (prepared, not executed) | Java `I2PTunnelHTTPClient`, `I2PSOCKSTunnel`; native `HTTPProxy`, `SOCKSProxy` | Six negative controls per side for loopback `127.0.0.1`, private `10.0.0.1` and documentation clearnet `192.0.2.1` with no outproxy: require the implementation-specific HTTP and SOCKS5 refusal codes in the matrix. |
+
+## 12. Isolated I2PSnark file exchange
+
+All rows are **Dynamic pending**. The [manual job](README.md#isolated-i2psnark-file-exchange)
+uses the [S and M layouts](scenarios/README.md#instances-and-fixtures)
+with one seed and one receiver per topic, on netid 42. Each ordered pair
+uses the same two application sessions across three independent topics.
+The receiver starts without the corresponding files or metainfo. Java
+class names below refer to `org.klomp.snark` in the pinned 2.14.1 release.
+
+| Input | Operations | Required observations |
+|---|---|---|
+| `sample.bin` (S) | Import a private v1 file, then start the empty receiver after the seed registers. | Only one seed is returned. Both clients verify 33 pieces of up to 256 KiB and the final 37 bytes match. |
+| `bundle` (M) | Create private metainfo using Java `Storage` or native `TORRENT-CREATE-V1`. Import the creator's output at the receiver. | Check the exact ordered info dictionary and all three nested file extents. Java creates 65 pieces of up to 128 KiB. Native creates 33 of up to 256 KiB. |
+| `bundle` repair | Stop the complete receiver, rehash it and change one bit at the start of `nested/b.bin`. Recheck before restarting that torrent. | Exactly one shared piece becomes invalid. Require the stopped and restarted announces, one piece left, a new seed referral, increased traffic on both sides and exact restored bytes. |
+| `metadata` (M) | Use the public v1 fixture with an isolated tracker and only the hex BTIH magnet at the receiver. | Require initial `left=1`, the exact recovered info dictionary and all 33 pieces. A native seed must report metadata upload. |
+| Negative controls | Offer an empty info dictionary. Ask each running native torrent to recheck. | Java `MetaInfo` raises its typed rejection. Native reports invalid metainfo and admits nothing. The running recheck fails with the pause requirement. A stopped recheck must finish with a new job number. |
+
+For every positive transfer require both payload counters to cover the
+fixture, then stop, rehash and reopen both copies for byte comparison.
+The comparison allows an optional creation timestamp and an optional
+single tracker tier with the same URL outside the original info bytes.
+The repair modifies local synthetic storage after completion. Injecting
+invalid blocks over the peer protocol and recovering from a process
+restart remain separate trials.

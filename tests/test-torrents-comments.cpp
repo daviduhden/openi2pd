@@ -750,7 +750,7 @@ int main ()
 	assert (!privateTorrent->GetCommentStore ().Add (privateNew));
 	// Metadata that later reveals a private swarm closes an enabled comment
 	// exchange immediately (magnet transition).
-	Torrent switched (Torrent::InfoHash { });
+	Torrent switched (privateTorrent->GetInfoHash ());
 	switched.GetCommentStore ().SetEnabled (true);
 	assert (switched.GetCommentStore ().IsEnabled ());
 	const auto & privateInfo = privateTorrent->GetInfo ();

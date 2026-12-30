@@ -130,7 +130,12 @@ endforeach()
 # bypassed.
 foreach(required IN ITEMS
     "size_t numNacks = 0"
-    "if (numNacks + (seqn - nextSeqn) >= 256)"
+    "if (missing < 0 || missing >= 256)"
+    "if (seqn < nextSeqn || seqn - nextSeqn >= 256 - static_cast<int64_t> (numNacks))"
+    "return m_LastReceivedSequenceNumber == 0 && m_SequenceNumber == 1 && m_SavedPackets.empty ()"
+    "&& m_SentPackets.size () == 1 && !m_SentPackets.front ()->GetSeqn () && m_SentPackets.front ()->IsSYN ();"
+    "if (m_IsIncoming && IsInitialSynPending () && m_NumResendAttempts > 0"
+    "if (IsInitialSynPending ())"
     "static_cast<uint8_t> (numNacks)")
   string(FIND "${streaming}" "${required}" position)
   if(position EQUAL -1)
@@ -376,6 +381,11 @@ endforeach()
 # contracts.
 foreach(required IN ITEMS
     "IsDatabaseLookupDispatchAllowed"
+    "IsDatabaseLookupTypeAllowed"
+    "CanQueueDatabaseLookup"
+    "NeedsNetDbPeer"
+    "GetNetDbPeer"
+    "directPeer.reset ()"
     "IsAllowedCloveMessageType"
     "fromTunnel")
   string(FIND "${i2np_header}" "${required}" position)
@@ -453,16 +463,21 @@ endforeach()
 # I2PControl Stop must not join its own io_context thread.
 foreach(required IN ITEMS
     "running_in_this_thread ()"
+    "AcceptLocalControlPeer (newSocket->next_layer ())"
+    "m_LocalListener.reset ();"
+    "retired.swap (m_Connections->entries);"
     "onServiceThread")
   string(FIND "${control}" "${required}" position)
   if(position EQUAL -1)
-    message(FATAL_ERROR "Missing I2PControl self-join contract: ${required}")
+    message(FATAL_ERROR "Missing I2PControl peer or lifetime contract: ${required}")
   endif()
 endforeach()
 
 file(READ "${PROJECT_ROOT}/libi2pd/FS.cpp" filesystem)
 foreach(required IN ITEMS
     "BuildPrivateFileSecurity"
+    "GetSecurityDescriptorOwner (descriptor, &owner, &defaulted)"
+    "privateWrite && !IsPrivateLeaseInput (file)"
     "SE_DACL_PROTECTED"
     "FILE_FLAG_OPEN_REPARSE_POINT"
     "fchmod (fd, S_IRUSR | S_IWUSR)")
@@ -725,7 +740,8 @@ foreach(required IN ITEMS
     "GetI2CPBlindingAuthSecret"
     "GetI2CPHostReplyResultForAuth"
     "RequestDestinationWithEncryptedLeaseSet"
-    "blinded, complete")
+    "destination->PrepareBlindedLookup (blinded)"
+    "lookup, complete")
   string(FIND "${i2cp_source}" "${required}" position)
   if(position EQUAL -1)
     message(FATAL_ERROR "Missing I2CP blinding-info contract: ${required}")
@@ -1191,6 +1207,14 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "Missing supervisor start contract: ${required}")
   endif()
 endforeach()
+
+string(FIND "${daemon_source}" "if (!PreparePrivsepIdentity (workerIdentity))" admission)
+string(FIND "${daemon_source}" "if (!directoryLock->Acquire ())" locked)
+string(FIND "${daemon_source}" "if (!i2p::fs::Init ())" initialized)
+string(FIND "${daemon_source}" "i2p::privsep::SetWorkerCredentials (workerIdentity)" published)
+if(admission LESS 0 OR NOT admission LESS locked OR NOT locked LESS initialized OR NOT initialized LESS published)
+  message(FATAL_ERROR "Admit roles before filesystem changes and publish credentials only after ownership")
+endif()
 
 foreach(required IN ITEMS
     "PreparePrivsepIdentity"
@@ -1736,15 +1760,24 @@ string(FIND "${tui_server_unix}" "clientFlags < 0 || fcntl (client, F_SETFD, cli
 if(accepted_guard EQUAL -1)
   message(FATAL_ERROR "TUI must reject an unprotected accepted socket")
 endif()
-foreach(endpoint IN ITEMS tui_server_unix i2pcontrol_header bob)
-  string(FIND "${${endpoint}}" "length != sizeof (credentials)" size_guard)
+file(READ "${PROJECT_ROOT}/libi2pd/UnixPeer.h" unix_peer)
+foreach(endpoint IN ITEMS tui_server_unix tui_client_unix i2pcontrol_header)
+  string(FIND "${${endpoint}}" "i2p::ipc::SameUnixUser (" size_guard)
   if(size_guard EQUAL -1)
-    message(FATAL_ERROR "${endpoint} must reject incomplete peer credentials")
+    message(FATAL_ERROR "${endpoint} must require the same Unix user")
   endif()
 endforeach()
-string(FIND "${channel_source}" "length != sizeof (cred)" channel_guard)
-if(channel_guard EQUAL -1)
-  message(FATAL_ERROR "IPC must reject incomplete peer credentials")
+foreach(level IN ITEMS "SOL_SOCKET, SO_PEERCRED" "SOL_LOCAL, LOCAL_PEEREID")
+  string(FIND "${unix_peer}" "${level}, &peer, &length) != 0 || length != sizeof (peer)" size_guard)
+  if(size_guard LESS 0)
+    message(FATAL_ERROR "Reject incomplete Unix peer credentials for ${level}")
+  endif()
+endforeach()
+string(FIND "${unix_peer}" "getpeereid (fd, &peer.uid, &peer.gid) != 0" bsd_guard)
+string(FIND "${channel_source}" "i2p::ipc::UnixPeerCredentials (m_Fd)" channel_guard)
+string(FIND "${bob}" "length != sizeof (credentials)" bob_guard)
+if(channel_guard LESS 0 OR bsd_guard LESS 0 OR bob_guard LESS 0)
+  message(FATAL_ERROR "IPC and BOB must reject incomplete peer credentials")
 endif()
 file(READ "${PROJECT_ROOT}/daemon/TuiServerWin32.cpp" tui_server_win32)
 foreach(required IN ITEMS
@@ -1775,11 +1808,20 @@ string(FIND "${tui_terminal_win32}" "VK_CANCEL" tui_win32_cancel)
 if(tui_win32_cancel EQUAL -1)
   message(FATAL_ERROR "Windows terminal does not map VK_CANCEL to the stop path")
 endif()
-foreach(required IN ITEMS "if (consumed == 0)" "copy.push_back ('?')"
-    "text::DisplayCodePoint (codePoint)" "if (invalid || width < 0)")
-  string(FIND "${tui_terminal_unix}" "${required}" tui_unix_nul)
-  if(tui_unix_nul EQUAL -1)
-    message(FATAL_ERROR "POSIX terminal must replace controls and malformed bytes: ${required}")
+file(READ "${PROJECT_ROOT}/tui/TerminalText.h" tui_terminal_text)
+file(READ "${PROJECT_ROOT}/tui/Presentation.h" tui_presentation)
+foreach(source IN ITEMS tui_terminal_unix tui_terminal_win32 tui_main tui_presentation)
+  string(FIND "${${source}}" "text::DisplayUnit (text, offset)" shared_unit)
+  if(shared_unit EQUAL -1)
+    message(FATAL_ERROR "${source} must measure and paint the same sanitized Unicode scalars")
+  endif()
+endforeach()
+foreach(required IN ITEMS "unit.codePoint = DisplayCodePoint (unit.codePoint)"
+    "unit.length == 1 && unit.codePoint == REPLACEMENT_CHARACTER"
+    "const int width = ::wcwidth" "if (width < 0)" "unit.codePoint = '?'")
+  string(FIND "${tui_terminal_text}" "${required}" tui_display_guard)
+  if(tui_display_guard EQUAL -1)
+    message(FATAL_ERROR "Terminal must replace controls, malformed bytes and unprintable text: ${required}")
   endif()
 endforeach()
 
@@ -1789,7 +1831,9 @@ foreach(required IN ITEMS
     "RAND_bytes ((uint8_t *)&replyTag, sizeof (replyTag)) != 1"
     "RAND_bytes (reinterpret_cast<uint8_t *> (&token), sizeof (token)) != 1 || !IsFreshPublishToken (token)"
     "token != 0 && std::ranges::find (m_RecentPublishTokens, token) == m_RecentPublishTokens.end ()"
-    "OPENSSL_cleanse (replyKey, sizeof (replyKey))")
+    "OPENSSL_cleanse (replyKey, sizeof (replyKey))"
+    "OPENSSL_cleanse (&replyTag, sizeof (replyTag))"
+    "if (!AddECIESx25519Key (replyKey, replyTag, request->run)) return false;")
   string(FIND "${destination}" "${required}" destination_rng_guard)
   if(destination_rng_guard EQUAL -1)
     message(FATAL_ERROR "Destination randomness failure guard missing: ${required}")
@@ -2064,7 +2108,7 @@ if(NOT saf_payload_interrupt MATCHES
   message(FATAL_ERROR "Interrupted SAF payload callers must retain interruption and request advisory remote cancellation")
 endif()
 foreach(required IN ITEMS "mutex.isHeldByCurrentThread() || !mutex.tryLock()"
-    "mappingAuthority.run(() -> selectGrantLocked(app, key, tree))"
+    "mappingAuthority.run(() -> selectGrantLocked(app, key, tree, active))"
     "mappingAuthority.run(() -> detachGrantLocked(app, key))"
     "int modes = Intent.FLAG_GRANT_READ_URI_PERMISSION"
     "| Intent.FLAG_GRANT_WRITE_URI_PERMISSION;")
@@ -3360,6 +3404,9 @@ foreach(required IN ITEMS
 endforeach()
 foreach(required IN ITEMS
     "struct LeaseSetCacheEntry"
+    "bool locallyDecrypted = false"
+    "*leaseSet != candidate"
+    "MergeLeaseSetReceipt (receipt, incoming)"
     "FindAnswerableLeaseSetForLookup"
     "GetLeaseSetReceipt"
     "GetNumPublishedLeaseSets"
@@ -3372,11 +3419,11 @@ foreach(required IN ITEMS
 endforeach()
 normalize_control_calls("${lease_receipt_netdb_source}" lease_receipt_netdb_calls)
 foreach(required IN ITEMS
-    "MergeLeaseSetReceipt (it->second.receipt, incoming)"
+    "it->second.MergeReceipt (*leaseSet, receipt)"
     "FindAnswerableLeaseSetForLookup (ident, nowMs)"
     "ShouldAnswerCachedRouterInfo (answerAllQueries, isSelf"
     "stored->second.receipt.receivedAsReply"
-    "InstallLeaseSetLocked (innerKey, decryptedInner, LeaseSetReceipt { }, now)"
+    "InstallLeaseSetLocked (innerKey, decryptedInner, LeaseSetReceipt { }, now, true)"
     "MakeLeaseSetDatabaseStoreReceipt (false)")
   string(FIND "${lease_receipt_netdb_calls}" "${required}" lease_receipt_netdb_source_contract)
   if(lease_receipt_netdb_source_contract EQUAL -1)
@@ -4080,6 +4127,263 @@ include("${PROJECT_ROOT}/tests/check-registration-diagnostics.cmake")
 include("${PROJECT_ROOT}/tests/check-torrent-upload-slots.cmake")
 include("${PROJECT_ROOT}/tests/check-android-dialog-authority.cmake")
 include("${PROJECT_ROOT}/tests/check-ci-runtime-contracts.cmake")
+
+# A private result follows the credential registration that opened it.
+# Check both cached routes and existing sessions after a key rotation.
+require_runtime_source("libi2pd/Destination.cpp"
+  "entry->authorization != record.m_BlindingAuthorization")
+require_runtime_source("libi2pd/Destination.cpp" "entry->authorization != m_Authorization")
+require_runtime_source("libi2pd/Destination.cpp" "lookup.Resolve (*this, request->authSecret.view (), entry)")
+require_runtime_source("libi2pd_client/I2CP.cpp" "FindSendLeaseSet (remoteIdentHash, lookup, secret)")
+require_runtime_source("libi2pd/LeaseSetRefresh.h" "owner.IsLeaseSetAuthorized (*candidate)")
+require_runtime_source("libi2pd/LeaseSetRefresh.h" "!owner.IsLeaseSetAuthorized (*previous)")
+foreach(consumer IN ITEMS "libi2pd/Streaming.cpp" "libi2pd/Datagram.cpp")
+  require_runtime_source("${consumer}" "CanUsePeerLeaseSet (")
+  require_runtime_source("${consumer}" "IsLeaseSetAuthorized (*m_RemoteLeaseSet)")
+endforeach()
+require_runtime_source("tests/test-destination-leaseset-session.cpp" "CheckGrantLifetime (*owner, remoteKeys)")
+require_runtime_source("tests/test-leaseset-encrypted-freshness.cpp" "TestBlindedCredentialRotation ();")
+require_runtime_source("tests/test-i2cp-session-lifecycle.cpp" "Access::OpenPrivateReply (")
+require_runtime_source("tests/test-i2cp-session-lifecycle.cpp" "!Access::AcceptsPrivateReply (*primary, *answer)")
+
+# A shared RouterInfo snapshot has a producer-supplied initialized
+# length. A different length cannot authorize reading or saving a prefix.
+require_runtime_order("libi2pd/RouterInfo.cpp"
+  "RouterInfo::RouterInfo (std::shared_ptr<Buffer> && buf, size_t len)"
+  "RouterInfo::RouterInfo (const uint8_t * buf, size_t len)"
+  "len != buf->GetBufferLen ()" "m_Buffer = std::move (buf)" "ReadFromBuffer (true)")
+require_runtime_source("tests/test-routerinfo-update-transaction.cpp"
+  "assert (snapshot->GetBufferLen () == first.size ());")
+
+require_runtime_source("daemon/Daemon.cpp" "RequestsIsolatedStorage (i2p::fs::ReadTunnelConfigInputs (")
+require_runtime_source("libi2pd/FS.cpp" "ReadRegularFile<RegularInput::TunnelConfig>")
+require_runtime_source("libi2pd/FS.cpp" "ReadRegularFile<RegularInput::RouterKey>")
+require_runtime_source("libi2pd/FS.cpp" "ReadRegularFile<RegularInput::Cache>")
+require_runtime_order("libi2pd_client/ClientContext.cpp"
+  "bool ClientContext::ReadTunnels (bool reload" "void ClientContext::ApplyTunnelSections ("
+  "ReadTunnelConfigInputs (tunConf, tunDir)" "ParseTunnelSections (file.bytes, mode, sections, remaining)"
+  "ExpandTunnelFilter (section.second, list, inputs.remaining)" "if (preview) return true"
+  "ApplyTunnelSections (snapshot[i]" "if (!m_ApplyFailure) RemoveAbsentTunnels ()")
+require_runtime_source("libi2pd_client/TunnelConfigParser.h" "if (mode == TunnelParseMode::Reload) throw;")
+require_runtime_source("tests/test-tunnel-config-input.cpp" "TestRecovery ();")
+require_runtime_source("libi2pd/TunnelConfigInput.h" "ParseTunnelStorageOption")
+require_runtime_source("libi2pd_client/TunnelConfigParser.h" "IsolatedTorrentStorage")
+require_runtime_source("libi2pd_client/TunnelConfigParser.h" "FitsTunnelSectionBudget")
+require_runtime_source("tests/test-tunnel-config-input.cpp" "TestFilterBudget (")
+require_runtime_source("tests/test-tunnel-config-input.cpp" "TestSectionLimit (")
+require_runtime_source("tests/test-tunnel-config-input.cpp" "TestStoragePolicy (")
+require_runtime_source("libi2pd/TunnelConfigInput.h" "MAX_TUNNEL_KEY_BYTES")
+require_runtime_source("libi2pd/FS.cpp" "ReadRegularFile<RegularInput::TunnelKey>")
+require_runtime_source("libi2pd_client/ClientContext.cpp" "ReadTunnelKeyInput (fullPath)")
+require_runtime_source("libi2pd_client/ClientContext.cpp" "AtomicCreatePrivate (fullPath, bytes.as_string_view ())")
+require_runtime_source("libi2pd_client/ClientContext.cpp" "ReadTunnelBoolean (section.second, TORRENTS_TUNNEL_RPC_AUTH, false)")
+require_runtime_source("libi2pd_client/ClientContext.cpp" "m_DisabledTorrents.push_back")
+require_runtime_order("libi2pd_client/ClientContext.cpp"
+  "m_TorrentsTunnels.try_emplace (torrentIdentity)" "m_TorrentsTunnels.at (torrentIdentity) = torrentsTunnel"
+  "torrentsTunnel->Start ();" "if (!torrentsTunnel->IsRunning ()) continue;")
+require_runtime_source("tests/test-tunnel-config-input.cpp" "TestTunnelKeyInput (")
+require_runtime_source("tests/test-tunnel-config-input.cpp" "TestDisabledTorrent (")
+require_runtime_source("tests/test-tunnel-config-input.cpp" "TestTorrentIdentity ();")
+require_runtime_source("tests/test-tunnel-config-input.cpp" "TunnelInventoryTestAccess::CheckTorrentRPC (root);")
+require_runtime_source("tests/test-tunnel-config-input.cpp" "TunnelInventoryTestAccess::CheckRefusedTorrent (true);")
+require_runtime_source("tests/test-tunnel-config-input.cpp" "TunnelInventoryTestAccess::CheckRefusedTorrent (false);")
+require_runtime_source("libi2pd_client/ClientContext.cpp" "PrepareTorrentsRPCServer (section.second, torrentsTunnel, auth)")
+require_runtime_source("libi2pd_client/ClientContext.cpp" "rpcServers.swap (m_TorrentsRPCServers)")
+require_runtime_source("privsep/DataStorage.cpp" "AcceptsDataStorageConfiguration (frame.message, nextGeneration, id)")
+require_runtime_source("tests/test-tunnel-storage-scan.cpp" "keyRejected (input)")
+require_runtime_source("libi2pd/SecureBytes.h" "~ScopedByteCleanse () noexcept")
+require_runtime_source("libi2pd/NTCP2.cpp" "keys.AgreeWithFreshContext (pub, shared)")
+require_runtime_source("libi2pd/SSU2Session.cpp" "staticKeys.AgreeWithFreshContext (headerX + 16, sharedSecret)")
+require_runtime_source("libi2pd/SSU2Session.cpp" "staticKeys.AgreeWithFreshContext (Y, sharedSecret)")
+require_runtime_source("libi2pd/RouterContext.cpp" "if (!m_Bytes.empty () && m_File != file) return false;")
+require_runtime_source("libi2pd/RouterContext.cpp" "OPENSSL_cleanse (m_NTCP2Keys.get (), sizeof (NTCP2PrivateKeys))")
+require_runtime_source("libi2pd/RouterContext.cpp" "OPENSSL_cleanse (m_SSU2Keys.get (), sizeof (SSU2PrivateKeys))")
+require_runtime_source("tests/test-routercontext-update-race.cpp" "CheckFixedKeyWrites ();")
+require_runtime_source("tests/test-routercontext-static-keys.cpp" "CheckReload (const RouterContext & source)")
+require_runtime_source("libi2pd/RouterContext.cpp" "ScopedByteCleanse secret (sharedSecret)")
+require_runtime_source("tests/test-routercontext-static-keys.cpp" "CheckHandshake (*ssu2[i], peer)")
+require_runtime_source("tests/test-secure-bytes.cpp" "TestScopedByteCleanse ();")
+
+# One SCM thread owns startup, status publication and teardown. An IPC
+# or health stop also wakes an otherwise idle desktop.
+require_runtime_source("Win32/Win32Service.cpp" "m_Control.Next (Daemon.running.load (std::memory_order_acquire))")
+require_runtime_order("Win32/Win32Service.cpp" "void I2PService::Start (" "DWORD I2PService::Monitor ()"
+  "OnStart (argc, argv)" "failure = Monitor ()" "SetServiceStatus (SERVICE_STOP_PENDING"
+  "else OnStop ();" "m_Result.store (failure" "SetServiceStatus (SERVICE_STOPPED, failure)")
+require_runtime_source("Win32/Win32App.cpp" "MsgWaitForMultipleObjectsEx (0, nullptr, 250, QS_ALLINPUT, MWMO_INPUTAVAILABLE)")
+require_runtime_source("tests/test-win32-shutdown-deadline.cpp" "TestServiceControl ();")
+require_runtime_order("daemon/i2pd.cpp" "if (!Daemon.init (argc, argv))" "Daemon.run ();"
+  "if (Daemon.CompletedService ()) return EXIT_SUCCESS;" "if (!Daemon.start ())")
+
+# SAM callbacks cross executors. Check each owner and delivery path
+# in its own function so an unrelated weak capture cannot satisfy it.
+require_runtime_order("libi2pd_client/SAM.cpp"
+  "void SAMBridge::Stop ()" "void SAMBridge::Accept ()"
+  "m_Stopping.store (true)" "m_Callbacks->Revoke ()" "CloseSessions ()" "StopIOService ()")
+require_runtime_order("libi2pd_client/SAM.cpp"
+  "void SAMBridge::HandleAccept (" "SAMSessionCreateResult SAMBridge::CreateSession ("
+  "TryAddControlConnection ()" "socket->MarkControlConnectionCounted (m_ControlConnections)"
+  "socket->m_ConnectedPeer = ep" "AddSocket (socket)" "socket->ReceiveHandshake ()")
+require_runtime_source("libi2pd_client/SAM.h" "inline constexpr size_t SAM_MAX_PENDING_FORWARDS = 64;")
+require_runtime_source("libi2pd_client/SAM.h" "if (count) count->fetch_sub (1);")
+require_runtime_order("libi2pd_client/SAM.cpp"
+  "void PostStream (" "static std::shared_ptr<SAMSocket> LockOnService ("
+  "if (forward && stream)" "if (count >= SAM_MAX_PENDING_FORWARDS) return CloseStream (stream)"
+  "m_PendingForwards->compare_exchange_weak (count, count + 1)" "pending.count = m_PendingForwards"
+  "!Enqueue (stream," "pending = std::move (pending)" "handler (*socket, incoming, std::move (pending))")
+require_runtime_order("libi2pd_client/SAM.cpp"
+  "void SAMSocket::HandleI2PForwardOnService (" "auto SAMSocket::MakeDatagramReceiver ("
+  "newSocket->m_Stream = stream" "m_Owner.AddSocket (newSocket)" "newSocket->ArmForwardDeadline ()"
+  "newSocket->GetSocket ().async_connect (ep," "pending = std::move (pending)" "newSocket->m_Timer.expiry () <="
+  "newSocket->FinishForwardOperation (generation)" "auto forwarder = weakSelf.lock ()"
+  "listener->GetAcceptorToken () != forwarder->m_ForwardAcceptorToken"
+  "listener->GetOwner ()->GetStreamingDestination (forwarder->m_ListenPort) != listener"
+  "std::lock_guard lock (newSocket->m_IDMutex)" "newSocket->m_ConnectedPeer = ep"
+  "newSocket->QueueI2PData (" "newSocket->Receive ()" "newSocket->I2PReceive ()")
+require_runtime_order("libi2pd_client/SAM.cpp"
+  "auto SAMSocket::MakeDatagramReceiver (" "SAMSocket::MakeRawDatagramReceiver ("
+  "weakSession = std::weak_ptr (session)" "len > i2p::datagram::MAX_DATAGRAM_SIZE"
+  "if (count >= SAM_MAX_DATAGRAM_POSTS) return" "posts->compare_exchange_weak (count, count + 1)"
+  "posts->fetch_sub (1)" "payload.assign (buf, buf + len)" "gate->PostSocket (weak,"
+  "auto original = weakSession.lock ()" "original->closed.load ()"
+  "socket.m_Owner.FindSession (original->Name, socket.m_Principal.load ()) != original"
+  "std::invoke (handler, socket, original->Name")
+require_runtime_order("libi2pd_client/SAM.cpp"
+  "void SAMSocket::I2PReceive ()" "void SAMSocket::WriteI2PData ("
+  "m_I2PReadDeferred = !m_WriteQueue.empty ()" "if (m_I2PReadDeferred) return"
+  "std::make_shared<uint8_t[]> (SAM_STREAM_BUFFER_SIZE)" "auto data = m_StreamReadBuffer"
+  "gate = m_Owner.m_Callbacks, weak = weak_from_this (), expected, data" "gate->PostSocket (weak,"
+  "expected.lock () != socket.m_Stream" "socket.HandleI2PReceiveOnService (std::move (data), ec, length)"
+  "m_Stream->AsyncReceive (boost::asio::buffer (data.get (), SAM_STREAM_BUFFER_SIZE)"
+  "m_Stream->AsyncReadSome (data.get (), SAM_STREAM_BUFFER_SIZE")
+
+# A delayed lookup or a stalled executor cannot release CONNECT data
+# before a verified peer SYN and completion of the visible STATUS.
+require_runtime_order("libi2pd_client/SAM.cpp"
+  "void SAMSocket::ProcessStreamConnect (" "void SAMSocket::Connect ("
+  "m_Owner.FindSession (id, m_Principal.load ())" "session->Type != SAMSessionType::eSAMSessionTypeStream"
+  "m_IsSilent = SAMIsParamTrue" "memmove (m_Buffer, payload, rem)" "m_BufferOffset = rem"
+  "ScheduleConnectCheck (*m_ConnectDeadline)"
+  "MakeConnectCallback (session, localDest->BindDestinationReply (addr->identHash))"
+  "MakeConnectCallback (session, localDest->BindBlindedReply (lookup, !secret.empty ()))")
+require_runtime_order("libi2pd_client/SAM.cpp"
+  "SAMSocket::LookupCallback SAMSocket::MakeConnectCallback (" "void SAMSocket::ProcessStreamAccept ("
+  "weakSession = std::weak_ptr (session)" "gate->PostSocket (weak,"
+  "if (!socket.m_ConnectDeadline || socket.m_Stream) return"
+  "std::chrono::steady_clock::now () >= *socket.m_ConnectDeadline"
+  "return socket.HandleStreamConnectTimer ({ })" "auto original = weakSession.lock ()"
+  "socket.m_Owner.FindSession (original->Name, socket.m_Principal.load ()) != original"
+  "socket.Connect (std::move (leaseSet), std::move (original))")
+require_runtime_order("libi2pd_client/SAM.cpp"
+  "void SAMSocket::Connect (" "void SAMSocket::AbortPendingConnect ()"
+  "streamingDest->CreateNewOutgoingStream (remote, m_ConnectToPort)"
+  "m_Stream->Send (nullptr, 0)" "ScheduleConnectCheck (")
+string(FIND "${sam_source}" "void SAMSocket::Connect (" sam_connect_begin)
+string(FIND "${sam_source}" "void SAMSocket::AbortPendingConnect ()" sam_connect_end)
+if(sam_connect_begin LESS 0 OR sam_connect_end LESS_EQUAL sam_connect_begin)
+  message(FATAL_ERROR "Cannot locate SAM CONNECT setup")
+endif()
+math(EXPR sam_connect_span "${sam_connect_end} - ${sam_connect_begin}")
+string(SUBSTRING "${sam_source}" ${sam_connect_begin} ${sam_connect_span} sam_connect_body)
+if(sam_connect_body MATCHES "SendStreamData|AsyncSend|m_Buffer")
+  message(FATAL_ERROR "SAM must retain pipelined CONNECT bytes until establishment")
+endif()
+require_runtime_order("libi2pd_client/SAM.cpp"
+  "void SAMSocket::AbortPendingConnect ()" "void SAMSocket::ScheduleConnectCheck ("
+  "OPENSSL_cleanse (m_Buffer," "if (!m_ConnectDeadline) return" "m_ConnectDeadline.reset ()" "m_Timer.cancel ()"
+  "std::exchange (m_Stream, nullptr)" "boost::asio::post (stream->GetService ()"
+  "weak = std::weak_ptr (stream)" "active->Terminate ()")
+require_runtime_order("libi2pd_client/SAM.cpp"
+  "void SAMSocket::HandleStreamConnectTimer (" "SAMSocket::LookupCallback SAMSocket::MakeConnectCallback ("
+  "!m_ConnectDeadline" "if (now >= *m_ConnectDeadline)" "AbortPendingConnect ()"
+  "SendMessageReply (SAM_STREAM_STATUS_TIMEOUT, true)" "m_Stream->IsEstablished ()"
+  "SendMessageReply (SAM_STREAM_STATUS_OK, false)" "if (m_IsSilent) I2PReceive ()")
+require_runtime_order("libi2pd_client/SAM.cpp"
+  "void SAMSocket::ContinueProcessing ()" "void SAMSocket::ProcessBufferedCommands ()"
+  "if (m_BufferOffset)" "std::exchange (m_BufferOffset, size_t { 0 })"
+  "SendStreamData (reinterpret_cast<const uint8_t *> (m_Buffer), length)"
+  "OPENSSL_cleanse (m_Buffer, length)" "Receive ()")
+require_runtime_order("libi2pd/Streaming.cpp"
+  "void Stream::ProcessPacket (" "bool Stream::ProcessOptions ("
+  "if (!ProcessOptions (flags, packet))" "Terminate ()" "if (!m_SendStreamID && packet->IsSYN ())"
+  "SetSendStreamID (packet->GetReceiveStreamID ())" "packet->offset = packet->GetPayload ()")
+require_runtime_order("libi2pd/Streaming.cpp"
+  "bool Stream::ProcessOptions (" "void Stream::ApplyDelayRequest ("
+  "auto restore = i2p::modern::ScopeExit (" "memset (field, 0, signatureLen)"
+  "verified = transientVerifier" "if (!verified)" "return false" "if (!verified)" "return false"
+  "m_TransientVerifier = std::move (transientVerifier)" "m_RemoteIdentity.Store (remoteIdentity)")
+require_runtime_source("tests/test-streaming-destination-packets.cpp" "TestAuthenticatedOptions (destination, ownerKeys)")
+foreach(leak IN ITEMS
+    "\"Destination: Malformed i2cp.leaseSetEncType entry \", token"
+    "\"Destination: Unable to parse parameters for destination: \", ex.what ()")
+  string(FIND "${destination_source_leaseset}" "${leak}" leak_position)
+  if(NOT leak_position EQUAL -1)
+    message(FATAL_ERROR "Destination parameter diagnostics must exclude untrusted input")
+  endif()
+endforeach()
+
+# An ACCEPT waiter belongs to one concrete listener, even if a port
+# is detached and reused between admission, delivery and rearming.
+require_runtime_order("libi2pd_client/SAM.cpp"
+  "void SAMSocket::ProcessStreamAccept (" "void SAMSocket::ProcessStreamForward ("
+  "ArmQueuedAcceptOnService (session, listenPort)" "m_ArmedAcceptorDestination = streamDest"
+  "!session->HasQueuedAcceptOnPort (listenPort)" "streamDest->AcceptOnce (MakeStreamAcceptor (session))"
+  "m_ArmedAcceptorToken = token" "session->EnqueueAccept (shared_from_this ()"
+  "m_SocketType = SAMSocketType::eSAMSocketTypeAcceptor" "SendMessageReply (SAM_STREAM_STATUS_OK, false)")
+require_runtime_order("libi2pd_client/SAM.cpp"
+  "SAMSocket::MakeStreamAcceptor (" "bool SAMSocket::ArmAcceptorOnService ("
+  "gate->PostStream (weak, stream, forward.has_value ()," "auto original = weakSession.lock ()"
+  "socket.m_Owner.FindSession (original->Name, socket.m_Principal.load ()) != original"
+  "listener.get () != &incoming->GetLocalDestination ()"
+  "local->GetStreamingDestination (socket.m_ListenPort) != listener" "socket.Terminate ("
+  "listener->GetAcceptorToken () != socket.m_ForwardAcceptorToken"
+  "socket.HandleI2PForwardOnService (incoming, *forward, std::move (pending))" "socket.HandleI2PAcceptOnService (incoming)")
+require_runtime_order("libi2pd_client/SAM.cpp"
+  "bool SAMSocket::ArmAcceptorOnService (" "void SAMSocket::RearmQueuedAccept ("
+  "auto streamDest = socket->m_ArmedAcceptorDestination.lock ()"
+  "localDest->GetStreamingDestination (socket->m_ListenPort) != streamDest"
+  "streamDest->AcceptOnce (socket->MakeStreamAcceptor (session))" "if (!token) return false"
+  "socket->m_ArmedAcceptorToken = token" "session->TakeNextAcceptOnPort (listenPort, busy)"
+  "ArmAcceptorOnService (session, next)" "next->Terminate (nullptr)")
+require_runtime_order("libi2pd/Destination.cpp"
+  "ClientDestination::RemoveStreamingDestination (" "ClientDestination::CreateDatagramDestination ("
+  "if (!port || !expected) return nullptr" "lock (m_StreamingDestinationsMutex)"
+  "it->second != expected" "ret->Retire ()" "m_StreamingDestinationsByPorts.erase (it)")
+require_runtime_order("libi2pd/Streaming.cpp"
+  "void StreamingDestination::StopInternal ()" "void StreamingDestination::SaveIncomingPacket ("
+  "++m_RunGeneration" "ResetAcceptor ()" "pending.swap (m_PendingIncomingStreams)"
+  "m_SavedPackets.clear ()" "retired.swap (m_Streams)" "m_LastStream = nullptr"
+  "for (auto & entry : retired) entry.second->Terminate (false)")
+require_runtime_order("libi2pd/Streaming.cpp"
+  "bool Stream::RejectWithReset (" "void Stream::AbortWithReset ()"
+  "m_Status.store (eStreamStatusReset)" "HandleNextPacket (packet)" "return SendResetOnce ()")
+require_runtime_source("libi2pd/Streaming.h"
+  "return status == eStreamStatusNew || status == eStreamStatusOpen || status == eStreamStatusClosing;")
+require_runtime_source("libi2pd/Streaming.cpp"
+  "void Stream::HandleSendTimer (const boost::system::error_code & ecode)\n\t{\n\t\tif (!ecode && CanRunSendTimers ())")
+require_runtime_source("libi2pd/Streaming.cpp"
+  "void Stream::HandleResendTimer (const boost::system::error_code & ecode, uint64_t generation)\n\t{\n\t\tif (ecode || generation != m_ResendGeneration || !CanRunSendTimers () || m_SentPackets.empty ()) return;")
+require_runtime_source("libi2pd/Streaming.cpp"
+  "void Stream::HandleAckSendTimer (const boost::system::error_code & ecode, uint64_t generation)\n\t{\n\t\tif (generation != m_AckGeneration || !CanRunSendTimers () || !m_IsAckSendScheduled) return;\n\t\tm_IsAckSendScheduled = false;\n\t\tif (ecode) return;")
+foreach(timer IN ITEMS Resend AckSend)
+  require_runtime_source("libi2pd/Streaming.cpp"
+    "if (auto self = weak.lock ()) self->Handle${timer}Timer (ec, generation);")
+endforeach()
+require_runtime_source("tests/CMakeLists.txt" "test-streaming-sendstate")
+require_runtime_source("tests/test-streaming-sendstate.cpp" "TestTerminalCompletions (f);")
+require_runtime_source("tests/test-streaming-sendstate.cpp" "Access::CheckLateTimers (*stream);")
+require_runtime_source("tests/CMakeLists.txt" "test-sam-stream-lifecycle")
+require_runtime_source("tests/test-sam-stream-lifecycle.cpp" "TestSAMPendingAccept ();")
+require_runtime_source("tests/test-sam-stream-lifecycle.cpp" "TestSAMAcceptorRefresh ();")
+require_runtime_source("tests/test-sam-stream-lifecycle.cpp" "TestSAMCallbackShutdown ();")
+require_runtime_source("tests/test-sam-stream-lifecycle.cpp"
+  "assert (handoffs.back ()->GetStatus () == eStreamStatusTerminated);")
+require_runtime_source("tests/test-sam-stream-lifecycle.cpp"
+  "return child->GetConnectedPeer () == target && !pending->load ();")
+require_runtime_source("tests/test-sam-stream-lifecycle.cpp"
+  "assert (Access::PendingConnectBytes (*socket) == (silent ? 0 : connectPrefix.size ()));")
+require_runtime_source("tests/test-sam-stream-lifecycle.cpp"
+  "assert (replacement->GetAcceptorToken () == successor && replacement->IsAcceptorSet () == busy);")
 
 # I2PTunnel/proxy ownership and isolation contracts.
 file(READ "${PROJECT_ROOT}/libi2pd/Streaming.h" i2ptunnel_streaming_header)

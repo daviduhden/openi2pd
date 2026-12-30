@@ -42,8 +42,29 @@ struct SSU2SocketTestAccess
 			assert (calls == 1);
 			return handler;
 		})).get ();
+		const boost::asio::ip::udp::endpoint peer (boost::asio::ip::address_v4::loopback (), 23456);
+		auto reserve = [&] ()
+		{
+			auto session = std::make_shared<SSU2Session> (server);
+			session->SetRemoteEndpoint (peer);
+			assert (server.AddPendingOutgoingSession (session));
+			return session;
+		};
+		const auto held = boost::asio::post (server.GetService (), boost::asio::use_future ([&] ()
+		{
+			auto waiting = std::make_shared<SSU2Session> (server);
+			assert (waiting->WaitForIntroduction ());
+			server.m_IncomingTokens[peer] = { 11, 42 };
+			server.m_OutgoingTokens[peer] = { 12, 42 };
+			return std::pair { reserve (), waiting };
+		})).get ();
+		assert (server.GetSessionUsage ().occupied == 2);
 		server.Stop ();
 		assert (!server.m_TimerRun);
+		assert (held.first->IsTerminated () && held.second->IsTerminated ());
+		assert (!server.GetSessionUsage ().occupied && !server.FindPendingOutgoingSession (peer));
+		assert (server.m_WaitingForIntroduction.empty ());
+		assert (server.m_IncomingTokens.empty () && server.m_OutgoingTokens.empty ());
 		// Once the executor is joined, no wait may remain outstanding.
 		for (auto * timer : { &server.m_TerminationTimer, &server.m_CleanupTimer, &server.m_ResendTimer,
 				 &server.m_IntroducersUpdateTimer, &server.m_IntroducersUpdateTimerV6, &server.m_FirewallKeepAliveTimer })
@@ -62,8 +83,13 @@ struct SSU2SocketTestAccess
 			assert (calls == 1);
 			server.BindRunTimer (observe, true) ({ });
 			assert (calls == 2);
+			auto replacement = reserve ();
+			server.RemovePendingOutgoingSession (peer, held.first);
+			assert (server.FindPendingOutgoingSession (peer) == replacement);
+			assert (server.GetSessionUsage ().occupied == 1);
 		})).get ();
 		server.Stop ();
+		assert (!server.GetSessionUsage ().occupied);
 	}
 
 	static void OpenDirect (SSU2Server & server)

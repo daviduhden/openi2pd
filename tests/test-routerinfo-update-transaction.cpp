@@ -15,7 +15,6 @@
 #include "version.h"
 #include <atomic>
 #include <cassert>
-#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -33,6 +32,7 @@
 #include "Identity.h"
 #include "RouterContext.h"
 #include "RouterInfo.h"
+#include "TemporaryDirectory.h"
 #include "Timestamp.h"
 
 namespace
@@ -159,13 +159,6 @@ RouterSpec MakeSpec (uint64_t timestamp, const std::string & port, const std::st
 	return spec;
 }
 
-std::filesystem::path TemporaryFilePath ()
-{
-	auto name = std::string ("openi2pd-routerinfo-")
-		+ std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()) + ".dat";
-	return std::filesystem::temp_directory_path () / name;
-}
-
 void ExpectSameState (const RouterInfo & router, uint64_t timestamp, uint16_t port, int version)
 {
 	assert (router.GetTimestamp () == timestamp);
@@ -184,9 +177,40 @@ int main ()
 
 	const uint64_t timestamp = 1700000000000ULL;
 
+	// A refused span must not become a persistable prefix or expose
+	// unused bytes of a pooled descriptor to the identity parser.
+	{
+		const auto first = SignRouterInfo (keys, BuildBody (MakeSpec (timestamp, "12345")));
+		for (auto length : { size_t { 0 }, first.size (), MAX_RI_BUFFER_SIZE + 1 })
+		{
+			RouterInfo::Buffer missing (nullptr, length);
+			assert (missing.GetBufferLen () == 0);
+			RouterInfo invalid (nullptr, length);
+			assert (invalid.IsUnreachable () && !invalid.IsUpdated () && !invalid.GetSharedBuffer ());
+			assert (invalid.GetAddresses () && !invalid.GetRouterIdentity ());
+		}
+		std::vector<uint8_t> oversized (MAX_RI_BUFFER_SIZE + 1, 0);
+		RouterInfo::Buffer rejected (oversized.data (), oversized.size ());
+		assert (rejected.GetBufferLen () == 0);
+		rejected.SetBufferLen (rejected.size ());
+		assert (rejected.GetBufferLen () == MAX_RI_BUFFER_SIZE);
+		rejected.SetBufferLen (oversized.size ());
+		assert (rejected.GetBufferLen () == 0);
+		auto snapshot = std::make_shared<RouterInfo::Buffer> (first.data (), first.size ());
+		for (auto length : { first.size () - 1, first.size () + 1 })
+		{
+			auto alias = snapshot;
+			RouterInfo invalid (std::move (alias), length);
+			assert (invalid.IsUnreachable () && !invalid.IsUpdated () && !invalid.GetSharedBuffer ());
+			assert (snapshot->GetBufferLen () == first.size ());
+		}
+		RouterInfo accepted (std::move (snapshot), first.size ());
+		assert (!accepted.IsUnreachable () && accepted.IsUpdated ());
+		ExpectSameState (accepted, timestamp, 12345, 25000);
+	}
+
 	// IsNewer() is a strict timestamp comparison and needs the full
-	// identity
-	// in the supplied buffer.
+	// identity in the supplied buffer.
 	{
 		const auto first = SignRouterInfo (keys, BuildBody (MakeSpec (timestamp, "12345")));
 		RouterInfo router (first.data (), first.size ());
@@ -225,9 +249,18 @@ int main ()
 		assert (oldSnapshot->GetBufferLen () == first.size ());
 		assert (std::memcmp (oldSnapshot->data (), first.data (), first.size ()) == 0);
 
+		// A late cleanup of the first publication must not consume
+		// the second publication's dirty bytes.
+		router.ScheduleBufferToDelete ();
+		bool deleted = true;
+		std::shared_ptr<RouterInfo::Buffer> claimed;
+		assert (router.TakeUpdatedBuffer (claimed, deleted));
+		assert (!deleted && claimed && !router.IsUpdated () && !router.IsBufferScheduledToDelete ());
+		assert (claimed != router.GetSharedBuffer () && claimed->GetBufferLen () == second.size ());
+		assert (std::memcmp (claimed->data (), second.data (), second.size ()) == 0);
+
 		// A signed body with trailing bytes is malformed. Update() must fail
 		// without touching the state, the buffer or the updated flag.
-		router.SetUpdated (false);
 		auto bad = MakeSpec (timestamp + 20, "33333");
 		bad.trailingByte = true;
 		const auto malformed = SignRouterInfo (keys, BuildBody (bad));
@@ -322,8 +355,8 @@ int main ()
 
 	// Buffer ownership: CopyBuffer() is a deep copy, GetSharedBuffer()
 	// aliases the internal buffer, DeleteBuffer() releases it,
-	// LoadBuffer() reloads the persisted bytes without re-parsing the
-	// object.
+	// LoadBuffer() verifies a separate snapshot before installing
+	// bytes for the same identity and signed timestamp.
 	{
 		const auto buffer = SignRouterInfo (keys, BuildBody (MakeSpec (timestamp, "12345")));
 		RouterInfo router (buffer.data (), buffer.size ());
@@ -341,7 +374,8 @@ int main ()
 		copy->data ()[0] ^= 0xFF; // must not alias
 		assert (router.GetBuffer ()[0] != copy->data ()[0]);
 
-		const auto path = TemporaryFilePath ();
+		i2p::test::TemporaryDirectory temporary;
+		const auto path = temporary.Path () / "snapshot.dat";
 		assert (router.SaveToFile (path.string ()));
 
 		auto snapshot = router.GetSharedBuffer ();
@@ -356,6 +390,12 @@ int main ()
 		assert (snapshot->data () != nullptr);
 		assert (router.GetSSU2V4Address () != nullptr); // parsed state remains
 
+		const auto replacement = SignRouterInfo (keys, BuildBody (MakeSpec (timestamp + 1, "22222")));
+		assert (RouterInfo::SaveToFile (path.string (),
+			std::make_shared<RouterInfo::Buffer> (replacement.data (), replacement.size ())));
+		assert (!router.LoadBuffer (path.string ()) && !router.GetSharedBuffer ());
+		ExpectSameState (router, timestamp, 12345, 25000);
+		assert (RouterInfo::SaveToFile (path.string (), snapshot));
 		assert (router.LoadBuffer (path.string ()) != nullptr);
 		assert (router.GetBufferLen () == buffer.size ());
 		assert (std::memcmp (router.GetBuffer (), buffer.data (), buffer.size ()) == 0);
@@ -398,7 +438,8 @@ int main ()
 		RouterInfo original (buffer.data (), buffer.size ());
 		assert (!original.IsUnreachable ());
 
-		const auto path = TemporaryFilePath ();
+		i2p::test::TemporaryDirectory temporary;
+		const auto path = temporary.Path () / "descriptor.dat";
 		assert (original.SaveToFile (path.string ()));
 
 		RouterInfo loaded (path.string ());

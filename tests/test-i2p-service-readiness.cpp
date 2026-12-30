@@ -21,6 +21,7 @@
 #include <utility>
 
 #include "I2PService.h"
+#include "ClientContext.h"
 #include "Log.h"
 #include "Streaming.h"
 #include "io-context-drain.h"
@@ -97,12 +98,18 @@ struct I2PServiceReadinessTestAccess
 	}
 	static auto Guard (I2PService & service, StreamRequestComplete complete)
 	{
-		return I2PService::GuardStreamCompletion (service.GetReadyGeneration (), std::move (complete));
+		const auto generation = service.GetReadyGeneration ();
+		return I2PService::GuardStreamCompletion (generation, generation->Session (), std::move (complete));
 	}
 	static auto IdleSnapshot (I2PService & service)
 	{
 		std::lock_guard lock (service.m_IdleMutex);
 		return service.m_IdleWait;
+	}
+	static auto PendingResume (I2PService & service)
+	{
+		std::lock_guard lock (service.m_IdleMutex);
+		return service.m_ResumeToken;
 	}
 	static auto IdleDeadline (boost::asio::steady_timer::time_point now, uint64_t idleTime)
 	{
@@ -587,6 +594,121 @@ void TestExclusiveIdlePhases ()
 	assert (fixture.destination->GetIdentHash () == identity);
 }
 
+void TestRevokedIdentityRenewal ()
+{
+	using Demand = i2p::tunnel::PoolDemand;
+	Fixture fixture;
+	auto & service = *fixture.owner;
+	const auto initial = fixture.destination->GetPrivateKeysSnapshot ();
+	service.SetCloseIdleTime (60000);
+	service.SetNewDestOnResume (true);
+	service.Start ();
+	Access::Elapse (service, 60000);
+	service.UpdateLastActivityTime ();
+	const auto first = Access::PendingResume (service);
+	assert (first);
+	service.UpdateLastActivityTime ();
+	assert (first == Access::PendingResume (service));
+	service.Stop ();
+	assert (!Access::PendingResume (service));
+	service.Start ();
+	Access::Elapse (service, 60000);
+	fixture.Drain ();
+	assert (fixture.destination->IsIdling () && !Access::PendingResume (service));
+	assert (fixture.destination->GetPrivateKeysSnapshot () == initial);
+
+	// This fixture has no registry entry. Never resume under the old
+	// identity when the replacement cannot be registered.
+	if (fixture.executor.stopped ()) fixture.executor.restart ();
+	fixture.destination->Start ();
+	service.UpdateLastActivityTime ();
+	assert (Access::PendingResume (service) && Access::PendingResume (service) != first);
+	fixture.Drain ();
+	assert (!Access::PendingResume (service) && service.GetIdleDemand () == Demand::Suspended);
+	assert (fixture.destination->GetPrivateKeysSnapshot () == initial);
+	fixture.executor.stop ();
+	fixture.destination->Stop ();
+}
+
+void TestRegisteredIdentityRenewal ()
+{
+	using namespace i2p::client;
+	using Demand = i2p::tunnel::PoolDemand;
+	boost::asio::io_context executor;
+	auto & registry = i2p::client::context;
+	auto destination = registry.CreateNewLocalDestination (executor, false,
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto owner = std::make_shared<I2PService> (destination);
+	owner->SetCloseIdleTime (60000);
+	owner->SetNewDestOnResume (true);
+	owner->SetConnectTimeout (60);
+	owner->Start ();
+	i2p::test::DrainReadyHandlers (executor);
+	const auto initial = destination->GetPrivateKeysSnapshot ();
+	const auto original = destination->GetIdentHash ();
+	auto primary = destination->GetDefaultStreamingDestination ();
+	auto oldStream = primary->CreateOutgoingStreamForTesting ();
+	assert (oldStream && registry.FindLocalDestination (original) == destination);
+	unsigned refused = 0;
+	auto rejected = [&refused] (auto stream)
+	{
+		assert (!stream);
+		++refused;
+	};
+	auto lateResult = Access::Guard (*owner, rejected);
+	i2p::data::IdentHash remote;
+	remote.Fill (0x4a);
+	auto address = std::make_shared<const Address> (remote);
+
+	// Both calls originate off the destination executor. The first
+	// performs the renewal. The second can join this same suspension.
+	Access::Elapse (*owner, 60000);
+	owner->CreateStream (rejected, address, 80);
+	owner->CreateStream (rejected, address, 81);
+	assert (destination->IsIdling () && !refused && !Access::Pending (*owner));
+	i2p::test::DrainReadyHandlers (executor);
+	const auto renewed = destination->GetIdentHash ();
+	assert (renewed != original && initial->GetPublic ()->GetIdentHash () == original);
+	assert (!registry.FindLocalDestination (original) && registry.FindLocalDestination (renewed) == destination);
+	assert (!destination->IsIdling () && owner->GetIdleDemand () == Demand::Active);
+	assert (!Access::PendingResume (*owner) && Access::IdleSnapshot (*owner));
+	assert (!refused && Access::Pending (*owner) == 2);
+	assert (oldStream->GetStatus () == i2p::stream::eStreamStatusTerminated);
+	assert (!primary->CreateOutgoingStreamForTesting ());
+	auto successor = destination->GetDefaultStreamingDestination ();
+	assert (successor && successor != primary);
+	auto stream = successor->CreateOutgoingStreamForTesting ();
+	assert (stream);
+	lateResult (stream);
+	i2p::test::DrainReadyHandlers (executor);
+	assert (refused == 1 && stream->GetStatus () == i2p::stream::eStreamStatusTerminated);
+	owner->UpdateLastActivityTime ();
+	assert (destination->GetIdentHash () == renewed);
+
+	// Stop retires both readiness callbacks and an already queued open.
+	// A new suspension on the same listener cannot reauthorize that open.
+	Access::Elapse (*owner, 60000);
+	owner->CreateStream (rejected, address, 82);
+	owner->Stop ();
+	owner->Start ();
+	Access::Elapse (*owner, 60000);
+	i2p::test::DrainReadyHandlers (executor);
+	assert (refused == 4 && !Access::Pending (*owner));
+	assert (destination->IsIdling () && destination->GetIdentHash () == renewed);
+	owner->UpdateLastActivityTime ();
+	assert (Access::PendingResume (*owner));
+	i2p::test::DrainReadyHandlers (executor);
+	const auto finalHash = destination->GetIdentHash ();
+	assert (finalHash != renewed && !registry.FindLocalDestination (renewed));
+	assert (registry.FindLocalDestination (finalHash) == destination && !destination->IsIdling ());
+	owner->Stop ();
+	owner.reset ();
+	executor.stop ();
+	registry.DeleteLocalDestination (destination);
+	i2p::test::DrainReadyHandlers (executor);
+	assert (!registry.FindLocalDestination (finalHash) && refused == 4);
+}
+
 void TestManagedIdleHandover ()
 {
 	using Demand = i2p::tunnel::PoolDemand;
@@ -688,6 +810,8 @@ int main ()
 	TestIdleDeadlineSaturation ();
 	TestFreshActivityRearmsIdleAuthority ();
 	TestExclusiveIdlePhases ();
+	TestRevokedIdentityRenewal ();
+	TestRegisteredIdentityRenewal ();
 	TestSharedDestinationRestoresDemand ();
 	TestManagedIdleHandover ();
 	TestDestinationIdleStateAcrossThreads ();

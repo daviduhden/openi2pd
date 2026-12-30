@@ -7,14 +7,17 @@
  * Offline checks for the subscription TLS context, operator trust
  * directory bounds, hostname verification, validity windows and TLS 1.2
  * floor. Handshakes run over in-memory BIOs with a temporary test CA
- * and leaf; no socket, destination or network is used.
+ * and leaf. An offline destination exercises the underlying Asio adapter.
+ * No socket or network is used.
  */
 
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -31,7 +34,23 @@
 
 #include "AddressBook.h"
 #include "BoostStream.h"
+#include "Destination.h"
 #include "FS.h"
+#include "io-context-drain.h"
+
+namespace i2p::stream
+{
+struct StreamReceiveTestAccess
+{
+	static void Restore (Stream & stream, std::string_view bytes)
+	{
+		stream.PushBackReceived (reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size ());
+	}
+	static void PauseSend (Stream & stream) { stream.m_IsSendTime = false; }
+	static size_t Take (Stream & stream, uint8_t * data, size_t size) { return stream.m_SendBuffer.Get (data, size); }
+	static void CancelSend (Stream & stream) { stream.m_SendBuffer.CleanUp (); }
+};
+}
 
 namespace
 {
@@ -44,6 +63,222 @@ static_assert (std::is_same_v<boost::asio::ssl::stream<i2p::client::BoostAsyncSt
 static_assert (std::is_constructible_v<boost::asio::ssl::stream<i2p::client::BoostAsyncStream>,
 	i2p::client::BoostAsyncStream, boost::asio::ssl::context &>);
 static_assert (requires (i2p::client::BoostAsyncStream & stream) { stream.lowest_layer (); });
+
+// BufferSequence requires iterators. A size() member is optional.
+template <typename Buffer>
+struct Segments
+{
+	using value_type = Buffer;
+	using const_iterator = typename std::array<Buffer, 3>::const_iterator;
+	std::array<Buffer, 3> parts;
+	const_iterator begin () const { return parts.begin (); }
+	const_iterator end () const { return parts.end (); }
+};
+
+struct Transfer
+{
+	boost::system::error_code error;
+	size_t count = 0;
+	unsigned calls = 0;
+
+	void Record (const boost::system::error_code & ec, size_t bytes)
+	{
+		error = ec;
+		count = bytes;
+		++calls;
+	}
+};
+
+void TestStreamAdapter ()
+{
+	using namespace i2p::stream;
+	using i2p::client::BoostAsyncStream;
+	using i2p::test::DrainReadyHandlers;
+	using Mutable = boost::asio::mutable_buffer;
+	using Const = boost::asio::const_buffer;
+	boost::asio::io_context service, completion;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto owner = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+	auto port = std::make_shared<StreamingDestination> (owner);
+	{
+		auto stream = std::make_shared<Stream> (service, port);
+		stream->SetStatusForTesting (eStreamStatusOpen);
+		BoostAsyncStream adapter (stream);
+		auto byte = std::make_shared<char> ();
+		auto pending = std::make_shared<Transfer> ();
+		adapter.async_read_some (
+			Segments<Mutable> { { Mutable { }, boost::asio::buffer (byte.get (), 1), Mutable { } } },
+			[byte, pending] (const auto & ec, size_t n)
+			{
+				assert (*byte == 'x');
+				pending->Record (ec, n);
+			});
+		DrainReadyHandlers (service);
+		assert (!pending->calls);
+		// An empty operation must leave the pending receive timer alone.
+		auto empty = std::make_shared<Transfer> ();
+		adapter.async_read_some (Segments<Mutable> { },
+			[empty] (const auto & ec, size_t n) { empty->Record (ec, n); });
+		DrainReadyHandlers (service);
+		assert (empty->calls == 1 && !empty->error && !empty->count && !pending->calls);
+		boost::asio::post (service,
+			[stream]
+			{
+				StreamReceiveTestAccess::Restore (*stream, "x");
+				stream->Cancel ();
+			});
+		DrainReadyHandlers (service);
+		assert (pending->calls == 1 && !pending->error && pending->count == 1 && *byte == 'x');
+	}
+	{
+		auto stream = std::make_shared<Stream> (service, port);
+		StreamReceiveTestAccess::Restore (*stream, "abcde");
+		stream->SetStatusForTesting (eStreamStatusClosed);
+		auto bytes = std::make_shared<std::array<char, 5>> ();
+		auto result = std::make_shared<Transfer> ();
+		{
+			BoostAsyncStream adapter (stream);
+			adapter.async_read_some (
+				Segments<Mutable> { { Mutable { }, boost::asio::buffer (bytes->data (), 2),
+					boost::asio::buffer (bytes->data () + 2, 3) } },
+				boost::asio::bind_executor (completion.get_executor (),
+					[bytes, result, token = std::make_unique<int> (7)] (const boost::system::error_code & ec, size_t n)
+					{
+						assert (*token == 7 && (*bytes)[0] == 'a');
+						result->Record (ec, n);
+					}));
+		}
+		// Neither the temporary descriptors nor the adapter survives
+		// initiation. Only the destination service may dequeue the bytes.
+		assert (stream->GetReceiveQueueSize () == 1 && (*bytes)[0] == 0 && !result->calls);
+		DrainReadyHandlers (service);
+		assert (!service.stopped () && (*bytes)[1] == 'b' && !result->calls);
+		DrainReadyHandlers (completion);
+		assert (result->calls == 1 && !result->error && result->count == 2);
+
+		BoostAsyncStream adapter (stream);
+		auto tail = std::make_shared<Transfer> ();
+		std::array<Mutable, 3> parts { boost::asio::buffer (bytes->data () + 2, 1), Mutable { },
+			boost::asio::buffer (bytes->data () + 3, 2) };
+		if (service.stopped ()) service.restart ();
+		if (completion.stopped ()) completion.restart ();
+		boost::asio::async_read (adapter, parts,
+			boost::asio::bind_executor (completion.get_executor (),
+				[tail, bytes, executor = completion.get_executor ()] (const boost::system::error_code & ec, size_t n)
+				{
+					assert (executor.running_in_this_thread ());
+					assert (std::string_view (bytes->data (), bytes->size ()) == "abcde");
+					tail->Record (ec, n);
+				}));
+		// Check both sides before a drain helper can restart either
+		// context. The first completion submits the second read.
+		DrainReadyHandlers (service);
+		assert (!service.stopped () && (*bytes)[2] == 'c' && !(*bytes)[3] && !tail->calls);
+		DrainReadyHandlers (completion);
+		assert (!service.stopped () && !completion.stopped () && !tail->calls);
+		DrainReadyHandlers (service);
+		assert (!service.stopped () && (*bytes)[4] == 'e' && !tail->calls);
+		DrainReadyHandlers (completion);
+		assert (tail->calls == 1 && !tail->error && tail->count == 3);
+		DrainReadyHandlers (service);
+		assert (service.stopped () && completion.stopped ());
+		auto empty = std::make_shared<Transfer> ();
+		std::function<void (const boost::system::error_code &, size_t)> callback
+			= [empty] (const auto & ec, size_t n) { empty->Record (ec, n); };
+		adapter.async_read_some (Segments<Mutable> { }, callback);
+		assert (callback && !empty->calls);
+		DrainReadyHandlers (service);
+		assert (empty->calls == 1 && !empty->error && !empty->count);
+		for (auto status : { eStreamStatusClosed, eStreamStatusReset, eStreamStatusTerminated })
+		{
+			stream->SetStatusForTesting (status);
+			auto end = std::make_shared<Transfer> ();
+			adapter.async_read_some (boost::asio::buffer (*bytes),
+				[bytes, end] (const auto & ec, size_t n)
+				{
+					assert ((*bytes)[0] == 'a');
+					end->Record (ec, n);
+				});
+			assert (!end->calls);
+			DrainReadyHandlers (service);
+			assert (end->calls == 1 && !end->count);
+			if (status == eStreamStatusReset)
+				assert (end->error == boost::asio::error::connection_reset);
+			else
+				assert (end->error == boost::asio::error::eof);
+		}
+	}
+	{
+		auto stream = std::make_shared<Stream> (service, port);
+		BoostAsyncStream adapter (stream);
+		auto empty = std::make_shared<Transfer> ();
+		adapter.async_write_some (Segments<Const> { },
+			[empty] (const auto & ec, size_t n) { empty->Record (ec, n); });
+		assert (!empty->calls);
+		DrainReadyHandlers (service);
+		assert (empty->calls == 1 && !empty->error && !empty->count && !stream->GetSendQueueSize ());
+		StreamReceiveTestAccess::PauseSend (*stream);
+		auto result = std::make_shared<Transfer> ();
+		std::string payload = "send";
+		adapter.async_write_some (
+			Segments<Const> { { Const { }, boost::asio::buffer (payload.data (), 2),
+				boost::asio::buffer (payload.data () + 2, 2) } },
+			[result, token = std::make_unique<int> (9)] (const boost::system::error_code & ec, size_t n)
+			{
+				assert (*token == 9);
+				result->Record (ec, n);
+			});
+		payload.assign (4, 'x');
+		DrainReadyHandlers (service);
+		assert (!result->calls && stream->GetSendBufferSize () == 4);
+		std::array<uint8_t, 4> sent { };
+		assert (StreamReceiveTestAccess::Take (*stream, sent.data (), sent.size ()) == sent.size ());
+		assert (std::string_view (reinterpret_cast<const char *> (sent.data ()), sent.size ()) == "send");
+		assert (!result->calls);
+		DrainReadyHandlers (service);
+		assert (result->calls == 1 && !result->error && result->count == sent.size ());
+
+		constexpr size_t limit = 64 * 1024;
+		const std::string prefix (limit - 1, 'p');
+		auto partial = std::make_shared<Transfer> ();
+		adapter.async_write_some (
+			Segments<Const> { { boost::asio::buffer (prefix), Const { }, boost::asio::buffer (payload) } },
+			boost::asio::bind_executor (completion.get_executor (),
+				[partial] (const auto & ec, size_t n) { partial->Record (ec, n); }));
+		DrainReadyHandlers (service);
+		assert (!service.stopped () && !partial->calls && stream->GetSendBufferSize () == limit);
+		assert (StreamReceiveTestAccess::Take (*stream, sent.data (), sent.size ()) == sent.size ());
+		StreamReceiveTestAccess::CancelSend (*stream);
+		DrainReadyHandlers (service);
+		assert (!service.stopped () && !partial->calls);
+		DrainReadyHandlers (completion);
+		assert (partial->calls == 1 && partial->error == boost::asio::error::operation_aborted
+			&& partial->count == sent.size ());
+		DrainReadyHandlers (service);
+		assert (service.stopped () && completion.stopped ());
+
+		stream->SetStatusForTesting (eStreamStatusClosed);
+		auto failure = std::make_shared<Transfer> ();
+		adapter.async_write_some (boost::asio::buffer (payload),
+			[failure] (const auto & ec, size_t n) { failure->Record (ec, n); });
+		DrainReadyHandlers (service);
+		assert (failure->calls == 1 && failure->error == boost::asio::error::operation_aborted && !failure->count);
+		auto teardown = std::make_shared<Transfer> ();
+		boost::beast::async_teardown (boost::beast::role_type::client, adapter,
+			[teardown] (const boost::system::error_code & ec) { teardown->Record (ec, 0); });
+		assert (!teardown->calls);
+		DrainReadyHandlers (service);
+		assert (teardown->calls == 1 && !teardown->error);
+	}
+	port.reset ();
+	service.stop ();
+	owner->Stop ();
+	std::weak_ptr<i2p::client::ClientDestination> released = owner;
+	owner.reset ();
+	DrainReadyHandlers (service);
+	assert (released.expired ());
+}
 
 Key GenerateKey ()
 {
@@ -387,6 +622,7 @@ void TestTrustDirectorySafety (const Cert & ca, const Cert & expiredLeaf)
 
 int main ()
 {
+	TestStreamAdapter ();
 	Key caKey = GenerateKey ();
 	Cert ca = MakeCert ("OpenI2PD subscription test CA", caKey.get (), nullptr, nullptr, -86400, 86400, true, 2);
 	Key leafKey = GenerateKey ();

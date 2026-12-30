@@ -2,7 +2,7 @@
  * See the LICENSE file at the top of the project tree for copyright
  * and license details.
  *
- * openi2pd: test data-storage client restart behaviour.
+ * openi2pd: test data-storage client restart behavior.
  *
  * Simulates worker death with a real child: the failing write is
  * reported and never replayed, the retry is scheduled by the injected
@@ -12,6 +12,10 @@
  * cannot provide the storage sandbox or the process is privileged.
  * Prepared for manual CI only.
  */
+
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 
 #include <algorithm>
 #include <array>
@@ -23,19 +27,23 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <latch>
 #include <limits>
 #include <span>
 #include <stop_token>
 #include <string>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 #include "Base.h"
 #include "privsep/DataStorage.h"
 #include "privsep/LinuxSandbox.h"
+#include "privsep/RouterStorage.h"
 #include "privsep/RunWorker.h"
 
 using namespace i2p::privsep;
@@ -66,6 +74,38 @@ bool ReadBack (const std::filesystem::path & path, std::vector<uint8_t> & bytes)
 }
 
 #if defined(__linux__) && !defined(__ANDROID__)
+// Pin the test's only child before injecting a failure. A diagnostic PID
+// alone cannot authorize a signal. No other thread starts or reaps a
+// child during this step, and waitid leaves the exit status to the client.
+bool KillTestWorker (long worker)
+{
+	if (worker <= 0 || !std::in_range<pid_t> (worker)) return false;
+	const auto pid = static_cast<pid_t> (worker);
+	siginfo_t status { };
+	struct sigaction disposition { };
+	if (::sigaction (SIGCHLD, nullptr, &disposition) || disposition.sa_handler != SIG_DFL
+		|| (disposition.sa_flags & SA_NOCLDWAIT))
+		return false;
+	int observed;
+	do
+	{
+		observed = ::waitid (P_PID, static_cast<id_t> (pid), &status, WEXITED | WNOHANG | WNOWAIT);
+	}
+	while (observed < 0 && errno == EINTR);
+	if (observed || status.si_pid) return false;
+#if defined(SYS_pidfd_open) && defined(SYS_pidfd_send_signal)
+	const int handle = static_cast<int> (::syscall (SYS_pidfd_open, pid, 0));
+	if (handle < 0) return false;
+	const bool sent = ::syscall (SYS_pidfd_send_signal, handle, SIGKILL, nullptr, 0) == 0;
+	return ::close (handle) == 0 && sent;
+#else
+	// Older libc headers lack the syscall numbers. The single waiter
+	// above confirmed child ownership and the kernel retains its PID
+	// until the client's first reap, even if it exits before the signal.
+	return ::kill (pid, SIGKILL) == 0;
+#endif
+}
+
 /*
  * Observe SIGKILL completion without consuming child wait status.
  * Observe death within one second, then require one failed write.
@@ -74,7 +114,7 @@ bool ReadBack (const std::filesystem::path & path, std::vector<uint8_t> & bytes)
 bool WaitForFailure (DataStorageClient & client, StorageArtifact kind, std::string_view name)
 {
 	const long worker = client.WorkerPid ();
-	if (worker <= 0) return false;
+	if (!KillTestWorker (worker)) return false;
 	const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (1);
 	while (std::chrono::steady_clock::now () < deadline)
 	{
@@ -99,35 +139,48 @@ bool WaitForFailure (DataStorageClient & client, StorageArtifact kind, std::stri
 
 #include "privsep-test-executable.h"
 #include "capability-skip.h"
+#include "TemporaryDirectory.h"
 
 int main (int argc, char ** argv)
 {
 	i2p::privsep::PinTestExecutable (argv[0]);
 	if (argc == 4 && std::string_view (argv[1]) == "--privsep-worker")
 		return i2p::privsep::RunWorker (argv[2], argv[3]);
+	{
+		Message reply { MessageType::DataStorageReply, 11, EncodeDataStorageReply (0, 0, 3) };
+		assert (AcceptsDataStorageConfiguration (reply, 3, 11));
+		assert (!AcceptsDataStorageConfiguration (reply, 2, 11));
+		assert (!AcceptsDataStorageConfiguration (reply, 3, 10));
+		reply.requestId = 0;
+		assert (!AcceptsDataStorageConfiguration (reply, 3, 0));
+		reply.requestId = 11;
+		reply.type = MessageType::Ping;
+		assert (!AcceptsDataStorageConfiguration (reply, 3, 11));
+		reply.type = MessageType::DataStorageReply;
+		reply.payload = EncodeDataStorageReply (0, static_cast<uint8_t> (StorageArtifact::RouterInfoCache), 3);
+		assert (!AcceptsDataStorageConfiguration (reply, 3, 11));
+		reply.payload = EncodeDataStorageReply (1, 0, 3);
+		assert (!AcceptsDataStorageConfiguration (reply, 3, 11));
+	}
 #if defined(__linux__) && !defined(__ANDROID__)
 	if (::geteuid () == 0) return 77;
 	if (!i2p::test::CurrentIdentityAllowsWorkerSpawn ())
 		return i2p::test::SkipCapability ("worker spawn requires no foreign supplementary groups");
 	const auto support = i2p::privsep::ProbeLinuxIsolation ();
 	if (!support.filesystem || !support.seccompFilter) return 77;
-	const auto root
-		= std::filesystem::temp_directory_path () / ("openi2pd-data-client-" + std::to_string (::getpid ()));
-	std::filesystem::create_directory (root);
-	struct Cleanup
-	{
-		std::filesystem::path path;
-		~Cleanup ()
-		{
-			std::error_code ec;
-			std::filesystem::remove_all (path, ec);
-		}
-	} cleanup { root };
+	const i2p::test::TemporaryDirectory temporary;
+	const auto root = temporary.CreateWorkerRoot ();
 
 	auto now = std::chrono::steady_clock::now ();
 	DataStorageClient client;
 	client.SetClockForTesting ([&now] { return now; });
 	std::string error;
+	{
+		const auto truncated = root.string () + '\0' + "ignored";
+		RouterStorageClient router;
+		assert (!router.Start (truncated, error) && router.WorkerPid () < 0);
+		assert (!client.Start (truncated, error) && client.WorkerPid () < 0);
+	}
 	assert (client.Start (root, error));
 	assert (client.Generation () == 1);
 	assert (client.WorkerPid () > 0);
@@ -214,7 +267,6 @@ int main (int argc, char ** argv)
 	// the artifact still holds the last durable content.
 	const long firstWorker = client.WorkerPid ();
 	assert (firstWorker > 0);
-	assert (::kill (static_cast<pid_t> (firstWorker), SIGKILL) == 0);
 	assert (WaitForFailure (client, StorageArtifact::RouterInfoCache, name));
 	assert (client.LastStatus () == DataStorageStatus::Busy);
 	{
@@ -279,9 +331,6 @@ int main (int argc, char ** argv)
 
 	// A second failure backs off twice as long: the retry is refused at
 	// 250 ms and allowed at 500 ms, again with a new generation.
-	const long secondWorker = client.WorkerPid ();
-	assert (secondWorker > 0);
-	assert (::kill (static_cast<pid_t> (secondWorker), SIGKILL) == 0);
 	assert (WaitForFailure (client, StorageArtifact::RouterInfoCache, name));
 	const auto secondFailure = now;
 	now = secondFailure + std::chrono::milliseconds (250);
@@ -296,7 +345,6 @@ int main (int argc, char ** argv)
 	// interval restores the minimum delay, never the replacement handshake.
 	now += StorageClientRestart::STABLE_PERIOD;
 	assert (client.Write (StorageArtifact::RouterInfoCache, name, Bytes (5, 16)));
-	assert (::kill (static_cast<pid_t> (client.WorkerPid ()), SIGKILL) == 0);
 	assert (WaitForFailure (client, StorageArtifact::RouterInfoCache, name));
 	const auto stableFailure = now;
 	now += std::chrono::milliseconds (249);
@@ -354,14 +402,74 @@ int main (int argc, char ** argv)
 	assert (retired.Start (root, error));
 	const long retiredWorker = retired.WorkerPid ();
 	assert (retiredWorker > 0);
-	assert (::kill (static_cast<pid_t> (retiredWorker), SIGKILL) == 0);
 	assert (WaitForFailure (retired, StorageArtifact::RouterInfoCache, name));
 	assert (retired.WorkerPid () == retiredWorker);
-	retired.Stop ();
+	{
+		// Retirement can overlap a diagnostic read. A snapshot grants
+		// no ownership and must never be used to signal a reused PID.
+		std::latch ready (1);
+		std::jthread reader ([&] (std::stop_token stop)
+		{
+			assert (retired.WorkerPid () == retiredWorker);
+			ready.count_down ();
+			while (!stop.stop_requested ())
+			{
+				const auto observed = retired.WorkerPid ();
+				assert (observed == retiredWorker || observed < 0);
+				if (observed < 0) break;
+				std::this_thread::yield ();
+			}
+		});
+		ready.wait ();
+		retired.Stop ();
+	}
 	assert (retired.WorkerPid () <= 0);
 	errno = 0;
 	assert (::waitpid (static_cast<pid_t> (retiredWorker), nullptr, WNOHANG) == -1);
 	assert (errno == ECHILD);
+
+	// Fail after Configure receives the replacement's acknowledgment.
+	// The attempted worker must be retired and the retry charged without
+	// publishing its generation or releasing the authorized directory.
+	{
+		struct ClockFailure { };
+		unsigned calls = 0;
+		DataStorageClient retry;
+		retry.SetClockForTesting ([&now] { return now; });
+		assert (retry.Start (root, error));
+		assert (WaitForFailure (retry, StorageArtifact::RouterInfoCache, name));
+		now += StorageClientRestart::MIN_BACKOFF;
+		retry.SetClockForTesting ([&]
+		{
+			if (++calls == 2) throw ClockFailure { };
+			return now;
+		});
+		bool caught = false;
+		try
+		{
+			(void)retry.Write (StorageArtifact::RouterInfoCache, name, Bytes (10, 8));
+		}
+		catch (const ClockFailure &)
+		{
+			caught = true;
+		}
+		assert (caught && retry.Generation () == 1 && retry.WorkerPid () < 0);
+		now += StorageClientRestart::MIN_BACKOFF;
+		assert (!retry.Write (StorageArtifact::RouterInfoCache, name, Bytes (11, 8)));
+		assert (retry.Generation () == 1 && retry.WorkerPid () < 0);
+		now += StorageClientRestart::MIN_BACKOFF;
+		assert (retry.Write (StorageArtifact::RouterInfoCache, name, Bytes (12, 8)));
+		assert (retry.Generation () == 2 && retry.WorkerPid () > 0);
+
+		// A broken retirement clock must leave this session terminal.
+		// Neither Stop nor destruction can consult it again.
+		retry.SetClockForTesting ([] () -> std::chrono::steady_clock::time_point { throw ClockFailure { }; });
+		assert (WaitForFailure (retry, StorageArtifact::RouterInfoCache, name));
+		assert (!retry.Write (StorageArtifact::RouterInfoCache, name, Bytes (13, 8)));
+		assert (retry.LastStatus () == DataStorageStatus::Rejected);
+		retry.Stop ();
+		assert (retry.WorkerPid () < 0);
+	}
 #endif
 	return 0;
 }

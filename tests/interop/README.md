@@ -154,17 +154,120 @@ The static fixtures run in CTest as `interop-static` and in the manual Linux
 CI job. The `interop` CI job clones the current 2.14.1 target and historical
 2.13.0 corpus source into separate temporary read-only directories, runs
 `check-reference.sh` for the target and checks corpus provenance against 2.13.0.
-The optional `java_mixed_interop` job input runs
-`tests/interop/mixed-router-exchange.sh` and `MixedRouterExchange.java` against
-a real Java 2.14.1 router and a native router on private netid 42 with
-bidirectional I2CP payload delivery. Neither path publishes, downloads into the
-repository, or contacts a live public I2P peer.
-The same namespace hosts Java SAM on loopback TCP 28657 and native SAM on
-TCP 28656 with UDP 28658. Include sam.jar, mstreaming.jar and streaming.jar
-on the helper classpath. After I2CP delivery, the same Perl client compares
-eight HELLO replies against independent expectations. Preserve the TSV and
-both revisions from the job log. This exercises no SAM session or stream.
 
+## Private router pair and SAM streams
+
+The manual Linux workflow's `java_mixed_interop` input enables the mixed
+and tunnel jobs. Both use a new Linux network namespace named `interop`
+with only `lo`, no external route and a host-scoped `198.51.100.1/32`
+address for Java NetMonitor. All fixture listeners use `127.0.0.1`.
+Before any router starts, the launcher drops supplementary groups and all
+capability sets, sets no-new-privileges and restores the runner's nonzero
+UID and GID. The Java and Perl helpers check the namespace, interface and
+process privileges. Both routers disable time synchronization, UPnP and
+reseeding. Exploratory and application tunnels use the single available hop.
+
+Each router first prepares its identity in a fresh directory. The shared
+`InteropIsolation.java` helper checks each signed RouterInfo, including
+the 4 KiB bound, exact end of input, network ID 42, loopback addresses and
+distinct identities. It installs the verified bytes in the peer's netDb.
+The native trust option takes the restarted Java router's hash only after
+it matches the seed. After shutdown the helper compares both final signed
+identities with the seeds before either job can report completion.
+
+Compile `MixedRouterExchange.java` and `InteropIsolation.java` together
+with the reference router, core, SAM and streaming jars. The
+[mixed driver](mixed-router-exchange.sh) starts an independent Java
+client JVM. It connects over TCP to Java on 28655 and native on 28654.
+Both I2CP clients send distinct application bytes with protocol 17. Java to
+native uses ports 1234 to 2345 and native to Java uses 2345 to 1234. Each
+receiver checks the protocol, both ports and the complete payload. One
+360-second deadline covers session setup, retries, delivery and closure.
+Java's embedded SAM bridge can use the internal I2CP queue. Its TCP options
+use `I2PClient.PROP_TCP_HOST` and `I2PClient.PROP_TCP_PORT` for the same
+Java listener.
+
+Java SAM listens on TCP 28657 and native SAM on TCP 28656 with UDP 28658.
+The HELLO probe compares eight independent version expectations on both
+listeners. The [SAM 3.2 stream client](clients/sam-stream-exchange.pl) then
+creates four transient sessions, checks each public destination with
+`NAMING LOOKUP NAME=ME` and keeps the control connections open.
+
+| Connector | Acceptor | FROM_PORT | TO_PORT |
+|---|---|---|---|
+| Java 1 | Native 1 | 31001 | 41001 |
+| Native 1 | Java 1 | 31002 | 41002 |
+| Java 2 | Java 1 | 31003 | 41003 |
+| Native 2 | Native 1 | 31004 | 41004 |
+
+Within one 480-second deadline, each stream must return the expected peer
+and port header, deliver 66,059 bytes in **each direction** and end with
+exact EOF on both sockets. The first 11 binary bytes accompany CONNECT
+and ACCEPT. The remaining 66,048 bytes comprise 256 numbered blocks with
+all byte values. Keep the two [SAM reports](reports/README.md) separate.
+Only a completed exchange, clean shutdown and identity checks can yield
+`MIXED_NETWORK_OK`. Current source changes await authorized manual CI.
+
+## Isolated I2PSnark file exchange
+
+The manual Linux input `snark_interop` selects `snark-interop` independently
+of the SAM and proxy jobs. It defaults to false. Each authorized job uses
+a new private network and router pair as above. The first letter names the
+seed and the second the receiver. Run JN, NJ, JJ and NN separately with
+OpenSSL 3.x and 4.x. J runs the Java 2.14.1 I2PSnark engine. N runs a
+native `type=torrents` tunnel. JJ and NN are controls using the same router
+topology and tracker. A result for one pair says nothing about another.
+
+The job builds core, router, Streaming and SAM in a disposable copy of the
+pinned tree. A JDK with Java 17 APIs compiles [SnarkExchange.java](SnarkExchange.java)
+against those jars and the reference `apps/i2psnark/java/src` source path.
+Only the CI counterpart needs these classes. The native daemon needs
+torrents and TUI IPC enabled. The [launcher](snark-exchange.sh) takes the
+native binary, read-only Java root, fixture classpath and Java executable.
+The workflow supplies `NATIVE_SHA`, `JAVA_SHA`, `SNARK_ROLES`, `INTEROP_MAJOR`
+and `RUNNER_TEMP` in the unprivileged Linux x86-64 namespace. Keep the
+1,800-second outer timeout and the private temporary tree. No listener
+uses the host network. The common Java router helper also starts its
+loopback SAM listener, which this driver leaves unused.
+
+The [Perl controller](clients/snark-exchange.pl) checks isolation before
+router startup and verifies the native Unix socket's mode, UID and peer
+PID. Only the seed receives the generated counter stream. The tracker
+accepts I2P Streaming requests on a third transient destination. It checks
+the announce host, authenticated sender, topic, event and initial bytes
+left. Its only referral is the seed's 32-byte destination hash, returned
+to a distinct receiver. DHT, open trackers, web seeds and public reseeding
+are excluded. Java uses `SnarkManager` with explicit additions and its
+normal 2.14.1 LeaseSet encryption selection. Native and tracker LeaseSets
+use type 4. Each native application tunnel has a separate transient identity.
+The lab sets both router rates to 2,048 KB/s and both Java application
+rates to 512 KB/s.
+
+Each pair runs the three [file fixtures](FIXTURES.md#12-isolated-i2psnark-file-exchange)
+in order. The application budget is 1,400 seconds. Session setup gets at
+most 300 seconds. Each fixture allows 200 for seeding, 180 for discovery,
+180 for magnet metadata when applicable, 420 for payload and 60 for the
+final recheck. The shared-piece repair allows another 60 seconds to stop
+the receiver, 180 for rediscovery and 180 for repair, all within the
+application budget. A timeout, malformed reply,
+uncertain administrative outcome, unexpected child exit or different final
+identity fails the job.
+
+The tracker waits for receiver EOF after the stop response before
+signaling `bundle.stopped`. The Java receiver reinstalls the same
+metainfo while stopped to separate the new tracker list from the
+asynchronous unannounce. Both final stop streams must close before a
+pair passes the file check. The shell has 100 seconds after the outer
+timeout to stop four children and remove private files.
+
+`SNARK_TRANSFER` records synthetic paths, sizes, topic, info length, piece
+checks, traffic, repair bytes, SHA-256 and elapsed milliseconds. Wait for
+`SNARK_NETWORK_OK` after the Java client exits successfully, both routers
+stop and both final signed identities match their seeds. Only the fixed
+`snark-result.json` outcome report is uploaded. Keep work directories,
+raw diagnostics, destination records and torrent files out of artifacts.
+The `snark-interop-static` CTest checks source wiring. The live trials and
+the [remaining scenario assertions](scenarios/README.md) await approval.
 
 ## Signed destination exchange
 
@@ -179,25 +282,22 @@ Only that exact array exception is classified as a producer divergence.
 A returned array must match in full. Keep the stream assertions mandatory
 and the native truncation and expired offline tests independent.
 
-## Isolated I2PTunnel and proxy exchange (not executed)
+## Isolated I2PTunnel and proxy exchange
 
 `tests/interop/tunnel-proxy-exchange.sh`, `I2PTunnelExchange.java` and
 `proxy-service-probe.pl` prepare a separate bidirectional I2PTunnel/proxy
-matrix. The helpers and probe are **implemented / static** and **not executed**
-for the current tree; this is prepared manual-CI coverage, not a compatibility
-validation. The manual `tunnel-proxy-interop` job in `.github/workflows/build-linux.yml`
-is gated by `java_mixed_interop`, and the workflow, Perl/CMake inventory and
-static isolation contracts are prepared; the matrix remains unexecuted.
+matrix. The manual `tunnel-proxy-interop` job in `.github/workflows/build-linux.yml`
+runs it once per OpenSSL major. Current source changes await manual CI on
+the exact candidate revision.
 
 ### Java build prerequisites
 
-Build the pinned Java 2.14.1 reference outside the checkout. The existing
-mixed-router job builds `buildCore` and `buildrouter`; this lane additionally
-needs the streaming and I2PTunnel jars and the `gnu-getopt.jar` runtime jar when
-the reference build produces it:
+The authorized workflow builds the pinned Java 2.14.1 reference outside
+the checkout. This lane needs the streaming and I2PTunnel jars and the
+`gnu-getopt.jar` runtime jar when the reference build produces it.
 
 ```sh
-reference="$RUNNER_TEMP/i2p-java-2.14.1"
+reference="$RUNNER_TEMP/i2p-java"
 build="$RUNNER_TEMP/i2p-java-build"
 classes="$RUNNER_TEMP/tunnel-proxy-classes"
 rm -rf "$build" "$classes"
@@ -207,39 +307,42 @@ chmod -R u+w "$build"
 classpath="$classes:$build/build/i2p.jar:$build/build/router.jar"
 classpath="$classpath:$build/build/mstreaming.jar:$build/build/streaming.jar"
 classpath="$classpath:$build/build/i2ptunnel.jar"
-if [ -f "$build/build/gnu-getopt.jar" ]; then
-  classpath="$classpath:$build/build/gnu-getopt.jar"
-fi
+for library in "$build/build/gnu-getopt.jar" "$build/core/java/build/gnu-getopt.jar"; do
+  if [ -f "$library" ]; then
+    classpath="$classpath:$library"
+    break
+  fi
+done
 mkdir -p "$classes"
 javac -proc:none -encoding UTF-8 -cp "$classpath" \
-  -d "$classes" tests/interop/I2PTunnelExchange.java
+  -d "$classes" tests/interop/I2PTunnelExchange.java tests/interop/InteropIsolation.java
 ```
 
 The build host needs the JDK, `ant`, `gettext`, `perl`, `git` and
 `ca-certificates` already used by the manual Linux workflow. The reference
-checkout remains read-only; build in a writable copy outside the repository.
-`MixedRouterExchange.java` is not needed by this script; the helper implements
-its own `prepare`, `run`, `seed` and `b32` modes.
+checkout remains read-only. The tunnel helper implements `prepare`, `run` and
+`b32` and shares `seed` and `verify` with the mixed driver.
 
-### Manual invocation
+### Authorized CI invocation
+
+The workflow runs this command inside the private namespace after dropping
+privileges. Running it outside that context fails the mandatory preflight.
 
 ```sh
-chmod +x tests/interop/tunnel-proxy-exchange.sh
 timeout --kill-after=30s 2400s tests/interop/tunnel-proxy-exchange.sh \
   "$PWD/build-tunnel-proxy/i2pd" "$reference" "$classpath" java
 ```
 
-The fifth optional argument overrides the probe path (default: the sibling
-`proxy-service-probe.pl`). Use an `i2pd` built with default proxy, client and
+The driver uses the sibling `proxy-service-probe.pl` and an `i2pd` built with default proxy, client and
 server-tunnel support (the opt-in CI job builds `build-tunnel-proxy/i2pd`).
 The script owns the fixed loopback port set
-28601-28602, 28611-28612, 28654-28655, 28701-28702, 28711-28713, 28801-28802
-and 28811-28813; those ports must be free. All temporary router trees, keys,
+28601-28602, 28611-28612, 28655, 28701-28702, 28711-28713, 28801-28802
+and 28811-28813. Those ports must be free. All temporary router trees, keys,
 configurations, markers and backend PID state live under
 `${RUNNER_TEMP:-${TMPDIR:-/tmp}}/openi2pd-tunnel-proxy.*` with mode `0700` and
 are removed by the `EXIT`/`INT`/`TERM` trap. No private key is written into the
 repository, passed as a command-line argument or printed. Synthetic key files
-use mode `0600` (`SecureFileOutputStream` or the native private atomic writer)
+use mode `0600` (Java exclusive creation or the native private atomic writer)
 for Ed25519 signing. LeaseSet2 encryption is explicitly restricted to ECIES
 X25519 (`option.i2cp.leaseSetEncType=4` on Java and `i2cp.leaseSetEncType=4`
 on native) so no ML-KEM parameter set is negotiated; native identities also use
@@ -264,23 +367,35 @@ before the native router starts, matching `mixed-router-exchange.sh`.
 | `java-socks-to-native-tcp` | local probe -> Java `I2PSOCKSTunnel` -> native `I2PTunnelServer` -> native loopback TCP backend | exact TCP line `PONG openi2pd-native-tcp-ok\n` |
 | `java-client-to-native-tcp` | local probe -> Java `I2PTunnelClient` -> native `I2PTunnelServer` -> native loopback TCP backend | exact TCP line `PONG openi2pd-native-tcp-ok\n` |
 
-Each side also has six negative controls: its HTTP proxy and SOCKS proxy must
-refuse loopback `127.0.0.1`, private `10.0.0.1` (explicit target block in both
-implementations) and documentation clearnet `192.0.2.1` (rejected because no
-outproxy is configured). Loopback and private targets require HTTP 403 and
-SOCKS5 reply 2. With no outproxy, the documentation address requires HTTP
-502 and SOCKS5 reply 8 on native, HTTP 503 and SOCKS5 reply 2 on Java.
-The probe connects only to the loopback proxy. Both mixed jobs run as the
-runner user in a network namespace with only a loopback interface.
+The Java service maps only destination ports 8080 and 9090 to the HTTP
+and TCP backends. Its default target is the unused port 1. Native server
+tunnels select the same destination ports through `inport`. Both supervisors
+check the assigned destinations and ports before admitting a probe.
 
-The probe uses bounded 64 KiB response/line limits, 150-second positive and
-30-second negative deadlines, and retries failed attempts only within that
-absolute deadline. Its standard output
-is allowlisted to `PROXY_PROBE_OK` plus a fixed mode name and optional numeric
-HTTP status/SOCKS reply code; remote response text, payloads, paths and errors
-are never echoed. Script progress lines are `MATRIX_CASE <name>` and the final
-success line is `TUNNEL_PROXY_OK`. On failure the script prints bounded log
-heads/tails to stderr and exits nonzero; the disposable tree is still deleted.
+Each side also runs six negative controls. The probe connects only to the
+local proxy, sends an IPv4 literal and checks the full refusal through EOF.
+The client's unused HTTP backend port must receive no connection.
+
+| Target | Native HTTP | Java HTTP | Native SOCKS5 REP | Java SOCKS5 REP |
+|---|---|---|---|---|
+| `127.0.0.1` | 403 | 403 | 2 | 2 then 4 |
+| `10.0.0.1` | 403 | 403 | 2 | 2 then 4 |
+| `192.0.2.1` | 502 | 503 | 8 | 2 then 4 |
+
+Java 2.14.1 writes a second SOCKS5 refusal while handling the exception
+from the first. Both Java frames carry `0.0.0.0` and port zero as a domain
+address. Native sends one domain address echoing the target and port.
+The probe requires the exact sequence for the selected client side.
+
+The probe caps HTTP headers and bodies separately at 64 KiB and uses
+150-second positive and 30-second negative deadlines. Positive probes
+can retry while tunnels are starting. Malformed HTTP 200 responses,
+truncated SOCKS5 successes, wrong bodies, extra bytes and missing EOF
+after a payload fail the case. Output contains fixed `MATRIX_CASE` and
+`PROXY_PROBE_OK` labels with allowlisted numeric status or reply codes.
+Failures identify the client, stage and exit status. Router and backend
+logs stay in the disposable tree, which is deleted on exit. Both directions
+and all 18 cases must finish before `TUNNEL_PROXY_OK`.
 
 The probe also provides `serve-http` and `serve-tcp` loopback backend modes for
 the native service tunnels. The Java helper runs equivalent bounded loopback
@@ -451,28 +566,31 @@ bytes.
 
 ### 4. Isolated SAM / I2CP loopback — NOT EXECUTED
 
-Start one openi2pd router with its public network features disabled. Binding to
-loopback and setting a private netid prevents accidental public traffic. The
-`bool_switch` options `ipv4`, `ipv6`, `nat`, `reservedrange`, `tunneldiversity`
-and `floodfill` do not accept `=value` on the command line; set them in a
-private `i2pd.conf` under the disposable data directory (as
-`mixed-router-exchange.sh` does).
+An authorized CI run can also replay individual HELLO vectors in the
+same isolated network namespace with privileges dropped. A private netid
+alone leaves other networking available. Use a fresh disposable profile
+with NTP, UPnP, address book persistence and reseeding disabled.
 
 ```sh
-mkdir -p /var/tmp/i2pd-interop
+perl tests/interop/clients/sam-stream-exchange.pl --check-isolation || exit 1
+umask 077
+profile=$(mktemp -d) || exit 1
+printf '%s\n' 'ipv4 = true' 'ipv6 = false' 'nat = false' \
+  'nettime.enabled = false' 'upnp.enabled = false' 'reseed.disable = true' \
+  'addressbook.enabled = false' 'persist.addressbook = false' >"$profile/i2pd.conf"
 build-output/i2pd \
-  --datadir=/var/tmp/i2pd-interop \
-  --netid=42 \
-  --reseed.disable=true \
+  --datadir="$profile" --conf="$profile/i2pd.conf" \
+  --netid=42 --host=127.0.0.1 --address4=127.0.0.1 \
   --httpproxy.enabled=0 \
   --socksproxy.enabled=0 \
-  --bob.enabled=0 \
+  --bob.enabled=0 --i2pcontrol.enabled=0 \
   --tui.enabled=0 \
   --sam.enabled=1 --sam.address=127.0.0.1 --sam.port=17656 \
   --i2cp.enabled=1 --i2cp.address=127.0.0.1 --i2cp.port=17654
 ```
 
-Replay the checked-in SAM hello vectors against the local bridge:
+The supervisor removes the profile after the router stops. Replay the
+checked-in SAM hello vectors from the same namespace while it is running.
 
 ```sh
 for f in tests/interop/vectors/valid/sam-hello-*.txt; do
@@ -628,7 +746,7 @@ handshake header protection.
 
 ## Mixed process shutdown
 
-Both Linux drivers source `stop-process.sh` and wait for each child.
+The mixed-router, proxy and Snark drivers source `stop-process.sh` and wait for each child.
 The native daemon must return zero after TERM. Java and the fixture
 backends may return zero or the Linux TERM status 143. Forced termination
 or an unexpected status fails the exchange before the success marker.

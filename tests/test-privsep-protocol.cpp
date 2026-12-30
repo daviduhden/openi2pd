@@ -17,6 +17,7 @@
 #include <array>
 #include <cassert>
 #include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <fcntl.h>
 #include <initializer_list>
@@ -29,14 +30,59 @@
 #include <unistd.h>
 
 #include "privsep/Channel.h"
+#include "privsep/DataStorage.h"
 #include "privsep/Protocol.h"
 #include "privsep/Network.h"
+#include "privsep/RouterStorage.h"
+#include "privsep/Worker.h"
 #include "PersistentStorage.h"
+#include "TemporaryDirectory.h"
 
 using namespace i2p::privsep;
 
 namespace
 {
+#if defined(__FreeBSD__)
+constexpr int RECORD_FLAGS = MSG_EOR;
+#else
+constexpr int RECORD_FLAGS = 0;
+#endif
+
+void CheckFailedStorageStart ()
+{
+	// No worker image is registered in this process. Both clients
+	// acquire a private directory and then fail before creating a child.
+	if (!::geteuid () || !::getegid ()) return;
+	assert (ExecutablePath ().empty ());
+	const i2p::test::TemporaryDirectory temporary;
+	const auto root = temporary.CreateWorkerRoot ();
+	RouterStorageClient router;
+	DataStorageClient artifacts;
+	std::string error;
+	const auto slot = ::open (root.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	assert (slot >= 0 && !::close (slot));
+	const auto released = [slot] { return ::fcntl (slot, F_GETFD) == -1 && errno == EBADF; };
+	assert (!router.Start (root, error) && !error.empty ());
+	assert (released () && router.WorkerPid () < 0);
+	assert (!artifacts.Start (root, error) && !error.empty ());
+	assert (released () && artifacts.WorkerPid () < 0 && artifacts.Generation () == 0);
+
+	// Throw after the client takes ownership, before the spawn call.
+	struct ClockFailure { };
+	artifacts.SetClockForTesting ([] () -> std::chrono::steady_clock::time_point { throw ClockFailure { }; });
+	bool caught = false;
+	try
+	{
+		(void)artifacts.Start (root, error);
+	}
+	catch (const ClockFailure &)
+	{
+		caught = true;
+	}
+	artifacts.SetClockForTesting ({ });
+	assert (caught && released () && artifacts.WorkerPid () < 0 && artifacts.Generation () == 0);
+}
+
 std::string LogConfig (bool useSyslog, std::string_view path, std::string_view tag)
 {
 	auto encoded = EncodeLogConfig (useSyslog, path, tag);
@@ -68,7 +114,7 @@ void SendAttributableMalformed (Channel & sender, uint32_t requestId)
 	std::string raw
 		= Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, static_cast<uint16_t> (MessageType::Ping), requestId, 1);
 	raw += 'x';
-	assert (::send (sender.Fd (), raw.data (), raw.size (), 0) == static_cast<ssize_t> (raw.size ()));
+	assert (::send (sender.Fd (), raw.data (), raw.size (), RECORD_FLAGS) == static_cast<ssize_t> (raw.size ()));
 }
 
 /*
@@ -229,6 +275,7 @@ static void CheckNetworkBatches ()
 
 int main ()
 {
+	CheckFailedStorageStart ();
 	CheckNetworkBatches ();
 	// Round trip preserves type, request id and the bounded log fields.
 	Message message { MessageType::LogRecord, 42, EncodeLogRecord (4, 123456789, "hello\nworld") };
@@ -839,15 +886,33 @@ int main ()
 	// versus
 	// peer close, and use after close.
 	auto pair = Channel::CreatePair ();
+#ifdef __APPLE__
+	// XNU provides local stream and datagram sockets. Never emulate
+	// sequenced packets by dropping the record boundary.
+	assert (!pair);
+	return 0;
+#endif
 	if (!pair)
 	{
 		// A platform without SOCK_SEQPACKET must not silently use a weaker
 		// transport; the test fails rather than accepting a fallback.
 		return 2;
 	}
+#if defined(__FreeBSD__) || defined(__NetBSD__)
+	// A socket pair has no pathname connect handshake on these systems.
+	assert (!pair->first.PeerUid ());
+#ifdef __FreeBSD__
+	assert (pair->second.Send ({ MessageType::Ping, 401, {} }));
+	auto firstRecord = pair->first.Receive (1000);
+	assert (firstRecord && *firstRecord && (**firstRecord).requestId == 401);
+	auto recordUid = pair->first.PeerUid ();
+	assert (recordUid && *recordUid == geteuid ());
+#endif
+#else
 	auto uid = pair->first.PeerUid ();
 	assert (uid.has_value ());
 	assert (*uid == geteuid ());
+#endif
 	CheckUnifiedProtocolViolationBudget ();
 
 	// A frame whose type has no registry row cannot be answered: the typed
@@ -860,7 +925,7 @@ int main ()
 		unknown->second.SetEnforcementPolicy (EnforcementPolicy::Endpoint);
 		const std::string raw
 			= Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, static_cast<uint16_t> (MAX_MESSAGE_TYPE + 1), 900, 0);
-		assert (::send (unknown->first.Fd (), raw.data (), raw.size (), 0) == static_cast<ssize_t> (raw.size ()));
+		assert (::send (unknown->first.Fd (), raw.data (), raw.size (), RECORD_FLAGS) == static_cast<ssize_t> (raw.size ()));
 		auto received = unknown->second.ReceiveWithFd (500);
 		assert (!received.has_value ());
 		pollfd pending { unknown->first.Fd (), POLLIN, 0 };

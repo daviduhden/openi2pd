@@ -9,6 +9,7 @@
 # Starts one Java 2.14.1 router and one native router on private netid
 # 42, seeds each other's signed RouterInfo, then exchanges real I2CP
 # application payloads in both directions through the two routers.
+# Compare SAM greetings and binary streams before stopping the same pair.
 # Everything runs on loopback; reseed, proxies, BOB, TUI and
 # I2PControl are disabled. The script is for manual CI only.
 set -eu
@@ -36,6 +37,11 @@ script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 	exit 2
 }
 
+# Fail before starting either router if the launcher's namespace or
+# privilege drop is missing. The live client repeats this check.
+perl "$script_dir/clients/sam-stream-exchange.pl" --check-isolation
+ulimit -c 0
+
 base=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
 work=$(mktemp -d "$base/openi2pd-mixed.XXXXXXXX") || exit 1
 umask 077
@@ -52,6 +58,8 @@ mkdir -p "$java_root" "$native_root" "$client_root" "$jbigi_dir"
 if [ -f "$reference/installer/lib/jbigi/libjbigi-linux-none_64.so" ]; then
 	ln -s "$reference/installer/lib/jbigi/libjbigi-linux-none_64.so" "$jbigi_dir/libjbigi.so"
 fi
+# The router starts these pools even with the HTTP and SOCKS proxies off.
+# Match the single available peer and the tunnel/proxy fixture.
 printf '%s\n' \
 	'ipv4 = true' \
 	'ipv6 = false' \
@@ -60,10 +68,21 @@ printf '%s\n' \
 	'upnp.enabled = false' \
 	'reservedrange = false' \
 	'tunneldiversity = false' \
+	'exploratory.inbound.length = 1' \
+	'exploratory.outbound.length = 1' \
+	'exploratory.inbound.quantity = 1' \
+	'exploratory.outbound.quantity = 1' \
+	'shareddest.inbound.length = 1' \
+	'shareddest.outbound.length = 1' \
+	'shareddest.inbound.quantity = 1' \
+	'shareddest.outbound.quantity = 1' \
 	'floodfill = true' \
+	'addressbook.enabled = false' \
+	'persist.addressbook = false' \
 	'reseed.disable = true' >"$native_root/i2pd.conf"
 native_pid=
 java_pid=
+phase=preparation
 
 # shellcheck source=tests/interop/stop-process.sh
 . "$script_dir/stop-process.sh"
@@ -73,30 +92,10 @@ on_exit() {
 	trap - EXIT INT TERM
 	stop_process "$native_pid" native || true
 	stop_process "$java_pid" java || true
+	# Startup and transport logs may include session material even
+	# before the stream probes. Emit only controlled stage names.
 	if [ "$status" -ne 0 ]; then
-		for log in "$work"/native-*.log; do
-			[ -f "$log" ] || continue
-			printf '%s\n' "--- $log (head) ---"
-			head -n 80 "$log" || true
-			printf '%s\n' "--- $log (startup and errors) ---"
-			grep -aEi 'NetDb|RouterInfo|I2CP|SSU2|NTCP2|error|warn|invalid|reject|peer' "$log" | head -n 200 || true
-			printf '%s\n' "--- $log (tail) ---"
-			tail -n 80 "$log" || true
-		done
-		for log in "$work"/java-*.log "$work"/seed-*.log "$work"/client.log; do
-			[ -f "$log" ] || continue
-			printf '%s\n' "--- $log (head) ---"
-			head -n 80 "$log" || true
-			printf '%s\n' "--- $log (tail) ---"
-			tail -n 120 "$log" || true
-		done
-		for log in "$java_root"/logs/*.txt; do
-			[ -f "$log" ] || continue
-			printf '%s\n' "--- $log (head) ---"
-			head -n 100 "$log" || true
-			printf '%s\n' "--- $log (startup and transport) ---"
-			grep -aEi 'transport|SSU2|NTCP2|UDP|TCP|listen|bind|network.?id|RouterInfo|I2CP|error|warn|fail|reject' "$log" | tail -n 200 || true
-		done
+		printf 'Mixed exchange stopped during %s (status %s)\n' "$phase" "$status" >&2
 	fi
 	rm -rf "$work"
 	exit "$status"
@@ -164,6 +163,7 @@ stop_process "$java_pid" java || {
 }
 java_pid=
 
+phase=seeding
 "$java" -cp "$classpath" MixedRouterExchange seed "$java_root/router.info" "$native_root" \
 	>"$work/seed-java.log" 2>&1
 "$java" -cp "$classpath" MixedRouterExchange seed "$native_root/router.info" "$java_root" \
@@ -176,13 +176,18 @@ java_pid=
 # one-hop pool, so start native only after Java's startup window has elapsed;
 # otherwise the only peer is marked declined for 5.5 minutes. Java readiness
 # no longer probes NTCP2 with connect/close, so loopback is not blocked.
+phase=bootstrap
+java_started_at=$(date +%s)
 start_java_server run
-java_hash=$(tr -d '\r\n' <"$java_root/ready")
-[ -n "$java_hash" ] || {
-	printf '%s\n' 'Java router readiness marker has no router hash' >&2
+# The Java writer publishes a single canonical Base64 Hash and a final LF.
+# Require the exact record before passing the value to the trust option.
+[ "$(wc -c <"$java_root/ready")" -eq 45 ] &&
+	LC_ALL=C grep -Exq '[A-Za-z0-9~-]{42}[AEIMQUYcgkosw048]=' "$java_root/ready" &&
+	cmp -s "$native_root/seeded-peer" "$java_root/ready" &&
+	IFS= read -r java_hash <"$java_root/ready" || {
+	printf '%s\n' 'Java router readiness marker is invalid' >&2
 	exit 1
 }
-java_started_at=$(date +%s)
 elapsed=$(($(date +%s) - java_started_at))
 if [ "$elapsed" -lt 100 ]; then
 	printf '%s\n' 'Waiting for Java router startup tunnel throttle window...'
@@ -201,26 +206,71 @@ kill -0 "$java_pid" 2>/dev/null || {
 	printf '%s\n' 'Java router exited during run startup' >&2
 	exit 1
 }
-if ! timeout --kill-after=10s 480s "$java" -Xmx512m -Djava.io.tmpdir="$work" \
+phase=I2CP
+timeout --kill-after=10s 480s "$java" -Xmx512m -Djava.io.tmpdir="$work" \
 	-Djava.library.path="$jbigi_dir" -cp "$classpath" MixedRouterExchange client \
-	"$reference/installer/resources" "$client_root" 28655 28654 >"$work/client.log" 2>&1; then
-	cat "$work/client.log" >&2 || true
+	"$reference/installer/resources" "$client_root" 28655 28654 >"$work/client.log" 2>&1
+# A zero exit alone cannot demonstrate that both payload checks ran.
+# Print only the fixed completion marker on the success path.
+grep -aFx 'MIXED_EXCHANGE_OK native->java->native I2CP payloads verified' "$work/client.log" || {
+	printf '%s\n' 'I2CP payload completion marker missing' >&2
 	exit 1
-fi
-cat "$work/client.log"
+}
+phase=SAM-HELLO
 if [ -n "${SAM_EVIDENCE:-}" ]; then
+	case "${INTEROP_MAJOR:-}" in
+	3 | 4) ;;
+	*)
+		printf '%s\n' 'Expected an OpenSSL 3 or 4 mixed-router build' >&2
+		exit 2
+		;;
+	esac
 	mkdir -m 700 "$SAM_EVIDENCE"
 	sam_start=$(date +%s)
 	sam_status=0
 	perl "$script_dir/sam-version-probe.pl" 28657 28656 >"$SAM_EVIDENCE/sam.tsv" || sam_status=$?
 	sam_end=$(date +%s)
+	printf '%s\n' "$sam_status" >"$SAM_EVIDENCE/sam.status"
 	cat "$SAM_EVIDENCE/sam.tsv"
+	report_status=0
 	perl "$script_dir/reports/sam-report.pl" "$SAM_EVIDENCE/sam.tsv" "$SAM_EVIDENCE/report" \
 		"$sam_status" "${NATIVE_SHA:?}" "${JAVA_SHA:?}" Linux "$(uname -m)" clang++ "OpenSSL-${INTEROP_MAJOR:?}" \
-		"$((sam_end - sam_start))"
+		"$((sam_end - sam_start))" || report_status=$?
+	[ "$sam_status" -eq 0 ] || exit "$sam_status"
+	[ "$report_status" -eq 0 ] || exit "$report_status"
 else
 	perl "$script_dir/sam-version-probe.pl" 28657 28656
 fi
+
+# Preserve the stream result separately from the eight HELLO cases. The
+# evidence directory belongs to this provider and this pair of revisions.
+stream_dir=${SAM_EVIDENCE:-$work}
+phase=SAM-STREAM
+stream_status=0
+stream_start=$(date +%s)
+timeout --kill-after=10s 490s perl "$script_dir/clients/sam-stream-exchange.pl" \
+	--isolated-netid-42 28657 28656 >"$stream_dir/sam-stream.tsv" || stream_status=$?
+stream_end=$(date +%s)
+printf '%s\n' "$stream_status" >"$stream_dir/sam-stream.status"
+report_status=0
+if [ -n "${SAM_EVIDENCE:-}" ]; then
+	# sam-report.pl has already checked the SHA arguments for this pair.
+	# Provider identifies the native build selected by the workflow.
+	{
+		printf 'native_sha\tjava_sha\tprovider\tduration_seconds\tstatus\n'
+		printf '%s\t%s\tOpenSSL-%s\t%s\t%s\n' "$NATIVE_SHA" "$JAVA_SHA" \
+			"$INTEROP_MAJOR" "$((stream_end - stream_start))" "$stream_status"
+	} >"$stream_dir/sam-stream-meta.tsv"
+	perl "$script_dir/reports/sam-report.pl" --stream "$stream_dir/sam-stream.tsv" \
+		"$stream_dir/stream-report" "$stream_status" "$NATIVE_SHA" "$JAVA_SHA" \
+		Linux "$(uname -m)" clang++ "OpenSSL-$INTEROP_MAJOR" "$((stream_end - stream_start))" || report_status=$?
+fi
+# A failed probe takes precedence over the reporter's incomplete-evidence
+# exit code. Retain the report for the supervisor in either case.
+[ "$stream_status" -eq 0 ] || exit "$stream_status"
+[ "$report_status" -eq 0 ] || exit "$report_status"
+cat "$stream_dir/sam-stream.tsv"
+phase=shutdown
 stop_process "$native_pid" native || {
 	native_pid=; exit 1
 }
@@ -229,4 +279,7 @@ stop_process "$java_pid" java || {
 	java_pid=; exit 1
 }
 java_pid=
+phase=identities
+"$java" -cp "$classpath" MixedRouterExchange verify "$java_root" "$native_root" \
+	>"$work/verify.log" 2>&1
 printf '%s\n' 'MIXED_NETWORK_OK'

@@ -30,6 +30,9 @@ cmake_policy(SET CMP0057 NEW)
 # Pin the paths without running it from this source-only skill check.
 foreach(required IN ITEMS scripts/validate-agent-knowledge.pl
     tests/agent_knowledge_validator/test_validator.t
+    tests/agent_knowledge_validator/test_workstreams.t
+    .agents/tracking/TASKS.md
+    .agents/tracking/WORKSTREAMS.md
     scripts/lib/Openi2pd/AgentKnowledge/TOML.pm)
   if(NOT EXISTS "${PROJECT_ROOT}/${required}")
     message(FATAL_ERROR "Missing Perl knowledge contract: ${required}")
@@ -44,6 +47,7 @@ endforeach()
 file(READ "${PROJECT_ROOT}/.github/workflows/agent-maintenance.yml" knowledge_workflow)
 foreach(required IN ITEMS
     "prove -v tests/agent_knowledge_validator/test_validator.t"
+    "prove -v tests/agent_knowledge_validator/test_workstreams.t"
     "perl scripts/validate-agent-knowledge.pl --scope worktree")
   string(FIND "${knowledge_workflow}" "${required}" found)
   if(found LESS 0)

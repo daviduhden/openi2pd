@@ -177,14 +177,28 @@ int main ()
 		assert (Decode (v6Frame (8, MessageType::PrivateInputReply, 8305)).has_value ());
 		const auto base = "managed-" + std::string (32, '9');
 		const auto hash = std::string (43, 'A') + '=';
-		const std::array<std::string, 24> valid { "lease-access", "managed-server-ports", base + ".profile",
+		const auto keyPrefix = "destinations/" + std::string (51, 'a');
+		const std::array<std::string, 25> valid { "lease-access", "managed-server-ports", base + ".profile",
 			base + ".identity", "sam.auth", "i2cp.auth", "sam.crt", "i2cp.crt", "tunnel.crt", "sam.key", "i2cp.key",
 			"tunnel.key", "family/member.key", "ri-" + hash, "pp-" + hash, "tunnel-filter.b32",
 			"addressbook/notes-v1.txt", "addressbook/private-v1.txt", "traffic-history-v1", "family-membership-v1",
 			"i2pcontrol.passwd", "sybil-analysis/blocklist-sybil.txt",
-			"sybil-analysis/results/sybil-18446744073709551615.txt.gz", "router.blindcache.dat" };
-		constexpr std::array<size_t, 24> limits { 512, 1024, 1024, 4096, 8192, 8192, 65536, 65536, 65536, 16384, 16384,
-			16384, 16384, 4096, 16384, 16384, 65536, 65536, 392, 101, 1024, 1024 * 1024, 1024 * 1024, 64 * 1024 };
+			"sybil-analysis/results/sybil-18446744073709551615.txt.gz", "router.blindcache.dat", keyPrefix + "q.4.dat" };
+		constexpr std::array<size_t, 25> limits { 512, 1024, 1024, 4096, 8192, 8192, 65536, 65536, 65536, 16384, 16384,
+			16384, 16384, 4096, 16384, 16384, 65536, 65536, 392, 101, 1024, 1024 * 1024, 1024 * 1024, 64 * 1024, 512 };
+		for (const char digit : std::string_view ("04567"))
+			assert (i2p::data::ClassifyPrivateInput (keyPrefix + "a." + digit + ".dat").kind == 25);
+		auto encodedKeyRead = EncodeReadPrivateInput (7, 0, 25, valid.back ());
+		assert (encodedKeyRead && encodedKeyRead->size () == 13 + valid.back ().size ());
+		auto decodedKeyRead = DecodeReadPrivateInput (*encodedKeyRead);
+		assert (decodedKeyRead && decodedKeyRead->kind == 25 && decodedKeyRead->name == valid.back ()
+			&& decodedKeyRead->generation == 7 && decodedKeyRead->offset == 0);
+		assert (!Decode (v6Frame (7, MessageType::ReadPrivateInput, encodedKeyRead->size ())));
+		assert (Decode (v6Frame (8, MessageType::ReadPrivateInput, encodedKeyRead->size ())));
+		for (const auto * suffix : { "a.3.dat", "b.4.dat", "a.04.dat", "a.4", "A.4.dat", "q/4.dat", "a.4.dat/" })
+			assert (!i2p::data::ClassifyPrivateInput (keyPrefix + suffix).kind);
+		assert (!i2p::data::ClassifyPrivateInput ("../" + valid.back ()).kind);
+		assert (!i2p::data::ClassifyPrivateInput ("destinations/!" + std::string (51, 'a') + ".4.dat").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("../family-membership-v1").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("family\\member.key").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("../traffic-history-v1").kind);
@@ -227,6 +241,12 @@ int main ()
 	// files, and the other endpoints cannot submit artifact operations.
 	assert (AllowsOperation (EndpointRole::DataStorage, MessageType::ConfigureDataStorage));
 	assert (AllowsOperation (EndpointRole::DataStorage, MessageType::DataStorageRequest));
+	assert (AllowsOperation (EndpointRole::DataStorage, MessageType::ReadPrivateInput));
+	assert (!AllowsOperation (EndpointRole::DataStorage, MessageType::PrivateInputReply));
+	assert (AllowsOperation (EndpointRole::Core, MessageType::PrivateInputReply));
+	assert (!AllowsOperation (EndpointRole::Core, MessageType::ReadPrivateInput));
+	assert (!AllowsOperation (EndpointRole::RouterStorage, MessageType::ReadPrivateInput));
+	assert (!AllowsOperation (EndpointRole::Log, MessageType::PrivateInputReply));
 	assert (AllowsOperation (EndpointRole::DataStorage, MessageType::Ping));
 	assert (AllowsOperation (EndpointRole::DataStorage, MessageType::Shutdown));
 	assert (!AllowsOperation (EndpointRole::DataStorage, MessageType::LogRecord));
@@ -349,6 +369,13 @@ int main ()
 		assert (IsCanonicalArtifactName (StorageArtifact::DestinationKeys, base32 + ".1"));
 		assert (IsCanonicalArtifactName (StorageArtifact::DestinationKeys, base32 + ".3"));
 		assert (IsCanonicalArtifactName (StorageArtifact::DestinationKeys, base32 + ".65535"));
+		assert (!ValidArtifactSize (StorageArtifact::DestinationKeys, base32 + ".0", 64));
+		assert (ValidArtifactSize (StorageArtifact::DestinationKeys, base32 + ".0", 512));
+		assert (ValidArtifactSize (StorageArtifact::DestinationKeys, base32 + ".4", 512));
+		assert (ValidArtifactSize (StorageArtifact::DestinationKeys, base32 + ".4", 64));
+		assert (!ValidArtifactSize (StorageArtifact::DestinationKeys, base32 + ".4", 513));
+		assert (!ValidArtifactSize (StorageArtifact::DestinationKeys, base32 + ".5", 512));
+		assert (ValidArtifactSize (StorageArtifact::DestinationKeys, base32 + ".6", 64));
 		assert (!IsCanonicalArtifactName (StorageArtifact::DestinationKeys, base32 + ".65536"));
 		assert (!IsCanonicalArtifactName (StorageArtifact::DestinationKeys, base32 + ".00"));
 		assert (!IsCanonicalArtifactName (StorageArtifact::DestinationKeys, base32 + ".01"));

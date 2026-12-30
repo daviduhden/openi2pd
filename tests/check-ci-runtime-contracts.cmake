@@ -38,6 +38,14 @@ require_runtime_source("tests/test-stream-creation-sync.cpp"
   "destination->CreateStream (blinded)")
 require_runtime_source("tests/test-stream-creation-sync.cpp"
   "destination->CreateStream (remote)")
+require_runtime_source("libi2pd/Destination.cpp"
+  "dest, port, wait.get_token ()")
+require_runtime_source("libi2pd/Destination.cpp"
+  "if (m_LeaseSetRequests.size () >= MAX_DESTINATION_LOOKUPS)")
+require_runtime_source("tests/test-destination-leaseset-session.cpp"
+  "LeaseSetLookupTestAccess::CheckLookupInterests (*owner);")
+require_runtime_source("tests/test-leaseset-encrypted-freshness.cpp"
+  "CancelDestinationRequestWithEncryptedLeaseSet (restricted);")
 
 require_runtime_source("libi2pd_client/TorrentsDHT.cpp"
   "if (RAND_bytes (m_NodeID.data () + 6, static_cast<int> (m_NodeID.size () - 6)) != 1)")
@@ -309,6 +317,19 @@ function(require_runtime_order path begin end)
   endforeach()
 endfunction()
 
+require_runtime_source("libi2pd/NTCP2.cpp"
+  "IsEstablished () && !RetiredByBan () && NeedsNetDbPeer (nextMsg->GetTypeID ())")
+require_runtime_source("libi2pd/NTCP2.cpp" "nextMsg->directPeer = GetRemoteIdentity ()")
+require_runtime_source("libi2pd/SSU2Session.cpp"
+  "IsEstablished () && !RetiredByBan () && NeedsNetDbPeer (msg->GetTypeID ())")
+require_runtime_source("libi2pd/SSU2Session.cpp" "msg->directPeer = GetRemoteIdentity ()")
+require_runtime_source("libi2pd/Transports.cpp" "HasNetDbSessionLocked")
+require_runtime_source("libi2pd/NetDb.cpp" "GetNetDbPeer ()")
+require_runtime_source("daemon/TuiServerCommon.cpp" "if (result.uncertain) AppendField (payload, \"command.unknown\", true)")
+require_runtime_source("libi2pd/I2NPProtocol.cpp"
+  "CanQueueDatabaseLookup (*msg, i2p::context.IsFloodfill (), i2p::context.IsHidden ())")
+require_runtime_source("tests/test-i2np-dispatch-policy.cpp" "TestLookupRoleAndGeometry ();")
+
 require_runtime_order("libi2pd_client/TorrentsTunnel.cpp"
   "void TorrentsTunnel::InitTorrentFiles ("
   "void TorrentsTunnel::LoadTorrentAdminState ("
@@ -327,13 +348,13 @@ require_runtime_source("tests/test-privsep-linux-ipc.cpp"
 require_runtime_source("tests/test-privsep-linux-ipc.cpp"
   "unauthenticated.error ().find (\"expected peer\")")
 require_runtime_order("libi2pd/SSU2Session.cpp"
-  "bool SSU2Session::ProcessRetry (" "static bool ValidateHolePunchDateTime"
+  "bool SSU2Session::ProcessRetry (" "static bool ValidateHolePunchBlocks"
   "AEADChaCha20Poly1305 (" "HasDateTimeFirstBlock ("
   "ValidateSSU2PayloadBlocks (eSSU2SessionStateTokenReceived"
   "if (versionChanged)"
   "HandlePayload (payload" "if (m_IsInvalidMessage)"
   "if (m_ReceivedTermination)" "if (!token)"
-  "m_Server.UpdateOutgoingToken (" "m_SentHandshakePacket.reset ();")
+  "m_SentHandshakePacket.reset ();" "if (!SendSessionRequest (token))")
 require_runtime_source("tools/keygen.cpp" "catch (const std::exception &)")
 require_runtime_order("tools/keygen.cpp" "int main (" "const auto & keys"
   "CreateRandomKeys (type)" "catch (const std::exception &)" "return 2;")
@@ -460,9 +481,28 @@ require_runtime_order("privsep/Channel.cpp"
   "if (error == EAGAIN || error == EWOULDBLOCK)"
   "waitForSpace = true;")
 require_runtime_order("privsep/OpenBSDImsg.cpp"
-  "bool attempted = false;" "ImsgChannel::Receive (int timeoutMs)"
+  "ImsgChannel::Send (const Message & message" "ImsgChannel::Receive (int timeoutMs)"
+  "const auto deadline = MakeDeadline (timeoutMs)"
   "if (attempted && !infinite && DeadlineExpired (deadline))"
-  "if (imsgbuf_write (m_Buffer) != -1) continue;" "::poll (&pfd")
+  "const int result = imsgbuf_write (m_Buffer)"
+  "if (imsgbuf_queuelen (m_Buffer) == 0) return { }"
+  "if (!infinite && DeadlineExpired (deadline))"
+  "::poll (&pfd, 1, PollTimeout (infinite, deadline))")
+require_runtime_order("privsep/OpenBSDImsg.cpp"
+  "ImsgChannel::AdoptValidated (int fd" "ImsgChannel::Send (const Message & message"
+  "::getpeereid (fd" "MSG_PEEK | MSG_DONTWAIT"
+  "if (pending >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK))"
+  "return Adopt (fd)")
+require_runtime_source("tests/test-privsep-openbsd-imsg.cpp" "TestIdleHandoff ();")
+require_runtime_source("tests/test-privsep-openbsd-imsg.cpp" "TestBlockedSend (50);")
+require_runtime_source("tests/test-privsep-openbsd-imsg.cpp" "TestDisconnectedSend ();")
+require_runtime_order("privsep/OpenBSDImsg.cpp"
+  "ImsgChannel::Receive (int timeoutMs)" "ImsgChannel::Credentials () const"
+  "auto retire = i2p::modern::ScopeExit" "imsg_get_fd (&message)"
+  "imsg_get_type (&message) != 0" "imsg_get_id (&message) != decoded->requestId"
+  "ValidateRegistryDescriptor (decoded->type" "closeReceived.dismiss ()" "retire.dismiss ()")
+require_runtime_source("tests/test-privsep-openbsd-imsg.cpp" "TestRejectedEnvelope (0, 30);")
+require_runtime_source("tests/test-privsep-openbsd-imsg.cpp" "TestFragmentedEof ();")
 require_runtime_source("tests/test-privsep-linux-ipc.cpp"
   "MessageType::LogRecord, 1000, resumedPayload }, 0)")
 require_runtime_source("tests/test-privsep-linux-ipc.cpp"
@@ -505,6 +545,43 @@ require_runtime_order("privsep/Worker.cpp"
 require_runtime_source("tests/CMakeLists.txt" "test-child-stop-budget")
 require_runtime_source("tests/test-privsep-log.cpp"
   "const auto sent = filler.Send (queued, 0);")
+require_runtime_order("privsep/LogWorker.cpp"
+  "LogSink::WaitForPong (" "LogSink::ConfigureChannel ("
+  "channel.ReceiveUntil (deadline)" "std::chrono::steady_clock::now () >= deadline"
+  "message.requestId == expected")
+require_runtime_order("privsep/LogWorker.cpp"
+  "LogSink::ConfigureChannel (" "LogSink::Configure (bool useSyslog"
+  "auto encoded = EncodeLogConfig (useSyslog, path, tag)"
+  "if (!encoded)" "const auto deadline =" "if (passFile)" "OpenLogFile (path)"
+  "channel.SendWithFdUntil (message, fd, deadline)" "channel.SendUntil (message, deadline)"
+  "channel.SendUntil (Message { MessageType::Ping, pingId, { } }, deadline)"
+  "WaitForPong (channel, pingId, deadline)")
+require_runtime_source("tests/test-privsep-log.cpp"
+  "IsCorrelatedError (**refusal, MessageType::ConfigureLog, 3)")
+require_runtime_order("privsep/LogWorker.cpp"
+  "LogSink::Write (uint8_t level" "LogSink::DroppedCount () const"
+  "if (!m_Configured)" "PrepareRecordText (text)"
+  "EncodeLogRecord (" "channel->SendUntil (message, deadline)"
+  "channel->ReceiveUntil (deadline)" "std::chrono::steady_clock::now () < deadline")
+require_runtime_source("tests/test-privsep-log.cpp" "TestLogWireRedaction ();")
+require_runtime_order("privsep/WindowsSupervisor.cpp"
+  "WindowsWorkerSupervisor::WriteLog (" "WindowsWorkerSupervisor::Send ("
+  "SanitizeLogText (RedactLogSecrets (text))" "MessageType::LogRecord"
+  "MessageType::Ping" "ConfirmsLog (**reply, barrier)")
+require_runtime_order("daemon/Daemon.cpp"
+  "bool Daemon_Singleton::init (" "bool Daemon_Singleton::start ("
+  "if (!i2p::log::Logger ().TrySendTo (logfile))" "Daemon: Cannot open private log file" "return false")
+require_runtime_order("privsep/Supervisor.cpp"
+  "bool ReadLogConfig (" "DeadlineMutex storageSupervisorMutex"
+  "const auto configureBy =" "channel.ReceiveWithFdUntil (configureBy)"
+  "std::chrono::steady_clock::now () >= configureBy" "DecodeLogConfig (message.payload)")
+require_runtime_source("privsep/Supervisor.cpp"
+  "duplicate ? ErrorCode::BadField : ErrorCode::NotAuthorized")
+require_runtime_source("privsep/Supervisor.cpp"
+  "!record || !IsValidLogLevel (std::get<0> (*record))")
+require_runtime_source("privsep/LogWorker.cpp" "channel.ReceiveWithFdUntil (configureBy)")
+require_runtime_source("tests/test-privsep-log.cpp"
+  "lstat (target.c_str (), &info) == -1 && errno == ENOENT")
 require_runtime_source("privsep/Supervisor.cpp"
   "DeadlineMutex storageSupervisorMutex;")
 require_runtime_source("privsep/DeadlineMutex.h"
@@ -580,12 +657,12 @@ require_runtime_source("tests/test-i2p-service-readiness.cpp"
 require_runtime_source("tests/test-i2p-service-readiness.cpp"
   "TestFreshActivityRearmsIdleAuthority ();")
 require_runtime_order("libi2pd_client/I2PService.cpp"
-  "void I2PService::UpdateLastActivityTime ()" "void I2PService::Resume ()"
+  "void I2PService::UpdateLastActivityTime ()" "void I2PService::Resume ("
   "std::lock_guard idle (m_IdleMutex);"
   "m_LastActivityTime = i2p::util::GetMonotonicMilliseconds ();"
   "resume = m_LocalDestination->IsIdling ();"
   "m_LocalDestination->SetExclusiveDemand (i2p::tunnel::PoolDemand::Active)"
-  "ScheduleIdleCheckTimerLocked ();" "if (resume) Resume ();")
+  "ScheduleIdleCheckTimerLocked ();" "if (resume) Resume (generation);")
 require_runtime_source("tests/test-i2p-service-readiness.cpp"
   "TestExclusiveIdlePhases ();")
 require_runtime_source("tests/test-i2p-service-readiness.cpp"
@@ -610,7 +687,8 @@ require_runtime_order("libi2pd/Destination.cpp"
   "remoteLS = it->second.leaseSet" "expired = remoteLS->IsExpired ()"
   "if (expired) EraseRemoteLeaseSetLocked (ident)"
   "\n\t\t}\n\t\tif (expired)" "return nullptr"
-  "remoteLS->ExpiresSoon ()" "ls2->IsStoreKey (ident) && ls2->GetIdentHash () == ident"
+  "refresh && remoteLS->ExpiresSoon ()" "!NeedsBlindedRefresh (remoteLS.get (), ident)"
+  "remoteLS->GetIdentity () && remoteLS->GetIdentHash () == ident"
   "RequestDestination (ident)")
 require_runtime_order("libi2pd/Destination.cpp"
   "bool LeaseSetDestination::SendLeaseSetRequest (" "bool LeaseSetDestination::IsCurrentLeaseSetAttempt ("
@@ -621,7 +699,8 @@ require_runtime_order("libi2pd/Destination.cpp"
   "IsCurrentLeaseSetAttempt (dest, current, attempt)" "HandleRequestTimeoutTimer (ecode, dest);")
 require_runtime_order("libi2pd/Destination.cpp"
   "bool LeaseSetDestination::IsCurrentLeaseSetAttempt (" "void LeaseSetDestination::HandleRequestTimeoutTimer ("
-  "m_LeaseSetRequests.find (dest);" "it->second == request && request->attempt == attempt;")
+  "m_LeaseSetRequests.find (dest);" "request->run && request->run == ReplyKeyGeneration ()"
+  "it->second == request && request->attempt == attempt;")
 require_runtime_order("libi2pd/Destination.cpp"
   "const uint8_t storeType =" "auto makeLeaseSet ="
   "NETDB_STORE_TYPE_LEASESET && from" "return;" "switch (storeType)")
@@ -886,12 +965,18 @@ require_runtime_order("libi2pd_client/UDPTunnel.cpp"
   "CancelAckTimerLocked ();")
 require_runtime_order("libi2pd_client/UDPTunnel.cpp"
   "void I2PUDPClientTunnel::Start ()" "void I2PUDPClientTunnel::Stop ()"
-  "UDPConnection::Start ();")
+  "m_ResolveThread.emplace ([this] () { TryResolving (); });"
+  "m_PeriodicAdmission->ready.store (true, std::memory_order_release);")
 require_runtime_order("libi2pd_client/UDPTunnel.cpp"
   "void I2PUDPClientTunnel::Stop ()" "void I2PUDPClientTunnel::RecvFromLocal ()"
-  "UDPConnection::Stop ();" "m_DatagramReceiver.Reset ();")
-require_runtime_source("libi2pd_client/UDPTunnel.cpp"
-  "if (!m_UnackedDatagrams.empty ()) ScheduleAckTimerLocked (0);")
+  "RetirePeriodicTimers ();" "m_DatagramReceiver.Reset ();" "retired.swap (m_Sessions);"
+  "for (const auto & entry : retired) entry.second->Stop ();" "m_ResolveThread->join ();")
+require_runtime_order("libi2pd_client/UDPTunnel.cpp"
+  "void UDPConnection::ProbeLocked (" "UDPConnection::GetDatagramSession ()"
+  "ExpireUnackedDatagramsLocked (ts);" "if (m_UnackedDatagrams.empty ()) return;"
+  "ScheduleAckTimerLocked (0);"
+  "if (m_Destination->SendDatagram (session, nullptr, 0, LocalPort, RemotePort, &options,"
+  "m_ProbeThrough = m_UnackedDatagrams.back ().first;" "AdvanceSequence ();")
 require_runtime_source("tests/CMakeLists.txt" "test-udp-ack-lifecycle")
 require_runtime_source("tests/test-udp-ack-lifecycle.cpp"
   "assert (released.expired ());")
@@ -901,8 +986,13 @@ require_runtime_order("tests/test-udp-ack-lifecycle.cpp"
   "dispatch.join ();" "assert (stoppedAfterAction.load ());" "stop.join ();")
 require_runtime_order("libi2pd_client/UDPTunnel.cpp"
   "void I2PUDPServerTunnel::ExpireStale (" "void I2PUDPClientTunnel::ExpireStale ("
-  "if (m_LastSession == itr->second) m_LastSession.reset ();"
-  "itr->second->Stop ();")
+  "retired.push_back (it->second);" "it = m_Sessions.erase (it);"
+  "for (const auto & route : retired) route->Stop ();")
+require_runtime_order("libi2pd_client/UDPTunnel.cpp"
+  "void I2PUDPClientTunnel::ExpireStale (" "UDPSessionPtr I2PUDPServerTunnel::ObtainUDPSession ("
+  "if (m_LastSession == it->second) m_LastSession.reset ();"
+  "retired.push_back (it->second);" "it = m_Sessions.erase (it);"
+  "for (const auto & route : retired) route->Stop ();")
 require_runtime_order("libi2pd_client/UDPTunnel.cpp"
   "void UDPSession::Stop ()" "void UDPSession::Receive ()"
   "UDPConnection::Stop ();" "m_ReceiveStopped = true;" "IPSocket.close (ignored);")
@@ -914,6 +1004,18 @@ if(udp_lifecycle_source MATCHES "GetDatagramSession [(][)] *->")
   message(FATAL_ERROR "UDP session lookup must be checked before dereference")
 endif()
 require_runtime_source("libi2pd_client/UDPTunnel.cpp" "if (drainEc) break;")
+require_runtime_order("libi2pd_client/UDPTunnel.cpp"
+  "I2PUDPClientTunnel::ResolveBlinded (" "void I2PUDPClientTunnel::TryResolving ()"
+  "m_LocalDest->PrepareBlindedLookup (target);" "!lookup.Address ().MatchesKey (*configured)"
+  "RequestDestinationWithEncryptedLeaseSet (lookup," "weak = std::weak_ptr<BlindedQuery> (request)"
+  "request->Wait ()" "record->HasEncryptedOuter ()" "record->IsStoreKey (store)"
+  "lookup.Address ().Covers (record->GetPublishedTimestamp ())" "lookup.IsCurrent (*m_LocalDest)"
+  "identity->GetSigningKeyType () != target->GetSigType ()")
+require_runtime_source("libi2pd_client/UDPTunnel.cpp" "session->BindBlindedPeer (m_BlindedPeer)")
+require_runtime_source("libi2pd_client/UDPTunnel.cpp" "if (m_ResolveQuery) m_ResolveQuery->Finish (nullptr);")
+require_runtime_source("tests/test-leaseset-encrypted-freshness.cpp" "replacement.BindBlindedPeer (previous)")
+require_runtime_source("libi2pd_client/UDPTunnel.cpp" "(fromClient && version == i2p::datagram::eDatagramV1)")
+require_runtime_source("libi2pd_client/UDPTunnel.cpp" "m_ProbeCanceled = std::move (pending);")
 
 # Cancellation revokes authority and preserves diagnostics on unwind.
 require_runtime_order("libi2pd_client/UDPTunnel.cpp"
@@ -1089,9 +1191,14 @@ require_runtime_order("tests/test-privsep-windows-supervisor.cpp"
   "const auto deadline =" "WindowsStartupProbeConsole::WorkerDefault, deadline"
   "WindowsStartupProbeConsole::NoWindow, deadline" "return baseline;")
 require_runtime_order("tests/test-privsep-windows-supervisor.cpp"
-  "int main (int argc, char ** argv)" "for (int index = 1; index < argc; ++index)"
+  "int main (int argc, char ** argv)" "const std::string_view argument = argv[1];"
   "--diagnose-worker-initialization" "return argc == 2 ? DiagnoseWorkerInitialization () : 2;"
   "--windows-startup-probe" "return argc == 2 && HasUsableWorkerStandardHandles () ? 0 : 3;")
+require_runtime_order("tests/test-privsep-windows-supervisor.cpp"
+  "const std::string_view argument = argv[1];" "TestRestartLadder ();"
+  "--wait-child" "argc != 3" "ReadCanonicalDecimal (argv[2], waitMs)"
+  "!waitMs || waitMs > 60000" "Sleep (waitMs);" "--privsep-worker"
+  "if (argc != 7) return 2;" "return RunWindowsWorker (argv[2], argv[3], argv[4], argv[5], argv[6]);")
 require_runtime_source("tests/test-datastorage-client.cpp" "WEXITED | WNOHANG | WNOWAIT")
 require_runtime_source("tests/test-datastorage-client.cpp"
   "assert (client.WorkerPid () == firstWorker);")
@@ -1166,20 +1273,17 @@ require_runtime_order("libi2pd_client/UDPTunnel.h"
   "if (state->stopRequested.load () || state->waits[index] != wait) return;"
   "state->waits[index].reset ();" "if (!error) action (*retained, error);")
 require_runtime_order("libi2pd_client/UDPTunnel.cpp"
-  "void I2PUDPClientTunnel::Stop ()" "void I2PUDPClientTunnel::RecvFromLocal ()"
-  "RetirePeriodicTimers ();" "UDPConnection::Stop ();"
-  "m_DatagramReceiver.Reset ();" "m_ResolveThread->join ();")
-require_runtime_order("libi2pd_client/UDPTunnel.cpp"
   "void I2PUDPServerTunnel::Stop ()" "std::vector<std::shared_ptr<DatagramSessionInfo>> I2PUDPServerTunnel::GetSessions ()"
   "RetirePeriodicTimers ();" "m_DatagramReceiver.Reset ();"
-  "std::lock_guard<std::mutex> lock (m_SessionsMutex);")
+  "std::lock_guard lock (m_SessionsMutex);" "retired.swap (m_Sessions);"
+  "for (const auto & entry : retired) entry.second->Stop ();")
 require_runtime_source("tests/test-udp-ack-lifecycle.cpp"
   "TestTunnelPeriodicAdmission ();")
 require_runtime_source(".github/workflows/build-windows.yml"
   "build-msvc/tests/Release/test-udp-ack-lifecycle.exe")
 
 require_runtime_source("libi2pd_client/UDPTunnel.h"
-  "nowMs - lastMs > static_cast<uint64_t> (intervalSeconds) * 1000")
+  "nowMs - lastMs >= static_cast<uint64_t> (intervalSeconds) * 1000")
 require_runtime_source("tests/test-udp-ack-lifecycle.cpp"
   "TestKeepAliveDeadlineBounds ();")
 
@@ -1215,25 +1319,74 @@ require_runtime_order("libi2pd_client/UDPTunnel.cpp"
   "boost::asio::buffer (receive->buffer), receive->endpoint"
   "auto s = owner.lock ();" "auto state = weakAdmission.lock ();"
   "std::lock_guard admission (state->mutex);"
-  "if (state->stopRequested.load () || s->m_LocalReceive != receive) return;"
+  "if (!state->ready.load () || state->stopRequested.load () || s->m_LocalReceive != receive) return;"
   "s->m_LocalReceive.reset ();" "s->HandleRecvFromLocal (ecode, transferred, receive);")
 require_runtime_source("tests/test-udp-ack-lifecycle.cpp"
   "TestFailedStartupRollback ();")
 require_runtime_source("tests/test-udp-ack-lifecycle.cpp"
   "TestKeepAliveReadAuthority ();")
-require_runtime_source("libi2pd_client/UDPTunnel.cpp"
-  "while (drainLocal && numPackets < i2p::datagram::DATAGRAM_SEND_QUEUE_MAX_SIZE)")
+require_runtime_source("tests/test-udp-ack-lifecycle.cpp"
+  "UDPPeriodicTestAccess::CheckPortOwnership (destination);")
+require_runtime_source("tests/test-udp-ack-lifecycle.cpp"
+  "UDPPeriodicTestAccess::CheckWindowAndProbes ();")
+require_runtime_order("libi2pd_client/SOCKS.cpp"
+  "void SOCKSHandler::StartUDPAssociation ()" "void SOCKSHandler::RecvFromUDP ()"
+  "m_sock->remote_endpoint (addressError);" "m_sock->local_endpoint (addressError);"
+  "std::make_shared<UDPAssociation> (peer.address (), m_port);"
+  "endpoint.address (local.address ());" "datagrams->ClaimTunnelReceivers ("
+  "m_Association = association;")
+require_runtime_order("libi2pd_client/SOCKS.cpp"
+  "void SOCKSHandler::HandleUDPReceive (" "void SOCKSHandler::HandleI2PUDPReply ("
+  "association != m_Association" "association->client.Accepts (association->sender)"
+  "ParseSocksUDPRequest (" "delivery.cancellation =" "m_UDPDatagrams->SendDatagramTo ("
+  "association->client.Bind (sender)" "m_UDPReplies.Bind (")
+require_runtime_source("tests/test-socks-resolve.cpp" "TestSocksUDPAssociation ();")
+require_runtime_order("libi2pd_client/UDPTunnel.cpp"
+  "void UDPSession::HandleReceived (" "I2PUDPServerTunnel::I2PUDPServerTunnel ("
+  "FromEndpoint != SendEndpoint" "IPSocket.receive_from (" "if (FromEndpoint != SendEndpoint) continue;"
+  "if (!SendPacket (session, { m_Buffer, len }, replyVersion, ts, false)) break;")
+require_runtime_source("libi2pd_client/UDPTunnel.cpp" "ClaimTunnelReceiversWithPeer (")
+require_runtime_order("libi2pd_client/UDPTunnel.cpp"
+  "void I2PUDPClientTunnel::ForwardLocalDatagram (" "std::shared_ptr<I2PUDPClientTunnel::UDPConvo> I2PUDPClientTunnel::SelectLocal ("
+  "const auto route = SelectLocal (sender, now);" "if (!route) return;"
+  "if (!route->SendPacket (" "TrackLocal (route, now);"
+  "forward ();" "read < i2p::datagram::DATAGRAM_SEND_QUEUE_MAX_SIZE;"
+  "m_LocalSocket->receive_from (" "if (drainEc) break;" "forward ();")
 require_runtime_order("libi2pd_client/UDPTunnel.cpp"
   "void I2PUDPClientTunnel::SendKeepAlive ()" "void I2PUDPClientTunnel::HandleKeepAliveTimer ("
-  "if (m_LastSession) sender = m_LastSession->first;"
-  "uint8_t empty = 0;"
-  "ForwardLocalDatagram (std::span<uint8_t> (&empty, 0), 0, *sender, false);")
+  "route = m_LastSession;" "UDPKeepAliveDue (now, route->lastActivity, m_KeepAliveInterval)"
+  "auto session = route->GetDatagramSession ();"
+  "if (route->SendPacket (session, { }, m_DatagramVersion, now, true, true))")
 require_runtime_source("libi2pd/Datagram.cpp"
   "if (len) signedData.insert (signedData.end (), payload, payload + len);")
 require_runtime_source("libi2pd/Datagram.cpp"
   "if (!payload) payload = &emptyPayload;")
 require_runtime_source("tests/test-datagram-version-dispatch.cpp"
   "TestEmptyAndMissingPayload ();")
+
+# A stale I2CP request cannot publish keys into a later destination run.
+require_runtime_order("libi2pd_client/I2CP.cpp"
+  "void I2CPDestination::PublishLeaseSet (" "void I2CPDestination::CommitLeaseSetCompletion ("
+  "const auto run = ReplyKeyGeneration ();" "IsCurrentLeaseSetRequestLocked (requestGeneration)"
+  "leaseSet->SetExpirationTime (expiration);" "boost::asio::post (GetService ()"
+  "self->CommitLeaseSetCompletion (leaseSet, requestGeneration, keys, run);")
+require_runtime_order("libi2pd_client/I2CP.cpp"
+  "void I2CPDestination::CommitLeaseSetCompletion (" "DecryptI2CPEncryptedLeaseSet ("
+  "run != ReplyKeyGeneration ()" "!IsCurrentLeaseSetRequestLocked (requestGeneration)"
+  "leaseSet->IsExpired ()" "m_EncryptionKeys.swap (replacement);"
+  "retired = std::exchange (m_LeaseSet, leaseSet);" "NotifyLeaseSetChange (leaseSet);")
+require_runtime_order("libi2pd_client/I2CP.cpp"
+  "bool I2CPDestination::Decrypt (" "const uint8_t * I2CPDestination::GetEncryptionPublicKey ("
+  "m_EncryptionKeys.find (preferredCrypto);" "if (it == m_EncryptionKeys.end ()) return false;"
+  "encryptionKey->keyType == preferredCrypto" "encryptionKey->decryptor->Decrypt (encrypted, data)")
+require_runtime_source("libi2pd_client/I2CP.cpp" "i2p::crypto::MatchesElGamalKeyPair (")
+require_runtime_source("tests/test-i2cp-delivery-status.cpp" "TestLeaseSetPublicationAdmission ();")
+require_runtime_source("tests/test-leaseset-encrypted-freshness.cpp" "TestRefreshPreservesBlindingAuthority ();")
+require_runtime_source("tests/test-eciesx25519-ratchet-session.cpp" "CheckDeliveryTokenOwnership (*alice.session);")
+require_runtime_order("libi2pd/ECIESX25519AEADRatchetSession.cpp"
+  "ECIESX25519AEADRatchetSession::WrapSingleMessage (" "ECIESX25519AEADRatchetSession::WrapMultipleMessages ("
+  "ReserveDeliveryAck (" "i2p::modern::ScopeExit rollback (" "EraseDeliveryAck (" "RollbackSessionDelivery ("
+  "auto wrapped = WrapPayload (" "CommitPreparedPayload (prepared);" "rollback.dismiss ();")
 
 # I2CP framing is admitted against the actual occupied message geometry.
 require_runtime_order("libi2pd_client/I2CP.cpp"
@@ -1244,6 +1397,15 @@ require_runtime_order("libi2pd_client/I2CP.cpp"
   "htobe32buf (output, static_cast<uint32_t> (len));"
   "message.len += prefix + len;")
 file(READ "${PROJECT_ROOT}/libi2pd_client/I2CP.cpp" i2cp_framing_source)
+string(FIND "${i2cp_framing_source}" "bool I2CPDestination::Decrypt (" i2cp_begin)
+string(FIND "${i2cp_framing_source}" "const uint8_t * I2CPDestination::GetEncryptionPublicKey (" i2cp_end)
+if(i2cp_begin GREATER_EQUAL 0 AND i2cp_end GREATER i2cp_begin)
+  math(EXPR i2cp_span "${i2cp_end} - ${i2cp_begin}")
+  string(SUBSTRING "${i2cp_framing_source}" ${i2cp_begin} ${i2cp_span} i2cp_decrypt)
+  if(i2cp_decrypt MATCHES "m_EncryptionKeys[.]rbegin")
+    message(FATAL_ERROR "I2CP decryption must select the exact wire key type")
+  endif()
+endif()
 string(REGEX MATCHALL "AppendI2CPDataPayload [(][*]msg, payload, len[)]" i2cp_data_consumers "${i2cp_framing_source}")
 list(LENGTH i2cp_data_consumers i2cp_data_consumer_count)
 if(NOT i2cp_data_consumer_count EQUAL 2)
@@ -1331,9 +1493,20 @@ require_runtime_source("privsep/Supervisor.cpp" "DrainRetiredChildren ();")
 # Request leases carry the epoch captured by the selection mutex.
 require_runtime_order("libi2pd_client/Torrents.cpp"
   "std::optional<Piece::BlockRequestLease> Piece::AcquireBlockRequest ()"
+  "std::optional<Piece::BlockRequestLease> Piece::AcquireBlockRequest (uint64_t epoch)"
+  "std::lock_guard<std::mutex> l (m_Mutex);" "return AcquireBlockRequestLocked ();")
+require_runtime_order("libi2pd_client/Torrents.cpp"
+  "std::optional<Piece::BlockRequestLease> Piece::AcquireBlockRequest (uint64_t epoch)"
+  "std::optional<Piece::BlockRequestLease> Piece::AcquireBlockRequestLocked ()"
+  "std::lock_guard lock (m_Mutex);" "if (epoch != m_BlockEpoch) return { };"
+  "return AcquireBlockRequestLocked ();")
+require_runtime_order("libi2pd_client/Torrents.cpp"
+  "std::optional<Piece::BlockRequestLease> Piece::AcquireBlockRequestLocked ()"
   "std::pair<size_t, size_t> Piece::GetNextBlockToRequest ()"
-  "std::lock_guard<std::mutex> l (m_Mutex);" "it = BlockStatus::Requested;"
+  "it = BlockStatus::Requested;"
   "return BlockRequestLease { offset," "m_BlockEpoch };")
+require_runtime_source("tests/test-torrents-requests.cpp" "TestPartialPieceSelection ();")
+require_runtime_source("tests/test-torrents-requests.cpp" "TestActivePiecePreference ();")
 require_runtime_order("libi2pd_client/Torrents.cpp"
   "bool PeerConnection::RequestNextBlocks ()" "void PeerConnection::ReleaseOutgoingRequest ("
   "auto rollbackBatch = i2p::modern::ScopeExit ("

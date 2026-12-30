@@ -22,6 +22,7 @@
 
 #include "I2PTunnelAccessFilter.h"
 #include "Identity.h"
+#include "TemporaryDirectory.h"
 
 namespace
 {
@@ -189,10 +190,12 @@ int main ()
 		assert (Allows (filter, allowed, now));
 	}
 
+	const i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
 	// File entries: parsed, cached and reloaded when the size/mtime
 	// changes.
 	{
-		auto path = std::filesystem::temp_directory_path () / "openi2pd-filter-test.txt";
+		const auto path = root / "entries-to-reload.txt";
 		{
 			std::ofstream out (path, std::ofstream::binary | std::ofstream::trunc);
 			out << allowed.ToBase32 () << "\n";
@@ -230,10 +233,6 @@ int main ()
 		const std::string withNul = std::string ("default=deny;file allow /tmp/") + '\0' + "filter.txt";
 		assert (!FilterDefinition::Parse (withNul, error) && !error.empty ());
 
-		const auto root = std::filesystem::temp_directory_path () / "openi2pd-filter-hardening";
-		std::error_code ignored;
-		std::filesystem::remove_all (root, ignored);
-		assert (std::filesystem::create_directory (root));
 		const auto target = root / "entries.txt";
 		{
 			std::ofstream out (target, std::ofstream::binary | std::ofstream::trunc);
@@ -270,20 +269,14 @@ int main ()
 		assert (std::filesystem::create_directory (directoryAsFile));
 		auto dir = makeFilter (directoryAsFile);
 		assert (!Allows (*dir, allowed, now));
-		std::filesystem::remove (link, ignored);
-		std::filesystem::remove (directoryAsFile, ignored);
 #endif
-		std::filesystem::remove (oversized, ignored);
-		std::filesystem::remove (target, ignored);
-		std::filesystem::remove (root, ignored);
 	}
 
 	// A failed or missing file check is rate-limited too; the file is
 	// re-observed only after the cache interval.
 	{
-		auto path = std::filesystem::temp_directory_path () / "openi2pd-filter-missing-rate.txt";
-		std::error_code ignored;
-		std::filesystem::remove (path, ignored);
+		const auto path = root / "missing-rate.txt";
+		assert (!std::filesystem::exists (path));
 		std::string error;
 		auto definition = FilterDefinition::Parse (std::string ("default=deny;file allow ") + path.string (), error);
 		assert (definition && error.empty ());
@@ -295,7 +288,6 @@ int main ()
 		}
 		assert (!Allows (filter, allowed, 1002));
 		assert (Allows (filter, allowed, 1006));
-		std::filesystem::remove (path, ignored);
 	}
 
 	// Legacy inline accesslist upgrade: listed destinations only.

@@ -17,15 +17,64 @@
 #include <chrono>
 #include <cstdint>
 #include <ctime>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "Log.h"
+#include "LogText.h"
+
+namespace
+{
+struct BrokenField
+{
+	bool throws;
+};
+
+std::ostream & operator<< (std::ostream & stream, BrokenField field)
+{
+	stream << "partial-field";
+	if (field.throws) throw std::runtime_error ("synthetic formatting failure");
+	stream.exceptions (std::ios::goodbit);
+	stream.setstate (std::ios::failbit);
+	return stream;
+}
+
+void TestFatalCallback ()
+{
+	auto previous = i2p::log::GetThrowFunction ();
+	std::vector<std::string> messages;
+	i2p::log::SetThrowFunction ([&] (const std::string & text)
+		{
+			messages.push_back (text);
+			throw std::runtime_error ("synthetic callback failure");
+		});
+	ThrowFatal ("failure\npsk=synthetic");
+	ThrowFatal (BrokenField { true });
+	const std::string exact (i2p::log::LOG_QUEUE_MAX_TEXT, 'x');
+	ThrowFatal (exact);
+	ThrowFatal (exact, std::string (exact.size (), 'y'));
+	ThrowFatal ("password=", exact, "suffix");
+	i2p::log::SetThrowFunction (std::move (previous));
+	assert (messages.size () == 4);
+	assert (messages.front () == "failure psk=<redacted>");
+	assert (messages[1] == exact);
+	assert (messages[2].size () == exact.size () && messages[2].ends_with (i2p::log::text::Truncated));
+	assert (messages[3] == "password=<redacted>...[truncated]");
+}
+}
 
 int main ()
 {
 	i2p::log::Log & logger = i2p::log::Logger ();
+	// The common test initializer can set a different threshold and
+	// publish its own diagnostics before main.
+	logger.SetLogLevel ("INFO");
+	assert (logger.GetLogLevel () == eLogInfo);
+	const auto startup = logger.GetRecent (0, i2p::log::LOG_RECENT_CAPACITY);
+	const auto cursor = startup.empty () ? 0 : startup.back ().sequence;
 
 	std::vector<std::string> captured;
 	std::vector<LogLevel> levels;
@@ -52,9 +101,44 @@ int main ()
 	assert (captured.size () == 3);
 	assert (captured.back ().size () == i2p::log::LOG_RECENT_TEXT_LIMIT);
 	assert (captured.back () == std::string (i2p::log::LOG_RECENT_TEXT_LIMIT, 'x'));
+	LogPrint (eLogWarning, R"(bad {"token": "first\" second", "id": 1})");
+	assert (captured.back () == R"(bad {"token": <redacted>, "id": 1})");
+	LogPrint (eLogWarning, "Proxy-Authorization: Basic synthetic");
+	assert (captured.back () == "Proxy-Authorization: <redacted>");
+	LogPrint (eLogWarning, R"({"auth_token": "synthetic", "id": 2})");
+	assert (captured.back () == R"({"auth_token": <redacted>, "id": 2})");
+	LogPrint (eLogWarning, "token=\xE2\x80\xA8 synthetic");
+	assert (captured.back () == "token=  <redacted>");
+	LogPrint (eLogWarning, "passwd=\xFF synthetic");
+	assert (captured.back () == "passwd=? <redacted>");
+	LogPrint (eLogWarning, "peer ", boost::asio::ip::tcp::endpoint (boost::asio::ip::address_v4::loopback (), 8080));
+	assert (captured.back () == "peer 127.0.0.1:8080");
+	logger.SetLogLevel ("synthetic-value");
+	assert (logger.GetLogLevel () == eLogInfo && captured.back () == "Log: Unknown log level");
+	LogPrint (eLogWarning, "tab\t", "\x1b\x7f\xc2\x9b\xe2\x80\xae");
+	assert (captured.back () == "tab\t    ");
+	const std::string prefix (i2p::log::LOG_RECENT_TEXT_LIMIT - 1, 'x');
+	LogPrint (eLogWarning, prefix, "\xc3\xa9");
+	assert (captured.back () == prefix);
+
+	// A partial insertion cannot be published, including when a formatter
+	// only sets failbit. The next complete diagnostic still works.
+	const auto displayed = captured.size ();
+	const auto drops = logger.GetDroppedCount ();
+	LogPrint (eLogError, BrokenField { true });
+	LogPrint (eLogError, BrokenField { false });
+	assert (logger.GetDroppedCount () == drops + 2 && captured.size () == displayed);
+	TestFatalCallback ();
 
 	// Synchronous delivery does not replace the administrative ring.
-	auto recent = logger.GetRecent (0, i2p::log::LOG_RECENT_CAPACITY);
+	auto recent = logger.GetRecent (cursor, i2p::log::LOG_RECENT_CAPACITY);
+	assert (!recent.empty () && recent.back ().text == prefix);
+	assert (recent.size () == captured.size ());
+	for (const auto & record : recent)
+	{
+		assert (record.text.find ("synthetic") == std::string::npos);
+		assert (record.text.find ("second") == std::string::npos);
+	}
 	size_t ringMatches = 0;
 	for (const auto & record : recent)
 		if (record.text == "diagnostic 42 text" && record.level == eLogWarning) ++ringMatches;

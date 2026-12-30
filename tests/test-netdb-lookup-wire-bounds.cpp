@@ -41,9 +41,8 @@
 // I2NP DatabaseSearchReply: key (32) || num (1) || num*32 peer hashes
 // ||
 //     from (32). num valid range 0-255; recommended maximum 16.
-// Java 2.13.0 DatabaseLookupMessage.java (MAX_NUM_PEERS = 512,
-// readMessage)
-//   Java 2.13.0 DatabaseSearchReplyMessage.java (readMessage).
+// Java 2.14.1 DatabaseLookupMessage.java (MAX_NUM_PEERS = 512)
+// and DatabaseSearchReplyMessage.java (readMessage).
 
 namespace
 {
@@ -374,6 +373,21 @@ void TestDatabaseSearchReplySerialization ()
 	assert (parsed.peers.size () == 255);
 	assert (parsed.peers.front () == peers.front ());
 	assert (parsed.peers.back () == peers[254]);
+
+	// A consumer may retain only a prefix. Both the sender offset
+	// and the mandatory tail still depend on the full wire count.
+	for (const size_t keep : { size_t { 0 }, size_t { 16 } })
+	{
+		DatabaseSearchReply bounded;
+		assert (ParseDatabaseSearchReply (payload, msg->GetPayloadLength (), bounded, keep));
+		assert (bounded.key == key && bounded.from == local && bounded.peers.size () == keep);
+		for (size_t i = 0; i < keep; ++i) assert (bounded.peers[i] == peers[i]);
+		// Truncating after the requested prefix could otherwise turn
+		// the next referral into the sender.
+		assert (!ParseDatabaseSearchReply (payload, DATABASE_SEARCH_REPLY_MIN_SIZE + keep * 32, bounded, keep));
+		for (size_t missing = 1; missing <= IdentHash::len; ++missing)
+			assert (!ParseDatabaseSearchReply (payload, msg->GetPayloadLength () - missing, bounded, keep));
+	}
 }
 }
 

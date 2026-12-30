@@ -4,9 +4,10 @@
  *
  * openi2pd: CI-only mixed Java/native router harness.
  *
- * Three modes:
+ * Modes:
  *   server <root> <base> <ntcpPort> <udpPort> <i2cpPort>
  *   seed <sourceRouterInfo> <targetDataRoot>
+ *   verify <javaDataRoot> <nativeDataRoot>
  *   client <base> <clientRoot> <javaI2cpPort> <nativeI2cpPort>
  *
  * The server starts a real Java 2.14.1 router in an isolated private
@@ -20,7 +21,6 @@
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -41,7 +41,8 @@ import net.i2p.client.I2PClient;
 import net.i2p.client.I2PClientFactory;
 import net.i2p.client.I2PSession;
 import net.i2p.client.I2PSessionException;
-import net.i2p.client.I2PSessionListener;
+import net.i2p.client.I2PSessionMuxedListener;
+import net.i2p.crypto.EncType;
 import net.i2p.crypto.SigType;
 import net.i2p.data.DataHelper;
 import net.i2p.data.Destination;
@@ -49,7 +50,7 @@ import net.i2p.data.router.RouterInfo;
 import net.i2p.router.Router;
 
 public final class MixedRouterExchange {
-    private static final int NETWORK_ID = 42;
+    private static final int NETWORK_ID = InteropIsolation.NETWORK_ID;
 
     private static void require(boolean condition, String phase) {
         if (!condition)
@@ -78,6 +79,7 @@ public final class MixedRouterExchange {
         props.setProperty("router.floodfillParticipant", "true");
         props.setProperty("router.hideFloodfillParticipant", "false");
         props.setProperty("router.reseedDisable", "true");
+        InteropIsolation.configureExploratoryPools(props);
         // A private network ID alone does not disable host discovery
         // or time synchronization. Apply this on every router start.
         props.setProperty("time.disabled", "true");
@@ -97,9 +99,12 @@ public final class MixedRouterExchange {
         props.setProperty("i2np.allowLocal", "true");
         props.setProperty("i2np.ntcp.hostname", "127.0.0.1");
         props.setProperty("i2np.udp.host", "127.0.0.1");
+        props.setProperty("i2np.ntcp.bindInterface", "127.0.0.1");
+        props.setProperty("i2np.udp.bindInterface", "127.0.0.1");
         props.setProperty("i2np.ntcp.ipv6", "disable");
         props.setProperty("i2np.udp.ipv6", "disable");
         props.setProperty("i2cp.hostname", "127.0.0.1");
+        props.setProperty("i2cp.tcp.bindAllInterfaces", "false");
         return props;
     }
 
@@ -128,21 +133,10 @@ public final class MixedRouterExchange {
         System.setProperty("I2P_DISABLE_OUTPUT_OVERRIDE", "true");
     }
 
-    private static RouterInfo readRouterInfo(Path path) throws Exception {
-        var info = new RouterInfo();
-        try (var input = new FileInputStream(path.toFile())) {
-            info.readBytes(input);
-        }
-        require(info.verifySignature(), "RouterInfo signature");
-        require(info.getIdentity() != null && info.getIdentity().calculateHash() != null,
-                "RouterInfo identity");
-        return info;
-    }
-
     private static boolean hasPublishedTransport(RouterInfo info, String style, int port) {
         for (var address : info.getAddresses())
             if (style.equals(address.getTransportStyle()) && address.getPort() == port
-                    && address.getIP() != null && address.getHost() != null)
+                    && address.getIP() != null && "127.0.0.1".equals(address.getHost()))
                 return true;
         return false;
     }
@@ -168,10 +162,17 @@ public final class MixedRouterExchange {
         int ntcpPort = Integer.parseInt(args[3]);
         int udpPort = Integer.parseInt(args[4]);
         int i2cpPort = Integer.parseInt(args[5]);
+        require(ntcpPort == 28611 && udpPort == 28612 && i2cpPort == 28655,
+                "unexpected Java router listener");
         Files.createDirectories(root);
-        Files.writeString(root.resolve("hosts.txt"), "");
-        if (!Files.exists(root.resolve("clients.config")))
-            Files.writeString(root.resolve("clients.config"), "");
+        InteropIsolation.prepareClientFiles(root);
+        // SAMBridge reads additional options and named destinations from
+        // disk even when the listener is supplied on the command line.
+        var samConfig = root.resolve("sam.config");
+        var samKeys = root.resolve("sam.keys");
+        InteropIsolation.prepareEmptyFile(samConfig);
+        InteropIsolation.prepareEmptyFile(samKeys);
+        Files.deleteIfExists(root.resolve("ready"));
         var config = root.resolve("router.config");
         var props = loadRouterProperties(root, base, ntcpPort, udpPort, i2cpPort);
         DataHelper.storeProps(props, config.toFile());
@@ -188,12 +189,12 @@ public final class MixedRouterExchange {
         // EventPumper counts the resulting EOF as a blocked inbound IP for
         // 43 minutes. Wait for the router's own service state instead.
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
-        while (System.nanoTime() < deadline) {
+        while (remainingNanos(deadline) > 0) {
             RouterInfo parsed = null;
             try {
                 if (Files.isRegularFile(infoPath) && Files.size(infoPath) > 0) {
                     RouterInfo memory = router.getRouterInfo();
-                    parsed = memory != null ? memory : readRouterInfo(infoPath);
+                    parsed = memory != null ? memory : InteropIsolation.readRouterInfo(infoPath);
                 }
             } catch (Exception malformed) {
                 // RouterInfo may be mid-rebuild; retry until the deadline.
@@ -205,13 +206,23 @@ public final class MixedRouterExchange {
                     && parsed.getAddresses() != null
                     && hasPublishedTransport(parsed, "NTCP2", ntcpPort)
                     && hasPublishedTransport(parsed, "SSU2", udpPort)) {
-                // Bind before publishing readiness. HELLO never creates an I2CP session.
+                // SAMStreamSession reads the client option names. Embedded
+                // sessions can use the router's internal I2CP queue. The
+                // separate client JVM exercises both TCP listeners.
                 var bridge = new net.i2p.sam.SAMBridge(router.getContext(), null,
-                        new String[] { root.resolve("sam.keys").toString(), "127.0.0.1", "28657" });
+                        new String[] { "-c", samConfig.toString(), samKeys.toString(), "127.0.0.1", "28657",
+                                I2PClient.PROP_TCP_HOST + "=127.0.0.1",
+                                I2PClient.PROP_TCP_PORT + "=" + i2cpPort });
                 bridge.startup();
-                Files.writeString(ready, parsed.getIdentity().calculateHash().toBase64() + "\n");
-                System.out.println("ROUTER_READY " + parsed.getIdentity().calculateHash().toBase64()
-                        + " " + describeTransports(parsed) + " caps=" + parsed.getCapabilities());
+                var marker = Files.createTempFile(root, ".ready-", ".tmp");
+                try {
+                    Files.writeString(marker, parsed.getIdentity().calculateHash().toBase64() + "\n");
+                    Files.move(marker, ready, StandardCopyOption.ATOMIC_MOVE);
+                } finally {
+                    Files.deleteIfExists(marker);
+                }
+                System.out.println("ROUTER_READY " + describeTransports(parsed)
+                        + " caps=" + parsed.getCapabilities());
                 System.out.flush();
                 break;
             }
@@ -223,27 +234,6 @@ public final class MixedRouterExchange {
         // shutdown hook performs an orderly close on SIGTERM.
         while (true)
             Thread.sleep(1000);
-    }
-
-    private static void runSeed(String[] args) throws Exception {
-        require(args.length == 3, "seed arguments");
-        var source = Path.of(args[1]).toAbsolutePath().normalize();
-        var targetRoot = Path.of(args[2]).toAbsolutePath().normalize();
-        // Keep the seed JVM away from the user's default profile.
-        System.setProperty("i2p.dir.base", targetRoot.toString());
-        System.setProperty("i2p.dir.config", targetRoot.toString());
-        System.setProperty("i2p.dir.router", targetRoot.toString());
-        System.setProperty("i2p.dir.app", targetRoot.toString());
-        System.setProperty("i2p.dir.log", targetRoot.toString());
-        System.setProperty("I2P_DISABLE_OUTPUT_OVERRIDE", "true");
-        var info = readRouterInfo(source);
-        String b64 = info.getIdentity().calculateHash().toBase64();
-        var shard = targetRoot.resolve("netDb").resolve("r" + b64.charAt(0));
-        Files.createDirectories(shard);
-        Files.copy(source, shard.resolve("routerInfo-" + b64 + ".dat"),
-                StandardCopyOption.REPLACE_EXISTING);
-        System.out.println("SEEDED " + b64 + " caps=" + info.getCapabilities()
-                + " addresses=" + describeTransports(info));
     }
 
     private static Properties sessionOptions(int port) {
@@ -264,21 +254,38 @@ public final class MixedRouterExchange {
         return props;
     }
 
-    private static final class Receiver implements I2PSessionListener {
+    private record Payload(byte[] bytes, int fromPort, int toPort) {
+    }
+
+    private static final class Receiver implements I2PSessionMuxedListener {
         final CountDownLatch received = new CountDownLatch(1);
-        final AtomicReference<byte[]> payload = new AtomicReference<>();
         final AtomicReference<Throwable> failure = new AtomicReference<>();
+        private final Payload expected;
+        private volatile boolean closing;
+
+        Receiver(Payload expected) {
+            this.expected = expected;
+        }
 
         @Override
         public void messageAvailable(I2PSession session, int msgId, long size) {
+            // A callback without the gzip protocol and port metadata must fail.
+            messageAvailable(session, msgId, size, 0, 0, 0);
+        }
+
+        @Override
+        public void messageAvailable(I2PSession session, int msgId, long size,
+                int protocol, int fromPort, int toPort) {
             try {
                 byte[] data = session.receiveMessage(msgId);
-                if (data == null)
-                    throw new IOException("null payload");
-                payload.set(data);
-                received.countDown();
+                require(protocol == I2PSession.PROTO_DATAGRAM && fromPort == expected.fromPort()
+                        && toPort == expected.toPort(),
+                        "I2CP protocol or port mismatch");
+                require(Arrays.equals(data, expected.bytes()), "I2CP application payload mismatch");
             } catch (Throwable error) {
+                // A later retransmission must never mask a corrupt delivery.
                 failure.compareAndSet(null, error);
+            } finally {
                 received.countDown();
             }
         }
@@ -289,6 +296,11 @@ public final class MixedRouterExchange {
 
         @Override
         public void disconnected(I2PSession session) {
+            // destroySession() invokes this callback on normal shutdown.
+            if (closing)
+                return;
+            failure.compareAndSet(null, new IOException("I2CP session disconnected"));
+            received.countDown();
         }
 
         @Override
@@ -298,7 +310,7 @@ public final class MixedRouterExchange {
         }
     }
 
-    private static final class Connected {
+    private static final class Connected implements AutoCloseable {
         final I2PSession session;
         final Destination destination;
         final Receiver receiver;
@@ -308,19 +320,36 @@ public final class MixedRouterExchange {
             this.destination = destination;
             this.receiver = receiver;
         }
+
+        void awaitPayload(String role, long deadline, AtomicReference<Throwable> lastSendFailure)
+                throws InterruptedException {
+            long remaining = remainingNanos(deadline);
+            if (remaining == 0 || !receiver.received.await(remaining, TimeUnit.NANOSECONDS))
+                throw new IllegalStateException(role + " destination payload timeout", lastSendFailure.get());
+            require(receiver.failure.get() == null, role + " receive error");
+        }
+
+        @Override
+        public void close() throws I2PSessionException {
+            receiver.closing = true;
+            session.destroySession();
+            require(session.isClosed(), "I2CP session did not close");
+            require(receiver.failure.get() == null, "I2CP error before shutdown");
+        }
     }
 
     private static long remainingNanos(long deadlineNanos) {
         return Math.max(0L, deadlineNanos - System.nanoTime());
     }
 
-    private static long remainingSeconds(long deadlineNanos, long capSeconds) {
-        long seconds = TimeUnit.NANOSECONDS.toSeconds(remainingNanos(deadlineNanos));
-        return Math.max(1L, Math.min(capSeconds, seconds));
+    private static void retryPause(long deadlineNanos) throws InterruptedException {
+        TimeUnit.NANOSECONDS.sleep(Math.min(TimeUnit.MILLISECONDS.toNanos(1500),
+                remainingNanos(deadlineNanos)));
     }
 
-    private static I2PSession connectWithin(I2PSession session, long deadlineNanos)
+    private static void connectWithin(I2PSession session, long deadlineNanos)
             throws Exception {
+        require(remainingNanos(deadlineNanos) > 0, "I2CP connect deadline exceeded");
         ExecutorService executor = Executors.newSingleThreadExecutor(runnable -> {
             var thread = new Thread(runnable, "MixedClientConnect");
             thread.setDaemon(true);
@@ -331,32 +360,24 @@ public final class MixedRouterExchange {
             return null;
         });
         try {
-            future.get(remainingSeconds(deadlineNanos, 60), TimeUnit.SECONDS);
-            return session;
-        } catch (TimeoutException timeout) {
+            future.get(Math.min(TimeUnit.SECONDS.toNanos(60), remainingNanos(deadlineNanos)),
+                    TimeUnit.NANOSECONDS);
+            require(remainingNanos(deadlineNanos) > 0, "I2CP connect deadline exceeded");
+        } catch (TimeoutException | InterruptedException failure) {
             future.cancel(true);
-            try {
-                session.destroySession();
-            } catch (Throwable ignored) {
-            }
-            throw new I2PSessionException("I2CP connect deadline exceeded");
+            throw failure;
         } catch (ExecutionException failure) {
-            future.cancel(true);
-            try {
-                session.destroySession();
-            } catch (Throwable ignored) {
-            }
             throw new I2PSessionException("I2CP connect failed", failure.getCause());
         } finally {
             executor.shutdownNow();
         }
     }
 
-    private static Connected openSession(int port, String label, long overallDeadline)
+    private static Connected openSession(int port, String label, Payload expected, long overallDeadline)
             throws Exception {
         I2PClient client = I2PClientFactory.createClient();
         Exception lastFailure = null;
-        while (System.nanoTime() < overallDeadline) {
+        while (remainingNanos(overallDeadline) > 0) {
             I2PSession session = null;
             try {
                 var keys = new ByteArrayOutputStream();
@@ -364,11 +385,14 @@ public final class MixedRouterExchange {
                         client.createDestination(keys, SigType.EdDSA_SHA512_Ed25519);
                 session = client.createSession(
                         new ByteArrayInputStream(keys.toByteArray()), sessionOptions(port));
-                var receiver = new Receiver();
-                session.addSessionListener(receiver, I2PSession.PROTO_ANY, I2PSession.PORT_ANY);
+                require(destination.equals(session.getMyDestination())
+                        && destination.getSigType() == SigType.EdDSA_SHA512_Ed25519
+                        && destination.getEncType() == EncType.ELGAMAL_2048,
+                        "I2CP destination identity");
+                var receiver = new Receiver(expected);
+                session.addMuxedSessionListener(receiver, I2PSession.PROTO_ANY, I2PSession.PORT_ANY);
                 connectWithin(session, overallDeadline);
-                System.out.println(label + " I2CP session connected "
-                        + session.getMyDestination().calculateHash().toBase64());
+                System.out.println(label + " I2CP session connected");
                 return new Connected(session, destination, receiver);
             } catch (Exception failure) {
                 lastFailure = failure;
@@ -378,7 +402,9 @@ public final class MixedRouterExchange {
                     } catch (Throwable ignored) {
                     }
                 }
-                Thread.sleep(1500);
+                if (!(failure instanceof I2PSessionException || failure instanceof TimeoutException))
+                    throw failure;
+                retryPause(overallDeadline);
             }
         }
         throw new IllegalStateException("no " + label + " session before deadline", lastFailure);
@@ -390,6 +416,7 @@ public final class MixedRouterExchange {
         var root = Path.of(args[2]).toAbsolutePath().normalize();
         int javaPort = Integer.parseInt(args[3]);
         int nativePort = Integer.parseInt(args[4]);
+        require(javaPort == 28655 && nativePort == 28654, "unexpected I2CP listener roles");
         Files.createDirectories(root);
         System.setProperty("i2p.dir.base", base.toString());
         System.setProperty("i2p.dir.config", root.toString());
@@ -398,26 +425,20 @@ public final class MixedRouterExchange {
         System.setProperty("i2p.dir.log", root.toString());
         System.setProperty("I2P_DISABLE_OUTPUT_OVERRIDE", "true");
         long overallDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(360);
-        Connected javaSession = null;
-        Connected nativeSession = null;
-        try {
-            // Java router session destination is reached from the native
-            // router; native session destination is reached from Java.
-            nativeSession = openSession(nativePort, "native-router", overallDeadline);
-            javaSession = openSession(javaPort, "java-router", overallDeadline);
-            final Connected javaPeer = javaSession;
-            final Connected nativePeer = nativeSession;
-            var toNative =
-                    "openi2pd-mixed-java-to-native-0123456789".getBytes(StandardCharsets.UTF_8);
-            var toJava =
-                    "openi2pd-mixed-native-to-java-9876543210".getBytes(StandardCharsets.UTF_8);
+        var toNative = new Payload("openi2pd-mixed-java-to-native-0123456789"
+                .getBytes(StandardCharsets.UTF_8), 1234, 2345);
+        var toJava = new Payload("openi2pd-mixed-native-to-java-9876543210"
+                .getBytes(StandardCharsets.UTF_8), 2345, 1234);
+        try (var nativePeer = openSession(nativePort, "native-router", toNative, overallDeadline);
+                var javaPeer = openSession(javaPort, "java-router", toJava, overallDeadline)) {
+            require(!javaPeer.destination.equals(nativePeer.destination), "reused I2CP destination");
             final long exchangeDeadline = overallDeadline;
             final AtomicReference<Throwable> lastSendFailure = new AtomicReference<>();
             var sendThread = new Thread(() -> {
                 try {
                     // Separate directions are sent from both ends within one
                     // absolute exchange deadline.
-                    while (System.nanoTime() < exchangeDeadline
+                    while (remainingNanos(exchangeDeadline) > 0
                             && (nativePeer.receiver.received.getCount() > 0
                                     || javaPeer.receiver.received.getCount() > 0)) {
                         if (javaPeer.receiver.failure.get() != null)
@@ -427,26 +448,26 @@ public final class MixedRouterExchange {
                             throw new IllegalStateException(
                                     "native destination error", nativePeer.receiver.failure.get());
                         try {
-                            if (!javaPeer.session.sendMessage(nativePeer.destination, toNative,
-                                        I2PSession.PROTO_DATAGRAM, 1234, 2345))
+                            if (nativePeer.receiver.received.getCount() > 0
+                                    && !javaPeer.session.sendMessage(nativePeer.destination, toNative.bytes(),
+                                        I2PSession.PROTO_DATAGRAM, toNative.fromPort(), toNative.toPort()))
                                 lastSendFailure.set(
                                         new IOException("Java I2CP send returned false"));
                         } catch (Throwable failure) {
                             lastSendFailure.set(failure);
                         }
                         try {
-                            if (!nativePeer.session.sendMessage(javaPeer.destination, toJava,
-                                        I2PSession.PROTO_DATAGRAM, 1234, 2345))
+                            if (remainingNanos(exchangeDeadline) > 0 && javaPeer.receiver.received.getCount() > 0
+                                    && !nativePeer.session.sendMessage(javaPeer.destination, toJava.bytes(),
+                                        I2PSession.PROTO_DATAGRAM, toJava.fromPort(), toJava.toPort()))
                                 lastSendFailure.set(
                                         new IOException("native I2CP send returned false"));
                         } catch (Throwable failure) {
                             lastSendFailure.set(failure);
                         }
-                        long pause = Math.min(1500L,
-                                Math.max(1L,
-                                        TimeUnit.NANOSECONDS.toMillis(
-                                                remainingNanos(exchangeDeadline))));
-                        Thread.sleep(pause);
+                        if (nativePeer.receiver.received.getCount() > 0
+                                || javaPeer.receiver.received.getCount() > 0)
+                            retryPause(exchangeDeadline);
                     }
                 } catch (Throwable failure) {
                     lastSendFailure.set(failure);
@@ -458,59 +479,38 @@ public final class MixedRouterExchange {
             }, "MixedPayloadSender");
             sendThread.setDaemon(true);
             sendThread.start();
-            String timeoutDetail = "";
-            var sendFailure = lastSendFailure.get();
-            if (sendFailure != null)
-                timeoutDetail = " (" + sendFailure.getClass().getSimpleName() + ")";
-            long waitMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos(overallDeadline));
-            if (waitMillis <= 0)
-                throw new IllegalStateException("exchange deadline exhausted" + timeoutDetail);
-            require(javaPeer.receiver.received.await(waitMillis, TimeUnit.MILLISECONDS),
-                    "Java-router destination payload timeout" + timeoutDetail);
-            waitMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos(overallDeadline));
-            if (waitMillis <= 0)
-                throw new IllegalStateException("exchange deadline exhausted" + timeoutDetail);
-            require(nativePeer.receiver.received.await(waitMillis, TimeUnit.MILLISECONDS),
-                    "native-router destination payload timeout" + timeoutDetail);
-            require(javaPeer.receiver.failure.get() == null, "Java-router receive error");
-            require(nativePeer.receiver.failure.get() == null, "native-router receive error");
-            require(Arrays.equals(nativePeer.receiver.payload.get(), toNative),
-                    "Java-to-native application payload mismatch");
-            require(Arrays.equals(javaPeer.receiver.payload.get(), toJava),
-                    "native-to-Java application payload mismatch");
-            System.out.println("MIXED_EXCHANGE_OK native->java->native I2CP payloads verified");
-            System.out.flush();
-        } finally {
-            if (javaSession != null)
-                try {
-                    javaSession.session.destroySession();
-                } catch (Throwable ignored) {
-                }
-            if (nativeSession != null)
-                try {
-                    nativeSession.session.destroySession();
-                } catch (Throwable ignored) {
-                }
+            try {
+                javaPeer.awaitPayload("Java-router", overallDeadline, lastSendFailure);
+                nativePeer.awaitPayload("native-router", overallDeadline, lastSendFailure);
+                TimeUnit.NANOSECONDS.timedJoin(sendThread, remainingNanos(overallDeadline));
+                require(!sendThread.isAlive(), "I2CP sender deadline exceeded");
+            } finally {
+                if (sendThread.isAlive())
+                    sendThread.interrupt();
+            }
         }
+        require(remainingNanos(overallDeadline) > 0, "I2CP exchange deadline exceeded");
+        System.out.println("MIXED_EXCHANGE_OK native->java->native I2CP payloads verified");
+        require(!System.out.checkError(), "I2CP verdict write failed");
     }
 
     public static void main(String[] args) throws Exception {
         if (args.length == 0)
             throw new IllegalArgumentException("missing mode");
         try {
+            InteropIsolation.requirePrivateNetwork();
             switch (args[0]) {
             case "server" -> runServer(args);
-            case "seed" -> runSeed(args);
+            case "seed", "verify" -> InteropIsolation.runPeerInfo(args);
             case "client" -> runClient(args);
             default -> throw new IllegalArgumentException("unknown mode");
             }
         } catch (Throwable failure) {
             System.err.println("MixedRouterExchange failed: " + failure.getClass().getName());
-            failure.printStackTrace(System.err);
             Runtime.getRuntime().halt(1);
             throw failure;
         }
-        if (args[0].equals("client") || args[0].equals("seed"))
+        if (args[0].equals("client") || args[0].equals("seed") || args[0].equals("verify"))
             Runtime.getRuntime().halt(0);
     }
 }

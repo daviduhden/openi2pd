@@ -9,18 +9,20 @@
  * asks for it, an unset version keeps the session's version, and the
  * session version is not frozen by an explicit request. The built I2NP
  * Data message is inspected through the DatagramSession send observer,
- * so no routing path, LeaseSet or socket is involved. The same fixture
+ * so no routing path or socket is involved. The same fixture
  * pins the session send-queue lifetime: Stop() and destination
  * destruction must drop queued datagrams.
  *
  */
 
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -28,14 +30,36 @@
 
 #include "Datagram.h"
 #include "Destination.h"
+#include "ECIESX25519AEADRatchetSession.h"
 #include "I2PEndian.h"
 #include "Identity.h"
 #include "I2NPProtocol.h"
+#include "LeaseSet.h"
+#include "Timestamp.h"
+#include "Tunnel.h"
 
 namespace i2p::datagram
 {
 struct DatagramQueueTestAccess
 {
+	static auto Pending (DatagramSession & session)
+	{
+		std::lock_guard lock (session.m_Mutex);
+		return session.m_RequestingLS;
+	}
+	static void Refuse (DatagramSession & session, const std::shared_ptr<DatagramSession::LeaseWait> & wait)
+	{
+		session.HandleLeaseSetUpdated (wait, nullptr);
+	}
+	static void Complete (DatagramSession & session, const std::shared_ptr<DatagramSession::LeaseWait> & wait,
+		const std::shared_ptr<data::LeaseSet> & reply)
+	{
+		session.HandleLeaseSetUpdated (wait, reply);
+	}
+	static void StartLookup (DatagramSession & session, const std::shared_ptr<DatagramSession::LeaseWait> & wait)
+	{
+		session.StartLookup (wait);
+	}
 	static void ExpireFirst (DatagramSession & session, DatagramDelivery::Clock::time_point deadline)
 	{
 		std::lock_guard lock (session.m_Mutex);
@@ -136,15 +160,18 @@ void TestExactOptions ()
 		const size_t header = (signedFrame ? fixture.keys.GetPublic ()->GetFullLen () : 32) + 2;
 		const auto capacity = signedFrame ? DATAGRAM2_OPTIONS_CAPACITY : DATAGRAM3_OPTIONS_CAPACITY;
 		i2p::util::Mapping options;
-		auto send = [&] { fixture.destination->SendDatagram (fixture.session, nullptr, 0, 1, 2, &options, version); };
+		auto send = [&]
+		{
+			return fixture.destination->SendDatagram (fixture.session, nullptr, 0, 1, 2, &options, version);
+		};
 		fixture.sent.clear ();
-		send ();
+		assert (send ());
 		assert (fixture.sent.size () == 1 && fixture.sent.back ().valid);
 		assert (fixture.sent.back ().content.at (header - 1) == (signedFrame ? 2 : 3));
 		if (signedFrame) assert (options.Insert ("a", std::string (251, 'A')));
 		assert (options.Insert ("b", std::string (249, 'B')));
 		assert (options.EncodedSize () == capacity);
-		send ();
+		assert (send ());
 		assert (fixture.sent.size () == 2 && fixture.sent.back ().valid);
 		const auto & content = fixture.sent.back ().content;
 		assert (content.at (header - 1) == (signedFrame ? 0x12 : 0x13));
@@ -154,7 +181,7 @@ void TestExactOptions ()
 		assert (offset == header + capacity && decoded.GetOptions () == options.GetOptions ());
 		auto rejected = GetDatagramOptionRejections ();
 		assert (options.Insert ("c", "extra"));
-		send ();
+		assert (!send ());
 		assert (fixture.sent.size () == 2 && GetDatagramOptionRejections () == rejected + 1);
 	}
 	fixture.session->SetSendObserverForTesting ({ });
@@ -194,14 +221,16 @@ void TestInflatedLimit ()
 		// The 33-61 KiB payload range is accepted when the complete
 		// encoded frame fits the Java 61 KiB wire ceiling.
 		fixture.sent.clear ();
-		fixture.destination->SendDatagram (fixture.session, bytes.data (), size_t (33 * 1024), 1, 2, map, version);
+		assert (fixture.destination->SendDatagram (
+			fixture.session, bytes.data (), size_t (33 * 1024), 1, 2, map, version));
 		assert (fixture.sent.size () == 1 && fixture.sent.back ().valid);
 		assert (fixture.sent.back ().content.size () > size_t (33 * 1024));
 		assert (fixture.sent.back ().content.size () <= DATAGRAM_MAX_WIRE_SIZE);
 		assert (fixture.sent.back ().i2npLength <= i2p::I2NP_MAX_MESSAGE_SIZE);
 		fixture.sent.clear ();
 		for (auto size : { *limit - 1, *limit, *limit + 1 })
-			fixture.destination->SendDatagram (fixture.session, bytes.data (), size, 1, 2, map, version);
+			assert (fixture.destination->SendDatagram (fixture.session, bytes.data (), size, 1, 2, map, version)
+				== (size <= *limit));
 		assert (fixture.sent.size () == 2);
 		assert (fixture.sent[0].content.size () == DATAGRAM_MAX_WIRE_SIZE - 1);
 		assert (fixture.sent[1].content.size () == DATAGRAM_MAX_WIRE_SIZE);
@@ -209,7 +238,8 @@ void TestInflatedLimit ()
 	}
 	fixture.sent.clear ();
 	for (auto size : { DATAGRAM_MAX_WIRE_SIZE - 1, DATAGRAM_MAX_WIRE_SIZE, DATAGRAM_MAX_WIRE_SIZE + 1 })
-		fixture.destination->SendRawDatagram (fixture.session, bytes.data (), size, 1, 2, DATAGRAM_RAW_PROTOCOL);
+		assert (fixture.destination->SendRawDatagram (
+			fixture.session, bytes.data (), size, 1, 2, DATAGRAM_RAW_PROTOCOL) == (size <= DATAGRAM_MAX_WIRE_SIZE));
 	assert (fixture.sent.size () == 2 && fixture.sent.back ().content.size () == DATAGRAM_MAX_WIRE_SIZE);
 	assert (fixture.sent.back ().i2npLength <= i2p::I2NP_MAX_MESSAGE_SIZE);
 	fixture.session->SetSendObserverForTesting (nullptr);
@@ -228,8 +258,8 @@ void TestPerSendVersion ()
 
 	// A DATAGRAM3 SAM subsession must send Datagram3 framing even though
 	// the shared destination was created for Datagram1.
-	fixture.destination->SendDatagramTo (
-		payload.data (), payload.size (), remote, 111, 222, i2p::datagram::eDatagramV3);
+	assert (fixture.destination->SendDatagramTo (
+		payload.data (), payload.size (), remote, 111, 222, i2p::datagram::eDatagramV3));
 	assert (fixture.sent.size () == 1);
 	assert (fixture.sent[0].valid);
 	assert (fixture.sent[0].protocol == i2p::client::PROTOCOL_TYPE_DATAGRAM3);
@@ -243,7 +273,7 @@ void TestPerSendVersion ()
 
 	// eDatagramDefault keeps the session's version (Datagram1 here):
 	// identity || signature || payload.
-	fixture.destination->SendDatagramTo (payload.data (), payload.size (), remote, 7, 8);
+	assert (fixture.destination->SendDatagramTo (payload.data (), payload.size (), remote, 7, 8));
 	assert (fixture.sent.size () == 2);
 	const size_t identityLen = fixture.keys.GetPublic ()->GetFullLen ();
 	const size_t signatureLen = fixture.keys.GetSignatureLen ();
@@ -264,7 +294,8 @@ void TestPerSendVersion ()
 	assert (nonZeroSignature);
 
 	// An explicit Datagram2 request wins over the V1 default.
-	fixture.destination->SendDatagramTo (payload.data (), payload.size (), remote, 0, 0, i2p::datagram::eDatagramV2);
+	assert (fixture.destination->SendDatagramTo (
+		payload.data (), payload.size (), remote, 0, 0, i2p::datagram::eDatagramV2));
 	assert (fixture.sent.size () == 3);
 	assert (fixture.sent[2].valid);
 	assert (fixture.sent[2].protocol == i2p::client::PROTOCOL_TYPE_DATAGRAM2);
@@ -273,7 +304,7 @@ void TestPerSendVersion ()
 	assert (std::memcmp (fixture.sent[2].content.data () + identityLen + 2, payload.data (), payload.size ()) == 0);
 
 	// A later default send is Datagram1 again: the request is per message.
-	fixture.destination->SendDatagramTo (payload.data (), payload.size (), remote);
+	assert (fixture.destination->SendDatagramTo (payload.data (), payload.size (), remote));
 	assert (fixture.sent.size () == 4);
 	assert (fixture.sent[3].protocol == i2p::client::PROTOCOL_TYPE_DATAGRAM);
 
@@ -287,18 +318,18 @@ void TestEmptyAndMissingPayload ()
 	for (auto version : { i2p::datagram::eDatagramV1, i2p::datagram::eDatagramV2, i2p::datagram::eDatagramV3 })
 	{
 		const auto before = fixture.sent.size ();
-		fixture.destination->SendDatagram (fixture.session, nullptr, 1, 0, 0, nullptr, version);
-		fixture.destination->SendDatagramTo (nullptr, 1, fixture.remote, 0, 0, version);
+		assert (!fixture.destination->SendDatagram (fixture.session, nullptr, 1, 0, 0, nullptr, version));
+		assert (!fixture.destination->SendDatagramTo (nullptr, 1, fixture.remote, 0, 0, version));
 		assert (fixture.sent.size () == before);
-		fixture.destination->SendDatagramTo (nullptr, 0, fixture.remote, 0, 0, version);
+		assert (fixture.destination->SendDatagramTo (nullptr, 0, fixture.remote, 0, 0, version));
 		assert (fixture.sent.size () == before + 1 && fixture.sent.back ().valid);
 		assert (!fixture.sent.back ().content.empty ()); // signed/framed empty payload
 	}
 	const auto before = fixture.sent.size ();
-	fixture.destination->SendRawDatagram (fixture.session, nullptr, 1, 0, 0);
-	fixture.destination->SendRawDatagramTo (nullptr, 1, fixture.remote);
+	assert (!fixture.destination->SendRawDatagram (fixture.session, nullptr, 1, 0, 0));
+	assert (!fixture.destination->SendRawDatagramTo (nullptr, 1, fixture.remote));
 	assert (fixture.sent.size () == before);
-	fixture.destination->SendRawDatagramTo (nullptr, 0, fixture.remote);
+	assert (fixture.destination->SendRawDatagramTo (nullptr, 0, fixture.remote));
 	assert (fixture.sent.size () == before + 1 && fixture.sent.back ().valid);
 	assert (fixture.sent.back ().content.empty ());
 	fixture.session->SetSendObserverForTesting (nullptr);
@@ -312,12 +343,13 @@ void TestSessionVersionSwitch ()
 	const auto remote = fixture.remote;
 
 	fixture.session->SetVersion (i2p::datagram::eDatagramV3);
-	fixture.destination->SendDatagramTo (payload.data (), payload.size (), remote);
+	assert (fixture.destination->SendDatagramTo (payload.data (), payload.size (), remote));
 	assert (fixture.sent.size () == 1);
 	assert (fixture.sent[0].protocol == i2p::client::PROTOCOL_TYPE_DATAGRAM3);
 
 	// An explicit Datagram1 request overrides the session's V3 version.
-	fixture.destination->SendDatagramTo (payload.data (), payload.size (), remote, 0, 0, i2p::datagram::eDatagramV1);
+	assert (fixture.destination->SendDatagramTo (
+		payload.data (), payload.size (), remote, 0, 0, i2p::datagram::eDatagramV1));
 	assert (fixture.sent.size () == 2);
 	assert (fixture.sent[1].protocol == i2p::client::PROTOCOL_TYPE_DATAGRAM);
 
@@ -328,16 +360,51 @@ void TestDeliveryQueue ()
 {
 	using namespace i2p::datagram;
 	auto fixture = MakeFixture ();
+	DatagramDelivery tracked;
+	assert (tracked.IsDefault () && !tracked.Expired ());
+	tracked.garlic.deliveryToken = 7;
+	assert (!tracked.IsDefault ());
+	tracked.garlic.deliveryToken = 0;
+	tracked.garlic.deliveryTimeoutMilliseconds = 1;
+	assert (!tracked.IsDefault ());
 	const auto deadline = DatagramDelivery::Clock::now () + std::chrono::minutes (1);
 	const uint8_t byte = 0x41;
-	fixture.destination->SendRawDatagramTo (
-		&byte, 1, fixture.remote, 0, 0, DATAGRAM_RAW_PROTOCOL, { deadline, { 32, 20, false } });
-	fixture.destination->SendDatagramTo (&byte, 1, fixture.remote, 0, 0, eDatagramV3);
+	const DatagramDelivery expired { DatagramDelivery::Clock::now () };
+	assert (!fixture.session->SendMsg (nullptr));
+	assert (!fixture.destination->SendRawDatagramTo (&byte, 1, fixture.remote, 0, 0, DATAGRAM_RAW_PROTOCOL, expired));
+	assert (!fixture.destination->SendDatagramTo (&byte, 1, fixture.remote, 0, 0, eDatagramV2, expired));
+	assert (!fixture.session->GetSendQueueSizeForTesting ());
+	for (const bool release : { false, true })
+	{
+		DatagramDelivery delivery;
+		auto owner = std::make_shared<std::atomic<bool>> (false);
+		delivery.cancellation = owner;
+		assert (!delivery.IsDefault () && !delivery.Expired ());
+		assert (fixture.destination->SendRawDatagramTo (&byte, 1, fixture.remote, 0, 0, DATAGRAM_RAW_PROTOCOL, delivery));
+		const auto pending = DatagramQueueTestAccess::Pending (*fixture.session);
+		assert (pending && fixture.session->GetSendQueueSizeForTesting () == 1);
+		if (release)
+			owner.reset ();
+		else
+			owner->store (true, std::memory_order_release);
+		assert (delivery.Expired () && !delivery.IsDefault ());
+		assert (!fixture.destination->SendDatagramTo (&byte, 1, fixture.remote, 0, 0, eDatagramV3, delivery));
+		// Revocation before the posted initiation must suppress
+		// the lookup itself as well as the eventual tunnel send.
+		DatagramQueueTestAccess::StartLookup (*fixture.session, pending);
+		assert (!DatagramQueueTestAccess::Pending (*fixture.session));
+		assert (!fixture.session->GetSendQueueSizeForTesting () && !fixture.session->GetNumDroppedNoPath ());
+	}
+	assert (fixture.destination->SendRawDatagramTo (
+		&byte, 1, fixture.remote, 0, 0, DATAGRAM_RAW_PROTOCOL, { deadline, { 32, 20, false } }));
+	assert (fixture.destination->SendDatagramTo (&byte, 1, fixture.remote, 0, 0, eDatagramV3));
 	DatagramQueueTestAccess::ExpireFirst (*fixture.session, deadline);
-	fixture.session->SendMsg (std::make_shared<i2p::I2NPMessage> (), { DatagramDelivery::Clock::now () });
+	assert (!fixture.session->SendMsg (std::make_shared<i2p::I2NPMessage> (), { DatagramDelivery::Clock::now () }));
 	assert (fixture.session->GetSendQueueSizeForTesting () == 1);
-	for (size_t i = 0; i < DATAGRAM_SEND_QUEUE_MAX_SIZE; ++i)
-		fixture.session->SendMsg (std::make_shared<i2p::I2NPMessage> ());
+	for (size_t i = 1; i < DATAGRAM_SEND_QUEUE_MAX_SIZE; ++i)
+		assert (fixture.session->SendMsg (std::make_shared<i2p::I2NPMessage> ()));
+	assert (!fixture.session->SendMsg (std::make_shared<i2p::I2NPMessage> ()));
+	assert (!fixture.destination->SendDatagramTo (&byte, 1, fixture.remote));
 	assert (fixture.session->GetSendQueueSizeForTesting () == DATAGRAM_SEND_QUEUE_MAX_SIZE);
 	fixture.session->Stop ();
 }
@@ -348,7 +415,8 @@ void TestLargeQueueAccounting ()
 	auto fixture = MakeFixture ();
 	std::vector<uint8_t> payload (DATAGRAM_MAX_WIRE_SIZE, 0x5a);
 	for (size_t i = 0; i < DATAGRAM_SEND_QUEUE_MAX_SIZE + 2; ++i)
-		fixture.destination->SendRawDatagramTo (payload.data (), payload.size (), fixture.remote);
+		assert (fixture.destination->SendRawDatagramTo (payload.data (), payload.size (), fixture.remote)
+			== (i < DATAGRAM_SEND_QUEUE_MAX_SIZE));
 	assert (fixture.session->GetSendQueueSizeForTesting () == DATAGRAM_SEND_QUEUE_MAX_SIZE);
 	fixture.session->Stop ();
 	assert (fixture.session->GetSendQueueSizeForTesting () == 0);
@@ -360,7 +428,7 @@ void TestStopClearsSendQueue ()
 	// No send observer is installed, so SendMsg appends to the bounded
 	// session queue. This fixture has no cached LeaseSet and no routing
 	// path, so the immediate flush defers instead of dropping the message.
-	fixture.session->SendMsg (std::make_shared<i2p::I2NPMessage> ());
+	assert (fixture.session->SendMsg (std::make_shared<i2p::I2NPMessage> ()));
 	assert (fixture.session->GetSendQueueSizeForTesting () == 1);
 
 	// Stop() releases queued datagrams so an expired or stopped session
@@ -373,10 +441,353 @@ void TestStopClearsSendQueue ()
 	// queued after the owner is gone.
 	auto session = fixture.destination->GetSession (fixture.remote);
 	assert (session);
-	session->SendMsg (std::make_shared<i2p::I2NPMessage> ());
+	assert (session->SendMsg (std::make_shared<i2p::I2NPMessage> ()));
 	assert (session->GetSendQueueSizeForTesting () == 1);
 	fixture.destination.reset ();
 	assert (session->GetSendQueueSizeForTesting () == 0);
+	assert (!session->SendMsg (std::make_shared<i2p::I2NPMessage> ()));
+}
+
+void TestLookupRetirement ()
+{
+	using namespace i2p::datagram;
+	auto fixture = MakeFixture ();
+	auto & session = *fixture.session;
+	DatagramDelivery probe;
+	auto cancellation = std::make_shared<std::atomic<bool>> (false);
+	probe.cancellation = cancellation;
+	session.RequestUpdatedLeaseSet (probe);
+	auto stale = DatagramQueueTestAccess::Pending (session);
+	assert (stale && stale->explicitRefresh);
+	cancellation->store (true);
+	DatagramQueueTestAccess::StartLookup (session, stale);
+	assert (!DatagramQueueTestAccess::Pending (session));
+	session.RequestUpdatedLeaseSet (probe);
+	assert (!DatagramQueueTestAccess::Pending (session));
+	assert (session.SendMsg (std::make_shared<i2p::I2NPMessage> ()));
+	auto first = DatagramQueueTestAccess::Pending (session);
+	assert (first && !first->explicitRefresh);
+	session.RequestUpdatedLeaseSet ();
+	assert (first == DatagramQueueTestAccess::Pending (session) && first->explicitRefresh);
+	session.Stop ();
+	assert (!DatagramQueueTestAccess::Pending (session));
+	assert (session.SendMsg (std::make_shared<i2p::I2NPMessage> ()));
+	session.FlushSendQueue ();
+	const auto current = DatagramQueueTestAccess::Pending (session);
+	assert (current && current != first);
+	DatagramQueueTestAccess::Refuse (session, first);
+	assert (session.GetSendQueueSizeForTesting () == 1 && current == DatagramQueueTestAccess::Pending (session));
+	DatagramQueueTestAccess::Refuse (session, current);
+	assert (session.GetSendQueueSizeForTesting () == 0 && !DatagramQueueTestAccess::Pending (session));
+	const auto dropped = session.GetNumDroppedNoPath ();
+	assert (dropped == 1);
+	DatagramQueueTestAccess::Refuse (session, current);
+	assert (session.GetNumDroppedNoPath () == dropped);
+	fixture.destination.reset ();
+	assert (!session.SendMsg (std::make_shared<i2p::I2NPMessage> ()));
+	session.RequestUpdatedLeaseSet ();
+	assert (!DatagramQueueTestAccess::Pending (session) && !session.GetSendQueueSizeForTesting ());
+}
+
+void TestRevokedLookupReply ()
+{
+	using namespace i2p::datagram;
+	using namespace i2p::data;
+	auto remote = MakeFixture ();
+	const auto now = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+	auto key = std::make_shared<i2p::crypto::LocalEncryptionKey> (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	key->pub.assign (32, 0x44);
+	auto tunnel = std::make_shared<i2p::tunnel::ZeroHopsInboundTunnel> ();
+	tunnel->SetCreationTime (now);
+	LocalLeaseSet2 record (NETDB_STORE_TYPE_STANDARD_LEASESET2, remote.keys, { key }, { tunnel }, true, now);
+	auto reply = std::make_shared<LeaseSet2> (
+		NETDB_STORE_TYPE_STANDARD_LEASESET2, record.GetBuffer (), record.GetBufferLen ());
+	assert (!reply->IsExpired ());
+	for (const bool independent : { false, true })
+	{
+		auto local = MakeFixture ();
+		auto session = local.destination->GetSession (reply->GetIdentHash ());
+		assert (session);
+		session->Ack ();
+		assert (!DatagramQueueTestAccess::Pending (*session));
+		auto owner = std::make_shared<std::atomic<bool>> (false);
+		DatagramDelivery delivery;
+		delivery.cancellation = owner;
+		assert (session->SendMsg (std::make_shared<i2p::I2NPMessage> (), delivery));
+		auto wait = DatagramQueueTestAccess::Pending (*session);
+		assert (wait);
+		session->RequestUpdatedLeaseSet (delivery);
+		if (independent) session->RequestUpdatedLeaseSet ();
+		owner.reset ();
+		// Revocation after submission also retires the probe. An
+		// independent request can still consume the same reply.
+		DatagramQueueTestAccess::Complete (*session, wait, reply);
+		assert (!DatagramQueueTestAccess::Pending (*session) && !session->GetSendQueueSizeForTesting ());
+		assert (!session->GetNumDroppedNoPath ());
+		assert (session->GetRemoteLeaseSet () == (independent ? reply : nullptr));
+	}
+}
+
+void TestStoppedLookup ()
+{
+	using namespace i2p::datagram;
+	boost::asio::io_context stopped;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto local = std::make_shared<i2p::client::ClientDestination> (stopped, keys, false);
+	i2p::data::IdentHash remote;
+	remote.Fill (0x51);
+	auto session = std::make_shared<DatagramSession> (local, remote);
+	stopped.stop ();
+	// A refused lookup completes synchronously on a stopped context.
+	// No callback should try to reacquire the session's send lock.
+	session->RequestUpdatedLeaseSet ();
+	session->SendMsg (std::make_shared<i2p::I2NPMessage> ());
+	session->FlushSendQueue ();
+	assert (!DatagramQueueTestAccess::Pending (*session));
+	assert (!session->GetSendQueueSizeForTesting () && session->GetNumDroppedNoPath () == 1);
+}
+
+void TestFirstSenderAndRetainedDestination ()
+{
+	using namespace i2p::datagram;
+	auto sender = MakeFixture ();
+	auto recipient = MakeFixture ();
+	const auto peer = sender.owner->GetIdentHash ();
+	auto outbound = sender.destination->GetSession (recipient.owner->GetIdentHash ());
+	auto other = std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (recipient.owner.get (), false);
+	other->SetDestination (recipient.remote);
+	unsigned identities = 0, hashes = 0;
+	auto identityReceiver = recipient.destination->SetReceiver (
+		[&] (const auto & identity, auto, auto, const auto *, auto, const auto *)
+		{
+			assert (identity.GetIdentHash () == peer);
+			++identities;
+		});
+	auto hashReceiver = recipient.destination->SetHashReceiver (
+		[&] (const auto & hash, auto, auto, const auto *, auto, const auto *)
+		{
+			assert (hash == peer);
+			++hashes;
+		});
+	bool mismatch = false;
+	outbound->SetSendObserverForTesting ([&] (const i2p::I2NPMessage & msg)
+		{
+			const auto frame = Decode (msg);
+			assert (frame.valid);
+			recipient.destination->HandleDataMessagePayload (frame.fromPort, frame.toPort, msg.GetPayload () + 4,
+				msg.GetPayloadLength () - 4, frame.protocol, mismatch ? other.get () : nullptr);
+		});
+	const uint8_t payload = 0x55;
+	assert (!recipient.destination->SendDatagram (outbound, &payload, 1, 21, 22));
+	assert (!recipient.destination->SendRawDatagram (outbound, &payload, 1, 21, 22));
+	auto deliver = [&] (DatagramVersion version)
+	{
+		assert (sender.destination->SendDatagram (outbound, &payload, 1, 21, 22, nullptr, version));
+	};
+	deliver (eDatagramV3);
+	assert (!recipient.destination->FindSession (peer));
+	assert (hashes == 1 && !identities && !recipient.destination->GetInfoForRemote (peer));
+	mismatch = true;
+	for (auto version : { eDatagramV1, eDatagramV2, eDatagramV3 }) deliver (version);
+	assert (hashes == 1 && !identities && !recipient.destination->GetInfoForRemote (peer));
+	mismatch = false;
+	deliver (eDatagramV2);
+	auto reply = recipient.destination->FindSession (peer);
+	assert (identities == 1 && reply && reply->GetVersion () == eDatagramV2);
+	assert (!DatagramQueueTestAccess::Pending (*reply));
+	deliver (eDatagramV1);
+	assert (identities == 2 && reply->GetVersion () == eDatagramV2);
+
+	recipient.owner->SetIsIdling (true);
+	assert (recipient.destination->GetSession (peer) == reply && reply->GetVersion () == eDatagramV2);
+	assert (!reply->SendMsg (std::make_shared<i2p::I2NPMessage> ()));
+	assert (!reply->GetSendQueueSizeForTesting ());
+	recipient.owner->SetIsIdling (false);
+	assert (reply->SendMsg (std::make_shared<i2p::I2NPMessage> ()));
+	auto wait = DatagramQueueTestAccess::Pending (*reply);
+	assert (wait && reply->GetSendQueueSizeForTesting () == 1);
+	recipient.destination->Stop ();
+	recipient.destination->Stop ();
+	DatagramQueueTestAccess::Refuse (*reply, wait);
+	assert (!reply->SendMsg (std::make_shared<i2p::I2NPMessage> ()));
+	assert (!recipient.destination->SendDatagram (reply, &payload, 1, 22, 21));
+	assert (!recipient.destination->SendRawDatagram (reply, &payload, 1, 22, 21));
+	assert (!recipient.destination->SendDatagramTo (&payload, 1, peer));
+	assert (!recipient.destination->SendRawDatagramTo (&payload, 1, peer));
+	assert (!DatagramQueueTestAccess::Pending (*reply) && !reply->GetSendQueueSizeForTesting ());
+	assert (!recipient.destination->GetSession (peer));
+	deliver (eDatagramV2);
+	deliver (eDatagramV3);
+	assert (identities == 2 && hashes == 1);
+	outbound->SetSendObserverForTesting (nullptr);
+	assert (identityReceiver.Reset () && hashReceiver.Reset ());
+}
+
+void TestRawPeerRegistration ()
+{
+	using namespace i2p::datagram;
+	auto sender = MakeFixture ();
+	auto recipient = MakeFixture ();
+	const auto peer = sender.owner->GetIdentHash ();
+	auto ratchet = std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (recipient.owner.get (), false);
+	i2p::garlic::ECIESX25519AEADRatchetSession * from = nullptr;
+	auto outbound = sender.destination->GetSession (recipient.owner->GetIdentHash ());
+	outbound->SetSendObserverForTesting ([&] (const i2p::I2NPMessage & msg)
+		{
+			const auto frame = Decode (msg);
+			assert (frame.valid);
+			recipient.destination->HandleDataMessagePayload (frame.fromPort, frame.toPort, msg.GetPayload () + 4,
+				msg.GetPayloadLength () - 4, frame.protocol, from);
+		});
+	// Deliberately put a different hash in the payload. It has no
+	// authority to create a sender association or an outbound session.
+	auto deliver = [&] (uint16_t port, uint8_t protocol)
+	{
+		assert (sender.destination->SendRawDatagram (
+			outbound, recipient.remote.data (), recipient.remote.len, 21, port, protocol));
+	};
+	unsigned known = 0, unknown = 0, legacy = 0;
+	auto identity = [] (const auto &, auto, auto, const auto *, auto, const auto *) { assert (false); };
+	auto raw = [&] (uint8_t, uint16_t, uint16_t, const uint8_t *, size_t) { ++legacy; };
+	std::vector<uint8_t> protocols;
+	auto registrations = recipient.destination->ClaimTunnelReceiversWithPeer (
+		[&] (const i2p::data::IdentityEx & source, uint8_t protocol, uint16_t src, uint16_t dst, const uint8_t * buf,
+			size_t len, const auto *)
+		{
+			assert (source.GetIdentHash () == peer && src == 21 && dst == 22);
+			assert (len == 1 && *buf == 0x37);
+			protocols.push_back (protocol);
+		},
+		[&] (const i2p::data::IdentHash * source, uint8_t protocol, uint16_t src, uint16_t dst, const uint8_t * buf,
+			size_t len)
+		{
+			assert (src == 21 && dst == 22 && (protocol == DATAGRAM_RAW_PROTOCOL || protocol == 33));
+			assert (len == recipient.remote.len && i2p::data::IdentHash (buf) == recipient.remote);
+			if (source)
+			{
+				assert (*source == peer);
+				++known;
+			}
+			else
+				++unknown;
+		}, 22);
+	assert (registrations.first && registrations.second);
+	bool refused = false;
+	try
+	{
+		recipient.destination->ClaimTunnelReceivers (identity, raw, 22);
+	}
+	catch (const std::logic_error &)
+	{
+		refused = true;
+	}
+	assert (refused);
+	deliver (23, DATAGRAM_RAW_PROTOCOL);
+	deliver (22, DATAGRAM_RAW_PROTOCOL);
+	from = ratchet.get ();
+	deliver (22, DATAGRAM_RAW_PROTOCOL);
+	ratchet->SetDestination (peer);
+	deliver (22, DATAGRAM_RAW_PROTOCOL);
+	deliver (22, 33);
+	assert (unknown == 2 && known == 2 && !legacy);
+	assert (!recipient.destination->FindSession (peer));
+	from = nullptr;
+	const uint8_t payload = 0x37;
+	for (auto version : { eDatagramV2, eDatagramV1 })
+		assert (sender.destination->SendDatagram (outbound, &payload, 1, 21, 22, nullptr, version));
+	assert (protocols.size () == 2 && protocols[0] == i2p::client::PROTOCOL_TYPE_DATAGRAM2
+		&& protocols[1] == i2p::client::PROTOCOL_TYPE_DATAGRAM);
+
+	auto hash = [] (const auto &, auto, auto, const auto *, auto, const auto *) { assert (false); };
+	assert (!recipient.destination->SetReceiver (identity, 22));
+	assert (!recipient.destination->SetReceiver (identity, 22, i2p::client::PROTOCOL_TYPE_DATAGRAM));
+	assert (!recipient.destination->SetReceiver (identity, 22, i2p::client::PROTOCOL_TYPE_DATAGRAM2));
+	assert (!recipient.destination->SetRawReceiver (raw, 22));
+	assert (!recipient.destination->SetRawReceiver (raw, 22, DATAGRAM_RAW_PROTOCOL));
+	assert (!recipient.destination->SetHashReceiver (hash, 22));
+	assert (!recipient.destination->SetHashReceiver (hash, 22, i2p::client::PROTOCOL_TYPE_DATAGRAM3));
+	auto elsewhere = recipient.destination->SetRawReceiver (raw, 23, DATAGRAM_RAW_PROTOCOL);
+	assert (elsewhere && elsewhere.Reset ());
+	unsigned hashes = 0;
+	auto wildcard = recipient.destination->SetHashReceiver (
+		[&] (const auto &, auto, auto, const auto *, auto, const auto *) { ++hashes; }, 0,
+		i2p::client::PROTOCOL_TYPE_DATAGRAM3);
+	assert (wildcard);
+	assert (sender.destination->SendDatagram (outbound, &payload, 1, 21, 22, nullptr, eDatagramV3));
+	assert (!hashes && protocols.size () == 2);
+	assert (sender.destination->SendDatagram (outbound, &payload, 1, 21, 23, nullptr, eDatagramV3));
+	assert (hashes == 1 && wildcard.Reset ());
+	assert (registrations.first.Reset ());
+	assert (!recipient.destination->SetReceiver (identity, 22));
+	assert (!recipient.destination->SetHashReceiver (hash, 22));
+	assert (registrations.second.Reset ());
+	auto replacement = recipient.destination->SetRawReceiver (raw, 22);
+	assert (replacement);
+	deliver (22, DATAGRAM_RAW_PROTOCOL);
+	assert (legacy == 1 && known == 2);
+	assert (replacement.Reset ());
+	auto checkConflict = [&] (DatagramDestination::ReceiverRegistration existing)
+	{
+		assert (existing);
+		bool conflict = false;
+		try
+		{
+			recipient.destination->ClaimTunnelReceivers (identity, raw, 22);
+		}
+		catch (const std::logic_error &)
+		{
+			conflict = true;
+		}
+		assert (conflict && existing.Reset ());
+	};
+	checkConflict (recipient.destination->SetReceiver (identity, 22, i2p::client::PROTOCOL_TYPE_DATAGRAM));
+	checkConflict (recipient.destination->SetRawReceiver (raw, 22, DATAGRAM_RAW_PROTOCOL));
+	checkConflict (recipient.destination->SetReceiver (identity, 22, i2p::client::PROTOCOL_TYPE_DATAGRAM2));
+	checkConflict (recipient.destination->SetHashReceiver (hash, 22, i2p::client::PROTOCOL_TYPE_DATAGRAM3));
+	auto older = recipient.destination->ClaimTunnelReceivers (identity, raw, 22);
+	deliver (22, DATAGRAM_RAW_PROTOCOL);
+	assert (legacy == 2 && older.second.Reset ());
+	assert (!recipient.destination->SetRawReceiver (raw, 22));
+	assert (older.first.Reset ());
+	deliver (22, DATAGRAM_RAW_PROTOCOL);
+	assert (legacy == 2 && unknown == 2 && known == 2);
+	// A protocol wildcard for one SAM listen port must never
+	// become a destination-wide fallback or replace another owner.
+	auto scoped = recipient.destination->ClaimRawReceiver (raw, 22, 0);
+	assert (scoped && !recipient.destination->ClaimRawReceiver (raw, 22, 0));
+	assert (!recipient.destination->SetRawReceiver (raw, 22, 0));
+	deliver (23, DATAGRAM_RAW_PROTOCOL);
+	deliver (22, DATAGRAM_RAW_PROTOCOL);
+	assert (legacy == 3);
+	auto specific = recipient.destination->ClaimRawReceiver (
+		[&] (auto...) { ++known; }, 22, 33);
+	assert (specific);
+	deliver (22, 33);
+	assert (legacy == 3 && known == 3);
+	assert (specific.Reset () && scoped.Reset ());
+	const auto v1 = i2p::client::PROTOCOL_TYPE_DATAGRAM;
+	const auto v3 = i2p::client::PROTOCOL_TYPE_DATAGRAM3;
+	auto signedListener = recipient.destination->ClaimReceiver (identity, 22, v1);
+	auto hashListener = recipient.destination->ClaimHashReceiver (hash, 22, v3);
+	assert (signedListener && hashListener);
+	assert (!recipient.destination->SetReceiver (identity, 22, v1));
+	assert (!recipient.destination->SetHashReceiver (hash, 22, v3));
+	assert (!recipient.destination->ClaimReceiver (identity, 22, 0));
+	assert (signedListener.Reset () && hashListener.Reset ());
+	auto allVersions = recipient.destination->ClaimReceiver (identity, 22, 0);
+	assert (allVersions && !recipient.destination->ClaimReceiver (identity, 22, v1));
+	assert (!recipient.destination->SetReceiver (identity, 22, v1) && allVersions.Reset ());
+	// The historical replaceable fallback can yield to an explicit
+	// wildcard without losing its own port registration.
+	auto local = recipient.destination->SetRawReceiver (raw, 22);
+	auto global = recipient.destination->ClaimRawReceiver ([&] (auto...) { ++known; }, 0, 0);
+	assert (local && global);
+	deliver (22, DATAGRAM_RAW_PROTOCOL);
+	deliver (23, DATAGRAM_RAW_PROTOCOL);
+	assert (legacy == 4 && known == 4);
+	assert (global.Reset () && local.Reset ());
+	outbound->SetSendObserverForTesting (nullptr);
 }
 
 void TestVersionHelpers ()
@@ -410,6 +821,11 @@ int main ()
 	TestEmptyAndMissingPayload ();
 	TestSessionVersionSwitch ();
 	TestStopClearsSendQueue ();
+	TestLookupRetirement ();
+	TestRevokedLookupReply ();
+	TestStoppedLookup ();
+	TestFirstSenderAndRetainedDestination ();
+	TestRawPeerRegistration ();
 	TestLargeQueueAccounting ();
 	TestDeliveryQueue ();
 	TestVersionHelpers ();

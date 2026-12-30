@@ -196,19 +196,32 @@ void TestLookupReplyAuthority ()
 	Requests requests;
 	const auto resolver = MakeDestinationKeys ().GetPublic ()->GetIdentHash ();
 	const auto stranger = MakeDestinationKeys ().GetPublic ()->GetIdentHash ();
-	assert (requests.Insert (42, "Host.Domain.I2P", resolver, 100));
-	// A valid signature from a different destination does not authorize
-	// this
-	// nonce and must leave the real request available to its resolver.
+	i2p::datagram::DatagramDelivery delivery;
+	assert (requests.Insert (42, "Host.Domain.I2P", resolver, 100, &delivery.cancellation.emplace ()));
+	assert (!delivery.Expired ());
+	// A different authenticated sender cannot consume this nonce.
 	assert (!requests.Take (42, stranger, 100));
 	assert (!requests.Take (43, resolver, 100));
 	assert (!requests.Insert (42, "other.domain.i2p", resolver, 100));
 	assert (!requests.Insert (43, "HOST.DOMAIN.I2P", resolver, 100));
+	auto checking = delivery.cancellation->lock ();
+	assert (checking && !delivery.Expired ());
 	auto name = requests.Take (42, resolver, 101);
-	assert (name && *name == "host.domain.i2p");
+	assert (name && *name == "host.domain.i2p" && delivery.Expired ());
 	assert (!requests.Take (42, resolver, 101)); // replay
-	assert (requests.Insert (42, "host.domain.i2p", resolver, 101));
+	i2p::datagram::DatagramDelivery next;
+	assert (requests.Insert (42, "host.domain.i2p", resolver, 101, &next.cancellation.emplace ()));
+	requests.Cancel (42, *delivery.cancellation);
+	assert (!next.Expired ());
+	checking = next.cancellation->lock ();
+	assert (checking);
+	requests.Cancel (42, *next.cancellation);
+	assert (next.Expired ());
+	assert (requests.Insert (42, "host.domain.i2p", resolver, 101, &next.cancellation.emplace ()));
+	checking = next.cancellation->lock ();
+	assert (checking);
 	requests.Clear ();
+	assert (next.Expired ());
 	assert (!requests.Take (42, resolver, 101)); // stopped lookup service
 }
 
@@ -232,8 +245,12 @@ void TestLookupBoundsAndExpiry ()
 	assert (!requests.Take (1, resolver, 100 + Requests::TIMEOUT_SECONDS));
 	assert (requests.Insert (1000, "new.domain.i2p", resolver, 100 + Requests::TIMEOUT_SECONDS));
 	assert (requests.Take (1000, resolver, 100 + Requests::TIMEOUT_SECONDS));
-	assert (requests.Insert (1001, "reset.domain.i2p", resolver, 500));
+	i2p::datagram::DatagramDelivery delivery;
+	assert (requests.Insert (1001, "reset.domain.i2p", resolver, 500, &delivery.cancellation.emplace ()));
+	auto checking = delivery.cancellation->lock ();
+	assert (checking && !delivery.Expired ());
 	assert (!requests.Take (1001, resolver, 499)); // clock reset fails closed
+	assert (delivery.Expired ());
 }
 } // namespace
 

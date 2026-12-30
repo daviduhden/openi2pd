@@ -14,6 +14,7 @@
  *
  */
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdint>
@@ -22,6 +23,7 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <stop_token>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -33,22 +35,61 @@
 #include "LeaseAccess.h"
 #include "Crypto.h"
 #include "Destination.h"
+#include "Datagram.h"
 #include "I2NPProtocol.h"
 #include "I2PEndian.h"
 #include "Identity.h"
 #include "LeaseSet.h"
+#include "LeaseSetRefresh.h"
 #include "NetDb.hpp"
 #include "SecureBytes.h"
+#include "Streaming.h"
 #include "Timestamp.h"
+#include "Tunnel.h"
+#include "TunnelPool.h"
 
-// The local io_context below is never run and no socket, thread or
-// remote peer is created. Responses are delivered directly through the
-// friend access to pin the type-5 store branch and its cache fallback.
+// The rollover test drains only a local executor and seeds requests
+// before dispatch. No socket, thread or remote peer is needed.
+namespace i2p::tunnel
+{
+struct TunnelPoolTestAccess
+{
+	static void AddOutbound (TunnelPool & pool)
+	{
+		auto tunnel = std::make_shared<ZeroHopsOutboundTunnel> ();
+		tunnel->SetState (eTunnelStateEstablished);
+		std::lock_guard lock (pool.m_OutboundTunnelsMutex);
+		pool.m_OutboundTunnels.insert (std::move (tunnel));
+	}
+};
+}
 
 namespace i2p::data
 {
+struct NetDbLifecycleTestAccess
+{
+	static void SetLeaseSetCap (NetDb & db, size_t cap)
+	{
+		std::lock_guard lock (db.m_LeaseSetsMutex);
+		db.m_LeaseSetCapOverride = cap;
+	}
+	static std::shared_ptr<LeaseSet> Answer (const NetDb & db, const IdentHash & key)
+	{
+		return db.FindAnswerableLeaseSetForLookup (key, i2p::util::GetMillisecondsSinceEpoch ());
+	}
+};
+
 struct LeaseSet2TestAccess
 {
+	// Model a previously authenticated publication after suspension
+	// without moving the system clock or accepting stale wire input.
+	static void Suspend (LeaseSet2 & entry, uint32_t published, const IdentHash & store)
+	{
+		assert (entry.HasEncryptedOuter () && !store.IsZero ());
+		entry.m_PublishedTimestamp = published;
+		entry.m_StoreHash = store;
+		entry.ExpireLease ();
+	}
 	static size_t ExtractClientAuthData (const LeaseSet2 & leaseSet, const uint8_t * buf, size_t len,
 		const uint8_t * secret, const uint8_t * subcredential, uint8_t * authCookie)
 	{
@@ -62,38 +103,162 @@ namespace i2p::client
 {
 struct LeaseSetLookupTestAccess
 {
+	static void Prepare (LeaseSetDestination & destination)
+	{
+		destination.StartPublishing ();
+		const std::array<uint8_t, 256> encryptionKey { };
+		auto local = std::make_shared<data::LocalLeaseSet> (destination.GetIdentity (), encryptionKey.data (),
+			std::vector<std::shared_ptr<tunnel::InboundTunnel>> { });
+		local->SetExpirationTime (util::GetMillisecondsSinceEpoch () + 300000);
+		destination.SetLeaseSet (std::move (local));
+		tunnel::TunnelPoolTestAccess::AddOutbound (*destination.GetTunnelPool ());
+		assert (destination.IsReady ());
+	}
+	static void Restart (LeaseSetDestination & destination)
+	{
+		destination.StopPublishing ();
+		destination.StartPublishing ();
+	}
+	static LeaseSetDestination::BlindedLookup At (LeaseSetDestination & destination,
+		std::shared_ptr<const data::BlindedPublicKey> key, uint64_t requestedAt)
+	{
+		return { destination, std::move (key), destination.ReplyKeyGeneration (), requestedAt };
+	}
 	static void QueueWithoutTunnels (
 		LeaseSetDestination & destination, std::shared_ptr<const data::BlindedPublicKey> blinded, SecureBytes && key)
 	{
-		const auto hash = blinded->GetStoreHash ();
-		assert (!destination.RequestDestinationForSend (hash, { }, std::move (blinded), std::move (key)));
+		const auto lookup = destination.PrepareBlindedLookup (std::move (blinded));
+		assert (!destination.RequestDestinationForSend (lookup.StoreHash (), { }, &lookup, std::move (key)));
 	}
 	static void RetireRequest (boost::asio::io_context & service, SecureBytes && key)
 	{
-		LeaseSetDestination::LeaseSetRequest request (service);
+		LeaseSetDestination::LeaseSetRequest request (service, nullptr);
 		request.authSecret.swap (key);
+	}
+	static void CompleteRequest (LeaseSetDestination & destination,
+		std::shared_ptr<const data::BlindedPublicKey> blinded, SecureBytes && key)
+	{
+		LeaseSetDestination::LeaseSetRequest request (destination.GetService (), nullptr);
+		request.blinded = destination.PrepareBlindedLookup (std::move (blinded));
+		request.authSecret.swap (key);
+		bool called = false;
+		request.requestComplete.push_back ({ [&] (auto reply)
+			{
+				assert (!reply && !request.blinded && request.authSecret.empty ());
+				called = true;
+			}, { }, { } });
+		request.Complete (nullptr);
+		assert (called);
 	}
 	static void Deliver (LeaseSetDestination & destination, const std::vector<uint8_t> & payload)
 	{
 		destination.HandleDatabaseStoreMessage (payload.data (), payload.size (), nullptr);
 	}
 	static bool AddPending (LeaseSetDestination & destination, const data::IdentHash & key,
-		std::shared_ptr<const data::BlindedPublicKey> blinded,
+		std::shared_ptr<const data::BlindedPublicKey> blinded, uint32_t requestedAt,
+		std::function<void (std::shared_ptr<data::LeaseSet>)> complete, std::stop_token cancel = { },
+		std::span<const uint8_t> supplied = { })
+	{
+		destination.StartPublishing ();
+		assert (destination.ReplyKeyGeneration ());
+		auto request = std::make_shared<LeaseSetDestination::LeaseSetRequest> (
+			destination.GetService (), destination.ReplyKeyGeneration ());
+		request->blinded = At (destination, std::move (blinded), requestedAt);
+		assert (request->blinded->StoreHash () == key);
+		if (!supplied.empty ()) request->authSecret.assign (supplied.data (), supplied.size ());
+		request->requestTime = util::GetMonotonicMilliseconds ();
+		if (complete) request->requestComplete.push_back ({ std::move (complete), { }, { }, std::move (cancel) });
+		return destination.m_LeaseSetRequests.emplace (key, request).second;
+	}
+	static void AddPublicPrefetch (LeaseSetDestination & destination, const data::IdentHash & peer)
+	{
+		auto request = std::make_shared<LeaseSetDestination::LeaseSetRequest> (
+			destination.GetService (), destination.ReplyKeyGeneration ());
+		request->requestTime = util::GetMonotonicMilliseconds ();
+		request->background = true;
+		assert (destination.m_LeaseSetRequests.emplace (peer, std::move (request)).second);
+	}
+	static size_t Waiters (const LeaseSetDestination & destination, const data::IdentHash & key)
+	{
+		return destination.m_LeaseSetRequests.at (key)->requestComplete.size ();
+	}
+	static void Join (LeaseSetDestination & destination, const LeaseSetDestination::BlindedLookup & lookup,
 		std::function<void (std::shared_ptr<data::LeaseSet>)> complete)
 	{
-		auto request = std::make_shared<LeaseSetDestination::LeaseSetRequest> (destination.GetService ());
-		request->requestedBlindedKey = std::move (blinded);
-		request->requestComplete.push_back ({ std::move (complete), { }, { } });
-		return destination.m_LeaseSetRequests.emplace (key, request).second;
+		destination.RequestLeaseSet (lookup.StoreHash (), destination.ReplyKeyGeneration (), std::move (complete), &lookup);
 	}
 	static bool HasPending (const LeaseSetDestination & destination, const data::IdentHash & key)
 	{
 		return destination.m_LeaseSetRequests.find (key) != destination.m_LeaseSetRequests.end ();
 	}
+	static auto FindBlinded (LeaseSetDestination & destination, const data::IdentHash & key,
+		const data::LeaseSet * previous = nullptr, bool requireAuth = false)
+	{
+		return destination.FindBlindedLeaseSet (key, true, requireAuth, previous);
+	}
+	static auto FindAuthorized (LeaseSetDestination & destination, const LeaseSetDestination::BlindedLookup & lookup,
+		std::span<const uint8_t> supplied, const data::LeaseSet * previous = nullptr)
+	{
+		return destination.FindBlindedLeaseSet (lookup, supplied, previous);
+	}
 	static void SetRemoteLeaseSetCap (LeaseSetDestination & destination, size_t cap)
 	{
 		std::lock_guard lock (destination.m_RemoteLeaseSetsMutex);
 		destination.m_RemoteLeaseSetCapOverride = cap;
+	}
+};
+}
+
+namespace i2p::datagram
+{
+struct DatagramQueueTestAccess
+{
+	static void CompleteRenewal (DatagramSession & session, const std::shared_ptr<data::LeaseSet> & reply,
+		const data::BlindedRenewal & receipt)
+	{
+		session.RequestUpdatedLeaseSet ();
+		const auto wait = session.m_RequestingLS;
+		assert (wait && wait->explicitRefresh);
+		session.HandleLeaseSetUpdated (wait, reply, &receipt);
+		assert (!session.m_RequestingLS);
+	}
+};
+}
+
+namespace i2p::stream
+{
+struct StreamPacketOwnershipTestAccess
+{
+	static bool HasAuthorizedRoute (Stream & stream)
+	{
+		const bool usable = stream.HasCurrentRemoteLeaseSet ();
+		// Revocation clears delivery authority, never the constraint on
+		// subsequent blinded lookups.
+		assert (stream.m_RequireBlinded && stream.m_RemoteLeaseSet);
+		if (!usable) assert (!stream.m_RoutingSession && !stream.m_CurrentRemoteLease);
+		return usable;
+	}
+
+	static bool Reattach (Stream & stream, const std::shared_ptr<data::LeaseSet> & reply)
+	{
+		return stream.InstallRemoteLeaseSet (reply);
+	}
+
+	static void CompleteRenewal (Stream & stream, const std::shared_ptr<data::LeaseSet> & reply,
+		const data::BlindedRenewal & receipt)
+	{
+		const auto previous = stream.GetRemoteLeaseSet ();
+		assert (previous && previous->IsExpired () && stream.m_RequireBlinded);
+		assert (!stream.InstallRemoteLeaseSet (reply));
+		stream.SetStatusForTesting (eStreamStatusOpen);
+		stream.m_IsSendTime = false;
+		stream.m_IsRequestingLeaseSet = true;
+		const auto generation = ++stream.m_LeaseSetRequestGeneration;
+		stream.HandleRemoteLeaseSet (generation - 1, reply, &receipt);
+		assert (stream.m_IsRequestingLeaseSet && stream.GetRemoteLeaseSet () == previous);
+		stream.HandleRemoteLeaseSet (generation, reply, &receipt);
+		assert (!stream.m_IsRequestingLeaseSet && stream.GetRemoteLeaseSet () == reply && stream.IsOpen ());
+		stream.Terminate (false);
 	}
 };
 }
@@ -130,8 +295,25 @@ void AppendSignature (std::vector<uint8_t> & buffer, const PrivateKeys & keys)
 {
 	std::vector<uint8_t> signature (keys.GetSignatureLen ());
 	assert (!signature.empty ());
-	keys.Sign (buffer.data (), static_cast<int> (buffer.size ()), signature.data ());
+	assert (keys.Sign (buffer.data (), static_cast<int> (buffer.size ()), signature.data ()));
 	buffer.insert (buffer.end (), signature.begin (), signature.end ());
+}
+
+std::vector<uint8_t> BuildLeaseSet1 (const PrivateKeys & keys, uint64_t leaseEnd)
+{
+	std::vector<uint8_t> buffer;
+	AppendIdentity (buffer, keys);
+	buffer.resize (buffer.size () + 256 + keys.GetPublic ()->GetSigningPublicKeyLen (), 0);
+	buffer.push_back (1);
+	buffer.resize (buffer.size () + 32, 0x11);
+	AppendBe32 (buffer, 0x01020304);
+	std::array<uint8_t, 8> end { };
+	htobe64buf (end.data (), leaseEnd);
+	buffer.insert (buffer.end (), end.begin (), end.end ());
+	AppendSignature (buffer, keys);
+	// Only the database store header carries the type for LS1.
+	buffer.insert (buffer.begin (), NETDB_STORE_TYPE_LEASESET);
+	return buffer;
 }
 
 // The returned vector starts with the NetDb store type, which is
@@ -159,7 +341,7 @@ std::vector<uint8_t> BuildStandardLeaseSet2 (
 	return buffer;
 }
 
-// Seals an already signed inner inner LS2 like LocalEncryptedLeaseSet2,
+// Seals an already signed inner LS2 like LocalEncryptedLeaseSet2,
 // with optional blinding secret and PSK per-client auth, and an explicit
 // published timestamp so replay order is deterministic.
 std::vector<uint8_t> SealEncryptedLeaseSet2 (const PrivateKeys & keys, const std::vector<uint8_t> & inner,
@@ -310,20 +492,59 @@ void TestOuterTimestampSurvivesBothParses ()
 	// verified.
 	auto tampered = olderBuffer;
 	tampered[tampered.size () - 65] ^= 0x01; // last ciphertext byte, before the signature
-	assert (!ParseOuterEncrypted (tampered)->IsValid ());
+	auto rejected = ParseOuterEncrypted (tampered);
+	char date[9] { };
+	i2p::util::GetDateString (now - 120, date);
+	BlindedPublicKey signingKey (keys.GetPublic ());
+	const auto storeHash = signingKey.GetStoreHash (date);
+	assert (olderOuter->IsStoreKey (storeHash));
+	assert (!rejected->IsValid () && rejected->IsExpired () && !rejected->IsStoreKey (storeHash));
+	assert (!olderOuter->MakeInnerSnapshot () && !rejected->MakeInnerSnapshot ());
+	// All readers enforce the encrypted outer window. Valid inner bytes
+	// cannot rescue an expired, old or far-future signed outer header.
+	for (const auto & bad : { SealEncryptedLeaseSet2 (keys, inner, now - 120, 10),
+			 SealEncryptedLeaseSet2 (keys, inner, now - 660, 900),
+			 SealEncryptedLeaseSet2 (keys, inner, now, 1200) })
+	{
+		assert (!ParseOuterEncrypted (bad)->IsValid ());
+		auto key = std::make_shared<BlindedPublicKey> (keys.GetPublic ());
+		LeaseSet2 client (bad.data () + 1, bad.size () - 1, key);
+		assert (!client.IsValid () && client.GetNonExpiredLeases ().empty ());
+	}
 
 	// A client decrypts the inner layer. The inner header must not replace
 	// the outer timestamp, and the signed outer expiry stays
 	// authoritative.
 	auto blindedKey = std::make_shared<BlindedPublicKey> (keys.GetPublic ());
 	LeaseSet2 olderDecrypted (olderBuffer.data () + 1, olderBuffer.size () - 1, blindedKey, nullptr, nullptr);
+	assert (olderDecrypted.HasEncryptedOuter () && !olderDecrypted.RequiresClientAuth ());
+	assert (!olderDecrypted.IsPublishedEncrypted ());
+	assert (i2p::client::NeedsBlindedRefresh (&olderDecrypted, keys.GetPublic ()->GetIdentHash ()));
+	assert (i2p::client::NeedsBlindedRefresh (&olderDecrypted, storeHash));
 	// Java reads the authenticated inner structure from a stream.
 	// Padding inside the outer signature does not change its identity.
 	auto padded = inner;
 	padded.resize (padded.size () + 16, 0);
 	auto paddedBuffer = SealEncryptedLeaseSet2 (keys, padded, now - 60, 900);
+	// Observe the no-auth layer buffers after cleansing on success
+	// and when a verified inner signature names the wrong destination.
+	static size_t layerSize = 0;
+	static bool innerCleared = false, outerCleared = false;
+	layerSize = padded.size ();
+	i2p::SecureBytes::SetWipeObserverForTest (
+		[] (const uint8_t * bytes, size_t capacity) noexcept
+		{
+			if (capacity != layerSize && capacity != layerSize + 33) return;
+			for (size_t i = 0; i < capacity; ++i) assert (bytes[i] == 0);
+			if (capacity == layerSize)
+				innerCleared = true;
+			else
+				outerCleared = true; // layer flags and inner salt
+		});
 	LeaseSet2 paddedDecrypted (paddedBuffer.data () + 1, paddedBuffer.size () - 1, blindedKey);
+	assert (innerCleared && outerCleared);
 	assert (paddedDecrypted.IsValid () && paddedDecrypted.GetBufferLen () == inner.size () - 1);
+	assert (!std::memcmp (paddedDecrypted.GetBuffer (), inner.data () + 1, inner.size () - 1));
 
 	// Two valid signatures from different destination signing keys
 	// do not identify the destination named by the blinded key.
@@ -332,8 +553,13 @@ void TestOuterTimestampSurvivesBothParses ()
 	auto unrelated = BuildStandardLeaseSet2 (other, now - 300, 1200, now + 600);
 	auto unrelatedBuffer = SealEncryptedLeaseSet2 (keys, unrelated, now - 60, 900);
 	assert (ParseOuterEncrypted (unrelatedBuffer)->IsValid ());
+	layerSize = unrelated.size ();
+	innerCleared = outerCleared = false;
 	LeaseSet2 unrelatedDecrypted (unrelatedBuffer.data () + 1, unrelatedBuffer.size () - 1, blindedKey);
-	assert (!unrelatedDecrypted.IsValid ());
+	i2p::SecureBytes::SetWipeObserverForTest (nullptr);
+	assert (innerCleared && outerCleared);
+	assert (!unrelatedDecrypted.IsValid () && unrelatedDecrypted.IsEmpty () && !unrelatedDecrypted.GetIdentity ());
+	assert (!unrelatedDecrypted.GetBufferLen () && !unrelatedDecrypted.GetExpirationTime ());
 	LeaseAccess access;
 	assert (!access.Prepare (""));
 	assert (access.Claim ("session").empty ());
@@ -395,6 +621,27 @@ void TestOuterTimestampSurvivesBothParses ()
 	assert (olderDecrypted.GetExpirationTime () == static_cast<uint64_t> (now + 780) * 1000);
 	assert (newerDecrypted.GetExpirationTime () == static_cast<uint64_t> (now + 840) * 1000);
 	assert (olderDecrypted.GetNonExpiredLeases ().size () == 1);
+	auto cachedRoute = *olderDecrypted.GetNonExpiredLeases ().front ();
+	assert (olderDecrypted.ContainsLease (cachedRoute));
+	++cachedRoute.endDate;
+	assert (!olderDecrypted.ContainsLease (cachedRoute));
+	--cachedRoute.endDate;
+	++cachedRoute.tunnelID;
+	assert (!olderDecrypted.ContainsLease (cachedRoute));
+	--cachedRoute.tunnelID;
+	cachedRoute.tunnelGateway.Fill (0x19);
+	assert (!olderDecrypted.ContainsLease (cachedRoute));
+	assert (newerOuter->IsFresherThan (*olderOuter));
+	assert (!olderOuter->IsFresherThan (*newerOuter));
+	assert (!newerOuter->IsFresherThan (*newerOuter));
+	// The separate local entry uses its own destination and publication
+	// time. Re-parsing must preserve the shorter outer expiration.
+	const auto copy = olderDecrypted.MakeInnerSnapshot ();
+	assert (copy && copy->IsStoreKey (local) && !copy->IsStoreKey (storeHash));
+	assert (copy->GetPublishedTimestamp () == now - 300);
+	assert (copy->GetExpirationTime () == olderDecrypted.GetExpirationTime ());
+	assert (!copy->MakeInnerSnapshot ());
+	assert (!IsLeaseSetCurrentForNetDb (*copy, olderDecrypted.GetExpirationTime () + LEASESET2_CLOCK_FUDGE));
 }
 
 void TestOlderReplyDoesNotReplaceNewer ()
@@ -533,7 +780,10 @@ void TestDecryptedLeaseSetKeepsOuterLayout ()
 {
 	auto keys = PrivateKeys::CreateRandomKeys (
 		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
-	auto now = static_cast<uint32_t> (i2p::util::GetMillisecondsSinceEpoch () / 1000);
+	// Update requires the same store key. Keep both publications on
+	// yesterday's UTC date if the fixture starts just after midnight.
+	const auto wall = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+	const auto now = wall % 86400 < 120 ? wall - wall % 86400 : wall;
 	auto inner = BuildStandardLeaseSet2 (keys, now - 300, 1200, now + 600);
 	auto olderBuffer = SealEncryptedLeaseSet2 (keys, inner, now - 120, 900);
 	auto newerBuffer = SealEncryptedLeaseSet2 (keys, inner, now - 60, 900);
@@ -575,6 +825,11 @@ void TestDecryptedLeaseSetKeepsOuterLayout ()
 	assert (decrypted.GetPublishedTimestamp () == now - 60);
 	assert (decrypted.GetBufferLen () == outerBytes.size ());
 	assert (!memcmp (decrypted.GetBuffer (), outerBytes.data (), outerBytes.size ()));
+	auto farFuture = SealEncryptedLeaseSet2 (keys, inner, now, 1200);
+	decrypted.Update (farFuture.data () + 1, farFuture.size () - 1, nullptr, true);
+	assert (decrypted.IsValid () && decrypted.GetPublishedTimestamp () == now - 60);
+	assert (decrypted.GetBufferLen () == outerBytes.size ());
+	assert (!memcmp (decrypted.GetBuffer (), outerBytes.data (), outerBytes.size ()));
 }
 
 std::array<uint8_t, 32> MakePsk (uint8_t seed)
@@ -594,7 +849,7 @@ IdentHash CurrentStoreHash (const PrivateKeys & keys, bool clientAuth, std::stri
 }
 
 bool AddBlindingCacheEntry (NetDb & db, const PrivateKeys & keys, std::string_view secret, uint8_t authType,
-	const std::array<uint8_t, 32> * authKey)
+	const std::array<uint8_t, 32> * authKey, std::shared_ptr<const IdentityEx> destination = nullptr)
 {
 	auto identity = keys.GetPublic ();
 	assert (identity && identity->IsValid ());
@@ -604,7 +859,7 @@ bool AddBlindingCacheEntry (NetDb & db, const PrivateKeys & keys, std::string_vi
 	update.unblindedKey.type = identity->GetSigningKeyType ();
 	memcpy (update.unblindedKey.publicKey.data (), signingKey, 32);
 	update.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
-	update.destination = identity;
+	update.destination = destination ? std::move (destination) : identity;
 	if (!secret.empty ()) update.secret.assign (secret);
 	update.secretRequired = !secret.empty ();
 	update.authType = authType;
@@ -667,10 +922,15 @@ void TestLookupAuthKeyRetirement ()
 		LeaseSetLookupTestAccess::RetireRequest (service, std::move (key));
 		assert (key.empty () && !observed);
 
-		// Without tunnels the handler queues a failure. Destroy
-		// the service without dispatching it.
 		auto destination = std::make_shared<TestLeaseSetDestination> (service, keys);
 		auto blinded = std::make_shared<BlindedPublicKey> (keys.GetPublic (), true);
+		key.assign (psk.data (), psk.size ());
+		observed = key.data ();
+		LeaseSetLookupTestAccess::CompleteRequest (*destination, blinded, std::move (key));
+		assert (key.empty () && !observed);
+
+		// Without tunnels the handler queues a failure. Destroy
+		// the service without dispatching it.
 		key.assign (psk.data (), psk.size ());
 		observed = key.data ();
 		LeaseSetLookupTestAccess::QueueWithoutTunnels (*destination, blinded, std::move (key));
@@ -678,6 +938,474 @@ void TestLookupAuthKeyRetirement ()
 	}
 	assert (!observed);
 	i2p::SecureBytes::SetWipeObserverForTest (nullptr);
+}
+
+void TestBlindedCredentialRotation ()
+{
+	using namespace i2p::client;
+	using Access = LeaseSetLookupTestAccess;
+	netdb.ClearBlindingInfos ();
+	auto local = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto peer = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	const auto identity = peer.GetPublic ()->GetIdentHash ();
+	const auto first = MakePsk (0x4a), replacement = MakePsk (0x52);
+	const auto now = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+	const auto target = std::make_shared<BlindedPublicKey> (peer.GetPublic (), true);
+	const auto store = CurrentStoreHash (peer, true, { }, now);
+	const auto inner = BuildStandardLeaseSet2 (peer, now, 600, now + 300);
+	const auto outer = SealEncryptedLeaseSet2 (peer, inner, now, 600, { }, first.data ());
+	const auto payload = MakeDatabaseStorePayload (store, NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, outer);
+	boost::asio::io_context service;
+	auto work = boost::asio::make_work_guard (service);
+	auto destination = std::make_shared<TestLeaseSetDestination> (service, local);
+	Access::Prepare (*destination);
+	assert (AddBlindingCacheEntry (netdb, peer, { }, BLIND_CACHE_AUTH_PSK, &first));
+	const auto lookup = Access::At (*destination, target, now);
+	std::shared_ptr<LeaseSet> answer;
+	assert (Access::AddPending (*destination, store, target, now,
+		[&] (auto reply) { answer = std::move (reply); }, { }, first));
+	Access::Deliver (*destination, payload);
+	assert (answer && answer == Access::FindAuthorized (*destination, lookup, first));
+	assert (CanUsePeerLeaseSet (*destination, nullptr, answer.get ()));
+	// A second local session uses the shared registration. Keep its
+	// route snapshots alive across revocation and reimport.
+	using Route = i2p::stream::StreamPacketOwnershipTestAccess;
+	auto client = std::make_shared<ClientDestination> (service, local, false);
+	auto streaming = std::make_shared<i2p::stream::StreamingDestination> (client);
+	auto stream = std::make_shared<i2p::stream::Stream> (service, streaming, answer);
+	i2p::datagram::DatagramSession datagrams (client, identity);
+	assert (Route::HasAuthorizedRoute (*stream));
+	assert (datagrams.PinBlindedLeaseSet (answer));
+	assert (!Access::FindAuthorized (*destination, lookup, first, answer.get ()));
+	assert (!Access::FindAuthorized (*destination, lookup, replacement));
+	const auto check = destination->BindBlindedReply (lookup, true);
+	const auto alias = destination->BindDestinationReply (identity);
+	assert (check (answer) && alias (answer));
+	// Extending the same registration preserves the active lookup.
+	assert (AddBlindingCacheEntry (netdb, peer, { }, BLIND_CACHE_AUTH_PSK, &first));
+	assert (lookup.IsCurrent (*destination) && check (answer));
+	unsigned refused = 0;
+	auto reject = [&] (auto reply) { assert (!reply); ++refused; };
+	assert (destination->RequestDestinationWithEncryptedLeaseSet (lookup, reject, first.data (), first.size ()));
+	assert (Access::AddPending (*destination, store, target, now, reject, { }, first));
+	// Neither a pending reply nor a posted cache hit may cross a
+	// replacement that uses the same wire scheme and store hash.
+	assert (AddBlindingCacheEntry (netdb, peer, { }, BLIND_CACHE_AUTH_PSK, &replacement));
+	assert (!lookup.IsCurrent (*destination) && !check (answer) && !alias (answer));
+	assert (!CanUsePeerLeaseSet (*destination, answer.get (), answer.get ()));
+	assert (!Route::HasAuthorizedRoute (*stream) && !Route::Reattach (*stream, answer));
+	assert (!datagrams.PinBlindedLeaseSet (answer) && datagrams.GetRemoteLeaseSet () == answer);
+	assert (!destination->FindLeaseSet (identity) && !destination->FindLeaseSet (store));
+	const auto changed = Access::At (*destination, target, now);
+	assert (changed.IsCurrent (*destination) && !Access::FindAuthorized (*destination, changed, replacement));
+	Access::Deliver (*destination, payload);
+	service.poll ();
+	assert (refused == 2 && !Access::HasPending (*destination, store));
+	assert (AddBlindingCacheEntry (netdb, peer, { }, BLIND_CACHE_AUTH_DH, &replacement));
+	assert (!changed.IsCurrent (*destination));
+	destination->CancelDestinationRequestWithEncryptedLeaseSet (target);
+	netdb.ClearBlindingInfos ();
+	assert (!check (answer) && !alias (answer));
+	assert (AddBlindingCacheEntry (netdb, peer, { }, BLIND_CACHE_AUTH_PSK, &first));
+	const auto reimported = Access::At (*destination, target, now);
+	assert (!check (answer) && !Access::FindAuthorized (*destination, reimported, first));
+	assert (!Route::HasAuthorizedRoute (*stream) && !datagrams.PinBlindedLeaseSet (answer));
+	// The same publication can be authorized again after verification.
+	std::shared_ptr<LeaseSet> renewed;
+	assert (Access::AddPending (*destination, store, target, now,
+		[&] (auto reply) { renewed = std::move (reply); }, { }, first));
+	service.poll ();
+	assert (Access::HasPending (*destination, store)); // old cancellation cannot retire a new registration
+	Access::Deliver (*destination, payload);
+	assert (renewed && renewed != answer && !check (renewed));
+	assert (CanUsePeerLeaseSet (*destination, answer.get (), renewed.get ()));
+	assert (!CanUsePeerLeaseSet (*destination, renewed.get (), answer.get ()));
+	assert (Route::Reattach (*stream, renewed) && Route::HasAuthorizedRoute (*stream));
+	assert (!Route::Reattach (*stream, answer) && stream->GetRemoteLeaseSet () == renewed);
+	assert (datagrams.PinBlindedLeaseSet (renewed));
+	assert (datagrams.BindBlindedPeer (answer) && datagrams.GetRemoteLeaseSet () == renewed);
+	assert (!datagrams.PinBlindedLeaseSet (answer));
+	stream->Terminate (false);
+	assert (renewed == Access::FindAuthorized (*destination, reimported, first, answer.get ()));
+	assert (renewed == Access::FindAuthorized (*destination, reimported, first));
+	assert (renewed == destination->FindLeaseSet (identity));
+	netdb.ClearBlindingInfos ();
+	// A caller supplying a raw, unregistered credential must prove
+	// access to this publication even when its policy is unchanged.
+	auto direct = std::make_shared<TestLeaseSetDestination> (service, local);
+	assert (Access::AddPending (*direct, store, target, now,
+		[&] (auto reply) { answer = std::move (reply); }, { }, first));
+	Access::Deliver (*direct, payload);
+	const auto unregistered = Access::At (*direct, target, now);
+	assert (answer && answer == Access::FindAuthorized (*direct, unregistered, first));
+	assert (!Access::FindAuthorized (*direct, unregistered, replacement));
+	assert (!Access::FindAuthorized (*direct, unregistered, { }));
+	assert (!direct->FindLeaseSet (identity) && !direct->FindLeaseSet (store));
+	assert (!direct->BindDestinationReply (identity) (answer));
+	assert (!direct->BindBlindedReply (unregistered, false) (answer));
+	assert (!destination->IsLeaseSetAuthorized (*answer));
+	Access::Restart (*direct);
+	assert (!direct->IsLeaseSetAuthorized (*answer));
+}
+
+void TestBlindedLookupAcrossMidnight (bool publishedAfterMidnight)
+{
+	using namespace i2p::client;
+	using Access = LeaseSetLookupTestAccess;
+	i2p::data::netdb.ClearBlindingInfos ();
+	auto local = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto peer = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	boost::asio::io_context service;
+	auto work = boost::asio::make_work_guard (service);
+	auto destination = std::make_shared<TestLeaseSetDestination> (service, local);
+	Access::Prepare (*destination);
+	const auto now = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+	// Keep the signed record in date. Choose the adjacent request
+	// on either side of its UTC day without changing the real clock.
+	const auto midnight = now - now % 86400 + (publishedAfterMidnight ? 0 : 86400);
+	const auto selectedAt = publishedAfterMidnight ? midnight : midnight - 1;
+	const auto adjacentAt = publishedAfterMidnight ? midnight - 1 : midnight;
+	constexpr std::string_view secret = "synthetic-midnight";
+	auto target = std::make_shared<BlindedPublicKey> (peer.GetPublic (), false, secret);
+	auto restricted = std::make_shared<BlindedPublicKey> (peer.GetPublic (), true, secret);
+	const auto adjacent = Access::At (*destination, target, adjacentAt);
+	const auto selected = Access::At (*destination, target, selectedAt);
+	const auto auth = Access::At (*destination, restricted, selectedAt);
+	assert (adjacent.IsCurrent (*destination) && selected.IsCurrent (*destination));
+	assert (adjacent.StoreHash () != selected.StoreHash () && selected.StoreHash () == auth.StoreHash ());
+	assert (adjacent.Address ().Covers (adjacentAt) && !adjacent.Address ().Covers (now));
+	assert (!selected.Address ().Covers (adjacentAt) && selected.Address ().Covers (now));
+	assert (adjacent.Address ().MatchesKey (*target) && selected.Address ().MatchesKey (*target));
+	assert (!adjacent.Address ().MatchesKey (BlindedPublicKey (peer.GetPublic (), false, "other")));
+	assert (adjacent.StoreHash () == CurrentStoreHash (peer, false, secret, adjacentAt));
+	assert (selected.StoreHash () == CurrentStoreHash (peer, false, secret, now));
+
+	// Seed both days. The production submission must join the selected
+	// request even when the executor runs on a different UTC day.
+	assert (Access::AddPending (*destination, adjacent.StoreHash (), target, adjacentAt, { }));
+	assert (Access::AddPending (*destination, selected.StoreHash (), target, selectedAt, { }));
+	unsigned retired = 0, rejected = 0, answered = 0;
+	std::shared_ptr<LeaseSet> answer;
+	assert (destination->RequestDestinationWithEncryptedLeaseSet (adjacent,
+		[&] (auto value) { assert (!value); ++retired; }));
+	assert (destination->RequestDestinationWithEncryptedLeaseSet (selected,
+		[&] (auto value) { answer = std::move (value); ++answered; }));
+	std::stop_source beforeDispatch;
+	assert (destination->RequestDestinationWithEncryptedLeaseSet (selected,
+		[&] (auto) { ++retired; }, nullptr, 0, beforeDispatch.get_token ()));
+	beforeDispatch.request_stop ();
+	// The auth flag is independent of the store hash. A client with a
+	// different policy must not join an otherwise matching request.
+	assert (destination->RequestDestinationWithEncryptedLeaseSet (auth,
+		[&] (auto value) { assert (!value); ++rejected; }));
+	service.poll ();
+	assert (!retired && !answered && rejected == 1);
+	assert (Access::Waiters (*destination, adjacent.StoreHash ()) == 1);
+	assert (Access::Waiters (*destination, selected.StoreHash ()) == 1);
+	// A key without its request date cannot select either pending day.
+	// A different client-auth policy must not affect either group.
+	destination->CancelDestinationRequestWithEncryptedLeaseSet (target);
+	destination->CancelDestinationRequestWithEncryptedLeaseSet (restricted);
+	service.poll ();
+	assert (!retired && !answered);
+	assert (Access::HasPending (*destination, adjacent.StoreHash ()));
+	assert (Access::HasPending (*destination, selected.StoreHash ()));
+
+	auto inner = BuildStandardLeaseSet2 (peer, now, 600, now + 300);
+	auto outer = SealEncryptedLeaseSet2 (peer, inner, now, 600, secret);
+	// A store can beat the next retry timer. It must not consume
+	// a canceled waiter's key or mark a reply in either cache slot.
+	auto canceled = std::make_shared<TestLeaseSetDestination> (service, local);
+	std::stop_source last;
+	assert (Access::AddPending (*canceled, selected.StoreHash (), target, selectedAt,
+		[&] (auto) { ++retired; }, last.get_token ()));
+	last.request_stop ();
+	Access::Deliver (*canceled,
+		MakeDatabaseStorePayload (selected.StoreHash (), NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, outer));
+	assert (!retired && !Access::HasPending (*canceled, selected.StoreHash ()));
+	assert (!canceled->FindLeaseSet (selected.StoreHash ()) && !canceled->FindLeaseSet (peer.GetPublic ()->GetIdentHash ()));
+	Access::Deliver (*destination,
+		MakeDatabaseStorePayload (adjacent.StoreHash (), NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, outer));
+	assert (!retired && !answered && !destination->FindLeaseSet (adjacent.StoreHash ()));
+	Access::Deliver (*destination,
+		MakeDatabaseStorePayload (selected.StoreHash (), NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, outer));
+	assert (!retired && answered == 1 && answer && answer == destination->FindLeaseSet (selected.StoreHash ()));
+	assert (answer == destination->FindLeaseSet (peer.GetPublic ()->GetIdentHash ()));
+	assert (Access::HasPending (*destination, adjacent.StoreHash ()));
+	assert (!Access::HasPending (*destination, selected.StoreHash ()));
+	destination->CancelDestinationRequestWithEncryptedLeaseSet (restricted);
+	destination->CancelDestinationRequestWithEncryptedLeaseSet (
+		std::make_shared<BlindedPublicKey> (peer.GetPublic (), false, "other"));
+	service.poll ();
+	assert (!retired && Access::HasPending (*destination, adjacent.StoreHash ()));
+	// Only the adjacent day remains. Recomputing today's hash would
+	// leave this waiter behind. Match an equivalent key by value.
+	destination->CancelDestinationRequestWithEncryptedLeaseSet (std::make_shared<BlindedPublicKey> (*target));
+	service.poll ();
+	assert (retired == 1 && !Access::HasPending (*destination, adjacent.StoreHash ()));
+	assert (Access::AddPending (*destination, adjacent.StoreHash (), target, adjacentAt,
+		[&] (auto) { ++retired; }));
+	destination->CancelDestinationRequest (adjacent.StoreHash (), false);
+	service.poll ();
+	assert (retired == 1 && !Access::HasPending (*destination, adjacent.StoreHash ()));
+
+	const auto check = destination->BindBlindedReply (selected, false);
+	const auto & identity = peer.GetPublic ()->GetIdentHash ();
+	const auto checkAlias = destination->BindDestinationReply (identity);
+	assert (checkAlias (answer) && !destination->BindDestinationReply (selected.StoreHash ()) (answer));
+	assert (check (answer) && !destination->BindBlindedReply (adjacent, false) (answer));
+	assert (!destination->BindBlindedReply (auth, false) (answer));
+	assert (!destination->BindBlindedReply (selected, true) (answer));
+	// A lookup by destination hash can be mapped to this encrypted
+	// record. Recheck both aliases after credential rotation.
+	assert (AddBlindingCacheEntry (i2p::data::netdb, peer, secret, BLIND_CACHE_AUTH_NONE, nullptr));
+	assert (checkAlias (answer) && check (answer));
+	assert (AddBlindingCacheEntry (i2p::data::netdb, peer, "rotated", BLIND_CACHE_AUTH_NONE, nullptr));
+	assert (!checkAlias (answer) && !check (answer));
+	const auto psk = MakePsk (0x4b);
+	assert (AddBlindingCacheEntry (i2p::data::netdb, peer, secret, BLIND_CACHE_AUTH_PSK, &psk));
+	assert (!checkAlias (answer) && !check (answer));
+
+	// Losing the mapping before dispatch must not join an already
+	// pending public lookup, even for the same destination.
+	Access::AddPublicPrefetch (*destination, identity);
+	bool refused = false;
+	assert (destination->RequestDestination (identity, [&] (auto value) { assert (!value); refused = true; }));
+	i2p::data::netdb.ClearBlindingInfos ();
+	service.poll ();
+	assert (refused && !Access::Waiters (*destination, identity));
+	destination->CancelDestinationRequest (identity, false);
+	service.poll ();
+	auto foreign = std::make_shared<TestLeaseSetDestination> (service, local);
+	Access::Prepare (*foreign);
+	assert (!selected.IsCurrent (*foreign));
+	assert (!foreign->RequestDestinationWithEncryptedLeaseSet (selected,
+		[&] (auto value) { assert (!value); ++rejected; }));
+	assert (destination->RequestDestinationWithEncryptedLeaseSet (selected,
+		[&] (auto value) { assert (value == answer); ++answered; }));
+	std::stop_source afterCache;
+	assert (destination->RequestDestinationWithEncryptedLeaseSet (selected,
+		[&] (auto) { ++retired; }, nullptr, 0, afterCache.get_token ()));
+	afterCache.request_stop ();
+	service.poll ();
+	assert (rejected == 2 && answered == 2 && retired == 1);
+
+	// A posted cache hit cannot pass to a new run, even though the
+	// cache still contains the identical signed snapshot.
+	assert (destination->RequestDestinationWithEncryptedLeaseSet (selected,
+		[&] (auto value) { assert (!value); ++rejected; }));
+	Access::Restart (*destination);
+	assert (!check (answer) && !checkAlias (answer) && !selected.IsCurrent (*destination));
+	assert (!destination->RequestDestinationWithEncryptedLeaseSet (selected,
+		[&] (auto value) { assert (!value); ++rejected; }));
+	service.poll ();
+	assert (rejected == 4 && answered == 2);
+	const auto current = Access::At (*destination, target, selectedAt);
+	assert (destination->BindBlindedReply (current, false) (answer));
+	// A send waiter can share an encrypted lookup with a callback
+	// that restarts the destination during delivery.
+	assert (Access::AddPending (*destination, current.StoreHash (), target, selectedAt,
+		[&] (auto value)
+		{
+			assert (value == answer);
+			++answered;
+			Access::Restart (*destination);
+		}));
+	Access::Join (*destination, current, [&] (auto value) { assert (!value); ++rejected; });
+	assert (Access::Waiters (*destination, current.StoreHash ()) == 2);
+	Access::Deliver (*destination,
+		MakeDatabaseStorePayload (current.StoreHash (), NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, outer));
+	assert (answered == 3 && rejected == 5 && !Access::HasPending (*destination, current.StoreHash ()));
+	work.reset ();
+	i2p::data::netdb.ClearBlindingInfos ();
+}
+
+void TestRefreshPreservesBlindingAuthority ()
+{
+	using namespace i2p::client;
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto local = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	const auto peer = keys.GetPublic ()->GetIdentHash ();
+	const auto now = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+	constexpr std::string_view secret = "synthetic-refresh";
+	auto inner = BuildStandardLeaseSet2 (keys, now, 180, now + 300);
+	auto outer = SealEncryptedLeaseSet2 (keys, inner, now, 600, secret);
+	auto blinded = std::make_shared<BlindedPublicKey> (keys.GetPublic (), false, secret);
+	auto previous = std::make_shared<LeaseSet2> (outer.data () + 1, outer.size () - 1, blinded);
+	assert (previous->HasEncryptedOuter () && !previous->IsPublishedEncrypted ());
+	boost::asio::io_context datagramIO;
+	auto client = std::make_shared<ClientDestination> (datagramIO, local, false);
+	i2p::datagram::DatagramSession first (client, peer), wrongPeer (client, local.GetPublic ()->GetIdentHash ());
+	assert (!first.BindBlindedPeer (nullptr));
+	assert (!wrongPeer.BindBlindedPeer (previous));
+	assert (first.BindBlindedPeer (previous) && first.GetRemoteLeaseSet () == previous);
+	LocalEncryptedLeaseSet2 publication (keys.GetPublic (), outer.data () + 1, outer.size () - 1, secret);
+	assert (publication.GetInnerLeaseSet () && publication.GetExpirationTime () == (now + 180) * 1000ULL);
+	assert (publication.GetInnerLeaseSet ()->GetExpirationTime () == publication.GetExpirationTime ());
+	// A second destination can have the same signing key and a
+	// different encryption field. Its blinded key also opens the
+	// outer layer, but it does not own this signed inner destination.
+	std::vector<uint8_t> alternate;
+	AppendIdentity (alternate, keys);
+	alternate[0] ^= 1;
+	auto other = std::make_shared<IdentityEx> (alternate.data (), alternate.size ());
+	assert (other->IsValid () && other->GetIdentHash () != peer);
+	assert (!memcmp (other->GetSigningPublicKeyBuffer (), keys.GetPublic ()->GetSigningPublicKeyBuffer (),
+		keys.GetPublic ()->GetSigningPublicKeyLen ()));
+	LocalEncryptedLeaseSet2 foreign (other, outer.data () + 1, outer.size () - 1, secret);
+	assert (!foreign.GetInnerLeaseSet ());
+	// A rejected I2CP frame can still include private material beyond
+	// the signature. The parser must discard its entire scratch copy.
+	auto rejected = outer;
+	rejected.back () ^= 1;
+	rejected.resize (rejected.size () + 37, 0x7d);
+	LeaseSet2 invalid (rejected.front (), rejected.data () + 1, rejected.size () - 1);
+	assert (!invalid.IsValid () && invalid.GetBuffer () && invalid.GetBufferLen ());
+	assert (std::all_of (invalid.GetBuffer (), invalid.GetBuffer () + invalid.GetBufferLen (),
+		[] (uint8_t value) { return !value; }));
+	previous->ExpireLease ();
+	assert (previous->IsExpired () && NeedsBlindedRefresh (previous.get (), peer));
+	// A one-shot send must reject stale data. A configured UDP tunnel
+	// can use it to authenticate the next lookup after eviction.
+	i2p::datagram::DatagramSession replacement (client, peer);
+	assert (!replacement.PinBlindedLeaseSet (previous) && !replacement.GetRemoteLeaseSet ());
+	assert (replacement.BindBlindedPeer (previous));
+	assert (replacement.GetRemoteLeaseSet () == previous && replacement.GetRemoteLeaseSet ()->IsExpired ());
+	auto publicRecord = std::make_shared<LeaseSet2> (inner.front (), inner.data () + 1, inner.size () - 1);
+	assert (publicRecord->IsValid () && !NeedsBlindedRefresh (publicRecord.get (), peer));
+	// Expiring routes cannot relax the signed publication policy. A
+	// flagged inner record is a reason to refresh through a blinded
+	// address, but cannot substitute for a verified encrypted outer.
+	auto flaggedInner = BuildStandardLeaseSet2 (keys, now, 180, now + 300, LEASESET2_FLAG_PUBLISHED_ENCRYPTED);
+	LeaseSet2 flagged (flaggedInner.front (), flaggedInner.data () + 1, flaggedInner.size () - 1);
+	assert (flagged.IsValid () && flagged.IsPublishedEncrypted ());
+	assert (!PreservesBlindedPolicy (&flagged, publicRecord.get ()));
+	assert (PreservesBlindedPolicy (&flagged, previous.get ()));
+	assert (!PreservesBlindedPolicy (previous.get (), &flagged));
+	assert (!PreservesBlindedPolicy (previous.get (), publicRecord.get ()));
+	auto unsecretedOuter = SealEncryptedLeaseSet2 (keys, inner, now, 600);
+	auto unsecretedKey = std::make_shared<BlindedPublicKey> (keys.GetPublic (), false);
+	LeaseSet2 unsecreted (unsecretedOuter.data () + 1, unsecretedOuter.size () - 1, unsecretedKey);
+	assert (unsecreted.HasEncryptedOuter () && !unsecreted.RequiresBlindingSecret ());
+	assert (previous->RequiresBlindingSecret () && !PreservesBlindedPolicy (previous.get (), &unsecreted));
+	const auto psk = MakePsk (0x39);
+	auto protectedOuter = SealEncryptedLeaseSet2 (keys, inner, now, 600, secret, psk.data ());
+	auto protectedKey = std::make_shared<BlindedPublicKey> (keys.GetPublic (), true, secret);
+	LeaseSet2 authenticated (protectedOuter.data () + 1, protectedOuter.size () - 1, protectedKey, nullptr, psk.data ());
+	assert (authenticated.RequiresBlindingSecret () && authenticated.RequiresClientAuth ());
+	assert (PreservesBlindedPolicy (previous.get (), &authenticated));
+	assert (!PreservesBlindedPolicy (&authenticated, previous.get ()));
+	LeaseSet2 suspended (outer.data () + 1, outer.size () - 1, blinded);
+	const auto yesterday = now - 86400u;
+	const auto prior = yesterday - 86400u;
+	const BlindedRenewal rollover (*blinded, yesterday, now);
+	LeaseSet2TestAccess::Suspend (suspended, yesterday, rollover.Previous ());
+	assert (PreservesBlindedPolicy (&suspended, &authenticated));
+	const BlindedRenewal renewal (*blinded, prior, now);
+	LeaseSet2TestAccess::Suspend (suspended, prior, renewal.Previous ());
+	assert (!PreservesBlindedPolicy (&suspended, &authenticated));
+	assert (!PreservesBlindedPolicy (&suspended, &authenticated, &rollover));
+	assert (PreservesBlindedPolicy (&suspended, &authenticated, &renewal));
+	assert (!PreservesBlindedPolicy (&suspended, &unsecreted, &renewal));
+	BlindedPublicKey alternateKey (keys.GetPublic (), false, "synthetic-other");
+	const BlindedRenewal otherRenewal (alternateKey, prior, now);
+	assert (!PreservesBlindedPolicy (&suspended, &authenticated, &otherRenewal));
+	// A repeated store key cannot stand in for a different signed
+	// day. Yesterday's key proves only one adjacent rollover.
+	LeaseSet2TestAccess::Suspend (suspended, now, otherRenewal.Current ());
+	assert (!PreservesBlindedPolicy (&suspended, &authenticated, &renewal));
+	LeaseSet2TestAccess::Suspend (suspended, yesterday, renewal.Current ());
+	assert (!PreservesBlindedPolicy (&suspended, &authenticated));
+	LeaseSet2TestAccess::Suspend (suspended, prior, rollover.Previous ());
+	assert (!PreservesBlindedPolicy (&suspended, &authenticated));
+	// A valid, older signed reply can outlive a short publication.
+	// Neither that reply nor an equal-time duplicate can replace it.
+	auto replayBytes = SealEncryptedLeaseSet2 (keys, inner, now - 1, 600, secret);
+	auto replay = std::make_shared<LeaseSet2> (replayBytes.data () + 1, replayBytes.size () - 1, blinded);
+	assert (!replay->IsExpired () && !CanReplacePeerLeaseSet (previous.get (), replay.get ()));
+	assert (!CanReplacePeerLeaseSet (previous.get (), &authenticated));
+	assert (!replacement.PinBlindedLeaseSet (replay));
+	replacement.SetRemoteLeaseSet (publicRecord);
+	assert (replacement.GetRemoteLeaseSet () == previous);
+
+	const auto retained = std::make_shared<LeaseSet2> (outer.data () + 1, outer.size () - 1, blinded);
+	LeaseSet2TestAccess::Suspend (*retained, prior, renewal.Previous ());
+	auto fresh = std::make_shared<LeaseSet2> (outer.data () + 1, outer.size () - 1, blinded);
+	auto streaming = std::make_shared<i2p::stream::StreamingDestination> (client);
+	auto stream = std::make_shared<i2p::stream::Stream> (datagramIO, streaming, retained);
+	i2p::stream::StreamPacketOwnershipTestAccess::CompleteRenewal (*stream, fresh, renewal);
+	auto session = std::make_shared<i2p::datagram::DatagramSession> (client, peer);
+	assert (session->BindBlindedPeer (retained));
+	i2p::datagram::DatagramQueueTestAccess::CompleteRenewal (*session, fresh, otherRenewal);
+	assert (session->GetRemoteLeaseSet () == retained);
+	i2p::datagram::DatagramQueueTestAccess::CompleteRenewal (*session, fresh, renewal);
+	assert (session->GetRemoteLeaseSet () == fresh);
+	i2p::datagram::DatagramSession oneShot (client, peer);
+	assert (oneShot.BindBlindedPeer (retained));
+
+	boost::asio::io_context service;
+	auto destination = std::make_shared<TestLeaseSetDestination> (service, local);
+	service.stop ();
+	// A stopped destination refuses an actual request synchronously.
+	// A missing or mismatched secret must fail before making that call.
+	unsigned callbacks = 0;
+	auto complete = [&] (std::shared_ptr<LeaseSet> reply)
+	{
+		assert (!reply);
+		++callbacks;
+	};
+	i2p::data::netdb.ClearBlindingInfos ();
+	assert (!session->BindBlindedPeer (retained) && !oneShot.PinBlindedLeaseSet (fresh));
+	assert (!RefreshPeerLeaseSet (*destination, peer, previous, complete) && !callbacks);
+	assert (AddBlindingCacheEntry (i2p::data::netdb, keys, "different", BLIND_CACHE_AUTH_NONE, nullptr));
+	assert (!session->BindBlindedPeer (retained) && !oneShot.PinBlindedLeaseSet (fresh));
+	assert (!RefreshPeerLeaseSet (*destination, peer, previous, complete) && !callbacks);
+	i2p::data::netdb.ClearBlindingInfos ();
+	assert (AddBlindingCacheEntry (i2p::data::netdb, keys, secret, BLIND_CACHE_AUTH_NONE, nullptr));
+	assert (session->BindBlindedPeer (retained) && session->GetRemoteLeaseSet () == fresh);
+	assert (oneShot.PinBlindedLeaseSet (fresh) && oneShot.GetRemoteLeaseSet () == fresh);
+	assert (!RefreshPeerLeaseSet (*destination, local.GetPublic ()->GetIdentHash (), previous, complete) && !callbacks);
+	assert (!RefreshPeerLeaseSet (*destination, peer, previous, complete) && callbacks == 1);
+	i2p::data::netdb.ClearBlindingInfos ();
+
+	// A pending request can decrypt without consulting the configured
+	// full destination. Check that binding before replacing either
+	// alias or notifying the waiter, including with a shared signer.
+	assert (AddBlindingCacheEntry (i2p::data::netdb, keys, secret, BLIND_CACHE_AUTH_NONE, nullptr, other));
+	const auto payload = MakeDatabaseStorePayload (renewal.Current (), NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, outer);
+	std::shared_ptr<LeaseSet> answer;
+	auto pending = std::make_shared<TestLeaseSetDestination> (datagramIO, local);
+	assert (LeaseSetLookupTestAccess::AddPending (*pending, renewal.Current (), blinded, now,
+		[&answer] (auto reply) { answer = std::move (reply); }));
+	LeaseSetLookupTestAccess::Deliver (*pending, payload);
+	assert (!answer && LeaseSetLookupTestAccess::HasPending (*pending, renewal.Current ()));
+	assert (!pending->FindLeaseSet (peer) && !pending->FindLeaseSet (renewal.Current ()));
+	i2p::data::netdb.ClearBlindingInfos ();
+	assert (AddBlindingCacheEntry (i2p::data::netdb, keys, secret, BLIND_CACHE_AUTH_NONE, nullptr));
+	LeaseSetLookupTestAccess::Deliver (*pending, payload);
+	assert (!answer && !LeaseSetLookupTestAccess::HasPending (*pending, renewal.Current ()));
+	assert (LeaseSetLookupTestAccess::AddPending (*pending, renewal.Current (), blinded, now,
+		[&answer] (auto reply) { answer = std::move (reply); }));
+	LeaseSetLookupTestAccess::Deliver (*pending, payload);
+	assert (answer && answer == pending->FindLeaseSet (peer) && answer == pending->FindLeaseSet (renewal.Current ()));
+	// First contact can reuse this entry. A probe for the same
+	// publication must continue to the network lookup instead.
+	assert (LeaseSetLookupTestAccess::FindBlinded (*pending, renewal.Current ()) == answer);
+	assert (LeaseSetLookupTestAccess::FindBlinded (*pending, renewal.Current (), retained.get ()) == answer);
+	assert (!LeaseSetLookupTestAccess::FindBlinded (*pending, renewal.Current (), answer.get ()));
+	assert (!LeaseSetLookupTestAccess::FindBlinded (*pending, renewal.Current (), previous.get ()));
+	assert (!LeaseSetLookupTestAccess::FindBlinded (*pending, renewal.Current (), nullptr, true));
+	assert (!LeaseSetLookupTestAccess::FindBlinded (*pending, peer));
+	i2p::data::netdb.ClearBlindingInfos ();
+	assert (AddBlindingCacheEntry (i2p::data::netdb, keys, secret, BLIND_CACHE_AUTH_NONE, nullptr, other));
+	assert (!LeaseSetLookupTestAccess::FindBlinded (*pending, renewal.Current ()));
+	i2p::data::netdb.ClearBlindingInfos ();
 }
 
 void TestNetDbEncryptedLeaseSetCacheIntegration ()
@@ -688,13 +1416,12 @@ void TestNetDbEncryptedLeaseSetCacheIntegration ()
 	const uint32_t now = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
 	const std::string secret = "netdb-cache-secret";
 	auto inner = BuildStandardLeaseSet2 (keys, now, 600, now + 300);
-	auto outer = SealEncryptedLeaseSet2 (keys, inner, now, 600, secret);
+	auto outer = SealEncryptedLeaseSet2 (keys, inner, now, 180, secret);
 	const IdentHash outerHash = CurrentStoreHash (keys, false, secret, now);
 	const IdentHash innerHash = identity->GetIdentHash ();
 
-	// Positive: cached destination-bearing BlindingInfo decrypts the outer
-	// LeaseSet2 so both the outer store key and the inner destination hash
-	// are served, and the destination identity is attached to the entry.
+	// Cached BlindingInfo makes both keys locally available. Only the
+	// published outer may be used for network replies.
 	{
 		NetDb db;
 		assert (AddBlindingCacheEntry (db, keys, secret, BLIND_CACHE_AUTH_NONE, nullptr));
@@ -712,13 +1439,31 @@ void TestNetDbEncryptedLeaseSetCacheIntegration ()
 		assert (storedInner->GetIdentity () && storedInner->GetIdentity ()->GetIdentHash () == innerHash);
 		assert (storedInner->IsStoreKey (innerHash));
 		assert (storedInner->GetPublishedTimestamp () == now);
+		assert (storedInner->GetExpirationTime () == storedOuter->GetExpirationTime ());
+		assert (storedInner->GetExpirationTime () == static_cast<uint64_t> (now + 180) * 1000);
 		// The decrypted inner entry is a local derivative with default
 		// all-false receipt metadata.
 		auto innerReceipt = db.GetLeaseSetReceipt (innerHash);
 		assert (innerReceipt && !innerReceipt->receivedAsPublished && !innerReceipt->receivedAsReply);
+		assert (NetDbLifecycleTestAccess::Answer (db, outerHash) == storedOuter);
+		assert (!NetDbLifecycleTestAccess::Answer (db, innerHash));
 		auto attached = db.FindBlindingInfoByDestinationHash (innerHash);
 		assert (attached && attached->destination && attached->destination->GetIdentHash () == innerHash);
 		assert (db.FindBlindingInfoByBlindedStoreHash (outerHash).has_value ());
+
+		// The same signer under a different full destination does not
+		// satisfy a destination-bearing cache entry.
+		std::vector<uint8_t> altered (identity->GetFullLen ());
+		assert (identity->ToBuffer (altered.data (), altered.size ()) == altered.size ());
+		altered[0] ^= 1;
+		attached->destination = std::make_shared<IdentityEx> (altered.data (), altered.size ());
+		assert (attached->destination->IsValid () && attached->destination->GetIdentHash () != innerHash);
+		std::shared_ptr<const BlindedPublicKey> sameSigner;
+		i2p::SecureBytes authSecret;
+		assert (BuildBlindingKeyFromCache (*attached, sameSigner, authSecret));
+		std::shared_ptr<LeaseSet2> decrypted, derived;
+		assert (!DecryptLeaseSet2FromCache (outer.data () + 1, outer.size () - 1, *attached, decrypted, derived));
+		assert (!decrypted && !derived);
 
 		// An older authenticated outer replay cannot roll back either key.
 		auto olderOuter = SealEncryptedLeaseSet2 (keys, inner, now - 60, 600, secret);
@@ -726,6 +1471,34 @@ void TestNetDbEncryptedLeaseSetCacheIntegration ()
 			NETDB_STORE_TYPE_ENCRYPTED_LEASESET2));
 		assert (db.FindLeaseSet (outerHash) == storedOuter);
 		assert (db.FindLeaseSet (innerHash) == storedInner);
+
+		// A stale or different same-time publication cannot transfer
+		// permission to serve the locally decrypted bytes.
+		for (auto published : { now - 60, now })
+		{
+			auto different = BuildStandardLeaseSet2 (keys, published, 600, now + 240);
+			assert (!db.AddLeaseSet2 (innerHash, different.data () + 1, static_cast<int> (different.size () - 1),
+				NETDB_STORE_TYPE_STANDARD_LEASESET2));
+			assert (db.FindLeaseSet (innerHash) == storedInner);
+			assert (db.GetLeaseSetReceipt (innerHash) == innerReceipt);
+			assert (!NetDbLifecycleTestAccess::Answer (db, innerHash));
+		}
+		// An independent publication of that exact signed object does.
+		assert (!db.AddLeaseSet2 (innerHash, inner.data () + 1, static_cast<int> (inner.size () - 1),
+			NETDB_STORE_TYPE_STANDARD_LEASESET2));
+		assert (NetDbLifecycleTestAccess::Answer (db, innerHash) == storedInner);
+	}
+
+	// At capacity the optional inner must not evict the accepted outer.
+	{
+		NetDb db;
+		NetDbLifecycleTestAccess::SetLeaseSetCap (db, 1);
+		assert (AddBlindingCacheEntry (db, keys, secret, BLIND_CACHE_AUTH_NONE, nullptr));
+		assert (db.AddLeaseSet2 (
+			outerHash, outer.data () + 1, static_cast<int> (outer.size () - 1), NETDB_STORE_TYPE_ENCRYPTED_LEASESET2));
+		assert (NetDbLifecycleTestAccess::Answer (db, outerHash));
+		assert (!db.FindLeaseSet (innerHash));
+		assert (db.GetLeaseSetCacheStatus ().evictions == 0);
 	}
 
 	// PSK per-client auth cached material decrypts and installs the inner.
@@ -891,14 +1664,42 @@ void TestDestinationEncryptedCacheFallback ()
 	// installs the inner LeaseSet under both the outer store key and the
 	// destination hash.
 	assert (AddBlindingCacheEntry (i2p::data::netdb, keys, { }, BLIND_CACHE_AUTH_PSK, &psk));
+	// A mixed LS1/LS2 pair is ordered by its earliest lease. The
+	// encrypted store key remains usable regardless of which record
+	// wins the distinct destination-hash slot.
+	for (const uint32_t lifetime : { 400u, 300u, 200u })
+	{
+		auto mixed = std::make_shared<TestLeaseSetDestination> (service, localKeys);
+		auto legacy = BuildLeaseSet1 (keys, (static_cast<uint64_t> (now) + lifetime) * 1000);
+		LeaseSetLookupTestAccess::Deliver (
+			*mixed, MakeDatabaseStorePayload (innerHash, NETDB_STORE_TYPE_LEASESET, legacy));
+		const auto previous = mixed->FindLeaseSet (innerHash);
+		assert (previous && previous->GetStoreType () == NETDB_STORE_TYPE_LEASESET);
+		assert (!mixed->FindLeaseSet (innerHash, true));
+		LeaseSetLookupTestAccess::Deliver (*mixed, payload);
+		const auto encrypted = mixed->FindLeaseSet (storeHash);
+		assert (encrypted && encrypted->GetStoreType () == NETDB_STORE_TYPE_STANDARD_LEASESET2);
+		assert (mixed->FindLeaseSet (innerHash) == (lifetime < 300 ? encrypted : previous));
+		assert (mixed->FindLeaseSet (storeHash, true) == encrypted);
+		assert (mixed->FindLeaseSet (innerHash, true) == (lifetime < 300 ? encrypted : nullptr));
+	}
 	LeaseSetLookupTestAccess::Deliver (*destination, payload);
 	auto cachedOuter = destination->FindLeaseSet (storeHash);
 	auto cachedInner = destination->FindLeaseSet (innerHash);
 	assert (cachedOuter && cachedOuter->IsValid ());
+	const auto * protectedRecord = dynamic_cast<const LeaseSet2 *> (cachedOuter.get ());
+	assert (protectedRecord && protectedRecord->HasEncryptedOuter () && protectedRecord->RequiresClientAuth ());
 	assert (cachedInner && cachedInner->IsValid ());
 	assert (cachedInner->GetIdentity () && cachedInner->GetIdentity ()->GetIdentHash () == innerHash);
 	assert (cachedOuter->GetPublishedTimestamp () == now);
 	assert (cachedOuter == cachedInner);
+	// A later public advertisement must not weaken an authenticated
+	// alias. The outer store and the original identity keep one record.
+	auto publicUpdate = BuildStandardLeaseSet2 (keys, now + 1, 600, now + 320);
+	LeaseSetLookupTestAccess::Deliver (*destination,
+		MakeDatabaseStorePayload (innerHash, NETDB_STORE_TYPE_STANDARD_LEASESET2, publicUpdate));
+	assert (destination->FindLeaseSet (innerHash, true, false) == cachedInner);
+	assert (destination->FindLeaseSet (storeHash, true, false) == cachedOuter);
 	auto outerReceipt = destination->GetRemoteLeaseSetReceipt (storeHash);
 	assert (outerReceipt && !outerReceipt->receivedAsPublished && !outerReceipt->receivedAsReply);
 	auto innerReceipt = destination->GetRemoteLeaseSetReceipt (innerHash);
@@ -934,12 +1735,19 @@ void TestDestinationEncryptedCacheFallback ()
 	bool completed = false;
 	std::shared_ptr<LeaseSet> completedLeaseSet;
 	assert (LeaseSetLookupTestAccess::AddPending (*destination, pendingStoreHash,
-		std::make_shared<BlindedPublicKey> (pendingIdentity),
+		std::make_shared<BlindedPublicKey> (pendingIdentity, true), now,
 		[&] (std::shared_ptr<LeaseSet> ls)
 		{
 			completed = true;
 			completedLeaseSet = std::move (ls);
 		}));
+	// The B33 client-auth flag is independent of the daily store hash.
+	// A signed outer without the requested authorization cannot settle it.
+	const auto unrestricted = SealEncryptedLeaseSet2 (pendingKeys, pendingInnerBytes, now, 600);
+	LeaseSetLookupTestAccess::Deliver (*destination,
+		MakeDatabaseStorePayload (pendingStoreHash, NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, unrestricted));
+	assert (!completed && LeaseSetLookupTestAccess::HasPending (*destination, pendingStoreHash));
+	assert (!destination->FindLeaseSet (pendingStoreHash, true, false));
 	LeaseSetLookupTestAccess::Deliver (*destination, pendingPayload);
 	assert (!LeaseSetLookupTestAccess::HasPending (*destination, pendingStoreHash));
 	assert (completed && completedLeaseSet && completedLeaseSet->IsValid ());
@@ -1013,6 +1821,10 @@ void TestDestinationEncryptedAliasCacheCap ()
 int main ()
 {
 	TestLookupAuthKeyRetirement ();
+	TestBlindedCredentialRotation ();
+	TestBlindedLookupAcrossMidnight (false);
+	TestBlindedLookupAcrossMidnight (true);
+	TestRefreshPreservesBlindingAuthority ();
 	TestOuterTimestampSurvivesBothParses ();
 	TestOlderReplyDoesNotReplaceNewer ();
 	TestClientAuthHKDFFailureReturnsSentinel ();

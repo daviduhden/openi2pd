@@ -185,7 +185,7 @@ read_required("${guix_service}" guix_service_text)
 foreach(service_name IN ITEMS
     "systemd unit" "sysvinit script" "OpenRC script" "OpenRC conf.d"
     "runit run" "runit finish" "runit log/run" "s6 run" "s6 finish"
-    "s6-rc type" "s6-rc finish" "shepherd script" "upstart job"
+    "s6-rc type" "s6-rc run" "s6-rc finish" "shepherd script" "upstart job"
     "dinit service" "openbsd rc.d")
   if(service_name STREQUAL "systemd unit")
     set(service_text "${systemd_text}")
@@ -207,6 +207,8 @@ foreach(service_name IN ITEMS
     set(service_text "${s6_finish_text}")
   elseif(service_name STREQUAL "s6-rc type")
     set(service_text "${s6rc_type_text}")
+  elseif(service_name STREQUAL "s6-rc run")
+    set(service_text "${s6rc_run_text}")
   elseif(service_name STREQUAL "s6-rc finish")
     set(service_text "${s6rc_finish_text}")
   elseif(service_name STREQUAL "upstart job")
@@ -219,6 +221,8 @@ foreach(service_name IN ITEMS
     set(service_text "${shepherd_text}")
   endif()
   foreach(forbidden IN ITEMS
+      "i2pd-mail"
+      "i2pd-irc"
       "--daemon"
       "sd_notify"
       "NOTIFY_SOCKET"
@@ -351,6 +355,10 @@ foreach(required IN ITEMS
     "--oknodo"
     "--retry=INT/660/KILL/5"
     "umask 0077"
+    [=[while [ "${1%/}" != "$1" ]]=]
+    [=[[ ! -L "$1" ] || return 1]=]
+    [=[prepare_directory "$_log_dir" || return 1]=]
+    [=[--log=file --logfile="$I2PD_LOGFILE"]=]
     "ulimit -n"
     "pid_matches_daemon"
     "/proc/$_pid/exe"
@@ -371,6 +379,10 @@ foreach(required IN ITEMS
 endforeach()
 forbid_text("${sysvinit_text}" "Only root or \$I2PD_USER can start"
   "sysvinit script must reject non-root control explicitly")
+foreach(token IN ITEMS "install_owned_file" "install -m 0600" [=[/dev/null "$I2PD_LOGFILE"]=])
+  forbid_text("${sysvinit_text}" "${token}"
+    "the daemon must open its own log after the SysV privilege drop")
+endforeach()
 foreach(action IN ITEMS "start)" "stop)" "restart)" "status)" "reload)")
   require_text("${sysvinit_text}" "${action}" "sysvinit script")
 endforeach()
@@ -410,7 +422,6 @@ foreach(required IN ITEMS
     "required_files=\"\${I2PD_CONF} \${I2PD_TUNCONF}\""
     "required_dirs=\"\${I2PD_TUNNELSDIR}\""
     "checkpath -d -m 0700"
-    "checkpath -f -m 0600"
     "output_log="
     "error_log="
     "need localmount"
@@ -435,15 +446,22 @@ forbid_text("${openrc_text}" "SIGINT/30" "OpenRC stop budget")
 foreach(required IN ITEMS "stopsig" "retry" "unsets" "Artix" "Devuan")
   require_text("${openrc_readme_text}" "${required}" "OpenRC README")
 endforeach()
-# The log directory and file carry the same 0700/0600 policy as the
-# systemd LogsDirectoryMode=, the tmpfiles entry, the Debian maintainer
-# script and the SysV script. A group-readable log directory would
-# contradict every other definition.
+# Keep file logging and captured stdout private without a privileged
+# file operation inside the service-owned directory.
 foreach(required IN ITEMS
-    "checkpath -d -m 0700 -o \"\${I2PD_USER}:\${I2PD_GROUP}\" \"\${I2PD_LOGDIR}\""
-    "checkpath -f -m 0600 -o \"\${I2PD_USER}:\${I2PD_GROUP}\" \"\${I2PD_LOGFILE}\"")
+    [=[while [ "${1%/}" != "$1" ]]=]
+    [=[if [ -L "$1" ] ||]=]
+    [=[checkpath -d -m 0700 -o "${I2PD_USER}:${I2PD_GROUP}" "$1"]=]
+    [=[prepare_directory "${I2PD_LOGDIR%/}" || return 1]=]
+    [=[if [ "${I2PD_LOG}" = stdout ] && ! check_capture_file]=]
+    [=[if [ -L "${I2PD_LOGFILE}" ]]=]
+    [=[[ -f "${I2PD_LOGFILE}" ] || return 1]=]
+    [=[stat -c '%u:%a:%h' "${I2PD_LOGFILE}"]=]
+    [=["${capture_uid}:600:1"]=])
   require_text("${openrc_text}" "${required}" "OpenRC log path policy")
 endforeach()
+forbid_text("${openrc_text}" "checkpath -f"
+  "OpenRC must leave log creation to the unprivileged writer")
 foreach(forbidden IN ITEMS "0750" "0640")
   forbid_text("${openrc_text}" "${forbidden}" "OpenRC log path policy")
   forbid_text("${openrc_conf_text}" "${forbidden}" "OpenRC conf.d log path policy")
@@ -469,6 +487,7 @@ foreach(required IN ITEMS
     "/usr/bin/chpst -u i2pd:i2pd /usr/bin/test -d /etc/i2pd/tunnels.conf.d"
     "/usr/bin/chpst -u i2pd:i2pd /usr/bin/test -r /etc/i2pd/tunnels.conf.d"
     "/usr/bin/chpst -u i2pd:i2pd /usr/bin/test -x /etc/i2pd/tunnels.conf.d"
+    "if [ -L /run/i2pd ] || [ -L /var/lib/i2pd ]"
     "cd /var/lib/i2pd"
     "/usr/bin/install -d -m 0700"
     "exec 2>&1"
@@ -485,7 +504,14 @@ forbid_text("${runit_finish_text}" "rm " "runit finish")
 require_text("${runit_log_text}" "svlogd -tt" "runit log/run")
 require_text("${runit_log_text}" "chpst" "runit log/run")
 require_text("${runit_log_text}" "/var/log/i2pd/config" "runit log/run policy path")
-require_text("${runit_log_text}" "install -m 0600 -o i2pd -g i2pd" "runit log/run policy install")
+require_text("${runit_log_text}" "if [ -L /var/log/i2pd ]" "runit log directory guard")
+require_text("${runit_log_text}"
+  "/usr/bin/chpst -u i2pd:i2pd /usr/bin/install -m 0600 -T --"
+  "runit must copy the policy as the logger account")
+forbid_text("${runit_log_text}" "install -m 0600 -o" "runit policy must not need root")
+read_required("${PROJECT_ROOT}/contrib/i2pd.logrotate" logrotate_text)
+require_text("${logrotate_text}" "\n    su i2pd i2pd\n" "rotate logs as the service account")
+require_text("${logrotate_text}" "\n    copytruncate\n" "preserve the worker log descriptor")
 # The logger runs with the same 0700/0600 policy as every other manager,
 # so `current` and rotated files are never group- or world-readable.
 require_text("${runit_log_text}" "umask 077" "runit log/run")
@@ -513,7 +539,6 @@ endforeach()
 # provides backoff.
 foreach(required IN ITEMS
     "execlineb"
-    "foreground { /usr/bin/install -d -m 0700"
     "cd /var/lib/i2pd"
     "umask 0077"
     "s6-softlimit -o 8192"
@@ -523,6 +548,17 @@ foreach(required IN ITEMS
     "--pidfile=/run/i2pd/i2pd.pid"
     "--log=syslog")
   require_text("${s6_run_text}" "${required}" "s6 run")
+endforeach()
+foreach(script IN ITEMS s6_run_text s6rc_run_text)
+  foreach(directory IN ITEMS /run/i2pd /var/lib/i2pd)
+    require_text("${${script}}" "if { /usr/bin/test ! -L ${directory} }"
+      "${script} must refuse linked directories")
+    require_text("${${script}}"
+      "if { /usr/bin/install -d -m 0700 -o i2pd -g i2pd ${directory} }"
+      "${script} must abort if directory setup fails")
+  endforeach()
+  forbid_text("${${script}}" "foreground { /usr/bin/install"
+    "execline foreground ignores the install exit status")
 endforeach()
 require_text("${s6_finish_text}" "/bin/sleep 5" "s6 finish")
 require_exact_value("${s6_down_signal}" "INT" "s6 down-signal")

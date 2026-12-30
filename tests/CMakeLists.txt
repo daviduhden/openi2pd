@@ -17,7 +17,7 @@ include("${PROJECT_ROOT}/build/cmake/TestAssertions.cmake")
 # instrumentation; keep a single, explicit budget instead of relying on
 # the CTest default (1500 s) or an inert `ctest --timeout` override.
 set(I2PD_TEST_TIMEOUT 120)
-if(WITH_ADDRSANITIZER OR WITH_THREADSANITIZER OR WITH_UNDEFSANITIZER)
+if(WITH_ADDRSANITIZER OR WITH_THREADSANITIZER OR WITH_UNDEFSANITIZER OR WITH_LEAKSANITIZER)
   set(I2PD_TEST_TIMEOUT 300)
 endif()
 
@@ -42,10 +42,26 @@ function(i2pd_add_test name)
       target_link_libraries(${name} PRIVATE i2pd_privsep)
     endif()
   endif()
-  if(name STREQUAL "test-tui-terminal")
-    # Header-only shared key/attribute contract; no ncurses or console
-    # init.
+  if(name MATCHES "^test-tui-(terminal|line-editor|workspace|console|navigation|snapshot-channel|preference-store)$")
+    # Presentation tests share the production model with a memory sink.
+    # Only the storage test needs the platform-specific file adapter.
     target_include_directories(${name} PRIVATE "${PROJECT_ROOT}/tui")
+    if(name STREQUAL "test-tui-preference-store")
+      target_sources(${name} PRIVATE "${PROJECT_ROOT}/tui/PreferenceStore.cpp")
+      if(WIN32)
+        target_link_libraries(${name} PRIVATE advapi32)
+      endif()
+    elseif(name STREQUAL "test-tui-snapshot-channel")
+      target_link_libraries(${name} PRIVATE Threads::Threads)
+    endif()
+  elseif(name STREQUAL "test-tui-pty")
+    # The fixture launches this build's client against a nonexistent
+    # private endpoint. It never uses a system installation or daemon.
+    add_dependencies(${name} i2pd-tui)
+    target_link_libraries(${name} PRIVATE Threads::Threads)
+    if(WIN32)
+      target_link_libraries(${name} PRIVATE advapi32 shell32)
+    endif()
   elseif(name STREQUAL "test-tui-pipe-name")
     # The pipe-name helper is portable; keep the test runnable on Unix
     # as well as Windows.
@@ -62,6 +78,7 @@ function(i2pd_add_test name)
     target_sources(${name} PRIVATE
       "${PROJECT_ROOT}/daemon/TuiServer.cpp"
       "${PROJECT_ROOT}/daemon/TuiServerCommon.cpp"
+      "${PROJECT_ROOT}/applications/RouteGuard.cpp"
       "${PROJECT_ROOT}/tui/TuiClient.cpp")
     target_include_directories(${name} PRIVATE
       "${PROJECT_ROOT}/daemon"
@@ -81,7 +98,13 @@ function(i2pd_add_test name)
   target_link_libraries(${name} PRIVATE libi2pd libi2pdclient libi2pdlang i2pd_warnings)
   i2pd_enable_test_assertions(${name})
   i2pd_enable_sanitizers(${name})
-  add_test(NAME ${name} COMMAND ${name})
+  if(name STREQUAL "test-tui-pty")
+    add_test(NAME ${name} COMMAND ${name} "$<TARGET_FILE:i2pd-tui>")
+    set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77)
+    set_property(TEST ${name} APPEND PROPERTY LABELS "integration;platform")
+  else()
+    add_test(NAME ${name} COMMAND ${name})
+  endif()
   set_tests_properties(${name} PROPERTIES TIMEOUT ${I2PD_TEST_TIMEOUT})
   set_property(TEST ${name} PROPERTY FAIL_REGULAR_EXPRESSION "${I2PD_SANITIZER_REPORT}")
 endfunction()
@@ -91,6 +114,7 @@ endfunction()
 # units nor hides them as disabled tests at run time.
 set(I2PD_TORRENT_TESTS
   test-torrents-admission
+  test-torrent-grant
   test-torrent-bencode
   test-torrents-comments
   test-torrents-creator
@@ -125,6 +149,7 @@ set(I2PD_TESTS
   test-i2ptunnel-filter
   test-i2ptunnel-targets
   test-tunnel-destination-cache
+  test-tunnel-config-input
   test-destination-leaseset-session
   test-destination-negative-cache
   test-i2p-service-readiness
@@ -149,6 +174,12 @@ set(I2PD_TESTS
   test-sybil-integration
   test-identicon-render
   test-tui-terminal
+  test-tui-line-editor
+  test-tui-workspace
+  test-tui-console
+  test-tui-navigation
+  test-tui-snapshot-channel
+  test-tui-preference-store
   test-tui-pipe-name
   test-routerinfo-firewall
   test-su3-bounds
@@ -303,6 +334,10 @@ set(I2PD_TESTS
   test-transports-prestart-send
 )
 
+if(TARGET i2pd-tui)
+  list(APPEND I2PD_TESTS test-tui-pty)
+endif()
+
 if(WITH_TORRENTS)
   list(APPEND I2PD_TESTS ${I2PD_TORRENT_TESTS} test-boost-linkage)
 endif()
@@ -315,11 +350,23 @@ if(UNIX)
   # OpenBSD build.
   list(APPEND I2PD_TESTS
     test-privsep-protocol
-    test-privsep-log
-    test-privsep-worker-identity
     test-privsep-credentials
     test-datastorage-protocol
+    test-unix-peer
+    test-unix-interfaces
+    test-tunnel-storage-scan
     test-tui-ipc-regression)
+  # The worker-identity fixture's positive control starts a log
+  # worker. Development ports exercise their own role allowlist.
+  if(I2PD_UNIX_PORT)
+    list(APPEND I2PD_TESTS test-unix-port-policy)
+  else()
+    list(APPEND I2PD_TESTS test-privsep-log test-privsep-worker-identity)
+  endif()
+endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+  list(APPEND I2PD_TESTS test-freebsd-capsicum)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -351,9 +398,24 @@ if(WIN32)
     test-privsep-windows-supervisor test-win32-com-contracts)
 endif()
 
-# Scripted mail exchanges use no socket, filesystem or terminal.
+# Scripted mail exchanges require no server or terminal.
 if(TARGET i2pd-mail)
-  list(APPEND I2PD_TESTS test-mail)
+  list(APPEND I2PD_TESTS test-mail test-mail-workspace test-mail-imap test-mail-pgp-mime)
+  if(TARGET i2pd_mail_gpgme)
+    list(APPEND I2PD_TESTS test-mail-pgp-worker test-mail-openpgp)
+  endif()
+endif()
+if(TARGET i2pd_irc)
+  list(APPEND I2PD_TESTS test-irc-protocol test-irc-session test-irc-isolated)
+  if(UNIX AND NOT ANDROID)
+    list(APPEND I2PD_TESTS test-irc-tunnel)
+  endif()
+  if(TARGET i2pd-irc)
+    list(APPEND I2PD_TESTS test-irc-workspace)
+  endif()
+  if(TARGET PkgConfig::I2PD_OTR)
+    list(APPEND I2PD_TESTS test-irc-otr)
+  endif()
 endif()
 
 # Labeling is mostly name-driven so a new regression joins the broad
@@ -376,6 +438,7 @@ foreach(test IN LISTS I2PD_TESTS)
   if(test STREQUAL "test-torrent-storage-worker" OR test STREQUAL "test-torrent-storage-openbsd" OR test STREQUAL "test-torrent-storage-lifecycle" OR test STREQUAL "test-torrents-dht-persistence" OR test STREQUAL "test-router-storage"
       OR test STREQUAL "test-privsep-worker-identity" OR test STREQUAL "test-datastorage-protocol"
       OR test STREQUAL "test-datastorage-worker" OR test STREQUAL "test-datastorage-client"
+      OR test STREQUAL "test-freebsd-capsicum" OR test STREQUAL "test-unix-port-policy"
       OR test STREQUAL "test-privsep-openbsd-policy" OR test STREQUAL "test-privsep-credentials"
       OR test STREQUAL "test-privsep-windows-isolation" OR test STREQUAL "test-privsep-windows-supervisor")
     if(TARGET i2pd_privsep)
@@ -383,6 +446,17 @@ foreach(test IN LISTS I2PD_TESTS)
     endif()
     set_tests_properties(${test} PROPERTIES SKIP_RETURN_CODE 77)
     set_property(TEST ${test} APPEND PROPERTY LABELS "ipc;security;platform")
+  endif()
+  if(test STREQUAL "test-unix-peer")
+    set_property(TEST ${test} APPEND PROPERTY LABELS "ipc;security;platform")
+  endif()
+  if(test STREQUAL "test-unix-interfaces")
+    set_tests_properties(${test} PROPERTIES SKIP_RETURN_CODE 77)
+    set_property(TEST ${test} APPEND PROPERTY LABELS "memory;platform")
+  endif()
+  if(test STREQUAL "test-tunnel-storage-scan" OR test STREQUAL "test-tunnel-config-input")
+    set_tests_properties(${test} PROPERTIES TIMEOUT 20)
+    set_property(TEST ${test} APPEND PROPERTY LABELS "security;memory;platform")
   endif()
   if(test STREQUAL "test-artifact-storage" OR test STREQUAL "test-privsep-capabilities" OR test STREQUAL "test-privsep-supervisor"
       OR test STREQUAL "test-privsep-authorization")
@@ -392,8 +466,29 @@ foreach(test IN LISTS I2PD_TESTS)
     set_tests_properties(${test} PROPERTIES SKIP_RETURN_CODE 77)
     set_property(TEST ${test} APPEND PROPERTY LABELS "ipc;security;platform")
   endif()
-  if(test STREQUAL "test-mail")
-    set_property(TEST ${test} APPEND PROPERTY LABELS "ci;security;tui")
+  if(test STREQUAL "test-mail" OR test MATCHES "^test-mail-")
+    target_link_libraries(${test} PRIVATE i2pd_application_ipc Threads::Threads)
+    set_property(TEST ${test} APPEND PROPERTY LABELS "ci;mail;security;tui")
+    if(test STREQUAL "test-mail-workspace" AND TARGET i2pd_mail_api)
+      target_link_libraries(${test} PRIVATE i2pd_mail_api)
+    endif()
+    if(test STREQUAL "test-mail-pgp-worker" OR test STREQUAL "test-mail-openpgp")
+      target_link_libraries(${test} PRIVATE i2pd_mail_worker)
+      set_tests_properties(${test} PROPERTIES SKIP_RETURN_CODE 77 RUN_SERIAL TRUE TIMEOUT 150)
+      set_property(TEST ${test} APPEND PROPERTY LABELS "ipc;platform")
+    endif()
+    if(test STREQUAL "test-mail-openpgp")
+      target_link_libraries(${test} PRIVATE i2pd_mail_gpgme PkgConfig::I2PD_GPGME)
+    endif()
+  endif()
+  if(test MATCHES "^test-irc-")
+    if(test STREQUAL "test-irc-workspace")
+      target_sources(${test} PRIVATE "${PROJECT_ROOT}/irc/Runtime.cpp")
+      target_link_libraries(${test} PRIVATE i2pd_application_ipc Threads::Threads)
+    endif()
+    target_include_directories(${test} PRIVATE "${PROJECT_ROOT}")
+    target_link_libraries(${test} PRIVATE i2pd_irc)
+    set_property(TEST ${test} APPEND PROPERTY LABELS "ci;irc;security")
   endif()
   set_property(TEST ${test} APPEND PROPERTY LABELS unit)
   if(test STREQUAL "test-command-line-policy")
@@ -526,6 +621,7 @@ foreach(test IN LISTS I2PD_TESTS)
       OR test STREQUAL "test-ratchet-tag-publication"
       OR test STREQUAL "test-ratchet-key-transaction"
       OR test STREQUAL "test-torrents-admission"
+      OR test STREQUAL "test-torrent-grant"
       OR test STREQUAL "test-torrents-engine-interop"
       OR test STREQUAL "test-torrents-state"
       OR test STREQUAL "test-sam-stream-lifecycle"
@@ -568,7 +664,7 @@ foreach(test IN LISTS I2PD_TESTS)
   if(test STREQUAL "test-deadline-mutex" OR test STREQUAL "test-child-stop-budget")
     set_property(TEST ${test} APPEND PROPERTY LABELS "ipc;security;memory;concurrency")
   endif()
-  if(test STREQUAL "test-i2p-service-readiness")
+  if(test STREQUAL "test-i2p-service-readiness" OR test STREQUAL "test-clientcontext-registry")
     set_property(TEST ${test} APPEND PROPERTY LABELS "i2p;security;memory;concurrency")
   endif()
   if(test STREQUAL "test-tunnel-destination-cache")
@@ -595,13 +691,20 @@ foreach(test IN LISTS I2PD_TESTS)
     set_property(TEST ${test} APPEND PROPERTY LABELS "i2p;security;memory")
   endif()
   if(test STREQUAL "test-i18n-locale" OR test STREQUAL "test-i18n-format"
-      OR test STREQUAL "test-tui-terminal")
+      OR test MATCHES "^test-tui-(terminal|line-editor|workspace|navigation)$")
     set_property(TEST ${test} APPEND PROPERTY LABELS "docs;i18n;unicode")
+  endif()
+  if(test MATCHES "^test-tui-(terminal|line-editor|workspace|console|navigation|pty|preference-store|snapshot-channel)$")
+    set_property(TEST ${test} APPEND PROPERTY LABELS "tui;security")
+  endif()
+  if(test STREQUAL "test-tui-snapshot-channel")
+    set_property(TEST ${test} APPEND PROPERTY LABELS "ipc;concurrency")
+    set_tests_properties(${test} PROPERTIES TIMEOUT 20)
   endif()
 
   # A privileged/forked subsystem test must not overlap another test
   # that changes the same process-global sandbox or storage state.
-  if(test MATCHES "^(test-(privsep-(linux-sandbox|openbsd-policy|credentials|worker-identity|log)|datastorage-(client|worker|protocol)|router-storage|torrent-storage-(worker|lifecycle|openbsd)))$")
+  if(test MATCHES "^(test-(privsep-(linux-sandbox|openbsd-policy|credentials|worker-identity|log)|datastorage-(client|worker|protocol)|router-storage|torrent-storage-(worker|lifecycle|openbsd)|freebsd-capsicum))$")
     set_tests_properties(${test} PROPERTIES RUN_SERIAL TRUE)
   endif()
   # These tests still use fixed /tmp names; serialize their shared slot
@@ -612,6 +715,23 @@ foreach(test IN LISTS I2PD_TESTS)
     set_tests_properties(${test} PROPERTIES RESOURCE_LOCK openi2pd-fixed-tmp)
   endif()
 endforeach()
+
+# Check both accept and reject paths without interpreting host binaries.
+# The Linux jobs inspect actual linked files separately.
+add_test(NAME elf-hardening-policy
+  COMMAND "${CMAKE_COMMAND}" -DSELF_TEST=ON -P "${CMAKE_CURRENT_SOURCE_DIR}/check-elf-hardening.cmake")
+set_tests_properties(elf-hardening-policy PROPERTIES LABELS "ci;security" TIMEOUT 30)
+
+# Initialize the provider cache in a separate process. The default
+# process-wide snapshot is immutable once published.
+if(I2PD_OPENSSL_KIND STREQUAL "OpenSSL" AND TARGET test-openssl-capabilities)
+  add_test(NAME test-openssl-capabilities-restricted
+    COMMAND test-openssl-capabilities --restricted-provider)
+  set_tests_properties(test-openssl-capabilities-restricted PROPERTIES
+    TIMEOUT ${I2PD_TEST_TIMEOUT}
+    FAIL_REGULAR_EXPRESSION "${I2PD_SANITIZER_REPORT}"
+    LABELS "unit;i2p;security")
+endif()
 
 # Compile-free source contracts below read checked-in files with CMake
 # script mode. They never configure, compile, run a project binary or
@@ -624,6 +744,12 @@ add_test(NAME build-system-static
 set_tests_properties(build-system-static PROPERTIES
   LABELS "ci;static"
   TIMEOUT 60)
+
+add_test(NAME snark-interop-static
+  COMMAND "${CMAKE_COMMAND}"
+    "-DPROJECT_ROOT=${PROJECT_ROOT}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-snark-interop.cmake")
+set_tests_properties(snark-interop-static PROPERTIES LABELS "ci;static;interop" TIMEOUT 30)
 
 # Control-plane, proxy-handshake and cross-thread lifetime contracts.
 # Reads source text only; never invokes a compiler, socket or project
@@ -734,6 +860,14 @@ add_test(NAME services-static
 set_tests_properties(services-static PROPERTIES
   LABELS "ci;services;static"
   TIMEOUT 60)
+
+add_test(NAME unix-services-static
+  COMMAND "${CMAKE_COMMAND}"
+    "-DPROJECT_ROOT=${PROJECT_ROOT}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-unix-services.cmake")
+set_tests_properties(unix-services-static PROPERTIES
+  LABELS "ci;packaging;services;static"
+  TIMEOUT 30)
 
 # Compile-free packaging/install-contract check. It reads the POSIX
 # Makefile, RPM/Docker/static packaging files and CMake install rules
@@ -888,7 +1022,10 @@ if(PERL_EXECUTABLE)
   add_test(NAME android-jni-symbols-static
     COMMAND "${PERL_EXECUTABLE}" "${PROJECT_ROOT}/android/tools/check-android-jni-symbols.pl"
       --root "${PROJECT_ROOT}")
-  set_tests_properties(android-jni-symbols-static PROPERTIES
+  add_test(NAME android-irc-jni-symbols-static
+    COMMAND "${PERL_EXECUTABLE}" "${PROJECT_ROOT}/android/tools/check-android-jni-symbols.pl"
+      --irc --root "${PROJECT_ROOT}")
+  set_tests_properties(android-jni-symbols-static android-irc-jni-symbols-static PROPERTIES
     WORKING_DIRECTORY "${PROJECT_ROOT}"
     LABELS "ci;android;perl;static"
     TIMEOUT 60)

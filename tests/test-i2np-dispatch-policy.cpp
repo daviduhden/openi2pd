@@ -244,6 +244,65 @@ void TestDispatcherDropsExpiredAndDuplicate ()
 	ResetDispatchState ();
 }
 
+void TestLookupRoleAndGeometry ()
+{
+	static_assert (NeedsNetDbPeer (eI2NPDatabaseStore));
+	static_assert (NeedsNetDbPeer (eI2NPDatabaseLookup));
+	static_assert (NeedsNetDbPeer (eI2NPDatabaseSearchReply));
+	static_assert (NeedsNetDbPeer (eI2NPGarlic) && !NeedsNetDbPeer (eI2NPTunnelGateway));
+	I2NPMessage empty;
+	assert (!empty.HasHeader () && !CanQueueDatabaseLookup (empty, true, false));
+	uint8_t payload[67] = { };
+	auto message = CreateI2NPMessage (eI2NPDatabaseLookup, payload, sizeof (payload), 17);
+	assert (message && message->HasHeader ());
+	assert (!message->GetNetDbPeer ());
+	message->directPeer = std::make_shared<i2p::data::IdentityEx> ();
+	assert (!message->GetNetDbPeer ());
+	message->directPeer = std::make_shared<i2p::data::IdentityEx> (i2p::data::Identity { });
+	assert (message->GetNetDbPeer () && !message->GetBuildSender ());
+	auto copy = CreateI2NPMessage (eI2NPDatabaseLookup, payload, sizeof (payload), 18);
+	assert (copy);
+	copy->directPeer = message->directPeer;
+	*copy = *message;
+	assert (!copy->directPeer);
+	copy->directPeer = message->directPeer;
+	copy->ToNTCP2 ();
+	copy->FromNTCP2 ();
+	assert (!copy->directPeer);
+	message->SetTypeID (eI2NPData);
+	assert (!message->GetNetDbPeer ());
+	message->SetTypeID (eI2NPDatabaseLookup);
+	for (unsigned flags = 0; flags <= UINT8_MAX; ++flags)
+	{
+		message->GetPayload ()[64] = static_cast<uint8_t> (flags);
+		const auto type = flags & DATABASE_LOOKUP_TYPE_FLAGS_MASK;
+		const bool typed = type == DATABASE_LOOKUP_TYPE_ROUTERINFO_LOOKUP || type == DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP;
+		assert (CanQueueDatabaseLookup (*message, true, false));
+		assert (CanQueueDatabaseLookup (*message, false, false) == typed);
+		assert (!CanQueueDatabaseLookup (*message, false, true));
+	}
+	message->GetPayload ()[64] = DATABASE_LOOKUP_TYPE_ROUTERINFO_LOOKUP;
+	message->fromClove = true;
+	assert (message->GetCloveOrigin () == I2NPCloveOrigin::DirectGarlic);
+	assert (message->GetNetDbPeer ());
+	assert (CanQueueDatabaseLookup (*message, false, false));
+	message->fromTunnel = true;
+	assert (!message->GetNetDbPeer ());
+	assert (!CanQueueDatabaseLookup (*message, false, false));
+	assert (!CanQueueDatabaseLookup (*message, true, false));
+	message->fromTunnel = false;
+	assert (message->GetNetDbPeer ());
+	--message->len;
+	assert (!CanQueueDatabaseLookup (*message, true, false));
+	message->len = message->offset + I2NP_HEADER_SIZE - 1;
+	assert (!message->HasHeader ());
+	HandleI2NPMessage (message);
+	message->len = message->offset - 1;
+	assert (!message->HasHeader ());
+	message->len = message->maxLen + 1;
+	assert (!message->HasHeader ());
+}
+
 void TestCreateI2NPMessageBounds ()
 {
 	std::unique_ptr<uint8_t[]> payload (new uint8_t[I2NP_MAX_MESSAGE_SIZE + 1]);
@@ -456,6 +515,7 @@ int main ()
 	TestDuplicateFilterDecayAndBound ();
 	TestCloveAllowListByOrigin ();
 	TestDispatcherDropsExpiredAndDuplicate ();
+	TestLookupRoleAndGeometry ();
 	TestCreateI2NPMessageBounds ();
 	TestFullHeaderChecksums ();
 	TestStrictPayloadLengths ();

@@ -5,10 +5,10 @@
  * openi2pd: netDb RouterInfo persistence.
  *
  * Checks the cache-file naming policy (exact identity-hash binding,
- * staged leftovers skipped), the atomic no-follow replacement of a
+ * staged leftovers skipped), failed directory enumeration, single-link
+ * file removal, the atomic no-follow replacement of a
  * cached RouterInfo, and the bounded final persistence pass in
- * NetDb::Stop(). Uses a temporary directory only; no sockets, threads
- * or sleeps.
+ * NetDb::Stop(). Uses private temporary storage and synthetic peers.
  *
  */
 
@@ -24,10 +24,15 @@
 #include <list>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include "Base.h"
 #include "FS.h"
@@ -35,10 +40,13 @@
 #include "Identity.h"
 #include "NetDb.hpp"
 #include "PersistentStorage.h"
+#include "PrivateInput.h"
+#include "Profiling.h"
 #include "RouterContext.h"
 #include "RouterInfo.h"
 #include "Timestamp.h"
 #include "Tunnel.h"
+#include "TemporaryDirectory.h"
 
 namespace i2p
 {
@@ -105,15 +113,20 @@ namespace i2p::data
 // helpers.
 struct NetDbLifecycleTestAccess
 {
+	static bool PrepareStorage (NetDb & database, std::vector<std::string> & files)
+	{
+		return database.PrepareRouterInfoStorage (files);
+	}
+
 	static void InitStorage (NetDb & database, const std::string & root)
 	{
 		std::lock_guard lock (database.m_StorageMutex);
 		database.m_Storage.SetPlace (root);
 		assert (database.m_Storage.Init (i2p::data::GetBase64SubstitutionTable ()));
 	}
-	static void Load (NetDb & database, const std::string & path, uint64_t now)
+	static bool Load (NetDb & database, const std::vector<std::string> & files)
 	{
-		assert (database.LoadRouterInfo (path, now));
+		return database.Load (files);
 	}
 	static std::shared_ptr<RouterInfo> Stored (NetDb & database, const IdentHash & ident)
 	{
@@ -129,12 +142,44 @@ struct NetDbLifecycleTestAccess
 		std::lock_guard lock (database.m_StorageMutex);
 		return database.m_Storage.Path (ident);
 	}
-	static void Persist (NetDb & database,
-		std::list<std::pair<std::string, std::shared_ptr<RouterInfo::Buffer>>> && update,
-		std::list<std::string> && remove)
+	static void Persist (NetDb & database, const std::shared_ptr<RouterInfo> & source, std::list<std::string> remove)
 	{
-		database.PersistRouters (std::move (update), std::move (remove));
+		std::list<NetDb::RouterInfoWrite> writes;
+		if (source) writes.emplace_back (database, source, source->CopyBuffer ());
+		database.PersistRouters (std::move (writes), std::move (remove));
 	}
+	static void CheckRemoval (NetDb & database, const std::shared_ptr<RouterInfo> & old,
+		const std::shared_ptr<RouterInfo> & current)
+	{
+		const auto & key = current->GetIdentHash ();
+		size_t lost = 0;
+		std::list<std::string> removals;
+		database.m_Floodfills.Insert (current);
+		assert (database.GetNumFloodfills () == 1);
+		old->SetUnreachable (true);
+		assert (!database.RemoveUnreachable (old, lost, removals));
+		assert (!database.RemoveUnreachable (current, lost, removals));
+		assert (database.GetNumFloodfills () == 1 && Stored (database, key) == current);
+		assert (removals.empty () && !lost);
+		current->SetUnreachable (true);
+		// A stale disk removal must protect even a successor that
+		// has since become unreachable in its own right.
+		Persist (database, { }, { key.ToBase64 () });
+		assert (database.RemoveUnreachable (current, lost, removals));
+		assert (!database.GetNumFloodfills () && !Stored (database, key));
+		assert (!database.RemoveUnreachable (current, lost, removals));
+		assert (lost == 1 && removals.size () == 1 && removals.front () == key.ToBase64 ());
+	}
+	static void SaveAndDrain (NetDb & database)
+	{
+		database.SaveUpdated ();
+		assert (database.m_PersistingRouters.valid ());
+		database.m_PersistingRouters.get ();
+	}
+	static_assert (NetDb::RemainingAfterRemoval (5, 2) == 3);
+	static_assert (NetDb::RemainingAfterRemoval (5, 5) == 0);
+	static_assert (NetDb::RemainingAfterRemoval (5, 6) == 0);
+	static_assert (NetDb::RemainingAfterRemoval (0, 1) == 0);
 	static void StartBlindingCache (NetDb & database) { database.StartBlindingCachePersistence (); }
 	static bool PersistBlindingCache (NetDb & database) { return database.PersistBlindingCacheIfDirty (); }
 	static bool BlindingCacheActive (const NetDb & database) { return database.m_BlindCachePersistenceActive; }
@@ -213,18 +258,10 @@ std::string ReadFile (const std::filesystem::path & path)
 	return contents;
 }
 
-std::filesystem::path MakeTempDir (const char * tag)
-{
-	const auto root = std::filesystem::temp_directory_path ()
-		/ (std::string ("openi2pd-netdb-") + tag + "-"
-			+ std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()));
-	std::filesystem::create_directories (root);
-	return root;
-}
-
 void TestShardIdentity ()
 {
-	const auto root = MakeTempDir ("shard");
+	i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
 	i2p::fs::HashedStorage store ("netDb", "r", "routerInfo-", "dat");
 	store.SetPlace (root.string ());
 	IdentHash identity;
@@ -238,9 +275,16 @@ void TestShardIdentity ()
 	const bool distinct = std::filesystem::create_directory (base / "rb");
 	const auto alternate = first / expected.filename ();
 	assert (store.MatchesPath (expected, name));
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 	// Creating a second shard succeeds on case-sensitive directories.
 	assert (store.MatchesPath (alternate, name) == !distinct);
+	// Directory enumeration returns the spelling used at creation.
+	// A shared shard must yield exactly one removable cache entry.
+	std::ofstream (expected) << "fixture";
+	std::vector<std::string> files;
+	assert (store.Traverse (files) && files.size () == 1);
+	assert (store.MatchesPath (files.front (), name));
+	assert (store.Remove (name) && !store.Remove (name));
 #else
 	(void)distinct;
 	assert (!store.MatchesPath (alternate, name));
@@ -252,7 +296,222 @@ void TestShardIdentity ()
 	assert (!store.MatchesPath (root / "NetDb" / "rB" / expected.filename (), name));
 	assert (!store.MatchesPath (base / "rA" / expected.filename (), name));
 	assert (!store.MatchesPath (alternate, ""));
-	std::filesystem::remove_all (root);
+#ifdef __APPLE__
+	// Even a link to the same directory is not a shared shard.
+	assert (std::filesystem::remove (first));
+	const auto target = distinct ? expected.parent_path () : base / "redirected";
+	if (!distinct) assert (std::filesystem::create_directory (target));
+	std::filesystem::create_directory_symlink (target, first);
+	assert (!store.MatchesPath (alternate, name));
+	files.clear ();
+	assert (!store.Traverse (files) && files.empty ());
+#endif
+}
+
+void TestStorageFailures ()
+{
+	using i2p::fs::FileRemoval;
+	i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
+	i2p::fs::DetectDataDir (root.string (), false);
+	i2p::fs::HashedStorage store ("netDb", "r", "routerInfo-", "dat");
+	store.SetPlace (root.string ());
+	const auto cache = root / "netDb";
+	std::vector<std::string> files { "earlier snapshot" };
+	NetDb database;
+
+	// A delegated inventory cannot create a missing root or turn
+	// an unreadable root into a successful empty startup snapshot.
+	unsigned removals = 0;
+	InstallArtifactStorage ({ },
+		[&] (StorageArtifact, std::string_view)
+		{
+			++removals;
+			return false;
+		});
+	assert (!NetDbLifecycleTestAccess::PrepareStorage (database, files));
+	assert (!std::filesystem::exists (cache));
+	std::ofstream (cache) << "wrong type";
+	assert (!NetDbLifecycleTestAccess::PrepareStorage (database, files));
+	assert (files.size () == 1 && files.front () == "earlier snapshot");
+	assert (ReadFile (cache) == "wrong type");
+	assert (std::filesystem::remove (cache));
+	assert (std::filesystem::create_directory (cache));
+	assert (NetDbLifecycleTestAccess::PrepareStorage (database, files));
+	assert (std::filesystem::is_empty (cache) && !removals);
+	const auto shard = cache / "rA";
+	std::ofstream (cache / "unrelated") << "ignored";
+	std::ofstream (shard) << "blocked worker shard";
+	assert (!NetDbLifecycleTestAccess::PrepareStorage (database, files));
+	assert (files.size () == 1 && files.front () == "earlier snapshot");
+	assert (ReadFile (shard) == "blocked worker shard" && !removals);
+	assert (std::filesystem::remove (shard));
+	assert (std::filesystem::remove (cache / "unrelated"));
+#ifndef _WIN32
+	const auto redirected = root / "redirected";
+	assert (std::filesystem::create_directory (redirected));
+	std::filesystem::create_directory_symlink (redirected, shard);
+	assert (!NetDbLifecycleTestAccess::PrepareStorage (database, files));
+	assert (std::filesystem::is_symlink (shard) && std::filesystem::is_empty (redirected));
+	assert (std::filesystem::remove (shard));
+#endif
+	ClearArtifactStorage ();
+
+	IdentHash identity;
+	identity.Fill (0);
+	const auto name = identity.ToBase64 ();
+	const std::filesystem::path leaf (store.Path (name));
+	std::ofstream (leaf.parent_path ()) << "blocked shard";
+	assert (!NetDbLifecycleTestAccess::PrepareStorage (database, files));
+	assert (!RemoveArtifact (StorageArtifact::RouterInfoCache, name));
+	assert (ReadFile (leaf.parent_path ()) == "blocked shard");
+	assert (std::filesystem::remove (leaf.parent_path ()));
+	assert (std::filesystem::create_directory (leaf.parent_path ()));
+	assert (i2p::fs::RemoveRegularFile (leaf.string ()) == FileRemoval::Missing);
+	assert (!store.Remove (name));
+	assert (RemoveArtifact (StorageArtifact::RouterInfoCache, name));
+	assert (std::filesystem::create_directory (leaf));
+	assert (!store.Remove (name));
+	assert (!RemoveArtifact (StorageArtifact::RouterInfoCache, name));
+	assert (std::filesystem::is_directory (leaf));
+	assert (std::filesystem::remove (leaf));
+
+	const auto outside = root / "keep";
+	std::ofstream (outside) << "unrelated";
+	std::array<uint8_t, 16> bytes { };
+	const auto absent = i2p::fs::ReadCacheFile (leaf.string (), bytes);
+	assert (absent && *absent == 0);
+#ifndef _WIN32
+	std::filesystem::create_symlink (outside, leaf);
+	assert (store.Traverse (files) && files.size () == 1);
+	assert (!i2p::fs::ReadCacheFile (leaf.string (), bytes));
+	assert (!WriteArtifact (StorageArtifact::RouterInfoCache, name, bytes));
+	assert (!RemoveArtifact (StorageArtifact::RouterInfoCache, name));
+	assert (std::filesystem::is_symlink (leaf));
+	assert (std::filesystem::remove (leaf));
+	std::filesystem::create_hard_link (outside, leaf);
+	assert (!store.Remove (name));
+	assert (!i2p::fs::ReadCacheFile (leaf.string (), bytes));
+	assert (!WriteArtifact (StorageArtifact::RouterInfoCache, name, bytes));
+	assert (!RemoveArtifact (StorageArtifact::RouterInfoCache, name));
+	assert (std::filesystem::remove (leaf));
+#endif
+	assert (ReadFile (outside) == "unrelated");
+	std::ofstream (leaf) << "cached";
+	assert (!i2p::fs::ReadCacheFile (leaf.string (), std::span (bytes).first<5> ()));
+	const auto exact = i2p::fs::ReadCacheFile (leaf.string (), std::span (bytes).first<6> ());
+	assert (exact && *exact == 6 && !std::memcmp (bytes.data (), "cached", 6));
+	const auto truncatedPath = leaf.string () + '\0' + "suffix";
+	assert (!i2p::fs::ReadCacheFile (truncatedPath, bytes));
+	assert (i2p::fs::StorageEntryType (truncatedPath) == std::filesystem::file_type::none);
+	const auto refused = [] (auto read)
+	{
+		try
+		{
+			read ();
+			return false;
+		}
+		catch (const std::runtime_error &)
+		{
+			return true;
+		}
+	};
+	assert (refused ([&] { i2p::fs::ReadRouterKeyFile (truncatedPath, bytes); }));
+	assert (refused ([&] { i2p::fs::ReadRouterKeyFile ({ }, bytes); }));
+	assert (!i2p::fs::AtomicWrite (truncatedPath, "must not replace cached data"));
+	assert (i2p::fs::RemoveRegularFile (truncatedPath) == FileRemoval::Error);
+
+	// No operation may create a root or use a different existing
+	// directory by passing a truncated name to a native API.
+	const auto missing = root / "would-create";
+	i2p::fs::DetectDataDir (missing.string () + '\0' + "suffix", false);
+	i2p::fs::DataDirectoryLock invalidLock;
+	assert (!invalidLock.Acquire () && !std::filesystem::exists (missing));
+	std::vector<uint8_t> blindCache { 1 };
+	assert (ReadBlindCacheStorage (blindCache) == BlindCacheStorageReadStatus::Error && blindCache.empty ());
+
+	i2p::fs::DetectDataDir (root.string (), false);
+	assert (std::filesystem::create_directory (root / "destinations", root));
+	const auto keyName = identity.ToBase32 () + ".4";
+	const auto selector = "destinations/" + keyName + ".dat";
+	const std::array<uint8_t, 64> synthetic { };
+	assert (WriteArtifact (StorageArtifact::DestinationKeys, keyName, synthetic));
+	const auto readKey = [&]
+	{
+		return i2p::fs::ReadPrivateLeaf (
+			selector.c_str (), DESTINATION_KEY_LIMIT, [] (std::string_view contents) { return contents.size (); });
+	};
+	assert (readKey () == synthetic.size ());
+	i2p::fs::DetectDataDir (root.string () + '\0' + "suffix", false);
+	assert (!i2p::fs::Init ());
+	assert (refused (readKey));
+	assert (!RemoveArtifact (StorageArtifact::DestinationKeys, keyName));
+	std::vector<uint64_t> epochs { 1 };
+	bool truncated = true;
+	assert (!ListSybilReports (epochs, truncated) && epochs.empty () && !truncated);
+	assert (!WriteArtifact (StorageArtifact::RouterInfoCache, name, bytes));
+	assert (!RemoveArtifact (StorageArtifact::RouterInfoCache, name));
+	assert (!NetDbLifecycleTestAccess::PrepareStorage (database, files));
+	i2p::fs::DetectDataDir (root.string (), false);
+	assert (readKey () == synthetic.size ());
+	assert (RemoveArtifact (StorageArtifact::DestinationKeys, keyName));
+	assert (ReadFile (leaf) == "cached");
+#ifdef _WIN32
+	const auto held = CreateFileW (leaf.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+	assert (held != INVALID_HANDLE_VALUE);
+	assert (!RemoveArtifact (StorageArtifact::RouterInfoCache, name));
+	assert (CloseHandle (held));
+#else
+	if (::geteuid () != 0)
+	{
+		using Perms = std::filesystem::perms;
+		std::filesystem::permissions (shard, Perms::none);
+		assert (!store.Traverse (files) && files.size () == 1);
+		assert (!i2p::fs::ReadCacheFile (leaf.string (), bytes));
+		std::filesystem::permissions (shard, Perms::owner_read | Perms::owner_exec);
+		assert (!RemoveArtifact (StorageArtifact::RouterInfoCache, name));
+		std::filesystem::permissions (shard, Perms::owner_all);
+	}
+	const auto original = root / "original";
+	std::filesystem::rename (cache, original);
+	std::filesystem::create_directory_symlink (original, cache);
+	assert (!store.Remove (name) && !store.Traverse (files));
+	assert (!i2p::fs::ReadCacheFile (leaf.string (), bytes));
+	assert (!WriteArtifact (StorageArtifact::RouterInfoCache, name, bytes));
+	assert (!RemoveArtifact (StorageArtifact::RouterInfoCache, name));
+	assert (std::filesystem::remove (cache));
+	std::filesystem::rename (original, cache);
+	const auto book = root / "addressbook";
+	std::filesystem::create_directory_symlink (redirected, book);
+	std::ofstream (redirected / "addresses.csv") << "keep";
+	assert (!WriteArtifact (StorageArtifact::AddressBookState, "addresses.csv", bytes));
+	assert (!RemoveArtifact (StorageArtifact::AddressBookState, "addresses.csv"));
+	assert (ReadFile (redirected / "addresses.csv") == "keep");
+	assert (std::filesystem::remove (book));
+#endif
+	assert (ReadFile (leaf) == "cached");
+	const auto nested = leaf.parent_path () / "nested";
+	assert (std::filesystem::create_directory (nested));
+	std::ofstream (nested / "ignored") << "ignored";
+	assert (store.Traverse (files));
+	assert (files.size () == 2 && files.front () == "earlier snapshot" && std::filesystem::path (files.back ()) == leaf);
+
+	// A visitor can throw the same exception type as path conversion.
+	// The walk must leave that failure under the visitor's control.
+	bool propagated = false;
+	try
+	{
+		(void)store.Iterate (
+			[] (const std::string &) { throw std::system_error (std::make_error_code (std::errc::io_error)); });
+	}
+	catch (const std::system_error & error)
+	{
+		propagated = error.code () == std::errc::io_error;
+	}
+	assert (propagated);
+	assert (store.Remove (name));
+	assert (!std::filesystem::exists (leaf));
+	assert (RemoveArtifact (StorageArtifact::RouterInfoCache, name));
 }
 
 void TestFileNameBinding ()
@@ -262,7 +521,9 @@ void TestFileNameBinding ()
 	// "routerInfo-<identity hash>.dat" (NetDb::m_Storage). A bare
 	// "<hash>.dat" is not this storage's file and must never be loaded or
 	// deleted.
-	const char * hash = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-~abcd=";
+	IdentHash identity;
+	identity.Fill (0x4a);
+	const auto hash = identity.ToBase64 ();
 	const std::string cache = std::string ("routerInfo-") + hash + ".dat";
 
 	assert (ClassifyRouterInfoFile (std::string ("/data/netDb/r/") + cache, ident) == RouterInfoFileKind::Load);
@@ -288,14 +549,18 @@ void TestFileNameBinding ()
 		ClassifyRouterInfoFile (std::string ("/data/netDb/r/") + hash + ".dat", ident) == RouterInfoFileKind::Foreign);
 	assert (ClassifyRouterInfoFile ("/data/netDb/r/other.dat", ident) == RouterInfoFileKind::Foreign);
 	assert (ClassifyRouterInfoFile ("/data/netDb/r/routerInfo-.dat", ident) == RouterInfoFileKind::Foreign);
-	assert (ClassifyRouterInfoFile ("/data/netDb/r/routerInfo-.dat.tmp-1-1", ident) == RouterInfoFileKind::Staging);
+	assert (ClassifyRouterInfoFile ("/data/netDb/r/routerInfo-.dat.tmp-1-1", ident) == RouterInfoFileKind::Foreign);
+	assert (ClassifyRouterInfoFile ("routerInfo-" + std::string (44, 'A') + ".dat", ident) == RouterInfoFileKind::Foreign);
+	for (const auto * suffix : { ".tmp-1", ".tmp-01-2", ".tmp-1-2.bak", ".tmp-backup", ".tmp-1-0" })
+		assert (ClassifyRouterInfoFile (cache + suffix, ident) == RouterInfoFileKind::Foreign);
 	assert (ClassifyRouterInfoFile ("/data/netDb/r/routerInfo", ident) == RouterInfoFileKind::Foreign);
 	assert (ClassifyRouterInfoFile ("/data/netDb/r/", ident) == RouterInfoFileKind::Foreign);
 }
 
 void TestAtomicSaveReplacesWithoutLeftovers ()
 {
-	const auto root = MakeTempDir ("save");
+	i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
 	const auto target = root / "routerInfo-test.dat";
 	const auto staleStage = root / "routerInfo-test.dat.tmp";
 	std::ofstream (staleStage, std::ofstream::binary) << "stale";
@@ -323,7 +588,94 @@ void TestAtomicSaveReplacesWithoutLeftovers ()
 		const auto name = entry.path ().filename ().string ();
 		assert (name == "routerInfo-test.dat" || name == "routerInfo-test.dat.tmp");
 	}
-	std::filesystem::remove_all (root);
+}
+
+void TestDirectCacheReadFailure ()
+{
+	using Access = NetDbLifecycleTestAccess;
+	i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
+	i2p::fs::DetectDataDir (root.string (), false);
+	NetDb database;
+	Access::InitStorage (database, root.string ());
+	const auto keys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto identity = keys.GetPublic ()->GetIdentHash ();
+	const auto name = identity.ToBase64 ();
+	const auto path = Access::Path (database, name);
+	const auto published = i2p::util::GetMillisecondsSinceEpoch () - 10000;
+	const auto original = BuildRouterInfo (keys, published);
+	const auto replace = [&path] (const std::vector<uint8_t> & bytes)
+	{
+		assert (RouterInfo::SaveToFile (path, std::make_shared<RouterInfo::Buffer> (bytes.data (), bytes.size ())));
+	};
+	replace (original);
+	IdentHash invalid, missing;
+	invalid.Fill (0x01);
+	missing.Fill (0x02);
+	const auto corrupt = Access::Path (database, invalid.ToBase64 ());
+	const auto absent = Access::Path (database, missing.ToBase64 ());
+	const auto stage = path + ".tmp-4711-3";
+	const auto backup = path + ".tmp-4711-3.bak";
+	const auto misplaced = (root / "netDb" / std::filesystem::path (path).filename ()).string ();
+	const auto foreignStage = misplaced + ".tmp";
+	std::ofstream (corrupt) << "corrupt";
+	std::ofstream (stage) << "staging";
+	std::ofstream (backup) << "backup";
+	std::ofstream (misplaced) << "unrelated";
+	std::ofstream (foreignStage) << "unrelated";
+
+	// A file vanished after enumeration. No earlier deletion or
+	// RouterInfo admission may escape this attempt.
+	assert (!Access::Load (database, { stage, corrupt, path, absent }));
+	assert (!database.GetNumRouters () && !database.GetNumFloodfills ());
+	assert (ReadFile (stage) == "staging" && ReadFile (corrupt) == "corrupt");
+	assert (Access::Load (database, { stage, backup, corrupt, path, misplaced, foreignStage }));
+	assert (!std::filesystem::exists (stage) && !std::filesystem::exists (corrupt));
+	assert (ReadFile (backup) == "backup" && ReadFile (misplaced) == "unrelated");
+	assert (ReadFile (foreignStage) == "unrelated");
+	const auto router = Access::Stored (database, identity);
+	assert (router && !router->GetBuffer () && !router->IsUpdated ());
+
+	// Refuse a file outside the supported extent without classifying
+	// an unread prefix as a complete, corrupt descriptor.
+	for (const auto size : { size_t { 0 }, MAX_RI_BUFFER_SIZE + 1 })
+	{
+		const std::string invalidSize (size, 'x');
+		assert (i2p::fs::AtomicWrite (path, invalidSize));
+		assert (!Access::Load (database, { path }) && Access::Stored (database, identity) == router);
+		assert (std::filesystem::exists (path) && ReadFile (path) == invalidSize);
+		assert (!database.PopulateRouterInfoBuffer (router) && !router->GetBuffer ());
+	}
+
+	// Lazy reads must check the same peer, publication and signature
+	// as delegated reads without replacing the live parsed state.
+	replace (BuildRouterInfo (keys, published - 1000));
+	assert (!database.PopulateRouterInfoBuffer (router));
+	const auto other
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	replace (BuildRouterInfo (other, published));
+	assert (!database.PopulateRouterInfoBuffer (router));
+	auto forged = original;
+	assert (!forged.empty ());
+	forged.at (forged.size () - 1) ^= 1;
+	replace (forged);
+	assert (!database.PopulateRouterInfoBuffer (router));
+	assert (router->GetTimestamp () == published && router->GetIdentHash () == identity && !router->GetBuffer ());
+	replace (original);
+#ifndef _WIN32
+	const auto alias = root / "alias";
+	std::filesystem::create_hard_link (path, alias);
+	assert (!database.PopulateRouterInfoBuffer (router));
+	assert (!Access::Load (database, { path }));
+	assert (Access::Stored (database, identity) == router && std::filesystem::exists (path));
+	assert (std::filesystem::remove (alias));
+#endif
+	assert (database.PopulateRouterInfoBuffer (router));
+	const auto loaded = router->GetSharedBuffer ();
+	assert (loaded && loaded->GetBufferLen () == original.size ());
+	assert (!std::memcmp (loaded->data (), original.data (), original.size ()));
+	database.Stop ();
 }
 
 void TestStopFlushesUpdatedRouterInfo ()
@@ -333,7 +685,8 @@ void TestStopFlushesUpdatedRouterInfo ()
 	auto ident = keys.GetPublic ()->GetIdentHash ();
 	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
 
-	const auto root = MakeTempDir ("stop-flush");
+	i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
 	i2p::fs::DetectDataDir (root.string (), false);
 	NetDb database;
 	i2p::data::NetDbLifecycleTestAccess::InitStorage (database, root.string ());
@@ -366,7 +719,6 @@ void TestStopFlushesUpdatedRouterInfo ()
 	// files.
 	database.Stop ();
 	assert (database.GetNumRouters () == 0);
-	std::filesystem::remove_all (root);
 }
 
 struct RecordedWrite
@@ -389,7 +741,8 @@ struct RecordedRemove
 // keeps the previous on-disk name and bytes when nothing is installed.
 void TestDelegatedCache ()
 {
-	const auto root = MakeTempDir ("delegated-cache");
+	i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
 	i2p::fs::DetectDataDir (root.string (), false);
 	NetDb database;
 	using Access = NetDbLifecycleTestAccess;
@@ -405,7 +758,7 @@ void TestDelegatedCache ()
 	// Discovery sees this valid file. The reader must not use it,
 	// even on failure. A remove refusal also leaves it untouched.
 	assert (RouterInfo::SaveToFile (path, std::make_shared<RouterInfo::Buffer> (bytes.data (), bytes.size ())));
-	const auto stage = path + ".tmp-1";
+	const auto stage = path + ".tmp-1-1";
 	std::ofstream (stage) << "staging";
 	unsigned reads = 0, removals = 0;
 	InstallArtifactStorage (
@@ -420,23 +773,22 @@ void TestDelegatedCache ()
 		{
 			assert (selector == "ri-" + name && out.size () == MAX_RI_BUFFER_SIZE);
 			++reads;
-			if (!bytes.empty ()) std::memcpy (out.data (), bytes.data (), bytes.size ());
+			if (!bytes.empty () && bytes.size () <= out.size ()) std::memcpy (out.data (), bytes.data (), bytes.size ());
 			return bytes.size ();
 		});
-	Access::Load (database, stage, now);
-	Access::Load (database, (root / std::filesystem::path (path).filename ()).string (), now);
-	Access::Load (database, (root / "routerInfo-foreign.dat").string (), now);
+	assert (Access::Load (database,
+		{ stage, (root / std::filesystem::path (path).filename ()).string (), (root / "routerInfo-foreign.dat").string () }));
 	assert (!reads && !removals && std::filesystem::exists (stage));
 	bytes.clear ();
-	Access::Load (database, path, now);
+	assert (!Access::Load (database, { path }));
 	assert (reads == 1 && !removals && !database.GetNumRouters ());
 	bytes = original;
 	assert (!bytes.empty ());
 	bytes.at (bytes.size () - 1) ^= 1;
-	Access::Load (database, path, now);
+	assert (Access::Load (database, { path }));
 	assert (reads == 2 && removals == 1 && !database.GetNumRouters () && std::filesystem::exists (path));
 	bytes = original;
-	Access::Load (database, path, now);
+	assert (Access::Load (database, { path }));
 	auto router = Access::Stored (database, identity);
 	assert (router && !router->IsUpdated () && !router->GetBuffer ());
 	assert (reads == 3 && removals == 1);
@@ -465,9 +817,235 @@ void TestDelegatedCache ()
 	assert (
 		router->GetBufferLen () == bytes.size () && !std::memcmp (router->GetBuffer (), bytes.data (), bytes.size ()));
 	assert (reads == 9 && removals == 1);
+	bytes.resize (MAX_RI_BUFFER_SIZE + 1);
+	assert (!Access::Load (database, { path }));
+	assert (reads == 10 && removals == 1 && Access::Stored (database, identity) == router);
+	bytes = original;
+	// A refused second read must leave the first (now corrupt) record,
+	// the loaded table and the worker's staging slots alone.
+	const auto secondName = other.GetPublic ()->GetIdentHash ().ToBase64 ();
+	const auto secondPath = Access::Path (database, secondName);
+	bytes.at (bytes.size () - 1) ^= 1;
+	unsigned rejected = 0;
+	InstallArtifactStorage ({ },
+		[&] (StorageArtifact, std::string_view)
+		{
+			++removals;
+			return false;
+		},
+		[&] (std::string_view selector, std::span<char> out) -> size_t
+		{
+			if (selector == "ri-" + secondName)
+			{
+				++rejected;
+				return 0;
+			}
+			assert (selector == "ri-" + name && bytes.size () <= out.size ());
+			std::memcpy (out.data (), bytes.data (), bytes.size ());
+			return bytes.size ();
+		});
+	assert (!Access::Load (database, { stage, path, secondPath }));
+	assert (rejected == 1 && removals == 1 && Access::Stored (database, identity) == router);
+	assert (ReadFile (stage) == "staging" && std::filesystem::exists (path));
+	// Losing the worker in the last removal must not publish an
+	// empty cache over the previously accepted table.
+	InstallArtifactStorage ({ },
+		[&] (StorageArtifact kind, std::string_view id)
+		{
+			assert (kind == StorageArtifact::RouterInfoCache && id == name);
+			++removals;
+			ClearArtifactStorage ();
+			return false;
+		},
+		[&] (std::string_view selector, std::span<char> out)
+		{
+			assert (selector == "ri-" + name && bytes.size () <= out.size ());
+			std::memcpy (out.data (), bytes.data (), bytes.size ());
+			return bytes.size ();
+		});
+	assert (!Access::Load (database, { stage, path }));
+	assert (removals == 2 && Access::Stored (database, identity) == router);
+	assert (ReadFile (stage) == "staging" && std::filesystem::exists (path));
+	database.ClearRouterInfos ();
 	database.Stop ();
 	ClearArtifactStorage ();
-	std::filesystem::remove_all (root);
+}
+
+void TestFailedCachePublication ()
+{
+	using Access = NetDbLifecycleTestAccess;
+	i2p::test::TemporaryDirectory temporary;
+	i2p::fs::DetectDataDir (temporary.Path ().string (), false);
+	const auto keys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto identity = keys.GetPublic ()->GetIdentHash ();
+	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+	const auto original = BuildRouterInfo (keys, now - 10000);
+	const auto newer = BuildRouterInfo (keys, now - 5000);
+	auto router = std::make_shared<RouterInfo> (original.data (), original.size ());
+	auto successor = std::make_shared<RouterInfo> (newer.data (), newer.size ());
+	successor->SetUpdated (false);
+	NetDb database;
+	Access::InitStorage (database, temporary.Path ().string ());
+	Access::Insert (database, router);
+	unsigned attempts = 0;
+	InstallArtifactStorage (
+		[&] (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)
+		{
+			assert (kind == StorageArtifact::RouterInfoCache && name == identity.ToBase64 ());
+			assert (bytes.size () == original.size () && !std::memcmp (bytes.data (), original.data (), bytes.size ()));
+			if (++attempts == 3)
+			{
+				database.ClearRouterInfos ();
+				Access::Insert (database, successor);
+				throw std::system_error (std::make_error_code (std::errc::io_error));
+			}
+			return attempts == 2;
+		}, { });
+	Access::SaveAndDrain (database);
+	assert (attempts == 1 && router->IsUpdated () && !router->IsBufferScheduledToDelete ());
+	assert (router->GetBufferLen () == original.size ());
+	// A delayed cleanup for an older revision cannot cancel this retry.
+	router->ScheduleBufferToDelete ();
+	Access::SaveAndDrain (database);
+	assert (attempts == 2 && !router->IsUpdated () && router->GetBufferLen () == original.size ());
+	router->SetUpdated (true);
+	Access::SaveAndDrain (database);
+	assert (attempts == 3 && Access::Stored (database, identity) == successor);
+	assert (!router->IsUpdated () && !successor->IsUpdated () && successor->GetBufferLen () == newer.size ());
+	// Dispatch delayed until after replacement cannot publish the
+	// retired descriptor or make either object dirty.
+	Access::Persist (database, router, { });
+	assert (attempts == 3 && !router->IsUpdated () && !successor->IsUpdated ());
+	assert (!std::filesystem::exists (Access::Path (database, identity.ToBase64 ())));
+	database.ClearRouterInfos ();
+	database.Stop ();
+	ClearArtifactStorage ();
+}
+
+void TestDirectProfileFailures (const std::filesystem::path & root, const IdentHash & identity)
+{
+	InitProfilesStorage (root.string ());
+	RouterProfile profile;
+	profile.Connected ();
+	assert (profile.Save (identity));
+	const auto name = identity.ToBase64 ();
+	const auto store = root / "peerProfiles";
+	const auto path = store / ("p" + name.substr (0, 1)) / ("profile-" + name + ".txt");
+	const auto saved = ReadFile (path);
+	assert (!saved.empty () && saved.size () < PROFILE_CACHE_LIMIT);
+	// Whitespace after valid INI data must not bypass the worker's limit.
+	assert (i2p::fs::AtomicWrite (path.string (), saved + std::string (PROFILE_CACHE_LIMIT, ' ')));
+	RouterProfile restored;
+	restored.Load (identity);
+	assert (!restored.IsReal ());
+	assert (i2p::fs::AtomicWrite (path.string (), saved));
+	restored.Load (identity);
+	assert (restored.IsReal ());
+	std::filesystem::last_write_time (path, std::filesystem::file_time_type::clock::now ()
+		- std::chrono::seconds (PEER_PROFILE_EXPIRATION_TIMEOUT + 60));
+	const auto blocked = store / (name.front () == '2' ? "p3" : "p2");
+	assert (std::filesystem::remove (blocked));
+	std::ofstream (blocked) << "blocked profile shard";
+	bool refused = false;
+	try
+	{
+		InitProfilesStorage (root.string ());
+	}
+	catch (const std::runtime_error &)
+	{
+		refused = true;
+	}
+	assert (refused);
+	DeleteObsoleteProfiles ().get ();
+	assert (ReadFile (path) == saved && ReadFile (blocked) == "blocked profile shard");
+	assert (std::filesystem::remove (blocked));
+	InitProfilesStorage (root.string ());
+	DeleteObsoleteProfiles ().get ();
+	assert (!std::filesystem::exists (path));
+}
+
+void TestReadFailureStopsBootstrap ()
+{
+	using Access = NetDbLifecycleTestAccess;
+	i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
+	i2p::fs::DetectDataDir (root.string (), false);
+	i2p::fs::SetCertsDir ((root / "certificates").string ());
+	assert (std::filesystem::create_directories (root / "certificates" / "family"));
+	NetDb database;
+	ReseedTestHooks hooks;
+	hooks.overrideSources = true;
+	hooks.fetch = [] (const auto &, const auto &) { return std::string { }; };
+	database.SetReseedTestHooks (hooks);
+	Access::InitStorage (database, root.string ());
+	const auto keys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto bytes = BuildRouterInfo (keys, i2p::util::GetMillisecondsSinceEpoch () - 1000);
+	const auto pending = std::make_shared<RouterInfo> (bytes.data (), bytes.size ());
+	// Profile storage has one immutable root for the lifetime of the process.
+	TestDirectProfileFailures (root, pending->GetIdentHash ());
+	Access::Insert (database, pending);
+	const auto name = pending->GetIdentHashBase64 ();
+	const auto path = Access::Path (database, name);
+	assert (pending->SaveToFile (path));
+	unsigned reads = 0, changes = 0;
+	InstallArtifactStorage (
+		[&] (StorageArtifact, std::string_view, std::span<const uint8_t>)
+		{
+			++changes;
+			return false;
+		},
+		[&] (StorageArtifact, std::string_view)
+		{
+			++changes;
+			return false;
+		},
+		[&] (std::string_view selector, std::span<char> out) -> size_t
+		{
+			if (selector == BLIND_CACHE_STORAGE_SELECTOR)
+			{
+				assert (out.size () >= BLIND_CACHE_STORAGE_ABSENT.size ());
+				std::memcpy (out.data (), BLIND_CACHE_STORAGE_ABSENT.data (), BLIND_CACHE_STORAGE_ABSENT.size ());
+				return BLIND_CACHE_STORAGE_ABSENT.size ();
+			}
+			assert (selector == "ri-" + name);
+			++reads;
+			throw std::system_error (std::make_error_code (std::errc::io_error));
+		});
+	// Worker-owned roots must exist. Missing shards are valid,
+	// while a regular file occupying a shard name blocks startup.
+	const auto profiles = root / "peerProfiles";
+	const auto held = root / "held-profiles";
+	std::filesystem::rename (profiles, held);
+	assert (!database.Start () && !reads && !changes && !std::filesystem::exists (profiles));
+	std::filesystem::rename (held, profiles);
+	const auto blocked = profiles / "p3";
+	assert (std::filesystem::remove (blocked));
+	std::ofstream (blocked) << "blocked";
+	assert (!database.Start () && !reads && !changes && ReadFile (blocked) == "blocked");
+	assert (std::filesystem::remove (blocked));
+	assert (!database.Start ());
+	assert (!std::filesystem::exists (blocked));
+	assert (reads == 1 && !changes && !Access::BlindingCacheActive (database));
+	assert (database.GetBootstrapPhase () == NetDb::BootstrapPhase::Stopped);
+	assert (!database.IsReseeding () && !database.GetReseedState ().attempts);
+	assert (!database.RequestReseed ());
+	database.Stop ();
+	assert (!changes && !database.GetNumRouters () && pending->IsUpdated ());
+	assert (ReadFile (path) == std::string (reinterpret_cast<const char *> (bytes.data ()), bytes.size ()));
+	ClearArtifactStorage ();
+
+	// Restore direct authority and exercise recovery offline.
+	InitProfilesStorage (root.string ());
+	assert (std::filesystem::is_directory (blocked));
+	std::vector<std::string> files;
+	assert (Access::PrepareStorage (database, files) && Access::Load (database, files));
+	auto recovered = Access::Stored (database, pending->GetIdentHash ());
+	assert (recovered && recovered != pending && !recovered->IsUpdated ());
+	assert (database.PopulateRouterInfoBuffer (recovered) && recovered->GetTimestamp () == pending->GetTimestamp ());
+	assert (!database.IsReseeding () && !database.GetReseedState ().attempts);
+	database.Stop ();
 }
 
 void TestArtifactRoutedPersistence ()
@@ -479,7 +1057,8 @@ void TestArtifactRoutedPersistence ()
 	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
 	auto buffer = BuildRouterInfo (keys, now - 60 * 1000);
 
-	const auto root = MakeTempDir ("artifact");
+	i2p::test::TemporaryDirectory temporary;
+	const auto & root = temporary.Path ();
 	i2p::fs::DetectDataDir (root.string (), false);
 	NetDb database;
 	i2p::data::NetDbLifecycleTestAccess::InitStorage (database, root.string ());
@@ -509,10 +1088,11 @@ void TestArtifactRoutedPersistence ()
 		});
 	assert (IsArtifactStorageInstalled ());
 
-	std::list<std::pair<std::string, std::shared_ptr<RouterInfo::Buffer>>> update;
-	update.emplace_back (name, std::make_shared<RouterInfo::Buffer> (buffer.data (), buffer.size ()));
-	std::list<std::string> removals { removedName };
-	i2p::data::NetDbLifecycleTestAccess::Persist (database, std::move (update), std::move (removals));
+	using Access = NetDbLifecycleTestAccess;
+	auto owner = std::make_shared<RouterInfo> (buffer.data (), buffer.size ());
+	Access::Insert (database, owner);
+	Access::Persist (database, owner, { removedName });
+	database.ClearRouterInfos ();
 
 	assert (write.called);
 	assert (write.kind == StorageArtifact::RouterInfoCache);
@@ -543,7 +1123,6 @@ void TestArtifactRoutedPersistence ()
 			++failures;
 			return false;
 		});
-	using Access = NetDbLifecycleTestAccess;
 	Access::Persist (database, { }, { name });
 	assert (failures == 1 && std::filesystem::exists (cachePath));
 	auto replacement
@@ -552,13 +1131,14 @@ void TestArtifactRoutedPersistence ()
 	Access::Insert (database, replacement);
 	Access::Persist (database, { }, { name });
 	assert (failures == 1 && Access::Stored (database, ident) == replacement);
+	Access::CheckRemoval (database, owner, replacement);
+	assert (failures == 1 && std::filesystem::exists (cachePath));
 	ClearArtifactStorage ();
 	assert (RemoveArtifact (StorageArtifact::RouterInfoCache, removedName));
 	assert (RemoveArtifact (StorageArtifact::RouterInfoCache, name));
 	assert (!std::filesystem::exists (cachePath));
 
 	database.Stop ();
-	std::filesystem::remove_all (root);
 }
 
 struct BlindingKeyMaterial
@@ -941,15 +1521,19 @@ int main ()
 	};
 	RouterPublicationTestAccess::CheckReceipt (signedInfo (now - 1000), signedInfo (now - 2000), signedInfo (now));
 	TestShardIdentity ();
+	TestStorageFailures ();
 	TestFileNameBinding ();
 	TestAtomicSaveReplacesWithoutLeftovers ();
+	TestDirectCacheReadFailure ();
 	TestStopFlushesUpdatedRouterInfo ();
 	TestArtifactRoutedPersistence ();
 	TestDelegatedCache ();
+	TestFailedCachePublication ();
 	TestBlindingCacheLoadAfterStart ();
 	TestBlindingCacheAbsentAndSuppression ();
 	TestBlindingCacheCoalescedPersistence ();
 	TestBlindingCacheWriteFailureAndMarker ();
 	TestBlindingCacheRestartAndDestructor ();
+	TestReadFailureStopsBootstrap ();
 	return 0;
 }

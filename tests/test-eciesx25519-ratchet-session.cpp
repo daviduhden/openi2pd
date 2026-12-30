@@ -29,6 +29,7 @@
 #include "I2NPProtocol.h"
 #include "I2PEndian.h"
 #include "Identity.h"
+#include "LeaseSet.h"
 #include "Timestamp.h"
 #include "TunnelPool.h"
 
@@ -145,6 +146,52 @@ struct RatchetSessionKeyTestAccess
 	{
 		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
 		return session.m_SendReverseKey;
+	}
+	static void NearReverseLimit (ECIESX25519AEADRatchetSession & session)
+	{
+		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
+		assert (session.m_ReverseKeySendCount == 0);
+		session.m_ReverseKeySendCount = 127;
+	}
+	static uint16_t ReverseCount (const ECIESX25519AEADRatchetSession & session)
+	{
+		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
+		return session.m_ReverseKeySendCount;
+	}
+	static bool WaitingFor (const ECIESX25519AEADRatchetSession & session, uint32_t token)
+	{
+		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
+		return session.HasDeliveryToken (token);
+	}
+	static void ExpireReply (ECIESX25519AEADRatchetSession & session, uint32_t token)
+	{
+		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
+		auto entry = std::ranges::find (session.m_NSRDeliveries, token,
+			&ECIESX25519AEADRatchetSession::PendingReplyAck::token);
+		assert (entry != session.m_NSRDeliveries.end ());
+		entry->expires = MonotonicNow ();
+	}
+	static void CheckDeliveryTokenOwnership (ECIESX25519AEADRatchetSession & session)
+	{
+		using Session = ECIESX25519AEADRatchetSession;
+		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
+		constexpr uint32_t token = 52, ack = 0x7f000013;
+		assert (session.ReserveSessionDelivery (Session::eSessionStateNew, token, 10000));
+		assert (!session.ReserveSessionDelivery (Session::eSessionStateNewSessionReceived, token, 10000));
+		assert (!session.ReserveDeliveryAck (ack, token, 10000));
+		session.CancelDeliveryAcknowledgement (token);
+		assert (session.ReserveSessionDelivery (Session::eSessionStateNewSessionReplySent, token, 10000));
+		assert (!session.ReserveSessionDelivery (Session::eSessionStateNewSessionReceived, token, 10000));
+		assert (!session.ReserveDeliveryAck (ack, token, 10000));
+		session.CancelDeliveryAcknowledgement (token);
+		assert (session.ReserveDeliveryAck (ack, token, 10000));
+		assert (!session.ReserveDeliveryAck (ack + 1, token, 10000));
+		assert (!session.ReserveDeliveryAck (ack, token + 1, 10000));
+		assert (!session.ReserveSessionDelivery (Session::eSessionStateNew, token, 10000));
+		// Expiration can precede this callback without a housekeeping tick.
+		session.m_DeliveryAcks.at (ack).expires = MonotonicNow ();
+		assert (!session.MessageConfirmed (ack));
+		assert (!session.HasDeliveryToken (token));
 	}
 	static bool StartForwardNextKey (ECIESX25519AEADRatchetSession & session)
 	{
@@ -267,10 +314,20 @@ public:
 	CryptoKeyType GetRatchetsHighestCryptoType () const override { return m_Type; }
 
 	size_t leaseQueries = 0;
+	std::vector<uint32_t> confirmed;
+	void HandleDeliveryStatusAcknowledgement (uint32_t token) override { confirmed.push_back (token); }
+	void AttachLeaseSet ()
+	{
+		// The fixture only captures the DatabaseStore clove. Its body
+		// is opaque here and never passed to a LeaseSet parser.
+		const std::array<uint8_t, 4> body { 1, 2, 3, 4 };
+		m_LocalLeaseSet = std::make_shared<i2p::data::LocalLeaseSet2> (
+			i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2, GetIdentity (), body.data (), body.size ());
+	}
 	std::shared_ptr<const i2p::data::LocalLeaseSet> GetLeaseSet () override
 	{
 		++leaseQueries;
-		return nullptr;
+		return m_LocalLeaseSet;
 	}
 	std::shared_ptr<i2p::tunnel::TunnelPool> GetTunnelPool () const override { return nullptr; }
 
@@ -289,6 +346,7 @@ private:
 	std::vector<CryptoKeyType> m_SupportedTypes;
 	mutable i2p::crypto::X25519Keys m_Keys;
 	std::shared_ptr<const IdentityEx> m_Identity;
+	std::shared_ptr<const i2p::data::LocalLeaseSet> m_LocalLeaseSet;
 	std::vector<ReceivedClove> m_Received;
 };
 
@@ -598,6 +656,35 @@ void InteropLoop (CryptoKeyType type, const char * label)
 	bob.destination->ProcessGarlicMessage (normal);
 	assert (bob.destination->Received ().size () == 2);
 
+	// Only the first clove uses destination delivery. Start a batch
+	// with a large local clove, then reuse the buffer for two short ones.
+	// No empty envelope or unwritten destination bytes may be emitted.
+	bob.destination->ClearReceived ();
+	const std::vector<uint8_t> large (i2p::garlic::ECIESX25519_OPTIMAL_PAYLOAD_SIZE + 1, 0x7d);
+	auto invalid = MakeDataMessage (first, 0x33220000);
+	assert (invalid);
+	const auto validLength = invalid->len;
+	invalid->len = invalid->maxLen + 1;
+	const auto beforeBatch = alice.session->GetSendTagsetNextIndex ();
+	assert (!alice.session->WrapSingleMessage (invalid));
+	assert (alice.session->WrapMultipleMessages ({ MakeDataMessage (first, 0x33220001), invalid }).empty ());
+	assert (alice.session->GetSendTagsetNextIndex () == beforeBatch);
+	invalid->len = validLength;
+	const std::vector<std::shared_ptr<const i2p::I2NPMessage>> batch {
+		MakeDataMessage (first, 0x33220001), MakeDataMessage (large, 0x33220002),
+		MakeDataMessage (again, 0x33220003), MakeDataMessage (reply, 0x33220004) };
+	const auto packets = alice.session->WrapMultipleMessages (batch);
+	assert (packets.size () == 3);
+	for (const auto & packet : packets)
+	{
+		assert (packet);
+		bob.destination->ProcessGarlicMessage (packet);
+	}
+	const auto & received = bob.destination->Received ();
+	assert (received.size () == batch.size ());
+	assert (received[0].payload == first && received[1].payload == large);
+	assert (received[2].payload == again && received[3].payload == reply);
+
 	// Duplicate New Session ephemeral key is rejected before any new
 	// session
 	// is created, even when the caller bypasses the per-destination rate
@@ -633,9 +720,8 @@ void InteropLoop (CryptoKeyType type, const char * label)
 		assert (frank.destination->Received ().size () == 1);
 	}
 
-	// New Session Reply retransmission: two replies with different tags
-	// and different ephemeral keys; the ES chain follows the latest
-	// accepted one.
+	// Each New Session Reply uses a fresh split. The first accepted
+	// reply selects the established-session chain.
 	{
 		Peer lisa = MakePeer (type);
 		Peer mark = MakePeer (type);
@@ -671,8 +757,11 @@ void InteropLoop (CryptoKeyType type, const char * label)
 		Peer oscar = MakePeer (type);
 		Establish (nina, oscar, first);
 		oscar.destination->ClearReceived ();
-		auto nsrA = oscar.session->WrapSingleMessage (MakeDataMessage (one, 0x99990009));
-		auto nsrB = oscar.session->WrapSingleMessage (MakeDataMessage (two, 0xAAAA000A));
+		i2p::garlic::GarlicDeliveryOptions attempt1, attempt2;
+		attempt1.deliveryToken = 41;
+		attempt2.deliveryToken = 42;
+		auto nsrA = oscar.session->WrapSingleMessage (MakeDataMessage (one, 0x99990009), attempt1);
+		auto nsrB = oscar.session->WrapSingleMessage (MakeDataMessage (two, 0xAAAA000A), attempt2);
 		assert (nsrA && nsrB);
 		nina.destination->ProcessGarlicMessage (nsrB); // nsrA is lost
 		const std::vector<uint8_t> afterLost { 0x51 };
@@ -681,6 +770,7 @@ void InteropLoop (CryptoKeyType type, const char * label)
 		oscar.destination->ProcessGarlicMessage (esLost);
 		assert (oscar.destination->Received ().size () == 1);
 		assert (oscar.destination->Received ().back ().payload == afterLost);
+		assert (oscar.destination->confirmed == std::vector<uint32_t> { attempt2.deliveryToken });
 
 		// The mirror case: the last reply is lost. Bob must not keep sending
 		// on a split Alice never saw; he retains both splits and promotes the
@@ -690,8 +780,8 @@ void InteropLoop (CryptoKeyType type, const char * label)
 		Establish (quinn, rita, first);
 		quinn.destination->ClearReceived ();
 		rita.destination->ClearReceived ();
-		auto nsrC = rita.session->WrapSingleMessage (MakeDataMessage (one, 0xCCCC0001));
-		auto nsrD = rita.session->WrapSingleMessage (MakeDataMessage (two, 0xDDDD0002));
+		auto nsrC = rita.session->WrapSingleMessage (MakeDataMessage (one, 0xCCCC0001), attempt1);
+		auto nsrD = rita.session->WrapSingleMessage (MakeDataMessage (two, 0xDDDD0002), attempt2);
 		assert (nsrC && nsrD);
 		assert (rita.session->GetNumPendingReplyTagsets () == 2);
 		quinn.destination->ProcessGarlicMessage (nsrC); // nsrD is lost
@@ -701,6 +791,7 @@ void InteropLoop (CryptoKeyType type, const char * label)
 		assert (esC);
 		rita.destination->ProcessGarlicMessage (esC);
 		assert (rita.destination->Received ().size () == 1);
+		assert (rita.destination->confirmed == std::vector<uint32_t> { attempt1.deliveryToken });
 		// Bob now sends on the promoted split, which Alice can decrypt.
 		rita.destination->ClearReceived ();
 		quinn.destination->ClearReceived ();
@@ -722,7 +813,9 @@ void InteropLoop (CryptoKeyType type, const char * label)
 		auto nsrF = tom.session->WrapSingleMessage (MakeDataMessage (two, 0x12340002));
 		auto nsrG = tom.session->WrapSingleMessage (MakeDataMessage (one, 0x12340003));
 		assert (nsrE && nsrF && nsrG);
+		sam.session->SetLeaseSetUpdated ();
 		sam.destination->ProcessGarlicMessage (nsrE);
+		assert (sam.session->IsLeaseSetUpdated ()); // No LeaseSet was in the NS.
 		assert (sam.session->GetSendTagsetID () == 0);
 		assert (sam.session->GetSendTagsetNextIndex () == 0);
 		assert (sam.session->GetNumPendingReplyTagsets () == 0);
@@ -731,20 +824,216 @@ void InteropLoop (CryptoKeyType type, const char * label)
 		assert (samEs1);
 		assert (sam.session->GetSendTagsetNextIndex () == 1);
 		tom.destination->ProcessGarlicMessage (samEs1);
-		// Delayed reply arrives after the session is established.
+		sam.destination->AttachLeaseSet ();
+		auto update = sam.session->WrapSingleMessage (MakeDataMessage (samBody, 0x12340006));
+		assert (update && sam.session->IsLeaseSetNonConfirmed ());
+		tom.destination->ProcessGarlicMessage (update);
+		// Delayed replies cannot confirm a later LeaseSet submission.
 		sam.destination->ProcessGarlicMessage (nsrG);
+		assert (sam.session->IsLeaseSetNonConfirmed ());
 		assert (sam.session->GetSendTagsetID () == 0);
-		assert (sam.session->GetSendTagsetNextIndex () == 1);
+		assert (sam.session->GetSendTagsetNextIndex () == 2);
 		assert (sam.session->GetNumPendingReplyTagsets () == 1);
+		auto confirmation = tom.session->WrapSingleMessage (MakeDataMessage (one, 0x12340007));
+		assert (confirmation);
+		sam.destination->ProcessGarlicMessage (confirmation);
+		assert (!sam.session->IsLeaseSetNonConfirmed () && !sam.session->IsLeaseSetUpdated ());
+		assert (sam.session->GetNumPendingReplyTagsets () == 0);
 		tom.destination->ClearReceived ();
 		auto samEs2 = sam.session->WrapSingleMessage (MakeDataMessage (samBody, 0x12340005));
 		assert (samEs2);
-		assert (sam.session->GetSendTagsetNextIndex () == 2);
+		assert (sam.session->GetSendTagsetNextIndex () == 3);
 		tom.destination->ProcessGarlicMessage (samEs2);
 		assert (tom.destination->Received ().size () == 1);
 	}
 
 	std::printf ("ok: %s\n", label);
+}
+
+void CheckReplyDeliveryLifetime ()
+{
+	using namespace i2p::garlic;
+	using Access = RatchetSessionKeyTestAccess;
+	const auto type = i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD;
+	GarlicDeliveryOptions attempt;
+	attempt.deliveryToken = 43;
+	Peer alice = MakePeer (type), bob = MakePeer (type);
+	Establish (alice, bob, { 0x11 });
+	bob.destination->ClearReceived ();
+	auto reply = bob.session->WrapSingleMessage (MakeDataMessage ({ 0x12 }, 0x71110001), attempt);
+	assert (reply && Access::WaitingFor (*bob.session, attempt.deliveryToken));
+	auto stale = std::make_shared<ReceiveRatchetTagSet> (alice.session, true);
+	assert (!stale->HandleNextMessage (reply->GetPayload () + 4, reply->GetPayloadLength () - 4, 0));
+	stale.reset ();
+	assert (Access::HasEphemeralKeys (*alice.session));
+	alice.destination->ProcessGarlicMessage (reply);
+	const auto before = bob.session->GetState ();
+	auto tampered = alice.session->WrapSingleMessage (MakeDataMessage ({ 0x13 }, 0x71110002));
+	assert (tampered);
+	tampered->GetPayload ()[tampered->GetPayloadLength () - 1] ^= 1;
+	bob.destination->ProcessGarlicMessage (tampered);
+	assert (bob.session->GetState () == before && Access::HasEphemeralKeys (*bob.session));
+	// Valid authentication but an invalid ACK block must also leave
+	// the responder able to retransmit the NSR.
+	auto malformed = Access::WrapRawPayload (*alice.session, { eECIESx25519BlkAck, 0, 1, 0 });
+	assert (malformed);
+	bob.destination->ProcessGarlicMessage (malformed);
+	assert (bob.session->GetState () == before && Access::HasEphemeralKeys (*bob.session));
+	assert (bob.destination->confirmed.empty () && bob.destination->Received ().empty ());
+	assert (bob.session->GetNumPendingReplyTagsets () == 1);
+	assert (!bob.session->WrapSingleMessage (MakeDataMessage ({ 0x14 }, 0x71110003), attempt));
+	bob.session->CancelDeliveryAcknowledgement (attempt.deliveryToken);
+	auto retry = bob.session->WrapSingleMessage (MakeDataMessage ({ 0x15 }, 0x71110004), attempt);
+	assert (retry && bob.session->GetNumPendingReplyTagsets () == 2);
+	auto valid = alice.session->WrapSingleMessage (MakeDataMessage ({ 0x16 }, 0x71110005));
+	assert (valid);
+	bob.destination->ProcessGarlicMessage (valid);
+	assert (bob.destination->Received ().size () == 1 && bob.destination->confirmed.empty ());
+	assert (!Access::WaitingFor (*bob.session, attempt.deliveryToken));
+	assert (!Access::HasEphemeralKeys (*bob.session));
+	assert (bob.session->GetNumPendingReplyTagsets () == 0);
+
+	Peer carol = MakePeer (type), dave = MakePeer (type);
+	Establish (carol, dave, { 0x21 });
+	auto late = dave.session->WrapSingleMessage (MakeDataMessage ({ 0x22 }, 0x71220001), attempt);
+	assert (late);
+	carol.destination->ProcessGarlicMessage (late);
+	auto first = carol.session->WrapSingleMessage (MakeDataMessage ({ 0x23 }, 0x71220002));
+	assert (first);
+	Access::ExpireReply (*dave.session, attempt.deliveryToken);
+	dave.destination->ProcessGarlicMessage (first);
+	assert (dave.destination->Received ().size () == 2 && dave.destination->confirmed.empty ());
+	assert (!Access::WaitingFor (*dave.session, attempt.deliveryToken));
+
+	// At the queue limit the oldest split remains active. The next
+	// retry evicts the second split, leaving only its grace tags.
+	for (const bool discarded : { false, true })
+	{
+		Peer erin = MakePeer (type), frank = MakePeer (type);
+		Establish (erin, frank, { 0x31 });
+		std::shared_ptr<i2p::I2NPMessage> selected;
+		for (size_t i = 0; i < ECIESX25519_MAX_PENDING_REPLY_TAGSETS + 2; ++i)
+		{
+			auto options = attempt;
+			options.deliveryToken += static_cast<uint32_t> (i);
+			auto packet = frank.session->WrapSingleMessage (
+				MakeDataMessage ({ 0x32 }, 0x71330001 + options.deliveryToken), options);
+			assert (packet);
+			if (i == (discarded ? 1U : 0U)) selected = std::move (packet);
+		}
+		assert (selected && frank.session->GetNumPendingReplyTagsets () == ECIESX25519_MAX_PENDING_REPLY_TAGSETS);
+		const auto waiting = frank.session->GetState ();
+		erin.destination->ProcessGarlicMessage (selected);
+		auto forward = erin.session->WrapSingleMessage (MakeDataMessage ({ 0x34 }, 0x71330003));
+		assert (forward);
+		frank.destination->ProcessGarlicMessage (forward);
+		if (discarded)
+		{
+			assert (frank.destination->Received ().size () == 1 && frank.destination->confirmed.empty ());
+			assert (frank.session->GetState () == waiting && Access::HasEphemeralKeys (*frank.session));
+			assert (frank.session->GetNumPendingReplyTagsets () == ECIESX25519_MAX_PENDING_REPLY_TAGSETS);
+			continue;
+		}
+		assert (frank.destination->Received ().size () == 2);
+		assert (frank.destination->confirmed == std::vector<uint32_t> { attempt.deliveryToken });
+		assert (!frank.session->GetNumPendingReplyTagsets ());
+		auto backward = frank.session->WrapSingleMessage (MakeDataMessage ({ 0x35 }, 0x71330004));
+		assert (backward);
+		erin.destination->ProcessGarlicMessage (backward);
+		assert (erin.destination->Received ().size () == 2);
+		assert (erin.destination->Received ().back ().payload == std::vector<uint8_t> { 0x35 });
+	}
+}
+
+void CheckHandshakeTagPressure ()
+{
+	using namespace i2p::garlic;
+	const auto type = i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD;
+	const std::array<uint8_t, 32> key { 0x37 };
+	for (const bool responder : { false, true })
+	{
+		Peer alice = MakePeer (type), bob = MakePeer (type);
+		if (responder)
+			Establish (alice, bob, { 0x37 });
+		else
+			alice.session = std::static_pointer_cast<ECIESX25519AEADRatchetSession> (
+				alice.destination->GetRoutingSession (bob.routing, false));
+		auto & sender = responder ? bob : alice;
+		auto & receiver = responder ? alice : bob;
+		assert (sender.session);
+		for (uint64_t tag = 1; tag <= 8192; ++tag)
+			assert (sender.destination->AddECIESx25519Key (key.data (), tag));
+		const auto state = sender.session->GetState ();
+		GarlicDeliveryOptions attempt;
+		attempt.deliveryToken = 55;
+		assert (!sender.session->WrapSingleMessage (MakeDataMessage ({ 0x38 }, 0x71340001), attempt));
+		assert (sender.session->GetState () == state);
+		assert (!sender.session->GetNumPendingReplyTagsets ());
+		assert (!RatchetSessionKeyTestAccess::WaitingFor (*sender.session, attempt.deliveryToken));
+		// Free exactly one slot. Extending the partial receive window
+		// must leave that first tag usable for the reply.
+		auto release = WrapECIESX25519Message (MakeDataMessage ({ 0x39 }, 0x71340002), key.data (), 1);
+		assert (release);
+		sender.destination->ProcessGarlicMessage (release);
+		assert (sender.destination->GetNumIncomingECIESx25519Tags () == 8191);
+		sender.destination->ClearReceived ();
+		auto retry = sender.session->WrapSingleMessage (MakeDataMessage ({ 0x3a }, 0x71340003), attempt);
+		assert (retry && sender.destination->GetNumIncomingECIESx25519Tags () == 8192);
+		receiver.destination->ProcessGarlicMessage (retry);
+		assert (receiver.destination->Received ().size () == 1);
+		if (!responder)
+			bob.session = std::static_pointer_cast<ECIESX25519AEADRatchetSession> (
+				bob.destination->GetRoutingSession (alice.routing, false));
+		assert (receiver.session);
+		auto confirmation = receiver.session->WrapSingleMessage (MakeDataMessage ({ 0x3b }, 0x71340004));
+		assert (confirmation);
+		sender.destination->ProcessGarlicMessage (confirmation);
+		assert (sender.destination->Received ().size () == 1);
+		assert (sender.destination->confirmed == std::vector<uint32_t> { attempt.deliveryToken });
+	}
+}
+
+void CheckHandshakeLeaseSet ()
+{
+	const auto type = i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD;
+	for (const bool changed : { false, true })
+	{
+		Peer alice = MakePeer (type), bob = MakePeer (type);
+		alice.destination->AttachLeaseSet ();
+		auto route = alice.destination->GetRoutingSession (bob.routing, true);
+		alice.session = std::static_pointer_cast<ECIESX25519AEADRatchetSession> (route);
+		assert (alice.session);
+		auto ns = alice.session->WrapSingleMessage (MakeDataMessage ({ 0x31 }, 0x71330001));
+		assert (ns && alice.session->IsLeaseSetNonConfirmed ());
+		assert (!route->MessageConfirmed (0) && alice.session->IsLeaseSetNonConfirmed ());
+		bob.destination->ProcessGarlicMessage (ns);
+		assert (bob.destination->Received ().size () == 2);
+		assert (bob.destination->Received ().front ().type == i2p::eI2NPDatabaseStore);
+		bob.session = std::static_pointer_cast<ECIESX25519AEADRatchetSession> (
+			bob.destination->GetRoutingSession (alice.routing, false));
+		assert (bob.session);
+		auto nsr = bob.session->WrapSingleMessage (MakeDataMessage ({ 0x32 }, 0x71330002));
+		assert (nsr);
+		if (changed) alice.session->SetLeaseSetUpdated ();
+		alice.destination->ProcessGarlicMessage (nsr);
+		assert (alice.destination->Received ().size () == 1);
+		assert (!alice.session->IsLeaseSetNonConfirmed () && alice.session->IsLeaseSetUpdated () == changed);
+		if (!changed) continue;
+
+		// The first ES tag has the valid wire pair (0, 0). One ACK
+		// confirms both this newer LeaseSet and its delivery token.
+		i2p::garlic::GarlicDeliveryOptions delivery;
+		delivery.deliveryToken = 54;
+		assert (!alice.session->GetSendTagsetID () && !alice.session->GetSendTagsetNextIndex ());
+		auto es = alice.session->WrapSingleMessage (MakeDataMessage ({ 0x33 }, 0x71330003), delivery);
+		assert (es && alice.session->IsLeaseSetNonConfirmed ());
+		bob.destination->ProcessGarlicMessage (es);
+		auto ack = bob.session->WrapSingleMessage (MakeDataMessage ({ 0x34 }, 0x71330004));
+		assert (ack);
+		alice.destination->ProcessGarlicMessage (ack);
+		assert (!alice.session->IsLeaseSetNonConfirmed () && !alice.session->IsLeaseSetUpdated ());
+		assert (alice.destination->confirmed == std::vector<uint32_t> { delivery.deliveryToken });
+	}
 }
 
 void CheckAckObligationTimeout ()
@@ -817,9 +1106,13 @@ void CheckAckCommitTransaction ()
 		Access::AddPendingAck (*alice.session, 1, 3, mono);
 		assert (Access::PendingAckCount (*alice.session) == 2);
 
+		Access::CheckDeliveryTokenOwnership (*alice.session);
 		Access::SetSendTagsetExhausted (*alice.session, true);
-		auto failed = alice.session->WrapSingleMessage (MakeDataMessage ({ 0x24 }, 0x13000003));
+		i2p::garlic::GarlicDeliveryOptions delivery;
+		delivery.deliveryToken = 53;
+		auto failed = alice.session->WrapSingleMessage (MakeDataMessage ({ 0x24 }, 0x13000003), delivery);
 		assert (!failed);
+		assert (!Access::WaitingFor (*alice.session, delivery.deliveryToken));
 		assert (Access::PendingAckCount (*alice.session) == 2);
 		assert (Access::LastSentTimestamp (*alice.session) == oldSent);
 		assert (Access::LastAckRequestSendTime (*alice.session) == 0);
@@ -838,8 +1131,11 @@ void CheckAckCommitTransaction ()
 		assert (Access::AckRequestNumAttempts (*alice.session) == 0);
 
 		Access::SetSendTagsetExhausted (*alice.session, false);
-		auto success = alice.session->WrapSingleMessage (MakeDataMessage ({ 0x27 }, 0x13000006));
+		auto success = alice.session->WrapSingleMessage (MakeDataMessage ({ 0x27 }, 0x13000006), delivery);
 		assert (success);
+		assert (Access::WaitingFor (*alice.session, delivery.deliveryToken));
+		alice.session->CancelDeliveryAcknowledgement (delivery.deliveryToken);
+		assert (!Access::WaitingFor (*alice.session, delivery.deliveryToken));
 		assert (Access::PendingAckCount (*alice.session) == 0);
 		assert (Access::LastSentTimestamp (*alice.session) > oldSent);
 		assert (Access::LastAckRequestSendTime (*alice.session) > 0);
@@ -1514,8 +1810,21 @@ void CheckNextKeyRatchetStateMachine ()
 	auto oldAfterExpiry = alice.session->WrapSingleMessage (MakeDataMessage ({ 0x52 }, ++msgID));
 	assert (oldAfterSwitch && oldAfterExpiry);
 	auto oldTagset = current;
+	// Java 2.14.1 checks the retry count before incrementing. Only a
+	// complete wrap uses one attempt, even if its packet is then lost.
+	Access::NearReverseLimit (*bob.session);
+	Access::SetSendTagsetExhausted (*bob.session, true);
+	assert (!bob.session->WrapSingleMessage (MakeDataMessage ({ 0x5f }, ++msgID)));
+	assert (Access::ReverseCount (*bob.session) == 127);
+	Access::SetSendTagsetExhausted (*bob.session, false);
 	auto reverse = bob.session->WrapSingleMessage (MakeDataMessage ({ 0x60 }, ++msgID));
 	assert (reverse);
+	assert (Access::ReverseCount (*bob.session) == 128);
+	assert (Access::SendReverseKey (*bob.session));
+	assert (bob.session->WrapSingleMessage (MakeDataMessage ({ 0x62 }, ++msgID)));
+	assert (Access::ReverseCount (*bob.session) == 129);
+	assert (!Access::SendReverseKey (*bob.session));
+	assert (Access::NextInbound (*bob.session) == pending);
 	alice.destination->ProcessGarlicMessage (reverse);
 	assert (alice.destination->Received ().back ().payload == std::vector<uint8_t> { 0x60 });
 	alice.destination->ClearReceived ();
@@ -1535,6 +1844,7 @@ void CheckNextKeyRatchetStateMachine ()
 	assert (oldTagset->IsExpired (now + ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT + 1));
 	assert (!oldTagset->IsExpired (now));
 	assert (!Access::SendReverseKey (*bob.session));
+	assert (Access::ReverseCount (*bob.session) == 0);
 
 	// Out-of-order old-set tags still decrypt until the short expiry.
 	const auto oldConsumedBefore = oldTagset->GetConsumedTags ();
@@ -1557,7 +1867,7 @@ void CheckNextKeyRatchetStateMachine ()
 	assert (bob.destination->Received ().back ().payload == std::vector<uint8_t> { 0x62 });
 }
 
-void CheckNextKeyPendingReplacement ()
+void CheckNextKeyPendingReplacement (bool late = false)
 {
 	using Access = i2p::garlic::RatchetSessionKeyTestAccess;
 	using namespace i2p::garlic;
@@ -1646,18 +1956,26 @@ void CheckNextKeyPendingReplacement ()
 	assert (!pending->IsExpired (wallBefore));
 	assert (bob.destination->GetNumIncomingECIESx25519Tags () > tagsBeforeReplace);
 
-	// An old-pending tag must not replace current or new pending.
-	const auto oldConsumed = pending->GetConsumedTags ();
-	bob.destination->ProcessGarlicMessage (oldPendingMessage);
-	assert (bob.destination->Received ().size () == 1);
-	assert (bob.destination->Received ().back ().payload == std::vector<uint8_t> { 0x91 });
-	bob.destination->ClearReceived ();
-	assert (Access::CurrentInbound (*bob.session) == current);
-	assert (Access::NextInbound (*bob.session) == newPending);
-	assert (Access::HasPendingInbound (*bob.session));
-	assert (Access::NextInboundReceiveTime (*bob.session) == 1031);
-	assert (Access::NextReceiveKeyID (*bob.session) == 1);
-	assert (pending->GetConsumedTags () == oldConsumed + 1);
+	// Deliver the first old-pending tag on either side of promotion.
+	// Its payload remains valid throughout the reordering window.
+	auto deliverOld = [&]
+	{
+		const auto oldConsumed = pending->GetConsumedTags ();
+		bob.destination->ProcessGarlicMessage (oldPendingMessage);
+		assert (bob.destination->Received ().size () == 1);
+		assert (bob.destination->Received ().back ().payload == std::vector<uint8_t> { 0x91 });
+		bob.destination->ClearReceived ();
+		assert (Access::NextReceiveKeyID (*bob.session) == 1);
+		assert (pending->GetConsumedTags () == oldConsumed + 1);
+	};
+	if (!late)
+	{
+		deliverOld ();
+		assert (Access::CurrentInbound (*bob.session) == current);
+		assert (Access::NextInbound (*bob.session) == newPending);
+		assert (Access::HasPendingInbound (*bob.session));
+		assert (Access::NextInboundReceiveTime (*bob.session) == 1031);
+	}
 
 	// A reverse key for key 1 leads Alice to the matching send split.
 	auto reverse2 = bob.session->WrapSingleMessage (MakeDataMessage ({ 0xa0 }, ++msgID));
@@ -1673,7 +1991,9 @@ void CheckNextKeyPendingReplacement ()
 	bob.destination->ProcessGarlicMessage (promotedMessage);
 	assert (bob.destination->Received ().back ().payload == std::vector<uint8_t> { 0xb0 });
 	bob.destination->ClearReceived ();
+	if (late) deliverOld ();
 	assert (Access::CurrentInbound (*bob.session) == newPending);
+	assert (!newPending->IsExpired (wallAfter + ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT + 1));
 	assert (!Access::HasPendingInbound (*bob.session));
 	assert (!Access::NextInbound (*bob.session));
 	assert (Access::NextInboundReceiveTime (*bob.session) == 0);
@@ -1715,6 +2035,8 @@ void CheckNextKeyPendingReplacement ()
 		terminateBob.session->Terminate ();
 		assert (terminateBob.session->IsTerminated ());
 		assert (Access::NextInboundReceiveTime (*terminateBob.session) == 0);
+		assert (!terminateBob.session->IsReadyToSend () && !terminateBob.session->IsResponseRequired ());
+		assert (!terminateBob.session->WrapSingleMessage (MakeDataMessage ({ 0x90 }, ++msgID)));
 	}
 }
 
@@ -1775,12 +2097,16 @@ int main ()
 	CheckTypedSessionKeyRoutingAndCleanup ();
 	CheckSessionReplacementAndStaleRemoval ();
 	CheckRemoteStaticKeySnapshot ();
+	CheckReplyDeliveryLifetime ();
+	CheckHandshakeTagPressure ();
+	CheckHandshakeLeaseSet ();
 	CheckAckObligationTimeout ();
 	CheckAckCommitTransaction ();
 	CheckTagCleanupContracts ();
 	CheckNextKeyPayloadBoundaries ();
 	CheckNextKeyRatchetStateMachine ();
 	CheckNextKeyPendingReplacement ();
+	CheckNextKeyPendingReplacement (true);
 	CheckNextKeyStopRestartCleanup ();
 
 	InteropLoop (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, "ECIES-X25519");
