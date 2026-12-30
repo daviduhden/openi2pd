@@ -403,6 +403,33 @@ public final class SnarkExchange {
         return measure(marker, seed, sink, up, down, 0);
     }
 
+    private static String peerState(Snark transfer) {
+        if (transfer == null)
+            return "none";
+        int interested = 0, interesting = 0, choking = 0, choked = 0, complete = 0;
+        long uploaded = 0, downloaded = 0;
+        for (var peer : transfer.getPeerList()) {
+            if (peer.isInterested())
+                ++interested;
+            if (peer.isInteresting())
+                ++interesting;
+            if (peer.isChoking())
+                ++choking;
+            if (peer.isChoked())
+                ++choked;
+            if (peer.isCompleted())
+                ++complete;
+            uploaded += peer.getUploaded();
+            downloaded += peer.getDownloaded();
+        }
+        return "up=" + transfer.getUploaded() + " down=" + transfer.getDownloaded()
+                + " peers=" + transfer.getPeerList().size()
+                + " interested=" + interested + " interesting=" + interesting
+                + " choking=" + choking + " choked=" + choked + " complete=" + complete
+                + " peerUp=" + uploaded + " peerDown=" + downloaded
+                + " stopped=" + transfer.isStopped() + " checking=" + transfer.isChecking();
+    }
+
     private Traffic measure(String marker, Snark seed, Snark sink, long up, long down,
             long timeoutSeconds) throws Exception {
         long localDeadline = timeoutSeconds > 0
@@ -415,13 +442,9 @@ public final class SnarkExchange {
                         + " bitfield=" + sink.getStorage().getBitField().count()
                         + " pieces=" + sink.getPieces();
                 throw new IOException("measure-timeout marker=" + marker
-                        + " seedUp=" + (seed == null ? 0 : seed.getUploaded())
-                        + " sinkDown=" + (sink == null ? 0 : sink.getDownloaded())
                         + " upTarget=" + up + " downTarget=" + down
-                        + " seedPeers=" + (seed == null ? 0 : seed.getPeerList().size())
-                        + " sinkPeers=" + (sink == null ? 0 : sink.getPeerList().size())
-                        + " sinkStopped=" + (sink == null || sink.isStopped())
-                        + " sinkChecking=" + (sink != null && sink.isChecking())
+                        + " seed[" + peerState(seed) + "]"
+                        + " sink[" + peerState(sink) + "]"
                         + " storage=" + storageState);
             }
             Thread.sleep(100);
