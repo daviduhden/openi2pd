@@ -3,10 +3,11 @@ See the LICENSE file at the top of the project tree for copyright
 and license details.
 -->
 
-# Chat over I2P in a Unix terminal
+# Chat over I2P in a terminal
 
-`i2pd-irc` is a separate, optional terminal program in the development
-tree. You need a UTF-8 terminal, an I2P router, an IRC service on I2P and
+`i2pd-irc` is a separate, optional terminal program available on Unix and,
+in the source tree, as a native Win32 console client (see the
+[Windows IRC guide](windows.md)). You need a UTF-8 terminal, an I2P router, an IRC service on I2P and
 an account name of your choice. The server sees your nickname and can
 record activity. Use a pseudonym you do not use elsewhere. People in
 a channel can read what you send there.
@@ -44,8 +45,10 @@ the service port in both places. Pick an unused local port above 1023.
 
    `garden` is a local label. `Finch` is the nickname sent to IRC. The
    first port is local, the second is the I2P service port. Port `0`
-   selects that exact I2P port. Use `--socket /absolute/path` if the
-   local console socket is elsewhere. The program opens offline.
+   selects that exact I2P port. Use `--socket /absolute/path` on POSIX or a
+   drive-qualified local path on Windows (see the [Windows IRC
+   guide](windows.md)) if the local console endpoint is elsewhere. The
+   program opens offline.
 4. Type `/connect` and press Enter. Wait for the online state. Use
    `/list` or join a known channel with `/join #garden`. Wait for the
    server to confirm the join. Check the network and channel in the
@@ -145,11 +148,13 @@ i2pd-irc --network garden chat.example.i2p 16669 6667 Finch \
   --otr-profile "$HOME/private/garden" --create-identity garden
 ```
 
-Read the prompt and press F8 only if the account is correct. Creation
-runs offline. To use the identity, repeat the command without
-`--create-identity garden`. Keep the directory out of shared storage.
-**The files contain unencrypted key material.** Restrict access to the
-directory and backups. Never send these files in a bug report.
+On Windows use a drive-qualified local path with the protected
+owner-restricted ACL described in the [Windows IRC guide](windows.md) and
+[OTR guide](otr.md). Read the prompt and press F8 only if the account is
+correct. Creation runs offline. To use the identity, repeat the command
+without `--create-identity garden`. Keep the directory out of shared
+storage. **The files contain unencrypted key material.** Restrict access to
+the directory and backups. Never send these files in a bug report.
 
 1. Connect and open `/query Robin`. Ask your contact to open a private
    conversation with you. Start negotiation with `/otr start`.
@@ -158,8 +163,9 @@ directory and backups. Never send these files in a bug report.
 3. Type `/otr verify` followed by a space and the complete peer
    fingerprint as displayed. Review the identity and press F8. Your
    contact must check your fingerprint independently.
-4. Use `/otr untrust` to revoke a decision or `/otr stop` to end the
-   session. Investigate changed identities before sending again.
+4. After verifying the current fingerprint, use `/otr untrust` to revoke
+   that decision or `/otr stop` to end the session. Investigate changed
+   identities before sending again.
 
 Use `/otr policy` to inspect the network policy. A change such as
 `/otr policy verified` requires confirmation. It affects all private

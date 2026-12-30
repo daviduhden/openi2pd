@@ -112,6 +112,15 @@ the console.
 - Preserve keyboard/mouse accessibility, resize behavior and clean terminal
   restoration on quit/error.
 
+## Shared application terminal boundary
+
+`i2pd-mail` and `i2pd-irc` reuse `tui/Terminal.h`, `TerminalWin32.cpp`,
+`LineEditor.h`, `TerminalText.h` and the Default/Vi/Emacs profiles on
+Windows. The Windows TUI named-pipe listener serves a bounded pool of eight
+local clients so `RouteGuard` checks can coexist with an interactive TUI.
+Do not add a second terminal backend, PDCurses fallback or network transport.
+See `openi2pd-portability` for client/provider boundaries.
+
 ## Known issues and decisions
 
 - Check `ParseCommandDisposition` against the exact `runAdmin` action,

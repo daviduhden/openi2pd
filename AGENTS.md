@@ -68,6 +68,9 @@ continue the authorized work. Follow [coordination](.agents/workflows/SUBAGENT-C
   application's listener, operating system authority and UI lifetime
   independently. A process name alone grants no isolation. Review
   optional providers against the [key ownership rules](.agents/skills/openi2pd-cryptography/SKILL.md).
+  Optional Windows clients share the platform adapters and fail-closed
+  capability matrix in [openi2pd-portability](.agents/skills/openi2pd-portability/SKILL.md);
+  ReactOS and FreeDOS remain non-validated experimental boundaries.
   Preserve explicit opt-in, separate homes and closed failure.
   Bind recovery to the same owner and operation. Never treat a saved
   draft or an unconfirmed submission as permission to send again.

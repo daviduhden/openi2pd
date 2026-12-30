@@ -5,12 +5,13 @@ and license details.
 
 # Native IRC client
 
-The development tree builds a standalone Unix terminal client with
-`I2PD_BUILD_IRC=ON` and wide-character curses. `I2PD_WITH_OTR=ON`
-requests the separate [OTRv3 adapter](otr.md). Missing provider packages
-leave protected messaging unavailable. Core router initialization creates
-no IRC accounts, profiles or connections. The `Irc` install component
-contains the client when it was built.
+The development tree builds a standalone terminal client with
+`I2PD_BUILD_IRC=ON`: wide-character ncursesw on Unix and the shared Win32
+console/VT backend on Windows. `I2PD_WITH_OTR=ON` requests the separate
+[OTRv3 adapter](otr.md). Missing provider packages leave protected messaging
+unavailable. Core router initialization creates no IRC accounts, profiles or
+connections. The `Irc` install component contains the client when it was
+built. See the [Windows IRC guide](../user-guide/irc/windows.md).
 
 ## Local connection
 
@@ -49,10 +50,10 @@ external router. There is no automatic transition to that mode.
 | `irc/Workspace.h` | Validate up to eight accounts, distinct labels, listener ports and profile paths. Bind each submission to the selected network, epoch, target, local nick, case mapping, policy, phase and fingerprint. |
 | `irc/main.cpp` | Render bounded snapshots, edit one line and request confirmation for changes to policy or trust. Never interpret incoming text as a command. |
 | `irc/Runtime.cpp` | A single owner thread opens requested profiles before connecting. It polls sessions, checks the submitted selection again and publishes immutable snapshots. A bounded mailbox prevents an input backlog. |
-| `irc/Tunnel.cpp` | Own a nonblocking loopback descriptor, recheck route admission on connect and retire the descriptor after disconnect or cancellation. |
+| `irc/Tunnel.cpp` | Own a nonblocking loopback socket through `applications/LocalSocket` (POSIX or Winsock2), recheck route admission on connect and retire the socket after disconnect or cancellation. |
 | `irc/Session.cpp` | Own registration, negotiated features, deadlines, channels, queries, outgoing frames and events. Discard old connection state before reconnecting. |
 | `irc/Protocol.cpp` and `irc/Roster.cpp` | Decode borrowed fields while the line buffer is alive. Copy accepted data into bounded event or roster storage. Track case folding and channel prefixes. |
-| `irc/Otr.cpp` | With a provider, manage private sessions and protected profile files within the application process. Keep long-term and ephemeral keys out of the router. |
+| `irc/Otr.cpp` | With a provider, manage private sessions and protected profile files within the application process using the shared private-storage backend (POSIX modes/descriptor locking or Windows DACL/reparse checks and `.openi2pd.lock`). Keep long-term and ephemeral keys out of the router. |
 
 The network owner and renderer run in the same process. This arrangement
 keeps terminal work off the router and separates provider initialization.

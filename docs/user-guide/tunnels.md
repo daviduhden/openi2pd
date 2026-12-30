@@ -563,9 +563,11 @@ keepalive.i2p       | Allow sequential HTTP/1.1 keep-alive requests on one I2P s
 ### Optional local mail client
 
 `-DI2PD_BUILD_MAIL=ON` adds `i2pd-mail` to a Unix build with
-ncursesw available. Run it in a UTF-8 terminal from a build or the
-optional `Mail` component. The router runs without it. The client
-follows the local Postman ports used by I2P Java SusiMail.
+ncursesw available or to a native Windows build using the shared console
+backend. Run it in a UTF-8 terminal from a build or the optional `Mail`
+component. The router runs without it. The client follows the local
+Postman ports used by I2P Java SusiMail. Windows private files require
+protected NTFS ACLs; see the [Windows mail guide](mail/windows.md).
 Configure two client tunnels in `tunnels.conf` before using it.
 
 ```ini
@@ -616,10 +618,11 @@ reload the tunnel configuration.
 
 Run as the same user as the local router. The client checks each
 listener before and after connecting. A missing listener or a changed
-route stops the operation. See the [mail guide](mail/terminal.md)
-for accounts, mailbox selection, private attachments, sending and
-recovery after an uncertain SMTP reply. See the [compatibility
-table](../compatibility/mail.md) for differences from SusiMail.
+route stops the operation. See the [mail guide](mail/terminal.md) or
+[Windows mail guide](mail/windows.md) for accounts, mailbox selection,
+private attachments, sending and recovery after an uncertain SMTP reply.
+See the [compatibility table](../compatibility/mail.md) for differences
+from SusiMail.
 
 ### Sharing a server address
 

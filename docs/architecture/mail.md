@@ -5,19 +5,23 @@ and license details.
 
 # Native mail transactions
 
-The optional Unix client owns the POP3, IMAP and SMTP conversations. The
-protocol code borrows a channel for a single operation. It cannot
+The optional desktop client owns the POP3, IMAP and SMTP conversations.
+It builds as a ncursesw terminal on Unix and as a Win32 console/VT program
+on Windows; see the [Windows mail guide](../user-guide/mail/windows.md).
+The protocol code borrows a channel for a single operation. It cannot
 resolve a hostname, open a socket, read a file, or request a different
 route. The [tunnel configuration](../user-guide/tunnels.md#optional-local-mail-client)
 and the local router determine where the connection goes.
 
 ## Trust and lifetime
 
-`mail/Tunnel.h` connects to IPv4 loopback on the selected local port.
-It checks the configured mail route before and after connecting. A
-listening port alone cannot authenticate a destination. Review the
-destination and remote service port before entering a password. A
-local address book entry can change its mapping.
+`mail/Tunnel.h` uses `applications/LocalSocket` for a nonblocking IPv4
+loopback socket on the selected local port. It checks the configured mail
+route before and after connecting through `applications/RouteGuard`; on
+Windows that uses the protected named pipe and bounded concurrent listener.
+A listening port alone cannot authenticate a destination. Review the
+destination and remote service port before entering a password. A local
+address book entry can change its mapping.
 
 The tunnel shares one 45-second deadline across connection, reads and
 writes. A cancellation or failed exchange retires the channel. The
@@ -79,7 +83,7 @@ UIDL or IMAP list. Without UIDL, only an explicit numeric read can
 select a POP3 message across sessions.
 Discard snapshots on any change of service or account.
 
-The Unix inbox retains headers for up to twelve rows. An explicit
+The terminal inbox retains headers for up to twelve rows. An explicit
 header request captures the selected ordinal and up to eleven preceding
 ordinals in mailbox order. The worker checks the account and listener
 generation before login, then compares every requested row with a new
@@ -90,9 +94,10 @@ page. Only a complete refresh replaces the displayed snapshot.
 
 ## Read-only IMAP
 
-The Unix terminal selects one incoming protocol at startup.
-`--imap` supplies the exact I2P comparison key for a native mail
-route from loopback port 7661 to remote port 143. Every IMAP operation
+The terminal client selects one incoming protocol at startup.
+Both Unix and Windows accept `--imap`, which supplies the exact I2P
+comparison key for a native mail route from loopback port 7661 to remote
+port 143. Every IMAP operation
 requires a nonempty listener generation. Neither external tunnel trust
 nor a failed IMAP operation authorizes another incoming route. SMTP
 retains its fixed Postman destination and a fresh password prompt.
@@ -205,10 +210,11 @@ declares the exact size on `MAIL FROM` when supported.
 
 ## Explicit draft copies
 
-The Unix terminal keeps its working draft in memory. `--drafts` selects
-a separate private directory for user-initiated copies. `SavedDraft` in
-`mail/StoreDrafts.h` rejects blind copies, uncertain deliveries and
-OpenPGP modes. It checks sizes and editable text before writing to a new
+The terminal keeps its working draft in memory. `--drafts` selects a
+separate private directory for user-initiated copies; Windows uses the
+shared protected-DACL/reparse-checking private-storage backend for both
+drafts and attachments. `SavedDraft` in `mail/StoreDrafts.h` rejects blind
+copies, uncertain deliveries and OpenPGP modes. It checks sizes and editable text before writing to a new
 leaf through `PrivateFile`. The 160 KiB limit includes file contents and
 framing. A canceled or interrupted save can leave a published copy.
 Check the directory before repeating the operation.
@@ -227,7 +233,13 @@ For the format and retention rules see the
 The [terminal workflow](../user-guide/mail/openpgp.md) requires both
 `I2PD_BUILD_MAIL` and `I2PD_WITH_OPENPGP`. The provider is separate
 from the router and from the Android reader. A build without it still
-supports plain mail. `--openpgp DIR` is absent from that build.
+supports plain mail. `--openpgp DIR` is absent from that build. On Windows
+GPGME 2.3.1+ is discovered from pkg-config or a supplied prefix; the current
+Windows binding runs the same offline/no-passphrase provider inside the
+standalone mail process rather than a separate helper process, so it does
+not yet provide POSIX-equivalent process isolation. Account homes still use
+the protected private-directory contract and manual Windows validation is
+pending.
 
 Use a maintained [GPGME](https://www.gnupg.org/download/) 2.x release
 from 2.3.1 with the OpenPGP engine. The compatibility path for a
@@ -247,20 +259,27 @@ It rejects per-account `gpg.conf`, `options`, `common.conf`,
 remain separate from router identities, OTR profiles and attachment
 exchange. There is no passphrase input path in the mail protocol.
 
-1. The single-threaded terminal startup forks `OpenPgpWorker` when
-   requested. The helper closes inherited descriptors, drops its
-   terminal, replaces the environment and owns a private Unix socket.
-   The proxy admits one account at a time. Operations carry a bounded
-   payload, a sequence number and an operation type. No private-key
-   export, shell operation or arbitrary file request exists.
-2. The helper validates the account home and opens a fresh provider
-   for each operation. In dynamic Linux x86-64 and arm64 builds it
-   also requires `close_range` and the local-socket supervisor filter.
-   OpenBSD uses `closefrom`. The helper needs to start the installed
-   GnuPG engine. It does not claim a network-denying OpenBSD pledge.
-   The terminal and helper have the same UID. This design limits
+1. On POSIX desktop builds, single-threaded terminal startup forks
+   `OpenPgpWorker` when requested. The helper closes inherited
+   descriptors, drops its terminal, replaces the environment and owns a
+   private Unix socket. The proxy admits one account at a time.
+   Operations carry a bounded payload, a sequence number and an
+   operation type. No private-key export, shell operation or arbitrary
+   file request exists. On Windows there is no helper process: the
+   standalone `i2pd-mail` binary runs the offline local GPGME provider
+   in-process with the same account-home, payload, explicit-fingerprint,
+   offline and no-pinentry checks. That weaker process-isolation
+   boundary is documented in the Windows guide and platform pages.
+2. On POSIX the helper validates the account home and opens a fresh
+   provider for each operation. In dynamic Linux x86-64 and arm64 builds
+   it also requires `close_range` and the local-socket supervisor
+   filter. OpenBSD uses `closefrom`. The helper needs to start the
+   installed GnuPG engine. It does not claim a network-denying OpenBSD
+   pledge. The terminal and helper have the same UID. This design limits
    accidental sharing of descriptors and provider objects. It cannot
-   protect against every process running under the same account.
+   protect against every process running under the same account. The
+   Windows in-process binding keeps the private-home and provider
+   validation but does not gain that separate-process boundary.
 3. `Smtp.h` prepares the private envelope and a separate MIME entity.
    `PgpMime.h` matches the plan to every recipient in order, binds a
    signer to the mailbox and protects the exact entity. The emitted

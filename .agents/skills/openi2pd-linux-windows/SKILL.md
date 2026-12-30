@@ -110,6 +110,17 @@ Ask for:
   reparse-point rejection. Do not treat POSIX mode bits or an inherited
   datadir ACL as the Windows equivalent.
 
+## Optional application adapters (Windows)
+
+Optional mail/IRC clients use `applications/{LocalSocket,PrivateStorage,ConsoleRuntime,CredentialStore,PlatformCapabilities}.*`
+and the named-pipe route guard without linking router archives. The Windows
+TUI pipe is bounded to eight concurrent clients; keep the protected DACL,
+`PIPE_REJECT_REMOTE_CLIENTS` and first-live-instance squatter guard. Private
+directories pin non-reparse ancestors and require persistent NTFS ACLs;
+created files use protected user/SYSTEM DACLs. Windows OpenPGP currently runs
+in the mail process; OTR uses a dynamic same-toolchain provider. ReactOS is
+experimental/fail-closed and FreeDOS is blocked; see `openi2pd-portability`.
+
 ## Known issues and decisions
 
 - Protocol v7 adds the Unix router-storage fixed-file read family
@@ -550,7 +561,10 @@ worker exit; retain both without removing containment to change results.
   `test-privsep-log`, with `ipc;security;platform` labels; ASan/UBSan and TSan
   where relevant.
 - Windows: `test-privsep-windows-ipc`, `test-tui-win32-pipe`,
-  `test-tui-terminal`; build both MSYS2/Clang64 and MSVC jobs as applicable.
+  `test-tui-terminal`, `test-application-platform` and the optional-client
+  fixtures `test-mail`, `test-mail-imap`, `test-mail-pgp-mime`,
+  `test-irc-protocol`, `test-irc-session`, `test-irc-workspace`,
+  `test-irc-tunnel`; build both MSYS2/Clang64 and MSVC jobs as applicable.
 - Keep platform-only tests registered only on their host.
 - Prepare explicit denial cases: wrong SID/session, bad DACL, inherited handle,
   unavailable namespace, seccomp denial and AppContainer failure.

@@ -50,7 +50,11 @@ Windows packaging does not include a browser console or web assets.
 The runtime starts `i2pd.exe` directly or under the Windows service
 adapter; no installer service registration or automatic start is part
 of the current installer contract, and service behavior under a
-different account remains a separate validation item. See
+different account remains a separate validation item. Optional native
+`i2pd-mail.exe`/`i2pd-irc.exe` clients can be built from source with
+`I2PD_BUILD_MAIL=ON`/`I2PD_BUILD_IRC=ON`; they are statically reviewed and
+are not yet staged by this helper or installer (their provider DLLs),
+licences and payload require a separate packaging validation. See
 [Building on Windows](../devs/building/windows.md) and
 [TUI on Windows](../TUI-WINDOWS.md).
 

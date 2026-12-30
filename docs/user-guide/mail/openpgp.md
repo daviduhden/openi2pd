@@ -6,9 +6,12 @@ and license details.
 # Protect a message with OpenPGP
 
 This option is in the development version of the
-[Unix mail client](terminal.md). Check `i2pd-mail --help` for
-`--openpgp`. Builds without the option can still send ordinary mail.
-The Android reader has no OpenPGP provider.
+[mail client](terminal.md) or the [Windows mail client](windows.md).
+Check `i2pd-mail --help` for `--openpgp`. Builds without the option can
+still send ordinary mail. The Android reader has no OpenPGP provider.
+The Windows provider is statically reviewed and currently runs GPGME inside
+the mail process; manual Windows validation and a separate helper process
+remain pending.
 
 Use encryption for the text and attachments. Use a signature to let
 the reader check who controlled a particular signing key. Neither
@@ -22,12 +25,19 @@ The service can still see the account, login, timing and message size.
 Use a maintained local GnuPG installation and an ordinary user account.
 Prepare a dedicated private directory with one existing GnuPG home per
 mailbox. For `Alice@mail.i2p` the final directory must be named `Alice`,
-including case. Use the same user to own both directories, set mode
-`0700` and avoid symbolic links. Keep the optional attachment exchange
+including case. Use the same user to own both directories. On POSIX set mode
+`0700` and avoid symbolic links. On Windows use a drive-qualified local
+NTFS path whose owner is the current user, with a protected DACL limited to
+that user and SYSTEM (an existing protected directory may also include
+built-in Administrators), persistent ACLs and no reparse points or hard
+links. Keep the optional attachment exchange
 directory outside this tree. Use an absolute path for each directory.
 
 ```sh
+# POSIX
 i2pd-mail --openpgp "$HOME/private/mail-keys" --attachments "$HOME/private/mail-files"
+# Windows PowerShell (drive-qualified local paths)
+i2pd-mail.exe --openpgp 'C:\private\mail-keys' --attachments 'C:\private\mail-files'
 ```
 
 The mail client does not create identity keys or change owner trust.
@@ -100,6 +110,8 @@ password field.
 An oversized message, unsupported envelope, changed content, ambiguous
 signature or unavailable key can also prevent opening. A canceled import
 may have changed the local keyring. Inspect it before repeating the
-operation. If the helper exited, restart the program after dealing with
-any in-memory drafts. Check [uncertain delivery](terminal.md) separately
-before resubmitting mail.
+operation. If the POSIX helper exited, restart the program after dealing
+with any in-memory drafts. The Windows binding runs GPGME in the mail
+process, so a provider failure ends that process rather than a separate
+helper; restart it after inspecting the keyring. Check
+[uncertain delivery](terminal.md) separately before resubmitting mail.

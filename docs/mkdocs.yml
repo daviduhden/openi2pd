@@ -53,7 +53,10 @@ nav:
       - Client services: user-guide/services.md
       - Terminal mail: user-guide/mail/terminal.md
       - OpenPGP mail: user-guide/mail/openpgp.md
+      - Mail on Windows: user-guide/mail/windows.md
       - IRC and private messages: user-guide/irc/README.md
+      - IRC on Windows: user-guide/irc/windows.md
+      - OTR for private IRC: user-guide/irc/otr.md
       - Android:
           - Overview: user-guide/android.md
           - Installation and permissions: user-guide/android/setup.md
@@ -87,8 +90,18 @@ nav:
           - Mail: architecture/mail.md
           - IRC: architecture/irc.md
           - OTR: architecture/otr.md
+          - Platform capabilities: architecture/platform-capabilities.md
           - Mail compatibility: compatibility/mail.md
           - IRC compatibility: compatibility/irc.md
+      - Platforms:
+          - Windows: platforms/windows.md
+          - ReactOS: platforms/reactos.md
+          - FreeDOS: platforms/freedos.md
+          - Component compatibility: platforms/compatibility.md
+      - Experimental portability:
+          - ReactOS: experimental/reactos.md
+          - FreeDOS: experimental/freedos.md
+          - FreeDOS remote client: experimental/freedos-remote-client.md
       - Interoperability: INTEROPERABILITY.md
       - Interoperability program:
           - Overview: interoperability/README.md

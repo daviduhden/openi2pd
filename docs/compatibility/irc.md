@@ -8,9 +8,11 @@ and license details.
 The source comparison targets [I2P Java 2.14.1](../parity/reference.md)
 and its [IRC tunnel filters](https://github.com/i2p/i2p.i2p/tree/a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7/apps/i2ptunnel/java/src/net/i2p/i2ptunnel/irc).
 A tunnel passes selected IRC commands between a client and a server.
-The standalone [native client](../user-guide/irc/README.md) has its own,
-narrower command set. Entries below describe the source. Live exchanges
-with independent clients and servers remain unverified.
+The standalone [native client](../user-guide/irc/README.md) (Unix and a
+statically reviewed [Windows client](../user-guide/irc/windows.md)) has
+its own narrower command set. Entries below describe the source. Live
+exchanges with independent clients and servers remain unverified; Windows
+runtime validation is pending.
 
 | Feature | Native implementation | Limits to check |
 |---|---|---|
@@ -21,7 +23,7 @@ with independent clients and servers remain unverified.
 | [Message format](https://modern.ircdocs.horse/) | Bounded incremental parsing of tags, prefix, command and up to 15 parameters | The native tunnel allows 510 bytes before the line ending, including tags. The local tag budget is 256 bytes. Extended lines and some vendor tag keys can fail. |
 | Filtering | Preserve CTCP `ACTION`. Reject file exchange requests. Rewrite departure text and parts of registration and keepalive traffic. | Use the actual tunnel for compatibility testing. Passing the parser alone says nothing about the filter. |
 | Authentication | A filtered tunnel can pass `PASS` and `AUTHENTICATE` for other clients | The native interface has no password, SASL or certificate editor. Never send credentials in a message. |
-| [OTRv3](../architecture/otr.md) | Optional system libotr for one-to-one `PRIVMSG` with explicit public fingerprint decisions | Both peers must accept the query and fragmentation rules. No group encryption, OTRv4, SMP or post-quantum claim. |
+| [OTRv3](../architecture/otr.md) | Optional system libotr 4.x provider for one-to-one `PRIVMSG` with explicit public fingerprint decisions; Windows requires a dynamic same-toolchain libotr/libgcrypt provider | Both peers must accept the query and fragmentation rules. No group encryption, OTRv4, SMP or post-quantum claim. |
 | Storage | Bounded memory history, optional separate identity directories | No message database, permanent archive or automatic profile migration. |
 
 ## Interoperability scenarios

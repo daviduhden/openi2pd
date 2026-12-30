@@ -3,9 +3,11 @@ See the LICENSE file at the top of the project tree for copyright
 and license details.
 -->
 
-# Mail in a Unix terminal
+# Mail in a terminal
 
-Use the optional `i2pd-mail` program in a private UTF-8 terminal.
+Use the optional `i2pd-mail` program in a private UTF-8 terminal on Unix.
+For the native Windows console client, see the
+[Windows mail guide](windows.md); the protocol and review rules are shared.
 Configure the [mail client tunnels](../tunnels.md#optional-local-mail-client)
 for the services you use. Run the program as the same user as the router.
 

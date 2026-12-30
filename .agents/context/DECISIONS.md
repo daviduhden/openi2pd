@@ -18,6 +18,7 @@ and license details.
 | PORT-4502, PORT-4503 | Gate source builds separately from release support. Only FreeBSD storage uses a capability worker among the three experimental ports. Services stay outside installation. | Native build, role, sandbox, upgrade and service evidence is available per platform |
 | MEM-4501, STORE-4501 | A shared RouterInfo snapshot has a producer-supplied extent. Consumers never lengthen it, including on rejected input. | A producer needs a different, explicitly typed transfer contract |
 | PGP-4501 | A desktop GPGME helper owns the provider and accepts semantic requests through one private channel. The parent reviews exact public bindings and passes prepared bytes to SMTP. | A supported provider changes its import, engine, trust or process contract |
+| PORT-4504 | Optional Windows mail/IRC reuse shared terminal, route-guard, local-socket, private-storage, console and credential adapters without linking router archives. Capability probes fail closed; Windows OTR requires a dynamic same-UCRT provider and Windows OpenPGP remains in-process pending a reviewed helper. ReactOS is experimental/fail-closed; FreeDOS is blocked/remote-backend-required. | A Windows helper worker role, provider isolation model or experimental toolchain is validated |
 
 Read [the design records](../../docs/architecture/README.md). Permanent
 constraints include no desktop JVM, browser administration or clearnet

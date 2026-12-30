@@ -33,6 +33,12 @@ and license details.
   dedicated `reusable-*.yml` `workflow_call` workflows called only by them),
   including the
   maintenance gate in `.github/workflows/agent-maintenance.yml`. No other trigger is allowed.
+- Optional Windows desktop applications reuse the shared platform adapters,
+  protected named-pipe/ACL contracts and fail-closed capability vocabulary;
+  never expose local IPC remotely or weaken the Windows 10+ backend for
+  ReactOS/FreeDOS. Those experimental platforms are not validated and must
+  not acquire release workflows, artifacts or toolchain files without reviewed
+  evidence; keep local IPC out of remote-client designs.
 - Preserve copyright, license, SPDX, NOTICE and upstream provenance.
 - Do not weaken `pledge`/`unveil`, cryptographic checks, signature/AEAD
   verification, anonymity, sandboxing, privilege separation or untrusted-input

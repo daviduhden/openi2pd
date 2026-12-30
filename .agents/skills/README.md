@@ -31,7 +31,9 @@ Load the smallest set that covers the change:
 1. Start with the subsystem skill (`openi2pd-torrent`, `openi2pd-tui`,
    `openi2pd-android`, `openi2pd-tooling` for `tools/**`/Perl and
    `openi2pd-privsep` for supervisor/worker framing, plus
-   `openi2pd-openbsd`/`openi2pd-linux-windows` for the platform adapter).
+   `openi2pd-openbsd`/`openi2pd-linux-windows` for the platform adapter, and
+   `openi2pd-portability` for optional Windows applications or experimental
+   ReactOS/FreeDOS boundaries).
 2. Add `openi2pd-cpp23` for native ownership/API changes.
 3. Add `openi2pd-memory-security` when the change parses untrusted input,
    changes concurrency/lifetime, or needs a security review.
@@ -82,6 +84,7 @@ by `openi2pd-tui`.
 | `openi2pd-android` | Java 25, Material Views, JNI, service and SAF | `android/` |
 | `openi2pd-build` | CMake, POSIX Make, dependencies and test registration | Build graph |
 | `openi2pd-packaging` | Debian/Devuan/Ubuntu, Arch/Artix/Pacman, Fedora/Atomic, SELinux/AppArmor, Homebrew, static, reproducibility and compatibility/install layout | `debian/`, `contrib/`, `docs/packaging/`, `man/` |
+| `openi2pd-portability` | Windows optional desktop applications, shared platform adapters, capability vocabulary and experimental ReactOS/FreeDOS boundaries | `applications/`, `docs/platforms/`, `docs/experimental/`, platform option gates |
 | `openi2pd-tooling` | i2pd-tools, firewall generator and Perl utilities | `tools/`, Android/Perl helpers, interop checks |
 | `openi2pd-upstream` | Selective upstream/i2pd-docs/i2pd-tools sync | Provenance and sync docs |
 | `openi2pd-ci` | Manual workflows, CTest labels, sanitizers and `gh` triage | `.github/workflows/` |

@@ -133,8 +133,11 @@ same logical endpoint. This is the `[tui]` socket when set, otherwise
 `<datadir>/i2pd-tui.sock`. `tui/TuiWin32Ipc.cpp` normalizes separators and
 ASCII case, hashes the normalized bytes with 64-bit FNV-1a and formats the
 16-digit suffix. A caller-supplied `\\.\pipe\...` value also goes through
-this conversion. Give `--socket` the configured endpoint. The resulting
-name is predictable. Access control comes from the pipe permissions.
+this conversion for the TUI executable. Give `--socket` the configured
+endpoint. The optional mail and IRC clients share the derived pipe but
+require a drive-qualified local endpoint path and reject UNC/device forms.
+The resulting name is predictable. Access control comes from the pipe
+permissions.
 
 Request/response framing, escaping, version rejection and record limits are
 shared with Unix through `libi2pd/TuiProtocol.h`. Both listeners use
@@ -151,14 +154,19 @@ The Windows listener in `TuiServerWin32.cpp` enforces these rules.
    is never used.
 2. **No remote clients.** The pipe is created with
    `PIPE_REJECT_REMOTE_CLIENTS`.
-3. **One local instance.** `FILE_FLAG_FIRST_PIPE_INSTANCE` makes creation
-   fail if another process already owns the name. A conflict at startup
-   prevents the listener from starting. If creation fails between clients,
-   the active listener retries with increasing delays.
-4. **Bounded I/O.** The server limits request sizes, response payloads
+3. **Bounded local instances.** The first live instance uses
+   `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a pre-existing name owned by another
+   process makes creation fail. The server keeps a fixed pool of at most
+   eight local pipe instances/workers. A complete loss of the name retries
+   with increasing delays and the first-instance guard.
+4. **Trust boundary.** The DACL admits the daemon user, SYSTEM and
+   Administrators to the local pipe. Another process holding those rights is
+   inside the local trust boundary; the server-image/token check is defense
+   in depth, not isolation from a same-user or administrator process.
+5. **Bounded I/O.** The server limits request sizes, response payloads
    and time spent waiting for input and output. A connection lasts at
    most 30 minutes or 4,096 requests. A long-running console can reconnect.
-5. **No impersonation.** The daemon handles requests under its own
+6. **No impersonation.** The daemon handles requests under its own
    account. It does not call `ImpersonateNamedPipeClient`.
 
 The client also checks the server before sending a request. It requires
@@ -297,8 +305,10 @@ See [themes and layout](user-guide/tui/themes.md).
 
 - The Windows transport is local-only. There is no TCP, HTTP, WebSocket or
   browser UI for the TUI.
-- Only one client can hold the named pipe at a time. This includes
-  `--watch-progress`.
+- The named pipe serves at most eight concurrent local clients. A further
+  client waits for a free instance and eventually reports
+  `connect: timed out waiting for the local IPC endpoint` if all slots stay
+  occupied. Optional mail/IRC route checks reuse the same protected endpoint.
 - There is no graphical file picker. A file path submitted to the router
   is subject to the daemon's path policy and account permissions.
 - Terminal resize, reconnect and long-running log streaming still need
@@ -316,7 +326,7 @@ See [themes and layout](user-guide/tui/themes.md).
 | `Access is denied` when starting the TUI | The account cannot open the pipe or inspect the server | Check the service identity and desktop account against the [authorization policy](#authorization-policy) |
 | Unexpected server image or token verification failure | A different process owns the pipe, the executable was renamed or the server identity cannot be verified | Stop using that endpoint and verify the installed daemon and account before reconnecting |
 | `The system cannot find the file specified` | Router not running, TUI pipe disabled, or data-directory scope differs | Start `i2pd.exe`, confirm `tui.enabled`, pass the same data directory/configuration |
-| `All pipe instances are busy` | Another interactive client or watcher holds the instance | Close that client and check the router listener |
+| `connect: timed out waiting for the local IPC endpoint` | Router absent, pipe disabled, or all eight bounded local client slots are in use | Close an idle client or watcher and check the router listener |
 | Private settings unavailable | Profile storage, ownership or access list was rejected | Try `--no-preferences` and check [file permissions](user-guide/tui/customization.md#file-locations) |
 | Garbled text or missing colors | VT support, font coverage or palette differs from expectations | Use Windows Terminal with a Unicode font and try `--ascii --theme mono` |
 | Alt shortcuts insert text | The keyboard layout uses AltGr | In Emacs use Esc followed by the letter |

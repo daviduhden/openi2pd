@@ -71,6 +71,20 @@ open by the logger.
   Network/artifact backends and runtime AppContainer/LPAC, ACL and
   service-account validation remain pending.
 
+## Optional desktop applications
+
+Mail and IRC are standalone clients that do not link router archives or
+the worker supervisor. On Unix they use the local console socket; on Windows
+they use the protected named-pipe endpoint with bounded concurrent clients
+and the shared private-storage backend. OTR remains optional and process-
+local to `i2pd-irc`; libotr/libgcrypt are never linked into the router, TUI,
+mail or Android JNI. On Windows the current GPGME OpenPGP binding runs inside
+the standalone mail process (pending a reviewed separate helper), which is a
+documented process-isolation difference. ReactOS inherits fail-closed
+Windows capability checks; FreeDOS has no native process/ACL isolation and
+remains experimental or blocked as described in the
+[compatibility matrix](../platforms/compatibility.md).
+
 ## Experimental Unix ports
 
 The [development builds](../development/README.md#experimental-unix-ports)

@@ -137,6 +137,16 @@ Ask for:
 - Document the current capability matrix honestly; implementation of one
   worker is not global separation.
 
+## Optional desktop clients are not router workers
+
+Mail/IRC clients, shared application support and provider adapters never
+link `libi2pd`, `libi2pdclient` or `i2pd_privsep`. The POSIX OpenPGP helper
+retains its forked confined process; the Windows binding currently runs
+GPGME in standalone `i2pd-mail` and is documented as pending helper
+isolation. Windows OTR stays inside `i2pd-irc` with its dynamic provider.
+Do not reuse router worker roles without a separately reviewed role policy
+and capability mapping.
+
 ## Known issues and decisions
 
 Keep first-time DataStorage configuration transactional. An acknowledgment

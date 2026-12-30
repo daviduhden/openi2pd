@@ -155,13 +155,25 @@ build.
 - Install exactly one service manager through the `Service` component; do not
   let packaging install competing definitions.
 
+## Optional Windows applications and experimental gates
+
+`i2pd_application_support` owns shared loopback sockets, private storage,
+console startup, credential adapters and capability probes; `i2pd-mail` and
+`i2pd-irc` use it on Unix and Windows without linking router archives.
+`i2pd_otr_provider`/`i2pd_gpgme_provider` are optional interface targets and
+`I2PD_APPLICATIONS_REQUIRED` fails when a selected provider is absent.
+`I2PD_EXPERIMENTAL_REACTOS` is a Win32-only source gate; FreeDOS and
+remote-client-only options currently fail closed with concrete reasons. Do
+not create toolchain files or release claims for unvalidated platforms.
+
 ## Known issues and decisions
 Trace each native build to its generator before forwarding Ninja
 keep-going arguments. Check pipeline status and artifact retention
 independently of the test prerequisite.
 
 For a multi-ABI Android build, verify the dependency prefix selected for
-each ANDROID_ABI, both native libraries in each APK and the separate
+each ANDROID_ABI, all three native libraries (`libi2pd.so`,
+`libopeni2pd_irc.so`, `libc++_shared.so`) in each APK and the separate
 arm64-only signing input. Keep the emulator build selection independent.
 
 Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).

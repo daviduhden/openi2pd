@@ -82,7 +82,37 @@ installation and confirm it survives upgrade and removal.
 `I2PD_BUILD_TUI=ON` is the default. Windows does **not** use ncurses/PDCurses: the
 client uses the Win32 console/VT backend and a local named pipe to the router.
 Build `i2pd-tui` together with the router; it still does not link the router
-libraries. If the router runs as a service under another account, start
+libraries. The named-pipe listener serves a bounded pool of eight local
+clients.
+
+### Optional native clients on Windows
+
+The optional Windows mail and IRC clients use the same console backend and
+protected named pipe. They are **STATICALLY_REVIEWED** and require manual
+Windows compilation/runtime validation; the release helper/installer does
+not yet stage them. Build plain clients without extra provider packages:
+
+```powershell
+cmake -S build -B build-output-clients -G Ninja `
+  -DI2PD_BUILD_MAIL=ON -DI2PD_BUILD_IRC=ON
+cmake --build build-output-clients --target i2pd-mail i2pd-irc
+```
+
+For optional providers, install maintained dynamic packages for the selected
+toolchain (for example MSYS2 `mingw-w64-clang-x86_64-libotr`,
+`libgcrypt`, `gpgme` and `gnupg` with the same UCRT runtime) and set
+`-DI2PD_WITH_OTR=ON` or `-DI2PD_WITH_OPENPGP=ON`. OTR without a provider
+leaves protected sends unavailable. Windows OpenPGP currently performs
+GPGME operations in the mail process; a separate reviewed helper process is
+still required for POSIX-equivalent isolation. Do not link provider
+libraries statically or mix CRT runtimes. See the
+[Windows platform page](../../platforms/windows.md),
+[Windows mail](../../user-guide/mail/windows.md) and
+[Windows IRC](../../user-guide/irc/windows.md) guides.
+
+ReactOS has only an explicit experimental Win32 source gate
+(`-DI2PD_EXPERIMENTAL_REACTOS=ON`) and is not validated. FreeDOS/remote-only
+gates currently fail closed; see [platform compatibility](../../platforms/compatibility.md). If the router runs as a service under another account, start
 `i2pd-tui.exe` from that account's desktop or adjust the service/DACL model
 deliberately. See [TUI on Windows](../../TUI-WINDOWS.md) for DACL,
 service-versus-interactive, terminal support and troubleshooting guidance.

@@ -137,6 +137,19 @@ executing project code, or inspect a real private key.
 - Wipe secrets with existing helpers and never log key material or plaintext.
 - Document a deliberate incompatibility; do not silently normalize it.
 
+## Windows optional providers
+
+Windows OTR requires a dynamic same-toolchain libotr/libgcrypt provider
+matching the client's UCRT runtime; static provider linking and mixed CRT
+families are unsupported. The current CMake discovery does not inspect
+import-table linkage or CRT family, so packaging must verify it before
+shipping. Profiles use the shared protected-DACL backend with
+`.openi2pd.lock`. Windows OpenPGP discovers GPGME 2.3.1+ and currently
+runs the offline/no-pinentry provider inside standalone `i2pd-mail` (not a
+separate helper process); keep that residual isolation difference explicit
+and never claim POSIX helper parity until a reviewed Windows helper exists.
+Missing providers fail closed without plaintext fallback.
+
 ## Known issues and decisions
 
 For CRY-4501, check static NTCP2 and SSU2 agreement against the exact

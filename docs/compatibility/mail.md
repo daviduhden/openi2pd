@@ -12,10 +12,13 @@ Neither client acts as the other client's mail server. The table
 describes the native C++ protocol layer. Android has a separate client.
 
 The optional [read-only IMAP mode](../user-guide/mail/terminal.md#choose-a-read-only-imap-inbox)
-is a Unix client feature for a separately configured I2P provider.
-It makes no assumption that Postman offers IMAP. SMTP submission
-still uses Postman. See the [IMAP transaction limits](../architecture/mail.md#read-only-imap)
-for capability, authentication and message selection requirements.
+is a desktop client feature (Unix and the statically reviewed Windows
+client) for a separately configured I2P provider. It makes no assumption
+that Postman offers IMAP. SMTP submission still uses Postman. See the
+[IMAP transaction limits](../architecture/mail.md#read-only-imap) for
+capability, authentication and message selection requirements and the
+[Windows mail guide](../user-guide/mail/windows.md) for private-file and
+provider differences. Windows runtime evidence remains pending.
 
 ## Message exchange
 
@@ -72,8 +75,9 @@ route trust, privacy and handling an uncertain SMTP outcome.
 
 ## Local drafts
 
-SusiMail keeps drafts in its local mail cache. The optional Unix
-`--drafts` files belong to openi2pd. They carry plaintext fields and
+SusiMail keeps drafts in its local mail cache. The optional desktop
+`--drafts` files (Unix and the statically reviewed Windows client) belong to
+openi2pd. They carry plaintext fields and
 attachment bytes in a private record format. Neither client imports
 the other client's draft store. Compare delivered MIME and SMTP
 envelopes separately from local account and folder operations.
@@ -93,8 +97,9 @@ header refresh, incomplete or malformed logout
 and a native MIME draft with a binary attachment. These fixtures
 provide no evidence of a live IMAP service or a SusiMail exchange.
 
-The [optional Unix OpenPGP provider](../architecture/mail.md#optional-openpgp-provider)
-is an additional PGP/MIME path. Compare outer header delivery with
+The [optional OpenPGP provider](../architecture/mail.md#optional-openpgp-provider)
+(POSIX helper or the statically reviewed Windows in-process binding) is an
+additional PGP/MIME path. Compare outer header delivery with
 SusiMail separately from decryption and verification in a compatible
 OpenPGP client. A successful provider round trip cannot demonstrate
 that a remote mailbox preserved signed bytes.

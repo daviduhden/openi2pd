@@ -5,9 +5,10 @@ and license details.
 
 # Private IRC conversations with OTRv3
 
-The optional Unix IRC client uses the system
+The optional desktop IRC client uses the system
 [Off-the-Record Messaging library](https://otr.cypherpunks.ca/) for
-one-to-one conversations. OTR protects the contents of a private message.
+one-to-one conversations on Unix and Windows (dynamic same-toolchain
+provider). See the [user guide](../user-guide/irc/otr.md). OTR protects the contents of a private message.
 The server can still observe nicknames, the destination of a message,
 its approximate length and timing. Channel traffic, notices and actions
 have no OTR protection. The local terminal and the peer can see the text
@@ -35,8 +36,8 @@ of an accepted message.
    Each person verifies the other independently.
 5. If the fingerprint changes, stop and check why. A changed key blocks
    chat in both directions. Compare the new fingerprint independently
-   before replacing the old decision. To withdraw trust from the selected
-   conversation, type `/otr untrust` and review with **F8**. To end the
+   before replacing the old decision; `/otr untrust` removes an old
+   verified decision only after the peer is verified again. To end the
    encrypted exchange, use `/otr stop`.
 
 The required-encryption policy allows an encrypted conversation with an
@@ -71,18 +72,24 @@ For normal use, keep the same network and profile settings and omit
 
 Use an absolute, account-specific path in a private local filesystem
 outside the router's data tree. Keep the parent directory in place.
-Creation requires an unused leaf name. The provider walks directory
-descriptors without following symbolic links and holds an exclusive
-advisory lock on the user-owned `0700` leaf. It requires regular,
-single-link, user-owned `0600` files of at most 16 KiB.
+Creation requires an unused leaf name. On Unix the provider walks
+directory descriptors without following symbolic links and holds an
+exclusive advisory lock on the user-owned `0700` leaf; it requires regular,
+single-link, user-owned `0600` files of at most 16 KiB. On Windows it pins
+non-reparse ancestors, requires a protected owner-restricted DACL (current
+user, SYSTEM and built-in Administrators) with persistent NTFS ACLs, rejects hard
+links/device names/UNC and device paths, holds an
+exclusive delete-on-close `.openi2pd.lock` handle while the profile is open,
+and creates files with protected owner/SYSTEM ACLs (the same 16 KiB limit).
 
 | File | Contents and update rule |
 |---|---|
 | `identity.key` | One libotr private key. Creation cannot replace another key. Keep it secret. |
 | `verified` | Format version, account, local public fingerprint, explicitly verified peer records and an end marker. The provider checks the previous contents before replacing the file. |
 
-These files are **unencrypted at rest**. Permissions and advisory locking
-cannot protect them against another process with the same user rights.
+These files are **unencrypted at rest**. POSIX permissions and advisory
+locking, or Windows ACLs and the delete-on-close lock handle, cannot protect
+them against another process with the same user rights.
 Protect backups and disk storage accordingly. A missing, unsafe or
 inconsistent file stops loading. An interrupted update can leave a
 `.pending` file or an incomplete directory. Preserve the directory for
@@ -100,9 +107,14 @@ or crash dumps is outside the adapter's control.
 ## Provider contract
 
 Enable `I2PD_BUILD_IRC` and `I2PD_WITH_OTR` for the dynamically linked
-Unix desktop target. Use maintained, patched system packages for libotr
-4.1.1 or later in the 4.x series and libgcrypt. The upstream 4.1.1 release
-dates from 2016. Review [distribution security maintenance](https://security-tracker.debian.org/tracker/source-package/libotr)
+Unix or Win32 desktop target. On Windows select a same-toolchain dynamic
+libotr 4.x and libgcrypt provider using the same UCRT runtime as the
+client. The current CMake discovery does not inspect provider import-table
+linkage or CRT family, so the packager must verify both; static provider
+linking and mixed CRT families are unsupported. The provider DLL/licence
+closure must be staged by the packager. Use maintained,
+patched system packages for libotr 4.1.1 or later in the 4.x series and
+libgcrypt. The upstream 4.1.1 release dates from 2016. Review [distribution security maintenance](https://security-tracker.debian.org/tracker/source-package/libotr)
 and the exact package revision before deployment. An upstream version
 number alone cannot establish patch coverage. The libotr library is
 licensed under LGPL 2.1. The client uses its public library interface

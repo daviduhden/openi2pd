@@ -141,6 +141,15 @@ branding validators or a build.
 - Keep historical entries append-only; correct current-state statements rather
   than rewriting history without cause.
 
+## Platform compatibility vocabulary
+
+Use the closed component-capability vocabulary from
+`docs/platforms/compatibility.md` (`NOT_EVALUATED` through
+`NOT_APPLICABLE`) for Windows/ReactOS/FreeDOS claims. Keep it synchronized
+with `applications/PlatformCapabilities.*`; ReactOS and FreeDOS are not
+validated platforms even when a source gate or experimental option exists.
+See `openi2pd-portability`.
+
 ## Known issues and decisions
 
 In the canonical mdoc pages, place FILES when present before EXIT STATUS,

@@ -100,3 +100,16 @@ Use openi2pd for the project name. Preserve upstream copyright and provenance,
 the `i2pd` executable, library identifiers and persisted paths. A later change
 to paths or command names needs compatibility handling for existing service
 definitions, packages and router data. See [project identity](../REBRANDING.md).
+
+## ADR-007 — Share optional-application platform adapters
+
+Optional mail and IRC clients use shared platform adapters for the terminal,
+local route guard, loopback sockets, private storage, console startup and
+credential protection instead of duplicating OS checks in protocol code. See
+[platform capabilities](platform-capabilities.md). Capability probes fail
+closed and never grant authority by themselves. Windows OpenPGP currently
+uses an in-process GPGME binding in standalone mail pending a reviewed helper
+process; OTR remains optional inside the standalone IRC process. Experimental
+ReactOS and FreeDOS states are recorded in the
+[component compatibility matrix](../platforms/compatibility.md) and never
+imply runtime validation.
