@@ -724,7 +724,7 @@ require_runtime_order("libi2pd_client/TorrentsTunnel.cpp"
   "if (trackers) trackers ();"
   "!torrent->IsPrivate () && dht")
 require_runtime_source("libi2pd_client/TorrentsTunnel.cpp"
-  "state->second.initialDiscoveryOwner.lock () == torrent")
+  "status.initialDiscoveryOwner.lock () == torrent")
 require_runtime_source("libi2pd_client/TorrentsTunnel.cpp"
   "&& !torrent->IsLocalVerificationRequested ()")
 require_runtime_source("tests/test-torrents-security.cpp"
