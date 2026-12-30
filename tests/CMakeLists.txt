@@ -100,7 +100,9 @@ function(i2pd_add_test name)
   i2pd_enable_sanitizers(${name})
   if(name STREQUAL "test-tui-pty")
     add_test(NAME ${name} COMMAND ${name} "$<TARGET_FILE:i2pd-tui>")
-    set_tests_properties(${name} PROPERTIES SKIP_RETURN_CODE 77)
+    set_tests_properties(${name} PROPERTIES
+      SKIP_RETURN_CODE 77
+      TIMEOUT ${I2PD_TEST_TIMEOUT})
     set_property(TEST ${name} APPEND PROPERTY LABELS "integration;platform")
   else()
     add_test(NAME ${name} COMMAND ${name})

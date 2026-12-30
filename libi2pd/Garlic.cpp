@@ -69,6 +69,7 @@ namespace garlic
 		I2NPDropCounter g_ElGamalTagBudgetDrops;
 		I2NPDropCounter g_ECIESTagBudgetDrops;
 		I2NPDropCounter g_CloveStaleDrops;
+		I2NPDropCounter g_CloveTypeDrops;
 		I2NPDropCounter g_CloveReplayDrops;
 		I2NPDropCounter g_CloveDestinationDrops;
 

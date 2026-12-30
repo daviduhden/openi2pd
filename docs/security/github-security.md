@@ -11,10 +11,10 @@ Documents repository security features, local configuration and administrator ac
 
 The [4.3.0 release record](../releases/4.3.0.md#release-evidence) is the
 current candidate record; its evidence section remains pending until the
-manual validation campaign and production signing complete. The
-[4.2.0 release record](../releases/4.2.0.md#release-evidence) identifies
-the signed `v4.2.0` tag, the Android signing job and the checksums for
-the previous source archive and signed APK.
+manual validation campaign, signed `v4.3.0` tag and production signing
+complete. The [4.2.0 release record](../releases/4.2.0.md#release-evidence)
+identifies the signed `v4.2.0` tag, the Android signing job and the
+checksums for the previous source archive and signed APK.
 
 This page records the audited GitHub security configuration and the local
 integration added to the repository. Local configuration is versioned here;

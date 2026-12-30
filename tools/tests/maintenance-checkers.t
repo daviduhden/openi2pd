@@ -425,7 +425,8 @@ sub trigger_fixtures {
         );
         write_file( $caller, $candidate );
         my ( $code, $out ) = run_checker($checker);
-        is( $code, length($expected) ? 1 : 0, 'trigger policy enforced' );
+        is( $code, length($expected) ? 1 : 0, 'trigger policy enforced' )
+          or diag("unexpected trigger fixture output:\n$out");
         like( $out, qr/\Q$expected\E/x, 'trigger diagnostic' )
           if length $expected;
     }

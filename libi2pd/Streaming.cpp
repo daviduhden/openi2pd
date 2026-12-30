@@ -1841,7 +1841,7 @@ namespace stream
 
 	void Stream::AsyncReadSome (uint8_t * buf, size_t len, ReadSomeHandler && handler)
 	{
-		auto weak = weak_from_this ();
+		std::weak_ptr<Stream> weak = weak_from_this ();
 		auto completion = std::make_shared<ReadSomeHandler> (std::move (handler));
 		boost::asio::post (m_Service,
 			[weak, buf, len, completion] ()
