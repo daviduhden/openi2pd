@@ -752,6 +752,31 @@ void TestFlatAndOrderedDispatch ()
 	TrackerPolicyTestAccess::Process (*flat, flatTorrent, ts, 0);
 	assert (AnnouncedSlots () == (std::set<size_t> { flat0, flat1 }));
 	assert (!g_policyAnnounces.empty () && g_policyAnnounceTorrent == flatTorrent.get ());
+	for (const auto & [slot, event] : g_policyAnnounces)
+		assert ((slot == flat0 || slot == flat1) && event == eTrackerAnnounceEventStarted);
+	// A successful response switches later timer announces to event=none;
+	// a still-unacknowledged sibling keeps event=started.
+	flatTorrent->ParseTrackerResponse (flat0, "de");
+	assert (flatTorrent->GetLastTrackerUpdateTime (flat0) != 0);
+	TrackerPolicyTestAccess::SetNextTime (*flatTorrent, flat0, ts - 1);
+	TrackerPolicyTestAccess::SetNextTime (*flatTorrent, flat1, ts - 1);
+	ResetPolicyAnnounces ();
+	TrackerPolicyTestAccess::Process (*flat, flatTorrent, ts + 1, 0);
+	bool sawNone = false, sawStarted = false;
+	for (const auto & [slot, event] : g_policyAnnounces)
+	{
+		if (slot == flat0)
+		{
+			assert (event == eTrackerAnnounceEventNone);
+			sawNone = true;
+		}
+		else if (slot == flat1)
+		{
+			assert (event == eTrackerAnnounceEventStarted);
+			sawStarted = true;
+		}
+	}
+	assert (sawNone && sawStarted);
 
 	ResetPolicyAnnounces ();
 	TrackerPolicyTestAccess::RequestAll (*flat, flatTorrent, eTrackerAnnounceEventStarted);

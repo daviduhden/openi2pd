@@ -6465,7 +6465,12 @@ namespace torrents
 				if (last && nowEpoch > last + 2 * torrent->GetInterval (i) / 1000
 					&& torrent->GetTrackerError (i).empty ())
 					NoteTrackerFailure (torrent, i, "No response");
-				if (RequestTracker (i, torrent, eTrackerAnnounceEventNone))
+				// Until the tracker has accepted one response, every retry
+				// still carries event=started (like Java TrackerClient's
+				// TCTracker.started flag). A failed first dial must not turn
+				// the first delivered announce into a plain retry.
+				const auto event = last ? eTrackerAnnounceEventNone : eTrackerAnnounceEventStarted;
+				if (RequestTracker (i, torrent, event))
 				{
 					// Dispatching a request is not a success. While the
 					// tracker is still failing, the bounded retry ladder
