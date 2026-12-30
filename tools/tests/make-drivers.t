@@ -106,8 +106,12 @@ sub root_driver {
 }
 
 sub selected_flags {
-    my ( $arguments, $pattern ) = @_;
-    return grep { /\A-DI2PD_/x && /$pattern/ } @{$arguments};
+    my ( $arguments, @fragments ) = @_;
+    return grep {
+        my $arg = $_;
+        $arg =~ /\A-DI2PD_/x
+          && ( grep { index( $arg, $_ ) >= 0 } @fragments );
+    } @{$arguments};
 }
 
 subtest 'declarative graph and original flag argv' => sub {
@@ -284,7 +288,8 @@ subtest 'Debian optional terminal packages' => sub {
         is( $code, 0, "accepted profile set [$profiles]" );
         my @flags = selected_flags(
             $calls->[-1]{args},
-            qr/(?:BUILD_(?:MAIL|IRC)|WITH_(?:OTR|OPENPGP)|GPGME_BACKPORT|APPLICATIONS_REQUIRED)=/x
+            qw(BUILD_MAIL= BUILD_IRC= WITH_OTR= WITH_OPENPGP=
+              GPGME_BACKPORT= APPLICATIONS_REQUIRED=)
         );
         is_deeply(
             \@flags,
@@ -361,7 +366,8 @@ subtest 'Debian OpenPGP provider selection and runtime dependencies' => sub {
         is( $calls->[-1]{name}, 'cmake', 'configure after provider admission' );
         my @flags = selected_flags(
             $calls->[-1]{args},
-            qr/(?:WITH_[A-Z]+|BUILD_(?:MAIL|IRC)|GPGME_BACKPORT|APPLICATIONS_REQUIRED)=/x
+            qw(WITH_ BUILD_MAIL= BUILD_IRC=
+              GPGME_BACKPORT= APPLICATIONS_REQUIRED=)
         );
         is_deeply( \@flags,
             [ '-DI2PD_BUILD_MAIL=ON', "-DI2PD_BUILD_IRC=$otr",
