@@ -105,6 +105,11 @@ sub root_driver {
         $prefix,    @flags );
 }
 
+sub selected_flags {
+    my ( $arguments, $pattern ) = @_;
+    return grep { /\A-DI2PD_/x && /$pattern/ } @{$arguments};
+}
+
 subtest 'declarative graph and original flag argv' => sub {
     my $makefile = read_file("$root/Makefile");
     like(
@@ -277,14 +282,10 @@ subtest 'Debian optional terminal packages' => sub {
             { DEB_BUILD_PROFILES => $profiles, SOURCE_DATE_EPOCH => '1' },
             'configure' );
         is( $code, 0, "accepted profile set [$profiles]" );
-        my @flags = grep {
-            my $arg = $_;
-            $arg =~ /\A-DI2PD_/x
-              && (   $arg
-                  =~ /(?:BUILD_(?:MAIL|IRC)|WITH_(?:OTR|OPENPGP))=/x
-                  || $arg
-                  =~ /(?:GPGME_BACKPORT|APPLICATIONS_REQUIRED)=/x )
-        } @{ $calls->[-1]{args} };
+        my @flags = selected_flags(
+            $calls->[-1]{args},
+            qr/(?:BUILD_(?:MAIL|IRC)|WITH_(?:OTR|OPENPGP)|GPGME_BACKPORT|APPLICATIONS_REQUIRED)=/x
+        );
         is_deeply(
             \@flags,
             [
@@ -358,14 +359,10 @@ subtest 'Debian OpenPGP provider selection and runtime dependencies' => sub {
             'compare the full package revision against its own security floor'
         );
         is( $calls->[-1]{name}, 'cmake', 'configure after provider admission' );
-        my @flags = grep {
-            my $arg = $_;
-            $arg =~ /\A-DI2PD_/x
-              && (   $arg =~ /WITH_[A-Z]+=/x
-                  || $arg =~ /BUILD_(?:MAIL|IRC)=/x
-                  || $arg =~ /GPGME_BACKPORT=/x
-                  || $arg =~ /APPLICATIONS_REQUIRED=/x )
-        } @{ $calls->[-1]{args} };
+        my @flags = selected_flags(
+            $calls->[-1]{args},
+            qr/(?:WITH_[A-Z]+|BUILD_(?:MAIL|IRC)|GPGME_BACKPORT|APPLICATIONS_REQUIRED)=/x
+        );
         is_deeply( \@flags,
             [ '-DI2PD_BUILD_MAIL=ON', "-DI2PD_BUILD_IRC=$otr",
               '-DI2PD_WITH_OPENPGP=ON', "-DI2PD_GPGME_BACKPORT=$backport",

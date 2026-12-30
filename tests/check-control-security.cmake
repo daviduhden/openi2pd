@@ -803,7 +803,6 @@ foreach(required IN ITEMS
     "EscapeHTML"
     "ClassifyRequestTarget"
     "StripHopByHopHeaders"
-    "req.AddHeader (\"Connection\""
     "ProxyDigestAuth"
     "HTTP_PROXY_UPSTREAM_TIMEOUT")
   string(FIND "${http_proxy_header}" "${required}" position)
@@ -811,6 +810,10 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "Missing proxy hardening contract: ${required}")
   endif()
 endforeach()
+string(FIND "${http_proxy_source}" "req.AddHeader (\"Connection\"" connection_header_position)
+if(connection_header_position EQUAL -1)
+  message(FATAL_ERROR "Missing proxy Connection header contract")
+endif()
 string(REGEX MATCH "m_ProxyURL[^\n]*to_string[^\n]*(page|response|WriteResponse)" http_proxy_url_leak "${http_proxy_source}")
 if(http_proxy_url_leak)
   message(FATAL_ERROR "HTTP proxy echoes its configured outproxy URL to a client")

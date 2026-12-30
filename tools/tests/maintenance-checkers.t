@@ -2920,12 +2920,11 @@ s/^permissions:\n[ ]{2}contents:[ ]read$/permissions: { contents: write }/mx,
     write_file( $debian, $inline_debian );
     ( $code, $out ) = run_checker($checker);
     is( $code, 1, 'inline trigger leaves referenced inputs undeclared' );
-    my $debian_diagnostic = qr/
-        debian-derivatives [.] yml : [ ] inputs [.] pinned_images [ ]
-        is [ ] not [ ] declared [ ] under [ ] workflow_dispatch
-    /x;
+    my $debian_diagnostic =
+        'debian-derivatives.yml: inputs.pinned_images '
+      . 'is not declared under workflow_dispatch';
     like(
-        $out, $debian_diagnostic,
+        $out, qr/\Q$debian_diagnostic\E/x,
         'undeclared-input diagnostic names the missing trigger declaration'
     );
     write_file( $debian, $debian_source );

@@ -9,7 +9,8 @@ use JSON::PP;
 use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
 
 sub validate_inputs {
-    my ( $status, $native, $java, $os, $arch, $compiler, $provider, $seconds ) = @_;
+    my ( $status, $native, $java, $metadata ) = @_;
+    my ( $os, $arch, $compiler, $provider, $seconds ) = @{$metadata};
     if ( $native !~ /\A[0-9a-f]{40}\z/x || $native eq ( '0' x 40 ) ) {
         die "invalid native revision\n";
     }
@@ -73,11 +74,11 @@ sub read_evidence {
 }
 
 sub evaluate_stream_rows {
-    my ( $valid_header, $lines, $contract ) = @_;
+    my ( $valid_header, $lines, $expected_rows ) = @_;
     my @cases;
     my ( $invalid, $failures ) = ( 0, 0 );
-    for my $i ( 0 .. $#{$contract} ) {
-        my ( $route, $from, $to ) = @{ $contract->[$i] };
+    for my $i ( 0 .. $#{$expected_rows} ) {
+        my ( $route, $from, $to ) = @{ $expected_rows->[$i] };
         my $row = {
             route => $route, from_port => $from, to_port => $to,
             expected_bytes_per_direction => 66_059, result => 'INFRASTRUCTURE_ERROR',
@@ -94,11 +95,11 @@ sub evaluate_stream_rows {
 }
 
 sub evaluate_hello_rows {
-    my ( $valid_header, $lines, $contract, $reply ) = @_;
+    my ( $valid_header, $lines, $expected_rows, $reply ) = @_;
     my @cases;
     my ( $invalid, $failures ) = ( 0, 0 );
-    for my $i ( 0 .. $#{$contract} ) {
-        my ( $bounds, $expected ) = @{ $contract->[$i] };
+    for my $i ( 0 .. $#{$expected_rows} ) {
+        my ( $bounds, $expected ) = @{ $expected_rows->[$i] };
         my $row = { bounds => $bounds, expected => $expected, result => 'INFRASTRUCTURE_ERROR' };
         push @cases, $row;
         my $prefix = "$bounds\t$expected";
@@ -148,7 +149,8 @@ sub finalize_verdicts {
 }
 
 sub build_documents {
-    my ( $stream, $meta, $cases, $failures, $errors, $result, $scenario, $operation, $seconds ) = @_;
+    my ( $stream, $meta, $cases, $summary ) = @_;
+    my ( $failures, $errors, $result, $scenario, $operation, $seconds ) = @{$summary};
     my $json = JSON::PP->new->canonical->pretty->encode( { %{$meta}, cases => $cases } );
     my $tests = scalar @{$cases};
     my $xml = qq{<testsuite name="$scenario" tests="$tests" failures="$failures" errors="$errors" time="$seconds">\n<properties>\n};
@@ -211,8 +213,9 @@ shift @ARGV if $stream;
 @ARGV == 10
   or die "usage: sam-report.pl [--stream] TSV NEW_DIR STATUS NATIVE_SHA JAVA_SHA PLATFORM ARCH COMPILER PROVIDER SECONDS\n";
 my ( $input, $dir, $status, $native, $java, $os, $arch, $compiler, $provider, $seconds ) = @ARGV;
-validate_inputs( $status, $native, $java, $os, $arch, $compiler, $provider, $seconds );
-my $contract = expected_contract($stream);
+validate_inputs( $status, $native, $java,
+    [ $os, $arch, $compiler, $provider, $seconds ] );
+my $expected_rows = expected_contract($stream);
 my @lines = split /\n/x, read_evidence($input), -1;
 my $header = shift @lines;
 my $expected_header = $stream
@@ -221,11 +224,11 @@ my $expected_header = $stream
 my $valid_header = defined $header && $header eq $expected_header;
 my $trailing = pop @lines;
 my $invalid = !$valid_header || !defined $trailing || $trailing ne ''
-  || @lines != @{$contract};
+  || @lines != @{$expected_rows};
 my $reply = qr/(?:[0-9]+\.[0-9]+|INVALID|NOVERSION)/x;
 my ( $cases, $row_invalid, $failures ) = $stream
-  ? evaluate_stream_rows( $valid_header, \@lines, $contract )
-  : evaluate_hello_rows( $valid_header, \@lines, $contract, $reply );
+  ? evaluate_stream_rows( $valid_header, \@lines, $expected_rows )
+  : evaluate_hello_rows( $valid_header, \@lines, $expected_rows, $reply );
 $invalid = 1 if $row_invalid;
 my ( $errors, $result );
 ( $invalid, $errors, $result ) =
@@ -244,8 +247,8 @@ if ($stream) {
     $meta{configuration} = 'SAM-3.2-STREAM-netid-42';
 }
 my ( $json, $xml, $md ) = build_documents(
-    $stream, \%meta, $cases, $failures, $errors, $result, $scenario,
-    $operation, $seconds
+    $stream, \%meta, $cases, [ $failures, $errors, $result, $scenario,
+        $operation, $seconds ]
 );
 write_artifacts( $dir, $json, $xml, $md );
 exit( $invalid ? 2 : $failures ? 1 : 0 );
