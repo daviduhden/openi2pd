@@ -68,6 +68,11 @@ for changing defaults.
   built-in I2P-only client.
 - [Run the Android app](docs/user-guide/android.md) with a foreground
   service and storage you select.
+- Use the optional Unix [mail](docs/user-guide/mail/terminal.md) and
+  [IRC](docs/user-guide/irc/README.md) clients over dedicated I2P
+  tunnels. The development tree offers optional
+  [OpenPGP for mail](docs/user-guide/mail/openpgp.md) and
+  [OTR for private IRC messages](docs/user-guide/irc/README.md#protect-private-messages).
 - [Administer a router](docs/administration/README.md) with native
   tools. The desktop router runs natively in C++23 without a JVM.
 

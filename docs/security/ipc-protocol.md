@@ -39,11 +39,11 @@ Documents project documentation.
   and an adopted broker socket requires the worker uid. The caller that created
   the socketpair and forked the child is the only party that knows the
   topology, so it sets the expectation. A record with a mismatched or missing
-  credential is rejected. Cross-UID execution is not yet exercised by an
-  automated test (it requires a second UID); the root-gated case is prepared.
+  credential is rejected. A cross-UID test needs a second identity.
+  Keep evidence from that case separate from same-UID coverage.
 - Every operation has a timeout and bounded message size.
-- A spawned worker is bound to its spawner by a one-shot **25-byte identity
-  record** on descriptor 5: `[role u8 | nonce 16 | uid u32 BE | gid u32 BE]`.
+- A Unix worker checks a one-shot **25-byte identity record** on
+  descriptor 5 with layout `[role u8 | nonce 16 | uid u32 BE | gid u32 BE]`.
   The forked child writes it after its credential drop. The worker requires the
   record's role to match `argv`, its uid/gid to match `geteuid()/getegid()`,
   a non-zero uid and exactly one record (a trailing byte or a still-open writer
@@ -56,16 +56,17 @@ Documents project documentation.
   `AcceptBound` after impersonating the client and checking the user SID,
   PID/session, AppContainer SID (when the role uses one) and the nonce. Only
   then is the channel's role bound and the registry applied.
-- Descriptor contract for every worker: 3 = channel, 4 = inherited storage root
+- The Unix descriptor layout uses 3 for the channel, 4 for an inherited storage root
   (only for `*-inherited` roles), 5 = one-shot identity record, 0/1/2 =
   `/dev/null`, >=6 closed. A role without a root closes fd 4 explicitly; stdio
   is pinned even for a directly invoked worker so a terminal, rc.d log pipe or
   socket-activation descriptor is never writable.
 - A channel peer must have the worker's own uid or, for an unprivileged worker,
   uid 0 (the root core that delegates the role). The channel is an anonymous
-  `socketpair`, never a pathname socket, so a same-uid sibling cannot connect
-  to it; the hello nonce is the spawner binding and `getpeereid` is the
-  identity check.
+  `socketpair` with no pathname for another local client to connect
+  to. The launch record checks the role and credentials inherited by
+  the worker. Channel identity comes from the kernel. Keep descriptors
+  private and treat the service account as trusted.
 
 ## Frame
 
@@ -136,7 +137,7 @@ not compile.
 | `DataStorageListReply` | data worker → core (v8, 49) | 10 bytes fixed plus `count` u64 epochs: status (u8), kind (u8), generation (u32), count (u16, 0..1024), truncated (u8), reserved zero (u8). Epochs are newest-first strictly descending; ceiling 10 + 8*1024 bytes. Non-ok replies carry no epochs and truncated=0. No descriptor. |
 | `ConfigureLogFd` | direct test/legacy path only | same payload, plus exactly one `SCM_RIGHTS` file descriptor for a file sink |
 | `LogRecord` | core → supervisor → log worker | `u8 level`, `u64 timestamp`, `u32 text-len + text` |
-| `Shutdown` | parent → worker | empty; request-id echoed |
+| `Shutdown` | parent → worker | Empty. The worker exits without a reply. |
 | `Ping` | core → worker (request; v1) | empty; request-id echoed. Used as the bounded configure/readiness handshake; the core never accepts `Ping`. |
 | `Pong` | worker → core (reply; v1) | empty; request-id echoed; received only by the core. |
 | `Error` | any endpoint → any endpoint (reply; v2) | `u16 offending-type`, `u8 ErrorCode`, bounded detail string; no descriptor. Receivable by every endpoint so a refused worker can read the refusal, and the core can send it for a refusal. |
@@ -175,30 +176,48 @@ the supervisor hands one accepted worker socket to the core, which still
 requires it before adoption). A received descriptor is `FD_CLOEXEC` and is
 closed on every rejection path.
 
-The production POSIX supervisor path forwards `ConfigureLog`; the **log worker**
-owns the file capability and opens the configured path with
-`O_CLOEXEC|O_NOFOLLOW` and `0600`. The supervisor never opens the log file, so
-it has neither network nor persistent-write capability. `ConfigureLogFd`
-remains for direct/legacy tests: the sender pre-opens the file, transfers one
-descriptor with `SCM_RIGHTS`, and retains no copy. The supervisor rejects an
-unexpected descriptor.
+In the supervised Unix path the core sends `ConfigureLog` or
+`ConfigureRotatingLog` without a descriptor. The supervisor configures
+the worker through a separate channel. The worker opens the primary
+and any `.next` file with `O_CLOEXEC`, `O_NOFOLLOW`, `O_WRONLY` and
+`O_APPEND`, using mode 0600 for creation. The supervisor rejects
+unexpected descriptors. Linux still gives that supervisor the
+filesystem rights of its account. The separate `ConfigureLogFd`
+operation lets a direct sender transfer one pre-opened file with
+`SCM_RIGHTS`. The sender validates the path and tag before creating
+the file and closes its copy after sending. Replacement channels
+retain the original direct, proxy or rotating proxy mode.
+Rotation requires a file path with room for the five-byte `.next`
+suffix inside `MAX_PATH_SIZE`. The supervisor checks this before
+launching a worker.
 
-A POSIX log worker rejects `LogRecord` before `ConfigureLog`, rejects unknown types
-and malformed/oversized fields. `Ping` and `Shutdown` are accepted before
-configuration so a supervisor can probe or stop a freshly spawned worker.
-`ConfigureLog` is accepted exactly once; a duplicate is a bounded typed
-`BadField` refusal, not a teardown, because the original sink still belongs to
-its owner. `path` and `tag` containing an embedded NUL are rejected so the
-worker cannot open a different path than the parent encoded. A pre-opened log
-descriptor is additionally bound to the configured path by dev/inode identity,
-owner and link count, so a sender cannot substitute an arbitrary same-UID
-writable file for the log capability.
+A POSIX log worker rejects `LogRecord` before configuration, unknown types
+and malformed or oversized fields. It accepts `Ping` and `Shutdown` before
+configuration. The supervisor and log worker each allow five seconds to
+receive the first configuration. An early ping or refusal cannot renew
+that deadline. After setup both endpoints charge duplicate configurations
+to the shared violation budget and return a correlated `BadField` while
+retaining the original destination. The supervisor accepts only the two
+descriptor-free configuration types. Embedded NUL in `path` or `tag`
+is rejected so the worker cannot open a different path than the parent
+encoded. A pre-opened log
+descriptor must be write-only and already in append mode. The worker
+checks the configured path, device, inode, owner and single link before
+changing permissions or attaching a stream. File logging retains the
+verified descriptors through confinement and [rotation](../administration/README.md#rotate-a-unix-log).
 
-After sending configuration, the core/supervisor sends a bounded `Ping` and
-waits for the matching `Pong`. Configuration success therefore means the
-worker decoded the frame, applied its policy, attached the sink and is live,
-not merely that a datagram was queued. A failed handshake closes the channel
-and fails startup; it never falls back to a local log file.
+Each Unix `LogSink` uses one five-second monotonic deadline for sending
+the configuration, sending `Ping` and receiving the matching `Pong`.
+This bounds IPC waits. A blocking filesystem call can still overrun the
+deadline. A sink accepts records only after readiness. A failed initial
+exchange closes that channel. A failed reattachment discards the candidate
+and preserves the previous channel. No local file fallback is enabled.
+
+The sender redacts known sensitive fields and sanitizes the bounded text
+before framing a `LogRecord`. The receiver repeats these checks before
+output. Both the supervisor and worker reject levels outside 0 through 5.
+With rotation, the sender accepts a `LogDelivery` only for the current
+record ID and within the one-second send and reply deadline.
 
 Storage requests are fixed-name or bounded relative-path operations under
 a delegated root. File and socket authority is operation-specific.
@@ -416,7 +435,7 @@ and 2 for an unavailable requested worker.
 Timeouts are absolute deadlines in both directions. A receive timeout returns
 an empty result and leaves the channel open on every backend; only a broken
 pipe, an oversize record, a corrupt/credential fault or an exhausted violation
-budget closes it. Linux/OpenBSD `Channel` and the Windows message-mode pipe
+budget closes it. Linux, OpenBSD and experimental FreeBSD `Channel` and the Windows message-mode pipe
 implement the same contract (the Windows path previously closed the pipe on
 `ERROR_TIMEOUT`, which terminated any polling worker after one idle period).
 
@@ -489,21 +508,25 @@ channel.
   `MAX_PROTOCOL_VIOLATIONS` (8) total channel-owned tolerated faults across
   both categories, or on any credential/ancillary failure, the worker exits
   with failure.
-- The supervisor process restarts a dead log worker with 250 ms exponential
-  backoff capped at 30 s, eight consecutive attempts and a 60 s stable-period
-  reset. The previous child is reaped before a replacement is spawned, so
-  there is at most one configured log worker per supervisor.
+- On Linux the log supervisor starts one worker and can replace it.
+  The backoff starts at 250 ms and doubles up to 30 s. The limit is
+  eight consecutive attempts with a reset after 60 s of stable operation.
+- On OpenBSD the supervisor configures one active and one reserve
+  worker before pledging. Only the active one receives log records.
+  Promotion uses the reserve channel. The supervisor has no further
+  reserve and cannot execute another image. The sandboxed core cannot
+  replace the supervisor.
 - When the supervisor restart limit is reached, it exits. The core keeps a
   bounded 8192-record logger queue and drops records after that; it never opens
   the log file. Opt-in router and torrent storage workers exist, but the core
   still combines network and most persistent writes; global separation is not
   claimed.
-- Liveness detection is exit-, handshake- and channel-based. Configuration is
-  acknowledged by the bounded `Ping`/`Pong` exchange; steady-state log traffic
-  does not interleave a watchdog on the same channel. A worker that is alive
-  but wedged (for example blocked in a filesystem write) is not killed or
-  restarted; the sink send timeout bounds the logger stall and then the
-  channel is closed and subsequent records are counted as dropped.
+- Liveness detection uses process status, the initial readiness exchange
+  and channel failures. A blocked worker can go undetected while its
+  channel accepts records. There is no steady-state watchdog. A send
+  timeout or failed rotation acknowledgment detaches the channel and
+  counts the record as dropped. The owning monitor can then stop the
+  process and apply the platform's replacement policy.
 - A zero-length `SOCK_SEQPACKET` record is consumed and is not treated as
   peer EOF, but it must satisfy the same Linux `SCM_CREDENTIALS` expectation as
   a data frame. A socket handed over by a broker is rejected at adoption if a
@@ -550,22 +573,60 @@ ambiguous list is never replayed.
 
 ## OpenBSD native adapter
 
-`privsep/OpenBSDImsg.{h,cpp}` wraps the OpenBSD `imsg`/`imsgbuf` API
-(`libutil`) and carries the same versioned frame as a payload. It enables
-`imsgbuf_allow_fdpass` for exactly one `SCM_RIGHTS` descriptor, applies
-bounded poll deadlines and validates peer identity with `getpeereid(2)`.
-`ImsgChannel::AdoptValidated()` checks `S_ISSOCK`, the stream/seqpacket type,
-`FD_CLOEXEC` and `getpeereid(2)` **before** `imsgbuf_allow_fdpass()`; the
-adapter is not production-wired yet. `MAX_IMSGSIZE` is 16 KiB on OpenBSD; the
-adapter rejects larger frames, while the existing 8 KiB log-text bound fits
-with room to spare. Bulk storage blocks therefore remain on the portable
-SOCK_SEQPACKET channel. A send timeout closes the imsg channel instead of
-leaving a queued mutation to be retried as a second frame. The receive loop
-drains every complete message already buffered by `imsgbuf_read()` before it
-polls again, so back-to-back frames cannot be stranded. The adapter is
-exercised by `test-privsep-openbsd-imsg` in the manual OpenBSD job. The production supervisor/log path continues to use the portable
-`SOCK_SEQPACKET` channel so Linux and OpenBSD share the same framing while
-the remaining backends are migrated; the adapter is not a weaker fallback.
+Production Unix workers use `SOCK_SEQPACKET`. The separate
+`privsep/OpenBSDImsg.{h,cpp}` adapter carries the same encoded frame
+using OpenBSD [`imsg`](https://man.openbsd.org/imsg_init.3). The
+16 KiB `MAX_IMSGSIZE` ceiling includes the imsg header. An 8 KiB
+log record fits, but some storage operations exceed that ceiling.
+There is no automatic transport switch or chunking.
+
+OpenBSD [libutil](https://github.com/openbsd/src/blob/master/lib/libutil/imsg-buffer.c)
+writes using `sendmsg` without `MSG_NOSIGNAL`. A process that adopts
+this adapter must handle or ignore `SIGPIPE` before sending. The adapter
+leaves process-wide signal handling to its owner. The production Unix
+channel uses `MSG_NOSIGNAL`.
+
+`ImsgChannel::AdoptValidated()` requires a connected, idle `AF_UNIX`
+stream or sequenced-packet socket with the expected peer UID from
+`getpeereid`. It rejects listeners, EOF and pending input, including
+a single byte of a partial frame. Adoption sets `FD_CLOEXEC` and
+nonblocking mode. Descriptor passing uses `imsgbuf_allow_fdpass`
+with at most one registry-authorized descriptor. Ownership transfers
+on successful compose. The receiver detaches a descriptor with
+`imsg_get_fd`, marks it close-on-exec and closes it on rejection.
+The outer imsg type must be zero and its ID must equal the request ID
+of the enclosed project frame. Peer authentication uses the connection
+credentials. The sender-supplied imsg PID provides no identity proof.
+
+A send first attempts a nonblocking write. A successful return from
+`imsgbuf_write` can leave unsent data. The adapter checks the queue
+and waits for `POLLOUT` before retrying against the original deadline.
+A zero budget permits one attempt. Failure after compose closes the
+channel because delivery is uncertain. Receive checks buffered frames
+before polling. A timeout preserves a partial frame. EOF, a malformed
+frame or a descriptor policy error closes the channel and discards
+buffered data and descriptors.
+`test-privsep-openbsd-imsg` covers the adapter in the manual OpenBSD
+lane. Current changes await execution.
+
+## FreeBSD storage records
+
+The experimental FreeBSD path creates a connected local sequenced
+packet pair with `LOCAL_CREDS_PERSISTENT` on both endpoints. The receiver
+checks each record's `SCM_CREDS2` payload, including the space for the
+supplementary group list, against the expected peer identity. A timeout,
+an incomplete record and a missing credential have different meanings.
+Only a timeout permits a normal idle poll. A record must end with
+`MSG_EOR`. Unexpected descriptor transfer is a protocol failure.
+See [unix(4)](https://man.freebsd.org/cgi/man.cgi?query=unix&sektion=4).
+
+The launcher supplies the channel as descriptor 3 and the directory as
+descriptor 4. A one-use launch record is consumed before entering
+capability mode. The channel transports requests for fixed router files
+or named artifact classes. No runtime message can replace the inherited
+directory. A restart must repeat peer and rights checks. The local TUI
+uses its own authenticated pathname stream. A successful TUI handshake
+provides no evidence about the storage channel.
 
 ## Platform mechanism comparison
 
@@ -576,7 +637,7 @@ the remaining backends are migrated; the adapter is not a weaker fallback.
 | Message boundaries | `SOCK_SEQPACKET`; imsg adapter preserves versioned frame | `SOCK_SEQPACKET` | One message-mode pipe message per versioned frame |
 | Descriptor transfer | `SCM_RIGHTS` for `ConfigureLogFd`; the disabled OpenBSD on-demand torrent-storage broker path would receive its root as inherited fd 4 (directories are not sent through `sendfd` after pledge); pre-created reservations use preconfigured channels | `SCM_RIGHTS` for `ConfigureLogFd`; Linux router storage passes a validated root descriptor | Three NUL standard handles are the only inherited handles. After authentication, `DuplicateHandle` grants the log file or fixed-file handles with operation-specific mapping rights |
 | Process supervision | `waitpid`, signals; separate supervisor process for log worker (implemented) | eager `pidfd` preferred, `waitpid` fallback; separate supervisor process (implemented) | `WindowsWorkerSupervisor` owns one role, generation-fenced pipes, AppContainer/restricted-token spawn, Job Object stops and the shared restart ladder; opt-in log and fixed router storage are wired |
-| OS capability policy | `unveil` + `pledge` per role in `OpenBSDSandbox` (log/supervisor implemented statically; storage broker disabled because it required `exec`; network/crypto/admin backends pending) | `LinuxSandbox`: seccomp socket filters, Landlock write/read allowlists, capability drop, optional net namespace and cgroup v2 limits. The log worker applies its full profile with reads limited to its log file and optional `/etc/localtime`; the supervisor uses capability-only bootstrap so exec'ed children can apply delegated roles. Router, data and torrent storage workers, the restricted router signer and reseed verifier, and opt-in Linux SSU2/NTCP2 network workers are implemented statically; other sockets and remaining persistence backends stay in the core. Runtime validation remains pending | `WindowsIsolation.cpp` selects per-role AppContainer or restricted-token policy and rejects any role combining Internet capability with a write root; `SpawnWindowsWorker` enforces the role/root pairing, LPAC opt-out and Job/mitigation attributes. No fallback to a weaker token is allowed. Runtime AppContainer/LPAC, ACL and storage/network backend evidence remains pending |
+| OS capability policy | The log worker pledges `stdio`. The supervisor uses `stdio proc`. Storage grants access to the verified root. The on-demand storage broker is disabled. | The log supervisor permits only `AF_UNIX` socket creation. A file worker then denies all new sockets. Storage and logging require Landlock. Optional direct UDP and TCP workers own sockets separately. | `WindowsIsolation.cpp` selects a role-specific AppContainer or restricted token. `SpawnWindowsWorker` enforces the role, root, Job Object and mitigation settings. Runtime testing remains pending. |
 | Backpressure | Bounded send timeout (1 s); close and drop on failure; no file fallback; logger queue capped and counted | Same | Overlapped I/O deadlines; oversized message closes the pipe before a tail can become a second frame |
 | Fallback to insecure IPC | None; failure is fatal | None; failure is fatal | None; failure is fatal |
 
@@ -676,6 +737,30 @@ Direct mode keeps the original filenames and contents.
 | 22 | `sybil-analysis/blocklist-sybil.txt` | 1 MiB |
 | 23 | `sybil-analysis/results/sybil-<uint64>.txt.gz` | 1 MiB |
 | 24 | `router.blindcache.dat` | 64 KiB |
+| 25 | `destinations/<52-character base32 hash>.<type>.dat` | 512 |
+
+For class 15, `PP00` identifies a missing profile shard or file under
+a validated profile root. The worker rejects that marker as stored file
+content. A missing root, failed inspection, wrong owner, unsafe link or
+failed read cannot authorize a fresh profile. Reading a missing shard
+does not create it. Upgrade the worker and its client together.
+
+Class 25 needs the version 8 selector limit. The complete selector
+occupies 71 bytes. The last base32 character is `a` or `q`. Type `0`
+requires a 512-byte public/private pair. Types `4`, `5`, `6` and `7`
+use 64 bytes. Type `4` also accepts the prior 512-byte layout with
+32-byte fields at offsets 0 and 256. The consumer checks the key
+pair before installing the decryptor. Other numeric write names
+cannot be used to request private key material.
+
+The worker and direct reader return `DK00` only for a missing final
+leaf beneath validated directories. A stored marker, invalid size,
+wrong owner, unsafe link or access error prevents loading that key
+section. A failed read cannot trigger automatic replacement. Kind 3
+creates a new leaf only if the name is still free. Explicit removal
+requires separate authority. Kind 11 also requires an unused name and
+has no removal operation. On an uncertain result, stop the affected
+service and inspect the state before trying to create anything.
 
 Family enrollment uses private read class 20 and artifact kind 13.
 The file contains ASCII `FAM1`, the local family name (1 to 32 bytes),
@@ -794,7 +879,7 @@ still receives and parses the plaintext.
 | Artifact | Delegation under this option | Remaining core activity |
 |---|---|---|
 | RouterInfo cache and peer profiles | Write and removal through kinds 1–2 and reads through classes 14–15 | Directory enumeration, profile expiry metadata, parsing and validation |
-| Destination keys | Write and removal through kind 3 | Loading, discovery and parsing |
+| Destination keys | Class 25 reads, kind 3 creation and explicit removal | Selection, pair verification and use in memory |
 | Garlic tags, address book, subscriptions | Typed updates through kinds 4–8 | Loading, parsing and lookup |
 | Network plan | Kind 9 publication | Bootstrap read before worker startup |
 | Managed tunnels | Creation and updates through kinds 10–11 and registered reads | Profile enumeration, parsing and activation |

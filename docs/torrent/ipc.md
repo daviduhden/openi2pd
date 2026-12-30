@@ -72,8 +72,8 @@ TORRENT-COMMENTS <tunnel-index> <torrent-id> ON|OFF
 TORRENT-COMMENT-ADD <tunnel-index> <torrent-id> <rating> <text>
 TORRENT-COMMENT-HIDE <tunnel-index> <torrent-id> <comment-id>
 TORRENT-COMMENT-UNHIDE <tunnel-index> <torrent-id> <comment-id>
-TORRENT-REMOVE <tunnel-index> <torrent-id> [files]
-TORRENT-REMOVE-ALL <tunnel-index> [files]
+TORRENT-REMOVE <tunnel-index> <torrent-id> [if-revision <list-revision>] [files]
+TORRENT-REMOVE-ALL <tunnel-index> [if-revision <list-revision>] [files]
 TORRENT-START-ALL <tunnel-index>
 TORRENT-STOP-ALL <tunnel-index>
 TORRENT-REANNOUNCE-ALL <tunnel-index>
@@ -157,17 +157,45 @@ keeps immediate recovery. An unreadable policy holds recovered jobs.
 See the
 [payload admission rules](snark-compatibility.md#session-transfer-limits).
 
-`TORRENT-REMOVE-ALL` removes every torrent of the selected session; the only
-accepted option is the exact token `files`, which also deletes local payload
-through the same serialized removal path as `TORRENT-REMOVE`. It has no
-per-torrent id and is therefore confirmed by the UI against the session
-identity. `COMMENT-UNHIDE`, `START`, `STOP` and `REANNOUNCE` accept the same
-bounded per-torrent id forms as their counterparts. `TORRENT-DETAIL` accepts an optional comment page: `comment-offset` 0..255
+### Review a removal
+
+Use the list's `page.revision` for `if-revision`, a decimal value from
+1 through 9223372036854775807. `TORRENT-DETAIL` echoes the same value as
+`detail.listRevision` alongside the tunnel index, name, ID and infohash.
+File, peer and tracker page revisions serve separate purposes. Adding
+or removing a row, resolving a magnet into payload ownership or finishing
+an Android grant edit expires an earlier review. This includes a failed
+edit whose preference change might already be visible in memory.
+
+The TUI and Android send the guard before the optional literal `files`.
+The local daemon still accepts older unguarded v1 clients. Android JNI
+requires the guard. On `page.stale=1`, reload the list and review the
+selection again. Never retry by dropping the guard. `TORRENT-REMOVE-ALL`
+covers every transfer in the session, including rows outside a filtered
+page. Its success reply has `id=0`. A single removal echoes its ID.
+
+`result=ok` acknowledges admission. The disk worker removes the transfer's
+administrative state and, only with `files`, its registered payload. For
+a reserved payload, `files` requires successful storage initialization
+and completion of any pending mapping recheck. A magnet without a
+payload reservation owns only hash-bound state. A timeout
+before admission cancels queued work. Once admitted, the outcome can be
+unknown to the caller. Refresh before deciding what to do next. Incomplete
+cleanup blocks reuse of the hash and reserved paths for the lifetime
+of that tunnel object.
+An abandoned disk queue cannot regain deletion authority on restart.
+See [Android grant ownership](saf-storage.md#select-or-retire-a-payload-tree).
+
+### Transfer details and state
+
+`COMMENT-UNHIDE`, `START`, `STOP` and `REANNOUNCE` accept the same
+bounded per-torrent ID forms as their counterparts. `TORRENT-DETAIL` accepts
+an optional comment page with `comment-offset` 0..255
 (default 0) and `comment-limit` 1..16 (default 16). The response keeps
 `comments.total` as the retained count, adds `comments.offset`,
 `comments.visible`, `comments.hidden` and `comments.local`, and sets
 `comments.count`/`comments.truncated` for the emitted slice. Pages are ordered
-newest-first; a client that never pages still receives the newest 16 records.
+newest-first. A client that never pages still receives the newest 16 records.
 Comment records keep the unchanged `id/owner/text/rating/time/hidden/local`
 fields; `time` is the local epoch second while the wire timestamp is an age.
 

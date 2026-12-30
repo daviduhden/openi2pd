@@ -29,5 +29,18 @@ development tree. Check the release notes before relying on a new feature.
 | Target commit (peeled tag) | `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` |
 | Tag object | `1e85daffd1d5ab4add91a0fc7af30525dcca2808` |
 
+## Recent static corrections
+
+The development tree also carries static corrections pending CI in
+[BUILD-REGRESSIONS](BUILD-REGRESSIONS.md): destination listeners registered
+before start now activate the LeaseSet service, direct-garlic cloves retain
+sender-bound netDb authority, non-floodfill go-away RouterInfo replies are
+restored, SSU2 and tunnel-test provider failures fail closed per packet or
+job, TUI administrative receipts accept only their own fields, Android
+autostart stays usable during configuration loading, PGP/MIME enforces one
+32-part tree budget, Windows private reads pin the data directory, and
+experimental Unix port archives retain hidden files except `.git`.
+None of these source corrections has runtime evidence yet.
+
 See [how features are compared](parity/README.md) and
 [communication between implementations](INTEROPERABILITY.md).

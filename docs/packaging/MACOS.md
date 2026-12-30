@@ -1,88 +1,99 @@
 <!--
 See the LICENSE file at the top of the project tree for copyright
 and license details.
-
-openi2pd: packaging/MACOS.
-
-Documents the blocked macOS/Darwin portability and packaging design; no
-support, formula or bottle is claimed.
 -->
 
 # macOS portability status
 
-macOS (Darwin) is **not supported**. There is no openi2pd binary,
-launchd definition or macOS Homebrew bottle for this revision.
+macOS (Darwin) is **not supported** as a release platform. There are no
+openi2pd macOS binaries or bottles.
+Source review only. Build and runtime tests are pending.
 
-**Source review only.** Build and runtime tests are blocked by the
-platform check.
+## Development build
 
-## Current blockers
+Use the [experimental build](../development/README.md#experimental-unix-ports)
+with `I2PD_EXPERIMENTAL_UNIX=ON` and `I2PD_SERVICE_MANAGER=none`.
+Select C++23-capable Apple Clang and libc++, the target macOS SDK and
+matching dependency architectures. Use dynamic system libraries.
+CMake rejects `WITH_STATIC` for Darwin. Check
+the selected prefix for the compiled Boost libraries, the crypto provider,
+zlib, MiniUPnPc when enabled and wide-character curses.
 
-- **CMake platform gate.** [`build/CMakeLists.txt`](https://github.com/daviduhden/openi2pd/blob/main/build/CMakeLists.txt)
-  accepts only `Windows`, `Linux`, `OpenBSD` and `Android` before
-  configuring targets and rejects Darwin. A real macOS port requires a
-  reviewed port of the build system and platform-specific code.
-- **Homebrew formula is Linux-only.** The maintained
-  [`contrib/homebrew/Formula/openi2pd.rb`](https://github.com/daviduhden/openi2pd/blob/main/contrib/homebrew/Formula/openi2pd.rb)
-  and tap declare `depends_on :linux`; no macOS bottle is built or
-  published. On macOS, `brew install i2pd` installs the upstream
-  PurpleI2P formula, not openi2pd. Do not change that guard or publish
-  a bottle without a validated macOS port and separate authorization.
-- **No launchd service or path design.** Linux systemd/OpenRC/runit/s6
-  definitions and their `/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`,
-  `/var/log/i2pd` and `i2pd` account assumptions do not apply to macOS.
-  There is no launchd property list, bundle/service label, `launchctl`
-  command, `/Library/LaunchDaemons` installation, `/usr/local/etc`
-  Homebrew path layout or separation between user and system state.
-  macOS does not have Linux `sysusers.d`/`tmpfiles.d`, and creating a
-  system `i2pd` user/group requires a documented privileged installer
-  step. A preserved-service-identity decision for launchd is pending.
-- **Sandbox and IPC parity.** Linux Landlock/seccomp/capabilities and
-  OpenBSD `pledge`/`unveil` are unavailable on macOS; the optional
-  worker roles have no Darwin sandbox backend. The TUI IPC peer check
-  has a `getpeereid` path for BSD/macOS in [TUI and IPC](../tui-ipc.md),
-  and local sockets are used on Unix, but `/proc` assumptions, pidfile
-  locking, signal behavior, fork/exec worker startup and any sandbox
-  profile require a Darwin-specific security review. The core remains
-  non-globally-separated on supported platforms; that limitation must
-  not be overstated as macOS confinement.
-- **Build/dependency floor.** macOS needs a C++23-capable Apple Clang
-  or Homebrew LLVM, CMake 3.24+, Ninja, Boost 1.81+ with compiled
-  JSON/URL, OpenSSL 3.0.2+ (system LibreSSL does not meet the floor on
-  all releases), zlib, MiniUPnPc 2.2.6+ and ncursesw. Toolchain and
-  dependency availability, arm64/x86_64 behavior, rpath/signing and
-  notarization are unvalidated; no universal or per-architecture
-  artifact is claimed.
-- **Security and distribution policy.** Homebrew's prefix/Cellar layout,
-  code signing, Gatekeeper/quarantine, launchd credentials, log paths and
-  upgrade/uninstall preservation of user state require an explicit
-  design and manual macOS validation. No macOS support is implied by
-  BSD-derived shared code.
+Check both arm64 and x86_64 independently. Use a private data directory.
+Exercise mixed-case cache names on case-sensitive and case-insensitive
+volumes. Test terminal resize, suspension, startup, locking and shutdown
+from an ordinary user account.
 
-## Prerequisites before a recipe
+## Security and service limits
 
-1. Complete a Darwin source/CMake portability audit and implement
-   platform gates, socket/credential handling, pidfile/locking and
-   sandbox policy; obtain clean macOS manual CI build and CTest evidence.
-2. Decide the launchd service contract (system daemon versus per-user
-   agent, preserved service label, `i2pd` account or Homebrew user,
-   `SIGINT`/660-second stop budget, log destination, path ownership
-   and upgrade behavior) and document it before writing a plist.
-3. Decide configuration/data paths and whether a future Homebrew formula
-   remains Linux-only or gains a separately validated macOS variant with
-   signed/notarized artifacts. Do not remove `depends_on :linux` as a
-   speculative change.
-4. Add package-manager/installer tests for clean install, upgrade,
-   configuration/state preservation, service stop/start, CHM/manual
-   equivalent documentation and uninstall; record exact manual CI runs
-   before claiming support.
+Local TUI administration uses a Unix stream socket with a peer identity
+check. Apple's [local protocol table](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/uipc_proto.c)
+lists stream and datagram endpoints. The presence of `SOCK_SEQPACKET` in
+a header does not establish a local record transport. The router rejects
+requested isolated worker profiles. The development build provides no
+XPC service, App Sandbox entitlement or Keychain storage for router keys.
 
-## Current evidence
+## Experimental launchd template
 
-No macOS recipe, launchd plist or bottle exists. No macOS build, CTest,
-`launchctl`, Homebrew formula test, sandbox or runtime check has run for
-openi2pd. Keep [Homebrew on Linux](HOMEBREW.md), the
-[compatibility matrix](COMPATIBILITY.md) and [init systems](INIT-SYSTEMS.md)
-aligned if that changes.
-macOS remains **Blocked** and outside the supported platforms; see
-[Installing openi2pd](../user-guide/install.md).
+The development tree includes a [system LaunchDaemon](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)
+template in `contrib/macos/dev.uhden.i2pd.plist`. CMake installs
+neither this file nor its helper. For an isolated trial, reserve
+a dedicated non-login `i2pd` account with a private primary group
+`i2pd`. Both IDs must be nonzero. Review the account's supplementary
+groups, ACLs and access to other files. Do not share it with another
+service or a personal router.
+
+| File or directory | Owner and mode |
+|---|---|
+| `/Library/LaunchDaemons/dev.uhden.i2pd.plist` | `root:wheel` 0644 |
+| `/opt/i2pd/libexec/i2pd-service` from `contrib/rc.d/i2pd-service` | `root:wheel` 0644 |
+| `/opt/i2pd/bin/i2pd`, `/opt/i2pd/share/i2pd/certificates/` | `root:wheel` 0755 |
+| `/opt/i2pd/etc/i2pd/` and its `tunnels.conf.d/` directory | `root:i2pd` 0750 |
+| `i2pd.conf`, `tunnels.conf` and tunnel fragments under that tree | `root:i2pd` 0640 |
+| `/private/var/db/i2pd/` | `i2pd:i2pd` 0700 |
+
+Use real directories and regular files. Keep the helper, all parent
+paths, libraries, certificates and configuration under administrator
+control. The private log writer refuses symlinks in its path. Keep
+`/private/var/db/i2pd` spelled out. Run the terminal client as the
+service user with `--socket=/private/var/db/i2pd/i2pd-tui.sock`.
+
+The [property list](https://github.com/apple-oss-distributions/launchd/blob/main/man/launchd.plist.5)
+sets the account, group, working directory and decimal `Umask` 63
+(octal 0077). The helper checks the service identity and file modes,
+then replaces itself with `i2pd --foreground --service`. The router
+owns `i2pd.pid`, `i2pd.log` and the optional socket in its private
+directory. It reads role requests from `i2pd.conf`.
+
+The [shared configuration checks](FREEBSD.md#shared-configuration-checks)
+cover both required files and every `.conf` fragment at startup.
+Include hidden names when counting the 255 allowed fragments. They
+share a 4 MiB budget with `tunnels.conf` and imported filter data.
+Review ownership and permissions before sending SIGHUP because a
+direct signal bypasses the helper.
+
+The template sets `Disabled` and leaves `RunAtLoad` and `KeepAlive`
+false. Check the effective disabled state in launchd because a previous
+override can persist. Use the system domain and service label
+`dev.uhden.i2pd` for explicit registration and a manual start.
+Inspect the job's exit status and the local router separately.
+There is no automatic restart or readiness notification.
+
+At system shutdown launchd sends SIGTERM, which requests prompt ordered
+shutdown. The template requests an `ExitTimeOut` of 660 seconds before
+forced termination. For a planned transit drain, send SIGINT once
+through launchd and wait for exit before unloading the job. SIGHUP
+requests a tunnel reload only. Preserve the private state, keys,
+`i2pd.lock` and configuration when replacing or removing the template.
+
+Packaging remains **Blocked** pending native build, signing and service
+evidence. Check both architectures with the host's `launchd.plist(5)`
+and `launchctl(1)`. Verify disabled startup, account and path refusals,
+fragment limits, the foreground process, private logs, shutdown timing,
+upgrade and uninstall. Exercise worker refusal and terminal access on
+each host.
+
+The [Homebrew formula](HOMEBREW.md) retains `depends_on :linux`. On macOS,
+`brew install i2pd` selects the separate PurpleI2P project. See the
+[compatibility matrix](COMPATIBILITY.md), [init systems](INIT-SYSTEMS.md)
+and [installation guide](../user-guide/install.md).

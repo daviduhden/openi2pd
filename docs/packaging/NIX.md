@@ -30,6 +30,11 @@ or an overlay. The template contains no fetcher call, fetch hash or
 `flake.lock`; do not invent a hash or commit a lockfile for an
 unverified source.
 
+The default [source filter](https://nixos.org/manual/nixpkgs/stable/#function-library-lib.sources.cleanSourceWith)
+excludes Git metadata and internal project records before copying the
+checkout into the store. Start from a clean tree without private state.
+The caller controls the contents of an explicit `src`.
+
 The build uses `stdenv.mkDerivation` with `cmake` and `ninja`, plus
 Boost, OpenSSL, zlib, MiniUPnPc and ncurses inputs. It passes
 `WITH_LIBRARY=OFF`, `WITH_BINARY=ON`, `I2PD_BUILD_TUI=ON`,
@@ -40,6 +45,15 @@ under its output prefix, not `/etc` or `/var` paths. `i2pdctl` is a Perl
 script; the template includes Perl in the build inputs for shebang
 handling, and any runtime wrapper or module path update must be
 verified on a real Nix host.
+
+For a development checkout, pass `withMail = true;` or
+`withIrc = true;` to `callPackage` to include the corresponding
+[Unix client](README.md#optional-unix-clients) in the output.
+`withOtr = true;` requires `withIrc = true;` and adds `pkg-config`
+to the native inputs and `libotr` and `libgcrypt` to the target
+inputs. The three switches default to false. Check each resulting
+output for its selected commands and section 1 manuals. A client
+selection does not enable any service.
 
 Use a disposable Nix environment to evaluate the local expression.
 
@@ -75,6 +89,8 @@ The module creates the `i2pd` group and system user (home
 `RuntimeDirectory` and `LogsDirectory` use `i2pd` with modes `0700`,
 `UMask=0077`, `User=i2pd`, `Group=i2pd` and working directory
 `/var/lib/i2pd`.
+Reload uses the `kill` executable from the coreutils store path
+to send `SIGHUP` to the main process. It reloads tunnel definitions.
 
 The unit contract matches the canonical packaged service for the
 relevant controls: `Type=exec`, `KillSignal=SIGINT`, `KillMode=mixed`,
@@ -89,8 +105,8 @@ configured directories private and back up keys, `i2pcontrol.passwd`
 and `sybil-analysis/` blocklist/reports when those opt-in features are
 used.
 
-The template does not install an AppArmor or SELinux policy, a sysusers
-or tmpfiles snippet, or a desktop environment integration. On NixOS,
+The template does not install an AppArmor or SELinux policy or a sysusers
+or tmpfiles snippet. The TUI component supplies desktop assets. On NixOS,
 the module itself creates the account and directories when enabled;
 service hardening beyond the listed systemd settings remains pending
 manual validation.

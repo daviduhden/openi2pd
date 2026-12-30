@@ -102,6 +102,7 @@ I2PDTUI/1 NETDB
 I2PDTUI/1 NETDB-ROUTERS [limit]
 I2PDTUI/1 NETDB-LEASESETS [limit]
 I2PDTUI/1 DESTINATIONS
+I2PDTUI/1 APP-ROUTE <mail|irc> <local-port> <stream-port> <destination.i2p>
 I2PDTUI/1 SERVICES [limit]
 I2PDTUI/1 ADDRESSBOOK [limit]
 I2PDTUI/1 ADDRESSBOOK-BLOCKED [limit]
@@ -342,9 +343,17 @@ There is no generic configuration writer, no arbitrary option name and no
 configuration-file mutation; restart-required options require editing the
 daemon configuration and restarting.
 
-The server accepts one client at a time (backlog 4). This is sufficient for a
-local console and avoids per-client threads. A client that stalls is closed by
-the socket timeout.
+On Unix the listener requests a backlog of four. One thread polls up to
+eight authenticated clients. Each gets one input line or one write attempt
+per round. A partial input line or a slow reader cannot monopolize the
+socket while another application checks its route. Each connection keeps
+its own review authority and at most one response frame. Dispatch remains
+serial, so the time spent executing a request affects other clients.
+
+The Unix transport closes idle clients and stalled responses after five
+seconds. It also limits a connection to 4,096 requests and 30 minutes.
+The listener stops accepting new peers while all slots are occupied.
+These slot limits apply to the Unix socket. Windows uses a named pipe.
 
 ### Connections and netDb directories
 
@@ -492,7 +501,10 @@ Mark up to 64 services across pages with `b`, clear with `B`, then use
 page selection before navigation. Both clients group selected UDP servers
 by public destination and request confirmation for each page of up to
 16 tickets. Review the selected names with the arrow keys. Press `a` on
-the last row of each page to apply that page. Esc leaves unsent pages
+the last row of each page to review the full page in the development
+terminal. Use Page Down to see all targets, then confirm. The client
+compares the selected batch with its original tickets before submission.
+Esc leaves unsent pages
 untouched. No page is replayed automatically. An uncertain reply halts
 the sequence and preserves earlier results. The admin queue serializes
 each page with reload. Restart only acts on
@@ -504,8 +516,10 @@ expires, `accepted` indicates unresolved work. An empty value indicates
 no confirmed outcome. Refresh before retrying in either case.
 
 On Status press `H` to preview a tunnel reload. The Services view shows
-the proposed changes. Browse with Up/Down, close with Esc or press `a`
-and confirm. A preview returns a positive ticket in `value`.
+the proposed changes. Wait for the complete report. Browse with
+Up/Down, close with Esc or press `a` to start the review. Read each
+confirmation page with Page Down before answering. A preview returns
+a positive ticket in `value`.
 `TUNNEL-REPORT` returns the ticket, preview flag, offset, total and up
 to 16 `item=change|name` rows. The configuration digest stays private.
 A new preview or a reload supersedes the old one. Applying a ticket
@@ -513,6 +527,24 @@ consumes it and rechecks the input. After the operation the same
 ticket identifies the results, including restored and failed services.
 A stale or unavailable report is empty. A queued command can still run
 after the reply deadline. Check state before issuing a new request.
+
+### One request without a terminal
+
+The [command-line client](user-guide/command-line.md) maps a fixed
+vocabulary to the same requests. Each connection carries one operation.
+It exposes selected counts, flags and enumerated values. The client
+omits private inventory rows and never accepts an arbitrary frame.
+It checks the protocol version in `STATE` and verifies page bounds,
+row counts and revisions in torrent reports. A single transfer change
+uses `TORRENT-BATCH` with one ID. Read the matching item outcome before
+interpreting the batch result.
+
+`SERVICES` uses repeated `service` records for its inventory. In a
+`SERVICE-SET` reply, `service` is a single identifier. A successful
+transition must match its requested service, state and outcome.
+An earlier daemon that omits the identifier can leave the result
+unknown. Check the current inventory before retrying. Peer tests and
+SAM account reloads still need observation after scheduling.
 
 ### Administrative operations
 
@@ -663,6 +695,14 @@ thread executes it and returns a typed payload containing `admin`, `result`
 still running after the bounded wait is reported as `accepted`; further
 submissions are rejected as queue-full when every slot is occupied.
 
+An `OK` frame means the daemon sent a response. To show a completed
+write, check the operation, a single `result=ok` and its matching
+`code=ok`. A queued request may still take effect. Refresh the relevant
+view before retrying. An unexpected action, truncated message or repeated
+field leaves the outcome unknown. A torrent write uses `tunnel` and
+`result` instead of `admin` and `code`. Read-only pages carry separate
+section and revision fields. Command receipts have at most 32 fields.
+
 `ADMIN ONLINE` calls `Transports::SetOnline` and reports the applied state; it does not stop the router or the IPC service. `ADMIN LOG-REOPEN` reopens the daemon log sink and reports success. `ADMIN TRANSIT` updates the atomic `RouterContext` acceptance flag only. It
 does not create, tear down or modify existing tunnels. `ADMIN LOGLEVEL` updates
 the logger's atomic minimum level; valid values are `none`, `critical`,
@@ -685,6 +725,12 @@ snapshot. Arguments are validated before dispatch and trailing tokens are
 rejected.
 
 ## Data exposed
+
+The status view separates file health from record counts. `log.dropped`
+counts full-queue rejections. `log.local.dropped` includes those losses
+and other local failures. On systems with a log worker, a failed submission
+or a missing acknowledgment is a separate observation. Avoid adding the
+counters together. See [log privacy and recovery](security/privacy.md).
 
 - Public router identity hash, version, caps, net ID, uptime, floodfill flag.
 - IPv4/IPv6 status, testing/error flags, NTCP2/SSU2 bind state.
@@ -718,15 +764,36 @@ Not exposed: private keys, NTCP2/SSU2 static keys, ratchet session state,
 introducer tags, destination private keys, or any data that the TUI does not
 need. `router.hash` is the public IdentHash.
 
+## Checking an application route
+
+`APP-ROUTE` compares a loopback listener with a proposed profile. It
+matches only a running, single-destination `client` for mail or a filtered
+`ircclient` for IRC. Listener TLS needs a TLS client and is excluded here.
+The local port is 1024 through 65535. The streaming port is 0 through
+65535. Zero matches only zero. Names must be lowercase ASCII I2P names
+or canonical 52-digit base32 addresses with the `.b32.i2p` suffix.
+
+The response body is `unavailable` or a 32-character lowercase hexadecimal
+generation identifier. Compare the results before and after connecting,
+before sending application data. A successful rebind gets a fresh ID.
+This operation never resolves the name, opens a tunnel, returns a list
+of destinations or supplies an administrative ticket. It checks local
+configuration. It cannot authenticate an address book entry, the remote
+server or another application under the same OS identity.
+
 ## Security properties
 
-1. **Filesystem permissions.** The socket is created under `umask 0077`,
-   `chmod 0600`, and a pre-existing path is only replaced if it is a socket
-   owned by the daemon's effective UID. `Stop()` unlinks only the exact
-   device/inode it created.
-2. **Peer credentials.** Linux uses `SO_PEERCRED`; OpenBSD/FreeBSD/NetBSD/macOS
-   use `getpeereid()`. A different UID is rejected. Systems without a peer
-   credential API still rely on the 0600 socket and private data directory.
+1. **Filesystem permissions.** Use a directory protected against untrusted
+   renames. The daemon sets mode 0600 after binding. It probes an existing,
+   singly linked socket of the same user and requires connection refusal
+   before cleanup. Cleanup rechecks the device and inode. This sequence
+   still depends on the directory's permissions.
+2. **Peer credentials.** Both sides require the same effective UID.
+   [Linux](https://man7.org/linux/man-pages/man7/unix.7.html) supplies
+   `SO_PEERCRED`. [NetBSD](https://man.netbsd.org/unix.4) supplies
+   `LOCAL_PEEREID`. OpenBSD, FreeBSD and macOS use
+   [getpeereid](https://man.openbsd.org/getpeereid.3). A failed or
+   unavailable query prevents the connection.
 3. **Bounded parsing.** Header length, payload length, request length and
    numeric arguments are validated before allocation or dispatch. Response
    sizes above the limit produce an error rather than a truncated snapshot.
@@ -932,9 +999,11 @@ Additional safety rules:
   slots would mutate the user's terminal palette; truecolor output uses
   ncurses direct-colour indices instead.  This keeps the no-raw-ANSI rule and
   avoids leaving the terminal in a modified colour state after `endwin()`.
-- `Theme.h` is guarded by `NCURSES_EXT_COLORS`/`NCURSES_EXT_FUNCS` for extended
-  APIs and uses only ncursesw interfaces available on OpenBSD.  No escape
-  sequence is written by the TUI.
+- `TerminalUnix.cpp` calls `init_extended_pair()` only with ncurses 6.1
+  or newer and both `NCURSES_EXT_COLORS` and `NCURSES_EXT_FUNCS`.
+  Earlier headers may advertise extensions without declaring this function.
+  The theme falls back to the available palette. The TUI leaves escape
+  sequences to ncursesw.
 
 ### Validation checklist
 

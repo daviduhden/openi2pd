@@ -13,7 +13,9 @@ Documents project documentation.
 
 # I2PSnark compatibility
 
-[Legacy topic import](../interoperability/torrents.md) is a strict subset. The 23 isolated swarm cases in `tests/interop/scenarios/snark.tsv` remain unexecuted.
+[Legacy topic import](../interoperability/torrents.md) is a strict subset.
+All 23 [isolated swarm cases](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/scenarios/snark.tsv)
+remain unexecuted.
 
 See [using torrents](../user-guide/torrents.md) for ordinary transfers.
 This comparison describes the native source and the
@@ -30,6 +32,25 @@ transfer cannot establish cross-client compatibility.
 | Feedback | Optional comments and ratings | Author names are unverified. Local moderation and deduplication can differ. |
 | Persistence | [Native state](local-state.md) and [Android storage](saf-storage.md) | Recheck payloads before seeding. Java resume files are not an upgrade path. |
 | Android metadata import | Reject provider counts outside the requested chunk, except for EOF | Verify exact-limit files and partial reads locally before testing peer exchange. |
+
+## Bidirectional file checks
+
+The [manual Linux exchange](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/README.md#isolated-i2psnark-file-exchange)
+pairs Java 2.14.1 and openi2pd in each direction and includes Java-only
+and native-only peer controls. A separate I2P tracker on an isolated
+network returns only the registered seed. Each receiver starts empty.
+The driver checks the original v1 info bytes, both clients' traffic,
+piece verification and the reopened files against a synthetic byte stream.
+The three transfers cover a private single file, a private directory
+created by the seed and a directory fetched by magnet with the private
+flag omitted. All exchanges stay inside the isolated network.
+
+One additional check changes a byte in a stopped receiver's nested file.
+Both clients must account for the replacement piece and the receiver must
+restore the exact data after restarting that torrent. Recovery across a
+process restart, public-discovery suppression, multi-peer behavior, comments,
+ratings and device storage need [separate evidence](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/scenarios/README.md).
+The prepared driver has no recorded transfer result yet.
 
 ## Tracker selection
 

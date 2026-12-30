@@ -61,6 +61,12 @@ executable transition from `unconfined_t` into `openi2pd_tui_t`; the policy
 also exposes the corresponding interface for callers that need to launch the
 TUI explicitly.
 
+The TUI domain has no general home-directory write access. Check preference
+and key-binding saves separately in enforcing mode. The optional `i2pd-mail`
+and `i2pd-irc` executables have no dedicated transitions in this module.
+Keep them under the interactive user's policy and avoid assigning them
+the router or TUI executable type.
+
 For worker roles, `privsep/Worker.cpp` selects the target domain in
 `/proc/self/attr/exec` before `execve` when the routing process is currently
 `openi2pd_t`. The spawned worker therefore enters its role domain through the

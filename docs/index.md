@@ -16,6 +16,7 @@ or [简体中文](zh-Hans/README.md). See [language settings](i18n.md).
 |---|---|
 | Install and run the router | [Choose a platform](user-guide/install.md) · [Run and stop](user-guide/run.md) · [Android](user-guide/android.md) |
 | Connect an application | [Proxies, tunnels and names](user-guide/services.md) · [Torrents](user-guide/torrents.md) |
+| Read mail or chat on Unix | [Mail](user-guide/mail/terminal.md) · [IRC and private messaging](user-guide/irc/README.md) |
 | Understand the display | [Terminal controls](user-guide/terminal-interface.md) · [Glossary](glossary.md) |
 | Diagnose a problem | [Troubleshooting](user-guide/troubleshooting.md) · [Configuration](user-guide/configuration.md) |
 | Operate a service | [Administration](administration/README.md) · [Privilege separation](security/privilege-separation.md) |

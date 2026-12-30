@@ -2,16 +2,12 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: android.
-
-Documents project documentation.
-
 -->
 
 # Building the Android app
 
-The Android app is part of this repository under `../../../android/`. It does not
-use a Git submodule and it does not contain a second copy of the router.
+Build the Android app from the repository root. The `android/` project
+uses the same C++ sources as the desktop router.
 
 ## Requirements
 
@@ -72,6 +68,16 @@ JDK-only APIs available on Android; see
 17 to work around the AGP 9.4.1 bundled-Kotlin target limit. The Java-only
 app disables Kotlin compilation in its Android DSL with `enableKotlin = false`.
 
+Development builds enable both optional client screens. Append
+`-Pi2pd.mail=false` or `-Pi2pd.irc=false` to a Gradle invocation to
+disable one or both. The only other accepted value is `true`.
+Disabling IRC also disables its private service and sets
+`I2PD_BUILD_IRC=OFF` in the native graph. These options control
+feature availability. Java sources and resources for disabled screens
+can remain in an APK. Enabling a client never opens a connection on
+installation. The full-client build packages `libopeni2pd_irc.so`
+separately from `libi2pd.so` and uses the same `libc++_shared.so`.
+
 For a vcpkg-based dependency prefix, use the corresponding
 `$VCPKG_ROOT/installed/<triplet>` path as `CMAKE_PREFIX_PATH`.
 
@@ -97,15 +103,13 @@ limitations are in [Java 25 on Android](../../android-java25.md).
   Wi-Fi multicast lock while the router runs. Denying the runtime permission
   leaves I2P connectivity available but disables UPnP port mapping.
 
-## Not validated
+## Checking a particular revision
 
-The Android app is maintained statically in this environment. The published
-4.0.0 final-candidate Android lanes are recorded in
-[4.0.0 readiness](../../release/4.0.0-readiness.md) (arm64-v8a/x86_64 builds,
-JVM unit tests, Lint, Javadoc/JNI and API 29 emulator UI), but they do not
-validate post-tag changes or physical devices. CI must run
+The [4.2.0 release record](../../releases/4.2.0.md#release-evidence)
+applies to the tagged sources. For later changes, check the exact SHA,
+dependency prefixes and selected ABIs. Include
 `:i2pd:assembleDebug`, `:i2pd:testDebugUnitTest`, `:i2pd:lintDebug`,
 `:i2pd:lintRelease` and the JNI/NDK link with OpenJDK 25 for each subsequent
 revision. Device/FGS/rotation/boot/SAF-provider tests remain manual. The
-Android router and UI processes still share an app UID;
-see [Android modernization](../../android-modernization.md).
+Android router and UI processes share an app UID. See the
+[process and UI boundaries](../../android-modernization.md).

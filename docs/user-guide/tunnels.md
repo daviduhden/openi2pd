@@ -14,10 +14,10 @@ I2P tunnel configuration
 Overview
 --------
 
-`tunnels.conf` is designed to support multiple I2P tunnels. The configuration file must be located in 
-``~/.i2pd`` (per-user) or ``/var/lib/i2pd`` (system-wide) on Unix-based systems, and ``%APPDATA%/i2pd`` (per-user) on Windows.
-
-This file uses the .ini file format. It consists of multiple sections each with a unique name.
+Use one uniquely named INI section per tunnel. By default the router
+reads `tunnels.conf` from its data directory. A packaged service may
+select a different file and an additional configuration directory.
+Check [`tunconf` and `tunnelsdir`](configuration.md) before editing.
 
 Managed services
 ----------------
@@ -230,15 +230,22 @@ The resulting byte stream is opaque and can carry protocols beyond TLS.
 For plaintext IRC use `type = ircclient` with the usual client fields or
 `type = socksirc` with SOCKS listener settings. Keep the listener on loopback.
 SOCKS IRC requires a named I2P destination and a nonzero port. It disables
-outproxies, resolution hints and UDP. Both profiles replace USER identity
-fields, strip the second PING argument, and suppress CTCP, DCC, tagged
-messages, PASS and unsupported commands. A client may need to disable
-extensions. Only complete lines up to 510 bytes of text are forwarded.
+outproxies, resolution hints and UDP. Both profiles preserve the username,
+real name and a numeric `USER` mode. They replace a nonnumeric host field,
+remove the second `PING` argument and substitute generic departure text.
+Use a pseudonym in each identity field. The filter allows `CAP`, `PASS`,
+`AUTHENTICATE`, a subset of IRCv3 tags and CTCP `ACTION`. It suppresses
+DCC and other CTCP requests. Only complete lines of up to 510 bytes
+including tags are forwarded.
 A partial line or pending local write times out after about 30 seconds.
 Connections close after 12 hours or above 240 outgoing or 4096 incoming
 lines per minute. Text you type and nicknames can still identify you.
 These profiles do not support end-to-end TLS. A generic tunnel carrying
 encrypted IRC cannot filter its contents.
+
+The [optional terminal client](irc/README.md) requires a dedicated
+`ircclient` listener for a native route check. The `client` example in
+`contrib/tunnels.conf` provides an unfiltered stream.
 
 **Server Tunnels**
 
@@ -276,7 +283,9 @@ GOSTR3410-A-GOSTR3411-256            | 9    | Not compatible with Java router
 GOSTR3410-TC26-A-GOSTR3411-512       | 10   | Not compatible with Java router
 RED25519-SHA512                      | 11   | For keys blinding (encrypted LeaseSet)
 
-Note: Blinded addresses / Encrypted LeaseSets (LS2) are only applicable for server tunnels (specifically the `server`, `http`, and `irc` types). The signature type must be RedDSA (`signatureType=11`). The tunnel must include the parameter `i2cp.leaseSetType=5`. Once the tunnel is started, it will automatically publish itself as an Encrypted LeaseSet2.
+For a `server`, `http` or `irc` tunnel that publishes an encrypted
+LeaseSet2, use `signatureType=11` (RedDSA) and `i2cp.leaseSetType=5`.
+Publication and connecting to a blinded address are separate operations.
 
 Setting `i2cp.leaseSetSecret` publishes a secret-blinded b33 address
 (FLAG_SECRET) whose daily key and store hash depend on that secret. The
@@ -333,10 +342,20 @@ destination = irc.ilita.i2p
 keys = irc.dat
 ```
 
-If *keys* is empty, transient keys will be created on every restart. If the keys file is not found, new keys will be created and stored into the specified file.
-If *keys* starts from *transient*, new keys will be created, but not stored into a file.
+Omit `keys` to request a fresh identity. Names beginning with the
+literal prefix `transient` also select a temporary identity. Use
+`shareddest` to request the router's shared client destination.
+Reusing a key file can also link activity across services.
 
-Client tunnels might share the same local destination, if the keys file contains the same identity.
+For a persistent identity use a private regular file with one link.
+Keep the parent directory private and protect its backups. The ordinary
+tunnel key reader accepts 1 through 65,536 bytes and requires a complete
+record. A link, permission error, empty file or invalid record prevents
+the configured identity from loading. In direct storage mode, first use
+of a missing file creates it without replacing a concurrent writer.
+Provision an existing file when using delegated storage. Managed
+profiles use separate, limited identity slots. A proxy with an unreadable
+configured key does not silently switch to a different identity.
 
 Optional parameters:
 
@@ -350,8 +369,8 @@ destinationport     | Connect to particular port at destination. 0 by default (t
 keepaliveinterval   | Send ping to the destination after this interval in seconds. (default: 0 - no pings)
 keys                | Keys for destination. When same for several tunnels, will be using same destination for every tunnel.
 name                | Stable tunnel name used by the TUI/Android start/stop verbs. Defaults to the INI section name; duplicates are rejected at load.
-enable              | Start the tunnel when the router starts. (default: true)
-startOnLoad         | Alias for `enable`.
+enable              | Permit startup when `startOnLoad` also allows it. Defaults to `true`.
+startOnLoad         | Start on load when `enable` is also true. Defaults to `true`.
 filterDefinition    | Native access filter: `default=allow|deny;explicit allow|deny <b32|*.*.*.*|*>;file allow|deny <absolute-path>;record allow|deny <threshold>`. First match wins; a denied SYN is rejected before it reaches the acceptor. `record` counters are memory-only.
 limitAction         | Use `drop` for silence, `reset` for one signed RESET, `http` (429), `http503` (503) or a bounded custom HTTP/1.x response on HTTP server tunnels. Access-list and blacklist denials are always silent regardless of this option; filter denials follow the effective `limitAction` with `Retry-After: 0`; unknown or absent values select silence for filter denials and RESET for streaming limits.
 targetForPort.<port>| Route an accepted stream whose local port is `<port>` to a different target `host:port` (up to 16 mappings). Ports 443/22 without a mapping are reset, so an HTTP tunnel never forwards TLS to the plaintext target by mistake.
@@ -412,7 +431,23 @@ Up to 4,096 timed histories are retained per filter. When full, new
 timed peers are denied until space expires. The authenticated SYN
 is checked before updating the counter and again on admission.
 
-Reload stages up to 256 files, 4 MiB of INI input and 1,024 sections.
+Both startup and reload accept up to 256 files, 4 MiB of INI input
+including growth from imported filters, and 1,024 sections including
+managed services. Count the main file and every fragment whose name
+ends in `.conf`, including hidden files. Keep backup copies outside
+that selection. An empty regular file is valid. An unreadable selected
+file, a broken link, a pipe, an embedded NUL or a size violation can
+prevent startup. Stop writing the file before requesting a reload.
+
+At startup a syntax error triggers a second parse of the same bytes,
+one section at a time. Check the warning count and the list of active
+services. Correct the invalid section and preview the changes. Reload
+requires every selected file to parse successfully.
+Use one value per switch. `enable`, `startOnLoad`, `isolatedstorage`
+and `rpcauth` accept `yes`, `true` or `1` to enable and `no`, `false`
+or `0` to disable. Letter case does not change these values. Correct
+invalid or duplicate switches before retrying. Avoid editing files
+between the initial platform check and activation.
 A syntax error, invalid filter or duplicate administrative name keeps
 the current services. The daemon compares each named section in field
 order. Unchanged services keep their connections, counters and manual
@@ -527,10 +562,10 @@ keepalive.i2p       | Allow sequential HTTP/1.1 keep-alive requests on one I2P s
 
 ### Optional local mail client
 
-`-DI2PD_BUILD_MAIL=ON` adds `i2pd-mail` to a Unix build with the
-ncursesw TUI enabled. Run the separate binary from the build directory
-in a UTF-8 terminal. The router and installed packages do not depend on
-it. The client follows the local Postman ports used by I2P Java SusiMail.
+`-DI2PD_BUILD_MAIL=ON` adds `i2pd-mail` to a Unix build with
+ncursesw available. Run it in a UTF-8 terminal from a build or the
+optional `Mail` component. The router runs without it. The client
+follows the local Postman ports used by I2P Java SusiMail.
 Configure two client tunnels in `tunnels.conf` before using it.
 
 ```ini
@@ -555,28 +590,36 @@ own both listeners. Another local process could listen on an unused
 port. Loopback and a successful protocol greeting cannot authenticate
 the listener. POP3 USER/PASS and SMTP AUTH LOGIN carry recoverable
 credentials through those tunnels to the mail provider. There is no
-additional TLS layer or end-to-end mail encryption. No mail credentials
-are sent through administrative IPC. The program disables core dumps,
+additional TLS layer. [Optional OpenPGP](mail/openpgp.md) protects
+selected message content. No mail credentials are sent through
+administrative IPC. The program disables core dumps,
 asks for a password per operation and has no credential file or logs.
 
-- Press `r` and enter an account name without the domain. Enter a POP3
-  number or leave it empty to read the newest message. Numbers are
-  session-relative and can change. Scroll with the arrow keys and
-  close with `q`. Retrieval never issues a deletion.
-- Press `w` to send to one local `@mail.i2p` account. Enter only the
-  account name. Subjects allow 45 UTF-8 bytes and bodies allow 16 KiB
-  in lines of up to 512 bytes. Enter a single dot to finish, check the
-  address and confirm before entering the password. Passwords accept
-  1 to 128 printable ASCII characters. Escape cancels input.
-- The terminal waits for one transaction for up to 45 seconds. If
-  confirmation is lost after submission, check delivery before sending
-  again. The client never retries automatically.
+An independent IMAP provider needs a separate tunnel. Use this example
+only with a provider that explicitly supports IMAP over I2P on port
+143. Replace `imap.example.i2p` with the destination you verified with
+that provider. Leave the section out for Postman POP3.
 
-The reader accepts messages up to 256 KiB with up to 32 MIME parts
-and four nested levels. It displays the first inline plain text part
-as UTF-8, including quoted-printable and Base64 bodies. HTML, attachments
-and remote resources are never opened. Unsupported messages can fail
-to display. There is no automatic retrieval, offline cache or DNS lookup.
+```ini
+[mail-imap]
+type = client
+address = 127.0.0.1
+port = 7661
+destination = imap.example.i2p
+destinationport = 143
+```
+
+The local port identifies the listener. It provides no evidence of
+the identity of the remote service. Keep the two accounts' passwords
+separate. To remove an unused listener, remove just its section and
+reload the tunnel configuration.
+
+Run as the same user as the local router. The client checks each
+listener before and after connecting. A missing listener or a changed
+route stops the operation. See the [mail guide](mail/terminal.md)
+for accounts, mailbox selection, private attachments, sending and
+recovery after an uncertain SMTP reply. See the [compatibility
+table](../compatibility/mail.md) for differences from SusiMail.
 
 ### Sharing a server address
 
@@ -638,7 +681,10 @@ or reveal a certificate, CA path or backend address.
 Server/IRC tunnels
 -------------------
 
-IRC tunnels are supposed to connect to an IRC server through WEBIRC. It replaces IP address (usually 127.0.0.1) to user's .b32 I2P address.
+A server tunnel accepts connections from I2P and forwards them to an
+IRC daemon. Choose how the daemon receives a hostname for each peer.
+The default rewrites the hostname in `USER`. Configure `WEBIRC` only
+when the daemon authenticates the tunnel and trusts the supplied host.
 
 Optional parameters:
 
@@ -657,6 +703,98 @@ UDP Tunnels
 Point-to-point UDP uses `udpclient` and `udpserver`. Streamr distributes
 one local UDP stream to multiple subscribers.
 
+### Point-to-point UDP
+
+On the server router, forward I2P port 1194 to a UDP service listening on
+`127.0.0.1:1194`. Configure the service to reply from this same address
+and port. The tunnel drops replies from other endpoints.
+
+```ini
+[vpn-server]
+type = udpserver
+keys = vpn-server.dat
+inport = 1194
+host = 127.0.0.1
+port = 1194
+address = 127.0.0.1
+enableuniquelocal = false
+```
+
+On the client router, replace `vpn.example.i2p` with the server's
+I2P address or a name in your address book. Point the
+local application at `127.0.0.1:11940`. Its source port becomes the
+return port over I2P.
+
+For a blinded b33 address, provision any required secret and client
+authorization first. The client waits for an authenticated encrypted
+LeaseSet before it forwards traffic. During startup or a failed lookup,
+local packets can be lost. Retry from the application after the router
+connects. The tunnel keeps its blinded lookup mode if the route expires.
+
+```ini
+[vpn-client]
+type = udpclient
+keys = vpn-client.dat
+address = 127.0.0.1
+port = 11940
+destination = vpn.example.i2p
+destinationport = 1194
+datagramversion = 3
+gzip = false
+```
+
+Parameter | `udpclient` | `udpserver`
+----------|-------------|------------
+`address` | Numeric listener address. Defaults to `127.0.0.1`. | Numeric source address for local forwarding. Defaults to loopback in the service's address family.
+`port` | Required local UDP listener port. | Required local UDP service port.
+`destination`, `host` | Set `destination` to the remote I2P destination. | Set `host` to the numeric IP address of the local service.
+`destinationport`, `inport` | Set `destinationport` to the server's I2P port. The default sends to port 0. | `inport` defaults to `port`. Explicit 0 registers a fallback for otherwise unclaimed ports.
+`keys` | Defaults to `transient`. Use a separate file for a stable identity. | Required. Keep the file to preserve the published address.
+`gzip` | Defaults to `true`. | Defaults to `false`.
+`maxwindow` | Version 3 send window limit. Defaults to 1,000 and is clamped to 500–8,192. | Same range and default for replies.
+
+Use separate identities for independent UDP clients. Each client needs
+the default receiver on its destination. An overlapping registration can
+prevent startup. Tunnels sharing a destination use the compression setting
+of its first datagram service. The server's `enableuniquelocal` maps each
+peer to a loopback source address when forwarding from IPv4 loopback.
+It defaults to `true` except for `host = ::1`. Disable it if your system
+or service rejects other loopback addresses.
+
+The client selects `datagramversion` 1, 2 or 3 (I2CP protocols 17, 19 or
+20). The server uses the peer's version for repliable replies. The default,
+version 3, requires a ratchet session and matching sender LeaseSet at the
+receiving tunnel. Its acknowledgments control the send window. They do
+not guarantee application delivery or retransmit lost payloads.
+
+Each tunnel tracks up to 1,024 conversations. Two local clients using the
+same source port on different addresses cannot share a live return route.
+Idle routes normally expire after 120 seconds. Set `keepaliveinterval`
+on the client to send an empty repliable datagram after that many idle
+seconds. It uses the source port of the last local packet accepted for
+forwarding. The default of 0 disables keepalives. The client retains that
+route through longer intervals, but the server may expire its socket and
+use a new source port.
+
+**Authenticate application traffic.** Bursts can include raw protocol 18
+datagrams with no sender field. When the incoming session identifies a
+peer, the identity and both ports must match. Without that binding, a
+packet can still reach a unique live route matching both ports. It cannot
+create or refresh a route. Streaming filters, `accesslist` and `whitelist`
+do not protect UDP.
+
+These examples pair two openi2pd routers. The Java I2PTunnel UDP server
+base accepts protocol 17 and sends raw replies. For that receiver, use
+`datagramversion = 1`. The client signs every request, including bursts.
+Budget for the signing work and leave room for the sender destination and
+signature within the 61 KiB limit per encoded datagram. Version 1 requires
+online signing keys. In the reverse direction, the Java UDP client base
+sends protocol 17 and accepts both protocol 17 and raw replies. Check
+the application protocol and both port mappings with each peer.
+SSU2 connectivity alone does not establish application compatibility.
+
+### Streamr
+
 For `type = streamrserver`, bind the producer application to `sourceport`
 and send its packets to `port` on the same loopback `address` (default
 `127.0.0.1`). These two UDP ports must be different and nonzero. Use
@@ -672,49 +810,13 @@ Java Streamr swaps the subscription ports for payload delivery. Its raw
 protocol 18 payloads have **no sender authentication**. Use only a player
 prepared to process arbitrary, untrusted UDP input.
 
-Subscribers renew every 10 seconds. Each producer keeps at most ten
+Subscribers send an initial request, retry every two seconds five times,
+then renew every 10 seconds. Each producer keeps at most ten
 destination and port pairs and expires each after 60 seconds of silence.
 Both sides drop oversized packets (over 16 KiB) and cap delivery at
-1 MiB and 1024 copies per second, including fanout. Stopping retires local
-admission and attempts to unsubscribe. Packets already handed to I2P can
-still arrive.
-
-
-`udpclient` forwards 1 local UDP endpoint to 1 remote I2P destination
-
-```ini
-[openvpn-client-simple]
-type = udpclient
-destination = something.b32.i2p
-port = 1194
-```
-
-Parameter           | Description
---------------------|--------------------
-destination         | The I2P destination of a udpserver tunnel, required parameter
-address             | IP address to bind local UDP endpoint to (default: `127.0.0.1`)
-port                | Port to bind local UDP endpoint to, required parameter
-gzip                | Turns internal compression off if set to false. (default: false)
-keys                | Keys for destination. When same for several tunnels, will be using same destination for every tunnel
-keepaliveinterval   | Send empty replyable datagram to server if no activity after this interval in seconds. (default: 0 - no keep alive)
-
-`udpserver` forwards traffic from N I2P destinations to 1 local UDP endpoint
-
-```ini
-[openvpn-simple-server]
-type = udpserver
-keys = openvpn.dat
-host = 127.0.0.1
-port = 1194
-```
-
-Parameter           | Description
---------------------|--------------------
-address             | IP address to use for local UDP endpoints (default: `127.0.0.1`)
-host                | IP address to forward traffic to, required parameter
-port                | UDP port to forward traffic on, required parameter
-gzip                | Turns internal compression off if set to false. (default: false)
-keys                | Keys for destination. When same for several tunnels, will be using same destination for every tunnel.
+1 MiB and 1,024 copies per second, including fanout. Stopping a client
+attempts to unsubscribe. Unsubscription, expiry or producer shutdown
+revokes pending deliveries. Packets already handed to I2P can still arrive.
 
 HTTP proxy
 -----------
@@ -792,6 +894,8 @@ dhtfile = dht.dat
 Parameter           | Description
 --------------------|--------------------
 torrentsdir         | Directory where `.torrent`, `.part`, `.resume` and downloaded files are stored. **Mandatory**; the directory must already exist and is containment-checked.
+enable, startOnLoad | Both must permit startup. A disabled torrent service has a status row, with no transfer engine, key creation, DHT writer or RPC listener. Restart the router to activate it.
+isolatedstorage     | Require the [payload storage worker](../torrent/storage-worker.md). Available on Linux and OpenBSD. Startup fails for the service when the requested worker is unavailable. Defaults to `false`.
 keys                | Destination key file. Same file in several tunnels shares the same local destination; empty/`transient` creates transient keys. (default: `transient`)
 trackers            | Comma-separated I2P tracker announce URLs shared by all torrents in this tunnel. Clearnet trackers are rejected. (default: empty)
 trackerpolicy       | `flat` (default) announces every eligible tracker like Java 2.14.1; opt-in `ordered` implements BEP 12 tier shuffle, active-tier suppression and monotonic failover, reset on edit/remove/stop/restart. Private torrents always use only their primary tracker.
@@ -812,6 +916,17 @@ rpcaddress          | Loopback bind address for the RPC server. Non-loopback add
 rpcauth             | Enable HTTP Basic Authentication for the RPC. `rpcuser`/`rpcpass` must be non-empty and bounded; the listener remains loopback-only. (default: false)
 rpcuser             | RPC Basic Auth username. (default: empty)
 rpcpass             | RPC Basic Auth password. (default: empty)
+
+To share an RPC port, use the same loopback address and a distinct
+`rpcpath` for each active tunnel. When the port or path conflicts with
+an existing listener, the new endpoint is unavailable. Check the tunnel
+in the terminal before restarting a transfer. The engine can run without
+the optional RPC listener.
+
+If startup fails after a persistent destination has been created,
+the key file stays in place. Correct the directory or storage settings
+and retry with that file to keep the same identity. A failed transfer
+engine does not promote an existing private destination to public use.
 
 Validation of a successful public HTTP/UDP tracker response can admit at most
 36 deterministic tracker-discovered 32-byte I2P peer hashes into the local
@@ -843,11 +958,11 @@ outbound.nickname             | Custom nickname for outbound tunnels to show in 
 inbound.randomKey             | Base64 encoded 16 or 32 bytes key used for inbound tunnels peer ordering
 outbound.randomKey            | Base64 encoded 16 or 32 bytes key used for outbound tunnels peer ordering 
 crypto.tagsToSend             | Number of ElGamal/AES tags to send. 40 by default; too low value may cause problems with tunnel building
-crypto.ratchet.inboundTags    | Max number of generated inbound tags for tagset (default: 800, capped at 320 like Java's Elastic Session window)
+crypto.ratchet.inboundTags    | Inbound ratchet tag window. Zero or an omitted value uses 320. The maximum is 320. Opening a datagram listener leaves the configured value unchanged.
 explicitPeers                 | Comma-separated canonical I2P Base64 router hashes, nearest peer first. A nonempty list caps each direction at one tunnel and limits length to the available peers.
 trustedRouters                | Comma-separated canonical I2P Base64 hashes allowed next to this router. The first explicit peer must also be allowed. Invalid lists prevent pool activation. Recreate the destination to change either list.
 i2p.streaming.maxMessageSize | Payload ceiling in bytes on a native Streaming destination. Optional decimal 512..1812. The effective limit also respects the peer, route (1730 or 1812) and space left after SYN options and signatures in a 3072-byte frame. Set on creation. A live shared destination must already match.
-i2p.streaming.initialAckDelay | Milliseconds to wait before sending Ack. (default: 200)
+i2p.streaming.initialAckDelay | Initial ACK delay in milliseconds. Defaults to 200 for omitted or negative values. Values above 9,000 use the initial retransmission deadline of 9,000 ms.
 i2p.streaming.answerPings     | Enable sending pongs. 1 or true, 0 or false (default: 1)
 i2p.streaming.maxOutboundSpeed| Max outbound speed of stream in bytes/sec. (default: 1730000000)
 i2p.streaming.maxInboundSpeed | Max inbound speed of stream in bytes/sec. (default: 1730000000)
@@ -859,8 +974,8 @@ i2p.streaming.maxConnsPerDay     | Max number of incoming connections per day pe
 i2p.streaming.maxTotalConnsPerMinute | Max number of incoming connections per minute across all ratchet keys (default: 0 - unlimited)
 i2p.streaming.maxTotalConnsPerHour   | Max number of incoming connections per hour across all ratchet keys (default: 0 - unlimited)
 i2p.streaming.maxTotalConnsPerDay    | Max number of incoming connections per day across all ratchet keys (default: 0 - unlimited)
-i2p.streaming.maxWindowSize   | Max window size for streams (default: 512)
-i2p.streaming.maxResends      | Max number of retransmissions before failure.(default: 10)
+i2p.streaming.maxWindowSize   | Maximum window in packets, bounded to 3–512. Defaults to 512. The peer can further limit the effective window.
+i2p.streaming.maxResends      | Maximum number of retransmissions before failure. Defaults to 10. Zero disables retries. Negative values select zero.
 i2p.streaming.dontSign        | Legacy suppression of selected signatures. CLOSE is always signed. Keep the default (false) for interoperability.
 i2p.streaming.limitAction     | Streaming refusal action: `reset` (default), `drop`, `http` (429), `http503` or one bounded custom HTTP/1.x response. Access/blacklist denials stay silent; filter denials use this action with `Retry-After: 0`.
 i2cp.enableAccessList         | Enable this destination's streaming access list (true/false or 1/0; default false)

@@ -16,6 +16,17 @@ openi2pd: interoperable transports.
 - Published RouterInfo options must only advertise capabilities that
   are actually available from the active crypto provider.
 
+The [NTCP2](https://i2p.net/en/docs/specs/ntcp2/) Options block has
+a 12-byte payload. The current offer negotiates padding in sixteenths.
+It offers neither dummy traffic nor added delay. Short options leave
+the current agreement unchanged. A new complete offer replaces the
+previous agreement within the local limits.
+
+Each incoming handshake reserves one source slot until admission or
+retirement. The limits are 512 slots, one per IPv4 address or ordinary
+IPv6 /64. IPv4-mapped addresses share the IPv4 key. Yggdrasil peers use
+their full mesh address. These keys affect local admission only.
+
 ## SSU2
 
 - UDP transport with SessionRequest/Created/Confirmed, retry tokens,
@@ -27,6 +38,29 @@ openi2pd: interoperable transports.
 - Check shared socket lifetime during simultaneous session teardown
   and peer tests. Session establishment alone gives no evidence about
   relay or hole punching.
+
+### Confirming a session
+
+The initiator checks the complete authenticated Data payload before
+accepting the peer's response to SessionConfirmed. An explicit ACK
+must cover packet zero, including when a later range reaches it below
+a gap. No ACK may name a packet that has yet to be sent. A valid Data
+packet without an ACK can also confirm receipt if the first ACK was
+lost. A Termination block takes precedence.
+
+A quiet responder may [repeat the acknowledgment](https://i2p.net/en/docs/specs/ssu2/#handshake-retransmission).
+The native responder keeps one bounded copy of the validated initial
+fragment. Only an exact repeat from the original endpoint can elicit
+a new ACK. The implementation permits at most three repeats within 25
+seconds. It uses fresh packet numbers and preserves the relay tag.
+Receiving authenticated Data or closing the session retires the copy.
+The cap and delay are local policy.
+
+For interoperability testing, drop the first ACK in each direction
+with both a quiet and an active responder. Verify fragment loss and
+reordering, an ACK ending just above zero, endpoint migration, expired
+relay responses and simultaneous PeerTest sessions. Keep direct tests
+separate from proxy and introducer tests.
 
 ## Connecting through a transport proxy
 

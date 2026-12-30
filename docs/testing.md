@@ -17,9 +17,23 @@ Use the matching configuration with a multi-configuration generator.
 `OPENI2PD_TEST_LOG_LEVEL` controls diagnostic output for native tests
 (default `info`). Remove identities, tokens and local paths from reports.
 
-Use separate build directories for ASan with UBSan
-(`WITH_ADDRSANITIZER`, `WITH_UNDEFSANITIZER`) and TSan
-(`WITH_THREADSANITIZER`). Rebuild the affected libraries as well as tests.
+Use a fresh build directory per sanitizer. Configure with `BUILD_TESTING=ON`
+and `WITH_STATIC=OFF`. Rebuild the affected libraries as well as tests.
+
+| Purpose | Enable |
+|---|---|
+| Memory errors | `WITH_ADDRSANITIZER` |
+| Undefined behavior | `WITH_UNDEFSANITIZER` |
+| Combined checks and fuzzing | `WITH_ADDRSANITIZER` and `WITH_UNDEFSANITIZER` |
+| Data races | `WITH_THREADSANITIZER` |
+| Leaks in isolation | `WITH_LEAKSANITIZER` |
+
+The [standalone LeakSanitizer runtime](https://clang.llvm.org/docs/LeakSanitizer.html)
+links without address instrumentation. It requires its own dynamic Unix
+desktop build and a successful runtime link probe. The ASan jobs also
+enable leak detection where available. Keep each result with its exact
+configuration. Avoid using sanitizer builds for production traffic.
+
 Record the first failure, platform, compiler, provider and revision.
 A skipped platform fixture leaves the behavior unverified.
 

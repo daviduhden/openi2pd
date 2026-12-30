@@ -1,143 +1,154 @@
+<!-- See the LICENSE file at the top of the project tree for copyright
+and license details. -->
+
 # Android release signing
 
-The Android package is `dev.uhden.i2pd`. The Gradle module is `:i2pd`
-in `android/app`. Java and JNI use `dev.uhden.i2pd.router`. Android
-installs this package alongside the old package IDs, with separate app
-data and permissions. Export any data needed from earlier installations.
+This procedure is for maintainers of the Android release workflow. To
+install the app, follow [Check the download](user-guide/android/setup.md#check-the-download).
 
-The production signing certificate SHA-256 fingerprint is
-`7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e`.
-GitHub Releases had no published assets at provisioning time. The
-previous arm64 CI release artifact was unsigned. If a distribution
-channel already uses the new package ID, compare its certificate and
-version code before offering an update.
+## Identify the product
+
+The [4.2.0 release record](releases/4.2.0.md#public-download-verification)
+establishes the following baseline. Compare the next candidate with the
+last published package before offering an update.
+
+| Property | Published 4.2.0 value |
+|---|---|
+| Application ID | `dev.uhden.i2pd` |
+| Production split | `arm64-v8a` |
+| Minimum Android API | 29 |
+| Version name and code | `4.2.0` and `4020003` |
+| Public download | `openi2pd-4.2.0-android-arm64-v8a.apk` |
+| Signing certificate SHA-256 | `7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e` |
+
+The previous arm64 version codes were `4010003` for 4.1.0 and `4000003`
+for 4.0.0. Keep the signer consistent and increase the version code.
+The package ID determines which installation receives the update. The
+Java, AIDL and JNI namespace is `dev.uhden.i2pd.router`.
 
 ## Build and sign
 
-Publish the reviewed workflow on `main`, then dispatch `Android` with
-`sign_release=true`. The build uses Java/JDK 25, Gradle 9.9.4, AGP
-9.4.1, SDK 37, Build Tools 37.0.0, NDK 30.0.16248370 and CMake 4.1.2.
-The signed distribution lane selects only the arm64 release split, including
-`libi2pd.so` and `libc++_shared.so`. The build also verifies the x86_64
-split. The signer rejects any additional native ABI before and after signing.
-The x86_64 emulator lane keeps
-its existing opt-in and test signing. Gradle keeps the existing per-ABI
-version-code calculation.
+The [Android workflow](https://github.com/daviduhden/openi2pd/blob/main/.github/workflows/build-android.yml)
+separates the build from the signing job. Review the workflow at the
+exact candidate commit. The following steps describe the current source.
+Historical runs can have different gates and inputs.
 
-The separate signer waits for approval in `android-openi2pd-release`.
-Review the exact commit and artifact source before approving. The
-environment permits the `main` branch and requires approval by the
-repository owner, who can approve their own dispatch. The signer
-downloads by artifact ID, verifies its SHA256SUMS, checks BUILDINFO
-version, platform, commit and run, checks API 29, package identity,
-exact `versionCode` `4020003` and `versionName` `4.2.0` (4.1.0 used
-versionCode `4010003` and 4.0.0 used
-versionCode `4000003`; the production certificate and SHA-256 fingerprint
-above are unchanged), aligns
-uncompressed native entries to 16 KiB and signs with APK schemes v2 and
-v3 after checking the keystore certificate. Build Tools 37.0.0 `aapt2`
-reports the floor as `minSdkVersion:'29'`. The build separately checks
-ELF LOAD alignment for the two JNI libraries. The signer verifies the
-expected certificate (Build Tools 37.0.0 prints `V3.0 Signer:
-certificate SHA-256 digest:`), rejects debuggable APKs or a debug signer,
-and checks that signature processing preserved package metadata and
-native library bytes.
+1. Complete [supervisor review](ci/SUPERVISOR-APPROVAL.md) for the
+   candidate on `main`. Confirm the external environment protections
+   before any manual dispatch. The review applies to a single run
+   attempt. A rerun needs a new review.
+2. Use `sign_release=false` for preliminary validation. The Android build
+   covers arm64 and x86_64. The optional `android_ui=true` job uses
+   the API 29 x86_64 emulator. A regular unsigned validation run does
+   not produce the protected signing input.
+3. After the required checks pass, obtain separate signing authorization
+   for the unchanged commit. For a fresh production build, select
+   `sign_release=true` and leave the three artifact reuse inputs blank.
+   The build produces `android-production-unsigned` from the arm64 split.
+4. Review the exact producer run, commit and artifact before allowing
+   the separate `android-openi2pd-release` environment to release its
+   credentials. The signing job requires `main` and a successful
+   supervisor result for this attempt. It has `actions: read` permission
+   and downloads the artifact by ID without checking out source code.
 
-Before download, the signer queries GitHub for the producing run and
-artifact. Both must identify this repository, main branch and signing
-commit. The producer must be a manual Android workflow run and the
-artifact must be unexpired and named `android-production-unsigned`.
-If the signing workflow changes, rebuild and validate the new revision.
+### Reuse an unsigned artifact
 
-For a signing retry on the same commit, dispatch the workflow on `main`
-with `sign_release=true`, `unsigned_run_id`, `unsigned_artifact_id` and
-`expected_commit` set to that exact build. The build job is skipped; the
-signer downloads that artifact ID from that run, verifies its BUILDINFO
-against the inputs and still requires protected-environment approval.
-The signer has only `actions: read` permission for the selected artifact
-and passes `github.token` explicitly because
-`actions/download-artifact` otherwise scopes downloads to the current run;
-it never checks out repository code. The recovery path never replaces
-the immutable tag commit with a new build.
+For a signing retry, confirm that the original build succeeded and its
+production artifact remains available. The workflow retains that artifact
+for seven days. The retry needs the same authorization and environment
+reviews as a new signing operation.
 
-The unsigned production artifact is retained for seven days and carries
-`BUILDINFO`, `LICENSE`, `LICENSE.i2pd-tools`, `NOTICE` and `SHA256SUMS`.
-The signed artifact copies those legal files, rewrites BUILDINFO to
-`platform=android-arm64-signed`, and publishes a five-file
-`SHA256SUMS`. `build-provenance.json` records revision, repository,
-signing run and attempt identifiers, the unsigned run and artifact IDs,
-APK and certificate SHA-256 digests, `package_id`, `version_name`,
-`version_code` and `abi`.
+Supply `sign_release=true`, the original `unsigned_run_id`, the exact
+`unsigned_artifact_id` and the full lowercase `expected_commit`. The
+commit must equal the signing run's `main` SHA. The retry skips the build.
+Before download the signer checks the repository, workflow path, manual
+event, branch and SHA against GitHub's run and artifact records. It
+requires the named, unexpired artifact from that run.
 
-Download `openi2pd-android-release` from the successful run and verify
-`SHA256SUMS` with `sha256sum -c SHA256SUMS`. Attach
-`openi2pd-release.apk`, `SHA256SUMS`, `build-provenance.json`, `BUILDINFO`
-and the three legal files to the intended GitHub Release manually.
-Confirm the release points to the build commit and that its version code
-increases relative to the last published version of this package. Retain
-the same signing certificate for updates. Run
-`apksigner verify --verbose --print-certs openi2pd-release.apk` and compare
-the SHA-256 digest before distribution.
+If the commit differs, the artifact expired or verification fails, stop
+and review the candidate. A later build cannot replace an immutable
+release tag's source revision.
+
+### Verify the signed package
+
+The signer verifies the input `SHA256SUMS` and the version, platform,
+commit and run in `BUILDINFO`. It rejects an already signed APK, a
+debuggable application or an unexpected native ABI. It checks the
+package ID, minimum API and version and requires both `libi2pd.so` and
+`libc++_shared.so`. The build checks ELF segment alignment separately.
+
+After 16 KiB native ZIP alignment, the signer checks the certificate in
+the PKCS#12 store, then signs with APK schemes v2 and v3. It verifies
+alignment, both schemes, one matching production signer, package metadata
+and unchanged bytes for both native libraries. The verification command
+uses API 24 to exercise v2 alongside v3. The app still requires API 29.
+
+An authorized reviewer can inspect the extracted
+`openi2pd-android-release` artifact with Android SDK Build Tools and
+GNU coreutils. Run these commands from its directory.
+
+```sh
+sha256sum -c SHA256SUMS
+apksigner verify --min-sdk-version 24 --verbose --print-certs openi2pd-release.apk
+aapt2 dump badging openi2pd-release.apk
+zipalign -c -P 16 -v 4 openi2pd-release.apk
+```
+
+Compare the signer against a trusted fingerprint. Check the APK digest,
+certificate digest, package, ABI, version, repository, revision, run
+and attempt IDs and original unsigned artifact ID in
+`build-provenance.json`. The workflow emits that record. Independently
+check the run and artifact identities before trusting it.
+
+## Assemble the public release
+
+The signing job retains its artifact for seven days. The bundle checksum
+list covers `openi2pd-release.apk`, `BUILDINFO`, `LICENSE`,
+`LICENSE.i2pd-tools` and `NOTICE`. Inspect the separate certificate and
+provenance records too. The signed `BUILDINFO` uses
+`platform=android-arm64-signed`.
+
+Follow the [release checklist](releases/RELEASE-CHECKLIST.md) for separate
+publication approval. Preserve the verified APK bytes when assigning the
+public versioned filename. Generate aggregate `SHA256SUMS` and `SHA512SUMS`
+from the final public files. Check each published download against both
+manifests and verify the APK signer again. Keep debug, unsigned and test
+packages out of release assets.
 
 ## Key custody and recovery
 
-The local PKCS#12 and public PEM reside in
-`~/.local/share/android-signing/openi2pd/`. Keep the directory at mode
-0700 and private files at mode 0600. The portable GnuPG backup `openi2pd-release.p12.gpg` decrypts directly
-to the PKCS#12, as do the anon and nero backups. A legacy encrypted TAR
-backup also remains available. Both copies were checked against the original. Keep an offline copy of the archive
-and retain both the GnuPG recovery passphrase and the PKCS#12 password
-in separate custody.
+Keep the production PKCS#12 store, an encrypted offline backup and the
+public certificate under the release custodian's control. Keep the
+backup passphrase and keystore password in separate custody. Restrict
+the private directory to mode 0700 and private files to 0600. Keep
+recovery locations, credentials, key material and backups out of logs,
+source trees and build artifacts.
 
-To recover, create an empty private directory at mode 0700. Enter the
-recovery passphrase through GnuPG pinentry when decrypting. Write the
-restored PKCS#12 into that directory at mode 0600.
+For an authorized recovery, use a new private directory on a trusted
+offline system. Set a restrictive umask and decrypt the portable GnuPG
+backup through pinentry. Check the decryption result before opening the
+restored store. With the PKCS#12 file in that directory, export only the
+public certificate and compare its fingerprint with the trusted signer.
 
 ```sh
-umask 077
-mkdir -m 700 /path/to/private-restore
-gpg --output /path/to/private-restore/openi2pd-release.p12 \
-  --decrypt openi2pd-release.p12.gpg
-cd /path/to/private-restore
-keytool -exportcert -rfc -alias openi2pd -keystore openi2pd-release.p12 \
-  -file restored.pem
+keytool -exportcert -rfc -storetype PKCS12 -alias openi2pd \
+  -keystore openi2pd-release.p12 -file restored.pem
 openssl x509 -in restored.pem -noout -fingerprint -sha256
 ```
 
-Confirm decryption succeeded before trusting the
-restored files. Match the fingerprint above before refreshing GitHub
-environment secrets. Pass the Base64 keystore and its password to
-`gh secret set --env android-openi2pd-release` through standard input.
-Keep the original key identity. PKCS#12 uses the same password for the
-store and key entry, so the workflow has two secrets.
+The signing environment provides `OPENI2PD_KEYSTORE_BASE64` and
+`OPENI2PD_KEYSTORE_PASSWORD` as secrets and `OPENI2PD_CERT_SHA256` as
+the expected public digest. The store and alias use the same password.
+Use a protected input channel for approved secret updates. A mismatched
+certificate requires investigation before signing resumes.
 
 ## Android Developer Console
 
-Use the verified full-distribution account to register
-`dev.uhden.i2pd` in Packages and add the certificate fingerprint above.
-If the Console requests ownership proof, use its exact snippet as
-`assets/adi-registration.properties` in a verification APK for this
-package, signed with the registered production key. For an app-source
-build, that is `android/app/src/main/assets/adi-registration.properties`.
-Build the verification APK in a separately approved private CI run,
-with the challenge supplied only to its build job and the same isolated
-signing procedure. Keep the snippet and the resulting verification APK
-out of public commits, artifacts and Releases. Submit the signed
-verification APK to the Console and confirm the package status.
-Google receives the verification APK and public fingerprint. The key
-stays in the configured signing custody.
-
-See the [Android Developer Console guide](https://developer.android.com/developer-verification/guides/android-developer-console)
-and the [APK alignment reference](https://developer.android.com/tools/zipalign).
-
-The first signed CI run passed on December 21, 2026 in run
-[50875465763](https://github.com/daviduhden/openi2pd/actions/runs/50875465763);
-it signed unsigned artifact `17469507360` from run `50868011069` for commit
-`993377e84384c33cde1e343edfdc34dce2fcc51b`. Android Developer Console
-registration remains pending.
-
-The release artifact also contains build-provenance.json. Compare its
-revision, repository and run identifiers with the selected workflow run.
-Compare its APK digest with SHA256SUMS and its certificate digest with the
-local apksigner verification. This manifest is emitted by CI and is not
-an independent attestation.
+Treat developer registration as a separate activity. Follow the
+[Android Developer Console guide](https://developer.android.com/developer-verification/guides/android-developer-console)
+for the package ID and trusted public certificate. If ownership proof
+requires a challenge APK, keep `assets/adi-registration.properties`
+and the resulting verification APK in a separately authorized private
+process. Do not commit the challenge or include that APK in a release.
+Confirm registration with the console itself. A successful signing run
+establishes the APK signer only.

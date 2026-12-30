@@ -67,10 +67,12 @@ Targets:
 - `i2pd-tui` — optional client; does not link the router libraries. Unix uses
   ncursesw, Windows uses the Win32 console/VT backend and a local named pipe.
   See [TUI on Windows](TUI-WINDOWS.md).
-- `i2pd-mail` — optional standalone Unix mail reader/composer when
-  `I2PD_BUILD_MAIL=ON` and ncursesw TUI support is available; it is not
-  installed by the normal component set. See
-  [tunnels: local mail client](user-guide/tunnels.md#optional-local-mail-client).
+- `i2pd-mail` and `i2pd-irc` are optional Unix clients. Each uses
+  ncursesw and can be selected independently of `i2pd-tui`. The
+  `Mail` and `Irc` components include their respective manual pages
+  when documentation installation is enabled. See
+  [mail](user-guide/mail/terminal.md), [OpenPGP](architecture/mail.md#optional-openpgp-provider)
+  and [IRC](user-guide/irc/README.md).
 - test executables from `tests/CMakeLists.txt`, registered with CTest
   (including the WIN32-only `test-tui-win32-pipe` target and
   `test-privsep-windows-ipc`).
@@ -83,7 +85,12 @@ Options:
 | `WITH_BINARY` | ON | Build the router |
 | `I2PD_BUILD_TUI` | ON | Build `i2pd-tui` (ncursesw on Unix; Win32 backend on Windows) |
 | `I2PD_TUI_REQUIRED` | ON | Fail configuration if ncursesw is missing on Unix; set OFF for an explicitly degraded build without the TUI |
-| `I2PD_BUILD_MAIL` | OFF | Build the standalone Unix `i2pd-mail` client; requires the ncursesw TUI and is not installed |
+| `I2PD_BUILD_MAIL` | OFF | Build `i2pd-mail` with ncursesw. Install it with component `Mail`. |
+| `I2PD_WITH_OPENPGP` | OFF | Enable GPGME for dynamic Unix mail builds on supported Linux and OpenBSD targets. Runtime opt-in requires `--openpgp DIR`. |
+| `I2PD_GPGME_BACKPORT` | OFF | Accept a vendor-maintained 1.x build from 1.18 after verifying its security patches. Do not select by version alone. |
+| `I2PD_BUILD_IRC` | OFF | Build the IRC core and, on Unix with ncursesw, the `i2pd-irc` program in component `Irc`. |
+| `I2PD_WITH_OTR` | OFF | Request the system libotr provider for private IRC on dynamic Unix builds. |
+| `I2PD_APPLICATIONS_REQUIRED` | OFF | Fail configuration if a requested desktop client or provider is unavailable. |
 | `I2PD_BUILD_TOOLS` | ON | Build and install the auxiliary tools |
 | `I2PD_BUILD_JNI` | OFF | Android-only JNI shared library; rejected on other platforms |
 | `I2PD_BUILD_WINDOWS_MANUAL` | OFF | Generate Windows HTML Help and include it in the `Documentation` install component |
@@ -98,11 +105,12 @@ Options:
 | `WITH_UPNP` | ON | Require MiniUPnPc 2.2.6/API 17 and define `USE_UPNP`; API 18 signature used when available; also used by the Android JNI target |
 | `WITH_TORRENTS` | ON | Include the BitTorrent client and require Boost.JSON/URL; pass `-DWITH_TORRENTS=OFF` to omit it on Linux, OpenBSD or Windows |
 | `WITH_STATIC` | OFF | Static link the router where supported |
-| `WITH_HARDENING` | OFF | GCC/Clang: stack protector, FORTIFY and RELRO/NOW; MSVC: `/GS`, `/sdl`, Control Flow Guard, ASLR and DEP (plus high-entropy ASLR for 64-bit targets) |
+| `WITH_HARDENING` | OFF | Add target-specific [compiler and linker protections](#executable-hardening). |
 | `I2PD_WARNINGS_AS_ERRORS` | OFF | Opt-in `-Werror` or `/WX` through the project warning interface; imported dependency builds are unaffected, but included dependency headers can still produce diagnostics |
 | `WITH_ADDRSANITIZER` | OFF | ASan |
 | `WITH_THREADSANITIZER` | OFF | TSan (mutually exclusive with ASan) |
 | `WITH_UNDEFSANITIZER` | OFF | UBSan |
+| `WITH_LEAKSANITIZER` | OFF | Standalone LeakSanitizer, in its own dynamically linked Unix desktop build |
 | `BUILD_TESTING` | OFF | Build and register tests |
 | `WITH_FUZZERS` | OFF | Build the libFuzzer targets; requires `BUILD_TESTING=ON`, Clang, ASan+UBSan and `WITH_TORRENTS=ON` |
 
@@ -127,6 +135,35 @@ No target uses a configure-time download, an in-tree glob, an absolute
 installation prefix or a hidden external checkout. `WITH_STATIC` is rejected
 together with sanitizer options or the Android JNI library because `-static`
 cannot carry the sanitizer runtime and Android links a shared JNI object.
+
+## Executable hardening
+
+Configure a release build with `-DWITH_HARDENING=ON`. The settings apply
+to the native targets in this build. A consumer linking the installed
+archives needs its own executable policy.
+
+| Target | Requested protections |
+|---|---|
+| GNU-style drivers | Strong stack protection and format diagnostics. Optimized compilations request `_FORTIFY_SOURCE` level 2 while preserving stronger distribution definitions. The C library determines coverage. |
+| Linux | Immediate binding and RELRO. Probe for PIE, nonexecutable stack, stack clash protection and zero initialization. Probe for control flow protection on x86 or branch protection on AArch64. |
+| OpenBSD | Keep the system compiler's native PIE and control flow defaults. Linux-specific compiler probes do not apply here. |
+| FreeBSD and NetBSD development builds | Probe for PIE and nonexecutable stack in addition to immediate binding and RELRO. |
+| Android | Probe for nonexecutable stack and, for `arm64-v8a`, branch protection. Preserve the NDK's shared library settings. |
+| macOS development builds | Retain platform linker defaults. ELF options do not apply to Mach-O. |
+| Windows | MSVC requests stack protection, SDL checks, Control Flow Guard, DEP and ASLR. On x86 and x64 it probes for CET compatibility. GNU-style drivers request dynamic base and NX. Both request high-entropy ASLR on 64-bit builds where supported. |
+
+Check the configuration output for unavailable options. A working
+compiler flag does not establish hardware or kernel enforcement. The
+[CMake PIE check](https://cmake.org/cmake/help/latest/module/CheckPIESupported.html)
+applies to dynamic executable links. The manual Linux jobs inspect
+linked images with GNU `readelf` and reject missing protections, writable
+executable segments or text relocations. They do not establish hardening
+of a separately built distribution package.
+
+When the dynamic PIE probe succeeds, `WITH_HARDENING=ON` selects
+position-independent code for the project's own targets even if
+`CMAKE_POSITION_INDEPENDENT_CODE` was initially off. The reduced Linux
+build exercises this combination explicitly.
 
 ## Generator compatibility
 

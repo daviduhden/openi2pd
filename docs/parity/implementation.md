@@ -25,3 +25,13 @@
   I2CP options after primary inheritance and SAM options before sharing.
   Match the adjacent identity at the end of inbound configuration order
   and the beginning of outbound order.
+* [Destination start](../interoperability/tunnels.md). `ClientDestination::Start`
+  records a separate lifecycle flag before starting the LeaseSet service and
+  every default or port listener; starting again is idempotent even when a
+  listener existed first.
+* [Go-away and direct garlic](../interoperability/netdb.md). Follow `ShouldSendStoreGoAway`,
+  `ShouldSendLookupGoAway` and `MatchesDirectDatabasePeer` through
+  `NetDb::HandleDatabaseStoreMsg` and `HandleDatabaseLookupMsg`. A clove of a
+  directly received garlic inherits the outer authenticated peer through
+  `RouterContext::PostGarlicMessage`; tunnel garlic never supplies that
+  authority.

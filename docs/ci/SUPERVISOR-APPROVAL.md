@@ -7,28 +7,70 @@ published commit, workflow revision, inputs, [Java revision](../parity/reference
 platforms, dependencies, expected evidence and time limits. Treat every
 rerun as a separate decision. Keep signing and publication outside this plan.
 
-## Linux prerequisites
+## Protect the review job
 
-The six execution jobs in `build-linux.yml` depend on `supervisor`.
-This first job has no checkout and no token permissions. It compares
-`LINUX_VALIDATION_SHA` with the dispatch SHA. A missing or mismatched
-value fails the job. A matching value alone proves no human decision.
+All manual entries depend on `.github/workflows/reusable-supervisor.yml`.
+The review job requests no token permissions, checks out no sources and
+accepts only a manual caller. Its environment requires configuration
+outside the repository. During the December 30, 2026 inspection, the API
+returned 404 for `validation-supervisor`. Keep validation blocked until
+the administrator confirms every protection below.
 
-Before using this workflow an administrator must configure
-`validation-supervisor` for the reviewed branch, require independent
-reviewers, prevent self-review and disallow bypass. Set the exact full
-lowercase SHA as an environment variable under that environment's Actions
-configuration variables. Exclude repository and organization fallbacks
-with this name. A separate operator dispatches the selected campaign.
-A reviewer checks the run, SHA and inputs before allowing the gate.
-Retire the variable after the campaign. Do not retry individual execution
-jobs using stale approval. See [GitHub environment rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments).
+1. Restrict changes to workflow files, access to dispatch and deployments
+   to reviewed branches. Configure `validation-supervisor` with independent
+   required reviewers, prevention of self-review and bypass disabled.
+   A separate operator dispatches the selected campaign. Check the
+   [GitHub environment rules](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+   for the repository's plan. If these controls are unavailable, leave
+   the campaign pending.
+2. Reserve the environment for one campaign at a time. Define the
+   [Actions configuration variables](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#configuration-variable-precedence)
+   below **only in that environment**. Remove organization or repository
+   variables with the same names. Do not populate them from dispatch inputs.
 
-The environment was absent at inspection. Until its rules are independently
-confirmed, keep Linux validation blocked. Other workflows still depend on
-supervised manual dispatch and external access controls. Verify managed
-scanning separately before publishing code. A manual workflow file cannot
-disable default CodeQL analysis on push.
+## Select the approved revisions
+
+| Variable | Reviewed value |
+|---|---|
+| `VALIDATION_WORKFLOW` | Exact entry file name, such as `build-linux.yml`, with no path |
+| `VALIDATION_SHA` | Published source commit as 40 lowercase hexadecimal characters |
+| `VALIDATION_WORKFLOW_SHA` | Optional exact workflow commit for a Windows rebuild of a different reviewed source commit. Otherwise leave unset. |
+
+Review the run ID, attempt, caller, source, workflow commit, inputs and
+selected jobs before approval. For Android, signing needs separate
+authorization and protection by `android-openi2pd-release`. Keep the
+variables available until the review job finishes, then retire them.
+Record who reviewed the run and which checks actually ran. A matching
+variable, a job name or a deployment record cannot establish independent
+review.
+
+For a Windows rebuild, resolve the published tag to its commit first.
+Use that full SHA for both `source_ref` and `VALIDATION_SHA`. Dispatch
+from the reviewed `main` revision and record its full SHA separately in
+`VALIDATION_WORKFLOW_SHA` if it differs. All three Windows jobs check the
+source checkout before using it. When the commits differ, MSVC builds
+the default targets of the approved source and runs the same CTest
+filter. Compare the cases in `ctest-msvc.xml` with that release. For
+example, the six newer TUI tests and `test-torrent-grant` are absent
+from `v4.2.0`. Results for that tag cannot validate a later revision.
+The Clang64 job uses the compiled manual from the same attempt and
+checks its artifact ID and SHA-256. After tests
+and installation, it loads the bundler from the reviewed workflow commit.
+Compare the ZIP name and the `commit` field in `BUILDINFO` with the source
+SHA. Record the workflow SHA alongside the artifact.
+
+## Reruns and evidence
+
+Each execution job requires the successful supervisor output for its own
+[run attempt](https://docs.github.com/en/actions/reference/workflows-and-actions/variables).
+The gate publishes the attempt only after checking the [caller context](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations)
+and both revisions. GitHub [retains outputs from jobs omitted from a rerun](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs).
+A job that receives an earlier attempt must skip execution. Treat that
+skip as missing evidence. A new attempt requires a new supervisor
+decision. Use a fresh manual dispatch for any change of inputs or source.
+
+Before publishing code, check managed scanning separately. A manual
+workflow file cannot disable default CodeQL analysis on push.
 
 Review all [required evidence](PENDING-VALIDATIONS.md) before accepting
 a result. A skipped case, unavailable provider or missing artifact remains

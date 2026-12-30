@@ -25,6 +25,14 @@ connections for `STREAM CONNECT`, `STREAM ACCEPT` or `STREAM FORWARD`.
 Keep the session connection open and protect any private destination in
 its replies.
 
+In the native bridge, a successful `STREAM CONNECT` reply follows
+stream establishment. A client may send initial bytes alongside the
+command. The bridge keeps those bytes until the handshake completes
+and discards them on failure. An explicit packet signature must pass
+verification before a new identity, delegated verifier, packet size,
+delay request or acknowledgment changes the stream state. This rule
+also applies to a retransmitted connection request.
+
 For numeric bounds, the Java 2.14.1
 [version comparator](https://github.com/i2p/i2p.i2p/blob/i2p-2.14.1/core/java/src/net/i2p/util/VersionComparator.java)
 orders equal prefixes by component count. Thus `MIN=3.3.0` excludes 3.3.
@@ -34,8 +42,8 @@ selects 3.0. Native bounds must contain decimal components separated by
 dots. Legacy SAM 1 and 2 fall outside the native range.
 
 The pending differential probe `tests/interop/sam-version-probe.pl` takes
-the Java TCP port followed by the native TCP port. The supervisor must
-provide distinct, isolated, credential-free bridges on `127.0.0.1` and
+the Java TCP port followed by the native TCP port. Provide two
+isolated, credential-free bridges on `127.0.0.1` and
 record the implementation and revision behind each listener. Each case
 opens a fresh connection to each bridge, sends the same greeting, and
 compares both replies with the expected version or refusal. Keep the TSV
@@ -68,6 +76,36 @@ and distinct close and reset paths. Datagram1, Datagram2, Datagram3 and
 RAW have different sender and authentication semantics. Treat RAW payloads
 as untrusted. A SAM frame limit may be lower than the underlying I2P
 message limit.
+
+The stream's verified connection signature establishes its signing
+identity. A route refresh cannot silently replace that delegation.
+Streaming, Datagram and I2CP can share a garlic route. A cached route
+expires with the signed LeaseSet even when the selected tunnel lasts
+longer. The recipient checks a shared lease's gateway, tunnel ID and
+end date against its current record. A blinded destination keeps its
+lookup mode across expiry. If a provisioned secret is unusable, the
+refresh fails without a public lookup.
+
+The client selects the blinded lookup's UTC date once. It checks the
+signed outer publication and store key against that date even if the
+response arrives after midnight. An application can abandon its own
+wait without withdrawing other clients' interest in the same lookup.
+The native registry admits at most 4,096 concurrent lookups per local
+destination and 256 callbacks per lookup. A local refusal leaves the
+remote destination's failure count unchanged.
+
+The [Streaming packet format](https://i2p.net/en/docs/specs/streaming/)
+allows four-byte sequence numbers and up to 255 negative acknowledgments.
+The native receiver keeps reordered packets while waiting for the first
+missing data packet. An obsolete ACK or resend timer cannot spend the
+retry budget of a later wait. See the [tunnel options](../user-guide/tunnels.md)
+for local window and delay bounds. Compare independent implementations
+under reordering and loss before drawing conclusions about throughput.
+
+Datagram queues are bounded per peer. A reply is accepted only for
+the active request. Removing a session retires that request and its
+pending messages. A later send from the same destination can use a
+new session without replaying the old queue.
 
 ## Proxies and service tunnels
 

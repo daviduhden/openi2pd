@@ -51,13 +51,15 @@ CMake and must not be described as a selectable manager.
   `dependencies.d/base` marker when the target database does not define a
   `base` bundle.
 
-Packages install one definition for the `i2pd` service name and must not
-enable or start the router automatically at package-install time. Confirm
-the staged files from the install manifest rather than assuming a
-distribution path; the definitions use fixed `/usr/bin/i2pd`, `/etc/i2pd`,
+Use a single active manager for `i2pd`. Debian derivatives ship a SysV
+fallback alongside the systemd unit and use standard debhelper actions
+subject to local start policy. Other packages follow the manager and
+preset policy listed below. Confirm installed paths in the package
+manifest. The Linux definitions normally use `/usr/bin/i2pd`, `/etc/i2pd`,
 `/var/lib/i2pd`, `/run/i2pd`, `/var/log/i2pd` and
-`/usr/share/i2pd/certificates` paths on Linux. The `i2pd-tui` client is
-never a service.
+`/usr/share/i2pd/certificates`. The TUI, mail and IRC programs are
+[interactive applications](../service-management.md#interactive-applications).
+Keep them out of the service definitions.
 
 ## Distribution selection
 
@@ -79,8 +81,9 @@ never a service.
 | Nix / NixOS | systemd via `services.openi2pd` module; disabled by default | `contrib/nix/nixos-module.nix` creates `systemd.services.i2pd` (`i2pd.service`), `User=i2pd`/`Group=i2pd`, foreground `--service --foreground`, `KillSignal=SIGINT`, `KillMode=mixed`, `TimeoutStopSec=660`, `StateDirectory`/`RuntimeDirectory`/`LogsDirectory` `0700`; package installs no `/etc` or `/var`; no readiness protocol | **Implemented / static**, **Pending CI compilation** and **Pending CI tests**; NixOS module evaluation, `nixos-rebuild`, service start/stop and upgrade remain pending; see [Nix and NixOS](NIX.md). |
 | GNU Guix | GNU Shepherd through `openi2pd-service-type` | `contrib/guix/openi2pd-service.scm` extends `shepherd-root-service-type`, provisions `i2pd`, creates the `i2pd` user/group and `0700` data/run/log directories, uses `/etc/i2pd` configuration paths and foreground `--service`, and stops with `make-kill-destructor SIGINT` and `#:grace-period 660`; service is not enabled until explicitly declared | **Implemented / static**, **Pending CI compilation** and **Pending CI tests**; Guix System reconfigure/boot and Shepherd runtime remain pending; the Shepherd stop signals the process group, not only the main PID; see [GNU Guix](GUIX.md). |
 | Windows | Windows service adapter or manual start; installer does not register or start a service | Release ZIP/Inno Setup stages `i2pd.exe`, `i2pd-tui.exe`, native tools, runtime DLLs/licenses and `openi2pd.chm`; `%APPDATA%\i2pd` configuration is preserved; no `i2pdctl`/Perl runtime; `i2pd-tui` is a client, not a service | The packaging contract is **Implemented / static**, **Pending CI compilation** and **Pending CI tests**; no installer build, upgrade/uninstall, service or AppContainer lane exists for the current tree; historical 4.1.0 artifacts remain separate evidence; see [Windows packaging](WINDOWS.md). |
-| FreeBSD | None (Blocked: CMake rejects FreeBSD) | No FreeBSD `rc.d` script, package layout or sandbox backend exists; the OpenBSD rc.d definition is not reusable | **Blocked** and **not supported**; no recipe exists and platform/sandbox prerequisites remain pending; see [FreeBSD status](FREEBSD.md). |
-| macOS | None (Blocked: CMake rejects Darwin) | No launchd plist, account installer or sandbox backend exists; the Homebrew formula remains Linux-only | **Blocked** and **not supported**; no recipe or bottle exists; see [macOS status](MACOS.md). |
+| FreeBSD | Experimental rc.d template | The development build has two Capsicum storage roles. The local script uses `/usr/local` and the dedicated `i2pd` account. | **Blocked** for release. See [FreeBSD status](FREEBSD.md). |
+| NetBSD | Experimental rc.d template | Keep the helper and binary under `/usr/pkg`. Requests for unavailable worker isolation fail. | **Blocked** for release. See [NetBSD status](NETBSD.md). |
+| macOS | Disabled LaunchDaemon template | The Darwin development build has no launchd installer or worker sandbox. Homebrew remains Linux-only. | **Blocked** for release. See [macOS status](MACOS.md). |
 
 ## dinit: sample to supported manager
 
@@ -128,8 +131,8 @@ links the newer package and service checks. Remaining checks include
 - OpenBSD port `pkg_add`, rc.d and pledge/unveil validation;
 - Gentoo ebuild/Manifest/emerge and account/service validation, Nix/NixOS
   package/module validation, GNU Guix package/service validation, Windows
-  installer/upgrade/service validation and the blocked FreeBSD/macOS
-  portability prerequisites;
+  installer/upgrade/service validation and native builds and service
+  lifecycles on FreeBSD, NetBSD and macOS
 - published bottle/package artifacts (none are published).
 
 No readiness protocol (`sd_notify`/equivalent), full privilege separation or

@@ -27,7 +27,32 @@ the four outcomes independently of the parser tests.
 
 ## Exploratory searches and referrals
 
-For INTEROP-0438, compare Java `ExploreJob`, `MessageWrapper` and
+The [Java lookup handler](https://github.com/i2p/i2p.i2p/blob/i2p-2.14.1/router/java/src/net/i2p/router/networkdb/kademlia/FloodfillDatabaseLookupMessageHandler.java)
+excludes generic and exploratory requests on ordinary routers.
+The native dispatcher admits targeted RouterInfo and LeaseSet requests
+on visible non-floodfills. Admission still depends on the delivery
+path. A lookup received through an inbound tunnel cannot trigger a
+reply. A direct message that specifies a return tunnel is a different
+case. The worker checks the role, excluded peers, freshness, privacy
+and reply policy before answering.
+
+On an ordinary router a direct reply without a return tunnel needs
+the authenticated originating peer and its still-registered session.
+Queuing a reply cannot open a new connection. A hidden ordinary router
+does not answer. The optional `netdb.correctfloodfill` setting permits
+a rate-limited correction to that same peer. It defaults to off. A clove
+of a garlic received directly from a peer inherits that outer authenticated
+peer and session; a clove of a tunnel-delivered garlic receives no route
+authority and is dropped.
+
+A non-floodfill returns its own RouterInfo as a go-away after a direct
+store acknowledgement and after a non-floodfill search reply, unless the
+router is hidden or the stored key is its own. The follow-up has its own
+route check and queue budget. Verify both directions against Java 2.14.1
+in an isolated network; the helper unit fixtures do not prove the wire
+path.
+
+Compare Java `ExploreJob`, `MessageWrapper` and
 `HandleDatabaseLookupMessageJob` with `RequestedDestination`,
 `WrapForFloodfill` and the native lookup handler. A tunneled request
 names the return gateway and nonzero tunnel ID. Its exclusion list must
@@ -52,8 +77,9 @@ and search termination separately with each floodfill implementation.
   key `0x12` remains intentionally fail-closed because Java 2.14.1 has no
   sender/KDF.
 - LeaseSet receipt metadata (`receivedAsPublished`, `receivedAsReply`,
-  optional `receivedBy`) is stored in immutable cache wrappers outside
-  shared LeaseSet objects. Duplicate/older valid stores merge flags after
+  optional `receivedBy`) lives in the cache entry. The cache updates
+  it under its lock, independently of the shared signed LeaseSet.
+  Duplicate or older valid stores merge flags after
   candidate validation, published/current entries alone answer lookups,
   and reply-only entries survive cap trimming. Decrypted encrypted-LS2
   inner entries use default all-false receipts and the destination cache
@@ -61,15 +87,24 @@ and search termination separately with each floodfill implementation.
 
 ## Lookup state and persistence
 
-Exploratory DatabaseSearchReply referrals keep the originating request's
-permission to contact floodfills directly. An already connected peer may
-receive the exploration directly without granting that permission for
-follow-up RouterInfo lookups. The timer and the next reply both drain
-entries with their own policy. Ordinary referrals still require tunnels.
+Exploration uses a pair of exploratory tunnels even for an already
+connected peer. Only an unrestricted non-floodfill may use direct
+bootstrap before it has a pair and while both directions are absent.
+A partial pair or a later outage defers discovery. The timer and the
+next reply preserve each referral's routing restrictions. Ordinary
+referrals still require tunnels.
 This adapts [upstream 10833e5f9](https://github.com/PurpleI2P/i2pd/commit/10833e5f9)
 as a local routing decision. The wire format stays unchanged.
 
-Pending supervisor approval, exercise both drain paths with a Java
+The final `from` field of a DatabaseSearchReply (DSRM) cannot establish
+sender identity by itself. A RouterInfo or exploration request records
+the queried peer and its direct or inbound tunnel route. Replies must
+match an attempt registered before receipt. A late reply cannot advance
+a newer attempt. A client LeaseSet lookup has a separate encrypted reply
+path and accepts one referral from its current peer. Both parsers
+check the entire message and retain at most 16 hints for follow-up.
+
+Exercise both drain paths with a Java
 floodfill returning unknown hashes. For tunnel-only discovery, withdraw
 the tunnels before draining and check that no direct lookup replaces
 them. Repeat with an existing connection to the first floodfill.

@@ -39,6 +39,13 @@ Derived distribution assets:
 The SVGs contain only vector paths, groups, titles and metadata. They must
 not embed raster images, fonts, text, scripts or remote references.
 
+The [desktop entry](../../contrib/openi2pd.desktop) starts `i2pd-tui`
+in a terminal. Its translated labels refer to the openi2pd router and
+the icon name stays `openi2pd`. The [Windows installer](../packaging/WINDOWS.md#start-menu-and-desktop-languages)
+uses consistent shortcut filenames across languages. Preserve the
+installer ID, existing data paths, single-instance window class and
+`i2pdService` identifier when revising visible text.
+
 ## Regeneration
 
 `logo.png` and `symbol.png` are generated from the SVG masters with

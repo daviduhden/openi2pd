@@ -52,6 +52,30 @@ split as
 `i2pd-git-tui`, `i2pd-git-tools`, `i2pd-git-selinux` and `i2pd-git-doc`, and
 conflicts with the stable `i2pd` package set.
 
+### Optional client builds
+
+The development specs add [RPM build conditionals](https://rpm.org/docs/latest/manual/conditionalbuilds.html)
+for the [Unix clients](README.md#optional-unix-clients). They default
+to off. Use a reviewed source commit that contains the clients,
+their section 1 manuals and strict CMake selection. The published
+4.2.0 tarball cannot supply this development payload.
+
+- `--with mail` adds the `-mail` subpackage.
+- `--with irc` adds the `-irc` subpackage.
+- `--with irc --with otr` builds that IRC client with the system
+  `pkgconfig(libotr)` and `pkgconfig(libgcrypt)` providers.
+  The spec rejects `--with otr` alone.
+
+Use the same switches for build dependency resolution, source RPM
+creation and any Mock rebuild. Each client package contains its binary,
+manual and license notices. The optional packages suggest a matching
+router. Installing them adds no service, socket access or SELinux
+domain. Check the generated library requirements and verify that
+the OTR dependency appears only in the selected IRC variant. Keep
+variants with different build options in separate repositories or
+assign distinct local releases. Build and installation checks for
+these variants are pending.
+
 ### Preserved technical identifiers
 
 The product identity is openi2pd, but the package, binary, service and
@@ -243,8 +267,10 @@ To enable a file log, edit a systemd drop-in for `i2pd.service` and override
 `ExecStart` to remove or replace `--log=stdout`, then set `log = file` and
 `logfile = /var/log/i2pd/i2pd.log` in `/etc/i2pd/i2pd.conf`. Isolated logging
 (`privsep.log`) requires `log = file` or `log = syslog`; foreground/stdout is
-rejected. The packaged `/etc/logrotate.d/i2pd` uses `copytruncate` for the
-opt-in file log and is a no-op when logging goes to the journal.
+rejected. The packaged `/etc/logrotate.d/i2pd` uses `su i2pd i2pd` and
+`copytruncate` for the opt-in file log. Check the service account's
+access to older generations and their SELinux labels on upgrade.
+The rule has no files to rotate when logging goes only to the journal.
 
 Reload tunnel configuration and stop or restart with:
 

@@ -205,7 +205,13 @@ Option                                 | Description
 tui.enabled                            | Enable the local TUI IPC channel (default: true; false on Android)
 tui.socket                             | Unix socket path or Windows logical endpoint (default: `<datadir>/i2pd-tui.sock`; the Windows pipe name is derived from it)
 
-Set the client language with `i2pd-tui --lang es` (also `en`, `ru`, `zh-Hans`).
+Relative `socket` values use the data directory. The explicit client
+argument `--socket` can specify an absolute path or a path relative to
+the current working directory. Restart both programs after changing the
+configured endpoint.
+
+Set `lang` before the first section for a shared language, or choose
+`i2pd-tui --lang es` for one run (also `en`, `ru`, `zh-Hans`).
 The standalone client can read `language` under `[tui]` in a separate
 client file. Omit it from the shared file because the daemon rejects
 `tui.language`.
@@ -269,7 +275,7 @@ httpproxy.i2cp.closeIdleTime           | Idle milliseconds before suspending tun
 httpproxy.i2cp.newDestOnResume         | Renew the destination only on activity after full suspension. Default false. Reduced demand and offline signing always retain the identity.
 httpproxy.i2cp.leaseSetEncType         | Comma separated encryption types to be used in LeaseSet type 3 or 5
 httpproxy.i2p.streaming.profile        | HTTP Proxy bandwidth usage profile. 1 - bulk(high), 2 - interactive(low). (default: 1)
-httpproxy.i2p.streaming.maxWindowSize  | Max window size for streams (default: 512)
+httpproxy.i2p.streaming.maxWindowSize  | Maximum stream window in packets, bounded to 3–512. Defaults to 512.
 httpproxy.latency.min                  | HTTP proxy min latency for tunnels (default: 0)
 httpproxy.latency.max                  | HTTP proxy max latency for tunnels (default: 0)
 httpproxy.i2cp.leaseSetPrivKey         | LeaseSet private key (Decryption key for encrypted LeaseSet) in base64. PSK or private DH
@@ -309,7 +315,7 @@ socksproxy.i2cp.closeIdleTime          | Idle milliseconds before suspension, wi
 socksproxy.i2cp.newDestOnResume        | Renew the destination after suspension unless it uses offline signing. Default false. The same three i2cp options also apply to individual TCP client tunnel sections without the proxy prefix.
 socksproxy.i2cp.leaseSetEncType        | Comma separated encryption types to be used in LeaseSet type 3 or 5
 socksproxy.i2p.streaming.profile       | SOCKS Proxy bandwidth usage profile. 1 - bulk(high), 2 - interactive(low). (default: 1)
-socksproxy.i2p.streaming.maxWindowSize | Max window size for streams (default: 512)
+socksproxy.i2p.streaming.maxWindowSize | Maximum stream window in packets, bounded to 3–512. Defaults to 512.
 socksproxy.latency.min                 | SOCKS proxy min latency for tunnels (default: 0)
 socksproxy.latency.max                 | SOCKS proxy max latency for tunnels (default: 0)
 socksproxy.i2cp.leaseSetPrivKey        | LeaseSet private key (Decryption key for encrypted LeaseSet) in base64. PSK or private DH
@@ -507,6 +513,19 @@ i2pcontrol.password                    | Legacy plaintext input used only when t
 i2pcontrol.cert                        | I2P control HTTPS certificate file name. (default: i2pcontrol.crt.pem)
 i2pcontrol.key                         | I2P control HTTPS certificate key file name. (default: i2pcontrol.key.pem)
 
+For a Unix socket, set `port = 0` and use an absolute path in a
+directory writable only by the service user. The service checks its
+credentials and TLS context before opening the listener. It restricts
+the socket to mode `0600` and checks the connecting user's identity.
+Use a private password even on loopback. A restart invalidates existing
+tokens. Authenticate again after reconnecting.
+
+If a socket path is already in use, check for another running instance.
+The listener refuses to replace ordinary files, links, live sockets and
+endpoints it cannot identify. Only a refused connection to the same
+owned socket permits stale-path cleanup. Never use a shared writable
+directory for the socket.
+
 The administrative password is stored in the private fixed leaf
 `i2pcontrol.passwd` (maximum 1,024 bytes). The native record is one
 LF-terminated canonical line:
@@ -700,6 +719,14 @@ characters. ETag/Last-Modified metadata, entry origins and retry state remain
 bound to the original source identity and label, and conditional validators
 are sent only to the original source. There is no CRL processing for
 subscription TLS and no cleartext fallback.
+
+Keep subscription downloads within 5 MiB and local host imports within
+32 MiB. A single host line can occupy at most 8 KiB. An incomplete read
+or oversized batch can prevent publication. Check the source file,
+available space and permissions before retrying. If the storage service
+cannot confirm an index change, restart after restoring access and check
+the current binding before repeating the operation. Keep the address
+book directory and its source records together when restoring a backup.
 
 Subscription offers that conflict with an existing name are kept in the
 bounded `addressbook/merge-conflicts.txt` sidecar (at most 200 rows, 8 per

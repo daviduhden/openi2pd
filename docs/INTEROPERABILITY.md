@@ -20,6 +20,11 @@ record the request envelope, reply path and actual response on each leg.
 The table describes source support. A client connecting to both routers
 can still encounter different reply codes or timeout behavior. No row
 implies a successful two-way transfer on the development revision.
+Current source corrections from the December 30 static pass are recorded in
+[BUILD-REGRESSIONS](BUILD-REGRESSIONS.md) and
+[pending validations](ci/PENDING-VALIDATIONS.md); notably direct-garlic
+netDb sender binding and non-floodfill go-away replies still require
+isolated Java comparisons.
 
 | Protocol | Native behavior | What to verify with Java |
 |---|---|---|

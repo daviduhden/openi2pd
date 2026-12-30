@@ -2,311 +2,246 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: android jni status.
-
-Documents project documentation.
-
+openi2pd: Android Binder and JNI contracts.
 -->
 
 # Android JNI status and log snapshots
 
-This page is a historical snapshot of the first status/log and administration
-methods. The authoritative declaration list is
-`android/app/src/main/java/dev/uhden/i2pd/router/I2PD_JNI.java` with the generated
-header `android/app/src/main/cpp/dev_uhden_i2pd_router_I2PD_JNI.h`; the
-compile-free `android/tools/check-android-jni-symbols.pl` check keeps all 56
-native declarations, header declarations and C++ definitions in parity. It now
-also covers process-role selection, SAF storage, torrent metadata/commands,
-address-book administration, transport/tunnel controls, data directory, ABI
-and network-state callbacks. The subset below is retained for history:
+`RouterService` owns the native router in `:router`. The presentation
+process requests operations and receives immutable data through Binder.
+See [Android architecture](android-modernization.md#process-ownership)
+for process roles and service lifetime.
 
-```java
-public static native String getStatusSnapshot();
-public static native String getRecentLogs(long afterSequence, int limit);
-public static native String requestReseed();
-public static native String getReseedStatus();
-public static native boolean setRuntimeLogLevel(String level);
-public static native String getTunnelServices();
-public static native String startTunnel(String name); // returns the typed outcome
-public static native String stopTunnel(String name); // returns the typed outcome
-public static native String addAddressWithResult(String name, String destination, boolean replace);
-public static native String getSubscriptions();
-public static native String addSubscription(String url);
-public static native String removeSubscription(String url);
-public static native String banRouter(String base64Hash); // returns the typed outcome
-public static native String unbanRouter(String base64Hash); // returns the typed outcome
-```
+## Optional chat sessions
 
-The current methods are implemented in
-`android/app/src/main/cpp/i2pd_android.cpp` and declared in the generated
-header. See [SAF storage](torrent/saf-storage.md) and
-[process capabilities](security/process-capabilities.md#android) for the storage and
-process boundaries.
+The [IRC adapter](architecture/irc.md#android-session) uses a separate
+`IIrcSession` interface and the `IrcNative` JNI class. It does not expose
+router control operations. Its library has its own entry point declarations
+in `dev_uhden_i2pd_router_IrcNative.h`. The Android workflow compares
+these with the compiler header and the exports of `libopeni2pd_irc.so`
+for both ABI splits. The installed-service test uses synthetic frames
+and opens no tunnel.
 
-Native start and stop share `NativeCallGuard` with these status/control calls.
-`DaemonLifecycle.h` owns the `Stopped -> Starting -> Running` transition;
-the inner daemon adapter invokes the real start operation while `Starting`
-is already published. A failed start after successful initialization attempts
-teardown and restores `Stopped`. The host `test-android-daemon-lifecycle`
-regression uses the same transition helper with injected operations. The
-published 4.0.0 final-candidate Android/JNI results are recorded in
-[4.0.0 readiness](release/4.0.0-readiness.md); post-tag changes and physical
-device startup/restart validation remain pending manual CI/device runs.
+## Follow a request
 
-The status/log methods expose only aggregate counters, the local router's
-published/tested transport addresses, and the bounded log ring. No private
-keys, router identity material, pointers, session objects or raw memory are
-returned. `requestReseed()` accepts no URL or path, returns the non-blocking
-`started|already-running|disabled` outcome and never blocks the service worker;
-`getReseedStatus()` returns the bounded phase/error/timestamp fields.
-`setRuntimeLogLevel()` accepts only the exact case-sensitive set `none`,
-`critical`, `error`, `warn`, `info`, `debug` and never writes the configuration
-file. The administration calls are a closed typed set: `startTunnel`/
-`stopTunnel` take a configured name (≤64 bytes) and never edit a tunnel file;
-`addAddressWithResult` reports `Exists` and only replaces when the explicit
-`replace` flag is set; subscription and ban calls take a validated URL
-(≤512 bytes) or a 44-character base64 router hash and go through the
-daemon-owned queue. Every string is length-checked before UTF-8 conversion, and
-all calls return a failure when the router is not running. They are typed
-native boundary calls, not a generic control channel.
+Paths in this table start at `android/app/src/main/`. Java classes
+live under `java/dev/uhden/i2pd/router/`.
 
-## `getStatusSnapshot()`
+| Boundary | Authoritative sources | Responsibility |
+|---|---|---|
+| Fragment to service client | `RouterViewModel`, `RouterRepository`, `RouterControlClient` | Own view-independent state and submit operations on a bounded queue |
+| Binder | `IRouterControl.aidl`, `IRouterObserver.aidl`, `RouterControlOp`, `RouterControlEndpoint`, `RouterControlCodec` | Authenticate the owner, check the operation envelope and page bounded results |
+| Router worker | `RouterService`, `DaemonWrapper`, `ServiceOwnerEpoch` | Serialize router work, reconcile starts and stops and publish results for the current owner |
+| JNI | `I2PD_JNI.java`, `cpp/dev_uhden_i2pd_router_I2PD_JNI.h`, `cpp/i2pd_android.cpp` | Keep method names, signatures, calling convention and process roles aligned |
+| Native lifecycle | `cpp/DaemonAndroid.cpp`, `cpp/DaemonLifecycle.h` | Guard access to the embedded daemon during startup, operation and teardown |
+| Snapshot decoding | `RouterStatusParser`, `RouterSnapshot`, `LogEntry` | Bound input and preserve missing data before sending it to the UI |
 
-Returns newline-separated `key=value` lines. The current implementation emits
-these keys in this order:
+### Private router control
+
+Version 1 of `IRouterControl` admits the application UID and binds a
+positive session generation to the calling PID. Observer death retires
+the session. A later binding acquires a new generation.
+
+| Resource | Bound |
+|---|---|
+| Active sessions | 4 |
+| Pending requests per session | 16 with increasing request IDs |
+| Argument envelope | Up to 33 strings, 8,192 UTF-16 units each and 30,720 units in total. Individual operations impose stricter limits. |
+| Result size | 1 MiB |
+| Retained results per session | 20 deliveries and 3 MiB in total |
+| Result pages | 16 KiB, aligned nonnegative offsets, 30-second delivery expiry |
+
+`RouterControlOp.decode` checks the operation number, flags, argument
+count and allowed values before dispatch. The service and native code
+validate the operation again. The oneway observer announces a result.
+The client reads its pages and releases the delivery. Large log batches
+keep complete recent rows within the byte budget. The codec uses a fixed
+record layout and bounded counts, with no arbitrary Java object loading.
+
+The normal request deadline is 30 seconds. Document and storage operations
+listed in `RouterControlOp.deadlineMillis` have 120 seconds. Creation has
+31 minutes. These request deadlines are separate from delivery expiry
+and from the [storage broker's deadlines](torrent/saf-storage.md).
+A timeout can prevent queued work from starting. Once admitted, a change
+can persist even if its reply disappears. Reconnect, inspect current
+state and obtain a fresh decision before repeating a mutation.
+
+## getStatusSnapshot()
+
+`RouterService.pollBlocking` reads the service flags and the native
+status string on the worker when the daemon state allows it. One poll
+can be in flight. The listener-driven loop schedules its next poll
+one second after completion. Sampling different subsystems takes time,
+so fields can reflect slightly different instants.
+
+`BuildStatusSnapshot` in `i2pd_android.cpp` writes newline-separated
+`key=value` fields without a trailing newline. Decode by key. The
+following excerpt illustrates the syntax with synthetic data.
 
 ```text
 status=OK
 statusCode=0
 error=None
-errorCode=0
 uptime=123
 online=1
-ntcp2=1
-ssu2=1
-peers=4
-routers=250
-inbound=1
-outbound=2
-transit=3
-reseeding=0
-inRate=1234
-outRate=5678
-inRate15=1200
-outRate15=5000
-totalIn=100000
-totalOut=90000
-totalTransit=1234
-ipv4=NTCP2|1.2.3.4|1234|1;SSU2|1.2.3.4|1234|0
+inRate=180
+outRate=90
+inRate15=160
+outRate15=80
+ipv4=NTCP2|192.0.2.1|1234|1;SSU2|192.0.2.1|1234|0
 ipv6=NTCP2|[2001:db8::1]|1234|1
 ```
 
-There is no trailing newline. Values never contain a newline or a NUL byte.
-
 ### Fields
 
-| Key | Type | Meaning |
-|---|---|---|
-| `status` | string | Router status name: `OK`, `Firewalled`, `Unknown`, `Proxy`, `Mesh` or `Stan`. Not localized. |
-| `statusCode` | integer | Numeric `i2p::RouterStatus` (0..5). |
-| `error` | string | Last router error name: `None`, `ClockSkew`, `Offline`, `SymmetricNAT`, `FullConeNAT`, `NoDescriptors` or `Unknown`. Not localized. |
-| `errorCode` | integer | Numeric `i2p::RouterError` (0..5). |
-| `uptime` | integer | Seconds since router context construction. |
-| `online` | 0/1 | Transport layer online flag. |
-| `ntcp2` | 0/1 | NTCP2 listener bound. |
-| `ssu2` | 0/1 | SSU2 listener bound. |
-| `peers` | integer | Current transport peers. |
-| `routers` | integer | RouterInfos currently in NetDb memory. |
-| `inbound` | integer | Inbound tunnels. |
-| `outbound` | integer | Outbound tunnels. |
-| `transit` | integer | Transit tunnels. |
-| `reseeding` | 0/1 | NetDb reseed in progress. |
-| `inRate` | integer | Current inbound bytes/second. |
-| `outRate` | integer | Current outbound bytes/second. |
-| `inRate15` | integer | Inbound bytes/second over the last 15 seconds. |
-| `outRate15` | integer | Outbound bytes/second over the last 15 seconds. |
-| `totalIn` | integer | Total received bytes. |
-| `totalOut` | integer | Total sent bytes. |
-| `totalTransit` | integer | Total transit bytes transmitted. |
-| `ipv4` | address list | IPv4 addresses, see below. Empty when none. |
-| `ipv6` | address list | IPv6 addresses, see below. Empty when none. |
+| Group | Keys and interpretation |
+|---|---|
+| Router state | `status`, `statusCode`, `error`, `errorCode`, `uptime` in seconds and the transport `online` flag |
+| Network | `ntcp2` and `ssu2` indicate bound transports. `peers` counts transport peers and `routers` counts router records in memory. `reseeding` reports discovery activity. |
+| Tunnels | `inbound`, `outbound` and `transit` are separate counts |
+| Traffic | `inRate`, `outRate`, `inRate15` and `outRate15` are bytes per second. The last two use the transport's 15-second rate. `totalIn`, `totalOut` and `totalTransit` are byte counters. |
+| Closed periods | `rateGeneration`, `rates1` through `rates3` and optional archive `rates4` and `rates5` |
+| Addresses | `ipv4` and `ipv6` describe endpoints from a copy of the local RouterInfo |
+| Operational diagnostics | `daemon/OperationalMetrics.h` publishes queue, transport, selection, reachability, diversity, progress, clock, memory and event fields. The Java parser selects bounded rows for presentation. |
 
-Counters are signed 64-bit safe at the Java boundary; the native sources are
-`uint32_t`, `uint64_t`, `int` and `size_t`.
+`StatusName` maps native states to `OK`, `Firewalled`, `Unknown`,
+`Proxy`, `Mesh` or `Stan`. `ErrorName` maps errors to `None`,
+`ClockSkew`, `Offline`, `SymmetricNAT`, `FullConeNAT`,
+`NoDescriptors` or `Unknown`. Keep these tokens stable and translate
+their display forms in Android resources.
 
-### Address list format
+`RouterStatusParser` rejects a batch longer than 131,072 UTF-16 code
+units. It splits a field at the first equals sign, trims both parts,
+limits keys to 64 units and uses the last occurrence of a repeated
+key. Unused keys have no presentation effect. Service flags, Java state,
+start result and graceful-stop time arrive separately from the service.
 
-An address list is a `;`-separated list of records:
+### Missing and partial data
+
+A normal status code can be zero. The fixed native Starting, Stopping,
+Stopped and Error responses carry `statusCode=-1`. Their zero-valued
+placeholders supply no observations. The service uses
+`RouterSnapshot.empty` when status is absent. A missing native symbol
+disables further calls to that optional entry for the service instance.
+A disconnected repository clears its last snapshot.
+
+`RouterSnapshot.hasStatus()` requires a started daemon, a nonnegative
+code and a nonempty status other than `Unknown`. The development parser
+maps missing, malformed and out-of-range codes to `-1`. An observed code
+uses canonical unsigned decimal digits and fits in a signed Java `int`.
+
+The parser keeps valid zero measurements. Missing or malformed uptime,
+byte totals and rates use `-1` in the existing signed long fields,
+including the Binder round trip. Valid decimal measurements use ASCII
+digits, omit signs and extra leading zeros and fit in a signed long.
+Render missing measurements as unavailable. Never pass the marker to
+a formatter that clamps negative inputs to zero.
+
+### Closed traffic periods
+
+`libi2pd/TrafficHistory.h` keeps 16 slots per period, oldest first.
+A dash marks an incomplete observation. The `rates1`, `rates2` and
+`rates3` intervals are 60, 300 and 3,600 seconds. When the archive
+is available, `rates4` and `rates5` add 21,600 and 86,400 seconds.
+Each field contains three pipe-separated series for received, sent
+and transit rates. Each series has 16 comma-separated values.
+
+The first three periods can append three delay series when the complete
+field fits 1,024 characters. They give tunnel test round-trip time and
+the oldest netDb and tunnel queue ages in milliseconds. An unavailable
+column, malformed series or unavailable sample yields a negative marker.
+Keep optional archive columns and
+[rolling live observations](android-modernization.md#traffic-and-accessibility)
+separate. The native `rateGeneration` field and the activity's session
+generation have different owners.
+
+### Diagnostics and address lists
+
+The current fixed metrics layout uses 24 base rows and five clock rows.
+Clock fields report synchronization, applied and target offsets in
+milliseconds, consensus and consensus age in seconds. Missing or invalid
+synchronization and offset fields yield an unknown clock. The UI treats
+all clock rows as diagnostic data. The on-demand `NETDB-COUNTS` review
+reports aggregate ages and types with partial-result indicators. It
+runs only on an explicit request.
+
+Each address is `transport|host|port|published`. A semicolon separates
+records. The native copy omits unspecified hosts and unsupported transport
+styles. IPv6 literals have brackets. Java strips the brackets, bounds
+transport and host strings, skips missing names and nonpositive ports,
+and retains at most 32 addresses across both families. A published flag
+describes the local RouterInfo. It cannot establish external reachability.
+
+## getRecentLogs(long afterSequence, int limit)
+
+The native logger retains 512 recent records. JNI returns records newer
+than the nonnegative cursor and clamps the requested count to 1–256.
+An empty string means no rows were returned. Each line has this shape.
 
 ```text
-transport|host|port|published
+sequence|timestampSeconds|numericLevel|text
 ```
 
-- `transport` is `NTCP2` or `SSU2`. Unknown transport styles are omitted.
-- `host` is the textual IP address. IPv6 hosts are enclosed in `[` `]`; IPv4
-  hosts are not. This mirrors the bracketed form used by the contract example.
-- `port` is the decimal port.
-- `published` is `1` when the local RouterInfo marks the address as published,
-  `0` for a reachable/testing address that is not published.
+Split only at the first three vertical bars because text can contain
+more. The timestamp is Unix time in seconds. Numeric levels run from 0
+through 5 for none, critical, error, warning, information and debug.
+`Log::Append` limits the ring copy to 512 bytes and flattens control
+characters below 0x20 except tab. A sequence gap can indicate eviction.
 
-Addresses whose host is unspecified (`0.0.0.0` or `::`) are omitted. Those are
-local bindings, not observed external addresses. The list reflects the local
-RouterInfo's current address array; the order matches
-`eNTCP2V4Idx`, `eNTCP2V6Idx`, `eSSU2V4Idx`, `eSSU2V6Idx`,
-`eNTCP2V6MeshIdx` with transport/family filtering applied. Yggdrasil mesh
-addresses therefore appear in `ipv6` as `NTCP2`.
+The service requests up to 200 rows per poll and retains up to 1,000
+entries before the Binder byte limit. The Java parser rejects oversized
+batches, limits message text to 16,384 UTF-16 units and skips stale
+sequence numbers. The service uses a log epoch to prevent an old poll
+from undoing **Clear logs**. Clearing the presentation leaves files
+on disk unchanged.
 
-The address fields are sampled best-effort. They are not a point-in-time
-snapshot of the RouterInfo and may change while the string is being built.
+Render messages as plain text. Bounded text can still contain names,
+addresses, file details or diagnostics. Keep raw logs, credentials,
+identities, private keys, provider URIs and full requests out of reports.
 
-## `getRecentLogs(long afterSequence, int limit)`
+## Native lifetime and authority
 
-Returns zero or more records, one per line, with no trailing newline:
+A process claims one native role before privileged entry. Router-only
+operations check `AdmitProcessRole`. `StorageBroker` owns provider work.
+The isolated `Su3Verifier` installs its restrictions before processing
+signed archives. A conflicting role cannot start another router.
+See [process capabilities](security/process-capabilities.md#android).
 
-```text
-sequence|timestampSeconds|level|text
-```
+- `DaemonLifecycle` publishes the transition from Stopped through
+  Starting to Running. `NativeCallGuard` protects access to running
+  state. The status path can return a fixed transitional response
+  without waiting behind a long start or stop. A canceled start
+  reports `start-canceled`. Cleanup must finish before a successor
+  reuses daemon state.
+- Convert ordinary UTF-8 output to UTF-16 at the JNI string boundary.
+  Check lengths before conversion and handle allocation failures.
+  Binary torrent metadata and UTF-8 command bytes use bounded byte
+  arrays. `buildTorrentMetadataTiered` permits the Router and
+  StorageBroker roles. The Java `buildTorrentMetadata` wrapper assigns
+  one tracker per tier.
+- `requestReseed` starts the configured job. `getReseedStatus`
+  reports its progress. Runtime log level changes accept a closed set
+  of tokens. Starting and stopping a named tunnel changes its running
+  state. Persistent configuration uses a separate review path.
+- The address book UI reviews replacements against a specific search
+  revision using `ADMIN ADDRESS-CAS`. Reject stale revisions and refresh
+  the displayed entry. A generic add result or an old confirmation
+  cannot establish that the user reviewed the current mapping.
+- A `TREE` request carries the tunnel index and five strings. These
+  identify the tunnel name, infohash, URI, transfer ID and original
+  positive list revision. The service reserves the command position
+  and a mapping ticket, confirms the current detail and calls
+  `prepareSafMappingChange` with the ticket, tunnel, ID and revision
+  before persisting a grant. A provider failure can leave a requirement
+  to verify the current pieces. The ticket ends in `finally`. See
+  [torrent storage](torrent/saf-storage.md) for admission and recovery.
 
-Example:
+## Verification
 
-```text
-41|1730000000|4|Router: started
-42|1730000001|3|NetDb: reseed required
-```
-
-- `afterSequence` selects records with `sequence > afterSequence`. Negative
-  values are treated as `0`. Sequence numbers start at 1 for a process and are
-  monotonic.
-- `limit` is clamped to **1..256**. A non-positive limit becomes `1`.
-- `timestampSeconds` is Unix time in seconds (`std::time_t`).
-- `level` is numeric: `0` none, `1` critical, `2` error, `3` warning,
-  `4` info, `5` debug.
-- `text` is the copy produced by `Log::Append`: at most 512 bytes and with
-  control characters below `0x20` (except tab) replaced by spaces. It is
-  already sanitized for transmission and is not re-escaped here. A message may
-  itself contain `|`, so parsers must split on the first three `|` characters
-  only, or use a four-part split with a limit.
-
-The ring holds at most 512 records. Records older than the ring are lost even
-if `afterSequence` is older than them; the returned sequence numbers show the
-gap explicitly. An empty result is returned as the empty string.
-
-## Threading and lifetimes
-
-- Both entry points may be called from any thread. The service calls them from
-  its own executor, off the main thread.
-- NetDb counts, transport peer count, tunnel counts and the log ring use their
-  existing internal synchronization.
-- The status snapshot is not atomic across fields. Individual values are
-  internally consistent, but a reader can observe, for example, a peer count
-  from before a tunnel count update. Treat the result as a sample, not a
-  transaction.
-- The SAF bridge holds one process-lifetime global class reference; no Java
-  object, activity or listener is retained by
-  native code. Each call creates one local `jstring` (returned) and, for
-  `getRecentLogs`, a temporary C++ vector that is destroyed before returning.
-- The caller owns the returned string. Repeated calls are independent.
-
-## Failure behavior and defensive parsing
-
-The snapshot/log builders catch `std::exception` and unknown exceptions.
-String conversion is bounded and returns `null` on failure. C++ allocation
-exceptions at the remaining outer JNI entry points are not universally
-wrapped; that is a device/CI check, not a claim that no exception can cross.
-
-- `getStatusSnapshot()` returns a fixed, bounded error snapshot with the same
-  keys and ordering:
-  `status=Error`, `statusCode=-1`, `error=snapshot-failed`,
-  `errorCode=-1`, all counters `0`, and empty address lists.
-- `getRecentLogs()` returns the empty string on failure.
-- Native strings are decoded from ordinary UTF-8 to UTF-16 and passed to
-  `NewString`; `NewStringUTF` is not used. Embedded NUL, supplementary
-  characters and malformed sequences therefore do not depend on modified UTF-8
-  rules. If conversion or VM allocation fails, the pending JNI exception is
-  cleared and the method returns `null`.
-
-Java must therefore parse defensively:
-
-- Handle a `null` return as "unavailable" and keep the previous state.
-- Tolerate missing, unknown, duplicated or reordered keys; do not rely on the
-  key order above.
-- Ignore blank lines and malformed lines.
-- Validate integer parsing; a value may be absent or out of the expected range
-  after an error snapshot.
-- Treat empty `ipv4`/`ipv6` as an empty list, not as a parse error.
-- For log records, require at least four fields; keep the remainder of the
-  line, including any `|`, as the message text.
-- Never display a null/empty snapshot as "stopped" by itself; combine it with
-  the service start/stop state.
-
-## Security notes
-
-- No private keys, NTCP2/SSU2 static keys, destinations, identities, router
-  hashes, file paths from configuration, or heap addresses are included.
-- Addresses are the local router's own public/tested transport endpoints.
-- Log text is bounded and control characters are flattened by `Log::Append`.
-  It may still contain operational details such as peer counts or file names
-  already chosen for logging; the UI must render it as plain text and must not
-  interpret it as HTML or a format string.
-- Status/log methods are read-only. The runtime administrative methods accept
-  only typed or closed-set values and validated bounded operands, take no
-  arbitrary path/URL or generic configuration, and require no additional
-  permission beyond the app process. They are serialized by the existing
-  `NativeCallGuard` and must run on the service worker.
-- A process claims exactly one native role (`Router`, `StorageBroker` or
-  `Su3Verifier`) before its first router-, document- or verifier-capable entry.
-  `startDaemon` and the SAF bridge require `Router`; `restrictSafStorageProcess`
-  claims `StorageBroker` and is irreversible; `initializeSu3Verifier` claims
-  `Su3Verifier`, installs the shared no-new-privs/TSYNC seccomp sandbox before
-  `InitCrypto(false)` and fails closed. Router-only JNI entries use
-  `AdmitProcessRole(..., Router)` with fixed false/null/zero refusals; only
-  claim/query, `getABICompiledWith`, SAF broker and isolated SU3 are closed
-  exemptions. A conflict returns the fixed token `process-role-conflict` and
-  never starts a second router.
-- The string boundary never passes a null `jchar*` to `NewString` for an empty
-  result, clears pending exceptions on `GetStringChars`/array failures, deletes
-  local references on every metadata-builder failure and returns its documented
-  null fallback. `buildTorrentMetadataTiered` carries optional `comment`/
-  `createdBy` byte arrays bounded to 1024/255 strict UTF-8 bytes, contiguous
-  `trackerTiers` matching `trackers`, web seeds and 16 KiB..64 MiB piece sizes,
-  records automatic creation date through `Torrent::CreateV1`, and admits only
-  Router/StorageBroker roles; `buildTorrentMetadata` is a legacy flat wrapper.
-- `stopDaemon` publishes a native cancellation token before any monitor; a start
-  that is inside the asset wait or between `Daemon.init` and `Daemon.start`
-  aborts and returns `start-canceled`. The Java start maps that to stopped with
-  at most one rollback stop. SAF payloads are detached on the stop path; the
-  bridge/payload destructors do not attach a thread or perform JNI after the
-  VM lifetime ends.
-
-## Validation status
-
-Static review and `git diff --check` were performed on the host. An earlier
-revision of `i2pd_android.cpp` passed a host `clang++ -std=c++23
--fsyntax-only` check and an object-file build; that result predates the current
-UTF-8-to-UTF-16, lifecycle and runtime-admin changes and is not current
-validation. The JNI symbol declarations were checked against the generated
-header, and the Android instrumentation source pins the preference set to the
-native closed set. No NDK/Gradle compile or device run has executed for this
-increment.
-
-A real Android NDK build, linking, on-device execution and JNI runtime checks
-are performed only in the manual Android CI/device lanes. The published 4.0.0
-final candidate recorded those lanes in
-[4.0.0 readiness](release/4.0.0-readiness.md); they do not validate post-tag
-changes or physical-device behavior.
-
-ANDROID-018 adds common daemon initialization rollback through
-`daemon/DaemonInit.h`. Phases register before acquisition; reverse cleanup joins
-context persistence, revokes storage with a failing writer, releases crypto and
-resets the stopped logger destination. Durable keys/configuration and sandbox
-effects are retained. Host ledger/log tests are prepared only; production
-callback failures, JNI linking and device restart remain pending manual CI.
-
-ANDROID-019 adds a Java owner executor across service recreation. All service
-worker submissions share a process FIFO; retirement queues mandatory old-owner
-native stop before new-owner commands and rejects stale submissions. Already
-accepted operations drain before the stop barrier, retaining their callback
-completion paths. Listener snapshots and notification posts are owner-fenced.
-The monitor protects only metadata/queue insertion, never JNI; NativeCallGuard
-still serializes native calls. JVM regression coverage is prepared, and full
-Android service recreation/device validation remains pending manual CI.
+Trace Java declarations, the checked-in header, C++ definitions,
+compiler-generated headers and exported libraries for each selected
+ABI. The [Java and DEX stages](android-java25.md#verification-stages)
+exercise different parts of that chain. Review `RouterStatusParserTest`,
+`LiveTrafficHistoryTest` and `test-android-daemon-lifecycle` together
+with Binder ownership, cancellation and process-death cases. Host
+fixtures leave actual Android lifecycle and provider behavior open.

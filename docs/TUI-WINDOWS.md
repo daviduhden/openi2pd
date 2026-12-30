@@ -10,10 +10,32 @@ Documents project documentation.
 
 # TUI on Windows
 
-For keyboard shortcuts, see the [terminal guide](user-guide/terminal-interface.md).
-The [4.2.0 release record](releases/4.2.0.md#release-evidence) identifies
-the Windows build. Interactive rendering and access between service
-and desktop accounts require [separate checks](#verification).
+For interactive use, start `i2pd-tui.exe` in an attached desktop
+console on the router host.
+For a router using the default Windows service directory, try the
+following from an authorized account.
+
+```powershell
+i2pd-tui.exe --service
+```
+
+For [one request and its exit code](user-guide/command-line.md), run
+`i2pd-tui.exe --service --query status --json` and check
+`$LASTEXITCODE` in PowerShell. This mode skips full-screen setup.
+It still requires access to the named pipe.
+
+Omit `--service` for a router using your personal data directory.
+Check `i2pd-tui.exe --help` for the options available in your build.
+For a fresh session with the default keyboard profile, add
+`--no-preferences --keymap default`. Press F1 for shortcuts, F2 for
+preferences and F10 to leave the client. The router continues running.
+
+See the [terminal guide](user-guide/tui/README.md) for all profiles
+and [endpoint selection](user-guide/tui/getting-started.md#choose-the-endpoint)
+for a custom configuration. The
+[4.2.0 release record](releases/4.2.0.md#release-evidence) identifies
+the Windows build for that release. Interactive rendering and access
+between service and desktop accounts require [separate checks](#verification).
 
 ## Design
 
@@ -37,11 +59,13 @@ service libraries.
 
 | Concern | Shared | Unix | Windows |
 |---|---|---|---|
-| Views, key handling, refresh loop | `tui/main.cpp` | — | — |
+| Views, navigation and refresh | `tui/main.cpp`, `tui/Navigation.h`, `tui/Presentation.h`, `tui/SnapshotChannel.h` | — | — |
+| Commands and editing | `tui/Commands.h`, `tui/Keymap.h`, `tui/LineEditor.h`, `tui/TerminalInput.h` | — | — |
+| Options and private settings | `tui/ConsoleOptions.h`, `tui/Preferences.h`, `tui/PreferenceStore.cpp` | user home | local application data |
 | Semantic terminal attributes | `tui/Theme.h` | ncursesw roles | Win32/VT attributes |
 | Wire format and limits | `libi2pd/TuiProtocol.h` | same | same |
 | Terminal setup/input/output | — | `tui/TerminalUnix.cpp` | `tui/TerminalWin32.cpp` |
-| UTF-8 unit/column policy | — | locale `mbrtowc`/`wcwidth` | `tui/TerminalText.h` |
+| UTF-8 decoding and display | `tui/TerminalText.h` | locale `wcwidth` | built-in width table |
 | Client transport | — | `tui/TuiClient.cpp` | `tui/TuiClientWin32.cpp` |
 | Transport plumbing | — | — | `tui/TuiWin32Ipc.cpp/.h` |
 | Snapshot collection and dispatch | `daemon/TuiServerCommon.cpp/.h` | same | same |
@@ -53,79 +77,72 @@ Windows TUI does not use Curses, PDCurses or an HTML/JavaScript console.
 
 ## Unix backend
 
-- `TerminalUnix.cpp` owns ncursesw initialisation, resize handling and input.
-- `tui/Theme.h` remains the only place that allocates colour pairs, with
-  8/16/256/direct-colour and monochrome fallbacks.
+- `TerminalUnix.cpp` owns ncursesw initialization, resize handling and input.
+- `tui/Theme.h` selects 8, 16, 256 or direct colors according to terminal
+  capabilities and available color pairs. Monochrome is also available.
 - `daemon/TuiServer.cpp` creates an `AF_UNIX` stream socket, normally
   `<datadir>/i2pd-tui.sock`, mode `0600`.
-- Linux checks `SO_PEERCRED`; OpenBSD/FreeBSD/NetBSD/macOS use `getpeereid()`.
-  A different effective UID is rejected.
-- The socket path is covered by the existing OpenBSD `unveil` rules with
-  `rwc`; no additional pledge promise is required.
+- The daemon checks `SO_PEERCRED` on Linux and `getpeereid()` on OpenBSD,
+  FreeBSD, NetBSD and macOS. It rejects a different effective UID.
+- The OpenBSD `unveil` rules cover the socket path with `rwc`.
 
 ## Windows backend
 
 ### Terminal
 
-`TerminalWin32.cpp` uses the Win32 console API and virtual-terminal (VT)
-sequences for the shared views. It enables VT processing on the output handle
-when the console supports it and uses wide-character console I/O for text.
-`main.cpp` keeps the same layout, key bindings and refresh cadence as the Unix
-build; only the terminal primitives differ.
+`TerminalWin32.cpp` requires console handles on standard input and output
+and virtual terminal (VT) processing on output. It enters the alternate
+screen, buffers cells and writes changed text with `WriteConsoleW`.
+Use `--watch-progress` for redirected progress output.
 
-Requirements:
+The client requests VT input and falls back to native console events.
+It disables Quick Edit while active. On normal exit it leaves the
+alternate screen and attempts to restore the saved console modes.
+It requests bracketed paste only with VT input. A terminal may still
+deliver pasted text as keystrokes, including Enter. Paste only trusted
+single-line values into suitable text fields.
 
-- Windows 10 or newer, or a terminal that provides VT processing.
-- A real console or a terminal emulator attached to the process; redirected
-  stdin/stdout is not a supported interactive TUI target.
-- A font with the glyphs used by the selected view. No bitmap or vector logo is
-  rendered in the terminal.
-
-The backend does not write raw ANSI sequences outside `TerminalWin32.cpp`, and
-does not assume truecolor. If extended colour is unavailable it falls back to
-the same 16/8/monochrome roles as the Unix theme.
+Mouse input is optional. Enable it with `--mouse` or `:mouse` and turn
+it off with `--no-mouse` or `:set nomouse`. The client accepts native
+mouse records and VT reports. Click to select, double-click to activate
+and use the vertical wheel to scroll. Confirm changes with the keyboard.
+See [keys, mouse and paste](user-guide/tui/terminal-compatibility.md)
+for limitations and alternatives.
 
 ### Text measurement
 
-`Terminal.h` defines `Put(text, limit)` as a **terminal-column** budget, not a
-byte budget. The Unix backend measures with `mbrtowc`/`wcwidth`; the Windows
-backend and the shared layout arithmetic both use `tui/TerminalText.h`, which
-owns one strict UTF-8 decoder and one width table. A combining mark counts
-zero columns and an East Asian wide or emoji code point two, so a Cyrillic or
-Chinese label occupies the same cells on both platforms. The decoder rejects
-overlong forms, encoded surrogates, values above U+10FFFF and truncated tails
-as one U+FFFD unit, which keeps the cursor advancing without forwarding a
-non-scalar to the console. Do not add a second width table in `main.cpp` or in
-the backend: a drift between layout and clipping tears the right-hand column.
-`tests/test-tui-terminal.cpp` pins the shared helper on every host.
+`Put(text, limit)` in `Terminal.h` measures the limit in terminal columns.
+The layout and both backends use `tui/TerminalText.h` to decode UTF-8
+and replace invalid input and unsafe controls for display. Unix consults
+the locale's character widths. Windows uses a built-in table for wide
+characters and combining marks. Fonts and console renderers may still
+disagree about the width of combined characters or emoji. Select a font
+with the glyphs you need. The `--ascii` option can help diagnose missing
+glyphs, but distinct names may then look alike.
 
 ### IPC transport
 
-The Windows transport is a **local named pipe**, not a TCP port and not a
-filesystem socket:
+The Windows transport uses a **local named pipe** with this name pattern.
 
 ```
 \\.\pipe\openi2pd-tui-<16 lowercase hex digits>
 ```
 
 Both `i2pd.exe` (server) and `i2pd-tui.exe` (client) derive the name from the
-same local endpoint: `[tui] socket` when set, otherwise
-`<datadir>/i2pd-tui.sock`. `tui/TuiWin32Ipc.cpp` normalises separators and
-ASCII case, hashes the normalised bytes with 64-bit FNV-1a and formats the
-16-digit suffix. The derivation is one-way: a caller-supplied
-`\\.\pipe\...` value is hashed, never opened verbatim, so `--socket` cannot
-select an arbitrary existing pipe. Only local pipe clients are accepted;
-remote SMB access is refused with `PIPE_REJECT_REMOTE_CLIENTS`.
+same logical endpoint. This is the `[tui]` socket when set, otherwise
+`<datadir>/i2pd-tui.sock`. `tui/TuiWin32Ipc.cpp` normalizes separators and
+ASCII case, hashes the normalized bytes with 64-bit FNV-1a and formats the
+16-digit suffix. A caller-supplied `\\.\pipe\...` value also goes through
+this conversion. Give `--socket` the configured endpoint. The resulting
+name is predictable. Access control comes from the pipe permissions.
 
 Request/response framing, escaping, version rejection and record limits are
-identical to Unix and are implemented in `libi2pd/TuiProtocol.h`. The Windows
-listener reuses `TuiServerCommon` for snapshot collection, so a platform bug
-cannot change the field set or parser bounds.
+shared with Unix through `libi2pd/TuiProtocol.h`. Both listeners use
+`TuiServerCommon` for snapshot collection.
 
 ### Authorization policy
 
-The Windows listener enforces the following; the concrete descriptor and
-handle flags live in `TuiServerWin32.cpp` and require review on a Windows host:
+The Windows listener in `TuiServerWin32.cpp` enforces these rules.
 
 1. **Explicit protected DACL.** The daemon reads its own process token and
    grants `FILE_ALL_ACCESS` only to that user SID, local `SYSTEM` and the
@@ -134,124 +151,72 @@ handle flags live in `TuiServerWin32.cpp` and require review on a Windows host:
    is never used.
 2. **No remote clients.** The pipe is created with
    `PIPE_REJECT_REMOTE_CLIENTS`.
-3. **First-instance ownership.** `FILE_FLAG_FIRST_PIPE_INSTANCE` makes
-   creation fail if another process already owns the name, preventing a
-   squatter from intercepting connections. The daemon re-creates only its own
-   single instance between clients.
-4. **No network endpoint.** The TUI never listens on a TCP port and never
-   exposes the protocol through I2P, a proxy or the HTTP admin console (which
-   has been removed).
-5. **Bounded I/O.** Request lines, response payloads, numeric arguments and
-   record counts are validated before allocation, exactly as on Unix. A stalled
-   client must not block the router's network threads.
-6. **No impersonation.** The server reads the pipe as itself; it does not call
-   `ImpersonateNamedPipeClient` or execute commands on behalf of the client.
-7. **Bounded lifetime.** The router owns the listening instance. If the TUI
-   exits or crashes, the listener remains available for a later client.
+3. **One local instance.** `FILE_FLAG_FIRST_PIPE_INSTANCE` makes creation
+   fail if another process already owns the name. A conflict at startup
+   prevents the listener from starting. If creation fails between clients,
+   the active listener retries with increasing delays.
+4. **Bounded I/O.** The server limits request sizes, response payloads
+   and time spent waiting for input and output. A connection lasts at
+   most 30 minutes or 4,096 requests. A long-running console can reconnect.
+5. **No impersonation.** The daemon handles requests under its own
+   account. It does not call `ImpersonateNamedPipeClient`.
 
-The client also verifies the server before sending a request: it reads the
-pipe server process image and requires `i2pd.exe`, then checks only the server
-token's user SID. That SID must be the TUI's own user SID or `LocalSystem`, or
-the server token must be a member of the built-in Administrators group. The
-client reads its own token only to obtain its user SID for comparison and does
-not authorize based on its own group membership. A different image or
-unauthorized server is refused. This is defence in depth against a
-same-machine process that wins the pipe name. Renaming the daemon executable
-requires updating this check.
+The client also checks the server before sending a request. It requires
+the server executable name `i2pd.exe`. The process must run as the
+client's user or `LocalSystem`, or pass the server token check for
+membership in the built-in Administrators group. That check uses the
+server's membership, even when the client is an administrator. A failed
+identity check prevents the connection.
 
-A same-account process is already inside the router's trust boundary: it can
-read the router keys and data directory. The pipe ACL is therefore a
-same-account boundary, not a defence against a compromised user account.
+The name check cannot establish which binary is running. Keep the
+router account, executable and data directory private. A compromised
+account may already have access to the router's keys and configuration.
 
 ### Service versus interactive TUI
 
-The user-mode default data directory follows the router: `i2pd.conf` next to
-the executable selects the executable directory; otherwise `%APPDATA%\i2pd`
-is used. `--service` uses `%PROGRAMDATA%\i2pd`. Use `--datadir` or the same
-configuration when the daemon and TUI run under different accounts.
+Run `i2pd.exe` as the service and `i2pd-tui.exe` in a desktop session.
+Use the daemon's account or an authorized administrative session.
+For example, the default pipe permissions for a service running as
+`LocalSystem` exclude an unrelated standard desktop account. Keep the
+pipe access list restricted. Do not register the client as a service.
 
-A Windows service has no interactive console. Keep the roles separate:
+In user mode, `i2pd.conf` next to the executable selects that directory.
+Otherwise the default is `%APPDATA%\i2pd`. The `--service` option selects
+`%PROGRAMDATA%\i2pd` as the initial directory. It grants no permissions.
+If the service uses a custom location, match it with `--datadir`,
+`--conf` or an explicit `--socket` endpoint.
 
-- Run `i2pd.exe` as the service (or interactively for a foreground test).
-- Start `i2pd-tui.exe` from the desktop session that is allowed by the pipe
-  DACL.
-- The TUI is **not** a service and must not be registered as one.
-- If the service runs under `LocalSystem` and the pipe DACL only grants
-  `LocalSystem`, an interactive user cannot connect. Either run the router
-  under the interactive account for local administration, grant the intended
-  administrative group explicitly in the service configuration, or use the
-  documented service account model. Do not broaden the DACL to `Everyone` as a
-  shortcut.
+The client keeps its own [private settings](user-guide/tui/customization.md#file-locations)
+under `%LOCALAPPDATA%` for the desktop account. Its file permissions
+are separate from the pipe permissions. It does not read `router.keys`.
 
-The same data-directory and configuration rules apply to both processes. The
-TUI does not read `router.keys`.
+Exiting the terminal leaves the router running. An authorized immediate
+shutdown request tells the host to leave its run loop. It can arrive
+while the desktop is idle. A successful request acknowledges the intent
+to stop. Check that the process exited or query the service before
+restarting it. A failed final write can still make shutdown unsuccessful.
+The tray menu handles its own graceful countdown. The runtime command
+for a supervised restart requires a compatible service manager.
+
+In service mode the [Windows control handler](https://learn.microsoft.com/en-us/windows/win32/services/service-control-handler-function)
+posts a request to the service thread. That thread drains the router and
+reports the final [service status](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-setservicestatus).
+An SCM stop, an internal health stop and an authorized immediate stop
+share this path. Windows does not need a tray window to run the service.
 
 ## Wire protocol and limits
 
-One request per line, ASCII. [TUI IPC](tui-ipc.md) is the canonical verb
-registry and parser-limit reference; the examples below are illustrative,
-not an exhaustive list.
+The [TUI IPC reference](tui-ipc.md#wire-protocol-version-1) defines
+the `I2PDTUI/1` requests, length-prefixed responses and parser limits
+for both platforms. A request line is limited to 4,096 bytes, a response
+header to 128 bytes and a payload to 256 KiB.
 
-```
-I2PDTUI/1 STATE
-I2PDTUI/1 PEERS [limit]
-I2PDTUI/1 CONNECTIONS [limit]
-I2PDTUI/1 TUNNELS
-I2PDTUI/1 NETDB
-I2PDTUI/1 NETDB-ROUTERS [limit]
-I2PDTUI/1 NETDB-LEASESETS [limit]
-I2PDTUI/1 DESTINATIONS
-I2PDTUI/1 SERVICES [limit]
-I2PDTUI/1 LOGS <after-sequence> [limit]
-I2PDTUI/1 ADMIN TRANSIT ON|OFF
-I2PDTUI/1 ADMIN LOGLEVEL none|critical|error|warn|info|debug
-I2PDTUI/1 ADMIN RESEED
-I2PDTUI/1 ADMIN SHUTDOWN GRACEFUL|IMMEDIATE|CANCEL
-I2PDTUI/1 ADMIN RELOAD TUNNELS
-I2PDTUI/1 ADMIN BANDWIDTH K|L|M|N|O|P|X
-I2PDTUI/1 ADMIN SHARE 0..100
-I2PDTUI/1 TORRENTS <tunnel-index> [limit]
-I2PDTUI/1 TORRENT-* ...
-I2PDTUI/1 PING
-I2PDTUI/1 QUIT
-```
-
-Responses use an explicit payload length:
-
-```
-I2PDTUI/1 OK <payload-length>\n<payload>
-I2PDTUI/1 ERR <error-code> <message-length>\n<message>
-```
-
-| Limit | Value |
-|---|---|
-| Request line | 4096 bytes |
-| Response payload | 256 KiB |
-| Field name | 64 bytes |
-| Peer/connection/netDb/tunnel/service/log/torrent records per request | 200 |
-| Address-book records per request | 200 |
-| Torrent file records per request | 1000 |
-| Torrent argument | 2048 bytes |
-| Tunnel service name | 64 bytes |
-| Address destination | 1024 bytes |
-| Managed tunnel profile record | 1024 bytes |
-| Subscription URL | 512 bytes |
-| Administrative log-level token | 16 bytes |
-| Response header line | 128 bytes |
-
-Router snapshots are read-only. Torrent actions are explicit protocol commands,
-are confirmed in the TUI and are mediated by the daemon's torrent service
-thread. `ADMIN` exposes a closed set of typed operations (transit, log level,
-reseed, shutdown/cancel, tunnel reload, bandwidth, share, bounded address-book
-and subscription edits, and typed tunnel/profile actions); the IPC thread
-submits them to a fixed daemon-owned queue and never mutates router, tunnel,
-NetDb or logger state itself. They are not persisted to the configuration
-file, accept no arbitrary/generic path, generic URL or generic option, and
-never execute a command on the IPC thread. Within this `ADMIN` set, the only
-URL operands are the bounded `http(s)` subscription URLs (at most 512 bytes);
-`16 bytes` applies only to the `ADMIN LOGLEVEL` token, while destinations,
-profile records and service names have the limits above. The Windows
-named-pipe DACL remains the authorization boundary for these operations.
+The client reads snapshots and can issue typed administrative and
+[torrent requests](torrent/ipc.md). The daemon dispatches these to the
+responsible service. Some [shortcuts](user-guide/tui/default-keybindings.md)
+act immediately. Others require a preview, confirmation or typed phrase.
+Review the current selection and the scope of the operation first.
+The pipe DACL controls access to both snapshots and administration.
 
 ## Build and install
 
@@ -266,7 +231,7 @@ sudo cmake --install build-output --prefix /usr
 ```
 
 `I2PD_BUILD_TUI=ON` is the default. On Unix, missing ncursesw is a
-configuration error while `I2PD_TUI_REQUIRED=ON` (the default); pass
+configuration error while `I2PD_TUI_REQUIRED=ON` (the default). Pass
 `-DI2PD_TUI_REQUIRED=OFF` or `-DI2PD_BUILD_TUI=OFF` to build without
 `i2pd-tui`. The router itself is unaffected.
 
@@ -287,9 +252,8 @@ No Curses package is required on Windows.
 ### Windows with MSVC
 
 Use CMake 3.24 or newer and Visual Studio 2022 17.5 (MSVC 19.35) or newer.
-Dependencies may come from vcpkg, a system prefix or a package manager; the
-native CI job uses the runner's vcpkg only to build dependencies, not to run
-the product:
+Dependencies may come from vcpkg, a system prefix or a package manager.
+The native CI job uses the runner's vcpkg to build dependencies.
 
 ```powershell
 cmake -S build -B build-msvc -G "Visual Studio 17 2022" -A x64 `
@@ -300,110 +264,101 @@ ctest --test-dir build-msvc -C Release --output-on-failure
 ```
 
 Torrents are enabled by default. `-DWITH_TORRENTS=OFF -DWITH_UPNP=OFF` remains
-valid for a reduced TUI/API smoke build; the full feature build needs
+valid for a reduced TUI/API smoke build. The full feature build needs
 Boost.JSON/URL and MiniUPnPc.
 
 ### Installation
 
-`cmake --install` installs `i2pd-tui` as:
+`cmake --install` uses these locations.
 
 - Unix: `${CMAKE_INSTALL_BINDIR}/i2pd-tui`
 - Windows: `${CMAKE_INSTALL_BINDIR}/i2pd-tui.exe`
 
 Runtime DLLs are supplied by the selected toolchain/package manager. The build
 does not download anything at install or run time. Configuration and data paths
-are unchanged (`i2pd.conf`, `tunnels.conf`, `i2pd-tui.sock` on Unix); the
-Windows pipe name is derived from the configured local endpoint, not stored in
-the configuration file.
+are unchanged (`i2pd.conf`, `tunnels.conf`, `i2pd-tui.sock` on Unix).
+Windows derives the pipe name from the configured local endpoint.
 
 ## Supported terminals
 
-- Windows Terminal, including the default Windows 11 console host.
-- Windows Console Host (`conhost.exe`) with VT processing enabled.
-- Visual Studio/VS Code integrated terminals and other terminals that expose a
-  conforming VT console.
-- Legacy consoles without VT support, or terminals that strip wide characters,
-  are not supported for the interactive TUI. The router can still run headless.
+Use Windows Terminal or Windows Console Host (`conhost.exe`) with VT
+processing enabled. Integrated terminals need to expose console handles
+and support VT output. A legacy console without VT support can still run
+the headless router.
 
-The TUI degrades colour, not layout: 16/8-colour and monochrome terminals keep
-selection, warning and error states distinguishable. Exact brand colours are
-not required or promised.
+Start at 80 columns by 24 rows or larger. Below 40 by 6 the console
+suspends prompts. Some forms need a larger window to show the full
+review. The Windows backend assumes 256 colors when VT output succeeds.
+It cannot detect a host limited to 16 colors. Try `--theme mono` or
+a nonempty `NO_COLOR` environment variable if text becomes hard to read.
+See [themes and layout](user-guide/tui/themes.md).
 
 ## Limitations
 
 - The Windows transport is local-only. There is no TCP, HTTP, WebSocket or
   browser UI for the TUI.
-- Cross-user access is intentionally not supported by default. A service that
-  runs as `LocalSystem` and a desktop TUI running as a standard user need an
-  explicit service-account/DACL decision.
-- The Windows backend assumes a 256-colour VT console after VT processing is
-  enabled; it does not independently distinguish a 16-colour-only VT host.
-- The console backend does not implement mouse input or a GUI file picker.
+- Only one client can hold the named pipe at a time. This includes
+  `--watch-progress`.
+- There is no graphical file picker. A file path submitted to the router
+  is subject to the daemon's path policy and account permissions.
 - Terminal resize, reconnect and long-running log streaming still need
   interactive validation on Windows.
 - The TUI does not read private keys, NTCP2/SSU2 static keys or ratchet state.
-- Status fields read by the TUI are not all atomic yet; ThreadSanitizer
-  validation remains pending. See [Security audit](security-audit.md).
-- No Windows firewall, AppContainer, restricted-token or Job Object boundary is
-  claimed for the TUI. That work belongs to the general IPC/privilege-
-  separation roadmap, not to the console client.
+- Treat snapshots as observations. State can change between refreshes.
+  Separate ThreadSanitizer validation remains pending.
+- The console makes no Windows firewall, AppContainer, restricted-token
+  or Job Object isolation claim.
 
 ## Troubleshooting
 
 | Symptom | Likely cause | Check |
 |---|---|---|
-| `Access is denied` when starting the TUI | Pipe DACL does not include the interactive account, or the router is a service under another account | Compare the router service account with the TUI user; review `TuiServerWin32.cpp` DACL construction |
+| `Access is denied` when starting the TUI | The account cannot open the pipe or inspect the server | Check the service identity and desktop account against the [authorization policy](#authorization-policy) |
+| Unexpected server image or token verification failure | A different process owns the pipe, the executable was renamed or the server identity cannot be verified | Stop using that endpoint and verify the installed daemon and account before reconnecting |
 | `The system cannot find the file specified` | Router not running, TUI pipe disabled, or data-directory scope differs | Start `i2pd.exe`, confirm `tui.enabled`, pass the same data directory/configuration |
-| `All pipe instances are busy` | A previous TUI instance or a stale client holds the only instance | Close the old TUI; verify the router listener is still alive |
-| Garbled box drawing or missing colours | Terminal lacks VT/wide-character support, or the font lacks glyphs | Use Windows Terminal or enable VT in the console; select a Unicode-capable font |
-| TUI redraws incorrectly after resize | Console resize event not handled by the terminal backend | Resize once more; record the terminal and Windows build for a bug report |
-| Router keeps running after the TUI exits | Expected: the TUI is a separate process | Close the console; the router is not signalled |
-| Works on Unix, fails on Windows | A Unix-only source was selected by the build | Inspect the `i2pd-tui` source list in `build-output`; Windows must use `TuiClientWin32.cpp`, `TerminalWin32.cpp` and `TuiWin32Ipc.cpp` |
+| `All pipe instances are busy` | Another interactive client or watcher holds the instance | Close that client and check the router listener |
+| Private settings unavailable | Profile storage, ownership or access list was rejected | Try `--no-preferences` and check [file permissions](user-guide/tui/customization.md#file-locations) |
+| Garbled text or missing colors | VT support, font coverage or palette differs from expectations | Use Windows Terminal with a Unicode font and try `--ascii --theme mono` |
+| Alt shortcuts insert text | The keyboard layout uses AltGr | In Emacs use Esc followed by the letter |
+| TUI redraws incorrectly after resize | Window dimensions or glyph widths changed | Enlarge the window and record the terminal and Windows build for a report |
+| Router keeps running after the TUI exits | The client is a separate process | Use an explicit [router shutdown action](user-guide/tui/default-keybindings.md) only if you intend to stop routing |
+
+For input, recovery and reporting advice, see
+[troubleshooting](user-guide/tui/troubleshooting.md).
 
 ## Verification
 
-Static checks for this integration (not a runtime claim):
+The following checks are **pending validation** for the current client.
+Confirm the revision, toolchain and actual test results in manual CI.
 
-```sh
-git diff --check
-yamllint -f parsable .github/workflows/build-windows.yml
-actionlint .github/workflows/build-windows.yml
-```
+| Area | Test coverage to review |
+|---|---|
+| Rendering and key handling | `test-tui-terminal`, `test-tui-line-editor`, `test-tui-workspace`, `test-tui-navigation` |
+| Private files and background updates | `test-tui-preference-store`, `test-tui-snapshot-channel` |
+| Framing, endpoint naming and Win32 primitives | `test-tui-protocol`, `test-tui-pipe-name`, `test-tui-win32-pipe` |
+| Client on a pseudoconsole with a nonexistent endpoint | `test-tui-pty` when the client is built. Windows hosts without ConPTY skip this case. |
 
-Tests registered with CTest:
+Use an isolated Windows profile and temporary router data for interactive
+review. Keep private data out of screenshots and reports.
 
-- `test-tui-protocol` — portable framing, request/response parsing, version and
-  numeric bounds, field escaping, exact-limit acceptance and one-byte-over
-  rejection.
-- `test-tui-terminal` — portable checks for the shared `Terminal.h` key
-  constants, attribute bits and colour-pair packing. It does not initialise
-  ncurses or a Win32 console.
-- `test-tui-pipe-name` — portable test of the product
-  `NormalizeWin32Endpoint()`/`MakeWin32PipeName()` helpers: separator and case
-  normalisation, stable hashing, bounded names and refusal to use a caller
-  supplied full pipe path verbatim.
-- `test-tui-win32-pipe` — Windows-only; validates the SDK named-pipe/DACL
-  primitives and a local byte-mode round trip. It does **not** validate console
-  rendering, service accounts or kernel ACL enforcement across users.
+1. Review MSVC and MSYS2/Clang64 builds. Check the installed client and
+   its options. Record skipped tests separately.
+2. With the local listener enabled, inspect the pipe DACL. Check both a
+   foreground router and a service. Confirm an authorized account can
+   connect and that an unrelated standard user and a remote client cannot.
+3. Use Windows Terminal and VT-capable Console Host. Exercise the default,
+   Vi and Emacs profiles, all views, F1, the command catalog in Help,
+   preferences and live settings. Cancel a change during review.
+4. Inspect English, Spanish, Russian and Simplified Chinese text, wide
+   and combined characters, keyboard layouts, selection, monochrome and
+   high contrast. Resize during editing and through the minimum size.
+   In Help and transfer details, try End, Down and Page Down below
+   40 by 6. Restore the window and inspect the final page.
+5. Compare native and VT input where available. Check mouse toggling,
+   paste handling with harmless sample text, privacy and recovery.
+6. Observe log streaming, an occupied pipe and reconnection after a
+   service restart. Exit with F10. Check that the router stays up and
+   that cursor, screen and console modes recover after exit and errors.
 
-Runtime checks still required on a Windows host:
-
-1. Build `i2pd` and `i2pd-tui` with MSVC and with MSYS2/Clang64.
-2. Start the router with a temporary data directory and `tui.enabled = true`.
-3. Confirm the named pipe exists and its DACL grants only the intended
-   account/group (`AccessChk` or `Get-Acl` on the pipe, where available).
-4. Start `i2pd-tui.exe --datadir <dir>` in Windows Terminal and in conhost;
-   check Status, Peers, Connections, Tunnels, NetDb directories, Destinations,
-   Services, Logs, Config and Torrent views.
-5. Resize the console, use `n` in NetDb, `/` and `L` in Logs, confirm the
-   transit toggle with `t`, disconnect/reconnect and quit with `q`; confirm the
-   router remains running.
-6. Attempt a connection from a second user account and from a remote machine;
-   expect rejection.
-7. Send malformed and overlong requests; expect an error frame and a closed
-   connection, not a router crash.
-8. Run the MSVC and MSYS2 jobs from the workflow manually and record the
-   result; no workflow was triggered for this change.
-
-Until those checks are recorded, Windows console rendering, pipe ACLs and
-service/interactive behavior are **pending validation**.
+An SDK pipe round trip cannot establish access across accounts. A
+ConPTY session alone cannot establish readability in each console host.

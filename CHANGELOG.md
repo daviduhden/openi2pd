@@ -9,6 +9,50 @@ openi2pd: Changelog.
 
 ## Unreleased
 
+- Start destinations whose streaming listeners were registered before
+  startup, so LeaseSet publication and per-port listeners become active.
+- Accept a valid final address-book origin line without a trailing newline
+  instead of disabling name resolution.
+- Bind direct-garlic netDb lookups and search replies to the authenticated
+  outer peer, restore non-floodfill go-away RouterInfo replies, and keep
+  hidden and own-key stores excluded.
+- Handle CSPRNG failures in SSU2 retry, peer-test and hole-punch paths and in
+  tunnel tests without aborting unrelated received packets.
+- Reject fields belonging to another administrative verb in TUI receipts;
+  keep Android autostart usable during configuration loading or failure.
+- Enforce one 32-part PGP/MIME tree limit including the signature leaf.
+- Pin the Windows data directory for direct private reads, reject `..` in
+  worker log paths and account for missing tracker datagram receivers.
+- Include hidden files except `.git` in experimental Unix port archives and
+  register the new TUI and worker shell checks in CI inventories.
+- Save explicit plain mail drafts in a private Unix directory with
+  `--drafts`. Restoring a saved copy requires a delivery check before
+  another submission.
+- Keep unreadable tunnel identities intact. A disabled BitTorrent
+  service no longer needs to open a destination or RPC listener.
+- Honor authorized stop requests in the Windows desktop and service
+  loops. Keep desktop notifications independent of diagnostic text.
+  The desktop and installer include translated labels.
+- Keep shared transport keys read-only during simultaneous handshakes
+  and clear temporary provider output on early returns.
+- Apply IRC capability and roster changes to the intended connection.
+  Ignore replies that began before the client finished its request.
+- Extend optional native hardening and provide a separate LeakSanitizer
+  build for supported Unix development systems.
+
+- Apply the tunnel reload limits at startup. Check the main file and
+  all `.conf` fragments before use and recover readable sections from
+  the same input after a startup syntax error. Review the
+  [tunnel limits](docs/user-guide/tunnels.md) before upgrading.
+- Reject malformed or incomplete RouterInfo snapshots. Limit firewall
+  output to selected published endpoints and report invalid inputs by
+  position. Inspect the [address policy](docs/tools/routerinfo.md)
+  before using saved output.
+- Add opt-in source builds for FreeBSD, NetBSD and macOS. Their
+  [service templates](docs/service-management.md#experimental-unix-services)
+  remain outside installation. FreeBSD can delegate two storage roles
+  to Capsicum workers. Native platform testing is pending.
+
 - Hold the router directory lock during initialization, cleanup and
   final writes in both daemon and embedded use. Report configuration
   failures to embedding hosts and support argument slices in Go.
@@ -23,6 +67,14 @@ openi2pd: Changelog.
   numeric version bounds with the Java bridge.
 - Preview legacy I2PSnark topics in the terminal and Android app. Rank new
   pieces by rarity within the selected file priority.
+- Preserve later Streaming packets while waiting for missing data, bound
+  receive windows and retire superseded acknowledgment timers. Stopping a
+  subscription leaves other clients' destination requests active.
+- Keep blinded lookups on the original UTC date across retries. Reject
+  replies after a destination restart or a change to the required grant.
+- Distinguish an empty router cache from an incomplete directory scan.
+  Protect existing peer profiles and address book bindings after failed
+  storage reads. Restore address book metadata and entries together.
 
 ## 4.2.0 — 2026-12-27
 

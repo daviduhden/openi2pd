@@ -26,9 +26,9 @@ The [4.2.0 release record](../releases/4.2.0.md#release-evidence) covers
 the mixed exchanges tested on `083c2f235`. The [version table](versions.md)
 distinguishes product versions from network and worker protocols.
 
-The separate [upstream i2pd review](../upstream-sync.md) covers
-`PurpleI2P/i2pd` on the `openssl` branch through
-`a45a00000d22be160018bb94393f0770a806f09c`.
+The [upstream review](../upstream-sync.md) identifies the last examined
+commit on the `openssl` branch of `PurpleI2P/i2pd` and the disposition
+of each later change in the comparison.
 Use the [I2P specifications](../protocols/README.md) to interpret message
 formats and [known differences](known-differences.md) to identify local
 policy choices.

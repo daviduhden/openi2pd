@@ -116,14 +116,12 @@ router identity. Verify provider support before upgrading.
 Check the [compatibility matrix](../packaging/COMPATIBILITY.md) for
 individual package and service validation limits.
 
-macOS, FreeBSD and Solaris are **not supported** by the CMake entry point,
-which rejects them before configuring targets. Use upstream i2pd for those
-platforms; do not treat upstream packages as openi2pd binaries. In particular,
-the Linux-only `daviduhden/homebrew-openi2pd` tap is not supported on macOS;
-the Homebrew core `i2pd` formula on macOS is upstream PurpleI2P i2pd. The
-blocked portability, service and sandbox prerequisites are recorded in
-[FreeBSD status](../packaging/FREEBSD.md) and
-[macOS status](../packaging/MACOS.md); no recipe or support claim exists.
+macOS, FreeBSD, NetBSD and Solaris are **not supported** release platforms.
+The [experimental source builds](../development/README.md#experimental-unix-ports)
+cover the first three systems. The `daviduhden/homebrew-openi2pd` tap is
+Linux-only. On macOS the Homebrew core `i2pd` formula installs PurpleI2P
+i2pd. Read the [FreeBSD](../packaging/FREEBSD.md), [NetBSD](../packaging/NETBSD.md) and
+[macOS](../packaging/MACOS.md) notes for service and isolation limits.
 
 ## Building from source
 

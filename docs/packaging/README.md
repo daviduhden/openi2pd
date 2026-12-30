@@ -31,22 +31,69 @@ CMake installs the public guides, artwork and legal notices through the
 `Documentation` component. Use its staged output when splitting packages.
 Copying the source tree bypasses the file filters and may include internal
 records. Keep the source archive intact for contributors who need to
-reproduce repository checks. The `Runtime`, `Tui` and `Tools` components
+reproduce repository checks. The `Runtime`, `Tui`, `Mail`, `Irc` and `Tools` components
 install the manual pages for their own binaries even when
 `I2PD_INSTALL_DOCS=OFF`.
+
+## Optional Unix clients
+
+The development tree can build [terminal mail](../user-guide/mail/terminal.md)
+and [IRC](../user-guide/irc/README.md) independently. Each requires wide
+ncurses. Choose a source revision that includes the clients and their
+manuals. The 4.2.0 release packages do not establish availability.
+
+| Selection | Mail | IRC | Optional private messaging for IRC |
+|---|---|---|---|
+| CMake | `I2PD_BUILD_MAIL=ON`, component `Mail` | `I2PD_BUILD_IRC=ON`, component `Irc` | `I2PD_WITH_OTR=ON` |
+| [Debian, Devuan, Ubuntu](DEBIAN.md#optional-build-profiles) | `pkg.i2pd.mail` | `pkg.i2pd.irc` | Add `pkg.i2pd.otr` |
+| [RPM](FEDORA.md#optional-client-builds) | `--with mail` | `--with irc` | Add `--with otr` |
+| [Nix](NIX.md) | `withMail = true;` | `withIrc = true;` | Add `withOtr = true;` |
+| [Guix](GUIX.md) | `#:mail? #t` | `#:irc? #t` | Add `#:otr? #t` |
+
+These settings default to off. Package builds that select clients use
+`I2PD_APPLICATIONS_REQUIRED=ON` so a missing executable or requested
+provider fails configuration. OTR needs dynamic linking and system
+`libotr` 4.1.1 or later in the 4.x series plus `libgcrypt`. Only IRC
+uses the provider. Keep these interactive programs out of daemon units
+and worker roles. See [running as a login user](../service-management.md#interactive-applications).
+
+For [OpenPGP mail](../user-guide/mail/openpgp.md) enable
+`I2PD_WITH_OPENPGP=ON` with Mail. Debian's `pkg.i2pd.mail` and
+`pkg.i2pd.openpgp` profiles together select `i2pd-mail-openpgp`
+on amd64 or arm64. The plain and protected packages install the
+same executable and conflict. Verify the GPGME security revision,
+the engine package and the generated runtime dependencies against
+the [Debian requirements](DEBIAN.md#optional-build-profiles).
+Other rows in the table describe plain mail.
+
+For IRC, RPM, Nix and Guix check the [CMake compilation database](https://cmake.org/cmake/help/latest/variable/CMAKE_EXPORT_COMPILE_COMMANDS.html)
+for the `I2PD_HAVE_OTR=1` definition. It must match the requested
+provider even when an older source silently ignores a CMake switch.
+This checks the compiler options. Review the installed dependencies
+and test a private conversation separately.
+
+Before distributing a build, check the selected executables and section 1
+manuals in the package file lists. Check that the router and mail package
+dependencies exclude `libotr`. Verify the default build and each client
+alone, both together, IRC with the provider and a rejected provider
+request without IRC. Keep personal profiles and messages out of package
+archives, installation tests and reports.
 
 ## Preserved identifiers and paths
 
 Packaging preserves the established technical identities so existing
 installations remain upgrade-compatible. The product name `openi2pd` remains
 visible in documentation, desktop integration and branding assets.
+The Unix paths below are the packaged Linux defaults unless a row
+names another platform. Check the installed service arguments before
+moving state or changing account permissions.
 
 | Kind | Preserved identifier |
 |---|---|
-| Binaries | `i2pd`, `i2pd-tui`, the native tools and `i2pdctl` |
+| Binaries | `i2pd`, `i2pd-tui`, the native tools and, where packaged, `i2pdctl`. The Windows installer and ZIP omit `i2pdctl`. |
 | Packages | `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux`, `i2pd-doc` (RPM); `openi2pd` names with distribution conflicts/provides on Arch/Artix; see individual pages |
 | Service | `i2pd.service` and manager-specific `i2pd` service names |
-| Account | `i2pd` user and group |
+| Account | Linux system services generally use `i2pd:i2pd`. The OpenBSD port uses `_i2pd`. Linux Homebrew runs under the login user. Windows uses the desktop user or a separately configured service account. |
 | Configuration | `/etc/i2pd` (`i2pd.conf`, `tunnels.conf`, `tunnels.conf.d`, `subscriptions.txt`) |
 | State | `/var/lib/i2pd` (Linux), `/var/i2pd` (OpenBSD) |
 | Runtime | `/run/i2pd` |
@@ -83,7 +130,7 @@ never include them in logs, reports or package payloads.
 | Local templates | [Gentoo](GENTOO.md), [Nix and NixOS](NIX.md), [GNU Guix](GUIX.md) | Local packaging and service definitions pending platform testing |
 | OpenBSD | [Validation](../security/openbsd-validation.md), [installation](../user-guide/install.md) | Port template and rc.d integration |
 | Windows | [ZIP and installer](WINDOWS.md) | Staging tools, runtime libraries, offline help and upgrade checklist |
-| Unsupported targets | [FreeBSD](FREEBSD.md), [macOS](MACOS.md) | Portability requirements and build restrictions |
+| Experimental source ports | [FreeBSD](FREEBSD.md), [NetBSD](NETBSD.md), [macOS](MACOS.md) | Build restrictions and service templates for development. No release packages. |
 | Static musl and containers | [Reproducibility](REPRODUCIBILITY.md) | Build inputs and evidence for comparing packages |
 | System integration | [Init systems](INIT-SYSTEMS.md), [AppArmor](APPARMOR.md), [SELinux](SELINUX.md) | Service selection and confinement limits |
 
@@ -125,8 +172,8 @@ never include them in logs, reports or package payloads.
 - `build/win_installer.iss`, `build/build_mingw.cmd`,
   `build/windows-runtime.sh` and `build/windows-manual/` implement the
   Windows installer/ZIP/CHM/runtime-licence contract documented in
-  [Windows packaging](WINDOWS.md); no FreeBSD or macOS recipe exists and
-  the CMake platform gate rejects both platforms.
+  [Windows packaging](WINDOWS.md). The [experimental Unix ports](../development/README.md#experimental-unix-ports)
+  have no distribution package.
 - `contrib/{systemd,openrc,runit,s6,s6-rc,dinit,sysvinit,shepherd,upstart}/`,
   `contrib/i2pd.service`, `contrib/systemd/`, `contrib/openrc/README.md`,
   `contrib/runit/README.md`, `contrib/s6/README.md`,
@@ -145,14 +192,14 @@ never include them in logs, reports or package payloads.
   validates before atomic writes and never commits, tags or publishes.
 - `scripts/packaging/check-packaging-inventory.pl` performs read-only
   structural checks of Debian, RPM, Homebrew, OpenBSD, Arch/Artix,
-  AppArmor, Gentoo, Nix/NixOS, GNU Guix, Windows/FreeBSD/macOS design docs
-  and documentation metadata; `packaging.yml` runs it against the real
+  AppArmor, Gentoo, Nix/NixOS, GNU Guix, Windows and experimental port
+  documentation. `packaging.yml` runs it against the real
   tree and `validation.yml` runs its `packaging-inventory.t` mutation
   suite. It also rejects Python, GNU make, hidden downloads, fabricated
   hashes, Manifests, distinfo and lockfiles in the new templates.
-- `contrib/ci/` helpers have executable modes and are invoked through `bash`
-  where required; their evidence directories are chowned to the runner after
-  container execution before finalization.
+- Container jobs return ownership of evidence directories to the runner
+  before finalization. The port jobs invoke `contrib/ci/unix-port-test.sh`
+  through `sh` as an unprivileged user in a separate build directory.
 
 ## Checkers and validation workflows
 
@@ -161,6 +208,9 @@ Compile-free contracts that must stay synchronized with these files:
 - `tests/check-packaging.cmake` — packaging paths, manifests, maintainer
   script phases, AppArmor rules, OpenBSD PLIST/sample mirrors, RPM/Homebrew,
   Arch/Artix metadata/helper and public documentation filters.
+- `tests/check-unix-services.cmake` compares the experimental rc.d and
+  launchd definitions with the daemon options. It does not install or
+  start a service.
 - `scripts/packaging/check-packaging-inventory.pl` and
   `tools/tests/packaging-inventory.t` — structured inventory, RPM/Homebrew/
   Arch/Artix, AppArmor and documentation-link validation with mutation tests;
@@ -202,6 +252,7 @@ only and never publish packages, repositories, bottles or images. See
 - [GNU Guix templates](GUIX.md)
 - [Windows packaging contract](WINDOWS.md)
 - [FreeBSD portability status](FREEBSD.md)
+- [NetBSD portability status](NETBSD.md)
 - [macOS portability status](MACOS.md)
 - [Reproducibility and reproducible builds](REPRODUCIBILITY.md)
 - [Init systems](INIT-SYSTEMS.md)

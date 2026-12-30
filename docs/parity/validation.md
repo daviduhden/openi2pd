@@ -17,5 +17,10 @@ The other mixed observations require separate supervision and setup.
 | VALIDATION-0427 | TEST-0427 `test-torrents-requests` | Confirm priority before rarity and exhaustion after three leases. Separately measure allocations and selection time against the baseline under matched loads. |
 | VALIDATION-0428 | TEST-0428 test-su3-bounds and test-transports-prestart-send | A failed family scan must prevent startup with named families. Verify cold start and disabled restart. |
 | VALIDATION-0429 | TEST-0429 tunnelpool reuse, SAM stream and I2CP session lifecycle | Check both path orders, conflicting subsessions and valid retries. |
+| VALIDATION-0435 | TEST-0435 Go lock and embedded lifecycle fixtures plus Linux floor plan cgo link | Require both GCC and Clang PIE links, C_RunPeerTest, per-case JSON verdicts and no secret or missing router.info in logs. |
+| VALIDATION-0436 | TEST-0436 daemon-recovery.pl and router static-key fixture | Observe contested startup, failed lock rollback, retained ownership through drain and clean reacquisition without damaging existing state. |
+| VALIDATION-0437 | TEST-0437 test-ssu2-proxy-lifecycle and test-ssu2-socket-lifecycle | Require both lifecycle fixtures, RouterInfo refresh, controlled proxy refusal, dual-stack handling and no direct packets after disconnect. |
+| VALIDATION-0438 | TEST-0438 test-netdb-dsrm-correlation, test-netdb-clove-origin and garlic fixtures | Check referral permissions, recipient garlic envelope selection and direct-garlic sender binding in an isolated topology with and without tunnels. |
 
-See the [campaign matrix](../ci/VALIDATION-MATRIX.md) for wider dependencies.
+See the [campaign matrix](../ci/VALIDATION-MATRIX.md) for wider dependencies and
+the [pending rows](../ci/PENDING-VALIDATIONS.md) for current cases.

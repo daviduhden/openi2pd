@@ -13,7 +13,10 @@ AppArmor/systemd defaults, debug-symbol naming and repository limits.
 Ubuntu uses the common Debian source package in [`debian/`](https://github.com/daviduhden/openi2pd/tree/main/debian);
 there is no `ubuntu/` overlay. The package names, split, binary names,
 configuration and state paths are the same as in
-[Debian packages](DEBIAN.md): `i2pd` plus the separate `i2pd-tui` package.
+[Debian packages](DEBIAN.md). The default build produces `i2pd` and a
+separate `i2pd-tui` package. Development sources also support
+[optional build profiles](DEBIAN.md#optional-build-profiles) for Mail and
+IRC. Verify the selected build dependencies in your Ubuntu release.
 
 Use local packages built for your Ubuntu release. The project does not
 operate a PPA or apt repository. Earlier container tests covered package

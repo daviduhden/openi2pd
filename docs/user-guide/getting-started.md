@@ -47,7 +47,7 @@ Run the console as the service account only if you administer that account.
 
 Enabling the OpenBSD service also starts it at boot. Use `doas rcctl disable i2pd`
 to undo that choice. For other managers, see [service management](../service-management.md).
-See the platform limits for [FreeBSD](../packaging/FREEBSD.md) and
+See the platform limits for [FreeBSD](../packaging/FREEBSD.md), [NetBSD](../packaging/NETBSD.md) and
 [macOS](../packaging/MACOS.md) before choosing a system.
 
 On Windows, start `i2pd.exe` interactively and launch `i2pd-tui.exe` under the

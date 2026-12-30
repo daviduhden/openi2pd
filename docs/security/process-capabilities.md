@@ -46,22 +46,30 @@ is granted. Cgroup v2/cgroup.kill and real D-state coverage remain pending.
 
 ## Current implementation
 
+Use this table to identify the process that owns a resource. The rows
+describe the source tree. Runtime evidence for the current policies
+is pending. Enabling one worker leaves unrelated operations in the
+core. In particular, a service account with access to the data
+directory remains inside the trust boundary.
+
 | Process | OpenBSD pledge/unveil | Linux | Windows |
 |---|---|---|---|
-| Router core | Existing broad policy (`stdio rpath wpath cpath fattr inet dns unix flock`, optional `mcast`; `/dev/log` `w` only when the core owns syslog). When `privsep.log` or `privsep.reseedverifier` is active, `proc` is retained for bounded reaping/signalling of that owned child (supervisor or verifier); `exec` is absent | No seccomp/Landlock; normal process. With `privsep.artifacts`, netDb/profile/destination-key, tag and address-book writes go to the data-storage worker; the core keeps its direct write capability for the read path and remaining artifacts | Normal process |
-| Log worker | `OpenBSDSandbox` policy: direct file `unveil(/etc/localtime,r)` + `unveil(logfile,rwc)` + `pledge("stdio unix rpath wpath cpath fattr")`; pre-opened descriptor `pledge("stdio unix rpath")` with no log path rule; syslog `unveil(/dev/log,w)` + `pledge("stdio unix")`. Foreground/stdout is rejected because worker stdio is `/dev/null`; `privsep.log` requires file or syslog. The worker is spawned before the parent runtime sandbox | `LinuxSandbox`: no-new-privs and capability teardown happen in the spawn child before `execve`; Landlock restricts writes to the configured log file and reads to that file plus optional `/etc/localtime` (never keys, configuration or data paths) with no `EXECUTE` or parent-directory reuse; Landlock is required and fails closed if unavailable; seccomp AF_INET/AF_INET6 deny (AF_UNIX kept for syslog) is installed **before** the configuration frame and the filesystem domain is installed before any `LogRecord` is accepted | Low-privilege AppContainer (no `internetClient`) with an append-only log handle delegated after authenticated pipe binding. Pending runtime checks |
-| Supervisor (on-demand storage broker disabled) | The supervisor is a separate process owning one active and one reserve log worker created before its `pledge("stdio proc")`: no `exec`, `error`, `unix`, path read/write, descriptor reception or network. It promotes the reserve without executing. The on-demand storage broker is disabled because it required `exec`; isolated torrent storage consumes preconfigured channels only | `ApplyLinuxSupervisorSandbox`: no-new-privs and capability/bounding-set drop only. It deliberately installs no Landlock/seccomp/netns domain because those are inherited and cannot be relaxed for exec'ed storage/network children; each child applies its full role policy | Named pipes and Job Objects for supervised log and fixed-file workers |
+| Router core | Default runtime promises include `stdio rpath wpath cpath fattr inet dns unix flock recvfd`, plus `mcast` with UPnP. The core grants `/dev/log` `w` only when it owns syslog. An owned log supervisor or reseed verifier also requires `proc` for bounded reaping and signaling. No `exec`. | No seccomp/Landlock. With `privsep.artifacts`, netDb/profile/destination-key, tag and address-book writes go to the data-storage worker. The core keeps its direct write capability. | Normal process |
+| Log worker | Locks unveil and pledges `stdio`. Writes through validated descriptors or `sendsyslog(2)`. No `unix`, `recvfd` or path promises after configuration. | Before configuration, seccomp allows only local socket creation. A file sink then denies all new sockets. Syslog keeps `AF_UNIX`. Required Landlock allows no new file writes and permits only the optional `/etc/localtime` read. | Low-privilege AppContainer without `internetClient`. The parent delegates an append handle after authenticating the pipe. |
+| Log supervisor | Configures one active and one reserve worker before `pledge("stdio proc")`. Promotion uses the existing channel. | `ApplyLinuxSupervisorSandbox` drops capabilities, sets no-new-privileges and restricts new sockets to `AF_UNIX`. Retains fork, exec and pidfd operations. No Landlock domain here. | Named pipes and Job Objects for supervised log and fixed-file workers. |
 | Network worker | `OpenBSDSandbox` policy builder: `stdio unix inet`, optional `dns`/`recvfd`/`route` (+ `mcast` only with UPnP), no `wpath/cpath/fattr`; backend migration pending | Optional direct SSU2 datagrams and NTCP2 TCP relays under Landlock/seccomp allowlists (`privsep.network`, `privsep.ntcp2`). Other sockets and transports remain in the core | AppContainer with `internetClient` + `privateNetworkClientServer`, no delegated write root and no persistent-write ACL; backend not migrated |
-| Storage workers | Router-storage reads and writes the four fixed router files (v7 read family on Unix); the data-storage worker owns `netDb/r*/routerInfo-<b64>.dat`, `peerProfiles/p*/profile-<b64>.txt`, `destinations/<b32>.<type>.dat` and the fixed `i2pcontrol.passwd` credential leaf. Both use `OpenBSDSandbox`: `stdio rpath wpath cpath` (plus `unix`/`recvfd` only for the non-preopened path), unveiling only the delegated root; no `inet/dns`; torrent storage uses one preconfigured channel per reservation | Same roles under `LinuxSandbox`: capabilities are emptied in the spawn child; seccomp denies `socket`/`socketpair` **and** `connect`/`bind`/`listen`/`accept*`/`sendto`/`execve*`/`fork`/`clone`, installed before the configure frame; Landlock limits reads and writes to the delegated root and denies `EXECUTE`; an empty network namespace is attempted pre-exec when the core has `CAP_SYS_ADMIN` (best-effort; seccomp is the mandatory boundary); cgroup-v2 limits remain unwired | Low-privilege AppContainer (no `internetClient`) with no persistent directory ACL grant: the parent pins the file or root and delegates parent-backed per-operation handles after authentication (fixed-file staging, read and mapping handles). Protected pipe DACL; Job Object/mitigations. Fixed router writes only, with final replacement in the parent; `GrantAppContainerPath` is a standalone test helper with no production caller |
+| Storage workers | Router storage reads and writes four fixed files. Data storage handles selected netDb, profile, destination and credential files. Torrent storage uses one channel per reservation. All three inherit the channel and root, unveil the verified directory and pledge `stdio rpath wpath cpath`. | Seccomp denies new sockets, connection setup and process creation before configuration. Landlock confines file reads and writes to the delegated root and denies execution. The launcher attempts an empty network namespace when privileged. Cgroup limits remain unwired. | Low-privilege AppContainer without `internetClient` or a persistent directory ACL grant. The parent delegates handles for fixed router files after authentication and performs final replacement. `GrantAppContainerPath` has no production caller. |
 | Crypto worker | `OpenBSDSandbox` policy builder: `stdio unix`, no network/path write; key handles and backend pending | Optional `privsep.routersigner` for pre-provisioned RouterInfo signing and, with SSU2 enabled, relay and peer test control signatures; it requires delegated router storage and the v7 router read capability; optional `privsep.reseedverifier` verifies signed reseed bundles. The core retains general filesystem access | Supervised LPAC reseed-verifier worker is wired (`privsep.reseedverifier`); router-signer and other crypto role backends remain pending |
 | TUI | Separate client; local UNIX socket 0600 | Same | Win32 console over a local named pipe |
 
-The supervisor is spawned while the core is unpledged. Its active and reserve
-log workers are created and configured before it applies `pledge("stdio
-proc")`; the reserve is promoted without executing a new image. The core then
-installs a first pledge with `unveil` and drops to runtime; `proc` is retained
-only while `privsep.log` or `privsep.reseedverifier` is active so the core can
-reap/signal its owned supervisor or verifier child. No phase contains `exec`
+The OpenBSD supervisor starts while the core is unpledged. It configures
+both log workers before applying `pledge("stdio proc")` and promotes its
+reserve without executing a new image. The core installs a first pledge
+with `unveil` and drops to runtime. It retains `proc` while `privsep.log`
+or `privsep.reseedverifier` is active to signal and reap its child.
+The [`proc` promise](https://man.openbsd.org/pledge.2) also permits
+`fork`. The process-local `ForbidProcessCreation()` gate blocks later
+launches through the project's spawn helpers. No phase contains `exec`
 or `error`, and no worker relies on pledge or unveil state surviving `execve`.
 The on-demand storage broker is disabled because it required fork/exec after
 its sandbox. Use the bounded pre-pledge
@@ -69,10 +77,11 @@ its sandbox. Use the bounded pre-pledge
 A dead supervisor is not replaced by the core when the runtime sandbox is
 active.
 
-The core no longer unveils a log file or `/dev/log` when the log worker owns
-the sink. The log worker installs its own `/dev/log` rule before pledge; this
-does not depend on the core's unveil state. Workers refuse to run with effective
-UID 0; the packaged service is expected to run as `_i2pd`.
+When an OpenBSD worker owns logging, the core omits the dedicated
+log file and `/dev/log` rules. An existing grant on an ancestor such
+as the data directory can still cover the file. The worker uses
+`sendsyslog(2)` for syslog. Workers reject effective UID 0. The
+OpenBSD port runs the service under `_i2pd`.
 
 `privsep/OpenBSDSandbox.{h,cpp}` contains per-role policy construction and
 runtime application. `BuildOpenBSDPolicy` is used by the log worker and
@@ -83,9 +92,8 @@ for signed reseed extraction. See the [IPC contracts](ipc-protocol.md).
 
 `privsep/OpenBSDImsg.{h,cpp}` provides an OpenBSD `imsg` adapter that carries
 the same versioned frame and supports `imsgbuf_allow_fdpass`/one descriptor.
-It is exercised by the manual OpenBSD CI test; the current supervisor/log path
-continues to use the portable `SOCK_SEQPACKET` channel until all backends are
-migrated.
+The manual OpenBSD CI job includes adapter regressions. Production
+supervisor and worker channels use `SOCK_SEQPACKET`.
 
 ### Capability invariant and worker identity (2026-10-26)
 
@@ -99,21 +107,18 @@ row explicitly with the write bit (`CORE_LEGACY_CAPABILITIES`), which adds
 persistence, while the core's transport sockets remain part of its target
 network capability. `IsRoleCapabilitySafe()` and `ValidateCapabilityMatrix()`
 are compile-time/test-checked; every OS backend policy must be reviewable
-against exactly one row. The coarse `Log` row sets `PersistentWrite` and `Ipc`
-but not `FilesystemRead`; its OS policy nevertheless allows reading the
-configured log file itself and optional `/etc/localtime` for timestamp
-formatting, confined to those exact paths. That is a modelling gap, not
-ambient filesystem-read authority.
+against exactly one row. The coarse `Log` row models the sink as
+`PersistentWrite` and `Ipc`. Read access for time-zone data is an
+OS-specific exception. The table describes the intended authority.
+Review the actual sandbox for each process, including the Linux
+supervisor's inherited filesystem access.
 
-A worker role is bound to its spawner: `SpawnWorker*` generates 16 bytes from
-the platform CSPRNG and writes the 25-byte record
-`[role-id u8 | nonce 16 | uid u32 BE | gid u32 BE]` into an anonymous pipe
-before `fork()`. The child reads it from fd 5, closes fd 5, and only then
-touches the channel or applies its policy. The record never appears in `argv`,
-`environ`, a log line or the protocol channel, so a same-UID process cannot
-invoke `--privsep-worker <role> 3` with its own socketpair and adopt the role.
-Descriptor contract: 3 = channel, 4 = inherited storage root (OpenBSD),
-5 = one-shot identity record, ≥6 closed.
+The Unix launcher generates the 16-byte nonce before `fork()`. After
+the identity change, the child writes the one-shot record into a
+private pipe before executing the worker. The worker checks that
+record and the channel independently. A process that already controls
+the same account and descriptors remains trusted. See the
+[transport contract](ipc-protocol.md#transport).
 
 ### Data-storage worker (implemented, opt-in)
 
@@ -125,8 +130,20 @@ the delegated root and creates fixed `0700` directories before applying the stor
 policy; it has no network capability. Names are canonical (44-character I2P
 base64 identity hash, base32 or `<52-char b32>.<keyType>`), re-encoded and compared
 before use; separators, NUL, `..`, drive colons, symlinked/hardlinked or
-foreign-owned targets are rejected, and writes use fixed staging slots plus an
-atomic no-follow replace.
+foreign-owned targets are rejected. The worker uses fixed staging slots.
+Mutable artifacts support replacement. Managed identities and destination
+keys require create-only publication. On Linux the writer tries
+`renameat2` with no replacement. The portable Unix path links the staged
+file to the unused destination name before unlinking the staging name.
+An interruption between these operations can leave two links. Stop the
+service, preserve the files and check both names and ownership offline.
+Loading refuses a multiply linked key. Never delete an identity as a
+first response to a read error.
+
+When assigning a separate storage account, provision the delegated root,
+`destinations` and `tags` before startup. Check ownership and write access
+as that account and exclude group and other write access. The daemon
+initializes its directory layout before starting the worker.
 
 The current IPC envelope is protocol version 8. Version 6 added the Linux
 direct network workers, version 7 the Unix fixed-router-file read family on
@@ -155,7 +172,9 @@ On Linux and OpenBSD the artifact worker also serves the closed
 `ReadPrivateLeaf` inventory. It covers managed tunnel profiles and
 identities, server port mappings, SAM and I2CP authentication,
 service TLS material, local family keys and the LeaseSet access
-import. The worker opens one file per bounded snapshot and the
+import. [Read class 25](ipc-protocol.md#registered-private-inputs)
+also serves registered destination encryption keys. The worker opens
+one file per bounded snapshot and the
 client verifies every chunk against the request and its generation.
 The core receives the bytes needed by the consumer. This does not
 isolate signing authority. RouterInfo and peer profile reads have
@@ -167,24 +186,38 @@ delegated path cannot retry through the local filesystem.
 `PersistentStorage` never falls back to a local write after an installed
 writer fails, and an enabled-but-unavailable worker fails closed. Channels are
 generation-fenced; a client death/restart bumps the generation, stale replies
-are dropped, ambiguous writes are not replayed, and restart uses 250 ms→30 s
-backoff (8 attempts in 60 s, stable reset after 60 s) where an exec'ed worker
-can be respawned (Linux). OpenBSD has no post-pledge respawn in the core.
+are dropped and ambiguous writes are never replayed. On Linux the delay
+between attempts doubles from 250 ms to a maximum of 30 seconds. Eight
+consecutive unstable failures exhaust the storage budget. A generation
+must answer an operation after at least 60 seconds of ready service to
+restore that budget. Time spent waiting or starting a replacement does
+not count. OpenBSD has no post-pledge respawn in the core.
 
 ### Log worker hardening
 
-The log record text is sanitised with a strict UTF-8 walk (C0 except TAB, DEL
+The log record text is sanitized with a strict UTF-8 walk (C0 except TAB, DEL
 and the C1 block including U+009B become spaces; invalid/truncated sequences
 become one `?`; a cut at the 8 KiB bound never splits a sequence and appends a
 truncation marker). Known secret keys (`password`, `privatekey`, `private key`,
 `passphrase`, `secret`, `token`) have their value replaced with `<redacted>`
-before the record is framed. The file sink stops appending at 64 MiB
-(`MAX_LOG_SINK_BYTES`) with one stderr notice and no rotation. The client sends
+before the record is framed. The filter recognizes quoted field names,
+escaped bytes inside quoted values and `=` or `:` separators. It discards
+the unexamined tail after 64 replacements. The worker repeats the check
+on receipt. A field-name filter cannot detect arbitrary secrets. Callers
+must keep sensitive material out of diagnostics.
+
+The worker checks the size of the active
+descriptor before each append, including after an OpenBSD promotion.
+Each file has a 64 MiB budget (`MAX_LOG_SINK_BYTES`). Optional Unix
+[rotation](../administration/README.md#rotate-a-unix-log) provides a
+second pre-opened file. At the final cap the worker keeps consuming
+records and discards additional output. The client sends
 from a snapshot of the channel outside the log mutex, so a wedged worker cannot
 hold the router's logging lock for a full send timeout; drop counters remain
-bounded and monotonic. A pre-opened log descriptor (`ConfigureLogFd`) is bound
-to the configured path by dev/inode identity, owner and `st_nlink == 1` before
-`fchmod` or sandboxing, so it cannot be an arbitrary same-UID writable file.
+bounded and monotonic. Both a worker-opened file and a received
+`ConfigureLogFd` descriptor must be regular, write-only and open for
+append. The worker verifies device, inode, ownership and a link count
+of one against the configured path before changing the mode to 0600.
 Frames are checked against the shared message registry: a serving endpoint
 enforces the per-type descriptor policy and answers an attributable fault with
 a typed `Error` (at most eight), and an idle receive timeout never closes the
@@ -220,9 +253,10 @@ The worker entry (`--privsep-worker`) connects bound to the parent PID/session,
 sends the hello, binds its role and never initialises the router.
 
 `WindowsWorkerSupervisor` owns one role, creates the per-generation pipe and
-AppContainer identity, spawns and authenticates the child, restarts it under
-the shared 250 ms→30 s / 8-in-60 s budget with a monotonic generation, and
-terminates the Job Object within a bounded stop. The service drains
+AppContainer identity, spawns and authenticates the child, and terminates
+the Job Object within a bounded stop. It allows up to eight restarts,
+with delays from 250 ms to 30 seconds and a new generation each time.
+The budget resets after 60 seconds of stable service. The service drains
 `Daemon.stop()` within a non-zero wait hint instead of reporting STOPPED while
 the router runs. The opt-in file logger and fixed router writes use supervised workers.
 Network and general artifact delegation still require integration.
@@ -245,15 +279,14 @@ Network and general artifact delegation still require integration.
   (EPERM). `RunWorker` re-asserts `PR_GET_NO_NEW_PRIVS == 1` and an empty
   capability set before any role reads a frame. Ignored signal dispositions are
   reset to `SIG_DFL` in the child.
-- **Seccomp/Landlock:** storage denies the whole connection lifecycle and
-  process creation, not only `socket`; Landlock handles `EXECUTE` without
-  granting it through a writable root; `Storage` restricts reads as well as
-  writes to the delegated root and `Log` confines reads to its configured log
-  file plus optional `/etc/localtime` (the coarse `Log` row in
-  `Capabilities.h` does not set `FilesystemRead` for this confined read). The
-  socket/capability lockdown is
-  installed before the configure frame; Landlock (which needs the delegated
-  paths) follows and must take effect before any record is accepted.
+- **Seccomp and Landlock** restrict storage before and after the
+  configuration exchange. The initial filter denies socket creation,
+  connection setup and process creation. Landlock then grants reads
+  and writes within the delegated root. Creation is limited to
+  ordinary files and directories. No rule grants execution.
+  Logging applies a second socket filter for file sinks after
+  configuring the descriptors. The worker must complete confinement
+  before accepting a record.
 - **Executable identity:** the frozen path is checked at freeze time (regular,
   owner root/self, no group/world write, non-writable parent directory) and its
   dev/inode/size are re-checked immediately before `execve` on Linux.
@@ -263,9 +296,9 @@ Network and general artifact delegation still require integration.
   group/world write. `RunWorker` closes fd 4 for any other role.
 - **Residual:** cgroup-v2 limits and a global worker-admission cap are not
   wired; the empty network namespace is best-effort because it needs
-  `CAP_SYS_ADMIN`; a same-uid sibling that already has the worker channel can
-  still inject frames in the worker->core direction (the core->worker direction
-  is pid-bound); the core itself is not sandboxed.
+  `CAP_SYS_ADMIN`. The core checks the direct child's PID on incoming
+  records. A worker checks its parent's allowed UID, so the endpoint
+  must stay private. The core itself has no worker sandbox.
 
 ### Supervised start, worker identity and descriptors (2026-10-26)
 
@@ -273,10 +306,9 @@ The core installs a **first** pledge after every allowed worker exists:
 `stdio rpath wpath cpath fattr inet dns unix flock recvfd`, plus `proc` only
 while `privsep.log` or `privsep.reseedverifier` is active, and
 `unveil`/`mcast` when configured. It contains no `exec`, `error` or `id`.
-`recvfd` is present because pledge can only remove promises; without it the
-runtime `recvfd` would be silently ignored and the first supervised worker
-handoff would abort the core. The **runtime** set is rebuilt from the same
-table and startup fails if it is not a strict subset. It never contains
+The daemon currently requires `recvfd` in both phases even with the
+on-demand broker disabled. The **runtime** set is rebuilt from the same
+table and startup fails if it exceeds the startup set. It never contains
 `exec`, `error`, `id`, `chown` or `unveil`.
 
 `privsep.user`/`privsep.group` select the worker identity. Names are resolved
@@ -287,7 +319,7 @@ real/effective ids and an empty supplementary set; a root core with any
 isolation feature enabled and no configured identity fails startup with an
 explicit diagnostic. The core itself is not chrooted or dropped.
 
-A worker is bound to its spawner by a 25-byte hello
+A worker checks the launcher's 25-byte hello
 `[role u8 | nonce 16 | uid u32 | gid u32]` on fd 5, written by the child after
 the drop. `RunWorker` requires the role to match `argv`, the uid/gid to match
 `geteuid()/getegid()`, a non-zero uid and one exact record (a trailing byte or
@@ -303,33 +335,59 @@ never writable. The executable path is frozen from `argv[0]`/`realpath` before
 the sandbox (absolute, regular, owner root/self, no group/world write) and is
 never resolved through `$PATH` or `/proc`.
 
+## Experimental Unix storage
+
+The [FreeBSD development port](../packaging/FREEBSD.md) accepts two
+inherited-root roles. Use a dedicated non-root service account and a
+private directory owned by that identity. Each child checks the expected
+UID and GID, its supplementary groups, the connected local socket and
+the directory. After the one-time launch record, it closes standard
+descriptors and all descriptors above 4. It checks the limits and
+[capability mode](https://man.freebsd.org/cgi/man.cgi?query=cap_enter&sektion=2)
+before accepting its first configuration.
+
+| Process | Descriptors during service | Storage and key exposure | Restart and failure |
+|---|---|---|---|
+| Core | Listeners, directory lock and each worker's parent endpoint | Ambient account access to router files and keys, including network access | Owns startup and reaping. A required role failure prevents startup. |
+| Router storage | 3 for IPC, 4 for the directory, temporary file descriptors beneath it | Reads and replaces the fixed identity, descriptor and transport files. Can see private keys. | Retain the directory binding across bounded retries. Confirm the new process before use. |
+| Data storage | 3 for IPC, 4 for the directory, temporary files and subdirectories | Handles approved artifacts including private destinations. Has additional directory creation and link rights. | Refuse an unavailable role. Never retry a failed write through the core. |
+
+Both workers use sequential staging and restrict the connected channel
+to receive, send and event polling. They clear ioctl and fcntl command
+rights. The directory capability limits access to a subtree. The list
+of allowed leaf names is still enforced by the worker implementation,
+so compromising a worker can expose more than a single logical file.
+No independent UID or per-key boundary is implied. See the
+[channel contract](ipc-protocol.md#freebsd-storage-records).
+
+The [NetBSD](../packaging/NETBSD.md) and [macOS](../packaging/MACOS.md)
+development ports reject these roles. Confirm the kernel, account and
+restart behavior on each system before relying on these boundaries.
+
 ## Target policies
 
 ### Log worker
 
-- File: `stdio unix rpath wpath cpath fattr`; `unveil` the configured log path
-  plus read-only `/etc/localtime` for timestamp formatting; no `inet`, `dns`.
-- Pre-opened file descriptor: `stdio unix rpath`; no `wpath/cpath/fattr` and no
-  rule for the log path. The descriptor must be close-on-exec and a regular
-  file.
-- Syslog: `stdio unix` with an explicit `/dev/log` `w` rule; no filesystem write
-  except that local socket.
-- Foreground stdout is unsupported: worker stdio is pinned to `/dev/null`,
-  `privsep.log` requires `log = file` or `log = syslog`, and an empty-path
-  policy/configuration is refused instead of building a dead sink.
-- Configuration is accepted exactly once, before the restrictive policy is
-  applied. The worker installs its own policy after `execve`; it does not rely
-  on the parent's pledge/unveil state.
-- No config/keys/netDb paths.
+On OpenBSD the worker validates its file descriptors before locking
+unveil and issuing `pledge("stdio", NULL)`. The same promise covers
+syslog. OpenBSD permits libc to load system time-zone data under
+[`stdio`](https://man.openbsd.org/pledge.2), including named zones
+in `/usr/share/zoneinfo`. The worker needs no log path or named
+socket rule. Its standard descriptors point to `/dev/null`, so
+isolated logging requires `log = file` or `log = syslog`.
 
 ### Storage worker (scoped operations)
 
-- `Unveil` only explicit absolute data/certificate roots and explicit absolute
-  extra paths; no implicit current directory or whole-filesystem rule. A
-  relative path is rejected rather than resolved under the worker's cwd.
-- `pledge("stdio rpath wpath cpath")` with `unix`/`recvfd` only when the
-  platform delivers a descriptor after exec; **no** `inet`, `dns`, `fattr`,
-  `flock` or `sendfd`.
+- Each unveil rule names an explicit absolute path below the filesystem
+  root. Empty components, `.`, `..` and embedded NUL are refused.
+  Before granting access to an inherited storage root, the worker
+  opens each directory component with `O_NOFOLLOW` and checks that
+  the resulting object still matches the owned descriptor. Keep
+  parent directories protected against concurrent replacement.
+- OpenBSD requires the inherited channel and an unveiled root. The
+  `stdio rpath wpath cpath` ceiling excludes `unix`, `recvfd`, `inet`,
+  `dns`, `fattr`, `flock` and `sendfd`. The policy applier checks the
+  complete rule list and role ceiling before making any kernel change.
 - Typed operations only (`ReadRouterInfo(hash)`, `WriteRouterInfo`,
   `ReadProfile`, `WriteProfile`, `ReadKey(role)` etc.), never arbitrary paths.
 - Pre-opened roots are validated as close-on-exec directories before use;
@@ -343,7 +401,10 @@ never resolved through `$PATH` or `/proc`.
 - No key/config/log file descriptors; only the IPC channel and network sockets.
 - Key operations delegated to crypto worker or pre-derived session material.
 
-### Router core (planned)
+### Router core after full network delegation (proposal)
+
+This would require changing the current `CORE_TARGET_CAPABILITIES`
+row, which still includes `ExternalNetwork`.
 
 - `pledge("stdio unix")` plus timer/queue syscalls covered by stdio.
 - No `inet`, `dns`, `wpath`, `cpath`, `rpath` (except an explicitly needed
@@ -359,8 +420,8 @@ never resolved through `$PATH` or `/proc`.
 
 ### Supervisor
 
-- **Current:** a separate supervisor process owns one active and one reserve
-  log worker and forwards records. On OpenBSD both workers are created and
+- **Current OpenBSD behavior** uses a separate supervisor process with
+  one active and one reserve log worker. Both workers are created and
   configured before the supervisor applies `pledge("stdio proc")`; it has no
   `exec`, `error`, `unix`, pathname read/write or descriptor reception and
   never opens the log file. It promotes the reserve without executing. The
@@ -382,28 +443,52 @@ available (waitpid fallback), `pidfd_send_signal` where available, async-
 signal-safe post-fork setup, explicit reaping before a restart, and EOF-based
 parent-death detection.
 
-Current sandbox: `LinuxSandbox` implements full log/storage/network role
-profiles. A full profile drops effective/permitted/ambient capabilities and the
-capability bounding set, optionally creates an empty network namespace,
-installs Landlock filesystem restrictions with explicit writable/readable
-paths, and installs a seccomp-BPF socket filter. Storage denies every new
-socket; log denies AF_INET/AF_INET6 while retaining AF_UNIX; networking keeps
-sockets but has no persistent-write rule. The log worker applies its full
-profile with reads limited to its configured file and optional
-`/etc/localtime`. The supervisor uses only `ApplyLinuxSupervisorSandbox`
-(no-new-privs and capability drop) because inherited Landlock/seccomp/netns
-domains cannot be relaxed for children; each child applies its own role
-profile. `LinuxCgroupV2Limits` can apply `memory.max`/`pids.max` to an
-explicitly delegated cgroup v2 and move the current process there.
+The daemon launches transport and storage workers independently of
+the log supervisor. The supervisor installs a seccomp filter that
+survives fork and exec. It permits only `AF_UNIX` for new sockets and
+socket pairs. This preserves the local log channel, syslog and
+replacement launches. The supervisor retains the filesystem access
+of its service account and has no Landlock policy.
+
+The worker tightens the inherited filter before reading configuration.
+It denies process creation, execution and pidfd operations. A file
+sink then denies all new sockets, including `AF_UNIX`, and blocks
+`ftruncate` and `fallocate`. The filter rejects
+[`F_SETFL`](https://man7.org/linux/man-pages/man2/F_SETFL.2const.html)
+without `O_APPEND`. Both file and syslog sinks require Landlock.
+Neither grants new write access by
+path. Existing file descriptors remain usable. The only configured
+readable path is `/etc/localtime` when available. An explicit `TZ`
+that requires a different zone file may be unavailable.
+
+Storage denies all new sockets. Both storage and log workers deny
+`truncate` by pathname regardless of the Landlock ABI. Torrent storage
+retains `ftruncate` on a delegated file descriptor.
+
+[`Landlock`](https://man7.org/linux/man-pages/man7/landlock.7.html)
+leaves several metadata operations outside its filesystem rules.
+The storage, logging and verifier seccomp filters block changes through
+the `chmod`, `chown`, timestamp and extended attribute syscall families.
+Log bootstrap retains `fchmod` to set the verified descriptors to 0600.
+The final file and syslog filters remove that exception. For recent calls
+including `fchmodat2` and `file_setattr`, the filter uses the native
+[x86-64](https://github.com/torvalds/linux/blob/master/arch/x86/entry/syscalls/syscall_64.tbl)
+and [AArch64](https://github.com/torvalds/linux/blob/master/scripts/syscall.tbl)
+numbers even with older build headers. This denylist needs review as
+kernel interfaces evolve.
+
+Direct transport workers enforce
+separate syscall allowlists after socket setup. Their Landlock
+policies grant no persistent-write paths.
 
 ### Linux kernel floors and failure modes
 
-| Mechanism | Minimum / condition | Behaviour on an older or restricted kernel |
+| Mechanism | Minimum / condition | Behavior on an older or restricted kernel |
 |---|---|---|
 | `SOCK_SEQPACKET` / `SO_PASSCRED` | Linux 2.6.x, `CONFIG_UNIX` | `CreatePair` fails; there is no stream fallback |
 | `SOCK_CLOEXEC`, `MSG_CMSG_CLOEXEC` | 2.6.27 / 2.6.23 | Explicit `FD_CLOEXEC` pass runs; a failure is fatal |
 | `close_range` | 5.9 | Bounded `close()` fallback; soft RLIMIT_NOFILE is used, with a documented 1,048,576 cap when it is `RLIM_INFINITY` |
-| `seccomp` filter mode | 3.5, `CONFIG_SECCOMP_FILTER`; project filters x86_64/aarch64 | Unsupported architecture is a fatal storage/log sandbox error |
+| `seccomp` filter mode | 3.5, `CONFIG_SECCOMP_FILTER`, native LP64 x86-64 or little-endian AArch64 | Unsupported architecture is a fatal storage/log sandbox error |
 | `pidfd_open` / `pidfd_send_signal` | 5.3 / 5.5 | `waitpid`/`kill` fallback; no pidfd guarantee |
 | Landlock filesystem | ABI 1 (5.13) | Storage and log reject if Landlock is unavailable; read confinement fails closed; no path fallback |
 | Landlock network TCP | ABI 4 | Seccomp still filters AF_INET/AF_INET6 for non-network roles |
@@ -411,10 +496,12 @@ explicitly delegated cgroup v2 and move the current process there.
 | `cgroup.kill` | 5.14 | Not currently wired; PID-scoped stop only |
 | `SO_PEERPIDFD` | 6.5 | Not assumed; peer credentials remain uid/gid-bound |
 
-Landlock network mediation starts at ABI 4 (TCP) and ABI 10 (UDP); older
-kernels rely on seccomp for storage/log and are rejected for storage profiles
-because Landlock is required. User namespaces are not created automatically;
-`unshare(CLONE_NEWNET)` is optional and falls back to seccomp when EPERM.
+Storage and logging require the Landlock filesystem ABI. They can run
+without Landlock network rights because seccomp independently restricts
+socket creation. TCP rules require ABI 4. UDP rules require ABI 10 and
+corresponding build headers. User namespaces are not created automatically.
+If the optional `unshare(CLONE_NEWNET)` returns `EPERM`, seccomp remains
+mandatory.
 cgroup delegation is deployment-specific and no call site currently applies the
 cgroup helper. The sandbox does not protect against same-UID sibling processes
 or a compromised core. TCP and direct filesystem paths remain in scope. memfd
@@ -436,8 +523,9 @@ Named Pipe (`PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE`), with
 `PIPE_REJECT_REMOTE_CLIENTS`, `FILE_FLAG_FIRST_PIPE_INSTANCE`, one instance,
 overlapped I/O deadlines and the common versioned frame. Pipe names must start
 with `\\.\pipe\`; a remote UNC name is rejected. The protected DACL is built
-from SDDL and grants only the process user and local `SYSTEM`; no Everyone,
-Authenticated Users or anonymous ACE, and no inherited ACEs.
+from SDDL and grants the process user, local `SYSTEM` and the specific
+container SID for a container worker. It excludes Everyone, Authenticated
+Users and anonymous access. The pipe inherits no ACEs.
 
 `SO_PEERCRED` has no Windows equivalent for a pipe; the server obtains the
 client PID/session with `GetNamedPipeClientProcessId`/`SessionId`, opens the
@@ -464,8 +552,12 @@ undocumented ALPC API is used. `ncalrpc` remains an evaluated alternative, not
 a second implementation.
 
 On Windows the parent creates the staging file and publishes the four
-fixed router files after a successful worker reply. Network, torrent and
-artifact workers remain pending backend integration. Runtime validation of
+fixed router files after a successful worker reply. Network, Crypto, Admin,
+torrent and artifact workers remain pending backend integration; roles
+without a backend fail closed with a typed refusal. Log, fixed-router-storage
+and ReseedVerifier loops are wired. Direct-leaf private reads pin the
+configured data directory even when the selector names no intermediate
+directory. Runtime validation of
 AppContainer/LPAC policy, service accounts, cross-user denial and per-operation
 handle delegation remains pending manual CI; see
 [windows-worker-ipc.md](windows-worker-ipc.md). No full Windows separation is
@@ -484,6 +576,11 @@ service that accepts bounded `ISu3Verifier` chunks from the owner
 UID/PID, denies INTERNET, claims the exclusive `Su3Verifier` role and
 returns only extracted public records; its manifest combination,
 native library loading and no-network behavior remain device-pending.
+The optional [IRC session](../architecture/irc.md#android-session)
+has a separate isolated UID with no document grant. It handles bounded
+IRC messages. The user interface process retains the reviewed loopback
+connection and can access conversation content. This split limits the
+authority of the parser. It does not isolate a user from the chat server.
 An isolated process would lose persisted URI grants, so SAF remains in
 the same-UID broker. Process death and independent recovery need device
 evidence. The Activity is not the router owner: `RouterService` is a

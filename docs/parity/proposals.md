@@ -15,6 +15,10 @@ and [validation](validation.md).
   alternatives available if the first piece cannot acquire a block.
 * **PROP-0428**. Resolve explicit trust against the current certificate scan before starting network services.
 * **PROP-0429**. Admit a destination only after parsing its peer restrictions as a unit. Keep them stable through renewal.
+* **PROP-0435**. Expose the native router through checked C and Go entry points with explicit configuration and unwind partial startup on every error.
+* **PROP-0436**. Acquire directory exclusion before cleanup and retain the same ownership through persistence and drain.
+* **PROP-0437**. Bind each SOCKS relay to its accepted local endpoint, suppress direct transport publication and retire stale controls after disconnect. Track destination start separately from listener existence so listeners registered before Start still start the LeaseSet service once.
+* **PROP-0438**. Carry the requested referral permission through deferred drains and select the recipient's garlic envelope for tunneled netDb replies. A clove of a directly received garlic inherits the authenticated outer peer while tunnel garlic supplies no route authority; a non-floodfill returns its RouterInfo as a go-away on applicable acknowledgements and search replies unless hidden or storing its own key.
 
 See [implementation](implementation.md) for the corresponding code paths
 and [exceptions](exceptions.md) for deliberate differences.

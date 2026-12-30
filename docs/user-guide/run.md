@@ -26,7 +26,7 @@ Unix signal behavior depends on the state of the main process.
 * INT - When accepting transit tunnels, the router stops accepting new ones and drains for up to 10 minutes. A second INT ends the drain. If transit is already disabled, the router stops promptly.
 * TERM - Immediate ordered shutdown. The daemon skips the transit drain.
 * HUP - Reload tunnel configuration files. A sandboxed process cannot add a new filesystem path through HUP; restart after changing a configured path.
-* USR1 - Reopen the log file, for example after log rotation.
+* USR1 - Reopen a file opened directly by the daemon. For a worker-owned file, see [log rotation](../administration/README.md#rotate-a-unix-log).
 * ABRT - No handler: `abort()` and an external `SIGABRT` terminate with the
   default signal disposition, so a crash is not reported as a clean stop.
 * TSTP/CONT - Disconnect from/restore the network when `unix.handle_sigtstp` is enabled.
@@ -36,7 +36,9 @@ worker channels as the daemon shuts down. A signal to the
 process group or cgroup reaches the workers directly and bypasses that
 ordering. Signal only the main PID when a clean worker drain matters. The
 daemon exits `0` after an orderly stop, `1` for a startup or configuration
-failure, and `128+N` when terminated by signal `N`.
+failure, or `75` after a successful [supervised restart](../service-management.md#restart-from-the-tui)
+under the packaged systemd policy. A shell normally reports `128+N`
+for termination by signal `N`.
 
 For a managed service, use the service manager instead of signaling the
 process directly; see [Service management](../service-management.md).
@@ -48,8 +50,9 @@ For a personal instance, use `i2pd-tui --datadir "$HOME/.i2pd"`. For the
 standard packaged Linux service, use `sudo -u i2pd i2pd-tui --service`.
 The client shows router status and can submit administrative commands
 over the private socket. Check the selected instance before making changes.
-Press `7` or `?` for help or `q` to close the client. Closing the TUI leaves
-the daemon running. See [TUI controls](../tui-ipc.md).
+Use `:help` for help and `:quit` to close the client in Default, Vi
+or Emacs. Closing the TUI leaves the daemon running. See the
+[terminal guide](terminal-interface.md) and [command reference](tui/commands.md).
 
 On Windows run `i2pd-tui.exe` from an interactive terminal (Windows Terminal or
 a VT-enabled console) and pass the same data directory/configuration as the

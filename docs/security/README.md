@@ -27,9 +27,26 @@ before using it.
 3. Keep the TUI socket and control interfaces private. A process using
    the daemon account may already have access to its keys. An application
    proxy and an administrative listener grant different privileges.
-4. Review the [threat model](threat-model.md) for each worker you enable.
-   The core still has network and storage authority. Separate Android
-   processes share the app UID and its permissions.
+4. Check the [worker prerequisites](../administration/README.md#check-worker-prerequisites)
+   and [threat model](threat-model.md) for each role you enable. The
+   core still has network and storage authority. The Android UI, router
+   and torrent storage processes share the app UID. The optional
+   [SU3 verifier](process-capabilities.md#android) requests a separate
+   isolated process. Its behavior still needs device testing.
+5. Restrict access to local application listeners. The optional Unix
+   [mail client](../user-guide/tunnels.md#optional-local-mail-client)
+   sends recoverable credentials through loopback tunnels. Check the
+   listener owner and destination before connecting. For plaintext
+   IRC, the [tunnel profiles](../user-guide/tunnels.md) can filter
+   commands but cannot anonymize what you type. Check the [OTR
+   policy](../user-guide/irc/README.md#protect-private-messages) and
+   the full peer fingerprint before sending private information.
+6. Treat local diagnostics and backups as sensitive. The router
+   filters labeled fields such as passwords, tokens and authorization
+   headers before retaining log snapshots. Unlabeled secrets, file
+   names, identifiers and free-form text can remain. Review each
+   extract before sharing. See [logs and privacy](privacy.md) for
+   the behavior of the different log destinations.
 
 ## Report a security problem
 

@@ -29,13 +29,21 @@ pledge, inheriting the root at fd4 and IPC at fd3; no directory SCM_RIGHTS or
 execpromises is used. Each worker applies its own policy before accepting state
 writes. Configured OpenBSD storage workers retain only their preopened channel,
 without new UNIX-connection or descriptor-reception promises. EOF closes the
-worker without requiring runtime exec in the parent; the on-demand broker is disabled because it required exec, so isolated storage fails closed pending an exec-free pre-created pool. Startup rollback and
-normal shutdown close the capability after router shutdown.
+worker. Its replacement requires a fresh bootstrap. The separate
+[torrent payload pool](storage-worker.md#openbsd-supervised-startup)
+uses preallocated workers on OpenBSD. The parent does not need runtime
+execution permission to claim one. Startup rollback and normal shutdown
+close the fixed-record capability.
+
+The [experimental FreeBSD port](../packaging/FREEBSD.md) passes a root
+directory at startup and limits descriptor rights under Capsicum.
+Only the fixed-record and artifact workers have that backend. Requesting
+an unsupported role prevents startup.
 
 The service identity must be unprivileged and own the root, which cannot be
 group/world writable. Unsupported requested platforms fail explicitly. The
-option remains separate from isolated torrent storage and does not establish
-global separation. NetDb/profile/configuration, client state, runtime logging
-and other persistent authorities still need integration, as do the genuine
-network/router/verifier process boundaries. Do not label these obligations as
-merely pending tests. The Linux worker regression is prepared, not executed.
+option remains separate from isolated torrent storage. See the
+[process matrix](../security/privilege-separation.md) for delegated
+artifacts, logging, transport and verification. Enabling one worker
+does not remove the remaining filesystem or network authority of the
+router process.

@@ -66,9 +66,35 @@ The Visual Studio 2022 x64 workflow covers selected targets. For a
 multi-configuration generator, select Release with `--config Release` on
 the build and `-C Release` on CTest.
 
-The native CMake platform check rejects Darwin and FreeBSD. See the
-[macOS](../packaging/MACOS.md) and [FreeBSD](../packaging/FREEBSD.md)
-portability notes before adapting instructions from upstream.
+## Experimental Unix ports
+
+The development tree can target FreeBSD, NetBSD or Darwin with an
+explicit option. These ports have no release package. Use a separate
+build directory and an unprivileged account. The same C++23, Boost and
+OpenSSL or LibreSSL requirements apply. Point CMake at the selected
+prefix if the libraries live outside the compiler's default search path.
+
+```sh
+cmake -S build -B out/port -G Ninja -DI2PD_EXPERIMENTAL_UNIX=ON \
+  -DI2PD_SERVICE_MANAGER=none -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build out/port
+ctest --test-dir out/port --output-on-failure
+```
+
+The checks in [UnixPort.cmake](../../build/cmake/UnixPort.cmake) link
+against the selected SDK. Kernel permissions and sandbox enforcement
+need separate runtime checks. Expect `test-unix-peer` to use a private
+pathname and `test-unix-port-policy` to reject unavailable worker roles.
+
+| Port | Local administration | Worker boundary |
+|---|---|---|
+| [FreeBSD](../packaging/FREEBSD.md) | `getpeereid` on a connected local stream | Two inherited storage roots in separate Capsicum workers. Check the kernel and credentials on each host. |
+| [NetBSD](../packaging/NETBSD.md) | [`LOCAL_PEEREID`](https://man.netbsd.org/unix.4) at `SOL_LOCAL` on the connected stream | No enabled worker profile. Do not rely on pathname identity on an anonymous socket pair. |
+| [macOS](../packaging/MACOS.md) | `getpeereid` on a connected local stream | No enabled worker profile or local sequenced packet transport. Use dynamically linked system libraries. |
+
+Target-specific init files and published packages have a separate
+[compatibility matrix](../packaging/COMPATIBILITY.md). The development
+switch leaves the supported targets unchanged.
 
 ## Android
 
@@ -96,7 +122,8 @@ time cannot appear as a failure.
 - For memory and undefined behavior checks, configure a separate Unix build
   with `-DBUILD_TESTING=ON -DWITH_ADDRSANITIZER=ON -DWITH_UNDEFSANITIZER=ON`.
   Use a separate build with `-DWITH_THREADSANITIZER=ON` and tests enabled for
-  races. Leave `WITH_STATIC` off. Repeat the build and CTest steps for each.
+  races or `-DWITH_LEAKSANITIZER=ON` alone for leaks. Leave `WITH_STATIC` off.
+  Repeat the build and CTest steps for each [configuration](../testing.md).
 - For differential tests on Linux, install a JDK 17+ and point
   `-DI2PD_INTEROP_REFERENCE=/path/to/i2p.i2p` at the matching read-only Java
   checkout. Enable tests and select `-DI2PD_INTEROP_IDENTITY=ON`,

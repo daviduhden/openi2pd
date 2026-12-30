@@ -5,6 +5,24 @@ and license details.
 
 # Diagnosing build and test regressions
 
+## December 30, 2026 static review follow-up
+
+All corrections below are **STATICALLY_CORRECTED** and require the
+corresponding [pending validation](ci/PENDING-VALIDATIONS.md).
+
+| ID | Evidence and scope | Cause and correction | Regression |
+|---|---|---|---|
+| REG-0439 | STATICALLY_CONFIRMED destination lifecycle | A listener created before `ClientDestination::Start()` made `Start()` return early, skipping LeaseSet publication and port listener start. A separate lifecycle flag now starts every registered listener once and still stays idempotent on repeat calls. | TEST_PREPARED in `test-streaming-registration` `CheckPreRegisteredStart`. |
+| REG-0440 | STATICALLY_CONFIRMED address-book origin sidecar | `LoadAddressSources()` rejected a valid final line without a trailing newline, disabling the whole address book. A missing newline now terminates the last line instead of the file. | TEST_PREPARED in `test-addressbook-persistence`. |
+| REG-0441 | STATICALLY_CONFIRMED direct-garlic netDb authority and go-away RouterInfo | Cloves of directly received garlic lost the authenticated outer sender, so non-floodfill lookups and DSRMs were queued then dropped; the worktree had also removed the non-floodfill go-away RouterInfo. Direct garlic now propagates its outer peer and transport, tunnel garlic does not, and non-floodfill store acknowledgements and search replies restore the Java go-away behavior. | TEST_PREPARED in `test-i2np-dispatch-policy`, `test-netdb-dsrm-correlation` and `test-netdb-store-lookup-hardening`. |
+| REG-0442 | STATICALLY_CONFIRMED SSU2 and tunnel-test randomness failure | Several SSU2 Retry, PeerTest, HolePunch and constructor paths and `TunnelPool::TestTunnels` allowed CSPRNG exceptions to escape a handler or abort a received batch. Each path now fails closed, and batch processing isolates one failed packet. | TEST_PREPARED in the existing SSU2 and tunnel fixtures; provider-failure cases remain to run with restricted crypto. |
+| REG-0443 | STATICALLY_CONFIRMED TUI receipt validation | `ClientDisposition` accepted fields from unrelated administrative verbs. Each verb now accepts only its own field set; foreign fields return `Unknown`. | TEST_PREPARED in `test-tui-console`. |
+| REG-0444 | STATICALLY_CONFIRMED Android autostart row | The configuration-loading lock disabled the local autostart row and could leave it disabled after a load failure. The marker-backed row now binds independently before configuration loading and survives load failure. | Device/JVM cases listed in VALIDATION-0439; `SettingsAppearanceTest` remains pending. |
+| REG-0445 | STATICALLY_CONFIRMED PGP/MIME part budget | A protected PGP/MIME content subtree used a separate part budget, allowing up to 34 parsed parts against the documented 32-part tree limit. The signature leaf is reserved in the shared budget and the content tree uses that same counter. | TEST_PREPARED in `test-mail-pgp-mime` `SignedInput`. |
+| REG-0446 | STATICALLY_CONFIRMED Perl::Critic source findings | New scripts and interop probes introduced regular expressions above the profile's complexity threshold. Branding, packaging inventory, proxy probe and Snark exchange expressions were split into shorter pieces without changing matching. | TEST_PREPARED; run the Perl quality lane in VALIDATION-0430. |
+| REG-0447 | STATICALLY_CONFIRMED Unix port and CI inventories | The Unix port archive omitted hidden files, `linux-worker-tests.sh` was absent from shell syntax/checker inventories, and the port verdict inventory omitted new TUI tests. The archive now includes hidden files except `.git`; the script and tests are registered. | WORKFLOW_PREPARED; VALIDATION-0448 and CI-4502. |
+| REG-0448 | STATICALLY_CONFIRMED Windows private input, log worker paths and tracker admission | Direct-leaf reads on Windows did not pin the data directory; the log worker accepted `..` components; a missing tracker datagram receiver silently skipped failure accounting. All three now fail closed or retain retry state. | TEST_PREPARED; provider/platform cases remain pending. |
+
 ## December 30, 2026 follow-up
 
 The local review began at `f22e36ff6`. Historical Linux logs below come

@@ -2,16 +2,20 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: routerinfo.
-
-Documents project documentation.
-
+Describes offline RouterInfo inspection, outbound rule generation
+and explicit cache export.
 -->
 
 # routerinfo
 
 Print addresses from one or more RouterInfo files and, optionally, generate
 outbound firewall rules for the peers those addresses describe.
+
+**Review the generated text before using it.** A peer can publish an address
+it does not control. Check each destination, port, local process and existing
+firewall policy. Keep the output private because it identifies the selected
+peers. Never pipe it into a shell or firewall. No inbound listener, router
+administration port or public service needs to be opened for this tool.
 
 ## Offline bootstrap export
 
@@ -33,7 +37,7 @@ records, each at most one hour old. It requires direct IPv4 publication,
 distinct hosts across records and known public endpoints, and excludes
 self, introduced, hidden, unreachable and invalid descriptors. It does
 not apply Java's geographic filter. No profile or private-key directory
-is read. Unlike listing mode, export rejects documentation addresses.
+is read. Export rejects documentation addresses.
 
 The output must be a new `.zip` file. Publication uses a private temporary
 file and a no-replace hard link. Filesystems without hard links cannot
@@ -52,8 +56,8 @@ routerinfo [-6] [-y] --firewall=BACKEND [options] routerinfo.dat...
 |---|---|
 | `-6` | include IPv6 addresses |
 | `-p` | print ports in the address listing (not used by firewall output) |
-| `-y` | include Yggdrasil addresses when present |
-| `-f` | legacy iptables OUTPUT fragments; preserved for compatibility |
+| `-y` | include the NTCP2 Yggdrasil mesh slot when present |
+| `-f` | legacy iptables OUTPUT fragments for compatibility |
 | `--firewall=iptables` | full `iptables`/`ip6tables` commands |
 | `--firewall=nftables` | `nft add rule` commands |
 | `--firewall=windows` | PowerShell `New-NetFirewallRule` commands |
@@ -63,17 +67,21 @@ routerinfo [-6] [-y] --firewall=BACKEND [options] routerinfo.dat...
 | `--nft-chain=NAME` | nftables output chain (default `output`) |
 | `-h`, `--help` | usage |
 
-Multiple RouterInfo files may be given. Duplicate endpoints across files are
-emitted once. `-6` is required to include IPv6 addresses in every output mode,
-including `--firewall`; without it only IPv4 addresses are selected. `-y`
-separately selects the Yggdrasil mesh address when present for listing; in
-firewall mode it requires `-6` because the mesh address is IPv6. The tool never
-executes a firewall command and never modifies `/etc/pf.conf` or any other
-system firewall configuration.
+You can supply multiple RouterInfo files. Keep them in a stable directory
+and use regular files with one hard link and a size from 1 to 4096 bytes.
+The reader rejects symlinks, Windows reparse points, empty files and
+files over the size limit. Each descriptor must pass signature verification.
 
-The `--nft-*` options are only valid together with
-`--firewall=nftables`; passing them with another backend (or with no backend)
-is an error rather than being silently ignored.
+The listing shows each input separately. Firewall mode emits each
+distinct endpoint once. Use `-6` to include ordinary IPv6 addresses.
+The listing accepts `-y` separately.
+Firewall mode requires both `-6` and `-y` to include an NTCP2 mesh peer.
+An SSU2 address in the mesh range never produces a rule. The tool never
+executes firewall commands or modifies system firewall configuration.
+
+The `--nft-*` options require `--firewall=nftables`. Repeating a backend,
+family, table or chain with a different value produces a usage error.
+Combining `-f` with an explicit backend also produces a usage error.
 
 ## Address listing
 
@@ -81,7 +89,7 @@ is an error rather than being silently ignored.
 routerinfo -6 -p routerInfo.dat
 ```
 
-Output:
+Example IPv4 rows from the listing follow.
 
 ```text
 Router Hash: <base64>
@@ -89,23 +97,19 @@ NTCP2: 192.0.2.10:12345
 SSU2: 198.51.100.20:4567
 ```
 
-The listing reports the addresses the file publishes, including the
-documentation ranges (`192.0.2.0/24`, `198.51.100.0/24`, `2001:db8::/32`) the
-signed test fixture uses. RouterInfo parsing normally consults the transports
-reserved-range admission policy, which stops the router from dialing or
-storing endpoints outside public address space; this one-shot tool disables it
-for its own process so a published address is never hidden. Firewall mode
-still classifies every endpoint: a well-formed but non-public endpoint
-(private, loopback, link-local, multicast, special-purpose or otherwise
-reserved) is skipped under the public-endpoint policy and does not change the
-exit status, while an endpoint that cannot be parsed is reported and makes
-generation exit non-zero. The address listing is otherwise unchanged from the
-original tool.
+The listing shows published NTCP2 slots and the SSU2 slots retained by
+the RouterInfo parser. A hidden or unreachable router can still have
+concrete addresses in this diagnostic view. An unpublished SSU2 slot
+can have an unspecified address and port zero.
+For listing and rule generation the tool disables reserved-range filtering
+in its own parser so it can inspect the documentation addresses in the signed
+test fixture. Firewall generation then applies a separate
+[address policy](#validation-and-safety). The daemon's policy is unchanged.
 
 ## Legacy iptables output (`-f`)
 
 `-f` keeps historical IPv4 output exactly and identifies IPv6 commands with
-the `ip6tables` executable prefix:
+the `ip6tables` executable prefix.
 
 ```sh
 routerinfo -f routerInfo.dat
@@ -120,18 +124,16 @@ routerinfo -6 -f routerInfo.dat
 
 IPv4 output keeps the historical leading space and rule-fragment shape byte
 for byte. IPv6 uses an explicit `ip6tables` prefix so the selected address
-family is unambiguous:
+family is unambiguous.
 
 ```text
 # <router hash>
 ip6tables -A OUTPUT -p tcp -d 2001:db8::10 --dport 12345 -j ACCEPT
 ```
 
-A mixed `-6 -f` stream therefore contains IPv4 rule fragments and complete
-IPv6 commands; separate the families before applying the IPv4 fragments. The
-tool never executes these lines. Non-public or unspecified endpoints are
-skipped under the shared public-endpoint policy rather than blindly
-reproducing unsafe upstream lines.
+A mixed `-6 -f` stream contains IPv4 rule fragments and complete IPv6
+commands. Separate the families before reviewing the IPv4 fragments.
+The same address policy applies to every backend.
 
 ## iptables/ip6tables commands
 
@@ -146,10 +148,11 @@ iptables -A OUTPUT -p tcp -d 192.0.2.10 --dport 12345 -j ACCEPT
 ip6tables -A OUTPUT -p udp -d 2001:db8::20 --dport 4567 -j ACCEPT
 ```
 
-The example output assumes the `-6` invocation. The tool chooses `iptables`
-for IPv4 and `ip6tables` for IPv6. Review the
-commands before applying them. They append to the `OUTPUT` chain and assume the
-chain exists.
+The example shows the `-6` invocation. The tool chooses `iptables`
+for IPv4 and `ip6tables` for IPv6. Both commands append to the
+[`OUTPUT` chain](https://man7.org/linux/man-pages/man8/iptables.8.html)
+of the filter table. Review existing rules and their order. The match
+uses the remote endpoint and can apply to other local processes.
 
 ## nftables
 
@@ -161,30 +164,26 @@ routerinfo -6 --firewall=nftables \
 
 ```text
 # <router hash>
-nft add rule inet filter output ip daddr 192.0.2.10 tcp dport 12345 accept comment "openi2pd NTCP2 abcdef12"
-nft add rule inet filter output ip6 daddr 2001:db8::20 udp dport 4567 accept comment "openi2pd SSU2 abcdef12"
+nft add rule inet filter output ip daddr 192.0.2.10 tcp dport 12345 accept comment '"openi2pd NTCP2 abcdef12"'
+nft add rule inet filter output ip6 daddr 2001:db8::20 udp dport 4567 accept comment '"openi2pd SSU2 abcdef12"'
 ```
 
 - `inet` accepts both families and selects `ip daddr`/`ip6 daddr` per endpoint.
-- `--nft-family=ip` skips IPv6 endpoints; `ip6` skips IPv4 endpoints and
+- `--nft-family=ip` skips IPv6 endpoints. `ip6` skips IPv4 endpoints and
   requires `-6`. Skipped endpoints never become permissive rules.
-- Table and chain names are restricted to a safe identifier syntax: a letter
-  followed by letters, digits, `_`, `-` or `.`, with nft keywords (`table`,
-  `chain`, `rule`, `add`, `accept`, `ip`, `ip6`, `inet`, ...) and a leading
-  `_` rejected. The chain may be a custom output chain, but the standard
-  `input`, `forward`, `prerouting` and `postrouting` hook names are rejected so
-  a typo cannot turn the generated rule into an inbound rule.
-- The `filter` table and `output` chain are **not** created by the tool. Create
-  them in your nftables configuration first, or use names that already exist.
-- The generated `nft add rule` commands are text only; the tool does not run
-  `nft`. `ip daddr`/`ip6 daddr` in an `inet` table relies on the implicit
-  `meta nfproto` dependency of nftables 0.9 and later; older releases should
-  use `--nft-family=ip`/`ip6` or validate with `nft -c -f`.
-- `accept` is a base-chain verdict. The chain must be an output base chain
-  (`type filter hook output`), not a regular chain reached from input.
-- Re-running the generator appends duplicate rules. Remove them with
-  `nft -a list chain` and the reported handles, or load the output into a
-  replaceable anchor.
+- Table and chain names must begin with an ASCII letter. The remaining
+  characters can be letters, digits, `_`, `-` or `.`, up to 64 characters
+  total. The tool rejects common keywords and verdicts such as `table`,
+  `accept`, `tcp` and `udp`. Chain names cannot be `input`, `forward`,
+  `prerouting`, `postrouting`, `ingress` or `egress`, in any letter case.
+- These are POSIX shell commands. Outer single quotes preserve the literal
+  double quotes that [nft](https://netfilter.org/projects/nftables/manpage.html)
+  needs around comments with spaces and custom identifiers such as
+  `'"i2p-peers"'`. A native nft file uses only the inner double quotes.
+- The tool cannot inspect the existing table, hook or jump paths. Confirm
+  that only locally generated traffic reaches the selected chain through
+  the output hook. A chain named `output` alone provides no such guarantee.
+  Applying the same commands again would append duplicate rules.
 
 ## Windows Defender Firewall
 
@@ -192,27 +191,26 @@ nft add rule inet filter output ip6 daddr 2001:db8::20 udp dport 4567 accept com
 routerinfo -6 --firewall=windows routerInfo.dat
 ```
 
-```powershell
+```text
 # <router hash>
 New-NetFirewallRule -Name 'openi2pd_NTCP2_v4_abcdef12_192.0.2.10_12345' -DisplayName 'openi2pd NTCP2 v4 abcdef12 192.0.2.10:12345' -Group 'openi2pd' -Direction Outbound -Action Allow -Protocol TCP -RemoteAddress '192.0.2.10' -RemotePort 12345 -ErrorAction Stop
+New-NetFirewallRule -Name 'openi2pd_SSU2_v6_abcdef12_2001_db8__20_4567' -DisplayName 'openi2pd SSU2 v6 abcdef12 [2001:db8::20]:4567' -Group 'openi2pd' -Direction Outbound -Action Allow -Protocol UDP -RemoteAddress '2001:db8::20' -RemotePort 4567 -ErrorAction Stop
 ```
 
-- Uses the `NetSecurity` module (`New-NetFirewallRule`), not `netsh`.
-- Outbound rules only, with `-RemoteAddress` and `-RemotePort`.
+- The [NetSecurity cmdlet](https://learn.microsoft.com/en-us/powershell/module/netsecurity/new-netfirewallrule)
+  matches the numeric `-RemoteAddress` and `-RemotePort`. Only the display
+  name brackets an IPv6 address to distinguish it from the port.
 - `-Name` is deterministic across runs, `-Group openi2pd` supports bulk
   cleanup, and `-ErrorAction Stop` prevents a batch from silently continuing
   after a failure. Names include the transport, address family, router-hash
-  prefix, address and port; a `~` in the base64 prefix is preserved. `-Name`
-  is a unique key, so applying the same line twice fails; remove the old rule
-  first (`Remove-NetFirewallRule -Name ... -ErrorAction SilentlyContinue`) or
-  treat a re-run as an error. The cmdlet also emits an object, so append
-  `| Out-Null` in scripts.
+  prefix, address and port. A `~` in the base64 prefix is preserved.
+  `-Name` is a unique key. Inspect existing rules before using a new set.
 - On a default Windows profile outbound traffic is already allowed, so these
-  rules matter when outbound is blocked; they do not open the router's inbound
-  listener. An explicit Block rule takes precedence over an Allow.
-- `-Program` is not set, so the allow applies to any local process; the tool
-  cannot know the installed router path. Use `-WhatIf` first in an elevated
-  session to inspect the effect.
+  rules matter when outbound is blocked. They do not open the router's
+  inbound listener. An explicit Block rule takes precedence over an Allow.
+- The tool cannot know the installed router path. Without `-Program` or a
+  profile restriction, other processes and profiles can use the same
+  endpoint. Review the scope and inspect the effect with `-WhatIf`.
 - Application requires an elevated PowerShell session with permission to
   modify the local firewall. The tool only prints the commands.
 
@@ -228,19 +226,17 @@ pass out quick inet proto tcp to 192.0.2.10 port 12345 keep state label "openi2p
 pass out quick inet6 proto udp to 2001:db8::20 port 4567 keep state label "openi2pd SSU2 abcdef12"
 ```
 
-These are `pf.conf(5)` rules, not iptables translations. The `label` carries the
-public router-hash prefix for attribution and is limited to 64 bytes including
-the NUL, so an overlong library tag is refused (the CLI's eight-character hash
-prefix is always safe). `quick` is final across the current ruleset and loaded
-anchors, so a later `block` cannot override a match. No `on` clause means the
-rule also matches `lo0`; no `from` clause is the implied `any`. PF passes by
-default, so these rules only matter under a default-deny outbound policy.
-`keep state` is valid but redundant on modern PF, and `flags S/SA` must not be
-added (it would break UDP). The tool does not run `pfctl` or edit
-`/etc/pf.conf`, so stale rules persist until the ruleset is reloaded. An anchor
-(`anchor "openi2pd"` plus `load anchor`) is the natural replaceable container.
+The [PF rules](https://man.openbsd.org/pf.conf.5) carry the public router-hash
+prefix in a label. The [64-byte field](https://github.com/openbsd/src/blob/master/sys/net/pfvar.h)
+includes the terminating NUL. The prefix and transport name leave room for a
+48-byte NTCP2 tag or a 49-byte SSU2 tag. The CLI uses eight characters.
 
-Validate a candidate file without loading it:
+Check rule order and interfaces carefully. A matching `quick` rule terminates
+evaluation across anchors and the main ruleset, so a later `block` cannot
+override it. The templates omit the source, user and interface restrictions.
+On a gateway, forwarded packets can also leave through a matching interface.
+
+You can check a candidate file without loading it.
 
 ```sh
 pfctl -nf candidate.conf
@@ -248,84 +244,78 @@ pfctl -nf candidate.conf
 
 ## Validation and safety
 
-- Addresses must be numeric literals. Before parsing, the text is restricted
-  to `0-9`, `a-f`, `A-F`, `:` and `.`; hostnames, brackets, whitespace, scope
-  identifiers (`fe80::1%eth0`), prefixes and injection attempts are rejected.
-  Addresses are re-serialized canonically before they reach rule text.
-- Numeric IP addresses are parsed with `boost::asio::ip::make_address`.
-  Unspecified, loopback, multicast, IPv4 broadcast (`255.255.255.255`),
-  IPv4 link-local (`169.254.0.0/16`), IPv6 link-local (`fe80::/10`),
-  IPv4 private/CGNAT ranges, benchmark (`198.18.0.0/15`), IETF
-  (`192.0.0.0/24`), 6to4 relay (`192.88.99.0/24`), `0.0.0.0/8`,
-  `240.0.0.0/4`, IPv6 ULA (`fc00::/7`), deprecated IPv6 site-local
-  (`fec0::/10`), IPv4-mapped IPv6, deprecated IPv4-compatible IPv6, NAT64
-  (`64:ff9b::/96`), 6to4 (`2002::/16`), Teredo (`2001::/32`), discard
-  (`100::/64`) and the `3fff::/20` documentation prefix are non-public and
-  never become a rule. They are skipped as a policy decision, without a
-  diagnostic and without changing the exit status.
-  The `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` and
-  `2001:db8::/32` documentation ranges remain selectable because the signed
-  test fixture uses them.
-- Malformed or unreadable RouterInfo files are reported and produce a non-zero
-  exit status; they are never passed to the hash or address accessors.
-- SSU2 addresses with no concrete host/port are introducer-only and produce no
-  direct rule; they are valid RouterInfo data and are skipped rather than
-  reported as a malformed file.
-- Ports must be `1..65535`; transport must be NTCP2 (TCP) or SSU2 (UDP).
-- `Render` revalidates the endpoint and requires the canonical address and
-  family populated by `MakeEndpoint`; a manually assembled invalid aggregate is
-  rejected even if it bypasses the CLI.
+- A rule requires a published NTCP2 (TCP) or SSU2 (UDP) peer, a numeric
+  address and a port from 1 through 65535. The tool skips hidden routers
+  and those declaring themselves unreachable (`U`) even when they supply
+  concrete addresses. An introducer-only SSU2 record has no direct
+  endpoint. The RouterInfo parser can omit unusable addresses from an
+  otherwise valid descriptor.
+- Each renderer checks the canonical address, family, transport and port,
+  even for a hand-built endpoint. The firewall parser rejects hostnames,
+  brackets, whitespace, scope identifiers, network prefixes and control
+  characters. It never consults DNS.
+- The tool skips unspecified, loopback, multicast and router-reserved
+  addresses, including private IPv4, link-local, carrier-grade NAT,
+  benchmark and broadcast addresses.
+- The tool limits ordinary IPv6 rules to the
+  [global unicast block](https://www.iana.org/assignments/ipv6-address-space/)
+  `2000::/3`. It also excludes the
+  [special-purpose blocks](https://www.iana.org/assignments/iana-ipv6-special-registry/)
+  `2001::/23` (IETF protocol assignments), `2002::/16` (6to4) and
+  `3fff::/20` (documentation). This conservative filter does not establish
+  that any individual address is routable or trustworthy.
+- The separate `-6 -y` selection admits NTCP2 mesh peers in `0200::/7`.
+  The documentation ranges `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`
+  and `2001:db8::/32` remain available for examples and synthetic fixtures.
+  Offline bootstrap export excludes both mesh and documentation addresses.
 - Duplicate `(family, transport, address, port)` tuples are removed across all
   input files.
-- Every renderer emits an outbound rule: iptables `OUTPUT`, nftables output
-  chain, Windows `-Direction Outbound`, and PF `pass out`.
-- The total distinct emitted endpoint count is capped at 4096; endpoints
-  filtered by the nftables family or rejected by a renderer are not charged.
-  An unparsable endpoint (bad address text or port) is skipped with a
-  diagnostic and makes generation exit non-zero, while a non-public endpoint
-  is skipped silently as described above. If a valid run selects no endpoint
-  for the backend/family, a diagnostic is written to stderr and the exit
-  status remains zero.
-- Output is buffered and written only when every input file parsed. A malformed
-  later file leaves stdout empty and exits 1, so a pipeline cannot apply a
-  partial rule set. Usage errors go to stderr; `--help` uses stdout.
+- At most 4096 distinct rules can be emitted. Duplicates and endpoints
+  excluded by policy or family consume no slots. If a valid run selects
+  no endpoint, the tool writes a diagnostic to stderr and exits 0.
+- A rejected file, malformed endpoint reaching the generator, rendering
+  error or exceeded limit leaves stdout empty and exits 1. File diagnostics
+  identify the input by position. A write failure can leave partial output.
+  Check the exit status and discard the output on failure. Usage errors go
+  to stderr and `--help` uses stdout.
 - `-p` is a listing-only option and is ignored with any firewall backend.
-- nftables identifiers are validated (not shell-quoted) and PowerShell
-  strings are single-quoted with `''` doubling. The
-  Windows display-name tag is restricted to printable identifier characters
-  (letters, digits, `+ / = _ - ~ .`) so a tag cannot introduce a quote,
-  newline or control character. Router hashes in names are public identifiers
-  and contain only base64 characters.
-- Missing/invalid address or port never produces an `any` rule, and the
-  tool renders no hostnames or DNS-dependent matches.
+- nftables comments, PowerShell names and PF labels use a restricted tag
+  alphabet of ASCII letters, digits and `+ / = _ - ~ .`. PowerShell strings
+  use single quotes and double embedded apostrophes.
 
 ## Compatibility
 
-All four backends can be generated on any operating system. The target
-firewall syntax is selected explicitly; the host OS is never used to choose a
-backend. RouterInfo key/address formats are unchanged.
+All four backends can be generated on any supported operating system.
+Choose the target firewall syntax explicitly. RouterInfo key and address
+formats are unchanged.
 
 ## Tests
 
-`tests/test-routerinfo-firewall.cpp` checks IPv4/IPv6 NTCP2/SSU2 rendering,
-byte-stable IPv4 legacy output and explicit `ip6tables` legacy output, nft
-family filtering, identifier rejection, PowerShell escaping, PF syntax,
-numeric-only address grammar, rejection of scoped/bracketed/link-local/IPv4-
-compatible/IPv4-mapped/broadcast addresses, invalid nftables families and
-chains, outbound-only output, display-name tag validation, port boundaries
-and rendering-boundary endpoint revalidation.
-`tools-smoke` creates a valid signed RouterInfo through the production
-serializer and checks positive `-6 -p` (all four endpoints), `-p` listing
-without `-6` (IPv4 only), `-6 -f`, and explicit iptables CLI
-output for both address families. It also checks CLI help for every backend,
-legacy `-f`, family selection without `-6`, invalid backends, unsafe table
-names, conflicting options, nftables options without a backend, an invalid nft
-family, nftables options with a non-nft backend and malformed RouterInfo input
-through every backend and `-f`. The checks are deterministic and offline; see
-`testing.md`.
+`tests/test-routerinfo-firewall.cpp` compares synthetic IPv4 and IPv6 text
+for both transports and all four targets. It covers the legacy prefix,
+nftables shell quoting and family selection, PowerShell display names,
+PF label limits, mesh opt-in, special-purpose prefixes, port boundaries
+and direct renderer rejection of invalid endpoints. It also checks how
+duplicate, excluded and new endpoints behave at the 4096-rule limit.
 
-External syntax validation is prepared for CI/dedicated hosts, but is not run
-by the static test suite:
+`tools-smoke` uses the production serializer to sign synthetic descriptors.
+It compares the address listing and firewall selection for published,
+hidden, unreachable, private, unpublished and mesh peers. It covers every
+backend, legacy `-f`, custom nftables names, family selection and duplicate
+endpoints. It checks the diagnostic and empty stdout for rejected options,
+malformed second inputs, damaged signatures, missing, empty and oversized
+files, directories and, on Unix, symbolic and hard links. See the
+[testing guide](../testing.md).
+
+Text comparisons do not verify native syntax. Use an isolated test host
+with synthetic addresses for each target. For nftables, a native candidate
+needs a suitable table and chain. Write each rule as a top-level `add rule`
+statement without the executable name or outer shell quotes. For example,
+the IPv4 command above gives this statement.
+
+```text
+add rule inet filter output ip daddr 192.0.2.10 tcp dport 12345 accept comment "openi2pd NTCP2 abcdef12"
+```
 
 ```sh
 # iptables/ip6tables: wrap the command output in a temporary restore file
@@ -333,7 +323,7 @@ by the static test suite:
 iptables-restore --test candidate.rules
 ip6tables-restore --test candidate6.rules
 
-# nftables: place the generated `nft add rule` bodies in a table/chain block.
+# Check the native statements with the matching table and output chain.
 nft -c -f candidate.nft
 
 # OpenBSD PF (syntax only; does not load the ruleset).
@@ -343,5 +333,5 @@ pfctl -nf candidate.conf
 # with -WhatIf on each generated New-NetFirewallRule command.
 ```
 
-A Windows host is required for the PowerShell check; `iptables-restore`,
-`nft` and `pfctl` are not invoked during local static work.
+The PowerShell check requires a Windows host. The generator and its
+offline text tests never invoke these firewall utilities.

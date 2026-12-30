@@ -33,11 +33,35 @@ nav:
       - Getting started: user-guide/getting-started.md
       - Installing: user-guide/install.md
       - Running: user-guide/run.md
+      - Single commands and JSON: user-guide/command-line.md
       - Service management: service-management.md
       - Configuring: user-guide/configuration.md
       - Terminal interface: user-guide/terminal-interface.md
+      - Terminal handbook:
+          - Overview: user-guide/tui/README.md
+          - Getting started: user-guide/tui/getting-started.md
+          - Views and panels: user-guide/tui/navigation.md
+          - Default keys: user-guide/tui/default-keybindings.md
+          - Vi keys: user-guide/tui/vi-mode.md
+          - Emacs keys: user-guide/tui/emacs-mode.md
+          - Commands: user-guide/tui/commands.md
+          - Preferences: user-guide/tui/customization.md
+          - Themes: user-guide/tui/themes.md
+          - Accessibility: user-guide/tui/accessibility.md
+          - Terminal support: user-guide/tui/terminal-compatibility.md
+          - Troubleshooting: user-guide/tui/troubleshooting.md
       - Client services: user-guide/services.md
-      - Android: user-guide/android.md
+      - Terminal mail: user-guide/mail/terminal.md
+      - OpenPGP mail: user-guide/mail/openpgp.md
+      - IRC and private messages: user-guide/irc/README.md
+      - Android:
+          - Overview: user-guide/android.md
+          - Installation and permissions: user-guide/android/setup.md
+          - Router and services: user-guide/android/router.md
+          - Mail and attachments: user-guide/mail/android.md
+          - IRC and private messages: user-guide/irc/android.md
+          - Transfers and storage: user-guide/android/transfers.md
+          - Recovery: user-guide/android/recovery.md
       - Torrents: user-guide/torrents.md
       - Troubleshooting: user-guide/troubleshooting.md
       - I2P tunnels: user-guide/tunnels.md
@@ -59,6 +83,12 @@ nav:
           - Assets: branding/assets.md
       - Architecture: architecture.md
       - Architecture decisions: architecture/README.md
+      - Optional clients:
+          - Mail: architecture/mail.md
+          - IRC: architecture/irc.md
+          - OTR: architecture/otr.md
+          - Mail compatibility: compatibility/mail.md
+          - IRC compatibility: compatibility/irc.md
       - Interoperability: INTEROPERABILITY.md
       - Interoperability program:
           - Overview: interoperability/README.md
@@ -147,13 +177,14 @@ nav:
       - GNU Guix: packaging/GUIX.md
       - Windows packaging: packaging/WINDOWS.md
       - FreeBSD status: packaging/FREEBSD.md
+      - NetBSD status: packaging/NETBSD.md
       - macOS status: packaging/MACOS.md
       - Reproducibility: packaging/REPRODUCIBILITY.md
       - Compatibility matrix: packaging/COMPATIBILITY.md
       - Init systems: packaging/INIT-SYSTEMS.md
   - How-To / Tutorials:
       - Anonymous websites: tutorials/http.md
-      - Anonymous IRC: tutorials/irc.md
+      - IRC client and server tunnels: tutorials/irc.md
       - XMPP: tutorials/xmpp.md
       - Monero over I2P: tutorials/Monero.md
       - Filesharing:
@@ -206,6 +237,7 @@ nav:
   - Protocols: protocols/README.md
   - Security:
       - Overview: security/README.md
+      - Logs and privacy: security/privacy.md
       - Vulnerability management: security/vulnerability-management.md
       - GitHub security integration: security/github-security.md
       - Privilege separation: security/privilege-separation.md

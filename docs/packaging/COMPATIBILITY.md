@@ -16,12 +16,37 @@ ownership, SELinux and AppArmor denials on both fresh and reused
 roots. A redirected child now refuses initialization. See the
 [process contract](../security/process-capabilities.md).
 
-For the Debian and Devuan unstable dependency transition, see the [pending resolver checks](../ci/PENDING-VALIDATIONS.md). No package result is inferred from the source change.
+In [the Debian and Devuan unstable jobs on `6a67a2fbd`](https://github.com/daviduhden/openi2pd/actions/runs/52629030827),
+APT failed before compilation because a Perl TLS dependency required an
+unavailable ABI. The [revised dependency sequence](DEBIAN.md#dependency-resolution)
+still needs a run on both distributions. Earlier build and installation
+results in the table apply only to the revisions that produced them.
+
+The [optional Unix clients](README.md#optional-unix-clients) have
+development recipes for the Debian family, RPM, Nix and Guix. Client
+builds, provider selection, package ownership and install or removal
+remain pending. The published 4.2.0 packages and fixed-source recipes
+for Pacman, Gentoo, Linux Homebrew and OpenBSD do not include this
+development split. The static bundles and Windows installer remain
+outside its scope.
+
+The manual Debian stable matrix includes the default packages, both
+clients, both clients with OTR and a separate OpenPGP mail configuration.
+The OpenPGP cases use a patched GPGME 1.x on Debian stable and GPGME
+2.x on testing. Each needs a supported GnuPG engine. Keep the non-root
+provider report with the package revision that produced it. A successful
+plain mail build gives no evidence about key import. The checks cover the
+requested package set, installed help and dependencies, reinstallation,
+removal and purge. See [optional build profiles](DEBIAN.md#optional-build-profiles).
+The new directory and log handling in SysV, OpenRC, runit, s6 and s6-rc
+still needs startup, rotation, stop and upgrade checks on each manager.
 
 For Windows, verify the compiled manual before counting MSYS2 coverage.
 On [`b2aa4621b`](https://github.com/daviduhden/openi2pd/actions/runs/52615803850)
 MSVC passed, but mandoc stopped CHM generation and MSYS2 was skipped.
-The corrected section order awaits a new Windows run.
+The [next Windows run on `6a67a2fbd`](https://github.com/daviduhden/openi2pd/actions/runs/52628969197)
+completed the manual, MSVC and MSYS2 jobs. A rebuild with a different
+workflow commit needs [separate provenance](../ci/SUPERVISOR-APPROVAL.md#select-the-approved-revisions).
 
 Start with the [4.2.0 release evidence](../releases/4.2.0.md#release-evidence).
 The tagged source and distribution jobs used the same commit. Check
@@ -36,8 +61,8 @@ Arch and Artix runs on `79cf34a95` allowed namcap errors. The stricter
 Treat each package build, installation, service start, upgrade and
 enforcement test as a separate result. A successful build alone cannot
 confirm that a service starts under SELinux or AppArmor. The Gentoo,
-NixOS and Guix templates still need platform testing. FreeBSD and macOS
-remain outside the CMake platform list.
+NixOS and Guix templates still need platform testing. FreeBSD, NetBSD and
+macOS have an opt-in source path for development only.
 
 ## Status vocabulary
 
@@ -91,8 +116,9 @@ leave service operation or upgrades open on that platform.
 | Windows | 10/11 | x86_64 | ZIP + Inno Setup installer (Implemented; statically reviewed) | Manual/Windows service; installer does not register or start it (Pending research) | Named Pipe, tokens, Job Objects (Implemented; statically reviewed; runtime Pending CI) | Pending CI | Pending CI | Pending CI | Pending CI |
 | Static musl / container | 4.2.0 source | x86_64 (static), amd64 container | static DEB/RPM + OCI image (Implemented) | systemd (Implemented) | Pending research (AppArmor/SELinux omitted in static packages) | Build validated | Pending CI | Pending CI | Pending CI |
 | OpenBSD | 8.0 (port template) | amd64 | pkg/PLIST template (Implemented) | rc.d (Implemented) | pledge/unveil (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
-| FreeBSD | pending research | amd64 | None (Blocked: CMake rejects FreeBSD) | rc.d design pending (Blocked) | Pending research (no sandbox backend) | Blocked (CMake platform gate) | Pending research | Pending research | Pending research |
-| macOS | pending research | arm64/x86_64 design | None (Blocked: CMake rejects Darwin; Homebrew formula Linux-only) | launchd design pending (Blocked) | Pending research (no sandbox backend) | Blocked (CMake platform gate) | Pending research | Pending research | Pending research |
+| FreeBSD | experimental | amd64, arm64 pending | No release package | rc.d template only | Capsicum storage workers, source only | Pending native build | Pending | Pending | Blocked |
+| NetBSD | experimental | amd64, arm64 pending | No release package | rc.d template only | Isolated workers unavailable | Pending native build | Pending | Pending | Blocked |
+| macOS | experimental | arm64, x86_64 pending | Linux-only formula | Disabled launchd template | Isolated workers unavailable | Pending native build | Pending | Pending | Blocked |
 
 ## Reading the results
 
@@ -110,8 +136,8 @@ leave service operation or upgrades open on that platform.
 - [Windows](WINDOWS.md) and [OpenBSD](../security/openbsd-validation.md)
   have release archives. Confirm the selected installation method and
   account permissions separately. For local recipes, see [Gentoo](GENTOO.md),
-  [NixOS](NIX.md) and [Guix](GUIX.md). [FreeBSD](FREEBSD.md) and
-  [macOS](MACOS.md) remain outside the CMake platform list.
+  [NixOS](NIX.md) and [Guix](GUIX.md). [FreeBSD](FREEBSD.md), [NetBSD](NETBSD.md) and
+  [macOS](MACOS.md) require the [development switch](../development/README.md#experimental-unix-ports).
 
 ## Preserved identifiers and transition notes
 

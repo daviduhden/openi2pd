@@ -61,14 +61,10 @@ runtime `i2pdctl` script needs Perl and its core modules.
 
 ## macOS is not supported
 
-Do not install this tap formula on macOS. The project's CMake entry point
-rejects Darwin, so upstream Apple Silicon and Intel macOS builds are not
-supported by openi2pd and no macOS bottles are built or claimed. Use the
-upstream Homebrew core `i2pd` formula on macOS if you want upstream PurpleI2P
-i2pd; that is not an openi2pd binary and does not include the fork's C++23,
-packaging or native torrent changes. On macOS, `brew install i2pd` refers to
-the upstream project, not this tap. The fork's formula is Linux-only with
-`depends_on :linux`.
+The tap formula uses `depends_on :linux`. There are no macOS bottles.
+On macOS, `brew install i2pd` selects the separate PurpleI2P project.
+The [experimental Darwin source build](MACOS.md) does not change the
+tap's platform policy.
 
 ## Dependencies and layout
 

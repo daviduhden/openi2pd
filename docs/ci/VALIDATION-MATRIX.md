@@ -7,7 +7,10 @@ openi2pd: manual validation matrix.
 
 # Manual validation matrix
 
-For changes after the release, use the [individual cases](PENDING-VALIDATIONS.md).
+For changes after the release, use the [individual cases](PENDING-VALIDATIONS.md),
+including the December 30 static corrections REG-0439 through REG-0448 in
+[BUILD-REGRESSIONS](../BUILD-REGRESSIONS.md) and their cases VALIDATION-0439
+through VALIDATION-0448.
 The Linux system compiler lane must link both the adapter and the test
 binary as PIE. Inspect the argument, configuration and directory lease
 cases individually. A successful link cannot establish host behavior.
@@ -23,6 +26,22 @@ before applying a result to another configuration.
 
 ## Build and test lanes
 
+The separate `build-unix-ports.yml` workflow is for the
+[experimental source builds](../development/README.md#experimental-unix-ports).
+It targets FreeBSD 14.5 and 15.2 on amd64, NetBSD 11.0 on amd64 and
+macOS on Apple Silicon and Intel. Each lane needs a fresh result for
+the selected revision. Record the guest or host identity and the last
+phase reached. A dependency or runner failure leaves later stages
+untested. Compare each required test name with the summary. Missing,
+duplicate, failed or skipped cases cannot establish a passing lane.
+Keep the raw JUnit data, home directories and generated identities
+out of published artifacts. A successful build would still leave
+service installation, upgrade and release qualification open.
+The unprivileged control socket test cannot cover a privileged
+different-UID operation. On Darwin the protocol test checks refusal of
+the unavailable sequenced packet transport. It cannot demonstrate a
+working worker session there.
+
 After 4.2.0, the Linux `linux_floor_toolchains` option also links
 `tests/cgo/main.go` with SWIG and the just-built core. Build the package
 from the root module with the module proxy disabled. The link requires
@@ -31,6 +50,41 @@ stamping. Each compiler artifact includes `floor-source.sha` for comparison
 with the dispatch revision. For external Linux builds, set
 `CGO_LDFLAGS` to include the archive directory with `-L`.
 The historical results below predate this check.
+
+The optional Unix applications have separate checks in the development
+tree. Compare the candidate SHA, installed provider and exact case list
+before interpreting the reports.
+
+| Workflow and selection | Expected evidence |
+|---|---|
+| `build-linux.yml`, system OpenSSL floor | Worker results and `floor-openpgp.xml` with both unprivileged provider cases. Keep the distribution package revision with the report. |
+| `debian-derivatives.yml`, `debian-stable-clients` and `debian-stable-otr` | `mail.txt` with the MIME and workspace results for a build without OpenPGP. |
+| `debian-derivatives.yml`, `debian-stable-openpgp` and `debian-testing-openpgp` | `openpgp.txt` with those two cases plus `test-mail-pgp-worker` and `test-mail-openpgp`. Check GPGME 1.x and 2.x respectively and the installed dependency floor. |
+
+Use the [Debian profiles](../packaging/DEBIAN.md#optional-build-profiles)
+to reproduce the package selection. A skipped case leaves the associated
+behavior untested. Keep the temporary key homes and messages out of
+artifacts.
+
+### Native Linux evidence after 4.2.0
+
+`validation.yml` schedules [five independent sanitizer configurations](../testing.md)
+on manual dispatch. The sanitizer and OpenSSL jobs repeat eight mandatory
+cases with supplementary groups and capabilities cleared. The reduced
+Linux build repeats seven. Only DHT persistence depends on the BitTorrent
+client. A missing, duplicated, failed or skipped case fails the job.
+The reduced and branch builds use the same test selection as the
+sanitizer jobs, subject to that one difference. TSan keeps its instrumented
+provider in both passes.
+
+The distribution toolchain job inspects the Linux router, terminal and
+optional client images. The install job inspects the installed router,
+terminal and `routerinfo`. The reduced job checks the router. Both
+OpenSSL branch jobs check the router, terminal, mail client and
+`routerinfo`. Retain the configuration, linked image
+inspection and test results together when evaluating a revision.
+
+### Historical release evidence
 
 | Lane | Workflow | Scope | 4.2.0 workflow result |
 |---|---|---|---|

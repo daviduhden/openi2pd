@@ -2,357 +2,275 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: android modernization.
-
-Documents project documentation.
-
+openi2pd: Android presentation and process ownership.
 -->
 
-# Android modernization (Java 25 and Material 3)
+# Android architecture and Material 3 Views
 
-Source baseline: PurpleI2P/i2pd-android commit
-`f8633c6edc0246db310f98df3a178d19dff40810` (2.61.0), imported under
-`android/`. No Android code is fetched at build time and no submodule is used.
+This reference describes the development source. The
+[Android user guide](user-guide/android.md) covers the signed 4.2.0
+app and maps its menus to the new navigation.
 
-The [4.2.0 Android build](https://github.com/daviduhden/openi2pd/actions/runs/52054829465)
-covered arm64-v8a and x86_64, JVM tests, Lint, JNI checks and the API 29
-emulator. The [production signer](https://github.com/daviduhden/openi2pd/actions/runs/52060925355)
-signed the arm64 APK with the existing certificate. Physical devices,
-third-party document providers and in-place updates need separate checks.
+The original Android import came from PurpleI2P/i2pd-android 2.61.0,
+commit `f8633c6edc0246db310f98df3a178d19dff40810`. The app now builds
+the C++23 router in this repository. The [build guide](devs/building/android.md)
+covers the native dependency prefixes and ABI splits. The
+[Java 25 reference](android-java25.md) covers the compiler, DEX and
+runtime requirements.
 
-## Toolchain
+## Process ownership
 
-| Component | Selected | Notes |
+| Process | Owner and responsibilities | Boundary |
 |---|---|---|
-| Gradle JVM / compiler | **OpenJDK 25** | Gradle JVM >=25; Java toolchain exact 25 |
-| Java source/target | **25 / 25** | class-file major 69; not a JDK in the APK |
-| Gradle | 9.9.4 | checksum pinned |
-| Android Gradle Plugin | 9.4.1 | compileSdk 37 |
-| compileSdk / targetSdk | 37 | |
-| minSdk | 29 | Android 10 minimum; pre-29 compatibility paths removed |
-| NDK | 30.0.16248370 (overridable) | r30 LTS; C++23 JNI build |
-| Runtime | ART | executes DEX; no OpenJDK/V8 in APK |
+| Default application process | `MainActivity`, fragments, `RouterViewModel`, `RouterRepository` and `RouterControlClient` | Presents snapshots and submits reviewed operations through private AIDL |
+| `:router` | `RouterService`, `DaemonWrapper`, embedded router, notification, boot receiver and Quick Settings tile | Owns durable run intent, native lifecycle and control sessions |
+| `:torrent_storage` | `TorrentSafStorageService` | Owns provider descriptors, enforces per-caller operation grants and applies storage-specific socket restrictions |
+| `:su3_verifier` | `Su3VerifierService` | Isolated UID for bounded archive verification, with no document grants or publication authority |
+| `:irc_session` | `IrcSessionService`, when built and opened | Separate isolated UID per foreground connection. Receives byte arrays from a single caller and runs the IRC state machine. |
 
-See [Java 25](android-java25.md) for class-file and DEX checks, JNI
-requirements and library APIs unavailable on Android.
+The first three processes share the app UID, its storage and its Android
+network permission. Process boundaries separate heaps and contain some
+failures. A compromised process with the same UID can still have access
+to shared app resources. The isolated verifier and IRC parser each run
+under their own UID. The presentation process retains the checked local
+socket, renders IRC messages and handles mail and its document picker.
+See [Android process capabilities](security/process-capabilities.md#android)
+for the scope of each restriction and the remaining device evidence.
 
-The app targets API 37 and enables UPnP by default. The Android JNI graph
-links MiniUPnPc, and the manifest declares `CHANGE_WIFI_MULTICAST_STATE` and
-the Android 17 runtime permission `ACCESS_LOCAL_NETWORK`. The app requests the
-latter on first launch and holds a Wi-Fi multicast lock while the router runs
-so SSDP discovery can reach the gateway. User denial leaves the router usable
-but disables UPnP port mapping. Android 17 edge-to-edge, local-network and
-foreground-service behavior still requires the manual device/Play review listed
-below. No target-37 compatibility claim is made from static files alone.
+The JNI CMake graph enables torrents and UPnP and disables the standalone
+daemon and terminal client. `I2PD_NO_PRIVSEP` excludes the desktop POSIX
+supervisor path. The app uses Binder for local administration. The
+launcher accepts reviewed magnet and torrent document requests. Android
+protects the exported tile with `BIND_QUICK_SETTINGS_TILE`. The router,
+storage, IRC and verification services are private.
 
-## Modern Java/OOP usage
+## Run state and recovery
 
-Java 25 is a source/class-file level, not a claim that every JDK 25 library API
-exists on Android API 29. The application deliberately uses records for
-immutable snapshots and typed results, sealed interfaces with exhaustive
-pattern switches for service commands, switch expressions, lambdas/method
-references, generics and `Optional` where they clarify a boundary. Streams and
-collectors are not currently used in app source; prefer a clear loop or a
-record-producing helper over a pipeline that hides a bound. `RouterCommand`,
-`ReseedStatus` and `LogLevel` are the current examples; the service
-still performs the same foreground checks, worker ordering and native calls.
+`RouterService` is a started and bound foreground service with
+`stopWithTask=false`. The service, tile and boot receiver share
+`router_state`. The activity uses `router_presentation` for setup,
+permission handoff and display choices. A pending permission decision
+can prompt a first-launch request. The service rechecks durable run
+intent before it starts a router.
 
-Virtual threads, scoped values and structured concurrency are not adopted
-because they are guarded library APIs on the supported Android levels and core
-library desugaring is disabled. The UI uses Material 3 Views.
+| Event | Decision |
+|---|---|
+| Fresh setup | Start only if no earlier durable choice supersedes the first-launch request. |
+| Explicit stop or exit | Retain the stopped choice across relaunch, rotation and process recreation. |
+| Graceful stop | Persist the drain phase and deadline. Resume a live countdown or finish an expired drain. |
+| Boot | Require the boot preference and reconcile the existing request to run. |
+| Package replacement or sticky service restore | Reconcile the saved state. A previously stopped router stays stopped. |
 
-## Presentation architecture
+The service selects `dataSync` on API 29–33 and `specialUse` on API 34
+and later. The main handler owns the graceful-stop deadline. It queues
+native shutdown on the worker. `ServiceOwnerEpoch` orders work across
+service instances so an earlier owner cannot submit a late mutation
+after retirement. `DaemonWrapper` publishes `stopping` before teardown.
+A restart that arrives during cleanup retains one cancellable
+continuation. A newer request or Stop revokes it. The intermediate
+stopped state must not retire the service before that decision.
 
-```text
-MainActivity (AppCompatActivity)
-  ├── DashboardFragment
-  ├── NetworkFragment
-  ├── TunnelsFragment
-  ├── StatisticsFragment
-  ├── SettingsFragment (PreferenceFragmentCompat)
-  ├── LogsFragment (RecyclerView)
-  ├── AddressBookFragment, TorrentsFragment, RuntimeAdminFragment
-  └── AboutFragment
-        │ observe LiveData only
-RouterViewModel / RouterRepository
-        │ private IRouterControl AIDL, no JNI
-RouterService (started + bound, non-exported, :router process)
-        │ owns DaemonWrapper and foreground notification
-        ├── DaemonWrapper ──> I2PD_JNI ──> in-tree libi2pd
-        └── app-specific files directory
-```
+The app requests notification permission on API 33 and later. The
+bundled configuration enables UPnP. On API 37 and later, local network
+access gates gateway discovery. The router uses a Wi-Fi multicast lock
+for SSDP and a default network callback while running. Denying gateway
+access leaves the other router functions available.
 
-- Activities/Fragments do not own the daemon, JNI or sockets. Configuration
-  and autostart-marker access is bounded and runs on the settings worker, not
-  the UI thread; only preference widgets are touched on the main thread.
-- `RouterService` polls the bounded JNI status/log snapshot on a single worker
-  executor and publishes immutable `RouterSnapshot`/`LogEntry` values on the
-  main thread. The service owns the graceful-stop deadline on its main handler
-  and enqueues the actual stop on that worker; `DaemonWrapper` publishes an
-  explicit `stopping` state before entering native teardown. No Java timer
-  thread calls JNI.
-- `RouterRepository` exposes `LiveData`; `RouterViewModel` survives Activity
-  recreation without restarting the daemon.
-- Rotation/task recreation does not create a second daemon. The app auto-starts
-  only while the service has never persisted a run state; an explicit stop (in
-  the dashboard, the exit action or the Quick Settings tile) remains stopped
-  across task recreation and relaunch until the user starts it again.
-- `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED` deliver the service's
-  sticky-restore command, never an explicit start command. The service
-  reconciles the durable run state exactly as after a `START_STICKY` restart,
-  so a persisted stop stays stopped, an expired graceful drain becomes its
-  terminal stop instead of a fresh run, and a live drain is re-armed.
-  `BOOT_COMPLETED` additionally requires the boot-autostart marker;
-  `MY_PACKAGE_REPLACED` resumes a run the package update interrupted. Only a
-  user action (the tile or an Activity) may persist a new running intent.
-- A non-exported service exposes version 1 of `IRouterControl`.
-  Synchronous calls bind a positive generation to the calling app UID
-  and PID. Each of four sessions admits up to sixteen outstanding requests
-  with increasing IDs. The UI uses a bounded background FIFO. The service
-  dispatches only declared operations, retaining the existing native
-  validation and service workers. Observer death revokes the session.
-- The oneway observer announces immutable results. The owner retrieves
-  aligned 16 KiB pages for at most 30 seconds. A session retains at most
-  twenty deliveries and 3 MiB. A single result is limited to 1 MiB.
-  The log view keeps the newest complete records that fit this limit.
-  Created torrent metadata stays in the service. An export ticket refers
-  to one creation in one live session and grants no document access.
-- Disconnect fails pending operations. An admitted mutation may have
-  taken effect, so reconnection restores observation only. The existing
-  retry button can renew a lost binding. The OS may reconnect a surviving
-  registration after process death. A replacement binding uses fresh
-  callback and request authority.
-- Service observation is foreground-gated: the activity registers the
-  repository listener in `onStart` and unregisters it in `onStop`, and hidden
-  fragments are moved to `CREATED` with `setMaxLifecycle`. JNI status/log
-  polling therefore stops when the UI is not visible instead of continuing in
-  the background.
-- The Android JNI CMake graph sets `WITH_BINARY=OFF`, `WITH_TORRENTS=ON` and
-  `WITH_UPNP=ON`, builds the common daemon lifecycle plus `UPnP.cpp`, and does
-  not link `i2pd_privsep`; `I2PD_NO_PRIVSEP` removes the POSIX supervisor path
-  from the Android build. The Android service uses Binder. The C++
-  supervisor and worker profiles apply to desktop builds. See
-  [process capabilities](security/process-capabilities.md).
-- Snapshots are deduplicated by value in `RouterRepository`; the traffic chart
-  samples only while the router is running and only when uptime advances.
-- The foreground service uses `specialUse` on API 34+ and `dataSync` only on
-  API 29..33. Android 15 caps `dataSync` at six hours per 24 hours and blocks
-  it from `BOOT_COMPLETED`; a continuous router must not use it. A timeout
-  callback still shuts the daemon down cleanly if a platform ever applies one.
-- The legacy manifest `CONNECTIVITY_CHANGE` receiver was removed. It was never
-  delivered on the API 29+ baseline; `DaemonWrapper` registers a
-  `registerDefaultNetworkCallback` only while the daemon is running.
+## Bindings and observation
 
-## UI
+`RouterRepository` owns the connection across activity recreation.
+Each binding registration has its own callbacks and a ten-second
+deadline. The repository can make four delayed retries, starting at
+250 ms and doubling each time. A stable connection resets the budget
+after 30 seconds. An explicit retry can renew an exhausted binding.
+Disconnect clears snapshots and logs and fails pending callbacks.
+A mutation admitted before the loss may already have taken effect.
+Reconnection restores observation. Check the current state before
+submitting another mutation.
 
-- Material 3 DayNight theme with the fixed openi2pd palette (dynamic wallpaper
-  colors are deliberately disabled to preserve the official identity),
-  light/dark resources and adaptive `layout-w600dp` navigation rail.
-- Dashboard shows a color-coded status card, a single set of lifecycle
-  controls, quick actions, live metrics and warnings. The state title uses
-  `brand_success`/`brand_warning`/`brand_error` roles as a second cue beside
-  text.
-- Connections (the renamed network destination) shows connectivity, published
-  IPv4/IPv6 addresses, NTCP2/SSU2 and client-service states. Unknown status is
-  rendered as `—`, never as a fabricated disabled transport or zero counter.
-- Tunnels shows live counts, configuration reload and a graceful-stop
-  countdown with a determinate progress bar. Use the persisted `notransit`
-  option in Settings to control transit.
-- Statistics uses the 15-second rates, restores the chart sample cursor across
-  rotation, resets stale history after a daemon restart and offers a dashed
-  upload series in addition to the color legend.
-- Connections, Tunnels, Statistics, Logs, About and grouped Settings are native
-  Views/XML; no Compose, Kotlin, WebView or browser assets.
-- Accessibility: section headings, live regions only for discrete state
-  changes (not the one-second graceful-stop countdown), 48dp touch targets,
-  text scaling, tabular metric figures, state labels, confirmations for
-  destructive actions and bounded lists/charts. Logs expose a live empty state
-  and hide the empty RecyclerView from screen readers.
-- Tablet/split-screen uses the `w600dp` window-width qualifier and a navigation
-  rail; phones use a labeled bottom navigation with a minimum touch height.
-  Fragment content is capped by `MaxWidthLinearLayout` (`content_max_width`,
-  840dp by default, 1000dp for wide windows). The
-  toolbar carries the tinted openi2pd mark, screen title and live router-state
-  subtitle; detail screens expose an Up affordance and hide duplicate actions.
-- A global service banner appears when the bound service disconnects or does
-  not bind, with a Retry action. Control capability is derived from the daemon
-  lifecycle (`canStart`/`canStop`/`canRestart`/`canGraceful`), not from the
-  presentation state alone, so a started router with a failed status snapshot
-  remains stoppable.
-- `UiFormat.setTextIfChanged` avoids redundant `setText`/re-layout work for
-  unchanged fields in the one-second snapshot pipeline. Logs debounce search
-  input for 250ms and use a DiffUtil-backed list.
-- Dynamic wallpaper colors are disabled so the official openi2pd palette is
-  stable in light and dark themes. Backup/device-transfer domains are explicitly
-  excluded and Recents screenshots are suppressed.
-- Logs use the native ring via JNI. Treat every export as sensitive.
+The visible activity registers a listener in `onStart` and removes it
+in `onStop`. Hidden destination fragments move to `CREATED`. The
+service serializes status and log work and schedules its next poll
+after completion while listeners remain. The repository deduplicates
+snapshots by value. Screens observe immutable state through their view
+lifecycle. See [JNI and Binder contracts](android-jni-status.md) for
+limits, parsing and callback ownership.
 
-## Visual identity
+## Navigation and presentation
 
-- The launcher icon is generated from the official vector master
-  `assets/branding/symbol.svg`; no raster tracing or embedded bitmap is used in
-  the vector layers.
-- `mipmap-anydpi/ic_launcher.xml` is an adaptive icon with an opaque
-  `@color/ic_launcher_background` (`openi2pd-white`) background and a 108dp
-  `drawable/ic_launcher_foreground.xml` layer. The mark is scaled into a 68dp
-  box centered in the 108dp layer. Check cropping with different launcher masks.
-- `mipmap-anydpi-v33/ic_launcher.xml` adds the same adaptive icon with a
-  `<monochrome>` layer for themed icons. The themed layer is the 108dp
-  `drawable/ic_launcher_monochrome.xml`, using the same safe-zone geometry as
-  the foreground.
-- No legacy launcher bitmap mipmaps are shipped: minSdk 29 is above the API 26
-  adaptive-icon floor, so API 29+ devices use the adaptive descriptor and its
-  `-v33` themed variant. The inherited generic `logo.*` mipmaps were removed.
-- `drawable/ic_logo.xml` is now the full-color symbol. The About screen shows
-  it on a white rounded plate so the navy/white mark stays legible in both
-  light and dark themes.
-- The notification and Quick Settings icon is the single-color
-  `drawable/ic_logo_monochrome.xml`; the old `ic_notification_icon.xml` and the
-  colored Quick Settings tile icon were replaced.
-- Android 12+ splash configuration lives in `values-v31/themes.xml` and uses
-  only platform attributes (`windowSplashScreenBackground`,
-  `windowSplashScreenAnimatedIcon`, `windowSplashScreenIconBackgroundColor`,
-  `windowSplashScreenAnimationDuration`). No `core-splashscreen` or other
-  dependency was added; API 29-30 keep the branded `windowBackground`.
-- `values/colors.xml` and `values-night/colors.xml` now carry the semantic
-  palette from `assets/branding/colors.md`: primary/on-primary/containers,
-  secondary, tertiary, background/surface/on-surface, variants, outline,
-  selected, error/on-error/containers, warning, success and chart colors.
-  Surface-container roles map to existing palette tokens instead of new brand
-  hex values. The canonical `focus` and `disabled` roles are not currently
-  declared as Android color resources.
-- `themes.xml` wires the expanded Material 3 roles, control highlight/normal/
-  activated colors and the branded window background. Dynamic wallpaper color
-  is deliberately not enabled: the fixed `brand_*` palette is the sole source
-  in both light and dark themes. The launcher icon, splash and notification
-  icon are also not dynamically recolored.
-- The user-facing label is `openi2pd` (`app_name` and the About license
-  summary). The Java namespace is `dev.uhden.i2pd.router`; the release
-  application ID is `dev.uhden.i2pd`, while service actions,
-  configuration/data paths and protocol names remain compatibility
-  identifiers.
+The development UI uses Material Components for Android 1.14.0 and
+`Theme.Material3Expressive.DayNight.NoActionBar`. The main destinations
+are Home, Network, Tunnels, Torrents and More. Home shortcuts can open
+a tool directly. More groups Statistics, Settings, Logs, Address book,
+I2P mail, Runtime administration and About. Keep destination IDs and
+back-stack names stable across resizing and activity recreation.
+
+`UiWindowLayout` applies system bar, display cutout and keyboard insets
+once at the activity root. It observes separating and occluding folds
+with the [Jetpack WindowManager Java adapter](https://developer.android.com/reference/androidx/window/java/layout/WindowInfoTrackerCallbackAdapter)
+while the activity is started. A new callback instance on each start
+rejects late deliveries from the previous registration. Both
+`window` and `window-java` are pinned to 1.5.1. The test variant also
+uses `window-testing` at that version.
+
+`UiPanes` works in window coordinates. It subtracts the measured
+rail and divider before allocating space to the tool list.
+
+| Available space | Layout |
+|---|---|
+| Flat window | A tool opened from Home or More keeps the list alongside the detail when it can reserve 288 dp for the list and 420 dp for the detail. Back returns to the original destination. |
+| Two usable sides of a book fold | The rail stays on the start side. The toolbar, service banner and current screen use the other side. When the rail leaves at least 216 dp for the list and the detail has 320 dp, the list can also open a shortcut above a primary destination. |
+| More without a selected tool | Present the list as the current screen. Back still returns to Home. |
+| Setup, bottom navigation or insufficient width | Constrain the shell to the widest uninterrupted region. |
+| Horizontal separation | Choose the tallest uninterrupted region after keyboard and system insets. |
+
+These are content-specific minimums. A device can change posture without
+changing the window size class. The geometry tests cover inset offsets,
+RTL, multiple folds and a zero-width crease. `MainActivityNavigationTest`
+publishes a synthetic posture change while a Statistics view is active.
+Restarting the listener clears the previous hinge. A display change
+while the activity is stopped may produce no replacement event.
+Device coverage still needs to include actual sensors and dialog windows.
+
+For network, family, log-window and address book edits, `AdminReply`
+matches the action and status after JNI checks the native frame length.
+A pending write may still finish. For network and family changes the
+screen also reads back the saved state. A pending or unconfirmed write
+never starts an automatic retry. Torrent snapshots have a different
+schema from tunnel-bound import and mutation receipts.
+
+`AdaptiveGrid` measures visible children in logical
+order, scales minimum widths with text size, matches row heights and
+expands a partial row. Resizing must preserve the current tool and
+form state. Check fold postures, split screen and large text on devices.
+
+Logs and Settings give the list an initial height of 240 dp during
+scroll measurement. The list grows when space permits. A short window
+can scroll the search field and controls above the list, including
+while the keyboard is visible. Network status labels and tunnel actions
+stack when their translated text needs more room.
+
+`UiAppearance` reads system, light, dark and OLED choices before
+inflation. High contrast takes precedence over optional dynamic color.
+Dynamic color retains the brand accent. Motion requires both Android
+animators and the app's motion preference. The status card shows
+text throughout startup and shutdown. Its indeterminate indicator
+appears only during published transitions when motion is enabled.
+
+The symbol comes from `assets/branding/symbol.svg`. The adaptive
+launcher uses a foreground layer and an opaque background. API 33 adds
+the monochrome layer. The splash uses platform attributes on API 31
+and later. Notification and tile icons use the monochrome symbol.
+Keep these distinct from wallpaper-dependent surfaces.
+
+## Traffic and accessibility
+
+Home and Statistics share an activity-scoped `LiveTrafficHistory`.
+They consume the same status stream. Neither screen starts a timer or
+opens another control session to populate the chart.
+
+- Record at most one pair of observed 15-second rates per router
+  uptime second. A gap of 120 seconds or more, lost status or uptime,
+  a retired connection or a decreasing uptime or byte total clears
+  the session. Gaps within a retained session stay unmeasured.
+- Keep at most 86,400 seconds. Allocate minute blocks on demand.
+  At most 1,441 blocks cover the partial first and last minutes.
+  Drop expired samples even in a partially retained block.
+- Project 1, 5 or 15 minutes or 1, 6 or 24 hours into 60 points.
+  Complete minutes have cached summaries. Each direction counts
+  its own observations. Compute the mean and peak from observed rates
+  before grouping. Preserve measured zero and break the line around
+  incomplete points.
+- Display closed native periods separately. Save the selected range,
+  period and details visibility on recreation. Keep rate samples out of
+  saved instance state. The optional native archive has its own
+  [retention setting](user-guide/android/recovery.md#local-history).
+
+Use `android:labelFor` on the label immediately before a metric value.
+Keep changing values out of live regions that would announce every
+sample. State changes and warnings have their own text. Traffic uses
+solid and dashed series, an accessible chart description and textual
+rates. Test focus order, wrapping, touch targets, contrast and spoken
+output with the four locales and font scaling up to 200 percent.
+
+## Dialogs, configuration and privacy
+
+Activity confirmations use a single-use `UiConfirmationAuthority`
+ticket. Dismissal, replacement, stop, destruction and session changes
+invalidate it. Check that the exact dialog is still showing before
+consuming the ticket and rechecking command eligibility. The dashboard
+editor and chart period selector also check the current view and
+dialog before applying a choice. Settings, mail,
+address book, runtime administration, About and torrent dialogs use
+`UiDialogEpoch`. Torrent forms also capture the selected session.
+Nested choices may retain their parent form. Pending document pickers
+have a separate lifetime.
+
+Network and timed log controls use `UiTransientDialogs` to capture
+the current session before a service request. A stop, disconnect or
+router session change closes the review. An outstanding request can
+release its original button when it finishes. Its old token cannot
+authorize another dialog or command. Administration and Address book
+also distinguish outstanding work from permission to open a review.
+Their `UiFactory.review` listeners check window visibility when the
+main queue delivers each action, including after a replacement.
+Closing a hosts review releases its unused ticket. An accepted export
+passes the ticket to the outstanding document picker.
+
+Technical fields request a suitable keyboard and preserve pasted
+characters for validation. Their input limit leaves space for one
+extra Unicode code point. Validate the original length before trimming
+so an overlong destination, port or percentage cannot become a valid
+prefix.
+
+Logs and Settings keep search text in memory across rotation. The
+Logs limit is 256 characters and the Settings limit is 80. Settings
+keeps the active draft and cursor in memory when the activity stops
+and requires a new editor window before the operator can save it.
+Keep search text, draft values and pending approvals out of saved
+instance state.
+
+`RouterConfigStore` validates bounded INI input and applies atomic file
+replacement. Settings reads and writes configuration and the autostart
+marker on a worker and rejects callbacks from retired views. Preserve
+existing keys and distinguish live changes, tunnel reloads and restarts.
+Router data lives under the app-specific `open-i2pd` directory. Torrent
+payload grants are separate from router configuration. See the
+[SAF broker reference](torrent/saf-storage.md) for grant and recovery
+rules.
+
+Android backup and device transfer rules exclude app data. Display
+protection applies to the host window and separately to dialogs.
+Mail protects its own screen. Notifications, provider UIs and other
+apps remain separate surfaces. Treat logs, identities, paths and
+transfer details as sensitive.
 
 ## Interface language
 
-- The Android UI ships English (`values/`), Spanish (`values-es/`), Russian
-  (`values-ru/`) and Simplified Chinese (`values-zh-rCN/`); English is the
-  source/fallback. Traditional Chinese is optional only with verified
-  `zh-Hant` translations and must not reuse Simplified text.
-- `res/xml/locales_config.xml` declares `en, es, ru, zh-CN`;
-  `AndroidManifest.xml` references it, and
-  `androidResources { localeFilters += ["en", "es", "ru", "zh-rCN"] }` keeps the
-  resource split aligned. `values-zh` is intentionally not used because it
-  would also match Traditional Chinese.
-- Settings uses `AppCompatDelegate.setApplicationLocales` for per-app language;
-  an empty locale list follows the system. It never calls
-  `Locale.setDefault`, changes `Resources` configuration process-wide or
-  mutates the device locale. `UiFormat` uses the active UI locale for
-  user-visible numbers; log/token classification keeps `Locale.ROOT`.
-- User data (file, torrent, destination and log text) is never translated.
-  Native protocol/status tokens remain English, including inside translated
-  wrapper sentences.
-- `perl android/tools/check-android-locales.pl` is a compile-free guard for
-  catalog key/placeholder parity, `locales_config`, locale filters, Fastlane
-  allowlist and the override boundary. The manual Android job runs it before
-  Gradle.
+English in `values` supplies the source and fallback. The other
+catalogs are `values-es`, `values-ru` and `values-zh-rCN`.
+`locales_config.xml` declares `en`, `es`, `ru` and `zh-CN`.
+Gradle uses the resource qualifier `zh-rCN` for Simplified Chinese.
+Keep all catalogs, plurals, positional arguments and metadata aligned.
 
-## Configuration and storage
-
-- `RouterConfigStore` centralizes bounded INI read/write, atomic replacement,
-  value validation and hot/restart classification. It caches the bounded file
-  text between edits.
-- Settings reads and writes that file on a single background executor and only
-  updates preferences on the main thread. The autostart marker is also written
-  off the main thread; only opening a vendor autostart Activity returns to the
-  main thread.
-- Existing `i2pd.conf` keys are preserved; no secrets are added to preferences.
-- Autostart uses an app-private marker with cache migration.
-- The release application ID is now `dev.uhden.i2pd`. Previous package IDs
-  require a separate installation.
+`AppCompatDelegate.setApplicationLocales` selects the app language.
+An empty list follows Android. Format visible numbers with the active
+resource locale. Classify technical tokens with `Locale.ROOT`. Keep
+addresses, file names, log text and wire values unchanged.
 
 ## Verification by platform
 
-Use the [validation matrix](ci/VALIDATION-MATRIX.md) to identify the
-release build and optional emulator run. For changes to the service,
-verify these behaviors on the intended Android version.
+The [4.2.0 Android build](https://github.com/daviduhden/openi2pd/actions/runs/52054829465)
+and [production signer](https://github.com/daviduhden/openi2pd/actions/runs/52060925355)
+belong to the [published release](releases/4.2.0.md#release-evidence).
+Use the [validation matrix](ci/VALIDATION-MATRIX.md) to separate build,
+emulator, signing and device evidence for subsequent revisions.
 
-- CI: `:i2pd:assembleDebug`, `:i2pd:testDebugUnitTest`,
-  `:i2pd:connectedDebugAndroidTest` (device/emulator; includes
-  `RouterServiceLifecycleTest` and `MainActivityNavigationTest`) and
-  `:i2pd:lintDebug` on each new revision.
-- AAPT2/APK: link the adaptive icon (`mipmap-anydpi`/`-v33`), `<monochrome>`
-  layer and `values-v31` splash attributes; inspect the packaged resources and
-  install the APK on API 29/30 and API 31+/33+ (adaptive/themed icon).
-- Lint: run `IconLocation`, adaptive-icon, monochrome, splash-screen, NewApi
-  and unused-resource checks; the palette intentionally defines tokens that
-  current views do not yet consume.
-- Device: verify launcher masks/crops, the Android 12+ splash on light and dark
-  themes, themed icons, notification small
-  icon, Quick Settings tile tint and the About logo in both themes.
-- Device: FGS start/stop/restart, the `specialUse` type on API 34+,
-  rotation, process death, notification permission, boot/autostart
-  restrictions, TalkBack and font scaling. A Play-distributed build needs the
-  Play Console `specialUse` declaration; F-Droid has no such declaration step.
-- Exercise empty log views, connection recovery and navigation after
-  rotation. Check the tablet layout in both orientations.
-- Verify UI and router death independently, remote callback revocation,
-  rotation, expired drains, foreign-UID denial and SAF recovery on devices.
-
-## Process ownership and storage
-
-The router, Quick Settings tile and boot receiver share the private
-`:router` process and the authoritative `router_state` preferences.
-The Activity uses `router_presentation` only for its permission hand-off.
-The legacy pending-autostart bit carries no run authority and is ignored.
-First launch checks the persisted intent inside the service, even after
-a delayed permission response. The service retains `stopWithTask="false"`.
-The presentation, router and `:torrent_storage` processes share the
-application UID. Separate heaps contain crashes but do not grant different
-network permissions. The [SAF broker](torrent/saf-storage.md) enforces
-operation ownership and tracks grants. The service queries storage
-status off the UI thread. A provider timeout can leave the outcome of
-a write unknown, so a reconnect must never replay it automatically.
-
-The `:su3_verifier` service uses `android:isolatedProcess="true"`.
-It has a separate UID and receives no document grants. Keep verification
-separate from any operation that publishes an imported archive.
-
-## Restart during cleanup
-
-The wrapper handles a deferred restart with one cancellable continuation. It
-signals readiness only after the prior start finishes cleanup; Stop or a newer
-request invalidates the ticket even after it was queued. Service-owner authority
-is checked before taking the wrapper state monitor, and admission is a short
-state transition. Thread launch and completion occur outside that monitor.
-RouterService keeps restart intent pending until completion, preventing the
-intermediate stopped state from retiring the service. Thread-launch failures
-unwind the running flag. A permanently blocked native start leaves one pending
-request until cancellation instead of manufacturing a timeout failure.
-
-## Accessibility and API compatibility
-
-Metric label `TextView`s in the dashboard, statistics, tunnels and network
-layouts now declare `android:labelFor` for their value view, so a screen
-reader announces the label and number together. `UiContractTest` checks the
-association on the manual device lane, and `java25-probe/check-config.sh`
-requires the attribute plus a resolvable target. The same probe rejects Java
-21 `SequencedCollection` methods, `String.stripIndent`, `Math.clamp` and
-`Thread.threadId` in main/instrumentation sources, with a positive/negative
-self-test. Unit tests under `src/test` run on the build JDK. Check spoken
-output with TalkBack on a device.
-
-## Dialog view and selected-tunnel authority
-
-Address-book, runtime administration, settings restart and torrent dialogs
-capture an opaque view token when constructed. Teardown revokes it before
-framework dismissal; clicks recheck current view and mutation admission.
-Torrent forms additionally capture the selected tunnel index/name. Their
-bounded eight-dialog registry preserves parent forms under rating, priority
-and piece-size choices, while administrative forms retain replacement
-semantics. Custom validation buttons use the same captured owner as built-in
-listeners. Pending SAF picker ownership remains separate from dialog lifetime.
-
-`UiDialogEpochTest` prepares stale-view, replacement, nesting and retirement
-controls; `UiDialogLifecycleTest` prepares fragment recreation checks without
-submitting daemon commands. Review the instrumentation report for the
-exact APK before relying on lifecycle behavior.
+Review `UiContractTest`, `TrafficPresentationTest`, `LiveTrafficHistoryTest`,
+`RouterStatusParserTest`, `UiDialogEpochTest`, `UiDialogLifecycleTest`,
+`MainActivityConfirmationTest`, `SettingsAppearanceTest` and
+`LocaleResourceTest` alongside the changed paths. Exercise boot,
+notification denial, rotation,
+process death, an expired drain, callback retirement, stale confirmations,
+real provider failures, TalkBack and in-place updates on the relevant
+devices. Record which cases ran and which remain open.

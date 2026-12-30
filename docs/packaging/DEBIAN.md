@@ -13,8 +13,8 @@ maintainer scripts, build flags, service integration and validation.
 The common Debian source package lives in [`debian/`](https://github.com/daviduhden/openi2pd/tree/main/debian). It is
 shared by Debian, [Devuan](DEVUAN.md) and [Ubuntu](UBUNTU.md); there is no
 separate distribution overlay directory. The package builds with
-debhelper, CMake and Ninja and produces the `i2pd` daemon package and the
-separate `i2pd-tui` client package.
+debhelper, CMake and Ninja. By default it produces the `i2pd` daemon
+package and the separate `i2pd-tui` client package.
 
 The packaging targets `4.2.0-1`. Build local packages from the candidate
 source or obtain verified packages for your distribution. The project
@@ -102,6 +102,121 @@ metadata corrections):
 Debian includes the tools in `i2pd`. Fedora ships a separate `i2pd-tools`
 subpackage.
 
+### Optional build profiles
+
+The development sources support [package-specific build profiles](https://wiki.debian.org/BuildProfileSpec).
+The profiles add independent client packages to the normal build.
+
+| Profiles | Additional package | Command |
+|---|---|---|
+| `pkg.i2pd.mail` | `i2pd-mail` | `i2pd-mail` |
+| `pkg.i2pd.mail pkg.i2pd.openpgp` | `i2pd-mail-openpgp` | `i2pd-mail` |
+| `pkg.i2pd.irc` | `i2pd-irc` | `i2pd-irc` |
+| `pkg.i2pd.irc pkg.i2pd.otr` | `i2pd-irc-otr` | `i2pd-irc` |
+
+You can combine either mail variant with either IRC variant. The two
+variants of each client conflict because they own the same command
+and manual. Selecting a provider alone is an error. Both providers
+use `pkgconf`. Only OTR adds [`libotr5-dev`](https://packages.debian.org/trixie/libotr5-dev)
+and `libgcrypt20-dev`. Only OpenPGP adds
+[`libgpgme-dev`](https://packages.debian.org/trixie/libgpgme-dev).
+Each package suggests a matching personal router and installs no
+service or configuration.
+
+In a disposable builder, give [APT](https://manpages.debian.org/trixie/apt/apt-get.8.en.html),
+[dpkg-checkbuilddeps](https://manpages.debian.org/trixie/dpkg-dev/dpkg-checkbuilddeps.1.en.html)
+and [dpkg-buildpackage](https://manpages.debian.org/trixie/dpkg-dev/dpkg-buildpackage.1.en.html)
+the same profile list. This example selects IRC with the system provider.
+
+```sh
+sudo apt-get -Ppkg.i2pd.irc,pkg.i2pd.otr build-dep ./
+dpkg-checkbuilddeps -Ppkg.i2pd.irc,pkg.i2pd.otr
+dpkg-buildpackage -us -uc -b -Ppkg.i2pd.irc,pkg.i2pd.otr
+```
+
+For [OpenPGP mail](../user-guide/mail/openpgp.md), use an amd64 or arm64
+builder with current security updates. The manual package jobs target
+Debian 13 and Debian testing.
+
+```sh
+sudo apt-get -Ppkg.i2pd.mail,pkg.i2pd.openpgp build-dep ./
+dpkg-checkbuilddeps -Ppkg.i2pd.mail,pkg.i2pd.openpgp
+dpkg-buildpackage -us -uc -b -Ppkg.i2pd.mail,pkg.i2pd.openpgp
+```
+
+Check the full Debian revisions of the development and runtime
+packages. [DSA-6646-1](https://security-tracker.debian.org/tracker/DSA-6646-1)
+lists `1.24.2-3` as vulnerable. The driver accepts the trixie security
+updates starting at `1.24.2-3+deb13u1` for `libgpgme11t64`. Only this
+branch enables `I2PD_GPGME_BACKPORT`. On newer suites the
+[2.x package](https://packages.debian.org/forky/libgpgme-dev) requires
+`libgpgme45` from [`2.3.1-1`](https://security-tracker.debian.org/tracker/CVE-2026-129975).
+The driver checks the installed runtime and development revisions for
+equality. It requires a successful `pkgconf` query for the corresponding
+upstream version. After [`dh_shlibdeps`](https://manpages.debian.org/trixie/debhelper/dh_shlibdeps.1.en.html)
+it checks for a single direct dependency on the expected GPGME library.
+It preserves the generated dependencies and adds the security minimum.
+[`dpkg-gencontrol`](https://manpages.debian.org/trixie/dpkg-dev/dpkg-gencontrol.1.en.html)
+keeps the stronger lower bound when it combines the two requirements.
+
+The protected variant also requires `gpg` and `gpg-agent` in the 2.x
+series from [GnuPG 2.4.6](https://dev.gnupg.org/T7030.html), which added
+`only-pubkeys` for public import. Keep GPGME and GnuPG up to date
+with security updates. Check `i2pd-mail --help` for `--openpgp DIR`.
+The user must select a [private keyring directory](../architecture/mail.md#optional-openpgp-provider)
+at startup to use the provider. Package installation creates no keys.
+
+The environment form `DEB_BUILD_PROFILES` uses space-separated names.
+Keep the plain and provider packages in separate output directories.
+Check the executable, manual, copyright and notice in each package.
+Test switching variants, removal and the absence of service actions.
+No client package build or installation result is available yet.
+
+The manual `debian-stable-clients` and `debian-stable-otr` jobs select
+plain mail with either plain IRC or OTR. The `debian-stable-openpgp`
+and `debian-testing-openpgp` jobs select protected mail without IRC.
+They require GPGME 1.x and 2.x respectively. Each container compares
+its expected package set with the selected profiles, the output of
+`dh_listpackages` and the built archives.
+It checks the installed versions through reinstallation or upgrade.
+The smoke test calls each selected client's `--help` without a terminal,
+checks the OpenPGP option and its runtime dependencies, and requires
+direct libotr and libgcrypt dependencies only on
+`i2pd-irc-otr`. After removal, [dpkg](https://manpages.debian.org/trixie/dpkg/dpkg.1.en.html#remove)
+may already have discarded a client with no conffiles or cleanup script.
+The purge step targets the packages still in the `config-files` state.
+DEP-8 names the two default packages explicitly so a normal run can
+resolve its dependencies even when the source declares conflicting variants.
+
+After installation each mail job builds and runs the MIME and workspace
+fixtures. The workspace test checks whether the selected variant accepts
+or rejects `--openpgp`. The two OpenPGP jobs also require a specific
+configuration error when selected without mail. They exercise the worker
+and provider fixtures with public import enabled. The tests run without
+root privileges and a skipped case fails the job. Plain mail results go
+to `mail.txt`. The protected variant records distribution package versions
+and exit codes in `openpgp.txt`. Temporary keyrings and test output stay
+out of artifacts. These checks still require an approved manual run.
+
+### Dependency resolution
+
+The [unstable jobs on `6a67a2fbd`](https://github.com/daviduhden/openi2pd/actions/runs/52629030827)
+failed while installing tools. APT could not satisfy the
+`perl-openssl-abi-3` dependency reached through `devscripts`. The
+derivative workflow now uses `apt-get build-dep ./` and
+`dpkg-checkbuilddeps` against the extracted source. It saves the built
+packages and metadata before installing Lintian for full and upgrade
+checks. Lintian remains mandatory in those checks.
+
+[Lintian](https://packages.debian.org/sid/lintian) can also reach the
+Perl TLS stack through [WWW::Mechanize](https://packages.debian.org/sid/libwww-mechanize-perl)
+and [libwww-perl](https://packages.debian.org/sid/libwww-perl). If that
+installation fails, inspect `apt-lintian.log` and
+`lintian-dependencies.txt` for the target suite. Verify the available
+[Net::SSLeay dependencies](https://packages.debian.org/sid/libnet-ssleay-perl)
+in that same suite. Saved build artifacts alone establish neither
+Lintian success nor installation coverage.
+
 ## CMake/Ninja build and debhelper rules
 
 [`debian/rules`](https://github.com/daviduhden/openi2pd/blob/main/debian/rules) delegates every build phase to
@@ -165,6 +280,9 @@ symlinks.
   modes;
 - `override_dh_dwz: dh_dwz --no-dwz-multifile` so multi-file DWZ does not
   emit GNU alternate DWARF forms that the later `debugedit` rejects;
+- `execute_after_dh_shlibdeps` for the [OpenPGP profile](#optional-build-profiles)
+  to check the selected ABI and set the matching runtime dependency in
+  `debian/i2pd-mail-openpgp.substvars`.
 - `override_dh_missing: dh_missing --fail-missing` so any unclaimed CMake
   payload fails the build.
 
@@ -211,19 +329,25 @@ compatibility symlink to `/usr/share/i2pd/certificates`.
 **Maintainer script phases.** `debian/i2pd.preinst` runs only for `install` and
 `upgrade`: if `/var/lib/i2pd/certificates` is a real directory (not a
 symlink), it moves it to `certificates.dpkg-old`, choosing a unique
-timestamped backup if that name or a dangling symlink already exists
-(`mv -T` on GNU systems prevents nesting into an existing directory) before
-unpack installs the symlink. An aborted upgrade leaves the moved directory
-and the administrator can move it back. `debian/postinst` runs on
-`configure`/`reconfigure`; it creates the `i2pd` group/user with
-`addgroup`/`adduser` if missing, creates missing `/var/lib/i2pd`,
-`/var/log/i2pd` and `/run/i2pd` with `0700` ownership `i2pd:i2pd`, and
-creates a missing `0600` log file. It repairs only a root-owned otherwise
-empty directory (ignoring the packaged certificate link and retained
-`certificates.dpkg-old*` backups) or root-owned log file, honors an
-administrator `dpkg-statoverride` for the path, never resets an existing
-administrator mode/ownership, never starts or stops the service itself, and
-does not delete state. `debian/postrm` removes only package-owned files under
+timestamped backup if that name or a dangling symlink already exists.
+[`mv -nT`](https://manpages.debian.org/trixie/coreutils/mv.1.en.html)
+prevents replacement and nesting. The script checks that the move took
+place before unpack. An aborted upgrade leaves the backup available for
+manual recovery. A symlink at the state directory or a regular file in
+place of the certificate directory stops the migration.
+
+Both regular and static packages create the system account if needed
+and prepare missing `/var/lib/i2pd`, `/var/log/i2pd` and `/run/i2pd`
+as `i2pd:i2pd` with mode `0700` during configuration. They reject linked
+directories. Repair applies only to empty `root:root` directories with
+mode `0755` and no [statoverride](https://manpages.debian.org/trixie/dpkg/dpkg-statoverride.1.en.html).
+The state check ignores the certificate link and `certificates.dpkg-old*`
+backups. The service creates its own log with mode `0600` when file
+logging is selected. Maintainer scripts leave existing files intact.
+Before enabling file logging, inspect and archive any legacy root-owned
+log with the service stopped. Leave the live path free for the writer.
+
+`debian/postrm` removes only package-owned files under
 `/etc/i2pd` and removes empty directories with `rmdir`, so administrator-added
 files survive purge; it removes `/var/lib/i2pd`, `/var/log/i2pd`,
 `/run/i2pd` and `/etc/default/i2pd` only on `purge`. Ordinary `remove` and
@@ -298,7 +422,7 @@ and modes again after reboot.
 ## Validation: lintian, autopkgtest and manual CI
 
 [`debian/tests/control`](https://github.com/daviduhden/openi2pd/blob/main/debian/tests/control) defines the bounded
-DEP-8 test `smoke` with `Depends: @, i2pd-tui, perl, openssl,
+DEP-8 test `smoke` with `Depends: i2pd, i2pd-tui, perl, openssl,
 apparmor-utils, desktop-file-utils, systemd | sysvinit-core` and
 `Restrictions: allow-stderr`. `debian/tests/smoke`
 checks the package split, conffiles, service/init/tmpfiles/sysusers wiring,
@@ -308,6 +432,13 @@ checks the package split, conffiles, service/init/tmpfiles/sysusers wiring,
 starts the router, contacts the network or modifies state. The
 `systemd | sysvinit-core` alternative keeps the control resolvable on
 Devuan and other non-systemd systems; see [Devuan packages](DEVUAN.md).
+The explicit package names avoid requiring conflicting client variants. The
+smoke test also inspects optional clients already installed in the
+test environment without starting an interactive session. In disposable
+containers with starts denied, the lifecycle check requires the log to
+be absent after installation. It adds a synthetic administrator file
+and verifies its identity, ownership, permissions, link count and size
+through reinstallation or upgrade and removal, before explicit purge.
 
 [`debian/i2pd.lintian-overrides`](https://github.com/daviduhden/openi2pd/blob/main/debian/i2pd.lintian-overrides) and
 [`debian/i2pd-tui.lintian-overrides`](https://github.com/daviduhden/openi2pd/blob/main/debian/i2pd-tui.lintian-overrides)

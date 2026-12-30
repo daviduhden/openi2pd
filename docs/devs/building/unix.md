@@ -116,7 +116,12 @@ Pass options as `-D<key>=<value>`:
 | `I2PD_BUILD_TOOLS` | ON | Build the auxiliary tools |
 | `I2PD_BUILD_TUI` | ON | Build `i2pd-tui` |
 | `I2PD_TUI_REQUIRED` | ON | Fail configuration if ncursesw is missing; set OFF for an explicitly TUI-less Unix build |
-| `I2PD_BUILD_MAIL` | OFF | Build the standalone Unix `i2pd-mail` client; requires the ncursesw TUI and is not installed |
+| `I2PD_BUILD_MAIL` | OFF | Build `i2pd-mail` with ncursesw. Install it with component `Mail`. |
+| `I2PD_WITH_OPENPGP` | OFF | Enable GPGME for dynamic Unix mail builds on supported Linux and OpenBSD targets. Runtime opt-in requires `--openpgp DIR`. |
+| `I2PD_GPGME_BACKPORT` | OFF | Accept a vendor-maintained 1.x build from 1.18 after verifying its security patches. Do not select by version alone. |
+| `I2PD_BUILD_IRC` | OFF | Build the IRC core and, on Unix with ncursesw, the `i2pd-irc` program in component `Irc`. |
+| `I2PD_WITH_OTR` | OFF | Request the system libotr provider for private IRC on dynamic Unix builds. |
+| `I2PD_APPLICATIONS_REQUIRED` | OFF | Fail configuration if a requested desktop client or provider is unavailable. |
 | `I2PD_WARNINGS_AS_ERRORS` | OFF | Treat project-target compiler warnings as errors |
 | `I2PD_INSTALL_DOCS` | ON | Install documentation, branding assets and manual pages |
 | `I2PD_INSTALL_CONFIG` | ON | Install the sample router configuration, subscriptions and tunnel examples |
@@ -131,10 +136,11 @@ Pass options as `-D<key>=<value>`:
 | `WITH_STATIC` | OFF | Static-link the router where supported |
 | `WITH_UPNP` | ON | Require MiniUPnPc |
 | `WITH_TORRENTS` | ON | Include the BitTorrent client; pass `-DWITH_TORRENTS=OFF` to disable it on Linux or OpenBSD (also supported on Windows) |
-| `WITH_HARDENING` | OFF | Stack protector, FORTIFY, RELRO/NOW |
+| `WITH_HARDENING` | OFF | [Target-specific compiler and linker protections](../../build-system.md#executable-hardening) |
 | `WITH_ADDRSANITIZER` | OFF | AddressSanitizer |
 | `WITH_THREADSANITIZER` | OFF | ThreadSanitizer |
 | `WITH_UNDEFSANITIZER` | OFF | UndefinedBehaviorSanitizer |
+| `WITH_LEAKSANITIZER` | OFF | Standalone LeakSanitizer in a separate dynamic build |
 
 List cached options with `cmake -L -S build -B build-output`.
 

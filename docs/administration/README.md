@@ -84,13 +84,33 @@ for signal behavior, supervision differences and boot integration.
    copy and repeat the same restart or reload.
 4. For systemd, use `journalctl -u i2pd.service -f` to follow startup.
    Its explicit `--log=stdout` overrides a file sink in the configuration.
-   Other packages may use syslog or private files. After file rotation,
-   request a log reopen with SIGUSR1 on the main Unix process. See
-   [service logging and overrides](../service-management.md#systemd).
+   Other packages may use syslog or private files. Identify the owner
+   before [rotating a log](#rotate-a-unix-log).
 5. If logs show descriptor exhaustion, inspect both the service's limit
    and `limits.openfiles`. The daemon cannot raise its soft limit above
    the existing hard limit. Avoid collecting core dumps on shared storage.
    Remove temporary debug settings after investigation.
+
+### Rotate a Unix log
+
+Check the effective `log` setting and whether both `privsep.enabled`
+and `privsep.log` are true. The same file path can be used by different
+processes under different configurations.
+
+| Destination | Rotation procedure |
+|---|---|
+| Standard output or syslog | Use the journal, service manager or syslog retention policy. The router has no file to reopen. |
+| File opened directly by the daemon | After the log manager renames the file, request `SIGUSR1` on the main process. Verify that new records reach the intended private file before archiving the previous one. |
+| Isolated file worker | The worker keeps its open descriptor. For a lossless change, stop the router, wait for the workers to exit, archive the file privately and restart. Sending `SIGUSR1` to the daemon cannot replace a worker descriptor. |
+| Isolated file worker with `privsep.logrotate=true` | Allow space for two files of 64 MiB each. Stop and archive both the primary file and its `.next` companion before reuse. A nonempty companion remains active across restarts. |
+
+The supplied Linux `logrotate` fragment copies and truncates
+`/var/log/i2pd/*.log` in place. It keeps the descriptor usable but can
+lose records during the copy. It does not cover `.log.next`. Use a
+separate path or adjust the rotation policy before enabling the
+two-file option. At the final size limit the worker discards further
+records. Check file growth and available space regularly.
+See [service logging and overrides](../service-management.md#systemd).
 
 ## Network and storage boundaries
 
@@ -126,11 +146,27 @@ A router port forward should never include these client listeners.
 
 ### Check worker prerequisites
 
-Enable optional workers only after checking their [capabilities](../security/process-capabilities.md),
-identities and filesystem roots. In particular, isolated logging on Unix
-requires a suitable file or syslog sink. Check the service command line
-for a forced stdout sink. Treat a worker refusal as a failed operation.
-Before retrying a write after a lost reply, inspect the resulting state.
+1. Review the [configuration options](../user-guide/configuration.md)
+   and [process capabilities](../security/process-capabilities.md).
+   The core still handles network traffic, persistent data and keys.
+   Enable only the roles whose requirements you can meet.
+2. Verify the service identity and each delegated root. Unix workers
+   require an unprivileged account. A root launcher must select it
+   explicitly with `privsep.user`. An unprivileged launcher cannot
+   switch users or clear supplementary groups. Check the exact
+   directories and owners before changing any permissions.
+3. Check logging overrides and restart through the manager. On Linux,
+   the worker policies require a supported seccomp architecture and
+   usable Landlock. On OpenBSD, provision torrent roots before startup
+   and use absolute storage paths without symlinks or dot components.
+   A missing reservation requires an operator to correct the
+   configuration and restart.
+4. Inspect startup diagnostics for the selected roles. A worker
+   refusal means the operation failed. After a lost write reply,
+   inspect the resulting state before deciding whether to retry.
+   A failed OpenBSD log supervisor requires a service restart once
+   the runtime sandbox is active.
+
 See the [security model](../security/threat-model.md), [OpenBSD policy](../security/openbsd-validation.md),
 [AppArmor](../packaging/APPARMOR.md) and [SELinux](../packaging/SELINUX.md).
 

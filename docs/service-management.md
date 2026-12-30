@@ -70,6 +70,22 @@ with `rc_bg=YES`, so rc.subr owns the backgrounding. In those two paths the
 helper or rc.subr owns the process, and `start` does not prove router
 readiness. See [SysVinit](#sysvinit) and [OpenBSD path](#openbsd-path).
 
+### Interactive applications
+
+Run [mail](user-guide/mail/terminal.md) and [IRC](user-guide/irc/README.md)
+from a private terminal under your login account. Use a personal router
+under that account for native listener checks. An absolute `--socket`
+path selects a socket without changing its permissions or the router's
+peer identity checks.
+
+The packaged system router uses a dedicated account. Keep its private
+directories and socket permissions intact. Do not run these clients as
+the service account, add them to an init script or enable an external
+tunnel override to work around an access denial. Keep credentials,
+attachments and private chat profiles outside service directories.
+The [optional client packages](packaging/README.md#optional-unix-clients)
+create no accounts, tunnels or background jobs.
+
 ### Signals, stop budget and exit codes
 
 A service manager signals the router's main process. The daemon then performs
@@ -79,13 +95,13 @@ flushes persisted state and stops its IPC log/storage workers. A manager that
 signals the whole process group bypasses that ordering for the workers; see
 the per-manager notes below.
 
-| Signal | Behaviour |
+| Signal | Behavior |
 |---|---|
-| `SIGINT` (first) | Stop accepting new transit tunnels and give existing ones up to 600 s to expire, then run the ordered stop. |
+| `SIGINT` (first) | When accepting transit tunnels, stop accepting more and give existing ones up to 600 s to expire. If transit is already disabled, begin the ordered stop immediately. |
 | `SIGINT` (second) | Run the ordered stop immediately. |
 | `SIGTERM` | Run the ordered stop immediately (prompt, no tunnel drain). |
 | `SIGHUP` | Reload tunnel configuration; it does not add a new unveiled path or re-read `i2pd.conf`. |
-| `SIGUSR1` | Reopen the configured log file after external rotation. |
+| `SIGUSR1` | Reopen a file owned by the core after external rotation. An isolated log worker keeps its existing descriptor. |
 | `SIGABRT` | No handler: an abort keeps its default disposition and terminates the process with a signal. |
 | `SIGPIPE` | Logged and ignored. |
 
@@ -116,8 +132,12 @@ environment variable. The daemon checks foreground service mode, a direct
 parent of PID 1 and a systemd invocation ID, then creates a fresh public
 generation number. It cannot verify the manager's effective unit overrides.
 
-In Status, press `x` to drain before restarting or `X` for an immediate
-ordered restart. Confirm the prompt. Press `c` to cancel an active drain.
+From Status, use `:restart` to drain before restarting or
+`:restart-now` for an immediate ordered restart. Review the request.
+The immediate option requires typing `RESTART`. Use `:cancel-shutdown`
+to cancel an active drain. These [commands](user-guide/tui/commands.md)
+work with Default, Vi and Emacs. The default Status shortcuts are
+`x`, `X` and `c`, respectively.
 The supervisor retains all launch authority. A normal stop clears the
 request and the daemon only returns 75 after a completed drain and clean
 teardown. Failure keeps the existing bounded manager policy. A new process
@@ -141,6 +161,8 @@ outcome before retiring the request.
 | SysVinit | background helper + pidfile | `SIGINT` | 660 s then `SIGKILL` | `file`, `syslog` or stdout | none |
 | GNU Shepherd | `make-forkexec-constructor` | `SIGINT` to the process group | 660 s | syslog | none |
 | OpenBSD rc.d | `rc.subr` background | `SIGINT` (`rc_stop_signal=INT`) | 660 s (`daemon_timeout`) | syslog | none |
+| FreeBSD and NetBSD rc.d templates | Private service account and process lookup | `SIGINT` | 660 one-second waits, then report failure | Private file | none |
+| macOS LaunchDaemon template | Foreground, disabled | `SIGTERM` | 660 s requested (`ExitTimeOut`) | Private file | none |
 | dinit | `type = process`, `signal-process-only` | `SIGINT` | 660 s (`stop-timeout`) | captured file | none |
 | Upstart (unselected sample) | foreground respawn | `SIGINT` | 660 s | syslog + console log | none |
 
@@ -247,6 +269,18 @@ requirement: isolated logging rejects a foreground/stdout sink, so remove
 identifier for journal filters; the product name remains `openi2pd` and the
 unit is `i2pd.service`.
 
+The [rotation procedure](administration/README.md#rotate-a-unix-log)
+depends on the owner of the file. The packaged Linux
+[logrotate rule](https://manpages.debian.org/trixie/logrotate/logrotate.8.en.html)
+uses `su i2pd i2pd` to rotate files in the service-owned directory.
+Check the ownership of existing logs and archives when upgrading.
+Sites that change the service account need a matching rotation rule.
+`copytruncate` can lose records between copying and truncation. It leaves
+`.log.next` untouched. Do not mix it with the worker's two-file
+rotation on the same primary path. A daemon log-reopen request cannot
+reconfigure a worker. Stop the service and archive both files if a
+worker has reached the second file's limit.
+
 ```sh
 journalctl -u i2pd.service -f
 journalctl -u i2pd.service -b
@@ -333,11 +367,10 @@ Do not set `PrivateNetwork=true` for a router that must reach the I2P network.
 Do not enable `ProtectHome=true` when a configured data directory lives under
 `/home`, and account for `PrivateTmp=true` if a configured path lives under
 `/tmp`; the packaged unit sets both and keeps the data under `/var/lib/i2pd`.
-The packaged unit also sets `RestrictNamespaces=yes`. If the optional log
-worker uses an empty network namespace or another worker sandbox needs
-namespace creation, that restriction blocks it; relax only the specific
-namespace that is required or keep that worker feature disabled. Do not weaken
-unrelated restrictions.
+The packaged unit also sets `RestrictNamespaces=yes`. Keep this setting
+for the supplied profiles. An optional empty network namespace may be
+unavailable under the unit. The socket restrictions and filesystem
+rules for isolated storage and logging still have to succeed.
 
 Enabling `[privsep]` under the packaged unit needs configuration changes, not
 just `privsep.enabled = true`. `privsep.log` requires `log = file` or
@@ -440,8 +473,12 @@ The retry grammar is `SIGNAL/TIMEOUT` (`SIGINT/660`, `SIGTERM/660`) as used by
 OpenRC's `supervise_start` warns and ignores `stopsig`. `reload` and
 `reopenlogs` call `supervise-daemon "${RC_SVCNAME}" --signal HUP|USR1` with
 the service name before the option, matching the musl getopt parser.
-`rc_ulimit="-n 8192"` sets the descriptor budget. `start_pre` checks every
-`checkpath` and aborts on a missing account, wrong mode or unwritable path.
+`reopenlogs` only affects a file the daemon opened itself.
+`rc_ulimit="-n 8192"` sets the descriptor budget. `start_pre` refuses
+linked directories and checks each `checkpath -d` result. Keep
+`I2PD_LOGFILE` directly inside the dedicated `I2PD_LOGDIR`. The
+unprivileged writer creates the file. Existing stdout capture files
+must be regular, owned by the service user, mode `0600` and single-link.
 Some other OpenRC recipes use `command_background=true` or
 `start-stop-daemon --background`; in that case the OpenRC helper backgrounds
 the process and records its pidfile. Prefer the supervised foreground form
@@ -450,9 +487,9 @@ where available.
 The native runscript reads `/etc/conf.d/i2pd`; the SysV script reads
 `/etc/default/i2pd`. Inspect `/etc/init.d/i2pd` and the corresponding defaults
 file before changing variables. Set the data, runtime, pidfile, configuration
-and log paths there and keep them aligned with the daemon arguments. Configure
-OpenRC's `output_log` and `error_log` in `/etc/conf.d/i2pd`, or use syslog, so
-foreground output is not lost.
+and log paths there and keep them aligned with the daemon arguments.
+With `I2PD_LOG=stdout`, the OpenRC script sets both `output_log` and
+`error_log` to the capture path. Select `syslog` to skip log file setup.
 
 OpenRC's default stop signal is `SIGTERM`, so `rc-service i2pd stop` is prompt.
 Set `stopsig="SIGINT"` in `/etc/conf.d/i2pd` for a graceful transit-tunnel
@@ -503,13 +540,15 @@ verifies that `i2pd` can read `i2pd.conf`, `tunnels.conf` and the
 `tunnels.conf.d` directory using `chpst`, so root-only readable configuration
 fails the precheck. The contributed service tree includes a companion `log/run`
 that runs `svlogd` as `i2pd` under `/var/log/i2pd`; `svlogd` reads its
-rotation policy from the runtime file `/var/log/i2pd/config`, so `log/run`
-copies the shipped `log/config` there with mode `0600` on every start; that
-policy rotates at 1 MiB and keeps ten old files. `finish` pauses five seconds
+rotation policy from the runtime file `/var/log/i2pd/config`. On each
+start, `log/run` creates the private log directory as root and uses
+`chpst` to copy the readable `log/config` as `i2pd:i2pd`. GNU `install -T`
+requires a single file destination and the script sets mode `0600`.
+The policy rotates at 1 MiB and keeps ten old files. `finish` pauses five seconds
 after a non-zero exit or signal before runsv retries; a clean exit returns
 immediately so `sv down`/`sv stop` is not delayed, and a persistent failure
 still backs off. Check the logger with `sv status i2pd/log`. `sv 1 i2pd` sends
-`SIGUSR1`, which only reopens a file log; this service uses `--log=stdout`, so
+`SIGUSR1`, which only reopens a core-owned file. This service uses `--log=stdout`, so
 it is a no-op here. `sv down` sends `SIGTERM` and is prompt; `sv interrupt
 i2pd` sends `SIGINT` for the graceful tunnel drain, but runsv restarts an
 exiting service unless it is also down. Set ownership and permissions on the
@@ -532,7 +571,7 @@ sudo s6-svstat /run/service/i2pd
 
 `-u` brings the service up, `-d` brings it down, `-r` restarts it, `-l`
 requests a reload (`SIGHUP` by default; `-h` sends `SIGHUP` directly), `-1`
-sends `SIGUSR1` to reopen a file log, and `s6-svstat` reports state.
+sends `SIGUSR1` to reopen a core-owned file, and `s6-svstat` reports state.
 The contributed service ships `down-signal` (`INT`), `timeout-kill`
 (660000 ms) and `timeout-finish` (10000 ms), so `s6-svc -d` requests the
 daemon's graceful drain, s6 escalates only after the shutdown window and the
@@ -558,7 +597,9 @@ s6-rc source database and rebuilding it with `s6-rc-compile` and
 `s6-rc-update`; disabling means removing it from that bundle and applying the
 same update. Use the source database and live directory selected by the
 distribution (for example `/etc/s6-rc` and `/run/s6-rc`); do not edit a
-compiled database in place. The `run` script must stay in the foreground and
+compiled database in place. Both s6 definitions stop startup on a
+linked runtime or data directory or a failed directory setup.
+The `run` script must stay in the foreground and
 changes to `/var/lib/i2pd` for the data-directory working directory. The
 contributed s6 and s6-rc run scripts use `--log=syslog` and require a syslog
 daemon at `/dev/log`; they do not install an `s6-log` service. s6-rc does not
@@ -657,8 +698,10 @@ it with `start-stop-daemon --background` (or a narrow `su` fallback) as the
 `--foreground` with `rc_bg=YES`. In both cases the service manager or its helper
 owns backgrounding. That makes `start` return before the router has initialised
 and prevents the same process supervision as `Type=exec`; neither model proves
-router readiness. Redirect stdout/stderr in the script or use syslog; there is
-no journald integration. The installed SysV script is the authority for its
+router readiness. The SysV default uses file logging. The init script
+prepares the directories and the service opens the log with its own
+credentials. Stop the service and archive any legacy root-owned log
+before enabling file output. The installed SysV script is the authority for its
 exact paths and flags. On Devuan the common Debian source package uses this
 SysV script as its normal service path (the systemd unit is inert); OpenRC can
 run an LSB script through compatibility, but enable only one definition. On a
@@ -680,15 +723,46 @@ doas rcctl reload i2pd
 doas rcctl stop i2pd
 ```
 
-`reload` sends `SIGHUP`. The template sets `rc_stop_signal=INT` and
+`reload` sends `SIGHUP` for tunnel changes. The template selects
+`--log=syslog` and the `_i2pd` account. With isolated logging, the
+supervisor prepares an active worker and one reserve before pledge.
+Both have their own policy. A lost supervisor or exhausted reserve
+requires an operator restart to restore logging. See the
+[worker policies](security/process-capabilities.md).
+
+The template sets `rc_stop_signal=INT` and
 `daemon_timeout=660`, so `rcctl stop` requests the ordered stop and the
-transit-tunnel drain and waits up to 660 s; with no transit tunnels it exits
-promptly. `rcctl start` returns once rc.subr started the foreground process:
+transit-tunnel drain and waits up to 660 s. If transit is already
+disabled the router begins its ordered stop promptly. `rcctl start`
+returns once rc.subr starts the foreground process.
 `rc_bg=YES` has no readiness pipe, so a later startup failure is visible only
 in the log/pidfile, not in the start exit status. The foreground definition
 avoids the legacy self-daemonizing readiness ambiguity. See [OpenBSD configuration](https://github.com/daviduhden/openi2pd/blob/main/contrib/openbsd/README.md) and the
 [OpenBSD validation checklist](security/openbsd-validation.md) for the
 pledge/unveil and runtime evidence that is still pending.
+
+## Experimental Unix services
+
+These are source templates for developers. The experimental build
+requires `I2PD_SERVICE_MANAGER=none` and leaves the templates uninstalled.
+Use the [FreeBSD](packaging/FREEBSD.md), [NetBSD](packaging/NETBSD.md)
+or [macOS](packaging/MACOS.md) instructions for paths and account setup.
+The [development guide](development/README.md#experimental-unix-ports)
+lists the worker profiles each port can request.
+
+The shared helper runs under `i2pd:i2pd` and requires protected
+configuration directories. It directs logs to `i2pd.log` in the private
+state directory. Check the effective account, root-owned installation
+and certificate directory if startup fails. Keep the requested worker
+settings intact. Failure to start a required worker is a startup error.
+
+The two BSD templates use a second process lookup before signaling.
+Ambiguous matches, truncated arguments or a replacement process can
+prevent a stop or reload. Inspect the running account and complete
+arguments before retrying. The check cannot eliminate PID reuse. On
+macOS, launchd owns the foreground process. Confirm that the job is
+disabled before an upgrade and wait for an orderly stop before
+replacing files.
 
 ## Debian and Ubuntu
 

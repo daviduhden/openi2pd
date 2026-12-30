@@ -54,6 +54,64 @@ different account remains a separate validation item. See
 [Building on Windows](../devs/building/windows.md) and
 [TUI on Windows](../TUI-WINDOWS.md).
 
+## Start menu and desktop languages
+
+The installer keeps the same Start menu filenames across languages
+and translates their descriptions. An upgrade can update an existing
+shortcut even if the installer language changes.
+
+| Shortcut | Purpose |
+|---|---|
+| **openi2pd** | Start the router with the current user's configuration. |
+| **openi2pd TUI** | Connect to the running router through the user's local named pipe. The shortcut uses the icon in `i2pd.exe`. |
+| **openi2pd Manual** | Open the installed English manual in Windows HTML Help. |
+| **Readme** | Open the installed project overview. |
+
+For a service or a custom data directory, launch `i2pd-tui.exe` from
+a terminal with the [matching endpoint options](../TUI-WINDOWS.md).
+The shortcut supplies no options and grants no extra pipe access.
+
+On a fresh installation, Setup checks the Windows display language and
+[falls back to English](https://jrsoftware.org/inno-setup/documentation/topic_languagessection.htm)
+when no translation matches. Traditional Chinese does not select
+Simplified Chinese. On upgrades, the
+[previous installer language](https://jrsoftware.org/inno-setup/documentation/topic_setup_usepreviouslanguage.htm)
+can be selected by default.
+The script uses [UTF-8 without a byte order mark](https://jrsoftware.org/files/is6-whatsnew.htm).
+Inno Setup 6.3 and newer include each additional language whose
+message file exists in the compiler's `Languages` directory. Earlier
+6.x compilers build an English installer. Check the compiler selected
+by `ISCC` and record the versions and provenance of its
+[language files](https://jrsoftware.org/inno-setup/translations).
+The helper does not download them.
+
+| Language | Setup identifier | Compiler message file |
+|---|---|---|
+| English | `en` | `Default.isl` |
+| Spanish | `es` | `Languages\Spanish.isl` |
+| Russian | `ru` | `Languages\Russian.isl` |
+| Simplified Chinese | `zhHans` | `Languages\ChineseSimplified.isl` |
+
+The installer language controls Setup and the shortcut descriptions.
+The desktop router uses its `lang` setting for the notification area,
+status window and prompts. The router preserves the caller's console
+code pages. Windows supplies standard dialog button labels. The
+terminal client has its own
+[language preferences](../user-guide/tui/customization.md).
+
+The desktop router sends a generic error notification without diagnostic
+details. Delivery requires a running desktop message loop and Windows
+can suppress the notification. A startup failure may occur before the
+window can display anything. Check the local log privately.
+The Windows service (`i2pdService`) starts without the desktop window,
+tray icon or notification callback. The installer does not register it.
+
+Choose **Shut down gracefully** to stop accepting new transit tunnels
+and wait for existing ones to drain. The desktop checks once a second
+and requests shutdown after ten minutes even if tunnels remain.
+**Cancel graceful shutdown** restores the transit setting in effect
+when the countdown started. **Exit now** skips this wait.
+
 ## Compiled manual (`openi2pd.chm`) requirement
 
 `openi2pd.chm` is a required distribution input, not optional
@@ -162,9 +220,11 @@ Use a disposable Windows installation to rehearse an upgrade.
    compiled manual path. Use a fresh packaging checkout and never
    reuse stale DLLs or an old CHM.
 4. Install or extract the new package over the existing installation.
-   Confirm the installer preserves edited `%APPDATA%\i2pd` files and
-   merges only missing samples, keeps the Start menu manual shortcut
-   and leaves unrelated application-directory files intact.
+   Confirm the installer preserves edited `%APPDATA%\i2pd` files, merges
+   only missing samples and leaves unrelated application-directory
+   files intact. Repeat the installer upgrade in another language.
+   Verify each shortcut appears once with the expected description,
+   target and icon. The ZIP does not create shortcuts.
 5. Verify `i2pd.exe --version`, `i2pd-tui.exe --version`, the manual's
    Start menu shortcut and CHM contents, runtime DLL resolution, the
    existing router identity, configured clients/tunnels and storage
@@ -179,6 +239,27 @@ Use a disposable Windows installation to rehearse an upgrade.
    operator data directory automatically.
 
 ## Pending validation and future installer lane
+
+Include an English-only compiler configuration and one with all four
+language files in the installer rehearsal. Verify the default language
+on a fresh installation with an unsupported Windows display language
+and with Traditional Chinese. On Windows 10 and 11, check the
+desktop build in all four router languages with keyboard navigation,
+display scaling and high contrast. Resize the status window, restart
+Explorer and try the tray actions. Verify that a failed tunnel reload
+does not report success. Use a disposable configuration to confirm
+that a rejected `close` value stays private and that canceling the
+close prompt keeps the router running. Try canceling a graceful
+shutdown with transit previously enabled and disabled. Check for late
+timer messages after cancellation.
+
+Verify that starting a second desktop instance leaves the first one
+running. Force a component startup failure before the desktop message
+loop starts and check that its window, notification icon and COM
+subscription are released. Repeat under the service account and check
+that no desktop resources are created. The error callback must never
+block on a dialog or expose endpoint, path or exception text in a
+notification.
 
 The current manual Windows workflow covers the compiled manual and the
 MSYS2/Clang64 build/stage path plus the MSVC test selection. It does not

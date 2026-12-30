@@ -29,6 +29,11 @@ checkout with version `"4.2.0"`. Callers with a verified source archive
 pass their own `source` and `version` to `openi2pd-package`; no base32
 hash, origin fetcher or lockfile is invented or checked in.
 
+The default [local-file selection](https://guix.gnu.org/manual/en/guix.pdf#page=170)
+excludes Git metadata and internal project records before copying the
+checkout into the store. Start from a clean tree without private state.
+The caller controls the contents of an explicit `source`.
+
 The configure flags pass `WITH_LIBRARY=OFF`, `WITH_BINARY=ON`,
 `WITH_UPNP=ON`, `WITH_TORRENTS=ON`, `I2PD_BUILD_TUI=ON`,
 `I2PD_BUILD_TOOLS=ON`, `I2PD_INSTALL_DOCS=ON`,
@@ -37,6 +42,14 @@ package therefore installs only store paths and does not install
 configuration, service units, users or `/var` state. Its declared
 license is `bsd-3-clause`; the module imports the package from the
 `(openi2pd)` module on the Guile load path.
+
+For development sources, pass `#:mail? #t` or `#:irc? #t` to
+`openi2pd-package` to include the corresponding
+[Unix client](README.md#optional-unix-clients). Add `#:otr? #t` with
+IRC to resolve `pkg-config` as a native input and `libotr` and
+`libgcrypt` as target inputs. All three options default to false.
+The package checks for the selected commands and manuals after
+installation. These options leave the service configuration unchanged.
 
 Use a disposable Guix environment to build the local package.
 
@@ -70,6 +83,15 @@ The service runs as `i2pd:i2pd` with the foreground command
 operator-managed; this template does not install a configuration file
 or service definition into `/etc`, and it has no automatic-enable
 installation hook.
+
+When overriding the data, runtime or log directory, specify an absolute
+path to a dedicated directory. Each parent must already exist, belong
+to root and deny group and other writes. Activation creates the final
+directory or checks that it is a real directory owned by `i2pd`.
+It refuses links, another owner's directory and an account with UID
+or primary GID zero. The account home follows the data directory.
+Check the generated Shepherd command for the resolved certificate
+path in the selected package's store output.
 
 The Shepherd stop action is `make-kill-destructor SIGINT` with
 `#:grace-period 660`, matching the daemon's 600-second transit drain

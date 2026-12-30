@@ -67,14 +67,22 @@ owner-scoped normal-user defaults `owner @{HOME}/.i2pd/i2pd.conf r` and
 `owner @{HOME}/.i2pd/i2pd-tui.sock rw`, and exactly the default system
 pathname TUI sockets `/var/lib/i2pd/i2pd-tui.sock` and
 `/{var/,}run/i2pd/i2pd-tui.sock`; it has no inet/inet6 network rules and no
-write access to router state, keys, netDb, torrents or logs. The TUI has
-no arbitrary home-directory import/export access: it only reads its
-configuration and talks to its local socket. A configuration file stored
-inside `/var/lib/i2pd` is deliberately not covered: pass
+write access to router state, keys, netDb, torrents or logs.
+
+The TUI can save preferences and key bindings in the owner's home directory.
+The profile allows read access to that directory for synchronization and
+read/write access to the owner's `.openi2pd-tui.conf`, `.openi2pd-tui.keys`
+and `.openi2pd-tui.tmp` files. It grants no arbitrary home-directory
+import/export access. A configuration file stored inside `/var/lib/i2pd`
+is deliberately excluded. Pass
 `--conf=/etc/i2pd/i2pd.conf` or add a narrow local rule. Custom socket or
 terminal paths belong in `#include if exists
 <local/usr.bin.i2pd-tui>`. Do not replace the TUI profile with an
 unconfined rule if a path needs adjustment.
+
+The optional `i2pd-mail` and `i2pd-irc` binaries have no dedicated profiles
+in this package. Run them under the interactive user's local policy. Keep
+the router and TUI profiles separate from client storage and network access.
 
 ## Privilege-separation worker limitation
 

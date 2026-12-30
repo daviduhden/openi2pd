@@ -2,6 +2,36 @@
 
 # Continuing the feature comparison
 
+## December 30, 2026 static continuation
+
+The Java reference remains `i2p-2.14.1` at
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`, annotated tag
+`1e85daffd1d5ab4add91a0fc7af30525dcca2808`, cloned read-only outside the
+fork for comparison. The latest inspected stable tag is unchanged.
+
+Static review corrected and regression-tested: destination pre-start
+listener lifecycle, address-book origin sidecar termination, direct-garlic
+netDb sender provenance and go-away RouterInfo replies, SSU2/tunnel CSPRNG
+failure paths, TUI per-verb receipt fields, Android autostart independence,
+PGP/MIME shared part budget, Perl::Critic expression complexity, Unix port
+archives and required test inventories, Windows private-input directory
+pinning, log worker dot components and tracker datagram failure accounting.
+All cases are listed in
+[BUILD-REGRESSIONS](../BUILD-REGRESSIONS.md) REG-0439 through REG-0448 and
+in [PENDING-VALIDATIONS](../ci/PENDING-VALIDATIONS.md). No build, test,
+validator, workflow, device or mixed-peer result exists for these changes;
+every pending row remains `AWAITING_SUPERVISOR_APPROVAL`. Publication is
+still withheld because GitHub-managed CodeQL default setup remains
+configured, per the repository Git policy.
+
+Remaining implementation priorities after this pass: Windows AppContainer
+role backends for Network, Crypto and Admin (currently fail closed),
+OpenBSD `imsg` production wiring, BOB and SAM UDP-forward hostname
+resolution, the remaining Transmission RPC fields, and the existing
+mixed-role, Android device, package-install and sanitizer campaigns.
+
+## Continuing the feature comparison
+
 **STATIC_DEVELOPMENT_IN_PROGRESS**. The baseline for this group is
 `6a67a2fbd`. The [reference](reference.md) pins Java 2.14.1. Use the
 [feature inventory](inventory.md) for scope, [proposals](proposals.md)

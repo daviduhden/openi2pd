@@ -5,63 +5,57 @@ and license details.
 
 # Upstream sources and maintenance
 
-The router incorporates selected changes from PurpleI2P. The latest
-recorded review of the `openssl` branch reaches
-`27b219d8572f67720a93ba56717786ff85773ae9`. Reviewed commits may
-already have equivalents here or depend on the upstream web console.
+openi2pd adapts selected changes from the `openssl` branch of
+[PurpleI2P/i2pd](https://github.com/PurpleI2P/i2pd/tree/27b219d8572f67720a93ba56717786ff85773ae9).
+The source review through December 29, 2026 ends at
+`27b219d8572f67720a93ba56717786ff85773ae9`. This revision identifies
+the upstream comparison. For shipped behavior, check the
+[release record](releases/4.2.0.md). For exchanges with Java, see the
+[reference version](parity/reference.md) and
+[interoperability matrix](INTEROPERABILITY.md).
 
-For each update, record the old and new revisions, compare the affected
-consumers and preserve local build, security and translation changes.
-Check protocol compatibility separately against the
-[Java reference](parity/reference.md).
+## What changed in the native router
+
+The [October 18–21 review](https://github.com/PurpleI2P/i2pd/compare/872581fae6e195fa3f6530bd4f61bcd9948747cf...9725b8b227293a796c069ac270fa6b5b47cf9a13)
+and [later changes](https://github.com/PurpleI2P/i2pd/compare/9725b8b227293a796c069ac270fa6b5b47cf9a13...27b219d8572f67720a93ba56717786ff85773ae9)
+affect these development-tree behaviors.
+
+| Area | Effect |
+|---|---|
+| [Connections](interoperability/transports.md) | SSU2 checks the session state before processing relay, peer-test and path-challenge messages. Router port selection excludes Intel AMT ports 16992–16995. |
+| [Reseeding](user-guide/configuration.md) | SU3 verification is mandatory. A configuration that explicitly disables it is rejected. |
+| [HTTP proxies and tunnels](user-guide/services.md) | The proxy distinguishes malformed requests (400), oversized headers (431), internal failures (500), gateway errors (502) and timeouts (504). HTTP tunnel headers have a separate 8192-byte limit and reject folded lines. |
+| [Network database](interoperability/netdb.md) | Exploration uses an available tunnel pair even for connected peers. Deferred referrals retain the strictest direct-routing permission. Losing the pair after startup cannot switch the lookup to a direct connection. |
+| [Stored router information](user-guide/configuration.md) | Startup stops if the router cannot enumerate its cache. Check the data directory and its permissions before restarting. An empty, readable cache can still trigger normal reseeding. |
+| [Torrent discovery](user-guide/torrents.md) | A public torrent can register locally when this node is a rendezvous point. Stopping or removing the torrent withdraws that registration. Private torrents stay out of DHT and peer exchange. |
+| [Piece selection](torrent/snark-compatibility.md) | In rarest-first mode, the client can continue a piece already in progress with that peer. Among equally rare pieces at the highest eligible priority it favors partial downloads. If storage cannot reserve another piece, an existing lower-priority partial piece can finish and free its slot. |
+| [Streaming](https://i2p.net/en/docs/specs/streaming/) | When the first data packet arrives late, buffered later packets prevent the initial handshake timeout from discarding the stream. |
+
+The [terminal](user-guide/terminal-interface.md) and
+[Android](user-guide/android.md) provide native administration.
+Upstream browser-console assets, legacy makefiles and product versions
+stay outside these updates. See the [package matrix](packaging/COMPATIBILITY.md)
+for compiler requirements and platform coverage.
 
 ## Imported sources
 
 | Project | URL | Branch | Commit | Imported into |
 |---|---|---|---|---|
-| Documentation | https://github.com/PurpleI2P/i2pd_docs_en | default (`master`) | `30ddc4c7c74e055fc858ecff3ae6f69d1a73ab5e` | `docs/` (upstream files; fork reports coexist) |
-| Tools | https://github.com/PurpleI2P/i2pd-tools | default (`master`) | `ca7ece8da86aa80b58fce6fa64375bfd75cbf843` | `tools/` |
+| Documentation | [i2pd_docs_en](https://github.com/PurpleI2P/i2pd_docs_en/tree/30ddc4c7c74e055fc858ecff3ae6f69d1a73ab5e) | `master` | `30ddc4c7c74e055fc858ecff3ae6f69d1a73ab5e` | `docs/` |
+| Tools | [i2pd-tools](https://github.com/PurpleI2P/i2pd-tools/tree/ca7ece8da86aa80b58fce6fa64375bfd75cbf843) | `master` | `ca7ece8da86aa80b58fce6fa64375bfd75cbf843` | `tools/` |
 
 ## Imported-file rules
 
-- Upstream license and copyright notices are preserved:
-  `docs/LICENSE`, `docs/about/license.md`,
-  `tools/LICENSE`, and copyright headers in source files.
-- Tool provenance, imported/local-only files and per-executable coverage are
-  recorded in `docs/tools/provenance.md`; `tests/check-tools-inventory.cmake`
-  checks the manifest and source inventory.
-- Documentation provenance is split into three explicit inventories:
+- Preserve `docs/LICENSE`, [license notices](about/license.md),
+  `tools/LICENSE` and copyright headers in source files.
+- Compare each tool with the [tool inventory](tools/provenance.md)
+  and `contrib/upstream/tools-files.txt`. The fork supplies its own
+  `tools/CMakeLists.txt` and links the in-tree libraries.
+- Record documentation imports in
   `contrib/upstream/docs-files.txt` (upstream paths),
   `contrib/upstream/docs-path-map.txt` (renamed upstream paths) and
-  `contrib/upstream/docs-extra-files.txt` (LICENSE/README/MkDocs). Fork-owned
-  pages are not copied from upstream and must not be added to these manifests.
-- The upstream `mkdocs.yml` was adapted to `docs_dir: .`, the fork name and the
-  integrated navigation; MkDocs is optional for publishing static docs and is
-  not a daemon, build or runtime dependency. It is not invoked by CMake, the
-  router, the TUI or any test that the daemon needs to run.
-- `tools/Makefile`, `tools/CMakeLists.txt`, `dependencies.sh`,
-  `.gitmodules` and the `i2pd` submodule directory were **not** imported.
-  `tools/CMakeLists.txt` is a new in-tree build definition.
-
-## December 29, 2026 source review
-
-[Compare the 21 commits since a45a00000](https://github.com/PurpleI2P/i2pd/compare/a45a00000d22be160018bb94393f0770a806f09c...27b219d8572f67720a93ba56717786ff85773ae9).
-Merge commits share the disposition of their change. This boundary records
-source inspection only.
-
-| Commits | Disposition | Local decision |
-|---|---|---|
-| 328104c57, b69be845a, f973a562a | Already implemented | Docker entrypoint guards existing paths and dangling certificate links. |
-| fc31300d1 | Already implemented | Explore checks each connected floodfill independently. |
-| 10833e5f9 | Adapted in 25e8c451 | Copy direct permission into each deferred netDb referral. A connected parent cannot grant it. |
-| 740c15b6c, 1eba79915 | Incompatible as written | ClientContext keeps global proxies alive across tunnel reload. |
-| b98b7e6d6 | Incompatible as written | Immediate disconnect on lost interest would affect comment and PEX peers. Retain seed inactivity policy. |
-| 4d6eaeee1, 73daff950 | Already implemented | Torrent file-end ranges bound padding. Block status and epoch precede reservation. |
-| be283ccc8 | Partial | XP is outside the Windows target. Review Unicode path round trips separately on supported Windows. |
-| 4c2be0c89 | Already implemented | GetInfo returns a const reference. |
-| a8f386189, 75468fe6e | Already implemented | Streaming retains the owning pointer across packet handling. |
-| b8abc5a59 | Adapted in 0d4c1de9 | Heapify eligible pieces. Keep fallback candidates when block leases fail. No performance measurements yet. |
-| 91a0e6e06 | Already implemented | Streaming caps pending stream IDs before SYN. |
-| 15ded2a63 | Already implemented for authorized writers | OpenBSDSandbox includes fattr in writer profiles. Keep network-only restrictions. |
-| 9117bfeef, f2e7bf5cc | Already implemented | RouterInfo atomic writes and profile artifact writes check errors. |
-| b2c629344, 27b219d85 | Already implemented | DeleteStream by ID locks the stream map and posts closure with an owning reference. |
+  `contrib/upstream/docs-extra-files.txt` (license, README and MkDocs).
+  Keep locally authored pages outside the import manifests.
+- Review changes to examples against the current configuration parser,
+  packages and translated guides. Preserve the local navigation in
+  `docs/mkdocs.yml`. MkDocs is optional for publishing the guides.

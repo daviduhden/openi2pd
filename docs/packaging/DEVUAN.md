@@ -14,6 +14,9 @@ Devuan uses the common Debian source package in [`debian/`](https://github.com/d
 there is no `devuan/` overlay. The package installs `i2pd` and `i2pd-tui`
 with the same binaries, configuration, state paths and preserved `i2pd`
 identifiers described in [Debian packages](DEBIAN.md).
+Development sources also support the same
+[optional build profiles](DEBIAN.md#optional-build-profiles) for Mail and
+IRC. Verify the selected build dependencies in your Devuan suite.
 
 The project does not publish a Devuan apt repository. For 4.2.0, check
 the [compatibility matrix](COMPATIBILITY.md) before installing local
@@ -99,15 +102,15 @@ The SysV script runs the foreground daemon as `i2pd`, reads
 `SIGHUP` for tunnel reload and `SIGINT` for the graceful stop with a
 660-second budget. `I2PD_ENABLED=no` in `/etc/default/i2pd` disables start
 through the script; do not enable both the SysV script and a manually
-installed alternative manager. A non-root SysV invocation on a host with a
-tmpfs-backed `/run` may lack permission to create `/run/i2pd` and the pid
-file; the intended limitation and permission path are pending a fix and
-validation, so use the root service action in the meantime.
+installed alternative manager. Start, stop and reload require root.
+The script recreates the private `/run/i2pd` directory after a reboot and
+drops privileges before starting the router. Verify those actions on a
+booted system with a tmpfs-backed `/run`.
 
 ## Autopkgtest and dependency behavior
 
 [`debian/tests/control`](https://github.com/daviduhden/openi2pd/blob/main/debian/tests/control) now declares
-`Depends: @, i2pd-tui, perl, openssl, apparmor-utils,
+`Depends: i2pd, i2pd-tui, perl, openssl, apparmor-utils,
 desktop-file-utils, systemd | sysvinit-core`, so the control can resolve on
 Devuan and other non-systemd systems while
 `debian/tests/smoke` skips `systemd-analyze` when it is unavailable. The

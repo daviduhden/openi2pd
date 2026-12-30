@@ -3,106 +3,61 @@ and license details. -->
 
 # Run openi2pd on Android
 
-The app runs a router on the device. It requires Android 10 (API 29) or
-later and an APK for your device's processor. It does not redirect all apps
-automatically. Use an application with an I2P or local proxy setting.
+openi2pd runs an I2P router on your device. You can connect an app
+through a local proxy, manage tunnels or use the built-in torrent
+client. Each external app needs its own I2P or proxy settings. Other
+device traffic keeps using its usual route.
 
-## Install or update
+## Start here
 
-The 4.2.0 APK is for `arm64-v8a` devices. Its package ID is
-`dev.uhden.i2pd`. Compare its signing certificate with the
-[published SHA-256 fingerprint](../releases/4.2.0.md#public-download-verification).
-The APK file checksum and certificate fingerprint identify different things.
+1. [Check and install the APK](android/setup.md). The signed 4.2.0
+   release supports Android 10 or later on `arm64-v8a` devices.
+2. Complete **Set up openi2pd**. Check **Dashboard** after the
+   permission prompts close. If the router is stopped, select **Start**.
+3. Wait for peers and tunnels. Open **Connections** to check the client
+   service you plan to use. [Connect an app](android/router.md#connect-an-app)
+   or [add a transfer](android/transfers.md#add-a-transfer).
+4. When you want to stop routing, choose **Graceful stop** and wait
+   for **Stopped**. Leaving the app can leave the service and transfers
+   running.
 
-1. Open the project's [releases](https://github.com/daviduhden/openi2pd/releases)
-   and check whether the selected release includes a signed APK for your
-   device. Compare the downloaded file's digest with that release's checksum
-   list and verify the signer against a trusted fingerprint when available.
-2. Open the APK. If necessary, allow installation from the application you
-   used to open it. Remove that permission after installation.
-3. For an update, install over the existing app. Android checks the package
-   and signing identity. If it refuses the update, check the source, version,
-   architecture and signer. Uninstalling or clearing storage can destroy
-   settings, private keys, transfer state and app-private downloads.
+## Find a screen
 
-## First start
+These instructions use the English labels from the signed 4.2.0 APK.
+On wider windows the navigation controls can appear along the side.
+In development builds a folding screen can show shortcuts on one
+side of the hinge and the current task on the other. With less space,
+use **More** to reach the same tools. Folding, unfolding or resizing
+the window keeps the current destination. If a form has less room,
+scroll down to reach its actions.
+If you built a development revision with **Home** and **More**, use
+the last column. A development build can change before release.
 
-Follow **Set up openi2pd**. Notifications show router status and stop
-controls. If you decline them, check the Dashboard directly. On versions
-that request local network access, UPnP uses it for gateway mapping.
-The router can run without either optional permission.
+| Task | Version 4.2.0 | Development navigation |
+|---|---|---|
+| Start, stop or restart the router | Dashboard | Home |
+| Inspect transports and client services | Connections | Network |
+| Check tunnel counts | Tunnels | Tunnels |
+| Inspect traffic or change preferences | Statistics or Settings | More, then Statistics or Settings |
+| Manage transfers | App menu, then Torrents | Torrents |
+| Open Logs, Address book, Runtime administration or About | Toolbar or app menu | More |
+| Use I2P mail | Toolbar or app menu | More, if included |
+| Use IRC over I2P | Unavailable | More, if included |
 
-Choose **Start at boot** only if you want Android to restore a previously
-requested running router. Under **Review battery optimization**, consider
-the trade-off between persistent tunnels and battery use. If the device
-regularly interrupts the service, check the manufacturer's background
-limits as well. You can reverse these choices in app and system settings.
+## Choose a task
 
-Select **Open dashboard**, then **Start**. Wait for connections and tunnels.
-The first bootstrap can take time. Watch the foreground notification or
-Dashboard. Leaving the app can leave the router and transfers running.
-Use **Graceful stop** to drain transit traffic or **Cancel graceful stop**
-to keep running. Check that the Dashboard reports a stopped router before
-moving data or installing an update.
+- [Install, update and first start](android/setup.md) covers the signer,
+  optional permissions, notifications, startup at boot and battery use.
+- [Manage the router and connections](android/router.md) explains
+  status, proxy addresses, tunnels, traffic and stop controls.
+- [Torrents and storage](android/transfers.md) covers imports, folder
+  access, verification, metainfo export and removal.
+- Development builds can include [mail and text attachments](mail/android.md)
+  and [IRC over I2P](irc/android.md). Check the destination and ports
+  before using either client. Leaving the chat screen closes the session.
+- [Privacy, backup and troubleshooting](android/recovery.md) explains
+  what to preserve before an update, how to make the app easier to read
+  and how to recover from a failed connection or storage grant.
 
-## Manage applications and tunnels
-
-| Screen or menu item | Task |
-|---|---|
-| Dashboard | Check router state and start the service. |
-| Connections and Statistics | Compare session activity and transfer rates over time. |
-| Settings | Review language, network and local proxy options. Copy the configured address and port to the other app on this device. |
-| Tunnels | Inspect inbound, outbound and transit tunnels. |
-| Runtime administration | Start or stop a configured client or server tunnel. Stopping closes its active connections. |
-| Reload tunnels | Review added, replaced and removed entries. Confirm only if disconnecting affected clients is acceptable. Check the result before requesting another reload. |
-| Address book | Review destination names. Verify a replacement with its owner before changing it. |
-| Logs | Look up startup, connectivity and storage failures. Remove identifiers and secrets before sharing any excerpt. |
-
-See [connecting applications](services.md) for what each proxy does.
-A computer's loopback address points to that computer. Configure the
-client on the same Android device as the router.
-
-## Import, download and share torrents
-
-Open **Torrents** from the app menu after the router starts. The app prepares
-a private session during startup. If more than one exists, choose the intended
-session before importing or managing data.
-
-- Use **Add magnet** or **Import torrent file**. Choose a readable metainfo
-  document of at most 8 MiB. If another app offers a torrent, review the
-  session and the proposed import before confirming.
-- To store payloads outside private storage, open the transfer's
-  **Download / seed document tree** action and choose **Select directory**.
-  Android's Storage Access Framework (SAF) asks you to grant
-  access to a folder. Choose a dedicated folder on a provider that supports
-  persistent read/write access and random access within files. Verify the
-  storage status before relying on it for downloads.
-- Existing pieces are verified when documents reopen. A read-only folder
-  may still allow seeding existing data. To resume writes, restore access
-  to the same folder and check available space. Selecting a different
-  directory does not move your previous files.
-- Under **Create torrent**, distinguish a private file from a **SAF document**
-  or **SAF folder**. Creating from a SAF source exports metainfo. It does
-  not start seeding that source. Choose **Export generated torrent** and save it with the
-  picker. Metainfo contains names and hashes, not the file contents.
-
-## Resume an interrupted transfer
-
-1. Choose **Refresh torrents** after the router starts. If there are several
-   sessions, check the session and transfer name before making changes.
-2. Open **Torrent details** and review the storage status. Use **Files and
-   priorities** to check for files set to **Skip**. Select **Normal** or
-   **High** to include them again.
-3. If a complete transfer needs verification, choose **Pause**, then
-   **Force recheck (paused torrent)**. Wait for verification to finish.
-   Choose **Resume** to continue receiving missing pieces or to seed.
-
-**Remove torrent** keeps the downloaded files. **Remove torrent and
-delete data** can permanently delete them. Keep copies outside the
-selected folder before deleting a transfer.
-
-If the folder grant expires, reselect the original directory. Allow a
-reconnection or verification to finish before retrying. Do not remove a
-transfer with data to clear a permission error. Keep independent copies
-of important payloads. See [transfer controls and privacy](torrents.md)
-and [troubleshooting](troubleshooting.md).
+For other platforms see the [installation guide](install.md).
+Developers can start with the [Android build guide](../devs/building/android.md).
