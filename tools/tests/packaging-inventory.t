@@ -1196,6 +1196,23 @@ for my $case (
         $label )
       if $expected;
 }
+my $published_420 =
+  '23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1';
+for my $case (
+    [ '4.2.0', $published_420, 0, '4.3 pinned predecessor' ],
+    [ '4.2.0', $NEW_SHA,       1, '4.3 unknown predecessor digest' ],
+    [ '4.3.0', $published_420, 1, '4.3 relabeled predecessor' ],
+    [ '4.3.0', $NEW_SHA,       0, '4.3 synchronized new archive' ],
+  )
+{
+    my ( $published, $digest, $expected, $label ) = @{$case};
+    my $tree = make_fixture( '4.3.0', $published, $digest );
+    ( $code, $out, $err ) = invoke( '--root', $tree );
+    is( $code, $expected, "inventory transition: $label" );
+    like( $err, literal_pattern( 'source version ', ' does not match' ),
+        $label )
+      if $expected;
+}
 my $before = snapshot_tree($baseline);
 ( $code, $out, $err ) = invoke( '--root', $baseline );
 is( $code, 0,  'baseline fixture passes' );

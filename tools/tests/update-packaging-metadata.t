@@ -451,6 +451,31 @@ my $unknown = make_fixture( '4.2.0', $NEW_SHA, '4.1.0' );
 ( $code, $out, $err ) = invoke( '--check', '--tree', $unknown->{tree} );
 is( $code, 1, 'unknown digest cannot authorize a version gap' );
 like( $err, qr/expected[ ]openi2pd-4[.]2[.]0-source/x, 'archive mismatch' );
+
+my $published_420 =
+  '23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1';
+my $transition_43 = make_fixture( '4.3.0', $published_420, '4.2.0' );
+( $code, $out, $err ) = invoke( '--check', '--tree', $transition_43->{tree},
+    '--version', '4.3.0', '--tap-formula', $transition_43->{tap} );
+is( $code, 0, '4.3 candidate permits only the verified 4.2 archive' );
+( $code, $out, $err ) = invoke( '--write', '--tree', $transition_43->{tree},
+    '--version', '4.3.0', '--source-sha256', $published_420 );
+is( $code, 1, 'cannot relabel the 4.2 digest for 4.3' );
+like(
+    $err,
+    qr/cannot[ ]reuse[ ]the[ ]4[.]2[.]0[ ]source[ ]digest/x,
+    '4.3 digest refusal'
+);
+is(
+    read_file("$transition_43->{tree}/contrib/rpm/source.sha256"),
+    "$published_420  openi2pd-4.2.0-source.tar.gz\n",
+    'refused 4.3 write preserves predecessor manifest'
+);
+my $unknown_43 = make_fixture( '4.3.0', $NEW_SHA, '4.2.0' );
+( $code, $out, $err ) = invoke( '--check', '--tree', $unknown_43->{tree} );
+is( $code, 1, '4.3 unknown digest cannot authorize a version gap' );
+like( $err, qr/expected[ ]openi2pd-4[.]3[.]0-source/x,
+    '4.3 archive mismatch' );
 my $first_formula = "$first->{tree}/contrib/homebrew/Formula/openi2pd.rb";
 my $first_rpm     = "$first->{tree}/contrib/rpm/i2pd.spec";
 my $first_header  = "$first->{tree}/libi2pd/version.h";
