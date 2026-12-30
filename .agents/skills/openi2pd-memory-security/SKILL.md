@@ -165,7 +165,9 @@ terminator and the final zero chunk before returning success. Accumulate
 raw JSON control requests across reads up to the configured bound and
 dispatch only a complete top-level document. Validate RouterInfo
 candidates before duplicate/older return and before acknowledging own
-publications so malformed payloads never receive DeliveryStatus.
+publications so malformed payloads never receive DeliveryStatus. For POSIX private-directory creation, reopen the parent read-only before
+`fsync()` so an `O_PATH` traversal descriptor does not fail with `EBADF`;
+close it and propagate the sync result.
 
 For SAM administration, retaining a socket owner does not serialize
 Asio operations with close. Read the peer snapshot and atomic type.

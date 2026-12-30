@@ -232,9 +232,10 @@ Keep search text, draft values and pending approvals out of saved
 instance state.
 
 `RouterConfigStore` validates bounded INI input and applies atomic file
-replacement. Settings reads and writes configuration and the autostart
-marker on a worker and rejects callbacks from retired views. Preserve
-existing keys and distinguish live changes, tunnel reloads and restarts.
+replacement. Settings and the setup wizard read and write the autostart
+marker on a worker with generation fencing and reject callbacks from
+retired views. Preserve existing keys and distinguish live changes, tunnel
+reloads and restarts.
 Router data lives under the app-specific `open-i2pd` directory. Torrent
 payload grants are separate from router configuration. See the
 [SAF broker reference](torrent/saf-storage.md) for grant and recovery

@@ -112,6 +112,14 @@ Ask for:
 
 ## Known issues and decisions
 
+- Windows optional OpenPGP must use `std::condition_variable_any` for a
+  stop-token `wait_for`; `std::condition_variable` lacks that overload.
+  Ordinary Windows CI does not compile optional mail/IRC/provider targets;
+  keep a dedicated authorized compile lane and inspect its first-party
+  diagnostics. Verify MSYS2 `tmpfile` deprecation annotations and extended
+  `FileRenameInfo` behavior on the real toolchain before claiming clean
+  builds.
+
 - Windows TUI named pipe serves a bounded pool (eight) of concurrent clients;
   the first live instance keeps `FILE_FLAG_FIRST_PIPE_INSTANCE` squatter
   protection. Do not widen the pipe DACL to make service-account access pass.

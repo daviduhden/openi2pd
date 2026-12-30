@@ -5,6 +5,18 @@ and license details.
 
 # Diagnosing build and test regressions
 
+## December 30, 2026 compile/warning and Android setup follow-up
+
+These corrections were made after local `9384257dc` without a build, test,
+workflow or project-script run. All are **STATICALLY_CORRECTED** and await
+the authorized manual campaign.
+
+| ID | Evidence and scope | Cause and correction | Regression |
+|---|---|---|---|
+| REG-0453 | STATICALLY_CONFIRMED compile/warning blockers | Windows optional OpenPGP used `std::condition_variable` with the stop-token `wait_for` overload reserved for `condition_variable_any`; `test-application-platform` placed a brace-comma inside `assert`; Windows credential store aliases shadowed Windows SDK macro names; Windows console argument parsing used unqualified `wcslen`; MSYS2/MSVC portability uses `std::intptr_t`; `WindowsSupervisor.h` now includes `<tuple>` directly. `test-tui-ipc-regression` now compiles `applications/PrivateStorage.cpp` because `RouteGuard` calls `IsAbsoluteLocalPath`. | Build `test-application-platform`, Windows optional clients/providers, and `test-tui-ipc-regression` under `warnings_as_errors`; inspect first diagnostics. |
+| REG-0454 | STATICALLY_CONFIRMED POSIX private-directory creation | `PrivateDirectory::Open(..., create=true)` called `fsync()` on an `O_PATH` traversal descriptor, returning `EBADF` and leaving the newly created leaf while `CreateConfirmed` failed. The parent directory is now reopened read-only for `fsync()` and closed with the result checked. | Run `test-application-platform` and OTR `CreateConfirmed`; verify fresh creation, existing reopen, and no residue on failure. |
+| REG-0455 | STATICALLY_CONFIRMED Android setup lifecycle | Deferred setup completion posted from `onResume()` now runs after the resume transaction through `mainHandler`, rechecks lifecycle/state and clears `pendingCompletion` only when `MainActivity.completeSetup()` accepts it. Worker exceptions and executor rejection in setup autostart read/save paths now recover with localized failure feedback; pending flags survive recreation; static guard checks every bundled `tunnels.d/*.conf` and the exact autostart generation capture. | Run Android unit/device setup flows, rotation, stopped-completion resume, autostart read/save failure paths and `check-android-dialog-authority.cmake`. |
+
 ## December 30, 2026 static review follow-up
 
 All corrections below are **STATICALLY_CORRECTED** and require the

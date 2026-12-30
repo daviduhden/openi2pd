@@ -5,10 +5,15 @@ and license details.
 
 # Resume work
 
-The December 30 Windows optional-application/portability pass and
-release-preparation documentation pass are committed locally on top of
-`d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` (not pushed) and statically
-reviewed only (PORT-4504, VALIDATION-4504, REL-4501). Read
+The December 30 Windows optional-application/portability pass,
+release-preparation documentation pass and compile/warning follow-up are
+committed locally on top of `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48`
+(not pushed) and statically reviewed only (PORT-4504, VALIDATION-4504,
+REL-4501). The warning follow-up closed definite compile/link blockers found
+statically in Windows optional OpenPGP, test-application-platform,
+test-tui-ipc-regression, CredentialStore aliases, POSIX private-directory
+fsync and Android SetupFragment lifecycle; fresh CI and optional Windows
+client compilation remain pending. Read
 `docs/platforms/compatibility.md`, `docs/architecture/platform-capabilities.md`,
 `.agents/skills/openi2pd-portability/SKILL.md` and
 `.agents/skills/openi2pd-release/SKILL.md`. Windows mail/IRC/OTR adapters

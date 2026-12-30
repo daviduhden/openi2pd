@@ -15,6 +15,19 @@ dependencies and next actions across requests. This file owns detailed
 backlog entries and historical IDs. Reconcile dated claims with current
 source and [validation evidence](PENDING-VALIDATIONS.md) before closing them.
 
+## December 30 compile/warning follow-up pending validation
+
+REG-0453 through REG-0455 record static compile, warning, POSIX private
+storage and Android setup fixes prepared after the warning audit. Pending:
+fresh authorized manual CI on the exact published candidate with
+`warnings_as_errors=true`, an optional Windows client/provider compile lane
+(MSYS2/Clang64 and MSVC with `I2PD_BUILD_MAIL=ON`, `I2PD_BUILD_IRC=ON`,
+dynamic OTR/GPGME providers), runtime verification of Windows extended-path
+`FileRenameInfo` and MSYS2 `tmpfile` deprecation behavior, and API 29 device
+verification of SetupFragment rotation/stopped-completion/autostart failure
+paths plus the `MainActivity.attachBaseContext` AppCompatDelegate ordering
+risk. No local build, test, validator or workflow dispatch was performed.
+
 ## December 30 release reconnaissance follow-ups (post-4.3.0 candidate)
 
 Unresolved non-blocking findings retained from read-only release audits:

@@ -18,6 +18,8 @@
 #include "../applications/PrivateStorage.h"
 #include "../libi2pd/Modern.h"
 
+#include <openssl/crypto.h>
+
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -38,6 +40,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <stop_token>
@@ -104,7 +107,7 @@ class ProviderWorker::State::Proxy final : public Provider
 		std::stop_source cancel;
 		std::stop_callback bridge (m_Stop, [&cancel] { cancel.request_stop (); });
 		std::mutex monitorMutex;
-		std::condition_variable monitorDone;
+		std::condition_variable_any monitorDone;
 		bool finished = false;
 		std::jthread deadline ([&] (std::stop_token stop)
 		{
@@ -214,7 +217,12 @@ public:
 	{
 		(void)mime::Armor (ciphertext, false);
 		auto opened = Call ([&] (Provider & provider) { return provider.Decrypt (ciphertext); });
+		auto cleanse = i2p::modern::ScopeExit ([&]
+		{
+			if (!opened.entity.empty ()) OPENSSL_cleanse (opened.entity.data (), opened.entity.size ());
+		});
 		CheckEntity (opened.entity, !opened.signature.fingerprint.empty ());
+		cleanse.dismiss ();
 		return opened;
 	}
 };

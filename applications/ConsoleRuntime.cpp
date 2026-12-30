@@ -244,7 +244,7 @@ std::vector<std::string> CommandLineArguments (int argc, char ** argv)
 		result.reserve (static_cast<std::size_t> (count));
 		for (int i = 0; i < count; ++i)
 		{
-			const auto length = wcslen (wide[i]);
+			const auto length = std::wcslen (wide[i]);
 			std::string value;
 			if (!WideToUtf8 (wide[i], length, value)) return { };
 			result.push_back (std::move (value));

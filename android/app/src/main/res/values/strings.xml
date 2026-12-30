@@ -1149,6 +1149,7 @@ Defines native Android application resources.
     <string name="setup_next">Next</string>
     <string name="setup_finish">Open dashboard</string>
     <string name="setup_save_failed">The start-at-boot setting could not be saved. Try again.</string>
+    <string name="setup_autostart_failed">The start-at-boot setting could not be read. You can change it later in Settings.</string>
     <string name="torrent_import_external_title">Import torrent?</string>
     <string name="torrent_import_external_message">Another app opened a torrent document. Import it into the selected torrent session after you review it. No document is read before you confirm.</string>
     <string name="torrent_import_external_confirm">Import torrent</string>

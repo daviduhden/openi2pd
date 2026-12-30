@@ -65,6 +65,8 @@ public final class SetupFragment extends Fragment {
     private static final String STATE_STEP = "setup_step";
     private static final String STATE_AUTOSTART = "setup_autostart";
     private static final String STATE_AUTOSTART_LOADED = "setup_autostart_loaded";
+    private static final String STATE_PENDING_FINISH = "setup_pending_finish";
+    private static final String STATE_PENDING_COMPLETION = "setup_pending_completion";
     private static final String PERMISSION_ACCESS_LOCAL_NETWORK =
             "android.permission.ACCESS_LOCAL_NETWORK";
 
@@ -140,6 +142,9 @@ public final class SetupFragment extends Fragment {
             autoStart = savedInstanceState.getBoolean(STATE_AUTOSTART, false);
             autoStartLoaded =
                     savedInstanceState.getBoolean(STATE_AUTOSTART_LOADED, false);
+            pendingFinish = savedInstanceState.getBoolean(STATE_PENDING_FINISH, false);
+            pendingCompletion =
+                    savedInstanceState.getBoolean(STATE_PENDING_COMPLETION, false);
         } else {
             step = PAGE_WELCOME;
             autoStart = false;
@@ -267,9 +272,17 @@ public final class SetupFragment extends Fragment {
         if (viewDestroyed || !isAdded())
             return;
         if (pendingCompletion && !saving) {
-            pendingCompletion = false;
-            completeSetup();
-            return;
+            final int expected = generation;
+            mainHandler.post(() -> {
+                if (viewDestroyed || !isAdded() || expected != generation || saving
+                        || !pendingCompletion) {
+                    return;
+                }
+                if (getParentFragmentManager().isStateSaved())
+                    return;
+                if (completeSetup())
+                    pendingCompletion = false;
+            });
         }
         render();
     }
@@ -280,6 +293,8 @@ public final class SetupFragment extends Fragment {
         outState.putInt(STATE_STEP, step);
         outState.putBoolean(STATE_AUTOSTART, autoStart);
         outState.putBoolean(STATE_AUTOSTART_LOADED, autoStartLoaded);
+        outState.putBoolean(STATE_PENDING_FINISH, pendingFinish);
+        outState.putBoolean(STATE_PENDING_COMPLETION, pendingCompletion);
     }
 
     @Override
@@ -446,22 +461,45 @@ public final class SetupFragment extends Fragment {
     private void refreshAutostart() {
         final int expected = ++autostartReadGeneration;
         final Context app = requireContext().getApplicationContext();
-        SETUP_IO.execute(() -> {
-            boolean enabled = AutoStartController.isEnabled(app);
+        final Runnable task = () -> {
+            boolean enabled = false;
+            boolean readable = true;
+            try {
+                enabled = AutoStartController.isEnabled(app);
+            } catch (RuntimeException unavailable) {
+                readable = false;
+            }
+            final boolean value = enabled;
+            final boolean success = readable;
             mainHandler.post(() -> {
                 if (viewDestroyed || !isAdded() || expected != autostartReadGeneration)
                     return;
                 bindingAutostart = true;
-                startAtBoot.setChecked(enabled);
+                startAtBoot.setChecked(success && value);
                 bindingAutostart = false;
-                autoStart = enabled;
+                autoStart = success && value;
                 autoStartLoaded = true;
+                if (!success) {
+                    Toast.makeText(requireContext(), R.string.setup_autostart_failed,
+                            Toast.LENGTH_LONG).show();
+                }
                 if (pendingFinish && !saving && step == PAGE_COUNT - 1) {
                     pendingFinish = false;
                     finishSetup();
                 }
             });
-        });
+        };
+        try {
+            SETUP_IO.execute(task);
+        } catch (RuntimeException unavailable) {
+            autoStartLoaded = true;
+            Toast.makeText(requireContext(), R.string.setup_autostart_failed, Toast.LENGTH_LONG)
+                    .show();
+            if (pendingFinish && !saving && step == PAGE_COUNT - 1) {
+                pendingFinish = false;
+                finishSetup();
+            }
+        }
     }
 
     private void finishSetup() {
@@ -476,8 +514,14 @@ public final class SetupFragment extends Fragment {
         final boolean enabled = autoStart;
         final int expected = generation;
         final Context app = requireContext().getApplicationContext();
-        SETUP_IO.execute(() -> {
-            boolean saved = AutoStartController.setEnabled(app, enabled, false);
+        final Runnable task = () -> {
+            boolean savedValue;
+            try {
+                savedValue = AutoStartController.setEnabled(app, enabled, false);
+            } catch (RuntimeException unavailable) {
+                savedValue = false;
+            }
+            final boolean saved = savedValue;
             mainHandler.post(() -> {
                 if (viewDestroyed || !isAdded() || expected != generation)
                     return;
@@ -496,13 +540,23 @@ public final class SetupFragment extends Fragment {
                     return;
                 }
                 render();
-                completeSetup();
+                if (!completeSetup())
+                    pendingCompletion = true;
             });
-        });
+        };
+        try {
+            SETUP_IO.execute(task);
+        } catch (RuntimeException unavailable) {
+            saving = false;
+            pendingCompletion = false;
+            render();
+            Toast.makeText(requireContext(), R.string.setup_save_failed, Toast.LENGTH_LONG).show();
+        }
     }
 
-    private void completeSetup() {
+    private boolean completeSetup() {
         if (getActivity() instanceof MainActivity main)
-            main.completeSetup();
+            return main.completeSetup();
+        return false;
     }
 }

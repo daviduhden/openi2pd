@@ -10,6 +10,31 @@ Documents project documentation.
 
 # Progress log
 
+## December 30 compile/warning follow-up (local commits after 9384257dc)
+
+Read-only Windows, Linux/core, Android/Java and historical CI audits were
+completed; no builds, tests, validators, linters or workflow dispatches ran.
+Fixes: `std::condition_variable_any` for the Windows OpenPGP 30-second
+cancellation deadline; `assert` parentheses in `test-application-platform`;
+CredentialStore alias collisions with Windows SDK macros; `std::wcslen`;
+`std::intptr_t` and direct includes; `test-tui-ipc-regression` linkage of
+`applications/PrivateStorage.cpp`; POSIX private-directory fsync on a
+readable parent instead of `O_PATH`; OpenPGP decrypt entity cleanse on
+validation failure; Android SetupFragment deferred completion after resume,
+worker exception/executor rejection recovery, saved pending flags,
+localized autostart failure text, all bundled `tunnels.d/*.conf` static
+guard and exact generation check; Android modernization documentation.
+
+The historical CI report confirms the previously observed MSVC C4127/C4456,
+Garlic `g_CloveTypeDrops`, private SAM `SetID`, array-bounds and workflow/
+packaging contract failures are fixed statically in local HEAD, but none has
+fresh CI evidence on the candidate. The Android `MainActivity`
+`AppCompatDelegate` ordering concern remains a device/lifecycle validation
+item; Windows optional clients are still outside the ordinary Windows
+workflow graph. External blockers remain managed CodeQL default setup,
+unprotected `validation-supervisor` with repository-level stale variables,
+and the configured `android-openi2pd-release` approval settings.
+
 ## December 30 4.3.0 release preparation (local commits after d309dd6ef, REL-4501)
 
 Static-only release preparation on top of the Windows optional-application

@@ -98,10 +98,10 @@ namespace
 		DWORD, DATA_BLOB *);
 	using UnprotectData = BOOL (WINAPI *) (DATA_BLOB *, LPWSTR *, DATA_BLOB *, LPVOID,
 		CRYPTPROTECT_PROMPTSTRUCT *, DWORD, DATA_BLOB *);
-	using CredWrite = BOOL (WINAPI *) (PCREDENTIALW, DWORD);
-	using CredRead = BOOL (WINAPI *) (LPCWSTR, DWORD, DWORD, PCREDENTIALW *);
+	using CredWriteFunction = BOOL (WINAPI *) (PCREDENTIALW, DWORD);
+	using CredReadFunction = BOOL (WINAPI *) (LPCWSTR, DWORD, DWORD, PCREDENTIALW *);
 	using CredFreeFunction = VOID (WINAPI *) (PVOID);
-	using CredDelete = BOOL (WINAPI *) (LPCWSTR, DWORD, DWORD);
+	using CredDeleteFunction = BOOL (WINAPI *) (LPCWSTR, DWORD, DWORD);
 #endif
 }
 
@@ -201,7 +201,7 @@ CredentialStatus StoreSystemCredential (std::string_view target, std::span<const
 	if (secret.empty ()) return CredentialStatus::Invalid;
 	if (secret.size () > MaxCredentialBlob) return CredentialStatus::TooLarge;
 #ifdef _WIN32
-	const auto write = ModuleFunction<CredWrite> (L"advapi32.dll", "CredWriteW");
+	const auto write = ModuleFunction<CredWriteFunction> (L"advapi32.dll", "CredWriteW");
 	if (!write) return CredentialStatus::Unavailable;
 	std::wstring wideTarget;
 	try
@@ -234,7 +234,7 @@ CredentialStatus LoadSystemCredential (std::string_view target, std::vector<unsi
 	secret.clear ();
 	if (!ValidTarget (target)) return CredentialStatus::Invalid;
 #ifdef _WIN32
-	const auto read = ModuleFunction<CredRead> (L"advapi32.dll", "CredReadW");
+	const auto read = ModuleFunction<CredReadFunction> (L"advapi32.dll", "CredReadW");
 	const auto freeCredential = ModuleFunction<CredFreeFunction> (L"advapi32.dll", "CredFree");
 	if (!read || !freeCredential) return CredentialStatus::Unavailable;
 	std::wstring wideTarget;
@@ -282,7 +282,7 @@ CredentialStatus EraseSystemCredential (std::string_view target) noexcept
 {
 	if (!ValidTarget (target)) return CredentialStatus::Invalid;
 #ifdef _WIN32
-	const auto erase = ModuleFunction<CredDelete> (L"advapi32.dll", "CredDeleteW");
+	const auto erase = ModuleFunction<CredDeleteFunction> (L"advapi32.dll", "CredDeleteW");
 	if (!erase) return CredentialStatus::Unavailable;
 	std::wstring wideTarget;
 	try

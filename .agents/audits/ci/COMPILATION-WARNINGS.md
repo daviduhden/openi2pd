@@ -1855,3 +1855,40 @@ external toolchain notice and stays visible; no flag or detector was
 disabled. The formerly reported `GCC array-bounds` on
 `tests/test-leaseset2-java213-regression.cpp` is a historical
 `4984bc2bf` entry, not a current `79cf34a95` warning.
+
+
+## December 30, 2026 local warning/compile audit
+
+Static read-only audit at `9384257dc2d97b192881d5a84d9073f1a1fe3d30`
+found no remaining historically observed first-party compiler warning after
+the local corrections, but identified new definite compile/link blockers
+and warning risks not reached by the latest successful matrix:
+
+- Windows optional mail OpenPGP used `std::condition_variable::wait_for`
+  with a `std::stop_token`; that overload belongs to
+  `std::condition_variable_any`. Corrected in `mail/OpenPgpWorkerWin32.cpp`
+  (REG-0453).
+- `tests/test-application-platform.cpp` passed a brace-comma to `assert`
+  without outer parentheses; corrected (REG-0453).
+- `applications/CredentialStore.cpp` declared aliases named `CredWrite`,
+  `CredRead` and `CredDelete`, colliding with Windows SDK macros (`C4459`
+  under `/WX`); renamed to `*Function` aliases (REG-0453).
+- `applications/ConsoleRuntime.cpp` uses `std::wcslen`; `PrivateStorage.cpp`
+  uses `std::intptr_t`; `WindowsSupervisor.h` includes `<tuple>` directly
+  (REG-0453).
+- `tests/CMakeLists.txt` now compiles `applications/PrivateStorage.cpp` for
+  `test-tui-ipc-regression` because `RouteGuard` references
+  `IsAbsoluteLocalPath` (REG-0453).
+- POSIX private directory creation now fsyncs a readable parent descriptor
+  instead of an `O_PATH` descriptor (REG-0454).
+- Android setup deferred completion and worker exception recovery were
+  corrected with static contract coverage (REG-0455).
+
+The Windows optional application targets are still not built by the
+ordinary manual Windows workflow; a fresh authorized lane and a real MSVC
+and MSYS2 build are required before claiming either warning-free builds or
+optional-client validation. MSYS2's `tmpfile` deprecation annotation and
+Windows extended-path `FileRenameInfo` behavior remain runtime/SDK checks,
+not confirmed compiler failures. No local compile, test, lint, script or
+workflow execution was performed; remote publication remains blocked by
+managed CodeQL default setup and the unprotected `validation-supervisor`.

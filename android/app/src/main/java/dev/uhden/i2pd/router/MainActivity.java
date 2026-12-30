@@ -409,9 +409,9 @@ public class MainActivity extends AppCompatActivity {
      * skipped the permissions page must not bypass Android 17's local
      * network admission check or notification permission.
      */
-    void completeSetup() {
+    boolean completeSetup() {
         if (!setupMode || getSupportFragmentManager().isStateSaved())
-            return;
+            return false;
         SetupPolicy.markComplete(this);
         setupMode = false;
         Fragment setup = getSupportFragmentManager().findFragmentByTag(TAG_SETUP);
@@ -430,6 +430,7 @@ public class MainActivity extends AppCompatActivity {
         invalidateOptionsMenu();
         if (viewModel.peekIncomingTorrent() != null)
             openTransfers();
+        return true;
     }
 
     /*

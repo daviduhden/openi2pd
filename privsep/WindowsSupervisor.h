@@ -29,6 +29,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 
 #include "Supervisor.h"
 // Both headers are self-guarded by _WIN32; including them here keeps

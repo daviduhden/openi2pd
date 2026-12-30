@@ -22,6 +22,18 @@ DLL/licence closure and no secret diagnostics. Do not run ReactOS/FreeDOS
 workflows or emulators; those remain unvalidated/fail-closed. No local build,
 test or workflow was run for this change.
 
+## VALIDATION-4505 (compile/warning and Android setup follow-up)
+
+Awaiting separately authorized manual validation on an exact published
+candidate: compile all supported native targets with warnings_as_errors,
+build `test-application-platform` and `test-tui-ipc-regression`, compile
+Windows optional clients/providers under MSVC and MSYS2 (`I2PD_BUILD_MAIL=ON`,
+`I2PD_BUILD_IRC=ON`, dynamic libotr/GPGME) and inspect their full diagnostics,
+run POSIX `CreateConfirmed`/private-directory creation, and exercise Android
+SetupFragment deferred completion after stopped resume, autostart read/save
+failure paths, rotation and bundled `tunnels.d/*.conf` static contract. No
+local build, test, lint, script or workflow was run.
+
 ## REL-4501 (4.3.0 release candidate campaign)
 
 No release-candidate validation row is opened until the complete local

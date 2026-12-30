@@ -1144,6 +1144,7 @@ Defines native Android application resources.
     <string name="setup_next">Далее</string>
     <string name="setup_finish">Открыть панель</string>
     <string name="setup_save_failed">Не удалось сохранить параметр запуска при загрузке. Повторите попытку.</string>
+    <string name="setup_autostart_failed">Не удалось прочитать параметр запуска при загрузке. Его можно изменить позже в настройках.</string>
     <string name="torrent_import_external_title">Импортировать торрент?</string>
     <string name="torrent_import_external_message">Другое приложение открыло документ торрента. Импортируйте его в выбранный сеанс торрентов после проверки. Документ не читается до подтверждения.</string>
     <string name="torrent_import_external_confirm">Импортировать торрент</string>

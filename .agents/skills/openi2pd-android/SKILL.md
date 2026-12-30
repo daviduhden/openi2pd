@@ -133,6 +133,13 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Setup autostart reads/writes stay on `SETUP_IO` and catch runtime failures;
+  deferred setup completion runs after the resume transaction through the
+  main handler and `MainActivity.completeSetup()` reports acceptance before
+  clearing pending state. Every bundled `tunnels.d/*.conf` must stay
+  commented out until explicitly enabled. Device validation still covers
+  stopped-completion resume, rotation and the `MainActivity` attach ordering.
+
 - Keep the five navigation destinations synchronized with the bottom bar,
   landscape rail, width resources, saved back stack and tests. More owns
   secondary screens. Keep the retained incoming torrent outside saved

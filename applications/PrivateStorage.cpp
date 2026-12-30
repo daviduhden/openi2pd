@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -572,7 +573,7 @@ StorageStatus PrivateDirectory::OpenReadStream (std::string_view name, std::size
 		CloseHandle (raw);
 		return status;
 	}
-	const int descriptor = _open_osfhandle (reinterpret_cast<intptr_t> (raw), _O_RDONLY | _O_BINARY | _O_NOINHERIT);
+	const int descriptor = _open_osfhandle (reinterpret_cast<std::intptr_t> (raw), _O_RDONLY | _O_BINARY | _O_NOINHERIT);
 	if (descriptor < 0)
 	{
 		CloseHandle (raw);
@@ -622,7 +623,7 @@ StorageStatus PrivateDirectory::PublishStream (std::string_view name, std::strin
 		return StorageStatus::Unsafe;
 	}
 	const int descriptorFd
-		= _open_osfhandle (reinterpret_cast<intptr_t> (raw), _O_RDWR | _O_BINARY | _O_NOINHERIT);
+		= _open_osfhandle (reinterpret_cast<std::intptr_t> (raw), _O_RDWR | _O_BINARY | _O_NOINHERIT);
 	if (descriptorFd < 0)
 	{
 		removeStage (raw);
@@ -1137,7 +1138,11 @@ StorageStatus PrivateDirectory::Open (std::string_view path, bool create, std::s
 		{
 			if (::mkdirat (directory, std::string (component).c_str (), 0700) == 0)
 			{
-				if (::fsync (directory)) return StorageStatus::WriteError;
+				const int syncDirectory = ::openat (directory, ".", O_RDONLY | O_CLOEXEC | O_DIRECTORY);
+				if (syncDirectory < 0) return StorageStatus::WriteError;
+				const int syncResult = ::fsync (syncDirectory);
+				::close (syncDirectory);
+				if (syncResult) return StorageStatus::WriteError;
 				createdNow = true;
 			}
 			else if (errno != EEXIST)

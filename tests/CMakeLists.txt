@@ -78,6 +78,7 @@ function(i2pd_add_test name)
     target_sources(${name} PRIVATE
       "${PROJECT_ROOT}/daemon/TuiServer.cpp"
       "${PROJECT_ROOT}/daemon/TuiServerCommon.cpp"
+      "${PROJECT_ROOT}/applications/PrivateStorage.cpp"
       "${PROJECT_ROOT}/applications/RouteGuard.cpp"
       "${PROJECT_ROOT}/tui/TuiClient.cpp")
     target_include_directories(${name} PRIVATE

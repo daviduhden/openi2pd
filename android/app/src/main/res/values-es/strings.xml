@@ -1140,6 +1140,7 @@ Defines native Android application resources.
     <string name="setup_next">Siguiente</string>
     <string name="setup_finish">Abrir panel</string>
     <string name="setup_save_failed">No se pudo guardar el ajuste de inicio al arrancar. Inténtalo de nuevo.</string>
+    <string name="setup_autostart_failed">No se pudo leer el ajuste de inicio al arrancar. Puedes cambiarlo más tarde en Ajustes.</string>
     <string name="torrent_import_external_title">¿Importar torrent?</string>
     <string name="torrent_import_external_message">Otra aplicación abrió un documento torrent. Impórtalo en la sesión de torrent seleccionada después de revisarlo. No se lee ningún documento antes de que confirmes.</string>
     <string name="torrent_import_external_confirm">Importar torrent</string>

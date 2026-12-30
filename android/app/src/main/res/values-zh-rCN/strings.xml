@@ -1132,6 +1132,7 @@ Defines native Android application resources.
     <string name="setup_next">下一步</string>
     <string name="setup_finish">打开仪表板</string>
     <string name="setup_save_failed">无法保存开机启动设置。请重试。</string>
+    <string name="setup_autostart_failed">无法读取开机启动设置。您可以稍后在设置中更改。</string>
     <string name="torrent_import_external_title">导入种子？</string>
     <string name="torrent_import_external_message">另一个应用打开了一个种子文档。请查看后将其导入所选种子会话。确认前不会读取任何文档。</string>
     <string name="torrent_import_external_confirm">导入种子</string>

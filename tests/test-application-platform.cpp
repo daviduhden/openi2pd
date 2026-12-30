@@ -80,7 +80,7 @@ void StorageRoundTrip ()
 	const auto path = Utf8Path (temporary.Path ());
 	PrivateDirectory directory;
 	assert (directory.Open (path) == StorageStatus::Ok);
-	assert (directory.IsOpen () && directory.Id () != PrivateDirectory::Identity { 0, 0 });
+	assert ((directory.IsOpen () && directory.Id () != PrivateDirectory::Identity { 0, 0 }));
 	std::string data;
 	assert (directory.Read ("missing", 1024, data) == StorageStatus::Missing && data.empty ());
 	assert (directory.Publish ("note.txt", ".openi2pd-mail.part", false, "first", { }) == StorageStatus::Ok);
