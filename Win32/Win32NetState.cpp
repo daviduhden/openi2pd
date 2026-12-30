@@ -13,7 +13,6 @@
 
 #include "Win32NetState.h"
 #include <windows.h>
-#include <exception>
 #include <mutex>
 #include <utility>
 #include "Log.h"
@@ -39,6 +38,7 @@ DWORD Cookie = 0;
 	 */
 void ReleaseComObjectsLocked ()
 {
+	if (pNetEvent) pNetEvent->SetActive (false);
 	if (pConnectPoint)
 	{
 		if (Cookie != 0)
@@ -122,21 +122,6 @@ void SubscribeToEvents ()
 			return;
 		}
 
-		VARIANT_BOOL IsConnect = VARIANT_FALSE;
-#if defined(_MSC_VER)
-		Result = pNetworkListManager->get_IsConnectedToInternet (&IsConnect);
-#else
-		Result = pNetworkListManager->IsConnectedToInternet (&IsConnect);
-#endif
-		if (SUCCEEDED (Result))
-		{
-			const bool online = IsInternetConnectedFlag (IsConnect);
-			i2p::transport::transports.SetOnline (online);
-			LogPrint (eLogInfo, "NetState: Current state: ", online ? "connected" : "disconnected");
-		}
-		else
-			LogPrint (eLogError, "NetState: Unable to query current connectivity state");
-
 		Result = pNetworkListManager->QueryInterface (
 			IID_IConnectionPointContainer, reinterpret_cast<void **> (&pCPContainer));
 		if (FAILED (Result))
@@ -165,18 +150,31 @@ void SubscribeToEvents ()
 			return;
 		}
 
+		pNetEvent->SetActive (true);
 		g_Subscribed = true;
 		LogPrint (eLogInfo, "NetState: Successfully subscribed to NetworkListManagerEvent messages");
-	}
-	catch (const std::exception & ex)
-	{
-		LogPrint (eLogError, "NetState: Received exception while subscribing: ", ex.what ());
-		RollbackSubscriptionLocked ();
+
+		// Publish a snapshot only once updates can correct it. An
+		// unavailable connection point must not leave the router offline.
+		VARIANT_BOOL IsConnect = VARIANT_FALSE;
+#if defined(_MSC_VER)
+		Result = pNetworkListManager->get_IsConnectedToInternet (&IsConnect);
+#else
+		Result = pNetworkListManager->IsConnectedToInternet (&IsConnect);
+#endif
+		if (FAILED (Result))
+			LogPrint (eLogError, "NetState: Unable to query current connectivity state");
+		else if (!pNetEvent->ReceivedUpdate ())
+		{
+			const bool online = IsInternetConnectedFlag (IsConnect);
+			i2p::transport::transports.SetOnline (online);
+			LogPrint (eLogInfo, "NetState: Current state: ", online ? "connected" : "disconnected");
+		}
 	}
 	catch (...)
 	{
-		LogPrint (eLogError, "NetState: Received unknown exception while subscribing");
 		RollbackSubscriptionLocked ();
+		LogPrint (eLogError, "NetState: could not subscribe to network events");
 	}
 }
 
@@ -204,12 +202,8 @@ void UnSubscribeFromEvents ()
 			g_ComThreadId = 0;
 		}
 	}
-	catch (const std::exception & ex)
-	{
-		LogPrint (eLogError, "NetState: Received exception: ", ex.what ());
-	}
 	catch (...)
 	{
-		LogPrint (eLogError, "NetState: Received unknown exception while unsubscribing");
+		LogPrint (eLogError, "NetState: could not unsubscribe from network events");
 	}
 }

@@ -13,58 +13,39 @@
 #ifndef WIN32APP_H__
 #define WIN32APP_H__
 
-#define I2PD_WIN32_CLASSNAME "i2pd main window"
+#define I2PD_WIN32_CLASSNAME L"i2pd main window"
 
 namespace i2p
 {
 namespace win32
 {
-	/*
-	 * Create the hidden main window and, outside service mode, start COM
-	 * network-state monitoring.
-	 *
-	 * The window exists only to own the tray icon, the popup menu and the
-	 * status window; it is never the router owner. The class name is used
-	 * as the single-instance marker, so a second GUI start reports
-	 * "already running" and fails instead of creating a competing router.
-	 *
-	 * @param isWinService true when the SCM launched this process; COM
-	 * event delivery needs a message loop, which service mode does not
-	 * have, so no subscription is made.
-	 * @return false when the window class/window cannot be created or
-	 * another instance owns the class name; the caller must not start the
-	 * router.
-	 * @pre Called on the thread that will run RunWin32App().
-	 */
-	bool StartWin32App (bool isWinService);
-	/*
-	 * Ask the message loop to exit and release the window class.
-	 *
-	 * Posts (rather than sends) an exit command, so it is safe from a
-	 * non-GUI thread while the loop is running; the GUI thread releases
-	 * the tray icon and the COM subscription in WM_CLOSE. If no window
-	 * was found, the COM subscription is released directly and the call
-	 * is idempotent if it was never created. It does not stop the
-	 * daemon: DaemonWin32::stop performs the ordered teardown.
-	 */
+	/// Create the desktop window and subscribe to network events.
+	/// Call on the thread that will run RunWin32App(), outside SCM
+	/// service mode. Return false on a matching instance or failure
+	/// to register the class or create its window.
+	bool StartWin32App ();
+	/// Request a generic notification from any thread. Delivery is
+	/// best effort and requires an active desktop message loop.
+	void NotifyRouterError () noexcept;
+	/// Release the desktop on the creating thread, including when
+	/// router startup fails before the message loop starts. A call
+	/// from another thread only requests a close on the owner thread.
 	void StopWin32App ();
 	/*
-	 * Run the Win32 message loop until WM_QUIT and return its exit code.
+	 * Run until the router stops, the owner window closes or WM_QUIT
+	 * arrives. Return zero for a clean stop, a posted quit code or -1
+	 * when the desktop cannot arm its monitor or wait for input.
 	 * @pre StartWin32App() succeeded on this thread.
 	 */
 	int RunWin32App ();
-	/*
-	 * Post the graceful-shutdown command; false when no window is
-	 * present. */
+	/// Return whether the desktop queued a shutdown request.
 	bool GracefulShutdown ();
-	/*
-	 * Post the cancel-graceful-shutdown command; false when no window
-	 * is present. */
+	/// Return whether the desktop queued a cancellation request.
 	bool StopGracefulShutdown ();
 	/*
 	 * Remaining graceful-drain seconds, or 0 when no countdown is armed.
-	 * The value is derived from GetTickCount() and can be stale by one
-	 * timer tick.
+	 * The value uses the current GetTickCount64() reading and rounds
+	 * down to whole seconds.
 	 */
 	int GetGracefulShutdownRemainingTime ();
 }

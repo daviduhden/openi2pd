@@ -7,9 +7,8 @@
  * Declares the SOCK_SEQPACKET channel abstraction for isolated workers,
  * including bounded sends and receives, SCM_RIGHTS descriptor transfer
  * and peer credential lookup. Received descriptors are owned by the
- * caller, and Linux per-message credentials are checked against the
- * configured peer expectation (or SO_PEERCRED when no expectation is
- * configured).
+ * caller. FreeBSD workers accept only inherited descriptors. Every
+ * Linux and FreeBSD record must identify an authorized sender.
  */
 
 #ifndef I2PD_PRIVSEP_CHANNEL_H__
@@ -113,6 +112,10 @@ public:
 		, m_EnforcementPolicy (other.m_EnforcementPolicy)
 		, m_ProtocolViolations (other.m_ProtocolViolations)
 		, m_PeerExpectation (other.m_PeerExpectation)
+#ifdef __FreeBSD__
+		, m_RecordPeer (other.m_RecordPeer)
+		, m_InheritedOnly (other.m_InheritedOnly)
+#endif
 	{
 		other.m_Fd = -1;
 	}
@@ -156,8 +159,9 @@ public:
 	 * payload remains unchanged. Callers must only pass descriptors
 	 * already covered by the operation policy (for example a pre-opened
 	 * log or storage file).
-	 * The send is atomic (SOCK_SEQPACKET) and bounded by @a timeoutMs even
-	 * if the peer drains the queue concurrently. Attempt a nonblocking
+	 * One send must transfer the whole record within @a timeoutMs even
+	 * if the peer drains the queue concurrently. A short FreeBSD send
+	 * retires the endpoint immediately. Attempt a nonblocking
 	 * write before polling; retries retain the original deadline.
 	 * Zero timeout permits that immediate attempt without waiting. A
 	 * negative timeout keeps the historical infinite-wait meaning.
@@ -181,13 +185,15 @@ public:
 	 * than one descriptor is a protocol error. On Linux the per-message
 	 * SCM_CREDENTIALS must match the configured peer expectation; when
 	 * none is configured, uid and gid are compared with SO_PEERCRED
-	 * instead.
+	 * instead. FreeBSD requires a configured expectation, SCM_CREDS2
+	 * and an explicit end of record on each frame. The first valid
+	 * sender UID, GID and PID remain pinned for the channel lifetime.
 	 * Concurrency contract: each endpoint must have exactly one reader.
 	 * SOCK_SEQPACKET delivers every record to exactly one recvmsg, so a
 	 * second concurrent Receive/ReceiveWithFd caller would steal frames
-	 * from the first instead of duplicating them. Send is atomic per
-	 * record, but callers that require ordering must serialize their
-	 * writers as well.
+	 * from the first instead of duplicating them. Serialize writers
+	 * when order matters. FreeBSD workers serialize all operations
+	 * since a failed send or receive can retire the endpoint.
 	 * The receive is bounded by @a timeoutMs. Readiness is advisory:
 	 * if recvmsg() returns EAGAIN after poll(), the receive retries
 	 * within the original deadline.
@@ -202,13 +208,20 @@ public:
 	/// Absolute-deadline form with the same descriptor ownership contract.
 	i2p::expected<std::optional<ReceivedMessage>, std::string> ReceiveWithFdUntil (
 		std::chrono::steady_clock::time_point deadline);
+	/// FreeBSD socket pairs expose a peer only after the first
+	/// authenticated record. Query on the receiving executor.
 	i2p::expected<uint32_t, std::string> PeerUid () const;
 	i2p::expected<PeerCredentials, std::string> Credentials () const;
 
 	/*
-	 * Set the identity every received frame must carry (Linux
-	 * per-message). */
+	 * Set the identity every received frame must carry on Linux and
+	 * FreeBSD. Replacing an expectation cannot change a pinned sender. */
 	void ExpectPeer (const PeerExpectation & expectation) { m_PeerExpectation = expectation; }
+#ifdef __FreeBSD__
+	/// Seal both directions before the worker sees a configuration frame.
+	/// The generic transport still handles typed descriptor refusals.
+	void RestrictToInheritedDescriptors () noexcept { m_InheritedOnly = true; }
+#endif
 	const PeerExpectation & GetPeerExpectation () const { return m_PeerExpectation; }
 	/* Testable predicate used by the Linux `SCM_CREDENTIALS` path. */
 	bool MatchesPeerExpectation (uint32_t uid, uint32_t gid, uint32_t pid) const;
@@ -264,6 +277,10 @@ private:
 	EnforcementPolicy m_EnforcementPolicy = EnforcementPolicy::Transport;
 	unsigned m_ProtocolViolations = 0;
 	PeerExpectation m_PeerExpectation;
+#ifdef __FreeBSD__
+	std::optional<PeerCredentials> m_RecordPeer;
+	bool m_InheritedOnly = false;
+#endif
 };
 }
 

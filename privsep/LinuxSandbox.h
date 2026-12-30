@@ -35,7 +35,8 @@ enum class WorkerClass : uint8_t
 	Network,
 	Crypto,
 	Admin,
-	Supervisor
+	Supervisor,
+	FileLog
 };
 
 struct LinuxSandboxProfile
@@ -50,7 +51,7 @@ struct LinuxSandboxProfile
 	bool restrictFilesystemReads = false;
 	/* Deny every new socket/socketpair, including AF_UNIX. */
 	bool denySocketCreation = false;
-	/* Deny AF_INET/AF_INET6 but permit AF_UNIX for IPC/syslog. */
+	/* Only AF_UNIX may be created for IPC and local syslog. */
 	bool denyInetSockets = false;
 	/*
 	 * Request a new empty network namespace. Failure is only fatal when
@@ -82,9 +83,14 @@ struct LinuxSandboxProfile
  * its own process.
  * Log, Storage, direct SSU2 and direct NTCP2 Network workers exist.
  * The Crypto profile confines RouterInfo signing and the reseed
- * verifier. Admin is a policy only, and Supervisor is applied only
- * through `ApplyLinuxSupervisorSandbox`, which deliberately installs
- * no Landlock/seccomp/namespace domain.
+ * verifier. Admin is a policy only. The log supervisor uses
+ * `ApplyLinuxSupervisorSandbox` so it can still launch replacements.
+ * FileLog tightens the Log bootstrap profile after opening the sink.
+ * Neither it nor a verifier may resize files using ftruncate or
+ * fallocate. A file sink also cannot clear O_APPEND with F_SETFL.
+ * Storage can still resize a delegated torrent descriptor. Final
+ * storage, log and verifier filters deny metadata changes through
+ * the chmod, chown, utime and extended attribute calls they cover.
  */
 LinuxSandboxProfile GetLinuxSandboxProfile (WorkerClass workerClass);
 #if defined(__linux__)
@@ -99,28 +105,26 @@ bool SealStreamWorker ();
  * Install the profile's Landlock domain and seccomp filter.
  *
  * `writablePaths` and `readablePaths` must be absolute and resolved
- * before this call; an empty write list means the process may not write
- * anywhere and an empty read list means it may only read paths already
- * opened before confinement. Read confinement also fails closed when
+ * before this call. With read confinement enabled, empty path lists
+ * deny new regular-file opens for reading and writing. Previously
+ * opened descriptors can still be used. Read confinement fails closed when
  * Landlock is unavailable. A mechanism that the profile marks as
  * required (Landlock by default) fails closed when the kernel cannot
  * provide it, so a caller never silently continues with fewer
  * restrictions. This must run before the first untrusted frame is
  * parsed, and a delegated root the policy must include has to be
  * resolved first.
- * A profile that requests both external networking and persistent
- * writes is rejected: that is the process-level enforcement of the
- * role/capability invariant in privsep/Capabilities.h. The socket
- * filter is installed at most once per process and cannot be relaxed
- * afterwards, so a later profile can only add restrictions.
+ * Both phases reject inconsistent profiles before changing process
+ * state. Storage requires socket denial and read confinement. A role
+ * without external networking must select a socket filter. The socket
+ * filter is installed once per restriction level on the worker thread.
+ * A later profile can only add restrictions.
  */
 i2p::expected<void, std::string> ApplyLinuxSandbox (const LinuxSandboxProfile & profile);
-// The supervisor must not install Landlock/seccomp/network namespaces:
-// those domains are inherited across fork+exec and would prevent every
-// child from using its own delegated capability (storage writes,
-// network sockets). It still drops capabilities and sets no_new_privs;
-// each exec'ed worker applies its own role policy before handling
-// requests.
+// The log supervisor and its descendants may only create AF_UNIX
+// sockets. It retains fork, exec and pidfd operations for replacements.
+// The daemon spawns network workers independently. No filesystem
+// confinement is claimed for this supervisor.
 i2p::expected<void, std::string> ApplyLinuxSupervisorSandbox ();
 
 /*
@@ -145,8 +149,8 @@ i2p::expected<void, std::string> ClearCapabilitiesAfterCredentialDrop ();
  * no-new-privs, an empty capability set and the role's
  * socket-creation/Internet seccomp filter. Landlock (which needs the
  * delegated writable/readable paths) is applied later and must take
- * effect before any frame that can access a path is handled. The same
- * filter is installed at most once per process.
+ * effect before requests are served. File logging adds a second filter
+ * to prohibit all new sockets once the sink is known.
  */
 i2p::expected<void, std::string> ApplyLinuxIpcLockdown (const LinuxSandboxProfile & profile);
 /*

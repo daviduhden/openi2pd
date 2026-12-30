@@ -23,6 +23,7 @@
 #include <string>
 #include <string_view>
 #include <stop_token>
+#include <tuple>
 #include <vector>
 
 #include "../libi2pd/PersistentStorage.h"
@@ -57,6 +58,10 @@ const char * ArtifactSubdirectory (i2p::data::StorageArtifact kind);
  * bits. The check is a decode plus re-encode equality, so a name that
  * would map to a different file than the core's read path is refused
  * rather than repaired.
+ *
+ * A class 15 read may return PROFILE_CACHE_ABSENT only when the
+ * validated profile root lacks the shard or the shard lacks the leaf.
+ * The marker is reserved on disk. A refused read is never a new profile.
  */
 bool IsCanonicalArtifactName (i2p::data::StorageArtifact kind, std::string_view name);
 
@@ -142,6 +147,17 @@ private:
 bool IsCurrentDataStorageReply (
 	uint32_t replyGeneration, uint32_t replyRequestId, uint32_t currentGeneration, uint32_t inFlightRequestId);
 
+/// A successful artifact write cannot acknowledge worker configuration.
+/// The channel owner checks the descriptor and deadline separately.
+[[nodiscard]] inline bool AcceptsDataStorageConfiguration (
+	const Message & reply, uint32_t generation, uint32_t requestId)
+{
+	if (reply.type != MessageType::DataStorageReply || !requestId || reply.requestId != requestId) return false;
+	const auto decoded = DecodeDataStorageReply (reply.payload);
+	return decoded && std::get<0> (*decoded) == static_cast<uint8_t> (DataStorageStatus::Ok)
+		&& std::get<1> (*decoded) == 0 && std::get<2> (*decoded) == generation;
+}
+
 /*
  * Generation-fenced client for the data-storage worker.
  *
@@ -155,10 +171,11 @@ bool IsCurrentDataStorageReply (
  *
  * Start, Stop, ReadPrivate, Write and Remove serialize on the
  * same mutex. A second caller waits for the in-flight request without
- * interleaving two frames on the channel. The diagnostic accessors read
- * atomics and may be called from any thread. The client owns its root
- * descriptor and child process; Stop (also run by the destructor)
- * closes both.
+ * interleaving two frames on the channel. LastStatus and Generation
+ * read independent atomics. WorkerPid takes the same mutex as Stop
+ * and may wait for a request. No diagnostic snapshot reserves a PID.
+ * The client owns its root descriptor and child process. Stop also
+ * runs in the destructor and releases both.
  */
 class DataStorageClient
 {
@@ -168,10 +185,15 @@ public:
 	DataStorageClient (const DataStorageClient &) = delete;
 	DataStorageClient & operator= (const DataStorageClient &) = delete;
 
+	/// Bind the directory for this session. A failed initial worker
+	/// configuration releases the new descriptor, including on unwind.
+	/// A running session retains its descriptor during automatic backoff.
 	bool Start (const std::filesystem::path & root, std::string & error);
 	void Stop ();
 	/*
-	 * Borrow the bytes for one replacement or explicitly remove a file.
+	 * Borrow the bytes for one publication. Destination keys and managed
+	 * identities require an absent leaf. Only destination keys among
+	 * these two classes admit an explicit removal request.
 	 * One transaction deadline covers every chunk after worker startup.
 	 * A stopped token cancels the operation
 	 * cooperatively: before the send nothing happens, after the send the
@@ -213,8 +235,9 @@ public:
 	 */
 	long WorkerPid () const;
 	/*
-	 * Injected clock so restart scheduling can be tested without
-	 * sleeping. */
+	 * Injected clock for deterministic restart scheduling. Stop and
+	 * destruction never consult it. A failure to schedule a retry
+	 * closes the session until an explicit Start. */
 	void SetClockForTesting (std::function<std::chrono::steady_clock::time_point ()> clock);
 	/*
 	 * Move the request-id counter. Exists so the exhaustion contract can
@@ -229,10 +252,10 @@ private:
 };
 
 /*
- * Data-storage worker entry point. Validates the delegated root
- * (identity, owner, mode), creates the fixed 0700 directories,
- * applies the storage sandbox of the platform and then serves artifact
- * operations until Shutdown, a protocol violation or channel EOF.
+ * Validate the root identity, owner and mode and create the fixed 0700
+ * directories before serving artifact operations. FreeBSD enters
+ * Capsicum with the inherited root at fd 4 before receiving any frame.
+ * A configuration acknowledgment requires the active sandbox.
  */
 int RunDataStorageWorker (int fd, int inheritedRoot = -1);
 }

@@ -190,31 +190,35 @@ int RunI2PD (int argc, char * argv[])
 		return i2p::privsep::RunWindowsWorker (argv[2], argv[3], argv[4], argv[5], argv[6]);
 #endif
 	// Answer --version and --help here, before the daemon installs its
-	// fatal-error reporter, changes the console code page, resolves the
-	// worker identity or acquires any service. The banner must not depend
+	// fatal-error reporter, resolves the worker identity or acquires
+	// any service. The banner must not depend
 	// on console, GUI or teardown state, and these flags must never start
 	// a router.
 	const auto informational = i2p::config::ClassifyInformationalRequest (argc, argv);
 	if (informational != i2p::config::CmdlineOutcome::Proceed)
 	{
-		// Nothing has been acquired: no logger, worker, socket, console
-		// code page or GUI window exists. There is therefore nothing to
-		// tear down, and skipping exit-time destructors keeps the answer
-		// independent of router teardown that could wait on state this
-		// process never started.
+		// No logger, worker, socket or GUI window exists. Skipping
+		// exit-time destructors avoids waiting for router state that
+		// this process never started.
 		std::_Exit (i2p::config::PublishInformationalResponse (informational));
 	}
 
 #ifdef _WIN32
-	// Reject invalid CLI operands before Win32 installs a modal reporter.
+	// Reject invalid CLI operands before Win32 installs the desktop reporter.
 	// Daemon initialization resets and parses the same option table again
 	// before loading configuration; worker dispatch has already returned.
 	i2p::config::ParseCmdline (argc, argv);
 #endif
 	if (!Daemon.init (argc, argv)) return EXIT_FAILURE;
+#if defined(_WIN32) && !defined(QT_GUI_LIB)
+	if (Daemon.CompletedService ()) return EXIT_SUCCESS;
+#endif
 	if (!Daemon.start ()) return EXIT_FAILURE;
 	Daemon.run ();
 	const bool stopped = Daemon.stop ();
+#if defined(_WIN32) && !defined(QT_GUI_LIB)
+	if (Daemon.HostFailed ()) return EXIT_FAILURE;
+#endif
 	if (i2p::util::RestartPolicy ().Consume (stopped)) return i2p::util::SupervisedRestart::ExitStatus;
 	return stopped ? EXIT_SUCCESS : EXIT_FAILURE;
 }

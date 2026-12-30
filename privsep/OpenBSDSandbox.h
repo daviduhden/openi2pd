@@ -54,8 +54,8 @@ enum class OpenBSDWorkerRole : uint8_t
 	 * The former on-demand broker forked and exec'ed a storage worker
 	 * after applying its own sandbox, which required the pledge(2)
 	 * "exec" promise. This project forbids that promise, so the builder
-	 * refuses the role and isolated torrent storage fails closed on
-	 * OpenBSD until an exec-free worker-provisioning protocol exists.
+	 * refuses the role. Isolated torrent storage uses pre-created
+	 * workers and rejects requests without a matching reservation.
 	 */
 	StorageBroker
 };
@@ -70,8 +70,8 @@ struct OpenBSDPolicyConfig
 {
 	bool useUnveil = true;
 	bool usePledge = true;
-	// Configured storage workers need only their inherited channel, no new
-	// UNIX connections or descriptor reception after bootstrap.
+	// Storage requires the inherited channel, an unveiled root and
+	// pledge. No new UNIX connections or descriptor reception.
 	bool preopenedStorageIpc = false;
 
 	/* Absolute data/certificate roots used by the storage policy. */
@@ -79,9 +79,10 @@ struct OpenBSDPolicyConfig
 	std::string certsDir;
 
 	/*
-	 * Log-worker configuration. An isolated log worker requires syslog
-	 * (`logToSyslog`) or a non-empty file path; the former foreground
-	 * stdout sink is refused because worker stdio is pinned to /dev/null.
+	 * The worker uses sendsyslog(2) or an already validated append
+	 * descriptor. Both path and descriptor configuration must set
+	 * preopenedLog after opening the file and before applying pledge.
+	 * Worker stdio is pinned to /dev/null.
 	 */
 	std::string logPath;
 	bool logToSyslog = false;
@@ -157,9 +158,9 @@ bool IsForbiddenPledgePromiseName (std::string_view name);
  * Build a least-privilege policy for a role.
  *
  * The caller supplies only paths it actually owns. `BuildOpenBSDPolicy`
- * rejects NUL/empty rules, every path that is not absolute and every
- * all-slash path, so it never adds an implicit "." or "/" rule: an
- * unveiled filesystem root would defeat the role's promise set.
+ * requires absolute paths below the filesystem root with no empty
+ * components, dot components or embedded NUL. Only read, write and
+ * create permissions can appear on worker rules.
  */
 i2p::expected<OpenBSDPolicy, std::string> BuildOpenBSDPolicy (
 	OpenBSDWorkerRole role, const OpenBSDPolicyConfig & config);
@@ -172,10 +173,9 @@ i2p::expected<OpenBSDPolicy, std::string> BuildOpenBSDPolicy (
  * pledged process cannot reach an exec'ed image at all; a pre-created
  * worker installs its own unveil rules and pledge after fork/exec and
  * before it serves a frame.
- * Each rule is checked again here before unveil(2) sees it: a policy
- * object can be assembled by the caller, so an empty permission set, a
- * relative path or an all-slash (the filesystem root) path is refused
- * rather than applied.
+ * The role's promise ceiling and complete rule list are checked before
+ * the first unveil(2) call, even for a hand-assembled policy. Every
+ * worker must pledge. Only storage can name paths and it must use unveil.
  * @return An error when any rule or the pledge itself fails, and on a
  *         non-OpenBSD build. A caller must abort the worker; continuing
  *         would mean serving frames with no sandbox at all.
@@ -291,16 +291,17 @@ i2p::expected<std::vector<std::string>, std::string> ParseOpenBSDPledgeFile (
 	const std::string & path, std::span<const std::string_view> allowedPromises, OpenBSDPledgePhase phase);
 
 /*
- * Open a directory for descriptor passing (SCM_RIGHTS). The descriptor
- * is close-on-exec, non-symlink and checked to be a directory. The
+ * Walk an absolute directory path below the filesystem root. Each
+ * component is opened as a directory without following symlinks. The
+ * descriptor is close-on-exec and belongs to the caller. The
  * worker still applies the storage policy; this helper only makes the
  * pre-opened object explicit.
  */
 i2p::expected<int, std::string> OpenPreopenedDirectory (std::string_view path);
 
 /*
- * Verify that @a path still resolves, without following a final
- * symlink, to the same owned, non-group/world-writable directory as
+ * Verify that @a path resolves without symlinks or dot components
+ * to the same owned, non-group/world-writable directory as
  * @a directoryFd. Storage workers call this before installing an unveil
  * rule for a pre-opened root so a replaced pathname cannot widen the
  * policy. Errors are fixed bounded diagnostics and never contain the

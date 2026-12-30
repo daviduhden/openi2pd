@@ -51,8 +51,8 @@ inline bool IsInternetConnectedFlag (VARIANT_BOOL isConnected) noexcept
  * UnSubscribeFromEvents(); Release() deletes the instance at zero, so
  * it must never live on the stack. Callbacks arrive on the COM
  * apartment of the thread that called SubscribeToEvents (the
- * GUI/message-loop thread); they only publish the transport online flag
- * and never touch router sessions, sockets or configuration.
+ * GUI/message-loop thread). This thread also activates the sink after
+ * Advise and retires it before Unadvise can deliver pending callbacks.
  *
  * Only ConnectivityChanged is implemented; cost/usage, proxy and
  * per-network changes are not observed. The sink tracks capability bits
@@ -69,12 +69,16 @@ public:
 	}
 	~CNetworkListManagerEvent () { }
 
+	/// Only the subscribing STA may change or observe this state.
+	void SetActive (bool active) noexcept { m_Active = active; }
+	bool ReceivedUpdate () const noexcept { return m_ReceivedUpdate; }
+
 	/*
 	 * Standard COM identity: only IUnknown and
 	 * INetworkListManagerEvents (with AddRef). A null output pointer is
 	 * rejected before any other access, and failed queries clear it.
 	 */
-	HRESULT STDMETHODCALLTYPE QueryInterface (REFIID riid, void ** ppvObject)
+	HRESULT STDMETHODCALLTYPE QueryInterface (REFIID riid, void ** ppvObject) noexcept override
 	{
 		if (!ppvObject) return E_POINTER;
 		*ppvObject = nullptr;
@@ -98,9 +102,9 @@ public:
 	 * Instance-count management. Release() deletes the object at zero, so
 	 * the count must be balanced exactly once by the subscriber.
 	 */
-	ULONG STDMETHODCALLTYPE AddRef () { return (ULONG)InterlockedIncrement (&m_ref); }
+	ULONG STDMETHODCALLTYPE AddRef () noexcept override { return (ULONG)InterlockedIncrement (&m_ref); }
 
-	ULONG STDMETHODCALLTYPE Release ()
+	ULONG STDMETHODCALLTYPE Release () noexcept override
 	{
 		LONG Result = InterlockedDecrement (&m_ref);
 		if (Result == 0) delete this;
@@ -112,60 +116,45 @@ public:
 	 *
 	 * IPv4 and/or IPv6 Internet capability means online; no Internet
 	 * capability (including a plain disconnected state) means offline.
-	 * Called on the subscribing thread; it performs no blocking or router
-	 * work.
+	 * Transport publication may allocate when it queues a peer test.
 	 * @param newConnectivity NLM_CONNECTIVITY bit set for the current
 	 * state.
-	 * @return S_OK always; the SCM/COM layer has no failure path to
-	 * report.
+	 * @return S_OK for an applied or retired update, E_FAIL on exception.
 	 */
-	virtual HRESULT STDMETHODCALLTYPE ConnectivityChanged (NLM_CONNECTIVITY newConnectivity)
+	HRESULT STDMETHODCALLTYPE ConnectivityChanged (NLM_CONNECTIVITY newConnectivity) noexcept override
 	{
-		const int flags = static_cast<int> (newConnectivity);
-		const bool hasIPv4 = (flags & static_cast<int> (NLM_CONNECTIVITY_IPV4_INTERNET)) != 0;
-		const bool hasIPv6 = (flags & static_cast<int> (NLM_CONNECTIVITY_IPV6_INTERNET)) != 0;
-
-		if (hasIPv4)
+		if (!m_Active) return S_OK;
+		try
 		{
-			i2p::transport::transports.SetOnline (true);
-			LogPrint (eLogInfo, "NetState: connected to internet with IPv4 capability");
+			const bool online = IsNetworkConnectivityOnline (newConnectivity);
+			i2p::transport::transports.SetOnline (online);
+			m_ReceivedUpdate = true;
+			LogPrint (eLogInfo, "NetState: ", online ? "internet access available" : "no internet access");
+			return S_OK;
 		}
-
-		if (hasIPv6)
+		catch (...)
 		{
-			i2p::transport::transports.SetOnline (true);
-			LogPrint (eLogInfo, "NetState: connected to internet with IPv6 capability");
+			LogPrint (eLogError, "NetState: could not publish connectivity");
+			return E_FAIL;
 		}
-
-		if (!IsNetworkConnectivityOnline (newConnectivity))
-		{
-			i2p::transport::transports.SetOnline (false);
-			if (newConnectivity == NLM_CONNECTIVITY_DISCONNECTED)
-				LogPrint (eLogInfo, "NetState: disconnected from network");
-			else
-				LogPrint (eLogInfo, "NetState: connected without internet access");
-		}
-
-		return S_OK;
 	}
 
 private:
 	LONG m_ref;
+	bool m_Active = false;
+	bool m_ReceivedUpdate = false;
 };
 
 /*
- * Create the Network List Manager COM object, apply its current
- * connectivity state to the transports, and advise the connectivity
- * sink.
+ * Create the Network List Manager COM object, advise its connectivity
+ * sink and then query the current connectivity.
  *
  * Initializes COM on the calling thread (STA). If CoInitialize() fails
  * the subscription is not attempted and the transport online state is
  * unchanged. A successful CoInitialize (S_OK or S_FALSE) is balanced
- * exactly once by UnSubscribeFromEvents(). The initial query maps
- * directly to SetOnline(): Internet connectivity marks transports
- * online and a disconnected or local-only result marks them offline.
- * A failed property query is logged and leaves the online state
- * unchanged while the subscription is still attempted. Any COM setup
+ * exactly once on rollback or in UnSubscribeFromEvents(). An event
+ * delivered during the initial property query supersedes its snapshot.
+ * A failed query is logged and the subscription stays active. Any COM setup
  * failure logs an error, rolls back the partial subscription and its
  * COM initialization, and leaves the online state unchanged. A repeated
  * call while a subscription or COM initialization is active is refused

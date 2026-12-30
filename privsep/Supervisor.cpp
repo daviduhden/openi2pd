@@ -73,12 +73,20 @@ namespace
 {
 	bool ReadLogConfig (Channel & channel, bool & rotate, bool & useSyslog, std::string & path, std::string & tag)
 	{
+		// On OpenBSD the supervisor still needs to prepare both workers
+		// before pledge. Early traffic must not extend this startup phase.
+		const auto configureBy = std::chrono::steady_clock::now () + LOG_CONFIGURATION_TIMEOUT;
 		while (true)
 		{
-			auto received = channel.ReceiveWithFd (1000);
+			auto received = channel.ReceiveWithFdUntil (configureBy);
 			if (!received)
 			{
 				std::cerr << "privsep supervisor: control channel: " << received.error () << std::endl;
+				return false;
+			}
+			if (std::chrono::steady_clock::now () >= configureBy)
+			{
+				if (*received && (*received)->fd >= 0) close ((*received)->fd);
 				return false;
 			}
 			if (!received->has_value ()) continue;
@@ -96,10 +104,12 @@ namespace
 					return false;
 				}
 				std::cerr << "privsep supervisor: operation is not allowed on this endpoint" << std::endl;
-				(void)channel.Send ({ MessageType::Error, message.requestId,
-										EncodeError (message.type, ErrorCode::NotAuthorized,
-											"operation is not allowed on the supervisor endpoint") },
-					500);
+				const auto replyBy = std::chrono::steady_clock::now () + std::chrono::milliseconds (250);
+				if (!channel.SendUntil ({ MessageType::Error, message.requestId,
+										   EncodeError (message.type, ErrorCode::NotAuthorized,
+											   "operation is not allowed on the supervisor endpoint") },
+						std::min (replyBy, configureBy)))
+					return false;
 				continue;
 			}
 			if (message.type == MessageType::Ping)
@@ -109,7 +119,9 @@ namespace
 					std::cerr << "privsep supervisor: invalid ping" << std::endl;
 					return false;
 				}
-				(void)channel.Send (Message { MessageType::Pong, message.requestId, { } }, 500);
+				const auto replyBy = std::chrono::steady_clock::now () + std::chrono::milliseconds (500);
+				if (!channel.SendUntil ({ MessageType::Pong, message.requestId, { } }, std::min (replyBy, configureBy)))
+					return false;
 				continue;
 			}
 			rotate = message.type == MessageType::ConfigureRotatingLog;
@@ -138,6 +150,7 @@ namespace
 				std::cerr << "privsep supervisor: isolated log worker requires syslog or a file path" << std::endl;
 				return false;
 			}
+			if (rotate && !IsValidRotatingLog (useSyslog, path)) return false;
 			return true;
 		}
 	}
@@ -751,10 +764,9 @@ int RunTorrentStorageSupervisor (int fd)
  * the active and one reserve log worker are created and configured
  * before the `stdio proc` pledge; the supervisor then only forwards
  * records and promotes the reserve. It never executes another image,
- * opens a path or receives a descriptor. On Linux no-new-privs and the
- * capability drop are applied for the same inheritance reason as
- * ApplyLinuxSupervisorSandbox(); fork+exec remains the Linux
- * supervision mechanism because no pledge(2) policy is involved.
+ * opens a path or receives a descriptor. On Linux the log supervisor
+ * and its descendants may create AF_UNIX sockets only. The supervisor
+ * retains fork, exec and pidfd operations for bounded replacements.
  * Progress is published only in this process's SupervisorStatus
  * snapshot; no message type was added to expose it, so the core
  * observes the supervisor via its channel and process liveness.
@@ -876,12 +888,9 @@ int RunSupervisor (int fd)
 	status.NoteReady (LOG_WORKER, generation, 0);
 #else
 #if defined(__linux__)
-	// Landlock/seccomp/network namespaces are inherited across fork+exec
-	// and a child can only become stricter. Installing the supervisor's
-	// write-deny or AF_INET-deny domain here would permanently prevent
-	// storage/network children from using their delegated capability. Drop
-	// capabilities and set no_new_privs; each exec'ed worker applies its
-	// own role policy.
+	// Only log workers descend from this process. Apply their common
+	// socket boundary before accepting configuration. The daemon starts
+	// storage and network workers outside this inherited filter.
 	auto sandbox = ApplyLinuxSupervisorSandbox ();
 	if (!sandbox)
 	{
@@ -889,8 +898,7 @@ int RunSupervisor (int fd)
 		return 1;
 	}
 #endif
-	// Configuration is parsed only after the Linux capability drop and
-	// before any worker exists on this platform.
+	// Parse configuration after the Linux capability drop and socket filter.
 	if (!ReadLogConfig (control, rotate, useSyslog, path, tag)) return 1;
 	/*
 	 * Spawn a replacement worker and configure it through a fresh sink.
@@ -1015,7 +1023,9 @@ int RunSupervisor (int fd)
 		}
 		if (!received->has_value ()) continue;
 		const auto & message = **received;
-		if (!AllowsOperation (EndpointRole::Supervisor, message.type))
+		const bool duplicate = message.type == MessageType::ConfigureLog
+			|| message.type == MessageType::ConfigureRotatingLog;
+		if (!AllowsOperation (EndpointRole::Supervisor, message.type) || duplicate)
 		{
 			// Bounded typed refusal: a wrong-direction frame must not be able
 			// to kill the supervisor, and a peer that keeps sending one is
@@ -1025,10 +1035,10 @@ int RunSupervisor (int fd)
 				protocolFailed = true;
 				break;
 			}
-			if (!control.Send ({ MessageType::Error, message.requestId,
-								   EncodeError (message.type, ErrorCode::NotAuthorized,
-									   "operation is not allowed on the supervisor endpoint") },
-					500))
+			const auto code = duplicate ? ErrorCode::BadField : ErrorCode::NotAuthorized;
+			const auto detail = duplicate ? "duplicate log configuration"
+										  : "operation is not allowed on the supervisor endpoint";
+			if (!control.Send ({ MessageType::Error, message.requestId, EncodeError (message.type, code, detail) }, 250))
 			{
 				protocolFailed = true;
 				break;
@@ -1052,7 +1062,11 @@ int RunSupervisor (int fd)
 				protocolFailed = true;
 				break;
 			}
-			(void)control.Send (Message { MessageType::Pong, message.requestId, { } }, 500);
+			if (!control.Send (Message { MessageType::Pong, message.requestId, { } }, 500))
+			{
+				protocolFailed = true;
+				break;
+			}
 			continue;
 		}
 		if (message.type != MessageType::LogRecord)
@@ -1062,7 +1076,7 @@ int RunSupervisor (int fd)
 			break;
 		}
 		auto record = DecodeLogRecord (message.payload);
-		if (!record)
+		if (!record || !IsValidLogLevel (std::get<0> (*record)))
 		{
 			std::cerr << "privsep supervisor: malformed log record" << std::endl;
 			protocolFailed = true;

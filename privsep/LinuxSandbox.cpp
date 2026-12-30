@@ -6,7 +6,7 @@
  *
  * Implements least-privilege Linux sandboxing: no-new-privs, capability
  * drop, optional network namespace, Landlock path and network rules, a
- * seccomp socket filter for AF_INET/AF_INET6 or all socket creation,
+ * seccomp socket filter for local-only or no socket creation,
  * and optional cgroup-v2 limits. Non-Linux targets return explicit
  * unavailability errors.
  */
@@ -110,10 +110,19 @@ namespace i2p::privsep
 #endif
 namespace
 {
-	/*
-	 * A process installs its socket filter at most once (filters
-	 * stack). */
-	bool g_SeccompInstalled = false;
+	// Each level retains the restrictions of the preceding one. The
+	// kernel stacks filters on the calling thread. In particular a file
+	// sink tightens the initial syslog-capable filter after configuration.
+	enum class SocketFilter : uint8_t
+	{
+		None,
+		LogSupervisor,
+		LogBootstrap,
+		LocalOnly,
+		NoSockets,
+		NoSocketsOrFileResize
+	};
+	thread_local SocketFilter g_SeccompInstalled = SocketFilter::None;
 #ifdef I2PD_LANDLOCK_HEADERS_AVAILABLE
 	// Linux UAPI linux/landlock.h: ABI 2 adds REFER (bit 13), ABI 3 adds
 	// TRUNCATE (bit 14), and ABI 4 appends handled_access_net with TCP
@@ -224,17 +233,16 @@ namespace
 		struct __user_cap_data_struct data[2] { };
 		if (syscall (SYS_capset, &header, data) != 0)
 		{
-			if (geteuid () == 0) return i2p::unexpected (std::string ("capset: ") + strerror (errno));
-			// An unprivileged process has no capability set to drop; EPERM
-			// is expected and must not make the worker unusable.
-			if (errno != EPERM) return i2p::unexpected (std::string ("capset: ") + strerror (errno));
+			// A service manager can deny capset. Verify the actual sets
+			// before accepting EPERM from an unprivileged worker.
+			const int error = errno;
+			if (error != EPERM || geteuid () == 0)
+				return i2p::unexpected (std::string ("capset: ") + strerror (error));
 		}
 #ifdef PR_CAPBSET_DROP
-		// Clearing the effective/permitted set is not enough for a root
-		// worker: remove every capability from the bounding set as well so a
-		// future exec/file capability cannot restore it. EPERM is normal for
-		// an unprivileged process; EINVAL means the capability number is
-		// unknown on this kernel.
+		// The privileged launcher drops the bounding set before changing
+		// identity. A worker repeating this operation after capset can
+		// receive EPERM. Check no-new-privileges and the active sets below.
 		for (int capability = 0; capability <= 63; ++capability)
 		{
 			if (prctl (PR_CAPBSET_DROP, capability, 0, 0, 0) != 0 && errno != EPERM && errno != EINVAL)
@@ -245,22 +253,23 @@ namespace
 		if (prctl (PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0) != 0 && errno != EINVAL && errno != EPERM)
 			return i2p::unexpected (std::string ("PR_CAP_AMBIENT: ") + strerror (errno));
 #endif
-		return { };
+		return VerifyWorkerPrivileges ();
 	}
 
 	unsigned long SeccompArchitecture ()
 	{
-#if defined(__x86_64__)
+#if defined(__x86_64__) && !defined(__ILP32__)
 		return AUDIT_ARCH_X86_64;
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) && !defined(__AARCH64EB__) && !defined(__ILP32__)
 		return AUDIT_ARCH_AARCH64;
 #else
 		return 0;
 #endif
 	}
 
-	i2p::expected<void, std::string> InstallSocketFilter (bool denyAll)
+	i2p::expected<void, std::string> InstallSocketFilter (SocketFilter level)
 	{
+		if (g_SeccompInstalled >= level) return { };
 		const auto arch = SeccompArchitecture ();
 		if (!arch) return i2p::unexpected ("seccomp architecture is not supported");
 		const uint32_t deny = SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA);
@@ -307,12 +316,6 @@ namespace
 #ifdef SYS_kcmp
 		denySyscall (SYS_kcmp);
 #endif
-#ifdef SYS_pidfd_open
-		denySyscall (SYS_pidfd_open);
-#endif
-#ifdef SYS_pidfd_send_signal
-		denySyscall (SYS_pidfd_send_signal);
-#endif
 #ifdef SYS_open_by_handle_at
 		denySyscall (SYS_open_by_handle_at);
 #endif
@@ -328,15 +331,14 @@ namespace
 #ifdef SYS_perf_event_open
 		denySyscall (SYS_perf_event_open);
 #endif
-		if (denyAll)
+		if (level >= SocketFilter::NoSockets)
 		{
 			filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 0, 1));
 			filter.push_back (BPF_STMT (BPF_RET | BPF_K, deny));
 			filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_socketpair, 0, 1));
 			filter.push_back (BPF_STMT (BPF_RET | BPF_K, deny));
-			// A storage worker has no new peer: deny the connection lifecycle on
-			// any inherited or later-received socket as well as process
-			// creation.
+			// A storage worker or file sink has no new peer. The existing
+			// channel uses sendmsg/recvmsg with its fixed peer.
 #ifdef SYS_connect
 			denySyscall (SYS_connect);
 #endif
@@ -354,6 +356,126 @@ namespace
 #endif
 #ifdef SYS_sendto
 			denySyscall (SYS_sendto);
+#endif
+		}
+		// Storage resizes a pinned torrent file by descriptor. A log
+		// sink only appends and a verifier has no writable file at all.
+		if (level == SocketFilter::NoSocketsOrFileResize)
+		{
+#ifdef SYS_ftruncate
+			denySyscall (SYS_ftruncate);
+#endif
+#ifdef SYS_fallocate
+			denySyscall (SYS_fallocate);
+#endif
+			// A file sink has an append descriptor before confinement.
+			// Some fdopen implementations reassert O_APPEND. Permit
+			// that call but reject F_SETFL when it would clear append.
+			constexpr uint32_t args = offsetof (struct seccomp_data, args);
+			filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_fcntl, 0, 5));
+			filter.push_back (BPF_STMT (BPF_LD | BPF_W | BPF_ABS, args + 8));
+			filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, F_SETFL, 0, 3));
+			filter.push_back (BPF_STMT (BPF_LD | BPF_W | BPF_ABS, args + 16));
+			filter.push_back (BPF_JUMP (BPF_JMP | BPF_JSET | BPF_K, O_APPEND, 1, 0));
+			filter.push_back (BPF_STMT (BPF_RET | BPF_K, deny));
+			filter.push_back (
+				BPF_STMT (BPF_LD | BPF_W | BPF_ABS, static_cast<uint32_t> (offsetof (struct seccomp_data, nr))));
+		}
+		// Landlock governs file opens but does not mediate all metadata
+		// changes. Storage creates entries with the target mode, and
+		// log workers finish fchmod before installing their final filter.
+		if (level >= SocketFilter::LogBootstrap)
+		{
+#ifdef SYS_chmod
+			denySyscall (SYS_chmod);
+#endif
+#ifdef SYS_fchmod
+			if (level != SocketFilter::LogBootstrap) denySyscall (SYS_fchmod);
+#endif
+#ifdef SYS_fchmodat
+			denySyscall (SYS_fchmodat);
+#endif
+#ifdef SYS_chown
+			denySyscall (SYS_chown);
+#endif
+#ifdef SYS_lchown
+			denySyscall (SYS_lchown);
+#endif
+#ifdef SYS_fchown
+			denySyscall (SYS_fchown);
+#endif
+#ifdef SYS_fchownat
+			denySyscall (SYS_fchownat);
+#endif
+#ifdef SYS_utime
+			denySyscall (SYS_utime);
+#endif
+#ifdef SYS_utimes
+			denySyscall (SYS_utimes);
+#endif
+#ifdef SYS_futimesat
+			denySyscall (SYS_futimesat);
+#endif
+#ifdef SYS_utimensat
+			denySyscall (SYS_utimensat);
+#endif
+#ifdef SYS_setxattr
+			denySyscall (SYS_setxattr);
+#endif
+#ifdef SYS_lsetxattr
+			denySyscall (SYS_lsetxattr);
+#endif
+#ifdef SYS_fsetxattr
+			denySyscall (SYS_fsetxattr);
+#endif
+#ifdef SYS_removexattr
+			denySyscall (SYS_removexattr);
+#endif
+#ifdef SYS_lremovexattr
+			denySyscall (SYS_lremovexattr);
+#endif
+#ifdef SYS_fremovexattr
+			denySyscall (SYS_fremovexattr);
+#endif
+			// Linux arch/x86/entry/syscalls/syscall_64.tbl and
+			// scripts/syscall.tbl assign these numbers to both native
+			// ABIs accepted by SeccompArchitecture. Older libc headers
+			// may predate the kernel running the worker.
+			constexpr int fchmodat2Number = 452, setxattratNumber = 463;
+			constexpr int removexattratNumber = 466, fileSetattrNumber = 469;
+#if (defined(__x86_64__) || defined(__aarch64__)) && !defined(__ILP32__)
+#ifdef SYS_fchmodat2
+			static_assert (SYS_fchmodat2 == fchmodat2Number);
+#endif
+#ifdef SYS_setxattrat
+			static_assert (SYS_setxattrat == setxattratNumber);
+#endif
+#ifdef SYS_removexattrat
+			static_assert (SYS_removexattrat == removexattratNumber);
+#endif
+#ifdef SYS_file_setattr
+			static_assert (SYS_file_setattr == fileSetattrNumber);
+#endif
+#endif
+			denySyscall (fchmodat2Number);
+			denySyscall (setxattratNumber);
+			denySyscall (removexattratNumber);
+			denySyscall (fileSetattrNumber);
+		}
+		// The log supervisor must fork, exec and signal its own children
+		// through pidfds. Workers have no corresponding authority.
+		if (level != SocketFilter::LogSupervisor)
+		{
+			// No worker using this filter resizes a file by pathname.
+			// Landlock only mediates truncate(2) starting with ABI 3.
+#ifdef SYS_truncate
+			denySyscall (SYS_truncate);
+#endif
+#ifdef SYS_pidfd_open
+			denySyscall (SYS_pidfd_open);
+#endif
+#ifdef SYS_pidfd_send_signal
+			denySyscall (SYS_pidfd_send_signal);
 #endif
 #ifdef SYS_execve
 			denySyscall (SYS_execve);
@@ -374,30 +496,56 @@ namespace
 			denySyscall (SYS_clone3);
 #endif
 		}
-		else
+		if (level < SocketFilter::NoSockets)
 		{
-			// AF_INET/AF_INET6 are rejected; AF_UNIX (IPC/syslog) is allowed.
-			// The socketpair syscall is left untouched because it is AF_UNIX.
-			filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 0, 5));
+			// Share one family check between socket and socketpair. Only
+			// AF_UNIX is needed for log forwarding and local syslog.
+			filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 1, 0));
+			filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_socketpair, 0, 3));
 			filter.push_back (
 				BPF_STMT (BPF_LD | BPF_W | BPF_ABS, static_cast<uint32_t> (offsetof (struct seccomp_data, args))));
-			filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, AF_INET, 0, 1));
-			filter.push_back (BPF_STMT (BPF_RET | BPF_K, deny));
-			filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, AF_INET6, 0, 1));
+			filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, AF_UNIX, 1, 0));
 			filter.push_back (BPF_STMT (BPF_RET | BPF_K, deny));
 		}
 		filter.push_back (BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
 		struct sock_fprog program { static_cast<unsigned short> (filter.size ()), filter.data () };
 		if (prctl (PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) != 0)
 			return i2p::unexpected (std::string ("PR_SET_SECCOMP: ") + strerror (errno));
-		g_SeccompInstalled = true;
+		g_SeccompInstalled = level;
+		return { };
+	}
+
+	i2p::expected<void, std::string> ApplySocketFilter (const LinuxSandboxProfile & profile, bool bootstrap)
+	{
+		if (profile.denySocketCreation)
+			return InstallSocketFilter (
+				profile.allowPersistentWrites ? SocketFilter::NoSockets : SocketFilter::NoSocketsOrFileResize);
+		if (profile.denyInetSockets)
+			return InstallSocketFilter (bootstrap ? SocketFilter::LogBootstrap : SocketFilter::LocalOnly);
+		return { };
+	}
+
+	i2p::expected<void, std::string> ValidateWorkerProfile (const LinuxSandboxProfile & profile)
+	{
+		if (profile.allowNetwork && profile.allowPersistentWrites)
+			return i2p::unexpected ("a worker cannot have both network and persistent-write capabilities");
+		if (profile.denySocketCreation && profile.denyInetSockets)
+			return i2p::unexpected ("a worker cannot both deny all and deny only Internet sockets");
+		if (!profile.allowNetwork && !profile.denySocketCreation && !profile.denyInetSockets)
+			return i2p::unexpected ("a worker without network authority requires a socket filter");
+		if (profile.allowPersistentWrites && (!profile.denySocketCreation || !profile.restrictFilesystemReads))
+			return i2p::unexpected ("storage requires socket denial and read confinement");
+		if (!profile.allowPersistentWrites && !profile.writablePaths.empty ())
+			return i2p::unexpected ("writable paths require storage authority");
+		if (!profile.readablePaths.empty () && !profile.restrictFilesystemReads)
+			return i2p::unexpected ("readable paths require filesystem read restriction");
+		if (profile.requireNetworkNamespace && !profile.isolateNetworkNamespace)
+			return i2p::unexpected ("a required network namespace must be requested");
 		return { };
 	}
 
 	i2p::expected<void, std::string> ApplyLandlock (const LinuxSandboxProfile & profile)
 	{
-		if (!profile.readablePaths.empty () && !profile.restrictFilesystemReads)
-			return i2p::unexpected ("readable paths require filesystem read restriction");
 #ifndef I2PD_LANDLOCK_HEADERS_AVAILABLE
 		(void)profile;
 		// Missing build headers must never turn a requested boundary into an
@@ -479,7 +627,13 @@ namespace
 				uint64_t allowedFile = LANDLOCK_ACCESS_FS_WRITE_FILE;
 				if (profile.restrictFilesystemReads) allowedFile |= LANDLOCK_ACCESS_FS_READ_FILE;
 				if (abi >= 3) allowedFile |= LandlockFsTruncate;
-				const uint64_t allowedDirectory = ruleset.handled_access_fs & ~LANDLOCK_ACCESS_FS_EXECUTE;
+				// Storage creates directories and regular files only. Keep
+				// special nodes, FIFOs, sockets and symlinks denied even
+				// inside a delegated tree.
+				const uint64_t allowedDirectory = ruleset.handled_access_fs
+					& (LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR
+						| LANDLOCK_ACCESS_FS_REMOVE_DIR | LANDLOCK_ACCESS_FS_REMOVE_FILE | LANDLOCK_ACCESS_FS_MAKE_DIR
+						| LANDLOCK_ACCESS_FS_MAKE_REG | LandlockFsRefer | LandlockFsTruncate);
 				if (!addPathRule (path, allowedFile, allowedDirectory))
 				{
 					ok = false;
@@ -639,16 +793,15 @@ LinuxSandboxProfile GetLinuxSandboxProfile (WorkerClass workerClass)
 	switch (workerClass)
 	{
 	case WorkerClass::Log:
-		// A log worker writes one configured file (or
-		// uses syslog or stdout) and reads only that file
-		// plus optional /etc/localtime; it must never
-		// read router keys, configuration or data paths.
-		// Syslog still needs AF_UNIX, but AF_INET and
-		// AF_INET6 are never required.
+	case WorkerClass::FileLog:
+		// Bootstrap and syslog need local sockets. After opening and
+		// checking both rotation descriptors, file logging needs only
+		// the existing channel and optional timezone data.
 		profile.allowNetwork = false;
 		profile.allowPersistentWrites = false;
 		profile.restrictFilesystemReads = true;
-		profile.denyInetSockets = true;
+		profile.denyInetSockets = workerClass == WorkerClass::Log;
+		profile.denySocketCreation = workerClass == WorkerClass::FileLog;
 		break;
 	case WorkerClass::Storage:
 		// No new socket of any kind, no external network namespace, and
@@ -748,28 +901,16 @@ i2p::expected<void, std::string> VerifyWorkerPrivileges ()
  * filter. It is called before the first frame is parsed because it
  * needs no delegated root; Landlock, which does, is installed later by
  * ApplyLinuxSandbox().
- * The two mutual-exclusion checks are policy assertions, not runtime
- * probes: a profile that asks for both network and persistent writes,
- * or for both "all sockets" and "Internet sockets only", is a
- * programming error.
+ * Both phases reject inconsistent profiles before any irreversible
+ * change to process state.
  */
 i2p::expected<void, std::string> ApplyLinuxIpcLockdown (const LinuxSandboxProfile & profile)
 {
-	if (profile.allowNetwork && profile.allowPersistentWrites)
-		return i2p::unexpected ("a worker cannot have both network and persistent-write capabilities");
-	if (profile.denySocketCreation && profile.denyInetSockets)
-		return i2p::unexpected ("a worker cannot both deny all and deny only Internet sockets");
-	if (!profile.readablePaths.empty () && !profile.restrictFilesystemReads)
-		return i2p::unexpected ("readable paths require filesystem read restriction");
+	if (auto checked = ValidateWorkerProfile (profile); !checked) return checked;
 	if (prctl (PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
 		return i2p::unexpected (std::string ("PR_SET_NO_NEW_PRIVS: ") + strerror (errno));
 	if (auto caps = DropCapabilities (); !caps) return caps;
-	if ((profile.denySocketCreation || profile.denyInetSockets) && !g_SeccompInstalled)
-	{
-		auto seccomp = InstallSocketFilter (profile.denySocketCreation);
-		if (!seccomp) return seccomp;
-	}
-	return { };
+	return ApplySocketFilter (profile, true);
 }
 
 /*
@@ -786,12 +927,7 @@ i2p::expected<void, std::string> ApplyLinuxIpcLockdown (const LinuxSandboxProfil
  */
 i2p::expected<void, std::string> ApplyLinuxSandbox (const LinuxSandboxProfile & profile)
 {
-	if (profile.allowNetwork && profile.allowPersistentWrites)
-		return i2p::unexpected ("a worker cannot have both network and persistent-write capabilities");
-	if (profile.denySocketCreation && profile.denyInetSockets)
-		return i2p::unexpected ("a worker cannot both deny all and deny only Internet sockets");
-	if (!profile.readablePaths.empty () && !profile.restrictFilesystemReads)
-		return i2p::unexpected ("readable paths require filesystem read restriction");
+	if (auto checked = ValidateWorkerProfile (profile); !checked) return checked;
 	if (prctl (PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
 		return i2p::unexpected (std::string ("PR_SET_NO_NEW_PRIVS: ") + strerror (errno));
 	if (profile.isolateNetworkNamespace)
@@ -805,30 +941,21 @@ i2p::expected<void, std::string> ApplyLinuxSandbox (const LinuxSandboxProfile & 
 	}
 	if (auto caps = DropCapabilities (); !caps) return caps;
 	if (auto landlock = ApplyLandlock (profile); !landlock) return landlock;
-	if ((profile.denySocketCreation || profile.denyInetSockets) && !g_SeccompInstalled)
-	{
-		auto seccomp = InstallSocketFilter (profile.denySocketCreation);
-		if (!seccomp) return seccomp;
-	}
-	return { };
+	return ApplySocketFilter (profile, false);
 }
 
 /*
- * Confine a supervisor that will fork/exec workers.
- *
- * Only no-new-privs and the capability drop are applied. Landlock,
- * seccomp socket filters and a network namespace are intentionally
- * absent: they are inherited across fork+exec and cannot be relaxed by
- * the child, so installing a supervisor-level filesystem or socket
- * domain here would permanently deny a storage or network child its
- * delegated capability. Each exec'ed worker applies its own role
- * profile instead.
+ * The log supervisor and its replacements need only AF_UNIX. The
+ * daemon starts transport workers independently. A filesystem domain
+ * here would also constrain the executable and the log files opened
+ * by each child, so the child installs Landlock after sink setup.
  */
 i2p::expected<void, std::string> ApplyLinuxSupervisorSandbox ()
 {
 	if (prctl (PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
 		return i2p::unexpected (std::string ("PR_SET_NO_NEW_PRIVS: ") + strerror (errno));
-	return DropCapabilities ();
+	if (auto caps = DropCapabilities (); !caps) return caps;
+	return InstallSocketFilter (SocketFilter::LogSupervisor);
 }
 
 i2p::expected<void, std::string> ApplyLinuxCgroupV2Limits (const LinuxCgroupV2Limits & limits)

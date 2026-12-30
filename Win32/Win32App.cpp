@@ -7,28 +7,30 @@
  * Implements the Win32 desktop shell: a hidden main window with tray
  * icon and popup menu, About, exit, reload, transit and datadir
  * actions, and a periodically repainted status window. Timers drive
- * frame updates and graceful shutdown, which stops accepting tunnels
- * and exits when transit tunnels drain or ten minutes elapse; COM
- * network-state monitoring starts only outside service mode.
+ * frame updates and graceful shutdown. COM network-state monitoring
+ * starts only outside service mode.
  *
  */
 
-#include <stdio.h>
+#include <atomic>
 #include <string.h>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <windows.h>
 #include <shellapi.h>
 #include "ClientContext.h"
 #include "Config.h"
-#include "NetDb.hpp"
+#include "FS.h"
+#include "I18N.h"
+#include "Modern.h"
 #include "RouterContext.h"
-#include "Transports.h"
 #include "Tunnel.h"
 #include "version.h"
 #include "resource.h"
 #include "Daemon.h"
 #include "Win32App.h"
+#include "WindowText.h"
 #include "GracefulShutdown.h"
 #include "Win32NetState.h"
 #include "Log.h"
@@ -45,71 +47,70 @@
 
 #define ID_TRAY_ICON 2050
 #define WM_TRAYICON (WM_USER + 1)
+#define WM_ROUTER_ERROR (WM_APP + 2)
 
 #define IDT_GRACEFUL_SHUTDOWN_TIMER 2100
 #define FRAME_UPDATE_TIMER 2101
 #define IDT_GRACEFUL_TUNNELCHECK_TIMER 2102
+#define IDT_ROUTER_STATE_TIMER 2103
 
 namespace i2p
 {
 namespace win32
 {
-	static DWORD g_GracefulShutdownEndtime = 0;
-	bool g_isWinService;
+	static std::atomic<HWND> g_Window { nullptr };
+	static std::atomic<ULONGLONG> g_GracefulShutdownEndtime { 0 };
+	static bool g_RestoreTransit = false;
 
-	// InsertMenu appends the new item when uPosition is (UINT)-1.
-	static constexpr UINT MENU_APPEND_POSITION = static_cast<UINT> (-1);
+	// The title also identifies the single-instance window.
+	static constexpr wchar_t WindowTitle[] = L"openi2pd";
 
-	// Copy the fixed notification texts with an explicit bound. This
-	// avoids the deprecated strcpy without depending on the optional MSVC
-	// _s extensions in the MinGW build.
-	static void CopyFixedString (char * dest, size_t size, const char * src)
+	static int ShowMessage (HWND window, std::string_view message, UINT flags = MB_ICONINFORMATION | MB_OK)
 	{
-		if (!size) return;
-		size_t len = strlen (src);
-		if (len >= size) len = size - 1;
-		memcpy (dest, src, len);
-		dest[len] = '\0';
+		wchar_t text[512];
+		if (!CopyWindowText (text, message, WindowTextLayout::Multiline) || !text[0]) return 0;
+		const auto result = MessageBoxW (window, text, WindowTitle, flags);
+		// The message box can return after its owner has been destroyed.
+		return window && g_Window.load () != window ? 0 : result;
 	}
 
-	static void ShowPopupMenu (HWND hWnd, POINT * curpos, int /*wDefaultItem*/)
+	static void ShowPopupMenu (HWND hWnd)
 	{
+		POINT position;
+		if (!GetCursorPos (&position)) return;
 		HMENU hPopup = CreatePopupMenu ();
-		InsertMenu (hPopup, MENU_APPEND_POSITION, MF_BYPOSITION | MF_STRING, ID_DATADIR, "Open &datadir");
-		InsertMenu (hPopup, MENU_APPEND_POSITION, MF_BYPOSITION | MF_STRING, ID_APP, "&Show app");
-		InsertMenu (hPopup, MENU_APPEND_POSITION, MF_BYPOSITION | MF_STRING, ID_ABOUT, "&About...");
-		InsertMenu (hPopup, MENU_APPEND_POSITION, MF_BYPOSITION | MF_SEPARATOR, 0, NULL);
-		if (!i2p::context.AcceptsTunnels ())
-			InsertMenu (hPopup, MENU_APPEND_POSITION,
-				i2p::util::DaemonWin32::Instance ().isGraceful ? MF_BYPOSITION | MF_STRING | MF_GRAYED
-															   : MF_BYPOSITION | MF_STRING,
-				ID_ACCEPT_TRANSIT, "Accept &transit");
-		else
-			InsertMenu (
-				hPopup, MENU_APPEND_POSITION, MF_BYPOSITION | MF_STRING, ID_DECLINE_TRANSIT, "Decline &transit");
-		InsertMenu (hPopup, MENU_APPEND_POSITION, MF_BYPOSITION | MF_STRING, ID_RELOAD, "&Reload tunnels config");
-		if (!i2p::util::DaemonWin32::Instance ().isGraceful)
-			InsertMenu (
-				hPopup, MENU_APPEND_POSITION, MF_BYPOSITION | MF_STRING, ID_GRACEFUL_SHUTDOWN, "&Graceful shutdown");
-		else
-			InsertMenu (hPopup, MENU_APPEND_POSITION, MF_BYPOSITION | MF_STRING, ID_STOP_GRACEFUL_SHUTDOWN,
-				"Stop &graceful shutdown");
-		InsertMenu (hPopup, MENU_APPEND_POSITION, MF_BYPOSITION | MF_STRING, ID_EXIT, "E&xit");
-		SetMenuDefaultItem (hPopup, ID_APP, FALSE);
-		SendMessage (hWnd, WM_INITMENUPOPUP, (WPARAM)hPopup, 0);
-
-		POINT p;
-		if (!curpos)
+		if (!hPopup) return;
+		auto cleanup = i2p::modern::ScopeExit ([hPopup] { DestroyMenu (hPopup); });
+		bool complete = true;
+		auto item = [&] (UINT id, std::string_view label, UINT state = MF_ENABLED)
 		{
-			GetCursorPos (&p);
-			curpos = &p;
-		}
-
-		UINT cmd = static_cast<UINT> (TrackPopupMenu (hPopup,
-			TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, curpos->x, curpos->y, 0, hWnd, NULL));
-		SendMessage (hWnd, WM_COMMAND, cmd, 0);
-
-		DestroyMenu (hPopup);
+			wchar_t text[128];
+			if (!CopyWindowText (text, label) || !text[0] || !AppendMenuW (hPopup, MF_STRING | state, id, text))
+				complete = false;
+		};
+		const bool graceful = i2p::util::DaemonWin32::Instance ().isGraceful;
+		item (ID_DATADIR, tr ("Open &data folder"));
+		item (ID_APP, tr ("Show &status"));
+		item (ID_ABOUT, tr ("&About openi2pd"));
+		if (!AppendMenuW (hPopup, MF_SEPARATOR, 0, nullptr)) return;
+		if (i2p::context.AcceptsTunnels ())
+			item (ID_DECLINE_TRANSIT, tr ("Decline &new transit tunnels"));
+		else
+			item (ID_ACCEPT_TRANSIT, tr ("Accept &transit tunnels"), graceful ? MF_GRAYED : MF_ENABLED);
+		item (ID_RELOAD, tr ("&Reload tunnel settings"));
+		if (graceful)
+			item (ID_STOP_GRACEFUL_SHUTDOWN, tr ("&Cancel graceful shutdown"));
+		else
+			item (ID_GRACEFUL_SHUTDOWN, tr ("Shut down &gracefully"));
+		item (ID_EXIT, tr ("E&xit now"));
+		if (!complete) return;
+		SetMenuDefaultItem (hPopup, ID_APP, FALSE);
+		SendMessageW (hWnd, WM_INITMENUPOPUP, reinterpret_cast<WPARAM> (hPopup), 0);
+		const auto cmd = TrackPopupMenu (hPopup, TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+			position.x, position.y, 0, hWnd, nullptr);
+		// The popup runs a nested loop. A drain can finish while the
+		// user is choosing a command.
+		if (cmd && g_Window.load () == hWnd) SendMessageW (hWnd, WM_COMMAND, static_cast<WPARAM> (cmd), 0);
 	}
 
 	/*
@@ -117,7 +118,7 @@ namespace win32
 	 * the same structure identity as NIM_ADD; an uninitialized cbSize or
 	 * hWnd makes the call fail or target the wrong notification item.
 	 */
-	static void InitializeNotifyIconData (NOTIFYICONDATA & nid, HWND hWnd)
+	static void InitializeNotifyIconData (NOTIFYICONDATAW & nid, HWND hWnd)
 	{
 		memset (&nid, 0, sizeof (nid));
 		nid.cbSize = sizeof (nid);
@@ -127,21 +128,48 @@ namespace win32
 
 	static void AddTrayIcon (HWND hWnd, bool notify = false)
 	{
-		NOTIFYICONDATA nid;
+		NOTIFYICONDATAW nid;
 		InitializeNotifyIconData (nid, hWnd);
-		nid.uFlags = notify ? NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_INFO : NIF_ICON | NIF_MESSAGE | NIF_TIP;
+		nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
 		nid.uCallbackMessage = WM_TRAYICON;
-		nid.hIcon = LoadIcon (GetModuleHandle (NULL), MAKEINTRESOURCE (MAINICON));
-		CopyFixedString (nid.szTip, sizeof (nid.szTip), "openi2pd");
-		if (notify) CopyFixedString (nid.szInfo, sizeof (nid.szInfo), "openi2pd is starting");
-		if (!Shell_NotifyIcon (NIM_ADD, &nid)) LogPrint (eLogWarning, "Win32App: Unable to add tray icon");
+		nid.hIcon = LoadIconW (GetModuleHandleW (nullptr), MAKEINTRESOURCEW (MAINICON));
+		CopyWindowText (nid.szTip, "openi2pd");
+		if (notify && CopyWindowText (nid.szInfo, tr ("openi2pd is starting."))) nid.uFlags |= NIF_INFO;
+		if (!Shell_NotifyIconW (NIM_ADD, &nid)) LogPrint (eLogWarning, "Win32App: Unable to add tray icon");
 	}
 
 	static void RemoveTrayIcon (HWND hWnd)
 	{
-		NOTIFYICONDATA nid;
+		NOTIFYICONDATAW nid;
 		InitializeNotifyIconData (nid, hWnd);
-		if (!Shell_NotifyIcon (NIM_DELETE, &nid)) LogPrint (eLogWarning, "Win32App: Unable to remove tray icon");
+		if (!Shell_NotifyIconW (NIM_DELETE, &nid)) LogPrint (eLogWarning, "Win32App: Unable to remove tray icon");
+	}
+
+	// A diagnostic callback can outlive the window. Never rediscover
+	// a shutdown or notification target by its public title.
+	static HWND OwnedWindow () noexcept
+	{
+		const auto window = g_Window.load ();
+		DWORD owner = 0;
+		if (!window || !GetWindowThreadProcessId (window, &owner) || owner != GetCurrentProcessId ()) return nullptr;
+		return window;
+	}
+
+	void NotifyRouterError () noexcept
+	{
+		if (const auto window = OwnedWindow ()) PostMessageW (window, WM_ROUTER_ERROR, 0, 0);
+	}
+
+	static void ShowRouterError (HWND window)
+	{
+		NOTIFYICONDATAW nid;
+		InitializeNotifyIconData (nid, window);
+		if (!CopyWindowText (nid.szInfoTitle, "openi2pd")
+			|| !CopyWindowText (nid.szInfo, tr ("openi2pd encountered an error. Check the local log.")))
+			return;
+		nid.uFlags = NIF_INFO;
+		nid.dwInfoFlags = NIIF_ERROR | NIIF_RESPECT_QUIET_TIME;
+		Shell_NotifyIconW (NIM_MODIFY, &nid);
 	}
 
 	/*
@@ -149,13 +177,10 @@ namespace win32
 	 *
 	 * All router interaction from outside this thread is expressed as a
 	 * posted command (ID_EXIT, ID_GRACEFUL_SHUTDOWN, ...), never as a
-	 * direct call into the daemon from another thread. WM_CLOSE removes
-	 * the tray icon, releases the COM network-state subscription on
-	 * this thread, kills every timer and posts the quit message, so the
-	 * message loop - not the window procedure - decides when run()
-	 * returns.
+	 * direct call into the daemon from another thread. WM_DESTROY
+	 * retires the window for both normal close and startup rollback.
 	 */
-	static LRESULT CALLBACK WndProc (HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
+	static LRESULT HandleWindowMessage (HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 	{
 		static UINT s_uTaskbarRestart;
 
@@ -163,76 +188,99 @@ namespace win32
 		{
 		case WM_CREATE:
 		{
-			s_uTaskbarRestart = RegisterWindowMessage (TEXT ("TaskbarCreated"));
+			s_uTaskbarRestart = RegisterWindowMessageW (L"TaskbarCreated");
 			AddTrayIcon (hWnd, true);
 			break;
 		}
-		case WM_CLOSE:
+		case WM_ROUTER_ERROR:
 		{
-			RemoveTrayIcon (hWnd);
-			if (!g_isWinService) UnSubscribeFromEvents ();
+			if (g_Window.load () == hWnd) ShowRouterError (hWnd);
+			return 0;
+		}
+		case WM_DESTROY:
+		{
+			g_Window.store (nullptr);
+			g_GracefulShutdownEndtime.store (0);
+			i2p::util::DaemonWin32::Instance ().isGraceful = false;
+			KillTimer (hWnd, IDT_ROUTER_STATE_TIMER);
 			KillTimer (hWnd, FRAME_UPDATE_TIMER);
 			KillTimer (hWnd, IDT_GRACEFUL_SHUTDOWN_TIMER);
 			KillTimer (hWnd, IDT_GRACEFUL_TUNNELCHECK_TIMER);
+			RemoveTrayIcon (hWnd);
 			PostQuitMessage (0);
-			break;
+			return 0;
 		}
 		case WM_COMMAND:
 		{
+			if (g_Window.load () != hWnd || !Daemon.running.load (std::memory_order_acquire)) return 0;
 			switch (LOWORD (wParam))
 			{
 			case ID_ABOUT:
 			{
-				std::stringstream text;
-				text << "Version: " << I2PD_VERSION << " " << CODENAME;
-				MessageBox (hWnd, TEXT (text.str ().c_str ()), TEXT ("openi2pd"), MB_ICONINFORMATION | MB_OK);
+				ShowMessage (hWnd, "openi2pd " I2PD_VERSION " (" CODENAME ")");
 				return 0;
 			}
 			case ID_EXIT:
 			{
-				PostMessage (hWnd, WM_CLOSE, 0, 0);
+				PostMessageW (hWnd, WM_CLOSE, 0, 0);
 				return 0;
 			}
 			case ID_ACCEPT_TRANSIT:
 			{
+				if (i2p::util::DaemonWin32::Instance ().isGraceful) return 0;
 				i2p::context.SetAcceptsTunnels (true);
-				std::stringstream text;
-				text << "openi2pd now accept transit tunnels";
-				MessageBox (hWnd, TEXT (text.str ().c_str ()), TEXT ("openi2pd"), MB_ICONINFORMATION | MB_OK);
+				ShowMessage (hWnd, tr ("openi2pd now accepts new transit tunnels."));
 				return 0;
 			}
 			case ID_DECLINE_TRANSIT:
 			{
 				i2p::context.SetAcceptsTunnels (false);
-				std::stringstream text;
-				text << "openi2pd now decline new transit tunnels";
-				MessageBox (hWnd, TEXT (text.str ().c_str ()), TEXT ("openi2pd"), MB_ICONINFORMATION | MB_OK);
+				ShowMessage (hWnd, tr ("openi2pd now declines new transit tunnels."));
 				return 0;
 			}
 			case ID_GRACEFUL_SHUTDOWN:
 			{
+				if (i2p::util::DaemonWin32::Instance ().isGraceful) return 0;
+				if (!SetTimer (hWnd, IDT_GRACEFUL_SHUTDOWN_TIMER, GRACEFUL_SHUTDOWN_TIMEOUT_MS, nullptr)
+					|| !SetTimer (hWnd, IDT_GRACEFUL_TUNNELCHECK_TIMER, 1000, nullptr))
+				{
+					KillTimer (hWnd, IDT_GRACEFUL_SHUTDOWN_TIMER);
+					KillTimer (hWnd, IDT_GRACEFUL_TUNNELCHECK_TIMER);
+					ShowMessage (hWnd, tr ("Could not start graceful shutdown."), MB_ICONWARNING | MB_OK);
+					return 0;
+				}
+				g_RestoreTransit = i2p::context.AcceptsTunnels ();
 				i2p::context.SetAcceptsTunnels (false);
-				SetTimer (hWnd, IDT_GRACEFUL_SHUTDOWN_TIMER, GRACEFUL_SHUTDOWN_TIMEOUT_MS, nullptr);
-				SetTimer (hWnd, IDT_GRACEFUL_TUNNELCHECK_TIMER, 1000, nullptr); // check tunnels every second
-				g_GracefulShutdownEndtime = GetTickCount () + GRACEFUL_SHUTDOWN_TIMEOUT_MS;
+				g_GracefulShutdownEndtime.store (GetTickCount64 () + GRACEFUL_SHUTDOWN_TIMEOUT_MS);
 				i2p::util::DaemonWin32::Instance ().isGraceful = true;
 				return 0;
 			}
 			case ID_STOP_GRACEFUL_SHUTDOWN:
 			{
-				i2p::context.SetAcceptsTunnels (true);
+				if (!i2p::util::DaemonWin32::Instance ().isGraceful) return 0;
+				i2p::context.SetAcceptsTunnels (g_RestoreTransit);
 				KillTimer (hWnd, IDT_GRACEFUL_SHUTDOWN_TIMER);
 				KillTimer (hWnd, IDT_GRACEFUL_TUNNELCHECK_TIMER);
-				g_GracefulShutdownEndtime = 0;
+				g_GracefulShutdownEndtime.store (0);
 				i2p::util::DaemonWin32::Instance ().isGraceful = false;
 				return 0;
 			}
 			case ID_RELOAD:
 			{
-				i2p::client::context.ReloadConfig ();
-				std::stringstream text;
-				text << "openi2pd reloading configs...";
-				MessageBox (hWnd, TEXT (text.str ().c_str ()), TEXT ("openi2pd"), MB_ICONINFORMATION | MB_OK);
+				bool reloaded = false;
+				try
+				{
+					reloaded = i2p::client::context.ReloadConfig ();
+				}
+				catch (...)
+				{
+					// A partial reload can leave changes in effect.
+					// Do not display exception text or configuration.
+				}
+				if (reloaded)
+					ShowMessage (hWnd, tr ("Tunnel settings reloaded."));
+				else
+					ShowMessage (hWnd, tr ("Reload failed. Some settings may have changed."), MB_ICONWARNING | MB_OK);
 				return 0;
 			}
 			case ID_APP:
@@ -243,8 +291,18 @@ namespace win32
 			}
 			case ID_DATADIR:
 			{
-				std::string datadir (i2p::fs::GetDataDir ());
-				ShellExecute (NULL, "explore", datadir.c_str (), NULL, NULL, SW_SHOWNORMAL);
+				// Keep the filesystem's native path convention. Suppress
+				// shell error dialogs that could disclose a private path.
+				const auto & path = i2p::fs::GetDataDir ();
+				SHELLEXECUTEINFOA action { };
+				action.cbSize = sizeof (action);
+				action.fMask = SEE_MASK_FLAG_NO_UI;
+				action.hwnd = hWnd;
+				action.lpVerb = "explore";
+				action.lpFile = path.c_str ();
+				action.nShow = SW_SHOWNORMAL;
+				if (path.empty () || !ShellExecuteExA (&action))
+					ShowMessage (hWnd, tr ("Could not open the data folder."), MB_ICONWARNING | MB_OK);
 				return 0;
 			}
 			}
@@ -252,7 +310,7 @@ namespace win32
 		}
 		case WM_SYSCOMMAND:
 		{
-			switch (wParam)
+			switch (wParam & 0xFFF0U)
 			{
 			case SC_MINIMIZE:
 			{
@@ -264,42 +322,43 @@ namespace win32
 			{
 				std::string close;
 				i2p::config::GetOption ("close", close);
-				if (0 == close.compare ("ask"))
-					switch (::MessageBox (hWnd,
-						"Would you like to minimize instead of exiting?"
-						" You can add 'close' configuration option. Valid values are: ask, minimize, exit.",
-						"Minimize instead of exiting?", MB_ICONQUESTION | MB_YESNOCANCEL | MB_DEFBUTTON1))
+				if (close == "ask")
+					switch (ShowMessage (hWnd,
+						tr ("Minimize to the notification area and keep openi2pd running?\n\n"
+							"Choosing No stops the router."),
+						MB_ICONQUESTION | MB_YESNOCANCEL | MB_DEFBUTTON1))
 					{
 					case IDYES: close = "minimize"; break;
 					case IDNO: close = "exit"; break;
 					default: return 0;
 					}
-				if (0 == close.compare ("minimize"))
+				if (close == "minimize")
 				{
 					ShowWindow (hWnd, SW_HIDE);
 					KillTimer (hWnd, FRAME_UPDATE_TIMER);
 					return 0;
 				}
-				if (0 != close.compare ("exit"))
+				if (close != "exit")
 				{
-					::MessageBox (hWnd, close.c_str (), "Unknown close action in config", MB_OK | MB_ICONWARNING);
+					ShowMessage (hWnd, tr ("Invalid 'close' setting. Use 'ask', 'minimize' or 'exit'."),
+						MB_OK | MB_ICONWARNING);
 					return 0;
 				}
 			}
 			}
-			[[fallthrough]];
+			break;
 		}
 		case WM_TRAYICON:
 		{
-			if (wParam != ID_TRAY_ICON) break;
+			if (wParam != ID_TRAY_ICON || g_Window.load () != hWnd) break;
 			switch (lParam)
 			{
 			case WM_LBUTTONUP:
 			case WM_RBUTTONUP:
 			{
 				SetForegroundWindow (hWnd);
-				ShowPopupMenu (hWnd, NULL, -1);
-				PostMessage (hWnd, WM_APP + 1, 0, 0);
+				ShowPopupMenu (hWnd);
+				if (g_Window.load () == hWnd) PostMessageW (hWnd, WM_APP + 1, 0, 0);
 				break;
 			}
 			}
@@ -307,20 +366,29 @@ namespace win32
 		}
 		case WM_TIMER:
 		{
-			switch (wParam)
+			if (g_Window.load () != hWnd) return 0;
+			// Menus and owned dialogs can suspend RunWin32App. Stop the
+			// active menu and destroy the owner on this same thread.
+			if (!Daemon.running.load (std::memory_order_acquire))
 			{
-			case IDT_GRACEFUL_SHUTDOWN_TIMER:
-			{
-				g_GracefulShutdownEndtime = 0;
-				PostMessage (hWnd, WM_CLOSE, 0, 0); // exit
+				EndMenu ();
+				DestroyWindow (hWnd);
 				return 0;
 			}
+			switch (wParam)
+			{
+			case IDT_ROUTER_STATE_TIMER: return 0;
+			case IDT_GRACEFUL_SHUTDOWN_TIMER:
 			case IDT_GRACEFUL_TUNNELCHECK_TIMER:
 			{
-				if (i2p::tunnel::tunnels.CountTransitTunnels () == 0)
-					PostMessage (hWnd, WM_CLOSE, 0, 0);
-				else
-					SetTimer (hWnd, IDT_GRACEFUL_TUNNELCHECK_TIMER, 1000, nullptr);
+				// KillTimer leaves queued ticks in place. Check the
+				// current drain before acting, including after a restart.
+				const auto end = g_GracefulShutdownEndtime.load ();
+				if (end && (GetTickCount64 () >= end || i2p::tunnel::tunnels.CountTransitTunnels () == 0))
+				{
+					EndMenu ();
+					DestroyWindow (hWnd);
+				}
 				return 0;
 			}
 			case FRAME_UPDATE_TIMER:
@@ -333,111 +401,160 @@ namespace win32
 		}
 		case WM_PAINT:
 		{
-			HDC hDC;
-			PAINTSTRUCT ps;
-			RECT rp;
-			HFONT hFont;
-			std::stringstream s;
-			i2p::util::PrintMainWindowText (s);
-			hDC = BeginPaint (hWnd, &ps);
-			GetClientRect (hWnd, &rp);
-			SetTextColor (hDC, 0x00D43B69);
-			hFont = CreateFont (18, 0, 0, 0, 0, 0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, TEXT ("Times New Roman"));
-			SelectObject (hDC, hFont);
-			DrawText (
-				hDC, TEXT (s.str ().c_str ()), static_cast<int> (s.str ().length ()), &rp, DT_CENTER | DT_VCENTER);
-			DeleteObject (hFont);
+			// Finish the snapshot before acquiring paint resources.
+			wchar_t text[2048] { };
+			try
+			{
+				std::stringstream status;
+				i2p::util::PrintMainWindowText (status);
+				if (status) CopyWindowText (text, status.str (), WindowTextLayout::Multiline);
+			}
+			catch (...)
+			{
+				// Do not unwind a Windows callback or expose exceptions.
+			}
+			if (!text[0]) CopyWindowText (text, tr ("Router status unavailable."));
+
+			PAINTSTRUCT ps { };
+			auto hDC = BeginPaint (hWnd, &ps);
+			if (!hDC) return 0;
+			RECT area { };
+			GetClientRect (hWnd, &area);
+			InflateRect (&area, -16, -12);
+			NONCLIENTMETRICSW metrics { };
+			metrics.cbSize = sizeof (metrics);
+			const auto font = SystemParametersInfoW (SPI_GETNONCLIENTMETRICS, metrics.cbSize, &metrics, 0)
+				? CreateFontIndirectW (&metrics.lfMessageFont)
+				: nullptr;
+			const auto previous = font ? SelectObject (hDC, font) : nullptr;
+			SetTextColor (hDC, GetSysColor (COLOR_WINDOWTEXT));
+			SetBkColor (hDC, GetSysColor (COLOR_WINDOW));
+			DrawTextW (hDC, text, -1, &area, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+			if (previous) SelectObject (hDC, previous);
+			if (font) DeleteObject (font);
 			EndPaint (hWnd, &ps);
-			break;
+			return 0;
 		}
 		default:
 		{
-			if (uMsg == s_uTaskbarRestart) AddTrayIcon (hWnd, false);
+			if (s_uTaskbarRestart && uMsg == s_uTaskbarRestart) AddTrayIcon (hWnd, false);
 			break;
 		}
 		}
-		return DefWindowProc (hWnd, uMsg, wParam, lParam);
+		return DefWindowProcW (hWnd, uMsg, wParam, lParam);
 	}
 
-	bool StartWin32App (bool isWinService)
+	static LRESULT CALLBACK WndProc (HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam) noexcept
 	{
-		g_isWinService = isWinService;
-		if (FindWindow (I2PD_WIN32_CLASSNAME, TEXT ("openi2pd")))
+		try
 		{
-			MessageBox (NULL, TEXT ("openi2pd is running already"), TEXT ("Warning"), MB_OK);
+			return HandleWindowMessage (hWnd, uMsg, wParam, lParam);
+		}
+		catch (...)
+		{
+			// Never unwind through user32 or present a diagnostic operand.
+			if (uMsg == WM_CREATE) return -1;
+			Daemon.RequestHealthShutdown ();
+			return 0;
+		}
+	}
+
+	bool StartWin32App ()
+	{
+		if (FindWindowW (I2PD_WIN32_CLASSNAME, WindowTitle))
+		{
+			ShowMessage (nullptr, tr ("openi2pd is already running."), MB_ICONWARNING | MB_OK);
 			return false;
 		}
-		// register main window
-		auto hInst = GetModuleHandle (NULL);
-		WNDCLASSEX wclx;
-		memset (&wclx, 0, sizeof (wclx));
+		auto hInst = GetModuleHandleW (nullptr);
+		WNDCLASSEXW wclx { };
 		wclx.cbSize = sizeof (wclx);
-		wclx.style = 0;
+		wclx.style = CS_HREDRAW | CS_VREDRAW;
 		wclx.lpfnWndProc = WndProc;
-		//wclx.cbClsExtra = 0;
-		//wclx.cbWndExtra = 0;
 		wclx.hInstance = hInst;
-		wclx.hIcon = LoadIcon (hInst, MAKEINTRESOURCE (MAINICON));
-		wclx.hCursor = LoadCursor (NULL, IDC_ARROW);
-		//wclx.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
-		wclx.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
-		wclx.lpszMenuName = NULL;
+		wclx.hIcon = LoadIconW (hInst, MAKEINTRESOURCEW (MAINICON));
+		wclx.hCursor = LoadCursor (nullptr, IDC_ARROW);
+		wclx.hbrBackground = GetSysColorBrush (COLOR_WINDOW);
 		wclx.lpszClassName = I2PD_WIN32_CLASSNAME;
-		RegisterClassEx (&wclx);
-		// create new window
-		if (!CreateWindow (I2PD_WIN32_CLASSNAME, TEXT ("openi2pd"),
-				WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX, 100, 100, 350, 210, NULL, NULL, hInst, NULL))
+		const auto registered = RegisterClassExW (&wclx);
+		const auto window = registered
+			? CreateWindowW (I2PD_WIN32_CLASSNAME, WindowTitle, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+				560, 360, nullptr, nullptr, hInst, nullptr)
+			: nullptr;
+		if (!window)
 		{
-			MessageBox (NULL, "Failed to create main window", TEXT ("Warning!"), MB_ICONERROR | MB_OK | MB_TOPMOST);
+			if (registered) UnregisterClassW (I2PD_WIN32_CLASSNAME, hInst);
+			ShowMessage (nullptr, tr ("Could not create the openi2pd window."), MB_ICONERROR | MB_OK | MB_TOPMOST);
 			return false;
 		}
-		// COM requires message loop to work, which is not implemented in
-		// service mode
-		if (!g_isWinService) SubscribeToEvents ();
-		return true;
+		g_Window.store (window);
+		SubscribeToEvents ();
+		// STA activation may have processed a close before returning.
+		return g_Window.load () == window;
 	}
 
 	int RunWin32App ()
 	{
-		MSG msg;
-		while (GetMessage (&msg, NULL, 0, 0))
+		const auto window = OwnedWindow ();
+		// Keep checking for an IPC or health stop even while a modal UI
+		// owns the thread and the status window is hidden.
+		if (!window || !SetTimer (window, IDT_ROUTER_STATE_TIMER, 250, nullptr)) return -1;
+		MSG msg { };
+		while (Daemon.running.load (std::memory_order_acquire) && g_Window.load () == window)
 		{
+			// IPC, the health monitor and I2PControl can stop the router
+			// without sending a window message. Recheck even on an idle
+			// desktop or during a continuous stream of input.
+			const auto result = MsgWaitForMultipleObjectsEx (0, nullptr, 250, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+			if (result == WAIT_FAILED) return -1;
+			if (result == WAIT_TIMEOUT || !PeekMessageW (&msg, nullptr, 0, 0, PM_REMOVE)) continue;
+			if (msg.message == WM_QUIT) return static_cast<int> (msg.wParam);
 			TranslateMessage (&msg);
-			DispatchMessage (&msg);
+			DispatchMessageW (&msg);
 		}
-		return static_cast<int> (msg.wParam);
+		return 0;
 	}
 
 	void StopWin32App ()
 	{
-		HWND hWnd = FindWindow (I2PD_WIN32_CLASSNAME, TEXT ("openi2pd"));
-		if (hWnd)
-			PostMessage (hWnd, WM_COMMAND, MAKEWPARAM (ID_EXIT, 0), 0);
-		else if (!g_isWinService)
-			UnSubscribeFromEvents ();
-		UnregisterClass (I2PD_WIN32_CLASSNAME, GetModuleHandle (NULL));
+		if (const auto window = OwnedWindow ())
+		{
+			if (GetWindowThreadProcessId (window, nullptr) != GetCurrentThreadId ())
+			{
+				PostMessageW (window, WM_CLOSE, 0, 0);
+				return;
+			}
+			// A failed start has no message pump to dispatch WM_CLOSE.
+			DestroyWindow (window);
+		}
+		i2p::log::SetThrowFunction ({ });
+		// COM calls can pump messages. A nested WM_DESTROY during
+		// SubscribeToEvents must never reenter its subscription mutex.
+		UnSubscribeFromEvents ();
+		UnregisterClassW (I2PD_WIN32_CLASSNAME, GetModuleHandleW (nullptr));
 	}
 
 	bool GracefulShutdown ()
 	{
-		HWND hWnd = FindWindow (I2PD_WIN32_CLASSNAME, TEXT ("openi2pd"));
-		if (hWnd) PostMessage (hWnd, WM_COMMAND, MAKEWPARAM (ID_GRACEFUL_SHUTDOWN, 0), 0);
-		return hWnd;
+		const auto window = OwnedWindow ();
+		return window && PostMessageW (window, WM_COMMAND, MAKEWPARAM (ID_GRACEFUL_SHUTDOWN, 0), 0);
 	}
 
 	bool StopGracefulShutdown ()
 	{
-		HWND hWnd = FindWindow (I2PD_WIN32_CLASSNAME, TEXT ("openi2pd"));
-		if (hWnd) PostMessage (hWnd, WM_COMMAND, MAKEWPARAM (ID_STOP_GRACEFUL_SHUTDOWN, 0), 0);
-		return hWnd;
+		const auto window = OwnedWindow ();
+		return window && PostMessageW (window, WM_COMMAND, MAKEWPARAM (ID_STOP_GRACEFUL_SHUTDOWN, 0), 0);
 	}
 
 	int GetGracefulShutdownRemainingTime ()
 	{
-		if (!g_GracefulShutdownEndtime) return 0;
-		// Unsigned subtraction is wrap-safe for a deadline less than half
-		// the DWORD range away; values above the original budget are expired.
-		const auto remainsMs = GetGracefulShutdownRemainingMilliseconds (g_GracefulShutdownEndtime, GetTickCount ());
+		const auto end = g_GracefulShutdownEndtime.load ();
+		const auto now = GetTickCount64 ();
+		if (now >= end) return 0;
+		// Keep the full deadline to distinguish an unarmed timer from
+		// one that expires exactly when the low DWORD wraps to zero.
+		const auto remainsMs = GetGracefulShutdownRemainingMilliseconds (
+			static_cast<DWORD> (end), static_cast<DWORD> (now));
 		return static_cast<int> (remainsMs / 1000U);
 	}
 }

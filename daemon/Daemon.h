@@ -19,6 +19,9 @@
 #include <mutex>
 #include "SupervisedRestart.h"
 #include "SybilService.h"
+#if defined(_WIN32) && !defined(QT_GUI_LIB)
+#include "Win32/ServiceControl.h"
+#endif
 #include <memory>
 #include <string>
 #include <string_view>
@@ -101,6 +104,15 @@ namespace util
 			RestartPolicy ().Stop ();
 			running.store (false, std::memory_order_release);
 		}
+		/// A health failure can race an administrative stop. Preserve the
+		/// failure through the Windows host's final process and SCM status.
+		void RequestHealthShutdown ()
+		{
+#if defined(_WIN32) && !defined(QT_GUI_LIB)
+			m_HealthFailed.store (true, std::memory_order_release);
+#endif
+			RequestImmediateShutdown ();
+		}
 		void setDataDir (std::string_view path);
 
 	public:
@@ -112,6 +124,9 @@ namespace util
 		virtual ~Daemon_Singleton ();
 
 		bool IsService () const;
+#if defined(_WIN32) && !defined(QT_GUI_LIB)
+		std::atomic<bool> m_HealthFailed { false };
+#endif
 		/// Advance an active drain on the daemon thread. Stop
 		/// accepting cancellation once the final tick commits.
 		bool AdvanceDrain ();
@@ -182,11 +197,23 @@ namespace util
 		void run () override;
 
 		int GetGracefulShutdownInterval () const override;
+		/// The SCM ran the complete lifecycle inside init(). The process
+		/// entry point must not start a second desktop router.
+		bool CompletedService () const noexcept { return m_ServiceCompleted; }
+		/// Query after stop() has joined the health monitor.
+		bool HostFailed () const noexcept
+		{
+			return m_MessageLoopFailed || m_HealthFailed.load (std::memory_order_acquire);
+		}
 
 	public:
 		bool isGraceful;
 
 	private:
+		void RollbackStartup () noexcept;
+		bool m_ServiceCompleted = false;
+		bool m_MessageLoopFailed = false;
+		i2p::win32::HostShutdown m_Shutdown;
 		DaemonWin32 ()
 			: isGraceful (false)
 		{

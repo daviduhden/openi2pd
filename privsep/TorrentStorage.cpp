@@ -96,7 +96,7 @@ namespace
 			errno = EINVAL;
 			return ParentLookup::Failed;
 		}
-		Fd parent { ::dup (root) };
+		Fd parent { ::fcntl (root, F_DUPFD_CLOEXEC, 3) };
 		if (parent.fd < 0) return ParentLookup::Failed;
 		size_t start = 0;
 		while (true)
@@ -158,7 +158,7 @@ namespace
 			return ::fstatat (targetParent.fd, to.c_str (), &completed, AT_SYMLINK_NOFOLLOW) == 0
 				&& ValidPayload (completed, length) && completed.st_nlink == 1;
 		}
-		Fd file { ::openat (sourceParent.fd, from.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) };
+		Fd file { ::openat (sourceParent.fd, from.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY) };
 		const int openError = file.fd < 0 ? errno : 0;
 		struct stat original { }, current { }, destination { };
 		if (!recoverOnly && file.fd < 0 && openError == ENOENT)
@@ -341,7 +341,7 @@ namespace
 	int OpenPayload (int root, std::string_view path, uint64_t length, bool create)
 	{
 		if (!SafeStoragePath (path) || ReservedState (path)) return -1;
-		Fd parent { ::dup (root) };
+		Fd parent { ::fcntl (root, F_DUPFD_CLOEXEC, 3) };
 		if (parent.fd < 0) return -1;
 		size_t start = 0;
 		while (true)
@@ -352,7 +352,7 @@ namespace
 			if (slash == std::string_view::npos)
 			{
 				Fd file { ::openat (parent.fd, part.c_str (),
-					(create ? O_RDWR | O_CREAT : O_RDONLY) | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600) };
+					(create ? O_RDWR | O_CREAT : O_RDONLY) | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | O_NOCTTY, 0600) };
 				struct stat status { };
 				if (file.fd < 0 || ::fstat (file.fd, &status) || !S_ISREG (status.st_mode) || status.st_nlink != 1
 					|| status.st_uid != ::geteuid () || status.st_size < 0
@@ -446,7 +446,7 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 		auto expectedInode = setup.ReadU64BE ();
 		if (!relative || !expectedDevice || !expectedInode || !setup.Done ()) return 1;
 		if (*relative != ".") return 1;
-		Fd checked { ::dup (root.fd) };
+		Fd checked { ::fcntl (root.fd, F_DUPFD_CLOEXEC, 3) };
 		if (checked.fd < 0) return 1;
 		struct stat delegated { };
 		if (::fstat (checked.fd, &delegated) || !S_ISDIR (delegated.st_mode) || delegated.st_uid != ::geteuid ()
@@ -706,7 +706,7 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 				const auto lookup = OpenParent (root.fd, *path, leaf, parentFd);
 				Fd parent { parentFd };
 				Fd opened { lookup == ParentLookup::Opened
-						? ::openat (parent.fd, leaf.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+						? ::openat (parent.fd, leaf.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY)
 						: -1 };
 				struct stat status { };
 				if (opened.fd >= 0 && !::fstat (opened.fd, &status) && S_ISREG (status.st_mode)

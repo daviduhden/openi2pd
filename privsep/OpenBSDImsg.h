@@ -41,8 +41,7 @@ namespace i2p::privsep
  * (imsgbuf_allow_fdpass).
  * This adapter is intentionally separate from the portable Channel: the
  * supervisor/log-worker path still uses the versioned SOCK_SEQPACKET
- * channel until every OpenBSD backend is migrated. It is exercised by
- * the manual OpenBSD CI job.
+ * channel. The manual OpenBSD CI job includes adapter regressions.
  */
 class ImsgChannel
 {
@@ -58,7 +57,7 @@ public:
 	 * Adopt an already-connected descriptor as an imsg channel.
 	 *
 	 * Initializes the imsg buffer, enables fd passing
-	 * (imsgbuf_allow_fdpass) and switches the descriptor to non-blocking
+	 * (imsgbuf_allow_fdpass) and sets FD_CLOEXEC and O_NONBLOCK
 	 * so the bounded Send/Receive loops keep their own poll-based
 	 * deadlines. Ownership of @a fd passes to the channel on success; on
 	 * failure it is closed before the error is returned. This entry point
@@ -67,8 +66,9 @@ public:
 	 */
 	static i2p::expected<ImsgChannel, std::string> Adopt (int fd);
 	/*
-	 * Validate an inherited AF_UNIX stream/seqpacket socket, reject a
-	 * listener, and check peer UID before enabling imsg fd passing. The
+	 * Validate an inherited AF_UNIX stream/seqpacket socket. Require an
+	 * idle connection with the expected UID before enabling fd passing.
+	 * A closed peer or any pending input makes the handoff invalid. The
 	 * imsg adapter is not production-wired yet; this is the mandatory
 	 * gate for any future supervisor/network control channel.
 	 */
@@ -88,13 +88,21 @@ public:
 	 * bound all remaining writes and waits by one absolute deadline, and
 	 * negative values wait indefinitely. Timeout or write/poll failure
 	 * closes the channel because the queued frame may be partially sent.
+	 * A successful write can leave data queued. Wait for POLLOUT before
+	 * the next write while preserving the original timeout.
 	 * The registry descriptor policy is checked before compose; a policy
 	 * or compose rejection leaves @a fd owned by the caller.
+	 * The owning process must handle or ignore SIGPIPE before sending.
+	 * libutil uses sendmsg without MSG_NOSIGNAL. This adapter does not
+	 * change process-wide signal dispositions.
 	 */
 	i2p::expected<void, std::string> Send (const Message & message, int fd = -1, int timeoutMs = 5000);
 	/*
 	 * Receive one frame, draining the imsg user buffer before polling so a
-	 * second message delivered by the same read is not stranded.
+	 * second message delivered by the same read is not stranded. Require
+	 * outer type zero and the same request ID in both headers. A timeout
+	 * preserves a partial frame. An error closes the channel and clears
+	 * queued descriptors.
 	 *
 	 * @warning Unlike the portable Channel, this adapter has no per-record
 	 * credential check: `getpeereid` is connection-scoped and is compared

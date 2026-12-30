@@ -39,6 +39,8 @@ public:
 	/// must be owned by the worker uid and free of group/world write
 	/// permission; a core without a configured worker identity is refused
 	/// instead of falling back to an unseparated writer.
+	/// Failed initial configuration releases the acquired root, including
+	/// on unwind. Automatic backoff preserves the bound directory.
 	/// @param root Administrator-selected storage root; it must be an
 	///             absolute, non-symlink directory owned by the worker uid.
 	/// @param error Receives a non-secret failure description; cleared on
@@ -61,16 +63,18 @@ public:
 	std::optional<size_t> Read (i2p::data::RouterPersistentFile file, std::span<uint8_t> output);
 	/// Close the retained root capability and stop or detach the worker.
 	void Stop ();
-	/// Owned child pid, or -1 when no child is owned. A positive pid does
-	/// not imply channel readiness.
+	/// Diagnostic snapshot under the lifecycle mutex. May wait for an
+	/// operation. Returns -1 if no child is owned. A positive value
+	/// neither reserves the PID nor establishes channel readiness.
 	long WorkerPid () const;
 
 private:
 	struct Impl;
 	std::unique_ptr<Impl> m_Impl;
 };
-/// Serve fixed-name writes on the worker channel until shutdown or
-/// failure.
+/// Serve fixed-name reads and writes until shutdown or failure. FreeBSD
+/// requires the inherited directory at fd 4 and enters Capsicum before
+/// reading the first frame. The channel cannot supply another root.
 int RunRouterStorageWorker (int fd, int inheritedRoot = -1);
 }
 #endif

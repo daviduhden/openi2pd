@@ -5,15 +5,16 @@
  * openi2pd: LogWorker.
  *
  * Declares the parent-side LogSink and the isolated log-worker entry
- * point. The sink serialises bounded records and supports reattachment
+ * point. The sink serializes bounded records and supports reattachment
  * after a restart, while the worker owns log-file or syslog output,
- * secret redaction, text sanitisation and the sink byte budget.
+ * secret redaction, text sanitization and the sink byte budget.
  *
  */
 
 #ifndef I2PD_PRIVSEP_LOG_WORKER_H__
 #define I2PD_PRIVSEP_LOG_WORKER_H__
 
+#include <chrono>
 #include <cstdint>
 #include <ctime>
 #include <memory>
@@ -22,37 +23,50 @@
 #include <string_view>
 
 #include "Channel.h"
+#include "../libi2pd/LogText.h"
 
 namespace i2p::privsep
 {
 /*
  * Appended to a log fragment that had to be cut at the text bound. The
- * marker lives inside the bound, so one sanitised record never exceeds
+ * marker lives inside the bound, so one sanitized record never exceeds
  * MAX_TEXT_SIZE.
  */
-inline constexpr std::string_view LOG_TRUNCATION_MARKER = "...[truncated]";
+inline constexpr auto LOG_TRUNCATION_MARKER = i2p::log::text::Truncated;
 /*
  * Replacement for the value of a sensitive
  * `&lt;key&gt;=&lt;value&gt;` pair. */
-inline constexpr std::string_view LOG_REDACTED_VALUE = "<redacted>";
+inline constexpr auto LOG_REDACTED_VALUE = i2p::log::text::Redacted;
 /*
  * Bound on redactions per record; keeps the pass cheap for hostile
  * input. */
-inline constexpr size_t MAX_LOG_REDACTIONS = 64;
+inline constexpr size_t MAX_LOG_REDACTIONS = i2p::log::text::MaxFields;
 
 /*
- * Byte budget for the log file sink. Reaching it stops appends; there
- * is no rotation and existing content is never truncated or rewritten.
- * The ConfigureLog payload has no spare field (and its decoder requires
- * the exact frame length), so this is a compile-time policy rather than
- * a wire field; a future protocol version may carry it explicitly.
+ * Each file has a fixed byte budget. ConfigureRotatingLog permits
+ * one switch to a pre-opened second file. The worker never truncates
+ * or rewrites existing content.
  */
 inline constexpr uint64_t MAX_LOG_SINK_BYTES = 64 * 1024 * 1024;
+/// Bound each channel handshake, including probes before configuration.
+inline constexpr auto LOG_CONFIGURATION_TIMEOUT = std::chrono::seconds (5);
+
+/// LogRecord carries eLogNone through eLogDebug.
+constexpr bool IsValidLogLevel (uint8_t level)
+{
+	return level <= 5;
+}
+
+/// A rotating pair needs room for the second file in the same path bound.
+constexpr bool IsValidRotatingLog (bool useSyslog, std::string_view path)
+{
+	return !useSyslog && !path.empty () && path.size () <= MAX_PATH_SIZE - std::string_view (".next").size ();
+}
 
 /*
  * Whether one more record still fits the file-sink budget. Pure so the
- * bound can be tested without writing 64 MiB; the worker passes its own
- * counters.
+ * bound can be tested without writing 64 MiB. The worker supplies the
+ * current descriptor size.
  */
 constexpr bool FitsLogSinkBudget (uint64_t currentBytes, uint64_t recordBytes, uint64_t cap = MAX_LOG_SINK_BYTES)
 {
@@ -60,18 +74,16 @@ constexpr bool FitsLogSinkBudget (uint64_t currentBytes, uint64_t recordBytes, u
 }
 
 /*
- * Parent-side log sink. It only serializes structured records to the
- * log worker; the router process never opens or writes the log file
- * itself.
+ * Parent-side log sink. The daemon uses proxy mode so that only the
+ * log worker opens the file. Direct mode passes one open descriptor.
  * The sink object stays alive for the router lifetime so the logger's
  * sink callback never points at a replaced object. The in-process
- * restart monitor swaps the underlying channel with Reattach() instead.
+ * restart monitor swaps the underlying channel with ReattachProxy().
  *
- * Concurrency: every field is guarded by m_Mutex, but Write() only
- * snapshots the channel under the lock and performs the bounded send
- * outside it. A wedged worker therefore costs one slow record instead
- * of stalling the router's logger thread (and every other sink reader)
- * for the send timeout.
+ * The delivery mutex serializes configuration, records and shutdown
+ * even on a send-only channel. A concurrent Write drops its record
+ * without waiting for IPC. The status mutex may nest inside delivery.
+ * Release it before sending, receiving or opening files.
  */
 class LogSink
 {
@@ -117,57 +129,46 @@ public:
 	i2p::expected<void, std::string> Shutdown ();
 	bool IsOpen () const;
 	bool IsShutdown () const;
-	/*
-	 * Records dropped because the sink was closed, detached or a send
-	 * failed. */
+	/// All records rejected locally or lost during delivery.
 	uint64_t DroppedCount () const;
 	/*
 	 * Documented alias of DroppedCount(); records this process
 	 * discarded. */
 	uint64_t GetDroppedCount () const { return DroppedCount (); }
 	/*
-	 * The subset of the drop counter caused by worker unavailability
-	 * (closed channel, detached worker or a failed send) rather than by a
-	 * rejected level or a shutdown. The worker cannot report its own drops
-	 * because the protocol has no such message, so this stays a
-	 * client-side attribution.
+	 * Drops attributed to worker unavailability by the client. A
+	 * rotating sink also reports its delivery slot per record.
 	 */
 	uint64_t GetWorkerDroppedCount () const;
 
 private:
+	enum class Setup : uint8_t { Direct, Proxy, RotatingProxy };
+	i2p::expected<void, std::string> ConfigureOnce (
+		bool useSyslog, std::string_view path, std::string_view tag, Setup setup);
+	i2p::expected<void, std::string> ReplaceChannel (Channel channel, bool proxy);
 	/*
-	 * Send one configuration frame and prove the worker is
-	 * live/configured.
-	 *
-	 * The frame type is derived from @a fd: a non-negative descriptor is
-	 * a `ConfigureLogFd` capability hand-off, and the absence of one is
-	 * the descriptor-free `ConfigureLog`. The registry makes the first a
-	 * `RequiredFile` type, so choosing it without a descriptor would be
-	 * refused before the payload is read.
+	 * Validate configuration before opening a file. Only a direct file
+	 * sink may send ConfigureLogFd. Replacements retain the original
+	 * setup and must answer the readiness probe before adoption. The
+	 * configure send, probe and reply share one IPC deadline.
 	 */
 	i2p::expected<void, std::string> ConfigureChannel (
-		Channel & channel, bool useSyslog, std::string_view path, std::string_view tag, int fd, bool rotate = false);
-	i2p::expected<void, std::string> WaitForPong (Channel & channel, uint32_t expected, int timeoutMs);
+		Channel & channel, bool useSyslog, std::string_view path, std::string_view tag, Setup setup);
+	i2p::expected<void, std::string> WaitForPong (
+		Channel & channel, uint32_t expected, std::chrono::steady_clock::time_point deadline);
 	void CountDroppedLocked (bool workerUnavailable);
 	mutable std::mutex m_Mutex;
-	/*
-	 * Shared so a concurrent Write can keep the channel alive while it
-	 * sends outside the lock: the descriptor is only closed when the last
-	 * in-flight sender releases it.
-	 */
+	// Published status. Hold m_Mutex for snapshots and replacement.
 	std::shared_ptr<Channel> m_Channel;
-	uint32_t m_NextRequest = 0;
 	uint64_t m_Dropped = 0;
 	uint64_t m_WorkerDropped = 0;
 	bool m_Configured = false;
 	bool m_Shutdown = false;
-	/*
-	 * A send failed; the channel is unusable until a reattach replaces
-	 * it. */
-	bool m_ChannelFailed = false;
-	bool m_Syslog = false;
-	bool m_Rotate = false;
+	// Configuration and request IDs are private to the delivery lock.
 	std::mutex m_Delivery;
+	uint32_t m_NextRequest = 0;
+	bool m_Syslog = false;
+	Setup m_Setup = Setup::Direct;
 	std::string m_Path;
 	std::string m_Tag;
 };
@@ -186,23 +187,23 @@ private:
 int RunLogWorker (int fd);
 
 /*
- * Bound one log text fragment and neutralise anything that could forge
+ * Bound one log text fragment and neutralize anything that could forge
  * a physical line or drive a terminal. C0 controls other than tab, DEL
- * and the C1 block (U+0080..U+009F, which contains the single-byte CSI
- * of several legacy 8-bit encodings) become spaces; invalid UTF-8, or a
- * sequence cut by the text bound, becomes '?'. A multi-byte sequence is
- * never split, and text longer than the bound is cut at a sequence
- * boundary and marked with LOG_TRUNCATION_MARKER.
+ * and C1 controls become spaces, as do bidi controls and line separators.
+ * Invalid UTF-8 becomes '?'. Oversized text is cut at a scalar boundary
+ * and marked with LOG_TRUNCATION_MARKER.
  */
 std::string SanitizeLogText (std::string_view text);
 
 /*
  * Replace the value of a `&lt;sensitive
  * key&gt;&lt;separator&gt;&lt;value&gt;` pair with LOG_REDACTED_VALUE.
- * The key set is compiled in (password, private key, privatekey,
- * passphrase, token, secret), matched case-insensitively at an
- * identifier boundary, with '=' or ':' as separator. The pass is
- * linear. After MAX_LOG_REDACTIONS the unexamined tail is replaced
+ * LogText.h defines the key set shared with the router. Keys match
+ * case-insensitively at an identifier boundary, with '=' or ':' as
+ * separator. Authorization, Cookie, compound and unterminated quoted
+ * values consume the tail. Quotes around a field name are optional.
+ * A backslash escapes the next byte even without surrounding quotes.
+ * After MAX_LOG_REDACTIONS the unexamined tail is replaced
  * with LOG_TRUNCATION_MARKER to avoid copying further secrets.
  */
 std::string RedactLogSecrets (std::string_view text);

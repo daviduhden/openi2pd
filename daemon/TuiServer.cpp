@@ -7,8 +7,9 @@
  * Implements the UNIX TUI transport: a 0600 AF_UNIX listener that
  * accepts only same-UID peers, enforces per-operation and
  * whole-connection budgets, and dispatches newline-delimited requests
- * sequentially. The socket path is replaced only after stale-owner
- * checks and is removed only while the recorded inode still matches.
+ * sequentially across a bounded set of peers. The socket path is
+ * replaced only after stale-owner checks and is removed only while
+ * the recorded inode still matches.
  *
  */
 
@@ -16,16 +17,15 @@
 
 #ifndef _WIN32
 
-#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <fcntl.h>
+#include <optional>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/time.h>
 #include <sys/un.h>
 #include <stop_token>
 #include <thread>
@@ -34,6 +34,8 @@
 
 #include "Log.h"
 #include "TuiProtocol.h"
+#include "UnixPeer.h"
+#include "UnixSocketPath.h"
 #include "TuiServerCommon.h"
 #include "util.h"
 
@@ -57,12 +59,42 @@ namespace tui
 		// exceeds a budget is closed, at most after one final error frame.
 		constexpr int CLIENT_POLL_MS = 200;
 		constexpr auto CLIENT_IDLE_TIMEOUT = std::chrono::seconds (5);
-		// One response frame must be drained by a reading client within this
-		// budget; a stalled reader cannot hold the single IPC path until the
-		// whole-connection expiration.
+		// A stalled reader retains at most one frame until its send deadline.
 		constexpr auto CLIENT_SEND_TIMEOUT = std::chrono::seconds (5);
 		constexpr size_t MAX_REQUESTS_PER_CONNECTION = 4096;
 		constexpr auto MAX_CONNECTION_DURATION = std::chrono::minutes (30);
+		constexpr size_t MAX_CLIENTS = 8;
+
+		// A slot owns the descriptor, its authority and any pipelined input.
+		// Destruction on EOF, failure or Stop discards all three together.
+		class Peer
+		{
+		public:
+			explicit Peer (int fd) noexcept : m_Fd (fd) { }
+			~Peer () { ::close (m_Fd); }
+			Peer (const Peer &) = delete;
+			Peer & operator= (const Peer &) = delete;
+
+			bool Admit ();
+			pollfd Descriptor () const noexcept
+			{
+				return { m_Fd, static_cast<short> (m_Response.empty () ? POLLIN : POLLOUT), 0 };
+			}
+			bool Buffered () const noexcept { return m_Response.empty () && m_First < m_Last; }
+			bool Advance (short events);
+
+		private:
+			bool Read ();
+			bool Write ();
+			int m_Fd;
+			std::string m_Owner;
+			std::array<char, 1024> m_Buffer { };
+			size_t m_First = 0, m_Last = 0, m_Requests = 0, m_Sent = 0;
+			std::string m_Pending, m_Response;
+			bool m_Close = false;
+			const SteadyClock::time_point m_End = SteadyClock::now () + MAX_CONNECTION_DURATION;
+			SteadyClock::time_point m_Deadline = SteadyClock::now () + CLIENT_IDLE_TIMEOUT;
+		};
 	}
 
 	class Server::Impl
@@ -83,56 +115,20 @@ namespace tui
 
 	private:
 		void Run (std::stop_token token);
-		void HandleClient (int clientFd, std::stop_token token);
-		bool SendAll (int fd, std::string_view data, SteadyClock::time_point deadline, std::stop_token token);
-		bool IsTrustedPeer (int clientFd) const;
 
 		std::string m_Path;
 		int m_ListenFd { -1 };
-		dev_t m_Device { 0 };
-		ino_t m_Inode { 0 };
-		bool m_HasIdentity { false };
+		i2p::ipc::SocketIdentity m_Identity;
 		std::jthread m_Thread;
 	};
 
 	bool Server::Impl::Start ()
 	{
 		if (m_ListenFd >= 0) return true;
-		m_HasIdentity = false;
-		if (m_Path.empty ())
+		std::string pathError;
+		if (!i2p::ipc::PrepareSocketPath (m_Path, pathError))
 		{
-			LogPrint (eLogError, "TUI: Empty socket path");
-			return false;
-		}
-		if (m_Path.size () >= sizeof (sockaddr_un { }.sun_path))
-		{
-			LogPrint (eLogError, "TUI: Socket path is too long: ", m_Path);
-			return false;
-		}
-
-		// Refuse to unlink anything that is not a stale socket owned by us.
-		// lstat/unlink/bind is not atomic. If an attacker with write access
-		// to the parent directory wins the race, bind() fails with EADDRINUSE
-		// and this function returns without unlinking the replacement. The
-		// inode/dev identity recorded below is also what Stop() verifies
-		// before removing the path, so a replaced socket is never deleted.
-		struct stat st { };
-		if (lstat (m_Path.c_str (), &st) == 0)
-		{
-			if (!S_ISSOCK (st.st_mode) || st.st_uid != geteuid ())
-			{
-				LogPrint (eLogError, "TUI: Refusing to replace ", m_Path, ": not an owned socket");
-				return false;
-			}
-			if (unlink (m_Path.c_str ()) != 0 && errno != ENOENT)
-			{
-				LogPrint (eLogError, "TUI: Can't remove stale socket ", m_Path, ": ", strerror (errno));
-				return false;
-			}
-		}
-		else if (errno != ENOENT)
-		{
-			LogPrint (eLogError, "TUI: Can't inspect ", m_Path, ": ", strerror (errno));
+			LogPrint (eLogError, "TUI: ", pathError);
 			return false;
 		}
 
@@ -173,35 +169,28 @@ namespace tui
 		// Do not touch the process-wide umask: another thread may be creating
 		// files concurrently. The path is chmod'ed immediately after bind.
 		// The short pre-chmod window does not grant access on its own,
-		// because IsTrustedPeer() rejects every uid but the daemon's.
+		// because Peer::Admit rejects every UID but the daemon's.
 		if (bind (fd, reinterpret_cast<sockaddr *> (&address), sizeof (address)) != 0)
 		{
-			LogPrint (eLogError, "TUI: Can't bind ", m_Path, ": ", strerror (errno));
+			LogPrint (eLogError, "TUI: Can't bind local socket: ", strerror (errno));
 			close (fd);
 			return false;
 		}
-		if (chmod (m_Path.c_str (), S_IRUSR | S_IWUSR) != 0)
+		m_ListenFd = fd;
+		m_Identity = i2p::ipc::IdentifySocketPath (m_Path);
+		if (!i2p::ipc::RestrictSocketPath (m_Path, m_Identity, pathError))
 		{
-			LogPrint (eLogError, "TUI: Can't restrict permissions on ", m_Path, ": ", strerror (errno));
-			close (fd);
-			unlink (m_Path.c_str ());
+			Stop ();
+			LogPrint (eLogError, "TUI: ", pathError);
 			return false;
 		}
 		if (listen (fd, 4) != 0)
 		{
-			LogPrint (eLogError, "TUI: Can't listen on ", m_Path, ": ", strerror (errno));
-			close (fd);
-			unlink (m_Path.c_str ());
+			const int error = errno;
+			Stop ();
+			LogPrint (eLogError, "TUI: Can't listen on local socket: ", strerror (error));
 			return false;
 		}
-		if (lstat (m_Path.c_str (), &st) == 0)
-		{
-			m_Device = st.st_dev;
-			m_Inode = st.st_ino;
-			m_HasIdentity = true;
-		}
-
-		m_ListenFd = fd;
 		try
 		{
 			m_Thread = std::jthread ([this] (std::stop_token token) { Run (token); });
@@ -216,7 +205,7 @@ namespace tui
 			LogPrint (eLogError, "TUI: Can't start the IPC thread");
 			return false;
 		}
-		LogPrint (eLogInfo, "TUI: Listening on ", m_Path);
+		LogPrint (eLogInfo, "TUI: Local IPC listener ready");
 		return true;
 	}
 
@@ -226,215 +215,189 @@ namespace tui
 		if (m_Thread.joinable ()) m_Thread.join ();
 		if (m_ListenFd >= 0)
 		{
+			// Keep the inode alive while checking the pathname.
+			if (m_Identity.valid) i2p::ipc::RemoveSocketPath (m_Path, m_Identity);
+			m_Identity = { };
 			close (m_ListenFd);
 			m_ListenFd = -1;
 		}
-		if (!m_Path.empty ())
+	}
+
+	bool Peer::Admit ()
+	{
+		const int client = m_Fd;
+		const int clientFlags = fcntl (client, F_GETFD);
+		if (clientFlags < 0 || fcntl (client, F_SETFD, clientFlags | FD_CLOEXEC) != 0) return false;
+		const int status = fcntl (client, F_GETFL);
+		if (status < 0 || fcntl (client, F_SETFL, status | O_NONBLOCK) != 0) return false;
+#ifdef SO_NOSIGPIPE
+		const int enabled = 1;
+		if (setsockopt (client, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof (enabled)) != 0) return false;
+#endif
+		if (!i2p::ipc::SameUnixUser (client)) return false;
+		m_Owner = NewHostsOwner ();
+		m_Pending.reserve (MAX_REQUEST_LINE);
+		return true;
+	}
+
+	bool Peer::Read ()
+	{
+		if (!Buffered ())
 		{
-			// Only remove the socket if it is still the one we created.
-			struct stat st { };
-			if (m_HasIdentity && lstat (m_Path.c_str (), &st) == 0 && S_ISSOCK (st.st_mode) && st.st_dev == m_Device
-				&& st.st_ino == m_Inode)
-				unlink (m_Path.c_str ());
-			m_HasIdentity = false;
+			const auto received = ::recv (m_Fd, m_Buffer.data (), m_Buffer.size (), MSG_DONTWAIT);
+			if (received < 0) return errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK;
+			if (!received) return false;
+			m_First = 0;
+			m_Last = static_cast<size_t> (received);
+			m_Deadline = SteadyClock::now () + CLIENT_IDLE_TIMEOUT;
 		}
+
+		// Give each ready peer one line per poll round. Keep a pipelined
+		// suffix here until the previous response has drained completely.
+		std::string_view chunk (m_Buffer.data () + m_First, m_Last - m_First);
+		const auto end = chunk.find ('\n');
+		if (end != chunk.npos) chunk = chunk.substr (0, end + 1);
+		m_First += chunk.size ();
+		const auto feed = FeedRequestLines (m_Pending, chunk, [this] (std::string_view line)
+		{
+			if (++m_Requests > MAX_REQUESTS_PER_CONNECTION)
+			{
+				m_Response = MakeErrorResponse (ErrorCode::Internal, "connection request limit reached");
+				m_Close = true;
+			}
+			else
+			{
+				auto result = Dispatch (line, m_Owner);
+				m_Response = std::move (result.response);
+				m_Close = result.closeConnection;
+			}
+			return true;
+		});
+		if (feed == RequestLineFeed::TooLong)
+		{
+			m_Response = MakeErrorResponse (ErrorCode::MalformedRequest, "request too long");
+			m_Close = true;
+		}
+		if (!m_Response.empty ()) m_Deadline = SteadyClock::now () + CLIENT_SEND_TIMEOUT;
+		return !m_Response.empty () || end == chunk.npos;
+	}
+
+	bool Peer::Write ()
+	{
+		const auto sent = ::send (m_Fd, m_Response.data () + m_Sent, m_Response.size () - m_Sent,
+			MSG_NOSIGNAL | MSG_DONTWAIT);
+		if (sent < 0) return errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK;
+		if (!sent) return false;
+		m_Sent += static_cast<size_t> (sent);
+		if (m_Sent < m_Response.size ()) return true;
+		if (m_Close) return false;
+		m_Response.clear ();
+		m_Sent = 0;
+		m_Deadline = SteadyClock::now () + CLIENT_IDLE_TIMEOUT;
+		return true;
+	}
+
+	bool Peer::Advance (short events)
+	{
+		const auto now = SteadyClock::now ();
+		if (now >= m_End || now >= m_Deadline || (events & (POLLERR | POLLNVAL))) return false;
+		if (m_Response.empty ())
+		{
+			if (Buffered () || (events & POLLIN)) return Read ();
+		}
+		else if (events & POLLOUT)
+			return Write ();
+		return !(events & POLLHUP);
 	}
 
 	void Server::Impl::Run (std::stop_token token)
 	{
 		i2p::util::SetThreadName ("i2pd-tui-ipc");
+		std::array<std::optional<Peer>, MAX_CLIENTS> clients;
+		std::array<pollfd, MAX_CLIENTS + 1> descriptors;
+		SteadyClock::time_point resumeAccept { };
 		try
 		{
 			while (!token.stop_requested ())
 			{
-				pollfd pfd { m_ListenFd, POLLIN, 0 };
-				int result = poll (&pfd, 1, 200);
-				if (result < 0)
+				int wait = CLIENT_POLL_MS;
+				size_t freeSlot = clients.size ();
+				for (size_t i = 0; i < clients.size (); ++i)
+				{
+					if (clients[i])
+					{
+						descriptors[i] = clients[i]->Descriptor ();
+						if (clients[i]->Buffered ()) wait = 0;
+					}
+					else
+					{
+						descriptors[i] = { -1, 0, 0 };
+						freeSlot = i;
+					}
+				}
+				// Apply backpressure at the listener when every slot is in use.
+				auto & listener = descriptors.back ();
+				const bool accepting = freeSlot < clients.size () && SteadyClock::now () >= resumeAccept;
+				listener = { accepting ? m_ListenFd : -1, POLLIN, 0 };
+				if (::poll (descriptors.data (), static_cast<nfds_t> (descriptors.size ()), wait) < 0)
 				{
 					if (errno == EINTR) continue;
 					LogPrint (eLogError, "TUI: poll: ", strerror (errno));
 					return;
 				}
-				if (result == 0) continue;
-				if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))
+				if (listener.revents & (POLLERR | POLLHUP | POLLNVAL))
 				{
 					LogPrint (eLogError, "TUI: Listener poll error");
 					return;
 				}
-				if (!(pfd.revents & POLLIN)) continue;
-
-#if defined(__linux__) || defined(__OpenBSD__)
-				int client = accept4 (m_ListenFd, nullptr, nullptr, SOCK_CLOEXEC);
+				for (size_t i = 0; i < clients.size (); ++i)
+				{
+					if (token.stop_requested ()) return;
+					try
+					{
+						if (clients[i] && !clients[i]->Advance (descriptors[i].revents)) clients[i].reset ();
+					}
+					catch (...)
+					{
+						// Allocation failures in one transport must not drop other peers.
+						clients[i].reset ();
+					}
+				}
+				if (token.stop_requested () || !(listener.revents & POLLIN) || freeSlot == clients.size ()) continue;
+#if defined(__linux__) || defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__)
+				int client = accept4 (m_ListenFd, nullptr, nullptr, SOCK_CLOEXEC | SOCK_NONBLOCK);
 #else
+				// Darwin has no accept4. Peer::Admit verifies both flags
+				// before inspecting the peer or dispatching a request.
 				int client = accept (m_ListenFd, nullptr, nullptr);
 #endif
 				if (client < 0)
 				{
-					if (errno != EINTR && errno != EAGAIN) LogPrint (eLogWarning, "TUI: accept: ", strerror (errno));
+					if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)
+					{
+						// Descriptor exhaustion can keep the listener readable.
+						// Rate-limit retries without sleeping on active peers.
+						const int error = errno;
+						resumeAccept = SteadyClock::now () + std::chrono::seconds (1);
+						LogPrint (eLogWarning, "TUI: accept: ", strerror (error));
+					}
 					continue;
 				}
-				int clientFlags = fcntl (client, F_GETFD);
-				if (clientFlags < 0 || fcntl (client, F_SETFD, clientFlags | FD_CLOEXEC) != 0)
+				auto & slot = clients[freeSlot];
+				slot.emplace (client);
+				try
 				{
-					close (client);
-					continue;
+					if (!slot->Admit ()) slot.reset ();
 				}
-				HandleClient (client, token);
-				close (client);
-			}
-		}
-		catch (...)
-		{
-			// A listener-thread allocation failure must not unwind through
-			// std::jthread and terminate the router.
-		}
-	}
-
-	bool Server::Impl::IsTrustedPeer (int clientFd) const
-	{
-#if defined(__linux__)
-		struct ucred credentials { };
-		socklen_t length = sizeof (credentials);
-		if (getsockopt (clientFd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0
-			|| length != sizeof (credentials))
-			return false;
-		return credentials.uid == geteuid ();
-#elif defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__APPLE__)
-		uid_t uid = 0;
-		gid_t gid = 0;
-		if (getpeereid (clientFd, &uid, &gid) != 0) return false;
-		return uid == geteuid ();
-#else
-		// No portable peer credential API here. Fail closed: the TUI exposes
-		// router state and torrent control, so an unauthenticated transport
-		// must not be accepted merely because the socket happens to be 0600.
-		(void)clientFd;
-		return false;
-#endif
-	}
-
-	bool Server::Impl::SendAll (int fd, std::string_view data, SteadyClock::time_point deadline, std::stop_token token)
-	{
-		while (!data.empty ())
-		{
-			if (token.stop_requested ()) return false;
-			const auto now = SteadyClock::now ();
-			if (now >= deadline) return false;
-			const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds> (deadline - now).count ();
-			if (remaining <= 0) return false;
-
-			pollfd pfd { fd, POLLOUT, 0 };
-			int result;
-			do result = ::poll (&pfd, 1, static_cast<int> (std::min<int64_t> (remaining, CLIENT_POLL_MS)));
-			while (result < 0 && errno == EINTR);
-			if (result < 0) return false;
-			if (result == 0) continue;
-			if (pfd.revents & POLLNVAL) return false;
-			if (pfd.revents & (POLLERR | POLLHUP)) return false;
-			if (!(pfd.revents & POLLOUT)) continue;
-
-			auto sent = ::send (fd, data.data (), data.size (), MSG_NOSIGNAL | MSG_DONTWAIT);
-			if (sent < 0)
-			{
-				if (errno == EINTR || errno == EAGAIN) continue;
-				return false;
-			}
-			if (!sent) return false;
-			data.remove_prefix (static_cast<size_t> (sent));
-		}
-		return true;
-	}
-
-	void Server::Impl::HandleClient (int clientFd, std::stop_token token)
-	{
-		// A per-client allocation failure (bad_alloc from the request
-		// accumulator or a snapshot) must not unwind into std::thread and
-		// terminate the router. Dispatch() already contains subsystem
-		// exceptions; this guard covers the transport itself.
-		try
-		{
-			if (!IsTrustedPeer (clientFd))
-			{
-				LogPrint (eLogWarning, "TUI: Rejected connection from a different user");
-				return;
-			}
-
-			const auto owner = NewHostsOwner ();
-			timeval receiveTimeout { 5, 0 };
-			timeval sendTimeout { 5, 0 };
-			setsockopt (clientFd, SOL_SOCKET, SO_RCVTIMEO, &receiveTimeout, sizeof (receiveTimeout));
-			setsockopt (clientFd, SOL_SOCKET, SO_SNDTIMEO, &sendTimeout, sizeof (sendTimeout));
-
-			const auto connectionDeadline = SteadyClock::now () + MAX_CONNECTION_DURATION;
-			auto lastActivity = SteadyClock::now ();
-			size_t requests = 0;
-			std::string pending;
-			pending.reserve (MAX_REQUEST_LINE);
-			std::array<char, 1024> buffer { };
-			const auto sendDeadline = [&connectionDeadline] ()
-			{ return std::min (connectionDeadline, SteadyClock::now () + CLIENT_SEND_TIMEOUT); };
-			const auto handleLine = [&] (std::string_view line) -> bool
-			{
-				if (token.stop_requested ()) return false;
-				if (SteadyClock::now () >= connectionDeadline) return false;
-				if (++requests > MAX_REQUESTS_PER_CONNECTION)
+				catch (...)
 				{
-					SendAll (clientFd, MakeErrorResponse (ErrorCode::Internal, "connection request limit reached"),
-						sendDeadline (), token);
-					return false;
-				}
-				auto result = Dispatch (line, owner);
-				if (!SendAll (clientFd, result.response, sendDeadline (), token)) return false;
-				return !result.closeConnection;
-			};
-			while (!token.stop_requested ())
-			{
-				const auto now = SteadyClock::now ();
-				if (now >= connectionDeadline) return;
-				if (now - lastActivity >= CLIENT_IDLE_TIMEOUT) return;
-
-				const auto idleRemaining
-					= std::chrono::duration_cast<std::chrono::milliseconds> (lastActivity + CLIENT_IDLE_TIMEOUT - now)
-						  .count ();
-				const auto connectionRemaining
-					= std::chrono::duration_cast<std::chrono::milliseconds> (connectionDeadline - now).count ();
-				const auto waitMs = std::min<int64_t> ({ CLIENT_POLL_MS, std::max<int64_t> (idleRemaining, 1),
-					std::max<int64_t> (connectionRemaining, 1) });
-
-				pollfd pfd { clientFd, POLLIN, 0 };
-				int ready;
-				do ready = ::poll (&pfd, 1, static_cast<int> (waitMs));
-				while (ready < 0 && errno == EINTR);
-				if (ready < 0) return;
-				if (ready == 0) continue;
-				if (pfd.revents & POLLNVAL) return;
-				if ((pfd.revents & (POLLERR | POLLHUP)) && !(pfd.revents & POLLIN)) return;
-				if (!(pfd.revents & POLLIN)) continue;
-
-				auto received = ::recv (clientFd, buffer.data (), buffer.size (), MSG_DONTWAIT);
-				if (received < 0)
-				{
-					if (errno == EINTR || errno == EAGAIN) continue;
-					return;
-				}
-				if (received == 0) return;
-				lastActivity = SteadyClock::now ();
-
-				const auto feed = FeedRequestLines (
-					pending, std::string_view (buffer.data (), static_cast<size_t> (received)), handleLine);
-				if (feed == RequestLineFeed::Stopped) return;
-				if (feed == RequestLineFeed::TooLong)
-				{
-					SendAll (clientFd, MakeErrorResponse (ErrorCode::MalformedRequest, "request too long"),
-						sendDeadline (), token);
-					return;
+					slot.reset ();
 				}
 			}
 		}
 		catch (...)
 		{
-			// The client is closed by Run(). Never log from here: a second
-			// allocation failure while formatting would terminate anyway.
+			// Never unwind through the IPC thread entry point.
 		}
 	}
 

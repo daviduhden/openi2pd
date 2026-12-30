@@ -771,6 +771,9 @@ public:
 	 */
 	void WriteRaw (std::string_view bytes) { m_Data.append (bytes); }
 	const std::string & Data () const { return m_Data; }
+	/// Transfer the completed buffer to its sole owner. The caller
+	/// must clear any sensitive payload after the final use.
+	[[nodiscard]] std::string TakeData () && noexcept { return std::move (m_Data); }
 
 private:
 	std::string m_Data;
@@ -1186,7 +1189,7 @@ inline i2p::expected<std::string, ProtocolError> EncodeDataStorageRequest (
 	writer.WriteRaw (name);
 	writer.WriteU32 (static_cast<uint32_t> (payload.size ()));
 	writer.WriteBytes (payload);
-	return writer.Data ();
+	return std::move (writer).TakeData ();
 }
 
 inline i2p::expected<DataStorageRequestFrame, ProtocolError> DecodeDataStorageRequest (std::string_view payload)

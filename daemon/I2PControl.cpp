@@ -84,18 +84,15 @@ std::string GetOpenSSLError ()
 }
 
 #if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
-// The TCP path is unchanged; a local stream peer must belong to this
-// process' user where the platform provides a peer-credential call for
-// local sockets. Elsewhere the constructor requires a non-default
-// password instead, so the listener is not left with file mode as its
-// only gate.
-template <typename Socket> bool AcceptLocalControlPeer (const Socket &)
+// The TLS stream must select a concrete overload. A generic fallback
+// would allow a change of Asio layer to skip the local peer check.
+bool AcceptLocalControlPeer (const boost::asio::ip::tcp::socket &)
 {
 	return true;
 }
 #if !defined(_WIN32)
 constexpr bool I2P_CONTROL_LOCAL_PEER_AUTH = i2p::client::localcontrol::HAS_PEER_CREDENTIALS;
-[[maybe_unused]] bool AcceptLocalControlPeer (boost::asio::local::stream_protocol::socket & socket)
+bool AcceptLocalControlPeer (boost::asio::local::stream_protocol::socket & socket)
 {
 	return i2p::client::localcontrol::IsSameUserPeer (socket.native_handle ());
 }
@@ -103,7 +100,7 @@ constexpr bool I2P_CONTROL_LOCAL_PEER_AUTH = i2p::client::localcontrol::HAS_PEER
 // No per-user credential call exists for a local socket on this
 // platform.
 constexpr bool I2P_CONTROL_LOCAL_PEER_AUTH = false;
-[[maybe_unused]] bool AcceptLocalControlPeer (const boost::asio::local::stream_protocol::socket &)
+bool AcceptLocalControlPeer (const boost::asio::local::stream_protocol::socket &)
 {
 	return true;
 }
@@ -137,10 +134,13 @@ namespace i2p
 namespace client
 {
 	I2PControlService::I2PControlService (const std::string & address, int port)
-		: m_IsRunning (false)
+		: m_Address (address)
+		, m_Port (port)
+		, m_IsRunning (false)
 		, m_SSLContext (boost::asio::ssl::context::tls_server)
 		, m_ShutdownTimer (m_Service)
 	{
+		if (port < 0 || port > UINT16_MAX) throw std::invalid_argument ("I2PControl port out of range");
 		// Validate the credentials before binding anything: a rejected
 		// startup must not leave a socket behind. The native artifact is
 		// PBKDF2-HMAC-SHA256, not Java I2PControl.conf bcrypt.
@@ -183,53 +183,11 @@ namespace client
 				"I2PControl refuses a local socket without peer credentials and the default password");
 #endif
 
-		if (port)
-			m_Acceptor = std::make_unique<boost::asio::ip::tcp::acceptor> (m_Service,
-				boost::asio::ip::tcp::endpoint (
-					boost::asio::ip::make_address (address), static_cast<unsigned short> (port)));
-		else
-#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
-		{
-#if !defined(_WIN32)
-			std::string pathError;
-			if (!localcontrol::PrepareSocketPath (address, pathError))
-			{
-				LogPrint (eLogError, "I2PControl: Refusing to replace ", address, ": ", pathError);
-				throw std::invalid_argument ("I2PControl refuses to replace the configured local socket path");
-			}
-#else
-			std::remove (address.c_str ()); // just in case
+#if !defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+		if (!port) throw std::runtime_error ("I2PControl local sockets are not supported by this build");
 #endif
-			m_LocalAcceptor = std::make_unique<boost::asio::local::stream_protocol::acceptor> (
-				m_Service, boost::asio::local::stream_protocol::endpoint (address));
-#if !defined(_WIN32)
-			// Record what bind() created before any later step can fail, so
-			// cleanup removes this socket and never a replacement path.
-			const auto identity = localcontrol::IdentifySocketPath (address);
-			if (identity.valid)
-			{
-				m_LocalSocketDevice = identity.device;
-				m_LocalSocketInode = identity.inode;
-				m_LocalSocketIdentity = true;
-			}
-			// Do not touch the process-wide umask. The reject-after-accept peer
-			// check below does not depend on the mode, but the mode keeps the
-			// path out of reach of other users in the first place.
-			if (!localcontrol::RestrictSocketPath (address, pathError))
-			{
-				LogPrint (eLogError, "I2PControl: Can't restrict local socket mode: ", pathError);
-				RemoveLocalControlSocket (address);
-				throw std::invalid_argument ("I2PControl can't restrict the configured local socket path");
-			}
-#endif
-		}
-#else
-			// Without local stream socket support this build cannot create the
-			// configured endpoint. Starting anyway would leave Start() with no
-			// listener at all: Run() would then spin on an io_context that has no
-			// outstanding work instead of blocking for a connection.
-			throw std::runtime_error ("I2PControl local sockets are not supported by this build");
-#endif
+		// Defer binding to Start. A failed TLS setup or construction
+		// without a subsequent Start must leave no endpoint behind.
 
 		// certificate / keys
 		std::string i2pcp_crt;
@@ -253,7 +211,7 @@ namespace client
 		// deprecated Asio option bits; it applies to both TCP and local
 		// listeners.
 		if (SSL_CTX_set_min_proto_version (m_SSLContext.native_handle (), TLS1_2_VERSION) != 1)
-			LogPrint (eLogWarning, "I2PControl: Unable to set the TLS 1.2 minimum version");
+			throw std::runtime_error ("I2PControl cannot set the TLS 1.2 minimum version");
 		boost::system::error_code ec;
 		m_SSLContext.use_certificate_file (i2pcp_crt, boost::asio::ssl::context::pem, ec);
 		if (!ec) m_SSLContext.use_private_key_file (i2pcp_key, boost::asio::ssl::context::pem, ec);
@@ -314,168 +272,113 @@ namespace client
 		Stop ();
 	}
 
+	void I2PControlService::OpenListener ()
+	{
+		if (m_Port)
+		{
+			const auto address = boost::asio::ip::make_address (m_Address);
+			if (!I2PControlAllowsDefaultPassword (true, address.is_loopback (), false, m_DefaultPassword))
+				throw std::invalid_argument ("I2PControl refuses a non-loopback listener with the default password");
+			m_Acceptor = std::make_unique<boost::asio::ip::tcp::acceptor> (m_Service,
+				boost::asio::ip::tcp::endpoint (address, static_cast<unsigned short> (m_Port)));
+			return;
+		}
+#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+		if (!I2PControlAllowsDefaultPassword (false, false, I2P_CONTROL_LOCAL_PEER_AUTH, m_DefaultPassword))
+			throw std::invalid_argument ("I2PControl requires local peer credentials or a non-default password");
+#if !defined(_WIN32)
+		m_LocalListener = std::make_unique<localcontrol::Listener> (m_Service, m_Address);
+#else
+		// Never delete a configured path to force a bind on a platform
+		// without the Unix inode ownership and stale-listener checks.
+		m_LocalAcceptor = std::make_unique<boost::asio::local::stream_protocol::acceptor> (
+			m_Service, boost::asio::local::stream_protocol::endpoint (m_Address));
+#endif
+#else
+		throw std::runtime_error ("I2PControl local sockets are not supported by this build");
+#endif
+	}
+
 	void I2PControlService::Start ()
 	{
+		// The daemon serializes lifecycle calls. A handler can request a
+		// stop but cannot join its own worker or restart its execution context.
 		if (m_IsRunning.load (std::memory_order_acquire)) return;
-		// A Stop() issued by a control handler defers the join to the owner, so
-		// a restart must reclaim that thread object before replacing it:
-		// destroying a joinable std::thread terminates the process. Joining the
-		// calling thread itself is impossible, so that re-entrant restart is
-		// refused instead of deadlocking. Keep m_IsRunning false while the old
-		// worker exits and its queued cancellation handlers are drained.
-		if (m_Thread)
+		if (m_Service.get_executor ().running_in_this_thread ())
 		{
-			if (!m_Thread->joinable ())
-				m_Thread = nullptr;
-			else if (m_Service.get_executor ().running_in_this_thread ())
-			{
-				LogPrint (eLogError, "I2PControl: Refusing to restart from the control thread");
-				return;
-			}
-			else
-			{
-				m_Service.stop ();
-				m_Thread->join ();
-				m_Thread = nullptr;
-				m_Service.restart ();
-				while (m_Service.poll () > 0)
-				{
-				}
-				m_Service.stop ();
-			}
+			LogPrint (eLogError, "I2PControl: Refusing to restart from the control thread");
+			return;
 		}
-		bool expected = false;
-		if (!m_IsRunning.compare_exchange_strong (expected, true, std::memory_order_acq_rel)) return;
-		// Stop() leaves the io_context stopped; a restart must restart it
-		// before registering the accept operation.
+		if (m_Thread) Stop ();
+		OpenListener ();
 		m_Service.restart ();
-		Accept ();
-		m_Thread = std::make_unique<std::thread> (std::bind (&I2PControlService::Run, this));
+		m_IsRunning.store (true, std::memory_order_release);
+		try
+		{
+			Accept ();
+			m_Thread = std::make_unique<std::thread> (&I2PControlService::Run, this);
+		}
+		catch (...)
+		{
+			Stop ();
+			throw;
+		}
+	}
+
+	void I2PControlService::RetireConnections ()
+	{
+		// Closing listeners cancels pending accepts. Reopen with a fresh
+		// path check on every Start, including after a handler-initiated stop.
+		m_Acceptor.reset ();
+#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS) && !defined(_WIN32)
+		m_LocalListener.reset ();
+#elif defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+		m_LocalAcceptor.reset ();
+#endif
+		// Move callback ownership out from under the registry mutex.
+		// A close may immediately destroy a lease and reacquire that lock.
+		std::map<uint64_t, ConnectionRegistry::Entry> retired;
+		{
+			std::lock_guard lock (m_Connections->mutex);
+			retired.swap (m_Connections->entries);
+		}
+		for (const auto & [id, entry] : retired)
+		{
+			(void)id;
+			entry.close ();
+			if (auto timer = entry.deadline.lock ()) timer->cancel ();
+		}
+		m_ShutdownTimer.cancel ();
+		m_Tokens.clear ();
 	}
 
 	void I2PControlService::Stop ()
 	{
-		// A shutdown request can originate in a control handler, i.e. on the
-		// io_context thread itself, where joining would self-deadlock. The thread
-		// object is nevertheless kept: the owner's Stop() (normal shutdown) or
-		// the destructor completes the join. Detaching it instead would let this
-		// object be destroyed while the detached thread still reads m_IsRunning
-		// and executes handlers that capture this.
 		const bool onServiceThread = m_Service.get_executor ().running_in_this_thread ();
 		const bool wasRunning = m_IsRunning.exchange (false, std::memory_order_acq_rel);
+		if (!wasRunning && (onServiceThread || !m_Thread)) return;
+		m_Service.stop ();
 		if (onServiceThread)
 		{
-			if (!wasRunning) return;
-			m_Service.stop ();
-			// The current handler is still on the stack. Stop accepting and
-			// retire open sockets on this thread; the queued cancellation
-			// handlers are drained by the owner's next Stop() or Start().
-			if (m_Acceptor) m_Acceptor->cancel ();
-#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
-			if (m_LocalAcceptor)
-			{
-				auto path = m_LocalAcceptor->local_endpoint ().path ();
-				m_LocalAcceptor->cancel ();
-#if !defined(_WIN32)
-				RemoveLocalControlSocket (path);
-#else
-				std::remove (path.c_str ());
-#endif
-			}
-#endif
-			std::vector<std::function<void ()>> closeConnections;
-			std::vector<std::shared_ptr<boost::asio::steady_timer>> deadlines;
-			{
-				std::lock_guard lock (m_Connections->mutex);
-				for (const auto & [id, close] : m_Connections->close)
-				{
-					(void)id;
-					closeConnections.push_back (close);
-				}
-				for (const auto & [id, deadline] : m_Connections->deadlines)
-				{
-					(void)id;
-					if (auto timer = deadline.lock ()) deadlines.push_back (timer);
-				}
-			}
-			for (const auto & deadline : deadlines) deadline->cancel ();
-			for (const auto & close : closeConnections) close ();
-			m_ShutdownTimer.cancel ();
+			RetireConnections ();
 			return;
 		}
-
-		// External callers must stop the context and join the worker before
-		// closing Asio objects, restarting the context or running handlers on
-		// this thread. Asio forbids restart()/run() while another run() is in
-		// flight, and a close racing a handler can invalidate shared state.
-		const bool hadThread = m_Thread != nullptr;
-		m_Service.stop ();
+		// An external owner stops the context and joins before touching
+		// its Asio objects. Never detach handlers that capture this.
 		if (m_Thread)
 		{
 			if (m_Thread->joinable ()) m_Thread->join ();
 			m_Thread.reset ();
 		}
-		if (!wasRunning && !hadThread) return;
-
-		if (m_Acceptor) m_Acceptor->cancel ();
-#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
-		if (m_LocalAcceptor)
-		{
-			auto path = m_LocalAcceptor->local_endpoint ().path ();
-			m_LocalAcceptor->cancel ();
-#if !defined(_WIN32)
-			RemoveLocalControlSocket (path);
-#else
-			std::remove (path.c_str ());
-#endif
-		}
-#endif
-		std::vector<std::function<void ()>> closeConnections;
-		std::vector<std::shared_ptr<boost::asio::steady_timer>> deadlines;
-		{
-			std::lock_guard lock (m_Connections->mutex);
-			for (const auto & [id, close] : m_Connections->close)
-			{
-				(void)id;
-				closeConnections.push_back (close);
-			}
-			for (const auto & [id, deadline] : m_Connections->deadlines)
-			{
-				(void)id;
-				if (auto timer = deadline.lock ()) deadlines.push_back (timer);
-			}
-		}
-		for (const auto & deadline : deadlines) deadline->cancel ();
-		for (const auto & close : closeConnections) close ();
-		m_ShutdownTimer.cancel ();
-
-		// With the old worker joined, drain already-queued cancellation
-		// handlers on this thread. No accept is rearmed because m_IsRunning is
-		// false. The context remains stopped for a later Start() to restart.
+		RetireConnections ();
+		// The old worker is gone and m_IsRunning is false. Drain its
+		// cancellation handlers before exposing another generation.
 		m_Service.restart ();
 		while (m_Service.poll () > 0)
 		{
 		}
 		m_Service.stop ();
 	}
-
-#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS) && !defined(_WIN32)
-	void I2PControlService::RemoveLocalControlSocket (const std::string & path)
-	{
-		if (!m_LocalSocketIdentity) return;
-		localcontrol::SocketIdentity identity;
-		identity.device = m_LocalSocketDevice;
-		identity.inode = m_LocalSocketInode;
-		identity.valid = true;
-		if (!localcontrol::RemoveSocketPath (path, identity))
-		{
-			// The path was replaced after bind(); it is not ours to delete.
-			LogPrint (eLogDebug, "I2PControl: Leaving a replaced local socket path ", path);
-			return;
-		}
-		m_LocalSocketIdentity = false;
-	}
-#endif
 
 	void I2PControlService::Run ()
 	{
@@ -505,11 +408,16 @@ namespace client
 				[this, newSocket] (const boost::system::error_code & ecode) { HandleAccepted (ecode, newSocket); });
 		}
 #if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
-		else if (m_LocalAcceptor)
+		else
 		{
 			auto newSocket = std::make_shared<boost::asio::ssl::stream<boost::asio::local::stream_protocol::socket>> (
 				m_Service, m_SSLContext);
-			m_LocalAcceptor->async_accept (newSocket->lowest_layer (),
+#if !defined(_WIN32)
+			auto & acceptor = m_LocalListener->Acceptor ();
+#else
+			auto & acceptor = *m_LocalAcceptor;
+#endif
+			acceptor.async_accept (newSocket->next_layer (),
 				[this, newSocket] (const boost::system::error_code & ecode) { HandleAccepted (ecode, newSocket); });
 		}
 #endif
@@ -531,7 +439,9 @@ namespace client
 		// The TCP path keeps its existing behaviour (the password and the
 		// listener's loopback restriction are its gates). A local stream peer
 		// must additionally belong to this user.
-		if (!AcceptLocalControlPeer (newSocket->lowest_layer ()))
+		// next_layer is the concrete stream socket. lowest_layer can
+		// instead be a basic_socket, losing the stream overload.
+		if (!AcceptLocalControlPeer (newSocket->next_layer ()))
 		{
 			LogPrint (eLogWarning, "I2PControl: Rejected a local connection from another user");
 			boost::system::error_code ignored;
@@ -545,50 +455,34 @@ namespace client
 			newSocket->lowest_layer ().close (ignored);
 			return;
 		}
-		if (m_Connections->active.fetch_add (1, std::memory_order_acq_rel) >= I2P_CONTROL_MAX_CONNECTIONS)
+		auto deadline = std::make_shared<boost::asio::steady_timer> (m_Service);
+		auto connection = std::make_shared<ConnectionLease> (m_Connections);
 		{
-			m_Connections->active.fetch_sub (1, std::memory_order_acq_rel);
+			std::lock_guard lock (m_Connections->mutex);
+			if (m_IsRunning.load (std::memory_order_acquire)
+				&& m_Connections->entries.size () < I2P_CONTROL_MAX_CONNECTIONS
+				&& m_Connections->nextID != UINT64_MAX)
+			{
+				const auto id = ++m_Connections->nextID;
+				const auto inserted = m_Connections->entries.emplace (id, ConnectionRegistry::Entry {
+					[weak = std::weak_ptr<ssl_socket> (newSocket)]
+					{
+						if (auto socket = weak.lock ())
+						{
+							boost::system::error_code ignored;
+							socket->lowest_layer ().close (ignored);
+						}
+					},
+					deadline });
+				if (inserted.second) connection->id = id;
+			}
+		}
+		if (!connection->id)
+		{
 			boost::system::error_code ignored;
 			newSocket->lowest_layer ().close (ignored);
-			LogPrint (eLogWarning, "I2PControl: Active connection limit reached");
+			LogPrint (eLogWarning, "I2PControl: Connection admission unavailable");
 			return;
-		}
-		uint64_t connectionID = 0;
-		{
-			std::lock_guard lock (m_Connections->mutex);
-			if (!m_IsRunning.load (std::memory_order_acquire))
-			{
-				m_Connections->active.fetch_sub (1, std::memory_order_acq_rel);
-				boost::system::error_code ignored;
-				newSocket->lowest_layer ().close (ignored);
-				return;
-			}
-			connectionID = ++m_Connections->nextID;
-			m_Connections->close.emplace (connectionID,
-				[weak = std::weak_ptr<ssl_socket> (newSocket)]
-				{
-					if (auto socket = weak.lock ())
-					{
-						boost::system::error_code ignored;
-						socket->lowest_layer ().close (ignored);
-					}
-				});
-		}
-		auto connection = std::shared_ptr<void> (new int (0),
-			[registry = m_Connections, connectionID] (void * value)
-			{
-				delete static_cast<int *> (value);
-				{
-					std::lock_guard lock (registry->mutex);
-					registry->close.erase (connectionID);
-					registry->deadlines.erase (connectionID);
-				}
-				registry->active.fetch_sub (1, std::memory_order_acq_rel);
-			});
-		auto deadline = std::make_shared<boost::asio::steady_timer> (m_Service);
-		{
-			std::lock_guard lock (m_Connections->mutex);
-			m_Connections->deadlines[connectionID] = deadline;
 		}
 		// The same handler serves TCP and local stream sockets;
 		// remote_endpoint() throwing on a disconnected peer must not skip the

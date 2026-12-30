@@ -24,6 +24,8 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <iostream>
 #include "Random.h"
 #include <errno.h>
 #include <signal.h>
@@ -44,8 +46,6 @@
 #include <fstream>
 #include <vector>
 #include <cerrno>
-#include <cstring>
-#include <cstdlib>
 #include <limits.h>
 #include <map>
 #include <syslog.h>
@@ -531,6 +531,12 @@ namespace util
 		}
 		if (pidfile != "")
 		{
+			if (pidfile.find ('\0') != pidfile.npos)
+			{
+				LogPrint (eLogError, "Daemon: Invalid pid file path");
+				std::cerr << "i2pd: Invalid pid file path" << std::endl;
+				return false;
+			}
 			int flags = O_RDWR | O_CREAT | O_CLOEXEC | O_NONBLOCK | O_NOCTTY;
 #ifdef O_NOFOLLOW
 			// Do not follow a symlink planted in a writable directory.
@@ -539,8 +545,9 @@ namespace util
 			pidFile.Reset (open (pidfile.c_str (), flags, 0600));
 			if (!pidFile.IsValid ())
 			{
-				LogPrint (eLogError, "Daemon: Could not create pid file ", pidfile, ": ", strerror (errno));
-				std::cerr << "i2pd: Could not create pid file " << pidfile << ": " << strerror (errno) << std::endl;
+				const auto error = errno;
+				LogPrint (eLogError, "Daemon: Could not create pid file: ", strerror (error));
+				std::cerr << "i2pd: Could not create pid file: " << strerror (error) << std::endl;
 				return false;
 			}
 
@@ -566,8 +573,9 @@ namespace util
 			if (fcntl (pidFile.Get (), F_SETLK, &fl) != 0)
 #endif
 			{
-				LogPrint (eLogError, "Daemon: Could not lock pid file ", pidfile, ": ", strerror (errno));
-				std::cerr << "i2pd: Could not lock pid file " << pidfile << ": " << strerror (errno) << std::endl;
+				const auto error = errno;
+				LogPrint (eLogError, "Daemon: Could not lock pid file: ", strerror (error));
+				std::cerr << "i2pd: Could not lock pid file: " << strerror (error) << std::endl;
 				// Another instance owns the file, so do not unlink it.
 				return false;
 			}
@@ -584,8 +592,8 @@ namespace util
 			int pidLen = snprintf (pid, sizeof (pid), "%d\n", getpid ());
 			if (pidLen <= 0 || pidLen >= (int)sizeof (pid) || ftruncate (pidFile.Get (), 0) != 0)
 			{
-				LogPrint (eLogCritical, "Daemon: Could not write pidfile ", pidfile, ": ", strerror (errno));
-				std::cerr << "i2pd: Could not write pidfile " << pidfile << ": " << strerror (errno) << std::endl;
+				LogPrint (eLogCritical, "Daemon: Could not initialize pid file");
+				std::cerr << "i2pd: Could not initialize pid file" << std::endl;
 				return abortStart ();
 			}
 			size_t written = 0;
@@ -598,8 +606,8 @@ namespace util
 			}
 			if (written != (size_t)pidLen)
 			{
-				LogPrint (eLogCritical, "Daemon: Could not write pidfile ", pidfile, ": ", strerror (errno));
-				std::cerr << "i2pd: Could not write pidfile " << pidfile << ": " << strerror (errno) << std::endl;
+				LogPrint (eLogCritical, "Daemon: Could not write pid file");
+				std::cerr << "i2pd: Could not write pid file" << std::endl;
 				return abortStart ();
 			}
 		}

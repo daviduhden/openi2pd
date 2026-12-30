@@ -5,7 +5,7 @@
  * openi2pd: DaemonWin32.
  *
  * Implements the Win32 daemon hooks around the shared Daemon singleton:
- * locale and console code-page setup, service dispatch when running as
+ * startup locale selection, service dispatch when running as
  * a service, and GUI start, stop and message-loop handling when built
  * with WIN32_APP. It also applies the insomnia execution-state request
  * and hides standard handles when file logging is active.
@@ -14,9 +14,11 @@
 
 #include <chrono>
 #include <clocale>
+#include <memory>
 #include <thread>
 #include "Config.h"
 #include "Daemon.h"
+#include "Modern.h"
 #include "util.h"
 #include "Log.h"
 
@@ -33,31 +35,30 @@ namespace util
 {
 	bool DaemonWin32::init (int argc, char * argv[])
 	{
-		// The console code page is pinned before the shared init reads any
-		// configuration text; LC_TIME stays "C" so log timestamps are stable.
+		// Pin timestamps before shared initialization. The desktop
+		// uses UTF-16 and does not own the caller's console encoding.
 		setlocale (LC_CTYPE, "");
-		SetConsoleCP (1251);
-		SetConsoleOutputCP (1251);
 		setlocale (LC_TIME, "C");
-
-		i2p::log::SetThrowFunction ([] (const std::string & s)
-			{ MessageBox (0, TEXT (s.c_str ()), TEXT ("openi2pd"), MB_ICONERROR | MB_TASKMODAL | MB_OK); });
 
 		if (!Daemon_Singleton::init (argc, argv)) return false;
 
-		// Service mode hands the process to the SCM dispatcher, which blocks
-		// until the service stops; reporting success here would let main()
-		// call start() on a router the service already owns.
+		// The dispatcher owns this entire lifetime. Distinguish a
+		// normal service exit from both startup failure and GUI mode.
 		if (isDaemon)
 		{
+			// A refused dispatcher or handler registration can leave
+			// init's storage workers alive without entering ServiceMain.
+			auto rollback = i2p::modern::ScopeExit ([this] () noexcept { RollbackStartup (); });
 			LogPrint (eLogDebug, "Daemon: running as service");
-			I2PService service ((PSTR)SERVICE_NAME);
+			const auto service = std::make_shared<I2PService> (SERVICE_NAME);
 			if (!I2PService::Run (service))
 			{
-				LogPrint (eLogCritical, "Daemon: Service failed to run w/err 0x%08lx\n", GetLastError ());
+				const auto error = GetLastError ();
+				LogPrint (eLogCritical, "Daemon: service dispatcher failed, code ", error);
 				return false;
 			}
-			return false;
+			rollback.dismiss ();
+			m_ServiceCompleted = true;
 		}
 
 		return true;
@@ -65,25 +66,25 @@ namespace util
 
 	bool DaemonWin32::start ()
 	{
-		setlocale (LC_CTYPE, "");
-		SetConsoleCP (1251);
-		SetConsoleOutputCP (1251);
-		setlocale (LC_TIME, "C");
-#ifdef WIN32_APP
-		// The tray/window is created before the router starts; a failure here
-		// aborts the start instead of running a GUI build without its shell.
-		if (!i2p::win32::StartWin32App (isDaemon)) return false;
-#endif
-		if (!Daemon_Singleton::start ())
+		// In service mode ServiceMain owns rollback and the status
+		// transition. The desktop has no other caller on failed startup.
+		auto rollback = i2p::modern::ScopeExit ([this] () noexcept
 		{
+			if (!isDaemon) RollbackStartup ();
+		});
 #ifdef WIN32_APP
-			i2p::win32::StopWin32App ();
+		// The SCM dispatches controls without a desktop message loop.
+		if (!isDaemon && !i2p::win32::StartWin32App ()) return false;
+		// A diagnostic callback can run on a worker thread. Post a
+		// fixed event without forwarding any diagnostic bytes.
+		if (!isDaemon)
+			i2p::log::SetThrowFunction ([] (const std::string &) { i2p::win32::NotifyRouterError (); });
 #endif
-			return false;
-		}
+		if (!Daemon_Singleton::start ()) return false;
 		if (i2p::log::Logger ().GetLogType () == eLogFile)
 		{
-			// TODO: find out where this garbage to console comes from
+			// The file sink is active. Do not duplicate its output on
+			// handles inherited from the launcher.
 			SetStdHandle (STD_OUTPUT_HANDLE, INVALID_HANDLE_VALUE);
 			SetStdHandle (STD_ERROR_HANDLE, INVALID_HANDLE_VALUE);
 		}
@@ -92,23 +93,40 @@ namespace util
 		// Execution-state request, not a security control: it may be ignored
 		// by the OS or overridden by a later power policy.
 		if (insomnia) SetThreadExecutionState (ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
+		rollback.dismiss ();
 		return true;
+	}
+
+	void DaemonWin32::RollbackStartup () noexcept
+	{
+		try
+		{
+			stop ();
+		}
+		catch (...)
+		{
+			// The caller is already returning a startup failure.
+			LogPrint (eLogCritical, "Daemon: Windows startup cleanup failed");
+		}
 	}
 
 	bool DaemonWin32::stop ()
 	{
+		return m_Shutdown.Stop ([this]
+		{
+			RequestImmediateShutdown ();
 #ifdef WIN32_APP
-		// The GUI window is stopped before the ordered daemon teardown so no
-		// timer or menu action can touch a router that is closing.
-		i2p::win32::StopWin32App ();
+			// Release the window and its apartment before the router.
+			if (!isDaemon) i2p::win32::StopWin32App ();
 #endif
-		return Daemon_Singleton::stop ();
+			return Daemon_Singleton::stop ();
+		});
 	}
 
 	void DaemonWin32::run ()
 	{
 #ifdef WIN32_APP
-		i2p::win32::RunWin32App ();
+		m_MessageLoopFailed = i2p::win32::RunWin32App () != 0;
 #else
 		// Console/service builds have no message loop to own; wait in bounded
 		// slices so a requested shutdown is observed promptly.

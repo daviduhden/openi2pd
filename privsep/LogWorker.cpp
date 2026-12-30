@@ -7,20 +7,20 @@
  * Implements LogSink configuration and reattachment plus the log
  * worker: the sink sends configuration (optionally with a pre-opened
  * descriptor) and records, while the worker applies its role sandbox,
- * redacts secrets, sanitises records and writes to one O_NOFOLLOW file
- * or syslog. On Linux the role sandbox also confines reads to that
- * configured file and optional /etc/localtime. Control characters are
- * neutralised so a record cannot forge extra physical log lines and
+ * redacts secrets, sanitizes records and writes to validated files
+ * or syslog. Linux file logging uses the validated descriptors and
+ * permits only optional /etc/localtime for new reads. Control characters are
+ * neutralized so a record cannot forge extra physical log lines and
  * the file sink stops appending at a fixed byte budget.
  */
 
 #include "LogWorker.h"
 #include <algorithm>
-#include <array>
 #ifndef _WIN32
 #include "Credentials.h"
 #include "Worker.h"
 #include "LinuxSandbox.h"
+#include "Modern.h"
 #include "OpenBSDSandbox.h"
 
 #include <cerrno>
@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <unistd.h>
@@ -39,227 +40,15 @@
 
 namespace i2p::privsep
 {
-namespace
-{
-	/*
-	 * Validate one UTF-8 sequence at @a pos and report its length plus
-	 * code point. Returns 0 for invalid input: a bad lead or continuation
-	 * byte, a truncated sequence, an overlong form, a surrogate or a value
-	 * above U+10FFFF. Never reads past the end of @a text.
-	 */
-	size_t DecodeUtf8 (std::string_view text, size_t pos, uint32_t & codePoint)
-	{
-		const auto lead = static_cast<unsigned char> (text[pos]);
-		if (lead < 0x80)
-		{
-			codePoint = lead;
-			return 1;
-		}
-		size_t length = 0;
-		uint32_t value = 0;
-		if ((lead & 0xe0) == 0xc0)
-		{
-			length = 2;
-			value = lead & 0x1f;
-		}
-		else if ((lead & 0xf0) == 0xe0)
-		{
-			length = 3;
-			value = lead & 0x0f;
-		}
-		else if ((lead & 0xf8) == 0xf0)
-		{
-			length = 4;
-			value = lead & 0x07;
-		}
-		else
-		{
-			return 0;
-		}
-		if (pos + length > text.size ()) return 0;
-		for (size_t index = 1; index < length; ++index)
-		{
-			const auto byte = static_cast<unsigned char> (text[pos + index]);
-			if ((byte & 0xc0) != 0x80) return 0;
-			value = (value << 6) | (byte & 0x3f);
-		}
-		static constexpr uint32_t MINIMUM[5] = { 0, 0, 0x80, 0x800, 0x10000 };
-		if (value < MINIMUM[length] || value > 0x10ffff) return 0;
-		if (value >= 0xd800 && value <= 0xdfff) return 0;
-		codePoint = value;
-		return length;
-	}
-
-	/*
-	 * Code points that must not reach a file, syslog or a terminal
-	 * verbatim. Tab is the only C0 control kept; C1 contains the
-	 * single-byte CSI (0x9B) that some terminals still honour inside an
-	 * otherwise UTF-8 stream.
-	 */
-	bool IsUnsafeLogCodePoint (uint32_t codePoint)
-	{
-		if (codePoint == '\t') return false;
-		if (codePoint < 0x20) return true;
-		if (codePoint == 0x7f) return true;
-		return codePoint >= 0x80 && codePoint <= 0x9f;
-	}
-}
-
 std::string SanitizeLogText (std::string_view text)
 {
-	// The marker is inside the bound so one sanitised fragment never
-	// exceeds MAX_TEXT_SIZE and a truncated record is visibly truncated.
-	const std::string_view marker = LOG_TRUNCATION_MARKER;
-	const size_t payloadBudget = MAX_TEXT_SIZE > marker.size () ? MAX_TEXT_SIZE - marker.size () : 0;
-	const std::string_view bounded = text.substr (0, std::min (text.size (), MAX_TEXT_SIZE));
-	bool truncated = bounded.size () < text.size ();
-	std::string line;
-	line.reserve (std::min (bounded.size (), payloadBudget));
-	size_t pos = 0;
-	while (pos < bounded.size ())
-	{
-		uint32_t codePoint = 0;
-		const size_t length = DecodeUtf8 (bounded, pos, codePoint);
-		if (length == 0)
-		{
-			// Invalid UTF-8, or a sequence cut by the text bound: emit one
-			// replacement byte and never a partial sequence.
-			if (line.size () + 1 > payloadBudget)
-			{
-				truncated = true;
-				break;
-			}
-			line.push_back ('?');
-			++pos;
-			continue;
-		}
-		if (IsUnsafeLogCodePoint (codePoint))
-		{
-			if (line.size () + 1 > payloadBudget)
-			{
-				truncated = true;
-				break;
-			}
-			line.push_back (' ');
-		}
-		else
-		{
-			if (line.size () + length > payloadBudget)
-			{
-				truncated = true;
-				break;
-			}
-			line.append (bounded.substr (pos, length));
-		}
-		pos += length;
-	}
-	if (truncated) line.append (marker);
-	return line;
-}
-
-namespace
-{
-	char LowerAscii (char ch)
-	{
-		return ch >= 'A' && ch <= 'Z' ? static_cast<char> (ch - 'A' + 'a') : ch;
-	}
-
-	bool EqualsAsciiIgnoreCase (std::string_view text, std::string_view needle)
-	{
-		if (text.size () != needle.size ()) return false;
-		for (size_t index = 0; index < needle.size (); ++index)
-		{
-			if (LowerAscii (text[index]) != LowerAscii (needle[index])) return false;
-		}
-		return true;
-	}
-
-	/*
-	 * A key must start a token: the preceding byte must not be
-	 * alphanumeric. */
-	bool IsKeyBoundary (std::string_view text, size_t pos)
-	{
-		if (pos == 0) return true;
-		const auto previous = static_cast<unsigned char> (text[pos - 1]);
-		const bool alphanumeric = (previous >= '0' && previous <= '9') || (previous >= 'a' && previous <= 'z')
-			|| (previous >= 'A' && previous <= 'Z');
-		return !alphanumeric;
-	}
-
-	bool IsValueTerminator (char ch)
-	{
-		return ch == ' ' || ch == '\t' || ch == ',' || ch == ';' || ch == '}' || ch == ']' || ch == ')';
-	}
-
-	/*
-	 * A quoted value ends after its closing quote; an unquoted one at a
-	 * separator. */
-	size_t FindValueEnd (std::string_view text, size_t start)
-	{
-		if (start >= text.size ()) return start;
-		const char quote = text[start];
-		if (quote == '"' || quote == '\'')
-		{
-			for (size_t index = start + 1; index < text.size (); ++index)
-			{
-				if (text[index] == quote) return index + 1;
-			}
-			return text.size ();
-		}
-		size_t index = start;
-		while (index < text.size () && !IsValueTerminator (text[index])) ++index;
-		return index;
-	}
+	return i2p::log::text::Flatten (text, MAX_TEXT_SIZE, true, LOG_TRUNCATION_MARKER);
 }
 
 std::string RedactLogSecrets (std::string_view text)
 {
-	// The whole sensitive-name set is compiled in: no configuration file,
-	// no network input and no operator can change what counts as a secret
-	// name.
-	static constexpr std::array<std::string_view, 6> SENSITIVE_KEYS { "privatekey", "private key", "passphrase",
-		"password", "secret", "token" };
-	std::string out;
-	out.reserve (text.size ());
-	size_t redactions = 0;
-	size_t pos = 0;
-	while (pos < text.size ())
-	{
-		if (redactions < MAX_LOG_REDACTIONS && IsKeyBoundary (text, pos))
-		{
-			bool matched = false;
-			size_t valueStart = 0;
-			for (const auto key : SENSITIVE_KEYS)
-			{
-				if (text.size () - pos < key.size ()) continue;
-				if (!EqualsAsciiIgnoreCase (text.substr (pos, key.size ()), key)) continue;
-				size_t cursor = pos + key.size ();
-				while (cursor < text.size () && (text[cursor] == ' ' || text[cursor] == '\t')) ++cursor;
-				if (cursor >= text.size () || (text[cursor] != '=' && text[cursor] != ':')) continue;
-				++cursor;
-				while (cursor < text.size () && (text[cursor] == ' ' || text[cursor] == '\t')) ++cursor;
-				valueStart = cursor;
-				matched = true;
-				break;
-			}
-			if (matched)
-			{
-				out.append (text.substr (pos, valueStart - pos));
-				out.append (LOG_REDACTED_VALUE);
-				pos = FindValueEnd (text, valueStart);
-				++redactions;
-				if (redactions == MAX_LOG_REDACTIONS && pos < text.size ())
-				{
-					// Never copy an unexamined tail into a record.
-					out.append (LOG_TRUNCATION_MARKER);
-					break;
-				}
-				continue;
-			}
-		}
-		out.push_back (text[pos++]);
-	}
-	return out;
+	static_assert (MAX_TEXT_SIZE == i2p::log::text::MaxInput);
+	return i2p::log::text::Redact (text, MAX_LOG_REDACTIONS);
 }
 
 #ifndef _WIN32
@@ -273,9 +62,54 @@ namespace
 		bool configured = false;
 	};
 
-	bool IsLevel (uint8_t level)
+	// A tag is also a syslog prefix. Reject unsafe prefixes at both
+	// ends, before sending a configuration or opening either file.
+	bool SafeLogTag (std::string_view tag)
 	{
-		return level <= 5; // eLogNone..eLogDebug
+		return tag.size () <= MAX_TEXT_SIZE
+			&& i2p::log::text::Flatten (RedactLogSecrets (tag), MAX_TEXT_SIZE, false) == tag;
+	}
+
+	// O_NOFOLLOW protects only the final component of one operation.
+	// Walk each directory before creating or comparing the named file.
+	template <typename Action> int WithLogLeaf (std::string_view path, Action action)
+	{
+		const std::filesystem::path target (path);
+		const auto leaf = target.filename ();
+		if (leaf.empty () || leaf == "." || leaf == ".." || path.find ('\0') != path.npos)
+		{
+			errno = EINVAL;
+			return -1;
+		}
+		constexpr int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+		int parent = ::open (target.is_absolute () ? "/" : ".", flags);
+		if (parent < 0) return -1;
+		auto cleanup = i2p::modern::ScopeExit ([&]
+		{
+			const int saved = errno;
+			::close (parent);
+			errno = saved;
+		});
+		for (const auto & component : target.parent_path ().relative_path ())
+		{
+			if (component.empty () || component == ".") continue;
+			if (component == "..")
+			{
+				errno = EINVAL;
+				return -1;
+			}
+			const int next = ::openat (parent, component.c_str (), flags);
+			if (next < 0) return -1;
+			::close (parent);
+			parent = next;
+		}
+		return action (parent, leaf.c_str ());
+	}
+
+	bool IsAppendOnly (int fd)
+	{
+		const int flags = ::fcntl (fd, F_GETFL);
+		return flags >= 0 && (flags & O_ACCMODE) == O_WRONLY && (flags & O_APPEND);
 	}
 
 	/*
@@ -288,28 +122,33 @@ namespace
 	 */
 	i2p::expected<void, std::string> ValidateLogDescriptorIdentity (int fd, const std::string & path)
 	{
+		// fdopen("a") can enable append on a shared open file description.
+		// Require the intended access before changing mode or attaching it.
+		if (!IsAppendOnly (fd)) return i2p::unexpected ("log descriptor must be write-only with append enabled");
 		struct stat descriptor { };
 		struct stat named { };
 		if (::fstat (fd, &descriptor) != 0)
 			return i2p::unexpected ("fstat log descriptor: " + std::string (strerror (errno)));
-		if (::lstat (path.c_str (), &named) != 0)
+		if (WithLogLeaf (path, [&] (int directory, const char * leaf)
+			{ return ::fstatat (directory, leaf, &named, AT_SYMLINK_NOFOLLOW); }) != 0)
 			return i2p::unexpected ("stat configured log path: " + std::string (strerror (errno)));
-		if (!S_ISREG (named.st_mode)) return i2p::unexpected ("configured log path is not a regular file");
+		if (!S_ISREG (named.st_mode) || !S_ISREG (descriptor.st_mode))
+			return i2p::unexpected ("configured log path is not a regular file");
 		if (descriptor.st_dev != named.st_dev || descriptor.st_ino != named.st_ino)
 			return i2p::unexpected ("pre-opened descriptor is not the configured log file");
-		if (descriptor.st_uid != ::geteuid () || descriptor.st_nlink != 1)
+		if (descriptor.st_uid != ::geteuid () || descriptor.st_nlink != 1
+			|| named.st_uid != descriptor.st_uid || named.st_nlink != 1)
 			return i2p::unexpected ("pre-opened log descriptor has an unexpected owner or link count");
 		return { };
 	}
 
 	int OpenLogFile (std::string_view path)
 	{
-		std::string copy (path);
-		int flags = O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NONBLOCK;
-#ifdef O_NOFOLLOW
-		flags |= O_NOFOLLOW;
-#endif
-		return open (copy.c_str (), flags, 0600);
+		return WithLogLeaf (path, [] (int directory, const char * leaf)
+		{
+			constexpr int flags = O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW | O_NOCTTY;
+			return ::openat (directory, leaf, flags, 0600);
+		});
 	}
 
 #ifdef __OpenBSD__
@@ -337,10 +176,11 @@ namespace
 	bool ApplyIsolation (const LogConfig & config, bool preopenedFile)
 	{
 #if defined(__linux__)
-		LinuxSandboxProfile profile = GetLinuxSandboxProfile (WorkerClass::Log);
-		// /etc/localtime is optional (localtime_r
-		// falls back when absent); every other read
-		// outside the log file is denied.
+		if (!config.syslog && !preopenedFile) return false;
+		// Both file descriptors are ready before Landlock. Writing them
+		// requires no new pathname access, even when rotating. Never reopen
+		// a replaceable log path to grant a filesystem rule.
+		auto profile = GetLinuxSandboxProfile (config.syslog ? WorkerClass::Log : WorkerClass::FileLog);
 		struct stat localtimeStatus { };
 		if (::stat ("/etc/localtime", &localtimeStatus) == 0)
 		{
@@ -355,20 +195,6 @@ namespace
 		{
 			std::cerr << "privsep log: cannot inspect /etc/localtime: " << strerror (errno) << std::endl;
 			return false;
-		}
-		if (!config.syslog && !config.path.empty () && config.path.front () == '/')
-		{
-			// The worker owns exactly one log file.
-			// The path was opened before this call
-			// (pre-opened or legacy mode), so Landlock
-			// can restrict reads and writes to that
-			// file rather than its whole parent
-			// directory. The configured path is
-			// required: a missing or replaced file
-			// fails the sandbox closed.
-			profile.allowPersistentWrites = true;
-			profile.writablePaths = { config.path };
-			profile.readablePaths.push_back (config.path);
 		}
 		// Read confinement is part of the log role
 		// policy; a kernel or build without usable
@@ -389,7 +215,7 @@ namespace
 
 	/*
 	 * The single text pipeline: redact first (it can grow the text) and
-	 * sanitise last, so the fragment written to the sink is bounded and
+	 * sanitize last, so the fragment written to the sink is bounded and
 	 * never ends inside a multi-byte sequence.
 	 */
 	std::string PrepareRecordText (std::string_view text)
@@ -399,31 +225,31 @@ namespace
 
 	/// Render one sink line. The level is clamped to the documented table
 	/// so an out-of-range transport value can never index past it, and the
-	/// text runs through the single redaction/sanitisation pipeline, which
+	/// text runs through the single redaction/sanitization pipeline, which
 	/// is what keeps a terminal escape or a secret operand out of the file
 	/// and syslog sinks.
 	std::string FormatRecord (uint8_t level, std::time_t timestamp, std::string_view text)
 	{
 		static constexpr const char * levels[] = { "none", "critical", "error", "warn", "info", "debug" };
 		std::tm tm { };
-		char date[32] = "??:??:??";
-		if (localtime_r (&timestamp, &tm)) strftime (date, sizeof (date), "%Y-%m-%d %H:%M:%S", &tm);
-		std::string line = date;
+		char date[32] { };
+		std::string line = localtime_r (&timestamp, &tm) && strftime (date, sizeof (date), "%Y-%m-%d %H:%M:%S", &tm)
+			? date : "??:??:??";
 		line += " [";
-		line += levels[level <= 5 ? level : 0];
+		line += levels[IsValidLogLevel (level) ? level : 0];
 		line += "] ";
 		line += PrepareRecordText (text);
 		return line;
 	}
 
-	/*
-	 * Bytes already in the attached sink, or 0 when it cannot be
-	 * measured. */
+	// A descriptor that lost its write authority counts as full.
 	uint64_t CurrentSinkSize (FILE * file)
 	{
 		struct stat info { };
 		const int fd = file ? fileno (file) : -1;
-		if (fd < 0 || fstat (fd, &info) != 0 || info.st_size < 0) return MAX_LOG_SINK_BYTES;
+		if (fd < 0 || !IsAppendOnly (fd) || fstat (fd, &info) != 0 || info.st_size < 0 || !S_ISREG (info.st_mode)
+			|| info.st_uid != geteuid () || info.st_nlink != 1 || (info.st_mode & 0077))
+			return MAX_LOG_SINK_BYTES;
 		return static_cast<uint64_t> (info.st_size);
 	}
 }
@@ -433,229 +259,212 @@ namespace
 /// answers in order, but a reattach may race a late reply), any other
 /// frame is a protocol fault, and the deadline is absolute across the
 /// whole wait rather than restarted per poll.
-i2p::expected<void, std::string> LogSink::WaitForPong (Channel & channel, uint32_t expected, int timeoutMs)
+i2p::expected<void, std::string> LogSink::WaitForPong (
+	Channel & channel, uint32_t expected, std::chrono::steady_clock::time_point deadline)
 {
-	auto deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (timeoutMs);
 	while (std::chrono::steady_clock::now () < deadline)
 	{
-		const auto remaining
-			= std::chrono::duration_cast<std::chrono::milliseconds> (deadline - std::chrono::steady_clock::now ())
-				  .count ();
-		if (remaining <= 0) break;
-		auto received = channel.Receive (static_cast<int> (std::max<int64_t> (remaining, 1)));
+		auto received = channel.ReceiveUntil (deadline);
 		if (!received) return i2p::unexpected (received.error ());
 		if (!*received) continue;
+		if (std::chrono::steady_clock::now () >= deadline) break;
 		const auto & message = **received;
-		if (message.type == MessageType::Pong && message.requestId == expected) return { };
-		if (message.type == MessageType::Pong) continue;
-		return i2p::unexpected ("unexpected response while waiting for log worker readiness");
+		if (message.type != MessageType::Pong || !message.payload.empty ())
+			return i2p::unexpected ("unexpected response while waiting for log worker readiness");
+		if (message.requestId == expected) return { };
 	}
 	return i2p::unexpected ("log worker did not acknowledge configuration");
 }
 
 i2p::expected<void, std::string> LogSink::ConfigureChannel (
-	Channel & channel, bool useSyslog, std::string_view path, std::string_view tag, int fd, bool rotate)
+	Channel & channel, bool useSyslog, std::string_view path, std::string_view tag, Setup setup)
 {
-	// The frame type follows the capability, not the call site: the
-	// registry declares ConfigureLogFd as RequiredFile, so a frame of that
-	// type without a descriptor is refused by the worker's descriptor
-	// policy before the payload is parsed. A syslog sink and the
-	// supervisor proxy path have nothing to hand over and must use the
-	// descriptor-free ConfigureLog frame instead of failing the handshake.
-	const MessageType type = rotate ? MessageType::ConfigureRotatingLog
-									: (fd >= 0 ? MessageType::ConfigureLogFd : MessageType::ConfigureLog);
+	// Validate both fields before O_CREAT. A NUL in a string_view would
+	// otherwise create the prefix of a path rejected by the encoder.
 	auto encoded = EncodeLogConfig (useSyslog, path, tag);
 	if (!encoded)
 		return i2p::unexpected (std::string ("invalid log configuration: ") + std::string (encoded.error ().text));
-	const uint32_t configureId = ++m_NextRequest;
-	Message message { type, configureId, *encoded };
-	auto sent = fd >= 0 ? channel.SendWithFd (message, fd) : channel.Send (message);
-	if (!sent) return sent;
+	if (!SafeLogTag (tag)) return i2p::unexpected ("invalid log tag");
+	if (setup == Setup::RotatingProxy && !IsValidRotatingLog (useSyslog, path))
+		return i2p::unexpected ("invalid rotating log destination");
+	const bool passFile = setup == Setup::Direct && !useSyslog;
+	const MessageType type = setup == Setup::RotatingProxy ? MessageType::ConfigureRotatingLog
+										: (passFile ? MessageType::ConfigureLogFd : MessageType::ConfigureLog);
+	// Only a fresh channel may restart the request sequence. A failed
+	// candidate must not consume IDs from a still active channel.
+	const uint32_t configureId = m_NextRequest > UINT32_MAX - 2 ? 1 : m_NextRequest + 1;
+	Message message { type, configureId, std::move (*encoded) };
+	const auto deadline = std::chrono::steady_clock::now () + LOG_CONFIGURATION_TIMEOUT;
+	if (passFile)
+	{
+		const int fd = OpenLogFile (path);
+		if (fd < 0) return i2p::unexpected (std::string ("open log file: ") + strerror (errno));
+		auto cleanup = i2p::modern::ScopeExit ([fd] { ::close (fd); });
+		// Transfer only an ordinary single-link file. The receiving
+		// worker checks ownership against its own effective user.
+		struct stat info { };
+		if (::fstat (fd, &info) != 0 || !S_ISREG (info.st_mode) || info.st_nlink != 1)
+			return i2p::unexpected ("invalid log descriptor");
+		if (std::chrono::steady_clock::now () >= deadline) return i2p::unexpected ("log configuration timed out");
+		if (auto sent = channel.SendWithFdUntil (message, fd, deadline); !sent) return sent;
+	}
+	else if (auto sent = channel.SendUntil (message, deadline); !sent)
+		return sent;
 	// Configure is ordered before Ping on SOCK_SEQPACKET/message pipes.
 	// The matching Pong therefore proves that the worker decoded and
 	// attached the configuration before startup reports success.
-	const uint32_t pingId = ++m_NextRequest;
-	if (!channel.Send (Message { MessageType::Ping, pingId, { } }, 5000))
+	const uint32_t pingId = configureId + 1;
+	if (std::chrono::steady_clock::now () >= deadline
+		|| !channel.SendUntil (Message { MessageType::Ping, pingId, { } }, deadline))
 		return i2p::unexpected ("cannot probe configured log worker");
-	return WaitForPong (channel, pingId, 5000);
+	auto ready = WaitForPong (channel, pingId, deadline);
+	if (ready) m_NextRequest = pingId;
+	return ready;
 }
 
-// Configure() is the only sink entry point that opens the path locally.
-// The descriptor is opened O_NOFOLLOW/O_CLOEXEC/0600, transferred once
-// over SCM_RIGHTS and closed here on every path; the worker validates
-// it against the configured path before it may write. m_Mutex stays
-// held across the whole handshake (configure frame plus Pong), so a
-// concurrent Write either sees an unconfigured sink or a proven one,
-// never a half-attached channel.
 i2p::expected<void, std::string> LogSink::Configure (bool useSyslog, std::string_view path, std::string_view tag)
 {
-	std::lock_guard<std::mutex> lock (m_Mutex);
-	if (m_Configured) return i2p::unexpected ("log sink already configured");
-	if (!m_Channel || !m_Channel->IsOpen ()) return i2p::unexpected ("log sink channel is not open");
-	if (!useSyslog && path.empty ()) return i2p::unexpected ("isolated log worker requires syslog or a file path");
-	int logFd = -1;
-	if (!useSyslog && !path.empty ())
-	{
-		logFd = OpenLogFile (path);
-		if (logFd < 0) return i2p::unexpected (std::string ("open log file: ") + strerror (errno));
-	}
-	auto configured = ConfigureChannel (*m_Channel, useSyslog, path, tag, logFd);
-	if (logFd >= 0) close (logFd);
-	if (!configured)
-	{
-		if (m_Channel) m_Channel->Close ();
-		return configured;
-	}
-	m_Syslog = useSyslog;
-	m_Path.assign (path);
-	m_Tag.assign (tag.substr (0, MAX_TEXT_SIZE));
-	m_ChannelFailed = false;
-	m_Configured = true;
-	return { };
+	return ConfigureOnce (useSyslog, path, tag, Setup::Direct);
 }
 
 i2p::expected<void, std::string> LogSink::ConfigureProxy (
 	bool useSyslog, std::string_view path, std::string_view tag, bool rotate)
 {
-	std::lock_guard<std::mutex> lock (m_Mutex);
-	if (m_Configured) return i2p::unexpected ("log sink already configured");
-	if (!m_Channel || !m_Channel->IsOpen ()) return i2p::unexpected ("log sink channel is not open");
-	if (!useSyslog && path.empty ()) return i2p::unexpected ("isolated log worker requires syslog or a file path");
-	if (rotate && (useSyslog || path.empty ())) return i2p::unexpected ("rotation requires file logging");
-	m_Rotate = rotate;
-	auto configured = ConfigureChannel (*m_Channel, useSyslog, path, tag, -1, rotate);
-	if (!configured)
+	return ConfigureOnce (useSyslog, path, tag, rotate ? Setup::RotatingProxy : Setup::Proxy);
+}
+
+i2p::expected<void, std::string> LogSink::ConfigureOnce (
+	bool useSyslog, std::string_view path, std::string_view tag, Setup setup)
+{
+	std::lock_guard delivery (m_Delivery);
+	std::shared_ptr<Channel> candidate;
 	{
-		if (m_Channel) m_Channel->Close ();
-		return configured;
+		std::lock_guard lock (m_Mutex);
+		if (m_Configured) return i2p::unexpected ("log sink already configured");
+		if (m_Shutdown || !m_Channel || !m_Channel->IsOpen ()) return i2p::unexpected ("log sink channel is not open");
+		// The initial channel closes on every failed configuration,
+		// including allocation failure after the readiness reply.
+		candidate = std::move (m_Channel);
 	}
+	if (!useSyslog && path.empty ()) return i2p::unexpected ("isolated log worker requires syslog or a file path");
+	auto configured = ConfigureChannel (*candidate, useSyslog, path, tag, setup);
+	if (!configured) return configured;
+	m_Setup = setup;
 	m_Syslog = useSyslog;
 	m_Path.assign (path);
-	m_Tag.assign (tag.substr (0, MAX_TEXT_SIZE));
-	m_ChannelFailed = false;
+	m_Tag.assign (tag);
+	std::lock_guard lock (m_Mutex);
+	m_Channel = std::move (candidate);
 	m_Configured = true;
 	return { };
 }
 
-// Reattach() keeps the previous channel until the replacement answered
-// the configuration probe. Closing the old descriptor first would leave
-// the sink detached while the new worker is still unproven, and
-// adopting the new one early would allow two sinks to write the same
-// file. The local descriptor is opened per reattach because the
-// restored worker needs its own capability.
 i2p::expected<void, std::string> LogSink::Reattach (Channel channel)
 {
-	std::lock_guard delivery (m_Delivery);
-	std::lock_guard<std::mutex> lock (m_Mutex);
-	if (!m_Configured) return i2p::unexpected ("log sink is not configured");
-	if (m_Shutdown) return i2p::unexpected ("log sink is shut down");
-	if (m_Rotate) return i2p::unexpected ("proxy reattachment required");
-	int logFd = -1;
-	if (!m_Syslog && !m_Path.empty ())
-	{
-		logFd = OpenLogFile (m_Path);
-		if (logFd < 0) return i2p::unexpected (std::string ("open log file: ") + strerror (errno));
-	}
-	if (!channel.IsOpen ())
-	{
-		if (logFd >= 0) close (logFd);
-		return i2p::unexpected ("invalid replacement channel");
-	}
-	auto configured = ConfigureChannel (channel, m_Syslog, m_Path, m_Tag, logFd);
-	if (logFd >= 0) close (logFd);
-	if (!configured)
-	{
-		channel.Close ();
-		return configured;
-	}
-	m_Channel = std::make_shared<Channel> (std::move (channel));
-	m_ChannelFailed = false;
-	return { };
+	return ReplaceChannel (std::move (channel), false);
 }
 
 i2p::expected<void, std::string> LogSink::ReattachProxy (Channel channel)
 {
+	return ReplaceChannel (std::move (channel), true);
+}
+
+i2p::expected<void, std::string> LogSink::ReplaceChannel (Channel channel, bool proxy)
+{
 	std::lock_guard delivery (m_Delivery);
-	std::lock_guard<std::mutex> lock (m_Mutex);
-	if (!m_Configured) return i2p::unexpected ("log sink is not configured");
-	if (m_Shutdown) return i2p::unexpected ("log sink is shut down");
-	if (!channel.IsOpen ()) return i2p::unexpected ("invalid replacement channel");
-	auto configured = ConfigureChannel (channel, m_Syslog, m_Path, m_Tag, -1, m_Rotate);
-	if (!configured)
 	{
-		channel.Close ();
-		return configured;
+		std::lock_guard lock (m_Mutex);
+		if (!m_Configured) return i2p::unexpected ("log sink is not configured");
+		if (m_Shutdown) return i2p::unexpected ("log sink is shut down");
 	}
-	m_Channel = std::make_shared<Channel> (std::move (channel));
-	m_ChannelFailed = false;
+	if (proxy != (m_Setup != Setup::Direct)) return i2p::unexpected ("log reattachment mode mismatch");
+	if (!channel.IsOpen ()) return i2p::unexpected ("invalid replacement channel");
+	// Keep the old channel until its replacement has acknowledged.
+	auto candidate = std::make_shared<Channel> (std::move (channel));
+	auto configured = ConfigureChannel (*candidate, m_Syslog, m_Path, m_Tag, m_Setup);
+	if (!configured) return configured;
+	std::lock_guard lock (m_Mutex);
+	m_Channel.swap (candidate);
 	return { };
 }
 
 void LogSink::CountDroppedLocked (bool workerUnavailable)
 {
-	++m_Dropped;
-	if (workerUnavailable) ++m_WorkerDropped;
+	if (m_Dropped < UINT64_MAX) ++m_Dropped;
+	if (workerUnavailable && m_WorkerDropped < UINT64_MAX) ++m_WorkerDropped;
 }
 
 uint8_t LogSink::Write (uint8_t level, std::time_t timestamp, std::string_view text)
 {
-	if (!IsLevel (level)) return 0;
-	std::unique_lock delivery (m_Delivery, std::defer_lock);
+	std::unique_lock delivery (m_Delivery, std::try_to_lock);
 	uint32_t id = 0;
 	std::shared_ptr<Channel> channel;
 	{
 		std::lock_guard<std::mutex> lock (m_Mutex);
-		if (m_Shutdown) return 0;
-		if (m_Rotate)
+		if (!IsValidLogLevel (level) || m_Shutdown || !delivery)
 		{
-			if (!delivery.try_lock ())
-			{
-				CountDroppedLocked (true);
-				return 0;
-			}
-			if (++m_NextRequest == 0) ++m_NextRequest;
-			id = m_NextRequest;
+			CountDroppedLocked (false);
+			return 0;
 		}
-		channel = m_Channel;
-		if (m_ChannelFailed || !channel || !channel->IsOpen ())
+		if (!m_Configured)
 		{
 			CountDroppedLocked (true);
 			return 0;
 		}
-	}
-	Message message { MessageType::LogRecord, id, EncodeLogRecord (level, static_cast<int64_t> (timestamp), text) };
-	// The send is deliberately outside m_Mutex: a wedged worker must cost
-	// one bounded slow record, never the router's logger thread and every
-	// other sink reader for up to the send timeout.
-	const auto deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (1000);
-	if (channel->SendUntil (message, deadline))
-	{
-		if (!id) return 3;
-		auto reply = channel->ReceiveUntil (deadline);
-		if (reply && *reply && (**reply).type == MessageType::LogDelivery && (**reply).requestId == id
-			&& (**reply).payload.size () == 1)
+		channel = m_Channel;
+		if (!channel || !channel->IsOpen ())
 		{
-			const auto slot = static_cast<uint8_t> ((**reply).payload.front ());
-			if (slot == 1 || slot == 2) return slot;
-			if (!slot)
+			CountDroppedLocked (true);
+			return 0;
+		}
+		if (m_Setup == Setup::RotatingProxy)
+		{
+			if (m_NextRequest == UINT32_MAX)
 			{
-				std::lock_guard lock (m_Mutex);
+				m_Channel.reset ();
 				CountDroppedLocked (true);
 				return 0;
 			}
+			id = ++m_NextRequest;
 		}
 	}
-	std::lock_guard<std::mutex> lock (m_Mutex);
-	CountDroppedLocked (true); // drop logs; never fall back to a local file
-	if (m_Channel == channel)
+	// Protect each hop, including the core-to-supervisor channel. Keep the
+	// receiver check for a peer that bypasses LogSink.
+	bool attempted = false;
+	try
 	{
-		// Detach without closing: a send still in flight on another thread
-		// keeps the object, and therefore its descriptor number, alive until
-		// it returns. Closing here could hand the number to an unrelated
-		// open() underneath that send.
-		m_ChannelFailed = true;
-		m_Channel.reset ();
+		const auto prepared = PrepareRecordText (text);
+		Message message { MessageType::LogRecord, id,
+			EncodeLogRecord (level, static_cast<int64_t> (timestamp), prepared) };
+		const auto deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (1000);
+		attempted = true;
+		if (channel->SendUntil (message, deadline))
+		{
+			if (!id) return 3;
+			auto reply = channel->ReceiveUntil (deadline);
+			if (reply && *reply && std::chrono::steady_clock::now () < deadline
+				&& (**reply).type == MessageType::LogDelivery && (**reply).requestId == id
+				&& (**reply).payload.size () == 1)
+			{
+				const auto slot = static_cast<uint8_t> ((**reply).payload.front ());
+				if (slot == 1 || slot == 2) return slot;
+				if (!slot)
+				{
+					std::lock_guard lock (m_Mutex);
+					CountDroppedLocked (true);
+					return 0;
+				}
+			}
+		}
 	}
+	catch (...)
+	{
+		// Once a send has started, even allocation failure can leave
+		// an outstanding reply. Retire that channel without replay.
+	}
+	std::lock_guard lock (m_Mutex);
+	CountDroppedLocked (attempted);
+	if (attempted) m_Channel.reset ();
 	return 0;
 }
 
@@ -680,19 +489,22 @@ uint64_t LogSink::GetWorkerDroppedCount () const
 i2p::expected<void, std::string> LogSink::Shutdown ()
 {
 	std::lock_guard delivery (m_Delivery);
-	std::lock_guard<std::mutex> lock (m_Mutex);
-	m_Shutdown = true;
-	if (!m_Channel || !m_Channel->IsOpen ()) return { };
-	Message message { MessageType::Shutdown, 0, { } };
-	auto result = m_Channel->Send (message, 1000);
-	m_Channel.reset ();
-	return result;
+	std::shared_ptr<Channel> channel;
+	{
+		std::lock_guard lock (m_Mutex);
+		m_Shutdown = true;
+		channel = std::move (m_Channel);
+	}
+	if (!channel || !channel->IsOpen ()) return { };
+	return channel->Send ({ MessageType::Shutdown, 0, { } }, 1000);
 }
 
 bool LogSink::IsOpen () const
 {
 	std::lock_guard<std::mutex> lock (m_Mutex);
-	return !m_Shutdown && !m_ChannelFailed && m_Channel && m_Channel->IsOpen ();
+	// Only the delivery owner touches the live descriptor. It withdraws
+	// the published channel after an unsuccessful exchange.
+	return m_Configured && !m_Shutdown && m_Channel;
 }
 
 bool LogSink::IsShutdown () const
@@ -718,7 +530,7 @@ bool LogSink::IsShutdown () const
  * being drained after the sink byte budget is reached, so a capped sink
  * never wedges the channel.
  */
-int RunLogWorker (int fd)
+int RunLogWorker (int fd) try
 {
 	SanitizeInheritedStdio ();
 	Channel channel = Channel::Adopt (fd);
@@ -735,23 +547,27 @@ int RunLogWorker (int fd)
 	}
 
 	LogConfig config;
-	FILE * file = nullptr;
-	std::unique_ptr<FILE, int (*) (FILE *)> reserve (nullptr, &fclose);
+	using File = std::unique_ptr<FILE, int (*) (FILE *)>;
+	File file (nullptr, &fclose), reserve (nullptr, &fclose);
+	bool syslogOpen = false;
+	const auto closeSyslog = i2p::modern::ScopeExit ([&] { if (syslogOpen) closelog (); });
 	bool rotate = false, secondary = false;
-	// Bytes already appended to the file sink. The budget is a
-	// compile-time policy: the configuration frame has no spare field and
-	// adding one would change the wire format for every existing worker.
-	uint64_t sinkBytes = 0;
 	bool sinkCapped = false;
+	// Probes before configuration cannot keep an unconfined worker alive.
+	const auto configureBy = std::chrono::steady_clock::now () + LOG_CONFIGURATION_TIMEOUT;
 	while (true)
 	{
-		auto received = channel.ReceiveWithFd (1000);
+		auto received = config.configured ? channel.ReceiveWithFd (1000) : channel.ReceiveWithFdUntil (configureBy);
 		if (!received)
 		{
 			// Includes EOF: the parent closed the channel or died. Exit
 			// instead of polling a closed socket forever.
 			std::cerr << "privsep log: " << received.error () << std::endl;
-			if (file) fclose (file);
+			return 1;
+		}
+		if (!config.configured && std::chrono::steady_clock::now () >= configureBy)
+		{
+			if (*received && (*received)->fd >= 0) close ((*received)->fd);
 			return 1;
 		}
 		if (!received->has_value ()) continue;
@@ -770,15 +586,17 @@ int RunLogWorker (int fd)
 				messageFd = -1;
 			}
 		};
+		const auto releaseDescriptor = i2p::modern::ScopeExit ([&] { closeMessageFd (); });
 
 		if (!AllowsOperation (EndpointRole::Log, message.type))
 		{
 			closeMessageFd ();
 			if (!channel.ChargeProtocolViolation ()) return 1;
-			if (!channel.Send ({ MessageType::Error, message.requestId,
-								   EncodeError (message.type, ErrorCode::NotAuthorized,
-									   "operation is not allowed on the log endpoint") },
-					500))
+			const auto replyBy = std::chrono::steady_clock::now () + std::chrono::milliseconds (250);
+			if (!channel.SendUntil ({ MessageType::Error, message.requestId,
+									   EncodeError (message.type, ErrorCode::NotAuthorized,
+										   "operation is not allowed on the log endpoint") },
+					config.configured ? replyBy : std::min (replyBy, configureBy)))
 				return 1;
 			continue;
 		}
@@ -796,7 +614,7 @@ int RunLogWorker (int fd)
 				if (!channel.ChargeProtocolViolation ()) return 1;
 				if (!channel.Send ({ MessageType::Error, message.requestId,
 									   EncodeError (message.type, ErrorCode::BadField, "duplicate log configuration") },
-						500))
+						250))
 					return 1;
 				continue;
 			}
@@ -810,9 +628,9 @@ int RunLogWorker (int fd)
 			auto [useSyslog, path, tag] = *parsed;
 			// DecodeLogConfig already rejects NUL; repeat the check so
 			// a future codec change cannot turn it into path truncation.
-			if (path.find ('\0') != std::string::npos || tag.find ('\0') != std::string::npos)
+			if (path.find ('\0') != std::string::npos || !SafeLogTag (tag))
 			{
-				std::cerr << "privsep log: NUL in configuration" << std::endl;
+				std::cerr << "privsep log: unsafe configuration" << std::endl;
 				closeMessageFd ();
 				return 1;
 			}
@@ -826,116 +644,39 @@ int RunLogWorker (int fd)
 				return 1;
 			}
 			rotate = message.type == MessageType::ConfigureRotatingLog;
-			if (rotate)
-			{
-				if (useSyslog || path.empty () || path.size () + 5 > MAX_PATH_SIZE) return 1;
-				const auto next = path + ".next";
-				const int fd = OpenLogFile (next);
-				if (fd < 0) return 1;
-				if (ValidateLogDescriptorIdentity (fd, next) && fchmod (fd, S_IRUSR | S_IWUSR) == 0)
-					reserve.reset (fdopen (fd, "a"));
-				if (!reserve)
-				{
-					close (fd);
-					return 1;
-				}
-			}
+			if (rotate && !IsValidRotatingLog (useSyslog, path)) return 1;
 			const bool fdMode = message.type == MessageType::ConfigureLogFd;
-			int legacyFd = -1;
-			if (fdMode)
+			if (fdMode != (messageFd >= 0) || (fdMode && useSyslog)) return 1;
+			if (!useSyslog)
 			{
-				if (!useSyslog && !path.empty ())
+				if (fdMode && !ValidatePreopenedDescriptor (messageFd, false)) return 1;
+				// Bind both received and locally opened descriptors before
+				// changing their mode. OpenBSD drops fattr at confinement.
+				// The iteration guard owns each new descriptor until fdopen.
+				auto attach = [&] (const std::string & name, File & stream)
 				{
-					auto descriptor = ValidatePreopenedDescriptor (messageFd, false);
-					if (!descriptor)
-					{
-						std::cerr << "privsep log: invalid pre-opened log descriptor: " << descriptor.error ()
-								  << std::endl;
-						closeMessageFd ();
-						return 1;
-					}
-					auto identity = ValidateLogDescriptorIdentity (messageFd, path);
-					if (!identity)
-					{
-						std::cerr << "privsep log: " << identity.error () << std::endl;
-						closeMessageFd ();
-						return 1;
-					}
-					// Restrict the mode before ApplyIsolation(): the OpenBSD
-					// preopened policy deliberately omits the fattr promise,
-					// so fchmod must not run after pledge.
-					if (fchmod (messageFd, S_IRUSR | S_IWUSR) != 0)
-					{
-						std::cerr << "privsep log: cannot restrict pre-opened log descriptor: " << strerror (errno)
-								  << std::endl;
-						closeMessageFd ();
-						return 1;
-					}
-				}
-				else if (messageFd >= 0)
+					if (messageFd < 0) messageFd = OpenLogFile (name);
+					if (messageFd < 0 || !ValidateLogDescriptorIdentity (messageFd, name)
+						|| fchmod (messageFd, S_IRUSR | S_IWUSR) != 0)
+						return false;
+					stream.reset (fdopen (messageFd, "a"));
+					if (!stream) return false;
+					messageFd = -1;
+					// Never replay buffered data on close after a write error.
+					return setvbuf (stream.get (), nullptr, _IONBF, 0) == 0;
+				};
+				if (!attach (path, file) || (rotate && !attach (path + ".next", reserve)))
 				{
-					std::cerr << "privsep log: unexpected descriptor for non-file sink" << std::endl;
-					closeMessageFd ();
-					return 1;
-				}
-			}
-			else if (messageFd >= 0)
-			{
-				std::cerr << "privsep log: legacy configuration cannot carry a descriptor" << std::endl;
-				closeMessageFd ();
-				return 1;
-			}
-			else if (!useSyslog && !path.empty ())
-			{
-				// Open the legacy path before the sandbox so the worker can
-				// adopt a descriptor without retaining pathname write access.
-				// The configured path is still O_NOFOLLOW/O_CLOEXEC/0600.
-				legacyFd = OpenLogFile (path);
-				if (legacyFd < 0)
-				{
-					std::cerr << "privsep log: cannot open log file: " << strerror (errno) << std::endl;
-					closeMessageFd ();
-					return 1;
-				}
-				if (!ValidateLogDescriptorIdentity (legacyFd, path) || fchmod (legacyFd, S_IRUSR | S_IWUSR) != 0)
-				{
-					std::cerr << "privsep log: cannot restrict log file: " << strerror (errno) << std::endl;
-					close (legacyFd);
-					closeMessageFd ();
+					std::cerr << "privsep log: cannot attach private log file" << std::endl;
 					return 1;
 				}
 			}
 			config = { useSyslog, std::move (path), std::move (tag), true };
-			const bool preopenedFile = !config.syslog && !config.path.empty () && (fdMode || legacyFd >= 0);
-			if (!ApplyIsolation (config, preopenedFile))
+			if (!ApplyIsolation (config, static_cast<bool> (file))) return 1;
+			if (config.syslog)
 			{
-				if (legacyFd >= 0) close (legacyFd);
-				closeMessageFd ();
-				return 1;
-			}
-			if (config.syslog) openlog (config.tag.c_str (), LOG_PID, LOG_DAEMON);
-			if (!config.syslog && !config.path.empty ())
-			{
-				const int fileFd = messageFd >= 0 ? messageFd : legacyFd;
-				file = fdopen (fileFd, "a");
-				if (file)
-				{
-					if (fileFd == messageFd) messageFd = -1;
-					if (fileFd == legacyFd) legacyFd = -1;
-				}
-				else
-				{
-					if (fileFd >= 0) close (fileFd);
-					if (fileFd == messageFd) messageFd = -1;
-					if (fileFd == legacyFd) legacyFd = -1;
-				}
-				if (!file)
-				{
-					std::cerr << "privsep log: cannot attach log stream" << std::endl;
-					closeMessageFd ();
-					return 1;
-				}
-				sinkBytes = CurrentSinkSize (file);
+				openlog (config.tag.c_str (), LOG_PID, LOG_DAEMON);
+				syslogOpen = true;
 			}
 			break;
 		}
@@ -959,17 +700,17 @@ int RunLogWorker (int fd)
 				return 1;
 			}
 			auto [level, timestamp, text] = *parsed;
-			if (!IsLevel (level))
+			if (!IsValidLogLevel (level))
 			{
 				std::cerr << "privsep log: invalid level" << std::endl;
 				return 1;
 			}
 			if (config.syslog)
 			{
-				// syslog(3) does not neutralise embedded newlines or terminal
+				// syslog(3) does not neutralize embedded newlines or terminal
 				// escapes; a malicious/compromised router thread could forge
 				// extra log entries. Apply exactly the file-sink pipeline
-				// (redaction and sanitisation) so both sinks agree.
+				// (redaction and sanitization) so both sinks agree.
 				const std::string sanitized = PrepareRecordText (text);
 				syslog (level == 1	 ? LOG_CRIT
 						: level == 2 ? LOG_ERR
@@ -983,14 +724,16 @@ int RunLogWorker (int fd)
 			if (file)
 			{
 				const std::string record = line + '\n';
-				// A standby may inherit a different size at promotion.
-				if (rotate) sinkBytes = CurrentSinkSize (file);
+				// A pre-created OpenBSD standby shares the active sink
+				// even without rotation. Recheck its descriptor at use
+				// time so promotion cannot renew the byte budget.
+				auto sinkBytes = CurrentSinkSize (file.get ());
 				if (reserve && (CurrentSinkSize (reserve.get ()) || !FitsLogSinkBudget (sinkBytes, record.size ())))
 				{
-					if (fclose (file) != 0) return 1;
-					file = reserve.release ();
+					if (fclose (file.release ()) != 0) return 1;
+					file = std::move (reserve);
 					secondary = true;
-					sinkBytes = CurrentSinkSize (file);
+					sinkBytes = CurrentSinkSize (file.get ());
 				}
 				auto acknowledge = [&] (char slot)
 				{
@@ -1013,15 +756,14 @@ int RunLogWorker (int fd)
 					}
 					break;
 				}
-				if (fwrite (record.data (), 1, record.size (), file) != record.size () || fflush (file) != 0
-					|| ferror (file))
+				if (fwrite (record.data (), 1, record.size (), file.get ()) != record.size () || fflush (file.get ()) != 0
+					|| ferror (file.get ()))
 				{
 					// Disk full/EIO must be observable to the parent's
 					// restart policy, not silently dropped forever.
 					std::cerr << "privsep log: write failed" << std::endl;
 					return 1;
 				}
-				sinkBytes += record.size ();
 				if (!acknowledge (secondary ? 2 : 1)) return 1;
 			}
 			else
@@ -1045,7 +787,8 @@ int RunLogWorker (int fd)
 			// Control messages are safe before configuration; this lets
 			// a supervisor prove that a freshly configured worker is live.
 			Message pong { MessageType::Pong, message.requestId, { } };
-			if (!channel.Send (pong)) return 1;
+			const auto replyBy = std::chrono::steady_clock::now () + std::chrono::milliseconds (500);
+			if (!channel.SendUntil (pong, config.configured ? replyBy : std::min (replyBy, configureBy))) return 1;
 			break;
 		}
 		case MessageType::Shutdown:
@@ -1055,17 +798,10 @@ int RunLogWorker (int fd)
 				std::cerr << "privsep log: invalid shutdown" << std::endl;
 				return 1;
 			}
-			closeMessageFd ();
-			if (config.syslog)
-				closelog ();
-			else if (file)
+			if (file && fclose (file.release ()) != 0)
 			{
-				if (fclose (file) != 0)
-				{
-					std::cerr << "privsep log: final flush failed" << std::endl;
-					return 1;
-				}
-				file = nullptr;
+				std::cerr << "privsep log: final flush failed" << std::endl;
+				return 1;
 			}
 			return 0;
 		default:
@@ -1081,6 +817,11 @@ int RunLogWorker (int fd)
 			return 1;
 		}
 	}
+}
+catch (...)
+{
+	// All adopted resources unwind before the supervisor sees failure.
+	return 1;
 }
 #endif
 }

@@ -118,7 +118,7 @@ namespace
 			if (!child) return false;
 			m_Child = std::move (*child);
 			spawned = true;
-			const int file = ::open (m_Path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+			const int file = ::open (m_Path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
 			if (file < 0) return false;
 			auto closeFile = i2p::modern::ScopeExit ([file] () noexcept { ::close (file); });
 			Secret<PrefixSize> prefix;

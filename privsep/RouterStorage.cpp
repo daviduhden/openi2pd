@@ -31,6 +31,10 @@
 #include "Worker.h"
 #include "LinuxSandbox.h"
 #include "OpenBSDSandbox.h"
+#if defined(__FreeBSD__)
+#include "FreeBSDSandbox.h"
+#include "PrivateFilePublication.h"
+#endif
 #include <openssl/crypto.h>
 #include <algorithm>
 #include <chrono>
@@ -91,8 +95,20 @@ namespace
 		}
 		else if (errno != ENOENT)
 			return false;
-		Fd output { ::openat (root, temporary.c_str (), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600) };
+#if defined(__FreeBSD__)
+		constexpr int flags = FREEBSD_STORAGE_STAGE_FLAGS;
+#else
+		constexpr int flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC;
+#endif
+		Fd output { ::openat (root, temporary.c_str (), flags, 0600) };
 		if (output.value < 0) return false;
+#if defined(__FreeBSD__)
+		if (!LimitFreeBSDStorageAccess (output.value, FreeBSDStorageAccess::StageFile))
+		{
+			::unlinkat (root, temporary.c_str (), 0);
+			return false;
+		}
+#endif
 		size_t done = 0;
 		while (done < bytes.size ())
 		{
@@ -105,7 +121,12 @@ namespace
 			}
 			done += static_cast<size_t> (count);
 		}
-		if (::fsync (output.value) || ::renameat (root, temporary.c_str (), root, name))
+		bool durable = ::fsync (output.value) == 0;
+#if defined(__FreeBSD__)
+		durable = durable && i2p::fs::PrivateStagingMatches (root, temporary.c_str (), output.value, bytes.size ());
+		if (::close (output.Release ()) != 0) durable = false;
+#endif
+		if (!durable || ::renameat (root, temporary.c_str (), root, name))
 		{
 			::unlinkat (root, temporary.c_str (), 0);
 			return false;
@@ -131,8 +152,11 @@ namespace
 		if (!S_ISREG (initial.st_mode) || initial.st_uid != ::geteuid () || initial.st_nlink != 1
 			|| initial.st_size <= 0 || static_cast<uintmax_t> (initial.st_size) > MAX_ROUTER_STORAGE_FILE_SIZE)
 			return;
-		Fd input { ::openat (root, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) };
+		Fd input { ::openat (root, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY) };
 		if (input.value < 0) return;
+#if defined(__FreeBSD__)
+		if (!LimitFreeBSDStorageAccess (input.value, FreeBSDStorageAccess::ReadFile)) return;
+#endif
 		struct stat info { };
 		if (::fstat (input.value, &info) || !S_ISREG (info.st_mode) || info.st_uid != ::geteuid () || info.st_nlink != 1
 			|| info.st_size <= 0 || static_cast<uintmax_t> (info.st_size) > MAX_ROUTER_STORAGE_FILE_SIZE
@@ -224,6 +248,17 @@ struct RouterStorageClient::Impl
 #endif
 	}
 
+	// Explicit stop and failed initial configuration revoke the root.
+	// Automatic backoff keeps it for the next generation.
+	void StopSession () noexcept
+	{
+		state = State::Stopped;
+		CloseWorker ();
+		if (rootFd >= 0) ::close (std::exchange (rootFd, -1));
+		rootPath.clear ();
+		device = inode = 0;
+	}
+
 	bool Configure (std::string & error)
 	{
 		CloseWorker ();
@@ -249,14 +284,19 @@ struct RouterStorageClient::Impl
 		child = ChildProcess::AdoptChannel (std::move (*worker));
 		const int passed = -1;
 #else
+#if defined(__FreeBSD__)
+		auto worker = SpawnWorkerWithRoot ("router-storage-inherited", { }, rootFd);
+		const int passed = -1;
+#else
 		auto worker = SpawnWorker ("router-storage", { });
+		const int passed = rootFd;
+#endif
 		if (!worker)
 		{
 			error = worker.error ();
 			return false;
 		}
 		child = std::move (*worker);
-		const int passed = rootFd;
 #endif
 		PayloadWriter setup;
 		if (!setup.WritePath (rootPath))
@@ -333,21 +373,15 @@ struct RouterStorageClient::Impl
 		if (state == State::Ready) return true;
 		if (!restartPermitted || state != State::Restarting || !restart.CanAttempt (std::chrono::steady_clock::now ()))
 			return false;
+		// Keep the authorized root across a failed automatic restart,
+		// including an exception after the new child was adopted.
+		auto rollback = i2p::modern::ScopeExit (
+			[this] () noexcept { MarkRestart ("worker reconfiguration failed"); });
 		std::string error;
-		if (Configure (error))
-		{
-			state = State::Ready;
-			return true;
-		}
-		CloseWorker ();
-		if (restart.RecordFailure (std::chrono::steady_clock::now ()))
-		{
-			state = State::Restarting;
-			return false;
-		}
-		state = State::Failed;
-		std::fprintf (stderr, "privsep router storage: restart limit reached\n");
-		return false;
+		if (!Configure (error)) return false;
+		state = State::Ready;
+		rollback.dismiss ();
+		return true;
 	}
 
 	bool Exchange (MessageType type, std::string payload)
@@ -533,15 +567,9 @@ RouterStorageClient::~RouterStorageClient ()
 void RouterStorageClient::Stop ()
 {
 	std::lock_guard lock (m_Impl->mutex);
-	m_Impl->state = Impl::State::Stopped;
 	// Detached OpenBSD workers are owned only through channel EOF: no kill
-	// or waitpid after runtime pledge. Linux owns/reaps its regular child.
-	m_Impl->CloseWorker ();
-	if (m_Impl->rootFd >= 0)
-	{
-		::close (m_Impl->rootFd);
-		m_Impl->rootFd = -1;
-	}
+	// or waitpid after runtime pledge. Linux and FreeBSD reap their children.
+	m_Impl->StopSession ();
 	m_Impl->restart.Reset (std::chrono::steady_clock::now ());
 }
 bool RouterStorageClient::Start (const std::filesystem::path & root, std::string & error)
@@ -552,6 +580,11 @@ bool RouterStorageClient::Start (const std::filesystem::path & root, std::string
 	if (m_Impl->state == Impl::State::Ready || workerUid == 0)
 	{
 		error = "router storage requires an unprivileged worker identity";
+		return false;
+	}
+	if (root.empty () || root.native ().find ('\0') != std::string::npos)
+	{
+		error = "invalid router storage root";
 		return false;
 	}
 	std::error_code ec;
@@ -574,19 +607,16 @@ bool RouterStorageClient::Start (const std::filesystem::path & root, std::string
 	}
 	if (m_Impl->rootFd >= 0) ::close (m_Impl->rootFd);
 	m_Impl->rootFd = directory.Release ();
+	auto rollback = i2p::modern::ScopeExit ([this] () noexcept { m_Impl->StopSession (); });
 	// All allocating root conversion precedes capability publication.
 	// Swap commits its matching path without an intervening allocation.
 	m_Impl->rootPath.swap (rootPath);
 	m_Impl->device = static_cast<uint64_t> (status.st_dev);
 	m_Impl->inode = static_cast<uint64_t> (status.st_ino);
 	m_Impl->restart.Reset (std::chrono::steady_clock::now ());
-	if (!m_Impl->Configure (error))
-	{
-		m_Impl->state = Impl::State::Stopped;
-		m_Impl->CloseWorker ();
-		return false;
-	}
+	if (!m_Impl->Configure (error)) return false;
 	m_Impl->state = Impl::State::Ready;
+	rollback.dismiss ();
 	return true;
 }
 bool RouterStorageClient::Write (i2p::data::RouterPersistentFile file, std::span<const uint8_t> bytes)
@@ -631,6 +661,8 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 	// is installed before the first Configure frame is parsed. This runs
 	// in the worker, never in the socket-owning core.
 	if (auto lockdown = ApplyLinuxIpcLockdown (GetLinuxSandboxProfile (WorkerClass::Storage)); !lockdown) return 1;
+#elif defined(__FreeBSD__)
+	if (!EnterFreeBSDStorageSandbox (WorkerRole::RouterStorageInherited, fd, inheritedRoot)) return 1;
 #endif
 	auto first = channel.ReceiveWithFd (5000);
 	if (!first || !*first) return 1;
@@ -641,7 +673,7 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 		::close (config.fd);
 		return 1;
 	}
-#if defined(__OpenBSD__)
+#if defined(__OpenBSD__) || defined(__FreeBSD__)
 	if (inheritedRoot != 4 || config.fd >= 0) return 1;
 #endif
 	auto peer = channel.PeerUid ();
@@ -672,9 +704,11 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 	// installed. The helper error never includes the path.
 	if (!VerifyOpenBSDStorageRootPath (root.value, *path)) return 1;
 #endif
+#if !defined(__FreeBSD__)
 	::close (0);
 	::close (1);
 	::close (2);
+#endif
 #if defined(__linux__) && !defined(__ANDROID__)
 	auto profile = GetLinuxSandboxProfile (WorkerClass::Storage);
 	profile.restrictFilesystemReads = true;
@@ -686,6 +720,8 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 	policyConfig.dataDir = std::string (*path);
 	auto policy = BuildOpenBSDPolicy (OpenBSDWorkerRole::Storage, policyConfig);
 	if (!policy || !ApplyOpenBSDPolicy (*policy)) return 1;
+#elif defined(__FreeBSD__)
+	if (!VerifyFreeBSDStorageSandbox (WorkerRole::RouterStorageInherited, fd, root.value)) return 1;
 #else
 	return 1;
 #endif

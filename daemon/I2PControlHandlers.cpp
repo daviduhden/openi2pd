@@ -666,7 +666,7 @@ namespace client
 		auto httpProxy = i2p::client::context.GetHttpProxy ();
 		if (httpProxy)
 		{
-			auto & ident = httpProxy->GetLocalDestination ()->GetIdentHash ();
+			const auto ident = httpProxy->GetLocalDestination ()->GetIdentHash ();
 			pt.put ("enabled", true);
 			pt.put ("address", i2p::client::context.GetAddressBook ().ToAddress (ident));
 		}
@@ -683,7 +683,7 @@ namespace client
 		auto socksProxy = i2p::client::context.GetSocksProxy ();
 		if (socksProxy)
 		{
-			auto & ident = socksProxy->GetLocalDestination ()->GetIdentHash ();
+			const auto ident = socksProxy->GetLocalDestination ()->GetIdentHash ();
 			pt.put ("enabled", true);
 			pt.put ("address", i2p::client::context.GetAddressBook ().ToAddress (ident));
 		}
@@ -705,7 +705,7 @@ namespace client
 			{
 				boost::property_tree::ptree sam_session, sam_session_sockets;
 				auto & name = it.second->GetLocalDestination ()->GetNickname ();
-				auto & ident = it.second->GetLocalDestination ()->GetIdentHash ();
+				const auto ident = it.second->GetLocalDestination ()->GetIdentHash ();
 				sam_session.put ("name", name);
 				sam_session.put ("address", i2p::client::context.GetAddressBook ().ToAddress (ident));
 

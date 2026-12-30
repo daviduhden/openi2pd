@@ -17,6 +17,7 @@
  */
 
 #include "OpenBSDSandbox.h"
+#include "Modern.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -51,16 +52,26 @@ namespace
 		value.append (promise);
 	}
 
+	bool IsWorkerPath (std::string_view path)
+	{
+		// Treat each component as a literal name. Dot components could
+		// turn an apparently narrow rule into a grant on an ancestor.
+		if (!path.starts_with ('/') || path.ends_with ('/') || path.find ('\0') != std::string_view::npos) return false;
+		path.remove_prefix (1);
+		while (true)
+		{
+			const auto slash = path.find ('/');
+			const auto part = path.substr (0, slash);
+			if (part.empty () || part == "." || part == "..") return false;
+			if (slash == std::string_view::npos) return true;
+			path.remove_prefix (slash + 1);
+		}
+	}
+
 	bool AddUnveil (OpenBSDPolicy & policy, std::string_view path, std::string_view permissions)
 	{
 		if (path.empty ()) return true;
-		if (path.front () != '/') return false; // configuration paths must be resolved before the sandbox
-		// An all-slash path names the filesystem root. Unveiling it would
-		// grant the whole tree and turn a least-privilege role into an
-		// unsandboxed one, so a caller that resolves a root of "/" fails
-		// the build instead of publishing that rule.
-		if (path.find_first_not_of ('/') == std::string_view::npos) return false;
-		if (path.find ('\0') != std::string_view::npos || permissions.find ('\0') != std::string_view::npos)
+		if (!IsWorkerPath (path) || permissions.empty () || permissions.find_first_not_of ("rwc") != std::string_view::npos)
 			return false;
 		for (auto & rule : policy.unveil)
 		{
@@ -136,6 +147,41 @@ namespace
 		if (first == std::string_view::npos) return { };
 		const auto last = text.find_last_not_of (" \t\r");
 		return text.substr (first, last - first + 1);
+	}
+
+	// Policy values can be assembled or edited after construction. Check
+	// the role ceiling again before any irreversible kernel operation.
+	i2p::expected<void, std::string> ValidateWorkerPolicy (const OpenBSDPolicy & policy)
+	{
+		if (!policy.usePledge || !HasPromise (policy.pledge, "stdio"))
+			return PolicyError ("worker requires a stdio pledge");
+		std::string_view allowed;
+		switch (policy.role)
+		{
+		case OpenBSDWorkerRole::Supervisor: allowed = "stdio proc"; break;
+		case OpenBSDWorkerRole::Log: allowed = "stdio"; break;
+		case OpenBSDWorkerRole::Storage:
+			if (!policy.useUnveil || policy.unveil.empty ())
+				return PolicyError ("storage requires an unveiled root");
+			allowed = "stdio rpath wpath cpath";
+			break;
+		case OpenBSDWorkerRole::Network: allowed = "stdio unix inet dns recvfd route mcast"; break;
+		case OpenBSDWorkerRole::Crypto:
+		case OpenBSDWorkerRole::Admin: allowed = "stdio unix"; break;
+		case OpenBSDWorkerRole::StorageBroker: return PolicyError ("storage broker role is disabled");
+		default: return PolicyError ("unknown worker role");
+		}
+		if (!IsPledgePromiseSubset (policy.pledge, allowed))
+			return PolicyError ("worker pledge exceeds its role");
+		if (policy.role != OpenBSDWorkerRole::Storage && !policy.unveil.empty ())
+			return PolicyError ("unexpected worker unveil rules");
+		for (const auto & rule : policy.unveil)
+		{
+			if (!IsWorkerPath (rule.path) || rule.permissions.empty ()
+				|| rule.permissions.find_first_not_of ("rwc") != std::string::npos)
+				return PolicyError ("invalid worker unveil rule");
+		}
+		return { };
 	}
 }
 
@@ -215,22 +261,19 @@ i2p::expected<OpenBSDPolicy, std::string> BuildOpenBSDPolicy (
 	case OpenBSDWorkerRole::StorageBroker:
 		// The former on-demand broker forked/exec'ed a storage worker after
 		// its own sandbox. That requires the forbidden "exec" promise, so
-		// the role is refused until an exec-free provisioning protocol
-		// exists. Isolated torrent storage consequently fails closed on
-		// OpenBSD instead of receiving a broader capability.
+		// the broker remains disabled. OpenBSD uses storage workers
+		// provisioned before the runtime pledge instead.
 		return PolicyError ("storage broker role is disabled: it requires the forbidden exec promise");
 
 	case OpenBSDWorkerRole::Log:
 		AppendPromise (policy.pledge, "stdio");
-		AppendPromise (policy.pledge, "unix");
 		if (config.logToSyslog)
 		{
-			// syslog(3) connects to /dev/log. The core's unveil state is not
-			// inherited across execve, so the log worker needs its own rule.
-			if (config.useUnveil && !AddUnveil (policy, "/dev/log", "w"))
-				return PolicyError ("invalid /dev/log unveil rule");
+			// OpenBSD libc uses sendsyslog(2), which stdio permits. No
+			// named socket or filesystem rule is needed.
+			if (config.preopenedLog) return PolicyError ("syslog cannot receive a file descriptor");
 		}
-		else if (config.logPath.empty ())
+		else if (config.logPath.empty () || config.logPath.find ('\0') != std::string::npos)
 		{
 			// The isolated log worker's standard descriptors are pinned to
 			// /dev/null by the spawner, so a stdout sink would silently
@@ -238,44 +281,26 @@ i2p::expected<OpenBSDPolicy, std::string> BuildOpenBSDPolicy (
 			// unusable sink; the caller must select syslog or a file.
 			return PolicyError ("log worker requires syslog or a log file path");
 		}
-		else if (config.preopenedLog)
-		{
-			// The sender opened the file and passes one descriptor before the
-			// sandbox is installed. Do not grant wpath/cpath/fattr or a rule
-			// for the log path; descriptor reception is not needed afterwards.
-			AppendPromise (policy.pledge, "rpath");
-			if (config.useUnveil && !AddUnveil (policy, "/etc/localtime", "r"))
-				return PolicyError ("invalid localtime unveil rule");
-		}
 		else
 		{
-			AppendPromise (policy.pledge, "rpath");
-			AppendPromise (policy.pledge, "wpath");
-			AppendPromise (policy.pledge, "cpath");
-			AppendPromise (policy.pledge, "fattr");
-			if (config.useUnveil)
-			{
-				if (!AddUnveil (policy, "/etc/localtime", "r")) return PolicyError ("invalid localtime unveil rule");
-				if (!AddUnveil (policy, config.logPath, "rwc")) return PolicyError ("invalid log unveil rule");
-			}
+			// Both path and descriptor configuration open the sink
+			// before pledge. Rotation uses another validated descriptor.
+			// libc's localtime_r can load the system time zone under
+			// stdio without granting the worker general pathname reads.
+			if (!config.preopenedLog) return PolicyError ("log file must be open before pledge");
 		}
 		break;
 
 	case OpenBSDWorkerRole::Storage:
-		// Filesystem and local IPC only. There is deliberately no inet/dns
-		// promise and no generic path operation: the backend maps typed
-		// resources to these roots.
+		// Every supported storage backend inherits a root and a connected
+		// channel. No runtime descriptor reception or new connection.
+		if (!config.preopenedStorageIpc) return PolicyError ("storage requires an inherited channel");
 		AppendPromise (policy.pledge, "stdio");
-		if (!config.preopenedStorageIpc) AppendPromise (policy.pledge, "unix");
 		AppendPromise (policy.pledge, "rpath");
 		AppendPromise (policy.pledge, "wpath");
 		AppendPromise (policy.pledge, "cpath");
 		// Storage code never chmods/chflags or takes a lock; do not grant
 		// fattr/flock to the untrusted-input parsing process.
-		// Storage roots and other bounded objects may be delivered as one
-		// pre-opened descriptor. recvfd is local descriptor reception only;
-		// it does not grant external network or pathname write access.
-		if (!config.preopenedStorageIpc) AppendPromise (policy.pledge, "recvfd");
 		if (config.useUnveil)
 		{
 			if (config.dataDir.empty () || config.dataDir.front () != '/'
@@ -336,46 +361,20 @@ i2p::expected<OpenBSDPolicy, std::string> BuildOpenBSDPolicy (
 		if (!IsKnownPledgePromiseName (token))
 			return PolicyError ("unknown pledge promise \"" + std::string (token) + "\"");
 	}
+	if (auto checked = ValidateWorkerPolicy (policy); !checked) return i2p::unexpected (checked.error ());
 	return policy;
 }
 
 i2p::expected<void, std::string> ApplyOpenBSDPolicy (const OpenBSDPolicy & policy)
 {
 #if defined(__OpenBSD__)
-	if (policy.usePledge)
-	{
-		// Defence in depth for a hand-assembled policy: never let a
-		// forbidden or unknown promise reach the kernel, and never call
-		// pledge(""). The builders and pledge-file parser already reject
-		// these names.
-		if (policy.pledge.empty ()) return i2p::unexpected ("empty pledge policy");
-		size_t pos = 0;
-		while (pos < policy.pledge.size ())
-		{
-			while (pos < policy.pledge.size () && policy.pledge[pos] == ' ') ++pos;
-			const size_t begin = pos;
-			while (pos < policy.pledge.size () && policy.pledge[pos] != ' ') ++pos;
-			if (begin == pos) continue;
-			const std::string_view token = std::string_view (policy.pledge).substr (begin, pos - begin);
-			if (IsForbiddenPledgePromiseName (token))
-				return i2p::unexpected ("forbidden pledge promise \"" + std::string (token) + "\"");
-			if (!IsKnownPledgePromiseName (token))
-				return i2p::unexpected ("unknown pledge promise \"" + std::string (token) + "\"");
-		}
-	}
+	if (auto checked = ValidateWorkerPolicy (policy); !checked) return checked;
 	if (policy.useUnveil)
 	{
 		for (const auto & rule : policy.unveil)
 		{
-			// A policy object can be assembled by a caller, so the applied
-			// boundary re-checks the two rules that make an unveil entry
-			// meaningful: a non-empty permission set and an absolute path
-			// that is not the filesystem root.
-			if (rule.path.empty () || rule.permissions.empty ()) return i2p::unexpected ("empty unveil rule");
-			if (rule.path.front () != '/' || rule.path.find_first_not_of ('/') == std::string::npos)
-				return i2p::unexpected ("unveil rule is not a path below the filesystem root");
 			if (unveil (rule.path.c_str (), rule.permissions.c_str ()) == -1)
-				return i2p::unexpected ("unveil " + rule.path + ": " + std::string (strerror (errno)));
+				return i2p::unexpected (std::string ("worker unveil: ") + strerror (errno));
 		}
 		if (unveil (nullptr, nullptr) == -1) return i2p::unexpected (std::string ("unveil lock: ") + strerror (errno));
 	}
@@ -384,7 +383,7 @@ i2p::expected<void, std::string> ApplyOpenBSDPolicy (const OpenBSDPolicy & polic
 	// installs its own unveil+pledge after fork/exec. Never replace this
 	// with a promise string; the value is pinned in the header and in the
 	// statically checked policy test.
-	if (policy.usePledge && pledge (policy.pledge.c_str (), OPENBSD_PLEDGE_EXECPROMISES) == -1)
+	if (pledge (policy.pledge.c_str (), OPENBSD_PLEDGE_EXECPROMISES) == -1)
 		return i2p::unexpected ("pledge " + policy.pledge + ": " + std::string (strerror (errno)));
 	return { };
 #else
@@ -398,43 +397,40 @@ i2p::expected<void, std::string> ApplyOpenBSDPolicy (const OpenBSDPolicy & polic
 
 i2p::expected<int, std::string> OpenPreopenedDirectory (std::string_view path)
 {
-	if (path.empty () || path.front () != '/') return i2p::unexpected ("pre-opened directory path must be absolute");
-	int flags = O_RDONLY | O_CLOEXEC;
-#ifdef O_DIRECTORY
-	flags |= O_DIRECTORY;
-#endif
-#ifdef O_NOFOLLOW
-	flags |= O_NOFOLLOW;
-#endif
-	std::string copy (path);
-	const int fd = ::open (copy.c_str (), flags);
-	if (fd < 0) return i2p::unexpected ("open pre-opened directory: " + std::string (strerror (errno)));
-	struct stat info { };
-	if (fstat (fd, &info) != 0 || !S_ISDIR (info.st_mode))
+	if (!IsWorkerPath (path)) return i2p::unexpected ("invalid worker directory path");
+	constexpr int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+	int fd = ::open ("/", flags);
+	if (fd < 0) return i2p::unexpected ("cannot start worker directory walk");
+	auto cleanup = i2p::modern::ScopeExit ([&] { ::close (fd); });
+	// O_NOFOLLOW checks only the last component of each openat.
+	path.remove_prefix (1);
+	while (true)
 	{
-		const int error = errno;
+		const auto slash = path.find ('/');
+		const std::string part (path.substr (0, slash));
+		const int next = ::openat (fd, part.c_str (), flags);
+		if (next < 0) return i2p::unexpected ("cannot open worker directory component");
 		::close (fd);
-		return i2p::unexpected ("pre-opened directory is not a directory: " + std::string (strerror (error)));
+		fd = next;
+		if (slash == std::string_view::npos) break;
+		path.remove_prefix (slash + 1);
 	}
+	cleanup.dismiss ();
 	return fd;
 }
 
 i2p::expected<void, std::string> VerifyOpenBSDStorageRootPath (int directoryFd, std::string_view path)
 {
 	if (directoryFd < 0) return i2p::unexpected ("invalid storage root descriptor");
-	if (path.empty () || path.front () != '/' || path.back () == '/' || path.find ('\0') != std::string_view::npos
-		|| path.find_first_not_of ('/') == std::string_view::npos)
-		return i2p::unexpected ("invalid storage root path");
 	struct stat inherited { };
 	if (::fstat (directoryFd, &inherited) != 0 || !S_ISDIR (inherited.st_mode) || inherited.st_uid != ::geteuid ()
 		|| (inherited.st_mode & 0022))
 		return i2p::unexpected ("unusable storage root descriptor");
-	const std::string copy (path);
-	const int namedFd = ::open (copy.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-	if (namedFd < 0) return i2p::unexpected ("storage root path cannot be opened safely");
+	const auto namedFd = OpenPreopenedDirectory (path);
+	if (!namedFd) return i2p::unexpected ("storage root path cannot be opened safely");
 	struct stat named { };
-	const int status = ::fstat (namedFd, &named);
-	::close (namedFd);
+	const int status = ::fstat (*namedFd, &named);
+	::close (*namedFd);
 	if (status != 0 || !S_ISDIR (named.st_mode) || named.st_uid != ::geteuid () || (named.st_mode & 0022)
 		|| named.st_dev != inherited.st_dev || named.st_ino != inherited.st_ino || named.st_uid != inherited.st_uid
 		|| (named.st_mode & 07777) != (inherited.st_mode & 07777))
@@ -467,7 +463,8 @@ i2p::expected<void, std::string> ValidatePreopenedSocket (int fd, int expectedTy
 	int socketType = 0;
 	socklen_t socketTypeLength = sizeof (socketType);
 	if (fd < 0 || ::fstat (fd, &status) != 0 || !S_ISSOCK (status.st_mode)
-		|| ::getsockopt (fd, SOL_SOCKET, SO_TYPE, &socketType, &socketTypeLength) != 0 || socketType != expectedType)
+		|| ::getsockopt (fd, SOL_SOCKET, SO_TYPE, &socketType, &socketTypeLength) != 0
+		|| socketTypeLength != sizeof (socketType) || socketType != expectedType)
 		return i2p::unexpected ("pre-opened descriptor is not the expected socket type");
 	const int flags = ::fcntl (fd, F_GETFD);
 	if (flags < 0 || !(flags & FD_CLOEXEC)) return i2p::unexpected ("pre-opened socket is not close-on-exec");
@@ -476,7 +473,8 @@ i2p::expected<void, std::string> ValidatePreopenedSocket (int fd, int expectedTy
 #ifdef SO_ACCEPTCONN
 		int accepting = 0;
 		socklen_t acceptingLength = sizeof (accepting);
-		if (::getsockopt (fd, SOL_SOCKET, SO_ACCEPTCONN, &accepting, &acceptingLength) != 0 || !accepting)
+		if (::getsockopt (fd, SOL_SOCKET, SO_ACCEPTCONN, &accepting, &acceptingLength) != 0
+			|| acceptingLength != sizeof (accepting) || !accepting)
 			return i2p::unexpected ("pre-opened stream socket is not listening");
 #else
 		return i2p::unexpected ("SO_ACCEPTCONN is unavailable");
@@ -533,8 +531,8 @@ std::vector<std::string> OpenBSDPledgePromiseList (OpenBSDPledgePhase phase, con
 	if (phase == OpenBSDPledgePhase::Startup && window.unveil)
 		// The first pledge is installed after every worker exists. It adds
 		// only "unveil", needed to install and lock the rules; the final
-		// pledge drops it. No window carries exec, id or another
-		// process-creation promise.
+		// pledge drops it. Neither window carries exec or id. A
+		// process that reaps children can retain proc, including fork.
 		add ("unveil");
 	return promises;
 }

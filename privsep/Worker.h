@@ -83,6 +83,21 @@ enum class WorkerRole : uint8_t
 
 const char * WorkerRoleName (WorkerRole role);
 
+/// Check the host policy before socket creation and again in the
+/// exec'ed image. On FreeBSD the parent must own the child throughout
+/// its lifetime and bind the sole directory before capability mode.
+constexpr bool PermitsUnixWorker ([[maybe_unused]] WorkerRole role, [[maybe_unused]] bool detached) noexcept
+{
+#if defined(__FreeBSD__)
+	return !detached && (role == WorkerRole::RouterStorageInherited || role == WorkerRole::DataStorageInherited);
+#elif defined(__OpenBSD__) || (defined(__linux__) && !defined(__ANDROID__))
+	// The production dispatch table checks individual role capabilities.
+	return true;
+#else
+	return false;
+#endif
+}
+
 /*
  * True for roles that receive an inherited storage root at descriptor
  * 4. A role outside this set must never be spawned with a root fd, and

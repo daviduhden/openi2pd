@@ -34,8 +34,9 @@ namespace i2p::privsep
 /*
  * Entry point for the supervisor process. The core owns the other
  * endpoint of the control socketpair. The supervisor owns the log
- * worker process and forwards structured records; it never opens the
- * log file, so it has no persistent-write capability of its own.
+ * worker process and forwards structured records. It never opens the
+ * log file. The Linux supervisor retains the filesystem rights of its
+ * account. OpenBSD removes path access after preparing both workers.
  */
 int RunSupervisor (int fd);
 
@@ -48,10 +49,9 @@ int RunSupervisor (int fd);
  * daemon keeps its bounded supervisor restart path. The OpenBSD
  * supervisor installs the gate after applying its own policy. Every
  * spawn helper must consult `IsProcessCreationForbidden()` before it
- * forks, so the kernel policy is not the only barrier against
- * re-opening process creation: a code path that tries to spawn after
- * this point fails closed with a bounded error instead of depending on
- * pledge(2)/seccomp/Landlock. The daemon's restart monitor also treats
+ * forks. OpenBSD's proc promise permits fork, so the gate enforces the
+ * application rule even where the kernel permits process creation.
+ * The daemon's restart monitor also treats
  * a set gate as terminal even if its configuration flag disagrees.
  *
  * The flag is inherited across fork and reset by execve; an exec'ed

@@ -48,6 +48,7 @@
 #include "Daemon.h"
 #include "DaemonInit.h"
 #include <filesystem>
+#include <utility>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -91,7 +92,7 @@
 #include "privsep/LogWorker.h"
 #endif
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
-#include <fstream>
+#include "TunnelStorageScan.h"
 #include "privsep/LogWorker.h"
 #include "privsep/Supervisor.h"
 #include "privsep/Worker.h"
@@ -241,7 +242,7 @@ namespace util
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		std::shared_ptr<i2p::privsep::RouterStorageClient> routerStorage;
 		std::shared_ptr<i2p::privsep::DataStorageClient> dataStorage;
-		std::unique_ptr<i2p::privsep::LogSink> logSink;
+		std::shared_ptr<i2p::privsep::LogSink> logSink;
 		std::unique_ptr<i2p::privsep::ChildProcess> logWorker;
 		std::thread logSupervisor;
 		std::atomic<bool> logSupervisorStop { false };
@@ -1213,7 +1214,7 @@ namespace util
 		i2p::expected<void, std::string> configured;
 		if (!d->logSink)
 		{
-			d->logSink = std::make_unique<i2p::privsep::LogSink> (std::move (channel));
+			d->logSink = std::make_shared<i2p::privsep::LogSink> (std::move (channel));
 			configured = d->logSink->ConfigureProxy (d->privsepSyslog, d->privsepLogPath, "open-i2pd", d->rotateLog);
 			if (!configured)
 			{
@@ -1246,13 +1247,11 @@ namespace util
 		// flag makes it return at the next bounded sleep. The worker itself
 		// keeps running, so the graceful shutdown below can still flush.
 		if (d->logSupervisor.joinable ()) d->logSupervisor.join ();
-		// Central safety net: no path may destroy the sink while the logger
-		// still holds a callback that captures its address. Normal stop and
-		// start-failure paths already clear it; clearing here also covers an
-		// early destructor or a future caller.
+		// Revoke new deliveries first. An outstanding logger snapshot
+		// retains its own reference. Shutdown serializes with a current
+		// write and rejects subsequent writes on that retired sink.
 		i2p::log::Logger ().SetSink (nullptr);
-		if (d->logSink) (void)d->logSink->Shutdown ();
-		if (d->logSink) d->logSink.reset ();
+		if (auto sink = std::move (d->logSink)) (void)sink->Shutdown ();
 		if (d->logWorker)
 		{
 			d->logWorker->Stop ();
@@ -1509,70 +1508,15 @@ namespace util
 		 * actually used, and the torrent storage worker/adoption path
 		 * re-validates the delegated root independently.
 		 */
-		constexpr size_t MAX_TUNNEL_SCAN_FILES = 64;
-		constexpr size_t MAX_TUNNEL_SCAN_BYTES = 256 * 1024;
-
-		std::string_view TrimScanText (std::string_view text)
-		{
-			const auto first = text.find_first_not_of (" \t\r");
-			if (first == std::string_view::npos) return { };
-			const auto last = text.find_last_not_of (" \t\r");
-			return text.substr (first, last - first + 1);
-		}
-
-		std::string LowerScanText (std::string_view text)
-		{
-			std::string lowered (text);
-			for (auto & character : lowered)
-				if (character >= 'A' && character <= 'Z') character = static_cast<char> (character - 'A' + 'a');
-			return lowered;
-		}
-
-		bool TunnelFileRequestsIsolatedStorage (const std::string & path)
-		{
-			std::ifstream file (path);
-			if (!file) return false;
-			size_t budget = MAX_TUNNEL_SCAN_BYTES;
-			std::string line;
-			while (std::getline (file, line))
-			{
-				if (line.size () >= budget) return false;
-				budget -= line.size ();
-				const auto separator = line.find_first_of ("=:");
-				if (separator == std::string::npos) continue;
-				const auto key = LowerScanText (TrimScanText (std::string_view (line).substr (0, separator)));
-				if (key != "isolatedstorage") continue;
-				const auto value = LowerScanText (TrimScanText (std::string_view (line).substr (separator + 1)));
-				if (value == "true" || value == "1" || value == "yes") return true;
-			}
-			return false;
-		}
-
 		bool InstalledTunnelsRequestIsolatedStorage ()
 		{
 			std::string tunnelsConfig;
 			i2p::config::GetOption ("tunconf", tunnelsConfig);
 			if (tunnelsConfig.empty ()) tunnelsConfig = i2p::fs::DataDirPath ("tunnels.conf");
-			if (i2p::fs::Exists (tunnelsConfig) && TunnelFileRequestsIsolatedStorage (tunnelsConfig)) return true;
-
 			std::string tunnelsDir;
 			i2p::config::GetOption ("tunnelsdir", tunnelsDir);
 			if (tunnelsDir.empty ()) tunnelsDir = i2p::fs::DataDirPath ("tunnels.d");
-			std::error_code ec;
-			if (!std::filesystem::is_directory (tunnelsDir, ec)) return false;
-			size_t scanned = 0;
-			std::filesystem::directory_iterator iterator (tunnelsDir, ec);
-			const std::filesystem::directory_iterator end;
-			while (!ec && iterator != end && scanned < MAX_TUNNEL_SCAN_FILES)
-			{
-				if (iterator->path ().extension () == ".conf")
-				{
-					++scanned;
-					if (TunnelFileRequestsIsolatedStorage (iterator->path ().string ())) return true;
-				}
-				iterator.increment (ec);
-			}
-			return false;
+			return RequestsIsolatedStorage (i2p::fs::ReadTunnelConfigInputs (tunnelsConfig, tunnelsDir));
 		}
 
 		/*
@@ -1619,7 +1563,8 @@ namespace util
 		}
 
 		/*
-		 * Resolve and install the worker identity.
+		 * Resolve the worker identity without publishing it. A rejected
+		 * startup must leave the active daemon's identity alone.
 		 *
 		 * Runs before the first pledge (name-service lookups need ambient
 		 * filesystem access), before the logger thread and before the first
@@ -1629,7 +1574,7 @@ namespace util
 		 * No chroot is attempted; credential drop happens in the forked
 		 * child.
 		 */
-		bool PreparePrivsepIdentity ()
+		bool PreparePrivsepIdentity (i2p::privsep::WorkerCredentials & identity)
 		{
 			std::string user, group;
 			i2p::config::GetOption ("privsep.user", user);
@@ -1652,17 +1597,50 @@ namespace util
 						  << std::endl;
 				return false;
 			}
-			// The resolver rejects uid/gid 0 for a configured identity, so the
-			// installed pair is either the current identity or unprivileged.
-			i2p::privsep::SetWorkerCredentials (*resolved);
-			if (!ReadPrivsepFeatures ().Any ()) return true;
-			if (::geteuid () == 0 && !resolved->configured)
+			PrivsepFeatures features;
+			try
+			{
+				features = ReadPrivsepFeatures ();
+			}
+			catch (const std::exception &)
+			{
+				std::cerr << "Daemon: cannot read the full tunnel configuration within its limits" << std::endl;
+				return false;
+			}
+#if defined(__FreeBSD__) || defined(__NetBSD__) || defined(__APPLE__)
+			std::string torrentRoots;
+			i2p::config::GetOption ("privsep.torrentroots", torrentRoots);
+			bool rotate = false;
+			i2p::config::GetOption ("privsep.logrotate", rotate);
+			// A requested worker must have an explicit host policy. Never
+			// treat an unsupported configuration as a direct-write request.
+#if defined(__FreeBSD__)
+			bool logWorker = true;
+			i2p::config::GetOption ("privsep.log", logWorker);
+			if (rotate || features.network || features.signer || features.verifier || features.isolatedTorrentStorage
+				|| !torrentRoots.empty () || (features.enabled && (logWorker || !features.artifacts)))
+			{
+				std::cerr << "Daemon: FreeBSD supports only router storage and artifact workers. "
+							 "For artifacts use privsep.enabled=true, privsep.log=false and privsep.artifacts=true."
+						  << std::endl;
+				return false;
+			}
+#else
+			if (rotate || features.Any () || !torrentRoots.empty ())
+			{
+				std::cerr << "Daemon: isolated worker roles are unavailable on this system" << std::endl;
+				return false;
+			}
+#endif
+#endif
+			if (features.Any () && ::geteuid () == 0 && !resolved->configured)
 			{
 				std::cerr << "Daemon: worker isolation requires an unprivileged identity; "
 							 "configure privsep.user or run as a dedicated user"
 						  << std::endl;
 				return false;
 			}
+			identity = *resolved;
 			return true;
 		}
 	}
@@ -1752,8 +1730,6 @@ namespace util
 #endif
 #endif
 
-		datadir = i2p::fs::GetDataDir ();
-
 		if (config == "")
 		{
 			config = i2p::fs::DataDirPath ("i2pd.conf");
@@ -1770,7 +1746,7 @@ namespace util
 		bool privsepEnabled = false, privsepArtifacts = false;
 		i2p::config::GetOption ("privsep.enabled", privsepEnabled);
 		i2p::config::GetOption ("privsep.artifacts", privsepArtifacts);
-#if (defined(__linux__) || defined(__OpenBSD__)) && !defined(__ANDROID__) && !defined(I2PD_NO_PRIVSEP)
+#if (defined(__linux__) || defined(__OpenBSD__) || defined(__FreeBSD__)) && !defined(__ANDROID__) && !defined(I2PD_NO_PRIVSEP)
 		constexpr bool artifactPlatform = true;
 #else
 		constexpr bool artifactPlatform = false;
@@ -1788,11 +1764,10 @@ namespace util
 		if (configuredDataDir.empty ()) i2p::config::GetOption ("datadir", configuredDataDir);
 		i2p::fs::DetectDataDir (configuredDataDir, IsService ());
 		i2p::fs::DetectDataDir (AbsolutePath (i2p::fs::GetDataDir ()), IsService ());
-		datadir = i2p::fs::GetDataDir ();
 		i2p::config::SetOption ("conf", AbsolutePath (config));
 		for (const char * option :
 			{ "tunconf", "tunnelsdir", "certsdir", "logfile", "pidfile", "reseed.file", "reseed.zipfile",
-				"addressbook.hostsfile", "tui.socket", "openbsd.pledge_file", "openbsd.unveil_file" })
+				"addressbook.hostsfile", "openbsd.pledge_file", "openbsd.unveil_file" })
 		{
 			std::string path;
 			i2p::config::GetOption (option, path);
@@ -1800,6 +1775,46 @@ namespace util
 		}
 #endif
 
+		bool daemonMode = false, foreground = false, routerStorage = false;
+		i2p::config::GetOption ("daemon", daemonMode);
+		i2p::config::GetOption ("foreground", foreground);
+		i2p::config::GetOption ("privsep.routerstorage", routerStorage);
+		// A service manager must retain the process even if the
+		// configuration file contains daemon=true.
+		if (foreground) daemonMode = false;
+#if !defined(_WIN32) && !defined(__ANDROID__)
+		if (!i2p::fs::HasDataDirectoryName ()) return false;
+		// DaemonUnix::start changes to the data directory after this
+		// scan. Resolve explicit relative inputs against that same
+		// directory for preflight, service creation and later reloads.
+		if (daemonMode)
+			for (const char * option : { "tunconf", "tunnelsdir" })
+			{
+				std::string path;
+				i2p::config::GetOption (option, path);
+				if (!path.empty () && path.front () != '/')
+					i2p::config::SetOption (option, i2p::fs::DataDirPath (path));
+			}
+		// Resolve this once before daemonization. The console, the
+		// OpenBSD unveil list and bind must name the same endpoint.
+		std::string configuredSocket;
+		i2p::config::GetOption ("tui.socket", configuredSocket);
+		if (!configuredSocket.empty () && configuredSocket.front () != '/')
+			i2p::config::SetOption ("tui.socket", i2p::fs::DataDirPath (configuredSocket));
+#endif
+#if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+		// Storage workers created during init must stay children of
+		// their owner. A later daemon fork would lose wait authority.
+		if (daemonMode && (routerStorage || privsepArtifacts))
+		{
+			std::cerr << "Daemon: Privilege-separated storage workers require foreground mode" << std::endl;
+			return false;
+		}
+		// Check the selected roles before creating a directory or removing
+		// expired data. Resolve accounts before any pledge, thread or spawn.
+		i2p::privsep::WorkerCredentials workerIdentity;
+		if (!PreparePrivsepIdentity (workerIdentity)) return false;
+#endif
 		if (!directoryLock->Acquire ())
 		{
 			std::cerr << "Daemon: Data directory lock unavailable" << std::endl;
@@ -1818,28 +1833,16 @@ namespace util
 			LogPrint (eLogCritical, "Daemon: Invalid network policy");
 			return false;
 		}
-		i2p::config::GetOption ("daemon", isDaemon);
-		bool foreground = false;
-		i2p::config::GetOption ("foreground", foreground);
-		// A service manager must retain the process. --foreground overrides a
-		// daemon=true directive that a local administrator may have left in
-		// the configuration file.
-		if (foreground) isDaemon = false;
+		isDaemon = daemonMode;
 
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
-		// The worker identity must be resolved and installed before the
-		// first pledge (name-service lookups), before the logger thread
-		// starts and before any spawn helper runs. A root core with isolation
-		// requested and no configured `privsep.user` fails here instead of
-		// degrading silently.
-		if (!PreparePrivsepIdentity ()) return false;
+		// Publish only after the directory and its policy belong to this startup.
+		i2p::privsep::SetWorkerCredentials (workerIdentity);
 #endif
 
 		std::string certsdir;
 		i2p::config::GetOption ("certsdir", certsdir);
 		i2p::fs::SetCertsDir (certsdir);
-
-		certsdir = i2p::fs::GetCertsDir ();
 
 		std::string logs = "";
 		i2p::config::GetOption ("log", logs);
@@ -1917,10 +1920,20 @@ namespace util
 #ifdef __OpenBSD__
 			i2p::config::SetOption ("logfile", logfile);
 #endif
-			LogPrint (eLogInfo, "Log: Sending messages to ", logfile);
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 			if (d->privsepLog)
-				d->privsepLogPath = logfile;
+			{
+				// Worker launch and rotation can follow a daemon chdir.
+				// Anchor the name now without resolving symlinks for it.
+				std::error_code ec;
+				auto path = std::filesystem::absolute (logfile, ec);
+				if (ec || !path.is_absolute ())
+				{
+					std::cerr << "Daemon: Cannot resolve isolated log path" << std::endl;
+					return false;
+				}
+				d->privsepLogPath = path.string ();
+			}
 			else
 #elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 			if (enabled && delegateLog)
@@ -1933,7 +1946,14 @@ namespace util
 			else
 #endif
 			{
-				i2p::log::Logger ().SendTo (logfile);
+				// Fail before loading an identity. A prior sink, including
+				// stdout, was not approved to receive private file logs.
+				if (!i2p::log::Logger ().TrySendTo (logfile))
+				{
+					std::cerr << "Daemon: Cannot open private log file" << std::endl;
+					return false;
+				}
+				LogPrint (eLogInfo, "Log: Sending messages to a private file");
 			}
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		}
@@ -1960,9 +1980,6 @@ namespace util
 		}
 
 		LogPrint (eLogNone, "openi2pd v", VERSION, " (", I2P_VERSION, ") starting...");
-		LogPrint (eLogDebug, "FS: Main config file: ", config);
-		LogPrint (eLogDebug, "FS: Data directory: ", datadir);
-		LogPrint (eLogDebug, "FS: Certificates directory: ", certsdir);
 
 		bool precomputation;
 		i2p::config::GetOption ("precomputation.elgamal", precomputation);
@@ -1993,21 +2010,6 @@ namespace util
 		i2p::config::GetOption ("tunneldiversity", diversity);
 		i2p::transport::transports.SetTunnelDiversity (diversity);
 
-		bool routerStorage = false;
-		i2p::config::GetOption ("privsep.routerstorage", routerStorage);
-#if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
-		// UnixDaemon::start() forks for daemon mode only after init(). A
-		// storage worker started here would become a child of the parent
-		// that exits, so the daemon child would lose wait/reap ownership
-		// (and ECHILD would look like a reaped child). Require foreground
-		// mode instead of orphaning a worker or exposing configuration in
-		// the diagnostic.
-		if (isDaemon && (routerStorage || privsepArtifacts))
-		{
-			LogPrint (eLogCritical, "Daemon: Privilege-separated storage workers require foreground mode");
-			return false;
-		}
-#endif
 #if defined(_WIN32) || (!defined(__ANDROID__) && !defined(I2PD_NO_PRIVSEP))
 		if (routerStorage)
 			i2p::data::InstallRouterPersistenceReader ([] (auto, auto) { return std::nullopt; });
@@ -2274,9 +2276,8 @@ namespace util
 			// and for callers that did not use PreparePrivsepWorkers().
 			if (!d->logWorker && !StartPrivsepLogWorker ()) return false;
 			if (!d->logSink) return false;
-			// The sink object lives until the logger thread is stopped, so the
-			// callback below never observes a replaced or freed sink.
-			auto * sink = d->logSink.get ();
+			// Clearing the callback cannot recall an in-flight snapshot.
+			auto sink = d->logSink;
 			i2p::log::Logger ().SetSink (
 				[sink] (LogLevel level, std::time_t timestamp, std::string_view text)
 				{
@@ -2606,7 +2607,7 @@ namespace util
 						|| (stream && !stream->Running ())
 						|| (network && !network->Port (false) && !network->Port (true)))
 					{
-						Daemon.RequestImmediateShutdown ();
+						Daemon.RequestHealthShutdown ();
 						break;
 					}
 					const auto now = Clock::now ();
@@ -2777,29 +2778,25 @@ namespace util
 		return persisted;
 	}
 
-	static void ShowUptime (std::stringstream & s, int seconds)
+	static void ShowUptime (std::stringstream & s, uint32_t seconds)
 	{
-		int num;
-
-		if ((num = seconds / 86400) > 0)
+		// Split before converting to long, which is 32 bits on Windows.
+		const auto days = static_cast<long> (seconds / 86400);
+		const auto hours = static_cast<long> (seconds / 3600 % 24);
+		const auto minutes = static_cast<long> (seconds / 60 % 60);
+		const auto secs = static_cast<long> (seconds % 60);
+		if (days)
+			s << tr ("%ldd %02ld:%02ld:%02ld", days, hours, minutes, secs);
+		else
 		{
-			s << num << " days, ";
-			seconds -= num * 86400;
+			char clockText[16];
+			if (std::snprintf (clockText, sizeof (clockText), "%02ld:%02ld:%02ld", hours, minutes, secs) == 8)
+				s << clockText;
 		}
-		if ((num = seconds / 3600) > 0)
-		{
-			s << num << " hours, ";
-			seconds -= num * 3600;
-		}
-		if ((num = seconds / 60) > 0)
-		{
-			s << num << " min, ";
-			seconds -= num * 60;
-		}
-		s << seconds << " seconds\n";
+		s << '\n';
 	}
 
-	static void ShowTransfered (std::stringstream & s, size_t transfer)
+	static void ShowTransferred (std::stringstream & s, uint64_t transfer)
 	{
 		auto bytes = transfer & 0x03ff;
 		transfer >>= 10;
@@ -2809,25 +2806,25 @@ namespace util
 		transfer >>= 10;
 		auto gbytes = transfer;
 
-		if (gbytes) s << gbytes << " GB, ";
-		if (mbytes) s << mbytes << " MB, ";
-		if (kbytes) s << kbytes << " KB, ";
-		s << bytes << " Bytes\n";
+		if (gbytes) s << gbytes << " GiB ";
+		if (mbytes) s << mbytes << " MiB ";
+		if (kbytes) s << kbytes << " KiB ";
+		s << bytes << " B\n";
 	}
 
 	static void ShowNetworkStatus (std::stringstream & s, RouterStatus status, bool testing, RouterError error)
 	{
 		switch (status)
 		{
-		case eRouterStatusOK: s << "OK"; break;
-		case eRouterStatusFirewalled: s << "FW"; break;
-		case eRouterStatusUnknown: s << "Unk"; break;
-		case eRouterStatusProxy: s << "Proxy"; break;
+		case eRouterStatusOK: s << tr ("OK"); break;
+		case eRouterStatusFirewalled: s << tr ("Firewalled"); break;
+		case eRouterStatusProxy: s << tr ("Proxy"); break;
 		case eRouterStatusMesh: s << "Mesh"; break;
 		case eRouterStatusStan: s << "Stan"; break;
-		default: s << "Unk";
+		case eRouterStatusUnknown:
+		default: s << tr ("Unknown");
 		};
-		if (testing) s << " (Test)";
+		if (testing) s << " (" << tr ("testing") << ')';
 		if (error != eRouterErrorNone)
 		{
 			switch (error)
@@ -2844,43 +2841,35 @@ namespace util
 
 	void PrintMainWindowText (std::stringstream & s)
 	{
-		s << "\n";
-		s << "Status: ";
+		s << (i2p::context.SupportsV4 () ? tr ("Network status (IPv4)") : tr ("Status")) << ": ";
 		ShowNetworkStatus (s, i2p::context.GetStatus (), i2p::context.GetTesting (), i2p::context.GetError ());
 		if (i2p::context.SupportsV6 ())
 		{
-			s << " / ";
+			s << '\n' << tr ("Network status (IPv6)") << ": ";
 			ShowNetworkStatus (
 				s, i2p::context.GetStatusV6 (), i2p::context.GetTestingV6 (), i2p::context.GetErrorV6 ());
 		}
-		s << "; ";
-		s << "Caps: " << i2p::context.GetRouterInfoProperty ("caps") << "; ";
-		s << "Success Rate: " << i2p::tunnel::tunnels.GetTunnelCreationSuccessRate () << "%\n";
-		s << "Uptime: ";
+		s << '\n' << tr ("Capabilities") << ": " << i2p::context.GetRouterInfoProperty ("caps") << '\n';
+		s << tr ("Tunnel creation success") << ": " << i2p::tunnel::tunnels.GetTunnelCreationSuccessRate () << "%\n";
+		s << tr ("Uptime") << ": ";
 		ShowUptime (s, i2p::context.GetUptime ());
-		auto gracefulTimeLeft = Daemon.GetGracefulShutdownInterval ();
+		const auto gracefulTimeLeft = Daemon.GetGracefulShutdownInterval ();
 		if (gracefulTimeLeft > 0)
 		{
-			s << "Graceful shutdown, time left: ";
-			ShowUptime (s, gracefulTimeLeft);
+			s << tr ("Time until shutdown") << ": ";
+			ShowUptime (s, static_cast<uint32_t> (gracefulTimeLeft));
 		}
-		else
-			s << "\n";
-		s << "Inbound: " << i2p::transport::transports.GetInBandwidth () / 1024 << " KiB/s; ";
-		s << "Outbound: " << i2p::transport::transports.GetOutBandwidth () / 1024 << " KiB/s\n";
-		s << "Received: ";
-		ShowTransfered (s, i2p::transport::transports.GetTotalReceivedBytes ());
-		s << "Sent: ";
-		ShowTransfered (s, i2p::transport::transports.GetTotalSentBytes ());
-		s << "\n";
-		s << "Routers: " << i2p::data::netdb.GetNumRouters () << "; ";
-		s << "Floodfills: " << i2p::data::netdb.GetNumFloodfills () << "; ";
-		s << "LeaseSets: " << i2p::data::netdb.GetNumLeaseSets () << "\n";
-		s << "Tunnels: ";
-		s << "In: " << i2p::tunnel::tunnels.CountInboundTunnels () << "; ";
-		s << "Out: " << i2p::tunnel::tunnels.CountOutboundTunnels () << "; ";
-		s << "Transit: " << i2p::tunnel::tunnels.CountTransitTunnels () << "\n";
-		s << "\n";
+		s << '\n' << tr ("Bandwidth in / out") << ": " << i2p::transport::transports.GetInBandwidth () / 1024
+		  << " / " << i2p::transport::transports.GetOutBandwidth () / 1024 << " KiB/s\n";
+		s << tr ("Data received") << ": ";
+		ShowTransferred (s, i2p::transport::transports.GetTotalReceivedBytes ());
+		s << tr ("Data sent") << ": ";
+		ShowTransferred (s, i2p::transport::transports.GetTotalSentBytes ());
+		s << '\n' << tr ("Routers / floodfills") << ": " << i2p::data::netdb.GetNumRouters () << " / "
+		  << i2p::data::netdb.GetNumFloodfills () << '\n';
+		s << tr ("LeaseSets") << ": " << i2p::data::netdb.GetNumLeaseSets () << '\n';
+		s << tr ("Tunnels in / out / transit") << ": " << i2p::tunnel::tunnels.CountInboundTunnels () << " / "
+		  << i2p::tunnel::tunnels.CountOutboundTunnels () << " / " << i2p::tunnel::tunnels.CountTransitTunnels () << '\n';
 	}
 }
 }

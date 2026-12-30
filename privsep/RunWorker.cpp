@@ -40,6 +40,9 @@
 #include <system_error>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#if defined(__FreeBSD__)
+#include <sys/procctl.h>
+#endif
 #include <unistd.h>
 
 namespace i2p::privsep
@@ -73,7 +76,7 @@ int RunWorker (std::string_view role, std::string_view fdArgument)
 	// is touched.
 	const auto declared = WorkerRoleFromName (role);
 	const auto hello = ReadWorkerHello (WORKER_HELLO_FD);
-	if (!declared || !hello || hello->role != *declared)
+	if (!declared || !hello || hello->role != *declared || !PermitsUnixWorker (*declared, false))
 	{
 		// Never include the record or its nonce in the diagnostic.
 		std::fprintf (stderr, "privsep worker: missing or invalid spawn identity record\n");
@@ -154,6 +157,25 @@ int RunWorker (std::string_view role, std::string_view fdArgument)
 		std::fprintf (stderr, "privsep worker: %s\n", privileges.error ().c_str ());
 		return 1;
 	}
+#elif defined(__FreeBSD__)
+	// No descriptor originating in the loader or in the hello exchange
+	// may remain accessible to a worker entering capability mode.
+	::closefrom (5);
+	// The hello identifies the effective credentials. Also rule out
+	// retained real or saved IDs and foreign supplementary groups
+	// before a worker can parse requests or act on its inherited root.
+	uid_t realUser = 0, effectiveUser = 0, savedUser = 0;
+	gid_t realGroup = 0, effectiveGroup = 0, savedGroup = 0;
+	if (::getresuid (&realUser, &effectiveUser, &savedUser) || realUser != hello->uid
+		|| effectiveUser != hello->uid || savedUser != hello->uid
+		|| ::getresgid (&realGroup, &effectiveGroup, &savedGroup) || realGroup != hello->gid
+		|| effectiveGroup != hello->gid || savedGroup != hello->gid
+		|| !DropWorkerCredentialsInChild (WorkerCredentials { false, hello->uid, hello->gid }))
+		return 1;
+	int state = 0;
+	if (::procctl (P_PID, 0, PROC_NO_NEW_PRIVS_STATUS, &state) || state != PROC_NO_NEW_PRIVS_ENABLE
+		|| ::procctl (P_PID, 0, PROC_TRACE_STATUS, &state) || state != -1)
+		return 1;
 #endif
 	// A role that does not own a storage root must never inherit
 	// descriptor 4. The spawn helper already refuses the pairing; close it
@@ -174,15 +196,17 @@ int RunWorker (std::string_view role, std::string_view fdArgument)
 	{
 	case WorkerRole::TorrentStorageSupervisor: return RunTorrentStorageSupervisor (fd);
 #if defined(__OpenBSD__)
-	// Directory descriptors only arrive as fd4 on OpenBSD, where pledge
-	// forbids directory SCM_RIGHTS. On Linux these roles would interpret
-	// any inherited fd4 as the write root, so they must not be
-	// dispatchable.
 	case WorkerRole::TorrentStorageInherited: return RunTorrentStorageWorker (fd, 4);
+#else
+	case WorkerRole::TorrentStorageInherited: return 1;
+#endif
+#if defined(__OpenBSD__) || defined(__FreeBSD__)
+	// OpenBSD pledge and FreeBSD Capsicum storage profiles both
+	// require preassigned descriptor 4. Neither accepts a new root
+	// from a configuration frame.
 	case WorkerRole::RouterStorageInherited: return RunRouterStorageWorker (fd, 4);
 	case WorkerRole::DataStorageInherited: return RunDataStorageWorker (fd, 4);
 #else
-	case WorkerRole::TorrentStorageInherited:
 	case WorkerRole::RouterStorageInherited:
 	case WorkerRole::DataStorageInherited: return 1;
 #endif

@@ -31,6 +31,8 @@
 #include <boost/asio/ssl.hpp>
 #include <boost/property_tree/ptree.hpp>
 #if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS) && !defined(_WIN32)
+#include "UnixPeer.h"
+#include "UnixSocketPath.h"
 #include <cerrno>
 #include <cstring>
 #include <sys/socket.h>
@@ -83,100 +85,62 @@ namespace client
 	/*
 	 * AF_UNIX listener path hygiene.
 	 *
-	 * These helpers are header-only so the compile-free socket regression
-	 * can exercise the real policy without linking the daemon: only an
-	 * owned stale socket is replaced, the path is restricted to 0600 after
-	 * bind, the path is removed only while it is still the socket this
-	 * process created, and a connected peer must belong to this user.
+	 * I2PControl and TUI share the same pathname policy. The directory
+	 * must be protected against untrusted renames. Retain the identity
+	 * across bind, mode restriction and teardown.
 	 */
 	namespace localcontrol
 	{
-		struct SocketIdentity
-		{
-			dev_t device { 0 };
-			ino_t inode { 0 };
-			bool valid { false };
-		};
-
-		inline bool PrepareSocketPath (const std::string & path, std::string & error)
-		{
-			struct stat status { };
-			if (lstat (path.c_str (), &status) != 0)
-			{
-				if (errno == ENOENT) return true;
-				error = std::strerror (errno);
-				return false;
-			}
-			if (!S_ISSOCK (status.st_mode) || status.st_uid != geteuid ())
-			{
-				error = "not a socket owned by this user";
-				return false;
-			}
-			if (unlink (path.c_str ()) != 0 && errno != ENOENT)
-			{
-				error = std::strerror (errno);
-				return false;
-			}
-			return true;
-		}
-
-		inline SocketIdentity IdentifySocketPath (const std::string & path)
-		{
-			SocketIdentity identity;
-			struct stat status { };
-			if (lstat (path.c_str (), &status) == 0)
-			{
-				identity.device = status.st_dev;
-				identity.inode = status.st_ino;
-				identity.valid = true;
-			}
-			return identity;
-		}
-
-		inline bool RestrictSocketPath (const std::string & path, std::string & error)
-		{
-			if (chmod (path.c_str (), S_IRUSR | S_IWUSR) != 0)
-			{
-				error = std::strerror (errno);
-				return false;
-			}
-			return true;
-		}
-
-		inline bool RemoveSocketPath (const std::string & path, const SocketIdentity & identity)
-		{
-			if (!identity.valid) return false;
-			struct stat status { };
-			if (lstat (path.c_str (), &status) != 0) return false;
-			if (!S_ISSOCK (status.st_mode) || status.st_dev != identity.device || status.st_ino != identity.inode)
-				return false;
-			return unlink (path.c_str ()) == 0;
-		}
+		using i2p::ipc::IdentifySocketPath;
+		using i2p::ipc::PrepareSocketPath;
+		using i2p::ipc::RemoveSocketPath;
+		using i2p::ipc::RestrictSocketPath;
+		using i2p::ipc::SocketIdentity;
 
 		inline bool IsSameUserPeer (int fd)
 		{
-#if defined(__linux__)
-			struct ucred credentials { };
-			socklen_t length = sizeof (credentials);
-			if (getsockopt (fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0 || length != sizeof (credentials))
-				return false;
-			return credentials.uid == geteuid ();
-#elif defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__APPLE__)
-			uid_t uid = 0;
-			gid_t gid = 0;
-			if (getpeereid (fd, &uid, &gid) != 0) return false;
-			return uid == geteuid ();
-#else
-			(void)fd;
-			return false; // no peer-credential call: fail closed
-#endif
+			return i2p::ipc::SameUnixUser (fd);
 		}
 
-#if defined(__linux__) || defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__APPLE__)
-		inline constexpr bool HAS_PEER_CREDENTIALS = true;
-#else
-		inline constexpr bool HAS_PEER_CREDENTIALS = false;
-#endif
+		inline constexpr bool HAS_PEER_CREDENTIALS = i2p::ipc::HasUnixPeerCredentials;
+
+		/// The path and open descriptor form one lifetime. Publish only
+		/// after setting the owner-only mode. Release the path first so
+		/// the recorded inode cannot be reused during the identity check.
+		class Listener final
+		{
+		public:
+			Listener (boost::asio::io_context & service, const std::string & path)
+				: m_Path (path), m_Acceptor (service)
+			{
+				std::string error;
+				if (!PrepareSocketPath (m_Path, error)) throw std::invalid_argument (error);
+				const boost::asio::local::stream_protocol::endpoint endpoint (m_Path);
+				m_Acceptor.open (endpoint.protocol ());
+				m_Acceptor.bind (endpoint);
+				m_Identity = IdentifySocketPath (m_Path);
+				try
+				{
+					if (!RestrictSocketPath (m_Path, m_Identity, error)) throw std::invalid_argument (error);
+					m_Acceptor.listen ();
+				}
+				catch (...)
+				{
+					RemoveSocketPath (m_Path, m_Identity);
+					throw;
+				}
+			}
+
+			~Listener () { RemoveSocketPath (m_Path, m_Identity); }
+			Listener (const Listener &) = delete;
+			Listener & operator= (const Listener &) = delete;
+			boost::asio::local::stream_protocol::acceptor & Acceptor () { return m_Acceptor; }
+
+		private:
+			const std::string m_Path;
+			SocketIdentity m_Identity;
+			boost::asio::local::stream_protocol::acceptor m_Acceptor;
+		};
 	}
 #endif
 
@@ -205,11 +169,33 @@ namespace client
 		/// timer.
 		struct ConnectionRegistry
 		{
+			struct Entry
+			{
+				std::function<void ()> close;
+				std::weak_ptr<boost::asio::steady_timer> deadline;
+			};
 			std::mutex mutex;
-			std::map<uint64_t, std::function<void ()>> close;
-			std::map<uint64_t, std::weak_ptr<boost::asio::steady_timer>> deadlines;
-			std::atomic_size_t active { 0 };
+			std::map<uint64_t, Entry> entries;
 			uint64_t nextID { 0 };
+		};
+
+		// Construct before publishing the entry. Stack unwinding after
+		// admission then releases the slot even if an allocation fails.
+		struct ConnectionLease
+		{
+			explicit ConnectionLease (const std::shared_ptr<ConnectionRegistry> & owner) : registry (owner) { }
+			ConnectionLease (const ConnectionLease &) = delete;
+			ConnectionLease & operator= (const ConnectionLease &) = delete;
+			~ConnectionLease ()
+			{
+				if (id)
+				{
+					std::lock_guard lock (registry->mutex);
+					registry->entries.erase (id);
+				}
+			}
+			std::shared_ptr<ConnectionRegistry> registry;
+			uint64_t id = 0;
 		};
 
 		// Outcome of presenting a session token. Missing, unknown and expired
@@ -247,11 +233,8 @@ namespace client
 			std::shared_ptr<boost::asio::steady_timer> deadline, std::shared_ptr<void> connection);
 
 		void CreateCertificate (const char * crt_path, const char * key_path);
-#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS) && !defined(_WIN32)
-		// Removes the configured path only while it is still the socket this
-		// process created.
-		void RemoveLocalControlSocket (const std::string & path);
-#endif
+		void OpenListener ();
+		void RetireConnections ();
 
 	private:
 		// methods
@@ -283,12 +266,16 @@ namespace client
 		I2PControlCredentialState m_CredentialState;
 		std::string m_CredentialPath;
 		bool m_DefaultPassword { false };
+		const std::string m_Address;
+		const int m_Port;
 		std::atomic<bool> m_IsRunning;
 		std::unique_ptr<std::thread> m_Thread;
 
 		boost::asio::io_context m_Service;
 		std::unique_ptr<boost::asio::ip::tcp::acceptor> m_Acceptor;
-#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS) && !defined(_WIN32)
+		std::unique_ptr<localcontrol::Listener> m_LocalListener;
+#elif defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
 		std::unique_ptr<boost::asio::local::stream_protocol::acceptor> m_LocalAcceptor;
 #endif
 		boost::asio::ssl::context m_SSLContext;
@@ -299,13 +286,6 @@ namespace client
 		std::shared_ptr<ConnectionRegistry> m_Connections { std::make_shared<ConnectionRegistry> () };
 		void PurgeExpiredTokens (uint64_t now);
 		TokenCheck CheckToken (const std::string & token);
-#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS) && !defined(_WIN32)
-		// Identity of the AF_UNIX socket this process created. Stop() removes
-		// the path only while it still matches, so a replaced path survives.
-		dev_t m_LocalSocketDevice { 0 };
-		ino_t m_LocalSocketInode { 0 };
-		bool m_LocalSocketIdentity { false };
-#endif
 
 		std::map<std::string, MethodHandler> m_MethodHandlers;
 		std::map<std::string, I2PControlRequestHandler> m_I2PControlHandlers;

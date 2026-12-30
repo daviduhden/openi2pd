@@ -680,8 +680,8 @@ WindowsWorkerSupervisor::Delivery WindowsWorkerSupervisor::WriteLog (
 	{
 		if (m_Config.role == WindowsWorkerRole::Log && level <= 5 && PumpOnce (0))
 		{
-			auto payload = EncodeLogRecord (
-				level, timestamp, SanitizeLogText (RedactLogSecrets (text.substr (0, MAX_TEXT_SIZE))));
+			// The bounded redactor also needs to know if input was lost.
+			auto payload = EncodeLogRecord (level, timestamp, SanitizeLogText (RedactLogSecrets (text)));
 			std::lock_guard lock (m_LifecycleMutex);
 			if (!StopRequested () && IsRunning () && m_Channel && m_Channel->IsOpen () && m_LogBarrier != UINT32_MAX)
 			{

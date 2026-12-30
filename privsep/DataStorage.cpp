@@ -78,6 +78,7 @@ bool StorageClientRestart::CanAttempt (std::chrono::steady_clock::time_point now
 #include <optional>
 #include <openssl/crypto.h>
 #include "Modern.h"
+#include "PrivateFilePublication.h"
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
@@ -85,6 +86,9 @@ bool StorageClientRestart::CanAttempt (std::chrono::steady_clock::time_point now
 
 #include "LinuxSandbox.h"
 #include "OpenBSDSandbox.h"
+#if defined(__FreeBSD__)
+#include "FreeBSDSandbox.h"
+#endif
 #include "Worker.h"
 
 namespace i2p::privsep
@@ -386,6 +390,8 @@ namespace
 		std::string_view name, std::string_view bytes)
 	{
 		if (!ValidArtifactSize (kind, name, bytes.size ())) return false;
+		if (kind == i2p::data::StorageArtifact::PeerProfile && bytes == i2p::data::PROFILE_CACHE_ABSENT)
+			return false;
 		const bool privateDirs
 			= kind == i2p::data::StorageArtifact::SybilBlocklist || kind == i2p::data::StorageArtifact::SybilReport;
 		Fd kindDirectory { OpenChildDirectory (root, layout.directory, false, nullptr, privateDirs) };
@@ -405,10 +411,16 @@ namespace
 			if (shardDirectory.value < 0) return false;
 			directory = shardDirectory.value;
 		}
+		const bool createOnly = i2p::data::RequiresNewArtifact (kind);
+#if defined(__FreeBSD__)
+		const auto access
+			= createOnly ? FreeBSDStorageAccess::PublishInDirectory : FreeBSDStorageAccess::ReplaceInDirectory;
+		if (!LimitFreeBSDStorageAccess (directory, access)) return false;
+#endif
 		struct stat target { };
 		bool exists = false;
 		if (!TargetStatus (directory, layout.file, target, exists)) return false;
-		if (exists && kind == i2p::data::StorageArtifact::TunnelIdentity) return false;
+		if (exists && createOnly) return false;
 		if (exists && !AcceptsArtifactTarget (S_ISREG (target.st_mode), target.st_uid, ::geteuid (), target.st_nlink))
 			return false;
 		// One request is in flight at a time and this process is single
@@ -430,14 +442,25 @@ namespace
 		}
 		std::string staging;
 		Fd output;
+#if defined(__FreeBSD__)
+		constexpr int flags = FREEBSD_STORAGE_STAGE_FLAGS;
+#else
+		constexpr int flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC;
+#endif
 		for (unsigned slot = 0; slot < STAGING_SLOTS && output.value < 0; ++slot)
 		{
 			staging = ".openi2pd-artifact-" + std::to_string (slot);
-			output.value
-				= ::openat (directory, staging.c_str (), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+			output.value = ::openat (directory, staging.c_str (), flags, 0600);
 			if (output.value < 0 && errno != EEXIST) return false;
 		}
 		if (output.value < 0) return false;
+#if defined(__FreeBSD__)
+		if (!LimitFreeBSDStorageAccess (output.value, FreeBSDStorageAccess::StageFile))
+		{
+			::unlinkat (directory, staging.c_str (), 0);
+			return false;
+		}
+#endif
 		size_t done = 0;
 		while (done < bytes.size ())
 		{
@@ -450,22 +473,33 @@ namespace
 			}
 			done += static_cast<size_t> (count);
 		}
-		// Re-check the destination after the staging file is durable: a link
-		// planted in the meantime must not be replaced.
+		// An I/O error can surface on close even after a flush. Never
+		// acknowledge publication before the staging file is closed.
+#if defined(__FreeBSD__)
+		constexpr bool verifyStaging = true;
+#else
+		const bool verifyStaging = createOnly;
+#endif
+		const bool durable = ::fsync (output.value) == 0
+			&& (!verifyStaging || i2p::fs::PrivateStagingMatches (directory, staging.c_str (), output.value, bytes.size ()));
+		const bool closed = ::close (output.Release ()) == 0;
+		// The second probe rejects unsafe targets. The publication
+		// itself must also exclude a concurrent identity creator.
 		struct stat current { };
 		bool currentExists = false;
-		const bool rechecked = TargetStatus (directory, layout.file, current, currentExists)
+		const bool rechecked = durable && closed && TargetStatus (directory, layout.file, current, currentExists)
 			&& (!currentExists
-				|| (kind != i2p::data::StorageArtifact::TunnelIdentity
+				|| (!createOnly
 					&& AcceptsArtifactTarget (
 						S_ISREG (current.st_mode), current.st_uid, ::geteuid (), current.st_nlink)));
-		if (!rechecked || ::fsync (output.value) != 0
-			|| ::renameat (directory, staging.c_str (), directory, layout.file.c_str ()) != 0)
+		const bool published = rechecked
+			&& (createOnly ? i2p::fs::PublishNewPrivateFile (directory, staging.c_str (), layout.file.c_str ())
+						   : ::renameat (directory, staging.c_str (), directory, layout.file.c_str ()) == 0);
+		if (!published)
 		{
 			::unlinkat (directory, staging.c_str (), 0);
 			return false;
 		}
-		staging.clear ();
 		return ::fsync (directory) == 0;
 	}
 
@@ -491,6 +525,9 @@ namespace
 			if (shardDirectory.value < 0) return missing;
 			directory = shardDirectory.value;
 		}
+#if defined(__FreeBSD__)
+		if (!LimitFreeBSDStorageAccess (directory, FreeBSDStorageAccess::RemoveInDirectory)) return false;
+#endif
 		struct stat target { };
 		bool exists = false;
 		if (!TargetStatus (directory, layout.file, target, exists)) return false;
@@ -499,6 +536,7 @@ namespace
 		if (!exists) return true;
 		if (!AcceptsArtifactTarget (S_ISREG (target.st_mode), target.st_uid, ::geteuid (), target.st_nlink))
 			return false;
+		if (kind == i2p::data::StorageArtifact::DestinationKeys && (target.st_mode & 0077)) return false;
 		return ::unlinkat (directory, layout.file.c_str (), 0) == 0 && ::fsync (directory) == 0;
 	}
 
@@ -517,6 +555,9 @@ namespace
 		if (base.value < 0) return missing;
 		Fd results { OpenChildDirectory (base.value, i2p::data::SYBIL_STORAGE_REPORT_SUBDIR, false, &missing, true) };
 		if (results.value < 0) return missing;
+#if defined(__FreeBSD__)
+		if (!LimitFreeBSDStorageAccess (results.value, FreeBSDStorageAccess::ReadDirectory)) return false;
+#endif
 		DIR * dir = ::fdopendir (results.value);
 		if (!dir) return false;
 		const int dirFd = results.Release ();
@@ -587,7 +628,15 @@ namespace
 			TargetLayout layout;
 			const char * leaf = name.c_str ();
 			const bool router = selector.starts_with (i2p::data::ROUTER_CACHE_INPUT);
-			const bool cache = router || selector.starts_with (i2p::data::PROFILE_CACHE_INPUT);
+			const bool profile = selector.starts_with (i2p::data::PROFILE_CACHE_INPUT);
+			const bool cache = router || profile;
+			const auto missingProfile = [this]
+			{
+				const auto absent = i2p::data::PROFILE_CACHE_ABSENT;
+				bytes.assign (absent.begin (), absent.end ());
+				return true;
+			};
+			const bool destinationKeys = i2p::data::IsDestinationKeyInput (selector);
 			if (cache)
 			{
 				using i2p::data::StorageArtifact;
@@ -595,9 +644,23 @@ namespace
 				if (!BuildLayout (kind, selector.substr (3), layout)) return false;
 				directory.value = OpenChildDirectory (root, layout.directory, false);
 				if (directory.value < 0) return false;
-				shard.value = OpenChildDirectory (directory.value, layout.shard, false);
-				if (shard.value < 0) return false;
+				// A profile shard may not exist yet. Only ENOENT on the
+				// initial lookup below a validated root authorizes first
+				// use. A failed descriptor check or later race does not.
+				bool missing = false;
+				shard.value = OpenChildDirectory (directory.value, layout.shard, false, &missing);
+				if (shard.value < 0) return profile && missing && missingProfile ();
 				root = shard.value;
+				leaf = layout.file.c_str ();
+			}
+			else if (destinationKeys)
+			{
+				const auto key = selector.substr (
+					i2p::data::DESTINATION_KEY_INPUT_PREFIX.size (), i2p::data::DESTINATION_KEY_NAME_SIZE);
+				if (!BuildLayout (i2p::data::StorageArtifact::DestinationKeys, key, layout)) return false;
+				directory.value = OpenChildDirectory (root, layout.directory, false);
+				if (directory.value < 0) return false;
+				root = directory.value;
 				leaf = layout.file.c_str ();
 			}
 			else if (selector == "addressbook/notes-v1.txt" || selector == "addressbook/private-v1.txt")
@@ -640,7 +703,20 @@ namespace
 				root = subdirectory.value;
 				leaf = layout.file.c_str ();
 			}
-			Fd file { ::openat (root, leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) };
+#if defined(__FreeBSD__)
+			// Only narrow a temporary parent. A fixed root leaf shares
+			// the inherited descriptor with subsequent requests.
+			if (directory.value >= 0 && !LimitFreeBSDStorageAccess (root, FreeBSDStorageAccess::ReadDirectory))
+				return false;
+#endif
+			Fd file { ::openat (root, leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK | O_NOCTTY) };
+			if (file.value < 0 && errno == ENOENT && profile) return missingProfile ();
+			if (file.value < 0 && errno == ENOENT && destinationKeys)
+			{
+				const auto absent = i2p::data::DESTINATION_KEY_ABSENT;
+				bytes.assign (absent.begin (), absent.end ());
+				return true;
+			}
 			if (file.value < 0 && errno == ENOENT
 				&& (selector == i2p::data::TRAFFIC_ARCHIVE_LEAF || selector == i2p::data::FAMILY_REFERENCE_LEAF
 					|| selector == i2p::data::I2P_CONTROL_CREDENTIAL_LEAF
@@ -669,12 +745,16 @@ namespace
 				bytes.assign (header.begin (), header.end ());
 				return true;
 			}
+#if defined(__FreeBSD__)
+			if (!LimitFreeBSDStorageAccess (file.value, FreeBSDStorageAccess::ReadFile)) return false;
+#endif
 			struct stat st { };
 			if (file.value < 0 || ::fstat (file.value, &st) || !S_ISREG (st.st_mode) || st.st_nlink != 1
 				|| ((cache || st.st_uid) && st.st_uid != ::geteuid ()) || (st.st_mode & (cache ? 0022 : 0077))
 				|| (selector == i2p::data::TRAFFIC_ARCHIVE_LEAF && st.st_size != static_cast<off_t> (limit))
 				|| (selector == i2p::data::FAMILY_REFERENCE_LEAF && st.st_size < 70) || st.st_size <= 0
-				|| st.st_size > static_cast<off_t> (limit))
+				|| st.st_size > static_cast<off_t> (limit)
+				|| (destinationKeys && !i2p::data::ValidDestinationKeyRecord (selector, static_cast<size_t> (st.st_size))))
 				return false;
 			bytes.resize (static_cast<size_t> (st.st_size));
 			size_t used = 0;
@@ -701,13 +781,13 @@ namespace
 				&& after.st_ctim.tv_sec == st.st_ctim.tv_sec && after.st_ctim.tv_nsec == st.st_ctim.tv_nsec;
 #endif
 			if (!stable) return false;
-			// An existing credential or blocklist file cannot spoof
-			// the absence marker synthesized only for leaf ENOENT.
+			// An existing file cannot impersonate an absence response.
 			const auto equalsAbsent = [&] (std::string_view marker)
 			{
 				return bytes.size () == marker.size ()
 					&& std::equal (bytes.data (), bytes.data () + bytes.size (), marker.begin ());
 			};
+			if (profile && equalsAbsent (i2p::data::PROFILE_CACHE_ABSENT)) return false;
 			if (selector == i2p::data::I2P_CONTROL_CREDENTIAL_LEAF
 				&& equalsAbsent (i2p::data::I2P_CONTROL_CREDENTIAL_ABSENT))
 				return false;
@@ -989,11 +1069,11 @@ bool IsCurrentDataStorageReply (
  * 2. accept exactly one configuration frame, from an allowed parent
  * uid, whose dev/inode identity matches the root this worker actually
  * received, so a swapped or forged root is refused;
- * 3. keep the root above the inherited descriptors and create the
- * fixed 0700 kind directories before the sandbox, so a missing
- * directory is a configuration failure rather than a later per-request
- * rejection; 4. drop stdio and install the storage sandbox
- * (Landlock/seccomp or pledge/unveil) with only that root;
+ * 3. create the fixed 0700 kind directories under the validated root
+ * so a missing directory is a configuration failure;
+ * 4. drop stdio and install the storage sandbox on Linux and OpenBSD.
+ * FreeBSD already entered capability mode with fd 3 and fd 4 before
+ * configuration. Recheck both descriptors and the mode here.
  * 5. acknowledge with the generation, then serve requests, refusing a
  * replayed or out-of-order request id without executing it twice.
  * The worker is single-flight and synchronous; a Cancel only suppresses
@@ -1009,6 +1089,8 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 	// The socket/capability boundary does not need the delegated root and
 	// is installed before the first Configure frame is parsed.
 	if (auto lockdown = ApplyLinuxIpcLockdown (GetLinuxSandboxProfile (WorkerClass::Storage)); !lockdown) return 1;
+#elif defined(__FreeBSD__)
+	if (!EnterFreeBSDStorageSandbox (WorkerRole::DataStorageInherited, fd, inheritedRoot)) return 1;
 #endif
 	auto first = channel.ReceiveWithFd (REQUEST_TIMEOUT_MS);
 	if (!first || !*first) return 1;
@@ -1019,7 +1101,7 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 		::close (config.fd);
 		return 1;
 	}
-#if defined(__OpenBSD__)
+#if defined(__OpenBSD__) || defined(__FreeBSD__)
 	if (inheritedRoot != 4 || config.fd >= 0) return 1;
 #endif
 	auto peer = channel.PeerUid ();
@@ -1032,8 +1114,9 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 	if (!setup || std::get<0> (*setup).empty () || std::get<1> (*setup) != static_cast<uint64_t> (status.st_dev)
 		|| std::get<2> (*setup) != static_cast<uint64_t> (status.st_ino))
 		return 1;
-	const std::string rootPath = std::get<0> (*setup);
 	const uint32_t generation = std::get<3> (*setup);
+#if !defined(__FreeBSD__)
+	const std::string rootPath = std::get<0> (*setup);
 	// Keep the root above the inherited descriptors so a later dup cannot
 	// alias it, exactly as the fixed-file router storage worker does.
 	if (root.value <= 4)
@@ -1043,10 +1126,9 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 		::close (root.value);
 		root.value = replacement;
 	}
-	// The kind directories are fixed, owner-only and created before
-	// the sandbox so a missing directory is reported as a configuration
-	// failure rather than surfacing later as a mysterious per-request
-	// rejection.
+#endif
+	// Create missing kind directories with owner-only permissions.
+	// FreeBSD performs these operations relative to the restricted fd 4.
 	for (auto kind : { i2p::data::StorageArtifact::RouterInfoCache, i2p::data::StorageArtifact::PeerProfile,
 			 i2p::data::StorageArtifact::DestinationKeys, i2p::data::StorageArtifact::GarlicTags,
 			 i2p::data::StorageArtifact::AddressBookState })
@@ -1071,9 +1153,11 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 	// installed. The helper error never includes the path.
 	if (!VerifyOpenBSDStorageRootPath (root.value, rootPath)) return 1;
 #endif
+#if !defined(__FreeBSD__)
 	::close (0);
 	::close (1);
 	::close (2);
+#endif
 #if defined(__linux__) && !defined(__ANDROID__)
 	auto profile = GetLinuxSandboxProfile (WorkerClass::Storage);
 	profile.restrictFilesystemReads = true;
@@ -1088,6 +1172,8 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 	policyConfig.dataDir = rootPath;
 	auto policy = BuildOpenBSDPolicy (OpenBSDWorkerRole::Storage, policyConfig);
 	if (!policy || !ApplyOpenBSDPolicy (*policy)) return 1;
+#elif defined(__FreeBSD__)
+	if (!VerifyFreeBSDStorageSandbox (WorkerRole::DataStorageInherited, fd, root.value)) return 1;
 #else
 	return 1;
 #endif
@@ -1103,6 +1189,10 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 		if (!incoming) return 1;
 		if (!*incoming) continue;
 		auto & frame = **incoming;
+		// Even a refused frame can contain a private key. Decoding an
+		// artifact creates a second owned copy with its own lifetime.
+		auto wipeFrame = i2p::modern::ScopeExit (
+			[&] () noexcept { OPENSSL_cleanse (frame.message.payload.data (), frame.message.payload.size ()); });
 		if (frame.fd >= 0)
 		{
 			::close (frame.fd);
@@ -1240,6 +1330,8 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 			if (!reject (ErrorCode::BadField, "malformed data storage request")) return 1;
 			continue;
 		}
+		auto wipeArtifact = i2p::modern::ScopeExit (
+			[&] () noexcept { OPENSSL_cleanse (decoded->payload.data (), decoded->payload.size ()); });
 		if (!IsKnownArtifactKind (decoded->kind))
 		{
 			if (!reject (ErrorCode::BadField, "unknown artifact kind")) return 1;
@@ -1322,7 +1414,7 @@ struct DataStorageClient::Impl
 	std::chrono::steady_clock::time_point Now () const { return clock ? clock () : std::chrono::steady_clock::now (); }
 
 	/// Close the channel first, so a worker that only watches for EOF
-	/// leaves on its own. On Linux the owned child is then stopped; on
+	/// leaves on its own. Linux and FreeBSD stop their owned child. On
 	/// OpenBSD the detached worker is disowned instead, because signalling
 	/// it would need proc authority the core no longer holds after its
 	/// runtime pledge.
@@ -1342,16 +1434,38 @@ struct DataStorageClient::Impl
 #endif
 	}
 
-	void MarkRestart (std::string_view reason, bool waitForExit = true)
+	// Explicit stop and failed initial configuration revoke the root.
+	// Automatic backoff keeps it for the next generation.
+	void StopSession () noexcept
+	{
+		state = State::Stopped;
+		CloseWorker ();
+		if (rootFd >= 0) ::close (std::exchange (rootFd, -1));
+		rootPath.clear ();
+		device = inode = 0;
+		// Stop can run from a destructor or while the injected clock
+		// itself is unwinding. Start establishes the next time origin.
+		restart.Reset ({ });
+	}
+
+	void MarkRestart (std::string_view reason, bool waitForExit = true) noexcept
 	{
 		CloseWorker (waitForExit);
-		const auto now = Now ();
-		if (restartPermitted && restart.RecordFailure (now))
-		{
-			state = State::Restarting;
-			return;
-		}
 		state = State::Failed;
+		try
+		{
+			if (restartPermitted && restart.RecordFailure (Now ()))
+			{
+				state = State::Restarting;
+				return;
+			}
+		}
+		catch (...)
+		{
+			// This path also runs from the exchange retirement guard.
+			// Without a retry clock keep the failed session closed.
+			reason = "restart clock unavailable";
+		}
 		// One bounded, non-secret diagnostic: the reason is a fixed string
 		// and never contains an artifact name, path or key material.
 		std::fprintf (stderr, "privsep data storage: client disabled (%.*s)\n", static_cast<int> (reason.size ()),
@@ -1360,12 +1474,7 @@ struct DataStorageClient::Impl
 
 	bool Configure (std::string & error)
 	{
-		child.ChannelFd ().Close ();
-#if !defined(__OpenBSD__)
-		child.Stop (500);
-#else
-		child.Disown ();
-#endif
+		CloseWorker ();
 		if (rootFd < 0)
 		{
 			error = "data storage root capability is closed";
@@ -1388,14 +1497,19 @@ struct DataStorageClient::Impl
 		child = ChildProcess::AdoptChannel (std::move (*worker));
 		const int passed = -1;
 #else
+#if defined(__FreeBSD__)
+		auto worker = SpawnWorkerWithRoot ("data-storage-inherited", { }, rootFd);
+		const int passed = -1;
+#else
 		auto worker = SpawnWorker ("data-storage", { });
+		const int passed = rootFd;
+#endif
 		if (!worker)
 		{
 			error = worker.error ();
 			return false;
 		}
 		child = std::move (*worker);
-		const int passed = rootFd;
 #endif
 		auto setup = EncodeConfigureDataStorage (rootPath, device, inode, nextGeneration);
 		if (!setup)
@@ -1441,19 +1555,16 @@ struct DataStorageClient::Impl
 			error = "data storage worker refused the configuration";
 			return false;
 		}
-		auto decoded = DecodeDataStorageReply (frame.message.payload);
-		if (frame.message.type != MessageType::DataStorageReply || !decoded || frame.message.requestId != id
-			|| std::get<0> (*decoded) != static_cast<uint8_t> (DataStorageStatus::Ok)
-			|| std::get<2> (*decoded) != nextGeneration)
+		if (!AcceptsDataStorageConfiguration (frame.message, nextGeneration, id))
 		{
 			error = "data storage worker returned an invalid configuration reply";
 			return false;
 		}
-		generation = nextGeneration;
-		publishedGeneration.store (generation);
 		// A successful worker handshake is not a stability period: repeated
 		// crash/restart cycles must keep consuming the bounded retry budget.
 		restart.NoteReady (Now ());
+		generation = nextGeneration;
+		publishedGeneration.store (generation);
 		return true;
 	}
 
@@ -1462,22 +1573,15 @@ struct DataStorageClient::Impl
 	{
 		if (state == State::Ready) return true;
 		if (!restartPermitted || state != State::Restarting || !restart.CanAttempt (Now ())) return false;
+		// Configure can throw after adopting a child. Retire that
+		// generation and charge the retry while retaining the same root.
+		auto rollback = i2p::modern::ScopeExit (
+			[this] () noexcept { MarkRestart ("worker reconfiguration failed"); });
 		std::string error;
-		if (Configure (error))
-		{
-			state = State::Ready;
-			return true;
-		}
-		CloseWorker ();
-		if (restart.RecordFailure (Now ()))
-		{
-			state = State::Restarting;
-			return false;
-		}
-		state = State::Failed;
-		std::fprintf (stderr, "privsep data storage: restart limit reached (%.*s)\n", static_cast<int> (error.size ()),
-			error.data ());
-		return false;
+		if (!Configure (error)) return false;
+		state = State::Ready;
+		rollback.dismiss ();
+		return true;
 	}
 
 	size_t Read (std::string_view name, std::span<char> output)
@@ -1544,6 +1648,11 @@ struct DataStorageClient::Impl
 			total = *size;
 			auto chunk = fields.ReadRaw (std::min (CHUNK_SIZE, total - offset));
 			if (!chunk || !fields.Done ()) return 0;
+			// Class 25 is a single frame. A short response is only
+			// meaningful when it is the exact missing-leaf marker.
+			if (i2p::data::IsDestinationKeyInput (name) && !i2p::data::ValidDestinationKeyRecord (name, total)
+				&& *chunk != i2p::data::DESTINATION_KEY_ABSENT)
+				return 0;
 			correlated = true;
 			if (total > output.size ())
 			{
@@ -1612,7 +1721,9 @@ struct DataStorageClient::Impl
 			writer.WriteU32 (static_cast<uint32_t> (bytes.size ()));
 			writer.WriteU32 (static_cast<uint32_t> (offset));
 			writer.WriteBytes (chunk);
-			const auto & data = writer.Data ();
+			auto data = std::move (writer).TakeData ();
+			auto wipeChunk = i2p::modern::ScopeExit (
+				[&] () noexcept { OPENSSL_cleanse (data.data (), data.size ()); });
 			if (!Exchange (
 					kind, name, { reinterpret_cast<const uint8_t *> (data.data ()), data.size () }, token, deadline))
 				return false;
@@ -1732,13 +1843,21 @@ struct DataStorageClient::Impl
 		}
 		const auto id = ++nextRequest;
 		auto & channel = child.ChannelFd ();
-		if (!channel.IsOpen () || !channel.SendUntil ({ MessageType::DataStorageRequest, id, *encoded }, deadline))
+		// Once a send starts, even an exception can leave the result
+		// unknown. Only a correlated reply can release this guard.
+		auto retire = i2p::modern::ScopeExit (
+			[&] () noexcept
+			{
+				if (state != State::Ready) return;
+				lastStatus.store (DataStorageStatus::Busy);
+				MarkRestart ("incomplete artifact exchange", false);
+			});
 		{
-			// The request may or may not have been applied. It is never
-			// replayed automatically: the caller sees the failure.
-			lastStatus.store (DataStorageStatus::Busy);
-			MarkRestart ("send failed", false);
-			return false;
+			// Drop the serialized copy before waiting for a reply.
+			Message request { MessageType::DataStorageRequest, id, std::move (*encoded) };
+			auto wipeRequest = i2p::modern::ScopeExit (
+				[&] () noexcept { OPENSSL_cleanse (request.payload.data (), request.payload.size ()); });
+			if (!channel.IsOpen () || !channel.SendUntil (request, deadline)) return false;
 		}
 		// A cancellation observed after the request was sent is advisory: the
 		// worker may already have applied it, so the request is never
@@ -1753,13 +1872,11 @@ struct DataStorageClient::Impl
 				(void)channel.SendUntil ({ MessageType::Cancel, 0, EncodeCancel (id) }, cancelDeadline);
 		}
 		auto reply = channel.ReceiveUntil (deadline);
-		if (!reply || !*reply || std::chrono::steady_clock::now () >= deadline)
-		{
-			lastStatus.store (DataStorageStatus::Busy);
-			MarkRestart ("worker did not answer", false);
-			return false;
-		}
-		const auto & message = **reply;
+		if (!reply || !*reply) return false;
+		auto & message = **reply;
+		auto wipeReply = i2p::modern::ScopeExit (
+			[&] () noexcept { OPENSSL_cleanse (message.payload.data (), message.payload.size ()); });
+		if (std::chrono::steady_clock::now () >= deadline) return false;
 		if (message.type == MessageType::Error)
 		{
 			// A typed per-request refusal keeps the channel alive only when it
@@ -1773,6 +1890,7 @@ struct DataStorageClient::Impl
 				MarkRestart ("uncorrelated worker error", false);
 				return false;
 			}
+			retire.dismiss ();
 			lastStatus.store (DataStorageStatus::Rejected);
 			return false;
 		}
@@ -1790,6 +1908,7 @@ struct DataStorageClient::Impl
 			return false;
 		}
 		const auto status = static_cast<DataStorageStatus> (std::get<0> (*decoded));
+		retire.dismiss ();
 		restart.NoteStable (Now ());
 		lastStatus.store (cancelledAfterSend ? DataStorageStatus::Busy : status);
 		return !cancelledAfterSend && status == DataStorageStatus::Ok;
@@ -1809,14 +1928,7 @@ DataStorageClient::~DataStorageClient ()
 void DataStorageClient::Stop ()
 {
 	std::lock_guard lock (m_Impl->mutex);
-	m_Impl->state = Impl::State::Stopped;
-	m_Impl->CloseWorker ();
-	if (m_Impl->rootFd >= 0)
-	{
-		::close (m_Impl->rootFd);
-		m_Impl->rootFd = -1;
-	}
-	m_Impl->restart.Reset (m_Impl->Now ());
+	m_Impl->StopSession ();
 }
 
 bool DataStorageClient::Start (const std::filesystem::path & root, std::string & error)
@@ -1832,6 +1944,11 @@ bool DataStorageClient::Start (const std::filesystem::path & root, std::string &
 	if (workerUid == 0)
 	{
 		error = "data storage requires an unprivileged worker identity";
+		return false;
+	}
+	if (root.empty () || root.native ().find ('\0') != std::string::npos)
+	{
+		error = "invalid data storage root";
 		return false;
 	}
 	std::error_code ec;
@@ -1853,19 +1970,16 @@ bool DataStorageClient::Start (const std::filesystem::path & root, std::string &
 	}
 	if (m_Impl->rootFd >= 0) ::close (m_Impl->rootFd);
 	m_Impl->rootFd = directory.Release ();
+	auto rollback = i2p::modern::ScopeExit ([this] () noexcept { m_Impl->StopSession (); });
 	// Keep the owned descriptor and its root metadata coherent even if
 	// path conversion fails before the previous capability is retired.
 	m_Impl->rootPath.swap (rootPath);
 	m_Impl->device = static_cast<uint64_t> (status.st_dev);
 	m_Impl->inode = static_cast<uint64_t> (status.st_ino);
 	m_Impl->restart.Reset (m_Impl->Now ());
-	if (!m_Impl->Configure (error))
-	{
-		m_Impl->state = Impl::State::Stopped;
-		m_Impl->CloseWorker ();
-		return false;
-	}
+	if (!m_Impl->Configure (error)) return false;
 	m_Impl->state = Impl::State::Ready;
+	rollback.dismiss ();
 	return true;
 }
 
@@ -1902,6 +2016,7 @@ uint32_t DataStorageClient::Generation () const
 
 long DataStorageClient::WorkerPid () const
 {
+	std::lock_guard lock (m_Impl->mutex);
 	return static_cast<long> (m_Impl->child.Pid ());
 }
 

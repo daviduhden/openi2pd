@@ -13,6 +13,7 @@
  */
 
 #include "TuiServerCommon.h"
+#include "LogText.h"
 #if defined(__OpenBSD__) && !defined(I2PD_NO_PRIVSEP) && !defined(NO_TORRENTS)
 #include "../privsep/Supervisor.h"
 #endif
@@ -474,102 +475,6 @@ namespace tui
 			return ConfigApplyOutcome::Delegate;
 		}
 
-		char LowerAscii (char ch)
-		{
-			return ch >= 'A' && ch <= 'Z' ? static_cast<char> (ch - 'A' + 'a') : ch;
-		}
-
-		bool EqualsAsciiIgnoreCase (std::string_view text, std::string_view needle)
-		{
-			if (text.size () != needle.size ()) return false;
-			for (size_t i = 0; i < needle.size (); ++i)
-				if (LowerAscii (text[i]) != LowerAscii (needle[i])) return false;
-			return true;
-		}
-
-		bool IsLogKeyBoundary (std::string_view text, size_t position)
-		{
-			if (!position) return true;
-			const auto previous = static_cast<unsigned char> (text[position - 1]);
-			return !((previous >= '0' && previous <= '9') || (previous >= 'a' && previous <= 'z')
-				|| (previous >= 'A' && previous <= 'Z'));
-		}
-
-		bool IsLogValueTerminator (char ch)
-		{
-			return ch == ' ' || ch == '\t' || ch == ',' || ch == ';' || ch == '}' || ch == ']' || ch == ')';
-		}
-
-		size_t FindLogValueEnd (std::string_view text, size_t start)
-		{
-			if (start >= text.size ()) return start;
-			const char quote = text[start];
-			if (quote == '"' || quote == '\'')
-			{
-				for (size_t index = start + 1; index < text.size (); ++index)
-					if (text[index] == quote) return index + 1;
-				return text.size ();
-			}
-			size_t index = start;
-			while (index < text.size () && !IsLogValueTerminator (text[index])) ++index;
-			return index;
-		}
-
-		std::string RedactTuiLogSecrets (std::string_view text, size_t maxBytes)
-		{
-			static constexpr std::array<std::string_view, 6> SENSITIVE_KEYS { "privatekey", "private key", "passphrase",
-				"password", "secret", "token" };
-			constexpr std::string_view redacted = "<redacted>";
-			constexpr size_t maxRedactions = 8;
-			std::string out;
-			out.reserve (std::min (text.size (), maxBytes));
-			size_t redactions = 0;
-			size_t position = 0;
-			while (position < text.size () && out.size () < maxBytes)
-			{
-				if (redactions < maxRedactions && IsLogKeyBoundary (text, position))
-				{
-					bool matched = false;
-					size_t valueStart = 0;
-					for (const auto key : SENSITIVE_KEYS)
-					{
-						if (text.size () - position < key.size ()) continue;
-						if (!EqualsAsciiIgnoreCase (text.substr (position, key.size ()), key)) continue;
-						size_t cursor = position + key.size ();
-						while (cursor < text.size () && (text[cursor] == ' ' || text[cursor] == '\t')) ++cursor;
-						if (cursor >= text.size () || (text[cursor] != '=' && text[cursor] != ':')) continue;
-						++cursor;
-						while (cursor < text.size () && (text[cursor] == ' ' || text[cursor] == '\t')) ++cursor;
-						valueStart = cursor;
-						matched = true;
-						break;
-					}
-					if (matched)
-					{
-						const auto prefix = text.substr (position, valueStart - position);
-						const size_t roomPrefix = maxBytes - out.size ();
-						out.append (prefix.substr (0, roomPrefix));
-						if (prefix.size () <= roomPrefix)
-						{
-							const size_t roomValue = maxBytes - out.size ();
-							out.append (redacted.substr (0, roomValue));
-							if (redacted.size () <= roomValue)
-								position = FindLogValueEnd (text, valueStart);
-							else
-								position = text.size ();
-						}
-						else
-							position = text.size ();
-						++redactions;
-						if (redactions == maxRedactions && position < text.size ()) position = text.size ();
-						continue;
-					}
-				}
-				out.push_back (text[position++]);
-			}
-			return out;
-		}
-
 		void RunAdminQueue (AdminQueue * queue)
 		{
 			for (;;)
@@ -757,7 +662,10 @@ namespace tui
 			AppendField (payload, "router.bandwidth_limit", i2p::context.GetBandwidthLimit ());
 			AppendField (payload, "log.level", static_cast<int> (i2p::log::Logger ().GetLogLevel ()));
 			AppendField (payload, "log.file", std::string (i2p::log::Logger ().FileStatus ()));
-			AppendField (payload, "log.dropped", i2p::log::Logger ().GetDroppedCount ());
+			// Keep the v1 queue metric separate from other local failures
+			// and from the worker transport's own acknowledgments.
+			AppendField (payload, "log.dropped", i2p::log::Logger ().GetQueueDrops ());
+			AppendField (payload, "log.local.dropped", i2p::log::Logger ().GetDroppedCount ());
 #if defined(__OpenBSD__) && !defined(I2PD_NO_PRIVSEP) && !defined(NO_TORRENTS)
 			if (auto slots = i2p::privsep::TorrentStorageSlotMap (); !slots.empty ())
 				AppendField (payload, "storage.slots", slots);
@@ -1209,13 +1117,18 @@ namespace tui
 			return payload;
 		}
 
-		std::string BuildAdminCommandResult (std::string_view action, const AdminCommandResult & result)
+		std::string BuildAdminCommandResult (
+			std::string_view action, const AdminCommand & command, const AdminCommandResult & result)
 		{
 			// The queue already executed the operation on the daemon-owned
 			// administrative thread. This function only serializes the typed
 			// outcome; it never touches router, tunnel or logger state.
 			std::string payload;
 			AppendField (payload, "admin", action);
+			// A transition alone cannot distinguish two services that end
+			// up in the same state. Echo only the closed service ID.
+			if (command.kind == AdminCommandKind::ServiceSet)
+				AppendField (payload, "service", AdminServiceName (command.service));
 			std::string_view status = "error";
 			if (result.code == AdminResultCode::Ok)
 				status = "ok";
@@ -1975,6 +1888,11 @@ namespace tui
 				return payload;
 			}
 			if (it == snapshot->torrents.end ()) return i2p::unexpected ("torrent not found");
+			// A directory picker can outlive a tunnel reload. Return the
+			// identity from the same snapshot as the torrent ID and hash.
+			AppendField (payload, "torrent.tunnel.index", tunnelIndex);
+			AppendField (payload, "torrent.tunnel.name", snapshot->tunnelName);
+			AppendField (payload, "detail.listRevision", snapshot->listRevision);
 			if (page.section != PageSection::Detail) AppendPage (payload, snapshot->page);
 			AppendTorrentDetail (payload, *it, commentOffset, commentLimit, snapshot->page.offset);
 			return payload;
@@ -2094,6 +2012,7 @@ namespace tui
 			AppendField (payload, "result", result.success ? "ok" : "error");
 			AppendField (payload, "message", result.message);
 			AppendField (payload, "id", result.id);
+			if (result.uncertain) AppendField (payload, "command.unknown", true);
 			if (result.stalePage) AppendField (payload, "page.stale", true);
 			if (!result.outcomes.empty ())
 			{
@@ -2126,25 +2045,10 @@ namespace tui
 	std::string SanitizeTuiLogText (std::string_view text)
 	{
 		constexpr size_t maximum = i2p::log::LOG_RECENT_TEXT_LIMIT;
-		const std::string redacted = RedactTuiLogSecrets (text.substr (0, std::min (text.size (), maximum)), maximum);
-		std::string result;
-		result.reserve (redacted.size ());
-		for (size_t offset = 0; offset < redacted.size ();)
-		{
-			const auto scalar = detail::DecodeUtf8Scalar (redacted, offset);
-			if (!scalar.valid)
-			{
-				result.push_back ('?');
-				++offset;
-				continue;
-			}
-			if (detail::IsUnsafeControl (scalar.codePoint))
-				result.push_back (' ');
-			else
-				result.append (redacted.substr (offset, scalar.length));
-			offset += scalar.length;
-		}
-		return result;
+		// Relayed records have their own trust boundary. Keep each field
+		// on one line and reserve tabs for IPC column separators.
+		auto redacted = i2p::log::text::Redact (text.substr (0, maximum), 8);
+		return i2p::log::text::Flatten (redacted, maximum, false);
 	}
 
 	void SetConfigPreviewTicketClockForTesting (std::function<std::chrono::steady_clock::time_point ()> clock)
@@ -2368,6 +2272,7 @@ namespace tui
 		{
 			if (index >= offset + 16) break;
 			if (index++ < offset) continue;
+			if (report.preview && !IsReviewableTunnelName (name)) return { };
 			const auto label = !report.preview && change == i2p::client::TunnelChange::Remove
 				? std::string_view ("skipped")
 				: token (change);
@@ -2587,7 +2492,10 @@ namespace tui
 			// bounded, typed result; it never mutates router, tunnel, NetDb or
 			// logger state itself.
 			auto runAdmin = [&makeOk] (std::string_view action, const AdminCommand & command) -> DispatchResult
-			{ return makeOk (BuildAdminCommandResult (action, SubmitAdminCommand (command, ADMIN_COMMAND_TIMEOUT))); };
+			{
+				return makeOk (BuildAdminCommandResult (
+					action, command, SubmitAdminCommand (command, ADMIN_COMMAND_TIMEOUT)));
+			};
 
 			switch (request->type)
 			{
@@ -2633,6 +2541,11 @@ namespace tui
 			case RequestType::PoolList: return makeOk (PoolPage (static_cast<size_t> (request->after)));
 			case RequestType::TunnelInventory:
 				return makeOk (TunnelInventoryPage (static_cast<size_t> (request->after)) + BuildServices (5, true));
+			case RequestType::ApplicationRoute:
+			{
+				const auto generation = i2p::client::context.ApplicationRouteTicket (*request->route);
+				return makeOk (generation.empty () ? "unavailable" : generation);
+			}
 			case RequestType::TunnelProfile:
 			{
 				std::string response;
@@ -3169,13 +3082,14 @@ namespace tui
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex,
 					{ i2p::torrents::TorrentCommandKind::Recheck, request->torrentId, false, { } }));
 			case RequestType::TorrentRemove:
-				return makeOk (BuildTorrentCommandResult (request->tunnelIndex,
-					{ i2p::torrents::TorrentCommandKind::Remove, request->torrentId, request->deleteFiles, { } }));
 			case RequestType::TorrentRemoveAll:
-				// Session-wide removal: no torrent id is involved, and the
-				// files flag is the same exact token as TORRENT-REMOVE.
-				return makeOk (BuildTorrentCommandResult (request->tunnelIndex,
-					{ i2p::torrents::TorrentCommandKind::RemoveAll, 0, request->deleteFiles, { } }));
+			{
+				using Kind = i2p::torrents::TorrentCommandKind;
+				const auto kind = request->type == RequestType::TorrentRemove ? Kind::Remove : Kind::RemoveAll;
+				i2p::torrents::TorrentCommand command { kind, request->torrentId, request->deleteFiles };
+				command.listRevision = request->pageRevision;
+				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
+			}
 			case RequestType::TorrentFetch:
 			case RequestType::TorrentFetchConfirm:
 			case RequestType::TorrentFetchCancel:
@@ -3386,6 +3300,7 @@ namespace tui
 					: result.message.empty () ? "invalid metainfo or import timed out"
 											  : result.message);
 			AppendField (payload, "id", result.id);
+			if (result.uncertain) AppendField (payload, "command.unknown", true);
 			AppendField (payload, "tunnel", tunnelIndex);
 			return { MakeResponse (ResponseStatus::Ok, payload), false };
 #else

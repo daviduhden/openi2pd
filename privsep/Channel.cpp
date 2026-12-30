@@ -7,7 +7,7 @@
  * Implements the UNIX seqpacket channel: atomic framed sends and
  * receives with absolute deadlines, peer credential checks and at most
  * one SCM_RIGHTS descriptor per message. Endpoints are close-on-exec
- * and Linux validates credentials on every delivered record.
+ * and Linux and FreeBSD validate credentials on every delivered record.
  *
  */
 
@@ -22,8 +22,10 @@
 #include <algorithm>
 #include <openssl/crypto.h>
 #include "Modern.h"
+#include "UnixPeer.h"
 #include <cerrno>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <fcntl.h>
 #include <limits>
@@ -34,7 +36,7 @@
 #include <sys/uio.h>
 #include <unistd.h>
 
-#ifdef __linux__
+#if defined(__linux__) || defined(__FreeBSD__)
 #include <sys/un.h>
 #endif
 
@@ -50,6 +52,38 @@ namespace i2p::privsep
 namespace
 {
 	using SteadyClock = std::chrono::steady_clock;
+
+#if defined(__FreeBSD__)
+	// FreeBSD 14 counts the effective group in the array. FreeBSD 15
+	// stores it separately and may report zero supplementary groups.
+	// Use the fixed prefix for that case without subtracting from zero.
+	constexpr bool ValidCredentialLength (size_t length, int groups) noexcept
+	{
+		constexpr size_t prefix = offsetof (struct sockcred2, sc_groups);
+		return groups >= 0 && groups <= CMGROUP_MAX
+			&& length == CMSG_LEN (prefix + static_cast<size_t> (groups) * sizeof (gid_t));
+	}
+	static_assert (ValidCredentialLength (CMSG_LEN (offsetof (struct sockcred2, sc_groups)), 0));
+	static_assert (ValidCredentialLength (CMSG_LEN (SOCKCRED2SIZE (CMGROUP_MAX)), CMGROUP_MAX));
+	static_assert (!ValidCredentialLength (CMSG_LEN (sizeof (struct sockcred2)), 0));
+	static_assert (!ValidCredentialLength (CMSG_LEN (sizeof (struct sockcred2)), -1));
+	static_assert (!ValidCredentialLength (CMSG_LEN (SOCKCRED2SIZE (CMGROUP_MAX + 1)), CMGROUP_MAX + 1));
+
+	// Socket pairs carry no pathname connection handshake. Credentials
+	// arrive in a variable-sized, kernel-supplied record for each send.
+	// Only read the fixed fields and account for the complete group tail.
+	std::optional<PeerCredentials> ReadRecordPeer (const struct cmsghdr * header) noexcept
+	{
+		constexpr size_t prefix = offsetof (struct sockcred2, sc_groups);
+		if (header->cmsg_len < CMSG_LEN (prefix)) return {};
+		struct sockcred2 peer { };
+		std::memcpy (&peer, CMSG_DATA (header), prefix);
+		if (peer.sc_version != 0 || peer.sc_pid <= 0 || peer.sc_uid != peer.sc_euid || peer.sc_gid != peer.sc_egid
+			|| !ValidCredentialLength (header->cmsg_len, peer.sc_ngroups))
+			return {};
+		return PeerCredentials { peer.sc_euid, peer.sc_egid, static_cast<uint32_t> (peer.sc_pid) };
+	}
+#endif
 
 	/*
  * Enforce the registry's descriptor classification. The caller has
@@ -143,6 +177,10 @@ Channel & Channel::operator= (Channel && other) noexcept
 		m_EnforcementPolicy = other.m_EnforcementPolicy;
 		m_ProtocolViolations = other.m_ProtocolViolations;
 		m_PeerExpectation = other.m_PeerExpectation;
+#ifdef __FreeBSD__
+		m_RecordPeer = other.m_RecordPeer;
+		m_InheritedOnly = other.m_InheritedOnly;
+#endif
 		other.m_Fd = -1;
 	}
 	return *this;
@@ -156,6 +194,12 @@ Channel Channel::Adopt (int fd)
 	// core.
 	channel.m_PeerExpectation
 		= PeerExpectation { static_cast<uint32_t> (::geteuid ()), 0, 0, false, false, true, true };
+#ifdef __FreeBSD__
+	// FreeBSD storage workers always have an owning, non-detached parent.
+	channel.m_PeerExpectation.pid = static_cast<uint32_t> (::getppid ());
+	channel.m_PeerExpectation.requirePid = true;
+	channel.RestrictToInheritedDescriptors ();
+#endif
 	return channel;
 }
 
@@ -302,6 +346,21 @@ i2p::expected<std::pair<Channel, Channel>, std::string> Channel::CreatePair ()
 			::close (fds[1]);
 			return i2p::unexpected (std::string ("setsockopt(SO_PASSCRED): ") + strerror (error));
 		}
+#elif defined(__FreeBSD__)
+		const int enable = 1;
+		// The default local sequenced packet queue on FreeBSD can be
+		// smaller than a single storage reply. Reserve room for the
+		// largest frame, its credentials and queue accounting on both ends.
+		constexpr int capacity = 2 * static_cast<int> (MAX_MESSAGE_SIZE);
+		if (::setsockopt (fd, SOL_LOCAL, LOCAL_CREDS_PERSISTENT, &enable, sizeof (enable)) != 0
+			|| ::setsockopt (fd, SOL_SOCKET, SO_SNDBUF, &capacity, sizeof (capacity)) != 0
+			|| ::setsockopt (fd, SOL_SOCKET, SO_RCVBUF, &capacity, sizeof (capacity)) != 0)
+		{
+			const int error = errno;
+			::close (fds[0]);
+			::close (fds[1]);
+			return i2p::unexpected (std::string ("FreeBSD channel setup: ") + strerror (error));
+		}
 #endif
 	}
 	// Both ends are created by this process. The parent overrides the
@@ -342,6 +401,11 @@ i2p::expected<void, std::string> Channel::SendWithFdUntil (
 	const Message & message, int fd, bool infinite, std::chrono::steady_clock::time_point deadline)
 {
 	if (!IsOpen ()) return i2p::unexpected ("channel is closed");
+#if defined(__FreeBSD__)
+	// All FreeBSD worker capabilities are fixed before first dispatch.
+	if (fd >= 0 && m_InheritedOnly)
+		return i2p::unexpected ("descriptor transfer unavailable");
+#endif
 	if (fd >= 0 && fcntl (fd, F_GETFD) < 0)
 		return i2p::unexpected (std::string ("invalid descriptor: ") + strerror (errno));
 	if (m_EnforcementPolicy == EnforcementPolicy::Endpoint)
@@ -351,9 +415,7 @@ i2p::expected<void, std::string> Channel::SendWithFdUntil (
 	}
 	auto header = EncodeHeader (message);
 	if (!header) return i2p::unexpected (std::string (header.error ().text));
-	// Two iovecs: the header is built once and the payload is referenced
-	// in place. sendmsg on SOCK_SEQPACKET queues one atomic record either
-	// way.
+	// Send the header and borrowed payload together as one record.
 	struct iovec iov[2] { };
 	iov[0].iov_base = header->data ();
 	iov[0].iov_len = header->size ();
@@ -361,8 +423,7 @@ i2p::expected<void, std::string> Channel::SendWithFdUntil (
 	iov[1].iov_len = message.payload.size ();
 	const size_t frameSize = header->size () + message.payload.size ();
 
-	// SOCK_SEQPACKET is atomic: one sendmsg either queues the whole record
-	// or fails with EAGAIN. A poll(POLLOUT) followed by a blocking sendmsg
+	// A poll(POLLOUT) followed by a blocking sendmsg
 	// is NOT bounded, because another writer (or a consumer of the
 	// advertised space) can take the free slot between the two calls. Send
 	// with MSG_DONTWAIT before polling: readiness thresholds can report
@@ -407,8 +468,14 @@ i2p::expected<void, std::string> Channel::SendWithFdUntil (
 			cmsg->cmsg_len = CMSG_LEN (sizeof (int));
 			memcpy (CMSG_DATA (cmsg), &fd, sizeof (fd));
 		}
+		int sendFlags = MSG_NOSIGNAL | MSG_DONTWAIT;
+#if defined(__FreeBSD__)
+		// FreeBSD 15 shares the local stream and sequenced packet
+		// implementation. Mark the final byte of this send explicitly.
+		sendFlags |= MSG_EOR;
+#endif
 		ssize_t sent;
-		do sent = ::sendmsg (m_Fd, &messageHeader, MSG_NOSIGNAL | MSG_DONTWAIT);
+		do sent = ::sendmsg (m_Fd, &messageHeader, sendFlags);
 		while (sent < 0 && errno == EINTR && (infinite || !DeadlineExpired (deadline)));
 		if (sent < 0)
 		{
@@ -422,9 +489,15 @@ i2p::expected<void, std::string> Channel::SendWithFdUntil (
 			}
 			return i2p::unexpected (std::string ("sendmsg: ") + strerror (error));
 		}
-		// SOCK_SEQPACKET is all-or-nothing. Treat anything else as an error
-		// rather than waiting for a continuation that cannot exist.
-		if (sent != static_cast<ssize_t> (frameSize)) return i2p::unexpected ("sendmsg: short write");
+		if (sent != static_cast<ssize_t> (frameSize))
+		{
+#if defined(__FreeBSD__)
+			// A short send can leave a prefix in the peer's queue.
+			// Never append a continuation or another request to it.
+			Close ();
+#endif
+			return i2p::unexpected ("sendmsg: short write");
+		}
 		return { };
 	}
 }
@@ -520,6 +593,9 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> Channel::ReceiveWithF
 	// length.
 	std::string frame (HEADER_SIZE + MAX_MESSAGE_SIZE, '\0');
 	alignas (struct cmsghdr) char control[256] { };
+#if defined(__FreeBSD__)
+	static_assert (sizeof (control) >= CMSG_SPACE (SOCKCRED2SIZE (CMGROUP_MAX)) + CMSG_SPACE (sizeof (int)));
+#endif
 	int flags = MSG_DONTWAIT;
 #ifdef MSG_CMSG_CLOEXEC
 	flags |= MSG_CMSG_CLOEXEC;
@@ -590,6 +666,8 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> Channel::ReceiveWithF
 #if defined(__linux__)
 		bool receivedCredentials = false;
 		struct ucred messageCredentials { };
+#elif defined(__FreeBSD__)
+		std::optional<PeerCredentials> recordPeer;
 #endif
 		bool ancillaryError = false;
 		if (header.msg_flags & (MSG_TRUNC | MSG_CTRUNC)) ancillaryError = true;
@@ -629,13 +707,51 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> Channel::ReceiveWithF
 				memcpy (&messageCredentials, CMSG_DATA (cmsg), sizeof (messageCredentials));
 				receivedCredentials = true;
 			}
+#elif defined(__FreeBSD__)
+			else if (cmsg->cmsg_type == SCM_CREDS2)
+			{
+				if (recordPeer) ancillaryError = true;
+				recordPeer = ReadRecordPeer (cmsg);
+				if (!recordPeer) ancillaryError = true;
+			}
+			else
+				ancillaryError = true;
 #endif
 		}
+#if defined(__FreeBSD__)
+		// Close every delivered descriptor before returning a refusal.
+		// This applies to empty and malformed records as well.
+		if (receivedFd >= 0 && m_InheritedOnly) ancillaryError = true;
+#endif
 		if (ancillaryError)
 		{
 			if (receivedFd >= 0) ::close (receivedFd);
+#if defined(__FreeBSD__)
+			Close ();
+#endif
 			return i2p::unexpected ("invalid ancillary data");
 		}
+#if defined(__FreeBSD__)
+		if (received > 0 && !(header.msg_flags & MSG_EOR))
+		{
+			if (receivedFd >= 0) ::close (receivedFd);
+			Close ();
+			return i2p::unexpected ("incomplete FreeBSD worker record");
+		}
+		if (received != 0 || recordPeer || !(readyEvents & (POLLERR | POLLHUP)))
+		{
+			if (!recordPeer || !m_PeerExpectation.configured
+				|| !MatchesPeerExpectation (recordPeer->uid, recordPeer->gid, recordPeer->pid)
+				|| (m_RecordPeer && (m_RecordPeer->uid != recordPeer->uid || m_RecordPeer->gid != recordPeer->gid
+					|| m_RecordPeer->pid != recordPeer->pid)))
+			{
+				if (receivedFd >= 0) ::close (receivedFd);
+				Close ();
+				return i2p::unexpected ("missing or inconsistent SCM_CREDS2");
+			}
+			m_RecordPeer = recordPeer;
+		}
+#endif
 		if (received == 0)
 		{
 			if (receivedFd >= 0)
@@ -773,20 +889,16 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> Channel::ReceiveWithF
 i2p::expected<PeerCredentials, std::string> Channel::Credentials () const
 {
 	if (!IsOpen ()) return i2p::unexpected ("channel is closed");
-#if defined(__linux__)
-	struct ucred cred { };
-	socklen_t length = sizeof (cred);
-	if (getsockopt (m_Fd, SOL_SOCKET, SO_PEERCRED, &cred, &length) != 0)
-		return i2p::unexpected (std::string ("SO_PEERCRED: ") + strerror (errno));
-	if (length != sizeof (cred)) return i2p::unexpected (std::string ("Invalid peer credential length"));
-	return PeerCredentials { cred.uid, cred.gid, static_cast<uint32_t> (cred.pid) };
-#elif defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__APPLE__)
-	uid_t uid = 0;
-	gid_t gid = 0;
-	if (getpeereid (m_Fd, &uid, &gid) != 0) return i2p::unexpected (std::string ("getpeereid: ") + strerror (errno));
-	return PeerCredentials { static_cast<uint32_t> (uid), static_cast<uint32_t> (gid), 0 };
+#if defined(__FreeBSD__)
+	if (m_RecordPeer) return *m_RecordPeer;
+	return i2p::unexpected ("no authenticated worker record");
 #else
-	return i2p::unexpected ("peer credentials are not available on this platform");
+	const auto peer = i2p::ipc::UnixPeerCredentials (m_Fd);
+	if (!peer || !std::in_range<uint32_t> (peer->uid) || !std::in_range<uint32_t> (peer->gid)
+		|| !std::in_range<uint32_t> (peer->pid))
+		return i2p::unexpected ("local IPC peer credentials unavailable or out of range");
+	return PeerCredentials { static_cast<uint32_t> (peer->uid), static_cast<uint32_t> (peer->gid),
+		static_cast<uint32_t> (peer->pid) };
 #endif
 }
 

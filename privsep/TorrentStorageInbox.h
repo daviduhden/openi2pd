@@ -87,7 +87,7 @@ public:
 			if (name.starts_with ('.') || !name.ends_with (".torrent")) continue;
 			struct stat found { }, opened { };
 			if (::fstatat (inbox, item->d_name, &found, AT_SYMLINK_NOFOLLOW) || !S_ISREG (found.st_mode)) continue;
-			const int fd = ::openat (inbox, item->d_name, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
+			const int fd = ::openat (inbox, item->d_name, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW | O_NOCTTY);
 			if (fd < 0) continue;
 			if (!::fstat (fd, &opened) && S_ISREG (opened.st_mode) && opened.st_nlink == 1
 				&& opened.st_uid == ::geteuid () && !(opened.st_mode & 0022) && opened.st_dev == found.st_dev

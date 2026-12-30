@@ -15,6 +15,8 @@
 
 #ifndef _WIN32
 
+#include "Modern.h"
+
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -178,6 +180,9 @@ i2p::expected<ImsgChannel, std::string> ImsgChannel::Adopt (int fd)
 	if (fd < 0) return i2p::unexpected ("invalid imsg descriptor");
 	ImsgChannel channel;
 	channel.m_Fd = fd;
+	const int descriptorFlags = ::fcntl (fd, F_GETFD);
+	if (descriptorFlags < 0 || ::fcntl (fd, F_SETFD, descriptorFlags | FD_CLOEXEC) < 0)
+		return i2p::unexpected (std::string ("fcntl(FD_CLOEXEC): ") + strerror (errno));
 	channel.m_Buffer = new (std::nothrow)::imsgbuf ();
 	if (!channel.m_Buffer)
 	{
@@ -187,7 +192,9 @@ i2p::expected<ImsgChannel, std::string> ImsgChannel::Adopt (int fd)
 	if (imsgbuf_init (channel.m_Buffer, fd) != 0)
 	{
 		const int error = errno;
-		channel.Close ();
+		// Only initialized buffers can be passed to imsgbuf_clear.
+		delete channel.m_Buffer;
+		channel.m_Buffer = nullptr;
 		return i2p::unexpected (std::string ("imsgbuf_init: ") + strerror (error));
 	}
 	imsgbuf_allow_fdpass (channel.m_Buffer);
@@ -203,7 +210,7 @@ i2p::expected<ImsgChannel, std::string> ImsgChannel::Adopt (int fd)
 	}
 	return channel;
 #else
-	(void)fd;
+	if (fd >= 0) ::close (fd);
 	return i2p::unexpected ("imsg is available only on OpenBSD");
 #endif
 }
@@ -215,7 +222,7 @@ i2p::expected<ImsgChannel, std::string> ImsgChannel::Adopt (int fd)
  * The checks run before `imsgbuf_init` so a rejected descriptor is
  * never registered with the imsg buffer: socket type must be
  * AF_UNIX SOCK_STREAM or SOCK_SEQPACKET, a listener is refused, the
- * descriptor gets FD_CLOEXEC, and `getpeereid` must report @a
+ * peer must be connected and idle, and `getpeereid` must report @a
  * expectedUid. `sendfd`/`recvfd` can carry a socket but never a
  * directory; the disabled broker design would use this path to hand a
  * channel to a worker. Ownership transfers on success and every
@@ -232,6 +239,7 @@ i2p::expected<ImsgChannel, std::string> ImsgChannel::AdoptValidated (int fd, uin
 	socklen_t socketTypeLength = sizeof (socketType);
 	if (::fstat (fd, &info) != 0 || !S_ISSOCK (info.st_mode)
 		|| ::getsockopt (fd, SOL_SOCKET, SO_TYPE, &socketType, &socketTypeLength) != 0
+		|| socketTypeLength != sizeof (socketType)
 		|| (socketType != SOCK_STREAM && socketType != SOCK_SEQPACKET)
 		|| ::getsockname (fd, reinterpret_cast<sockaddr *> (&address), &addressLength) != 0
 		|| address.ss_family != AF_UNIX)
@@ -242,18 +250,13 @@ i2p::expected<ImsgChannel, std::string> ImsgChannel::AdoptValidated (int fd, uin
 #ifdef SO_ACCEPTCONN
 	int accepting = 0;
 	socklen_t acceptingLength = sizeof (accepting);
-	if (::getsockopt (fd, SOL_SOCKET, SO_ACCEPTCONN, &accepting, &acceptingLength) == 0 && accepting)
+	if (::getsockopt (fd, SOL_SOCKET, SO_ACCEPTCONN, &accepting, &acceptingLength) != 0
+		|| acceptingLength != sizeof (accepting) || accepting)
 	{
 		::close (fd);
-		return i2p::unexpected ("imsg descriptor is a listening socket");
+		return i2p::unexpected ("imsg descriptor failed the listener check");
 	}
 #endif
-	const int flags = ::fcntl (fd, F_GETFD);
-	if (flags < 0 || ::fcntl (fd, F_SETFD, flags | FD_CLOEXEC) < 0)
-	{
-		::close (fd);
-		return i2p::unexpected (std::string ("fcntl(FD_CLOEXEC): ") + strerror (errno));
-	}
 	uid_t uid = 0;
 	gid_t gid = 0;
 	if (::getpeereid (fd, &uid, &gid) != 0 || static_cast<uint32_t> (uid) != expectedUid)
@@ -261,9 +264,21 @@ i2p::expected<ImsgChannel, std::string> ImsgChannel::AdoptValidated (int fd, uin
 		::close (fd);
 		return i2p::unexpected ("imsg peer uid is not authorized");
 	}
+	// A forwarded channel must start at a clean protocol boundary. A
+	// single queued byte can be the prefix of a frame supplied before
+	// adoption. A zero result also rejects EOF and empty records.
+	char byte = 0;
+	ssize_t pending;
+	do pending = ::recv (fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+	while (pending < 0 && errno == EINTR);
+	if (pending >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK))
+	{
+		::close (fd);
+		return i2p::unexpected ("imsg channel is not connected and idle");
+	}
 	return Adopt (fd); // imsgbuf_init enables fd passing; fd ownership passes here.
 #else
-	(void)fd;
+	if (fd >= 0) ::close (fd);
 	(void)expectedUid;
 	return i2p::unexpected ("imsg is available only on OpenBSD");
 #endif
@@ -317,13 +332,20 @@ i2p::expected<void, std::string> ImsgChannel::Send (const Message & message, int
 		attempted = true;
 		// A small queued write can fit before the socket advertises its
 		// general writable threshold. Try the nonblocking write first.
-		if (imsgbuf_write (m_Buffer) != -1) continue;
-		const int writeError = errno;
-		if (writeError != EAGAIN && writeError != EWOULDBLOCK && writeError != ENOBUFS && writeError != EINTR)
+		// libutil can return 0 for EAGAIN or ENOBUFS. Only the queue
+		// establishes completion. Wait for space after a partial write
+		// or backpressure instead of immediately retrying in a loop.
+		const int result = imsgbuf_write (m_Buffer);
+		if (result == -1)
 		{
-			Close (); // the queued frame is ambiguous; never replay it
-			return i2p::unexpected (std::string ("imsgbuf_write: ") + strerror (writeError));
+			const int error = errno;
+			if (error != EAGAIN && error != EWOULDBLOCK && error != ENOBUFS && error != EINTR)
+			{
+				Close ();
+				return i2p::unexpected (std::string ("imsgbuf_write: ") + strerror (error));
+			}
 		}
+		else if (imsgbuf_queuelen (m_Buffer) == 0) return { };
 		if (!infinite && DeadlineExpired (deadline))
 		{
 			Close ();
@@ -375,8 +397,8 @@ i2p::expected<void, std::string> ImsgChannel::Send (const Message & message, int
  * close-on-exec and returned to the caller, which must close it; a
  * descriptor that arrives on a frame that fails to decode or violates
  * the registry descriptor policy is closed here, so no capability leaks
- * on a protocol error. An expired deadline returns an empty optional,
- * a closed peer returns an error.
+ * on a protocol error. A timeout preserves a partial frame. Every
+ * receive error retires the channel and discards buffered capabilities.
  */
 i2p::expected<std::optional<ReceivedMessage>, std::string> ImsgChannel::Receive (int timeoutMs)
 {
@@ -384,6 +406,13 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> ImsgChannel::Receive 
 	if (!IsOpen () || !m_Buffer) return i2p::unexpected ("imsg channel is closed");
 	const bool infinite = IsInfiniteTimeout (timeoutMs);
 	const auto deadline = MakeDeadline (timeoutMs);
+	bool readAttempted = false;
+	auto retire = i2p::modern::ScopeExit ([this] { Close (); });
+	auto timeout = [&retire]
+	{
+		retire.dismiss ();
+		return std::optional<ReceivedMessage> { };
+	};
 	while (true)
 	{
 		// imsgbuf_read() drains the socket and may append several complete
@@ -397,6 +426,9 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> ImsgChannel::Receive 
 #endif
 		if (got == 0)
 		{
+			// A fragmented stream can stay readable without completing a
+			// frame. Do not let repeated poll(..., 0) extend the deadline.
+			if (readAttempted && !infinite && DeadlineExpired (deadline)) return timeout ();
 			pollfd pfd { m_Fd, POLLIN, 0 };
 			int polled;
 			do polled = ::poll (&pfd, 1, PollTimeout (infinite, deadline));
@@ -404,21 +436,22 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> ImsgChannel::Receive 
 			if (polled < 0)
 			{
 				const int pollError = errno;
-				if (pollError == EINTR && !infinite) return std::optional<ReceivedMessage> { };
+				if (pollError == EINTR && !infinite) return timeout ();
 				return i2p::unexpected (std::string ("imsg poll: ") + strerror (pollError));
 			}
-			if (polled == 0) return std::optional<ReceivedMessage> { };
+			if (polled == 0) return timeout ();
 			if (pfd.revents & POLLNVAL) return i2p::unexpected ("imsg poll: invalid descriptor");
 			if ((pfd.revents & (POLLERR | POLLHUP)) && !(pfd.revents & POLLIN))
 				return i2p::unexpected ("peer closed the imsg channel");
 
+			readAttempted = true;
 			const int readResult = imsgbuf_read (m_Buffer);
 			if (readResult == 0) return i2p::unexpected ("peer closed the imsg channel");
 			if (readResult < 0)
 			{
-				if (errno == EAGAIN || errno == EWOULDBLOCK)
+				if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
 				{
-					if (!infinite && DeadlineExpired (deadline)) return std::optional<ReceivedMessage> { };
+					if (!infinite && DeadlineExpired (deadline)) return timeout ();
 					continue;
 				}
 				return i2p::unexpected (std::string ("imsgbuf_read: ") + strerror (errno));
@@ -432,42 +465,35 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> ImsgChannel::Receive 
 		// every failure path below owns and closes it explicitly. The
 		// imsg parser already enforces MAX_IMSGSIZE, but check the
 		// length before allocating the owning payload.
-		int receivedFd = imsg_get_fd (&message);
-		if (length > MAX_MESSAGE_SIZE || length > MAX_IMSGSIZE - IMSG_HEADER_SIZE)
+		auto freeMessage = i2p::modern::ScopeExit ([&] { imsg_free (&message); });
+		const int receivedFd = imsg_get_fd (&message);
+		auto closeReceived = i2p::modern::ScopeExit ([&]
 		{
-			imsg_free (&message);
 			if (receivedFd >= 0) ::close (receivedFd);
+		});
+		if (length > MAX_MESSAGE_SIZE || length > MAX_IMSGSIZE - IMSG_HEADER_SIZE)
 			return i2p::unexpected ("frame exceeds MAX_IMSGSIZE");
-		}
 		std::string payload (length, '\0');
 		if (length > 0 && imsg_get_data (&message, payload.data (), length) != 0)
-		{
-			imsg_free (&message);
-			if (receivedFd >= 0) ::close (receivedFd);
 			return i2p::unexpected ("invalid imsg payload");
-		}
-		imsg_free (&message);
 		if (receivedFd >= 0)
 		{
 			const int flags = fcntl (receivedFd, F_GETFD);
 			if (flags < 0 || fcntl (receivedFd, F_SETFD, flags | FD_CLOEXEC) < 0)
-			{
-				::close (receivedFd);
 				return i2p::unexpected (std::string ("fcntl(received FD_CLOEXEC): ") + strerror (errno));
-			}
 		}
 		auto decoded = Decode (payload);
 		if (!decoded)
-		{
-			if (receivedFd >= 0) ::close (receivedFd);
 			return i2p::unexpected (std::string ("protocol: ") + std::string (decoded.error ().text));
-		}
+		// Send reserves the outer type and mirrors the request ID.
+		// The sender-supplied imsg PID carries no authentication.
+		if (imsg_get_type (&message) != 0 || imsg_get_id (&message) != decoded->requestId)
+			return i2p::unexpected ("protocol: imsg envelope does not match the frame");
 		std::string descriptorError;
 		if (!ValidateRegistryDescriptor (decoded->type, receivedFd, descriptorError))
-		{
-			if (receivedFd >= 0) ::close (receivedFd);
 			return i2p::unexpected (std::string ("protocol: ") + descriptorError);
-		}
+		closeReceived.dismiss ();
+		retire.dismiss ();
 		return std::optional<ReceivedMessage> (ReceivedMessage { std::move (*decoded), receivedFd });
 	}
 #else

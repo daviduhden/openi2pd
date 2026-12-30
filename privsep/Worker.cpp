@@ -52,9 +52,12 @@
 
 #if defined(__linux__)
 #include <sys/random.h>
-#elif defined(__OpenBSD__)
-// arc4random_buf(3) is the base-system CSPRNG on OpenBSD.
+#elif defined(__OpenBSD__) || defined(__FreeBSD__)
 #include <stdlib.h>
+#if defined(__FreeBSD__)
+#include <sys/procctl.h>
+extern "C" char ** environ;
+#endif
 #endif
 
 #if defined(__linux__)
@@ -248,7 +251,7 @@ namespace
 
 	void CloseFrom (int lowfd)
 	{
-#if defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__APPLE__)
+#if defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__)
 		closefrom (lowfd);
 #else
 		// Linux: close_range is preferred; fall back to a bounded close
@@ -278,7 +281,7 @@ namespace
 	/*
 	 * Retrieve CSPRNG bytes without depending on an OpenSSL symbol in this
 	 * archive. getrandom(2) is the kernel CSPRNG on Linux;
-	 * arc4random_buf(3) is the base-system CSPRNG on OpenBSD. Any short or
+	 * arc4random_buf(3) is available on OpenBSD and FreeBSD. Any short or
 	 * failed read is a failure: a truncated nonce must never be used.
 	 */
 	bool PlatformRandomBytes (uint8_t * buffer, size_t size)
@@ -298,7 +301,7 @@ namespace
 			done += static_cast<size_t> (count);
 		}
 		return true;
-#elif defined(__OpenBSD__)
+#elif defined(__OpenBSD__) || defined(__FreeBSD__)
 		::arc4random_buf (buffer, size);
 		return true;
 #else
@@ -498,6 +501,15 @@ namespace
 		// after setuid/capset in the exec'ed worker is a no-op (EPERM), which
 		// would let a file capability or setuid binary regain authority.
 		if (!PrepareCapabilitiesBeforeCredentialDrop ()) _exit (127);
+#elif defined(__FreeBSD__)
+		// These controls must survive the transition into the worker
+		// executable. Capability mode follows after the child has pinned
+		// its standard descriptors and checked its identity.
+		int ignoreSetId = PROC_NO_NEW_PRIVS_ENABLE;
+		int denyTrace = PROC_TRACE_CTL_DISABLE_EXEC;
+		if (::procctl (P_PID, 0, PROC_NO_NEW_PRIVS_CTL, &ignoreSetId)
+			|| ::procctl (P_PID, 0, PROC_TRACE_CTL, &denyTrace))
+			_exit (127);
 #endif
 		if (!DropWorkerCredentialsInChild (credentials)) _exit (127);
 #if defined(__linux__)
@@ -542,7 +554,16 @@ namespace
 		// dup2 cleared FD_CLOEXEC on fd3/fd4/fd5; everything above is
 		// foreign.
 		CloseFrom (6);
-#if defined(__linux__)
+#if defined(__FreeBSD__)
+		// Check and execute the same already-open image. Closing the
+		// pathname race must not leave the executable in the worker.
+		const int image = ::open (executable.c_str (), O_EXEC | O_NOFOLLOW | O_CLOEXEC);
+		struct stat frozenStatus { };
+		if (image < 6 || ::fstat (image, &frozenStatus) != 0 || !S_ISREG (frozenStatus.st_mode)
+			|| (frozenStatus.st_mode & (S_IWGRP | S_IWOTH)) || frozenStatus.st_dev != g_ExecutableDevice
+			|| frozenStatus.st_ino != g_ExecutableInode || frozenStatus.st_size != g_ExecutableSize)
+			_exit (127);
+#elif defined(__linux__)
 		// Close the freeze/exec gap: a path replacement between
 		// SetExecutablePath and this spawn must not execute a different
 		// image. OpenBSD creates workers before its first pledge/unveil;
@@ -559,7 +580,11 @@ namespace
 		char fdText[] = "3";
 		char * const argv[] = { const_cast<char *> (executable.c_str ()), const_cast<char *> ("--privsep-worker"),
 			const_cast<char *> (WorkerRoleName (role)), fdText, nullptr };
+#if defined(__FreeBSD__)
+		::fexecve (image, argv, ::environ);
+#else
 		::execv (executable.c_str (), argv);
+#endif
 		_exit (127);
 	}
 }
@@ -790,9 +815,7 @@ namespace
 
 	std::mutex g_ExecutableMutex;
 	std::string g_ExecutablePath;
-	// Identity of the frozen image. Re-checked in the Linux child
-	// immediately before execve so a replacement between freeze and spawn
-	// is refused.
+	// Linux and FreeBSD children compare this identity before exec.
 	dev_t g_ExecutableDevice = 0;
 	ino_t g_ExecutableInode = 0;
 	off_t g_ExecutableSize = 0;
@@ -1168,6 +1191,7 @@ static i2p::expected<ChildProcess, std::string> SpawnWorkerInternal (
 	if (!role || !*role) return i2p::unexpected ("missing worker role");
 	const auto roleId = WorkerRoleFromName (role);
 	if (!roleId) return i2p::unexpected ("unknown worker role");
+	if (!PermitsUnixWorker (*roleId, false)) return i2p::unexpected ("worker role unavailable on this system");
 	// The daemon must have resolved its worker identity before the first
 	// spawn. An unresolved (or unauthorised root) identity is refused here
 	// instead of being discovered by the exec'ed worker.
@@ -1207,6 +1231,9 @@ static i2p::expected<ChildProcess, std::string> SpawnWorkerInternal (
 	if (!pair) return i2p::unexpected (pair.error ());
 	auto & parent = pair->first;
 	auto & child = pair->second;
+#if defined(__FreeBSD__)
+	parent.RestrictToInheritedDescriptors ();
+#endif
 	// https://man.openbsd.org/pledge.2: sendfd/recvfd exclude directories.
 	// Preserve the validated root through exec as fd4, never through
 	// SCM_RIGHTS. Keep it above descriptor 5 so it cannot alias the
@@ -1269,6 +1296,7 @@ static i2p::expected<Channel, std::string> SpawnDetachedWorkerInternal (const ch
 	if (!role || !*role) return i2p::unexpected (std::string ("missing worker role"));
 	const auto roleId = WorkerRoleFromName (role);
 	if (!roleId) return i2p::unexpected ("unknown worker role");
+	if (!PermitsUnixWorker (*roleId, true)) return i2p::unexpected ("detached worker unavailable on this system");
 	const WorkerCredentials credentials = GetWorkerCredentials ();
 	if (credentials.uid == 0 || credentials.gid == 0)
 		return i2p::unexpected (std::string ("worker identity is unresolved: refusing to spawn with uid 0 or gid 0"));
