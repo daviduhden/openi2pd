@@ -2909,7 +2909,22 @@ s/^permissions:\n[ ]{2}contents:[ ]read$/permissions: { contents: write }/mx,
     );
     write_file( $action_shell, $action_shell_source );
 
-    trigger_fixtures( $checker, $debian, $debian_source );
+    # Inline workflow_dispatch syntax cannot declare inputs. Collapsing the
+    # block trigger must therefore fail the undeclared-input contract instead
+    # of silently accepting empty values.
+    my $inline_debian = $debian_source;
+    my $dispatch_block = "on:\n  workflow_dispatch:";
+    ok( $inline_debian =~ s/\Q$dispatch_block\E/on: [workflow_dispatch]/x,
+        'debian fixture collapses the workflow_dispatch block trigger' );
+    write_file( $debian, $inline_debian );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'inline trigger leaves referenced inputs undeclared' );
+    like(
+        $out,
+        qr/debian-derivatives[.]yml:[ ]inputs[.]pinned_images[ ]is[ ]not[ ]declared[ ]under[ ]workflow_dispatch/x,
+        'undeclared-input diagnostic names the missing trigger declaration'
+    );
+    write_file( $debian, $debian_source );
     return;
 }
 

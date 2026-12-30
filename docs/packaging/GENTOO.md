@@ -12,7 +12,7 @@ selection, preserved identifiers and pending validation.
 
 The Gentoo/Portage overlay template lives under
 [`contrib/gentoo/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/gentoo). It is a local overlay
-template for openi2pd 4.2.0, not a published Gentoo repository, overlay
+template for openi2pd 4.3.0, not a published Gentoo repository, overlay
 or binary package. No `emerge`, `pkgcheck`, Manifest generation or
 package installation has run on this revision.
 
@@ -28,7 +28,7 @@ the Manifest.
   the overlay `openi2pd`.
 - [`net-vpn/openi2pd/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/gentoo/net-vpn/openi2pd) contains
   the category `net-vpn` package `openi2pd`; the checked-in ebuild is
-  [`openi2pd-4.2.0.ebuild`](https://github.com/daviduhden/openi2pd/blob/main/contrib/gentoo/net-vpn/openi2pd/openi2pd-4.2.0.ebuild)
+  [`openi2pd-4.3.0.ebuild`](https://github.com/daviduhden/openi2pd/blob/main/contrib/gentoo/net-vpn/openi2pd/openi2pd-4.3.0.ebuild)
   and [`metadata.xml`](https://github.com/daviduhden/openi2pd/blob/main/contrib/gentoo/net-vpn/openi2pd/metadata.xml).
 - [`acct-group/i2pd/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/gentoo/acct-group/i2pd) and
   [`acct-user/i2pd/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/gentoo/acct-user/i2pd) provide the
@@ -43,7 +43,7 @@ source checksum. The ebuild source URI uses the release template with
 https://github.com/daviduhden/openi2pd/releases/download/v${PV}/openi2pd-${PV}-source.tar.gz
 ```
 
-Download the 4.2.0 archive and verify it against the matching published
+Download the 4.3.0 archive and verify it against the matching published
 `SHA256SUMS`. Place the verified archive in the local `DISTDIR` and
 generate the Manifest with Gentoo tooling in the distribution job.
 Do not commit a fabricated hash or a Manifest made
@@ -106,7 +106,7 @@ generate a local Manifest on that host:
 # Example only: adjust the overlay path and profile on the Gentoo host.
 sudo ln -s /path/to/openi2pd/contrib/gentoo /var/db/repos/openi2pd
 cd /var/db/repos/openi2pd/net-vpn/openi2pd
-sudo ebuild openi2pd-4.2.0.ebuild manifest
+sudo ebuild openi2pd-4.3.0.ebuild manifest
 sudo pkgcheck scan
 sudo emerge --ask net-vpn/openi2pd
 ```

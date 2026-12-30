@@ -6,9 +6,9 @@ and license details.
 # Gentoo Linux packaging template
 
 This directory contains a local Gentoo/Portage overlay template for
-openi2pd 4.2.0:
+openi2pd 4.3.0:
 
-- `net-vpn/openi2pd/openi2pd-4.2.0.ebuild` builds with CMake and Ninja
+- `net-vpn/openi2pd/openi2pd-4.3.0.ebuild` builds with CMake and Ninja
   and selects OpenRC by default or systemd with the `systemd` USE flag,
   through the CMake `Service` component.
 - `acct-group/i2pd/i2pd-0.ebuild` and `acct-user/i2pd/i2pd-0.ebuild`
