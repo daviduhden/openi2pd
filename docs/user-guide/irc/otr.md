@@ -35,7 +35,9 @@ closed for protected sends; private messages never fall back to plaintext.
 ## Profiles and provider contract
 
 Keep each profile in an absolute account-specific directory outside router
-storage. On Unix it is owner `0700` with `0600` regular single-link files and
+storage. Loading an existing profile never creates keys; creating a new
+identity requires a fresh directory and refuses an existing one. On Unix it
+is owner `0700` with `0600` regular single-link files and
 an advisory exclusive lock. On Windows the directory requires a protected
 DACL owned by the current user and limited to that user and SYSTEM (an
 existing protected directory may also include built-in Administrators),

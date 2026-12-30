@@ -13,8 +13,8 @@ Documents project documentation.
 ## December 30 4.3.0 release preparation (local commits after d309dd6ef, REL-4501)
 
 Static-only release preparation on top of the Windows optional-application
-pass; no builds, tests, validators, workflow dispatches, Git writes or
-releases were executed.
+pass; no builds, tests, validators or workflow dispatches were executed.
+Local signed commits are recorded below; nothing was pushed or published.
 
 - Reconciled `RELEASE.md` and `docs/releases/4.3.0.md` for 4.3.0 with the
   Java Streaming `cryptotype=0` interoperability caveat, private backup
@@ -37,11 +37,42 @@ releases were executed.
   default-setup push block, unprotected `validation-supervisor` environment
   and fixed repository variables in `BLOCKERS.md`, `CONTINUATION.md`,
   `TASKS.md` and `SUPERVISOR-APPROVAL.md`.
-- Committed the reviewed work in three local signed commits on `main`
-  (`6a601d980`, `8f8044ef3`, `35c5ac1f0`) plus a tracking follow-up; not
-  pushed because managed CodeQL default setup remains configured. Retained
-  upstream trust-anchor/pin/example review and optional-client packaging or
-  confinement gaps in TODO for later authorized work.
+- Committed the reviewed work in local signed commits on `main`
+  (`6a601d980`, `8f8044ef3`, `35c5ac1f0`, `af2c78572`) plus review-fix
+  follow-ups recorded below; not pushed because managed CodeQL default
+  setup remains configured. Retained upstream trust-anchor/pin/example
+  review and optional-client packaging or confinement gaps in TODO for
+  later authorized work.
+
+## December 30 release review fixes (local commits after af2c78572)
+
+Integrated read-only review results without local builds or tests:
+
+- Windows optional applications: restored OTR `CreateConfirmed` fresh-directory
+  requirement via `PrivateDirectory::Open(..., bool * created)` and kept
+  reopen semantics for mail storage; fixed TUI config error name handling,
+  POSIX locale fallback, Windows GPGME backport condition, same-UCRT/30-second
+  Windows OpenPGP cancel deadline, extended-length rename paths, temporary
+  leaf cleanup ordering, `fclose` error propagation, OTR stream RAII,
+  case-insensitive Windows account-directory checks and POSIX GPGME
+  application-support linkage.
+- Android: moved SetupFragment autostart marker reads and save ordering off
+  the UI thread with generation fencing and static guard in
+  `check-android-dialog-authority.cmake`; commented out bundled Telegram
+  proxy examples and gave them separate key filenames; corrected
+  `setup_ready_body` in four catalogs; updated Android skill and
+  modernization guide.
+- CI/test harness: allowed bracketed Snark peer-state diagnostics and
+  increased bounded failure output; moved Java-seed peer-drain barrier
+  outside the Java-sink branch for JN; aligned repair timeout with 180s and
+  added a local payload timeout for diagnostics. Remaining JJ/JN Java
+  receiver reuse requires a fresh-receiver redesign before rerun.
+- MSVC compile warnings: replaced constant `if` with `if constexpr` in
+  `libi2pd/FS.cpp` and renamed shadowing `session` in
+  `libi2pd/SSU2.cpp`.
+- Added release notes/changelog notes for disabled Android tunnel examples
+  and fresh OTR profile semantics. All behavioral fixes remain pending
+  authorized manual CI on a published candidate SHA.
 
 ## December 30 Windows optional applications and experimental portability (local commits after d309dd6ef)
 

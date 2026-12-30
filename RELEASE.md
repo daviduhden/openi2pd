@@ -111,7 +111,8 @@ because changing a destination identity changes its address.
   optional mail/IRC screens, SAF storage improvements and off-thread
   autostart marker reads. The application ID and production signing
   identity remain unchanged; `versionName` is 4.3.0 and the base version
-  code is 4030000 (arm64-v8a split 4030003).
+  code is 4030000 (arm64-v8a split 4030003). Bundled IRC and Telegram tunnel
+  examples remain commented out until the operator reviews and enables them.
 
 ## Native BitTorrent
 

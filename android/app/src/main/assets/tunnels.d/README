@@ -12,5 +12,5 @@ Documents native Android application.
 # tunnel. See the openi2pd tunnel guide:
 # https://github.com/daviduhden/openi2pd/blob/main/docs/user-guide/tunnels.md
 #
-# The bundled IRC examples are commented out. Review every destination and
-# local port before enabling a tunnel.
+# The bundled IRC and Telegram examples are commented out. Review every
+# destination and local port before enabling a tunnel.

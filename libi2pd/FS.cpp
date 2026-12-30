@@ -136,7 +136,10 @@ namespace fs
 			config ? FILE_ATTRIBUTE_NORMAL : FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 		if (handle == INVALID_HANDLE_VALUE)
 		{
-			if (!config && GetLastError () == ERROR_FILE_NOT_FOUND) return 0;
+			if constexpr (!config)
+			{
+				if (GetLastError () == ERROR_FILE_NOT_FOUND) return 0;
+			}
 			throw std::runtime_error ("FS: Cannot open file");
 		}
 		auto closeFile = i2p::modern::ScopeExit ([handle] { CloseHandle (handle); });

@@ -198,7 +198,7 @@ bool ConsoleProcess::SetUtf8Locale () noexcept
 	if (!std::setlocale (LC_CTYPE, ".UTF-8")) (void)std::setlocale (LC_CTYPE, "");
 	return true;
 #else
-	if (!std::setlocale (LC_CTYPE, "")) return false;
+	(void)std::setlocale (LC_CTYPE, "");
 	if (!i2p::tui::terminal::text::HasUtf8Locale ()) (void)std::setlocale (LC_CTYPE, "C.UTF-8");
 	if (!i2p::tui::terminal::text::HasUtf8Locale ()) (void)std::setlocale (LC_CTYPE, "en_US.UTF-8");
 	return i2p::tui::terminal::text::HasUtf8Locale ();

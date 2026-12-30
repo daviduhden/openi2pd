@@ -327,6 +327,26 @@ file(READ "${java}/SettingsFragment.java" settings)
 if(settings MATCHES "bindAutostart[(]AutoStartController[.]isEnabled")
   message(FATAL_ERROR "Autostart marker must not be read synchronously on the UI thread")
 endif()
+file(READ "${PROJECT_ROOT}/android/app/src/main/assets/tunnels.d/Telegram.conf" telegram)
+string(REPLACE "\n" ";" telegram_lines "${telegram}")
+foreach(line IN LISTS telegram_lines)
+  string(REGEX MATCH "^[ \t]*\\[" active_tunnel "${line}")
+  if(active_tunnel)
+    message(FATAL_ERROR "Bundled Telegram tunnel examples must stay commented out")
+  endif()
+endforeach()
+file(READ "${java}/SetupFragment.java" setup)
+if(setup MATCHES "autoStart = AutoStartController[.]isEnabled")
+  message(FATAL_ERROR "Setup autostart marker must not be read synchronously on the UI thread")
+endif()
+foreach(required IN ITEMS "AutoStartController.isEnabled(app)"
+    "expected != autostartReadGeneration" "++autostartReadGeneration;"
+    "AutoStartController.setEnabled(app, enabled, false)")
+  string(FIND "${setup}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Setup autostart must stay off-thread and generation-fenced: ${required}")
+  endif()
+endforeach()
 foreach(required IN ITEMS "bindAutostart(false);" "refreshAutostart();"
     "boolean enabled = AutoStartController.isEnabled(markerContext)"
     "generation != autostartReadGeneration" "++autostartReadGeneration;"

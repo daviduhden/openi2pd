@@ -72,7 +72,10 @@ public:
 
 	/// Open an existing private directory, or create only its final component
 	/// under an already validated existing parent when @a create is true.
-	StorageStatus Open (std::string_view path, bool create = false, std::stop_token stop = { });
+	/// When @a created is non-null, it reports whether this call created the
+	/// final directory (true) or opened an existing one (false).
+	StorageStatus Open (std::string_view path, bool create = false, std::stop_token stop = { },
+		bool * created = nullptr);
 	/// Acquire an exclusive process-crash-safe lock for the profile lifetime.
 	StorageStatus LockExclusive ();
 	StorageStatus Recheck (std::stop_token stop = { }) const;

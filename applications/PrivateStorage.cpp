@@ -409,8 +409,9 @@ PrivateDirectory::Identity PrivateDirectory::Id () const noexcept
 	return m_Trail.empty () ? Identity { 0, 0 } : m_Trail.back ();
 }
 
-StorageStatus PrivateDirectory::Open (std::string_view path, bool create, std::stop_token stop)
+StorageStatus PrivateDirectory::Open (std::string_view path, bool create, std::stop_token stop, bool * created)
 {
+	if (created) *created = false;
 	if (IsOpen ()) return StorageStatus::Unsafe;
 	std::wstring wide;
 	std::string normalized;
@@ -421,6 +422,7 @@ StorageStatus PrivateDirectory::Open (std::string_view path, bool create, std::s
 	state->path = std::move (wide);
 	const auto user = UserSid (state->user);
 	std::vector<Identity> trail;
+	bool createdNow = false;
 	std::size_t start = 3;
 	std::wstring prefix = state->path.substr (0, 3);
 	while (start <= state->path.size ())
@@ -443,8 +445,9 @@ StorageStatus PrivateDirectory::Open (std::string_view path, bool create, std::s
 			if (!BuildPrivateSecurity (user, true, descriptor)) return StorageStatus::Unsafe;
 			auto release = i2p::modern::ScopeExit ([descriptor] { if (descriptor) LocalFree (descriptor); });
 			SECURITY_ATTRIBUTES attributes { sizeof (SECURITY_ATTRIBUTES), descriptor, FALSE };
-			if (!CreateDirectoryW (Extended (prefix).c_str (), &attributes)
-				&& GetLastError () != ERROR_ALREADY_EXISTS)
+			if (CreateDirectoryW (Extended (prefix).c_str (), &attributes))
+				createdNow = true;
+			else if (GetLastError () != ERROR_ALREADY_EXISTS)
 				return StorageStatus::WriteError;
 		}
 		HANDLE raw = OpenPinnedPath (prefix, true, false);
@@ -467,6 +470,7 @@ StorageStatus PrivateDirectory::Open (std::string_view path, bool create, std::s
 			m_Path = std::move (normalized);
 			m_Trail.swap (trail);
 			m_Windows = state.release ();
+			if (created) *created = createdNow;
 			return StorageStatus::Ok;
 		}
 		if (end == std::wstring::npos) break;
@@ -605,9 +609,15 @@ StorageStatus PrivateDirectory::PublishStream (std::string_view name, std::strin
 		return GetLastError () == ERROR_FILE_EXISTS || GetLastError () == ERROR_ALREADY_EXISTS
 			? StorageStatus::Changed
 			: StorageStatus::WriteError;
+	auto removeStage = [](HANDLE handle)
+	{
+		FILE_DISPOSITION_INFO removal { TRUE };
+		SetFileInformationByHandle (handle, FileDispositionInfo, &removal, sizeof (removal));
+	};
 	BY_HANDLE_FILE_INFORMATION original { };
 	if (!PrivateFileInformation (raw, user, original))
 	{
+		removeStage (raw);
 		CloseHandle (raw);
 		return StorageStatus::Unsafe;
 	}
@@ -615,23 +625,25 @@ StorageStatus PrivateDirectory::PublishStream (std::string_view name, std::strin
 		= _open_osfhandle (reinterpret_cast<intptr_t> (raw), _O_RDWR | _O_BINARY | _O_NOINHERIT);
 	if (descriptorFd < 0)
 	{
+		removeStage (raw);
 		CloseHandle (raw);
 		return StorageStatus::Unsafe;
 	}
 	std::FILE * file = _fdopen (descriptorFd, "w+b");
 	if (!file)
 	{
+		removeStage (raw);
 		_close (descriptorFd);
 		return StorageStatus::Unsafe;
 	}
 	HANDLE stage = reinterpret_cast<HANDLE> (_get_osfhandle (_fileno (file)));
 	if (stage == INVALID_HANDLE_VALUE)
 	{
+		removeStage (raw);
 		std::fclose (file);
 		return StorageStatus::Unsafe;
 	}
 	bool written = false;
-	bool published = false;
 	try
 	{
 		written = writer (file) && !std::ferror (file) && std::fflush (file) == 0;
@@ -689,7 +701,8 @@ StorageStatus PrivateDirectory::PublishStream (std::string_view name, std::strin
 			return StorageStatus::Unsafe;
 		}
 	}
-	const auto length = static_cast<DWORD> (targetPath.size () * sizeof (wchar_t));
+	const auto renamePath = Extended (targetPath);
+	const auto length = static_cast<DWORD> (renamePath.size () * sizeof (wchar_t));
 	const auto capacity = static_cast<DWORD> (sizeof (FILE_RENAME_INFO) + length);
 	auto * request = static_cast<FILE_RENAME_INFO *> (LocalAlloc (LPTR, capacity));
 	if (!request)
@@ -702,7 +715,7 @@ StorageStatus PrivateDirectory::PublishStream (std::string_view name, std::strin
 	auto releaseRequest = i2p::modern::ScopeExit ([request] { LocalFree (request); });
 	request->ReplaceIfExists = static_cast<BOOLEAN> (replace);
 	request->FileNameLength = length;
-	std::memcpy (request->FileName, targetPath.data (), length);
+	std::memcpy (request->FileName, renamePath.data (), length);
 	if (!SetFileInformationByHandle (stage, FileRenameInfo, request, capacity))
 	{
 		const auto error = GetLastError ();
@@ -713,10 +726,7 @@ StorageStatus PrivateDirectory::PublishStream (std::string_view name, std::strin
 			? StorageStatus::Changed
 			: StorageStatus::WriteError;
 	}
-	published = true;
-	const bool closed = std::fclose (file) == 0;
-	(void)published;
-	(void)closed;
+	if (std::fclose (file) != 0) return StorageStatus::WriteError;
 	if (Recheck (stop) != StorageStatus::Ok) return StorageStatus::WriteError;
 	return StorageStatus::Ok;
 }
@@ -877,8 +887,6 @@ StorageStatus PrivateDirectory::Publish (std::string_view name, std::string_view
 			? StorageStatus::Changed
 			: StorageStatus::WriteError;
 	Handle stage (raw);
-	BY_HANDLE_FILE_INFORMATION original { };
-	if (!PrivateFileInformation (raw, user, original)) return StorageStatus::Unsafe;
 	bool published = false;
 	auto cleanup = i2p::modern::ScopeExit ([&]
 	{
@@ -888,6 +896,8 @@ StorageStatus PrivateDirectory::Publish (std::string_view name, std::string_view
 			SetFileInformationByHandle (raw, FileDispositionInfo, &removal, sizeof (removal));
 		}
 	});
+	BY_HANDLE_FILE_INFORMATION original { };
+	if (!PrivateFileInformation (raw, user, original)) return StorageStatus::Unsafe;
 	std::size_t offset = 0;
 	while (offset < data.size ())
 	{
@@ -920,14 +930,15 @@ StorageStatus PrivateDirectory::Publish (std::string_view name, std::string_view
 		else if (GetLastError () != ERROR_FILE_NOT_FOUND && GetLastError () != ERROR_PATH_NOT_FOUND)
 			return StorageStatus::Unsafe;
 	}
-	const auto length = static_cast<DWORD> (targetPath.size () * sizeof (wchar_t));
+	const auto renamePath = Extended (targetPath);
+	const auto length = static_cast<DWORD> (renamePath.size () * sizeof (wchar_t));
 	const auto capacity = static_cast<DWORD> (sizeof (FILE_RENAME_INFO) + length);
 	auto * request = static_cast<FILE_RENAME_INFO *> (LocalAlloc (LPTR, capacity));
 	if (!request) return StorageStatus::WriteError;
 	auto releaseRequest = i2p::modern::ScopeExit ([request] { LocalFree (request); });
 	request->ReplaceIfExists = static_cast<BOOLEAN> (replace);
 	request->FileNameLength = length;
-	std::memcpy (request->FileName, targetPath.data (), length);
+	std::memcpy (request->FileName, renamePath.data (), length);
 	if (!SetFileInformationByHandle (raw, FileRenameInfo, request, capacity))
 	{
 		const auto error = GetLastError ();
@@ -1094,8 +1105,9 @@ int PrivateDirectory::Get () const noexcept
 	return m_Directory;
 }
 
-StorageStatus PrivateDirectory::Open (std::string_view path, bool create, std::stop_token stop)
+StorageStatus PrivateDirectory::Open (std::string_view path, bool create, std::stop_token stop, bool * created)
 {
+	if (created) *created = false;
 	if (m_Directory >= 0 || !SecureExec () || !IsAbsoluteLocalPath (path)) return StorageStatus::Invalid;
 	constexpr int flags = O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW;
 #ifdef O_PATH
@@ -1111,6 +1123,7 @@ StorageStatus PrivateDirectory::Open (std::string_view path, bool create, std::s
 		m_Trail.clear ();
 	});
 	std::vector<Identity> trail;
+	bool createdNow = false;
 	std::string_view rest = path;
 	rest.remove_prefix (1);
 	while (!rest.empty ())
@@ -1125,6 +1138,7 @@ StorageStatus PrivateDirectory::Open (std::string_view path, bool create, std::s
 			if (::mkdirat (directory, std::string (component).c_str (), 0700) == 0)
 			{
 				if (::fsync (directory)) return StorageStatus::WriteError;
+				createdNow = true;
 			}
 			else if (errno != EEXIST)
 				return StorageStatus::WriteError;
@@ -1152,6 +1166,7 @@ StorageStatus PrivateDirectory::Open (std::string_view path, bool create, std::s
 	m_Trail.swap (trail);
 	m_Directory = directory;
 	directory = -1;
+	if (created) *created = createdNow;
 	rollback.dismiss ();
 	return StorageStatus::Ok;
 }
@@ -1218,6 +1233,7 @@ StorageStatus PrivateDirectory::PublishStream (std::string_view name, std::strin
 	struct stat original { }, written { };
 	if (::fstat (fd, &original) || !PrivateFile (original, true))
 	{
+		(void)::unlinkat (m_Directory, temp.c_str (), 0);
 		::close (fd);
 		return StorageStatus::Unsafe;
 	}
@@ -1398,7 +1414,11 @@ StorageStatus PrivateDirectory::Publish (std::string_view name, std::string_view
 	if (fd < 0) return errno == EEXIST ? StorageStatus::Changed : StorageStatus::WriteError;
 	auto close = i2p::modern::ScopeExit ([fd] { ::close (fd); });
 	struct stat original { }, written { };
-	if (::fstat (fd, &original) || !PrivateFile (original, true)) return StorageStatus::Unsafe;
+	if (::fstat (fd, &original) || !PrivateFile (original, true))
+	{
+		(void)::unlinkat (m_Directory, temp.c_str (), 0);
+		return StorageStatus::Unsafe;
+	}
 	auto cleanup = i2p::modern::ScopeExit ([&]
 	{
 		struct stat entry { };

@@ -35,12 +35,15 @@
 #endif
 
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <memory>
 #include <mutex>
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -98,10 +101,32 @@ class ProviderWorker::State::Proxy final : public Provider
 				&& !m_Stop.stop_requested (),
 			Reason::Protection);
 		Require (m_State->rootPin.Native ().Recheck (m_Stop) == i2p::app::StorageStatus::Ok, Reason::Protection);
-		auto provider = LocalProvider (m_State->root, m_Account, m_Stop);
-		Require (provider != nullptr && !m_Stop.stop_requested (), Reason::Protection);
+		std::stop_source cancel;
+		std::stop_callback bridge (m_Stop, [&cancel] { cancel.request_stop (); });
+		std::mutex monitorMutex;
+		std::condition_variable monitorDone;
+		bool finished = false;
+		std::jthread deadline ([&] (std::stop_token stop)
+		{
+			std::unique_lock monitorLock (monitorMutex);
+			const bool expired = !monitorDone.wait_for (monitorLock, stop, std::chrono::seconds (30),
+				[&] { return finished; });
+			if (expired && !stop.stop_requested () && !finished) cancel.request_stop ();
+		});
+		auto finish = i2p::modern::ScopeExit ([&]
+		{
+			{
+				std::lock_guard monitorLock (monitorMutex);
+				finished = true;
+			}
+			monitorDone.notify_all ();
+			deadline.request_stop ();
+			deadline.join ();
+		});
+		auto provider = LocalProvider (m_State->root, m_Account, cancel.get_token ());
+		Require (provider != nullptr && !cancel.stop_requested () && !m_Stop.stop_requested (), Reason::Protection);
 		auto result = operation (*provider);
-		Require (!m_Stop.stop_requested (), Reason::Protection);
+		Require (!cancel.stop_requested () && !m_Stop.stop_requested (), Reason::Protection);
 		return result;
 	}
 	catch (...)

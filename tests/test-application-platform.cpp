@@ -104,9 +104,13 @@ void StorageRoundTrip ()
 	assert (directory.Read ("../note.txt", 64, data) == StorageStatus::Invalid);
 	const auto child = path + "/child";
 	PrivateDirectory created;
-	assert (created.Open (child, true) == StorageStatus::Ok && created.IsOpen ());
+	bool createdNow = false;
+	assert (created.Open (child, true, { }, &createdNow) == StorageStatus::Ok
+		&& created.IsOpen () && createdNow);
 	created = PrivateDirectory ();
-	assert (created.Open (child, true) == StorageStatus::Ok && created.IsOpen ());
+	createdNow = true;
+	assert (created.Open (child, true, { }, &createdNow) == StorageStatus::Ok
+		&& created.IsOpen () && !createdNow);
 	assert (created.Read ("note.txt", 64, data) == StorageStatus::Missing);
 }
 }

@@ -1676,11 +1676,11 @@ namespace transport
 				}
 				else if (IsInboundAdmissionAllowed ())
 				{
-					auto session = std::make_shared<SSU2Session> (*this);
-					session->SetRemoteEndpoint (senderEndpoint);
-					session->AdjustMaxPayloadSize ();
-					session->SetVersion (static_cast<uint8_t> (m_Version));
-					session->ProcessFirstIncomingMessage (connID, buf, len);
+					auto incoming = std::make_shared<SSU2Session> (*this);
+					incoming->SetRemoteEndpoint (senderEndpoint);
+					incoming->AdjustMaxPayloadSize ();
+					incoming->SetVersion (static_cast<uint8_t> (m_Version));
+					incoming->ProcessFirstIncomingMessage (connID, buf, len);
 				}
 				else
 					RejectInboundHandshake (connID, buf, len, senderEndpoint);

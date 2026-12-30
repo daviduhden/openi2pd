@@ -64,6 +64,7 @@ public final class SetupFragment extends Fragment {
     private static final int PAGE_READY = 3;
     private static final String STATE_STEP = "setup_step";
     private static final String STATE_AUTOSTART = "setup_autostart";
+    private static final String STATE_AUTOSTART_LOADED = "setup_autostart_loaded";
     private static final String PERMISSION_ACCESS_LOCAL_NETWORK =
             "android.permission.ACCESS_LOCAL_NETWORK";
 
@@ -100,6 +101,7 @@ public final class SetupFragment extends Fragment {
             return true;
         if (!isAdded() || viewDestroyed || step <= 0)
             return false;
+        pendingFinish = false;
         step--;
         render();
         return true;
@@ -107,7 +109,11 @@ public final class SetupFragment extends Fragment {
 
     private int step;
     private int generation;
+    private int autostartReadGeneration;
     private boolean autoStart;
+    private boolean autoStartLoaded;
+    private boolean bindingAutostart;
+    private boolean pendingFinish;
     private boolean saving;
     private boolean pendingCompletion;
     private boolean viewDestroyed;
@@ -132,9 +138,12 @@ public final class SetupFragment extends Fragment {
         if (savedInstanceState != null) {
             step = Math.max(0, Math.min(savedInstanceState.getInt(STATE_STEP, 0), PAGE_COUNT - 1));
             autoStart = savedInstanceState.getBoolean(STATE_AUTOSTART, false);
+            autoStartLoaded =
+                    savedInstanceState.getBoolean(STATE_AUTOSTART_LOADED, false);
         } else {
             step = PAGE_WELCOME;
-            autoStart = AutoStartController.isEnabled(requireContext());
+            autoStart = false;
+            autoStartLoaded = false;
         }
         Context context = requireContext();
         UiFactory.Column column = UiFactory.scrollingColumn(context);
@@ -189,7 +198,13 @@ public final class SetupFragment extends Fragment {
         startAtBoot.setMinHeight(
                 context.getResources().getDimensionPixelSize(R.dimen.touch_target));
         startAtBoot.setChecked(autoStart);
-        startAtBoot.setOnCheckedChangeListener((button, checked) -> autoStart = checked);
+        startAtBoot.setOnCheckedChangeListener((button, checked) -> {
+            if (bindingAutostart)
+                return;
+            autoStart = checked;
+            autoStartLoaded = true;
+            ++autostartReadGeneration;
+        });
         pages[PAGE_BACKGROUND].addView(startAtBoot);
         batteryStatus = label(context, R.string.setup_battery_checking,
                 R.style.TextAppearance_OpenI2Pd_Label, false);
@@ -217,6 +232,7 @@ public final class SetupFragment extends Fragment {
         backButton.setText(R.string.setup_back);
         backButton.setOnClickListener(ignored -> {
             if (step > 0 && !saving) {
+                pendingFinish = false;
                 step--;
                 render();
             }
@@ -241,6 +257,8 @@ public final class SetupFragment extends Fragment {
         requireActivity().getOnBackPressedDispatcher().addCallback(
                 getViewLifecycleOwner(), backCallback);
         render();
+        if (!autoStartLoaded)
+            refreshAutostart();
     }
 
     @Override
@@ -261,14 +279,18 @@ public final class SetupFragment extends Fragment {
         super.onSaveInstanceState(outState);
         outState.putInt(STATE_STEP, step);
         outState.putBoolean(STATE_AUTOSTART, autoStart);
+        outState.putBoolean(STATE_AUTOSTART_LOADED, autoStartLoaded);
     }
 
     @Override
     public void onDestroyView() {
         viewDestroyed = true;
         saving = false;
+        pendingFinish = false;
         pendingCompletion = false;
+        bindingAutostart = false;
         generation++;
+        ++autostartReadGeneration;
         mainHandler.removeCallbacksAndMessages(null);
         root = null;
         pages = null;
@@ -421,9 +443,34 @@ public final class SetupFragment extends Fragment {
         finishSetup();
     }
 
+    private void refreshAutostart() {
+        final int expected = ++autostartReadGeneration;
+        final Context app = requireContext().getApplicationContext();
+        SETUP_IO.execute(() -> {
+            boolean enabled = AutoStartController.isEnabled(app);
+            mainHandler.post(() -> {
+                if (viewDestroyed || !isAdded() || expected != autostartReadGeneration)
+                    return;
+                bindingAutostart = true;
+                startAtBoot.setChecked(enabled);
+                bindingAutostart = false;
+                autoStart = enabled;
+                autoStartLoaded = true;
+                if (pendingFinish && !saving && step == PAGE_COUNT - 1) {
+                    pendingFinish = false;
+                    finishSetup();
+                }
+            });
+        });
+    }
+
     private void finishSetup() {
         if (saving)
             return;
+        if (!autoStartLoaded) {
+            pendingFinish = true;
+            return;
+        }
         saving = true;
         render();
         final boolean enabled = autoStart;

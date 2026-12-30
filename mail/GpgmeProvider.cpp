@@ -31,6 +31,22 @@ namespace
 {
 	void Check (bool allowed) { Require (allowed, Reason::Protection); }
 
+#ifdef _WIN32
+	bool AsciiEqualIgnoreCase (std::string_view left, std::string_view right) noexcept
+	{
+		if (left.size () != right.size ()) return false;
+		for (std::size_t i = 0; i < left.size (); ++i)
+		{
+			auto a = static_cast<unsigned char> (left[i]);
+			auto b = static_cast<unsigned char> (right[i]);
+			if (a >= 'A' && a <= 'Z') a = static_cast<unsigned char> (a - 'A' + 'a');
+			if (b >= 'A' && b <= 'Z') b = static_cast<unsigned char> (b - 'A' + 'a');
+			if (a != b) return false;
+		}
+		return true;
+	}
+#endif
+
 	void Success (gpgme_error_t error)
 	{
 		// Native diagnostics can contain names, user IDs and paths.
@@ -217,7 +233,7 @@ namespace
 				std::vector<std::string> entries;
 				Check (m_Root.Native ().List (entries) == i2p::app::StorageStatus::Ok);
 				for (const auto & entry : entries)
-					if (entry == account) return true;
+					if (AsciiEqualIgnoreCase (entry, account)) return true;
 				return false;
 			};
 			Check (containsAccount ());
@@ -262,7 +278,8 @@ namespace
 				&& m_Directory.Native ().Recheck (m_Stop) == i2p::app::StorageStatus::Ok);
 			std::vector<std::string> rootEntries;
 			Check (m_Root.Native ().List (rootEntries) == i2p::app::StorageStatus::Ok
-				&& std::ranges::find (rootEntries, m_Account) != rootEntries.end ());
+				&& std::ranges::any_of (rootEntries, [&] (const auto & entry)
+					{ return AsciiEqualIgnoreCase (entry, m_Account); }));
 			for (const auto * name : { "gpg.conf", "options", "common.conf", "gpg-agent.conf", "dirmngr.conf" })
 			{
 				bool exists = false;
@@ -306,21 +323,8 @@ namespace
 		auto engine = gpgme_ctx_get_engine_info (ctx);
 		while (engine && engine->protocol != GPGME_PROTOCOL_OpenPGP) engine = engine->next;
 #ifdef _WIN32
-		const auto asciiEqualIgnoreCase = [] (std::string_view left, std::string_view right)
-		{
-			if (left.size () != right.size ()) return false;
-			for (std::size_t i = 0; i < left.size (); ++i)
-			{
-				auto a = static_cast<unsigned char> (left[i]);
-				auto b = static_cast<unsigned char> (right[i]);
-				if (a >= 'A' && a <= 'Z') a = static_cast<unsigned char> (a - 'A' + 'a');
-				if (b >= 'A' && b <= 'Z') b = static_cast<unsigned char> (b - 'A' + 'a');
-				if (a != b) return false;
-			}
-			return true;
-		};
 		const bool absoluteEngine = engine && engine->file_name && i2p::app::IsAbsoluteLocalPath (engine->file_name);
-		const bool sameHome = engine && engine->home_dir && asciiEqualIgnoreCase (engine->home_dir, home.Path ());
+		const bool sameHome = engine && engine->home_dir && AsciiEqualIgnoreCase (engine->home_dir, home.Path ());
 #else
 		const bool absoluteEngine = engine && engine->file_name && engine->file_name[0] == '/';
 		const bool sameHome = engine && engine->home_dir && !std::strcmp (engine->home_dir, home.Path ());

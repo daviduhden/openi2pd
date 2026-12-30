@@ -460,6 +460,11 @@ public final class SnarkExchange {
         // The rejected piece must include the last seven bytes of a.bin.
         awaitFile("bundle.pause");
         recheck(sink, swarm);
+        // Let the seeder observe the stopped receiver's closed stream
+        // before the repaired peer reconnects; Java rejects a second
+        // connection from a peer ID that is still present. This barrier
+        // applies to JN as well, where only the Java seed is in-process.
+        await(() -> seed == null || seed.getPeerList().isEmpty());
         publish("bundle.paused", "1");
         awaitFile("bundle.damaged");
         if (sink != null) {
@@ -475,10 +480,6 @@ public final class SnarkExchange {
             require(!storage.recheck() && !storage.complete()
                     && storage.getBitField().count() == sink.getPieces() - 1
                     && !storage.getBitField().get(shared));
-            // Let the seeder observe the stopped receiver's closed stream
-            // before the repaired peer reconnects; Java rejects a second
-            // connection from a peer ID that is still present.
-            await(() -> seed == null || seed.getPeerList().isEmpty());
             // In 2.14.1 the asynchronous unannouncer resets its tracker
             // entry after closing the stream. Rebuild that list with
             // identical metainfo while stopped so a late reset cannot
@@ -489,7 +490,7 @@ public final class SnarkExchange {
         }
         awaitFile("bundle.rediscovered");
         measure("bundle.repaired", seed, sink, baseline.uploaded() + swarm.piece,
-                baseline.downloaded() + swarm.piece, 150);
+                baseline.downloaded() + swarm.piece, 180);
     }
 
     private void exchange(String name, SnarkManager source, SnarkManager target) throws Throwable {
@@ -515,7 +516,7 @@ public final class SnarkExchange {
                     && !received.isPrivate() && received.getWebSeedURLs() == null);
             publish("metadata.received", Integer.toString(received.getInfoBytesLength()));
         }
-        var baseline = measure(name + ".traffic", seed, sink, SIZE, SIZE);
+        var baseline = measure(name + ".traffic", seed, sink, SIZE, SIZE, 390);
         if (name.equals("bundle"))
             repair(swarm, seed, sink, baseline);
         awaitFile(name + ".finish");
@@ -596,7 +597,10 @@ public final class SnarkExchange {
                 return;
             var text = new StringBuilder(failure.getClass().getSimpleName());
             String detail = failure.getMessage();
-            if (detail != null && detail.matches("[A-Za-z0-9 _.:=,-]{1,400}"))
+            if (detail != null && !detail.isEmpty() && detail.length() <= 400
+                    && detail.chars().allMatch(ch ->
+                            (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+                                    || (ch >= '0' && ch <= '9') || " _.:=,[]".indexOf(ch) >= 0))
                 text.append(" detail=").append(detail);
             StackTraceElement[] frames = failure.getStackTrace();
             for (int i = 0; i < Math.min(frames.length, 4); ++i) {

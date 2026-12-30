@@ -1063,14 +1063,14 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   doclint runs with warnings as errors in the manual lane.
 
 
-- `ANDROID-036` records address-book generation/single-flight gaps and a null
-  progress-consumer assumption in `TorrentSafCreator`. New UI callbacks must
-  capture the view generation and check the busy gate; do not copy the
-  affected pattern. The blocked-list read, the metadata-export picker result
-  and the SAF creation-source pickers now fence the view generation, and
-  `RouterService.createSafTorrent` treats a null progress consumer as "no
-  progress". `removeSubscription`'s single-flight and the blocked list's busy
-  gate remain open.
+- `ANDROID-036` records address-book generation/single-flight and null
+  progress-consumer assumptions resolved statically in the current tree.
+  New UI callbacks must capture the view generation and check the busy gate.
+  The blocked-list read, metadata-export picker, SAF creation-source pickers,
+  `removeSubscription` single-flight and the shared blocked-list busy gate are
+  implemented/static and await Android runtime/Java 25 CI; `TorrentSafCreator`
+  tolerates a null progress consumer. Setup autostart reads run off the UI
+  thread with generation fencing.
 
 
 - `ReseedPhaseToken()` and similar helpers return `std::string_view`;

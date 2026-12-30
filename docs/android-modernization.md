@@ -102,8 +102,9 @@ The development UI uses Material Components for Android 1.14.0 and
 `Theme.Material3Expressive.DayNight.NoActionBar`. The main destinations
 are Home, Network, Tunnels, Torrents and More. Home shortcuts can open
 a tool directly. More groups Statistics, Settings, Logs, Address book,
-I2P mail, Runtime administration and About. Keep destination IDs and
-back-stack names stable across resizing and activity recreation.
+I2P mail, IRC over I2P (development builds with `WITH_IRC`), Runtime
+administration and About. Keep destination IDs and back-stack names stable
+across resizing and activity recreation.
 
 `UiWindowLayout` applies system bar, display cutout and keyboard insets
 once at the activity root. It observes separating and occluding folds

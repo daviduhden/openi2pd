@@ -25,9 +25,12 @@ upstream pins plus copied tunnel example fixes (`signaturetype`, quoted
 values and PSK examples); review Arch/Artix README version/digest drift;
 plan optional-client SELinux/AppArmor confinement and Windows installer
 staging/service registration only with separate manual validation authority;
-Android store metadata remains English-only. Live Java I2PSnark exchange
-failure in run `52772305414` and all fresh 4.3.0 candidate validation remain
-open.
+Android store metadata remains English-only. The JJ/JN Java-seeder repair
+still reuses one mutated Java `Snark`/peer ID across restart; redesign with a
+fresh Java receiver before rerunning Snark. Windows OpenPGP 30-second
+cancellation deadline and same-UCRT provider closure still need real Windows
+runtime validation. Live Java I2PSnark exchange failure in run
+`52772305414` and all fresh 4.3.0 candidate validation remain open.
 
 ## December 30 4.3.0 release preparation (REL-4501)
 

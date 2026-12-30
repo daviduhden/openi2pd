@@ -21,13 +21,29 @@ struct ConsoleConfig
 	std::string datadir, socket, language;
 };
 
+/// Return only the final path component for a user-facing configuration
+/// diagnostic without copying a private directory.
+inline std::string ConsoleConfigName (const std::filesystem::path & path)
+{
+	try
+	{
+		const auto bytes = path.filename ().u8string ();
+		if (!bytes.empty ())
+			return std::string (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
+	}
+	catch (...)
+	{
+	}
+	return "configuration file";
+}
+
 /// Match the daemon's top-level keys, dotted keys and [tui] section.
 /// A private client-only file can also supply [tui] language or lang.
 /// Do not import an unrelated section's datadir or retain its operands.
 inline i2p::expected<ConsoleConfig, std::string> ReadConfigValues (const std::filesystem::path & path)
 {
 	std::ifstream config (path);
-	if (!config) return i2p::unexpected ("can't open configuration file");
+	if (!config) return i2p::unexpected ("can't open " + ConsoleConfigName (path));
 	auto trim = [] (std::string_view value)
 	{
 		const auto first = value.find_first_not_of (" \t\r");
@@ -65,7 +81,7 @@ inline i2p::expected<ConsoleConfig, std::string> ReadConfigValues (const std::fi
 		else if ((tui && key == "socket") || (global && key == "tui.socket")) values.socket = value;
 		else if (tui && (key == "language" || key == "lang")) values.language = value;
 	}
-	if (config.bad ()) return i2p::unexpected ("can't read configuration file");
+	if (config.bad ()) return i2p::unexpected ("can't read " + ConsoleConfigName (path));
 	if (values.language.empty ()) values.language = language;
 	return values;
 }

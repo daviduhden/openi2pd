@@ -28,7 +28,8 @@ openi2pd: Changelog.
   live traffic history, appearance controls, optional mail/IRC screens
   and SAF/autostart improvements while retaining Java 25, the existing
   application ID and production signing identity. Version name 4.3.0,
-  base version code 4030000.
+  base version code 4030000. Bundled IRC and Telegram tunnel examples stay
+  commented out until the operator reviews and enables them.
 - **Router and protocols.** Start pre-registered destination listeners,
   preserve direct-garlic netDb authority and non-floodfill go-away
   replies, reject nested garlic cloves, harden SSU2 proxy/provider

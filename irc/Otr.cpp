@@ -17,6 +17,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string_view>
 #include <system_error>
@@ -95,7 +96,11 @@ public:
 		{
 			const auto bytes = directory.u8string ();
 			const std::string utf8 (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
-			if (m_Directory.Open (utf8, create) != i2p::app::StorageStatus::Ok) return false;
+			bool created = false;
+			if (m_Directory.Open (utf8, create, { }, &created) != i2p::app::StorageStatus::Ok) return false;
+			// CreateConfirmed requires a fresh directory; never adopt an
+			// existing directory or partial profile state.
+			if (create && !created) return false;
 			return m_Directory.LockExclusive () == i2p::app::StorageStatus::Ok;
 		}
 		catch (...)
@@ -356,10 +361,11 @@ public:
 				return false;
 			return Save ({ }, false);
 		}
-		std::FILE * file = nullptr;
-		if (!m_Profile.OpenStream (KeyFile, file) || !file) return false;
-		const bool read = !otrl_privkey_read_FILEp (m_User.get (), file) && !std::ferror (file) && CheckKey ();
-		std::fclose (file);
+		std::FILE * raw = nullptr;
+		if (!m_Profile.OpenStream (KeyFile, raw) || !raw) return false;
+		std::unique_ptr<std::FILE, decltype (&std::fclose)> file (raw, &std::fclose);
+		const bool read = !otrl_privkey_read_FILEp (m_User.get (), file.get ())
+			&& !std::ferror (file.get ()) && CheckKey ();
 		if (!read) return false;
 		if (!ReadTrust (m_Verified)) return false;
 		m_Known = m_Verified;
