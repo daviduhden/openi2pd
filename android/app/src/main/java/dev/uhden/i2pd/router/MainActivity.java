@@ -33,6 +33,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.IdRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
@@ -41,6 +42,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.content.res.AppCompatResources;
 import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentTransaction;
@@ -49,12 +51,12 @@ import androidx.lifecycle.ViewModelProvider;
 
 import com.google.android.material.appbar.MaterialToolbar;
 import com.google.android.material.color.MaterialColors;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.navigation.NavigationBarView;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * Single-activity host for the router screens.
@@ -79,25 +81,54 @@ public class MainActivity extends AppCompatActivity {
     private static final String TAG_DASHBOARD = "dashboard";
     private static final String TAG_NETWORK = "network";
     private static final String TAG_TUNNELS = "tunnels";
-    private static final String TAG_STATISTICS = "statistics";
-    private static final String TAG_SETTINGS = "settings";
-    private static final String TAG_LOGS = "logs";
-    private static final String TAG_ABOUT = "about";
     private static final String TAG_TORRENTS = "torrents";
-    private static final String TAG_ADDRESS_BOOK = "address_book";
-    private static final String TAG_MAIL = "mail";
-    private static final String TAG_RUNTIME_ADMIN = "runtime_admin";
+    private static final String TAG_MORE = "more";
     private static final String TAG_SETUP = "setup";
     private static final String STATE_INCOMING_HANDLED = "incoming_torrent_handled";
-    private static final String STATE_INCOMING_MAGNET = "incoming_torrent_magnet";
-    private static final String STATE_INCOMING_VALUE = "incoming_torrent_value";
+
+    /*
+     * The same actions back a full-width list and a persistent list pane.
+     * Stable back-stack names survive width, locale and theme changes.
+     * The factory is used only on an explicit navigation action.
+     */
+    private enum Tool {
+        STATISTICS(R.id.nav_stats, R.string.nav_stats, "statistics", StatisticsFragment::new),
+        LOGS(R.id.nav_logs, R.string.logs_title, "logs", LogsFragment::new),
+        ADDRESS_BOOK(R.id.nav_address_book, R.string.address_book_title, "address_book",
+                AddressBookFragment::new),
+        MAIL(R.id.nav_mail, R.string.mail_title, "mail", MailFragment::new),
+        IRC(R.id.nav_irc, R.string.irc_title, "irc", IrcFragment::new),
+        SETTINGS(R.id.nav_settings, R.string.nav_settings, "settings", SettingsFragment::new),
+        ADMIN(R.id.nav_admin, R.string.runtime_admin_title, "runtime_admin",
+                RuntimeAdminFragment::new),
+        ABOUT(R.id.nav_about, R.string.about_title, "about", AboutFragment::new);
+
+        @IdRes final int id;
+        @StringRes final int title;
+        final String tag;
+        final Supplier<Fragment> create;
+
+        Tool(@IdRes int id, @StringRes int title, String tag, Supplier<Fragment> create) {
+            this.id = id;
+            this.title = title;
+            this.tag = tag;
+            this.create = create;
+        }
+    }
 
     private RouterViewModel viewModel;
     private boolean setupMode;
     private boolean setupDecisionPending;
+    private boolean setupDecisionDeferred;
     private boolean incomingTorrentHandled;
     private MaterialToolbar toolbar;
     private NavigationBarView navigationView;
+    private UiWindowLayout windowLayout;
+    private View navigationContent;
+    private View moreList;
+    private View fragmentContainer;
+    private boolean openingDetail;
+    private Tool currentTool;
     private View serviceBanner;
     private TextView serviceBannerText;
 
@@ -107,6 +138,24 @@ public class MainActivity extends AppCompatActivity {
     private int lastActionMask = -1;
     private boolean everServiceConnected;
     private boolean serviceBannerTimedOut;
+    private final Runnable serviceTimeout = () -> {
+        if (isFinishing() || isDestroyed())
+            return;
+        serviceBannerTimedOut = true;
+        updateServiceBanner(Boolean.TRUE.equals(viewModel.getServiceConnected().getValue()));
+    };
+
+    /*
+     * The system handles Back from Home and AndroidX FragmentManager
+     * owns detail gestures, including cancellation. The wizard has its
+     * own view-lifecycle callback. Only a secondary root needs this one.
+     */
+    private final OnBackPressedCallback returnHome = new OnBackPressedCallback(false) {
+        @Override
+        public void handleOnBackPressed() {
+            showDestination(R.id.nav_home);
+        }
+    };
     /*
      * One-shot confirmation authority for this visible foreground
      * interval. A connectivity or native-start session change retires
@@ -116,6 +165,7 @@ public class MainActivity extends AppCompatActivity {
     private final UiConfirmationAuthority confirmations = new UiConfirmationAuthority();
     private boolean confirmationServiceConnected;
     private boolean confirmationNativeStarted;
+    private long confirmationGeneration;
     /*
      * Defer the very first auto-start until the permission dialog
      * resolves. The preference flag keeps that hand-off across process
@@ -124,6 +174,14 @@ public class MainActivity extends AppCompatActivity {
      */
     private boolean startAfterPermissionResult;
     private boolean pendingAutostart;
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        // AppCompat chooses its configuration while attaching this base.
+        // The Activity itself has no usable Context until super returns.
+        UiAppearance.read(base).theme().apply(getDelegate());
+        super.attachBaseContext(base);
+    }
 
     /*
      * Build the single-activity shell and decide whether a first launch
@@ -138,11 +196,15 @@ public class MainActivity extends AppCompatActivity {
      */
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
+        UiAppearance.prepare(this);
         super.onCreate(savedInstanceState);
+        UiAppearance.protect(this);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             setRecentsScreenshotEnabled(false);
         }
+        WindowCompat.enableEdgeToEdge(getWindow());
         setContentView(R.layout.activity_main);
+        windowLayout = new UiWindowLayout(this);
 
         toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
@@ -168,20 +230,39 @@ public class MainActivity extends AppCompatActivity {
         }
         if (navigationView != null) {
             navigationView.setOnItemSelectedListener(this::onNavigationSelected);
+            navigationView.setOnItemReselectedListener(item -> {
+                if (!suppressNavigation)
+                    showDestination(item.getItemId());
+            });
+        }
+        getOnBackPressedDispatcher().addCallback(this, returnHome);
+        navigationContent = findViewById(R.id.navigation_content);
+        moreList = findViewById(R.id.more_list);
+        fragmentContainer = findViewById(R.id.fragment_container);
+        for (Tool tool : Tool.values()) {
+            View row = moreList.findViewById(tool.id);
+            if ((tool == Tool.IRC && !BuildConfig.WITH_IRC)
+                    || (tool == Tool.MAIL && !BuildConfig.WITH_MAIL)) {
+                row.setVisibility(View.GONE);
+                continue;
+            }
+            row.setOnClickListener(v -> {
+                // A tool can open above any visible root.
+                if (moreList.isShown())
+                    openDetail(tool);
+            });
         }
 
         viewModel = new ViewModelProvider(this).get(RouterViewModel.class);
+        var history = new ViewModelProvider(this).get(LiveTrafficHistory.class);
+        viewModel.getSnapshot().observe(this, history::record);
         pendingAutostart = getSharedPreferences("router_presentation", MODE_PRIVATE)
                                    .getBoolean(PREF_PENDING_AUTOSTART, false);
         if (savedInstanceState != null) {
             startAfterPermissionResult =
                     savedInstanceState.getBoolean(STATE_START_AFTER_PERMISSION, false);
-            incomingTorrentHandled = savedInstanceState.getBoolean(STATE_INCOMING_HANDLED, false);
-            String restoredIncoming = savedInstanceState.getString(STATE_INCOMING_VALUE);
-            if (restoredIncoming != null)
-                viewModel.queueIncomingTorrent(new TorrentIntent.Incoming(
-                        savedInstanceState.getBoolean(STATE_INCOMING_MAGNET, false),
-                        restoredIncoming));
+            // Legacy state without a marker cannot authorize a fresh VIEW.
+            incomingTorrentHandled = savedInstanceState.getBoolean(STATE_INCOMING_HANDLED, true);
         }
 
         FragmentManager fragments = getSupportFragmentManager();
@@ -194,35 +275,30 @@ public class MainActivity extends AppCompatActivity {
         } else if (savedInstanceState == null) {
             showDestination(R.id.nav_home);
             requestSetupDecision();
-        } else if (restorePending) {
-            selectedItemId = savedInstanceState.getInt(STATE_SELECTED_NAV, R.id.nav_home);
-            if (fragments.findFragmentById(R.id.fragment_container) == null) {
-                showDestination(selectedItemId);
-            } else {
-                syncNavigationSelection(selectedItemId);
-                updateNavigationState();
-            }
-            requestSetupDecision();
         } else {
             selectedItemId = savedInstanceState.getInt(STATE_SELECTED_NAV, R.id.nav_home);
-            if (fragments.findFragmentById(R.id.fragment_container) == null) {
+            if (tagFor(selectedItemId) == null) {
+                showDestination(R.id.nav_home);
+            } else if (fragments.findFragmentById(R.id.fragment_container) == null) {
                 showDestination(selectedItemId);
             } else {
                 syncNavigationSelection(selectedItemId);
                 updateNavigationState();
             }
+            if (restorePending)
+                requestSetupDecision();
         }
-        if (!incomingTorrentHandled) {
-            incomingTorrentHandled = true;
-            acceptIncomingTorrent(getIntent());
-        }
+        if (!incomingTorrentHandled)
+            consumeIncomingTorrent(getIntent());
 
         fragments.addOnBackStackChangedListener(this::updateNavigationState);
 
         viewModel.getSnapshot().observe(this, snapshot -> {
             boolean started = snapshot != null && snapshot.nativeStarted();
-            if (started != confirmationNativeStarted) {
+            if (started != confirmationNativeStarted
+                    || history.generation() != confirmationGeneration) {
                 confirmationNativeStarted = started;
+                confirmationGeneration = history.generation();
                 confirmations.sessionChanged();
             }
             lastSnapshot = snapshot;
@@ -240,6 +316,8 @@ public class MainActivity extends AppCompatActivity {
 
         viewModel.getServiceConnected().observe(this, connected -> {
             boolean isConnected = Boolean.TRUE.equals(connected);
+            if (!isConnected)
+                history.reset();
             if (isConnected != confirmationServiceConnected) {
                 confirmationServiceConnected = isConnected;
                 confirmations.sessionChanged();
@@ -253,42 +331,7 @@ public class MainActivity extends AppCompatActivity {
         // A failed bind does not publish a transition, so surface the
         // stale state once without waiting forever. A later successful
         // bind hides it.
-        if (toolbar != null) {
-            toolbar.postDelayed(() -> {
-                if (isFinishing() || isDestroyed()) {
-                    return;
-                }
-                serviceBannerTimedOut = true;
-                updateServiceBanner(
-                        Boolean.TRUE.equals(viewModel.getServiceConnected().getValue()));
-            }, 3000L);
-        }
-
-        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
-            @Override
-            public void handleOnBackPressed() {
-                if (setupMode) {
-                    Fragment setup = getSupportFragmentManager().findFragmentByTag(TAG_SETUP);
-                    if (setup instanceof SetupFragment wizard && wizard.handleBack())
-                        return;
-                    finish();
-                    return;
-                }
-                FragmentManager manager = getSupportFragmentManager();
-                if (manager.getBackStackEntryCount() > 0) {
-                    manager.popBackStack();
-                    return;
-                }
-                if (selectedItemId != R.id.nav_home) {
-                    showDestination(R.id.nav_home);
-                    return;
-                }
-                setEnabled(false);
-                getOnBackPressedDispatcher().onBackPressed();
-            }
-        });
-        if (!setupMode && !setupDecisionPending && viewModel.peekIncomingTorrent() != null)
-            openTransfers();
+        toolbar.postDelayed(serviceTimeout, 3000L);
     }
 
     /*
@@ -306,6 +349,10 @@ public class MainActivity extends AppCompatActivity {
             if (isFinishing() || isDestroyed() || !setupDecisionPending)
                 return;
             setupDecisionPending = false;
+            if (getSupportFragmentManager().isStateSaved()) {
+                setupDecisionDeferred = true;
+                return;
+            }
             boolean existingRun = SetupPolicy.existingRunState(result);
             if (SetupPolicy.needsSetup(this, existingRun)) {
                 enterSetupMode(true);
@@ -324,6 +371,10 @@ public class MainActivity extends AppCompatActivity {
      */
     private void enterSetupMode(boolean addFragment) {
         setupMode = true;
+        confirmations.sessionChanged();
+        returnHome.setEnabled(false);
+        updatePanes();
+        ViewCompat.setAccessibilityPaneTitle(fragmentContainer, getString(R.string.setup_title));
         if (viewModel != null)
             viewModel.setUiVisible(false);
         if (navigationView != null)
@@ -341,12 +392,12 @@ public class MainActivity extends AppCompatActivity {
         if (actionBar != null)
             actionBar.setDisplayHomeAsUpEnabled(false);
         if (addFragment && !getSupportFragmentManager().isStateSaved()) {
-            FragmentTransaction transaction = getSupportFragmentManager().beginTransaction();
-            Fragment existing =
-                    getSupportFragmentManager().findFragmentById(R.id.fragment_container);
-            if (existing != null)
-                transaction.remove(existing);
-            transaction.add(R.id.fragment_container, new SetupFragment(), TAG_SETUP).commitNow();
+            FragmentManager fragments = getSupportFragmentManager();
+            if (openingDetail || fragments.getBackStackEntryCount() > 0)
+                fragments.popBackStackImmediate(null, FragmentManager.POP_BACK_STACK_INCLUSIVE);
+            fragments.beginTransaction()
+                    .replace(R.id.fragment_container, new SetupFragment(), TAG_SETUP)
+                    .commitNow();
         }
         invalidateOptionsMenu();
     }
@@ -410,26 +461,28 @@ public class MainActivity extends AppCompatActivity {
      * The payload stays in the ViewModel until the torrent screen has an
      * active session and can ask the operator to confirm it.
      */
-    private boolean acceptIncomingTorrent(Intent intent) {
+    private void consumeIncomingTorrent(Intent intent) {
+        incomingTorrentHandled = true;
         if (intent == null || viewModel == null)
-            return false;
+            return;
         TorrentIntent.Incoming incoming =
                 TorrentIntent.parse(intent.getAction(), intent.getDataString(), intent.getType());
         if (incoming == null)
-            return false;
+            return;
         if (!incoming.magnet() && (intent.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0)
-            return false;
+            return;
         viewModel.queueIncomingTorrent(incoming);
-        return true;
+        // A retained request can wait for a session while the user visits
+        // another screen. Only a new delivery or setup completion navigates.
+        if (!setupMode && !setupDecisionPending && !setupDecisionDeferred)
+            openTransfers();
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        incomingTorrentHandled = true;
-        if (acceptIncomingTorrent(intent) && !setupMode && !setupDecisionPending)
-            openTransfers();
+        consumeIncomingTorrent(intent);
     }
 
     /*
@@ -438,6 +491,7 @@ public class MainActivity extends AppCompatActivity {
      * must be derived after rotation and after every detail push/pop.
      */
     private void updateNavigationState() {
+        openingDetail = false;
         if (setupMode) {
             if (toolbar != null)
                 toolbar.setTitle(R.string.setup_title);
@@ -448,36 +502,49 @@ public class MainActivity extends AppCompatActivity {
         }
         FragmentManager fragments = getSupportFragmentManager();
         int count = fragments.getBackStackEntryCount();
-        boolean detail = count > 0;
+        String name = count == 0 ? null : fragments.getBackStackEntryAt(count - 1).getName();
+        Tool previous = currentTool;
+        currentTool = null;
+        for (Tool tool : Tool.values()) {
+            boolean selected = tool.tag.equals(name);
+            moreList.findViewById(tool.id).setSelected(selected);
+            if (selected)
+                currentTool = tool;
+        }
+        if (previous != currentTool)
+            confirmations.sessionChanged();
+        boolean detail = count != 0;
+        returnHome.setEnabled(!detail && selectedItemId != R.id.nav_home);
         ActionBar actionBar = getSupportActionBar();
         if (actionBar != null) {
             actionBar.setDisplayHomeAsUpEnabled(detail);
         }
-        if (detail) {
-            String name = fragments.getBackStackEntryAt(count - 1).getName();
-            if (TAG_LOGS.equals(name)) {
-                toolbar.setTitle(R.string.logs_title);
-            } else if (TAG_ABOUT.equals(name)) {
-                toolbar.setTitle(R.string.about_title);
-            } else if (TAG_TORRENTS.equals(name)) {
-                toolbar.setTitle(R.string.torrent_title);
-            } else if (TAG_ADDRESS_BOOK.equals(name)) {
-                toolbar.setTitle(R.string.address_book_title);
-            } else if (TAG_MAIL.equals(name)) {
-                toolbar.setTitle(R.string.mail_title);
-            } else if (TAG_RUNTIME_ADMIN.equals(name)) {
-                toolbar.setTitle(R.string.runtime_admin_title);
-            } else {
-                toolbar.setTitle(R.string.app_name);
-            }
-        } else {
-            toolbar.setTitle(titleFor(selectedItemId));
+        toolbar.setTitle(currentTool == null ? titleFor(selectedItemId) : currentTool.title);
+        ViewCompat.setAccessibilityPaneTitle(fragmentContainer, toolbar.getTitle());
+        updatePanes();
+        if (!navigationContent.isInTouchMode() && previous != currentTool) {
+            if (previous != null && !detail && moreList.isShown())
+                moreList.findViewById(previous.id).requestFocus();
+            else if (currentTool != null)
+                fragmentContainer.requestFocus(View.FOCUS_FORWARD);
         }
-        View container = findViewById(R.id.fragment_container);
-        if (container != null && toolbar.getTitle() != null)
-            ViewCompat.setAccessibilityPaneTitle(container, toolbar.getTitle());
         updateToolbarSubtitle();
         invalidateOptionsMenu();
+    }
+
+    /*
+     * The list persists beside a tool only if the actual remaining width
+     * can accommodate both panes. Resizing changes geometry, never the
+     * fragment transaction or the user's place in a form.
+     */
+    private void updatePanes() {
+        if (setupMode)
+            windowLayout.show(UiPanes.Screen.SETUP);
+        else if (currentTool != null)
+            windowLayout.show(UiPanes.Screen.TOOL);
+        else
+            windowLayout.show(selectedItemId == R.id.nav_more
+                    ? UiPanes.Screen.MORE : UiPanes.Screen.ROOT);
     }
 
     private void applyToolbarLogo() {
@@ -529,11 +596,11 @@ public class MainActivity extends AppCompatActivity {
         if (itemId == R.id.nav_tunnels) {
             return R.string.nav_tunnels;
         }
-        if (itemId == R.id.nav_stats) {
-            return R.string.nav_stats;
+        if (itemId == R.id.nav_torrents) {
+            return R.string.torrent_title;
         }
-        if (itemId == R.id.nav_settings) {
-            return R.string.nav_settings;
+        if (itemId == R.id.nav_more) {
+            return R.string.nav_more;
         }
         return R.string.nav_home;
     }
@@ -542,56 +609,51 @@ public class MainActivity extends AppCompatActivity {
         if (suppressNavigation) {
             return true;
         }
-        showDestination(item.getItemId());
-        return true;
+        return showDestination(item.getItemId());
     }
 
     /*
      * Show one destination as a single hidden-or-resumed fragment
      * transaction.
      *
-     * <p>Every known tag is hidden and capped at {@code CREATED} before
-     * the target is added or resumed, so exactly one screen (including
-     * a secondary detail such as logs or I2PSnark) can be visible and
-     * only the visible one keeps a started lifecycle. {@code commitNow}
-     * keeps the selection and the navigation widget consistent within
-     * this main-thread call.</p>
+     * <p>Cap hidden roots at CREATED so LiveData observers release their
+     * views. More is a local action list and needs no fragment or polling.
+     * A reselected root dismisses a detail without duplicating either.</p>
      */
-    private void showDestination(int itemId) {
+    private boolean showDestination(int itemId) {
         String tag = tagFor(itemId);
-        if (tag == null) {
-            return;
-        }
-
         FragmentManager fragments = getSupportFragmentManager();
-        if (fragments.getBackStackEntryCount() > 0) {
+        if (tag == null || setupMode || fragments.isStateSaved())
+            return false;
+        if (openingDetail || fragments.getBackStackEntryCount() > 0) {
             fragments.popBackStackImmediate(null, FragmentManager.POP_BACK_STACK_INCLUSIVE);
         }
+        if (selectedItemId != itemId)
+            confirmations.sessionChanged();
 
         FragmentTransaction transaction = fragments.beginTransaction().setReorderingAllowed(true);
-        for (String existingTag : new String[] {TAG_DASHBOARD, TAG_NETWORK, TAG_TUNNELS,
-                     TAG_STATISTICS, TAG_SETTINGS, TAG_LOGS, TAG_ABOUT, TAG_TORRENTS,
-                     TAG_ADDRESS_BOOK, TAG_MAIL, TAG_RUNTIME_ADMIN}) {
-            Fragment existing = fragments.findFragmentByTag(existingTag);
-            if (existing != null && !existingTag.equals(tag)) {
+        for (Fragment existing : fragments.getFragments()) {
+            if (existing.getId() == R.id.fragment_container && !tag.equals(existing.getTag())) {
                 transaction.hide(existing);
                 transaction.setMaxLifecycle(existing, Lifecycle.State.CREATED);
             }
         }
 
-        Fragment target = fragments.findFragmentByTag(tag);
-        if (target == null) {
-            target = createFragment(itemId);
-            transaction.add(R.id.fragment_container, target, tag);
-        } else {
-            transaction.show(target);
-            transaction.setMaxLifecycle(target, Lifecycle.State.RESUMED);
+        if (itemId != R.id.nav_more) {
+            Fragment target = fragments.findFragmentByTag(tag);
+            if (target == null) {
+                transaction.add(R.id.fragment_container, createFragment(itemId), tag);
+            } else {
+                transaction.show(target);
+                transaction.setMaxLifecycle(target, Lifecycle.State.RESUMED);
+            }
         }
         transaction.commitNow();
 
         selectedItemId = itemId;
         syncNavigationSelection(itemId);
         updateNavigationState();
+        return true;
     }
 
     private void syncNavigationSelection(int itemId) {
@@ -617,11 +679,11 @@ public class MainActivity extends AppCompatActivity {
         if (itemId == R.id.nav_tunnels) {
             return TAG_TUNNELS;
         }
-        if (itemId == R.id.nav_stats) {
-            return TAG_STATISTICS;
+        if (itemId == R.id.nav_torrents) {
+            return TAG_TORRENTS;
         }
-        if (itemId == R.id.nav_settings) {
-            return TAG_SETTINGS;
+        if (itemId == R.id.nav_more) {
+            return TAG_MORE;
         }
         return null;
     }
@@ -634,51 +696,50 @@ public class MainActivity extends AppCompatActivity {
         if (itemId == R.id.nav_tunnels) {
             return new TunnelsFragment();
         }
-        if (itemId == R.id.nav_stats) {
-            return new StatisticsFragment();
-        }
-        if (itemId == R.id.nav_settings) {
-            return new SettingsFragment();
+        if (itemId == R.id.nav_torrents) {
+            return new TorrentsFragment();
         }
         return new DashboardFragment();
     }
 
-    /*
-     * Open the log detail from a dashboard quick action. openDetail
-     * ignores a duplicate top entry and updates the title before the
-     * asynchronous transaction commits.
-     */
+    /** Open logs with the current destination as the return target. */
     public void openLogs() {
-        openDetail(new LogsFragment(), TAG_LOGS, R.string.logs_title);
+        openDetail(Tool.LOGS);
+    }
+
+    /** Keep a Home shortcut independent of the More menu history. */
+    public void openSettings() {
+        openDetail(Tool.SETTINGS);
+    }
+
+    void openStatistics() {
+        openDetail(Tool.STATISTICS);
+    }
+
+    void openNetwork() {
+        showDestination(R.id.nav_network);
     }
 
     /*
-     * Switch to the settings destination from a dashboard quick action.
+     * Keep one detail above the selected root. A second selection in the
+     * split list replaces that detail, so Back returns to the original
+     * root. An outstanding commit owns the next back-stack change.
      */
-    public void openSettings() {
-        showDestination(R.id.nav_settings);
-    }
-
-    private void openDetail(@NonNull Fragment fragment, @NonNull String tag, @StringRes int title) {
+    private void openDetail(@NonNull Tool tool) {
         FragmentManager fragments = getSupportFragmentManager();
-        int count = fragments.getBackStackEntryCount();
-        if (count > 0 && tag.equals(fragments.getBackStackEntryAt(count - 1).getName())) {
+        if (setupMode || openingDetail || fragments.isStateSaved() || tool == currentTool)
             return;
-        }
-        fragments.beginTransaction()
-                .setReorderingAllowed(true)
-                .replace(R.id.fragment_container, fragment, tag)
-                .addToBackStack(tag)
+        if (fragments.getBackStackEntryCount() > 0)
+            fragments.popBackStackImmediate();
+        confirmations.sessionChanged();
+        openingDetail = true;
+        var transaction = fragments.beginTransaction().setReorderingAllowed(true);
+        if (UiAppearance.motionEnabled(this))
+            transaction.setCustomAnimations(R.animator.navigation_enter, 0,
+                    R.animator.navigation_enter, 0);
+        transaction.replace(R.id.fragment_container, tool.create.get(), tool.tag)
+                .addToBackStack(tool.tag)
                 .commit();
-        // The back-stack listener updates the title; setting it here
-        // avoids a visible stale title until the asynchronous commit
-        // completes.
-        toolbar.setTitle(title);
-        ActionBar actionBar = getSupportActionBar();
-        if (actionBar != null) {
-            actionBar.setDisplayHomeAsUpEnabled(true);
-        }
-        invalidateOptionsMenu();
     }
 
     @Override
@@ -699,16 +760,9 @@ public class MainActivity extends AppCompatActivity {
         MenuItem stop = menu.findItem(R.id.action_stop);
 
         boolean detail = getSupportFragmentManager().getBackStackEntryCount() > 0;
-        // Secondary destinations are entries, not tabs: showing them
-        // while a detail is open would replace that detail and lose the
-        // back target.
-        for (int id : new int[] {R.id.action_logs, R.id.action_about, R.id.action_torrents,
-                     R.id.action_address_book, R.id.action_mail, R.id.action_runtime_admin}) {
-            MenuItem entry = menu.findItem(id);
-            if (entry != null) {
-                entry.setVisible(!detail);
-            }
-        }
+        MenuItem logs = menu.findItem(R.id.action_logs);
+        if (logs != null)
+            logs.setVisible(!detail && selectedItemId != R.id.nav_more);
 
         boolean gracefulActive = UiFormat.gracefulActive(lastSnapshot);
         if (graceful != null) {
@@ -723,8 +777,7 @@ public class MainActivity extends AppCompatActivity {
             // A reseed downloads SU3 bundles, so require a connected
             // router and block a second request while the native
             // bootstrap is active.
-            reseed.setEnabled(UiFormat.isConnected(lastSnapshot)
-                    && !(lastSnapshot != null && lastSnapshot.reseeding()));
+            reseed.setEnabled(UiFormat.canReseed(lastSnapshot));
         }
         if (stop != null) {
             stop.setEnabled(UiFormat.canStop(lastSnapshot));
@@ -734,7 +787,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem item) {
-        if (setupMode)
+        if (!confirmationReady() || !item.isEnabled())
             return false;
         int id = item.getItemId();
         if (id == android.R.id.home) {
@@ -742,27 +795,7 @@ public class MainActivity extends AppCompatActivity {
             return true;
         }
         if (id == R.id.action_logs) {
-            openDetail(new LogsFragment(), TAG_LOGS, R.string.logs_title);
-            return true;
-        }
-        if (id == R.id.action_about) {
-            openDetail(new AboutFragment(), TAG_ABOUT, R.string.about_title);
-            return true;
-        }
-        if (id == R.id.action_torrents) {
-            openTransfers();
-            return true;
-        }
-        if (id == R.id.action_address_book) {
-            openDetail(new AddressBookFragment(), TAG_ADDRESS_BOOK, R.string.address_book_title);
-            return true;
-        }
-        if (id == R.id.action_mail) {
-            openDetail(new MailFragment(), TAG_MAIL, R.string.mail_title);
-            return true;
-        }
-        if (id == R.id.action_runtime_admin) {
-            openDetail(new RuntimeAdminFragment(), TAG_RUNTIME_ADMIN, R.string.runtime_admin_title);
+            openLogs();
             return true;
         }
         if (id == R.id.action_battery_optimizations) {
@@ -770,6 +803,8 @@ public class MainActivity extends AppCompatActivity {
             return true;
         }
         if (id == R.id.action_reload_tunnels) {
+            if (!UiFormat.isConnected(lastSnapshot))
+                return true;
             viewModel.reloadTunnels();
             Toast.makeText(this, R.string.tunnels_reloading, Toast.LENGTH_SHORT).show();
             return true;
@@ -796,10 +831,9 @@ public class MainActivity extends AppCompatActivity {
 
     /** Navigate without passing a service ticket to the torrent engine. */
     void openTransfers() {
-        if (getSupportFragmentManager().isStateSaved())
+        if (!showDestination(R.id.nav_torrents))
             return;
         Fragment existing = getSupportFragmentManager().findFragmentByTag(TAG_TORRENTS);
-        openDetail(new TorrentsFragment(), TAG_TORRENTS, R.string.torrent_title);
         if (existing instanceof TorrentsFragment torrents && torrents.isAdded())
             torrents.deliverIncomingTorrent();
     }
@@ -815,9 +849,7 @@ public class MainActivity extends AppCompatActivity {
         final Context appContext = getApplicationContext();
         confirm(R.string.confirm_reseed_title, R.string.confirm_reseed_message,
                 R.string.action_reseed,
-                ()
-                        -> UiFormat.isConnected(lastSnapshot) && lastSnapshot != null
-                        && !lastSnapshot.reseeding(),
+                () -> UiFormat.canReseed(lastSnapshot),
                 () -> viewModel.requestReseed(outcome -> {
                     String token = outcome == null ? "" : outcome;
                     int message = switch (token) {
@@ -830,7 +862,9 @@ public class MainActivity extends AppCompatActivity {
                 }));
     }
 
-    private void toggleGracefulStop() {
+    void toggleGracefulStop() {
+        if (!confirmationReady())
+            return;
         if (UiFormat.gracefulActive(lastSnapshot)) {
             viewModel.cancelGracefulStop();
             Toast.makeText(this, R.string.toast_graceful_cancelled, Toast.LENGTH_SHORT).show();
@@ -896,11 +930,11 @@ public class MainActivity extends AppCompatActivity {
      * lifecycle teardown cannot reactivate that callback.
      */
     @Nullable
-    private androidx.appcompat.app.AlertDialog confirm(@StringRes int title, @StringRes int message,
+    androidx.appcompat.app.AlertDialog confirm(@StringRes int title, @StringRes int message,
             @StringRes int positive, @NonNull BooleanSupplier admitted, @NonNull Runnable action) {
         if (!confirmationReady())
             return null;
-        var dialog = new MaterialAlertDialogBuilder(this)
+        var dialog = UiFactory.dialog(this)
                              .setTitle(title)
                              .setMessage(message)
                              .setNegativeButton(R.string.action_cancel, null)
@@ -918,6 +952,10 @@ public class MainActivity extends AppCompatActivity {
         }
         dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
                 .setOnClickListener(button -> {
+                    // The framework posts onDismiss after hiding the
+                    // window. A queued click must fail in that gap.
+                    if (!dialog.isShowing())
+                        return;
                     if (confirmations.consume(
                                 ticket, confirmationReady() && admitted.getAsBoolean()))
                         action.run();
@@ -926,7 +964,8 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private boolean confirmationReady() {
-        return !isFinishing() && !isDestroyed()
+        return !setupMode && !isFinishing() && !isDestroyed()
+                && !getSupportFragmentManager().isStateSaved()
                 && getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED);
     }
 
@@ -999,6 +1038,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        windowLayout.start();
         confirmations.start();
         if (viewModel != null) {
             viewModel.setUiVisible(!setupMode);
@@ -1013,6 +1053,21 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        UiAppearance.protect(this);
+    }
+
+    @Override
+    protected void onResumeFragments() {
+        super.onResumeFragments();
+        if (setupDecisionDeferred) {
+            setupDecisionDeferred = false;
+            requestSetupDecision();
+        }
+    }
+
     /*
      * Leaving the foreground revokes confirmation authority before
      * hiding UI observation; a pending dialog callback cannot act after
@@ -1021,6 +1076,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         confirmations.stop();
+        windowLayout.stop();
         if (viewModel != null) {
             viewModel.setUiVisible(false);
         }
@@ -1030,6 +1086,8 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         setupDecisionPending = false;
+        if (toolbar != null)
+            toolbar.removeCallbacks(serviceTimeout);
         confirmations.stop();
         super.onDestroy();
     }
@@ -1045,14 +1103,10 @@ public class MainActivity extends AppCompatActivity {
     protected void onSaveInstanceState(@NonNull Bundle outState) {
         outState.putInt(STATE_SELECTED_NAV, selectedItemId);
         outState.putBoolean(STATE_START_AFTER_PERMISSION, startAfterPermissionResult);
-        outState.putBoolean(STATE_SETUP_PENDING, setupDecisionPending);
+        outState.putBoolean(STATE_SETUP_PENDING, setupDecisionPending || setupDecisionDeferred);
+        // The ViewModel retains a pending grant or magnet across rotation.
+        // Never persist its URI or replay a launch intent after process death.
         outState.putBoolean(STATE_INCOMING_HANDLED, incomingTorrentHandled);
-        TorrentIntent.Incoming pendingIncoming =
-                viewModel == null ? null : viewModel.peekIncomingTorrent();
-        if (pendingIncoming != null) {
-            outState.putBoolean(STATE_INCOMING_MAGNET, pendingIncoming.magnet());
-            outState.putString(STATE_INCOMING_VALUE, pendingIncoming.value());
-        }
         super.onSaveInstanceState(outState);
     }
 }

@@ -99,8 +99,19 @@ Defines native Android application resources.
     <string name="autostart_enabled">Запускать при загрузке</string>
 
     <!-- Navigation and toolbar -->
-    <string name="nav_home">Обзор</string>
-    <string name="nav_network">Подключения</string>
+    <string name="nav_home">Главная</string>
+    <string name="nav_network">Сеть</string>
+    <string name="nav_more">Ещё</string>
+    <string name="more_monitoring">Мониторинг</string>
+    <string name="more_apps">Приложения I2P</string>
+    <string name="more_management">Управление</string>
+    <string name="dashboard_traffic">Трафик · среднее за 15 с</string>
+    <string name="dashboard_traffic_waiting">График появится, когда роутер передаст первое измерение.</string>
+    <string name="dashboard_traffic_rates">Загрузка (сплошная линия) %1$s · Отдача (пунктир) %2$s</string>
+    <string name="dashboard_services">Клиентские службы · запущено %1$d из %2$d</string>
+    <string name="dashboard_start">Запустить роутер</string>
+    <string name="dashboard_stop">Остановить роутер</string>
+    <string name="dashboard_details">Управление роутером</string>
     <string name="nav_tunnels">Туннели</string>
     <string name="nav_stats">Статистика</string>
     <string name="nav_settings">Настройки</string>
@@ -243,7 +254,7 @@ Defines native Android application resources.
     <string name="statistics_tunnels">Туннели</string>
     <string name="statistics_chart_download">Загрузка</string>
     <string name="statistics_chart_upload">Отдача</string>
-    <string name="statistics_chart_window">Последние 2 минуты · выборка 1 с</string>
+    <string name="statistics_chart_window">Последняя минута · средние за 15 с</string>
     <string name="statistics_now_format">Сейчас: %1$s</string>
     <string name="statistics_now_unknown">Сейчас: —</string>
     <string name="statistics_chart_peak_format">Пик за период: %1$s</string>
@@ -293,8 +304,8 @@ Defines native Android application resources.
     <string name="mail_enable">Включить почту на этот сеанс</string>
     <string name="mail_account">Учётная запись без @mail.i2p</string>
     <string name="mail_number">Номер письма (пусто для последнего)</string>
-    <string name="mail_to">Получатель без @mail.i2p</string>
-    <string name="mail_subject">Тема (до 45 байт)</string>
+    <string name="mail_to">Кому</string>
+    <string name="mail_subject">Тема (до 512 байт в UTF-8)</string>
     <string name="mail_body">Текст (до 16 КиБ)</string>
     <string name="mail_password">Пароль почты</string>
     <string name="mail_read">Прочитать письмо</string>
@@ -302,8 +313,6 @@ Defines native Android application resources.
     <string name="mail_save">Сохранить текстовое вложение</string>
     <string name="mail_attach">Выбрать текстовый файл</string>
     <string name="mail_remove">Удалить вложение</string>
-    <string name="mail_confirm">Отправить на %1$s@mail.i2p?</string>
-    <string name="mail_confirm_file">Отправить на %1$s@mail.i2p с выбранным текстовым вложением?</string>
     <string name="mail_account_confirm">Прочитать почту %1$s@mail.i2p?</string>
     <string name="mail_confirm_save">Записать вложение в выбранный пустой документ? Провайдер получит доступ к содержимому.</string>
     <string name="mail_confirm_attach">Прочитать выбранный файл и прикрепить как текст UTF-8? Ограничение 64 КиБ.</string>
@@ -330,6 +339,24 @@ Defines native Android application resources.
     <string name="about_data_unavailable">Недоступно</string>
 
     <!-- Settings -->
+    <string name="pref_search">Поиск настроек</string>
+    <string name="pref_search_empty">Совпадений нет. Введите название настройки или категории.</string>
+    <string name="pref_category_appearance">Оформление</string>
+    <string name="pref_theme">Тема</string>
+    <string name="pref_theme_system">Как в системе</string>
+    <string name="pref_theme_light">Светлая</string>
+    <string name="pref_theme_dark">Тёмная</string>
+    <string name="pref_dynamic">Динамические цвета</string>
+    <string name="pref_dynamic_summary">Использовать цветовую палитру устройства.</string>
+    <string name="pref_dynamic_unavailable">Устройство не поддерживает динамические цвета.</string>
+    <string name="pref_dynamic_paused">Для использования динамических цветов отключите высокую контрастность.</string>
+    <string name="pref_contrast">Высокая контрастность</string>
+    <string name="pref_contrast_summary">Выделять текст, элементы управления и контуры цветами палитры openi2pd.</string>
+    <string name="pref_protect">Блокировать снимки экрана</string>
+    <string name="pref_protect_summary">Запросить у Android блокировку снимков экранов и диалогов приложения. Защита не распространяется на уведомления и другие приложения. Почта защищена всегда.</string>
+    <string name="pref_network_guidance">Изменения вступят в силу при следующем запуске роутера. Оставьте включёнными хотя бы одну версию IP и один транспорт.</string>
+    <string name="pref_client_guidance">Для локального доступа используйте 127.0.0.1. Другие адреса могут открыть доступ к службе из сети. Чтобы применить изменения, перезапустите роутер.</string>
+    <string name="pref_save">Сохранить</string>
     <string name="pref_category_general">Общие</string>
     <string name="pref_category_network">Сеть</string>
     <string name="pref_category_tunnels">Туннели и конфиденциальность</string>
@@ -383,7 +410,7 @@ Defines native Android application resources.
     <string name="pref_apply_restart">Сохранено. Перезапустите роутер для применения.</string>
     <string name="pref_apply_reload">Сохранено. Перезагрузите туннели для применения.</string>
     <string name="pref_restart_required_title">Требуется перезапуск</string>
-    <string name="pref_restart_required_message">Это изменение вступит в силу после перезапуска роутера. Перезапустить сейчас?</string>
+    <string name="pref_restart_required_message">При перезапуске роутера будут применены сохранённые настройки и прерваны текущие соединения I2P. Перезапустить сейчас?</string>
     <string name="pref_restart_now">Перезапустить сейчас</string>
     <string name="pref_later">Позже</string>
     <string name="pref_bandwidth_low">Низкое</string>
@@ -475,8 +502,10 @@ Defines native Android application resources.
     <string name="torrent_transfer_summary">Завершено: %1$s / %2$s Б\nЗагрузка: %3$s Б/с · Отдача: %4$s Б/с</string>
     <string name="torrent_dht_summary">Узлы: %1$s\nСегменты: %2$s\nТорренты: %3$s\nНедоступные пиры: %4$s</string>
     <string name="torrent_refresh">Обновить торренты</string>
-    <string name="torrent_storage_selected">Хранилище выбрано. Существующие части будут проверены при повторном открытии документов.</string>
-    <string name="torrent_storage_permission_required">Требуется постоянное разрешение на чтение и запись документов</string>
+    <string name="torrent_storage_pause">Приостановите торрент и дождитесь завершения записи или проверки, прежде чем менять папку.</string>
+    <string name="torrent_storage_selected">Папка выбрана. Если у торрента есть метаданные, запустите принудительную проверку перед возобновлением.</string>
+    <string name="torrent_storage_permission_required">Не удалось выбрать папку. Обновите список и проверьте права доступа к папке. Если у торрента есть метаданные, запустите принудительную проверку перед возобновлением.</string>
+    <string name="torrent_storage_stale">Срок действия выбора истек. Выберите торрент ещё раз.</string>
     <string name="torrent_storage_detached">Разрешение на хранилище освобождено.</string>
     <string name="torrent_storage_detach_failed">Не удалось освободить разрешение на хранилище; следующая попытка произойдёт при следующем выборе.</string>
     <string name="torrent_storage_status_unavailable">Мост хранилища недоступен</string>
@@ -504,7 +533,7 @@ Defines native Android application resources.
     <string name="torrent_creation_progress">Создание торрента: обработано байт %1$d</string>
     <string name="torrent_metadata_ready">Метаданные готовы. Выберите «Экспортировать созданный торрент». Раздача из источников SAF недоступна.</string>
     <string name="torrent_payload_action">Дерево документов для загрузки и раздачи</string>
-    <string name="torrent_payload_message">%1$s\n\nВыберите существующее дерево данных или пустой каталог загрузки. Существующие части будут проверены; активные дескрипторы заменяются после неудачного доступа.</string>
+    <string name="torrent_payload_message">%1$s\n\nВыберите папку с имеющимися файлами или пустую папку для загрузки. Прежние файлы останутся на месте. Принудительная проверка читает данные в выбранной папке.</string>
     <string name="torrent_select_directory">Выбрать каталог</string>
     <string name="torrent_private_hint">Приватный торрент (требуется трекер; отключает DHT/PEX)</string>
     <string name="torrent_piece_size_title">Размер части</string>
@@ -514,6 +543,7 @@ Defines native Android application resources.
     <string name="torrent_private_tracker_required">Для приватных торрентов требуется трекер I2P (не более 32)</string>
     <string name="torrent_start_all">Запустить все торренты</string>
     <string name="torrent_stop_all">Остановить все торренты</string>
+    <string name="torrent_reannounce">Повторно объявить этот торрент</string>
     <string name="torrent_reannounce_all">Повторно объявить все торренты</string>
     <string name="torrent_add_magnet">Добавить magnet-ссылку</string>
     <string name="torrent_magnet_hint">Magnet-ссылка или инфохеш v1 (40 hex или 32 Base32)</string>
@@ -623,6 +653,10 @@ Defines native Android application resources.
     <string name="torrent_share">Поделиться magnet-ссылкой</string>
     <string name="torrent_remove">Удалить торрент</string>
     <string name="torrent_remove_confirm">Удалить этот торрент из сеанса? Загруженные файлы будут сохранены.</string>
+    <string name="torrent_remove_all">Удалить все торренты</string>
+    <string name="torrent_remove_all_confirm">Удалить все торренты из сеанса «%1$s», включая торренты на других страницах? Загруженные файлы сохранятся.</string>
+    <string name="torrent_remove_all_files_confirm">Удалить все торренты из сеанса «%1$s», включая торренты на других страницах, и навсегда стереть загруженные файлы? Это действие нельзя отменить.</string>
+    <string name="torrent_removal_stale">Список передач изменился. Ничего не удалено. Выберите торренты заново.</string>
     <string name="torrent_recheck">Принудительная проверка (приостановленный торрент)</string>
     <string name="torrent_meta">Изменить метаданные торрента</string>
     <string name="torrent_meta_comment">Комментарий в метаинформации</string>
@@ -1113,4 +1147,20 @@ Defines native Android application resources.
     <string name="torrent_import_external_title">Импортировать торрент?</string>
     <string name="torrent_import_external_message">Другое приложение открыло документ торрента. Импортируйте его в выбранный сеанс торрентов после проверки. Документ не читается до подтверждения.</string>
     <string name="torrent_import_external_confirm">Импортировать торрент</string>
+    <string name="torrent_storage_recheck">Проверьте доступ к папке. Перед возобновлением запустите принудительную проверку приостановленного торрента.</string>
+    <string name="torrent_command_unknown">Результат неизвестен. Обновите список и проверьте файлы перед повторной попыткой.</string>
+    <string name="torrent_removal_unavailable">Удаление недоступно. Обновите список и проверьте состояние торрента и его хранилища.</string>
+    <string name="admin_unknown">Результат неизвестен. Обновите состояние перед повторной попыткой.</string>
+    <string name="app_mail_routes">Почтовые туннели</string>
+    <string name="app_pop_route">Получение почты (POP3)</string>
+    <string name="app_smtp_route">Отправка почты (SMTP)</string>
+    <string name="app_tunnel_save">Сохранить туннель</string>
+    <string name="app_tunnel_remove">Удалить туннель</string>
+    <string name="app_tunnel_consent">Сохранить туннель с автозапуском? Он использует временный идентификатор. Другие приложения на устройстве могут получить доступ к локальному порту. Чтобы запустить туннель, проверьте и примените изменения туннелей или перезапустите маршрутизатор.</string>
+    <string name="app_tunnel_retire">Удалить сохранённый профиль и остановить его службу? Это может прервать текущее соединение.</string>
+    <string name="app_tunnel_reading">Проверка профиля и локального порта…</string>
+    <string name="app_tunnel_live">Локальный туннель прослушивает порт. Доступность удалённой службы неизвестна.</string>
+    <string name="app_tunnel_inactive">Прослушивание порта не подтверждено. Для существующего туннеля проверьте порт и состояние перезагрузки конфигурации.</string>
+    <string name="app_tunnel_custom">Проверьте настройки в разделе управления туннелями. Пользовательская конфигурация останется без изменений.</string>
+    <string name="app_tunnel_unavailable">Запустите маршрутизатор, дождитесь подключения к службе управления и проверьте туннель ещё раз.</string>
 </resources>

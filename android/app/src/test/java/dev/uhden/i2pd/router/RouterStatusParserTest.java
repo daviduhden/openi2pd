@@ -187,7 +187,7 @@ public class RouterStatusParserTest {
                 "ipv4=broken", "ipv6=SSU2|example.com|0|0"));
 
         assertEquals("Error", snapshot.routerStatus());
-        assertEquals(0L, snapshot.uptimeSeconds());
+        assertEquals(-1L, snapshot.uptimeSeconds());
         assertEquals(0, snapshot.peers());
         assertEquals(0, snapshot.addresses().size());
         assertFalse(snapshot.online());
@@ -200,6 +200,39 @@ public class RouterStatusParserTest {
         assertEquals(-1, snapshot.routerStatusCode());
         assertFalse(snapshot.hasStatus());
         assertFalse(snapshot.hasLiveMetrics());
+        for (String invalid : new String[] {
+                     "-4294967296", "2147483648", "4294967296", "-0", "+0", "00", "０"}) {
+            var malformed = parse("status=OK\nstatusCode=" + invalid);
+            assertEquals(-1, malformed.routerStatusCode());
+            assertFalse(malformed.hasLiveMetrics());
+            assertFalse(malformed.online());
+        }
+    }
+
+    @Test
+    public void missingMeasurementsStayDistinctFromZeroAcrossBinder() throws java.io.IOException {
+        var partial = parse("status=OK\nstatusCode=0\ninRate15=0\noutRate=9\ntotalTransit=0");
+        var decoded = RouterControlCodec.snapshot(RouterControlCodec.snapshot(partial));
+        assertTrue(decoded.hasLiveMetrics());
+        assertEquals(-1L, decoded.uptimeSeconds());
+        assertEquals(0L, decoded.inRate15());
+        assertEquals(-1L, decoded.outRate15());
+        assertEquals(-1L, decoded.inRate());
+        assertEquals(9L, decoded.outRate());
+        assertEquals(-1L, decoded.totalReceived());
+        assertEquals(-1L, decoded.totalSent());
+        assertEquals(0L, decoded.totalTransit());
+        assertEquals(Long.MAX_VALUE, parse("inRate15=9223372036854775807").inRate15());
+        for (String invalid : new String[] {
+                     "", "-0", "+0", "00", "-42", "1.5", "9223372036854775808", "０"}) {
+            var sample = parse("uptime=" + invalid + "\ninRate15=" + invalid
+                    + "\ntotalIn=" + invalid);
+            assertEquals(-1L, sample.uptimeSeconds());
+            assertEquals(-1L, sample.inRate15());
+            assertEquals(-1L, sample.totalReceived());
+        }
+        String row = "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,+0";
+        assertEquals(-1L, parse("rates1=" + String.join("|", row, row, row)).rates(0, 0)[15]);
     }
 
     @Test

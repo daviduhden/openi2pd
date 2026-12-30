@@ -84,7 +84,7 @@ final class TorrentControl {
     }
 
     /**
-     * Decode a bounded {@code I2PDTUI/1} response into immutable
+     * Decode a bounded {@code I2PDTUI/1} snapshot into immutable
      * fields. The frame length is a UTF-8 byte count, not a Java
      * character count; enforcing it before splitting fields detects
      * truncated or extra payloads.
@@ -96,16 +96,27 @@ final class TorrentControl {
      *                                  operation fail
      */
     static Map<String, String> fields(String response) {
+        var snapshot = decode(response, false);
+        if (snapshot.containsKey("result") || snapshot.containsKey("command.unknown"))
+            throw new UserMessageException(R.string.torrent_invalid_response);
+        return snapshot;
+    }
+
+    // Keep a write's fields intact until both success and refusal can
+    // be bound to the reviewed transfer. A stale refusal clears marks.
+    private static Map<String, String> decode(String response, boolean write) {
         if (response == null || response.length() > 262272) {
             throw new IllegalArgumentException("Invalid control response");
         }
         int newline = response.indexOf('\n');
         if (newline < 0 || newline > 128)
             throw new IllegalArgumentException("Invalid control header");
-        String[] header = response.substring(0, newline).split(" ");
+        String[] header = response.substring(0, newline).split(" ", -1);
         boolean ok = header.length == 3 && "OK".equals(header[1]);
         boolean error = header.length == 4 && "ERR".equals(header[1]);
-        if ((!ok && !error) || !"I2PDTUI/1".equals(header[0])) {
+        if ((!ok && !error) || !"I2PDTUI/1".equals(header[0])
+                || !header[header.length - 1].matches("[0-9]{1,6}")
+                || (error && !header[2].matches("[0-9]{1,3}"))) {
             throw new IllegalArgumentException("Invalid control header");
         }
         int size;
@@ -118,31 +129,126 @@ final class TorrentControl {
         if (size < 0 || size > 262144 || payload.getBytes(StandardCharsets.UTF_8).length != size) {
             throw new IllegalArgumentException("Invalid response length");
         }
+        if (error && write) {
+            // Codes 1..4 reject before dispatch. A missing Binder
+            // callback also synthesizes ERR 6, even after admission.
+            if (header[2].matches("[1-4]"))
+                throw new UserMessageException(UiText.torrentFailure(payload));
+            throw new UserMessageException(R.string.torrent_command_unknown);
+        }
         if (error)
-            throw new IllegalArgumentException(payload);
+            throw new UserMessageException(UiText.torrentFailure(payload));
         Map<String, String> result = new LinkedHashMap<>();
         if (payload.isEmpty())
             return java.util.Collections.emptyMap();
-        for (String line : payload.split("\n")) {
+        if (!payload.endsWith("\n") || payload.indexOf('\r') >= 0 || payload.indexOf('\0') >= 0)
+            throw new IllegalArgumentException("Invalid control payload");
+        int limit = write ? 32 : 16384;
+        for (String line : payload.substring(0, payload.length() - 1).split("\n", limit + 1)) {
             int equals = line.indexOf('=');
-            if (equals <= 0 || equals > 64 || result.size() >= 16384) {
+            if (equals <= 0 || equals > 64 || result.size() >= limit) {
                 throw new IllegalArgumentException("Invalid response field");
             }
             String key = line.substring(0, equals);
+            if (!validFieldName(key))
+                throw new IllegalArgumentException("Invalid response field");
             if (result.put(key, unescape(line.substring(equals + 1))) != null) {
                 throw new IllegalArgumentException("Duplicate response field");
             }
         }
-        if ("error".equals(result.get("result"))) {
-            if ("1".equals(result.get("page.stale")))
-                throw new UserMessageException(R.string.torrent_page_stale);
-            String message = result.get("message");
-            if (message == null || message.isEmpty()) {
-                throw new UserMessageException(R.string.torrent_operation_failed_generic);
-            }
-            throw new IllegalArgumentException(message);
-        }
         return java.util.Collections.unmodifiableMap(result);
+    }
+
+    private static boolean validFieldName(String name) {
+        for (int i = 0; i < name.length(); ++i) {
+            char ch = name.charAt(i);
+            if (!(ch >= 'a' && ch <= 'z') && !(ch >= 'A' && ch <= 'Z')
+                    && !(ch >= '0' && ch <= '9') && ch != '.' && ch != '-' && ch != '_')
+                return false;
+        }
+        return true;
+    }
+
+    // The native read verbs return a snapshot. All writes, including
+    // imports through the document broker, require a matching receipt.
+    static Map<String, String> reply(String request, String response) {
+        if (request == null || request.length() > MAX_REQUEST_LINE)
+            throw new UserMessageException(R.string.torrent_command_unknown);
+        String[] parts = request.split(" ", 4);
+        return switch (parts[0]) {
+            case "TORRENT-TUNNELS", "TORRENTS", "TORRENT-PAGE", "TORRENT-MAGNET",
+                    "TORRENT-DETAIL", "TORRENT-SESSION", "TORRENT-DHT" -> fields(response);
+            case "TORRENT-START", "TORRENT-STOP", "TORRENT-PAUSE", "TORRENT-RESUME",
+                    "TORRENT-REANNOUNCE", "TORRENT-RECHECK", "TORRENT-REMOVE", "TORRENT-POLICY",
+                    "TORRENT-TRACKER-EDIT", "TORRENT-TRACKER-ADD", "TORRENT-TRACKER-REMOVE",
+                    "TORRENT-COMMENTS", "TORRENT-COMMENT-ADD", "TORRENT-COMMENT-HIDE",
+                    "TORRENT-COMMENT-UNHIDE", "TORRENT-FILE-SET", "TORRENT-FILES-SET",
+                    "TORRENT-FILE-PRIORITY", "TORRENT-META-COMMENT", "TORRENT-META-CREATED-BY" -> {
+                if (parts.length < 3 || !positiveId(parts[2]))
+                    throw new UserMessageException(R.string.torrent_command_unknown);
+                yield receipt(parts[1], response, parts[2], false);
+            }
+            case "TORRENT-START-ALL", "TORRENT-STOP-ALL", "TORRENT-REANNOUNCE-ALL",
+                    "TORRENT-REMOVE-ALL", "TORRENT-BATCH", "TORRENT-STARTUP", "TORRENT-IDLE",
+                    "TORRENT-LIMITS", "TORRENT-LIMITS-SET", "TORRENT-LIMITS-SAVE",
+                    "TORRENT-CATALOG", "TORRENT-FETCH", "TORRENT-FETCH-CANCEL",
+                    "TORRENT-CREATE", "TORRENT-CREATE-V1", "TORRENT-CREATE-V2",
+                    "TORRENT-CREATE-V3", "TORRENT-CREATE-CANCEL" -> {
+                if (parts.length < 2)
+                    throw new UserMessageException(R.string.torrent_command_unknown);
+                yield receipt(parts[1], response, "0", "TORRENT-BATCH".equals(parts[0]));
+            }
+            case "TORRENT-ADD-MAGNET", "TORRENT-FETCH-CONFIRM" -> {
+                if (parts.length < 3)
+                    throw new UserMessageException(R.string.torrent_command_unknown);
+                yield receipt(parts[1], response);
+            }
+            default -> throw new UserMessageException(R.string.torrent_command_unknown);
+        };
+    }
+
+    private static boolean positiveId(String id) {
+        return id != null && id.matches("[1-9][0-9]{0,9}") && Long.parseLong(id) <= Integer.MAX_VALUE;
+    }
+
+    // Imports allocate an ID on success and carry zero on refusal.
+    static Map<String, String> receipt(String tunnel, String response) {
+        return receipt(tunnel, response, null, false);
+    }
+
+    private static Map<String, String> receipt(
+            String tunnel, String response, String expectedId, boolean batch) {
+        final Map<String, String> result;
+        try {
+            result = decode(response, true);
+        } catch (UserMessageException refusal) {
+            throw refusal;
+        } catch (IllegalArgumentException malformed) {
+            throw new UserMessageException(R.string.torrent_command_unknown);
+        }
+        boolean ok = "ok".equals(result.get("result"));
+        boolean error = "error".equals(result.get("result"));
+        String id = result.get("id");
+        boolean matches = expectedId != null ? expectedId.equals(id)
+                : ok ? positiveId(id) : "0".equals(id);
+        boolean hasBatch = result.containsKey("batch.outcomes") || result.containsKey("batch.failed")
+                || result.containsKey("batch.revision");
+        if ((!ok && !error) || !matches || !("0".equals(tunnel) || positiveId(tunnel))
+                || !tunnel.equals(result.get("tunnel")) || result.containsKey("admin")
+                || result.containsKey("code") || result.containsKey("outcome")
+                || hasBatch != (batch && ok)
+                || (result.containsKey("page.stale")
+                        && (!error || expectedId == null || !"1".equals(result.get("page.stale")))))
+            throw new UserMessageException(R.string.torrent_command_unknown);
+        if (result.containsKey("command.unknown")
+                || "command outcome unknown".equals(result.get("message")))
+            throw new UserMessageException(R.string.torrent_command_unknown);
+        if (error) {
+            if (result.containsKey("page.stale"))
+                throw new UserMessageException(R.string.torrent_page_stale);
+            throw new UserMessageException(UiText.torrentFailure(result.get("message")));
+        }
+        return result;
     }
 
     /** A check is scoped to the current detail page and instance. */
@@ -712,6 +818,7 @@ final class TorrentControl {
             if (items.length != ids.size())
                 throw new UserMessageException(R.string.torrent_unconfirmed);
             var results = new LinkedHashMap<String, Outcome>();
+            var failed = new java.util.StringJoiner(" ");
             for (String id : ids) {
                 String item = items[results.size()];
                 if (!item.startsWith(id + ":"))
@@ -725,7 +832,14 @@ final class TorrentControl {
                     case "unknown" -> Outcome.UNKNOWN;
                     default -> throw new UserMessageException(R.string.torrent_unconfirmed);
                 });
+                if (!results.get(id).confirmed())
+                    failed.add(id);
             }
+            // The summary is omitted only when every ID succeeded.
+            // Do not clear any mark if the two reports disagree.
+            if (failed.length() == 0 ? fields.containsKey("batch.failed")
+                                     : !failed.toString().equals(fields.get("batch.failed")))
+                throw new UserMessageException(R.string.torrent_unconfirmed);
             return java.util.Collections.unmodifiableMap(results);
         }
     }
@@ -992,9 +1106,109 @@ final class TorrentControl {
         return "TORRENT-RECHECK " + tunnel + " " + torrentId;
     }
 
-    static String remove(int tunnel, String torrentId, boolean deleteFiles) {
-        selection(tunnel, torrentId);
-        return "TORRENT-REMOVE " + tunnel + " " + torrentId + (deleteFiles ? " files" : "");
+    /**
+     * The same positive list revision scopes a row removal and a whole
+     * session removal. A section's page revision belongs to that section.
+     * Old servers reject the extra operand. Never retry without it.
+     */
+    record ListOwner(int tunnel, long revision) {
+        ListOwner {
+            if (tunnel < 0 || revision <= 0)
+                throw new IllegalArgumentException("Invalid list owner");
+        }
+
+        boolean current(int activeTunnel, long activeRevision) {
+            return activeTunnel == tunnel && activeRevision == revision;
+        }
+
+        private String guard(boolean deleteFiles) {
+            return " if-revision " + revision + (deleteFiles ? " files" : "");
+        }
+
+        String remove(String torrentId, boolean deleteFiles) {
+            selection(tunnel, torrentId);
+            return "TORRENT-REMOVE " + tunnel + " " + torrentId + guard(deleteFiles);
+        }
+
+        String removeAll(boolean deleteFiles) {
+            return "TORRENT-REMOVE-ALL " + tunnel + guard(deleteFiles);
+        }
+
+        void requireRemoval(Map<String, String> fields, String id) {
+            if (!"ok".equals(fields.get("result"))
+                    || !Integer.toString(tunnel).equals(fields.get("tunnel"))
+                    || !(id == null ? "0" : id).equals(fields.get("id")))
+                throw new IllegalArgumentException("Invalid removal response");
+        }
+    }
+
+    /** The native lease spans lookup, persistence and grant retirement. */
+    static boolean changeMapping(java.util.function.LongSupplier begin,
+            java.util.function.LongPredicate mutation, java.util.function.LongPredicate end) {
+        long ticket = begin.getAsLong();
+        if (ticket <= 0)
+            return false;
+        boolean committed;
+        boolean retired;
+        try {
+            committed = mutation.test(ticket);
+        } finally {
+            retired = end.test(ticket);
+        }
+        return committed && retired;
+    }
+
+    /**
+     * Identity of the row whose payload directory the operator chose.
+     * The grant key uses the tunnel name and infohash. The index and ID
+     * let the service verify that the displayed row still has that key.
+     * Its list revision also excludes a replacement with the same key.
+     */
+    record PayloadTarget(int tunnel, String name, String id, String hash, long revision) {
+        PayloadTarget {
+            if (revision <= 0 || !valid(tunnel, name, id, hash))
+                throw new IllegalArgumentException("Invalid payload target");
+        }
+
+        static boolean valid(int tunnel, String name, String id, String hash) {
+            return tunnel >= 0 && name != null && !name.isEmpty() && name.length() <= 1024
+                    && name.chars().noneMatch(Character::isISOControl) && id != null
+                    && id.matches("[1-9][0-9]{0,9}")
+                    && (id.length() < 10 || id.compareTo("2147483647") <= 0) && hash != null
+                    && hash.matches("[0-9a-fA-F]{40}");
+        }
+
+        boolean inSession(int index, String currentName) {
+            return tunnel == index && name.equals(currentName);
+        }
+
+        String detailRequest() {
+            return "TORRENT-DETAIL " + tunnel + " " + id;
+        }
+
+        boolean matches(Map<String, String> fields) {
+            return Integer.toString(tunnel).equals(fields.get("torrent.tunnel.index"))
+                    && name.equals(fields.get("torrent.tunnel.name"))
+                    && Long.toString(revision).equals(fields.get("detail.listRevision"))
+                    && id.equals(fields.get("detail.id"))
+                    && hash.equalsIgnoreCase(fields.get("detail.hash"));
+        }
+
+        static boolean paused(Map<String, String> fields) {
+            return "stopped".equals(fields.get("detail.status"))
+                    && "0".equals(fields.get("detail.recoveryHeld"))
+                    && "0".equals(fields.get("detail.checkActive"));
+        }
+
+        /** Check the original request on both sides of the SAF worker's native lookup. */
+        boolean confirm(java.util.function.BooleanSupplier active,
+                java.util.function.Function<byte[], String> lookup) {
+            if (!active.getAsBoolean())
+                return false;
+            byte[] request = ("I2PDTUI/1 " + detailRequest()).getBytes(StandardCharsets.UTF_8);
+            var detail = fields(lookup.apply(request));
+            return matches(detail) && paused(detail) && active.getAsBoolean();
+        }
     }
 
     /*
@@ -2081,7 +2295,7 @@ final class TorrentControl {
                 value -> Character.isISOControl(value) || (value >= 0xD800 && value <= 0xDFFF));
     }
 
-    enum Bulk { START_ALL, STOP_ALL, REANNOUNCE_ALL, REMOVE_ALL, REMOVE_ALL_FILES }
+    enum Bulk { START_ALL, STOP_ALL, REANNOUNCE_ALL }
 
     static String bulk(int tunnel, Bulk action) {
         if (tunnel < 0 || action == null)
@@ -2090,11 +2304,6 @@ final class TorrentControl {
             case START_ALL -> "TORRENT-START-ALL " + tunnel;
             case STOP_ALL -> "TORRENT-STOP-ALL " + tunnel;
             case REANNOUNCE_ALL -> "TORRENT-REANNOUNCE-ALL " + tunnel;
-            // Session-wide removal is addressed by the tunnel index
-            // only; the delete-data variant appends the exact "files"
-            // token.
-            case REMOVE_ALL -> "TORRENT-REMOVE-ALL " + tunnel;
-            case REMOVE_ALL_FILES -> "TORRENT-REMOVE-ALL " + tunnel + " files";
         };
     }
 }

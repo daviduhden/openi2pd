@@ -60,6 +60,39 @@ final class TorrentSafStorage {
             return lookup.get();
         }
 
+        // The native probe holds the mapping lease. Keep framework
+        // permission IPC outside this monitor and verify the same URI
+        // is still visible before allowing the document operation.
+        boolean matches(String key, boolean documents, java.util.function.Supplier<String> lookup,
+                java.util.function.Predicate<String> readable) {
+            try {
+                String uri = read(key, "", lookup);
+                if (!documents)
+                    return uri == null;
+                return uri != null && !uri.isEmpty() && readable.test(uri)
+                        && uri.equals(read(key, "", lookup));
+            } catch (RuntimeException unavailable) {
+                return false;
+            }
+        }
+
+        // A provider can outlive the requesting service. Before commit,
+        // release only the new modes from this attempt. After commit
+        // starts, its in-memory or durable outcome may be uncertain.
+        boolean publishSelection(String key, java.util.function.BooleanSupplier approved,
+                java.util.function.BooleanSupplier save, Runnable invalidate, Runnable rollback) {
+            boolean committing = false;
+            try {
+                if (!approved.getAsBoolean())
+                    return false;
+                committing = true;
+                return commit(key, save, invalidate);
+            } finally {
+                if (!committing)
+                    rollback.run();
+            }
+        }
+
         // Readers may hold the broker lock. Never hold this monitor
         // across a commit or while acquiring the broker lock.
         boolean commit(String key, java.util.function.BooleanSupplier save, Runnable invalidate) {
@@ -677,13 +710,14 @@ final class TorrentSafStorage {
      * @return whether the grant and mapping were stored successfully;
      *         false also denotes busy or reentrant grant authority
      */
-    static boolean select(Context app, String tunnel, String hash, Uri tree) {
+    static boolean select(Context app, String tunnel, String hash, Uri tree,
+            java.util.function.BooleanSupplier active) {
         if (app == null || tunnel == null || tunnel.isEmpty() || tunnel.length() > 1024
                 || hash == null || !hash.matches("[0-9a-fA-F]{40}") || tree == null
                 || !"content".equals(tree.getScheme()) || !DocumentsContract.isTreeUri(tree))
             return false;
         String key = tunnel + ":" + hash.toLowerCase(java.util.Locale.ROOT);
-        if (!mappingAuthority.run(() -> selectGrantLocked(app, key, tree)))
+        if (!mappingAuthority.run(() -> selectGrantLocked(app, key, tree, active)))
             return false;
         synchronized (lock) {
             budget.reset();
@@ -692,8 +726,11 @@ final class TorrentSafStorage {
         return true;
     }
 
-    private static boolean selectGrantLocked(Context app, String key, Uri tree) {
+    private static boolean selectGrantLocked(
+            Context app, String key, Uri tree, java.util.function.BooleanSupplier active) {
         try {
+            var prefs = app.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE);
+            String previous = prefs.getString(key, null);
             final int readFlag = Intent.FLAG_GRANT_READ_URI_PERMISSION;
             final int writeFlag = Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
             int retained = 0;
@@ -705,6 +742,8 @@ final class TorrentSafStorage {
                 if (permission.isWritePermission())
                     retained |= writeFlag;
             }
+            if (!active.getAsBoolean())
+                return false;
             int flags = readFlag | writeFlag;
             try {
                 app.getContentResolver().takePersistableUriPermission(tree, flags);
@@ -716,23 +755,17 @@ final class TorrentSafStorage {
                 flags = readFlag;
                 app.getContentResolver().takePersistableUriPermission(tree, flags);
             }
-            boolean read = false;
-            for (android.content.UriPermission grant :
-                    app.getContentResolver().getPersistedUriPermissions()) {
-                if (!grant.getUri().equals(tree))
-                    continue;
-                read |= grant.isReadPermission();
-            }
-            if (!read) {
-                releaseUnmappedLocked(app, tree, flags & ~retained);
+            int acquired = flags & ~retained;
+            java.util.function.BooleanSupplier approved = () -> {
+                for (var grant : app.getContentResolver().getPersistedUriPermissions())
+                    if (tree.equals(grant.getUri()) && grant.isReadPermission())
+                        return active.getAsBoolean();
                 return false;
-            }
-            var prefs = app.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE);
-            String previous = prefs.getString(key, null);
-            if (!mappingAuthority.commit(key,
-                        ()
-                                -> prefs.edit().putString(key, tree.toString()).commit(),
-                        () -> invalidateMapping(key)))
+            };
+            if (!mappingAuthority.publishSelection(key, approved,
+                        () -> prefs.edit().putString(key, tree.toString()).commit(),
+                        () -> invalidateMapping(key),
+                        () -> releaseUnmappedLocked(app, tree, acquired)))
                 return false;
             if (previous != null && !previous.equals(tree.toString()))
                 releaseUnreferencedGrantLocked(prefs.getAll(), previous, key,
@@ -903,10 +936,45 @@ final class TorrentSafStorage {
         return mappingAuthority.run(() -> detachGrantLocked(app, key));
     }
 
+    /**
+     * The native lease excludes picker changes during a disk probe or
+     * removal. An unavailable or uncertain grant cannot authorize a
+     * backend switch or deletion. The broker separately checks write
+     * access for every mutation.
+     */
+    public static boolean matchesBackend(String tunnel, String hash, boolean documents) {
+        var app = context;
+        if (app == null || tunnel == null || hash == null || !hash.matches("[0-9a-fA-F]{40}"))
+            return false;
+        String key = tunnel + ":" + hash.toLowerCase(java.util.Locale.ROOT);
+        return mappingAuthority.matches(key, documents,
+                () -> app.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE)
+                                .getString(key, null),
+                uri -> {
+                    for (var grant : app.getContentResolver().getPersistedUriPermissions())
+                        if (grant.isReadPermission() && uri.equals(grant.getUri().toString()))
+                            return true;
+                    return false;
+                });
+    }
+
+    /**
+     * Called on the native disk worker while the old owner is still
+     * reserved. A missing grant requires no provider or preference write.
+     */
+    public static boolean retire(String tunnel, String hash) {
+        return matchesBackend(tunnel, hash, false) || detach(context, tunnel, hash);
+    }
+
     private static void invalidateMapping(String key) {
+        Long old;
         synchronized (lock) {
-            authorized.remove(key);
+            old = authorized.remove(key);
         }
+        // A replaced or retired tree must also revoke cached file
+        // tokens. Binder may wait, so the broker lock is released first.
+        if (old != null)
+            release(old);
     }
 
     private static boolean detachGrantLocked(Context app, String key) {
@@ -951,7 +1019,7 @@ final class TorrentSafStorage {
      * return zero, so the payload stays unavailable rather than
      * silently changing storage authority.</p>
      *
-     * @param tunnel tunnel index as a decimal string
+     * @param tunnel persistent tunnel name
      * @param hash lowercase or uppercase 40-character infohash
      */
     public static boolean configured(String tunnel, String hash) {

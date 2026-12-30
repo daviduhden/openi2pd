@@ -33,11 +33,10 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.pm.PackageInfoCompat;
 import androidx.fragment.app.Fragment;
+import androidx.lifecycle.ViewModelProvider;
 
 import java.io.File;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
 /*
@@ -49,6 +48,19 @@ import com.google.android.material.textfield.TextInputLayout;
 public class AboutFragment extends Fragment {
     private static final String DATA_DIRECTORY_NAME = "open-i2pd";
     private final UiDialogEpoch dialogs = new UiDialogEpoch();
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        refreshTrust(new ViewModelProvider(requireActivity()).get(RouterViewModel.class),
+                requireView());
+    }
+
+    @Override
+    public void onStop() {
+        dialogs.retireView();
+        super.onStop();
+    }
 
     @Override
     public void onDestroyView() {
@@ -80,40 +92,56 @@ public class AboutFragment extends Fragment {
                 isDebuggable(context) ? R.string.about_build_debug : R.string.about_build_release);
         dataDirectory.setText(dataDirectory(context));
         license.setText(R.string.about_license_summary);
-        var model = new androidx.lifecycle.ViewModelProvider(requireActivity())
-                            .get(RouterViewModel.class);
+        var model = new ViewModelProvider(requireActivity()).get(RouterViewModel.class);
+        Runnable refresh = () -> {
+            if (isResumed())
+                refreshTrust(model, view);
+            else
+                dialogs.retireView();
+        };
+        model.getServiceConnected().observe(getViewLifecycleOwner(), ignored -> refresh.run());
+        UiTransientDialogs.watchRouter(this, model, refresh);
+        view.findViewById(R.id.button_open_repository).setOnClickListener(ignored -> {
+            if (getView() == view && isResumed())
+                openUrl(getString(R.string.repository_url));
+        });
+        view.findViewById(R.id.button_open_license).setOnClickListener(ignored -> {
+            if (getView() == view && isResumed())
+                openUrl(getString(R.string.license_url));
+        });
+    }
+
+    private void refreshTrust(RouterViewModel model, View view) {
+        dialogs.retireView();
         TextView trust = view.findViewById(R.id.text_trust);
         TextView family = view.findViewById(R.id.button_family);
-        model.getServiceConnected().observe(getViewLifecycleOwner(), connected -> {
-            dialogs.retireView();
-            family.setVisibility(View.GONE);
-            trust.setText(R.string.value_unknown);
-            if (!Boolean.TRUE.equals(connected))
+        family.setVisibility(View.GONE);
+        family.setOnClickListener(null);
+        trust.setText(R.string.value_unknown);
+        if (!Boolean.TRUE.equals(model.getServiceConnected().getValue()))
+            return;
+        dialogs.openView();
+        var token = dialogs.token();
+        model.addressReview("TRUST", raw -> {
+            if (!dialogs.isCurrent(token) || !isAdded() || getView() != view)
                 return;
-            dialogs.openView();
-            var token = dialogs.token();
-            model.addressReview("TRUST", raw -> {
-                if (!dialogs.isCurrent(token) || !isAdded() || getView() != view)
-                    return;
-                bindFamily(model, family, token, TrustSummary.savedMembership(raw));
-                String member = TrustSummary.membership(raw);
-                String label = member == null ? getString(R.string.value_unknown)
-                        : member.equals("-")
-                        ? getString(R.string.about_membership_none)
-                        : getString(R.string.about_membership_verified, member);
-                trust.setText(getString(R.string.about_trust_summary, label,
-                        trustLine(R.string.about_family, raw, "family"),
-                        trustLine(R.string.about_reseed, raw, "reseed")));
-                int regions = TrustSummary.regionCount(raw);
-                if (regions > 0)
-                    trust.append("\n" + getString(R.string.about_regions) + " " + regions);
-            });
+            bindFamily(model, family, token, TrustSummary.savedMembership(raw));
+            String member = TrustSummary.membership(raw);
+            String label = member == null ? getString(R.string.value_unknown)
+                    : member.equals("-")
+                    ? getString(R.string.about_membership_none)
+                    : getString(R.string.about_membership_verified, member);
+            trust.setText(getString(R.string.about_trust_summary, label,
+                    trustLine(R.string.about_family, raw, "family"),
+                    trustLine(R.string.about_reseed, raw, "reseed")));
+            int regions = TrustSummary.regionCount(raw);
+            if (regions > 0)
+                trust.append("\n" + getString(R.string.about_regions) + " " + regions);
         });
+    }
 
-        view.findViewById(R.id.button_open_repository)
-                .setOnClickListener(ignored -> openUrl(getString(R.string.repository_url)));
-        view.findViewById(R.id.button_open_license)
-                .setOnClickListener(ignored -> openUrl(getString(R.string.license_url)));
+    private boolean maySubmit(UiDialogEpoch.Token token, TextView button) {
+        return dialogs.maySubmit(token, isResumed() && !isStateSaved(), !button.isEnabled());
     }
 
     private void bindFamily(
@@ -126,30 +154,23 @@ public class AboutFragment extends Fragment {
         button.setEnabled(true);
         button.setText(getString(R.string.about_family_next, before));
         button.setOnClickListener(v -> {
-            if (!dialogs.maySubmit(token, isAdded(), !button.isEnabled()))
+            if (!maySubmit(token, button))
                 return;
             var column = UiFactory.scrollingColumn(requireContext());
             var box = new TextInputLayout(requireContext());
             box.setHint(getString(R.string.about_family_name));
-            var field = new TextInputEditText(box.getContext());
-            field.setSingleLine(true);
-            // Keep one over-limit character so truncation cannot
-            // turn an invalid name into a different valid name.
-            field.setFilters(
-                    new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(33)});
-            field.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                    | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-            field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            var field = UiFactory.technicalField(box, 32, false);
             box.addView(field);
             column.content().addView(box);
-            var prompt = new MaterialAlertDialogBuilder(requireContext())
+            var prompt = UiFactory.dialog(requireContext())
                                  .setTitle(getString(R.string.about_family_next, before))
                                  .setView(column.scroll())
                                  .setNegativeButton(R.string.action_cancel, null)
                                  .setPositiveButton(R.string.plan_review,
                                          (source, which) -> {
-                                             if (!dialogs.maySubmit(
-                                                         token, isAdded(), !button.isEnabled()))
+                                             if (!maySubmit(token, button)
+                                                     || !(source instanceof android.app.Dialog d)
+                                                     || !d.isShowing())
                                                  return;
                                              var after = String.valueOf(field.getText());
                                              if (!TrustSummary.validLabel(after)
@@ -174,17 +195,19 @@ public class AboutFragment extends Fragment {
     private void confirmFamily(RouterViewModel model, TextView button, UiDialogEpoch.Token token,
             String before, String after) {
         var confirm =
-                new MaterialAlertDialogBuilder(requireContext())
+                UiFactory.dialog(requireContext())
                         .setTitle(R.string.plan_review)
                         .setMessage(getString(R.string.about_family_confirm, before, after))
                         .setNegativeButton(R.string.action_cancel, null)
                         .setPositiveButton(R.string.plan_save,
                                 (source, which) -> {
-                                    if (!dialogs.maySubmit(token, isAdded(), !button.isEnabled()))
+                                    if (!maySubmit(token, button)
+                                            || !(source instanceof android.app.Dialog d)
+                                            || !d.isShowing())
                                         return;
                                     button.setEnabled(false);
-                                    model.addressReview(
-                                            "ADMIN FAMILY-SAVE " + before + " " + after, result -> {
+                                    String command = "ADMIN FAMILY-SAVE " + before + " " + after;
+                                    model.addressReview(command, result -> {
                                                 if (!dialogs.isCurrent(token) || !isAdded())
                                                     return;
                                                 model.addressReview("TRUST", raw -> {
@@ -193,14 +216,14 @@ public class AboutFragment extends Fragment {
                                                     String saved =
                                                             TrustSummary.savedMembership(raw);
                                                     bindFamily(model, button, token, saved);
-                                                    boolean ok = result != null
-                                                            && result.contains("result=ok\n")
-                                                            && after.equals(saved);
-                                                    Toast.makeText(requireContext(),
-                                                                 ok ? R.string.plan_saved
-                                                                    : R.string.plan_fail,
-                                                                 Toast.LENGTH_LONG)
-                                                            .show();
+                                                    int savedStatus = after.equals(saved)
+                                                            ? R.string.plan_saved
+                                                            : R.string.admin_unknown;
+                                                    int notice = UiText.adminNotice(
+                                                            AdminReply.read(command, result),
+                                                            savedStatus, R.string.plan_fail);
+                                                    Toast.makeText(requireContext(), notice,
+                                                                 Toast.LENGTH_LONG).show();
                                                 });
                                             });
                                 })

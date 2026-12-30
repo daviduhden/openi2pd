@@ -1,0 +1,217 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright and
+license details.
+-->
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/irc_directory"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true"
+    android:importantForAutofill="noExcludeDescendants"
+    android:saveEnabled="false">
+
+    <dev.uhden.i2pd.router.MaxWidthLinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingHorizontal="@dimen/space_compact"
+        android:paddingTop="@dimen/space_compact"
+        android:paddingBottom="@dimen/screen_padding_bottom">
+
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.OpenI2Pd.HeroCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="@dimen/card_content_padding">
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/irc_phase"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:accessibilityHeading="true"
+                    android:accessibilityLiveRegion="polite"
+                    android:text="@string/irc_connecting"
+                    android:textAppearance="@style/TextAppearance.OpenI2Pd.SectionTitle"
+                    android:textColor="?attr/colorOnPrimaryContainer" />
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/irc_identity"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/margin_tiny"
+                    android:textAppearance="@style/TextAppearance.OpenI2Pd.Body"
+                    android:textColor="?attr/colorOnPrimaryContainer" />
+
+                <com.google.android.material.textview.MaterialTextView
+                    android:id="@+id/irc_policy"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/margin_small"
+                    android:textAppearance="@style/TextAppearance.OpenI2Pd.Label"
+                    android:textColor="?attr/colorOnPrimaryContainer" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <dev.uhden.i2pd.router.AdaptiveGrid
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_small">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/irc_show_chat"
+                style="@style/Widget.OpenI2Pd.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="none"
+                android:text="@string/irc_show_chat" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/irc_disconnect"
+                style="@style/Widget.OpenI2Pd.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="none"
+                android:text="@string/irc_disconnect" />
+        </dev.uhden.i2pd.router.AdaptiveGrid>
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/irc_directory_notice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_small"
+            android:accessibilityLiveRegion="polite"
+            android:textAppearance="@style/TextAppearance.OpenI2Pd.Body"
+            android:visibility="gone" />
+
+        <com.google.android.material.textview.MaterialTextView
+            style="@style/Widget.OpenI2Pd.SectionHeading"
+            android:text="@string/irc_conversations" />
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/irc_open_name"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/irc_channel" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/irc_open"
+            style="@style/Widget.OpenI2Pd.PrimaryButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_small"
+            android:ellipsize="none"
+            android:text="@string/irc_join" />
+
+        <LinearLayout
+            android:id="@+id/irc_targets"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_small"
+            android:orientation="vertical" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/irc_leave"
+            style="@style/Widget.OpenI2Pd.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_tiny"
+            android:ellipsize="none"
+            android:visibility="gone" />
+
+        <com.google.android.material.textview.MaterialTextView
+            style="@style/Widget.OpenI2Pd.SectionHeading"
+            android:text="@string/irc_commands" />
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/irc_command"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="@string/irc_command" />
+
+        <dev.uhden.i2pd.router.AdaptiveGrid
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_small">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/irc_run"
+                style="@style/Widget.OpenI2Pd.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="none"
+                android:text="@string/irc_run" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/irc_help"
+                style="@style/Widget.OpenI2Pd.TextButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="none"
+                android:text="@string/irc_help" />
+        </dev.uhden.i2pd.router.AdaptiveGrid>
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/irc_examples"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_small"
+            android:text="@string/irc_examples"
+            android:textAppearance="@style/TextAppearance.OpenI2Pd.Body"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/irc_room"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <com.google.android.material.textview.MaterialTextView
+                style="@style/Widget.OpenI2Pd.SectionHeading"
+                android:text="@string/irc_topic" />
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/irc_topic"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:textAppearance="@style/TextAppearance.OpenI2Pd.Body" />
+
+            <com.google.android.material.textview.MaterialTextView
+                android:id="@+id/irc_members_heading"
+                style="@style/Widget.OpenI2Pd.SectionHeading"
+                android:text="@string/irc_members" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/irc_refresh"
+                style="@style/Widget.OpenI2Pd.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="none"
+                android:text="@string/irc_refresh" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/irc_members"
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/list_viewport_height"
+                android:layout_marginTop="@dimen/margin_small"
+                android:scrollbars="vertical" />
+        </LinearLayout>
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/irc_features"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_medium"
+            android:textAppearance="@style/TextAppearance.OpenI2Pd.Label"
+            android:visibility="gone" />
+    </dev.uhden.i2pd.router.MaxWidthLinearLayout>
+</androidx.core.widget.NestedScrollView>

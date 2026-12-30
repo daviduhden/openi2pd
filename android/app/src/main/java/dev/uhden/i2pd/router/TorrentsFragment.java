@@ -66,7 +66,6 @@ public final class TorrentsFragment extends Fragment {
     private MaterialButton bulkStart, bulkStop, bulkReannounce, bulkRemove;
     private boolean busy;
     private int tunnel;
-    private int generation;
     private final UiDialogEpoch dialogs = new UiDialogEpoch();
     private final java.util
             .Map<androidx.appcompat.app.AlertDialog, OwnedDialogBuilder> dialogOwners =
@@ -112,6 +111,7 @@ public final class TorrentsFragment extends Fragment {
                 var selected = inbox;
                 if (!currentInbox(selected))
                     return;
+                model.clearInboxPicker();
                 Intent data = result.getData();
                 if (result.getResultCode() != android.app.Activity.RESULT_OK || data == null
                         || data.getData() == null
@@ -122,21 +122,37 @@ public final class TorrentsFragment extends Fragment {
                 }
                 readInbox(selected, data.getData().toString(), new java.util.ArrayList<>());
             });
-    private String storageTunnel = "", storageHash = "", currentTunnelName = "";
+    private String currentTunnelName = "";
     private final ActivityResultLauncher<android.net.Uri> selectPayloadTree =
             registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), uri -> {
-                if (uri == null || !ready())
+                var target = model.takePayloadPicker();
+                if (uri == null || !ready() || isHidden())
                     return;
-                final int expected = generation;
+                if (target == null || !target.inSession(tunnel, currentTunnelName)) {
+                    android.widget.Toast.makeText(requireContext(), R.string.torrent_storage_stale,
+                            android.widget.Toast.LENGTH_LONG).show();
+                    return;
+                }
+                var token = dialogs.token();
                 // The grant map commit and the provider round trip run
                 // on the service's SAF worker; the fragment only
                 // renders the typed result and ignores it after its
                 // view is gone.
-                model.selectPayloadTree(storageTunnel, storageHash, uri, saved -> {
-                    if (expected != generation || status == null || !isAdded())
+                busy = true;
+                status.setText(R.string.torrent_loading);
+                model.selectPayloadTree(target, uri, saved -> {
+                    if (!finishRequest(token) || !target.inSession(tunnel, currentTunnelName))
                         return;
-                    status.setText(saved ? R.string.torrent_storage_selected
-                                         : R.string.torrent_storage_permission_required);
+                    int message = saved ? R.string.torrent_storage_selected
+                                        : R.string.torrent_storage_permission_required;
+                    // A mapping transaction expires the review even on an
+                    // uncertain commit. Read a fresh list before another action.
+                    listCursor = listRevision = 0;
+                    marked.clear();
+                    setBulkEnabled(false);
+                    android.widget.Toast.makeText(requireContext(), message,
+                            android.widget.Toast.LENGTH_LONG).show();
+                    refresh();
                 });
             });
     // Registration is unconditional and precedes STARTED, so the
@@ -169,9 +185,9 @@ public final class TorrentsFragment extends Fragment {
             new ActivityResultContracts.CreateDocument("application/x-bittorrent"), uri -> {
                 if (uri == null || !ready())
                     return;
-                final int expected = generation;
+                var token = dialogs.token();
                 model.exportTorrent(uri, success -> {
-                    if (expected != generation || status == null || !isAdded())
+                    if (!dialogs.isCurrent(token) || !canPresent())
                         return;
                     status.setText(
                             success ? R.string.torrent_exported : R.string.torrent_export_failed);
@@ -184,8 +200,6 @@ public final class TorrentsFragment extends Fragment {
         if (state != null) {
             tunnel = state.getInt("torrent_tunnel", 0);
             importTunnel = state.getInt("torrent_import_tunnel", tunnel);
-            storageTunnel = state.getString("torrent_storage_tunnel", "");
-            storageHash = state.getString("torrent_storage_hash", "");
             currentTunnelName = state.getString("torrent_current_tunnel_name", "");
         }
     }
@@ -195,8 +209,6 @@ public final class TorrentsFragment extends Fragment {
         super.onSaveInstanceState(state);
         state.putInt("torrent_tunnel", tunnel);
         state.putInt("torrent_import_tunnel", importTunnel);
-        state.putString("torrent_storage_tunnel", storageTunnel);
-        state.putString("torrent_storage_hash", storageHash);
         state.putString("torrent_current_tunnel_name", currentTunnelName);
     }
 
@@ -238,7 +250,7 @@ public final class TorrentsFragment extends Fragment {
                 ignored -> sendBulk(TorrentControl.Bulk.STOP_ALL));
         bulkReannounce = button(content, R.string.torrent_reannounce_all,
                 ignored -> sendBulk(TorrentControl.Bulk.REANNOUNCE_ALL));
-        bulkRemove = button(content, R.string.torrent_remove, ignored -> removeAllTorrents());
+        bulkRemove = button(content, R.string.torrent_remove_all, ignored -> removeAllTorrents());
         button(content, R.string.torrent_import, ignored -> {
             if (busy)
                 return;
@@ -336,13 +348,8 @@ public final class TorrentsFragment extends Fragment {
             // another tunnel's rows.
             tunnel = Math.max(0, state.getInt("torrent_tunnel", 0));
             importTunnel = Math.max(0, state.getInt("torrent_import_tunnel", tunnel));
-            storageTunnel = safeTunnelName(state.getString("torrent_storage_tunnel"));
-            String hash = state.getString("torrent_storage_hash");
-            storageHash = hash != null && hash.matches("[0-9a-fA-F]{40}") ? hash : "";
             currentTunnelName = safeTunnelName(state.getString("torrent_current_tunnel_name"));
         } else {
-            storageTunnel = "";
-            storageHash = "";
             currentTunnelName = "";
         }
         RouterViewModel.InboxPicker picker = model.inboxPicker();
@@ -383,6 +390,12 @@ public final class TorrentsFragment extends Fragment {
     @Override
     public void onResume() {
         super.onResume();
+        reloadSelection();
+    }
+
+    private void reloadSelection() {
+        if (busy || !canPresent())
+            return;
         // Do not re-open the session picker on every rotation/return. A
         // restored selection refreshes its session; discover() is only
         // for a first entry or after the session disappeared.
@@ -395,6 +408,17 @@ public final class TorrentsFragment extends Fragment {
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle state) {
         super.onViewCreated(view, state);
+        model.getServiceConnected().observe(getViewLifecycleOwner(), connected -> {
+            if (!Boolean.TRUE.equals(connected))
+                retireReviews();
+            else if (isResumed())
+                reloadSelection();
+        });
+        UiTransientDialogs.watchRouter(this, model, () -> {
+            retireReviews();
+            if (isResumed())
+                reloadSelection();
+        });
         model.getSafCreation().observe(getViewLifecycleOwner(), creation -> {
             if (creation == null)
                 return;
@@ -414,20 +438,48 @@ public final class TorrentsFragment extends Fragment {
             model.clearTorrentImportResult();
             busy = false;
             try {
-                TorrentControl.fields(result.response());
+                TorrentControl.receipt(Integer.toString(result.tunnel()), result.response());
                 selectSession(result.tunnel());
                 refresh();
             } catch (IllegalArgumentException error) {
-                status.setText(R.string.torrent_import_failed);
+                status.setText(importError(error));
             }
         });
+    }
+
+    private static int importError(IllegalArgumentException failure) {
+        return failure instanceof TorrentControl.UserMessageException problem
+                        && problem.messageRes() == R.string.torrent_command_unknown
+                ? R.string.torrent_command_unknown
+                : R.string.torrent_import_failed;
+    }
+
+    // The activity result belongs to the retained picker. A stopped
+    // review or a late button click must never start another operation.
+    private void retireReviews() {
+        dialogs.changeSession();
+        dialogOwners.clear();
+        incomingDialogOpen = false;
+        if (inbox != null && model.inboxPicker() == null)
+            closeInbox();
+        marked.clear();
+        listCursor = listRevision = 0;
+        setBulkEnabled(false);
+    }
+
+    @Override
+    public void onStop() {
+        retireReviews();
+        super.onStop();
     }
 
     @Override
     public void onDestroyView() {
         dialogs.retireView();
-        if (!changingConfigurations())
+        if (!changingConfigurations()) {
             clearCommentState();
+            model.takePayloadPicker();
+        }
         if (scanning || !changingConfigurations())
             closeInbox();
         inboxStop = null;
@@ -437,7 +489,6 @@ public final class TorrentsFragment extends Fragment {
         listCursor = 0;
         dialogOwners.clear();
         incomingDialogOpen = false;
-        ++generation;
         busy = false;
         rows = null;
         status = null;
@@ -483,60 +534,131 @@ public final class TorrentsFragment extends Fragment {
      * deleting local data keeps its separate destructive confirmation.
      */
     private void removeAllTorrents() {
-        if (busy || status == null || !marked.isEmpty() || !listFilter.isEmpty())
+        if (!ready() || listRevision <= 0 || listCursor == 0 || !marked.isEmpty()
+                || !listFilter.isEmpty() || currentTunnelName.isEmpty())
             return;
-        String session =
-                currentTunnelName.isEmpty() ? getString(R.string.torrent_title) : currentTunnelName;
+        var owner = new TorrentControl.ListOwner(tunnel, listRevision);
+        String session = currentTunnelName;
         String[] options = {
                 getString(R.string.torrent_remove), getString(R.string.torrent_remove_files)};
         dialogBuilder()
-                .setTitle(R.string.torrent_remove)
-                .setItems(options, (dialog, choice) -> confirmRemoveAll(choice == 0, session))
+                .setTitle(R.string.torrent_remove_all)
+                .setItems(options, (dialog, choice) -> confirmRemoveAll(owner, choice == 0, session))
                 .show();
     }
 
-    private void confirmRemoveAll(boolean keepData, String session) {
-        int message =
-                keepData ? R.string.torrent_remove_confirm : R.string.torrent_remove_files_confirm;
-        TorrentControl.Bulk bulk =
-                keepData ? TorrentControl.Bulk.REMOVE_ALL : TorrentControl.Bulk.REMOVE_ALL_FILES;
+    private boolean ownsList(TorrentControl.ListOwner owner) {
+        if (!ready())
+            return false;
+        if (listCursor != 0 && owner.current(tunnel, listRevision))
+            return true;
+        status.setText(R.string.torrent_removal_stale);
+        return false;
+    }
+
+    private void confirmRemoveAll(TorrentControl.ListOwner owner, boolean keepData, String session) {
+        if (!ownsList(owner))
+            return;
+        int message = keepData ? R.string.torrent_remove_all_confirm
+                               : R.string.torrent_remove_all_files_confirm;
         dialogBuilder()
-                .setTitle(R.string.torrent_remove)
-                .setMessage(keepData ? getString(message) : getString(message, session))
+                .setTitle(R.string.torrent_remove_all)
+                .setMessage(getString(message, session))
                 .setNegativeButton(R.string.action_cancel, null)
                 .setPositiveButton(
-                        keepData ? R.string.torrent_remove : R.string.torrent_remove_files,
-                        (confirmation, which) -> sendBulk(bulk))
+                        keepData ? R.string.torrent_remove_all : R.string.torrent_remove_files,
+                        (confirmation, which) -> {
+                            if (ownsList(owner) && session.equals(currentTunnelName)
+                                    && marked.isEmpty() && listFilter.isEmpty())
+                                request(owner.removeAll(!keepData), fields -> {
+                                    owner.requireRemoval(fields, null);
+                                    refresh();
+                                });
+                        })
                 .show();
+    }
+
+    private void confirmRemoval(TorrentControl.ListOwner owner, TorrentRow row, boolean files) {
+        if (!ownsList(owner))
+            return;
+        int label = files ? R.string.torrent_remove_files : R.string.torrent_remove;
+        dialogBuilder()
+                .setTitle(row.name())
+                .setMessage(files ? getString(R.string.torrent_remove_files_confirm, row.name())
+                                  : getString(R.string.torrent_remove_confirm))
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(label, (confirmation, which) -> {
+                    if (!ownsList(owner))
+                        return;
+                    request(owner.remove(row.id(), files), fields -> {
+                        // Admission precedes disk cleanup. Retirement of the
+                        // original tree belongs to the disk job, even if this
+                        // Fragment is destroyed before the reply arrives.
+                        owner.requireRemoval(fields, row.id());
+                        refresh();
+                    });
+                })
+                .show();
+    }
+
+    private boolean canPresent() {
+        return status != null && !isHidden() && UiFactory.canPresent(this);
+    }
+
+    // A reply after stop may release its own view's slot. It cannot
+    // reopen a confirmation or submit a follow-up command. Resume may
+    // already have skipped its refresh while the slot was occupied.
+    private boolean finishRequest(UiDialogEpoch.Token token) {
+        if (!dialogs.sameView(token))
+            return false;
+        busy = false;
+        if (dialogs.isCurrent(token) && canPresent())
+            return true;
+        if (isResumed())
+            reloadSelection();
+        return false;
     }
 
     private void request(String command, Consumer<Map<String, String>> done) {
-        if (busy || status == null)
+        if (busy || !canPresent())
             return;
         busy = true;
         status.setText(R.string.torrent_loading);
-        int expected = generation;
+        var token = dialogs.token();
         boolean batch = command.startsWith("TORRENT-BATCH ");
+        boolean removal = command.startsWith("TORRENT-REMOVE ")
+                || command.startsWith("TORRENT-REMOVE-ALL ");
         model.torrentCommand("I2PDTUI/1 " + command, response -> {
-            if (expected != generation || status == null || !isAdded())
+            if (!finishRequest(token))
                 return;
-            busy = false;
             try {
-                Map<String, String> fields = TorrentControl.fields(response);
+                Map<String, String> fields = TorrentControl.reply(command, response);
                 status.setText("");
                 done.accept(fields);
                 deliverIncomingTorrent();
             } catch (IllegalArgumentException error) {
                 if (error instanceof TorrentControl.UserMessageException rejected
                         && rejected.messageRes() == R.string.torrent_page_stale) {
-                    if (batch)
-                        marked.clear();
+                    marked.clear();
+                    listRevision = listCursor = 0;
+                    setBulkEnabled(false);
+                    int reason = removal ? R.string.torrent_removal_stale
+                            : batch ? R.string.torrent_batch_stale : R.string.torrent_page_stale;
+                    if (!isHidden())
+                        android.widget.Toast.makeText(requireContext(), reason,
+                                android.widget.Toast.LENGTH_LONG).show();
                     refresh();
-                    status.setText(
-                            batch ? R.string.torrent_batch_stale : R.string.torrent_page_stale);
                     return;
                 }
-                status.setText(getString(R.string.torrent_error, errorText(error)));
+                // A snapshot parser may include an invalid field value
+                // in its exception. Never render that text verbatim.
+                int notice = error instanceof TorrentControl.UserMessageException problem
+                        ? problem.messageRes() : UiText.torrentFailure(error.getMessage());
+                if (notice == R.string.torrent_command_unknown
+                        || notice == R.string.torrent_operation_failed_generic)
+                    status.setText(notice);
+                else
+                    status.setText(getString(R.string.torrent_error, getString(notice)));
                 deliverIncomingTorrent();
             }
         });
@@ -614,7 +736,7 @@ public final class TorrentsFragment extends Fragment {
      * engine never received.
      */
     private boolean ready() {
-        if (status == null || !isAdded() || !dialogs.isCurrent(dialogs.token()))
+        if (!canPresent() || !dialogs.isCurrent(dialogs.token()))
             return false;
         if (!busy)
             return true;
@@ -640,7 +762,8 @@ public final class TorrentsFragment extends Fragment {
         dialog.setOnDismissListener(ignored -> {
             dialogOwners.remove(dialog);
             dialogs.dismissed(registration);
-            owner.dispatchDismissed();
+            if (dialogs.isCurrent(owner.viewToken))
+                owner.dispatchDismissed();
         });
         try {
             dialog.show();
@@ -687,12 +810,13 @@ public final class TorrentsFragment extends Fragment {
         }
 
         boolean current() {
-            return dialogs.isCurrent(viewToken) && status != null && isAdded()
+            return dialogs.isCurrent(viewToken) && canPresent()
                     && selectedTunnel == tunnel && selectedName.equals(currentTunnelName);
         }
 
         boolean ready() {
-            return current() && (created == null || dialogOwners.get(created) == this)
+            return current()
+                    && (created == null || (created.isShowing() && dialogOwners.get(created) == this))
                     && TorrentsFragment.this.ready();
         }
 
@@ -737,6 +861,7 @@ public final class TorrentsFragment extends Fragment {
         @Override
         public androidx.appcompat.app.AlertDialog create() {
             var dialog = super.create();
+            UiAppearance.protect(dialog);
             created = dialog;
             return dialog;
         }
@@ -817,8 +942,8 @@ public final class TorrentsFragment extends Fragment {
 
     private boolean currentInbox(InboxSelection selected) {
         return selected != null && selected == inbox && selected.tunnel() == tunnel
-                && selected.name().equals(currentTunnelName) && dialogs.isCurrent(selected.view())
-                && status != null && isAdded();
+                && selected.name().equals(currentTunnelName) && dialogs.sameView(selected.view())
+                && canPresent();
     }
 
     private void closeInbox() {
@@ -870,13 +995,13 @@ public final class TorrentsFragment extends Fragment {
                                 + UiFormat.bytes(requireContext(), Math.abs(item.payload())));
                     }
                 } else {
-                    TorrentControl.fields(response);
+                    TorrentControl.receipt(Integer.toString(selected.tunnel()), response);
                     labels.set(Integer.parseInt(action), "");
                 }
                 showInbox(selected, labels);
             } catch (IllegalArgumentException failure) {
                 closeInbox();
-                status.setText(R.string.torrent_import_failed);
+                status.setText(importError(failure));
             }
         });
     }
@@ -1292,7 +1417,8 @@ public final class TorrentsFragment extends Fragment {
                 UiFactory.applyRowSemantics(button,
                         row.accessibilityLabel(badge, stateLabel, progress,
                                 UiText.diagnostic(requireContext(), row.error())));
-                button.setOnClickListener(view -> actions(row));
+                var owner = new TorrentControl.ListOwner(query.tunnel(), page.revision());
+                button.setOnClickListener(view -> actions(owner, row));
                 rows.addView(button);
                 var mark =
                         new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
@@ -1434,53 +1560,75 @@ public final class TorrentsFragment extends Fragment {
         }
     }
 
-    private void actions(TorrentRow selection) {
+    /* Keep a label and its action together when private rows omit sharing.
+     * The two destructive choices remain last in both menus. */
+    enum RowAction {
+        DETAILS(R.string.torrent_details),
+        PAUSE(R.string.torrent_pause),
+        RESUME(R.string.torrent_resume),
+        START(R.string.action_start),
+        STOP(R.string.action_stop),
+        REANNOUNCE(R.string.torrent_reannounce),
+        SHARE(R.string.torrent_share),
+        FILES(R.string.torrent_priorities),
+        RECHECK(R.string.torrent_recheck),
+        PAYLOAD(R.string.torrent_payload_action),
+        POLICY(R.string.torrent_policy),
+        TRACKERS(R.string.torrent_trackers),
+        PEERS(R.string.torrent_peers),
+        WEB(R.string.torrent_web),
+        COMMENTS(R.string.torrent_comments),
+        METADATA(R.string.torrent_meta),
+        REMOVE(R.string.torrent_remove),
+        REMOVE_FILES(R.string.torrent_remove_files);
+
+        final int label;
+
+        RowAction(int label) {
+            this.label = label;
+        }
+
+        static java.util.List<RowAction> menu(boolean shareable) {
+            var choices = new java.util.ArrayList<>(java.util.Arrays.asList(values()));
+            if (!shareable)
+                choices.remove(SHARE);
+            return java.util.Collections.unmodifiableList(choices);
+        }
+    }
+
+    private void actions(TorrentControl.ListOwner owner, TorrentRow selection) {
+        if (!ownsList(owner))
+            return;
         String id = selection.id();
         String magnet = selection.magnet();
         String name = selection.name();
         String hash = selection.hash();
-        String[] labels = {getString(R.string.torrent_details), getString(R.string.torrent_pause),
-                getString(R.string.torrent_resume), getString(R.string.torrent_share),
-                getString(R.string.torrent_remove), getString(R.string.torrent_trackers),
-                getString(R.string.torrent_comments), getString(R.string.torrent_priorities),
-                getString(R.string.torrent_recheck), getString(R.string.torrent_payload_action),
-                getString(R.string.torrent_meta), getString(R.string.torrent_remove_files),
-                getString(R.string.action_start), getString(R.string.action_stop),
-                getString(R.string.torrent_peers), getString(R.string.torrent_policy),
-                getString(R.string.torrent_web)};
-        final boolean shareable = TorrentControl.minimalMagnet(selection);
-        var actions = new java.util.ArrayList<>(java.util.Arrays.asList(labels));
-        if (!shareable)
-            actions.remove(3);
+        var choices = RowAction.menu(TorrentControl.minimalMagnet(selection));
+        String[] labels = new String[choices.size()];
+        for (int i = 0; i < labels.length; ++i)
+            labels[i] = getString(choices.get(i).label);
         dialogBuilder()
                 .setTitle(selection.name())
-                .setItems(actions.toArray(new String[0]),
+                .setItems(labels,
                         (dialog, position) -> {
-                            int action = !shareable && position >= 3 ? position + 1 : position;
-                            switch (action) {
-                            case 0 ->
+                            if (!ownsList(owner))
+                                return;
+                            switch (choices.get(position)) {
+                            case DETAILS ->
                                 request("TORRENT-DETAIL " + tunnel + " " + id, this::showFields);
-                            case 1 ->
+                            case PAUSE ->
                                 request("TORRENT-PAUSE " + tunnel + " " + id, ignored -> refresh());
-                            case 2 ->
+                            case RESUME ->
                                 request("TORRENT-RESUME " + tunnel + " " + id,
                                         ignored -> refresh());
-                            case 3 -> sharePreview(selection, magnet, true);
-                            case 4 ->
-                                dialogBuilder()
-                                        .setMessage(R.string.torrent_remove_confirm)
-                                        .setNegativeButton(R.string.action_cancel, null)
-                                        .setPositiveButton(R.string.torrent_remove,
-                                                (confirmation, which)
-                                                        -> request("TORRENT-REMOVE " + tunnel + " "
-                                                                        + id,
-                                                                ignored -> {
-                                                                    detachStorage(hash);
-                                                                    refresh();
-                                                                }))
-                                        .show();
-                            case 5 -> detailPage(id, hash, TorrentControl.Section.TRACKERS, 0, 0);
-                            case 6 -> {
+                            case START -> single(id, TorrentControl.Action.START);
+                            case STOP -> single(id, TorrentControl.Action.STOP);
+                            case REANNOUNCE -> single(id, TorrentControl.Action.REANNOUNCE);
+                            case SHARE -> sharePreview(selection, magnet, true);
+                            case REMOVE -> confirmRemoval(owner, selection, false);
+                            case TRACKERS ->
+                                detailPage(id, hash, TorrentControl.Section.TRACKERS, 0, 0);
+                            case COMMENTS -> {
                                 try {
                                     int start = commentStartOffset(tunnel, id, hash);
                                     request(TorrentControl.commentPage(
@@ -1492,11 +1640,11 @@ public final class TorrentsFragment extends Fragment {
                                                 R.string.torrent_error, errorText(error)));
                                 }
                             }
-                            case 7 -> {
+                            case FILES -> {
                                 markedFiles.clear();
                                 detailPage(id, hash, TorrentControl.Section.FILES, 0, 0);
                             }
-                            case 8 -> {
+                            case RECHECK -> {
                                 try {
                                     request(TorrentControl.recheck(tunnel, id),
                                             ignored -> refresh());
@@ -1505,48 +1653,12 @@ public final class TorrentsFragment extends Fragment {
                                             getString(R.string.torrent_error, errorText(error)));
                                 }
                             }
-                            case 9 ->
-                                request("TORRENT-DETAIL " + tunnel + " " + id, fields -> {
-                                    String selectedTunnel = currentTunnelName;
-                                    String selectedHash = fields.getOrDefault("detail.hash", "");
-                                    if (selectedTunnel.isEmpty()
-                                            || !selectedHash.matches("[0-9a-fA-F]{40}"))
-                                        return;
-                                    storageTunnel = selectedTunnel;
-                                    storageHash = selectedHash;
-                                    showPayloadDialog(selectedTunnel, selectedHash, generation);
-                                });
-                            case 10 -> editMetadata(id);
-                            case 11 ->
-                                dialogBuilder()
-                                        .setMessage(getString(
-                                                R.string.torrent_remove_files_confirm, name))
-                                        .setNegativeButton(R.string.action_cancel, null)
-                                        .setPositiveButton(R.string.torrent_remove_files,
-                                                (confirmation, which) -> {
-                                                    try {
-                                                        request(TorrentControl.remove(
-                                                                        tunnel, id, true),
-                                                                ignored -> refresh());
-                                                    } catch (IllegalArgumentException error) {
-                                                        status.setText(
-                                                                getString(R.string.torrent_error,
-                                                                        errorText(error)));
-                                                    }
-                                                })
-                                        .show();
-                            // 12/13: explicit single-torrent lifecycle
-                            // verbs. They are typed
-                            // TORRENT-START/TORRENT-STOP commands built
-                            // by TorrentControl.single(); pause/resume
-                            // above remain the state toggle.
-                            case 12 -> single(id, TorrentControl.Action.START);
-                            case 13 -> single(id, TorrentControl.Action.STOP);
-                            case 14 -> detailPage(id, hash, TorrentControl.Section.PEERS, 0, 0);
-                            case 15 -> transferPolicy(id, hash, name);
-                            case 16 -> detailPage(id, hash, TorrentControl.Section.WEB, 0, 0);
-                            default -> {
-                            }
+                            case PAYLOAD -> choosePayload(owner, selection);
+                            case METADATA -> editMetadata(id);
+                            case REMOVE_FILES -> confirmRemoval(owner, selection, true);
+                            case PEERS -> detailPage(id, hash, TorrentControl.Section.PEERS, 0, 0);
+                            case POLICY -> transferPolicy(id, hash, name);
+                            case WEB -> detailPage(id, hash, TorrentControl.Section.WEB, 0, 0);
                             }
                         })
                 .show();
@@ -1561,34 +1673,61 @@ public final class TorrentsFragment extends Fragment {
         }
     }
 
-    /*
-     * Show the payload-storage dialog for one torrent.
-     *
-     * <p>The persisted grant map and the live URI permissions are read
-     * on the service's SAF worker, so this screen never performs that
-     * system call on the main thread. The callback captures {@link
-     * #generation} and is dropped once the view is gone.</p>
-     *
-     * @param selectedTunnel tunnel name the dialog will grant against
-     * @param hash           40-character torrent infohash
-     * @param expected       view generation captured by the caller
-     */
-    private void showPayloadDialog(String selectedTunnel, String hash, int expected) {
-        model.readTorrentStorageStatus(selectedTunnel, hash, storageStatus -> {
-            if (expected != generation || status == null || !isAdded())
+    /** Match the row before consulting its persisted SAF grant on the service worker. */
+    private void choosePayload(TorrentControl.ListOwner list, TorrentRow row) {
+        if (!TorrentControl.PayloadTarget.valid(tunnel, currentTunnelName, row.id(), row.hash())) {
+            status.setText(R.string.torrent_storage_stale);
+            return;
+        }
+        var target = new TorrentControl.PayloadTarget(
+                tunnel, currentTunnelName, row.id(), row.hash(), list.revision());
+        var owner = dialogBuilder();
+        request(target.detailRequest(), fields -> {
+            if (!owner.ready())
                 return;
+            if (!target.matches(fields)) {
+                status.setText(R.string.torrent_storage_stale);
+                return;
+            }
+            showPayloadDialog(owner, target, row.name(), TorrentControl.PayloadTarget.paused(fields));
+        });
+    }
+
+    private void showPayloadDialog(OwnedDialogBuilder owner, TorrentControl.PayloadTarget target,
+            String title, boolean paused) {
+        busy = true;
+        status.setText(R.string.torrent_loading);
+        model.readTorrentStorageStatus(target.name(), target.hash(), storageStatus -> {
+            if (!finishRequest(owner.viewToken) || !owner.ready())
+                return;
+            status.setText("");
             // An unavailable service owner answers with an empty
             // diagnostic; render the shared "unknown" value instead of
             // an empty line inside the explanation. Storage status is a
             // closed token so locale catalogs never see provider text.
             String text = getString(storageStatusResource(storageStatus));
-            dialogBuilder()
-                    .setMessage(getString(R.string.torrent_payload_message, text))
-                    .setNegativeButton(R.string.action_cancel, null)
-                    .setPositiveButton(R.string.torrent_select_directory,
-                            (confirmation, which) -> selectPayloadTree.launch(null))
-                    .show();
+            owner.setTitle(title)
+                    .setMessage(paused ? getString(R.string.torrent_payload_message, text)
+                                       : text + "\n\n" + getString(R.string.torrent_storage_pause))
+                    .setNegativeButton(R.string.action_cancel, null);
+            if (paused)
+                owner.setPositiveButton(R.string.torrent_select_directory,
+                        (confirmation, which) -> launchPayloadPicker(target));
+            owner.show();
         });
+    }
+
+    private void launchPayloadPicker(TorrentControl.PayloadTarget target) {
+        if (!model.beginPayloadPicker(target)) {
+            status.setText(R.string.torrent_busy);
+            return;
+        }
+        try {
+            selectPayloadTree.launch(null);
+        } catch (RuntimeException unavailable) {
+            model.takePayloadPicker();
+            status.setText(R.string.torrent_storage_permission_required);
+        }
     }
 
     static int storageStatusResource(String token) {
@@ -3624,9 +3763,8 @@ public final class TorrentsFragment extends Fragment {
     }
 
     /*
-     * A validation failure that names a resource is already localized.
-     * Known diagnostics resolve resources, while unknown wire text
-     * retains its English fallback.
+     * The decoder maps wire failures to resource IDs. Only local
+     * validation messages use the English text fallback.
      *
      * <p>User names and data never enter this mapper.</p>
      */
@@ -3646,18 +3784,4 @@ public final class TorrentsFragment extends Fragment {
         return value;
     }
 
-    private void detachStorage(String hash) {
-        if (hash == null || !hash.matches("[0-9a-fA-F]{40}") || currentTunnelName.isEmpty())
-            return;
-        // The torrent is already gone; a failed grant release is
-        // reported but never resurrects the row. The operation is off
-        // the main thread.
-        final int expected = generation;
-        model.detachPayload(currentTunnelName, hash, released -> {
-            if (expected != generation || status == null || !isAdded())
-                return;
-            status.setText(released ? R.string.torrent_storage_detached
-                                    : R.string.torrent_storage_detach_failed);
-        });
-    }
 }

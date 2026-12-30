@@ -14,6 +14,8 @@ Defines native Android application resources.
     <dimen name="margin_small">8dp</dimen>
     <dimen name="margin_medium">16dp</dimen>
     <dimen name="margin_large">32dp</dimen>
+    <dimen name="space_compact">12dp</dimen>
+    <dimen name="section_spacing">24dp</dimen>
 
     <dimen name="screen_padding">16dp</dimen>
     <dimen name="screen_padding_bottom">24dp</dimen>
@@ -22,7 +24,10 @@ Defines native Android application resources.
     <dimen name="metric_min_height">76dp</dimen>
     <dimen name="chart_height">220dp</dimen>
     <dimen name="log_row_padding">12dp</dimen>
+    <dimen name="list_viewport_height">240dp</dimen>
     <dimen name="touch_target">48dp</dimen>
+    <dimen name="action_min_height">56dp</dimen>
+    <dimen name="focus_stroke">2dp</dimen>
     <dimen name="card_content_padding">16dp</dimen>
     <dimen name="about_logo_size">96dp</dimen>
     <dimen name="about_logo_padding">12dp</dimen>

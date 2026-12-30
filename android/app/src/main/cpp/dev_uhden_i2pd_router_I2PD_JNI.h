@@ -30,6 +30,10 @@ extern "C"
 #endif
 
 	JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_installSafStorageBridge (JNIEnv *, jclass, jclass) noexcept;
+	JNIEXPORT jlong JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_beginSafMappingChange (JNIEnv *, jclass) noexcept;
+	JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_prepareSafMappingChange (JNIEnv *, jclass, jlong,
+		jint, jint, jlong) noexcept;
+	JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_endSafMappingChange (JNIEnv *, jclass, jlong) noexcept;
 	JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_restrictSafStorageProcess (JNIEnv *, jclass) noexcept;
 
 	JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_claimProcessRole (JNIEnv *, jclass, jint) noexcept;

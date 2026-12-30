@@ -52,6 +52,7 @@ public class RouterViewModel extends AndroidViewModel {
             boolean dialogOpen, boolean draftOpen, boolean pending, String draftOwner,
             String draftText, int draftRating) {}
     private InboxPicker inboxPicker;
+    private TorrentControl.PayloadTarget payloadPicker;
     private HostsPicker hostsPicker;
     private CommentUi commentUi;
     private TorrentIntent.Incoming incomingTorrent;
@@ -82,6 +83,21 @@ public class RouterViewModel extends AndroidViewModel {
 
     void clearInboxPicker() {
         inboxPicker = null;
+    }
+
+    /* A rotation keeps the outstanding request. A process restart
+     * cannot restore permission to submit it from saved UI state. */
+    boolean beginPayloadPicker(TorrentControl.PayloadTarget target) {
+        if (target == null || payloadPicker != null)
+            return false;
+        payloadPicker = target;
+        return true;
+    }
+
+    TorrentControl.PayloadTarget takePayloadPicker() {
+        var target = payloadPicker;
+        payloadPicker = null;
+        return target;
     }
 
     HostsPicker hostsPicker() {
@@ -262,9 +278,9 @@ public class RouterViewModel extends AndroidViewModel {
     /*
      * Persist or release a SAF payload grant away from the UI thread.
      */
-    public void selectPayloadTree(String tunnel, String hash, android.net.Uri tree,
+    public void selectPayloadTree(TorrentControl.PayloadTarget target, android.net.Uri tree,
             java.util.function.Consumer<Boolean> callback) {
-        repository.selectPayloadTree(tunnel, hash, tree, callback);
+        repository.selectPayloadTree(target, tree, callback);
     }
 
     /*

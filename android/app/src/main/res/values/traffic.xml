@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: responsive traffic panels and controls.
+-->
+<resources>
+    <dimen name="traffic_pane_min_width">304dp</dimen>
+
+    <style name="Widget.OpenI2Pd.TrafficRange" parent="Widget.OpenI2Pd.FilterChip">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:saveEnabled">false</item>
+        <item name="android:checkable">true</item>
+        <item name="chipMinTouchTargetSize">@dimen/touch_target</item>
+    </style>
+
+    <style name="Widget.OpenI2Pd.TrafficSummary" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">@dimen/margin_small</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:saveEnabled">false</item>
+        <item name="android:textAppearance">@style/TextAppearance.OpenI2Pd.Body</item>
+        <item name="android:visibility">gone</item>
+    </style>
+</resources>

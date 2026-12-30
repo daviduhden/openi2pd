@@ -62,6 +62,12 @@ public final class RouterComponentAuthorityTest {
                 manager.getServiceInfo(new ComponentName(context, Su3VerifierService.class), 0);
         assertFalse("SU3 verifier must remain non-exported", verifier.exported);
 
+        ServiceInfo irc = manager.getServiceInfo(new ComponentName(context, IrcSessionService.class),
+                PackageManager.MATCH_DISABLED_COMPONENTS);
+        assertFalse("IRC session must remain non-exported", irc.exported);
+        assertEquals(BuildConfig.WITH_IRC, irc.enabled);
+        assertEquals(packageName + ":irc_session", irc.processName);
+
         ServiceInfo tile =
                 manager.getServiceInfo(new ComponentName(context, I2PdQSTileService.class), 0);
         assertTrue("the system needs the permission-protected tile", tile.exported);

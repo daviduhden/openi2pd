@@ -12,6 +12,7 @@
 package dev.uhden.i2pd.router;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -32,6 +33,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.color.MaterialColors;
+import com.google.android.material.navigation.NavigationBarView;
+import com.google.android.material.textfield.TextInputLayout;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -82,12 +85,32 @@ public final class UiContractTest {
         assertNotNull(view.findViewById(R.id.stat_download_now));
         assertNotNull(view.findViewById(R.id.stat_upload_now));
         assertNotNull(view.findViewById(R.id.stat_chart_peak));
+        assertNotNull(view.findViewById(R.id.chart_legend));
+        TextView interval = view.findViewById(R.id.rate_period);
+        assertEquals(view.getContext().getString(R.string.statistics_change_period),
+                interval.getText().toString());
         MaterialButton refresh = view.findViewById(R.id.netdb_refresh);
         assertEquals(
                 view.getContext().getString(R.string.netdb_refresh), refresh.getText().toString());
         TextView counts = view.findViewById(R.id.netdb_counts);
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, counts.getAccessibilityLiveRegion());
         assertTrue(!counts.isSaveEnabled());
+    }
+
+    @Test
+    @UiThreadTest
+    public void missingSamplesDoNotBecomeMeasuredZeros() {
+        var chart = new TrafficChartView(themed());
+        chart.showPage(new long[] {-1, -1}, new long[] {-1, -1});
+        assertEquals(2, chart.getSampleCount());
+        assertEquals(-1L, chart.getPeakBytesPerSecond());
+        chart.showPage(new long[] {-1, 0}, new long[] {-1, -1});
+        assertEquals(0L, chart.getPeakBytesPerSecond());
+        chart.showPage(new long[] {1, -1, 2}, new long[] {0, 3, 0});
+        assertEquals(3L, chart.getPeakBytesPerSecond());
+        chart.clear();
+        assertEquals(0, chart.getSampleCount());
+        assertEquals(-1L, chart.getPeakBytesPerSecond());
     }
 
     @Test
@@ -131,12 +154,36 @@ public final class UiContractTest {
     @Test
     @UiThreadTest
     public void wideLayoutUsesNavigationRail() {
-        View wide = inflateWide(R.layout.activity_main, 800, 600);
-        assertNotNull(wide.findViewById(R.id.nav_rail));
-        assertNull(wide.findViewById(R.id.nav_bottom));
-        View compact = inflate(R.layout.activity_main);
-        assertNotNull(compact.findViewById(R.id.nav_bottom));
+        for (View wide : new View[] {inflateSized(R.layout.activity_main, 800, 1000),
+                     inflateSized(R.layout.activity_main, 540, 300)}) {
+            assertNavigation(wide, R.id.nav_rail);
+            assertNull(wide.findViewById(R.id.nav_bottom));
+        }
+        View compact = inflateSized(R.layout.activity_main, 360, 800);
+        assertNavigation(compact, R.id.nav_bottom);
         assertNull(compact.findViewById(R.id.nav_rail));
+    }
+
+    private static void assertNavigation(View root, int barId) {
+        NavigationBarView bar = root.findViewById(barId);
+        assertNotNull(bar);
+        int[] primary = {R.id.nav_home, R.id.nav_network, R.id.nav_tunnels, R.id.nav_torrents,
+                R.id.nav_more};
+        assertEquals(primary.length, bar.getMenu().size());
+        for (int i = 0; i < primary.length; ++i) {
+            var item = bar.getMenu().getItem(i);
+            assertEquals(primary[i], item.getItemId());
+            assertTrue(item.getTitle().length() > 0);
+            assertNotNull(item.getIcon());
+        }
+        View list = root.findViewById(R.id.more_list);
+        for (int id : new int[] {R.id.nav_stats, R.id.nav_logs, R.id.nav_address_book, R.id.nav_mail,
+                     R.id.nav_settings, R.id.nav_admin, R.id.nav_about}) {
+            MaterialButton tool = list.findViewById(id);
+            assertNotNull(tool);
+            assertTrue(tool.getText().length() > 0);
+            assertTrue(tool.isFocusable());
+        }
     }
 
     @Test
@@ -155,8 +202,13 @@ public final class UiContractTest {
         int width = Math.round(360 * context.getResources().getDisplayMetrics().density);
         dashboard.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        dashboard.layout(0, 0, width, dashboard.getMeasuredHeight());
+        AdaptiveGrid cards = dashboard.findViewById(R.id.dashboard_metrics);
+        assertTrue(cards.getChildAt(1).getTop() >= cards.getChildAt(0).getBottom());
 
-        for (int id : new int[] {R.id.button_dashboard_logs, R.id.button_dashboard_settings,
+        for (int id : new int[] {R.id.button_start, R.id.button_dashboard_logs,
+                     R.id.button_dashboard_settings, R.id.button_dashboard_torrents,
+                     R.id.button_dashboard_statistics, R.id.button_dashboard_network,
                      R.id.button_dashboard_reseed}) {
             View action = dashboard.findViewById(id);
             assertNotNull(action);
@@ -164,14 +216,45 @@ public final class UiContractTest {
             assertTrue(action.isFocusable());
             assertTrue(action.getMeasuredHeight() >= target);
             assertTrue(action.getMeasuredWidth() >= target);
+            assertTrue(action.getMeasuredWidth() <= width);
         }
+    }
+
+    @Test
+    @UiThreadTest
+    public void adaptiveCardsWrapHiddenItemsAndKeepLogicalOrder() {
+        Context context = themed();
+        var grid = new AdaptiveGrid(context, null);
+        for (int i = 0; i < 4; ++i)
+            grid.addView(UiFactory.button(context));
+        int width = Math.round(1200 * context.getResources().getDisplayMetrics().density);
+        for (int direction : new int[] {View.LAYOUT_DIRECTION_LTR, View.LAYOUT_DIRECTION_RTL}) {
+            grid.setLayoutDirection(direction);
+            grid.getChildAt(1).setVisibility(View.VISIBLE);
+            layoutGrid(grid, width);
+            assertEquals(grid.getChildAt(0).getTop(), grid.getChildAt(2).getTop());
+            assertTrue(grid.getChildAt(3).getTop() > grid.getChildAt(2).getBottom());
+            assertEquals(width, grid.getChildAt(3).getWidth());
+            grid.getChildAt(1).setVisibility(View.GONE);
+            layoutGrid(grid, width);
+            assertEquals(grid.getChildAt(0).getTop(), grid.getChildAt(3).getTop());
+            assertTrue(direction == View.LAYOUT_DIRECTION_RTL
+                            ? grid.getChildAt(0).getLeft() > grid.getChildAt(3).getLeft()
+                            : grid.getChildAt(0).getLeft() < grid.getChildAt(3).getLeft());
+        }
+    }
+
+    private static void layoutGrid(AdaptiveGrid grid, int width) {
+        grid.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        grid.layout(0, 0, width, grid.getMeasuredHeight());
     }
 
     @Test
     @UiThreadTest
     public void wideNavigationRailFollowsLayoutDirection() {
         for (int direction : new int[] {View.LAYOUT_DIRECTION_LTR, View.LAYOUT_DIRECTION_RTL}) {
-            View root = inflateWide(R.layout.activity_main, 800, 600);
+            View root = inflateSized(R.layout.activity_main, 800, 600);
             root.setLayoutDirection(direction);
             float density = root.getResources().getDisplayMetrics().density;
             int width = Math.round(800 * density);
@@ -181,7 +264,7 @@ public final class UiContractTest {
             root.layout(0, 0, width, height);
 
             View rail = root.findViewById(R.id.nav_rail);
-            View content = root.findViewById(R.id.fragment_container);
+            View content = root.findViewById(R.id.navigation_content);
             assertNotNull(rail);
             assertNotNull(content);
             assertTrue(rail.getWidth() > 0);
@@ -216,6 +299,7 @@ public final class UiContractTest {
                         new Configuration(context.getResources().getConfiguration());
                 configuration.screenWidthDp = width;
                 configuration.smallestScreenWidthDp = width;
+                configuration.orientation = Configuration.ORIENTATION_PORTRAIT;
                 Context sized = new android.view.ContextThemeWrapper(
                         context.createConfigurationContext(configuration), R.style.Theme_OpenI2Pd);
                 View root = LayoutInflater.from(sized).inflate(R.layout.activity_main, null, false);
@@ -226,15 +310,38 @@ public final class UiContractTest {
 
     @Test
     @UiThreadTest
+    public void administrativeFieldsRejectOverlongAndMixedPastesWithoutSavingThem() {
+        var box = new TextInputLayout(themed());
+        var field = UiFactory.technicalField(box, 3, true);
+        box.addView(field);
+        assertFalse(field.isSaveEnabled());
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS,
+                box.getImportantForAutofill());
+        assertEquals(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS,
+                field.getImportantForAutofill());
+        for (String paste : new String[] {"1000", "1a0", "100  x", "100\uD83D\uDD12"}) {
+            field.setText(paste);
+            String text = UiFactory.trimmed(String.valueOf(field.getText()), 3);
+            assertEquals(-1, RuntimeAdminPolicy.parseShareRatio(text));
+        }
+        field.setText("100");
+        assertEquals(100, RuntimeAdminPolicy.parseShareRatio(String.valueOf(field.getText())));
+        assertEquals("a", UiFactory.trimmed(" a ", 3));
+    }
+
+    @Test
+    @UiThreadTest
     public void programmaticRowMeetsTouchTargetAndSpeaksOnce() {
         Context context = themed();
         MaterialButton button = UiFactory.button(context);
         int target = context.getResources().getDimensionPixelSize(R.dimen.touch_target);
         assertTrue(button.getMinHeight() >= target);
+        assertTrue(button.getMinWidth() >= target);
 
         UiFactory.applyRowSemantics(button, "example, Seeding, 100%");
         assertEquals("example, Seeding, 100%", button.getContentDescription());
-        assertEquals("example, Seeding, 100%", ViewCompat.getStateDescription(button));
+        assertTrue(button.isScreenReaderFocusable());
+        assertNull(ViewCompat.getStateDescription(button));
     }
 
     @Test
@@ -292,11 +399,14 @@ public final class UiContractTest {
                 R.style.Theme_OpenI2Pd);
     }
 
-    private static View inflateWide(int layout, int widthDp, int smallestWidthDp) {
+    private static View inflateSized(int layout, int widthDp, int heightDp) {
         Configuration configuration = new Configuration(
                 ApplicationProvider.getApplicationContext().getResources().getConfiguration());
         configuration.screenWidthDp = widthDp;
-        configuration.smallestScreenWidthDp = smallestWidthDp;
+        configuration.screenHeightDp = heightDp;
+        configuration.smallestScreenWidthDp = Math.min(widthDp, heightDp);
+        configuration.orientation = widthDp > heightDp ? Configuration.ORIENTATION_LANDSCAPE
+                                                     : Configuration.ORIENTATION_PORTRAIT;
         Context wide = ApplicationProvider.getApplicationContext().createConfigurationContext(
                 configuration);
         return LayoutInflater

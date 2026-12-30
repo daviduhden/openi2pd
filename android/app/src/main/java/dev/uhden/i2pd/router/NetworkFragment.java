@@ -22,14 +22,12 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 
-import com.google.android.material.chip.Chip;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
-import androidx.appcompat.app.AlertDialog;
 
 /**
  * Network and client-service status. All values come from the
@@ -53,8 +51,9 @@ public class NetworkFragment extends Fragment {
     private RouterViewModel viewModel;
 
     private TextView networkState;
-    private Chip chipIpv4;
-    private Chip chipIpv6;
+    private TextView chipIpv4;
+    private TextView chipIpv6;
+    private UiTransientDialogs dialogs;
     private TextView textIpv4;
     private TextView textIpv6;
     private TextView textNtcp2;
@@ -77,6 +76,7 @@ public class NetworkFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         viewModel = new ViewModelProvider(requireActivity()).get(RouterViewModel.class);
+        dialogs = new UiTransientDialogs(this, viewModel);
 
         networkState = view.findViewById(R.id.text_network_state);
         chipIpv4 = view.findViewById(R.id.chip_ipv4);
@@ -93,44 +93,51 @@ public class NetworkFragment extends Fragment {
         android.widget.CompoundButton alerts = view.findViewById(R.id.trend_alert);
         alerts.setChecked(trendAlert);
         alerts.setOnCheckedChangeListener((ignored, checked) -> {
+            if (getView() != view)
+                return;
             trendAlert = checked;
             render(viewModel.getSnapshot().getValue());
         });
 
-        view.findViewById(R.id.button_refresh_network)
-                .setOnClickListener(ignored -> viewModel.refresh());
+        view.findViewById(R.id.button_refresh_network).setOnClickListener(ignored -> {
+            if (getView() == view && isResumed() && !isStateSaved())
+                viewModel.refresh();
+        });
 
+        dialogs.bind(view.findViewById(R.id.peer_test_v4));
+        dialogs.bind(view.findViewById(R.id.peer_test_v6));
+        dialogs.bind(view.findViewById(R.id.network_settings));
         view.findViewById(R.id.peer_test_v4)
                 .setOnClickListener(button -> requestTest(view, button, 4));
         view.findViewById(R.id.peer_test_v6)
                 .setOnClickListener(button -> requestTest(view, button, 6));
         view.findViewById(R.id.network_settings).setOnClickListener(button -> {
-            button.setEnabled(false);
+            var token = dialogs.token();
+            if (getView() != view || !dialogs.begin(token, button))
+                return;
             viewModel.addressReview("NETWORK-POLICY", raw -> {
-                if (!isAdded() || getView() != view)
+                if (!dialogs.finish(token, button))
                     return;
-                button.setEnabled(true);
                 var snapshot = NetworkPlan.snapshot(raw);
                 if (snapshot == null)
                     notice(R.string.plan_fail);
                 else
-                    editPlan(view, snapshot, false);
+                    editPlan(token, snapshot, false);
             });
         });
         render(null);
         viewModel.getSnapshot().observe(getViewLifecycleOwner(), this::render);
     }
 
-    private AlertDialog editor;
     private static final int[] LABELS = {R.string.plan_down, R.string.plan_up, R.string.plan_burst,
             R.string.plan_in, R.string.plan_out, R.string.plan_iq, R.string.plan_oq};
 
     @Override
     public void onDestroyView() {
-        var old = editor;
-        editor = null;
-        if (old != null)
-            old.dismiss();
+        networkState = chipIpv4 = chipIpv6 = textIpv4 = textIpv6 = null;
+        textNtcp2 = textSsu2 = null;
+        statusHttp = statusSocks = statusBob = statusSam = statusI2cp = null;
+        viewModel = null;
         super.onDestroyView();
     }
 
@@ -139,7 +146,7 @@ public class NetworkFragment extends Fragment {
                 .show();
     }
 
-    private void editPlan(View owner, NetworkPlan.Snapshot snapshot, boolean guided) {
+    private void editPlan(UiDialogEpoch.Token token, NetworkPlan.Snapshot snapshot, boolean guided) {
         var column = UiFactory.scrollingColumn(requireContext());
         var fields = new java.util.ArrayList<TextInputEditText>();
         for (int i = 0; i < (guided ? 2 : LABELS.length); i++) {
@@ -149,25 +156,22 @@ public class NetworkFragment extends Fragment {
             if (guided && i == 0 && snapshot.observed() != null)
                 box.setHelperText(NetworkPlan.range(i, true) + "\n"
                         + getString(R.string.plan_observed) + " " + snapshot.observed());
-            var field = new TextInputEditText(box.getContext());
-            field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-            field.setFilters(
-                    new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(7)});
+            var field = UiFactory.technicalField(box, 7, true);
             if (!guided)
                 field.setText(UiFormat.numericInput(snapshot.pending().values().get(i)));
             box.addView(field);
             fields.add(field);
             column.content().addView(box);
         }
-        var builder = new MaterialAlertDialogBuilder(requireContext())
+        var builder = UiFactory.dialog(requireContext())
                               .setTitle(guided ? R.string.plan_speed : R.string.plan_title)
                               .setView(column.scroll())
                               .setNegativeButton(R.string.action_cancel, null)
                               .setPositiveButton(R.string.plan_review, null);
         if (!guided)
             builder.setNeutralButton(R.string.plan_speed, (source, which) -> {
-                if (source == editor && getView() == owner)
-                    editPlan(owner, snapshot, true);
+                if (dialogs.owns(token, source))
+                    editPlan(token, snapshot, true);
             });
         var dialog = builder.create();
         if (!guided && snapshot.previous() != null) {
@@ -175,16 +179,16 @@ public class NetworkFragment extends Fragment {
             restore.setText(R.string.plan_previous);
             column.content().addView(restore);
             restore.setOnClickListener(v -> {
-                if (editor != dialog || !dialog.isShowing() || getView() != owner)
+                if (!dialogs.owns(token, dialog))
                     return;
-                dialog.dismiss();
-                reviewPlan(owner, snapshot, snapshot.rollback());
+                reviewPlan(token, snapshot, snapshot.rollback());
             });
         }
-        editor = dialog;
-        dialog.show();
+        dialogs.show(token, dialog);
+        if (!dialogs.owns(token, dialog))
+            return;
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
-            if (editor != dialog || getView() != owner)
+            if (!dialogs.owns(token, dialog))
                 return;
             var inputs = new java.util.ArrayList<String>();
             for (var field : fields)
@@ -194,12 +198,12 @@ public class NetworkFragment extends Fragment {
                 notice(R.string.plan_invalid);
                 return;
             }
-            dialog.dismiss();
-            reviewPlan(owner, snapshot, draft);
+            reviewPlan(token, snapshot, draft);
         });
     }
 
-    private void reviewPlan(View owner, NetworkPlan.Snapshot snapshot, NetworkPlan draft) {
+    private void reviewPlan(
+            UiDialogEpoch.Token token, NetworkPlan.Snapshot snapshot, NetworkPlan draft) {
         var text = new StringBuilder(getString(R.string.plan_warn))
                            .append("\n\n")
                            .append(getString(R.string.plan_current))
@@ -217,48 +221,56 @@ public class NetworkFragment extends Fragment {
                     .append(" / ")
                     .append(draft.values().get(i));
         }
-        editor = new MaterialAlertDialogBuilder(requireContext())
+        var review = UiFactory.dialog(requireContext())
                          .setTitle(R.string.plan_review)
                          .setMessage(text)
                          .setNegativeButton(R.string.action_cancel, null)
                          .setPositiveButton(R.string.plan_save,
                                  (source, which) -> {
-                                     if (source != editor || getView() != owner)
+                                     if (!dialogs.owns(token, source))
                                          return;
-                                     editor = null;
+                                     View action = requireView().findViewById(R.id.network_settings);
+                                     if (!dialogs.begin(token, action))
+                                         return;
+                                     source.dismiss();
                                      viewModel.addressReview(draft.command(), reply -> {
-                                         if (!isAdded() || getView() != owner)
+                                         if (!dialogs.current(token)) {
+                                             dialogs.finish(token, action);
                                              return;
+                                         }
                                          viewModel.addressReview("NETWORK-POLICY", raw -> {
-                                             if (!isAdded() || getView() != owner)
+                                             if (!dialogs.finish(token, action))
                                                  return;
                                              var observed = NetworkPlan.snapshot(raw);
-                                             boolean saved = reply != null
-                                                     && reply.contains("result=ok\n")
-                                                     && observed != null
+                                             var outcome = AdminReply.read(draft.command(), reply);
+                                             boolean saved = observed != null
                                                      && observed.pending().revision()
                                                              == draft.revision() + 1
                                                      && observed.pending().values().equals(
                                                              draft.values());
-                                             notice(saved ? R.string.plan_saved
-                                                          : R.string.plan_fail);
+                                             notice(UiText.adminNotice(outcome,
+                                                     saved ? R.string.plan_saved
+                                                           : R.string.admin_unknown,
+                                                     R.string.plan_fail));
                                          });
                                      });
                                  })
-                         .show();
+                         .create();
+        dialogs.show(token, review);
     }
 
     private void requestTest(View owner, View button, int family) {
-        button.setEnabled(false);
-        viewModel.addressReview("ADMIN PEERTEST " + family, reply -> {
-            if (!isAdded() || getView() != owner)
+        var token = dialogs.token();
+        if (getView() != owner || !dialogs.begin(token, button))
+            return;
+        String command = "ADMIN PEERTEST " + family;
+        viewModel.addressReview(command, reply -> {
+            if (!dialogs.finish(token, button))
                 return;
-            button.setEnabled(true);
             android.widget.Toast
                     .makeText(requireContext(),
-                            reply != null && reply.contains("result=ok\n")
-                                    ? R.string.peer_scheduled
-                                    : R.string.peer_unavailable,
+                            UiText.adminNotice(AdminReply.read(command, reply),
+                                    R.string.peer_scheduled, R.string.peer_unavailable),
                             android.widget.Toast.LENGTH_SHORT)
                     .show();
             viewModel.refresh();
@@ -283,7 +295,7 @@ public class NetworkFragment extends Fragment {
      * <p>Main thread, attached view only. {@code hasData} gates every
      * metric so the zero-initialised defaults of a start-in-progress
      * snapshot are shown as unknown rather than as "offline"/"no
-     * addresses"; the IPv4/IPv6 chips are additionally gated on the
+     * addresses"; the IPv4/IPv6 labels are additionally gated on the
      * published address list being non-empty. A snapshot is display
      * input only and never implies that a client service is actually
      * reachable.</p>

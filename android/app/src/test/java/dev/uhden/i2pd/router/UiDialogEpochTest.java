@@ -10,6 +10,51 @@ import org.junit.Test;
 
 public final class UiDialogEpochTest {
     @Test
+    public void foregroundChangeKeepsOnlyTheOutstandingOperationOnThisView() {
+        var dialogs = new UiDialogEpoch();
+        dialogs.openView();
+        var request = dialogs.token();
+        int[] cleared = {0};
+        var old = dialogs.replace(request, () -> {
+            assertFalse(dialogs.isCurrent(request));
+            assertFalse(dialogs.maySubmit(dialogs.token(), true, false));
+            ++cleared[0];
+        });
+        dialogs.changeSession();
+        assertEquals(1, cleared[0]);
+        assertTrue(dialogs.sameView(request));
+        assertFalse(dialogs.maySubmit(request, true, false));
+        assertNull(dialogs.replace(request, () -> fail("stale form")));
+        assertTrue(dialogs.maySubmit(dialogs.token(), true, false));
+        assertNotNull(dialogs.replace(dialogs.token(), () -> ++cleared[0]));
+        dialogs.dismissed(old);
+        dialogs.retireView();
+        assertEquals(2, cleared[0]);
+        assertFalse(dialogs.sameView(request));
+        dialogs.changeSession();
+        assertNull(dialogs.token());
+        dialogs.openView();
+        assertFalse(dialogs.sameView(request));
+    }
+
+    @Test
+    public void stoppingDismissesSensitiveFormsWithoutRetiringThePicker() {
+        var dialogs = new UiDialogEpoch();
+        dialogs.openView();
+        var owner = dialogs.token();
+        int[] cleared = {0};
+        var previous = dialogs.replace(owner, () -> ++cleared[0]);
+        dialogs.dismissDialogs();
+        dialogs.dismissDialogs();
+        assertEquals(1, cleared[0]);
+        assertTrue(dialogs.isCurrent(owner));
+        assertNotNull(dialogs.replace(owner, () -> ++cleared[0]));
+        dialogs.dismissed(previous);
+        dialogs.retireView();
+        assertEquals(2, cleared[0]);
+    }
+
+    @Test
     public void oldDialogCannotSubmitAfterViewRecreation() {
         var dialogs = new UiDialogEpoch();
         assertNull(dialogs.token());

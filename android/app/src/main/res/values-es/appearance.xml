@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- See the LICENSE file at the top of the project tree for copyright and license details. -->
+<resources>
+    <string name="pref_theme_oled">Negro OLED</string>
+    <string name="pref_reduce_motion">Reducir el movimiento</string>
+    <string name="pref_reduce_motion_summary">Omite las transiciones y mantiene la forma de los botones al pulsarlos. La aplicación también respeta el ajuste de animaciones del sistema.</string>
+</resources>

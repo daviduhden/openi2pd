@@ -12,6 +12,49 @@ Defines native Android application resources.
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <PreferenceCategory android:title="@string/pref_category_appearance">
+        <androidx.preference.ListPreference
+            android:defaultValue="system"
+            android:entries="@array/pref_theme_labels"
+            android:entryValues="@array/pref_theme_values"
+            android:key="ui_theme"
+            android:persistent="false"
+            android:title="@string/pref_theme"
+            app:iconSpaceReserved="false" />
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="ui_dynamic_colors"
+            android:persistent="false"
+            android:summary="@string/pref_dynamic_summary"
+            android:title="@string/pref_dynamic"
+            app:iconSpaceReserved="false"
+            app:singleLineTitle="false" />
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="ui_high_contrast"
+            android:persistent="false"
+            android:summary="@string/pref_contrast_summary"
+            android:title="@string/pref_contrast"
+            app:iconSpaceReserved="false"
+            app:singleLineTitle="false" />
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="ui_reduce_motion"
+            android:persistent="false"
+            android:summary="@string/pref_reduce_motion_summary"
+            android:title="@string/pref_reduce_motion"
+            app:iconSpaceReserved="false"
+            app:singleLineTitle="false" />
+
+        <androidx.preference.SwitchPreferenceCompat
+            android:key="ui_protect_screen"
+            android:persistent="false"
+            android:summary="@string/pref_protect_summary"
+            android:title="@string/pref_protect"
+            app:iconSpaceReserved="false"
+            app:singleLineTitle="false" />
+    </PreferenceCategory>
+
     <PreferenceCategory android:title="@string/pref_category_general">
         <androidx.preference.SwitchPreferenceCompat
             android:defaultValue="false"
@@ -42,6 +85,13 @@ Defines native Android application resources.
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/pref_category_network">
+        <androidx.preference.Preference
+            android:key="networkGuidance"
+            android:persistent="false"
+            android:selectable="false"
+            android:summary="@string/pref_network_guidance"
+            app:iconSpaceReserved="false" />
+
         <androidx.preference.SwitchPreferenceCompat
             android:defaultValue="true"
             android:key="ipv4EnablePreference"
@@ -178,6 +228,13 @@ Defines native Android application resources.
     </PreferenceCategory>
 
     <PreferenceCategory android:title="@string/pref_category_clients">
+        <androidx.preference.Preference
+            android:key="clientGuidance"
+            android:persistent="false"
+            android:selectable="false"
+            android:summary="@string/pref_client_guidance"
+            app:iconSpaceReserved="false" />
+
         <androidx.preference.SwitchPreferenceCompat
             android:defaultValue="true"
             android:key="httpProxyEnablePreference"

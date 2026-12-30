@@ -13,6 +13,52 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public final class TorrentSafStorageTest {
     @Test
+    public void canceledSelectionRollsBackOnlyBeforeCommitStarts() {
+        var authority = new TorrentSafStorage.MappingAuthority();
+        int[] releases = {0};
+        Runnable rollback = () -> releases[0]++;
+        assertFalse(authority.run(() -> authority.publishSelection("key", () -> false,
+                TorrentSafStorageTest::failUnexpectedGrantMutation, () -> fail(), rollback)));
+        assertEquals(1, releases[0]);
+        assertThrows(SecurityException.class,
+                () -> authority.run(() -> authority.publishSelection("key", () -> {
+                    throw new SecurityException();
+                }, TorrentSafStorageTest::failUnexpectedGrantMutation, () -> fail(), rollback)));
+        assertEquals(2, releases[0]);
+        assertTrue(authority.run(() -> authority.publishSelection(
+                "key", () -> true, () -> true, () -> {}, rollback)));
+        assertFalse(authority.run(() -> authority.publishSelection(
+                "key", () -> true, () -> false, () -> fail(), rollback)));
+        assertEquals(2, releases[0]);
+        assertFalse(authority.run(TorrentSafStorageTest::failUnexpectedGrantMutation));
+    }
+
+    @Test
+    public void backendProbeRequiresOneStableReadableMappingOrConfirmedAbsence() {
+        var authority = new TorrentSafStorage.MappingAuthority();
+        String[] mapping = {null};
+        java.util.function.Supplier<String> lookup = () -> mapping[0];
+        assertTrue(authority.matches("key", false, lookup, ignored -> false));
+        assertFalse(authority.matches("key", true, lookup, ignored -> true));
+        mapping[0] = "content://fixture/tree/one";
+        assertFalse(authority.matches("key", false, lookup, ignored -> true));
+        assertTrue(authority.matches("key", true, lookup, mapping[0]::equals));
+        assertFalse(authority.matches("key", true, lookup, ignored -> false));
+        assertFalse(authority.matches("key", true, lookup, uri -> {
+            assertFalse(Thread.holdsLock(authority));
+            mapping[0] = "content://fixture/tree/two";
+            return true;
+        }));
+        assertFalse(authority.matches("key", true, lookup, ignored -> {
+            throw new SecurityException();
+        }));
+        assertFalse(authority.run(() -> authority.commit("key", () -> false, () -> fail())));
+        assertFalse(authority.matches("key", true, lookup, ignored -> true));
+        mapping[0] = null;
+        assertFalse(authority.matches("key", false, lookup, ignored -> false));
+    }
+
+    @Test
     public void failedGrantMutationMasksMemoryAndBlocksDeferredRelease() {
         for (boolean detach : new boolean[] {false, true}) {
             int[] maintenance = {0};

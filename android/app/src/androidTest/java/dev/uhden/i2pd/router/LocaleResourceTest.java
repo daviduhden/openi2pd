@@ -15,6 +15,7 @@
 
 package dev.uhden.i2pd.router;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
@@ -76,6 +77,10 @@ public final class LocaleResourceTest {
             R.string.operation_permission_denied,
             R.string.operation_timed_out,
             R.string.torrent_invalid_tracker,
+            R.string.torrent_reannounce,
+            R.string.torrent_reannounce_all,
+            R.string.torrent_storage_stale,
+            R.string.torrent_storage_permission_required,
             R.string.torrent_storage_status_unavailable,
             R.string.torrent_storage_status_private,
             R.string.torrent_storage_status_revoked,
@@ -114,6 +119,11 @@ public final class LocaleResourceTest {
                     localized.getString(R.string.identity_art_title));
             assertNotEquals(tag, englishContext.getString(R.string.identity_icon_title),
                     localized.getString(R.string.identity_icon_title));
+            for (int id : new int[] {R.string.torrent_reannounce, R.string.torrent_storage_stale,
+                         R.string.torrent_storage_permission_required})
+                assertNotEquals(tag, englishContext.getString(id), localized.getString(id));
+            assertNotEquals(tag, localized.getString(R.string.torrent_reannounce),
+                    localized.getString(R.string.torrent_reannounce_all));
         }
         assertEquals("启动", localized(base, "zh-CN").getString(R.string.action_start));
 
@@ -138,6 +148,32 @@ public final class LocaleResourceTest {
                 assertEquals("unsupported locale " + tag + " changed string resource " + i,
                         english[i], localized.getString(SAMPLE_STRINGS[i]));
             }
+        }
+    }
+
+    @Test
+    public void appearanceAndDiagnosticLabelsPreserveTheirStoredValues() {
+        Context base = ApplicationProvider.getApplicationContext();
+        Context english = localized(base, "en");
+        for (String tag : new String[] {"en", "es-ES", "ru-RU", "zh-CN"}) {
+            Context context = localized(base, tag);
+            var resources = context.getResources();
+            var keys = resources.getStringArray(R.array.pref_theme_values);
+            assertArrayEquals(new String[] {"system", "light", "dark", "oled"}, keys);
+            assertArrayEquals(new String[] {context.getString(R.string.pref_theme_system),
+                                      context.getString(R.string.pref_theme_light),
+                                      context.getString(R.string.pref_theme_dark),
+                                      context.getString(R.string.pref_theme_oled)},
+                    resources.getStringArray(R.array.pref_theme_labels));
+            for (String key : keys)
+                assertEquals(key, UiAppearance.Theme.from(key).key);
+            String level = context.getString(R.string.pref_loglevel_debug);
+            String label = context.getString(R.string.log_window_level, 5, level, 300);
+            assertTrue(label.contains(level) && label.contains("5") && label.contains("300"));
+            if (!tag.equals("en"))
+                for (int id : new int[] {R.string.pref_theme_oled, R.string.pref_reduce_motion,
+                             R.string.pref_reduce_motion_summary, R.string.log_window_level})
+                    assertNotEquals(tag, english.getString(id), context.getString(id));
         }
     }
 
@@ -198,6 +234,14 @@ public final class LocaleResourceTest {
             assertEquals(context.getString(R.string.router_status_firewalled),
                     UiText.routerStatus(context, "Firewalled"));
             assertEquals(opaque, UiText.diagnostic(context, opaque));
+            assertEquals(context.getString(R.string.torrent_command_unknown),
+                    UiText.diagnostic(context, "command outcome unknown"));
+            assertEquals(context.getString(R.string.torrent_removal_unavailable),
+                    UiText.diagnostic(context, "removal unavailable"));
+            assertEquals(context.getString(R.string.torrent_error_location),
+                    UiText.diagnostic(context, "payload storage unavailable"));
+            assertEquals(context.getString(R.string.torrent_storage_recheck),
+                    UiText.diagnostic(context, "recheck payload storage before resuming"));
             assertEquals(context.getString(R.string.torrent_comments_private),
                     UiText.diagnostic(context, "comments disabled for private torrents"));
             assertEquals(context.getString(R.string.torrent_invalid_comment),

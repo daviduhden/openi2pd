@@ -99,8 +99,19 @@ Defines native Android application resources.
     <string name="autostart_enabled">Iniciar al arrancar</string>
 
     <!-- Navegación y barra de herramientas -->
-    <string name="nav_home">Panel</string>
-    <string name="nav_network">Conexiones</string>
+    <string name="nav_home">Inicio</string>
+    <string name="nav_network">Red</string>
+    <string name="nav_more">Más</string>
+    <string name="more_monitoring">Supervisión</string>
+    <string name="more_apps">Aplicaciones I2P</string>
+    <string name="more_management">Administración</string>
+    <string name="dashboard_traffic">Tráfico · media de 15 s</string>
+    <string name="dashboard_traffic_waiting">El tráfico aparecerá cuando el router envíe la primera muestra.</string>
+    <string name="dashboard_traffic_rates">Descarga (línea continua) %1$s · Subida (línea discontinua) %2$s</string>
+    <string name="dashboard_services">Servicios cliente · %1$d de %2$d en ejecución</string>
+    <string name="dashboard_start">Iniciar el router</string>
+    <string name="dashboard_stop">Detener el router</string>
+    <string name="dashboard_details">Controles del router</string>
     <string name="nav_tunnels">Túneles</string>
     <string name="nav_stats">Estadísticas</string>
     <string name="nav_settings">Ajustes</string>
@@ -243,7 +254,7 @@ Defines native Android application resources.
     <string name="statistics_tunnels">Túneles</string>
     <string name="statistics_chart_download">Descarga</string>
     <string name="statistics_chart_upload">Subida</string>
-    <string name="statistics_chart_window">Últimos 2 minutos · muestras de 1 s</string>
+    <string name="statistics_chart_window">Último minuto · medias de 15 s</string>
     <string name="statistics_now_format">Ahora: %1$s</string>
     <string name="statistics_now_unknown">Ahora: —</string>
     <string name="statistics_chart_peak_format">Máximo en la ventana: %1$s</string>
@@ -292,8 +303,8 @@ Defines native Android application resources.
     <string name="mail_enable">Activar correo en esta sesión</string>
     <string name="mail_account">Cuenta sin @mail.i2p</string>
     <string name="mail_number">Número de mensaje (vacío para el último)</string>
-    <string name="mail_to">Destinatario sin @mail.i2p</string>
-    <string name="mail_subject">Asunto (hasta 45 bytes)</string>
+    <string name="mail_to">Para</string>
+    <string name="mail_subject">Asunto (hasta 512 bytes en UTF-8)</string>
     <string name="mail_body">Mensaje (hasta 16 KiB)</string>
     <string name="mail_password">Contraseña de correo</string>
     <string name="mail_read">Leer correo</string>
@@ -301,8 +312,6 @@ Defines native Android application resources.
     <string name="mail_save">Guardar adjunto de texto</string>
     <string name="mail_attach">Seleccionar archivo de texto</string>
     <string name="mail_remove">Quitar adjunto</string>
-    <string name="mail_confirm">¿Enviar a %1$s@mail.i2p?</string>
-    <string name="mail_confirm_file">¿Enviar a %1$s@mail.i2p con el adjunto de texto seleccionado?</string>
     <string name="mail_account_confirm">¿Leer correo de %1$s@mail.i2p?</string>
     <string name="mail_confirm_save">¿Escribir el adjunto en el documento vacío seleccionado? El proveedor podrá leerlo.</string>
     <string name="mail_confirm_attach">¿Leer el archivo seleccionado y adjuntarlo como texto UTF-8? Límite de 64 KiB.</string>
@@ -329,6 +338,24 @@ Defines native Android application resources.
     <string name="about_data_unavailable">No disponible</string>
 
     <!-- Ajustes -->
+    <string name="pref_search">Buscar ajustes</string>
+    <string name="pref_search_empty">No hay coincidencias. Busca por nombre o categoría.</string>
+    <string name="pref_category_appearance">Apariencia</string>
+    <string name="pref_theme">Tema</string>
+    <string name="pref_theme_system">Usar el tema del sistema</string>
+    <string name="pref_theme_light">Claro</string>
+    <string name="pref_theme_dark">Oscuro</string>
+    <string name="pref_dynamic">Colores dinámicos</string>
+    <string name="pref_dynamic_summary">Usa la paleta de colores del dispositivo.</string>
+    <string name="pref_dynamic_unavailable">Este dispositivo no admite colores dinámicos.</string>
+    <string name="pref_dynamic_paused">Desactiva el contraste alto para usar colores dinámicos.</string>
+    <string name="pref_contrast">Contraste alto</string>
+    <string name="pref_contrast_summary">Resalta el texto, los controles y los contornos con la paleta de openi2pd.</string>
+    <string name="pref_protect">Bloquear capturas de pantalla</string>
+    <string name="pref_protect_summary">Pide a Android que bloquee las capturas en las pantallas y los diálogos de la aplicación. Las notificaciones y otras aplicaciones quedan fuera de esta protección. El correo siempre está protegido.</string>
+    <string name="pref_network_guidance">Los cambios de red se aplican al volver a iniciar el router. Mantén activados al menos una versión de IP y un transporte.</string>
+    <string name="pref_client_guidance">Usa 127.0.0.1 para el acceso local. Otras direcciones pueden exponer un servicio a la red. Reinicia el router para aplicar los cambios.</string>
+    <string name="pref_save">Guardar</string>
     <string name="pref_category_general">General</string>
     <string name="pref_category_network">Red</string>
     <string name="pref_category_tunnels">Túneles y privacidad</string>
@@ -382,7 +409,7 @@ Defines native Android application resources.
     <string name="pref_apply_restart">Guardado. Reinicia el router para aplicarlo.</string>
     <string name="pref_apply_reload">Guardado. Recarga los túneles para aplicarlo.</string>
     <string name="pref_restart_required_title">Es necesario reiniciar</string>
-    <string name="pref_restart_required_message">Este cambio surtirá efecto cuando se reinicie el router. ¿Reiniciar ahora?</string>
+    <string name="pref_restart_required_message">Al reiniciar el router se aplicarán los ajustes guardados y se interrumpirán las conexiones I2P activas. ¿Reiniciar ahora?</string>
     <string name="pref_restart_now">Reiniciar ahora</string>
     <string name="pref_later">Más tarde</string>
     <string name="pref_bandwidth_low">Bajo</string>
@@ -474,8 +501,10 @@ Defines native Android application resources.
     <string name="torrent_transfer_summary">Completado: %1$s / %2$s B\nDescarga: %3$s B/s · Subida: %4$s B/s</string>
     <string name="torrent_dht_summary">Nodos: %1$s\nCubos: %2$s\nTorrents: %3$s\nPares fallidos: %4$s</string>
     <string name="torrent_refresh">Actualizar torrents</string>
-    <string name="torrent_storage_selected">Almacenamiento seleccionado. Las piezas existentes se verificarán a medida que se vuelvan a abrir los documentos.</string>
-    <string name="torrent_storage_permission_required">Se requiere permiso persistente de lectura y escritura de documentos</string>
+    <string name="torrent_storage_pause">Pon el torrent en pausa y espera a que terminen las escrituras o la verificación antes de cambiar de carpeta.</string>
+    <string name="torrent_storage_selected">Carpeta seleccionada. Si el torrent tiene metadatos, pulsa Forzar reverificación antes de reanudarlo.</string>
+    <string name="torrent_storage_permission_required">No se pudo seleccionar la carpeta. Actualiza la lista y comprueba los permisos de la carpeta. Si el torrent tiene metadatos, pulsa Forzar reverificación antes de reanudarlo.</string>
+    <string name="torrent_storage_stale">La selección ha caducado. Vuelve a seleccionar el torrent.</string>
     <string name="torrent_storage_detached">Permiso de almacenamiento liberado.</string>
     <string name="torrent_storage_detach_failed">No se pudo liberar el permiso de almacenamiento; la próxima selección volverá a intentarlo.</string>
     <string name="torrent_storage_status_unavailable">Puente de almacenamiento no disponible</string>
@@ -502,7 +531,7 @@ Defines native Android application resources.
     <string name="torrent_creation_progress">Creando torrent: bytes procesados %1$d</string>
     <string name="torrent_metadata_ready">Metadatos listos. Elige Exportar torrent generado. La siembra desde orígenes SAF no está disponible.</string>
     <string name="torrent_payload_action">Descargar / sembrar árbol de documentos</string>
-    <string name="torrent_payload_message">%1$s\n\nSelecciona un árbol de carga útil existente o un directorio de descarga vacío. Las piezas existentes se verificarán; los manejadores en ejecución se sustituyen tras un fallo de acceso.</string>
+    <string name="torrent_payload_message">%1$s\n\nSelecciona una carpeta con archivos existentes o una carpeta de descarga vacía. Los archivos anteriores se conservarán en su ubicación. Forzar reverificación comprueba la carpeta seleccionada.</string>
     <string name="torrent_select_directory">Seleccionar directorio</string>
     <string name="torrent_private_hint">Torrent privado (requiere tracker; desactiva DHT/PEX)</string>
     <string name="torrent_piece_size_title">Tamaño de pieza</string>
@@ -512,6 +541,7 @@ Defines native Android application resources.
     <string name="torrent_private_tracker_required">Los torrents privados requieren un tracker de I2P (máximo 32)</string>
     <string name="torrent_start_all">Iniciar todos los torrents</string>
     <string name="torrent_stop_all">Detener todos los torrents</string>
+    <string name="torrent_reannounce">Reanunciar este torrent</string>
     <string name="torrent_reannounce_all">Reanunciar todos los torrents</string>
     <string name="torrent_add_magnet">Añadir magnet</string>
     <string name="torrent_magnet_hint">URI magnet o infohash v1 (40 hex o 32 Base32)</string>
@@ -620,6 +650,10 @@ Defines native Android application resources.
     <string name="torrent_share">Compartir enlace magnet</string>
     <string name="torrent_remove">Eliminar torrent</string>
     <string name="torrent_remove_confirm">¿Eliminar este torrent de la sesión? Los archivos descargados se conservarán.</string>
+    <string name="torrent_remove_all">Retirar todos los torrents</string>
+    <string name="torrent_remove_all_confirm">¿Retirar todos los torrents de «%1$s», incluidos los de otras páginas? Se conservarán los archivos descargados.</string>
+    <string name="torrent_remove_all_files_confirm">¿Retirar todos los torrents de «%1$s», incluidos los de otras páginas, y borrar definitivamente sus archivos descargados? Esta acción no se puede deshacer.</string>
+    <string name="torrent_removal_stale">La lista de transferencias ha cambiado. No se ha eliminado nada. Vuelve a seleccionar los torrents.</string>
     <string name="torrent_recheck">Forzar reverificación (torrent en pausa)</string>
     <string name="torrent_meta">Editar metadatos del torrent</string>
     <string name="torrent_meta_comment">Comentario de metainfo</string>
@@ -1109,4 +1143,20 @@ Defines native Android application resources.
     <string name="torrent_import_external_title">¿Importar torrent?</string>
     <string name="torrent_import_external_message">Otra aplicación abrió un documento torrent. Impórtalo en la sesión de torrent seleccionada después de revisarlo. No se lee ningún documento antes de que confirmes.</string>
     <string name="torrent_import_external_confirm">Importar torrent</string>
+    <string name="torrent_storage_recheck">Comprueba el acceso a la carpeta y pulsa Forzar reverificación con el torrent en pausa antes de reanudarlo.</string>
+    <string name="torrent_command_unknown">No se conoce el resultado. Actualiza la lista y comprueba los archivos antes de volver a intentarlo.</string>
+    <string name="torrent_removal_unavailable">No se puede eliminar el torrent. Actualiza la lista y comprueba la transferencia y su almacenamiento.</string>
+    <string name="admin_unknown">Resultado desconocido. Actualiza el estado antes de reintentar.</string>
+    <string name="app_mail_routes">Túneles de correo</string>
+    <string name="app_pop_route">Recibir correo (POP3)</string>
+    <string name="app_smtp_route">Enviar correo (SMTP)</string>
+    <string name="app_tunnel_save">Guardar túnel</string>
+    <string name="app_tunnel_remove">Eliminar túnel</string>
+    <string name="app_tunnel_consent">¿Guardar este túnel para que se inicie automáticamente? Usa una identidad temporal. Otras aplicaciones del dispositivo podrían acceder al puerto local. Para iniciarlo, revisa y aplica la recarga de túneles o reinicia el router.</string>
+    <string name="app_tunnel_retire">¿Eliminar este perfil y detener su servicio? Se pueden interrumpir conexiones activas.</string>
+    <string name="app_tunnel_reading">Comprobando el perfil y el puerto local…</string>
+    <string name="app_tunnel_live">Hay un túnel local en escucha para este destino. Se desconoce la disponibilidad remota.</string>
+    <string name="app_tunnel_inactive">No se ha confirmado un túnel en escucha. Si ya existe, comprueba el puerto y el estado de la recarga.</string>
+    <string name="app_tunnel_custom">Revisa los ajustes en la gestión de túneles. Este acceso directo conserva la configuración personalizada.</string>
+    <string name="app_tunnel_unavailable">Inicia el router, espera a que esté disponible el servicio de control y vuelve a comprobar el túnel.</string>
 </resources>

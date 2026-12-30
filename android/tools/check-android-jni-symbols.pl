@@ -10,7 +10,7 @@
 # stale symbol or an ABI mismatch before the Android device job. It never
 # builds, loads a library, runs a device or downloads anything.
 #
-# usage: check-android-jni-symbols.pl [--root DIR] [--generated-header FILE]
+# usage: check-android-jni-symbols.pl [--irc] [--root DIR] [--generated-header FILE]
 
 use strict;
 use warnings;
@@ -22,21 +22,27 @@ use Cwd            ();
 
 my $root = Cwd::abs_path(
     File::Spec->catdir( dirname( File::Spec->rel2abs($0) ), '..', '..' ) );
-my $generated_header;
-GetOptions( 'root=s' => \$root, 'generated-header=s' => \$generated_header )
-  or usage(2);
+my ( $generated_header, $irc );
+GetOptions(
+    'root=s'             => \$root,
+    'irc'                => \$irc,
+    'generated-header=s' => \$generated_header
+) or usage(2);
 $root = Cwd::abs_path($root);
 usage(2) unless defined $root;
 
-my $java = File::Spec->catfile(
+my $class  = $irc ? 'IrcNative'             : 'I2PD_JNI';
+my $prefix = $irc ? 'IrcNative'             : 'I2PD_1JNI';
+my $file   = $irc ? 'IrcSessionAndroid.cpp' : 'i2pd_android.cpp';
+my $java   = File::Spec->catfile(
     $root,  'android', 'app', 'src',
     'main', 'java',    'dev', 'uhden',
-    'i2pd', 'router',  'I2PD_JNI.java'
+    'i2pd', 'router',  "$class.java"
 );
 my $native = File::Spec->catfile( $root, 'android', 'app', 'src', 'main', 'cpp',
-    'i2pd_android.cpp' );
+    $file );
 my $header = File::Spec->catfile( $root, 'android', 'app', 'src', 'main', 'cpp',
-    'dev_uhden_i2pd_router_I2PD_JNI.h' );
+    "dev_uhden_i2pd_router_$class.h" );
 
 for my $path ( $java, $header, $native ) {
     usage(2) unless defined $path && -f $path;
@@ -55,7 +61,7 @@ sub slurp {
 
 sub usage {
     my ($code) = @_;
-    print STDERR "usage: $0 [--root DIR] [--generated-header FILE]\n";
+    print STDERR "usage: $0 [--irc] [--root DIR] [--generated-header FILE]\n";
     exit $code;
 }
 
@@ -171,7 +177,7 @@ sub cpp_signatures {
     my ( $source, $label, $terminator ) = @_;
     my %entries;
     my $jni_export = qr{ \bJNIEXPORT \s+ (\w+) \s+ JNICALL \s+ }x;
-    my $jni_symbol = qr{ Java_dev_uhden_i2pd_router_I2PD_1JNI_(\w+) }x;
+    my $jni_symbol = qr{ Java_dev_uhden_i2pd_router_ \Q$prefix\E _(\w+) }x;
     while (
         $source =~ /
         $jni_export $jni_symbol \s*
@@ -253,7 +259,7 @@ header and C++ definitions
 
 =head1 SYNOPSIS
 
-    perl android/tools/check-android-jni-symbols.pl [--root DIR] [--generated-header FILE]
+    perl android/tools/check-android-jni-symbols.pl [--irc] [--root DIR] [--generated-header FILE]
 
 DIR defaults to the repository containing the script. The Java declaration
 file, the checked-in JNI header and the C++ source must all exist below it,
@@ -269,6 +275,10 @@ F<android/app/src/main/cpp/i2pd_android.cpp>. A missing definition is the
 static form of a runtime C<UnsatisfiedLinkError>; a header declaration or a
 definition without a matching Java method is a stale or renamed symbol. All
 directions are reported.
+
+C<--irc> checks the separate C<IrcNative> class against its header
+and F<IrcSessionAndroid.cpp>. Supply the matching compiler header
+for this class when using both switches.
 
 Comments are stripped before scanning. Return and parameter types, argument
 order, and the static C<jclass> or instance C<jobject> receiver must agree.

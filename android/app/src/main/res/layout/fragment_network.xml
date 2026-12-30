@@ -10,7 +10,6 @@ Defines native Android application resources.
 -->
 
 <androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -55,27 +54,25 @@ Defines native Android application resources.
                     android:text="@string/status_unknown"
                     android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricValue" />
 
-                <com.google.android.material.chip.ChipGroup
+                <dev.uhden.i2pd.router.AdaptiveGrid
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/margin_small"
-                    app:chipSpacingHorizontal="@dimen/margin_small"
-                    app:singleLine="false">
+                    android:layout_marginTop="@dimen/margin_small">
 
-                    <com.google.android.material.chip.Chip
+                    <com.google.android.material.textview.MaterialTextView
                         android:id="@+id/chip_ipv4"
-                        style="@style/Widget.OpenI2Pd.StatusChip"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:textAppearance="@style/TextAppearance.OpenI2Pd.Body"
                         android:text="@string/network_ipv4" />
 
-                    <com.google.android.material.chip.Chip
+                    <com.google.android.material.textview.MaterialTextView
                         android:id="@+id/chip_ipv6"
-                        style="@style/Widget.OpenI2Pd.StatusChip"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:textAppearance="@style/TextAppearance.OpenI2Pd.Body"
                         android:text="@string/network_ipv6" />
-                </com.google.android.material.chip.ChipGroup>
+                </dev.uhden.i2pd.router.AdaptiveGrid>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -241,7 +238,7 @@ Defines native Android application resources.
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/network_settings"
-            style="@style/Widget.Material3.Button.OutlinedButton"
+            style="@style/Widget.OpenI2Pd.OutlinedButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/margin_small"
@@ -249,7 +246,7 @@ Defines native Android application resources.
             android:text="@string/plan_title" />
         <com.google.android.material.button.MaterialButton
             android:id="@+id/button_refresh_network"
-            style="@style/Widget.Material3.Button.OutlinedButton"
+            style="@style/Widget.OpenI2Pd.OutlinedButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/margin_small"
@@ -257,14 +254,14 @@ Defines native Android application resources.
             android:text="@string/action_refresh" />
         <com.google.android.material.button.MaterialButton
             android:id="@+id/peer_test_v4"
-            style="@style/Widget.Material3.Button.OutlinedButton"
+            style="@style/Widget.OpenI2Pd.OutlinedButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:minHeight="@dimen/touch_target"
             android:text="@string/peer_test_v4" />
         <com.google.android.material.button.MaterialButton
             android:id="@+id/peer_test_v6"
-            style="@style/Widget.Material3.Button.OutlinedButton"
+            style="@style/Widget.OpenI2Pd.OutlinedButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:minHeight="@dimen/touch_target"

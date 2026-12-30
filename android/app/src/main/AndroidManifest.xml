@@ -47,6 +47,14 @@ Defines native Android application resources.
         android:theme="@style/Theme.OpenI2Pd"
         android:usesCleartextTraffic="false">
 
+        <!-- IRC receives framed data only. It never inherits a listener,
+             a content grant, the router UID or an application directory. -->
+        <service android:name=".IrcSessionService"
+            android:enabled="${ircEnabled}"
+            android:isolatedProcess="true"
+            android:process=":irc_session"
+            android:exported="false" />
+
         <!-- Fresh isolated UID per signed archive. No URI grants. -->
         <service android:name=".Su3VerifierService"
             android:isolatedProcess="true"

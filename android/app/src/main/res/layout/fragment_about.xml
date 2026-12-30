@@ -149,7 +149,7 @@ Defines native Android application resources.
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/button_family"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    style="@style/Widget.OpenI2Pd.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:minHeight="@dimen/touch_target"
@@ -198,7 +198,7 @@ Defines native Android application resources.
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/button_open_license"
-            style="@style/Widget.Material3.Button.OutlinedButton"
+            style="@style/Widget.OpenI2Pd.OutlinedButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/margin_small"

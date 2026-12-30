@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: optional I2P mail.
+-->
+<resources>
+    <string name="mail_open">Открыть почтовый ящик</string>
+    <string name="mail_invalid_account">Используйте от 1 до 64 латинских букв ASCII, цифр, точек, дефисов или знаков подчёркивания. Точки в начале, в конце и подряд недопустимы. Не добавляйте @mail.i2p.</string>
+    <string name="mail_identity">Учётная запись · %1$s@mail.i2p</string>
+    <string name="mail_inbox">Входящие</string>
+    <string name="mail_compose">Написать</string>
+    <string name="mail_drafts">Черновики</string>
+    <string name="mail_close">Завершить сеанс почты</string>
+    <string name="mail_close_confirm">Завершить сеанс почты и удалить все локальные черновики и вложения? Письма на сервере сохранятся.</string>
+    <string name="mail_refresh">Загрузить входящие</string>
+    <string name="mail_invalid_number">Введите номер письма от 1 до 1024 из текущего списка или оставьте поле пустым, чтобы прочитать последнее письмо.</string>
+    <string name="mail_size_limit">Можно открыть только непустые письма размером до 256 КиБ.</string>
+    <string name="mail_range">Письма %1$d–%2$d из %3$d</string>
+    <string name="mail_numbers_only">У писем нет постоянных идентификаторов. Введите номер, чтобы прочитать письмо на этой позиции. Порядок может измениться.</string>
+    <string name="mail_newer">Более новые письма</string>
+    <string name="mail_older">Более старые письма</string>
+    <string name="mail_row">Письмо %1$d · %2$d Б</string>
+    <string name="mail_preview">%1$s\nОт кого · %2$s\nТема · %3$s</string>
+    <string name="mail_unavailable">%1$s · Размер вне допустимых пределов</string>
+    <string name="mail_back">Вернуться во входящие</string>
+    <string name="mail_reply">Ответить</string>
+    <string name="mail_forward">Переслать</string>
+    <string name="mail_file">Текстовое вложение · attachment.txt · %1$d Б</string>
+    <string name="mail_document_provider">Поставщик документов · %1$s</string>
+    <string name="mail_document_refused">Не удалось получить доступ к отдельному документу. Выберите локальный файл с нужными правами доступа.</string>
+    <string name="mail_preview_attachment">Просмотреть текстовое вложение</string>
+    <string name="mail_no_file">Без вложения</string>
+    <string name="mail_page">Страница %1$d из %2$d</string>
+    <string name="mail_previous">Предыдущая страница</string>
+    <string name="mail_next">Следующая страница</string>
+    <string name="mail_review_reply">Проверьте адрес получателя. Данные отправителя не проверены. В цитату включён только отображаемый текст.</string>
+    <string name="mail_quote_limit">Полная цитата или тема превышает допустимый размер черновика. Создайте новое письмо.</string>
+    <string name="mail_recipients">Разделяйте имена запятыми. Поддерживаются только адреса @mail.i2p. Во всех полях вместе можно указать до 32 разных получателей.</string>
+    <string name="mail_cc">Копия</string>
+    <string name="mail_bcc">Скрытая копия</string>
+    <string name="mail_save_draft">Сохранить черновик на время сеанса</string>
+    <string name="mail_discard">Удалить черновик</string>
+    <string name="mail_discard_confirm">Удалить текущий черновик и его вложение?</string>
+    <string name="mail_invalid_draft">Введите текст или прикрепите файл. Проверьте длину полей и удалите управляющие символы.</string>
+    <string name="mail_drafts_full">Уже сохранено восемь черновиков. Чтобы освободить место, удалите один из них в разделе «Черновики».</string>
+    <string name="mail_discard_saved">Удалить черновик %1$d</string>
+    <string name="mail_discard_saved_confirm">Удалить сохранённый черновик %1$d и его вложение?\n%2$s</string>
+    <string name="mail_editor_busy">Сохраните или удалите текущий черновик, прежде чем открывать другой.</string>
+    <string name="mail_drafts_empty">В этом сеансе нет сохранённых черновиков.</string>
+    <string name="mail_drafts_notice">Откройте черновик, чтобы перенести его в редактор. При закрытии этого экрана все черновики удаляются.</string>
+    <string name="mail_draft">Черновик %1$d · %2$s</string>
+    <string name="mail_invalid_send">Проверьте получателей, тему и текст. Используйте разные локальные адреса, соблюдайте ограничения размера в UTF-8 и удалите управляющие символы.</string>
+    <string name="mail_review">От кого · %1$s@mail.i2p\nКому · %2$s\nКопия · %3$s\nСкрытая копия · %4$s\nТема · %5$s</string>
+    <string name="mail_latest">Прочитать последнее письмо.</string>
+    <string name="mail_selected">Повторно проверить и открыть письмо %1$d.</string>
+    <string name="mail_by_number">Прочитать письмо, которое сейчас имеет номер %1$d? С прошлого посещения порядок мог измениться.</string>
+    <string name="mail_invalid_password">Пароль должен содержать от 1 до 128 печатных символов ASCII.</string>
+    <string name="mail_rejected">Сервер отклонил письмо. Черновик по-прежнему доступен.</string>
+    <string name="mail_not_sent">Письмо не отправлено. Проверьте туннель SMTP, учётные данные и адреса получателей.</string>
+    <string name="mail_export_unknown">Сохранение не подтверждено. Проверьте выбранный документ перед повторной попыткой.</string>
+    <string name="mail_refresh_required">Не удалось завершить чтение. Проверьте туннель POP3 и учётные данные, затем загрузите входящие заново.</string>
+    <string name="mail_unlock">Проверить неподтверждённую отправку</string>
+    <string name="mail_unlock_confirm">Возможно, сервер уже принял письмо. Проверьте это другим способом перед повторной отправкой. Разблокировать черновик для редактирования?</string>
+</resources>

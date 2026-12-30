@@ -4,9 +4,9 @@
  *
  * openi2pd: TrafficChartView.
  *
- * Custom view with a fixed 120-sample ring buffer for download and
+ * Custom view with a fixed projection buffer for download and
  * upload rates. It draws the grid plus a solid download and dashed
- * upload series with theme colours, so the two remain distinguishable
+ * upload series with theme colors, so the two remain distinguishable
  * without relying on hue, and never calls native code or performs I/O.
  *
  */
@@ -25,21 +25,18 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 
+import com.google.android.material.color.MaterialColors;
+
 /**
  * Compact, allocation-bounded traffic chart.
  *
- * <p>The view owns a fixed-size ring buffer. Samples are supplied by
- * {@link StatisticsFragment} from the router snapshot; the view itself
- * never calls native code and never performs I/O. Drawing is a simple
- * canvas pass over at most {@link #MAX_SAMPLES} points.</p>
+ * <p>The view takes a copy of one bounded live window or archive page.
+ * It never calls native code or performs I/O. Drawing is a canvas pass
+ * over at most {@link #MAX_SAMPLES} points, independent of uptime.</p>
  */
 public class TrafficChartView extends View {
-    public static final int MAX_SAMPLES = 120;
-
-    private final long[] downloadHistory = new long[MAX_SAMPLES];
-    private final long[] uploadHistory = new long[MAX_SAMPLES];
-    private int sampleCount;
-    private int nextIndex;
+    public static final int MAX_SAMPLES = TrafficWindow.POINTS;
+    private final TrafficWindow window = new TrafficWindow();
 
     private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint downloadPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -63,14 +60,20 @@ public class TrafficChartView extends View {
     public TrafficChartView(Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
         density = getResources().getDisplayMetrics().density;
+        setSaveEnabled(false);
         setWillNotDraw(false);
         configurePaints();
     }
 
     private void configurePaints() {
-        int gridColor = ContextCompat.getColor(getContext(), R.color.chart_grid);
-        int downloadColor = ContextCompat.getColor(getContext(), R.color.chart_download);
-        int uploadColor = ContextCompat.getColor(getContext(), R.color.chart_upload);
+        int gridColor = MaterialColors.getColor(this,
+                com.google.android.material.R.attr.colorOutlineVariant,
+                ContextCompat.getColor(getContext(), R.color.chart_grid));
+        int downloadColor = MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary,
+                ContextCompat.getColor(getContext(), R.color.chart_download));
+        int uploadColor = MaterialColors.getColor(this,
+                com.google.android.material.R.attr.colorSecondary,
+                ContextCompat.getColor(getContext(), R.color.chart_upload));
 
         gridPaint.setColor(gridColor);
         gridPaint.setStyle(Paint.Style.STROKE);
@@ -88,7 +91,7 @@ public class TrafficChartView extends View {
         uploadPaint.setStrokeCap(Paint.Cap.ROUND);
         uploadPaint.setStrokeJoin(Paint.Join.ROUND);
         // A dashed upload line keeps the two series distinguishable
-        // without relying on colour alone (grayscale, colour-vision
+        // without relying on color alone (grayscale, color-vision
         // deficiency).
         uploadPaint.setPathEffect(new DashPathEffect(new float[] {dp(6f), dp(4f)}, 0f));
 
@@ -101,95 +104,71 @@ public class TrafficChartView extends View {
         uploadFillPaint.setAlpha(26);
     }
 
-    /*
-     * Add one sample. Negative values are clamped to zero. The oldest
-     * sample is discarded once the ring is full.
-     */
-    public void addSample(long downloadBytesPerSecond, long uploadBytesPerSecond) {
-        downloadHistory[nextIndex] = Math.max(0L, downloadBytesPerSecond);
-        uploadHistory[nextIndex] = Math.max(0L, uploadBytesPerSecond);
-        nextIndex = (nextIndex + 1) % MAX_SAMPLES;
-        if (sampleCount < MAX_SAMPLES) {
-            sampleCount++;
-        }
-        invalidate();
-    }
-
+    /** Drop the displayed series when a status snapshot becomes unavailable. */
     public void clear() {
-        sampleCount = 0;
-        nextIndex = 0;
+        setContentDescription(null);
+        if (window.size == 0)
+            return;
+        window.begin(0);
         invalidate();
     }
 
     /** Replace a complete page, preserving missing samples as gaps. */
-    void showPage(long[] received, long[] sent) {
-        clear();
-        int size = Math.min(MAX_SAMPLES, Math.min(received.length, sent.length));
-        System.arraycopy(received, 0, downloadHistory, 0, size);
-        System.arraycopy(sent, 0, uploadHistory, 0, size);
-        sampleCount = size;
-        nextIndex = size % MAX_SAMPLES;
-        invalidate();
+    TrafficWindow showPage(long[] received, long[] sent) {
+        long previous = window.peak();
+        window.page(received, sent);
+        return refresh(previous);
     }
 
-    /*
-     * Actual peak across the retained download/upload samples, or zero.
-     */
-    public long getPeakBytesPerSecond() {
-        long peak = 0L;
-        for (int i = 0; i < sampleCount; i++) {
-            peak = Math.max(peak, downloadHistory[indexAt(i)]);
-            peak = Math.max(peak, uploadHistory[indexAt(i)]);
-        }
-        return peak;
+    /** A partial live window leaves the unobserved past empty. */
+    TrafficWindow showLive(LiveTrafficHistory history, TrafficWindow.Range range) {
+        long previous = window.peak();
+        history.project(range, window);
+        return refresh(previous);
     }
 
+    /** A repeated observer delivery does not invalidate an identical plot. */
+    private TrafficWindow refresh(long previousPeak) {
+        if (window.changed || previousPeak != window.peak())
+            invalidate();
+        return window;
+    }
+
+    /** Count time slots, including gaps between observed samples. */
     public int getSampleCount() {
-        return sampleCount;
+        return window.size;
     }
 
-    @NonNull
-    public long[] copyDownloadHistory() {
-        return chronologicalCopy(downloadHistory);
+    /** Return a negative value when the page contains no measured rate. */
+    public long getPeakBytesPerSecond() {
+        return window.peak();
     }
 
-    @NonNull
-    public long[] copyUploadHistory() {
-        return chronologicalCopy(uploadHistory);
+    String rate(long value) {
+        return value < 0 ? getContext().getString(R.string.value_unknown)
+                         : UiFormat.rate(getContext(), value);
     }
 
-    public void restoreHistory(@Nullable long[] download, @Nullable long[] upload) {
-        clear();
-        if (download == null || upload == null) {
-            return;
-        }
-        int length = Math.min(Math.min(download.length, upload.length), MAX_SAMPLES);
-        for (int i = 0; i < length; i++) {
-            addSample(download[i], upload[i]);
-        }
-    }
-
-    @NonNull
-    private long[] chronologicalCopy(@NonNull long[] source) {
-        long[] result = new long[sampleCount];
-        for (int i = 0; i < sampleCount; i++) {
-            result[i] = source[indexAt(i)];
-        }
-        return result;
-    }
-
-    private int indexAt(int chronologicalIndex) {
-        return (nextIndex - sampleCount + chronologicalIndex + MAX_SAMPLES * 2) % MAX_SAMPLES;
+    /** Text alternative based on the same raw observations as the displayed series. */
+    String summary(boolean download, int expected) {
+        var stats = (download ? window.down : window.up).observed;
+        var context = getContext();
+        return context.getString(R.string.traffic_series_summary,
+                context.getString(download ? R.string.statistics_chart_download
+                                           : R.string.statistics_chart_upload),
+                rate(stats.mean()), rate(stats.peak), UiFormat.count(context, stats.count),
+                UiFormat.count(context, expected));
     }
 
     @Override
     protected void onDraw(@NonNull Canvas canvas) {
         super.onDraw(canvas);
 
-        float left = getPaddingLeft();
-        float top = getPaddingTop();
-        float right = getWidth() - getPaddingRight();
-        float bottom = getHeight() - getPaddingBottom();
+        float margin = downloadPaint.getStrokeWidth();
+        float left = getPaddingLeft() + margin;
+        float top = getPaddingTop() + margin;
+        float right = getWidth() - getPaddingRight() - margin;
+        float bottom = getHeight() - getPaddingBottom() - margin;
         if (right <= left || bottom <= top) {
             return;
         }
@@ -199,19 +178,14 @@ public class TrafficChartView extends View {
             canvas.drawLine(left, y, right, y, gridPaint);
         }
 
-        if (sampleCount == 0) {
+        if (window.size == 0) {
             return;
         }
 
-        long maximum = 1024L;
-        for (int i = 0; i < sampleCount; i++) {
-            maximum = Math.max(maximum, downloadHistory[indexAt(i)]);
-            maximum = Math.max(maximum, uploadHistory[indexAt(i)]);
-        }
-
+        long maximum = Math.max(1L, window.peak());
         buildPath(
-                downloadPath, downloadFillPath, downloadHistory, maximum, left, top, right, bottom);
-        buildPath(uploadPath, uploadFillPath, uploadHistory, maximum, left, top, right, bottom);
+                downloadPath, downloadFillPath, window.down, maximum, left, top, right, bottom);
+        buildPath(uploadPath, uploadFillPath, window.up, maximum, left, top, right, bottom);
 
         canvas.drawPath(downloadFillPath, downloadFillPaint);
         canvas.drawPath(uploadFillPath, uploadFillPaint);
@@ -219,35 +193,40 @@ public class TrafficChartView extends View {
         canvas.drawPath(uploadPath, uploadPaint);
     }
 
-    private void buildPath(@NonNull Path line, @NonNull Path fill, @NonNull long[] values,
+    private void buildPath(@NonNull Path line, @NonNull Path fill, TrafficWindow.Series series,
             long maximum, float left, float top, float right, float bottom) {
         line.reset();
         fill.reset();
 
-        int pointCount = Math.max(2, sampleCount);
         float plotWidth = right - left;
         float plotHeight = bottom - top;
 
         boolean open = false;
         float lastX = left;
-        for (int point = 0; point < pointCount; point++) {
-            int sample = sampleCount == 1 ? 0 : Math.min(point, sampleCount - 1);
-            float x = left + plotWidth * point / (pointCount - 1f);
-            if (values[indexAt(sample)] < 0) {
+        for (int point = 0; point < window.size; point++) {
+            float x = window.size <= 1 ? right : left + plotWidth * point / (window.size - 1f);
+            long value = series.means[point];
+            // Even a single missing second breaks the line at both edges
+            // of a partial point. Its measured mean is still a visible dot.
+            if (!series.complete[point]) {
                 if (open) {
                     fill.lineTo(lastX, bottom);
                     fill.close();
                 }
                 open = false;
-                continue;
+                if (value < 0)
+                    continue;
             }
             lastX = x;
-            float ratio = (float) Math.min(1.0d, values[indexAt(sample)] / (double) maximum);
+            float ratio = (float) Math.min(1.0d, value / (double) maximum);
             float y = bottom - plotHeight * ratio;
             if (!open) {
-                open = true;
-                line.moveTo(x, y);
+                // An isolated sample is a point, never a full-width rate.
+                line.moveTo(Math.max(left, x - 0.5f), y);
                 line.lineTo(Math.min(right, x + 0.5f), y);
+                if (!series.complete[point])
+                    continue;
+                open = true;
                 fill.moveTo(x, bottom);
                 fill.lineTo(x, y);
             } else {

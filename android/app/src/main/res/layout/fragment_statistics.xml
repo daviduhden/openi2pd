@@ -12,6 +12,7 @@ Defines native Android application resources.
 <androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/statistics_scroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:clipToPadding="false"
@@ -44,58 +45,83 @@ Defines native Android application resources.
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:text="@string/statistics_chart_title"
-                    android:textAppearance="@style/TextAppearance.OpenI2Pd.SectionTitle" />
+                    android:textAppearance="@style/TextAppearance.OpenI2Pd.Headline" />
 
-                <TextView
-                    android:id="@+id/operational_metrics"
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/traffic_ranges"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/margin_small"
-                    android:textAppearance="@style/TextAppearance.OpenI2Pd.Label" />
+                    android:saveEnabled="false"
+                    app:chipSpacingHorizontal="@dimen/margin_small"
+                    app:chipSpacingVertical="@dimen/margin_tiny"
+                    app:selectionRequired="true"
+                    app:singleLine="false"
+                    app:singleSelection="true">
 
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/rate_period"
-                    android:layout_width="wrap_content"
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/traffic_minute"
+                        style="@style/Widget.OpenI2Pd.TrafficRange"
+                        android:checked="true"
+                        android:text="@string/traffic_minute" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/traffic_five_minutes"
+                        style="@style/Widget.OpenI2Pd.TrafficRange"
+                        android:text="@string/traffic_five_minutes" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/traffic_fifteen_minutes"
+                        style="@style/Widget.OpenI2Pd.TrafficRange"
+                        android:text="@string/traffic_fifteen_minutes" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/traffic_hour"
+                        style="@style/Widget.OpenI2Pd.TrafficRange"
+                        android:text="@string/traffic_hour" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/traffic_six_hours"
+                        style="@style/Widget.OpenI2Pd.TrafficRange"
+                        android:text="@string/traffic_six_hours" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/traffic_day"
+                        style="@style/Widget.OpenI2Pd.TrafficRange"
+                        android:text="@string/traffic_day" />
+                </com.google.android.material.chip.ChipGroup>
+
+                <TextView
+                    android:id="@+id/rate_window"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:minHeight="48dp"
-                    android:text="@string/statistics_chart_window" />
+                    android:layout_marginTop="@dimen/margin_small"
+                    android:text="@string/statistics_chart_window"
+                    android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricLabel" />
 
                 <dev.uhden.i2pd.router.TrafficChartView
                     android:id="@+id/traffic_chart"
                     android:layout_width="match_parent"
                     android:layout_height="@dimen/chart_height"
                     android:layout_marginTop="@dimen/margin_small"
-                    android:importantForAccessibility="yes" />
+                    android:importantForAccessibility="yes"
+                    android:visibility="gone" />
 
-                <LinearLayout
+                <TextView
+                    android:id="@+id/chart_legend"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/margin_small"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/statistics_chart_download"
-                        android:textAppearance="@style/TextAppearance.OpenI2Pd.Label"
-                        android:textColor="@color/chart_download" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="@dimen/margin_medium"
-                        android:text="@string/statistics_chart_upload"
-                        android:textAppearance="@style/TextAppearance.OpenI2Pd.Label"
-                        android:textColor="@color/chart_upload" />
-                </LinearLayout>
+                    android:text="@string/about_data_unavailable"
+                    android:textAppearance="@style/TextAppearance.OpenI2Pd.Body" />
 
                 <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/margin_tiny"
-                    android:id="@+id/rate_window"
-                    android:text="@string/statistics_chart_window"
-                    android:textAppearance="@style/TextAppearance.OpenI2Pd.Label" />
+                    android:id="@+id/traffic_download_summary"
+                    style="@style/Widget.OpenI2Pd.TrafficSummary" />
+
+                <TextView
+                    android:id="@+id/traffic_upload_summary"
+                    style="@style/Widget.OpenI2Pd.TrafficSummary" />
 
                 <TextView
                     android:id="@+id/stat_chart_peak"
@@ -105,21 +131,39 @@ Defines native Android application resources.
                     android:text="@string/statistics_chart_peak_unknown"
                     android:textAppearance="@style/TextAppearance.OpenI2Pd.Label"
                     android:textColor="?attr/colorOnSurfaceVariant" />
+
+                <TextView
+                    android:id="@+id/traffic_sampling_hint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/margin_tiny"
+                    android:text="@string/traffic_range_hint"
+                    android:textAppearance="@style/TextAppearance.OpenI2Pd.Label" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/rate_period"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/space_compact"
+                    android:minHeight="@dimen/touch_target"
+                    android:text="@string/statistics_change_period" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <LinearLayout
+        <TextView
+            style="@style/Widget.OpenI2Pd.SectionHeading"
+            android:text="@string/traffic_current_session" />
+
+        <dev.uhden.i2pd.router.AdaptiveGrid
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/margin_small"
-            android:orientation="horizontal">
+            android:layout_marginTop="@dimen/margin_small">
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="@dimen/margin_small"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -155,9 +199,8 @@ Defines native Android application resources.
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -190,20 +233,11 @@ Defines native Android application resources.
                         android:textColor="?attr/colorOnSurfaceVariant" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/margin_small"
-            android:orientation="horizontal">
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="@dimen/margin_small"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -230,9 +264,8 @@ Defines native Android application resources.
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -256,20 +289,11 @@ Defines native Android application resources.
                         android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricValue" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/margin_small"
-            android:orientation="horizontal">
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="@dimen/margin_small"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -296,9 +320,8 @@ Defines native Android application resources.
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -322,20 +345,11 @@ Defines native Android application resources.
                         android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricValue" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/margin_small"
-            android:orientation="horizontal">
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="@dimen/margin_small"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -362,9 +376,8 @@ Defines native Android application resources.
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -388,12 +401,13 @@ Defines native Android application resources.
                         android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricValue" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
-        </LinearLayout>
+        </dev.uhden.i2pd.router.AdaptiveGrid>
 
         <com.google.android.material.card.MaterialCardView
-            style="@style/Widget.OpenI2Pd.MetricCard"
+            style="@style/Widget.OpenI2Pd.Card"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content">
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_small">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -417,10 +431,11 @@ Defines native Android application resources.
                     android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricValue" />
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/netdb_refresh"
+                    style="?attr/materialButtonTonalStyle"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/margin_small"
-                    android:minHeight="48dp"
+                    android:minHeight="@dimen/touch_target"
                     android:text="@string/netdb_refresh" />
 
                 <TextView
@@ -433,5 +448,28 @@ Defines native Android application resources.
                     android:textAppearance="@style/TextAppearance.OpenI2Pd.Label" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/traffic_details_toggle"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/section_spacing"
+            android:minHeight="@dimen/touch_target"
+            android:text="@string/traffic_show_details" />
+
+        <TextView
+            android:id="@+id/operational_heading"
+            style="@style/Widget.OpenI2Pd.SectionHeading"
+            android:text="@string/dashboard_live_metrics"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/operational_metrics"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:saveEnabled="false"
+            android:textAppearance="@style/TextAppearance.OpenI2Pd.Body"
+            android:visibility="gone" />
     </dev.uhden.i2pd.router.MaxWidthLinearLayout>
 </androidx.core.widget.NestedScrollView>

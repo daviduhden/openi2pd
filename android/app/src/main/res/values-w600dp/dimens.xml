@@ -14,4 +14,6 @@ Defines native Android application resources.
         column cap aligned with that qualifier, not only with
         smallestWidth. -->
     <dimen name="content_max_width">1000dp</dimen>
+    <dimen name="screen_padding">24dp</dimen>
+    <dimen name="screen_padding_bottom">32dp</dimen>
 </resources>

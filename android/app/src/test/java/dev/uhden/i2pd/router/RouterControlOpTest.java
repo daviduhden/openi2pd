@@ -47,17 +47,12 @@ public final class RouterControlOpTest {
                 importOp.code, -1, 0, new String[] {"content://provider/file"}));
         assertNull(RouterControlOp.decode(importOp.code, 0, 0, new String[] {"content://"}));
 
-        for (var storage : new RouterControlOp[] {
-                     RouterControlOp.TREE, RouterControlOp.DETACH, RouterControlOp.STORAGE}) {
-            String[] valid = storage == RouterControlOp.TREE
-                    ? new String[] {"Torrents", HASH, "content://provider/tree"}
-                    : new String[] {"Torrents", HASH};
-            assertEquals(storage, RouterControlOp.decode(storage.code, 0, 0, valid));
-        }
-        assertNull(RouterControlOp.decode(
-                RouterControlOp.TREE.code, 0, 0, new String[] {"Torrents", HASH, "content://"}));
         for (var storage :
                 new RouterControlOp[] {RouterControlOp.DETACH, RouterControlOp.STORAGE}) {
+            assertEquals(storage, RouterControlOp.decode(
+                                          storage.code, 0, 0, new String[] {"Torrents", HASH}));
+            assertNull(RouterControlOp.decode(
+                    storage.code, 1, 0, new String[] {"Torrents", HASH}));
             for (String[] bad : new String[][] {{"", HASH}, {"bad\ntunnel", HASH},
                          {"Torrents", HASH.substring(1)}, {"Torrents", HASH + "0"},
                          {"Torrents", "g".repeat(40)}})
@@ -82,6 +77,35 @@ public final class RouterControlOpTest {
         assertNull(RouterControlOp.decode(create.code, 262144, 3,
                 new String[] {"content://provider/source", "http://tracker.i2p/announce\nx"}));
         assertNull(RouterControlOp.decode(create.code, 262144, 3, new String[] {"file:///source"}));
+    }
+
+    @Test
+    public void payloadGrantRequiresTheSelectedTunnelAndCanonicalTorrentId() {
+        var op = RouterControlOp.TREE;
+        String uri = "content://provider/tree/folder";
+        String[] valid = {"Torrents", HASH, uri, "2147483647", "9223372036854775807"};
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0, valid));
+        assertEquals(op, RouterControlOp.decode(op.code, 7, 0, valid));
+        assertNull(RouterControlOp.decode(op.code, -1, 0, valid));
+        assertNull(RouterControlOp.decode(op.code, 7, 1, valid));
+        // A pre-upgrade request lacks a row or a list revision.
+        assertNull(RouterControlOp.decode(op.code, 0, 0, new String[] {"Torrents", HASH, uri}));
+        assertNull(RouterControlOp.decode(
+                op.code, 0, 0, new String[] {"Torrents", HASH, uri, "1"}));
+        for (String revision : new String[] {"", "0", "01", "-1", "9223372036854775808", "1\n"})
+            assertNull(RouterControlOp.decode(
+                    op.code, 0, 0, new String[] {"Torrents", HASH, uri, "1", revision}));
+        for (String id : new String[] {"", "0", "01", "2147483648", "-1", "1\n", "1 2"})
+            assertNull(RouterControlOp.decode(
+                    op.code, 0, 0, new String[] {"Torrents", HASH, uri, id, "1"}));
+        for (String[] bad : new String[][] {{"", HASH, uri, "1", "1"},
+                     {"bad\ntunnel", HASH, uri, "1", "1"},
+                     {"t".repeat(1025), HASH, uri, "1", "1"},
+                     {"Torrents", HASH.substring(1), uri, "1", "1"},
+                     {"Torrents", "g".repeat(40), uri, "1", "1"},
+                     {"Torrents", HASH, "content://", "1", "1"},
+                     {"Torrents", HASH, "file:///tmp", "1", "1"}})
+            assertNull(RouterControlOp.decode(op.code, 0, 0, bad));
     }
 
     @Test

@@ -28,17 +28,14 @@ Defines native Android application resources.
         android:paddingEnd="@dimen/screen_padding"
         android:paddingBottom="@dimen/screen_padding_bottom">
 
-        <LinearLayout
+        <dev.uhden.i2pd.router.AdaptiveGrid
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
+            android:layout_height="wrap_content">
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="@dimen/margin_small"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -65,9 +62,8 @@ Defines native Android application resources.
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -91,20 +87,11 @@ Defines native Android application resources.
                         android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricValue" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/margin_small"
-            android:orientation="horizontal">
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="@dimen/margin_small"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -131,9 +118,8 @@ Defines native Android application resources.
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -157,7 +143,7 @@ Defines native Android application resources.
                         android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricValue" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
-        </LinearLayout>
+        </dev.uhden.i2pd.router.AdaptiveGrid>
 
         <TextView
             android:id="@+id/text_grace_remaining"
@@ -183,32 +169,22 @@ Defines native Android application resources.
             app:trackCornerRadius="2dp"
             tools:visibility="visible" />
 
-        <LinearLayout
+        <dev.uhden.i2pd.router.AdaptiveGrid
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/margin_small"
-            android:orientation="horizontal">
+            android:layout_marginTop="@dimen/margin_small">
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/button_reload_tunnels"
-                style="@style/Widget.Material3.Button.OutlinedButton"
+                style="@style/Widget.OpenI2Pd.DashboardAction"
                 android:enabled="false"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="@dimen/margin_small"
-                android:layout_weight="1"
-                android:minHeight="@dimen/touch_target"
                 android:text="@string/action_reload_tunnels_config" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/button_graceful_stop"
-                style="@style/Widget.Material3.Button.OutlinedButton"
+                style="@style/Widget.OpenI2Pd.DashboardAction"
                 android:enabled="false"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:minHeight="@dimen/touch_target"
                 android:text="@string/action_graceful_stop" />
-        </LinearLayout>
+        </dev.uhden.i2pd.router.AdaptiveGrid>
     </dev.uhden.i2pd.router.MaxWidthLinearLayout>
 </androidx.core.widget.NestedScrollView>

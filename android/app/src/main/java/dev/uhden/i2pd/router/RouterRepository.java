@@ -416,14 +416,14 @@ public final class RouterRepository implements RouterService.Listener {
     /*
      * Persist a selected SAF payload tree on the service's SAF worker.
      */
-    public void selectPayloadTree(String tunnel, String hash, android.net.Uri tree,
+    public void selectPayloadTree(TorrentControl.PayloadTarget target, android.net.Uri tree,
             java.util.function.Consumer<Boolean> callback) {
         RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept(false));
             return;
         }
-        local.selectPayloadTree(tunnel, hash, tree, callback);
+        local.selectPayloadTree(target, tree, callback);
     }
 
     /*

@@ -133,6 +133,34 @@ sub arrays {
     return ( \%items, \%attrs );
 }
 
+# Android resolves each resource by type and name across the whole
+# configuration. A feature can move its strings without moving the
+# translations. Detect a duplicate before merging either definition.
+sub collect_values {
+    my ( $tag, $kind, $read ) = @_;
+    my $dir = File::Spec->catdir( $res, $language_dir{$tag} );
+    my ( %items, %attributes, %origin );
+    return ( \%items, \%attributes ) unless -d $dir;
+    opendir( my $dh, $dir ) or croak "opendir($dir): $!";
+    my @files = sort grep { /[.]xml\z/x } readdir($dh);
+    closedir($dh);
+    for my $file (@files) {
+        my $path = File::Spec->catfile( $dir, $file );
+        next unless -f $path;
+        my ( $values, $attrs ) = $read->($path);
+        for my $key ( sort keys %$values ) {
+            if ( exists $origin{$key} ) {
+                fail("duplicate $kind $key in $path and $origin{$key}");
+                next;
+            }
+            $origin{$key} = $path;
+            $items{$key}  = $values->{$key};
+            $attributes{$key} = $attrs->{$key} if defined $attrs;
+        }
+    }
+    return ( \%items, \%attributes );
+}
+
 sub placeholders {
     my ($value) = @_;
     my @matches = ( $value =~ /%(?:\d+\$)?[-+ 0#]*\d*(?:\.\d+)?[sd]/gx );
@@ -208,7 +236,7 @@ sub check_string_catalogs {
           File::Spec->catfile( $res, $language_dir{$tag}, 'strings.xml' );
         fail("missing locale catalog $path") unless -f $path;
         next                                 unless -f $path;
-        my ($translated) = catalog($path);
+        my ($translated) = collect_values( $tag, 'string', \&catalog );
         $translations{$tag} = $translated;
         for my $name ( sort keys %$base ) {
             next if $base_attrs->{$name} =~ /translatable="false"/x;
@@ -216,10 +244,12 @@ sub check_string_catalogs {
               unless exists $translated->{$name};
         }
         for my $name ( sort keys %$translated ) {
-            fail("extra $tag string $name") unless exists $base->{$name};
+            if ( !exists $base->{$name} ) {
+                fail("extra $tag string $name");
+                next;
+            }
             fail("translatable=false key $name present in $tag")
               if $base_attrs->{$name} =~ /translatable="false"/x;
-            next unless exists $base->{$name};
             my $want = placeholders( $base->{$name} );
             my $got  = placeholders( $translated->{$name} );
             fail("placeholder mismatch for $tag:$name ($want != $got)")
@@ -278,7 +308,7 @@ sub check_plural_catalogs {
         my $path =
           File::Spec->catfile( $res, $language_dir{$tag}, 'strings.xml' );
         next unless -f $path;
-        my $translated = plurals($path);
+        my ($translated) = collect_values( $tag, 'plurals', \&plurals );
         for my $name ( sort keys %$base_plurals ) {
             fail("missing $tag plurals $name")
               unless exists $translated->{$name};
@@ -317,6 +347,7 @@ sub check_plural_catalogs {
 
 sub check_base_arrays {
     my ( $base_arrays, $base_attrs ) = @_;
+    check_theme_choices( $base_arrays, $base_attrs );
 
     for my $name ( sort keys %$base_arrays ) {
         next if $base_attrs->{$name} =~ /translatable="false"/x;
@@ -331,6 +362,39 @@ sub check_base_arrays {
     return;
 }
 
+# Android persists tokens by index. Moving a label in a split resource
+# file must not cause Light, Dark or OLED to store a different value.
+sub check_theme_choices {
+    my ( $base_arrays, $attrs ) = @_;
+    my @tokens = qw(system light dark oled);
+    my @labels = map { '@string/pref_theme_' . $_ } @tokens;
+    for my $pair (
+        [ 'pref_theme_values', \@tokens ],
+        [ 'pref_theme_labels', \@labels ]
+      )
+    {
+        my ( $key, $expected ) = @$pair;
+        my $items = $base_arrays->{$key} // [];
+        if ( @$items != @$expected ) {
+            fail("missing or reordered theme choices in $key");
+            next;
+        }
+        for my $index ( 0 .. $#$expected ) {
+            my $value = $items->[$index];
+            $value =~ s/\A\s+|\s+\z//gx;
+            fail("missing or reordered theme choices in $key")
+              if $value ne $expected->[$index];
+        }
+    }
+    fail('pref_theme_values must be translatable=false')
+      unless ( $attrs->{pref_theme_values} // '' ) =~
+      / \b translatable="false" /x;
+    fail('theme labels must inherit translated strings')
+      if ( $attrs->{pref_theme_labels} // '' ) =~
+      / \b translatable="false" /x;
+    return;
+}
+
 sub check_array_catalogs {
     my ( $base_arrays, $base_attrs ) = @_;
     check_base_arrays( $base_arrays, $base_attrs );
@@ -338,9 +402,19 @@ sub check_array_catalogs {
         my $path =
           File::Spec->catfile( $res, $language_dir{$tag}, 'strings.xml' );
         next unless -f $path;
-        my ( $translated, $translated_attrs ) = arrays($path);
+        my ($translated) = collect_values( $tag, 'string-array', \&arrays );
         for my $name ( sort keys %$base_arrays ) {
             next if $base_attrs->{$name} =~ /translatable="false"/x;
+            # An array of references inherits its labels from the
+            # translated strings. Its order must match the value array.
+            my $labels = $base_arrays->{$name};
+            if ( @{$labels}
+                && !grep { !m{\A\s*\@string/\w+\s*\z}x } @{$labels} )
+            {
+                fail("localized override of reference array $name in $tag")
+                  if exists $translated->{$name};
+                next;
+            }
             fail("missing $tag array $name")
               unless exists $translated->{$name};
             next unless exists $translated->{$name};
@@ -367,8 +441,10 @@ sub check_array_catalogs {
             }
         }
         for my $name ( sort keys %$translated ) {
-            fail("extra $tag array $name")
-              unless exists $base_arrays->{$name};
+            if ( !exists $base_arrays->{$name} ) {
+                fail("extra $tag array $name");
+                next;
+            }
             fail("translatable=false key $name present in $tag")
               if $base_attrs->{$name} =~ /translatable="false"/x;
         }
@@ -546,11 +622,13 @@ sub check_resource_references {
 
 check_resource_directories();
 my $base_path = File::Spec->catfile( $res, qw(values strings.xml) );
-my ( $base, $base_attrs ) = catalog($base_path);
+fail("missing locale catalog $base_path") unless -f $base_path;
+my ( $base, $base_attrs ) = collect_values( 'en', 'string', \&catalog );
 my $translations = check_string_catalogs( $base, $base_attrs );
-my $base_plurals = plurals($base_path);
+my ($base_plurals) = collect_values( 'en', 'plurals', \&plurals );
 check_plural_catalogs($base_plurals);
-my ( $base_arrays, $base_array_attrs ) = arrays($base_path);
+my ( $base_arrays, $base_array_attrs ) =
+  collect_values( 'en', 'string-array', \&arrays );
 check_array_catalogs( $base_arrays, $base_array_attrs );
 check_positional_placeholders( $base, $translations );
 check_locale_configuration();
@@ -599,7 +677,8 @@ qualifiers, so a stray F<values-zh> cannot silently serve Traditional Chinese;
 
 =item *
 
-catalog parity with F<values/strings.xml>, including string, plural and
+catalog parity across XML files in each locale directory, including
+duplicate definitions, string, plural and
 string-array keys and item counts, that a C<translatable="false"> key is not
 translated, that no translated key is missing or extra, and that a
 translation is not an English fallback except for technical tokens, units,
@@ -624,7 +703,8 @@ the Gradle C<localeFilters> list C<en, es, ru, zh-rCN>;
 =item *
 
 the Fastlane store-metadata locale directories, the
-C<pref_*_values> arrays marked untranslatable, every C<R.string>,
+C<pref_*_values> arrays marked untranslatable, the ordered theme tokens
+and their label references, every C<R.string>,
 C<R.plurals> and C<@string> reference resolving in the source catalog, and
 the absence of a process-wide locale override in production sources.
 

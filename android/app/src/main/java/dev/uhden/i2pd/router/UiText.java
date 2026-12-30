@@ -27,6 +27,15 @@ final class UiText {
     private UiText() {
     }
 
+    static int adminNotice(AdminReply reply, int success, int rejection) {
+        return switch (reply) {
+            case OK -> success;
+            case ACCEPTED -> R.string.book_queued;
+            case REJECTED -> rejection;
+            case UNKNOWN -> R.string.admin_unknown;
+        };
+    }
+
     /*
      * Canonical preference value for an explicit per-app locale.
      *
@@ -174,10 +183,37 @@ final class UiText {
     static String diagnostic(Context context, String text) {
         if (text == null || text.isEmpty())
             return "";
-        int resource = switch (text) {
+        int resource = diagnosticResource(text);
+        return resource == 0 ? text : context.getString(resource);
+    }
+
+    // Unknown reply text can include request or provider data. Only
+    // publish a recognized diagnostic through the UI resource table.
+    static int torrentFailure(String text) {
+        if ("control busy".equals(text))
+            return R.string.torrent_busy;
+        if ("router stopped".equals(text) || "torrent service is stopped".equals(text))
+            return R.string.operation_native_unavailable;
+        if ("torrent tunnel not found".equals(text))
+            return R.string.torrent_invalid_session;
+        if ("torrent not found".equals(text))
+            return R.string.torrent_invalid_selection;
+        if ("paused public torrent required".equals(text))
+            return R.string.torrent_tracker_paused;
+        int resource = text == null ? 0 : diagnosticResource(text);
+        return resource == 0 ? R.string.torrent_operation_failed_generic : resource;
+    }
+
+    private static int diagnosticResource(String text) {
+        return switch (text) {
             case "Permission denied" -> R.string.operation_permission_denied;
             case "I/O operation failed", "request failed" -> R.string.operation_io_failed;
-            case "Operation timed out", "No response" -> R.string.operation_timed_out;
+            case "Operation timed out", "No response", "command timed out" ->
+                R.string.operation_timed_out;
+            case "command outcome unknown" -> R.string.torrent_command_unknown;
+            case "removal unavailable" -> R.string.torrent_removal_unavailable;
+            case "payload storage unavailable" -> R.string.torrent_error_location;
+            case "recheck payload storage before resuming" -> R.string.torrent_storage_recheck;
             case "Operation cancelled" -> R.string.operation_cancelled;
             case "Service is stopping" -> R.string.operation_service_stopping;
             case "Native router unavailable" -> R.string.operation_native_unavailable;
@@ -204,9 +240,9 @@ final class UiText {
                     "invalid or oversized comment" ->
                 R.string.torrent_invalid_comment;
             case "comments disabled for private torrents" -> R.string.torrent_comments_private;
-            case "Invalid control response", "Invalid control header", "Invalid response length",
-                    "Invalid response field", "Duplicate response field", "malformed response",
-                    "oversized response" ->
+            case "Invalid control response", "Invalid control header", "Invalid control payload",
+                    "Invalid response length", "Invalid response field", "Duplicate response field",
+                    "malformed response", "oversized response" ->
                 R.string.torrent_invalid_response;
             case "clock-skew", "Clock skew" -> R.string.router_error_clock;
             case "offline", "Offline" -> R.string.status_offline;
@@ -215,7 +251,6 @@ final class UiText {
             case "no-descriptors", "No descriptors" -> R.string.router_error_descriptors;
             default -> 0;
         };
-        return resource == 0 ? text : context.getString(resource);
     }
 
     /*

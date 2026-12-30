@@ -19,7 +19,6 @@ import android.provider.DocumentsContract;
 
 import java.io.Closeable;
 import java.io.IOException;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.SynchronousQueue;
@@ -37,9 +36,19 @@ import java.util.concurrent.atomic.AtomicReference;
  * up sockets. A scheduled 45 s alarm cancels the operation and posts
  * its timeout callback on the main thread. {@link #cancel()} closes the
  * current socket or descriptor off the task thread and cancels the
- * provider signal; it is idempotent.</p>
+ * provider signal. Repeated cancellation has no effect.</p>
  */
 final class MailTask {
+    enum Kind { LIST, READ, SEND, IMPORT, EXPORT }
+
+    final Kind kind;
+    final MailSmtp submission;
+
+    MailTask(Kind kind) {
+        this.kind = kind;
+        submission = kind == Kind.SEND ? new MailSmtp() : null;
+    }
+
     private static final ThreadPoolExecutor EXECUTOR =
             new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new SynchronousQueue<>());
     private static final ScheduledThreadPoolExecutor STOP = new ScheduledThreadPoolExecutor(2);
@@ -54,7 +63,7 @@ final class MailTask {
 
     /*
      * Run one operation on the single lane. False means the lane was
-     * busy or shut down; no callback is posted in that case.
+     * busy or shut down and no callback will be posted.
      */
     boolean start(Runnable task, Runnable timeout) {
         try {
@@ -79,6 +88,8 @@ final class MailTask {
     void cancel() {
         if (!canceled.compareAndSet(false, true))
             return;
+        if (submission != null)
+            submission.finish();
         STOP.execute(() -> {
             Closeable resource = current.getAndSet(null);
             if (resource != null) {
@@ -96,43 +107,7 @@ final class MailTask {
         require(!canceled.get());
     }
 
-    /*
-     * Read-only control request. No mail operands cross Binder. The
-     * latch is bounded to 10 s; the scan walks at most 16 tunnel pages
-     * (offset 0..240) to find the running local client listener.
-     */
-    private String listener(RouterViewModel model, MailClient.Service service) throws IOException {
-        var result = new AtomicReference<String>();
-        var ready = new CountDownLatch(1);
-        MAIN.post(() -> scan(model, service, 0, ready, result));
-        try {
-            require(ready.await(10, TimeUnit.SECONDS) && result.get() != null);
-        } catch (InterruptedException stopped) {
-            Thread.currentThread().interrupt();
-            throw new IOException();
-        }
-        check();
-        return result.get();
-    }
 
-    private void scan(RouterViewModel model, MailClient.Service service, int offset,
-            CountDownLatch ready, AtomicReference<String> result) {
-        if (canceled.get()) {
-            ready.countDown();
-            return;
-        }
-        model.tunnelAdmin("list", Integer.toString(offset), 0, response -> {
-            var inventory = RuntimeAdminPolicy.inventory(response, offset);
-            String ticket = service.ticket(inventory);
-            if (ticket == null && inventory != null && offset + 16 < inventory.total()
-                    && offset < 240) {
-                scan(model, service, offset + 16, ready, result);
-                return;
-            }
-            result.set(ticket);
-            ready.countDown();
-        });
-    }
 
     /*
      * Require the same running listener on both sides of connect, so a
@@ -140,14 +115,16 @@ final class MailTask {
      * The client is registered as the cancellable resource before any
      * check.
      */
-    void connect(MailClient client, RouterViewModel model, MailClient.Service service)
-            throws IOException {
+    MailWire connect(MailClient client, RouterViewModel model, MailClient.Service service,
+            String expected) throws IOException {
+        require(service == MailClient.Service.SEND ? kind == Kind.SEND
+                : kind == Kind.READ || kind == Kind.LIST);
         current.set(client);
         check();
-        String ticket = listener(model, service);
-        client.connect(service);
-        require(ticket.equals(listener(model, service)));
-        check();
+        if (!BuildConfig.WITH_MAIL)
+            throw new IOException();
+        return client.connect(service, expected,
+                () -> ApplicationConnection.listener(model, service.route, canceled), this::check);
     }
 
     /*
@@ -158,29 +135,56 @@ final class MailTask {
      */
     byte[] document(Context context, Uri uri, byte[] export) throws IOException {
         check();
-        require(uri != null && "content".equals(uri.getScheme())
+        require(uri != null && "content".equals(uri.getScheme()) && !DocumentsContract.isTreeUri(uri)
                 && DocumentsContract.isDocumentUri(context, uri));
+        return transfer((access, cancellation) -> context.getContentResolver()
+                                .openFileDescriptor(uri, access, cancellation), export);
+    }
+
+    interface Document {
+        ParcelFileDescriptor open(String access, CancellationSignal cancellation) throws IOException;
+    }
+
+    // Borrow one reviewed document capability. Close its descriptor
+    // before returning any result to the UI, including on failure.
+    byte[] transfer(Document document, byte[] export) throws IOException {
+        check();
+        require(export == null ? kind == Kind.IMPORT : kind == Kind.EXPORT);
         if (export != null)
             MailMessage.validate(export);
-        try (var fd = context.getContentResolver().openFileDescriptor(
-                     uri, export == null ? "r" : "rw", signal)) {
+        byte[] imported = null;
+        try (var fd = document.open(export == null ? "r" : "rw", signal)) {
             require(fd != null);
             current.set(fd);
             check();
             if (export == null) {
+                long size = fd.getStatSize();
+                require(size == -1 || (size > 0 && size <= MailMessage.ATTACHMENT));
                 try (var in = new ParcelFileDescriptor.AutoCloseInputStream(fd)) {
-                    return MailMessage.readAttachment(in);
+                    // A pipe has no stat size. For a regular document
+                    // check both the starting offset and the final size.
+                    require(size == -1 || in.getChannel().position() == 0);
+                    imported = MailMessage.readAttachment(in);
+                    require(size == -1 || (imported.length == size && fd.getStatSize() == size));
+                    check();
+                    return imported;
                 }
             }
             // Never truncate an existing document or follow a sender
             // supplied path. A failed write is never replayed.
             require(fd.getStatSize() == 0);
             try (var out = new ParcelFileDescriptor.AutoCloseOutputStream(fd)) {
+                require(out.getChannel().position() == 0);
                 check();
                 out.write(export);
                 out.flush();
+                require(fd.getStatSize() == export.length);
+                check();
             }
             return null;
+        } catch (IOException | RuntimeException error) {
+            MailMessage.wipe(imported);
+            throw error;
         }
     }
 }

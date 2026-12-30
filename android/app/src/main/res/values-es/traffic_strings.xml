@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: live traffic and closed periods in Spanish.
+-->
+<resources>
+    <string name="traffic_connectivity">%1$s · %2$s</string>
+    <string name="traffic_minute">1 min</string>
+    <string name="traffic_five_minutes">5 min</string>
+    <string name="traffic_fifteen_minutes">15 min</string>
+    <string name="traffic_hour">1 h</string>
+    <string name="traffic_six_hours">6 h</string>
+    <string name="traffic_day">24 h</string>
+    <string name="traffic_live_range">En vivo · %1$s · %2$d s por punto</string>
+    <string name="traffic_closed_range">Períodos cerrados · %1$s</string>
+    <string name="traffic_series_summary">%1$s · Media %2$s · Máximo %3$s\nMuestras observadas · %4$s de %5$s</string>
+    <string name="traffic_range_hint">Cada punto promedia las tasas de 15 s observadas con la aplicación abierta. Los huecos interrumpen la línea. Un punto aislado puede representar un intervalo parcial.</string>
+    <string name="traffic_closed_hint">Cada punto corresponde a un intervalo completo del router. Los huecos indican intervalos sin datos. Selecciona un rango de tiempo para volver a las observaciones en vivo.</string>
+    <string name="traffic_current_session">Sesión actual del router</string>
+    <string name="traffic_show_details">Mostrar detalles técnicos</string>
+    <string name="traffic_hide_details">Ocultar detalles técnicos</string>
+</resources>

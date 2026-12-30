@@ -1,0 +1,315 @@
+/*
+ * See the LICENSE file at the top of the project tree for copyright and
+ * license details.
+ *
+ * openi2pd: Material settings, window protection and draft recreation.
+ */
+package dev.uhden.i2pd.router;
+
+import static androidx.test.espresso.Espresso.onView;
+import static androidx.test.espresso.action.ViewActions.click;
+import static androidx.test.espresso.action.ViewActions.closeSoftKeyboard;
+import static androidx.test.espresso.action.ViewActions.replaceText;
+import static androidx.test.espresso.assertion.ViewAssertions.matches;
+import static androidx.test.espresso.matcher.RootMatchers.isDialog;
+import static androidx.test.espresso.matcher.ViewMatchers.isDisplayed;
+import static androidx.test.espresso.matcher.ViewMatchers.withId;
+import static androidx.test.espresso.matcher.ViewMatchers.withText;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.widget.EditText;
+
+import androidx.lifecycle.Lifecycle;
+import androidx.preference.ListPreference;
+import androidx.preference.Preference;
+import androidx.preference.SwitchPreferenceCompat;
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.core.app.ApplicationProvider;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+
+import com.google.android.material.color.DynamicColors;
+import com.google.android.material.color.MaterialColors;
+import com.google.android.material.materialswitch.MaterialSwitch;
+
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+/** Synthetic stopped-router fixture. No configuration edits are committed. */
+@RunWith(AndroidJUnit4.class)
+public final class SettingsAppearanceTest {
+    private SharedPreferences presentation;
+
+    @Before
+    public void keepRouterStopped() {
+        Context context = ApplicationProvider.getApplicationContext();
+        assertTrue(context.getSharedPreferences("router_state", Context.MODE_PRIVATE)
+                           .edit()
+                           .putBoolean("should_run", false)
+                           .putString("run_phase", "stopped")
+                           .commit());
+        presentation = context.getSharedPreferences(
+                SetupPolicy.PRESENTATION_PREFERENCES, Context.MODE_PRIVATE);
+        assertTrue(presentation.edit()
+                           .remove("pending_autostart")
+                           .putInt(SetupPolicy.PREF_SETUP_VERSION, SetupPolicy.CURRENT_SETUP_VERSION)
+                           .commit());
+        resetAppearance();
+        var automation = InstrumentationRegistry.getInstrumentation().getUiAutomation();
+        if (Build.VERSION.SDK_INT >= 33)
+            automation.grantRuntimePermission(
+                    context.getPackageName(), Manifest.permission.POST_NOTIFICATIONS);
+        if (Build.VERSION.SDK_INT >= 37)
+            automation.grantRuntimePermission(
+                    context.getPackageName(), "android.permission.ACCESS_LOCAL_NETWORK");
+    }
+
+    @After
+    public void resetAppearance() {
+        if (presentation != null)
+            assertTrue(presentation.edit()
+                               .remove(UiAppearance.THEME)
+                               .remove(UiAppearance.DYNAMIC)
+                               .remove(UiAppearance.CONTRAST)
+                               .remove(UiAppearance.REDUCE_MOTION)
+                               .remove(UiAppearance.PROTECT)
+                               .commit());
+    }
+
+    private static SettingsFragment settings(MainActivity activity) {
+        var fragment = activity.getSupportFragmentManager().findFragmentByTag("settings");
+        assertTrue(fragment instanceof SettingsFragment);
+        return (SettingsFragment) fragment;
+    }
+
+    private static void openSettings(ActivityScenario<MainActivity> scenario) {
+        scenario.onActivity(activity -> {
+            activity.openSettings();
+            activity.getSupportFragmentManager().executePendingTransactions();
+        });
+        onView(withId(R.id.settings_search)).check(matches(isDisplayed()));
+    }
+
+    private static boolean secure(Window window) {
+        return (window.getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0;
+    }
+
+    @Test
+    public void protectionIsImmediateAndCoversSeparateDialogWindows() {
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            openSettings(scenario);
+            scenario.onActivity(activity -> {
+                var fragment = settings(activity);
+                SwitchPreferenceCompat dynamic = fragment.findPreference(UiAppearance.DYNAMIC);
+                assertEquals(DynamicColors.isDynamicColorAvailable(), dynamic.isEnabled());
+                var widget = activity.getLayoutInflater().inflate(
+                        dynamic.getWidgetLayoutResource(), fragment.getListView(), false);
+                assertTrue(widget instanceof MaterialSwitch);
+                assertEquals(R.id.switchWidget, widget.getId());
+                assertFalse(widget.isClickable());
+                Preference privacy = fragment.findPreference(UiAppearance.PROTECT);
+                assertFalse(UiAppearance.read(activity).protect());
+                assertTrue(privacy.callChangeListener(true));
+                assertTrue(secure(activity.getWindow()));
+                var dialog = UiFactory.dialog(activity).setTitle(R.string.pref_theme).create();
+                assertTrue(secure(dialog.getWindow()));
+                dialog.dismiss();
+            });
+            scenario.recreate();
+            scenario.onActivity(activity -> {
+                SwitchPreferenceCompat privacy = settings(activity).findPreference(UiAppearance.PROTECT);
+                assertTrue(privacy.isChecked());
+                assertTrue(secure(activity.getWindow()));
+                var dialog = UiFactory.dialog(activity).setTitle(R.string.pref_theme).show();
+                assertTrue(secure(dialog.getWindow()));
+                dialog.dismiss();
+                assertTrue(privacy.callChangeListener(false));
+                assertFalse(UiAppearance.read(activity).protect());
+            });
+            onView(withId(R.id.settings_search)).check(matches(isDisplayed()));
+            scenario.onActivity(activity -> {
+                assertFalse(secure(activity.getWindow()));
+                activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                UiAppearance.protect(activity);
+                assertTrue(secure(activity.getWindow()));
+                assertFalse(UiAppearance.protectedScreen(activity));
+                var dialog = UiFactory.dialog(activity).setTitle(R.string.pref_theme).create();
+                assertTrue(secure(dialog.getWindow()));
+                dialog.dismiss();
+                assertTrue(secure(activity.getWindow()));
+            });
+        }
+    }
+
+    @Test
+    public void darkContrastAndLocalizedSectionFilterSurviveRecreation() {
+        assertTrue(presentation.edit()
+                           .putString(UiAppearance.THEME, "dark")
+                           .putBoolean(UiAppearance.CONTRAST, true)
+                           .putBoolean(UiAppearance.DYNAMIC, true)
+                           .commit());
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            openSettings(scenario);
+            scenario.onActivity(activity -> {
+                var fragment = settings(activity);
+                EditText search = activity.findViewById(R.id.settings_search);
+                assertFalse(search.isSaveEnabled());
+                search.setText("127.0.0.1");
+                assertEquals(View.VISIBLE, activity.findViewById(R.id.settings_empty).getVisibility());
+                search.setText(R.string.pref_category_appearance);
+                assertEquals(View.GONE, activity.findViewById(R.id.settings_empty).getVisibility());
+                assertFalse(fragment.findPreference("httpProxyPortPreference").isVisible());
+            });
+            scenario.recreate();
+            scenario.onActivity(activity -> {
+                var fragment = settings(activity);
+                assertEquals(Configuration.UI_MODE_NIGHT_YES,
+                        activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK);
+                assertEquals(activity.getColor(R.color.brand_on_primary_container),
+                        MaterialColors.getColor(fragment.requireView(),
+                                androidx.appcompat.R.attr.colorPrimary));
+                SwitchPreferenceCompat dynamic = fragment.findPreference(UiAppearance.DYNAMIC);
+                assertTrue(dynamic.isChecked());
+                assertFalse(dynamic.isEnabled());
+                EditText search = activity.findViewById(R.id.settings_search);
+                assertEquals(activity.getString(R.string.pref_category_appearance),
+                        search.getText().toString());
+                assertFalse(fragment.findPreference("httpProxyPortPreference").isVisible());
+                search.setText("");
+                assertTrue(fragment.findPreference("httpProxyPortPreference").isVisible());
+            });
+        }
+    }
+
+    @Test
+    public void oledAndReducedMotionKeepTheBrandAndAnEditableThemeChoice() {
+        assertTrue(presentation.edit()
+                           .putString(UiAppearance.THEME, "oled")
+                           .putBoolean(UiAppearance.DYNAMIC, true)
+                           .putBoolean(UiAppearance.REDUCE_MOTION, true)
+                           .commit());
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            openSettings(scenario);
+            scenario.onActivity(activity -> {
+                var fragment = settings(activity);
+                var root = fragment.requireView();
+                assertEquals(Configuration.UI_MODE_NIGHT_YES,
+                        activity.getResources().getConfiguration().uiMode
+                                & Configuration.UI_MODE_NIGHT_MASK);
+                assertEquals(Color.BLACK, MaterialColors.getColor(root,
+                        com.google.android.material.R.attr.colorSurface));
+                assertEquals(activity.getColor(R.color.brand_primary),
+                        MaterialColors.getColor(root, androidx.appcompat.R.attr.colorPrimary));
+                assertEquals(activity.getColor(R.color.brand_primary_container),
+                        MaterialColors.getColor(root,
+                                com.google.android.material.R.attr.colorPrimaryContainer));
+                ListPreference theme = fragment.findPreference(UiAppearance.THEME);
+                assertEquals(activity.getString(R.string.pref_theme_oled), theme.getEntry());
+                SwitchPreferenceCompat motion = fragment.findPreference(UiAppearance.REDUCE_MOTION);
+                assertTrue(motion.isChecked());
+                assertFalse(UiAppearance.motionEnabled(activity));
+                assertNull(fragment.getListView().getItemAnimator());
+                assertFalse(UiFactory.scrollingColumn(activity).scroll().isSmoothScrollingEnabled());
+                var dialog = UiFactory.dialog(activity).setTitle(R.string.pref_theme).create();
+                assertEquals(0, dialog.getWindow().getAttributes().windowAnimations);
+                dialog.dismiss();
+                assertFalse(theme.callChangeListener("unknown"));
+                assertTrue(theme.callChangeListener("dark"));
+            });
+            onView(withId(R.id.settings_search)).check(matches(isDisplayed()));
+            scenario.onActivity(activity -> {
+                var root = settings(activity).requireView();
+                assertEquals(UiAppearance.Theme.DARK, UiAppearance.read(activity).theme());
+                assertTrue(MaterialColors.getColor(root,
+                        com.google.android.material.R.attr.colorSurface) != Color.BLACK);
+                assertFalse(UiAppearance.motionEnabled(activity));
+            });
+        }
+    }
+
+    @Test
+    public void settingsExcludePreferenceValuesFromTheSavedHierarchy() {
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            openSettings(scenario);
+            awaitConfiguration(scenario);
+            scenario.onActivity(activity -> {
+                var fragment = settings(activity);
+                var snapshot = new Bundle();
+                fragment.getPreferenceScreen().saveHierarchyState(snapshot);
+                assertTrue(snapshot.containsKey("httpProxyAddressPreference"));
+                var state = new Bundle();
+                state.putBoolean("other", true);
+                fragment.onSaveInstanceState(state);
+                assertTrue(state.getBoolean("other"));
+                assertFalse(state.containsKey("android:preferences"));
+            });
+        }
+    }
+
+    @Test
+    public void invalidPortStaysEditableAcrossRecreationWithoutSaving() {
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            openSettings(scenario);
+            awaitConfiguration(scenario);
+            scenario.onActivity(activity -> {
+                var settings = settings(activity);
+                settings.onDisplayPreferenceDialog(settings.findPreference("portPreference"));
+            });
+            onView(withId(android.R.id.edit)).inRoot(isDialog())
+                    .perform(replaceText("99999"), closeSoftKeyboard());
+            onView(withText(R.string.pref_save)).inRoot(isDialog()).perform(click());
+            var old = new AtomicReference<View>();
+            onView(withId(android.R.id.edit)).inRoot(isDialog()).check((view, failure) -> {
+                assertNotNull(view);
+                assertNotNull(((EditText) view).getError());
+                old.set(view);
+            });
+            scenario.moveToState(Lifecycle.State.CREATED);
+            scenario.moveToState(Lifecycle.State.RESUMED);
+            onView(withId(android.R.id.edit)).inRoot(isDialog()).check((view, failure) -> {
+                assertNotNull(view);
+                assertNotSame(old.get(), view);
+                assertFalse(old.get().isAttachedToWindow());
+                assertEquals("99999", ((EditText) view).getText().toString());
+            });
+            scenario.recreate();
+            awaitConfiguration(scenario);
+            onView(withId(android.R.id.edit)).inRoot(isDialog()).check(matches(withText("99999")));
+            onView(withText(R.string.action_cancel)).inRoot(isDialog()).perform(click());
+        }
+    }
+
+    private static void awaitConfiguration(ActivityScenario<MainActivity> scenario) {
+        var ready = new AtomicBoolean();
+        long deadline = SystemClock.elapsedRealtime() + 5_000;
+        do {
+            scenario.onActivity(activity
+                    -> ready.set(settings(activity).findPreference("portPreference").isEnabled()));
+            if (ready.get())
+                return;
+            SystemClock.sleep(20);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        assertTrue("The settings worker did not bind the router configuration", ready.get());
+    }
+}

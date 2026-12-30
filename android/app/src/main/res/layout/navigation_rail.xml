@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- See the LICENSE file at the top of the project tree for copyright and license details. -->
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <com.google.android.material.navigationrail.NavigationRailView
+        android:id="@+id/nav_rail"
+        android:layout_width="wrap_content"
+        android:layout_height="match_parent"
+        android:layout_alignParentStart="true"
+        android:background="?attr/colorSurfaceContainer"
+        app:itemMinHeight="@dimen/touch_target"
+        app:labelFontScalingEnabled="true"
+        app:labelVisibilityMode="labeled"
+        app:menu="@menu/navigation_main"
+        app:menuGravity="top"
+        app:scrollingEnabled="true" />
+
+    <View
+        android:id="@+id/nav_rail_divider"
+        android:layout_width="1dp"
+        android:layout_height="match_parent"
+        android:layout_toEndOf="@id/nav_rail"
+        android:background="?attr/colorOutlineVariant"
+        android:importantForAccessibility="no" />
+
+    <include
+        layout="@layout/navigation_content"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_alignParentEnd="true"
+        android:layout_toEndOf="@id/nav_rail_divider" />
+</RelativeLayout>

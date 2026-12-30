@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright and
+license details.
+-->
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/irc_conversation"
+    android:layout_width="0dp"
+    android:layout_height="match_parent"
+    android:layout_weight="1"
+    android:fillViewport="true"
+    android:importantForAutofill="noExcludeDescendants"
+    android:saveEnabled="false">
+
+    <dev.uhden.i2pd.router.MaxWidthLinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingHorizontal="@dimen/space_compact"
+        android:paddingTop="@dimen/space_compact"
+        android:paddingBottom="@dimen/screen_padding_bottom">
+
+        <dev.uhden.i2pd.router.AdaptiveGrid
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/irc_browse"
+                style="@style/Widget.OpenI2Pd.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="none"
+                android:text="@string/irc_browse" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/irc_search"
+                style="@style/Widget.OpenI2Pd.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="none"
+                android:text="@string/irc_search" />
+        </dev.uhden.i2pd.router.AdaptiveGrid>
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/irc_target"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_small"
+            android:accessibilityHeading="true"
+            android:text="@string/irc_server"
+            android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricValue" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/irc_chat_policy"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_tiny"
+            android:text="@string/irc_choose"
+            android:textAppearance="@style/TextAppearance.OpenI2Pd.Label" />
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/irc_filter"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_small"
+            android:hint="@string/irc_search_hint"
+            android:visibility="gone" />
+
+        <!-- Bound the first scroll measurement. Taller windows give
+             remaining space to messages. On short screens the editor
+             and both navigation actions stay reachable by scrolling. -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/irc_history"
+            android:layout_width="match_parent"
+            android:layout_height="@dimen/list_viewport_height"
+            android:layout_marginTop="@dimen/margin_small"
+            android:layout_weight="1"
+            android:clipToPadding="false"
+            android:scrollbars="vertical"
+            tools:ignore="InefficientWeight" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/irc_latest"
+            style="@style/Widget.OpenI2Pd.TextButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="none"
+            android:text="@string/irc_latest"
+            android:visibility="gone" />
+
+        <com.google.android.material.textview.MaterialTextView
+            android:id="@+id/irc_chat_notice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_small"
+            android:accessibilityLiveRegion="polite"
+            android:textAppearance="@style/TextAppearance.OpenI2Pd.Label"
+            android:visibility="gone" />
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/irc_message"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_small"
+            android:hint="@string/irc_message" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/irc_send"
+            style="@style/Widget.OpenI2Pd.PrimaryButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_small"
+            android:ellipsize="none"
+            android:text="@string/irc_send" />
+    </dev.uhden.i2pd.router.MaxWidthLinearLayout>
+</androidx.core.widget.NestedScrollView>

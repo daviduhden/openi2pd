@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: optional I2P mail.
+-->
+<resources>
+    <string name="mail_open">Abrir buzón</string>
+    <string name="mail_invalid_account">Usa entre 1 y 64 letras ASCII, dígitos, puntos, guiones o guiones bajos. No pongas puntos al principio, al final ni seguidos. Omite @mail.i2p.</string>
+    <string name="mail_identity">Cuenta · %1$s@mail.i2p</string>
+    <string name="mail_inbox">Bandeja de entrada</string>
+    <string name="mail_compose">Redactar</string>
+    <string name="mail_drafts">Borradores</string>
+    <string name="mail_close">Cerrar sesión de correo</string>
+    <string name="mail_close_confirm">¿Cerrar esta sesión de correo y descartar todos los borradores y adjuntos locales? Los mensajes del servidor se conservarán.</string>
+    <string name="mail_refresh">Cargar bandeja de entrada</string>
+    <string name="mail_invalid_number">Introduce un número del 1 al 1024 que figure en la bandeja actual o deja el campo vacío para leer el último mensaje.</string>
+    <string name="mail_size_limit">Solo se pueden abrir mensajes no vacíos de hasta 256 KiB.</string>
+    <string name="mail_range">Mensajes %1$d–%2$d de %3$d</string>
+    <string name="mail_numbers_only">No hay identificadores estables. Introduce un número para leer el mensaje que ocupe esa posición. El orden puede cambiar.</string>
+    <string name="mail_newer">Mensajes más recientes</string>
+    <string name="mail_older">Mensajes anteriores</string>
+    <string name="mail_row">Mensaje %1$d · %2$d B</string>
+    <string name="mail_preview">%1$s\nDe %2$s\nAsunto · %3$s</string>
+    <string name="mail_unavailable">%1$s · Fuera de los límites de tamaño</string>
+    <string name="mail_back">Volver a la bandeja de entrada</string>
+    <string name="mail_reply">Responder</string>
+    <string name="mail_forward">Reenviar</string>
+    <string name="mail_file">Adjunto de texto · attachment.txt · %1$d B</string>
+    <string name="mail_document_provider">Proveedor de documentos · %1$s</string>
+    <string name="mail_document_refused">El selector no ha concedido acceso a un único documento. Elige un archivo local con los permisos necesarios.</string>
+    <string name="mail_preview_attachment">Ver adjunto de texto</string>
+    <string name="mail_no_file">Sin adjuntos</string>
+    <string name="mail_page">Página %1$d de %2$d</string>
+    <string name="mail_previous">Página anterior</string>
+    <string name="mail_next">Página siguiente</string>
+    <string name="mail_review_reply">Revisa el destinatario. Los datos del remitente no están verificados. Solo se cita el texto mostrado.</string>
+    <string name="mail_quote_limit">La cita completa o el asunto superan los límites del borrador. Redacta un mensaje nuevo.</string>
+    <string name="mail_recipients">Separa las cuentas con comas. Solo se admite @mail.i2p. Puedes indicar hasta 32 destinatarios distintos entre todos los campos.</string>
+    <string name="mail_cc">Cc (con copia)</string>
+    <string name="mail_bcc">Cco (con copia oculta)</string>
+    <string name="mail_save_draft">Guardar borrador en esta sesión</string>
+    <string name="mail_discard">Descartar borrador</string>
+    <string name="mail_discard_confirm">¿Descartar el borrador actual y su adjunto?</string>
+    <string name="mail_invalid_draft">Escribe algo o adjunta un archivo. Revisa la longitud de los campos y elimina los caracteres de control.</string>
+    <string name="mail_drafts_full">Ya tienes ocho borradores. Ve a Borradores y descarta uno de los guardados para liberar espacio.</string>
+    <string name="mail_discard_saved">Descartar borrador %1$d</string>
+    <string name="mail_discard_saved_confirm">¿Descartar el borrador guardado %1$d y su adjunto?\n%2$s</string>
+    <string name="mail_editor_busy">Guarda o descarta el borrador actual antes de abrir otro.</string>
+    <string name="mail_drafts_empty">No hay borradores guardados en esta sesión.</string>
+    <string name="mail_drafts_notice">Abre un borrador para moverlo al editor. Al cerrar esta pantalla se descartan todos los borradores.</string>
+    <string name="mail_draft">Borrador %1$d · %2$s</string>
+    <string name="mail_invalid_send">Revisa los destinatarios, el asunto y el mensaje. Usa direcciones locales distintas, respeta los límites en UTF-8 y elimina los caracteres de control.</string>
+    <string name="mail_review">De %1$s@mail.i2p\nPara · %2$s\nCc · %3$s\nCco · %4$s\nAsunto · %5$s</string>
+    <string name="mail_latest">Leer el mensaje más reciente.</string>
+    <string name="mail_selected">Comprobar de nuevo y abrir el mensaje %1$d.</string>
+    <string name="mail_by_number">¿Leer el mensaje que ahora tiene el número %1$d? Puede haber cambiado desde la última consulta.</string>
+    <string name="mail_invalid_password">Usa entre 1 y 128 caracteres ASCII imprimibles para la contraseña.</string>
+    <string name="mail_rejected">El servidor ha rechazado el mensaje. El borrador sigue disponible.</string>
+    <string name="mail_not_sent">No se ha enviado el mensaje. Comprueba el túnel SMTP, las credenciales y las direcciones de los destinatarios.</string>
+    <string name="mail_export_unknown">No se ha confirmado el guardado. Revisa el documento seleccionado antes de volver a intentarlo.</string>
+    <string name="mail_refresh_required">No se ha podido completar la lectura. Comprueba el túnel POP3 y las credenciales y vuelve a cargar la bandeja.</string>
+    <string name="mail_unlock">Revisar envío sin confirmar</string>
+    <string name="mail_unlock_confirm">Es posible que el servidor haya aceptado el mensaje. Compruébalo por otra vía antes de volver a enviarlo. ¿Desbloquear el borrador para editarlo?</string>
+</resources>

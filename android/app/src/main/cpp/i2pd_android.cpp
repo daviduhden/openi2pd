@@ -2000,6 +2000,12 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_tunnelAdmin (
 						env, SubmitAdminOutcome (AdminCommandKind::HttpAccountsReload, { }, { }, false));
 				if (verb.view () == "runtime-services") return NewStringChecked (env, RuntimeServicesPage ());
 			}
+			if (!revision && verb.view () == "app-route")
+			{
+				const auto route = i2p::app::ApplicationRoute::Parse (input.view ());
+				if (!route) return NewStringChecked (env, "");
+				return NewStringChecked (env, i2p::client::context.ApplicationRouteTicket (*route));
+			}
 			if (!revision && verb.view () == "service-set")
 				return NewStringChecked (env, SubmitServiceSet (input.view ()));
 			if (!revision && verb.view () == "sybil")
@@ -2537,8 +2543,13 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addressReview (
 			if (!call.IsRunning ()) return NewStringChecked (env, "");
 			const auto result = i2p::tui::Dispatch (line, owner).response;
 			const auto start = result.find ('\n');
-			if (start == result.npos || !result.starts_with ("I2PDTUI/1 OK ")) return NewStringChecked (env, "");
-			return NewStringChecked (env, std::string_view (result).substr (start + 1));
+			if (start == result.npos) return NewStringChecked (env, "");
+			const std::string_view frame (result);
+			const auto header = i2p::tui::ParseResponseHeader (frame.substr (0, start));
+			const auto payload = frame.substr (start + 1);
+			if (!header || header->status != i2p::tui::ResponseStatus::Ok || header->payloadSize != payload.size ())
+				return NewStringChecked (env, "");
+			return NewStringChecked (env, payload);
 		},
 		"");
 }
@@ -2686,6 +2697,12 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_torrentCommand (
 			// all router-wide administration. SAF import needs its own storage
 			// broker.
 			if (!parsed) return NewStringChecked (env, "I2PDTUI/1 ERR 4 15\ninvalid request");
+			// Android ships the client and daemon together. Reject a
+			// destructive request without the displayed list's revision.
+			if ((parsed->type == i2p::tui::RequestType::TorrentRemove
+					|| parsed->type == i2p::tui::RequestType::TorrentRemoveAll)
+				&& !parsed->pageRevision)
+				return NewStringChecked (env, "I2PDTUI/1 ERR 4 15\ninvalid request");
 			switch (parsed->type)
 			{
 			case i2p::tui::RequestType::Torrents:
@@ -3080,6 +3097,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_bui
 #ifndef NO_TORRENTS
 #include "TorrentsTunnel.h"
 #include "TorrentPayloadStorage.h"
+#include "TorrentGrant.h"
 #include <mutex>
 #include <set>
 namespace
@@ -3196,13 +3214,32 @@ struct SafBridge
 	JavaVM * vm = nullptr;
 	jclass type = nullptr;
 	jmethodID configured = nullptr, root = nullptr, open = nullptr, read = nullptr, write = nullptr, close = nullptr,
-			  release = nullptr, remove = nullptr;
+			  release = nullptr, remove = nullptr, matches = nullptr, retire = nullptr;
 	~SafBridge () = default;
 };
+
+// Called only by the disk worker. The operation has been authorized
+// for a specific tunnel and infohash, never for a provider path.
+bool RemovalCallback (const SafBridge & bridge, const std::string & tunnel, const std::string & hash,
+	std::optional<bool> expected)
+{
+	SafEnv e (bridge.vm);
+	if (!e.env || e.failed) return false;
+	const auto name = NewStringChecked (e.env, tunnel);
+	if (!name || !e.Good ()) return false;
+	const auto digest = NewStringChecked (e.env, hash);
+	if (!digest || !e.Good ()) return false;
+	const auto success = expected.has_value ()
+		? e.env->CallStaticBooleanMethod (bridge.type, bridge.matches, name, digest, *expected ? JNI_TRUE : JNI_FALSE)
+		: e.env->CallStaticBooleanMethod (bridge.type, bridge.retire, name, digest);
+	return e.Good () && success == JNI_TRUE;
+}
+
 class SafUnavailable final : public i2p::torrents::TorrentPayloadStorage
 {
 public:
 	bool UsesFinalNames () const override { return true; }
+	bool ReadyForVerification () override { return false; }
 	uint64_t Open (const std::filesystem::path &, uint64_t, bool, std::string & error) override
 	{
 		error = "SAF bridge unavailable";
@@ -3362,6 +3399,13 @@ public:
 		}
 	}
 	bool UsesFinalNames () const override { return true; }
+	bool ReadyForVerification () override
+	{
+		std::lock_guard guard (lock);
+		SafEnv e (bridge->vm);
+		std::string error;
+		return ResolveRootLocked (e, error);
+	}
 	uint64_t Open (const std::filesystem::path & path, uint64_t length, bool create, std::string & error) override
 	{
 		std::lock_guard guard (lock);
@@ -3546,6 +3590,58 @@ namespace
 void DetachSafPayloads () noexcept { }
 }
 #endif
+// The Java SAF worker acquires before checking the native row and
+// releases in finally. No daemon lifetime lock spans provider calls.
+extern "C" JNIEXPORT jlong JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_beginSafMappingChange (
+	JNIEnv * env, jclass) noexcept
+{
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return 0;
+#ifndef NO_TORRENTS
+	try
+	{
+		return static_cast<jlong> (i2p::torrents::TorrentGrant::BeginChange ());
+	}
+	catch (...) { ClearJniException (env); }
+#endif
+	return 0;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_prepareSafMappingChange (
+	JNIEnv * env, jclass, jlong ticket, jint tunnel, jint id, jlong revision) noexcept
+{
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router) || ticket <= 0 || tunnel < 0 || id <= 0
+		|| revision <= 0)
+		return JNI_FALSE;
+#ifndef NO_TORRENTS
+	try
+	{
+		i2p::android::NativeCallGuard call;
+		if (!call.IsRunning ()) return JNI_FALSE;
+		const auto tunnels = i2p::client::context.GetTorrentsTunnelsSnapshot ();
+		const auto index = static_cast<size_t> (tunnel);
+		if (index >= tunnels.size () || !tunnels[index]) return JNI_FALSE;
+		return tunnels[index]->PreparePayloadMapping (static_cast<uint64_t> (ticket), id, static_cast<uint64_t> (revision))
+			? JNI_TRUE : JNI_FALSE;
+	}
+	catch (...) { ClearJniException (env); }
+#endif
+	return JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_endSafMappingChange (
+	JNIEnv * env, jclass, jlong ticket) noexcept
+{
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router) || ticket <= 0) return JNI_FALSE;
+#ifndef NO_TORRENTS
+	try
+	{
+		return i2p::torrents::TorrentGrant::EndChange (static_cast<uint64_t> (ticket)) ? JNI_TRUE : JNI_FALSE;
+	}
+	catch (...) { ClearJniException (env); }
+#endif
+	return JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_installSafStorageBridge (
 	JNIEnv * env, jclass, jclass type) noexcept
 {
@@ -3616,11 +3712,13 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_insta
 			candidate->read = method ("read", "(JJI)[B");
 			candidate->write = method ("write", "(JJ[B)Z");
 			candidate->remove = method ("remove", "(JLjava/lang/String;J)Z");
+			candidate->matches = method ("matchesBackend", "(Ljava/lang/String;Ljava/lang/String;Z)Z");
+			candidate->retire = method ("retire", "(Ljava/lang/String;Ljava/lang/String;)Z");
 			candidate->close = method ("close", "(J)V");
 			candidate->release = method ("release", "(J)V");
 			if (env->ExceptionCheck () || !candidate->configured || !candidate->root || !candidate->open
 				|| !candidate->read || !candidate->write || !candidate->close || !candidate->release
-				|| !candidate->remove)
+				|| !candidate->remove || !candidate->matches || !candidate->retire)
 			{
 				env->ExceptionClear ();
 				env->DeleteGlobalRef (candidate->type);
@@ -3643,6 +3741,11 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_insta
 				bridge = candidate;
 			}
 		}
+		i2p::torrents::TorrentGrant::Install (
+			[bridge] (const std::string & tunnel, const std::string & hash, bool documents)
+			{ return RemovalCallback (*bridge, tunnel, hash, documents); },
+			[bridge] (const std::string & tunnel, const std::string & hash)
+			{ return RemovalCallback (*bridge, tunnel, hash, std::nullopt); });
 		i2p::torrents::SetTorrentPayloadStorageFactory (
 			[bridge] (const std::string & tunnel,
 				const std::string & hash) -> std::shared_ptr<i2p::torrents::TorrentPayloadStorage>

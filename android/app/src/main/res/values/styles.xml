@@ -10,45 +10,130 @@ Defines native Android application resources.
 -->
 
 <resources>
-    <style name="TextAppearance.OpenI2Pd.SectionTitle" parent="TextAppearance.Material3.TitleMedium" />
+    <style name="TextAppearance.OpenI2Pd.Headline" parent="TextAppearance.Material3.HeadlineMedium.Emphasized">
+        <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
 
-    <style name="TextAppearance.OpenI2Pd.Body" parent="TextAppearance.Material3.BodyMedium" />
+    <style name="TextAppearance.OpenI2Pd.SectionTitle" parent="TextAppearance.Material3.TitleMedium.Emphasized">
+        <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
 
-    <style name="TextAppearance.OpenI2Pd.Label" parent="TextAppearance.Material3.LabelMedium">
+    <style name="TextAppearance.OpenI2Pd.Body" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
+
+    <style name="TextAppearance.OpenI2Pd.Label" parent="TextAppearance.Material3.LabelLarge">
         <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
     </style>
 
-    <style name="TextAppearance.OpenI2Pd.MetricLabel" parent="TextAppearance.Material3.LabelMedium">
+    <style name="TextAppearance.OpenI2Pd.MetricLabel" parent="TextAppearance.Material3.LabelLarge">
         <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
     </style>
 
-    <style name="TextAppearance.OpenI2Pd.MetricValue" parent="TextAppearance.Material3.HeadlineSmall">
+    <style name="TextAppearance.OpenI2Pd.MetricValue" parent="TextAppearance.Material3.TitleLarge.Emphasized">
         <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
     </style>
 
     <style name="Widget.OpenI2Pd.Card" parent="Widget.Material3.CardView.Filled">
-        <item name="cardUseCompatPadding">true</item>
+        <item name="cardUseCompatPadding">false</item>
         <item name="cardElevation">0dp</item>
+        <item name="shapeAppearance">?attr/shapeAppearanceCornerLargeIncreased</item>
         <item name="cardBackgroundColor">?attr/colorSurfaceContainerLow</item>
         <item name="strokeColor">?attr/colorOutlineVariant</item>
         <item name="strokeWidth">1dp</item>
     </style>
 
-    <style name="Widget.OpenI2Pd.MetricCard" parent="Widget.Material3.CardView.Filled">
-        <item name="cardUseCompatPadding">true</item>
-        <item name="cardElevation">0dp</item>
-        <item name="cardBackgroundColor">?attr/colorSurfaceContainerLow</item>
-        <item name="strokeColor">?attr/colorOutlineVariant</item>
-        <item name="strokeWidth">1dp</item>
+    <style name="Widget.OpenI2Pd.HeroCard" parent="Widget.OpenI2Pd.Card">
+        <item name="shapeAppearance">?attr/shapeAppearanceCornerExtraLargeIncreased</item>
+        <item name="cardBackgroundColor">?attr/colorPrimaryContainer</item>
+        <item name="strokeWidth">0dp</item>
+    </style>
+
+    <style name="Widget.OpenI2Pd.MetricCard" parent="Widget.OpenI2Pd.Card">
+        <item name="shapeAppearance">?attr/shapeAppearanceCornerLarge</item>
+        <item name="cardBackgroundColor">?attr/colorSurfaceContainer</item>
         <item name="android:minHeight">@dimen/metric_min_height</item>
+        <item name="android:screenReaderFocusable">true</item>
     </style>
 
-    <style name="Widget.OpenI2Pd.StatusChip" parent="Widget.Material3.Chip.Assist">
-        <item name="android:clickable">false</item>
-        <item name="android:focusable">false</item>
-        <item name="android:checkable">false</item>
-        <item name="chipIconVisible">false</item>
-        <item name="ensureMinTouchTargetSize">false</item>
+    <!-- Keep Material's ripple and disabled colors. The shape and focus
+         outline work with touch, keyboard and directional navigation. -->
+    <style name="Widget.OpenI2Pd.PrimaryButton" parent="Widget.Material3Expressive.Button">
+        <item name="materialSizeOverlay">@style/SizeOverlay.Material3Expressive.Button.Medium</item>
+        <item name="shapeAppearance">?attr/openi2pdActionShape</item>
+        <item name="android:minHeight">@dimen/action_min_height</item>
+        <item name="android:minWidth">@dimen/touch_target</item>
+        <item name="android:singleLine">false</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="strokeWidth">@dimen/focus_stroke</item>
+        <item name="strokeColor">@color/primary_button_stroke</item>
+    </style>
+
+    <style name="Widget.OpenI2Pd.TonalButton" parent="Widget.Material3Expressive.Button.TonalButton">
+        <item name="materialSizeOverlay">@style/SizeOverlay.Material3Expressive.Button.Small.Square</item>
+        <item name="shapeAppearance">?attr/openi2pdRowShape</item>
+        <item name="android:minHeight">@dimen/touch_target</item>
+        <item name="android:minWidth">@dimen/touch_target</item>
+        <item name="android:singleLine">false</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="strokeWidth">@dimen/focus_stroke</item>
+        <item name="strokeColor">@color/secondary_button_stroke</item>
+    </style>
+
+    <style name="Widget.OpenI2Pd.OutlinedButton" parent="Widget.Material3Expressive.Button.OutlinedButton">
+        <item name="shapeAppearance">?attr/openi2pdRowShape</item>
+        <item name="android:minHeight">@dimen/touch_target</item>
+        <item name="android:minWidth">@dimen/touch_target</item>
+        <item name="android:singleLine">false</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="strokeWidth">@dimen/focus_stroke</item>
+        <item name="strokeColor">@color/outlined_button_stroke</item>
+    </style>
+
+    <style name="Widget.OpenI2Pd.TextButton" parent="Widget.Material3Expressive.Button.TextButton">
+        <item name="shapeAppearance">?attr/openi2pdRowShape</item>
+        <item name="android:minHeight">@dimen/touch_target</item>
+        <item name="android:minWidth">@dimen/touch_target</item>
+        <item name="android:singleLine">false</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="strokeWidth">@dimen/focus_stroke</item>
+        <item name="strokeColor">@color/secondary_button_stroke</item>
+    </style>
+
+    <style name="Widget.OpenI2Pd.DialogButton" parent="Widget.OpenI2Pd.TextButton">
+        <item name="android:layout_marginStart">@dimen/margin_tiny</item>
+        <item name="android:paddingStart">@dimen/space_compact</item>
+        <item name="android:paddingEnd">@dimen/space_compact</item>
+    </style>
+
+    <style name="Widget.OpenI2Pd.NavigationTool" parent="Widget.OpenI2Pd.TextButton">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">@dimen/action_min_height</item>
+        <item name="android:gravity">start|center_vertical</item>
+        <item name="android:textColor">@color/navigation_tool_label</item>
+        <item name="android:paddingStart">@dimen/margin_medium</item>
+        <item name="android:paddingEnd">@dimen/margin_medium</item>
+        <item name="backgroundTint">@color/navigation_tool_background</item>
+        <item name="iconTint">@color/navigation_tool_label</item>
+        <item name="iconPadding">@dimen/margin_medium</item>
+    </style>
+
+    <style name="Widget.OpenI2Pd.SectionHeading" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">@dimen/section_spacing</item>
+        <item name="android:layout_marginBottom">@dimen/margin_small</item>
+        <item name="android:accessibilityHeading">true</item>
+        <item name="android:textAppearance">@style/TextAppearance.OpenI2Pd.SectionTitle</item>
+    </style>
+
+    <style name="Widget.OpenI2Pd.DashboardAction" parent="Widget.OpenI2Pd.OutlinedButton">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingStart">@dimen/space_compact</item>
+        <item name="android:paddingEnd">@dimen/space_compact</item>
     </style>
 
     <style name="Widget.OpenI2Pd.FilterChip" parent="Widget.Material3.Chip.Filter">

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- See the LICENSE file at the top of the project tree for copyright and license details. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@android:color/transparent"
+        android:strokeColor="?attr/colorControlNormal"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2"
+        android:pathData="M5,3H20V21H5ZM3,8H6M3,16H6M10.5,9a2,2 0,1 0,4 0a2,2 0,1 0,-4 0M9,16Q12.5,12 16,16" />
+</vector>

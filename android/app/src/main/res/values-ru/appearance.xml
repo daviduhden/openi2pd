@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- See the LICENSE file at the top of the project tree for copyright and license details. -->
+<resources>
+    <string name="pref_theme_oled">Чёрная (OLED)</string>
+    <string name="pref_reduce_motion">Уменьшить движение</string>
+    <string name="pref_reduce_motion_summary">Отключает переходы между экранами и изменение формы кнопок при нажатии. Приложение также учитывает системные настройки анимации.</string>
+</resources>

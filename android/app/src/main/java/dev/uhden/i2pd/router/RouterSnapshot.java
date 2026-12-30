@@ -6,7 +6,7 @@
  *
  * Immutable record of everything the UI may display: daemon state,
  * parsed status, counters, addresses, client-service flags and error
- * text. The compact constructor clamps counters and copies the address
+ * text. The compact constructor bounds counters and copies the address
  * list, while {@link #hasStatus()} lets screens distinguish observed
  * metrics from zero-initialised defaults.
  *
@@ -27,7 +27,8 @@ import java.util.List;
  * consumers must not assume they have been redacted.</p>
  *
  * <p>The compact constructor is the only place that normalises a
- * snapshot: negative counters are clamped to zero, {@code null}
+ * snapshot. Missing uptime, rates and byte totals use {@code -1} in
+ * the existing signed Binder fields. Other counters are clamped to zero, {@code null}
  * state/services fall back to {@code uninitialized}/{@code
  * ServiceStates.NONE} and the address list is copied into an
  * unmodifiable list, so a publisher that keeps mutating its own list
@@ -206,7 +207,7 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
                 "", "");
     }
 
-    /** The live chart has no fixed sample period. */
+    /** Duration of one closed native bucket. Live ranges are separate. */
     static int intervalSeconds(int period) {
         return switch (period) {
             case 1 -> 60;
@@ -216,6 +217,21 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
             case 5 -> 86400;
             default -> 0;
         };
+    }
+
+    /** Accept canonical nonnegative native decimal measurements within a signed long. */
+    static long measurement(String raw) {
+        if (raw == null || raw.isEmpty() || raw.length() > 19
+                || (raw.length() > 1 && raw.charAt(0) == '0'))
+            return -1L;
+        long value = 0L;
+        for (int i = 0; i < raw.length(); ++i) {
+            int digit = raw.charAt(i) - '0';
+            if (digit < 0 || digit > 9 || value > (Long.MAX_VALUE - digit) / 10L)
+                return -1L;
+            value = value * 10L + digit;
+        }
+        return value;
     }
 
     /** Return a fixed page with negative markers for absent samples. */
@@ -233,15 +249,8 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         String[] samples = series[column].split(",", 17);
         if (samples.length != result.length)
             return result;
-        for (int i = 0; i < samples.length; ++i) {
-            if (samples[i].equals("-"))
-                continue;
-            try {
-                result[i] = Math.max(-1L, Long.parseLong(samples[i]));
-            } catch (NumberFormatException ignored) {
-                // A missing value must not flatten the graph to zero.
-            }
-        }
+        for (int i = 0; i < samples.length; ++i)
+            result[i] = measurement(samples[i]);
         return result;
     }
 
@@ -305,19 +314,19 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         routerError = routerError == null ? "" : routerError;
         errorText = errorText == null ? "" : errorText;
         startResult = startResult == null ? "" : startResult;
-        uptimeSeconds = Math.max(0L, uptimeSeconds);
+        uptimeSeconds = Math.max(-1L, uptimeSeconds);
         peers = Math.max(0, peers);
         routers = Math.max(0, routers);
         inboundTunnels = Math.max(0, inboundTunnels);
         outboundTunnels = Math.max(0, outboundTunnels);
         transitTunnels = Math.max(0, transitTunnels);
-        inRate = Math.max(0L, inRate);
-        outRate = Math.max(0L, outRate);
-        inRate15 = Math.max(0L, inRate15);
-        outRate15 = Math.max(0L, outRate15);
-        totalReceived = Math.max(0L, totalReceived);
-        totalSent = Math.max(0L, totalSent);
-        totalTransit = Math.max(0L, totalTransit);
+        inRate = Math.max(-1L, inRate);
+        outRate = Math.max(-1L, outRate);
+        inRate15 = Math.max(-1L, inRate15);
+        outRate15 = Math.max(-1L, outRate15);
+        totalReceived = Math.max(-1L, totalReceived);
+        totalSent = Math.max(-1L, totalSent);
+        totalTransit = Math.max(-1L, totalTransit);
         graceRemainingMillis = Math.max(0L, graceRemainingMillis);
         services = services == null ? ServiceStates.NONE : services;
         if (addresses == null || addresses.isEmpty()) {

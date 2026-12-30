@@ -35,9 +35,11 @@ public final class MainActivityConfirmationTest {
                         .putBoolean("should_run", false)
                         .putString("run_phase", "stopped")
                         .commit());
-        assertTrue(context.getSharedPreferences("router_presentation", Context.MODE_PRIVATE)
+        assertTrue(context.getSharedPreferences(SetupPolicy.PRESENTATION_PREFERENCES,
+                        Context.MODE_PRIVATE)
                         .edit()
                         .remove("pending_autostart")
+                        .putInt(SetupPolicy.PREF_SETUP_VERSION, SetupPolicy.CURRENT_SETUP_VERSION)
                         .commit());
         var automation = InstrumentationRegistry.getInstrumentation().getUiAutomation();
         if (Build.VERSION.SDK_INT >= 33)
@@ -67,6 +69,21 @@ public final class MainActivityConfirmationTest {
                 currentButton.performClick();
                 assertEquals(1, submitted[0]);
                 assertFalse(current.isShowing());
+            });
+        }
+    }
+
+    @Test
+    public void dismissedWindowCannotConfirmBeforeDismissListenerDelivery() {
+        var submitted = new AtomicInteger();
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                var dialog = harmless(activity, submitted::incrementAndGet);
+                assertNotNull(dialog);
+                var button = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+                dialog.dismiss();
+                button.performClick();
+                assertEquals(0, submitted.get());
             });
         }
     }

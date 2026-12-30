@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright and
+license details.
+-->
+<resources>
+    <string name="irc_title">IRC over I2P</string>
+    <string name="irc_intro">Use a dedicated ircclient tunnel and a new nickname. Leaving this screen or stopping the app closes the chat and clears local messages.</string>
+    <string name="irc_route">I2P tunnel</string>
+    <string name="irc_destination">I2P destination</string>
+    <string name="irc_example" translatable="false">chat.example.i2p</string>
+    <string name="irc_local">Local port</string>
+    <string name="irc_remote">I2P port</string>
+    <string name="irc_review">Review tunnel</string>
+    <string name="irc_session">This connection</string>
+    <string name="irc_nick">Nickname</string>
+    <string name="irc_channel">Channel</string>
+    <string name="irc_optional">Optional, for example #garden</string>
+    <string name="irc_consent">Allow unencrypted direct messages for this connection</string>
+    <string name="irc_privacy">OTR is unavailable on Android. The IRC server can read and record messages. Keep passwords and channel keys out of chat and commands.</string>
+    <string name="irc_connect">Connect to IRC</string>
+    <string name="irc_bad_host">Enter a lowercase .i2p name or a complete .b32.i2p address without a port.</string>
+    <string name="irc_bad_local">Use a local port from 1024 to 65535.</string>
+    <string name="irc_bad_remote">Use an I2P port from 0 to 65535. Port 0 requires an existing tunnel.</string>
+    <string name="irc_bad_nick">Use up to 32 ASCII characters. Start with a letter and avoid service names.</string>
+    <string name="irc_bad_channel">Start with # or &amp;. Use up to 50 UTF-8 bytes without spaces, commas, colons or a channel key.</string>
+    <string name="irc_bad_name">Enter a channel starting with # or &amp;, or a nickname for a direct message.</string>
+    <string name="irc_bad_route">Tunnel check failed. Review the ircclient listener, destination and both ports. Reload the tunnel configuration after saving.</string>
+    <string name="irc_invalid">Check the IRC destination, nickname and channel.</string>
+    <string name="irc_unavailable">The IRC service is unavailable. Check this installation and the router.</string>
+    <string name="irc_lost">The connection ended. Delivery of pending messages is unknown. Check before sending again.</string>
+    <string name="irc_closed">IRC disconnected</string>
+    <string name="irc_connecting">Checking the tunnel…</string>
+    <string name="irc_registering">Registering nickname…</string>
+    <string name="irc_waiting">Waiting for connection…</string>
+    <string name="irc_closing">Disconnecting…</string>
+    <string name="irc_identity">%1$s on %2$s</string>
+    <string name="irc_plain">I2P tunnel · No OTR. The server can read direct messages.</string>
+    <string name="irc_blocked">I2P tunnel · No OTR. Direct messages are blocked.</string>
+    <string name="irc_public">I2P tunnel · No OTR. The server and everyone in this channel can read your messages.</string>
+    <string name="irc_show_chat">Show chat</string>
+    <string name="irc_disconnect">Disconnect</string>
+    <string name="irc_conversations">Conversations</string>
+    <string name="irc_name">Channel or nickname</string>
+    <string name="irc_join">Join channel</string>
+    <string name="irc_open">Open conversation</string>
+    <string name="irc_selected">Current · %1$s</string>
+    <string name="irc_leave">Leave %1$s</string>
+    <string name="irc_close">Close chat with %1$s</string>
+    <string name="irc_commands">IRC commands</string>
+    <string name="irc_command">Command starting with /</string>
+    <string name="irc_run">Run command</string>
+    <string name="irc_help">Show examples</string>
+    <string name="irc_hide_help">Hide examples</string>
+    <string name="irc_examples">List channels with /list and join with /join #garden. Use /names for participants and /topic for the topic.\n\nChange your nickname with /nick Finch. Use /me waves for an action or /ignore Finch to mute a nickname. With direct messages enabled, /query Finch opens a chat.\n\nUse /clear to forget recent events on this connection.</string>
+    <string name="irc_bad_command">Command refused. Check the examples, connection and privacy settings. Leave out passwords and channel keys.</string>
+    <string name="irc_topic">Channel topic</string>
+    <string name="irc_no_topic">No topic available</string>
+    <string name="irc_members">Participants</string>
+    <string name="irc_partial">Participants · Incomplete list</string>
+    <string name="irc_refresh">Refresh participants</string>
+    <string name="irc_mention">Mention %1$s</string>
+    <string name="irc_features">Server features · %1$s</string>
+    <string name="irc_browse">Conversations and controls</string>
+    <string name="irc_server">Server activity</string>
+    <string name="irc_choose">I2P tunnel · No OTR. Join a channel or choose a conversation.</string>
+    <string name="irc_search">Search recent messages</string>
+    <string name="irc_end_search">Close search</string>
+    <string name="irc_search_hint">Text or sender</string>
+    <string name="irc_no_results">No matches in recent messages.</string>
+    <string name="irc_latest">Jump to new messages</string>
+    <string name="irc_message">Message</string>
+    <string name="irc_send">Send message</string>
+    <string name="irc_send_to">Send to %1$s</string>
+    <string name="irc_bad_message">Enter one short line without passwords or commands. Use the command field for lines starting with /.</string>
+    <string name="irc_discarded">The conversation or identity changed. The previous draft was cleared.</string>
+    <string name="irc_busy">Could not queue this request. Check the connection and selected conversation.</string>
+    <string name="irc_queued">Queued locally. Delivery is unconfirmed.</string>
+    <string name="irc_refused">The client refused the last request. Check the nickname, conversation and permissions.</string>
+    <string name="irc_mentioned">Mentioned you</string>
+    <string name="irc_action">Action</string>
+    <string name="irc_notice">Notice</string>
+    <string name="irc_joined">Joined</string>
+    <string name="irc_parted">Left channel</string>
+    <string name="irc_exited">Left IRC</string>
+    <string name="irc_renamed">Nickname change</string>
+    <string name="irc_kicked">Channel removal</string>
+    <string name="irc_mode">Channel mode</string>
+    <string name="irc_reply">Server reply</string>
+    <string name="irc_error">IRC error</string>
+    <string name="irc_status">IRC activity</string>
+    <string name="irc_no_otr">OTR unavailable</string>
+    <string name="irc_hidden">Content hidden</string>
+    <string name="irc_time">Server time · %1$s</string>
+    <string name="irc_account">Reported account · %1$s</string>
+</resources>

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: live traffic and closed periods.
+-->
+<resources>
+    <string name="traffic_connectivity">%1$s · %2$s</string>
+    <string name="traffic_minute">1 min</string>
+    <string name="traffic_five_minutes">5 min</string>
+    <string name="traffic_fifteen_minutes">15 min</string>
+    <string name="traffic_hour">1 h</string>
+    <string name="traffic_six_hours">6 h</string>
+    <string name="traffic_day">24 h</string>
+    <string name="traffic_live_range">Last %1$s · %2$d s per point</string>
+    <string name="traffic_closed_range">Closed periods · %1$s</string>
+    <string name="traffic_series_summary">%1$s · Mean %2$s · Peak %3$s\nSamples observed · %4$s of %5$s</string>
+    <string name="traffic_range_hint">Each point averages the 15 s rates observed while the app was open. Gaps break the line. A dot can represent a partial interval.</string>
+    <string name="traffic_closed_hint">Each point shows one completed router interval. Gaps mark missing intervals. Select a time range to return to live observations.</string>
+    <string name="traffic_current_session">Current router session</string>
+    <string name="traffic_show_details">Show technical details</string>
+    <string name="traffic_hide_details">Hide technical details</string>
+</resources>

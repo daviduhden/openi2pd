@@ -19,6 +19,7 @@ Defines native Android application resources.
 
     <!-- Primary roles. -->
     <color name="brand_primary">#007C7A</color>
+    <color name="brand_inverse_primary">#59D8D4</color>
     <color name="brand_on_primary">#FFFFFF</color>
     <color name="brand_primary_container">#C8F5F2</color>
     <color name="brand_on_primary_container">#003735</color>

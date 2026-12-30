@@ -8,8 +8,7 @@
  * from the published {@link RouterSnapshot}, showing unknown metrics
  * until the native status has actually been parsed.
  *
- * Start, stop, restart and graceful-stop are confirmed by dialog and
- * only forward commands through {@link RouterViewModel}.
+ * Destructive actions use the host's session-bound confirmations.
  *
  */
 
@@ -17,26 +16,26 @@ package dev.uhden.i2pd.router;
 
 import android.content.Context;
 import android.os.Bundle;
-import android.widget.LinearLayout;
+import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.IdRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.annotation.StringRes;
 import androidx.appcompat.app.AlertDialog;
-import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.card.MaterialCardView;
-import com.google.android.material.chip.Chip;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
+
+import java.util.function.Consumer;
 
 /**
  * Router overview. Every control is enabled from the published snapshot
@@ -51,26 +50,30 @@ import com.google.android.material.progressindicator.LinearProgressIndicator;
  * snapshot is consumed from a {@code LiveData} observer registered with
  * {@code getViewLifecycleOwner()}, so it stops arriving when the view
  * is destroyed; {@link #render} still re-checks {@code isAdded()}
- * because it is also called once from {@code onViewCreated} with a
- * {@code null} snapshot. Inflation, formatting and dialog construction
+ * because it is also called once from {@code onViewCreated} with the
+ * latest snapshot. Inflation, formatting and dialog construction
  * all happen on that same thread. Only metric IDs and visibility
  * preferences are saved by the editor.</p>
  */
 public class DashboardFragment extends Fragment {
     private RouterViewModel viewModel;
+    private LiveTrafficHistory history;
 
     private TextView statusTitle;
     private TextView statusSubtitle;
     private TextView statusDetail;
-    private Chip chipConnectivity;
-    private Chip chipTransports;
+    private TextView connectivity;
+    private TextView transports;
+    private TextView trafficRates;
+    private TextView trafficWindow;
+    private TrafficChartView trafficChart;
+    private TextView transferActivity;
     private LinearProgressIndicator statusProgress;
     private MaterialButton buttonStart;
     private MaterialButton buttonStop;
     private MaterialButton buttonRestart;
     private MaterialButton buttonGraceful;
-    private MaterialButton buttonLogs;
-    private MaterialButton buttonSettings;
+    private MaterialButton buttonNetwork;
     private MaterialButton buttonReseed;
     private MaterialCardView warningCard;
     private TextView textWarning;
@@ -96,19 +99,23 @@ public class DashboardFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         viewModel = new ViewModelProvider(requireActivity()).get(RouterViewModel.class);
+        history = new ViewModelProvider(requireActivity()).get(LiveTrafficHistory.class);
 
         statusTitle = view.findViewById(R.id.status_title);
         statusSubtitle = view.findViewById(R.id.status_subtitle);
         statusDetail = view.findViewById(R.id.status_detail);
-        chipConnectivity = view.findViewById(R.id.chip_connectivity);
-        chipTransports = view.findViewById(R.id.chip_transports);
+        connectivity = view.findViewById(R.id.chip_connectivity);
+        transports = view.findViewById(R.id.chip_transports);
+        trafficRates = view.findViewById(R.id.dashboard_traffic_rates);
+        trafficWindow = view.findViewById(R.id.dashboard_traffic_window);
+        trafficChart = view.findViewById(R.id.dashboard_traffic_chart);
+        transferActivity = view.findViewById(R.id.dashboard_transfer_activity);
         statusProgress = view.findViewById(R.id.status_progress);
         buttonStart = view.findViewById(R.id.button_start);
         buttonStop = view.findViewById(R.id.button_stop);
         buttonRestart = view.findViewById(R.id.button_restart);
         buttonGraceful = view.findViewById(R.id.button_graceful);
-        buttonLogs = view.findViewById(R.id.button_dashboard_logs);
-        buttonSettings = view.findViewById(R.id.button_dashboard_settings);
+        buttonNetwork = view.findViewById(R.id.button_dashboard_network);
         buttonReseed = view.findViewById(R.id.button_dashboard_reseed);
         warningCard = view.findViewById(R.id.warning_card);
         textWarning = view.findViewById(R.id.text_warning);
@@ -119,72 +126,70 @@ public class DashboardFragment extends Fragment {
         metricReseed = view.findViewById(R.id.metric_reseed);
         metricDownload = view.findViewById(R.id.metric_download);
         metricUpload = view.findViewById(R.id.metric_upload);
-        editing = savedInstanceState != null && savedInstanceState.getBoolean("dashboardEditing");
+        if (savedInstanceState != null)
+            editing = savedInstanceState.getBoolean("dashboardEditing");
         setupDashboard(view);
 
-        buttonStart.setOnClickListener(ignored -> {
+        bindAction(view, R.id.button_start, main -> {
+            if (!UiFormat.canStart(viewModel.getSnapshot().getValue()))
+                return;
             viewModel.startRouter();
             Toast.makeText(requireContext(), R.string.toast_starting, Toast.LENGTH_SHORT).show();
         });
-        buttonStop.setOnClickListener(ignored
-                -> confirm(R.string.confirm_stop_title, R.string.confirm_stop_message,
-                        R.string.action_stop, () -> {
+        bindAction(view, R.id.button_stop,
+                main -> main.confirm(R.string.confirm_stop_title, R.string.confirm_stop_message,
+                        R.string.action_stop, () -> getView() == view && isResumed()
+                                && UiFormat.canStop(viewModel.getSnapshot().getValue()),
+                        () -> {
                             viewModel.stopRouter();
-                            Toast.makeText(requireContext(), R.string.toast_stopping,
-                                         Toast.LENGTH_SHORT)
+                            Toast.makeText(main, R.string.toast_stopping, Toast.LENGTH_SHORT)
                                     .show();
                         }));
-        buttonRestart.setOnClickListener(ignored
-                -> confirm(R.string.confirm_restart_title, R.string.confirm_restart_message,
-                        R.string.action_restart, () -> {
+        bindAction(view, R.id.button_restart,
+                main -> main.confirm(R.string.confirm_restart_title,
+                        R.string.confirm_restart_message, R.string.action_restart,
+                        () -> getView() == view && isResumed()
+                                && UiFormat.canRestart(viewModel.getSnapshot().getValue()),
+                        () -> {
                             viewModel.restartRouter();
-                            Toast.makeText(requireContext(), R.string.toast_restarting,
-                                         Toast.LENGTH_SHORT)
+                            Toast.makeText(main, R.string.toast_restarting, Toast.LENGTH_SHORT)
                                     .show();
                         }));
-        buttonLogs.setOnClickListener(ignored -> {
-            if (requireActivity() instanceof MainActivity main) {
-                main.openLogs();
-            }
-        });
-        buttonSettings.setOnClickListener(ignored -> {
-            if (requireActivity() instanceof MainActivity main) {
-                main.openSettings();
-            }
-        });
-        buttonReseed.setOnClickListener(ignored -> {
-            if (requireActivity() instanceof MainActivity main) {
-                main.confirmReseed();
-            }
-        });
-        buttonGraceful.setOnClickListener(ignored -> {
-            if (UiFormat.gracefulActive(lastSnapshot)) {
-                viewModel.cancelGracefulStop();
-                Toast.makeText(requireContext(), R.string.toast_graceful_cancelled,
-                             Toast.LENGTH_SHORT)
-                        .show();
-            } else {
-                confirm(R.string.confirm_graceful_title, R.string.confirm_graceful_message,
-                        R.string.action_graceful_stop, () -> {
-                            viewModel.beginGracefulStop();
-                            Toast.makeText(requireContext(), R.string.toast_graceful_started,
-                                         Toast.LENGTH_SHORT)
-                                    .show();
-                        });
-            }
-        });
+        bindAction(view, R.id.button_graceful, MainActivity::toggleGracefulStop);
+        bindAction(view, R.id.button_dashboard_logs, MainActivity::openLogs);
+        bindAction(view, R.id.button_dashboard_settings, MainActivity::openSettings);
+        bindAction(view, R.id.button_dashboard_reseed, MainActivity::confirmReseed);
+        bindAction(view, R.id.button_dashboard_statistics, MainActivity::openStatistics);
+        bindAction(view, R.id.button_dashboard_torrents, MainActivity::openTransfers);
+        bindAction(view, R.id.button_dashboard_network, MainActivity::openNetwork);
 
-        render(null);
+        render(viewModel.getSnapshot().getValue());
+        renderTransferActivity();
         viewModel.getSnapshot().observe(getViewLifecycleOwner(), this::render);
+        viewModel.getSafCreation().observe(getViewLifecycleOwner(), ignored -> renderTransferActivity());
+        viewModel.getTorrentImportResult().observe(
+                getViewLifecycleOwner(), ignored -> renderTransferActivity());
     }
 
-    /*
-     * Last snapshot handed to {@link #render}, kept only so the
-     * graceful button can choose between "begin" and "cancel". Main
-     * thread only; a stale value cannot start work because every
-     * command still goes through the service and is re-validated there.
-     */
-    private RouterSnapshot lastSnapshot;
+    private void bindAction(View owner, @IdRes int id, Consumer<MainActivity> action) {
+        owner.findViewById(id).setOnClickListener(button -> {
+            if (getView() == owner && isResumed() && !isStateSaved() && button.isEnabled()
+                    && getActivity() instanceof MainActivity main)
+                action.accept(main);
+        });
+    }
+
+    /* Show only known work. Never consume a transfer result or display
+     * a torrent name, provider URI, ticket or error payload here. */
+    private void renderTransferActivity() {
+        var creation = viewModel.getSafCreation().getValue();
+        String text = creation != null && creation.running()
+                ? getString(R.string.torrent_creation_progress, creation.bytes())
+                : viewModel.isImportingTorrent() ? getString(R.string.torrent_importing) : "";
+        UiFormat.setTextIfChanged(transferActivity, text);
+        transferActivity.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
     /*
      * Watches the native progress sequence across polls. The 30 s
      * stalled-sampler warning is presentation-only; leaving or
@@ -199,14 +204,35 @@ public class DashboardFragment extends Fragment {
         out.putBoolean("dashboardEditing", editing);
     }
 
-    /* Tear down the transient editor dialog before detaching views. */
     @Override
-    public void onDestroyView() {
+    public void onStop() {
         samplerWatch.reset();
+        dismissEditor();
+        super.onStop();
+    }
+
+    private void dismissEditor() {
         AlertDialog retiring = editorDialog;
         editorDialog = null;
         if (retiring != null)
             retiring.dismiss();
+    }
+
+    @Override
+    public void onDestroyView() {
+        samplerWatch.reset();
+        dismissEditor();
+        statusTitle = statusSubtitle = statusDetail = textWarning = null;
+        warningCard = null;
+        connectivity = transports = trafficRates = trafficWindow = transferActivity = null;
+        trafficChart = null;
+        statusProgress = null;
+        buttonStart = buttonStop = buttonRestart = buttonGraceful = null;
+        buttonNetwork = buttonReseed = null;
+        metricUptime = metricPeers = metricRouters = metricTunnels = null;
+        metricReseed = metricDownload = metricUpload = null;
+        viewModel = null;
+        history = null;
         super.onDestroyView();
     }
 
@@ -217,7 +243,7 @@ public class DashboardFragment extends Fragment {
         var preferences = context.getSharedPreferences("dashboard", Context.MODE_PRIVATE);
         Object saved = preferences.getAll().get("metrics");
         dashboard = DashboardLayout.restore(saved instanceof String ids ? ids : null);
-        LinearLayout metrics = root.findViewById(R.id.dashboard_metrics);
+        AdaptiveGrid metrics = root.findViewById(R.id.dashboard_metrics);
         LinearLayout editor = root.findViewById(R.id.dashboard_editor);
         MaterialButton customize = root.findViewById(R.id.dashboard_customize);
         int[] labels = {R.string.metric_uptime, R.string.metric_peers, R.string.metric_routers,
@@ -251,7 +277,8 @@ public class DashboardFragment extends Fragment {
         for (int i = 0; i < rows.length; ++i) {
             int position = i;
             rows[i].setOnClickListener(v -> {
-                if (getView() != root || editorDialog != null)
+                if (getView() != root || !editing || !isResumed() || isStateSaved()
+                        || editorDialog != null)
                     return;
                 var actions = new java.util.ArrayList<String>();
                 actions.add(getString(dashboard.visible(position) ? R.string.dashboard_hide
@@ -260,11 +287,14 @@ public class DashboardFragment extends Fragment {
                     actions.add(getString(R.string.dashboard_move_up));
                 if (position + 1 < rows.length)
                     actions.add(getString(R.string.dashboard_move_down));
-                editorDialog = new MaterialAlertDialogBuilder(context)
+                editorDialog = UiFactory.dialog(context)
                                        .setTitle(labels[dashboard.card(position)])
                                        .setItems(actions.toArray(new String[0]),
                                                (dialog, which) -> {
-                                                   if (getView() != root || editorDialog != dialog)
+                                                   if (getView() != root || !isResumed()
+                                                           || isStateSaved() || !editing
+                                                           || editorDialog != dialog
+                                                           || !editorDialog.isShowing())
                                                        return;
                                                    int delta = which == 0
                                                            ? 0
@@ -286,7 +316,7 @@ public class DashboardFragment extends Fragment {
         MaterialButton reset = UiFactory.button(context);
         reset.setText(R.string.dashboard_restore);
         reset.setOnClickListener(v -> {
-            if (getView() == root) {
+            if (getView() == root && editing && isResumed() && !isStateSaved()) {
                 dashboard = DashboardLayout.restore(null);
                 save.run();
             }
@@ -298,7 +328,7 @@ public class DashboardFragment extends Fragment {
         };
         showEditor.run();
         customize.setOnClickListener(v -> {
-            if (getView() == root) {
+            if (getView() == root && isResumed() && !isStateSaved()) {
                 editing = !editing;
                 showEditor.run();
             }
@@ -309,7 +339,7 @@ public class DashboardFragment extends Fragment {
      * Apply one published snapshot to the views.
      *
      * <p>Runs on the main thread from the {@code LiveData} observer and
-     * once with {@code null} before the first publish. {@code null} and
+     * once before the first publish. {@code null} and
      * a snapshot without live metrics both render the "unknown"
      * placeholders, because the zero-initialised counters of {@link
      * RouterSnapshot#empty} are not observed values. Text is written
@@ -321,8 +351,7 @@ public class DashboardFragment extends Fragment {
      * actual start/stop decision stays in {@link RouterService}.</p>
      */
     private void render(@Nullable RouterSnapshot snapshot) {
-        lastSnapshot = snapshot;
-        if (!isAdded()) {
+        if (!isAdded() || getView() == null) {
             return;
         }
         android.content.Context context = requireContext();
@@ -330,7 +359,6 @@ public class DashboardFragment extends Fragment {
         boolean hasData = UiFormat.hasLiveMetrics(snapshot);
 
         UiFormat.setTextIfChanged(statusTitle, getString(UiFormat.stateLabelRes(state)));
-        statusTitle.setTextColor(ContextCompat.getColor(context, UiFormat.stateColorRes(state)));
         UiFormat.setTextIfChanged(statusSubtitle, UiFormat.statusSubtitle(context, snapshot));
         String detail = UiFormat.routerDetail(requireContext(), snapshot);
         if (UiFormat.hasLiveMetrics(snapshot) && snapshot.stalled() != 0) {
@@ -365,15 +393,16 @@ public class DashboardFragment extends Fragment {
         statusDetail.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
         if (!detail.isEmpty())
             UiFormat.setTextIfChanged(statusDetail, detail);
-        UiFormat.setTextIfChanged(chipConnectivity, UiFormat.connectivity(context, snapshot));
-        UiFormat.setTextIfChanged(chipTransports, UiFormat.transports(context, snapshot));
+        UiFormat.setTextIfChanged(connectivity, getString(R.string.traffic_connectivity,
+                getString(R.string.nav_network), UiFormat.connectivity(context, snapshot)));
+        UiFormat.setTextIfChanged(transports, UiFormat.transports(context, snapshot));
 
-        boolean busy = snapshot == null || state == UiFormat.RouterState.STARTING
-                || state == UiFormat.RouterState.STOPPING;
-        statusProgress.setVisibility(busy ? View.VISIBLE : View.GONE);
-        statusProgress.setContentDescription(
-                getString(state == UiFormat.RouterState.STOPPING ? R.string.state_stopping
-                                                                 : R.string.state_starting));
+        // The text remains authoritative. The service supplies the drain
+        // countdown, so no activity clock or animation estimates progress.
+        boolean busy = snapshot != null && (snapshot.state() == DaemonWrapper.State.starting
+                || snapshot.state() == DaemonWrapper.State.stopping);
+        statusProgress.setVisibility(
+                busy && UiAppearance.motionEnabled(context) ? View.VISIBLE : View.GONE);
 
         String warning = UiFormat.warningText(context, snapshot);
         if (warning == null || warning.isEmpty()) {
@@ -383,18 +412,42 @@ public class DashboardFragment extends Fragment {
             UiFormat.setTextIfChanged(textWarning, warning);
         }
 
+        history.record(snapshot);
+        var plotted = trafficChart.showLive(history, TrafficWindow.Range.MINUTE);
+        boolean measured = hasData && plotted.peak() >= 0;
+        trafficChart.setVisibility(measured ? View.VISIBLE : View.GONE);
+        trafficWindow.setVisibility(trafficChart.getVisibility());
+        trafficRates.setImportantForAccessibility(
+                measured ? View.IMPORTANT_FOR_ACCESSIBILITY_NO : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        String down = trafficChart.rate(hasData ? snapshot.inRate15() : -1L);
+        String up = trafficChart.rate(hasData ? snapshot.outRate15() : -1L);
+        UiFormat.setTextIfChanged(trafficRates, measured
+                        ? getString(R.string.dashboard_traffic_rates, down, up)
+                        : getString(R.string.dashboard_traffic_waiting));
+        String chart = measured ? getString(R.string.statistics_chart_description, down, up)
+                + "\n" + trafficChart.summary(true, TrafficWindow.Range.MINUTE.seconds)
+                + "\n" + trafficChart.summary(false, TrafficWindow.Range.MINUTE.seconds) : null;
+        if (!TextUtils.equals(trafficChart.getContentDescription(), chart))
+            trafficChart.setContentDescription(chart);
         if (hasData) {
-            UiFormat.setTextIfChanged(
-                    metricUptime, UiFormat.duration(context, snapshot.uptimeSeconds()));
+            var services = snapshot.services();
+            int running = (services.httpProxy() ? 1 : 0) + (services.socksProxy() ? 1 : 0)
+                    + (services.bob() ? 1 : 0) + (services.sam() ? 1 : 0)
+                    + (services.i2cp() ? 1 : 0);
+            UiFormat.setTextIfChanged(buttonNetwork, getString(R.string.dashboard_services, running, 5));
+            UiFormat.setTextIfChanged(metricUptime, snapshot.uptimeSeconds() >= 0
+                            ? UiFormat.duration(context, snapshot.uptimeSeconds())
+                            : getString(R.string.value_unknown));
             UiFormat.setTextIfChanged(metricPeers, UiFormat.count(context, snapshot.peers()));
             UiFormat.setTextIfChanged(metricRouters, UiFormat.count(context, snapshot.routers()));
             UiFormat.setTextIfChanged(metricTunnels,
                     getString(R.string.metric_tunnels_value, snapshot.inboundTunnels(),
                             snapshot.outboundTunnels(), snapshot.transitTunnels()));
             UiFormat.setTextIfChanged(metricReseed, UiFormat.yesNo(context, snapshot.reseeding()));
-            UiFormat.setTextIfChanged(metricDownload, UiFormat.rate(context, snapshot.inRate15()));
-            UiFormat.setTextIfChanged(metricUpload, UiFormat.rate(context, snapshot.outRate15()));
+            UiFormat.setTextIfChanged(metricDownload, down);
+            UiFormat.setTextIfChanged(metricUpload, up);
         } else {
+            UiFormat.setTextIfChanged(buttonNetwork, getString(R.string.network_services_title));
             UiFormat.setTextIfChanged(metricUptime, getString(R.string.value_unknown));
             UiFormat.setTextIfChanged(metricPeers, getString(R.string.value_unknown));
             UiFormat.setTextIfChanged(metricRouters, getString(R.string.value_unknown));
@@ -404,33 +457,20 @@ public class DashboardFragment extends Fragment {
             UiFormat.setTextIfChanged(metricUpload, getString(R.string.value_unknown));
         }
 
-        buttonStart.setEnabled(UiFormat.canStart(snapshot));
+        boolean start = UiFormat.canStart(snapshot);
+        buttonStart.setVisibility(start || !UiFormat.canStop(snapshot) ? View.VISIBLE : View.GONE);
+        buttonStop.setVisibility(UiFormat.canStop(snapshot) ? View.VISIBLE : View.GONE);
+        buttonStart.setEnabled(start);
         buttonStop.setEnabled(UiFormat.canStop(snapshot));
         buttonRestart.setEnabled(UiFormat.canRestart(snapshot));
+        buttonRestart.setVisibility(UiFormat.canRestart(snapshot) ? View.VISIBLE : View.GONE);
         buttonReseed.setEnabled(UiFormat.canReseed(snapshot));
 
         boolean gracefulActive = UiFormat.gracefulActive(snapshot);
-        buttonGraceful.setText(gracefulActive ? R.string.action_cancel_graceful_stop
-                                              : R.string.action_graceful_stop);
+        UiFormat.setTextIfChanged(buttonGraceful, getString(gracefulActive
+                        ? R.string.action_cancel_graceful_stop
+                        : R.string.action_graceful_stop));
         buttonGraceful.setEnabled(gracefulActive || UiFormat.canGraceful(snapshot));
-    }
-
-    /*
-     * Show the confirmation dialog for a destructive command.
-     *
-     * <p>The {@code action} runs on the main thread only after the
-     * positive button is pressed; cancelling the dialog or dismissing
-     * it leaves the service untouched. The lambda captures the
-     * fragment, so it must stay a short-lived dialog callback and never
-     * outlive the view.</p>
-     */
-    private void confirm(@StringRes int title, @StringRes int message, @StringRes int positive,
-            @NonNull Runnable action) {
-        new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(title)
-                .setMessage(message)
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(positive, (dialog, which) -> action.run())
-                .show();
+        buttonGraceful.setVisibility(buttonGraceful.isEnabled() ? View.VISIBLE : View.GONE);
     }
 }

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: live traffic and closed periods in Russian.
+-->
+<resources>
+    <string name="traffic_connectivity">%1$s · %2$s</string>
+    <string name="traffic_minute">1 мин</string>
+    <string name="traffic_five_minutes">5 мин</string>
+    <string name="traffic_fifteen_minutes">15 мин</string>
+    <string name="traffic_hour">1 ч</string>
+    <string name="traffic_six_hours">6 ч</string>
+    <string name="traffic_day">24 ч</string>
+    <string name="traffic_live_range">За %1$s · %2$d с на точку</string>
+    <string name="traffic_closed_range">Завершённые периоды · %1$s</string>
+    <string name="traffic_series_summary">%1$s · Среднее %2$s · Пик %3$s\nПолучено отсчётов · %4$s из %5$s</string>
+    <string name="traffic_range_hint">Каждая точка усредняет значения скорости за 15 с, полученные, пока приложение было открыто. Пробелы разрывают линию. Отдельная точка может соответствовать неполному интервалу.</string>
+    <string name="traffic_closed_hint">Каждая точка соответствует завершённому интервалу работы маршрутизатора. Пробелы означают отсутствие данных. Выберите диапазон времени, чтобы вернуться к текущим наблюдениям.</string>
+    <string name="traffic_current_session">Текущий сеанс маршрутизатора</string>
+    <string name="traffic_show_details">Показать технические сведения</string>
+    <string name="traffic_hide_details">Скрыть технические сведения</string>
+</resources>

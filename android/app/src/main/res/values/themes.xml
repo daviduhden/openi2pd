@@ -13,7 +13,7 @@ Defines native Android application resources.
     <!-- Base theme carries the branded Material 3 roles. Theme.OpenI2Pd
         is a small alias so values-v31 can add the platform
         splash-screen attributes without duplicating the role table. -->
-    <style name="Theme.OpenI2Pd.Base" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.OpenI2Pd.Base" parent="Theme.Material3Expressive.DayNight.NoActionBar">
         <item name="colorPrimary">@color/brand_primary</item>
         <item name="colorOnPrimary">@color/brand_on_primary</item>
         <item name="colorPrimaryContainer">@color/brand_primary_container</item>
@@ -33,6 +33,9 @@ Defines native Android application resources.
         <item name="colorOnBackground">@color/brand_on_background</item>
         <item name="colorSurface">@color/brand_surface</item>
         <item name="colorOnSurface">@color/brand_on_surface</item>
+        <item name="colorSurfaceInverse">@color/brand_on_surface</item>
+        <item name="colorOnSurfaceInverse">@color/brand_surface</item>
+        <item name="colorPrimaryInverse">@color/brand_inverse_primary</item>
         <item name="colorSurfaceVariant">@color/brand_surface_variant</item>
         <item name="colorOnSurfaceVariant">@color/brand_on_surface_variant</item>
         <item name="colorSurfaceContainerLowest">@color/brand_surface_container_lowest</item>
@@ -42,14 +45,16 @@ Defines native Android application resources.
         <item name="colorSurfaceContainerHighest">@color/brand_surface_container_highest</item>
         <item name="colorOutline">@color/brand_outline</item>
         <item name="colorOutlineVariant">@color/brand_outline_variant</item>
-        <item name="colorControlActivated">@color/brand_primary</item>
-        <item name="colorControlNormal">@color/brand_on_surface_variant</item>
+        <item name="colorControlActivated">?attr/colorPrimary</item>
+        <item name="colorControlNormal">?attr/colorOnSurfaceVariant</item>
         <item name="colorControlHighlight">@color/brand_selected</item>
-        <item name="android:colorAccent">@color/brand_primary</item>
+        <item name="android:colorAccent">?attr/colorPrimary</item>
         <item name="android:colorBackground">@color/brand_background</item>
-        <item name="android:statusBarColor">@color/brand_background</item>
-        <item name="android:navigationBarColor">@color/brand_background</item>
+        <item name="android:statusBarColor">?attr/colorSurface</item>
+        <item name="android:navigationBarColor">?attr/colorSurface</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
+        <item name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
+        <item name="android:forceDarkAllowed">false</item>
         <!-- The window owns the opaque content surface. Root layouts
             stay transparent to avoid drawing the same surface twice.
             The Android 12 splash keeps its separate background role. -->
@@ -57,12 +62,18 @@ Defines native Android application resources.
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowDisablePreview">false</item>
-        <item name="android:colorEdgeEffect">@color/brand_primary</item>
+        <item name="android:colorEdgeEffect">?attr/colorPrimary</item>
         <item name="android:windowContentTransitions">true</item>
+        <item name="materialCardViewStyle">@style/Widget.OpenI2Pd.Card</item>
+        <item name="materialButtonStyle">@style/Widget.OpenI2Pd.PrimaryButton</item>
+        <item name="materialButtonTonalStyle">@style/Widget.OpenI2Pd.TonalButton</item>
+        <item name="materialButtonOutlinedStyle">@style/Widget.OpenI2Pd.OutlinedButton</item>
+        <item name="borderlessButtonStyle">@style/Widget.OpenI2Pd.TextButton</item>
+        <item name="buttonBarButtonStyle">@style/Widget.OpenI2Pd.DialogButton</item>
+        <item name="openi2pdActionShape">@xml/action_shape</item>
+        <item name="openi2pdRowShape">@xml/row_shape</item>
+        <item name="motionDurationShort3">@integer/navigation_duration</item>
     </style>
 
-    <style name="Theme.OpenI2Pd" parent="Theme.OpenI2Pd.Base">
-        <item name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
-        <item name="android:forceDarkAllowed">false</item>
-    </style>
+    <style name="Theme.OpenI2Pd" parent="Theme.OpenI2Pd.Base" />
 </resources>

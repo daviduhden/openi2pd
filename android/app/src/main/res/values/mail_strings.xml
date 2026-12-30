@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: optional I2P mail.
+-->
+<resources>
+    <string name="mail_open">Open mailbox</string>
+    <string name="mail_invalid_account">Use 1–64 ASCII letters, digits, periods, underscores or hyphens. Avoid leading, trailing or consecutive periods. Omit @mail.i2p.</string>
+    <string name="mail_identity">Account · %1$s@mail.i2p</string>
+    <string name="mail_inbox">Inbox</string>
+    <string name="mail_compose">Compose</string>
+    <string name="mail_drafts">Drafts</string>
+    <string name="mail_close">End mail session</string>
+    <string name="mail_close_confirm">End this mail session and discard all local drafts and attachments? Messages on the server will stay in place.</string>
+    <string name="mail_refresh">Load inbox</string>
+    <string name="mail_invalid_number">Enter a message number from 1 to 1024 in the current inbox, or leave it blank for the newest message.</string>
+    <string name="mail_size_limit">Only nonempty messages up to 256 KiB can be opened.</string>
+    <string name="mail_range">Messages %1$d–%2$d of %3$d</string>
+    <string name="mail_numbers_only">No stable message IDs. Enter a number to read the current message at that position. The order can change.</string>
+    <string name="mail_newer">Newer messages</string>
+    <string name="mail_older">Older messages</string>
+    <string name="mail_row">Message %1$d · %2$d B</string>
+    <string name="mail_preview">%1$s\nFrom %2$s\nSubject · %3$s</string>
+    <string name="mail_unavailable">%1$s · Outside size limits</string>
+    <string name="mail_back">Back to inbox</string>
+    <string name="mail_reply">Reply</string>
+    <string name="mail_forward">Forward</string>
+    <string name="mail_file">Text attachment · attachment.txt · %1$d B</string>
+    <string name="mail_document_provider">Document provider · %1$s</string>
+    <string name="mail_document_refused">The picker did not grant access to a single document. Choose a local file with the required permissions.</string>
+    <string name="mail_preview_attachment">Preview text attachment</string>
+    <string name="mail_no_file">No attachment</string>
+    <string name="mail_page">Page %1$d of %2$d</string>
+    <string name="mail_previous">Previous page</string>
+    <string name="mail_next">Next page</string>
+    <string name="mail_review_reply">Check the recipient. Sender details are unverified. Only the displayed text is quoted.</string>
+    <string name="mail_quote_limit">The full quotation or subject exceeds the draft limits. Start a new message.</string>
+    <string name="mail_recipients">Separate accounts with commas. Only @mail.i2p is supported. Use up to 32 different recipients across all fields.</string>
+    <string name="mail_cc">Cc (copy)</string>
+    <string name="mail_bcc">Bcc (blind copy)</string>
+    <string name="mail_save_draft">Save draft for this session</string>
+    <string name="mail_discard">Discard draft</string>
+    <string name="mail_discard_confirm">Discard the current draft and its attachment?</string>
+    <string name="mail_invalid_draft">Enter some text or attach a file. Check the field lengths and remove control characters.</string>
+    <string name="mail_drafts_full">All eight draft slots are in use. Go to Drafts and discard a saved draft to free a slot.</string>
+    <string name="mail_discard_saved">Discard draft %1$d</string>
+    <string name="mail_discard_saved_confirm">Discard saved draft %1$d and its attachment?\n%2$s</string>
+    <string name="mail_editor_busy">Save or discard the current draft before opening another one.</string>
+    <string name="mail_drafts_empty">No saved drafts in this session.</string>
+    <string name="mail_drafts_notice">Open a draft to move it to the editor. Closing this screen discards all drafts.</string>
+    <string name="mail_draft">Draft %1$d · %2$s</string>
+    <string name="mail_invalid_send">Check all recipients, subject and message. Use distinct local addresses, stay within the UTF-8 limits and remove control characters.</string>
+    <string name="mail_review">From %1$s@mail.i2p\nTo · %2$s\nCc · %3$s\nBcc · %4$s\nSubject · %5$s</string>
+    <string name="mail_latest">Read the newest message now.</string>
+    <string name="mail_selected">Recheck and open message %1$d.</string>
+    <string name="mail_by_number">Read message %1$d by its current number? It may have changed since your last visit.</string>
+    <string name="mail_invalid_password">Use 1 to 128 printable ASCII characters for the password.</string>
+    <string name="mail_rejected">The server rejected the message. Your draft is still available.</string>
+    <string name="mail_not_sent">Message not sent. Check the SMTP tunnel, credentials and recipient addresses.</string>
+    <string name="mail_export_unknown">Save not confirmed. Check the selected document before trying again.</string>
+    <string name="mail_refresh_required">Could not complete the read. Check the POP3 tunnel and credentials, then reload the inbox.</string>
+    <string name="mail_unlock">Review unconfirmed submission</string>
+    <string name="mail_unlock_confirm">The server may have accepted this message. Check independently before sending again. Unlock the draft for editing?</string>
+</resources>

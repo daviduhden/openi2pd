@@ -20,10 +20,9 @@ Defines native Android application resources.
     android:paddingEnd="@dimen/log_row_padding"
     android:paddingBottom="@dimen/margin_small">
 
-    <LinearLayout
+    <dev.uhden.i2pd.router.AdaptiveGrid
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal">
+        android:layout_height="wrap_content">
 
         <TextView
             android:id="@+id/log_time"
@@ -39,12 +38,9 @@ Defines native Android application resources.
             android:importantForAccessibility="no"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="@dimen/margin_small"
-            android:ellipsize="end"
-            android:maxLines="2"
             android:text="@string/value_unknown"
             android:textAppearance="@style/TextAppearance.OpenI2Pd.LogLevel" />
-    </LinearLayout>
+    </dev.uhden.i2pd.router.AdaptiveGrid>
 
     <TextView
         android:id="@+id/log_message"

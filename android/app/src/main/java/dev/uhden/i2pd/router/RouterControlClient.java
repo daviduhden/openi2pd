@@ -507,11 +507,12 @@ final class RouterControlClient {
                 document == null ? null : document.toString());
     }
 
-    void selectPayloadTree(String tunnel, String hash, Uri tree, Consumer<Boolean> result) {
+    void selectPayloadTree(TorrentControl.PayloadTarget target, Uri tree, Consumer<Boolean> result) {
         send(RouterControlOp.TREE,
                 value
                 -> result.accept("1".equals(value)),
-                "0", 0, 0, tunnel, hash, tree == null ? null : tree.toString());
+                "0", target.tunnel(), 0, target.name(), target.hash(),
+                tree == null ? null : tree.toString(), target.id(), Long.toString(target.revision()));
     }
 
     void detachPayload(String tunnel, String hash, Consumer<Boolean> result) {

@@ -21,37 +21,31 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 
+import androidx.annotation.IdRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 
+import com.google.android.material.chip.ChipGroup;
+
 /**
- * Traffic history and lifetime counters. The chart is a bounded custom
- * view; samples are appended only when the service publishes a
- * snapshot.
+ * Traffic history and lifetime counters. The chart groups the observed
+ * rates into equal intervals and presents the original sample counts,
+ * means and peaks alongside the plot.
  *
- * <p>Sample rule: one chart point per distinct observed uptime value,
- * so a faster poll interval cannot manufacture fake history and a
- * repeated snapshot is a no-op. A snapshot whose uptime is lower than
- * the last sample means the daemon restarted (or the counter wrapped),
- * so the chart is cleared first instead of appending a stale point to
- * the new run.</p>
- *
- * <p>Main thread only: {@link #lastSampleUptime} and the chart history
- * are plain fields with no synchronization. They survive a
- * configuration change through {@code onSaveInstanceState} (two long
- * arrays bounded by {@code TrafficChartView.MAX_SAMPLES} plus the last
- * uptime), not through a process death. Every value is display-only;
- * nothing here authors router state and no JNI is called.</p>
+ * <p>The main thread shares {@link LiveTrafficHistory} with Home.
+ * Only presentation choices enter the saved instance state. Closed
+ * native periods remain separate from the live window.</p>
  */
 public class StatisticsFragment extends Fragment {
-    private static final String STATE_CHART_DOWNLOAD = "chart_download";
-    private static final String STATE_CHART_UPLOAD = "chart_upload";
-    private static final String STATE_LAST_SAMPLE_UPTIME = "chart_last_uptime";
     private static final String STATE_PERIOD = "chart_period";
+    private static final String STATE_RANGE = "chart_range_seconds";
+    private static final String STATE_DETAILS = "chart_details";
 
     private RouterViewModel viewModel;
+    private LiveTrafficHistory history;
     private TrafficChartView trafficChart;
     private TextView downloadRate;
     private TextView uploadRate;
@@ -65,10 +59,21 @@ public class StatisticsFragment extends Fragment {
     private TextView peers;
     private TextView routers;
     private TextView tunnels;
-    private long lastSampleUptime = -1L;
+    private AlertDialog periodDialog;
+    private TextView selector;
+    private TextView legend;
+    private TextView downloadSummary;
+    private TextView uploadSummary;
+    private TextView samplingHint;
+    private ChipGroup ranges;
+    private TrafficWindow.Range range = TrafficWindow.Range.MINUTE;
     private int period;
+    private int availablePages;
     private TextView window;
     private TextView metrics;
+    private View metricsHeading;
+    private TextView detailsToggle;
+    private boolean detailsOpen;
     private View netDbRefresh;
     private TextView netDbCounts;
     /*
@@ -79,6 +84,7 @@ public class StatisticsFragment extends Fragment {
      */
     private long netDbRequest;
     private long netDbUptime = -1;
+    private long netDbGeneration;
 
     @Nullable
     @Override
@@ -91,27 +97,41 @@ public class StatisticsFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         viewModel = new ViewModelProvider(requireActivity()).get(RouterViewModel.class);
+        history = new ViewModelProvider(requireActivity()).get(LiveTrafficHistory.class);
 
         netDbRefresh = view.findViewById(R.id.netdb_refresh);
         netDbCounts = view.findViewById(R.id.netdb_counts);
-        netDbRefresh.setOnClickListener(ignored -> refreshNetDb());
+        netDbRefresh.setOnClickListener(ignored -> {
+            if (getView() == view && isResumed() && !isStateSaved() && netDbRefresh.isEnabled())
+                refreshNetDb();
+        });
         trafficChart = view.findViewById(R.id.traffic_chart);
         window = view.findViewById(R.id.rate_window);
         metrics = view.findViewById(R.id.operational_metrics);
-        TextView selector = view.findViewById(R.id.rate_period);
-        selector.setText(R.string.statistics_change_period);
-        /*
-         * Cycle through period 0 (live chart) and the available rate
-         * pages: 0..3 with three pages, 0..5 with five. Switching
-         * clears the chart and forces a fresh sample baseline.
-         */
-        selector.setOnClickListener(ignored -> {
-            var sample = viewModel.getSnapshot().getValue();
-            period = (period + 1) % (sample != null && sample.ratePages().size() == 5 ? 6 : 4);
-            trafficChart.clear();
-            lastSampleUptime = -1L;
-            render(viewModel.getSnapshot().getValue());
+        metricsHeading = view.findViewById(R.id.operational_heading);
+        detailsToggle = view.findViewById(R.id.traffic_details_toggle);
+        detailsToggle.setOnClickListener(ignored -> {
+            if (getView() != view || !isResumed() || isStateSaved())
+                return;
+            detailsOpen = !detailsOpen;
+            renderDetails(viewModel.getSnapshot().getValue());
         });
+        legend = view.findViewById(R.id.chart_legend);
+        downloadSummary = view.findViewById(R.id.traffic_download_summary);
+        uploadSummary = view.findViewById(R.id.traffic_upload_summary);
+        samplingHint = view.findViewById(R.id.traffic_sampling_hint);
+        ranges = view.findViewById(R.id.traffic_ranges);
+        for (var option : TrafficWindow.Range.values()) {
+            ranges.findViewById(rangeChip(option)).setOnClickListener(ignored -> {
+                if (getView() != view || !isResumed() || isStateSaved())
+                    return;
+                period = 0;
+                range = option;
+                render(viewModel.getSnapshot().getValue());
+            });
+        }
+        selector = view.findViewById(R.id.rate_period);
+        selector.setOnClickListener(ignored -> selectPeriod(view));
         downloadRate = view.findViewById(R.id.stat_download_rate);
         uploadRate = view.findViewById(R.id.stat_upload_rate);
         downloadNow = view.findViewById(R.id.stat_download_now);
@@ -126,14 +146,87 @@ public class StatisticsFragment extends Fragment {
         tunnels = view.findViewById(R.id.stat_tunnels);
 
         if (savedInstanceState != null) {
-            trafficChart.restoreHistory(savedInstanceState.getLongArray(STATE_CHART_DOWNLOAD),
-                    savedInstanceState.getLongArray(STATE_CHART_UPLOAD));
-            lastSampleUptime = savedInstanceState.getLong(STATE_LAST_SAMPLE_UPTIME, -1L);
             period = Math.max(0, Math.min(savedInstanceState.getInt(STATE_PERIOD, 0), 5));
+            range = TrafficWindow.Range.restore(savedInstanceState.getInt(STATE_RANGE, 0));
+            detailsOpen = savedInstanceState.getBoolean(STATE_DETAILS, false);
         }
 
         render(viewModel.getSnapshot().getValue());
         viewModel.getSnapshot().observe(getViewLifecycleOwner(), this::render);
+    }
+
+    @IdRes
+    private static int rangeChip(TrafficWindow.Range range) {
+        return switch (range) {
+            case MINUTE -> R.id.traffic_minute;
+            case FIVE_MINUTES -> R.id.traffic_five_minutes;
+            case FIFTEEN_MINUTES -> R.id.traffic_fifteen_minutes;
+            case HOUR -> R.id.traffic_hour;
+            case SIX_HOURS -> R.id.traffic_six_hours;
+            case DAY -> R.id.traffic_day;
+        };
+    }
+
+    private String intervalLabel(int index) {
+        if (index != 0)
+            return getString(R.string.traffic_closed_range,
+                    getString(R.string.statistics_period, RouterSnapshot.intervalSeconds(index)));
+        TextView selected = ranges.findViewById(rangeChip(range));
+        return getString(R.string.traffic_live_range, selected.getText(),
+                range.seconds / TrafficWindow.POINTS);
+    }
+
+    /* A selection is valid only for the same view and available pages.
+     * The choice changes presentation and never requests new traffic. */
+    private void selectPeriod(View owner) {
+        if (getView() != owner || !isResumed() || isStateSaved() || periodDialog != null)
+            return;
+        var sample = viewModel.getSnapshot().getValue();
+        if (!UiFormat.hasLiveMetrics(sample) || sample.ratePages().isEmpty())
+            return;
+        String[] labels = new String[sample.ratePages().size() + 1];
+        for (int i = 0; i < labels.length; ++i)
+            labels[i] = intervalLabel(i);
+        var dialog = UiFactory.dialog(requireContext())
+                             .setTitle(R.string.statistics_change_period)
+                             .setSingleChoiceItems(labels, period, (choice, which) -> {
+                                 if (getView() != owner || !isResumed() || isStateSaved()
+                                         || choice != periodDialog || !periodDialog.isShowing())
+                                     return;
+                                 choice.dismiss();
+                                 var current = viewModel.getSnapshot().getValue();
+                                 if (UiFormat.hasLiveMetrics(current) && which >= 0
+                                         && which <= current.ratePages().size()) {
+                                     period = which;
+                                     render(current);
+                                 }
+                             })
+                             .setNegativeButton(R.string.action_cancel, null)
+                             .create();
+        periodDialog = dialog;
+        dialog.setOnDismissListener(ignored -> {
+            if (periodDialog == dialog)
+                periodDialog = null;
+        });
+        dialog.show();
+    }
+
+    @Override
+    public void onStop() {
+        dismissPeriod();
+        ++netDbRequest;
+        if (netDbUptime >= 0 && !netDbRefresh.isEnabled()) {
+            netDbRefresh.setEnabled(true);
+            UiFormat.setTextIfChanged(netDbCounts, "");
+        }
+        super.onStop();
+    }
+
+    private void dismissPeriod() {
+        var retiring = periodDialog;
+        periodDialog = null;
+        if (retiring != null)
+            retiring.dismiss();
     }
 
     /** Fetch on demand. A stopped or restarted router invalidates
@@ -185,10 +278,21 @@ public class StatisticsFragment extends Fragment {
 
     @Override
     public void onDestroyView() {
+        dismissPeriod();
         ++netDbRequest;
         netDbUptime = -1;
         netDbRefresh = null;
         netDbCounts = null;
+        trafficChart = null;
+        ranges = null;
+        downloadSummary = uploadSummary = samplingHint = detailsToggle = null;
+        selector = window = legend = metrics = null;
+        metricsHeading = null;
+        downloadRate = uploadRate = downloadNow = uploadNow = chartPeak = null;
+        totalReceived = totalSent = totalTransit = null;
+        uptime = peers = routers = tunnels = null;
+        viewModel = null;
+        history = null;
         super.onDestroyView();
     }
 
@@ -198,26 +302,51 @@ public class StatisticsFragment extends Fragment {
      * <p>Main thread, attached view only (it calls {@code
      * requireContext()}). Without live metrics every counter is
      * replaced by "unknown" and no sample is appended, so an
-     * unavailable status bridge cannot flatten the chart to zero.
-     * {@link #lastSampleUptime} is only advanced when a sample was
-     * actually appended.</p>
+     * unavailable status bridge cannot flatten the chart to zero.</p>
      */
     private void render(@Nullable RouterSnapshot snapshot) {
-        if (snapshot != null && period > 3 && snapshot.ratePages().size() != 5) {
-            period = 0;
-            trafficChart.clear();
-            lastSampleUptime = -1L;
-        }
         boolean hasData = UiFormat.hasLiveMetrics(snapshot);
-        long observed = hasData ? snapshot.uptimeSeconds() : -1;
-        if (!hasData || netDbUptime < 0 || observed < netDbUptime) {
-            ++netDbRequest;
-            netDbRefresh.setEnabled(hasData);
-            UiFormat.setTextIfChanged(netDbCounts, "");
+        history.record(snapshot);
+        int pages = hasData ? snapshot.ratePages().size() : 0;
+        if (availablePages != pages) {
+            dismissPeriod();
+            availablePages = pages;
         }
+        if (hasData && period > pages)
+            period = 0;
+        selector.setEnabled(pages > 0);
+        long observed = hasData ? snapshot.uptimeSeconds() : -1;
+        if (!hasData || (netDbUptime < 0 && observed >= 0) || observed < netDbUptime
+                || netDbGeneration != history.generation()) {
+            dismissPeriod();
+            ++netDbRequest;
+            UiFormat.setTextIfChanged(netDbCounts, "");
+            netDbRefresh.setEnabled(observed >= 0);
+        }
+        if (observed < 0)
+            netDbRefresh.setEnabled(false);
         netDbUptime = observed;
+        netDbGeneration = history.generation();
+        renderDetails(snapshot);
+        renderTraffic(snapshot);
+        renderTotals(snapshot);
+    }
+
+    private void renderDetails(@Nullable RouterSnapshot snapshot) {
+        boolean hasData = UiFormat.hasLiveMetrics(snapshot);
+        boolean available = hasData
+                && (snapshot.metrics().size() == RouterSnapshot.METRIC_ROWS || period != 0);
+        detailsToggle.setVisibility(available ? View.VISIBLE : View.GONE);
+        UiFormat.setTextIfChanged(detailsToggle, getString(detailsOpen
+                        ? R.string.traffic_hide_details : R.string.traffic_show_details));
+        if (!available || !detailsOpen) {
+            UiFormat.setTextIfChanged(metrics, "");
+            metrics.setVisibility(View.GONE);
+            metricsHeading.setVisibility(View.GONE);
+            return;
+        }
         StringBuilder rows = new StringBuilder();
-        if (hasData && snapshot.metrics().size() == RouterSnapshot.METRIC_ROWS) {
+        if (snapshot.metrics().size() == RouterSnapshot.METRIC_ROWS) {
             String[] names = {"netDb", "Tunnel", "Build", "Log", "NTCP2", "Tunnel", "netDb", "SAM",
                     "I2CP", "SAM", "SSU2", "NTCP2/SSU2", "NTCP2/SSU2", "Tunnel", "Tunnel",
                     "NTCP2/SSU2", "RouterInfo", "SSU2"};
@@ -252,7 +381,7 @@ public class StatisticsFragment extends Fragment {
                 rows.append(snapshot.metrics().get(19 + i)).append('\n');
             }
         }
-        if (hasData && period > 3) {
+        if (period > 3) {
             int[] labels = {R.string.statistics_chart_download, R.string.statistics_chart_upload,
                     R.string.statistics_total_transit};
             for (int i = 0; i < labels.length; ++i) {
@@ -263,7 +392,7 @@ public class StatisticsFragment extends Fragment {
                             .append('\n');
                 }
             }
-        } else if (hasData && period != 0) {
+        } else if (period != 0) {
             int[] delayLabels = {R.string.delay_rtt, R.string.delay_db, R.string.delay_tunnels};
             for (int i = 0; i < delayLabels.length; ++i) {
                 rows.append(getString(delayLabels[i])).append(" (ms)\n");
@@ -275,65 +404,82 @@ public class StatisticsFragment extends Fragment {
             }
         }
         UiFormat.setTextIfChanged(metrics, rows.toString());
-        String download = hasData ? UiFormat.rate(requireContext(), snapshot.inRate15())
-                                  : getString(R.string.value_unknown);
-        String upload = hasData ? UiFormat.rate(requireContext(), snapshot.outRate15())
-                                : getString(R.string.value_unknown);
+        metrics.setVisibility(rows.length() == 0 ? View.GONE : View.VISIBLE);
+        metricsHeading.setVisibility(metrics.getVisibility());
+    }
+
+    private void renderTraffic(@Nullable RouterSnapshot snapshot) {
+        boolean hasData = UiFormat.hasLiveMetrics(snapshot);
+        String download = trafficChart.rate(hasData ? snapshot.inRate15() : -1L);
+        String upload = trafficChart.rate(hasData ? snapshot.outRate15() : -1L);
 
         UiFormat.setTextIfChanged(downloadRate, download);
         UiFormat.setTextIfChanged(uploadRate, upload);
-        String downloadCurrent = hasData ? UiFormat.rate(requireContext(), snapshot.inRate())
-                                         : getString(R.string.value_unknown);
-        String uploadCurrent = hasData ? UiFormat.rate(requireContext(), snapshot.outRate())
-                                       : getString(R.string.value_unknown);
+        String downloadCurrent = trafficChart.rate(hasData ? snapshot.inRate() : -1L);
+        String uploadCurrent = trafficChart.rate(hasData ? snapshot.outRate() : -1L);
         UiFormat.setTextIfChanged(
                 downloadNow, getString(R.string.statistics_now_format, downloadCurrent));
         UiFormat.setTextIfChanged(
                 uploadNow, getString(R.string.statistics_now_format, uploadCurrent));
-        int seconds = RouterSnapshot.intervalSeconds(period);
-        String interval = seconds == 0 ? getString(R.string.statistics_chart_window)
-                                       : getString(R.string.statistics_period, seconds);
+        boolean closed = period != 0 && hasData;
+        if (closed && ranges.getCheckedChipId() != View.NO_ID)
+            ranges.clearCheck();
+        else if (!closed && ranges.getCheckedChipId() != rangeChip(range))
+            ranges.check(rangeChip(range));
+        String interval = intervalLabel(closed ? period : 0);
         UiFormat.setTextIfChanged(window, interval);
-        if (hasData && period != 0) {
+        UiFormat.setTextIfChanged(samplingHint, getString(
+                closed ? R.string.traffic_closed_hint : R.string.traffic_range_hint));
+        int expected;
+        if (closed) {
             long[] received = snapshot.rates(period - 1, 0);
             long[] sent = snapshot.rates(period - 1, 1);
             trafficChart.showPage(received, sent);
-            download = received[15] < 0 ? getString(R.string.value_unknown)
-                                        : UiFormat.rate(requireContext(), received[15]);
-            upload = sent[15] < 0 ? getString(R.string.value_unknown)
-                                  : UiFormat.rate(requireContext(), sent[15]);
+            int latest = received.length - 1;
+            download = trafficChart.rate(received[latest]);
+            upload = trafficChart.rate(sent[latest]);
+            expected = trafficChart.getSampleCount();
+        } else {
+            trafficChart.showLive(history, range);
+            expected = range.seconds;
         }
-        CharSequence chartDescription = interval + ". "
-                + getString(R.string.statistics_chart_description, download, upload);
+        boolean measured = hasData && trafficChart.getPeakBytesPerSecond() >= 0;
+        trafficChart.setVisibility(measured ? View.VISIBLE : View.GONE);
+        downloadSummary.setVisibility(measured ? View.VISIBLE : View.GONE);
+        uploadSummary.setVisibility(measured ? View.VISIBLE : View.GONE);
+        UiFormat.setTextIfChanged(downloadSummary, measured ? trafficChart.summary(true, expected) : "");
+        UiFormat.setTextIfChanged(uploadSummary, measured ? trafficChart.summary(false, expected) : "");
+        UiFormat.setTextIfChanged(legend, measured
+                        ? getString(R.string.dashboard_traffic_rates, download, upload)
+                        : getString(R.string.about_data_unavailable));
+        legend.setImportantForAccessibility(
+                measured ? View.IMPORTANT_FOR_ACCESSIBILITY_NO : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        CharSequence chartDescription = measured
+                ? interval + ". " + getString(R.string.statistics_chart_description, download, upload)
+                : null;
         if (!TextUtils.equals(trafficChart.getContentDescription(), chartDescription)) {
             trafficChart.setContentDescription(chartDescription);
         }
 
-        if (hasData && period == 0) {
-            if (snapshot.uptimeSeconds() < lastSampleUptime) {
-                // The daemon restarted or the counter wrapped; do not
-                // append a stale-history sample to the new run.
-                trafficChart.clear();
-                lastSampleUptime = -1L;
-            }
-            if (snapshot.uptimeSeconds() != lastSampleUptime) {
-                trafficChart.addSample(snapshot.inRate15(), snapshot.outRate15());
-                lastSampleUptime = snapshot.uptimeSeconds();
-            }
-        }
+        UiFormat.setTextIfChanged(chartPeak, measured
+                        ? getString(R.string.statistics_chart_peak_format,
+                                UiFormat.rate(requireContext(), trafficChart.getPeakBytesPerSecond()))
+                        : getString(R.string.statistics_chart_peak_unknown));
+    }
 
-        if (hasData) {
-            UiFormat.setTextIfChanged(chartPeak,
-                    getString(R.string.statistics_chart_peak_format,
-                            UiFormat.rate(requireContext(), trafficChart.getPeakBytesPerSecond())));
-            UiFormat.setTextIfChanged(
-                    totalReceived, UiFormat.bytes(requireContext(), snapshot.totalReceived()));
-            UiFormat.setTextIfChanged(
-                    totalSent, UiFormat.bytes(requireContext(), snapshot.totalSent()));
-            UiFormat.setTextIfChanged(
-                    totalTransit, UiFormat.bytes(requireContext(), snapshot.totalTransit()));
-            UiFormat.setTextIfChanged(
-                    uptime, UiFormat.duration(requireContext(), snapshot.uptimeSeconds()));
+    private String bytes(long value) {
+        return value < 0 ? getString(R.string.value_unknown)
+                         : UiFormat.bytes(requireContext(), value);
+    }
+
+    private void renderTotals(@Nullable RouterSnapshot snapshot) {
+        if (UiFormat.hasLiveMetrics(snapshot)) {
+            UiFormat.setTextIfChanged(totalReceived, bytes(snapshot.totalReceived()));
+            UiFormat.setTextIfChanged(totalSent, bytes(snapshot.totalSent()));
+            UiFormat.setTextIfChanged(totalTransit, bytes(snapshot.totalTransit()));
+            UiFormat.setTextIfChanged(uptime, snapshot.uptimeSeconds() < 0
+                            ? getString(R.string.value_unknown)
+                            : UiFormat.duration(requireContext(), snapshot.uptimeSeconds()));
             UiFormat.setTextIfChanged(peers, UiFormat.count(requireContext(), snapshot.peers()));
             UiFormat.setTextIfChanged(
                     routers, UiFormat.count(requireContext(), snapshot.routers()));
@@ -341,7 +487,6 @@ public class StatisticsFragment extends Fragment {
                     + snapshot.transitTunnels();
             UiFormat.setTextIfChanged(tunnels, UiFormat.count(requireContext(), totalTunnels));
         } else {
-            UiFormat.setTextIfChanged(chartPeak, getString(R.string.statistics_chart_peak_unknown));
             UiFormat.setTextIfChanged(totalReceived, getString(R.string.value_unknown));
             UiFormat.setTextIfChanged(totalSent, getString(R.string.value_unknown));
             UiFormat.setTextIfChanged(totalTransit, getString(R.string.value_unknown));
@@ -354,12 +499,9 @@ public class StatisticsFragment extends Fragment {
 
     @Override
     public void onSaveInstanceState(@NonNull Bundle outState) {
-        if (trafficChart != null && period == 0) {
-            outState.putLongArray(STATE_CHART_DOWNLOAD, trafficChart.copyDownloadHistory());
-            outState.putLongArray(STATE_CHART_UPLOAD, trafficChart.copyUploadHistory());
-        }
-        outState.putLong(STATE_LAST_SAMPLE_UPTIME, lastSampleUptime);
         outState.putInt(STATE_PERIOD, period);
+        outState.putInt(STATE_RANGE, range.seconds);
+        outState.putBoolean(STATE_DETAILS, detailsOpen);
         super.onSaveInstanceState(outState);
     }
 }

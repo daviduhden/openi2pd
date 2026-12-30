@@ -81,9 +81,10 @@ final class RouterStatusParser {
         boolean started = safeState.isStartedOkay();
 
         String status = bound(firstNonEmpty(values.get("status"), "Unknown"), 64);
-        int statusCode = intValue(values.get("statusCode"), -1, true);
+        long parsedCode = RouterSnapshot.measurement(values.get("statusCode"));
+        int statusCode = parsedCode > Integer.MAX_VALUE ? -1 : (int) parsedCode;
         String routerError = normalizeError(values.get("error"));
-        long uptime = longValue(values.get("uptime"), 0L);
+        long uptime = RouterSnapshot.measurement(values.get("uptime"));
         // The native error snapshot uses statusCode=-1. If a key is
         // missing from a malformed snapshot, do not report a failed
         // router as online just because the Java state says the native
@@ -91,19 +92,19 @@ final class RouterStatusParser {
         boolean online = booleanValue(values.get("online"), started && statusCode >= 0);
         boolean ntcp2 = booleanValue(values.get("ntcp2"), false);
         boolean ssu2 = booleanValue(values.get("ssu2"), false);
-        int peers = intValue(values.get("peers"), 0, false);
-        int routers = intValue(values.get("routers"), 0, false);
-        int inbound = intValue(values.get("inbound"), 0, false);
-        int outbound = intValue(values.get("outbound"), 0, false);
-        int transit = intValue(values.get("transit"), 0, false);
+        int peers = nonnegativeInt(values.get("peers"));
+        int routers = nonnegativeInt(values.get("routers"));
+        int inbound = nonnegativeInt(values.get("inbound"));
+        int outbound = nonnegativeInt(values.get("outbound"));
+        int transit = nonnegativeInt(values.get("transit"));
         boolean reseeding = booleanValue(values.get("reseeding"), false);
-        long inRate = longValue(values.get("inRate"), 0L);
-        long outRate = longValue(values.get("outRate"), 0L);
-        long inRate15 = longValue(values.get("inRate15"), 0L);
-        long outRate15 = longValue(values.get("outRate15"), 0L);
-        long totalIn = longValue(values.get("totalIn"), 0L);
-        long totalOut = longValue(values.get("totalOut"), 0L);
-        long totalTransit = longValue(values.get("totalTransit"), 0L);
+        long inRate = RouterSnapshot.measurement(values.get("inRate"));
+        long outRate = RouterSnapshot.measurement(values.get("outRate"));
+        long inRate15 = RouterSnapshot.measurement(values.get("inRate15"));
+        long outRate15 = RouterSnapshot.measurement(values.get("outRate15"));
+        long totalIn = RouterSnapshot.measurement(values.get("totalIn"));
+        long totalOut = RouterSnapshot.measurement(values.get("totalOut"));
+        long totalTransit = RouterSnapshot.measurement(values.get("totalTransit"));
 
         List<AddressInfo> addresses = new ArrayList<>(4);
         appendAddresses(values.get("ipv4"), addresses);
@@ -137,9 +138,9 @@ final class RouterStatusParser {
                                   values.get("rates3"), values.get("rates4"), values.get("rates5"))
                         : java.util.Arrays.asList(
                                   values.get("rates1"), values.get("rates2"), values.get("rates3")),
-                metrics, intValue(values.get("queue.stalled"), 0, false), values.get("hybrid"),
-                intValue(values.get("progress.stalled"), 0, false),
-                intValue(values.get("memory.pressure"), 0, false),
+                metrics, nonnegativeInt(values.get("queue.stalled")), values.get("hybrid"),
+                nonnegativeInt(values.get("progress.stalled")),
+                nonnegativeInt(values.get("memory.pressure")),
                 "1".equals(values.get("diversity.warning")), values.get("events"),
                 values.get("reachability"));
     }
@@ -355,7 +356,7 @@ final class RouterStatusParser {
             }
             String transport = bound(parts[0].trim(), 16);
             String host = bound(stripBrackets(parts[1].trim()), 128);
-            int port = intValue(parts[2], 0, false);
+            int port = nonnegativeInt(parts[2]);
             boolean published = booleanValue(parts[3], false);
             if (transport.isEmpty() || host.isEmpty() || port <= 0) {
                 continue;
@@ -408,15 +409,8 @@ final class RouterStatusParser {
         };
     }
 
-    private static int intValue(String value, int fallback, boolean allowNegative) {
-        long parsed = longValue(value, fallback);
-        if (parsed > Integer.MAX_VALUE) {
-            return Integer.MAX_VALUE;
-        }
-        if (parsed < 0 && !allowNegative) {
-            return 0;
-        }
-        return (int) parsed;
+    private static int nonnegativeInt(String value) {
+        return (int) Math.max(0L, Math.min(Integer.MAX_VALUE, longValue(value, 0L)));
     }
 
     private static long longValue(String value, long fallback) {

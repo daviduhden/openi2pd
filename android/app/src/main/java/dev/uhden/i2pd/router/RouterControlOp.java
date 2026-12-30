@@ -48,7 +48,7 @@ enum RouterControlOp {
     CANCEL_CREATE(32, 0),
     EXPORT(33, 2),
     IMPORT(34, 1),
-    TREE(35, 3),
+    TREE(35, 5),
     DETACH(36, 2),
     STORAGE(37, 2),
     INBOX(38, 2),
@@ -91,7 +91,7 @@ enum RouterControlOp {
             if (args == null || (flags & ~op.mask) != 0
                     || (op == CREATE ? args.length < 1 || args.length > 33
                                      : args.length != op.count)
-                    || (op != CREATE && op != IMPORT && op != INBOX && op != SHARE
+                    || (op != CREATE && op != IMPORT && op != TREE && op != INBOX && op != SHARE
                             && op != TUNNEL_ADMIN && number != 0))
                 return null;
             int remaining = 30 * 1024;
@@ -145,6 +145,7 @@ enum RouterControlOp {
                     case "preview", "sam-reload", "block-reload", "http-reload" ->
                         number == 0 && args[1].equals("0");
                     case "runtime-services" -> number == 0 && args[1].equals("0");
+                    case "app-route" -> number == 0 && ApplicationRoute.accepts(args[1]);
                     case "service-set" ->
                         number == 0 && RuntimeAdminPolicy.validServiceSet(args[1]);
                     case "sybil" -> number == 0 && RuntimeAdminPolicy.validSybilLimit(args[1]);
@@ -177,7 +178,9 @@ enum RouterControlOp {
             case LOCAL_RESEED -> contentUri(args[0]);
             case EXPORT -> contentUri(args[0]) && positiveId(args[1]);
             case IMPORT -> number >= 0 && contentUri(args[0]);
-            case TREE -> tunnelKey(args[0]) && infoHash(args[1]) && contentUri(args[2]);
+            case TREE ->
+                TorrentControl.PayloadTarget.valid(number, args[0], args[3], args[1])
+                        && contentUri(args[2]) && positiveId(args[4]);
             case DETACH, STORAGE -> tunnelKey(args[0]) && infoHash(args[1]);
             case TORRENT -> torrentRequest(args[0]);
             case BANDWIDTH -> RuntimeAdminPolicy.isValidBandwidthClass(args[0]);

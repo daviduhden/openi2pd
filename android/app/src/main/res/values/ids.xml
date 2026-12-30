@@ -5,7 +5,7 @@ and license details.
 
 openi2pd: ids.
 
-Defines stable view identifiers for the programmatic setup wizard.
+Defines stable view identifiers and private view tags.
 -->
 
 <resources>
@@ -13,4 +13,6 @@ Defines stable view identifiers for the programmatic setup wizard.
     <item name="setup_next" type="id" />
     <item name="setup_back" type="id" />
     <item name="setup_skip" type="id" />
+    <item name="application_tunnels" type="id" />
+    <item name="private_views" type="id" />
 </resources>

@@ -28,7 +28,6 @@ import androidx.lifecycle.ViewModelProvider;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.checkbox.MaterialCheckBox;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
-import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
 /**
@@ -42,10 +41,10 @@ import com.google.android.material.textfield.TextInputLayout;
  * untrusted display text.</p>
  *
  * <p><b>Lifecycle and async results.</b> All work runs on the main
- * thread except the bridge call itself. Each bridge callback captures
- * {@link #generation}; {@code onDestroyView} increments it, so a late
- * result is discarded instead of addressing a released row list. {@link
- * #busy} makes each mutation single-flight: while one request is
+ * thread except the bridge call itself. List callbacks capture
+ * {@link #generation} and writes retain the approving view and
+ * session. A late reply cannot update a replacement view. {@link
+ * #busy} keeps one mutation in flight. While one request is
  * outstanding every other action returns early, so a double tap cannot
  * enqueue two mutations for the same name.</p>
  *
@@ -53,8 +52,8 @@ import com.google.android.material.textfield.TextInputLayout;
  * clicked and are dismissed when that view is destroyed. A dialog from
  * an old view can never submit work through its recreated successor.</p>
  *
- * <p><b>Bounds.</b> The length filters mirror the native JNI limits
- * published by {@link RuntimeAdminPolicy}, and at most 200 address rows
+ * <p><b>Bounds.</b> The fields allow one overflow code point for
+ * validation against {@link RuntimeAdminPolicy}. At most 200 address rows
  * and 200 blocked patterns are materialised as views; the lists are
  * display views of daemon state, never an authority that is edited in
  * place.</p>
@@ -112,9 +111,8 @@ public final class AddressBookFragment extends Fragment {
         rows.setOrientation(LinearLayout.VERTICAL);
         content.addView(rows);
 
-        TextView subscriptionTitle = new TextView(requireContext());
-        subscriptionTitle.setText(R.string.address_book_subscriptions);
-        content.addView(subscriptionTitle);
+        content.addView(UiFactory.heading(
+                requireContext(), getString(R.string.address_book_subscriptions)));
         button(content, R.string.address_book_subscription_add, ignored -> addSubscriptionDialog());
         subscriptionRows = new LinearLayout(requireContext());
         subscriptionRows.setOrientation(LinearLayout.VERTICAL);
@@ -139,6 +137,24 @@ public final class AddressBookFragment extends Fragment {
 
     private boolean changingConfigurations() {
         return getActivity() != null && getActivity().isChangingConfigurations();
+    }
+
+    @Override
+    public void onViewCreated(@NonNull View view, @Nullable Bundle state) {
+        super.onViewCreated(view, state);
+        model.getServiceConnected().observe(getViewLifecycleOwner(), connected -> {
+            if (!Boolean.TRUE.equals(connected))
+                dialogs.changeSession();
+        });
+        UiTransientDialogs.watchRouter(this, model, dialogs::changeSession);
+    }
+
+    @Override
+    public void onStop() {
+        // The system picker belongs to the view model. Only close
+        // in-app dialogs and revoke their pending choices here.
+        dialogs.changeSession();
+        super.onStop();
     }
 
     @Override
@@ -168,7 +184,11 @@ public final class AddressBookFragment extends Fragment {
     private void button(LinearLayout parent, int label, View.OnClickListener action) {
         MaterialButton button = UiFactory.button(requireContext());
         button.setText(label);
-        button.setOnClickListener(action);
+        int owner = generation;
+        button.setOnClickListener(view -> {
+            if (owner == generation && view.isAttachedToWindow() && UiFactory.canPresent(this))
+                action.onClick(view);
+        });
         parent.addView(button);
     }
 
@@ -217,7 +237,10 @@ public final class AddressBookFragment extends Fragment {
                             getString(
                                     R.string.address_book_entry_accessibility, name, destination));
                 }
-                row.setOnClickListener(ignored -> removeDialog(name));
+                row.setOnClickListener(ignored -> {
+                    if (expected == generation && row.getParent() == rows)
+                        removeDialog(name);
+                });
                 rows.addView(row);
                 if (!blinded)
                     button(rows, R.string.book_choices, ignored -> review(name));
@@ -238,7 +261,10 @@ public final class AddressBookFragment extends Fragment {
             for (String url : urls) {
                 MaterialButton row = UiFactory.button(requireContext());
                 row.setText(url);
-                row.setOnClickListener(ignored -> removeSubscription(url));
+                row.setOnClickListener(ignored -> {
+                    if (expected == generation && row.getParent() == subscriptionRows)
+                        removeSubscription(url);
+                });
                 subscriptionRows.addView(row);
             }
             if (urls.isEmpty()) {
@@ -253,22 +279,16 @@ public final class AddressBookFragment extends Fragment {
         var dialogToken = dialogs.token();
         if (!maySubmitDialog(dialogToken))
             return;
-        LinearLayout form = new LinearLayout(requireContext());
-        form.setOrientation(LinearLayout.VERTICAL);
-        int padding = getResources().getDimensionPixelSize(R.dimen.margin_medium);
-        form.setPadding(padding, padding, padding, 0);
+        var column = UiFactory.scrollingColumn(requireContext());
+        var form = column.content();
         TextInputLayout nameLayout = new TextInputLayout(requireContext());
         nameLayout.setHint(getString(R.string.address_book_name));
-        TextInputEditText name = new TextInputEditText(requireContext());
-        name.setFilters(new android.text.InputFilter[] {
-                new android.text.InputFilter.LengthFilter(MAX_NAME)});
+        var name = UiFactory.technicalField(nameLayout, MAX_NAME, false);
         nameLayout.addView(name);
         form.addView(nameLayout);
         TextInputLayout destinationLayout = new TextInputLayout(requireContext());
         destinationLayout.setHint(getString(R.string.address_book_destination));
-        TextInputEditText destination = new TextInputEditText(requireContext());
-        destination.setFilters(new android.text.InputFilter[] {
-                new android.text.InputFilter.LengthFilter(MAX_DESTINATION)});
+        var destination = UiFactory.technicalField(destinationLayout, MAX_DESTINATION, false);
         destinationLayout.addView(destination);
         form.addView(destinationLayout);
         // The daemon never re-points an existing name for a plain add;
@@ -278,9 +298,9 @@ public final class AddressBookFragment extends Fragment {
         form.addView(replace);
 
         showDialog(dialogToken,
-                new MaterialAlertDialogBuilder(requireContext())
+                UiFactory.review(requireContext())
                         .setTitle(R.string.address_book_add)
-                        .setView(form)
+                        .setView(column.scroll())
                         .setNegativeButton(R.string.action_cancel, null)
                         .setPositiveButton(R.string.address_book_save, (dialog, which) -> {
                             if (maySubmitDialog(dialogToken))
@@ -304,8 +324,8 @@ public final class AddressBookFragment extends Fragment {
     private void submitAdd(String name, String destination, boolean replace) {
         if (busy || status == null)
             return;
-        String cleanName = name == null ? "" : name.trim();
-        String cleanDestination = destination == null ? "" : destination.trim();
+        String cleanName = UiFactory.trimmed(name, MAX_NAME);
+        String cleanDestination = UiFactory.trimmed(destination, MAX_DESTINATION);
         if (!RuntimeAdminPolicy.isValidAddressName(cleanName)
                 || !RuntimeAdminPolicy.isValidDestination(cleanDestination)) {
             status.setText(R.string.address_book_invalid);
@@ -313,11 +333,10 @@ public final class AddressBookFragment extends Fragment {
         }
         busy = true;
         status.setText(R.string.address_book_saving);
-        int expected = generation;
+        var token = dialogs.token();
         model.addAddressChecked(cleanName, cleanDestination, false, outcome -> {
-            if (expected != generation || status == null || !isAdded())
+            if (!finishWrite(token))
                 return;
-            busy = false;
             if (RuntimeAdminPolicy.isOk(outcome)) {
                 status.setText(R.string.address_book_added);
                 refresh();
@@ -326,7 +345,7 @@ public final class AddressBookFragment extends Fragment {
                 // silently overwriting it; offer the explicit
                 // replacement.
                 status.setText(R.string.address_book_exists);
-                if (replace)
+                if (replace && maySubmitDialog(token))
                     confirmReplace(cleanName, cleanDestination);
             } else if ("invalid".equals(outcome)) {
                 status.setText(R.string.address_book_invalid);
@@ -338,11 +357,14 @@ public final class AddressBookFragment extends Fragment {
 
     private void confirmReplace(String name, String destination) {
         int owner = generation;
+        var token = dialogs.token();
         busy = true;
         model.addressReview("ADDRESS-FIND a " + name + " 0 *", raw -> {
             if (owner != generation || status == null || !isAdded())
                 return;
             busy = false;
+            if (!maySubmitDialog(token))
+                return;
             String[] lines = raw == null ? new String[0] : raw.split("\n");
             if (lines.length < 3 || !lines[0].matches("revision=[1-9][0-9]{0,19}")
                     || !lines[2].regionMatches(
@@ -359,7 +381,7 @@ public final class AddressBookFragment extends Fragment {
         if (!maySubmitDialog(dialogToken))
             return;
         showDialog(dialogToken,
-                new MaterialAlertDialogBuilder(requireContext())
+                UiFactory.review(requireContext())
                         .setMessage(getString(R.string.address_book_replace_confirm, name) + "\n"
                                 + current)
                         .setNegativeButton(R.string.action_cancel, null)
@@ -394,7 +416,7 @@ public final class AddressBookFragment extends Fragment {
             });
         }
         showDialog(token,
-                new MaterialAlertDialogBuilder(requireContext())
+                UiFactory.review(requireContext())
                         .setTitle(aliases == null ? R.string.book_search : R.string.book_aliases)
                         .setItems(names,
                                 (dialog, index) -> {
@@ -415,16 +437,11 @@ public final class AddressBookFragment extends Fragment {
         var token = dialogs.token();
         var box = new TextInputLayout(requireContext());
         box.setHint(R.string.book_query);
-        var input = new com.google.android.material.textfield.TextInputEditText(box.getContext());
-        input.setSaveEnabled(false);
-        input.setSingleLine(true);
-        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        input.setFilters(
-                new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(256)});
+        var input = UiFactory.technicalField(box,
+                source == RuntimeAdminPolicy.BookSource.PRIVATE ? 67 : MAX_NAME, false);
         box.addView(input);
         showDialog(token,
-                new MaterialAlertDialogBuilder(requireContext())
+                UiFactory.review(requireContext())
                         .setTitle(title)
                         .setView(box)
                         .setPositiveButton(R.string.book_search,
@@ -447,11 +464,14 @@ public final class AddressBookFragment extends Fragment {
 
     private void search(String query, String cursor, boolean restarted) {
         int owner = generation;
+        var token = dialogs.token();
         busy = true;
         model.addressReview(query + " " + cursor, raw -> {
             if (generation != owner || status == null || !isAdded())
                 return;
             busy = false;
+            if (!maySubmitDialog(token))
+                return;
             if (!restarted && RuntimeAdminPolicy.restartBook(cursor, raw)) {
                 search(query, "0 *", true);
                 return;
@@ -463,10 +483,9 @@ public final class AddressBookFragment extends Fragment {
                 status.setText(R.string.address_book_failed);
                 return;
             }
-            var token = dialogs.token();
             boolean personal = query.startsWith("ADDRESS-FIND p ");
             var results =
-                    new MaterialAlertDialogBuilder(requireContext())
+                    UiFactory.review(requireContext())
                             .setTitle(restarted ? R.string.book_restarted : R.string.book_search)
                             .setNegativeButton(R.string.action_cancel, null);
             if (lines.length == 2)
@@ -523,25 +542,19 @@ public final class AddressBookFragment extends Fragment {
             return;
         var box = new TextInputLayout(requireContext());
         box.setHint(R.string.private_binding);
-        var field = new TextInputEditText(box.getContext());
-        field.setSingleLine(true);
-        field.setSaveEnabled(false);
-        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        field.setFilters(
-                new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(686)});
+        var field = UiFactory.technicalField(box, 686, false);
         field.setText(initial);
         box.addView(field);
         var shadow = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
         shadow.setText(R.string.private_shadow);
-        var form = new LinearLayout(requireContext());
-        form.setOrientation(LinearLayout.VERTICAL);
+        var column = UiFactory.scrollingColumn(requireContext());
+        var form = column.content();
         form.addView(box);
         form.addView(shadow);
         showDialog(token,
-                new MaterialAlertDialogBuilder(requireContext())
+                UiFactory.review(requireContext())
                         .setTitle(R.string.private_binding)
-                        .setView(form)
+                        .setView(column.scroll())
                         .setNegativeButton(R.string.action_cancel, null)
                         .setPositiveButton(R.string.address_book_save,
                                 (dialog, button) -> {
@@ -569,21 +582,18 @@ public final class AddressBookFragment extends Fragment {
             return;
         TextInputLayout layout = new TextInputLayout(requireContext());
         layout.setHint(R.string.address_book_subscription_hint);
-        TextInputEditText input = new TextInputEditText(requireContext());
-        input.setFilters(new android.text.InputFilter[] {
-                new android.text.InputFilter.LengthFilter(MAX_SUBSCRIPTION_URL)});
+        var input = UiFactory.technicalField(layout, MAX_SUBSCRIPTION_URL, false);
         layout.addView(input);
         showDialog(dialogToken,
-                new MaterialAlertDialogBuilder(requireContext())
+                UiFactory.review(requireContext())
                         .setTitle(R.string.address_book_subscription_add)
                         .setView(layout)
                         .setNegativeButton(R.string.action_cancel, null)
                         .setPositiveButton(R.string.address_book_save, (dialog, which) -> {
                             if (!maySubmitDialog(dialogToken))
                                 return;
-                            String url = input.getText() == null
-                                    ? ""
-                                    : input.getText().toString().trim();
+                            String url = UiFactory.trimmed(
+                                    String.valueOf(input.getText()), MAX_SUBSCRIPTION_URL);
                             submitSubscription(url, true);
                         }));
     }
@@ -596,18 +606,17 @@ public final class AddressBookFragment extends Fragment {
             return;
         }
         busy = true;
-        int expected = generation;
+        var token = dialogs.token();
         model.subscriptionCommand(url, add, outcome -> {
-            if (expected != generation || status == null || !isAdded())
+            if (!finishWrite(token))
                 return;
-            busy = false;
-            if (RuntimeAdminPolicy.isOk(outcome)) {
-                status.setText(add ? R.string.address_book_subscription_added
-                                   : R.string.address_book_subscription_removed);
+            var reply = AdminReply.subscription(outcome);
+            status.setText(UiText.adminNotice(reply,
+                    add ? R.string.address_book_subscription_added
+                        : R.string.address_book_subscription_removed,
+                    R.string.address_book_subscription_failed));
+            if (reply == AdminReply.OK)
                 refresh();
-            } else {
-                status.setText(R.string.address_book_subscription_failed);
-            }
         });
     }
 
@@ -616,7 +625,7 @@ public final class AddressBookFragment extends Fragment {
         if (!maySubmitDialog(dialogToken))
             return;
         showDialog(dialogToken,
-                new MaterialAlertDialogBuilder(requireContext())
+                UiFactory.review(requireContext())
                         .setMessage(
                                 getString(R.string.address_book_subscription_remove) + "\n" + url)
                         .setNegativeButton(R.string.action_cancel, null)
@@ -633,29 +642,26 @@ public final class AddressBookFragment extends Fragment {
             return;
         TextInputLayout layout = new TextInputLayout(requireContext());
         layout.setHint(R.string.address_book_block_hint);
-        TextInputEditText input = new TextInputEditText(requireContext());
-        input.setFilters(
-                new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(255)});
+        var input = UiFactory.technicalField(layout, MAX_NAME, false);
         layout.addView(input);
         showDialog(dialogToken,
-                new MaterialAlertDialogBuilder(requireContext())
+                UiFactory.review(requireContext())
                         .setTitle(R.string.address_book_block)
                         .setView(layout)
                         .setNegativeButton(R.string.action_cancel, null)
                         .setPositiveButton(R.string.address_book_save, (dialog, which) -> {
                             if (!maySubmitDialog(dialogToken))
                                 return;
-                            String pattern = input.getText() == null
-                                    ? ""
-                                    : input.getText().toString().trim();
-                            if (pattern.isEmpty() || busy || status == null)
+                            String pattern =
+                                    UiFactory.trimmed(String.valueOf(input.getText()), MAX_NAME);
+                            if (!RuntimeAdminPolicy.isValidBlockedPattern(pattern)) {
+                                status.setText(R.string.address_book_block_failed);
                                 return;
+                            }
                             busy = true;
-                            int expected = generation;
                             model.blockAddress(pattern, blocked -> {
-                                if (expected != generation || status == null || !isAdded())
+                                if (!finishWrite(dialogToken))
                                     return;
-                                busy = false;
                                 status.setText(blocked ? R.string.address_book_blocked
                                                        : R.string.address_book_block_failed);
                                 if (blocked)
@@ -671,8 +677,12 @@ public final class AddressBookFragment extends Fragment {
         // The listing is asynchronous. Both its reply and its later
         // click must remain authorized by the view that requested it.
         final int expected = generation;
+        busy = true;
         model.readBlockedAddresses(response -> {
             if (expected != generation || status == null || !isAdded())
+                return;
+            busy = false;
+            if (!maySubmitDialog(dialogToken))
                 return;
             java.util.ArrayList<String> patterns = new java.util.ArrayList<>();
             for (String line : (response == null ? "" : response).split("\\n")) {
@@ -684,7 +694,7 @@ public final class AddressBookFragment extends Fragment {
                 return;
             }
             showDialog(dialogToken,
-                    new MaterialAlertDialogBuilder(requireContext())
+                    UiFactory.review(requireContext())
                             .setTitle(R.string.address_book_blocked_list)
                             .setItems(patterns.toArray(new String[0]),
                                     (dialog, which) -> {
@@ -692,12 +702,9 @@ public final class AddressBookFragment extends Fragment {
                                         if (!maySubmitDialog(dialogToken))
                                             return;
                                         busy = true;
-                                        int unblockGeneration = generation;
                                         model.unblockAddress(pattern, unblocked -> {
-                                            if (unblockGeneration != generation || status == null
-                                                    || !isAdded())
+                                            if (!finishWrite(dialogToken))
                                                 return;
-                                            busy = false;
                                             status.setText(unblocked
                                                             ? R.string.address_book_unblocked
                                                             : R.string.address_book_block_failed);
@@ -711,7 +718,7 @@ public final class AddressBookFragment extends Fragment {
 
     /** Hold only the current view's temporary document selection. */
     private void chooseDocument(HostsTransfer.Review plan) {
-        if (busy || status == null || !isAdded() || pickerOwner != -1)
+        if (busy || status == null || !UiFactory.canPresent(this) || pickerOwner != -1)
             return;
         busy = true;
         pickerOwner = generation;
@@ -776,22 +783,20 @@ public final class AddressBookFragment extends Fragment {
         if (busy || status == null)
             return;
         var token = dialogs.token();
-        var layout = new LinearLayout(requireContext());
-        layout.setOrientation(LinearLayout.VERTICAL);
+        var column = UiFactory.scrollingColumn(requireContext());
         var box = new TextInputLayout(requireContext());
         box.setHint(R.string.hosts_scope);
-        var input = new TextInputEditText(box.getContext());
-        input.setSaveEnabled(false);
+        var input = UiFactory.technicalField(box, MAX_NAME + 2, false);
         input.setText("a *");
         box.addView(input);
-        layout.addView(box);
+        column.content().addView(box);
         var alternatives = new MaterialCheckBox(requireContext());
         alternatives.setText(R.string.hosts_alternatives);
-        layout.addView(alternatives);
+        column.content().addView(alternatives);
         showDialog(token,
-                new MaterialAlertDialogBuilder(requireContext())
+                UiFactory.review(requireContext())
                         .setTitle(R.string.hosts_export)
-                        .setView(layout)
+                        .setView(column.scroll())
                         .setPositiveButton(R.string.hosts_review,
                                 (d, w) -> {
                                     if (!maySubmitDialog(token))
@@ -812,12 +817,16 @@ public final class AddressBookFragment extends Fragment {
 
     private void previewHosts(String command, boolean save) {
         int owner = generation;
+        var token = dialogs.token();
         busy = true;
         model.addressReview(command, raw -> {
-            if (generation != owner || !isAdded() || status == null)
-                return;
-            busy = false;
             var plan = HostsTransfer.parse(raw);
+            if (generation == owner)
+                busy = false;
+            if (generation != owner || !maySubmitDialog(token)) {
+                cancelHosts(plan);
+                return;
+            }
             if (plan == null) {
                 status.setText(R.string.hosts_failed);
                 return;
@@ -831,24 +840,31 @@ public final class AddressBookFragment extends Fragment {
                 cancelHosts(plan);
                 return;
             }
-            var token = dialogs.token();
+            // Until the operator accepts the review, this dialog
+            // owns the exact ticket. Any dismissal releases it.
+            boolean[] accepted = {false};
             showDialog(token,
-                    new MaterialAlertDialogBuilder(requireContext())
+                    UiFactory.review(requireContext())
                             .setTitle(R.string.hosts_review)
                             .setMessage(summary)
                             .setPositiveButton(save ? R.string.hosts_export : R.string.hosts_import,
                                     (d, w) -> {
-                                        if (!maySubmitDialog(token))
+                                        if (!maySubmitDialog(token) || accepted[0]
+                                                || !(d instanceof android.app.Dialog window)
+                                                || !window.isShowing() || pickerOwner != -1)
                                             return;
+                                        accepted[0] = true;
                                         if (save)
                                             chooseDocument(plan);
                                         else
                                             submitDecision(
                                                     token, "ADMIN HOSTS-APPLY " + plan.ticket());
                                     })
-                            .setNegativeButton(R.string.action_cancel, (d, w) -> cancelHosts(plan))
-                            .setOnCancelListener(d -> cancelHosts(plan)),
-                    true);
+                            .setNegativeButton(R.string.action_cancel, null),
+                    true, () -> {
+                        if (!accepted[0])
+                            cancelHosts(plan);
+                    });
         });
     }
 
@@ -856,11 +872,14 @@ public final class AddressBookFragment extends Fragment {
         if (busy || status == null || (!name.isEmpty() && !name.matches("[A-Za-z0-9_.-]{1,255}")))
             return;
         int expected = generation;
+        var token = dialogs.token();
         busy = true;
         model.addressReview(name.isEmpty() ? "ADDRESS-PENDING" : "ADDRESS-CHOICES " + name, raw -> {
             if (generation != expected || !isAdded() || status == null)
                 return;
             busy = false;
+            if (!maySubmitDialog(token))
+                return;
             var items = RuntimeAdminPolicy.decisions(name, raw);
             if (items.isEmpty()) {
                 status.setText(R.string.book_no_choices);
@@ -869,9 +888,8 @@ public final class AddressBookFragment extends Fragment {
             String[] labels = new String[items.size()];
             for (int i = 0; i < items.size(); ++i)
                 labels[i] = items.get(i).description();
-            var token = dialogs.token();
             showDialog(token,
-                    new MaterialAlertDialogBuilder(requireContext())
+                    UiFactory.review(requireContext())
                             .setTitle(name.isEmpty() ? R.string.book_review : R.string.book_choices)
                             .setItems(labels,
                                     (dialog, index) -> {
@@ -883,7 +901,7 @@ public final class AddressBookFragment extends Fragment {
                                             return;
                                         }
                                         showDialog(token,
-                                                new MaterialAlertDialogBuilder(requireContext())
+                                                UiFactory.review(requireContext())
                                                         .setMessage(item.description())
                                                         .setPositiveButton(R.string.book_approve,
                                                                 (d, w)
@@ -911,10 +929,15 @@ public final class AddressBookFragment extends Fragment {
         busy = true;
         status.setText(R.string.address_book_conflicts_loading);
         int expected = generation;
+        var token = dialogs.token();
         model.addressReview("ADDRESS-CONFLICTS 200", raw -> {
             if (expected != generation || status == null || !isAdded())
                 return;
             busy = false;
+            if (!maySubmitDialog(token)) {
+                status.setText("");
+                return;
+            }
             var page = RuntimeAdminPolicy.addressConflicts(raw);
             if (page == null) {
                 status.setText(R.string.address_book_conflict_failed);
@@ -945,7 +968,7 @@ public final class AddressBookFragment extends Fragment {
                     row.current().isEmpty() ? none : row.current());
         }
         showDialog(token,
-                new MaterialAlertDialogBuilder(requireContext())
+                UiFactory.review(requireContext())
                         .setTitle(R.string.address_book_conflicts)
                         .setItems(labels,
                                 (dialog, which) -> {
@@ -969,7 +992,7 @@ public final class AddressBookFragment extends Fragment {
                 row.offeredSource().isEmpty() ? unknown : row.offeredSource(),
                 row.currentSource().isEmpty() ? unknown : row.currentSource());
         showDialog(token,
-                new MaterialAlertDialogBuilder(requireContext())
+                UiFactory.review(requireContext())
                         .setTitle(R.string.address_book_conflict_actions)
                         .setMessage(details)
                         .setPositiveButton(R.string.address_book_conflict_adopt,
@@ -989,7 +1012,7 @@ public final class AddressBookFragment extends Fragment {
                 ? getString(R.string.address_book_conflict_adopt_confirm, row.name(), row.offered())
                 : getString(R.string.address_book_conflict_keep_confirm, row.name(), row.offered());
         showDialog(token,
-                new MaterialAlertDialogBuilder(requireContext())
+                UiFactory.review(requireContext())
                         .setTitle(title)
                         .setMessage(message)
                         .setPositiveButton(title,
@@ -1011,21 +1034,16 @@ public final class AddressBookFragment extends Fragment {
         if (!maySubmitDialog(token))
             return;
         busy = true;
-        int expected = generation;
         model.addressReview(command, result -> {
-            if (expected != generation || !isAdded() || status == null)
+            if (!finishWrite(token))
                 return;
-            busy = false;
-            String reply = result == null ? "" : result;
-            if (reply.contains("\nresult=ok\n")) {
-                status.setText(adopt ? R.string.address_book_conflict_adopted
-                                     : R.string.address_book_conflict_kept);
+            var reply = AdminReply.read(command, result);
+            status.setText(UiText.adminNotice(reply,
+                    adopt ? R.string.address_book_conflict_adopted
+                          : R.string.address_book_conflict_kept,
+                    R.string.address_book_conflict_failed));
+            if (reply == AdminReply.OK)
                 refresh();
-            } else if (reply.contains("\nresult=accepted\n")) {
-                status.setText(R.string.book_queued);
-            } else {
-                status.setText(R.string.address_book_conflict_failed);
-            }
         });
     }
 
@@ -1036,7 +1054,7 @@ public final class AddressBookFragment extends Fragment {
                 : new String[] {getString(R.string.book_aliases), getString(R.string.book_note),
                           getString(R.string.book_promote), getString(R.string.book_drop)};
         showDialog(token,
-                new MaterialAlertDialogBuilder(requireContext())
+                UiFactory.review(requireContext())
                         .setTitle(item.description())
                         .setItems(actions,
                                 (d, index) -> {
@@ -1050,7 +1068,7 @@ public final class AddressBookFragment extends Fragment {
                                         String command =
                                                 index == 2 ? item.accept() : item.decline();
                                         showDialog(token,
-                                                new MaterialAlertDialogBuilder(requireContext())
+                                                UiFactory.review(requireContext())
                                                         .setMessage(item.description())
                                                         .setPositiveButton(actions[index],
                                                                 (choice, w)
@@ -1079,22 +1097,11 @@ public final class AddressBookFragment extends Fragment {
             }
             var box = new TextInputLayout(requireContext());
             box.setHint(R.string.book_note);
-            var input = new TextInputEditText(box.getContext());
-            input.setSaveEnabled(false);
-            input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-            // The dialog also sets FLAG_SECURE before show on API 29+.
-            if (android.os.Build.VERSION.SDK_INT >= 30)
-                input.setImportantForContentCapture(
-                        View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
-            input.setSingleLine(true);
-            input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                    | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-            input.setImeOptions(
-                    android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+            var input = UiFactory.technicalField(box, 255, false);
             input.setText(note.text());
             box.addView(input);
             showDialog(token,
-                    new MaterialAlertDialogBuilder(requireContext())
+                    UiFactory.review(requireContext())
                             .setTitle(binding)
                             .setMessage(R.string.book_note_hint)
                             .setView(box)
@@ -1121,18 +1128,15 @@ public final class AddressBookFragment extends Fragment {
         if (!maySubmitDialog(token))
             return;
         busy = true;
-        int expected = generation;
         model.addressReview(request, result -> {
-            if (generation != expected || !isAdded() || status == null)
+            if (!finishWrite(token))
                 return;
-            busy = false;
-            String reply = result == null ? "" : result;
-            if (reply.contains("\nresult=ok\n"))
+            var reply = AdminReply.read(request, result);
+            if (reply == AdminReply.OK)
                 refresh();
             else
-                status.setText(reply.contains("\nresult=accepted\n")
-                                ? R.string.book_queued
-                                : R.string.address_book_failed);
+                status.setText(UiText.adminNotice(reply, R.string.state_unknown,
+                        R.string.address_book_failed));
         });
     }
 
@@ -1141,18 +1145,16 @@ public final class AddressBookFragment extends Fragment {
         if (!maySubmitDialog(dialogToken))
             return;
         showDialog(dialogToken,
-                new MaterialAlertDialogBuilder(requireContext())
+                UiFactory.review(requireContext())
                         .setMessage(getString(R.string.address_book_remove_confirm, name))
                         .setNegativeButton(R.string.action_cancel, null)
                         .setPositiveButton(R.string.address_book_remove, (dialog, which) -> {
                             if (!maySubmitDialog(dialogToken))
                                 return;
                             busy = true;
-                            int expected = generation;
                             model.removeAddress(name, removed -> {
-                                if (expected != generation || status == null || !isAdded())
+                                if (!finishWrite(dialogToken))
                                     return;
-                                busy = false;
                                 status.setText(removed ? R.string.address_book_removed
                                                        : R.string.address_book_failed);
                                 if (removed)
@@ -1161,8 +1163,21 @@ public final class AddressBookFragment extends Fragment {
                         }));
     }
 
+    // A reply after a stop can release its own view's slot. If resume
+    // already skipped a refresh while busy, read the current session.
+    private boolean finishWrite(UiDialogEpoch.Token token) {
+        if (!dialogs.sameView(token))
+            return false;
+        busy = false;
+        if (maySubmitDialog(token))
+            return true;
+        if (isResumed())
+            refresh();
+        return false;
+    }
+
     private boolean maySubmitDialog(UiDialogEpoch.Token token) {
-        return dialogs.maySubmit(token, status != null && isAdded(), busy);
+        return dialogs.maySubmit(token, status != null && UiFactory.canPresent(this), busy);
     }
 
     /* Show one dialog owned by the captured view, never its successor. */
@@ -1172,19 +1187,41 @@ public final class AddressBookFragment extends Fragment {
 
     private void showDialog(
             UiDialogEpoch.Token token, MaterialAlertDialogBuilder builder, boolean privateDetail) {
-        if (!maySubmitDialog(token))
+        showDialog(token, builder, privateDetail, () -> {});
+    }
+
+    private void showDialog(UiDialogEpoch.Token token, MaterialAlertDialogBuilder builder,
+            boolean privateDetail, Runnable release) {
+        if (!maySubmitDialog(token)) {
+            release.run();
             return;
+        }
         var dialog = builder.create();
+        UiAppearance.protect(dialog);
         if (privateDetail) {
             var window = dialog.getWindow();
-            if (window == null)
+            if (window == null) {
+                release.run();
                 return;
+            }
             window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         }
         var registration = dialogs.replace(token, dialog::dismiss);
-        if (registration == null)
+        if (registration == null) {
+            release.run();
             return;
-        dialog.setOnDismissListener(ignored -> dialogs.dismissed(registration));
-        dialog.show();
+        }
+        dialog.setOnDismissListener(ignored -> {
+            dialogs.dismissed(registration);
+            release.run();
+        });
+        try {
+            dialog.show();
+        } catch (RuntimeException failure) {
+            dialog.setOnDismissListener(null);
+            dialogs.dismissed(registration);
+            release.run();
+            throw failure;
+        }
     }
 }

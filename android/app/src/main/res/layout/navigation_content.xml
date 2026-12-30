@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- See the LICENSE file at the top of the project tree for copyright and license details. -->
+<RelativeLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/navigation_content"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <!-- One menu serves the full-width More page and the split list pane.
+         Only the fragment container holds service-observing destinations. -->
+    <androidx.core.widget.NestedScrollView
+        android:id="@+id/more_list"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_alignParentStart="true"
+        android:accessibilityPaneTitle="@string/nav_more"
+        android:background="?attr/colorSurfaceContainer"
+        android:fillViewport="true"
+        android:visibility="gone">
+
+        <dev.uhden.i2pd.router.MaxWidthLinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingStart="@dimen/screen_padding"
+            android:paddingEnd="@dimen/screen_padding"
+            android:paddingBottom="@dimen/screen_padding_bottom">
+
+            <TextView
+                style="@style/Widget.OpenI2Pd.SectionHeading"
+                android:text="@string/more_monitoring" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/nav_stats"
+                style="@style/Widget.OpenI2Pd.NavigationTool"
+                android:text="@string/nav_stats"
+                app:icon="@drawable/ic_stats" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/nav_logs"
+                style="@style/Widget.OpenI2Pd.NavigationTool"
+                android:text="@string/action_logs"
+                app:icon="@drawable/ic_logs" />
+
+            <TextView
+                style="@style/Widget.OpenI2Pd.SectionHeading"
+                android:text="@string/more_apps" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/nav_address_book"
+                style="@style/Widget.OpenI2Pd.NavigationTool"
+                android:text="@string/address_book_title"
+                app:icon="@drawable/ic_contacts" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/nav_mail"
+                style="@style/Widget.OpenI2Pd.NavigationTool"
+                android:text="@string/mail_title"
+                app:icon="@drawable/ic_mail" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/nav_irc"
+                style="@style/Widget.OpenI2Pd.NavigationTool"
+                android:text="@string/irc_title"
+                app:icon="@drawable/ic_irc" />
+
+            <TextView
+                style="@style/Widget.OpenI2Pd.SectionHeading"
+                android:text="@string/more_management" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/nav_settings"
+                style="@style/Widget.OpenI2Pd.NavigationTool"
+                android:text="@string/nav_settings"
+                app:icon="@drawable/ic_settings" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/nav_admin"
+                style="@style/Widget.OpenI2Pd.NavigationTool"
+                android:text="@string/runtime_admin_title"
+                app:icon="@drawable/ic_network" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/nav_about"
+                style="@style/Widget.OpenI2Pd.NavigationTool"
+                android:text="@string/action_about"
+                app:icon="@drawable/ic_info" />
+        </dev.uhden.i2pd.router.MaxWidthLinearLayout>
+    </androidx.core.widget.NestedScrollView>
+
+    <androidx.fragment.app.FragmentContainerView
+        android:id="@+id/fragment_container"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_alignParentEnd="true"
+        android:layout_alignWithParentIfMissing="true"
+        android:layout_toEndOf="@id/more_list" />
+</RelativeLayout>

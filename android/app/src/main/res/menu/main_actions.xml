@@ -12,31 +12,10 @@ Defines native Android application resources.
 <menu xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <item
-        android:id="@+id/action_torrents"
-        android:title="@string/torrent_title"
-        app:showAsAction="never" />
-    <item
-        android:id="@+id/action_address_book"
-        android:title="@string/address_book_title"
-        app:showAsAction="never" />
-    <item
-        android:id="@+id/action_mail"
-        android:title="@string/mail_title"
-        app:showAsAction="never" />
-    <item
-        android:id="@+id/action_runtime_admin"
-        android:title="@string/runtime_admin_title"
-        app:showAsAction="never" />
-    <item
         android:id="@+id/action_logs"
         android:icon="@drawable/ic_logs"
         android:title="@string/action_logs"
-        app:showAsAction="ifRoom|withText" />
-    <item
-        android:id="@+id/action_about"
-        android:icon="@drawable/ic_info"
-        android:title="@string/action_about"
-        app:showAsAction="never" />
+        app:showAsAction="ifRoom" />
     <item
         android:id="@+id/action_battery_optimizations"
         android:icon="@drawable/ic_battery"

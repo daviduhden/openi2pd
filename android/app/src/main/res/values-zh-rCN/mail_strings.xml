@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: optional I2P mail.
+-->
+<resources>
+    <string name="mail_open">打开邮箱</string>
+    <string name="mail_invalid_account">账户名应为 1 至 64 个 ASCII 字母、数字、英文句点、下划线或连字符。句点不能用于开头或结尾，也不能连续出现。请省略 @mail.i2p。</string>
+    <string name="mail_identity">账户 · %1$s@mail.i2p</string>
+    <string name="mail_inbox">收件箱</string>
+    <string name="mail_compose">写邮件</string>
+    <string name="mail_drafts">草稿箱</string>
+    <string name="mail_close">结束邮件会话</string>
+    <string name="mail_close_confirm">要结束邮件会话并丢弃所有本地草稿和附件吗？服务器上的邮件将保留。</string>
+    <string name="mail_refresh">加载收件箱</string>
+    <string name="mail_invalid_number">请输入当前收件箱中 1 到 1024 之间的邮件编号，或留空以阅读最新邮件。</string>
+    <string name="mail_size_limit">只能打开不超过 256 KiB 的非空邮件。</string>
+    <string name="mail_range">第 %1$d–%2$d 封，共 %3$d 封</string>
+    <string name="mail_numbers_only">邮件没有固定标识符。请输入编号以阅读当前位于该位置的邮件。邮件顺序可能会改变。</string>
+    <string name="mail_newer">较新的邮件</string>
+    <string name="mail_older">较早的邮件</string>
+    <string name="mail_row">邮件 %1$d · %2$d B</string>
+    <string name="mail_preview">%1$s\n发件人 · %2$s\n主题 · %3$s</string>
+    <string name="mail_unavailable">%1$s · 大小超出允许范围</string>
+    <string name="mail_back">返回收件箱</string>
+    <string name="mail_reply">回复</string>
+    <string name="mail_forward">转发</string>
+    <string name="mail_file">文本附件 · attachment.txt · %1$d B</string>
+    <string name="mail_document_provider">文档提供方 · %1$s</string>
+    <string name="mail_document_refused">文件选择器未授予对单个文档的访问权限。请选择具有所需权限的本地文件。</string>
+    <string name="mail_preview_attachment">预览文本附件</string>
+    <string name="mail_no_file">无附件</string>
+    <string name="mail_page">第 %1$d 页，共 %2$d 页</string>
+    <string name="mail_previous">上一页</string>
+    <string name="mail_next">下一页</string>
+    <string name="mail_review_reply">请核对收件人。发件人信息未经验证。只会引用显示的文本。</string>
+    <string name="mail_quote_limit">完整引文或主题超出草稿大小限制。请新建邮件。</string>
+    <string name="mail_recipients">请用英文逗号分隔账户名。仅支持 @mail.i2p 地址。所有字段合计最多可填 32 个不同的收件人。</string>
+    <string name="mail_cc">抄送</string>
+    <string name="mail_bcc">密送</string>
+    <string name="mail_save_draft">在本次会话中保存草稿</string>
+    <string name="mail_discard">丢弃草稿</string>
+    <string name="mail_discard_confirm">要丢弃当前草稿及其附件吗？</string>
+    <string name="mail_invalid_draft">请输入文字或添加附件。请检查字段长度并删除控制字符。</string>
+    <string name="mail_drafts_full">已保存八份草稿。请前往草稿箱丢弃一份已保存的草稿以腾出空间。</string>
+    <string name="mail_discard_saved">丢弃草稿 %1$d</string>
+    <string name="mail_discard_saved_confirm">要丢弃已保存的草稿 %1$d 及其附件吗？\n%2$s</string>
+    <string name="mail_editor_busy">请先保存或丢弃当前草稿，再打开其他草稿。</string>
+    <string name="mail_drafts_empty">本次会话没有已保存的草稿。</string>
+    <string name="mail_drafts_notice">打开草稿即可将其移至编辑器。关闭此页面将丢弃所有草稿。</string>
+    <string name="mail_draft">草稿 %1$d · %2$s</string>
+    <string name="mail_invalid_send">请核对收件人、主题和正文。请使用不同的本地地址，确保文本符合 UTF-8 字节数限制，并删除控制字符。</string>
+    <string name="mail_review">发件人 · %1$s@mail.i2p\n收件人 · %2$s\n抄送 · %3$s\n密送 · %4$s\n主题 · %5$s</string>
+    <string name="mail_latest">阅读最新邮件。</string>
+    <string name="mail_selected">重新核对并打开邮件 %1$d。</string>
+    <string name="mail_by_number">要阅读当前编号为 %1$d 的邮件吗？邮件顺序可能已更改。</string>
+    <string name="mail_invalid_password">密码长度应为 1 到 128 个可打印的 ASCII 字符。</string>
+    <string name="mail_rejected">服务器拒收了邮件。草稿仍然可用。</string>
+    <string name="mail_not_sent">邮件未发送。请检查 SMTP 隧道、登录凭据和收件人地址。</string>
+    <string name="mail_export_unknown">无法确认是否已保存。请先检查所选文档，再决定是否重试。</string>
+    <string name="mail_refresh_required">未能完成读取。请检查 POP3 隧道和登录凭据，然后重新加载收件箱。</string>
+    <string name="mail_unlock">检查未确认的发送结果</string>
+    <string name="mail_unlock_confirm">服务器可能已接受邮件。请先通过其他方式核实，再决定是否重新发送。要解锁此草稿以进行编辑吗？</string>
+</resources>

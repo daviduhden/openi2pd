@@ -12,6 +12,7 @@ Defines native Android application resources.
 <androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/dashboard_scroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:clipToPadding="false"
@@ -33,7 +34,6 @@ Defines native Android application resources.
             style="@style/Widget.OpenI2Pd.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:accessibilityLiveRegion="polite"
             android:visibility="gone"
             app:cardBackgroundColor="?attr/colorErrorContainer"
             app:strokeColor="?attr/colorError"
@@ -61,7 +61,7 @@ Defines native Android application resources.
                     android:orientation="vertical">
 
                     <TextView
-                    android:accessibilityHeading="true"
+                        android:accessibilityHeading="true"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/warning_title"
@@ -81,193 +81,276 @@ Defines native Android application resources.
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <dev.uhden.i2pd.router.AdaptiveGrid
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_small"
+            app:minimumPaneWidth="@dimen/traffic_pane_min_width">
+
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/status_card"
+                style="@style/Widget.OpenI2Pd.HeroCard"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="@dimen/card_content_padding">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/dashboard_details"
+                        android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricLabel"
+                        android:textColor="?attr/colorOnPrimaryContainer" />
+
+                    <TextView
+                        android:id="@+id/status_title"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:accessibilityHeading="true"
+                        android:accessibilityLiveRegion="polite"
+                        android:text="@string/state_unknown"
+                        android:textAppearance="@style/TextAppearance.OpenI2Pd.Headline"
+                        android:textColor="?attr/colorOnPrimaryContainer" />
+
+                    <TextView
+                        android:id="@+id/status_subtitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/margin_tiny"
+                        android:text="@string/status_service_connecting"
+                        android:textAppearance="@style/TextAppearance.OpenI2Pd.Body"
+                        android:textColor="?attr/colorOnPrimaryContainer" />
+
+                    <TextView
+                        android:id="@+id/status_detail"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/margin_tiny"
+                        android:screenReaderFocusable="true"
+                        android:textAppearance="@style/TextAppearance.OpenI2Pd.Body"
+                        android:textColor="?attr/colorOnPrimaryContainer"
+                        android:visibility="gone" />
+
+                    <com.google.android.material.progressindicator.LinearProgressIndicator
+                        android:id="@+id/status_progress"
+                        style="@style/Widget.Material3Expressive.LinearProgressIndicator.Wavy"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/margin_small"
+                        android:indeterminate="true"
+                        android:importantForAccessibility="no"
+                        android:visibility="gone" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/button_start"
+                        style="?attr/materialButtonStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_compact"
+                        android:enabled="false"
+                        android:minHeight="@dimen/action_min_height"
+                        android:singleLine="false"
+                        android:text="@string/dashboard_start"
+                        app:icon="@drawable/ic_logo_monochrome" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/button_stop"
+                        style="?attr/materialButtonStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/space_compact"
+                        android:enabled="false"
+                        android:minHeight="@dimen/action_min_height"
+                        android:singleLine="false"
+                        android:text="@string/dashboard_stop"
+                        android:visibility="gone"
+                        app:icon="@drawable/ic_stop" />
+
+                    <dev.uhden.i2pd.router.AdaptiveGrid
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/margin_small">
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/button_graceful"
+                            style="@style/Widget.OpenI2Pd.DashboardAction"
+                            android:enabled="false"
+                            android:text="@string/action_graceful_stop"
+                            app:icon="@drawable/ic_graceful" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/button_restart"
+                            style="@style/Widget.OpenI2Pd.DashboardAction"
+                            android:enabled="false"
+                            android:text="@string/action_restart"
+                            app:icon="@drawable/ic_reload" />
+                    </dev.uhden.i2pd.router.AdaptiveGrid>
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <com.google.android.material.card.MaterialCardView
+                style="@style/Widget.OpenI2Pd.Card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="@dimen/card_content_padding">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:accessibilityHeading="true"
+                        android:text="@string/dashboard_traffic"
+                        android:textAppearance="@style/TextAppearance.OpenI2Pd.SectionTitle" />
+
+                    <TextView
+                        android:id="@+id/dashboard_traffic_rates"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/margin_small"
+                        android:fontFeatureSettings="tnum"
+                        android:text="@string/dashboard_traffic_waiting"
+                        android:textAppearance="@style/TextAppearance.OpenI2Pd.Body"
+                        android:textColor="?attr/colorOnSurfaceVariant" />
+
+                    <dev.uhden.i2pd.router.TrafficChartView
+                        android:id="@+id/dashboard_traffic_chart"
+                        android:layout_width="match_parent"
+                        android:layout_height="@dimen/dashboard_chart_height"
+                        android:layout_marginTop="@dimen/margin_small"
+                        android:importantForAccessibility="yes"
+                        android:paddingVertical="@dimen/margin_tiny"
+                        android:visibility="gone" />
+
+                    <TextView
+                        android:id="@+id/dashboard_traffic_window"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/margin_tiny"
+                        android:text="@string/statistics_chart_window"
+                        android:textAppearance="@style/TextAppearance.OpenI2Pd.Label"
+                        android:visibility="gone" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/button_dashboard_statistics"
+                        style="?attr/materialButtonTonalStyle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/margin_small"
+                        android:minHeight="@dimen/touch_target"
+                        android:singleLine="false"
+                        android:text="@string/nav_stats"
+                        app:icon="@drawable/ic_stats" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+        </dev.uhden.i2pd.router.AdaptiveGrid>
+
         <com.google.android.material.card.MaterialCardView
-            android:id="@+id/status_card"
             style="@style/Widget.OpenI2Pd.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/margin_small">
 
-            <LinearLayout
+            <dev.uhden.i2pd.router.AdaptiveGrid
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="@dimen/card_content_padding">
+                android:padding="@dimen/card_content_padding"
+                app:minimumPaneWidth="@dimen/traffic_pane_min_width">
 
-                <TextView
-                    android:id="@+id/status_title"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:accessibilityHeading="true"
-                    android:text="@string/state_unknown"
-                    android:textAppearance="?attr/textAppearanceHeadlineSmall" />
+                    android:orientation="vertical"
+                    android:screenReaderFocusable="true">
 
-                <TextView
-                    android:id="@+id/status_subtitle"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/margin_tiny"
-                    android:accessibilityLiveRegion="polite"
-                    android:text="@string/status_service_connecting"
-                    android:textAppearance="@style/TextAppearance.OpenI2Pd.Body"
-                    android:textColor="?attr/colorOnSurfaceVariant" />
-
-                <TextView
-                    android:id="@+id/status_detail"
-                    android:screenReaderFocusable="true"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/margin_tiny"
-                    android:textAppearance="@style/TextAppearance.OpenI2Pd.Label"
-                    android:textColor="?attr/colorOnSurfaceVariant"
-                    android:visibility="gone" />
-
-                <com.google.android.material.chip.ChipGroup
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/margin_small"
-                    app:chipSpacingHorizontal="@dimen/margin_small"
-                    app:singleLine="false">
-
-                    <com.google.android.material.chip.Chip
+                    <TextView
                         android:id="@+id/chip_connectivity"
-                        style="@style/Widget.OpenI2Pd.StatusChip"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/value_unknown" />
+                        android:accessibilityHeading="true"
+                        android:text="@string/status_unknown"
+                        android:textAppearance="@style/TextAppearance.OpenI2Pd.SectionTitle" />
 
-                    <com.google.android.material.chip.Chip
+                    <TextView
                         android:id="@+id/chip_transports"
-                        style="@style/Widget.OpenI2Pd.StatusChip"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/value_unknown" />
-                </com.google.android.material.chip.ChipGroup>
-
-                <com.google.android.material.progressindicator.LinearProgressIndicator
-                    android:id="@+id/status_progress"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/margin_small"
-                    android:indeterminate="true"
-                    android:visibility="gone"
-                    app:trackCornerRadius="2dp"
-                    tools:visibility="visible" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/margin_small"
-                    android:orientation="horizontal">
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/button_start"
-                        android:enabled="false"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="@dimen/margin_small"
-                        android:layout_weight="1"
-                        android:minHeight="@dimen/touch_target"
-                        android:text="@string/action_start" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/button_stop"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:enabled="false"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:minHeight="@dimen/touch_target"
-                        android:text="@string/action_stop" />
+                        android:layout_marginTop="@dimen/margin_tiny"
+                        android:text="@string/value_unknown"
+                        android:textAppearance="@style/TextAppearance.OpenI2Pd.Body" />
                 </LinearLayout>
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/margin_small"
-                    android:orientation="horizontal">
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/button_restart"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:enabled="false"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="@dimen/margin_small"
-                        android:layout_weight="1"
-                        android:minHeight="@dimen/touch_target"
-                        android:text="@string/action_restart" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/button_graceful"
-                        style="@style/Widget.Material3.Button.OutlinedButton"
-                        android:enabled="false"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:minHeight="@dimen/touch_target"
-                        android:text="@string/action_graceful_stop" />
-                </LinearLayout>
-            </LinearLayout>
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/button_dashboard_network"
+                    style="@style/Widget.OpenI2Pd.DashboardAction"
+                    android:text="@string/network_services_title"
+                    app:icon="@drawable/ic_network" />
+            </dev.uhden.i2pd.router.AdaptiveGrid>
         </com.google.android.material.card.MaterialCardView>
 
         <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/margin_medium"
-            android:accessibilityHeading="true"
-            android:text="@string/dashboard_quick_actions"
-            android:textAppearance="@style/TextAppearance.OpenI2Pd.SectionTitle" />
+            style="@style/Widget.OpenI2Pd.SectionHeading"
+            android:text="@string/dashboard_quick_actions" />
 
-        <LinearLayout
+        <dev.uhden.i2pd.router.AdaptiveGrid
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/margin_small"
-            android:orientation="horizontal">
+            android:layout_height="wrap_content">
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/button_dashboard_logs"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="@dimen/margin_small"
-                android:layout_weight="1"
-                android:minHeight="@dimen/touch_target"
-                android:text="@string/action_logs" />
+                style="@style/Widget.OpenI2Pd.DashboardAction"
+                android:text="@string/action_logs"
+                app:icon="@drawable/ic_logs" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/button_dashboard_settings"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:minHeight="@dimen/touch_target"
-                android:text="@string/nav_settings" />
-        </LinearLayout>
+                style="@style/Widget.OpenI2Pd.DashboardAction"
+                android:text="@string/nav_settings"
+                app:icon="@drawable/ic_settings" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/button_dashboard_reseed"
-            style="@style/Widget.Material3.Button.OutlinedButton"
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/button_dashboard_torrents"
+                style="@style/Widget.OpenI2Pd.DashboardAction"
+                android:text="@string/torrent_title"
+                app:icon="@drawable/ic_transfers" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/button_dashboard_reseed"
+                style="@style/Widget.OpenI2Pd.DashboardAction"
+                android:text="@string/action_reseed" />
+        </dev.uhden.i2pd.router.AdaptiveGrid>
+
+        <TextView
+            android:id="@+id/dashboard_transfer_activity"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="@dimen/margin_small"
-            android:minHeight="@dimen/touch_target"
-            android:text="@string/action_reseed" />
+            android:saveEnabled="false"
+            android:textAppearance="@style/TextAppearance.OpenI2Pd.Body"
+            android:visibility="gone" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/margin_medium"
+            android:layout_marginTop="@dimen/section_spacing"
             android:accessibilityHeading="true"
             android:text="@string/dashboard_live_metrics"
             android:textAppearance="@style/TextAppearance.OpenI2Pd.SectionTitle" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/dashboard_customize"
-            style="@style/Widget.Material3.Button.OutlinedButton"
+            style="?attr/materialButtonOutlinedStyle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:minHeight="@dimen/touch_target"
+            android:singleLine="false"
             android:text="@string/dashboard_customize" />
 
         <LinearLayout
@@ -277,11 +360,11 @@ Defines native Android application resources.
             android:orientation="vertical"
             android:visibility="gone" />
 
-        <LinearLayout
+        <dev.uhden.i2pd.router.AdaptiveGrid
             android:id="@+id/dashboard_metrics"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical">
+            android:layout_marginTop="@dimen/margin_small">
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
@@ -478,6 +561,6 @@ Defines native Android application resources.
                         android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricValue" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
-        </LinearLayout>
+        </dev.uhden.i2pd.router.AdaptiveGrid>
     </dev.uhden.i2pd.router.MaxWidthLinearLayout>
 </androidx.core.widget.NestedScrollView>

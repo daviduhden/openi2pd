@@ -10,7 +10,7 @@
 # provide, and requires every metric label TextView to name its value
 # view through android:labelFor.
 #
-# Contract: a static, grep-only audit of the checked-in Android and
+# Contract: a static source audit of the checked-in Android and
 # native build configuration. It needs no JDK, Android SDK/NDK, Gradle
 # or network access, and it is run from the manual Android job on a
 # clean checkout. Every path it reads is derived from this script's
@@ -32,7 +32,9 @@ wrapper="$root/android/gradle/wrapper/gradle-wrapper.properties"
 properties="$root/android/gradle.properties"
 native_cmake="$root/android/app/src/main/cpp/CMakeLists.txt"
 version_header="$root/libi2pd/version.h"
-layout_dir="$root/android/app/src/main/res/layout"
+resources="$root/android/app/src/main/res"
+layout_dir="$resources/layout"
+router_java="$root/android/app/src/main/java/dev/uhden/i2pd/router"
 
 fail() {
 	echo "Android Java 25 config check failed: $*" >&2
@@ -142,6 +144,58 @@ grep -Fq 'State.stopping' "$root/android/app/src/main/java/dev/uhden/i2pd/router
 grep -Fq 'gracefulStopExpired' "$root/android/app/src/main/java/dev/uhden/i2pd/router/RouterService.java" ||
 	fail 'RouterService does not schedule the graceful-stop deadline'
 
+# The phone bar and both rail variants share one ordered menu. Read item
+# boundaries so an extra item, a duplicate ID or a missing ID fails too.
+awk '
+	BEGIN {
+		RS = "<"
+		count = split("nav_home nav_network nav_tunnels nav_torrents nav_more", ids, " ")
+	}
+	/^item[[:space:]]/ {
+		++item
+		if (!index($0, "android:id=\"@+id/" ids[item] "\"")) bad = 1
+	}
+	END { exit (bad || item != count) }
+' "$resources/menu/navigation_main.xml" || fail 'incorrect primary navigation destinations'
+grep -Fq 'android:id="@+id/nav_bottom"' "$layout_dir/activity_main.xml" ||
+	fail 'compact portrait layout lacks bottom navigation'
+grep -Fq '<com.google.android.material.bottomnavigation.BottomNavigationView' "$layout_dir/activity_main.xml" ||
+	fail 'compact portrait layout must use the Material bottom bar'
+for qualifier in land w600dp; do
+	grep -Fq 'layout="@layout/navigation_rail"' "$resources/layout-$qualifier/activity_main.xml" ||
+		fail "layout-$qualifier does not include the navigation rail"
+done
+grep -Fq 'android:id="@+id/nav_rail"' "$layout_dir/navigation_rail.xml" ||
+	fail 'shared layout lacks a navigation rail'
+grep -Fq '<com.google.android.material.navigationrail.NavigationRailView' "$layout_dir/navigation_rail.xml" ||
+	fail 'wide and landscape layouts must use the Material rail'
+for layout in activity_main navigation_rail; do
+	grep -Fq 'app:menu="@menu/navigation_main"' "$layout_dir/$layout.xml" ||
+		fail "$layout does not use the primary navigation menu"
+	grep -Fq 'layout="@layout/navigation_content"' "$layout_dir/$layout.xml" ||
+		fail "$layout does not include the shared content pane"
+done
+
+# History follows the existing activity snapshot stream. Fragments stop
+# observing with their views and neither chart starts its own polling.
+grep -Fq 'new ViewModelProvider(this).get(LiveTrafficHistory.class)' "$router_java/MainActivity.java" ||
+	fail 'traffic history must belong to the activity'
+grep -Fq 'viewModel.getSnapshot().observe(this, history::record)' "$router_java/MainActivity.java" ||
+	fail 'traffic history must observe the activity snapshot lifecycle'
+for screen in DashboardFragment StatisticsFragment; do
+	grep -Fq 'new ViewModelProvider(requireActivity()).get(LiveTrafficHistory.class)' "$router_java/$screen.java" ||
+		fail "$screen does not share the activity traffic history"
+	grep -Fq 'viewModel.getSnapshot().observe(getViewLifecycleOwner(), this::render)' "$router_java/$screen.java" ||
+		fail "$screen must observe snapshots with its view lifecycle"
+done
+traffic_timer_pattern='(observeForever|postDelayed|postAtTime|schedule|scheduleAtFixedRate|scheduleWithFixedDelay|sendMessageDelayed|sendEmptyMessageDelayed|new[[:space:]]+Timer)[[:space:]]*\('
+for source in LiveTrafficHistory TrafficChartView DashboardFragment StatisticsFragment; do
+	[ -r "$router_java/$source.java" ] || fail "missing traffic source $source"
+	if grep -Eq "$traffic_timer_pattern" "$router_java/$source.java"; then
+		fail "$source must not own a timer or permanent observer"
+	fi
+done
+
 # These JDK APIs are not provided by Android's java.* bootclasspath.
 # Keep them out of app and instrumentation source; the Java 25 probe is
 # outside this scan.
@@ -205,6 +259,11 @@ denylist_selftest() {
 	[ "$matched" = "$expect" ] ||
 		fail "denylist self-test: expected $expect for: $sample"
 }
+
+denylist_selftest "$traffic_timer_pattern" yes 'handler.postDelayed(poll, 1000);'
+denylist_selftest "$traffic_timer_pattern" yes 'snapshots.observeForever(history::record);'
+denylist_selftest "$traffic_timer_pattern" yes 'worker.scheduleAtFixedRate(poll, 0, 1, SECONDS);'
+denylist_selftest "$traffic_timer_pattern" no 'snapshots.observe(this, history::record);'
 
 for sample in \
 	'"x".repeat(3);' \

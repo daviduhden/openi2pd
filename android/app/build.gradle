@@ -26,6 +26,15 @@ def i2pdAbis = providers.gradleProperty("i2pd.abis").getOrElse("arm64-v8a")
 // two 64-bit ABIs. Keep the historical offset values so split and
 // universal version codes remain stable across upgrades.
 def i2pdAbiCodes = ['arm64-v8a': 3, 'x86_64': 4]
+def clientEnabled = { String property ->
+    String value = providers.gradleProperty(property).getOrElse('true')
+    if (!(value in ['true', 'false'])) {
+        throw new GradleException("Expected true or false for $property")
+    }
+    return value == 'true'
+}
+def withMail = clientEnabled('i2pd.mail')
+def withIrc = clientEnabled('i2pd.irc')
 if (!i2pdAbiCodes.keySet().containsAll(i2pdAbis) || i2pdAbis.toSet().size() != i2pdAbis.size()) {
     throw new GradleException('Invalid or duplicate Android ABI selection')
 }
@@ -42,6 +51,8 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-livedata:2.11.1'
     implementation 'androidx.preference:preference:1.2.1'
     implementation 'androidx.recyclerview:recyclerview:1.4.0'
+    implementation 'androidx.window:window:1.5.1'
+    implementation 'androidx.window:window-java:1.5.1'
     implementation 'com.google.zxing:core:3.6.0'
     implementation 'com.google.android.material:material:1.14.0'
 
@@ -54,6 +65,7 @@ dependencies {
     androidTestImplementation 'androidx.test:rules:1.7.0'
     androidTestImplementation 'androidx.test.ext:junit:1.3.0'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
+    androidTestImplementation 'androidx.window:window-testing:1.5.1'
 }
 
 android {
@@ -79,6 +91,9 @@ android {
 
     defaultConfig {
         applicationId "dev.uhden.i2pd"
+        buildConfigField 'boolean', 'WITH_MAIL', withMail.toString()
+        buildConfigField 'boolean', 'WITH_IRC', withIrc.toString()
+        manifestPlaceholders = [ircEnabled: withIrc.toString()]
         targetSdk 37
         // Android 10 (API 29) is the supported floor. It provides the
         // modern ART/libc surface and avoids obsolete Android 7/8
@@ -105,6 +120,7 @@ android {
                 arguments "-DI2PD_BUILD_JNI=ON", "-DANDROID_STL=c++_shared", "-DI2PD_OPENSSL_EXPECT=OpenSSL"
                 def extraArgs = project.findProperty("i2pd.cmakeArgs")
                 if (extraArgs) arguments extraArgs.split("\\s+")
+                arguments("-DI2PD_BUILD_IRC=" + (withIrc ? "ON" : "OFF"))
             }
         }
     }

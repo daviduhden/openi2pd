@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- See the LICENSE file at the top of the project tree for copyright and license details. -->
+<resources>
+    <dimen name="navigation_list_width">288dp</dimen>
+    <dimen name="navigation_detail_width">420dp</dimen>
+    <!-- A fold separates the rail and tool list from a compact detail pane. -->
+    <dimen name="navigation_folded_list_width">216dp</dimen>
+    <dimen name="navigation_folded_detail_width">320dp</dimen>
+    <dimen name="dashboard_chart_height">128dp</dimen>
+    <declare-styleable name="AdaptiveGrid">
+        <attr name="minimumPaneWidth" format="dimension" />
+    </declare-styleable>
+</resources>

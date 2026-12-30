@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- See the LICENSE file at the top of the project tree for copyright and license details. -->
+<resources>
+    <integer name="navigation_duration">150</integer>
+
+    <!-- A shape selector drives a spring independently of duration tokens.
+         Use a fixed shape and retain the focus stroke and pressed color. -->
+    <attr name="openi2pdActionShape" format="reference" />
+    <attr name="openi2pdRowShape" format="reference" />
+    <style name="ThemeOverlay.OpenI2Pd.ReducedMotion" parent="">
+        <item name="android:windowContentTransitions">false</item>
+        <item name="openi2pdActionShape">@style/ShapeAppearance.Material3.Corner.Full</item>
+        <item name="openi2pdRowShape">@style/ShapeAppearance.Material3.Corner.Large</item>
+        <!-- Material text fields, navigation labels and selection indicators. -->
+        <item name="motionDurationShort2">0</item>
+        <item name="motionDurationShort3">0</item>
+        <item name="motionDurationShort4">0</item>
+        <item name="motionDurationMedium4">0</item>
+        <item name="motionDurationLong2">0</item>
+    </style>
+</resources>

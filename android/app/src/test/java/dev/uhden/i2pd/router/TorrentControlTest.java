@@ -14,12 +14,78 @@ package dev.uhden.i2pd.router;
 
 import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import java.nio.charset.StandardCharsets;
 import org.junit.Test;
 
 public class TorrentControlTest {
+    @Test
+    public void payloadGrantMatchesTheOriginalSessionRowAndHash() {
+        String hash = "ab".repeat(20);
+        var target = new TorrentControl.PayloadTarget(2, "Túnel", "7", hash, 23);
+        assertTrue(target.inSession(2, "Túnel"));
+        assertFalse(target.inSession(3, "Túnel"));
+        assertFalse(target.inSession(2, "túnel"));
+        assertThrows(IllegalArgumentException.class,
+                () -> new TorrentControl.PayloadTarget(2, "Túnel", "07", hash, 23));
+        assertThrows(IllegalArgumentException.class,
+                () -> new TorrentControl.PayloadTarget(2, "Túnel", "7", hash, 0));
+        var fields = java.util.Map.of("torrent.tunnel.index", "2", "torrent.tunnel.name", "Túnel",
+                "detail.id", "7", "detail.hash", "AB".repeat(20), "detail.listRevision", "23");
+        assertTrue(target.matches(fields));
+        for (String key : fields.keySet()) {
+            var stale = new java.util.HashMap<>(fields);
+            stale.remove(key);
+            assertFalse(target.matches(stale));
+            stale.put(key, switch (key) {
+                case "torrent.tunnel.index" -> "3";
+                case "torrent.tunnel.name" -> "Other";
+                case "detail.id" -> "8";
+                case "detail.listRevision" -> "24";
+                default -> "bc".repeat(20);
+            });
+            assertFalse(target.matches(stale));
+        }
+    }
+
+    @Test
+    public void payloadGrantRechecksTheNativeRowAndRequestAfterPicking() {
+        String hash = "ab".repeat(20);
+        var target = new TorrentControl.PayloadTarget(2, "Túnel", "7", hash, 23);
+        String payload = "torrent.tunnel.index=2\ntorrent.tunnel.name=Túnel\n"
+                + "detail.id=7\ndetail.hash=" + hash + "\ndetail.listRevision=23\n"
+                + "detail.status=stopped\ndetail.recoveryHeld=0\ndetail.checkActive=0\n";
+        assertTrue(target.confirm(() -> true, request -> {
+            assertEquals("I2PDTUI/1 TORRENT-DETAIL 2 7", new String(request, StandardCharsets.UTF_8));
+            return frame(payload);
+        }));
+        assertFalse(target.confirm(() -> true,
+                request -> frame(payload.replace(hash, "cd".repeat(20)))));
+        assertFalse(target.confirm(() -> true,
+                request -> frame(payload.replace("listRevision=23", "listRevision=24"))));
+        assertFalse(target.confirm(() -> true,
+                request -> frame(payload.replace("listRevision", "policyRevision"))));
+        for (String stale : java.util.List.of(payload.replace("stopped", "downloading"),
+                     payload.replace("recoveryHeld=0", "recoveryHeld=1"),
+                     payload.replace("checkActive=0", "checkActive=1"),
+                     payload.replace("detail.checkActive=0\n", "")))
+            assertFalse(target.confirm(() -> true, request -> frame(stale)));
+        assertFalse(target.confirm(() -> false, request -> {
+            throw new AssertionError("Retired request reached the native lookup");
+        }));
+        var active = new java.util.concurrent.atomic.AtomicBoolean(true);
+        assertFalse(target.confirm(active::get, request -> {
+            active.set(false);
+            return frame(payload);
+        }));
+        assertThrows(IllegalArgumentException.class,
+                () -> target.confirm(() -> true, request -> frame(payload + "detail.id=8\n")));
+        assertThrows(IllegalArgumentException.class, () -> target.confirm(
+                () -> true, request -> "I2PDTUI/1 ERR 6 14\nrouter stopped"));
+    }
+
     @Test
     public void filePriorityBatchKeepsAbsoluteIndicesAndOneRevision() {
         var page = new TorrentControl.Page(TorrentControl.Section.FILES, 1001, 992, 9, 0, 53);
@@ -204,13 +270,23 @@ public class TorrentControlTest {
         marked.remove("2");
         assertEquals(false, batch.current(1, 42, marked));
         assertEquals("TORRENT-BATCH 1 42 start 2 17 33", batch.command());
-        var fields = new java.util.HashMap<>(java.util.Map.of("result", "ok", "tunnel", "1",
-                "batch.revision", "42", "batch.outcomes", "2:accepted 17:unchanged 33:missing"));
+        var fields = new java.util.HashMap<>(TorrentControl.reply(batch.command(),
+                frame("result=ok\ntunnel=1\nid=0\nbatch.revision=42\n"
+                        + "batch.outcomes=2:accepted 17:unchanged 33:missing\nbatch.failed=33\n")));
         var report = batch.report(fields);
         assertEquals(true, report.get("2").confirmed());
         assertEquals(true, report.get("17").confirmed());
         assertEquals(false, report.get("33").confirmed());
+        fields.remove("batch.failed");
+        assertThrows(IllegalArgumentException.class, () -> batch.report(fields));
+        fields.put("batch.failed", "2 33");
+        assertThrows(IllegalArgumentException.class, () -> batch.report(fields));
+        fields.put("batch.outcomes", "2:accepted 17:unchanged 33:accepted");
+        assertThrows(IllegalArgumentException.class, () -> batch.report(fields));
+        fields.remove("batch.failed");
+        assertEquals(3, batch.report(fields).size());
         fields.put("batch.outcomes", "2:busy 17:unknown 33:blocked");
+        fields.put("batch.failed", "2 17 33");
         for (var outcome : batch.report(fields).values())
             assertEquals(false, outcome.confirmed());
         fields.put("batch.revision", "43");
@@ -442,6 +518,74 @@ public class TorrentControlTest {
     }
 
     @Test
+    public void matchingReceiptsAreRequiredOnlyForWrites() {
+        String read = frame("page.count=0\n");
+        assertEquals("0", TorrentControl.reply("TORRENT-PAGE 3 0 list 0 16 0", read).get("page.count"));
+        assertEquals("0", TorrentControl.reply("TORRENT-MAGNET 3 5 1 1", read).get("page.count"));
+        String write = "TORRENT-PAUSE 3 5";
+        String ok = "result=ok\ntunnel=3\nid=5\n";
+        assertEquals("5", TorrentControl.reply(write, frame(ok)).get("id"));
+        assertEquals(R.string.torrent_invalid_response,
+                rejectionResource(() -> TorrentControl.reply("TORRENT-DETAIL 3 5",
+                        frame("result=error\ntunnel=3\nid=5\npage.stale=1\n"))));
+        for (String invalid : new String[] {"", "page.count=0\n", "result=ok\ntunnel=3\n",
+                     ok.replace("tunnel=3", "tunnel=0"), ok.substring(0, ok.length() - 1),
+                     ok + "\n", ok.replace("result=ok", "result=accepted"), ok + "code=ok\n",
+                     ok + "outcome=started\n", ok + "command.unknown=1\n",
+                     ok + "message=command outcome unknown\n", ok + "bad name=x\n",
+                     ok + "result=error\n", ok + "tunnel=3\n", ok + "admin=peertest\n"})
+            assertEquals(R.string.torrent_command_unknown,
+                    rejectionResource(() -> TorrentControl.reply(write, frame(invalid))));
+    }
+
+    @Test
+    public void staleAndSuccessfulWritesRequireTheOriginalTransfer() {
+        String command = "TORRENT-REMOVE 3 5 if-revision 7";
+        String ok = "result=ok\ntunnel=3\nid=5\n";
+        String stale = "result=error\ntunnel=3\nid=5\npage.stale=1\n";
+        assertEquals("5", TorrentControl.reply(command, frame(ok)).get("id"));
+        assertEquals(R.string.torrent_page_stale,
+                rejectionResource(() -> TorrentControl.reply(command, frame(stale))));
+        for (String invalid : new String[] {ok.replace("id=5", "id=6"), ok + "page.stale=1\n",
+                     ok + "batch.failed=5\n", ok + "result=error\n", ok + "command.unknown=1\n",
+                     stale.replace("id=5", "id=6"), stale.replace("tunnel=3", "tunnel=1"),
+                     stale.replace("stale=1", "stale=0"), stale + "command.unknown=1\n",
+                     stale + "outcome=started\n", stale + "message=command outcome unknown\n"})
+            assertEquals(R.string.torrent_command_unknown,
+                    rejectionResource(() -> TorrentControl.reply(command, frame(invalid))));
+        String session = frame("result=ok\ntunnel=3\nid=0\n");
+        assertEquals("0", TorrentControl.reply("TORRENT-START-ALL 3", session).get("id"));
+        assertEquals(R.string.torrent_command_unknown,
+                rejectionResource(() -> TorrentControl.reply("TORRENT-START-ALL 3", frame(ok))));
+        assertEquals(R.string.torrent_command_unknown,
+                rejectionResource(() -> TorrentControl.reply("TORRENT-ADD-FILE 3 file", session)));
+        assertEquals(R.string.torrent_command_unknown,
+                rejectionResource(() -> TorrentControl.reply("TORRENT-INBOX 3 1 scan", session)));
+    }
+
+    @Test
+    public void importsDistinguishAdmissionFailureFromLostReplies() {
+        String imported = "result=ok\ntunnel=0\nid=1\n";
+        assertEquals("1", TorrentControl.receipt("0", frame(imported)).get("id"));
+        assertEquals("1", TorrentControl.reply("TORRENT-FETCH-CONFIRM 0 7", frame(imported)).get("id"));
+        for (String response : new String[] {null, "", "I2PDTUI/1 ERR 6 14\nrouter stopped",
+                     "I2PDTUI/1 ERR 6 14\ncontrol failed", "I2PDTUI/1 ERR 6 13\nimport failed",
+                     "I2PDTUI/1 OK 1\n",
+                     frame(imported + "id=1\n"), frame(imported.replace("id=1", "id=0")),
+                     frame(imported.replace("id=1", "id=2147483648")),
+                     frame(imported.replace("tunnel=0", "tunnel=1")),
+                     frame("result=error\ntunnel=0\nid=0\ncommand.unknown=1\n"),
+                     frame("result=error\ntunnel=0\nid=0\nmessage=command outcome unknown\n")})
+            assertEquals(R.string.torrent_command_unknown,
+                    rejectionResource(() -> TorrentControl.receipt("0", response)));
+        assertEquals(R.string.torrent_operation_failed_generic,
+                rejectionResource(() -> TorrentControl.receipt("0", "I2PDTUI/1 ERR 4 13\nimport failed")));
+        assertEquals(R.string.torrent_operation_failed_generic,
+                rejectionResource(() -> TorrentControl.receipt("0",
+                        frame("result=error\ntunnel=0\nid=0\nmessage=unrecognized provider text\n"))));
+    }
+
+    @Test
     public void rejectsMalformedLengthsAndDuplicateKeys() {
         assertThrows(IllegalArgumentException.class,
                 () -> TorrentControl.fields("I2PDTUI/1 OK 999999\nx=y\n"));
@@ -551,10 +695,13 @@ public class TorrentControlTest {
 
     @Test
     public void removeAndMetainfoCommandsRejectInjection() {
-        assertEquals("TORRENT-REMOVE 0 7", TorrentControl.remove(0, "7", false));
-        assertEquals("TORRENT-REMOVE 0 7 files", TorrentControl.remove(0, "7", true));
-        assertThrows(IllegalArgumentException.class, () -> TorrentControl.remove(0, "0", true));
-        assertThrows(IllegalArgumentException.class, () -> TorrentControl.remove(-1, "7", true));
+        var owner = new TorrentControl.ListOwner(0, 123);
+        assertEquals("TORRENT-REMOVE 0 7 if-revision 123", owner.remove("7", false));
+        assertEquals("TORRENT-REMOVE 0 7 if-revision 123 files", owner.remove("7", true));
+        assertThrows(IllegalArgumentException.class, () -> owner.remove("0", true));
+        assertThrows(IllegalArgumentException.class, () -> owner.remove("7 files", true));
+        assertThrows(IllegalArgumentException.class, () -> new TorrentControl.ListOwner(-1, 123));
+        assertThrows(IllegalArgumentException.class, () -> new TorrentControl.ListOwner(0, 0));
         assertEquals(
                 "TORRENT-META-COMMENT 0 7 Useful", TorrentControl.metaComment(0, "7", "Useful"));
         assertEquals("TORRENT-META-CREATED-BY 0 7 openi2pd",
@@ -1430,10 +1577,46 @@ public class TorrentControlTest {
     }
 
     @Test
+    public void removalAcknowledgmentMustMatchTheOriginalRow() {
+        var owner = new TorrentControl.ListOwner(2, 41);
+        var accepted = java.util.Map.of("result", "ok", "tunnel", "2", "id", "7");
+        owner.requireRemoval(accepted, "7");
+        owner.requireRemoval(java.util.Map.of("result", "ok", "tunnel", "2", "id", "0"), null);
+        assertThrows(IllegalArgumentException.class, () -> owner.requireRemoval(accepted, null));
+        assertThrows(IllegalArgumentException.class, () -> owner.requireRemoval(accepted, "8"));
+        assertThrows(IllegalArgumentException.class,
+                () -> new TorrentControl.ListOwner(1, 41).requireRemoval(accepted, "7"));
+        assertThrows(IllegalArgumentException.class,
+                () -> owner.requireRemoval(java.util.Map.of("result", "error", "tunnel", "2"), null));
+        assertThrows(IllegalArgumentException.class,
+                () -> owner.requireRemoval(java.util.Map.of("result", "ok"), null));
+    }
+
+    @Test
+    public void mappingWriterIsReleasedOnlyAfterTheMutationEnds() {
+        var calls = new java.util.ArrayList<Long>();
+        java.util.function.LongPredicate release = ticket -> calls.add(ticket);
+        assertFalse(TorrentControl.changeMapping(() -> 0L, ticket -> calls.add(99L), release));
+        assertTrue(calls.isEmpty());
+        assertTrue(TorrentControl.changeMapping(() -> 7L, ticket -> calls.add(-ticket), release));
+        assertFalse(TorrentControl.changeMapping(() -> 8L, ticket -> false, release));
+        assertThrows(SecurityException.class,
+                () -> TorrentControl.changeMapping(() -> 9L, ticket -> {
+                    throw new SecurityException();
+                }, release));
+        assertEquals(java.util.List.of(-7L, 7L, 8L, 9L), calls);
+        assertFalse(TorrentControl.changeMapping(() -> 10L, ticket -> true, ticket -> false));
+    }
+
+    @Test
     public void removeAllBulkVariantsAreExact() {
-        assertEquals(
-                "TORRENT-REMOVE-ALL 4", TorrentControl.bulk(4, TorrentControl.Bulk.REMOVE_ALL));
-        assertEquals("TORRENT-REMOVE-ALL 4 files",
-                TorrentControl.bulk(4, TorrentControl.Bulk.REMOVE_ALL_FILES));
+        var owner = new TorrentControl.ListOwner(4, Long.MAX_VALUE);
+        assertTrue(owner.current(4, Long.MAX_VALUE));
+        assertFalse(owner.current(5, Long.MAX_VALUE));
+        assertFalse(owner.current(4, 1));
+        assertEquals("TORRENT-REMOVE-ALL 4 if-revision 9223372036854775807",
+                owner.removeAll(false));
+        assertEquals("TORRENT-REMOVE-ALL 4 if-revision 9223372036854775807 files",
+                owner.removeAll(true));
     }
 }

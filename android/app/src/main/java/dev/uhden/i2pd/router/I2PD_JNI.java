@@ -156,6 +156,27 @@ public final class I2PD_JNI {
     static native boolean installSafStorageBridge(Class<?> bridge);
 
     /**
+     * Reserve the router's grant writer before rechecking a picker.
+     * Zero means removal or a different selection owns the map.
+     */
+    static native long beginSafMappingChange();
+
+    /**
+     * Reserve a paused torrent at the observed list revision. The caller
+     * must end the mapping change even if this second admission fails.
+     *
+     * @param ticket native mapping writer
+     * @param tunnel current tunnel index
+     * @param id torrent identifier in the selected tunnel
+     * @param revision list revision captured before opening the picker
+     * @return whether the backend can be changed without active disk work
+     */
+    static native boolean prepareSafMappingChange(long ticket, int tunnel, int id, long revision);
+
+    /** Expire old list reviews, including after an ambiguous commit. */
+    static native boolean endSafMappingChange(long ticket);
+
+    /**
      * Apply the storage-broker process sandbox and claim {@link
      * #PROCESS_ROLE_STORAGE_BROKER}.
      *

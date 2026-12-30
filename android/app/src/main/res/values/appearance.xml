@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: presentation preferences and increased contrast.
+-->
+<resources>
+    <string name="pref_theme_oled">OLED black</string>
+    <string name="pref_reduce_motion">Reduce motion</string>
+    <string name="pref_reduce_motion_summary">Skip transitions and keep button shapes still. The app also respects the system animation setting.</string>
+
+    <string-array name="pref_theme_labels">
+        <item>@string/pref_theme_system</item>
+        <item>@string/pref_theme_light</item>
+        <item>@string/pref_theme_dark</item>
+        <item>@string/pref_theme_oled</item>
+    </string-array>
+    <string-array name="pref_theme_values" translatable="false">
+        <item>system</item>
+        <item>light</item>
+        <item>dark</item>
+        <item>oled</item>
+    </string-array>
+
+    <!-- Preserve the brand on the main action and its container even when
+         the system supplies neutral colors and secondary accents. -->
+    <style name="ThemeOverlay.OpenI2Pd.BrandAccent" parent="">
+        <item name="colorPrimary">@color/brand_primary</item>
+        <item name="colorOnPrimary">@color/brand_on_primary</item>
+        <item name="colorPrimaryContainer">@color/brand_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/brand_on_primary_container</item>
+    </style>
+
+    <!-- OLED always uses night resources. Keep raised surfaces distinct. -->
+    <style name="ThemeOverlay.OpenI2Pd.Oled" parent="">
+        <item name="android:colorBackground">@android:color/black</item>
+        <item name="colorSurface">@android:color/black</item>
+        <item name="colorSurfaceDim">@android:color/black</item>
+        <item name="colorSurfaceContainerLowest">@android:color/black</item>
+    </style>
+
+    <!-- Resolve stronger foregrounds from the existing light and dark
+         palettes. Keep status semantics, artwork and the splash unchanged. -->
+    <style name="ThemeOverlay.OpenI2Pd.HighContrast" parent="">
+        <item name="colorPrimary">@color/brand_on_primary_container</item>
+        <item name="colorOnPrimary">@color/brand_surface</item>
+        <item name="colorSecondary">@color/brand_on_secondary_container</item>
+        <item name="colorOnSecondary">@color/brand_surface</item>
+        <item name="colorTertiary">@color/brand_on_tertiary_container</item>
+        <item name="colorOnTertiary">@color/brand_surface</item>
+        <item name="colorError">@color/brand_on_error_container</item>
+        <item name="colorOnError">@color/brand_surface</item>
+        <item name="colorSurface">@color/brand_surface_container_lowest</item>
+        <item name="colorOnSurfaceVariant">@color/brand_on_surface</item>
+        <item name="colorOutline">@color/brand_on_surface</item>
+        <item name="colorOutlineVariant">@color/brand_outline</item>
+        <item name="colorControlActivated">?attr/colorPrimary</item>
+        <item name="colorControlNormal">@color/brand_on_surface</item>
+        <item name="android:colorAccent">?attr/colorPrimary</item>
+    </style>
+</resources>

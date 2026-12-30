@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: live traffic and closed periods in Simplified Chinese.
+-->
+<resources>
+    <string name="traffic_connectivity">%1$s · %2$s</string>
+    <string name="traffic_minute">1 分钟</string>
+    <string name="traffic_five_minutes">5 分钟</string>
+    <string name="traffic_fifteen_minutes">15 分钟</string>
+    <string name="traffic_hour">1 小时</string>
+    <string name="traffic_six_hours">6 小时</string>
+    <string name="traffic_day">24 小时</string>
+    <string name="traffic_live_range">最近 %1$s · 每点 %2$d 秒</string>
+    <string name="traffic_closed_range">已结束的周期 · %1$s</string>
+    <string name="traffic_series_summary">%1$s · 平均值 %2$s · 峰值 %3$s\n已观测样本 · %4$s / %5$s</string>
+    <string name="traffic_range_hint">每个点表示应用打开期间观测到的 15 秒速率的平均值。缺少数据时折线会断开。孤立的点可能只涵盖部分时段。</string>
+    <string name="traffic_closed_hint">每个点表示路由器上一个已结束的时段。空白表示该时段没有数据。选择时间范围即可返回实时观测。</string>
+    <string name="traffic_current_session">当前路由器会话</string>
+    <string name="traffic_show_details">显示技术详情</string>
+    <string name="traffic_hide_details">隐藏技术详情</string>
+</resources>

@@ -9,8 +9,8 @@
 #
 
 # Android app entry point. The router itself is built by the main CMake
-# graph; this wrapper only enables the JNI target and disables host-only
-# components.
+# graph. Gradle also selects I2PD_BUILD_IRC for the separate isolated
+# session library. Neither JNI target builds the Unix terminal client.
 cmake_minimum_required(VERSION 3.24)
 project(OpenI2PdAndroid LANGUAGES C CXX)
 

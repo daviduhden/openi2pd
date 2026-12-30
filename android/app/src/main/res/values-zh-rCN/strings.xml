@@ -99,8 +99,19 @@ Defines native Android application resources.
     <string name="autostart_enabled">开机启动</string>
 
     <!-- Navigation and toolbar -->
-    <string name="nav_home">概览</string>
-    <string name="nav_network">连接</string>
+    <string name="nav_home">主页</string>
+    <string name="nav_network">网络</string>
+    <string name="nav_more">更多</string>
+    <string name="more_monitoring">监控</string>
+    <string name="more_apps">I2P 应用</string>
+    <string name="more_management">管理</string>
+    <string name="dashboard_traffic">流量 · 15 秒平均值</string>
+    <string name="dashboard_traffic_waiting">路由器上报首个样本后将显示流量图。</string>
+    <string name="dashboard_traffic_rates">下载（实线）%1$s · 上传（虚线）%2$s</string>
+    <string name="dashboard_services">客户端服务 · 正在运行 %1$d / %2$d</string>
+    <string name="dashboard_start">启动路由器</string>
+    <string name="dashboard_stop">停止路由器</string>
+    <string name="dashboard_details">路由器控制</string>
     <string name="nav_tunnels">隧道</string>
     <string name="nav_stats">统计</string>
     <string name="nav_settings">设置</string>
@@ -243,7 +254,7 @@ Defines native Android application resources.
     <string name="statistics_tunnels">隧道</string>
     <string name="statistics_chart_download">下载</string>
     <string name="statistics_chart_upload">上传</string>
-    <string name="statistics_chart_window">最近 2 分钟 · 1 秒采样</string>
+    <string name="statistics_chart_window">最近 1 分钟 · 15 秒平均值</string>
     <string name="statistics_now_format">当前：%1$s</string>
     <string name="statistics_now_unknown">当前：—</string>
     <string name="statistics_chart_peak_format">窗口内峰值：%1$s</string>
@@ -290,8 +301,8 @@ Defines native Android application resources.
     <string name="mail_enable">为本次会话启用邮件</string>
     <string name="mail_account">账号（不含 @mail.i2p）</string>
     <string name="mail_number">邮件编号（留空查看最新邮件）</string>
-    <string name="mail_to">收件人（不含 @mail.i2p）</string>
-    <string name="mail_subject">主题（最多 45 字节）</string>
+    <string name="mail_to">收件人</string>
+    <string name="mail_subject">主题（最多 512 个 UTF-8 字节）</string>
     <string name="mail_body">正文（最多 16 KiB）</string>
     <string name="mail_password">邮箱密码</string>
     <string name="mail_read">阅读邮件</string>
@@ -299,8 +310,6 @@ Defines native Android application resources.
     <string name="mail_save">保存文本附件</string>
     <string name="mail_attach">选择文本文件</string>
     <string name="mail_remove">移除附件</string>
-    <string name="mail_confirm">发送到 %1$s@mail.i2p？</string>
-    <string name="mail_confirm_file">向 %1$s@mail.i2p 发送邮件和所选文本附件？</string>
     <string name="mail_account_confirm">读取 %1$s@mail.i2p 的邮件？</string>
     <string name="mail_confirm_save">将附件写入所选的空文档？提供方可以读取其内容。</string>
     <string name="mail_confirm_attach">读取所选文件并作为 UTF-8 纯文本附件？上限 64 KiB。</string>
@@ -327,6 +336,24 @@ Defines native Android application resources.
     <string name="about_data_unavailable">不可用</string>
 
     <!-- Settings -->
+    <string name="pref_search">搜索设置</string>
+    <string name="pref_search_empty">未找到匹配的设置。请尝试搜索名称或类别。</string>
+    <string name="pref_category_appearance">外观</string>
+    <string name="pref_theme">主题</string>
+    <string name="pref_theme_system">跟随系统</string>
+    <string name="pref_theme_light">浅色</string>
+    <string name="pref_theme_dark">深色</string>
+    <string name="pref_dynamic">动态配色</string>
+    <string name="pref_dynamic_summary">使用设备的调色板。</string>
+    <string name="pref_dynamic_unavailable">此设备不支持动态配色。</string>
+    <string name="pref_dynamic_paused">请关闭高对比度以使用动态配色。</string>
+    <string name="pref_contrast">高对比度</string>
+    <string name="pref_contrast_summary">使用 openi2pd 调色板突出显示文字、控件和轮廓。</string>
+    <string name="pref_protect">阻止截屏</string>
+    <string name="pref_protect_summary">请求 Android 阻止对应用界面和对话框截屏。通知和其他应用不在保护范围内。邮件界面始终受到保护。</string>
+    <string name="pref_network_guidance">网络更改将在下次启动路由器时生效。请至少启用一个 IP 版本和一种传输协议。</string>
+    <string name="pref_client_guidance">本地访问请使用 127.0.0.1。其他地址可能会将服务暴露给网络中的其他设备。请重启路由器以应用更改。</string>
+    <string name="pref_save">保存</string>
     <string name="pref_category_general">常规</string>
     <string name="pref_category_language">语言</string>
     <string name="pref_language_title">界面语言</string>
@@ -388,7 +415,7 @@ Defines native Android application resources.
     <string name="pref_apply_restart">已保存。重启路由器后生效。</string>
     <string name="pref_apply_reload">已保存。重新加载隧道后生效。</string>
     <string name="pref_restart_required_title">需要重启</string>
-    <string name="pref_restart_required_message">此更改将在路由器重启后生效。现在重启吗？</string>
+    <string name="pref_restart_required_message">重启路由器会应用已保存的设置，并中断当前的 I2P 连接。现在重启吗？</string>
     <string name="pref_restart_now">立即重启</string>
     <string name="pref_later">稍后</string>
     <string name="pref_bandwidth_low">低</string>
@@ -480,8 +507,10 @@ Defines native Android application resources.
     <string name="torrent_transfer_summary">已完成：%1$s / %2$s B\n下载：%3$s B/s · 上传：%4$s B/s</string>
     <string name="torrent_dht_summary">节点：%1$s\n存储桶：%2$s\n种子任务：%3$s\n失败的对等节点：%4$s</string>
     <string name="torrent_refresh">刷新种子任务</string>
-    <string name="torrent_storage_selected">已选择存储位置。重新打开文档时将校验现有分片。</string>
-    <string name="torrent_storage_permission_required">需要持久的文档读写权限</string>
+    <string name="torrent_storage_pause">请暂停此种子任务，等待写入或校验完成后再更改文件夹。</string>
+    <string name="torrent_storage_selected">已选择文件夹。如果已获取种子元数据，请在恢复任务前执行强制重新校验。</string>
+    <string name="torrent_storage_permission_required">无法选择文件夹。请刷新列表并检查文件夹权限。如果已获取种子元数据，请在恢复任务前执行强制重新校验。</string>
+    <string name="torrent_storage_stale">选择已过期。请重新选择种子任务。</string>
     <string name="torrent_storage_detached">存储授权已释放。</string>
     <string name="torrent_storage_detach_failed">无法释放存储授权；下次选择时会重试。</string>
     <string name="torrent_storage_status_unavailable">存储桥接不可用</string>
@@ -506,7 +535,7 @@ Defines native Android application resources.
     <string name="torrent_creation_progress">正在创建种子：已计算哈希的字节数 %1$d</string>
     <string name="torrent_metadata_ready">元信息已就绪。请选择“导出生成的种子”。暂不支持从 SAF 来源做种。</string>
     <string name="torrent_payload_action">下载 / 为数据树做种</string>
-    <string name="torrent_payload_message">%1$s\n\n请选择现有的数据树或空的下载目录。将校验现有分片；访问失败后，使用中的句柄会被替换。</string>
+    <string name="torrent_payload_message">%1$s\n\n请选择已有文件所在的文件夹或空的下载文件夹。原有文件不会移动。强制重新校验会读取所选文件夹中的数据。</string>
     <string name="torrent_select_directory">选择目录</string>
     <string name="torrent_private_hint">私有种子任务（需要 Tracker；禁用 DHT/PEX）</string>
     <string name="torrent_piece_size_title">分片大小</string>
@@ -516,6 +545,7 @@ Defines native Android application resources.
     <string name="torrent_private_tracker_required">私有种子任务需要 I2P Tracker（最多 32 个）</string>
     <string name="torrent_start_all">启动全部种子任务</string>
     <string name="torrent_stop_all">停止全部种子任务</string>
+    <string name="torrent_reannounce">重新通告此种子任务</string>
     <string name="torrent_reannounce_all">重新通告全部种子任务</string>
     <string name="torrent_add_magnet">添加磁力链接</string>
     <string name="torrent_magnet_hint">磁力链接或 v1 信息哈希（40 个十六进制或 32 个 Base32 字符）</string>
@@ -622,6 +652,10 @@ Defines native Android application resources.
     <string name="torrent_share">分享磁力链接</string>
     <string name="torrent_remove">移除种子任务</string>
     <string name="torrent_remove_confirm">要从会话中移除此种子任务吗？已下载的文件将被保留。</string>
+    <string name="torrent_remove_all">移除全部种子任务</string>
+    <string name="torrent_remove_all_confirm">要移除「%1$s」中的全部种子任务（包括其他页面上的任务）吗？将保留已下载的文件。</string>
+    <string name="torrent_remove_all_files_confirm">要移除「%1$s」中的全部种子任务（包括其他页面上的任务）并永久删除已下载的文件吗？此操作无法撤销。</string>
+    <string name="torrent_removal_stale">传输列表已更改，未移除任何任务。请重新选择种子任务。</string>
     <string name="torrent_recheck">强制重新校验（暂停的种子任务）</string>
     <string name="torrent_meta">编辑种子元信息</string>
     <string name="torrent_meta_comment">元信息注释</string>
@@ -1101,4 +1135,20 @@ Defines native Android application resources.
     <string name="torrent_import_external_title">导入种子？</string>
     <string name="torrent_import_external_message">另一个应用打开了一个种子文档。请查看后将其导入所选种子会话。确认前不会读取任何文档。</string>
     <string name="torrent_import_external_confirm">导入种子</string>
+    <string name="torrent_storage_recheck">请检查文件夹访问权限，保持任务暂停并执行强制重新校验，然后再恢复任务。</string>
+    <string name="torrent_command_unknown">操作结果未知。请先刷新列表并检查文件，再决定是否重试。</string>
+    <string name="torrent_removal_unavailable">无法移除任务。请刷新列表并检查种子任务和存储状态。</string>
+    <string name="admin_unknown">结果未知。请先刷新状态，再决定是否重试。</string>
+    <string name="app_mail_routes">邮件隧道</string>
+    <string name="app_pop_route">接收邮件 (POP3)</string>
+    <string name="app_smtp_route">发送邮件 (SMTP)</string>
+    <string name="app_tunnel_save">保存隧道</string>
+    <string name="app_tunnel_remove">移除隧道</string>
+    <string name="app_tunnel_consent">保存此隧道并自动启动吗？它使用临时身份。此设备上的其他应用可能可以连接到本地端口。请检查并应用隧道重载，或重启路由器以启动隧道。</string>
+    <string name="app_tunnel_retire">移除已保存的配置并停止监听吗？这可能会中断当前连接。</string>
+    <string name="app_tunnel_reading">正在检查已保存的配置和本地端口…</string>
+    <string name="app_tunnel_live">匹配的本地隧道正在监听。远程服务是否可用尚不确定。</string>
+    <string name="app_tunnel_inactive">尚未确认匹配的监听端口。如果隧道已存在，请检查端口和重载状态。</string>
+    <string name="app_tunnel_custom">请在隧道管理中检查现有设置。此快捷操作不会更改自定义配置。</string>
+    <string name="app_tunnel_unavailable">请启动路由器，等待控制服务就绪后再次检查隧道。</string>
 </resources>

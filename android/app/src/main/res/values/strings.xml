@@ -104,8 +104,19 @@ Defines native Android application resources.
     <string name="autostart_enabled">Start at boot</string>
 
     <!-- Navigation and toolbar -->
-    <string name="nav_home">Dashboard</string>
-    <string name="nav_network">Connections</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_network">Network</string>
+    <string name="nav_more">More</string>
+    <string name="more_monitoring">Monitoring</string>
+    <string name="more_apps">I2P apps</string>
+    <string name="more_management">Management</string>
+    <string name="dashboard_traffic">Traffic · 15 s average</string>
+    <string name="dashboard_traffic_waiting">Traffic will appear when the router reports its first sample.</string>
+    <string name="dashboard_traffic_rates">Download (solid) %1$s · Upload (dashed) %2$s</string>
+    <string name="dashboard_services">Client services · %1$d of %2$d running</string>
+    <string name="dashboard_start">Start router</string>
+    <string name="dashboard_stop">Stop router</string>
+    <string name="dashboard_details">Router controls</string>
     <string name="nav_tunnels">Tunnels</string>
     <string name="nav_stats">Statistics</string>
     <string name="nav_settings">Settings</string>
@@ -249,7 +260,7 @@ Defines native Android application resources.
     <string name="statistics_tunnels">Tunnels</string>
     <string name="statistics_chart_download">Download</string>
     <string name="statistics_chart_upload">Upload</string>
-    <string name="statistics_chart_window">Last 2 minutes · 1 s samples</string>
+    <string name="statistics_chart_window">Last minute · 15 s averages</string>
     <string name="statistics_now_format">Now: %1$s</string>
     <string name="statistics_now_unknown">Now: —</string>
     <string name="statistics_chart_peak_format">Peak in window: %1$s</string>
@@ -297,8 +308,8 @@ Defines native Android application resources.
     <string name="mail_enable">Enable mail for this session</string>
     <string name="mail_account">Account without @mail.i2p</string>
     <string name="mail_number">Message number (empty for newest)</string>
-    <string name="mail_to">Recipient without @mail.i2p</string>
-    <string name="mail_subject">Subject (up to 45 bytes)</string>
+    <string name="mail_to">To</string>
+    <string name="mail_subject">Subject (up to 512 UTF-8 bytes)</string>
     <string name="mail_body">Message (up to 16 KiB)</string>
     <string name="mail_password">Mail password</string>
     <string name="mail_read">Read mail</string>
@@ -306,8 +317,6 @@ Defines native Android application resources.
     <string name="mail_save">Save text attachment</string>
     <string name="mail_attach">Select text file</string>
     <string name="mail_remove">Remove attachment</string>
-    <string name="mail_confirm">Send to %1$s@mail.i2p?</string>
-    <string name="mail_confirm_file">Send to %1$s@mail.i2p with the selected text attachment?</string>
     <string name="mail_account_confirm">Read mail for %1$s@mail.i2p?</string>
     <string name="mail_confirm_save">Write this attachment to the selected empty document? The provider can read it.</string>
     <string name="mail_confirm_attach">Read the selected file and attach it as plain UTF-8 text? Limit 64 KiB.</string>
@@ -336,6 +345,24 @@ Defines native Android application resources.
     <string name="license_url" translatable="false">https://github.com/daviduhden/openi2pd/blob/main/LICENSE</string>
 
     <!-- Settings -->
+    <string name="pref_search">Search settings</string>
+    <string name="pref_search_empty">No settings match. Try a name or category.</string>
+    <string name="pref_category_appearance">Appearance</string>
+    <string name="pref_theme">Theme</string>
+    <string name="pref_theme_system">Follow system</string>
+    <string name="pref_theme_light">Light</string>
+    <string name="pref_theme_dark">Dark</string>
+    <string name="pref_dynamic">Dynamic colors</string>
+    <string name="pref_dynamic_summary">Use the device color palette.</string>
+    <string name="pref_dynamic_unavailable">Dynamic colors are unavailable on this device.</string>
+    <string name="pref_dynamic_paused">Turn off high contrast to use dynamic colors.</string>
+    <string name="pref_contrast">High contrast</string>
+    <string name="pref_contrast_summary">Use stronger text, controls and outlines in the openi2pd palette.</string>
+    <string name="pref_protect">Block screenshots</string>
+    <string name="pref_protect_summary">Ask Android to block captures of app screens and dialogs. Notifications and other apps are outside this protection. Mail stays protected.</string>
+    <string name="pref_network_guidance">Network changes take effect the next time the router starts. Keep at least one IP version and one transport enabled.</string>
+    <string name="pref_client_guidance">Use 127.0.0.1 for local access. Other addresses may expose a service to your network. Restart the router to apply changes.</string>
+    <string name="pref_save">Save</string>
     <string name="pref_category_general">General</string>
     <string name="pref_category_language">Language</string>
     <string name="pref_language_title">Interface language</string>
@@ -397,7 +424,7 @@ Defines native Android application resources.
     <string name="pref_apply_restart">Saved. Restart the router to apply.</string>
     <string name="pref_apply_reload">Saved. Reload tunnels to apply.</string>
     <string name="pref_restart_required_title">Restart required</string>
-    <string name="pref_restart_required_message">This change takes effect after the router restarts. Restart now?</string>
+    <string name="pref_restart_required_message">Restarting the router applies the saved settings and interrupts existing I2P connections. Restart now?</string>
     <string name="pref_restart_now">Restart now</string>
     <string name="pref_later">Later</string>
     <string name="pref_bandwidth_low">Low</string>
@@ -489,8 +516,10 @@ Defines native Android application resources.
     <string name="torrent_transfer_summary">Completed: %1$s / %2$s B\nDownload: %3$s B/s · Upload: %4$s B/s</string>
     <string name="torrent_dht_summary">Nodes: %1$s\nBuckets: %2$s\nTorrents: %3$s\nFailed peers: %4$s</string>
     <string name="torrent_refresh">Refresh torrents</string>
-    <string name="torrent_storage_selected">Storage selected. Existing pieces will be verified as documents are reopened.</string>
-    <string name="torrent_storage_permission_required">Persistent read/write document permission is required</string>
+    <string name="torrent_storage_pause">Pause this torrent and wait for pending writes or verification to finish before changing its folder.</string>
+    <string name="torrent_storage_selected">Folder selected. If the torrent has metadata, run Force recheck before resuming.</string>
+    <string name="torrent_storage_permission_required">Could not select the folder. Refresh the list and check the folder permissions. If the torrent has metadata, run Force recheck before resuming.</string>
+    <string name="torrent_storage_stale">The selection expired. Select the torrent again.</string>
     <string name="torrent_storage_detached">Storage grant released.</string>
     <string name="torrent_storage_detach_failed">The storage grant could not be released; the next selection will retry.</string>
     <string name="torrent_storage_status_unavailable">Storage bridge unavailable</string>
@@ -516,7 +545,7 @@ Defines native Android application resources.
     <string name="torrent_creation_progress">Creating torrent: bytes hashed %1$d</string>
     <string name="torrent_metadata_ready">Metadata ready. Choose Export generated torrent. SAF source seeding is not available.</string>
     <string name="torrent_payload_action">Download / seed document tree</string>
-    <string name="torrent_payload_message">%1$s\n\nSelect an existing payload tree or an empty download directory. Existing pieces will be verified; running handles are replaced after a failed access.</string>
+    <string name="torrent_payload_message">%1$s\n\nSelect a folder with existing files or an empty download folder. Previous files stay in place. Force recheck reads the selected folder.</string>
     <string name="torrent_select_directory">Select directory</string>
     <string name="torrent_private_hint">Private torrent (requires tracker; disables DHT/PEX)</string>
     <string name="torrent_piece_size_title">Piece size</string>
@@ -526,6 +555,7 @@ Defines native Android application resources.
     <string name="torrent_private_tracker_required">Private torrents require an I2P tracker (maximum 32)</string>
     <string name="torrent_start_all">Start all torrents</string>
     <string name="torrent_stop_all">Stop all torrents</string>
+    <string name="torrent_reannounce">Reannounce this torrent</string>
     <string name="torrent_reannounce_all">Reannounce all torrents</string>
     <string name="torrent_add_magnet">Add magnet</string>
     <string name="torrent_magnet_hint">Magnet URI or v1 infohash (40 hex or 32 Base32)</string>
@@ -633,6 +663,10 @@ Defines native Android application resources.
     <string name="torrent_share">Share magnet link</string>
     <string name="torrent_remove">Remove torrent</string>
     <string name="torrent_remove_confirm">Remove this torrent from the session? Downloaded files will be kept.</string>
+    <string name="torrent_remove_all">Remove all torrents</string>
+    <string name="torrent_remove_all_confirm">Remove every torrent in “%1$s”, including other pages? Downloaded files will be kept.</string>
+    <string name="torrent_remove_all_files_confirm">Remove every torrent in “%1$s”, including other pages, and permanently delete their downloaded files? This cannot be undone.</string>
+    <string name="torrent_removal_stale">The transfer list changed. Nothing was removed. Select the torrents again.</string>
     <string name="torrent_recheck">Force recheck (paused torrent)</string>
     <string name="torrent_meta">Edit torrent metadata</string>
     <string name="torrent_meta_comment">Metainfo comment</string>
@@ -1118,4 +1152,20 @@ Defines native Android application resources.
     <string name="torrent_import_external_title">Import torrent?</string>
     <string name="torrent_import_external_message">Another app opened a torrent document. Import it into the selected torrent session after you review it. No document is read before you confirm.</string>
     <string name="torrent_import_external_confirm">Import torrent</string>
+    <string name="torrent_storage_recheck">Check folder access and run Force recheck while paused before resuming.</string>
+    <string name="torrent_command_unknown">The result is unknown. Refresh the list and check the files before retrying.</string>
+    <string name="torrent_removal_unavailable">Removal is unavailable. Refresh the list and check the transfer and its storage.</string>
+    <string name="admin_unknown">Result unknown. Refresh the status before trying again.</string>
+    <string name="app_mail_routes">Mail tunnels</string>
+    <string name="app_pop_route">Read mail (POP3)</string>
+    <string name="app_smtp_route">Send mail (SMTP)</string>
+    <string name="app_tunnel_save">Save tunnel</string>
+    <string name="app_tunnel_remove">Remove tunnel</string>
+    <string name="app_tunnel_consent">Save this tunnel for automatic startup? It uses a temporary identity. Other apps on this device may be able to connect to the local port. Review and apply a tunnel reload or restart the router to start it.</string>
+    <string name="app_tunnel_retire">Remove this saved profile and stop its listener? This can interrupt an active connection.</string>
+    <string name="app_tunnel_reading">Checking the saved profile and local port…</string>
+    <string name="app_tunnel_live">A matching local tunnel is listening. Remote availability is unknown.</string>
+    <string name="app_tunnel_inactive">No matching listener confirmed. For an existing tunnel, check the port and reload status.</string>
+    <string name="app_tunnel_custom">Review existing settings in tunnel management. This shortcut leaves custom configurations unchanged.</string>
+    <string name="app_tunnel_unavailable">Start the router and wait for the control service, then check the tunnel again.</string>
 </resources>

@@ -27,6 +27,7 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
+import androidx.lifecycle.ViewModel;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -34,7 +35,6 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.progressindicator.LinearProgressIndicator;
 import com.google.android.material.textfield.TextInputEditText;
 
@@ -56,23 +56,20 @@ import java.util.Locale;
  * <p>Bounds: at most {@value #MAX_VISIBLE_LOGS} entries are retained
  * from a published batch and the same cap is applied again after
  * filtering, so both the model list and the adapter input stay bounded
- * no matter how large the published batch was. Clearing is the only
- * mutating action; it needs a bound service because the retained list
- * belongs to the service, and the button stays disabled otherwise.</p>
+ * no matter how large the published batch was. Clearing retained
+ * logs and changing timed diagnostics require a bound service.</p>
  *
  * <p>View updates and callbacks run on the main thread; only the
- * adapter's own diff is computed off it. Search text and the selected
- * filter id are the only saved state, so a recreated view restores the
- * filter without replaying any log content.</p>
+ * adapter's own diff is computed off it. Only the filter ID is saved.
+ * The bounded query stays in memory across configuration changes.</p>
  */
 public class LogsFragment extends Fragment {
-    private static final String STATE_QUERY = "log_query";
     private static final String STATE_FILTER = "log_filter";
     private static final int MAX_VISIBLE_LOGS = 1000;
     private static final long SEARCH_DEBOUNCE_MS = 250L;
 
     private RouterViewModel viewModel;
-    private androidx.appcompat.app.AlertDialog windows;
+    private UiTransientDialogs dialogs;
     private LogAdapter adapter;
     private RecyclerView logsList;
     private TextInputEditText search;
@@ -94,7 +91,12 @@ public class LogsFragment extends Fragment {
         return filterId == R.id.filter_events ? events : allLogs;
     }
     private final Runnable applySearchFilter = () -> applyFilters(false);
-    private String query = "";
+    /** A search may contain private log data. Never copy it to a Bundle. */
+    public static final class Search extends ViewModel {
+        private String query = "";
+    }
+
+    private Search filter;
     private int filterId = R.id.filter_all;
     private LogLevel levelFilter = LogLevel.ALL;
     private boolean serviceConnected;
@@ -110,6 +112,8 @@ public class LogsFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         viewModel = new ViewModelProvider(requireActivity()).get(RouterViewModel.class);
+        filter = new ViewModelProvider(this).get(Search.class);
+        dialogs = new UiTransientDialogs(this, viewModel);
 
         logsList = view.findViewById(R.id.logs_list);
         search = view.findViewById(R.id.logs_search);
@@ -118,11 +122,17 @@ public class LogsFragment extends Fragment {
         summary = view.findViewById(R.id.logs_summary);
         progress = view.findViewById(R.id.logs_progress);
         clearLogs = view.findViewById(R.id.button_clear_logs);
-        view.findViewById(R.id.timed_logs).setOnClickListener(button -> showWindows(view, button));
+        if (android.os.Build.VERSION.SDK_INT >= 30)
+            view.setImportantForContentCapture(
+                    View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+        dialogs.bind(view.findViewById(R.id.timed_logs));
+        view.findViewById(R.id.timed_logs).setOnClickListener(button -> {
+            if (getView() == view && button.isEnabled())
+                showWindows(button, dialogs.token());
+        });
         searchHandler = new Handler(Looper.getMainLooper());
 
         if (savedInstanceState != null) {
-            query = savedInstanceState.getString(STATE_QUERY, "");
             filterId = savedInstanceState.getInt(STATE_FILTER, R.id.filter_all);
         }
 
@@ -133,10 +143,8 @@ public class LogsFragment extends Fragment {
         logsList.setItemAnimator(null);
         logsList.setAdapter(adapter);
 
-        search.setText(query);
-        if (query != null) {
-            search.setSelection(query.length());
-        }
+        search.setText(filter.query);
+        search.setSelection(search.length());
         search.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence text, int start, int count, int after) {
@@ -150,7 +158,9 @@ public class LogsFragment extends Fragment {
 
             @Override
             public void afterTextChanged(Editable editable) {
-                query = editable == null ? "" : editable.toString().trim();
+                if (getView() != view)
+                    return;
+                filter.query = editable == null ? "" : editable.toString();
                 if (searchHandler != null) {
                     searchHandler.removeCallbacks(applySearchFilter);
                     searchHandler.postDelayed(applySearchFilter, SEARCH_DEBOUNCE_MS);
@@ -158,12 +168,13 @@ public class LogsFragment extends Fragment {
             }
         });
 
-        Chip selected = view.findViewById(filterId);
-        if (selected != null) {
-            selected.setChecked(true);
-        }
+        if (!(filterGroup.findViewById(filterId) instanceof Chip))
+            filterId = R.id.filter_all;
+        filterGroup.check(filterId);
         levelFilter = levelForFilter(filterId);
         filterGroup.setOnCheckedStateChangeListener((group, checkedIds) -> {
+            if (getView() != view)
+                return;
             if (checkedIds.isEmpty()) {
                 filterId = R.id.filter_all;
             } else {
@@ -177,6 +188,8 @@ public class LogsFragment extends Fragment {
         });
 
         clearLogs.setOnClickListener(ignored -> {
+            if (getView() != view || !isResumed() || isStateSaved() || !clearLogs.isEnabled())
+                return;
             if (filterId == R.id.filter_events) {
                 if (!events.isEmpty())
                     eventFloor = events.get(events.size() - 1).sequence();
@@ -185,18 +198,15 @@ public class LogsFragment extends Fragment {
                 applyFilters(false);
                 return;
             }
-            new MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.confirm_clear_logs_title)
-                    .setMessage(R.string.confirm_clear_logs_message)
-                    .setNegativeButton(R.string.action_cancel, null)
-                    .setPositiveButton(R.string.action_clear_logs,
-                            (dialog, which) -> {
-                                viewModel.clearLogs();
-                                Toast.makeText(requireContext(), R.string.logs_cleared,
-                                             Toast.LENGTH_SHORT)
-                                        .show();
-                            })
-                    .show();
+            if (getActivity() instanceof MainActivity main)
+                main.confirm(R.string.confirm_clear_logs_title, R.string.confirm_clear_logs_message,
+                        R.string.action_clear_logs, () -> getView() == view && isResumed()
+                                && serviceConnected && filterId != R.id.filter_events
+                                && !allLogs.isEmpty(),
+                        () -> {
+                            viewModel.clearLogs();
+                            Toast.makeText(main, R.string.logs_cleared, Toast.LENGTH_SHORT).show();
+                        });
         });
 
         viewModel.getSnapshot().observe(getViewLifecycleOwner(), snapshot -> {
@@ -269,7 +279,7 @@ public class LogsFragment extends Fragment {
         }
         boolean wasAtBottom = isAtBottom();
         List<LogEntry> filtered = new ArrayList<>();
-        String normalizedQuery = query.toLowerCase(Locale.ROOT);
+        String normalizedQuery = filter.query.trim().toLowerCase(Locale.ROOT);
         if (filterId == R.id.filter_events && normalizedQuery.contains("@")) {
             filtered.addAll(RouterStatusParser.parseEvents(eventData, eventFloor, normalizedQuery));
         } else
@@ -284,8 +294,9 @@ public class LogsFragment extends Fragment {
         List<LogEntry> visible =
                 start == 0 ? filtered : new ArrayList<>(filtered.subList(start, filtered.size()));
 
-        adapter.submitList(visible, () -> {
-            if (!isAdded() || getView() == null) {
+        var target = adapter;
+        target.submitList(visible, () -> {
+            if (!isAdded() || getView() == null || adapter != target) {
                 return;
             }
             if (scrollToNewest && wasAtBottom && !visible.isEmpty()) {
@@ -344,12 +355,15 @@ public class LogsFragment extends Fragment {
             }
         }
         if (logsList != null) {
+            logsList.setVisibility(empty ? View.GONE : View.VISIBLE);
             logsList.setImportantForAccessibility(empty
                             ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                             : View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         }
         if (progress != null) {
-            progress.setVisibility(empty && !serviceConnected ? View.VISIBLE : View.GONE);
+            boolean animate =
+                    empty && !serviceConnected && UiAppearance.motionEnabled(requireContext());
+            progress.setVisibility(animate ? View.VISIBLE : View.GONE);
         }
     }
 
@@ -381,12 +395,12 @@ public class LogsFragment extends Fragment {
         }
     }
 
-    private void showWindows(View owner, View button) {
-        button.setEnabled(false);
+    private void showWindows(View button, UiDialogEpoch.Token token) {
+        if (!dialogs.begin(token, button))
+            return;
         viewModel.addressReview("LOG-WINDOWS", reply -> {
-            if (!isAdded() || getView() != owner)
+            if (!dialogs.finish(token, button))
                 return;
-            button.setEnabled(true);
             String[] names = {
                     "NTCP2", "SSU2", "netDb", "Tunnel", "I2PSnark", "SAM", "I2CP", "Streaming"};
             String[] lines = reply == null ? new String[0] : reply.split("\n");
@@ -397,67 +411,73 @@ public class LogsFragment extends Fragment {
                     return;
                 names[i] += "   " + lines[i].substring(9);
             }
-            windows =
-                    new MaterialAlertDialogBuilder(requireContext())
-                            .setTitle(R.string.log_window_detail)
-                            .setItems(names,
-                                    (source, which) -> {
-                                        if (source != windows || getView() != owner)
-                                            return;
-                                        String[] levels = {"3 warn · 300 s", "4 info · 300 s",
-                                                "5 debug · 300 s",
-                                                getString(R.string.log_window_reset)};
-                                        windows =
-                                                new MaterialAlertDialogBuilder(requireContext())
-                                                        .setTitle(names[which])
-                                                        .setItems(levels,
-                                                                (dialog, choice) -> {
-                                                                    if (dialog != windows
-                                                                            || getView() != owner)
-                                                                        return;
-                                                                    windows = null;
-                                                                    button.setEnabled(false);
-                                                                    String suffix = choice == 3
-                                                                            ? "3 0"
-                                                                            : (choice + 3) + " 300";
-                                                                    viewModel.addressReview(
-                                                                            "ADMIN LOG-WINDOW "
-                                                                                    + which + " "
-                                                                                    + suffix,
-                                                                            result -> {
-                                                                                if (!isAdded()
-                                                                                        || getView()
-                                                                                                != owner)
-                                                                                    return;
-                                                                                showWindows(owner,
-                                                                                        button);
-                                                                            });
-                                                                })
-                                                        .setNegativeButton(
-                                                                R.string.action_cancel, null)
-                                                        .show();
-                                    })
-                            .setNegativeButton(R.string.action_cancel, null)
-                            .show();
+            var chooser = UiFactory.dialog(requireContext())
+                                  .setTitle(R.string.log_window_detail)
+                                  .setItems(names, (source, which) -> {
+                                      if (dialogs.owns(token, source))
+                                          chooseLevel(button, token, names[which], which);
+                                  })
+                                  .setNegativeButton(R.string.action_cancel, null)
+                                  .create();
+            dialogs.show(token, chooser);
         });
+    }
+
+    private void chooseLevel(View button, UiDialogEpoch.Token token, String title, int index) {
+        String[] levels = {
+                getString(R.string.log_window_level, 3, getString(R.string.pref_loglevel_warn), 300),
+                getString(R.string.log_window_level, 4, getString(R.string.pref_loglevel_info), 300),
+                getString(R.string.log_window_level, 5, getString(R.string.pref_loglevel_debug), 300),
+                getString(R.string.log_window_reset)};
+        var chooser = UiFactory.dialog(requireContext())
+                              .setTitle(title)
+                              .setNegativeButton(R.string.action_cancel, null)
+                              .setItems(levels, (source, choice) -> {
+                                  if (!dialogs.owns(token, source) || !dialogs.begin(token, button))
+                                      return;
+                                  source.dismiss();
+                                  String suffix = choice == 3 ? "3 0" : (choice + 3) + " 300";
+                                  String command = "ADMIN LOG-WINDOW " + index + " " + suffix;
+                                  viewModel.addressReview(command, result -> {
+                                      if (!dialogs.finish(token, button))
+                                          return;
+                                      var reply = AdminReply.read(command, result);
+                                      if (reply != AdminReply.OK)
+                                          android.widget.Toast.makeText(requireContext(),
+                                                  UiText.adminNotice(reply, R.string.state_unknown,
+                                                          R.string.operation_failed),
+                                                  android.widget.Toast.LENGTH_LONG).show();
+                                      showWindows(button, token);
+                                  });
+                              })
+                              .create();
+        dialogs.show(token, chooser);
     }
 
     @Override
     public void onDestroyView() {
-        var old = windows;
-        windows = null;
-        if (old != null)
-            old.dismiss();
         if (searchHandler != null) {
             searchHandler.removeCallbacksAndMessages(null);
             searchHandler = null;
         }
+        logsList.setAdapter(null);
+        adapter = null;
+        logsList = null;
+        search = null;
+        filterGroup = null;
+        emptyText = summary = null;
+        progress = null;
+        clearLogs = null;
+        allLogs.clear();
+        events.clear();
+        eventData = "";
+        serviceConnected = false;
+        viewModel = null;
         super.onDestroyView();
     }
 
     @Override
     public void onSaveInstanceState(@NonNull Bundle outState) {
-        outState.putString(STATE_QUERY, query);
         outState.putInt(STATE_FILTER, filterId);
         super.onSaveInstanceState(outState);
     }

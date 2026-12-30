@@ -17,32 +17,44 @@
 package dev.uhden.i2pd.router;
 
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
-import android.provider.Settings;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.LayoutInflater;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.os.LocaleListCompat;
+import androidx.lifecycle.ViewModel;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.preference.EditTextPreference;
-import androidx.preference.Preference;
 import androidx.preference.ListPreference;
+import androidx.preference.Preference;
 import androidx.preference.PreferenceFragmentCompat;
+import androidx.preference.PreferenceGroup;
 import androidx.preference.SwitchPreferenceCompat;
 
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.color.DynamicColors;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
 
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -50,30 +62,53 @@ import java.util.concurrent.Executors;
 /**
  * Grouped, validated settings backed by {@link RouterConfigStore}.
  *
- * <p>Only configuration keys are shown. Key files, passwords and other
+ * <p>Only safe configuration keys are shown. Key files, passwords and other
  * secret material are intentionally not exposed. Changes report whether
  * they are hot, require a restart, or require a tunnel reload.</p>
  *
  * <p>The configuration file is read and written on one background
- * executor. Preferences are only updated back on the main thread, so
- * opening or editing settings never performs file I/O on the UI
- * thread.</p>
+ * executor. Only the main thread updates the preferences. Appearance and
+ * language are separate local choices that never touch that file.</p>
  */
 public class SettingsFragment extends PreferenceFragmentCompat {
+    // PreferenceFragmentCompat saves even nonpersistent EditTextPreference
+    // values in this child bundle. Router settings must come from the store.
+    private static final String PREFERENCE_HIERARCHY = "android:preferences";
+
     private static final ExecutorService CONFIG_IO = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "i2pd-settings-io");
         thread.setDaemon(true);
         return thread;
     });
 
-    private enum Kind { TEXT, ADDRESS, PORT, POSITIVE_INTEGER }
+    private enum Kind { TEXT, ADDRESS, ROUTER_PORT, PORT, POSITIVE_INTEGER }
+
+    /**
+     * Fragment-scoped, bounded state across configuration changes. Never
+     * persist searches, drafts, dialog authority or restart consent.
+     */
+    public static final class Draft extends ViewModel {
+        private String query = "";
+        private String key;
+        private String text;
+        private int cursor;
+
+        private void close() {
+            key = null;
+            text = null;
+            cursor = 0;
+        }
+    }
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private RouterViewModel viewModel;
     private RouterConfigStore store;
     private Map<String, String> configValues = Collections.emptyMap();
-    private boolean restartDialogShown;
+    private Draft draft;
+    private AlertDialog editor;
+    private TextInputEditText field;
+    private final Map<String, Kind> editKinds = new HashMap<>();
     private boolean viewDestroyed;
     private final UiDialogEpoch dialogs = new UiDialogEpoch();
     /*
@@ -83,27 +118,97 @@ public class SettingsFragment extends PreferenceFragmentCompat {
      * {@link #onDestroyView()} cannot touch a detached view.
      */
     private int loadGeneration;
+    private int autostartGeneration;
 
     @Override
     public void onCreatePreferences(@Nullable Bundle savedInstanceState, @Nullable String rootKey) {
         setPreferencesFromResource(R.xml.preferences_root, rootKey);
+        var screen = getPreferenceScreen();
+        for (int i = 0; i < screen.getPreferenceCount(); i++) {
+            var group = (PreferenceGroup) screen.getPreference(i);
+            group.setSingleLineTitle(false);
+            for (int j = 0; j < group.getPreferenceCount(); j++) {
+                var row = group.getPreference(j);
+                row.setSingleLineTitle(false);
+                if (row instanceof SwitchPreferenceCompat)
+                    row.setWidgetLayoutResource(R.layout.settings_switch);
+            }
+        }
+    }
+
+    @Override
+    @NonNull
+    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
+            @Nullable Bundle savedInstanceState) {
+        var root = inflater.inflate(R.layout.fragment_settings, container, false);
+        ViewGroup host = root.findViewById(R.id.settings_list);
+        host.addView(super.onCreateView(inflater, host, savedInstanceState));
+        return root;
     }
 
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
-        super.onViewCreated(view, savedInstanceState);
+        // Ignore a hierarchy saved by an older version as well. Leave other
+        // Fragment state and the caller's Bundle intact.
+        Bundle state = savedInstanceState;
+        if (state != null && state.containsKey(PREFERENCE_HIERARCHY)) {
+            state = new Bundle(state);
+            state.remove(PREFERENCE_HIERARCHY);
+        }
+        super.onViewCreated(view, state);
+        if (!UiAppearance.motionEnabled(requireContext()))
+            getListView().setItemAnimator(null);
         dialogs.openView();
         viewModel = new ViewModelProvider(requireActivity()).get(RouterViewModel.class);
+        draft = new ViewModelProvider(this).get(Draft.class);
         viewDestroyed = false;
+        bindSearch(view);
+        bindAppearance();
+        bindLanguagePreference();
+        enableConfigRows(false);
+        // Autostart is an app-private marker, not RouterConfigStore state.
+        // Keep it usable before the asynchronous configuration load and if
+        // that load fails.
+        bindAutostart(AutoStartController.isEnabled(requireContext()));
         loadPreferences();
     }
 
     @Override
+    public void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.remove(PREFERENCE_HIERARCHY);
+    }
+
+    // Keep only draft text and cursor across a foreground change. A
+    // replacement editor must obtain its own submission authority.
+    private void closeEditor() {
+        if (editor != null && !editor.isShowing()) {
+            draft.close();
+        } else if (field != null && editor != null) {
+            draft.text = String.valueOf(field.getText());
+            draft.cursor = field.getSelectionEnd();
+        }
+        editor = null;
+        field = null;
+        dialogs.dismissDialogs();
+    }
+
+    @Override
+    public void onStop() {
+        closeEditor();
+        super.onStop();
+    }
+
+    @Override
     public void onDestroyView() {
+        closeEditor();
         dialogs.retireView();
         viewDestroyed = true;
         loadGeneration++;
-        restartDialogShown = false;
+        autostartGeneration++;
+        store = null;
+        editKinds.clear();
+        configValues = Collections.emptyMap();
         mainHandler.removeCallbacksAndMessages(null);
         super.onDestroyView();
     }
@@ -113,6 +218,224 @@ public class SettingsFragment extends PreferenceFragmentCompat {
         super.onResume();
         refreshAutostart();
         bindNotificationSettings();
+        restoreEditor();
+    }
+
+    private void bindAppearance() {
+        var choices = UiAppearance.read(requireContext());
+        ListPreference theme = findPreference(UiAppearance.THEME);
+        theme.setValue(choices.theme().key);
+        theme.setSummaryProvider(ListPreference.SimpleSummaryProvider.getInstance());
+        theme.setOnPreferenceChangeListener((row, value) -> isResumed() && !isStateSaved()
+                && getActivity() instanceof MainActivity activity
+                && UiAppearance.changeTheme(activity, value));
+
+        var dynamic = appearanceSwitch(UiAppearance.DYNAMIC, choices.dynamic());
+        boolean available = DynamicColors.isDynamicColorAvailable();
+        dynamic.setEnabled(available && !choices.contrast());
+        dynamic.setSummary(!available ? R.string.pref_dynamic_unavailable
+                                      : choices.contrast() ? R.string.pref_dynamic_paused
+                                                           : R.string.pref_dynamic_summary);
+        appearanceSwitch(UiAppearance.CONTRAST, choices.contrast());
+        appearanceSwitch(UiAppearance.REDUCE_MOTION, choices.reduceMotion());
+        appearanceSwitch(UiAppearance.PROTECT, choices.protect());
+    }
+
+    private SwitchPreferenceCompat appearanceSwitch(String key, boolean checked) {
+        SwitchPreferenceCompat preference = findPreference(key);
+        preference.setChecked(checked);
+        preference.setOnPreferenceChangeListener((row, value) -> isResumed() && !isStateSaved()
+                && getActivity() instanceof MainActivity activity
+                && UiAppearance.changeSwitch(activity, key, value));
+        return preference;
+    }
+
+    // The configuration executor may still be reading the file. Local
+    // controls remain available while those rows have no backing store.
+    private void enableConfigRows(boolean enabled) {
+        var screen = getPreferenceScreen();
+        for (int i = 0; i < screen.getPreferenceCount(); i++) {
+            var group = (PreferenceGroup) screen.getPreference(i);
+            for (int j = 0; j < group.getPreferenceCount(); j++) {
+                var row = group.getPreference(j);
+                if (row.isSelectable() && !"notificationSettings".equals(row.getKey())
+                        && !"autostartEnabled".equals(row.getKey())
+                        && !"uiLanguagePreference".equals(row.getKey())
+                        && !row.getKey().startsWith("ui_"))
+                    row.setEnabled(enabled);
+            }
+        }
+    }
+
+    private void bindSearch(View root) {
+        TextInputEditText search = root.findViewById(R.id.settings_search);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+            root.setImportantForContentCapture(
+                    View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+        search.setText(draft.query);
+        search.setSelection(draft.query.length());
+        var token = dialogs.token();
+        filter(root, draft.query);
+        search.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence value, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence value, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable value) {
+                if (!dialogs.isCurrent(token))
+                    return;
+                draft.query = value.toString();
+                filter(root, draft.query);
+                getListView().scrollToPosition(0);
+            }
+        });
+    }
+
+    // Only localized names participate in search. Values, draft text and
+    // dynamic summaries can contain private addresses or service names.
+    private void filter(View root, String query) {
+        var screen = getPreferenceScreen();
+        String term = query.trim().toLowerCase(Locale.ROOT);
+        boolean any = false;
+        for (int i = 0; i < screen.getPreferenceCount(); i++) {
+            var group = (PreferenceGroup) screen.getPreference(i);
+            boolean category = matches(group.getTitle(), term);
+            boolean visible = false;
+            for (int j = 0; j < group.getPreferenceCount(); j++) {
+                var row = group.getPreference(j);
+                boolean match = category || matches(row.getTitle(), term);
+                row.setVisible(!row.isSelectable() || match);
+                visible |= match;
+            }
+            group.setVisible(visible);
+            any |= visible;
+        }
+        root.findViewById(R.id.settings_empty).setVisibility(any ? View.GONE : View.VISIBLE);
+    }
+
+    private static boolean matches(CharSequence title, String term) {
+        return title != null && title.toString().toLowerCase(Locale.ROOT).contains(term);
+    }
+
+    /**
+     * Build Material editors for both preference types. Only a new,
+     * visible dialog can submit a restored draft. A saved search or an
+     * asynchronous read never authorizes a configuration change.
+     */
+    @Override
+    public void onDisplayPreferenceDialog(@NonNull Preference preference) {
+        var token = dialogs.token();
+        if (!dialogs.maySubmit(token, isResumed() && !isStateSaved() && preference.isEnabled(),
+                    editor != null)
+                || findPreference(preference.getKey()) != preference)
+            return;
+        if (preference instanceof ListPreference list) {
+            var values = list.getEntryValues();
+            var dialog = UiFactory.dialog(requireContext())
+                                 .setTitle(list.getTitle())
+                                 .setSingleChoiceItems(list.getEntries(),
+                                         list.findIndexOfValue(list.getValue()), (source, index) -> {
+                                             if (!mayEdit(token, source) || index < 0
+                                                     || index >= values.length)
+                                                 return;
+                                             String value = values[index].toString();
+                                             if (!value.equals(list.getValue())
+                                                     && list.callChangeListener(value))
+                                                 list.setValue(value);
+                                             draft.close();
+                                             source.dismiss();
+                                         })
+                                 .setNegativeButton(R.string.action_cancel, null)
+                                 .create();
+            openEditor(token, list, dialog, null);
+        } else if (preference instanceof EditTextPreference edit) {
+            Kind kind = editKinds.get(edit.getKey());
+            if (kind != null)
+                editText(token, edit, kind);
+        }
+    }
+
+    private void restoreEditor() {
+        if (editor != null || draft.key == null || !isResumed())
+            return;
+        Preference row = findPreference(draft.key);
+        if (row != null && row.isEnabled())
+            onDisplayPreferenceDialog(row);
+    }
+
+    private boolean mayEdit(UiDialogEpoch.Token token, DialogInterface source) {
+        return dialogs.maySubmit(token, isResumed() && !isStateSaved(), false)
+                && editor != null && editor == source && editor.isShowing();
+    }
+
+    private boolean openEditor(UiDialogEpoch.Token token, Preference preference, AlertDialog dialog,
+            @Nullable TextInputEditText input) {
+        var registration = dialogs.replace(token, dialog::dismiss);
+        if (registration == null)
+            return false;
+        draft.key = preference.getKey();
+        editor = dialog;
+        field = input;
+        dialog.setOnDismissListener(ignored -> {
+            dialogs.dismissed(registration);
+            if (dialogs.isCurrent(token) && dialog == editor) {
+                editor = null;
+                field = null;
+                draft.close();
+            }
+        });
+        dialog.show();
+        return true;
+    }
+
+    private void editText(UiDialogEpoch.Token token, EditTextPreference preference, Kind kind) {
+        var column = UiFactory.scrollingColumn(requireContext());
+        var box = new TextInputLayout(requireContext());
+        box.setHint(preference.getTitle());
+        switch (kind) {
+        case ROUTER_PORT -> box.setHelperText(getString(R.string.pref_port_summary));
+        case ADDRESS, PORT -> box.setHelperText(getString(R.string.pref_client_guidance));
+        case TEXT -> box.setHelperText(getString(R.string.pref_upnp_name_summary));
+        case POSITIVE_INTEGER -> box.setHelperText(getString(R.string.pref_transit_limit_summary));
+        }
+        var input = UiFactory.technicalField(
+                box, 512, kind == Kind.POSITIVE_INTEGER || kind == Kind.PORT);
+        input.setId(android.R.id.edit);
+        boolean restored = preference.getKey().equals(draft.key) && draft.text != null;
+        input.setText(restored ? draft.text : preference.getText());
+        input.setSelection(restored ? Math.max(0, Math.min(draft.cursor, input.length()))
+                                    : input.length());
+        box.addView(input);
+        column.content().addView(box);
+        var dialog = UiFactory.dialog(requireContext())
+                             .setView(column.scroll())
+                             .setNegativeButton(R.string.action_cancel, null)
+                             .setPositiveButton(R.string.pref_save, null)
+                             .create();
+        if (!openEditor(token, preference, dialog, input))
+            return;
+        input.requestFocus();
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener(button -> {
+            if (!mayEdit(token, dialog) || !preference.isEnabled())
+                return;
+            String value = UiFactory.trimmed(String.valueOf(input.getText()), 512);
+            if (!isValid(value, kind)) {
+                input.setError(getString(validationMessage(kind)));
+                return;
+            }
+            if (!value.equals(preference.getText())) {
+                if (!preference.callChangeListener(value))
+                    return;
+                preference.setText(value);
+            }
+            draft.close();
+            dialog.dismiss();
+        });
     }
 
     private void loadPreferences() {
@@ -153,7 +476,6 @@ public class SettingsFragment extends PreferenceFragmentCompat {
             values.put("upnp.enabled", localStore.getString("upnp.enabled", "true"));
             values.put("upnp.name", localStore.getString("upnp.name", "openi2pd"));
             values.put("port", localStore.getString("port", "auto"));
-            boolean autostart = AutoStartController.isEnabled(context);
 
             mainHandler.post(() -> {
                 if (viewDestroyed || !isAdded() || generation != loadGeneration) {
@@ -161,15 +483,15 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                 }
                 store = localStore;
                 configValues = values;
-                bindPreferences(autostart);
+                bindPreferences();
+                enableConfigRows(true);
+                restoreEditor();
             });
         });
     }
 
-    private void bindPreferences(boolean autostart) {
-        bindAutostart(autostart);
+    private void bindPreferences() {
         bindNotificationSettings();
-        bindLanguagePreference();
 
         bindSwitch("ipv4EnablePreference", "ipv4", true);
         bindSwitch("ipv6EnablePreference", "ipv6", false);
@@ -177,7 +499,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
         bindSwitch("ntcp2PublishPreference", "ntcp2.published", true);
         bindSwitch("isolatedReseed", "privsep.reseedverifier", false);
         bindSwitch("ssuEnablePreference", "ssu2.enabled", true);
-        bindText("portPreference", "port", "auto", Kind.PORT);
+        bindText("portPreference", "port", "auto", Kind.ROUTER_PORT);
 
         bindSwitch("noTransitPreference", "notransit", false);
         bindSwitch("floodfillPreference", "floodfill", false);
@@ -212,6 +534,8 @@ public class SettingsFragment extends PreferenceFragmentCompat {
         preference.setSummary(enabled ? R.string.pref_notifications_enabled
                                       : R.string.pref_notifications_disabled);
         preference.setOnPreferenceClickListener(ignored -> {
+            if (!isResumed() || isStateSaved())
+                return false;
             Intent intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                     .putExtra(Settings.EXTRA_APP_PACKAGE,
                                             requireContext().getPackageName());
@@ -231,20 +555,24 @@ public class SettingsFragment extends PreferenceFragmentCompat {
         if (preference == null) {
             return;
         }
+        final int generation = ++autostartGeneration;
+        preference.setEnabled(true);
         preference.setChecked(enabled);
         preference.setOnPreferenceChangeListener((changed, newValue) -> {
-            if (!(newValue instanceof Boolean enabledValue)) {
+            if (!(newValue instanceof Boolean enabledValue) || !preference.isEnabled()
+                    || !isResumed() || isStateSaved()) {
                 return false;
             }
             boolean previous = preference.isChecked();
+            preference.setEnabled(false);
             Context appContext = requireContext().getApplicationContext();
-            final int generation = loadGeneration;
             CONFIG_IO.execute(() -> {
                 boolean applied = AutoStartController.setEnabled(appContext, enabledValue, false);
                 mainHandler.post(() -> {
-                    if (viewDestroyed || !isAdded() || generation != loadGeneration) {
+                    if (viewDestroyed || !isAdded() || generation != autostartGeneration) {
                         return;
                     }
+                    preference.setEnabled(true);
                     if (!applied) {
                         Toast.makeText(requireContext(), R.string.pref_autostart_failed,
                                      Toast.LENGTH_SHORT)
@@ -252,7 +580,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                         preference.setChecked(previous);
                         return;
                     }
-                    if (enabledValue) {
+                    if (enabledValue && isResumed() && !isStateSaved()) {
                         AutoStartController.openVendorAutostartSettings(requireContext());
                     }
                 });
@@ -270,14 +598,15 @@ public class SettingsFragment extends PreferenceFragmentCompat {
             return;
         }
         Context appContext = requireContext().getApplicationContext();
+        final int generation = autostartGeneration;
         CONFIG_IO.execute(() -> {
             boolean enabled = AutoStartController.isEnabled(appContext);
             mainHandler.post(() -> {
-                if (viewDestroyed || !isAdded()) {
+                if (viewDestroyed || !isAdded() || generation != autostartGeneration) {
                     return;
                 }
                 SwitchPreferenceCompat current = findPreference("autostartEnabled");
-                if (current != null) {
+                if (current != null && current.isEnabled()) {
                     current.setChecked(enabled);
                 }
             });
@@ -296,9 +625,8 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                 return false;
             }
             boolean previous = preference.isChecked();
-            persist(configKey, Boolean.toString(value),
+            return persist(preference, configKey, Boolean.toString(value),
                     () -> showApplyMode(configKey), () -> preference.setChecked(previous));
-            return true;
         });
     }
 
@@ -308,26 +636,31 @@ public class SettingsFragment extends PreferenceFragmentCompat {
         if (preference == null) {
             return;
         }
-        String current = configValues.get(configKey);
-        if (current != null) {
-            preference.setValue(current);
-        }
-        preference.setSummaryProvider(ListPreference.SimpleSummaryProvider.getInstance());
+        preference.setValue(configValues.getOrDefault(configKey, defaultValue));
+        describeChoice(preference, R.string.pref_bandwidth_summary);
         preference.setOnPreferenceChangeListener((changed, newValue) -> {
             if (newValue == null) {
                 return false;
             }
             String value = newValue.toString().trim();
-            if (!RouterConfigStore.isSafeValue(value)) {
+            if (!RouterConfigStore.isSafeValue(value) || preference.findIndexOfValue(value) < 0) {
                 Toast.makeText(requireContext(), R.string.pref_save_failed, Toast.LENGTH_SHORT)
                         .show();
                 return false;
             }
             String previous = preference.getValue();
-            persist(configKey, value,
+            return persist(preference, configKey, value,
                     () -> showApplyMode(configKey), () -> preference.setValue(previous));
-            return true;
         });
+    }
+
+    private static void describeChoice(ListPreference preference, @StringRes int guidance) {
+        Preference.SummaryProvider<ListPreference> provider = row -> {
+            CharSequence selected = row.getEntry();
+            String description = row.getContext().getString(guidance);
+            return selected == null ? description : selected + "\n" + description;
+        };
+        preference.setSummaryProvider(provider);
     }
 
     /*
@@ -349,7 +682,8 @@ public class SettingsFragment extends PreferenceFragmentCompat {
         preference.setValue(tag);
         updateLanguageSummary(preference, tag);
         preference.setOnPreferenceChangeListener((changed, newValue) -> {
-            if (!(newValue instanceof String value)) {
+            if (!(newValue instanceof String value) || preference.findIndexOfValue(value) < 0
+                    || !isResumed() || isStateSaved()) {
                 return false;
             }
             if ("system".equals(value)) {
@@ -393,7 +727,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
         if (current != null && isAcceptedLogLevel(accepted, current)) {
             preference.setValue(current);
         }
-        preference.setSummaryProvider(ListPreference.SimpleSummaryProvider.getInstance());
+        describeChoice(preference, R.string.pref_log_level_summary);
         preference.setOnPreferenceChangeListener((changed, newValue) -> {
             if (newValue == null) {
                 return false;
@@ -405,9 +739,8 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                 return false;
             }
             String previous = preference.getValue();
-            persist("log", value,
+            return persist(preference, "log", value,
                     () -> applyRuntimeLogLevel(value), () -> preference.setValue(previous));
-            return true;
         });
     }
 
@@ -435,8 +768,9 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                     .show();
             return;
         }
+        final int generation = loadGeneration;
         local.applyRuntimeLogLevel(level, applied -> {
-            if (viewDestroyed || !isAdded()) {
+            if (viewDestroyed || !isAdded() || generation != loadGeneration) {
                 return;
             }
             if (Boolean.TRUE.equals(applied)) {
@@ -461,6 +795,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
         if (preference == null) {
             return;
         }
+        editKinds.put(key, kind);
         String current = configValues.get(configKey);
         preference.setText(current == null ? defaultValue : current);
         preference.setSummaryProvider(EditTextPreference.SimpleSummaryProvider.getInstance());
@@ -472,9 +807,8 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                 return false;
             }
             String previous = preference.getText();
-            persist(configKey, value,
+            return persist(preference, configKey, value,
                     () -> showApplyMode(configKey), () -> preference.setText(previous));
-            return true;
         });
     }
 
@@ -483,21 +817,21 @@ public class SettingsFragment extends PreferenceFragmentCompat {
      *
      * <p>Admission occurs on the main thread. The worker borrows the
      * captured store and values; completion callbacks run on the main
-     * thread only while the same view generation is current. With no
-     * loaded store, failure is reported synchronously.</p>
+     * thread only while the same view generation is current. Disable
+     * just the saving row to prevent a delayed rollback from undoing
+     * another accepted edit to the same option.</p>
      *
      * <p>View teardown does not cancel a write already admitted to the
      * executor. Generation fencing prevents stale widget changes, not
      * persistence, so callbacks must not be the sole owners of required
      * file cleanup or other background-operation resources.</p>
      */
-    private void persist(@NonNull String key, @NonNull String value, @NonNull Runnable onSuccess,
-            @NonNull Runnable onFailure) {
+    private boolean persist(@NonNull Preference row, @NonNull String key, @NonNull String value,
+            @NonNull Runnable onSuccess, @NonNull Runnable onFailure) {
         RouterConfigStore localStore = store;
-        if (localStore == null) {
-            onFailure.run();
-            return;
-        }
+        if (localStore == null || !row.isEnabled() || !isResumed() || isStateSaved())
+            return false;
+        row.setEnabled(false);
         final int generation = loadGeneration;
         CONFIG_IO.execute(() -> {
             boolean saved = localStore.setOption(key, value);
@@ -505,6 +839,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                 if (viewDestroyed || !isAdded() || generation != loadGeneration) {
                     return;
                 }
+                row.setEnabled(true);
                 if (saved) {
                     onSuccess.run();
                 } else {
@@ -514,6 +849,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                 }
             });
         });
+        return true;
     }
 
     private boolean isValid(@NonNull String value, @NonNull Kind kind) {
@@ -521,6 +857,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
             return false;
         }
         return switch (kind) {
+            case ROUTER_PORT -> "auto".equals(value) || isPort(value);
             case PORT -> isPort(value);
             case ADDRESS -> isAddress(value);
             case POSITIVE_INTEGER -> isPositiveInteger(value);
@@ -529,14 +866,11 @@ public class SettingsFragment extends PreferenceFragmentCompat {
     }
 
     private static boolean isPort(@NonNull String value) {
-        if ("auto".equals(value)) {
-            return true;
-        }
-        if (value.length() > 5) {
+        if (value.isEmpty() || value.length() > 5) {
             return false;
         }
         for (int i = 0; i < value.length(); i++) {
-            if (!Character.isDigit(value.charAt(i))) {
+            if (value.charAt(i) < '0' || value.charAt(i) > '9') {
                 return false;
             }
         }
@@ -549,7 +883,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
             return false;
         }
         for (int i = 0; i < value.length(); i++) {
-            if (!Character.isDigit(value.charAt(i))) {
+            if (value.charAt(i) < '0' || value.charAt(i) > '9') {
                 return false;
             }
         }
@@ -575,6 +909,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
     @StringRes
     private int validationMessage(@NonNull Kind kind) {
         return switch (kind) {
+            case ROUTER_PORT -> R.string.pref_port_summary;
             case PORT -> R.string.pref_invalid_port;
             case ADDRESS -> R.string.pref_invalid_address;
             case POSITIVE_INTEGER -> R.string.pref_invalid_positive;
@@ -605,43 +940,23 @@ public class SettingsFragment extends PreferenceFragmentCompat {
     }
 
     /*
-     * Offer one restart confirmation bound to the current view epoch.
-     *
-     * <p>The token is captured when the form is created and rechecked
-     * when submitted. Replacement or teardown retires its authority;
-     * dismissing an older form must not reset a newer form's flag.</p>
+     * Delegate the one-shot confirmation to its foreground service
+     * session. Never displace a newer editor or start a stopped router.
      */
     private void showRestartDialog() {
-        var dialogToken = dialogs.token();
-        if (restartDialogShown
-                || !dialogs.maySubmit(
-                        dialogToken, !viewDestroyed && isAdded() && viewModel != null, false)) {
+        var token = dialogs.token();
+        if (!(getActivity() instanceof MainActivity activity) || !canRestart(token))
             return;
-        }
-        restartDialogShown = true;
-        MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(requireContext());
-        builder.setTitle(R.string.pref_restart_required_title);
-        builder.setMessage(R.string.pref_restart_required_message);
-        builder.setNegativeButton(R.string.pref_later, null);
-        boolean[] submitted = {false};
-        builder.setPositiveButton(R.string.pref_restart_now, (dialog, which) -> {
-            if (dialogs.maySubmit(dialogToken, !viewDestroyed && isAdded() && viewModel != null,
-                        submitted[0])) {
-                submitted[0] = true;
-                viewModel.restartRouter();
-            }
-        });
-        var dialog = builder.create();
-        var registration = dialogs.replace(dialogToken, dialog::dismiss);
-        if (registration == null) {
-            restartDialogShown = false;
-            return;
-        }
-        dialog.setOnDismissListener(ignored -> {
-            dialogs.dismissed(registration);
-            if (dialogs.isCurrent(dialogToken))
-                restartDialogShown = false;
-        });
-        dialog.show();
+        var dialog = activity.confirm(R.string.pref_restart_required_title,
+                R.string.pref_restart_required_message, R.string.pref_restart_now,
+                () -> canRestart(token), viewModel::restartRouter);
+        if (dialog != null)
+            dialog.getButton(DialogInterface.BUTTON_NEGATIVE).setText(R.string.pref_later);
+    }
+
+    private boolean canRestart(UiDialogEpoch.Token token) {
+        return dialogs.maySubmit(
+                       token, isResumed() && !isStateSaved(), editor != null && editor.isShowing())
+                && UiFormat.canRestart(viewModel.getSnapshot().getValue());
     }
 }

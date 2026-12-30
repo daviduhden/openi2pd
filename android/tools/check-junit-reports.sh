@@ -10,11 +10,13 @@ shift
 require_broker=false
 require_unit=false
 require_device=false
+require_apps=false
 for requirement in "$@"; do
 	case "$requirement" in
 	--require-saf-broker) require_broker=true ;;
 	--require-unit-tests) require_unit=true ;;
 	--require-device-tests) require_device=true ;;
+	--require-applications) require_apps=true ;;
 	*)
 		echo "Unknown report requirement" >&2
 		exit 1
@@ -122,4 +124,58 @@ fi
 if [ "$executed" != true ]; then
 	echo "No executed test cases in $dir" >&2
 	exit 1
+fi
+
+# These are fixed suite and case identifiers from the full-client build.
+# Neither unrelated successful tests nor a skipped case establish coverage.
+require_application_cases() {
+	suite=$1
+	shift
+	predicate="@name='dev.uhden.i2pd.router.$suite' and not(testcase/skipped)"
+	for method in "$@"; do
+		predicate="$predicate and testcase[@name='$method']"
+	done
+	for file in "$dir"/TEST-*.xml; do
+		match=$(xmllint --nonet --xpath "boolean(//testsuite[$predicate])" "$file")
+		if [ "$match" = true ]; then
+			return 0
+		fi
+	done
+	echo "Missing executed $suite regression cases in $dir" >&2
+	exit 1
+}
+
+if [ "$require_apps" = true ]; then
+	if [ "$require_unit" = false ] && [ "$require_device" = false ]; then
+		echo "Select a unit or device report for application coverage" >&2
+		exit 1
+	fi
+	if [ "$require_unit" = true ]; then
+		require_application_cases ApplicationProfileTest \
+			mailChoicesMatchBothListenersAndNativeManagement \
+			customIrcRouteCannotRetireAnotherNetworkOrSendMail
+		require_application_cases MailMessageTest \
+			blindCopiesOnlyEnterTheEnvelopeAndAllAddressesAreDistinct \
+			attachmentPreviewPreservesBytesAndCompleteCharacters
+		require_application_cases MailProtocolTest \
+			routeCheckedOnBothSidesOfConnectAndAgainstTheBorrowedGeneration \
+			noPartialSubmissionAndNoReplayAfterData \
+			scanAndReopenRequireTheSameRouteAccountOrdinalUidAndSize
+		require_application_cases UiAppearanceTest overlappingPrivateViewsCannotClearAnotherClaim
+		require_application_cases IrcWireTest \
+			completeReplyBindsSelectionAndClearsInput \
+			noPartialOrUnreviewedFrameReachesTheSocket \
+			wireLimitsCountOctetsAndRejectBrokenCharacters
+		require_application_cases IrcPresentationTest \
+			commandEditorCannotEnableDirectMessagesOrCarryKeys \
+			aRepeatedLabelCannotReviveAnOldEditor
+	fi
+	if [ "$require_device" = true ]; then
+		require_application_cases MailDocumentTest \
+			refusalNeverTruncatesOrRetriesAWrite stoppedViewCancelsAnInProgressOpen
+		require_application_cases IrcIsolatedServiceTest oneIsolatedSessionPerBindingAndNoReplay
+		require_application_cases IrcFragmentTest \
+			resizeKeepsDraftButSelectionChangeClearsAllEditors \
+			localSearchAndRejectedInputNeverReachTheTransport
+	fi
 fi

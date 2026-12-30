@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- See the LICENSE file at the top of the project tree for copyright and license details. -->
+<resources>
+    <string name="pref_theme_oled">纯黑（OLED）</string>
+    <string name="pref_reduce_motion">减少动态效果</string>
+    <string name="pref_reduce_motion_summary">跳过页面切换动画，按下按钮时保持其形状不变。应用也会遵循系统动画设置。</string>
+</resources>

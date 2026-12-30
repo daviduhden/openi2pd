@@ -21,7 +21,10 @@ final class UiDialogEpoch {
     static final int MAX_DIALOGS = 8;
     /* Opaque identity, never a reusable generation number. */
     static final class Token {
-        private Token() {
+        private final Object view;
+
+        private Token(Object view) {
+            this.view = view;
         }
     }
 
@@ -51,7 +54,7 @@ final class UiDialogEpoch {
             // successor must not be published afterwards.
             return;
         }
-        current = new Token();
+        current = new Token(new Object());
     }
 
     Token token() {
@@ -62,9 +65,24 @@ final class UiDialogEpoch {
         return token != null && token == current;
     }
 
+    /*
+     * An already submitted request still owns its busy flag on the
+     * same view after a stop. Its token cannot authorize a new form.
+     */
+    boolean sameView(Token token) {
+        return token != null && current != null && token.view == current.view;
+    }
+
+    void changeSession() {
+        if (current == null || closing)
+            return;
+        current = new Token(current.view);
+        dismissDialogs();
+    }
+
     /* Recheck mutable admission when the user activates a dialog. */
     boolean maySubmit(Token token, boolean viewReady, boolean busy) {
-        return isCurrent(token) && viewReady && !busy;
+        return !closing && isCurrent(token) && viewReady && !busy;
     }
 
     /*
@@ -107,6 +125,11 @@ final class UiDialogEpoch {
     void retireView() {
         ++retirementCount;
         current = null;
+        dismissDialogs();
+    }
+
+    /** Dismiss transient forms without retiring an outstanding system picker. */
+    void dismissDialogs() {
         var previous = new ArrayList<>(visible);
         visible.clear();
         close(previous);
