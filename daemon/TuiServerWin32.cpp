@@ -4,11 +4,11 @@
  *
  * openi2pd: TuiServerWin32.
  *
- * Implements the Windows TUI transport as a single-instance byte-mode
- * named pipe with a protected DACL admitting only the daemon user,
- * SYSTEM and Administrators, and rejects remote clients. Overlapped
- * reads and writes share the UNIX transport's request, idle and
- * connection-duration budgets.
+ * Implements the Windows TUI transport as a bounded multi-instance
+ * byte-mode named pipe with a protected DACL admitting only the daemon
+ * user, SYSTEM and Administrators, and rejects remote clients. A fixed
+ * worker pool serves up to PIPE_MAX_CLIENTS simultaneous connections with
+ * the UNIX transport's request, idle and connection-duration budgets.
  */
 
 #include "TuiServer.h"
@@ -35,8 +35,10 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -61,9 +63,12 @@ namespace tui
 		constexpr DWORD PIPE_IO_TIMEOUT_MS = 5000;
 		constexpr DWORD PIPE_POLL_MS = 250;
 		constexpr DWORD PIPE_BUFFER_SIZE = 64 * 1024;
-		constexpr DWORD PIPE_MAX_INSTANCES = 1;
+		// One fixed worker lane owns one pipe instance. The kernel instance
+		// ceiling, the worker count and the per-connection request budget are
+		// all fixed so local clients cannot grow the server without bound.
+		constexpr size_t PIPE_MAX_CLIENTS = 8;
 		// Per-connection budgets mirror the UNIX transport: a client cannot
-		// hold the single IPC instance forever or issue unlimited requests.
+		// hold an IPC instance forever or issue unlimited requests.
 		constexpr size_t PIPE_MAX_REQUESTS_PER_CONNECTION = 4096;
 		constexpr auto PIPE_MAX_CONNECTION_DURATION = std::chrono::minutes (30);
 		// A response must be drained within this budget, independent of
@@ -85,6 +90,15 @@ namespace tui
 			}
 		};
 		using LocalPtr = std::unique_ptr<void, LocalFreeDeleter>;
+
+		struct HandleDeleter
+		{
+			void operator() (void * handle) const
+			{
+				if (handle && handle != INVALID_HANDLE_VALUE) CloseHandle (handle);
+			}
+		};
+		using HandlePtr = std::unique_ptr<void, HandleDeleter>;
 
 		std::string Win32ErrorText (DWORD error)
 		{
@@ -115,8 +129,9 @@ namespace tui
 
 		bool IsAbsoluteEndpoint (const std::string & path)
 		{
-			if (path.size () >= 2 && path[1] == ':'
-				&& ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')))
+			if (path.size () >= 3 && path[1] == ':'
+				&& ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z'))
+				&& (path[2] == '\\' || path[2] == '/'))
 				return true; // drive-qualified, e.g. C:\...
 			if (path.size () >= 2 && (path[0] == '\\' || path[0] == '/') && (path[1] == '\\' || path[1] == '/'))
 				return true; // UNC, e.g. \\server\share
@@ -299,20 +314,23 @@ namespace tui
 
 	private:
 		HANDLE CreatePipeInstance (std::string & error);
+		void ClosePipeInstance (HANDLE & pipe);
 		bool ConnectClient (HANDLE pipe);
 		void HandleClient (HANDLE pipe);
 		bool WaitForIo (
 			HANDLE pipe, OVERLAPPED & overlapped, DWORD timeoutMs, DWORD & transferred, bool logTimeout = true);
 		bool SendAll (
 			HANDLE pipe, HANDLE ioEvent, std::string_view data, std::chrono::steady_clock::time_point deadline);
-		void Run (HANDLE firstPipe);
+		void RunWorker (HANDLE initialPipe);
 
 		std::string m_Endpoint;
 		std::wstring m_PipeName;
 		LocalPtr m_Security;
 		HANDLE m_StopEvent { nullptr };
-		std::thread m_Thread;
+		std::array<std::thread, PIPE_MAX_CLIENTS> m_Workers;
 		std::atomic<bool> m_Stop { false };
+		std::mutex m_PipeMutex;
+		size_t m_LiveInstances { 0 };
 	};
 
 	HANDLE Server::Impl::CreatePipeInstance (std::string & error)
@@ -328,17 +346,45 @@ namespace tui
 		security.lpSecurityDescriptor = m_Security.get ();
 		security.bInheritHandle = FALSE;
 
-		// FILE_FLAG_FIRST_PIPE_INSTANCE makes creation fail if any process
-		// already owns the name. We only ever have one instance, so applying
-		// it to each recreated instance also prevents a squatter from taking
-		// over between clients; the daemon never attaches to an existing
-		// arbitrary pipe. PIPE_REJECT_REMOTE_CLIENTS refuses SMB clients.
-		HANDLE pipe = CreateNamedPipeW (m_PipeName.c_str (),
-			PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
-			PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, PIPE_MAX_INSTANCES,
-			PIPE_BUFFER_SIZE, PIPE_BUFFER_SIZE, 0, &security);
-		if (pipe == INVALID_HANDLE_VALUE) error = "CreateNamedPipe: " + Win32ErrorText (GetLastError ());
+		// Serialize creation and closure so the flag decision and the owned
+		// instance count cannot race across workers. FILE_FLAG_FIRST_PIPE_INSTANCE
+		// makes creation fail if another process already owns the name. The
+		// first live instance of this server uses it to prevent a squatter
+		// from claiming the name; additional instances omit it because Windows
+		// rejects the flag when any instance exists. While the mutex is held a
+		// successful close cannot remove the last live instance before a
+		// non-first creation runs, and if all instances are lost the next
+		// creation uses the flag again and fails closed. PIPE_REJECT_REMOTE_CLIENTS
+		// refuses SMB clients.
+		std::lock_guard<std::mutex> lock (m_PipeMutex);
+		if (m_LiveInstances >= PIPE_MAX_CLIENTS)
+		{
+			error = "named pipe instance limit reached";
+			return INVALID_HANDLE_VALUE;
+		}
+		DWORD openMode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
+		if (m_LiveInstances == 0) openMode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
+		HANDLE pipe = CreateNamedPipeW (m_PipeName.c_str (), openMode,
+			PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+			static_cast<DWORD> (PIPE_MAX_CLIENTS), PIPE_BUFFER_SIZE, PIPE_BUFFER_SIZE, 0, &security);
+		if (pipe == INVALID_HANDLE_VALUE)
+		{
+			error = "CreateNamedPipe: " + Win32ErrorText (GetLastError ());
+			return INVALID_HANDLE_VALUE;
+		}
+		++m_LiveInstances;
 		return pipe;
+	}
+
+	void Server::Impl::ClosePipeInstance (HANDLE & pipe)
+	{
+		if (pipe == INVALID_HANDLE_VALUE) return;
+		{
+			std::lock_guard<std::mutex> lock (m_PipeMutex);
+			CloseHandle (pipe);
+			if (m_LiveInstances > 0) --m_LiveInstances;
+		}
+		pipe = INVALID_HANDLE_VALUE;
 	}
 
 	bool Server::Impl::Start ()
@@ -388,17 +434,50 @@ namespace tui
 			return false;
 		}
 
+		std::array<HANDLE, PIPE_MAX_CLIENTS> initialPipes { };
+		initialPipes.fill (INVALID_HANDLE_VALUE);
+		initialPipes[0] = firstPipe;
+		size_t started = 0;
 		try
 		{
-			m_Thread = std::thread ([this, firstPipe] { Run (firstPipe); });
+			// Precreate the remaining instances so the whole bounded client
+			// capacity is available when Start() returns. A failed extra
+			// creation stays invalid and its lane retries with the reopen
+			// backoff while firstPipe keeps the name owned.
+			for (size_t i = 1; i < PIPE_MAX_CLIENTS; ++i)
+			{
+				std::string createError;
+				initialPipes[i] = CreatePipeInstance (createError);
+			}
+			for (size_t i = 0; i < PIPE_MAX_CLIENTS; ++i)
+			{
+				const HANDLE initialPipe = initialPipes[i];
+				m_Workers[i] = std::thread ([this, initialPipe] { RunWorker (initialPipe); });
+				++started;
+			}
 		}
 		catch (...)
 		{
-			CloseHandle (firstPipe);
-			CloseHandle (m_StopEvent);
-			m_StopEvent = nullptr;
+			// Join every worker that did start so no thread outlives the
+			// failed Start(). Started lanes own and close their initial
+			// handles; close the remaining unowned precreated instances.
+			for (size_t i = started; i < PIPE_MAX_CLIENTS; ++i)
+			{
+				if (initialPipes[i] != INVALID_HANDLE_VALUE) ClosePipeInstance (initialPipes[i]);
+			}
+			m_Stop.store (true, std::memory_order_relaxed);
+			if (m_StopEvent) SetEvent (m_StopEvent);
+			for (size_t i = 0; i < started; ++i)
+			{
+				if (m_Workers[i].joinable ()) m_Workers[i].join ();
+			}
+			if (m_StopEvent)
+			{
+				CloseHandle (m_StopEvent);
+				m_StopEvent = nullptr;
+			}
 			m_Security.reset ();
-			LogPrint (eLogError, "TUI: Can't start the named pipe thread");
+			LogPrint (eLogError, "TUI: Can't start the named pipe worker thread");
 			return false;
 		}
 
@@ -410,7 +489,10 @@ namespace tui
 	{
 		m_Stop.store (true, std::memory_order_relaxed);
 		if (m_StopEvent) SetEvent (m_StopEvent);
-		if (m_Thread.joinable ()) m_Thread.join ();
+		for (auto & worker : m_Workers)
+		{
+			if (worker.joinable ()) worker.join ();
+		}
 		if (m_StopEvent)
 		{
 			CloseHandle (m_StopEvent);
@@ -419,10 +501,10 @@ namespace tui
 		m_Security.reset ();
 	}
 
-	void Server::Impl::Run (HANDLE firstPipe)
+	void Server::Impl::RunWorker (HANDLE initialPipe)
 	{
 		i2p::util::SetThreadName ("i2pd-tui-ipc");
-		HANDLE pipe = firstPipe;
+		HANDLE pipe = initialPipe;
 		DWORD reopenDelay = PIPE_REOPEN_MIN_MS;
 		size_t reopenFailures = 0;
 		std::string lastReopenError;
@@ -468,10 +550,10 @@ namespace tui
 					// continuously owned on the normal path.
 					if (!DisconnectNamedPipe (pipe))
 					{
+						const DWORD error = GetLastError ();
+						ClosePipeInstance (pipe);
 						LogPrint (
-							eLogWarning, "TUI: Can't reset named pipe instance: ", Win32ErrorText (GetLastError ()));
-						CloseHandle (pipe);
-						pipe = INVALID_HANDLE_VALUE;
+							eLogWarning, "TUI: Can't reset named pipe instance: ", Win32ErrorText (error));
 					}
 				}
 				else
@@ -479,47 +561,38 @@ namespace tui
 					// The instance was aborted before a client connected (or
 					// ConnectNamedPipe failed). Do not reuse a partially
 					// completed overlapped state.
-					CloseHandle (pipe);
-					pipe = INVALID_HANDLE_VALUE;
+					ClosePipeInstance (pipe);
 					if (!m_Stop.load (std::memory_order_relaxed)) WaitForSingleObject (m_StopEvent, 100);
 				}
 			}
 		}
 		catch (...)
 		{
-			// A listener-thread allocation failure must not unwind through
-			// std::thread and terminate the daemon.
+			// A worker allocation failure must not unwind through std::thread
+			// and terminate the daemon.
 		}
-		if (pipe != INVALID_HANDLE_VALUE) CloseHandle (pipe);
+		ClosePipeInstance (pipe);
 	}
 
 	bool Server::Impl::ConnectClient (HANDLE pipe)
 	{
-		OVERLAPPED overlapped { };
-		overlapped.hEvent = CreateEventW (nullptr, TRUE, FALSE, nullptr);
-		if (!overlapped.hEvent)
+		HandlePtr event (CreateEventW (nullptr, TRUE, FALSE, nullptr));
+		if (!event)
 		{
 			LogPrint (eLogWarning, "TUI: Can't create connect event: ", Win32ErrorText (GetLastError ()));
 			return false;
 		}
+		OVERLAPPED overlapped { };
+		overlapped.hEvent = event.get ();
 
 		BOOL result = ConnectNamedPipe (pipe, &overlapped);
-		if (result)
-		{
-			CloseHandle (overlapped.hEvent);
-			return true;
-		}
+		if (result) return true;
 
 		DWORD error = GetLastError ();
-		if (error == ERROR_PIPE_CONNECTED)
-		{
-			CloseHandle (overlapped.hEvent);
-			return true;
-		}
+		if (error == ERROR_PIPE_CONNECTED) return true;
 		if (error != ERROR_IO_PENDING)
 		{
 			LogPrint (eLogWarning, "TUI: ConnectNamedPipe: ", Win32ErrorText (error));
-			CloseHandle (overlapped.hEvent);
 			return false;
 		}
 
@@ -550,15 +623,15 @@ namespace tui
 			}
 			if (wait == WAIT_FAILED)
 			{
-				LogPrint (eLogWarning, "TUI: WaitForMultipleObjects(connect): ", Win32ErrorText (GetLastError ()));
+				const DWORD waitError = GetLastError ();
 				CancelIoEx (pipe, &overlapped);
 				DWORD transferred = 0;
 				GetOverlappedResult (pipe, &overlapped, &transferred, TRUE);
+				LogPrint (eLogWarning, "TUI: WaitForMultipleObjects(connect): ", Win32ErrorText (waitError));
 				break;
 			}
 		}
 
-		CloseHandle (overlapped.hEvent);
 		return connected;
 	}
 
@@ -606,9 +679,10 @@ namespace tui
 			}
 			if (wait == WAIT_FAILED)
 			{
-				LogPrint (eLogWarning, "TUI: WaitForMultipleObjects(I/O): ", Win32ErrorText (GetLastError ()));
+				const DWORD waitError = GetLastError ();
 				CancelIoEx (pipe, &overlapped);
 				GetOverlappedResult (pipe, &overlapped, &transferred, TRUE);
+				LogPrint (eLogWarning, "TUI: WaitForMultipleObjects(I/O): ", Win32ErrorText (waitError));
 				return false;
 			}
 		}
@@ -653,7 +727,7 @@ namespace tui
 
 	void Server::Impl::HandleClient (HANDLE pipe)
 	{
-		HANDLE ioEvent = CreateEventW (nullptr, TRUE, FALSE, nullptr);
+		HandlePtr ioEvent (CreateEventW (nullptr, TRUE, FALSE, nullptr));
 		if (!ioEvent)
 		{
 			LogPrint (eLogWarning, "TUI: Can't create client I/O event: ", Win32ErrorText (GetLastError ()));
@@ -682,12 +756,12 @@ namespace tui
 				if (std::chrono::steady_clock::now () >= connectionDeadline) return false;
 				if (++requests > PIPE_MAX_REQUESTS_PER_CONNECTION)
 				{
-					SendAll (pipe, ioEvent, MakeErrorResponse (ErrorCode::Internal, "connection request limit reached"),
-						sendDeadline ());
+					SendAll (pipe, ioEvent.get (),
+						MakeErrorResponse (ErrorCode::Internal, "connection request limit reached"), sendDeadline ());
 					return false;
 				}
 				auto response = Dispatch (line, owner);
-				if (!SendAll (pipe, ioEvent, response.response, sendDeadline ())) return false;
+				if (!SendAll (pipe, ioEvent.get (), response.response, sendDeadline ())) return false;
 				return !response.closeConnection;
 			};
 			while (!m_Stop.load (std::memory_order_relaxed))
@@ -700,8 +774,8 @@ namespace tui
 					std::min<int64_t> (std::max<int64_t> (remaining, 1), static_cast<int64_t> (PIPE_IO_TIMEOUT_MS)));
 
 				OVERLAPPED overlapped { };
-				overlapped.hEvent = ioEvent;
-				ResetEvent (ioEvent);
+				overlapped.hEvent = ioEvent.get ();
+				ResetEvent (ioEvent.get ());
 
 				DWORD received = 0;
 				BOOL result
@@ -727,19 +801,17 @@ namespace tui
 				if (feed == RequestLineFeed::Stopped) break;
 				if (feed == RequestLineFeed::TooLong)
 				{
-					SendAll (pipe, ioEvent, MakeErrorResponse (ErrorCode::MalformedRequest, "request too long"),
-						sendDeadline ());
+					SendAll (pipe, ioEvent.get (),
+						MakeErrorResponse (ErrorCode::MalformedRequest, "request too long"), sendDeadline ());
 					break;
 				}
 			}
 		}
 		catch (...)
 		{
-			// The pipe is disconnected by Run(). Do not log from here: a
+			// The pipe is disconnected by RunWorker(). Do not log from here: a
 			// second allocation failure while formatting would terminate.
 		}
-
-		CloseHandle (ioEvent);
 	}
 
 	Server::Server (std::string endpoint)

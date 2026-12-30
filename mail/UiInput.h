@@ -9,6 +9,7 @@
 
 #include "MailCommon.h"
 #include "ApplicationRoute.h"
+#include "../applications/PrivateStorage.h"
 #include "../tui/LineEditor.h"
 #include <algorithm>
 #include <optional>
@@ -32,10 +33,7 @@ struct Options
 
 	static bool Absolute (std::string_view value)
 	{
-		return value.starts_with ('/') && !value.ends_with ('/') && !value.ends_with ("/.")
-			&& !value.ends_with ("/..") && value.find ("//") == value.npos
-			&& value.find ("/./") == value.npos && value.find ("/../") == value.npos
-			&& text::IsPromptText (value);
+		return i2p::app::IsAbsoluteLocalPath (value) && text::IsPromptText (value);
 	}
 
 	Service Incoming () const noexcept { return imap.empty () ? Service::POP3 : Service::IMAP; }
@@ -102,8 +100,7 @@ struct Options
 		// Dedicated roots must be outside one another's trees.
 		const auto overlap = [] (const std::string & first, const std::string & second)
 		{
-			return !first.empty () && !second.empty ()
-				&& (first == second || first.starts_with (second + "/") || second.starts_with (first + "/"));
+			return !first.empty () && !second.empty () && i2p::app::PathsOverlap (first, second);
 		};
 		if (overlap (options.openpgp, options.directory) || overlap (options.openpgp, options.drafts)
 			|| overlap (options.drafts, options.directory)) return { };

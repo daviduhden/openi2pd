@@ -61,8 +61,26 @@ if(WIN32)
   endif()
 endif()
 
+option(I2PD_EXPERIMENTAL_REACTOS "Enable experimental Win32 compatibility paths for ReactOS source builds" OFF)
+option(I2PD_EXPERIMENTAL_FREEDOS "Select the experimental FreeDOS configuration gate (currently fails closed)" OFF)
+option(I2PD_REMOTE_CLIENT_ONLY "Select only an experimental remote-client target (not implemented for FreeDOS)" OFF)
 option(I2PD_EXPERIMENTAL_UNIX "Allow development builds on FreeBSD, NetBSD and macOS" OFF)
 set(I2PD_UNIX_PORT OFF)
+if(I2PD_EXPERIMENTAL_FREEDOS)
+  message(FATAL_ERROR
+    "Experimental FreeDOS support is blocked: DOS lacks the required C++23 runtime, threads, "
+    "filesystem, Winsock/POSIX sockets, OpenSSL 3 provider and persistent ACL model. "
+    "No FreeDOS toolchain or artifact is provided until a separately reviewed remote backend exists.")
+endif()
+if(I2PD_EXPERIMENTAL_REACTOS AND NOT WIN32)
+  message(FATAL_ERROR "I2PD_EXPERIMENTAL_REACTOS requires a Win32 PE target toolchain.")
+endif()
+if(I2PD_REMOTE_CLIENT_ONLY)
+  message(FATAL_ERROR
+    "I2PD_REMOTE_CLIENT_ONLY has no implemented native target for FreeDOS or ReactOS. "
+    "Remote administration over SAM or I2PControl requires a separately reviewed TLS client; "
+    "local TUI/application IPC is never exposed remotely.")
+endif()
 if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Windows|Linux|OpenBSD|Android)$")
   if(NOT I2PD_EXPERIMENTAL_UNIX OR NOT CMAKE_SYSTEM_NAME MATCHES "^(FreeBSD|NetBSD|Darwin)$")
     message(FATAL_ERROR
@@ -71,6 +89,11 @@ if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Windows|Linux|OpenBSD|Android)$")
   endif()
   set(I2PD_UNIX_PORT ON)
   message(STATUS "Experimental ${CMAKE_SYSTEM_NAME} source build. No supported service or release package.")
+endif()
+if(I2PD_EXPERIMENTAL_REACTOS)
+  message(STATUS
+    "Experimental ReactOS compatibility option enabled. ReactOS is not a validated platform; "
+    "missing Windows APIs fail closed and provider/isolation features remain disabled.")
 endif()
 
 # CMake's Unix Makefiles generator emits GNU make syntax. OpenBSD's make
@@ -106,11 +129,11 @@ option(I2PD_WARNINGS_AS_ERRORS "Treat project target warnings as errors"    OFF)
 option(WITH_LIBRARY         "Install libraries and headers"                ON)
 option(WITH_BINARY          "Build the router executable"                  ON)
 option(I2PD_BUILD_TUI       "Build the TUI (ncursesw on Unix, Win32 on Windows)" ON)
-option(I2PD_BUILD_MAIL      "Build the standalone Unix mail reader and composer" OFF)
+option(I2PD_BUILD_MAIL      "Build the standalone mail reader and composer (ncursesw on Unix, Win32 console on Windows)" OFF)
 option(I2PD_WITH_OPENPGP    "Enable the optional local GPGME provider for desktop mail" OFF)
 option(I2PD_GPGME_BACKPORT  "The distributor verified its GPGME 1.x security backports including CVE-2026-129975" OFF)
 mark_as_advanced(I2PD_GPGME_BACKPORT)
-option(I2PD_BUILD_IRC       "Build the native IRC client" OFF)
+option(I2PD_BUILD_IRC       "Build the native IRC client (ncursesw on Unix, Win32 console on Windows)" OFF)
 option(I2PD_WITH_OTR        "Use the system libotr provider for private IRC conversations" OFF)
 option(I2PD_APPLICATIONS_REQUIRED "Require each explicitly selected desktop client and provider" OFF)
 option(I2PD_TUI_REQUIRED    "Fail configuration when the Unix TUI dependency is missing" ON)
@@ -998,6 +1021,9 @@ function(i2pd_apply_dialect target visibility)
     target_compile_definitions(${target} ${visibility}
       WIN32_LEAN_AND_MEAN NOMINMAX WINVER=0x0A00 _WIN32_WINNT=0x0A00)
   endif()
+  if(I2PD_EXPERIMENTAL_REACTOS)
+    target_compile_definitions(${target} ${visibility} I2PD_EXPERIMENTAL_REACTOS=1)
+  endif()
 endfunction()
 
 if(PRIVSEP_SOURCES AND NOT ANDROID)
@@ -1288,24 +1314,54 @@ if(I2PD_BUILD_TUI OR ((I2PD_BUILD_MAIL OR I2PD_BUILD_IRC) AND UNIX AND NOT ANDRO
       "${LIBI2PD_DIR}" "${LANG_DIR}" "${TUI_DIR}")
     i2pd_apply_dialect(i2pd-tui PRIVATE)
     # advapi32: token/SID inspection used for the named-pipe
-    # authorization policy. ws2_32 is required by the inline Boost.Asio
-    # address types pulled in through Log.h. No shell or Curses library
-    # is required.
+    # authorization policy. shell32: CommandLineToArgvW for the UTF-16
+    # command line. ws2_32 is required by the inline Boost.Asio address
+    # types pulled in through Log.h. No curses/PDCurses or GUI shell
+    # dependency is required.
     target_link_libraries(i2pd-tui PRIVATE
-      Boost::headers advapi32 ws2_32 Threads::Threads ${I2PD_EXTRA_LIBS} libi2pdlang i2pd_warnings)
+      Boost::headers advapi32 shell32 ws2_32 Threads::Threads ${I2PD_EXTRA_LIBS} libi2pdlang i2pd_warnings)
     i2pd_enable_sanitizers(i2pd-tui)
   endif()
 endif()
 
-if((I2PD_BUILD_MAIL OR I2PD_BUILD_IRC) AND UNIX AND NOT ANDROID AND CURSES_FOUND)
+# Shared desktop-application support: bounded loopback sockets, private
+# filesystem/credential adapters, capability detection and console startup.
+# It never links libi2pd, libi2pdclient or i2pd_privsep.
+if((I2PD_BUILD_MAIL OR I2PD_BUILD_IRC) AND NOT ANDROID AND (UNIX OR WIN32))
+  add_library(i2pd_application_support STATIC
+    "${PROJECT_ROOT}/applications/PrivateStorage.cpp"
+    "${PROJECT_ROOT}/applications/PlatformCapabilities.cpp"
+    "${PROJECT_ROOT}/applications/CredentialStore.cpp"
+    "${PROJECT_ROOT}/applications/ConsoleRuntime.cpp"
+    "${PROJECT_ROOT}/applications/LocalSocket.cpp")
+  target_compile_features(i2pd_application_support PUBLIC cxx_std_23)
+  target_include_directories(i2pd_application_support
+    PUBLIC "${PROJECT_ROOT}/applications" "${PROJECT_ROOT}" "${LIBI2PD_DIR}" "${TUI_DIR}"
+    PRIVATE "${LANG_DIR}")
+  i2pd_apply_dialect(i2pd_application_support PRIVATE)
+  target_link_libraries(i2pd_application_support PUBLIC OpenSSL::Crypto Threads::Threads
+    PRIVATE i2pd_warnings ${I2PD_EXTRA_LIBS})
+  if(WIN32)
+    target_link_libraries(i2pd_application_support PUBLIC advapi32 ws2_32 shell32)
+  endif()
+  i2pd_enable_sanitizers(i2pd_application_support)
+endif()
+
+if((I2PD_BUILD_MAIL OR I2PD_BUILD_IRC) AND NOT ANDROID AND ((UNIX AND CURSES_FOUND) OR WIN32))
   add_library(i2pd_application_ipc STATIC
-    "${PROJECT_ROOT}/applications/RouteGuard.cpp" "${TUI_DIR}/TuiClient.cpp")
+    "${PROJECT_ROOT}/applications/RouteGuard.cpp")
+  if(WIN32)
+    target_sources(i2pd_application_ipc PRIVATE
+      "${TUI_DIR}/TuiClientWin32.cpp" "${TUI_DIR}/TuiWin32Ipc.cpp")
+  else()
+    target_sources(i2pd_application_ipc PRIVATE "${TUI_DIR}/TuiClient.cpp")
+  endif()
   target_compile_features(i2pd_application_ipc PUBLIC cxx_std_23)
   target_include_directories(i2pd_application_ipc
     PUBLIC "${PROJECT_ROOT}/applications" "${LIBI2PD_DIR}" "${TUI_DIR}"
     PRIVATE "${LANG_DIR}")
   i2pd_apply_dialect(i2pd_application_ipc PRIVATE)
-  target_link_libraries(i2pd_application_ipc PUBLIC Threads::Threads Boost::headers
+  target_link_libraries(i2pd_application_ipc PUBLIC i2pd_application_support Threads::Threads Boost::headers
     PRIVATE libi2pdlang i2pd_warnings ${I2PD_EXTRA_LIBS})
   i2pd_enable_sanitizers(i2pd_application_ipc)
 endif()
@@ -1318,8 +1374,16 @@ if(I2PD_BUILD_MAIL AND UNIX AND NOT ANDROID AND CURSES_FOUND)
   target_link_libraries(i2pd-mail PRIVATE
     ${CURSES_LIBRARIES} OpenSSL::Crypto libi2pdlang i2pd_application_ipc i2pd_warnings)
   i2pd_enable_sanitizers(i2pd-mail)
+elseif(I2PD_BUILD_MAIL AND WIN32)
+  add_executable(i2pd-mail "${PROJECT_ROOT}/mail/main.cpp" "${TUI_DIR}/TerminalWin32.cpp")
+  target_compile_features(i2pd-mail PRIVATE cxx_std_23)
+  i2pd_apply_dialect(i2pd-mail PRIVATE)
+  target_include_directories(i2pd-mail PRIVATE "${LANG_DIR}" "${TUI_DIR}")
+  target_link_libraries(i2pd-mail PRIVATE
+    OpenSSL::Crypto libi2pdlang i2pd_application_ipc i2pd_warnings)
+  i2pd_enable_sanitizers(i2pd-mail)
 elseif(I2PD_BUILD_MAIL)
-  message(WARNING "Skipping the standalone mail client, which requires Unix and ncursesw")
+  message(WARNING "Skipping the standalone mail client, which requires ncursesw on Unix or a Win32 console")
 endif()
 
 # The provider and its process supervisor belong solely to desktop
@@ -1328,15 +1392,44 @@ endif()
 if(I2PD_WITH_OPENPGP AND TARGET i2pd-mail AND NOT WITH_STATIC
     AND (CMAKE_SYSTEM_NAME STREQUAL "OpenBSD"
          OR (CMAKE_SYSTEM_NAME STREQUAL "Linux"
-             AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|aarch64|arm64)$")))
+             AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|aarch64|arm64)$")
+         OR WIN32))
+  set(I2PD_GPGME_PROVIDER_READY OFF)
+  set(I2PD_GPGME_IMPORT_READY OFF)
   find_package(PkgConfig QUIET)
   if(PkgConfig_FOUND)
     pkg_check_modules(I2PD_GPGME QUIET IMPORTED_TARGET gpgme)
   endif()
   if(TARGET PkgConfig::I2PD_GPGME
       AND ((I2PD_GPGME_VERSION VERSION_GREATER_EQUAL 2.3.1 AND I2PD_GPGME_VERSION VERSION_LESS 3)
-           OR (I2PD_GPGME_BACKPORT AND I2PD_GPGME_VERSION VERSION_GREATER_EQUAL 1.18
+           OR (NOT WIN32 AND I2PD_GPGME_BACKPORT AND I2PD_GPGME_VERSION VERSION_GREATER_EQUAL 1.18
                AND I2PD_GPGME_VERSION VERSION_LESS 2)))
+    add_library(i2pd_gpgme_provider INTERFACE)
+    target_link_libraries(i2pd_gpgme_provider INTERFACE PkgConfig::I2PD_GPGME)
+    set(I2PD_GPGME_PROVIDER_READY ON)
+    if(I2PD_GPGME_VERSION VERSION_GREATER_EQUAL 1.24)
+      set(I2PD_GPGME_IMPORT_READY ON)
+    endif()
+  elseif(WIN32)
+    find_path(I2PD_GPGME_INCLUDE_DIR NAMES gpgme.h)
+    find_library(I2PD_GPGME_LIBRARY NAMES gpgme libgpgme-11)
+    if(I2PD_GPGME_INCLUDE_DIR AND I2PD_GPGME_LIBRARY)
+      file(READ "${I2PD_GPGME_INCLUDE_DIR}/gpgme.h" _i2pd_gpgme_header)
+      string(REGEX MATCH "#define[ \t]+GPGME_VERSION_NUMBER[ \t]+0x([0-9A-Fa-f]+)"
+        _i2pd_gpgme_version_match "${_i2pd_gpgme_header}")
+      if(CMAKE_MATCH_1)
+        math(EXPR _i2pd_gpgme_version "0x${CMAKE_MATCH_1}")
+        if(_i2pd_gpgme_version GREATER_EQUAL 131841 AND _i2pd_gpgme_version LESS 196608)
+          add_library(i2pd_gpgme_provider INTERFACE)
+          target_include_directories(i2pd_gpgme_provider INTERFACE "${I2PD_GPGME_INCLUDE_DIR}")
+          target_link_libraries(i2pd_gpgme_provider INTERFACE "${I2PD_GPGME_LIBRARY}")
+          set(I2PD_GPGME_PROVIDER_READY ON)
+          set(I2PD_GPGME_IMPORT_READY ON)
+        endif()
+      endif()
+    endif()
+  endif()
+  if(I2PD_GPGME_PROVIDER_READY)
     # Keep the proxy independent of its backend. The IPC fixture provides
     # its own LocalProvider without linking a keyring library.
     add_library(i2pd_mail_api INTERFACE)
@@ -1344,29 +1437,38 @@ if(I2PD_WITH_OPENPGP AND TARGET i2pd-mail AND NOT WITH_STATIC
     target_compile_definitions(i2pd_mail_api INTERFACE I2PD_HAVE_OPENPGP=1)
     target_include_directories(i2pd_mail_api INTERFACE "${PROJECT_ROOT}" "${LIBI2PD_DIR}")
     target_link_libraries(i2pd_mail_api INTERFACE OpenSSL::Crypto Threads::Threads)
-    add_library(i2pd_mail_worker STATIC "${PROJECT_ROOT}/mail/OpenPgpWorker.cpp")
+    set(I2PD_MAIL_WORKER_SOURCE "${PROJECT_ROOT}/mail/OpenPgpWorker.cpp")
+    if(WIN32)
+      set(I2PD_MAIL_WORKER_SOURCE "${PROJECT_ROOT}/mail/OpenPgpWorkerWin32.cpp")
+    endif()
+    add_library(i2pd_mail_worker STATIC "${I2PD_MAIL_WORKER_SOURCE}")
     target_link_libraries(i2pd_mail_worker PUBLIC i2pd_mail_api PRIVATE i2pd_warnings)
     i2pd_apply_dialect(i2pd_mail_worker PRIVATE)
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    if(WIN32)
+      target_link_libraries(i2pd_mail_worker PUBLIC i2pd_application_support)
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
       target_sources(i2pd_mail_worker PRIVATE "${PROJECT_ROOT}/privsep/LinuxSandbox.cpp")
     endif()
     i2pd_enable_sanitizers(i2pd_mail_worker)
     add_library(i2pd_mail_gpgme STATIC "${PROJECT_ROOT}/mail/GpgmeProvider.cpp")
-    target_link_libraries(i2pd_mail_gpgme PUBLIC i2pd_mail_api PRIVATE PkgConfig::I2PD_GPGME i2pd_warnings)
+    target_link_libraries(i2pd_mail_gpgme PUBLIC i2pd_mail_api i2pd_gpgme_provider PRIVATE i2pd_warnings)
     i2pd_apply_dialect(i2pd_mail_gpgme PRIVATE)
-    if(I2PD_GPGME_VERSION VERSION_LESS 2)
+    if(WIN32)
+      target_link_libraries(i2pd_mail_gpgme PUBLIC i2pd_application_support)
+    endif()
+    if(TARGET PkgConfig::I2PD_GPGME AND I2PD_GPGME_VERSION VERSION_LESS 2)
       target_compile_definitions(i2pd_mail_gpgme PRIVATE I2PD_GPGME_BACKPORT=1)
     endif()
-    if(I2PD_GPGME_VERSION VERSION_GREATER_EQUAL 1.24)
+    if(I2PD_GPGME_IMPORT_READY)
       target_compile_definitions(i2pd_mail_gpgme PUBLIC I2PD_HAVE_GPGME_IMPORT=1)
     endif()
     i2pd_enable_sanitizers(i2pd_mail_gpgme)
-    # Resolve the process proxy before its LocalProvider implementation.
+    # Resolve the provider binding before its LocalProvider implementation.
     target_link_libraries(i2pd-mail PRIVATE i2pd_mail_worker i2pd_mail_gpgme)
   endif()
 endif()
 if(I2PD_WITH_OPENPGP AND NOT TARGET i2pd_mail_gpgme)
-  message(WARNING "OpenPGP unavailable. Select dynamic Unix mail on a supported platform with maintained GPGME.")
+  message(WARNING "OpenPGP unavailable. Select dynamic desktop mail with maintained GPGME on a supported platform.")
 endif()
 
 # Keep both the protocol and its optional crypto provider out of the router
@@ -1378,12 +1480,15 @@ if(I2PD_BUILD_IRC)
     target_sources(i2pd_irc PRIVATE "${IRC_DIR}/IsolatedSession.cpp")
   endif()
   target_compile_features(i2pd_irc PUBLIC cxx_std_23)
-  target_include_directories(i2pd_irc PUBLIC "${IRC_DIR}")
+  target_include_directories(i2pd_irc PUBLIC "${IRC_DIR}" "${PROJECT_ROOT}/applications")
   set_target_properties(i2pd_irc PROPERTIES POSITION_INDEPENDENT_CODE ON)
   i2pd_apply_dialect(i2pd_irc PRIVATE)
   target_link_libraries(i2pd_irc PRIVATE OpenSSL::Crypto i2pd_warnings)
+  if(TARGET i2pd_application_support)
+    target_link_libraries(i2pd_irc PUBLIC i2pd_application_support)
+  endif()
   i2pd_enable_sanitizers(i2pd_irc)
-  if(UNIX AND NOT ANDROID)
+  if((UNIX OR WIN32) AND NOT ANDROID)
     target_sources(i2pd_irc PRIVATE "${IRC_DIR}/Tunnel.cpp")
   endif()
   if(ANDROID AND I2PD_BUILD_JNI)
@@ -1398,20 +1503,36 @@ if(I2PD_BUILD_IRC)
     target_link_options(i2pd_irc_jni PRIVATE -Wl,--exclude-libs,ALL)
     i2pd_enable_sanitizers(i2pd_irc_jni)
   endif()
-  if(I2PD_WITH_OTR AND UNIX AND NOT ANDROID AND NOT WITH_STATIC)
+  if(I2PD_WITH_OTR AND (UNIX OR WIN32) AND NOT ANDROID AND NOT WITH_STATIC)
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)
       pkg_check_modules(I2PD_OTR QUIET IMPORTED_TARGET libotr>=4.1.1 libotr<5 libgcrypt)
     endif()
     if(TARGET PkgConfig::I2PD_OTR)
+      add_library(i2pd_otr_provider INTERFACE)
+      target_link_libraries(i2pd_otr_provider INTERFACE PkgConfig::I2PD_OTR)
+    elseif(WIN32)
+      find_path(I2PD_OTR_INCLUDE_DIR NAMES libotr/proto.h)
+      find_library(I2PD_OTR_LIBRARY NAMES libotr libotr-5 otr)
+      find_path(I2PD_GCRYPT_INCLUDE_DIR NAMES gcrypt.h)
+      find_library(I2PD_GCRYPT_LIBRARY NAMES libgcrypt gcrypt)
+      if(I2PD_OTR_INCLUDE_DIR AND I2PD_OTR_LIBRARY AND I2PD_GCRYPT_INCLUDE_DIR AND I2PD_GCRYPT_LIBRARY)
+        add_library(i2pd_otr_provider INTERFACE)
+        target_include_directories(i2pd_otr_provider INTERFACE
+          "${I2PD_OTR_INCLUDE_DIR}" "${I2PD_GCRYPT_INCLUDE_DIR}")
+        target_link_libraries(i2pd_otr_provider INTERFACE
+          "${I2PD_OTR_LIBRARY}" "${I2PD_GCRYPT_LIBRARY}")
+      endif()
+    endif()
+    if(TARGET i2pd_otr_provider)
       target_sources(i2pd_irc PRIVATE "${IRC_DIR}/Otr.cpp")
-      target_link_libraries(i2pd_irc PRIVATE PkgConfig::I2PD_OTR)
+      target_link_libraries(i2pd_irc PUBLIC i2pd_otr_provider)
       target_compile_definitions(i2pd_irc PUBLIC I2PD_HAVE_OTR=1)
     else()
       message(WARNING "libotr 4.1.1+ and libgcrypt are required for OTR. Protected sends remain unavailable.")
     endif()
   elseif(I2PD_WITH_OTR)
-    message(WARNING "The system OTR provider requires a dynamically linked Unix desktop client")
+    message(WARNING "The system OTR provider requires a dynamically linked Unix or Win32 desktop client")
   endif()
   if(UNIX AND NOT ANDROID AND CURSES_FOUND)
     add_executable(i2pd-irc "${IRC_DIR}/main.cpp" "${IRC_DIR}/Runtime.cpp" "${TUI_DIR}/TerminalUnix.cpp")
@@ -1420,8 +1541,15 @@ if(I2PD_BUILD_IRC)
     target_link_libraries(i2pd-irc PRIVATE
       i2pd_irc i2pd_application_ipc libi2pdlang ${CURSES_LIBRARIES} OpenSSL::Crypto i2pd_warnings)
     i2pd_enable_sanitizers(i2pd-irc)
+  elseif(WIN32)
+    add_executable(i2pd-irc "${IRC_DIR}/main.cpp" "${IRC_DIR}/Runtime.cpp" "${TUI_DIR}/TerminalWin32.cpp")
+    target_include_directories(i2pd-irc PRIVATE "${LANG_DIR}" "${TUI_DIR}")
+    i2pd_apply_dialect(i2pd-irc PRIVATE)
+    target_link_libraries(i2pd-irc PRIVATE
+      i2pd_irc i2pd_application_ipc libi2pdlang OpenSSL::Crypto i2pd_warnings)
+    i2pd_enable_sanitizers(i2pd-irc)
   elseif(NOT ANDROID)
-    message(WARNING "Skipping the standalone IRC terminal, which requires Unix and ncursesw")
+    message(WARNING "Skipping the standalone IRC terminal, which requires ncursesw on Unix or a Win32 console")
   endif()
 elseif(I2PD_WITH_OTR)
   message(WARNING "Ignoring I2PD_WITH_OTR because I2PD_BUILD_IRC is disabled")
@@ -1435,12 +1563,12 @@ if(I2PD_APPLICATIONS_REQUIRED)
     message(FATAL_ERROR "The selected OpenPGP package requires desktop mail and a supported system GPGME provider")
   endif()
   if(I2PD_BUILD_MAIL AND NOT TARGET i2pd-mail)
-    message(FATAL_ERROR "The selected mail package requires Unix and ncursesw")
+    message(FATAL_ERROR "The selected mail package requires ncursesw on Unix or a Win32 console")
   endif()
   if(I2PD_BUILD_IRC AND NOT TARGET i2pd-irc AND NOT TARGET i2pd_irc_jni)
-    message(FATAL_ERROR "The selected IRC package requires Unix and ncursesw or Android JNI")
+    message(FATAL_ERROR "The selected IRC package requires ncursesw on Unix, a Win32 console or Android JNI")
   endif()
-  if(I2PD_WITH_OTR AND (NOT TARGET i2pd-irc OR NOT TARGET PkgConfig::I2PD_OTR))
+  if(I2PD_WITH_OTR AND (NOT TARGET i2pd-irc OR NOT TARGET i2pd_otr_provider))
     message(FATAL_ERROR "The selected OTR package requires IRC, dynamic linking, libotr 4.1.1+ and libgcrypt")
   endif()
 endif()

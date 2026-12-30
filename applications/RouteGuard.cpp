@@ -6,6 +6,7 @@
  */
 
 #include "RouteGuard.h"
+#include "PrivateStorage.h"
 #include "TuiClient.h"
 #include "TuiProtocol.h"
 
@@ -19,14 +20,14 @@ std::optional<Endpoint> ResolveEndpoint (std::string socket, bool external)
 	if (external) return Endpoint { { }, true };
 	if (!socket.empty ())
 	{
-		if (!socket.starts_with ('/')) return { };
+		if (!IsAbsoluteLocalPath (socket)) return { };
 		return Endpoint { std::move (socket), false };
 	}
 	// No command-line arguments belong to the console parser.
 	auto options = tui::ParseOptions (0, nullptr);
 	if (!options) return { };
 	auto resolved = tui::ResolveSocket (std::move (*options));
-	if (!resolved || !resolved->socketPath.starts_with ('/')) return { };
+	if (!resolved || !IsAbsoluteLocalPath (resolved->socketPath)) return { };
 	return Endpoint { std::move (resolved->socketPath), false };
 }
 
@@ -54,7 +55,7 @@ bool RouteGuard::BeforeConnect ()
 		m_Pending = m_Endpoint.socket.empty ();
 		return m_Pending;
 	}
-	if (!m_Endpoint.socket.starts_with ('/')) return false;
+	if (!IsAbsoluteLocalPath (m_Endpoint.socket)) return false;
 	auto client = std::make_unique<tui::Client> (m_Endpoint.socket);
 	if (!client->Connect ()) return false;
 	auto reply = client->Request ("APP-ROUTE " + m_Route.Encode ());

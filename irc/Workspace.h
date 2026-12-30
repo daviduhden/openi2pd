@@ -8,6 +8,7 @@
 #pragma once
 
 #include "Session.h"
+#include "../applications/PrivateStorage.h"
 #include "../tui/LineEditor.h"
 
 #include <algorithm>
@@ -84,7 +85,7 @@ struct Preferences
 			else if (arg == "--socket" && !prefs.external && prefs.socket.empty ())
 			{
 				prefs.socket = next ();
-				if (!prefs.socket.starts_with ('/') || !IsText (prefs.socket)) return { };
+				if (!i2p::app::IsAbsoluteLocalPath (prefs.socket) || !IsText (prefs.socket)) return { };
 			}
 			else if (arg == "--lang" && prefs.language.empty ())
 			{
@@ -118,7 +119,9 @@ struct Preferences
 				else if (arg == "--otr-profile" && account.identity.empty ())
 				{
 					const auto profile = next ();
-					if (!profile.starts_with ('/') || profile.size () > 1024 || !IsText (profile)) return { };
+					if (!i2p::app::IsAbsoluteLocalPath (profile) || profile.size () > 1024
+						|| !IsText (profile))
+						return { };
 					for (const auto & existing : prefs.accounts)
 						if (existing.identity == profile) return { };
 					account.identity = profile;

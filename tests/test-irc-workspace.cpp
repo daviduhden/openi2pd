@@ -22,6 +22,14 @@ std::optional<Preferences> ParseArgs (std::initializer_list<std::string_view> ar
 	return Preferences::Parse ({ args.begin (), args.size () });
 }
 
+#ifdef _WIN32
+constexpr auto LocalSocketPath = "C:\\tmp\\local";
+constexpr auto ProfilePath = "C:\\unused";
+#else
+constexpr auto LocalSocketPath = "/tmp/local";
+constexpr auto ProfilePath = "/unused";
+#endif
+
 void TestAccounts ()
 {
 	assert (!ParseArgs ({ }));
@@ -30,17 +38,17 @@ void TestAccounts ()
 	assert (!ParseArgs ({ "--network", "one", "chat.i2p", "65536", "0", "Guest" }));
 	assert (!ParseArgs ({ "--network", "one", "chat.i2p", "6668", "0", "Guest", "--join", "#r", "--join", "#R" }));
 	assert (!ParseArgs ({ "--network", "one", "chat.i2p", "6668", "0", "Guest", "--password", "unused" }));
-	assert (!ParseArgs ({ "--network", "one", "chat.i2p", "6668", "0", "Guest", "--socket", "/tmp/local",
+	assert (!ParseArgs ({ "--network", "one", "chat.i2p", "6668", "0", "Guest", "--socket", LocalSocketPath,
 		"--trust-external-tunnel" }));
 	assert (!ParseArgs ({ "--network", "one", "chat.i2p", "6668", "0", "Guest",
 		"--network", "ONE", "other.i2p", "6669", "1", "Guest" }));
 	assert (!ParseArgs ({ "--network", "one", "chat.i2p", "6668", "0", "Guest",
 		"--network", "other", "other.i2p", "6668", "1", "Guest" }));
 	assert (!ParseArgs ({ "--network", "one", "chat.i2p", "6668", "0", "Guest", "--create-identity", "one" }));
-	assert (!ParseArgs ({ "--network", "one", "chat.i2p", "6668", "0", "Guest", "--otr-profile", "/unused",
+	assert (!ParseArgs ({ "--network", "one", "chat.i2p", "6668", "0", "Guest", "--otr-profile", ProfilePath,
 		"--create-identity", "one", "--connect" }));
 	const auto create = ParseArgs ({ "--network", "one", "chat.i2p", "6668", "0", "Guest", "--otr-profile",
-		"/unused", "--create-identity", "one" });
+		ProfilePath, "--create-identity", "one" });
 	assert (create && create->create == "one" && !create->accounts.at (0).connect);
 }
 

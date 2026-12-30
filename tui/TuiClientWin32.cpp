@@ -36,7 +36,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <climits>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -97,19 +99,54 @@ namespace tui
 		};
 		using LocalPtr = std::unique_ptr<void, LocalFreeDeleter>;
 
-		// std::getenv is reported as deprecated by the MSVC CRT. This is a
-		// Windows-only translation unit, so read the value through the Win32
-		// API instead: no heap allocation is needed and a missing, empty or
-		// oversized variable is treated exactly like an unset one.
+		std::string ToUtf8 (const std::wstring & text)
+		{
+			if (text.empty ()) return { };
+			int size = WideCharToMultiByte (
+				CP_UTF8, WC_ERR_INVALID_CHARS, text.data (), static_cast<int> (text.size ()), nullptr, 0, nullptr, nullptr);
+			if (size <= 0) return { };
+			std::string result (static_cast<size_t> (size), '\0');
+			WideCharToMultiByte (CP_UTF8, WC_ERR_INVALID_CHARS, text.data (), static_cast<int> (text.size ()),
+				result.data (), size, nullptr, nullptr);
+			return result;
+		}
+
+		bool FromUtf8 (const std::string & text, std::wstring & result)
+		{
+			result.clear ();
+			if (text.empty() || text.size () > static_cast<size_t> (INT_MAX)) return text.empty ();
+			const int size = MultiByteToWideChar (
+				CP_UTF8, MB_ERR_INVALID_CHARS, text.data (), static_cast<int> (text.size ()), nullptr, 0);
+			if (size <= 0) return false;
+			result.resize (static_cast<size_t> (size));
+			return MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, text.data (), static_cast<int> (text.size ()),
+					   result.data (), size)
+				== size;
+		}
+
+		// std::getenv is reported as deprecated by the MSVC CRT. Read the
+		// wide value through the Win32 API and convert without an ANSI
+		// code-page round trip. Missing, empty or oversized values stay
+		// unset/empty.
 		std::string ReadEnvironmentVariable (const char * name)
 		{
-			std::array<char, 32768> buffer;
-			DWORD length = GetEnvironmentVariableA (name, buffer.data (), static_cast<DWORD> (buffer.size ()));
+			if (!name || !*name) return { };
+			const std::wstring wideName (name, name + std::strlen (name));
+			std::array<wchar_t, 32768> buffer { };
+			const DWORD length
+				= GetEnvironmentVariableW (wideName.c_str (), buffer.data (), static_cast<DWORD> (buffer.size ()));
 			if (!length || length >= static_cast<DWORD> (buffer.size ())) return { };
-			return std::string (buffer.data (), length);
+			return ToUtf8 (std::wstring (buffer.data (), length));
 		}
 
 		using detail::ReadConfigValues;
+
+		std::filesystem::path PathFromUtf8 (const std::string & path)
+		{
+			std::wstring wide;
+			if (!FromUtf8 (path, wide)) return { };
+			return std::filesystem::path (std::move (wide));
+		}
 
 		std::string DefaultDataDir (bool service)
 		{
@@ -133,7 +170,7 @@ namespace tui
 				std::filesystem::path executableDirectory = std::filesystem::path (moduleName).parent_path ();
 				std::error_code error;
 				if (std::filesystem::exists (executableDirectory / L"i2pd.conf", error) && !error)
-					return executableDirectory.string ();
+					return ToUtf8 (executableDirectory.wstring ());
 			}
 
 			const std::string appData = ReadEnvironmentVariable ("APPDATA");
@@ -146,18 +183,21 @@ namespace tui
 
 		std::string AbsolutePath (const std::string & path)
 		{
-			std::filesystem::path value (path);
-			if (value.is_absolute ()) return value.lexically_normal ().string ();
+			std::wstring wide;
+			if (!FromUtf8 (path, wide)) return path;
+			std::filesystem::path value (wide);
+			if (value.is_absolute ()) return ToUtf8 (value.lexically_normal ().wstring ());
 			std::error_code error;
 			auto absolute = std::filesystem::absolute (value, error);
 			if (error) return path;
-			return absolute.lexically_normal ().string ();
+			return ToUtf8 (absolute.lexically_normal ().wstring ());
 		}
 
 		std::string JoinPath (const std::string & directory, const std::string & leaf)
 		{
 			if (leaf.empty ()) return directory;
-			if (std::filesystem::path (leaf).is_absolute ()) return leaf;
+			std::wstring wideLeaf;
+			if (FromUtf8 (leaf, wideLeaf) && std::filesystem::path (wideLeaf).is_absolute ()) return leaf;
 			if (directory.empty ()) return leaf;
 			const char last = directory.back ();
 			if (last == '\\' || last == '/') return directory + leaf;
@@ -166,29 +206,18 @@ namespace tui
 
 		std::string Win32ErrorText (DWORD error)
 		{
-			char * message = nullptr;
-			DWORD length = FormatMessageA (
+			wchar_t * message = nullptr;
+			DWORD length = FormatMessageW (
 				FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
-				error, MAKELANGID (LANG_NEUTRAL, SUBLANG_DEFAULT), reinterpret_cast<LPSTR> (&message), 0, nullptr);
+				error, MAKELANGID (LANG_NEUTRAL, SUBLANG_DEFAULT), reinterpret_cast<LPWSTR> (&message), 0, nullptr);
 			if (!length || !message) return "Windows error " + std::to_string (error);
 
-			std::string text (message, length);
+			const std::wstring wide (message, length);
 			LocalFree (message);
+			std::string text = ToUtf8 (wide);
 			while (!text.empty () && (text.back () == '\r' || text.back () == '\n' || text.back () == ' '))
 				text.pop_back ();
 			return text;
-		}
-
-		std::string ToUtf8 (const std::wstring & text)
-		{
-			if (text.empty ()) return { };
-			int size = WideCharToMultiByte (
-				CP_UTF8, 0, text.data (), static_cast<int> (text.size ()), nullptr, 0, nullptr, nullptr);
-			if (size <= 0) return { };
-			std::string result (static_cast<size_t> (size), '\0');
-			WideCharToMultiByte (
-				CP_UTF8, 0, text.data (), static_cast<int> (text.size ()), result.data (), size, nullptr, nullptr);
-			return result;
 		}
 
 		bool GetTokenUserSid (HANDLE token, LocalPtr & sid)
@@ -332,9 +361,10 @@ namespace tui
 				auto configPath = options.configPath.empty () ? JoinPath (options.dataDir, "i2pd.conf")
 															  : AbsolutePath (options.configPath);
 				std::error_code error;
-				if (std::filesystem::is_regular_file (configPath, error))
+				const auto configFile = PathFromUtf8 (configPath);
+				if (!configFile.empty () && std::filesystem::is_regular_file (configFile, error))
 				{
-					auto values = ReadConfigValues (configPath);
+					auto values = ReadConfigValues (configFile);
 					if (values) options.language = values->language;
 				}
 			}
@@ -348,9 +378,10 @@ namespace tui
 
 		std::string configSocket;
 		std::error_code error;
-		if (std::filesystem::is_regular_file (options.configPath, error))
+		const auto configFile = PathFromUtf8 (options.configPath);
+		if (!configFile.empty () && std::filesystem::is_regular_file (configFile, error))
 		{
-			auto values = ReadConfigValues (options.configPath);
+			auto values = ReadConfigValues (configFile);
 			if (!values) return i2p::unexpected (values.error ());
 			configSocket = values->socket;
 			if (options.language.empty ()) options.language = values->language;
@@ -407,9 +438,10 @@ namespace tui
 	i2p::expected<void, std::string> Client::Impl::Connect ()
 	{
 		// One logical attempt bounded by a three-second deadline; the retry
-		// inside the loop exists only for the short window in which the
-		// daemon has closed its single instance and not yet created the next
-		// one. The pipe name is derived from the endpoint hash (TuiWin32Ipc),
+		// inside the loop covers the short window in which a worker has
+		// closed its pipe instance and not yet recreated it, or a bounded
+		// pool slot is momentarily busy. The pipe name is derived from the
+		// endpoint hash (TuiWin32Ipc),
 		// never used verbatim, so --socket cannot select an arbitrary
 		// existing pipe. The server identity is verified before the first
 		// command is written, because the DACL is the authorization boundary
@@ -429,10 +461,10 @@ namespace tui
 			if (!WaitNamedPipeW (m_PipeName.c_str (), static_cast<DWORD> (remaining)))
 			{
 				DWORD error = GetLastError ();
-				// The daemon closes its one instance after each client and
-				// creates the next one immediately. A reconnect can observe
-				// that short gap, so keep waiting within the deadline
-				// instead of treating it as a permanent failure.
+				// A worker may briefly close or recreate its pipe instance
+				// between clients, and all bounded slots may be busy. Keep
+				// waiting within the deadline instead of treating that as
+				// a permanent failure.
 				if (error == ERROR_FILE_NOT_FOUND || error == ERROR_SEM_TIMEOUT || error == ERROR_PIPE_BUSY)
 				{
 					Sleep (50);

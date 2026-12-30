@@ -20,21 +20,19 @@
 #include "StoreDrafts.h"
 #include "Tunnel.h"
 #include "UiScreen.h"
+#include "../applications/ConsoleRuntime.h"
 #include "I18N.h"
 #include "Modern.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <clocale>
-#include <csignal>
 #include <cstdio>
 #include <memory>
 #include <optional>
 #include <stop_token>
 #include <string>
 #include <string_view>
-#include <sys/resource.h>
-#include <unistd.h>
 #include <utility>
 #include <vector>
 
@@ -1351,9 +1349,11 @@ int main (int argc, char ** argv)
 {
 	try
 	{
-		if (argc == 2 && std::string_view (argv[1]) == "--help")
+		const auto arguments = i2p::app::CommandLineArguments (argc, argv);
+		if (arguments.empty ()) return 1;
+		if (arguments.size () == 2 && arguments[1] == "--help")
 		{
-			std::puts ("i2pd-mail [[--socket PATH] [--imap DESTINATION.i2p] | --trust-external-tunnel]\n"
+			std::puts ("i2pd-mail [[--socket ENDPOINT] [--imap DESTINATION.i2p] | --trust-external-tunnel]\n"
 				"          [--attachments DIR] [--drafts DIR]\n"
 #if defined(I2PD_HAVE_OPENPGP)
 				"          [--openpgp DIR]\n"
@@ -1361,18 +1361,13 @@ int main (int argc, char ** argv)
 				"          [--keymap default|vi|emacs] [--lang en|es|ru|zh-Hans]");
 			return 0;
 		}
-		if (argc < 1 || argc > 15) return 2;
-		// Never read credentials through a redirected descriptor.
+		if (arguments.size () > 15) return 2;
+		// Never read credentials through a redirected POSIX descriptor.
 		// Disable dumps before entering the terminal or opening IPC.
-		rlimit disabled { 0, 0 };
-		if (!::isatty (STDIN_FILENO) || !::isatty (STDOUT_FILENO)
-			|| ::setrlimit (RLIMIT_CORE, &disabled) != 0 || std::signal (SIGPIPE, SIG_IGN) == SIG_ERR)
-			return 1;
-		std::setlocale (LC_CTYPE, "");
-		if (!text::HasUtf8Locale ()) std::setlocale (LC_CTYPE, "C.UTF-8");
-		if (!text::HasUtf8Locale ()) return 1;
+		i2p::app::ConsoleProcess process;
+		if (!process.Prepare () || !process.SetUtf8Locale ()) return 1;
 		std::vector<std::string_view> args;
-		for (int i = 1; i < argc; ++i) args.emplace_back (argv[i]);
+		for (std::size_t i = 1; i < arguments.size (); ++i) args.emplace_back (arguments[i]);
 		auto options = Options::Parse (args);
 		if (!options) return 2;
 #if defined(I2PD_HAVE_OPENPGP)
@@ -1383,8 +1378,8 @@ int main (int argc, char ** argv)
 		i2p::i18n::SetLanguage (options->language);
 		auto endpoint = i2p::app::ResolveEndpoint (options->socket, options->external);
 		if (!endpoint) return 2;
-		// Pin the file roots after the optional helper has forked and
-		// before the terminal accepts any user input or credentials.
+		// Pin the file roots after the optional provider has initialized
+		// and before the terminal accepts any user input or credentials.
 		Console console (std::move (*options), std::move (*endpoint));
 		auto shutdown = i2p::modern::ScopeExit ([]
 		{

@@ -56,6 +56,7 @@
 #include <signal.h>
 #else
 #include <windows.h>
+#include <shellapi.h>
 #include <sddl.h>
 #endif
 
@@ -80,6 +81,47 @@ using Editor = i2p::tui::LineEditor;
 using Clock = std::chrono::steady_clock;
 using Channel = i2p::tui::SnapshotChannel<i2p::tui::Client>;
 using i2p::tui::CommandDisposition;
+
+#ifdef _WIN32
+// Read the authoritative UTF-16 command line so non-ASCII endpoints and
+// data directories never pass through the ANSI code page.
+std::vector<std::string> Utf8Arguments ()
+{
+	int count = 0;
+	LPWSTR * wide = CommandLineToArgvW (GetCommandLineW (), &count);
+	struct Release
+	{
+		LPWSTR * value;
+		~Release () { if (value) LocalFree (value); }
+	} release { wide };
+	std::vector<std::string> result;
+	if (!wide || count <= 0 || count > 4096) return result;
+	try
+	{
+		result.reserve (static_cast<std::size_t> (count));
+		for (int i = 0; i < count; ++i)
+		{
+			const auto length = std::wcslen (wide[i]);
+			if (length > static_cast<std::size_t> (INT_MAX)) return { };
+			const int size = WideCharToMultiByte (CP_UTF8, WC_ERR_INVALID_CHARS, wide[i],
+				static_cast<int> (length), nullptr, 0, nullptr, nullptr);
+			if (size < 0 || (length > 0 && size == 0)) return { };
+			std::string argument (static_cast<std::size_t> (size), '\0');
+			if (size > 0
+				&& WideCharToMultiByte (CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], static_cast<int> (length),
+					   argument.data (), size, nullptr, nullptr)
+					!= size)
+				return { };
+			result.push_back (std::move (argument));
+		}
+	}
+	catch (...)
+	{
+		return { };
+	}
+	return result;
+}
+#endif
 
 // POSIX can deliver a stop signal to the snapshot thread. The handler
 // must not take a lock or touch any of the render thread's state.
@@ -13168,7 +13210,25 @@ int RunConsoleOperation (const i2p::tui::ClientOptions & options)
 /// @post terminal::Shutdown() restored the console before returning.
 int main (int argc, char * argv[])
 {
+#ifdef _WIN32
+	(void)argc;
+	(void)argv;
+	const auto arguments = Utf8Arguments ();
+	if (arguments.empty () || arguments.size () > static_cast<std::size_t> (INT_MAX)) return EXIT_FAILURE;
+	std::vector<char *> wideArguments;
+	try
+	{
+		wideArguments.reserve (arguments.size ());
+		for (const auto & argument : arguments) wideArguments.push_back (const_cast<char *> (argument.c_str ()));
+	}
+	catch (...)
+	{
+		return EXIT_FAILURE;
+	}
+	auto options = i2p::tui::ParseOptions (static_cast<int> (wideArguments.size ()), wideArguments.data ());
+#else
 	auto options = i2p::tui::ParseOptions (argc, argv);
+#endif
 	if (!options)
 	{
 		i2p::i18n::SetLanguage ({ });

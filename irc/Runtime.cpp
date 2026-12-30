@@ -8,6 +8,7 @@
 #include "Runtime.h"
 #include "Tunnel.h"
 #include "Otr.h"
+#include "../applications/PrivateStorage.h"
 
 #include <algorithm>
 #include <array>
@@ -27,7 +28,8 @@ std::unique_ptr<OtrProvider> Load (const Account & account)
 {
 	if (account.identity.empty ()) return { };
 #if defined(I2PD_HAVE_OTR)
-	auto provider = OpenOtr (account.config, account.service, account.identity);
+	const auto profile = i2p::app::Utf8FilesystemPath (account.identity);
+	auto provider = OpenOtr (account.config, account.service, profile);
 	if (provider) return provider;
 #endif
 	// Never silently change to another identity or unprotected profile.

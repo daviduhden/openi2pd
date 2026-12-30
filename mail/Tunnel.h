@@ -7,17 +7,15 @@
 
 #pragma once
 
-#include <cerrno>
 #include <chrono>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <poll.h>
+#include <span>
 #include <stop_token>
-#include <sys/socket.h>
-#include <unistd.h>
+#include <string>
+#include <string_view>
 #include <utility>
 #include "ChannelInput.h"
-#include "RouteGuard.h"
+#include "../applications/LocalSocket.h"
+#include "../applications/RouteGuard.h"
 
 namespace i2p::mail
 {
@@ -27,46 +25,29 @@ namespace i2p::mail
 class Tunnel final
 {
 	using Clock = std::chrono::steady_clock;
-	struct Socket
-	{
-		int fd = -1;
-		~Socket ()
-		{
-			if (fd >= 0) close (fd);
-		}
-	};
-	Socket m_Socket;
+	app::LocalSocket m_Socket;
 	std::stop_token m_Stop;
 	std::string m_Generation;
 	Clock::time_point m_End = Clock::now () + std::chrono::seconds (45);
 	ChannelInput m_Input;
 
-	void Wait (short events)
+	void Wait (bool read, bool write)
 	{
-		pollfd item { m_Socket.fd, events, 0 };
-		for (;;)
-		{
-			auto left = std::chrono::ceil<std::chrono::milliseconds> (m_End - Clock::now ()).count ();
-			Require (left > 0 && !m_Stop.stop_requested ());
-			auto ready = poll (&item, 1, left > 200 ? 200 : static_cast<int> (left));
-			if (ready == 0) continue;
-			if (ready < 0 && errno == EINTR) continue;
-			Require (ready == 1 && (item.revents & events) && Clock::now () < m_End && !m_Stop.stop_requested ());
-			return;
-		}
+		const auto ready = m_Socket.Wait (read, write, m_End, m_Stop);
+		Require (ready == app::LocalSocket::WaitResult::Ready && Clock::now () < m_End
+			&& !m_Stop.stop_requested ());
 	}
-
-	static bool Retry () { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
 
 	size_t Refill (std::span<char> data)
 	{
 		for (;;)
 		{
-			Wait (POLLIN);
-			const auto count = recv (m_Socket.fd, data.data (), data.size (), 0);
-			if (count < 0 && Retry ()) continue;
-			Require (count > 0);
-			return static_cast<size_t> (count);
+			Wait (true, false);
+			size_t count = 0;
+			const auto result = m_Socket.Receive (data, count);
+			if (result == app::LocalSocket::IoResult::WouldBlock) continue;
+			Require (result == app::LocalSocket::IoResult::Ok && count > 0);
+			return count;
 		}
 	}
 
@@ -77,28 +58,17 @@ public:
 		Require (route.kind == app::ApplicationRoute::Kind::Mail, Reason::InvalidInput);
 		app::RouteGuard guard (endpoint, route);
 		Require (!m_Stop.stop_requested () && guard.BeforeConnect () && !m_Stop.stop_requested ());
-		m_Socket.fd = socket (AF_INET, SOCK_STREAM, 0);
-		const int fd = m_Socket.fd;
-		Require (fd >= 0 && fcntl (fd, F_SETFD, FD_CLOEXEC) == 0);
-#ifdef SO_NOSIGPIPE
-		const int enabled = 1;
-		Require (setsockopt (fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof (enabled)) == 0);
-#endif
-		int flags = fcntl (fd, F_GETFL);
-		Require (flags >= 0 && fcntl (fd, F_SETFL, flags | O_NONBLOCK) == 0);
-		sockaddr_in address { };
-		address.sin_family = AF_INET;
-		address.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
-		address.sin_port = htons (route.local);
-		if (connect (fd, reinterpret_cast<sockaddr *> (&address), sizeof (address)) < 0)
+		Require (m_Socket.Open ());
+		const auto started = m_Socket.StartConnect (route.local);
+		if (started == app::LocalSocket::StartResult::InProgress)
 		{
-			Require (errno == EINPROGRESS);
-			Wait (POLLOUT);
-			int error { };
-			socklen_t size = sizeof (error);
-			Require (getsockopt (fd, SOL_SOCKET, SO_ERROR, &error, &size) == 0 && size == sizeof (error) && !error);
+			Wait (false, true);
+			Require (m_Socket.FinishConnect () == 0);
 		}
-		Require (!m_Stop.stop_requested () && guard.AfterConnect () && !m_Stop.stop_requested () && Clock::now () < m_End);
+		else
+			Require (started == app::LocalSocket::StartResult::Connected);
+		Require (!m_Stop.stop_requested () && guard.AfterConnect () && !m_Stop.stop_requested ()
+			&& Clock::now () < m_End);
 		m_Generation = guard.Generation ();
 	}
 
@@ -106,16 +76,17 @@ public:
 	Tunnel & operator= (const Tunnel &) = delete;
 	const std::string & Generation () const noexcept { return m_Generation; }
 
-	/// Send all bytes or fail. The caller ignores SIGPIPE.
+	/// Send all bytes or fail.
 	void Send (std::string_view input)
 	{
 		while (!input.empty ())
 		{
-			Wait (POLLOUT);
-			auto sent = send (m_Socket.fd, input.data (), input.size (), 0);
-			if (sent < 0 && Retry ()) continue;
-			Require (sent > 0);
-			input.remove_prefix (static_cast<size_t> (sent));
+			Wait (false, true);
+			size_t sent = 0;
+			const auto result = m_Socket.Send (input, sent);
+			if (result == app::LocalSocket::IoResult::WouldBlock) continue;
+			Require (result == app::LocalSocket::IoResult::Ok && sent > 0);
+			input.remove_prefix (sent);
 		}
 	}
 

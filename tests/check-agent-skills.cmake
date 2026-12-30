@@ -74,6 +74,7 @@ set(expected_skills
   openi2pd-memory-security
   openi2pd-openbsd
   openi2pd-packaging
+  openi2pd-portability
   openi2pd-privsep
   openi2pd-release
   openi2pd-tooling

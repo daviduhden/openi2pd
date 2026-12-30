@@ -2,7 +2,7 @@
  * See the LICENSE file at the top of the project tree for copyright
  * and license details.
  *
- * openi2pd: explicit private draft copies for the Unix mail client.
+ * openi2pd: explicit private draft copies for the desktop mail client.
  */
 
 #pragma once

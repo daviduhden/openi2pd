@@ -2,29 +2,32 @@
  * See the LICENSE file at the top of the project tree for copyright
  * and license details.
  *
- * openi2pd: explicit private file exchange on Unix.
+ * openi2pd: explicit private file exchange.
  */
 
 #pragma once
 
 #include "Smtp.h"
+#include "../applications/PrivateStorage.h"
 #include "../libi2pd/Modern.h"
 #include <algorithm>
 #include <array>
 #include <cerrno>
 #include <cstdint>
-#include <fcntl.h>
 #include <openssl/crypto.h>
 #include <optional>
 #include <stop_token>
 #include <string>
 #include <string_view>
-#include <sys/stat.h>
-#include <unistd.h>
 #include <utility>
 #include <vector>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #ifdef __linux__
 #include <sys/auxv.h>
+#endif
 #endif
 
 namespace i2p::mail::workspace
@@ -36,9 +39,86 @@ inline bool LocalName (std::string_view name)
 	constexpr std::string_view letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
 	return !name.empty () && name.size () <= MaxFilename && letters.find (name.front ()) != letters.npos
 		&& !name.ends_with ('.')
-		&& name.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == name.npos;
+		&& name.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == name.npos
+		&& i2p::app::IsSafeLeafName (name);
 }
 
+#ifdef _WIN32
+/// Throw the mail failure vocabulary for a shared private-storage result.
+inline void CheckPrivateStatus (i2p::app::StorageStatus status)
+{
+	if (status == i2p::app::StorageStatus::Ok) return;
+	if (status == i2p::app::StorageStatus::Invalid) throw Failure { Reason::InvalidInput };
+	if (status == i2p::app::StorageStatus::TooLarge) throw Failure { Reason::TooLarge };
+	throw Failure { Reason::Protocol };
+}
+
+/// Pin a pre-existing owner-only directory with the shared Win32 backend
+/// (protected DACL, persistent ACLs, pinned ancestors and reparse rejection).
+class PrivateDirectory final
+{
+public:
+	using Identity = i2p::app::PrivateDirectory::Identity;
+	PrivateDirectory () = default;
+	explicit PrivateDirectory (std::string_view path, std::stop_token stop = { })
+	{
+		if (!path.empty ()) Open (path, stop);
+	}
+	PrivateDirectory (const PrivateDirectory &) = delete;
+	PrivateDirectory & operator= (const PrivateDirectory &) = delete;
+
+	bool IsOpen () const noexcept { return m_Directory.IsOpen (); }
+	const i2p::app::PrivateDirectory & Native () const noexcept { return m_Directory; }
+	i2p::app::PrivateDirectory & Native () noexcept { return m_Directory; }
+	const std::vector<Identity> & Trail () const noexcept { return m_Directory.Trail (); }
+
+	void Open (std::string_view path, std::stop_token stop)
+	{
+		const auto status = m_Directory.Open (path, false, stop);
+		if (status == i2p::app::StorageStatus::Invalid) Require (false, Reason::InvalidInput);
+		CheckPrivateStatus (status);
+	}
+
+	static std::optional<Identity> CheckRoots (const PrivateDirectory & drafts, const PrivateDirectory & files,
+		std::string_view keys, std::stop_token stop = { })
+	{
+		const PrivateDirectory home (keys, stop);
+		const std::array roots { &drafts, &files, &home };
+		for (std::size_t i = 0; i < roots.size (); ++i)
+			for (std::size_t j = 0; j < roots.size (); ++j)
+				if (j != i) Require (!i2p::app::RootsOverlap (roots[i]->m_Directory, roots[j]->m_Directory),
+					Reason::InvalidInput);
+		if (!home.m_Directory.IsOpen ()) return { };
+		return home.m_Directory.Id ();
+	}
+
+private:
+	i2p::app::PrivateDirectory m_Directory;
+};
+
+/// Common transfer primitive for attachments and saved drafts.
+class PrivateFile final
+{
+	static constexpr std::string_view Temporary = ".openi2pd-mail.part";
+public:
+	static Enclosure Read (const PrivateDirectory & store, const std::string & name, size_t room, std::stop_token stop)
+	{
+		Require (LocalName (name) && room <= MaxMessage, Reason::InvalidInput);
+		std::string data;
+		CheckPrivateStatus (store.Native ().Read (name, room, data, stop));
+		return Enclosure { name, std::move (data) };
+	}
+
+	static bool Publish (const PrivateDirectory & store, const std::string & name, std::string_view data,
+		std::stop_token stop)
+	{
+		Require (LocalName (name), Reason::InvalidInput);
+		Require (data.size () <= MaxMessage, Reason::TooLarge);
+		CheckPrivateStatus (store.Native ().Publish (name, Temporary, false, data, stop));
+		return true;
+	}
+};
+#else
 /// Compare descriptor metadata without reopening an untrusted path.
 /// The UI and synthetic tests can use the same permission rules.
 struct AttachmentPolicy
@@ -281,6 +361,7 @@ public:
 		return true;
 	}
 };
+#endif
 
 /// One confirmed operation on a dedicated worker with no channel,
 /// account or password. All file operands are local names.

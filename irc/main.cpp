@@ -9,14 +9,14 @@
 #include "Otr.h"
 #include "Theme.h"
 #include "TerminalText.h"
+#include "../applications/ConsoleRuntime.h"
+#include "../applications/PrivateStorage.h"
 #include "I18N.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
-#include <clocale>
-#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
@@ -26,8 +26,6 @@
 #include <stdexcept>
 #include <utility>
 #include <vector>
-#include <sys/resource.h>
-#include <unistd.h>
 #include <openssl/crypto.h>
 
 namespace
@@ -39,10 +37,9 @@ namespace term = i2p::tui::terminal;
 namespace text = term::text;
 using namespace std::chrono_literals;
 
-// A process signal can arrive on the network owner thread.
+// A process signal or console control event can arrive on a helper thread.
 static_assert (std::atomic<bool>::is_always_lock_free);
 std::atomic<bool> interrupted { false };
-void Interrupt (int) { interrupted.store (true, std::memory_order_relaxed); }
 
 void Diagnostic (std::string_view message)
 {
@@ -872,7 +869,8 @@ int CreateIdentity (const Account & account)
 	};
 	if (show ({ details, account.identity, warning, instruction }) != term::KEY_F8 || interrupted)
 		return EXIT_FAILURE;
-	auto provider = OpenOtr (config, account.service, account.identity, OtrIdentity::CreateConfirmed);
+	auto provider = OpenOtr (config, account.service, i2p::app::Utf8FilesystemPath (account.identity),
+		OtrIdentity::CreateConfirmed);
 	if (!provider) return EXIT_FAILURE;
 	const auto fingerprint = provider->LocalFingerprint ();
 	(void)show ({ tr ("Your public fingerprint"), fingerprint });
@@ -901,14 +899,16 @@ int main (int argc, char ** argv)
 	try
 	{
 		i2p::i18n::SetLanguage ({ });
-		if (argc == 2 && (std::string_view (argv[1]) == "--help" || std::string_view (argv[1]) == "-h"))
+		const auto arguments = i2p::app::CommandLineArguments (argc, argv);
+		if (arguments.empty ()) return EXIT_FAILURE;
+		if (arguments.size () == 2 && (arguments[1] == "--help" || arguments[1] == "-h"))
 		{
 			Usage ();
 			return EXIT_SUCCESS;
 		}
-		if (argc < 2 || argc > 384) return EXIT_FAILURE;
+		if (arguments.size () < 2 || arguments.size () > 384) return EXIT_FAILURE;
 		std::vector<std::string_view> args;
-		for (int i = 1; i < argc; ++i) args.emplace_back (argv[i]);
+		for (std::size_t i = 1; i < arguments.size (); ++i) args.emplace_back (arguments[i]);
 		const auto prefs = Preferences::Parse (args);
 		if (!prefs)
 		{
@@ -923,15 +923,8 @@ int main (int argc, char ** argv)
 			return EXIT_FAILURE;
 		}
 #endif
-		rlimit disabled { 0, 0 };
-		if (!isatty (STDIN_FILENO) || !isatty (STDOUT_FILENO) || setrlimit (RLIMIT_CORE, &disabled)
-			|| std::signal (SIGPIPE, SIG_IGN) == SIG_ERR || std::signal (SIGTERM, Interrupt) == SIG_ERR
-			|| std::signal (SIGHUP, Interrupt) == SIG_ERR || std::signal (SIGINT, Interrupt) == SIG_ERR)
-			return EXIT_FAILURE;
-		std::setlocale (LC_CTYPE, "");
-		if (!text::HasUtf8Locale ()) std::setlocale (LC_CTYPE, "C.UTF-8");
-		if (!text::HasUtf8Locale ()) std::setlocale (LC_CTYPE, "en_US.UTF-8");
-		if (!text::HasUtf8Locale ()) return EXIT_FAILURE;
+		i2p::app::ConsoleProcess process;
+		if (!process.Prepare (&interrupted) || !process.SetUtf8Locale ()) return EXIT_FAILURE;
 		const int status = Run (*prefs);
 		if (status != EXIT_SUCCESS) Diagnostic (tr ("Unable to open the IRC account or its protected profile."));
 		return status;

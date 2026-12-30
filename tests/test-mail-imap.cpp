@@ -39,8 +39,15 @@ void Routes ()
 	assert (defaults && defaults->Incoming () == Service::POP3);
 	assert (defaults->Route (Service::POP3).Encode () == "mail 7660 110 pop.postman.i2p");
 	assert (Refused ([&] { (void)defaults->Route (Service::IMAP); }, Reason::InvalidInput));
-	const auto options = parse ({ "--imap", "inbox.i2p", "--socket", "/private/socket",
-		"--keymap", "vi", "--attachments", "/private/files", "--lang", "es" });
+#ifdef _WIN32
+	const auto socketPath = "C:\\private\\socket";
+	const auto filesPath = "C:\\private\\files";
+#else
+	const auto socketPath = "/private/socket";
+	const auto filesPath = "/private/files";
+#endif
+	const auto options = parse ({ "--imap", "inbox.i2p", "--socket", socketPath,
+		"--keymap", "vi", "--attachments", filesPath, "--lang", "es" });
 	assert (options && !options->external && options->Incoming () == Service::IMAP);
 	assert (options->Route (Service::IMAP).Encode () == "mail 7661 143 inbox.i2p");
 	assert (options->Route (Service::SMTP).Encode () == "mail 7659 25 smtp.postman.i2p");

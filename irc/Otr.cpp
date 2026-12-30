@@ -6,6 +6,7 @@
  */
 
 #include "Otr.h"
+#include "../applications/PrivateStorage.h"
 #include "../libi2pd/Modern.h"
 
 #include <algorithm>
@@ -16,16 +17,12 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string_view>
 #include <system_error>
 #include <type_traits>
 #include <utility>
 #include <vector>
-
-#include <fcntl.h>
-#include <sys/file.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include <openssl/crypto.h>
 #include <gcrypt.h>
@@ -83,13 +80,7 @@ bool Initialize ()
 	return false;
 }
 
-struct CloseFile
-{
-	void operator() (std::FILE * stream) const noexcept { std::fclose (stream); }
-};
-using File = std::unique_ptr<std::FILE, CloseFile>;
-
-// Hold the directory and its advisory lock for the provider lifetime.
+// Hold the directory and its exclusive lock for the provider lifetime.
 // Neither the IRC server nor its peers supply any filesystem names.
 class Profile final
 {
@@ -97,94 +88,48 @@ public:
 	Profile () = default;
 	Profile (const Profile &) = delete;
 	Profile & operator= (const Profile &) = delete;
-	~Profile () { if (m_Directory >= 0) ::close (m_Directory); }
 
 	bool Open (const std::filesystem::path & directory, bool create)
 	{
-		if (!directory.is_absolute () || !directory.has_filename ()
-			|| directory.native ().find ('\0') != std::string::npos)
-			return false;
-		constexpr int flags = O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW;
-		m_Directory = ::open ("/", flags);
-		if (m_Directory < 0) return false;
-		const auto path = directory.relative_path ();
-		for (auto it = path.begin (); it != path.end ();)
+		try
 		{
-			const auto component = *it++;
-			if (component.empty () || component == "." || component == "..") return false;
-			const bool last = it == path.end ();
-			if (last && create && (::mkdirat (m_Directory, component.c_str (), 0700) || ::fsync (m_Directory)))
-				return false;
-			const int child = ::openat (m_Directory, component.c_str (), flags);
-			if (child < 0) return false;
-			::close (std::exchange (m_Directory, child));
-			struct stat st { };
-			if (::fstat (child, &st) || !S_ISDIR (st.st_mode)) return false;
-			if (last) return Private () && !::flock (child, LOCK_EX | LOCK_NB);
-			if ((st.st_uid != 0 && st.st_uid != ::geteuid ())
-				|| ((st.st_mode & 0022) && !(st.st_mode & S_ISVTX)))
-				return false;
+			const auto bytes = directory.u8string ();
+			const std::string utf8 (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
+			if (m_Directory.Open (utf8, create) != i2p::app::StorageStatus::Ok) return false;
+			return m_Directory.LockExclusive () == i2p::app::StorageStatus::Ok;
 		}
-		return false;
+		catch (...)
+		{
+			return false;
+		}
 	}
 
-	File Read (const char * name) const
+	bool ReadBytes (const char * name, std::string & data) const
 	{
-		struct stat st { };
-		if (!Private () || ::fstatat (m_Directory, name, &st, AT_SYMLINK_NOFOLLOW) || !Safe (st) || !st.st_size)
-			return { };
-		const int fd = ::openat (m_Directory, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
-		if (fd < 0) return { };
-		struct stat opened { };
-		if (!::fstat (fd, &opened) && Safe (opened) && opened.st_size == st.st_size
-			&& opened.st_ino == st.st_ino && opened.st_dev == st.st_dev)
-			if (auto * stream = ::fdopen (fd, "rb")) return File (stream);
-		::close (fd);
-		return { };
+		return m_Directory.Read (name, MaxFile, data) == i2p::app::StorageStatus::Ok;
 	}
 
-	// The provider can replace the verified list only. A key must
-	// never supersede an earlier identity, even after a crash.
+	bool OpenStream (const char * name, std::FILE *& stream) const
+	{
+		return m_Directory.OpenReadStream (name, MaxFile, stream) == i2p::app::StorageStatus::Ok;
+	}
+
+	bool PublishBytes (const char * name, bool replace, std::string_view data) const
+	{
+		return !data.empty ()
+			&& m_Directory.Publish (name, ".pending", replace, data) == i2p::app::StorageStatus::Ok;
+	}
+
 	template <typename Writer>
-	bool Publish (const char * name, bool replace, Writer write) const
+	bool PublishStream (const char * name, bool replace, Writer write) const
 	{
-		if (!Private ()) return false;
-		constexpr char stage[] = ".pending";
-		const int fd = ::openat (m_Directory, stage, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-		if (fd < 0) return false;
-		auto cleanup = ScopeExit ([&] { ::unlinkat (m_Directory, stage, 0); });
-		File file (::fdopen (fd, "w+b"));
-		if (!file) { ::close (fd); return false; }
-		struct stat st { };
-		if (::fstat (fd, &st) || !Safe (st) || !write (file.get ()) || std::ferror (file.get ())
-			|| std::fflush (file.get ()) || ::fstat (fd, &st) || !Safe (st) || !st.st_size
-			|| ::fsync (fd) || std::fclose (file.release ()))
-			return false;
-		if (replace)
-		{
-			if (::renameat (m_Directory, stage, m_Directory, name)) return false;
-		}
-		else if (::linkat (m_Directory, stage, m_Directory, name, 0) || ::unlinkat (m_Directory, stage, 0))
-			return false;
-		cleanup.dismiss ();
-		return !::fsync (m_Directory);
+		return m_Directory.PublishStream (name, ".pending", replace,
+				   [&] (std::FILE * stream) { return write (stream); })
+			== i2p::app::StorageStatus::Ok;
 	}
 
 private:
-	bool Private () const
-	{
-		struct stat st { };
-		return !::fstat (m_Directory, &st) && S_ISDIR (st.st_mode) && st.st_uid == ::geteuid ()
-			&& (st.st_mode & 07777) == 0700;
-	}
-
-	static bool Safe (const struct stat & st)
-	{
-		return S_ISREG (st.st_mode) && st.st_nlink == 1 && st.st_uid == ::geteuid ()
-			&& (st.st_mode & 07777) == 0600 && st.st_size >= 0 && st.st_size <= static_cast<off_t> (MaxFile);
-	}
-
-	int m_Directory = -1;
+	i2p::app::PrivateDirectory m_Directory;
 };
 
 bool Generate (OtrlUserState user, const char * account, std::FILE * file)
@@ -406,14 +351,16 @@ public:
 		if (!m_User || !m_Profile.Open (directory, create)) return false;
 		if (create)
 		{
-			if (!m_Profile.Publish (KeyFile, false, [this] (std::FILE * stream)
+			if (!m_Profile.PublishStream (KeyFile, false, [this] (std::FILE * stream)
 				{ return Generate (m_User.get (), m_Account.c_str (), stream) && CheckKey (); }))
 				return false;
 			return Save ({ }, false);
 		}
-		auto file = m_Profile.Read (KeyFile);
-		if (!file || otrl_privkey_read_FILEp (m_User.get (), file.get ()) || std::ferror (file.get ()) || !CheckKey ())
-			return false;
+		std::FILE * file = nullptr;
+		if (!m_Profile.OpenStream (KeyFile, file) || !file) return false;
+		const bool read = !otrl_privkey_read_FILEp (m_User.get (), file) && !std::ferror (file) && CheckKey ();
+		std::fclose (file);
+		if (!read) return false;
 		if (!ReadTrust (m_Verified)) return false;
 		m_Known = m_Verified;
 		return true;
@@ -500,11 +447,23 @@ private:
 	bool BeginEpoch ()
 	{
 		if (m_Instance) return true;
+#ifdef _WIN32
+#ifdef _MSC_VER
+		std::FILE * memory = nullptr;
+		if (tmpfile_s (&memory) != 0) memory = nullptr;
+#else
+		std::FILE * memory = std::tmpfile ();
+#endif
+#else
 		char buffer[512] { };
-		File memory (::fmemopen (buffer, sizeof (buffer), "w"));
-		if (!memory || otrl_instag_generate_FILEp (m_User.get (), memory.get (), m_Account.c_str (), Protocol)
-			|| std::fflush (memory.get ()) || std::ferror (memory.get ()))
-			return false;
+		std::FILE * memory = ::fmemopen (buffer, sizeof (buffer), "w");
+#endif
+		if (!memory) return false;
+		const bool generated
+			= !otrl_instag_generate_FILEp (m_User.get (), memory, m_Account.c_str (), Protocol)
+			&& !std::fflush (memory) && !std::ferror (memory);
+		std::fclose (memory);
+		if (!generated) return false;
 		const auto * tag = otrl_instag_find (m_User.get (), m_Account.c_str (), Protocol);
 		if (!tag || tag->instag < OTRL_MIN_VALID_INSTAG) return false;
 		m_Instance = tag->instag;
@@ -542,12 +501,9 @@ private:
 
 	bool ReadTrust (Prints & prints) const
 	{
-		auto file = m_Profile.Read (TrustFile);
-		if (!file) return false;
-		std::array<char, MaxFile + 1> bytes;
-		const auto length = std::fread (bytes.data (), 1, bytes.size (), file.get ());
-		if (length > MaxFile || std::ferror (file.get ()) || !std::feof (file.get ())) return false;
-		std::string_view text (bytes.data (), length);
+		std::string data;
+		if (!m_Profile.ReadBytes (TrustFile, data)) return false;
+		std::string_view text (data);
 		const auto prefix = Prefix ();
 		if (!text.starts_with (prefix)) return false;
 		text.remove_prefix (prefix.size ());
@@ -575,8 +531,7 @@ private:
 		auto text = Prefix ();
 		for (const auto & [peer, print] : prints) text.append (peer).append ("\t").append (print).append ("\n");
 		text.append (".\n");
-		return text.size () <= MaxFile && m_Profile.Publish (TrustFile, replace, [&] (std::FILE * stream)
-			{ return std::fwrite (text.data (), 1, text.size (), stream) == text.size (); });
+		return text.size () <= MaxFile && m_Profile.PublishBytes (TrustFile, replace, text);
 	}
 
 	bool Trust (Batch & batch, Conversation & chat, Operation op, std::string_view data);

@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <string_view>
@@ -23,10 +24,10 @@ struct ConsoleConfig
 /// Match the daemon's top-level keys, dotted keys and [tui] section.
 /// A private client-only file can also supply [tui] language or lang.
 /// Do not import an unrelated section's datadir or retain its operands.
-inline i2p::expected<ConsoleConfig, std::string> ReadConfigValues (const std::string & path)
+inline i2p::expected<ConsoleConfig, std::string> ReadConfigValues (const std::filesystem::path & path)
 {
 	std::ifstream config (path);
-	if (!config) return i2p::unexpected ("can't open " + path);
+	if (!config) return i2p::unexpected ("can't open configuration file");
 	auto trim = [] (std::string_view value)
 	{
 		const auto first = value.find_first_not_of (" \t\r");
@@ -64,7 +65,7 @@ inline i2p::expected<ConsoleConfig, std::string> ReadConfigValues (const std::st
 		else if ((tui && key == "socket") || (global && key == "tui.socket")) values.socket = value;
 		else if (tui && (key == "language" || key == "lang")) values.language = value;
 	}
-	if (config.bad ()) return i2p::unexpected ("can't read " + path);
+	if (config.bad ()) return i2p::unexpected ("can't read configuration file");
 	if (values.language.empty ()) values.language = language;
 	return values;
 }

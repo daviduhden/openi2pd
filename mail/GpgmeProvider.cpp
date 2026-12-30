@@ -7,17 +7,23 @@
 
 #include "OpenPgp.h"
 #include "StoreAttachments.h"
+#include "../applications/PrivateStorage.h"
 #include <gpgme.h>
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <charconv>
 #include <cstring>
 #include <ctime>
+#ifndef _WIN32
 #include <dirent.h>
+#include <sys/stat.h>
+#endif
 #include <limits>
 #include <optional>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace i2p::mail::pgp
 {
@@ -53,26 +59,31 @@ namespace
 	// can enter a growing container. A failed operation exposes no prefix.
 	class Output final
 	{
-		static ssize_t Write (void * handle, const void * buffer, size_t count) noexcept
+#ifdef _WIN32
+		using Size = gpgme_ssize_t;
+#else
+		using Size = ssize_t;
+#endif
+		static Size Write (void * handle, const void * buffer, size_t count) noexcept
 		{
 			auto & self = *static_cast<Output *> (handle);
 			if (self.m_Failed || count > self.m_Limit - self.m_Bytes.size ())
 			{
 				self.m_Failed = true;
 				errno = EFBIG;
-				return -1;
+				return static_cast<Size> (-1);
 			}
 			if (!count) return 0;
 			try
 			{
 				self.m_Bytes.append (static_cast<const char *> (buffer), count);
-				return static_cast<ssize_t> (count);
+				return static_cast<Size> (count);
 			}
 			catch (...)
 			{
 				self.m_Failed = true;
 				errno = ENOMEM;
-				return -1;
+				return static_cast<Size> (-1);
 			}
 		}
 
@@ -180,13 +191,37 @@ namespace
 	class Home final
 	{
 		workspace::PrivateDirectory m_Root, m_Directory;
+#ifdef _WIN32
+		std::string m_Account;
+		std::stop_token m_Stop;
+#endif
 		std::string m_Path;
 
 	public:
 		Home (std::string_view root, std::string_view account, std::stop_token stop)
+#ifdef _WIN32
+			: m_Account (account), m_Stop (stop)
+#endif
 		{
 			Check (Account (account) && root.size () <= 4096 - account.size () - 1);
 			m_Root.Open (root, stop);
+#ifdef _WIN32
+			Check (i2p::app::IsAbsoluteLocalPath (root));
+			m_Path = std::string (root) + "\\" + std::string (account);
+			m_Directory.Open (m_Path, stop);
+			// Use the validated normalised spelling (fixes mixed separators)
+			// in the path handed to the provider engine.
+			m_Path = m_Directory.Native ().Path ();
+			auto containsAccount = [&]
+			{
+				std::vector<std::string> entries;
+				Check (m_Root.Native ().List (entries) == i2p::app::StorageStatus::Ok);
+				for (const auto & entry : entries)
+					if (entry == account) return true;
+				return false;
+			};
+			Check (containsAccount ());
+#else
 			m_Path = std::string (root) + "/" + std::string (account);
 			m_Directory.Open (m_Path, stop);
 			const int directory = ::openat (m_Root.Get (), ".", O_RDONLY | O_CLOEXEC | O_DIRECTORY);
@@ -209,17 +244,31 @@ namespace
 				}
 			}
 			Check (found);
+#endif
 			Validate ();
 		}
 
 		void Validate () const
 		{
+#ifndef _WIN32
 			struct stat opened { }, current { };
 			Check (::fstat (m_Directory.Get (), &opened) == 0 && ::lstat (m_Path.c_str (), &current) == 0
 				&& workspace::AttachmentPolicy::Same (opened, current)
 				&& workspace::AttachmentPolicy::Owned (current, ::geteuid ()));
 			for (const auto * name : { "gpg.conf", "options", "common.conf", "gpg-agent.conf", "dirmngr.conf" })
 				Check (::fstatat (m_Directory.Get (), name, &current, AT_SYMLINK_NOFOLLOW) == -1 && errno == ENOENT);
+#else
+			Check (!m_Stop.stop_requested () && m_Root.Native ().Recheck (m_Stop) == i2p::app::StorageStatus::Ok
+				&& m_Directory.Native ().Recheck (m_Stop) == i2p::app::StorageStatus::Ok);
+			std::vector<std::string> rootEntries;
+			Check (m_Root.Native ().List (rootEntries) == i2p::app::StorageStatus::Ok
+				&& std::ranges::find (rootEntries, m_Account) != rootEntries.end ());
+			for (const auto * name : { "gpg.conf", "options", "common.conf", "gpg-agent.conf", "dirmngr.conf" })
+			{
+				bool exists = false;
+				Check (m_Directory.Native ().Exists (name, exists) == i2p::app::StorageStatus::Ok && !exists);
+			}
+#endif
 		}
 
 		const char * Path () const noexcept { return m_Path.c_str (); }
@@ -256,8 +305,27 @@ namespace
 		Success (gpgme_ctx_set_engine_info (ctx, GPGME_PROTOCOL_OpenPGP, nullptr, home.Path ()));
 		auto engine = gpgme_ctx_get_engine_info (ctx);
 		while (engine && engine->protocol != GPGME_PROTOCOL_OpenPGP) engine = engine->next;
-		Check (engine && engine->file_name && engine->file_name[0] == '/' && engine->home_dir
-			&& !std::strcmp (engine->home_dir, home.Path ()) && SupportsOffline (engine->version));
+#ifdef _WIN32
+		const auto asciiEqualIgnoreCase = [] (std::string_view left, std::string_view right)
+		{
+			if (left.size () != right.size ()) return false;
+			for (std::size_t i = 0; i < left.size (); ++i)
+			{
+				auto a = static_cast<unsigned char> (left[i]);
+				auto b = static_cast<unsigned char> (right[i]);
+				if (a >= 'A' && a <= 'Z') a = static_cast<unsigned char> (a - 'A' + 'a');
+				if (b >= 'A' && b <= 'Z') b = static_cast<unsigned char> (b - 'A' + 'a');
+				if (a != b) return false;
+			}
+			return true;
+		};
+		const bool absoluteEngine = engine && engine->file_name && i2p::app::IsAbsoluteLocalPath (engine->file_name);
+		const bool sameHome = engine && engine->home_dir && asciiEqualIgnoreCase (engine->home_dir, home.Path ());
+#else
+		const bool absoluteEngine = engine && engine->file_name && engine->file_name[0] == '/';
+		const bool sameHome = engine && engine->home_dir && !std::strcmp (engine->home_dir, home.Path ());
+#endif
+		Check (absoluteEngine && sameHome && SupportsOffline (engine->version));
 		gpgme_set_offline (ctx, 1);
 		gpgme_set_armor (ctx, 1);
 		// Use a previously unlocked local key or fail. Never prompt

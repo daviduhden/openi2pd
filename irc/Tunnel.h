@@ -2,12 +2,13 @@
  * See the LICENSE file at the top of the project tree for copyright
  * and license details.
  *
- * openi2pd: nonblocking POSIX adapter for a local ircclient tunnel.
+ * openi2pd: nonblocking adapter for a local ircclient tunnel.
  */
 
 #pragma once
 
 #include "Session.h"
+#include "../applications/LocalSocket.h"
 
 #include <functional>
 #include <stop_token>
@@ -37,7 +38,7 @@ private:
 	bool Verified (Session & session, bool connected, const std::stop_token & stop);
 	void Close ();
 	Verify m_Verify;
-	int m_Fd = -1;
+	i2p::app::LocalSocket m_Socket;
 	std::uint64_t m_Epoch = 0;
 	std::weak_ptr<Session::Lifetime> m_Owner;
 	bool m_Connecting = false;

@@ -26,6 +26,7 @@
 #include <windows.h>
 #include <sddl.h>
 
+#include <array>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -62,9 +63,10 @@ void TestPipeNameShape ()
 	assert (first != second);
 }
 
-// The daemon creates every instance with FILE_FLAG_FIRST_PIPE_INSTANCE so a
-// same-named squatter cannot be adopted between clients. Pin the primitive:
-// a second first-instance of the same name must be refused.
+// The daemon applies FILE_FLAG_FIRST_PIPE_INSTANCE to its first live
+// instance so a same-named squatter cannot be adopted while the server owns
+// the name. Pin the primitive: a second first-instance of the same name must
+// be refused while an ordinary additional instance is accepted.
 void TestFirstInstanceGuard ()
 {
 	const auto name = MakePipeName (L"first-instance");
@@ -98,6 +100,64 @@ void TestFirstInstanceGuard ()
 	assert (CloseHandle (ordinary));
 
 	assert (CloseHandle (first));
+}
+
+// The daemon bounds its worker pool to eight pipe instances. Verify that the
+// kernel accepts that many independent instances with the first-instance
+// guard only on the initial one and that eight clients can exchange bytes
+// concurrently without sharing a pipe connection.
+void TestBoundedMultiInstancePool ()
+{
+	constexpr DWORD maxInstances = 8;
+	const auto name = MakePipeName (L"pool");
+	constexpr DWORD pipeMode = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS;
+	HANDLE pipes[maxInstances] { };
+	pipes[0] = CreateNamedPipeW (name.c_str (),
+		PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE, pipeMode, maxInstances, 4096, 4096, 0, nullptr);
+	assert (pipes[0] != INVALID_HANDLE_VALUE);
+	for (DWORD i = 1; i < maxInstances; ++i)
+	{
+		pipes[i] = CreateNamedPipeW (name.c_str (), PIPE_ACCESS_DUPLEX, pipeMode, maxInstances, 4096, 4096, 0, nullptr);
+		if (pipes[i] == INVALID_HANDLE_VALUE)
+			std::fprintf (stderr, "pool instance %lu failed: %lu\n", static_cast<unsigned long> (i),
+				static_cast<unsigned long> (GetLastError ()));
+		assert (pipes[i] != INVALID_HANDLE_VALUE);
+	}
+	assert (CreateNamedPipeW (name.c_str (), PIPE_ACCESS_DUPLEX, pipeMode, maxInstances, 4096, 4096, 0, nullptr)
+		== INVALID_HANDLE_VALUE);
+
+	std::array<HANDLE, maxInstances> clients { };
+	std::array<std::thread, maxInstances> servers, connectors;
+	for (DWORD i = 0; i < maxInstances; ++i)
+	{
+		servers[i] = std::thread ([&, i]
+			{
+				const BOOL connected = ConnectNamedPipe (pipes[i], nullptr);
+				if (!connected) assert (GetLastError () == ERROR_PIPE_CONNECTED);
+				char byte = 0;
+				DWORD count = 0;
+				assert (ReadFile (pipes[i], &byte, 1, &count, nullptr) && count == 1);
+				assert (WriteFile (pipes[i], &byte, 1, &count, nullptr) && count == 1);
+			});
+	}
+	for (DWORD i = 0; i < maxInstances; ++i)
+	{
+		connectors[i] = std::thread ([&, i]
+			{
+				clients[i] = CreateFileW (name.c_str (), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+				assert (clients[i] != INVALID_HANDLE_VALUE);
+				const char sent = static_cast<char> ('A' + i);
+				char received = 0;
+				DWORD count = 0;
+				assert (WriteFile (clients[i], &sent, 1, &count, nullptr) && count == 1);
+				assert (ReadFile (clients[i], &received, 1, &count, nullptr) && count == 1);
+				assert (received == sent);
+				assert (CloseHandle (clients[i]));
+			});
+	}
+	for (auto & thread : servers) thread.join ();
+	for (auto & thread : connectors) thread.join ();
+	for (auto handle : pipes) assert (CloseHandle (handle));
 }
 
 // The transport copies every pending read into a caller buffer, cancels it on
@@ -311,6 +371,7 @@ int main ()
 	TestPipeNameShape ();
 	TestDaclAndRoundTrip ();
 	TestFirstInstanceGuard ();
+	TestBoundedMultiInstancePool ();
 	TestOverlappedCancelDrain ();
 	TestByteModeFraming ();
 	TestClientHeaderLimit ();
