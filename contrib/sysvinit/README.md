@@ -44,11 +44,13 @@ install -d -m 0700 -o i2pd -g i2pd /var/lib/i2pd /var/log/i2pd
 `/run/i2pd` lives on a volatile filesystem; the init script creates it with
 mode 0700 on every start, so it does not need to be persisted.
 
-Install the script and its defaults file:
+Install the script. Keep an existing defaults file when upgrading.
 
 ```sh
 install -m 0755 contrib/sysvinit/i2pd /etc/init.d/i2pd
-install -m 0644 /dev/null /etc/default/i2pd
+if [ ! -e /etc/default/i2pd ] && [ ! -L /etc/default/i2pd ]; then
+    install -m 0644 /dev/null /etc/default/i2pd
+fi
 ```
 
 A minimal `/etc/default/i2pd`:
@@ -97,7 +99,7 @@ Signals have the same meaning as for a manual foreground run:
   existing tunnels to expire. The script sends `SIGKILL` only after that grace
   period.
 - `SIGHUP` reloads tunnel configuration without restarting the router.
-- `SIGUSR1` reopens log files, for example after external rotation.
+- `SIGUSR1` requests a reopen for a file opened by the core.
 
 `start` is idempotent: an already running instance is reported and is not
 started a second time. `stop` uses `--oknodo`, so stopping an already stopped
@@ -127,11 +129,14 @@ launching the router.
 ## Logging
 
 The SysV default is `I2PD_LOG=file` with
-`/var/log/i2pd/i2pd.log` (directory 0700, file 0600). The script creates both
-with `install` under `umask 0077` when they are missing. The packaged
-`i2pd.logrotate` policy uses `copytruncate`, so no signal is required for
-rotation; `kill -USR1 "$(cat /run/i2pd/i2pd.pid)"` is the alternative if the
-log is moved and reopened externally.
+`/var/log/i2pd/i2pd.log` (directory 0700, file 0600). Under `umask 0077`
+the script prepares missing data, runtime and log directories and
+rejects symlinks at those paths. The unprivileged writer opens the log.
+Before an upgrade, stop the service and archive any root-owned log.
+Leave the file path free so the writer can create its own private file.
+The packaged `i2pd.logrotate` policy uses `copytruncate` as `i2pd`.
+It works with an isolated log worker, which cannot reopen the file
+in response to a signal sent to the core.
 
 `I2PD_LOG=syslog` sends messages to syslog and adds a weak `$syslog` ordering
 through the LSB `Should-Start`/`Should-Stop` fields. `I2PD_LOG=stdout` leaves

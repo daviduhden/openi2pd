@@ -1,0 +1,6 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+
+usr/bin/i2pd-irc
+usr/share/man/man1/i2pd-irc.1
+NOTICE usr/share/doc/i2pd-irc-otr

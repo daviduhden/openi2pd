@@ -41,6 +41,11 @@ profile i2pd-tui /{usr/,}bin/i2pd-tui flags=(attach_disconnected) {
   owner @{HOME}/.i2pd/i2pd.conf r,
   owner @{HOME}/.i2pd/i2pd-tui.sock rw,
 
+  # Open the directory for fsync after publishing a private profile.
+  # Writes are confined to the two fixed names and one staging file.
+  owner @{HOME}/ r,
+  owner @{HOME}/.openi2pd-tui.{conf,keys,tmp} rw,
+
   # Pathname UNIX sockets are mediated through file rules. Only the
   # default TUI socket paths are listed; do not grant the rest of
   # /var/lib/i2pd, which contains router keys and state.

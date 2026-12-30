@@ -1,0 +1,196 @@
+#!/bin/sh
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# Experimental BSD rc.d and macOS launchd entry point. The manager
+# selects the identity. Never source the router's configuration here.
+
+fail() {
+	printf 'i2pd: %s\n' "$1" >&2
+	exit 1
+}
+
+[ "$#" -eq 1 ] || fail "expected one service action"
+action=$1
+host=$(/usr/bin/uname -s) || fail "cannot identify service host"
+state=/var/db/i2pd
+case "$host" in
+FreeBSD)
+	prefix=/usr/local
+	pgrep=/bin/pgrep
+	;;
+NetBSD)
+	prefix=/usr/pkg
+	pgrep=/usr/bin/pgrep
+	;;
+Darwin)
+	[ "$action" = run ] || fail "use launchd for process control"
+	prefix=/opt/i2pd
+	state=/private/var/db/i2pd
+	;;
+*) fail "unsupported service host" ;;
+esac
+
+uid=$(/usr/bin/id -u i2pd) || fail "missing service account"
+gid=$(/usr/bin/id -g i2pd) || fail "missing primary group"
+[ "$uid" -gt 0 ] && [ "$gid" -gt 0 ] &&
+	[ "$(/usr/bin/id -u)" = "$uid" ] &&
+	[ "$(/usr/bin/id -ru)" = "$uid" ] &&
+	[ "$(/usr/bin/id -g)" = "$gid" ] &&
+	[ "$(/usr/bin/id -rg)" = "$gid" ] &&
+	[ "$(/usr/bin/id -gn)" = i2pd ] || fail "wrong service identity"
+
+daemon=$prefix/bin/i2pd
+config=$prefix/etc/i2pd
+certs=$prefix/share/i2pd/certificates
+
+# These are installation preconditions. Only the administrator may
+# replace the helper, executable, configuration or their parent paths.
+# BSD stat uses lstat by default. Include file type in the mode.
+check_config_file() {
+	attributes=$(/usr/bin/stat -f '%u:%g:%Op:%l:%z' "$1" 2>/dev/null) ||
+		fail "cannot inspect a configuration file"
+	[ "${attributes%:*}" = "0:$gid:100640:1" ] &&
+		[ -r "$1" ] || fail "expected a readable, protected configuration file"
+}
+
+check_tunnel_file() {
+	check_config_file "$1"
+	file_bytes=${attributes##*:}
+	case "$file_bytes" in
+	'' | *[!0-9]* | ????????*) fail "invalid or excessive tunnel file size" ;;
+	esac
+	[ "$file_bytes" -le "$remaining_bytes" ] || fail "tunnel input exceeds 4 MiB"
+	remaining_bytes=$((remaining_bytes - file_bytes))
+}
+
+check_config() {
+	fragments=$config/tunnels.conf.d
+	for directory in "$config" "$fragments"; do
+		[ "$(/usr/bin/stat -f '%u:%g:%Op' "$directory")" = "0:$gid:40750" ] &&
+			[ -r "$directory" ] && [ -x "$directory" ] ||
+			fail "expected a protected configuration directory"
+	done
+	check_config_file "$config/i2pd.conf"
+	# Mirror TunnelConfigInput.h for the raw files. The daemon also
+	# accounts for any imported filter data when it reads the inputs.
+	remaining_bytes=4194304
+	check_tunnel_file "$config/tunnels.conf"
+	count=0
+	# Match the suffix of each actual entry, even on a case-insensitive
+	# volume. This includes .conf itself and dangling links. Neither
+	# unmatched wildcard ends in .conf.
+	for fragment in "$fragments"/* "$fragments"/.*; do
+		case "$fragment" in
+		*.conf) ;;
+		*) continue ;;
+		esac
+		count=$((count + 1))
+		[ "$count" -le 255 ] || fail "too many tunnel fragments"
+		check_tunnel_file "$fragment"
+	done
+}
+
+check_start() {
+	check_config
+	[ "$(/usr/bin/stat -f '%u:%g:%Op' "$state")" = "$uid:$gid:40700" ] &&
+		[ -r "$state" ] && [ -w "$state" ] && [ -x "$state" ] ||
+		fail "expected a private service directory"
+	[ "$(/usr/bin/stat -f '%u:%Op' "$daemon")" = 0:100755 ] && [ -x "$daemon" ] ||
+		fail "expected a root-owned router executable"
+	[ "$(/usr/bin/stat -f '%u:%Op' "$certs")" = 0:40755 ] &&
+		[ -r "$certs" ] && [ -x "$certs" ] ||
+		fail "expected a root-owned certificate directory"
+}
+
+umask 077 || fail "cannot set private file mask"
+ulimit -c 0 || fail "cannot disable core dumps"
+
+# Keep role selection in i2pd.conf. An unavailable worker must fail
+# through the daemon's own admission checks, without a second launch.
+set -- "$daemon" --foreground --service --datadir="$state" \
+	--conf="$config/i2pd.conf" --tunconf="$config/tunnels.conf" \
+	--tunnelsdir="$config/tunnels.conf.d" --certsdir="$certs" \
+	--pidfile="$state/i2pd.pid" --tui.socket="$state/i2pd-tui.sock" \
+	--log=file --logfile="$state/i2pd.log"
+
+if [ "$host" = Darwin ]; then
+	check_start
+	exec "$@"
+fi
+
+[ "$(/usr/bin/id -G)" = "$gid" ] || fail "unexpected service groups"
+
+# Only literal arguments above enter the expression. Escape their
+# dots and match the complete command, excluding storage workers.
+# Never use the contents of a writable PID file as signal authority.
+pattern=$(printf '%s\n' "$*" | /usr/bin/sed 's/[.]/[.]/g') ||
+	fail "cannot prepare process lookup"
+[ -n "$pattern" ] || fail "empty process selector"
+
+find_router() {
+	pid=$("$pgrep" -f -x -U "$uid" -u "$uid" -G "$gid" "$pattern") || {
+		[ "$?" -eq 1 ] || fail "process lookup failed"
+		pid=
+		return 0
+	}
+	case "$pid" in
+	'' | 0* | 1 | *[!0-9]*) fail "ambiguous process identity" ;;
+	esac
+}
+
+start_router() {
+	[ -z "$pid" ] || fail "router already running"
+	check_start
+	cd "$state" || fail "cannot enter service directory"
+	"$@" </dev/null >/dev/null 2>&1 &
+	child=$!
+	# Detect early exec and configuration failures. A matching child
+	# is only a process observation, never network readiness.
+	sleep 1 || fail "startup observation interrupted"
+	find_router
+	[ "$pid" = "$child" ] || fail "cannot confirm router process"
+}
+
+# A restart or reload can inspect configuration while a router exits.
+# Never transfer that request to a newly discovered process.
+confirm_router() {
+	[ -n "$pid" ] || fail "no matching router"
+	target=$pid
+	find_router
+	[ "$pid" = "$target" ] || fail "router exited or replaced"
+}
+
+stop_router() {
+	confirm_router
+	kill -INT "$pid" || fail "stop signal failed"
+	remaining=660
+	while kill -0 "$pid" 2>/dev/null; do
+		[ "$remaining" -gt 0 ] || fail "router stop timed out"
+		sleep 1 || fail "stop interrupted"
+		remaining=$((remaining - 1))
+	done
+	find_router
+	[ -z "$pid" ] || fail "router still running or replaced"
+}
+
+find_router
+case "$action" in
+start) start_router "$@" ;;
+stop) stop_router ;;
+restart)
+	check_start
+	stop_router
+	start_router "$@"
+	;;
+status)
+	[ -n "$pid" ] || fail "no matching router"
+	printf 'i2pd is running as PID %s\n' "$pid"
+	;;
+reload)
+	check_config
+	confirm_router
+	kill -HUP "$pid" || fail "reload signal failed"
+	;;
+*) fail "unknown service action" ;;
+esac

@@ -52,6 +52,10 @@ fi
 
 # install also applies the specified owner and mode to an existing directory.
 # The service administrator must keep both paths dedicated to this daemon.
+if [ -L /run/i2pd ] || [ -L /var/lib/i2pd ]; then
+	printf '%s\n' 'i2pd: expected real runtime and data directories' >&2
+	exit 1
+fi
 /usr/bin/install -d -m 0700 -o i2pd -g i2pd /run/i2pd
 /usr/bin/install -d -m 0700 -o i2pd -g i2pd /var/lib/i2pd
 

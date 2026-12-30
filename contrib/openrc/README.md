@@ -19,8 +19,8 @@ respawn loop or a self-daemonising mode.
 
 ## Requirements
 
-The `i2pd` user and group must exist. The runscript creates only the paths it
-owns:
+The `i2pd` user and group must exist. Use dedicated directories for
+the following paths.
 
 | Path | Mode | Owner | Purpose |
 |---|---|---|---|
@@ -29,8 +29,9 @@ owns:
 | `/var/log/i2pd` | `0700` | `i2pd:i2pd` | log directory (file or captured stdout logging) |
 | `/var/log/i2pd/i2pd.log` | `0600` | `i2pd:i2pd` | log file (file or captured stdout logging) |
 
-`checkpath` performs the preparation in `start_pre` and aborts the start on
-any failure. The pidfile at `/run/i2pd/i2pd.pid` is deliberately not created
+`start_pre` rejects links at directory paths and checks the result of
+each `checkpath -d` call. The service opens its own log after the
+privilege drop. The pidfile at `/run/i2pd/i2pd.pid` is deliberately not created
 by the runscript: the daemon opens it with `O_NOFOLLOW`, restricts it to
 `0600`, locks it, and removes it on a clean shutdown. `supervise-daemon` keeps
 its own state under OpenRC's `RC_SVCDIR` (implementation-defined, commonly
@@ -69,12 +70,12 @@ the musl getopt build does not permute options after operands:
 
 ```sh
 rc-service i2pd reload        # SIGHUP: reload tunnel configuration
-rc-service i2pd reopenlogs    # SIGUSR1: reopen log files after rotation
+rc-service i2pd reopenlogs    # SIGUSR1 requests a core file reopen
 ```
 
 The default stop signal is `SIGTERM`, which performs the ordered shutdown
-without the ten-minute transit-tunnel grace period; OpenRC allows 30 seconds
-for the stop body before escalating. To make `rc-service i2pd stop` request the
+without the ten-minute transit-tunnel grace period. The default retry
+budget is 660 seconds. To make `rc-service i2pd stop` request the
 graceful `SIGINT` path instead, set `stopsig="SIGINT"` in
 `/etc/conf.d/i2pd`; the runscript converts it to `retry="SIGINT/660"` (the
 `supervise-daemon --retry` signal/timeout form) and unsets `stopsig` so OpenRC
@@ -118,20 +119,25 @@ and extra options:
 | `I2PD_OPTS` | empty | extra command-line options |
 | `rc_ulimit` | `-n 8192` | descriptor limit applied by the runscript |
 
-When `I2PD_LOG=file`, the runscript passes `--log=file --logfile=...` and
-prepares the file with mode `0600`. When it is `syslog`, no log directory or
-file is touched, `--log=syslog` is passed, and the weak `use logger` dependency
-orders the service after the system logger when one is present. With
-`I2PD_LOG=stdout`, `supervise-daemon` captures the output into
-`I2PD_LOGFILE` with mode `0600`, so logs are not discarded when there is no
-attached terminal. The `0700`/`0600` pair matches the systemd
-`LogsDirectoryMode=0700`, the tmpfiles entry, the Debian maintainer script and
-the SysV script: router logs are never group- or world-accessible under any
-manager. Other values are rejected during `start_pre`. Use `/etc/i2pd/i2pd.conf` or `I2PD_OPTS` for the daemon's
-own log level; do not set a second `--log` option.
+Keep `I2PD_LOGFILE` directly inside `I2PD_LOGDIR` for both file modes.
+With `I2PD_LOG=file`, the daemon or its isolated log worker creates a
+private file. With `I2PD_LOG=stdout`, [supervise-daemon](https://github.com/OpenRC/openrc/blob/0.55/src/supervise-daemon/supervise-daemon.c#L422-L542)
+opens the capture file after switching accounts. The [OpenRC service
+helper](https://github.com/OpenRC/openrc/blob/0.55/sh/supervise-daemon.sh#L27-L41)
+passes the `0077` mask. An existing capture file must be a regular,
+single-link file owned by the service user with mode `0600`. This check
+is a startup precondition. Keep the directory exclusive to the service.
+Archive any old root-owned log with the service stopped and let the
+writer create a new file.
 
-If an external rotator moves the file instead of using `copytruncate`, run
-`rc-service i2pd reopenlogs` after the move so the daemon opens the new file.
+With `I2PD_LOG=syslog`, the service skips log directory setup. The weak
+`use logger` dependency orders startup after an available system logger.
+Use `/etc/i2pd/i2pd.conf` or `I2PD_OPTS` for the log level and avoid
+duplicate `--log` options.
+
+`rc-service i2pd reopenlogs` applies only to a core-owned file stream.
+Use `copytruncate` for captured stdout or an isolated log worker. Records
+written between the copy and truncation can be lost.
 
 ## Security notes
 

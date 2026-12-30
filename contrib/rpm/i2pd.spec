@@ -13,6 +13,17 @@
 %global selinuxtype targeted
 %global modulename openi2pd
 
+# Preserve the default split for release archives without these clients.
+%bcond_with mail
+%bcond_with irc
+%bcond_with otr
+%if %{with otr} && %{without irc}
+%{error:--with otr requires --with irc}
+%endif
+%if %{with mail} || %{with irc}
+%global client_flags -DI2PD_BUILD_MAIL=%{with mail} -DI2PD_BUILD_IRC=%{with irc} -DI2PD_WITH_OTR=%{with otr} -DI2PD_APPLICATIONS_REQUIRED=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=%{with irc}
+%endif
+
 Name:          i2pd
 Version:       4.2.0
 Release:       1%{?dist}
@@ -37,6 +48,11 @@ BuildRequires: boost-url
 BuildRequires: openssl-devel >= 3.0.2
 BuildRequires: miniupnpc-devel >= 2.2.6
 BuildRequires: ncurses-devel
+%if %{with otr}
+BuildRequires: pkgconfig(libotr) >= 4.1.1
+BuildRequires: pkgconfig(libotr) < 5
+BuildRequires: pkgconfig(libgcrypt)
+%endif
 BuildRequires: systemd-rpm-macros
 # Fedora 44+ provides systemd.pc from the systemd package, not from
 # systemd-devel; the SELinux requires macro needs the pkgconfig capability.
@@ -89,6 +105,30 @@ router over its local IPC channel. This package contains the TUI binary,
 manual page, desktop entry and hicolor icons; it does not install a
 service or a second router.
 
+
+%if %{with mail}
+%package mail
+Summary:       Terminal mail client for I2P
+Conflicts: i2pd-git-mail
+Suggests: %{name}%{?_isa} = %{version}-%{release}
+
+%description mail
+Read and compose mail over local I2P tunnels. The interactive client
+uses the local router to check the selected listeners by default.
+%endif
+
+%if %{with irc}
+%package irc
+Summary:       Terminal chat client for I2P
+Conflicts: i2pd-git-irc
+Suggests: %{name}%{?_isa} = %{version}-%{release}
+
+%description irc
+Join channels and chat over a dedicated I2P tunnel in a terminal.
+%if %{with otr}
+This build includes Off-the-Record messaging for private conversations.
+%endif
+%endif
 
 %package tools
 Summary:       Auxiliary tools and i2pdctl for openi2pd
@@ -169,7 +209,7 @@ done
   -DWITH_STATIC=OFF \
   -DWITH_UPNP=ON \
   -DWITH_TORRENTS=ON \
-  -DI2PD_BUILD_TUI=ON \
+  -DI2PD_BUILD_TUI=ON %{?client_flags} \
   -DI2PD_BUILD_TOOLS=ON \
   -DI2PD_INSTALL_DOCS=ON \
   -DI2PD_INSTALL_CONFIG=ON \
@@ -177,6 +217,12 @@ done
   -DBUILD_TESTING=ON \
   -DI2PD_REQUIRE_PERL=ON
 %cmake_build
+%if %{with irc}
+# An older source can accept the IRC flag and ignore the provider.
+provider_status=0
+grep -Fq 'I2PD_HAVE_OTR=1' "%{_vpath_builddir}/compile_commands.json" || provider_status=$?
+test "$provider_status" -eq %{without otr}
+%endif
 make -C contrib/selinux -f /usr/share/selinux/devel/Makefile \
   NAME=%{selinuxtype} %{modulename}.pp
 
@@ -390,6 +436,20 @@ fi
 %dir %{_licensedir}/%{name}-tui
 %license %{_licensedir}/%{name}-tui/LICENSE
 
+
+%if %{with mail}
+%files mail
+%license LICENSE NOTICE
+%{_bindir}/i2pd-mail
+%{_mandir}/man1/i2pd-mail.1*
+%endif
+
+%if %{with irc}
+%files irc
+%license LICENSE NOTICE
+%{_bindir}/i2pd-irc
+%{_mandir}/man1/i2pd-irc.1*
+%endif
 
 %files tools
 %{_bindir}/autoconf_i2pd

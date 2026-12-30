@@ -31,11 +31,12 @@ I2PD_PIDFILE="/run/i2pd/i2pd.pid"
 #            created and the service is ordered after logger when present
 #   stdout - supervise-daemon captures stdout/stderr into I2PD_LOGFILE
 # I2PD_LOGDIR must be a dedicated directory; it is forced to mode 0700 like
-# the data and runtime directories. I2PD_LOGFILE should be inside it and is
-# forced to 0600 for both file logging and captured stdout.
+# the data and runtime directories. Keep I2PD_LOGFILE directly inside
+# it. The writer creates new files privately. Existing capture files
+# must be regular files owned by I2PD_USER with mode 0600 and one link.
 I2PD_LOG="file"
 I2PD_LOGDIR="/var/log/i2pd"
-I2PD_LOGFILE="/var/log/i2pd/i2pd.log"
+I2PD_LOGFILE="${I2PD_LOGDIR}/i2pd.log"
 
 # The runscript sets rc_ulimit="-n 8192" for the same descriptor budget as the
 # other managers. A non-root start can only select a value within the inherited

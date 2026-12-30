@@ -29,10 +29,12 @@ account's configuration readability with `chpst`, changes to `/var/lib/i2pd`,
 then uses `chpst` to drop to `i2pd:i2pd`, applies `RLIMIT_NOFILE=8192` and
 replaces the shell with `/usr/bin/i2pd`. The router stays in the foreground
 and writes to stdout.
-`log/run` creates the log directory, copies the shipped `log/config` to
-`/var/log/i2pd/config` with mode `0600` (svlogd reads its policy from the log
-directory, not from the service directory) and runs `svlogd -tt` as the same
-account. `finish` pauses five seconds after a non-zero exit or signal before
+`log/run` creates the log directory as root and refuses a symbolic link
+there. It uses `chpst` to run both the policy copy and `svlogd -tt` as
+`i2pd:i2pd`. The copy requires a readable `log/config` and
+[GNU install](https://manpages.debian.org/trixie/coreutils/install.1.en.html)
+with `-T` so `/var/log/i2pd/config` is a single file destination.
+`finish` pauses five seconds after a non-zero exit or signal before
 runsv retries; a clean exit returns immediately so `sv down` does not wait for
 the backoff. A persistent configuration failure is still a slow, visible retry
 instead of a hot loop.
@@ -42,7 +44,7 @@ instead of a hot loop.
 The `i2pd` user and group must exist before the service starts. The run
 script requires the account to be able to read `/etc/i2pd/i2pd.conf`,
 `/etc/i2pd/tunnels.conf` and the `/etc/i2pd/tunnels.conf.d` directory
-(read, write/search and execute) as `i2pd`; root-only readable configuration
+(read and search) as `i2pd`. Root-only readable configuration
 fails the precheck.
 
 After `cmake --install` has installed the tree at the default `/etc/sv/i2pd`,
@@ -78,6 +80,8 @@ The service uses the packaged paths:
 - `/run/i2pd/i2pd.pid` for the daemon-owned pidfile
 - `/var/log/i2pd` for `svlogd` and `/var/log/i2pd/config` for its policy
 
+Keep the runtime, data and log directories dedicated to this service.
+Both scripts reject links at those directory paths before setting modes.
 `run` creates `/run/i2pd` and `/var/lib/i2pd` with mode `0700` and ownership
 `i2pd:i2pd`. `log/run` creates `/var/log/i2pd` with mode `0700`, installs
 `/var/log/i2pd/config` as `0600` `i2pd:i2pd`, and runs `svlogd` with umask

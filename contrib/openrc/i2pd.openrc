@@ -26,7 +26,7 @@
 : "${I2PD_PIDFILE:=${I2PD_RUNDIR}/i2pd.pid}"
 : "${I2PD_LOG:=file}"
 : "${I2PD_LOGDIR:=/var/log/i2pd}"
-: "${I2PD_LOGFILE:=/var/log/i2pd/i2pd.log}"
+: "${I2PD_LOGFILE:=${I2PD_LOGDIR}/i2pd.log}"
 : "${I2PD_OPTS:=}"
 
 name="i2pd"
@@ -105,6 +105,34 @@ depend() {
 	after bootmisc
 }
 
+prepare_directory() {
+	# A trailing slash makes a symlink look like its target directory.
+	while [ "${1%/}" != "$1" ]; do
+		set -- "${1%/}"
+	done
+	case "$1/" in
+	/ | [!/]* | */./* | */../*) eerror "Invalid service directory"; return 1 ;;
+	esac
+	if [ -L "$1" ] ||
+		! checkpath -d -m 0700 -o "${I2PD_USER}:${I2PD_GROUP}" "$1"; then
+		eerror "Cannot prepare private directory $1"
+		return 1
+	fi
+}
+
+check_capture_file() {
+	# supervise-daemon appends after dropping privileges. Check old
+	# capture files without opening or changing them as root.
+	if [ -L "${I2PD_LOGFILE}" ]; then
+		return 1
+	fi
+	[ -e "${I2PD_LOGFILE}" ] || return 0
+	[ -f "${I2PD_LOGFILE}" ] || return 1
+	capture_uid=$(id -u "${I2PD_USER}") || return 1
+	capture_attrs=$(stat -c '%u:%a:%h' "${I2PD_LOGFILE}") || return 1
+	[ "${capture_attrs}" = "${capture_uid}:600:1" ]
+}
+
 start_pre() {
 	case "${I2PD_LOG}" in
 	file | syslog | stdout)
@@ -115,53 +143,26 @@ start_pre() {
 		;;
 	esac
 
-	# A failed checkpath must abort the start. Without the explicit checks,
-	# OpenRC reports only a later "failed to start" with no path or mode.
-	# The configured directories and log file are service-owned paths:
-	# checkpath may apply the requested owner and mode to existing entries.
-	checkpath -d -m 0700 -o "${I2PD_USER}:${I2PD_GROUP}" "$(dirname "${I2PD_PIDFILE}")" ||
-		{
-			eerror "Cannot create or own $(dirname "${I2PD_PIDFILE}")"; return 1
-		}
-	checkpath -d -m 0700 -o "${I2PD_USER}:${I2PD_GROUP}" "${I2PD_DATADIR}" ||
-		{
-			eerror "Cannot create or own ${I2PD_DATADIR}"; return 1
-		}
+	pid_directory=$(dirname "${I2PD_PIDFILE}") || return 1
+	prepare_directory "${pid_directory}" || return 1
+	prepare_directory "${I2PD_DATADIR}" || return 1
+	[ "${I2PD_LOG}" != syslog ] || return 0
 
-	# The log directory keeps the same 0700 policy as the data and runtime
-	# directories, the systemd LogsDirectory=, the tmpfiles entry and the
-	# Debian/SysV paths: no group or world access to router logs. The log
-	# file is 0600 for both the directly written and the captured-stdout
-	# case, so the mode does not depend on I2PD_LOG.
-	case "${I2PD_LOG}" in
-	file)
-		checkpath -d -m 0700 -o "${I2PD_USER}:${I2PD_GROUP}" "${I2PD_LOGDIR}" ||
-			{
-				eerror "Cannot create or own ${I2PD_LOGDIR}"; return 1
-			}
-		checkpath -f -m 0600 -o "${I2PD_USER}:${I2PD_GROUP}" "${I2PD_LOGFILE}" ||
-			{
-				eerror "Cannot create or own ${I2PD_LOGFILE}"; return 1
-			}
-		;;
-	syslog)
-		;;
-	*)
-		checkpath -d -m 0700 -o "${I2PD_USER}:${I2PD_GROUP}" "${I2PD_LOGDIR}" ||
-			{
-				eerror "Cannot create or own ${I2PD_LOGDIR}"; return 1
-			}
-		checkpath -f -m 0600 -o "${I2PD_USER}:${I2PD_GROUP}" "${I2PD_LOGFILE}" ||
-			{
-				eerror "Cannot create or own ${I2PD_LOGFILE}"; return 1
-			}
-		;;
-	esac
+	log_directory=$(dirname "${I2PD_LOGFILE}") || return 1
+	if [ "${log_directory}" != "${I2PD_LOGDIR%/}" ]; then
+		eerror "I2PD_LOGFILE must be inside I2PD_LOGDIR"
+		return 1
+	fi
+	prepare_directory "${I2PD_LOGDIR%/}" || return 1
+	if [ "${I2PD_LOG}" = stdout ] && ! check_capture_file; then
+		eerror "Expected a private, service-owned capture file"
+		return 1
+	fi
 }
 
 extra_commands="${extra_commands} reload reopenlogs"
 description_reload="Reload tunnel configuration (SIGHUP)"
-description_reopenlogs="Reopen log files (SIGUSR1)"
+description_reopenlogs="Request a core log reopen (SIGUSR1)"
 
 reload() {
 	ebegin "Reloading ${name}"
@@ -176,9 +177,7 @@ reload() {
 
 reopenlogs() {
 	ebegin "Reopening ${name} logs"
-	# SIGUSR1 makes the daemon reopen its log file after external rotation.
-	# Rotation policy must retain the configured directory's private mode;
-	# this signal path does not recreate or repair permissions itself.
+	# Only a core-owned file stream supports a reopen request.
 	supervise-daemon "${RC_SVCNAME}" --signal USR1
 	eend $?
 }

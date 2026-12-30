@@ -13,6 +13,7 @@
   #:use-module (guix licenses)
   #:use-module (guix packages)
   #:use-module (guix build-system cmake)
+  #:use-module (gnu packages)
   #:use-module (gnu packages boost)
   #:use-module (gnu packages cmake)
   #:use-module (gnu packages compression)
@@ -25,9 +26,18 @@
 
 (define* (openi2pd-package
           #:key
-          (source (local-file "../../" "openi2pd-checkout"
-                              #:recursive? #t))
-          (version "4.2.0"))
+          (source
+           (local-file "../../" "openi2pd-checkout"
+                       #:recursive? #t
+                       #:select? (lambda (path _stat)
+                                   (not (member (basename path)
+                                                '(".git" ".agents" "AGENTS.md"))))))
+          (version "4.2.0")
+          (mail? #f)
+          (irc? #f)
+          (otr? #f))
+  (when (and otr? (not irc?))
+    (error "OTR requires the IRC client"))
   (package
     (name "openi2pd")
     (version version)
@@ -48,22 +58,51 @@
                                     (assoc-ref outputs "out"))
                      configure-flags)))
           (replace 'build (lambda _ (invoke "ninja")))
-          (replace 'install (lambda _ (invoke "ninja" "install"))))
+          (replace 'install (lambda _ (invoke "ninja" "install")))
+          ;; An older source may ignore new CMake options. Refuse an
+          ;; output that is missing a requested client or its manual.
+          (add-after 'install 'check-client-files
+            (lambda* (#:key outputs #:allow-other-keys)
+              ;; Check the provider definition even with mixed linkage.
+              (when #$irc?
+                (let ((status (system* "grep" "-Fq" "I2PD_HAVE_OTR=1"
+                                       "compile_commands.json")))
+                  (unless (equal? (status:exit-val status) (if #$otr? 0 1))
+                    (error "Unexpected IRC provider selection"))))
+              (let ((out (assoc-ref outputs "out")))
+                (for-each
+                 (lambda (client)
+                   (invoke "test" "-x" (string-append out "/bin/" client))
+                   (invoke "test" "-f"
+                           (string-append out "/share/man/man1/" client ".1")))
+                 (append (if #$mail? '("i2pd-mail") '())
+                         (if #$irc? '("i2pd-irc") '())))))))
       #:configure-flags
       #~(list "-GNinja"
               "-DCMAKE_BUILD_TYPE=Release"
+              "-DBUILD_TESTING=OFF"
               "-DWITH_BINARY=ON"
               "-DWITH_LIBRARY=OFF"
               "-DWITH_UPNP=ON"
               "-DWITH_TORRENTS=ON"
               "-DI2PD_BUILD_TUI=ON"
               "-DI2PD_TUI_REQUIRED=ON"
+              #$(if mail? "-DI2PD_BUILD_MAIL=ON" "-DI2PD_BUILD_MAIL=OFF")
+              #$(if irc? "-DI2PD_BUILD_IRC=ON" "-DI2PD_BUILD_IRC=OFF")
+              #$(if otr? "-DI2PD_WITH_OTR=ON" "-DI2PD_WITH_OTR=OFF")
+              #$(if irc? "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+                         "-DCMAKE_EXPORT_COMPILE_COMMANDS=OFF")
+              "-DI2PD_APPLICATIONS_REQUIRED=ON"
               "-DI2PD_BUILD_TOOLS=ON"
               "-DI2PD_INSTALL_DOCS=ON"
               "-DI2PD_INSTALL_CONFIG=OFF"
               "-DI2PD_SERVICE_MANAGER=none")))
-    (native-inputs (list cmake ninja perl))
-    (inputs (list boost miniupnpc ncurses openssl zlib))
+    (native-inputs
+     (append (list cmake ninja perl)
+             (if otr? (list (specification->package "pkg-config")) '())))
+    (inputs
+     (append (list boost miniupnpc ncurses openssl zlib)
+             (if otr? (map specification->package '("libotr" "libgcrypt")) '())))
     (synopsis "C++ I2P router with native TUI, BitTorrent client and tools")
     (description
      "openi2pd is a C++ I2P router with a native terminal interface, an

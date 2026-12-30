@@ -23,6 +23,10 @@ Callers can import the package with `callPackage`, set
 source parameter. Nothing here is a flake, a lockfile, a binary cache or
 a published NixOS/nixpkgs package.
 
+Development sources accept `withMail`, `withIrc` and `withOtr` in
+`callPackage`. All default to false. OTR requires IRC. The package
+selection is independent of the NixOS service.
+
 These files are **Implemented / static**, **Pending CI compilation** and
 **Pending CI tests**. See [docs/packaging/NIX.md](../../docs/packaging/NIX.md)
 for configuration, conflict guidance and pending validation.

@@ -6,7 +6,8 @@
 #
 # Debhelper rules for the CMake/Ninja build. CMake installs runtime,
 # tools, documentation and man pages into debian/tmp; debhelper assigns
-# them to i2pd and i2pd-tui, loads the AppArmor profiles when the helper
+# them to i2pd, i2pd-tui and any profile-selected client packages.
+# It loads the AppArmor profiles when the helper
 # is available, and integrates systemd, SysV, sysusers, tmpfiles and
 # logrotate. The static sysusers, tmpfiles, unit and AppArmor payloads
 # are installed either way so a build without an optional helper still
@@ -142,6 +143,12 @@ override_dh_installtmpfiles:
 # alternate forms that the debugedit used later by dh_strip rejects.
 override_dh_dwz:
 	dh_dwz --no-dwz-multifile
+
+# Keep the security floor on the selected mail binary's own ABI.
+ifneq (,$(filter pkg.i2pd.openpgp,$(DEB_BUILD_PROFILES)))
+execute_after_dh_shlibdeps:
+	sh debian/build-driver.sh openpgp-depends
+endif
 
 # Use xz members explicitly. Newer dpkg-deb defaults to zstd, which some
 # distribution lintian versions (notably Ubuntu 26.10) still classify as

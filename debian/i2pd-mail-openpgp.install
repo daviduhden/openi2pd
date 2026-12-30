@@ -1,0 +1,6 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+
+usr/bin/i2pd-mail
+usr/share/man/man1/i2pd-mail.1
+NOTICE usr/share/doc/i2pd-mail-openpgp

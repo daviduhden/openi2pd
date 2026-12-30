@@ -1,0 +1,37 @@
+#!/bin/sh
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# Experimental FreeBSD service. See docs/packaging/FREEBSD.md.
+#
+# PROVIDE: i2pd
+# REQUIRE: LOGIN
+# KEYWORD: shutdown
+
+. /etc/rc.subr
+
+name=i2pd
+rcvar=i2pd_enable
+load_rc_config "$name"
+: "${i2pd_enable:=NO}"
+
+# Keep rc.subr out of the private PID directory. Drop the whole
+# identity for every action. The unchanged root provides no jail.
+i2pd_action() {
+    /usr/sbin/chroot -u i2pd -g i2pd -G i2pd / \
+        /usr/bin/env -i PATH=/bin:/usr/bin HOME=/var/db/i2pd \
+        /bin/sh /usr/local/libexec/i2pd-service "$1"
+}
+
+extra_commands="reload"
+start_cmd="i2pd_action start"
+stop_cmd="i2pd_action stop"
+restart_cmd="i2pd_action restart"
+status_cmd="i2pd_action status"
+reload_cmd="i2pd_action reload"
+
+# The force prefix can hide errors returned by a custom action.
+case "$1" in
+force*) err 1 "i2pd does not support forced service actions" ;;
+esac
+run_rc_command "$1"

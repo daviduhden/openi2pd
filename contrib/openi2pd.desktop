@@ -1,23 +1,36 @@
 # See the LICENSE file at the top of the project tree for copyright and
 # license details.
 #
-# openi2pd: openi2pd.desktop.
-#
-# Desktop launcher for the openi2pd terminal user interface. The
-# launcher must not start a second unmanaged router; it opens the TUI
-# client in a terminal and the packaged service remains the only router
-# process.
+# Open the terminal client without starting a second router.
+# Scope Simplified Chinese to its regions so other locales fall
+# back to the unqualified English strings.
 #
 
 [Desktop Entry]
 Type=Application
 Version=1.0
 Name=openi2pd TUI
+Name[es]=Consola de openi2pd
+Name[ru]=Консоль openi2pd
+Name[zh_CN]=openi2pd 控制台
+Name[zh_SG]=openi2pd 控制台
 GenericName=I2P Router Console
-Comment=Monitor and control the openi2pd router
+GenericName[es]=Consola del router I2P
+GenericName[ru]=Консоль маршрутизатора I2P
+GenericName[zh_CN]=I2P 路由器控制台
+GenericName[zh_SG]=I2P 路由器控制台
+Comment=Monitor and control the running openi2pd router in a terminal
+Comment[es]=Supervisa y controla desde el terminal el router openi2pd en ejecución
+Comment[ru]=Следите за работой маршрутизатора openi2pd и управляйте им в терминале
+Comment[zh_CN]=在终端中监控和管理正在运行的 openi2pd 路由器
+Comment[zh_SG]=在终端中监控和管理正在运行的 openi2pd 路由器
 Exec=i2pd-tui
 Icon=openi2pd
 Terminal=true
 Categories=Network;P2P;
-Keywords=I2P;anonymous;privacy;router;console;
+Keywords=I2P;i2pd-tui;anonymous;privacy;router;console;terminal;
+Keywords[es]=I2P;i2pd-tui;TUI;anonimato;privacidad;router;consola;terminal;
+Keywords[ru]=I2P;i2pd-tui;TUI;анонимность;приватность;маршрутизатор;консоль;терминал;
+Keywords[zh_CN]=I2P;i2pd-tui;TUI;匿名;隐私;路由器;控制台;终端;
+Keywords[zh_SG]=I2P;i2pd-tui;TUI;匿名;隐私;路由器;控制台;终端;
 StartupNotify=false

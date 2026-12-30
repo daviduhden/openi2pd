@@ -19,9 +19,9 @@
 # 0700 directory, the same policy as the systemd LogsDirectory=, the
 # tmpfiles entry, the Debian maintainer script and the SysV script:
 # router logs are never group- or world-accessible. This script needs
-# root only for install; chpst drops to i2pd before svlogd starts. It
-# never creates the router's pidfile and does not stop the router when
-# it exits.
+# root only for directory setup. chpst drops to i2pd for the policy
+# copy and again for svlogd. The logger never creates the router's
+# pidfile and does not stop the router when it exits.
 #
 
 set -eu
@@ -29,12 +29,18 @@ umask 077
 
 # The directory is dedicated to svlogd: install applies this owner and
 # mode even when the directory already exists.
+if [ -L /var/log/i2pd ]; then
+	printf '%s\n' 'i2pd: refusing a symlink at /var/log/i2pd' >&2
+	exit 1
+fi
 /usr/bin/install -d -m 0700 -o i2pd -g i2pd /var/log/i2pd
 
 # runsv starts this script from the log service directory, so the shipped
-# policy is next to this script. Refresh the runtime copy on every start.
+# policy is next to this script. Only the service account may write in
+# its private directory. Treat the destination as a single file even if
+# a directory or a link to a directory was left there.
 _log_config_source=$(dirname "$0")/config
-/usr/bin/install -m 0600 -o i2pd -g i2pd \
+/usr/bin/chpst -u i2pd:i2pd /usr/bin/install -m 0600 -T -- \
 	"${_log_config_source}" /var/log/i2pd/config
 
 # The router-to-logger pipe is inherited on stdin. Replacing this shell

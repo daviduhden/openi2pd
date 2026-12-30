@@ -5,7 +5,7 @@
 .\"
 .\" Man page source for the i2pd-tui terminal client.
 .\"
-.Dd December 27, 2026
+.Dd December 30, 2026
 .Dt I2PD-TUI 1
 .Os openi2pd 4.2.0
 .Sh NAME
@@ -16,192 +16,420 @@
 .Op Fl -socket Ar path
 .Op Fl -datadir Ar directory
 .Op Fl -conf Ar file
+.Op Fl -service
 .Op Fl -lang Ar language
 .Op Fl -dashboard=IDS
+.Op Fl -keymap Ar profile
+.Op Fl -theme Ar name
+.Op Fl -mouse | Fl -no-mouse
+.Op Fl -compact
+.Op Fl -ascii
+.Op Fl -privacy
+.Op Fl -no-preferences
 .Op Fl -watch-progress
-.Op Fl -service
 .Op Fl -help
 .Op Fl -version
+.Nm
+.Op Fl -service
+.Op Fl -socket Ar path
+.Op Fl -datadir Ar directory
+.Op Fl -conf Ar file
+.Op Fl -lang Ar language
+.Brq Fl -query Ar name | Fl -apply Ar action
+.Op Fl -json
 .Sh DESCRIPTION
 .Nm
-is a terminal client for a running
+connects to a running
 .Xr i2pd 1
-router.
-It displays router status, peers, tunnels, network database, logs, and native
-BitTorrent state.
-It uses ncursesw on Unix and the native Windows console on Windows.
-The daemon manages torrent payloads and peer connections.
-The client can read a configuration file and transfer local hosts files.
-.Pp
-The client uses a local UNIX-domain socket or a Windows named pipe and the
+router on the same host.
+It uses the
 .Dv I2PDTUI/1
-protocol.
-The daemon accepts a limited set of administrative requests.
-Check the selected view and target before acting.
+protocol over a local Unix domain socket or Windows named pipe.
+The daemon supplies snapshots and handles administrative requests.
+Check the current view, connection and target before acting.
+Some shortcuts send requests immediately.
+Exiting the client leaves the router running.
 .Pp
-The console never requires a bitmap logo, external font, or truecolor
-terminal.
-It adapts to monochrome, 8-, 16-, and 256-color terminals.
+Interactive use requires a UTF-8 terminal with ncursesw on Unix or an
+attached Windows console with virtual terminal output.
+The minimum size is 40 columns by 6 rows.
+Enlarge the window to read full previews.
 .Sh OPTIONS
 .Bl -tag -width Ds
 .It Fl -socket Ar path
-Select a local socket path or the endpoint used to derive a Windows pipe.
+Use this local endpoint in preference to the configured socket.
+On Windows both programs derive a local pipe name from the endpoint.
 .It Fl -datadir Ar directory
-Resolve the default socket below
-.Ar directory .
-.It Fl -conf Ar file
-Read the
+Use
+.Ar directory
+as the initial data directory for configuration and socket lookup.
+.It Fl -conf Ar file , Fl -config Ar file
+Read the data directory and
 .Ql [tui]
-socket setting from the configuration file.
-Use the language setting in this section only in a dedicated
-terminal configuration file.
-For a shared daemon file, select the terminal language with
-.Fl -lang .
+socket from
+.Ar file .
+The default file is
+.Pa i2pd.conf
+in the initial data directory.
+The client resolves a relative configured socket under the effective
+data directory.
+Use matching absolute paths for a custom Unix socket.
+Keep client language settings in a dedicated client file.
+The daemon rejects
+.Ql tui.language .
+.It Fl -service
+Select the system service data directory.
+This option grants no privileges.
 .It Fl -lang Ar language
-Select the UI language: en, es, ru or zh-Hans.
-Overrides the
-.Ql [tui]
-language setting and the process locale; unsupported tags fall back to English.
+Select en, es, ru or zh-Hans.
+The explicit language overrides the private language preference,
+the language in a dedicated client configuration and the locale.
+Unsupported tags fall back to English.
 .It Fl -dashboard=IDS
 Order the optional Status groups using a nonempty subset of RBPTLC.
 The letters stand for router, bandwidth, peers, tunnels, logs and clock.
 Each letter may appear once.
 Omitted groups are hidden.
 Use 0 for the default order.
-.It Fl -service
-Use the system service data directory.
+.It Fl -keymap Ar profile
+Choose default, vi or emacs.
+.It Fl -theme Ar name
+Choose auto, dark, light, contrast, mono, terminal or compact.
+.It Fl -mouse , Fl -no-mouse
+Request or disable optional mouse input.
+When supported, click to select, double-click to activate and use the
+wheel to scroll.
+Use the keyboard to confirm changes.
+.It Fl -compact
+Hide the navigation rail.
+.It Fl -ascii
+Use English and replace non-ASCII display characters.
+Verify names in a Unicode display before acting on ambiguous text.
+.It Fl -privacy
+Start with the console hidden.
+Press F11 or Ctrl-g to reveal it and allow connection attempts.
+.It Fl -no-preferences
+Ignore the private profile and disable saving, reloading and exporting it.
+This option does not restrict administrative access.
+.It Fl -watch-progress
+Monitor progress without opening the interactive console.
+Report changes of state and the observed sequence on standard output.
+A gap longer than six seconds resets timing after observer suspension.
+The observer never sends a restart request.
+.It Fl -query Ar name
+Read one summary, print it and exit.
+Choose status, info, peers, tunnels, stats, diagnostics, isolation,
+config, netdb, services, destinations or torrents.
+Use
+.Cm torrents:INDEX
+for the first transfer page and
+.Cm torrents:INDEX:OFFSET:REVISION
+for later pages.
+.It Fl -apply Ar action
+Send one request immediately, without a confirmation prompt.
+Use online:on or online:off to set transport intent, or
+transit:on or transit:off to set transit acceptance.
+The form
+.Cm service:ID:on
+or
+.Cm service:ID:off
+controls sam, bob, i2cp or i2pcontrol.
+Use peertest:4 or peertest:6 to request a reachability test.
+Other actions include share:N (0 to 100), bandwidth:CLASS
+(K, L, M, N, O, P or X), loglevel:LEVEL (none, critical, error,
+warn, info or debug), log-reopen, reload-http-accounts,
+reload-sam-accounts and reload-blocklist.
+For one transfer use
+.Cm torrent-start:INDEX:REVISION:ID
+or
+.Cm torrent-stop:INDEX:REVISION:ID
+with the session index, current list revision and transfer ID.
+Discard the selection on stale data or a daemon restart.
+.It Fl -json
+Print the single request's operation, status and fields as a JSON object.
+Field values are strings.
+Parse errors or an interrupted write may leave no usable report.
 .It Fl h , Fl -help
 Print usage and exit.
 .It Fl -version
 Print the client version and exit.
-.It Fl -watch-progress
-Monitor progress in a separate process without opening the terminal.
-Report state changes and the last observed sequence on standard output.
-A gap longer than six seconds resets timing after observer suspension.
-The observer never sends a restart request.
 .El
 .Sh KEYS
+In navigation, use the following keys with the built-in default profile.
+In vi and emacs, press backslash before an original view shortcut.
+For example, backslash followed by 4 opens Torrents.
 .Bl -tag -width Ds
-.It Ql q , Ql Q
-Quit.
-In a torrent detail view,
+.It Ql F1 , Ql \&?
+List contextual shortcuts.
+.It Ql F2
+Change console preferences.
+Use the arrows to choose and adjust settings, then press
+.Ql s
+to save.
+.It Ql F3 , Ql /
+Search the loaded table.
+Use
+.Ql :next
+and
+.Ql :previous
+to visit matches.
+.It Ql F4 , Ql F5 , Ql F6
+Edit the selected item, refresh data or switch focus to and from Details.
+.It Ql F9
+Open router configuration.
+Select a live setting and press Enter to edit it.
+Check the proposed value before confirming.
+A live change does not rewrite
+.Pa i2pd.conf .
+.It Ql F10 , Ql q , Ql Q
+Request exit from the client.
+In transfer details, lowercase
 .Ql q
-returns to the torrent list instead.
-.It Ql 1 Ns ... Ns Ql 9 , Ql v , Ql 0
-Select a view:
-.Ql 1
-Status,
-.Ql 2
-Peers,
-.Ql 3
-Tunnels,
-.Ql 4
-Torrents,
-.Ql 5
-NetDb,
-.Ql 6
-Logs,
-.Ql v
-Services,
-.Ql 7
-Help,
-.Ql 8
-Destinations,
-.Ql 9
-Config, and
-.Ql 0
-Connections.
-.It Ql Tab , Ql Left , Ql Right
-Cycle through those views in the same order.
-In torrent details, these keys switch detail tabs.
-.It Ql ?
-Show the help view.
-.It Ql r
-Refresh the current view.
-.It Ql D
-On Status, edit the dashboard order for this session.
-.It Ql s , Ql c
-On Status, request a graceful stop or cancel a pending drain.
-.It Ql / , Ql c
-On Logs, filter the displayed records or clear the filter.
-.It Ql I , Ql E
-On Destinations, preview a local hosts file import or public export.
-.It Ql s , Ql x
-On Services, start or stop the selected configured tunnel.
-Stopping closes its connections.
-.It Ql Enter
-On Config, edit the selected live setting and review the proposed change.
+returns to the transfer list.
+.It Ql F11
+Hide or reveal the screen.
+Hiding it cancels unfinished prompts and clears selections and local history.
+Anyone at the terminal can reveal the screen.
+.It Ql F12 , Ql Ctrl-p
+Open the command palette when enabled.
+.It Ql Tab , Ql Shift-Tab , Ql Left , Ql Right
+Cycle through views or transfer detail tabs.
+.It Ql Up , Ql Down , Ql PageUp , Ql PageDown , Ql Home , Ql End
+Move within a table or scroll the focused panel.
+.It Ql Space , Ql Enter
+Toggle a mark or activate the selected row.
+.It Ql Ctrl-g
+Cancel an incomplete sequence, selection, prompt or dialog.
+In a form this can first clear a mark or prefix.
 .El
-.Pp
-The following keys apply to the Torrents view:
+.Ss Views
 .Bl -tag -width Ds
-.It Ql /
-Filter the torrent list by name or hash.
-.It Ql a , Ql A
-Add a magnet link or a local torrent file.
-.It Ql p
-Start or pause the selected torrent.
-.It Ql R
-Reannounce the selected torrent.
-.It Ql d , Ql D
-Remove the selected torrent, optionally with its local data.
+.It Ql 1
+Status.
+Use
 .Ql D
-requires typing YES.
-.It Ql Ctrl-X , Ql Ctrl-D
-Remove all torrents in the session, optionally with local data.
-.Ql Ctrl-D
-requires typing YES.
-.It Ql x , Ql z
-Start all torrents or stop all torrents.
-Clear the filter and marked rows with
+to arrange the dashboard,
+.Ql G
+to cycle intervals and
+.Ql J
+to inspect queues.
+Use
+.Ql s
+to request a graceful stop or
 .Ql c
-before applying a session action.
-.It Ql Ctrl-R
-Reannounce all torrents in the selected session.
+to cancel a pending drain.
+Immediate shutdown with
+.Ql S
+requires typing SHUTDOWN.
+.It Ql 2 , Ql 3 , Ql 0
+Peers, Tunnels and Connections respectively.
+.It Ql 4
+Torrents.
+Use the square brackets to change service and comma or period to change page.
+Press Enter to open transfer details.
+.It Ql 5
+NetDb.
+Use
+.Ql n
+to switch between router records and LeaseSets.
+.It Ql 6
+Logs.
+Lowercase
+.Ql l
+cycles the local severity threshold.
+Uppercase
+.Ql L
+changes the daemon log level immediately.
+.It Ql v
+Services.
+Use
+.Ql s
+or
+.Ql x
+to review starting or stopping a configured tunnel.
+Stopping closes its connections.
+.It Ql 7
+Help.
+Search the command list and press Enter to inspect an entry.
+.It Ql 8
+Destinations.
+Use
+.Ql I
+or
+.Ql E
+to preview a local hosts file import or public export.
+.It Ql 9
+Config.
+Use Enter to review a live setting.
+.El
+.Ss Transfers
+The following keys apply to the Torrents list.
+.Bl -tag -width Ds
+.It Ql a , Ql A
+Add a magnet link or supply a local torrent file path for the daemon.
+.It Ql p , Ql R , Ql V
+Pause or resume the selected transfer, reannounce it or recheck a paused
+complete torrent.
+.It Ql d , Ql D
+Remove the selected transfer, keeping or deleting local data respectively.
+.It Ql Ctrl-X , Ql Ctrl-D
+Remove all transfers in the session, keeping or deleting local data respectively.
+Deleting data requires typing YES.
+.It Ql x , Ql z , Ql Ctrl-R
+Start, stop or reannounce all transfers in the session.
+These actions cover every page.
+Clear both local and service filters and marks before using them.
 .It Ql w , Ql W
 Fetch metainfo from an I2P HTTP address or cancel the fetch.
 Press
 .Ql w
 again to review a completed fetch before importing it.
 .It Ql s , Ql S
-Change torrent sorting or reverse its direction.
+Change sorting or reverse its direction.
 .It Ql m , Ql M
-Toggle a row mark or clear all marks.
+Toggle a row mark or clear all transfer marks.
 .It Ql + , Ql -
-Review starting or stopping marked transfers.
-.It Ql V
-Recheck the selected paused, complete torrent.
-.It Ql [ , ]
-Switch the selected torrent service tunnel.
-In transfer details these keys page through the current collection.
+Review starting or stopping up to 16 marked transfers.
+.El
+.Ss Keyboard profiles
+In vi navigation, use
+.Ql j
+and
+.Ql k
+to move, gg and G for the first and last rows, and
+.Ql v
+or
+.Ql V
+to start a range.
+Tab moves forward in history.
+Forms start in insert mode.
+Escape returns to normal editing and another Escape cancels the form.
+.Pp
+In emacs navigation, Ctrl-n and Ctrl-p move down and up.
+Use Ctrl-s and Ctrl-r to search, Ctrl-Space to set a mark and
+Meta-x to enter a command.
+Escape followed by x also works.
+Use Ctrl-x followed by b for the palette.
+.Pp
+A prompt takes precedence over navigation.
+Review long prompts with Page Down before submitting with Enter.
+In the default editor Delete clears the entire field.
+Use Ctrl-g to cancel.
+.Sh COMMANDS
+Press the colon key, type a command and press Enter.
+Tab completes names.
+Use
+.Ql :describe
+to browse commands,
+.Ql :key
+to inspect a binding and
+.Ql :welcome
+for common tasks.
+.Pp
+Use
+.Ql :filter
+to narrow a local table and
+.Ql :clear
+to clear its search, filter and ordinary marks.
+Use
+.Ql ":torrent filter"
+to filter transfers across pages,
+.Ql :log-filter
+for log messages and
+.Ql :find-name
+to search the address books.
+.Pp
+Use
+.Ql :keymap
+or
+.Ql :theme
+to choose a profile or theme.
+Use
+.Ql :write
+to save console preferences,
+.Ql :reload
+to reload them and
+.Ql :export
+to create a separate shortcut profile.
+Use
+.Ql :defaults
+to review clearing custom bindings.
+Use
+.Ql :quit
+to leave the client or
+.Ql :wq
+to save preferences and exit on success.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev NO_COLOR
+A nonempty value disables color.
+.It Ev COLORFGBG
+A valid foreground and background hint helps select light or dark colors.
 .El
 .Sh FILES
 .Bl -tag -width Ds
 .It Pa i2pd-tui.sock
-Default Unix daemon socket, relative to the data directory.
+Default Unix socket relative to the router data directory.
+.It Pa ~/.openi2pd-tui.conf
+Private Unix console preferences and custom keybindings.
+The file must belong to the user and have mode 0600 for saving.
+Mode 0400 permits reading only.
+.It Pa ~/.openi2pd-tui.keys
+Private Unix keyboard profile export.
+An existing export is never overwritten.
 .El
+.Pp
+On Windows both private files use the same names under
+.Ev LOCALAPPDATA .
 .Sh EXIT STATUS
-.Ex -std
+The interactive console reports connection errors on screen and retries.
+It returns zero for normal exit and nonzero for startup or console errors.
+A normal exit does not establish that a router request succeeded.
+.Pp
+Single requests use the following exit codes.
+.Bl -tag -width Ds -compact
+.It 0
+Valid report or confirmed operation.
+.It 1
+Usage error, unavailable endpoint or failure to output a read.
+.It 2
+Request rejected or stale.
+.It 3
+Pending or scheduled.
+.It 4
+Unknown outcome, including an incomplete write receipt.
+.El
 .Sh EXAMPLES
-Show router, bandwidth and tunnel groups in that order:
+Read a service summary without opening the full-screen console.
+.Bd -literal -offset indent
+i2pd-tui --service --query status --json
+.Ed
+.Pp
+Show router, bandwidth and tunnel groups in that order.
 .Bd -literal -offset indent
 i2pd-tui --dashboard=RBT
 .Ed
 .Pp
-Observe service progress without opening the interactive console:
+Try vi navigation and a high-contrast theme without saving preferences.
+.Bd -literal -offset indent
+i2pd-tui --no-preferences --keymap vi --theme contrast
+.Ed
+.Pp
+Observe service progress without opening the interactive console.
 .Bd -literal -offset indent
 i2pd-tui --service --watch-progress
 .Ed
 .Sh SECURITY
-On Unix the client checks that the kernel reports the same effective
-UID for the socket peer.
+The Unix daemon checks the effective UID of the connecting client.
 On Windows the named pipe restricts local access by account.
-Do not make the socket directory world-writable or copy the socket path into an
-untrusted environment.
+Keep the endpoint directory private and use only a trusted endpoint.
 .Pp
-Terminal output is escaped before display so untrusted peer, torrent, and log
-text cannot inject terminal control sequences.
-Torrent operations remain inside I2P; the console has no clearnet path.
+The console filters terminal controls in displayed data.
+Keep filenames, addresses, identifiers and log contents private.
+Paste only trusted single-line values into suitable text fields.
+A terminal without bracketed paste can deliver pasted text as keystrokes.
+If the connection drops after submission, verify the result on a fresh
+snapshot before retrying.
 .Sh SEE ALSO
 .Xr i2pd 1 ,
 .Xr i2pdctl 1

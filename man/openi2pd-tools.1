@@ -182,6 +182,10 @@ routerinfo [-6] [-y] --firewall=backend [options] \
     routerinfo.dat ...
 .Ed
 List published transport addresses from one or more RouterInfo files.
+Use signed, nonempty regular files up to 4096 bytes each.
+The loader refuses symbolic links at the file name, multiple hard links
+and incomplete reads.
+.Pp
 .Fl 6
 includes IPv6,
 .Fl p
@@ -201,7 +205,19 @@ or
 The command never applies rules or reloads a firewall.
 Review the generated output before applying it with the platform's
 tools.
-The IPv6 and Yggdrasil selections are explicit in firewall mode too.
+For firewall output, a hidden or unreachable router contributes no rules.
+Enable IPv6 with
+.Fl 6 .
+Yggdrasil rules require both
+.Fl 6
+and
+.Fl y
+and apply to NTCP2 only.
+Only distinct selected address, port and transport combinations count
+against the limit of 4096 rules.
+Invalid input prevents output for the whole run.
+A write error can leave incomplete output.
+Save the output and check the exit status before using the file.
 .Pp
 The nftables backend additionally accepts
 .Fl -nft-family Ns = Ns Cm inet Ns | Ns Cm ip Ns | Ns Cm ip6 ,
@@ -214,6 +230,7 @@ Defaults are
 and
 .Cm output .
 Those objects must already exist in the firewall configuration.
+Conflicting values for the same option are rejected.
 .Fl h
 or
 .Fl -help

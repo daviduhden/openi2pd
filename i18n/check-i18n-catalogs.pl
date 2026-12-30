@@ -49,14 +49,15 @@ my @catalogs = (
 my @sources = map { File::Spec->catfile( $root, split m{ / }x, $_ ) } (
     'tui/main.cpp',         'libi2pd_client/HTTPProxy.cpp',
     'daemon/Daemon.cpp',    'tools/autoconf_i2pd.cpp',
-    'tui/TerminalUnix.cpp', 'tui/TerminalWin32.cpp'
+    'tui/TerminalUnix.cpp', 'tui/TerminalWin32.cpp',
+    'tui/Commands.h',       'Win32/Win32App.cpp',
+    'Win32/DaemonWin32.cpp'
 );
 
-# The optional mail client is built only when its target is enabled. It is
-# still harvested whenever the source tree contains it; minimal checker
-# fixtures without a mail/ directory remain valid.
+# Harvest optional applications independently of the local build flags.
+# Minimal fixtures may omit both directories.
 my @optional_sources =
-  map { File::Spec->catfile( $root, split m{ / }x, $_ ) } ('mail/main.cpp');
+  map { File::Spec->catfile( $root, split m{ / }x, $_ ) } ( 'mail/main.cpp', 'irc/main.cpp' );
 
 my @errors;
 
@@ -101,7 +102,8 @@ sub forbidden_control {
     # UTF-8 C1 controls (U+0080..U+009F) include the old 8-bit CSI.
     return 1 if $value =~ / [\x00-\x08\x0B\x0C\x0E-\x1F\x7F] /x;
     return 1 if $value =~ / \xC2[\x80-\x9F] /x;
-    return 1 if $value =~ / \xE2\x80[\x8E\x8F\xAA-\xAE] /x;
+    return 1 if $value =~ / \xD8\x9C /x;
+    return 1 if $value =~ / \xE2\x80[\x8E\x8F\xA8-\xAE] /x;
     return 1 if $value =~ / \xE2\x81[\xA6-\xA9] /x;
     return 0;
 }
@@ -118,7 +120,10 @@ sub protected_literals {
     if ( $key =~ / \b ON \b .* \b OFF \b /x ) {
         push @tokens, 'ON', 'OFF';
     }
-    for my $literal ( 'public|private', '[save]', 'history-on', 'history-off' )
+    for my $literal (
+        'public|private', '[save]', 'history-on', 'history-off', 'openi2pd',
+        q{'close'}, q{'ask'}, q{'minimize'}, q{'exit'}
+      )
     {
         push @tokens, $literal if index( $key, $literal ) >= 0;
     }
@@ -136,7 +141,7 @@ sub protected_literal_present {
           ? 1
           : 0;
     }
-    if ( $literal =~ / \A (?: YES | SHUTDOWN | RESTART | ON | OFF ) \z /x ) {
+    if ( $literal =~ / \A (?: YES | SHUTDOWN | RESTART | ON | OFF | openi2pd ) \z /x ) {
         return $value =~ / (?<![A-Za-z0-9_]) \Q$literal\E (?![A-Za-z0-9_]) /x
           ? 1
           : 0;
@@ -378,6 +383,8 @@ sub check_plural_forms {
         my $want    = $expected{ $catalog->{name} };
         for my $key ( sort keys %$plurals ) {
             my $forms = $plurals->{$key};
+            fail("control character in plural key in $catalog->{name}")
+              if forbidden_control($key);
             fail(   "plural '$key' in $catalog->{name} has "
                   . scalar(@$forms)
                   . " forms, expected $want" )
@@ -385,6 +392,8 @@ sub check_plural_forms {
             for my $form (@$forms) {
                 fail("empty plural form '$key' in $catalog->{name}")
                   if $form eq '';
+                fail("control character in plural form in $catalog->{name}")
+                  if forbidden_control($form);
                 my $source_signature = placeholders($key);
                 my $form_signature   = placeholders($form);
                 fail(
@@ -416,6 +425,43 @@ sub add_literal_run {
     return unless defined $run;
     my @parts = $run =~ / "((?:[^"\\]|\\.)*)" /gx;
     $keys->{ unescape( join '', @parts ) } = 1;
+    return;
+}
+
+# Check only the tray menu. Other translations include HTML entities
+# and URLs where an ampersand has no keyboard meaning.
+sub check_tray_menu {
+    my ( $text, $literal_run ) = @_;
+    my %used;
+    while ( $text =~ / \bitem \s* \( \s* (ID_\w+) \s* , \s* ([^;]+) ; /gx ) {
+        my ( $command, $argument ) = ( $1, $2 );
+        my ($run) = $argument =~ / \A tr \s* \( \s* $literal_run \) /x;
+        if ( !defined $run ) {
+            fail("untranslated Windows menu command $command");
+            next;
+        }
+        my %keys;
+        add_literal_run( \%keys, $run );
+        my ($key) = keys %keys;
+        for my $catalog ( { name => 'en', strings => { $key => $key } }, @catalogs ) {
+            my $label = $catalog->{strings}{$key};
+            next unless defined $label;
+            # Compare letters after decoding. Counting UTF-8 bytes
+            # would merge distinct Cyrillic access keys.
+            if ( forbidden_control($label) || !valid_utf8($label) || !utf8::decode($label)
+                || $label !~ / \A [^&\r\n\t]* & (\p{L}) [^&\r\n\t]* \z /x )
+            {
+                fail("invalid Windows menu mnemonic for $command in $catalog->{name}");
+                next;
+            }
+            my $letter = lc $1;
+            fail("duplicate Windows menu mnemonic for $command in $catalog->{name}")
+              if $used{ $catalog->{name} }{$letter}++;
+            my @pairs = $label =~ / [\x{10000}-\x{10FFFF}] /gx;
+            fail("Windows menu label too long for $command in $catalog->{name}")
+              if length($label) + @pairs >= 128;
+        }
+    }
     return;
 }
 
@@ -466,6 +512,9 @@ sub harvest_tui_labels {
     while ( $text =~ /\balert\s*\(\s*$literal_run/gx ) {
         add_literal_run( $keys, $1 );
     }
+    while ( $text =~ /\bhint\s*\(\s*ui::Action::\w+\s*,\s*$literal_run/gx ) {
+        add_literal_run( $keys, $1 );
+    }
     return;
 }
 
@@ -486,6 +535,17 @@ sub harvest {
     # before the lookup, so the catalog key is the whole argument, not
     # its first fragment.
     my $literal_run = qr/ ((?:"(?:[^"\\]|\\.)*"\s*)+) /x;
+    check_tray_menu( $text, $literal_run ) if $source eq 'Win32/Win32App.cpp';
+    if ( $source eq 'tui/Commands.h' ) {
+        # Both bindings and the palette display the description. Keep the
+        # long command name and the colon alias out of the catalogs.
+        while ( $text =~ /
+            \{ \s* Action::\w+ \s* , \s*
+            $literal_run , \s* $literal_run , \s* $literal_run
+        /gx ) {
+            add_literal_run( \%keys, $3 );
+        }
+    }
     if ( $source =~ m{ \Atui/Terminal(?:Unix|Win32)\.cpp\z }x ) {
         while ( $text =~ /\bg_Error\s*=\s*$literal_run/gx ) {
             add_literal_run( \%keys, $1 );
@@ -640,12 +700,19 @@ translated; or
 =item *
 
 a translatable literal harvested from F<tui/main.cpp>,
-F<tui/TerminalUnix.cpp>, F<tui/TerminalWin32.cpp>,
-F<libi2pd_client/HTTPProxy.cpp>, F<daemon/Daemon.cpp>,
-F<tools/autoconf_i2pd.cpp> or F<mail/main.cpp> has no entry in one of the
-catalogs. The mail client is optional in minimal fixtures, but is harvested
-whenever present; the configuration wizard's C<ASKYN_MACRO>, C<ASK_BOOL> and
+F<tui/TerminalUnix.cpp>, F<tui/TerminalWin32.cpp>, F<tui/Commands.h>,
+F<libi2pd_client/HTTPProxy.cpp>, F<daemon/Daemon.cpp>, F<Win32/Win32App.cpp>,
+F<Win32/DaemonWin32.cpp>, F<tools/autoconf_i2pd.cpp>, F<mail/main.cpp>
+or F<irc/main.cpp> has no entry
+in one of the catalogs. The mail and IRC clients are optional in minimal
+fixtures. The configuration wizard's C<ASKYN_MACRO>, C<ASK_BOOL> and
 C<ASK_TEXT> operands are harvested together with its direct C<tr> calls.
+
+=item *
+
+a Windows tray command lacks a translated label, exceeds its UTF-16
+buffer or has a missing or duplicate keyboard mnemonic. The product name
+and quoted C<close> configuration values stay unchanged in every locale.
 
 =back
 
@@ -661,9 +728,10 @@ from a key that carries a real newline character. Harvested call sites are
 C<tr(...)>, C<ntr(...)> plural keys, C<SetStatus(...)>, C<BeginPrompt(...)>,
 the C<ASKYN_MACRO>/C<ASK_BOOL>/C<ASK_TEXT> wizard literals, the terminal
 C<g_Error> assignment and, in F<tui/main.cpp> only, the label helpers
-C<show(...)>, C<add(...)>, C<alert(...)>, C<option(...)>, the tab-name and
+C<show(...)>, C<add(...)>, C<alert(...)>, C<hint(...)>, C<option(...)>, the tab-name and
 label arrays and the C<DrawHelp> description lines. Runtime rows, protocol
-tokens and user data remain outside harvesting.
+tokens and user data remain outside harvesting. The registry contributes
+the description of each action, keeping the long name and alias unchanged.
 
 Printf operands are compared in their original argument order, including
 integer width/precision operands and length modifiers. Literal C<%%> is

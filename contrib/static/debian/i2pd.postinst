@@ -5,7 +5,7 @@
 # openi2pd: i2pd.postinst.
 #
 # Debian post-install script that creates the i2pd system user and
-# private data/log directories. The debhelper-generated service snippets
+# private data, log and runtime directories. The generated snippets
 # own the single init/systemd action.
 #
 # Maintainer phases: configure/reconfigure create the account and repair
@@ -23,63 +23,67 @@
 
 set -e
 
-LOGFILE='/var/log/i2pd/i2pd.log'
 I2PDHOME='/var/lib/i2pd'
 I2PDUSER='i2pd'
+LOGDIR='/var/log/i2pd'
+RUNDIR='/run/i2pd'
 
 # Respect an administrator's dpkg-statoverride entry instead of applying
 # the packaged ownership/mode repair over it. Returns 0 when an override
 # exists for the exact path.
 has_statoverride() {
-	if command -v dpkg-statoverride >/dev/null 2>&1; then
-		dpkg-statoverride --list "$1" >/dev/null 2>&1
+	if dpkg-statoverride --list "$1" >/dev/null; then
+		return 0
 	else
-		return 1
+		# Only status 1 means that no override matched.
+		case $? in
+		1) return 1 ;;
+		*) exit 1 ;;
+		esac
+	fi
+}
+
+prepare_directory() {
+	directory=$1
+	shift
+	if [ -L "$directory" ] || { [ -e "$directory" ] && [ ! -d "$directory" ]; }; then
+		echo "i2pd: expected a directory at $directory" >&2
+		exit 1
+	fi
+	if [ ! -d "$directory" ]; then
+		install -d -o "$I2PDUSER" -g "$I2PDUSER" -m 0700 "$directory"
+		return
+	fi
+
+	# Repair only the default directory created during unpack.
+	attributes=$(stat -c '%u:%g:%a' "$directory")
+	if [ "$attributes" != 0:0:755 ] || has_statoverride "$directory"; then
+		return 0
+	fi
+	entry=$(find "$directory" -mindepth 1 -maxdepth 1 "$@" -printf 1 -quit)
+	if [ -z "$entry" ]; then
+		chmod 0700 "$directory"
+		chown "$I2PDUSER:$I2PDUSER" "$directory"
 	fi
 }
 
 case "$1" in
 configure | reconfigure)
-	# Older versions of adduser created the home directory. The version
-	# of adduser in Debian unstable does not. Create user and group as a
-	# system user. Every expansion is quoted so an unusual configured
-	# name cannot word-split under the shell.
-	if getent passwd "$I2PDUSER" >/dev/null 2>&1; then
-		groupadd -f "$I2PDUSER" || true
-	else
-		adduser --system --quiet --group --no-create-home \
-			--home "$I2PDHOME" --shell /usr/sbin/nologin "$I2PDUSER"
+	if ! getent group "$I2PDUSER" >/dev/null 2>&1; then
+		addgroup --system --quiet "$I2PDUSER"
+	fi
+	if ! getent passwd "$I2PDUSER" >/dev/null 2>&1; then
+		adduser --system --quiet --ingroup "$I2PDUSER" \
+			--home "$I2PDHOME" --no-create-home \
+			--shell /usr/sbin/nologin "$I2PDUSER"
 	fi
 
-	# Preserve an administrator's ownership/mode on upgrade; create only
-	# missing paths with the packaged 0700/0600 policy. The certificate
-	# link can make dpkg create /var/lib/i2pd as root:root before this
-	# script, so repair only an otherwise empty root-owned directory.
-	if [ ! -d /var/log/i2pd ]; then
-		install -d -m 0700 -o "$I2PDUSER" -g "$I2PDUSER" /var/log/i2pd
-	elif [ ! -L /var/log/i2pd ] && [ "$(stat -c %u /var/log/i2pd)" = 0 ] &&
-		! has_statoverride /var/log/i2pd &&
-		[ -z "$(find /var/log/i2pd -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
-		chown "$I2PDUSER:$I2PDUSER" /var/log/i2pd
-		chmod 0700 /var/log/i2pd
-	fi
-	if [ ! -e "$LOGFILE" ]; then
-		install -m 0600 -o "$I2PDUSER" -g "$I2PDUSER" /dev/null "$LOGFILE"
-	elif [ ! -L "$LOGFILE" ] && [ "$(stat -c %u "$LOGFILE")" = 0 ] &&
-		! has_statoverride "$LOGFILE"; then
-		chown "$I2PDUSER:$I2PDUSER" "$LOGFILE"
-		chmod 0600 "$LOGFILE"
-	fi
-	if [ ! -d "$I2PDHOME" ]; then
-		install -d -m 0700 -o "$I2PDUSER" -g "$I2PDUSER" "$I2PDHOME"
-	elif [ ! -L "$I2PDHOME" ] && [ "$(stat -c %u "$I2PDHOME")" = 0 ] &&
-		! has_statoverride "$I2PDHOME" &&
-		[ -z "$(find "$I2PDHOME" -mindepth 1 -maxdepth 1 \
-			! -name certificates ! -name 'certificates.dpkg-old*' \
-			-print -quit 2>/dev/null)" ]; then
-		chown "$I2PDUSER:$I2PDUSER" "$I2PDHOME"
-		chmod 0700 "$I2PDHOME"
-	fi
+	# The certificate link makes dpkg create the state directory.
+	prepare_directory "$I2PDHOME" \
+		! -name certificates ! -name 'certificates.dpkg-old*'
+	# Only the service may open files in its writable log directory.
+	prepare_directory "$LOGDIR"
+	prepare_directory "$RUNDIR"
 	;;
 abort-upgrade | abort-remove | abort-deconfigure)
 	echo "Aborting upgrade"

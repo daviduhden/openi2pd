@@ -145,16 +145,19 @@ The systemd-specific debhelper steps are guarded in `debian/rules`:
 `debian/postinst` creates missing `/var/lib/i2pd`, `/var/log/i2pd` and
 `/run/i2pd` with mode 0700 and ownership `i2pd:i2pd` while preserving
 existing administrator ownership, modes and `dpkg-statoverride`
-entries. Its repair checks ignore the packaged `certificates` link and
-retained `certificates.dpkg-old*` backups when deciding whether
-`/var/lib/i2pd` is otherwise empty. `/run` is volatile, so the SysV
+entries. Both regular and static packages reject linked directories and
+repair only empty `root:root` directories with mode `0755`. The state
+check ignores the packaged `certificates` link and retained
+`certificates.dpkg-old*` backups. The service opens its own log after
+dropping privileges. Archive any root-owned legacy log with the service
+stopped before enabling file logging. `/run` is volatile, so the SysV
 script creates `/run/i2pd` on every start; the systemd unit uses
 `RuntimeDirectory=i2pd`.
 
 `debian/i2pd.preinst` moves a real pre-existing `/var/lib/i2pd/certificates`
-directory to a unique `.dpkg-old` destination (using `mv -T` when GNU
-`mv` supports it) so it never nests inside an existing directory or
-overwrites a previous backup. Purge removes the exact package-owned
+directory to a unique `.dpkg-old` destination with `mv -nT` and checks
+that the move took place without replacing an earlier backup or nesting
+inside an existing directory. Purge removes the exact package-owned
 configuration files and uses `rmdir` for empty `/etc/i2pd` directories,
 so administrator-added files under `/etc/i2pd` survive while conffile
 removal semantics are preserved; `/etc/default/i2pd` is removed as a
@@ -186,6 +189,35 @@ runtime policy: the binary packages only `Suggests: apparmor` and do not
 require a running AppArmor service. See
 `contrib/apparmor/README.md` for the rules, local includes, role
 separation limits and pending enforcing-mode validation.
+
+## Optional client packages
+
+Set `DEB_BUILD_PROFILES` to a space-separated selection. Use
+`pkg.i2pd.mail` for `i2pd-mail` and `pkg.i2pd.irc` for `i2pd-irc`.
+Adding `pkg.i2pd.otr` to IRC selects `i2pd-irc-otr` and requires
+libotr5-dev and libgcrypt20-dev. Adding `pkg.i2pd.openpgp` to mail
+selects `i2pd-mail-openpgp` and requires libgpgme-dev. Either provider
+needs pkgconf and the matching client profile. Variants of a client
+conflict because they own the same command and section 1 manual.
+The default packages remain independent of these clients. The clients
+install no service, AppArmor profile, user account, listener or state.
+
+OpenPGP targets amd64 and arm64. Keep security updates enabled.
+DSA-6646-1 requires libgpgme-dev and libgpgme11t64 from the trixie
+security revision 1.24.2-3+deb13u1 or a later update in that series.
+The 2.x path uses libgpgme45 from 2.3.1-1. The driver requires matching
+versions and one direct dependency on the expected ABI after dh_shlibdeps.
+The manual Debian stable and testing jobs exercise the 1.x and 2.x
+branches separately. Both require the public import fixture. The protected
+mail package also requires gpg and gpg-agent from GnuPG 2.4.6 in the
+2.x series. See docs/packaging/DEBIAN.md for the profile checks.
+
+Use the same comma-separated `-P` list for `apt-get build-dep ./`,
+`dpkg-checkbuilddeps` and `dpkg-buildpackage`. The smoke test names the
+two default packages explicitly and runs `--help` on installed clients
+without opening a terminal or tunnel. It checks each provider's runtime
+dependencies and the presence or absence of the mail keyring option.
+Each selection and conflict still needs manual verification.
 
 ## Build flags and reproducibility
 

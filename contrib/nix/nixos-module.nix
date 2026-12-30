@@ -69,7 +69,7 @@ in
           "--foreground"
           "--log=stdout"
         ];
-        ExecReload = "/bin/kill -HUP $MAINPID";
+        ExecReload = "${pkgs.coreutils}/bin/kill -HUP $MAINPID";
         KillSignal = "SIGINT";
         KillMode = "mixed";
         TimeoutStopSec = 660;

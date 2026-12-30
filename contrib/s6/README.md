@@ -31,10 +31,13 @@ service name.
 - A syslog implementation reachable through `/dev/log`. The run script passes
   `--log=syslog`; it deliberately uses no s6 logging pipeline and no
   root-owned log file.
-- `execline` and the s6 command set in the supervision tree's `PATH`.
+- `execline` and the s6 command set in the supervision tree's `PATH`,
+  plus `/usr/bin/test` and `/usr/bin/install`.
 
-The run script runs `/usr/bin/install` to create `/run/i2pd` and
-`/var/lib/i2pd` with mode 0700 and ownership `i2pd:i2pd` on every start. It
+The [execline `if` command](https://skarnet.org/software/execline/if.html)
+stops startup if a directory is a link or its preparation fails.
+The run script sets `/run/i2pd` and `/var/lib/i2pd` to mode 0700
+and ownership `i2pd:i2pd` on every start. It
 changes to `/var/lib/i2pd` so relative address book, reseed and logfile
 options resolve in the data directory, applies `umask 0077` and
 `s6-softlimit -o 8192`, then uses `s6-setuidgid` and execs the router in

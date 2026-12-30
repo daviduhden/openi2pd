@@ -7,7 +7,7 @@
 # Bounded, non-destructive autopkgtest for the installed packages. It
 # checks the package split, conffiles, service/init/tmpfiles/sysusers
 # wiring, user and directories, installed payload and shell/Perl
-# syntax. It runs the installed binaries only for --version probes, runs
+# syntax. It runs only --version or --help on installed binaries, runs
 # perl -c and optional local validators (systemd-analyze,
 # apparmor_parser, desktop-file-validate) when installed, and otherwise
 # uses read-only dpkg-query/grep/stat probes. It never starts the router,
@@ -52,6 +52,33 @@ require_manpage() {
 	fi
 }
 
+# Inspect the dependency recorded in the archive. A newer library on
+# the builder must not hide a missing security floor on other hosts.
+require_minimum() {
+	declared=$(printf '%s\n' "$depends" | tr ',' '\n' |
+		sed -nE "s/^[[:space:]]*$1(:[[:alnum:]-]+)?[[:space:]]+\\(>= ([^)]*)\\)[[:space:]]*$/\\2/p")
+	if [ -z "$declared" ] || ! dpkg --compare-versions "$declared" ge "$2"; then
+		fail "$package requires a direct dependency on $1 (>= $2)"
+	fi
+	installed=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$1") ||
+		fail "cannot query the installed $1 package"
+	case "$installed" in
+	installed\ *) version=${installed#installed } ;;
+	*) fail "$1 is not installed" ;;
+	esac
+	dpkg --compare-versions "$version" ge "$declared" ||
+		fail "$1 is older than its declared minimum"
+	case "$1" in
+	gpg|gpg-agent)
+		printf '%s\n' "$depends" | tr ',' '\n' |
+			grep -Eq "^[[:space:]]*$1[[:space:]]+\\(<< 3~\\)[[:space:]]*$" ||
+			fail "$package lacks the $1 upper bound"
+		dpkg --compare-versions "$version" lt '3~' ||
+			fail "$1 is outside the supported engine series"
+		;;
+	esac
+}
+
 # The daemon package owns the router, i2pdctl and all fifteen native
 # tools.
 for binary in i2pd i2pdctl autoconf_i2pd b33address b33offlinekeys famtool \
@@ -84,6 +111,70 @@ fi
 if dpkg-query -L i2pd-tui | grep -qE '/systemd/|/init\.d/'; then
 	fail "i2pd-tui contains daemon service files"
 fi
+if dpkg-query -L i2pd i2pd-tui |
+	grep -Eq '/(\.agents(/|$)|AGENTS\.md(\.gz)?$|i2pd-(mail|irc)(\.1(\.gz)?)?$)'; then
+	fail "a default package contains operational records or an optional client"
+fi
+provider_dependency='(^|[,|])[[:space:]]*lib(otr|gcrypt)[0-9]'
+openpgp_dependency='(^|[,|])[[:space:]]*(libgpgme|gnupg|gpg([-:]|[[:space:]]|,|$)|gpgconf)'
+default_depends=$(dpkg-query -W -f='${Depends}\n' i2pd i2pd-tui)
+if printf '%s\n' "$default_depends" | grep -Eq "$provider_dependency"; then
+	fail "a default package depends on an IRC provider library"
+fi
+if printf '%s\n' "$default_depends" | grep -Eq "$openpgp_dependency"; then
+	fail "a default package depends on an OpenPGP provider"
+fi
+# A profile build can be installed before this test. Never start an
+# interactive program or require an account, terminal or live tunnel.
+for package in i2pd-mail i2pd-mail-openpgp i2pd-irc i2pd-irc-otr; do
+	status=0
+	state=$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null) || status=$?
+	case "$status:$state" in
+	0:installed) ;;
+	1:|0:not-installed|0:config-files) continue ;;
+	*) fail "cannot confirm the installation state of $package" ;;
+	esac
+	command_name=${package%-otr}
+	command_name=${command_name%-openpgp}
+	require_exec "/usr/bin/$command_name"
+	help=$(timeout 30 "/usr/bin/$command_name" --help </dev/null 2>/dev/null) ||
+		fail "$command_name --help failed"
+	require_manpage "$command_name.1"
+	require_document "/usr/share/doc/$package/NOTICE"
+	require_file "/usr/share/doc/$package/copyright"
+	depends=$(dpkg-query -W -f='${Depends}' "$package")
+	if [ "$package" = i2pd-mail-openpgp ]; then
+		printf '%s\n' "$help" | grep -Fq -- '--openpgp DIR' ||
+			fail "OpenPGP package lacks the keyring option"
+		require_minimum gpg 2.4.6
+		require_minimum gpg-agent 2.4.6
+		case "$depends" in
+		*libgpgme*libgpgme*) fail "$package has conflicting GPGME dependencies" ;;
+		*libgpgme11t64*) require_minimum libgpgme11t64 1.24.2-3+deb13u1 ;;
+		*libgpgme45*) require_minimum libgpgme45 2.3.1-1 ;;
+		*) fail "$package lacks its GPGME dependency" ;;
+		esac
+	elif printf '%s\n' "$depends" | grep -Eq "$openpgp_dependency" ||
+		printf '%s\n' "$help" | grep -Fq -- '--openpgp'; then
+		fail "$package unexpectedly includes OpenPGP"
+	fi
+	if [ "$package" = i2pd-irc-otr ]; then
+		for library in libotr libgcrypt; do
+			printf '%s\n' "$depends" | grep -Eq "(^|[,|])[[:space:]]*${library}[0-9]" ||
+				fail "$package lacks its system $library dependency"
+		done
+	elif printf '%s\n' "$depends" | grep -Eq "$provider_dependency"; then
+		fail "$package depends on an IRC provider library"
+	fi
+	paths=$(dpkg-query -L "$package")
+	printf '%s\n' "$paths" | grep -Fxq "/usr/bin/$command_name" ||
+		fail "$package does not own its executable"
+	printf '%s\n' "$paths" | grep -Eq "^/usr/share/man/man1/$command_name[.]1([.]gz)?$" ||
+		fail "$package does not own its manual"
+	if printf '%s\n' "$paths" | grep -Eq '^/(etc|var|run)(/|$)|/(systemd|sysusers\.d|tmpfiles\.d|\.agents)/|/AGENTS\.md(\.gz)?$'; then
+		fail "$package contains service files, private state or operational records"
+	fi
+done
 if grep -q '^Exec=i2pd$' /usr/share/applications/openi2pd.desktop; then
 	fail "desktop entry starts an unmanaged router"
 fi
@@ -212,13 +303,17 @@ if command -v systemd-analyze >/dev/null 2>&1; then
 	fi
 fi
 
-# Optional OpenRC/runit installation paths are checked statically when
-# present. OpenRC reuses /etc/init.d/i2pd on Debian-derived systems, so
-# the syntax check above covers it; runit/s6 paths are tested if a local
-# package supplies them.
-for runit_run in /etc/sv/i2pd/run /etc/s6/sv/i2pd/run; do
+# Local runit scripts use sh. s6 and s6-rc use execline.
+for runit_run in /etc/sv/i2pd/run /etc/sv/i2pd/log/run; do
 	if [ -e "$runit_run" ]; then
 		sh -n "$runit_run" || fail "invalid runit script: $runit_run"
+	fi
+done
+for s6_run in /etc/s6/sv/i2pd/run /var/s6/i2pd/run; do
+	if [ -e "$s6_run" ]; then
+		require_exec "$s6_run"
+		grep -Eq '^#![^ ]*/execlineb([[:space:]]|$)' "$s6_run" ||
+			fail "expected an execline script: $s6_run"
 	fi
 done
 
@@ -291,15 +386,19 @@ grep -q 'include if exists <local/usr.bin.i2pd-tui>' \
 	fail "TUI AppArmor profile lacks the local include"
 for rule in 'owner @{HOME}/.i2pd/i2pd.conf r,' \
 	'owner @{HOME}/.i2pd/i2pd-tui.sock rw,' \
+	'owner @{HOME}/ r,' \
+	'owner @{HOME}/.openi2pd-tui.{conf,keys,tmp} rw,' \
 	'/var/lib/i2pd/i2pd-tui.sock rw,' '/dev/tty rw,'; do
 	grep -Fq "$rule" /etc/apparmor.d/usr.bin.i2pd-tui ||
 		fail "TUI AppArmor profile lacks required rule: $rule"
 done
 if grep -Fq '/var/lib/i2pd/**' /etc/apparmor.d/usr.bin.i2pd-tui ||
+	grep -Fq '@{HOME}/*' /etc/apparmor.d/usr.bin.i2pd-tui ||
+	grep -Fq '@{HOME}/.openi2pd-tui.*' /etc/apparmor.d/usr.bin.i2pd-tui ||
 	grep -Fq 'abstractions/nameservice' /etc/apparmor.d/usr.bin.i2pd-tui ||
 	grep -Eq 'network[[:space:]]+(inet|inet6)' \
 		/etc/apparmor.d/usr.bin.i2pd-tui; then
-	fail "TUI AppArmor profile grants router state or network access"
+	fail "TUI AppArmor profile grants broad home, router state or network access"
 fi
 if command -v apparmor_parser >/dev/null 2>&1; then
 	apparmor_parser -Q -T /etc/apparmor.d/usr.bin.i2pd >/dev/null 2>&1 ||

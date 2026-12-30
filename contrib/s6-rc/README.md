@@ -37,6 +37,9 @@ point `s6-svscan` directly at the source tree.
 - A root-owned s6 supervision tree. The run script creates directories and
   changes user, so it must start with root privileges.
 - An `i2pd` user and group whose primary group is `i2pd`.
+- `/usr/bin/test` and `/usr/bin/install` to prepare `/run/i2pd` and
+  `/var/lib/i2pd`. The [execline `if` command](https://skarnet.org/software/execline/if.html)
+  stops startup on a linked directory or failed setup.
 - `/usr/bin/i2pd`, `/etc/i2pd/i2pd.conf`, `/etc/i2pd/tunnels.conf` and the
   `/etc/i2pd/tunnels.conf.d` directory. A missing main configuration file is a
   fatal startup error. Do not set `daemon = true` in the configuration: s6-rc

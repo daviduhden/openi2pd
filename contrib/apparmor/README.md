@@ -72,8 +72,12 @@ UNIX sockets are mediated through file rules.
 The TUI profile has no inet or inet6 network rules, no write access to
 the state directory, no arbitrary home-directory import/export access,
 and no access to router keys, netDb, torrent files, logs or other state
-under `/var/lib/i2pd`. It reads only its configuration and talks to its
-local socket. A configuration file stored inside `/var/lib/i2pd` is
+under `/var/lib/i2pd`. It can read the owner's home directory for
+synchronization and update the owner's `.openi2pd-tui.conf`,
+`.openi2pd-tui.keys` and `.openi2pd-tui.tmp` files. The optional
+`i2pd-mail` and `i2pd-irc` clients have no profiles here.
+
+A configuration file stored inside `/var/lib/i2pd` is
 deliberately not covered; pass `--conf=/etc/i2pd/i2pd.conf` (or add a
 narrow local rule) when a custom configuration path is required. Custom
 socket paths belong in `#include if exists <local/usr.bin.i2pd-tui>`.

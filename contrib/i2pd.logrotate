@@ -21,10 +21,12 @@
 # cannot honour in every configuration.
 #
 # delaycompress leaves the newest copy uncompressed for one cycle and
-# notifempty avoids rotating an empty file. No `su`/`create` line is needed:
-# copytruncate keeps the inode, so owner and mode never have to be recreated.
+# notifempty avoids rotating an empty file. The directory is writable by
+# the service account, so rotate as that account. copytruncate preserves
+# the inode, owner and mode without a create directive.
 
 "/var/log/i2pd/*.log" {
+    su i2pd i2pd
     copytruncate
     daily
     rotate 5

@@ -24,6 +24,10 @@ services list. Callers with a verified source archive pass their own
 source and version to `openi2pd-package`; nothing here is a published
 Guix channel or binary substitute.
 
+Development sources accept `#:mail?`, `#:irc?` and `#:otr?` in
+`openi2pd-package`. All default to `#f`. OTR requires IRC. The package
+selection is independent of the Shepherd service.
+
 These files are **Implemented / static**, **Pending CI compilation** and
 **Pending CI tests**. See [docs/packaging/GUIX.md](../../docs/packaging/GUIX.md)
 for configuration, caveats and pending validation.

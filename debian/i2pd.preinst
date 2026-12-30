@@ -24,6 +24,14 @@ CERTDIR='/var/lib/i2pd/certificates'
 
 case "$1" in
 install | upgrade)
+	if [ -L /var/lib/i2pd ] || { [ -e /var/lib/i2pd ] && [ ! -d /var/lib/i2pd ]; }; then
+		echo "i2pd: expected a directory at /var/lib/i2pd" >&2
+		exit 1
+	fi
+	if [ ! -L "$CERTDIR" ] && [ -e "$CERTDIR" ] && [ ! -d "$CERTDIR" ]; then
+		echo "i2pd: refusing to replace a non-directory at $CERTDIR" >&2
+		exit 1
+	fi
 	if [ -d "$CERTDIR" ] && [ ! -L "$CERTDIR" ]; then
 		if rmdir "$CERTDIR" 2>/dev/null; then
 			:
@@ -42,21 +50,12 @@ install | upgrade)
 					suffix=$((suffix + 1))
 				done
 			fi
-			if [ -e "$LEGACY" ] || [ -L "$LEGACY" ]; then
-				echo "i2pd: refusing to move $CERTDIR: $LEGACY appeared" >&2
+			# A skipped no-clobber move may still report success.
+			mv -nT -- "$CERTDIR" "$LEGACY"
+			if [ -e "$CERTDIR" ] || [ -L "$CERTDIR" ] ||
+				[ ! -d "$LEGACY" ] || [ -L "$LEGACY" ]; then
+				echo "i2pd: failed to preserve $CERTDIR as $LEGACY" >&2
 				exit 1
-			fi
-			if mv --help 2>/dev/null |
-				grep -q -- '--no-target-directory'; then
-				# GNU mv: fail rather than nesting CERTDIR inside an
-				# existing destination directory.
-				mv -T -- "$CERTDIR" "$LEGACY"
-			else
-				if [ -d "$LEGACY" ] && [ ! -L "$LEGACY" ]; then
-					echo "i2pd: refusing to move $CERTDIR into directory $LEGACY" >&2
-					exit 1
-				fi
-				mv -- "$CERTDIR" "$LEGACY"
 			fi
 			echo "i2pd: moved the existing certificate directory to $LEGACY" >&2
 			echo "i2pd: the packaged read-only tree is now /usr/share/i2pd/certificates" >&2

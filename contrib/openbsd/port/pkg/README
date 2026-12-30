@@ -37,14 +37,16 @@ Logging
 =======
 The rc.d service sends output to syslog and early start diagnostics through
 `daemon_logger`. Use the system log and `/var/i2pd` state for diagnostics.
-If you enable file logging, rotate it with `newsyslog` or send `SIGUSR1` to
-the daemon after moving the file.
+If the daemon opens a log file directly, send `SIGUSR1` to the main
+process after moving the file. For isolated logging the worker keeps its
+open descriptor. Stop the service and archive the file before restarting.
+With `privsep.logrotate=true`, archive both the primary and `.next` files.
 
 Graceful shutdown
 =================
 `rcctl stop i2pd` sends SIGINT (the rc.d template sets `rc_stop_signal=INT`)
 and waits up to the 660-second `daemon_timeout` for the ordered stop and the
-ten-minute transit-tunnel drain. With no transit tunnels it exits promptly. A
+ten-minute transit-tunnel drain. With transit disabled it exits promptly. A
 second SIGINT stops immediately. Do not replace this with a bare SIGTERM: that
 is the prompt path and skips the drain. `rcctl reload i2pd` sends SIGHUP, which
 re-reads tunnel configuration only; the router configuration is read at

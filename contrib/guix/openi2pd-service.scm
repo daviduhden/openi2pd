@@ -14,7 +14,6 @@
   #:use-module (guix gexp)
   #:use-module (guix records)
   #:use-module (gnu packages admin)
-  #:use-module (gnu packages base)
   #:use-module (gnu services)
   #:use-module (gnu services shepherd)
   #:use-module (gnu system shadow)
@@ -60,9 +59,8 @@
                #$(string-append "--conf=" config-file)
                #$(string-append "--tunconf=" tunnels-file)
                #$(string-append "--tunnelsdir=" tunnels-directory)
-               #$(string-append "--certsdir="
-                                (file-append package
-                                             "/share/i2pd/certificates"))
+               (string-append "--certsdir="
+                              #$(file-append package "/share/i2pd/certificates"))
                #$(string-append "--datadir=" data-directory)
                #$(string-append "--pidfile=" run-directory "/i2pd.pid")
                "--log=syslog")
@@ -80,6 +78,57 @@
      ;; this is not equivalent to systemd's main-process-only KillMode=mixed.
      (stop #~(make-kill-destructor SIGINT #:grace-period 660)))))
 
+(define (openi2pd-accounts config)
+  (list (user-group
+         (name "i2pd")
+         (system? #t))
+        (user-account
+         (name "i2pd")
+         (group "i2pd")
+         (system? #t)
+         (comment "openi2pd router")
+         (home-directory (openi2pd-configuration-data-directory config))
+         (create-home-directory? #f)
+         (shell (file-append shadow "/sbin/nologin")))))
+
+(define (openi2pd-activation config)
+  ;; Only create a service-owned leaf under administrator-owned parents.
+  ;; Never take over an existing directory owned by a different account.
+  #~(let* ((account (getpwnam "i2pd"))
+           (uid (passwd:uid account))
+           (gid (passwd:gid account)))
+      (define (check-parent directory)
+        (unless (string=? directory "/")
+          (check-parent (dirname directory)))
+        (let ((info (lstat directory)))
+          (unless (and (eq? (stat:type info) 'directory)
+                       (zero? (stat:uid info))
+                       (zero? (logand (stat:perms info) #o022)))
+            (error "Unsafe parent of an i2pd service directory" directory))))
+      (define (prepare-directory directory)
+        (unless (and (string-prefix? "/" directory)
+                     (not (string-suffix? "/" directory))
+                     (not (string-contains directory "//"))
+                     (not (string-contains directory "/./"))
+                     (not (string-contains directory "/../"))
+                     (not (member (basename directory) '("." ".."))))
+          (error "Invalid i2pd service directory" directory))
+        (check-parent (dirname directory))
+        (if (file-exists? directory)
+            (let ((info (lstat directory)))
+              (unless (and (eq? (stat:type info) 'directory)
+                           (= (stat:uid info) uid))
+                (error "Unexpected i2pd service directory or owner" directory)))
+            (mkdir directory #o700))
+        (chmod directory #o700)
+        (chown directory uid gid))
+      (when (or (zero? uid) (zero? gid))
+        (error "The i2pd service account must be unprivileged"))
+      (for-each prepare-directory
+                (list #$(openi2pd-configuration-data-directory config)
+                      #$(openi2pd-configuration-run-directory config)
+                      #$(openi2pd-configuration-log-directory config)))))
+
 (define openi2pd-service-type
   (service-type
    (name 'openi2pd)
@@ -87,32 +136,7 @@
     (list (service-extension shepherd-root-service-type
                              (lambda (config)
                                (list (openi2pd-shepherd-service config))))
-          (service-extension account-service-type
-                             (const (list (user-group
-                                           (name "i2pd")
-                                           (system? #t))
-                                          (user-account
-                                           (name "i2pd")
-                                           (group "i2pd")
-                                           (system? #t)
-                                           (comment "openi2pd router")
-                                           (home-directory "/var/lib/i2pd")
-                                           (shell (file-append shadow
-                                                               "/sbin/nologin"))))))
-          (service-extension activation-service-type
-                             (const
-                              #~(begin
-                                  (use-modules (guix build utils))
-                                  (for-each (lambda (directory)
-                                              (mkdir-p directory)
-                                              (chmod directory #o700))
-                                            '("/var/lib/i2pd"
-                                              "/run/i2pd"
-                                              "/var/log/i2pd"))
-                                  (system* #$(file-append coreutils "/bin/chown")
-                                           "i2pd:i2pd"
-                                           "/var/lib/i2pd"
-                                           "/run/i2pd"
-                                           "/var/log/i2pd"))))))
+          (service-extension account-service-type openi2pd-accounts)
+          (service-extension activation-service-type openi2pd-activation)))
    (default-value (openi2pd-configuration))
    (description "Run the openi2pd I2P router as the i2pd service account.")))

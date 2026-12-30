@@ -50,6 +50,12 @@ belong to manual CI or a maintainer's Fedora/Mock environment.
 
 ## Build inputs and macros
 
+For sources with the optional clients, use `--with mail` or `--with irc`
+to build separate interactive packages. Add `--with otr` to an IRC build
+to require libotr 4.1.1 or later in the 4.x series and libgcrypt. The
+default build leaves all three switches off. See the
+[Fedora client package notes](../../docs/packaging/FEDORA.md#optional-client-builds).
+
 The specs require Fedora 44/45/Rawhide with RPM 4.19+ native sysusers
 handling, `systemd-rpm-macros`, `pkgconfig(systemd)` (provided by the
 Fedora `systemd` package and required by `%{?selinux_requires}`), and

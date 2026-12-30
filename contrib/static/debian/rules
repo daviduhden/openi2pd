@@ -43,6 +43,12 @@ override_dh_auto_install:
 override_dh_installsystemd:
 	dh_installsystemd
 
+# A generated tmpfiles --create call would reset local modes during
+# upgrades. Match debian/rules and ship the policy for boot directly.
+override_dh_installtmpfiles:
+	install -D -m 0644 debian/i2pd.tmpfiles \
+		$(PKG)/usr/lib/tmpfiles.d/i2pd.conf
+
 # The binary is already stripped and statically linked: there is no separate
 # debug info to extract and no shared library dependency list to compute, so
 # these helpers are disabled instead of running against a payload they cannot

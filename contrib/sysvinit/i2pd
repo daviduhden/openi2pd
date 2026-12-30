@@ -23,7 +23,7 @@
 # Description:       Start the openi2pd I2P router as the i2pd user.
 #                    Router state is stored in /var/lib/i2pd and the
 #                    pidfile in /run/i2pd. SIGINT stops it gracefully;
-#                    SIGHUP reloads tunnels; SIGUSR1 reopens log files.
+#                    SIGHUP reloads tunnels.
 ### END INIT INFO
 
 PATH=/sbin:/usr/sbin:/bin:/usr/bin
@@ -164,22 +164,24 @@ is_running() {
 	kill -0 "$_pid" 2>/dev/null && pid_matches_daemon "$_pid"
 }
 
-install_owned_dir() {
+prepare_directory() {
+	while [ "${1%/}" != "$1" ]; do
+		set -- "${1%/}"
+	done
+	[ -n "$1" ] || return 1
+	[ ! -L "$1" ] || return 1
+	[ ! -d "$1" ] || return 0
 	install -d -m 0700 -o "$I2PD_USER" -g "$I2PD_GROUP" "$1"
 }
 
-install_owned_file() {
-	install -m 0600 -o "$I2PD_USER" -g "$I2PD_GROUP" /dev/null "$1"
-}
-
 prepare_dirs() {
-	[ -d "$I2PD_DATADIR" ] || install_owned_dir "$I2PD_DATADIR" || return 1
-	_run_dir=$(dirname "$I2PD_PIDFILE")
-	[ -d "$_run_dir" ] || install_owned_dir "$_run_dir" || return 1
+	prepare_directory "$I2PD_DATADIR" || return 1
+	_run_dir=$(dirname "$I2PD_PIDFILE") || return 1
+	prepare_directory "$_run_dir" || return 1
 	if [ "$I2PD_LOG" = "file" ]; then
-		_log_dir=$(dirname "$I2PD_LOGFILE")
-		[ -d "$_log_dir" ] || install_owned_dir "$_log_dir" || return 1
-		[ -e "$I2PD_LOGFILE" ] || install_owned_file "$I2PD_LOGFILE" || return 1
+		# The service opens its own private file after dropping root.
+		_log_dir=$(dirname "$I2PD_LOGFILE") || return 1
+		prepare_directory "$_log_dir" || return 1
 	fi
 	return 0
 }
@@ -268,7 +270,7 @@ do_start() {
 	fi
 
 	if ! prepare_dirs; then
-		log_failure_msg "Could not create $I2PD_DATADIR or $I2PD_PIDFILE directory"
+		log_failure_msg "Could not prepare the data, runtime or log directory"
 		return 1
 	fi
 

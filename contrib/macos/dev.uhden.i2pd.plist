@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+Experimental system LaunchDaemon for a dedicated service identity.
+See docs/packaging/MACOS.md. The decimal mask 63 means octal 0077.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.uhden.i2pd</string>
+	<key>Disabled</key>
+	<true/>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>KeepAlive</key>
+	<false/>
+	<key>UserName</key>
+	<string>i2pd</string>
+	<key>GroupName</key>
+	<string>i2pd</string>
+	<key>WorkingDirectory</key>
+	<string>/private/var/db/i2pd</string>
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>HardResourceLimits</key>
+	<dict>
+		<key>Core</key>
+		<integer>0</integer>
+	</dict>
+	<key>SoftResourceLimits</key>
+	<dict>
+		<key>Core</key>
+		<integer>0</integer>
+	</dict>
+	<key>ExitTimeOut</key>
+	<integer>660</integer>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>/opt/i2pd/libexec/i2pd-service</string>
+		<string>run</string>
+	</array>
+</dict>
+</plist>
