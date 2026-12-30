@@ -613,6 +613,10 @@ void TestEncryptedOuterAndInnerLayers ()
 		{ { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, key } }, { now + 300 });
 	auto inner = std::make_shared<LocalLeaseSet2> (
 		NETDB_STORE_TYPE_STANDARD_LEASESET2, keys.GetPublic (), innerBuffer.data () + 1, innerBuffer.size () - 1);
+	// A local record opened from an I2CP buffer keeps its signed header
+	// expiry; the outer encrypted layer must not publish expires=0.
+	assert (inner->GetExpirationTime () == static_cast<uint64_t> (now + 240) * 1000);
+	assert (!inner->IsExpired ());
 
 	// Java rejects per-client auth without client keys (or with an invalid
 	// auth type). The previous code silently published an unauthenticated

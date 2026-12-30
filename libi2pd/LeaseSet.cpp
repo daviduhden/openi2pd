@@ -2033,6 +2033,20 @@ namespace data
 		m_Buffer = std::make_unique<uint8_t[]> (m_BufferLen + 1);
 		if (len) memcpy (m_Buffer.get () + 1, buf, len);
 		m_Buffer[0] = storeType;
+		// Keep the signed LS2 header expiry for local records built from an
+		// I2CP buffer. Encrypted outer records are parsed by the derived
+		// class; outer expiry itself has a different header layout.
+		if (m_Identity
+			&& (storeType == NETDB_STORE_TYPE_STANDARD_LEASESET2 || storeType == NETDB_STORE_TYPE_META_LEASESET2))
+		{
+			const size_t identityLen = m_Identity->GetFullLen ();
+			if (identityLen && m_BufferLen >= identityLen + 8)
+			{
+				const uint32_t published = bufbe32toh (buf + identityLen);
+				const uint16_t expires = bufbe16toh (buf + identityLen + 4);
+				SetExpirationTime ((static_cast<uint64_t> (published) + expires) * 1000LL);
+			}
+		}
 	}
 
 	LocalEncryptedLeaseSet2::LocalEncryptedLeaseSet2 (std::shared_ptr<const LocalLeaseSet2> ls,

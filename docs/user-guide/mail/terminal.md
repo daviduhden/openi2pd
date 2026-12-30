@@ -272,7 +272,7 @@ Use at most 128 characters and no final dot.
   The file must be a regular file owned by you with a single link and
   permissions `0400` or `0600`. The draft holds a copy of the bytes.
   The recipient sees the filename. Select a file and press **x** to
-  remove it. Attach up to 30 files totaling 128 KiB before encoding.
+  remove it. Attach up to 28 files totaling 128 KiB before encoding.
 - In an open message press **x**, select a file and press **Enter**.
   Choose a new local filename and review the destination. The received
   name is only a display label. The client creates a private file and

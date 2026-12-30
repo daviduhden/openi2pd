@@ -22,10 +22,12 @@
 #include <stdexcept>
 #include <vector>
 
+#include "Garlic.h"
 #include "Identity.h"
 #include "Transports.h"
 #include "Tunnel.h"
 #include "TunnelConfig.h"
+#include "TunnelPool.h"
 
 namespace i2p::tunnel
 {
@@ -50,6 +52,32 @@ namespace
 using i2p::SHORT_TUNNEL_BUILD_RECORD_SIZE;
 using namespace i2p::data;
 using namespace i2p::tunnel;
+
+class TestOwner final : public i2p::garlic::GarlicDestination
+{
+public:
+	std::shared_ptr<const void> run = std::make_shared<const int> (1);
+	std::shared_ptr<const void> ReplyKeyGeneration () const override { return run; }
+	bool Decrypt (const uint8_t *, uint8_t *, CryptoKeyType) const override { return false; }
+	std::shared_ptr<const IdentityEx> GetIdentity () const override { return nullptr; }
+	std::shared_ptr<const LocalLeaseSet> GetLeaseSet () override { return nullptr; }
+	std::shared_ptr<TunnelPool> GetTunnelPool () const override { return nullptr; }
+
+protected:
+	void HandleI2NPMessage (const uint8_t *, size_t) override { }
+	bool HandleCloveI2NPMessage (i2p::I2NPMessageType, const uint8_t *, size_t, uint32_t,
+		i2p::garlic::ECIESX25519AEADRatchetSession *) override
+	{
+		return false;
+	}
+};
+
+std::shared_ptr<TunnelPool> MakeReplyPool (const std::shared_ptr<TestOwner> & owner)
+{
+	auto pool = std::make_shared<TunnelPool> (1, 1, 1, 1, 0, 0, false);
+	pool->SetLocalDestination (owner);
+	return pool;
+}
 
 std::shared_ptr<const IdentityEx> MakePeer ()
 {
@@ -207,7 +235,9 @@ void TestBuildEnvelopeAndDrop ()
 void TestValidBuildStoresRecordCount ()
 {
 	auto config = std::make_shared<TunnelConfig> (MakePeers (2), 7, IdentHash { });
+	auto owner = std::make_shared<TestOwner> ();
 	auto tunnel = std::make_shared<OutboundTunnel> (config);
+	tunnel->SetTunnelPool (MakeReplyPool (owner));
 	tunnel->Build (0x5A5A5A5AU);
 	assert (tunnel->GetState () == eTunnelStatePending);
 	assert (tunnel->GetNumBuildRecords () == STANDARD_NUM_RECORDS);
@@ -268,7 +298,9 @@ void TestRecordWriterBounds ()
 void TestTooManyRecordsRejected ()
 {
 	auto config = std::make_shared<TunnelConfig> (MakePeers (1), 1, IdentHash { });
+	auto owner = std::make_shared<TestOwner> ();
 	auto tunnel = std::make_shared<OutboundTunnel> (config);
+	tunnel->SetTunnelPool (MakeReplyPool (owner));
 	tunnel->Build (1);
 	assert (tunnel->GetNumBuildRecords () == STANDARD_NUM_RECORDS);
 

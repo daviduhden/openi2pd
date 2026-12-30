@@ -312,7 +312,7 @@ user action. See [RFC 2183 section 2.3](https://www.rfc-editor.org/rfc/rfc2183.h
 | Display metadata | 1,024 bytes per header value, 128 bytes per attachment label |
 | Outgoing text | 512 UTF-8 bytes for the subject, 16 KiB for the body before newline conversion |
 | Outgoing recipients | 32 total, 2,560 input bytes per list |
-| Outgoing files | 30 files, 128 KiB combined before base64 encoding |
+| Outgoing files | 28 files, 128 KiB combined before base64 encoding (the signed MIME tree limit reserves the outer root and signature leaf) |
 
 The [SusiMail comparison](../compatibility/mail.md) identifies format
 differences and the limits of the current interoperability evidence.

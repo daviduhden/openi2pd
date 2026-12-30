@@ -893,9 +893,10 @@ static void TestResponseHeader ()
 	assert (ErrorCodeName (error->errorCode) == "unknown-command");
 	assert (ErrorCodeName (ErrorCode::BadArgument) == "bad-argument");
 
-	// Every declared error code is accepted; anything above Internal is
-	// not.
-	for (uint32_t code = 0; code <= static_cast<uint32_t> (ErrorCode::Internal); ++code)
+	// Every declared error code is accepted; None is not a wire error and
+	// anything above Internal is not accepted.
+	for (uint32_t code = static_cast<uint32_t> (ErrorCode::MalformedRequest);
+		code <= static_cast<uint32_t> (ErrorCode::Internal); ++code)
 	{
 		auto header = ParseResponseHeader ("I2PDTUI/1 ERR " + std::to_string (code) + " 1");
 		assert (header.has_value ());

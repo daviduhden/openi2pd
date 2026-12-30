@@ -28,7 +28,10 @@ inline constexpr size_t MaxSubject = 512;
 inline constexpr size_t MaxBody = 16384;
 inline constexpr size_t MaxRecipientField = MaxRecipients * 80;
 inline constexpr size_t MaxOutgoingBytes = 128 * 1024;
-inline constexpr size_t MaxEnclosures = MaxParts - 2;
+// Plain mixed content uses a root, the text body and the enclosures.
+// A signed envelope adds its own root and detached signature leaf, so
+// reserve four parts to keep every admitted draft parseable when signed.
+inline constexpr size_t MaxEnclosures = MaxParts - 4;
 
 /// Caller-owned bytes and a display label. No filesystem access.
 struct Enclosure

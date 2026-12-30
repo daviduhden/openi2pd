@@ -46,6 +46,13 @@ struct StreamReceiveTestAccess
 	{
 		stream.PushBackReceived (reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size ());
 	}
+	// Mirror ProcessPacket() waking a ready receive after data arrives:
+	// cancel the wait timer without revoking its read generation.
+	static void WakeReceive (Stream & stream)
+	{
+		stream.m_SizeToReceive = 0;
+		stream.m_ReceiveTimer.cancel ();
+	}
 	static void PauseSend (Stream & stream) { stream.m_IsSendTime = false; }
 	static size_t Take (Stream & stream, uint8_t * data, size_t size) { return stream.m_SendBuffer.Get (data, size); }
 	static void CancelSend (Stream & stream) { stream.m_SendBuffer.CleanUp (); }
@@ -126,7 +133,7 @@ void TestStreamAdapter ()
 			[stream]
 			{
 				StreamReceiveTestAccess::Restore (*stream, "x");
-				stream->Cancel ();
+				StreamReceiveTestAccess::WakeReceive (*stream);
 			});
 		DrainReadyHandlers (service);
 		assert (pending->calls == 1 && !pending->error && pending->count == 1 && *byte == 'x');

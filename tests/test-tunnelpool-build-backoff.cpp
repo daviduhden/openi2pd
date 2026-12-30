@@ -20,13 +20,24 @@
 #include <cstdint>
 #include <memory>
 
+#include "Garlic.h"
 #include "Identity.h"
+#include "RouterContext.h"
 #include "Transports.h"
 #include "Tunnel.h"
 #include "TunnelPool.h"
 
 namespace i2p
 {
+struct RouterPublicationTestAccess
+{
+	static void InstallService (const std::shared_ptr<RouterContext::RouterService> & service)
+	{
+		context.m_Service.Store (service);
+	}
+	static void ClearService () { context.m_Service.Store (std::shared_ptr<RouterContext::RouterService> { }); }
+};
+
 namespace tunnel
 {
 	struct TunnelPoolTestAccess
@@ -53,6 +64,25 @@ namespace
 {
 using namespace i2p::data;
 using namespace i2p::tunnel;
+
+class TestOwner final : public i2p::garlic::GarlicDestination
+{
+public:
+	std::shared_ptr<const void> run = std::make_shared<const int> (1);
+	std::shared_ptr<const void> ReplyKeyGeneration () const override { return run; }
+	bool Decrypt (const uint8_t *, uint8_t *, CryptoKeyType) const override { return false; }
+	std::shared_ptr<const IdentityEx> GetIdentity () const override { return nullptr; }
+	std::shared_ptr<const LocalLeaseSet> GetLeaseSet () override { return nullptr; }
+	std::shared_ptr<TunnelPool> GetTunnelPool () const override { return nullptr; }
+
+protected:
+	void HandleI2NPMessage (const uint8_t *, size_t) override { }
+	bool HandleCloveI2NPMessage (i2p::I2NPMessageType, const uint8_t *, size_t, uint32_t,
+		i2p::garlic::ECIESX25519AEADRatchetSession *) override
+	{
+		return false;
+	}
+};
 
 std::shared_ptr<const IdentityEx> MakePeer ()
 {
@@ -209,6 +239,8 @@ void TestInboundActivitySkip ()
 void TestPoolAccounting ()
 {
 	auto pool = std::make_shared<TunnelPool> (1, 1, 1, 1, 0, 0, false);
+	auto owner = std::make_shared<TestOwner> ();
+	pool->SetLocalDestination (owner);
 	assert (pool->GetConsecutiveBuildFailures () == 0);
 
 	pool->TunnelBuildFailed ();
@@ -360,6 +392,8 @@ int main ()
 	// never starts; use the documented offline state so the request is
 	// dropped instead of being posted to a non-existent io_context.
 	i2p::transport::transports.SetOnline (false);
+	auto routerService = std::make_shared<i2p::RouterContext::RouterService> ();
+	i2p::RouterPublicationTestAccess::InstallService (routerService);
 	TestClampTunnelLength ();
 	TestReconfigureClamp ();
 	TestBuildRequestLadder ();
@@ -369,5 +403,6 @@ int main ()
 	TestPoolAccounting ();
 	TestResponseWindow ();
 	TestSharedBuildWindow ();
+	i2p::RouterPublicationTestAccess::ClearService ();
 	return 0;
 }
