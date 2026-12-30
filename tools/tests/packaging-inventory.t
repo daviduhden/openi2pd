@@ -14,6 +14,7 @@ use 5.016;
 use strict;
 use warnings;
 
+use Carp           qw(croak);
 use Errno          qw(EINTR);
 use File::Basename qw(basename dirname);
 use File::Path     qw(make_path);
@@ -1361,7 +1362,7 @@ for my $case (
         sub {
             my ($tree) = @_;
             my $text = read_file("$tree/$path");
-            $text =~ s/\Q$old\E/$new/x or die "missing fixture text in $path";
+            $text =~ s/\Q$old\E/$new/x or croak "missing fixture text in $path";
             write_file( $tree, $path, $text );
         }
     );

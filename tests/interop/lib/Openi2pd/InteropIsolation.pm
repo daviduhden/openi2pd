@@ -12,12 +12,13 @@ use warnings;
 # Inspect the process making the connections, including saved identities
 # and every capability set inherited across exec. Missing fields are fatal.
 sub check_privileges {
+    my @lines = @_;
     my %required = map { $_ => qr/ \A 0+ \z /x } qw(CapInh CapPrm CapEff CapBnd CapAmb);
     $required{NoNewPrivs} = qr/ \A 1 \z /x;
     $required{Groups} = qr/ \A \z /x;
     $required{Uid} = $required{Gid} = qr/ \A ([1-9][0-9]*) (?: \s+ \1 ){3} \z /x;
     my %seen;
-    for my $line (@_) {
+    for my $line (@lines) {
         next unless $line =~ / \A ([A-Za-z]+): \s* (.*?) \s* \z /x;
         my ( $name, $value ) = ( $1, $2 );
         next unless exists $required{$name};
@@ -28,7 +29,8 @@ sub check_privileges {
 }
 
 sub check_interfaces {
-    my @interfaces = grep { / : /x } @_;
+    my @lines = @_;
+    my @interfaces = grep { / : /x } @lines;
     die "loopback-only network namespace required\n"
       unless @interfaces == 1 && $interfaces[0] =~ / \A \s* lo: /x;
     return;

@@ -320,6 +320,7 @@ public final class SnarkExchange {
             }
         } catch (Throwable failure) {
             trackerFailure = failure;
+            recordFailure(failure);
             trackerFailed = true;
         }
     }
@@ -510,6 +511,9 @@ public final class SnarkExchange {
 
     private void recordFailure(Throwable failure) {
         try {
+            Path failurePath = root.resolve("failure");
+            if (Files.exists(failurePath, LinkOption.NOFOLLOW_LINKS))
+                return;
             var text = new StringBuilder(failure.getClass().getSimpleName());
             StackTraceElement[] frames = failure.getStackTrace();
             for (int i = 0; i < Math.min(frames.length, 4); ++i) {
@@ -517,7 +521,7 @@ public final class SnarkExchange {
                 text.append(' ').append(frame.getClassName()).append('.')
                         .append(frame.getMethodName()).append(':').append(frame.getLineNumber());
             }
-            Files.writeString(root.resolve("failure"), text.toString(), StandardCharsets.US_ASCII);
+            Files.writeString(failurePath, text.toString(), StandardCharsets.US_ASCII);
         } catch (Throwable ignored) {
         }
     }

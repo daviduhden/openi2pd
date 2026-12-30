@@ -32,108 +32,149 @@ sub unix_tests {
     return @tests;
 }
 
-if ( @ARGV && $ARGV[0] eq '--unix-tests' ) {
-    shift @ARGV;
-    print "$_\n" for unix_tests(@ARGV);
-    exit 0;
+sub parse_arguments {
+    my @arguments = @_;
+    if ( @arguments && $arguments[0] eq '--unix-tests' ) {
+        shift @arguments;
+        print "$_\n" for unix_tests(@arguments);
+        exit 0;
+    }
+    my $public = @arguments && $arguments[0] eq '--summary-junit';
+    shift @arguments if $public;
+    if ( @arguments < 2 ) {
+        die "usage: check-ctest-verdicts.pl [--summary-junit] REPORT.xml TEST_NAME...\n";
+    }
+    my $report = shift @arguments;
+    if ( $public && @arguments && $arguments[0] eq '--unix-tests' ) {
+        shift @arguments;
+        @arguments = unix_tests(@arguments);
+    }
+    my %expected;
+    for my $name (@arguments) {
+        if (   $expected{$name}++
+            || ( $public && $name ne 'unix-services-static'
+                && $name !~ /\A test- [a-z0-9-]+ \z/x ) )
+        {
+            die "invalid expected testcase\n";
+        }
+    }
+    return ( $public, $report, \@arguments, \%expected );
 }
-my $public = @ARGV && $ARGV[0] eq '--summary-junit';
-shift @ARGV if $public;
-@ARGV >= 2
-  or die "usage: check-ctest-verdicts.pl [--summary-junit] REPORT.xml TEST_NAME...\n";
-my $report = shift @ARGV;
-if ( $public && $ARGV[0] eq '--unix-tests' ) {
-    shift @ARGV;
-    @ARGV = unix_tests(@ARGV);
-}
-my %expected;
-for my $name (@ARGV) {
-    die "invalid expected testcase\n"
-      if ( $public && $name ne 'unix-services-static' && $name !~ /\A test- [a-z0-9-]+ \z/x )
-      || $expected{$name}++;
-}
-open my $input, '<:raw', $report
-  or die "cannot open $report: $!\n";
-my $xml = do { local $/ = undef; <$input> } // q{};
-close $input or die "cannot close $report: $!\n";
 
-my %seen;
-my %unsuccessful;
-my @errors;
-# CTest emits one suite with consecutive testcase records. Do not skip
-# past malformed records or accept a prefix left by an interrupted job.
-my $declaration = qr{ (?: <\?xml \b [^>]* \?> \s* )? }x;
-my $suite_start = qr{ \A \s* $declaration <testsuite \b ([^>]*) > }x;
-my ( $suite, $cases ) = $xml =~ m{ $suite_start (.*?) </testsuite> \s* \z }sx;
-if ( !defined $cases ) {
-    push @errors, 'incomplete CTest suite';
-    $cases = q{};
-}
-elsif ($public) {
-    my @counts = $suite =~ /\stests="([^"]*)"/gx;
-    push @errors, 'incorrect CTest case count'
-      if @counts && ( @counts != 1 || $counts[0] ne scalar @ARGV );
-    my $counters = qr/(?:failures|errors|disabled|skipped)/x;
-    push @errors, 'unsuccessful CTest suite'
-      if $suite =~ /\s$counters="(?!0")[^"]*"/x;
-}
-my $case_start = qr{ \G \s* <testcase (?=\s) }x;
-while ( $cases =~ m{ $case_start ([^<>]*?) (?: /> | > (.*?) </testcase> ) }sgcx ) {
-    my ( $attrs, $body ) = ( $1, defined $2 ? $2 : '' );
-    my @names = $attrs =~ /\sname="([^"]*)"/gx;
-    if ( @names != 1 || !exists $expected{ $names[0] } ) {
-        push @errors, 'unexpected or unnamed testcase';
-        next;
+sub parse_suite {
+    my ( $xml, $public, $expected_count ) = @_;
+    my @errors;
+    # CTest emits one suite with consecutive testcase records. Do not skip
+    # past malformed records or accept a prefix left by an interrupted job.
+    my $declaration = qr{ (?: <\?xml \b [^>]* \?> \s* )? }x;
+    my $suite_start = qr{ \A \s* $declaration <testsuite \b ([^>]*) > }x;
+    my ( $suite, $cases ) = $xml =~ m{ $suite_start (.*?) </testsuite> \s* \z }sx;
+    if ( !defined $cases ) {
+        push @errors, 'incomplete CTest suite';
+        $cases = q{};
     }
-    my $name = $names[0];
-    if ( $seen{$name}++ ) {
-        push @errors, "duplicate testcase $name";
-        $unsuccessful{$name} = 1;
-        next;
+    elsif ($public) {
+        my @counts = $suite =~ /\stests="([^"]*)"/gx;
+        push @errors, 'incorrect CTest case count'
+          if @counts && ( @counts != 1 || $counts[0] ne $expected_count );
+        my $counters = qr/(?:failures|errors|disabled|skipped)/x;
+        push @errors, 'unsuccessful CTest suite'
+          if $suite =~ /\s$counters="(?!0")[^"]*"/x;
     }
-    my $previous = scalar @errors;
-    my @statuses = $attrs =~ /\sstatus="([^"]*)"/gx;
-    push @errors, "$name did not run"
-      if @statuses ? @statuses != 1 || $statuses[0] ne 'run' : $public;
-    push @errors, "$name contains an invalid or unsuccessful verdict"
-      if $body =~ m{ <(?:testcase|failure|error|skipped)\b }x;
-    push @errors, "$name is disabled" if $attrs =~ /\bdisabled="(?:true|1)"/x;
-    $unsuccessful{$name} = 1 if @errors != $previous;
+    return ( \@errors, $cases );
 }
-push @errors, 'unrecognized CTest record' unless $cases =~ /\G\s*\z/gcx;
-for my $expected (@ARGV) {
-    next if $seen{$expected};
-    push @errors, "missing testcase $expected";
-    $unsuccessful{$expected} = 1;
+
+sub validate_cases {
+    my ( $cases, $public, $expected ) = @_;
+    my %seen;
+    my %unsuccessful;
+    my @errors;
+    my $case_start = qr{ \G \s* <testcase (?=\s) }x;
+    while ( $cases =~ m{ $case_start ([^<>]*?) (?: /> | > (.*?) </testcase> ) }sgcx ) {
+        my ( $attrs, $body ) = ( $1, defined $2 ? $2 : '' );
+        my @names = $attrs =~ /\sname="([^"]*)"/gx;
+        if ( @names != 1 || !exists $expected->{ $names[0] } ) {
+            push @errors, 'unexpected or unnamed testcase';
+            next;
+        }
+        my $name = $names[0];
+        if ( $seen{$name}++ ) {
+            push @errors, "duplicate testcase $name";
+            $unsuccessful{$name} = 1;
+            next;
+        }
+        my $previous = scalar @errors;
+        my @statuses = $attrs =~ /\sstatus="([^"]*)"/gx;
+        push @errors, "$name did not run"
+          if @statuses ? @statuses != 1 || $statuses[0] ne 'run' : $public;
+        push @errors, "$name contains an invalid or unsuccessful verdict"
+          if $body =~ m{ <(?:testcase|failure|error|skipped)\b }x;
+        push @errors, "$name is disabled" if $attrs =~ /\bdisabled="(?:true|1)"/x;
+        $unsuccessful{$name} = 1 if @errors != $previous;
+    }
+    push @errors, 'unrecognized CTest record' unless $cases =~ /\G\s*\z/gcx;
+    return ( \@errors, \%seen, \%unsuccessful );
 }
-if ($public) {
+
+sub collect_verdicts {
+    my ( $public, $report, $names, $expected ) = @_;
+    open my $input, '<:raw', $report
+      or die "cannot open $report: $!\n";
+    my $xml = do { local $/ = undef; <$input> } // q{};
+    close $input or die "cannot close $report: $!\n";
+    my ( $suite_errors, $cases ) =
+      parse_suite( $xml, $public, scalar @{$names} );
+    my @errors = @{$suite_errors};
+    my ( $case_errors, $seen, $unsuccessful ) =
+      validate_cases( $cases, $public, $expected );
+    push @errors, @{$case_errors};
+    for my $expected_name ( @{$names} ) {
+        next if $seen->{$expected_name};
+        push @errors, "missing testcase $expected_name";
+        $unsuccessful->{$expected_name} = 1;
+    }
+    return ( \@errors, $unsuccessful );
+}
+
+sub emit_summary {
+    my ( $names, $errors, $unsuccessful ) = @_;
     # Export only fixed, allowlisted names and verdicts. Never include a
     # path, case body, captured stdout or diagnostic supplied by a test.
-    my $violations = scalar keys %unsuccessful;
-    my $inconsistent = @errors && !$violations;
-    my $count = scalar @ARGV;
+    my $violations = scalar keys %{$unsuccessful};
+    my $inconsistent = @{$errors} && !$violations;
+    my $count = scalar @{$names};
     if ($inconsistent) {
         ++$count;
         ++$violations;
     }
     print qq{<testsuite name="native" tests="$count" failures="$violations">\n};
-    for my $name (@ARGV) {
-        my $status = $unsuccessful{$name} ? 'fail' : 'run';
+    for my $name ( @{$names} ) {
+        my $status = $unsuccessful->{$name} ? 'fail' : 'run';
         print qq{  <testcase name="$name" status="$status">};
         print q{<failure message="required verdict unavailable"/>}
-          if $unsuccessful{$name};
+          if $unsuccessful->{$name};
         print "</testcase>\n";
     }
     print qq{  <testcase name="case-list"><failure message="unexpected testcase"/></testcase>\n}
       if $inconsistent;
     print "</testsuite>\n";
+    return;
 }
-if (@errors) {
+
+my ( $public, $report, $names, $expected ) = parse_arguments();
+my ( $errors, $unsuccessful ) =
+  collect_verdicts( $public, $report, $names, $expected );
+if (@{$errors}) {
     print STDERR "CTest verdict failures:\n";
-    print STDERR "  $_\n" for @errors;
+    print STDERR "  $_\n" for @{$errors};
     exit 1;
 }
-print scalar(@ARGV) . " CTest verdicts passed\n" unless $public;
+if ($public) {
+    emit_summary( $names, $errors, $unsuccessful );
+}
+else {
+    print scalar( @{$names} ) . " CTest verdicts passed\n";
+}
 exit 0;
 
 __END__

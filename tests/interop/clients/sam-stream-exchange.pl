@@ -44,8 +44,9 @@ sub read_line {
 # session. Keep those sockets alive while another session builds tunnels.
 my @controls;
 sub await_read {
-    my %waiting = map { fileno($_) => 1 } @_;
-    my $select = IO::Select->new( @_, @controls );
+    my @handles = @_;
+    my %waiting = map { fileno($_) => 1 } @handles;
+    my $select = IO::Select->new( @handles, @controls );
     my $available;
     while ( !defined $available ) {
         my @ready = $select->can_read();

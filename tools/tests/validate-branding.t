@@ -26,7 +26,8 @@ my $script = File::Spec->catfile( $Bin, File::Spec->updir, 'scripts',
 ok( -f $script, 'validate-branding.pl exists' );
 
 sub capture_validator {
-    my $pid = open3( my $input, my $output, undef, $^X, $script, @_ );
+    my @arguments = @_;
+    my $pid = open3( my $input, my $output, undef, $^X, $script, @arguments );
     close $input or croak "close validator input: $!";
     binmode $output, ':raw' or croak "set validator output mode: $!";
     local $/ = undef;

@@ -448,13 +448,18 @@ sub check_tray_menu {
             next unless defined $label;
             # Compare letters after decoding. Counting UTF-8 bytes
             # would merge distinct Cyrillic access keys.
-            if ( forbidden_control($label) || !valid_utf8($label) || !utf8::decode($label)
-                || $label !~ / \A [^&\r\n\t]* & (\p{L}) [^&\r\n\t]* \z /x )
+            if ( forbidden_control($label) || !valid_utf8($label) || !utf8::decode($label) )
             {
                 fail("invalid Windows menu mnemonic for $command in $catalog->{name}");
                 next;
             }
-            my $letter = lc $1;
+            my ($mnemonic) = $label =~ / \A [^&\r\n\t]* & (\p{L}) [^&\r\n\t]* \z /x;
+            if ( !defined $mnemonic )
+            {
+                fail("invalid Windows menu mnemonic for $command in $catalog->{name}");
+                next;
+            }
+            my $letter = lc $mnemonic;
             fail("duplicate Windows menu mnemonic for $command in $catalog->{name}")
               if $used{ $catalog->{name} }{$letter}++;
             my @pairs = $label =~ / [\x{10000}-\x{10FFFF}] /gx;

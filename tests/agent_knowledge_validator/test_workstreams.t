@@ -85,12 +85,12 @@ sub read_table {
 sub task_evidence {
     my ( $tasks, $errors ) = @_;
     my ( %evidence, %declared );
-    for my $record ( @{$tasks} ) {
-        if ( @{$record} != 5 || grep { !/\S/x } @{$record} ) {
+    for my $task_row ( @{$tasks} ) {
+        if ( @{$task_row} != 5 || grep { !/\S/x } @{$task_row} ) {
             push @{$errors}, 'missing work package fields';
             next;
         }
-        my ( $scope, $status ) = @{$record}[ 0, 2 ];
+        my ( $scope, $status ) = @{$task_row}[ 0, 2 ];
         my ( $id, $origin, $priority, @extra ) = split /[ ]·[ ]/x, $scope, -1;
         if ( @extra || !defined $priority
             || $id !~ /\A[A-Z][A-Z0-9-]*-[0-9]+\z/x
@@ -173,8 +173,12 @@ for my $case (
   )
 {
     my ( $input, $error ) = @{$case};
-    eval { parse_table( 'fixture', $sample_header, $input ) };
+    my $accepted = eval {
+        parse_table( 'fixture', $sample_header, $input );
+        1;
+    };
     my $failure = $@;
+    ok( !$accepted, "rejects $error" );
     like( $failure, qr/\Q$error\E/x, "rejects $error" );
 }
 

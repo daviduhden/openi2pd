@@ -19,7 +19,7 @@ use POSIX ();
 use Socket ();
 use Time::HiRes ();
 
-use constant SIZE => 8 * 1024 * 1024 + 37;
+my $payload_bytes = 8 * 1024 * 1024 + 37;
 my $phase = 'isolation';
 my ( $work, $lab, $roles, $native_pid, $java_pid, $tracker );
 my ( $deadline, $overall );
@@ -57,12 +57,15 @@ sub await {
         }
         Time::HiRes::sleep(0.25);
     }
+    return;
 }
 
 sub private_directory {
     my ($dir) = @_;
     my @stat = lstat $dir;
-    die "unsafe Snark job directory\n" unless @stat && -d _ && $stat[4] == $> && !( $stat[2] & oct('0077') );
+    if ( !@stat || !-d _ || $stat[4] != $> || ( $stat[2] & oct('0077') ) ) {
+        die "unsafe Snark job directory\n";
+    }
     return;
 }
 
@@ -71,8 +74,11 @@ sub read_bytes {
     sysopen my $file, $path, O_RDONLY | Fcntl::O_NOFOLLOW() | Fcntl::O_NONBLOCK()
       or die "missing Snark file during $phase\n";
     my @stat = stat $file;
-    die "unsafe Snark file during $phase\n"
-      unless @stat && -f $file && $stat[3] == 1 && $stat[4] == $> && $stat[7] <= $max;
+    if ( !@stat || !-f $file || $stat[3] != 1 || $stat[4] != $>
+        || $stat[7] > $max )
+    {
+        die "unsafe Snark file during $phase\n";
+    }
     my $data = q{};
     while ( length $data <= $stat[7] ) {
         my $request = $stat[7] + 1 - length $data;
@@ -141,7 +147,7 @@ sub control {
     remaining();
     local $SIG{ALRM} = sub { die "Snark control timeout during $phase\n"; };
     my $seconds = $deadline - now();
-    die "Snark deadline during $phase\n" unless $seconds > 0;
+    die "Snark deadline during $phase\n" if $seconds <= 0;
     Time::HiRes::alarm( $seconds < 8 ? $seconds : 8 );
     my $socket = control_socket();
     write_all( $socket, "I2PDTUI/1 $command\n" );
@@ -153,7 +159,9 @@ sub control {
         last if $byte eq "\n";
     }
     my ($length) = $header =~ m{ \A I2PDTUI/1[ ]OK[ ]([1-9][0-9]{0,5})\n\z }x;
-    die "invalid Snark frame during $phase\n" unless defined $length && $length <= 262_144;
+    if ( !defined $length || $length > 262_144 ) {
+        die "invalid Snark frame during $phase\n";
+    }
     my $data = q{};
     while ( length $data < $length ) {
         my $count = sysread $socket, $data, $length - length($data), length $data;
@@ -186,9 +194,12 @@ sub command {
     die "uncertain Snark command during $phase\n"
       if exists $reply->{'command.unknown'} || exists $reply->{'page.stale'};
     my $result = number( $reply, 'id' );
-    die "unexpected Snark command outcome during $phase\n"
-      unless ( $reply->{result} // q{} ) eq $expected && ( defined $id ? $id == $result : $result > 0 )
-      && ( !defined $reason || ( $reply->{message} // q{} ) eq $reason );
+    if (   ( $reply->{result} // q{} ) ne $expected
+        || ( defined $id ? $id != $result : $result <= 0 )
+        || ( defined $reason && ( $reply->{message} // q{} ) ne $reason ) )
+    {
+        die "unexpected Snark command outcome during $phase\n";
+    }
     return $result;
 }
 
@@ -210,9 +221,13 @@ sub native_sessions {
             sub {
                 my $session = control("TORRENT-SESSION $index");
                 return 0 if ( $session->{'session.startupRevision'} // q{} ) eq '0';
-                die "invalid native Snark startup state\n"
-                  unless ( $session->{'session.startupRevision'} // q{} ) =~ / \A [1-9][0-9]{0,18} \z /x
-                  && !number( $session, 'session.startupError' ) && !number( $session, 'session.startupPending' );
+                if ( ( $session->{'session.startupRevision'} // q{} )
+                        !~ / \A [1-9][0-9]{0,18} \z /x
+                    || number( $session, 'session.startupError' )
+                    || number( $session, 'session.startupPending' ) )
+                {
+                    die "invalid native Snark startup state\n";
+                }
                 return 1;
             }
         );
@@ -227,10 +242,10 @@ sub counter_stream {
     my $data = q{};
     # Each counter fits in 32 bits. Explicit high words keep the stream
     # independent of Perl's native integer size and the host's byte order.
-    for ( my $i = 0; length($data) < SIZE; $i += 4096 ) {
+    for ( my $i = 0; length($data) < $payload_bytes; $i += 4096 ) {
         $data .= pack 'N*', map { ( 0, $_ ) } $i .. $i + 4095;
     }
-    return substr( $data, 0, SIZE );
+    return substr( $data, 0, $payload_bytes );
 }
 
 sub bstring {
@@ -243,7 +258,7 @@ sub fixture {
     my $single = $name eq 'sample.bin';
     my $private = $name eq 'metadata' ? 0 : 1;
     my $piece = $name eq 'bundle' && substr( $roles, 0, 1 ) eq 'J' ? 131_072 : 262_144;
-    my @layout = ( [ 'a.bin', 1_048_583 ], [ 'nested/b.bin', 4_194_304 ], [ 'nested/c.bin', SIZE - 5_242_887 ] );
+    my @layout = ( [ 'a.bin', 1_048_583 ], [ 'nested/b.bin', 4_194_304 ], [ 'nested/c.bin', $payload_bytes - 5_242_887 ] );
     my $fields = '5:filesl';
     for my $file (@layout) {
         my ( $path, $length ) = @{$file};
@@ -252,11 +267,11 @@ sub fixture {
     }
     $fields .= 'e';
     if ($single) {
-        $fields = '6:lengthi' . SIZE . 'e';
-        @layout = ( [ q{}, SIZE ] );
+        $fields = '6:lengthi' . $payload_bytes . 'e';
+        @layout = ( [ q{}, $payload_bytes ] );
     }
     my $hashes = q{};
-    for ( my $offset = 0; $offset < SIZE; $offset += $piece ) {
+    for ( my $offset = 0; $offset < $payload_bytes; $offset += $piece ) {
         $hashes .= sha1( substr( $bytes, $offset, $piece ) );
     }
     my $info = 'd' . $fields . '4:name' . bstring($name) . '12:piece lengthi' . $piece
@@ -300,8 +315,11 @@ sub verify_metainfo {
     my $bytes = read_bytes( "$lab/$role/$case->{name}.torrent", 8192 );
     my $url = bstring($tracker);
     my $suffix = '4:info' . $case->{info} . 'e';
-    die "Snark info dictionary mismatch during $phase\n"
-      unless length($bytes) > length($suffix) && substr( $bytes, -length($suffix), length($suffix), q{} ) eq $suffix;
+    if (   length($bytes) <= length($suffix)
+        || substr( $bytes, -length($suffix), length($suffix), q{} ) ne $suffix )
+    {
+        die "Snark info dictionary mismatch during $phase\n";
+    }
     my $announce = qr/\A d8:announce\Q$url\E/x;
     my $announce_list = qr/(?:13:announce-listll\Q$url\Eee)?/x;
     my $creation = qr/(?:13:creation[ ]datei[0-9]{1,12}e)?/x;
@@ -323,7 +341,7 @@ sub verify_files {
         die "Snark payload mismatch during $phase\n" unless $actual eq substr( $data, $offset, $length );
         $offset += $length;
     }
-    die "invalid Snark layout\n" unless $offset == SIZE;
+    die "invalid Snark layout\n" unless $offset == $payload_bytes;
     return;
 }
 
@@ -378,8 +396,8 @@ sub detail {
 
 sub verified {
     my ( $case, $row ) = @_;
-    return number( $row, 'detail.swarmSeed' ) == 1 && number( $row, 'detail.have' ) == SIZE
-      && number( $row, 'detail.wanted' ) == SIZE && number( $row, 'detail.total' ) == SIZE
+    return number( $row, 'detail.swarmSeed' ) == 1 && number( $row, 'detail.have' ) == $payload_bytes
+      && number( $row, 'detail.wanted' ) == $payload_bytes && number( $row, 'detail.total' ) == $payload_bytes
       && number( $row, 'detail.private' ) == $case->{private}
       && !number( $row, 'detail.settingsPending' ) && !number( $row, 'detail.checkActive' );
 }
@@ -396,14 +414,17 @@ sub hash_native {
             my $row = detail( $case, $role );
             return 0 if number( $row, 'detail.checkJob' ) == $previous || number( $row, 'detail.checkActive' )
               || number( $row, 'detail.settingsPending' );
-            die "native Snark recheck failed\n"
-              unless number( $row, 'detail.checkTotal' ) == $case->{pieces}
-              && number( $row, 'detail.checkDone' ) == $case->{pieces}
-              && number( $row, 'detail.checkInvalid' ) == $invalid && !number( $row, 'detail.checkErrors' )
-              && $row->{'detail.status'} eq 'stopped';
+            if (   number( $row, 'detail.checkTotal' ) != $case->{pieces}
+                || number( $row, 'detail.checkDone' ) != $case->{pieces}
+                || number( $row, 'detail.checkInvalid' ) != $invalid
+                || number( $row, 'detail.checkErrors' )
+                || $row->{'detail.status'} ne 'stopped' )
+            {
+                die "native Snark recheck failed\n";
+            }
             if ($invalid) {
                 die "native Snark kept a damaged piece\n" if number( $row, 'detail.swarmSeed' )
-                  || number( $row, 'detail.have' ) != SIZE - $case->{piece};
+                  || number( $row, 'detail.have' ) != $payload_bytes - $case->{piece};
             } else {
                 die "native Snark recheck incomplete\n" unless verified( $case, $row );
             }
@@ -452,7 +473,9 @@ sub traffic {
             die "native did not serve Snark metadata\n" unless number( $row, 'detail.metadataUploaded' );
         }
     }
-    die "insufficient Snark traffic\n" unless $counts{seed} >= $up && $counts{sink} >= $down;
+    if ( $counts{seed} < $up || $counts{sink} < $down ) {
+        die "insufficient Snark traffic\n";
+    }
     return @counts{qw(seed sink)};
 }
 
@@ -503,7 +526,7 @@ sub observe_metadata {
         await(
             sub {
                 my $row = detail( $case, 'sink' );
-                return number( $row, 'detail.total' ) == SIZE && !number( $row, 'detail.private' );
+                return number( $row, 'detail.total' ) == $payload_bytes && !number( $row, 'detail.private' );
             }
         );
     } else {
@@ -528,8 +551,12 @@ sub exchange {
             sub {
                 my $row = detail( $case, 'seed' );
                 return 0 unless verified( $case, $row ) && $row->{'detail.status'} eq 'seeding';
-                die "native Snark seed not rechecked\n" unless number( $row, 'detail.checkDone' ) == $case->{pieces}
-                  && !number( $row, 'detail.checkInvalid' ) && !number( $row, 'detail.checkErrors' );
+                if (   number( $row, 'detail.checkDone' ) != $case->{pieces}
+                    || number( $row, 'detail.checkInvalid' )
+                    || number( $row, 'detail.checkErrors' ) )
+                {
+                    die "native Snark seed not rechecked\n";
+                }
                 return 1;
             }
         );
@@ -541,7 +568,7 @@ sub exchange {
     marker("$name.discovered");
     observe_metadata($case) if $name eq 'metadata';
     stage( "$name payload", 420 );
-    my ( $up, $down ) = traffic( $case, 'traffic', SIZE, SIZE );
+    my ( $up, $down ) = traffic( $case, 'traffic', $payload_bytes, $payload_bytes );
     my $repair = 0;
     if ( $name eq 'bundle' ) {
         my $before = $down;
@@ -563,14 +590,21 @@ sub exchange {
 }
 
 sub main {
+    my @args = @_;
     Openi2pd::InteropIsolation::require_private_network();
-    return if @_ == 1 && $_[0] eq '--check-isolation';
-    die "invalid Snark invocation\n" unless @_ == 5 && shift eq '--isolated-netid-42';
-    ( $work, $roles, $native_pid, $java_pid ) = @_;
-    die "invalid Snark job\n"
-      unless $roles =~ / \A [JN]{2} \z /x && $work =~ m{ \A / [^\r\n]+ /openi2pd-snark\.[A-Za-z0-9]{8} \z }x
-      && $native_pid =~ / \A [1-9][0-9]{0,8} \z /x && $java_pid =~ / \A [1-9][0-9]{0,8} \z /x
-      && $native_pid != $java_pid && ( POSIX::uname() )[4] eq 'x86_64';
+    return if @args == 1 && $args[0] eq '--check-isolation';
+    die "invalid Snark invocation\n"
+      unless @args == 5 && $args[0] eq '--isolated-netid-42';
+    ( $work, $roles, $native_pid, $java_pid ) = @args[ 1 .. 4 ];
+    if (   $roles !~ / \A [JN]{2} \z /x
+        || $work !~ m{ \A / [^\r\n]+ /openi2pd-snark\.[A-Za-z0-9]{8} \z }x
+        || $native_pid !~ / \A [1-9][0-9]{0,8} \z /x
+        || $java_pid !~ / \A [1-9][0-9]{0,8} \z /x
+        || $native_pid == $java_pid
+        || ( POSIX::uname() )[4] ne 'x86_64' )
+    {
+        die "invalid Snark job\n";
+    }
     $lab = "$work/lab";
     private_directory($_) for ( $work, $lab, "$work/native", "$lab/seed", "$lab/sink" );
     $overall = now() + 1400;

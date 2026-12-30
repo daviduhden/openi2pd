@@ -16,6 +16,7 @@ use strict;
 use warnings;
 use 5.016;
 
+use Carp qw(croak);
 use File::Basename qw(dirname);
 use File::Copy     qw(copy);
 use File::Find     ();
@@ -674,7 +675,7 @@ APPROVAL
     is( $code, 1, 'a malformed reusable filename does not bypass approval' );
     like( $out, qr/reusable-[.]yml:[ ]supervisor[ ]call/x,
         'the empty stem is treated as an ordinary entry point' );
-    unlink $empty_stem or die "unlink $empty_stem: $!";
+    unlink $empty_stem or croak "unlink $empty_stem: $!";
     trigger_fixtures( $checker, $caller, $caller_text );
 
     my $orphan =
@@ -2919,9 +2920,11 @@ s/^permissions:\n[ ]{2}contents:[ ]read$/permissions: { contents: write }/mx,
     write_file( $debian, $inline_debian );
     ( $code, $out ) = run_checker($checker);
     is( $code, 1, 'inline trigger leaves referenced inputs undeclared' );
+    my $debian_diagnostic =
+        qr/debian-derivatives[.]yml:[ ]inputs[.]pinned_images[ ]/x
+      . qr/is[ ]not[ ]declared[ ]under[ ]workflow_dispatch/x;
     like(
-        $out,
-        qr/debian-derivatives[.]yml:[ ]inputs[.]pinned_images[ ]is[ ]not[ ]declared[ ]under[ ]workflow_dispatch/x,
+        $out, $debian_diagnostic,
         'undeclared-input diagnostic names the missing trigger declaration'
     );
     write_file( $debian, $debian_source );
@@ -3087,7 +3090,7 @@ sub android_locale_plural_fixtures {
     like( $out, qr/duplicate[ ]string[ ]probe/x, 'reports duplicate key' );
     like( $out, qr/missing[ ]ru[ ]string[ ]extra/x, 'reports missing key' );
     for my $tag ( sort keys %dirs ) {
-        unlink $split->($tag) or die "unlink locale fixture: $!";
+        unlink $split->($tag) or croak "unlink locale fixture: $!";
     }
 
     my $bare_chinese = $valid_filters;

@@ -89,7 +89,7 @@ sub connect_loopback {
         Proto    => 'tcp',
         Timeout  => $timeout
     );
-    return unless defined $sock && remaining($deadline) > 0;
+    return if !defined $sock || remaining($deadline) <= 0;
     $sock->blocking(0);
     return $sock;
 }
@@ -106,7 +106,7 @@ sub fill_buffer {
     my $select = IO::Select->new($sock);
     my @ready  = $select->can_read($wait);
     return 0 unless @ready;
-    return -2 unless remaining($deadline) > 0;
+    return -2 if remaining($deadline) <= 0;
     my $chunk = '';
     # A short framing line may share a read with the next body. Fill only
     # the current buffer, then probe one byte if the caller needs EOF.
@@ -116,7 +116,7 @@ sub fill_buffer {
         return 0 if $! == EAGAIN || $! == EWOULDBLOCK || $! == EINTR;
         return -2;
     }
-    return -2 unless remaining($deadline) > 0;
+    return -2 if remaining($deadline) <= 0;
     return -1 if $count == 0;
     return -3 if $count > $space;
     $$buffer_ref .= $chunk;
@@ -144,7 +144,7 @@ sub write_all {
         my $select = IO::Select->new($sock);
         my @ready  = $select->can_write($wait);
         next unless @ready;
-        return 0 unless remaining($deadline) > 0;
+        return 0 if remaining($deadline) <= 0;
         my $count = syswrite( $sock, $data, $length - $offset, $offset );
         if ( !defined $count ) {
             next if $! == EAGAIN || $! == EWOULDBLOCK || $! == EINTR;
@@ -163,7 +163,7 @@ sub read_exact_buf {
         my $state = fill_buffer( $sock, $buffer_ref, $deadline, $limit );
         return if $state < 0;
     }
-    return unless remaining($deadline) > 0;
+    return if remaining($deadline) <= 0;
     return substr( $$buffer_ref, 0, $need, '' );
 }
 
@@ -188,7 +188,7 @@ sub read_until_marker {
 sub read_line_buf {
     my ( $sock, $buffer_ref, $deadline, $limit ) = @_;
     while (1) {
-        return unless remaining($deadline) > 0;
+        return if remaining($deadline) <= 0;
         my $index = index( $$buffer_ref, "\n" );
         return if $index >= $limit;
         return substr( $$buffer_ref, 0, $index + 1, '' ) if $index >= 0;
@@ -201,9 +201,9 @@ sub read_line_buf {
 
 sub read_http_headers {
     my ( $sock, $deadline ) = @_;
-    my $left = 65_536;
+    my $budget = 65_536;
     my $rest = '';
-    my $status_line = read_line_buf( $sock, \$rest, $deadline, $left );
+    my $status_line = read_line_buf( $sock, \$rest, $deadline, $budget );
     my $status_prefix = qr/\A HTTP\/1\.[01] \x20 ([0-9]{3}) (?= [ \r\n] | \z )/x;
     my $status_tail = qr/\A (?:\x20 [^\x00-\x08\x0a-\x1f\x7f]*)? \r\n \z/x;
     # Keep an observed 200 even if the remaining header is truncated.
@@ -214,12 +214,12 @@ sub read_http_headers {
       unless defined $status_line
       && $status_line =~ $status_prefix
       && substr( $status_line, 12 ) =~ $status_tail;
-    $left -= length $status_line;
+    $budget -= length $status_line;
     my %headers;
-    while ( $left >= 2 ) {
-        my $line = read_line_buf( $sock, \$rest, $deadline, $left );
+    while ( $budget >= 2 ) {
+        my $line = read_line_buf( $sock, \$rest, $deadline, $budget );
         return ( $status, undef, undef ) unless defined $line;
-        $left -= length $line;
+        $budget -= length $line;
         return ( $status, \%headers, $rest ) if $line eq "\r\n";
         return ( $status, undef, undef )
           unless $line =~ /\A ($http_token) : [ \t]* ([^\x00-\x08\x0a-\x1f\x7f]*) \r\n \z/x;
@@ -304,8 +304,8 @@ sub attempt_http_proxy {
     return 'write'    unless $written;
     return 'response' unless defined $status;
     return 'status'   unless $status == 200;
-    return 'payload'
-      unless defined $body && $body eq "$token\n";
+    return 'payload-missing' unless defined $body;
+    return 'payload-mismatch' unless $body eq "$token\n";
     return 'ok';
 }
 
@@ -318,7 +318,8 @@ sub probe_http_proxy {
           attempt_http_proxy( $proxy_port, $dest_host, $dest_port, $token,
             $deadline );
         ok_probe('http-proxy') if $result eq 'ok';
-        fail_probe( 'http-proxy', 'payload' ) if $result eq 'payload';
+        fail_probe( 'http-proxy', $result )
+          if $result eq 'payload-missing' || $result eq 'payload-mismatch';
         $failure_reason = $result;
         nap_short($deadline);
     }
@@ -530,7 +531,7 @@ sub handle_http_backend {
     my $deadline = now() + 10;
     my ( $header, $rest ) =
       read_until_marker( $client, "\r\n\r\n", $deadline, 8192 );
-    return unless defined $header && !length $rest;
+    return if !defined $header || length $rest;
     my ($request_line) = split / \r\n /x, $header, 2;
     return unless defined $request_line;
     my ( $method, $target, $version ) = split /\x20/x, $request_line, 3;
@@ -578,7 +579,7 @@ sub handle_tcp_backend {
     my $deadline = now() + 10;
     my $buffer   = '';
     my $line     = read_line_buf( $client, \$buffer, $deadline, 512 );
-    return unless defined $line && $line eq "PING $token\n" && !length $buffer;
+    return if !defined $line || $line ne "PING $token\n" || length $buffer;
     return write_all( $client, "PONG $token\n", $deadline );
 }
 

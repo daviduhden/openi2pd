@@ -277,9 +277,14 @@ subtest 'Debian optional terminal packages' => sub {
             { DEB_BUILD_PROFILES => $profiles, SOURCE_DATE_EPOCH => '1' },
             'configure' );
         is( $code, 0, "accepted profile set [$profiles]" );
-        my @flags =
-          grep { /\A-DI2PD_(?:BUILD_(?:MAIL|IRC)|WITH_(?:OTR|OPENPGP)|GPGME_BACKPORT|APPLICATIONS_REQUIRED)=/x }
-          @{ $calls->[-1]{args} };
+        my @flags = grep {
+            my $arg = $_;
+            $arg =~ /\A-DI2PD_/x
+              && (   $arg
+                  =~ /(?:BUILD_(?:MAIL|IRC)|WITH_(?:OTR|OPENPGP))=/x
+                  || $arg
+                  =~ /(?:GPGME_BACKPORT|APPLICATIONS_REQUIRED)=/x )
+        } @{ $calls->[-1]{args} };
         is_deeply(
             \@flags,
             [
@@ -331,11 +336,14 @@ subtest 'Debian OpenPGP provider selection and runtime dependencies' => sub {
         MOCK_GPGME_RUNTIME => 'installed 2.3.1-1',
         MOCK_GPGME_PC      => '2.3.1',
     );
+    my %trixie_bumped = (
+        %trixie,
+        MOCK_GPGME_DEV     => 'installed 1.24.2-3+deb13u2+b1',
+        MOCK_GPGME_RUNTIME => 'installed 1.24.2-3+deb13u2+b1',
+    );
     for my $case (
         [ \%trixie, 'ON', '1.24.2-3+deb13u1', 'OFF' ],
-        [ { %trixie, MOCK_GPGME_DEV => 'installed 1.24.2-3+deb13u2+b1',
-            MOCK_GPGME_RUNTIME => 'installed 1.24.2-3+deb13u2+b1' },
-            'ON', '1.24.2-3+deb13u1', 'OFF' ],
+        [ \%trixie_bumped, 'ON', '1.24.2-3+deb13u1', 'OFF' ],
         [ \%modern, 'OFF', '2.3.1-1', 'ON' ],
       )
     {
@@ -350,8 +358,14 @@ subtest 'Debian OpenPGP provider selection and runtime dependencies' => sub {
             'compare the full package revision against its own security floor'
         );
         is( $calls->[-1]{name}, 'cmake', 'configure after provider admission' );
-        my @flags = grep { /\A-DI2PD_(?:WITH_|BUILD_(?:MAIL|IRC)|GPGME_|APPLICATIONS_REQUIRED)/x }
-          @{ $calls->[-1]{args} };
+        my @flags = grep {
+            my $arg = $_;
+            $arg =~ /\A-DI2PD_/x
+              && (   $arg =~ /WITH_[A-Z]+=/x
+                  || $arg =~ /BUILD_(?:MAIL|IRC)=/x
+                  || $arg =~ /GPGME_BACKPORT=/x
+                  || $arg =~ /APPLICATIONS_REQUIRED=/x )
+        } @{ $calls->[-1]{args} };
         is_deeply( \@flags,
             [ '-DI2PD_BUILD_MAIL=ON', "-DI2PD_BUILD_IRC=$otr",
               '-DI2PD_WITH_OPENPGP=ON', "-DI2PD_GPGME_BACKPORT=$backport",
@@ -376,6 +390,10 @@ subtest 'Debian OpenPGP provider selection and runtime dependencies' => sub {
             'a native qualifier does not suppress the minimum version' );
     }
 
+    my %modern_revised = (
+        %modern,
+        MOCK_GPGME_DEV => 'installed 2.3.0-1',
+    );
     for my $case (
         [ \%trixie, MOCK_ARCH => 'i386', 'requires amd64 or arm64' ],
         [ \%trixie, MOCK_FAIL => 'dpkg-vendor', 'unverified GPGME' ],
@@ -385,7 +403,7 @@ subtest 'Debian OpenPGP provider selection and runtime dependencies' => sub {
         [ \%trixie, MOCK_GPGME_PC => '1.18.0', 'unexpected GPGME pkg-config version' ],
         [ \%trixie, MOCK_PC_ERROR_AFTER_OUTPUT => '1', 'cannot read GPGME pkg-config version' ],
         [ \%modern, MOCK_GPGME_DEV => 'installed 3.0.0-1', 'unsupported GPGME series' ],
-        [ { %modern, MOCK_GPGME_DEV => 'installed 2.3.0-1' },
+        [ \%modern_revised,
           MOCK_FAIL => 'dpkg', 'security update required' ],
       )
     {

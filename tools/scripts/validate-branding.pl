@@ -140,17 +140,8 @@ sub check_desktop_entry {
     return;
 }
 
-sub check_windows_launchers {
-    my $rc = launcher_source('Win32/Resource.rc');
-    my $version = launcher_source('Win32/Resource.rc2');
-    launcher_error('Windows application icon')
-      unless $rc =~ /^MAINICON\h+ICON\h+"openi2pd\.ico"$/mx;
-    launcher_error('Windows product name')
-      unless $version =~ /^\h*VALUE\h+"ProductName",\h*"openi2pd"$/mx;
-
-    # Inspect literal source entries. Only ISCC can confirm which
-    # language files exist and which preprocessor branches apply.
-    my $setup = launcher_source('build/win_installer.iss');
+sub parse_windows_installer {
+    my ($setup) = @_;
     my ( %settings, %messages, %icons, @languages );
     my $section = '';
     for my $line ( split /\n/x, $setup ) {
@@ -180,6 +171,67 @@ sub check_windows_launchers {
             launcher_error('unknown Windows shortcut syntax');
         }
     }
+    return ( \%settings, \%messages, \%icons, \@languages );
+}
+
+sub check_windows_shortcuts {
+    my ( $icons, $messages ) = @_;
+    my %targets = (
+        Router  => [ 'openi2pd',        '{app}\i2pd.exe' ],
+        Console => [ 'openi2pd TUI',    '{app}\i2pd-tui.exe' ],
+        Manual  => [ 'openi2pd Manual', '{win}\hh.exe' ],
+        Readme  => [ 'Readme',          '{app}\Readme.txt' ],
+    );
+    for my $kind ( sort keys %targets ) {
+        my ( $name, $path ) = @{ $targets{$kind} };
+        my $line = $icons->{$name} // '';
+        my $hint = $kind . 'Hint';
+        launcher_error("$name shortcut")
+          unless $line =~ /;\h*Filename:\h*"\Q$path\E"(?:;|$)/x
+          && $line =~ /;\h*Comment:\h*"\{cm:$hint\}"(?:;|$)/x;
+        launcher_error("$name shortcut arguments")
+          if $kind ne 'Manual' && $line =~ /;\h*Parameters\h*:/ix;
+        for my $lang (qw(en es ru zhHans)) {
+            my $key = "$lang.$hint";
+            launcher_error("installer $key")
+              unless ( $messages->{$key} // '' ) =~ /\bopeni2pd\b/x;
+        }
+    }
+    return;
+}
+
+sub check_windows_languages {
+    my ( $setup, $languages ) = @_;
+    my %files = ( es => 'Spanish', ru => 'Russian', zhHans => 'ChineseSimplified' );
+    for my $lang ( sort keys %files ) {
+        my $expected = qq{Name: "$lang"; MessagesFile: "compiler:Languages\\$files{$lang}.isl"};
+        launcher_error("installer language $lang")
+          unless grep { $_ eq $expected } @{$languages};
+        my $file = $files{$lang};
+        my $probe = qq{#ifexist AddBackslash(CompilerPath) + "Languages\\$file.isl"};
+        my $language_define = qr/^\h*\Q$probe\E\s+\#define\h+I2Pd_$file\s+/mx;
+        my $language_end = qr/\Q$expected\E\s+\#endif$/mx;
+        my $language_guard = qr/$language_define$language_end/mx;
+        launcher_error("installer language guard $lang")
+          unless $setup =~ $language_guard
+          && $setup =~ /^\#ifdef\h+I2Pd_$file\n(?:$lang\.\w+=[^\n]*\n){4}\#endif$/mx;
+    }
+    return;
+}
+
+sub check_windows_launchers {
+    my $rc = launcher_source('Win32/Resource.rc');
+    my $version = launcher_source('Win32/Resource.rc2');
+    launcher_error('Windows application icon')
+      unless $rc =~ /^MAINICON\h+ICON\h+"openi2pd\.ico"$/mx;
+    launcher_error('Windows product name')
+      unless $version =~ /^\h*VALUE\h+"ProductName",\h*"openi2pd"$/mx;
+
+    # Inspect literal source entries. Only ISCC can confirm which
+    # language files exist and which preprocessor branches apply.
+    my $setup = launcher_source('build/win_installer.iss');
+    my ( $settings, $messages, $icons, $languages ) =
+      parse_windows_installer($setup);
     # These are upgrade identities. The directory and artifact retain
     # their historical spelling even when visible labels change.
     my %identity = (
@@ -194,57 +246,26 @@ sub check_windows_launchers {
       unless $setup =~ /^\#define\h+I2Pd_AppName\h+"openi2pd"$/mx;
     for my $key ( sort keys %identity ) {
         launcher_error("installer $key")
-          unless ( $settings{$key} // '' ) eq $identity{$key};
+          unless ( $settings->{$key} // '' ) eq $identity{$key};
     }
-    my %targets = (
-        Router  => [ 'openi2pd',        '{app}\i2pd.exe' ],
-        Console => [ 'openi2pd TUI',    '{app}\i2pd-tui.exe' ],
-        Manual  => [ 'openi2pd Manual', '{win}\hh.exe' ],
-        Readme  => [ 'Readme',          '{app}\Readme.txt' ],
-    );
-    for my $kind ( sort keys %targets ) {
-        my ( $name, $path ) = @{ $targets{$kind} };
-        my $line = $icons{$name} // '';
-        my $hint = $kind . 'Hint';
-        launcher_error("$name shortcut")
-          unless $line =~ /;\h*Filename:\h*"\Q$path\E"(?:;|$)/x
-          && $line =~ /;\h*Comment:\h*"\{cm:$hint\}"(?:;|$)/x;
-        launcher_error("$name shortcut arguments")
-          if $kind ne 'Manual' && $line =~ /;\h*Parameters\h*:/ix;
-        for my $lang (qw(en es ru zhHans)) {
-            my $key = "$lang.$hint";
-            launcher_error("installer $key")
-              unless ( $messages{$key} // '' ) =~ /\bopeni2pd\b/x;
-        }
-    }
+    check_windows_shortcuts( $icons, $messages );
     launcher_error('installer icon')
-      unless ( $settings{SetupIconFile} // '' ) eq '..\Win32\openi2pd.ico';
-    launcher_error('manual shortcut target')
-      unless index( $icons{'openi2pd Manual'} // '',
-        'Parameters: """{app}\openi2pd.chm"""' ) >= 0;
+      unless ( $settings->{SetupIconFile} // '' ) eq '..\Win32\openi2pd.ico';
+    if ( index( $icons->{'openi2pd Manual'} // '',
+            'Parameters: """{app}\openi2pd.chm"""' ) < 0 )
+    {
+        launcher_error('manual shortcut target');
+    }
     launcher_error('TUI shortcut icon')
-      unless ( $icons{'openi2pd TUI'} // '' ) =~
+      unless ( $icons->{'openi2pd TUI'} // '' ) =~
       /;\h*IconFilename:\h*"\{app\}\\i2pd\.exe"(?:;|$)/x;
     my $english = 'Name: "en"; MessagesFile: "compiler:Default.isl"';
     launcher_error('installer English fallback')
-      unless ( $languages[0] // '' ) eq $english;
+      unless ( $languages->[0] // '' ) eq $english;
     launcher_error('installer UTF-8 guard')
       unless $setup =~ /^\Q$english\E\s+\#if\h+PREPROCVER\h+>=\h+0x06030000$/mx
       && $setup =~ /^\#endif\s+\[CustomMessages\]$/mx;
-    my %files = ( es => 'Spanish', ru => 'Russian', zhHans => 'ChineseSimplified' );
-    for my $lang ( sort keys %files ) {
-        my $expected = qq{Name: "$lang"; MessagesFile: "compiler:Languages\\$files{$lang}.isl"};
-        launcher_error("installer language $lang")
-          unless grep { $_ eq $expected } @languages;
-        my $file = $files{$lang};
-        my $probe = qq{#ifexist AddBackslash(CompilerPath) + "Languages\\$file.isl"};
-        my $language_define = qr/^\h*\Q$probe\E\s+\#define\h+I2Pd_$file\s+/mx;
-        my $language_end = qr/\Q$expected\E\s+\#endif$/mx;
-        my $language_guard = qr/$language_define$language_end/mx;
-        launcher_error("installer language guard $lang")
-          unless $setup =~ $language_guard
-          && $setup =~ /^\#ifdef\h+I2Pd_$file\n(?:$lang\.\w+=[^\n]*\n){4}\#endif$/mx;
-    }
+    check_windows_languages( $setup, $languages );
     return;
 }
 

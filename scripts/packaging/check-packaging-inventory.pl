@@ -599,9 +599,12 @@ sub validate_debian_clients {
     {
         my ($name) = split /[ ]/x, $dependency;
         my @terms = grep { /(?:\A|[|]\s*)\Q$name\E\b/x } @build;
-        add_error( $relative, "$name has incorrect provider build dependencies" )
-          unless @terms == 1 && $terms[0] eq $dependency
-          && !grep { /(?:\A|[|]\s*)\Q$name\E\b/x } @indep;
+        if ( @terms != 1 || $terms[0] ne $dependency
+            || grep { /(?:\A|[|]\s*)\Q$name\E\b/x } @indep )
+        {
+            add_error( $relative,
+                "$name has incorrect provider build dependencies" );
+        }
     }
     add_error( $relative, 'OpenPGP engine packages are runtime dependencies' )
       if grep { /(?:\A|[|]\s*)(?:libgpgme[0-9]|gnupg|gpg\b|gpgconf)/x } ( @build, @indep );
@@ -629,10 +632,13 @@ sub validate_debian_clients {
         $depends .= ', ${openpgp:Depends}, gpg (>= 2.4.6), gpg (<< 3~),'
           . ' gpg-agent (>= 2.4.6), gpg-agent (<< 3~)'
           if $protected;
-        add_error( $relative, "$name has incorrect runtime dependencies" )
-          unless ( $fields->{Depends} // '' ) eq $depends
-          && !exists $fields->{Recommends}
-          && !exists $fields->{'Pre-Depends'};
+        if (   ( $fields->{Depends} // '' ) ne $depends
+            || exists $fields->{Recommends}
+            || exists $fields->{'Pre-Depends'} )
+        {
+            add_error( $relative,
+                "$name has incorrect runtime dependencies" );
+        }
         add_error( $relative, "$name must suggest the matching router" )
           unless ( $fields->{Suggests} // '' ) eq 'i2pd (= ${binary:Version})';
         my $other = $conflicts{$name};
@@ -642,61 +648,49 @@ sub validate_debian_clients {
     return;
 }
 
-sub validate_debian_control {
-    my ( $relative, $text ) = @_;
-    my $stanzas = parse_debian_control( $relative, $text );
-    my $source  = stanza_by_field( $stanzas, 'Source' );
-    if ( !defined $source ) {
-        add_error( $relative, 'missing Source stanza' );
-        return;
-    }
-    validate_debian_source( $relative, $source );
-    validate_debian_clients( $relative, $stanzas, $source );
+sub validate_debian_daemon {
+    my ( $relative, $daemon ) = @_;
+    my $pre = $daemon->{fields}{'Pre-Depends'} // '';
+    add_error( $relative,
+        'i2pd Pre-Depends must include init-system-helpers (>= 1.54~)' )
+      unless dependency_satisfies( $pre, 'init-system-helpers', '>=',
+        '1.54~' );
+    add_error( $relative, 'i2pd Pre-Depends must not include adduser' )
+      if dependency_satisfies( $pre, 'adduser', undef, undef );
+    my $depends = $daemon->{fields}{Depends} // '';
+    add_error( $relative, 'i2pd Depends missing ${perl:Depends}' )
+      if index( $depends, '${perl:Depends}' ) < 0;
+    add_error( $relative, 'i2pd Depends missing adduser' )
+      unless dependency_satisfies( $depends, 'adduser', undef, undef );
+    add_error( $relative, 'i2pd Suggests missing apparmor' )
+      unless dependency_satisfies( $daemon->{fields}{Suggests} // '',
+        'apparmor', undef, undef );
+    add_error( $relative, 'i2pd stanza missing Description' )
+      unless defined $daemon->{fields}{Description};
+    add_error( $relative, 'i2pd Architecture must be any' )
+      unless ( $daemon->{fields}{Architecture} // '' ) eq 'any';
+    return;
+}
 
-    my $daemon = stanza_by_field( $stanzas, 'Package', 'i2pd' );
-    my $tui    = stanza_by_field( $stanzas, 'Package', 'i2pd-tui' );
-    if ( !defined $daemon ) {
-        add_error( $relative, 'missing Package: i2pd stanza' );
-    }
-    if ( !defined $tui ) {
-        add_error( $relative, 'missing Package: i2pd-tui stanza' );
-    }
-    if ( defined $daemon ) {
-        my $pre = $daemon->{fields}{'Pre-Depends'} // '';
-        add_error( $relative,
-            'i2pd Pre-Depends must include init-system-helpers (>= 1.54~)' )
-          unless dependency_satisfies( $pre, 'init-system-helpers', '>=',
-            '1.54~' );
-        add_error( $relative, 'i2pd Pre-Depends must not include adduser' )
-          if dependency_satisfies( $pre, 'adduser', undef, undef );
-        my $depends = $daemon->{fields}{Depends} // '';
-        add_error( $relative, 'i2pd Depends missing ${perl:Depends}' )
-          if index( $depends, '${perl:Depends}' ) < 0;
-        add_error( $relative, 'i2pd Depends missing adduser' )
-          unless dependency_satisfies( $depends, 'adduser', undef, undef );
-        add_error( $relative, 'i2pd Suggests missing apparmor' )
-          unless dependency_satisfies( $daemon->{fields}{Suggests} // '',
-            'apparmor', undef, undef );
-        add_error( $relative, 'i2pd stanza missing Description' )
-          unless defined $daemon->{fields}{Description};
-        add_error( $relative, 'i2pd Architecture must be any' )
-          unless ( $daemon->{fields}{Architecture} // '' ) eq 'any';
-    }
-    if ( defined $tui ) {
-        my $depends = $tui->{fields}{Depends} // '';
-        add_error( $relative,
-            'i2pd-tui Depends must require i2pd (= ${binary:Version})' )
-          unless dependency_satisfies( $depends, 'i2pd', '=',
-            '${binary:Version}' );
-        add_error( $relative,
-            'i2pd-tui Breaks must declare i2pd (<< 2.61.0-3)' )
-          unless dependency_satisfies( $tui->{fields}{Breaks} // '',
-            'i2pd', '<<', '2.61.0-3' );
-        add_error( $relative,
-            'i2pd-tui Replaces must declare i2pd (<< 2.61.0-3)' )
-          unless dependency_satisfies( $tui->{fields}{Replaces} // '',
-            'i2pd', '<<', '2.61.0-3' );
-    }
+sub validate_debian_tui {
+    my ( $relative, $tui ) = @_;
+    my $depends = $tui->{fields}{Depends} // '';
+    add_error( $relative,
+        'i2pd-tui Depends must require i2pd (= ${binary:Version})' )
+      unless dependency_satisfies( $depends, 'i2pd', '=',
+        '${binary:Version}' );
+    add_error( $relative, 'i2pd-tui Breaks must declare i2pd (<< 2.61.0-3)' )
+      unless dependency_satisfies( $tui->{fields}{Breaks} // '',
+        'i2pd', '<<', '2.61.0-3' );
+    add_error( $relative,
+        'i2pd-tui Replaces must declare i2pd (<< 2.61.0-3)' )
+      unless dependency_satisfies( $tui->{fields}{Replaces} // '',
+        'i2pd', '<<', '2.61.0-3' );
+    return;
+}
+
+sub validate_debian_binary_stanzas {
+    my ( $relative, $stanzas ) = @_;
     my %seen;
     my $client_package = qr/\bi2pd-(?:mail|irc)\b/x;
     my $provider_package = qr/\blib(?:otr|gcrypt|gpgme)[0-9a-z]*\b/x;
@@ -714,13 +708,37 @@ sub validate_debian_control {
           if exists $stanza->{fields}{'Build-Profiles'};
         for my $field (qw(Pre-Depends Depends Recommends)) {
             my $value = $stanza->{fields}{$field} // '';
-            add_error( $relative, "$package must not pull in a client or provider" )
+            add_error( $relative,
+                "$package must not pull in a client or provider" )
               if $value =~ $client_package
               || $value =~ $provider_package
               || $value =~ $gnupg_package
               || $value =~ $gpg_package;
         }
     }
+    return;
+}
+
+sub validate_debian_control {
+    my ( $relative, $text ) = @_;
+    my $stanzas = parse_debian_control( $relative, $text );
+    my $source  = stanza_by_field( $stanzas, 'Source' );
+    if ( !defined $source ) {
+        add_error( $relative, 'missing Source stanza' );
+        return;
+    }
+    validate_debian_source( $relative, $source );
+    validate_debian_clients( $relative, $stanzas, $source );
+
+    my $daemon = stanza_by_field( $stanzas, 'Package', 'i2pd' );
+    my $tui    = stanza_by_field( $stanzas, 'Package', 'i2pd-tui' );
+    add_error( $relative, 'missing Package: i2pd stanza' )
+      if !defined $daemon;
+    add_error( $relative, 'missing Package: i2pd-tui stanza' )
+      if !defined $tui;
+    validate_debian_daemon( $relative, $daemon ) if defined $daemon;
+    validate_debian_tui( $relative, $tui ) if defined $tui;
+    validate_debian_binary_stanzas( $relative, $stanzas );
     return $stanzas;
 }
 
@@ -893,85 +911,84 @@ sub parse_make_rules {
     return \%targets;
 }
 
-sub validate_debian_payload {
-    my $daemon_install = read_required('debian/i2pd.install');
-    my $tui_install    = read_required('debian/i2pd-tui.install');
-    my $daemon_entries;
-    my $tui_entries;
-    if ( defined $daemon_install ) {
-        $daemon_entries =
-          parse_install_manifest( 'debian/i2pd.install', $daemon_install );
-        for my $required (
-            qw(
-            usr/share/doc/i2pd/changelog
-            usr/share/doc/i2pd/LICENSE
-            usr/share/doc/i2pd/README.md
-            usr/share/doc/i2pd/NOTICE
-            usr/share/doc/i2pd/LICENSE.i2pd-tools
-            usr/share/doc/i2pd/docs
-            usr/share/doc/i2pd/assets
-            usr/share/man/man1/i2pd.1
-            usr/share/man/man1/i2pdctl.1
-            usr/share/man/man1/openi2pd-tools.1
-            ),
-            map { "usr/share/man/man1/$_.1" } @NATIVE_TOOLS
-          )
+sub validate_debian_daemon_entries {
+    my ($entries) = @_;
+    for my $required (
+        qw(
+        usr/share/doc/i2pd/changelog
+        usr/share/doc/i2pd/LICENSE
+        usr/share/doc/i2pd/README.md
+        usr/share/doc/i2pd/NOTICE
+        usr/share/doc/i2pd/LICENSE.i2pd-tools
+        usr/share/doc/i2pd/docs
+        usr/share/doc/i2pd/assets
+        usr/share/man/man1/i2pd.1
+        usr/share/man/man1/i2pdctl.1
+        usr/share/man/man1/openi2pd-tools.1
+        ),
+        map { "usr/share/man/man1/$_.1" } @NATIVE_TOOLS
+      )
+    {
+        add_error( 'debian/i2pd.install',
+            "missing required payload entry $required" )
+          unless manifest_has_source( $entries, $required );
+    }
+    for my $entry ( @{$entries} ) {
+        if (   $entry->{source} eq 'docs'
+            || $entry->{source} eq 'assets/branding' )
         {
             add_error( 'debian/i2pd.install',
-                "missing required payload entry $required" )
-              unless manifest_has_source( $daemon_entries, $required );
-        }
-        for my $entry ( @{$daemon_entries} ) {
-            if (   $entry->{source} eq 'docs'
-                || $entry->{source} eq 'assets/branding' )
-            {
-                add_error( 'debian/i2pd.install',
 "line $entry->{line}: unfiltered source tree $entry->{source} must not be installed"
-                );
-            }
-            if ( $entry->{source} =~ /CC-BY-SA-4[.]0/x ) {
-                add_error( 'debian/i2pd.install',
-                    "line $entry->{line}: standalone CC notice is forbidden" );
-            }
-            if (   $entry->{source} eq 'openi2pd.desktop'
-                || $entry->{source} =~
-                m{\A.?/?usr/share/applications/openi2pd[.]desktop\z}x )
-            {
-                add_error( 'debian/i2pd.install',
-"line $entry->{line}: daemon package must not own the TUI desktop entry"
-                );
-            }
-            if ( $entry->{source} =~ /i2pd-tui[.]1\z/x ) {
-                add_error( 'debian/i2pd.install',
-"line $entry->{line}: daemon package must not own the TUI man page"
-                );
-            }
+            );
         }
-        add_error( 'debian/i2pd.install',
-'missing AppArmor profile payload contrib/apparmor/usr.bin.i2pd -> etc/apparmor.d'
-          )
-          unless manifest_has_source( $daemon_entries,
-            'contrib/apparmor/usr.bin.i2pd',
-            'etc/apparmor.d' );
-    }
-    if ( defined $tui_install ) {
-        $tui_entries =
-          parse_install_manifest( 'debian/i2pd-tui.install', $tui_install );
-        for my $required (
-            qw(
-            usr/bin/i2pd-tui
-            usr/share/man/man1/i2pd-tui.1
-            usr/share/applications/openi2pd.desktop
-            usr/share/icons/hicolor/scalable/apps/openi2pd.svg
-            usr/share/icons/hicolor/256x256/apps/openi2pd.png
-            )
-          )
+        if ( $entry->{source} =~ /CC-BY-SA-4[.]0/x ) {
+            add_error( 'debian/i2pd.install',
+                "line $entry->{line}: standalone CC notice is forbidden" );
+        }
+        if (   $entry->{source} eq 'openi2pd.desktop'
+            || $entry->{source} =~
+            m{\A.?/?usr/share/applications/openi2pd[.]desktop\z}x )
         {
-            add_error( 'debian/i2pd-tui.install',
-                "missing required payload entry $required" )
-              unless manifest_has_source( $tui_entries, $required );
+            add_error( 'debian/i2pd.install',
+"line $entry->{line}: daemon package must not own the TUI desktop entry"
+            );
+        }
+        if ( $entry->{source} =~ /i2pd-tui[.]1\z/x ) {
+            add_error( 'debian/i2pd.install',
+"line $entry->{line}: daemon package must not own the TUI man page"
+            );
         }
     }
+    add_error( 'debian/i2pd.install',
+'missing AppArmor profile payload contrib/apparmor/usr.bin.i2pd -> etc/apparmor.d'
+      )
+      unless manifest_has_source( $entries,
+        'contrib/apparmor/usr.bin.i2pd',
+        'etc/apparmor.d' );
+    return;
+}
+
+sub validate_debian_tui_entries {
+    my ($entries) = @_;
+    for my $required (
+        qw(
+        usr/bin/i2pd-tui
+        usr/share/man/man1/i2pd-tui.1
+        usr/share/applications/openi2pd.desktop
+        usr/share/icons/hicolor/scalable/apps/openi2pd.svg
+        usr/share/icons/hicolor/256x256/apps/openi2pd.png
+        )
+      )
+    {
+        add_error( 'debian/i2pd-tui.install',
+            "missing required payload entry $required" )
+          unless manifest_has_source( $entries, $required );
+    }
+    return;
+}
+
+sub validate_debian_separate_clients {
+    my ( $daemon_entries, $tui_entries ) = @_;
     for my $base ( [ 'i2pd', $daemon_entries ], [ 'i2pd-tui', $tui_entries ] ) {
         my ( $name, $entries ) = @{$base};
         next unless defined $entries;
@@ -996,6 +1013,25 @@ sub validate_debian_payload {
         add_error( $path, 'expected only the client binary, manual and NOTICE' )
           unless join( "\n", sort @actual ) eq join( "\n", sort @expected );
     }
+    return;
+}
+
+sub validate_debian_payload {
+    my $daemon_install = read_required('debian/i2pd.install');
+    my $tui_install    = read_required('debian/i2pd-tui.install');
+    my $daemon_entries;
+    my $tui_entries;
+    if ( defined $daemon_install ) {
+        $daemon_entries =
+          parse_install_manifest( 'debian/i2pd.install', $daemon_install );
+        validate_debian_daemon_entries($daemon_entries);
+    }
+    if ( defined $tui_install ) {
+        $tui_entries =
+          parse_install_manifest( 'debian/i2pd-tui.install', $tui_install );
+        validate_debian_tui_entries($tui_entries);
+    }
+    validate_debian_separate_clients( $daemon_entries, $tui_entries );
     return;
 }
 

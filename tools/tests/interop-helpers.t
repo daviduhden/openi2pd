@@ -65,135 +65,155 @@ sub fixture {
     close $file         or die "close fixture failed\n";
     return $path;
 }
-my $valid =
-  fixture( 'quoted space.hex', "# comment\n \t# indented\n00 41 ff\n" );
-my ( $code, $out, $err ) = invoke( 'hex-to-binary.pl', $valid );
-is( $code, 0,                      'valid commented hexadecimal succeeds' );
-is( $out,  pack( 'H*', '0041ff' ), 'stdout is exact binary including NUL' );
-is( $err,  '',                     'valid conversion has no diagnostics' );
-for my $bad ( '0', 'zz', '00#inline' ) {
+sub test_cli_contracts {
+    my ( $code, $out, $err );
+    my $valid =
+      fixture( 'quoted space.hex', "# comment\n \t# indented\n00 41 ff\n" );
+    ( $code, $out, $err ) = invoke( 'hex-to-binary.pl', $valid );
+    is( $code, 0,                      'valid commented hexadecimal succeeds' );
+    is( $out,  pack( 'H*', '0041ff' ), 'stdout is exact binary including NUL' );
+    is( $err,  '',                     'valid conversion has no diagnostics' );
+    for my $bad ( '0', 'zz', '00#inline' ) {
+        ( $code, $out, $err ) =
+          invoke( 'hex-to-binary.pl', fixture( 'bad.hex', $bad ) );
+        isnt( $code, 0, 'malformed hexadecimal fails' );
+        is( $out, '', 'failure publishes no partial binary' );
+    }
+    ( $code, $out, $err ) = invoke('hex-to-binary.pl');
+    isnt( $code, 0, 'missing conversion operand fails' );
+    my $secret = fixture( 'request.txt', "SAM SECRET_SENTINEL\n" );
+    for my $host ( 'example.invalid', '127.0.0.2', '::1' ) {
+        ( $code, $out, $err ) =
+          invoke( 'sam-stream-send.pl', $host, 17656, $secret );
+        isnt( $code, 0, 'nonapproved endpoint fails before networking' );
+        unlike( $out . $err, qr/ SECRET_SENTINEL /x, 'request remains private' );
+    }
+    ( $code, $out, $err ) = invoke( 'sam-stream-send.pl', '127.0.0.1', 17656,
+        fixture( 'oversized-request.txt', 'x' x 65537 ) );
+    isnt( $code, 0, 'oversized request fails before connecting' );
+    like( $err, qr/ SAM\ fixture\ exceeds\ limit /x,
+        'request bound is explicit' );
+    is( $out, '', 'oversized request has no published content' );
     ( $code, $out, $err ) =
-      invoke( 'hex-to-binary.pl', fixture( 'bad.hex', $bad ) );
-    isnt( $code, 0, 'malformed hexadecimal fails' );
-    is( $out, '', 'failure publishes no partial binary' );
+      invoke( 'sam-stream-send.pl', '127.0.0.1', 17656, $secret );
+    isnt( $code, 0, 'non-HELLO request fails before networking' );
+    unlike(
+        $out . $err,
+        qr/ SECRET_SENTINEL /x,
+        'invalid request diagnostics are private'
+    );
+    # Invalid arguments must fail before the probe publishes even its header.
+    for my $ports ( [ 0, 1 ], [ 1, 65_536 ], [ '01', 2 ], [ 3, '4x' ] ) {
+        ( $code, $out, $err ) = invoke( 'sam-version-probe.pl', @{$ports} );
+        isnt( $code, 0, 'malformed SAM port rejected' );
+        like( $err, qr/ invalid\ SAM\ port /x,
+            'argument failure before connect' );
+        is( $out, '', 'no probe output on argument failure' );
+    }
+    ( $code, $out, $err ) = invoke( 'sam-version-probe.pl', 28_657, 28_657 );
+    isnt( $code, 0, 'one listener cannot establish differential coverage' );
+    like( $err, qr/ distinct\ SAM\ ports /x, 'listener collision diagnosed' );
+    is( $out, '', 'no evidence for duplicate ports' );
+    ( $code, $out, $err ) = invoke( 'sam-version-probe.pl', 28_656, 28_657 );
+    isnt( $code, 0, 'swapped SAM roles are rejected' );
+    like( $err, qr/expected\ Java\ and\ native\ SAM\ listeners/x,
+        'role error before connect' );
+    is( $out, '', 'no evidence for swapped roles' );
+    return;
 }
-( $code, $out, $err ) = invoke('hex-to-binary.pl');
-isnt( $code, 0, 'missing conversion operand fails' );
-my $secret = fixture( 'request.txt', "SAM SECRET_SENTINEL\n" );
-for my $host ( 'example.invalid', '127.0.0.2', '::1' ) {
-    ( $code, $out, $err ) =
-      invoke( 'sam-stream-send.pl', $host, 17656, $secret );
-    isnt( $code, 0, 'nonapproved endpoint fails before networking' );
-    unlike( $out . $err, qr/ SECRET_SENTINEL /x, 'request remains private' );
-}
-( $code, $out, $err ) = invoke( 'sam-stream-send.pl', '127.0.0.1', 17656,
-    fixture( 'oversized-request.txt', 'x' x 65537 ) );
-isnt( $code, 0, 'oversized request fails before connecting' );
-like( $err, qr/ SAM\ fixture\ exceeds\ limit /x, 'request bound is explicit' );
-is( $out, '', 'oversized request has no published content' );
-( $code, $out, $err ) =
-  invoke( 'sam-stream-send.pl', '127.0.0.1', 17656, $secret );
-isnt( $code, 0, 'non-HELLO request fails before networking' );
-unlike(
-    $out . $err,
-    qr/ SECRET_SENTINEL /x,
-    'invalid request diagnostics are private'
-);
-# Invalid arguments must fail before the probe publishes even its header.
-for my $ports ( [ 0, 1 ], [ 1, 65_536 ], [ '01', 2 ], [ 3, '4x' ] ) {
-    ( $code, $out, $err ) = invoke( 'sam-version-probe.pl', @{$ports} );
-    isnt( $code, 0, 'malformed SAM port rejected' );
-    like( $err, qr/ invalid\ SAM\ port /x, 'argument failure before connect' );
-    is( $out, '', 'no probe output on argument failure' );
-}
-( $code, $out, $err ) = invoke( 'sam-version-probe.pl', 28_657, 28_657 );
-isnt( $code, 0, 'one listener cannot establish differential coverage' );
-like( $err, qr/ distinct\ SAM\ ports /x, 'listener collision diagnosed' );
-is( $out, '', 'no evidence for duplicate ports' );
-( $code, $out, $err ) = invoke( 'sam-version-probe.pl', 28_656, 28_657 );
-isnt( $code, 0, 'swapped SAM roles are rejected' );
-like( $err, qr/expected\ Java\ and\ native\ SAM\ listeners/x, 'role error before connect' );
-is( $out, '', 'no evidence for swapped roles' );
 
-# A valid snapshot alone cannot authorize network access. The production
-# preflight separately checks the named network namespace of this process.
-my @privileges = (
-    'Uid: 1001 1001 1001 1001', 'Gid: 1002 1002 1002 1002',
-    'Groups:', 'NoNewPrivs: 1',
-    map { "$_: 0000000000000000" } qw(CapInh CapPrm CapEff CapBnd CapAmb)
-);
-Openi2pd::InteropIsolation::check_privileges(@privileges);
-Openi2pd::InteropIsolation::check_interfaces( 'Inter-| Receive', '  lo: 0 0' );
-for my $index ( 0 .. $#privileges ) {
-    my @missing = @privileges;
-    splice @missing, $index, 1;
-    my @dirty = @privileges;
-    if ( $index < 2 ) {
-        $dirty[$index] =~ s/ \d+ \z /0/x;
+sub test_preflight_contracts {
+    # A valid snapshot alone cannot authorize network access. The production
+    # preflight separately checks the named network namespace of this process.
+    my @privileges = (
+        'Uid: 1001 1001 1001 1001', 'Gid: 1002 1002 1002 1002',
+        'Groups:', 'NoNewPrivs: 1',
+        map { "$_: 0000000000000000" } qw(CapInh CapPrm CapEff CapBnd CapAmb)
+    );
+    Openi2pd::InteropIsolation::check_privileges(@privileges);
+    Openi2pd::InteropIsolation::check_interfaces( 'Inter-| Receive', '  lo: 0 0' );
+    for my $index ( 0 .. $#privileges ) {
+        my @missing = @privileges;
+        splice @missing, $index, 1;
+        my @dirty = @privileges;
+        if ( $index < 2 ) {
+            $dirty[$index] =~ s/ \d+ \z /0/x;
+        }
+        elsif ( $index == 2 ) {
+            $dirty[$index] .= ' 1002';
+        }
+        elsif ( $index == 3 ) {
+            $dirty[$index] = 'NoNewPrivs: 0';
+        }
+        else {
+            $dirty[$index] =~ s/ 0 \z /1/x;
+        }
+        for my $bad ( \@missing, \@dirty, [ @privileges, $privileges[$index] ] ) {
+            my $accepted = eval {
+                Openi2pd::InteropIsolation::check_privileges( @{$bad} );
+                1;
+            };
+            ok( !$accepted,
+                'missing, privileged or duplicated process field denied' );
+        }
     }
-    elsif ( $index == 2 ) {
-        $dirty[$index] .= ' 1002';
-    }
-    elsif ( $index == 3 ) {
-        $dirty[$index] = 'NoNewPrivs: 0';
-    }
-    else {
-        $dirty[$index] =~ s/ 0 \z /1/x;
-    }
-    for my $bad ( \@missing, \@dirty, [ @privileges, $privileges[$index] ] ) {
+    for my $bad ( [], ['eth0: 0'], [ 'lo: 0', 'eth0: 0' ], [ 'lo: 0', 'lo: 0' ] ) {
         my $accepted = eval {
-            Openi2pd::InteropIsolation::check_privileges( @{$bad} );
+            Openi2pd::InteropIsolation::check_interfaces( @{$bad} );
             1;
         };
-        ok( !$accepted, 'missing, privileged or duplicated process field denied' );
+        ok( !$accepted, 'only a single loopback interface is accepted' );
     }
-}
-for my $bad ( [], ['eth0: 0'], [ 'lo: 0', 'eth0: 0' ], [ 'lo: 0', 'lo: 0' ] ) {
-    my $accepted = eval {
-        Openi2pd::InteropIsolation::check_interfaces( @{$bad} );
-        1;
-    };
-    ok( !$accepted, 'only a single loopback interface is accepted' );
-}
-my $b32 = ( 'a' x 52 ) . '.b32.i2p';
-for my $args (
-    [qw(serve-http 28701 openi2pd-native-http-ok)],
-    [qw(serve-tcp 28802 openi2pd-java-tcp-ok)],
-    [ 'http-proxy', '127.0.0.1', 28711, $b32, 8080, 'openi2pd-java-http-ok', 150 ],
-    [ 'http-proxy', '127.0.0.1', 28811, $b32, 9090, 'openi2pd-java-http-ok', 150 ],
-    [ 'socks', '127.0.0.1', 28713, $b32, 9090, 'openi2pd-native-tcp-ok', 150 ],
-    [ 'socks', '127.0.0.1', 28812, ( 'a' x 51 ) . 'b.b32.i2p', 9090, 'openi2pd-java-tcp-ok', 150 ],
-    [qw(tcp-tunnel 127.0.0.1 7656 openi2pd-java-tcp-ok 150)],
-    [qw(tcp-tunnel 127.0.0.1 28813 openi2pd-native-tcp-ok 150)],
-    [qw(socks-negative 127.0.0.1 28712 10.0.0.1 80 30 native)],
-    [qw(socks-negative 127.0.0.1 28712 127.0.0.1 28801 30 java)],
-    [qw(http-negative 127.0.0.1 28812 192.0.2.1 80 30 native)],
-    [qw(http-negative 127.0.0.1 28811 10.0.0.2 80 30 native)],
-    [qw(http-negative 127.0.0.1 28811 127.0.0.1 7656 30 native)]
-  )
-{
-    ( $code, $out, $err ) = invoke( 'proxy-service-probe.pl', @{$args} );
-    is( $code, 2, 'reject unassigned proxy endpoint or wrong client side' );
-    like( $err, qr/usage:\ proxy-service-probe\.pl/x, 'usage error before networking' );
-    is( $out, '', 'no proxy observations on usage error' );
+    return;
 }
 
-my $proxy_probe = File::Spec->catfile( $root, 'tests', 'interop', 'proxy-service-probe.pl' );
-require $proxy_probe;
-my $java_refusal = "\x05\x02\x00\x03\x07" . "0.0.0.0\0\0"
-  . "\x05\x04\x00\x03\x07" . "0.0.0.0\0\0";
-for my $target (
-    [ '127.0.0.1', 28801, "\x05\x02\x00\x03\x09" . "127.0.0.1\x70\x81" ],
-    [ '10.0.0.1',     80, "\x05\x02\x00\x03\x08" . "10.0.0.1\x00\x50" ],
-    [ '192.0.2.1',    80, "\x05\x08\x00\x03\x09" . "192.0.2.1\x00\x50" ]
-  )
-{
-    my ( $host, $port, $native_refusal ) = @{$target};
-    my ($wire) = Openi2pd::ProxyServiceProbe::expected_socks_refusal( $host, $port, 'native' );
-    is( $wire, $native_refusal, "native refusal echoes $host and port" );
-    my $java_port = $host eq '127.0.0.1' ? 28701 : 80;
-    ($wire) = Openi2pd::ProxyServiceProbe::expected_socks_refusal( $host, $java_port, 'java' );
-    is( $wire, $java_refusal, "Java sends both refusals for $host" );
+sub test_proxy_contracts {
+    my ( $code, $out, $err );
+    my $b32 = ( 'a' x 52 ) . '.b32.i2p';
+    for my $args (
+        [qw(serve-http 28701 openi2pd-native-http-ok)],
+        [qw(serve-tcp 28802 openi2pd-java-tcp-ok)],
+        [ 'http-proxy', '127.0.0.1', 28711, $b32, 8080, 'openi2pd-java-http-ok', 150 ],
+        [ 'http-proxy', '127.0.0.1', 28811, $b32, 9090, 'openi2pd-java-http-ok', 150 ],
+        [ 'socks', '127.0.0.1', 28713, $b32, 9090, 'openi2pd-native-tcp-ok', 150 ],
+        [ 'socks', '127.0.0.1', 28812, ( 'a' x 51 ) . 'b.b32.i2p', 9090, 'openi2pd-java-tcp-ok', 150 ],
+        [qw(tcp-tunnel 127.0.0.1 7656 openi2pd-java-tcp-ok 150)],
+        [qw(tcp-tunnel 127.0.0.1 28813 openi2pd-native-tcp-ok 150)],
+        [qw(socks-negative 127.0.0.1 28712 10.0.0.1 80 30 native)],
+        [qw(socks-negative 127.0.0.1 28712 127.0.0.1 28801 30 java)],
+        [qw(http-negative 127.0.0.1 28812 192.0.2.1 80 30 native)],
+        [qw(http-negative 127.0.0.1 28811 10.0.0.2 80 30 native)],
+        [qw(http-negative 127.0.0.1 28811 127.0.0.1 7656 30 native)]
+      )
+    {
+        ( $code, $out, $err ) = invoke( 'proxy-service-probe.pl', @{$args} );
+        is( $code, 2, 'reject unassigned proxy endpoint or wrong client side' );
+        like( $err, qr/usage:\ proxy-service-probe\.pl/x,
+            'usage error before networking' );
+        is( $out, '', 'no proxy observations on usage error' );
+    }
+
+    my $proxy_probe =
+      File::Spec->catfile( $root, 'tests', 'interop', 'proxy-service-probe.pl' );
+    require $proxy_probe;
+    my $java_refusal = "\x05\x02\x00\x03\x07" . "0.0.0.0\0\0"
+      . "\x05\x04\x00\x03\x07" . "0.0.0.0\0\0";
+    for my $target (
+        [ '127.0.0.1', 28801, "\x05\x02\x00\x03\x09" . "127.0.0.1\x70\x81" ],
+        [ '10.0.0.1',     80, "\x05\x02\x00\x03\x08" . "10.0.0.1\x00\x50" ],
+        [ '192.0.2.1',    80, "\x05\x08\x00\x03\x09" . "192.0.2.1\x00\x50" ]
+      )
+    {
+        my ( $host, $port, $native_refusal ) = @{$target};
+        my ($wire) = Openi2pd::ProxyServiceProbe::expected_socks_refusal( $host,
+            $port, 'native' );
+        is( $wire, $native_refusal, "native refusal echoes $host and port" );
+        my $java_port = $host eq '127.0.0.1' ? 28701 : 80;
+        ($wire) = Openi2pd::ProxyServiceProbe::expected_socks_refusal( $host,
+            $java_port, 'java' );
+        is( $wire, $java_refusal, "Java sends both refusals for $host" );
+    }
+    return;
 }
 
 # Preload the response in the parser's buffer. Only the next read can see
@@ -203,7 +223,8 @@ sub proxy_tail {
     pipe my $reader, my $writer or die "open proxy fixture pipe failed\n";
     if ( length $bytes ) {
         my $written = syswrite $writer, $bytes;
-        defined $written && $written == length $bytes or die "write proxy tail failed\n";
+        ( defined $written && $written == length $bytes )
+          or die "write proxy tail failed\n";
     }
     close $writer or die "close proxy tail failed\n";
     return $reader;
@@ -219,10 +240,10 @@ subtest 'SAM public identity and session framing' => sub {
     my $prefix = 'A' x 512;
     my $tail = ( 'B' x 383 ) . 'Q==';
     my $status = 'SESSION STATUS RESULT=OK DESTINATION=' . $prefix;
-    my $record = $status . 'BQAEAAcAAP' . $tail . "\n";
+    my $session_record = $status . 'BQAEAAcAAP' . $tail . "\n";
     my $public = $prefix . 'BQAEAAcAAA==';
     my $reply = "NAMING REPLY RESULT=OK NAME=ME VALUE=$public\n";
-    my $actual = Openi2pd::SAMStreamExchange::session_prefix($record);
+    my $actual = Openi2pd::SAMStreamExchange::session_prefix($session_record);
     ok( $actual eq $prefix, 'session parser retains only the public prefix' );
     ok( Openi2pd::SAMStreamExchange::named_destination( $reply, $actual ) eq $public,
         'NAMING must return the public destination for that session' );
@@ -230,8 +251,8 @@ subtest 'SAM public identity and session framing' => sub {
         $status . 'BQAEAAcAAQ' . $tail . "\n",
         $status . 'BQAEAAcAAP' . ( 'B' x 383 ) . "B==\n",
         $status . "BQAEAAcAAA==\n",
-        substr( $record, 0, -1 ),
-        $record . "REPLY_SECRET\n"
+        substr( $session_record, 0, -1 ),
+        $session_record . "REPLY_SECRET\n"
       )
     {
         my $accepted = eval { Openi2pd::SAMStreamExchange::session_prefix($bad); 1 };
@@ -374,14 +395,16 @@ sub read_report {
     my $path = File::Spec->catfile( $dir, $file );
     open my $fh, '<:raw', $path or die "missing report $file\n";
     my $size = read $fh, my $body, 32_769;
-    defined $size && $size <= 32_768 or die "invalid report size\n";
+    ( defined $size && $size <= 32_768 ) or die "invalid report size\n";
     close $fh or die "close report failed\n";
     return $body;
 }
 
-# Deliberately incomplete offline inputs. Preserve a genuine mismatch
-# even if later rows are missing. Never synthesize successful exchanges.
-my $report = File::Spec->catfile( 'reports', 'sam-report.pl' );
+sub test_report_contracts {
+    my ( $code, $out, $err );
+    # Deliberately incomplete offline inputs. Preserve a genuine mismatch
+    # even if later rows are missing. Never synthesize successful exchanges.
+    my $report = File::Spec->catfile( 'reports', 'sam-report.pl' );
 my $native = '6a67a2fbdb7d25f0aadf25b4a0f148be5dee5824';
 my $java   = 'a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7';
 my $header = "case\texpected\tjava\tnative\n";
@@ -481,8 +504,13 @@ for my $case (
     is_deeply( [ map { $_->{result} } @{ $data->{cases} } ], [ ($verdict) x 4 ],
         'no individual route inherits a process timeout or a partial pass' );
     like( $xml, qr/tests="4"\ failures="0"\ errors="4"/x, 'all missing routes recorded as errors' );
+    }
+    return;
 }
-my $hello = fixture( 'hello.txt', "HELLO VERSION MIN=3.0 MAX=3.3\n" );
+
+sub test_hello_exchange {
+    my ( $code, $out, $err );
+    my $hello = fixture( 'hello.txt', "HELLO VERSION MIN=3.0 MAX=3.3\n" );
 
 for my $response (
     [ "HELLO REPLY RESULT=OK VERSION=3.3\n",          0 ],
@@ -538,4 +566,12 @@ for my $response (
         is( $?, 0, 'server observes exact request' );
     }
 }
+    return;
+}
+
+test_cli_contracts();
+test_preflight_contracts();
+test_proxy_contracts();
+test_report_contracts();
+test_hello_exchange();
 done_testing();

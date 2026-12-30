@@ -404,11 +404,14 @@ sub check_log_alias {
     write_fixture( $guard, "unchanged\n" );
     link $guard, $alias or die "cannot create log hard link\n";
     require_refusal( 'alias', 30, 'Daemon: Cannot open private log file' );
-    die "damaged log alias or unexpected identity\n"
-      unless read_private( $guard, 32 ) eq "unchanged\n"
-      && ( stat $guard )[3] == 2
-      && ( stat $guard )[1] == ( stat $alias )[1]
-      && !-e "$data/router.keys" && !-e $pidfile;
+    if (   read_private( $guard, 32 ) ne "unchanged\n"
+        || ( stat $guard )[3] != 2
+        || ( stat $guard )[1] != ( stat $alias )[1]
+        || -e "$data/router.keys"
+        || -e $pidfile )
+    {
+        die "damaged log alias or unexpected identity\n";
+    }
     die "log refusal disclosed the configured log path\n"
       if index( read_private( "$root/alias.stderr", $log_limit ), $alias ) >= 0;
     unlink $alias or die "cannot release log hard link\n";

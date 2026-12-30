@@ -1143,9 +1143,10 @@ sub supervisor_mapping_errors {
     my %seen;
     for my $line ( split /\n/x, $body // q{} ) {
         next if $line =~ /^\s*(?:[#]|$)/x || $line =~ /^[ ]{4}/x;
-        push @errors, "$file: supervisor requires plain job keys"
-          unless $line =~ /^[ ]{2}([A-Za-z0-9_-]+):$/x
-          && exists $jobs->{$1} && !$seen{$1}++;
+        my ($name) = $line =~ /^[ ]{2}([A-Za-z0-9_-]+):$/x;
+        if ( !defined $name || !exists $jobs->{$name} || $seen{$name}++ ) {
+            push @errors, "$file: supervisor requires plain job keys";
+        }
     }
     return @errors;
 }
@@ -1176,10 +1177,16 @@ sub supervisor_dependency_errors {
     my @conditions = grep { /^[ ]{4}if:/x } @lines;
     # A YAML plain scalar can continue on the next indented line.
     # Keep both guards first and require a new key immediately after.
-    push @errors, "$file: supervisor dependency missing or bypassed in $job"
-      unless @needs == 1 && @conditions == 1 && @lines >= 3
-      && $lines[0] eq "    needs: $required" && $lines[1] eq $expected
-      && $lines[2] =~ /^[ ]{4}[a-z-]+:/x;
+    if (   @needs != 1
+        || @conditions != 1
+        || @lines < 3
+        || $lines[0] ne "    needs: $required"
+        || $lines[1] ne $expected
+        || $lines[2] !~ /^[ ]{4}[a-z-]+:/x )
+    {
+        push @errors,
+          "$file: supervisor dependency missing or bypassed in $job";
+    }
     return @errors;
 }
 
@@ -1240,10 +1247,13 @@ sub floor_adapter_errors {
     }
     my $cases = join q{ },
       qw(TestHostArgumentBoundary TestEmbeddedConfigurationAndDrain TestDirectoryLeaseRefusal);
-    push @errors, 'build-linux.yml: cgo test case evidence missing'
-      unless index( $link, "for name in $cases; do" ) >= 0
-      && index( $link, 'jq -se --arg name "$name"' ) >= 0
-      && index( $link, 'select(.Action == "pass" and .Test == $name)] | length == 1' ) >= 0;
+    if (   index( $link, "for name in $cases; do" ) < 0
+        || index( $link, 'jq -se --arg name "$name"' ) < 0
+        || index( $link,
+            'select(.Action == "pass" and .Test == $name)] | length == 1' ) < 0 )
+    {
+        push @errors, 'build-linux.yml: cgo test case evidence missing';
+    }
     my $sha_printf = qr/printf[ ]'%s\\n'[ ]"\$GITHUB_SHA"/x;
     my $sha_output = qr/[ ]>[ ]floor-source\.sha/x;
     push @errors, 'build-linux.yml: missing cgo source SHA evidence'
@@ -1787,7 +1797,7 @@ REBUILD
     push @errors, 'build-windows.yml: missing MSVC rebuild for older targets'
       if index( $msvc, $rebuild ) < 0;
     my $build = $jobs->{build} // q{};
-    my $last = -1;
+    my $last_position = -1;
     for my $step (
         'Run CTest', 'Stage Windows install tree',
         'Require one compiled manual from this attempt',
@@ -1800,8 +1810,8 @@ REBUILD
     {
         my $position = index( $build, "      - name: $step\n" );
         push @errors, "build-windows.yml: missing or misplaced step $step"
-          if $position <= $last;
-        $last = $position;
+          if $position <= $last_position;
+        $last_position = $position;
     }
     return @errors;
 }

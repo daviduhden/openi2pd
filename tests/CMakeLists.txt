@@ -1024,10 +1024,14 @@ if(PERL_EXECUTABLE)
   add_test(NAME android-jni-symbols-static
     COMMAND "${PERL_EXECUTABLE}" "${PROJECT_ROOT}/android/tools/check-android-jni-symbols.pl"
       --root "${PROJECT_ROOT}")
+  set_tests_properties(android-jni-symbols-static PROPERTIES
+    WORKING_DIRECTORY "${PROJECT_ROOT}"
+    LABELS "ci;android;perl;static"
+    TIMEOUT 60)
   add_test(NAME android-irc-jni-symbols-static
     COMMAND "${PERL_EXECUTABLE}" "${PROJECT_ROOT}/android/tools/check-android-jni-symbols.pl"
       --irc --root "${PROJECT_ROOT}")
-  set_tests_properties(android-jni-symbols-static android-irc-jni-symbols-static PROPERTIES
+  set_tests_properties(android-irc-jni-symbols-static PROPERTIES
     WORKING_DIRECTORY "${PROJECT_ROOT}"
     LABELS "ci;android;perl;static"
     TIMEOUT 60)

@@ -27,11 +27,13 @@ print {$log} $json_line or die "mock log write: $!\n";
 close $log              or die "mock log close: $!\n";
 exit 23 if ( $ENV{MOCK_FAIL} // '' ) eq $name;
 
-if ( $name eq 'dpkg-buildflags' ) {
+sub query_buildflags {
     die "unexpected flags query\n" unless @ARGV == 2 && $ARGV[0] eq '--get';
     print $ENV{ 'MOCK_' . $ARGV[1] } // '';
+    return;
 }
-elsif ( $name eq 'dpkg-architecture' ) {
+
+sub query_architecture {
     my %answers = (
         '-qDEB_HOST_ARCH'      => $ENV{MOCK_ARCH},
         '-qDEB_HOST_MULTIARCH' => $ENV{MOCK_MULTIARCH},
@@ -39,8 +41,10 @@ elsif ( $name eq 'dpkg-architecture' ) {
     die "unexpected architecture query\n"
       unless @ARGV == 1 && defined $answers{ $ARGV[0] };
     print $answers{ $ARGV[0] };
+    return;
 }
-elsif ( $name eq 'dpkg-query' ) {
+
+sub query_package {
     die "unexpected provider package query\n"
       unless @ARGV == 3 && $ARGV[0] eq '-W'
       && $ARGV[1] eq '-f=${db:Status-Status} ${Version}';
@@ -50,25 +54,46 @@ elsif ( $name eq 'dpkg-query' ) {
     );
     die "unexpected provider package\n" unless defined $packages{ $ARGV[2] };
     print $packages{ $ARGV[2] };
+    return;
 }
-elsif ( $name eq 'dpkg-vendor' ) {
+
+sub query_vendor {
     die "unexpected vendor query\n"
       unless @ARGV == 2 && $ARGV[0] eq '--is' && $ARGV[1] eq 'Debian';
+    return;
 }
-elsif ( $name eq 'dpkg' ) {
+
+sub query_dpkg {
     die "unexpected package operation\n"
       unless @ARGV == 4 && $ARGV[0] eq '--compare-versions' && $ARGV[2] eq 'ge';
+    return;
 }
-elsif ( $name eq 'pkgconf' ) {
+
+sub query_pkgconf {
     die "unexpected pkg-config query\n"
       unless @ARGV == 2 && $ARGV[0] eq '--modversion' && $ARGV[1] eq 'gpgme'
       && defined $ENV{MOCK_GPGME_PC};
+    if ( defined $ENV{PKG_CONFIG_PATH} && length $ENV{PKG_CONFIG_PATH} ) {
+        die "unexpected package search path\n";
+    }
     die "unexpected package search path\n"
-      unless defined $ENV{PKG_CONFIG_PATH} && !length $ENV{PKG_CONFIG_PATH}
+      unless defined $ENV{PKG_CONFIG_PATH}
       && $ENV{PKG_CONFIG_LIBDIR} eq "/usr/lib/$ENV{MOCK_MULTIARCH}/pkgconfig:/usr/share/pkgconfig";
     print $ENV{MOCK_GPGME_PC};
     exit 23 if $ENV{MOCK_PC_ERROR_AFTER_OUTPUT};
+    return;
 }
+
+my %queries = (
+    'dpkg-buildflags'  => \&query_buildflags,
+    'dpkg-architecture' => \&query_architecture,
+    'dpkg-query'       => \&query_package,
+    'dpkg-vendor'      => \&query_vendor,
+    'dpkg'             => \&query_dpkg,
+    'pkgconf'          => \&query_pkgconf,
+);
+my $query = $queries{$name};
+$query->() if $query;
 exit 0;
 
 __END__

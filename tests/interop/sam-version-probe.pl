@@ -12,8 +12,9 @@ use IO::Socket::INET;
 
 @ARGV == 2 or die "usage: sam-version-probe.pl JAVA_PORT NATIVE_PORT\n";
 for my $port (@ARGV) {
-    die "invalid SAM port\n"
-      unless $port =~ /\A[1-9][0-9]{0,4}\z/x && $port <= 65535;
+    if ( $port !~ /\A[1-9][0-9]{0,4}\z/x || $port > 65535 ) {
+        die "invalid SAM port\n";
+    }
 }
 die "expected distinct SAM ports\n" if $ARGV[0] == $ARGV[1];
 die "expected Java and native SAM listeners\n"
@@ -46,7 +47,9 @@ sub negotiate {
     close $socket or die "SAM close failed on port $port\n";
     return 'NOVERSION' if $reply eq "HELLO REPLY RESULT=NOVERSION\n";
     my $ok = qr/HELLO[ ]REPLY[ ]RESULT=OK[ ]VERSION=/x;
-    return $1 if $reply =~ /\A $ok ([0-9]+\.[0-9]+)\n\z/x;
+    if ( $reply =~ /\A $ok ([0-9]+\.[0-9]+)\n\z/x ) {
+        return $1;
+    }
     return 'INVALID';
 }
 
