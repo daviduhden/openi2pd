@@ -203,6 +203,15 @@ namespace torrents
 	constexpr int RECONNECT_CHECK_INTERVAL = 30; // in seconds
 	constexpr int TRACKER_REQUESTS_INTERVAL_VARIANCE = 3000; // in milliseconds
 	constexpr int TRACKER_INITIAL_REQUEST_INTERVAL_VARIANCE = 31000; // in milliseconds
+	constexpr size_t TRACKER_INITIAL_REQUEST_BATCH_SIZE = 50;
+	// Spread initial announces by 50-torrent batches so a large torrent
+	// collection does not burst every tracker at startup.
+	inline uint64_t TrackerInitialRequestVariance (uint64_t randomValue, size_t torrentCount)
+	{
+		const uint64_t range = static_cast<uint64_t> (TRACKER_INITIAL_REQUEST_INTERVAL_VARIANCE)
+			* (static_cast<uint64_t> (torrentCount) / TRACKER_INITIAL_REQUEST_BATCH_SIZE + 1);
+		return range ? randomValue % range : 0;
+	}
 	constexpr int PEER_KEEP_ALIVE_CHECK_INTERVAL = 15; // in seconds
 	constexpr int TORRENTS_STATUS_UPDATE_INTERVAL = 9; // in seconds
 	constexpr int TORRENTS_STATUS_UPDATE_INTERVAL_VARIANCE = 7; // in seconds

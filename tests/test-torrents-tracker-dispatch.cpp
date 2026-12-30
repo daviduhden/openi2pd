@@ -234,6 +234,22 @@ void TestAdvertisedIntervalFloor ()
 	assert (NextTrackerDispatchTime (now, false, 0, 900 * 1000, 15000, 2999) == now + 900 * 1000 + 2999);
 }
 
+void TestTrackerInitialRequestVariance ()
+{
+	// One batch keeps the original 31-second window; each additional
+	// 50-torrent batch adds one window so large collections stagger.
+	assert (TRACKER_INITIAL_REQUEST_BATCH_SIZE == 50);
+	assert (TrackerInitialRequestVariance (0, 0) == 0);
+	assert (TrackerInitialRequestVariance (TRACKER_INITIAL_REQUEST_INTERVAL_VARIANCE - 1, 49)
+		== static_cast<uint64_t> (TRACKER_INITIAL_REQUEST_INTERVAL_VARIANCE) - 1);
+	assert (TrackerInitialRequestVariance (TRACKER_INITIAL_REQUEST_INTERVAL_VARIANCE, 50)
+		== TRACKER_INITIAL_REQUEST_INTERVAL_VARIANCE);
+	assert (TrackerInitialRequestVariance (3ULL * TRACKER_INITIAL_REQUEST_INTERVAL_VARIANCE - 1, 100)
+		== 3ULL * TRACKER_INITIAL_REQUEST_INTERVAL_VARIANCE - 1);
+	assert (TrackerInitialRequestVariance (2ULL * TRACKER_INITIAL_REQUEST_INTERVAL_VARIANCE, 100)
+		== 2ULL * TRACKER_INITIAL_REQUEST_INTERVAL_VARIANCE);
+}
+
 void TestSilentTrackerKeepsFailureLadder ()
 {
 	// A tracker that advertised an hour and then went silent.
@@ -1001,6 +1017,7 @@ void TestOrderedTierDuplicatesAndBounds ()
 int main ()
 {
 	TestAdvertisedIntervalFloor ();
+	TestTrackerInitialRequestVariance ();
 	TestSilentTrackerKeepsFailureLadder ();
 	TestSlotReuseAndReferenceCounting ();
 	TestCommonSlotsAreNeverRecycled ();

@@ -45,6 +45,14 @@ namespace i2p
 {
 namespace torrents
 {
+	std::string RPCUtf8Path (const std::filesystem::path & path)
+	{
+		// The Windows narrow encoding need not be UTF-8; paths in JSON must
+		// be valid UTF-8 just like config-dir.
+		const auto utf8 = path.u8string ();
+		return std::string (reinterpret_cast<const char *> (utf8.data ()), utf8.size ());
+	}
+
 	struct TorrentsRPCDispatch
 	{
 		// Stop revokes this borrowed executor under the same lock used
@@ -225,8 +233,8 @@ namespace torrents
 		boost::json::value GetFieldValue (std::string_view field, std::shared_ptr<Torrent> torrent) const;
 		boost::json::object GetTorrentObject (
 			std::shared_ptr<Torrent> torrent, int id, const boost::json::array & fields) const;
-		boost::json::array GetTorrentTableRow (std::shared_ptr<Torrent> torrent, int id,
-			const boost::json::array & fields, boost::json::array & header) const;
+		boost::json::array GetTorrentTableRow (
+			std::shared_ptr<Torrent> torrent, int id, const boost::json::array & fields) const;
 		static boost::json::array GetPeers (std::shared_ptr<Torrent> torrent);
 		boost::json::array GetTrackers (std::shared_ptr<Torrent> torrent) const;
 		boost::json::array GetTrackerStats (std::shared_ptr<Torrent> torrent) const;
@@ -382,7 +390,7 @@ namespace torrents
 		response["default-trackers"] = "";
 
 		response["dht-enabled"] = m_Tunnel->SupportsDHT ();
-		response["download-dir"] = m_Tunnel->GetTorrentsDir ().string ();
+		response["download-dir"] = RPCUtf8Path (m_Tunnel->GetTorrentsDir ());
 		// Keep the signed integer field for legacy clients. Capacity is
 		// unknown for providers with no filesystem-space operation.
 		response["download-dir-free-space"] = -1;
@@ -391,7 +399,7 @@ namespace torrents
 		response["encryption"] = "required";
 		response["idle-seeding-limit"] = 30;
 		response["idle-seeding-limit-enabled"] = false;
-		response["incomplete-dir"] = m_Tunnel->GetTorrentsDir ().string ();
+		response["incomplete-dir"] = RPCUtf8Path (m_Tunnel->GetTorrentsDir ());
 		response["incomplete-dir-enabled"] = false;
 		response["lpd-enabled"] = false;
 		response["peer-limit-global"] = MAX_TOTAL_PEERS;
@@ -559,7 +567,16 @@ namespace torrents
 		}
 
 		boost::json::object response;
-		boost::json::array torrents, header;
+		boost::json::array torrents;
+		if (isTable)
+		{
+			// The header has one stable column per requested field even
+			// when a value is unavailable for the first torrent.
+			boost::json::array header;
+			header.push_back ("id");
+			for (const auto & field : fields) header.push_back (field);
+			torrents.push_back (std::move (header));
+		}
 		for (auto id : torrentIds)
 		{
 			auto torrent = m_Tunnel->FindTorrentByID (id);
@@ -567,22 +584,10 @@ namespace torrents
 			{
 				if (isTable)
 				{
-					bool isFirst = header.empty ();
-					auto outcome = RunEngineOperation (
-						[handler = *this, torrent, id, fields] ()
-						{
-							boost::json::array rowHeader;
-							auto row = handler.GetTorrentTableRow (torrent, id, fields, rowHeader);
-							return std::pair<boost::json::array, boost::json::array> (
-								std::move (row), std::move (rowHeader));
-						});
+					auto outcome = RunEngineOperation ([handler = *this, torrent, id, fields] ()
+						{ return handler.GetTorrentTableRow (torrent, id, fields); });
 					if (!outcome.success) return ErrorResponse (GetTag (jsonRequest), RPC_SERVICE_FAILURE_ERROR);
-					if (isFirst)
-					{
-						header = outcome.value.second;
-						torrents.push_back (std::move (outcome.value.second)); // add header once
-					}
-					torrents.push_back (std::move (outcome.value.first));
+					torrents.push_back (std::move (outcome.value));
 				}
 				else
 				{
@@ -593,7 +598,6 @@ namespace torrents
 				}
 			}
 		}
-		if (isTable && header.empty ()) torrents.push_back (fields);
 		response["torrents"] = torrents;
 		return SuccessResponse (GetTag (jsonRequest), std::move (response));
 	}
@@ -612,21 +616,11 @@ namespace torrents
 	}
 
 	boost::json::array JSONRPCHandler::GetTorrentTableRow (
-		std::shared_ptr<Torrent> torrent, int id, const boost::json::array & fields, boost::json::array & header) const
+		std::shared_ptr<Torrent> torrent, int id, const boost::json::array & fields) const
 	{
-		bool fillHeader = header.empty ();
 		boost::json::array row;
-		if (fillHeader) header.push_back ("id");
 		row.push_back (id);
-		for (const auto & field : fields)
-		{
-			auto fieldValue = GetFieldValue (field.as_string (), torrent);
-			if (!fieldValue.is_null ())
-			{
-				if (fillHeader) header.push_back (field);
-				row.push_back (fieldValue);
-			}
-		}
+		for (const auto & field : fields) row.push_back (GetFieldValue (field.as_string (), torrent));
 		return row;
 	}
 
@@ -634,7 +628,7 @@ namespace torrents
 	{
 		// Per-torrent downloadDir follows the tunnel's configured storage
 		// root rather than a static placeholder.
-		if (field == "downloadDir") return boost::json::value (m_Tunnel->GetTorrentsDir ().string ());
+		if (field == "downloadDir") return boost::json::value (RPCUtf8Path (m_Tunnel->GetTorrentsDir ()));
 		const static std::map<std::string_view, std::function<boost::json::value (std::shared_ptr<Torrent>)>> fields = {
 			{ "name", [] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->GetName ()); } },
 			{ "status", [] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->GetStatus ()); } },
@@ -896,15 +890,20 @@ namespace torrents
 			tracker["leecherCount"] = torrent->GetNumLeechers (i);
 			tracker["lastAnnouncePeerCount"] = torrent->GetNumPeers (i);
 			auto trackerError = torrent->GetTrackerError (i);
-			if (trackerError.empty ())
-			{
-				tracker["lastAnnounceResult"] = "Success";
-				tracker["lastAnnounceSucceeded"] = true;
-			}
-			else
+			if (!trackerError.empty ())
 			{
 				tracker["lastAnnounceResult"] = trackerError;
 				tracker["lastAnnounceSucceeded"] = false;
+			}
+			else if (!lastAnnounce)
+			{
+				tracker["lastAnnounceResult"] = "";
+				tracker["lastAnnounceSucceeded"] = false;
+			}
+			else
+			{
+				tracker["lastAnnounceResult"] = "Success";
+				tracker["lastAnnounceSucceeded"] = true;
 			}
 			tracker["lastAnnounceTimedOut"] = false;
 			auto nextRequestTime = torrent->GetNextTrackerRequestTime (i);
@@ -937,7 +936,7 @@ namespace torrents
 			if (!it->IsPadding ())
 			{
 				boost::json::object file;
-				file["name"] = std::filesystem::relative (it->GetFullFilePath (), torrentsDir).string ();
+				file["name"] = RPCUtf8Path (std::filesystem::relative (it->GetFullFilePath (), torrentsDir));
 				file["length"] = it->GetFileLength ();
 				file["bytesCompleted"] = (ind < filesCompleted.size ()) ? filesCompleted[ind] : 0;
 				files.push_back (file);

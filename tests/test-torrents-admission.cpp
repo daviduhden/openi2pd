@@ -2387,6 +2387,33 @@ struct TorrentAdmissionTestAccess
 		}
 	}
 
+	static void LoadingSettingsTransferGate ()
+	{
+		InitTempDir dir;
+		boost::asio::io_context service;
+		auto tunnel = MakeInitTunnel (service, "settings-gate", dir.path);
+		auto torrent = Torrent::CreateV1 (
+			"payload.bin", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (21) });
+		assert (torrent && torrent->IsValid ());
+		torrent->SetStopped (false);
+		RegisterTorrent (*tunnel, torrent, 1);
+		auto & status = tunnel->m_AdminState.at (torrent->GetInfoHash ());
+		status.loaded = false;
+		assert (!tunnel->CanDiscoverTorrent (torrent));
+		// RPC-style facade calls must not stop/start or persist defaults
+		// before the disk settings load completes.
+		assert (tunnel->StopTorrent (1));
+		service.poll ();
+		assert (!torrent->IsStopped () && status.generation == 0);
+		torrent->SetStopped (true);
+		assert (tunnel->StartTorrent (1));
+		service.poll ();
+		assert (torrent->IsStopped () && status.generation == 0);
+		status.loaded = true;
+		torrent->SetStopped (false);
+		assert (tunnel->CanDiscoverTorrent (torrent));
+	}
+
 	static void QueuedTransferOwnership ()
 	{
 		InitTempDir dir;
@@ -3448,6 +3475,7 @@ int main ()
 	i2p::torrents::TorrentAdmissionTestAccess::LayeredLimits ();
 	i2p::torrents::TorrentAdmissionTestAccess::PaddingFiles ();
 	i2p::torrents::TorrentAdmissionTestAccess::MagnetRemovalReview ();
+	i2p::torrents::TorrentAdmissionTestAccess::LoadingSettingsTransferGate ();
 	i2p::torrents::TorrentAdmissionTestAccess::QueuedTransferOwnership ();
 	i2p::torrents::TorrentAdmissionTestAccess::PayloadMappingReview ();
 	i2p::torrents::TorrentAdmissionTestAccess::RemovalAdmission ();

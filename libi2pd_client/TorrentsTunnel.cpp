@@ -4273,6 +4273,7 @@ namespace torrents
 			|| FindTorrent (torrent->GetInfoHash ()) != torrent)
 			return false;
 		auto state = m_AdminState.find (torrent->GetInfoHash ());
+		if (state != m_AdminState.end () && !state->second.loaded) return false;
 		return state == m_AdminState.end () || !state->second.initialDiscoveryPending
 			|| (state->second.initialDiscoveryOwner.lock () == torrent && state->second.loaded
 				&& state->second.initialDiscoveryReady && !state->second.pending && !state->second.dirty
@@ -4870,6 +4871,14 @@ namespace torrents
 					auto torrent = item.lock ();
 					if (!torrent || torrent->IsRemoved () || self->FindTorrent (torrent->GetInfoHash ()) != torrent)
 						continue;
+					// RPC and facade start/stop/reannounce bypass the typed
+					// control gate. Do not replace unread persisted settings
+					// or announce before the initial admin load finishes.
+					if (torrent->IsValid ())
+					{
+						const auto admin = self->m_AdminState.find (torrent->GetInfoHash ());
+						if (admin == self->m_AdminState.end () || !admin->second.loaded) continue;
+					}
 					if (action == TorrentCommandKind::Reannounce)
 					{
 						if (!self->CanDiscoverTorrent (torrent)) continue;
@@ -6431,6 +6440,11 @@ namespace torrents
 			auto destination = GetLocalDestination ();
 			return destination ? destination->GetRng () () : 0;
 		};
+		size_t torrentCount = 0;
+		{
+			std::lock_guard<std::mutex> lock (m_TorrentsMutex);
+			torrentCount = m_Torrents.size ();
+		}
 		const auto processSlot = [&] (size_t i)
 		{
 			// Pending catalog writes and requests may keep a slot live
@@ -6438,7 +6452,7 @@ namespace torrents
 			if (!IsTorrentTracker (i, *torrent)) return;
 			if (!torrent->GetNextTrackerRequestTime (i))
 			{
-				auto initialInterval = rng () % TRACKER_INITIAL_REQUEST_INTERVAL_VARIANCE;
+				auto initialInterval = TrackerInitialRequestVariance (rng (), torrentCount);
 				if (initialInterval <= TRACKER_REQUESTS_CHECK_TIMEOUT) initialInterval = 0; // request immeditely
 				torrent->SetNextTrackerRequestTime (i, ts + initialInterval);
 			}

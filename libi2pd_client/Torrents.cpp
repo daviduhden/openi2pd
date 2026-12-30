@@ -4213,8 +4213,7 @@ namespace torrents
 	{
 		if (trackerID >= m_TrackerStats.size ())
 			m_TrackerStats.resize (trackerID + 1,
-				TrackerStats { { }, MIN_TRACKER_REQUESTS_INTERVAL, 0, 0, 0, i2p::util::GetSecondsSinceEpoch (), "",
-					MIN_TRACKER_REQUESTS_INTERVAL, 0 });
+				TrackerStats { { }, MIN_TRACKER_REQUESTS_INTERVAL, 0, 0, 0, 0, "", MIN_TRACKER_REQUESTS_INTERVAL, 0 });
 	}
 
 	void Torrent::SetInterval (size_t trackerID, int interval)
@@ -5152,8 +5151,7 @@ namespace torrents
 	{
 		if (trackerID >= m_TrackerStats.size ())
 			m_TrackerStats.resize (trackerID + 1,
-				TrackerStats { { }, MIN_TRACKER_REQUESTS_INTERVAL, 0, 0, 0, i2p::util::GetSecondsSinceEpoch (), "",
-					MIN_TRACKER_REQUESTS_INTERVAL, 0 });
+				TrackerStats { { }, MIN_TRACKER_REQUESTS_INTERVAL, 0, 0, 0, 0, "", MIN_TRACKER_REQUESTS_INTERVAL, 0 });
 		std::get<2> (m_TrackerStats[trackerID]) = ts;
 	}
 
@@ -6670,6 +6668,10 @@ namespace torrents
 		if (m_IncomingRequestsQueue.size () + m_UploadLoads.Size () + m_NumPieces >= MAX_INCOMING_REQUESTS_QUEUE_SIZE)
 		{
 			if (m_IsFast) SendRejectRequestMsg (index, offset, length);
+			// A full upload queue also revokes the slot: queued requests
+			// and in-flight reservations are cancelled once and a later
+			// nomination starts from an empty state.
+			if (!m_IsRemoteChoked) SetUploadAllowed (false);
 			return;
 		}
 		m_IncomingRequestsQueue.push_back (request);
