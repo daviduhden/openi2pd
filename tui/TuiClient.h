@@ -16,13 +16,20 @@
 
 #include "Expected.h"
 #include "Dashboard.h"
+#include "ConsoleRequest.h"
+#include "LogText.h"
 #include "TuiProtocol.h"
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace i2p
 {
@@ -114,6 +121,149 @@ namespace tui
 		return commandSize <= MAX_REQUEST_LINE - REQUEST_LINE_PREFIX_SIZE;
 	}
 
+	/// Keep peer diagnostics on one bounded line. A valid frame
+	/// alone cannot guarantee redaction by a different daemon.
+	inline std::string RemoteDiagnostic (std::string_view message)
+	{
+		return i2p::log::text::Flatten (i2p::log::text::Redact (message), 512, false, i2p::log::text::Truncated);
+	}
+
+	/// Refine a v1 receipt before either client reports completion.
+	/// Compare the daemon's typed state with the original operation.
+	/// The borrowed request and reply are used only during this call.
+	inline CommandDisposition ClientDisposition (std::string_view payload, std::string_view expectedTunnel,
+		std::string_view adminRequest)
+	{
+		using enum CommandDisposition;
+		const auto result = ParseCommandDisposition (payload, expectedTunnel, adminRequest);
+		if (result != Ok || adminRequest.empty ()) return result;
+
+		// The protocol parser has established complete, unique fields.
+		// Consume the exact tokens before any display truncation. Each
+		// administrative verb accepts only the fields emitted for it by
+		// BuildAdminCommandResult; foreign fields from another operation
+		// make the receipt unknown.
+		constexpr uint32_t fieldValue = 1U << 0;
+		constexpr uint32_t fieldOutcome = 1U << 1;
+		constexpr uint32_t fieldRunning = 1U << 2;
+		constexpr uint32_t fieldTransit = 1U << 3;
+		constexpr uint32_t fieldOnline = 1U << 4;
+		constexpr uint32_t fieldReopened = 1U << 5;
+		constexpr uint32_t fieldService = 1U << 6;
+		uint32_t seen = 0;
+		std::string_view value, outcome, running, transit, online, reopened, service;
+		while (!payload.empty ())
+		{
+			const auto end = payload.find ('\n');
+			const auto line = payload.substr (0, end);
+			payload.remove_prefix (end + 1);
+			const auto split = line.find ('=');
+			const auto key = line.substr (0, split);
+			const auto token = line.substr (split + 1);
+			if (key == "value")
+			{
+				value = token;
+				seen |= fieldValue;
+			}
+			else if (key == "outcome")
+			{
+				outcome = token;
+				seen |= fieldOutcome;
+			}
+			else if (key == "running")
+			{
+				running = token;
+				seen |= fieldRunning;
+			}
+			else if (key == "transit")
+			{
+				transit = token;
+				seen |= fieldTransit;
+			}
+			else if (key == "online")
+			{
+				online = token;
+				seen |= fieldOnline;
+			}
+			else if (key == "reopened")
+			{
+				reopened = token;
+				seen |= fieldReopened;
+			}
+			else if (key == "service")
+			{
+				service = token;
+				seen |= fieldService;
+			}
+		}
+		const auto only = [seen] (uint32_t allowed) { return (seen & ~allowed) == 0; };
+		const auto operand = adminRequest.substr (adminRequest.rfind (' ') + 1);
+		const bool enabled = operand == "ON";
+		const auto bit = enabled ? "1" : "0";
+		if (adminRequest.starts_with ("ADMIN SERVICE-SET "))
+		{
+			const auto target = adminRequest.substr (std::string_view ("ADMIN SERVICE-SET ").size ());
+			if (!only (fieldValue | fieldOutcome | fieldRunning | fieldService) || !ParseAdminServiceId (service)
+				|| !target.starts_with (service)
+				|| target.substr (service.size ()) != (enabled ? " ON" : " OFF") || value != bit || running != bit)
+				return Unknown;
+			const bool matched = enabled ? outcome == "started" || outcome == "already-running"
+										 : outcome == "stopped" || outcome == "already-stopped";
+			return matched ? Ok : Unknown;
+		}
+		if (adminRequest.starts_with ("ADMIN ONLINE "))
+			return only (fieldValue | fieldOnline) && online == bit && outcome.empty () ? Ok : Unknown;
+		if (adminRequest.starts_with ("ADMIN TRANSIT "))
+			return only (fieldValue | fieldTransit) && transit == bit && outcome.empty () ? Ok : Unknown;
+		if (adminRequest == "ADMIN LOG-REOPEN")
+			return only (fieldValue | fieldReopened) && reopened == "1" && outcome.empty () ? Ok : Unknown;
+		if (adminRequest.starts_with ("ADMIN SHARE ") || adminRequest.starts_with ("ADMIN TUNNEL-APPLY "))
+		{
+			const auto requested = detail::ParseUnsigned (operand);
+			return only (fieldValue) && requested && value == std::to_string (*requested) && outcome.empty () ? Ok
+																											: Unknown;
+		}
+		if (adminRequest.starts_with ("ADMIN LOGLEVEL "))
+		{
+			const auto index = detail::AdminLogLevelIndex (operand);
+			return only (fieldValue) && index && value == std::to_string (*index) && outcome.empty () ? Ok
+																									: Unknown;
+		}
+		if (adminRequest.starts_with ("ADMIN BANDWIDTH "))
+		{
+			// Daemon reports the selected kB/s limit after calling
+			// RouterContext::SetBandwidth(char).
+			constexpr std::string_view classes = "KLMNOPX";
+			constexpr std::array<std::string_view, 7> limits { "12", "48", "64", "128", "256", "2048", "1000000" };
+			const auto index = classes.find (operand);
+			return only (fieldValue) && operand.size () == 1 && index < limits.size () && value == limits[index]
+					&& outcome.empty ()
+				? Ok : Unknown;
+		}
+		// A scheduled peer test and an enqueued account reload
+		// still need a later observation on their own workers.
+		if (adminRequest.starts_with ("ADMIN PEERTEST ") || adminRequest == "ADMIN SAM-ACCOUNTS-RELOAD")
+			return only (fieldValue) && outcome.empty () ? Accepted : Unknown;
+		return result;
+	}
+
+	/// Require the failure list to describe exactly the failed items.
+	/// An omitted, contradictory or stale result retains all marks.
+	inline std::vector<std::pair<int, std::string>> BatchReceipt (std::string_view outcomes, uint64_t revision,
+		uint64_t expectedRevision, const std::set<int> & selected, std::optional<std::string_view> failed)
+	{
+		auto items = ParseTorrentOutcomes (outcomes, revision, expectedRevision, selected);
+		std::string expected;
+		for (const auto & [id, status] : items)
+			if (status != "accepted" && status != "unchanged")
+			{
+				if (!expected.empty ()) expected += ' ';
+				expected += std::to_string (id);
+			}
+		if (failed ? expected.empty () || *failed != expected : !expected.empty ()) return { };
+		return items;
+	}
+
 	/// Reconcile the selected comment page after one torrent detail
 	/// response. A non-comment `TORRENT-PAGE` response carries a default
 	/// comments slice (offset 0) and must not rewind the selected page.
@@ -144,6 +294,14 @@ namespace tui
 		bool showVersion = false;
 		Dashboard dashboard { };
 		bool watchProgress = false;
+		std::optional<console::Operation> operation;
+		bool json = false;
+		// Overrides are applied once at startup, after loading private
+		// preferences. The daemon configuration remains read-only.
+		std::string keymap, theme;
+		std::optional<bool> mouse;
+		bool noPreferences = false, explicitDashboard = false, explicitLanguage = false, explicitDataDir = false;
+		bool compact = false, privacy = false, ascii = false;
 	};
 
 	/*
@@ -180,14 +338,24 @@ namespace tui
 		RequestErrorKind kind;
 		std::string message;
 		ErrorCode code = ErrorCode::None;
+
+		/// Internal or oversized replies can fail after dispatch. Only
+		/// syntax and admission errors prove refusal before execution.
+		bool MayHaveApplied () const noexcept
+		{
+			if (kind == RequestErrorKind::Remote)
+				return code == ErrorCode::Internal || code == ErrorCode::ResponseTooLarge || code == ErrorCode::None;
+			return kind == RequestErrorKind::Protocol || kind == RequestErrorKind::Transport;
+		}
 	};
 
 	/// @brief Single-threaded synchronous client for the local TUI
 	/// endpoint.
 	/// One request may be in flight at a time: the wire protocol has no
 	/// request ids, so a caller must not issue a second command before the
-	/// previous reply was consumed. The TUI event loop is the only caller,
-	/// which is why no internal locking is needed.
+	/// previous reply was consumed. The TUI transfers exclusive ownership
+	/// to SnapshotChannel for one background read. The console thread
+	/// must collect that reply before an administrative exchange.
 	///
 	/// Connect resolves a Unix socket (POSIX) or the derived local named
 	/// pipe (Windows). Both platforms apply a bounded connect and

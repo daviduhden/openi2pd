@@ -13,6 +13,8 @@
  */
 
 #include "TuiClient.h"
+#include "ConsoleOptions.h"
+#include "ConsoleConfig.h"
 
 #ifndef _WIN32
 
@@ -22,18 +24,17 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
-#include <fstream>
 #include <limits>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/time.h>
 #include <sys/un.h>
 #include <thread>
 #include <unistd.h>
 #include <utility>
 
 #include "TuiProtocol.h"
+#include "UnixPeer.h"
 #include "PosixConnectRetry.h"
 
 #ifndef MSG_NOSIGNAL
@@ -49,62 +50,7 @@ namespace tui
 {
 	namespace
 	{
-		std::string Trim (std::string_view value)
-		{
-			while (!value.empty () && (value.front () == ' ' || value.front () == '\t')) value.remove_prefix (1);
-			while (!value.empty () && (value.back () == ' ' || value.back () == '\t' || value.back () == '\r'))
-				value.remove_suffix (1);
-			return std::string (value);
-		}
-
-		struct ConfigValues
-		{
-			std::string datadir;
-			std::string socket;
-			std::string language;
-		};
-
-		// Minimal reader for the shared i2pd.conf: only "datadir" (any
-		// section, first value wins) and the [tui] "socket"/"language" keys,
-		// because the console links neither the router nor its configuration
-		// parser. Unknown keys and sections are ignored rather than rejected,
-		// and a file that does not exist is skipped by the caller before this
-		// reader runs, so its defaults survive. '#' always starts a comment,
-		// so a value containing '#' (a path or a URL fragment) is truncated
-		// at the first one.
-		i2p::expected<ConfigValues, std::string> ReadConfigValues (const std::string & path)
-		{
-			std::ifstream config (path);
-			if (!config) return i2p::unexpected ("can't open " + path);
-
-			ConfigValues values;
-			bool inTui = false;
-			std::string line;
-			while (std::getline (config, line))
-			{
-				auto comment = line.find ('#');
-				if (comment != std::string::npos) line.resize (comment);
-				line = Trim (line);
-				if (line.empty ()) continue;
-				if (line.front () == '[' && line.back () == ']')
-				{
-					inTui = Trim (std::string_view (line).substr (1, line.size () - 2)) == "tui";
-					continue;
-				}
-				auto equals = line.find ('=');
-				if (equals == std::string::npos) continue;
-				auto key = Trim (std::string_view (line).substr (0, equals));
-				auto value = Trim (std::string_view (line).substr (equals + 1));
-				if (key == "datadir" && values.datadir.empty ())
-					values.datadir = value;
-				else if (inTui && key == "socket")
-					values.socket = value;
-				else if (inTui && (key == "language" || key == "lang"))
-					values.language = value;
-			}
-			if (config.bad ()) return i2p::unexpected ("can't read " + path);
-			return values;
-		}
+		using detail::ReadConfigValues;
 
 		std::string DefaultDataDir (bool service)
 		{
@@ -169,58 +115,10 @@ namespace tui
 
 	i2p::expected<ClientOptions, std::string> ParseOptions (int argc, char * argv[])
 	{
-		ClientOptions options;
 		bool service = false;
-		for (int i = 1; i < argc; ++i)
-		{
-			std::string_view arg = argv[i];
-			auto takeValue = [&] (std::string & target) -> bool
-			{
-				if (i + 1 >= argc) return false;
-				target = argv[++i];
-				return true;
-			};
-			if (arg == "--help" || arg == "-h")
-				options.showHelp = true;
-			else if (arg == "--version")
-				options.showVersion = true;
-			else if (arg == "--watch-progress")
-				options.watchProgress = true;
-			else if (arg == "--service")
-				service = true;
-			else if (arg == "--lang")
-			{
-				if (!takeValue (options.language)) return i2p::unexpected ("--lang requires a language");
-			}
-			else if (arg.starts_with ("--lang="))
-				options.language = std::string (arg.substr (7));
-			else if (arg.starts_with ("--dashboard="))
-			{
-				if (!options.dashboard.Set (arg.substr (12))) return i2p::unexpected ("Invalid dashboard order");
-			}
-			else if (arg == "--socket")
-			{
-				if (!takeValue (options.socketPath)) return i2p::unexpected ("--socket requires a path");
-			}
-			else if (arg.starts_with ("--socket="))
-				options.socketPath = std::string (arg.substr (9));
-			else if (arg == "--datadir")
-			{
-				if (!takeValue (options.dataDir)) return i2p::unexpected ("--datadir requires a path");
-			}
-			else if (arg.starts_with ("--datadir="))
-				options.dataDir = std::string (arg.substr (10));
-			else if (arg == "--conf" || arg == "--config")
-			{
-				if (!takeValue (options.configPath)) return i2p::unexpected ("--conf requires a path");
-			}
-			else if (arg.starts_with ("--conf="))
-				options.configPath = std::string (arg.substr (7));
-			else if (arg.starts_with ("--config="))
-				options.configPath = std::string (arg.substr (9));
-			else
-				return i2p::unexpected ("unknown option: " + std::string (arg));
-		}
+		auto parsed = ParseArguments (argc, argv, service);
+		if (!parsed) return i2p::unexpected (parsed.error ());
+		auto options = std::move (*parsed);
 		if (options.dataDir.empty ()) options.dataDir = DefaultDataDir (service);
 		options.dataDir = AbsolutePath (options.dataDir);
 		return options;
@@ -256,7 +154,12 @@ namespace tui
 		{
 			auto values = ReadConfigValues (options.configPath);
 			if (!values) return i2p::unexpected (values.error ());
-			if (!values->datadir.empty ()) options.dataDir = AbsolutePath (values->datadir);
+#ifdef __OpenBSD__
+			// Only the OpenBSD daemon selects the directory again after
+			// parsing the file. An explicit command-line directory wins.
+			if (!options.explicitDataDir && !values->datadir.empty ())
+				options.dataDir = AbsolutePath (values->datadir);
+#endif
 			configSocket = values->socket;
 			if (options.language.empty ()) options.language = values->language;
 		}
@@ -317,6 +220,7 @@ namespace tui
 		// FD_CLOEXEC keeps the descriptor out of any child the console might
 		// start.
 		Disconnect ();
+		if (m_Path.empty () || m_Path.find ('\0') != m_Path.npos) return i2p::unexpected ("invalid socket path");
 		if (m_Path.size () >= sizeof (sockaddr_un { }.sun_path)) return i2p::unexpected ("socket path is too long");
 
 #ifdef SOCK_CLOEXEC
@@ -356,22 +260,22 @@ namespace tui
 			close (fd);
 			return i2p::unexpected (std::string ("connect: ") + strerror (connectError));
 		}
-		// The request path polls each wait against one absolute request
-		// deadline and issues nonblocking send/recv, so it restores the
-		// original blocking status flags for callers that expect them.
-		if (fcntl (fd, F_SETFL, statusFlags) != 0)
+		if (!i2p::ipc::SameUnixUser (fd))
+		{
+			close (fd);
+			return i2p::unexpected ("local IPC peer identity could not be verified");
+		}
+#ifdef SO_NOSIGPIPE
+		const int enabled = 1;
+		if (setsockopt (fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof (enabled)) != 0)
 		{
 			const int error = errno;
 			close (fd);
-			return i2p::unexpected (std::string ("fcntl: ") + strerror (error));
+			return i2p::unexpected (std::string ("setsockopt: ") + strerror (error));
 		}
-
-		timeval timeout { 3, 0 };
-		// Kernel timeouts are a backstop only. The request path polls every
-		// wait against one absolute request deadline and uses nonblocking
-		// send/recv, so a peer trickling bytes cannot extend the exchange.
-		setsockopt (fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof (timeout));
-		setsockopt (fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof (timeout));
+#endif
+		// The descriptor never escapes this client. Keep it nonblocking
+		// even on platforms without MSG_DONTWAIT so poll deadlines hold.
 		m_Fd = fd;
 		return { };
 	}

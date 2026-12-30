@@ -50,11 +50,10 @@ namespace tui
 		 * Fixed key codes live outside the byte range because a printable
 		 * key is returned as the raw UTF-8 byte that the console appends to
 		 * its prompt buffer. The two value spaces must not collide, so a
-		 * backend must never remap ordinary input into this range. Ctrl-C
-		 * keeps the historical value 3 and is the only control byte the main
-		 * loop treats as a command; both backends synthesise it (ncurses
-		 * passes the byte, Win32 also maps VK_CANCEL) rather than expecting
-		 * the terminal to send a signal.
+		 * backend must never remap ordinary text into this range.
+		 * Control letters retain their byte values, including Ctrl-C.
+		 * Meta letters arrive as Escape followed by the character.
+		 * NUL (Ctrl-Space or Ctrl-@) has a separate mark event.
 		 */
 		constexpr int KEY_NONE = -1;
 		constexpr int KEY_CTRL_C = 3;
@@ -72,6 +71,10 @@ namespace tui
 		constexpr int KEY_DC = 0x10B;
 		constexpr int KEY_IC = 0x10C;
 		constexpr int KEY_BTAB = 0x10D;
+		constexpr int KEY_POINTER = 0x10E;
+		constexpr int KEY_MARK = 0x10F;
+		constexpr int KEY_PASTE = 0x110;
+		constexpr int KEY_PASTE_REJECTED = 0x111;
 		constexpr int KEY_F1 = 0x120;
 		constexpr int KEY_F2 = 0x121;
 		constexpr int KEY_F3 = 0x122;
@@ -84,6 +87,27 @@ namespace tui
 		constexpr int KEY_F10 = 0x129;
 		constexpr int KEY_F11 = 0x12A;
 		constexpr int KEY_F12 = 0x12B;
+
+		/// Bound native frame allocation to the largest drawable layout.
+		constexpr int MaxRows = 1024;
+		constexpr int MaxColumns = 4096;
+
+		enum class PointerAction
+		{
+			Select,
+			Activate,
+			ScrollUp,
+			ScrollDown
+		};
+
+		/// Zero-based cells relative to the visible window.
+		/// A negative coordinate marks the absence of an event.
+		struct PointerEvent
+		{
+			int row = -1;
+			int column = -1;
+			PointerAction action = PointerAction::Select;
+		};
 
 		constexpr int ATTR_NORMAL = 0;
 		constexpr int ATTR_BOLD = 1 << 0;
@@ -146,24 +170,47 @@ namespace tui
 		 * use none. Each decoded character is included or omitted whole.
 		 * A negative limit disables this per-call budget.
 		 *
-		 * Both backends apply the shared terminal::text::DisplayCodePoint
-		 * backstop: C0 controls (including tab), DEL, C1 controls and
-		 * directional/format controls become '?', and line separators
-		 * become a space before rendering, so a tab never advances to a
-		 * tab stop and widths match rendering. Callers still sanitize
-		 * untrusted input before rendering.
+		 * Both backends use terminal::text::DisplayUnit. Malformed
+		 * bytes, C0, DEL, C1 and directional controls become '?'.
+		 * Line separators become a space. Unattached marks cannot
+		 * modify adjacent fields. Callers still sanitize untrusted
+		 * input before rendering.
 		 */
 		void Put (std::string_view text, int limit = -1);
 		void ClearToEol ();
 		void SetAttribute (int attributes);
+		/// A failed frame cannot serve as a confirmation preview.
+		/// An unrecoverable device error unwinds the console session.
 		void Refresh ();
 		void ShowCursor (bool visible);
 
 		/*
-		 * Wait for one key or resize event.  A negative timeout waits
-		 * forever, zero polls once.  Returns KEY_NONE on timeout.
+		 * Wait for one input or resize event. A negative timeout waits
+		 * forever, zero polls once. Returns KEY_NONE on timeout.
+		 * Consume the pointer or paste payload before the next read.
+		 * A terminal without paste delimiters sends ordinary keys.
+		 * KEY_PASTE_REJECTED also invalidates a field after a lost
+		 * input event, including a key discarded during a resize.
 		 */
 		int ReadKey (int timeoutMilliseconds);
+
+		/// True only for the second half of an Escape-prefixed key.
+		/// Ignore it if the recipient of Escape no longer expects Meta.
+		bool IsMetaContinuation ();
+
+		/// Opt into pointer events after Init. Returns false if the
+		/// backend cannot change modes. Shutdown restores the console.
+		bool EnableMouse (bool enabled);
+
+		/// The most recent KEY_POINTER, valid until the next read.
+		PointerEvent LastPointer ();
+
+		/// Borrow one KEY_PASTE payload, valid until the next ReadKey
+		/// or Shutdown. A second call returns an empty view. Windows
+		/// delivers coalesced printable keys through the same gate.
+		/// Insert as a unit only in a compatible text field. A rejected
+		/// paste never supplies a prefix, a shortcut or an Enter key.
+		std::string_view TakePaste ();
 
 		bool HasColors ();
 		bool StartColor ();

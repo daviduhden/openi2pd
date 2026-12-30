@@ -70,7 +70,29 @@ namespace tui
 		LogWarning,
 		LogError,
 		LogCritical,
-		Count
+		Count,
+		// Shared roles have one palette entry regardless of the panel.
+		Background = LogInfo,
+		Surface = StatusBar,
+		Elevated = HeaderBar,
+		Border = PanelBorder,
+		Accent = Primary,
+		Text = LogInfo,
+		SecondaryText = Muted,
+		Focus = SelectedTab,
+		Selection = SelectedRow,
+		Information = Secondary,
+		Upload = TorrentUpload,
+		Download = TorrentDownload,
+		Connecting = Warning,
+		Connected = Success,
+		Disconnected = Error,
+		Degraded = Warning,
+		Synchronizing = Primary,
+		NormalMode = Secondary,
+		InsertMode = Success,
+		VisualMode = SelectedTab,
+		CommandMode = Warning
 	};
 
 	namespace theme_detail
@@ -458,7 +480,7 @@ namespace tui
 		 *       the dark palette and explicit background colours.
 		 * @return True when at least one colour pair was installed.
 		 */
-		bool Init ()
+		bool Init (std::string_view preference = "auto")
 		{
 			m_RolePair.fill (0);
 			m_Colors = 0;
@@ -469,8 +491,15 @@ namespace tui
 			const auto background = theme_detail::ParseColorFgbgBackground (colorfgbg);
 			m_BackgroundKnown = background.has_value ();
 			m_LightBackground = background && theme_detail::IsLightBackground (*background);
+			m_Contrast = preference == "contrast";
+			if (preference == "light" || preference == "dark")
+			{
+				m_LightBackground = preference == "light";
+				m_BackgroundKnown = false;
+			}
 			m_Mode = Mode::Monochrome;
 
+			if (preference == "mono" || !theme_detail::EnvironmentValue ("NO_COLOR").empty ()) return false;
 			if (!terminal::HasColors ()) return false;
 			if (!terminal::StartColor ()) return false;
 
@@ -479,10 +508,11 @@ namespace tui
 			// Default colours are safe only when the terminal background is
 			// known. Otherwise use explicit pairs so dark text is never drawn
 			// on a light background (or vice versa).
-			m_DefaultColors = terminal::UseDefaultColors () && m_BackgroundKnown;
+			m_DefaultColors = terminal::UseDefaultColors () && (m_BackgroundKnown || preference == "terminal");
 			if (m_Colors < 8) return false;
 
 			m_Mode = SelectMode ();
+			if (preference == "terminal" && m_DefaultColors) m_Mode = Mode::Ansi8;
 			for (;;)
 			{
 				const std::size_t configured = InitPairs ();
@@ -504,6 +534,11 @@ namespace tui
 		{
 			const std::size_t index = static_cast<std::size_t> (role);
 			if (index >= RoleCount) return terminal::ATTR_NORMAL;
+			if (m_Contrast)
+			{
+				const auto attr = theme_detail::MonoAttributes (role) & ~terminal::ATTR_DIM;
+				return attr | terminal::ATTR_BOLD | terminal::ColorPair (m_RolePair[index]);
+			}
 			if (m_Mode == Mode::Monochrome || m_RolePair[index] == 0) return theme_detail::MonoAttributes (role);
 			return terminal::ColorPair (m_RolePair[index]) | theme_detail::Emphasis (role);
 		}
@@ -589,6 +624,13 @@ namespace tui
 
 		bool ResolveColors (ThemeRole role, int & foreground, int & background) const
 		{
+			if (m_Contrast)
+			{
+				foreground = m_Mode == Mode::TrueColor ? 0xFFFFFF : m_Mode == Mode::Palette256 ? 231 : 7;
+				background = 0;
+				if (m_LightBackground) std::swap (foreground, background);
+				return true;
+			}
 			if (m_Mode == Mode::TrueColor)
 			{
 				const auto spec = theme_detail::SpecFor (role, m_LightBackground);
@@ -636,7 +678,7 @@ namespace tui
 			for (std::size_t index = 0; index < RoleCount; ++index)
 			{
 				const auto role = static_cast<ThemeRole> (index);
-				if (role == ThemeRole::LogInfo) continue;
+				if (role == ThemeRole::LogInfo && m_DefaultColors && !m_Contrast) continue;
 				if (pair >= m_PairCount || pair > 63) break;
 
 				int foreground = -1;
@@ -663,6 +705,7 @@ namespace tui
 		bool m_DefaultColors = false;
 		bool m_BackgroundKnown = false;
 		bool m_LightBackground = false;
+		bool m_Contrast = false;
 		std::array<short, RoleCount> m_RolePair { };
 	};
 }

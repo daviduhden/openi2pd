@@ -4,10 +4,8 @@
  *
  * openi2pd: TerminalText.
  *
- * Portable UTF-8 unit decoding, encoding, column measurement and
- * column-budget fitting shared by the Windows console backend and its
- * compile-free regression. It carries no platform API, so the column
- * contract documented in Terminal.h can be tested on any host.
+ * UTF-8 decoding, encoding and column measurement shared by the
+ * editor, the renderer and both terminal backends.
  *
  */
 
@@ -16,8 +14,13 @@
 
 #include <cstddef>
 #include <cstdint>
+#ifndef _WIN32
+#include <cstdlib>
+#include <cwchar>
+#endif
 #include <string>
 #include <string_view>
+#include "../libi2pd/TextScalar.h"
 
 namespace i2p
 {
@@ -46,10 +49,9 @@ namespace tui
 		 * Terminal-column policy for UTF-8 text.
 		 *
 		 * Terminal.h defines `Put(text, limit)` as a column budget and
-		 * requires a sequence never to be split. The ncurses backend
-		 * measures that with the locale (mbrtowc/wcwidth); the Windows
-		 * backend decodes UTF-8 itself, so the policy it applies lives
-		 * here and can be verified without a console.
+		 * requires a sequence never to be split. Decode is independent
+		 * of the process locale. DisplayUnit measures the sanitized
+		 * scalar with the backend's column policy.
 		 *
 		 * The decoder is deliberately strict: an overlong form, an
 		 * encoded UTF-16 surrogate, a code point above U+10FFFF, a bad
@@ -63,26 +65,30 @@ namespace tui
 		 */
 		namespace text
 		{
-			/// Unicode replacement character, emitted for malformed input.
+			/// Scrub a borrowed text buffer on every exit. Reserve
+			/// its final size before copying any private text.
+			template <typename Char>
+			class EraseOnExit
+			{
+			public:
+				explicit EraseOnExit (std::basic_string<Char> & value) noexcept : m_Value (value) { }
+				EraseOnExit (const EraseOnExit &) = delete;
+				EraseOnExit & operator= (const EraseOnExit &) = delete;
+				~EraseOnExit ()
+				{
+					volatile Char * bytes = m_Value.data ();
+					for (std::size_t i = 0; i < m_Value.size (); ++i) bytes[i] = 0;
+				}
+
+			private:
+				std::basic_string<Char> & m_Value;
+			};
+
+			/// Decode returns this scalar for each malformed byte.
 			inline constexpr std::uint32_t REPLACEMENT_CHARACTER = 0xFFFD;
 
-			/// Unicode line and paragraph separators are layout controls,
-			/// not visible comment or label text.
-			inline constexpr bool IsLineSeparator (std::uint32_t codePoint)
-			{
-				return codePoint == 0x2028 || codePoint == 0x2029;
-			}
-
-			/// Invisible directional and format controls that can reorder
-			/// or hide neighbouring cells. They are stripped from display
-			/// text rather than rendered.
-			inline constexpr bool IsDirectionalOrFormatControl (std::uint32_t codePoint)
-			{
-				return codePoint == 0x061C || codePoint == 0x180E || (codePoint >= 0x200B && codePoint <= 0x200F)
-					|| (codePoint >= 0x202A && codePoint <= 0x202E) || (codePoint >= 0x2060 && codePoint <= 0x2064)
-					|| (codePoint >= 0x2066 && codePoint <= 0x206F) || codePoint == 0xFEFF
-					|| (codePoint >= 0xFFF9 && codePoint <= 0xFFFB);
-			}
+			using i2p::utf8::IsLineSeparator;
+			using i2p::utf8::IsDirectionalOrFormatControl;
 
 			/// Terminal-cell backstop for a decoded code point. C0, DEL and
 			/// C1 controls become a visible replacement, line separators
@@ -120,9 +126,11 @@ namespace tui
 			 */
 			inline int Width (std::uint32_t codePoint)
 			{
-				if ((codePoint >= 0x0300 && codePoint <= 0x036F) || (codePoint >= 0x1AB0 && codePoint <= 0x1AFF)
+				if ((codePoint >= 0x0300 && codePoint <= 0x036F) || (codePoint >= 0x0483 && codePoint <= 0x0489)
+					|| (codePoint >= 0x1AB0 && codePoint <= 0x1AFF)
 					|| (codePoint >= 0x1DC0 && codePoint <= 0x1DFF) || (codePoint >= 0x20D0 && codePoint <= 0x20FF)
-					|| (codePoint >= 0xFE00 && codePoint <= 0xFE0F) || (codePoint >= 0xFE20 && codePoint <= 0xFE2F))
+					|| codePoint == 0x3099 || codePoint == 0x309A || (codePoint >= 0xFE00 && codePoint <= 0xFE0F)
+					|| (codePoint >= 0xFE20 && codePoint <= 0xFE2F) || (codePoint >= 0xE0100 && codePoint <= 0xE01EF))
 					return 0;
 				if ((codePoint >= 0x1100 && codePoint <= 0x115F) || codePoint == 0x2329 || codePoint == 0x232A
 					|| (codePoint >= 0x2E80 && codePoint <= 0xA4CF && codePoint != 0x303F)
@@ -191,7 +199,7 @@ namespace tui
 				else
 					return unit; // C0/C1, F5..FF or a stray continuation
 
-				if (offset + needed >= text.size ()) return unit;
+				if (needed >= text.size () - offset) return unit;
 				for (std::size_t index = 1; index <= needed; ++index)
 				{
 					const auto next = static_cast<unsigned char> (text[offset + index]);
@@ -210,6 +218,49 @@ namespace tui
 				return unit;
 			}
 
+#ifndef _WIN32
+			/// Check LC_CTYPE before starting ncurses. A multibyte
+			/// legacy encoding cannot safely consume a UTF-8 frame.
+			inline bool HasUtf8Locale ()
+			{
+				std::mbstate_t state { };
+				wchar_t character = 0;
+				return std::mbrtowc (&character, "\xE4\xB8\xAD", 3, &state) == 3 && character == 0x4E2D;
+			}
+#endif
+
+			/// Return the scalar to paint, its original byte length and
+			/// its width. Use the same result for layout and output.
+			/// POSIX sessions require a UTF-8 locale. A memory sink in
+			/// the initial C locale uses the portable width table.
+			inline Unit DisplayUnit (Unit unit)
+			{
+				if (unit.length == 1 && unit.codePoint == REPLACEMENT_CHARACTER) unit.codePoint = '?';
+				unit.codePoint = DisplayCodePoint (unit.codePoint);
+				if (unit.codePoint < 0x80)
+					unit.width = 1;
+#ifndef _WIN32
+				else if (MB_CUR_MAX > 1)
+				{
+					const int width = ::wcwidth (static_cast<wchar_t> (unit.codePoint));
+					if (width < 0)
+					{
+						unit.codePoint = '?';
+						unit.width = 1;
+					}
+					else
+						unit.width = width;
+				}
+#endif
+				return unit;
+			}
+
+			/// Decode one scalar at a byte boundary before measuring it.
+			inline Unit DisplayUnit (std::string_view text, std::size_t offset)
+			{
+				return DisplayUnit (Decode (text, offset));
+			}
+
 			/*
 			 * Encode one code point as UTF-8.
 			 *
@@ -217,14 +268,13 @@ namespace tui
 			 * it becomes U+FFFD so the result is always well-formed UTF-8
 			 * and never contains a five-byte form.
 			 *
+			 * @param result Destination for the 1 to 4 UTF-8 bytes.
 			 * @param codePoint code point to encode.
-			 * @return 1 to 4 UTF-8 bytes.
 			 */
-			inline std::string Encode (std::uint32_t codePoint)
+			inline void AppendEncoded (std::string & result, std::uint32_t codePoint)
 			{
 				if (codePoint > 0x10FFFF || (codePoint >= 0xD800 && codePoint <= 0xDFFF))
 					codePoint = REPLACEMENT_CHARACTER;
-				std::string result;
 				if (codePoint < 0x80)
 					result.push_back (static_cast<char> (codePoint));
 				else if (codePoint < 0x800)
@@ -245,7 +295,32 @@ namespace tui
 					result.push_back (static_cast<char> (0x80 | ((codePoint >> 6) & 0x3F)));
 					result.push_back (static_cast<char> (0x80 | (codePoint & 0x3F)));
 				}
+			}
+
+			/// Encode a display scalar. Private input uses AppendEncoded
+			/// to write directly into the caller's guarded scratch buffer.
+			inline std::string Encode (std::uint32_t codePoint)
+			{
+				std::string result;
+				AppendEncoded (result, codePoint);
 				return result;
+			}
+
+			/// Before the terminal opens, stderr can still be a VT stream.
+			/// Limit bytes, including combining marks, at scalar boundaries.
+			inline std::string DiagnosticLine (std::string_view input)
+			{
+				constexpr std::size_t limit = 512;
+				std::string line;
+				for (std::size_t offset = 0; offset < input.size ();)
+				{
+					const auto unit = DisplayUnit (input, offset);
+					const auto bytes = Encode (unit.codePoint);
+					if (bytes.size () > limit - line.size ()) break;
+					line.append (bytes);
+					offset += unit.length;
+				}
+				return line;
 			}
 
 			/*
@@ -261,6 +336,20 @@ namespace tui
 				{
 					const auto unit = Decode (text, offset);
 					if (unit.length == 1 && static_cast<unsigned char> (text[offset]) >= 0x80) return false;
+					offset += unit.length;
+				}
+				return true;
+			}
+
+			/// Prompts accept complete, single-line UTF-8 that the
+			/// renderer can show without replacing any scalar.
+			/// Check the destination's byte budget separately.
+			inline bool IsPromptText (std::string_view value)
+			{
+				for (std::size_t offset = 0; offset < value.size ();)
+				{
+					const auto unit = Decode (value, offset);
+					if (DisplayUnit (unit).codePoint != unit.codePoint) return false;
 					offset += unit.length;
 				}
 				return true;
@@ -350,14 +439,14 @@ namespace tui
 			 */
 			inline std::size_t FitLength (std::string_view text, int limit)
 			{
+				if (limit < 0) return text.size ();
 				if (limit == 0) return 0;
-				int columns = 0;
 				std::size_t offset = 0;
 				while (offset < text.size ())
 				{
-					const Unit unit = Decode (text, offset);
-					if (limit >= 0 && columns + unit.width > limit) break;
-					columns += unit.width;
+					const Unit unit = DisplayUnit (text, offset);
+					if (unit.width > limit) break;
+					limit -= unit.width;
 					offset += unit.length;
 				}
 				return offset;

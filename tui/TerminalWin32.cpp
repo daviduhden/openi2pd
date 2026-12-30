@@ -7,9 +7,9 @@
  * Implements the terminal boundary on the Win32 console using
  * virtual-terminal output and the alternate screen. It enables VT
  * processing, disables line and echo input, diffs a cell buffer into
- * UTF-8 updates, and translates console key events, including surrogate
- * pairs and Ctrl letters, into shared key codes. An attached console is
- * required; redirected input or output fails instead of allocating one.
+ * UTF-8 updates, and translates native and VT input records, including
+ * surrogate pairs, control chords and optional pointer events.
+ * An attached console is required. Redirection fails at startup.
  *
  */
 
@@ -29,12 +29,15 @@
 #endif
 
 #include "Terminal.h"
+#include "TerminalInput.h"
 #include "TerminalText.h"
 
 #include <algorithm>
 #include <array>
+#include <climits>
+#include <cstddef>
 #include <cstdint>
-#include <deque>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -81,10 +84,18 @@ namespace tui
 			bool g_InputModeSaved = false;
 			bool g_Initialized = false;
 			bool g_AltScreen = false;
+			bool g_VirtualInput = false;
+			bool g_MouseAttempted = false;
+			bool g_Redraw = false;
+			CONSOLE_CURSOR_INFO g_SavedCursor { };
+			bool g_CursorSaved = false;
+			input::Decoder g_Decoder;
 			const char * g_Error = nullptr;
 
 			int g_Height = 0;
 			int g_Width = 0;
+			int g_Top = 0;
+			int g_Left = 0;
 			std::vector<Cell> g_Front;
 			std::vector<Cell> g_Back;
 
@@ -102,8 +113,11 @@ namespace tui
 			int g_ColorPairCount = MAX_PAIR + 1;
 			std::array<PairSpec, MAX_PAIR + 1> g_Pairs { };
 
-			std::deque<int> g_PendingKeys;
-			wchar_t g_HighSurrogate = 0;
+			// A native record produces at most three UTF-8 tail bytes.
+			// Drain these before accepting another record.
+			std::array<int, 3> g_PendingKeys { };
+			std::size_t g_PendingCount = 0;
+			input::Utf16 g_Utf16;
 
 			Cell BlankCell ()
 			{
@@ -113,43 +127,94 @@ namespace tui
 				return cell;
 			}
 
-			bool WriteUtf8 (std::string_view text)
+			// Restoring the terminal must work during allocation failure.
+			bool WriteMode (std::wstring_view sequence) noexcept
 			{
-				if (!g_Output || g_Output == INVALID_HANDLE_VALUE || text.empty ()) return true;
-				const int length
-					= MultiByteToWideChar (CP_UTF8, 0, text.data (), static_cast<int> (text.size ()), nullptr, 0);
-				if (length <= 0) return false;
+				while (!sequence.empty ())
+				{
+					DWORD written = 0;
+					if (!WriteConsoleW (g_Output, sequence.data (), static_cast<DWORD> (sequence.size ()), &written,
+							nullptr)
+						|| !written)
+						return false;
+					sequence.remove_prefix (written);
+				}
+				return true;
+			}
+
+			enum class WriteResult { Complete, Interrupted, Failed };
+
+			WriteResult WriteUtf8 (std::string_view text)
+			{
+				if (text.empty ()) return WriteResult::Complete;
+				if (!g_Output || g_Output == INVALID_HANDLE_VALUE || text.size () > static_cast<std::size_t> (INT_MAX))
+					return WriteResult::Failed;
+				const auto bytes = static_cast<int> (text.size ());
+				const int length = MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, text.data (), bytes, nullptr, 0);
+				if (length <= 0) return WriteResult::Failed;
 				std::wstring wide (static_cast<std::size_t> (length), L'\0');
-				if (!MultiByteToWideChar (
-						CP_UTF8, 0, text.data (), static_cast<int> (text.size ()), wide.data (), length))
-					return false;
+				terminal::text::EraseOnExit eraseWide (wide);
+				if (MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, text.data (), bytes, wide.data (), length) != length)
+					return WriteResult::Failed;
+				auto high = [] (wchar_t unit) { return unit >= 0xD800 && unit <= 0xDBFF; };
 				std::size_t offset = 0;
 				while (offset < wide.size ())
 				{
-					const DWORD chunk = static_cast<DWORD> (std::min<std::size_t> (wide.size () - offset, 32768));
+					DWORD chunk = static_cast<DWORD> (std::min<std::size_t> (wide.size () - offset, 32768));
+					if (high (wide[offset + chunk - 1])) --chunk;
+					if (!chunk) return WriteResult::Failed;
 					DWORD written = 0;
-					if (!WriteConsoleW (g_Output, wide.data () + offset, chunk, &written, nullptr) || written == 0)
-						return false;
+					if (!WriteConsoleW (g_Output, wide.data () + offset, chunk, &written, nullptr))
+						return GetLastError () == ERROR_OPERATION_ABORTED ? WriteResult::Interrupted : WriteResult::Failed;
+					if (!written || written > chunk || high (wide[offset + written - 1])) return WriteResult::Failed;
 					offset += written;
 				}
-				return true;
+				return WriteResult::Complete;
+			}
+
+			bool SameWindow (const SMALL_RECT & window)
+			{
+				return g_Height > 0 && g_Width > 0 && window.Top == g_Top && window.Left == g_Left
+					&& std::min (window.Bottom - g_Top + 1, MaxRows) == g_Height
+					&& std::min (window.Right - g_Left + 1, MaxColumns) == g_Width;
+			}
+
+			// A window can scroll inside the buffer without a size
+			// notification. Never dispatch against a different viewport.
+			int Deliver (int key)
+			{
+				if (key == KEY_RESIZE) return key;
+				CONSOLE_SCREEN_BUFFER_INFO info { };
+				if (!GetConsoleScreenBufferInfo (g_Output, &info))
+				{
+					if (GetLastError () == ERROR_OPERATION_ABORTED) return g_Decoder.DiscardForResize (key);
+					throw std::runtime_error ("Terminal geometry unavailable");
+				}
+				return SameWindow (info.srWindow) ? key : g_Decoder.DiscardForResize (key);
 			}
 
 			bool UpdateSize ()
 			{
 				CONSOLE_SCREEN_BUFFER_INFO info { };
 				if (!GetConsoleScreenBufferInfo (g_Output, &info)) return false;
-				int width = info.srWindow.Right - info.srWindow.Left + 1;
-				int height = info.srWindow.Bottom - info.srWindow.Top + 1;
-				if (width < 1) width = 1;
-				if (height < 1) height = 1;
-				if (width == g_Width && height == g_Height) return true;
+				if (SameWindow (info.srWindow)) return true;
+				// Console windows use signed shorts. Never allocate a
+				// pair of native grids for rows the layout cannot draw.
+				const int width = std::min (info.srWindow.Right - info.srWindow.Left + 1, MaxColumns);
+				const int height = std::min (info.srWindow.Bottom - info.srWindow.Top + 1, MaxRows);
+				if (width < 1 || height < 1) return false;
+				if (width == g_Width && height == g_Height) g_Redraw = true;
 				g_Width = width;
 				g_Height = height;
+				g_Top = info.srWindow.Top;
+				g_Left = info.srWindow.Left;
 				try
 				{
-					g_Front.assign (static_cast<std::size_t> (width) * height, BlankCell ());
-					g_Back = g_Front;
+					// Empty front cells differ from real spaces. A resize
+					// must erase stale text even on newly blank rows.
+					const auto cells = static_cast<std::size_t> (width) * height;
+					g_Front.assign (cells, Cell { });
+					g_Back.assign (cells, BlankCell ());
 				}
 				catch (...)
 				{
@@ -178,12 +243,31 @@ namespace tui
 				// the alternate-screen exit is emitted only when this run
 				// actually entered it.
 				if (g_AltScreen)
-					WriteUtf8 ("\x1b[0m\x1b[?25h\x1b[?7h\x1b[?1049l");
-				else if (g_OutputModeSaved)
-					WriteUtf8 ("\x1b[0m\x1b[?25h\x1b[?7h");
+				{
+					if (g_MouseAttempted) WriteMode (L"\x1b[?1000l\x1b[?1006l");
+					if (g_VirtualInput) WriteMode (L"\x1b[?2004l");
+					WriteMode (L"\x1b[0m\x1b[?25h\x1b[?7h\x1b[?1049l");
+				}
 				g_AltScreen = false;
+				g_VirtualInput = false;
+				g_MouseAttempted = false;
+				g_Redraw = false;
+				g_Decoder.Reset ();
+				g_PendingKeys.fill (0);
+				g_PendingCount = 0;
+				g_Utf16 = { };
+				if (g_CursorSaved)
+				{
+					SetConsoleCursorInfo (g_Output, &g_SavedCursor);
+					g_CursorSaved = false;
+				}
 				if (g_InputModeSaved && g_Input != INVALID_HANDLE_VALUE)
 				{
+					// Quick Edit and Insert mode changes require the
+					// extended flag. Restore those bits before restoring
+					// a caller's mode word that omits the flag.
+					if (!(g_SavedInputMode & ENABLE_EXTENDED_FLAGS))
+						SetConsoleMode (g_Input, g_SavedInputMode | ENABLE_EXTENDED_FLAGS);
 					SetConsoleMode (g_Input, g_SavedInputMode);
 					g_InputModeSaved = false;
 				}
@@ -204,16 +288,18 @@ namespace tui
 				return "\x1b[" + std::to_string (row + 1) + ";" + std::to_string (column + 1) + "H";
 			}
 
-			bool IsBlankTail (int row, int column)
+			int BlankTailStart (int row)
 			{
 				const int rowOffset = row * g_Width;
-				for (int current = column; current < g_Width; ++current)
+				int column = g_Width;
+				while (column > 0)
 				{
-					const Cell & cell = g_Back[rowOffset + current];
+					const Cell & cell = g_Back[rowOffset + column - 1];
 					if (cell.continuation || cell.width != 1 || cell.attributes != ATTR_NORMAL || cell.text != " ")
-						return false;
+						break;
+					--column;
 				}
-				return true;
+				return column;
 			}
 
 			void AppendColor (std::string & sequence, int index, bool foreground)
@@ -258,23 +344,46 @@ namespace tui
 				return sequence;
 			}
 
-			// Decoding, encoding, column width and the column-budget walk
-			// live in TerminalText.h so the Windows backend and the
-			// compile-free regression apply exactly one policy. Terminal.h
-			// defines Put()'s limit as a column budget, and these helpers
-			// reject malformed UTF-8 as one replacement unit instead of
-			// handing an unrepresentable code point to the VT stream.
-			using text::Decode;
-			using text::DisplayCodePoint;
 			using text::Encode;
-			using text::Unit;
+
+			void QueueTail (int key)
+			{
+				if (g_PendingCount >= g_PendingKeys.size ()) throw std::runtime_error ("Invalid terminal key");
+				g_PendingKeys[g_PendingCount++] = key;
+			}
 
 			int QueueUtf8 (std::uint32_t codePoint)
 			{
-				const std::string encoded = Encode (codePoint);
-				for (std::size_t i = 1; i < encoded.size (); ++i)
-					g_PendingKeys.push_back (static_cast<unsigned char> (encoded[i]));
+				std::string encoded;
+				encoded.reserve (4);
+				text::EraseOnExit eraseEncoded (encoded);
+				text::AppendEncoded (encoded, codePoint);
+				for (std::size_t i = encoded.size (); i > 1; --i)
+					QueueTail (static_cast<unsigned char> (encoded[i - 1]));
 				return static_cast<unsigned char> (encoded[0]);
+			}
+
+			int TranslateMouse (const MOUSE_EVENT_RECORD & event)
+			{
+				if (!g_Decoder.MouseEnabled ()
+					|| (event.dwControlKeyState
+						& (SHIFT_PRESSED | LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED | LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED)))
+					return KEY_NONE;
+				PointerAction action;
+				if (event.dwEventFlags == MOUSE_WHEELED)
+				{
+					const auto delta = static_cast<SHORT> (HIWORD (event.dwButtonState));
+					if (!delta || LOWORD (event.dwButtonState)) return KEY_NONE;
+					action = delta > 0 ? PointerAction::ScrollUp : PointerAction::ScrollDown;
+				}
+				else if ((event.dwEventFlags == 0 || event.dwEventFlags == DOUBLE_CLICK)
+					&& event.dwButtonState == FROM_LEFT_1ST_BUTTON_PRESSED)
+					action = event.dwEventFlags == DOUBLE_CLICK ? PointerAction::Activate : PointerAction::Select;
+				else
+					return KEY_NONE;
+
+				return g_Decoder.Pointer (
+					{ event.dwMousePosition.Y, event.dwMousePosition.X, action }, g_Height, g_Width, g_Top, g_Left);
 			}
 
 			int TranslateKey (const KEY_EVENT_RECORD & key)
@@ -292,14 +401,34 @@ namespace tui
 				const bool alt = (state & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED)) != 0;
 				const WORD virtualKey = key.wVirtualKeyCode;
 				const wchar_t character = key.uChar.UnicodeChar;
-				const bool lowSurrogate = character >= 0xDC00 && character <= 0xDFFF;
+				const auto scalar = g_Utf16.Feed (static_cast<std::uint16_t> (character), key.wRepeatCount);
+				if (scalar == input::Utf16::Pending) return KEY_NONE;
+				if (scalar == input::Utf16::Invalid)
+				{
+					// Keep a possible frame delimiter, but never let
+					// an interrupting key submit the remaining prefix.
+					if (character == 27 || virtualKey == VK_ESCAPE) g_Decoder.InterruptedEscape ();
+					return KEY_PASTE_REJECTED;
+				}
+				if (scalar > 0xFFFF) return QueueUtf8 (scalar);
 
-				// "Cleared by any other key" is a property of the event, not
-				// of the branches below: an arrow, function or control key
-				// returns from the switch before the character is examined,
-				// so the clear has to happen here or the pending half would
-				// survive until an unrelated orphaned low surrogate arrives.
-				if (!lowSurrogate) g_HighSurrogate = 0;
+				// Treat text as a single bounded insertion. A held key
+				// cannot repeat a submission or advance a review page.
+				// Reject ambiguous edits before the field can submit.
+				if (key.wRepeatCount > 1)
+				{
+					if (!character && (virtualKey == VK_SHIFT || virtualKey == VK_CONTROL || virtualKey == VK_MENU))
+						return KEY_NONE;
+					if (virtualKey == VK_CANCEL || character == KEY_CTRL_C) return KEY_CTRL_C;
+					if (virtualKey == VK_ESCAPE || character == 27) return 27;
+					if (virtualKey == VK_UP || virtualKey == VK_DOWN || virtualKey == VK_LEFT || virtualKey == VK_RIGHT)
+						return virtualKey == VK_UP ? KEY_UP : virtualKey == VK_DOWN ? KEY_DOWN
+							: virtualKey == VK_LEFT ? KEY_LEFT : KEY_RIGHT;
+					if (control != alt || virtualKey == VK_DELETE || virtualKey == VK_INSERT
+						|| virtualKey == VK_RETURN || virtualKey == VK_BACK || virtualKey == VK_TAB)
+						return KEY_PASTE_REJECTED;
+					return g_Decoder.RepeatText (scalar, key.wRepeatCount);
+				}
 
 				switch (virtualKey)
 				{
@@ -337,22 +466,17 @@ namespace tui
 				// therefore 3 and is handled by the shared main loop.
 				if (control && !alt && virtualKey >= 'A' && virtualKey <= 'Z')
 					return static_cast<int> (virtualKey - 'A' + 1);
+				if (control && !alt && (virtualKey == VK_SPACE || (!character && virtualKey == '2')))
+					return KEY_MARK;
+				if (const int meta = input::MetaLetter (virtualKey, character, alt, control, shift); meta != KEY_NONE)
+				{
+					QueueTail (meta);
+					return 27;
+				}
 
-				if (character >= 0xD800 && character <= 0xDBFF)
-				{
-					g_HighSurrogate = character;
-					return KEY_NONE;
-				}
-				if (lowSurrogate)
-				{
-					if (!g_HighSurrogate) return KEY_NONE;
-					const std::uint32_t codePoint = 0x10000
-						+ ((static_cast<std::uint32_t> (g_HighSurrogate) - 0xD800) << 10)
-						+ (static_cast<std::uint32_t> (character) - 0xDC00);
-					g_HighSurrogate = 0;
-					return QueueUtf8 (codePoint);
-				}
-				if (character == 0) return KEY_NONE;
+				// VT text records carry no native key code. A zero
+				// byte here is data, unlike a bare modifier key.
+				if (character == 0) return g_VirtualInput && !virtualKey ? KEY_MARK : KEY_NONE;
 				if (character < 0x80) return static_cast<int> (character);
 				return QueueUtf8 (static_cast<std::uint32_t> (character));
 			}
@@ -382,6 +506,7 @@ namespace tui
 				return false;
 			}
 			g_OutputModeSaved = true;
+			g_CursorSaved = GetConsoleCursorInfo (g_Output, &g_SavedCursor) != FALSE;
 			if (!GetConsoleMode (g_Input, &g_SavedInputMode))
 			{
 				g_Error = "standard input is redirected; a console is required";
@@ -401,9 +526,17 @@ namespace tui
 			}
 
 			DWORD inputMode = g_SavedInputMode;
-			inputMode &= ~(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT | ENABLE_QUICK_EDIT_MODE);
+			inputMode &= ~(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT | ENABLE_QUICK_EDIT_MODE
+				| ENABLE_MOUSE_INPUT);
 			inputMode |= ENABLE_EXTENDED_FLAGS | ENABLE_WINDOW_INPUT;
-			if (!SetConsoleMode (g_Input, inputMode))
+			// VT-enabled consoles expose the paste delimiters as key
+			// records. Keep ReadConsoleInputW for resize and native
+			// records on both paths. Older hosts retain native keys.
+#ifdef ENABLE_VIRTUAL_TERMINAL_INPUT
+			inputMode &= ~ENABLE_VIRTUAL_TERMINAL_INPUT;
+			g_VirtualInput = SetConsoleMode (g_Input, inputMode | ENABLE_VIRTUAL_TERMINAL_INPUT) != FALSE;
+#endif
+			if (!g_VirtualInput && !SetConsoleMode (g_Input, inputMode))
 			{
 				g_Error = "unable to configure console input";
 				RestoreConsole ();
@@ -429,12 +562,13 @@ namespace tui
 			g_PhysicalColumn = -1;
 			g_CursorVisible = false;
 			g_CursorVisibilityEmitted = false;
-			g_PendingKeys.clear ();
-			g_HighSurrogate = 0;
+			g_PendingKeys.fill (0);
+			g_PendingCount = 0;
+			g_Utf16 = { };
 
 			g_AltScreen = true;
-			static constexpr std::string_view enterSequence = "\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[2J\x1b[H";
-			if (!WriteUtf8 (enterSequence))
+			if (!WriteMode (L"\x1b[?1049h\x1b[?7l\x1b[?25l\x1b[2J\x1b[H")
+				|| (g_VirtualInput && !WriteMode (L"\x1b[?2004h")))
 			{
 				g_Error = "unable to write to the console";
 				RestoreConsole ();
@@ -460,13 +594,8 @@ namespace tui
 		{
 			height = 0;
 			width = 0;
-			if (!g_Initialized) return;
-			if (!UpdateSize ())
-			{
-				height = g_Height;
-				width = g_Width;
-				return;
-			}
+			// A failed query cannot authorize a prompt on old geometry.
+			if (!g_Initialized || !UpdateSize ()) return;
 			height = g_Height;
 			width = g_Width;
 		}
@@ -488,58 +617,27 @@ namespace tui
 
 		void Put (std::string_view text, int limit)
 		{
-			// Cell model: a one-column glyph occupies one cell, a double-width
-			// glyph occupies a lead cell plus a continuation cell that records
-			// the occupied second column, and a zero-width combining mark is
-			// appended to the preceding cell's text. Control bytes are replaced
-			// before anything reaches the VT stream: SanitizeText is the primary
-			// filter, this is the backstop that stops router data from injecting
-			// an escape sequence.
-			//
-			// `limit` budgets terminal columns, not bytes (Terminal.h):
-			// counting the UTF-8 byte length here charged a Russian or Spanish
-			// label twice its width and a CJK glyph three columns for two, so
-			// every translated header, footer and label column was truncated
-			// early while the ncurses backend rendered it in full. `columns`
-			// tracks the spent budget and a glyph that would exceed it is
-			// dropped whole instead of being split.
-			//
-			// Writing past the last column wraps to the next row, and a wide
-			// glyph that would straddle the right edge wraps as a whole; text
-			// that runs past the last row is dropped, not scrolled.
+			// A wide glyph occupies a lead and a continuation cell.
+			// Marks belong only to a base written in this call, even
+			// when that base exactly fills the column budget.
 			if (!g_Initialized || text.empty () || limit == 0 || g_Width <= 0 || g_Height <= 0) return;
-			int columns = 0;
+			Cell * base = nullptr;
 			std::size_t offset = 0;
 			while (offset < text.size ())
 			{
-				// Keep combining marks with a base that exactly fits the limit.
-				const Unit unit = Decode (text, offset);
-				if (limit >= 0 && columns + unit.width > limit) break;
+				const auto unit = terminal::text::DisplayUnit (text, offset);
+				if (limit >= 0 && unit.width > limit) break;
+				if (limit >= 0) limit -= unit.width;
 				offset += unit.length;
-				columns += unit.width;
-
-				std::uint32_t codePoint = unit.codePoint;
-
-				// Never pass control, separator or format bytes from router
-				// data into the VT stream. SanitizeText() already does this
-				// upstream; this is the terminal-level backstop against
-				// escape injection and cell reordering.
-				codePoint = DisplayCodePoint (codePoint);
 
 				const int width = unit.width;
-				const std::string encoded = Encode (codePoint);
 				if (width == 0)
 				{
-					if (g_CursorColumn <= 0 || g_CursorRow >= g_Height) continue;
-					int previous = g_CursorColumn - 1;
-					const int rowOffset = g_CursorRow * g_Width;
-					while (previous >= 0 && g_Back[rowOffset + previous].continuation) --previous;
-					if (previous < 0) continue;
-					g_Back[rowOffset + previous].text += encoded;
+					if (base) base->text += Encode (unit.codePoint);
 					continue;
 				}
 
-				if (g_CursorRow >= g_Height) break;
+				if (g_CursorRow >= g_Height || width > g_Width) break;
 				if (g_CursorColumn >= g_Width)
 				{
 					g_CursorColumn = 0;
@@ -552,21 +650,13 @@ namespace tui
 				}
 				if (g_CursorRow >= g_Height) break;
 
-				const int rowOffset = g_CursorRow * g_Width;
-				Cell cell;
-				cell.text = encoded;
-				cell.attributes = g_Attribute;
-				cell.width = width;
-				cell.continuation = false;
-				g_Back[rowOffset + g_CursorColumn] = std::move (cell);
-				if (width == 2)
-				{
-					Cell continuation;
-					continuation.attributes = g_Attribute;
-					continuation.width = 0;
-					continuation.continuation = true;
-					g_Back[rowOffset + g_CursorColumn + 1] = std::move (continuation);
-				}
+				// An overlay can intersect either half of an earlier
+				// glyph. Clear any other half outside the new span.
+				base = &g_Back[g_CursorRow * g_Width + g_CursorColumn];
+				if (g_CursorColumn && base->continuation) base[-1] = BlankCell ();
+				if (g_CursorColumn + width < g_Width && base[width].continuation) base[width] = BlankCell ();
+				*base = { Encode (unit.codePoint), g_Attribute, width, false };
+				if (width == 2) base[1] = { { }, g_Attribute, 0, true };
 				g_CursorColumn += width;
 			}
 			g_WantedRow = std::clamp (g_CursorRow, 0, g_Height - 1);
@@ -575,9 +665,11 @@ namespace tui
 
 		void ClearToEol ()
 		{
-			if (!g_Initialized || g_Width <= 0) return;
+			if (!g_Initialized || g_Width <= 0 || g_CursorRow >= g_Height || g_CursorColumn >= g_Width) return;
 			const int rowOffset = g_CursorRow * g_Width;
-			for (int column = std::clamp (g_CursorColumn, 0, g_Width - 1); column < g_Width; ++column)
+			if (g_CursorColumn && g_Back[rowOffset + g_CursorColumn].continuation)
+				g_Back[rowOffset + g_CursorColumn - 1] = BlankCell ();
+			for (int column = g_CursorColumn; column < g_Width; ++column)
 				g_Back[rowOffset + column] = BlankCell ();
 		}
 
@@ -594,9 +686,11 @@ namespace tui
 			// current physical position, SGR state is tracked so a reset is
 			// emitted only on a real attribute change, and a blank row tail
 			// becomes one clear-to-end-of-line. g_Front is adopted only after
-			// the write succeeded, so a failed frame is retried in full.
+			// the write succeeded. Retry a resize or interrupted output
+			// in full and fail closed on permanent console errors.
 			if (!g_Initialized) return;
 			std::string output;
+			text::EraseOnExit eraseOutput (output);
 			int currentAttributes = -1;
 			int physicalRow = g_PhysicalRow;
 			int physicalColumn = g_PhysicalColumn;
@@ -605,6 +699,7 @@ namespace tui
 			for (int row = 0; row < g_Height; ++row)
 			{
 				const int rowOffset = row * g_Width;
+				const int blankTail = BlankTailStart (row);
 				for (int column = 0; column < g_Width; ++column)
 				{
 					const Cell & next = g_Back[rowOffset + column];
@@ -620,7 +715,7 @@ namespace tui
 						physicalRow = row;
 						physicalColumn = column;
 					}
-					if (IsBlankTail (row, column))
+					if (column >= blankTail)
 					{
 						// Clear-to-end-of-line is cheaper than a run of
 						// spaces and keeps the buffered diff exact: every
@@ -663,10 +758,20 @@ namespace tui
 				cursorVisibility = g_CursorVisible;
 			}
 			if (output.empty ()) return;
-			if (!WriteUtf8 (output))
+			if (const auto result = WriteUtf8 (output); result != WriteResult::Complete)
 			{
+				const auto rows = g_Height, columns = g_Width, top = g_Top, left = g_Left;
+				if (UpdateSize () && (result == WriteResult::Interrupted || rows != g_Height || columns != g_Width
+						|| top != g_Top || left != g_Left))
+				{
+					g_Front.assign (g_Back.size (), Cell { });
+					g_PhysicalColumn = -1;
+					g_CursorVisibilityEmitted = !g_CursorVisible;
+					g_Redraw = true;
+					return;
+				}
 				g_Error = "failed to write to the console";
-				return;
+				throw std::runtime_error (g_Error);
 			}
 			g_Front = g_Back;
 			g_PhysicalRow = physicalRow;
@@ -681,57 +786,95 @@ namespace tui
 
 		int ReadKey (int timeoutMilliseconds)
 		{
-			// A non-BMP character is queued as its remaining UTF-8 bytes so the
-			// prompt receives one byte per call, exactly like the byte-oriented
-			// ncurses backend. The deadline is recomputed from GetTickCount64
-			// after every discarded event so repeated window or key-up events
-			// cannot extend the caller's timeout. A resize event rebuilds the
-			// cell buffers and is reported as KEY_RESIZE, which makes the main
-			// loop redraw at the new size.
 			if (!g_Initialized) return KEY_NONE;
-			if (!g_PendingKeys.empty ())
-			{
-				const int key = g_PendingKeys.front ();
-				g_PendingKeys.pop_front ();
-				return key;
-			}
-
-			const ULONGLONG start = GetTickCount64 ();
+			const auto pending = g_Decoder.BeginRead (std::exchange (g_Redraw, false));
+			if (pending != KEY_NONE) return Deliver (pending);
 			const ULONGLONG deadline
-				= timeoutMilliseconds < 0 ? 0 : start + static_cast<ULONGLONG> (timeoutMilliseconds);
-			int remaining = timeoutMilliseconds;
+				= timeoutMilliseconds < 0 ? 0 : GetTickCount64 () + static_cast<ULONGLONG> (timeoutMilliseconds);
 
-			for (;;)
+			for (int n = 0; n < input::MaxRecordsPerRead; ++n)
 			{
-				const DWORD wait = remaining < 0 ? INFINITE : static_cast<DWORD> (remaining);
-				const DWORD result = WaitForSingleObject (g_Input, wait);
-				if (result == WAIT_TIMEOUT) return KEY_NONE;
-				if (result != WAIT_OBJECT_0) return KEY_NONE;
-
-				INPUT_RECORD record { };
-				DWORD count = 0;
-				if (!ReadConsoleInputW (g_Input, &record, 1, &count) || count == 0) return KEY_NONE;
-				if (record.EventType == WINDOW_BUFFER_SIZE_EVENT)
+				int key = KEY_NONE;
+				if (g_PendingCount)
 				{
-					UpdateSize ();
-					return KEY_RESIZE;
+					// Queue tails of UTF-8 and Alt letters through the same
+					// decoder as the first byte, even during a paste.
+					key = std::exchange (g_PendingKeys[--g_PendingCount], 0);
 				}
-				if (record.EventType == KEY_EVENT)
+				else
 				{
-					const KEY_EVENT_RECORD & key = record.Event.KeyEvent;
-					if (key.bKeyDown)
+					// Discarded mouse movements and key-up records must
+					// never renew the original wait.
+					const auto now = GetTickCount64 ();
+					if (n && timeoutMilliseconds >= 0 && now >= deadline) return KEY_NONE;
+					DWORD wait = timeoutMilliseconds < 0 ? INFINITE
+						: now < deadline				 ? static_cast<DWORD> (deadline - now)
+														 : 0;
+					if (g_Decoder.AwaitingEscape ()) wait = std::min<DWORD> (wait, 40);
+					const DWORD result = WaitForSingleObject (g_Input, wait);
+					if (result == WAIT_TIMEOUT) return Deliver (g_Decoder.FlushEscape ());
+					if (result != WAIT_OBJECT_0) throw std::runtime_error ("Terminal wait failed");
+
+					INPUT_RECORD record { };
+					DWORD count = 0;
+					if (!ReadConsoleInputW (g_Input, &record, 1, &count))
 					{
-						const int translated = TranslateKey (key);
-						if (translated != KEY_NONE) return translated;
+						if (GetLastError () == ERROR_OPERATION_ABORTED) return KEY_NONE;
+						throw std::runtime_error ("Terminal input failed");
 					}
+					if (!count) return KEY_NONE;
+					if (record.EventType == WINDOW_BUFFER_SIZE_EVENT)
+						key = KEY_RESIZE;
+					else if (record.EventType == MOUSE_EVENT)
+					{
+						key = TranslateMouse (record.Event.MouseEvent);
+						if (key == KEY_POINTER) return Deliver (key);
+					}
+					else if (record.EventType == KEY_EVENT && record.Event.KeyEvent.bKeyDown)
+					{
+						key = TranslateKey (record.Event.KeyEvent);
+					}
+					if (record.EventType == KEY_EVENT) SecureZeroMemory (&record, sizeof (record));
 				}
-
-				if (remaining >= 0)
-				{
-					const ULONGLONG now = GetTickCount64 ();
-					remaining = now >= deadline ? 0 : static_cast<int> (deadline - now);
-				}
+				const auto translated = g_Decoder.Feed (key, g_Height, g_Width);
+				if (translated != KEY_NONE) return Deliver (translated);
 			}
+			return KEY_NONE;
+		}
+
+		bool IsMetaContinuation ()
+		{
+			return g_Decoder.IsMetaContinuation ();
+		}
+
+		bool EnableMouse (bool enabled)
+		{
+			if (!g_Initialized) return false;
+			if (g_Decoder.MouseEnabled () == enabled) return true;
+			DWORD previous = 0;
+			if (!GetConsoleMode (g_Input, &previous)) return false;
+			const DWORD mode = enabled ? previous | ENABLE_MOUSE_INPUT : previous & ~ENABLE_MOUSE_INPUT;
+			if (!SetConsoleMode (g_Input, mode)) return false;
+			if (g_VirtualInput && enabled) g_MouseAttempted = true;
+			if (g_VirtualInput && !WriteMode (enabled ? L"\x1b[?1006h\x1b[?1000h" : L"\x1b[?1000l\x1b[?1006l"))
+			{
+				// Restore both layers after a partial VT write.
+				WriteMode (enabled ? L"\x1b[?1000l\x1b[?1006l" : L"\x1b[?1006h\x1b[?1000h");
+				SetConsoleMode (g_Input, previous);
+				return false;
+			}
+			g_Decoder.SetMouse (enabled);
+			return true;
+		}
+
+		PointerEvent LastPointer ()
+		{
+			return g_Decoder.LastPointer ();
+		}
+
+		std::string_view TakePaste ()
+		{
+			return g_Decoder.TakePaste ();
 		}
 
 		bool HasColors ()
