@@ -76,8 +76,9 @@ Creation requires an unused leaf name. On Unix the provider walks
 directory descriptors without following symbolic links and holds an
 exclusive advisory lock on the user-owned `0700` leaf; it requires regular,
 single-link, user-owned `0600` files of at most 16 KiB. On Windows it pins
-non-reparse ancestors, requires a protected owner-restricted DACL (current
-user, SYSTEM and built-in Administrators) with persistent NTFS ACLs, rejects hard
+non-reparse ancestors, requires a protected DACL owned by the current user
+and limited to that user and SYSTEM (an existing protected directory may
+also include built-in Administrators) with persistent NTFS ACLs, rejects hard
 links/device names/UNC and device paths, holds an
 exclusive delete-on-close `.openi2pd.lock` handle while the profile is open,
 and creates files with protected owner/SYSTEM ACLs (the same 16 KiB limit).

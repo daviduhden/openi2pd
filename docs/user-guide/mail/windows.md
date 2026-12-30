@@ -61,7 +61,8 @@ installation with a Windows GnuPG 2.2+ engine is discovered, compile with
 `--openpgp DIR` support. The Windows binding currently performs offline
 GPGME operations inside the mail process, not in the POSIX helper process;
 that is a documented isolation difference and is pending a reviewed helper
-process and manual validation. Account homes must be private directories
+process and manual validation. Provider calls share a 30-second cancellation
+deadline covering setup through reply decoding. Account homes must be private directories
 outside attachments/drafts and must not contain `gpg.conf`, `options`,
 `common.conf`, `gpg-agent.conf` or `dirmngr.conf`. Headers remain public,
 encrypted submissions leave no Sent copy, and protected messages never fall

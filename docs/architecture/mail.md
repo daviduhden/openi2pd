@@ -268,8 +268,9 @@ exchange. There is no passphrase input path in the mail protocol.
    file request exists. On Windows there is no helper process: the
    standalone `i2pd-mail` binary runs the offline local GPGME provider
    in-process with the same account-home, payload, explicit-fingerprint,
-   offline and no-pinentry checks. That weaker process-isolation
-   boundary is documented in the Windows guide and platform pages.
+   offline, no-pinentry and 30-second cancellation-deadline checks. That
+   weaker process-isolation boundary is documented in the Windows guide and
+   platform pages.
 2. On POSIX the helper validates the account home and opens a fresh
    provider for each operation. In dynamic Linux x86-64 and arm64 builds
    it also requires `close_range` and the local-socket supervisor
