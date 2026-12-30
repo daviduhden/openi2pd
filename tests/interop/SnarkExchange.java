@@ -518,15 +518,22 @@ public final class SnarkExchange {
             await(() -> listening);
             try (var sender = openPeer("seed", roles.charAt(0));
                     var receiver = openPeer("sink", roles.charAt(1))) {
-                var source = sender.manager();
-                var target = receiver.manager();
-                require(!address.equals(identity(source)) && !address.equals(identity(target))
-                        && (source == null || !identity(source).equals(identity(target))));
-                publish("tracker", trackerHost);
-                for (String name : List.of("sample.bin", "bundle", "metadata"))
-                    exchange(name, source, target);
-                awaitFile("verified");
-                requireSignal("verified");
+                try {
+                    var source = sender.manager();
+                    var target = receiver.manager();
+                    require(!address.equals(identity(source)) && !address.equals(identity(target))
+                            && (source == null || !identity(source).equals(identity(target))));
+                    publish("tracker", trackerHost);
+                    for (String name : List.of("sample.bin", "bundle", "metadata"))
+                        exchange(name, source, target);
+                    awaitFile("verified");
+                    requireSignal("verified");
+                } catch (Throwable failure) {
+                    // Record the exchange failure before closing the peers;
+                    // a best-effort stop may issue a late tracker announce.
+                    recordFailure(failure);
+                    throw failure;
+                }
             }
         } finally {
             closing = true;
