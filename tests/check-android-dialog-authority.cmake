@@ -323,6 +323,19 @@ foreach(mutation IN ITEMS ticket visibility admission)
     message(FATAL_ERROR "Confirmation authority accepted mutated ${mutation}")
   endif()
 endforeach()
+file(READ "${java}/SettingsFragment.java" settings)
+if(settings MATCHES "bindAutostart[(]AutoStartController[.]isEnabled")
+  message(FATAL_ERROR "Autostart marker must not be read synchronously on the UI thread")
+endif()
+foreach(required IN ITEMS "bindAutostart(false);" "refreshAutostart();"
+    "boolean enabled = AutoStartController.isEnabled(markerContext)"
+    "generation != autostartReadGeneration" "++autostartReadGeneration;"
+    "boolean applied = AutoStartController.setEnabled(markerContext, enabledValue, false)")
+  string(FIND "${settings}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Autostart settings must stay off-thread and generation-fenced: ${required}")
+  endif()
+endforeach()
 foreach(test_path IN ITEMS
     "android/app/src/test/java/dev/uhden/i2pd/router/AdminReplyTest.java"
     "android/app/src/test/java/dev/uhden/i2pd/router/TorrentControlTest.java"

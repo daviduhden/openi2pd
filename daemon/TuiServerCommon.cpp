@@ -1142,11 +1142,16 @@ namespace tui
 			if (result.outcome != AdminOutcome::None)
 				AppendField (payload, "outcome", AdminOutcomeName (result.outcome));
 			AppendField (payload, "value", result.value);
-			if (action == "transit") AppendField (payload, "transit", result.enabled);
-			if (action == "online") AppendField (payload, "online", result.enabled);
-			if (action == "log-reopen") AppendField (payload, "reopened", result.enabled);
-			if (action == "tunnel-start" || action == "tunnel-stop" || action == "service-set")
-				AppendField (payload, "running", result.enabled);
+			// A still-running timeout carries no applied state. Do not echo
+			// default zeros as if they described the router.
+			if (result.code != AdminResultCode::Accepted)
+			{
+				if (action == "transit") AppendField (payload, "transit", result.enabled);
+				if (action == "online") AppendField (payload, "online", result.enabled);
+				if (action == "log-reopen") AppendField (payload, "reopened", result.enabled);
+				if (action == "tunnel-start" || action == "tunnel-stop" || action == "service-set")
+					AppendField (payload, "running", result.enabled);
+			}
 			AppendField (payload, "message",
 				std::string_view (result.message, std::min (result.messageLength, sizeof (result.message) - 1)));
 			return payload;

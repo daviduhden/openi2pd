@@ -119,6 +119,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
      */
     private int loadGeneration;
     private int autostartGeneration;
+    private int autostartReadGeneration;
 
     @Override
     public void onCreatePreferences(@Nullable Bundle savedInstanceState, @Nullable String rootKey) {
@@ -167,9 +168,11 @@ public class SettingsFragment extends PreferenceFragmentCompat {
         bindLanguagePreference();
         enableConfigRows(false);
         // Autostart is an app-private marker, not RouterConfigStore state.
-        // Keep it usable before the asynchronous configuration load and if
-        // that load fails.
-        bindAutostart(AutoStartController.isEnabled(requireContext()));
+        // Register its listener without touching the filesystem on the UI
+        // thread, then read the marker on CONFIG_IO. Keep the row usable
+        // before the configuration load and if that load fails.
+        bindAutostart(false);
+        refreshAutostart();
         loadPreferences();
     }
 
@@ -206,6 +209,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
         viewDestroyed = true;
         loadGeneration++;
         autostartGeneration++;
+        autostartReadGeneration++;
         store = null;
         editKinds.clear();
         configValues = Collections.emptyMap();
@@ -556,6 +560,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
             return;
         }
         final int generation = ++autostartGeneration;
+        ++autostartReadGeneration;
         preference.setEnabled(true);
         preference.setChecked(enabled);
         preference.setOnPreferenceChangeListener((changed, newValue) -> {
@@ -565,9 +570,14 @@ public class SettingsFragment extends PreferenceFragmentCompat {
             }
             boolean previous = preference.isChecked();
             preference.setEnabled(false);
+            ++autostartReadGeneration;
             Context appContext = requireContext().getApplicationContext();
+            if (appContext == null) {
+                appContext = requireContext();
+            }
+            final Context markerContext = appContext;
             CONFIG_IO.execute(() -> {
-                boolean applied = AutoStartController.setEnabled(appContext, enabledValue, false);
+                boolean applied = AutoStartController.setEnabled(markerContext, enabledValue, false);
                 mainHandler.post(() -> {
                     if (viewDestroyed || !isAdded() || generation != autostartGeneration) {
                         return;
@@ -598,11 +608,15 @@ public class SettingsFragment extends PreferenceFragmentCompat {
             return;
         }
         Context appContext = requireContext().getApplicationContext();
-        final int generation = autostartGeneration;
+        if (appContext == null) {
+            appContext = requireContext();
+        }
+        final Context markerContext = appContext;
+        final int generation = autostartReadGeneration;
         CONFIG_IO.execute(() -> {
-            boolean enabled = AutoStartController.isEnabled(appContext);
+            boolean enabled = AutoStartController.isEnabled(markerContext);
             mainHandler.post(() -> {
-                if (viewDestroyed || !isAdded() || generation != autostartGeneration) {
+                if (viewDestroyed || !isAdded() || generation != autostartReadGeneration) {
                     return;
                 }
                 SwitchPreferenceCompat current = findPreference("autostartEnabled");

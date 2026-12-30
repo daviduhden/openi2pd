@@ -146,7 +146,12 @@ void Receipts ()
 	assert (read ("admin=online\nresult=ok\ncode=ok\nonline=1\n") == Status::Unknown);
 	assert (read ("admin=online\nresult=ok\ncode=ok\n") == Status::Unknown);
 	assert (read ("admin=online\nresult=accepted\ncode=accepted\n") == Status::Pending);
+	assert (read ("admin=online\nresult=accepted\ncode=accepted\nservice=sam\n") == Status::Unknown);
+	assert (read ("admin=online\nresult=ok\ncode=ok\nonline=0\nbogus=1\n") == Status::Unknown);
+	assert (read ("admin=online\nresult=error\ncode=queue-full\nbogus=1\n") == Status::Unknown);
+	assert (read ("admin=online\nresult=error\ncode=queue-full\nservice=sam\n") == Status::Unknown);
 	assert (read ("admin=online\nresult=error\ncode=queue-full\n") == Status::Rejected);
+	assert (read ("admin=online\nresult=accepted\ncode=accepted\nvalue=0\n") == Status::Pending);
 	assert (read ("admin=transit\nresult=ok\ncode=ok\n") == Status::Unknown);
 	assert (read ("result=ok\n") == Status::Unknown);
 	assert (read ("admin=online\nresult=ok\ncode=ok\nonline=0\noutcome=started\n") == Status::Unknown);
@@ -174,6 +179,25 @@ void Receipts ()
 		== Status::Unknown);
 	assert (receipt ("service:sam:on", "service-set", "service=sam\nservice=sam\noutcome=started\nvalue=1\nrunning=1\n")
 		== Status::Unknown);
+	const auto serviceOn = Operation::Parse (true, "service:sam:on");
+	const auto serviceOff = Operation::Parse (true, "service:sam:off");
+	const auto logReopen = Operation::Parse (true, "log-reopen");
+	assert (serviceOn && serviceOff && logReopen);
+	assert (Report::Read (*serviceOn,
+				"admin=service-set\nresult=accepted\ncode=accepted\nservice=sam\nvalue=0\n")
+				.Result ()
+		== Status::Pending);
+	assert (Report::Read (*serviceOff,
+				"admin=service-set\nresult=accepted\ncode=accepted\nservice=sam\nrunning=1\n")
+				.Result ()
+		== Status::Unknown);
+	assert (Report::Read (*serviceOn,
+				"admin=service-set\nresult=accepted\ncode=accepted\nservice=bob\n")
+				.Result ()
+		== Status::Unknown);
+	assert (Report::Read (*logReopen, "admin=log-reopen\nresult=accepted\ncode=accepted\nvalue=0\n")
+				.Result ()
+		== Status::Pending);
 	assert (receipt ("online:on", "online", "service=sam\nonline=1\n") == Status::Unknown);
 	assert (receipt ("online:on", "online", "value=0\nservice=sam\nonline=1\n") == Status::Unknown);
 	assert (receipt ("loglevel:info", "loglevel", "value=4\nonline=1\n") == Status::Unknown);
@@ -196,6 +220,18 @@ void Receipts ()
 	assert (receipt ("reload-sam-accounts", "sam-accounts-reload", "value=0\n") == Status::Pending);
 	assert (receipt ("reload-http-accounts", "http-accounts-reload", "value=0\n") == Status::Ok);
 	assert (receipt ("reload-blocklist", "blocklist-reload", "value=0\n") == Status::Ok);
+	assert (receipt ("reload-http-accounts", "http-accounts-reload", "value=0\nonline=1\n") == Status::Unknown);
+	assert (receipt ("reload-blocklist", "blocklist-reload", "value=0\nservice=sam\n") == Status::Unknown);
+	const auto samReload = Operation::Parse (true, "reload-sam-accounts");
+	assert (samReload);
+	assert (Report::Read (*samReload,
+				"admin=sam-accounts-reload\nresult=accepted\ncode=accepted\nvalue=0\n")
+				.Result ()
+		== Status::Pending);
+	assert (Report::Read (*samReload,
+				"admin=sam-accounts-reload\nresult=accepted\ncode=accepted\nvalue=0\nservice=sam\n")
+				.Result ()
+		== Status::Unknown);
 	const std::string applied = "admin=tunnel-apply\nresult=ok\ncode=ok\nvalue=37\n";
 	assert (ClientDisposition (applied, { }, "ADMIN TUNNEL-APPLY 37") == CommandDisposition::Ok);
 	assert (ClientDisposition (applied, { }, "ADMIN TUNNEL-APPLY 38") == CommandDisposition::Unknown);
