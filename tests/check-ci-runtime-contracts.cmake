@@ -719,7 +719,7 @@ require_runtime_source("tests/test-base-64.cpp"
 require_runtime_order("libi2pd_client/TorrentsTunnel.cpp"
   "bool TorrentsTunnel::DispatchInitialDiscovery ("
   "void TorrentsTunnel::DiscoverAddedTorrent ("
-  "if (!CanDiscoverTorrent (torrent)) return false;"
+  "if (!CanDiscoverTorrent (torrent, true)) return false;"
   "state->second.initialDiscoveryPending = false;"
   "if (trackers) trackers ();"
   "!torrent->IsPrivate () && dht")

@@ -340,6 +340,10 @@ struct TorrentDiscoveryTestAccess
 	{
 		return tunnel.m_AdminState.at (torrent->GetInfoHash ()).initialDiscoveryPending;
 	}
+	static bool Regular (const TorrentsTunnel & tunnel, const std::shared_ptr<Torrent> & torrent)
+	{
+		return tunnel.CanDiscoverTorrent (torrent);
+	}
 	static void Activity (TorrentsTunnel & tunnel, bool stopped, bool recovering)
 	{
 		tunnel.m_Stopping = stopped;
@@ -1941,6 +1945,9 @@ void TestInitialDiscoveryAuthority ()
 	TorrentDiscoveryTestAccess::PendingWrite (*tunnel, torrent, true);
 	assert (!discover ());
 	TorrentDiscoveryTestAccess::PendingWrite (*tunnel, torrent, false);
+	// A periodic or retry announce cannot replace the pending initial
+	// started event.
+	assert (!TorrentDiscoveryTestAccess::Regular (*tunnel, torrent));
 	torrent->RequestLocalVerification (false);
 	assert (!discover ());
 	assert (torrent->GetNextPieceToVerify () == -1);

@@ -164,17 +164,15 @@ sub emit_summary {
 my ( $public, $report, $names, $expected ) = parse_arguments(@ARGV);
 my ( $errors, $unsuccessful ) =
   collect_verdicts( $public, $report, $names, $expected );
+if ($public) {
+    emit_summary( $names, $errors, $unsuccessful );
+}
 if (@{$errors}) {
     print STDERR "CTest verdict failures:\n";
     print STDERR "  $_\n" for @{$errors};
     exit 1;
 }
-if ($public) {
-    emit_summary( $names, $errors, $unsuccessful );
-}
-else {
-    print scalar( @{$names} ) . " CTest verdicts passed\n";
-}
+print scalar( @{$names} ) . " CTest verdicts passed\n" unless $public;
 exit 0;
 
 __END__

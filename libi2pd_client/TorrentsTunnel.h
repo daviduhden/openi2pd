@@ -712,7 +712,7 @@ namespace torrents
 		// Service-thread discovery waits for durable recovery authority and
 		// payload verification. Injected actions run synchronously, letting
 		// policy regressions exercise the production gate without sockets.
-		bool CanDiscoverTorrent (const std::shared_ptr<Torrent> & torrent) const;
+		bool CanDiscoverTorrent (const std::shared_ptr<Torrent> & torrent, bool initialDiscovery = false) const;
 		bool DispatchInitialDiscovery (const std::shared_ptr<Torrent> & torrent,
 			const std::function<void ()> & trackers, const std::function<void ()> & dht);
 		void DiscoverAddedTorrent (const std::shared_ptr<Torrent> & torrent);

@@ -4266,18 +4266,21 @@ namespace torrents
 		return { existing, FindTorrentID (existing) };
 	}
 
-	bool TorrentsTunnel::CanDiscoverTorrent (const std::shared_ptr<Torrent> & torrent) const
+	bool TorrentsTunnel::CanDiscoverTorrent (const std::shared_ptr<Torrent> & torrent, bool initialDiscovery) const
 	{
 		if (m_Stopping || m_StartupRecoveryPending || !torrent || !torrent->HasPeerID () || torrent->IsStopped ()
 			|| torrent->IsRemoved () || torrent->m_CapacityPending || torrent->GetError () != eTorrentErrorNoError
 			|| FindTorrent (torrent->GetInfoHash ()) != torrent)
 			return false;
 		auto state = m_AdminState.find (torrent->GetInfoHash ());
-		if (state != m_AdminState.end () && !state->second.loaded) return false;
-		return state == m_AdminState.end () || !state->second.initialDiscoveryPending
-			|| (state->second.initialDiscoveryOwner.lock () == torrent && state->second.loaded
-				&& state->second.initialDiscoveryReady && !state->second.pending && !state->second.dirty
-				&& state->second.error.empty () && !torrent->IsLocalVerificationRequested ());
+		if (state == m_AdminState.end ()) return true;
+		const auto & status = state->second;
+		if (!status.loaded) return false;
+		// A regular retry or periodic announce must not preempt the
+		// initial started event while insertion authority is pending.
+		if (!initialDiscovery) return !status.initialDiscoveryPending;
+		return status.initialDiscoveryOwner.lock () == torrent && status.initialDiscoveryReady && !status.pending
+			&& !status.dirty && status.error.empty () && !torrent->IsLocalVerificationRequested ();
 	}
 
 	bool TorrentsTunnel::NeedsCommentDiscovery (const std::shared_ptr<Torrent> & torrent, uint64_t nowSeconds)
@@ -4327,9 +4330,9 @@ namespace torrents
 	bool TorrentsTunnel::DispatchInitialDiscovery (const std::shared_ptr<Torrent> & torrent,
 		const std::function<void ()> & trackers, const std::function<void ()> & dht)
 	{
-		if (!CanDiscoverTorrent (torrent)) return false;
 		auto state = m_AdminState.find (torrent->GetInfoHash ());
 		if (state == m_AdminState.end () || !state->second.initialDiscoveryPending) return false;
+		if (!CanDiscoverTorrent (torrent, true)) return false;
 		// Consume before invoking either backend so reentrant completion
 		// cannot announce this insertion twice. Private swarms use trackers.
 		if ((m_IdleEnabled || m_Waking) && !WakePool ()) return false;

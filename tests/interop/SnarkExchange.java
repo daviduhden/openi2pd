@@ -237,10 +237,17 @@ public final class SnarkExchange {
         if (first) {
             // Native promotion of an already complete payload can queue the
             // completed announce while initial discovery is being released.
-            require("0".equals(left) && ("started".equals(event)
-                    || (swarm.seed == null && "completed".equals(event)))
-                    && (swarm.seed == null || remote.equals(swarm.seed)) && !remote.equals(swarm.sink));
-            require(seedIdentity == null || seedIdentity.equals(remote));
+            boolean leftZero = "0".equals(left);
+            boolean eventOk = "started".equals(event)
+                    || (swarm.seed == null && "completed".equals(event));
+            boolean seedOk = swarm.seed == null || remote.equals(swarm.seed);
+            boolean sinkOk = !remote.equals(swarm.sink);
+            if (!(leftZero && eventOk && seedOk && sinkOk))
+                throw new IOException("first-announce left=" + left + " event="
+                        + (event.isEmpty() ? "none" : event) + " leftZero=" + leftZero
+                        + " eventOk=" + eventOk + " seedOk=" + seedOk + " sinkOk=" + sinkOk);
+            if (seedIdentity != null && !seedIdentity.equals(remote))
+                throw new IOException("seed-identity mismatch");
             seedIdentity = swarm.seed = remote;
         }
         boolean fetch = !remote.equals(swarm.seed);
@@ -411,6 +418,10 @@ public final class SnarkExchange {
             require(sink.isStopped() && storage.recheck() && !storage.complete()
                     && storage.getBitField().count() == sink.getPieces() - 1
                     && !storage.getBitField().get(shared));
+            // Let the seeder observe the stopped receiver's closed stream
+            // before the repaired peer reconnects; Java rejects a second
+            // connection from a peer ID that is still present.
+            await(() -> seed == null || seed.getPeerList().isEmpty());
             // In 2.14.1 the asynchronous unannouncer resets its tracker
             // entry after closing the stream. Rebuild that list with
             // identical metainfo while stopped so a late reset cannot
@@ -515,6 +526,9 @@ public final class SnarkExchange {
             if (Files.exists(failurePath, LinkOption.NOFOLLOW_LINKS))
                 return;
             var text = new StringBuilder(failure.getClass().getSimpleName());
+            String detail = failure.getMessage();
+            if (detail != null && detail.matches("[A-Za-z0-9 _.:=,-]{1,200}"))
+                text.append(" detail=").append(detail);
             StackTraceElement[] frames = failure.getStackTrace();
             for (int i = 0; i < Math.min(frames.length, 4); ++i) {
                 StackTraceElement frame = frames[i];

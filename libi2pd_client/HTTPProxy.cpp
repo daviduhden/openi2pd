@@ -2257,10 +2257,12 @@ namespace proxy
 
 		/* add headers */
 		/* close connection, if not Connection: (U|u)pgrade (for websocket) */
+		// StripHopByHopHeaders removed every Connection line, so UpdateHeader
+		// would leave the request without a Connection directive.
 		if (preserveUpgrade)
-			req.UpdateHeader ("Connection", "Upgrade");
+			req.AddHeader ("Connection", "Upgrade");
 		else
-			req.UpdateHeader ("Connection", "close");
+			req.AddHeader ("Connection", "close");
 	}
 
 	/*
