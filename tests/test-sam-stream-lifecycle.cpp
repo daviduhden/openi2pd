@@ -170,6 +170,8 @@ struct SAMDatagramTestAccess
 
 	static bool HasWrites (const SAMSocket & socket) { return !socket.m_WriteQueue.empty (); }
 
+	static void SetID (SAMSocket & socket, std::string_view id) { socket.SetID (id); }
+
 	static void ConfigureAcceptor (SAMSocket & socket, std::string_view id, uint16_t port)
 	{
 		socket.SetID (id);
@@ -1579,7 +1581,7 @@ void TestSAMPendingAccept ()
 			[&]
 			{
 				bridge.AddSocket (socket);
-				socket->SetID (session->Name);
+				SAMDatagramTestAccess::SetID (*socket, session->Name);
 				LeaseSetDestination::BlindedReplyCheck check;
 				if (scenario != StaleLookup::Expired)
 					check = [&] (const auto & value)
@@ -1622,7 +1624,7 @@ void TestSAMPendingAccept ()
 			[&]
 			{
 				bridge.AddSocket (socket);
-				socket->SetID (session->Name);
+				SAMDatagramTestAccess::SetID (*socket, session->Name);
 				auto connecting = streaming->CreateOutgoingStreamForTesting ();
 				assert (connecting);
 				connecting->SetStreamIDsForTesting (123, connecting->GetRecvStreamID ());
@@ -1647,7 +1649,7 @@ void TestSAMPendingAccept ()
 			[&]
 			{
 				bridge.AddSocket (socket);
-				socket->SetID (session->Name);
+				SAMDatagramTestAccess::SetID (*socket, session->Name);
 				if (phase == PendingConnect::WaitingForSyn)
 				{
 					connecting = streaming->CreateOutgoingStreamForTesting ();
@@ -1691,7 +1693,7 @@ void TestSAMPendingAccept ()
 			[&]
 			{
 				bridge.AddSocket (socket);
-				socket->SetID (session->Name);
+				SAMDatagramTestAccess::SetID (*socket, session->Name);
 				connecting = streaming->CreateOutgoingStreamForTesting ();
 				assert (connecting && !connecting->IsEstablished ());
 				StreamAccess::HoldSends (*connecting);
