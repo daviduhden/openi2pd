@@ -81,13 +81,14 @@ not introduced; changing persisted paths requires a separate migration.
 ## rpm-ostree: install, override, rebase and rollback
 
 Use `rpm-ostree` from a non-root account with `sudo`. Layer the locally built
-RPMs and reboot into the new deployment:
+4.3.0 candidate RPMs (no 4.3.0 RPM is published yet) and reboot into the new
+deployment:
 
 ```sh
-sudo rpm-ostree install ./i2pd-4.2.0-1.fc44.x86_64.rpm \
-  ./i2pd-tui-4.2.0-1.fc44.x86_64.rpm \
-  ./i2pd-tools-4.2.0-1.fc44.x86_64.rpm \
-  ./i2pd-doc-4.2.0-1.fc44.noarch.rpm
+sudo rpm-ostree install ./i2pd-4.3.0-1.fc44.x86_64.rpm \
+  ./i2pd-tui-4.3.0-1.fc44.x86_64.rpm \
+  ./i2pd-tools-4.3.0-1.fc44.x86_64.rpm \
+  ./i2pd-doc-4.3.0-1.fc44.noarch.rpm
 sudo systemctl reboot
 ```
 
@@ -101,7 +102,7 @@ than layering a second copy. `override replace` substitutes the base package
 with the locally built replacement:
 
 ```sh
-sudo rpm-ostree override replace ./i2pd-4.2.0-1.fc44.x86_64.rpm
+sudo rpm-ostree override replace ./i2pd-4.3.0-1.fc44.x86_64.rpm
 sudo rpm-ostree status
 sudo systemctl reboot
 ```
@@ -141,11 +142,11 @@ image:
 
 ```dockerfile
 FROM quay.io/fedora/fedora-bootc:44
-COPY i2pd-4.2.0-1.fc44.x86_64.rpm \
-     i2pd-tui-4.2.0-1.fc44.x86_64.rpm \
-     i2pd-tools-4.2.0-1.fc44.x86_64.rpm \
-     i2pd-doc-4.2.0-1.fc44.noarch.rpm \
-     i2pd-selinux-4.2.0-1.fc44.noarch.rpm /tmp/rpms/
+COPY i2pd-4.3.0-1.fc44.x86_64.rpm \
+     i2pd-tui-4.3.0-1.fc44.x86_64.rpm \
+     i2pd-tools-4.3.0-1.fc44.x86_64.rpm \
+     i2pd-doc-4.3.0-1.fc44.noarch.rpm \
+     i2pd-selinux-4.3.0-1.fc44.noarch.rpm /tmp/rpms/
 RUN dnf install -y --setopt=install_weak_deps=False \
       /tmp/rpms/i2pd-*.rpm \
     && dnf clean all \
@@ -168,7 +169,7 @@ enabled. If your policy requires signed local packages, obtain trusted
 signed RPMs before proceeding.
 
 ```sh
-sudo podman build -t localhost/openi2pd-bootc:4.2.0 .
+sudo podman build -t localhost/openi2pd-bootc:4.3.0 .
 ```
 
 Choose the operation that fits your deployment.
@@ -286,8 +287,9 @@ unvalidated until dedicated multi-deployment VM tests pass.
   confuse the package name with the policy module name `openi2pd` or the
   product name openi2pd. Do not author `/usr/etc` defaults or write `/usr`
   at runtime; no `/var` package payload or SELinux ghost entry is intended.
-- The [4.2.0 Fedora jobs](https://github.com/daviduhden/openi2pd/actions/runs/52054829416)
-  built RPMs and compiled the policy. Both VM jobs were skipped. Before
+- The historical [4.2.0 Fedora jobs](https://github.com/daviduhden/openi2pd/actions/runs/52054829416)
+  on `083c2f235` built RPMs and compiled the policy. Both VM jobs were skipped.
+  No fresh 4.3.0 Fedora/Atomic run exists. Before
   deploying, verify enforcement, service startup and state preservation
   on the target image. A single boot cannot establish rollback behavior
   or persistence with `etc.transient`.

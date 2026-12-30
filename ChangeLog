@@ -15,7 +15,8 @@ Native optional mail/IRC clients, TUI workspace profiles, Android
 Material 3 Expressive improvements, platform isolation hardening and
 protocol/torrent/RPC fixes. Existing configuration and persisted formats
 remain compatible; see [CHANGELOG.md](CHANGELOG.md) and
-[docs/releases/4.3.0.md](docs/releases/4.3.0.md).
+[docs/releases/4.3.0.md](docs/releases/4.3.0.md). Publication is pending;
+no tag, artifact digest or CI result is claimed yet.
 
 ## [4.2.0] - 2026-12-27
 Native administration previews, I2P compatibility updates, tracker tiers,

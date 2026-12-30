@@ -17,7 +17,9 @@ the standard `/home/linuxbrew/.linuxbrew` prefix and x86_64/arm64 Linux hosts.
 
 Check the version in the tap with `brew info daviduhden/openi2pd/openi2pd`
 before upgrading. The [4.2.0 release](../releases/4.2.0.md) and the
-tap update are separate steps. No prebuilt bottles are published.
+tap update are separate steps. During 4.3.0 preparation the formula
+remains pinned to the verified 4.2.0 archive until the published 4.3.0
+archive and reviewed metadata update exist. No prebuilt bottles are published.
 The Linux formula builds from source. See the [packaging overview](README.md),
 [compatibility matrix](COMPATIBILITY.md),
 [reproducibility notes](REPRODUCIBILITY.md) and

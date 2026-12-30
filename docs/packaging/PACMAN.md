@@ -16,9 +16,12 @@ maintained recipes live under [`contrib/arch/`](https://github.com/daviduhden/op
 [`contrib/artix/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/artix); distribution-specific instructions
 are in [Arch Linux packages](ARCH.md) and [Artix Linux packages](ARTIX.md).
 
-Use the stable recipes updated after the [4.2.0 release](../releases/4.2.0.md).
-The tagged tree still references the previous archive because the final
-source digest became available only after the archive was built.
+The stable recipes remain on the published
+[4.2.0 release](../releases/4.2.0.md) during 4.3.0 preparation because
+the 4.3.0 archive does not exist yet; update them only after the
+published archive and reviewed metadata update exist. The 4.2.0 tagged
+tree still references the previous archive because the final source
+digest became available only after the archive was built.
 The TUI depends on `hicolor-icon-theme`. The recipes use
 `options=('!debug')` to avoid an implicit debug package and map temporary
 build paths to stable prefixes. The validation helper rejects namcap

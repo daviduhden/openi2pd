@@ -16,7 +16,7 @@ separate distribution overlay directory. The package builds with
 debhelper, CMake and Ninja. By default it produces the `i2pd` daemon
 package and the separate `i2pd-tui` client package.
 
-The packaging targets `4.2.0-1`. Build local packages from the candidate
+The packaging targets `4.3.0-1`. Build local packages from the candidate
 source or obtain verified packages for your distribution. The project
 does not operate an apt archive or PPA. Check the
 [compatibility matrix](COMPATIBILITY.md) before upgrading. The earlier
@@ -74,8 +74,8 @@ metadata corrections):
 
 - Debian 13 Trixie stable provides debhelper 13.24.2, default GCC 14.2,
   Boost 1.83 and CMake 3.31.6. This satisfies the declared build floors. The
-  Debian package revision is `4.2.0-1`; local artifact names use that
-  revision while the upstream product version under review is 4.2.0.
+  Debian package revision is `4.3.0-1`; local artifact names use that
+  revision while the upstream product version under review is 4.3.0.
 - Debian 12 Bookworm oldstable provides debhelper 13.11.4 and default GCC 12;
   default GCC 12 does **not** meet the C++23 GCC 13 floor. A Bookworm build
   requires an explicit newer toolchain/backport and remains unverified;
@@ -312,7 +312,7 @@ writes only below `build-debian/` and `debian/tmp/`. A normal install uses
 the local `.deb` files, not a repository:
 
 ```sh
-sudo apt install ./i2pd_4.2.0-1_amd64.deb ./i2pd-tui_4.2.0-1_amd64.deb
+sudo apt install ./i2pd_4.3.0-1_amd64.deb ./i2pd-tui_4.3.0-1_amd64.deb
 dpkg -L i2pd
 dpkg -L i2pd-tui
 ```
@@ -354,7 +354,7 @@ files survive purge; it removes `/var/lib/i2pd`, `/var/log/i2pd`,
 upgrades keep state and conffiles. The package excludes `debian/` from the
 upstream orig tarball through `debian/copyright` `Files-Excluded` and
 `debian/watch` notes (no `+ds` repacksuffix is set while the version stays
-`4.2.0`). The generated `#DEBHELPER#` snippets own service
+`4.3.0`). The generated `#DEBHELPER#` snippets own service
 enable/disable/start/stop through `invoke-rc.d`; there is no duplicate
 manual `update-rc.d` call in the regular package postrm.
 

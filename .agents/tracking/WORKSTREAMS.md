@@ -35,7 +35,7 @@ their reasons and drop out of active membership.
 | Privacy | PRIV-4501 PRIV-4502 PRIV-4503 SEC-4503 | 4 | 0 | 1 | 1 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 | Process separation | ARCH-4501 IPC-4501 IPC-4502 PORT-4502 | 4 | 0 | 0 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 | IPC | IPC-4501 IPC-4502 IPC-4503 IPC-4504 | 4 | 0 | 0 | 1 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
-| Portability | PORT-4501 PORT-4502 PORT-4503 HARDEN-4501 BUILD-4501 CI-4502 | 6 | 0 | 0 | 2 | 0 | 0 | 4 | 0 | 0 | 0 | 0 |
+| Portability | PORT-4501 PORT-4502 PORT-4503 PORT-4504 HARDEN-4501 BUILD-4501 CI-4502 | 7 | 0 | 0 | 2 | 0 | 1 | 4 | 0 | 0 | 0 | 0 |
 | OpenBSD | PORT-4501 SEC-4500 SVC-4501 | 3 | 0 | 0 | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | Provider integration | CRY-4501 SEC-4501 SEC-4503 CONC-4506 | 4 | 0 | 1 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
 | I2P Java | JAVA-4501 APP-4501 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |

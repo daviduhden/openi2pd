@@ -7,6 +7,33 @@ openi2pd: pending manual validation campaign.
 
 # Pending validations
 
+## VALIDATION-4504 (Windows optional apps / experimental boundaries)
+
+Awaiting separately authorized manual Windows validation on an exact revision:
+compile `i2pd-mail`/`i2pd-irc` with MSVC and MSYS2 (`I2PD_BUILD_MAIL=ON`,
+`I2PD_BUILD_IRC=ON`), run `test-application-platform`, `test-tui-win32-pipe`,
+`test-mail`, `test-mail-imap`, `test-mail-pgp-mime`, `test-irc-protocol`,
+`test-irc-session`, `test-irc-workspace`, `test-irc-tunnel`, then exercise private DACL/reparse/
+hard-link/Unicode-path negatives, eight-client TUI pipe concurrency and
+console resize/paste restoration. Provider lanes require dynamic same-UCRT
+libotr/libgcrypt (OTR) and GPGME 2.3.1+ (Windows OpenPGP, currently in-process
+pending a reviewed helper) with expendable homes, offline/no-pinentry checks,
+DLL/licence closure and no secret diagnostics. Do not run ReactOS/FreeDOS
+workflows or emulators; those remain unvalidated/fail-closed. No local build,
+test or workflow was run for this change.
+
+## REL-4501 (4.3.0 release candidate campaign)
+
+No release-candidate validation row is opened until the complete local
+candidate is published on `main`; the current work is committed locally
+on top of `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` and is not pushed. Push is blocked by managed
+CodeQL default setup, and `validation-supervisor` lacks protection rules
+while repository variables remain pinned to `build-linux.yml` and
+`d309dd6ef`. After those external blockers are resolved, record every
+required workflow run ID/attempt, artifact digest, skip and verdict for
+the exact candidate SHA before tagging. Historical 4.2.0 evidence and
+prior failed run `52772305414` do not validate 4.3.0.
+
 ## VALIDATION-0439 through VALIDATION-0452 and VALIDATION-4501
 
 All current changes await a separately authorized manual campaign. The

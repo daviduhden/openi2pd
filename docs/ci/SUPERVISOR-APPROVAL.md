@@ -12,9 +12,15 @@ rerun as a separate decision. Keep signing and publication outside this plan.
 All manual entries depend on `.github/workflows/reusable-supervisor.yml`.
 The review job requests no token permissions, checks out no sources and
 accepts only a manual caller. Its environment requires configuration
-outside the repository. During the December 30, 2026 inspection, the API
-returned 404 for `validation-supervisor`. Keep validation blocked until
-the administrator confirms every protection below.
+outside the repository. During the December 30, 2026 inspection,
+`validation-supervisor` exists but has no protection rules
+(`prevent_self_review` is not enabled and `can_admins_bypass` is `true`).
+The repository-level `VALIDATION_WORKFLOW` and `VALIDATION_SHA` variables
+are set to `build-linux.yml` and
+`d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` instead of being defined in
+the environment for a selected campaign. Keep validation blocked and do
+not dispatch a campaign until the administrator confirms every protection
+below and replaces those variables for the approved candidate.
 
 1. Restrict changes to workflow files, access to dispatch and deployments
    to reviewed branches. Configure `validation-supervisor` with independent

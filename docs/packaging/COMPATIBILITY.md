@@ -28,7 +28,12 @@ builds, provider selection, package ownership and install or removal
 remain pending. The published 4.2.0 packages and fixed-source recipes
 for Pacman, Gentoo, Linux Homebrew and OpenBSD do not include this
 development split. The static bundles and Windows installer remain
-outside its scope.
+outside its scope, and optional Windows clients are source-reviewed only.
+All build/install/reproducibility results in the table below from the
+4.2.0 campaign on `083c2f235` (or earlier revisions) are historical. The
+4.3.0 candidate has no fresh manual packaging evidence; Arch/Artix stable
+recipes, the Linux Homebrew formula and the RPM `source.sha256` remain
+pinned to the verified 4.2.0 archive during preparation.
 
 The manual Debian stable matrix includes the default packages, both
 clients, both clients with OTR and a separate OpenPGP mail configuration.

@@ -13,6 +13,12 @@ openi2pd: Changelog.
   IMAP, SMTP, MIME attachments, saved plain drafts and optional OpenPGP)
   and `i2pd-irc` (multi-network IRCv3/CAP/NAMES, reconnect and optional
   OTRv3). Both stay opt-in build profiles.
+- **Windows optional source paths.** Add shared private-storage, console,
+  local-socket, credential and capability adapters plus opt-in native
+  Windows mail/IRC paths, a bounded eight-client TUI pipe pool, and
+  experimental ReactOS/FreeDOS fail-closed gates. Windows optional
+  clients are statically reviewed only, are not staged by the Windows
+  release helper, and require manual Windows validation.
 - **Terminal workspace.** Extend the TUI with split/zoom details,
   command palette, search/filter/sort, bookmarks, themes, compact and
   accessible layouts, privacy screen, custom preferences and Default,
@@ -37,10 +43,13 @@ openi2pd: Changelog.
   upload slot on a full queue, stabilize `torrent-get` table output and
   UTF-8 paths, preserve never-announced tracker stats and gate RPC/
   facade actions on the admin settings load.
-- **Platform and packaging.** Update Debian/Fedora/Arch/Artix/OpenBSD
-  recipes and local Gentoo/Guix/Nix templates for 4.3.0; keep manual-only
-  CI approval guards, four UI languages and experimental Unix port
-  evidence separate.
+- **Platform and packaging.** Update Debian/Fedora/RPM/OpenBSD recipes
+  and local Gentoo/Guix/Nix templates for 4.3.0. Keep Arch/Artix stable
+  recipes, the Linux Homebrew formula and the RPM source checksum pinned
+  to the verified 4.2.0 archive until the published 4.3.0 archive and
+  post-publication metadata update are verified. Keep manual-only CI
+  approval guards, four UI languages and experimental Unix port evidence
+  separate.
 
 - Start destinations whose streaming listeners were registered before
   startup, so LeaseSet publication and per-port listeners become active.
@@ -108,6 +117,11 @@ openi2pd: Changelog.
 - Distinguish an empty router cache from an incomplete directory scan.
   Protect existing peer profiles and address book bindings after failed
   storage reads. Restore address book metadata and entries together.
+
+See the [release notes](docs/releases/4.3.0.md) for upgrade instructions,
+checksum verification and known limits. Publication is pending; no signed
+`v4.3.0` tag, commit, artifact digest or CI result is claimed until the
+manual validation campaign completes.
 
 ## 4.2.0 — 2026-12-27
 

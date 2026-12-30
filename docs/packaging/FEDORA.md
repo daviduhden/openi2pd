@@ -12,14 +12,16 @@ operating instructions.
 # Fedora RPM packages
 
 The RPM recipes in [`contrib/rpm`](https://github.com/daviduhden/openi2pd/tree/main/contrib/rpm) provide a Fedora package
-set for openi2pd 4.2.0. They target Fedora 44, Fedora 45 and Rawhide and use
+set targeting openi2pd 4.3.0. They target Fedora 44, Fedora 45 and Rawhide and use
 the distribution CMake/Ninja macros rather than invoking a generator
 directly. The stable spec is
 [`i2pd.spec`](https://github.com/daviduhden/openi2pd/blob/main/contrib/rpm/i2pd.spec); the rolling snapshot spec is
 [`i2pd-git.spec`](https://github.com/daviduhden/openi2pd/blob/main/contrib/rpm/i2pd-git.spec).
 
-Download matching binary and source RPMs from the
-[4.2.0 release](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0).
+Matching 4.3.0 binary and source RPMs are not published yet; the last
+published Fedora packages are attached to the
+[4.2.0 release](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0),
+which does not validate the 4.3.0 candidate recipes.
 The project does not operate a Fedora repository or COPR project.
 [Run 52054829416](https://github.com/daviduhden/openi2pd/actions/runs/52054829416)
 passed the Fedora 44, 45 and Rawhide builds, Mock rebuild and SELinux
@@ -58,7 +60,8 @@ The development specs add [RPM build conditionals](https://rpm.org/docs/latest/m
 for the [Unix clients](README.md#optional-unix-clients). They default
 to off. Use a reviewed source commit that contains the clients,
 their section 1 manuals and strict CMake selection. The published
-4.2.0 tarball cannot supply this development payload.
+4.2.0 tarball cannot supply this development payload; a 4.3.0 archive is
+required.
 
 - `--with mail` adds the `-mail` subpackage.
 - `--with irc` adds the `-irc` subpackage.
@@ -107,15 +110,17 @@ sudo dnf install mock rpmdevtools
 rpmdev-setuptree
 ```
 
-The stable spec consumes the verified 4.2.0 release source asset
-(`openi2pd-4.2.0-source.tar.gz`) and verifies its SHA-256 file
-(`source.sha256`) in `%prep`; the rolling spec requires the full reviewed
-`git_hash` value. The published v4.1.0 source archive predates the current
-`contrib/selinux` policy and `docs/packaging/SELINUX.md`; the stable and git
-`%prep` blocks explicitly fail with a clear diagnostic when those files are
-absent. The 4.2.0 archive includes the policy. Use the post-release
-`contrib/rpm/source.sha256` manifest from `main` because the tagged tree
-predates the final checksum.
+The stable spec targets 4.3.0 and expects a verified
+`openi2pd-4.3.0-source.tar.gz` with a matching `source.sha256`; the
+tracked `contrib/rpm/source.sha256` manifest still pins the published
+4.2.0 predecessor until the 4.3.0 archive is published and a reviewed
+metadata update records its digest. The rolling spec requires the full
+reviewed `git_hash` value. Pre-release CI builds a temporary archive and
+manifest without modifying the tracked checksum. Both stable and git
+`%prep` blocks fail with a clear diagnostic when
+`contrib/selinux` or `docs/packaging/SELINUX.md` are absent. Do not run a
+direct stable `rpmbuild` from the current tree until the final 4.3.0
+manifest is updated.
 [`contrib/rpm/README.md`](https://github.com/daviduhden/openi2pd/blob/main/contrib/rpm/README.md) is the
 authoritative procedure for placing the source, selecting Fedora 44/45/Rawhide
 and passing the rolling hash. Both specs use `%autosetup`, the CMake/Ninja
@@ -145,17 +150,17 @@ CMake 3.24+, Ninja, Boost 1.81+ with Fedora's separate
 systemd-rpm-macros and the SELinux policy development tools; Mock installs
 them in the target chroot.
 
-Place the verified `openi2pd-4.2.0-source.tar.gz` tarball and `source.sha256`
-beside each other in the source directory used by Mock or `rpmbuild`; `%prep`
-runs `sha256sum -c source.sha256` from the directory of `%{SOURCE0}` before
-`%autosetup`. Build with Mock against
-the target release:
+After the 4.3.0 source archive and matching manifest exist, place
+`openi2pd-4.3.0-source.tar.gz` and `source.sha256` beside each other in
+the source directory used by Mock or `rpmbuild`; `%prep` runs
+`sha256sum -c source.sha256` from the directory of `%{SOURCE0}` before
+`%autosetup`. Build with Mock against the target release:
 
 ```sh
 mock -r fedora-44-x86_64 --buildsrpm --spec contrib/rpm/i2pd.spec \
   --sources /path/to/verified/sources
 mock -r fedora-44-x86_64 --rebuild \
-  /path/to/results/i2pd-4.2.0-1.fc44.src.rpm
+  /path/to/results/i2pd-4.3.0-1.fc44.src.rpm
 ```
 
 Repeat with `fedora-45-x86_64` or `fedora-rawhide-x86_64` as needed. A direct
@@ -189,14 +194,16 @@ re-point `Source0` or the published checksum file.
 
 Install the downloaded or locally built RPMs together. On Fedora 44 with
 `selinux-policy-targeted`, include the matching policy RPM in the same
-transaction so DNF can satisfy the daemon's conditional dependency.
+transaction so DNF can satisfy the daemon's conditional dependency. The
+4.3.0 package names below require the published manifest or a local
+candidate build; no 4.3.0 RPM is published yet.
 
 ```sh
-sudo dnf install ./i2pd-4.2.0-1.fc44.x86_64.rpm \
-  ./i2pd-tui-4.2.0-1.fc44.x86_64.rpm \
-  ./i2pd-tools-4.2.0-1.fc44.x86_64.rpm \
-  ./i2pd-doc-4.2.0-1.fc44.noarch.rpm \
-  ./i2pd-selinux-4.2.0-1.fc44.noarch.rpm
+sudo dnf install ./i2pd-4.3.0-1.fc44.x86_64.rpm \
+  ./i2pd-tui-4.3.0-1.fc44.x86_64.rpm \
+  ./i2pd-tools-4.3.0-1.fc44.x86_64.rpm \
+  ./i2pd-doc-4.3.0-1.fc44.noarch.rpm \
+  ./i2pd-selinux-4.3.0-1.fc44.noarch.rpm
 ```
 
 Container base images and other environments without SELinux policy base
@@ -207,11 +214,11 @@ policy can still be installed explicitly where required.
 Upgrade from local builds with:
 
 ```sh
-sudo dnf upgrade ./i2pd-4.2.0-1.fc44.x86_64.rpm \
-  ./i2pd-tui-4.2.0-1.fc44.x86_64.rpm \
-  ./i2pd-tools-4.2.0-1.fc44.x86_64.rpm \
-  ./i2pd-doc-4.2.0-1.fc44.noarch.rpm \
-  ./i2pd-selinux-4.2.0-1.fc44.noarch.rpm
+sudo dnf upgrade ./i2pd-4.3.0-1.fc44.x86_64.rpm \
+  ./i2pd-tui-4.3.0-1.fc44.x86_64.rpm \
+  ./i2pd-tools-4.3.0-1.fc44.x86_64.rpm \
+  ./i2pd-doc-4.3.0-1.fc44.noarch.rpm \
+  ./i2pd-selinux-4.3.0-1.fc44.noarch.rpm
 ```
 
 Remove a local installation with:
@@ -387,9 +394,10 @@ active; the source build requires both compiled libraries.
 
 ## Validation status
 
-The [4.2.0 Fedora run](https://github.com/daviduhden/openi2pd/actions/runs/52054829416)
-built RPMs on Fedora 44, 45 and Rawhide, rebuilt in Mock and compiled
-the SELinux policy. Both VM jobs were skipped. Verify installation,
+The historical [4.2.0 Fedora run](https://github.com/daviduhden/openi2pd/actions/runs/52054829416)
+on `083c2f235` built RPMs on Fedora 44, 45 and Rawhide, rebuilt in Mock and compiled
+the SELinux policy. Both VM jobs were skipped. No fresh Fedora run exists
+for the 4.3.0 candidate. Verify installation,
 service startup, upgrades and SELinux enforcement on a booted target.
 See the [distribution matrix](COMPATIBILITY.md) and
 [Atomic deployment guide](FEDORA-ATOMIC.md).

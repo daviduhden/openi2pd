@@ -5,6 +5,31 @@ and license details.
 
 # Resume work
 
+The December 30 Windows optional-application/portability pass and
+release-preparation documentation pass are committed locally on top of
+`d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` (not pushed) and statically
+reviewed only (PORT-4504, VALIDATION-4504, REL-4501). Read
+`docs/platforms/compatibility.md`, `docs/architecture/platform-capabilities.md`,
+`.agents/skills/openi2pd-portability/SKILL.md` and
+`.agents/skills/openi2pd-release/SKILL.md`. Windows mail/IRC/OTR adapters
+and the bounded eight-client TUI pipe are in the working tree; Windows
+OpenPGP currently runs inside standalone mail and still needs a reviewed
+helper process for POSIX parity. ReactOS is an explicit experimental
+Win32 gate; FreeDOS/remote-only gates fail closed. Release notes
+(`RELEASE.md` and `docs/releases/4.3.0.md`), `CHANGELOG.md`, the
+release checklist, Android/security/packaging documents and release skills
+were aligned with the candidate and its known limits; recipe checksums
+that depend on a published 4.3.0 archive remain pinned to verified 4.2.0.
+No builds, tests, validators, workflow dispatches, Git writes or releases
+were performed for these passes. Push/tag/publication is blocked because
+GitHub-managed CodeQL default setup remains configured and automatic on
+push, while `validation-supervisor` lacks protection rules and the
+repository variables still point to `build-linux.yml` at `d309dd6ef`.
+The pending Windows/provider/experimental and release validation cases are
+recorded in [PENDING-VALIDATIONS](PENDING-VALIDATIONS.md) and
+[BLOCKERS](BLOCKERS.md); preserve every earlier work package and its
+validation barrier.
+
 Start at [AGENTS.md](../../AGENTS.md). The December 30 static review
 passes add corrections REG-0439 through REG-0452 in
 [BUILD-REGRESSIONS](../../docs/BUILD-REGRESSIONS.md) and pending cases

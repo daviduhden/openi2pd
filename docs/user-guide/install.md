@@ -90,7 +90,8 @@ router identity. Verify provider support before upgrading.
    Perl. Android upgrades require the same package
    `dev.uhden.i2pd`, the same production signing identity and an increasing
    version code. The arm64-v8a code increased from `4000003` in 4.0.0
-   to `4010003` in 4.1.0 and `4020003` in 4.2.0.
+   to `4010003` in 4.1.0 and `4020003` in 4.2.0; the 4.3.0 candidate
+   targets `4030003` and remains pending publication.
 4. Verify `i2pd --version`, service startup, the existing router identity,
    configured clients, tunnel health and storage access. Recheck incomplete
    payloads before resuming uploads. Never disclose key material in reports.
@@ -172,6 +173,13 @@ manual Windows CI lane exercises the build, tests and compiled manual; full
 offline installer/upgrade validation remains pending and has no dedicated
 opt-in lane yet.
 
+Optional native Windows mail/IRC clients can be built separately from
+source with `-DI2PD_BUILD_MAIL=ON -DI2PD_BUILD_IRC=ON`; they are
+statically reviewed and not yet staged by the release helper. See the
+[Windows platform page](../platforms/windows.md), [mail](mail/windows.md)
+and [IRC](irc/windows.md) guides. ReactOS is experimental only and FreeDOS
+is blocked; see [component compatibility](../platforms/compatibility.md).
+
 ## Android
 
 For an existing installation, use `openi2pd-4.2.0-android-arm64-v8a.apk`.
@@ -216,7 +224,7 @@ source tree and install the resulting files.
 
 ```sh
 dpkg-buildpackage -us -uc -b
-sudo apt install ../i2pd_4.2.0-1_amd64.deb ../i2pd-tui_4.2.0-1_amd64.deb
+sudo apt install ../i2pd_4.3.0-1_amd64.deb ../i2pd-tui_4.3.0-1_amd64.deb
 dpkg -L i2pd
 dpkg -L i2pd-tui
 ```
@@ -239,7 +247,8 @@ package-owned empty directories, keys and logs while preserving
 administrator-added files under `/etc/i2pd`. A pre-existing real
 `/var/lib/i2pd/certificates` directory is moved to a collision-safe
 `certificates.dpkg-old*` name before the packaged compatibility symlink is
-installed. The Debian package revision is `4.2.0-1`; local builds honor
+installed. The current source tree packages revision `4.3.0-1`; the
+published 4.2.0 packages use `4.2.0-1`. Local builds honor
 `DEB_BUILD_OPTIONS=parallel=N`, `noopt` and `nodoc`, and `debian/watch`
 relies on `Files-Excluded: debian` without a `+ds` suffix. The packaged
 `/etc/i2pd/subscriptions.txt` is a sample, not the daemon's live subscription

@@ -168,7 +168,10 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
   manifests, direct static sysusers/tmpfiles install (do not pass
   `--no-scripts` to `dh_installsysusers` or call `dh_installtmpfiles`), and
   standard `dh_installsystemd` snippets while preserving non-systemd SysV
-  support. `debian/` serves Debian, Devuan and Ubuntu revision `4.2.0-1`:
+  support. `debian/` serves Debian, Devuan and Ubuntu revision `4.3.0-1`.
+  Arch/Artix stable recipes, the Linux Homebrew formula and
+  `contrib/rpm/source.sha256` remain pinned to verified 4.2.0 until the
+  published 4.3.0 archive digest and reviewed metadata update exist.
   Devuan uses SysVinit/`/etc/default/i2pd`, lacks the `systemd` package and
   uses the adapted DEP-8 `systemd | sysvinit-core` dependency; its runit
   paths are `update-service --add /etc/sv/i2pd`/`/etc/service`/`/etc/runit/runsvdir/default`,
@@ -232,6 +235,15 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
   with systemd `KillMode=mixed`. `scripts/packaging/check-packaging-inventory.pl`
   rejects Python, GNU make calls, network fetchers, embedded checksums and
   manifest/lockfile artifacts in these templates.
+
+## Windows optional-client packaging status
+
+The Windows helper/installer currently stages the router, TUI, native tools,
+runtime DLLs/licenses and compiled CHM only. Optional `i2pd-mail.exe` and
+`i2pd-irc.exe` source builds are statically reviewed but not yet staged;
+provider DLLs (libotr/libgcrypt/GPGME/GnuPG) and licenses require a separate
+reviewed packaging and manual validation change. Do not claim optional
+Windows clients are bundled until that evidence exists.
 
 ## Known issues and decisions
 

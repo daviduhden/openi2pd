@@ -175,9 +175,9 @@ synchronized with these helpers.
 
 ## Pre-release source archive
 
-The published v4.1.0 release source asset predates the current SELinux,
-AppArmor and multi-distribution packaging metadata. For manual CI of the
-current main revision before publication, the
+The published v4.2.0 release source asset predates the 4.3.0 optional
+client, SELinux, AppArmor and multi-distribution packaging metadata changes.
+For manual CI of the current main revision before publication, the
 workflows build a deterministic source archive from the checked-out
 commit inside the runner:
 

@@ -40,8 +40,9 @@ and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) s
   `build/CMakeLists.txt`, `build/windows-manual/`, `Win32/Resource.rc2`,
   `build/win_installer.iss`, `android/app/build.gradle` and
   `android/tools/java25-probe/check-config.sh`.
-- `RELEASE.md`, `CHANGELOG.md`, `ChangeLog`, `SECURITY.md`,
-  `.github/SECURITY.md`, `README.md`, `docs/release/4.1.0-readiness.md`,
+- `RELEASE.md`, `docs/releases/4.3.0.md`, `docs/releases/4.2.0.md`,
+  `CHANGELOG.md`, `ChangeLog`, `SECURITY.md`, `.github/SECURITY.md`,
+  `README.md`, `docs/release/4.1.0-readiness.md`,
   `docs/release/4.0.0-readiness.md`, `docs/ci.md`, `.agents/audits/ci/*`,
   `docs/INTEROPERABILITY.md`, `docs/FEATURE-PARITY.md` and
   `docs/upstream-sync.md`.
@@ -63,6 +64,10 @@ and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) s
 
 - [`../../../RELEASE.md`](../../../RELEASE.md) — release notes and the
   maintainer publication checklist.
+- [`../../../docs/releases/4.3.0.md`](../../../docs/releases/4.3.0.md)
+  — current 4.3.0 candidate release record.
+- [`../../../docs/releases/4.2.0.md`](../../../docs/releases/4.2.0.md)
+  — last published 4.2.0 evidence and artifact baseline.
 - [`../../../docs/release/4.1.0-readiness.md`](../../../docs/release/4.1.0-readiness.md)
   — published 4.1.0 evidence register, artifacts and coverage limits.
 - [`../../../docs/release/4.0.0-readiness.md`](../../../docs/release/4.0.0-readiness.md)
@@ -174,13 +179,32 @@ Keep package and APK upgrades separate from the daemon-only result.
 
 Follow [the candidate checklist](../../../docs/releases/RELEASE-CHECKLIST.md).
 Keep isolated tunnel exchanges separate from router startup and static
-vectors. Use [4.2.0 evidence](../../../docs/releases/4.2.0.md#release-evidence)
-for the arm64 certificate and version code baseline. Verify the signed
+vectors. Use the [4.3.0 candidate notes](../../../docs/releases/4.3.0.md)
+and [4.2.0 published evidence](../../../docs/releases/4.2.0.md#release-evidence)
+for the Android certificate provenance and version-code progression;
+the current candidate targets `4030003` after `4020003`. Verify the signed
 APK digest independently of the artifact ZIP digest. Select only base
 Pacman packages and prefix each filename by its distribution and init
 variant before computing checksums. Identically named Artix packages
 can have different bytes. Exclude upgrade fixtures and debug packages.
+Optional Windows mail/IRC clients are source-reviewed only and not staged
+by the Windows release helper; ReactOS/FreeDOS remain excluded from release
+artifacts until separately validated. Arch/Artix stable recipes, the Linux
+Homebrew formula and the RPM `source.sha256` manifest remain pinned to the
+verified 4.2.0 archive until the published 4.3.0 archive is verified and
+the post-publication metadata update is reviewed. Push/tag/publication is
+blocked while managed CodeQL default setup remains configured and until
+`validation-supervisor` protections and campaign variables are approved.
 
+- openi2pd 4.2.0 is published at
+  <https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0> with 104
+  assets; signed tag `v4.2.0` points to
+  `083c2f2357a6ffb9a871787410053f7f80e20a60` (published 2026-12-27).
+  See the [4.2.0 record](../../../docs/releases/4.2.0.md#release-evidence)
+  for its manual run IDs, checksums and package scope. The 4.3.0 candidate
+  uses network ID 2, I2P 0.9.71, IPC 8 and Android base versionCode
+  4030000. Check ABI offsets and the existing production certificate
+  before accepting an upgrade.
 - openi2pd 4.1.0 is published at
   <https://github.com/daviduhden/openi2pd/releases/tag/v4.1.0> with 24
   assets; immutable signed annotated tag `v4.1.0` (tag object
@@ -194,10 +218,8 @@ can have different bytes. Exclude upgrade fixtures and debug packages.
   `51191011450`, Instrumented OpenSSL TSan `51191016554` and Agent
   Knowledge `51191021513`. At the published 4.1.0 tag, `libi2pd/version.h`
   defined 4.1.0 and I2P 0.9.70 with network ID 2, IPC version 6 and
-  unchanged persisted/wire formats. The 4.2.0 candidate uses network ID 2,
-  I2P 0.9.71, IPC 8 and Android base versionCode 4020000. Check the ABI
-  offsets and existing production certificate before accepting an upgrade.
-  The following Android evidence belongs to the published 4.1.0 release.
+  unchanged persisted/wire formats. The following Android evidence
+  belongs to the published 4.1.0 release.
   Android retained `dev.uhden.i2pd` and namespace `dev.uhden.i2pd.router`
   with versionName 4.1.0, arm64-v8a signed versionCode 4010003, x86_64
   4010004 and universal 4010005 (verified but not published), and

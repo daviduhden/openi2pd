@@ -97,7 +97,10 @@ relevant controls: `Type=exec`, `KillSignal=SIGINT`, `KillMode=mixed`,
 `TimeoutStopSec=660`, `Restart=on-failure`, `RestartSec=5`,
 `LimitNOFILE=8192`, `NoNewPrivileges`, `ProtectSystem=strict`,
 `ProtectHome`, `PrivateTmp`, and the frozen journal identifier
-`open-i2pd`. It has no readiness notification and does not claim that a
+`open-i2pd`. The module omits the canonical unit's
+`OPENI2PD_RESTART=systemd-v1` environment and exit-status-75 restart
+controls, so TUI-driven restart is not available on NixOS; restart through
+systemd instead. It has no readiness notification and does not claim that a
 successful start means the router joined the network. Configuration
 under `/etc/i2pd` is operator-managed and is not package-owned; state
 under `/var/lib/i2pd` persists outside the Nix store. Keep the

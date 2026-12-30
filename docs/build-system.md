@@ -67,15 +67,21 @@ Targets:
 - `i2pd-tui` — optional client; does not link the router libraries. Unix uses
   ncursesw, Windows uses the Win32 console/VT backend and a local named pipe.
   See [TUI on Windows](TUI-WINDOWS.md).
-- `i2pd-mail` and `i2pd-irc` are optional Unix clients. Each uses
-  ncursesw and can be selected independently of `i2pd-tui`. The
-  `Mail` and `Irc` components include their respective manual pages
-  when documentation installation is enabled. See
-  [mail](user-guide/mail/terminal.md), [OpenPGP](architecture/mail.md#optional-openpgp-provider)
-  and [IRC](user-guide/irc/README.md).
+- `i2pd-mail` and `i2pd-irc` are optional desktop clients. Each uses
+  ncursesw on Unix and the shared Win32 console/VT backend plus protected
+  named-pipe route guard on Windows, and can be selected independently of
+  `i2pd-tui`. `i2pd_application_support` holds the shared local socket,
+  private storage, credential, console and capability adapters without
+  linking router archives. The `Mail` and `Irc` components include their
+  respective manual pages when documentation installation is enabled. See
+  [mail](user-guide/mail/terminal.md), [Windows mail](user-guide/mail/windows.md),
+  [OpenPGP](architecture/mail.md#optional-openpgp-provider),
+  [IRC](user-guide/irc/README.md), [Windows IRC](user-guide/irc/windows.md)
+  and [platform capabilities](architecture/platform-capabilities.md).
 - test executables from `tests/CMakeLists.txt`, registered with CTest
-  (including the WIN32-only `test-tui-win32-pipe` target and
-  `test-privsep-windows-ipc`).
+  (including the WIN32-only `test-tui-win32-pipe` target,
+  `test-privsep-windows-ipc`, `test-application-platform` when the shared
+  application support target exists, and `test-irc-tunnel` on Unix/Windows).
 
 Options:
 
@@ -85,12 +91,15 @@ Options:
 | `WITH_BINARY` | ON | Build the router |
 | `I2PD_BUILD_TUI` | ON | Build `i2pd-tui` (ncursesw on Unix; Win32 backend on Windows) |
 | `I2PD_TUI_REQUIRED` | ON | Fail configuration if ncursesw is missing on Unix; set OFF for an explicitly degraded build without the TUI |
-| `I2PD_BUILD_MAIL` | OFF | Build `i2pd-mail` with ncursesw. Install it with component `Mail`. |
-| `I2PD_WITH_OPENPGP` | OFF | Enable GPGME for dynamic Unix mail builds on supported Linux and OpenBSD targets. Runtime opt-in requires `--openpgp DIR`. |
-| `I2PD_GPGME_BACKPORT` | OFF | Accept a vendor-maintained 1.x build from 1.18 after verifying its security patches. Do not select by version alone. |
-| `I2PD_BUILD_IRC` | OFF | Build the IRC core and, on Unix with ncursesw, the `i2pd-irc` program in component `Irc`. |
-| `I2PD_WITH_OTR` | OFF | Request the system libotr provider for private IRC on dynamic Unix builds. |
+| `I2PD_BUILD_MAIL` | OFF | Build `i2pd-mail` with ncursesw on Unix or the Win32 console backend on Windows. Install it with component `Mail`. |
+| `I2PD_WITH_OPENPGP` | OFF | Enable GPGME 2.3.1+ for dynamic desktop mail on Linux/OpenBSD or Windows (Windows binding is in-process pending a reviewed helper). Runtime opt-in requires `--openpgp DIR`. |
+| `I2PD_GPGME_BACKPORT` | OFF | Accept a vendor-maintained 1.x build from 1.18 after verifying its security patches on Unix. Do not select by version alone. |
+| `I2PD_BUILD_IRC` | OFF | Build the IRC core and, on Unix with ncursesw or Windows, the `i2pd-irc` program in component `Irc`. |
+| `I2PD_WITH_OTR` | OFF | Request the dynamic system libotr/libgcrypt provider for private IRC on Unix or Win32 desktop builds. |
 | `I2PD_APPLICATIONS_REQUIRED` | OFF | Fail configuration if a requested desktop client or provider is unavailable. |
+| `I2PD_EXPERIMENTAL_REACTOS` | OFF | Explicitly enable experimental Win32 compatibility paths for source builds targeting ReactOS; not a validated platform. |
+| `I2PD_EXPERIMENTAL_FREEDOS` | OFF | Experimental FreeDOS gate; currently fails closed because the required platform/runtime/security stack is unavailable. |
+| `I2PD_REMOTE_CLIENT_ONLY` | OFF | Experimental remote-client-only gate; currently fails closed until a reviewed authenticated remote gateway/client exists. |
 | `I2PD_BUILD_TOOLS` | ON | Build and install the auxiliary tools |
 | `I2PD_BUILD_JNI` | OFF | Android-only JNI shared library; rejected on other platforms |
 | `I2PD_BUILD_WINDOWS_MANUAL` | OFF | Generate Windows HTML Help and include it in the `Documentation` install component |
@@ -128,6 +137,8 @@ Component dependencies are target-scoped:
 | `i2pd` | `libi2pd`, `libi2pdclient`, `libi2pdlang`, `i2pd_privsep` | MiniUPnPc when `WITH_UPNP=ON` |
 | `i2pd_jni` (Android) | `libi2pd`, `libi2pdclient`, `libi2pdlang`, common daemon lifecycle, UPnP, I2PControl and the shared TUI request dispatcher; no `i2pd_privsep` (`I2PD_NO_PRIVSEP`) and no AF_UNIX TUI listener | MiniUPnPc when `WITH_UPNP=ON` |
 | `i2pd-tui` | Threads; Boost headers; ncursesw on Unix; Win32 libraries on Windows | — |
+| `i2pd_application_support` | OpenSSL Crypto, Threads; Windows `advapi32`, `ws2_32`, `shell32` | Host platform sockets/private storage/credential adapters; never links router archives |
+| `i2pd-mail` / `i2pd-irc` | shared application support, `libi2pdlang`, OpenSSL, ncursesw (Unix) or Win32 console libraries; optional GPGME/libotr targets | Selected providers disabled when absent |
 | tools | in-tree libraries, Threads, portability/getopt source | — |
 | tests | in-tree libraries and the `i2pd_privsep` archive | Perl/prove for syntax, portability, client and install checks; fuzzers require Clang |
 
@@ -325,9 +336,10 @@ command line. Verify the resulting signer against the approved identity.
 Review runtime-licenses/PACKAGES in each architecture before distribution.
 
 For the rolling RPM spec supply the same full reviewed main SHA as the
-git_hash macro to both spectool and rpmbuild. The stable RPM uses the
-published immutable `v4.2.0` source asset; the OpenBSD port template requires
-the matching immutable version tag when packaged.
+git_hash macro to both spectool and rpmbuild. The stable RPM spec targets 4.3.0 while its tracked checksum manifest still
+pins the published immutable `v4.2.0` source asset during preparation; the
+OpenBSD port template targets the 4.3.0 version tag, which does not exist
+yet. Update checksums only from a verified published archive.
 
 Open **openi2pd Manual** from the Start menu or open
 `openi2pd.chm` from an extracted ZIP on a local drive. Windows HTML Help

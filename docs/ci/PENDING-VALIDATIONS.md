@@ -9,7 +9,11 @@ containing the recorded worktree changes, and `uncommitted on 13b3a4b64`
 means a descendant containing that worktree (never the baseline SHA alone).
 Select that full descendant and apply the
 [approval prerequisites](SUPERVISOR-APPROVAL.md). No candidate is
-approved by this table.
+approved by this table. The current release-candidate work is committed
+locally on top of `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` and is not
+pushed; push is blocked by managed CodeQL default setup and
+`validation-supervisor` lacks protection rules, so no 4.3.0 campaign row
+is approved or opened yet.
 
 | ID | Component | SHA | Workflow | Platform | Priority | Reason | Status |
 |---|---|---|---|---|---|---|---|
@@ -43,6 +47,7 @@ approved by this table.
 | VALIDATION-0450 | Platform privilege separation | uncommitted on 13b3a4b64 | build-linux.yml, build-openbsd.yml, build-windows.yml | Linux, OpenBSD, Windows | P0 | Run `test-privsep-log` (including `..` traversal), `test-privsep-linux-sandbox` Admin profile, Windows supervisor/IPC/isolation tests and OpenBSD imsg fixtures. Confirm unsupported Windows roles are refused before profile/process creation and ancestor handles are released. | AWAITING_SUPERVISOR_APPROVAL |
 | VALIDATION-0451 | TUI receipts and Android autostart | uncommitted on 13b3a4b64 | build-linux.yml, build-android.yml | Linux ncursesw/Win32 and Android API 29 | P1 | Run `test-tui-console` accepted/error/foreign-field/unknown-key/service-running cases and Android JVM/device autostart flows. Verify marker reads never occur on the UI thread and timeout-accepted receipts omit applied-state fields. | AWAITING_SUPERVISOR_APPROVAL |
 | VALIDATION-0452 | Torrents tracker, queue, admin-load gate and RPC | uncommitted on 13b3a4b64 | build-linux.yml, build-unix-ports.yml | Linux, FreeBSD, NetBSD, macOS | P1 | Run tracker-dispatch variance tests, `LoadingSettingsTransferGate` in `test-torrents-admission`, upload queue-full CHOKE/reject tests, RPC table/UTF-8/downloadDir/error-ordering checks and tracker stats before first announce. Exercise live tracker and peer exchange separately. | AWAITING_SUPERVISOR_APPROVAL |
+| VALIDATION-4504 | Windows optional apps and experimental boundaries | local commits after d309dd6ef (unpublished) | Manual Windows MSVC/MSYS2 lane with `I2PD_BUILD_MAIL=ON`/`I2PD_BUILD_IRC=ON`; no workflow dispatch | Windows 10+; ReactOS/FreeDOS remain unvalidated | P1 | Compile `i2pd-mail`/`i2pd-irc` and run `test-application-platform`, `test-tui-win32-pipe`, `test-mail`, `test-mail-imap`, `test-mail-pgp-mime`, `test-irc-protocol`, `test-irc-session`, `test-irc-workspace` and `test-irc-tunnel`; exercise private DACL/reparse/hard-link/Unicode negatives, eight-client pipe concurrency, console resize/paste, dynamic same-UCRT OTR and GPGME 2.3.1+ provider lanes with DLL/licence closure and no secret diagnostics. Windows OpenPGP remains in-process pending a reviewed helper. | AWAITING_SUPERVISOR_APPROVAL |
 
 Follow the [validation matrix](VALIDATION-MATRIX.md) from build and basic
 checks through core protocols, clients, stability, platforms and mixed roles.

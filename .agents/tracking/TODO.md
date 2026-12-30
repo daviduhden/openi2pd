@@ -15,6 +15,33 @@ dependencies and next actions across requests. This file owns detailed
 backlog entries and historical IDs. Reconcile dated claims with current
 source and [validation evidence](PENDING-VALIDATIONS.md) before closing them.
 
+## December 30 4.3.0 release preparation (REL-4501)
+
+Release notes, changelog, checklist, Android signing, security, packaging,
+install-transition documentation and release/portability skills were
+aligned statically for the 4.3.0 candidate on the uncommitted worktree.
+Checksum-dependent Arch/Artix, Homebrew and RPM manifests remain pinned to
+verified 4.2.0 until a real 4.3.0 source archive exists. Pending: resolve
+managed CodeQL default-setup push block, configure protected
+`validation-supervisor` and campaign variables, commit/publish the exact
+candidate, run the full manual campaign, create signed `v4.3.0` and verify
+published artifacts. No build, test, validator, dispatch, tag or release
+was executed.
+
+## December 30 Windows optional apps and experimental portability
+
+PORT-4504 implements static shared adapters and Windows mail/IRC/OTR/OpenPGP
+source paths, bounded eight-client Windows TUI pipe, ReactOS experimental
+gate and fail-closed FreeDOS/remote-client gates. These optional Windows
+clients are documented as source-only/unbundled in the 4.3.0 release notes
+and are not staged by the Windows release helper. Pending: manual Windows
+builds/tests for clients/providers, Unicode/ACL/reparse/console checks,
+provider DLL/licence packaging, a separate reviewed Windows OpenPGP helper
+process, and any future authorized ReactOS/FreeDOS toolchain or remote
+gateway. See `docs/platforms/compatibility.md`,
+`docs/architecture/platform-capabilities.md` and
+`PENDING-VALIDATIONS.md`; no build, test or workflow was executed.
+
 ## December 30 static review follow-up
 
 The source corrections REG-0439 through REG-0448 in
@@ -1185,7 +1212,7 @@ they do not establish 2.14.0 compatibility. See NET-026.
 - [x] **[GOV-006]** Run zizmor and yamllint on `.github/workflows`; pin actions to commit SHAs, disable checkout credential persistence and add `.yamllint.yml`.
   - Priority P0; Status Implemented; zizmor reports no findings (5 suppressed); yamllint clean. CI triggers remain manual-only.
 - [ ] **[GOV-007]** Establish reusable Agent Skills for the project's subsystem workflows.
-  - Priority P1; Status Implemented / static; `.agents/skills/` contains the README index plus 19 skills: 18 subsystem skills (`cpp23`, `memory-security`, `i2p-interop`, `cryptography`, `privsep`, `openbsd`, `linux-windows`, `torrent`, `tui`, `android`, `i18n`, `build`, `packaging`, `tooling`, `release`, `upstream`, `ci`, `documentation`) plus the coordination skill `agent-coordination`, with single-line frontmatter, precise activation/exclusion descriptions, `Known issues and decisions`, `Do not` policy pointers, coordinator-owned tracking language and at least one licensed `references/` checklist. `openi2pd-tooling` includes `references/perl-inventory.md`; no separate Perl/IPC skill was added because it would duplicate tooling/privsep/platform ownership.
+  - Priority P1; Status Implemented / static; `.agents/skills/` contains the README index plus 20 skills: 19 subsystem skills (`cpp23`, `memory-security`, `i2p-interop`, `cryptography`, `privsep`, `openbsd`, `linux-windows`, `portability`, `torrent`, `tui`, `android`, `i18n`, `build`, `packaging`, `tooling`, `release`, `upstream`, `ci`, `documentation`) plus the coordination skill `agent-coordination`, with single-line frontmatter, precise activation/exclusion descriptions, `Known issues and decisions`, `Do not` policy pointers, coordinator-owned tracking language and at least one licensed `references/` checklist. `openi2pd-tooling` includes `references/perl-inventory.md`; no separate Perl/IPC skill was added because it would duplicate tooling/privsep/platform ownership.
   - Files: `.agents/skills/**`, `AGENTS.md`, `TODO.md`, `ROADMAP.md`, `PROGRESS.md`, `tests/check-agent-skills.cmake`, `tests/CMakeLists.txt`, `docs/testing.md`.
   - Acceptance: exact README/expected-skill inventory; names match directories; descriptions are unique, bounded and activation-specific; required sections include `Known issues and decisions`, `Do not` and `References`; references are linked and licensed; skills link to global policy instead of duplicating it; no skill authorizes local builds/tests or coordinator-only tracking edits.
   - Validation: `agent-skills-static` passed locally as a compile-free source check; docs-link/branding checks, CTest execution and manual CI remain pending. No skill was executed and no build/test/workflow was run.
@@ -1404,7 +1431,7 @@ when there is no older ID.
   - Files: `libi2pd/{Crypto,Queue,Gost,Socks5,Transports,TransportSession,NetDbRequests,Blinding,util}.h`, `libi2pd/{Config,IdentMetrics,NTCP2,SSU2Session}.cpp`, `libi2pd_client/{BOB.cpp,TorrentsDHT.cpp,ClientContext.cpp,MatchedDestination.h,TorrentPayloadStorage.h,SOCKS.cpp,SOCKS.h}`, `daemon/I2PControlHandlers.h`, `privsep/{Channel,OpenBSDImsg,Supervisor,WindowsIpc}.cpp`, `i18n/check-i18n-catalogs.pl`, `tests/check-{build-system,legal-metadata,packaging}.cmake`, `tools/{CMakeLists.txt,test-perl-install.cmake,test-tools-cli.cmake,test-tools-inventory.cmake,tests/i2pdctl.t}`, `contrib/static/build-musl.sh`, `.github/workflows/packaging.yml`, `android/app/src/main/{cpp/i2pd_android.cpp,java/dev/uhden/i2pd/router/{DaemonWrapper.java,RouterStatusParser.java},res/values-w600dp/dimens.xml}`, `android/app/src/test/java/dev/uhden/i2pd/router/RouterStatusParserTest.java`, `docs/{static-build-audit.md,security/openbsd-validation.md}`.
   - Residual: Android SAF status on the UI thread, JNI state calls under the state monitor, unused data-directory JNI helpers, `TorrentsComments.h` guard asymmetry, `AcceptLocalControlPeer` template hazard and unaudited provider/ABI branches. The CMake `CURSES_INCLUDE_DIRS` concern is not a defect (module variable since CMake 3.1).
 - [ ] **[CI-003]** Enforce continuous agent and skills synchronization on every repository change.
-  - Priority P1; Status Implemented / static; Pending CI tests. `scripts/validate-agent-knowledge.pl` now implements the same substantive instruction/skill, heading/link and report contract with core Perl; semantic relevance remains a reviewer decision. The manual maintenance gate and manual validation use its Test::More suite. All 19 skills retain maintenance-learning sections. Earlier Python-run evidence does not validate the Perl port; no branch protection changes were made.
+  - Priority P1; Status Implemented / static; Pending CI tests. `scripts/validate-agent-knowledge.pl` now implements the same substantive instruction/skill, heading/link and report contract with core Perl; semantic relevance remains a reviewer decision. The manual maintenance gate and manual validation use its Test::More suite. All 20 current skills retain maintenance-learning sections. Earlier Python-run evidence does not validate the Perl port; no branch protection changes were made.
   - Validation: local compile-free checks passed; the GitHub Actions workflow itself remains pending a future manual dispatch.
 
 ## CI-driven compile/link audit continuation

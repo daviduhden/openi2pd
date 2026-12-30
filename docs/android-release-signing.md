@@ -9,20 +9,24 @@ install the app, follow [Check the download](user-guide/android/setup.md#check-t
 ## Identify the product
 
 The [4.2.0 release record](releases/4.2.0.md#public-download-verification)
-establishes the following baseline. Compare the next candidate with the
-last published package before offering an update.
+establishes the last published baseline. Compare the 4.3.0 candidate with
+that package before offering an update.
 
-| Property | Published 4.2.0 value |
-|---|---|
-| Application ID | `dev.uhden.i2pd` |
-| Production split | `arm64-v8a` |
-| Minimum Android API | 29 |
-| Version name and code | `4.2.0` and `4020003` |
-| Public download | `openi2pd-4.2.0-android-arm64-v8a.apk` |
-| Signing certificate SHA-256 | `7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e` |
+| Property | Published 4.2.0 value | 4.3.0 candidate |
+|---|---|---|
+| Application ID | `dev.uhden.i2pd` | `dev.uhden.i2pd` |
+| Production split | `arm64-v8a` | `arm64-v8a` |
+| Minimum Android API | 29 | 29 |
+| Version name and code | `4.2.0` and `4020003` | `4.3.0` and `4030003` |
+| Public download | `openi2pd-4.2.0-android-arm64-v8a.apk` | Pending publication |
+| Signing certificate SHA-256 | `7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e` | Same production certificate |
 
 The previous arm64 version codes were `4010003` for 4.1.0 and `4000003`
 for 4.0.0. Keep the signer consistent and increase the version code.
+The 4.3.0 candidate uses base versionCode `4030000`; splits are
+`4030003` (arm64-v8a), `4030004` (x86_64) and `4030005` (universal).
+The signed 4.3.0 APK remains pending the authorized validation campaign,
+protected approval and publication.
 The package ID determines which installation receives the update. The
 Java, AIDL and JNI namespace is `dev.uhden.i2pd.router`.
 
@@ -74,13 +78,14 @@ release tag's source revision.
 The signer verifies the input `SHA256SUMS` and the version, platform,
 commit and run in `BUILDINFO`. It rejects an already signed APK, a
 debuggable application or an unexpected native ABI. It checks the
-package ID, minimum API and version and requires both `libi2pd.so` and
-`libc++_shared.so`. The build checks ELF segment alignment separately.
+package ID, minimum API and version and requires `libi2pd.so`,
+`libopeni2pd_irc.so` and `libc++_shared.so`. The build checks ELF segment
+alignment separately.
 
 After 16 KiB native ZIP alignment, the signer checks the certificate in
 the PKCS#12 store, then signs with APK schemes v2 and v3. It verifies
 alignment, both schemes, one matching production signer, package metadata
-and unchanged bytes for both native libraries. The verification command
+and unchanged bytes for all three native libraries. The verification command
 uses API 24 to exercise v2 alongside v3. The app still requires API 29.
 
 An authorized reviewer can inspect the extracted

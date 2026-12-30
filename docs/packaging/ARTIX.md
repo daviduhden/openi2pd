@@ -27,7 +27,9 @@ same release archive. The base package ships
 repository); their pacman hooks create the `i2pd` account and private
 directories without systemd.
 
-The stable recipe selects 4.2.0. The Git variant builds a reviewed
+The stable recipe selects 4.2.0 and remains pinned to that verified
+archive during 4.3.0 preparation until the published 4.3.0 archive and
+reviewed metadata update exist. The Git variant builds a reviewed
 revision from `main`. Install one init package alongside the router.
 The project does not operate a binary repository. See the
 [Pacman guide](PACMAN.md) for the common package checks.

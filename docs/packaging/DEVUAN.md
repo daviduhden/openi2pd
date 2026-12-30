@@ -18,8 +18,9 @@ Development sources also support the same
 [optional build profiles](DEBIAN.md#optional-build-profiles) for Mail and
 IRC. Verify the selected build dependencies in your Devuan suite.
 
-The project does not publish a Devuan apt repository. For 4.2.0, check
-the [compatibility matrix](COMPATIBILITY.md) before installing local
+The project does not publish a Devuan apt repository. For the 4.3.0
+candidate or the published 4.2.0 baseline, check the
+[compatibility matrix](COMPATIBILITY.md) before installing local
 packages. Container checks on earlier metadata did not exercise a booted
 SysVinit, OpenRC or runit service or AppArmor enforcement.
 
@@ -84,7 +85,7 @@ Build and install locally with the same commands as Debian:
 
 ```sh
 dpkg-buildpackage -us -uc -b
-sudo apt install ./i2pd_4.2.0-1_amd64.deb ./i2pd-tui_4.2.0-1_amd64.deb
+sudo apt install ./i2pd_4.3.0-1_amd64.deb ./i2pd-tui_4.3.0-1_amd64.deb
 ```
 
 On Devuan, verify the service through SysVinit rather than systemd:

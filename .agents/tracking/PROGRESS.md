@@ -10,6 +10,65 @@ Documents project documentation.
 
 # Progress log
 
+## December 30 4.3.0 release preparation (local commits after d309dd6ef, REL-4501)
+
+Static-only release preparation on top of the Windows optional-application
+pass; no builds, tests, validators, workflow dispatches, Git writes or
+releases were executed.
+
+- Reconciled `RELEASE.md` and `docs/releases/4.3.0.md` for 4.3.0 with the
+  Java Streaming `cryptotype=0` interoperability caveat, private backup
+  guidance, source-only Windows optional-client limitations, explicit
+  pending validation/download/evidence sections and valid root relative
+  links. Updated `CHANGELOG.md`, `ChangeLog` and
+  `docs/releases/RELEASE-CHECKLIST.md` for the pending candidate and
+  optional-Windows validation limit.
+- Updated `docs/android-release-signing.md` for the 4.3.0 candidate
+  (`4030000` base and `4030003` arm64), `openi2pd-release` and
+  `openi2pd-packaging` skills, `docs/ci/SUPERVISOR-APPROVAL.md`,
+  `docs/security/github-security.md`, documentation/portability wording
+  for Windows DACL/mail/IRC paths, `test-tui-console` product version
+  fixture, Debian/Devuan/Ubuntu/Fedora/Atomic/Arch/Artix/Pacman/Homebrew
+  transition documentation, packaging overview/compatibility/reproducibility
+  notes and `contrib/rpm`/`contrib/ci` maintainer notes.
+- Kept checksum-dependent Arch/Artix stable recipes, Linux Homebrew formula
+  and RPM `source.sha256` pinned to verified 4.2.0; no 4.3.0 tag, release,
+  source archive, APK or checksum was invented. Recorded the managed CodeQL
+  default-setup push block, unprotected `validation-supervisor` environment
+  and fixed repository variables in `BLOCKERS.md`, `CONTINUATION.md`,
+  `TASKS.md` and `SUPERVISOR-APPROVAL.md`.
+
+## December 30 Windows optional applications and experimental portability (local commits after d309dd6ef)
+
+Implemented static-only shared platform adapters and Windows source paths
+for optional desktop applications without weakening existing platforms or
+running builds/tests/workflows.
+
+- Added `applications/PlatformCapabilities.*` with the closed component
+  vocabulary and runtime export probes, `LocalSocket.*` for bounded
+  nonblocking loopback sockets (POSIX/Winsock2), `PrivateStorage.*` with
+  pinned directories, protected DACL/reparse checks, exclusive locking and
+  atomic leaf publication, `ConsoleRuntime.*` for UTF-16 command lines and
+  console restoration, and `CredentialStore.*` for explicit DPAPI/Credential
+  Manager adapters.
+- Enabled Windows CMake targets for `i2pd_application_support`,
+  `i2pd_application_ipc`, `i2pd-mail` and `i2pd-irc`; ported mail/IRC
+  tunnels, paths, storage wrappers, console startup and route admission;
+  bounded Windows TUI pipe to eight concurrent clients; added dynamic
+  same-UCRT OTR provider discovery and Windows GPGME/OpenPGP source binding
+  (in-process limitation documented); added ReactOS gate and fail-closed
+  FreeDOS/remote-only options.
+- Added `docs/platforms/{windows,reactos,freedos,compatibility}.md`,
+  `docs/experimental/*`, `docs/user-guide/{mail/windows,irc/windows,irc/otr}.md`,
+  `docs/architecture/platform-capabilities.md`, security/build/dependency
+  updates and the `openi2pd-portability` Agent Skill. Static follow-up fixes
+  corrected POSIX shared-storage publication, hardened Windows private
+  directories (fixed drive, protected ACL, reserved device names, stale lock
+  recovery), replaced POSIX select with poll, restored POSIX console state,
+  and added Windows UTF-8 TUI arguments. No dynamic validation is claimed;
+  pending cases are recorded as VALIDATION-4504 in `PENDING-VALIDATIONS.md`
+  and `docs/ci/PENDING-VALIDATIONS.md`.
+
 ## December 30 second static pass (uncommitted on 13b3a4b64)
 
 A second read-only review wave covered the working-tree corrections and

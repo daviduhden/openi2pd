@@ -20,7 +20,7 @@ This page records the audited GitHub security configuration and the local
 integration added to the repository. Local configuration is versioned here;
 repository settings that require an administrator are listed separately and
 are not changed by repository files. Remote observations below were read on
-2026-12-19 and supplemented on December 24–27, 2026. They can change
+2026-12-19 and supplemented on December 24–30, 2026. They can change
 without a local commit.
 
 ## Repository layout and dependency coverage
@@ -108,7 +108,8 @@ coverage is not claimed.
 | Base image pinning | Dockerfile uses `alpine:3.25.1`; optional `packaging.yml` static digest input still names the reviewed `alpine:3.24.4` digest | Keep tag updates explicit; review and rotate the optional static digest separately. |
 | Repository rulesets | Active ruleset `Protect main from deletion and force pushes` blocks branch deletion and non-fast-forward updates on `refs/heads/main` | Keep normal pushes available for the sole maintainer. |
 | Branch protection on `main` | No classic branch protection; covered by the active repository ruleset | No additional required checks because CI is manual-only. |
-| Release environment | `android-openi2pd-release` has required reviewer `daviduhden`, branch policy, admin bypass allowed | Keep signing secrets only in this environment. |
+| Release environment | `android-openi2pd-release` has required reviewer `daviduhden`, branch policy, `prevent_self_review: false`, admin bypass allowed | Keep signing secrets only in this environment; resolve the approval-policy mismatch before production signing. |
+| Validation environment | `validation-supervisor` exists with no protection rules, `prevent_self_review: false` and `can_admins_bypass: true`; repository variables are pinned to `build-linux.yml` and `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` | Protected configuration is required by [SUPERVISOR-APPROVAL](../ci/SUPERVISOR-APPROVAL.md) before any campaign dispatch. |
 | Release tags/assets | `v4.2.0` published December 27, 2026 with 104 assets, including a signed Android arm64-v8a APK, an SPDX SBOM, `SHA256SUMS` and `SHA512SUMS`. Previous releases include `v4.1.0` (24 assets) and `v4.0.0` (23 assets). | No Artifact Attestation or independent SBOM signature is published. Verify the signed tag and APK certificate separately. |
 
 ## Security advisories and private reporting

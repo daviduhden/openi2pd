@@ -22,7 +22,9 @@ Each directory contains a `PKGBUILD`, its generated `.SRCINFO` and a
 maintainer `README.md`. The recipes use CMake and Ninja, install the
 systemd unit, sysusers/tmpfiles snippets, configuration and notices under
 the preserved `i2pd` identifiers, and use `backup=()` for configuration
-files. The stable recipe selects 4.2.0. Use the Git variant to package a
+files. The stable recipe selects 4.2.0 and remains pinned to that verified
+archive during 4.3.0 preparation until the published 4.3.0 archive and
+reviewed metadata update exist. Use the Git variant to package a
 reviewed commit from `main`. See the [Pacman guide](PACMAN.md) for the
 package split and the [compatibility matrix](COMPATIBILITY.md) for the
 limits of the container tests. This project does not publish an AUR entry

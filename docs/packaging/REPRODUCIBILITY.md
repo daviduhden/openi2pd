@@ -58,8 +58,9 @@ variables from `dist/source-reproducibility.txt`; the source archive is
 verified by decompressing to a temporary file before `git get-tar-commit-id`
 (avoiding a gzip SIGPIPE hazard under `pipefail`). These validation archives
 are separate from the tracked `contrib/rpm/source.sha256`, which pins the
-published v4.2.0 release asset; never update the tracked checksum to match a
-generated tree archive. The stable and git spec `%prep` guard fails clearly
+published v4.2.0 release asset during 4.3.0 preparation; update it only
+after the published 4.3.0 archive is verified. Never update the tracked
+checksum to match a generated tree archive. The stable and git spec `%prep` guard fails clearly
 when an archive lacks the current SELinux packaging files.
 
 The published 4.1.0 source archive and its recorded checksum in the

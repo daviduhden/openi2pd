@@ -141,7 +141,7 @@ The local build and install commands are the common Debian ones:
 
 ```sh
 dpkg-buildpackage -us -uc -b
-sudo apt install ./i2pd_4.2.0-1_amd64.deb ./i2pd-tui_4.2.0-1_amd64.deb
+sudo apt install ./i2pd_4.3.0-1_amd64.deb ./i2pd-tui_4.3.0-1_amd64.deb
 sudo systemctl status i2pd
 sudo service i2pd status
 ```

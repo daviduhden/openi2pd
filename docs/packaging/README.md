@@ -17,13 +17,17 @@ each build, installation, service and upgrade, including untested paths.
 
 ## Choosing a source
 
-For [4.2.0](../releases/4.2.0.md), use the post-release recipes on
-`main` for Homebrew, Pacman and RPM. The tagged tree predates the final
-source archive digest and still references the 4.1.0 archive.
-Check the recipe URL and digest before comparing results with a local
-checkout. See the [4.1.0 release record](../release/4.1.0-readiness.md)
-for the scope of the historical binaries. A local template does not
-establish availability in a distribution repository.
+For the 4.3.0 candidate, Debian, Fedora/RPM, OpenBSD and local
+Gentoo/Guix/Nix templates target 4.3.0, while Arch/Artix stable recipes,
+the Linux Homebrew formula and the RPM `source.sha256` manifest remain
+pinned to the verified [4.2.0 archive](../releases/4.2.0.md) until the
+published 4.3.0 source archive is verified and the post-publication
+metadata update is reviewed. The 4.3.0 tag and artifacts do not exist
+yet. Check the recipe URL and digest before comparing results with a
+local checkout. See the [4.2.0 release record](../releases/4.2.0.md)
+for the last published binaries and [4.1.0](../release/4.1.0-readiness.md)
+for earlier history. A local template does not establish availability in
+a distribution repository.
 
 ## Documentation in packages
 
@@ -34,6 +38,12 @@ records. Keep the source archive intact for contributors who need to
 reproduce repository checks. The `Runtime`, `Tui`, `Mail`, `Irc` and `Tools` components
 install the manual pages for their own binaries even when
 `I2PD_INSTALL_DOCS=OFF`.
+
+Optional native Windows client source builds and experimental
+portability status are tracked in
+[Windows platform](../platforms/windows.md) and
+[component compatibility](../platforms/compatibility.md); the Windows
+release helper does not yet stage those clients.
 
 ## Optional Unix clients
 
@@ -262,5 +272,7 @@ only and never publish packages, repositories, bottles or images. See
 - [Dependencies](../dependencies.md)
 - [SELinux policy on Fedora](SELINUX.md)
 - [SELinux and AppArmor scope note](../security/privilege-separation.md)
+- [4.3.0 release record](../releases/4.3.0.md) (candidate, publication
+  pending with exact evidence placeholders)
 - [4.2.0 release record](../releases/4.2.0.md) (published,
   validated historical evidence)

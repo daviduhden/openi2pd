@@ -39,6 +39,14 @@ runs only in manually dispatched GitHub Actions.
 - Update release notes, changelog, readiness register, tracking files and
   relevant skills. Record which CMake/C++ compiler, OpenSSL/LibreSSL,
   Android and packaging inputs are expected.
+- For the 4.3.0 candidate, keep optional Windows mail/IRC clients
+  source-only and unstaged by the Windows release helper, exclude
+  ReactOS/FreeDOS from release artifacts, and keep Arch/Artix stable
+  recipes, the Linux Homebrew formula and `contrib/rpm/source.sha256`
+  pinned to the verified 4.2.0 archive until the published 4.3.0 archive
+  digest and reviewed metadata update exist. Do not dispatch while managed
+  CodeQL default setup or unprotected `validation-supervisor` blocks push
+  and approval; record the block instead of bypassing protections.
 
 ## 2. Commit and publish the candidate
 

@@ -10,8 +10,12 @@ openi2pd: manual validation matrix.
 For changes after the release, use the [individual cases](PENDING-VALIDATIONS.md),
 including the December 30 static corrections REG-0439 through REG-0452 in
 [BUILD-REGRESSIONS](../BUILD-REGRESSIONS.md) and their cases VALIDATION-0439
-through VALIDATION-0452 (the second pass REG-0449 through REG-0452 is
-uncommitted on top of `13b3a4b64`; no `v4.3.0` tag or release exists).
+through VALIDATION-0452 (earlier passes were uncommitted on top of
+`13b3a4b64`; the current release-candidate work is committed locally on
+top of `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` and not pushed, and no
+`v4.3.0` tag or release exists). Push and campaign dispatch remain blocked
+by managed CodeQL default setup and the unprotected `validation-supervisor`
+environment.
 The Linux system compiler lane must link both the adapter and the test
 binary as PIE. Inspect the argument, configuration and directory lease
 cases individually. A successful link cannot establish host behavior.
@@ -20,8 +24,10 @@ Review [approval requirements](SUPERVISOR-APPROVAL.md), [pending cases](PENDING-
 and [historical scope](REGRESSION-HISTORY.md) before selecting any jobs.
 
 See [CI](../ci.md) for workflow selection and how to interpret results.
-The [4.2.0 release record](../releases/4.2.0.md#release-evidence)
-links each result to a run on `083c2f235`. A successful workflow covers
+The historical [4.2.0 release record](../releases/4.2.0.md#release-evidence)
+links each result to a run on `083c2f235`. The
+[4.3.0 candidate record](../releases/4.3.0.md#release-evidence) is pending
+and claims no run, digest or artifact. A successful workflow covers
 only the jobs and cases that ran on that commit. Check optional skips
 before applying a result to another configuration.
 
