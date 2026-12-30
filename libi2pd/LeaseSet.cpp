@@ -2036,7 +2036,6 @@ namespace data
 		// Keep the signed LS2 header expiry for local records built from an
 		// I2CP buffer. Encrypted outer records are parsed by the derived
 		// class; outer expiry itself has a different header layout.
-		const auto identity = GetIdentity ();
 		if (identity
 			&& (storeType == NETDB_STORE_TYPE_STANDARD_LEASESET2 || storeType == NETDB_STORE_TYPE_META_LEASESET2))
 		{
