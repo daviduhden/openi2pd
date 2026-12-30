@@ -12,9 +12,10 @@ Keep private keys, logs, network identities and reproduction details out
 of public issues. Share only the minimum sanitized evidence privately.
 
 The [security policy](.github/SECURITY.md) defines supported versions,
-disclosure and response. Fixes land on `main`. Version 4.3.0 is the
-current stable and security-supported release under the openi2pd name;
-version 4.0.0 was the first stable release under this name. No version
+disclosure and response. Fixes land on `main`. Version 4.2.0 is the
+latest published stable and security-supported release; version 4.3.0
+is the current release candidate under final validation. Version 4.0.0
+was the first stable release under this name. No version
 branches are maintained; fixes are delivered through new immutable
 `vX.Y.Z` tags on validated `main` commits.
 

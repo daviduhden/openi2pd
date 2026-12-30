@@ -7,7 +7,40 @@ openi2pd: Changelog.
 
 # Changelog
 
-## Unreleased
+## 4.3.0 — 2026-12-30
+
+- **Native Unix applications.** Add optional `i2pd-mail` (POP3, read-only
+  IMAP, SMTP, MIME attachments, saved plain drafts and optional OpenPGP)
+  and `i2pd-irc` (multi-network IRCv3/CAP/NAMES, reconnect and optional
+  OTRv3). Both stay opt-in build profiles.
+- **Terminal workspace.** Extend the TUI with split/zoom details,
+  command palette, search/filter/sort, bookmarks, themes, compact and
+  accessible layouts, privacy screen, custom preferences and Default,
+  Vi and Emacs profiles. Add `--query`, `--apply`, `--json` and
+  `--watch-progress` CLI modes.
+- **Android.** Modernize to Material 3 Expressive adaptive views,
+  live traffic history, appearance controls, optional mail/IRC screens
+  and SAF/autostart improvements while retaining Java 25, the existing
+  application ID and production signing identity. Version name 4.3.0,
+  base version code 4030000.
+- **Router and protocols.** Start pre-registered destination listeners,
+  preserve direct-garlic netDb authority and non-floodfill go-away
+  replies, reject nested garlic cloves, harden SSU2 proxy/provider
+  failures, blinded lookups, Streaming windows/ACKs, SAM options and
+  tunnel reload bounds.
+- **Isolation and stability.** Expand Linux/OpenBSD/Windows/FreeBSD
+  sandbox, IPC, credential and worker hardening; fail closed on policy-
+  only Windows roles; cleanse transient payloads; add PIE/RELRO/noexec
+  checks and an independent LeakSanitizer lane.
+- **BitTorrent and RPC.** Preview legacy I2PSnark topics, rank rare
+  pieces within priorities, batch initial tracker jitter, revoke the
+  upload slot on a full queue, stabilize `torrent-get` table output and
+  UTF-8 paths, preserve never-announced tracker stats and gate RPC/
+  facade actions on the admin settings load.
+- **Platform and packaging.** Update Debian/Fedora/Arch/Artix/OpenBSD
+  recipes and local Gentoo/Guix/Nix templates for 4.3.0; keep manual-only
+  CI approval guards, four UI languages and experimental Unix port
+  evidence separate.
 
 - Start destinations whose streaming listeners were registered before
   startup, so LeaseSet publication and per-port listeners become active.

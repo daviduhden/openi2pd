@@ -183,6 +183,16 @@ upstream tag.
 - No upstream change is validated until the corresponding manual CI lane and
   provenance/vectors are updated.
 
+## Known issues and decisions
+
+- Keep upstream synchronization changes scoped to reviewed commits and
+  consumers. Record omitted or adapted changes in the internal ledger with
+  their rationale instead of copying unreviewed upstream code.
+- OpenSSL branch availability and Boost feature gates are version-specific;
+  verify the local supported floors before adopting newer upstream APIs.
+- Do not update the Java reference pin without checking the official stable
+  release and preserving the previous provenance row.
+
 ## Do not
 
 - Do not run `sync.sh`, clone/fetch into the tree, build, test, fuzz, run

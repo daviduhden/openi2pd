@@ -152,6 +152,7 @@ nav:
       - Supervisor approval: ci/SUPERVISOR-APPROVAL.md
       - Pending checks: ci/PENDING-VALIDATIONS.md
       - Regression history: ci/REGRESSION-HISTORY.md
+      - 4.3.0 release notes: releases/4.3.0.md
       - 4.2.0 release notes: releases/4.2.0.md
       - Stable release checklist: releases/RELEASE-CHECKLIST.md
       - 4.1.0 release readiness: release/4.1.0-readiness.md

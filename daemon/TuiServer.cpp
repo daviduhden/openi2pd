@@ -64,6 +64,7 @@ namespace tui
 		constexpr size_t MAX_REQUESTS_PER_CONNECTION = 4096;
 		constexpr auto MAX_CONNECTION_DURATION = std::chrono::minutes (30);
 		constexpr size_t MAX_CLIENTS = 8;
+	}
 
 		// A slot owns the descriptor, its authority and any pipelined input.
 		// Destruction on EOF, failure or Stop discards all three together.
@@ -95,7 +96,6 @@ namespace tui
 			const SteadyClock::time_point m_End = SteadyClock::now () + MAX_CONNECTION_DURATION;
 			SteadyClock::time_point m_Deadline = SteadyClock::now () + CLIENT_IDLE_TIMEOUT;
 		};
-	}
 
 	class Server::Impl
 	{
