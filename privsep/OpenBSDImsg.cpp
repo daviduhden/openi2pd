@@ -489,6 +489,12 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> ImsgChannel::Receive 
 				return i2p::unexpected (std::string ("fcntl(received FD_CLOEXEC): ") + strerror (errno));
 		}
 		auto decoded = Decode (payload);
+		auto wipeDecoded = i2p::modern::ScopeExit (
+			[&decoded]
+			{
+				if (decoded && !decoded->payload.empty ())
+					OPENSSL_cleanse (decoded->payload.data (), decoded->payload.size ());
+			});
 		if (!decoded)
 			return i2p::unexpected (std::string ("protocol: ") + std::string (decoded.error ().text));
 		// Send reserves the outer type and mirrors the request ID.

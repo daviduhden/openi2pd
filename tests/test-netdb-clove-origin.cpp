@@ -101,7 +101,7 @@ void TestCloveAllowList ()
 	assert (IsAllowedCloveMessageType (eI2NPDatabaseLookup));
 	assert (IsAllowedCloveMessageType (eI2NPDatabaseSearchReply));
 	assert (IsAllowedCloveMessageType (eI2NPDeliveryStatus));
-	assert (IsAllowedCloveMessageType (eI2NPGarlic));
+	assert (!IsAllowedCloveMessageType (eI2NPGarlic)); // nested router garlic is rejected
 	assert (IsAllowedCloveMessageType (eI2NPData));
 	assert (IsAllowedCloveMessageType (eI2NPShortTunnelBuildReply));
 	// Tunnel/build requests must never be injected from a clove.

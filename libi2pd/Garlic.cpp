@@ -1559,6 +1559,14 @@ namespace garlic
 					LogPrint (eLogWarning, "Garlic: Skipped clove for another destination (",
 						GetI2NPDispatchCounters ().wrongDestination.load (), " such cloves)");
 			}
+			else if (message[I2NP_HEADER_TYPEID_OFFSET] == eI2NPGarlic)
+			{
+				// Nested garlic is rejected across every clove delivery
+				// mode before allocation or forwarding.
+				++GetI2NPDispatchCounters ().disallowedCloveType;
+				if (g_CloveTypeDrops.Record ())
+					LogPrint (eLogWarning, "Garlic: Rejected nested garlic clove");
+			}
 			else
 				switch (deliveryType)
 				{
@@ -2186,6 +2194,12 @@ namespace garlic
 				break;
 			}
 			I2NPMessageType typeID = (I2NPMessageType)(buf[0]);
+			if (typeID == eI2NPGarlic)
+			{
+				++GetI2NPDispatchCounters ().disallowedCloveType;
+				if (g_CloveTypeDrops.Record ()) LogPrint (eLogWarning, "Garlic: Rejected nested ECIES garlic clove");
+				break;
+			}
 			buf++; // typeid
 			uint32_t msgID = bufbe32toh (buf);
 			buf += 4; // msgID
@@ -2230,6 +2244,12 @@ namespace garlic
 			buf += 4;
 			if (flag & 0x10) buf += 4; // delivery delay, unused
 			I2NPMessageType typeID = (I2NPMessageType)(buf[0]);
+			if (typeID == eI2NPGarlic)
+			{
+				++GetI2NPDispatchCounters ().disallowedCloveType;
+				if (g_CloveTypeDrops.Record ()) LogPrint (eLogWarning, "Garlic: Rejected nested ECIES garlic clove");
+				break;
+			}
 			buf++; // typeid
 			uint32_t msgID = bufbe32toh (buf);
 			buf += 4; // msgID

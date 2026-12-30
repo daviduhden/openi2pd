@@ -2368,7 +2368,7 @@ sub reviewed_checkout {
           "$default\nrepository: microsoft/vcpkg\n$commit\npath: .ci-vcpkg";
     }
     if ( $file eq 'release-preparation.yml' ) {
-        my $baseline = 'ebc9f39c1506e5052de67c0719190cdfd6dcc0fa';
+        my $baseline = '083c2f2357a6ffb9a871787410053f7f80e20a60';
         return $inputs eq "with:\nref: $baseline\npath: source-baseline\n$end";
     }
     return 0;

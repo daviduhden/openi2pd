@@ -117,7 +117,11 @@ extern "C" JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_IrcNative_finish (J
 	{
 		std::lock_guard lock (owner);
 		// Each service UID is single-use, including after a failed frame.
-		if (generation == current) active.reset ();
+		if (generation == current)
+		{
+			active.reset ();
+			current = 0;
+		}
 	}
 	catch (...)
 	{

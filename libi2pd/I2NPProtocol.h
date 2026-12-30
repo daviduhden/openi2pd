@@ -607,7 +607,6 @@ constexpr bool IsAllowedCloveMessageType (uint8_t typeID) noexcept
 	case eI2NPDatabaseLookup:
 	case eI2NPDatabaseSearchReply:
 	case eI2NPDeliveryStatus:
-	case eI2NPGarlic:
 	case eI2NPData:
 	case eI2NPTunnelBuildReply:
 	case eI2NPVariableTunnelBuildReply:

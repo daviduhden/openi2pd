@@ -52,7 +52,7 @@
 
 #if defined(__linux__)
 #include <sys/random.h>
-#elif defined(__OpenBSD__) || defined(__FreeBSD__)
+#elif defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__APPLE__) || defined(__NetBSD__)
 #include <stdlib.h>
 #if defined(__FreeBSD__)
 #include <sys/procctl.h>

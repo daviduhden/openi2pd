@@ -2822,19 +2822,12 @@ namespace client
 		}
 		catch (...)
 		{
-			// Roll back every listener and LeaseSet substate that may have
-			// started before the failure. Stop() leaves a listener in the
-			// restartable Stopped state; no listener is retired here.
-			for (auto it = targets.rbegin (); it != targets.rend (); ++it)
-			{
-				try
-				{
-					(*it)->Stop ();
-				}
-				catch (...)
-				{
-				}
-			}
+			// Restore the LeaseSet service without calling Stop() on the
+			// streaming destinations: StopInternal() clears any acceptor
+			// registered before Start(), losing a caller-owned listener.
+			// StartInternal() is idempotent, so a retry resumes any target
+			// that already started; an explicit caller Stop() still retires
+			// every listener.
 			try
 			{
 				LeaseSetDestination::Stop ();
