@@ -8,7 +8,7 @@
  * asynchronous send buffers, the per-connection Stream state
  * (sequence/ACK, RTT, window, RTO, resend and pacing) and
  * StreamingDestination for accepting, pooling and dispatching streams.
- * Receive timeouts are capped by MAX_RECEIVE_TIMEOUT.
+ * Long reads refresh leases at intervals of at most MAX_RECEIVE_TIMEOUT.
  *
  */
 
@@ -133,6 +133,24 @@ namespace stream
 	const int INITIAL_RTO = 9000; // in milliseconds
 	const int INITIAL_PACING_TIME = 1000 * INITIAL_RTT / INITIAL_WINDOW_SIZE; // in microseconds
 	const int MIN_SEND_ACK_TIMEOUT = 2; // in milliseconds
+	// Interval and remainder use monotonic microseconds. The four-byte
+	// sequence space bounds the useful credit even after a long suspend.
+	struct AckCredit
+	{
+		int64_t packets;
+		uint64_t remainder;
+
+		static constexpr AckCredit At (uint64_t now, uint64_t previous, uint64_t interval, uint64_t carried)
+		{
+			if (!previous || now < previous) return { INITIAL_WINDOW_SIZE, 0 };
+			interval = std::clamp<uint64_t> (interval, 1, 1000000ULL * STREAMING_MTU);
+			const auto elapsed = now - previous;
+			const auto partial = elapsed % interval + carried % interval;
+			const auto whole = std::min<uint64_t> (elapsed / interval, UINT32_MAX);
+			return { static_cast<int64_t> (std::min<uint64_t> (whole + partial / interval, UINT32_MAX)),
+				partial % interval };
+		}
+	};
 	const int SYN_TIMEOUT = 200; // how long we wait for SYN after follow-on, in milliseconds
 	const size_t MAX_PENDING_INCOMING_BACKLOG = 1024;
 	const size_t MAX_SAVED_STREAM_IDS = 512;
@@ -239,9 +257,9 @@ namespace stream
 #endif
 
 	/// Owns bytes and their completion handler while queued for streaming.
-	/// Destruction invokes a remaining handler with success; an owner
-	/// discarding unsent data must call Cancel() first. This reports local
-	/// queue progress, not acknowledgment by the remote peer.
+	/// The queue explicitly completes consumed or canceled writes. A
+	/// discarded Asio task must never report success from a destructor.
+	/// Progress measures bytes consumed locally, before remote acknowledgment.
 	struct SendBuffer
 	{
 		// Owns the payload for the whole asynchronous write. `buf` is a
@@ -259,6 +277,7 @@ namespace stream
 			, offset (0)
 			, handler (std::move (h))
 		{
+			if (len && !b) throw std::invalid_argument ("Streaming: missing send data");
 			if (len) memcpy (buf, b, len);
 		}
 		SendBuffer (size_t l)
@@ -278,38 +297,49 @@ namespace stream
 		SendBuffer & operator= (const SendBuffer &) = delete;
 		SendBuffer (SendBuffer &&) = delete;
 		SendBuffer & operator= (SendBuffer &&) = delete;
-		~SendBuffer ()
-		{
-			if (handler) handler (boost::system::error_code (), len);
-		}
 		size_t GetRemainingSize () const { return len - offset; };
 		const uint8_t * GetRemaningBuffer () const { return buf + offset; };
 		/// Complete the handler with operation_aborted and the consumed byte
 		/// count. The handler is cleared so destruction does not report
 		/// success as well.
-		void Cancel ()
+		void Cancel () noexcept
 		{
-			if (handler) handler (boost::asio::error::make_error_code (boost::asio::error::operation_aborted), offset);
-			handler = nullptr;
-		};
+			Complete (boost::asio::error::make_error_code (boost::asio::error::operation_aborted));
+		}
+
+	private:
+		friend class SendBufferQueue;
+		// Send requests are single-use. The queue owns this link until it
+		// detaches the completed prefix, even if a producer kept an alias.
+		std::atomic_flag m_Submitted = ATOMIC_FLAG_INIT;
+		std::shared_ptr<SendBuffer> m_Next;
+		void Complete (const boost::system::error_code & ec) noexcept;
 	};
 
 	class SendBufferQueue
 	{
 	public:
-		SendBufferQueue ()
-			: m_Size (0) { };
-		~SendBufferQueue () { CleanUp (); };
+		SendBufferQueue () = default;
+		~SendBufferQueue ()
+		{
+			m_Destroying = true;
+			CleanUp ();
+		}
 
 		void Add (std::shared_ptr<SendBuffer> && buf);
 		size_t Get (uint8_t * buf, size_t len);
 		size_t GetSize () const { return m_Size.load (std::memory_order_relaxed); };
-		bool IsEmpty () const { return m_Buffers.empty (); };
-		void CleanUp ();
+		bool IsEmpty () const { return GetSize () == 0; }
+		void CleanUp () noexcept;
 
 	private:
-		std::list<std::shared_ptr<SendBuffer>> m_Buffers;
-		std::atomic<size_t> m_Size;
+		static void Finish (std::shared_ptr<SendBuffer> batch, const boost::system::error_code & ec) noexcept;
+		// The stream executor or the I2CP send mutex serializes mutations.
+		// Only the byte count is sampled from another thread.
+		std::shared_ptr<SendBuffer> m_Head;
+		SendBuffer * m_Tail = nullptr;
+		std::atomic<size_t> m_Size { 0 };
+		bool m_Destroying = false;
 	};
 
 	enum StreamStatus
@@ -621,9 +651,11 @@ namespace stream
 		void AsyncSend (std::span<const uint8_t> buf, SendHandler && handler);
 		void Send (std::shared_ptr<i2p::stream::SendBuffer> && buf);
 		bool SendPing (std::span<const uint8_t> echo = { });
-		// Resume a send after an asynchronous LeaseSet lookup completed.
-		void ResumeSend () { SendBuffer (); }
+		/// Dispatch a waiting SYN or resume the send queue after lookup.
+		void ResumeSend ();
 
+		/// The caller owns writable storage until completion. A replacement
+		/// read cancels the previous wait without consuming the new data.
 		template <typename Buffer, typename ReceiveHandler>
 		void AsyncReceive (const Buffer & buffer, ReceiveHandler && handler, int timeout = 0, size_t minSize = 0);
 		using ReadSomeHandler = SendHandler;
@@ -654,7 +686,14 @@ namespace stream
 		 * other threads
 		 */
 		void Close ();
-		void Cancel () { m_ReceiveTimer.cancel (); };
+		void Cancel ()
+		{
+			// A timer completion may already be ready. Revoke its read
+			// authority before canceling, leaving queued bytes untouched.
+			++m_ReceiveGeneration;
+			m_SizeToReceive = 0;
+			m_ReceiveTimer.cancel ();
+		}
 
 		size_t GetNumSentBytes () const { return m_NumSentBytes.load (std::memory_order_relaxed); };
 		size_t GetNumReceivedBytes () const { return m_NumReceivedBytes.load (std::memory_order_relaxed); };
@@ -701,6 +740,9 @@ namespace stream
 
 		void SendBuffer ();
 		void SendQuickAck ();
+		// Encode the credited prefix and its holes. Return true
+		// when more received packets are waiting for credit.
+		bool WriteAckThrough (Packet & packet, int64_t credit, bool & choking) const;
 		void SendClose (bool peerClosed = false);
 		std::unique_ptr<Packet> CreateClosePacket ();
 		void SendReset ();
@@ -732,31 +774,60 @@ namespace stream
 		enum class PacketCheckpoint
 		{
 			SaveNode,
+			NackNode,
 			ReceiveNode,
 			ReceivePublished
 		};
 		void (*m_PacketCheckpointForTesting) (PacketCheckpoint) = nullptr;
 		friend struct StreamPacketOwnershipTestAccess;
 		friend struct StreamingDestinationPacketTestAccess;
-		void ProcessPacket (Packet * packet);
+		void ProcessPacket (Packet * packet, bool acknowledgePlain = false);
 		bool ProcessOptions (uint16_t flags, Packet * packet, bool rejecting = false);
+		void ApplyDelayRequest (uint16_t delayRequested);
+		bool ApplyPacketAck (Packet * packet, bool delivering = false);
 		void ProcessAck (Packet * packet);
 		size_t ConcatenatePackets (uint8_t * buf, size_t len);
 
+		// The signed LeaseSet can expire before its individual leases.
+		// Keep it for blinded refresh, never for delivery after expiry.
+		bool HasCurrentRemoteLeaseSet ();
+		bool InstallRemoteLeaseSet (std::shared_ptr<const i2p::data::LeaseSet> leaseSet,
+			const i2p::data::BlindedRenewal * renewal = nullptr);
+		void SetRoutingSession (std::shared_ptr<i2p::garlic::GarlicRoutingSession> session);
+		void RetireSharedPath ();
+		void RequestRemoteLeaseSet ();
+		void HandleRemoteLeaseSet (uint64_t generation, std::shared_ptr<i2p::data::LeaseSet> leaseSet,
+			const i2p::data::BlindedRenewal * renewal = nullptr);
 		void UpdateCurrentRemoteLease (bool expired = false);
 
+		using ReceiveClock = std::chrono::steady_clock;
 		template <typename Buffer, typename ReceiveHandler>
-		void HandleReceiveTimer (
-			const boost::system::error_code & ecode, Buffer & buffer, ReceiveHandler && handler, int remainingTimeout);
+		void WaitForReceive (const Buffer & buffer, ReceiveHandler && handler, ReceiveClock::time_point deadline);
 
+		template <typename Buffer, typename ReceiveHandler>
+		void HandleReceiveTimer (const boost::system::error_code & ecode, Buffer & buffer, ReceiveHandler && handler,
+			ReceiveClock::time_point deadline);
+
+		// Closing still drains data. Once FIN or RESET is issued,
+		// already-ready timers must not restart packet processing.
+		bool CanRunSendTimers () const
+		{
+			const auto status = m_Status.load ();
+			return status == eStreamStatusNew || status == eStreamStatusOpen || status == eStreamStatusClosing;
+		}
 		void ScheduleSend ();
 		void HandleSendTimer (const boost::system::error_code & ecode);
 		void ScheduleResend ();
-		void HandleResendTimer (const boost::system::error_code & ecode);
+		void HandleResendTimer (const boost::system::error_code & ecode, uint64_t generation);
 		void ResendPacket ();
+		bool IsInitialSynPending () const;
+		void CancelAck ();
+		void ScheduleDelayedAck ();
 		void ScheduleAck (int timeout);
-		void HandleAckSendTimer (const boost::system::error_code & ecode);
+		void ArmAck (std::chrono::milliseconds timeout);
+		void HandleAckSendTimer (const boost::system::error_code & ecode, uint64_t generation);
 
+		void LimitJavaWindow ();
 		void UpdatePacingTime ();
 		void ProcessWindowDrop ();
 		void ResetWindowSize ();
@@ -764,13 +835,18 @@ namespace stream
 
 	private:
 		boost::asio::io_context & m_Service;
-		uint32_t m_SendStreamID, m_RecvStreamID, m_SequenceNumber;
+		uint32_t m_SendStreamID, m_RecvStreamID;
+		// The next sequence can be one past the wire maximum.
+		// Zero is reserved for SYN and plain ACK packets.
+		uint64_t m_SequenceNumber;
 		std::atomic<bool> m_Established { false };
-		uint32_t m_DropWindowDelaySequenceNumber;
+		uint64_t m_DropWindowDelaySequenceNumber;
 		uint32_t m_TunnelsChangeSequenceNumber;
-		int32_t m_LastReceivedSequenceNumber;
-		int32_t m_PreviousReceivedSequenceNumber;
-		int32_t m_LastConfirmedReceivedSequenceNumber; // for limit inbound speed
+		// All four wire bytes are unsigned, including the high bit. Keep
+		// -1 for a pending SYN and the one-past-last value out of band.
+		int64_t m_LastReceivedSequenceNumber;
+		int64_t m_PreviousReceivedSequenceNumber;
+		int64_t m_LastConfirmedReceivedSequenceNumber; // for limit inbound speed
 		std::atomic<StreamStatus> m_Status;
 		bool m_IsIncoming, m_IsAckSendScheduled, m_IsNAcked, m_IsFirstACK, m_IsResendNeeded, m_IsFirstRttSample,
 			m_IsSendTime, m_IsWinDropped, m_IsChoking2, m_IsChoking3, m_IsClientChoked, m_IsClientChoked2,
@@ -784,14 +860,25 @@ namespace stream
 		StreamingDestination & m_LocalDestination;
 		// own reference: the stream may outlive the destination's map entry
 		i2p::util::AtomicSharedPtr<const i2p::data::IdentityEx> m_RemoteIdentity;
-		std::shared_ptr<const i2p::crypto::Verifier> m_TransientVerifier; // in case of offline key
+		// The peer's initial signed SYN pins the connection verifier.
+		std::shared_ptr<const i2p::crypto::Verifier> m_TransientVerifier;
 		std::shared_ptr<const i2p::data::LeaseSet> m_RemoteLeaseSet;
+		bool m_RequireBlinded = false;
+		uint64_t m_LeaseSetRequestGeneration = 0;
 		std::shared_ptr<i2p::garlic::GarlicRoutingSession> m_RoutingSession;
+		// A second stream or another client protocol can replace the
+		// snapshot at any time. Only retire the one we observed.
+		std::weak_ptr<const i2p::garlic::GarlicRoutingPath> m_ObservedPath;
 		std::shared_ptr<const i2p::data::Lease> m_CurrentRemoteLease;
 		std::shared_ptr<const i2p::data::Lease> m_NextRemoteLease;
 		std::shared_ptr<i2p::tunnel::OutboundTunnel> m_CurrentOutboundTunnel;
 		std::list<Packet *> m_ReceiveQueue;
 		size_t m_SizeToReceive; // before invoke AsyncReceive handler
+		uint64_t m_ReceiveGeneration = 0;
+		uint64_t m_AckGeneration = 0;
+		uint64_t m_ImmediateAckGeneration = 0;
+		uint64_t m_ResendGeneration = 0;
+		bool m_ReceiveWasReset = false;
 		std::set<Packet *, PacketCmp> m_SavedPackets;
 		std::list<Packet *> m_SentPackets;
 		std::list<Packet *> m_NACKedPackets;
@@ -808,10 +895,10 @@ namespace stream
 		uint64_t m_MinPacingTime, m_PacingTime, m_PacingTimeRem, // microseconds
 			m_LastSendTime, m_LastACKRecieveTime, m_ACKRecieveInterval, m_RemoteLeaseChangeTime, m_LastWindowIncTime,
 			m_LastACKRequestTime; // milliseconds
-		uint64_t m_LastACKSendTime, m_PacketACKInterval, m_PacketACKIntervalRem; // for limit inbound speed
+		uint64_t m_LastACKSendTime, m_PacketACKInterval, m_PacketACKIntervalRem; // microseconds
 		int m_MaxNumResendAttempts, m_NumResendAttempts, m_NumPacketsToSend;
 		uint64_t m_JitterAccum;
-		int m_JitterDiv;
+		uint64_t m_JitterDiv;
 		size_t m_MTU;
 		size_t m_PeerMTU = STREAMING_MTU_RATCHETS;
 		size_t m_AnnouncedMTU = 0;
@@ -902,6 +989,8 @@ namespace stream
 			{
 			}
 		};
+		/// Register a new stream only for a current, routable LeaseSet.
+		/// Return null on stale input or refused local admission.
 		std::shared_ptr<Stream> CreateNewOutgoingStream (
 			std::shared_ptr<const i2p::data::LeaseSet> remote, int port = 0);
 		void SendPing (std::shared_ptr<const i2p::data::LeaseSet> remote, uint16_t fromPort = 0, uint16_t toPort = 0);
@@ -993,7 +1082,8 @@ namespace stream
 		StreamingRejectionPolicy GetDestinationRejectionPolicy () const;
 		// Arms a one-shot acceptor and returns its registration token. The
 		// registration owns every object it needs, so a late invocation after
-		// the caller gave up cannot touch a dead stack frame.
+		// the caller gave up cannot touch a dead stack frame. Zero means
+		// no registration was published, including a failed dispatch post.
 		AcceptorToken AcceptOnce (const Acceptor & acceptor);
 		// Unlinks one armed registration or revokes the persistent
 		// acceptor only when `token` identifies the current owner. A
@@ -1039,12 +1129,15 @@ namespace stream
 		// Every helper consumes ownership before any fallible work.
 		struct SavedPacketBatch
 		{
-			explicit SavedPacketBatch (boost::asio::io_context & service)
+			SavedPacketBatch (boost::asio::io_context & service, uint16_t from, uint16_t to)
 				: expiry (service)
+				, remotePort (from)
+				, localPort (to)
 			{
 			}
 			std::list<std::unique_ptr<Packet>> packets;
 			boost::asio::steady_timer expiry;
+			const uint16_t remotePort, localPort;
 		};
 		void SaveIncomingPacket (uint32_t receiveStreamID, std::unique_ptr<Packet> packet);
 		void DrainSavedPackets (uint32_t receiveStreamID, Stream & stream);
@@ -1060,13 +1153,25 @@ namespace stream
 		void (*m_SavedPacketCheckpointForTesting) (SavedPacketCheckpoint) = nullptr;
 		friend struct StreamingDestinationPacketTestAccess;
 		friend struct StreamingRegistrationTestAccess;
+		friend class i2p::client::ClientDestination;
+		// A newly constructed destination may already have listeners before
+		// its service runs Start. Detachment from the port map is permanent.
+		enum class Lifecycle : uint8_t { Ready, Running, Stopped, Retired };
+		bool IsStarted () const { return m_Lifecycle.load () == Lifecycle::Running; }
+		bool CanAdmit () const
+		{
+			const auto state = m_Lifecycle.load ();
+			return state == Lifecycle::Ready || state == Lifecycle::Running;
+		}
+		void Retire () { m_Lifecycle.store (Lifecycle::Retired); }
 		// Both indexes commit together. The caller retains the stream while
 		// rollback releases map references, so no destructor runs locked.
 		void RegisterStream (const std::shared_ptr<Stream> & stream, std::optional<uint32_t> incomingID);
 		bool UnregisterStream (const std::shared_ptr<Stream> & stream);
 		void (*m_RegistrationCheckpointForTesting) () = nullptr;
+		void (*m_AcceptorPostCheckpointForTesting) () = nullptr;
 		std::shared_ptr<Stream> CreateNewIncomingStream (uint32_t receiveStreamID);
-		void HandlePendingIncomingTimer (const boost::system::error_code & ecode);
+		void PostPendingDispatch ();
 		void StopInternal ();
 		void StartInternal ();
 		void UpdateConnectionLimits ();
@@ -1117,8 +1222,12 @@ namespace stream
 			std::shared_ptr<const i2p::data::IdentityEx> peer;
 			std::shared_ptr<const i2p::crypto::Verifier> verifier;
 			std::weak_ptr<const i2p::data::LeaseSet> lease;
+			// An expired record can still bind the renewal to a secret or
+			// client authorization. Keep it only for the bounded FIN lifetime.
+			std::shared_ptr<const i2p::data::LeaseSet> blinded;
+			bool requireBlinded = false;
 			uint16_t localPort = 0, remotePort = 0;
-			uint32_t peerFinal = 0;
+			uint64_t peerFinal = 0;
 			int retries = 0;
 			bool confirmed = false;
 		};
@@ -1126,7 +1235,7 @@ namespace stream
 		void ArmFinal (const std::shared_ptr<FinalExchange> & state);
 		void TickFinal (const std::shared_ptr<FinalExchange> & state, FinalExchange::Clock::time_point now);
 		void HandleFinal (Packet & packet, uint16_t from, uint16_t to);
-		std::shared_ptr<Stream> FinalSender (const FinalExchange & state);
+		std::shared_ptr<Stream> FinalSender (FinalExchange & state);
 		bool IsRecentlyClosed (uint32_t receiveStreamID) const;
 		void RememberRecentlyClosed (uint32_t receiveStreamID);
 		void ClearRecentlyClosed ();
@@ -1231,10 +1340,18 @@ namespace stream
 		std::vector<AcceptorRegistration> m_ArmedAcceptors; // back() is the newest
 		std::shared_ptr<const PongHandler> m_PongHandler;
 		std::atomic<AcceptorToken> m_NextAcceptorToken { 1 };
-		std::list<std::shared_ptr<Stream>> m_PendingIncomingStreams;
+		struct PendingIncoming
+		{
+			std::shared_ptr<Stream> stream;
+			std::chrono::steady_clock::time_point deadline;
+		};
+		std::list<PendingIncoming> m_PendingIncomingStreams;
 		boost::asio::steady_timer m_PendingIncomingTimer;
 		boost::asio::steady_timer m_ConnectionCleanupTimer;
-		std::atomic<bool> m_Started { false };
+		std::atomic<Lifecycle> m_Lifecycle { Lifecycle::Ready };
+		std::atomic<uint64_t> m_RunGeneration { 0 };
+		uint64_t m_PendingGeneration = 0;
+		bool m_InStop = false;
 		std::unordered_map<uint32_t, std::shared_ptr<SavedPacketBatch>>
 			m_SavedPackets; // receiveStreamID->owning batch, arrived before SYN
 		mutable std::mutex m_RecentlyClosedMutex;
@@ -1360,34 +1477,65 @@ namespace stream
 	void Stream::AsyncReceive (const Buffer & buffer, ReceiveHandler && handler, int timeout, size_t minSize)
 	{
 		auto s = shared_from_this ();
+		const auto deadline = ReceiveClock::now () + std::chrono::seconds (std::max (timeout, 0));
 		boost::asio::post (m_Service,
-			[s, buffer, handler = std::move (handler), timeout, minSize] (void) mutable
+			[s, buffer, handler = std::forward<ReceiveHandler> (handler), deadline, minSize] () mutable
 			{
+				if (!buffer.size ())
+				{
+					handler (boost::system::error_code (), 0);
+					return;
+				}
+				if (!buffer.data ())
+				{
+					handler (boost::asio::error::make_error_code (boost::asio::error::invalid_argument), 0);
+					return;
+				}
+				s->Cancel ();
+				s->m_SizeToReceive = std::min<size_t> (minSize, buffer.size ());
 				if (!s->m_ReceiveQueue.empty ()
 					|| (s->m_Status.load () != eStreamStatusNew && s->m_Status.load () != eStreamStatusOpen))
 					s->HandleReceiveTimer (boost::asio::error::make_error_code (boost::asio::error::operation_aborted),
-						buffer, handler, 0);
+						buffer, std::move (handler), deadline);
 				else
-				{
-					s->m_SizeToReceive = minSize;
-					int t = (timeout > MAX_RECEIVE_TIMEOUT) ? MAX_RECEIVE_TIMEOUT : timeout;
-					s->m_ReceiveTimer.expires_after (std::chrono::seconds (t));
-					int left = timeout - t;
-					s->m_ReceiveTimer.async_wait (
-						[s, buffer, handler = std::move (handler), left] (const boost::system::error_code & ec) mutable
-						{ s->HandleReceiveTimer (ec, buffer, std::move (handler), left); });
-				}
+					s->WaitForReceive (buffer, std::move (handler), deadline);
 			});
 	}
 
 	template <typename Buffer, typename ReceiveHandler>
-	void Stream::HandleReceiveTimer (
-		const boost::system::error_code & ecode, Buffer & buffer, ReceiveHandler && handler, int remainingTimeout)
+	void Stream::WaitForReceive (const Buffer & buffer, ReceiveHandler && handler, ReceiveClock::time_point deadline)
 	{
-		if (ecode == boost::asio::error::operation_aborted)
+		// Owner queue delays and lease refresh work count against the
+		// original timeout. A late intermediate tick cannot extend it.
+		m_ReceiveTimer.expires_at (
+			std::min (deadline, ReceiveClock::now () + std::chrono::seconds (MAX_RECEIVE_TIMEOUT)));
+		m_ReceiveTimer.async_wait (
+			[s = shared_from_this (), buffer, handler = std::forward<ReceiveHandler> (handler),
+				generation = m_ReceiveGeneration, deadline] (const boost::system::error_code & ec) mutable
+			{
+				if (generation != s->m_ReceiveGeneration)
+				{
+					handler (boost::asio::error::make_error_code (boost::asio::error::operation_aborted), 0);
+					return;
+				}
+				s->HandleReceiveTimer (ec, buffer, std::move (handler), deadline);
+			});
+	}
+
+	template <typename Buffer, typename ReceiveHandler>
+	void Stream::HandleReceiveTimer (const boost::system::error_code & ecode, Buffer & buffer, ReceiveHandler && handler,
+		ReceiveClock::time_point deadline)
+	{
+		// Expiry can already be queued when the final packet or RESET
+		// cancels the timer. Inspect stream state even on timer success.
+		const auto status = m_Status.load ();
+		const bool terminal = status != eStreamStatusOpen && status != eStreamStatusNew;
+		const bool expired = ReceiveClock::now () >= deadline;
+		if (ecode == boost::asio::error::operation_aborted || terminal
+			|| (!m_ReceiveQueue.empty () && (!m_SizeToReceive || expired)))
 		{
-			// timeout not expired
-			size_t received = ConcatenatePackets ((uint8_t *)buffer.data (), buffer.size ());
+			m_SizeToReceive = 0;
+			const size_t received = ConcatenatePackets (reinterpret_cast<uint8_t *> (buffer.data ()), buffer.size ());
 			if (received > 0)
 				handler (boost::system::error_code (), received);
 			else
@@ -1398,11 +1546,14 @@ namespace stream
 				// (eof) and a RESET is connection_reset, exactly like a socket,
 				// while operation_aborted means the read itself was cancelled.
 				boost::system::error_code retCode;
-				switch (m_Status.load ())
+				switch (status)
 				{
 				case eStreamStatusClosed:
 				case eStreamStatusTerminated:
-					retCode = boost::asio::error::make_error_code (boost::asio::error::eof);
+					if (m_ReceiveWasReset)
+						retCode = boost::asio::error::make_error_code (boost::asio::error::connection_reset);
+					else
+						retCode = boost::asio::error::make_error_code (boost::asio::error::eof);
 					break;
 				case eStreamStatusReset:
 					retCode = boost::asio::error::make_error_code (boost::asio::error::connection_reset);
@@ -1415,21 +1566,17 @@ namespace stream
 				handler (retCode, 0);
 			}
 		}
+		else if (ecode || expired)
+		{
+			m_SizeToReceive = 0;
+			handler (ecode ? ecode : boost::asio::error::make_error_code (boost::asio::error::timed_out), 0);
+		}
 		else
 		{
-			// timeout expired
-			if (remainingTimeout <= 0)
-			{
-				m_SizeToReceive = 0;
-				if (m_Status.load () != eStreamStatusTerminated)
-					handler (boost::asio::error::make_error_code (boost::asio::error::timed_out), 0);
-			}
-			else
-			{
-				// intermediate interrupt
-				SendUpdatedLeaseSet (); // send our leaseset if applicable
-				AsyncReceive (buffer, handler, remainingTimeout, m_SizeToReceive);
-			}
+			// Rearm before refreshing leases. A synchronous close during
+			// the refresh must wake this same read.
+			WaitForReceive (buffer, std::forward<ReceiveHandler> (handler), deadline);
+			SendUpdatedLeaseSet ();
 		}
 	}
 }

@@ -652,6 +652,15 @@ namespace transport
 		std::future<std::shared_ptr<TransportSession>> SendMessages (
 			const i2p::data::IdentHash & ident, std::list<std::shared_ptr<i2p::I2NPMessage>> && msgs);
 
+		/// Require the original established session in the active peer
+		/// registry. The netDb worker never takes ownership of a session.
+		bool HasNetDbSession (
+			const i2p::data::IdentHash & peer, const std::weak_ptr<TransportSession> & source) const;
+		/// Queue an ordinary router's direct lookup response for this
+		/// session only. A retired or replaced source cannot trigger a
+		/// connection attempt. A true return means queued for dispatch.
+		[[nodiscard]] bool SendNetDbReply (const i2p::data::IdentHash & peer, std::weak_ptr<TransportSession> source,
+			std::shared_ptr<i2p::I2NPMessage> reply, bool correctFloodfill);
 		/// Queue one local non-floodfill descriptor only for the
 		/// authenticated incoming session. Never dial, redirect or
 		/// retain the session across shutdown. May silently drop.
@@ -782,6 +791,9 @@ namespace transport
 	private:
 		void Run ();
 		friend struct PeerLookupTestAccess;
+		/// Check session ownership while holding m_PeersMutex.
+		bool HasNetDbSessionLocked (
+			const i2p::data::IdentHash & peer, const std::weak_ptr<TransportSession> & source) const;
 		/// Caller has published the ban and holds m_PeersMutex.
 		bool DisconnectBanned (const i2p::data::IdentHash & ident);
 		friend class SSU2PeerTestSession;
@@ -866,6 +878,9 @@ namespace transport
 		// and both producers before releasing this run's target.
 		std::shared_ptr<PeerEventTarget> m_PeerEvents;
 		FloodfillCorrectionBudget m_CorrectionBudget;
+		// Guarded by m_PeersMutex. Posted replies remain charged across
+		// Stop until the retained io_context drains the old generation.
+		size_t m_PendingNetDbReplies = 0;
 
 		X25519KeysPairSupplier m_X25519KeysPairSupplier;
 

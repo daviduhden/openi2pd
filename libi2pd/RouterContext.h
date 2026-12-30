@@ -196,12 +196,14 @@ public:
 	const uint8_t * GetNTCP2StaticPublicKey () const { return m_NTCP2Keys ? m_NTCP2Keys->staticPublicKey : nullptr; };
 	const uint8_t * GetNTCP2StaticPrivateKey () const { return m_NTCP2Keys ? m_NTCP2Keys->staticPrivateKey : nullptr; };
 	const uint8_t * GetNTCP2IV () const { return m_NTCP2Keys ? m_NTCP2Keys->iv : nullptr; };
-	i2p::crypto::X25519Keys & GetNTCP2StaticKeys ();
+	/// Static pairs are shared by independent handshakes. Use a fresh
+	/// provider context for each peer and keep the pair immutable.
+	const i2p::crypto::X25519Keys & GetNTCP2StaticKeys ();
 
 	const uint8_t * GetSSU2StaticPublicKey () const { return m_SSU2Keys ? m_SSU2Keys->staticPublicKey : nullptr; };
 	const uint8_t * GetSSU2StaticPrivateKey () const { return m_SSU2Keys ? m_SSU2Keys->staticPrivateKey : nullptr; };
 	const uint8_t * GetSSU2IntroKey () const { return m_SSU2Keys ? m_SSU2Keys->intro : nullptr; };
-	i2p::crypto::X25519Keys & GetSSU2StaticKeys ();
+	const i2p::crypto::X25519Keys & GetSSU2StaticKeys ();
 
 	uint32_t GetUptime () const; // in seconds
 	/// Consume the previous signed publication time once during
@@ -324,7 +326,9 @@ public:
 	// override GarlicDestination
 	void ProcessGarlicMessage (std::shared_ptr<I2NPMessage> msg) override;
 	void ProcessDeliveryStatusMessage (std::shared_ptr<I2NPMessage> msg) override;
-	void SubmitECIESx25519Key (const uint8_t * key, uint64_t tag) override;
+	bool SubmitECIESx25519Key (const uint8_t * key, uint64_t tag) override;
+	bool SubmitSessionKey (const uint8_t * key, const uint8_t * tag) override;
+	std::shared_ptr<const void> ReplyKeyGeneration () const override;
 
 protected:
 	// implements GarlicDestination
@@ -442,7 +446,9 @@ private:
 	std::once_flag m_NTCP2KeysOnce, m_SSU2KeysOnce;
 	std::unique_ptr<NTCP2PrivateKeys> m_NTCP2Keys;
 	std::unique_ptr<SSU2PrivateKeys> m_SSU2Keys;
-	std::unique_ptr<i2p::crypto::X25519Keys> m_NTCP2StaticKeys, m_SSU2StaticKeys;
+	// Install each verified provider key with its raw record under
+	// m_StaticKeysMutex. Retain the same generation across retries.
+	std::unique_ptr<const i2p::crypto::X25519Keys> m_NTCP2StaticKeys, m_SSU2StaticKeys;
 	// for ECIESx25519
 	i2p::crypto::NoiseSymmetricState m_InitialNoiseState;
 	// publish

@@ -14,8 +14,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <mutex>
 #include <random>
+#include <stdexcept>
 #include <cstring>
 #include <openssl/crypto.h>
 #include "I2PEndian.h"
@@ -157,6 +159,7 @@ namespace transport
 			i2p::config::GetOption ("ssu2.maxsessions", sessionLimit);
 			m_Capacity.Configure (sessionLimit);
 			i2p::config::GetOption ("nettime.frompeers", m_IsSyncClockFromPeers);
+			++m_DialGeneration;
 			StartIOService ();
 			bool found = false;
 			bool v4 = false, v6 = false;
@@ -369,7 +372,43 @@ namespace transport
 
 	void SSU2Server::Stop ()
 	{
+		++m_DialGeneration;
 		StopSigning ();
+		auto retireSessions = [this] (bool notify)
+		{
+			// Terminate removes its own indexes and drops queued messages.
+			// Keep the owner alive and hold no registry lock across it.
+			while (!m_Sessions.empty ())
+			{
+				const auto id = m_Sessions.begin ()->first;
+				auto session = m_Sessions.begin ()->second;
+				if (notify && session->IsEstablished ())
+				{
+					try
+					{
+						session->RequestTermination (eSSU2TerminationReasonRouterShutdown);
+					}
+					catch (const std::exception &)
+					{
+						LogPrint (eLogWarning, "SSU2: Unable to send shutdown notification");
+					}
+				}
+				session->Terminate ();
+				RemoveSession (id, session);
+			}
+			m_LastSession.reset ();
+			decltype (m_PendingOutgoingSessions) pending;
+			{
+				std::lock_guard lock (m_PendingOutgoingSessionsMutex);
+				pending.swap (m_PendingOutgoingSessions);
+			}
+			for (auto & entry : pending) entry.second->Terminate ();
+			while (!m_WaitingForIntroduction.empty ())
+			{
+				auto target = m_WaitingForIntroduction.extract (m_WaitingForIntroduction.begin ());
+				target.value ()->Terminate ();
+			}
+		};
 		if (IsRunning ())
 		{
 			// Stop() is normally called from the transports thread while the
@@ -380,22 +419,10 @@ namespace transport
 			{
 				boost::asio::post (GetService (),
 					boost::asio::use_future (
-						[this] ()
+						[this, retireSessions] ()
 						{
 							StopTimers ();
-							// Keep the sessions alive while they are being terminated.
-							auto sessions = m_Sessions;
-							for (auto & it : sessions)
-							{
-								if (it.second->IsEstablished ())
-									it.second->RequestTermination (eSSU2TerminationReasonRouterShutdown);
-								// Terminate directly on the service thread. Done()
-								// posts another handler which StopIOService() would
-								// abandon while pooled session objects still exist.
-								it.second->Terminate ();
-							}
-							m_Sessions.clear ();
-							m_LastSession = nullptr;
+							retireSessions (true);
 						}))
 					.get ();
 			}
@@ -404,12 +431,6 @@ namespace transport
 				LogPrint (eLogError, "SSU2: Session shutdown error: ", ex.what ());
 			}
 		}
-		else
-		{
-			m_Sessions.clear ();
-			m_LastSession = nullptr;
-		}
-
 		// The last session ACK needs the association, including its TCP
 		// control connection. Revoke it after the session shutdown barrier.
 		RevokeProxyAuthority ();
@@ -422,8 +443,11 @@ namespace transport
 
 		// Receiving may have added a session between the posted shutdown and
 		// the service stop; no service thread is running now.
-		m_Sessions.clear ();
-		m_LastSession = nullptr;
+		if (m_TimerRun) StopTimers ();
+		retireSessions (false);
+		m_IncomingTokens.clear ();
+		m_OutgoingTokens.clear ();
+		AdjustTimeOffset (0, nullptr);
 		m_Closing.clear ();
 		m_LastCloseSweep = 0;
 		m_FirewallKeepAliveRunCount = 0;
@@ -432,10 +456,6 @@ namespace transport
 		CloseSocket (m_SocketV4);
 		CloseSocket (m_SocketV6);
 
-		{
-			std::lock_guard<std::mutex> l (m_PendingOutgoingSessionsMutex);
-			m_PendingOutgoingSessions.clear ();
-		}
 		{
 			std::lock_guard<std::mutex> l (m_SessionsByRouterHashMutex);
 			m_SessionsByRouterHash.clear ();
@@ -908,14 +928,31 @@ namespace transport
 		};
 		std::unique_ptr<std::list<Packet *>, decltype (releasePackets)> guard (&packets, releasePackets);
 
+		const auto processPacket = [this] (uint8_t * data, size_t len, const boost::asio::ip::udp::endpoint & from)
+		{
+			try
+			{
+				ProcessNextPacket (data, len, from);
+			}
+			catch (const std::exception &)
+			{
+				// A provider failure or malformed packet in one handler must
+				// not abort the remaining batch. The packet fails closed.
+				LogPrint (eLogError, "SSU2: Packet handling failed");
+			}
+			catch (...)
+			{
+				LogPrint (eLogError, "SSU2: Packet handling failed");
+			}
+		};
 		if (m_IsThroughProxy)
 		{
 			for (auto packet : packets)
 				if (const auto datagram = DecodeProxyDatagram (*packet))
-					ProcessNextPacket (datagram->payload.data (), datagram->payload.size (), datagram->source);
+					processPacket (datagram->payload.data (), datagram->payload.size (), datagram->source);
 		}
 		else
-			for (auto it : packets) ProcessNextPacket (it->buf, it->len, it->from);
+			for (auto it : packets) processPacket (it->buf, it->len, it->from);
 		guard.reset (); // release before FlushData, matching the previous order
 		// Re-check after processing: the last packet may have terminated the
 		// session, and FlushData must not emit from a terminated session.
@@ -993,7 +1030,10 @@ namespace transport
 		}
 		if (!m_Capacity.Admit (session->m_CapacitySlot, session->IsOutgoing ())) return false;
 		if (!m_Sessions.emplace (connID, session).second) return false;
+		m_WaitingForIntroduction.erase (session);
 		m_Closing.erase (connID);
+		// Record a pending dial only if no other session owns the
+		// identity. A successful handshake can replace that owner.
 		if (session->GetState () != eSSU2SessionStatePeerTest) AddSessionByRouterHash (session);
 		return true;
 	}
@@ -1044,8 +1084,10 @@ namespace transport
 		// terminated through the service queue (terminating inline would
 		// re-enter the session maps from the caller's context). PeerTest
 		// sessions never reach this map.
-		if (session)
+		if (session && !session->IsTerminated ())
 		{
+			auto owner = m_Sessions.find (session->GetConnID ());
+			if (owner == m_Sessions.end () || owner->second != session) return;
 			auto ident = session->GetRemoteIdentity ();
 			if (ident)
 			{
@@ -1056,7 +1098,8 @@ namespace transport
 					if (!ret.second)
 					{
 						oldSession = ret.first->second.lock ();
-						// update session
+						if (oldSession == session) return;
+						if (oldSession && !oldSession->IsTerminated () && !session->IsEstablished ()) return;
 						ret.first->second = session;
 					}
 				}
@@ -1158,14 +1201,23 @@ namespace transport
 		return nullptr;
 	}
 
-	void SSU2Server::AddRelay (uint32_t tag, std::shared_ptr<SSU2Session> relay)
+	bool SSU2Server::AddRelay (uint32_t tag, const std::shared_ptr<SSU2Session> & relay)
 	{
-		m_Relays.emplace (tag, relay);
+		if (!tag || !relay || relay->IsOutgoing () || relay->IsTerminated ()) return false;
+		auto [it, inserted] = m_Relays.try_emplace (tag, relay);
+		if (!inserted)
+		{
+			auto owner = it->second.lock ();
+			if (owner && !owner->IsTerminated ()) return owner == relay;
+			it->second = relay;
+		}
+		return true;
 	}
 
-	void SSU2Server::RemoveRelay (uint32_t tag)
+	void SSU2Server::RemoveRelay (uint32_t tag, const std::shared_ptr<SSU2Session> & owner)
 	{
-		m_Relays.erase (tag);
+		auto it = m_Relays.find (tag);
+		if (it != m_Relays.end () && it->second.lock () == owner) m_Relays.erase (it);
 	}
 
 	std::shared_ptr<SSU2Session> SSU2Server::FindRelaySession (uint32_t tag)
@@ -1173,18 +1225,19 @@ namespace transport
 		auto it = m_Relays.find (tag);
 		if (it != m_Relays.end ())
 		{
-			if (!it->second.expired ())
-			{
-				auto s = it->second.lock ();
-				if (s && s->IsEstablished ()) return s;
-			}
-			m_Relays.erase (it);
+			// SessionCreated may already contain the granted tag. Reserve
+			// it through confirmation but expose only established relays.
+			auto session = it->second.lock ();
+			if (!session || session->IsTerminated ())
+				m_Relays.erase (it);
+			else if (session->IsEstablished ())
+				return session;
 		}
 		return nullptr;
 	}
 
-	SSU2PeerTestAdmission SSU2Server::AddPeerTest (
-		uint32_t nonce, std::shared_ptr<SSU2Session> aliceSession, uint64_t ts)
+	SSU2PeerTestAdmission SSU2Server::AddPeerTest (uint32_t nonce, const std::shared_ptr<SSU2Session> & alice,
+		const std::shared_ptr<SSU2Session> & charlie, uint64_t ts)
 	{
 		if (m_PeerTests.find (nonce) != m_PeerTests.end ()) return SSU2PeerTestAdmission::Duplicate;
 		// Nonces come from msg 1 on an established session. Never evict a
@@ -1193,7 +1246,7 @@ namespace transport
 		// rather than silently dropping another test's state).
 		if (IsSSU2PeerTestTableFull (m_PeerTests.size (), SSU2_MAX_PEER_TESTS))
 			return SSU2PeerTestAdmission::LimitExceeded;
-		if (!m_PeerTests.emplace (nonce, std::pair { aliceSession, ts }).second)
+		if (!m_PeerTests.emplace (nonce, PendingPeerTest<SSU2Session> { alice, charlie, ts }).second)
 			return SSU2PeerTestAdmission::Duplicate;
 		return SSU2PeerTestAdmission::Accepted;
 	}
@@ -1234,7 +1287,8 @@ namespace transport
 
 	bool SSU2Server::IsPeerTestSessionAdmissionAllowed () const
 	{
-		return IsSSU2PeerTestSessionAdmissionAllowed (GetNumPeerTestSessions ());
+		return m_Capacity.GetUsage ().CanAdmit (false)
+			&& IsSSU2PeerTestSessionAdmissionAllowed (GetNumPeerTestSessions ());
 	}
 
 	size_t SSU2Server::GetNumInboundHandshakeSessions () const
@@ -1247,7 +1301,8 @@ namespace transport
 
 	bool SSU2Server::IsInboundAdmissionAllowed () const
 	{
-		return IsInboundSessionAdmissionAllowed (GetNumInboundHandshakeSessions ());
+		return m_Capacity.GetUsage ().CanAdmit (false)
+			&& IsInboundSessionAdmissionAllowed (GetNumInboundHandshakeSessions ());
 	}
 
 	void SSU2Server::RejectInboundHandshake (
@@ -1261,12 +1316,10 @@ namespace transport
 		header.ll[1] ^= CreateHeaderMask (i2p::context.GetSSU2IntroKey (), buf + (len - 12));
 		if (!CanRejectInboundHandshakeWithRetry (header.h.type))
 		{
-			LogPrint (eLogWarning, "SSU2: Inbound session limit reached (", GetNumInboundHandshakeSessions (), " of ",
-				SSU2_MAX_INBOUND_SESSIONS, "), dropping message type ", (int)header.h.type, " from ", senderEndpoint);
+			LogPrint (eLogWarning, "SSU2: Inbound session limit reached, dropping message type ", (int)header.h.type);
 			return;
 		}
-		LogPrint (eLogWarning, "SSU2: Inbound session limit reached (", GetNumInboundHandshakeSessions (), " of ",
-			SSU2_MAX_INBOUND_SESSIONS, "), rejecting ", senderEndpoint);
+		LogPrint (eLogWarning, "SSU2: Inbound session limit reached, rejecting handshake");
 		// The temporary session is never inserted into m_Sessions, so the
 		// admission cap holds. It only carries the parsed connection IDs so
 		// ProcessSessionRequest()/ProcessTokenRequest() can build the Retry.
@@ -1280,16 +1333,14 @@ namespace transport
 		session->ProcessFirstIncomingMessage (connID, buf, len);
 	}
 
-	std::shared_ptr<SSU2Session> SSU2Server::GetPeerTest (uint32_t nonce)
+	std::shared_ptr<SSU2Session> SSU2Server::GetPeerTest (uint32_t nonce, const SSU2Session & charlie)
 	{
 		auto it = m_PeerTests.find (nonce);
 		if (it != m_PeerTests.end ())
 		{
-			const auto now = i2p::util::GetSecondsSinceEpoch ();
-			const auto expires = it->second.second + SSU2_PEER_TEST_EXPIRATION_TIMEOUT;
-			const bool expired = now < it->second.second || now > expires;
+			if (it->second.responder.lock ().get () != &charlie) return nullptr;
 			std::shared_ptr<SSU2Session> s;
-			if (!expired) s = it->second.first.lock ();
+			if (!it->second.Expired (i2p::util::GetSecondsSinceEpoch ())) s = it->second.target.lock ();
 			m_PeerTests.erase (it);
 			return s;
 		}
@@ -1316,31 +1367,27 @@ namespace transport
 		return true;
 	}
 
-	bool SSU2Server::AddRequestedPeerTest (uint32_t nonce, std::shared_ptr<SSU2PeerTestSession> session, uint64_t ts)
+	bool SSU2Server::AddRequestedPeerTest (uint32_t nonce, const std::shared_ptr<SSU2PeerTestSession> & session,
+		const std::shared_ptr<SSU2Session> & bob, uint64_t ts)
 	{
-		if (m_RequestedPeerTests.find (nonce) != m_RequestedPeerTests.end ()) return false;
 		if (m_RequestedPeerTests.size () >= SSU2_MAX_REQUESTED_PEER_TESTS)
 		{
-			auto oldest = m_RequestedPeerTests.begin ();
-			for (auto it = m_RequestedPeerTests.begin (); it != m_RequestedPeerTests.end (); ++it)
-				if (it->second.second < oldest->second.second) oldest = it;
-			m_RequestedPeerTests.erase (oldest);
+			std::erase_if (m_RequestedPeerTests, [ts] (const auto & item) { return item.second.Expired (ts); });
+			if (m_RequestedPeerTests.size () >= SSU2_MAX_REQUESTED_PEER_TESTS) return false;
 		}
-		return m_RequestedPeerTests.emplace (nonce, std::pair { session, ts }).second;
+		return m_RequestedPeerTests.emplace (nonce, PendingPeerTest<SSU2PeerTestSession> { session, bob, ts }).second;
 	}
 
-	std::shared_ptr<SSU2PeerTestSession> SSU2Server::GetRequestedPeerTest (uint32_t nonce)
+	std::shared_ptr<SSU2PeerTestSession> SSU2Server::GetRequestedPeerTest (uint32_t nonce, const SSU2Session & bob)
 	{
 		auto it = m_RequestedPeerTests.find (nonce);
 		if (it != m_RequestedPeerTests.end ())
 		{
-			const auto now = i2p::util::GetSecondsSinceEpoch ();
-			const auto expires = it->second.second + SSU2_PEER_TEST_EXPIRATION_TIMEOUT;
-			const bool expired = now < it->second.second || now > expires;
+			if (it->second.responder.lock ().get () != &bob) return nullptr;
 			std::shared_ptr<SSU2PeerTestSession> s;
-			if (!expired) s = it->second.first.lock ();
+			if (!it->second.Expired (i2p::util::GetSecondsSinceEpoch ())) s = it->second.target.lock ();
 			m_RequestedPeerTests.erase (it);
-			return s;
+			return s && s->GetState () == eSSU2SessionStatePeerTest ? s : nullptr;
 		}
 		return nullptr;
 	}
@@ -1549,50 +1596,38 @@ namespace transport
 		if ((!m_LastSession || m_LastSession->GetState () == eSSU2SessionStateClosing) && !m_Closing.empty ()
 			&& HandleClosed (connID, buf, len, senderEndpoint, i2p::util::GetMonotonicMilliseconds ()))
 			return;
-		if (m_LastSession)
+		// Payload callbacks may remove their own connection and clear
+		// the cache. Retain the selected owner until dispatch returns.
+		if (auto session = m_LastSession)
 		{
-			switch (m_LastSession->GetState ())
+			switch (session->GetState ())
 			{
 			case eSSU2SessionStateEstablished:
-			case eSSU2SessionStateSessionConfirmedSent: m_LastSession->ProcessData (buf, len, senderEndpoint); break;
+			case eSSU2SessionStateSessionConfirmedSent: session->ProcessData (buf, len, senderEndpoint); break;
 			case eSSU2SessionStateSessionCreatedSent:
-				if (!m_LastSession->ProcessSessionConfirmed (buf, len))
+				// Connection migration starts in the data phase. Ignore
+				// other sources without disturbing pending fragments.
+				if (senderEndpoint != session->GetRemoteEndpoint ()) break;
+				if (!session->ProcessSessionConfirmed (buf, len))
 				{
-					m_LastSession->Done ();
+					session->Done ();
 					m_LastSession = nullptr;
 				}
 				break;
 			case eSSU2SessionStateIntroduced:
-				if (m_LastSession->GetRemoteEndpoint ().address ().is_unspecified ())
-					m_LastSession->SetRemoteEndpoint (senderEndpoint);
-				if (m_LastSession->GetRemoteEndpoint ().address ()
-					== senderEndpoint.address ()) // port might be different
-				{
-					// Use the actual HolePunch source port; the signed
-					// endpoint port may differ behind a symmetric NAT and
-					// Java likewise adopts the source port for HolePunch.
-					m_LastSession->SetRemoteEndpoint (senderEndpoint);
-					m_LastSession->ProcessHolePunch (buf, len);
-				}
-				else
-				{
-					LogPrint (eLogWarning, "SSU2: HolePunch address ", senderEndpoint.address (),
-						" doesn't match RelayResponse ", m_LastSession->GetRemoteEndpoint ().address ());
-					m_LastSession->Done ();
-					m_LastSession = nullptr;
-				}
+				session->ProcessHolePunch (buf, len, senderEndpoint);
 				break;
 			case eSSU2SessionStatePeerTest:
-				m_LastSession->SetRemoteEndpoint (senderEndpoint);
-				m_LastSession->ProcessPeerTest (buf, len);
+				session->ProcessPeerTest (buf, len, senderEndpoint);
 				break;
 			case eSSU2SessionStateHolePunch:
-				m_LastSession->ProcessFirstIncomingMessage (connID, buf, len); // SessionRequest
+				if (senderEndpoint == session->GetRemoteEndpoint ())
+					session->ProcessFirstIncomingMessage (connID, buf, len);
 				break;
 			case eSSU2SessionStateClosing:
 			case eSSU2SessionStateClosingConfirmed:
 			case eSSU2SessionStateTerminated: m_LastSession = nullptr; break;
-			default: LogPrint (eLogWarning, "SSU2: Invalid session state ", (int)m_LastSession->GetState ());
+			default: LogPrint (eLogWarning, "SSU2: Invalid session state ", (int)session->GetState ());
 			}
 		}
 		else
@@ -1608,10 +1643,7 @@ namespace transport
 			{
 				if (pending->GetState () == eSSU2SessionStateSessionRequestSent
 					&& pending->ProcessSessionCreated (buf, len))
-				{
-					std::lock_guard<std::mutex> l (m_PendingOutgoingSessionsMutex);
-					m_PendingOutgoingSessions.erase (senderEndpoint); // we are done with that endpoint
-				}
+					RemovePendingOutgoingSession (senderEndpoint, pending);
 				else
 					pending->ProcessRetry (buf, len);
 			}
@@ -1742,21 +1774,59 @@ namespace transport
 		return !ec;
 	}
 
-	bool SSU2Server::CheckPendingOutgoingSession (const boost::asio::ip::udp::endpoint & ep, bool peerTest)
+	static bool IsValidSSU2DialAddress (const i2p::data::RouterInfo::Address & address)
 	{
-		auto s = FindPendingOutgoingSession (ep);
-		if (s)
-		{
-			if (peerTest)
+		// Check the full RouterInfo value before narrowing it to UDP.
+		return address.port > 0 && address.port <= UINT16_MAX && address.IsCompatible (address.host)
+			&& IsValidSSU2PathEndpoint ({ address.host, static_cast<uint16_t> (address.port) });
+	}
+
+	bool SSU2Server::QueuePeerTest (
+		const std::shared_ptr<SSU2Session> & session, const i2p::data::IdentHash & peer, bool v4)
+	{
+		// Different identities may publish the same endpoint. An
+		// endpoint match alone cannot authorize a test with that peer.
+		const auto identity = session->GetRemoteIdentity ();
+		const auto address = session->GetAddress ();
+		if (!identity || identity->GetIdentHash () != peer || !address || !address->IsPeerTesting ()
+			|| (v4 ? !address->IsV4 () : !address->IsV6 ()) || session->IsTerminated () || session->RetiredByBan ())
+			return false;
+		session->AddOnEstablished ([weak = session->weak_from_this (), peer, v4] ()
 			{
-				// if peer test requested add it to the list for pending session.
-				// AddOnEstablished appends atomically, so an introduction
-				// callback registered by another thread is preserved.
-				s->AddOnEstablished ([s] () { s->SendPeerTest (); });
-			}
-			return true;
-		}
-		return false;
+				auto current = weak.lock ();
+				if (!current || !current->IsEstablished () || current->RetiredByBan ()) return;
+				const auto remote = current->GetRemoteIdentity ();
+				if (remote && remote->GetIdentHash () == peer && current->GetRemoteAddress ().is_v4 () == v4
+					&& current->GetServer ().FindSession (peer) == current)
+					current->SendPeerTest ();
+			});
+		return true;
+	}
+
+	bool SSU2Server::QueueIntroduction (const std::shared_ptr<SSU2Session> & via,
+		const std::shared_ptr<SSU2Session> & target, const i2p::data::RouterInfo::Introducer & introducer)
+	{
+		const auto identity = via->GetRemoteIdentity ();
+		const auto address = via->GetAddress ();
+		if (!identity || identity->GetIdentHash () != introducer.iH || !address || !address->IsIntroducer ()
+			|| via->IsTerminated () || via->RetiredByBan () || !introducer.iTag
+			|| introducer.iExp <= i2p::util::GetSecondsSinceEpoch ())
+			return false;
+		// The server owns both attempts. A queued callback must neither
+		// keep them alive nor use an expired tag after a delayed dial.
+		via->AddOnEstablished ([weak = via->weak_from_this (), waiting = target->weak_from_this (), introducer] ()
+			{
+				auto client = waiting.lock ();
+				if (!client || client->GetState () != eSSU2SessionStateIntroduced) return;
+				auto relay = weak.lock ();
+				const auto peer = relay ? relay->GetRemoteIdentity () : nullptr;
+				if (!peer || peer->GetIdentHash () != introducer.iH || !relay->IsEstablished () || relay->RetiredByBan ()
+					|| relay->GetServer ().FindSession (introducer.iH) != relay
+					|| introducer.iExp <= i2p::util::GetSecondsSinceEpoch ()
+					|| !relay->Introduce (client, introducer.iTag))
+					client->Terminate ();
+			});
+		return true;
 	}
 
 	bool SSU2Server::CreateSession (std::shared_ptr<const i2p::data::RouterInfo> router,
@@ -1776,26 +1846,18 @@ namespace transport
 			// check if no session
 			auto existingSession = FindSession (router->GetIdentHash ());
 			if (existingSession)
-			{
-				// session with router found, trying to send peer test if requested
-				if (peerTest && existingSession->IsEstablished ())
-					boost::asio::post (GetService (), [existingSession] () { existingSession->SendPeerTest (); });
-				return false;
-			}
+				return peerTest && QueuePeerTest (existingSession, router->GetIdentHash (), address->IsV4 ());
 			// check is no pending session
 			bool isValidEndpoint = !address->host.is_unspecified () && address->port;
 			if (isValidEndpoint)
 			{
-				if (transports.IsInReservedRange (address->host) || transports.IsBanned (address->host)
-					|| i2p::data::IsBlockedAddress (address->host))
-					return false;
-				if (CheckPendingOutgoingSession (
-						boost::asio::ip::udp::endpoint (address->host, static_cast<uint16_t> (address->port)),
-						peerTest))
-					return false;
+				if (!IsValidSSU2DialAddress (*address)) return false;
+				if (auto pending = FindPendingOutgoingSession ({ address->host, static_cast<uint16_t> (address->port) }))
+					return peerTest && QueuePeerTest (pending, router->GetIdentHash (), address->IsV4 ());
 			}
 
 			auto session = std::make_shared<SSU2Session> (*this, router, address);
+			if (session->IsTerminated ()) return false;
 			// Resolve one non-creating profile snapshot on the network path;
 			// lazy profile creation belongs to netDb/startup, not here.
 			const auto profile = !isValidEndpoint ? router->GetProfileIfExists () : nullptr;
@@ -1806,27 +1868,37 @@ namespace transport
 				auto ep = profile->GetLastEndpoint ();
 				// This cached endpoint was not in the offer. Recheck
 				// policy before substituting it for an introduction.
-				if (ep.port () && !ep.address ().is_unspecified () && address->IsCompatible (ep.address ())
-					&& !transports.IsInReservedRange (ep.address ()) && !transports.IsBanned (ep.address ())
-					&& !i2p::data::IsBlockedAddress (ep.address ()) && IsConnectedRecently (ep, false))
+				if (address->IsCompatible (ep.address ()) && IsValidSSU2PathEndpoint (ep)
+					&& IsConnectedRecently (ep, false))
 				{
-					if (CheckPendingOutgoingSession (ep, peerTest)) return false;
+					if (auto pending = FindPendingOutgoingSession (ep))
+						return peerTest && QueuePeerTest (pending, router->GetIdentHash (), ep.address ().is_v4 ());
 					session->SetRemoteEndpoint (ep);
 					isValidEndpoint = true;
 				}
 			}
-			if (peerTest) session->SetOnEstablished ([session] () { session->SendPeerTest (); });
-
-			if (isValidEndpoint) // we know endpoint
-				boost::asio::post (GetService (), [session] () { session->Connect (); });
-			else if (address->UsesIntroducer ()) // we don't know endpoint yet
-				boost::asio::post (GetService (), std::bind (&SSU2Server::ConnectThroughIntroducer, this, session));
-			else
-				return false;
+			if (!isValidEndpoint && !address->UsesIntroducer ()) return false;
+			if (peerTest && !QueuePeerTest (session, router->GetIdentHash (), address->IsV4 ())) return false;
+			QueueConnect (std::move (session), isValidEndpoint);
 		}
 		else
 			return false;
 		return true;
+	}
+
+	void SSU2Server::QueueConnect (std::shared_ptr<SSU2Session> session, bool direct)
+	{
+		// The attempt has no registry entry until this callback runs.
+		// A reused executor must discard dials queued before shutdown.
+		boost::asio::post (GetService (),
+			[this, session = std::move (session), direct, generation = m_DialGeneration.load ()] ()
+			{
+				if (generation != m_DialGeneration.load () || session->IsTerminated ()) return;
+				if (direct)
+					session->Connect ();
+				else
+					ConnectThroughIntroducer (session);
+			});
 	}
 
 	void SSU2Server::ConnectThroughIntroducer (std::shared_ptr<SSU2Session> session)
@@ -1841,8 +1913,12 @@ namespace transport
 		// of waiting for the connect timeout.
 		if (!session) return;
 		auto address = session->GetAddress ();
-		if (!address) return;
-		session->WaitForIntroduction ();
+		if (!address || !address->ssu)
+		{
+			session->Terminate ();
+			return;
+		}
+		if (!session->WaitForIntroduction ()) return;
 		auto ts = i2p::util::GetSecondsSinceEpoch ();
 		// Snapshot under the address mutex: the netDb maintenance thread
 		// prunes or clears the live vector while this transport thread
@@ -1858,12 +1934,7 @@ namespace transport
 				auto s = FindSession (it.iH);
 				if (s)
 				{
-					auto addr = s->GetAddress ();
-					if (addr && addr->IsIntroducer ())
-					{
-						s->Introduce (session, it.iTag);
-						return;
-					}
+					if (QueueIntroduction (s, session, it)) return;
 				}
 				else
 					indices.push_back (i);
@@ -1874,7 +1945,7 @@ namespace transport
 		std::vector<i2p::data::IdentHash> newRouters;
 		std::shared_ptr<i2p::data::RouterInfo> r;
 		std::shared_ptr<const i2p::data::RouterInfo::Address> addr;
-		uint32_t relayTag = 0;
+		const i2p::data::RouterInfo::Introducer * selected = nullptr;
 		if (!indices.empty ())
 		{
 			if (indices.size () > 1) std::shuffle (indices.begin (), indices.end (), m_Rng);
@@ -1889,10 +1960,9 @@ namespace transport
 					if (r->IsPublishedOn (i2p::context.GetRouterInfo ().GetCompatibleTransports (false) & // outgoing
 							(i2p::data::RouterInfo::eSSU2V4 | i2p::data::RouterInfo::eSSU2V6)))
 					{
-						relayTag = introducer.iTag;
+						selected = &introducer;
 						addr = address->IsV6 () ? r->GetSSU2V6Address () : r->GetSSU2V4Address ();
-						if (addr && addr->IsIntroducer () && !addr->host.is_unspecified () && addr->port
-							&& !i2p::transport::transports.IsInReservedRange (addr->host))
+						if (addr && addr->IsIntroducer () && IsValidSSU2DialAddress (*addr))
 							break;
 						else
 						{
@@ -1906,13 +1976,12 @@ namespace transport
 							{
 								if (i2p::context.SupportsV4 ()) addr = r->GetSSU2V4Address ();
 							}
-							if (addr && addr->IsIntroducer () && !addr->host.is_unspecified () && addr->port
-								&& !i2p::transport::transports.IsInReservedRange (addr->host))
+							if (addr && addr->IsIntroducer () && IsValidSSU2DialAddress (*addr))
 								break;
 							else
 							{
 								// all addresses are invalid, try next introducer
-								relayTag = 0;
+								selected = nullptr;
 								addr = nullptr;
 								r = nullptr;
 							}
@@ -1927,19 +1996,17 @@ namespace transport
 		}
 		if (r)
 		{
-			if (relayTag && addr)
+			if (selected && addr)
 			{
 				// introducer and tag found connect to it through SSU2
 				auto s = FindPendingOutgoingSession (
 					boost::asio::ip::udp::endpoint (addr->host, static_cast<uint16_t> (addr->port)));
-				if (!s)
-				{
-					s = std::make_shared<SSU2Session> (*this, r, addr);
-					s->SetOnEstablished ([session, s, relayTag] () { s->Introduce (session, relayTag); });
+				const bool dial = !s;
+				if (dial) s = std::make_shared<SSU2Session> (*this, r, addr);
+				if (!QueueIntroduction (s, session, *selected))
+					session->Terminate ();
+				else if (dial)
 					s->Connect ();
-				}
-				else
-					s->AddOnEstablished ([session, s, relayTag] () { s->Introduce (session, relayTag); });
 			}
 			else
 				session->Done ();
@@ -1958,21 +2025,8 @@ namespace transport
 		auto addr = v4 ? router->GetSSU2V4Address () : router->GetSSU2V6Address ();
 		if (!addr || IsSSU2TestAddressTooClose (addr->host)) return false;
 		auto session = FindSession (router->GetIdentHash ());
-		if (session)
-		{
-			auto remoteAddr = session->GetAddress ();
-			if (!remoteAddr || !remoteAddr->IsPeerTesting () || (v4 && !remoteAddr->IsV4 ())
-				|| (!v4 && !remoteAddr->IsV6 ()))
-				return false;
-			if (session->IsEstablished ())
-				boost::asio::post (GetService (), [session] () { session->SendPeerTest (); });
-			else
-				session->AddOnEstablished ([session] () { session->SendPeerTest (); });
-			return true;
-		}
-		else
-			CreateSession (router, addr, true);
-		return true;
+		if (session) return QueuePeerTest (session, router->GetIdentHash (), v4);
+		return CreateSession (router, addr, true);
 	}
 
 	void SSU2Server::StartTimers (bool v4, bool v6)
@@ -2067,7 +2121,7 @@ namespace transport
 
 			for (auto it = m_PeerTests.begin (); it != m_PeerTests.end ();)
 			{
-				if (ts > it->second.second + SSU2_PEER_TEST_EXPIRATION_TIMEOUT || it->second.first.expired ())
+				if (it->second.Expired (ts))
 				{
 					LogPrint (eLogInfo, "SSU2: Peer test nonce ", it->first, " was not responded in ",
 						SSU2_PEER_TEST_EXPIRATION_TIMEOUT, " seconds or session invalid. Deleted");
@@ -2106,7 +2160,7 @@ namespace transport
 
 			for (auto it = m_RequestedPeerTests.begin (); it != m_RequestedPeerTests.end ();)
 			{
-				if (ts > it->second.second + SSU2_PEER_TEST_EXPIRATION_TIMEOUT)
+				if (it->second.Expired (ts))
 					it = m_RequestedPeerTests.erase (it);
 				else
 					it++;

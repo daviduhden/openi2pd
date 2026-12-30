@@ -12,6 +12,7 @@
  */
 
 #include <string.h>
+#include <openssl/crypto.h>
 #include "I2PEndian.h"
 #include <random>
 #include <thread>
@@ -97,6 +98,15 @@ namespace tunnel
 				if (phony) m_Config->DeletePhonyHop ();
 				if (ClaimPendingBuild (eTunnelStateBuildFailed)) m_NumBuildRecords.store (0, std::memory_order_relaxed);
 			});
+		// Record construction may overlap a client restart. A reply
+		// belongs to the service that started this build, even if its
+		// destination object is reused after the restart.
+		const auto replyDestination = !outboundTunnel && replyPool ? replyPool->GetLocalDestination () : nullptr;
+		std::shared_ptr<const void> replyRun;
+		if (replyDestination)
+			replyRun = replyDestination->ReplyKeyGeneration ();
+		else if (!outboundTunnel && !replyPool)
+			replyRun = i2p::context.ReplyKeyGeneration ();
 		if (plan.insertPhonyRecord) m_Config->CreatePhonyHop ();
 		const int numRecords = plan.numRecords;
 		auto msg = numRecords <= STANDARD_NUM_RECORDS ? NewI2NPShortMessage () : NewI2NPMessage ();
@@ -202,13 +212,18 @@ namespace tunnel
 			if (m_Config->GetLastHop ()
 				&& m_Config->GetLastHop ()->ident->GetIdentHash () != m_Config->GetLastHop ()->nextIdent)
 			{
-				// add garlic key/tag for reply
+				// A detached pool cannot give its reply to the router.
+				// Complete registration before transport can return data.
 				auto [key, tag] = m_Config->GetLastHop ()->GetGarlicKey ();
-				auto destination = replyPool ? replyPool->GetLocalDestination () : nullptr;
-				if (destination)
-					destination->SubmitECIESx25519Key (key, tag);
-				else
-					i2p::context.SubmitECIESx25519Key (key, tag);
+				auto cleanse = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (&tag, sizeof (tag)); });
+				if (!replyRun) return;
+				if (replyPool)
+				{
+					if (!replyDestination || !replyPool->IsActive () || replyDestination != replyPool->GetLocalDestination ()
+						|| !replyDestination->AddECIESx25519Key (key, tag, replyRun)) return;
+				}
+				else if (!i2p::context.AddECIESx25519Key (key, tag, replyRun))
+					return;
 			}
 			m_BuildSubmittedMs.store (i2p::util::GetMonotonicMilliseconds ());
 			m_NumBuildRecords.store (numRecords, std::memory_order_release);

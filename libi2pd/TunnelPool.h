@@ -417,10 +417,11 @@ namespace tunnel
 		struct TunnelTest
 		{
 			std::shared_ptr<const TunnelTestAuthority> authority;
+			std::optional<i2p::garlic::ReplyKeyScope> reply;
 			std::shared_ptr<OutboundTunnel> outbound;
 			std::shared_ptr<InboundTunnel> inbound;
-			uint64_t sentTime = 0; // milliseconds since epoch
-			uint64_t expiration = 0; // milliseconds since epoch
+			uint64_t sentTime = 0; // exact monotonic microseconds echoed by the test
+			uint64_t expiration = 0; // monotonic microseconds
 		};
 
 	private:
@@ -429,6 +430,8 @@ namespace tunnel
 		std::optional<TunnelTest> RetireTunnelTest (
 			uint32_t msgID, const std::shared_ptr<const TunnelTestAuthority> & authority);
 		void HandleTunnelTestDrop (uint32_t msgID, const std::shared_ptr<const TunnelTestAuthority> & authority);
+		bool IsCurrentTunnelTest (const TunnelTest & test) const;
+		bool ProcessTunnelTestEcho (uint32_t msgID, uint64_t timestamp, const InboundTunnel * inbound);
 		void TestTunnels (uint64_t ts);
 		void CreateTunnels (uint64_t ts);
 		void CreateInboundTunnel (uint64_t ts);

@@ -20,11 +20,14 @@
 #include <fstream>
 #include <mutex>
 #include <openssl/crypto.h>
+#include <stdexcept>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 #ifdef _WIN32
 #include <windows.h>
+#include "PrivateFilePublication.h"
 #else
 #include <dirent.h>
 #include <fcntl.h>
@@ -111,7 +114,7 @@ namespace
 		return false;
 	}
 
-	void LogArtifactError (StorageArtifact kind, std::string_view message, std::string_view name)
+	void LogArtifactError (StorageArtifact kind, std::string_view message)
 	{
 		const auto slot = ArtifactSlot (kind);
 		const auto now = SteadyMilliseconds ();
@@ -123,10 +126,8 @@ namespace
 			{
 				const char * token = StorageArtifactName (kind);
 				if (!token) token = "unknown";
-				if (name.empty () || IsManagedArtifact (kind))
-					LogPrint (eLogError, "Storage: ", token, " ", message);
-				else
-					LogPrint (eLogError, "Storage: ", token, " ", message, " ", name);
+				// Leaf names can contain stable identities or account handles.
+				LogPrint (eLogError, "Storage: ", token, " ", message);
 				return;
 			}
 		}
@@ -315,16 +316,17 @@ namespace
 	{
 		epochs.clear ();
 		truncated = false;
+		if (!i2p::fs::HasDataDirectoryName ()) return false;
 #ifndef _WIN32
 		int results = -1;
 		const auto state = OpenDirectSybilDirectory (StorageArtifact::SybilReport, false, false, true, results);
 		if (state == DirectDirectoryState::Missing) return true;
 		if (state != DirectDirectoryState::Ok) return false;
 		DirectDirectoryFd directory { results };
-		DIR * dir = ::fdopendir (directory.Release ());
+		DIR * dir = ::fdopendir (directory.value);
 		if (!dir) return false;
+		const int dirFd = directory.Release ();
 		auto closeDir = i2p::modern::ScopeExit ([dir] () noexcept { ::closedir (dir); });
-		const int dirFd = ::dirfd (dir);
 		size_t scanned = 0;
 		bool scanTruncated = false;
 		std::vector<uint64_t> found;
@@ -460,9 +462,48 @@ namespace
 		return { };
 	}
 
+	// Check every cache directory below the trusted data root. A
+	// shard's parent can be redirected even when the shard and leaf
+	// look ordinary. Missing entries remain idempotent for removal.
+	bool SafeCacheTarget (StorageArtifact kind, const std::string & path)
+	{
+		// Expanding an unset data root would address a top-level
+		// system directory. Check before any artifact-specific access.
+		if (!i2p::fs::HasDataDirectoryName ()) return false;
+		const bool nested = kind == StorageArtifact::RouterInfoCache || kind == StorageArtifact::PeerProfile
+			|| kind == StorageArtifact::AddressIdentity || kind == StorageArtifact::AddressEtag;
+		if (!nested && kind != StorageArtifact::AddressBookState && kind != StorageArtifact::GarlicTags)
+			return true;
+		using Type = std::filesystem::file_type;
+		const std::filesystem::path target (path);
+		const auto parent = target.parent_path ();
+		if (nested)
+		{
+			const auto root = i2p::fs::StorageEntryType (parent.parent_path ());
+			if (root == Type::not_found) return true;
+			if (root != Type::directory) return false;
+		}
+		const auto directory = i2p::fs::StorageEntryType (parent);
+		if (directory == Type::not_found) return true;
+		if (directory != Type::directory) return false;
+		const auto type = i2p::fs::StorageEntryType (target);
+		if (type == Type::not_found) return true;
+#ifndef _WIN32
+		// POSIX address book publication replaces the final link itself
+		// with renameat. No parent link is allowed. RemoveRegularFile
+		// independently refuses to unlink a symlink.
+		if (type == Type::symlink && (kind == StorageArtifact::AddressBookState
+				|| kind == StorageArtifact::AddressIdentity || kind == StorageArtifact::AddressEtag))
+			return true;
+#endif
+		std::error_code error;
+		return type == Type::regular && std::filesystem::hard_link_count (target, error) == 1 && !error;
+	}
+
 	bool DirectWriteArtifact (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)
 	{
 		const auto path = DirectArtifactPath (kind, name);
+		if (!SafeCacheTarget (kind, path)) return false;
 		if (kind == StorageArtifact::SybilBlocklist || kind == StorageArtifact::SybilReport)
 		{
 #ifndef _WIN32
@@ -476,20 +517,10 @@ namespace
 			if (!OpenDirectSybilDirectory (kind, true, base, missing)) return false;
 #endif
 		}
-		if (kind == StorageArtifact::TunnelIdentity)
-		{
-			// The daemon exclusively owns the data root. A retained
-			// identity cannot be inherited by a second creation.
-			std::error_code ec;
-			if (std::filesystem::symlink_status (path, ec).type () != std::filesystem::file_type::not_found)
-				return false;
-		}
 		const std::string_view contents (
 			bytes.empty () ? "" : reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
-		// Destination keys, credentials and blind-cache data are secret
-		// material: the direct path keeps the private mode the worker
-		// uses and replaces the file atomically.
-		if (kind == StorageArtifact::DestinationKeys || kind == StorageArtifact::I2PControlCredential
+		if (RequiresNewArtifact (kind)) return i2p::fs::AtomicCreatePrivate (path, contents);
+		if (kind == StorageArtifact::I2PControlCredential
 			|| kind == StorageArtifact::BlindCacheFile || UsesArtifactChunks (kind))
 			return i2p::fs::AtomicWritePrivate (path, contents);
 		return i2p::fs::AtomicWrite (path, contents);
@@ -498,6 +529,44 @@ namespace
 	bool DirectRemoveArtifact (StorageArtifact kind, std::string_view name)
 	{
 		const auto path = DirectArtifactPath (kind, name);
+		if (!SafeCacheTarget (kind, path)) return false;
+		if (kind == StorageArtifact::DestinationKeys)
+		{
+			// A separately authorized removal must use the same validated
+			// directory as creation, even when a leaf is already absent.
+#ifndef _WIN32
+			DirectDirectoryFd root { ::open (i2p::fs::GetDataDir ().c_str (), O_RDONLY | O_DIRECTORY | O_CLOEXEC) };
+			if (root.value < 0) return false;
+			DirectDirectoryFd child;
+			const auto state = OpenDirectChildDirectory (root.value, "destinations", false, false, true, child.value);
+			if (state != DirectDirectoryState::Ok) return state == DirectDirectoryState::Missing;
+			const auto leaf = std::string (name) + ".dat";
+			struct stat status { };
+			if (::fstatat (child.value, leaf.c_str (), &status, AT_SYMLINK_NOFOLLOW) != 0) return errno == ENOENT;
+			if (!S_ISREG (status.st_mode) || status.st_nlink != 1 || status.st_uid != ::geteuid ()
+				|| (status.st_mode & 0077))
+				return false;
+			return ::unlinkat (child.value, leaf.c_str (), 0) == 0 && ::fsync (child.value) == 0;
+#else
+			const std::filesystem::path target (path);
+			const auto parent = target.parent_path ();
+			bool missing = false;
+			if (!ValidateWindowsPrivateDirectory (parent, false, missing)) return missing;
+			i2p::fs::detail::WindowsPrivateDirectory directory;
+			if (!directory.Open (parent)) return false;
+			const auto file = CreateFileW (target.c_str (), DELETE | READ_CONTROL | FILE_READ_ATTRIBUTES,
+				FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+			if (file == INVALID_HANDLE_VALUE) return GetLastError () == ERROR_FILE_NOT_FOUND;
+			auto closeFile = i2p::modern::ScopeExit ([file] { CloseHandle (file); });
+			BY_HANDLE_FILE_INFORMATION info { };
+			if (GetFileType (file) != FILE_TYPE_DISK || !GetFileInformationByHandle (file, &info)
+				|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+				|| info.nNumberOfLinks != 1 || !i2p::fs::IsPrivateLeaseInput (file))
+				return false;
+			FILE_DISPOSITION_INFO removal { TRUE };
+			return SetFileInformationByHandle (file, FileDispositionInfo, &removal, sizeof (removal)) != FALSE;
+#endif
+		}
 		if (kind == StorageArtifact::SybilBlocklist || kind == StorageArtifact::SybilReport)
 		{
 			const std::string leaf = kind == StorageArtifact::SybilBlocklist
@@ -527,19 +596,9 @@ namespace
 			return std::filesystem::remove (target, ec) && !ec;
 #endif
 		}
-		if (kind == StorageArtifact::TrafficArchive || kind == StorageArtifact::FamilyReference
-			|| kind == StorageArtifact::I2PControlCredential || kind == StorageArtifact::BlindCacheFile)
-		{
-			std::error_code ec;
-			const auto status = std::filesystem::symlink_status (path, ec);
-			if (status.type () == std::filesystem::file_type::not_found) return true;
-			if (ec || !std::filesystem::is_regular_file (status)
-				|| std::filesystem::hard_link_count (path, ec) != std::uintmax_t { 1 } || ec)
-				return false;
-		}
-		else if (!i2p::fs::Exists (path))
-			return true;
-		return i2p::fs::Remove (path);
+		// Missing is idempotent. A failed inspection or a redirected
+		// leaf must reach the caller's throttled artifact diagnostic.
+		return i2p::fs::RemoveRegularFile (path) != i2p::fs::FileRemoval::Error;
 	}
 }
 const char * RouterPersistentFileName (RouterPersistentFile file)
@@ -586,7 +645,7 @@ bool WriteRouterPersistentFile (RouterPersistentFile file, std::span<const uint8
 	if (writer) return writer (file, bytes);
 	bool required = false;
 	i2p::config::GetOption ("privsep.routerstorage", required);
-	if (required) return false;
+	if (required || !i2p::fs::HasDataDirectoryName ()) return false;
 	return i2p::fs::AtomicWritePrivate (
 		i2p::fs::DataDirPath (name), std::string_view (reinterpret_cast<const char *> (bytes.data ()), bytes.size ()));
 }
@@ -659,8 +718,21 @@ std::optional<size_t> ReadDelegatedInput (std::string_view name, std::span<char>
 	}
 	const auto policy = ClassifyPrivateInput (name);
 	if (!policy.kind || output.empty () || output.size () > policy.limit) return 0;
-	const auto count = reader (name, output);
-	return count <= output.size () ? count : 0;
+	size_t count;
+	try
+	{
+		count = reader (name, output);
+	}
+	catch (const std::runtime_error &)
+	{
+		// A failed delegated read must never authorize a direct retry.
+		return 0;
+	}
+	if (!count || count > output.size ()) return 0;
+	if (IsDestinationKeyInput (name) && !ValidDestinationKeyRecord (name, count)
+		&& std::string_view (output.data (), count) != DESTINATION_KEY_ABSENT)
+		return 0;
+	return count;
 }
 BlindCacheStorageReadStatus ReadBlindCacheStorage (std::vector<uint8_t> & bytes)
 {
@@ -680,6 +752,7 @@ BlindCacheStorageReadStatus ReadBlindCacheStorage (std::vector<uint8_t> & bytes)
 	// Direct read only runs in direct mode: ReadDelegatedInput returned
 	// nullopt. Any present delegated capability without a reader was
 	// refused above.
+	if (!i2p::fs::HasDataDirectoryName ()) return BlindCacheStorageReadStatus::Error;
 	const std::string path = i2p::fs::DataDirPath (BLIND_CACHE_STORAGE_LEAF);
 #ifndef _WIN32
 	const int file = ::open (path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
@@ -784,9 +857,11 @@ bool IsArtifactStorageInstalled ()
 }
 bool WriteArtifact (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)
 {
-	if (!IsKnownArtifact (kind) || !IsValidArtifactName (kind, name) || !ValidArtifactSize (kind, name, bytes.size ()))
+	if (!IsKnownArtifact (kind) || !IsValidArtifactName (kind, name) || !ValidArtifactSize (kind, name, bytes.size ())
+		|| (kind == StorageArtifact::PeerProfile && bytes.size () == PROFILE_CACHE_ABSENT.size ()
+			&& !std::memcmp (bytes.data (), PROFILE_CACHE_ABSENT.data (), bytes.size ())))
 	{
-		LogArtifactError (kind, "rejected an invalid artifact request", { });
+		LogArtifactError (kind, "rejected an invalid artifact request");
 		return false;
 	}
 	ArtifactWriter writer;
@@ -800,26 +875,40 @@ bool WriteArtifact (StorageArtifact kind, std::string_view name, std::span<const
 		// The installed writer is the only authority for a delegated
 		// artifact. A failure is reported to the caller and never retried on
 		// disk.
-		if (writer (kind, name, bytes)) return true;
-		LogArtifactError (kind, "writer failed", { });
+		try
+		{
+			if (writer (kind, name, bytes)) return true;
+		}
+		catch (const std::runtime_error &)
+		{
+			// A worker can lose its channel after accepting the request.
+		}
+		LogArtifactError (kind, "writer failed");
 		return false;
 	}
 	if (!IsDirectArtifactFallbackAllowed (AreArtifactWritesDelegated ()))
 	{
 		// privsep.artifacts is enabled but the worker is unavailable: fail
 		// closed instead of writing through a path the worker owns.
-		LogArtifactError (kind, "has no installed writer; refusing a direct write for", name);
+		LogArtifactError (kind, "has no installed writer, refusing a direct write");
 		return false;
 	}
-	if (DirectWriteArtifact (kind, name, bytes)) return true;
-	LogArtifactError (kind, "direct write failed for", name);
+	try
+	{
+		if (DirectWriteArtifact (kind, name, bytes)) return true;
+	}
+	catch (const std::system_error &)
+	{
+		// Native path conversion can fail before the first file operation.
+	}
+	LogArtifactError (kind, "direct write failed");
 	return false;
 }
 bool RemoveArtifact (StorageArtifact kind, std::string_view name)
 {
 	if (IsManagedArtifact (kind) || !IsKnownArtifact (kind) || !IsValidArtifactName (kind, name))
 	{
-		LogArtifactError (kind, "rejected an invalid artifact request", { });
+		LogArtifactError (kind, "rejected an invalid artifact request");
 		return false;
 	}
 	ArtifactWriter writer;
@@ -832,24 +921,38 @@ bool RemoveArtifact (StorageArtifact kind, std::string_view name)
 	}
 	if (remover)
 	{
-		if (remover (kind, name)) return true;
-		LogArtifactError (kind, "remover failed", { });
+		try
+		{
+			if (remover (kind, name)) return true;
+		}
+		catch (const std::runtime_error &)
+		{
+			// An uncertain outcome stays with the original authority.
+		}
+		LogArtifactError (kind, "remover failed");
 		return false;
 	}
 	if (writer)
 	{
 		// The writer owns the artifact but publishes no removal operation: an
 		// installed writer must not be bypassed with a filesystem deletion.
-		LogArtifactError (kind, "has no installed remover; refusing a direct removal for", name);
+		LogArtifactError (kind, "has no installed remover, refusing a direct removal");
 		return false;
 	}
 	if (!IsDirectArtifactFallbackAllowed (AreArtifactWritesDelegated ()))
 	{
-		LogArtifactError (kind, "has no installed remover; refusing a direct removal for", name);
+		LogArtifactError (kind, "has no installed remover, refusing a direct removal");
 		return false;
 	}
-	if (DirectRemoveArtifact (kind, name)) return true;
-	LogArtifactError (kind, "direct removal failed for", name);
+	try
+	{
+		if (DirectRemoveArtifact (kind, name)) return true;
+	}
+	catch (const std::system_error &)
+	{
+		// Keep the same throttled diagnostic for conversion and I/O errors.
+	}
+	LogArtifactError (kind, "direct removal failed");
 	return false;
 }
 bool ListSybilReports (std::vector<uint64_t> & epochs, bool & truncated)

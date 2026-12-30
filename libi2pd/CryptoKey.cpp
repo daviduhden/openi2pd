@@ -9,8 +9,8 @@
  * key agreement. Key import rejects invalid curve points, secret
  * material is cleared on destruction or generation failure, and
  * LocalEncryptionKey owns a local destination pair whose SecureBytes
- * private key cleanses its full capacity and whose decryptor is
- * created lazily.
+ * private key cleanses its full capacity. A destination builds the
+ * decryptor before sharing the key.
  *
  */
 
@@ -20,6 +20,7 @@
 #include "Log.h"
 #include "Gost.h"
 #include "CryptoKey.h"
+#include "SecureBytes.h"
 
 namespace i2p
 {
@@ -142,9 +143,9 @@ namespace crypto
 
 	void CreateECIESP256RandomKeys (uint8_t * priv, uint8_t * pub)
 	{
+		if (priv) OPENSSL_cleanse (priv, 256);
+		if (pub) memset (pub, 0, 256);
 		if (!priv || !pub) return;
-		memset (priv, 0, 256);
-		memset (pub, 0, 256);
 		EC_GROUP * curve = EC_GROUP_new_by_curve_name (NID_X9_62_prime256v1);
 		if (!curve) return;
 		EC_POINT * p = nullptr;
@@ -152,7 +153,8 @@ namespace crypto
 		GenerateECIESKeyPair (curve, key, p);
 		BIGNUM * x = BN_new ();
 		BIGNUM * y = BN_new ();
-		uint8_t scalar[32];
+		uint8_t scalar[32] {};
+		const i2p::ScopedByteCleanse clearScalar (scalar);
 		bool ok = key && p && x && y && bn2buf (key, scalar, sizeof (scalar))
 			&& EC_POINT_get_affine_coordinates (curve, p, x, y, NULL) == 1 && bn2buf (x, pub, 32)
 			&& bn2buf (y, pub + 32, 32) && RAND_bytes (priv + 32, 224) == 1 && RAND_bytes (pub + 64, 192) == 1;
@@ -164,7 +166,6 @@ namespace crypto
 			memset (pub, 0, 256);
 			LogPrint (eLogError, "ECIES P256: key generation failed");
 		}
-		OPENSSL_cleanse (scalar, sizeof (scalar));
 		if (key) BN_clear_free (key);
 		if (p) EC_POINT_free (p);
 		BN_free (x);
@@ -223,9 +224,9 @@ namespace crypto
 
 	void CreateECIESGOSTR3410RandomKeys (uint8_t * priv, uint8_t * pub)
 	{
+		if (priv) OPENSSL_cleanse (priv, 256);
+		if (pub) memset (pub, 0, 256);
 		if (!priv || !pub) return;
-		memset (priv, 0, 256);
-		memset (pub, 0, 256);
 		auto & curve = GetGOSTR3410Curve (eGOSTR3410CryptoProA);
 		if (!curve || !curve->GetGroup ())
 		{
@@ -276,7 +277,7 @@ namespace crypto
 
 	bool ECIESX25519AEADRatchetDecryptor::Decrypt (const uint8_t * epub, uint8_t * sharedSecret)
 	{
-		return m_StaticKeys.Agree (epub, sharedSecret);
+		return m_StaticKeys.AgreeWithFreshContext (epub, sharedSecret);
 	}
 
 	bool CreateECIESX25519AEADRatchetRandomKeys (uint8_t * priv, uint8_t * pub)
@@ -314,40 +315,55 @@ namespace crypto
 
 	bool LocalEncryptionKey::GenerateKeys ()
 	{
-		if (priv.empty () || pub.empty ())
+		decryptor.reset ();
+		if (priv.empty () || pub.empty () || priv.size () != GetCryptoPrivateKeyLen (keyType)
+			|| pub.size () != GetCryptoPublicKeyLen (keyType))
 		{
-			LogPrint (eLogError, "Crypto: unsupported local encryption key type ", (int)keyType);
-			return false;
-		}
-		if (!i2p::data::PrivateKeys::GenerateCryptoKeyPair (keyType, priv.data (), pub.data ()))
-		{
-			// Never leave a zeroed key available: it would be published as a
-			// key section that no peer can use. assign cleanses the previous
-			// full capacity before writing zeros.
-			priv.assign (priv.size (), 0);
+			priv.clear ();
 			std::fill (pub.begin (), pub.end (), 0);
+			LogPrint (eLogError, "Crypto: invalid local encryption key layout for type ", (int)keyType);
 			return false;
 		}
+		return i2p::data::PrivateKeys::GenerateCryptoKeyPairInto (keyType, priv.mutable_view (), pub);
+	}
+
+	bool LocalEncryptionKey::LoadPersisted (std::string_view record)
+	{
+		if (decryptor || pub.empty () || priv.empty () || pub.size () != GetCryptoPublicKeyLen (keyType)
+			|| priv.size () != GetCryptoPrivateKeyLen (keyType))
+			return false;
+		const bool padded = keyType == i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD && record.size () == 512;
+		if (!padded && record.size () != pub.size () + priv.size ()) return false;
+		const auto * publicBytes = reinterpret_cast<const uint8_t *> (record.data ());
+		const auto * privateBytes = publicBytes + (padded ? 256 : pub.size ());
+		if (pub.size () == 32 && priv.size () == 32)
+		{
+			// The provider verifies the public half against the scalar.
+			// Hybrid LeaseSet types use the same local X25519 pair.
+			if (!X25519Keys (privateBytes, publicBytes).HasPrivateKey ()) return false;
+		}
+		else if (keyType == i2p::data::CRYPTO_KEY_TYPE_ELGAMAL)
+		{
+			if (!MatchesElGamalKeyPair (std::span<const uint8_t, 256> (privateBytes, 256),
+					std::span<const uint8_t, 256> (publicBytes, 256)))
+				return false;
+		}
+		else
+			return false;
+		memcpy (pub.data (), publicBytes, pub.size ());
+		memcpy (priv.data (), privateBytes, priv.size ());
 		return true;
 	}
 
-	/*
-	 * @brief Build the decryptor for this local key pair on first use.
-	 *
-	 * Lazy creation keeps the long-term private key out of a second object
-	 * until a peer actually sends a message. An empty or all-zero private
-	 * field is the fail-closed result of GenerateKeys() and never produces
-	 * a decryptor: such a key was never published, so silently decrypting
-	 * with it would only hide a generation failure. Not synchronized; the
-	 * owning destination must call it before the key is used from another
-	 * thread.
-	 */
+	// Reset the previous decryptor before provider import. The owning
+	// destination must reject a missing decryptor before sharing the
+	// generation with another thread or advertising its public key.
 	void LocalEncryptionKey::CreateDecryptor ()
 	{
-		if (priv.empty ())
+		decryptor.reset ();
+		if (priv.empty () || priv.size () != GetCryptoPrivateKeyLen (keyType))
 		{
-			LogPrint (eLogError, "Crypto: no private key for encryption type ", (int)keyType);
-			decryptor.reset ();
+			LogPrint (eLogError, "Crypto: invalid private key size for encryption type ", (int)keyType);
 			return;
 		}
 		// A zeroed private key is the fail-closed result of a failed
@@ -357,7 +373,6 @@ namespace crypto
 		if (!acc)
 		{
 			LogPrint (eLogError, "Crypto: empty private key for encryption type ", (int)keyType);
-			decryptor.reset ();
 			return;
 		}
 		decryptor = i2p::data::PrivateKeys::CreateDecryptor (keyType, priv.data ());

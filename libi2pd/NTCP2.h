@@ -437,7 +437,7 @@ namespace transport
 		bool KDF3Alice (); // for SessionConfirmed part 2
 		bool KDF3Bob ();
 
-		bool KeyDerivationFunction1 (const uint8_t * pub, i2p::crypto::X25519Keys & priv, const uint8_t * rs,
+		bool KeyDerivationFunction1 (const uint8_t * pub, const i2p::crypto::X25519Keys & priv, const uint8_t * rs,
 			const uint8_t * epub); // for SessionRequest, (pub, priv) for DH
 		bool KeyDerivationFunction2 (const uint8_t * epub); // for SessionCreate
 		void CreateEphemeralKey ();
@@ -560,12 +560,13 @@ namespace transport
 #endif
 			m_Direct.shutdown (how, ec);
 		}
-		void close ()
+		void close () noexcept
 		{
+			boost::system::error_code ignored;
 #if defined(__linux__) && defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
-			if (m_Local) m_Local->close ();
+			if (m_Local) m_Local->close (ignored);
 #endif
-			m_Direct.close ();
+			m_Direct.close (ignored);
 		}
 
 	private:
@@ -922,9 +923,23 @@ namespace transport
 		std::map<uint64_t, StreamAttempt> m_StreamAttempts;
 		uint64_t m_StreamAttempt = 0;
 
+		// Stop and Start may reuse the same executor. A completed
+		// accept or sweep from the old run can outlive cancellation.
+		std::atomic<uint64_t> m_RunGeneration { 0 };
+		template <typename Handler> auto BindServerWait (Handler handler)
+		{
+			return [this, generation = m_RunGeneration.load (), handler = std::move (handler)] (
+					   const boost::system::error_code & ec)
+			{
+				if (generation == m_RunGeneration.load () && ec != boost::asio::error::operation_aborted) handler (ec);
+			};
+		}
+		void RetireSessions ();
+		void ScheduleAccept (bool v6, std::shared_ptr<NTCP2Session> conn = nullptr);
 		void HandleAccept (std::shared_ptr<NTCP2Session> conn, const boost::system::error_code & error);
 		void HandleAcceptV6 (std::shared_ptr<NTCP2Session> conn, const boost::system::error_code & error);
 
+		std::shared_ptr<boost::asio::steady_timer> ScheduleConnectDeadline (const std::shared_ptr<NTCP2Session> & conn);
 		void HandleConnect (const boost::system::error_code & ecode, std::shared_ptr<NTCP2Session> conn,
 			std::shared_ptr<boost::asio::steady_timer> timer);
 		void HandleProxyConnect (const boost::system::error_code & ecode, std::shared_ptr<NTCP2Session> conn,

@@ -1300,17 +1300,85 @@ namespace transport
 		m_Counts.clear ();
 	}
 
+	bool Transports::HasNetDbSession (
+		const i2p::data::IdentHash & peer, const std::weak_ptr<TransportSession> & source) const
+	{
+		std::lock_guard lock (m_PeersMutex);
+		return HasNetDbSessionLocked (peer, source);
+	}
+
+	bool Transports::HasNetDbSessionLocked (
+		const i2p::data::IdentHash & peer, const std::weak_ptr<TransportSession> & source) const
+	{
+		if (!IsRunning () || !IsOnline () || !m_PeerEvents || peer.IsZero () || source.expired ()) return false;
+		auto it = m_Peers.find (peer);
+		if (it == m_Peers.end () || !it->second || it->second->isDone) return false;
+		// Stop clears the peer registry before releasing the servers.
+		// Borrow its existing references so the netDb thread can never
+		// become the last owner of an executor-bound session.
+		for (const auto & session : it->second->sessions)
+		{
+			if (!session || source.owner_before (session) || session.owner_before (source)) continue;
+			if (!session->IsEstablished () || session->RetiredByBan ()) return false;
+			const auto remote = session->GetRemoteIdentity ();
+			return remote && remote->GetIdentHash () == peer;
+		}
+		return false;
+	}
+
+	bool Transports::SendNetDbReply (const i2p::data::IdentHash & peer, std::weak_ptr<TransportSession> source,
+		std::shared_ptr<i2p::I2NPMessage> reply, bool correctFloodfill)
+	{
+		if (!reply || !reply->HasHeader () || i2p::context.IsHidden () || i2p::context.IsFloodfill ()) return false;
+		const auto type = reply->GetTypeID ();
+		if (type != eI2NPDatabaseSearchReply && type != eI2NPDatabaseStore) return false;
+		const bool correct = correctFloodfill && type == eI2NPDatabaseSearchReply;
+		std::lock_guard admission (m_PeersMutex);
+		if (m_PendingNetDbReplies >= NETDB_LOOKUP_QUEUE_LIMIT || !HasNetDbSessionLocked (peer, source) || !m_Service)
+			return false;
+		const auto generation = m_RunGeneration.load (std::memory_order_acquire);
+		const std::weak_ptr<PeerEventTarget> target = m_LifetimeToken;
+		const auto queued = util::OperationLatency::Clock::now ();
+		boost::asio::post (*m_Service,
+			[target, generation, queued, peer, source, reply = std::move (reply), correct] () mutable
+			{
+				auto owner = target.lock ();
+				if (!owner) return;
+				auto & manager = owner->get ();
+				{
+					std::lock_guard lock (manager.m_PeersMutex);
+					--manager.m_PendingNetDbReplies;
+					if (generation != manager.m_RunGeneration.load (std::memory_order_acquire)
+						|| !manager.HasNetDbSessionLocked (peer, source))
+						return;
+				}
+				util::OperationLatency::Operation timing (manager.m_DispatchLatency, queued);
+				const auto local = i2p::context.GetIdentity ();
+				if (!local || peer == local->GetIdentHash () || i2p::context.IsHidden () || i2p::context.IsFloodfill ()
+					|| (manager.RoutesRestricted () && !manager.IsRestrictedPeer (peer))
+					|| IsOperatorBlockedRouter (peer) || IsRuntimeRouterBanned (peer) || reply->IsExpired ())
+					return;
+				// Pin only on the joined service thread. PostMessages can
+				// reconnect after retirement, which this route must never do.
+				auto session = source.lock ();
+				if (!session || !session->IsEstablished () || session->RetiredByBan ()) return;
+				std::list<std::shared_ptr<I2NPMessage>> messages { std::move (reply) };
+				++manager.m_Reused;
+				session->SendI2NPMessages (messages);
+				if (correct) manager.CorrectFloodfill (peer, source);
+			});
+		++m_PendingNetDbReplies;
+		return true;
+	}
+
 	void Transports::CorrectFloodfill (const i2p::data::IdentHash & peer, std::weak_ptr<TransportSession> source)
 	{
-		if (source.expired () || !IsRunning () || !IsOnline () || peer == i2p::context.GetIdentHash ()) return;
-		std::lock_guard admission (m_PeersMutex);
-		if (!IsRunning () || !m_PeerEvents) return;
-		auto it = m_Peers.find (peer);
-		if (it == m_Peers.end () || !it->second) return;
-		const auto & sessions = it->second->sessions;
-		if (std::none_of (sessions.begin (), sessions.end (), [&source] (const auto & entry)
-				{ return entry && !source.owner_before (entry) && !entry.owner_before (source); }))
+		const auto identity = i2p::context.GetIdentity ();
+		if (!identity || peer == identity->GetIdentHash () || source.expired () || !IsRunning () || !IsOnline ()
+			|| i2p::context.IsHidden () || i2p::context.IsFloodfill ())
 			return;
+		std::lock_guard admission (m_PeersMutex);
+		if (!HasNetDbSessionLocked (peer, source) || !m_Service) return;
 		if (!m_CorrectionBudget.Admit (peer, i2p::util::GetMonotonicSeconds ())) return;
 		std::weak_ptr<PeerEventTarget> target = m_PeerEvents;
 		boost::asio::post (*m_Service,
@@ -1322,21 +1390,14 @@ namespace transport
 					return;
 				// Pin only on the service thread. Stop joins it
 				// before releasing either session's server.
-				auto session = source.lock ();
-				if (!session || !session->IsEstablished ()) return;
-				auto remote = session->GetRemoteIdentity ();
-				if (!remote || remote->GetIdentHash () != peer) return;
 				auto & manager = run->get ();
-				{
-					std::lock_guard lock (manager.m_PeersMutex);
-					auto current = manager.m_Peers.find (peer);
-					if (current == manager.m_Peers.end () || !current->second) return;
-					const auto & active = current->second->sessions;
-					if (std::find (active.begin (), active.end (), session) == active.end ()) return;
-				}
+				if (manager.RoutesRestricted () && !manager.IsRestrictedPeer (peer)) return;
+				auto session = source.lock ();
+				if (!session || !manager.HasNetDbSession (peer, source)) return;
+				const auto current = i2p::context.GetIdentity ();
 				auto local = i2p::context.GetRouterInfoSnapshot ();
-				if (!local || local->IsUnreachable () || local->IsHidden () || local->IsDeclaredFloodfill ()
-					|| local->GetIdentHash () != i2p::context.GetIdentHash ())
+				if (!current || !local || local->IsUnreachable () || local->IsHidden () || local->IsDeclaredFloodfill ()
+					|| local->GetIdentHash () != current->GetIdentHash ())
 					return;
 				auto message = i2p::CreateDatabaseStoreMsg (local);
 				if (!message || message->GetLength () > 8192) return;

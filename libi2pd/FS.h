@@ -20,6 +20,7 @@
 #include <sstream>
 #include <functional>
 #include <filesystem>
+#include <optional>
 #include <string_view>
 #include <span>
 #include <inttypes.h>
@@ -57,6 +58,12 @@ namespace fs
 	/// errors and sizes outside the caller's 1..65536 byte capacity
 	/// throw. The caller must cleanse the buffer even after failure.
 	size_t ReadRouterKeyFile (const std::filesystem::path & path, std::span<uint8_t> buffer);
+
+	/// Read a bounded, single-link cache file under trusted, stable
+	/// storage and shard directories. Only a missing leaf returns zero.
+	/// Reject redirected entries, incomplete reads and detected changes
+	/// during the read. Discard the buffer on failure.
+	[[nodiscard]] std::optional<size_t> ReadCacheFile (const std::string & path, std::span<uint8_t> buffer);
 
 #ifdef _WIN32
 	/// Borrow a disk handle with READ_CONTROL. Require persistent
@@ -117,24 +124,25 @@ namespace fs
 		std::string Path (const std::string & ident) const;
 		/**
 		 * Compare a discovered path with a validated identity.
-		 * Windows may enumerate a shared shard under the opposite
+		 * Windows and macOS may enumerate a shared shard under the opposite
 		 * ASCII letter case. Require the same directory in that case.
 		 * This checks naming only under a stable, trusted storage
 		 * root. The caller still owns leaf and content validation.
 		 */
 		bool MatchesPath (const std::filesystem::path & candidate, const std::string & ident) const;
-		/* remove file by ident */
-		void Remove (const std::string & ident);
+		/// Return true only if a regular file was removed.
+		[[nodiscard]] bool Remove (const std::string & ident);
 		/*
-		 * Recursively collect regular files below the store root and
-		 * append their paths to @a files. A symlink to a regular file
-		 * is reported by its own path; directory symlinks are not
-		 * followed. Filesystem errors throw. No lock is taken; callers
-		 * serialize traversal with concurrent updates.
+		 * Append a complete snapshot of regular files in the root and
+		 * its shards. Skip leaf links and deeper directories. A non-directory
+		 * occupying a shard name or a filesystem error returns false and
+		 * leaves the caller's entries intact.
+		 * Callers serialize traversal with concurrent updates.
 		 */
-		void Traverse (std::vector<std::string> & files);
-		/* Same walk, visiting each regular file path. */
-		void Iterate (FilenameVisitor v);
+		[[nodiscard]] bool Traverse (std::vector<std::string> & files);
+		/// Visit synchronously. An error may follow earlier visits.
+		/// Exceptions from the visitor propagate to its caller.
+		[[nodiscard]] bool Iterate (FilenameVisitor v);
 	};
 
 	/* @brief Returns current application name, default 'i2pd' */
@@ -144,6 +152,14 @@ namespace fs
 
 	/* @brief Returns datadir path */
 	const std::string & GetDataDir ();
+
+	/// Reject an unset or NUL-truncated name before direct filesystem
+	/// access. Ownership and directory checks remain with the caller.
+	[[nodiscard]] inline bool HasDataDirectoryName ()
+	{
+		const auto & root = GetDataDir ();
+		return !root.empty () && root.find ('\0') == root.npos;
+	}
 
 	/* @brief Returns certsdir path */
 	const std::string & GetCertsDir ();
@@ -158,12 +174,10 @@ namespace fs
 	 * @param isService Value of cmdline parameter --service
 	 * @throws std::runtime_error if Windows cannot supply a complete path.
 	 *
-	 * Examples of autodetected paths:
-	 *
-	 * Windows: C:\Users\Username\AppData\Roaming\i2pd\ Mac:
-	 * /Library/Application Support/i2pd/ or ~/Library/Application
-	 * Support/i2pd/ Unix: /var/lib/i2pd/ (system=1) >> ~/.i2pd/ or
-	 * /tmp/i2pd/
+	 * Unix desktop builds, including macOS, use ~/.i2pd or /tmp/i2pd
+	 * without HOME. Services use /var/i2pd on OpenBSD and /var/lib/i2pd
+	 * on other Unix systems. Windows uses the application directory
+	 * with a local configuration or the appropriate AppData folder.
 	 */
 	void DetectDataDir (const std::string & cmdline_datadir, bool isService = false);
 
@@ -173,12 +187,7 @@ namespace fs
 	 * @param cmdline_certsdir Value of cmdline parameter
 	 *                         --certsdir=&lt;something&gt;
 	 *
-	 * Examples of autodetected paths:
-	 *
-	 * Windows: C:\Users\Username\AppData\Roaming\i2pd\certificates Mac:
-	 * /Library/Application Support/i2pd/ or ~/Library/Application
-	 * Support/i2pd/certificates Unix: /var/lib/i2pd/certificates
-	 * (system=1) >> ~/.i2pd/ or /tmp/i2pd/certificates
+	 * The default is the certificates directory under the data root.
 	 */
 	void SetCertsDir (const std::string & cmdline_certsdir);
 
@@ -197,12 +206,20 @@ namespace fs
 	 */
 	bool ReadDir (const std::string & path, std::vector<std::string> & files);
 
-	/*
-	 * @brief Remove file with given path
-	 * @param path Absolute path to file
-	 * @return true on success, false if file not exists, throws exception
-	 *         on error
-	 */
+	/// Inspect an entry without following a symlink or Windows reparse
+	/// point. A failed inspection returns file_type::none.
+	[[nodiscard]] std::filesystem::file_type StorageEntryType (const std::filesystem::path & path);
+
+	enum class FileRemoval
+	{
+		Removed,
+		Missing,
+		Error
+	};
+	/// Remove a single-link regular leaf under a trusted, stable parent.
+	/// Only a missing entry counts as an idempotent removal.
+	[[nodiscard]] FileRemoval RemoveRegularFile (const std::string & path);
+	/// Return true only when this call removed the file.
 	bool Remove (const std::string & path);
 
 	/// Rename a file or directory within one storage hierarchy. A POSIX
@@ -228,6 +245,11 @@ namespace fs
 	 * 0600 on POSIX.
 	 */
 	bool AtomicWritePrivate (std::string_view path, std::string_view contents);
+	/// Same durability and permissions as AtomicWritePrivate. Refuse an
+	/// existing target even after staging. A failed publication can
+	/// leave a visible file. Reload through the original authority before
+	/// considering another creation attempt.
+	bool AtomicCreatePrivate (std::string_view path, std::string_view contents);
 
 	/*
 	 * @brief Check existence of file

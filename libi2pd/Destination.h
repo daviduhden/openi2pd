@@ -22,8 +22,11 @@
 #include <thread>
 #include <mutex>
 #include <set>
+#include <span>
+#include <stop_token>
 #include <vector>
 #include <memory>
+#include <optional>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -35,7 +38,9 @@
 #include <list>
 #include <boost/asio.hpp>
 #include "AtomicSharedPtr.h"
+#include "BlindCache.h"
 #include "Identity.h"
+#include "Log.h"
 #include "SecureBytes.h"
 #include "TunnelPool.h"
 #include "Crypto.h"
@@ -72,6 +77,10 @@ namespace client
 	// purged first; trim evicts oldest non-RAR entries. RAR entries are
 	// protected, so an all-RAR cache may remain above the nominal cap.
 	const size_t MAX_REMOTE_LEASESETS = 750;
+	// Bound registry entries separately from waiting applications. A
+	// single popular destination can have many independent consumers.
+	inline constexpr size_t MAX_DESTINATION_LOOKUPS = i2p::data::MAX_NUM_PENDING_LEASESET_LOOKUPS;
+	inline constexpr size_t MAX_LOOKUP_WAITERS = 256;
 	// The garlic queue is fed by network input before the destination
 	// service runs, so it must never grow without limit. 256 pending
 	// garlic messages is far beyond the burst a legitimate peer produces.
@@ -90,6 +99,7 @@ namespace client
 	/// passed the per-message stop check.
 	class IncomingGarlicQueue
 	{
+		friend class ClientDestination;
 		struct Run
 		{
 			// A ticket holder may pin this run past Stop.
@@ -108,10 +118,10 @@ namespace client
 
 		/// Open a new generation after Stop. Initial admission is
 		/// available before the destination service starts.
-		void Start ()
+		void Start (std::shared_ptr<Run> prepared = { })
 		{
 			std::lock_guard lock (m_Mutex);
-			if (!m_Run) m_Run = std::make_shared<Run> ();
+			if (!m_Run) m_Run = prepared ? std::move (prepared) : std::make_shared<Run> ();
 		}
 
 		/// Release pending messages outside the producer lock.
@@ -331,54 +341,132 @@ namespace client
 		friend struct LeaseSetLookupTestAccess;
 		typedef std::function<void (std::shared_ptr<i2p::data::LeaseSet> leaseSet)> RequestComplete;
 
+	public:
+		/// One blinding key, daily address and destination generation.
+		/// Only the destination selects the request time. Keep the key
+		/// through decryption and copy only Address() into a receipt.
+		class BlindedLookup
+		{
+		public:
+			const i2p::data::BlindedRenewal & Address () const { return m_Address; }
+			const i2p::data::IdentHash & StoreHash () const { return m_Address.Current (); }
+			const i2p::data::BlindedPublicKey * Key () const { return m_Key.get (); }
+			bool IsCurrent (const LeaseSetDestination & owner) const;
+
+		private:
+			friend class LeaseSetDestination;
+			friend struct LeaseSetLookupTestAccess;
+			BlindedLookup (const LeaseSetDestination & owner, std::shared_ptr<const i2p::data::BlindedPublicKey> key,
+				std::shared_ptr<const void> run, uint64_t requestedAt, std::optional<uint32_t> previous = { });
+			bool Resolve (const LeaseSetDestination & owner, std::span<const uint8_t> supplied,
+				std::optional<i2p::data::BlindCacheEntry> & entry) const;
+			std::shared_ptr<const i2p::data::BlindedPublicKey> m_Key;
+			std::shared_ptr<const void> m_Run;
+			std::shared_ptr<const i2p::data::BlindAuthorization> m_Authorization;
+			std::optional<std::weak_ptr<const void>> m_ClientGrant;
+			i2p::data::BlindedRenewal m_Address;
+		};
+
 	protected:
 		struct LookupCompletion
 		{
 			RequestComplete complete;
 			std::function<void (const i2p::data::IdentHash &)> onMeta;
 			std::function<void ()> onNoTunnels { };
+			std::stop_token cancel { };
 		};
 
 	private:
 		struct LeaseSetRequest
 		{
-			LeaseSetRequest (boost::asio::io_context & service)
-				: requestTime (0)
+			LeaseSetRequest (boost::asio::io_context & service, std::shared_ptr<const void> generation)
+				: run (std::move (generation))
 				, requestTimeoutTimer (service) { };
+			// A timer, drop or referral cannot join a later destination run.
+			const std::shared_ptr<const void> run;
 			std::unordered_set<i2p::data::IdentHash> excluded;
-			// Peers this request was actually sent to, and peers that already
-			// returned a DatabaseSearchReply. A destination hash is public, so
-			// an unqueried peer must not be able to redirect or abort a lookup.
-			std::unordered_set<i2p::data::IdentHash> requestedPeers, repliedPeers;
-			uint64_t requestTime;
+			// Attempts are sequential. A delayed referral must not advance
+			// another peer's timer. Signed stores remain useful across retries.
+			std::optional<i2p::data::IdentHash> referralPeer;
+			bool ConsumeReferral (const i2p::data::IdentHash & peer)
+			{
+				if (!referralPeer || *referralPeer != peer || peer.IsZero ()) return false;
+				referralPeer.reset ();
+				return true;
+			}
+			uint64_t requestTime = 0; // monotonic milliseconds
 			uint64_t attempt = 0; // destination service only
 			bool missingTunnels = false;
 			boost::asio::steady_timer requestTimeoutTimer;
 			std::list<LookupCompletion> requestComplete;
+			// A callback-free prefetch can share the same request as an
+			// interactive waiter. Its interest survives that waiter's stop.
+			bool background = false;
+			bool PruneWaiters ()
+			{
+				requestComplete.remove_if ([] (const LookupCompletion & waiter)
+					{ return waiter.cancel.stop_requested (); });
+				return background || !requestComplete.empty ();
+			}
 			std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel;
 			std::shared_ptr<i2p::tunnel::InboundTunnel> replyTunnel;
-			std::shared_ptr<const i2p::data::BlindedPublicKey> requestedBlindedKey; // for encrypted LeaseSet2 only
+			std::optional<BlindedLookup> blinded;
 			// Own the 32-byte DH private key or PSK through retries.
 			// Empty permits the configured session key, if any.
 			SecureBytes authSecret;
 
-			void Complete (std::shared_ptr<i2p::data::LeaseSet> ls)
+			void Complete (std::shared_ptr<i2p::data::LeaseSet> ls,
+				std::weak_ptr<const LeaseSetDestination> owner = { })
 			{
+				// Decryption and retries have ended. Keep only the public
+				// address while invoking potentially reentrant waiters.
+				const auto store = blinded ? std::optional { blinded->StoreHash () } : std::nullopt;
+				blinded.reset ();
+				authSecret.clear ();
 				std::list<LookupCompletion> waiting;
 				waiting.splice (waiting.end (), requestComplete);
 				for (auto & it : waiting)
 				{
-					if (ls && ls->GetStoreType () == i2p::data::NETDB_STORE_TYPE_META_LEASESET2)
+					if (it.cancel.stop_requested ()) continue;
+					try
 					{
-						if (it.onMeta && ls->IsValid () && !ls->IsExpired () && ls->GetIdentity ())
-							it.onMeta (ls->GetIdentHash ());
+						// A preceding callback may stop or replace the run.
+						// Include pending-only Meta and mapped send waiters.
+						if (ls)
+						{
+							auto current = owner.lock ();
+							if (!current || !run || run != current->ReplyKeyGeneration ())
+								ls.reset ();
+							else if (store)
+							{
+								if (ls->GetStoreType () == i2p::data::NETDB_STORE_TYPE_META_LEASESET2)
+								{
+									const auto * meta = dynamic_cast<const i2p::data::LeaseSet2 *> (ls.get ());
+									if (!meta || !meta->HasEncryptedOuter () || !meta->IsStoreKey (*store)
+										|| !current->IsLeaseSetAuthorized (*meta))
+										ls.reset ();
+								}
+								else if (!current->IsCurrentRemoteLeaseSet (*store, ls))
+									ls.reset ();
+							}
+						}
+						if (ls && ls->GetStoreType () == i2p::data::NETDB_STORE_TYPE_META_LEASESET2)
+						{
+							if (it.onMeta && ls->IsValid () && !ls->IsExpired () && ls->GetIdentity ())
+								it.onMeta (ls->GetIdentHash ());
+							else
+								it.complete (nullptr);
+						}
+						else if (missingTunnels && !ls && it.onNoTunnels)
+							it.onNoTunnels ();
 						else
-							it.complete (nullptr);
+							it.complete (ls);
 					}
-					else if (missingTunnels && !ls && it.onNoTunnels)
-						it.onNoTunnels ();
-					else
-						it.complete (ls);
+					catch (...)
+					{
+						// A throwing client cannot strand another caller of this lookup.
+						LogPrint (eLogError, "Destination: LeaseSet lookup callback failed");
+					}
 				}
 			}
 		};
@@ -396,6 +484,9 @@ namespace client
 		/* i2cp reconfigure */
 		/// Omitted peer lists inherit the active policy. Supplied lists must match.
 		bool MatchesPeerPolicy (const i2p::util::Mapping & params) const;
+		/// Optional immutable publication settings must match before a
+		/// destination can be shared. Only Reconfigure can change visibility.
+		virtual bool MatchesLeaseSetPolicy (const i2p::util::Mapping & params, bool reconfigure = false) const;
 		virtual bool Reconfigure (const i2p::util::Mapping & i2cpOpts);
 		/// True when @a token is an active or recently reserved publication
 		/// token. I2CP delivery tokens must avoid it because an incoming
@@ -406,6 +497,7 @@ namespace client
 		std::shared_ptr<i2p::tunnel::TunnelPool> GetTunnelPool () { return m_Pool; };
 		bool IsReady () const
 		{
+			if (m_IsStopped.load (std::memory_order_acquire) || IsIdling ()) return false;
 			auto local = GetLeaseSetMt ();
 			return local && !local->IsExpired () && m_Pool && m_Pool->HasOutboundTunnels ();
 		}
@@ -414,18 +506,56 @@ namespace client
 		/// expired entry is removed. On a miss, call RequestDestination()
 		/// to start a lookup.
 		std::shared_ptr<i2p::data::LeaseSet> FindLeaseSet (const i2p::data::IdentHash & ident);
+		/// Preserve the publication mode across cache alias replacement.
+		/// A blinded lookup must never trigger a public prefetch.
+		std::shared_ptr<i2p::data::LeaseSet> FindLeaseSet (const i2p::data::IdentHash & ident, bool requireBlinded);
+		/// Set refresh to false for a cache read without a network lookup.
+		std::shared_ptr<i2p::data::LeaseSet> FindLeaseSet (
+			const i2p::data::IdentHash & ident, bool requireBlinded, bool refresh);
+		/// Recheck the authority of a retained snapshot outside session
+		/// and remote-cache locks. Expiry is a separate routing check.
+		bool IsLeaseSetAuthorized (const i2p::data::LeaseSet & record) const;
+		/// Recheck the exact cache key and snapshot observed before wrapping.
+		/// A read-only check never starts a refresh or changes recency.
+		bool IsCurrentRemoteLeaseSet (const i2p::data::IdentHash & key,
+			const std::shared_ptr<const i2p::data::LeaseSet> & expected) const;
 		/// Post a LeaseSet lookup to the destination executor. A supplied
 		/// completion receives null on failure. A stopped service invokes the
 		/// completion directly instead of dropping the posted request.
 		/// @return True if the lookup was posted. If the pool is unavailable
 		/// or not ready, return false and post a null completion instead.
 		bool RequestDestination (const i2p::data::IdentHash & dest, RequestComplete requestComplete = nullptr);
-		/// Request a blinded LeaseSet; a supplied client-auth secret is
-		/// copied only when its length is exactly 32 bytes, otherwise it is
-		/// ignored.
+		/// A finite caller can withdraw its own interest without
+		/// affecting a coalesced request or a callback-free refresh.
+		bool RequestDestination (const i2p::data::IdentHash & dest, RequestComplete requestComplete, std::stop_token cancel);
+		/// Select the UTC day once, before consulting caches. An invalid
+		/// key yields a zero store hash. A stopped or replaced generation
+		/// cannot issue a request with this lookup.
+		BlindedLookup PrepareBlindedLookup (std::shared_ptr<const i2p::data::BlindedPublicKey> dest) const;
+		/// Recheck the exact encrypted snapshot after an executor handoff.
+		/// The predicate borrows no caller state, holds the destination
+		/// weakly and retains neither the key nor the auth bytes.
+		using BlindedReplyCheck = std::function<bool (const std::shared_ptr<const i2p::data::LeaseSet> &)>;
+		BlindedReplyCheck BindBlindedReply (const BlindedLookup & lookup, bool suppliedAuth) const;
+		/// A destination hash can map to a blinded publication. Fence
+		/// the destination alias and run across a second executor hop.
+		BlindedReplyCheck BindDestinationReply (const i2p::data::IdentHash & peer) const;
+		/// Use the prepared address for both cache hits and misses.
+		/// A supplied completion receives null on refusal, possibly
+		/// inline when stopped. The auth key is borrowed for this call.
+		bool RequestDestinationWithEncryptedLeaseSet (const BlindedLookup & lookup,
+			RequestComplete requestComplete = nullptr, const uint8_t * secret = nullptr, size_t secretLen = 0);
+		bool RequestDestinationWithEncryptedLeaseSet (const BlindedLookup & lookup,
+			RequestComplete requestComplete, const uint8_t * secret, size_t secretLen, std::stop_token cancel);
+		/// Request a blinded LeaseSet. Reject malformed client-auth keys
+		/// before consulting the cache or scheduling a lookup.
 		bool RequestDestinationWithEncryptedLeaseSet (std::shared_ptr<const i2p::data::BlindedPublicKey> dest,
 			RequestComplete requestComplete = nullptr, const uint8_t * secret = nullptr, size_t secretLen = 0);
+		/// Cancel the entire group at this store hash in the current run.
+		/// A consumer retiring its own stream should use a stop token.
 		void CancelDestinationRequest (const i2p::data::IdentHash & dest, bool notify = true);
+		/// Cancel a unique blinded group for this key and authentication
+		/// policy. If both UTC days are pending, use the exact store hash.
 		void CancelDestinationRequestWithEncryptedLeaseSet (
 			std::shared_ptr<const i2p::data::BlindedPublicKey> dest, bool notify = true);
 
@@ -435,26 +565,39 @@ namespace client
 
 		// override GarlicDestination
 		bool SubmitSessionKey (const uint8_t * key, const uint8_t * tag) override;
-		void SubmitECIESx25519Key (const uint8_t * key, uint64_t tag) override;
+		bool SubmitECIESx25519Key (const uint8_t * key, uint64_t tag) override;
+		std::shared_ptr<const void> ReplyKeyGeneration () const override;
 		void ProcessGarlicMessage (std::shared_ptr<I2NPMessage> msg) override;
 		void ProcessDeliveryStatusMessage (std::shared_ptr<I2NPMessage> msg) override;
 		void SetLeaseSetUpdated (bool post) override;
+		/// Send a delayed, empty ratchet response only if the application
+		/// has not yet acknowledged the session in ordinary traffic.
+		void ScheduleSessionResponseTimer (
+			std::shared_ptr<i2p::garlic::ECIESX25519AEADRatchetSession> session) override;
 
 		bool IsPublic () const { return m_IsPublic; };
+		/// A second consumer cannot implicitly publish an identity whose
+		/// original configuration explicitly disabled publication.
+		bool WasPublicationDisabled () const { return m_PublicationDisabled; }
 		void SetPublic (bool pub) { m_IsPublic = pub; };
 
 	protected:
+		/// I2CP retains its own dispatch policy after the shared timer
+		/// verifies session ownership and the signed delivery route.
+		virtual void SendRatchetResponse (std::shared_ptr<I2NPMessage> garlic,
+			std::shared_ptr<i2p::tunnel::OutboundTunnel> tunnel, std::shared_ptr<const i2p::data::Lease> lease);
+
 		/// Like RequestDestination, but a verified Meta reply invokes
 		/// onMeta instead of returning a routable LeaseSet. Supply all three
 		/// callbacks to distinguish tunnel loss from a failed lookup.
 		/// They own their captures. For a blinded request, supply its
-		/// daily store hash as dest and the matching blinding key.
+		/// daily store hash as dest and the matching prepared lookup.
 		/// The optional client-auth key follows the queued request
 		/// and is scrubbed even when the executor drops the handler.
 		/// The executor delivers replies. Teardown can fail pending
 		/// requests from the final owner thread.
 		bool RequestDestinationForSend (const i2p::data::IdentHash & dest, LookupCompletion completion,
-			std::shared_ptr<const i2p::data::BlindedPublicKey> blinded = nullptr, SecureBytes && secret = { });
+			const BlindedLookup * lookup = nullptr, SecureBytes && secret = { });
 
 		// implements GarlicDestination
 		void HandleI2NPMessage (const uint8_t * buf, size_t len) override;
@@ -480,9 +623,37 @@ namespace client
 
 	private:
 		friend class ClientDestination;
+		friend inline bool RefreshPeerLeaseSet (LeaseSetDestination &, const i2p::data::IdentHash &,
+			const std::shared_ptr<const i2p::data::LeaseSet> &,
+			std::function<void (std::shared_ptr<i2p::data::LeaseSet>, const i2p::data::BlindedRenewal *)>);
+		// A renewal selects the UTC day once, before queueing. The
+		// previous snapshot is borrowed only for the cache comparison.
+		BlindedLookup PrepareBlindedRenewal (std::shared_ptr<const i2p::data::BlindedPublicKey> dest,
+			std::shared_ptr<const void> run, uint32_t previous) const;
+		bool RequestBlindedLeaseSet (const BlindedLookup & lookup, RequestComplete requestComplete,
+			const uint8_t * secret, size_t secretLen, const i2p::data::LeaseSet * previous,
+			std::stop_token cancel = { });
+		std::shared_ptr<i2p::data::LeaseSet> FindRemoteLeaseSet (
+			const i2p::data::IdentHash & ident, bool requireBlinded, bool refresh, bool checkExplicitKey);
+		bool HasBlindedAlias (const i2p::data::IdentHash & ident) const;
+		std::shared_ptr<i2p::data::LeaseSet2> FindBlindedLeaseSet (const i2p::data::IdentHash & storeHash,
+			bool requireSecret, bool requireAuth, const i2p::data::LeaseSet * previous);
+		std::shared_ptr<i2p::data::LeaseSet2> FindBlindedLeaseSet (const BlindedLookup & lookup,
+			std::span<const uint8_t> supplied, const i2p::data::LeaseSet * previous = nullptr);
+		bool FindPeerBlinding (i2p::data::SigningKeyType type, std::span<const uint8_t> key,
+			std::optional<i2p::data::BlindCacheEntry> & result) const;
+		bool MatchesConfiguredPeer (const i2p::data::LeaseSet2 & record) const;
+		// Commit I2CP reply keys and their signed record in one generation.
+		// Notify session owners only after releasing the publication locks.
+		friend class I2CPDestination;
+		static std::shared_ptr<std::vector<i2p::data::AuthPublicKey>> ReadAuthKeys (
+			int type, const i2p::util::Mapping & params);
+		bool MatchesAuthKeys (const i2p::util::Mapping & params) const;
+		void NotifyLeaseSetChange (const std::shared_ptr<const i2p::data::LocalLeaseSet> & newLeaseSet);
 		std::shared_ptr<const i2p::data::LocalLeaseSet> GetLeaseSetMt () const;
-		// Run identity fences posts from tunnel threads. Each wait
-		// has a separate identity, even within the same run.
+		// A run identifies one local identity between starts. Rotating
+		// a private identity also retires pending work for the old run.
+		// Each publication wait has its own identity within that run.
 		struct PublicationRun
 		{
 		};
@@ -516,13 +687,18 @@ namespace client
 		void HandleDatabaseSearchReplyMessage (const uint8_t * buf, size_t len);
 		void HandleDeliveryStatusMessage (uint32_t msgID, const PublicationPtr & received);
 
-		void RequestLeaseSet (const i2p::data::IdentHash & dest, RequestComplete requestComplete,
-			std::shared_ptr<const i2p::data::BlindedPublicKey> requestedBlindedKey = nullptr,
+		// Destination service only. Retire before invoking any callback.
+		void RetireLookup (const i2p::data::IdentHash & dest, const std::shared_ptr<const void> & run,
+			bool notify);
+		void RequestLeaseSet (const i2p::data::IdentHash & dest, const std::shared_ptr<const void> & run,
+			RequestComplete requestComplete,
+			const BlindedLookup * lookup = nullptr,
 			SecureBytes && authSecret = { }, std::function<void (const i2p::data::IdentHash &)> onMeta = { },
-			std::function<void ()> onNoTunnels = { });
+			std::function<void ()> onNoTunnels = { }, std::stop_token cancel = { });
 		bool SendLeaseSetRequest (const i2p::data::IdentHash & dest,
 			std::shared_ptr<const i2p::data::RouterInfo> nextFloodfill, std::shared_ptr<LeaseSetRequest> request);
-		void SendNextLeaseSetRequest (const i2p::data::IdentHash & key, std::shared_ptr<LeaseSetRequest> request);
+		void SendNextLeaseSetRequest (const i2p::data::IdentHash & key, std::shared_ptr<LeaseSetRequest> request,
+			bool receivedReply = false);
 		void HandleRequestTimeoutTimer (const boost::system::error_code & ecode, const i2p::data::IdentHash & dest);
 		bool IsCurrentLeaseSetAttempt (const i2p::data::IdentHash & dest,
 			const std::shared_ptr<LeaseSetRequest> & request, uint64_t attempt) const;
@@ -556,6 +732,11 @@ namespace client
 		// Test-only cap override; zero selects MAX_REMOTE_LEASESETS.
 		size_t m_RemoteLeaseSetCapOverride = 0;
 		std::unordered_map<i2p::data::IdentHash, std::shared_ptr<LeaseSetRequest>> m_LeaseSetRequests;
+		// Installed before Start. A private I2CP registration can impose
+		// additional constraints without weakening the shared policy.
+		// The store itself stays connection-owned.
+		std::function<bool (i2p::data::SigningKeyType, std::span<const uint8_t>,
+			std::optional<i2p::data::BlindCacheEntry> &)> m_ConnectionBlinding;
 
 		IncomingGarlicQueue m_IncomingMsgsQueue;
 
@@ -565,6 +746,7 @@ namespace client
 		i2p::data::DestinationNegativeCache m_NegativeCache;
 		uint32_t m_SignedUntil = 0; // same mutex as the signed record
 		std::atomic<bool> m_IsPublic;
+		bool m_PublicationDisabled = false;
 		// Set on the owner thread during Stop() so late posts complete
 		// immediately instead of waiting on a stopped executor.
 		std::atomic<bool> m_IsStopped { false };
@@ -582,9 +764,18 @@ namespace client
 		boost::asio::steady_timer m_PublishTimer, m_CleanupTimer;
 		std::string m_Nickname;
 		int m_LeaseSetType, m_AuthType;
-		std::unique_ptr<i2p::data::Tag<32>> m_LeaseSetPrivKey; // non-null if presented
+		int m_RequestedLeaseSetType = DEFAULT_LEASESET_TYPE; // Before any required LS1 to LS2 promotion
+		struct LeaseSetKeyWiper
+		{
+			void operator() (i2p::data::Tag<32> * key) const noexcept
+			{
+				if (key) key->Wipe ();
+				delete key;
+			}
+		};
+		std::unique_ptr<i2p::data::Tag<32>, LeaseSetKeyWiper> m_LeaseSetPrivKey;
 		SecureBytes m_LeaseSetSecret; // validated secret bytes; capacity wiped
-		bool m_LeaseSetSecretInvalid = false;
+		std::shared_ptr<std::vector<i2p::data::AuthPublicKey>> m_AuthKeys;
 
 	public:
 		// for administrative views
@@ -627,9 +818,6 @@ namespace client
 		/// destination). Empty when not configured. The view borrows the
 		/// destination member; never log this value.
 		std::string_view GetLeaseSetSecret () const { return m_LeaseSetSecret.as_string_view (); };
-		/// True when an i2cp.leaseSetSecret option was present but rejected;
-		/// encrypted LeaseSet publication or decryption must fail closed.
-		bool IsLeaseSetSecretInvalid () const { return m_LeaseSetSecretInvalid; };
 		// Administrative view: garlic messages dropped because the incoming
 		// queue was full.
 		uint64_t GetNumDroppedIncomingMsgs () const { return m_IncomingMsgsQueue.Dropped (); }
@@ -667,34 +855,35 @@ namespace client
 		virtual bool IsExecutorRunning () const { return true; }
 
 		/// Pin one generation across sizing, framing and signing.
-		std::shared_ptr<const i2p::data::PrivateKeys> GetPrivateKeysSnapshot () const { return m_Keys.Load (); }
+		std::shared_ptr<const i2p::data::PrivateKeys> GetPrivateKeysSnapshot () const { return m_Keys.Load ()->signing; }
 		/// Export an independent copy for callers requiring a key value.
 		i2p::data::PrivateKeys GetPrivateKeys () const { return *GetPrivateKeysSnapshot (); }
+		bool MatchesLeaseSetPolicy (const i2p::util::Mapping & params, bool reconfigure = false) const override;
 		/// Shared tunnel consumers must agree on the published records
 		/// before adopting this destination. Immutable after construction.
 		bool MatchesServiceRecords (const i2p::util::Mapping & params) const
 		{
 			return m_ServiceRecords == i2p::data::LeaseSetServiceRecords (&params);
 		}
-		void SetPrivateKeys (const i2p::data::PrivateKeys & keys);
 		/// Install only a verified, newer delegation for this run.
 		/// Failure leaves the previous snapshot unchanged.
 		bool UpdateOfflineSignature (const i2p::data::PrivateKeys & keys);
+		/// A second consumer may renew the current signer only when the
+		/// same generation retains its existing B33 authorization.
+		bool AcceptSharedKeys (const i2p::data::PrivateKeys & keys);
 
-		/// Sharing immediately restores full demand. The leaf mutex
-		/// serializes a second service with any idle transition.
+		/// Sharing restores full demand once any retiring sessions have
+		/// detached. Serialize a second service with every idle transition.
 		int Acquire ()
 		{
 			std::lock_guard lock (m_ServiceRefsMutex);
-			if (auto pool = GetTunnelPool ()) pool->SetDemand (i2p::tunnel::PoolDemand::Active);
-			SetIsIdling (false);
+			RestoreSharedDemandLocked ();
 			return ++m_RefCounter;
 		}
 		int Release ()
 		{
 			std::lock_guard lock (m_ServiceRefsMutex);
-			if (auto pool = GetTunnelPool ()) pool->SetDemand (i2p::tunnel::PoolDemand::Active);
-			SetIsIdling (false);
+			RestoreSharedDemandLocked ();
 			return --m_RefCounter;
 		}
 		int GetRefCounter () const
@@ -712,22 +901,31 @@ namespace client
 			std::lock_guard lock (m_ServiceRefsMutex);
 			auto pool = GetTunnelPool ();
 			if (!pool || m_RefCounter != 1) return false;
+			if (m_RetiringIdle)
+			{
+				if (demand == i2p::tunnel::PoolDemand::Active) m_RestoreAfterRetirement = true;
+				return false;
+			}
+			const bool suspend = idle && demand == i2p::tunnel::PoolDemand::Suspended;
+			if (suspend) m_Suspension = std::make_shared<Suspension> ();
 			pool->SetDemand (demand);
-			SetIsIdling (idle && demand == i2p::tunnel::PoolDemand::Suspended);
+			SetIsIdling (suspend);
 			return true;
 		}
 
-		// Java ACKTimer: send an empty ratchet response if the application
-		// has not sent anything after an NS, forward NEXT_KEY or ACK request.
-		void ScheduleSessionResponseTimer (
-			std::shared_ptr<i2p::garlic::ECIESX25519AEADRatchetSession> session) override;
-
-		// streaming
+		// Shared listeners reuse the existing destination. An exclusive
+		// registration (SAM SESSION ADD) must fail if the port is occupied.
 		std::shared_ptr<i2p::stream::StreamingDestination> CreateStreamingDestination (
-			uint16_t port, bool gzip = true); // additional
+			uint16_t port, bool gzip = true);
+		std::shared_ptr<i2p::stream::StreamingDestination> TryCreateStreamingDestination (
+			uint16_t port, bool gzip = true);
 		std::shared_ptr<i2p::stream::StreamingDestination> GetStreamingDestination (uint16_t port = 0) const;
 		std::shared_ptr<i2p::stream::StreamingDestination> GetDefaultStreamingDestination () const;
+		/// Resolve the exact port or the default in a single registry snapshot.
+		std::shared_ptr<i2p::stream::StreamingDestination> GetIncomingStreamingDestination (uint16_t port) const;
 		std::shared_ptr<i2p::stream::StreamingDestination> RemoveStreamingDestination (uint16_t port);
+		std::shared_ptr<i2p::stream::StreamingDestination> RemoveStreamingDestination (
+			uint16_t port, const std::shared_ptr<i2p::stream::StreamingDestination> & expected);
 		std::shared_ptr<i2p::stream::StreamingConnectionThrottle> GetStreamingConnectionThrottle () const
 		{
 			return m_StreamingConnectionThrottle;
@@ -737,6 +935,13 @@ namespace client
 			StreamRequestComplete streamRequestComplete, const i2p::data::IdentHash & dest, uint16_t port = 0);
 		void CreateStream (StreamRequestComplete streamRequestComplete,
 			std::shared_ptr<const i2p::data::BlindedPublicKey> dest, uint16_t port = 0);
+		/// Retire only this waiter. After cancellation the completion may
+		/// be omitted. An already executing completion can still deliver a
+		/// stream and must release it if the caller has stopped.
+		void CreateStream (StreamRequestComplete streamRequestComplete, const i2p::data::IdentHash & dest,
+			uint16_t port, std::stop_token cancel);
+		void CreateStream (StreamRequestComplete streamRequestComplete,
+			std::shared_ptr<const i2p::data::BlindedPublicKey> dest, uint16_t port, std::stop_token cancel);
 		/// Wait for stream creation; the destination executor must run.
 		/// Returns nullptr on failure, timeout or if called from that
 		/// executor. Executor handlers must use the callback overload instead.
@@ -786,8 +991,12 @@ namespace client
 		// datagram
 		std::shared_ptr<i2p::datagram::DatagramDestination> GetDatagramDestination () const
 		{
-			return m_DatagramDestination;
+			std::lock_guard lock (m_StreamingDestinationsMutex);
+			return m_IsStopped.load (std::memory_order_acquire) ? nullptr : m_DatagramDestination;
 		};
+		/// Returns null once shutdown closes admission. A new Start
+		/// allows the first user to choose the next datagram defaults.
+		/// Creating a listener never rewrites destination-wide ratchet options.
 		std::shared_ptr<i2p::datagram::DatagramDestination> CreateDatagramDestination (
 			bool gzip = true, i2p::datagram::DatagramVersion version = i2p::datagram::eDatagramV1);
 
@@ -796,7 +1005,7 @@ namespace client
 			const uint8_t * encrypted, uint8_t * data, i2p::data::CryptoKeyType preferredCrypto) const override;
 		std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override
 		{
-			return m_Keys.Load ()->GetPublic ();
+			return GetPrivateKeysSnapshot ()->GetPublic ();
 		}
 		bool SupportsEncryptionType (i2p::data::CryptoKeyType keyType) const override;
 		const uint8_t * GetEncryptionPublicKey (i2p::data::CryptoKeyType keyType) const override;
@@ -817,9 +1026,11 @@ namespace client
 		{
 			return std::static_pointer_cast<ClientDestination> (shared_from_this ());
 		}
-		void PersistTemporaryKeys (std::shared_ptr<i2p::crypto::LocalEncryptionKey> keys);
-		void ReadAuthKey (const std::string & group, const i2p::util::Mapping * params);
+		[[nodiscard]] bool PersistTemporaryKeys (i2p::crypto::LocalEncryptionKey & keys);
+		bool ApplyOfflineSignature (const i2p::data::PrivateKeys & keys, bool shared);
 		void ApplyStreamingAdmissionOptions (const i2p::util::Mapping & params, bool reconfigure);
+		std::shared_ptr<i2p::stream::StreamingDestination> RegisterStreamingDestination (
+			uint16_t port, bool gzip, bool exclusive);
 		void PropagateStreamingAdmissionPolicy (
 			const std::shared_ptr<const i2p::stream::StreamingAccessPolicy> & accessPolicy,
 			const i2p::stream::StreamingRejectionPolicy & rejectionPolicy);
@@ -828,10 +1039,50 @@ namespace client
 		std::shared_ptr<i2p::stream::Stream> CreateStreamSync (const Dest & dest, uint16_t port);
 
 	private:
-		i2p::util::AtomicSharedPtr<const i2p::data::PrivateKeys> m_Keys;
+		friend class I2PService;
+		friend class ClientContext;
+		friend struct IdleIdentityTestAccess;
+
+		// Freeze all the keys used by one LeaseSet together. An operation
+		// may finish using its snapshot after a rotation. It may never
+		// attach sections from the replacement to an earlier identity.
+		struct KeyGeneration
+		{
+			std::shared_ptr<const i2p::data::PrivateKeys> signing;
+			std::map<i2p::data::CryptoKeyType, std::shared_ptr<const i2p::crypto::LocalEncryptionKey>> sections;
+		};
+		// A second service, a stop or a new suspension revokes earlier
+		// activity, even if the same identity is still registered.
+		struct Suspension { };
+		using SuspensionPtr = std::shared_ptr<const Suspension>;
+		SuspensionPtr GetSuspension () const
+		{
+			std::lock_guard refs (m_ServiceRefsMutex);
+			return m_Suspension;
+		}
+		using SessionRun = std::shared_ptr<PublicationRun>;
+		SessionRun GetSessionRun () const { return m_PublicationRun.Load (); }
+		bool IsCurrentSession (const SessionRun & run) const
+		{
+			return !m_IsStopped.load (std::memory_order_acquire) && !IsIdling () && run == GetSessionRun ();
+		}
+		RequestComplete BindStreamRequest (const SessionRun & run, StreamRequestComplete complete, uint16_t port,
+			std::stop_token cancel = { });
+		void RestoreSharedDemandLocked ();
+		struct IdleReplacement
+		{
+			std::shared_ptr<const KeyGeneration> previous;
+			std::shared_ptr<const KeyGeneration> next;
+			SuspensionPtr suspension;
+			SessionRun run, nextRun;
+			std::shared_ptr<IncomingGarlicQueue::Run> incoming;
+			std::shared_ptr<i2p::stream::StreamingDestination> streaming, nextStreaming;
+		};
+		std::optional<IdleReplacement> PrepareIdleReplacement (const SuspensionPtr & suspension);
+		bool CommitIdleReplacement (const IdleReplacement & replacement);
+		void RetireIdleSessions (const IdleReplacement & replacement);
+		i2p::util::AtomicSharedPtr<const KeyGeneration> m_Keys;
 		const i2p::data::LeaseSetServiceRecords m_ServiceRecords;
-		std::map<i2p::data::CryptoKeyType, std::shared_ptr<i2p::crypto::LocalEncryptionKey>>
-			m_EncryptionKeys; // last is most preferable
 		i2p::data::CryptoKeyType m_PreferredCryptoType;
 
 		int m_StreamingAckDelay, m_StreamingOutboundSpeed, m_StreamingInboundSpeed, m_StreamingMaxConcurrentStreams,
@@ -851,23 +1102,30 @@ namespace client
 		std::shared_ptr<const i2p::stream::StreamingAccessPolicy> m_StreamingAccessPolicy;
 		// SAM creates and removes per-port streaming destinations from its
 		// own control thread while the destination service thread dispatches
-		// data messages, so the default pointer and the port map are guarded.
+		// data messages. Guard the default pointer, port map and datagram
+		// registration together, including first creation and stop.
 		// Every caller takes a shared_ptr copy and drops the lock before
 		// invoking the streaming destination, whose callbacks can re-enter
 		// this class.
 		mutable std::mutex m_StreamingDestinationsMutex;
 		std::shared_ptr<i2p::stream::StreamingDestination> m_StreamingDestination; // default
 		std::map<uint16_t, std::shared_ptr<i2p::stream::StreamingDestination>> m_StreamingDestinationsByPorts;
-		std::shared_ptr<i2p::stream::StreamingDestination> m_LastStreamingDestination;
-		uint16_t m_LastPort; // for server tunnels
+		// Start may run after listeners were created for a destination
+		// that has not started yet. Keep the lifecycle flag separate from
+		// the presence of a default listener so that case still starts
+		// the LeaseSet service and every registered port once.
+		bool m_StreamingStarted = false;
+		bool m_StreamingStopped = false;
 		std::shared_ptr<i2p::datagram::DatagramDestination> m_DatagramDestination;
 		mutable std::mutex m_ServiceRefsMutex;
 		int m_RefCounter; // how many clients(tunnels) use this destination
-		uint64_t m_LastPublishedTimestamp;
+		SuspensionPtr m_Suspension;
+		bool m_RetiringIdle = false, m_RestoreAfterRetirement = false;
+		static std::optional<uint64_t> NextLeaseSetTimestamp (uint64_t now, uint64_t previous);
+		std::mutex m_LeaseSetBuildMutex;
+		uint64_t m_LastPublishedTimestamp; // guarded by m_LeaseSetMutex
 
 		boost::asio::steady_timer m_ReadyChecker;
-
-		std::shared_ptr<std::vector<i2p::data::AuthPublicKey>> m_AuthKeys; // we don't need them for I2CP
 
 	public:
 		// for administrative views

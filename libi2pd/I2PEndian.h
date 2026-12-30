@@ -5,9 +5,8 @@
  * openi2pd: I2PEndian.
  *
  * Endian conversion for I2P's big-endian wire fields, with memcpy-based
- * unaligned buffer access and htobe/be16toh-style macros. POSIX builds
- * use endian(3); Windows uses C++23 std::byteswap because its SDK lacks
- * that header, and mixed-endian hosts are rejected at compile time.
+ * unaligned buffer access and htobe/be16toh-style macros. Windows and
+ * Darwin use C++23 std::byteswap. Other systems use endian(3).
  *
  */
 
@@ -16,8 +15,8 @@
 #include <string.h>
 #include <inttypes.h>
 
-#ifdef _WIN32
-// The Windows SDK has no endian(3) header. C++23 provides the byte-swap
+#if defined(_WIN32) || defined(__APPLE__)
+// These SDKs lack endian(3). C++23 provides the byte-swap
 // primitive without compiler-specific intrinsics.
 #include <bit>
 
@@ -60,6 +59,8 @@ namespace endian
 #define htole64(x) i2p::endian::ToLittle<uint64_t> (x)
 #define be64toh(x) i2p::endian::ToBig<uint64_t> (x)
 #define le64toh(x) i2p::endian::ToLittle<uint64_t> (x)
+#elif defined(__FreeBSD__) || defined(__NetBSD__)
+#include <sys/endian.h>
 #else
 #include <endian.h>
 #endif

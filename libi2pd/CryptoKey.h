@@ -17,6 +17,7 @@
 
 #include <inttypes.h>
 #include <memory>
+#include <string_view>
 #include <vector>
 #include "Crypto.h"
 #include "Identity.h"
@@ -45,6 +46,9 @@ namespace crypto
 	class CryptoKeyDecryptor
 	{
 	public:
+		CryptoKeyDecryptor () = default;
+		CryptoKeyDecryptor (const CryptoKeyDecryptor &) = delete;
+		CryptoKeyDecryptor & operator= (const CryptoKeyDecryptor &) = delete;
 		virtual ~CryptoKeyDecryptor () { };
 		virtual bool Decrypt (const uint8_t * encrypted, uint8_t * data) = 0;
 		virtual size_t GetPublicKeyLen () const = 0; // we need it to set key in LS2
@@ -79,7 +83,9 @@ namespace crypto
 	{
 	public:
 		ECIESP256Encryptor (const uint8_t * pub);
-		~ECIESP256Encryptor ();
+		ECIESP256Encryptor (const ECIESP256Encryptor &) = delete;
+		ECIESP256Encryptor & operator= (const ECIESP256Encryptor &) = delete;
+		~ECIESP256Encryptor () override;
 		bool Encrypt (const uint8_t * data, uint8_t * encrypted) override;
 
 	private:
@@ -91,7 +97,7 @@ namespace crypto
 	{
 	public:
 		ECIESP256Decryptor (const uint8_t * priv);
-		~ECIESP256Decryptor ();
+		~ECIESP256Decryptor () override;
 		bool Decrypt (const uint8_t * encrypted, uint8_t * data) override;
 		size_t GetPublicKeyLen () const override { return 64; };
 
@@ -100,6 +106,8 @@ namespace crypto
 		BIGNUM * m_PrivateKey;
 	};
 
+	/// Generate a pair in separate 256-byte fields. A missing
+	/// argument or provider failure clears each supplied field.
 	void CreateECIESP256RandomKeys (uint8_t * priv, uint8_t * pub);
 
 	// ECIES GOST R 34.10
@@ -108,7 +116,9 @@ namespace crypto
 	{
 	public:
 		ECIESGOSTR3410Encryptor (const uint8_t * pub);
-		~ECIESGOSTR3410Encryptor ();
+		ECIESGOSTR3410Encryptor (const ECIESGOSTR3410Encryptor &) = delete;
+		ECIESGOSTR3410Encryptor & operator= (const ECIESGOSTR3410Encryptor &) = delete;
+		~ECIESGOSTR3410Encryptor () override;
 		bool Encrypt (const uint8_t * data, uint8_t * encrypted) override;
 
 	private:
@@ -119,7 +129,7 @@ namespace crypto
 	{
 	public:
 		ECIESGOSTR3410Decryptor (const uint8_t * priv);
-		~ECIESGOSTR3410Decryptor ();
+		~ECIESGOSTR3410Decryptor () override;
 		bool Decrypt (const uint8_t * encrypted, uint8_t * data) override;
 		size_t GetPublicKeyLen () const override { return 64; };
 
@@ -127,6 +137,8 @@ namespace crypto
 		BIGNUM * m_PrivateKey;
 	};
 
+	/// Generate a pair in separate 256-byte fields. A missing
+	/// argument or provider failure clears each supplied field.
 	void CreateECIESGOSTR3410RandomKeys (uint8_t * priv, uint8_t * pub);
 
 	// ECIES-X25519-AEAD-Ratchet
@@ -157,9 +169,13 @@ namespace crypto
 		///        public key is always derived.
 		ECIESX25519AEADRatchetDecryptor (const uint8_t * priv, bool calculatePublic = false);
 		~ECIESX25519AEADRatchetDecryptor () { };
+		/// Borrow a 32-byte peer key. Each call owns its provider
+		/// context and requires a separate 32-byte output. Failure
+		/// clears the supplied output.
 		bool Decrypt (const uint8_t * epub, uint8_t * sharedSecret) override;
-		// agree with static and return in sharedSecret (32 bytes)
 		size_t GetPublicKeyLen () const override { return 32; };
+		/// True only if the provider imported the static private key.
+		[[nodiscard]] bool HasPrivateKey () const { return m_StaticKeys.HasPrivateKey (); }
 		/// @return The static public key derived from the configured private
 		///         key, or all zero for an empty decryptor. The misspelling
 		///         is part of the existing internal API and is kept stable.
@@ -223,6 +239,12 @@ namespace crypto
 		/// pub and priv are then all-zero/empty, so a caller must not add
 		/// the key to a LeaseSet2 key section.
 		bool GenerateKeys ();
+		/// Validate and copy a borrowed public/private record before
+		/// installing a decryptor. Only type 4 also accepts padded
+		/// 256-byte slots. Failure leaves the previous pair unchanged.
+		[[nodiscard]] bool LoadPersisted (std::string_view record);
+		/// Install before sharing this key. An invalid private field
+		/// or a failed ratchet import leaves no decryptor.
 		void CreateDecryptor ();
 	};
 }

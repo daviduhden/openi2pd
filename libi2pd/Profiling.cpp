@@ -12,7 +12,8 @@
  *
  */
 
-#include <sys/stat.h>
+#include <chrono>
+#include <ctime>
 #include <unordered_map>
 #include <list>
 #include <thread>
@@ -23,6 +24,7 @@
 #include <limits>
 #include <span>
 #include <string_view>
+#include <vector>
 #include <stdexcept>
 #include <iomanip>
 #include <algorithm>
@@ -35,6 +37,7 @@
 #include "Base.h"
 #include "FS.h"
 #include "Log.h"
+#include "Modern.h"
 #include "Timestamp.h"
 #include "util.h"
 #include "NetDb.hpp"
@@ -49,9 +52,9 @@ namespace data
 {
 	// The runtime is constructed before each NetDb completes construction.
 	// Its destructor therefore runs after NetDb::Stop(), regardless of
-	// translation-unit initialization order. Storage and lock ordering stay
-	// unchanged: storage -> profile IO -> per-profile state, and cache
-	// locks are never held during filesystem operations.
+	// translation-unit initialization order. Save and Load take
+	// the profile I/O lock before the storage lock. Neither the
+	// profile state lock nor the map lock spans filesystem I/O.
 	struct ProfilingRuntime
 	{
 		i2p::fs::HashedStorage storage { "peerProfiles", "p", "profile-", "txt" };
@@ -191,6 +194,7 @@ namespace data
 		uint32_t previousLookupEvents = 0;
 		{
 			std::lock_guard lock (m_Mutex);
+			if (m_PersistenceBlocked) return false;
 			lastUpdateTime = m_LastUpdateTime;
 			lastUnreachableTime = m_LastUnreachableTime;
 			numTunnelsAgreed = m_NumTunnelsAgreed;
@@ -236,25 +240,28 @@ namespace data
 			std::ostringstream serialized;
 			serialized.imbue (std::locale::classic ());
 			boost::property_tree::write_ini (serialized, pt);
+			if (!serialized) return false;
 			std::lock_guard storageLock (GetProfilingRuntime ().storageMutex);
 			if (!GetProfilingRuntime ().storageInitialized)
 			{
 				LogPrint (eLogError, "Profiling: Storage is not initialized; refusing profile write");
 				return false;
 			}
-			// The peer identity is the artifact name and the INI bytes are
-			// unchanged, so a worker-written profile stays readable by Load().
-			// A failed write keeps the previous file and returns false, so the
-			// caller retains the dirty state and retries later.
+			// Direct artifact writes resolve the process data root.
+			// It must still match the immutable profile authority.
+			const auto & root = i2p::fs::GetDataDir ();
+			if (!RequiresArtifactStorage () && root != GetProfilingRuntime ().storagePlace
+				&& std::filesystem::weakly_canonical (root).string () != GetProfilingRuntime ().storagePlace)
+				return false;
+			// An uncertain outcome keeps this snapshot due for retry.
 			const auto ident = identHash.ToBase64 ();
 			const auto text = serialized.str ();
 			const std::span<const uint8_t> bytes (reinterpret_cast<const uint8_t *> (text.data ()), text.size ());
 			if (!i2p::data::WriteArtifact (i2p::data::StorageArtifact::PeerProfile, ident, bytes)) return false;
 		}
-		catch (std::exception & ex)
+		catch (const std::exception &)
 		{
-			/* boost exception verbose enough */
-			LogPrint (eLogError, "Profiling: ", ex.what ());
+			LogPrint (eLogError, "Profiling: Failed to save profile");
 			return false;
 		}
 		return true;
@@ -263,6 +270,12 @@ namespace data
 	void RouterProfile::Load (const IdentHash & identHash)
 	{
 		std::lock_guard ioLock (m_IoMutex);
+		{
+			// A fresh in-memory profile is still useful for routing
+			// when its on-disk history could not be established.
+			std::lock_guard lock (m_Mutex);
+			m_PersistenceBlocked = true;
+		}
 		const auto ident = identHash.ToBase64 ();
 		boost::property_tree::ptree pt;
 
@@ -274,34 +287,39 @@ namespace data
 				LogPrint (eLogWarning, "Profiling: Storage is not initialized; skipping profile load");
 				return;
 			}
-			if (RequiresArtifactStorage ())
+			// Parse one bounded snapshot under the same storage guard as
+			// replacement and expiry. Never retry a refused worker read on disk.
+			std::string bytes (PROFILE_CACHE_LIMIT, '\0');
+			const bool delegated = RequiresArtifactStorage ();
+			const auto size = delegated
+				? ReadDelegatedInput (std::string (PROFILE_CACHE_INPUT) + ident, bytes)
+				: i2p::fs::ReadCacheFile (GetProfilingRuntime ().storage.Path (ident),
+					std::span<uint8_t> (reinterpret_cast<uint8_t *> (bytes.data ()), bytes.size ()));
+			if (!size || delegated != RequiresArtifactStorage () || (delegated && !*size))
 			{
-				// Parse one complete snapshot under the same storage
-				// guard as replacement and expiry. A refusal must not
-				// reopen an older local copy.
-				std::string bytes (MAX_ARTIFACT_SIZE, '\0');
-				auto size = ReadDelegatedInput (std::string (PROFILE_CACHE_INPUT) + ident, bytes);
-				if (!size || !*size) return;
-				bytes.resize (*size);
-				std::istringstream input (std::move (bytes));
-				input.imbue (std::locale::classic ());
-				boost::property_tree::read_ini (input, pt);
+				LogPrint (eLogWarning, "Profiling: Profile file unavailable");
+				return;
 			}
-			else
+			bytes.resize (*size);
+			// Only the worker can synthesize its absence marker.
+			if (delegated ? bytes == PROFILE_CACHE_ABSENT : bytes.empty ())
 			{
-				const auto path = GetProfilingRuntime ().storage.Path (ident);
-				if (!i2p::fs::Exists (path)) return;
-				boost::property_tree::read_ini (path, pt, std::locale::classic ());
+				std::lock_guard lock (m_Mutex);
+				m_PersistenceBlocked = false;
+				return;
 			}
+			if (bytes.find ('\0') != bytes.npos) return;
+			std::istringstream input (std::move (bytes));
+			input.imbue (std::locale::classic ());
+			boost::property_tree::read_ini (input, pt);
 		}
-		catch (std::exception & ex)
+		catch (const std::exception &)
 		{
-			/* boost exception verbose enough */
-			LogPrint (eLogError, "Profiling: ", ex.what ());
+			LogPrint (eLogError, "Profiling: Failed to read profile");
 			return;
 		}
 
-		uint64_t lastUpdateTime = i2p::util::GetSecondsSinceEpoch ();
+		uint64_t lastUpdateTime = 0;
 		uint64_t lastUnreachableTime = 0;
 		uint32_t numTunnelsAgreed = 0;
 		uint32_t numTunnelsDeclined = 0;
@@ -320,22 +338,25 @@ namespace data
 		bool lookupBucketInitialized = false;
 		try
 		{
-			auto ts = pt.get (PEER_PROFILE_LAST_UPDATE_TIMESTAMP, 0);
-			if (ts)
-				lastUpdateTime = ts;
-			else
+			bool timestampPresent = false;
+			if (!ParseBoundedUnsigned (pt, PEER_PROFILE_LAST_UPDATE_TIMESTAMP, std::numeric_limits<uint64_t>::max (),
+					lastUpdateTime, timestampPresent))
+				return;
+			if (!timestampPresent || !lastUpdateTime)
 			{
-				// try old lastupdatetime
-				auto ut = pt.get (PEER_PROFILE_LAST_UPDATE_TIME, "");
-				if (ut.length () > 0)
-				{
-					std::istringstream ss (ut);
-					std::tm t { };
-					ss >> std::get_time (&t, "%Y-%b-%d %H:%M:%S");
-					if (!ss.fail ()) lastUpdateTime = mktime (&t); // t is local time
-				}
+				// Legacy profiles used local time.
+				std::istringstream ss (pt.get (PEER_PROFILE_LAST_UPDATE_TIME, ""));
+				ss.imbue (std::locale::classic ());
+				std::tm t { };
+				if (!(ss >> std::get_time (&t, "%Y-%b-%d %H:%M:%S"))) return;
+				ss >> std::ws;
+				if (!ss.eof ()) return;
+				const auto seconds = std::mktime (&t);
+				if (seconds <= 0) return;
+				lastUpdateTime = static_cast<uint64_t> (seconds);
 			}
-			if (i2p::util::GetSecondsSinceEpoch () - lastUpdateTime < PEER_PROFILE_EXPIRATION_TIMEOUT)
+			const auto now = i2p::util::GetSecondsSinceEpoch ();
+			if (lastUpdateTime <= now && now - lastUpdateTime < PEER_PROFILE_EXPIRATION_TIMEOUT)
 			{
 				lastUnreachableTime = pt.get (PEER_PROFILE_LAST_UNREACHABLE_TIME, 0);
 				try
@@ -348,8 +369,7 @@ namespace data
 				}
 				catch (boost::property_tree::ptree_bad_path &)
 				{
-					LogPrint (eLogWarning, "Profiling: Missing section ", PEER_PROFILE_SECTION_PARTICIPATION,
-						" in profile for ", ident);
+					LogPrint (eLogWarning, "Profiling: Missing section ", PEER_PROFILE_SECTION_PARTICIPATION);
 				}
 				try
 				{
@@ -362,8 +382,7 @@ namespace data
 				}
 				catch (boost::property_tree::ptree_bad_path &)
 				{
-					LogPrint (eLogWarning, "Profiling: Missing section ", PEER_PROFILE_SECTION_USAGE,
-						" in profile for ", ident);
+					LogPrint (eLogWarning, "Profiling: Missing section ", PEER_PROFILE_SECTION_USAGE);
 				}
 			}
 			else
@@ -416,14 +435,16 @@ namespace data
 				previousLookupEvents = static_cast<uint32_t> (priorEvents);
 			}
 		}
-		catch (std::exception & ex)
+		catch (const std::exception &)
 		{
-			LogPrint (eLogError, "Profiling: Can't read profile ", ident, " :", ex.what ());
+			LogPrint (eLogError, "Profiling: Could not parse profile fields");
 			return;
 		}
 
 		{
 			std::lock_guard lock (m_Mutex);
+			if (m_IsUpdated) return;
+			m_PersistenceBlocked = false;
 			m_LastDeclineTime = 0;
 			m_LastUnreachableTime = lastUnreachableTime;
 			m_LastUpdateTime = lastUpdateTime;
@@ -733,7 +754,8 @@ namespace data
 	bool RouterProfile::MarkPersistenceDue (uint64_t ts)
 	{
 		std::lock_guard lock (m_Mutex);
-		if (!m_IsUpdated || ts <= m_LastPersistTime + PEER_PROFILE_PERSIST_INTERVAL) return false;
+		if (m_PersistenceBlocked || !m_IsUpdated || ts <= m_LastPersistTime + PEER_PROFILE_PERSIST_INTERVAL)
+			return false;
 		m_LastPersistTime = ts;
 		m_IsUpdated = false;
 		return true;
@@ -749,19 +771,21 @@ namespace data
 	bool RouterProfile::IsExpiredFromCache (uint64_t ts) const
 	{
 		std::lock_guard lock (m_Mutex);
-		return !m_IsUpdated && ts > std::max (m_LastUpdateTime, m_LastAccessTime) + PEER_PROFILE_PERSIST_INTERVAL;
+		return (!m_IsUpdated || m_PersistenceBlocked)
+			&& ts > std::max (m_LastUpdateTime, m_LastAccessTime) + PEER_PROFILE_PERSIST_INTERVAL;
 	}
 
 	bool RouterProfile::IsExpiredByLifetime (uint64_t ts) const
 	{
 		std::lock_guard lock (m_Mutex);
-		return !m_IsUpdated && ts - m_LastUpdateTime >= PEER_PROFILE_EXPIRATION_TIMEOUT;
+		return (!m_IsUpdated || m_PersistenceBlocked) && ts >= m_LastUpdateTime
+			&& ts - m_LastUpdateTime >= PEER_PROFILE_EXPIRATION_TIMEOUT;
 	}
 
 	bool RouterProfile::ShouldSaveOnShutdown (uint64_t ts) const
 	{
 		std::lock_guard lock (m_Mutex);
-		return (IsRealLocked () || m_NumTunnelsNonReplied >= PEER_PROFILE_USEFUL_THRESHOLD)
+		return !m_PersistenceBlocked && (IsRealLocked () || m_NumTunnelsNonReplied >= PEER_PROFILE_USEFUL_THRESHOLD)
 			&& (m_IsUpdated || ts - m_LastUpdateTime < PEER_PROFILE_EXPIRATION_TIMEOUT);
 	}
 
@@ -904,28 +928,61 @@ namespace data
 
 	void InitProfilesStorage (const std::string & place)
 	{
-		if (place.empty ()) throw std::runtime_error ("Profiling: Refusing empty storage root");
+		if (place.empty () || place.find ('\0') != place.npos)
+			throw std::runtime_error ("Profiling: Refusing invalid storage root");
 		const auto requested = std::filesystem::weakly_canonical (place).string ();
-		std::lock_guard storageLock (GetProfilingRuntime ().storageMutex);
-		if (GetProfilingRuntime ().storageInitialized)
+		auto & runtime = GetProfilingRuntime ();
+		std::lock_guard storageLock (runtime.storageMutex);
+		if (runtime.storageInitialized && requested != runtime.storagePlace)
+			throw std::runtime_error ("Profiling: Storage root is immutable after initialization");
+		if (!runtime.storageInitialized) runtime.storage.SetPlace (requested);
+		// Recheck direct storage on restart without creating worker-owned
+		// directories when a delegated backend is installed.
+		const auto alphabet = i2p::data::GetBase64SubstitutionTable ();
+		if (RequiresArtifactStorage ())
 		{
-			if (requested != GetProfilingRuntime ().storagePlace)
-				throw std::runtime_error ("Profiling: Storage root is immutable after initialization");
-			return;
+			using Type = std::filesystem::file_type;
+			// The worker provisions the root and creates shards on
+			// demand. A blocked shard cannot count as first use.
+			if (i2p::fs::StorageEntryType (runtime.storage.GetRoot ()) != Type::directory)
+				throw std::runtime_error ("Profiling: Invalid worker storage root");
+			for (const auto letter : alphabet)
+			{
+				const auto path = i2p::fs::StorageRootPath (runtime.storage, "p" + std::string (1, letter));
+				const auto type = i2p::fs::StorageEntryType (path);
+				if (type != Type::directory && type != Type::not_found)
+					throw std::runtime_error ("Profiling: Invalid worker storage shard");
+			}
 		}
-		GetProfilingRuntime ().storage.SetPlace (requested);
-		if (!RequiresArtifactStorage ()
-			&& !GetProfilingRuntime ().storage.Init (i2p::data::GetBase64SubstitutionTable ()))
+		else if (!runtime.storage.Init (alphabet))
 			throw std::runtime_error ("Profiling: Failed to initialize storage root");
-		GetProfilingRuntime ().storagePlace = requested;
-		GetProfilingRuntime ().storageInitialized = true;
+		runtime.storagePlace = requested;
+		runtime.storageInitialized = true;
 	}
 
-	static void SaveProfilesToDisk (
-		std::list<std::pair<i2p::data::IdentHash, std::shared_ptr<RouterProfile>>> && profiles)
+	namespace
 	{
-		for (auto & it : profiles)
-			if (it.second && !it.second->Save (it.first)) it.second->MarkPersistenceFailed ();
+		// Retain the claim through allocation, async launch and I/O.
+		// Only a confirmed write releases it without requesting retry.
+		struct ProfileWrite
+		{
+			ProfileWrite (const IdentHash & key, const std::shared_ptr<RouterProfile> & source)
+				: ident (key), pending (source) { }
+			ProfileWrite (const ProfileWrite &) = delete;
+			ProfileWrite & operator= (const ProfileWrite &) = delete;
+			~ProfileWrite ()
+			{
+				if (pending) pending->MarkPersistenceFailed ();
+			}
+			IdentHash ident;
+			std::shared_ptr<RouterProfile> pending;
+		};
+
+		void SaveProfilesToDisk (std::list<ProfileWrite> profiles)
+		{
+			for (auto & item : profiles)
+				if (item.pending->Save (item.ident)) item.pending.reset ();
+		}
 	}
 
 	/*
@@ -958,14 +1015,16 @@ namespace data
 			}
 		}
 		auto ts = i2p::util::GetSecondsSinceEpoch ();
-		std::list<std::pair<i2p::data::IdentHash, std::shared_ptr<RouterProfile>>> tmp;
+		std::list<ProfileWrite> tmp;
 		{
 			std::lock_guard<std::mutex> l (GetProfilingRuntime ().profilesMutex);
 			for (auto it = GetProfilingRuntime ().profiles.begin (); it != GetProfilingRuntime ().profiles.end ();)
 			{
 				if (it->second->MarkPersistenceDue (ts))
 				{
-					tmp.push_back (*it);
+					auto retry = modern::ScopeExit ([&it] { it->second->MarkPersistenceFailed (); });
+					tmp.emplace_back (it->first, it->second);
+					retry.dismiss ();
 					++it;
 					continue;
 				}
@@ -998,7 +1057,7 @@ namespace data
 	/*
 	 * @brief Remove expired profile files from the shared hashed storage.
 	 *
-	 * Traverse() yields every regular file below the store root, including
+	 * Traverse() yields regular files in the store and its shards, including
 	 * files that belong to a different store or to a future format. Each
 	 * candidate is therefore re-encoded and compared with the canonical
 	 * path for that hash, which accepts only a
@@ -1018,10 +1077,18 @@ namespace data
 			return;
 		}
 		std::vector<std::string> files;
-		GetProfilingRuntime ().storage.Traverse (files);
+		if (!GetProfilingRuntime ().storage.Traverse (files))
+		{
+			LogPrint (eLogWarning, "Profiling: Profile enumeration failed, skipping cleanup");
+			return;
+		}
 
-		struct stat st;
-		std::time_t now = std::time (nullptr);
+		// Inspect every candidate before deleting anything. Use the same
+		// native clock and path representation as the directory walk.
+		const auto cutoff = std::filesystem::file_time_type::clock::now ()
+			- std::chrono::seconds (PEER_PROFILE_EXPIRATION_TIMEOUT);
+		const bool delegated = RequiresArtifactStorage ();
+		std::vector<std::string> expired;
 		for (const auto & path : files)
 		{
 			// Traverse is shared with other hashed stores and includes unrelated
@@ -1039,28 +1106,30 @@ namespace data
 			if (hash.FromBase64 (encoded) != IdentHash::len || hash.ToBase64 () != encoded
 				|| !GetProfilingRuntime ().storage.MatchesPath (candidate, std::string (encoded)))
 				continue;
+			if (i2p::fs::StorageEntryType (candidate) != std::filesystem::file_type::regular)
+			{
+				LogPrint (eLogWarning, "Profiling: Profile changed during enumeration, skipping cleanup");
+				return;
+			}
 			std::error_code error;
-			if (!std::filesystem::is_regular_file (std::filesystem::symlink_status (candidate, error)) || error)
-				continue;
-			if (stat (path.c_str (), &st) != 0)
+			const auto modified = std::filesystem::last_write_time (candidate, error);
+			if (error)
 			{
-				LogPrint (eLogWarning, "Profiling: Can't stat(): ", path);
-				continue;
+				LogPrint (eLogWarning, "Profiling: Could not inspect profile age, skipping cleanup");
+				return;
 			}
-			if (now - st.st_mtime >= PEER_PROFILE_EXPIRATION_TIMEOUT)
+			if (modified <= cutoff) expired.push_back (delegated ? std::string (encoded) : path);
+		}
+		for (const auto & name : expired)
+		{
+			if (delegated != RequiresArtifactStorage ()) return;
+			if (delegated)
 			{
-				LogPrint (eLogDebug, "Profiling: Removing expired peer profile: ", path);
-				// A delegated profile is removed through the same authority that
-				// writes it. Falling back to a direct deletion would touch a file
-				// the installed backend owns.
-				if (i2p::data::RequiresArtifactStorage ())
-				{
-					if (!i2p::data::RemoveArtifact (i2p::data::StorageArtifact::PeerProfile, encoded))
-						LogPrint (eLogWarning, "Profiling: Can't remove expired peer profile ", encoded);
-				}
-				else
-					i2p::fs::Remove (path);
+				if (!RemoveArtifact (StorageArtifact::PeerProfile, name))
+					LogPrint (eLogWarning, "Profiling: Could not remove expired peer profile");
 			}
+			else
+				i2p::fs::Remove (name);
 		}
 	}
 

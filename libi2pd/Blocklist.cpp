@@ -633,7 +633,8 @@ namespace data
 			return true;
 		}
 		std::string table;
-		if (codes.empty () || digest.size () != 64 || !ReadSource (i2p::fs::DataDirPath ("regions.txt"), table))
+		if (codes.empty () || digest.size () != 64 || !i2p::fs::HasDataDirectoryName ()
+			|| !ReadSource (i2p::fs::DataDirPath ("regions.txt"), table))
 			return false;
 		std::array<unsigned char, 32> hash { };
 		unsigned size = 0;
@@ -666,7 +667,7 @@ namespace data
 		std::filesystem::path path (configured);
 		if (path.is_relative ())
 		{
-			if (path.has_root_path ()) return false;
+			if (path.has_root_path () || !i2p::fs::HasDataDirectoryName ()) return false;
 			for (const auto & component : path)
 				if (component == "..") return false;
 			path = std::filesystem::path (i2p::fs::GetDataDir ()) / path;

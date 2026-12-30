@@ -382,21 +382,18 @@ namespace data
 	bool ParseDatabaseLookupReplyKey (
 		const uint8_t * block, size_t len, uint8_t flags, DatabaseLookupReplyKey & replyKey);
 
-	/*
-	 * True when the parsed reply key can encrypt the reply. A lookup that
-	 * requested an encrypted reply (bit 1 or bit 4) must never be answered
-	 * in cleartext, so callers drop the message when this returns false.
-	 *
-	 * Parity note: Java 2.14.0 parses the derived-key flag 0x12 (bits 4
-	 * and 1) but has no sender/KDF for it, so a Java floodfill answers
-	 * such a lookup in cleartext. This implementation is deliberately
-	 * fail-closed and drops it instead. No KDF is invented, and the wire
-	 * format is unchanged.
-	 */
+	/// Match both reply bits to the parsed mode. I2NP leaves 0x12
+	/// undefined. Even a previously populated key cannot enable it.
 	inline bool CanEncryptDatabaseLookupReply (uint8_t flags, const DatabaseLookupReplyKey & replyKey)
 	{
-		const bool requested = (flags & (DATABASE_LOOKUP_ENCRYPTION_FLAG | DATABASE_LOOKUP_RATCHET_FLAG)) != 0;
-		return !requested || replyKey.mode != DatabaseLookupReplyKey::Mode::None;
+		using Mode = DatabaseLookupReplyKey::Mode;
+		switch (flags & (DATABASE_LOOKUP_ENCRYPTION_FLAG | DATABASE_LOOKUP_RATCHET_FLAG))
+		{
+		case 0: return replyKey.mode == Mode::None;
+		case DATABASE_LOOKUP_ENCRYPTION_FLAG: return replyKey.mode == Mode::ElGamalAES;
+		case DATABASE_LOOKUP_RATCHET_FLAG: return replyKey.mode == Mode::ECIESAEAD;
+		default: return false;
+		}
 	}
 
 	/*
@@ -426,12 +423,21 @@ namespace data
 		return !floodfillEnabled;
 	}
 
+	/// Plain direct messages and cloves of a directly received garlic can
+	/// identify the established sender. Tunnel delivery cannot grant this
+	/// authority.
+	bool MatchesDirectDatabasePeer (const I2NPMessage & msg, const IdentHash & peer);
+
+	/// Ordinary routers answer direct lookups only to the same peer.
+	/// A nonzero reply tunnel names a gateway, independent of the
+	/// immediate transport. Call after decoding the delivery prefix.
+	bool IsDatabaseLookupReplyRouteAllowed (
+		const I2NPMessage & msg, const IdentHash & peer, uint32_t replyTunnelID, bool floodfill);
+
 	/*
-	 * Java HandleDatabaseLookupMessageJob answers its own RouterInfo from
-	 * any role. A non-floodfill may answer a fresh cached floodfill
-	 * RouterInfo so the requester can store to it. Otherwise only a
-	 * floodfill answers cached RouterInfos within the RouterInfo expiry
-	 * delay. Native keeps the hidden/unreachable caller filter.
+	 * Native ordinary routers answer for self and fresh cached floodfills
+	 * only. Java 2.14.1 also allows other fresh cached RouterInfos. The
+	 * caller checks hidden mode, reachability and the reply route.
 	 */
 	inline bool ShouldAnswerCachedRouterInfo (bool floodfillEnabled, bool isSelf, bool requestedFloodfill,
 		uint64_t timestampMs, uint64_t maxAgeMs, uint64_t nowMs) noexcept
@@ -585,7 +591,8 @@ namespace data
 		// Explicit receipt overload. The default overload uses the
 		// unsolicited main-cache receipt (RAP=true, RAR=false). A valid
 		// duplicate or older candidate merges receipt flags into the
-		// stored wrapper and still returns false. Validation runs before
+		// stored network entry and still returns false. A local decrypted
+		// derivative never inherits an LS1 receipt. Validation runs before
 		// any receipt merge (security deviation from Java's merge-first
 		// order).
 		bool AddLeaseSet (const IdentHash & ident, const uint8_t * buf, int len, const LeaseSetReceipt & receipt);
@@ -596,15 +603,16 @@ namespace data
 		/// encrypted set). An encrypted LS2 is additionally bounded by its
 		/// outer published/expiry window because a floodfill cannot read the
 		/// inner set.
-		/// @return False when the entry was rejected; the caller must not
-		/// acknowledge or flood a rejected store.
+		/// @return True only for a newly installed entry. Acknowledgment
+		/// policy is independent of store acceptance and flooding.
 		bool AddLeaseSet2 (const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType);
 		// Explicit receipt overload. The default overload uses the
 		// unsolicited main-cache receipt. Encrypted LS2 installs the
 		// outer entry with `receipt` and any decrypted inner entry with
-		// the default all-false receipt. A valid duplicate or older
-		// candidate merges receipt flags and returns false without
-		// changing pointer, order or expiry.
+		// the default all-false receipt when capacity allows. A valid
+		// duplicate or older network entry merges receipt flags without
+		// changing pointer, order or expiry. A locally decrypted inner
+		// requires an exact signed match to acquire a network receipt.
 		bool AddLeaseSet2 (
 			const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType, const LeaseSetReceipt & receipt);
 		/// Main-netDb pending LeaseSet lookup table. The table is one
@@ -833,8 +841,8 @@ namespace data
 		/// Snapshot membership under the container lock, then invoke v
 		/// unlocked.
 		void VisitLeaseSets (LeaseSetVisitor v);
-		/// Visit RouterInfos read from a snapshot of stored paths; disk I/O
-		/// can be expensive.
+		/// Visit only after collecting a complete storage snapshot.
+		/// The visitor runs outside the storage lock.
 		void VisitStoredRouterInfos (RouterInfoVisitor v);
 		/// Snapshot in-memory membership under the container lock, then
 		/// invoke v unlocked.
@@ -886,7 +894,15 @@ namespace data
 			return m_Requests;
 		}
 
-		void Load ();
+		/// Collect the complete cache inventory before admitting updates
+		/// or deciding whether a new network bootstrap is necessary.
+		[[nodiscard]] bool PrepareRouterInfoStorage (std::vector<std::string> & files);
+		/// Publish the new table and clean up rejected files only after
+		/// every canonical entry was read through its storage authority.
+		[[nodiscard]] bool Load (const std::vector<std::string> & files);
+		// Called under the lifecycle lock after Load. The caller
+		// owns rollback until all services have started.
+		void StartRouterServices ();
 		// Roll the blind cache to the current UTC day and drop expired
 		// entries. Returns false only when the date rollover fails.
 		bool SyncBlindingCache () const;
@@ -901,11 +917,33 @@ namespace data
 		bool PersistBlindingCacheIfDirty ();
 		// Check the expected shard under the storage lock. Release
 		// it before calling the data worker or parsing the record.
-		std::shared_ptr<RouterInfo> ReadStoredRouterInfo (const std::string & path, const std::string & ident);
-		bool LoadRouterInfo (const std::string & path, uint64_t ts);
+		RouterInfoFileKind ClassifyStoredRouterInfo (const std::string & path, std::string & ident) const;
+		// The floodfill table can contain fewer entries than the number
+		// of flagged routers in the separately collected map snapshot.
+		static constexpr size_t RemainingAfterRemoval (size_t total, size_t removals) noexcept
+		{
+			return removals < total ? total - removals : 0;
+		}
+		// Stop joins the writer before releasing this database.
+		// A detached owner cannot retry through a replacement.
+		void RetryRouterInfo (const std::shared_ptr<RouterInfo> & source);
+		struct RouterInfoWrite
+		{
+			RouterInfoWrite (NetDb & owner, const std::shared_ptr<RouterInfo> & source,
+				std::shared_ptr<RouterInfo::Buffer> bytes)
+				: database (owner), pending (source), buffer (std::move (bytes)) { }
+			RouterInfoWrite (const RouterInfoWrite &) = delete;
+			RouterInfoWrite & operator= (const RouterInfoWrite &) = delete;
+			~RouterInfoWrite ()
+			{
+				if (pending) database.RetryRouterInfo (pending);
+			}
+			NetDb & database;
+			std::shared_ptr<RouterInfo> pending;
+			std::shared_ptr<RouterInfo::Buffer> buffer;
+		};
 		void SaveUpdated ();
-		void PersistRouters (std::list<std::pair<std::string, std::shared_ptr<RouterInfo::Buffer>>> && update,
-			std::list<std::string> && remove);
+		void PersistRouters (std::list<RouterInfoWrite> update, std::list<std::string> && remove);
 		void Run ();
 		void Flood (const IdentHash & ident, std::shared_ptr<I2NPMessage> floodMsg, bool andNextDay = false,
 			StoreTargetKind kind = StoreTargetKind::RouterInfo);
@@ -917,6 +955,20 @@ namespace data
 		{
 			std::shared_ptr<LeaseSet> leaseSet;
 			LeaseSetReceipt receipt;
+			bool locallyDecrypted = false;
+
+			bool MergeReceipt (const LeaseSet & candidate, const LeaseSetReceipt & incoming)
+			{
+				// A different publication under this key must never make
+				// private, locally decrypted bytes available to a lookup.
+				if (locallyDecrypted)
+				{
+					if (leaseSet->GetStoreType () != candidate.GetStoreType () || *leaseSet != candidate) return false;
+					if (incoming.receivedAsPublished) locallyDecrypted = false;
+				}
+				receipt = MergeLeaseSetReceipt (receipt, incoming);
+				return true;
+			}
 		};
 		struct PendingLeaseSetLookup
 		{
@@ -940,8 +992,8 @@ namespace data
 		void RemoveLeaseSetLocked (const IdentHash & ident);
 		void PurgeExpiredLeaseSetsLocked (uint64_t now, const IdentHash * protectedKey = nullptr);
 		void TrimLeaseSetsToCapLocked (size_t limit, const IdentHash * protectedKey);
-		bool InstallLeaseSetLocked (
-			const IdentHash & ident, std::shared_ptr<LeaseSet> leaseSet, const LeaseSetReceipt & receipt, uint64_t now);
+		bool InstallLeaseSetLocked (const IdentHash & ident, std::shared_ptr<LeaseSet> leaseSet,
+			const LeaseSetReceipt & receipt, uint64_t now, bool locallyDecrypted = false);
 		// Clear entries only; the monotonic generation persists across
 		// Stop/Start. Caller holds no other NetDb lock.
 		void ClearPendingLeaseSetLookups ();
@@ -985,8 +1037,10 @@ namespace data
 		void MonitorFloodfill (uint64_t now);
 		void HandleDatabaseStoreMsg (std::shared_ptr<const I2NPMessage> msg);
 		void HandleDatabaseLookupMsg (std::shared_ptr<const I2NPMessage> msg);
-		// Send an acknowledgement or go-away store to a direct peer or
-		// through the requested reply tunnel. A null message is ignored.
+		// Only after a direct RI acknowledgment or RI lookup miss.
+		bool MayCorrectFloodfill (const I2NPMessage & msg, const IdentHash & key, const IdentHash & peer) const;
+		// Send an acknowledgment or lookup result directly or through
+		// the requested reply tunnel. A null message is ignored.
 		bool SendDatabaseStoreReply (
 			const IdentHash & replyIdent, uint32_t replyTunnelID, std::shared_ptr<I2NPMessage> replyMsg);
 		// Java LookupThrottler/FloodThrottler: bound lookup replies and
@@ -1000,8 +1054,9 @@ namespace data
 		friend struct NetDbLifecycleTestAccess;
 		friend class NetDbRequests;
 		bool HasUsableFloodfills (const RouterInfoUsePolicy & policy, size_t required) const;
-		bool RemoveForPressure (
-			const std::shared_ptr<RouterInfo> & candidate, size_t lostFloodfills, std::list<std::string> & removals);
+		bool RemoveUnreachable (const std::shared_ptr<RouterInfo> & candidate, size_t & removedFloodfills,
+			std::list<std::string> & removals);
+		bool RemoveForPressure (const std::shared_ptr<RouterInfo> & candidate, std::list<std::string> & removals);
 		friend class Reseeder;
 		i2p::util::MemoryPoolMt<RouterInfo::Buffer> m_RouterInfoBuffersPool;
 		i2p::util::MemoryPoolMt<RouterInfo::Address> m_RouterInfoAddressesPool;
@@ -1030,6 +1085,8 @@ namespace data
 		// reset by Stop().
 		uint64_t m_PendingLeaseSetLookupGeneration = 0;
 		mutable std::mutex m_RouterInfosMutex;
+		// Invalidate outstanding validations on every admission close.
+		uint64_t m_RouterInfoGeneration = 0;
 		std::unordered_map<IdentHash, std::shared_ptr<RouterInfo>> m_RouterInfos;
 		mutable std::mutex m_FloodfillsMutex;
 		DHTTable m_Floodfills;
@@ -1135,8 +1192,9 @@ namespace data
 	/// Decrypt a type-5 LeaseSet2 body with cached blind data. Returns
 	/// the verified decrypted object and a fresh standalone inner
 	/// LeaseSet2 (standard or Meta) whose store key is the inner
-	/// destination hash. Returns false on missing material, signature,
-	/// blinding, identity mismatch or inner parse failure.
+	/// destination hash. Both use the earlier signed expiration.
+	/// Returns false on missing material, signature, blinding,
+	/// identity mismatch or inner parse failure.
 	bool DecryptLeaseSet2FromCache (const uint8_t * buf, size_t len, const BlindCacheEntry & entry,
 		std::shared_ptr<LeaseSet2> & decrypted, std::shared_ptr<LeaseSet2> & inner,
 		CryptoKeyType preferredCrypto = CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);

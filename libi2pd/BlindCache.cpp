@@ -474,6 +474,8 @@ namespace data
 			candidate.snapshot.secretRequired = update.secretRequired;
 			candidate.snapshot.authType = update.authType;
 			candidate.snapshot.authKey = update.authKey;
+			if (update.secretRequired || update.authType != BLIND_CACHE_AUTH_NONE)
+				candidate.snapshot.authorization = std::make_shared<const BlindAuthorization> ();
 			candidate.snapshot.date = fallbackDate;
 			candidate.snapshot.expiration = update.expiration;
 			candidate.snapshot.blindedStoreHash = storeHash;
@@ -484,6 +486,18 @@ namespace data
 			if (existing != m_Entries.end ())
 			{
 				const BlindCacheEntry & old = existing->second.snapshot;
+				// Attaching an identity, extending a live registration and
+				// rolling its UTC address preserve the same authority.
+				// Replacement or reimport after expiry always starts fresh.
+				const auto sameSecret = [] (const SecureBytes & first, const SecureBytes & second)
+				{
+					return first.size () == second.size ()
+						&& (first.empty () || !CRYPTO_memcmp (first.data (), second.data (), first.size ()));
+				};
+				if (old.authorization && (!old.expiration || old.expiration > i2p::util::GetSecondsSinceEpoch ())
+					&& old.authType == update.authType && old.secretRequired == update.secretRequired
+					&& sameSecret (old.authKey, update.authKey) && sameSecret (old.secret, update.secret))
+					candidate.snapshot.authorization = old.authorization;
 				if (update.destination)
 				{
 					if (!old.destinationHash.IsZero () && old.destinationHash != providedDestinationHash) return false;
@@ -1016,6 +1030,8 @@ namespace data
 				entry.snapshot.secretRequired = parsed.update.secretRequired;
 				entry.snapshot.authType = parsed.update.authType;
 				entry.snapshot.authKey = std::move (parsed.update.authKey);
+				if (entry.snapshot.secretRequired || entry.snapshot.authType != BLIND_CACHE_AUTH_NONE)
+					entry.snapshot.authorization = std::make_shared<const BlindAuthorization> ();
 				entry.snapshot.date = parsed.dateSeconds;
 				entry.snapshot.expiration = parsed.expirationSeconds;
 				entry.snapshot.blindedStoreHash = storeHash;

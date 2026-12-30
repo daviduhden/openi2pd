@@ -23,6 +23,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <functional>
 #include <string_view>
 #include "Identity.h"
@@ -38,6 +39,11 @@
 namespace i2p
 {
 
+namespace client
+{
+	class LeaseSetDestination;
+}
+
 namespace tunnel
 {
 	class InboundTunnel;
@@ -45,6 +51,8 @@ namespace tunnel
 
 namespace data
 {
+	struct BlindAuthorization;
+
 	const int LEASE_ENDDATE_THRESHOLD = 51000; // in milliseconds
 
 	// True when this codebase can use the type as the active LeaseSet2
@@ -134,18 +142,35 @@ namespace data
 		bool IsValid () const { return m_IsValid; };
 		bool IsIncompatibleCrypto () const { return m_IsIncompatibleCrypto; };
 		void SetIsIncompatibleCrypto (bool isIncompatibleCrypto) { m_IsIncompatibleCrypto = isIncompatibleCrypto; };
-		/// Return shared handles to unexpired leases. With
+		/// Return shared handles to unexpired leases while the set is
+		/// current. A lease cannot extend the signed LS2 expiry. With
 		/// @a withThreshold true, LEASE_ENDDATE_THRESHOLD is added;
 		/// false subtracts it for an early-expiry margin. Retained
 		/// handles see `endDate == 0` after Update removes them and are
 		/// not a lock-free snapshot.
 		const std::vector<std::shared_ptr<const Lease>> GetNonExpiredLeases (bool withThreshold = true) const;
+		/// Test a cached route against this signed record. A gateway and
+		/// tunnel ID alone cannot authorize a different end date.
+		bool ContainsLease (const Lease & lease) const;
+		/// A session may keep its confirmed tags through a renewal only
+		/// when both verified records select the same ElGamal key.
+		bool HasSameElGamalKey (const LeaseSet & previous) const;
+		/// Java compares signed publication times when both records are
+		/// LS2. Any comparison involving LS1 uses the earliest lease.
+		bool IsFresherThan (const LeaseSet & previous) const
+		{
+			if (GetStoreType () != NETDB_STORE_TYPE_LEASESET && previous.GetStoreType () != NETDB_STORE_TYPE_LEASESET)
+				return GetPublishedTimestamp () > previous.GetPublishedTimestamp ();
+			return GetEarliestLeaseDate () > previous.GetEarliestLeaseDate ();
+		}
 		/// Like GetNonExpiredLeases() but skips leases for which the
 		/// callback returns true. The callback runs synchronously and
 		/// must be non-null.
 		const std::vector<std::shared_ptr<const Lease>> GetNonExpiredLeasesExcluding (
 			LeaseInspectFunc exclude, bool withThreshold = true) const;
 		bool HasExpiredLeases () const;
+		/// Invalid entries and entries at or past their routing deadline
+		/// are expired. NetDb applies its separate clock margin.
 		bool IsExpired () const;
 		bool IsEmpty () const { return m_Leases.empty (); };
 		uint64_t GetExpirationTime () const { return m_ExpirationTime; };
@@ -172,7 +197,7 @@ namespace data
 		bool IsDestination () const { return true; };
 
 		// used by administrative views
-		void ExpireLease () { m_ExpirationTime = i2p::util::GetSecondsSinceEpoch (); };
+		void ExpireLease () { m_ExpirationTime = 0; };
 
 	protected:
 		void UpdateLeasesBegin ();
@@ -185,7 +210,8 @@ namespace data
 
 		// called from LeaseSet2
 		LeaseSet (bool storeLeases);
-		void SetBuffer (const uint8_t * buf, size_t len);
+		// The mutable copy is borrowed only until the next replacement.
+		uint8_t * SetBuffer (const uint8_t * buf, size_t len);
 		void SetBufferLen (size_t len);
 		void SetIdentity (std::shared_ptr<const IdentityEx> identity) { m_Identity = identity; };
 		void SetExpirationTime (uint64_t t) { m_ExpirationTime = t; };
@@ -195,6 +221,7 @@ namespace data
 
 	private:
 		void ReadFromBuffer (bool readIdentity = true, bool verifySignature = true);
+		virtual const uint8_t * GetElGamalKey () const { return m_EncryptionKey.get (); }
 		virtual uint64_t ExtractExpirationTimestamp (
 			const uint8_t * buf, size_t len) const; // LS1: earliest lease end date
 
@@ -274,10 +301,9 @@ namespace data
 		return receipt.receivedAsPublished && leaseSet.IsValid () && leaseSet.IsPublic ();
 	}
 
-	/*
-	 * validate lease set buffer signature and extract expiration timestamp
-	 * @returns true if the leaseset is well formed and signature is valid
-	 */
+	/// Validate one complete signed LS1 with the netDb freshness bounds.
+	/// Set expires to the latest lease date in milliseconds on success or
+	/// zero on failure. Reject any bytes after the signature.
 	bool LeaseSetBufferValidate (const uint8_t * ptr, size_t sz, uint64_t & expires);
 
 	const uint8_t NETDB_STORE_TYPE_STANDARD_LEASESET2 = 3;
@@ -287,6 +313,46 @@ namespace data
 	const uint16_t LEASESET2_FLAG_OFFLINE_KEYS = 0x0001;
 	const uint16_t LEASESET2_FLAG_UNPUBLISHED_LEASESET = 0x0002;
 	const uint16_t LEASESET2_FLAG_PUBLISHED_ENCRYPTED = 0x0004;
+
+	/// Bind a blinded lookup to its UTC day and public store key.
+	/// A renewal also records the earlier publication's store key.
+	/// The original key may predate yesterday after a long suspension.
+	/// Compute outside session locks. Neither the secret nor a reference
+	/// to its owner is retained while waiting for the reply.
+	class BlindedRenewal
+	{
+	public:
+		/// An empty receipt authorizes no lookup.
+		BlindedRenewal () = default;
+		BlindedRenewal (const BlindedPublicKey & key, uint64_t requestedAt)
+			: m_Day (requestedAt / 86400)
+			, m_Current (Address (key, requestedAt))
+		{
+		}
+		BlindedRenewal (const BlindedPublicKey & key, uint32_t previousTimestamp, uint64_t requestedAt)
+			: BlindedRenewal (key, requestedAt)
+		{
+			m_Previous = previousTimestamp / 86400 == m_Day ? m_Current : Address (key, previousTimestamp);
+		}
+		const IdentHash & Current () const { return m_Current; }
+		const IdentHash & Previous () const { return m_Previous; }
+		/// Compare a second key using the request day, even after midnight.
+		bool MatchesKey (const BlindedPublicKey & key) const
+		{
+			return !m_Current.IsZero () && m_Current == Address (key, m_Day * 86400);
+		}
+		bool Covers (uint32_t published) const { return !m_Current.IsZero () && published / 86400 == m_Day; }
+
+	private:
+		static IdentHash Address (const BlindedPublicKey & key, uint64_t timestamp)
+		{
+			char date[9] { };
+			i2p::util::GetDateString (timestamp, date);
+			return date[0] ? key.GetStoreHash (date) : IdentHash { };
+		}
+		uint64_t m_Day = 0;
+		IdentHash m_Current { }, m_Previous { };
+	};
 
 	class LeaseSet2 : public LeaseSet
 	{
@@ -322,12 +388,44 @@ namespace data
 		{
 			return index < m_EncryptionKeys.size () ? m_EncryptionKeys[index].type : CRYPTO_KEY_TYPE_ELGAMAL;
 		};
-		/// True when a received DatabaseStore keyed by `key` belongs to this
-		/// LeaseSet: the recorded store hash for an encrypted LeaseSet2,
-		/// otherwise the inner identity hash. Callers must use this predicate
-		/// rather than comparing the identity hash themselves, because an
-		/// encrypted LeaseSet2 is published under the blinded destination.
+		/// Public section in wire order, borrowed until update or destruction.
+		std::span<const uint8_t> GetEncryptionKey (size_t index) const
+		{
+			if (index >= m_EncryptionKeys.size ()) return {};
+			return m_EncryptionKeys[index].key;
+		}
+		/// Match a valid entry to its DatabaseStore key. An encrypted
+		/// LeaseSet2 keeps its blinded store hash after decryption.
+		/// Other types use the destination hash.
 		bool IsStoreKey (const IdentHash & key) const;
+		/// Decryption exposes the inner type but retains the outer
+		/// publication and the client-auth requirement for refresh.
+		bool HasEncryptedOuter () const { return IsValid () && m_IsEncryptedOuter && m_HasStoreHash; }
+		bool RequiresClientAuth () const { return HasEncryptedOuter () && m_ClientAuthType != 0; }
+		bool RequiresBlindingSecret () const { return HasEncryptedOuter () && m_RequiresBlindingSecret; }
+		/// The same signed publication day must use the same blinded address.
+		/// On rollover retain the authorization requirements, never the secret.
+		bool PreservesOuterBinding (const LeaseSet2 & previous, const BlindedRenewal * renewal = nullptr) const
+		{
+			if (!HasEncryptedOuter () || !previous.HasEncryptedOuter ()
+				|| (previous.RequiresClientAuth () && !RequiresClientAuth ())
+				|| (previous.RequiresBlindingSecret () && !RequiresBlindingSecret ())) return false;
+			if (previous.GetIdentity () && (!GetIdentity () || GetIdentHash () != previous.GetIdentHash ()))
+				return false;
+			const auto day = m_PublishedTimestamp / 86400;
+			const auto priorDay = previous.m_PublishedTimestamp / 86400;
+			if (day == priorDay) return previous.IsStoreKey (m_StoreHash);
+			if (!previous.GetIdentity () || day < priorDay || previous.IsStoreKey (m_StoreHash)) return false;
+			return !previous.RequiresBlindingSecret ()
+				|| (day == priorDay + 1 && previous.IsStoreKey (m_PreviousDailyStore))
+				|| (renewal && renewal->Covers (m_PublishedTimestamp)
+					&& previous.IsStoreKey (renewal->Previous ()) && IsStoreKey (renewal->Current ()));
+		}
+		/// Return a separately verified inner record for local caching
+		/// under the destination hash, or null without a valid decrypted
+		/// record. The copy keeps the earlier signed expiration and
+		/// carries no authority to answer network lookups.
+		std::shared_ptr<LeaseSet2> MakeInnerSnapshot () const;
 		std::shared_ptr<const i2p::crypto::Verifier> GetTransientVerifier () const override
 		{
 			return m_TransientVerifier;
@@ -347,6 +445,7 @@ namespace data
 		void ReadFromBufferEncrypted (const uint8_t * buf, size_t len, std::shared_ptr<const BlindedPublicKey> key,
 			std::shared_ptr<LocalDestination> dest, const uint8_t * secret, uint8_t expectedAuth = 0);
 		void ClearEncryptionState ();
+		const uint8_t * GetElGamalKey () const override;
 		size_t ReadStandardLS2TypeSpecificPart (
 			const uint8_t * buf, size_t len, std::shared_ptr<LocalDestination> dest);
 		size_t ReadMetaLS2TypeSpecificPart (const uint8_t * buf, size_t len);
@@ -403,6 +502,21 @@ namespace data
 		// IsNewer/ExtractPublishedTimestamp) must not infer the layout of
 		// their candidate buffer from GetStoreType().
 		bool m_IsEncryptedOuter = false;
+		uint8_t m_ClientAuthType = 0;
+		bool m_RequiresBlindingSecret = false;
+		// Local to a destination's verified snapshot. The empty ticket
+		// cannot prolong the credential's lifetime. A grant is borrowed
+		// weakly and must still be enrolled at the time of use.
+		friend class i2p::client::LeaseSetDestination;
+		std::shared_ptr<const BlindAuthorization> m_BlindingAuthorization;
+		std::optional<std::weak_ptr<const void>> m_ClientGrant;
+		std::optional<std::weak_ptr<const void>> m_ClientAuthRun;
+		// An explicit, unregistered key has no reusable ticket. Keep
+		// only its bounded signed ciphertext for a later authorization.
+		std::vector<uint8_t> m_ClientAuthEnvelope;
+		// Adjacent signed days can overlap at midnight. Compare public
+		// store keys without retaining a secret or a stable identifier.
+		IdentHash m_PreviousDailyStore { };
 		std::shared_ptr<i2p::crypto::Verifier> m_TransientVerifier;
 		CryptoKeyType m_EncryptionType;
 		const CryptoKeyType m_PreferredEncryptionType;
@@ -582,8 +696,12 @@ namespace data
 			int authType = ENCRYPTED_LEASESET_AUTH_TYPE_NONE,
 			std::shared_ptr<std::vector<AuthPublicKey>> authKeys = nullptr, std::string_view secret = { });
 
+		/// Open a client publication for the selected I2CP session. The
+		/// optional client key is borrowed only while opening the record.
+		/// A requested DH or PSK mode must match the encrypted envelope.
 		LocalEncryptedLeaseSet2 (std::shared_ptr<const IdentityEx> identity, const uint8_t * buf, size_t len,
-			std::string_view secret = { }); // from I2CP
+			std::string_view secret = { }, const Tag<32> * clientKey = nullptr,
+			int authType = ENCRYPTED_LEASESET_AUTH_TYPE_NONE);
 
 		const IdentHash & GetStoreHash () const { return m_StoreHash; };
 		std::shared_ptr<const LocalLeaseSet> GetInnerLeaseSet () const { return m_InnerLeaseSet; };

@@ -17,13 +17,14 @@
 #include <cstring>
 #include <string.h>
 #include "I2PEndian.h"
-#include <fstream>
 #include <algorithm>
 #include <limits>
 #include <memory>
+#include <ostream>
 #include <set>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <charconv>
 #include <boost/algorithm/string.hpp> // for boost::to_lower
 #include "version.h"
@@ -32,6 +33,7 @@
 #include "Base.h"
 #include "Timestamp.h"
 #include "Log.h"
+#include "FS.h"
 #include "Transports.h"
 #include "NetDb.hpp"
 #include "RouterContext.h"
@@ -195,8 +197,8 @@ namespace data
 
 	RouterInfo::Buffer::Buffer (const uint8_t * buf, size_t len)
 	{
-		if (len > size ()) len = size ();
-		memcpy (data (), buf, len);
+		if (!buf || !len || len > size ()) return;
+		std::memcpy (data (), buf, len);
 		m_BufferLen = len;
 	}
 
@@ -222,65 +224,29 @@ namespace data
 	}
 
 	RouterInfo::RouterInfo (const std::string & fullPath)
-		: m_FamilyID (0)
-		, m_Buffer (nullptr)
-		, m_Timestamp (0)
-		, m_IsUpdated (false)
-		, m_IsUnreachable (false)
-		, m_IsFloodfill (false)
-		, m_IsBufferScheduledToDelete (false)
-		, m_HasForeignNetId (false)
-		, m_SupportedTransports (0)
-		, m_ReachableTransports (0)
-		, m_PublishedTransports (0)
-		, m_Caps (0)
-		, m_BandwidthCap (0)
-		, m_Version (0)
-		, m_Congestion (eLowCongestion)
+		: RouterInfo ()
 	{
-		m_Addresses = AddressesPtr (new Addresses ()); // create empty list
-		m_Metadata.Store (std::make_shared<const RouterMetadata> ());
-		m_Buffer = RouterInfo::NewBuffer (); // always RouterInfo's
+		m_Buffer = RouterInfo::NewBuffer ();
 		ReadFromFile (fullPath);
 	}
 
 	RouterInfo::RouterInfo (std::shared_ptr<Buffer> && buf, size_t len)
-		: m_FamilyID (0)
-		, m_Buffer (nullptr)
-		, m_Timestamp (0)
-		, m_IsUpdated (true)
-		, m_IsUnreachable (false)
-		, m_IsFloodfill (false)
-		, m_IsBufferScheduledToDelete (false)
-		, m_HasForeignNetId (false)
-		, m_SupportedTransports (0)
-		, m_ReachableTransports (0)
-		, m_PublishedTransports (0)
-		, m_Caps (0)
-		, m_BandwidthCap (0)
-		, m_Version (0)
-		, m_Congestion (eLowCongestion)
+		: RouterInfo ()
 	{
-		if (len <= MAX_RI_BUFFER_SIZE)
+		// Network, storage and JNI readers must agree on the exact bytes
+		// received. Never extend a retained snapshot into unused pool space.
+		if (!buf || !len || len > buf->size () || len != buf->GetBufferLen ())
 		{
-			m_Addresses = AddressesPtr (new Addresses ()); // create empty list
-			m_Metadata.Store (std::make_shared<const RouterMetadata> ());
-			m_Buffer = buf;
-			if (m_Buffer) m_Buffer->SetBufferLen (len);
-			ReadFromBuffer (true);
+			m_IsUnreachable.store (true);
+			return;
 		}
-		else
-		{
-			LogPrint (eLogError, "RouterInfo: Buffer is too long ", len, ". Ignored");
-			m_Buffer = nullptr;
-			// Keep GetAddresses() non-null even for a rejected buffer.
-			m_Addresses = AddressesPtr (new Addresses ());
-			m_IsUnreachable = true;
-		}
+		m_Buffer = std::move (buf);
+		ReadFromBuffer (true);
+		if (!m_IsUnreachable.load ()) m_IsUpdated.store (true);
 	}
 
 	RouterInfo::RouterInfo (const uint8_t * buf, size_t len)
-		: RouterInfo (netdb.NewRouterInfoBuffer (buf, len), len)
+		: RouterInfo (buf && len && len <= MAX_RI_BUFFER_SIZE ? netdb.NewRouterInfoBuffer (buf, len) : nullptr, len)
 	{
 	}
 
@@ -303,9 +269,9 @@ namespace data
 	 */
 	bool RouterInfo::Update (const uint8_t * buf, size_t len)
 	{
-		if (!buf || len > MAX_RI_BUFFER_SIZE)
+		if (!buf || !len || len > MAX_RI_BUFFER_SIZE)
 		{
-			LogPrint (eLogWarning, "RouterInfo: Updated buffer is too long ", len, ". Not changed");
+			LogPrint (eLogWarning, "RouterInfo: Invalid update buffer. Not changed");
 			return false;
 		}
 		auto identity = m_RouterIdentity;
@@ -378,12 +344,9 @@ namespace data
 			LogPrint (eLogError, "RouterInfo: Updated RouterInfo is malformed. Not changed");
 			return false;
 		}
-		// Install the validated body first; publish the updated flag only
-		// after it is visible. A persistence pass can then never snapshot the
-		// old body while consuming the new update flag. A rejected update
-		// above has neither installed a buffer nor changed the parsed state.
-		InstallSignedBuffer (std::move (newBuffer));
-		m_IsUpdated.store (true);
+		// Publish both changes under the buffer lock. A cleanup pass
+		// must never retire this body before seeing its dirty flag.
+		InstallSignedBuffer (std::move (newBuffer), true);
 		return true;
 	}
 
@@ -395,57 +358,31 @@ namespace data
 
 	bool RouterInfo::LoadFile (const std::string & fullPath)
 	{
-		std::ifstream s (fullPath, std::ifstream::binary);
-		if (s.is_open ())
-		{
-			s.seekg (0, std::ios::end);
-			auto end = s.tellg ();
-			if (end < 0)
-			{
-				LogPrint (eLogError, "RouterInfo: Can't determine size of file ", fullPath);
-				return false;
-			}
-			size_t bufferLen = static_cast<size_t> (end);
-			if (bufferLen < 40 || bufferLen > MAX_RI_BUFFER_SIZE)
-			{
-				LogPrint (eLogError, "RouterInfo: File ", fullPath, " is malformed");
-				return false;
-			}
-			s.seekg (0, std::ios::beg);
-			if (!m_Buffer) m_Buffer = NewBuffer ();
-			if (!m_Buffer) return false;
-			s.read ((char *)m_Buffer->data (), bufferLen);
-			// A short read would leave the uninitialized tail of the pooled
-			// buffer in m_Buffer and feed it to the parser.
-			if (!s || static_cast<size_t> (s.gcount ()) != bufferLen)
-			{
-				LogPrint (eLogError, "RouterInfo: Short read from ", fullPath);
-				m_Buffer->SetBufferLen (0);
-				return false;
-			}
-			m_Buffer->SetBufferLen (bufferLen);
-		}
-		else
-		{
-			LogPrint (eLogError, "RouterInfo: Can't open file ", fullPath);
-			return false;
-		}
+		if (!m_Buffer) return false;
+		const auto size = i2p::fs::ReadCacheFile (fullPath, { m_Buffer->data (), m_Buffer->size () });
+		if (!size || !*size) return false;
+		m_Buffer->SetBufferLen (*size);
 		return true;
 	}
 
 	void RouterInfo::ReadFromFile (const std::string & fullPath)
 	{
-		if (LoadFile (fullPath))
-			// Files are locally stored but can still be corrupted or replaced.
-			// Java PersistentDataStore.read() uses readBytes(in, true), so
-			// verify the signature on load instead of trusting the data
-			// directory.
-			ReadFromBuffer (true);
-		else
+		if (!LoadFile (fullPath))
 		{
+			// A missing buffer records an incomplete or refused read.
+			// NetDb must preserve this file and stop bootstrap.
 			m_Buffer = nullptr;
 			m_IsUnreachable.store (true);
+			return;
 		}
+		if (m_Buffer->GetBufferLen () < 40)
+		{
+			m_IsUnreachable.store (true);
+			return;
+		}
+		// Java PersistentDataStore.read() uses readBytes(in, true).
+		// Verify signatures even for locally stored descriptors.
+		ReadFromBuffer (true);
 	}
 
 	void RouterInfo::ReadFromBuffer (bool verifySignature)
@@ -1325,7 +1262,8 @@ namespace data
 		auto buffer = std::make_shared<Buffer> ();
 		const auto count = ReadDelegatedInput (std::string (ROUTER_CACHE_INPUT) + ident,
 			std::span<char> (reinterpret_cast<char *> (buffer->data ()), buffer->size ()));
-		if (!count || !*count) return nullptr;
+		if (!count || !*count || *count > buffer->size () || !RequiresArtifactStorage ()) return nullptr;
+		buffer->SetBufferLen (*count);
 		auto parsed = std::make_shared<RouterInfo> (std::move (buffer), *count);
 		// The caller owns the artifact-name binding and rejection path so a
 		// misplaced or corrupt cache file can still be diagnosed and removed
@@ -1336,37 +1274,21 @@ namespace data
 
 	const uint8_t * RouterInfo::LoadBuffer (const std::string & fullPath)
 	{
-		if (RequiresArtifactStorage ())
-		{
-			if (!GetRouterIdentity ()) return nullptr;
-			if (auto cached = GetBuffer ()) return cached;
-			// Never hold the buffer lock during IPC or verification.
-			const auto snapshot = ReadFromArtifact (GetIdentHashBase64 ());
-			if (!snapshot || snapshot->IsUnreachable () || !snapshot->GetRouterIdentity ()
-				|| snapshot->GetIdentHash () != GetIdentHash ())
-				return nullptr;
-			auto verified = snapshot->GetSharedBuffer ();
-			if (!verified) return nullptr;
-			std::lock_guard lock (m_BufferMutex);
-			if (!m_Buffer && snapshot->GetTimestamp () == GetTimestamp ()) m_Buffer = std::move (verified);
-			return m_Buffer ? m_Buffer->data () : nullptr;
-		}
-		std::lock_guard<std::mutex> l (m_BufferMutex);
-		if (!m_Buffer)
-		{
-			if (LoadFile (fullPath))
-				LogPrint (eLogDebug, "RouterInfo: Buffer for ", GetIdentHashAbbreviation (GetIdentHash ()),
-					" loaded from file");
-			else
-			{
-				// LoadFile may have allocated a zero-length buffer before the
-				// short-read/length check failed. Leave it null so a later
-				// call can retry instead of returning a pointer with len 0.
-				m_Buffer = nullptr;
-				return nullptr;
-			}
-		}
-		return m_Buffer->data ();
+		if (!GetRouterIdentity ()) return nullptr;
+		if (auto cached = GetBuffer ()) return cached;
+		// Both backends verify a separate snapshot. Leave the live
+		// object's parsed fields unchanged and hold no lock during I/O.
+		const bool delegated = RequiresArtifactStorage ();
+		const auto snapshot = delegated ? ReadFromArtifact (GetIdentHashBase64 ())
+										: std::make_shared<RouterInfo> (fullPath);
+		if (!snapshot || snapshot->IsUnreachable () || !snapshot->GetRouterIdentity ()
+			|| snapshot->GetIdentHash () != GetIdentHash () || delegated != RequiresArtifactStorage ())
+			return nullptr;
+		auto verified = snapshot->GetSharedBuffer ();
+		if (!verified) return nullptr;
+		std::lock_guard lock (m_BufferMutex);
+		if (!m_Buffer && snapshot->GetTimestamp () == GetTimestamp ()) m_Buffer = std::move (verified);
+		return m_Buffer ? m_Buffer->data () : nullptr;
 	}
 
 	bool RouterInfo::SaveToFile (const std::string & fullPath, std::shared_ptr<Buffer> buf)
@@ -1380,7 +1302,7 @@ namespace data
 		const auto contents = std::string_view (reinterpret_cast<const char *> (buf->data ()), buf->GetBufferLen ());
 		if (!i2p::fs::AtomicWrite (fullPath, contents))
 		{
-			LogPrint (eLogError, "RouterInfo: Can't save to ", fullPath);
+			LogPrint (eLogError, "RouterInfo: Failed to publish descriptor");
 			return false;
 		}
 		return true;
@@ -1419,20 +1341,18 @@ namespace data
 			LogPrint (eLogError, "RouterInfo: Artifact name is not a canonical identity hash");
 			return false;
 		}
-		size_t identityLen = GetIdentityBufferLen (buf->data (), len);
+		const size_t identityLen = GetIdentityBufferLen (buf->data (), len);
 		// SHA256() writes through its third argument, and IdentHash exposes
 		// only a const data() view, so hash into a local array and compare.
 		uint8_t actual[IdentHash::len] { };
-		if (!identityLen || identityLen > len) identityLen = 0;
-		if (identityLen) SHA256 (buf->data (), identityLen, actual);
-		if (!identityLen || std::memcmp (actual, expected.data (), IdentHash::len) != 0)
+		if (!identityLen || identityLen > len || !SHA256 (buf->data (), identityLen, actual)
+			|| std::memcmp (actual, expected.data (), IdentHash::len) != 0)
 		{
 			LogPrint (eLogError, "RouterInfo: Refusing to store a descriptor under a foreign identity hash");
 			return false;
 		}
-		// The artifact writer replaces the previous cache file atomically, so
-		// a failure keeps the last valid RouterInfo on disk. The bytes and
-		// the name are unchanged from the direct writer.
+		// A failed acknowledgment can follow an atomic replacement.
+		// Let the current owner retry the same signed bytes.
 		return i2p::data::WriteArtifact (
 			i2p::data::StorageArtifact::RouterInfoCache, identBase64, std::span<const uint8_t> (buf->data (), len));
 	}
@@ -1981,8 +1901,7 @@ namespace data
 
 	void RouterInfo::UpdateBuffer (const uint8_t * buf, size_t len)
 	{
-		if (!buf) return;
-		if (len > MAX_RI_BUFFER_SIZE) len = MAX_RI_BUFFER_SIZE;
+		if (!buf || !len || len > MAX_RI_BUFFER_SIZE) return;
 		auto buffer = NewBuffer ();
 		if (!buffer) return;
 		std::memcpy (buffer->data (), buf, len);
@@ -2002,10 +1921,17 @@ namespace data
 	bool RouterInfo::TakeUpdatedBuffer (std::shared_ptr<Buffer> & buffer, bool & deleted)
 	{
 		std::lock_guard<std::mutex> l (m_BufferMutex);
-		deleted = m_IsBufferScheduledToDelete.exchange (false);
-		if (deleted) m_Buffer = nullptr;
 		const bool updated = m_IsUpdated.exchange (false);
-		if (updated && !deleted && m_Buffer) buffer = netdb.NewRouterInfoBuffer (*m_Buffer);
+		// A replacement or retry can race a cleanup request for the
+		// previous snapshot. Never discard a dirty descriptor.
+		deleted = m_IsBufferScheduledToDelete.exchange (false) && !updated;
+		if (deleted) m_Buffer = nullptr;
+		if (updated && m_Buffer)
+		{
+			auto retry = modern::ScopeExit ([this] { m_IsUpdated.store (true); });
+			buffer = netdb.NewRouterInfoBuffer (*m_Buffer);
+			retry.dismiss ();
+		}
 		return updated;
 	}
 
@@ -2151,7 +2077,7 @@ namespace data
 		if (len + signatureLen <= MAX_RI_BUFFER_SIZE)
 		{
 			// Sign before installing the body: the signature covers exactly
-			// the bytes that UpdateBuffer() will store, and a rejected
+			// the bytes that InstallSignedBuffer() will store, and a rejected
 			// signature must leave the previously published descriptor
 			// untouched rather than a body without a usable signature.
 			std::array<uint8_t, MAX_RI_SIGNATURE_SIZE> signature { };

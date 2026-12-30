@@ -315,12 +315,15 @@ namespace transport
 		std::shared_ptr<SSU2Session> GetRandomPeerTestSession (
 			i2p::data::RouterInfo::CompatibleTransports remoteTransports, const i2p::data::IdentHash & excluded);
 
-		void AddRelay (uint32_t tag, std::shared_ptr<SSU2Session> relay);
-		void RemoveRelay (uint32_t tag);
+		bool AddRelay (uint32_t tag, const std::shared_ptr<SSU2Session> & relay);
+		void RemoveRelay (uint32_t tag, const std::shared_ptr<SSU2Session> & owner);
 		std::shared_ptr<SSU2Session> FindRelaySession (uint32_t tag);
 
-		SSU2PeerTestAdmission AddPeerTest (uint32_t nonce, std::shared_ptr<SSU2Session> aliceSession, uint64_t ts);
-		std::shared_ptr<SSU2Session> GetPeerTest (uint32_t nonce);
+		/// Service thread only. Bind Alice's request to the selected
+		/// Charlie. Only that session may consume the pending nonce.
+		SSU2PeerTestAdmission AddPeerTest (uint32_t nonce, const std::shared_ptr<SSU2Session> & alice,
+			const std::shared_ptr<SSU2Session> & charlie, uint64_t ts);
+		std::shared_ptr<SSU2Session> GetPeerTest (uint32_t nonce, const SSU2Session & charlie);
 		// Per-source PeerTest msg 1/2 rate limit (IPv4 /32, IPv6 /64; 12 per
 		// 10 minutes like Java). Bounded map; expired entries are evicted on
 		// insertion.
@@ -334,8 +337,11 @@ namespace transport
 		// target within a five-second window and a bounded number of targets.
 		bool AllowRelayHolePunch (const boost::asio::ip::udp::endpoint & ep);
 
-		bool AddRequestedPeerTest (uint32_t nonce, std::shared_ptr<SSU2PeerTestSession> session, uint64_t ts);
-		std::shared_ptr<SSU2PeerTestSession> GetRequestedPeerTest (uint32_t nonce);
+		/// Service thread only. Match msg 4 on the original Bob
+		/// session before releasing Alice's test to the handler.
+		bool AddRequestedPeerTest (uint32_t nonce, const std::shared_ptr<SSU2PeerTestSession> & session,
+			const std::shared_ptr<SSU2Session> & bob, uint64_t ts);
+		std::shared_ptr<SSU2PeerTestSession> GetRequestedPeerTest (uint32_t nonce, const SSU2Session & bob);
 
 		/// Borrow buffers until return. True indicates a direct
 		/// write or admission to the bounded worker queue.
@@ -453,7 +459,10 @@ namespace transport
 		void ScheduleFirewallKeepAlive (int delayMs);
 		void HandleFirewallKeepAliveTimer (const boost::system::error_code & ecode);
 
-		bool CheckPendingOutgoingSession (const boost::asio::ip::udp::endpoint & ep, bool peerTest);
+		static bool QueuePeerTest (
+			const std::shared_ptr<SSU2Session> & session, const i2p::data::IdentHash & peer, bool v4);
+		static bool QueueIntroduction (const std::shared_ptr<SSU2Session> & via,
+			const std::shared_ptr<SSU2Session> & target, const i2p::data::RouterInfo::Introducer & introducer);
 		// Count of non-established inbound handshakes in m_Sessions. Service
 		// thread only.
 		size_t GetNumInboundHandshakeSessions () const;
@@ -464,6 +473,7 @@ namespace transport
 		// dropped; the temporary session is never inserted into m_Sessions.
 		void RejectInboundHandshake (
 			uint64_t connID, uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint & senderEndpoint);
+		void QueueConnect (std::shared_ptr<SSU2Session> session, bool direct);
 		void ConnectThroughIntroducer (std::shared_ptr<SSU2Session> session);
 		std::vector<std::shared_ptr<SSU2Session>> FindIntroducers (
 			int maxNumIntroducers, bool v4, const std::unordered_set<i2p::data::IdentHash> & excluded);
@@ -605,8 +615,12 @@ namespace transport
 		boost::asio::ip::udp::socket m_SocketV4, m_SocketV6;
 		boost::asio::ip::address m_AddressV4, m_AddressV6;
 		SSU2Capacity m_Capacity;
+		std::atomic<uint64_t> m_DialGeneration { 0 };
 		bool m_ByteWindow = false;
 		SSU2Sessions m_Sessions;
+		// During introducer lookup and signing the target has neither
+		// a negotiated connection ID nor a usable remote endpoint.
+		std::unordered_set<std::shared_ptr<SSU2Session>> m_WaitingForIntroduction;
 		std::unordered_map<uint64_t, Closing> m_Closing;
 		std::atomic<uint64_t> m_Retained { 0 }, m_Replied { 0 }, m_Confirmed { 0 }, m_Refused { 0 }, m_Expired { 0 };
 		uint64_t m_LastCloseSweep = 0;
@@ -617,8 +631,18 @@ namespace transport
 		std::map<boost::asio::ip::udp::endpoint, std::pair<uint64_t, uint32_t>> m_IncomingTokens,
 			m_OutgoingTokens; // remote endpoint -> (token, expires in seconds)
 		std::unordered_map<uint32_t, std::weak_ptr<SSU2Session>> m_Relays; // we are introducer, relay tag -> session
-		std::unordered_map<uint32_t, std::pair<std::weak_ptr<SSU2Session>, uint64_t>>
-			m_PeerTests; // nonce->(Alice, timestamp). We are Bob
+		template <typename Target> struct PendingPeerTest
+		{
+			std::weak_ptr<Target> target;
+			std::weak_ptr<SSU2Session> responder;
+			uint64_t created;
+			bool Expired (uint64_t now) const
+			{
+				return now < created || now - created > SSU2_PEER_TEST_EXPIRATION_TIMEOUT
+					|| target.expired () || responder.expired ();
+			}
+		};
+		std::unordered_map<uint32_t, PendingPeerTest<SSU2Session>> m_PeerTests;
 		std::list<std::pair<i2p::data::IdentHash, uint32_t>> m_Introducers,
 			m_IntroducersV6; // introducers we are connected to
 		boost::asio::steady_timer m_TerminationTimer, m_CleanupTimer, m_ResendTimer, m_IntroducersUpdateTimer,
@@ -646,8 +670,7 @@ namespace transport
 		// irrelevant.
 		std::map<boost::asio::ip::address, SSU2PeerTestRateState> m_PeerTestRate;
 		mutable std::mutex m_PeerTestRateMutex;
-		std::unordered_map<uint32_t, std::pair<std::weak_ptr<SSU2PeerTestSession>, uint64_t>>
-			m_RequestedPeerTests; // nonce->(Alice, timestamp)
+		std::unordered_map<uint32_t, PendingPeerTest<SSU2PeerTestSession>> m_RequestedPeerTests;
 		std::list<Packet *> m_ReceivedPacketsQueue;
 		mutable std::mutex m_ReceivedPacketsQueueMutex;
 		i2p::crypto::AEADChaCha20Poly1305Encryptor m_Encryptor;

@@ -690,7 +690,7 @@ namespace config
 			"Support transports through the Yggdrasil (default: false)") (
 			"meshnets.yggaddress", value<std::string> ()->default_value (""), "Yggdrasil address to publish");
 
-#if defined(__linux__) || defined(__OpenBSD__)
+#ifndef _WIN32
 		options_description unix_specific ("UNIX-specific options");
 		unix_specific.add_options () ("unix.handle_sigtstp", bool_switch ()->default_value (false),
 			"Handle SIGTSTP and SIGCONT signals (default: disabled)");
@@ -701,7 +701,7 @@ namespace config
 		openbsd_specific.add_options () ("openbsd.pledge_file", value<std::string> ()->default_value (""),
 			"OpenBSD file with pledge rules") ("openbsd.unveil_file", value<std::string> ()->default_value (""),
 			"OpenBSD file with unveil rules") ("openbsd.unveil_enabled", value<bool> ()->default_value (true),
-			"use unveil rues") ("openbsd.pledge_enabled", value<bool> ()->default_value (true), "use pledge rules");
+			"Use unveil rules") ("openbsd.pledge_enabled", value<bool> ()->default_value (true), "Use pledge rules");
 #endif
 
 		m_OptionsDesc.add (general)
@@ -731,7 +731,7 @@ namespace config
 			.add (persist)
 			.add (cpuext)
 			.add (meshnets)
-#if defined(__linux__) || defined(__OpenBSD__)
+#ifndef _WIN32
 			.add (unix_specific)
 #endif
 #ifdef __OpenBSD__

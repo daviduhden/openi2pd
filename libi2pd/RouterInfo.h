@@ -302,12 +302,10 @@ namespace data
 				: Buffer (other.data (), other.m_BufferLen) { };
 
 			size_t GetBufferLen () const { return m_BufferLen; };
-			/// The stored length never leaves the fixed array. A caller
-			/// passing more than MAX_RI_BUFFER_SIZE would otherwise make
-			/// GetBufferLen() report bytes past the end of the allocation
-			/// to every consumer (persistence, hand-off to a peer and the
-			/// parser's own slicing), so clamp instead.
-			void SetBufferLen (size_t len) { m_BufferLen = len <= size () ? len : size (); };
+			/// Record the bytes actually initialized by a reader or signer.
+			/// Oversize input is invalid. A truncated prefix must never
+			/// become a complete descriptor for verification or persistence.
+			void SetBufferLen (size_t len) { m_BufferLen = len <= size () ? len : 0; };
 
 		private:
 			size_t m_BufferLen = 0;
@@ -318,6 +316,8 @@ namespace data
 		RouterInfo (const std::string & fullPath);
 		RouterInfo (const RouterInfo &) = delete;
 		RouterInfo & operator= (const RouterInfo &) = delete;
+		/// The producer must set the initialized length before handoff.
+		/// The parser never edits an aliased buffer to match a new length.
 		RouterInfo (std::shared_ptr<Buffer> && buf, size_t len);
 		RouterInfo (const uint8_t * buf, size_t len);
 		virtual ~RouterInfo ();
@@ -450,15 +450,15 @@ namespace data
 			std::lock_guard<std::mutex> l (m_BufferMutex);
 			return m_Buffer ? m_Buffer->data () : nullptr;
 		};
-		/// Request one canonical cache entry. A missing or failed worker
-		/// yields null. The returned parse may be invalid so NetDb can
-		/// diagnose and remove a corrupt cache file; callers must bind the
-		/// parsed identity hash to @a ident, check reachability and apply
-		/// policy before accepting it.
+		/// Request one canonical entry from the active storage worker.
+		/// Null means no usable read. A returned object may still lack an
+		/// identity. Check it before binding the parsed hash to @a ident
+		/// and applying reachability and admission policy.
 		static std::shared_ptr<RouterInfo> ReadFromArtifact (const std::string & ident);
-		/// Restore a missing buffer. Delegated reads use this peer's
-		/// hash and must match its published time. The raw pointer
-		/// remains borrowed only until the next buffer replacement.
+		/// Restore only a verified snapshot for the same peer and signed
+		/// publication time. Direct reads use @a fullPath. Worker reads
+		/// use the identity hash. Use GetSharedBuffer() to retain the
+		/// bytes across a replacement or release of the borrowed pointer.
 		const uint8_t * LoadBuffer (const std::string & fullPath);
 		size_t GetBufferLen () const
 		{
@@ -492,11 +492,12 @@ namespace data
 		/*
 		 * Persist a cached descriptor through the artifact writer. The
 		 * artifact name is the canonical base64 identity hash, so the cache
-		 * file stays netDb/routerInfo-&lt;b64&gt;.dat with identical bytes. The
+		 * file stays netDb/r&lt;first&gt;/routerInfo-&lt;b64&gt;.dat with identical bytes. The
 		 * name is bound to the descriptor: a buffer whose identity prefix
 		 * does not hash to @a identBase64 is refused, because the loader
-		 * would otherwise reject the file as foreign. A failed write keeps
-		 * the previous file intact and returns false.
+		 * would otherwise reject the file as foreign. False means publication
+		 * was unconfirmed. A worker can lose its receipt after replacement.
+		 * Only the current owner may schedule another write.
 		 */
 		static bool SaveToArtifact (const std::string & identBase64, std::shared_ptr<Buffer> buf);
 
@@ -585,16 +586,19 @@ namespace data
 		uint8_t * GetBufferPointer (size_t offset = 0)
 		{
 			std::lock_guard<std::mutex> l (m_BufferMutex);
-			return m_Buffer ? m_Buffer->data () + offset : nullptr;
+			return m_Buffer && offset < m_Buffer->size () ? m_Buffer->data () + offset : nullptr;
 		};
 		void UpdateBuffer (const uint8_t * buf, size_t len);
 		/// Publish an already signed snapshot in one swap. Readers
 		/// retaining the old buffer never observe a partial update.
-		void InstallSignedBuffer (std::shared_ptr<Buffer> candidate)
+		/// Publish the dirty flag under the same lock as the buffer so
+		/// TakeUpdatedBuffer cannot retire the new version between them.
+		void InstallSignedBuffer (std::shared_ptr<Buffer> candidate, bool markUpdated = false)
 		{
 			std::lock_guard lock (m_BufferMutex);
 			m_IsBufferScheduledToDelete.store (false);
 			m_Buffer.swap (candidate);
+			if (markUpdated) m_IsUpdated.store (true);
 		}
 		void SetLocalFamilyID (FamilyID id) { m_FamilyID.store (id); }
 		void SetBufferLen (size_t len)

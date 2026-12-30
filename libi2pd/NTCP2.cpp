@@ -29,6 +29,7 @@
 #include "Log.h"
 #include "I2PEndian.h"
 #include "Crypto.h"
+#include "SecureBytes.h"
 #include "Random.h"
 #if OPENSSL_SIPHASH
 #include <openssl/core_names.h>
@@ -63,9 +64,11 @@ namespace transport
 		// RFC 7748: an all-zero X25519 output means the peer supplied a
 		// low-order point and the result must not be used. OpenSSL reports
 		// some of these as errors; check the output as well.
-		bool AgreeAndValidate (i2p::crypto::X25519Keys & keys, const uint8_t * pub, uint8_t * shared)
+		bool AgreeAndValidate (const i2p::crypto::X25519Keys & keys, const uint8_t * pub, uint8_t * shared)
 		{
-			return keys.Agree (pub, shared) && !IsAllZero (shared, 32);
+			// This helper also receives the router's static pair. Never
+			// store a peer selection in a context shared by handshakes.
+			return keys.AgreeWithFreshContext (pub, shared) && !IsAllZero (shared, 32);
 		}
 
 		// Owns one outgoing I2NP frame's messages until its write completes.
@@ -205,7 +208,7 @@ namespace transport
 	}
 
 	bool NTCP2Establisher::KeyDerivationFunction1 (
-		const uint8_t * pub, i2p::crypto::X25519Keys & priv, const uint8_t * rs, const uint8_t * epub)
+		const uint8_t * pub, const i2p::crypto::X25519Keys & priv, const uint8_t * rs, const uint8_t * epub)
 	{
 #if OPENSSL_PQ
 		if (m_CryptoType == i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
@@ -223,34 +226,31 @@ namespace transport
 		// h = SHA256(h || epub)
 		MixHash (epub, 32);
 		// x25519 between pub and priv
-		uint8_t inputKeyMaterial[32];
-		if (!AgreeAndValidate (priv, pub, inputKeyMaterial)) return false;
-		const bool mixed = MixKey (inputKeyMaterial);
-		OPENSSL_cleanse (inputKeyMaterial, sizeof (inputKeyMaterial));
-		return mixed;
+		uint8_t inputKeyMaterial[32] {};
+		const i2p::ScopedByteCleanse secret (inputKeyMaterial);
+		return AgreeAndValidate (priv, pub, inputKeyMaterial) && MixKey (inputKeyMaterial);
 	}
 
 	bool NTCP2Establisher::KDF1Alice ()
 	{
-		return KeyDerivationFunction1 (m_RemoteStaticKey, *m_EphemeralKeys, m_RemoteStaticKey, GetPub ());
+		return m_EphemeralKeys && KeyDerivationFunction1 (m_RemoteStaticKey, *m_EphemeralKeys, m_RemoteStaticKey, GetPub ());
 	}
 
 	bool NTCP2Establisher::KDF1Bob ()
 	{
-		return KeyDerivationFunction1 (GetRemotePub (), i2p::context.GetNTCP2StaticKeys (),
-			i2p::context.GetNTCP2StaticPublicKey (), GetRemotePub ());
+		const auto & staticKeys = i2p::context.GetNTCP2StaticKeys ();
+		return KeyDerivationFunction1 (GetRemotePub (), staticKeys, staticKeys.GetPublicKey (), GetRemotePub ());
 	}
 
 	bool NTCP2Establisher::KeyDerivationFunction2 (const uint8_t * epub)
 	{
 		MixHash (epub, 32);
 
-		// x25519 between remote pub and ephemaral priv
-		uint8_t inputKeyMaterial[32];
-		if (!AgreeAndValidate (*m_EphemeralKeys, GetRemotePub (), inputKeyMaterial)) return false;
-		const bool mixed = MixKey (inputKeyMaterial);
-		OPENSSL_cleanse (inputKeyMaterial, sizeof (inputKeyMaterial));
-		return mixed;
+		// Use the remote public key and our ephemeral private key.
+		uint8_t inputKeyMaterial[32] {};
+		const i2p::ScopedByteCleanse secret (inputKeyMaterial);
+		return m_EphemeralKeys && AgreeAndValidate (*m_EphemeralKeys, GetRemotePub (), inputKeyMaterial)
+			&& MixKey (inputKeyMaterial);
 	}
 
 	bool NTCP2Establisher::KDF2Alice ()
@@ -260,25 +260,23 @@ namespace transport
 
 	bool NTCP2Establisher::KDF2Bob ()
 	{
-		return KeyDerivationFunction2 (GetPub ());
+		return m_EphemeralKeys && KeyDerivationFunction2 (GetPub ());
 	}
 
 	bool NTCP2Establisher::KDF3Alice ()
 	{
-		uint8_t inputKeyMaterial[32];
-		if (!AgreeAndValidate (i2p::context.GetNTCP2StaticKeys (), GetRemotePub (), inputKeyMaterial)) return false;
-		const bool mixed = MixKey (inputKeyMaterial);
-		OPENSSL_cleanse (inputKeyMaterial, sizeof (inputKeyMaterial));
-		return mixed;
+		uint8_t inputKeyMaterial[32] {};
+		const i2p::ScopedByteCleanse secret (inputKeyMaterial);
+		return AgreeAndValidate (i2p::context.GetNTCP2StaticKeys (), GetRemotePub (), inputKeyMaterial)
+			&& MixKey (inputKeyMaterial);
 	}
 
 	bool NTCP2Establisher::KDF3Bob ()
 	{
-		uint8_t inputKeyMaterial[32];
-		if (!AgreeAndValidate (*m_EphemeralKeys, m_RemoteStaticKey, inputKeyMaterial)) return false;
-		const bool mixed = MixKey (inputKeyMaterial);
-		OPENSSL_cleanse (inputKeyMaterial, sizeof (inputKeyMaterial));
-		return mixed;
+		uint8_t inputKeyMaterial[32] {};
+		const i2p::ScopedByteCleanse secret (inputKeyMaterial);
+		return m_EphemeralKeys && AgreeAndValidate (*m_EphemeralKeys, m_RemoteStaticKey, inputKeyMaterial)
+			&& MixKey (inputKeyMaterial);
 	}
 
 	void NTCP2Establisher::CreateEphemeralKey ()
@@ -470,17 +468,17 @@ namespace transport
 			if (!m_PQKeys) return false;
 			size_t cipherTextLen = i2p::crypto::GetMLKEMCipherTextLen (m_CryptoType);
 			std::vector<uint8_t> kemCiphertext (cipherTextLen);
-			uint8_t sharedSecret[32];
-			if (!m_PQKeys || !m_PQKeys->Encaps (kemCiphertext.data (), sharedSecret)) return false;
+			uint8_t sharedSecret[32] {};
+			const i2p::ScopedByteCleanse secret (sharedSecret);
+			if (!m_PQKeys->Encaps (kemCiphertext.data (), sharedSecret)) return false;
 			if (!Encrypt (kemCiphertext.data (), m_Buffer + offset, cipherTextLen))
 			{
 				LogPrint (eLogWarning, "NTCP2: SessionCreated ML-KEM ciphertext section AEAD encryption failed");
 				return false;
 			}
 			MixHash (m_Buffer + offset, cipherTextLen + 16); // encrypt ML-KEM frame
-			const bool mixed = MixKey (sharedSecret);
-			OPENSSL_cleanse (sharedSecret, sizeof (sharedSecret));
-			if (!mixed) return false;
+			if (!MixKey (sharedSecret)) return false;
+			secret.Clear ();
 			offset += cipherTextLen + 16;
 			maxPaddingLength = offset + 32; // 32 bytes following options block size
 			// adjust max msg size because we might send smaller message that we
@@ -529,7 +527,8 @@ namespace transport
 	bool NTCP2Establisher::CreateSessionConfirmedMessagePart1 ()
 	{
 		// part1 48 bytes, n = 1
-		if (!Encrypt (i2p::context.GetNTCP2StaticPublicKey (), m_SessionConfirmedBuffer.get (), 32))
+		const auto & staticKeys = i2p::context.GetNTCP2StaticKeys ();
+		if (!Encrypt (staticKeys.GetPublicKey (), m_SessionConfirmedBuffer.get (), 32))
 		{
 			LogPrint (eLogWarning, "NTCP2: SessionConfirmed failed to encrypt part1");
 			return false;
@@ -730,11 +729,10 @@ namespace transport
 			MixHash (m_Buffer + offset, cipherTextLen + 16);
 			offset += cipherTextLen + 16;
 			// decaps
-			uint8_t sharedSecret[32];
+			uint8_t sharedSecret[32] {};
+			const i2p::ScopedByteCleanse secret (sharedSecret);
 			if (!m_PQKeys || !m_PQKeys->Decaps (kemCiphertext.data (), sharedSecret)) return false;
-			const bool mixed = MixKey (sharedSecret);
-			OPENSSL_cleanse (sharedSecret, sizeof (sharedSecret));
-			if (!mixed) return false;
+			if (!MixKey (sharedSecret)) return false;
 		}
 #endif
 		// decrypt options and verify MAC
@@ -1039,8 +1037,10 @@ namespace transport
 	bool NTCP2Session::KeyDerivationFunctionDataPhase (const std::shared_ptr<NTCP2Establisher> & establisher)
 	{
 		if (!establisher) return false;
-		uint8_t k[64], sip[64];
-		uint8_t master[32];
+		uint8_t k[64] {}, sip[64] {}, master[32] {};
+		const i2p::ScopedByteCleanse clearKey (k);
+		const i2p::ScopedByteCleanse clearSip (sip);
+		const i2p::ScopedByteCleanse clearMaster (master);
 		uint8_t h[39];
 		memcpy (h, establisher->GetH (), 32);
 		memcpy (h + 32, "siphash", 7);
@@ -1056,9 +1056,6 @@ namespace transport
 			memcpy (m_Sipkeysab, sip, 32);
 			memcpy (m_Sipkeysba, sip + 32, 32);
 		}
-		OPENSSL_cleanse (master, sizeof (master));
-		OPENSSL_cleanse (k, sizeof (k));
-		OPENSSL_cleanse (sip, sizeof (sip));
 		return derived;
 	}
 
@@ -2454,10 +2451,11 @@ namespace transport
 				{
 					memcpy (nextMsg->GetNTCP2Header (), data.data (), size);
 					nextMsg->FromNTCP2 ();
-					if (IsEstablished ()
-						&& (nextMsg->GetTypeID () == eI2NPDatabaseLookup
-							|| nextMsg->GetTypeID () == eI2NPDatabaseStore))
+					if (IsEstablished () && !RetiredByBan () && NeedsNetDbPeer (nextMsg->GetTypeID ()))
+					{
 						nextMsg->immediateTransport = weak_from_this ();
+						nextMsg->directPeer = GetRemoteIdentity ();
+					}
 					if (IsEstablished ()
 						&& (nextMsg->GetTypeID () == eI2NPShortTunnelBuild
 							|| nextMsg->GetTypeID () == eI2NPVariableTunnelBuild))
@@ -2820,7 +2818,13 @@ namespace transport
 
 	void NTCP2Session::MoveSendQueue (std::shared_ptr<NTCP2Session> other)
 	{
-		if (!other || m_SendQueue.empty ()) return;
+		if (!other || other.get () == this) return;
+		// Collect producer arrivals before handing off to the new
+		// session. Never call Drop or submit under the queue lock.
+		{
+			std::lock_guard lock (m_IntermediateQueueMutex);
+			m_SendQueue.splice (m_SendQueue.end (), m_IntermediateQueue);
+		}
 		std::list<std::shared_ptr<I2NPMessage>> msgs;
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 		for (auto it : m_SendQueue)
@@ -2829,6 +2833,7 @@ namespace transport
 			else
 				it->Drop ();
 		m_SendQueue.clear ();
+		SetSendQueueSize (0);
 		if (!msgs.empty ()) other->SendI2NPMessages (msgs);
 	}
 
@@ -2989,17 +2994,19 @@ namespace transport
 
 	void NTCP2Session::SendI2NPMessages (std::list<std::shared_ptr<I2NPMessage>> & msgs)
 	{
-		if (m_IsTerminated || msgs.empty ())
-		{
-			msgs.clear ();
-			return;
-		}
+		if (msgs.empty ()) return;
 		bool empty = false;
 		{
 			std::lock_guard<std::mutex> l (m_IntermediateQueueMutex);
-			empty = m_IntermediateQueue.empty ();
-			m_IntermediateQueue.splice (m_IntermediateQueue.end (), msgs);
+			// Terminate drains this queue under the same lock. Never
+			// admit a batch behind that final drain.
+			if (!IsTerminated ())
+			{
+				empty = m_IntermediateQueue.empty ();
+				m_IntermediateQueue.splice (m_IntermediateQueue.end (), msgs);
+			}
 		}
+		msgs.clear (); // release any refused batch outside the lock
 		if (empty)
 			boost::asio::post (
 				m_Server.GetService (), std::bind (&NTCP2Session::PostI2NPMessages, shared_from_this ()));
@@ -3219,6 +3226,7 @@ namespace transport
 			if (i2p::config::GetOption ("ntcp2.maxsessions", limit)) SetSessionLimit (limit);
 			m_IdleSeconds.store (NTCP2_IDLE_MAX_BASE, std::memory_order_relaxed);
 			m_PreviousPressure = 0;
+			++m_RunGeneration;
 			StartIOService ();
 			if (m_Stream)
 			{
@@ -3262,9 +3270,7 @@ namespace transport
 						}
 
 						LogPrint (eLogInfo, "NTCP2: Start listening v4 TCP port ", address->port);
-						auto conn = std::make_shared<NTCP2Session> (*this);
-						m_NTCP2Acceptor->async_accept (conn->GetSocket (),
-							std::bind (&NTCP2Server::HandleAccept, this, conn, std::placeholders::_1));
+						ScheduleAccept (false);
 					}
 					else if (address->IsV6 () && (context.SupportsV6 () || context.SupportsMesh ()))
 					{
@@ -3298,9 +3304,7 @@ namespace transport
 							m_NTCP2V6Acceptor->listen ();
 
 							LogPrint (eLogInfo, "NTCP2: Start listening v6 TCP port ", address->port);
-							auto conn = std::make_shared<NTCP2Session> (*this);
-							m_NTCP2V6Acceptor->async_accept (conn->GetSocket (),
-								std::bind (&NTCP2Server::HandleAcceptV6, this, conn, std::placeholders::_1));
+							ScheduleAccept (true);
 						}
 						catch (std::exception & ex)
 						{
@@ -3321,6 +3325,7 @@ namespace transport
 	void NTCP2Server::Stop ()
 	{
 		m_IsReady = false;
+		++m_RunGeneration;
 		m_EstablisherService.Stop ();
 		if (IsRunning ())
 		{
@@ -3330,41 +3335,40 @@ namespace transport
 			// teardown on the service thread and wait before stopping it.
 			try
 			{
-				boost::asio::post (GetService (),
-					boost::asio::use_future (
-						[this] ()
-						{
-							m_TerminationTimer.cancel ();
-							auto ntcpSessions = m_NTCP2Sessions;
-							auto pendingSessions = m_PendingIncomingSessions;
-							for (auto & it : ntcpSessions) it.second->Terminate ();
-							for (auto & it : pendingSessions) it.second->Terminate ();
-							m_NTCP2Sessions.clear ();
-							m_Occupied.store (0, std::memory_order_relaxed);
-							m_PendingIncomingSessions.clear ();
-						}))
-					.get ();
+				boost::asio::post (GetService (), boost::asio::use_future ([this] () { RetireSessions (); })).get ();
 			}
 			catch (const std::exception & ex)
 			{
 				LogPrint (eLogError, "NTCP2: shutdown task failed: ", ex.what ());
 			}
 		}
-		else
-		{
-			m_NTCP2Sessions.clear ();
-			m_Occupied.store (0, std::memory_order_relaxed);
-			m_PendingIncomingSessions.clear ();
-		}
+		StopIOService ();
+		// Cover partial startup and any late work before the join.
+		RetireSessions ();
 		{
 			std::lock_guard<std::mutex> l (m_HandshakeReplayMutex);
 			m_HandshakeReplayCache.clear ();
 			m_HandshakeReplayCacheOutgoing.clear ();
 		}
-		StopIOService ();
 		m_StreamRun.reset ();
 		m_StreamAttempts.clear ();
 		if (m_Stream) m_Stream->Stop ();
+	}
+
+	void NTCP2Server::RetireSessions ()
+	{
+		m_TerminationTimer.cancel ();
+		m_NTCP2Acceptor.reset ();
+		m_NTCP2V6Acceptor.reset ();
+		// Terminate can remove its own entry. Detach both indexes and
+		// publish the empty registry before invoking drop callbacks.
+		decltype (m_NTCP2Sessions) sessions;
+		decltype (m_PendingIncomingSessions) pending;
+		sessions.swap (m_NTCP2Sessions);
+		pending.swap (m_PendingIncomingSessions);
+		m_Occupied.store (0, std::memory_order_relaxed);
+		for (auto & entry : sessions) entry.second->Terminate ();
+		for (auto & entry : pending) entry.second->Terminate ();
 	}
 
 	bool NTCP2Server::IsHandshakeReplay (const uint8_t * encrypted, std::unordered_map<uint64_t, uint64_t> & cache)
@@ -3501,6 +3505,23 @@ namespace transport
 		return nullptr;
 	}
 
+	std::shared_ptr<boost::asio::steady_timer> NTCP2Server::ScheduleConnectDeadline (
+		const std::shared_ptr<NTCP2Session> & conn)
+	{
+		// Direct, isolated and proxy connections have their own deadline.
+		// ClientLogin advances the generation as it arms the handshake
+		// deadline, invalidating a successful dial expiry already queued.
+		auto timer = std::make_shared<boost::asio::steady_timer> (GetService ());
+		const auto generation = conn->m_EstablishGeneration.fetch_add (1, std::memory_order_relaxed) + 1;
+		conn->SetTerminationTimeout (NTCP2_CONNECT_TIMEOUT);
+		timer->expires_after (std::chrono::seconds (NTCP2_CONNECT_TIMEOUT));
+		timer->async_wait ([weak = conn->weak_from_this (), generation] (const boost::system::error_code & ec)
+			{
+				if (auto self = weak.lock ()) self->HandleEstablishDeadline (ec, generation);
+			});
+		return timer;
+	}
+
 	void NTCP2Server::Connect (std::shared_ptr<NTCP2Session> conn)
 	{
 		if (!conn || conn->GetRemoteEndpoint ().address ().is_unspecified ())
@@ -3511,24 +3532,12 @@ namespace transport
 		LogPrint (eLogDebug, "NTCP2: Connecting to ", conn->GetRemoteEndpoint (), " (",
 			i2p::data::GetIdentHashAbbreviation (conn->GetRemoteIdentity ()->GetIdentHash ()), ")");
 		boost::asio::post (GetService (),
-			[this, conn] ()
+			[this, conn, generation = m_RunGeneration.load ()] ()
 			{
-				if (!m_IsReady) return;
+				if (!m_IsReady || generation != m_RunGeneration.load ()) return;
 				if (AddNTCP2Session (conn))
 				{
-					auto timer = std::make_shared<boost::asio::steady_timer> (GetService ());
-					auto timeout = NTCP2_CONNECT_TIMEOUT; // Java NTCPTransport.ESTABLISH_TIMEOUT
-					conn->SetTerminationTimeout (timeout);
-					timer->expires_after (std::chrono::seconds (timeout));
-					timer->async_wait (
-						[conn, timeout] (const boost::system::error_code & ecode)
-						{
-							if (ecode != boost::asio::error::operation_aborted)
-							{
-								LogPrint (eLogInfo, "NTCP2: Not connected in ", timeout, " seconds");
-								conn->Terminate ();
-							}
-						});
+					auto timer = ScheduleConnectDeadline (conn);
 					if (m_Stream)
 					{
 						ConnectStream (conn, timer);
@@ -3569,6 +3578,7 @@ namespace transport
 		std::shared_ptr<boost::asio::steady_timer> timer)
 	{
 		timer->cancel ();
+		if (conn->IsTerminated ()) return;
 		if (ecode)
 		{
 			LogPrint (eLogInfo, "NTCP2: Connect error ", ecode.message ());
@@ -3580,6 +3590,24 @@ namespace transport
 				i2p::data::GetIdentHashAbbreviation (conn->GetRemoteIdentity ()->GetIdentHash ()), ")");
 			conn->ClientLogin ();
 		}
+	}
+
+	void NTCP2Server::ScheduleAccept (bool v6, std::shared_ptr<NTCP2Session> conn)
+	{
+		const auto & acceptor = v6 ? m_NTCP2V6Acceptor : m_NTCP2Acceptor;
+		if (!acceptor || !acceptor->is_open ()) return;
+		if (conn)
+			conn->Close ();
+		else
+			conn = std::make_shared<NTCP2Session> (*this);
+		acceptor->async_accept (conn->GetSocket (),
+			BindServerWait ([this, conn, v6] (const boost::system::error_code & ec)
+				{
+					if (v6)
+						HandleAcceptV6 (conn, ec);
+					else
+						HandleAccept (conn, ec);
+				}));
 	}
 
 	void NTCP2Server::HandleAccept (std::shared_ptr<NTCP2Session> conn, const boost::system::error_code & error)
@@ -3624,14 +3652,7 @@ namespace transport
 		}
 
 		if (!m_Stream && error != boost::asio::error::operation_aborted)
-		{
-			if (!conn) // connection is used, create new one
-				conn = std::make_shared<NTCP2Session> (*this);
-			else // reuse failed
-				conn->Close ();
-			m_NTCP2Acceptor->async_accept (
-				conn->GetSocket (), std::bind (&NTCP2Server::HandleAccept, this, conn, std::placeholders::_1));
-		}
+			ScheduleAccept (false, std::move (conn));
 	}
 
 	void NTCP2Server::HandleAcceptV6 (std::shared_ptr<NTCP2Session> conn, const boost::system::error_code & error)
@@ -3679,21 +3700,15 @@ namespace transport
 		}
 
 		if (!m_Stream && error != boost::asio::error::operation_aborted)
-		{
-			if (!conn) // connection is used, create new one
-				conn = std::make_shared<NTCP2Session> (*this);
-			else // reuse failed
-				conn->Close ();
-			m_NTCP2V6Acceptor->async_accept (
-				conn->GetSocket (), std::bind (&NTCP2Server::HandleAcceptV6, this, conn, std::placeholders::_1));
-		}
+			ScheduleAccept (true, std::move (conn));
 	}
 
 	void NTCP2Server::ScheduleTermination ()
 	{
 		m_TerminationTimer.expires_after (std::chrono::seconds (
 			NTCP2_TERMINATION_CHECK_TIMEOUT + m_Rng () % NTCP2_TERMINATION_CHECK_TIMEOUT_VARIANCE));
-		m_TerminationTimer.async_wait (std::bind (&NTCP2Server::HandleTerminationTimer, this, std::placeholders::_1));
+		m_TerminationTimer.async_wait (
+			BindServerWait ([this] (const boost::system::error_code & ec) { HandleTerminationTimer (ec); }));
 	}
 
 	int NTCP2Server::AdjustIdleSeconds () noexcept
@@ -3766,16 +3781,12 @@ namespace transport
 			if (m_NTCP2Acceptor && i2p::context.GetError () == eRouterErrorNoDescriptors)
 			{
 				i2p::context.SetError (eRouterErrorNone);
-				auto conn = std::make_shared<NTCP2Session> (*this);
-				m_NTCP2Acceptor->async_accept (
-					conn->GetSocket (), std::bind (&NTCP2Server::HandleAccept, this, conn, std::placeholders::_1));
+				ScheduleAccept (false);
 			}
 			if (m_NTCP2V6Acceptor && i2p::context.GetErrorV6 () == eRouterErrorNoDescriptors)
 			{
 				i2p::context.SetErrorV6 (eRouterErrorNone);
-				auto conn = std::make_shared<NTCP2Session> (*this);
-				m_NTCP2V6Acceptor->async_accept (
-					conn->GetSocket (), std::bind (&NTCP2Server::HandleAcceptV6, this, conn, std::placeholders::_1));
+				ScheduleAccept (true);
 			}
 		}
 	}
@@ -3789,23 +3800,12 @@ namespace transport
 			return;
 		}
 		boost::asio::post (GetService (),
-			[this, conn] ()
+			[this, conn, generation = m_RunGeneration.load ()] ()
 			{
+				if (!m_IsReady || generation != m_RunGeneration.load ()) return;
 				if (this->AddNTCP2Session (conn))
 				{
-					auto timer = std::make_shared<boost::asio::steady_timer> (GetService ());
-					auto timeout = NTCP2_CONNECT_TIMEOUT; // Java NTCPTransport.ESTABLISH_TIMEOUT
-					conn->SetTerminationTimeout (timeout);
-					timer->expires_after (std::chrono::seconds (timeout));
-					timer->async_wait (
-						[conn, timeout] (const boost::system::error_code & ecode)
-						{
-							if (ecode != boost::asio::error::operation_aborted)
-							{
-								LogPrint (eLogInfo, "NTCP2: Not connected in ", timeout, " seconds");
-								conn->Terminate ();
-							}
-						});
+					auto timer = ScheduleConnectDeadline (conn);
 					conn->GetSocket ().async_connect (*m_ProxyEndpoint,
 						std::bind (&NTCP2Server::HandleProxyConnect, this, std::placeholders::_1, conn, timer));
 				}

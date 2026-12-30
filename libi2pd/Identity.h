@@ -297,6 +297,11 @@ namespace data
 		static bool GenerateSigningKeyPair (SigningKeyType type, uint8_t * priv, uint8_t * pub);
 		static bool GenerateCryptoKeyPair (
 			CryptoKeyType type, uint8_t * priv, uint8_t * pub); // priv and pub are 256 bytes long
+		/// Borrow two disjoint outputs of the selected type's length
+		/// or 256 bytes. Zero unused padding on success and clear
+		/// only the supplied spans on failure.
+		[[nodiscard]] static bool GenerateCryptoKeyPairInto (
+			CryptoKeyType type, std::span<uint8_t> privateField, std::span<uint8_t> publicField);
 		static i2p::crypto::Signer * CreateSigner (SigningKeyType keyType, const uint8_t * priv);
 
 		// offline keys
@@ -389,7 +394,9 @@ namespace data
 			CryptoKeyType preferredCrypto = CRYPTO_KEY_TYPE_ELGAMAL) const = 0;
 		virtual std::shared_ptr<const IdentityEx> GetIdentity () const = 0;
 
-		const IdentHash & GetIdentHash () const { return GetIdentity ()->GetIdentHash (); };
+		/// The identity can be replaced as soon as its shared snapshot
+		/// expires. A caller retaining the hash needs its own 32 bytes.
+		IdentHash GetIdentHash () const { return GetIdentity ()->GetIdentHash (); }
 		virtual bool SupportsEncryptionType (CryptoKeyType keyType) const
 		{
 			const auto local = GetIdentity ()->GetCryptoKeyType ();

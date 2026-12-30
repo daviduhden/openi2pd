@@ -178,9 +178,12 @@ namespace data
 	public:
 		RouterProfile ();
 
+		/// Write a snapshot through the selected backend. A failed
+		/// read or parse keeps this profile in memory only. A failed
+		/// save can leave the outcome of publication uncertain.
 		bool Save (const IdentHash & identHash);
-		// Load before publication; do not replace state while callers mutate
-		// it.
+		/// Load before publication. Only a complete profile or
+		/// confirmed absence authorizes subsequent persistence.
 		void Load (const IdentHash & identHash);
 
 		bool IsBad ();
@@ -258,6 +261,7 @@ namespace data
 		mutable std::mutex m_IoMutex;
 		TunnelPerformance m_Performance;
 		bool m_IsUpdated;
+		bool m_PersistenceBlocked = false;
 		uint64_t m_LastDeclineTime, m_LastUnreachableTime, m_LastUpdateTime, m_LastAccessTime,
 			m_LastPersistTime; // in seconds
 		// Epoch milliseconds. Initialized once at construction and only

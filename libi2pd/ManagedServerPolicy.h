@@ -8,14 +8,13 @@
 #define I2PD_MANAGED_SERVER_POLICY_H
 
 #include <array>
-#include <charconv>
+#include "Decimal.h"
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
 namespace i2p::client
@@ -61,18 +60,12 @@ struct ManagedServerPolicy
 		const auto kind = fields[4];
 		const bool http = kind == "http" || kind == "httpbidirserver";
 		if ((!http && kind != "server" && kind != "irc") || fields[7] != "-" || fields[8] != "1") return { };
-		auto number = [] (std::string_view field, auto & out)
-		{
-			if (field.size () > 1 && field.front () == '0') return false;
-			const auto end = field.data () + field.size ();
-			const auto [ptr, error] = std::from_chars (field.data (), end, out);
-			return error == std::errc { } && ptr == end;
-		};
+		using i2p::util::ReadCanonicalDecimal;
 		ManagedServerPolicy policy;
-		if (!number (fields[17], policy.total) || !number (fields[18], policy.perOrigin)
-			|| !number (fields[19], policy.window) || !policy.window || policy.window > 86400
-			|| !number (fields[20], policy.originBan) || policy.originBan > 86400
-			|| !number (fields[21], policy.totalBan) || policy.totalBan > 86400)
+		if (!ReadCanonicalDecimal (fields[17], policy.total) || !ReadCanonicalDecimal (fields[18], policy.perOrigin)
+			|| !ReadCanonicalDecimal (fields[19], policy.window) || !policy.window || policy.window > 86400
+			|| !ReadCanonicalDecimal (fields[20], policy.originBan) || policy.originBan > 86400
+			|| !ReadCanonicalDecimal (fields[21], policy.totalBan) || policy.totalBan > 86400)
 			return { };
 		if (!http && policy != ManagedServerPolicy { }) return { };
 		if (text == "-") return policy;

@@ -23,6 +23,7 @@
 #include <mutex>
 #include <memory>
 #include <limits>
+#include <utility>
 #include <openssl/crypto.h>
 #include "TunnelBase.h"
 #include <openssl/ssl.h>
@@ -40,6 +41,7 @@
 #include "Ed25519.h"
 #include "I2PEndian.h"
 #include "Log.h"
+#include "Modern.h"
 
 namespace i2p
 {
@@ -350,19 +352,13 @@ namespace crypto
 		}
 	} // namespace
 
-	X25519Keys::X25519Keys ()
-	{
-		m_Ctx = EVP_PKEY_CTX_new_id (NID_X25519, NULL);
-		m_Pkey = nullptr;
-		memset (m_PublicKey, 0, sizeof (m_PublicKey));
-	}
+	X25519Keys::X25519Keys () = default;
 
 	/*
 	 * @brief Construct the key holder from raw private/public material.
 	 * @param priv 32-byte private scalar, or null for an empty holder.
-	 * @param pub optional 32-byte public key the caller believes belongs
-	 *            to
-	 *            @a priv; it is compared, never trusted.
+	 * @param pub Optional 32-byte public key to compare with the
+	 *            one derived from @a priv.
 	 *
 	 * The public key is always re-derived from the private key. A
 	 * caller-supplied public key is only used for a constant-time
@@ -376,44 +372,12 @@ namespace crypto
 	 */
 	X25519Keys::X25519Keys (const uint8_t * priv, const uint8_t * pub)
 	{
-		memset (m_PublicKey, 0, sizeof (m_PublicKey));
-		// Fail closed before touching the provider: the public key derived
-		// from an all-zero scalar is not key material.
-		if (priv && IsEmptyX25519Scalar (priv))
-		{
-			LogPrint (eLogError, "X25519: empty private key");
-			m_Ctx = nullptr;
-			m_Pkey = nullptr;
-			return;
-		}
-		m_Pkey = priv ? EVP_PKEY_new_raw_private_key (EVP_PKEY_X25519, NULL, priv, 32) : nullptr;
-		m_Ctx = m_Pkey ? EVP_PKEY_CTX_new (m_Pkey, NULL) : nullptr;
-		if (!m_Pkey || !m_Ctx)
+		SetPrivateKey (priv);
+		if (m_Pkey && pub && CRYPTO_memcmp (m_PublicKey, pub, sizeof (m_PublicKey)) != 0)
 		{
 			Reset ();
-			return;
-		}
-		// Always derive the public key from the private key. A
-		// caller-supplied public key is not authority for anything: copying
-		// it unchecked used to publish a key that does not belong to the
-		// private scalar.
-		uint8_t derived[32] = { };
-		size_t len = 32;
-		if (EVP_PKEY_get_raw_public_key (m_Pkey, derived, &len) != 1 || len != 32)
-		{
-			OPENSSL_cleanse (derived, sizeof (derived));
-			Reset ();
-			return;
-		}
-		if (pub && CRYPTO_memcmp (derived, pub, sizeof (derived)) != 0)
-		{
 			LogPrint (eLogError, "X25519: public key does not match the private key");
-			OPENSSL_cleanse (derived, sizeof (derived));
-			Reset ();
-			return;
 		}
-		memcpy (m_PublicKey, derived, sizeof (m_PublicKey));
-		OPENSSL_cleanse (derived, sizeof (derived));
 	}
 
 	X25519Keys::X25519Keys (X25519Keys && other) noexcept
@@ -463,47 +427,37 @@ namespace crypto
 			m_Pkey = nullptr;
 		}
 		memset (m_PublicKey, 0, sizeof (m_PublicKey));
+		m_IsElligatorIneligible = false;
+	}
+
+	// Both import and generation require a usable local key and a
+	// public encoding that Agree() will accept from the other peer.
+	bool X25519Keys::BindAgreementKey ()
+	{
+		static constexpr uint8_t zero[32] { };
+		size_t len = sizeof (m_PublicKey);
+		m_Ctx = m_Pkey ? EVP_PKEY_CTX_new (m_Pkey, nullptr) : nullptr;
+		return m_Ctx && EVP_PKEY_get_raw_public_key (m_Pkey, m_PublicKey, &len) == 1 && len == sizeof (m_PublicKey)
+			&& !(m_PublicKey[31] & 0x80) && CRYPTO_memcmp (m_PublicKey, zero, sizeof (zero)) != 0;
 	}
 
 	bool X25519Keys::GenerateKeys ()
 	{
-		// The pool reuses X25519Keys objects. A key that was ineligible for
-		// Elligator2 must become eligible again once its key material is
-		// replaced, otherwise the flag outlives the key it described.
-		m_IsElligatorIneligible = false;
-		if (m_Pkey)
+		// A pooled holder can still own the previous agreement
+		// context, which retains its local and peer keys. Release
+		// it before acquiring a fresh generation context.
+		Reset ();
+		using Context = std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)>;
+#ifndef LIBRESSL_VERSION_NUMBER
+		Context generator (EVP_PKEY_CTX_new_from_name (nullptr, "X25519", nullptr), &EVP_PKEY_CTX_free);
+#else
+		Context generator (EVP_PKEY_CTX_new_id (EVP_PKEY_X25519, nullptr), &EVP_PKEY_CTX_free);
+#endif
+		if (!generator || EVP_PKEY_keygen_init (generator.get ()) != 1
+			|| EVP_PKEY_keygen (generator.get (), &m_Pkey) != 1 || !BindAgreementKey ())
 		{
-			EVP_PKEY_free (m_Pkey);
-			m_Pkey = nullptr;
-		}
-		if (!m_Ctx) m_Ctx = EVP_PKEY_CTX_new_id (NID_X25519, NULL);
-		if (!m_Ctx || EVP_PKEY_keygen_init (m_Ctx) != 1 || EVP_PKEY_keygen (m_Ctx, &m_Pkey) != 1)
-		{
-			LogPrint (eLogError, "X25519: key generation failed");
-			memset (m_PublicKey, 0, sizeof (m_PublicKey));
-			if (m_Pkey)
-			{
-				EVP_PKEY_free (m_Pkey);
-				m_Pkey = nullptr;
-			}
-			return false;
-		}
-		EVP_PKEY_CTX_free (m_Ctx);
-		m_Ctx = EVP_PKEY_CTX_new (m_Pkey, NULL); // TODO: do we really need to re-create m_Ctx?
-		static constexpr uint8_t zero[32] { };
-		size_t len = sizeof (m_PublicKey);
-		if (!m_Ctx || EVP_PKEY_get_raw_public_key (m_Pkey, m_PublicKey, &len) != 1 || len != sizeof (m_PublicKey)
-			|| CRYPTO_memcmp (m_PublicKey, zero, sizeof (zero)) == 0)
-		{
-			LogPrint (eLogError, "X25519: failed to export generated public key");
-			memset (m_PublicKey, 0, sizeof (m_PublicKey));
-			EVP_PKEY_free (m_Pkey);
-			m_Pkey = nullptr;
-			if (m_Ctx)
-			{
-				EVP_PKEY_CTX_free (m_Ctx);
-				m_Ctx = nullptr;
-			}
+			Reset ();
+			LogPrint (eLogError, "X25519: key generation or public key export failed");
 			return false;
 		}
 		return true;
@@ -511,6 +465,7 @@ namespace crypto
 
 	/*
 	 * @brief Derive the shared secret with a peer's ephemeral/static key.
+	 * @param ctx Exclusive context bound to the local key.
 	 * @param pub 32-byte peer public key; the high bit must be clear
 	 *            because I2P never uses a compressed/tagged encoding here.
 	 * @param shared caller-owned 32-byte output, always cleared first.
@@ -523,7 +478,7 @@ namespace crypto
 	 * check is performed on the derived value, not on a public key table,
 	 * so it holds for any provider.
 	 */
-	bool X25519Keys::Agree (const uint8_t * pub, uint8_t * shared)
+	static bool AgreeX25519 (EVP_PKEY_CTX * ctx, const uint8_t * pub, uint8_t * shared)
 	{
 		// No output buffer means there is nothing to report.
 		if (!shared) return false;
@@ -531,13 +486,12 @@ namespace crypto
 		// peer-key validation below.
 		memset (shared, 0, 32);
 		// not x25519 key, no local key or invalid peer encoding
-		if (!pub || (pub[31] & 0x80) || !m_Ctx || !m_Pkey) return false;
-		if (EVP_PKEY_derive_init (m_Ctx) != 1) return false;
+		if (!pub || (pub[31] & 0x80) || !ctx) return false;
+		if (EVP_PKEY_derive_init (ctx) != 1) return false;
 		auto pkey = EVP_PKEY_new_raw_public_key (EVP_PKEY_X25519, NULL, pub, 32);
 		if (!pkey) return false;
 		size_t len = 32;
-		bool ok
-			= EVP_PKEY_derive_set_peer (m_Ctx, pkey) == 1 && EVP_PKEY_derive (m_Ctx, shared, &len) == 1 && len == 32;
+		bool ok = EVP_PKEY_derive_set_peer (ctx, pkey) == 1 && EVP_PKEY_derive (ctx, shared, &len) == 1 && len == 32;
 		EVP_PKEY_free (pkey);
 		if (ok)
 		{
@@ -548,8 +502,22 @@ namespace crypto
 			for (size_t i = 0; i < 32; ++i) acc |= shared[i];
 			ok = acc != 0;
 		}
-		if (!ok) memset (shared, 0, 32);
+		if (!ok) OPENSSL_cleanse (shared, 32);
 		return ok;
+	}
+
+	bool X25519Keys::Agree (const uint8_t * pub, uint8_t * shared)
+	{
+		return AgreeX25519 (m_Pkey ? m_Ctx : nullptr, pub, shared);
+	}
+
+	bool X25519Keys::AgreeWithFreshContext (const uint8_t * pub, uint8_t * shared) const
+	{
+		// Different requests can select different peers at the
+		// same time. Only the local key is shared.
+		std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> ctx (
+			m_Pkey && pub && shared ? EVP_PKEY_CTX_new (m_Pkey, nullptr) : nullptr, &EVP_PKEY_CTX_free);
+		return AgreeX25519 (ctx.get (), pub, shared);
 	}
 
 	bool X25519Keys::GetPrivateKey (uint8_t * priv) const
@@ -576,7 +544,6 @@ namespace crypto
 	 */
 	void X25519Keys::SetPrivateKey (const uint8_t * priv, bool calculatePublic)
 	{
-		m_IsElligatorIneligible = false;
 		Reset ();
 		if (!priv) return;
 		if (IsEmptyX25519Scalar (priv))
@@ -584,14 +551,9 @@ namespace crypto
 			LogPrint (eLogError, "X25519: empty private key");
 			return;
 		}
-		m_Pkey = EVP_PKEY_new_raw_private_key (EVP_PKEY_X25519, NULL, priv, 32);
-		m_Ctx = m_Pkey ? EVP_PKEY_CTX_new (m_Pkey, NULL) : nullptr;
 		(void)calculatePublic;
-		if (m_Pkey)
-		{
-			size_t len = 32;
-			if (!m_Ctx || EVP_PKEY_get_raw_public_key (m_Pkey, m_PublicKey, &len) != 1 || len != 32) Reset ();
-		}
+		m_Pkey = EVP_PKEY_new_raw_private_key (EVP_PKEY_X25519, nullptr, priv, 32);
+		if (!BindAgreementKey ()) Reset ();
 	}
 
 	// ElGamal
@@ -730,6 +692,28 @@ namespace crypto
 		return ok;
 	}
 
+	// Both callers own and clear the temporary exponent. On failure
+	// the provider may have left private material in it.
+	static bool ExportElGamalPublicKey (BIGNUM * exponent, uint8_t * pub)
+	{
+		BN_CTX * ctx = BN_CTX_new ();
+		const bool ok = ctx && BN_mod_exp (exponent, elgg, exponent, elgp, ctx) == 1 && bn2buf (exponent, pub, 256);
+		if (ctx) BN_CTX_free (ctx);
+		return ok;
+	}
+
+	bool MatchesElGamalKeyPair (std::span<const uint8_t, 256> priv, std::span<const uint8_t, 256> pub)
+	{
+		uint8_t derived[256] { };
+		BIGNUM * exponent = BN_bin2bn (priv.data (), 256, nullptr);
+		const bool ok = exponent && !BN_is_zero (exponent) && BN_cmp (exponent, elgp) < 0
+			&& ExportElGamalPublicKey (exponent, derived) && BN_cmp (exponent, BN_value_one ()) > 0
+			&& CRYPTO_memcmp (derived, pub.data (), sizeof (derived)) == 0;
+		if (exponent) BN_clear_free (exponent);
+		OPENSSL_cleanse (derived, sizeof (derived));
+		return ok;
+	}
+
 	/*
 	 * @brief Generate an ElGamal key pair (private exponent plus public
 	 *        y).
@@ -745,10 +729,11 @@ namespace crypto
 	 */
 	void GenerateElGamalKeyPair (uint8_t * priv, uint8_t * pub)
 	{
+		if (priv) OPENSSL_cleanse (priv, 256);
+		if (pub) memset (pub, 0, 256);
 		if (!priv || !pub) return;
 		// A failed RNG must never turn into an all-zero (or partially random)
 		// private exponent that still gets published as a valid key.
-		memset (pub, 0, 256);
 #if IS_X86 || defined(_MSC_VER)
 		bool randomOk = RAND_bytes (priv, 256) == 1;
 #else
@@ -768,13 +753,10 @@ namespace crypto
 			LogPrint (eLogError, "ElGamal: random key generation failed");
 			return;
 		}
-		BN_CTX * ctx = BN_CTX_new ();
 		BIGNUM * p = BN_new ();
-		bool ok
-			= ctx && p && BN_bin2bn (priv, 256, p) && BN_mod_exp (p, elgg, p, elgp, ctx) == 1 && bn2buf (p, pub, 256);
+		const bool ok = p && BN_bin2bn (priv, 256, p) && ExportElGamalPublicKey (p, pub);
 		// Failed exponentiation can leave the private exponent in p.
 		if (p) BN_clear_free (p);
-		if (ctx) BN_CTX_free (ctx);
 		if (!ok)
 		{
 			OPENSSL_cleanse (priv, 256);
@@ -1042,10 +1024,11 @@ namespace crypto
 	namespace
 	{
 		constexpr size_t I2P_AES_BLOCK_SIZE = 16;
+		constexpr size_t MAX_CIPHER_UPDATE = static_cast<size_t> (std::numeric_limits<int>::max ());
 
 		bool IsValidAESLength (size_t len)
 		{
-			return len <= static_cast<size_t> (std::numeric_limits<int>::max ()) && len % I2P_AES_BLOCK_SIZE == 0;
+			return len <= MAX_CIPHER_UPDATE && len % I2P_AES_BLOCK_SIZE == 0;
 		}
 
 		void WipeAESOutput (uint8_t * out, size_t len)
@@ -1096,6 +1079,13 @@ namespace crypto
 	ECBDecryption::ECBDecryption ()
 	{
 		m_Ctx = EVP_CIPHER_CTX_new ();
+	}
+
+	ECBDecryption::ECBDecryption (ECBDecryption && other) noexcept
+		: m_Key (other.m_Key)
+		, m_Ctx (std::exchange (other.m_Ctx, nullptr))
+	{
+		other.m_Key.Wipe ();
 	}
 
 	ECBDecryption::~ECBDecryption ()
@@ -1170,6 +1160,13 @@ namespace crypto
 	CBCDecryption::CBCDecryption ()
 	{
 		m_Ctx = EVP_CIPHER_CTX_new ();
+	}
+
+	CBCDecryption::CBCDecryption (CBCDecryption && other) noexcept
+		: m_Key (other.m_Key)
+		, m_Ctx (std::exchange (other.m_Ctx, nullptr))
+	{
+		other.m_Key.Wipe ();
 	}
 
 	CBCDecryption::~CBCDecryption ()
@@ -1248,8 +1245,9 @@ namespace crypto
 	 *            msgLen + 16 bytes for the tag at buf + msgLen.
 	 * @param len capacity of @a buf.
 	 * @param encrypt direction selector.
-	 * @return false on any validation or provider failure; @a buf is then
-	 *         zeroed so unauthenticated output is never exposed.
+	 * @return False on validation or provider failure. Validation
+	 *         precedes output access. A provider failure wipes
+	 *         any output the operation could have written.
 	 *
 	 * The tag is transmitted immediately after the ciphertext, which is
 	 * why a decryption needs a message pointer even for an empty
@@ -1266,8 +1264,7 @@ namespace crypto
 		if (adLen && !ad) return false;
 		if (len < msgLen || (encrypt && len - msgLen < 16)) return false;
 		// EVP update lengths are int in both OpenSSL and LibreSSL.
-		if (msgLen > (size_t)std::numeric_limits<int>::max () || adLen > (size_t)std::numeric_limits<int>::max ())
-			return false;
+		if (msgLen > MAX_CIPHER_UPDATE || adLen > MAX_CIPHER_UPDATE) return false;
 		const size_t outputLen = encrypt ? msgLen + 16 : msgLen;
 		bool ok = false;
 		int outlen = 0, finalLen = 0;
@@ -1363,32 +1360,30 @@ namespace crypto
 	{
 		auto fail = [&] () -> bool
 		{
-			// A partially updated in-place buffer may contain ciphertext for
-			// earlier entries and plaintext for later ones. Never let the
-			// caller transmit that frame with a zero tag; wipe every output
-			// buffer and report failure.
-			for (const auto & it : bufs)
-				if (it.first && it.second) OPENSSL_cleanse (it.first, it.second);
+			// Clear each valid fragment, including any plaintext
+			// following a failed update. A rejected length gives
+			// no permission to touch that fragment.
+			for (const auto & [data, length] : bufs)
+				if (data && length && length <= MAX_CIPHER_UPDATE) OPENSSL_cleanse (data, length);
 			if (mac) OPENSSL_cleanse (mac, 16);
 			LogPrint (eLogError, "AEAD: multi-buffer encryption failed");
 			return false;
 		};
+		if (bufs.empty () || !key || !nonce || !mac) return fail ();
+		for (const auto & [data, length] : bufs)
+			if (length > MAX_CIPHER_UPDATE || (length && !data)) return fail ();
 		EVP_CIPHER_CTX * ctx = GetThreadLocalAeadEncryptContext ();
-		if (bufs.empty () || !ctx || !key || !nonce || !mac) return fail ();
+		if (!ctx) return fail ();
 		bool ok = EVP_EncryptInit_ex (ctx, EVP_chacha20_poly1305 (), nullptr, nullptr, nullptr) == 1
 			&& EVP_CIPHER_CTX_ctrl (ctx, EVP_CTRL_AEAD_SET_IVLEN, 12, nullptr) == 1
 			&& EVP_EncryptInit_ex (ctx, nullptr, nullptr, key, nonce) == 1;
-		for (const auto & it : bufs)
+		for (const auto & [data, length] : bufs)
 		{
 			if (!ok) break;
-			if (!it.second) continue;
-			if (it.second > (size_t)std::numeric_limits<int>::max () || !it.first)
-			{
-				ok = false;
-				break;
-			}
+			if (!length) continue;
+			const auto size = static_cast<int> (length);
 			int outlen = 0;
-			ok = EVP_EncryptUpdate (ctx, it.first, &outlen, it.first, (int)it.second) == 1 && outlen == (int)it.second;
+			ok = EVP_EncryptUpdate (ctx, data, &outlen, data, size) == 1 && outlen == size;
 		}
 		if (ok)
 		{
@@ -1410,8 +1405,7 @@ namespace crypto
 	static bool ChaCha20 (EVP_CIPHER_CTX * ctx, const uint8_t * msg, size_t msgLen, const uint8_t * key,
 		const uint8_t * nonce, uint8_t * out)
 	{
-		if (!ctx || !key || !nonce || (msgLen && (!msg || !out)) || msgLen > (size_t)std::numeric_limits<int>::max ())
-			return false;
+		if (!ctx || !key || !nonce || (msgLen && (!msg || !out)) || msgLen > MAX_CIPHER_UPDATE) return false;
 		uint32_t iv[4];
 		iv[0] = htole32 (1);
 		memcpy (iv + 1, nonce, 12); // counter | nonce
@@ -1431,16 +1425,15 @@ namespace crypto
 		{
 			// No return value: never leave a partially transformed buffer
 			// (which can be plaintext) for the caller to transmit.
-			if (out && msgLen) OPENSSL_cleanse (out, msgLen);
+			if (out && msgLen && msgLen <= MAX_CIPHER_UPDATE) OPENSSL_cleanse (out, msgLen);
 			LogPrint (eLogError, "ChaCha20: encryption failed");
 		}
 	}
 
 	void ChaCha20 (const uint8_t * msg, size_t msgLen, const uint8_t * key, const uint8_t * nonce, uint8_t * out)
 	{
-		EVP_CIPHER_CTX * ctx = EVP_CIPHER_CTX_new ();
-		ChaCha20AndWipeOnFailure (ctx, msg, msgLen, key, nonce, out);
-		EVP_CIPHER_CTX_free (ctx);
+		ChaCha20Context ctx;
+		ctx (msg, msgLen, key, nonce, out);
 	}
 
 	ChaCha20Context::ChaCha20Context ()
@@ -1500,8 +1493,12 @@ namespace crypto
 		const uint8_t * salt, const uint8_t * key, size_t keyLen, std::string_view info, uint8_t * out, size_t outLen)
 	{
 		// RFC 5869 allows at most 255 * HashLen output bytes.
+		// Apply the legacy API's input bounds before either backend
+		// can copy a caller-supplied key or context string.
 		constexpr size_t MAX_HKDF_OUTPUT = 255 * 32;
-		if (!out || !outLen || outLen > MAX_HKDF_OUTPUT || !salt || (!key && keyLen))
+		constexpr auto maxInput = static_cast<size_t> (std::numeric_limits<int>::max ());
+		if (!out || !outLen || outLen > MAX_HKDF_OUTPUT || !salt || (!key && keyLen)
+			|| keyLen > maxInput || info.size () > maxInput)
 		{
 			if (out && outLen <= MAX_HKDF_OUTPUT) OPENSSL_cleanse (out, outLen);
 			return false;
@@ -1551,12 +1548,6 @@ namespace crypto
 		}
 		return ok == 1;
 #else
-		if (keyLen > (size_t)std::numeric_limits<int>::max ()
-			|| info.size () > (size_t)std::numeric_limits<int>::max ())
-		{
-			OPENSSL_cleanse (out, outLen);
-			return false;
-		}
 		// The legacy API appends info and retains its mode in the context.
 		// Start each request with fresh state.
 		std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> ctx (
@@ -1793,24 +1784,27 @@ namespace crypto
 
 		bool FetchHKDF ()
 		{
-#if I2PD_HAVE_EVP_KDF_FETCH
-			EVP_KDF * kdf = EVP_KDF_fetch (nullptr, "HKDF", nullptr);
-			if (!kdf) return false;
-			EVP_KDF_CTX * ctx = EVP_KDF_CTX_new (kdf);
-			const bool available = ctx != nullptr;
-			EVP_KDF_CTX_free (ctx);
-			EVP_KDF_free (kdf);
-			return available;
-#else
-#ifdef EVP_PKEY_HKDF
-			EVP_PKEY_CTX * ctx = EVP_PKEY_CTX_new_id (EVP_PKEY_HKDF, nullptr);
-			if (!ctx) return false;
-			EVP_PKEY_CTX_free (ctx);
-			return true;
-#else
-			return false;
-#endif
-#endif
+			// Exercise the ratchet's empty-input path first. A
+			// provider may offer HKDF without the HMAC it needs.
+			HKDFContext ctx;
+			static constexpr uint8_t salt[32] { }, zero[64] { };
+			uint8_t output[64] { };
+			auto wipe = i2p::modern::ScopeExit ([&] () noexcept { OPENSSL_cleanse (output, sizeof (output)); });
+			if (!ctx (salt, nullptr, 0, "openi2pd-hkdf-probe", output, sizeof (output))
+				|| CRYPTO_memcmp (output, zero, sizeof (output)) == 0)
+				return false;
+
+			// RFC 5869 A.3 uses the default SHA-256 salt (32 zero
+			// bytes). Reusing the helper also checks that the first
+			// operation left no mode or info behind.
+			static constexpr uint8_t expected[] = { 0x8d, 0xa4, 0xe7, 0x75, 0xa5, 0x63, 0xc1, 0x8f, 0x71, 0x5f, 0x80,
+				0x2a, 0x06, 0x3c, 0x5a, 0x31, 0xb8, 0xa1, 0x1f, 0x5c, 0x5e, 0xe1, 0x87, 0x9e, 0xc3, 0x45, 0x4e,
+				0x5f, 0x3c, 0x73, 0x8d, 0x2d, 0x9d, 0x20, 0x13, 0x95, 0xfa, 0xa4, 0xb6, 0x1a, 0x96, 0xc8 };
+			uint8_t input[22];
+			memset (input, 0x0b, sizeof (input));
+			memset (output, 0, sizeof (output));
+			return ctx (salt, input, sizeof (input), {}, output, sizeof (expected))
+				&& CRYPTO_memcmp (output, expected, sizeof (expected)) == 0;
 		}
 
 		bool FetchSipHash ()
@@ -1945,45 +1939,28 @@ namespace crypto
 				== 0;
 		}
 
-		/// @brief Probe X25519 with a real key-generation round trip.
-		/// @return true when a key pair was generated and its 32-byte
-		///         public key exported.
-		///
-		/// Every transport (NTCP2, SSU2) derives handshake keys with
-		/// X25519, so a backend that advertises the algorithm name
-		/// but cannot generate a key must fail startup rather than
-		/// fail on the first handshake. OpenSSL 3/4 is probed
-		/// through the provider API; LibreSSL has no
-		/// new_from_name() and is probed through its legacy
-		/// identifier, which is what its key path uses. An absent
-		/// context, a failed keygen or an unexportable or all-zero
-		/// public key is a failure.
+		// Static keys survive a restart as raw pairs. Exercise
+		// both a reloaded key and a generated ephemeral key
+		// through the same agreement path as the transports.
 		bool FetchX25519 ()
 		{
-#ifndef LIBRESSL_VERSION_NUMBER
-			EVP_PKEY_CTX * ctx = EVP_PKEY_CTX_new_from_name (nullptr, "X25519", nullptr);
-#else
-			EVP_PKEY_CTX * ctx = EVP_PKEY_CTX_new_id (EVP_PKEY_X25519, nullptr);
-#endif
-			if (!ctx) return false;
-			EVP_PKEY * pkey = nullptr;
-			bool ok = EVP_PKEY_keygen_init (ctx) == 1 && EVP_PKEY_keygen (ctx, &pkey) == 1 && pkey;
-			uint8_t publicKey[32] = { };
-			size_t publicKeyLen = sizeof (publicKey);
-			ok = ok && EVP_PKEY_get_raw_public_key (pkey, publicKey, &publicKeyLen) == 1
-				&& publicKeyLen == sizeof (publicKey);
-			if (ok)
-			{
-				uint8_t anyNonZero = 0;
-				for (auto byte : publicKey) anyNonZero |= byte;
-				ok = anyNonZero != 0;
-			}
-			// The probe key is real key material even though it is
-			// discarded; do not leave it in a freed heap block.
-			OPENSSL_cleanse (publicKey, sizeof (publicKey));
-			EVP_PKEY_free (pkey);
-			EVP_PKEY_CTX_free (ctx);
-			return ok;
+			X25519Keys local, peer;
+			if (!local.GenerateKeys () || !peer.GenerateKeys ()
+				|| CRYPTO_memcmp (local.GetPublicKey (), peer.GetPublicKey (), 32) == 0)
+				return false;
+			uint8_t privateKey[32] { }, fromLocal[32] { }, fromPeer[32] { };
+			auto wipe = i2p::modern::ScopeExit (
+				[&] () noexcept
+				{
+					OPENSSL_cleanse (privateKey, sizeof (privateKey));
+					OPENSSL_cleanse (fromLocal, sizeof (fromLocal));
+					OPENSSL_cleanse (fromPeer, sizeof (fromPeer));
+				});
+			if (!local.GetPrivateKey (privateKey)) return false;
+			X25519Keys reloaded (privateKey, local.GetPublicKey ());
+			return reloaded.HasPrivateKey () && reloaded.AgreeWithFreshContext (peer.GetPublicKey (), fromLocal)
+				&& peer.Agree (reloaded.GetPublicKey (), fromPeer)
+				&& CRYPTO_memcmp (fromLocal, fromPeer, sizeof (fromLocal)) == 0;
 		}
 
 		CryptoCapabilities ProbeCryptoCapabilities ()
@@ -2033,16 +2010,11 @@ namespace crypto
 	 * @return false when a required algorithm is missing from the
 	 *         provider.
 	 *
-	 * A missing algorithm is a hard failure, not a degraded mode: the
-	 * caller must abort instead of running with a construction that cannot
-	 * be completed for some peers. Ed25519 is included because destination
-	 * identity signing and the SU3 reseed trust path both depend on it; its
-	 * probe performs a raw key-generation/sign/verify round trip rather
-	 * than a name lookup. X25519 is included because every transport
-	 * derives its handshake keys from it. SipHash is only required when the
-	 * build expects the provider implementation; otherwise the
-	 * project-owned SipHash is used. The capability answer is cached by
-	 * GetCryptoCapabilities().
+	 * Abort startup if the provider cannot sign and verify Ed25519,
+	 * reload an X25519 key and agree with a peer, or derive both
+	 * HKDF input forms. Require provider SipHash only when that
+	 * implementation was selected at build time. The first call
+	 * to GetCryptoCapabilities() caches these results.
 	 *
 	 * The table allocation is intentionally not thread-safe: it must be
 	 * called once from the startup thread before transports or client

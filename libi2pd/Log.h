@@ -16,9 +16,9 @@
 #ifndef LOG_H__
 #define LOG_H__
 
+#include <algorithm>
 #include <array>
 #include <atomic>
-#include <array>
 #include <condition_variable>
 #include <cstdint>
 #include <ctime>
@@ -28,6 +28,7 @@
 #include <iostream>
 #include <fstream>
 #include <sstream>
+#include <streambuf>
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -103,10 +104,7 @@ namespace log
 		std::array<std::atomic<uint64_t>, 8> m_Overrides { };
 		std::shared_ptr<std::ostream> m_LogStream;
 		std::string m_Logfile;
-		std::time_t m_LastTimestamp;
-		char m_LastDateTime[64];
 		i2p::util::Queue<std::shared_ptr<LogMsg>, LOG_QUEUE_MAX_RECORDS> m_Queue;
-		bool m_HasColors;
 		std::string m_TimeFormat;
 		std::atomic<bool> m_IsRunning;
 		std::unique_ptr<std::thread> m_Thread;
@@ -114,6 +112,10 @@ namespace log
 		// publish m_IsRunning only after the thread object exists.
 		std::mutex m_LifecycleMutex;
 		std::mutex m_StartMutex;
+		// Stop closes admission under m_StartMutex before the drain.
+		// An odd epoch is closed. A new even epoch accepts records
+		// before the next Start without admitting delayed producers.
+		std::atomic<uint64_t> m_AdmissionEpoch { 0 };
 		// Reset before each worker is created; true until that run joins.
 		bool m_StartRequested;
 		std::condition_variable m_StartCondition;
@@ -124,25 +126,27 @@ namespace log
 		mutable std::mutex m_RecentMutex;
 		std::deque<LogRecord> m_Recent;
 		uint64_t m_RecentSequence;
-		std::atomic<uint64_t> m_QueuedDropped { 0 };
+		std::atomic<uint64_t> m_LocalDropped { 0 };
+		std::atomic<uint64_t> m_QueueDropped { 0 };
 		std::atomic<unsigned> m_WorkerSlot { 0 };
 		std::atomic<uint64_t> m_WorkerDropped { 0 };
 		std::atomic<uint64_t> m_WorkerConfirmed { 0 }, m_WorkerUnconfirmed { 0 };
 
-		// Guards destination, stream, path, color and sink replacement.
+		// Guards destination, stream, path, time format and sink replacement.
 		// Formatting and flushing copy the stream under the lock and perform
 		// the blocking I/O after unlocking, so Reopen() on the signal thread
 		// never waits for a slow disk write.
 		mutable std::mutex m_LogMutex;
 		const char * m_FileStatus = "pending";
-		SinkFunction m_Sink;
+		using SinkSnapshot = std::shared_ptr<const SinkFunction>;
+		SinkSnapshot m_Sink;
 		// Diagnostic duplicate of each record, invoked synchronously on
 		// the logging thread before the record is queued. Test executables
 		// install one so a failing assertion still leaves the product's
 		// own diagnostics in the CI log; production never sets it. The
 		// atomic flag keeps the production path from taking m_LogMutex for
 		// every record just to discover an empty callback.
-		SinkFunction m_SynchronousSink;
+		SinkSnapshot m_SynchronousSink;
 		std::atomic<bool> m_HasSynchronousSink { false };
 
 	private:
@@ -151,20 +155,15 @@ namespace log
 		const Log & operator= (const Log &);
 
 		void Run ();
-		void Process (std::shared_ptr<LogMsg> msg);
-		void FlushStream ();
+		void RecordLocalDrop () noexcept { m_LocalDropped.fetch_add (1, std::memory_order_relaxed); }
+		void AppendSnapshot (const LogMsg * source, uint64_t epoch) noexcept;
+		void Process (std::shared_ptr<LogMsg> msg) noexcept;
+		void FlushStream () noexcept;
 		bool InstallFileStream (const std::string & path, std::shared_ptr<std::ostream> stream,
 			const std::shared_ptr<std::ostream> & expected);
 
-		/*
-		 * @brief Format a Unix timestamp with the configured strftime
-		 *        pattern into writer-thread storage
-		 * @param ts Seconds since epoch
-		 *
-		 * The returned pointer is valid only until the next call. It
-		 * runs on the logger thread and is not thread-safe.
-		 */
-		const char * TimeAsString (std::time_t ts);
+		/// Bound the rendered timestamp and keep the prefix on one line.
+		std::string TimeAsString (std::time_t ts);
 
 	public:
 		Log ();
@@ -188,10 +187,15 @@ namespace log
 		std::pair<LogLevel, unsigned> Override (size_t component, Clock::time_point now = Clock::now ()) const noexcept;
 
 		void Start ();
+		/// Drain admitted records and join the writer. Calls to Append
+		/// overlapping shutdown may reach the recent ring but cannot
+		/// publish late work to the next writer. Call from the owner.
 		void Stop ();
 		/*
 		 * Restore stdout as the destination after a stopped logger's failed
-		 * initialization attempt. Returns false while the writer is active.
+		 * initialization attempt. Discard its pre-start queue and recent
+		 * records without reusing sequence numbers. Returns false while
+		 * the writer is active.
 		 */
 		bool ResetDestination ();
 
@@ -206,8 +210,10 @@ namespace log
 			 * @param path Path to logfile
 			 */
 		void SendTo (const std::string & path);
-		/// Leave the destination unchanged if the private file cannot be opened.
-		[[nodiscard]] bool TrySendTo (const std::string & path);
+		/// Select a private file and retain its absolute path for
+		/// reopen. Refuse while delegated. Preserve the prior sink on
+		/// failure. Serialize setup with SetSink before starting.
+		[[nodiscard]] bool TrySendTo (const std::string & path) noexcept;
 
 		/*
 			 * @brief Sets log destination to given output stream
@@ -237,19 +243,22 @@ namespace log
 		/*
 		 * @brief Enqueue a formatted record and update the recent ring
 		 *
-		 * Text is truncated to LOG_QUEUE_MAX_TEXT bytes; the ring copy is
-		 * limited to LOG_RECENT_TEXT_LIMIT bytes and bytes below 0x20
-		 * (except TAB) are flattened. A full queue drops the record and
-		 * increments GetDroppedCount() without blocking the producer.
+		 * Redact known secret fields, replace unsafe controls and cap each
+		 * record at LOG_QUEUE_MAX_TEXT bytes. The ring and synchronous
+		 * sink share the shorter LOG_RECENT_TEXT_LIMIT. A full queue
+		 * drops the record and increments GetDroppedCount().
 		 * The synchronous test sink sees the record before enqueueing.
-		 * The caller keeps the shared message; any router thread may
-		 * call this.
+		 * The caller keeps the original message and must not mutate it
+		 * during the call. The writer owns a separate snapshot.
 		 */
-		void Append (std::shared_ptr<i2p::log::LogMsg> &);
+		void Append (std::shared_ptr<i2p::log::LogMsg> &) noexcept;
+		/// Capture admission before formatting an operand that might block.
+		/// The caller checks the global or component level first.
+		template <typename... TArgs> void AppendFormatted (LogLevel level, TArgs &&... args) noexcept;
 
 		/// Adopt a replacement only for the current direct file sink.
 		/// Success means open. Only a completed write proves recovery.
-		bool Reopen ();
+		bool Reopen () noexcept;
 		static constexpr uint64_t FileLimit = 64ULL * 1024 * 1024;
 		/// Direct file state, independent of queue admission drops.
 		const char * FileStatus () const
@@ -264,15 +273,13 @@ namespace log
 		 * Route processed records to an external sink (privilege-
 		 * separated log worker) instead of the local destination. The
 		 * writer skips local file writes for processed records and
-		 * Reopen() refuses while a sink is set. The sink receives each
-		 * record verbatim without timestamp or level prefix. Configure
-		 * before Start().
+		 * Reopen() refuses while a sink is set. The sink receives the
+		 * filtered snapshot without timestamp or level prefix. A failed
+		 * delivery never falls back to local disk. The callback borrows
+		 * the text during the call. It must not call Start or Stop.
+		 * Configure before Start and release borrowed state after Stop.
 		 */
-		void SetSink (SinkFunction sink)
-		{
-			std::lock_guard<std::mutex> l (m_LogMutex);
-			m_Sink = std::move (sink);
-		}
+		void SetSink (SinkFunction sink);
 
 		/*
 		 * Route every record to @a sink synchronously, on the thread that
@@ -283,8 +290,9 @@ namespace log
 		 * would leave nothing in the CI log. The test support translation
 		 * unit installs a bounded stderr sink; the callback must not
 		 * throw, must not call LogPrint() and must not retain the
-		 * string_view. Passing an empty function removes it. Production
-		 * code never installs one.
+		 * string_view. Passing an empty function removes it for future
+		 * snapshots. Concurrent callers may still hold the previous
+		 * snapshot. Production code never installs one.
 		 *
 		 * @param sink Callback receiving the level, timestamp and
 		 *        sanitized text, or empty to remove.
@@ -297,8 +305,11 @@ namespace log
 			 * @note Thread-safe. Intended for the local TUI IPC service.
 			 */
 		std::vector<LogRecord> GetRecent (uint64_t after, size_t max) const;
-		uint64_t GetDroppedCount () const { return m_QueuedDropped.load (std::memory_order_relaxed); };
-		/// Count failed IPC submissions separately from queue overflow.
+		/// Count local formatting, admission and delivery failures.
+		uint64_t GetDroppedCount () const noexcept { return m_LocalDropped.load (std::memory_order_relaxed); }
+		/// Subset of local drops caused by queue overflow.
+		uint64_t GetQueueDrops () const noexcept { return m_QueueDropped.load (std::memory_order_relaxed); }
+		/// Count failed IPC confirmations separately from local drops.
 		void RecordWorkerDelivery (bool confirmed) noexcept
 		{
 			(confirmed ? m_WorkerConfirmed : m_WorkerUnconfirmed).fetch_add (1, std::memory_order_relaxed);
@@ -319,8 +330,8 @@ namespace log
 	 * @struct LogMsg
 	 * @brief Log message container
 	 *
-	 * We creating it somewhere with LogPrint(),
-	 * then put in MsgQueue for later processing.
+	 * Producers assemble the record with LogPrint. Append validates the
+	 * level before publishing an independent snapshot to the writer.
 	 */
 	struct LogMsg
 	{
@@ -339,6 +350,40 @@ namespace log
 
 	Log & Logger ();
 
+	namespace detail
+	{
+		// Keep one extra byte to distinguish oversized input from a
+		// record that fits exactly. Discard excess bytes during stream
+		// insertion, before a large operand can grow the formatter.
+		class MessageBuffer final : public std::streambuf
+		{
+		public:
+			std::string Take () && { return std::move (m_Text); }
+
+		protected:
+			std::streamsize xsputn (const char * data, std::streamsize count) override
+			{
+				if (count <= 0) return 0;
+				const auto room = static_cast<std::streamsize> (LOG_QUEUE_MAX_TEXT + 1 - m_Text.size ());
+				if (room) m_Text.append (data, static_cast<size_t> ((std::min) (room, count)));
+				return count;
+			}
+
+			int_type overflow (int_type ch) override
+			{
+				if (!traits_type::eq_int_type (ch, traits_type::eof ()) && m_Text.size () <= LOG_QUEUE_MAX_TEXT)
+					m_Text.push_back (traits_type::to_char_type (ch));
+				return traits_type::not_eof (ch);
+			}
+
+		private:
+			std::string m_Text;
+		};
+
+		/// Apply the same policy to direct fatal messages and records.
+		std::string FilterMessage (std::string_view text);
+	}
+
 	typedef std::function<void (const std::string &)> ThrowFunction;
 	ThrowFunction GetThrowFunction ();
 	void SetThrowFunction (ThrowFunction f);
@@ -347,34 +392,41 @@ namespace log
 
 inline bool CheckLogLevel (LogLevel level) noexcept
 {
-	return level <= i2p::log::Logger ().GetLogLevel ();
+	try
+	{
+		return level <= i2p::log::Logger ().GetLogLevel ();
+	}
+	catch (...)
+	{
+		return false;
+	}
 }
 
 // Format Asio addresses without instantiating Asio's scope-ID
 // formatter, which uses unsafe sprintf/strcat on POSIX platforms. These
 // overloads are declared before the generic fold so existing LogPrint
 // call sites use them.
-inline void LogPrint (std::stringstream & s, const boost::asio::ip::address & value) noexcept
+inline void LogPrint (std::ostream & s, const boost::asio::ip::address & value)
 {
 	s << i2p::util::net::FormatAddress (value);
 }
 
-inline void LogPrint (std::stringstream & s, const boost::asio::ip::address_v4 & value) noexcept
+inline void LogPrint (std::ostream & s, const boost::asio::ip::address_v4 & value)
 {
 	s << i2p::util::net::FormatAddress (value);
 }
 
-inline void LogPrint (std::stringstream & s, const boost::asio::ip::address_v6 & value) noexcept
+inline void LogPrint (std::ostream & s, const boost::asio::ip::address_v6 & value)
 {
 	s << i2p::util::net::FormatAddress (value);
 }
 
-inline void LogPrint (std::stringstream & s, const boost::asio::ip::tcp::endpoint & value) noexcept
+inline void LogPrint (std::ostream & s, const boost::asio::ip::tcp::endpoint & value)
 {
 	s << i2p::util::net::FormatEndpoint (value);
 }
 
-inline void LogPrint (std::stringstream & s, const boost::asio::ip::udp::endpoint & value) noexcept
+inline void LogPrint (std::ostream & s, const boost::asio::ip::udp::endpoint & value)
 {
 	s << i2p::util::net::FormatEndpoint (value);
 }
@@ -390,9 +442,40 @@ template <typename TValue>
 		&& !std::is_same_v<std::remove_cvref_t<TValue>, boost::asio::ip::address_v6>
 		&& !std::is_same_v<std::remove_cvref_t<TValue>, boost::asio::ip::tcp::endpoint>
 		&& !std::is_same_v<std::remove_cvref_t<TValue>, boost::asio::ip::udp::endpoint>)
-void LogPrint (std::stringstream & s, TValue && arg) noexcept
+void LogPrint (std::ostream & s, TValue && arg)
 {
 	s << std::forward<TValue> (arg);
+}
+
+namespace i2p::log::detail
+{
+	// Escalate failed insertions to the outer diagnostic boundary.
+	// An incomplete message can be missing part of a field name.
+	template <typename... TArgs> std::string FormatLogMessage (TArgs &&... args)
+	{
+		MessageBuffer buffer;
+		std::ostream stream (&buffer);
+		stream.exceptions (std::ios::failbit | std::ios::badbit);
+		(LogPrint (stream, std::forward<TArgs> (args)), ...);
+		// A user-defined inserter can change the exception mask.
+		if (!stream) throw std::ios_base::failure ("incomplete diagnostic");
+		return std::move (buffer).Take ();
+	}
+}
+
+template <typename... TArgs> void i2p::log::Log::AppendFormatted (LogLevel level, TArgs &&... args) noexcept
+{
+	const auto epoch = m_AdmissionEpoch.load (std::memory_order_acquire);
+	try
+	{
+		LogMsg source (level, std::time (nullptr), detail::FormatLogMessage (std::forward<TArgs> (args)...));
+		source.tid = std::this_thread::get_id ();
+		AppendSnapshot (&source, epoch);
+	}
+	catch (...)
+	{
+		RecordLocalDrop ();
+	}
 }
 
 /*
@@ -404,20 +487,13 @@ void LogPrint (std::stringstream & s, TValue && arg) noexcept
  * syslog, the privilege-separated log worker and the TUI ring. Never
  * pass a password, private key, seed, token, PSK or a complete
  * credential-bearing operand; log only the operation and a non-secret
- * outcome. The log worker additionally redacts known secret labels and
- * control characters, which is a safety net for untrusted text, not a
- * licence to pass a secret.
+ * outcome. The logger and isolated worker independently redact known
+ * fields. They cannot detect arbitrary secrets in free-form text.
  */
 template <typename... TArgs> void LogPrint (LogLevel level, TArgs &&... args) noexcept
 {
 	if (!CheckLogLevel (level)) return;
-
-	// fold message to single string
-	std::stringstream ss;
-	(LogPrint (ss, std::forward<TArgs> (args)), ...);
-	auto msg = std::make_shared<i2p::log::LogMsg> (level, std::time (nullptr), std::move (ss).str ());
-	msg->tid = std::this_thread::get_id ();
-	i2p::log::Logger ().Append (msg);
+	i2p::log::Logger ().AppendFormatted (level, std::forward<TArgs> (args)...);
 }
 
 /*
@@ -426,12 +502,16 @@ template <typename... TArgs> void LogPrint (LogLevel level, TArgs &&... args) no
  */
 template <typename... TArgs> void ThrowFatal (TArgs &&... args) noexcept
 {
-	auto f = i2p::log::GetThrowFunction ();
-	if (!f) return;
-	// fold message to single string
-	std::stringstream ss ("");
-	(LogPrint (ss, std::forward<TArgs> (args)), ...);
-	f (ss.str ());
+	try
+	{
+		auto f = i2p::log::GetThrowFunction ();
+		if (!f) return;
+		f (i2p::log::detail::FilterMessage (i2p::log::detail::FormatLogMessage (std::forward<TArgs> (args)...)));
+	}
+	catch (...)
+	{
+		// A diagnostic failure cannot replace the original error.
+	}
 }
 
 enum class DiagnosticComponent : uint8_t
@@ -450,14 +530,12 @@ enum class DiagnosticComponent : uint8_t
 /// Operand-bearing diagnostics always remain under the global level.
 template <size_t N> void ComponentEvent (DiagnosticComponent component, LogLevel level, const char (&event)[N]) noexcept
 {
-	auto & logger = i2p::log::Logger ();
-	const auto threshold = logger.Override (static_cast<size_t> (component)).first;
-	if (level > threshold || logger.GetLogLevel () == eLogNone) return;
 	try
 	{
-		auto msg = std::make_shared<i2p::log::LogMsg> (level, std::time (nullptr), std::string (event, N - 1));
-		msg->tid = std::this_thread::get_id ();
-		logger.Append (msg);
+		auto & logger = i2p::log::Logger ();
+		const auto threshold = logger.Override (static_cast<size_t> (component)).first;
+		if (level > threshold || logger.GetLogLevel () == eLogNone) return;
+		logger.AppendFormatted (level, std::string_view (event, N - 1));
 	}
 	catch (...)
 	{ /* Diagnostics cannot unwind the network executor. */

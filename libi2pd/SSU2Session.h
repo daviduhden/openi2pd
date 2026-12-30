@@ -15,6 +15,7 @@
 #ifndef SSU2_SESSION_H__
 #define SSU2_SESSION_H__
 
+#include <bitset>
 #include <chrono>
 #include <span>
 #include <memory>
@@ -24,11 +25,11 @@
 #include <mutex>
 #include <utility>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <algorithm>
 #include <vector>
 #include <map>
-#include <set>
 #include <list>
 #include <unordered_map>
 #include <boost/asio.hpp>
@@ -107,13 +108,10 @@ namespace transport
 	const double SSU2_UNKNOWN_RTT = -1;
 	const double SSU2_RTT_EWMA_ALPHA = 0.125;
 	const int SSU2_MAX_NUM_ACNT = 255; // acnt, acks or nacks
-	const int SSU2_MAX_NUM_ACK_PACKETS = 511; // ackthrough + acnt + 1 range
 	const int SSU2_MAX_NUM_ACK_RANGES = 32; // to send
-	// Per-session bound for reordered packet numbers. Java's receive
-	// window is also far below this; a peer more than one full ACK window
-	// ahead is either broken or trying to grow the set between cleanup
-	// passes.
-	const size_t SSU2_MAX_OUT_OF_SEQUENCE_PACKETS = SSU2_MAX_NUM_ACK_PACKETS;
+	// PeerState2 retains 512 packet numbers. Data retransmissions have
+	// fresh numbers, so a missing packet cannot pin the window forever.
+	constexpr size_t SSU2_RECEIVE_WINDOW_SIZE = 512;
 	const uint8_t SSU2_MAX_NUM_FRAGMENTS = 64;
 	const uint8_t SSU2_MAX_SESSION_CONFIRMED_FRAGMENTS = 15; // 4-bit frag/count field
 	// A follow-on fragment that is queued while out of sequence
@@ -275,27 +273,23 @@ namespace transport
 	 * intro key, which any on-path attacker knows, so its "ver" byte is
 	 * not authority. A change is adopted only when the peer's signed
 	 * RouterInfo advertises that exact version and it is not below the
-	 * highest advertised version; the only accepted change is therefore
-	 * the peer's own maximum. Everything else fails the attempt instead of
-	 * silently downgrading PQ.
+	 * highest advertised version. The peer's maximum must also fit the
+	 * local version policy used on the initial request.
 	 */
-	constexpr bool IsSSU2RetryVersionAccepted (int retryVersion, uint8_t advertisedMask)
+	constexpr bool IsSSU2RetryVersionAccepted (int retryVersion, uint8_t advertisedMask, int localMaximum)
 	{
-		if (retryVersion < 2 || retryVersion > 4) return false;
+		if (retryVersion < 2 || retryVersion > 4 || retryVersion > localMaximum) return false;
 		if (!(advertisedMask & (1u << retryVersion))) return false;
 		return retryVersion >= GetHighestSSU2Version (advertisedMask);
 	}
 
 	/*
-	 * Version to retry after an authenticated IncompatibleVersion
-	 * termination.
+	 * Version to retry after an IncompatibleVersion termination.
 	 *
 	 * Returns the highest version strictly below `rejectedVersion` that
 	 * the peer advertised, or 0 when there is none (the attempt must then
-	 * fail). The termination block travels inside the AEAD payload, so
-	 * this hint is authentic, but it still may only select an advertised
-	 * version: version 2 is always advertised, hybrid versions only when
-	 * "pq" named them.
+	 * fail). Retry uses a public introduction key. Only the signed
+	 * RouterInfo can authorize a hybrid version through its "pq" option.
 	 */
 	constexpr int GetSSU2FallbackVersion (int rejectedVersion, uint8_t advertisedMask)
 	{
@@ -672,6 +666,45 @@ namespace transport
 		size_t previousMaxPayloadSize;
 	};
 
+	// Evidence from the complete, authenticated Data payload. A peer can
+	// send Termination together with ACK 0. Check both before publishing
+	// an outbound session or releasing any of its queued messages.
+	struct SSU2PayloadInfo
+	{
+		std::optional<uint8_t> termination;
+		std::optional<uint32_t> highestAck;
+		bool coversZero = false;
+
+		bool AddAck (std::span<const uint8_t> ack)
+		{
+			if (ack.size () < 5 || ack.size () % 2 == 0) return false;
+			const uint32_t through = bufbe32toh (ack.data ());
+			if (ack[4] > through) return false;
+			uint32_t first = through - ack[4];
+			bool zero = IsSSU2AckCoveringPacketZero (through, ack[4]);
+			for (size_t i = 5; i < ack.size (); i += 2)
+			{
+				const uint32_t nacks = ack[i], acks = ack[i + 1];
+				// NACK-only pairs can end exactly at zero. Neither a
+				// zero-length pair nor a run below zero is meaningful.
+				if (!(nacks + acks) || nacks + acks > first) return false;
+				first -= nacks + acks;
+				if (acks && IsSSU2AckRangeCoveringPacketZero (first, first + acks - 1, acks)) zero = true;
+			}
+			if (!highestAck || *highestAck < through) highestAck = through;
+			coversZero |= zero;
+			return true;
+		}
+
+		bool ConfirmsSession (uint32_t nextPacket) const
+		{
+			// A valid Data packet without an ACK still proves receipt of
+			// SessionConfirmed after loss of Bob's first ACK. An explicit
+			// ACK must cover packet zero and only refer to sent packets.
+			return nextPacket && !termination && (!highestAck || (coversZero && *highestAck < nextPacket));
+		}
+	};
+
 	/*
 	 * Pure framing and block-whitelist validator for decrypted SSU2
 	 * payloads. It never touches sockets, sessions or global router state,
@@ -681,22 +714,24 @@ namespace transport
 	 * ProcessSessionRequest, ProcessSessionCreated, ProcessTokenRequest,
 	 * and ProcessRetry.
 	 */
-	inline bool ValidateSSU2PayloadBlocks (SSU2SessionState state, const uint8_t * buf, size_t len)
+	inline bool ValidateSSU2PayloadBlocks (
+		SSU2SessionState state, const uint8_t * buf, size_t len, SSU2PayloadInfo * info = nullptr)
 	{
 		if (!buf && len) return false;
-		bool gotPadding = false, gotTermination = false;
+		SSU2PayloadInfo parsed;
+		bool gotPadding = false;
 		size_t offset = 0;
 		while (offset < len)
 		{
-			if (offset + 3 > len) return false;
+			if (len - offset < 3) return false;
 			const uint8_t block = buf[offset++];
 			const size_t size = ((size_t)buf[offset] << 8) | buf[offset + 1];
 			offset += 2;
 			if (!IsSSU2PayloadBlockAllowedForState (state, block)) return false;
 			// SSU2Payload.processPayload() rejects everything after padding and
 			// everything except padding after a termination block.
-			if (gotPadding || (gotTermination && block != eSSU2BlkPadding)) return false;
-			if (offset + size > len) return false;
+			if (gotPadding || (parsed.termination && block != eSSU2BlkPadding)) return false;
+			if (size > len - offset) return false;
 			// Match Java SSU2Payload's pre-dispatch block length checks so a
 			// malformed block cannot mutate state before a later block is
 			// rejected. Relay/PeerTest blocks retain their handler-specific
@@ -707,7 +742,7 @@ namespace transport
 				if (size != 4) return false;
 				break;
 			case eSSU2BlkRouterInfo:
-				if (size < 2) return false;
+				if (size < 2 || !IsSSU2RouterInfoFragmentAcceptable (buf[offset + 1])) return false;
 				break;
 			case eSSU2BlkI2NPMessage:
 				if (size < 9) return false;
@@ -720,10 +755,10 @@ namespace transport
 				break;
 			case eSSU2BlkTermination:
 				if (size < 9) return false;
-				gotTermination = true;
+				parsed.termination = buf[offset + 8];
 				break;
 			case eSSU2BlkAck:
-				if (size < 5 || (size % 2) != 1) return false;
+				if (!parsed.AddAck ({ buf + offset, size })) return false;
 				break;
 			case eSSU2BlkAddress:
 				if (size != 6 && size != 18) return false;
@@ -759,7 +794,8 @@ namespace transport
 			if (block == eSSU2BlkPadding) gotPadding = true;
 			offset += size;
 		}
-		return offset == len;
+		if (info) *info = parsed;
+		return true;
 	}
 
 	/*
@@ -1047,9 +1083,9 @@ namespace transport
 	const uint8_t SSU2_ROUTER_INFO_FLAG_REQUEST_FLOOD = 0x01;
 	const uint8_t SSU2_ROUTER_INFO_FLAG_GZIP = 0x02;
 
-	/// Per-server admission budget shared by both session indexes.
-	/// A slot follows the session through promotion and migration.
-	/// The counter can outlive the server during deferred teardown.
+	/// Per-server admission budget shared by all session indexes.
+	/// A slot follows the session through introduction, promotion and migration.
+	/// Retired sessions can outlive their slot and the owning server.
 	class SSU2Capacity
 	{
 		struct State
@@ -1063,9 +1099,14 @@ namespace transport
 		struct Usage
 		{
 			size_t occupied, limit;
+
+			bool CanAdmit (bool outgoing) const
+			{
+				return occupied < limit - (outgoing ? 0 : limit / 20);
+			}
 		};
 
-		/// Advisory outbound capacity. Admit rechecks the limit.
+		/// Advisory capacity. Admit rechecks the limit under the same lock.
 		Usage GetUsage () const
 		{
 			std::lock_guard lock (m_State->mutex);
@@ -1081,11 +1122,16 @@ namespace transport
 			Slot () = default;
 			Slot (const Slot &) = delete;
 			Slot & operator= (const Slot &) = delete;
-			~Slot ()
+			~Slot () { Release (); }
+
+			/// The service thread releases the slot on retirement even if
+			/// a queued completion or a reader still owns the session.
+			void Release ()
 			{
-				if (!state) return;
-				std::lock_guard lock (state->mutex);
-				--state->used;
+				auto retired = std::move (state);
+				if (!retired) return;
+				std::lock_guard lock (retired->mutex);
+				--retired->used;
 			}
 		};
 
@@ -1118,8 +1164,8 @@ namespace transport
 		{
 			std::lock_guard lock (m_State->mutex);
 			if (slot.state) return slot.state == m_State;
-			const size_t limit = m_State->limit;
-			if (m_State->used >= limit - (outgoing ? 0 : limit / 20)) return false;
+			const Usage usage { m_State->used, m_State->limit };
+			if (!usage.CanAdmit (outgoing)) return false;
 			slot.state = m_State;
 			++m_State->used;
 			return true;
@@ -1236,6 +1282,7 @@ namespace transport
 			OnEstablished retired;
 			{
 				std::lock_guard<std::mutex> l (m_OnEstablishedMutex);
+				if (IsTerminated ()) return;
 				retired = std::exchange (m_OnEstablished, std::move (e));
 			}
 			// The previous callback may retain this session; destroy it
@@ -1253,7 +1300,7 @@ namespace transport
 		virtual void Connect ();
 		/// True reports admission. Delegated signing completes later.
 		bool Introduce (std::shared_ptr<SSU2Session> session, uint32_t relayTag);
-		void WaitForIntroduction ();
+		bool WaitForIntroduction ();
 		void SendPeerTest (); // Alice, Data message
 		void SendKeepAlive ();
 		/// Send one padding-only firewall keepalive without the immediate-ACK
@@ -1303,8 +1350,13 @@ namespace transport
 		bool ProcessSessionCreated (uint8_t * buf, size_t len);
 		bool ProcessSessionConfirmed (uint8_t * buf, size_t len);
 		bool ProcessRetry (uint8_t * buf, size_t len);
-		bool ProcessHolePunch (uint8_t * buf, size_t len);
-		virtual bool ProcessPeerTest (uint8_t * buf, size_t len);
+		/// Inspect a candidate source on the service thread. Only a
+		/// signed RelayResponse may select it as the remote endpoint.
+		/// A true result reports payload parsing, not establishment.
+		bool ProcessHolePunch (uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint & from);
+		/// Inspect one out-of-session test without publishing an
+		/// unverified source as the destination of a queued resend.
+		virtual bool ProcessPeerTest (uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint & sender);
 		/// Handle one data packet; the payload is authenticated by the AEAD
 		/// tag before any handler runs.
 		/// @param buf Packet bytes, including the authenticated header.
@@ -1333,8 +1385,8 @@ namespace transport
 			std::lock_guard<std::mutex> l (m_AddressMutex);
 			m_Address = std::move (addr);
 		}
-		// `from` is the authenticated source of a data-phase packet. It is
-		// required before accepting a PathResponse for pending migration.
+		// Data uses the authenticated session keys. PeerTest and
+		// HolePunch check the sender against the pending exchange.
 		void HandlePayload (const uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint * from = nullptr);
 		bool HasInvalidPayload () const { return m_IsInvalidMessage; }
 		virtual bool IsPayloadBlockAllowed (uint8_t /* block */) const { return true; }
@@ -1351,12 +1403,14 @@ namespace transport
 		void Established ();
 		OnEstablished TakeOnEstablished ();
 		void ClearOnEstablished ();
+		void CancelConnectTimer ();
 		void ScheduleConnectTimer ();
-		void HandleConnectTimer (const boost::system::error_code & ecode);
+		void HandleConnectTimer (uint64_t generation, const boost::system::error_code & ecode);
 		void PostI2NPMessages ();
 		bool SendQueue (); // returns true if ack block was sent
 		bool SendFragmentedMessage (std::shared_ptr<I2NPMessage> msg);
 		void ResendHandshakePacket ();
+		void RememberSessionConfirmed (const uint8_t * buf, size_t len);
 		void ConnectAfterIntroduction ();
 
 		bool ProcessSessionRequest (Header & header, uint8_t * buf, size_t len);
@@ -1393,7 +1447,7 @@ namespace transport
 		bool SubmitReliable (const std::shared_ptr<SSU2SentPacket> & packet, uint8_t flags);
 		bool SendGranted (const WaitingPacket & item);
 		void DrainWaiting ();
-		void SendQuickAck ();
+		void SendQuickAck (bool includeRelayTag = false, bool recordActivity = true);
 		bool SendTermination ();
 		void SendPathResponse (const uint8_t * data, size_t len);
 		void SendPathChallenge (const boost::asio::ip::udp::endpoint & to);
@@ -1411,23 +1465,22 @@ namespace transport
 		bool GetTestingState () const;
 		void SetTestingState (bool testing) const;
 		std::shared_ptr<const i2p::data::RouterInfo> ExtractRouterInfo (const uint8_t * buf, size_t size);
-		bool UpdateReceivePacketNum (uint32_t packetNum); // for Ack, returns false if duplicate
-		uint32_t GetHighestReceivedPacketNum () const
-		{
-			return m_OutOfSequencePackets.empty () ? m_ReceivePacketNum : *m_OutOfSequencePackets.rbegin ();
-		}
+		bool UpdateReceivePacketNum (uint32_t packetNum);
+		uint32_t GetHighestReceivedPacketNum () const { return m_HighestReceivedPacketNum; }
 		void HandleFirstFragment (const uint8_t * buf, size_t len);
 		void HandleFollowOnFragment (const uint8_t * buf, size_t len);
 		void HandleRelayRequest (const uint8_t * buf, size_t len);
 		void HandleRelayIntro (const uint8_t * buf, size_t len, int attempts = 0);
-		void HandleRelayResponse (const uint8_t * buf, size_t len);
-		virtual void HandlePeerTest (const uint8_t * buf, size_t len);
+		void HandleRelayResponse (const uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint * from);
+		virtual void HandlePeerTest (
+			const uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint * sender = nullptr);
 		void HandleI2NPMsg (std::shared_ptr<I2NPMessage> && msg);
 
 		size_t CreateRouterInfoBlock (uint8_t * buf, size_t len, std::shared_ptr<const i2p::data::RouterInfo> r);
 		size_t CreateRouterInfoBlock (
 			uint8_t * buf, size_t len, std::shared_ptr<const i2p::data::RouterInfo::Buffer> riBuffer);
-		size_t CreateAckBlock (uint8_t * buf, size_t len);
+		size_t CreateAckBlock (uint8_t * buf, size_t len) const;
+		size_t CreateRelayTagBlock (uint8_t * buf, size_t len) const;
 		size_t CreateI2NPBlock (uint8_t * buf, size_t len, std::shared_ptr<I2NPMessage> && msg);
 		size_t CreateFirstFragmentBlock (uint8_t * buf, size_t len, std::shared_ptr<I2NPMessage> msg);
 		size_t CreateFollowOnFragmentBlock (
@@ -1462,9 +1515,17 @@ namespace transport
 		// the peer's SessionCreated clock observation.
 		std::optional<int64_t> m_CreatedClockDelta;
 		Header m_SessionConfirmedHeader { };
+		// Inbound only. Fragment zero's header and ciphertext are
+		// covered by the accepted handshake. Never keep Noise keys
+		// to recognize a retransmission after the split.
+		struct InboundConfirmation
+		{
+			std::vector<uint8_t> wire;
+			uint64_t expires = 0, next = 0;
+			unsigned remaining = 3;
+		};
+		std::unique_ptr<InboundConfirmation> m_InboundConfirmation;
 		bool m_IsVersionFallback = false;
-		bool m_IsFirstReceivePacket = true;
-		bool m_ReceivedPacketZero = false;
 		std::unique_ptr<HandshakePacket> m_SentHandshakePacket; // SessionRequest, SessionCreated or SessionConfirmed
 #if OPENSSL_PQ
 		std::unique_ptr<i2p::crypto::MLKEMKeys> m_PQKeys;
@@ -1481,12 +1542,16 @@ namespace transport
 		std::atomic<SSU2SessionState> m_State;
 		std::atomic<bool> m_Terminated { false };
 		uint8_t m_KeyDataSend[64] = { }, m_KeyDataReceive[64] = { };
-		uint32_t m_SendPacketNum, m_ReceivePacketNum, m_LastDatetimeSentPacketNum;
-		std::set<uint32_t> m_OutOfSequencePackets; // packet nums > receive packet num
+		uint32_t m_SendPacketNum, m_HighestReceivedPacketNum, m_LastDatetimeSentPacketNum;
+		// Bit n records receipt of highest - n. Bit 0 stays clear until
+		// the first authenticated packet, which may itself be packet 0.
+		std::bitset<SSU2_RECEIVE_WINDOW_SIZE> m_ReceivedPackets;
 		std::map<uint32_t, std::shared_ptr<SSU2SentPacket>> m_SentPackets; // packetNum -> packet
 		std::unordered_map<uint32_t, std::shared_ptr<SSU2IncompleteMessage>> m_IncompleteMessages; // msgID -> I2NP
 		std::unordered_map<uint32_t, RelaySession>
 			m_RelaySessions; // nonce -> pending relay introduction (role, target, timestamp)
+		// The one Bob selected for Alice's outstanding RelayRequest.
+		std::optional<i2p::data::IdentHash> m_Introducer;
 		std::unordered_map<uint32_t, uint32_t> m_RecentRelayRequests; // nonce->timestamp, Bob replay cache (bounded)
 		std::list<std::shared_ptr<I2NPMessage>> m_SendQueue;
 		std::list<WaitingPacket> m_Waiting;
@@ -1506,6 +1571,7 @@ namespace transport
 		mutable std::mutex m_OnEstablishedMutex;
 		OnEstablished m_OnEstablished; // callback from Established, guarded by m_OnEstablishedMutex
 		boost::asio::steady_timer m_ConnectTimer;
+		uint64_t m_ConnectGeneration = 0;
 		SSU2TerminationReason m_TerminationReason;
 		size_t m_MaxPayloadSize;
 		SSU2PathMtu m_PathMtu;
@@ -1514,8 +1580,6 @@ namespace transport
 		uint64_t m_LastResendTime, m_LastResendAttemptTime, m_NextRouterInfoResendTime; // in milliseconds
 		// Firewall keepalive ping time in milliseconds; service-thread owned.
 		uint64_t m_LastFirewallPingTimestamp;
-		int m_NumRanges;
-		uint8_t m_Ranges[(SSU2_MAX_NUM_ACK_RANGES + 1) * 2]; // ranges sent with previous Ack if any
 	};
 
 	/// Obfuscation mask for one 8-byte half of an SSU2 header.

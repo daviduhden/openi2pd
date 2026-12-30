@@ -17,6 +17,7 @@
 #include <array>
 #include <optional>
 #include <cstring>
+#include <functional>
 #include "Crypto.h"
 #include "Random.h"
 #include "I2PEndian.h"
@@ -1341,8 +1342,11 @@ namespace data
 		case CRYPTO_KEY_TYPE_ECIES_MLKEM512_X25519_AEAD:
 		case CRYPTO_KEY_TYPE_ECIES_MLKEM768_X25519_AEAD:
 		case CRYPTO_KEY_TYPE_ECIES_MLKEM1024_X25519_AEAD:
-			return std::make_shared<i2p::crypto::ECIESX25519AEADRatchetDecryptor> (key);
-			break;
+		{
+			auto decryptor = std::make_shared<i2p::crypto::ECIESX25519AEADRatchetDecryptor> (key);
+			if (!decryptor->HasPrivateKey ()) return nullptr;
+			return decryptor;
+		}
 		case CRYPTO_KEY_TYPE_ECIES_P256_SHA256_AES256CBC:
 			return std::make_shared<i2p::crypto::ECIESP256Decryptor> (key);
 			break;
@@ -1479,16 +1483,32 @@ namespace data
 
 	bool PrivateKeys::GenerateCryptoKeyPair (CryptoKeyType type, uint8_t * priv, uint8_t * pub)
 	{
-		// Both buffers are 256 bytes long. Only the type's own key length is
-		// meaningful; the remaining bytes stay zero padding for the legacy
-		// 256-byte key-file layout and must not be checked.
+		return GenerateCryptoKeyPairInto (type, priv ? std::span<uint8_t> (priv, 256) : std::span<uint8_t> (),
+			pub ? std::span<uint8_t> (pub, 256) : std::span<uint8_t> ());
+	}
+
+	bool PrivateKeys::GenerateCryptoKeyPairInto (
+		CryptoKeyType type, std::span<uint8_t> privateField, std::span<uint8_t> publicField)
+	{
+		// Destination sections can be shorter than legacy identity fields.
+		// Neither the provider nor a failure path may touch their neighbors.
 		const size_t privLen = i2p::crypto::GetCryptoPrivateKeyLen (type);
 		const size_t pubLen = i2p::crypto::GetCryptoPublicKeyLen (type);
-		if (!priv || !pub || !privLen || !pubLen || privLen > 256 || pubLen > 256)
+		auto * priv = privateField.data ();
+		auto * pub = publicField.data ();
+		auto clearOnFailure = i2p::modern::ScopeExit (
+			[&] () noexcept
+			{
+				if (!privateField.empty ()) OPENSSL_cleanse (priv, privateField.size ());
+				if (!publicField.empty ()) memset (pub, 0, publicField.size ());
+			});
+		const std::less<const uint8_t *> before;
+		if (!privLen || !pubLen || privLen > 256 || pubLen > 256
+			|| (privateField.size () != privLen && privateField.size () != 256)
+			|| (publicField.size () != pubLen && publicField.size () != 256)
+			|| (before (priv, pub + publicField.size ()) && before (pub, priv + privateField.size ())))
 		{
-			LogPrint (eLogError, "Identity: Crypto key type ", (int)type, " is not supported");
-			if (priv) OPENSSL_cleanse (priv, 256);
-			if (pub) memset (pub, 0, 256);
+			LogPrint (eLogError, "Identity: Invalid output fields or unsupported encryption type ", (int)type);
 			return false;
 		}
 		auto isAllZero = [] (const uint8_t * buf, size_t len)
@@ -1522,10 +1542,12 @@ namespace data
 		if (!generated || isAllZero (priv, privLen) || isAllZero (pub, pubLen))
 		{
 			LogPrint (eLogError, "Identity: Crypto key generation failed for type ", (int)type);
-			OPENSSL_cleanse (priv, 256);
-			memset (pub, 0, 256);
 			return false;
 		}
+		// A reused legacy field must not retain an earlier key in its tail.
+		if (privateField.size () > privLen) OPENSSL_cleanse (priv + privLen, privateField.size () - privLen);
+		if (publicField.size () > pubLen) memset (pub + pubLen, 0, publicField.size () - pubLen);
+		clearOnFailure.dismiss ();
 		return true;
 	}
 

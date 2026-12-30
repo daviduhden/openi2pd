@@ -405,9 +405,15 @@ struct I2NPMessage
 	// dispatch paths from the outer garlic's `from` pointer; never set for
 	// a non-clove message.
 	bool fromTunnel = false;
-	// Local authority for an optional reply to this exact peer.
-	// Never serialized or propagated into copies or garlic cloves.
+	// Local authority for a reply or a direct search response attributed
+	// to this exact peer. Expiration must never imply a tunneled origin.
+	// Never serialized or copied; a directly received garlic propagates
+	// it to its cloves so a reply stays bound to the authenticated peer.
 	std::weak_ptr<transport::TransportSession> immediateTransport;
+	// Retain the identity observed at authenticated dispatch, without
+	// keeping a transport session or its owning server alive in netDb.
+	std::shared_ptr<const data::IdentityEx> directPeer;
+	const data::IdentHash * GetNetDbPeer () const noexcept;
 	// Pin only authenticated peer identity through the build queues.
 	// Never infer a previous hop from an encrypted record or a clove.
 	std::shared_ptr<const data::IdentityEx> buildSender;
@@ -465,6 +471,11 @@ struct I2NPMessage
 	const uint8_t * GetBuffer () const { return buf + offset; };
 	size_t GetLength () const { return len - offset; };
 	size_t GetPayloadLength () const { return GetLength () - I2NP_HEADER_SIZE; };
+	/// Validate geometry before reading a type or subtracting the header.
+	bool HasHeader () const noexcept
+	{
+		return buf && offset <= len && len <= maxLen && len - offset >= I2NP_HEADER_SIZE;
+	}
 
 	/// Advance the message start to the requested byte alignment.
 	/// Zero alignment, invalid geometry or insufficient conservative
@@ -508,6 +519,7 @@ struct I2NPMessage
 		fromClove = other.fromClove;
 		fromTunnel = other.fromTunnel;
 		immediateTransport.reset ();
+		directPeer.reset ();
 		buildSender.reset ();
 		return *this;
 	}
@@ -517,6 +529,8 @@ struct I2NPMessage
 	size_t GetNTCP2Length () const { return GetPayloadLength () + I2NP_NTCP2_HEADER_SIZE; };
 	void FromNTCP2 ()
 	{
+		immediateTransport.reset ();
+		directPeer.reset ();
 		buildSender.reset ();
 		const uint8_t * ntcp2 = GetNTCP2Header ();
 		memcpy (GetHeader () + I2NP_HEADER_TYPEID_OFFSET, ntcp2 + I2NP_HEADER_TYPEID_OFFSET, 5); // typeid + msgid
@@ -626,12 +640,44 @@ constexpr bool IsAllowedCloveMessageType (uint8_t typeID, bool fromTunnel) noexc
 /*
  * Java DatabaseLookup admission. A directly received message and a
  * clove of a garlic received directly from a peer are dispatched to the
- * netDb; a message or clove that crossed an I2NP tunnel is dropped. The
- * caller still requires floodfill mode.
+ * netDb. A message or clove that crossed an I2NP tunnel is dropped.
+ * Lookup type and local role narrow admission independently.
  */
 inline bool IsDatabaseLookupDispatchAllowed (const I2NPMessage & msg)
 {
 	return msg.from == nullptr && !msg.fromTunnel;
+}
+
+/// Only a live, authenticated transport can supply this context.
+constexpr bool NeedsNetDbPeer (uint8_t type) noexcept
+{
+	return type == eI2NPDatabaseLookup || type == eI2NPDatabaseStore || type == eI2NPDatabaseSearchReply
+		|| type == eI2NPGarlic;
+}
+
+inline const data::IdentHash * I2NPMessage::GetNetDbPeer () const noexcept
+{
+	// A clove of a directly received garlic inherits the authenticated
+	// outer peer. A tunnel-delivered garlic or clove cannot supply it.
+	if (!directPeer || IsTunnelOrigin () || !HasHeader () || !NeedsNetDbPeer (GetTypeID ())) return nullptr;
+	const auto & hash = directPeer->GetIdentHash ();
+	return hash.IsZero () ? nullptr : &hash;
+}
+
+/// Java FloodfillDatabaseLookupMessageHandler drops ANY and EXPL
+/// before queuing on ordinary routers. Reply flags are independent.
+constexpr bool IsDatabaseLookupTypeAllowed (bool floodfill, uint8_t flags) noexcept
+{
+	const auto type = flags & DATABASE_LOOKUP_TYPE_FLAGS_MASK;
+	return floodfill || type == DATABASE_LOOKUP_TYPE_ROUTERINFO_LOOKUP || type == DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP;
+}
+
+inline bool CanQueueDatabaseLookup (const I2NPMessage & msg, bool floodfill, bool hidden) noexcept
+{
+	// Two hashes, a flag byte and at least the two-byte exclusion count.
+	// The worker validates the tunnel field, keys and peer list again.
+	return msg.HasHeader () && msg.GetPayloadLength () >= 67 && IsDatabaseLookupDispatchAllowed (msg)
+		&& (floodfill || !hidden) && IsDatabaseLookupTypeAllowed (floodfill, msg.GetPayload ()[64]);
 }
 
 std::shared_ptr<I2NPMessage> NewI2NPMessage ();
@@ -690,6 +736,9 @@ struct DatabaseSearchReply
 };
 
 bool ParseDatabaseSearchReply (const uint8_t * buf, size_t len, DatabaseSearchReply & reply);
+/// Consume the complete peer list on the wire and retain only the
+/// requested prefix. The declared count always locates the sender.
+bool ParseDatabaseSearchReply (const uint8_t * buf, size_t len, DatabaseSearchReply & reply, size_t maxPeers);
 
 /// Store factories borrow immutable records for serialization.
 /// A token without a tunnel requests direct delivery. A supplied

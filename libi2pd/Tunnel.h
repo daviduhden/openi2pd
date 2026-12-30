@@ -217,8 +217,12 @@ namespace tunnel
 		virtual bool Recreate () = 0;
 
 		std::shared_ptr<TunnelPool> GetTunnelPool () const { return m_Pool.Load (std::memory_order_acquire); };
+		/// A detached tunnel must not acquire the routing authority of
+		/// a direct router tunnel that never belonged to any pool.
+		bool HadTunnelPool () const { return m_HadTunnelPool.load (std::memory_order_acquire); }
 		void SetTunnelPool (std::shared_ptr<TunnelPool> pool)
 		{
+			if (pool) m_HadTunnelPool.store (true, std::memory_order_release);
 			m_Pool.Store (std::move (pool), std::memory_order_release);
 		};
 
@@ -289,6 +293,7 @@ namespace tunnel
 		std::vector<TunnelHop> m_Hops;
 		// Portable atomic shared_ptr storage with a libc++ fallback.
 		mutable i2p::util::AtomicSharedPtr<TunnelPool> m_Pool; // pool, tunnel belongs to, or null
+		std::atomic<bool> m_HadTunnelPool { false };
 		std::atomic<TunnelState> m_State;
 		i2p::data::RouterInfo::CompatibleTransports m_FarEndTransports;
 		std::atomic<bool> m_IsRecreated; // if tunnel is replaced by new, or new tunnel requested to replace

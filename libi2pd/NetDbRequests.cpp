@@ -150,6 +150,29 @@ namespace data
 		InvokeRequestComplete (nullptr);
 	}
 
+	bool RequestedDestination::TrackAttempt (
+		const IdentHash & peer, const std::shared_ptr<const i2p::tunnel::InboundTunnel> & inbound)
+	{
+		// Record only a successfully constructed request. Never send
+		// a lookup for which the return route cannot be retained.
+		if (!m_IsActive || peer.IsZero ()
+			|| (m_RequestedPeers.size () >= MAX_TRACKED_REQUESTED_PEERS && !IsRequestedPeer (peer)))
+			return false;
+		const auto previous = m_ReplySequence ? m_ReplySequence->load () : 0;
+		if (previous == UINT64_MAX) return false;
+		// If allocation fails, an exclusion alone cannot authorize a reply.
+		if (m_ExcludedPeers.size () < MAX_TRACKED_REQUESTED_PEERS) m_ExcludedPeers.insert (peer);
+		m_RequestedPeers.insert_or_assign (peer, ReplyRoute { inbound, previous + 1 });
+		m_LastPeer = peer;
+		m_LastRequestTime = i2p::util::GetMonotonicMilliseconds ();
+		++m_NumAttempts;
+		m_IsSentDirectly = !inbound;
+		// Publish only after recording the route. An answer queued
+		// before this attempt cannot become authorized by the retry.
+		if (m_ReplySequence) m_ReplySequence->store (previous + 1);
+		return true;
+	}
+
 	std::shared_ptr<I2NPMessage> RequestedDestination::BuildTunneledLookup (
 		const i2p::tunnel::InboundTunnel & replyTunnel)
 	{
@@ -173,13 +196,7 @@ namespace data
 	{
 		if (!replyTunnel) return nullptr;
 		auto msg = WrapForFloodfill (router, BuildTunneledLookup (*replyTunnel));
-		if (!msg) return nullptr;
-		if (m_ExcludedPeers.size () < MAX_TRACKED_REQUESTED_PEERS) m_ExcludedPeers.insert (router->GetIdentHash ());
-		if (m_RequestedPeers.size () < MAX_TRACKED_REQUESTED_PEERS) m_RequestedPeers.insert (router->GetIdentHash ());
-		m_LastPeer = router->GetIdentHash ();
-		m_LastRequestTime = i2p::util::GetMonotonicMilliseconds ();
-		m_NumAttempts++;
-		m_IsSentDirectly = false;
+		if (!msg || !TrackAttempt (router->GetIdentHash (), replyTunnel)) return nullptr;
 		return msg;
 	}
 
@@ -220,13 +237,7 @@ namespace data
 		if (!local || !published || local->GetIdentHash () != published->GetIdentHash ()) return nullptr;
 		auto msg = i2p::CreateRouterInfoDatabaseLookupMsg (
 			m_Destination, local->GetIdentHash (), 0, m_IsExploratory, &m_ExcludedPeers);
-		if (!msg) return nullptr;
-		if (m_ExcludedPeers.size () < MAX_TRACKED_REQUESTED_PEERS) m_ExcludedPeers.insert (floodfill);
-		if (m_RequestedPeers.size () < MAX_TRACKED_REQUESTED_PEERS) m_RequestedPeers.insert (floodfill);
-		m_LastPeer = floodfill;
-		m_NumAttempts++;
-		m_LastRequestTime = i2p::util::GetMonotonicMilliseconds ();
-		m_IsSentDirectly = true;
+		if (!msg || !TrackAttempt (floodfill, nullptr)) return nullptr;
 		return msg;
 	}
 
@@ -345,18 +356,27 @@ namespace data
 		m_RequestedDestinationsPool.CleanUpMt ();
 	}
 
-	void NetDbRequests::Submit (std::function<void (NetDbRequests *)> task)
+	void NetDbRequests::Submit (std::function<void (NetDbRequests *)> task, bool searchReply)
 	{
 		{
 			std::lock_guard lock (m_SubmissionMutex);
 			if (m_Accepting.load ())
 			{
+				if (searchReply && m_QueuedSearchReplies >= MAX_QUEUED_SEARCH_REPLIES) return;
 				boost::asio::post (GetIOService (),
-					[weak = weak_from_this (), task = std::move (task)]
+					[weak = weak_from_this (), task = std::move (task), searchReply]
 					{
 						auto service = weak.lock ();
+						if (service && searchReply)
+						{
+							std::lock_guard admission (service->m_SubmissionMutex);
+							--service->m_QueuedSearchReplies;
+						}
 						task (service && service->m_Accepting.load () ? service.get () : nullptr);
 					});
+				// Count only successful posts. The consumer takes
+				// the same lock, even when Stop drains the queue.
+				if (searchReply) ++m_QueuedSearchReplies;
 				return;
 			}
 		}
@@ -416,7 +436,7 @@ namespace data
 			if (requestComplete) requestComplete (nullptr);
 			return nullptr;
 		}
-		if (m_RequestedDestinations.size () >= MAX_NUM_PENDING_REQUESTS || m_LastRegistration.load () == UINT64_MAX)
+		if (m_RequestedDestinations.size () >= MAX_NUM_PENDING_REQUESTS || m_ReplySequence->load () == UINT64_MAX)
 		{
 			LogPrint (eLogWarning, "NetDbReq: Too many pending requests");
 			if (requestComplete) requestComplete (nullptr);
@@ -437,7 +457,8 @@ namespace data
 			UnindexRequest (destination);
 			throw;
 		}
-		dest->m_Registration = ++m_LastRegistration;
+		dest->m_ReplySequence = m_ReplySequence;
+		dest->m_Registration = m_ReplySequence->fetch_add (1) + 1;
 		return dest;
 	}
 
@@ -470,7 +491,7 @@ namespace data
 				}
 				else if (!request->m_HadLocalDrop && request->m_RequestedPeers.size () == 1)
 				{
-					authoritative = *request->m_RequestedPeers.begin ();
+					authoritative = request->m_RequestedPeers.begin ()->first;
 				}
 				if (authoritative)
 				{
@@ -544,8 +565,9 @@ namespace data
 			// Updates use existing profiles only, with no disk I/O and no
 			// lock held across profile work.
 			const auto nowMs = i2p::util::GetMillisecondsSinceEpoch ();
-			for (const auto & peer : request->m_RequestedPeers)
+			for (const auto & queried : request->m_RequestedPeers)
 			{
+				const auto & peer = queried.first;
 				if (request->m_RepliedPeers.contains (peer)) continue;
 				if (auto profile = GetRouterProfileIfExists (peer)) profile->RecordLookupFailure (nowMs);
 			}
@@ -775,49 +797,49 @@ namespace data
 
 	void NetDbRequests::PostDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg)
 	{
+		const auto through = m_ReplySequence->load ();
+		if (!m_Accepting.load () || !msg || !msg->HasHeader () || msg->GetTypeID () != eI2NPDatabaseSearchReply)
+			return;
+		DatabaseSearchReply reply;
+		if (!ParseDatabaseSearchReply (
+				msg->GetPayload (), msg->GetPayloadLength (), reply, NETDB_MAX_NUM_SEARCH_REPLY_PEER_HASHES)
+			|| reply.key.IsZero () || reply.from.IsZero () || !IsPendingRouterInfoLookup (reply.key))
+			return;
+		// Our RI and exploratory lookups request no reply key. Java
+		// sends a plain DSRM directly or down the selected tunnel. A clove
+		// of a directly received garlic inherits the outer peer, while a
+		// tunnel-delivered garlic supplies no direct route evidence.
+		// Encrypted client replies have their own destination handler.
+		if (msg->fromTunnel || (!msg->from && !MatchesDirectDatabasePeer (*msg, reply.from)))
+			return;
+		// Keep only bounded referrals and a weak route identifier.
+		const RequestedDestination::ReplyTunnel inbound (msg->from);
 		Submit (
-			[msg = std::move (msg), through = m_LastRegistration.load ()] (NetDbRequests * self)
+			[reply = std::move (reply), through, inbound] (NetDbRequests * self)
 			{
-				if (self) self->HandleDatabaseSearchReplyMsg (msg, through);
-			});
+				if (self) self->HandleDatabaseSearchReplyMsg (reply, through, inbound);
+			},
+			true);
 	}
 
-	void NetDbRequests::HandleDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg, uint64_t admittedThrough)
+	void NetDbRequests::HandleDatabaseSearchReplyMsg (const DatabaseSearchReply & reply, uint64_t admittedThrough,
+		const RequestedDestination::ReplyTunnel & inbound)
 	{
-		if (!msg) return;
-		DatabaseSearchReply reply;
-		if (!ParseDatabaseSearchReply (msg->GetPayload (), msg->GetPayloadLength (), reply))
-		{
-			// Truncated key/count/peer list/from, or a declared count that
-			// does not fit the payload. Never treat trailing bytes as peers.
-			LogPrint (eLogWarning, "NetDbReq: Malformed database search reply, ", msg->GetPayloadLength (), " bytes");
-			return;
-		}
-		LogPrint (eLogDebug, "NetDbReq: DatabaseSearchReply for ", reply.key.ToBase64 (), " num=", reply.peers.size ());
-		if (reply.key.IsZero ())
-		{
-			LogPrint (eLogWarning, "NetDbReq: Database search reply has zero search key");
-			return;
-		}
-		if (reply.from.IsZero ())
-		{
-			LogPrint (eLogWarning, "NetDbReq: Database search reply has zero sender hash");
-			return;
-		}
-
+		LogPrint (eLogDebug, "NetDbReq: DatabaseSearchReply referrals retained=", reply.peers.size ());
 		auto dest = FindRequest (reply.key);
 		if (!dest || !dest->IsActive () || dest->m_Registration > admittedThrough)
 		{
-			LogPrint (eLogInfo, "NetDbReq: Unsolicited or late database search reply for ", reply.key.ToBase64 ());
+			LogPrint (eLogDebug, "NetDbReq: Unsolicited or late database search reply");
 			return;
 		}
-		// The DatabaseSearchReply "from" hash is unauthenticated (I2NP spec
-		// note), so bind it to the peers this lookup was actually sent to.
-		// A request that has not been sent yet has no valid responder.
-		if (!dest->IsRequestedPeer (reply.from))
+		// I2NP DatabaseSearchReply "from" is unauthenticated. Match
+		// the peer and that attempt's return route before consuming
+		// the answer. A later retry can use a different route.
+		const auto queried = dest->m_RequestedPeers.find (reply.from);
+		if (queried == dest->m_RequestedPeers.end () || queried->second.registration > admittedThrough
+			|| queried->second.inbound.owner_before (inbound) || inbound.owner_before (queried->second.inbound))
 		{
-			LogPrint (eLogWarning, "NetDbReq: Database search reply for ", reply.key.ToBase64 (),
-				" from unexpected sender ", reply.from.ToBase64 ());
+			LogPrint (eLogDebug, "NetDbReq: Unexpected database search reply sender or route");
 			return;
 		}
 		const bool isExploratory = dest->IsExploratory ();
@@ -848,8 +870,7 @@ namespace data
 		// replies must not consume the remaining retry slots.
 		if (!dest->MarkReplyFromPeer (reply.from))
 		{
-			LogPrint (eLogWarning, "NetDbReq: Duplicate database search reply for ", reply.key.ToBase64 (), " from ",
-				reply.from.ToBase64 ());
+			LogPrint (eLogDebug, "NetDbReq: Duplicate database search reply");
 			return;
 		}
 
@@ -860,13 +881,7 @@ namespace data
 			dest->Fail ();
 		}
 
-		// try responses
-		// I2NP recommends at most 16 returned hashes; follow that receiver
-		// policy even though the wire count is 0-255.
-		size_t num = std::min (reply.peers.size (), NETDB_MAX_NUM_SEARCH_REPLY_PEER_HASHES);
-		if (reply.peers.size () > num)
-			LogPrint (eLogWarning, "NetDbReq: Too many peer hashes ", reply.peers.size (),
-				" in database search reply, reduced to ", num);
+		const auto num = reply.peers.size ();
 		// Merge overlaps before dispatch. The old prefix keeps its FIFO
 		// position and inherits the stricter permission from either reply.
 		const auto pending = m_DiscoveredRouterHashes.size ();
@@ -882,7 +897,6 @@ namespace data
 			// multiply lookup work.
 			if (router.IsZero () || router == reply.from || router == ourIdent || router == reply.key) continue;
 			if (!seenPeers.insert (router).second) continue;
-			if (CheckLogLevel (eLogDebug)) LogPrint (eLogDebug, "NetDbReq: ", i, ": ", router.ToBase64 ());
 
 			if (isExploratory)
 			{

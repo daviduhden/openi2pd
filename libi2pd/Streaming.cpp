@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <chrono>
 #include <future>
+#include <limits>
 #include <utility>
 #include <cstring>
 #include "Crypto.h"
@@ -24,6 +25,8 @@
 #include "Tunnel.h"
 #include "Timestamp.h"
 #include "Destination.h"
+#include "LeaseSetRefresh.h"
+#include "NetDb.hpp"
 #include "Streaming.h"
 #include "Modern.h"
 
@@ -33,6 +36,39 @@ namespace stream
 {
 	namespace
 	{
+		constexpr uint64_t PacketInterval (int bytesPerSecond)
+		{
+			if (bytesPerSecond <= 0) return 0;
+			return std::max<uint64_t> (1, 1000000ULL * STREAMING_MTU / static_cast<uint64_t> (bytesPerSecond));
+		}
+
+		// Cap wall-clock samples before narrowing. A long suspend
+		// must not overflow the timeout or its wire representation.
+		constexpr int RttSample (uint64_t now, uint64_t sent)
+		{
+			return now > sent ? static_cast<int> (std::min<uint64_t> (now - sent, INITIAL_RTO)) : 1;
+		}
+
+		constexpr int ResendTimeout (double milliseconds)
+		{
+			return static_cast<int> (std::clamp<double> (milliseconds, MIN_RTO, INITIAL_RTO));
+		}
+
+		bool HasPeerRoute (const std::shared_ptr<const i2p::data::LeaseSet> & remote)
+		{
+			// A MetaLeaseSet or unopened outer record has no route.
+			// In LS1 the incompatibility flag describes inbound support.
+			return remote && remote->IsValid () && remote->GetIdentity () && !remote->IsExpired ()
+				&& (remote->GetStoreType () == i2p::data::NETDB_STORE_TYPE_LEASESET || !remote->IsIncompatibleCrypto ())
+				&& !remote->GetNonExpiredLeases ().empty ();
+		}
+
+		bool IsRoutableLeaseSet (const i2p::client::LeaseSetDestination & owner,
+			const std::shared_ptr<const i2p::data::LeaseSet> & remote)
+		{
+			return HasPeerRoute (remote) && owner.IsLeaseSetAuthorized (*remote);
+		}
+
 		bool EqualsIgnoreCase (std::string_view left, std::string_view right)
 		{
 			if (left.size () != right.size ()) return false;
@@ -401,7 +437,7 @@ namespace stream
 		// must not make GetFlags()/GetOptionSize() read stale pool memory.
 		bool ValidatePacket (const Packet * packet)
 		{
-			if (!packet || packet->len < 22 || packet->len > MAX_PACKET_SIZE) return false;
+			if (!packet || packet->offset || packet->len < 22 || packet->len > MAX_PACKET_SIZE) return false;
 			size_t numNacks = packet->buf[16];
 			if (packet->len < 22 + numNacks * 4) return false;
 			size_t optionsOffset = 17 + numNacks * 4 + 3; // option size field
@@ -511,74 +547,90 @@ namespace stream
 		size_t offset1 = 0;
 		for (const auto & [b, l] : bufs)
 		{
-			if (offset1 >= totalLen) break;
-			auto copyLen = std::min (l, totalLen - offset1);
-			if (copyLen) memcpy (buf + offset1, b, copyLen);
-			offset1 += copyLen;
+			if ((l && !b) || l > totalLen - offset1)
+				throw std::invalid_argument ("Streaming: invalid send segment");
+			if (l) memcpy (buf + offset1, b, l);
+			offset1 += l;
+		}
+		if (offset1 != totalLen) throw std::invalid_argument ("Streaming: incomplete send segments");
+	}
+
+	void SendBuffer::Complete (const boost::system::error_code & ec) noexcept
+	{
+		// Reentrant cancellation and aliases must observe a retired handler.
+		auto complete = std::exchange (handler, nullptr);
+		if (!complete) return;
+		try
+		{
+			complete (ec, offset);
+		}
+		catch (...)
+		{
+			// A client exception cannot strand the rest of the batch or
+			// escape a destructor that is releasing outstanding writes.
+			LogPrint (eLogError, "Streaming: send completion failed");
 		}
 	}
 
 	void SendBufferQueue::Add (std::shared_ptr<SendBuffer> && buf)
 	{
-		if (buf)
+		if (!buf || buf->m_Submitted.test_and_set ()) return;
+		const size_t size = m_Size.load (std::memory_order_relaxed);
+		if (m_Destroying || buf->offset > buf->len
+			|| buf->GetRemainingSize () > std::numeric_limits<size_t>::max () - size)
+			return buf->Cancel ();
+		const size_t bytes = buf->GetRemainingSize ();
+		if (!bytes) return buf->Complete ({ });
+		auto & slot = m_Tail ? m_Tail->m_Next : m_Head;
+		slot = std::move (buf);
+		m_Tail = slot.get ();
+		m_Size.store (size + bytes, std::memory_order_release);
+	}
+
+	void SendBufferQueue::Finish (std::shared_ptr<SendBuffer> batch, const boost::system::error_code & ec) noexcept
+	{
+		// Unlink before each callback so a retained alias cannot keep the
+		// remaining payloads alive. Iteration also bounds destructor depth.
+		while (batch)
 		{
-			m_Size.fetch_add (buf->len, std::memory_order_relaxed);
-			m_Buffers.push_back (std::move (buf));
+			auto current = std::move (batch);
+			batch = std::move (current->m_Next);
+			current->Complete (ec);
 		}
 	}
 
 	size_t SendBufferQueue::Get (uint8_t * buf, size_t len)
 	{
-		const size_t size = m_Size.load (std::memory_order_relaxed);
-		if (!size) return 0;
+		if (!buf || !len || !m_Head) return 0;
+		auto * pending = &m_Head;
 		size_t offset = 0;
-		if (len >= size)
+		while (*pending && offset < len)
 		{
-			for (auto & it : m_Buffers)
-			{
-				auto rem = it->GetRemainingSize ();
-				memcpy (buf + offset, it->GetRemaningBuffer (), rem);
-				offset += rem;
-			}
-			m_Buffers.clear ();
-			m_Size.store (0, std::memory_order_release);
-			return offset;
+			auto & next = **pending;
+			const size_t bytes = std::min (next.GetRemainingSize (), len - offset);
+			memcpy (buf + offset, next.GetRemaningBuffer (), bytes);
+			next.offset += bytes;
+			offset += bytes;
+			if (!next.GetRemainingSize ()) pending = &next.m_Next;
 		}
-		else
+		// Handlers can inspect or reenter the queue. Publish the entire
+		// change first, including any partially consumed trailing buffer.
+		m_Size.fetch_sub (offset, std::memory_order_release);
+		if (pending != &m_Head)
 		{
-			while (!m_Buffers.empty () && offset < len)
-			{
-				auto nextBuffer = m_Buffers.front ();
-				auto rem = nextBuffer->GetRemainingSize ();
-				if (offset + rem <= len)
-				{
-					// whole buffer
-					memcpy (buf + offset, nextBuffer->GetRemaningBuffer (), rem);
-					offset += rem;
-					m_Buffers.pop_front (); // delete it
-				}
-				else
-				{
-					// partially
-					rem = len - offset;
-					memcpy (buf + offset, nextBuffer->GetRemaningBuffer (), rem);
-					nextBuffer->offset += rem;
-					offset = len; // break
-				}
-			}
-			m_Size.fetch_sub (offset, std::memory_order_release);
+			auto completed = std::move (m_Head);
+			m_Head = std::move (*pending);
+			if (!m_Head) m_Tail = nullptr;
+			Finish (std::move (completed), { });
 		}
 		return offset;
 	}
 
-	void SendBufferQueue::CleanUp ()
+	void SendBufferQueue::CleanUp () noexcept
 	{
-		if (!m_Buffers.empty ())
-		{
-			for (auto & it : m_Buffers) it->Cancel ();
-			m_Buffers.clear ();
-			m_Size.store (0, std::memory_order_release);
-		}
+		m_Tail = nullptr;
+		m_Size.store (0, std::memory_order_release);
+		Finish (std::move (m_Head), boost::asio::error::make_error_code (boost::asio::error::operation_aborted));
 	}
 
 	Stream::Stream (boost::asio::io_context & service, std::shared_ptr<StreamingDestination> local,
@@ -614,6 +666,7 @@ namespace stream
 		, m_LocalDestinationOwner (local) // copy: later initializers still use local
 		, m_LocalDestination (*m_LocalDestinationOwner)
 		, m_RemoteLeaseSet (remote)
+		, m_RequireBlinded (i2p::client::NeedsBlindedRefresh (remote.get (), remote->GetIdentHash ()))
 		, m_SizeToReceive (0)
 		, m_ReceiveTimer (m_Service)
 		, m_SendTimer (m_Service)
@@ -627,7 +680,8 @@ namespace stream
 		, m_MinRTT (INITIAL_RTT)
 		, m_SlowRTT (INITIAL_RTT)
 		, m_FastRTT (INITIAL_RTT)
-		, m_WindowSize (INITIAL_WINDOW_SIZE)
+		, m_WindowSize (
+			static_cast<float> (std::min (INITIAL_WINDOW_SIZE, local->GetOwner ()->GetStreamingMaxWindowSize ())))
 		, m_MaxWindowSize (static_cast<float> (local->GetOwner ()->GetStreamingMaxWindowSize ()))
 		, m_LastWindowDropSize (0)
 		, m_WindowDropTargetSize (0)
@@ -636,7 +690,7 @@ namespace stream
 		, m_AckDelay (local->GetOwner ()->GetStreamingAckDelay ())
 		, m_PrevRTTSample (INITIAL_RTT)
 		, m_Jitter (0)
-		, m_MinPacingTime (0)
+		, m_MinPacingTime (PacketInterval (local->GetOwner ()->GetStreamingOutboundSpeed ()))
 		, m_PacingTime (INITIAL_PACING_TIME)
 		, m_PacingTimeRem (0)
 		, m_LastSendTime (0)
@@ -646,7 +700,7 @@ namespace stream
 		, m_LastWindowIncTime (0)
 		, m_LastACKRequestTime (0)
 		, m_LastACKSendTime (0)
-		, m_PacketACKInterval (1)
+		, m_PacketACKInterval (PacketInterval (local->GetOwner ()->GetStreamingInboundSpeed ()))
 		, m_PacketACKIntervalRem (0)
 		, // for limit inbound speed
 		m_MaxNumResendAttempts (local->GetOwner ()->GetStreamingMaxResends ())
@@ -659,12 +713,6 @@ namespace stream
 		i2p::crypto::FillRandomBytes (
 			std::span { reinterpret_cast<uint8_t *> (&m_RecvStreamID), sizeof (m_RecvStreamID) });
 		m_RemoteIdentity.Store (remote->GetIdentity ());
-		auto outboundSpeed = m_LocalDestinationOwner->GetOwner ()->GetStreamingOutboundSpeed ();
-		if (outboundSpeed) m_MinPacingTime = (1000000LL * STREAMING_MTU) / outboundSpeed;
-
-		auto inboundSpeed
-			= m_LocalDestinationOwner->GetOwner ()->GetStreamingInboundSpeed (); // for limit inbound speed
-		if (inboundSpeed) m_PacketACKInterval = (1000000LL * STREAMING_MTU) / inboundSpeed;
 	}
 
 	Stream::Stream (boost::asio::io_context & service, std::shared_ptr<StreamingDestination> local)
@@ -711,7 +759,8 @@ namespace stream
 		, m_MinRTT (INITIAL_RTT)
 		, m_SlowRTT (INITIAL_RTT)
 		, m_FastRTT (INITIAL_RTT)
-		, m_WindowSize (INITIAL_WINDOW_SIZE)
+		, m_WindowSize (
+			static_cast<float> (std::min (INITIAL_WINDOW_SIZE, local->GetOwner ()->GetStreamingMaxWindowSize ())))
 		, m_MaxWindowSize (static_cast<float> (local->GetOwner ()->GetStreamingMaxWindowSize ()))
 		, m_LastWindowDropSize (0)
 		, m_WindowDropTargetSize (0)
@@ -720,7 +769,7 @@ namespace stream
 		, m_AckDelay (local->GetOwner ()->GetStreamingAckDelay ())
 		, m_PrevRTTSample (INITIAL_RTT)
 		, m_Jitter (0)
-		, m_MinPacingTime (0)
+		, m_MinPacingTime (PacketInterval (local->GetOwner ()->GetStreamingOutboundSpeed ()))
 		, m_PacingTime (INITIAL_PACING_TIME)
 		, m_PacingTimeRem (0)
 		, m_LastSendTime (0)
@@ -730,7 +779,7 @@ namespace stream
 		, m_LastWindowIncTime (0)
 		, m_LastACKRequestTime (0)
 		, m_LastACKSendTime (0)
-		, m_PacketACKInterval (1)
+		, m_PacketACKInterval (PacketInterval (local->GetOwner ()->GetStreamingInboundSpeed ()))
 		, m_PacketACKIntervalRem (0)
 		, // for limit inbound speed
 		m_MaxNumResendAttempts (local->GetOwner ()->GetStreamingMaxResends ())
@@ -742,12 +791,6 @@ namespace stream
 	{
 		i2p::crypto::FillRandomBytes (
 			std::span { reinterpret_cast<uint8_t *> (&m_RecvStreamID), sizeof (m_RecvStreamID) });
-		auto outboundSpeed = m_LocalDestinationOwner->GetOwner ()->GetStreamingOutboundSpeed ();
-		if (outboundSpeed) m_MinPacingTime = (1000000LL * STREAMING_MTU) / outboundSpeed;
-
-		auto inboundSpeed
-			= m_LocalDestinationOwner->GetOwner ()->GetStreamingInboundSpeed (); // for limit inbound speed
-		if (inboundSpeed) m_PacketACKInterval = (1000000LL * STREAMING_MTU) / inboundSpeed;
 	}
 
 	Stream::~Stream ()
@@ -758,26 +801,31 @@ namespace stream
 
 	void Stream::Terminate (bool deleteFromDestination)
 	{
-		m_AckSendTimer.cancel ();
+		// Once Terminated replaces Reset, a SAM poll must still see
+		// the refusal. A graceful close can have unread final data.
+		if (m_Status.load () == eStreamStatusReset || m_IsResetReceived)
+			m_Established.store (false, std::memory_order_release);
+		const auto previous = m_Status.exchange (eStreamStatusTerminated);
+		if (previous == eStreamStatusTerminated) return;
+		m_ReceiveWasReset = previous == eStreamStatusReset || m_IsResetReceived;
+		m_IsRequestingLeaseSet = false;
+		// Deleting the registration may allocate a recently-closed entry.
+		// Drain all sends even on failure, while the stream is still alive.
+		auto self = shared_from_this ();
+		auto drain = i2p::modern::ScopeExit ([this] () noexcept { m_SendBuffer.CleanUp (); });
+		CancelAck ();
 		m_ReceiveTimer.cancel ();
+		++m_ResendGeneration;
 		m_ResendTimer.cancel ();
 		m_SendTimer.cancel ();
-		m_AckSendTimer.cancel ();
-		m_Status.store (eStreamStatusTerminated);
-		//CleanUp (); /* Need to recheck - broke working on windows */
-		if (deleteFromDestination) m_LocalDestination.DeleteStream (shared_from_this ());
+		// A send handler can retain its stream. Break that cycle while
+		// preserving unread payload for the final receive completions.
+		if (deleteFromDestination) m_LocalDestination.DeleteStream (self);
 	}
 
 	void Stream::CleanUp ()
 	{
-		if (m_RoutingSession && !m_SentPackets.empty ()) // free up space in shared window
-		{
-			int numPackets = static_cast<int> (m_SentPackets.size ());
-			int numSentPackets = m_RoutingSession->NumSentPackets ();
-			numSentPackets -= numPackets;
-			if (numSentPackets < 0) numSentPackets = 0;
-			m_RoutingSession->SetNumSentPackets (numSentPackets);
-		}
+		SetRoutingSession (nullptr);
 
 		m_SendBuffer.CleanUp ();
 
@@ -793,10 +841,36 @@ namespace stream
 		m_SavedPackets.clear ();
 	}
 
+	static constexpr bool AckRequiresVerification (uint16_t flags)
+	{
+		return flags & (PACKET_FLAG_SYNCHRONIZE | PACKET_FLAG_CLOSE | PACKET_FLAG_FROM_INCLUDED
+			| PACKET_FLAG_SIGNATURE_INCLUDED | PACKET_FLAG_OFFLINE_SIGNATURE);
+	}
+
+	bool Stream::ApplyPacketAck (Packet * packet, bool delivering)
+	{
+		// A packet sent before the peer learned our stream ID cannot
+		// acknowledge our data. This includes pre-SYN follow-on data.
+		if (m_SendStreamID && m_RecvStreamID && packet->GetSendStreamID () == m_RecvStreamID && !packet->IsNoAck ())
+		{
+			ProcessAck (packet);
+			// A final ACK may carry the last bytes from the peer.
+			// Finish the local close after publishing those bytes.
+			if (!delivering && m_Status.load () == eStreamStatusClosing) Close ();
+		}
+		if (m_Status.load () != eStreamStatusTerminated) return true;
+		// The last data ACK may have triggered our own FIN.
+		if (packet->GetFlags () & PACKET_FLAG_CLOSE)
+			m_LocalDestination.HandleFinal (*packet, GetRemotePort (), GetLocalPort ());
+		return false;
+	}
+
 	void Stream::HandleNextPacket (Packet * packet)
 	{
 		std::unique_ptr<Packet> pending (packet);
-		if (m_Status.load () == eStreamStatusTerminated)
+		// RejectWithReset authenticates its initial SYN in Reset state
+		// so it can issue a single signed refusal without a SYN ACK.
+		if (m_Status.load () == eStreamStatusTerminated || m_IsResetReceived)
 		{
 			m_LocalDestination.DeletePacket (pending.release ());
 			return;
@@ -822,43 +896,58 @@ namespace stream
 			m_LocalDestination.DeletePacket (pending.release ());
 			return;
 		}
-		m_NumReceivedBytes.fetch_add (packet->GetLength (), std::memory_order_relaxed);
-		if (!m_SendStreamID)
+		// A RESET is a control packet, including when its sequence is
+		// zero. Verify it before touching the ACK or receive queues.
+		const auto flags = packet->GetFlags ();
+		if (flags & PACKET_FLAG_RESET)
 		{
-			SetSendStreamID (packet->GetReceiveStreamID ());
-			if (!m_RemoteIdentity.Load () && !packet->from && packet->GetNACKCount () == 8 && // first incoming packet
-				memcmp (packet->GetNACKs (), m_LocalDestination.GetOwner ()->GetIdentHash (), 32))
+			if (packet->GetSendStreamID () == m_RecvStreamID && ProcessOptions (flags, packet))
 			{
-				LogPrint (eLogWarning, "Streaming: Destination mismatch for ",
-					m_LocalDestination.GetOwner ()->GetIdentHash ().ToBase32 ());
+				m_IsResetReceived = true;
+				m_Status.store (eStreamStatusReset);
+				Close ();
+			}
+			m_LocalDestination.DeletePacket (pending.release ());
+			return;
+		}
+		if ((m_SendStreamID && packet->GetReceiveStreamID () != m_SendStreamID)
+			|| (packet->IsSYN () && !packet->GetReceiveStreamID ()))
+		{
+			m_LocalDestination.DeletePacket (pending.release ());
+			return;
+		}
+		if (!m_SendStreamID && !m_IsIncoming && !packet->IsSYN () && !packet->GetSeqn ())
+		{
+			// A plain ACK before the SYN reply cannot consume sequence zero.
+			m_LocalDestination.DeletePacket (pending.release ());
+			return;
+		}
+		// The initial SYN's eight NACK words bind the intended
+		// destination, including when a ratchet delivered the packet.
+		if (!m_SendStreamID && m_IsIncoming && packet->IsSYN () && packet->GetNACKCount () == 8
+			&& memcmp (packet->GetNACKs (), m_LocalDestination.GetOwner ()->GetIdentHash (), 32))
+		{
+			LogPrint (eLogWarning, "Streaming: SYN destination mismatch");
+			m_LocalDestination.DeletePacket (pending.release ());
+			return;
+		}
+		m_NumReceivedBytes.fetch_add (packet->GetLength (), std::memory_order_relaxed);
+
+		// A plain out-of-order ACK can advance independently. In-order
+		// data and all authenticated ACKs wait for option validation.
+		const int64_t receivedSeqn = packet->GetSeqn ();
+		if (!receivedSeqn && m_LastReceivedSequenceNumber >= 0)
+		{
+			// A malformed ACK option or an invalid SYNACK
+			// retransmission must neither retire a send nor elicit a reply.
+			if ((flags && !ProcessOptions (flags, packet)) || !ApplyPacketAck (packet))
+			{
 				m_LocalDestination.DeletePacket (pending.release ());
 				return;
 			}
-		}
-
-		// The ackThrough field is ignored on the initial connection packet
-		// (sendStreamId still 0), whether or not the sender set NO_ACK. Older
-		// clients do not set it.
-		if (!packet->IsNoAck () && !(packet->IsSYN () && !packet->GetSendStreamID ())) // ack received
-			ProcessAck (packet);
-
-		if (m_Status.load () == eStreamStatusTerminated)
-		{
-			// The last data ACK may have triggered our own FIN.
-			if (packet->GetFlags () & (PACKET_FLAG_CLOSE | PACKET_FLAG_RESET))
-				m_LocalDestination.HandleFinal (
-					*packet, m_LocalDestination.m_LastFromPort, m_LocalDestination.m_LastToPort);
-			return;
-		}
-		int32_t receivedSeqn = packet->GetSeqn ();
-		if (!receivedSeqn && m_LastReceivedSequenceNumber >= 0)
-		{
-			uint16_t flags = packet->GetFlags ();
 			if (flags)
 			{
-				// plain ack with options or SYNACK retrans
-				ProcessOptions (flags, packet);
-				if (flags & PACKET_FLAG_SYNCHRONIZE) SendQuickAck (); // to ack SYNACK retrans
+				if (packet->IsSYN ()) SendQuickAck ();
 			}
 			else
 			{
@@ -866,14 +955,14 @@ namespace stream
 				LogPrint (eLogDebug, "Streaming: Plain ACK received");
 				if (m_IsImmediateAckRequested)
 				{
-					auto ts = i2p::util::GetMillisecondsSinceEpoch ();
+					const auto sample = RttSample (i2p::util::GetMillisecondsSinceEpoch (), m_LastSendTime);
 					if (m_IsFirstRttSample)
 					{
-						m_RTT = static_cast<double> (ts - m_LastSendTime);
+						m_RTT = sample;
 						m_IsFirstRttSample = false;
 					}
 					else
-						m_RTT = (m_RTT + (ts - m_LastSendTime)) / 2;
+						m_RTT = (m_RTT + sample) / 2;
 					m_IsImmediateAckRequested = false;
 				}
 			}
@@ -881,15 +970,15 @@ namespace stream
 			return;
 		}
 
+		const bool deferredAck = AckRequiresVerification (flags);
+		const bool inOrder = receivedSeqn == m_LastReceivedSequenceNumber + 1;
+		if (!deferredAck && !inOrder && !ApplyPacketAck (packet)) return;
 		LogPrint (eLogDebug, "Streaming: Received seqn=", receivedSeqn, " on sSID=", m_SendStreamID);
 		// Receive-side reordering and backpressure. Three independent limits
-		// apply below: a queue above three windows drops the packet and sets
-		// the choke flag; a gap of a whole window, or of 256 sequence numbers
-		// when nothing is saved yet, is dropped instead of saved; and a saved
-		// set whose gaps plus the new distance reach 256 is dropped, because
-		// an ACK block carries one NACK-count byte and cannot describe more
-		// missing ranges. A dropped packet is not acknowledged here; the
-		// peer's retransmission recovers it.
+		// apply below. Bound the delivery queue, the distance from the
+		// contiguous prefix and the number of missing sequence numbers
+		// representable by one NACK count. Leave excess packets unacknowledged
+		// for retransmission.
 		if (m_ReceiveQueue.size () > m_MaxWindowSize * 3)
 		{
 			ComponentEvent (
@@ -899,33 +988,50 @@ namespace stream
 			if (!m_IsAckSendScheduled)
 			{
 				SendQuickAck ();
-				auto ackTimeout = m_RTT / 10;
-				if (ackTimeout > m_AckDelay) ackTimeout = m_AckDelay;
-				ScheduleAck (static_cast<int> (ackTimeout));
+				ScheduleDelayedAck ();
 			}
 			return;
 		}
 
-		if (receivedSeqn == m_LastReceivedSequenceNumber + 1)
+		if (inOrder)
 		{
-			// we have received next in sequence message
 			const bool isSYN = packet->IsSYN ();
-			ProcessPacket (pending.release ());
+			// Retire the pre-SYN deadline before processing any
+			// delay request carried by the handshake itself.
+			if (isSYN) CancelAck ();
+			ProcessPacket (pending.release (), true);
 			if (m_Status.load () == eStreamStatusTerminated) return;
 
+			if (isSYN)
+			{
+				// A hole can keep a foreign packet in the set
+				// long enough for an ACK to name it. Check the
+				// whole batch against the verified peer now.
+				int64_t retained = 0;
+				for (auto it = m_SavedPackets.begin (); it != m_SavedPackets.end ();)
+				{
+					auto * saved = *it;
+					// Discarding a foreign packet can expose a
+					// gap too large to represent in a later ACK.
+					const auto missing = saved->GetSeqn () - retained - 1;
+					if (saved->GetReceiveStreamID () == m_SendStreamID && missing >= 0 && missing < 256)
+					{
+						++retained;
+						++it;
+					}
+					else
+					{
+						it = m_SavedPackets.erase (it);
+						m_LocalDestination.DeletePacket (saved);
+					}
+				}
+			}
 			ProcessSavedPackets ();
 			if (m_Status.load () == eStreamStatusTerminated) return;
 
 			// schedule ack for last message
 			if (m_Status.load () == eStreamStatusOpen)
-			{
-				if (!m_IsAckSendScheduled)
-				{
-					auto ackTimeout = m_RTT / 10;
-					if (ackTimeout > m_AckDelay) ackTimeout = m_AckDelay;
-					ScheduleAck (static_cast<int> (ackTimeout));
-				}
-			}
+				ScheduleDelayedAck ();
 			else if (isSYN)
 				// we have to send SYN back to incoming connection
 				SendBuffer (); // also sets m_IsOpen
@@ -934,12 +1040,13 @@ namespace stream
 		{
 			if (receivedSeqn <= m_LastReceivedSequenceNumber)
 			{
+				if (deferredAck && (!ProcessOptions (flags, packet, true) || !ApplyPacketAck (packet))) return;
 				// we have received duplicate
 				LogPrint (eLogInfo, "Streaming: Duplicate message ", receivedSeqn, " on sSID=", m_SendStreamID);
 				if (receivedSeqn <= m_PreviousReceivedSequenceNumber || receivedSeqn == m_LastReceivedSequenceNumber)
 				{
-					m_CurrentOutboundTunnel = m_LocalDestination.GetOwner ()->GetTunnelPool ()->GetNextOutboundTunnel (
-						m_CurrentOutboundTunnel);
+					const auto pool = m_LocalDestination.GetOwner ()->GetTunnelPool ();
+					m_CurrentOutboundTunnel = pool ? pool->GetNextOutboundTunnel (m_CurrentOutboundTunnel) : nullptr;
 					CancelRemoteLeaseChange ();
 					UpdateCurrentRemoteLease ();
 				}
@@ -948,63 +1055,52 @@ namespace stream
 				if (!m_IsAckSendScheduled)
 				{
 					SendQuickAck (); // resend ack for previous message again
-					auto ackTimeout = m_RTT / 10;
-					if (ackTimeout > m_AckDelay) ackTimeout = m_AckDelay;
-					ScheduleAck (static_cast<int> (ackTimeout));
+					ScheduleDelayedAck ();
 				}
 			}
 			else
 			{
 				LogPrint (eLogInfo, "Streaming: Missing messages on sSID=", m_SendStreamID, ": from ",
 					m_LastReceivedSequenceNumber + 1, " to ", receivedSeqn - 1);
-				if ((receivedSeqn - m_LastReceivedSequenceNumber) >= m_MaxWindowSize * 3)
+				if (static_cast<double> (receivedSeqn - m_LastReceivedSequenceNumber) >= m_MaxWindowSize * 3)
 				{
 					m_LocalDestination.DeletePacket (pending.release ());
 					m_IsChoking2 = true;
 				}
-				else if (m_SavedPackets.empty () && (receivedSeqn - m_LastReceivedSequenceNumber) >= 256)
+				else if (m_SavedPackets.contains (packet))
 				{
 					m_LocalDestination.DeletePacket (pending.release ());
-					m_IsChoking2 = true;
 				}
-				else if (!m_SavedPackets.empty ())
+				else
 				{
-					size_t numNacks = 0;
-					auto lastSavedSeq = 0;
-					auto nextSeqn = m_LastReceivedSequenceNumber + 1;
-					for (auto it : m_SavedPackets)
-					{
-						auto seqn = it->GetSeqn ();
-						if ((int)seqn > lastSavedSeq) lastSavedSeq = seqn;
-						for (uint32_t i = nextSeqn; i < seqn; i++) numNacks++;
-						nextSeqn = seqn + 1;
-					}
-
-					if (numNacks + (receivedSeqn - lastSavedSeq) >= 256)
+					// The set is unique and ordered. Filling an earlier gap
+					// decreases this count, even when the new sequence is
+					// below the highest saved one.
+					const auto highest = m_SavedPackets.empty () ? receivedSeqn
+						: std::max<int64_t> (receivedSeqn, (*m_SavedPackets.rbegin ())->GetSeqn ());
+					// A pre-SYN batch can be ACKed only after
+					// sequence zero has arrived.
+					const auto missing = highest - std::max<int64_t> (0, m_LastReceivedSequenceNumber)
+						- static_cast<int64_t> (m_SavedPackets.size ()) - 1;
+					if (missing < 0 || missing >= 256)
 					{
 						m_LocalDestination.DeletePacket (pending.release ());
 						m_IsChoking2 = true;
 					}
 					else
-						// save message and wait for missing message again
 						SavePacket (pending.release ());
 				}
-				else
-					// save message and wait for missing message again
-					SavePacket (pending.release ());
 				if (m_LastReceivedSequenceNumber >= 0)
 				{
 					if (!m_IsAckSendScheduled)
 					{
 						// send NACKs for missing messages
 						SendQuickAck ();
-						auto ackTimeout = m_RTT / 10;
-						if (ackTimeout > m_AckDelay) ackTimeout = m_AckDelay;
-						ScheduleAck (static_cast<int> (ackTimeout));
+						ScheduleDelayedAck ();
 					}
 				}
-				else
-					// wait for SYN
+				else if (!m_IsAckSendScheduled && !m_SavedPackets.empty ())
+					// Later arrivals cannot extend the first deadline.
 					ScheduleAck (SYN_TIMEOUT);
 			}
 		}
@@ -1015,11 +1111,18 @@ namespace stream
 		while (!m_SavedPackets.empty ())
 		{
 			auto it = m_SavedPackets.begin ();
-			if ((*it)->GetSeqn () != static_cast<uint32_t> (m_LastReceivedSequenceNumber + 1)) break;
+			if ((*it)->GetSeqn () != m_LastReceivedSequenceNumber + 1) break;
 			auto * packet = *it;
 			// Consumption may publish into the receive queue and then throw.
 			// Revoke the old ownership before crossing that boundary.
 			m_SavedPackets.erase (it);
+			// A packet saved before the SYN reply could not yet be
+			// checked against the peer's authenticated stream ID.
+			if (m_SendStreamID && packet->GetReceiveStreamID () != m_SendStreamID)
+			{
+				m_LocalDestination.DeletePacket (packet);
+				continue;
+			}
 			ProcessPacket (packet);
 			if (m_Status.load () == eStreamStatusTerminated) return;
 		}
@@ -1037,7 +1140,7 @@ namespace stream
 			m_LocalDestination.DeletePacket (pending.release ());
 	}
 
-	void Stream::ProcessPacket (Packet * packet)
+	void Stream::ProcessPacket (Packet * packet, bool acknowledgePlain)
 	{
 		std::unique_ptr<Packet> pending (packet);
 		uint32_t receivedSeqn = packet->GetSeqn ();
@@ -1059,6 +1162,11 @@ namespace stream
 			Terminate ();
 			return;
 		}
+		// Only a verified SYN can publish establishment to SAM. Early
+		// data, a RESET or an invalid reply must not release queued writes.
+		if (!m_SendStreamID && packet->IsSYN ())
+			SetSendStreamID (packet->GetReceiveStreamID ());
+		if ((acknowledgePlain || AckRequiresVerification (flags)) && !ApplyPacketAck (packet, true)) return;
 
 		packet->offset = packet->GetPayload () - packet->buf;
 		size_t packetLength = packet->GetLength ();
@@ -1082,18 +1190,12 @@ namespace stream
 
 		m_LastReceivedSequenceNumber = receivedSeqn;
 
-		if (flags & PACKET_FLAG_RESET)
-		{
-			LogPrint (eLogDebug, "Streaming: closing stream sSID=", m_SendStreamID, ", rSID=", m_RecvStreamID,
-				": reset flag received in packet #", receivedSeqn);
-			m_IsResetReceived = true;
-			m_Status.store (eStreamStatusReset);
-			Close ();
-		}
-		else if (flags & PACKET_FLAG_CLOSE)
+		if (flags & PACKET_FLAG_CLOSE)
 		{
 			SendClose (true);
 		}
+		else if (m_Status.load () == eStreamStatusClosing)
+			Close ();
 	}
 
 	bool Stream::ProcessOptions (uint16_t flags, Packet * packet, bool rejecting)
@@ -1109,7 +1211,7 @@ namespace stream
 		if (!flags) return true;
 		const uint8_t * optionEnd = optionData + optionSize;
 		auto hasOption = [&] (size_t n) { return (size_t)(optionEnd - optionData) >= n; };
-		bool immediateAckRequested = false;
+		uint16_t requestedDelay = 0;
 		if (flags & PACKET_FLAG_DELAY_REQUESTED)
 		{
 			if (!hasOption (2))
@@ -1117,59 +1219,37 @@ namespace stream
 				ComponentEvent (DiagnosticComponent::Streaming, eLogInfo, "Streaming: Truncated delay option, dropped");
 				return false;
 			}
-			uint16_t delayRequested = bufbe16toh (optionData);
-			if (!delayRequested) // 0 requests an immediate ack
-				immediateAckRequested = true;
-			else if (!rejecting && !m_IsAckSendScheduled)
-			{
-				if (delayRequested < m_RTT)
-				{
-					m_IsAckSendScheduled = true;
-					m_AckSendTimer.expires_after (std::chrono::milliseconds (delayRequested));
-					m_AckSendTimer.async_wait (
-						std::bind (&Stream::HandleAckSendTimer, shared_from_this (), std::placeholders::_1));
-				}
-				if (delayRequested >= DELAY_CHOKING)
-				{
-					if (delayRequested == DELAY_CHOKING_3)
-					{
-						m_NumResendAttempts = 0;
-						m_WindowDropTargetSize = MIN_WINDOW_SIZE;
-						m_IsClientChoked = true;
-						ResetWindowSize ();
-					}
-					else if (delayRequested == DELAY_CHOKING_2)
-					{
-						m_IsClientChoked2 = true;
-						m_DropWindowDelaySequenceNumber = m_SequenceNumber - 1;
-					}
-					else if (!m_IsClientChoked)
-					{
-						ComponentEvent (DiagnosticComponent::Streaming, eLogDebug,
-							"Streaming: Client choked, set min. window size");
-						if (delayRequested == DELAY_CHOKING_JAVA) // java detected
-						{
-							LogPrint (eLogDebug, "Streaming: limit window size for java client");
-							m_MaxWindowSize = 64;
-							m_IsJavaClient = true;
-							if (m_RoutingSession) m_RoutingSession->SetIsWithJava (true);
-						}
-						m_WindowDropTargetSize = MIN_WINDOW_SIZE;
-						m_LastWindowDropSize = 0;
-						m_WindowIncCounter = 0;
-						m_IsClientChoked = true;
-						m_IsWinDropped = false;
-						m_DropWindowDelaySequenceNumber = m_SequenceNumber - 1;
-						m_IsFirstRttSample = true;
-						UpdatePacingTime ();
-					}
-				}
-			}
+			requestedDelay = bufbe16toh (optionData);
 			optionData += 2;
 		}
 
+		// FROM, a cached LeaseSet and a delegated signing key are candidates
+		// until the entire option block passes authentication. A rejected
+		// RESET or retransmission can leave an existing stream alive.
 		bool verified = true;
 		auto remoteIdentity = m_RemoteIdentity.Load ();
+		auto remoteLeaseSet = m_RemoteLeaseSet;
+		const auto owner = m_LocalDestination.GetOwner ();
+		if (remoteLeaseSet && (remoteLeaseSet->IsExpired () || !owner->IsLeaseSetAuthorized (*remoteLeaseSet)))
+			remoteLeaseSet.reset ();
+		const auto selectSender = [&]
+		{
+			if (!remoteIdentity || !packet->from) return true;
+			const auto & peer = remoteIdentity->GetIdentHash ();
+			if (auto bound = packet->from->GetDestinationIdentity (); bound && *bound != peer) return false;
+			auto cached = owner->FindLeaseSet (peer, m_RequireBlinded, false);
+			// A stale alias cannot authorize an unsigned control packet.
+			// Publish a replacement only after every option verifies.
+			if (cached != remoteLeaseSet && i2p::client::CanUsePeerLeaseSet (*owner, m_RemoteLeaseSet.get (), cached.get ())
+				&& cached->GetIdentHash () == peer && HasPeerRoute (cached))
+				remoteLeaseSet = std::move (cached);
+			return true;
+		};
+		// Packet.verifySignature uses the explicit FROM key when supplied.
+		// A delegation in this packet supersedes it only after verification.
+		auto transientVerifier = (flags & PACKET_FLAG_FROM_INCLUDED) ? nullptr : m_TransientVerifier;
+		bool omitReplySignature = false;
+		std::optional<size_t> peerMtu;
 		if (flags & PACKET_FLAG_FROM_INCLUDED)
 		{
 			verified = false;
@@ -1182,7 +1262,7 @@ namespace stream
 				LogPrint (eLogInfo, "Streaming: Truncated FROM option, dropped");
 				return false;
 			}
-			if (m_RemoteLeaseSet) remoteIdentity = m_RemoteLeaseSet->GetIdentity ();
+			if (!remoteIdentity && remoteLeaseSet) remoteIdentity = remoteLeaseSet->GetIdentity ();
 			if (!remoteIdentity)
 				remoteIdentity = std::make_shared<i2p::data::IdentityEx> (optionIdentity);
 			else if (remoteIdentity->GetIdentHash () != optionIdentity.GetIdentHash ())
@@ -1190,45 +1270,41 @@ namespace stream
 				LogPrint (eLogError, "Streaming: FROM identity changed for sSID=", m_SendStreamID);
 				return false;
 			}
-			m_RemoteIdentity.Store (remoteIdentity);
 			if (remoteIdentity->IsRSA ())
 			{
-				LogPrint (eLogInfo, "Streaming: Incoming stream from RSA destination ",
-					remoteIdentity->GetIdentHash ().ToBase64 (), " Discarded");
+				LogPrint (eLogInfo, "Streaming: RSA stream destination rejected");
 				return false;
 			}
 			optionData += identityLen;
-			if (!m_RemoteLeaseSet)
-			{
-				LogPrint (eLogDebug, "Streaming: Incoming stream from ", remoteIdentity->GetIdentHash ().ToBase32 (),
-					", sSID=", m_SendStreamID, ", rSID=", m_RecvStreamID);
-				if (packet->from) // try to obtain LeaseSet if came from ratchets session
-					m_RemoteLeaseSet = m_LocalDestination.GetOwner ()->FindLeaseSet (remoteIdentity->GetIdentHash ());
-			}
-			if (packet->from && m_RemoteLeaseSet)
+			if (!selectSender ()) return false;
+			if (packet->from && remoteLeaseSet)
 			{
 				// stream came from ratchets session and static key must match one
 				// from LeaseSet; snapshot type and key atomically from one lock
 				const auto remoteKey = packet->from->GetRemoteStaticKeyIdentity ();
-				if (!m_RemoteLeaseSet->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ()))
+				if (!remoteLeaseSet->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ()))
 				{
-					LogPrint (eLogError, "Streaming: Remote LeaseSet static key mismatch for stream from ",
-						remoteIdentity->GetIdentHash ().ToBase32 ());
+					LogPrint (eLogError, "Streaming: Remote LeaseSet static key mismatch");
 					return false;
 				}
 				verified = true;
-				if (!(flags & PACKET_FLAG_SIGNATURE_INCLUDED))
-					m_DontSign = true; // don't sign if the remote didn't sign
+				omitReplySignature = !(flags & PACKET_FLAG_SIGNATURE_INCLUDED);
 			}
 		}
 
 		// Java ConnectionPacketHandler rejects a SYN that has no FROM
 		// identity unless the stream was already authenticated by a ratchet
 		// session.
-		if ((flags & PACKET_FLAG_SYNCHRONIZE) && !(flags & PACKET_FLAG_FROM_INCLUDED) && !remoteIdentity)
+		if ((flags & PACKET_FLAG_SYNCHRONIZE) && !(flags & PACKET_FLAG_FROM_INCLUDED))
 		{
-			LogPrint (eLogInfo, "Streaming: SYN without authenticated FROM identity, dropped");
-			return false;
+			// A locally configured destination alone cannot authenticate
+			// the peer. Keep the existing authenticated ratchet exception.
+			const auto peer = packet->from ? packet->from->GetDestinationIdentity () : std::nullopt;
+			if (!remoteIdentity || !peer || *peer != remoteIdentity->GetIdentHash ())
+			{
+				LogPrint (eLogInfo, "Streaming: SYN without authenticated FROM identity, dropped");
+				return false;
+			}
 		}
 
 		if (flags & PACKET_FLAG_MAX_PACKET_SIZE_INCLUDED)
@@ -1244,10 +1320,7 @@ namespace stream
 			// never raises it above the local/ratchet value. Apply it to the
 			// incoming initial SYN too: the SYNACK and any initial payload must
 			// respect the peer's advertised receive size.
-			const size_t peerMtu = std::max<size_t> (maxPacketSize, STREAMING_MIN_MTU);
-			m_PeerMTU = std::min (m_PeerMTU, peerMtu);
-			m_MTU = std::min (m_MTU, m_PeerMTU);
-			LogPrint (eLogDebug, "Streaming: Max packet size ", maxPacketSize, ", MTU ", m_MTU);
+			peerMtu = std::max<size_t> (maxPacketSize, STREAMING_MIN_MTU);
 		}
 
 		if (flags & (PACKET_FLAG_CLOSE | PACKET_FLAG_RESET))
@@ -1255,15 +1328,13 @@ namespace stream
 			verified = false;
 			if (packet->from)
 			{
-				if (!m_RemoteLeaseSet && remoteIdentity)
-					m_RemoteLeaseSet = m_LocalDestination.GetOwner ()->FindLeaseSet (remoteIdentity->GetIdentHash ());
-				if (m_RemoteLeaseSet)
+				if (!(flags & PACKET_FLAG_FROM_INCLUDED) && !selectSender ()) return false;
+				if (remoteLeaseSet)
 				{
 					const auto remoteKey = packet->from->GetRemoteStaticKeyIdentity ();
-					if (!m_RemoteLeaseSet->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ()))
+					if (!remoteLeaseSet->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ()))
 					{
-						LogPrint (eLogError, "Streaming: Remote LeaseSet static key mismatch for stream from ",
-							remoteIdentity->GetIdentHash ().ToBase32 ());
+						LogPrint (eLogError, "Streaming: Remote LeaseSet static key mismatch");
 						return false;
 					}
 					verified = true;
@@ -1300,10 +1371,10 @@ namespace stream
 				return false;
 			}
 			size_t offset = 0;
-			m_TransientVerifier = i2p::data::ProcessOfflineSignature (
+			transientVerifier = i2p::data::ProcessOfflineSignature (
 				remoteIdentity, optionData, optionSize - (optionData - packet->GetOptionData ()), offset, true);
 			optionData += offset;
-			if (!m_TransientVerifier)
+			if (!transientVerifier)
 			{
 				LogPrint (eLogError, "Streaming: offline signature failed");
 				return false;
@@ -1317,52 +1388,35 @@ namespace stream
 
 		if (flags & PACKET_FLAG_SIGNATURE_INCLUDED)
 		{
-			if (!m_TransientVerifier && !remoteIdentity)
+			if (!transientVerifier && !remoteIdentity)
 			{
 				LogPrint (eLogError, "Streaming: Signature included without remote identity");
 				return false;
 			}
 			auto signatureLen
-				= m_TransientVerifier ? m_TransientVerifier->GetSignatureLen () : remoteIdentity->GetSignatureLen ();
+				= transientVerifier ? transientVerifier->GetSignatureLen () : remoteIdentity->GetSignatureLen ();
 			// SIGNATURE_INCLUDED is the last option (streaming spec, option 5).
-			if (!hasOption (signatureLen))
+			if (!signatureLen || !hasOption (signatureLen))
 			{
 				LogPrint (eLogError, "Streaming: Signature too big, ", signatureLen, " bytes");
 				return false;
 			}
-			if (!verified || rejecting) // require a signed SYN for HTTP replies
-			{
-				if (!m_TransientVerifier && !remoteIdentity)
-				{
-					LogPrint (eLogWarning, "Streaming: No verifier or remote identity for signature");
-					return false;
-				}
-				// verify actual signature
-				if (signatureLen <= 256)
-				{
-					// standard
-					uint8_t signature[256];
-					memcpy (signature, optionData, signatureLen);
-					memset (const_cast<uint8_t *> (optionData), 0, signatureLen);
-					verified = m_TransientVerifier
-						? m_TransientVerifier->Verify (packet->GetBuffer (), packet->GetLength (), signature)
-						: remoteIdentity->Verify (packet->GetBuffer (), packet->GetLength (), signature);
-					if (verified) memcpy (const_cast<uint8_t *> (optionData), signature, signatureLen);
-				}
-				else
-				{
-					// post quantum
-					std::vector<uint8_t> signature (signatureLen);
-					memcpy (signature.data (), optionData, signatureLen);
-					memset (const_cast<uint8_t *> (optionData), 0, signatureLen);
-					verified = m_TransientVerifier
-						? m_TransientVerifier->Verify (packet->GetBuffer (), packet->GetLength (), signature.data ())
-						: remoteIdentity->Verify (packet->GetBuffer (), packet->GetLength (), signature.data ());
-				}
-			}
-			if (verified)
-				optionData += signatureLen;
-			else
+			// A matching ratchet permits an unsigned packet. An explicit
+			// signature still has to verify, including on an ordinary ACK.
+			uint8_t shortSignature[256];
+			std::unique_ptr<uint8_t[]> longSignature;
+			if (signatureLen > sizeof (shortSignature))
+				longSignature = std::make_unique_for_overwrite<uint8_t[]> (signatureLen);
+			auto * signature = longSignature ? longSignature.get () : shortSignature;
+			auto * field = packet->buf + (optionData - packet->buf);
+			memcpy (signature, field, signatureLen);
+			auto restore = i2p::modern::ScopeExit (
+				[field, signature, signatureLen] { memcpy (field, signature, signatureLen); });
+			memset (field, 0, signatureLen);
+			verified = transientVerifier
+				? transientVerifier->Verify (packet->GetBuffer (), packet->GetLength (), signature)
+				: remoteIdentity->Verify (packet->GetBuffer (), packet->GetLength (), signature);
+			if (!verified)
 			{
 				LogPrint (eLogError, "Streaming: Signature verification failed, sSID=", m_SendStreamID,
 					", rSID=", m_RecvStreamID);
@@ -1374,28 +1428,77 @@ namespace stream
 			LogPrint (eLogError, "Streaming: Missing signature, sSID=", m_SendStreamID, ", rSID=", m_RecvStreamID);
 			return false;
 		}
-		if (!rejecting && immediateAckRequested)
+		if (remoteLeaseSet && remoteLeaseSet != m_RemoteLeaseSet && !InstallRemoteLeaseSet (remoteLeaseSet))
+			return false;
+		// ConnectionPacketHandler pins the first SYN's delegation.
+		// A later explicit FROM selects a key for that packet only.
+		if (!m_SendStreamID && (flags & PACKET_FLAG_SYNCHRONIZE) && (flags & PACKET_FLAG_OFFLINE_SIGNATURE)
+			&& (flags & PACKET_FLAG_SIGNATURE_INCLUDED))
+			m_TransientVerifier = std::move (transientVerifier);
+		if (omitReplySignature) m_DontSign = true;
+		if (peerMtu)
 		{
-			auto ts = i2p::util::GetMillisecondsSinceEpoch ();
-			if (m_LastACKSendTime != ts) // preventing multiple acks when reading m_SavedPackets
+			m_PeerMTU = std::min (m_PeerMTU, *peerMtu);
+			m_MTU = std::min (m_MTU, m_PeerMTU);
+		}
+		if (flags & PACKET_FLAG_FROM_INCLUDED) m_RemoteIdentity.Store (remoteIdentity);
+		if (!rejecting && (flags & PACKET_FLAG_DELAY_REQUESTED)) ApplyDelayRequest (requestedDelay);
+		return true;
+	}
+
+	void Stream::ApplyDelayRequest (uint16_t delayRequested)
+	{
+		if (!delayRequested) // 0 requests an immediate ACK
+		{
+			const auto now = i2p::util::GetMonotonicMicroseconds ();
+			if (!m_LastACKSendTime || m_LastACKSendTime / 1000 != now / 1000)
 			{
-				// schedule sending quick ack after all packets get processed
+				// Coalesce a receive burst. A piggybacked ACK or
+				// shutdown can retire these requests before dispatch.
+				const auto generation = ++m_ImmediateAckGeneration;
 				boost::asio::post (m_Service,
-					[s = shared_from_this ()] ()
+					[weak = weak_from_this (), generation]
 					{
-						if (s->m_IsAckSendScheduled)
-						{
-							s->SendQuickAck ();
-							auto ackTimeout = s->m_RTT / 10;
-							if (ackTimeout > s->m_AckDelay) ackTimeout = s->m_AckDelay;
-							s->ScheduleAck (static_cast<int> (ackTimeout));
-						}
-						else
+						if (auto s = weak.lock (); s && generation == s->m_ImmediateAckGeneration)
 							s->SendQuickAck ();
 					});
 			}
+			return;
 		}
-		return true;
+		if (m_IsAckSendScheduled) return;
+		if (delayRequested < m_RTT) ArmAck (std::chrono::milliseconds (delayRequested));
+		if (delayRequested < DELAY_CHOKING) return;
+		if (delayRequested == DELAY_CHOKING_3)
+		{
+			m_NumResendAttempts = 0;
+			m_WindowDropTargetSize = MIN_WINDOW_SIZE;
+			m_IsClientChoked = true;
+			ResetWindowSize ();
+		}
+		else if (delayRequested == DELAY_CHOKING_2)
+		{
+			m_IsClientChoked2 = true;
+			m_DropWindowDelaySequenceNumber = m_SequenceNumber ? m_SequenceNumber - 1 : 0;
+		}
+		else if (!m_IsClientChoked)
+		{
+			ComponentEvent (DiagnosticComponent::Streaming, eLogDebug, "Streaming: Client choked, set min. window size");
+			if (delayRequested == DELAY_CHOKING_JAVA)
+			{
+				LogPrint (eLogDebug, "Streaming: limit window size for java client");
+				LimitJavaWindow ();
+				m_IsJavaClient = true;
+				if (m_RoutingSession) m_RoutingSession->SetIsWithJava (true);
+			}
+			m_WindowDropTargetSize = MIN_WINDOW_SIZE;
+			m_LastWindowDropSize = 0;
+			m_WindowIncCounter = 0;
+			m_IsClientChoked = true;
+			m_IsWinDropped = false;
+			m_DropWindowDelaySequenceNumber = m_SequenceNumber ? m_SequenceNumber - 1 : 0;
+			m_IsFirstRttSample = true;
+			UpdatePacingTime ();
+		}
 	}
 
 	void Stream::HandlePing (Packet * packet)
@@ -1428,59 +1531,65 @@ namespace stream
 		// An ACK covers every sent packet with sequence <= ackThrough
 		// except those listed in its NACK array; NACKed packets remain
 		// in m_SentPackets and are tracked in m_NACKedPackets for
-		// retransmission. The same pass samples RTT with resend and
-		// tunnel-change filtering, updates congestion windows and
-		// jitter, and reschedules loss and timeout work.
+		// retransmission. Allocate the complete replacement before
+		// retiring any sends. A failed allocation must not leave
+		// the old NACK list pointing to recycled packets.
 		bool acknowledged = false;
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 		uint32_t ackThrough = packet->GetAckThrough ();
-		if (ackThrough > m_SequenceNumber)
+		if (ackThrough >= m_SequenceNumber)
 		{
-			LogPrint (eLogError, "Streaming: Unexpected ackThrough=", ackThrough, " > seqn=", m_SequenceNumber);
+			LogPrint (eLogError, "Streaming: Unexpected ackThrough=", ackThrough, " >= next seqn=", m_SequenceNumber);
 			return;
 		}
 		int rttSample = INT_MAX;
 		int incCounter = 0;
 		int ackPacketsCounter = 0;
-		m_IsNAcked = false;
-		m_IsResendNeeded = false;
-		int nackCount = packet->GetNACKCount ();
+		const int nackCount = packet->GetNACKCount ();
 		std::list<Packet *> newNACKedPackets;
+		if (nackCount)
+		{
+			for (auto * sent : m_SentPackets)
+			{
+				const auto seqn = sent->GetSeqn ();
+				if (seqn > ackThrough) break;
+				for (int i = 0; i < nackCount; ++i)
+				{
+					if (seqn != packet->GetNACK (i)) continue;
+					if (m_PacketCheckpointForTesting) m_PacketCheckpointForTesting (PacketCheckpoint::NackNode);
+					newNACKedPackets.push_back (sent);
+					break;
+				}
+			}
+		}
+		m_NACKedPackets.swap (newNACKedPackets);
+		m_IsNAcked = !m_NACKedPackets.empty ();
+		m_IsResendNeeded = false;
+		auto nack = m_NACKedPackets.begin ();
 		for (auto it = m_SentPackets.begin (); it != m_SentPackets.end ();)
 		{
 			auto seqn = (*it)->GetSeqn ();
 			if (seqn <= ackThrough)
 			{
-				if (nackCount > 0)
+				if (nack != m_NACKedPackets.end () && *nack == *it)
 				{
-					bool nacked = false;
-					for (int i = 0; i < nackCount; i++)
-						if (seqn == packet->GetNACK (i))
-						{
-							newNACKedPackets.push_back (*it);
-							m_IsNAcked = true;
-							nacked = true;
-							break;
-						}
-					if (nacked)
-					{
-						LogPrint (eLogDebug, "Streaming: Packet ", seqn, " NACK");
-						it++;
-						continue;
-					}
+					LogPrint (eLogDebug, "Streaming: Packet ", seqn, " NACK");
+					++nack;
+					++it;
+					continue;
 				}
 				auto sentPacket = *it;
-				int64_t rtt = (int64_t)ts - (int64_t)sentPacket->sendTime;
-				if (rtt < 0)
+				const auto rtt = RttSample (ts, sentPacket->sendTime);
+				if (ts < sentPacket->sendTime)
 					LogPrint (
 						eLogError, "Streaming: Packet ", seqn, "sent from the future, sendTime=", sentPacket->sendTime);
 				if (!seqn)
 				{
 					m_IsFirstRttSample = true;
-					rttSample = rtt < 0 ? 1 : static_cast<int> (rtt);
+					rttSample = rtt;
 				}
-				else if (!sentPacket->resent && seqn > m_TunnelsChangeSequenceNumber && rtt >= 0)
-					rttSample = std::min (rttSample, (int)rtt);
+				else if (!sentPacket->resent && seqn > m_TunnelsChangeSequenceNumber && ts >= sentPacket->sendTime)
+					rttSample = std::min (rttSample, rtt);
 				LogPrint (eLogDebug, "Streaming: Packet ", seqn, " acknowledged rtt=", rtt,
 					" sentTime=", sentPacket->sendTime);
 				it = m_SentPackets.erase (it);
@@ -1492,17 +1601,16 @@ namespace stream
 			else
 				break;
 		}
-		m_NACKedPackets.swap (newNACKedPackets);
-
-		if (m_LastACKRecieveTime)
+		const auto received = i2p::util::GetMonotonicMilliseconds ();
+		if (m_LastACKRecieveTime && received >= m_LastACKRecieveTime)
 		{
-			uint64_t interval = ts - m_LastACKRecieveTime;
+			const auto interval = std::min<uint64_t> (received - m_LastACKRecieveTime, INITIAL_RTO);
 			if (m_ACKRecieveInterval)
 				m_ACKRecieveInterval = (m_ACKRecieveInterval + interval) / 2;
 			else
 				m_ACKRecieveInterval = interval;
 		}
-		m_LastACKRecieveTime = ts;
+		m_LastACKRecieveTime = received;
 		if (rttSample != INT_MAX)
 		{
 			if (m_IsFirstRttSample && !m_IsFirstACK)
@@ -1565,10 +1673,7 @@ namespace stream
 			UpdatePacingTime ();
 			m_PrevRTTSample = rttSample;
 
-			bool wasInitial = m_RTO == INITIAL_RTO;
-			m_RTO = std::max (MIN_RTO, (int)(m_RTT + m_Jitter * 2 + m_ACKRecieveInterval)); // TODO: implement it better
-
-			if (wasInitial) ScheduleResend ();
+			m_RTO = ResendTimeout (m_RTT + m_Jitter * 2 + m_ACKRecieveInterval);
 		}
 		if (m_IsClientChoked && (ackThrough >= m_DropWindowDelaySequenceNumber || m_SentPackets.empty ()))
 			m_IsClientChoked = false;
@@ -1584,55 +1689,51 @@ namespace stream
 			m_WindowSize = m_WindowDropTargetSize;
 			m_WindowDropTargetSize = 0;
 		}
-		if (acknowledged || m_IsNAcked)
-		{
-			ScheduleResend ();
-		}
 		if (m_SendBuffer.IsEmpty () && m_SentPackets.size () > 0) // tail loss
 		{
 			m_IsResendNeeded = true;
-			m_RTO = std::max (
-				MIN_RTO, (int)(m_RTT * 1.5 + m_Jitter + m_ACKRecieveInterval)); // to prevent spurious retransmit
+			m_RTO = ResendTimeout (m_RTT * 1.5 + m_Jitter + m_ACKRecieveInterval);
 		}
-		if (m_SentPackets.empty () && m_SendBuffer.IsEmpty ())
+		if (m_SentPackets.empty ())
 		{
+			++m_ResendGeneration;
 			m_ResendTimer.cancel ();
-			m_SendTimer.cancel ();
-			m_LastACKRecieveTime = 0;
-			m_ACKRecieveInterval = m_AckDelay;
+			if (m_SendBuffer.IsEmpty ())
+			{
+				m_SendTimer.cancel ();
+				m_LastACKRecieveTime = 0;
+				m_ACKRecieveInterval = m_AckDelay;
+			}
 		}
-		if (acknowledged && !m_IsFirstACK && !m_PathLoss && rttSample != INT_MAX && !m_IsNAcked && !m_NumResendAttempts
+		else if (acknowledged || m_IsNAcked)
+			ScheduleResend ();
+		if (acknowledged && m_RoutingSession) m_RoutingSession->AdjustNumSentPackets (-ackPacketsCounter);
+		const bool currentPath = acknowledged && HasCurrentRemoteLeaseSet () && m_CurrentRemoteLease
+			&& m_RemoteLeaseSet->ContainsLease (*m_CurrentRemoteLease);
+		if (currentPath && !m_IsFirstACK && !m_PathLoss && rttSample != INT_MAX && !m_IsNAcked && !m_NumResendAttempts
 			&& !m_IsWinDropped && m_LocalDestination.GetOwner ()->ShareEstimates ())
 			m_LocalDestination.RecordPath (*this);
 		if (acknowledged && m_IsFirstACK)
 		{
-			if (m_RoutingSession)
-				m_RoutingSession->SetSharedRoutingPath (std::make_shared<i2p::garlic::GarlicRoutingPath> (
-					i2p::garlic::GarlicRoutingPath { m_CurrentOutboundTunnel, m_CurrentRemoteLease, (int)m_RTT, 0 }));
+			if (currentPath && m_RoutingSession)
+				m_ObservedPath = m_RoutingSession->SetSharedRoutingPath (std::make_shared<i2p::garlic::GarlicRoutingPath> (
+					i2p::garlic::GarlicRoutingPath { m_CurrentOutboundTunnel, m_CurrentRemoteLease, (int)m_RTT, 0,
+						m_RemoteLeaseSet->GetExpirationTime () }));
 			m_IsFirstACK = false;
 		}
 		if (acknowledged)
 		{
-			if (m_RoutingSession)
-			{
-				int numSentPackets = m_RoutingSession->NumSentPackets ();
-				numSentPackets -= ackPacketsCounter;
-				if (numSentPackets < 0) numSentPackets = 0;
-				m_RoutingSession->SetNumSentPackets (numSentPackets);
-			}
 			m_NumResendAttempts = 0;
 			m_IsTimeOutResend = false;
 			SendBuffer ();
 		}
 		if (m_Status.load () == eStreamStatusClosed)
 			Terminate ();
-		else if (m_Status.load () == eStreamStatusClosing)
-			Close (); // check is all outgoing messages have been sent and we can send close
 	}
 
 	size_t Stream::Receive (uint8_t * buf, size_t len, int timeout)
 	{
-		if (!len || !buf) return 0;
+		if (!len || !buf || m_Service.get_executor ().running_in_this_thread ()) return 0;
 		// The posted read owns the destination buffer and its completion
 		// state: when the destination service is busy or stopped, the
 		// handler runs after this frame is gone, and it must not write into
@@ -1702,6 +1803,7 @@ namespace stream
 
 	size_t Stream::Send (const uint8_t * buf, size_t len)
 	{
+		if (len && !buf) return 0;
 		AsyncSend (buf, len, nullptr);
 		return len;
 	}
@@ -1714,7 +1816,15 @@ namespace stream
 	void Stream::AsyncSend (const uint8_t * buf, size_t len, SendHandler && handler)
 	{
 		std::shared_ptr<i2p::stream::SendBuffer> buffer;
-		if (len > 0 && buf)
+		if (len && !buf)
+		{
+			// A missing payload must never initiate an empty SYN.
+			if (handler)
+				boost::asio::post (GetService (), [handler = std::move (handler)] () mutable
+					{ handler (boost::asio::error::make_error_code (boost::asio::error::invalid_argument), 0); });
+			return;
+		}
+		if (len)
 			buffer = std::make_shared<i2p::stream::SendBuffer> (buf, len, std::move (handler));
 		else if (handler)
 		{
@@ -1736,6 +1846,12 @@ namespace stream
 		boost::asio::post (m_Service,
 			[weak, buf, len, completion] ()
 			{
+				if (len && !buf)
+				{
+					if (*completion)
+						(*completion) (boost::asio::error::make_error_code (boost::asio::error::invalid_argument), 0);
+					return;
+				}
 				if (auto stream = weak.lock ())
 				{
 					const size_t received = stream->ReadSome (buf, len);
@@ -1788,18 +1904,15 @@ namespace stream
 		else if (numMsgs > m_NumPacketsToSend)
 			numMsgs = m_NumPacketsToSend;
 
-		if (!m_RemoteLeaseSet && remoteIdentity)
-			m_RemoteLeaseSet = m_LocalDestination.GetOwner ()->FindLeaseSet (remoteIdentity->GetIdentHash ());
-		if (m_RemoteLeaseSet)
-		{
-			if (!m_RoutingSession)
-				m_RoutingSession = m_LocalDestination.GetOwner ()->GetRoutingSession (m_RemoteLeaseSet, true, false);
-		}
+		if (!HasCurrentRemoteLeaseSet () && remoteIdentity)
+			InstallRemoteLeaseSet (m_LocalDestination.GetOwner ()->FindLeaseSet (remoteIdentity->GetIdentHash (), m_RequireBlinded));
+		if (HasCurrentRemoteLeaseSet () && !m_RoutingSession)
+			SetRoutingSession (m_LocalDestination.GetOwner ()->GetRoutingSession (m_RemoteLeaseSet, true, false));
 
 		if (m_RoutingSession)
 		{
 			m_IsJavaClient = m_RoutingSession->IsWithJava ();
-			if (m_IsJavaClient) m_MaxWindowSize = 64;
+			if (m_IsJavaClient) LimitJavaWindow ();
 			int numSentPackets = m_RoutingSession->NumSentPackets ();
 			int numPacketsToSend = static_cast<int> (m_MaxWindowSize - numSentPackets);
 			if (numPacketsToSend <= 0) // shared window is full
@@ -1828,6 +1941,19 @@ namespace stream
 		std::unique_ptr<std::list<Packet *>, decltype (deletePending)> pending (&packets, deletePending);
 		while ((m_Status.load () == eStreamStatusNew) || (IsEstablished () && !m_SendBuffer.IsEmpty () && numMsgs > 0))
 		{
+			// A wrapped data packet would be parsed as a plain ACK.
+			// Allow the last batch to drain before failing any write
+			// that still needs a sequence number.
+			if (m_SequenceNumber > UINT32_MAX)
+			{
+				if (packets.empty () && m_SentPackets.empty ())
+				{
+					m_Status.store (eStreamStatusReset);
+					Terminate ();
+					return;
+				}
+				break;
+			}
 			std::unique_ptr<Packet> current (m_LocalDestination.NewPacket ());
 			auto * p = current.get ();
 			uint8_t * packet = p->GetBuffer ();
@@ -1837,12 +1963,12 @@ namespace stream
 			size += 4; // sendStreamID
 			htobe32buf (packet + size, m_RecvStreamID);
 			size += 4; // receiveStreamID
-			htobe32buf (packet + size, m_SequenceNumber++);
+			htobe32buf (packet + size, static_cast<uint32_t> (m_SequenceNumber++));
 			size += 4; // sequenceNum
 			if (isNoAck)
 				htobuf32 (packet + size, 0);
 			else
-				htobe32buf (packet + size, m_LastReceivedSequenceNumber);
+				htobe32buf (packet + size, static_cast<uint32_t> (m_LastReceivedSequenceNumber));
 			size += 4; // ack Through
 			if (m_Status.load () == eStreamStatusNew && !m_SendStreamID && remoteIdentity)
 			{
@@ -1872,12 +1998,10 @@ namespace stream
 			{
 				// initial packet
 				m_Status.store (eStreamStatusOpen);
-				if (!m_RemoteLeaseSet && remoteIdentity)
-					m_RemoteLeaseSet = m_LocalDestination.GetOwner ()->FindLeaseSet (remoteIdentity->GetIdentHash ());
-				if (m_RemoteLeaseSet)
+				if (HasCurrentRemoteLeaseSet ())
 				{
-					m_RoutingSession
-						= m_LocalDestination.GetOwner ()->GetRoutingSession (m_RemoteLeaseSet, true, !m_IsIncoming);
+					SetRoutingSession (
+						m_LocalDestination.GetOwner ()->GetRoutingSession (m_RemoteLeaseSet, true, !m_IsIncoming));
 				}
 				m_MTU = StreamingPayloadLimit (m_RoutingSession && m_RoutingSession->IsRatchets (),
 					m_LocalDestination.GetOwner ()->GetStreamingMessageSize (), m_PeerMTU);
@@ -1970,11 +2094,7 @@ namespace stream
 		int numPackets = static_cast<int> (packets.size ());
 		if (packets.size () > 0)
 		{
-			if (m_SavedPackets.empty ()) // no NACKS
-			{
-				m_IsAckSendScheduled = false;
-				m_AckSendTimer.cancel ();
-			}
+			if (m_SavedPackets.empty ()) CancelAck ();
 			SendPackets (packets);
 			m_LastSendTime = ts;
 			m_IsSendTime = false;
@@ -1982,8 +2102,7 @@ namespace stream
 			m_SentPackets.splice (m_SentPackets.end (), packets);
 			if (m_RoutingSession)
 			{
-				int numSentPackets = m_RoutingSession->NumSentPackets ();
-				m_RoutingSession->SetNumSentPackets (numSentPackets + numPackets);
+				m_RoutingSession->AdjustNumSentPackets (numPackets);
 				m_RoutingSession->SetLastSendTime (ts);
 			}
 			// Wait for ProcessAck to retire the final data batch.
@@ -1991,131 +2110,81 @@ namespace stream
 		}
 	}
 
+	bool Stream::WriteAckThrough (Packet & packet, int64_t credit, bool & choking) const
+	{
+		// Charge packets once as the ACK advances. Holes and
+		// previously reported packets cannot consume credit
+		// needed for the next out-of-order arrival.
+		const auto previous = m_LastConfirmedReceivedSequenceNumber;
+		auto through = std::min (m_LastReceivedSequenceNumber, previous + credit);
+		credit -= std::max<int64_t> (0, through - previous);
+		bool deferred = through < m_LastReceivedSequenceNumber;
+		auto nextSeqn = m_LastReceivedSequenceNumber + 1;
+		size_t numNacks = 0;
+		auto * nacks = packet.buf + 17;
+		for (const auto * saved : m_SavedPackets)
+		{
+			const int64_t seqn = saved->GetSeqn ();
+			if (seqn > previous)
+			{
+				if (!credit)
+				{
+					deferred = true;
+					break;
+				}
+				--credit;
+			}
+			if (seqn < nextSeqn || seqn - nextSeqn >= 256 - static_cast<int64_t> (numNacks))
+			{
+				LogPrint (eLogError, "Streaming: Invalid or unrepresentable NACK range");
+				choking = true;
+				break;
+			}
+			for (auto i = nextSeqn; i < seqn; ++i)
+			{
+				htobe32buf (nacks, static_cast<uint32_t> (i));
+				nacks += 4;
+				++numNacks;
+			}
+			through = seqn;
+			nextSeqn = seqn + 1;
+		}
+		htobe32buf (packet.buf + 12, static_cast<uint32_t> (through));
+		packet.buf[16] = static_cast<uint8_t> (numNacks);
+		return deferred;
+	}
+
 	void Stream::SendQuickAck ()
 	{
-		int32_t lastReceivedSeqn = m_LastReceivedSequenceNumber;
-		// for limit inbound speed
-		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
-		int64_t numPackets = 0;
-		bool lostPackets = false;
-		int64_t passedTime
-			= m_PacketACKInterval * INITIAL_WINDOW_SIZE; // in microseconds // while m_LastACKSendTime == 0
-		if (m_LastACKSendTime) passedTime = (ts - m_LastACKSendTime) * 1000; // in microseconds
-		numPackets = (passedTime + (int64_t)m_PacketACKIntervalRem) / (int64_t)m_PacketACKInterval;
-		int64_t delta = numPackets * (int64_t)m_PacketACKInterval - passedTime;
-		if (delta < (int64_t)m_PacketACKIntervalRem)
-			m_PacketACKIntervalRem -= delta;
-		else
-			m_PacketACKIntervalRem = 0;
-		if (m_LastConfirmedReceivedSequenceNumber + numPackets < m_LastReceivedSequenceNumber)
+		// A direct lease refresh can run before the SYN reply.
+		// Never acknowledge data under an unknown stream ID.
+		if (!CanRunSendTimers () || m_LastReceivedSequenceNumber < 0 || !m_SendStreamID) return;
+		const auto now = i2p::util::GetMonotonicMicroseconds ();
+		const auto credit = m_PacketACKInterval
+			? AckCredit::At (now, m_LastACKSendTime, m_PacketACKInterval, m_PacketACKIntervalRem)
+			: AckCredit { UINT32_MAX, 0 };
+		if (!credit.packets)
 		{
-			lastReceivedSeqn = static_cast<int32_t> (m_LastConfirmedReceivedSequenceNumber + numPackets);
+			// Preserve the original timestamp and fractional credit
+			// until the next complete interval is available.
 			if (!m_IsAckSendScheduled)
-			{
-				auto ackTimeout = m_RTT / 10;
-				if (ackTimeout > m_AckDelay) ackTimeout = m_AckDelay;
-				ScheduleAck (static_cast<int> (ackTimeout));
-			}
-		}
-		if (numPackets == 0) return;
-		// for limit inbound speed
-		if (!m_SavedPackets.empty ())
-		{
-			for (auto it : m_SavedPackets)
-			{
-				auto seqn = it->GetSeqn ();
-				// for limit inbound speed
-				if (m_LastConfirmedReceivedSequenceNumber + numPackets < int (seqn))
-				{
-					if (!m_IsAckSendScheduled)
-					{
-						auto ackTimeout = m_RTT / 10;
-						if (ackTimeout > m_AckDelay) ackTimeout = m_AckDelay;
-						ScheduleAck (static_cast<int> (ackTimeout));
-					}
-					if (lostPackets)
-						break;
-					else
-						return;
-				}
-				// for limit inbound speed
-				if ((int)seqn > lastReceivedSeqn)
-				{
-					lastReceivedSeqn = seqn;
-					lostPackets = true; // for limit inbound speed
-				}
-			}
-		}
-		if (lastReceivedSeqn < 0)
-		{
-			LogPrint (eLogError, "Streaming: No packets have been received yet");
-			if (m_SequenceNumber == 0)
-			{
-				if (m_NumResendAttempts > 1)
-				{
-					m_Status.store (eStreamStatusReset);
-					Close ();
-					return;
-				}
-				m_NumResendAttempts++;
-			}
+				ScheduleAck (static_cast<int> ((m_PacketACKInterval - credit.remainder + 999) / 1000));
 			return;
 		}
 
 		Packet p;
 		uint8_t * packet = p.GetBuffer ();
-		size_t size = 0;
-		htobe32buf (packet + size, m_SendStreamID);
-		size += 4; // sendStreamID
-		htobe32buf (packet + size, m_RecvStreamID);
-		size += 4; // receiveStreamID
-		htobuf32 (packet + size, 0); // this is plain Ack message
-		size += 4; // sequenceNum
-		htobe32buf (packet + size, lastReceivedSeqn);
-		size += 4; // ack Through
-		size_t numNacks = 0;
+		htobe32buf (packet, m_SendStreamID);
+		htobe32buf (packet + 4, m_RecvStreamID);
+		htobuf32 (packet + 8, 0); // plain ACK
 		bool choking = (m_IsChoking2 || m_IsChoking3);
-		if (lastReceivedSeqn > m_LastReceivedSequenceNumber)
-		{
-			// fill NACKs
-			uint8_t * nacks = packet + size + 1;
-			auto nextSeqn = m_LastReceivedSequenceNumber + 1;
-			for (auto it : m_SavedPackets)
-			{
-				auto seqn = it->GetSeqn ();
-				if (m_LastConfirmedReceivedSequenceNumber + numPackets < int (seqn)) // for limit inbound speed
-				{
-					htobe32buf (packet + 12, nextSeqn - 1);
-					break;
-				}
-				if (numNacks + (seqn - nextSeqn) >= 256)
-				{
-					LogPrint (eLogError, "Streaming: Number of NACKs exceeds 256. seqn=", seqn, " nextSeqn=", nextSeqn);
-					htobe32buf (packet + 12, nextSeqn - 1); // change ack Through back
-					choking = true;
-					break;
-				}
-				for (uint32_t i = nextSeqn; i < seqn; i++)
-				{
-					htobe32buf (nacks, i);
-					nacks += 4;
-					numNacks++;
-				}
-				nextSeqn = seqn + 1;
-			}
-			packet[size] = static_cast<uint8_t> (numNacks); // guarded < 256 above
-			size++; // NACK count
-			size += numNacks * 4; // NACKs
-		}
-		else
-		{
-			// No NACKs
-			packet[size] = 0;
-			size++; // NACK count
-		}
+		if (WriteAckThrough (p, credit.packets, choking)) ScheduleDelayedAck ();
+		const size_t numNacks = p.GetNACKCount ();
+		size_t size = 17 + 4 * numNacks;
 		packet[size] = 0;
 		size++; // resend delay
 		bool requestImmediateAck = false;
+		const auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 		if (!choking)
 			requestImmediateAck = m_LastSendTime && ts > m_LastSendTime + REQUEST_IMMEDIATE_ACK_INTERVAL
 				&& ts > m_LastSendTime + REQUEST_IMMEDIATE_ACK_INTERVAL
@@ -2145,8 +2214,9 @@ namespace stream
 		p.len = size;
 
 		SendPackets ({ &p });
-		m_LastACKSendTime = ts; // for limit inbound speed
-		m_LastConfirmedReceivedSequenceNumber = lastReceivedSeqn; // for limit inbound speed
+		m_LastACKSendTime = now;
+		m_PacketACKIntervalRem = credit.remainder;
+		m_LastConfirmedReceivedSequenceNumber = p.GetAckThrough ();
 		m_IsChoking2 = false;
 		m_IsChoking3 = false;
 		LogPrint (eLogDebug, "Streaming: Quick Ack sent. ", (int)numNacks, " NACKs");
@@ -2218,6 +2288,9 @@ namespace stream
 		// is still queued therefore gets a deferred FIN, not data after FIN.
 		switch (m_Status.load ())
 		{
+		case eStreamStatusTerminated:
+			// A posted close may follow destination shutdown.
+			return;
 		case eStreamStatusOpen:
 			m_Status.store (eStreamStatusClosing);
 			Close (); // recursion
@@ -2273,8 +2346,8 @@ namespace stream
 		const auto signatureSize = keys.GetSignatureLen ();
 		const auto delegationSize = offline ? delegation.size () : 0;
 		constexpr size_t header = 22;
-		if (!m_SendStreamID || !m_RemoteIdentity.Load () || !m_SequenceNumber || !signatureSize
-			|| !PayloadRoom (header, identitySize, delegationSize, signatureSize))
+		if (!m_SendStreamID || !m_RemoteIdentity.Load () || !m_SequenceNumber || m_SequenceNumber > UINT32_MAX
+			|| !signatureSize || !PayloadRoom (header, identitySize, delegationSize, signatureSize))
 			return { };
 
 		auto fin = std::make_unique<Packet> ();
@@ -2283,8 +2356,8 @@ namespace stream
 		memset (bytes, 0, fin->len);
 		htobe32buf (bytes, m_SendStreamID);
 		htobe32buf (bytes + 4, m_RecvStreamID);
-		htobe32buf (bytes + 8, m_SequenceNumber++);
-		htobe32buf (bytes + 12, m_LastReceivedSequenceNumber >= 0 ? m_LastReceivedSequenceNumber : 0);
+		htobe32buf (bytes + 8, static_cast<uint32_t> (m_SequenceNumber++));
+		htobe32buf (bytes + 12, m_LastReceivedSequenceNumber >= 0 ? static_cast<uint32_t> (m_LastReceivedSequenceNumber) : 0);
 		uint16_t flags = PACKET_FLAG_CLOSE | PACKET_FLAG_SIGNATURE_INCLUDED;
 		if (offline)
 		{
@@ -2300,6 +2373,7 @@ namespace stream
 
 	Packet * Stream::CreateResetPacket ()
 	{
+		if (m_SequenceNumber > UINT32_MAX) return nullptr;
 		std::unique_ptr<Packet> pending (m_LocalDestination.NewPacket ());
 		auto * p = pending.get ();
 		uint8_t * packet = p->GetBuffer ();
@@ -2308,9 +2382,9 @@ namespace stream
 		size += 4; // sendStreamID
 		htobe32buf (packet + size, m_RecvStreamID);
 		size += 4; // receiveStreamID
-		htobe32buf (packet + size, m_SequenceNumber++);
+		htobe32buf (packet + size, static_cast<uint32_t> (m_SequenceNumber++));
 		size += 4; // sequenceNum
-		htobe32buf (packet + size, m_LastReceivedSequenceNumber >= 0 ? m_LastReceivedSequenceNumber : 0);
+		htobe32buf (packet + size, m_LastReceivedSequenceNumber >= 0 ? static_cast<uint32_t> (m_LastReceivedSequenceNumber) : 0);
 		size += 4; // ack Through
 		packet[size] = 0;
 		size++; // NACK count
@@ -2369,11 +2443,6 @@ namespace stream
 			{
 				if (auto stream = self.lock ()) stream->SendPacket (std::move (packet));
 			});
-		if (m_RoutingSession)
-		{
-			int numSentPackets = m_RoutingSession->NumSentPackets ();
-			m_RoutingSession->SetNumSentPackets (numSentPackets + 1);
-		}
 		LogPrint (eLogDebug, "Streaming: RST sent, sSID=", m_SendStreamID);
 	}
 
@@ -2413,7 +2482,7 @@ namespace stream
 
 	size_t Stream::ConcatenatePackets (uint8_t * buf, size_t len)
 	{
-		if (m_ReceiveQueue.empty ()) return 0;
+		if (!buf || !len || m_ReceiveQueue.empty ()) return 0;
 		size_t pos = 0;
 		auto it = m_ReceiveQueue.begin ();
 		while (pos < len && it != m_ReceiveQueue.end ())
@@ -2438,11 +2507,7 @@ namespace stream
 		if (m_Status.load () == eStreamStatusTerminated) return false;
 		if (packet)
 		{
-			if (m_IsAckSendScheduled)
-			{
-				m_IsAckSendScheduled = false;
-				m_AckSendTimer.cancel ();
-			}
+			CancelAck ();
 			if (!packet->sendTime) packet->sendTime = i2p::util::GetMillisecondsSinceEpoch ();
 			// Allocate the ownership node before sending. Publication after
 			// transport work must not allocate and strand the packet.
@@ -2451,6 +2516,7 @@ namespace stream
 			bool isEmpty = m_SentPackets.empty ();
 			m_SentPackets.splice (m_SentPackets.end (), prepared);
 			packet.release ();
+			if (m_RoutingSession) m_RoutingSession->AdjustNumSentPackets (1);
 			if (isEmpty) ScheduleResend ();
 			return true;
 		}
@@ -2460,24 +2526,28 @@ namespace stream
 
 	void Stream::SendPackets (const std::list<Packet *> & packets, std::optional<uint16_t> replyPort)
 	{
-		// the local destination is a reference and it can be gone already: a
-		// handler queued before the destination was stopped runs after it
+		// Queued sends can arrive after destination shutdown.
 		if (m_Status.load () == eStreamStatusTerminated) return;
-		if (!m_RemoteLeaseSet)
+		// A fresh signed publication can retire a live route before
+		// its end date. Check once per batch, before selecting a path.
+		if (CanRunSendTimers () && m_RemoteLeaseSet && m_RemoteLeaseSet->GetIdentity () && !m_RemoteLeaseSet->IsExpired ())
+		{
+			auto cached = m_LocalDestination.GetOwner ()->FindLeaseSet (
+				m_RemoteLeaseSet->GetIdentHash (), m_RequireBlinded, false);
+			if (cached && cached != m_RemoteLeaseSet) InstallRemoteLeaseSet (std::move (cached));
+		}
+		if (!HasCurrentRemoteLeaseSet ())
 		{
 			CancelRemoteLeaseChange ();
 			UpdateCurrentRemoteLease ();
-			if (!m_RemoteLeaseSet)
-			{
-				LogPrint (eLogError, "Streaming: Can't send packets, missing remote LeaseSet, sSID=", m_SendStreamID);
-				return;
-			}
+			// A pending blinded lookup still owns the expired record.
+			if (!HasCurrentRemoteLeaseSet ()) return;
 		}
 		if (!m_RoutingSession || m_RoutingSession->IsTerminated ()
 			|| !m_RoutingSession->IsReadyToSend ()) // expired and detached or new session sent
 		{
-			m_RoutingSession = m_LocalDestination.GetOwner ()->GetRoutingSession (
-				m_RemoteLeaseSet, true, !m_IsIncoming || m_SequenceNumber > 1);
+			SetRoutingSession (m_LocalDestination.GetOwner ()->GetRoutingSession (
+				m_RemoteLeaseSet, true, !m_IsIncoming || m_SequenceNumber > 1));
 			if (!m_RoutingSession)
 			{
 				LogPrint (eLogError, "Streaming: Can't obtain routing session, sSID=", m_SendStreamID);
@@ -2487,13 +2557,15 @@ namespace stream
 		}
 		if (!m_CurrentOutboundTunnel && m_RoutingSession) // first message to send
 		{
-			// try to get shared path first
+			// A shared path can belong to a prior publication. Require
+			// the same gateway, tunnel ID and signed lease end date.
 			auto routingPath = m_RoutingSession->GetSharedRoutingPath ();
-			if (routingPath)
+			if (routingPath && routingPath->MatchesLeaseSet (*m_RemoteLeaseSet))
 			{
+				m_ObservedPath = routingPath;
 				m_CurrentOutboundTunnel = routingPath->outboundTunnel;
 				m_CurrentRemoteLease = routingPath->remoteLease;
-				m_RTT = routingPath->rtt;
+				m_RTT = std::clamp (routingPath->rtt, 1, INITIAL_RTO);
 				if (!m_PathLoss && !m_IsIncoming && m_SequenceNumber <= 1
 					&& m_LocalDestination.GetOwner ()->ShareEstimates ())
 					m_LocalDestination.SeedPath (*this);
@@ -2501,16 +2573,20 @@ namespace stream
 		}
 
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
-		if (!m_CurrentRemoteLease || !m_CurrentRemoteLease->endDate) // excluded from LeaseSet
+		if (!m_CurrentRemoteLease || !m_RemoteLeaseSet->ContainsLease (*m_CurrentRemoteLease))
 		{
 			CancelRemoteLeaseChange ();
 			UpdateCurrentRemoteLease (true);
+			if (!HasCurrentRemoteLeaseSet () || !m_CurrentRemoteLease) return;
 		}
+		if (m_IsRemoteLeaseChangeInProgress
+			&& (!m_NextRemoteLease || !m_RemoteLeaseSet->ContainsLease (*m_NextRemoteLease)))
+			CancelRemoteLeaseChange ();
 		if (m_RemoteLeaseChangeTime && m_IsRemoteLeaseChangeInProgress && ts > m_RemoteLeaseChangeTime + INITIAL_RTO)
 		{
 			LogPrint (eLogDebug, "Streaming: RemoteLease changed, set initial window size");
+			m_CurrentRemoteLease = std::move (m_NextRemoteLease);
 			CancelRemoteLeaseChange ();
-			m_CurrentRemoteLease = m_NextRemoteLease;
 			ResetWindowSize ();
 		}
 		auto currentRemoteLease = m_CurrentRemoteLease;
@@ -2522,30 +2598,36 @@ namespace stream
 			{
 				m_IsRemoteLeaseChangeInProgress = true;
 				UpdateCurrentRemoteLease (true);
-				m_NextRemoteLease = m_CurrentRemoteLease;
+				if (m_IsRemoteLeaseChangeInProgress) m_NextRemoteLease = m_CurrentRemoteLease;
 			}
 			else
 				UpdateCurrentRemoteLease (true);
 		}
-		if (m_CurrentRemoteLease && ts < m_CurrentRemoteLease->endDate + i2p::data::LEASE_ENDDATE_THRESHOLD)
+		if (!HasCurrentRemoteLeaseSet () || !m_RoutingSession) return;
+		if (m_CurrentRemoteLease && m_RemoteLeaseSet->ContainsLease (*m_CurrentRemoteLease))
 		{
 			bool freshTunnel = false;
 			if (!m_CurrentOutboundTunnel)
 			{
+				const auto pool = m_LocalDestination.GetOwner ()->GetTunnelPool ();
+				if (!pool) return ResetRoutingPath ();
 				auto leaseRouter = i2p::data::netdb.FindRouter (m_CurrentRemoteLease->tunnelGateway);
-				m_CurrentOutboundTunnel = m_LocalDestination.GetOwner ()->GetTunnelPool ()->GetNextOutboundTunnel (
+				m_CurrentOutboundTunnel = pool->GetNextOutboundTunnel (
 					nullptr,
 					leaseRouter ? leaseRouter->GetCompatibleTransports (false)
 								: (i2p::data::RouterInfo::CompatibleTransports)i2p::data::RouterInfo::eAllTransports);
 				freshTunnel = true;
 			}
 			else if (!m_CurrentOutboundTunnel->IsEstablished ())
-				std::tie (m_CurrentOutboundTunnel, freshTunnel)
-					= m_LocalDestination.GetOwner ()->GetTunnelPool ()->GetNewOutboundTunnel (m_CurrentOutboundTunnel);
+			{
+				const auto pool = m_LocalDestination.GetOwner ()->GetTunnelPool ();
+				if (!pool) return ResetRoutingPath ();
+				std::tie (m_CurrentOutboundTunnel, freshTunnel) = pool->GetNewOutboundTunnel (m_CurrentOutboundTunnel);
+			}
 			if (!m_CurrentOutboundTunnel)
 			{
 				LogPrint (eLogError, "Streaming: No outbound tunnels in the pool, sSID=", m_SendStreamID);
-				m_CurrentRemoteLease = nullptr;
+				ResetRoutingPath ();
 				return;
 			}
 			if (freshTunnel)
@@ -2557,10 +2639,14 @@ namespace stream
 			}
 
 			std::vector<i2p::tunnel::TunnelMessageBlock> msgs;
+			size_t bytes = 0;
+			const auto firstLease = m_CurrentRemoteLease;
 			for (const auto & it : packets)
 			{
+				if (!HasCurrentRemoteLeaseSet ()) return;
 				auto msg = m_LocalDestination.CreateDataMessage (it->GetBuffer (), it->GetLength (),
-					m_Port.load (std::memory_order_relaxed), !m_RoutingSession->IsRatchets (), it->IsSYN (), replyPort);
+					m_Port.load (std::memory_order_relaxed), !m_RoutingSession->IsRatchets (), it->IsSYN (),
+					replyPort.value_or (GetLocalPort ()));
 				if (msg) msg = m_RoutingSession->WrapSingleMessage (msg);
 				if (!msg)
 				{
@@ -2569,19 +2655,34 @@ namespace stream
 				}
 				msgs.push_back (i2p::tunnel::TunnelMessageBlock { i2p::tunnel::eDeliveryTypeTunnel,
 					m_CurrentRemoteLease->tunnelGateway, m_CurrentRemoteLease->tunnelID, msg });
-				m_NumSentBytes.fetch_add (it->GetLength (), std::memory_order_relaxed);
+				bytes += it->GetLength ();
 				if (m_IsRemoteLeaseChangeInProgress && !m_RemoteLeaseChangeTime)
 				{
-					m_RemoteLeaseChangeTime = ts;
-					m_CurrentRemoteLease = currentRemoteLease; // change it back before new lease is confirmed
+					// Probe the successor once. Never revert to an
+					// expired route for the rest of the batch.
+					if (currentRemoteLease && m_RemoteLeaseSet->ContainsLease (*currentRemoteLease))
+					{
+						m_RemoteLeaseChangeTime = ts;
+						m_CurrentRemoteLease = currentRemoteLease;
+					}
+					else
+						CancelRemoteLeaseChange ();
 				}
 			}
+			// Wrapping can cross either the signed deadline or the
+			// deadline of a lease used earlier in the batch.
+			if (!HasCurrentRemoteLeaseSet () || msgs.empty ()) return;
+			if (!m_CurrentOutboundTunnel || !m_CurrentOutboundTunnel->IsEstablished ()
+				|| !m_RemoteLeaseSet->ContainsLease (*firstLease) || !m_CurrentRemoteLease
+				|| (firstLease != m_CurrentRemoteLease && !m_RemoteLeaseSet->ContainsLease (*m_CurrentRemoteLease)))
+				return ResetRoutingPath ();
 			m_CurrentOutboundTunnel->SendTunnelDataMsgs (msgs);
+			m_NumSentBytes.fetch_add (bytes, std::memory_order_relaxed);
 		}
 		else
 		{
 			LogPrint (eLogWarning, "Streaming: Remote lease is not available, sSID=", m_SendStreamID);
-			if (m_RoutingSession) m_RoutingSession->SetSharedRoutingPath (nullptr); // invalidate routing path
+			ResetRoutingPath ();
 		}
 	}
 
@@ -2597,9 +2698,7 @@ namespace stream
 					// LeaseSet was not confirmed, should try other tunnels
 					LogPrint (eLogWarning, "Streaming: LeaseSet was not confirmed in ",
 						i2p::garlic::LEASESET_CONFIRMATION_TIMEOUT, " milliseconds. Trying to resubmit");
-					m_RoutingSession->SetSharedRoutingPath (nullptr);
-					m_CurrentOutboundTunnel = nullptr;
-					m_CurrentRemoteLease = nullptr;
+					ResetRoutingPath ();
 					SendQuickAck ();
 				}
 			}
@@ -2615,7 +2714,7 @@ namespace stream
 
 	void Stream::ScheduleSend ()
 	{
-		if (m_Status.load () != eStreamStatusTerminated)
+		if (CanRunSendTimers ())
 		{
 			m_SendTimer.cancel ();
 			uint64_t interval = SEND_INTERVAL + m_LocalDestination.GetRandom () % SEND_INTERVAL_VARIANCE;
@@ -2627,7 +2726,7 @@ namespace stream
 
 	void Stream::HandleSendTimer (const boost::system::error_code & ecode)
 	{
-		if (ecode != boost::asio::error::operation_aborted)
+		if (!ecode && CanRunSendTimers ())
 		{
 			auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 			if (m_LastSendTime && ts * 1000 > m_LastSendTime * 1000 + m_PacingTime)
@@ -2732,35 +2831,39 @@ namespace stream
 
 	void Stream::ScheduleResend ()
 	{
-		if (m_Status.load () != eStreamStatusTerminated)
-		{
-			m_ResendTimer.cancel ();
-			// check for invalid value
-			if (m_RTO <= 0) m_RTO = INITIAL_RTO;
-			m_ResendTimer.expires_after (std::chrono::milliseconds (m_RTO));
-			m_ResendTimer.async_wait (
-				std::bind (&Stream::HandleResendTimer, shared_from_this (), std::placeholders::_1));
-		}
+		if (!CanRunSendTimers () || m_SentPackets.empty ()) return;
+		const auto generation = ++m_ResendGeneration;
+		m_RTO = std::clamp (m_RTO, MIN_RTO, INITIAL_RTO);
+		m_ResendTimer.expires_after (std::chrono::milliseconds (m_RTO));
+		m_ResendTimer.async_wait ([weak = weak_from_this (), generation] (const boost::system::error_code & ec)
+			{
+				if (auto self = weak.lock ()) self->HandleResendTimer (ec, generation);
+			});
 	}
 
-	void Stream::HandleResendTimer (const boost::system::error_code & ecode)
+	void Stream::HandleResendTimer (const boost::system::error_code & ecode, uint64_t generation)
 	{
-		if (ecode != boost::asio::error::operation_aborted && m_Status.load () != eStreamStatusTerminated)
-		{
-			m_IsSendTime = true;
-			if (m_RTO > INITIAL_RTO) m_RTO = INITIAL_RTO;
-			m_SendTimer.cancel (); // if no ack's in RTO, disable fast retransmit
-			m_IsTimeOutResend = true;
-			m_IsNAcked = false;
-			m_IsResendNeeded = false;
-			m_NumPacketsToSend = 1;
-			ResendPacket (); // send one packet per RTO, waiting for ack
-		}
+		if (ecode || generation != m_ResendGeneration || !CanRunSendTimers () || m_SentPackets.empty ()) return;
+		m_IsSendTime = true;
+		m_SendTimer.cancel (); // if no ack's in RTO, disable fast retransmit
+		m_IsTimeOutResend = true;
+		m_IsNAcked = false;
+		m_IsResendNeeded = false;
+		m_NumPacketsToSend = 1;
+		ResendPacket (); // send one packet per RTO, waiting for ack
+	}
+
+	bool Stream::IsInitialSynPending () const
+	{
+		// Once the peer ACKs our SYN it may stay idle. A later
+		// packet also proves progress across a gap at sequence 1.
+		return m_LastReceivedSequenceNumber == 0 && m_SequenceNumber == 1 && m_SavedPackets.empty ()
+			&& m_SentPackets.size () == 1 && !m_SentPackets.front ()->GetSeqn () && m_SentPackets.front ()->IsSYN ();
 	}
 
 	void Stream::ResendPacket ()
 	{
-		if (m_Status.load () == eStreamStatusTerminated) return;
+		if (!CanRunSendTimers () || m_SentPackets.empty ()) return;
 		// Retransmission timer. Only packets older than the current RTO are
 		// collected, and one iteration sends at most m_NumPacketsToSend so a
 		// single tick cannot flush the whole send queue. A packet resent
@@ -2769,7 +2872,7 @@ namespace stream
 		// attempt counter is bounded by m_MaxNumResendAttempts, and an
 		// unacknowledged SYNACK is abandoned earlier because the peer never
 		// confirmed the reverse path. check for resend attempts
-		if (m_IsIncoming && m_SequenceNumber == 1 && m_NumResendAttempts > 0
+		if (m_IsIncoming && IsInitialSynPending () && m_NumResendAttempts > 0
 			&& (!m_RoutingSession || !m_RoutingSession->HasSharedRoutingPath ())) // ack not received
 		{
 			LogPrint (eLogWarning, "Streaming: SYNACK packet was not ACKed after ", m_NumResendAttempts,
@@ -2787,53 +2890,31 @@ namespace stream
 			return;
 		}
 
-		// collect packets to resend
-		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
+		const auto ts = i2p::util::GetMillisecondsSinceEpoch ();
+		const auto timeout = static_cast<uint64_t> (m_RTO);
 		std::list<Packet *> packets;
-		if (m_IsNAcked && !m_IsClientChoked && !m_IsClientChoked2)
+		const auto & candidates = m_IsNAcked && !m_IsClientChoked && !m_IsClientChoked2
+			? m_NACKedPackets : m_SentPackets;
+		for (auto * candidate : candidates)
 		{
-			for (auto it : m_NACKedPackets)
-			{
-				if (ts >= it->sendTime + m_RTO)
-				{
-					if (ts < it->sendTime + m_RTO * 3)
-						it->resent = true;
-					else
-						it->resent = false;
-					it->sendTime = ts;
-					packets.emplace_back (it);
-					if ((int)packets.size () >= m_NumPacketsToSend) break;
-				}
-			}
-		}
-		else
-		{
-			for (auto it : m_SentPackets)
-			{
-				if (ts >= it->sendTime + m_RTO)
-				{
-					if (ts < it->sendTime + m_RTO * 3)
-						it->resent = true;
-					else
-						it->resent = false;
-					it->sendTime = ts;
-					packets.emplace_back (it);
-					if (m_IsClientChoked2 && it->GetSeqn () == m_DropWindowDelaySequenceNumber)
-						m_IsClientChoked2 = false;
-					if ((int)packets.size () >= m_NumPacketsToSend) break;
-				}
-			}
+			if (static_cast<int> (packets.size ()) >= m_NumPacketsToSend) break;
+			if (ts < candidate->sendTime || ts - candidate->sendTime < timeout) continue;
+			packets.emplace_back (candidate);
 		}
 
 		// select tunnels if necessary and send
 		if (packets.size () > 0 && m_IsSendTime)
 		{
+			for (auto * sent : packets)
+			{
+				sent->resent = ts - sent->sendTime < 3 * timeout;
+				sent->sendTime = ts;
+				if (m_IsClientChoked2 && sent->GetSeqn () == m_DropWindowDelaySequenceNumber)
+					m_IsClientChoked2 = false;
+			}
 			m_PathLoss = true;
 			m_LocalDestination.ForgetPath (*this);
-			if (m_IsNAcked)
-				m_NumResendAttempts = 1;
-			else if (m_IsTimeOutResend)
-				m_NumResendAttempts++;
+			if (m_IsNAcked || m_IsTimeOutResend) ++m_NumResendAttempts;
 			if (m_NumResendAttempts == 1 && m_RTO != INITIAL_RTO)
 			{
 				// loss-based CC
@@ -2847,7 +2928,7 @@ namespace stream
 					m_WindowDropTargetSize = static_cast<float> (m_LastWindowDropSize * 0.5); // -50% to drain queue
 					if (m_WindowDropTargetSize < MIN_WINDOW_SIZE) m_WindowDropTargetSize = MIN_WINDOW_SIZE;
 					m_WindowIncCounter = 0; // disable window growth
-					m_DropWindowDelaySequenceNumber = m_SequenceNumber + int (m_WindowDropTargetSize);
+					m_DropWindowDelaySequenceNumber = m_SequenceNumber + static_cast<uint64_t> (m_WindowDropTargetSize);
 					m_IsFirstACK = true; // ignore first RTT sample
 					m_IsWinDropped = true; // don't drop window twice
 					UpdatePacingTime ();
@@ -2862,7 +2943,7 @@ namespace stream
 				// remote lease, so both halves of the path get a chance to change
 				// instead of retrying one dead hop forever.
 				m_RTO = INITIAL_RTO; // drop RTO to initial upon tunnels pair change
-				m_WindowDropTargetSize = INITIAL_WINDOW_SIZE;
+				m_WindowDropTargetSize = std::min<float> (INITIAL_WINDOW_SIZE, m_MaxWindowSize);
 				m_LastWindowDropSize = 0;
 				m_WindowIncCounter = 0;
 				m_IsWinDropped = true;
@@ -2872,12 +2953,12 @@ namespace stream
 				m_LastACKRecieveTime = 0;
 				m_ACKRecieveInterval = m_AckDelay;
 				UpdatePacingTime ();
-				if (m_RoutingSession) m_RoutingSession->SetSharedRoutingPath (nullptr);
+				RetireSharedPath ();
 				if (m_NumResendAttempts & 1)
 				{
 					// pick another outbound tunnel
-					m_CurrentOutboundTunnel = m_LocalDestination.GetOwner ()->GetTunnelPool ()->GetNextOutboundTunnel (
-						m_CurrentOutboundTunnel);
+					const auto pool = m_LocalDestination.GetOwner ()->GetTunnelPool ();
+					m_CurrentOutboundTunnel = pool ? pool->GetNextOutboundTunnel (m_CurrentOutboundTunnel) : nullptr;
 					LogPrint (eLogWarning, "Streaming: Resend #", m_NumResendAttempts,
 						", another outbound tunnel has been selected for stream with sSID=", m_SendStreamID);
 				}
@@ -2890,7 +2971,6 @@ namespace stream
 						", sSID=", m_SendStreamID);
 				}
 			}
-			if (m_IsTimeOutResend) ScheduleResend ();
 			SendPackets (packets);
 			m_LastSendTime = ts;
 			if (m_RoutingSession) m_RoutingSession->SetLastSendTime (ts);
@@ -2900,177 +2980,229 @@ namespace stream
 			SendBuffer ();
 		m_IsSendTime = false;
 		if (m_IsTimeOutResend)
-			ScheduleResend (); // ^ m_IsTimeOutResend = false
+			ScheduleResend ();
 		else if (m_IsNAcked || m_IsResendNeeded || m_IsClientChoked || m_IsClientChoked2)
 			ScheduleSend ();
 	}
 
-	void Stream::ScheduleAck (int timeout)
+	void Stream::CancelAck ()
 	{
-		if (m_IsAckSendScheduled) m_AckSendTimer.cancel ();
-		m_IsAckSendScheduled = true;
-		if (timeout < MIN_SEND_ACK_TIMEOUT) timeout = MIN_SEND_ACK_TIMEOUT;
-		m_AckSendTimer.expires_after (std::chrono::milliseconds (timeout));
-		m_AckSendTimer.async_wait (std::bind (&Stream::HandleAckSendTimer, shared_from_this (), std::placeholders::_1));
+		++m_ImmediateAckGeneration;
+		++m_AckGeneration;
+		m_IsAckSendScheduled = false;
+		m_AckSendTimer.cancel ();
 	}
 
-	void Stream::HandleAckSendTimer (const boost::system::error_code & ecode)
+	void Stream::ScheduleDelayedAck ()
 	{
-		if (ecode != boost::asio::error::operation_aborted)
-		{
-			if (m_IsAckSendScheduled)
+		// Preserve a pacing deadline set by SendQuickAck.
+		if (!m_IsAckSendScheduled)
+			ScheduleAck (static_cast<int> (std::min<double> (m_RTT / 10, m_AckDelay)));
+	}
+
+	void Stream::ScheduleAck (int timeout)
+	{
+		ArmAck (std::chrono::milliseconds (std::max (timeout, MIN_SEND_ACK_TIMEOUT)));
+	}
+
+	void Stream::ArmAck (std::chrono::milliseconds timeout)
+	{
+		if (!CanRunSendTimers ()) return;
+		// Changing the expiry cancels a pending wait. A success that was
+		// already queued must not consume the replacement's retry budget.
+		const auto generation = ++m_AckGeneration;
+		m_IsAckSendScheduled = false;
+		m_AckSendTimer.expires_after (timeout);
+		m_AckSendTimer.async_wait ([weak = weak_from_this (), generation] (const boost::system::error_code & ec)
 			{
-				if (m_LastReceivedSequenceNumber < 0)
-				{
-					LogPrint (eLogWarning, "Streaming: SYN has not been received after ", SYN_TIMEOUT,
-						" milliseconds after follow on, terminate rSID=", m_RecvStreamID, ", sSID=", m_SendStreamID);
-					m_Status.store (eStreamStatusReset);
-					Close ();
-					return;
-				}
-				if (m_Status.load () == eStreamStatusOpen)
-				{
-					if (m_RoutingSession && m_RoutingSession->IsLeaseSetNonConfirmed ())
-					{
-						auto ts = i2p::util::GetMillisecondsSinceEpoch ();
-						if (ts > m_RoutingSession->GetLeaseSetSubmissionTime ()
-								+ i2p::garlic::LEASESET_CONFIRMATION_TIMEOUT)
-						{
-							// seems something went wrong and we should re-select tunnels
-							m_CurrentOutboundTunnel = nullptr;
-							m_CurrentRemoteLease = nullptr;
-						}
-					}
-					if (m_LastReceivedSequenceNumber == 0 && m_SequenceNumber == 1)
-					{
-						if (m_NumResendAttempts > 1)
-						{
-							m_Status.store (eStreamStatusReset);
-							Close ();
-							return;
-						}
-						m_NumResendAttempts++;
-						ScheduleAck (INITIAL_RTO);
-					}
-					SendQuickAck ();
-				}
-				m_IsAckSendScheduled = false;
-			}
+				if (auto self = weak.lock ()) self->HandleAckSendTimer (ec, generation);
+			});
+		m_IsAckSendScheduled = true;
+	}
+
+	void Stream::HandleAckSendTimer (const boost::system::error_code & ecode, uint64_t generation)
+	{
+		if (generation != m_AckGeneration || !CanRunSendTimers () || !m_IsAckSendScheduled) return;
+		m_IsAckSendScheduled = false;
+		if (ecode) return;
+		if (m_LastReceivedSequenceNumber < 0)
+		{
+			LogPrint (eLogWarning, "Streaming: SYN timeout after a follow-on packet");
+			m_Status.store (eStreamStatusReset);
+			Close ();
+			return;
 		}
+		if (m_Status.load () != eStreamStatusOpen) return;
+		if (m_RoutingSession && m_RoutingSession->IsLeaseSetNonConfirmed ())
+		{
+			const auto ts = i2p::util::GetMillisecondsSinceEpoch ();
+			if (ts > m_RoutingSession->GetLeaseSetSubmissionTime () + i2p::garlic::LEASESET_CONFIRMATION_TIMEOUT)
+				ResetRoutingPath ();
+		}
+		// A later packet proves progress even if sequence 1 was lost.
+		// Report the hole through NACKs and preserve the receive queue.
+		if (IsInitialSynPending ())
+		{
+			if (m_NumResendAttempts >= std::min (2, m_MaxNumResendAttempts))
+			{
+				m_Status.store (eStreamStatusReset);
+				Close ();
+				return;
+			}
+			++m_NumResendAttempts;
+			ScheduleAck (INITIAL_RTO);
+		}
+		SendQuickAck ();
+	}
+
+	void Stream::SetRoutingSession (std::shared_ptr<i2p::garlic::GarlicRoutingSession> session)
+	{
+		if (session == m_RoutingSession) return;
+		// Transfer this stream's outstanding window exactly once when
+		// the peer changes keys or a detached session is replaced.
+		const int pending = static_cast<int> (m_SentPackets.size ());
+		if (pending && m_RoutingSession) m_RoutingSession->AdjustNumSentPackets (-pending);
+		m_ObservedPath.reset ();
+		m_RoutingSession = std::move (session);
+		if (pending && m_RoutingSession) m_RoutingSession->AdjustNumSentPackets (pending);
+	}
+
+	bool Stream::HasCurrentRemoteLeaseSet ()
+	{
+		if (!m_RemoteLeaseSet) return false;
+		if (m_RemoteLeaseSet->IsValid () && !m_RemoteLeaseSet->IsExpired ()
+			&& m_LocalDestination.GetOwner ()->IsLeaseSetAuthorized (*m_RemoteLeaseSet)) return true;
+		// Expiry or revocation also retires a shared route and any
+		// outstanding lease handover. Keep the signed publication as
+		// a constraint on refresh, never as delivery authority.
+		ResetRoutingPath ();
+		SetRoutingSession (nullptr);
+		return false;
+	}
+
+	bool Stream::InstallRemoteLeaseSet (std::shared_ptr<const i2p::data::LeaseSet> leaseSet,
+		const i2p::data::BlindedRenewal * renewal)
+	{
+		const auto owner = m_LocalDestination.GetOwner ();
+		if (!i2p::client::CanUsePeerLeaseSet (*owner, m_RemoteLeaseSet.get (), leaseSet.get (), renewal)
+			|| !HasPeerRoute (leaseSet)) return false;
+		const auto peer = m_RemoteIdentity.Load ();
+		if (peer && leaseSet->GetIdentHash () != peer->GetIdentHash ()) return false;
+		const bool blinded = i2p::client::NeedsBlindedRefresh (leaseSet.get (), leaseSet->GetIdentHash ());
+		if (m_RequireBlinded && !blinded) return false;
+		if (m_RemoteLeaseSet && m_RemoteLeaseSet != leaseSet)
+		{
+			ResetRoutingPath ();
+			SetRoutingSession (nullptr);
+		}
+		// Keep the signed stream delegation across route changes.
+		// A cache hit also supersedes any pending lookup.
+		m_RemoteLeaseSet = std::move (leaseSet);
+		m_RequireBlinded = blinded;
+		m_IsRequestingLeaseSet = false;
+		return true;
+	}
+
+	void Stream::RequestRemoteLeaseSet ()
+	{
+		const auto peer = m_RemoteIdentity.Load ();
+		if (!peer || m_IsRequestingLeaseSet || !CanRunSendTimers ()) return;
+		auto owner = m_LocalDestination.GetOwner ();
+		const auto generation = ++m_LeaseSetRequestGeneration;
+		const auto complete = [weak = weak_from_this (), generation] (std::shared_ptr<i2p::data::LeaseSet> ls,
+			const i2p::data::BlindedRenewal * renewal)
+		{
+			if (auto stream = weak.lock ()) stream->HandleRemoteLeaseSet (generation, std::move (ls), renewal);
+		};
+		m_IsRequestingLeaseSet = true;
+		auto rollback = i2p::modern::ScopeExit ([this, generation]
+			{
+				if (generation == m_LeaseSetRequestGeneration) m_IsRequestingLeaseSet = false;
+			});
+		if ((m_RequireBlinded && !m_RemoteLeaseSet)
+			|| !i2p::client::RefreshPeerLeaseSet (*owner, peer->GetIdentHash (), m_RemoteLeaseSet, complete))
+			complete (nullptr, nullptr);
+		rollback.dismiss ();
+	}
+
+	void Stream::HandleRemoteLeaseSet (uint64_t generation, std::shared_ptr<i2p::data::LeaseSet> leaseSet,
+		const i2p::data::BlindedRenewal * renewal)
+	{
+		// A refused request can also post a null completion. Ignore
+		// that second notification and any result after replacement.
+		if (generation != m_LeaseSetRequestGeneration || !std::exchange (m_IsRequestingLeaseSet, false)
+			|| !CanRunSendTimers ())
+			return;
+		// A handover can start while the old lease is still within its
+		// clock margin. Accept a newer reply immediately, but resume
+		// the send queue only if it was waiting for a usable route.
+		const auto owner = m_LocalDestination.GetOwner ();
+		const bool routed = IsRoutableLeaseSet (*owner, m_RemoteLeaseSet);
+		const auto peer = m_RemoteIdentity.Load ();
+		if (peer)
+		{
+			if (leaseSet && leaseSet != m_RemoteLeaseSet) InstallRemoteLeaseSet (std::move (leaseSet), renewal);
+			auto cached = owner->FindLeaseSet (peer->GetIdentHash (), m_RequireBlinded, false);
+			if (cached && cached != m_RemoteLeaseSet) InstallRemoteLeaseSet (std::move (cached));
+		}
+		if (IsRoutableLeaseSet (*owner, m_RemoteLeaseSet))
+		{
+			if (!routed) ResumeSend ();
+			return;
+		}
+		m_Status.store (eStreamStatusClosed);
+		AsyncClose ();
+	}
+
+	void Stream::ResumeSend ()
+	{
+		if (!CanRunSendTimers ()) return;
+		// The initial SYN or SYNACK is already signed and retained
+		// when its first route arrives. SendBuffer alone would wait
+		// for a retransmission timeout or send later data first.
+		if (!GetNumSentBytes () && m_SentPackets.size () == 1 && m_SentPackets.front ()->IsSYN ())
+		{
+			UpdateCurrentRemoteLease ();
+			if (!HasCurrentRemoteLeaseSet () || !m_RoutingSession) return;
+			auto * syn = m_SentPackets.front ();
+			SendPackets ({ syn });
+			if (!GetNumSentBytes ()) return;
+			syn->sendTime = m_LastSendTime = i2p::util::GetMillisecondsSinceEpoch ();
+			if (m_RoutingSession) m_RoutingSession->SetLastSendTime (m_LastSendTime);
+			m_NumResendAttempts = 0;
+			m_IsTimeOutResend = false;
+			m_IsSendTime = false;
+			ScheduleResend ();
+		}
+		SendBuffer ();
 	}
 
 	void Stream::UpdateCurrentRemoteLease (bool expired)
 	{
 		bool isLeaseChanged = true;
 		auto remoteIdentity = m_RemoteIdentity.Load ();
-		if (!m_RemoteLeaseSet || m_RemoteLeaseSet->IsExpired ())
+		if (!HasCurrentRemoteLeaseSet ())
 		{
 			if (!remoteIdentity)
 			{
-				// no remote identity established yet, nothing to look up
 				m_Status.store (eStreamStatusClosed);
 				AsyncClose ();
 				return;
 			}
-			auto remoteLeaseSet = m_LocalDestination.GetOwner ()->FindLeaseSet (remoteIdentity->GetIdentHash ());
-			if (!remoteLeaseSet)
-			{
-				LogPrint (eLogWarning, "Streaming: LeaseSet ", remoteIdentity->GetIdentHash ().ToBase32 (),
-					m_RemoteLeaseSet ? " expired" : " not found");
-				if (!m_IsIncoming) // outgoing
-				{
-					std::weak_ptr<Stream> weak = weak_from_this ();
-					auto requestCallback = [weak] (std::shared_ptr<i2p::data::LeaseSet> ls)
-					{
-						auto s = weak.lock ();
-						if (!s) return;
-						if (!ls && s->m_Status.load () == eStreamStatusOpen) // LeaseSet not found
-						{
-							// close the socket without sending FIN or RST
-							s->m_Status.store (eStreamStatusClosed);
-							s->AsyncClose ();
-						}
-					};
-
-					if (m_RemoteLeaseSet && m_RemoteLeaseSet->IsPublishedEncrypted ())
-					{
-						m_LocalDestination.GetOwner ()->RequestDestinationWithEncryptedLeaseSet (
-							std::make_shared<i2p::data::BlindedPublicKey> (remoteIdentity), requestCallback);
-						return; // we keep m_RemoteLeaseSet for possible next request
-					}
-					else
-					{
-						m_RemoteLeaseSet = nullptr;
-						m_LocalDestination.GetOwner ()->RequestDestination (
-							remoteIdentity->GetIdentHash (), requestCallback); // try to request for a next attempt
-					}
-				}
-				else // incoming
-				{
-					// Java can accept an inbound SYN without a locally cached
-					// LeaseSet; the router resolves the destination for the
-					// SYNACK. Request it asynchronously and keep the stream
-					// pending instead of terminating a valid first contact.
-					if (!m_IsRequestingLeaseSet)
-					{
-						m_IsRequestingLeaseSet = true;
-						std::weak_ptr<Stream> weak = weak_from_this ();
-						auto callback = [weak] (std::shared_ptr<i2p::data::LeaseSet> ls)
-						{
-							auto s = weak.lock ();
-							if (!s) return;
-							s->m_IsRequestingLeaseSet = false;
-							if (!ls)
-							{
-								if (s->m_Status.load () != eStreamStatusClosed)
-								{
-									s->m_Status.store (eStreamStatusClosed);
-									s->AsyncClose ();
-								}
-								return;
-							}
-							s->m_RemoteLeaseSet = ls;
-							s->m_RemoteIdentity.Store (ls->GetIdentity ());
-							s->m_TransientVerifier = ls->GetTransientVerifier ();
-							if (s->m_Status.load () != eStreamStatusClosed && s->m_Status.load () != eStreamStatusReset
-								&& s->m_Status.load () != eStreamStatusTerminated)
-								s->ResumeSend ();
-						};
-						if (!m_LocalDestination.GetOwner ()->RequestDestination (
-								remoteIdentity->GetIdentHash (), callback))
-						{
-							m_IsRequestingLeaseSet = false;
-							m_Status.store (eStreamStatusClosed);
-							AsyncClose ();
-						}
-					}
-					return;
-				}
-			}
-			else
-			{
-				// LeaseSet updated
-				m_RemoteLeaseSet = remoteLeaseSet;
-				remoteIdentity = m_RemoteLeaseSet->GetIdentity ();
-				m_RemoteIdentity.Store (remoteIdentity);
-				m_TransientVerifier = m_RemoteLeaseSet->GetTransientVerifier ();
-			}
+			if (!InstallRemoteLeaseSet (m_LocalDestination.GetOwner ()->FindLeaseSet (
+					remoteIdentity->GetIdentHash (), m_RequireBlinded, CanRunSendTimers ())))
+				return RequestRemoteLeaseSet ();
 		}
-		if (m_RemoteLeaseSet)
+		if (HasCurrentRemoteLeaseSet ())
 		{
 			if (!m_RoutingSession)
-				m_RoutingSession = m_LocalDestination.GetOwner ()->GetRoutingSession (m_RemoteLeaseSet, true);
+				SetRoutingSession (m_LocalDestination.GetOwner ()->GetRoutingSession (m_RemoteLeaseSet, true));
 			auto leases = m_RemoteLeaseSet->GetNonExpiredLeases (false); // try without threshold first
 			if (leases.empty ())
 			{
 				expired = false;
-				// time to request
-				if (m_RemoteLeaseSet->IsPublishedEncrypted ())
-					m_LocalDestination.GetOwner ()->RequestDestinationWithEncryptedLeaseSet (
-						std::make_shared<i2p::data::BlindedPublicKey> (remoteIdentity));
-				else
-					m_LocalDestination.GetOwner ()->RequestDestination (remoteIdentity->GetIdentHash ());
 				leases = m_RemoteLeaseSet->GetNonExpiredLeases (true); // then with threshold
+				RequestRemoteLeaseSet ();
 			}
 			if (!leases.empty ())
 			{
@@ -3103,16 +3235,12 @@ namespace stream
 			else
 			{
 				LogPrint (eLogWarning, "Streaming: All remote leases are expired");
-				m_RemoteLeaseSet = nullptr;
-				m_CurrentRemoteLease = nullptr;
-				// we have requested expired before, no need to do it twice
+				ResetRoutingPath ();
+				return;
 			}
 		}
 		else
-		{
-			LogPrint (eLogWarning, "Streaming: Remote LeaseSet not found");
-			m_CurrentRemoteLease = nullptr;
-		}
+			return;
 		if (isLeaseChanged && !m_IsRemoteLeaseChangeInProgress)
 		{
 			LogPrint (eLogDebug, "Streaming: RemoteLease changed, set initial window size");
@@ -3171,13 +3299,27 @@ namespace stream
 
 	void Stream::ResetRoutingPath ()
 	{
+		CancelRemoteLeaseChange ();
 		m_LocalDestination.ForgetPath (*this);
 		m_PathLoss = true;
 		m_CurrentOutboundTunnel = nullptr;
 		m_CurrentRemoteLease = nullptr;
 		m_RTT = INITIAL_RTT;
 		m_RTO = INITIAL_RTO;
-		if (m_RoutingSession) m_RoutingSession->SetSharedRoutingPath (nullptr); // TODO: count failures
+		RetireSharedPath ();
+	}
+
+	void Stream::RetireSharedPath ()
+	{
+		if (m_RoutingSession) m_RoutingSession->ClearSharedRoutingPath (m_ObservedPath.lock ());
+		m_ObservedPath.reset ();
+	}
+
+	void Stream::LimitJavaWindow ()
+	{
+		m_MaxWindowSize = std::min (64.0f, m_MaxWindowSize);
+		m_WindowSize = std::min (m_WindowSize, m_MaxWindowSize);
+		m_WindowDropTargetSize = std::min (m_WindowDropTargetSize, m_MaxWindowSize);
 	}
 
 	void Stream::UpdatePacingTime ()
@@ -3188,7 +3330,7 @@ namespace stream
 			m_PacingTime = static_cast<uint64_t> (std::round (rtt * 1000 / m_WindowDropTargetSize));
 		else
 			m_PacingTime = static_cast<uint64_t> (std::round (rtt * 1000 / m_WindowSize));
-		if (m_MinPacingTime && m_PacingTime < m_MinPacingTime) m_PacingTime = m_MinPacingTime;
+		m_PacingTime = std::max ({ uint64_t { 1 }, m_MinPacingTime, m_PacingTime });
 	}
 
 	void Stream::ProcessWindowDrop ()
@@ -3206,9 +3348,9 @@ namespace stream
 			m_WindowDropTargetSize = static_cast<float> (
 				m_WindowSize * m_MinRTT / m_SlowRTT); // we start send faster when rtt will decrease
 		}
-		if (m_WindowDropTargetSize < MIN_WINDOW_SIZE) m_WindowDropTargetSize = MIN_WINDOW_SIZE;
+		m_WindowDropTargetSize = std::clamp<float> (m_WindowDropTargetSize, MIN_WINDOW_SIZE, m_MaxWindowSize);
 		m_WindowIncCounter = 0; // disable window growth
-		m_DropWindowDelaySequenceNumber = m_SequenceNumber + int (m_WindowDropTargetSize);
+		m_DropWindowDelaySequenceNumber = m_SequenceNumber + static_cast<uint64_t> (m_WindowDropTargetSize);
 		m_IsFirstACK = true; // ignore first RTT sample
 		m_IsWinDropped = true; // don't drop window twice
 		UpdatePacingTime ();
@@ -3217,27 +3359,29 @@ namespace stream
 	void Stream::ResetWindowSize ()
 	{
 		m_RTO = INITIAL_RTO;
+		const auto initial = std::min<float> (INITIAL_WINDOW_SIZE, m_MaxWindowSize);
 		if (!m_IsClientChoked)
 		{
-			if (m_WindowSize > INITIAL_WINDOW_SIZE)
+			if (m_WindowSize > initial)
 			{
-				m_WindowDropTargetSize = (float)INITIAL_WINDOW_SIZE;
+				m_WindowDropTargetSize = initial;
 				m_IsWinDropped = true;
 			}
 			else
-				m_WindowSize = INITIAL_WINDOW_SIZE;
+				m_WindowSize = initial;
 		}
 		m_LastWindowDropSize = 0;
 		m_IsFirstRttSample = true;
 		m_IsFirstACK = true;
 		m_WindowIncCounter = 0; // disable window growth
-		m_DropWindowDelaySequenceNumber = m_SequenceNumber - int (m_SentPackets.size ()) + INITIAL_WINDOW_SIZE;
+		m_DropWindowDelaySequenceNumber = m_SequenceNumber + static_cast<uint64_t> (initial) - m_SentPackets.size ();
 		m_IsWinDropped = true; // don't drop window twice
 		UpdatePacingTime ();
 	}
 
 	void Stream::CancelRemoteLeaseChange ()
 	{
+		m_NextRemoteLease.reset ();
 		m_RemoteLeaseChangeTime = 0;
 		m_IsRemoteLeaseChangeInProgress = false;
 	}
@@ -3793,8 +3937,8 @@ namespace stream
 		if (syn.GetNACKCount () == 8 && memcmp (syn.GetNACKs (), m_Owner->GetIdentHash (), 32)) return nullptr;
 		// No ACK timer, SYNACK, stream registry or upstream accept.
 		stream.m_Status.store (eStreamStatusReset);
-		stream.SetSendStreamID (syn.GetReceiveStreamID ());
 		if (!stream.ProcessOptions (flags, &syn, true)) return nullptr;
+		stream.SetSendStreamID (syn.GetReceiveStreamID ());
 		auto remoteIdentity = stream.m_RemoteIdentity.Load ();
 		if (!remoteIdentity || !allow (remoteIdentity->GetIdentHash (), port)) return nullptr;
 
@@ -4102,9 +4246,10 @@ namespace stream
 	{
 		m_ConnectionCleanupTimer.expires_after (std::chrono::seconds (STREAMING_CONNECTION_CLEANUP_INTERVAL));
 		m_ConnectionCleanupTimer.async_wait (
-			[weak = weak_from_this ()] (const boost::system::error_code & ecode)
+			[weak = weak_from_this (), run = m_RunGeneration.load ()] (const boost::system::error_code & ecode)
 			{
-				if (auto self = weak.lock ()) self->HandleConnectionCleanup (ecode);
+				if (auto self = weak.lock (); self && self->m_RunGeneration.load () == run && self->IsStarted ())
+					self->HandleConnectionCleanup (ecode);
 			});
 	}
 
@@ -4140,8 +4285,11 @@ namespace stream
 			auto & service = m_Owner->GetService ();
 			if (!service.stopped () && !service.get_executor ().running_in_this_thread ())
 			{
-				auto self = shared_from_this ();
-				boost::asio::post (service, [self] () { self->StartInternal (); });
+				boost::asio::post (service, [weak = weak_from_this (), run = m_RunGeneration.load ()] ()
+					{
+						if (auto self = weak.lock (); self && self->m_RunGeneration.load () == run)
+							self->StartInternal ();
+					});
 				return;
 			}
 		}
@@ -4152,8 +4300,19 @@ namespace stream
 	{
 		// Start must stay idempotent even when SAM posts it and the owning
 		// destination also starts the same object from its service thread.
-		if (m_Started.exchange (true)) return;
-		ScheduleConnectionCleanup ();
+		auto state = m_Lifecycle.load ();
+		if (m_InStop || state == Lifecycle::Running || state == Lifecycle::Retired) return;
+		if (!m_Lifecycle.compare_exchange_strong (state, Lifecycle::Running)) return;
+		try
+		{
+			ScheduleConnectionCleanup ();
+		}
+		catch (...)
+		{
+			auto running = Lifecycle::Running;
+			m_Lifecycle.compare_exchange_strong (running, state);
+			throw;
+		}
 	}
 
 	void StreamingDestination::Stop ()
@@ -4190,7 +4349,17 @@ namespace stream
 
 	void StreamingDestination::StopInternal ()
 	{
-		m_Started.store (false);
+		if (m_InStop) return;
+		m_InStop = true;
+		auto reset = i2p::modern::ScopeExit ([this] () noexcept { m_InStop = false; });
+		// Close admission before detached callbacks run. They may try to
+		// rearm a blocking accept or start the destination recursively.
+		auto state = m_Lifecycle.load ();
+		while (state != Lifecycle::Retired && !m_Lifecycle.compare_exchange_weak (state, Lifecycle::Stopped))
+		{
+		}
+		++m_RunGeneration;
+		++m_PendingGeneration;
 		m_PathEstimates.clear ();
 		ResetAcceptor ();
 		ResetPongHandler ();
@@ -4203,23 +4372,27 @@ namespace stream
 		m_ConnectionCleanupTimer.cancel ();
 		m_OverLimitPeers.clear ();
 		ClearRecentlyClosed ();
+		decltype (m_PendingIncomingStreams) pending;
 		{
 			std::lock_guard<std::mutex> l (m_AcceptorMutex);
-			m_PendingIncomingStreams.clear ();
+			pending.swap (m_PendingIncomingStreams);
 		}
 		// Packets buffered before their SYN belong to the generation that is
 		// being stopped. Keeping them would hand data from before the stop
 		// to a stream created after a restart. Clearing each owning batch
 		// retires its timer; queued callbacks retain only weak authority.
 		m_SavedPackets.clear ();
+		decltype (m_Streams) retired;
 		{
 			std::lock_guard<std::mutex> l (m_StreamsMutex);
-			for (auto it : m_Streams) it.second->Terminate (false); // we delete here
-			m_Streams.clear ();
+			retired.swap (m_Streams);
 			m_FinalExchanges.clear ();
 			m_IncomingStreams.clear ();
 			m_LastStream = nullptr;
 		}
+		// Cancellation runs client completions. A callback can query the
+		// registry and must see the detached state without taking our lock.
+		for (auto & entry : retired) entry.second->Terminate (false);
 	}
 
 	void StreamingDestination::SaveIncomingPacket (uint32_t receiveStreamID, std::unique_ptr<Packet> packet)
@@ -4228,6 +4401,13 @@ namespace stream
 		auto it = m_SavedPackets.find (receiveStreamID);
 		if (it != m_SavedPackets.end ())
 		{
+			// A default listener can serve multiple I2CP ports. Never
+			// combine pre-SYN data across distinct endpoint pairs.
+			if (it->second->remotePort != m_LastFromPort || it->second->localPort != m_LastToPort)
+			{
+				DeletePacket (packet.release ());
+				return;
+			}
 			if (it->second->packets.size () >= MAX_SAVED_PACKETS_PER_STREAM)
 			{
 				LogPrint (eLogWarning, "Streaming: Saved packet list is full for ", receiveStreamID);
@@ -4246,7 +4426,7 @@ namespace stream
 			return;
 		}
 		if (m_SavedPacketCheckpointForTesting) m_SavedPacketCheckpointForTesting (SavedPacketCheckpoint::Batch);
-		auto batch = std::make_shared<SavedPacketBatch> (m_Owner->GetService ());
+		auto batch = std::make_shared<SavedPacketBatch> (m_Owner->GetService (), m_LastFromPort, m_LastToPort);
 		if (m_SavedPacketCheckpointForTesting) m_SavedPacketCheckpointForTesting (SavedPacketCheckpoint::PacketNode);
 		batch->packets.emplace_back (std::move (packet));
 		batch->expiry.expires_after (std::chrono::seconds (PENDING_INCOMING_TIMEOUT));
@@ -4270,6 +4450,9 @@ namespace stream
 		// Retire the entire old map entry before entering the consumer.
 		m_SavedPackets.erase (it);
 		batch->expiry.cancel ();
+		if (batch->remotePort != stream.GetRemotePort () || batch->localPort != stream.GetLocalPort ()
+			|| batch->expiry.expiry () <= std::chrono::steady_clock::now ())
+			return;
 		LogPrint (
 			eLogDebug, "Streaming: Processing ", batch->packets.size (), " saved packets for rSID=", receiveStreamID);
 		while (!batch->packets.empty ())
@@ -4295,6 +4478,7 @@ namespace stream
 	void StreamingDestination::HandleNextPacket (Packet * packet)
 	{
 		std::unique_ptr<Packet> pending (packet);
+		if (!CanAdmit ()) return;
 		if (!ValidatePacket (packet))
 		{
 			LogPrint (eLogWarning, "Streaming: Malformed packet of ", packet ? packet->len : 0, " bytes, dropped");
@@ -4326,7 +4510,12 @@ namespace stream
 				lastToPort = m_LastToPort;
 			}
 			if (stream)
-				stream->HandleNextPacket (pending.release ());
+			{
+				if (stream->GetRemotePort () != lastFromPort || stream->GetLocalPort () != lastToPort)
+					DeletePacket (pending.release ());
+				else
+					stream->HandleNextPacket (pending.release ());
+			}
 			else if (packet->IsEcho ())
 			{
 				if (m_Owner->IsStreamingAnswerPings () && IsEchoAllowed (*packet))
@@ -4510,8 +4699,11 @@ namespace stream
 				}
 				if (incomingStream)
 				{
-					// found
-					incomingStream->HandleNextPacket (pending.release ());
+					if (incomingStream->GetRemotePort () != m_LastFromPort
+						|| incomingStream->GetLocalPort () != m_LastToPort)
+						DeletePacket (pending.release ());
+					else
+						incomingStream->HandleNextPacket (pending.release ());
 					return;
 				}
 
@@ -4524,7 +4716,7 @@ namespace stream
 	bool StreamingDestination::RegisterOutgoingStream (const std::shared_ptr<Stream> & stream)
 	{
 		std::lock_guard<std::mutex> lock (m_StreamsMutex);
-		if (!WithinConcurrentStreamLimitLocked ()) return false;
+		if (!CanAdmit () || !WithinConcurrentStreamLimitLocked ()) return false;
 		if (!stream->GetRecvStreamID () || m_FinalExchanges.contains (stream->GetRecvStreamID ())
 			|| m_Streams.contains (stream->GetRecvStreamID ()))
 			throw RegistrationError { };
@@ -4535,6 +4727,7 @@ namespace stream
 	std::shared_ptr<Stream> StreamingDestination::CreateNewOutgoingStream (
 		std::shared_ptr<const i2p::data::LeaseSet> remote, int port)
 	{
+		if (!IsRoutableLeaseSet (*m_Owner, remote)) return nullptr;
 		auto s = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this (), remote, port);
 		if (!RegisterOutgoingStream (s)) return nullptr;
 		return s;
@@ -4551,7 +4744,7 @@ namespace stream
 	StreamingDestination::ProbeHandle StreamingDestination::Probe (std::shared_ptr<const i2p::data::LeaseSet> remote,
 		std::span<const uint8_t> echo, std::chrono::milliseconds timeout, ProbeHandler handler)
 	{
-		if (!m_Started.load () || !remote || !remote->GetIdentity () || !handler || echo.size () > 32
+		if (!IsStarted () || !IsRoutableLeaseSet (*m_Owner, remote) || !handler || echo.size () > 32
 			|| timeout.count () <= 0 || timeout > std::chrono::minutes (1) || m_Probes.size () >= 64)
 			return { };
 		auto stream = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this (), remote, 0);
@@ -4616,7 +4809,7 @@ namespace stream
 		state->reply.elapsed = std::chrono::duration_cast<std::chrono::milliseconds> (now - state->start);
 		try
 		{
-			if (matched && m_Started.load () && now < state->timer.expiry ())
+			if (matched && IsStarted () && now < state->timer.expiry ())
 				state->handler (state->reply);
 			else
 				state->handler (std::nullopt);
@@ -4630,6 +4823,7 @@ namespace stream
 	void StreamingDestination::SendPing (
 		std::shared_ptr<const i2p::data::LeaseSet> remote, uint16_t fromPort, uint16_t toPort)
 	{
+		if (!IsRoutableLeaseSet (*m_Owner, remote)) return;
 		auto s = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this (), remote, toPort);
 		s->SetPorts (toPort, fromPort); // remote port, local port
 		s->SendPing ();
@@ -4653,18 +4847,20 @@ namespace stream
 		// deadline, and is refused for a stream that is no longer the
 		// live owner of its receive stream ID.
 		auto remoteIdentity = stream.m_RemoteIdentity.Load ();
-		if (!m_Started.load () || !fin || !remoteIdentity) return;
+		if (!IsStarted () || !fin || !remoteIdentity) return;
 		try
 		{
 			auto state = std::make_shared<FinalExchange> (m_Owner->GetService ());
 			state->deadline = FinalExchange::Clock::now () + std::chrono::minutes (5);
 			state->peer = remoteIdentity;
 			state->lease = stream.m_RemoteLeaseSet;
+			state->requireBlinded = stream.m_RequireBlinded;
+			if (state->requireBlinded) state->blinded = stream.m_RemoteLeaseSet;
 			state->verifier = stream.m_TransientVerifier;
 			state->remotePort = stream.m_Port.load (std::memory_order_relaxed);
 			state->localPort = stream.m_LocalPort.load (std::memory_order_relaxed);
 			state->retries = std::clamp (stream.m_MaxNumResendAttempts, 0, 3);
-			state->peerFinal = fin->GetAckThrough () + (peerClosed ? 0u : 1u);
+			state->peerFinal = static_cast<uint64_t> (fin->GetAckThrough ()) + (peerClosed ? 0u : 1u);
 			state->fin = std::move (fin);
 
 			std::lock_guard lock (m_StreamsMutex);
@@ -4699,19 +4895,30 @@ namespace stream
 			});
 	}
 
-	std::shared_ptr<Stream> StreamingDestination::FinalSender (const FinalExchange & state)
+	std::shared_ptr<Stream> StreamingDestination::FinalSender (FinalExchange & state)
 	{
-		// Borrow ordinary routing and option verification only for
-		// this dispatch. Cache hits may trigger normal refresh.
+		// A late packet does not authorize a new lookup. Keep the last
+		// binding through cache replacement and authenticate only with
+		// a current lease. The destination executor owns this update.
 		auto sender = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
+		// Select a cached route for this FIN or ACK only. Even a lease
+		// entering its handover window cannot restart send timers or
+		// authorize a lookup through UpdateCurrentRemoteLease.
+		sender->m_Status.store (eStreamStatusClosed);
 		sender->m_RemoteIdentity.Store (state.peer);
 		sender->m_TransientVerifier = state.verifier;
-		sender->m_RemoteLeaseSet = state.lease.lock ();
-		if (!sender->m_RemoteLeaseSet || sender->m_RemoteLeaseSet->IsExpired ())
-			sender->m_RemoteLeaseSet = m_Owner->FindLeaseSet (state.peer->GetIdentHash ());
+		sender->m_RequireBlinded = state.requireBlinded;
+		sender->m_RemoteLeaseSet = state.requireBlinded ? state.blinded : state.lease.lock ();
+		if ((!state.requireBlinded || state.blinded)
+			&& sender->InstallRemoteLeaseSet (m_Owner->FindLeaseSet (state.peer->GetIdentHash (), state.requireBlinded, false)))
+		{
+			state.lease = sender->m_RemoteLeaseSet;
+			state.requireBlinded = sender->m_RequireBlinded;
+			if (state.requireBlinded) state.blinded = sender->m_RemoteLeaseSet;
+		}
 		sender->SetSendStreamID (state.fin->GetSendStreamID ());
 		sender->m_RecvStreamID = state.fin->GetReceiveStreamID ();
-		sender->m_SequenceNumber = state.fin->GetSeqn () + 1;
+		sender->m_SequenceNumber = static_cast<uint64_t> (state.fin->GetSeqn ()) + 1;
 		sender->SetPorts (state.remotePort, state.localPort);
 		return sender;
 	}
@@ -4723,7 +4930,7 @@ namespace stream
 			std::lock_guard lock (m_StreamsMutex);
 			auto found = m_FinalExchanges.find (state->fin->GetReceiveStreamID ());
 			if (found == m_FinalExchanges.end () || found->second != state) return;
-			if (now >= state->deadline || !m_Started.load ())
+			if (now >= state->deadline || !IsStarted ())
 			{
 				if (!state->confirmed && now >= state->deadline) ++m_ExpiredCloses;
 				m_FinalExchanges.erase (found);
@@ -4743,7 +4950,7 @@ namespace stream
 			if (!retry) return;
 		}
 		auto sender = FinalSender (*state);
-		if (sender->m_RemoteLeaseSet && !sender->m_RemoteLeaseSet->IsExpired ())
+		if (IsRoutableLeaseSet (*m_Owner, sender->m_RemoteLeaseSet))
 			sender->SendPackets ({ state->fin.get () }, state->localPort);
 	}
 
@@ -4761,7 +4968,7 @@ namespace stream
 			state = found->second;
 		}
 		auto now = FinalExchange::Clock::now ();
-		if (!m_Started.load () || now >= state->deadline || from != state->remotePort || to != state->localPort
+		if (!IsStarted () || now >= state->deadline || from != state->remotePort || to != state->localPort
 			|| packet.GetReceiveStreamID () != state->fin->GetSendStreamID () || packet.IsSYN () || packet.IsEcho ())
 			return;
 		const auto flags = packet.GetFlags ();
@@ -4773,8 +4980,11 @@ namespace stream
 		if (!reset && !close && (packet.GetSeqn () || packet.GetPayload () != packet.buf + packet.len)) return;
 		auto sender = FinalSender (*state);
 		auto lease = sender->m_RemoteLeaseSet;
+		if (!IsRoutableLeaseSet (*m_Owner, lease)) lease.reset ();
 		if (packet.from)
 		{
+			if (auto bound = packet.from->GetDestinationIdentity (); bound && *bound != state->peer->GetIdentHash ())
+				return;
 			const auto remoteKey = packet.from->GetRemoteStaticKeyIdentity ();
 			if (!lease || !lease->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ())) return;
 		}
@@ -4797,7 +5007,7 @@ namespace stream
 		ack.len = 22;
 		memset (ack.buf, 0, ack.len);
 		memcpy (ack.buf, state->fin->buf, 8);
-		htobe32buf (ack.buf + 12, state->peerFinal);
+		htobe32buf (ack.buf + 12, packet.GetSeqn ());
 		sender->SendPackets ({ &ack }, state->localPort);
 	}
 
@@ -4805,7 +5015,7 @@ namespace stream
 		const std::shared_ptr<Stream> & stream, std::optional<uint32_t> incomingID)
 	{
 		std::lock_guard<std::mutex> lock (m_StreamsMutex);
-		if (!stream->GetRecvStreamID () || (incomingID && !*incomingID)
+		if (!CanAdmit () || !stream->GetRecvStreamID () || (incomingID && !*incomingID)
 			|| m_FinalExchanges.contains (stream->GetRecvStreamID ()))
 			throw RegistrationError { };
 		auto [position, inserted] = m_Streams.emplace (stream->GetRecvStreamID (), stream);
@@ -4917,6 +5127,7 @@ namespace stream
 		Acceptor replaced;
 		{
 			std::lock_guard<std::mutex> lock (m_AcceptorMutex);
+			if (token && !CanAdmit ()) return 0;
 			const AcceptorToken previousToken = m_AcceptorToken;
 			replaced.swap (m_Acceptor);
 			m_Acceptor.swap (prepared);
@@ -4925,8 +5136,7 @@ namespace stream
 			{
 				try
 				{
-					auto self = shared_from_this ();
-					boost::asio::post (m_Owner->GetService (), [self] () { self->DispatchPendingIncoming (); });
+					PostPendingDispatch ();
 				}
 				catch (...)
 				{
@@ -5015,6 +5225,7 @@ namespace stream
 		Acceptor replaced;
 		{
 			std::lock_guard<std::mutex> lock (m_AcceptorMutex);
+			if (token && !CanAdmit ()) return 0;
 			const AcceptorToken previousToken = m_AcceptorToken;
 			replaced.swap (m_Acceptor);
 			m_Acceptor.swap (prepared);
@@ -5023,8 +5234,7 @@ namespace stream
 			{
 				try
 				{
-					auto self = shared_from_this ();
-					boost::asio::post (m_Owner->GetService (), [self] () { self->DispatchPendingIncoming (); });
+					PostPendingDispatch ();
 				}
 				catch (...)
 				{
@@ -5083,7 +5293,7 @@ namespace stream
 
 	void StreamingDestination::ResetAcceptor ()
 	{
-		std::vector<Acceptor> registrations;
+		decltype (m_ArmedAcceptors) registrations;
 		Acceptor persistent;
 		{
 			std::lock_guard<std::mutex> lock (m_AcceptorMutex);
@@ -5092,18 +5302,25 @@ namespace stream
 			m_Acceptor = nullptr;
 			m_AcceptorToken = 0;
 			if (ownedPolicy) ClearAcceptorPolicyLocked ();
-			registrations.reserve (m_ArmedAcceptors.size ());
-			// Newest first, the order the old lazy AcceptOnce chain unwound in.
-			for (auto it = m_ArmedAcceptors.rbegin (); it != m_ArmedAcceptors.rend (); ++it)
-				registrations.push_back (std::move (it->acceptor));
-			m_ArmedAcceptors.clear ();
+			registrations.swap (m_ArmedAcceptors);
 		}
 		// Every armed registration is completed with nullptr, outside the
 		// lock: a single reset must not strand the other waiters (a SAM
 		// socket would otherwise stay in its accepting state forever).
-		for (auto & acceptor : registrations)
-			if (acceptor) acceptor (nullptr);
-		if (persistent) persistent (nullptr);
+		auto notify = [] (Acceptor & acceptor)
+		{
+			try
+			{
+				if (acceptor) acceptor (nullptr);
+			}
+			catch (...)
+			{
+				LogPrint (eLogError, "Streaming: acceptor reset callback failed");
+			}
+		};
+		// Newest first, in the same order used for incoming streams.
+		for (auto it = registrations.rbegin (); it != registrations.rend (); ++it) notify (it->acceptor);
+		notify (persistent);
 	}
 
 	bool StreamingDestination::IsAcceptorSet () const
@@ -5120,6 +5337,7 @@ namespace stream
 	bool StreamingDestination::RemoveAcceptor (AcceptorToken token, bool clearOwnerPolicy)
 	{
 		if (!token) return false;
+		Acceptor retired;
 		Acceptor persistent;
 		bool removed = false;
 		{
@@ -5128,6 +5346,7 @@ namespace stream
 				[token] (const AcceptorRegistration & registration) { return registration.id == token; });
 			if (it != m_ArmedAcceptors.end ())
 			{
+				retired.swap (it->acceptor);
 				m_ArmedAcceptors.erase (it);
 				return true;
 			}
@@ -5180,8 +5399,9 @@ namespace stream
 		if (!stream) return false;
 		{
 			std::lock_guard<std::mutex> lock (m_AcceptorMutex);
-			if (m_PendingIncomingStreams.size () >= MAX_PENDING_INCOMING_BACKLOG) return false;
-			m_PendingIncomingStreams.push_back (stream);
+			if (!CanAdmit () || m_PendingIncomingStreams.size () >= MAX_PENDING_INCOMING_BACKLOG) return false;
+			m_PendingIncomingStreams.push_back ({ std::move (stream),
+				std::chrono::steady_clock::now () + std::chrono::seconds (PENDING_INCOMING_TIMEOUT) });
 			// Admission is committed before an external acceptor can run.
 			// A throwing callback may already have published its own effects.
 			if (admitted) *admitted = true;
@@ -5190,45 +5410,74 @@ namespace stream
 		return true;
 	}
 
+	void StreamingDestination::PostPendingDispatch ()
+	{
+		// The registry already owns this destination. An undrained wake
+		// must not keep the owning executor alive after detachment.
+		std::weak_ptr<StreamingDestination> weak = shared_from_this ();
+		boost::asio::post (m_Owner->GetService (),
+			[weak, run = m_RunGeneration.load ()]
+			{
+				if (auto self = weak.lock (); self && self->m_RunGeneration.load () == run)
+					self->DispatchPendingIncoming ();
+			});
+	}
+
 	void StreamingDestination::DispatchPendingIncoming ()
 	{
+		std::optional<std::chrono::steady_clock::time_point> deadline;
 		for (;;)
 		{
 			std::shared_ptr<Stream> stream;
 			Acceptor acceptor;
+			bool expired;
 			{
 				// Decide and dequeue under one lock: a concurrent ResetAcceptor
 				// either sees the stream in the queue or the acceptor already
 				// took it, never neither.
 				std::lock_guard<std::mutex> lock (m_AcceptorMutex);
+				if (!CanAdmit ()) return;
 				if (m_PendingIncomingStreams.empty ()) break;
-				if (!m_ArmedAcceptors.empty ())
+				auto & next = m_PendingIncomingStreams.front ();
+				expired = next.deadline <= std::chrono::steady_clock::now ();
+				if (!expired)
 				{
-					acceptor = std::move (m_ArmedAcceptors.back ().acceptor);
-					m_ArmedAcceptors.pop_back ();
+					if (!m_ArmedAcceptors.empty ())
+					{
+						acceptor = std::move (m_ArmedAcceptors.back ().acceptor);
+						m_ArmedAcceptors.pop_back ();
+					}
+					else if (m_Acceptor)
+						acceptor = m_Acceptor;
+					else
+					{
+						deadline = next.deadline;
+						break;
+					}
 				}
-				else if (m_Acceptor)
-					acceptor = m_Acceptor;
-				else
-					break;
-				stream = m_PendingIncomingStreams.front ();
+				stream = std::move (next.stream);
 				m_PendingIncomingStreams.pop_front ();
 			}
-			// Invoke outside the lock: an acceptor may re-enter the destination.
-			if (acceptor && stream) acceptor (std::move (stream));
-		}
-		bool isEmpty;
-		{
-			std::lock_guard<std::mutex> lock (m_AcceptorMutex);
-			isEmpty = m_PendingIncomingStreams.empty ();
+			// Expired entries never consume an acceptor, including when
+			// a delayed wake runs before the ready timeout callback.
+			if (expired)
+				stream->Close ();
+			else
+				acceptor (std::move (stream));
 		}
 		// Only the owning service thread touches the timer.
+		const auto generation = ++m_PendingGeneration;
 		m_PendingIncomingTimer.cancel ();
-		if (!isEmpty)
+		if (deadline)
 		{
-			m_PendingIncomingTimer.expires_after (std::chrono::seconds (PENDING_INCOMING_TIMEOUT));
-			m_PendingIncomingTimer.async_wait (std::bind (
-				&StreamingDestination::HandlePendingIncomingTimer, shared_from_this (), std::placeholders::_1));
+			m_PendingIncomingTimer.expires_at (*deadline);
+			m_PendingIncomingTimer.async_wait (
+				[weak = weak_from_this (), generation] (const boost::system::error_code & ec)
+				{
+					if (ec) return;
+					if (auto self = weak.lock (); self && self->m_PendingGeneration == generation && self->CanAdmit ())
+						self->DispatchPendingIncoming ();
+				});
 		}
 	}
 
@@ -5249,16 +5498,32 @@ namespace stream
 
 	StreamingDestination::AcceptorToken StreamingDestination::AcceptOnce (const Acceptor & acceptor)
 	{
-		AcceptorToken token = AllocateAcceptorToken ();
+		if (!acceptor || !m_Owner) return 0;
+		const auto token = AllocateAcceptorToken ();
+		try
 		{
-			// Publish the registration before returning: a concurrent SYN on the
-			// service thread either sees it or the posted dispatch below feeds a
-			// queued stream to it.
+			// Copy the callable before locking. Its destructor may reenter
+			// the destination if publication or wake scheduling fails.
+			AcceptorRegistration prepared { token, acceptor };
 			std::lock_guard<std::mutex> lock (m_AcceptorMutex);
-			m_ArmedAcceptors.push_back (AcceptorRegistration { token, acceptor });
+			if (!CanAdmit ()) return 0;
+			m_ArmedAcceptors.push_back (std::move (prepared));
+			try
+			{
+				if (m_AcceptorPostCheckpointForTesting) m_AcceptorPostCheckpointForTesting ();
+				PostPendingDispatch ();
+			}
+			catch (...)
+			{
+				prepared.acceptor.swap (m_ArmedAcceptors.back ().acceptor);
+				m_ArmedAcceptors.pop_back ();
+				return 0;
+			}
 		}
-		auto self = shared_from_this ();
-		boost::asio::post (m_Owner->GetService (), [self] () { self->DispatchPendingIncoming (); });
+		catch (...)
+		{
+			return 0;
+		}
 		return token;
 	}
 
@@ -5272,6 +5537,9 @@ namespace stream
 				// Pass a copy: the parameter must stay valid for the re-offer below
 				// when the waiter already cancelled.
 				if (state && state->Deliver (stream)) return;
+				// ResetAcceptor can detach the waiter concurrently with
+				// cancellation. Its null notification has nothing to re-offer.
+				if (!stream) return;
 				// The blocking caller already gave up (its timeout raced with the
 				// delivery). Re-offer the stream on the service thread instead of
 				// dropping it: it goes back to the next acceptor or the backlog.
@@ -5283,7 +5551,9 @@ namespace stream
 						// A full backlog is the only way this can fail; answer the
 						// peer with a RESET instead of dropping an established
 						// connection silently.
-						if (!self->AddPendingIncomingStream (stream)) stream->AbortWithReset ();
+						if (stream->GetStatus () != eStreamStatusTerminated
+							&& !self->AddPendingIncomingStream (stream))
+							stream->AbortWithReset ();
 					});
 			});
 	}
@@ -5299,6 +5569,7 @@ namespace stream
 		}
 		auto state = std::make_shared<SyncAcceptState> ();
 		auto token = ArmSyncAccept (state);
+		if (!token) return nullptr;
 		if (state->Wait (timeout)) return state->GetStream ();
 		// Timed out. Cancel first and unlink afterwards: when the
 		// cancellation wins, no invocation can reach this wait any more and
@@ -5311,18 +5582,6 @@ namespace stream
 			return nullptr;
 		}
 		return state->GetStream ();
-	}
-
-	void StreamingDestination::HandlePendingIncomingTimer (const boost::system::error_code & ecode)
-	{
-		if (ecode == boost::asio::error::operation_aborted) return;
-		LogPrint (eLogWarning, "Streaming: Pending incoming timeout expired");
-		std::list<std::shared_ptr<Stream>> pending;
-		{
-			std::lock_guard<std::mutex> lock (m_AcceptorMutex);
-			pending.swap (m_PendingIncomingStreams);
-		}
-		for (auto & it : pending) it->Close ();
 	}
 
 	void StreamingDestination::HandleDataMessagePayload (uint16_t fromPort, uint16_t toPort, const uint8_t * buf,

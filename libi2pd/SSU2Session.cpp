@@ -22,6 +22,7 @@
 #include <openssl/rand.h>
 #include "Log.h"
 #include "Modern.h"
+#include "SecureBytes.h"
 #include "Random.h"
 #include "Blocklist.h"
 #include "Transports.h"
@@ -180,7 +181,7 @@ namespace transport
 		, m_SourceConnID (0)
 		, m_State (eSSU2SessionStateUnknown)
 		, m_SendPacketNum (0)
-		, m_ReceivePacketNum (0)
+		, m_HighestReceivedPacketNum (0)
 		, m_LastDatetimeSentPacketNum (0)
 		, m_IsDataReceived (false)
 		, m_IsInvalidMessage (false)
@@ -200,7 +201,6 @@ namespace transport
 		, m_LastResendAttemptTime (0)
 		, m_NextRouterInfoResendTime (0)
 		, m_LastFirewallPingTimestamp (0)
-		, m_NumRanges (0)
 	{
 		if (in_RemoteRouter && m_Address)
 		{
@@ -212,10 +212,20 @@ namespace transport
 			if (in_RemoteRouter->IsSSU2PeerTesting (true)) m_RemotePeerTestTransports |= i2p::data::RouterInfo::eSSU2V4;
 			if (in_RemoteRouter->IsSSU2PeerTesting (false))
 				m_RemotePeerTestTransports |= i2p::data::RouterInfo::eSSU2V6;
-			i2p::crypto::FillRandomBytes (
-				std::span { reinterpret_cast<uint8_t *> (&m_DestConnID), sizeof (m_DestConnID) });
-			i2p::crypto::FillRandomBytes (
-				std::span { reinterpret_cast<uint8_t *> (&m_SourceConnID), sizeof (m_SourceConnID) });
+			try
+			{
+				i2p::crypto::FillRandomBytes (
+					std::span { reinterpret_cast<uint8_t *> (&m_DestConnID), sizeof (m_DestConnID) });
+				i2p::crypto::FillRandomBytes (
+					std::span { reinterpret_cast<uint8_t *> (&m_SourceConnID), sizeof (m_SourceConnID) });
+			}
+			catch (const std::runtime_error &)
+			{
+				m_DestConnID = m_SourceConnID = 0;
+				m_State = eSSU2SessionStateTerminated;
+				m_Terminated.store (true, std::memory_order_release);
+				LogPrint (eLogError, "SSU2: Session connection IDs unavailable");
+			}
 			AdjustMaxPayloadSize ();
 		}
 	}
@@ -246,17 +256,27 @@ namespace transport
 		}
 	}
 
-	void SSU2Session::ScheduleConnectTimer ()
+	void SSU2Session::CancelConnectTimer ()
 	{
+		// cancel() cannot recall a success already queued for dispatch.
+		++m_ConnectGeneration;
 		m_ConnectTimer.cancel ();
-		m_ConnectTimer.expires_after (std::chrono::seconds (SSU2_CONNECT_TIMEOUT));
-		m_ConnectTimer.async_wait (
-			std::bind (&SSU2Session::HandleConnectTimer, shared_from_this (), std::placeholders::_1));
 	}
 
-	void SSU2Session::HandleConnectTimer (const boost::system::error_code & ecode)
+	void SSU2Session::ScheduleConnectTimer ()
 	{
-		if (!ecode && m_State != eSSU2SessionStateTerminated)
+		CancelConnectTimer ();
+		m_ConnectTimer.expires_after (std::chrono::seconds (SSU2_CONNECT_TIMEOUT));
+		m_ConnectTimer.async_wait (
+			[weak = weak_from_this (), generation = m_ConnectGeneration] (const boost::system::error_code & ec)
+			{
+				if (auto self = weak.lock ()) self->HandleConnectTimer (generation, ec);
+			});
+	}
+
+	void SSU2Session::HandleConnectTimer (uint64_t generation, const boost::system::error_code & ecode)
+	{
+		if (!ecode && generation == m_ConnectGeneration && !IsTerminated () && !IsEstablished ())
 		{
 			// timeout expired
 			if (m_State == eSSU2SessionStateIntroduced) // WaitForIntroducer
@@ -289,8 +309,9 @@ namespace transport
 				input = *input, prefix] (std::span<const uint8_t> signature)
 			{
 				auto self = weak.lock ();
-				if (!self || !self->IsEstablished () || self->GetRemoteIdentity () != peer
-					|| self->GetRemoteEndpoint () != endpoint)
+				if (!self || !self->IsEstablished () || self->GetRemoteIdentity () != peer || self->RetiredByBan ()
+					|| self->GetRemoteEndpoint () != endpoint
+					|| self->m_Server.FindSession (peer->GetIdentHash ()) != self)
 					return;
 				const auto bytes = input.Payload ().subspan (prefix);
 				std::vector<uint8_t> result (bytes.begin (), bytes.end ());
@@ -309,7 +330,7 @@ namespace transport
 	bool SSU2Session::Introduce (std::shared_ptr<SSU2Session> session, uint32_t relayTag)
 	{
 		// we are Alice
-		if (!session || !relayTag) return false;
+		if (!session || !relayTag || session->GetState () != eSSU2SessionStateIntroduced) return false;
 		// find local address to introduce
 		auto localAddress = session->FindLocalAddress ();
 		if (!localAddress || localAddress->host.is_unspecified () || !localAddress->port)
@@ -360,7 +381,12 @@ namespace transport
 	void SSU2Session::FinishIntroduction (
 		const std::shared_ptr<SSU2Session> & session, uint32_t nonce, std::span<const uint8_t> signedFields)
 	{
-		if (signedFields.size () + 4 > m_MaxPayloadSize || m_RelaySessions.size () >= SSU2_MAX_RELAY_SESSIONS) return;
+		const auto bob = GetRemoteIdentity ();
+		if (!bob || signedFields.size () + 4 > m_MaxPayloadSize || m_RelaySessions.size () >= SSU2_MAX_RELAY_SESSIONS)
+		{
+			session->Terminate ();
+			return;
+		}
 		const auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 		auto packet = m_Server.GetSentPacketsPool ().AcquireShared ();
 		packet->payload[0] = eSSU2BlkRelayRequest;
@@ -374,29 +400,43 @@ namespace transport
 		if (!m_RelaySessions.emplace (nonce, RelaySession { session, ts / 1000, eSSU2RelayRoleAlice }).second)
 		{
 			LogPrint (eLogWarning, "SSU2: Relay nonce ", nonce, " already exists");
+			session->Terminate ();
 			return;
 		}
+		session->m_Introducer = bob->GetIdentHash ();
 		session->m_SourceConnID = htobe64 (((uint64_t)nonce << 32) | nonce);
 		session->m_DestConnID = ~session->m_SourceConnID;
 		if (!m_Server.AddSession (session))
 		{
 			m_RelaySessions.erase (nonce);
+			session->Terminate ();
 			return;
 		}
 		uint32_t packetNum = 0;
 		if (!SendData (packet->payload, packet->payloadSize, 0, &packetNum))
 		{
 			m_RelaySessions.erase (nonce);
+			session->Terminate ();
 			return;
 		}
 		packet->sendTime = ts;
 		m_SentPackets.emplace (packetNum, packet);
 	}
 
-	void SSU2Session::WaitForIntroduction ()
+	bool SSU2Session::WaitForIntroduction ()
 	{
+		if (IsTerminated () || m_State != eSSU2SessionStateUnknown) return false;
+		// The signer retains only a weak target. Own and count this
+		// attempt until AddSession transfers it to the connection table.
+		if (!m_Server.m_Capacity.Admit (m_CapacitySlot, true))
+		{
+			Terminate ();
+			return false;
+		}
+		m_Server.m_WaitingForIntroduction.insert (shared_from_this ());
 		m_State = eSSU2SessionStateIntroduced;
 		ScheduleConnectTimer ();
+		return true;
 	}
 
 	void SSU2Session::ConnectAfterIntroduction ()
@@ -405,6 +445,7 @@ namespace transport
 		{
 			// we are Alice keep ConnIDs used for introduction, because Charlie
 			// waits for SessionRequest from us
+			m_Introducer.reset ();
 			m_State = eSSU2SessionStateTokenReceived;
 			// move session to pending outgoing
 			if (m_Server.AddPendingOutgoingSession (shared_from_this ()))
@@ -424,13 +465,14 @@ namespace transport
 			else
 			{
 				LogPrint (eLogError, "SSU2: Session ", GetConnID (), " is already pending");
-				m_Server.RequestRemoveSession (GetConnID (), shared_from_this ());
+				Done ();
 			}
 		}
 	}
 
 	void SSU2Session::SendPeerTest ()
 	{
+		if (!IsEstablished () || IsTerminated ()) return;
 		// A delayed test may use a migrated session or a new local IP.
 		if (IsSSU2TestAddressTooClose (m_RemoteEndpoint.address ())) return;
 		// we are Alice
@@ -440,7 +482,15 @@ namespace transport
 			return;
 		}
 		uint32_t nonce;
-		i2p::crypto::FillRandomBytes (std::span { reinterpret_cast<uint8_t *> (&nonce), sizeof (nonce) });
+		try
+		{
+			i2p::crypto::FillRandomBytes (std::span { reinterpret_cast<uint8_t *> (&nonce), sizeof (nonce) });
+		}
+		catch (const std::runtime_error &)
+		{
+			LogPrint (eLogError, "SSU2: PeerTest randomness unavailable");
+			return;
+		}
 		auto localAddress = FindLocalAddress ();
 		if (!localAddress || !localAddress->port || localAddress->host.is_unspecified ()
 			|| localAddress->host.is_v4 () != m_RemoteEndpoint.address ().is_v4 ())
@@ -468,11 +518,11 @@ namespace transport
 		if (!packet->payloadSize) return;
 		// session for message 5
 		auto session = std::make_shared<SSU2PeerTestSession> (m_Server, htobe64 (((uint64_t)nonce << 32) | nonce), 0);
-		m_Server.AddRequestedPeerTest (nonce, session, ts / 1000);
-		if (!m_Server.AddSession (session))
+		if (!m_Server.AddSession (session)
+			|| !m_Server.AddRequestedPeerTest (nonce, session, shared_from_this (), ts / 1000))
 		{
 			LogPrint (eLogWarning, "SSU2: Could not register the PeerTest session for nonce ", nonce);
-			session->Done ();
+			session->Terminate ();
 			return;
 		}
 		// peer test block
@@ -484,6 +534,12 @@ namespace transport
 			{
 				packet->sendTime = ts;
 				m_SentPackets.emplace (packetNum, packet);
+			}
+			else
+			{
+				m_Server.m_RequestedPeerTests.erase (nonce);
+				session->Terminate ();
+				return;
 			}
 			LogPrint (eLogDebug, "SSU2: PeerTest msg=1 sent to ",
 				i2p::data::GetIdentHashAbbreviation (GetRemoteIdentity ()->GetIdentHash ()));
@@ -523,9 +579,9 @@ namespace transport
 		OPENSSL_cleanse (m_KeyDataReceive, sizeof (m_KeyDataReceive));
 		if (state != eSSU2SessionStateTerminated)
 		{
-			m_ConnectTimer.cancel ();
+			CancelConnectTimer ();
 			ClearOnEstablished ();
-			if (m_RelayTag) m_Server.RemoveRelay (m_RelayTag);
+			if (m_RelayTag && !IsOutgoing ()) m_Server.RemoveRelay (m_RelayTag, shared_from_this ());
 			// Only sessions that actually reached the data phase may feed the
 			// hole-punch cache. A pre-auth handshake
 			// (TokenRequest/SessionRequest or a failed SessionCreated) must not
@@ -534,6 +590,7 @@ namespace transport
 				|| state == eSSU2SessionStateClosingConfirmed)
 				m_Server.AddConnectedRecently (m_RemoteEndpoint, GetLastActivityTimestamp ());
 			m_SentHandshakePacket.reset (nullptr);
+			m_InboundConfirmation.reset ();
 			m_SessionConfirmedFragmentsOut.clear ();
 			m_PathChallenge.reset (nullptr);
 			// Release handshake secret state promptly instead of waiting
@@ -548,15 +605,17 @@ namespace transport
 			SetSendQueueSize (0);
 			m_SentPackets.clear ();
 			m_Waiting.clear ();
-			m_OutOfSequencePackets.clear ();
+			m_ReceivedPackets.reset ();
 			m_SessionConfirmedFragments.clear ();
 			m_SessionConfirmedNumFragments = 0;
 			m_IncompleteMessages.clear ();
 			m_RelaySessions.clear ();
 			m_RecentRelayRequests.clear ();
 			m_ReceivedI2NPMsgIDs.clear ();
+			m_Server.m_WaitingForIntroduction.erase (shared_from_this ());
 			m_Server.RemovePendingOutgoingSession (m_RemoteEndpoint, shared_from_this ());
 			m_Server.RemoveSession (m_SourceConnID, shared_from_this ());
+			m_CapacitySlot.Release ();
 			ConfirmRetirement ();
 			transports.PeerDisconnected (shared_from_this ());
 			if (RetiredByBan ()) return;
@@ -596,9 +655,21 @@ namespace transport
 
 	void SSU2Session::Established ()
 	{
+		// A stale completion cannot publish a replacement for a reused
+		// connection ID, release queued data or invoke callbacks.
+		const auto owner = m_Server.m_Sessions.find (m_SourceConnID);
+		if (owner == m_Server.m_Sessions.end () || owner->second.get () != this || !GetRemoteIdentity ()
+			|| IsTerminated () || RetiredByBan ())
+		{
+			Terminate ();
+			return;
+		}
+		const bool ackConfirmed = m_State == eSSU2SessionStateSessionCreatedSent;
+		if (!ackConfirmed && m_State != eSSU2SessionStateSessionConfirmedSent) return;
 		m_PathMtu.Reset (m_MaxPayloadSize, m_RemoteEndpoint.address ().is_v6 (), GetVersion (), m_SendPacketNum, false);
 		m_MaxPayloadSize = m_PathMtu.Current ();
 		m_State = eSSU2SessionStateEstablished;
+		m_Server.AddSessionByRouterHash (shared_from_this ());
 		m_EphemeralKeys = nullptr;
 		m_NoiseState.reset (nullptr);
 		m_SessionConfirmedFragmentsOut.clear ();
@@ -608,10 +679,22 @@ namespace transport
 #if OPENSSL_PQ
 		m_PQKeys.reset (nullptr);
 #endif
-		m_ConnectTimer.cancel ();
+		CancelConnectTimer ();
 		SetTerminationTimeout (SSU2_TERMINATION_TIMEOUT);
 		m_NextRouterInfoResendTime = i2p::util::GetMillisecondsSinceEpoch () + SSU2_ROUTERINFO_RESEND_INTERVAL
 			+ m_Server.GetRng () () % SSU2_ROUTERINFO_RESEND_INTERVAL_VARIANCE;
+		// Match PeerState2.sendAck0(). Send Bob's ACK and any granted
+		// tag before queued messages or callbacks can spend packet zero.
+		if (ackConfirmed)
+		{
+			if (m_InboundConfirmation)
+			{
+				const auto now = i2p::util::GetMonotonicMilliseconds ();
+				m_InboundConfirmation->expires = now + SSU2_CONNECT_TIMEOUT * 1000;
+				m_InboundConfirmation->next = now + SSU2_HANDSHAKE_RESEND_INTERVAL / 2;
+			}
+			SendQuickAck (true);
+		}
 		SendQueue ();
 		if (!m_RemoteEndpoint.address ().is_unspecified ())
 			RecentVersions ().Record (
@@ -633,6 +716,7 @@ namespace transport
 		OnEstablished late;
 		{
 			std::lock_guard<std::mutex> l (m_OnEstablishedMutex);
+			if (IsTerminated ()) return;
 			// Established() publishes the state before draining the callback
 			// under this mutex. If it has already drained, run the late
 			// callback on the SSU2 service thread instead of losing it (peer
@@ -651,7 +735,12 @@ namespace transport
 				};
 			}
 		}
-		if (late) boost::asio::post (m_Server.GetService (), std::move (late));
+		if (late)
+			boost::asio::post (m_Server.GetService (), [weak = weak_from_this (), late = std::move (late)] ()
+				{
+					auto self = weak.lock ();
+					if (self && self->IsEstablished () && !self->IsTerminated ()) late ();
+				});
 	}
 
 	SSU2Session::OnEstablished SSU2Session::TakeOnEstablished ()
@@ -703,17 +792,19 @@ namespace transport
 
 	void SSU2Session::SendI2NPMessages (std::list<std::shared_ptr<I2NPMessage>> & msgs)
 	{
-		if (m_State == eSSU2SessionStateTerminated || msgs.empty ())
-		{
-			msgs.clear ();
-			return;
-		}
+		if (msgs.empty ()) return;
 		bool empty = false;
 		{
 			std::lock_guard<std::mutex> l (m_IntermediateQueueMutex);
-			empty = m_IntermediateQueue.empty ();
-			m_IntermediateQueue.splice (m_IntermediateQueue.end (), msgs);
+			// Terminate drains this queue under the same lock. Never
+			// admit a batch behind that final drain.
+			if (!IsTerminated () && m_State != eSSU2SessionStateTerminated)
+			{
+				empty = m_IntermediateQueue.empty ();
+				m_IntermediateQueue.splice (m_IntermediateQueue.end (), msgs);
+			}
 		}
+		msgs.clear (); // release any refused batch outside the lock
 		if (empty)
 			boost::asio::post (m_Server.GetService (), std::bind (&SSU2Session::PostI2NPMessages, shared_from_this ()));
 	}
@@ -769,7 +860,13 @@ namespace transport
 
 	void SSU2Session::MoveSendQueue (std::shared_ptr<SSU2Session> other)
 	{
-		if (!other || m_SendQueue.empty ()) return;
+		if (!other || other.get () == this) return;
+		// Transfer messages awaiting the service thread as well. Drop
+		// callbacks and submission run outside the producer lock.
+		{
+			std::lock_guard lock (m_IntermediateQueueMutex);
+			m_SendQueue.splice (m_SendQueue.end (), m_IntermediateQueue);
+		}
 		std::list<std::shared_ptr<I2NPMessage>> msgs;
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 		for (auto it : m_SendQueue)
@@ -778,6 +875,7 @@ namespace transport
 			else
 				it->Drop ();
 		m_SendQueue.clear ();
+		SetSendQueueSize (0);
 		if (!msgs.empty ()) other->SendI2NPMessages (msgs);
 	}
 
@@ -1015,6 +1113,9 @@ namespace transport
 
 	size_t SSU2Session::Resend (uint64_t ts)
 	{
+		if (m_InboundConfirmation && m_InboundConfirmation->expires
+			&& i2p::util::GetMonotonicMilliseconds () >= m_InboundConfirmation->expires)
+			m_InboundConfirmation.reset ();
 		if (ts < m_LastResendAttemptTime + SSU2_RESEND_ATTEMPT_MIN_INTERVAL) return 0;
 		m_LastResendAttemptTime = ts;
 		if (!m_Waiting.empty ())
@@ -1141,6 +1242,7 @@ namespace transport
 
 	bool SSU2Session::ProcessFirstIncomingMessage (uint64_t connID, uint8_t * buf, size_t len)
 	{
+		if (!buf || len < 24 || len > SSU2_MAX_PACKET_SIZE || IsTerminated ()) return false;
 		// we are Bob
 		m_SourceConnID = connID;
 		Header header;
@@ -1326,9 +1428,11 @@ namespace transport
 		// KDF for session request
 		m_NoiseState->MixHash ({ { header.buf, 16 }, { headerX, 16 } }); // h = SHA256(h || header)
 		m_NoiseState->MixHash (m_EphemeralKeys->GetPublicKey (), 32); // h = SHA256(h || aepk)
-		uint8_t sharedSecret[32];
+		uint8_t sharedSecret[32] {};
+		const i2p::ScopedByteCleanse secret (sharedSecret);
 		if (!m_EphemeralKeys || !m_Address || !m_EphemeralKeys->Agree (m_Address->s, sharedSecret)) return false;
 		if (!m_NoiseState->MixKey (sharedSecret)) return false;
+		secret.Clear ();
 		// encrypt
 #if OPENSSL_PQ
 		if (m_Version > 2 && m_PQKeys)
@@ -1358,11 +1462,14 @@ namespace transport
 			payloadSize - offset); // h = SHA256(h || encrypted payload from Session Request) for SessionCreated
 		m_SentHandshakePacket->payloadSize = payloadSize;
 		// send
-		if (m_State == eSSU2SessionStateTokenReceived || m_Server.AddPendingOutgoingSession (shared_from_this ()))
+		const bool admitted = m_State == eSSU2SessionStateTokenReceived
+			? m_Server.FindPendingOutgoingSession (m_RemoteEndpoint).get () == this
+			: m_Server.AddPendingOutgoingSession (shared_from_this ());
+		if (admitted)
 		{
 			m_State = eSSU2SessionStateSessionRequestSent;
 			m_HandshakeInterval = ts;
-			m_Server.Send (header.buf, 16, headerX, 48, payload, payloadSize, m_RemoteEndpoint);
+			if (!m_Server.Send (header.buf, 16, headerX, 48, payload, payloadSize, m_RemoteEndpoint)) return false;
 		}
 		else
 		{
@@ -1473,11 +1580,12 @@ namespace transport
 		m_Server.RemoveIncomingToken (m_RemoteEndpoint);
 		// create and init noise state
 		if (!m_NoiseState) m_NoiseState.reset (new i2p::crypto::NoiseSymmetricState);
+		const auto & staticKeys = i2p::context.GetSSU2StaticKeys ();
 #if OPENSSL_PQ
 		if (m_Version > 2)
 		{
 			if (!InitNoiseXKStateMLKEM1 (
-					*m_NoiseState, (i2p::data::CryptoKeyType)(m_Version + 2), i2p::context.GetSSU2StaticPublicKey ()))
+					*m_NoiseState, (i2p::data::CryptoKeyType)(m_Version + 2), staticKeys.GetPublicKey ()))
 			{
 				LogPrint (eLogError, "SSU2: unsupported hybrid handshake version ", (int)m_Version);
 				return false;
@@ -1486,13 +1594,15 @@ namespace transport
 		}
 		else
 #endif
-			InitNoiseXKState1 (*m_NoiseState, i2p::context.GetSSU2StaticPublicKey ());
+			InitNoiseXKState1 (*m_NoiseState, staticKeys.GetPublicKey ());
 		// KDF for session request
 		m_NoiseState->MixHash ({ { header.buf, 16 }, { headerX, 16 } }); // h = SHA256(h || header)
 		m_NoiseState->MixHash (headerX + 16, 32); // h = SHA256(h || aepk);
-		uint8_t sharedSecret[32];
-		if (!i2p::context.GetSSU2StaticKeys ().Agree (headerX + 16, sharedSecret)) return false;
+		uint8_t sharedSecret[32] {};
+		const i2p::ScopedByteCleanse secret (sharedSecret);
+		if (!staticKeys.AgreeWithFreshContext (headerX + 16, sharedSecret)) return false;
 		if (!m_NoiseState->MixKey (sharedSecret)) return false;
+		secret.Clear ();
 		// decrypt
 		size_t offset = 64;
 #if OPENSSL_PQ
@@ -1543,14 +1653,17 @@ namespace transport
 		}
 		if (m_TerminationReason == eSSU2TerminationReasonNormalClose)
 		{
-			if (!SendSessionCreated (headerX + 16))
-			{
-				LogPrint (eLogError, "SSU2: Could not build SessionCreated for ", m_RemoteEndpoint);
-				return false;
-			}
+			// Reserve the connection before issuing a relay grant or
+			// sending a handshake that would have no receiving owner.
 			if (!m_Server.AddSession (shared_from_this ()))
 			{
 				LogPrint (eLogError, "SSU2: Duplicate connection ID for SessionCreated");
+				return false;
+			}
+			if (!SendSessionCreated (headerX + 16))
+			{
+				LogPrint (eLogError, "SSU2: Could not build SessionCreated for ", m_RemoteEndpoint);
+				Terminate ();
 				return false;
 			}
 		}
@@ -1578,8 +1691,8 @@ namespace transport
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 		m_SentHandshakePacket->sendTime = ts;
 
-		uint8_t kh2[32];
-		auto cleanseHeaderKey = i2p::modern::ScopeExit ([&kh2] { OPENSSL_cleanse (kh2, sizeof (kh2)); });
+		uint8_t kh2[32] {};
+		const i2p::ScopedByteCleanse cleanseHeaderKey (kh2);
 		if (!i2p::crypto::HKDF (m_NoiseState->m_CK, nullptr, 0, "SessCreateHeader", kh2, 32)) return false;
 		// fill packet
 		Header & header = m_SentHandshakePacket->header;
@@ -1604,9 +1717,11 @@ namespace transport
 		// KDF for SessionCreated
 		m_NoiseState->MixHash ({ { header.buf, 16 }, { headerX, 16 } }); // h = SHA256(h || header)
 		m_NoiseState->MixHash (headerX + 16, 32); // h = SHA256(h || bepk);
-		uint8_t sharedSecret[32];
+		uint8_t sharedSecret[32] {};
+		const i2p::ScopedByteCleanse secret (sharedSecret);
 		if (!m_EphemeralKeys || !m_EphemeralKeys->Agree (X, sharedSecret)) return false;
 		if (!m_NoiseState->MixKey (sharedSecret)) return false;
+		secret.Clear ();
 		// payload
 		if (m_MaxPayloadSize < 48 + 7) return false;
 		size_t maxPayloadSize = m_MaxPayloadSize - 48;
@@ -1627,6 +1742,7 @@ namespace transport
 			offset = cipherTextLen + 16;
 			m_NoiseState->MixHash (payload, offset); // encrypt ML-KEM frame
 			if (!m_NoiseState->MixKey (sharedSecret)) return false;
+			secret.Clear ();
 			payloadSize += offset;
 		}
 #endif
@@ -1644,11 +1760,10 @@ namespace transport
 		payloadSize += addressSize;
 		if (m_RelayTag)
 		{
-			if (payloadSize > maxPayloadSize || maxPayloadSize - payloadSize < 7) return false;
-			payload[payloadSize] = eSSU2BlkRelayTag;
-			htobe16buf (payload + payloadSize + 1, 4);
-			htobe32buf (payload + payloadSize + 3, m_RelayTag);
-			payloadSize += 7;
+			if (payloadSize > maxPayloadSize) return false;
+			const size_t tagSize = CreateRelayTagBlock (payload + payloadSize, maxPayloadSize - payloadSize);
+			if (!tagSize) return false;
+			payloadSize += tagSize;
 		}
 		const auto token = payloadSize <= maxPayloadSize && maxPayloadSize - payloadSize >= 15
 			? m_Server.NewIncomingToken (m_RemoteEndpoint)
@@ -1682,6 +1797,7 @@ namespace transport
 		header.ll[0] ^= CreateHeaderMask (i2p::context.GetSSU2IntroKey (), payload + (payloadSize - 24));
 		header.ll[1] ^= CreateHeaderMask (kh2, payload + (payloadSize - 12));
 		m_Server.ChaCha20 (headerX, 48, kh2, nonce, headerX);
+		cleanseHeaderKey.Clear ();
 		m_State = eSSU2SessionStateSessionCreatedSent;
 		m_SentHandshakePacket->payloadSize = payloadSize;
 		// send
@@ -1693,7 +1809,9 @@ namespace transport
 
 	bool SSU2Session::ProcessSessionCreated (uint8_t * buf, size_t len)
 	{
-		if (IsTerminated ()) return false;
+		if (!buf || len > SSU2_MAX_PACKET_SIZE || IsTerminated () || m_State != eSSU2SessionStateSessionRequestSent
+			|| m_Server.FindPendingOutgoingSession (m_RemoteEndpoint).get () != this)
+			return false;
 		// we are Alice
 		if (!m_NoiseState || !m_Address)
 		{
@@ -1721,7 +1839,8 @@ namespace transport
 		Header header;
 		memcpy (header.buf, buf, 16);
 		header.ll[0] ^= CreateHeaderMask (m_Address->i, buf + (len - 24));
-		uint8_t kh2[32];
+		uint8_t kh2[32] {};
+		const i2p::ScopedByteCleanse cleanseHeaderKey (kh2);
 		if (!i2p::crypto::HKDF (m_NoiseState->m_CK, nullptr, 0, "SessCreateHeader", kh2, 32)) return failHandshake ();
 		header.ll[1] ^= CreateHeaderMask (kh2, buf + (len - 12));
 		if (header.h.type != eSSU2SessionCreated)
@@ -1745,21 +1864,24 @@ namespace transport
 			return false;
 		}
 
-		m_HandshakeInterval = i2p::util::GetMillisecondsSinceEpoch () - m_HandshakeInterval;
 		const uint8_t nonce[12] = { 0 };
 		uint8_t headerX[48];
 		m_Server.ChaCha20 (buf + 16, 48, kh2, nonce, headerX);
+		cleanseHeaderKey.Clear ();
 		if (memcmp (&headerX[0], &m_DestConnID, 8))
 		{
 			LogPrint (eLogWarning, "SSU2: SessionCreated has wrong Source Connection ID");
 			return false;
 		}
+		m_HandshakeInterval = i2p::util::GetMillisecondsSinceEpoch () - m_HandshakeInterval;
 		// KDF for SessionCreated
 		m_NoiseState->MixHash ({ { header.buf, 16 }, { headerX, 16 } }); // h = SHA256(h || header)
 		m_NoiseState->MixHash (headerX + 16, 32); // h = SHA256(h || bepk);
-		uint8_t sharedSecret[32];
+		uint8_t sharedSecret[32] {};
+		const i2p::ScopedByteCleanse secret (sharedSecret);
 		if (!m_EphemeralKeys || !m_EphemeralKeys->Agree (headerX + 16, sharedSecret)) return failHandshake ();
 		if (!m_NoiseState->MixKey (sharedSecret)) return failHandshake ();
+		secret.Clear ();
 		size_t offset = 64;
 #if OPENSSL_PQ
 		if (m_Version > 2)
@@ -1779,6 +1901,7 @@ namespace transport
 			offset += cipherTextLen + 16;
 			if (!m_PQKeys || !m_PQKeys->Decaps (kemCiphertext.data (), sharedSecret)) return failHandshake ();
 			if (!m_NoiseState->MixKey (sharedSecret)) return failHandshake ();
+			secret.Clear ();
 		}
 #endif
 		// decrypt
@@ -1820,17 +1943,19 @@ namespace transport
 			return failHandshake ();
 		}
 
-		if (!SendSessionConfirmed (headerX + 16))
-		{
-			LogPrint (eLogError, "SSU2: Could not build SessionConfirmed for ", m_RemoteEndpoint);
-			m_Server.RemovePendingOutgoingSession (m_RemoteEndpoint, shared_from_this ());
-			return failHandshake ();
-		}
+		// The confirmation may only be sent by the registered owner.
+		// Pending and promoted entries share one capacity slot.
 		if (!m_Server.AddSession (shared_from_this ()))
 		{
 			LogPrint (eLogError, "SSU2: Duplicate connection ID for SessionConfirmed");
-			m_Server.RemovePendingOutgoingSession (m_RemoteEndpoint, shared_from_this ());
-			return failHandshake ();
+			Terminate ();
+			return false;
+		}
+		if (!SendSessionConfirmed (headerX + 16))
+		{
+			LogPrint (eLogError, "SSU2: Could not build SessionConfirmed for ", m_RemoteEndpoint);
+			Terminate ();
+			return false;
 		}
 		// Only the mandatory first DateTime in a validated
 		// SessionCreated qualifies. Retry is not authenticated
@@ -1847,7 +1972,8 @@ namespace transport
 		m_SentHandshakePacket.reset (new HandshakePacket);
 		m_SentHandshakePacket->sendTime = i2p::util::GetMillisecondsSinceEpoch ();
 
-		uint8_t kh2[32];
+		uint8_t kh2[32] {};
+		const i2p::ScopedByteCleanse cleanseHeaderKey (kh2);
 		if (!i2p::crypto::HKDF (m_NoiseState->m_CK, nullptr, 0, "SessionConfirmed", kh2, 32)) return false;
 
 		// Fragment 0 carries the 32-byte static key (+16 MAC) after the short
@@ -1951,16 +2077,19 @@ namespace transport
 		m_NoiseState->MixHash (header.buf, 16); // h = SHA256(h || header)
 		// Encrypt part 1
 		uint8_t * part1 = m_SentHandshakePacket->headerX;
-		if (!m_NoiseState->Encrypt (i2p::context.GetSSU2StaticPublicKey (), part1, 32))
+		const auto & staticKeys = i2p::context.GetSSU2StaticKeys ();
+		if (!m_NoiseState->Encrypt (staticKeys.GetPublicKey (), part1, 32))
 		{
 			LogPrint (eLogError, "SSU2: SessionConfirmed static key encryption failed");
 			return false;
 		}
 		m_NoiseState->MixHash (part1, part1Len); // h = SHA256(h || ciphertext);
 		// KDF for Session Confirmed part 2
-		uint8_t sharedSecret[32];
-		if (!i2p::context.GetSSU2StaticKeys ().Agree (Y, sharedSecret)) return false;
+		uint8_t sharedSecret[32] {};
+		const i2p::ScopedByteCleanse secret (sharedSecret);
+		if (!staticKeys.AgreeWithFreshContext (Y, sharedSecret)) return false;
 		if (!m_NoiseState->MixKey (sharedSecret)) return false;
+		secret.Clear ();
 		if (!m_NoiseState->Encrypt (jumbo.data (), jumbo.data (), payloadSize))
 		{
 			LogPrint (eLogError, "SSU2: SessionConfirmed payload encryption failed");
@@ -2007,6 +2136,7 @@ namespace transport
 			offset += chunkSize;
 			fragmentIndex++;
 		}
+		cleanseHeaderKey.Clear ();
 		if ((size_t)fragmentIndex != numFragments)
 		{
 			LogPrint (
@@ -2030,9 +2160,22 @@ namespace transport
 		return true;
 	}
 
+	void SSU2Session::RememberSessionConfirmed (const uint8_t * buf, size_t len)
+	{
+		// Repeating ACK 0 is optional. Its largest initial reply has
+		// 32 framing, 7 DateTime, 8 ACK, 7 tag and 34 padding bytes.
+		// Never reply with more bytes than the triggering datagram.
+		m_InboundConfirmation.reset ();
+		if (len < 88 || len > SSU2_MAX_PACKET_SIZE) return;
+		auto receipt = std::make_unique<InboundConfirmation> ();
+		receipt->wire.assign (buf, buf + len);
+		m_InboundConfirmation = std::move (receipt);
+	}
+
 	bool SSU2Session::ProcessSessionConfirmed (uint8_t * buf, size_t len)
 	{
-		if (IsTerminated ()) return false;
+		if (IsTerminated () || m_State != eSSU2SessionStateSessionCreatedSent || !buf || len > SSU2_MAX_PACKET_SIZE)
+			return false;
 		// we are Bob
 		if (!m_NoiseState)
 		{
@@ -2047,9 +2190,11 @@ namespace transport
 		Header header;
 		memcpy (header.buf, buf, 16);
 		header.ll[0] ^= CreateHeaderMask (i2p::context.GetSSU2IntroKey (), buf + (len - 24));
-		uint8_t kh2[32];
+		uint8_t kh2[32] {};
+		const i2p::ScopedByteCleanse cleanseHeaderKey (kh2);
 		if (!i2p::crypto::HKDF (m_NoiseState->m_CK, nullptr, 0, "SessionConfirmed", kh2, 32)) return false;
 		header.ll[1] ^= CreateHeaderMask (kh2, buf + (len - 12));
+		cleanseHeaderKey.Clear ();
 		if (header.h.connID != GetConnID ())
 		{
 			LogPrint (eLogWarning, "SSU2: SessionConfirmed has wrong Destination Connection ID");
@@ -2116,6 +2261,7 @@ namespace transport
 					return true;
 				}
 				m_SessionConfirmedHeader = header;
+				RememberSessionConfirmed (buf, len);
 			}
 			else if (!m_SessionConfirmedFragments.emplace (index, std::move (fragmentData)).second)
 			{
@@ -2152,6 +2298,7 @@ namespace transport
 		{
 			m_SessionConfirmedFragments.clear ();
 			m_SessionConfirmedNumFragments = 0;
+			RememberSessionConfirmed (buf, len);
 		}
 		if (len < 83) // 64 bytes header/part1 + 16 bytes MAC + at least 1 byte block type + 2 bytes block size
 		{
@@ -2172,9 +2319,11 @@ namespace transport
 		}
 		m_NoiseState->MixHash (buf + 16, 48); // h = SHA256(h || ciphertext);
 		// KDF for Session Confirmed part 2 and data phase
-		uint8_t sharedSecret[32];
+		uint8_t sharedSecret[32] {};
+		const i2p::ScopedByteCleanse secret (sharedSecret);
 		if (!m_EphemeralKeys || !m_EphemeralKeys->Agree (S, sharedSecret)) return false;
 		if (!m_NoiseState->MixKey (sharedSecret)) return false;
+		secret.Clear ();
 		if (!KDFDataPhase (m_KeyDataReceive, m_KeyDataSend)) return false;
 		// decrypt part2
 		uint8_t * payload = buf + 64;
@@ -2302,7 +2451,6 @@ namespace transport
 		}
 		SetRemoteIdentity (ri->GetRouterIdentity ());
 		AdjustMaxPayloadSize ();
-		m_Server.AddSessionByRouterHash (shared_from_this ()); // we know remote router now
 		m_RemoteTransports = ri->GetCompatibleTransports (false);
 		m_RemotePeerTestTransports = 0;
 		if (ri->IsSSU2PeerTesting (true)) m_RemotePeerTestTransports |= i2p::data::RouterInfo::eSSU2V4;
@@ -2321,23 +2469,24 @@ namespace transport
 
 		// SessionConfirmed is packet 0 from Alice; a later data packet with
 		// packet number 0 is a duplicate, not a new first data packet.
-		m_ReceivedPacketZero = true;
-		m_IsFirstReceivePacket = false;
+		if (!UpdateReceivePacketNum (0)) return false;
 		Established ();
+		if (!IsEstablished ()) return false;
 		if (ri->GetCongestion () == i2p::data::RouterInfo::eRejectAll)
 		{
 			auto terminationTimeout = GetTerminationTimeout () / 2;
 			if (terminationTimeout < SSU2_CONNECT_TIMEOUT) terminationTimeout = SSU2_CONNECT_TIMEOUT;
 			SetTerminationTimeout (terminationTimeout);
 		}
-		SendQuickAck ();
-
 		return true;
 	}
 
 	bool SSU2Session::KDFDataPhase (uint8_t * keydata_ab, uint8_t * keydata_ba)
 	{
-		uint8_t keydata[64], ab[64], ba[64];
+		uint8_t keydata[64] {}, ab[64] {}, ba[64] {};
+		const i2p::ScopedByteCleanse clearKeyData (keydata);
+		const i2p::ScopedByteCleanse clearAB (ab);
+		const i2p::ScopedByteCleanse clearBA (ba);
 		const bool derived = i2p::crypto::HKDF (m_NoiseState->m_CK, nullptr, 0, "", keydata)
 			&& i2p::crypto::HKDF (keydata, nullptr, 0, "HKDFSSU2DataKeys", ab)
 			&& i2p::crypto::HKDF (keydata + 32, nullptr, 0, "HKDFSSU2DataKeys", ba);
@@ -2346,16 +2495,17 @@ namespace transport
 			memcpy (keydata_ab, ab, sizeof (ab));
 			memcpy (keydata_ba, ba, sizeof (ba));
 		}
-		OPENSSL_cleanse (keydata, sizeof (keydata));
-		OPENSSL_cleanse (ab, sizeof (ab));
-		OPENSSL_cleanse (ba, sizeof (ba));
 		return derived;
 	}
 
 	void SSU2Session::SendTokenRequest ()
 	{
 		// we are Alice
-		if (!m_Address) return;
+		if (!m_Address)
+		{
+			Terminate ();
+			return;
+		}
 		m_SentHandshakePacket.reset ();
 		auto discardIncompleteHandshake = i2p::modern::ScopeExit ([this] { m_SentHandshakePacket.reset (); });
 		SelectOutgoingVersion ();
@@ -2363,7 +2513,15 @@ namespace transport
 		uint8_t h[32], payload[41];
 		// fill packet
 		header.h.connID = m_DestConnID; // dest id
-		i2p::crypto::FillRandomBytes (std::span { header.buf + 8, 4 });
+		try
+		{
+			i2p::crypto::FillRandomBytes (std::span { header.buf + 8, 4 });
+		}
+		catch (const std::runtime_error &)
+		{
+			Terminate ();
+			return;
+		}
 		header.h.type = eSSU2TokenRequest;
 		header.h.flags[0] = GetVersion (); // ver
 		header.h.flags[1] = (uint8_t)i2p::context.GetNetID (); // netID
@@ -2389,6 +2547,7 @@ namespace transport
 				payload, payloadSize, h, 32, m_Address->i, nonce, payload, sizeof (payload), true))
 		{
 			LogPrint (eLogError, "SSU2: TokenRequest payload encryption failed");
+			Terminate ();
 			return;
 		}
 		payloadSize += 16;
@@ -2411,7 +2570,11 @@ namespace transport
 			memcpy (saved->payload, payload, payloadSize);
 			saved->payloadSize = payloadSize;
 			m_SentHandshakePacket = std::move (saved);
-			m_Server.Send (header.buf, 16, h + 16, 16, payload, payloadSize, m_RemoteEndpoint);
+			if (!m_Server.Send (header.buf, 16, h + 16, 16, payload, payloadSize, m_RemoteEndpoint))
+			{
+				Terminate ();
+				return;
+			}
 			discardIncompleteHandshake.dismiss ();
 		}
 		else
@@ -2505,7 +2668,15 @@ namespace transport
 		uint8_t h[32], payload[72];
 		// fill packet
 		header.h.connID = m_DestConnID; // dest id
-		i2p::crypto::FillRandomBytes (std::span { header.buf + 8, 4 });
+		try
+		{
+			i2p::crypto::FillRandomBytes (std::span { header.buf + 8, 4 });
+		}
+		catch (const std::runtime_error &)
+		{
+			LogPrint (eLogError, "SSU2: Retry randomness unavailable");
+			return;
+		}
 		header.h.type = eSSU2Retry;
 		header.h.flags[0] = GetVersion (); // ver
 		header.h.flags[1] = (uint8_t)i2p::context.GetNetID (); // netID
@@ -2557,12 +2728,14 @@ namespace transport
 
 	bool SSU2Session::ProcessRetry (uint8_t * buf, size_t len)
 	{
-		if (IsTerminated ()) return false;
+		if (IsTerminated () || (m_State != eSSU2SessionStateUnknown && m_State != eSSU2SessionStateSessionRequestSent)
+			|| m_Server.FindPendingOutgoingSession (m_RemoteEndpoint).get () != this)
+			return false;
 		// we are Alice
 		if (!m_Address) return false;
-		if (len < 56)
+		if (!buf || len < 56 || len > SSU2_MAX_PACKET_SIZE)
 		{
-			LogPrint (eLogWarning, "SSU2: Retry message too short ", len);
+			LogPrint (eLogWarning, "SSU2: Invalid Retry message length ", len);
 			return false;
 		}
 		Header header;
@@ -2597,29 +2770,11 @@ namespace transport
 			LogPrint (eLogWarning, "SSU2: Retry has wrong Source Connection ID");
 			return false;
 		}
-		// A Retry header is authenticated only with the peer's published
-		// intro key, which is public, so an on-path attacker can forge it.
-		// Its "ver" byte therefore never authorises a version change on its
-		// own: adopt a change only when the peer's signed RouterInfo
-		// advertises that exact version and it is not below the highest
-		// version that RouterInfo advertises. In practice that means the only
-		// accepted change is the peer's own maximum; a lower or unadvertised
-		// value fails the attempt instead of silently downgrading the PQ
-		// handshake (the previous code adopted any lower value). See
-		// IsSSU2RetryVersionAccepted().
 		const auto address = GetAddress ();
 		if (!address) return false;
 		const uint8_t advertisedVersions = GetSSU2AdvertisedVersionMask (address->pqVersions);
 		const uint8_t retryVersion = header.h.flags[0];
 		const bool versionChanged = retryVersion != m_Version;
-		if (versionChanged && !IsSSU2RetryVersionAccepted (retryVersion, advertisedVersions))
-		{
-			LogPrint (eLogWarning, "SSU2: Retry version ", (int)retryVersion,
-				" is not authorised by the peer RouterInfo (advertised mask ", (int)advertisedVersions,
-				"); failing the handshake attempt instead of downgrading");
-			Done ();
-			return false;
-		}
 		uint64_t token = headerX[1];
 		// decrypt and handle payload
 		uint8_t * payload = buf + 32;
@@ -2647,11 +2802,41 @@ namespace transport
 		}
 		if (versionChanged)
 		{
-			// Only now, after the Retry proved it is well formed, apply the
-			// version the signed RouterInfo authorised above. SetVersion()
-			// enforces the local provider capability and MTU as well, so an
-			// authorised version this router cannot use fails the attempt
-			// instead of falling back to a weaker one.
+			// A malformed Retry must not cancel an in-flight attempt.
+			// The introduction key is public. Require both the signed
+			// RouterInfo and our configured maximum before trying the
+			// provider and MTU checks in SetVersion().
+			if (!IsSSU2RetryVersionAccepted (retryVersion, advertisedVersions, m_Server.GetVersion ()))
+			{
+				LogPrint (eLogWarning, "SSU2: Retry version outside local or advertised policy");
+				Done ();
+				return false;
+			}
+		}
+		const auto previousState = GetState ();
+		m_State = eSSU2SessionStateTokenReceived;
+		m_TerminationReason = eSSU2TerminationReasonNormalClose;
+		HandlePayload (payload, len - 48);
+		if (m_IsInvalidMessage)
+		{
+			// A well-framed Retry can still fail the clock check. Leave the
+			// in-flight SessionRequest and its version-bound state intact.
+			m_State = previousState;
+			LogPrint (eLogWarning, "SSU2: Invalid block in Retry");
+			return false;
+		}
+		bool rejectedVersion = false;
+		if (m_ReceivedTermination)
+		{
+			rejectedVersion = m_TerminationReason == eSSU2TerminationReasonIncompatibleVersion;
+			if (!rejectedVersion)
+			{
+				LogPrint (eLogInfo, "SSU2: Retry contains a termination block");
+				return false;
+			}
+		}
+		if (versionChanged && !rejectedVersion)
+		{
 			const uint8_t previousVersion = m_Version;
 			if (!SetVersion (retryVersion))
 			{
@@ -2667,23 +2852,10 @@ namespace transport
 			LogPrint (eLogInfo, "SSU2: Retry selected advertised version ", (int)m_Version, " instead of ",
 				(int)previousVersion);
 		}
-		m_State = eSSU2SessionStateTokenReceived;
-		m_ReceivedTermination = false;
-		m_TerminationReason = eSSU2TerminationReasonNormalClose;
-		HandlePayload (payload, len - 48);
-		if (m_IsInvalidMessage)
+		if (rejectedVersion)
 		{
-			LogPrint (eLogWarning, "SSU2: Invalid block in Retry");
-			return false;
-		}
-		if (m_TerminationReason == eSSU2TerminationReasonIncompatibleVersion)
-		{
-			// The termination block travels inside the AEAD payload, so this
-			// rejection hint is authentic. Consume it before the generic
-			// termination abort and retry only with a version the peer's signed
-			// RouterInfo advertised (GetSSU2FallbackVersion()); when there is
-			// none the attempt fails instead of forcing 3 or 2. Noise/KEM
-			// state of the rejected version is never reused.
+			// A rejection concerns the version we sent. Even a changed
+			// Retry header cannot raise the starting point for fallback.
 			const int fallback = GetSSU2FallbackVersion (m_Version, advertisedVersions);
 			if (!fallback)
 			{
@@ -2692,52 +2864,41 @@ namespace transport
 				Done ();
 				return false;
 			}
-			const uint8_t rejectedVersion = m_Version;
+			const uint8_t previousVersion = m_Version;
 			if (!SetVersion (static_cast<uint8_t> (fallback)))
 			{
-				m_Version = rejectedVersion;
+				m_Version = previousVersion;
 				LogPrint (eLogWarning, "SSU2: advertised fallback version ", fallback, " is not usable locally");
 				Done ();
 				return false;
 			}
-			LogPrint (eLogInfo, "SSU2: peer rejected version ", (int)rejectedVersion,
+			LogPrint (eLogInfo, "SSU2: peer rejected version ", (int)previousVersion,
 				"; retrying with advertised version ", (int)m_Version);
 			m_IsVersionFallback = true;
 			m_ReceivedTermination = false;
 			ResetHandshakeCryptoState ();
 		}
-		if (m_ReceivedTermination)
-		{
-			LogPrint (eLogInfo, "SSU2: Retry contains a termination block");
-			return false;
-		}
 		if (!token)
 		{
-			// The payload still has to be handled for a zero token (DateTime
-			// clock adjustment), which happened above.
-			if (m_IsVersionFallback)
+			// Even a zero token requires a fresh DateTime above.
+			if (versionChanged || rejectedVersion)
 			{
-				// A version-rejection Retry carries token 0 by construction
-				// (SendRetry() only attaches a token for a normal Retry). The
-				// previous attempt's token belongs to the rejected version, so
-				// request a fresh one instead of tearing the session down.
+				// Only a transition in this Retry warrants a fresh token.
+				// An earlier fallback cannot authorize repeated zero tokens.
 				LogPrint (eLogInfo, "SSU2: Retry selected version ", (int)m_Version, "; requesting a new token");
 				m_State = eSSU2SessionStateUnknown;
 				// The validated version change retires the old wire packet.
 				m_SentHandshakePacket.reset ();
 				SendTokenRequest ();
-				return true;
+				return !IsTerminated () && m_SentHandshakePacket;
 			}
 			LogPrint (eLogWarning, "SSU2: Retry token is zero");
 			Done ();
 			return false;
 		}
 
-		// Header unmasking alone does not validate a Retry. Cache its token
-		// only after AEAD, the complete payload and termination handling;
-		// malformed input must not replace another attempt's cached token.
-		m_Server.UpdateOutgoingToken (m_RemoteEndpoint, token,
-			static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch () + SSU2_TOKEN_EXPIRATION_TIMEOUT));
+		// This single-use Retry token goes directly to SessionRequest.
+		// Caching it too would offer it again on a later connection.
 		// Retire the previous attempt only after Retry validation. Local
 		// provider failure must not leave its packet available for resend.
 		m_SentHandshakePacket.reset ();
@@ -2767,9 +2928,9 @@ namespace transport
 		return true;
 	}
 
-	static bool ValidateHolePunchDateTime (const uint8_t * buf, size_t len)
+	static bool ValidateHolePunchBlocks (const uint8_t * buf, size_t len)
 	{
-		bool found = false;
+		bool foundTime = false, foundResponse = false;
 		size_t offset = 0;
 		while (offset + 3 <= len)
 		{
@@ -2779,30 +2940,41 @@ namespace transport
 			if (offset + size > len) return false;
 			if (type == eSSU2BlkDateTime)
 			{
-				if (found || size != 4) return false;
-				found = true;
+				if (foundTime || size != 4) return false;
+				foundTime = true;
 				int64_t skew = (int64_t)bufbe32toh (buf + offset) - (int64_t)i2p::util::GetSecondsSinceEpoch ();
 				if (skew > SSU2_RELAY_MAX_SKEW || skew < -SSU2_RELAY_MAX_SKEW) return false;
 			}
+			else if (type == eSSU2BlkRelayResponse)
+			{
+				if (foundResponse) return false;
+				foundResponse = true;
+			}
+			else if (type == eSSU2BlkTermination)
+				return false;
 			offset += size;
 		}
-		return true; // DateTime is optional for this out-of-session path
+		return offset == len && foundTime && foundResponse;
 	}
 
-	bool SSU2Session::ProcessHolePunch (uint8_t * buf, size_t len)
+	bool SSU2Session::ProcessHolePunch (uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint & from)
 	{
-		if (IsTerminated ()) return false;
+		if (IsTerminated () || m_State != eSSU2SessionStateIntroduced) return false;
+		if ((!m_RemoteEndpoint.address ().is_unspecified () && from.address () != m_RemoteEndpoint.address ())
+			|| !IsValidPeerTestEndpoint (from) || !m_Server.IsSupported (from.address ()))
+			return false;
 		// we are Alice
 		LogPrint (eLogDebug, "SSU2: HolePunch");
-		if (len < 56)
+		if (!buf || len < 56 || len > SSU2_MAX_PACKET_SIZE)
 		{
-			LogPrint (eLogWarning, "SSU2: HolePunch message too short ", len);
+			LogPrint (eLogWarning, "SSU2: Invalid HolePunch message length ", len);
 			return false;
 		}
 		Header header;
 		memcpy (header.buf, buf, 16);
 		header.ll[0] ^= CreateHeaderMask (i2p::context.GetSSU2IntroKey (), buf + (len - 24));
 		header.ll[1] ^= CreateHeaderMask (i2p::context.GetSSU2IntroKey (), buf + (len - 12));
+		if (header.h.connID != m_SourceConnID) return false;
 		if (header.h.type != eSSU2HolePunch)
 		{
 			LogPrint (
@@ -2844,16 +3016,15 @@ namespace transport
 			LogPrint (eLogWarning, "SSU2: HolePunch AEAD verification failed ");
 			return false;
 		}
-		// Validate DateTime before HandleRelayResponse() can call
-		// ConnectAfterIntroduction(); HandlePayload() would otherwise reset
-		// the skew flag before the caller can observe it.
-		if (!ValidateHolePunchDateTime (payload, len - 48))
+		// Check the entire response before a signed block can start
+		// a new handshake. The introduction key is public.
+		if (!ValidateHolePunchBlocks (payload, len - 48))
 		{
-			LogPrint (eLogWarning, "SSU2: Invalid HolePunch DateTime/skew");
+			LogPrint (eLogWarning, "SSU2: Invalid HolePunch timestamp or response");
 			return false;
 		}
 		m_IsInvalidMessage = false;
-		HandlePayload (payload, len - 48);
+		HandlePayload (payload, len - 48, &from);
 		m_IsDataReceived = false;
 		if (m_IsInvalidMessage)
 		{
@@ -2863,7 +3034,8 @@ namespace transport
 		return true;
 	}
 
-	bool SSU2Session::ProcessPeerTest (uint8_t * /* buf */, size_t /* len */)
+	bool SSU2Session::ProcessPeerTest (
+		uint8_t * /* buf */, size_t /* len */, const boost::asio::ip::udp::endpoint & /* sender */)
 	{
 		LogPrint (eLogWarning, "SSU2:  Unexpected peer test message for this session type");
 		return false;
@@ -2939,13 +3111,38 @@ namespace transport
 
 	void SSU2Session::ProcessData (uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint & from)
 	{
-		if (!IsEstablished () && GetState () != eSSU2SessionStateSessionConfirmedSent) return;
+		const bool awaitingConfirmation = GetState () == eSSU2SessionStateSessionConfirmedSent;
+		if (!IsEstablished () && !awaitingConfirmation) return;
+		if (awaitingConfirmation && (from != m_RemoteEndpoint || !GetRemoteIdentity ())) return;
+		// An ineligible path cannot consume a packet number or trigger
+		// a challenge, even when it carries a valid delayed datagram.
+		if (from != m_RemoteEndpoint
+			&& (from.address ().is_v4 () != m_RemoteEndpoint.address ().is_v4 () || !IsValidSSU2PathEndpoint (from)))
+			return;
 		// Minimum wire size: 16 byte short header + 8 byte payload + 16 byte
 		// MAC. The header mask also reads the final 24 bytes, so reject
 		// before any header or AEAD processing.
-		if (len < 40)
+		if (!buf || len < 40 || len > SSU2_MAX_PACKET_SIZE)
 		{
-			LogPrint (eLogWarning, "SSU2: Data message too short ", len);
+			LogPrint (eLogWarning, "SSU2: Invalid Data message length ", len);
+			return;
+		}
+		// A quiet responder may have no further Data to send after
+		// ACK 0 is lost. Reply only to the exact original datagram
+		// from its original endpoint, with a new Data packet number.
+		// Never refresh activity or process the handshake again.
+		if (m_InboundConfirmation && from == m_RemoteEndpoint && m_InboundConfirmation->wire.size () == len
+			&& !std::memcmp (m_InboundConfirmation->wire.data (), buf, len))
+		{
+			const auto now = i2p::util::GetMonotonicMilliseconds ();
+			if (now >= m_InboundConfirmation->expires)
+				m_InboundConfirmation.reset ();
+			else if (now >= m_InboundConfirmation->next && !RetiredByBan ())
+			{
+				m_InboundConfirmation->next = now + SSU2_HANDSHAKE_RESEND_INTERVAL;
+				if (!--m_InboundConfirmation->remaining) m_InboundConfirmation.reset ();
+				SendQuickAck (true, false);
+			}
 			return;
 		}
 		Header header;
@@ -2976,75 +3173,16 @@ namespace transport
 			LogPrint (eLogWarning, "SSU2: Data AEAD verification failed ");
 			return;
 		}
-		// Established pure-padding pings without immediate-ACK (firewall
-		// keepalives) must not refresh activity or idle termination.
-		// Nonconforming ACK-only replies and all normal packets keep the
-		// existing broad activity accounting.
-		const bool firewallPing = IsSSU2FirewallPingPayload (m_State.load (), payload, payloadSize, header.h.flags[0]);
-		if (!firewallPing)
+		if (UpdateReceivePacketNum (packetNum))
 		{
-			UpdateNumReceivedBytes (len);
-			if (header.h.flags[0] & SSU2_FLAG_IMMEDIATE_ACK_REQUESTED) m_IsDataReceived = true;
-		}
-		bool acceptPacket = false;
-		if (packetNum == 0 && !m_ReceivedPacketZero)
-		{
-			// Packet 0 is the session's first data packet number. Accept it
-			// once even if it arrives after higher-numbered reordered packets.
-			// Never rewind m_ReceivePacketNum: Java SSU2Bitfield.set() treats
-			// bits below the window as already seen, and ACK blocks must not
-			// regress after a late packet 0.
-			m_ReceivedPacketZero = true;
-			m_IsFirstReceivePacket = false;
-			m_NumRanges = 0;
-			// Now that the contiguous prefix can start at packet 0, absorb
-			// any already buffered contiguous follow-on packets.
-			auto it = m_OutOfSequencePackets.begin ();
-			while (it != m_OutOfSequencePackets.end () && *it == m_ReceivePacketNum + 1)
+			m_InboundConfirmation.reset ();
+			// Duplicate or expired packets cannot refresh idle time or
+			// request a new ACK. Preserve firewall ping accounting.
+			if (!IsSSU2FirewallPingPayload (m_State.load (), payload, payloadSize, header.h.flags[0]))
 			{
-				m_ReceivePacketNum = *it;
-				++it;
+				UpdateNumReceivedBytes (len);
+				if (header.h.flags[0] & SSU2_FLAG_IMMEDIATE_ACK_REQUESTED) m_IsDataReceived = true;
 			}
-			if (it != m_OutOfSequencePackets.begin ())
-			{
-				m_OutOfSequencePackets.erase (m_OutOfSequencePackets.begin (), it);
-				m_NumRanges = 0;
-			}
-			acceptPacket = true;
-		}
-		else if (m_IsFirstReceivePacket)
-		{
-			m_IsFirstReceivePacket = false;
-			if (!packetNum)
-			{
-				m_ReceivedPacketZero = true;
-				m_ReceivePacketNum = 0;
-				acceptPacket = true;
-			}
-			else if (IsOutgoing ())
-			{
-				// Alice receives Bob's first data packet as packet 0. If a
-				// higher-numbered packet is reordered ahead of it, retain it
-				// until packet 0 and the contiguous prefix arrive.
-				m_ReceivePacketNum = 0;
-				m_OutOfSequencePackets.insert (packetNum);
-				acceptPacket = true;
-			}
-			else
-			{
-				// Bob consumed Alice's SessionConfirmed as packet 0. Her first
-				// data packet is packet 1, so advance the contiguous receive
-				// point instead of parking every subsequent packet out of
-				// sequence forever.
-				m_ReceivedPacketZero = true;
-				m_ReceivePacketNum = 0;
-				acceptPacket = UpdateReceivePacketNum (packetNum);
-			}
-		}
-		else
-			acceptPacket = UpdateReceivePacketNum (packetNum);
-		if (acceptPacket)
-		{
 			// Only a packet that passed AEAD and was accepted may trigger
 			// connection migration. Java PeerState2 also requires the same
 			// address family, so an IPv4/IPv6 change never starts migration.
@@ -3074,29 +3212,20 @@ namespace transport
 					LogPrint (
 						eLogDebug, "SSU2: Ignoring packet from third address ", from, " during connection migration");
 			}
-			// A new source endpoint is not trusted on the strength of one
-			// packet: migration starts only for an established session, from the
-			// same address family, from a non-zero port, for the newest packet
-			// number (a reordered packet must not let off-path traffic start a
-			// challenge) and from an address outside the reserved range.
-			// SendPathChallenge() then proves reachability before
-			// m_RemoteEndpoint is changed.
+			// A reordered packet cannot start a challenge. Keep the
+			// old endpoint until the new path proves reachability.
 			else if (m_State == eSSU2SessionStateEstablished && from != m_RemoteEndpoint
-				&& from.address ().is_v4 () == m_RemoteEndpoint.address ().is_v4 () && from.port () != 0
-				&& packetNum == GetHighestReceivedPacketNum () // not a reordered packet
-				&& !i2p::transport::transports.IsInReservedRange (from.address ()))
+				&& packetNum == GetHighestReceivedPacketNum ())
 			{
 				LogPrint (eLogInfo, "SSU2: Remote endpoint update ", m_RemoteEndpoint, "->", from);
 				SendPathChallenge (from);
 			}
-			// A decryptable data packet proves that Bob processed
-			// SessionConfirmed even if Java's single ACK0 was lost.
-			if (m_State == eSSU2SessionStateSessionConfirmedSent) Established ();
 			m_IsInvalidMessage = false;
 			HandlePayload (payload, payloadSize, &from);
 			if (m_IsInvalidMessage)
 			{
 				LogPrint (eLogError, "SSU2: Invalid block in data phase, terminating");
+				if (GetState () == eSSU2SessionStateSessionConfirmedSent) m_State = eSSU2SessionStateFailed;
 				RequestTermination (eSSU2TerminationReasonPayloadFormatError);
 			}
 			else if (m_CreatedClockDelta && IsEstablished () && !m_ReceivedTermination && IsOutgoing ()
@@ -3105,7 +3234,7 @@ namespace transport
 				if (auto peer = GetRemoteIdentity ())
 					i2p::data::netdb.ObserveFloodfillClock (peer->GetIdentHash (), *m_CreatedClockDelta);
 			}
-			m_CreatedClockDelta.reset ();
+			if (GetState () != eSSU2SessionStateSessionConfirmedSent) m_CreatedClockDelta.reset ();
 		}
 	}
 
@@ -3117,11 +3246,45 @@ namespace transport
 		// handler. This guarantees that a payload containing a disallowed
 		// block cannot mutate state through an allowed block that precedes
 		// it.
-		if (!ValidateSSU2PayloadBlocks (m_State.load (), buf, len))
+		const auto state = GetState ();
+		SSU2PayloadInfo info;
+		if (!ValidateSSU2PayloadBlocks (state, buf, len, &info))
 		{
 			LogPrint (eLogWarning, "SSU2: Invalid block sequence in state ", (int)m_State.load ());
 			m_IsInvalidMessage = true;
 			return;
+		}
+		if (state == eSSU2SessionStateSessionConfirmedSent)
+		{
+			// Only ProcessData supplies the authenticated source. A valid
+			// close can accompany ACK 0 and takes precedence over promotion.
+			if (!len || !from || *from != m_RemoteEndpoint || !GetRemoteIdentity ()) return;
+			if (info.termination)
+			{
+				m_ReceivedTermination = true;
+				if (*info.termination != eSSU2TerminationReasonTerminationReceived)
+				{
+					m_TerminationReason = eSSU2TerminationReasonTerminationReceived;
+					SendTermination ();
+				}
+				m_State = eSSU2SessionStateFailed;
+				Done ();
+				return;
+			}
+			// A later packet can be acknowledged before packet zero.
+			// Retire any such data before callbacks may queue new sends.
+			if (info.highestAck && !m_SentPackets.empty ())
+			{
+				for (size_t pos = 0; pos < len && !m_SentPackets.empty ();)
+				{
+					const size_t size = bufbe16toh (buf + pos + 1);
+					if (buf[pos] == eSSU2BlkAck) HandleAck (buf + pos + 3, size);
+					pos += 3 + size;
+				}
+			}
+			if (!info.ConfirmsSession (m_SendPacketNum)) return;
+			Established ();
+			if (!IsEstablished ()) return;
 		}
 		size_t offset = 0;
 		bool gotPadding = false, gotTermination = false;
@@ -3169,6 +3332,7 @@ namespace transport
 					break;
 				}
 				HandleDateTime (buf + offset, size);
+				if (m_IsInvalidMessage) return;
 				break;
 			case eSSU2BlkOptions: LogPrint (eLogDebug, "SSU2: Options"); break;
 			case eSSU2BlkRouterInfo:
@@ -3257,7 +3421,7 @@ namespace transport
 				break;
 			case eSSU2BlkRelayResponse:
 				LogPrint (eLogDebug, "SSU2: RelayResponse");
-				HandleRelayResponse (buf + offset, size);
+				HandleRelayResponse (buf + offset, size, from);
 				m_IsDataReceived = true;
 				break;
 			case eSSU2BlkRelayIntro:
@@ -3270,13 +3434,13 @@ namespace transport
 					LogPrint (eLogDebug, "SSU2: PeerTest msg=", (int)buf[offset], " code=", (int)buf[offset + 1]);
 				else
 					LogPrint (eLogWarning, "SSU2: PeerTest block is too short ", size);
-				HandlePeerTest (buf + offset, size);
+				HandlePeerTest (buf + offset, size, from);
 				if (size >= 1 && buf[offset] < 5) m_IsDataReceived = true;
 				break;
 			case eSSU2BlkNextNonce: break;
 			case eSSU2BlkAck:
 				LogPrint (eLogDebug, "SSU2: Ack");
-				HandleAck (buf + offset, size);
+				if (state != eSSU2SessionStateSessionConfirmedSent) HandleAck (buf + offset, size);
 				break;
 			case eSSU2BlkAddress:
 				LogPrint (eLogDebug, "SSU2: Address");
@@ -3305,15 +3469,19 @@ namespace transport
 								[] () -> uint64_t
 								{
 									uint32_t value = 0;
-									i2p::crypto::FillRandomBytes (
-										std::span { reinterpret_cast<uint8_t *> (&value), sizeof (value) });
+									try
+									{
+										i2p::crypto::FillRandomBytes (
+											std::span { reinterpret_cast<uint8_t *> (&value), sizeof (value) });
+									}
+									catch (const std::runtime_error &)
+									{
+										LogPrint (eLogError, "SSU2: Relay tag randomness unavailable");
+										return 0;
+									}
 									return value;
 								});
-							if (tag)
-							{
-								m_RelayTag = tag;
-								m_Server.AddRelay (m_RelayTag, shared_from_this ());
-							}
+							if (tag && m_Server.AddRelay (tag, shared_from_this ())) m_RelayTag = tag;
 						}
 					}
 				}
@@ -3323,11 +3491,10 @@ namespace transport
 					// an established peer (for example Java PeerState2)
 					// expects a RelayTag data block in response.
 					uint8_t payload[20];
-					payload[0] = eSSU2BlkRelayTag;
-					htobe16buf (payload + 1, 4);
-					htobe32buf (payload + 3, m_RelayTag);
-					size_t payloadSize = 7;
-					payloadSize += CreatePaddingBlock (payload + payloadSize, m_MaxPayloadSize - payloadSize);
+					const size_t limit = std::min (sizeof (payload), m_MaxPayloadSize);
+					size_t payloadSize = CreateRelayTagBlock (payload, limit);
+					if (!payloadSize) break;
+					payloadSize += CreatePaddingBlock (payload + payloadSize, limit - payloadSize);
 					SendData (payload, payloadSize);
 				}
 				break;
@@ -3359,6 +3526,7 @@ namespace transport
 				break;
 			case eSSU2BlkNewToken:
 			{
+				if (from && *from != m_RemoteEndpoint) break;
 				LogPrint (eLogDebug, "SSU2: New token");
 				if (size >= 12)
 				{
@@ -3442,6 +3610,9 @@ namespace transport
 				m_IsInvalidMessage = true;
 				break;
 			}
+			// Retry uses the public intro key. Its clock cannot count
+			// as this router's observation or clear an existing one.
+			if (m_State == eSSU2SessionStateTokenReceived) break;
 			if ((m_RemoteEndpoint.address ().is_v4 () && i2p::context.GetTesting ())
 				|| (m_RemoteEndpoint.address ().is_v6 () && i2p::context.GetTestingV6 ()))
 			{
@@ -3542,74 +3713,27 @@ namespace transport
 
 	void SSU2Session::HandleAck (const uint8_t * buf, size_t len)
 	{
-		// Java SSU2Payload requires ACK length 5 + 2*n; an odd range byte is
-		// malformed, not a shorter ACK. Validate before using ACK0 as the
-		// handshake confirmation.
-		if (len < 5 || (len % 2) != 1)
+		// ValidateSSU2PayloadBlocks checked every range before dispatch.
+		// Only acknowledge packets sent by this session. A NACK-only
+		// range advances the cursor without retiring any packet.
+		if (m_SentPackets.empty ()) return;
+		const uint32_t through = bufbe32toh (buf);
+		if (through >= m_SendPacketNum) return;
+		uint32_t first = through - buf[4];
+		HandleAckRange (first, through, i2p::util::GetMillisecondsSinceEpoch ());
+		for (size_t i = 5; i < len && !m_SentPackets.empty (); i += 2)
 		{
-			LogPrint (eLogWarning, "SSU2: Bad ACK block length ", len);
-			return;
+			first -= buf[i];
+			const uint32_t acks = buf[i + 1];
+			if (acks) HandleAckRange (first - acks, first - 1, 0);
+			first -= acks;
 		}
-		const bool sessionConfirmedSent = m_State == eSSU2SessionStateSessionConfirmedSent;
-		if (m_SentPackets.empty () && !sessionConfirmedSent) return;
-		// acnt
-		uint32_t ackThrough = bufbe32toh (buf);
-		uint32_t acnt = buf[4];
-		// We do not negotiate a non-zero First Packet Number, so acnt cannot
-		// reach below packet 0. Java SSU2Bitfield throws for the same input.
-		if (acnt > ackThrough)
-		{
-			LogPrint (eLogWarning, "SSU2: ACK acnt ", acnt, " exceeds ack through ", ackThrough);
-			return;
-		}
-		// Process every ACK first, including while SessionConfirmed is
-		// unacknowledged: a non-covering ACK for a later packet is still
-		// valid and must retire those packets and feed the RTT sampler. The
-		// previous early return discarded them and left stale send timestamps
-		// behind.
-		uint32_t firstPacketNum = ackThrough - acnt;
-		HandleAckRange (firstPacketNum, ackThrough, i2p::util::GetMillisecondsSinceEpoch ()); // acnt
-		bool coversZero = IsSSU2AckCoveringPacketZero (ackThrough, acnt);
-		// ranges
-		len -= 5;
-		// During SessionConfirmedSent m_SentPackets is empty (the
-		// SessionConfirmed is stored in m_SentHandshakePacket), but ACK
-		// ranges can still cover packet 0 after a NACK gap.
-		if (len && (sessionConfirmedSent || !m_SentPackets.empty ()))
-		{
-			const uint8_t * ranges = buf + 5;
-			while (len >= 2 && firstPacketNum)
-			{
-				uint32_t nacks = *ranges++;
-				uint32_t acks = *ranges++;
-				len -= 2;
-				if (!nacks && !acks) break; // spec: both bytes may not be zero
-				const uint64_t lastBelow = (uint64_t)firstPacketNum - 1;
-				if (nacks > lastBelow) break; // would run below packet 0
-				uint32_t lastPacketNum = (uint32_t)(lastBelow - nacks);
-				if (acks > (uint64_t)lastPacketNum + 1) break; // would underflow
-				firstPacketNum = lastPacketNum + 1 - acks;
-				if (IsSSU2AckRangeCoveringPacketZero (firstPacketNum, lastPacketNum, acks)) coversZero = true;
-				HandleAckRange (firstPacketNum, lastPacketNum, 0);
-			}
-		}
-		if (!sessionConfirmedSent) return;
-		// Only an ACK that actually covers packet 0 (the SessionConfirmed)
-		// completes Alice's handshake; Java waits for the ACK of packet 0 as
-		// well, including when it is encoded in an ACK range. The ACK
-		// handling above ran first, so any tracked packet 0 is retired (and
-		// its RTT sample taken) before Established() resets the timers;
-		// SessionConfirmed itself is retransmitted from m_SentHandshakePacket,
-		// not from m_SentPackets.
-		if (!coversZero) return;
-		Established ();
 	}
 
 	void SSU2Session::HandleAckRange (uint32_t firstPacketNum, uint32_t lastPacketNum, uint64_t ts)
 	{
 		if (firstPacketNum > lastPacketNum) return;
-		auto it = m_SentPackets.begin ();
-		while (it != m_SentPackets.end () && it->first < firstPacketNum) it++; // find first acked packet
+		auto it = m_SentPackets.lower_bound (firstPacketNum);
 		if (it == m_SentPackets.end () || it->first > lastPacketNum) return; // not found
 		auto it1 = it;
 		size_t numPackets = 0, delivered = 0;
@@ -4256,7 +4380,8 @@ namespace transport
 		}
 	}
 
-	void SSU2Session::HandleRelayResponse (const uint8_t * buf, size_t len)
+	void SSU2Session::HandleRelayResponse (
+		const uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint * from)
 	{
 		// flag, status, nonce, timestamp, ver, csz, endpoint, signature[,
 		// token]. IntroductionManager.receiveRelayResponse() validates
@@ -4321,26 +4446,24 @@ namespace transport
 				return;
 			}
 			size_t sigLen = charlie->GetSignatureLen ();
-			if (len < 2 + 10 + (size_t)csz + sigLen + 8)
+			const size_t signedLen = 10 + static_cast<size_t> (csz);
+			if (!from || len != 2 + signedLen + sigLen + 8)
 			{
-				LogPrint (eLogWarning, "SSU2: HolePunch too short for signature/token ", len);
+				LogPrint (eLogWarning, "SSU2: Invalid HolePunch source or response length");
 				return;
 			}
-			size_t signedLen = len - 2 - sigLen - 8; // token is not signed
-			if (signedLen < 10 + (size_t)csz)
-			{
-				LogPrint (eLogWarning, "SSU2: HolePunch signed data too short ", signedLen);
-				return;
-			}
-			// Charlie signs with the introducer's hash in the prologue. Try the
-			// introducers advertised in Charlie's RouterInfo, like Java does.
+			// Charlie signs the selected Bob's hash. A different
+			// introducer from the same RouterInfo cannot answer.
 			bool verified = false;
 			auto address = GetAddress ();
-			if (address && address->ssu)
+			if (m_Introducer && address && address->ssu)
 			{
 				const auto introducers = address->ssu->GetIntroducers ();
 				for (const auto & introducer : introducers)
 				{
+					if (introducer.iH != *m_Introducer || !introducer.iTag
+						|| introducer.iExp <= i2p::util::GetSecondsSinceEpoch ())
+						continue;
 					SignedData<192> s;
 					s.Insert ((const uint8_t *)"RelayAgreementOK", 16); // prologue
 					s.Insert (introducer.iH, 32); // bob hash
@@ -4362,13 +4485,12 @@ namespace transport
 			// The source port wins if it differs behind a symmetric NAT.
 			boost::asio::ip::udp::endpoint signedEndpoint;
 			if (!ExtractEndpoint (buf + 12, csz, signedEndpoint) || !IsValidPeerTestEndpoint (signedEndpoint)
-				|| signedEndpoint.address () != m_RemoteEndpoint.address ()
-				|| !IsValidPeerTestEndpoint (m_RemoteEndpoint))
+				|| signedEndpoint.address () != from->address () || !address->IsCompatible (from->address ()))
 			{
-				LogPrint (eLogWarning, "SSU2: HolePunch invalid signed endpoint ", signedEndpoint, " from ",
-					m_RemoteEndpoint);
+				LogPrint (eLogWarning, "SSU2: HolePunch invalid signed endpoint");
 				return;
 			}
+			SetRemoteEndpoint (*from);
 			// new token follows the signature
 			uint64_t token;
 			memcpy (&token, buf + 2 + signedLen + sigLen, 8);
@@ -4388,6 +4510,11 @@ namespace transport
 			const bool expired
 				= now < it->second.timestamp || now > it->second.timestamp + static_cast<uint64_t> (timeout);
 			m_RelaySessions.erase (it);
+			// A HolePunch may have already advanced this attempt.
+			// A late refusal cannot tear down the resulting session.
+			if (role == eSSU2RelayRoleAlice && relaySession
+				&& relaySession->GetState () != eSSU2SessionStateIntroduced)
+				return;
 			if (expired)
 			{
 				LogPrint (eLogDebug, "SSU2: RelayResponse for expired nonce ", nonce);
@@ -4657,7 +4784,8 @@ namespace transport
 		return eSSU2PeerTestCodeAccept;
 	}
 
-	void SSU2Session::HandlePeerTest (const uint8_t * buf, size_t len)
+	void SSU2Session::HandlePeerTest (
+		const uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint * /* sender */)
 	{
 		// msgs 1-4. Layout: msg, code, flag [, 32-byte hash for 2/4],
 		// ver, nonce, timestamp, asz, endpoint[, signature].
@@ -4800,7 +4928,7 @@ namespace transport
 				GetRemoteIdentity ()->GetIdentHash ());
 			if (session) // session with Charlie
 			{
-				const auto admission = m_Server.AddPeerTest (nonce, shared_from_this (), ts / 1000);
+				const auto admission = m_Server.AddPeerTest (nonce, shared_from_this (), session, ts / 1000);
 				if (admission == SSU2PeerTestAdmission::Duplicate)
 					LogPrint (eLogInfo, "SSU2: Peer test 1 nonce ", nonce, " already exists. Ignored");
 				else if (admission == SSU2PeerTestAdmission::LimitExceeded)
@@ -4888,7 +5016,7 @@ namespace transport
 		}
 		case 3: // Bob from Charlie
 		{
-			auto aliceSession = m_Server.GetPeerTest (nonce);
+			auto aliceSession = m_Server.GetPeerTest (nonce, *this);
 			if (aliceSession && aliceSession->IsEstablished ())
 			{
 				auto packet = m_Server.GetSentPacketsPool ().AcquireShared ();
@@ -4936,7 +5064,7 @@ namespace transport
 		}
 		case 4: // Alice from Bob
 		{
-			auto session = m_Server.GetRequestedPeerTest (nonce);
+			auto session = m_Server.GetRequestedPeerTest (nonce, *this);
 			if (session)
 			{
 				if (buf[1] == eSSU2PeerTestCodeAccept)
@@ -5094,7 +5222,7 @@ namespace transport
 
 	void SSU2Session::HandleI2NPMsg (std::shared_ptr<I2NPMessage> && msg)
 	{
-		if (!msg) return;
+		if (!msg || !msg->HasHeader ()) return;
 		// I2NP injection is a data-phase operation. Fragment reassembly calls
 		// this too, so guard here as well as in HandlePayload and never queue
 		// messages for an unauthenticated session.
@@ -5112,8 +5240,11 @@ namespace transport
 			if (m_ReceivedI2NPMsgIDs.size () >= SSU2_MAX_NUM_RECEIVED_I2NP_MSGIDS) m_ReceivedI2NPMsgIDs.clear ();
 			if (m_ReceivedI2NPMsgIDs.emplace (msgID, (uint32_t)GetLastActivityTimestamp ()).second)
 			{
-				if (msg->GetTypeID () == eI2NPDatabaseLookup || msg->GetTypeID () == eI2NPDatabaseStore)
+				if (IsEstablished () && !RetiredByBan () && NeedsNetDbPeer (msg->GetTypeID ()))
+				{
 					msg->immediateTransport = weak_from_this ();
+					msg->directPeer = GetRemoteIdentity ();
+				}
 				if (msg->GetTypeID () == eI2NPShortTunnelBuild || msg->GetTypeID () == eI2NPVariableTunnelBuild)
 					msg->buildSender = GetRemoteIdentity ();
 				m_Handler.PutNextMessage (std::move (msg));
@@ -5291,203 +5422,38 @@ namespace transport
 		return size + 5;
 	}
 
-	size_t SSU2Session::CreateAckBlock (uint8_t * buf, size_t len)
+	// SSU2 ACK block. Walk backward from the highest accepted packet
+	// through at most one receive window. Recompute the ranges for each
+	// caller so a short piggyback ACK cannot truncate a later full ACK.
+	size_t SSU2Session::CreateAckBlock (uint8_t * buf, size_t len) const
 	{
-		if (len < 8) return 0;
-		// Defensive: the out-of-sequence set must only contain packets above
-		// the contiguous receive point. A stale entry would make the range
-		// arithmetic underflow.
-		while (!m_OutOfSequencePackets.empty () && *m_OutOfSequencePackets.begin () <= m_ReceivePacketNum)
+		if (!buf || len < 8 || !m_ReceivedPackets[0]) return 0;
+		const size_t last = std::min<size_t> (m_HighestReceivedPacketNum, m_ReceivedPackets.size () - 1);
+		size_t distance = 1; // Ack Through accounts for bit 0
+		auto countRun = [&] (bool received)
 		{
-			LogPrint (eLogError, "SSU2: Dropping stale out-of-sequence packet ", *m_OutOfSequencePackets.begin (),
-				" at receive ", m_ReceivePacketNum);
-			m_OutOfSequencePackets.erase (m_OutOfSequencePackets.begin ());
-			m_NumRanges = 0;
-		}
-		const bool receivedZero = m_ReceivedPacketZero || m_ReceivePacketNum > 0;
-		if (!m_ReceivePacketNum && !m_ReceivedPacketZero && m_OutOfSequencePackets.empty ())
-		{
-			// No data packet has been received yet (Alice before Bob's
-			// first data packet). Do not emit an ACK block claiming packet 0.
-			m_NumRanges = 0;
-			return 0;
-		}
+			uint8_t count = 0;
+			while (distance <= last && count < SSU2_MAX_NUM_ACNT && m_ReceivedPackets[distance] == received)
+			{
+				++distance;
+				++count;
+			}
+			return count;
+		};
+
 		buf[0] = eSSU2BlkAck;
-		uint32_t ackThrough = GetHighestReceivedPacketNum ();
-		htobe32buf (buf + 3, ackThrough); // Ack Through
-		uint16_t acnt = 0;
-		if (!ackThrough) m_NumRanges = 0;
-		if (ackThrough)
+		htobe32buf (buf + 3, m_HighestReceivedPacketNum);
+		buf[7] = countRun (true);
+		size_t size = 8;
+		for (int range = 0; range < SSU2_MAX_NUM_ACK_RANGES && distance <= last && size + 2 <= len; ++range)
 		{
-			if (m_OutOfSequencePackets.empty ())
-			{
-				acnt = (uint16_t)std::min<uint32_t> (ackThrough, SSU2_MAX_NUM_ACNT); // no gaps
-				m_NumRanges = 0;
-			}
-			else
-			{
-				int maxNumRanges = static_cast<int> ((len - 8) >> 1);
-				if (maxNumRanges > SSU2_MAX_NUM_ACK_RANGES) maxNumRanges = SSU2_MAX_NUM_ACK_RANGES;
-				auto it = m_OutOfSequencePackets.rbegin ();
-				it++; // prev packet num
-				while (it != m_OutOfSequencePackets.rend () && *it == ackThrough - acnt - 1)
-				{
-					acnt++;
-					if (acnt >= SSU2_MAX_NUM_ACK_PACKETS)
-						break;
-					else
-						it++;
-				}
-				// A cached range list is tied to the previous ACK window and
-				// to the old available space. Rebuild it if either changed.
-				if ((m_NumRanges && m_NumRanges > maxNumRanges) || (m_NumRanges && acnt > SSU2_MAX_NUM_ACNT))
-					m_NumRanges = 0;
-				// ranges
-				if (!m_NumRanges)
-				{
-					int numRanges = 0;
-					uint32_t lastNum = ackThrough - acnt;
-					if (acnt > SSU2_MAX_NUM_ACNT)
-					{
-						auto d = std::div (acnt - SSU2_MAX_NUM_ACNT, SSU2_MAX_NUM_ACNT);
-						acnt = SSU2_MAX_NUM_ACNT;
-						if (d.quot > maxNumRanges)
-						{
-							d.quot = maxNumRanges;
-							d.rem = 0;
-						}
-						// Acks only ranges for acnt
-						for (int i = 0; i < d.quot && numRanges < maxNumRanges; i++)
-						{
-							m_Ranges[numRanges * 2] = 0;
-							m_Ranges[numRanges * 2 + 1] = SSU2_MAX_NUM_ACNT; // NACKs 0, Acks 255
-							numRanges++;
-						}
-						if (d.rem > 0 && numRanges < maxNumRanges)
-						{
-							m_Ranges[numRanges * 2] = 0;
-							m_Ranges[numRanges * 2 + 1] = static_cast<uint8_t> (d.rem);
-							numRanges++;
-						}
-					}
-					int numPackets = acnt + numRanges * SSU2_MAX_NUM_ACNT;
-					while (it != m_OutOfSequencePackets.rend () && numRanges < maxNumRanges
-						&& numPackets < SSU2_MAX_NUM_ACK_PACKETS)
-					{
-						if (lastNum - (*it) > SSU2_MAX_NUM_ACNT)
-						{
-							// NACKs only ranges
-							if (lastNum > (*it) + SSU2_MAX_NUM_ACNT * (maxNumRanges - numRanges))
-								break; // too many NACKs
-							while (lastNum - (*it) > SSU2_MAX_NUM_ACNT && numRanges < maxNumRanges)
-							{
-								m_Ranges[numRanges * 2] = SSU2_MAX_NUM_ACNT;
-								m_Ranges[numRanges * 2 + 1] = 0; // NACKs 255, Acks 0
-								lastNum -= SSU2_MAX_NUM_ACNT;
-								numRanges++;
-								numPackets += SSU2_MAX_NUM_ACNT;
-							}
-						}
-						// Never write the final NACK/ACK pair without a free range
-						// slot. Without this guard a crafted out-of-sequence set
-						// could advance numRanges past maxNumRanges and write past
-						// m_Ranges.
-						if (numRanges >= maxNumRanges) break;
-						// NACKs and Acks ranges
-						m_Ranges[numRanges * 2] = static_cast<uint8_t> (lastNum - (*it) - 1); // NACKs
-						numPackets += m_Ranges[numRanges * 2];
-						lastNum = *it;
-						it++;
-						int numAcks = 1;
-						while (it != m_OutOfSequencePackets.rend () && lastNum > 0 && *it == lastNum - 1)
-						{
-							numAcks++;
-							lastNum--;
-							it++;
-						}
-						while (numAcks > SSU2_MAX_NUM_ACNT && numRanges < maxNumRanges)
-						{
-							// Acks only ranges
-							m_Ranges[numRanges * 2 + 1] = SSU2_MAX_NUM_ACNT; // Acks 255
-							numAcks -= SSU2_MAX_NUM_ACNT;
-							numRanges++;
-							numPackets += SSU2_MAX_NUM_ACNT;
-							m_Ranges[numRanges * 2] = 0; // NACKs 0
-							if (numRanges >= maxNumRanges || numPackets >= SSU2_MAX_NUM_ACK_PACKETS) break;
-						}
-						if (numRanges >= maxNumRanges) break;
-						if (numAcks > SSU2_MAX_NUM_ACNT) numAcks = SSU2_MAX_NUM_ACNT;
-						m_Ranges[numRanges * 2 + 1] = (uint8_t)numAcks; // Acks
-						numPackets += numAcks;
-						numRanges++;
-					}
-					if (it == m_OutOfSequencePackets.rend () && numRanges < maxNumRanges
-						&& numPackets < SSU2_MAX_NUM_ACK_PACKETS)
-					{
-						// Add the range between the lowest out-of-sequence packet
-						// and the contiguous receive point. A gap larger than 255
-						// needs NACK-only ranges first; the old code truncated it
-						// to 255 and then ACKed packets that were never received.
-						const uint32_t lowestOutOfSequence = *m_OutOfSequencePackets.begin ();
-						if (lowestOutOfSequence <= m_ReceivePacketNum)
-						{
-							LogPrint (eLogError, "SSU2: Out-of-sequence set is inconsistent with receive packet ",
-								m_ReceivePacketNum);
-							m_OutOfSequencePackets.clear ();
-							m_NumRanges = 0;
-						}
-						else
-						{
-							uint64_t nacks64 = receivedZero
-								? (uint64_t)lowestOutOfSequence - (uint64_t)m_ReceivePacketNum - 1
-								: (uint64_t)lowestOutOfSequence;
-							while (nacks64 > SSU2_MAX_NUM_ACNT && numRanges < maxNumRanges
-								&& numPackets + SSU2_MAX_NUM_ACNT <= SSU2_MAX_NUM_ACK_PACKETS)
-							{
-								m_Ranges[numRanges * 2] = SSU2_MAX_NUM_ACNT;
-								m_Ranges[numRanges * 2 + 1] = 0; // NACKs 255, Acks 0
-								nacks64 -= SSU2_MAX_NUM_ACNT;
-								numRanges++;
-								numPackets += SSU2_MAX_NUM_ACNT;
-							}
-							if (nacks64 <= SSU2_MAX_NUM_ACNT && numRanges < maxNumRanges
-								&& numPackets + nacks64 <= SSU2_MAX_NUM_ACK_PACKETS)
-							{
-								// Packet numbers are uint32. Do not round-trip them
-								// through int: values above INT_MAX would wrap.
-								const uint32_t acks = receivedZero
-									? ((m_ReceivePacketNum >= (uint32_t)SSU2_MAX_NUM_ACNT) ? (uint32_t)SSU2_MAX_NUM_ACNT
-																						   : m_ReceivePacketNum + 1)
-									: 0;
-								// A nacks=0 range is still required when the
-								// contiguous received block directly borders the
-								// lowest out-of-sequence packet; omitting it left
-								// the contiguous block unacknowledged.
-								if ((nacks64 || acks) && numPackets + nacks64 + acks <= SSU2_MAX_NUM_ACK_PACKETS)
-								{
-									m_Ranges[numRanges * 2] = (uint8_t)nacks64;
-									m_Ranges[numRanges * 2 + 1] = (uint8_t)acks;
-									numRanges++;
-									numPackets += static_cast<int> (nacks64 + acks);
-								}
-							}
-						}
-					}
-					m_NumRanges = numRanges;
-				}
-				if (m_NumRanges > maxNumRanges) m_NumRanges = maxNumRanges;
-				if (m_NumRanges > SSU2_MAX_NUM_ACK_RANGES)
-					m_NumRanges = SSU2_MAX_NUM_ACK_RANGES; // defensive: stay inside m_Ranges
-				if (m_NumRanges) memcpy (buf + 8, m_Ranges, m_NumRanges * 2);
-			}
+			// A run over 255 continues in a new pair with a zero
+			// count for the opposite kind. Every pair consumes a bit.
+			buf[size++] = countRun (false);
+			buf[size++] = countRun (true);
 		}
-		// acnt is one byte on the wire. The cached-range path can leave acnt
-		// above 255; truncating it would describe a different window than the
-		// ranges that follow.
-		if (acnt > SSU2_MAX_NUM_ACNT) acnt = SSU2_MAX_NUM_ACNT;
-		buf[7] = (uint8_t)acnt; // acnt
-		htobe16buf (buf + 1, static_cast<uint16_t> (5 + m_NumRanges * 2));
-		return 8 + m_NumRanges * 2;
+		htobe16buf (buf + 1, static_cast<uint16_t> (size - 3));
+		return size;
 	}
 
 	size_t SSU2Session::CreatePaddingBlock (uint8_t * buf, size_t len, size_t minSize)
@@ -5635,78 +5601,32 @@ namespace transport
 		return ri;
 	}
 
-	/*
-	 * @brief Record an authenticated packet number and advance the
-	 *        contiguous receive point.
-	 * @param packetNum packet number decoded from an authenticated header.
-	 * @return true when the packet is new, either in sequence or
-	 *         stored as an out-of-sequence entry; false for a duplicate,
-	 *         for a number at or below the contiguous point, or for an
-	 *         out-of-sequence insert that the memory bound rejects.
-	 *
-	 * Only an authenticated packet may reach this method: a forged number
-	 * would otherwise move m_ReceivePacketNum and let CreateAckBlock
-	 * acknowledge packets that were never received. The contiguous point
-	 * never crosses a gap, the out-of-sequence set is capped between
-	 * cleanup passes, and m_NumRanges is invalidated whenever the range
-	 * shape changes so the next ACK block is rebuilt from the actual set.
-	 */
+	// Called only after authentication. A data retransmission uses a
+	// fresh number. Slide past old gaps without acknowledging them and
+	// reject both duplicates and packets older than the retained history.
 	bool SSU2Session::UpdateReceivePacketNum (uint32_t packetNum)
 	{
-		if (packetNum <= m_ReceivePacketNum) return false; // duplicate
-		if (packetNum == m_ReceivePacketNum + 1 && (m_ReceivedPacketZero || m_ReceivePacketNum > 0))
+		if (packetNum > m_HighestReceivedPacketNum)
 		{
-			// The packet itself may still be recorded as out of sequence (for
-			// example the first packet was numbered 1 because ACK 0 was lost).
-			// Remove it, and any stale lower entries, before advancing the
-			// contiguous receive point.
-			auto staleEnd = m_OutOfSequencePackets.upper_bound (packetNum);
-			if (staleEnd != m_OutOfSequencePackets.begin ())
-			{
-				m_OutOfSequencePackets.erase (m_OutOfSequencePackets.begin (), staleEnd);
-				m_NumRanges = 0;
-			}
-			if (!m_OutOfSequencePackets.empty ())
-			{
-				auto it = m_OutOfSequencePackets.begin ();
-				if (*it == packetNum + 1)
-				{
-					// first out of sequence packet is in sequence now
-					packetNum++;
-					it++;
-					while (it != m_OutOfSequencePackets.end ())
-					{
-						if (*it == packetNum + 1)
-						{
-							packetNum++;
-							it++;
-						}
-						else // next out of sequence
-							break;
-					}
-					m_OutOfSequencePackets.erase (m_OutOfSequencePackets.begin (), it);
-				}
-				m_NumRanges = 0; // recalculate ranges when create next Ack
-			}
-			m_ReceivePacketNum = packetNum;
+			m_ReceivedPackets <<= packetNum - m_HighestReceivedPacketNum;
+			m_HighestReceivedPacketNum = packetNum;
 		}
-		else
-		{
-			if (m_OutOfSequencePackets.size () >= SSU2_MAX_OUT_OF_SEQUENCE_PACKETS)
-				return false; // bound memory between cleanup passes
-			if (m_NumRanges
-				&& (m_OutOfSequencePackets.empty () || packetNum != (*m_OutOfSequencePackets.rbegin ()) + 1))
-				m_NumRanges = 0; // reset ranges if received packet is not next
-			if (!m_OutOfSequencePackets.insert (packetNum).second)
-			{
-				LogPrint (eLogDebug, "SSU2: Duplicate out-of-sequence packet ", packetNum);
-				return false;
-			}
-		}
+		const size_t distance = m_HighestReceivedPacketNum - packetNum;
+		if (distance >= m_ReceivedPackets.size () || m_ReceivedPackets[distance]) return false;
+		m_ReceivedPackets[distance] = true;
 		return true;
 	}
 
-	void SSU2Session::SendQuickAck ()
+	size_t SSU2Session::CreateRelayTagBlock (uint8_t * buf, size_t len) const
+	{
+		if (IsOutgoing () || !m_RelayTag || !buf || len < 7) return 0;
+		buf[0] = eSSU2BlkRelayTag;
+		htobe16buf (buf + 1, 4);
+		htobe32buf (buf + 3, m_RelayTag);
+		return 7;
+	}
+
+	void SSU2Session::SendQuickAck (bool includeRelayTag, bool recordActivity)
 	{
 		uint8_t payload[SSU2_MAX_PACKET_SIZE];
 		size_t payloadSize = 0;
@@ -5719,11 +5639,13 @@ namespace transport
 			m_LastDatetimeSentPacketNum = m_SendPacketNum;
 		}
 		payloadSize += CreateAckBlock (payload + payloadSize, m_MaxPayloadSize - payloadSize);
+		if (includeRelayTag)
+			payloadSize += CreateRelayTagBlock (payload + payloadSize, m_MaxPayloadSize - payloadSize);
 		if (payloadSize)
 			payloadSize += CreatePaddingBlock (payload + payloadSize, m_MaxPayloadSize - payloadSize);
 		else
 			payloadSize += CreatePaddingBlock (payload + payloadSize, m_MaxPayloadSize - payloadSize, 8);
-		SendData (payload, payloadSize);
+		SendData (payload, payloadSize, 0, nullptr, nullptr, false, recordActivity);
 	}
 
 	bool SSU2Session::SendTermination ()
@@ -5850,6 +5772,8 @@ namespace transport
 		if (migrated)
 		{
 			const auto endpoint = m_PathChallenge->endpoint;
+			m_Server.RemoveIncomingToken (m_RemoteEndpoint);
+			m_Server.m_OutgoingTokens.erase (m_RemoteEndpoint);
 			SetRemoteEndpoint (endpoint);
 			transports.PeerMigrated (shared_from_this (), endpoint.address ());
 			// Start at the floor while retaining the new path
@@ -5902,12 +5826,6 @@ namespace transport
 					++it;
 			}
 		}
-		// Never advance m_ReceivePacketNum across packets that were not
-		// received. Doing so makes CreateAckBlock acknowledge gaps and makes
-		// the peer erase still-unacknowledged messages from m_SentPackets.
-		// The out-of-sequence set is bounded at insertion; CreateAckBlock
-		// emits NACK-only ranges and drops entries that do not fit the ACK
-		// budget. Missing packets are retransmitted normally.
 
 		for (auto it = m_RelaySessions.begin (); it != m_RelaySessions.end ();)
 		{

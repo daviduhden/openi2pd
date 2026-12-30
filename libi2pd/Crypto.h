@@ -16,6 +16,7 @@
 
 #include <inttypes.h>
 #include <cstring>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -175,13 +176,9 @@ namespace crypto
 	/// Borrow the process-lifetime RSA public exponent (65537).
 	const BIGNUM * GetRSAE ();
 
-	// x25519
-	//
-	// The object owns an EVP_PKEY and its context, so it is neither
-	// copyable nor assignable: a shallow copy would double-free the
-	// provider objects. A move transfers the ownership and leaves the
-	// source in the same fail-closed state as a default-constructed
-	// object.
+	/// Own a key and its agreement context. Keep generation,
+	/// import, moves and destruction exclusive. Moving leaves
+	/// an empty holder that can generate or import another key.
 	class X25519Keys
 	{
 	public:
@@ -216,21 +213,27 @@ namespace crypto
 		///        public key is always derived, so a false value can never
 		///        leave the buffer uninitialised.
 		void SetPrivateKey (const uint8_t * priv, bool calculatePublic = false);
-		/// Derive a 32-byte shared secret from a 32-byte peer public key.
+		/// Derive a 32-byte shared secret from a 32-byte peer
+		/// public key. Serialize calls using this stored context.
 		/// @return False for an unusable local key, invalid peer or
 		///         all-zero result. A non-null output is zeroed on failure;
 		///         never use that output as a handshake key.
 		bool Agree (const uint8_t * pub, uint8_t * shared);
+		/// Same input and failure contract as Agree(). Concurrent
+		/// callers can use independent contexts while holding one
+		/// immutable key generation and separate output buffers.
+		[[nodiscard]] bool AgreeWithFreshContext (const uint8_t * pub, uint8_t * shared) const;
 
 		bool IsElligatorIneligible () const { return m_IsElligatorIneligible; }
 		void SetElligatorIneligible () { m_IsElligatorIneligible = true; }
 
 	private:
 		void Reset ();
+		bool BindAgreementKey ();
 
-		uint8_t m_PublicKey[32];
-		EVP_PKEY_CTX * m_Ctx;
-		EVP_PKEY * m_Pkey;
+		uint8_t m_PublicKey[32] { };
+		EVP_PKEY_CTX * m_Ctx = nullptr;
+		EVP_PKEY * m_Pkey = nullptr;
 		bool m_IsElligatorIneligible = false; // true if definitely ineligible
 	};
 
@@ -250,11 +253,14 @@ namespace crypto
 	 * A null output is rejected without access.
 	 */
 	bool ElGamalDecrypt (const uint8_t * key, const uint8_t * encrypted, uint8_t * data);
-	/// Generate a 256-byte ElGamal private key and matching public
-	/// field. Both buffers must be 256 bytes; a failed RNG or
-	/// exponentiation clears `priv` and zeroes `pub` instead of
-	/// publishing a partial pair.
+	/// Generate a pair in two separate 256-byte buffers. On a
+	/// missing argument or provider failure, clear each supplied field.
 	void GenerateElGamalKeyPair (uint8_t * priv, uint8_t * pub);
+	/// Check a borrowed destination key pair using the same public
+	/// derivation as generation. Invalid fields and provider errors
+	/// fail without modifying the record or consuming randomness.
+	[[nodiscard]] bool MatchesElGamalKeyPair (
+		std::span<const uint8_t, 256> priv, std::span<const uint8_t, 256> pub);
 
 	// ECIES
 	bool ECIESEncrypt (const EC_GROUP * curve, const EC_POINT * key, const uint8_t * data,
@@ -283,6 +289,8 @@ namespace crypto
 	{
 	public:
 		ECBEncryption ();
+		ECBEncryption (const ECBEncryption &) = delete;
+		ECBEncryption & operator= (const ECBEncryption &) = delete;
 		~ECBEncryption ();
 
 		void SetKey (const uint8_t * key) { m_Key = key; };
@@ -300,6 +308,10 @@ namespace crypto
 	{
 	public:
 		ECBDecryption ();
+		ECBDecryption (const ECBDecryption &) = delete;
+		ECBDecryption & operator= (const ECBDecryption &) = delete;
+		/// Relocate a tunnel hop. The source loses its key and context.
+		ECBDecryption (ECBDecryption && other) noexcept;
 		~ECBDecryption ();
 
 		void SetKey (const uint8_t * key) { m_Key = key; };
@@ -307,7 +319,7 @@ namespace crypto
 		bool DecryptChecked (const uint8_t * in, uint8_t * out);
 
 	private:
-		AESKey m_Key;
+		AESKey m_Key { };
 		EVP_CIPHER_CTX * m_Ctx;
 	};
 
@@ -320,6 +332,8 @@ namespace crypto
 	{
 	public:
 		CBCEncryption ();
+		CBCEncryption (const CBCEncryption &) = delete;
+		CBCEncryption & operator= (const CBCEncryption &) = delete;
 		~CBCEncryption ();
 
 		void SetKey (const uint8_t * key) { m_Key = key; }; // 32 bytes
@@ -337,6 +351,10 @@ namespace crypto
 	{
 	public:
 		CBCDecryption ();
+		CBCDecryption (const CBCDecryption &) = delete;
+		CBCDecryption & operator= (const CBCDecryption &) = delete;
+		/// Relocate a tunnel hop. The source loses its key and context.
+		CBCDecryption (CBCDecryption && other) noexcept;
 		~CBCDecryption ();
 
 		void SetKey (const uint8_t * key) { m_Key = key; }; // 32 bytes
@@ -344,7 +362,7 @@ namespace crypto
 		bool DecryptChecked (const uint8_t * in, size_t len, const uint8_t * iv, uint8_t * out);
 
 	private:
-		AESKey m_Key;
+		AESKey m_Key { };
 		EVP_CIPHER_CTX * m_Ctx;
 	};
 
@@ -369,8 +387,9 @@ namespace crypto
 		CBCEncryption m_LayerEncryption;
 	};
 
-	/// Decryption counterpart of TunnelEncryption. The void Decrypt
-	/// call wipes the output cell when a layer fails.
+	/// Moving a tunnel hop transfers both decryption contexts.
+	/// Decrypt wipes the output cell on failure, including when
+	/// called on the moved-from object.
 	class TunnelDecryption // with double IV encryption
 	{
 	public:
@@ -409,8 +428,12 @@ namespace crypto
 		bool Encrypt (const uint8_t * msg, size_t msgLen, const uint8_t * ad, size_t adLen, const uint8_t * key,
 			const uint8_t * nonce, uint8_t * buf, size_t len); // msgLen is len without tag
 
+		/// Encrypt borrowed fragments in place with no AAD. Each
+		/// length must fit an int. On failure discard the frame.
+		/// Wipe the 16-byte tag and every non-null fragment whose
+		/// length is representable, including unprocessed fragments.
 		bool Encrypt (const std::vector<std::pair<uint8_t *, size_t>> & bufs, const uint8_t * key,
-			const uint8_t * nonce, uint8_t * mac); // encrypt multiple buffers with zero ad; false = write must abort
+			const uint8_t * nonce, uint8_t * mac);
 	};
 
 	/// Decryption counterpart of AEADChaCha20Poly1305Encryptor with the
@@ -448,9 +471,10 @@ namespace crypto
 
 	// ChaCha20
 	/// Transform msgLen bytes with ChaCha20 starting at block
-	/// counter 1 and the 12-byte nonce. There is no error return; on
-	/// a provider or argument failure a non-null output is wiped and
-	/// the caller must not transmit it.
+	/// counter 1 and the 12-byte nonce. Reject lengths above
+	/// INT_MAX without accessing either buffer. Other failures
+	/// wipe a non-null output. The caller must discard failed
+	/// output and check the length before calling this void API.
 	void ChaCha20 (const uint8_t * msg, size_t msgLen, const uint8_t * key, const uint8_t * nonce, uint8_t * out);
 
 	/// Reusable ChaCha20 context with the same failure-wiping contract
@@ -459,6 +483,8 @@ namespace crypto
 	{
 	public:
 		ChaCha20Context ();
+		ChaCha20Context (const ChaCha20Context &) = delete;
+		ChaCha20Context & operator= (const ChaCha20Context &) = delete;
 		~ChaCha20Context ();
 		void operator() (const uint8_t * msg, size_t msgLen, const uint8_t * key, const uint8_t * nonce, uint8_t * out);
 
@@ -470,34 +496,33 @@ namespace crypto
 
 	/// RFC 5869 HKDF-SHA256 over a 32-byte salt.
 	/// @param salt 32-byte salt.
-	/// @param key Input keying material; a null pointer
-	///            together with keyLen 0 selects the expand-only form,
-	///            where HMAC-SHA256(salt, empty) is used as the PRK
-	///            because the handshake already produced a pseudorandom
-	///            key.
-	/// @param keyLen Number of bytes in @a key; it is ignored when key is
-	///               null and must be 0 in the expand-only form.
-	/// @param info Protocol context string; it separates
-	///             otherwise identical derivations and must never carry
-	///             secret material.
+	/// @param key Borrowed input, required when keyLen is nonzero.
+	/// @param keyLen Must fit an int. A zero length selects the
+	///               expand-only form with HMAC-SHA256(salt, empty)
+	///               as the PRK.
+	/// @param info Non-secret protocol context string. Its length
+	///             must fit an int and the provider's limit.
 	/// @param out Destination holding at least outLen bytes.
 	/// @param outLen Requested length, bounded by RFC 5869's 255 * 32
 	///               bytes.
 	/// @return True only if the provider derived the complete output.
 	/// On failure an output within the supported length is cleansed.
 	bool HKDF (const uint8_t * salt, const uint8_t * key, size_t keyLen, std::string_view info, uint8_t * out,
-		size_t outLen = 64); // salt - 32, out - 32 or 64, info <= 32
+		size_t outLen = 64);
 
-	/// Reusable HKDF helper, confined to one deriving thread.
+	/// Reuse on one thread. The provider context has one owner.
+	/// Borrow this helper by reference for successive requests.
 	class HKDFContext final
 	{
 	public:
 		HKDFContext ();
+		HKDFContext (const HKDFContext &) = delete;
+		HKDFContext & operator= (const HKDFContext &) = delete;
 		~HKDFContext ();
 
 		/// Derive with the same contract as the free HKDF() function.
 		bool operator() (const uint8_t * salt, const uint8_t * key, size_t keyLen, std::string_view info, uint8_t * out,
-			size_t outLen = 64); // salt - 32, out - 32 or 64, info <= 32
+			size_t outLen = 64);
 
 	private:
 #if I2PD_HAVE_EVP_KDF_FETCH
@@ -541,16 +566,10 @@ namespace crypto
 	void InitNoiseXKState1 (NoiseSymmetricState & state, const uint8_t * pub); // Noise_XK (SSU2)
 	void InitNoiseIKState (NoiseSymmetricState & state, const uint8_t * pub); // Noise_IK (ratchets)
 
-	// Provider/algorithm availability as observed by the active libcrypto.
-	// Algorithm names are fetched through the EVP provider API where it
-	// exists; the legacy helpers are only the compatibility branch for
-	// LibreSSL.
-	//
-	// Every field except the informational sha1/sha512 entries is
-	// required by InitCrypto() or read by a caller that must not
-	// advertise a primitive the backend cannot perform. Add a field
-	// only together with such a caller; a probe that nothing reads is
-	// a false capability claim.
+	/// The startup snapshot records digest and cipher availability,
+	/// HKDF derivation, SipHash support and key operations. SHA-1
+	/// and SHA-512 are informational. InitCrypto() requires all
+	/// other fields when the corresponding provider path is built.
 	struct CryptoCapabilities
 	{
 		bool sha1;
@@ -560,23 +579,26 @@ namespace crypto
 		bool aes256Ecb;
 		bool chacha20;
 		bool chacha20Poly1305;
+		// Both nonempty and empty input keying material must work.
 		bool hkdf;
 		bool sipHash;
 		// Ed25519 is required by destination signing and SU3 verification.
 		// The probe performs a raw key-generation/sign/verify round trip and
 		// rejects a modified signature, not only a provider name lookup.
 		bool ed25519;
-		// X25519 is required by NTCP2, SSU2, the ratchet and
-		// ElGamal transport key exchange, i.e. by every transport.
-		// The probe is a real key-generation round trip, not a name
-		// lookup.
+		// NTCP2, SSU2 and the ratchet require generation, raw
+		// export and import, and agreement in both directions.
 		bool x25519;
 	};
 
+	/// Borrow the process-wide snapshot taken on the first call.
+	/// Configure the provider before startup and keep it stable.
 	const CryptoCapabilities & GetCryptoCapabilities ();
 
-	// init and terminate
-	bool InitCrypto (bool precomputation); // false when a required provider algorithm is unavailable
+	/// Initialize on the startup thread before starting services.
+	/// Return false if a required provider operation is missing.
+	/// Enable precomputation only once per TerminateCrypto() cycle.
+	bool InitCrypto (bool precomputation);
 	void TerminateCrypto ();
 }
 }

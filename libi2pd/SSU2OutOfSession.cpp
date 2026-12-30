@@ -11,6 +11,7 @@
  */
 
 #include <cstring>
+#include <stdexcept>
 #include "Log.h"
 #include "RouterContext.h"
 #include "Random.h"
@@ -86,23 +87,27 @@ namespace transport
 		return AreSSU2AddressesClose (i2p::context.GetSSU2Host (peer.is_v4 ()), peer);
 	}
 
-	bool IsValidPeerTestEndpoint (const boost::asio::ip::udp::endpoint & ep)
+	bool IsValidSSU2PathEndpoint (const boost::asio::ip::udp::endpoint & ep)
 	{
 		// A zero port and an unspecified address carry no usable return path.
 		if (ep.address ().is_unspecified () || !ep.port ()) return false;
 		if (!IsValidPeerTestPort (ep.port ())) return false;
 		// Respects the reservedrange switch used by local/test networks.
-		if (transports.IsInReservedRange (ep.address ()) || IsSSU2TestAddressTooClose (ep.address ())) return false;
-		// The operator blocklist is checked before any PeerTest state or
-		// cryptographic work for this endpoint.
+		if (transports.IsInReservedRange (ep.address ())) return false;
 		if (i2p::data::IsBlockedAddress (ep.address ())) return false;
 		return !transports.IsBanned (ep.address ());
+	}
+
+	bool IsValidPeerTestEndpoint (const boost::asio::ip::udp::endpoint & ep)
+	{
+		return IsValidSSU2PathEndpoint (ep) && !IsSSU2TestAddressTooClose (ep.address ());
 	}
 
 	SSU2PeerTestSession::SSU2PeerTestSession (SSU2Server & server, uint64_t sourceConnID, uint64_t destConnID)
 		: SSU2Session (server)
 		, m_MsgNumReceived (0)
 		, m_NumResends (0)
+		, m_IsCharlie (!sourceConnID)
 		, m_IsConnectedRecently (false)
 		, m_IsStatusChanged (false)
 		, m_LinkGeneration (transports.Connectivity ().Generation ())
@@ -118,7 +123,8 @@ namespace transport
 		AdjustMaxPayloadSize (SSU2_MIN_PACKET_SIZE);
 	}
 
-	bool SSU2PeerTestSession::ProcessPeerTest (uint8_t * buf, size_t len)
+	bool SSU2PeerTestSession::ProcessPeerTest (
+		uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint & sender)
 	{
 		// Order matters here: the source endpoint is validated against the
 		// reserved range, blocklist and ban list first, so no state or AEAD
@@ -128,13 +134,13 @@ namespace transport
 		// intro key. Only an authenticated payload is parsed, and a payload
 		// carrying an unknown or invalid block fails the whole test instead
 		// of partially applying it. we are Alice or Charlie, msgs 5,6,7
-		const auto sender = GetRemoteEndpoint ();
+		if (GetState () != eSSU2SessionStatePeerTest || IsTerminated ()) return false;
 		if (!IsValidPeerTestEndpoint (sender))
 		{
 			LogPrint (eLogWarning, "SSU2: PeerTest from invalid source");
 			return false;
 		}
-		if (len < 56)
+		if (!buf || len < 56 || len > SSU2_MAX_PACKET_SIZE)
 		{
 			LogPrint (eLogWarning, "SSU2: PeerTest message too short ", len);
 			return false;
@@ -143,6 +149,7 @@ namespace transport
 		memcpy (header.buf, buf, 16);
 		header.ll[0] ^= CreateHeaderMask (i2p::context.GetSSU2IntroKey (), buf + (len - 24));
 		header.ll[1] ^= CreateHeaderMask (i2p::context.GetSSU2IntroKey (), buf + (len - 12));
+		if (header.h.connID != GetSourceConnID ()) return false;
 		if (header.h.type != eSSU2PeerTest)
 		{
 			LogPrint (
@@ -184,7 +191,9 @@ namespace transport
 			return false;
 		}
 		const auto previous = m_MsgNumReceived;
-		HandlePayload (payload, len - 48);
+		// A missing Address in msg 7 must not reuse msg 5's observation.
+		m_OurEndpoint = { };
+		HandlePayload (payload, len - 48, &sender);
 		SetIsDataReceived (false);
 		if (HasInvalidPayload ())
 		{
@@ -265,7 +274,8 @@ namespace transport
 			") kept unpublished");
 	}
 
-	void SSU2PeerTestSession::HandlePeerTest (const uint8_t * buf, size_t len)
+	void SSU2PeerTestSession::HandlePeerTest (
+		const uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint * sender)
 	{
 		// msgs 5-7. This session type is deliberately not "established": the
 		// out-of-session PeerTest exchange is authenticated by the test nonce
@@ -276,13 +286,14 @@ namespace transport
 		// risking a second delivery of the same step. The timestamp check is
 		// the Java +/-120 s window, applied before the nonce is compared so
 		// an old capture cannot drive the NAT assessment.
+		if (!sender || GetState () != eSSU2SessionStatePeerTest || IsTerminated ()) return;
 		if (len < 13)
 		{
 			LogPrint (eLogWarning, "SSU2: PeerTest block is too short ", len);
 			return;
 		}
 		uint8_t msg = buf[0];
-		if (msg < 5 || msg > 7)
+		if (msg < 5 || msg > 7 || (msg == 6) != m_IsCharlie)
 		{
 			LogPrint (eLogWarning, "SSU2: PeerTest unexpected msg num ", (int)msg);
 			return;
@@ -324,10 +335,13 @@ namespace transport
 		{
 			if (htobe64 (((uint64_t)nonce << 32) | nonce) == GetSourceConnID ())
 			{
+				// Msg 5 may precede msg 4 or report a new NAT port.
+				// A known Charlie's IP must still match.
+				if (m_CharlieEndpoint.port () && sender->address () != m_CharlieEndpoint.address ()) return;
+				if (GetServer ().IsForcedFirewalled (sender->address ().is_v4 ())) return;
+				SetRemoteEndpoint (*sender);
+				if (GetAddress ()) m_CharlieEndpoint = *sender;
 				m_PeerTestResendTimer.cancel (); // cancel delayed msg 6 if any
-				if (GetServer ().IsForcedFirewalled (GetRemoteEndpoint ().address ().is_v4 ()))
-					// we assume that msg 5 was not received if forced firewalled
-					return;
 				// Msg 5 is Charlie's first contact: Java never publishes an
 				// external address from it. m_OurEndpoint is only recorded by
 				// HandleAddress() for the msg 7 corroboration.
@@ -358,6 +372,7 @@ namespace transport
 				LogPrint (eLogWarning, "SSU2: Peer test 6 nonce mismatch ", nonce, " connID=", GetDestConnID ());
 				return;
 			}
+			SetRemoteEndpoint (*sender);
 			m_PeerTestResendTimer.cancel (); // no more msg 5 resends
 			if (GetAddress ())
 				SendPeerTest (7, buf + offset, len - offset);
@@ -376,6 +391,7 @@ namespace transport
 				LogPrint (eLogWarning, "SSU2: Peer test 7 nonce mismatch ", nonce, " connID=", GetSourceConnID ());
 				return;
 			}
+			if (*sender != m_CharlieEndpoint || !m_CharlieEndpoint.port ()) return;
 			m_PeerTestResendTimer.cancel (); // no more msg 6 resends
 			if (m_MsgNumReceived < 5 && m_OurEndpoint.port ()) // msg 5 was not received
 			{
@@ -412,7 +428,9 @@ namespace transport
 
 	bool SSU2PeerTestSession::SendPeerTest (uint8_t msg)
 	{
-		if (IsSSU2TestAddressTooClose (GetRemoteEndpoint ().address ())) return false;
+		if (GetState () != eSSU2SessionStatePeerTest || IsTerminated ()
+			|| !IsValidPeerTestEndpoint (GetRemoteEndpoint ()))
+			return false;
 		auto addr = GetAddress ();
 		if (!addr) return false;
 		// Out-of-session PeerTest uses the 1280-byte SSU2 floor, matching
@@ -422,7 +440,15 @@ namespace transport
 		uint8_t h[32], payload[SSU2_MAX_PACKET_SIZE];
 		// fill packet
 		header.h.connID = GetDestConnID (); // dest id
-		i2p::crypto::FillRandomBytes (std::span { header.buf + 8, 4 });
+		try
+		{
+			i2p::crypto::FillRandomBytes (std::span { header.buf + 8, 4 });
+		}
+		catch (const std::runtime_error &)
+		{
+			LogPrint (eLogError, "SSU2: PeerTest randomness unavailable");
+			return false;
+		}
 		header.h.type = eSSU2PeerTest;
 		header.h.flags[0] = 2; // ver, always 2 even for post-quantum
 		header.h.flags[1] = (uint8_t)i2p::context.GetNetID (); // netID
@@ -522,10 +548,10 @@ namespace transport
 			m_PeerTestResendTimer.async_wait (
 				[s, msg] (const boost::system::error_code & ecode)
 				{
-					if (ecode != boost::asio::error::operation_aborted)
+					if (!ecode)
 					{
 						auto s1 = s.lock ();
-						if (s1)
+						if (s1 && s1->GetState () == eSSU2SessionStatePeerTest)
 						{
 							if (msg > s1->m_MsgNumReceived)
 							{
@@ -567,7 +593,9 @@ namespace transport
 
 	bool SSU2HolePunchSession::SendHolePunch ()
 	{
-		if (IsSSU2TestAddressTooClose (GetRemoteEndpoint ().address ())) return false;
+		if (GetState () != eSSU2SessionStateHolePunch || IsTerminated ()
+			|| !IsValidPeerTestEndpoint (GetRemoteEndpoint ()))
+			return false;
 		auto addr = GetAddress ();
 		if (!addr) return false;
 		const auto ep = GetRemoteEndpoint ();
@@ -576,14 +604,30 @@ namespace transport
 		uint8_t h[32], payload[SSU2_MAX_PACKET_SIZE];
 		// fill packet
 		header.h.connID = GetDestConnID (); // dest id
-		i2p::crypto::FillRandomBytes (std::span { header.buf + 8, 4 });
+		try
+		{
+			i2p::crypto::FillRandomBytes (std::span { header.buf + 8, 4 });
+		}
+		catch (const std::runtime_error &)
+		{
+			LogPrint (eLogError, "SSU2: HolePunch randomness unavailable");
+			return false;
+		}
 		header.h.type = eSSU2HolePunch;
 		header.h.flags[0] = SSU2_HOLE_PUNCH_VERSION; // ver, always 2
 		header.h.flags[1] = (uint8_t)i2p::context.GetNetID (); // netID
 		header.h.flags[2] = 0; // flag
 		memcpy (h, header.buf, 16);
 		htobuf64 (h + 16, GetSourceConnID ()); // source id
-		i2p::crypto::FillRandomBytes (std::span { h + 24, 8 });
+		try
+		{
+			i2p::crypto::FillRandomBytes (std::span { h + 24, 8 });
+		}
+		catch (const std::runtime_error &)
+		{
+			LogPrint (eLogError, "SSU2: HolePunch randomness unavailable");
+			return false;
+		}
 		// payload
 		payload[0] = eSSU2BlkDateTime;
 		htobe16buf (payload + 1, 4);
@@ -649,7 +693,7 @@ namespace transport
 			m_HolePunchResendTimer.async_wait (
 				[s] (const boost::system::error_code & ecode)
 				{
-					if (ecode != boost::asio::error::operation_aborted)
+					if (!ecode)
 					{
 						auto s1 = s.lock ();
 						if (s1 && s1->GetState () == eSSU2SessionStateHolePunch)

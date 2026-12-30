@@ -34,6 +34,7 @@
 namespace i2p
 {
 struct I2NPMessage;
+struct DatabaseSearchReply;
 namespace tunnel
 {
 	class InboundTunnel;
@@ -68,6 +69,9 @@ namespace data
 	// queried peer must not be able to grow it or make the timer re-query
 	// the same identity indefinitely.
 	const size_t MAX_DISCOVERED_ROUTER_HASHES = 1024;
+	// Search replies bypass the main netDb queue. Reserve space
+	// independently of local callbacks and lookup completions.
+	constexpr size_t MAX_QUEUED_SEARCH_REPLIES = 1024;
 	// Bound per-request queried-peer bookkeeping used for reply
 	// correlation and conservative profile lookup accounting. A normal
 	// lookup makes at most MAX_NUM_REQUEST_ATTEMPTS attempts; the cap
@@ -137,7 +141,10 @@ namespace data
 		// Record the first DatabaseSearchReply accepted from a queried peer.
 		// Returns false for a repeat so a replayed reply cannot consume every
 		// retry slot of the same lookup.
-		bool MarkReplyFromPeer (const IdentHash & ident) { return m_RepliedPeers.insert (ident).second; };
+		bool MarkReplyFromPeer (const IdentHash & ident)
+		{
+			return IsRequestedPeer (ident) && m_RepliedPeers.insert (ident).second;
+		}
 		uint64_t GetCreationTime () const { return m_CreationTime; };
 		uint64_t GetLastRequestTime () const { return m_LastRequestTime; };
 		/// The tunnel form returns a wrapped router message. Failure
@@ -157,6 +164,7 @@ namespace data
 	private:
 		friend class NetDbRequests;
 		friend struct NetDbRequestTestAccess;
+		bool TrackAttempt (const IdentHash & peer, const std::shared_ptr<const i2p::tunnel::InboundTunnel> & inbound);
 		std::shared_ptr<I2NPMessage> BuildTunneledLookup (const i2p::tunnel::InboundTunnel & replyTunnel);
 		bool AppendExploration (const std::shared_ptr<const RouterInfo> & floodfill,
 			const std::shared_ptr<const i2p::tunnel::InboundTunnel> & inbound,
@@ -170,11 +178,21 @@ namespace data
 		// RI discovery may use direct bootstrap only until a pair
 		// becomes available, including on retries and local drops.
 		bool m_FromExploration = false;
-		// All three sets are bounded by MAX_TRACKED_REQUESTED_PEERS
-		// insertions or a subset of it; requested/replied peers are
-		// transport destinations, never untrusted wire claims.
-		std::unordered_set<IdentHash> m_ExcludedPeers, m_RequestedPeers, m_RepliedPeers;
+		// Each queried peer keeps its own return route across retries.
+		// An empty owner means direct. A retired tunnel retains its
+		// owner identity and can never become a direct route.
+		using ReplyTunnel = std::weak_ptr<const i2p::tunnel::InboundTunnel>;
+		struct ReplyRoute
+		{
+			ReplyTunnel inbound;
+			uint64_t registration;
+		};
+		std::unordered_map<IdentHash, ReplyRoute> m_RequestedPeers;
+		std::unordered_set<IdentHash> m_ExcludedPeers, m_RepliedPeers;
 		std::optional<IdentHash> m_LastPeer;
+		// Indexed requests share only the executor's sequence counter,
+		// without extending the service lifetime.
+		std::shared_ptr<std::atomic<uint64_t>> m_ReplySequence;
 		uint64_t m_Registration = 0;
 		// Request-local hints only. Resolve against the live floodfill
 		// index on each attempt, so verified replacements can qualify.
@@ -217,6 +235,9 @@ namespace data
 		/// Thread-safe snapshot used by DatabaseStore source classification.
 		/// An active RouterInfo lookup makes a matching store a reply.
 		bool IsPendingRouterInfoLookup (const IdentHash & ident) const;
+		/// Copy bounded referrals into the request executor. Bind a
+		/// plain direct reply to its transport before releasing it.
+		/// Malformed or excess replies consume no lookup attempt.
 		void PostDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg);
 		void PostRequestDestination (
 			const IdentHash & destination, const RequestedDestination::RequestComplete & requestComplete, bool direct);
@@ -224,7 +245,7 @@ namespace data
 	private:
 		friend struct NetDbRequestTestAccess;
 		// Posts receive null if retirement wins before dispatch.
-		void Submit (std::function<void (NetDbRequests *)> task);
+		void Submit (std::function<void (NetDbRequests *)> task, bool searchReply = false);
 		using TimerHandler = void (NetDbRequests::*) (const boost::system::error_code &);
 		void Wait (boost::asio::steady_timer & timer, TimerHandler handler);
 		std::function<void ()> MakeDrop (const std::shared_ptr<RequestedDestination> & request);
@@ -246,7 +267,8 @@ namespace data
 		};
 		bool QueueDiscoveredRouter (const IdentHash & router, bool allowDirect);
 
-		void HandleDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg, uint64_t admittedThrough);
+		void HandleDatabaseSearchReplyMsg (const DatabaseSearchReply & reply, uint64_t admittedThrough,
+			const RequestedDestination::ReplyTunnel & inbound);
 		void RequestRouter (const DiscoveredRouter & referral);
 		void RequestDestination (
 			const IdentHash & destination, const RequestedDestination::RequestComplete & requestComplete, bool direct);
@@ -284,9 +306,11 @@ namespace data
 
 	private:
 		std::mutex m_SubmissionMutex;
+		size_t m_QueuedSearchReplies = 0; // guarded by m_SubmissionMutex
 		std::atomic<bool> m_Accepting { false };
-		// Ingress may snapshot this counter but cannot touch the map.
-		std::atomic<uint64_t> m_LastRegistration { 0 };
+		// Only the request executor registers lookups and their attempts.
+		// Ingress snapshots the latest sequence without touching the map.
+		const std::shared_ptr<std::atomic<uint64_t>> m_ReplySequence = std::make_shared<std::atomic<uint64_t>> (0);
 		uint64_t m_DiscoveryEpoch = 0;
 		i2p::util::MemoryPoolMt<RequestedDestination> m_RequestedDestinationsPool;
 		std::unordered_map<IdentHash, std::shared_ptr<RequestedDestination>> m_RequestedDestinations;

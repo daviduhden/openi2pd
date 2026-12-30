@@ -24,6 +24,7 @@
 #include "TunnelBase.h"
 #include "RouterContext.h"
 #include "Destination.h"
+#include "LeaseSetRefresh.h"
 #include "Datagram.h"
 #include <stdexcept>
 
@@ -57,18 +58,11 @@ namespace datagram
 		// Destruction needs a stronger barrier than replacement: existing
 		// slots are joined outside every lock, except when destruction runs
 		// from inside a receiver callback where waiting would cycle.
-		template <typename SlotPtr> void DrainDestroyedSlots (std::vector<SlotPtr> & slots)
+		template <typename SlotPtr, typename Map> void DrainDestroyedSlots (SlotPtr & fallback, Map & slots)
 		{
-			for (auto & slot : slots)
-			{
-				if (!slot) continue;
-				if (!slot->DeactivateAndWait ())
-				{
-					// Callback context: future dispatch stays blocked and
-					// the active Invoke owns the slot until it returns.
-				}
-			}
-			slots.clear ();
+			if (fallback) fallback->DeactivateAndWait ();
+			for (auto & entry : slots)
+				if (entry.second && entry.second != fallback) entry.second->DeactivateAndWait ();
 		}
 
 		// Datagram2 offline section: expires(4) || transient key type(2) ||
@@ -182,82 +176,53 @@ namespace datagram
 		, m_Version (version)
 	{
 		if (m_Gzip) m_Deflator.reset (new i2p::data::GzipDeflator);
-
-		auto identityLen = m_Owner->GetIdentity ()->GetFullLen ();
-		m_From.resize (identityLen);
-		m_Owner->GetIdentity ()->ToBuffer (m_From.data (), identityLen);
 	}
 
 	DatagramDestination::~DatagramDestination ()
 	{
 		// Deactivate and drain receivers before session teardown so an
 		// in-flight callback cannot race the maps being destroyed.
-		// Collect slots under their registry locks and release/join
-		// them outside every lock, as ResetRegistration() does.
-		std::vector<ReceiverSlotPtr> identitySlots;
-		std::vector<HashReceiverSlotPtr> hashSlots;
-		std::vector<RawReceiverSlotPtr> rawSlots;
-		{
-			std::lock_guard<std::mutex> lock (m_ReceiversMutex);
-			if (m_DefaultReceiver) identitySlots.push_back (std::move (m_DefaultReceiver));
-			for (auto & item : m_ReceiversByProtocolPorts) identitySlots.push_back (std::move (item.second));
-			m_ReceiversByProtocolPorts.clear ();
-		}
-		{
-			std::lock_guard<std::mutex> lock (m_HashReceiversMutex);
-			if (m_DefaultHashReceiver) hashSlots.push_back (std::move (m_DefaultHashReceiver));
-			for (auto & item : m_HashReceiversByProtocolPorts) hashSlots.push_back (std::move (item.second));
-			m_HashReceiversByProtocolPorts.clear ();
-		}
-		{
-			std::lock_guard<std::mutex> lock (m_RawReceiversMutex);
-			if (m_DefaultRawReceiver) rawSlots.push_back (std::move (m_DefaultRawReceiver));
-			for (auto & item : m_RawReceiversByProtocolPorts) rawSlots.push_back (std::move (item.second));
-			m_RawReceiversByProtocolPorts.clear ();
-		}
-		DrainDestroyedSlots (identitySlots);
-		DrainDestroyedSlots (hashSlots);
-		DrainDestroyedSlots (rawSlots);
-		// A session can outlive this destination while a SAM socket or an
-		// outstanding LeaseSet callback still holds it. Stop each one before
-		// the map is released so its bounded send queue does not keep the
-		// queued I2NP messages (and their payloads) alive after shutdown.
-		// m_SessionsMutex -> DatagramSession::m_Mutex is the documented lock
-		// order, so holding the map lock across Stop() is safe.
-		std::lock_guard<std::mutex> lock (m_SessionsMutex);
-		for (auto & item : m_Sessions) item.second->Stop ();
-		m_Sessions.clear ();
+		// The last strong reference is gone. Registrations can no longer
+		// promote their weak owner. Drain in place without allocating.
+		DrainDestroyedSlots (m_DefaultReceiver, m_ReceiversByProtocolPorts);
+		DrainDestroyedSlots (m_DefaultHashReceiver, m_HashReceiversByProtocolPorts);
+		DrainDestroyedSlots (m_DefaultRawReceiver, m_RawReceiversByProtocolPorts);
+		Stop ();
 	}
 
-	void DatagramDestination::RefreshIdentity ()
+	void DatagramDestination::Stop ()
 	{
-		auto identity = m_Owner ? m_Owner->GetIdentity () : nullptr;
-		if (!identity) return;
-		const auto len = identity->GetFullLen ();
-		std::vector<uint8_t> from (len);
-		identity->ToBuffer (from.data (), len);
-		std::lock_guard<std::mutex> l (m_FromMutex);
-		m_From.swap (from);
+		// A SAM socket can retain both the old destination and a session.
+		// Retire that generation even when neither destructor can run yet.
+		decltype (m_Sessions) retired;
+		{
+			std::lock_guard lock (m_SessionsMutex);
+			m_Stopped.store (true, std::memory_order_release);
+			for (auto & item : m_Sessions) item.second->Retire ();
+			retired.swap (m_Sessions);
+		}
 	}
 
-	void DatagramDestination::SendDatagramTo (const uint8_t * payload, size_t len,
+	bool DatagramDestination::SendDatagramTo (const uint8_t * payload, size_t len,
 		const i2p::data::IdentHash & identity, uint16_t fromPort, uint16_t toPort, DatagramVersion version,
 		DatagramDelivery delivery)
 	{
-		if ((!payload && len) || len > MAX_DATAGRAM_SIZE || delivery.Expired ()) return;
+		if ((!payload && len) || len > MAX_DATAGRAM_SIZE || delivery.Expired ()) return false;
 		auto session = GetSession (identity);
-		SendDatagram (session, payload, len, fromPort, toPort, nullptr, version, delivery);
+		const bool admitted = SendDatagram (session, payload, len, fromPort, toPort, nullptr, version, delivery);
 		FlushSendQueue (session);
+		return admitted;
 	}
 
-	void DatagramDestination::SendRawDatagramTo (const uint8_t * payload, size_t len,
+	bool DatagramDestination::SendRawDatagramTo (const uint8_t * payload, size_t len,
 		const i2p::data::IdentHash & identity, uint16_t fromPort, uint16_t toPort, uint8_t protocol,
 		DatagramDelivery delivery)
 	{
-		if ((!payload && len) || len > MAX_DATAGRAM_SIZE || delivery.Expired ()) return;
+		if ((!payload && len) || len > MAX_DATAGRAM_SIZE || delivery.Expired ()) return false;
 		auto session = ObtainSession (identity);
-		SendRawDatagram (session, payload, len, fromPort, toPort, protocol, delivery);
+		const bool admitted = SendRawDatagram (session, payload, len, fromPort, toPort, protocol, delivery);
 		FlushSendQueue (session);
+		return admitted;
 	}
 
 	std::shared_ptr<DatagramSession> DatagramDestination::GetSession (const i2p::data::IdentHash & ident)
@@ -265,11 +230,12 @@ namespace datagram
 		return ObtainSession (ident);
 	}
 
-	void DatagramDestination::SendDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload,
+	bool DatagramDestination::SendDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload,
 		size_t len, uint16_t fromPort, uint16_t toPort, const i2p::util::Mapping * options, DatagramVersion version,
 		DatagramDelivery delivery)
 	{
-		if ((!payload && len) || len > MAX_DATAGRAM_SIZE || delivery.Expired ()) return;
+		if (m_Stopped.load (std::memory_order_acquire) || (!payload && len) || len > MAX_DATAGRAM_SIZE
+			|| delivery.Expired ()) return false;
 		// Empty datagrams are valid; signing backends still receive a
 		// backed pointer so their empty-range operations remain defined.
 		static constexpr uint8_t emptyPayload = 0;
@@ -285,7 +251,7 @@ namespace datagram
 				if (g_UnsupportedFraming.Record ())
 					LogPrint (eLogError, "Datagram: datagram type ", (int)framing, " is not supported (",
 						g_UnsupportedFraming.GetCount (), " such sends dropped)");
-				return;
+				return false;
 			}
 			// Datagram2/3 omit empty options. A nonempty map must
 			// fit in full before signing or building a message.
@@ -298,19 +264,26 @@ namespace datagram
 				{
 					if (g_InvalidOptions.Record ())
 						LogPrint (eLogWarning, "Datagram: rejected options (", g_InvalidOptions.GetCount (), " drops)");
-					return;
+					return false;
 				}
 				optionsBuf.resize (*bytes);
 			}
-			std::vector<uint8_t> from;
-			{
-				std::lock_guard<std::mutex> l (m_FromMutex);
-				from = m_From;
-			}
+			// A cached sender can outlive an idle identity rotation. Frame
+			// the sender and sign the payload from one immutable snapshot.
 			const auto signing = m_Owner->GetPrivateKeysSnapshot ();
+			if (!signing) return false;
 			const auto & keys = *signing;
-			const auto limit = DatagramPayloadLimit (framing, keys, from.size (), optionsBuf.size ());
-			if (!limit || len > *limit) return;
+			const auto sender = keys.GetPublic ();
+			if (!sender || sender->GetIdentHash () != session->m_LocalIdent || session->m_LocalDestination != m_Owner)
+				return false;
+			const auto limit = DatagramPayloadLimit (framing, keys, sender->GetFullLen (), optionsBuf.size ());
+			if (!limit || len > *limit) return false;
+			std::vector<uint8_t> from;
+			if (framing != eDatagramV3)
+			{
+				from.resize (sender->GetFullLen ());
+				if (from.empty () || sender->ToBuffer (from.data (), from.size ()) != from.size ()) return false;
+			}
 			std::shared_ptr<I2NPMessage> msg;
 			switch (framing)
 			{
@@ -320,13 +293,13 @@ namespace datagram
 				if (!optionsBuf.empty ())
 				{
 					flags[1] |= DATAGRAM3_FLAG_OPTIONS;
-					msg = CreateDataMessage ({ { keys.GetPublic ()->GetIdentHash (), 32 }, { flags, 2 },
+					msg = CreateDataMessage ({ { sender->GetIdentHash (), 32 }, { flags, 2 },
 												 { optionsBuf.data (), optionsBuf.size () }, { payload, len } },
 						fromPort, toPort, i2p::client::PROTOCOL_TYPE_DATAGRAM3, false); // datagram3
 				}
 				else
 					msg = CreateDataMessage (
-						{ { keys.GetPublic ()->GetIdentHash (), 32 }, { flags, 2 }, { payload, len } }, fromPort,
+						{ { sender->GetIdentHash (), 32 }, { flags, 2 }, { payload, len } }, fromPort,
 						toPort, i2p::client::PROTOCOL_TYPE_DATAGRAM3, false); // datagram3
 				break;
 			}
@@ -412,29 +385,46 @@ namespace datagram
 			}
 			default: LogPrint (eLogError, "Datagram: datagram type ", (int)framing, " is not supported");
 			}
-			if (msg) session->SendMsg (msg, delivery);
+			return msg && session->SendMsg (std::move (msg), delivery);
 		}
+		return false;
 	}
 
-	void DatagramDestination::SendRawDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload,
+	bool DatagramDestination::SendRawDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload,
 		size_t len, uint16_t fromPort, uint16_t toPort, uint8_t protocol, DatagramDelivery delivery)
 	{
-		if ((!payload && len) || len > MAX_DATAGRAM_SIZE || delivery.Expired ()) return;
+		if (m_Stopped.load (std::memory_order_acquire) || (!payload && len) || len > MAX_DATAGRAM_SIZE
+			|| delivery.Expired ()) return false;
 		static constexpr uint8_t emptyPayload = 0;
 		if (!payload) payload = &emptyPayload;
-		if (session)
+		if (session && session->m_LocalDestination == m_Owner)
 		{
 			// Protocol 0 (I2CP "any") is a valid per-message value and must not
 			// be rewritten to 18; callers that want the default pass
 			// DATAGRAM_RAW_PROTOCOL explicitly.
 			auto msg = CreateDataMessage ({ { payload, len } }, fromPort, toPort, protocol, !session->IsRatchets ());
-			if (msg) session->SendMsg (std::move (msg), delivery);
+			return msg && session->SendMsg (std::move (msg), delivery);
 		}
+		return false;
 	}
 
 	void DatagramDestination::FlushSendQueue (std::shared_ptr<DatagramSession> session)
 	{
-		if (session) session->FlushSendQueue ();
+		if (session && session->m_LocalDestination == m_Owner && !m_Stopped.load (std::memory_order_acquire))
+			session->FlushSendQueue ();
+	}
+
+	std::shared_ptr<const i2p::data::LeaseSet> DatagramDestination::FindSenderLeaseSet (
+		const i2p::data::IdentHash & ident) const
+	{
+		const auto session = FindSession (ident);
+		auto previous = session ? session->GetRemoteLeaseSet () : nullptr;
+		const bool blinded = i2p::client::NeedsBlindedRefresh (previous.get (), ident);
+		auto current = m_Owner->FindLeaseSet (ident, blinded, false);
+		if (i2p::client::CanUsePeerLeaseSet (*m_Owner, previous.get (), current.get ())
+			&& current->GetIdentHash () == ident)
+			return current;
+		return previous && !previous->IsExpired () && m_Owner->IsLeaseSetAuthorized (*previous) ? previous : nullptr;
 	}
 
 	void DatagramDestination::HandleDatagram (uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len,
@@ -456,20 +446,21 @@ namespace datagram
 		size_t headerLen = identityLen + identity.GetSignatureLen ();
 		if (headerLen > len) return;
 
-		std::shared_ptr<i2p::data::LeaseSet> ls;
+		std::shared_ptr<const i2p::data::LeaseSet> ls;
 		bool verified = false;
 		if (from)
 		{
-			ls = m_Owner->FindLeaseSet (identity.GetIdentHash ());
+			if (auto sender = from->GetDestinationIdentity (); sender && *sender != identity.GetIdentHash ()) return;
+			ls = FindSenderLeaseSet (identity.GetIdentHash ());
 			if (ls)
 			{
 				const auto remoteKey = from->GetRemoteStaticKeyIdentity ();
-				if (ls->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ()))
+				if (ls->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ())
+					&& from->MatchOrSetDestination (identity.GetIdentHash ()))
 					verified = true;
 				else
 				{
-					LogPrint (eLogError, "Datagram: Remote LeaseSet static key mismatch for datagram from ",
-						identity.GetIdentHash ().ToBase32 ());
+					LogPrint (eLogError, "Datagram: Datagram1 sender does not match the ratchet session");
 					return;
 				}
 			}
@@ -488,21 +479,20 @@ namespace datagram
 
 		if (verified)
 		{
-			const bool hadSession = FindSession (identity.GetIdentHash ()) != nullptr;
-			auto session = ObtainSession (identity.GetIdentHash ());
+			auto session = ObtainSession (identity.GetIdentHash (), eDatagramV1);
 			if (!session)
 			{
 				LogPrint (eLogWarning, "DatagramDestination: session table is full, dropping Datagram1");
 				return;
 			}
-			if (!hadSession) session->SetVersion (eDatagramV1);
 			if (ls) session->SetRemoteLeaseSet (ls);
 			session->Ack ();
 			// Datagram1 framing is carried by protocol 17, so a receiver
 			// registered for another style on the same port is not eligible.
 			auto r = FindReceiver (toPort, i2p::client::PROTOCOL_TYPE_DATAGRAM);
 			if (r)
-				r->Invoke (identity, fromPort, toPort, buf + headerLen, len - headerLen, nullptr);
+				r->Invoke (identity, i2p::client::PROTOCOL_TYPE_DATAGRAM, fromPort, toPort,
+					buf + headerLen, len - headerLen, nullptr);
 			else
 				LogPrint (eLogWarning, "DatagramDestination: no receiver for port ", toPort);
 		}
@@ -510,8 +500,8 @@ namespace datagram
 			LogPrint (eLogWarning, "Datagram signature verification failed");
 	}
 
-	void DatagramDestination::HandleRawDatagram (
-		uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len)
+	void DatagramDestination::HandleRawDatagram (uint8_t protocol, uint16_t fromPort, uint16_t toPort,
+		const uint8_t * buf, size_t len, i2p::garlic::ECIESX25519AEADRatchetSession * from)
 	{
 		// I2CP forwards the payload protocol byte verbatim, and the OS-level
 		// "unspecified" value 0xff reaches us from a peer or a local UDP
@@ -529,7 +519,13 @@ namespace datagram
 		}
 		auto r = FindRawReceiver (toPort, protocol);
 		if (r)
-			r->Invoke (protocol, fromPort, toPort, buf, len);
+		{
+			// RAW has no sender field. Only a previously bound inbound
+			// session can supply the peer, and its lock must be released
+			// before entering a receiver callback.
+			const auto peer = from ? from->GetDestinationIdentity () : std::nullopt;
+			r->Invoke (peer ? &*peer : nullptr, protocol, fromPort, toPort, buf, len);
+		}
 		else
 			LogPrint (eLogWarning, "DatagramDestination: no receiver for raw datagram protocol ", (int)protocol,
 				" port ", toPort);
@@ -554,15 +550,15 @@ namespace datagram
 			return;
 		}
 
-		std::shared_ptr<i2p::data::LeaseSet> ls;
+		std::shared_ptr<const i2p::data::LeaseSet> ls;
 		if (from)
 		{
-			ls = m_Owner->FindLeaseSet (identity.GetIdentHash ());
+			if (auto sender = from->GetDestinationIdentity (); sender && *sender != identity.GetIdentHash ()) return;
+			ls = FindSenderLeaseSet (identity.GetIdentHash ());
 			const auto remoteKey = from->GetRemoteStaticKeyIdentity ();
 			if (ls && !ls->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ()))
 			{
-				LogPrint (eLogError, "Datagram: Remote LeaseSet static key mismatch for datagram2 from ",
-					identity.GetIdentHash ().ToBase32 ());
+				LogPrint (eLogError, "Datagram: Datagram2 sender does not match the ratchet session");
 				return;
 			}
 		}
@@ -624,21 +620,17 @@ namespace datagram
 			return;
 		}
 
-		const bool hadSession = FindSession (identity.GetIdentHash ()) != nullptr;
-		auto session = ObtainSession (identity.GetIdentHash ());
+		if (ls && from && !from->MatchOrSetDestination (identity.GetIdentHash ())) return;
+		auto session = ObtainSession (identity.GetIdentHash (), eDatagramV2);
 		if (session)
 		{
-			// Do not mutate an existing session's outgoing version based on
-			// the received datagram. Only a newly observed peer inherits the
-			// protocol version that created it.
-			if (!hadSession) session->SetVersion (eDatagramV2);
 			if (ls) session->SetRemoteLeaseSet (ls);
 			session->Ack ();
 		}
 		auto r = FindReceiver (toPort, i2p::client::PROTOCOL_TYPE_DATAGRAM2);
 		if (r)
-			r->Invoke (
-				identity, fromPort, toPort, buf + offset, len - offset - signatureLen, isOptions ? &options : nullptr);
+			r->Invoke (identity, i2p::client::PROTOCOL_TYPE_DATAGRAM2, fromPort, toPort,
+				buf + offset, len - offset - signatureLen, isOptions ? &options : nullptr);
 		else
 			LogPrint (eLogWarning, "DatagramDestination: no receiver for port ", toPort);
 	}
@@ -672,7 +664,7 @@ namespace datagram
 			{
 				if (*destination != ident)
 				{
-					LogPrint (eLogError, "Datagram: datagram3 sender hash mismatch for ", ident.ToBase32 ());
+					LogPrint (eLogError, "Datagram: Datagram3 sender hash mismatch");
 					return;
 				}
 			}
@@ -700,56 +692,19 @@ namespace datagram
 		// HashReceiver without forcing a lookup; a cached LeaseSet (or a
 		// ratchet session) can still be used for the optional extra checks
 		// above.
-		auto session = FindSession (ident);
-		bool acknowledgeSession = false;
-		bool authenticated = false;
-		std::shared_ptr<const i2p::data::LeaseSet> ls;
-		if (session) ls = session->GetRemoteLeaseSet ();
-		if (ls && ls->IsExpired ()) ls = nullptr;
-		if (!ls) ls = m_Owner->FindLeaseSet (ident);
-		if (ls)
+		std::shared_ptr<DatagramSession> session;
+		auto ls = from ? FindSenderLeaseSet (ident) : nullptr;
+		if (from && ls)
 		{
-			std::optional<i2p::garlic::RatchetSessionKey> remoteKey;
-			if (from)
+			const auto remoteKey = from->GetRemoteStaticKeyIdentity ();
+			if (!ls->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ())
+				|| !from->MatchOrSetDestination (ident))
 			{
-				remoteKey = from->GetRemoteStaticKeyIdentity ();
-				if (!ls->IsEncryptionKey (remoteKey->keyType, remoteKey->publicKey.data ()))
-				{
-					LogPrint (eLogError, "Datagram: Remote LeaseSet static key mismatch for datagram3 from ",
-						ident.ToBase32 ());
-					return;
-				}
+				LogPrint (eLogError, "Datagram: Datagram3 sender does not match the ratchet session");
+				return;
 			}
-			// Datagram3 itself is unauthenticated. Only a ratchet session whose
-			// destination matches, or whose static key is present in the cached
-			// LeaseSet, may create/refresh a reply session. Hash-only delivery
-			// below remains available without authentication.
-			if (from)
-			{
-				if (const auto destination = from->GetDestinationIdentity ())
-					authenticated = *destination == ident;
-				else if (remoteKey)
-					authenticated = ls->IsEncryptionKey (remoteKey->keyType, remoteKey->publicKey.data ());
-			}
-			if (authenticated)
-			{
-				if (from && !from->MatchOrSetDestination (ident))
-				{
-					LogPrint (eLogWarning, "Datagram: datagram3 session destination changed for ", ident.ToBase32 ());
-				}
-				else
-				{
-					if (!session)
-					{
-						session = ObtainSession (ident);
-						if (session) session->SetVersion (eDatagramV3);
-					}
-					if (session) session->SetRemoteLeaseSet (ls);
-					acknowledgeSession = session != nullptr;
-				}
-			}
-			else
-				LogPrint (eLogWarning, "Datagram: unauthenticated datagram3 will not create a reply session");
+			session = ObtainSession (ident, eDatagramV3);
+			if (session) session->SetRemoteLeaseSet (ls);
 		}
 
 		auto r = FindHashReceiver (toPort, i2p::client::PROTOCOL_TYPE_DATAGRAM3);
@@ -762,27 +717,54 @@ namespace datagram
 			// authentication; a cached LeaseSet or hash alone is never proof
 			// of the sender's identity.
 			auto receiver = FindReceiver (toPort, i2p::client::PROTOCOL_TYPE_DATAGRAM3);
-			if (receiver && ls && authenticated)
-				receiver->Invoke (
-					*ls->GetIdentity (), fromPort, toPort, buf + offset, len - offset, isOptions ? &options : nullptr);
+			if (receiver && from && ls)
+				receiver->Invoke (*ls->GetIdentity (), i2p::client::PROTOCOL_TYPE_DATAGRAM3, fromPort, toPort,
+					buf + offset, len - offset, isOptions ? &options : nullptr);
 			else
 				LogPrint (eLogWarning, "DatagramDestination: no hash receiver or cached identity for port ", toPort);
 		}
-		if (acknowledgeSession && session) session->Ack ();
+		if (session) session->Ack ();
+	}
+
+	DatagramDestination::ProtocolReceiver DatagramDestination::IgnoreProtocol (const Receiver & receiver)
+	{
+		if (!receiver) return { };
+		return [receiver] (const i2p::data::IdentityEx & from, uint8_t, uint16_t fromPort, uint16_t toPort,
+				   const uint8_t * buf, size_t len, const i2p::util::Mapping * options) {
+			receiver (from, fromPort, toPort, buf, len, options);
+		};
+	}
+
+	DatagramDestination::PeerRawReceiver DatagramDestination::IgnoreRawPeer (const RawReceiver & receiver)
+	{
+		if (!receiver) return { };
+		return [receiver] (const i2p::data::IdentHash *, uint8_t protocol, uint16_t fromPort, uint16_t toPort,
+				   const uint8_t * buf, size_t len) { receiver (protocol, fromPort, toPort, buf, len); };
 	}
 
 	std::pair<DatagramDestination::ReceiverRegistration, DatagramDestination::ReceiverRegistration>
 	DatagramDestination::ClaimTunnelReceivers (const Receiver & receiver, const RawReceiver & raw, uint16_t port)
 	{
+		return ClaimTunnelReceiversWithPeer (IgnoreProtocol (receiver), IgnoreRawPeer (raw), port);
+	}
+
+	std::pair<DatagramDestination::ReceiverRegistration, DatagramDestination::ReceiverRegistration>
+	DatagramDestination::ClaimTunnelReceiversWithPeer (
+		const ProtocolReceiver & receiver, const PeerRawReceiver & raw, uint16_t port)
+	{
 		auto owner = weak_from_this ();
 		if (owner.expired () || !receiver || !raw) throw std::logic_error ("Invalid UDP tunnel owner");
-		auto slot = std::make_shared<detail::ReceiverSlot<Receiver>> (receiver);
-		auto plain = std::make_shared<detail::ReceiverSlot<RawReceiver>> (raw);
+		auto slot = std::make_shared<detail::ReceiverSlot<ProtocolReceiver>> (receiver, true);
+		auto plain = std::make_shared<detail::ReceiverSlot<PeerRawReceiver>> (raw, true);
 		const auto key = MakeReceiverKey (0, port);
 		{
-			std::scoped_lock lock (m_ReceiversMutex, m_RawReceiversMutex);
-			if (m_RawReceiversByProtocolPorts.contains (key)
-				|| (port ? m_ReceiversByProtocolPorts.contains (key) : (m_DefaultReceiver || m_DefaultRawReceiver)))
+			std::lock_guard lock (m_ReceiversMutex);
+			if (m_Stopped.load (std::memory_order_acquire)) throw std::logic_error ("Datagram destination stopped");
+			const auto samePort = [port] (const auto & entry) { return (entry.first & 0xffffU) == port; };
+			if ((!port && (m_DefaultReceiver || m_DefaultRawReceiver || m_DefaultHashReceiver))
+				|| std::ranges::any_of (m_ReceiversByProtocolPorts, samePort)
+				|| std::ranges::any_of (m_RawReceiversByProtocolPorts, samePort)
+				|| std::ranges::any_of (m_HashReceiversByProtocolPorts, samePort))
 				throw std::logic_error ("UDP tunnel receiver in use");
 			const auto inserted = m_RawReceiversByProtocolPorts.emplace (key, plain);
 			if (port)
@@ -807,15 +789,49 @@ namespace datagram
 			ReceiverRegistration (owner, plain, port, ReceiverRegistration::Kind::Raw) };
 	}
 
+	bool DatagramDestination::TunnelClaimedLocked (uint16_t port) const
+	{
+		const auto key = MakeReceiverKey (0, port);
+		if (!port && m_DefaultReceiver && m_DefaultReceiver->IsTunnel ()) return true;
+		const auto identity = m_ReceiversByProtocolPorts.find (key);
+		if (identity != m_ReceiversByProtocolPorts.end () && identity->second->IsTunnel ()) return true;
+		const auto raw = m_RawReceiversByProtocolPorts.find (key);
+		return raw != m_RawReceiversByProtocolPorts.end () && raw->second->IsTunnel ();
+	}
+
 	DatagramDestination::ReceiverRegistration DatagramDestination::SetReceiver (
 		const Receiver & receiver, uint16_t port, uint8_t protocol)
 	{
+		return RegisterReceiver (receiver, port, protocol, false);
+	}
+
+	DatagramDestination::ReceiverRegistration DatagramDestination::ClaimReceiver (
+		const Receiver & receiver, uint16_t port, uint8_t protocol)
+	{
+		return RegisterReceiver (receiver, port, protocol, true);
+	}
+
+	DatagramDestination::ReceiverRegistration DatagramDestination::RegisterReceiver (
+		const Receiver & receiver, uint16_t port, uint8_t protocol, bool exclusive)
+	{
 		auto owner = weak_from_this ();
 		if (owner.expired ()) throw std::logic_error ("DatagramDestination receiver requires shared ownership");
-		auto slot = std::make_shared<detail::ReceiverSlot<Receiver>> (receiver);
+		if (exclusive && !receiver) return { };
+		auto slot = std::make_shared<detail::ReceiverSlot<ProtocolReceiver>> (IgnoreProtocol (receiver), false, exclusive);
 		std::vector<ReceiverSlotPtr> retired;
 		{
 			std::lock_guard<std::mutex> lock (m_ReceiversMutex);
+			if (m_Stopped.load (std::memory_order_acquire) || TunnelClaimedLocked (port)) return { };
+			// A resolver accepts every verified identity framing.
+			// A style-specific listener must not divert its replies.
+			if (port && exclusive && !protocol && std::ranges::any_of (m_ReceiversByProtocolPorts,
+					[port] (const auto & entry) { return (entry.first & 0xffffU) == port; }))
+				return { };
+			if (port && protocol)
+			{
+				const auto all = m_ReceiversByProtocolPorts.find (MakeReceiverKey (0, port));
+				if (all != m_ReceiversByProtocolPorts.end () && all->second->IsExclusive ()) return { };
+			}
 			if (port || protocol)
 			{
 				// A (protocol, port) registration stays keyed by both fields. It
@@ -825,11 +841,16 @@ namespace datagram
 				// to another.
 				const auto key = MakeReceiverKey (protocol, port);
 				auto it = m_ReceiversByProtocolPorts.find (key);
-				if (it != m_ReceiversByProtocolPorts.end ()) retired.push_back (std::move (it->second));
+				if (it != m_ReceiversByProtocolPorts.end ())
+				{
+					if (exclusive || it->second->IsExclusive ()) return { };
+					retired.push_back (std::move (it->second));
+				}
 				m_ReceiversByProtocolPorts[key] = slot;
 			}
 			else
 			{
+				if (m_DefaultReceiver && (exclusive || m_DefaultReceiver->IsExclusive ())) return { };
 				if (m_DefaultReceiver) retired.push_back (std::move (m_DefaultReceiver));
 				m_DefaultReceiver = slot;
 			}
@@ -841,21 +862,40 @@ namespace datagram
 	DatagramDestination::ReceiverRegistration DatagramDestination::SetHashReceiver (
 		const HashReceiver & receiver, uint16_t port, uint8_t protocol)
 	{
+		return RegisterHashReceiver (receiver, port, protocol, false);
+	}
+
+	DatagramDestination::ReceiverRegistration DatagramDestination::ClaimHashReceiver (
+		const HashReceiver & receiver, uint16_t port, uint8_t protocol)
+	{
+		return RegisterHashReceiver (receiver, port, protocol, true);
+	}
+
+	DatagramDestination::ReceiverRegistration DatagramDestination::RegisterHashReceiver (
+		const HashReceiver & receiver, uint16_t port, uint8_t protocol, bool exclusive)
+	{
 		auto owner = weak_from_this ();
 		if (owner.expired ()) throw std::logic_error ("DatagramDestination receiver requires shared ownership");
-		auto slot = std::make_shared<detail::ReceiverSlot<HashReceiver>> (receiver);
+		if (exclusive && !receiver) return { };
+		auto slot = std::make_shared<detail::ReceiverSlot<HashReceiver>> (receiver, false, exclusive);
 		std::vector<HashReceiverSlotPtr> retired;
 		{
-			std::lock_guard<std::mutex> lock (m_HashReceiversMutex);
+			std::lock_guard lock (m_ReceiversMutex);
+			if (m_Stopped.load (std::memory_order_acquire) || TunnelClaimedLocked (port)) return { };
 			if (port || protocol)
 			{
 				const auto key = MakeReceiverKey (protocol, port);
 				auto it = m_HashReceiversByProtocolPorts.find (key);
-				if (it != m_HashReceiversByProtocolPorts.end ()) retired.push_back (std::move (it->second));
+				if (it != m_HashReceiversByProtocolPorts.end ())
+				{
+					if (exclusive || it->second->IsExclusive ()) return { };
+					retired.push_back (std::move (it->second));
+				}
 				m_HashReceiversByProtocolPorts[key] = slot;
 			}
 			else
 			{
+				if (m_DefaultHashReceiver && (exclusive || m_DefaultHashReceiver->IsExclusive ())) return { };
 				if (m_DefaultHashReceiver) retired.push_back (std::move (m_DefaultHashReceiver));
 				m_DefaultHashReceiver = slot;
 			}
@@ -867,16 +907,28 @@ namespace datagram
 	DatagramDestination::ReceiverRegistration DatagramDestination::SetRawReceiver (
 		const RawReceiver & receiver, uint16_t port)
 	{
-		// Legacy callers (UDP tunnels, torrents) keep receiving every raw
-		// protocol on the selected port through the protocol-0 catch-all.
+		// Retain the historical fallback for replaceable listeners.
 		return SetRawReceiver (receiver, port, 0);
 	}
 
 	DatagramDestination::ReceiverRegistration DatagramDestination::SetRawReceiver (
 		const RawReceiver & receiver, uint16_t port, uint8_t protocol)
 	{
+		return RegisterRawReceiver (receiver, port, protocol, false);
+	}
+
+	DatagramDestination::ReceiverRegistration DatagramDestination::ClaimRawReceiver (
+		const RawReceiver & receiver, uint16_t port, uint8_t protocol)
+	{
+		return RegisterRawReceiver (receiver, port, protocol, true);
+	}
+
+	DatagramDestination::ReceiverRegistration DatagramDestination::RegisterRawReceiver (
+		const RawReceiver & receiver, uint16_t port, uint8_t protocol, bool exclusive)
+	{
 		auto owner = weak_from_this ();
 		if (owner.expired ()) throw std::logic_error ("DatagramDestination receiver requires shared ownership");
+		if (exclusive && !receiver) return { };
 		if (IsReservedRawProtocol (protocol))
 		{
 			// Streaming and the typed datagram protocols are consumed by their
@@ -885,25 +937,27 @@ namespace datagram
 			LogPrint (eLogWarning, "DatagramDestination: protocol ", (int)protocol, " is not a raw receiver protocol");
 			return { };
 		}
-		auto slot = std::make_shared<detail::ReceiverSlot<RawReceiver>> (receiver);
-		std::vector<RawReceiverSlotPtr> retired;
+		auto slot = std::make_shared<detail::ReceiverSlot<PeerRawReceiver>> (IgnoreRawPeer (receiver), false, exclusive);
+		RawReceiverSlotPtr retired;
 		{
-			std::lock_guard<std::mutex> lock (m_RawReceiversMutex);
+			std::lock_guard lock (m_ReceiversMutex);
+			if (m_Stopped.load (std::memory_order_acquire) || TunnelClaimedLocked (port)) return { };
 			const auto key = MakeReceiverKey (protocol, port);
 			auto it = m_RawReceiversByProtocolPorts.find (key);
-			if (it != m_RawReceiversByProtocolPorts.end ()) retired.push_back (std::move (it->second));
-			m_RawReceiversByProtocolPorts[key] = slot;
-			// Only a catch-all registration participates in the historical
-			// destination-wide fallback; a protocol-specific registration must
-			// never capture unrelated raw protocols. The first registration (or
-			// an explicit port-0 one) supplies that fallback, as before.
-			if (!protocol && (!port || !m_DefaultRawReceiver || !m_DefaultRawReceiver->HasCallback ()))
+			if (it != m_RawReceiversByProtocolPorts.end ())
 			{
-				if (m_DefaultRawReceiver) retired.push_back (std::move (m_DefaultRawReceiver));
-				m_DefaultRawReceiver = slot;
+				if (exclusive || it->second->IsExclusive ()) return { };
+				retired = std::move (it->second);
 			}
+			m_RawReceiversByProtocolPorts[key] = slot;
+			// An exclusive RAW listener with LISTEN_PROTOCOL=0 still
+			// owns only its port. An explicit wildcard supersedes an
+			// implicit fallback without retiring its exact port.
+			if (!protocol && (!port || (!exclusive && (!m_DefaultRawReceiver
+					|| retired == m_DefaultRawReceiver || !m_DefaultRawReceiver->HasCallback ()))))
+				m_DefaultRawReceiver = slot;
 		}
-		DeactivateReplacedSlots (retired);
+		if (retired) retired->Deactivate ();
 		return ReceiverRegistration (std::move (owner), slot, port, ReceiverRegistration::Kind::Raw, protocol);
 	}
 
@@ -930,7 +984,7 @@ namespace datagram
 		{
 		case ReceiverRegistration::Kind::Identity:
 		{
-			auto slot = std::static_pointer_cast<detail::ReceiverSlot<Receiver>> (identity);
+			auto slot = std::static_pointer_cast<detail::ReceiverSlot<ProtocolReceiver>> (identity);
 			{
 				std::lock_guard<std::mutex> lock (m_ReceiversMutex);
 				if (registration.m_Port || registration.m_Protocol)
@@ -954,7 +1008,7 @@ namespace datagram
 		{
 			auto slot = std::static_pointer_cast<detail::ReceiverSlot<HashReceiver>> (identity);
 			{
-				std::lock_guard<std::mutex> lock (m_HashReceiversMutex);
+				std::lock_guard lock (m_ReceiversMutex);
 				if (registration.m_Port || registration.m_Protocol)
 				{
 					auto it = m_HashReceiversByProtocolPorts.find (
@@ -974,9 +1028,9 @@ namespace datagram
 		}
 		case ReceiverRegistration::Kind::Raw:
 		{
-			auto slot = std::static_pointer_cast<detail::ReceiverSlot<RawReceiver>> (identity);
+			auto slot = std::static_pointer_cast<detail::ReceiverSlot<PeerRawReceiver>> (identity);
 			{
-				std::lock_guard<std::mutex> lock (m_RawReceiversMutex);
+				std::lock_guard lock (m_ReceiversMutex);
 				auto it = m_RawReceiversByProtocolPorts.find (
 					MakeReceiverKey (registration.m_Protocol, registration.m_Port));
 				if (it != m_RawReceiversByProtocolPorts.end () && it->second.get () == identity.get ())
@@ -998,6 +1052,13 @@ namespace datagram
 	DatagramDestination::ReceiverSlotPtr DatagramDestination::FindReceiver (uint16_t port, uint8_t protocol)
 	{
 		std::lock_guard<std::mutex> lock (m_ReceiversMutex);
+		if (m_Stopped.load (std::memory_order_acquire)) return nullptr;
+		if (TunnelClaimedLocked (port))
+		{
+			if (!port) return m_DefaultReceiver;
+			const auto slot = m_ReceiversByProtocolPorts.find (MakeReceiverKey (0, port));
+			return slot != m_ReceiversByProtocolPorts.end () ? slot->second : nullptr;
+		}
 		// Fallback order (Java PrimarySession): the exact (protocol, port)
 		// pair, the protocol-0 catch-all on that port, the protocol wildcard,
 		// and only then the explicitly registered destination-wide fallback.
@@ -1023,7 +1084,10 @@ namespace datagram
 
 	DatagramDestination::HashReceiverSlotPtr DatagramDestination::FindHashReceiver (uint16_t port, uint8_t protocol)
 	{
-		std::lock_guard<std::mutex> lock (m_HashReceiversMutex);
+		std::lock_guard lock (m_ReceiversMutex);
+		// A wildcard hash listener must not consume a tunnel's Datagram3
+		// before the authenticated full-identity dispatch below it.
+		if (m_Stopped.load (std::memory_order_acquire) || TunnelClaimedLocked (port)) return nullptr;
 		if (protocol)
 		{
 			auto it = m_HashReceiversByProtocolPorts.find (MakeReceiverKey (protocol, port));
@@ -1049,7 +1113,13 @@ namespace datagram
 		// Defence in depth: registration already refuses these, and no typed
 		// protocol may be forwarded to a raw receiver even if one exists.
 		if (IsReservedRawProtocol (protocol)) return nullptr;
-		std::lock_guard<std::mutex> lock (m_RawReceiversMutex);
+		std::lock_guard lock (m_ReceiversMutex);
+		if (m_Stopped.load (std::memory_order_acquire)) return nullptr;
+		if (TunnelClaimedLocked (port))
+		{
+			const auto slot = m_RawReceiversByProtocolPorts.find (MakeReceiverKey (0, port));
+			return slot != m_RawReceiversByProtocolPorts.end () ? slot->second : nullptr;
+		}
 		// Java's SAM 3.3 routing prefers an exact protocol match on the
 		// addressed port, then the protocol-0 catch-all on that port, then
 		// the port wildcards, and finally the destination-wide fallback.
@@ -1076,6 +1146,7 @@ namespace datagram
 	void DatagramDestination::HandleDataMessagePayload (uint16_t fromPort, uint16_t toPort, const uint8_t * buf,
 		size_t len, uint8_t protocolType, i2p::garlic::ECIESX25519AEADRatchetSession * from)
 	{
+		if (m_Stopped.load (std::memory_order_acquire)) return;
 		// I2CP passes the payload protocol byte through unchanged and a peer
 		// (or a local UDP client) can send the OS-level "unspecified" value
 		// 0xff. Java maps it to PROTO_UNSPECIFIED (0) before listener
@@ -1105,10 +1176,11 @@ namespace datagram
 			LogPrint (eLogWarning, "Datagram: decompression failed");
 			return;
 		}
+		if (m_Stopped.load (std::memory_order_acquire)) return;
 		switch (protocolType)
 		{
 		case i2p::client::PROTOCOL_TYPE_RAW:
-			HandleRawDatagram (protocolType, fromPort, toPort, uncompressed.data (), uncompressedLen);
+			HandleRawDatagram (protocolType, fromPort, toPort, uncompressed.data (), uncompressedLen, from);
 			break;
 		case i2p::client::PROTOCOL_TYPE_DATAGRAM3:
 			HandleDatagram3 (fromPort, toPort, uncompressed.data (), uncompressedLen, from);
@@ -1120,7 +1192,7 @@ namespace datagram
 			HandleDatagram2 (fromPort, toPort, uncompressed.data (), uncompressedLen, from);
 			break;
 		default: // SAM RAW sessions can register arbitrary I2CP protocols
-			HandleRawDatagram (protocolType, fromPort, toPort, uncompressed.data (), uncompressedLen);
+			HandleRawDatagram (protocolType, fromPort, toPort, uncompressed.data (), uncompressedLen, from);
 		};
 	}
 
@@ -1169,10 +1241,11 @@ namespace datagram
 		for (auto it = m_Sessions.begin (); it != m_Sessions.end ();)
 		{
 			// check if expired
-			if (now - it->second->LastActivity () >= DATAGRAM_SESSION_MAX_IDLE)
+			const auto last = it->second->LastActivity ();
+			if (!it->second->MatchesIdentity () || (now >= last && now - last >= DATAGRAM_SESSION_MAX_IDLE))
 			{
-				LogPrint (eLogInfo, "DatagramDestination: expiring idle session with ", it->first.ToBase32 ());
-				it->second->Stop ();
+				LogPrint (eLogDebug, "DatagramDestination: expiring session");
+				it->second->Retire ();
 				it = m_Sessions.erase (it); // we are expired
 			}
 			else
@@ -1180,11 +1253,19 @@ namespace datagram
 		}
 	}
 
-	std::shared_ptr<DatagramSession> DatagramDestination::ObtainSession (const i2p::data::IdentHash & identity)
+	std::shared_ptr<DatagramSession> DatagramDestination::ObtainSession (
+		const i2p::data::IdentHash & identity, DatagramVersion observed)
 	{
 		std::shared_ptr<DatagramSession> session = nullptr;
 		std::lock_guard<std::mutex> lock (m_SessionsMutex);
+		if (m_Stopped.load (std::memory_order_relaxed)) return nullptr;
 		auto itr = m_Sessions.find (identity);
+		if (itr != m_Sessions.end () && !itr->second->MatchesIdentity ())
+		{
+			itr->second->Retire ();
+			m_Sessions.erase (itr);
+			itr = m_Sessions.end ();
+		}
 		if (itr == m_Sessions.end ())
 		{
 			if (m_Sessions.size () >= DATAGRAM_SESSIONS_MAX_SIZE)
@@ -1195,9 +1276,10 @@ namespace datagram
 				auto now = i2p::util::GetMillisecondsSinceEpoch ();
 				for (auto it = m_Sessions.begin (); it != m_Sessions.end ();)
 				{
-					if (now - it->second->LastActivity () >= DATAGRAM_SESSION_MAX_IDLE)
+					const auto last = it->second->LastActivity ();
+					if (!it->second->MatchesIdentity () || (now >= last && now - last >= DATAGRAM_SESSION_MAX_IDLE))
 					{
-						it->second->Stop ();
+						it->second->Retire ();
 						it = m_Sessions.erase (it);
 					}
 					else
@@ -1205,16 +1287,16 @@ namespace datagram
 				}
 				if (m_Sessions.size () >= DATAGRAM_SESSIONS_MAX_SIZE)
 				{
-					LogPrint (eLogWarning, "Datagram: session table is full (", m_Sessions.size (),
-						"), dropping new session for ", identity.ToBase32 ());
+					LogPrint (eLogWarning, "Datagram: session table is full (", m_Sessions.size (), ")");
 					return nullptr;
 				}
 			}
 			// not found, create new session
 			session = std::make_shared<DatagramSession> (m_Owner, identity);
-			// The destination default is normally V1/V2/V3; an unset or unknown
-			// value must not leave every send unsupported.
-			session->SetVersion (IsDatagramVersionSupported (m_Version) ? m_Version : eDatagramV1);
+			// Only the first admission can supply the outgoing version.
+			// Publish it before another sender can obtain this session.
+			const auto version = ResolveDatagramVersion (observed, m_Version);
+			session->SetVersion (IsDatagramVersionSupported (version) ? version : eDatagramV1);
 			session->Start ();
 			m_Sessions.emplace (identity, session);
 		}
@@ -1227,23 +1309,21 @@ namespace datagram
 	{
 		std::lock_guard<std::mutex> lock (m_SessionsMutex);
 		auto it = m_Sessions.find (ident);
-		if (it != m_Sessions.end ()) return it->second;
+		if (it != m_Sessions.end () && it->second->MatchesIdentity ()) return it->second;
 		return nullptr;
 	}
 
 	std::shared_ptr<DatagramSession::Info> DatagramDestination::GetInfoForRemote (const i2p::data::IdentHash & remote)
 	{
-		std::lock_guard<std::mutex> lock (m_SessionsMutex);
-		for (auto & item : m_Sessions)
-		{
-			if (item.first == remote) return std::make_shared<DatagramSession::Info> (item.second->GetSessionInfo ());
-		}
+		if (auto session = FindSession (remote))
+			return std::make_shared<DatagramSession::Info> (session->GetSessionInfo ());
 		return nullptr;
 	}
 
 	DatagramSession::DatagramSession (
 		std::shared_ptr<i2p::client::ClientDestination> localDestination, const i2p::data::IdentHash & remoteIdent)
 		: m_LocalDestination (localDestination)
+		, m_LocalIdent (localDestination->GetIdentHash ())
 		, m_RemoteIdent (remoteIdent)
 	{
 	}
@@ -1255,13 +1335,30 @@ namespace datagram
 
 	void DatagramSession::Stop ()
 	{
-		// Queued datagrams are dropped with the session: a stopped or
-		// expired session has no routing path to flush them to. Stop() is
-		// also the destructor path of DatagramDestination, so this is the
-		// single place that releases the queue on shutdown; the counters
-		// and the cached LeaseSet stay readable for a retained handle.
 		std::lock_guard<std::mutex> lock (m_Mutex);
+		m_RequestingLS.reset ();
 		m_SendQueue.clear ();
+	}
+
+	void DatagramSession::Retire ()
+	{
+		std::lock_guard lock (m_Mutex);
+		m_Retired = true;
+		m_RequestingLS.reset ();
+		m_SendQueue.clear ();
+		m_RemoteLeaseSet.reset ();
+		m_RoutingSession.reset ();
+		m_PendingRoutingSessions.clear ();
+	}
+
+	bool DatagramSession::MatchesIdentity () const
+	{
+		return m_LocalIdent == m_LocalDestination->GetIdentHash ();
+	}
+
+	bool DatagramSession::CanSendLocked () const
+	{
+		return !m_Retired && !m_LocalDestination->IsIdling () && MatchesIdentity ();
 	}
 
 	bool DatagramSession::IsRatchets () const
@@ -1273,8 +1370,94 @@ namespace datagram
 	void DatagramSession::SetRemoteLeaseSet (std::shared_ptr<const i2p::data::LeaseSet> ls)
 	{
 		std::lock_guard<std::mutex> lock (m_Mutex);
+		if (!CanSendLocked () || ls == m_RemoteLeaseSet || !InstallLeaseSetLocked (std::move (ls))) return;
+		m_RequestingLS.reset ();
+		FlushSendQueueLocked (false);
+	}
+
+	bool DatagramSession::PinBlindedLeaseSet (std::shared_ptr<const i2p::data::LeaseSet> ls)
+	{
+		return AttachBlindedPeer (std::move (ls), false);
+	}
+
+	bool DatagramSession::BindBlindedPeer (const std::shared_ptr<const i2p::data::LeaseSet> & previous)
+	{
+		return AttachBlindedPeer (previous, true);
+	}
+
+	bool DatagramSession::AttachBlindedPeer (std::shared_ptr<const i2p::data::LeaseSet> record, bool configured)
+	{
+		const auto * ls2 = dynamic_cast<const i2p::data::LeaseSet2 *> (record.get ());
+		if (!ls2 || !ls2->HasEncryptedOuter () || !ls2->GetIdentity () || ls2->GetIdentHash () != m_RemoteIdent
+			|| ls2->GetStoreType () == i2p::data::NETDB_STORE_TYPE_META_LEASESET2)
+			return false;
+		std::unique_lock lock (m_Mutex);
+		if (!CanSendLocked ()) return false;
+		const auto current = m_RemoteLeaseSet;
+		if (current == record)
+			return configured || (!record->IsExpired () && m_LocalDestination->IsLeaseSetAuthorized (*record));
+		// A UDP tunnel presents its original binding on every send.
+		// Its session may already hold a newer publication. A one-shot
+		// SAM send must instead pin the exact record it resolved.
+		const bool keep = configured && i2p::client::NeedsBlindedRefresh (current.get (), m_RemoteIdent)
+			&& !record->IsFresherThan (*current) && m_LocalDestination->IsLeaseSetAuthorized (*current);
+		const auto & earlier = keep ? record : current;
+		const auto & later = keep ? current : record;
+		std::optional<i2p::data::BlindedRenewal> receipt;
+		const auto * prior = dynamic_cast<const i2p::data::LeaseSet2 *> (earlier.get ());
+		if (prior && prior->RequiresBlindingSecret ()
+			&& later->GetPublishedTimestamp () / 86400 > prior->GetPublishedTimestamp () / 86400 + 1)
+		{
+			// Only explicit reattachment can consult local credentials
+			// across a gap in signed days. Do not retain the secret or
+			// use it to initiate a network lookup here.
+			lock.unlock ();
+			{
+				SecureBytes secret;
+				const auto key = i2p::client::ResolvePeerBlinding (*prior, m_RemoteIdent, secret);
+				if (!key) return false;
+				receipt.emplace (*key, prior->GetPublishedTimestamp (), later->GetPublishedTimestamp ());
+			}
+			lock.lock ();
+			if (!CanSendLocked () || current != m_RemoteLeaseSet) return false;
+		}
+		const auto * renewal = receipt ? &*receipt : nullptr;
+		if (keep)
+			return (!current->IsExpired () || record->IsExpired ())
+				&& m_LocalDestination->IsLeaseSetAuthorized (*current)
+				&& i2p::client::PreservesBlindedPolicy (record.get (), current.get (), renewal);
+		if (record->IsExpired ())
+		{
+			// A new session needs a hint for RefreshPeerLeaseSet. Never
+			// demote a live record or send via the expired leases.
+			if (!configured || (current && (!current->IsExpired () || !record->IsFresherThan (*current)))
+				|| !i2p::client::PreservesBlindedPolicy (current.get (), record.get (), renewal)) return false;
+			m_RoutingSession.reset ();
+			m_PendingRoutingSessions.clear ();
+			m_RemoteLeaseSet = record;
+		}
+		else if (!InstallLeaseSetLocked (record, renewal))
+			return false;
+		m_RequestingLS.reset ();
+		return true;
+	}
+
+	bool DatagramSession::InstallLeaseSetLocked (std::shared_ptr<const i2p::data::LeaseSet> ls,
+		const i2p::data::BlindedRenewal * renewal)
+	{
+		if (!i2p::client::CanUsePeerLeaseSet (*m_LocalDestination, m_RemoteLeaseSet.get (), ls.get (), renewal)
+			|| ls->GetIdentHash () != m_RemoteIdent
+			|| ls->GetStoreType () == i2p::data::NETDB_STORE_TYPE_META_LEASESET2)
+			return false;
+		if (m_RemoteLeaseSet)
+		{
+			if (m_RemoteLeaseSet == ls) return true;
+			m_RoutingSession.reset ();
+			m_PendingRoutingSessions.clear ();
+		}
 		m_RemoteLeaseSet = std::move (ls);
 		m_LoggedIncompatibleLeaseSet = false;
+		return true;
 	}
 
 	std::shared_ptr<const i2p::data::LeaseSet> DatagramSession::GetRemoteLeaseSet () const
@@ -1286,11 +1469,9 @@ namespace datagram
 	void DatagramSession::DropSharedRoutingPath ()
 	{
 		std::lock_guard<std::mutex> lock (m_Mutex);
-		if (m_RoutingSession)
-		{
-			m_RoutingSession->SetSharedRoutingPath (nullptr);
+		if (CanSendLocked () && m_RoutingSession
+			&& m_RoutingSession->ClearSharedRoutingPath (m_RoutingSession->GetSharedRoutingPath ()))
 			m_NumPathDrops.fetch_add (1, std::memory_order_relaxed);
-		}
 	}
 
 	void DatagramSession::SetSendObserverForTesting (std::function<void (const I2NPMessage &)> observer)
@@ -1305,23 +1486,25 @@ namespace datagram
 		return m_SendQueue.size ();
 	}
 
-	void DatagramSession::SendMsg (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery)
+	bool DatagramSession::SendMsg (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery)
 	{
-		if (delivery.Expired ()) return;
+		if (!msg || delivery.Expired ()) return false;
 		// Read the observer under the lock, then invoke it outside so a test
 		// callback can inspect the message without re-entering the lock.
 		std::function<void (const I2NPMessage &)> observer;
 		{
 			std::lock_guard<std::mutex> lock (m_Mutex);
+			if (!CanSendLocked ()) return false;
 			observer = m_SendObserver;
 		}
 		if (observer)
 		{
-			if (msg) observer (*msg);
-			return;
+			observer (*msg);
+			return true;
 		}
 		std::lock_guard<std::mutex> lock (m_Mutex);
-		SendMsgLocked (std::move (msg), delivery);
+		if (!CanSendLocked ()) return false;
+		return SendMsgLocked (std::move (msg), delivery);
 	}
 
 	void DatagramSession::PruneExpiredLocked (DatagramDelivery::Clock::time_point now)
@@ -1329,109 +1512,96 @@ namespace datagram
 		std::erase_if (m_SendQueue, [now] (const QueuedMessage & item) { return item.delivery.Expired (now); });
 	}
 
-	void DatagramSession::SendMsgLocked (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery)
+	bool DatagramSession::SendMsgLocked (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery)
 	{
 		const auto admitted = DatagramDelivery::Clock::now ();
 		PruneExpiredLocked (admitted);
-		if (delivery.Expired (admitted) || m_SendQueue.size () >= DATAGRAM_SEND_QUEUE_MAX_SIZE) return;
+		if (delivery.Expired (admitted) || m_SendQueue.size () >= DATAGRAM_SEND_QUEUE_MAX_SIZE) return false;
 		// we used this session
 		const auto now = i2p::util::GetMillisecondsSinceEpoch ();
 		m_LastUse.store (now, std::memory_order_relaxed);
+		const bool ackOnly = !msg && m_SendQueue.empty ();
 		if (msg || m_SendQueue.empty ()) m_SendQueue.push_back ({ msg, delivery });
 		// flush queue right away if full
 		if (!msg || m_SendQueue.size () >= DATAGRAM_SEND_QUEUE_MAX_SIZE
 			|| now > m_LastFlush + DATAGRAM_MAX_FLUSH_INTERVAL)
 		{
-			FlushSendQueueLocked (true);
+			// A second cache read for an ACK must also be passive.
+			FlushSendQueueLocked (!ackOnly);
 			m_LastFlush = now;
 		}
+		return true;
 	}
 
 	DatagramSession::Info DatagramSession::GetSessionInfo () const
 	{
 		const auto activity = m_LastUse.load (std::memory_order_relaxed);
 		std::shared_ptr<i2p::garlic::GarlicRoutingSession> routingSession;
+		std::shared_ptr<const i2p::data::LeaseSet> leaseSet;
 		{
 			std::lock_guard<std::mutex> lock (m_Mutex);
+			if (!CanSendLocked ()) return DatagramSession::Info (nullptr, nullptr, activity);
 			routingSession = m_RoutingSession;
+			leaseSet = m_RemoteLeaseSet;
 		}
-		if (!routingSession) return DatagramSession::Info (nullptr, nullptr, activity);
+		if (!routingSession || !leaseSet || !m_LocalDestination->IsLeaseSetAuthorized (*leaseSet))
+			return DatagramSession::Info (nullptr, nullptr, activity);
 
 		auto routingPath = routingSession->GetSharedRoutingPath ();
-		if (!routingPath) return DatagramSession::Info (nullptr, nullptr, activity);
-		auto lease = routingPath->remoteLease;
-		auto tunnel = routingPath->outboundTunnel;
-		if (lease)
-		{
-			if (tunnel)
-				return DatagramSession::Info (lease->tunnelGateway, tunnel->GetEndpointIdentHash (), activity);
-			else
-				return DatagramSession::Info (lease->tunnelGateway, nullptr, activity);
-		}
-		else if (tunnel)
-			return DatagramSession::Info (nullptr, tunnel->GetEndpointIdentHash (), activity);
-		else
+		if (!routingPath || !routingPath->MatchesLeaseSet (*leaseSet))
 			return DatagramSession::Info (nullptr, nullptr, activity);
+		return DatagramSession::Info (routingPath->remoteLease->tunnelGateway,
+			routingPath->outboundTunnel->GetEndpointIdentHash (), activity);
 	}
 
 	void DatagramSession::Ack ()
 	{
 		std::lock_guard<std::mutex> lock (m_Mutex);
+		if (!CanSendLocked ()) return;
 		m_LastUse.store (i2p::util::GetMillisecondsSinceEpoch (), std::memory_order_relaxed);
-		auto path = GetSharedRoutingPath ();
-		if (path) path->updateTime = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
-		if (IsRatchetsLocked ())
-			SendMsgLocked (nullptr); // send empty message in case if we don't have some data to send
+		// Inbound traffic alone cannot authorize a clear lookup.
+		// A configured b33 peer may have lost its session while
+		// the application still holds the blinded record.
+		auto path = GetSharedRoutingPath (false);
+		if (!path) return;
+		m_RoutingSession->TouchSharedRoutingPath (path);
+		if (IsRatchetsLocked ()) SendMsgLocked (nullptr);
 	}
 
-	std::shared_ptr<i2p::garlic::GarlicRoutingPath> DatagramSession::GetSharedRoutingPath ()
+	std::shared_ptr<const i2p::garlic::GarlicRoutingPath> DatagramSession::GetSharedRoutingPath (
+		bool allowLookup, bool retry)
 	{
-		// Precondition: the caller holds m_Mutex (Ack(),
-		// FlushSendQueueLocked() and the recursive re-entry at the end of
-		// this function all do). The method mutates m_RemoteLeaseSet,
-		// m_RequestingLS, m_RoutingSession and m_PendingRoutingSessions, and
-		// it may rebuild the path once after a ratchet tag cleanup; holding
-		// the lock is what makes that re-entry safe. It also performs a netDb
-		// lookup and may start a LeaseSet request, so it must not be called
-		// while a tunnel or session lock is already held.
-		if (!m_RemoteLeaseSet || m_RemoteLeaseSet->IsExpired ())
+		if (!CanSendLocked ()) return nullptr;
+		// A replacement can revoke the current route before its deadline.
+		// Preserve the prior publication mode through a cache miss, and
+		// leave a pending refresh intact when the cache still holds it.
+		auto current = m_LocalDestination->FindLeaseSet (m_RemoteIdent,
+			i2p::client::NeedsBlindedRefresh (m_RemoteLeaseSet.get (), m_RemoteIdent), allowLookup);
+		if (current != m_RemoteLeaseSet && InstallLeaseSetLocked (std::move (current))) m_RequestingLS.reset ();
+		if (!m_RemoteLeaseSet || m_RemoteLeaseSet->IsExpired () || m_RemoteLeaseSet->IsEmpty ()
+			|| !m_LocalDestination->IsLeaseSetAuthorized (*m_RemoteLeaseSet))
 		{
-			m_RemoteLeaseSet = m_LocalDestination->FindLeaseSet (m_RemoteIdent);
-			if (!m_RemoteLeaseSet)
-			{
-				if (!m_RequestingLS)
-				{
-					m_RequestingLS = true;
-					m_LocalDestination->RequestDestination (m_RemoteIdent,
-						std::bind (
-							&DatagramSession::HandleLeaseSetUpdated, shared_from_this (), std::placeholders::_1));
-				}
-				return nullptr;
-			}
+			// A refused alias must retire even a live ratchet route. Retain
+			// the peer's signed binding for a blinded renewal only.
+			m_RoutingSession.reset ();
+			m_PendingRoutingSessions.clear ();
+			if (allowLookup) RequestLeaseSetLocked ();
+			return nullptr;
 		}
 
-		if (m_RemoteLeaseSet)
+		// LS2 needs a usable advertised encryptor. The LS1 flag only
+		// describes local inbound ElGamal support.
+		if (m_RemoteLeaseSet->GetStoreType () != i2p::data::NETDB_STORE_TYPE_LEASESET
+			&& m_RemoteLeaseSet->IsIncompatibleCrypto ())
 		{
-			// A standard LS2 that advertises no key type this destination can
-			// use has no encryptor (LeaseSet2::IsIncompatibleCrypto). The
-			// ElGamal/AES fallback in GetRoutingSession would then encrypt
-			// with a null encryptor and send an uninitialised block. LS1 is
-			// excluded because its incompatibility flag describes inbound
-			// ElGamal support, while outbound encryption still uses the
-			// advertised LS1 key.
-			if (m_RemoteLeaseSet->GetStoreType () != i2p::data::NETDB_STORE_TYPE_LEASESET
-				&& m_RemoteLeaseSet->IsIncompatibleCrypto ())
+			if (!m_LoggedIncompatibleLeaseSet)
 			{
-				if (!m_LoggedIncompatibleLeaseSet)
-				{
-					LogPrint (eLogError, "Datagram: Remote LeaseSet has no usable encryption key for ",
-						m_RemoteIdent.ToBase32 ());
-					m_LoggedIncompatibleLeaseSet = true;
-				}
-				return nullptr;
+				LogPrint (eLogError, "Datagram: Remote LeaseSet has no usable encryption key");
+				m_LoggedIncompatibleLeaseSet = true;
 			}
-			m_LoggedIncompatibleLeaseSet = false;
+			return nullptr;
 		}
+		m_LoggedIncompatibleLeaseSet = false;
 
 		if (!m_RoutingSession || m_RoutingSession->IsTerminated () || !m_RoutingSession->IsReadyToSend ()
 			|| (m_RoutingSession->GetLastActivityTimestamp ()
@@ -1447,6 +1617,7 @@ namespace datagram
 					auto s = it.lock ();
 					if (s)
 					{
+						if (s->IsTerminated ()) continue;
 						if (s->GetOwner () && s->IsReadyToSend ()) // found established session
 						{
 							m_RoutingSession = s;
@@ -1466,122 +1637,152 @@ namespace datagram
 				{
 					m_RoutingSession->SetAckRequestInterval (DATAGRAM_SESSION_ACK_REQUEST_INTERVAL);
 					if (!m_RoutingSession->GetOwner () || !m_RoutingSession->IsReadyToSend ())
-						m_PendingRoutingSessions.push_back (m_RoutingSession);
-				}
-			}
-		}
-
-		if (!m_RoutingSession) return nullptr;
-		auto path = m_RoutingSession->GetSharedRoutingPath ();
-		if (path && m_RoutingSession->IsRatchets () && m_RoutingSession->CleanupUnconfirmedTags ())
-		{
-			LogPrint (eLogDebug, "Datagram: path reset");
-			m_RoutingSession->SetSharedRoutingPath (nullptr);
-			m_RoutingSession = nullptr; // re-query garlic session, it gets restarted if inactive
-			return GetSharedRoutingPath ();
-		}
-
-		if (path)
-		{
-			if (path->outboundTunnel && !path->outboundTunnel->IsEstablished ())
-			{
-				// bad outbound tunnel, switch outbound tunnel
-				path->outboundTunnel
-					= m_LocalDestination->GetTunnelPool ()->GetNextOutboundTunnel (path->outboundTunnel);
-				if (!path->outboundTunnel) m_RoutingSession->SetSharedRoutingPath (nullptr);
-			}
-
-			if (path->remoteLease && path->remoteLease->ExpiresWithin (DATAGRAM_SESSION_LEASE_HANDOVER_WINDOW))
-			{
-				// bad lease, switch to next one
-				if (m_RemoteLeaseSet)
-				{
-					auto ls = m_RemoteLeaseSet->GetNonExpiredLeasesExcluding (
-						[&] (const i2p::data::Lease & l) -> bool { return l.tunnelID == path->remoteLease->tunnelID; });
-					auto sz = ls.size ();
-					if (sz)
 					{
-						int idx = -1;
-						if (m_LocalDestination) idx = m_LocalDestination->GetRng () () % sz;
-						if (idx < 0) idx = i2p::crypto::RandomBelow (static_cast<uint32_t> (sz));
-						path->remoteLease = ls[idx];
+						if (m_PendingRoutingSessions.size () == DATAGRAM_SEND_QUEUE_MAX_SIZE)
+							m_PendingRoutingSessions.erase (m_PendingRoutingSessions.begin ());
+						m_PendingRoutingSessions.push_back (m_RoutingSession);
 					}
-					else
-						m_RoutingSession->SetSharedRoutingPath (nullptr);
-				}
-				else
-				{
-					// no remote lease set?
-					LogPrint (
-						eLogWarning, "DatagramSession: no cached remote lease set for ", m_RemoteIdent.ToBase32 ());
-					m_RoutingSession->SetSharedRoutingPath (nullptr);
 				}
 			}
 		}
-		else
+
+		if (!m_RoutingSession || m_RoutingSession->IsTerminated ()
+			|| m_RoutingSession->GetOwner () != m_LocalDestination.get ()) return nullptr;
+		auto shared = m_RoutingSession->GetSharedRoutingPath ();
+		if (shared && m_RoutingSession->IsRatchets () && m_RoutingSession->CleanupUnconfirmedTags ())
 		{
-			// no current path, make one
-			path = std::make_shared<i2p::garlic::GarlicRoutingPath> ();
-
-			if (m_RemoteLeaseSet)
-			{
-				// pick random next good lease
-				auto ls = m_RemoteLeaseSet->GetNonExpiredLeases ();
-				auto sz = ls.size ();
-				if (sz)
-				{
-					int idx = -1;
-					if (m_LocalDestination) idx = m_LocalDestination->GetRng () () % sz;
-					if (idx < 0) idx = i2p::crypto::RandomBelow (static_cast<uint32_t> (sz));
-					path->remoteLease = ls[idx];
-				}
-				else
-					return nullptr;
-
-				auto leaseRouter = i2p::data::netdb.FindRouter (path->remoteLease->tunnelGateway);
-				path->outboundTunnel = m_LocalDestination->GetTunnelPool ()->GetNextOutboundTunnel (nullptr,
-					leaseRouter ? leaseRouter->GetCompatibleTransports (false)
-								: (i2p::data::RouterInfo::CompatibleTransports)i2p::data::RouterInfo::eAllTransports);
-				if (!path->outboundTunnel) return nullptr;
-			}
-			else
-			{
-				// no remote lease set currently, bail
-				LogPrint (eLogWarning, "DatagramSession: no remote lease set found for ", m_RemoteIdent.ToBase32 ());
-				return nullptr;
-			}
-			m_RoutingSession->SetSharedRoutingPath (path);
+			m_RoutingSession->ClearSharedRoutingPath (shared);
+			m_RoutingSession.reset ();
+			return retry ? GetSharedRoutingPath (allowLookup, false) : nullptr;
 		}
+
+		// A path shared with Streaming still belongs to the exact
+		// signed record that selected it. Never update a shared lease
+		// or tunnel in place, even when only changing the handover.
+		if (shared)
+		{
+			if (!shared->MatchesLeaseSet (*m_RemoteLeaseSet))
+				m_RoutingSession->ClearSharedRoutingPath (shared);
+			else if (!shared->remoteLease->ExpiresWithin (DATAGRAM_SESSION_LEASE_HANDOVER_WINDOW))
+				return shared;
+		}
+
+		auto leases = m_RemoteLeaseSet->GetNonExpiredLeases (false);
+		if (leases.empty ()) leases = m_RemoteLeaseSet->GetNonExpiredLeases (true);
+		if (leases.empty ())
+		{
+			if (allowLookup) RequestLeaseSetLocked ();
+			return nullptr;
+		}
+		auto pool = m_LocalDestination->GetTunnelPool ();
+		if (!pool) return nullptr;
+		auto path = std::make_shared<i2p::garlic::GarlicRoutingPath> ();
+		path->remoteLease = leases[i2p::crypto::RandomBelow (static_cast<uint32_t> (leases.size ()))];
+		path->leaseSetExpiry = m_RemoteLeaseSet->GetExpirationTime ();
+		const auto router = i2p::data::netdb.FindRouter (path->remoteLease->tunnelGateway);
+		path->outboundTunnel = pool->GetNextOutboundTunnel (nullptr,
+			router ? router->GetCompatibleTransports (false)
+				   : static_cast<i2p::data::RouterInfo::CompatibleTransports> (i2p::data::RouterInfo::eAllTransports));
+		if (!path->outboundTunnel || !path->outboundTunnel->IsEstablished ()) return nullptr;
+		if (auto cached = m_RoutingSession->SetSharedRoutingPath (path)) return cached;
+		// The final LS1 clock margin applies to a single dispatch.
+		// It does not extend the lifetime of a shared route.
 		return path;
 	}
 
-	void DatagramSession::HandleLeaseSetUpdated (std::shared_ptr<i2p::data::LeaseSet> ls)
+	void DatagramSession::RequestLeaseSetLocked (std::optional<DatagramDelivery> refresh)
 	{
-		std::lock_guard<std::mutex> lock (m_Mutex);
-		m_RequestingLS = false;
-		if (ls)
+		auto & service = m_LocalDestination->GetService ();
+		if (!CanSendLocked () || service.stopped () || (refresh && refresh->Expired ())) return;
+		if (m_RequestingLS)
 		{
-			// only update lease set if found and newer than previous lease set
-			uint64_t oldExpire = 0;
-			if (m_RemoteLeaseSet) oldExpire = m_RemoteLeaseSet->GetExpirationTime ();
-			if (ls && ls->GetExpirationTime () > oldExpire)
-			{
-				m_RemoteLeaseSet = ls;
-				m_LoggedIncompatibleLeaseSet = false;
-			}
+			// A newer probe supersedes an older probe. Keep an
+			// independent refresh when coalescing a scoped request.
+			auto & current = m_RequestingLS->explicitRefresh;
+			if (refresh && (!current || !current->IsDefault ())) current = std::move (refresh);
+			return;
 		}
-		FlushSendQueueLocked (false); // process deferred flush
+		try
+		{
+			// RequestDestination may complete synchronously at shutdown.
+			// The executor must own initiation before it can call back.
+			auto wait = std::make_shared<LeaseWait> ();
+			wait->explicitRefresh = std::move (refresh);
+			boost::asio::post (service, [weak = weak_from_this (), wait]
+				{
+					if (auto self = weak.lock ()) self->StartLookup (wait);
+				});
+			m_RequestingLS = std::move (wait);
+		}
+		catch (...)
+		{
+			LogPrint (eLogWarning, "Datagram: Failed to schedule LeaseSet refresh");
+		}
+	}
+
+	void DatagramSession::StartLookup (const std::shared_ptr<LeaseWait> & wait)
+	{
+		std::shared_ptr<const i2p::data::LeaseSet> previous;
+		{
+			std::lock_guard lock (m_Mutex);
+			if (wait != m_RequestingLS) return;
+			const auto now = DatagramDelivery::Clock::now ();
+			PruneExpiredLocked (now);
+			const auto & refresh = wait->explicitRefresh;
+			if (!CanSendLocked () || (m_SendQueue.empty () && (!refresh || refresh->Expired (now))))
+			{
+				m_RequestingLS.reset ();
+				m_SendQueue.clear ();
+				return;
+			}
+			previous = m_RemoteLeaseSet;
+		}
+		auto complete = [weak = weak_from_this (), wait] (std::shared_ptr<i2p::data::LeaseSet> ls,
+			const i2p::data::BlindedRenewal * renewal)
+		{
+			if (auto self = weak.lock ()) self->HandleLeaseSetUpdated (wait, std::move (ls), renewal);
+		};
+		try
+		{
+			if (i2p::client::RefreshPeerLeaseSet (*m_LocalDestination, m_RemoteIdent, previous, complete)) return;
+		}
+		catch (...)
+		{
+			LogPrint (eLogWarning, "Datagram: Failed to request LeaseSet refresh");
+		}
+		complete (nullptr, nullptr);
+	}
+
+	void DatagramSession::HandleLeaseSetUpdated (const std::shared_ptr<LeaseWait> & wait,
+		std::shared_ptr<i2p::data::LeaseSet> ls, const i2p::data::BlindedRenewal * renewal)
+	{
+		std::lock_guard lock (m_Mutex);
+		if (m_RequestingLS != wait) return;
+		m_RequestingLS.reset ();
+		// Expiration or revocation can race the reply even after the
+		// lookup started. Only a remaining sender or an independent
+		// refresh may change this session's routing authority.
+		const auto now = DatagramDelivery::Clock::now ();
+		PruneExpiredLocked (now);
+		if (!CanSendLocked ())
+		{
+			m_SendQueue.clear ();
+			return;
+		}
+		if (m_SendQueue.empty () && (!wait->explicitRefresh || wait->explicitRefresh->Expired (now))) return;
+		InstallLeaseSetLocked (std::move (ls), renewal);
+		FlushSendQueueLocked (false);
 	}
 
 	void DatagramSession::RequestUpdatedLeaseSet ()
 	{
-		std::lock_guard<std::mutex> lock (m_Mutex);
-		if (!m_RequestingLS)
-		{
-			m_RequestingLS = true;
-			m_LocalDestination->RequestDestination (m_RemoteIdent,
-				std::bind (&DatagramSession::HandleLeaseSetUpdated, shared_from_this (), std::placeholders::_1));
-		}
+		RequestUpdatedLeaseSet ({ });
+	}
+
+	void DatagramSession::RequestUpdatedLeaseSet (const DatagramDelivery & delivery)
+	{
+		std::lock_guard lock (m_Mutex);
+		RequestLeaseSetLocked (delivery);
 	}
 
 	void DatagramSession::FlushSendQueue (bool waitForLeaseSet)
@@ -1602,11 +1803,25 @@ namespace datagram
 		// with m_Mutex held.
 		PruneExpiredLocked (DatagramDelivery::Clock::now ());
 		if (m_SendQueue.empty ()) return;
-		auto routingPath = GetSharedRoutingPath ();
+		auto routingPath = GetSharedRoutingPath (waitForLeaseSet);
 		if (!routingPath && waitForLeaseSet && m_RequestingLS) return; // defer to HandleLeaseSetUpdated
 		// if we don't have a routing path we will drop all queued messages
 		if (routingPath && routingPath->outboundTunnel && routingPath->remoteLease)
 		{
+			// Wrapping can cross a delivery deadline, LeaseSet expiry or
+			// identity change. A prepared message is never rewrapped or
+			// retried under a successor identity.
+			const auto canDispatch = [&]
+			{
+				if (!CanSendLocked () || !m_RemoteLeaseSet || !m_RoutingSession || m_RoutingSession->IsTerminated ()
+					|| !m_LocalDestination->IsLeaseSetAuthorized (*m_RemoteLeaseSet)
+					|| m_RoutingSession->GetOwner () != m_LocalDestination.get ()) return false;
+				if (routingPath->updateTime)
+					return m_RoutingSession->GetSharedRoutingPath () == routingPath
+						&& routingPath->MatchesLeaseSet (*m_RemoteLeaseSet);
+				return routingPath->outboundTunnel->IsEstablished ()
+					&& m_RemoteLeaseSet->ContainsLease (*routingPath->remoteLease);
+			};
 			// A later wrap or tunnel handoff may throw. Detach the
 			// batch first so accepted messages can never be replayed.
 			auto outgoing = std::exchange (m_SendQueue, { });
@@ -1618,7 +1833,7 @@ namespace datagram
 				batch.reserve (outgoing.size ());
 				for (const auto & item : outgoing) batch.push_back (item.message);
 				auto msgs = m_RoutingSession->WrapMultipleMessages (batch);
-				if (!msgs.empty ())
+				if (!msgs.empty () && canDispatch ())
 					routingPath->outboundTunnel->SendTunnelDataMsgsTo (
 						routingPath->remoteLease->tunnelGateway, routingPath->remoteLease->tunnelID, msgs);
 			}
@@ -1635,11 +1850,11 @@ namespace datagram
 						routingPath->remoteLease->tunnelGateway, routingPath->remoteLease->tunnelID, m });
 					if (!defaults)
 					{
-						if (!delivery.Expired ()) routingPath->outboundTunnel->SendTunnelDataMsgs (send);
+						if (!delivery.Expired () && canDispatch ()) routingPath->outboundTunnel->SendTunnelDataMsgs (send);
 						send.clear ();
 					}
 				}
-				if (!send.empty ()) routingPath->outboundTunnel->SendTunnelDataMsgs (send);
+				if (!send.empty () && canDispatch ()) routingPath->outboundTunnel->SendTunnelDataMsgs (send);
 			}
 			outgoing.clear ();
 			m_SendQueue.swap (outgoing);

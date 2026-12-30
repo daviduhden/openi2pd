@@ -34,6 +34,7 @@
 #include "I2NPProtocol.h"
 #include "Gzip.h"
 #include "Modern.h"
+#include "SecureBytes.h"
 #include "NetDb.hpp"
 #include "FS.h"
 #include "util.h"
@@ -75,31 +76,28 @@ struct RouterContext::Persistence
 	class PendingFixedWrite
 	{
 	public:
-		~PendingFixedWrite ()
+		bool Write (i2p::data::RouterPersistentFile file, std::span<const uint8_t> bytes)
 		{
-			if (!m_Bytes.empty ()) OPENSSL_cleanse (m_Bytes.data (), m_Bytes.size ());
-		}
-
-		bool Store (i2p::data::RouterPersistentFile file, std::span<const uint8_t> bytes)
-		{
-			std::lock_guard<std::mutex> lock (m_Mutex);
+			if (bytes.empty ()) return false;
+			std::lock_guard lock (m_Mutex);
+			// A different file cannot displace the only retained record.
+			// For the same file retire stale bytes before submitting a
+			// replacement, even if the writer throws after publication.
+			if (!m_Bytes.empty () && m_File != file) return false;
+			m_Bytes.clear ();
+			if (i2p::data::WriteRouterPersistentFile (file, bytes)) return true;
+			// Publish the slot only after the private copy succeeds.
+			m_Bytes.assign (bytes.data (), bytes.size ());
 			m_File = file;
-			m_Bytes.assign (bytes.begin (), bytes.end ());
-			m_Pending.store (true, std::memory_order_release);
-			return true;
+			// Allow one immediate retry after an explicit refusal.
+			return FlushLocked ();
 		}
 
 		/* Retry the retained write once. True when nothing is pending. */
 		bool Flush ()
 		{
-			if (!m_Pending.load (std::memory_order_acquire)) return true;
-			std::lock_guard<std::mutex> lock (m_Mutex);
-			if (!m_Pending.load (std::memory_order_relaxed)) return true;
-			if (!i2p::data::WriteRouterPersistentFile (m_File, m_Bytes)) return false;
-			if (!m_Bytes.empty ()) OPENSSL_cleanse (m_Bytes.data (), m_Bytes.size ());
-			m_Bytes.clear ();
-			m_Pending.store (false, std::memory_order_release);
-			return true;
+			std::lock_guard lock (m_Mutex);
+			return FlushLocked ();
 		}
 
 		/*
@@ -109,17 +107,22 @@ struct RouterContext::Persistence
 		 */
 		void Discard ()
 		{
-			std::lock_guard<std::mutex> lock (m_Mutex);
-			if (!m_Bytes.empty ()) OPENSSL_cleanse (m_Bytes.data (), m_Bytes.size ());
+			std::lock_guard lock (m_Mutex);
 			m_Bytes.clear ();
-			m_Pending.store (false, std::memory_order_release);
 		}
 
 	private:
+		bool FlushLocked ()
+		{
+			if (m_Bytes.empty ()) return true;
+			if (!i2p::data::WriteRouterPersistentFile (m_File, m_Bytes.view ())) return false;
+			m_Bytes.clear ();
+			return true;
+		}
+
 		std::mutex m_Mutex;
-		std::atomic<bool> m_Pending { false };
 		i2p::data::RouterPersistentFile m_File = i2p::data::RouterPersistentFile::RouterKeys;
-		std::vector<uint8_t> m_Bytes;
+		i2p::SecureBytes m_Bytes;
 	};
 
 	PendingFixedWrite fixed;
@@ -151,21 +154,6 @@ struct RouterContext::Persistence
 			if (latest == candidate) latest.reset ();
 		}
 	}
-
-	/*
-	 * Write one fixed router file through the installed persistence
-	 * authority. A failure is retained for one later retry; it never
-	 * becomes a local write in the network process.
-	 */
-	bool WriteRetainedFixedFile (i2p::data::RouterPersistentFile file, std::span<const uint8_t> bytes)
-	{
-		if (i2p::data::WriteRouterPersistentFile (file, bytes)) return true;
-		fixed.Store (file, bytes);
-		// The isolated writer may simply have been restarting with a bumped
-		// generation, so one immediate retry is meaningful. A second failure
-		// is left to the next save tick instead of spinning here.
-		return fixed.Flush ();
-	}
 };
 RouterContext context;
 
@@ -185,6 +173,11 @@ namespace
 	// makes the same distinction between HandleGarlicMessageJob and
 	// InboundMessageDistributor.
 	thread_local bool g_IncomingGarlicFromTunnel = false;
+	// A garlic received directly from an authenticated transport may
+	// carry netDb messages whose replies must stay bound to that outer
+	// peer. Tunnel-delivered garlic leaves both values empty.
+	thread_local std::weak_ptr<i2p::transport::TransportSession> g_IncomingGarlicTransport;
+	thread_local std::shared_ptr<const i2p::data::IdentityEx> g_IncomingGarlicPeer;
 }
 
 RouterContext::RouterContext ()
@@ -215,6 +208,10 @@ RouterContext::~RouterContext ()
 	Stop ();
 	// Destruction cannot assume a storage backend is still installed.
 	JoinPersistence ();
+	// The provider owns its imported keys. The router also retains
+	// the original serialized records across stop and restart.
+	if (m_NTCP2Keys) OPENSSL_cleanse (m_NTCP2Keys.get (), sizeof (NTCP2PrivateKeys));
+	if (m_SSU2Keys) OPENSSL_cleanse (m_SSU2Keys.get (), sizeof (SSU2PrivateKeys));
 }
 
 void RouterContext::JoinPersistence () noexcept
@@ -675,7 +672,11 @@ void RouterContext::UpdateCaps (uint8_t caps)
 void RouterContext::NewNTCP2Keys ()
 {
 	std::lock_guard<std::mutex> l (m_StaticKeysMutex);
-	if (m_NTCP2Keys) return; // idempotent; never reset loaded keys
+	if (m_NTCP2Keys)
+	{
+		if (!m_NTCP2StaticKeys) throw std::runtime_error ("Router: missing NTCP2 static key");
+		return;
+	}
 	auto staticKeys = std::make_unique<i2p::crypto::X25519Keys> ();
 	if (!staticKeys->GenerateKeys ()) throw std::runtime_error ("Router: NTCP2 static key generation failed");
 	auto keys = std::make_unique<NTCP2PrivateKeys> ();
@@ -689,7 +690,7 @@ void RouterContext::NewNTCP2Keys ()
 	memcpy (keys->staticPublicKey, staticKeys->GetPublicKey (), 32);
 	i2p::crypto::FillRandomBytes (std::span { keys->iv, 16 });
 	// save
-	if (!m_Persistence->WriteRetainedFixedFile (i2p::data::RouterPersistentFile::NTCP2Keys,
+	if (!m_Persistence->fixed.Write (i2p::data::RouterPersistentFile::NTCP2Keys,
 			std::span<const uint8_t> (reinterpret_cast<const uint8_t *> (keys.get ()), sizeof (NTCP2PrivateKeys))))
 		throw std::runtime_error ("Router: NTCP2 key persistence failed");
 	m_NTCP2StaticKeys = std::move (staticKeys);
@@ -699,7 +700,11 @@ void RouterContext::NewNTCP2Keys ()
 void RouterContext::NewSSU2Keys ()
 {
 	std::lock_guard<std::mutex> l (m_StaticKeysMutex);
-	if (m_SSU2Keys) return; // idempotent; never reset loaded keys
+	if (m_SSU2Keys)
+	{
+		if (!m_SSU2StaticKeys) throw std::runtime_error ("Router: missing SSU2 static key");
+		return;
+	}
 	auto staticKeys = std::make_unique<i2p::crypto::X25519Keys> ();
 	if (!staticKeys->GenerateKeys ()) throw std::runtime_error ("Router: SSU2 static key generation failed");
 	auto keys = std::make_unique<SSU2PrivateKeys> ();
@@ -713,7 +718,7 @@ void RouterContext::NewSSU2Keys ()
 	memcpy (keys->staticPublicKey, staticKeys->GetPublicKey (), 32);
 	i2p::crypto::FillRandomBytes (std::span { keys->intro, 32 });
 	// save
-	if (!m_Persistence->WriteRetainedFixedFile (i2p::data::RouterPersistentFile::SSU2Keys,
+	if (!m_Persistence->fixed.Write (i2p::data::RouterPersistentFile::SSU2Keys,
 			std::span<const uint8_t> (reinterpret_cast<const uint8_t *> (keys.get ()), sizeof (SSU2PrivateKeys))))
 		throw std::runtime_error ("Router: SSU2 key persistence failed");
 	m_SSU2StaticKeys = std::move (staticKeys);
@@ -1925,10 +1930,9 @@ bool RouterContext::Load ()
 	// installing a stored pair or advertising it to peers.
 	auto validatePair = [] (const uint8_t * secret, const uint8_t * published)
 	{
-		i2p::crypto::X25519Keys pair;
-		pair.SetPrivateKey (secret, true);
-		if (!pair.HasPrivateKey () || !published || std::memcmp (pair.GetPublicKey (), published, 32))
-			throw std::runtime_error ("Router: invalid stored encryption key");
+		i2p::crypto::X25519Keys pair (secret, published);
+		if (!published || !pair.HasPrivateKey ()) throw std::runtime_error ("Router: invalid stored encryption key");
+		return pair;
 	};
 	using Slot = i2p::data::RouterPersistentFile;
 	const auto reader = i2p::data::GetRouterPersistenceReader ();
@@ -1952,7 +1956,8 @@ bool RouterContext::Load ()
 			return std::filesystem::symlink_status (path).type () != std::filesystem::file_type::not_found;
 		return i2p::fs::ReadRouterKeyFile (path, output);
 	};
-	auto loadTransport = [&]<typename Record> (Slot file, std::unique_ptr<Record> & installed)
+	auto loadTransport = [&]<typename Record> (
+		Slot file, std::unique_ptr<Record> & installed, std::unique_ptr<const i2p::crypto::X25519Keys> & agreement)
 	{
 		auto record = std::make_unique<Record> ();
 		auto wipe = i2p::modern::ScopeExit (
@@ -1961,20 +1966,27 @@ bool RouterContext::Load ()
 				if (record) OPENSSL_cleanse (record.get (), sizeof (Record));
 			});
 		const auto size = load (file, { reinterpret_cast<uint8_t *> (record.get ()), sizeof (Record) });
+		std::unique_ptr<const i2p::crypto::X25519Keys> verified;
 		if (size)
 		{
 			if (size != sizeof (Record)) throw std::runtime_error ("Router: invalid transport key length");
-			validatePair (record->staticPrivateKey, record->staticPublicKey);
+			verified = std::make_unique<const i2p::crypto::X25519Keys> (
+				validatePair (record->staticPrivateKey, record->staticPublicKey));
 		}
 		std::lock_guard lock (m_StaticKeysMutex);
-		// Lazy transport consumers may still hold the original pair.
+		// Handshakes can still hold references to the original pair.
 		if (installed)
 		{
-			if (!size || CRYPTO_memcmp (installed.get (), record.get (), sizeof (Record)))
+			if (!agreement || !size || CRYPTO_memcmp (installed.get (), record.get (), sizeof (Record)))
 				throw std::runtime_error ("Router: transport keys changed across restart");
 		}
 		else if (size)
+		{
+			// Keep the verified import. A second import during the
+			// first handshake could fail after publication.
+			agreement = std::move (verified);
 			installed = std::move (record);
+		}
 	};
 	if (!m_RouterSigner)
 	{
@@ -2018,8 +2030,8 @@ bool RouterContext::Load ()
 			validatePair (m_Keys.GetPrivateKey (), m_Keys.GetPublic ()->GetEncryptionPublicKey ());
 	}
 	if (!m_Keys.GetPublic ()) throw std::runtime_error ("Router: missing public identity");
-	loadTransport (Slot::NTCP2Keys, m_NTCP2Keys);
-	loadTransport (Slot::SSU2Keys, m_SSU2Keys);
+	loadTransport (Slot::NTCP2Keys, m_NTCP2Keys, m_NTCP2StaticKeys);
+	loadTransport (Slot::SSU2Keys, m_SSU2Keys, m_SSU2StaticKeys);
 	std::shared_ptr<const i2p::data::IdentityEx> oldIdentity;
 	if (m_Keys.GetPublic ()->GetSigningKeyType () == i2p::data::SIGNING_KEY_TYPE_DSA_SHA1
 		|| m_Keys.GetPublic ()->GetCryptoKeyType () == i2p::data::CRYPTO_KEY_TYPE_ELGAMAL)
@@ -2128,7 +2140,7 @@ void RouterContext::SaveKeys ()
 		throw std::runtime_error ("Router: invalid local key export");
 	}
 	auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (buffer.data (), buffer.size ()); });
-	const bool saved = m_Persistence->WriteRetainedFixedFile (i2p::data::RouterPersistentFile::RouterKeys, buffer);
+	const bool saved = m_Persistence->fixed.Write (i2p::data::RouterPersistentFile::RouterKeys, buffer);
 	if (!saved) throw std::runtime_error ("Router: identity key persistence failed");
 }
 
@@ -2152,6 +2164,11 @@ void RouterContext::HandleI2NPMessage (const uint8_t * buf, size_t len)
 		// The enclosing garlic's tunnel pointer is not visible here; the
 		// decrypt entry point recorded it for the duration of this call.
 		msg->fromTunnel = g_IncomingGarlicFromTunnel;
+		if (!msg->fromTunnel)
+		{
+			msg->immediateTransport = g_IncomingGarlicTransport;
+			msg->directPeer = g_IncomingGarlicPeer;
+		}
 	}
 	else
 	{
@@ -2172,13 +2189,12 @@ bool RouterContext::HandleCloveI2NPMessage (I2NPMessageType typeID, const uint8_
 		// TunnelTest payloads carry msgID and timestamp; a garlic clove can
 		// be shorter than the fixed offsets and the generic clove header does
 		// not guarantee the payload length.
-		if (len < TUNNEL_TEST_SIZE) return false;
+		if (!payload || len != TUNNEL_TEST_SIZE) return false;
 		// try tunnel test
 		auto pool = GetTunnelPool ();
-		if (pool
+		return pool
 			&& pool->ProcessTunnelTest (
-				bufbe32toh (payload + TUNNEL_TEST_MSGID_OFFSET), bufbe64toh (payload + TUNNEL_TEST_TIMESTAMP_OFFSET)))
-			return true;
+				bufbe32toh (payload + TUNNEL_TEST_MSGID_OFFSET), bufbe64toh (payload + TUNNEL_TEST_TIMESTAMP_OFFSET));
 	}
 	auto msg = CreateI2NPMessage (typeID, payload, len, msgID);
 	if (!msg)
@@ -2191,6 +2207,11 @@ bool RouterContext::HandleCloveI2NPMessage (I2NPMessageType typeID, const uint8_
 	}
 	msg->fromClove = true;
 	msg->fromTunnel = g_IncomingGarlicFromTunnel;
+	if (!msg->fromTunnel)
+	{
+		msg->immediateTransport = g_IncomingGarlicTransport;
+		msg->directPeer = g_IncomingGarlicPeer;
+	}
 	i2p::HandleI2NPMessage (msg);
 	return true;
 }
@@ -2226,8 +2247,26 @@ void RouterContext::PostGarlicMessage (std::shared_ptr<I2NPMessage> msg)
 	// direct message. A garlic clove can itself contain a garlic message,
 	// so the marker has to survive that nesting as well.
 	const bool previousOrigin = g_IncomingGarlicFromTunnel;
+	const auto previousTransport = g_IncomingGarlicTransport;
+	const auto previousPeer = g_IncomingGarlicPeer;
 	g_IncomingGarlicFromTunnel = msg->from != nullptr || msg->fromTunnel;
-	auto restoreOrigin = i2p::modern::ScopeExit ([previousOrigin] { g_IncomingGarlicFromTunnel = previousOrigin; });
+	if (g_IncomingGarlicFromTunnel)
+	{
+		g_IncomingGarlicTransport.reset ();
+		g_IncomingGarlicPeer.reset ();
+	}
+	else if (msg->directPeer)
+	{
+		g_IncomingGarlicTransport = msg->immediateTransport;
+		g_IncomingGarlicPeer = msg->directPeer;
+	}
+	auto restoreOrigin = i2p::modern::ScopeExit (
+		[&]
+		{
+			g_IncomingGarlicFromTunnel = previousOrigin;
+			g_IncomingGarlicTransport = previousTransport;
+			g_IncomingGarlicPeer = previousPeer;
+		});
 	if (!HandleECIESx25519TagMessage (buf, len)) // try tag first
 	{
 		// then Noise_N one-time decryption
@@ -2279,22 +2318,23 @@ void RouterContext::PostDeliveryStatusMessage (std::shared_ptr<I2NPMessage> msg)
 		i2p::garlic::GarlicDestination::ProcessDeliveryStatusMessage (msg);
 }
 
-void RouterContext::SubmitECIESx25519Key (const uint8_t * key, uint64_t tag)
+std::shared_ptr<const void> RouterContext::ReplyKeyGeneration () const
 {
-	auto service = m_Service.Load (std::memory_order_acquire);
-	if (service)
-	{
-		struct
-		{
-			uint8_t k[32];
-			uint64_t t;
-		} data;
-		memcpy (data.k, key, 32);
-		data.t = tag;
-		boost::asio::post (service->GetService (), [this, data] (void) { AddECIESx25519Key (data.k, data.t); });
-	}
-	else
-		LogPrint (eLogError, "Router: service is NULL");
+	// Stop withdraws this token before draining the service or clearing
+	// tags. Never take the lifecycle mutex while publishing a reply key.
+	return m_Service.Load (std::memory_order_acquire);
+}
+
+bool RouterContext::SubmitECIESx25519Key (const uint8_t * key, uint64_t tag)
+{
+	auto run = ReplyKeyGeneration ();
+	return run && AddECIESx25519Key (key, tag, run);
+}
+
+bool RouterContext::SubmitSessionKey (const uint8_t * key, const uint8_t * tag)
+{
+	auto run = ReplyKeyGeneration ();
+	return run && AddSessionKey (key, tag, run);
 }
 
 uint32_t RouterContext::GetUptime () const
@@ -2319,18 +2359,20 @@ bool RouterContext::DecryptECIESTunnelBuildRecord (
 {
 	// The caller owns this scratch state; never share it between
 	// concurrent build records arriving on different transport threads.
+	if (!encrypted || !data || !m_TunnelDecryptor) return false;
 	noiseState = m_InitialNoiseState;
 	noiseState.MixHash (encrypted, 32); // h = SHA256(h || sepk)
-	uint8_t sharedSecret[32];
+	uint8_t sharedSecret[32] {};
+	const i2p::ScopedByteCleanse secret (sharedSecret);
 	if (!m_TunnelDecryptor->Decrypt (encrypted, sharedSecret))
 	{
 		LogPrint (eLogWarning, "Router: Incorrect ephemeral public key");
 		return false;
 	}
 	if (!noiseState.MixKey (sharedSecret)) return false;
+	secret.Clear ();
 	encrypted += 32;
-	uint8_t nonce[12];
-	memset (nonce, 0, 12);
+	uint8_t nonce[12] {};
 	if (!i2p::crypto::AEADChaCha20Poly1305 (encrypted, clearTextSize, noiseState.m_H, 32, noiseState.m_CK + 32, nonce,
 			data, clearTextSize, false)) // decrypt
 	{
@@ -2347,31 +2389,15 @@ bool RouterContext::DecryptTunnelShortRequestRecord (
 	return DecryptECIESTunnelBuildRecord (encrypted, data, SHORT_REQUEST_RECORD_CLEAR_TEXT_SIZE, noiseState);
 }
 
-i2p::crypto::X25519Keys & RouterContext::GetNTCP2StaticKeys ()
+const i2p::crypto::X25519Keys & RouterContext::GetNTCP2StaticKeys ()
 {
-	std::call_once (m_NTCP2KeysOnce,
-		[this] ()
-		{
-			NewNTCP2Keys (); // idempotent, locks m_StaticKeysMutex
-			std::lock_guard<std::mutex> l (m_StaticKeysMutex);
-			if (!m_NTCP2StaticKeys)
-				m_NTCP2StaticKeys = std::make_unique<i2p::crypto::X25519Keys> (
-					m_NTCP2Keys->staticPrivateKey, m_NTCP2Keys->staticPublicKey);
-		});
+	std::call_once (m_NTCP2KeysOnce, &RouterContext::NewNTCP2Keys, this);
 	return *m_NTCP2StaticKeys;
 }
 
-i2p::crypto::X25519Keys & RouterContext::GetSSU2StaticKeys ()
+const i2p::crypto::X25519Keys & RouterContext::GetSSU2StaticKeys ()
 {
-	std::call_once (m_SSU2KeysOnce,
-		[this] ()
-		{
-			NewSSU2Keys (); // idempotent, locks m_StaticKeysMutex
-			std::lock_guard<std::mutex> l (m_StaticKeysMutex);
-			if (!m_SSU2StaticKeys)
-				m_SSU2StaticKeys = std::make_unique<i2p::crypto::X25519Keys> (
-					m_SSU2Keys->staticPrivateKey, m_SSU2Keys->staticPublicKey);
-		});
+	std::call_once (m_SSU2KeysOnce, &RouterContext::NewSSU2Keys, this);
 	return *m_SSU2StaticKeys;
 }
 

@@ -5,18 +5,19 @@
  * openi2pd: Log.
  *
  * Implements the asynchronous logger: level filtering, timestamp and
- * level formatting, ANSI colouring, and output to stdout, a file/stream
- * or syslog on a dedicated worker thread. A bounded, sanitised
+ * level formatting, ANSI coloring, and output to stdout, a file/stream
+ * or syslog on a dedicated worker thread. A bounded, sanitized
  * recent-record ring serves read-only TUI queries, and start/stop
  * drains, flushes and joins the writer.
  *
  */
 
-#include <cctype>
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <filesystem>
 #include <limits>
+#include <list>
 #include <sstream>
 #include <time.h>
 #include <vector>
@@ -32,11 +33,10 @@
 #endif
 
 #include "Log.h"
+#include "AtomicSharedPtr.h"
+#include "LogText.h"
 #include "Modern.h"
 #include "util.h"
-
-//for std::transform
-#include <algorithm>
 
 namespace i2p
 {
@@ -122,11 +122,15 @@ namespace log
 				// One logger owns the file and submits complete records.
 #ifdef _WIN32
 				BY_HANDLE_FILE_INFORMATION info { };
-				if (!GetFileInformationByHandle (m_File.Get (), &info)) return 0;
+				if (!GetFileInformationByHandle (m_File.Get (), &info) || info.nNumberOfLinks != 1
+					|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+					return 0;
 				const auto used = (uint64_t (info.nFileSizeHigh) << 32) | info.nFileSizeLow;
 #else
 				struct stat st { };
-				if (fstat (m_File.Get (), &st) || st.st_size < 0) return 0;
+				if (fstat (m_File.Get (), &st) || st.st_size < 0 || !S_ISREG (st.st_mode)
+					|| st.st_uid != geteuid () || st.st_nlink != 1 || (st.st_mode & 0077))
+					return 0;
 				const auto used = static_cast<uint64_t> (st.st_size);
 #endif
 				if (used >= Log::FileLimit || static_cast<uint64_t> (size) > Log::FileLimit - used) return 0;
@@ -268,14 +272,20 @@ namespace log
 				error = "invalid path";
 				return nullptr;
 			}
-			std::error_code pathError;
-			auto target = std::filesystem::absolute (std::filesystem::path (path), pathError).lexically_normal ();
-			if (pathError || target.empty () || target.filename ().empty ())
+			const std::filesystem::path target (path);
+			if (!target.is_absolute () || target.filename ().empty () || target.filename () == "."
+				|| target.filename () == "..")
 			{
 				error = "invalid path";
 				return nullptr;
 			}
 #ifdef _WIN32
+			// A named data stream shares the base file's security.
+			if (target.relative_path ().native ().find (L':') != std::wstring::npos)
+			{
+				error = "invalid path";
+				return nullptr;
+			}
 			std::vector<NativeLogFile> parentHandles;
 			NativeLogFile directory;
 			auto current = target.root_path ();
@@ -331,8 +341,8 @@ namespace log
 				FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 			NativeLogFile named (namedHandle);
 			BY_HANDLE_FILE_INFORMATION namedInfo { };
-			if (namedHandle == INVALID_HANDLE_VALUE || !GetFileInformationByHandle (named.Get (), &namedInfo)
-				|| (namedInfo.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || !SameFile (info, namedInfo))
+			if (namedHandle == INVALID_HANDLE_VALUE || !IsRegularLogFile (named.Get (), namedInfo)
+				|| !SameFile (info, namedInfo))
 			{
 				error = "file path changed during secure open";
 				return nullptr;
@@ -409,7 +419,8 @@ namespace log
 				return nullptr;
 			}
 			if (fstatat (parent.Get (), leaf.c_str (), &named, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG (named.st_mode)
-				|| named.st_dev != descriptor.st_dev || named.st_ino != descriptor.st_ino)
+				|| named.st_dev != descriptor.st_dev || named.st_ino != descriptor.st_ino
+				|| named.st_uid != descriptor.st_uid || named.st_nlink != 1)
 			{
 				error = "file path changed during secure open";
 				return nullptr;
@@ -481,9 +492,6 @@ namespace log
 		, m_MinLevel (eLogInfo)
 		, m_LogStream (nullptr)
 		, m_Logfile ("")
-		, m_LastTimestamp (static_cast<std::time_t> (-1))
-		, m_LastDateTime { }
-		, m_HasColors (true)
 		, m_TimeFormat ("%H:%M:%S")
 		, m_IsRunning (false)
 		, m_Thread (nullptr)
@@ -550,8 +558,12 @@ namespace log
 	{
 		std::lock_guard<std::mutex> lifecycle (m_LifecycleMutex);
 		for (auto & slot : m_Overrides) slot.store (0);
+		const bool draining = static_cast<bool> (m_Thread);
 		{
 			std::lock_guard<std::mutex> start (m_StartMutex);
+			// A producer either publishes before this point or loses
+			// admission. Never hold this mutex while joining the writer.
+			if (draining) m_AdmissionEpoch.fetch_add (1, std::memory_order_release);
 			m_IsRunning.store (false, std::memory_order_relaxed);
 		}
 		m_StartCondition.notify_all ();
@@ -578,6 +590,7 @@ namespace log
 			/* do nothing */
 			break;
 		}
+		if (draining) m_AdmissionEpoch.fetch_add (1, std::memory_order_release);
 	}
 
 	bool Log::ResetDestination ()
@@ -585,16 +598,26 @@ namespace log
 		// Keep the same lifecycle -> destination lock order as
 		// Start()/Stop(). The sink and stream may own external resources, so
 		// release their last references after dropping m_LogMutex.
+		std::shared_ptr<std::ostream> previousStream;
+		SinkSnapshot previousSink;
+		std::list<std::shared_ptr<LogMsg>> discarded;
+		std::string defaultTimeFormat = "%H:%M:%S";
 		std::lock_guard<std::mutex> lifecycle (m_LifecycleMutex);
 		if (m_Thread || m_IsRunning.load (std::memory_order_acquire)) return false;
-
-		std::shared_ptr<std::ostream> previousStream;
-		SinkFunction previousSink;
 #ifndef _WIN32
 		bool closeSyslog = false;
 #endif
 		{
+			// A failed init can have queued records without ever starting
+			// a writer. They must not be sent to a different destination
+			// or become visible to the next administrative session.
+			std::lock_guard admission (m_StartMutex);
+			std::lock_guard recent (m_RecentMutex);
 			std::lock_guard<std::mutex> destination (m_LogMutex);
+			m_AdmissionEpoch.fetch_add (2, std::memory_order_release);
+			m_Queue.GetWholeQueue (discarded);
+			m_LocalDropped.fetch_add (discarded.size (), std::memory_order_relaxed);
+			m_Recent.clear ();
 #ifndef _WIN32
 			closeSyslog = m_Destination == eLogSyslog;
 #endif
@@ -602,8 +625,7 @@ namespace log
 			previousSink = std::move (m_Sink);
 			m_Destination = eLogStdout;
 			m_Logfile.clear ();
-			m_HasColors = true;
-			m_TimeFormat = "%H:%M:%S";
+			m_TimeFormat.swap (defaultTimeFormat);
 		}
 #ifndef _WIN32
 		if (closeSyslog) closelog ();
@@ -613,18 +635,7 @@ namespace log
 		return true;
 	}
 
-	std::string str_tolower (std::string s)
-	{
-		std::transform (s.begin (), s.end (), s.begin (),
-			// static_cast&lt;int(*)(int)&gt;(std::tolower)      // wrong
-			// [](int c){ return std::tolower(c); }        // wrong
-			// [](char c){ return std::tolower(c); }       // wrong
-			[] (unsigned char c) { return std::tolower (c); } // correct
-		);
-		return s;
-	}
-
-	void Log::SetLogLevel (const std::string & level_)
+	void Log::SetLogLevel (const std::string & level)
 	{
 		static constexpr std::array<std::pair<std::string_view, LogLevel>, 6> levels { {
 			{ "none", eLogNone },
@@ -634,70 +645,49 @@ namespace log
 			{ "info", eLogInfo },
 			{ "debug", eLogDebug },
 		} };
-		const std::string level = str_tolower (level_);
-		const auto found = std::ranges::find_if (
-			levels, [&level] (const auto & entry) { return entry.first == std::string_view (level); });
+		const auto found = std::ranges::find_if (levels, [&level] (const auto & entry)
+			{ return level.size () == entry.first.size () && text::detail::EqualKey (level, entry.first); });
 		if (found == levels.end ())
 		{
-			LogPrint (eLogCritical, "Log: Unknown loglevel: ", level);
+			LogPrint (eLogCritical, "Log: Unknown log level");
 			return;
 		}
 		m_MinLevel.store (found->second, std::memory_order_relaxed);
-		LogPrint (eLogInfo, "Log: Logging level set to ", level);
+		LogPrint (eLogInfo, "Log: Logging level set to ", found->first);
 	}
 
-	const char * Log::TimeAsString (std::time_t t)
+	std::string Log::TimeAsString (std::time_t t)
 	{
 		std::string format;
 		{
 			std::lock_guard<std::mutex> l (m_LogMutex);
 			format = m_TimeFormat;
 		}
+		if (format.empty ()) return { };
 		struct tm caltime { };
 #ifdef _WIN32
 		const bool converted = localtime_s (&caltime, &t) == 0;
 #else
 		const bool converted = localtime_r (&t, &caltime) != nullptr;
 #endif
-		m_LastDateTime[0] = 0;
-		if (!format.empty ()
-			&& (!converted || !strftime (m_LastDateTime, sizeof (m_LastDateTime), format.c_str (), &caltime)))
-		{
-			std::snprintf (m_LastDateTime, sizeof (m_LastDateTime), "%lld", static_cast<long long> (t));
-		}
-		m_LastDateTime[sizeof (m_LastDateTime) - 1] = 0;
-		m_LastTimestamp = t;
-		return m_LastDateTime;
+		char rendered[64] { };
+		if (!converted || !strftime (rendered, sizeof (rendered), format.c_str (), &caltime))
+			return std::to_string (static_cast<long long> (t));
+		return text::Flatten (text::Redact (rendered), sizeof (rendered) - 1, false);
 	}
 
-	/*
-	 * @brief Write one record to the current destination on the writer
-	 *        thread.
-	 * @note This function better to be run in separate thread due to
-	 *       disk i/o. Unfortunately, with current startup process with
-	 *       late fork() this will give us nothing but pain. Maybe later.
-	 *       See in NetDb as example.
-	 *
-	 * The destination, sink and stream are snapshotted under m_LogMutex
-	 * and used after the lock is dropped, so a concurrent
-	 * SendTo()/Reopen() only replaces a pointer and never waits for a slow
-	 * disk. A custom sink takes the record verbatim; the file and stdout
-	 * paths add the timestamp, thread id and level.
-	 *
-	 * This layer performs no redaction and no secret filtering. The text
-	 * is a persistence boundary: producers must never pass a password,
-	 * private key, seed, token or credential-bearing operand, and the
-	 * privilege-separated log worker's redaction pass is a safety net for
-	 * untrusted text, not a licence to log a secret.
-	 */
-	void Log::Process (std::shared_ptr<LogMsg> msg)
+	// Append hands the writer an independent, bounded copy. Snapshot
+	// the destination under the mutex and release it before calling a
+	// sink or touching the filesystem.
+	void Log::Process (std::shared_ptr<LogMsg> msg) noexcept
+	try
 	{
 		if (!msg) return;
 
 		// Snapshot the destination under the lock, then release it before any
 		// formatting or I/O. Reopen() can swap the stream concurrently
 		// without waiting on the sink or a slow log device.
-		SinkFunction sink;
+		SinkSnapshot sink;
 		LogType destination;
 		std::shared_ptr<std::ostream> stream;
 		{
@@ -708,12 +698,11 @@ namespace log
 		}
 		if (sink)
 		{
-			sink (msg->level, msg->timestamp, msg->text);
+			(*sink) (msg->level, msg->timestamp, msg->text);
 			return;
 		}
 		std::hash<std::thread::id> hasher;
-		unsigned short short_tid;
-		short_tid = (short)(hasher (msg->tid) % 1000);
+		const auto short_tid = static_cast<unsigned> (hasher (msg->tid) % 1000);
 		switch (destination)
 		{
 #ifndef _WIN32
@@ -722,28 +711,47 @@ namespace log
 		case eLogFile:
 			if (stream)
 			{
-				std::ostringstream line;
-				line << TimeAsString (msg->timestamp) << "@" << short_tid << "/" << g_LogLevelStr[msg->level] << " - "
-					 << msg->text << '\n';
-				if (line) *stream << line.str () << std::flush;
-				std::lock_guard<std::mutex> lock (m_LogMutex);
-				if (m_LogStream == stream) m_FileStatus = line && *stream ? "writing" : "degraded";
+				try
+				{
+					std::ostringstream line;
+					line << TimeAsString (msg->timestamp) << "@" << short_tid << "/" << g_LogLevelStr[msg->level]
+						 << " - " << msg->text << '\n';
+					if (line) *stream << line.str () << std::flush;
+					if (!line || !*stream) RecordLocalDrop ();
+					std::lock_guard<std::mutex> lock (m_LogMutex);
+					if (m_LogStream == stream) m_FileStatus = line && *stream ? "writing" : "degraded";
+				}
+				catch (...)
+				{
+					std::lock_guard lock (m_LogMutex);
+					if (m_LogStream == stream) m_FileStatus = "degraded";
+					RecordLocalDrop ();
+				}
 			}
 			break;
 		case eLogStream:
 			if (stream)
 				*stream << TimeAsString (msg->timestamp) << "@" << short_tid << "/" << g_LogLevelStr[msg->level]
 						<< " - " << msg->text << std::endl;
+			if (!stream || !*stream) RecordLocalDrop ();
 			break;
 		case eLogStdout:
 		default:
 			std::cout << TimeAsString (msg->timestamp) << "@" << short_tid << "/" << LogMsgColors[msg->level]
 					  << g_LogLevelStr[msg->level] << LogMsgColors[eNumLogLevels] << " - " << msg->text << std::endl;
+			if (!std::cout) RecordLocalDrop ();
 			break;
 		} // switch
 	}
+	catch (...)
+	{
+		// A formatter, ostream or external sink can throw. The delivery
+		// is uncertain, so never retry it or choose another destination.
+		RecordLocalDrop ();
+	}
 
-	void Log::FlushStream ()
+	void Log::FlushStream () noexcept
+	try
 	{
 		std::shared_ptr<std::ostream> stream;
 		{
@@ -751,6 +759,11 @@ namespace log
 			stream = m_LogStream;
 		}
 		if (stream) stream->flush ();
+	}
+	catch (...)
+	{
+		// A failed stream may throw again during the final flush.
+		// Its records are counted once at the point of delivery.
 	}
 
 	void Log::Run ()
@@ -786,81 +799,104 @@ namespace log
 		FlushStream ();
 	}
 
-	/*
-	 * @brief Enqueue a record and update the bounded recent-record ring.
-	 *
-	 * Two independent bounds apply. The queue holds at most
-	 * LOG_QUEUE_MAX_RECORDS (8192) entries; beyond that the record is
-	 * dropped and only a counter is incremented, so a stalled writer
-	 * degrades into lossy logging instead of unbounded memory growth. The
-	 * TUI ring keeps the newest LOG_RECENT_CAPACITY (512) records with at
-	 * most LOG_RECENT_TEXT_LIMIT bytes of text each.
-	 *
-	 * The ring copy is additionally flattened: control bytes below 0x20
-	 * except TAB are replaced with spaces so a hostile log line cannot
-	 * inject terminal escapes into an administrative client. The queued
-	 * text keeps its bytes (only the hard size cap applies), which is why
-	 * producers must still keep secrets out of the message.
-	 */
-	void Log::Append (std::shared_ptr<i2p::log::LogMsg> & msg)
+	std::string detail::FilterMessage (std::string_view input)
 	{
-		std::string diagnosticText;
-		if (msg)
+		static_assert (LOG_QUEUE_MAX_TEXT == text::MaxInput);
+		return text::Flatten (text::Redact (input), LOG_QUEUE_MAX_TEXT, true, text::Truncated);
+	}
+
+	// The writer, ring and synchronous diagnostic sink all consume a
+	// filtered snapshot. Never retain the producer's shared string. A
+	// small logical size can otherwise keep a large allocation alive, and
+	// a caller retaining an alias could mutate an admitted record.
+	void Log::Append (std::shared_ptr<i2p::log::LogMsg> & source) noexcept
+	{
+		AppendSnapshot (source.get (), m_AdmissionEpoch.load (std::memory_order_acquire));
+	}
+
+	void Log::AppendSnapshot (const LogMsg * source, uint64_t epoch) noexcept
+	try
+	{
+		if (!source || static_cast<unsigned> (source->level) >= eNumLogLevels)
 		{
-			if (msg->text.size () > LOG_QUEUE_MAX_TEXT) msg->text.resize (LOG_QUEUE_MAX_TEXT);
-			// Make a bounded copy before handing the message to the writer.
-			// Control characters are flattened so a malformed log line cannot
-			// inject terminal escapes into an administrative client.
-			diagnosticText = msg->text.substr (0, LOG_RECENT_TEXT_LIMIT);
-			for (auto & ch : diagnosticText)
-				if (static_cast<unsigned char> (ch) < 0x20 && ch != '\t') ch = ' ';
-			std::string ringText = diagnosticText;
+			RecordLocalDrop ();
+			return;
+		}
+		auto msg = std::make_shared<LogMsg> (source->level, source->timestamp,
+			detail::FilterMessage (source->text));
+		msg->tid = source->tid;
+		const std::string diagnosticText = text::Flatten (msg->text, LOG_RECENT_TEXT_LIMIT, true);
+		LogRecord record { 0, msg->timestamp, msg->level, diagnosticText };
+		{
+			std::lock_guard<std::mutex> l (m_RecentMutex);
+			if (epoch != m_AdmissionEpoch.load (std::memory_order_acquire))
 			{
-				std::lock_guard<std::mutex> l (m_RecentMutex);
-				m_Recent.push_back (LogRecord { ++m_RecentSequence, msg->timestamp, msg->level, std::move (ringText) });
-				while (m_Recent.size () > LOG_RECENT_CAPACITY) m_Recent.pop_front ();
+				RecordLocalDrop ();
+				return;
 			}
+			record.sequence = m_RecentSequence + 1;
+			m_Recent.push_back (std::move (record));
+			++m_RecentSequence;
+			while (m_Recent.size () > LOG_RECENT_CAPACITY) m_Recent.pop_front ();
 		}
 		// The test diagnostic sink runs before the queue so a later abort
 		// still leaves the record in the CI log. It is copied under the
 		// lock and invoked after releasing it: the callback is not allowed
 		// to call back into Log, but it must not be able to deadlock the
 		// logging path either.
-		SinkFunction diagnostic;
+		SinkSnapshot diagnostic;
 		if (m_HasSynchronousSink.load (std::memory_order_relaxed))
 		{
 			std::lock_guard<std::mutex> l (m_LogMutex);
 			diagnostic = m_SynchronousSink;
 		}
-		if (diagnostic && msg)
+		if (diagnostic)
 		{
 			try
 			{
-				diagnostic (msg->level, msg->timestamp, diagnosticText);
+				(*diagnostic) (msg->level, msg->timestamp, diagnosticText);
 			}
 			catch (...)
 			{
 				// A diagnostic sink must never be able to fail logging.
 			}
 		}
-		if (!m_Queue.PutIfBelow (msg, LOG_QUEUE_MAX_RECORDS)) m_QueuedDropped.fetch_add (1, std::memory_order_relaxed);
+		std::lock_guard admission (m_StartMutex);
+		if ((epoch & 1u) || epoch != m_AdmissionEpoch.load (std::memory_order_acquire))
+			RecordLocalDrop ();
+		else if (!m_Queue.PutIfBelow (std::move (msg), LOG_QUEUE_MAX_RECORDS))
+		{
+			RecordLocalDrop ();
+			m_QueueDropped.fetch_add (1, std::memory_order_relaxed);
+		}
+	}
+	catch (...)
+	{
+		RecordLocalDrop ();
+	}
+
+	void Log::SetSink (SinkFunction sink)
+	{
+		// Never copy or destroy a user-defined target under m_LogMutex.
+		auto snapshot = sink ? std::make_shared<const SinkFunction> (std::move (sink)) : nullptr;
+		std::lock_guard lock (m_LogMutex);
+		m_Sink.swap (snapshot);
 	}
 
 	void Log::SetSynchronousSink (SinkFunction sink)
 	{
-		const bool installed = static_cast<bool> (sink);
-		{
-			std::lock_guard<std::mutex> l (m_LogMutex);
-			m_SynchronousSink = std::move (sink);
-		}
-		m_HasSynchronousSink.store (installed, std::memory_order_relaxed);
+		auto snapshot = sink ? std::make_shared<const SinkFunction> (std::move (sink)) : nullptr;
+		std::lock_guard lock (m_LogMutex);
+		m_SynchronousSink.swap (snapshot);
+		m_HasSynchronousSink.store (static_cast<bool> (m_SynchronousSink), std::memory_order_relaxed);
 	}
 
 	std::vector<LogRecord> Log::GetRecent (uint64_t after, size_t max) const
 	{
 		std::vector<LogRecord> result;
+		if (!max) return result;
 		std::lock_guard<std::mutex> l (m_RecentMutex);
-		result.reserve (std::min (max, m_Recent.size ()));
+		result.reserve ((std::min) (max, m_Recent.size ()));
 		for (const auto & record : m_Recent)
 		{
 			if (record.sequence <= after) continue;
@@ -875,18 +911,33 @@ namespace log
 		(void)TrySendTo (path);
 	}
 
-	bool Log::TrySendTo (const std::string & path)
+	bool Log::TrySendTo (const std::string & path) noexcept
+	try
 	{
-		// Open outside the lock: a slow or blocking open must not stall the
-		// signal thread while it is reopening the log.
+		{
+			std::lock_guard lock (m_LogMutex);
+			if (m_Sink) return false;
+		}
+		// Resolve once before daemonization can change the working
+		// directory. Preserve the components for the no-follow walk.
+		if (path.empty () || path.find ('\0') != std::string::npos) return false;
+		std::error_code pathError;
+		const auto target = std::filesystem::absolute (std::filesystem::path (path), pathError);
+		if (pathError || !target.is_absolute ()) return false;
+		const auto absolute = target.string ();
 		std::string error;
-		auto os = OpenPrivateAppendLog (path, error);
+		auto os = OpenPrivateAppendLog (absolute, error);
 		if (!os)
 		{
 			LogPrint (eLogCritical, "Log: Can't securely open file: ", error);
 			return false;
 		}
-		return InstallFileStream (path, std::move (os), { });
+		return InstallFileStream (absolute, std::move (os), { });
+	}
+	catch (...)
+	{
+		// Path conversion can fail before the operating system call.
+		return false;
 	}
 
 	bool Log::InstallFileStream (
@@ -897,12 +948,11 @@ namespace log
 			std::lock_guard<std::mutex> l (m_LogMutex);
 			// Reopen() must not override a destination that another thread
 			// installed while the replacement file was being opened.
-			if (expected && (m_Sink || m_Destination != eLogFile || m_Logfile != path || m_LogStream != expected))
+			if (m_Sink || (expected && (m_Destination != eLogFile || m_Logfile != path || m_LogStream != expected)))
 				return false;
+			m_Logfile = path;
 			m_FileStatus = "pending";
 			previous = std::move (m_LogStream);
-			m_HasColors = false;
-			m_Logfile = path;
 			m_Destination = eLogFile;
 			m_LogStream = std::move (stream);
 		}
@@ -917,7 +967,6 @@ namespace log
 		{
 			std::lock_guard<std::mutex> l (m_LogMutex);
 			previous = std::move (m_LogStream);
-			m_HasColors = false;
 			m_Destination = eLogStream;
 			m_LogStream = std::move (os);
 		}
@@ -932,14 +981,14 @@ namespace log
 		{
 			std::lock_guard<std::mutex> l (m_LogMutex);
 			previous = std::move (m_LogStream);
-			m_HasColors = false;
 			m_Destination = eLogSyslog;
 			m_LogStream = nullptr;
 		}
 	}
 #endif
 
-	bool Log::Reopen ()
+	bool Log::Reopen () noexcept
+	try
 	{
 		std::string logfile;
 		std::shared_ptr<std::ostream> expected;
@@ -962,6 +1011,10 @@ namespace log
 		}
 		return InstallFileStream (logfile, std::move (os), expected);
 	}
+	catch (...)
+	{
+		return false;
+	}
 
 	Log & Logger ()
 	{
@@ -973,14 +1026,15 @@ namespace log
 		return *logger;
 	}
 
-	static ThrowFunction g_ThrowFunction;
+	static i2p::util::AtomicSharedPtr<const ThrowFunction> g_ThrowFunction;
 	ThrowFunction GetThrowFunction ()
 	{
-		return g_ThrowFunction;
+		auto snapshot = g_ThrowFunction.Load ();
+		return snapshot ? *snapshot : ThrowFunction { };
 	}
 	void SetThrowFunction (ThrowFunction f)
 	{
-		g_ThrowFunction = f;
+		g_ThrowFunction.Store (f ? std::make_shared<const ThrowFunction> (std::move (f)) : nullptr);
 	}
 
 } // log

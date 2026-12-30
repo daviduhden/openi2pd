@@ -15,6 +15,7 @@
 #include <openssl/crypto.h>
 #ifdef _WIN32
 #include <windows.h>
+#include "PrivateFilePublication.h"
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -101,39 +102,28 @@ namespace detail
 		}
 		return fd;
 	}
-#else
-	inline bool ValidateWindowsPrivateDirectory (const std::filesystem::path & path)
-	{
-		const HANDLE handle
-			= CreateFileW (path.c_str (), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-				nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-		if (handle == INVALID_HANDLE_VALUE) return false;
-		auto closeHandle = i2p::modern::ScopeExit ([handle] () noexcept { CloseHandle (handle); });
-		BY_HANDLE_FILE_INFORMATION info { };
-		if (GetFileType (handle) != FILE_TYPE_DISK || !GetFileInformationByHandle (handle, &info)) return false;
-		return (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0
-			&& (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
-	}
-
-	inline bool IsWindowsMissingFileError (DWORD error)
-	{
-		return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
-	}
 #endif
 }
 
 /// Call only for a trusted fixed leaf or a validated managed
 /// name under trusted ancestors. The view expires on return.
 /// Throws on unsafe mode or ownership (POSIX), links, short or
-/// missing files, and limits above MAX_PRIVATE_INPUT_LIMIT.
-/// Intermediate directories are validated as real, non-link
-/// directories owned by root or this process without group/world
-/// write permission. The local buffer is cleansed on return.
+/// missing files, and limits above MAX_PRIVATE_INPUT_LIMIT. The
+/// blocklist and destination keys have distinct absence markers.
+/// Intermediate directories must be real. POSIX requires root or
+/// process ownership and no group/world write permission. Windows
+/// checks the protected DACL for lease access and destination keys.
+/// The local buffer is cleansed on return.
 template <typename Consumer> auto ReadPrivateLeaf (const char * name, size_t limit, Consumer consume)
 {
 	if (!name || !limit || limit > i2p::data::MAX_PRIVATE_INPUT_LIMIT)
 		throw std::runtime_error ("Invalid local service input");
 	const std::string_view selector (name);
+	const bool destinationKeys = i2p::data::IsDestinationKeyInput (selector);
+	if (selector.starts_with (i2p::data::DESTINATION_KEY_INPUT_PREFIX)
+		&& (!destinationKeys || limit > i2p::data::DESTINATION_KEY_LIMIT
+			|| limit < i2p::data::DESTINATION_KEY_ABSENT.size ()))
+		throw std::runtime_error ("Invalid destination key input");
 	detail::PrivateInputNameParts parts;
 	if (!detail::SplitPrivateInputName (selector, parts)) throw std::runtime_error ("Invalid local service input");
 	std::vector<char> records (limit + 1);
@@ -148,24 +138,31 @@ template <typename Consumer> auto ReadPrivateLeaf (const char * name, size_t lim
 		if (!*count) invalid ();
 		return consume (std::string_view (records.data (), *count));
 	}
+	if (!i2p::fs::HasDataDirectoryName ()) invalid ();
 	const bool sybilBlocklist = selector == i2p::data::SYBIL_STORAGE_BLOCKLIST_SELECTOR;
 	size_t used = 0;
 #ifdef _WIN32
 	std::filesystem::path directoryPath (i2p::fs::GetDataDir ());
+	detail::WindowsPrivateDirectory directory;
+	// Pin the configured data directory even when the selector names a
+	// direct leaf. Holding it without delete sharing prevents a rename or
+	// junction replacement while the leaf is resolved and read.
+	if (!directory.Open (directoryPath)) invalid ();
 	for (const auto component : parts.directories)
 	{
 		directoryPath /= std::filesystem::path (std::string (component));
-		if (!detail::ValidateWindowsPrivateDirectory (directoryPath)) invalid ();
+		if (!directory.Open (directoryPath)) invalid ();
 	}
-	const auto path = i2p::fs::DataDirPath (name);
+	const std::filesystem::path path (i2p::fs::DataDirPath (name));
 	// Reject reparse points, multiply-linked files, non-disk types
-	// and sizes outside 1..limit before reading. The lease-access
-	// leaf is checked again after the read so a size or link change
-	// during the read bails out.
-	const auto file = CreateFileW (std::filesystem::path (path).c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr,
+	// and sizes outside 1..limit before reading. Recheck restricted
+	// leaves for a size, link, timestamp or DACL change after reading.
+	const auto file = CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr,
 		OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 	if (file == INVALID_HANDLE_VALUE)
 	{
+		if (destinationKeys && GetLastError () == ERROR_FILE_NOT_FOUND)
+			return consume (i2p::data::DESTINATION_KEY_ABSENT);
 		if (sybilBlocklist && GetLastError () == ERROR_FILE_NOT_FOUND)
 			return consume (i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT);
 		invalid ();
@@ -174,18 +171,21 @@ template <typename Consumer> auto ReadPrivateLeaf (const char * name, size_t lim
 	BY_HANDLE_FILE_INFORMATION info { };
 	if (GetFileType (file) != FILE_TYPE_DISK || !GetFileInformationByHandle (file, &info)
 		|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
-		|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || !info.nFileSizeLow || info.nFileSizeLow > limit)
+		|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || !info.nFileSizeLow || info.nFileSizeLow > limit
+		|| (destinationKeys && !i2p::data::ValidDestinationKeyRecord (selector, info.nFileSizeLow)))
 		invalid ();
-	const bool lease = selector == "lease-access";
-	if (lease && !IsPrivateLeaseInput (file)) invalid ();
+	const bool restricted = selector == "lease-access" || destinationKeys;
+	if (restricted && !IsPrivateLeaseInput (file)) invalid ();
 	DWORD count = 0;
 	if (!ReadFile (file, records.data (), static_cast<DWORD> (records.size ()), &count, nullptr)
 		|| count != info.nFileSizeLow)
 		invalid ();
 	used = count;
-	if (lease
-		&& (!GetFileInformationByHandle (file, &info) || info.nNumberOfLinks != 1 || info.nFileSizeHigh
-			|| info.nFileSizeLow != count || !IsPrivateLeaseInput (file)))
+	BY_HANDLE_FILE_INFORMATION after { };
+	if (restricted
+		&& (!GetFileInformationByHandle (file, &after) || after.nNumberOfLinks != 1 || after.nFileSizeHigh
+			|| after.nFileSizeLow != count || after.dwFileAttributes != info.dwFileAttributes
+			|| CompareFileTime (&info.ftLastWriteTime, &after.ftLastWriteTime) != 0 || !IsPrivateLeaseInput (file)))
 		invalid ();
 #else
 	// O_NOFOLLOW and O_NONBLOCK avoid symlinks and FIFO blocking
@@ -203,24 +203,37 @@ template <typename Consumer> auto ReadPrivateLeaf (const char * name, size_t lim
 		directory.Reset (next);
 	}
 	const std::string leafName (parts.leaf);
-	const int file = ::openat (directory.value, leafName.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+	const int file = ::openat (
+		directory.value, leafName.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
+	if (file < 0 && errno == ENOENT && destinationKeys) return consume (i2p::data::DESTINATION_KEY_ABSENT);
 	if (file < 0 && errno == ENOENT && sybilBlocklist) return consume (i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT);
 	if (file < 0) invalid ();
 	auto closeFile = i2p::modern::ScopeExit ([file] { close (file); });
 	struct stat info { };
 	if (fstat (file, &info) || !S_ISREG (info.st_mode) || info.st_nlink != 1
 		|| (info.st_uid != geteuid () && info.st_uid != 0) || (info.st_mode & 0077) || info.st_size <= 0
-		|| info.st_size > static_cast<off_t> (limit))
+		|| info.st_size > static_cast<off_t> (limit)
+		|| (destinationKeys && !i2p::data::ValidDestinationKeyRecord (selector, static_cast<size_t> (info.st_size))))
 		invalid ();
 	while (used < records.size ())
 	{
 		const auto count = read (file, records.data () + used, records.size () - used);
+		if (count < 0 && errno == EINTR) continue;
 		if (count < 0) invalid ();
 		if (!count) break;
 		used += static_cast<size_t> (count);
 	}
-	if (used != static_cast<size_t> (info.st_size) || fstat (file, &info) || info.st_size != static_cast<off_t> (used)
-		|| info.st_nlink != 1 || (info.st_uid != geteuid () && info.st_uid != 0) || (info.st_mode & 0077))
+	struct stat after { };
+	if (used != static_cast<size_t> (info.st_size) || fstat (file, &after) || after.st_size != info.st_size
+		|| after.st_nlink != 1 || after.st_uid != info.st_uid || after.st_mode != info.st_mode
+#ifdef __APPLE__
+		|| after.st_mtimespec.tv_sec != info.st_mtimespec.tv_sec || after.st_mtimespec.tv_nsec != info.st_mtimespec.tv_nsec
+		|| after.st_ctimespec.tv_sec != info.st_ctimespec.tv_sec || after.st_ctimespec.tv_nsec != info.st_ctimespec.tv_nsec
+#else
+		|| after.st_mtim.tv_sec != info.st_mtim.tv_sec || after.st_mtim.tv_nsec != info.st_mtim.tv_nsec
+		|| after.st_ctim.tv_sec != info.st_ctim.tv_sec || after.st_ctim.tv_nsec != info.st_ctim.tv_nsec
+#endif
+	)
 		invalid ();
 #endif
 	if (sybilBlocklist && used == i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT.size ()

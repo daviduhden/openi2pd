@@ -18,23 +18,21 @@
 #include <unordered_set>
 #include <utility>
 #include <boost/asio.hpp>
+#include <openssl/crypto.h>
 #include <openssl/rand.h>
 
 #include "util.h"
 #include "Log.h"
 #include "I2PEndian.h"
+#include "Modern.h"
 #include "Timestamp.h"
 
 #if !defined(_MSC_VER)
 #include <pthread.h>
 #endif
 
-#if defined(__OpenBSD__)
+#if defined(__OpenBSD__) || defined(__FreeBSD__)
 #include <pthread_np.h>
-#endif
-
-#ifdef __OpenBSD__
-#include <net/if.h>
 #endif
 
 #ifdef _WIN32
@@ -64,10 +62,14 @@ typedef struct tagTHREADNAME_INFO
 #define FREE(x) HeapFree (GetProcessHeap (), 0, (x))
 
 #else /* !_WIN32 => UNIX */
+#include <fcntl.h>
 #include <sys/types.h>
+#include <sys/socket.h>
 #include <sys/ioctl.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <netinet/in.h>
+#include <unistd.h>
 #endif
 
 #define address_pair_v4(a, b)                                                                                          \
@@ -168,10 +170,16 @@ namespace util
 
 	void SetThreadName (const char * name)
 	{
-#if defined(__OpenBSD__)
+#if defined(__OpenBSD__) || defined(__FreeBSD__)
 		pthread_set_name_np (pthread_self (), name);
-#else
-#if defined(_MSC_VER)
+#elif defined(__APPLE__)
+		pthread_setname_np (name);
+#elif defined(__NetBSD__)
+		// NetBSD interprets the second argument as a printf format.
+		char label[PTHREAD_MAX_NAMELEN_NP];
+		CopyString (label, sizeof (label), name);
+		pthread_setname_np (pthread_self (), "%s", label);
+#elif defined(_MSC_VER)
 		THREADNAME_INFO info;
 		info.dwType = 0x1000;
 		info.szName = name;
@@ -190,12 +198,11 @@ namespace util
 #else
 		pthread_setname_np (pthread_self (), name);
 #endif
-#endif
 	}
 
 	size_t Mapping::FromBuffer (const uint8_t * buf, size_t len)
 	{
-		if (len < 2) return 0;
+		if (!buf || len < 2) return 0;
 		// The body parser returns 0 for zero size or truncation, but
 		// this wrapper still reports the 2-byte prefix. Callers that
 		// need strict validation must inspect the wire bytes.
@@ -204,7 +211,7 @@ namespace util
 
 	size_t Mapping::FromBuffer (size_t size, const uint8_t * buf, size_t len)
 	{
-		if (!size || len < size) return 0;
+		if (!buf || !size || len < size) return 0;
 		// Each entry is `len key '=' len value ';'`. A malformed entry
 		// stops parsing while keeping earlier options; duplicate keys
 		// retain the first inserted value. The declared size is still
@@ -221,7 +228,7 @@ namespace util
 			}
 			if (buf[offset] != '=')
 			{
-				LogPrint (eLogWarning, "Mapping: Unexpected character ", buf[offset], " instead '=' after ", param);
+				LogPrint (eLogWarning, "Mapping: Missing option separator");
 				break;
 			}
 			offset++;
@@ -230,23 +237,23 @@ namespace util
 			offset += value.length () + 1;
 			if (offset + 1 > size)
 			{
-				LogPrint (eLogWarning, "Mapping: Value length ", param.length (), " is too long");
+				LogPrint (eLogWarning, "Mapping: Truncated option value");
 				break;
 			}
 			if (buf[offset] != ';')
 			{
-				LogPrint (eLogWarning, "Mapping: Unexpected character ", buf[offset], " instead ';' after ", value);
+				LogPrint (eLogWarning, "Mapping: Missing option terminator");
 				break;
 			}
 			offset++;
-			m_Options.emplace (param, value);
+			Insert (param, value);
 		}
 		return size;
 	}
 
 	std::string_view Mapping::ExtractString (const uint8_t * buf, size_t len)
 	{
-		if (!len) return { };
+		if (!buf || !len) return { };
 		// The length prefix is one byte, so the clamped size always fits
 		// size_t.
 		size_t l = buf[0];
@@ -284,16 +291,15 @@ namespace util
 		// option ends the body rather than truncating it. At least two
 		// bytes are required for the prefix.
 		if (!buf || len < 2) return 0;
+		len = std::min<size_t> (len, 65535 + 2);
 		size_t offset = 2;
-		for (auto it : m_Options)
+		for (const auto & it : m_Options)
 		{
 			if (len <= offset) break;
 			size_t l = WriteOption (it.first, it.second, buf + offset, len - offset);
 			if (!l) break;
 			offset += l;
 		}
-		// Option buffers are tunnel/datagram-size, far below the 16-bit
-		// prefix.
 		htobe16buf (buf, static_cast<uint16_t> (offset - 2));
 		return offset;
 	}
@@ -310,7 +316,7 @@ namespace util
 
 	size_t Mapping::WriteOption (std::string_view param, std::string_view value, uint8_t * buf, size_t len)
 	{
-		if (param.length () + value.length () + 4 > len) return 0;
+		if (!buf || param.size () > 255 || value.size () > 255 || param.size () + value.size () + 4 > len) return 0;
 		size_t offset = 0;
 		offset += WriteString (param, buf + offset, len - offset);
 		buf[offset] = '=';
@@ -330,7 +336,7 @@ namespace util
 
 	bool Mapping::Insert (std::string_view param, std::string_view value)
 	{
-		return m_Options.emplace (param, value).second;
+		return m_Options.try_emplace (std::string (param), value).second;
 	}
 
 	bool Mapping::Contains (std::string_view param) const
@@ -342,37 +348,41 @@ namespace util
 		return it != m_Options.end ();
 	}
 
-	void Mapping::CleanUp ()
+	void Mapping::CleanUp () noexcept
 	{
-		if (!m_Options.empty ())
-		{
-			decltype (m_Options) tmp;
-			m_Options.swap (tmp);
-		}
+		for (auto & option : m_Options)
+			if (!option.second.empty ()) OPENSSL_cleanse (option.second.data (), option.second.size ());
+		m_Options.clear ();
 	}
 
 	bool Mapping::GetBoolParamValue (std::string_view s, bool & value)
 	{
-		bool ret = true;
-		value = false;
-		if (s == "true")
+		// Java accepts mixed-case boolean words. Preserve the integer
+		// convention for native callers. Option bytes can be sensitive.
+		const auto matches = [s] (std::string_view lower)
+		{
+			if (s.size () != lower.size ()) return false;
+			for (size_t i = 0; i < s.size (); ++i)
+			{
+				auto ch = s[i];
+				if (ch >= 'A' && ch <= 'Z') ch = static_cast<char> (ch + ('a' - 'A'));
+				if (ch != lower[i]) return false;
+			}
+			return true;
+		};
+		if (matches ("true"))
 			value = true;
-		else if (s == "false")
+		else if (matches ("false"))
 			value = false;
 		else
 		{
-			int v = 0;
-			auto res = std::from_chars (s.data (), s.data () + s.size (), v);
-			if (res.ec == std::errc ())
-				value = v;
-			else
-			{
-				LogPrint (eLogError, "Mapping: Unable to parse bool param value ", s, ": ",
-					std::make_error_code (res.ec).message ());
-				ret = false;
-			}
+			int parsed = 0;
+			const auto end = s.data () + s.size ();
+			const auto result = std::from_chars (s.data (), end, parsed);
+			if (result.ec != std::errc { } || result.ptr != end) return false;
+			value = parsed != 0;
 		}
-		return ret;
+		return true;
 	}
 
 	uint_fast32_t GetRngSeed ()
@@ -550,12 +560,13 @@ namespace util
 				LogPrint (eLogError, "NetIface: Can't call getifaddrs(): ", strerror (errno));
 				return fallback;
 			}
+			auto release = i2p::modern::ScopeExit ([ifaddr] { if (ifaddr) freeifaddrs (ifaddr); });
 
 			int family = 0;
 			// look for interface matching local address
 			for (ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next)
 			{
-				if (!ifa->ifa_addr) continue;
+				if (!ifa->ifa_name || !ifa->ifa_addr) continue;
 
 				family = ifa->ifa_addr->sa_family;
 				if (family == AF_INET && localAddress.is_v4 ())
@@ -577,23 +588,32 @@ namespace util
 				// getifaddrs supplies if_data for AF_LINK entries. NET_RT_IFLIST
 				// is permitted by pledge("inet"), unlike SIOCGIFMTU.
 				for (auto link = ifaddr; link; link = link->ifa_next)
-					if (link->ifa_addr && link->ifa_addr->sa_family == AF_LINK && link->ifa_data
+					if (link->ifa_name && link->ifa_addr && link->ifa_addr->sa_family == AF_LINK && link->ifa_data
 						&& !strcmp (link->ifa_name, ifa->ifa_name))
 					{
 						mtu = static_cast<const struct if_data *> (link->ifa_data)->ifi_mtu;
 						break;
 					}
 #else
-				int fd = socket (family, SOCK_DGRAM, 0);
+#ifdef SOCK_CLOEXEC
+				const int fd = socket (family, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+#else
+				const int fd = socket (family, SOCK_DGRAM, 0);
+#endif
 				if (fd >= 0)
 				{
+					auto closeSocket = i2p::modern::ScopeExit ([fd] { ::close (fd); });
+#ifndef SOCK_CLOEXEC
+					if (::fcntl (fd, F_SETFD, FD_CLOEXEC) < 0) return fallback;
+#endif
 					ifreq ifr { };
-					i2p::util::CopyString (ifr.ifr_name, sizeof (ifr.ifr_name), ifa->ifa_name ? ifa->ifa_name : "");
+					if (i2p::util::CopyString (ifr.ifr_name, sizeof (ifr.ifr_name), ifa->ifa_name)
+						>= sizeof (ifr.ifr_name))
+						return fallback;
 					if (ioctl (fd, SIOCGIFMTU, &ifr) >= 0)
 						mtu = ifr.ifr_mtu; // MTU
 					else
 						LogPrint (eLogError, "NetIface: Failed to run ioctl: ", strerror (errno));
-					close (fd);
 				}
 				else
 					LogPrint (eLogError, "NetIface: Failed to create datagram socket");
@@ -602,8 +622,6 @@ namespace util
 			else
 				LogPrint (eLogWarning, "NetIface: Interface for local address",
 					i2p::util::net::FormatAddress (localAddress), " not found");
-			freeifaddrs (ifaddr);
-
 			return mtu;
 		}
 #endif // _WIN32
@@ -635,22 +653,25 @@ namespace util
 			{
 				if (!getifaddrs (&addrs))
 				{
+					auto release = i2p::modern::ScopeExit ([addrs] { if (addrs) freeifaddrs (addrs); });
 					for (auto cur = addrs; cur; cur = cur->ifa_next)
 					{
-						std::string cur_ifname (cur->ifa_name);
-						if (cur_ifname == ifname && cur->ifa_addr && cur->ifa_addr->sa_family == af)
+						if (!cur->ifa_name || ifname != cur->ifa_name || !cur->ifa_addr
+							|| cur->ifa_addr->sa_family != af)
+							continue;
+						// Copy the native address while the interface list is
+						// still owned, including on exceptional return paths.
+						if (af == AF_INET)
 						{
-							// match
-							char addr[INET6_ADDRSTRLEN];
-							memset (addr, 0, INET6_ADDRSTRLEN);
-							if (af == AF_INET)
-								inet_ntop (af, &((sockaddr_in *)cur->ifa_addr)->sin_addr, addr, INET6_ADDRSTRLEN);
-							else
-								inet_ntop (af, &((sockaddr_in6 *)cur->ifa_addr)->sin6_addr, addr, INET6_ADDRSTRLEN);
-							freeifaddrs (addrs);
-							std::string cur_ifaddr (addr);
-							return boost::asio::ip::make_address (cur_ifaddr);
+							const auto * sa = reinterpret_cast<const sockaddr_in *> (cur->ifa_addr);
+							boost::asio::ip::address_v4::bytes_type bytes;
+							std::memcpy (bytes.data (), &sa->sin_addr, bytes.size ());
+							return boost::asio::ip::address_v4 (bytes);
 						}
+						const auto * sa = reinterpret_cast<const sockaddr_in6 *> (cur->ifa_addr);
+						boost::asio::ip::address_v6::bytes_type bytes;
+						std::memcpy (bytes.data (), &sa->sin6_addr, bytes.size ());
+						return boost::asio::ip::address_v6 (bytes);
 					}
 				}
 				else
@@ -661,7 +682,6 @@ namespace util
 				LogPrint (eLogError, "NetIface: Exception while searching address using ifaddr: ", ex.what ());
 			}
 
-			if (addrs) freeifaddrs (addrs);
 			std::string fallback;
 			if (ipv6)
 			{
@@ -771,6 +791,7 @@ namespace util
 			{
 				if (!getifaddrs (&addrs))
 				{
+					auto release = i2p::modern::ScopeExit ([addrs] { if (addrs) freeifaddrs (addrs); });
 					for (auto cur = addrs; cur; cur = cur->ifa_next)
 					{
 						if (cur->ifa_addr && cur->ifa_addr->sa_family == AF_INET6)
@@ -780,7 +801,6 @@ namespace util
 							{
 								boost::asio::ip::address_v6::bytes_type bytes;
 								memcpy (bytes.data (), &sa->sin6_addr, 16);
-								freeifaddrs (addrs);
 								return boost::asio::ip::address_v6 (bytes);
 							}
 						}
@@ -794,7 +814,6 @@ namespace util
 				LogPrint (eLogError, "NetIface: Exception while searching ipv6 address using ifaddr: ", ex.what ());
 			}
 			LogPrint (eLogWarning, "NetIface: Interface with ipv6 network address not found");
-			if (addrs) freeifaddrs (addrs);
 			return boost::asio::ip::address_v6 ();
 #endif
 		}

@@ -56,9 +56,9 @@ const char * RouterPersistentFileName (RouterPersistentFile file);
  * DestinationKeys: 52-character lowercase base32 identity, then '.',
  * then the decimal CryptoKeyType ("destinations/&lt;name&gt;.dat")
  *
- * The persisted bytes, file names and sizes are identical to the
- * previous direct writers, so a worker-written artifact stays readable
- * by the unchanged load paths.
+ * Both storage modes use the same file names and byte layouts.
+ * The private read registry independently restricts which entries
+ * a worker may return.
  */
 enum class StorageArtifact : uint8_t
 {
@@ -177,6 +177,13 @@ constexpr bool IsManagedArtifact (StorageArtifact kind)
 	return kind == StorageArtifact::TunnelProfile || kind == StorageArtifact::TunnelIdentity;
 }
 
+/// Key creation is distinct from updating a mutable profile. Recheck
+/// this on the side that owns the filesystem operation.
+constexpr bool RequiresNewArtifact (StorageArtifact kind) noexcept
+{
+	return kind == StorageArtifact::DestinationKeys || kind == StorageArtifact::TunnelIdentity;
+}
+
 /// Only service-generated IDs can name a managed leaf. Validate the
 /// complete typed name at both the writer and the worker.
 constexpr bool IsManagedLeaf (StorageArtifact kind, std::string_view name)
@@ -195,7 +202,8 @@ inline constexpr std::string_view MERGE_CONFLICTS_HEADER = "#openi2pd-merge-conf
 inline constexpr size_t MERGE_CONFLICTS_LIMIT = 512 * 1024;
 
 /// Independent of the write registry. A private input grants no
-/// creation, replacement or removal operation. IDs are IPC v6.
+/// creation, replacement or removal operation. Selectors longer
+/// than 49 bytes require IPC v8.
 struct PrivateInputSpec
 {
 	uint8_t kind;
@@ -206,11 +214,59 @@ struct PrivateInputSpec
 /// derived from the canonical identity by the worker.
 inline constexpr std::string_view ROUTER_CACHE_INPUT = "ri-";
 inline constexpr std::string_view PROFILE_CACHE_INPUT = "pp-";
+/// Class 15 only. The worker observed a missing shard or leaf below
+/// the validated profile root. A read failure never grants first use.
+inline constexpr std::string_view PROFILE_CACHE_ABSENT = "PP00";
+
+// Private input 25 covers the implemented LeaseSet encryption layouts.
+// The write namespace also understands reserved numeric key IDs. Those
+// IDs must not turn into new read capabilities by accident.
+inline constexpr std::string_view DESTINATION_KEY_INPUT_PREFIX = "destinations/";
+inline constexpr std::string_view DESTINATION_KEY_ABSENT = "DK00";
+inline constexpr size_t DESTINATION_KEY_LIMIT = 512;
+inline constexpr size_t DESTINATION_KEY_NAME_SIZE = 52 + 2;
+inline constexpr std::string_view DESTINATION_KEY_TYPES = "04567";
+
+constexpr bool IsDestinationKeyInput (std::string_view selector) noexcept
+{
+	if (!selector.starts_with (DESTINATION_KEY_INPUT_PREFIX)) return false;
+	selector.remove_prefix (DESTINATION_KEY_INPUT_PREFIX.size ());
+	if (selector.size () != DESTINATION_KEY_NAME_SIZE + 4 || !selector.ends_with (".dat") || selector[52] != '.')
+		return false;
+	// A 32-byte identity ends with one significant bit and four zero bits.
+	return (selector[51] == 'a' || selector[51] == 'q')
+		&& selector.substr (0, 52).find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") == selector.npos
+		&& DESTINATION_KEY_TYPES.find (selector[53]) != selector.npos;
+}
+
+/// Exact public/private record sizes for supported destination keys.
+/// Only type 4 has both compact and legacy padded records.
+constexpr bool ValidDestinationKeySize (char type, size_t size) noexcept
+{
+	switch (type)
+	{
+	case '0': return size == DESTINATION_KEY_LIMIT;
+	case '4': return size == 64 || size == DESTINATION_KEY_LIMIT;
+	case '5':
+	case '6':
+	case '7': return size == 64;
+	default: return false;
+	}
+}
+
+/// Check a class 25 file before returning it to a consumer. Both
+/// readers synthesize the absence marker only for a missing leaf.
+constexpr bool ValidDestinationKeyRecord (std::string_view selector, size_t size) noexcept
+{
+	constexpr size_t type = DESTINATION_KEY_INPUT_PREFIX.size () + DESTINATION_KEY_NAME_SIZE - 1;
+	return IsDestinationKeyInput (selector) && ValidDestinationKeySize (selector[type], size);
+}
 
 /// Closed selectors for the data worker. Only fixed directories
-/// (family, addressbook, sybil-analysis) are accepted.
+/// (family, addressbook, sybil-analysis, destinations) are accepted.
 constexpr PrivateInputSpec ClassifyPrivateInput (std::string_view name) noexcept
 {
+	if (IsDestinationKeyInput (name)) return { 25, DESTINATION_KEY_LIMIT };
 	if (name == SYBIL_STORAGE_BLOCKLIST_SELECTOR) return { 22, SYBIL_STORAGE_BLOCKLIST_MAX };
 	if (name.starts_with (SYBIL_STORAGE_REPORT_SELECTOR_PREFIX)
 		&& IsCanonicalSybilStorageReportName (name.substr (SYBIL_STORAGE_REPORT_SELECTOR_PREFIX.size ())))
@@ -318,8 +374,13 @@ constexpr bool ValidArtifactSize (StorageArtifact kind, std::string_view name, s
 	case StorageArtifact::RouterInfoCache: return size && size <= ROUTER_CACHE_LIMIT;
 	case StorageArtifact::PeerProfile: return size && size <= PROFILE_CACHE_LIMIT;
 	case StorageArtifact::AddressEtag:
-	case StorageArtifact::AddressIdentity:
-	case StorageArtifact::DestinationKeys: return size && size <= MAX_ARTIFACT_SIZE;
+	case StorageArtifact::AddressIdentity: return size && size <= MAX_ARTIFACT_SIZE;
+	case StorageArtifact::DestinationKeys:
+		if (name.size () == DESTINATION_KEY_NAME_SIZE && DESTINATION_KEY_TYPES.find (name.back ()) != name.npos)
+			return ValidDestinationKeySize (name.back (), size);
+		// Preserve the legacy opaque artifact contract for other numeric
+		// IDs. These never qualify as a private destination key input.
+		return size && size <= MAX_ARTIFACT_SIZE;
 	}
 	return false;
 }
@@ -393,13 +454,16 @@ bool IsArtifactStorageInstalled ();
 bool RequiresArtifactStorage ();
 /*
  * Write one artifact through the installed writer, or through the
- * direct backend while privsep.artifacts is disabled. A failed write
- * leaves the previous file intact (the writer replaces atomically), is
- * logged at most once per minute per kind and returns false to the
- * caller. It is never retried through the filesystem.
+ * direct backend while privsep.artifacts is disabled. The backend
+ * must publish destination keys and managed identities only if
+ * absent. Other artifacts support atomic replacement. Failure
+ * includes uncertain durability after publication. Never retry
+ * through the filesystem after a delegated failure.
  */
 bool WriteArtifact (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes);
-/* Remove one artifact; an already absent artifact is a success. */
+/// Remove a supported artifact. Absence is an idempotent success.
+/// A managed identity is never removable. Explicit destination key
+/// removal requires a private, single-link file in a validated directory.
 bool RemoveArtifact (StorageArtifact kind, std::string_view name);
 /*
  * List existing Sybil report epochs newest-first. Use the installed

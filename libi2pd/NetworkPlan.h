@@ -7,7 +7,7 @@
 #ifndef OPENI2PD_NETWORK_PLAN_H
 #define OPENI2PD_NETWORK_PLAN_H
 #include <array>
-#include <charconv>
+#include "Decimal.h"
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -53,11 +53,8 @@ struct NetworkPlan
 			auto end = wire.find ('/');
 			if ((end == wire.npos) != (i == keys.size ())) return { };
 			auto field = wire.substr (0, end);
-			if (field.empty () || (field.size () > 1 && field.front () == '0')) return { };
 			auto & value = i ? plan.values[i - 1] : plan.revision;
-			const auto * last = field.data () + field.size ();
-			auto result = std::from_chars (field.data (), last, value);
-			if (result.ec != std::errc { } || result.ptr != last) return { };
+			if (!ReadCanonicalDecimal (field, value)) return { };
 			if (i && (value < low[i - 1] || value > high[i - 1])) return { };
 			if (end != wire.npos) wire.remove_prefix (end + 1);
 		}

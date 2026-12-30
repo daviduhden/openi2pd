@@ -63,11 +63,15 @@ namespace datagram
 		template <typename Callback> class ReceiverSlot
 		{
 		public:
-			explicit ReceiverSlot (Callback callback)
+			explicit ReceiverSlot (Callback callback, bool tunnel = false, bool exclusive = false)
 				: m_Callback (std::move (callback))
+				, m_IsTunnel (tunnel)
+				, m_Exclusive (exclusive || tunnel)
 			{
 			}
 			bool HasCallback () const { return static_cast<bool> (m_Callback); }
+			bool IsTunnel () const noexcept { return m_IsTunnel; }
+			bool IsExclusive () const noexcept { return m_Exclusive; }
 
 			template <typename... Args> bool Invoke (Args &&... args)
 			{
@@ -140,6 +144,8 @@ namespace datagram
 
 		private:
 			Callback m_Callback;
+			const bool m_IsTunnel;
+			const bool m_Exclusive;
 			std::mutex m_Mutex;
 			std::condition_variable m_Drained;
 			size_t m_InFlight = 0;
@@ -175,15 +181,23 @@ namespace datagram
 		using Clock = std::chrono::steady_clock;
 		Clock::time_point deadline = Clock::time_point::max ();
 		i2p::garlic::GarlicDeliveryOptions garlic { };
+		// If present, the caller owns this send until handoff. Revocation
+		// also covers a deferred LeaseSet lookup on a shared destination.
+		// A queued packet must never keep the caller or grant alive.
+		std::optional<std::weak_ptr<const std::atomic<bool>>> cancellation { };
 
 		bool Expired (Clock::time_point now = Clock::now ()) const noexcept
 		{
-			return deadline != Clock::time_point::max () && now >= deadline;
+			if (deadline != Clock::time_point::max () && now >= deadline) return true;
+			if (!cancellation) return false;
+			const auto canceled = cancellation->lock ();
+			return !canceled || canceled->load (std::memory_order_acquire);
 		}
 
 		bool IsDefault () const noexcept
 		{
-			return deadline == Clock::time_point::max () && garlic.bundleLeaseSet && !garlic.tags && !garlic.threshold;
+			return !cancellation && deadline == Clock::time_point::max () && garlic.bundleLeaseSet && !garlic.tags && !garlic.threshold
+				&& !garlic.deliveryToken && !garlic.deliveryTimeoutMilliseconds;
 		}
 	};
 
@@ -271,8 +285,7 @@ namespace datagram
 		/// payloads. The caller keeps any remaining lifecycle decision:
 		/// Stop() does not clear the remote LeaseSet and does not mark the
 		/// object unusable, so a retained handle may queue again.
-		/// @note DatagramDestination calls this for every session under
-		///       its own mutex during destruction.
+		/// Removal from the owning table also retires the handle.
 		void Stop ();
 
 		/* @brief ack the garlic routing path */
@@ -280,7 +293,8 @@ namespace datagram
 
 		/// Queue the message and policy together. Expired and
 		/// excess messages are dropped, including during lookup.
-		void SendMsg (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery = { });
+		/// True on local admission, without a remote delivery guarantee.
+		bool SendMsg (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery = { });
 		void FlushSendQueue (bool waitForLeaseSet = true);
 		/*
 		 * get the last time in milliseconds for when we used this datagram
@@ -290,6 +304,12 @@ namespace datagram
 
 		bool IsRatchets () const;
 		void SetRemoteLeaseSet (std::shared_ptr<const i2p::data::LeaseSet> ls);
+		/// Pin the authenticated blinded publication before the first send.
+		/// Refuse a stale lookup rather than resolving the clear hash.
+		bool PinBlindedLeaseSet (std::shared_ptr<const i2p::data::LeaseSet> ls);
+		/// Reattach a configured b33 peer after session eviction. An
+		/// expired, authenticated record conveys refresh authority only.
+		bool BindBlindedPeer (const std::shared_ptr<const i2p::data::LeaseSet> & previous);
 		std::shared_ptr<const i2p::data::LeaseSet> GetRemoteLeaseSet () const;
 		const i2p::data::IdentHash & GetRemoteIdent () const { return m_RemoteIdent; }
 
@@ -310,6 +330,8 @@ namespace datagram
 		// request LeaseSet update from floodfill in case our copy contains
 		// dead leases
 		void RequestUpdatedLeaseSet ();
+		/// A deferred probe refresh expires with its delivery grant.
+		void RequestUpdatedLeaseSet (const DatagramDelivery & delivery);
 
 		uint32_t GetNumPathDrops () const { return m_NumPathDrops.load (std::memory_order_relaxed); }
 		uint32_t GetNumDroppedNoPath () const { return m_NumDroppedNoPath.load (std::memory_order_relaxed); }
@@ -343,20 +365,37 @@ namespace datagram
 		Info GetSessionInfo () const;
 
 	private:
-		// Caller holds m_Mutex. GetSharedRoutingPath may re-enter
-		// FlushSendQueue through the LeaseSet request callback only after the
-		// lock is released.
-		std::shared_ptr<i2p::garlic::GarlicRoutingPath> GetSharedRoutingPath ();
-		void SendMsgLocked (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery = { });
+		friend class DatagramDestination;
+		void Retire ();
+		bool MatchesIdentity () const;
+		bool CanSendLocked () const;
+		// Caller holds m_Mutex. Only the posted lookup can call back into
+		// the session, including for a synchronous refusal.
+		std::shared_ptr<const i2p::garlic::GarlicRoutingPath> GetSharedRoutingPath (
+			bool allowLookup = true, bool retry = true);
+		bool SendMsgLocked (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery = { });
 		void PruneExpiredLocked (DatagramDelivery::Clock::time_point now);
 		friend struct DatagramQueueTestAccess;
 		void FlushSendQueueLocked (bool waitForLeaseSet);
 		bool IsRatchetsLocked () const { return m_RoutingSession && m_RoutingSession->IsRatchets (); }
 
-		void HandleLeaseSetUpdated (std::shared_ptr<i2p::data::LeaseSet> ls);
+		struct LeaseWait
+		{
+			// A refresh may outlive a send only while the owner
+			// still authorizes the operation.
+			std::optional<DatagramDelivery> explicitRefresh;
+		};
+		void RequestLeaseSetLocked (std::optional<DatagramDelivery> refresh = std::nullopt);
+		void StartLookup (const std::shared_ptr<LeaseWait> & wait);
+		bool AttachBlindedPeer (std::shared_ptr<const i2p::data::LeaseSet> record, bool configured);
+		bool InstallLeaseSetLocked (std::shared_ptr<const i2p::data::LeaseSet> ls,
+			const i2p::data::BlindedRenewal * renewal = nullptr);
+		void HandleLeaseSetUpdated (const std::shared_ptr<LeaseWait> & wait, std::shared_ptr<i2p::data::LeaseSet> ls,
+			const i2p::data::BlindedRenewal * renewal = nullptr);
 
 	private:
 		std::shared_ptr<i2p::client::ClientDestination> m_LocalDestination;
+		const i2p::data::IdentHash m_LocalIdent;
 		const i2p::data::IdentHash m_RemoteIdent;
 		// m_Mutex serializes the send queue, the routing-session state and
 		// the remote LeaseSet. SAM calls SendDatagramTo/SendDatagram from its
@@ -379,7 +418,8 @@ namespace datagram
 		std::atomic<uint64_t> m_LastUse { 0 }; // milliseconds
 		std::atomic<uint32_t> m_NumPathDrops { 0 }, m_NumDroppedNoPath { 0 };
 		uint64_t m_LastFlush = 0; // milliseconds, guarded by m_Mutex
-		bool m_RequestingLS = false;
+		std::shared_ptr<LeaseWait> m_RequestingLS;
+		bool m_Retired = false;
 		bool m_LoggedIncompatibleLeaseSet = false;
 		std::atomic<DatagramVersion> m_Version { eDatagramV1 };
 		std::function<void (const I2NPMessage &)> m_SendObserver; // guarded by m_Mutex
@@ -436,9 +476,15 @@ namespace datagram
 		typedef std::function<void (
 			uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len)>
 			RawReceiver;
-		typedef std::shared_ptr<detail::ReceiverSlot<Receiver>> ReceiverSlotPtr;
+		using PeerRawReceiver = std::function<void (const i2p::data::IdentHash * peer, uint8_t protocol,
+			uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len)>;
+		// Ports can carry several framings over the same session. Answer
+		// each datagram according to the observed I2CP protocol.
+		using ProtocolReceiver = std::function<void (const i2p::data::IdentityEx & from, uint8_t protocol,
+			uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len, const i2p::util::Mapping * options)>;
+		using ReceiverSlotPtr = std::shared_ptr<detail::ReceiverSlot<ProtocolReceiver>>;
 		typedef std::shared_ptr<detail::ReceiverSlot<HashReceiver>> HashReceiverSlotPtr;
-		typedef std::shared_ptr<detail::ReceiverSlot<RawReceiver>> RawReceiverSlotPtr;
+		typedef std::shared_ptr<detail::ReceiverSlot<PeerRawReceiver>> RawReceiverSlotPtr;
 
 	public:
 		/// Weak handle to a registered callback; destruction alone does not
@@ -487,16 +533,21 @@ namespace datagram
 
 		DatagramDestination (std::shared_ptr<i2p::client::ClientDestination> owner, bool gzip, DatagramVersion version);
 		~DatagramDestination ();
+		/// Permanently close session admission and retire retained handles.
+		/// Existing receiver registrations keep their own drain barriers.
+		void Stop ();
 
 		// `version` selects the framing of this message. eDatagramDefault
 		// keeps the session's version; an explicit V1/V2/V3 overrides it so a
 		// SAM subsession style is not frozen by the destination's default.
 		// Borrow payload for this call. Null is valid only for length zero;
 		// invalid null/nonempty input is refused before session admission.
-		void SendDatagramTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
+		// The four send calls report local admission. A true result can
+		// still precede lease lookup failure, expiration or peer loss.
+		bool SendDatagramTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
 			uint16_t fromPort = 0, uint16_t toPort = 0, DatagramVersion version = eDatagramDefault,
 			DatagramDelivery delivery = { });
-		void SendRawDatagramTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
+		bool SendRawDatagramTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
 			uint16_t fromPort = 0, uint16_t toPort = 0, uint8_t protocol = DATAGRAM_RAW_PROTOCOL,
 			DatagramDelivery delivery = { });
 		// Send-time entry points may be called from SAM socket threads. The
@@ -504,11 +555,13 @@ namespace datagram
 		// pool is thread-safe and the gzip deflator is serialized.
 
 		std::shared_ptr<DatagramSession> GetSession (const i2p::data::IdentHash & ident);
+		/// Inspect the current identity's session without creating one.
+		std::shared_ptr<DatagramSession> FindSession (const i2p::data::IdentHash & ident) const;
 		// Direct send overloads share the same null/empty payload contract.
-		void SendDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload, size_t len,
+		bool SendDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload, size_t len,
 			uint16_t fromPort, uint16_t toPort, const i2p::util::Mapping * options = nullptr,
 			DatagramVersion version = eDatagramDefault, DatagramDelivery delivery = { });
-		void SendRawDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload, size_t len,
+		bool SendRawDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload, size_t len,
 			uint16_t fromPort, uint16_t toPort, uint8_t protocol = DATAGRAM_RAW_PROTOCOL,
 			DatagramDelivery delivery = { });
 		void FlushSendQueue (std::shared_ptr<DatagramSession> session);
@@ -524,12 +577,35 @@ namespace datagram
 		// PORT_ANY).
 		ReceiverRegistration SetReceiver (const Receiver & receiver, uint16_t port = 0, uint8_t protocol = 0);
 
-		/// Atomically reserve both tunnel slots or throw without
-		/// evicting either owner. Only port zero grants fallback.
+		/// Reserve an exact listener key in the selected registry.
+		/// An occupied key, a tunnel reservation on that port or a
+		/// stopped destination returns an empty registration.
+		/// Set*Receiver cannot replace the claim. Reset releases it.
+		/// Only port zero can receive packets for unrelated ports.
+		/// At a nonzero port, an identity claim for protocol zero
+		/// reserves every identity framing on that port.
+		/// Requires shared ownership. Claims and resets serialize
+		/// with other registrations, never with callback execution.
+		ReceiverRegistration ClaimReceiver (const Receiver & receiver, uint16_t port, uint8_t protocol);
+		/// Reserve a hash listener under the ClaimReceiver contract.
+		ReceiverRegistration ClaimHashReceiver (const HashReceiver & receiver, uint16_t port, uint8_t protocol);
+		/// Reserve a raw listener under the ClaimReceiver contract.
+		/// Streaming and typed datagram protocols are refused.
+		ReceiverRegistration ClaimRawReceiver (const RawReceiver & receiver, uint16_t port, uint8_t protocol);
+
+		/// Reserve both slots for an exact port across all protocols or
+		/// throw without evicting an owner. Only port zero grants fallback.
+		/// Set*Receiver returns an empty registration for an occupied
+		/// tunnel port until both registrations have been reset.
 		/// Reset both registrations outside callbacks before
 		/// releasing their target. Requires shared ownership.
 		std::pair<ReceiverRegistration, ReceiverRegistration> ClaimTunnelReceivers (
 			const Receiver & receiver, const RawReceiver & raw, uint16_t port);
+		/// Reserve the same two slots. The raw callback borrows the peer
+		/// hash for this invocation only. A null peer means the inbound
+		/// ratchet has no bound destination or there is no ratchet.
+		std::pair<ReceiverRegistration, ReceiverRegistration> ClaimTunnelReceiversWithPeer (
+			const ProtocolReceiver & receiver, const PeerRawReceiver & raw, uint16_t port);
 
 		// Sender-hash receiver with the same keying. DATAGRAM3 registers
 		// protocol 20.
@@ -547,16 +623,13 @@ namespace datagram
 
 		std::shared_ptr<DatagramSession::Info> GetInfoForRemote (const i2p::data::IdentHash & remote);
 
-		// Rebuild the cached Datagram1/2 sender identity after SetPrivateKeys
-		// or an offline-signature refresh.
-		void RefreshIdentity ();
-
 		// clean up stale sessions
 		void CleanUp ();
 
 	private:
-		std::shared_ptr<DatagramSession> ObtainSession (const i2p::data::IdentHash & ident);
-		std::shared_ptr<DatagramSession> FindSession (const i2p::data::IdentHash & ident) const;
+		std::shared_ptr<DatagramSession> ObtainSession (
+			const i2p::data::IdentHash & ident, DatagramVersion observed = eDatagramDefault);
+		std::shared_ptr<const i2p::data::LeaseSet> FindSenderLeaseSet (const i2p::data::IdentHash & ident) const;
 
 		std::shared_ptr<I2NPMessage> CreateDataMessage (
 			const std::vector<std::pair<const uint8_t *, size_t>> & payloads, uint16_t fromPort, uint16_t toPort,
@@ -564,13 +637,20 @@ namespace datagram
 
 		void HandleDatagram (uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len,
 			i2p::garlic::ECIESX25519AEADRatchetSession * from);
-		void HandleRawDatagram (uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len);
+		static ProtocolReceiver IgnoreProtocol (const Receiver & receiver);
+		static PeerRawReceiver IgnoreRawPeer (const RawReceiver & receiver);
+		void HandleRawDatagram (uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len,
+			i2p::garlic::ECIESX25519AEADRatchetSession * from);
 		void HandleDatagram2 (uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len,
 			i2p::garlic::ECIESX25519AEADRatchetSession * from);
 		void HandleDatagram3 (uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len,
 			i2p::garlic::ECIESX25519AEADRatchetSession * from);
 
 		ReceiverSlotPtr FindReceiver (uint16_t port, uint8_t protocol);
+		ReceiverRegistration RegisterReceiver (const Receiver & receiver, uint16_t port, uint8_t protocol, bool exclusive);
+		ReceiverRegistration RegisterHashReceiver (const HashReceiver & receiver, uint16_t port, uint8_t protocol, bool exclusive);
+		ReceiverRegistration RegisterRawReceiver (const RawReceiver & receiver, uint16_t port, uint8_t protocol, bool exclusive);
+		bool TunnelClaimedLocked (uint16_t port) const;
 		HashReceiverSlotPtr FindHashReceiver (uint16_t port, uint8_t protocol);
 		RawReceiverSlotPtr FindRawReceiver (uint16_t port, uint8_t protocol);
 		bool ResetRegistration (const ReceiverRegistration & registration);
@@ -579,14 +659,15 @@ namespace datagram
 		std::shared_ptr<i2p::client::ClientDestination> m_Owner;
 
 		mutable std::mutex m_SessionsMutex;
+		std::atomic<bool> m_Stopped { false };
 		std::unordered_map<i2p::data::IdentHash, DatagramSession_ptr> m_Sessions;
 
 		ReceiverSlotPtr m_DefaultReceiver;
 		HashReceiverSlotPtr m_DefaultHashReceiver;
 		RawReceiverSlotPtr m_DefaultRawReceiver;
+		// One lock serializes overlapping port claims across all three
+		// registries. Slot invocation and draining run outside it.
 		std::mutex m_ReceiversMutex;
-		std::mutex m_HashReceiversMutex;
-		std::mutex m_RawReceiversMutex;
 		// (protocol << 16) | port for all three receiver kinds. Keying
 		// identity and hash receivers by protocol keeps a DATAGRAM2
 		// subsession from receiving Datagram1 payloads (and vice versa) on a
@@ -604,8 +685,6 @@ namespace datagram
 		i2p::data::GzipInflator m_Inflator;
 		std::mutex m_DeflatorMutex;
 		std::unique_ptr<i2p::data::GzipDeflator> m_Deflator;
-		std::mutex m_FromMutex;
-		std::vector<uint8_t> m_From;
 		// Thread-safe pool: messages are acquired on SAM threads and released
 		// from whichever thread drops the last reference.
 		i2p::util::MemoryPoolMt<I2NPMessageBuffer<I2NP_MAX_MESSAGE_SIZE>> m_I2NPMsgsPool;

@@ -23,6 +23,7 @@
 #include <inttypes.h>
 #include <string.h>
 #include <array>
+#include <limits>
 #include <atomic>
 #include <unordered_map>
 #include <map>
@@ -34,6 +35,7 @@
 #include <thread>
 #include <mutex>
 #include <memory>
+#include <optional>
 #include <random>
 #include "Crypto.h"
 #include "I2NPProtocol.h"
@@ -188,20 +190,45 @@ namespace garlic
 		uint32_t creationTime = 0; // seconds since epoch
 	};
 
-	// AESDecryption is associated with session tags and store key
+	class GarlicDestination;
+
+	/// An admitted reply belongs to the service that registered it.
+	/// Plain garlic endpoints without a service use the owner lifetime.
+	class ReplyKeyScope
+	{
+	public:
+		explicit ReplyKeyScope (const std::shared_ptr<const void> & run)
+			: m_Run (run)
+			, m_Bound (static_cast<bool> (run)) { }
+		bool IsCurrent (const GarlicDestination & destination) const;
+
+	private:
+		std::weak_ptr<const void> m_Run;
+		bool m_Bound;
+	};
+
+	// Incoming session tags may share a decryption key. A temporary
+	// reply key stays scoped even if the peer supplies additional tags.
 	class AESDecryption : public i2p::crypto::CBCDecryption
 	{
 	public:
-		AESDecryption (const uint8_t * key)
+		AESDecryption (const uint8_t * key, std::optional<ReplyKeyScope> reply = std::nullopt)
 			: m_Key (key)
+			, m_Reply (std::move (reply))
 		{
 			SetKey (key);
 		}
 		~AESDecryption () { m_Key.Wipe (); }
 		const i2p::crypto::AESKey & GetKey () const { return m_Key; };
+		bool IsReply () const { return m_Reply.has_value (); }
+		bool IsCurrent (const GarlicDestination & destination) const
+		{
+			return !m_Reply || m_Reply->IsCurrent (destination);
+		}
 
 	private:
 		i2p::crypto::AESKey m_Key;
+		std::optional<ReplyKeyScope> m_Reply;
 	};
 
 	struct GarlicRoutingPath
@@ -209,8 +236,12 @@ namespace garlic
 		std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel;
 		std::shared_ptr<const i2p::data::Lease> remoteLease;
 		// for streaming only
-		int rtt; // RTT
-		uint32_t updateTime; // seconds since epoch
+		int rtt = 0;
+		uint64_t updateTime = 0; // seconds since epoch
+		uint64_t leaseSetExpiry = 0; // signed routing deadline in milliseconds
+		bool IsCurrent () const;
+		/// Require the current lease and the deadline of its signed record.
+		bool MatchesLeaseSet (const i2p::data::LeaseSet & leaseSet) const;
 	};
 
 	// ElGamalAESEngine.MAX_TAGS_RECEIVED applies in both directions.
@@ -248,7 +279,6 @@ namespace garlic
 		}
 	};
 
-	class GarlicDestination;
 	class GarlicOwnerToken;
 
 	/// Lifetime-pinned destination reference returned by
@@ -356,12 +386,20 @@ namespace garlic
 		}
 		void CleanupUnconfirmedLeaseSet (uint64_t ts);
 
-		std::shared_ptr<GarlicRoutingPath> GetSharedRoutingPath ();
-		void SetSharedRoutingPath (std::shared_ptr<GarlicRoutingPath> path);
+		/// Consumers share a read-only snapshot. Refresh and replacement
+		/// publish a new path without mutating a concurrent user's copy.
+		std::shared_ptr<const GarlicRoutingPath> GetSharedRoutingPath ();
+		/// An invalid candidate cannot evict a valid path. Only an explicit
+		/// null pointer requests unconditional removal.
+		std::shared_ptr<const GarlicRoutingPath> SetSharedRoutingPath (const std::shared_ptr<GarlicRoutingPath> & path);
+		/// Retire only the observed publication. A late failure cannot
+		/// invalidate a replacement installed by another consumer.
+		bool ClearSharedRoutingPath (const std::shared_ptr<const GarlicRoutingPath> & observed);
+		void TouchSharedRoutingPath (const std::shared_ptr<const GarlicRoutingPath> & observed);
 		bool HasSharedRoutingPath () const
 		{
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
-			return (bool)m_SharedRoutingPath;
+			return m_SharedRoutingPath && m_SharedRoutingPath->IsCurrent ();
 		}
 
 		bool IsWithJava () const
@@ -376,6 +414,19 @@ namespace garlic
 		}
 
 		int NumSentPackets () const { return m_NumSentPackets.load (std::memory_order_relaxed); }
+		/// Streams share a routing session. Final release may run
+		/// outside the stream executor while another stream sends.
+		void AdjustNumSentPackets (int delta)
+		{
+			auto current = NumSentPackets ();
+			for (;;)
+			{
+				constexpr auto limit = (std::numeric_limits<int>::max) ();
+				const auto sum = static_cast<int64_t> (current) + delta;
+				const int next = sum <= 0 ? 0 : sum >= limit ? limit : static_cast<int> (sum);
+				if (m_NumSentPackets.compare_exchange_weak (current, next, std::memory_order_relaxed)) return;
+			}
+		}
 		void SetNumSentPackets (int numSentPackets)
 		{
 			m_NumSentPackets.store (numSentPackets, std::memory_order_relaxed);
@@ -392,6 +443,10 @@ namespace garlic
 		void SetOwner (GarlicDestination * owner);
 
 	protected:
+		/// Ratchet sessions distinguish an implicit handshake confirmation
+		/// from the first ES wire pair (0, 0) by session state. Ordinary
+		/// DeliveryStatus messages must carry a nonzero token.
+		bool ConfirmLeaseSetSubmission (uint32_t msgID);
 		LeaseSetUpdateStatus GetLeaseSetUpdateStatus () const
 		{
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
@@ -416,6 +471,18 @@ namespace garlic
 		{
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
 			m_LeaseSetSubmissionTime = ts;
+			if (ts)
+				m_LeaseSetSubmissionPath = m_SharedRoutingPath;
+			else
+				m_LeaseSetSubmissionPath.reset ();
+		}
+		/// A delayed publication timeout can invalidate only the path
+		/// observed when that publication was prepared.
+		void RetireUnconfirmedLeaseSetPath ()
+		{
+			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
+			ClearSharedRoutingPath (m_LeaseSetSubmissionPath.lock ());
+			m_LeaseSetSubmissionPath.reset ();
 		}
 
 		// Serializes the whole session state: leaseSet update bookkeeping,
@@ -429,8 +496,6 @@ namespace garlic
 		// before that map.
 		mutable std::recursive_mutex m_StateMutex;
 
-		std::shared_ptr<I2NPMessage> CreateEncryptedDeliveryStatusMsg (uint32_t msgID);
-
 	private:
 		mutable std::mutex m_OwnerMutex;
 		std::shared_ptr<GarlicOwnerToken> m_OwnerToken;
@@ -438,8 +503,9 @@ namespace garlic
 		LeaseSetUpdateStatus m_LeaseSetUpdateStatus = eLeaseSetDoNotSend;
 		uint32_t m_LeaseSetUpdateMsgID = 0;
 		uint64_t m_LeaseSetSubmissionTime = 0; // in milliseconds
+		std::weak_ptr<const GarlicRoutingPath> m_LeaseSetSubmissionPath;
 
-		std::shared_ptr<GarlicRoutingPath> m_SharedRoutingPath;
+		std::shared_ptr<const GarlicRoutingPath> m_SharedRoutingPath;
 		bool m_IsWithJava = false; // based on choked value from streaming
 		std::atomic<int> m_NumSentPackets { 0 }; // for limit number of sent messages in streaming
 		std::atomic<uint64_t> m_LastSendTime { 0 }; // for limit OB speed in streaming
@@ -448,9 +514,7 @@ namespace garlic
 		// for administrative views
 		virtual size_t GetNumOutgoingTags () const { return 0; };
 	};
-	// using GarlicRoutingSessionPtr =
-	// std::shared_ptr&lt;GarlicRoutingSession&gt;;
-	typedef std::shared_ptr<GarlicRoutingSession> GarlicRoutingSessionPtr; // TODO: replace to using after switch to 4.8
+	using GarlicRoutingSessionPtr = std::shared_ptr<GarlicRoutingSession>;
 
 	/// Outbound ElGamal/AES+SessionTag session for one remote destination.
 	///
@@ -477,6 +541,20 @@ namespace garlic
 			std::vector<SessionTag> sessionTags;
 			uint32_t tagsCreationTime;
 		};
+		// Keep the reply material and status bookkeeping local until
+		// the encrypted envelope and its I2NP header are complete.
+		struct PreparedPayload
+		{
+			GarlicOwnerLease owner;
+			std::shared_ptr<const void> replyRun;
+			std::unique_ptr<UnconfirmedTags> tags;
+			i2p::crypto::AESKey replyKey { };
+			SessionTag replyTag { };
+			uint32_t msgID = 0;
+			uint64_t timestamp = 0;
+			bool statusClove = false, leaseSetClove = false, leaseSetExpired = false;
+			~PreparedPayload () { replyKey.Wipe (); }
+		};
 
 	public:
 		ElGamalAESSession (GarlicDestination * owner, std::shared_ptr<const i2p::data::RoutingDestination> destination,
@@ -497,13 +575,14 @@ namespace garlic
 		bool CleanupUnconfirmedTags () override; // true after deletion
 
 	private:
-		size_t CreateAESBlock (
-			uint8_t * buf, size_t capacity, std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options);
+		size_t CreateAESBlock (uint8_t * buf, size_t capacity, const uint8_t * iv,
+			std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options, PreparedPayload & prepared);
 		size_t CreateGarlicPayload (uint8_t * payload, size_t capacity, std::shared_ptr<const I2NPMessage> msg,
-			std::unique_ptr<UnconfirmedTags> newTags, const GarlicDeliveryOptions & options);
+			const GarlicDeliveryOptions & options, PreparedPayload & prepared);
+		bool CommitPreparedPayload (PreparedPayload & prepared);
 		size_t CreateGarlicClove (
 			uint8_t * buf, size_t capacity, std::shared_ptr<const I2NPMessage> msg, bool isDestination);
-		size_t CreateDeliveryStatusClove (uint8_t * buf, size_t capacity, uint32_t msgID);
+		size_t CreateDeliveryStatusClove (uint8_t * buf, size_t capacity, PreparedPayload & prepared);
 
 		void TagsConfirmed (uint32_t msgID);
 		void TagsConfirmedImpl (uint32_t msgID, void (*checkpoint) ());
@@ -511,7 +590,11 @@ namespace garlic
 		std::unique_ptr<UnconfirmedTags> GenerateSessionTags (int count);
 
 	private:
+		friend class GarlicDestination;
 		std::shared_ptr<const i2p::data::RoutingDestination> m_Destination;
+		// Ownerless router and one-shot reply wrappers are valid.
+		// A detached destination session cannot become one of them.
+		const bool m_RequiresOwner = false;
 
 		// The tag list, the unconfirmed-tag map, the CBC encryption state and
 		// the IV are all mutated by WrapSingleMessage, which several client
@@ -567,8 +650,8 @@ namespace garlic
 		// not publish or protect any other destination state.
 		bool IsIdling () const { return m_IsIdling.load (std::memory_order_relaxed); };
 		void SetIsIdling (bool isIdling) { m_IsIdling.store (isIdling, std::memory_order_relaxed); };
-		void SetNumTags (int numTags) { m_NumTags = numTags; };
-		int GetNumTags () const { return m_NumTags; };
+		void SetNumTags (int numTags) { m_NumTags.store (numTags, std::memory_order_relaxed); };
+		int GetNumTags () const { return m_NumTags.load (std::memory_order_relaxed); };
 		void SetNumRatchetInboundTags (int numTags)
 		{
 			// 0 means "use the built-in default"; anything else is clamped to
@@ -577,14 +660,15 @@ namespace garlic
 				numTags = 0;
 			else if (numTags > ECIESX25519_MAX_INBOUND_TAGS)
 				numTags = ECIESX25519_MAX_INBOUND_TAGS;
-			m_NumRatchetInboundTags = numTags;
+			m_NumRatchetInboundTags.store (numTags, std::memory_order_relaxed);
 		};
-		int GetNumRatchetInboundTags () const { return m_NumRatchetInboundTags; };
+		int GetNumRatchetInboundTags () const { return m_NumRatchetInboundTags.load (std::memory_order_relaxed); };
 		// The window actually used for tag generation: the configured value,
 		// or Java's 320-tag default when crypto.ratchet.inboundTags is unset.
 		int GetEffectiveNumRatchetInboundTags () const
 		{
-			return m_NumRatchetInboundTags > 0 ? m_NumRatchetInboundTags : ECIESX25519_DEFAULT_INBOUND_TAGS;
+			const int configured = GetNumRatchetInboundTags ();
+			return configured > 0 ? configured : ECIESX25519_DEFAULT_INBOUND_TAGS;
 		}
 		i2p::crypto::HKDFContext & GetHKDFContext ()
 		{
@@ -597,7 +681,7 @@ namespace garlic
 			std::shared_ptr<const i2p::data::RoutingDestination> destination, bool attachLeaseSet,
 			bool requestNewIfNotFound = true);
 		void CleanupExpiredTags ();
-		void RemoveDeliveryStatusSession (uint32_t msgID);
+		void RemoveDeliveryStatusSession (uint32_t msgID, const GarlicRoutingSession * expected = nullptr);
 		/// Wrap one I2NP message for a router (not a destination) and return
 		/// the resulting Garlic message, or null when no session could be
 		/// created. A ratchet-capable router is wrapped with a one-shot
@@ -612,10 +696,16 @@ namespace garlic
 		bool AEADChaCha20Poly1305Decrypt (const uint8_t * msg, size_t msgLen, const uint8_t * ad, size_t adLen,
 			const uint8_t * key, const uint8_t * nonce, uint8_t * buf, size_t len);
 
-		void AddSessionKey (const uint8_t * key, const uint8_t * tag); // one tag
-		void AddECIESx25519Key (const uint8_t * key, uint64_t tag); // one tag
+		bool AddSessionKey (const uint8_t * key, const uint8_t * tag); // one tag
+		bool AddSessionKey (const uint8_t * key, const uint8_t * tag, const std::shared_ptr<const void> & run);
+		/// Publish the one-shot reply key only if the tag is available.
+		bool AddECIESx25519Key (const uint8_t * key, uint64_t tag);
+		bool AddECIESx25519Key (const uint8_t * key, uint64_t tag, const std::shared_ptr<const void> & run);
+		/// Read only the current run token. Called under the receive tag
+		/// mutex, so overrides must not take other locks or invoke callbacks.
+		virtual std::shared_ptr<const void> ReplyKeyGeneration () const { return {}; }
 		virtual bool SubmitSessionKey (const uint8_t * key, const uint8_t * tag); // from different thread
-		virtual void SubmitECIESx25519Key (const uint8_t * key, uint64_t tag); // from different thread
+		virtual bool SubmitECIESx25519Key (const uint8_t * key, uint64_t tag); // from different thread
 		void DeliveryStatusSent (GarlicRoutingSessionPtr session, uint32_t msgID);
 		/// Register an acknowledgement token only when it is unused and the
 		/// bounded delivery-status table has room. Returns false on refusal
@@ -675,15 +765,14 @@ namespace garlic
 		/// active-use barrier drained by CleanUp() and the destructor.
 		std::shared_ptr<GarlicOwnerToken> GetOwnerToken () const;
 		uint64_t AddECIESx25519SessionNextTagImpl (ReceiveRatchetTagSetPtr tagset, void (*checkpoint) ());
+		void CollectPersistentTags (std::vector<uint8_t> & contents) const;
 		bool SupportsRatchets () const { return GetRatchetsHighestCryptoType () > 0; }
-		// Called with m_TagsMutex held. Expired entries are removed first; if
-		// the hard map bound is still reached, arbitrary oldest entries are
-		// evicted so one authenticated peer cannot permanently deny tag
-		// registration to every other session. Removed tagsets are appended
-		// to `removed` (when given) so the caller can release them after
-		// unlocking: a ReceiveRatchetTagSet destructor calls back into its
-		// session.
-		void MakeRoomForECIESx25519Tag (size_t minSlots, std::vector<ReceiveRatchetTagSetPtr> * removed = nullptr);
+		// Called with m_TagsMutex held. Remove expired entries first,
+		// then evict only regular window tags. Callers must still check
+		// capacity when all slots hold live one-shot replies. Release
+		// removed tagsets after unlocking to allow session callbacks.
+		void MakeRoomForECIESx25519Tag (size_t minSlots, std::vector<ReceiveRatchetTagSetPtr> & removed,
+			const ReceiveRatchetTagSet * extending = nullptr);
 		void HandleAESBlock (uint8_t * buf, size_t len, std::shared_ptr<AESDecryption> decryption,
 			std::shared_ptr<i2p::tunnel::InboundTunnel> from);
 		void HandleGarlicPayload (uint8_t * buf, size_t len, std::shared_ptr<i2p::tunnel::InboundTunnel> from);
@@ -695,8 +784,8 @@ namespace garlic
 		std::atomic<bool> m_IsIdling;
 		mutable std::mutex m_OwnerTokenMutex;
 		std::shared_ptr<GarlicOwnerToken> m_OwnerToken;
-		// outgoing sessions
-		int m_NumTags;
+		// Session creation can race updates from a client thread.
+		std::atomic<int> m_NumTags;
 		mutable std::mutex m_SessionsMutex;
 		std::unordered_map<i2p::data::IdentHash, ElGamalAESSessionPtr> m_Sessions;
 		std::unordered_map<RatchetSessionKey, ECIESX25519AEADRatchetSessionPtr, RatchetSessionKeyHash>
@@ -712,7 +801,7 @@ namespace garlic
 		mutable std::deque<std::pair<i2p::data::Tag<32>, uint64_t>> m_NewSessionKeys; // key, timestamp
 		uint64_t m_LastIncomingSessionTimestamp; // in milliseconds
 		// incoming
-		int m_NumRatchetInboundTags;
+		std::atomic<int> m_NumRatchetInboundTags;
 		// Incoming tag maps are mutated by key submission (router/client
 		// threads), payload decoding, cleanup and administrative readers.
 		// Never invoke a tagset callback while holding this mutex: the

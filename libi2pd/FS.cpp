@@ -22,6 +22,7 @@
 #include <fstream>
 #include <mutex>
 #include <stdexcept>
+#include <string_view>
 #include <system_error>
 #include <sys/stat.h>
 
@@ -33,12 +34,15 @@
 #include <codecvt>
 #else
 #include <fcntl.h>
+#include <stdio.h>
 #include <sys/file.h>
 #include <unistd.h>
 #endif
 
 #include "Base.h"
 #include "FS.h"
+#include "TunnelConfigInput.h"
+#include "PrivateFilePublication.h"
 #include "Log.h"
 #include "Garlic.h"
 #include "Modern.h"
@@ -65,8 +69,8 @@ namespace fs
 	{
 		if (m_Attempted) return false;
 		m_Attempted = true;
+		if (!HasDataDirectoryName ()) return false;
 		const fs_lib::path root (GetDataDir ());
-		if (root.empty ()) return false;
 		const auto path = root / "i2pd.lock";
 #ifdef _WIN32
 		std::error_code error;
@@ -98,55 +102,235 @@ namespace fs
 #endif
 	}
 
-	size_t ReadRouterKeyFile (const fs_lib::path & path, std::span<uint8_t> buffer)
+	static bool ValidNativePath (const fs_lib::path & path)
 	{
-		// Treat only a missing leaf as first startup. A permissions
-		// or device error must not trigger replacement of an identity.
-		if (buffer.empty () || buffer.size () > 65536) throw std::invalid_argument ("Router: invalid key capacity");
+		return !path.empty () && path.native ().find (fs_lib::path::value_type { }) == fs_lib::path::string_type::npos;
+	}
+
+	enum class RegularInput { RouterKey, TunnelKey, Cache, TunnelConfig };
+
+	// Only configuration follows administrator-selected links and permits
+	// an empty file. Missing keys and cache entries have a distinct
+	// first-use meaning. Keep the two contracts separate at compile time.
+	template <RegularInput Kind>
+	static size_t ReadRegularFile (const fs_lib::path & path, size_t capacity, auto prepare)
+	{
+		constexpr bool cache = Kind == RegularInput::Cache;
+		constexpr bool config = Kind == RegularInput::TunnelConfig;
+		if (!ValidNativePath (path)) throw std::runtime_error ("FS: Invalid file path");
+		if (config ? capacity > MAX_TUNNEL_CONFIG_BYTES : !capacity || capacity > 65536)
+			throw std::invalid_argument ("FS: Invalid file capacity");
 #ifdef _WIN32
+		if (cache)
+		{
+			const auto parent = path.parent_path ();
+			if ((parent.has_parent_path () && StorageEntryType (parent.parent_path ()) != fs_lib::file_type::directory)
+				|| (!parent.empty () && StorageEntryType (parent) != fs_lib::file_type::directory))
+				throw std::runtime_error ("FS: Invalid cache directory");
+		}
 		const auto handle = CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-			FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+			config ? FILE_ATTRIBUTE_NORMAL : FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 		if (handle == INVALID_HANDLE_VALUE)
 		{
-			if (GetLastError () == ERROR_FILE_NOT_FOUND) return 0;
-			throw std::runtime_error ("Router: cannot open key file");
+			if (!config && GetLastError () == ERROR_FILE_NOT_FOUND) return 0;
+			throw std::runtime_error ("FS: Cannot open file");
 		}
 		auto closeFile = i2p::modern::ScopeExit ([handle] { CloseHandle (handle); });
 		BY_HANDLE_FILE_INFORMATION info { };
 		if (GetFileType (handle) != FILE_TYPE_DISK || !GetFileInformationByHandle (handle, &info)
 			|| (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
-			|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || !info.nFileSizeLow
-			|| info.nFileSizeLow > buffer.size ())
-			throw std::runtime_error ("Router: unsafe key file");
+			|| (!config && (info.nNumberOfLinks != 1 || !info.nFileSizeLow)) || info.nFileSizeHigh
+			|| info.nFileSizeLow > capacity)
+			throw std::runtime_error ("FS: Invalid file type, link count or size");
+		const auto buffer = prepare (info.nFileSizeLow);
 		DWORD received = 0;
-		if (!ReadFile (handle, buffer.data (), info.nFileSizeLow, &received, nullptr) || received != info.nFileSizeLow)
-			throw std::runtime_error ("Router: incomplete key file");
+		if (buffer.size () < info.nFileSizeLow
+			|| (info.nFileSizeLow && !ReadFile (handle, buffer.data (), info.nFileSizeLow, &received, nullptr))
+			|| received != info.nFileSizeLow)
+			throw std::runtime_error ("FS: Incomplete file");
+		BY_HANDLE_FILE_INFORMATION after { };
+		if (!GetFileInformationByHandle (handle, &after) || after.nNumberOfLinks != info.nNumberOfLinks
+			|| after.nFileSizeHigh
+			|| after.nFileSizeLow != received || after.dwFileAttributes != info.dwFileAttributes
+			|| CompareFileTime (&after.ftLastWriteTime, &info.ftLastWriteTime) != 0)
+			throw std::runtime_error ("FS: File changed during read");
 		return received;
 #else
-		const int fd = open (path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
+		// Pin each cache directory below the trusted data root.
+		// Only absence at the final open permits a fresh profile.
+		int store = -1, shard = -1;
+		auto closeDirectories = modern::ScopeExit (
+			[&]
+			{
+				if (shard >= 0) ::close (shard);
+				if (store >= 0) ::close (store);
+			});
+		if (cache && path.has_parent_path ())
+		{
+			const auto parent = path.parent_path ();
+			constexpr int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_DIRECTORY;
+			if (parent.has_parent_path () && parent.has_filename ())
+			{
+				store = ::open (parent.parent_path ().c_str (), flags);
+				if (store < 0) throw std::runtime_error ("FS: Cannot open cache directory");
+				shard = ::openat (store, parent.filename ().c_str (), flags);
+			}
+			else
+				shard = ::open (parent.c_str (), flags);
+			if (shard < 0) throw std::runtime_error ("FS: Cannot open cache shard");
+		}
+		constexpr int flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY | (config ? 0 : O_NOFOLLOW);
+		const int fd = shard >= 0 ? ::openat (shard, path.filename ().c_str (), flags) : ::open (path.c_str (), flags);
 		if (fd < 0)
 		{
-			if (errno == ENOENT) return 0;
-			throw std::runtime_error ("Router: cannot open key file");
+			if (!config && errno == ENOENT) return 0;
+			throw std::runtime_error ("FS: Cannot open file");
 		}
 		auto closeFile = i2p::modern::ScopeExit ([fd] { close (fd); });
 		struct stat info { };
-		if (fstat (fd, &info) || !S_ISREG (info.st_mode) || info.st_nlink != 1 || info.st_size <= 0
-			|| static_cast<uintmax_t> (info.st_size) > buffer.size ())
-			throw std::runtime_error ("Router: unsafe key file");
+		if (fstat (fd, &info) || !S_ISREG (info.st_mode)
+			|| (!config && (info.st_nlink != 1 || !info.st_size))
+			|| static_cast<uintmax_t> (info.st_size) > capacity)
+			throw std::runtime_error ("FS: Invalid file type, link count or size");
 		const auto size = static_cast<size_t> (info.st_size);
+		const auto buffer = prepare (size);
+		if (buffer.size () < size) throw std::runtime_error ("FS: Incomplete file");
 		size_t offset = 0;
 		while (offset < size)
 		{
 			const auto count = read (fd, buffer.data () + offset, size - offset);
 			if (count < 0 && errno == EINTR) continue;
-			if (count <= 0) throw std::runtime_error ("Router: incomplete key file");
+			if (count <= 0) throw std::runtime_error ("FS: Incomplete file");
 			offset += static_cast<size_t> (count);
 		}
-		if (fstat (fd, &info) || info.st_nlink != 1 || info.st_size != static_cast<off_t> (size))
-			throw std::runtime_error ("Router: key file changed during startup");
+		if constexpr (config)
+		{
+			// A virtual file can report a stable zero size and still
+			// return data. It cannot authorize removal of live tunnels.
+			uint8_t extra;
+			ssize_t count;
+			do
+			{
+				count = ::read (fd, &extra, 1);
+			}
+			while (count < 0 && errno == EINTR);
+			if (count != 0) throw std::runtime_error ("FS: Incomplete tunnel configuration");
+		}
+		struct stat after { };
+		const bool stable = !::fstat (fd, &after) && after.st_nlink == info.st_nlink && after.st_size == info.st_size
+			&& after.st_mode == info.st_mode && after.st_uid == info.st_uid
+#ifdef __APPLE__
+			&& after.st_mtimespec.tv_sec == info.st_mtimespec.tv_sec
+			&& after.st_mtimespec.tv_nsec == info.st_mtimespec.tv_nsec
+			&& after.st_ctimespec.tv_sec == info.st_ctimespec.tv_sec
+			&& after.st_ctimespec.tv_nsec == info.st_ctimespec.tv_nsec;
+#else
+			&& after.st_mtim.tv_sec == info.st_mtim.tv_sec && after.st_mtim.tv_nsec == info.st_mtim.tv_nsec
+			&& after.st_ctim.tv_sec == info.st_ctim.tv_sec && after.st_ctim.tv_nsec == info.st_ctim.tv_nsec;
+#endif
+		if (!stable) throw std::runtime_error ("FS: File changed during read");
 		return size;
 #endif
+	}
+
+	TunnelConfigSnapshot ReadTunnelConfigInputs (const std::string & mainFile, const std::string & directory)
+	{
+		if (mainFile.find ('\0') != mainFile.npos || directory.find ('\0') != directory.npos)
+			throw std::runtime_error ("FS: Invalid tunnel configuration path");
+		const fs_lib::path main (mainFile), fragments (directory);
+		if (!ValidNativePath (main) || !ValidNativePath (fragments))
+			throw std::runtime_error ("FS: Invalid tunnel configuration path");
+		auto present = [] (const fs_lib::path & path)
+		{
+			// symlink_status can report not_found for ENOTDIR. Only
+			// absence is optional. Preserve dangling links for rejection.
+			std::error_code error;
+			const auto status = fs_lib::symlink_status (path, error);
+			if (error && error != std::errc::no_such_file_or_directory)
+				throw std::runtime_error ("FS: Cannot inspect tunnel configuration path");
+			if (status.type () != fs_lib::file_type::not_found) return true;
+#ifdef _WIN32
+			// ERROR_PATH_NOT_FOUND can also mean a file occupies a
+			// directory component. An absent data directory is valid
+			// before first startup, provided its ancestor is usable.
+			for (auto parent = path.parent_path (); !parent.empty (); parent = parent.parent_path ())
+			{
+				const auto type = StorageEntryType (parent);
+				if (type != fs_lib::file_type::not_found)
+				{
+					if (type == fs_lib::file_type::none || !fs_lib::is_directory (parent))
+						throw std::runtime_error ("FS: Invalid tunnel configuration parent");
+					break;
+				}
+				if (parent == parent.root_path ())
+					throw std::runtime_error ("FS: Missing tunnel configuration root");
+			}
+#endif
+			return false;
+		};
+		TunnelConfigSnapshot snapshot;
+		auto collect = [&snapshot] (const fs_lib::path & path)
+		{
+			// A dangling link or pipe in the selected set must not look
+			// like removal of a running tunnel during reload.
+			if (snapshot.files.size () >= MAX_TUNNEL_CONFIG_FILES || !fs_lib::is_regular_file (path))
+				throw std::runtime_error ("FS: Invalid tunnel configuration source");
+			snapshot.files.push_back ({ path, { } });
+		};
+		if (present (main)) collect (main);
+		if (present (fragments))
+		{
+			const fs_lib::path suffix (".conf");
+			for (const auto & entry : fs_lib::directory_iterator (fragments))
+				if (entry.path ().filename ().native ().ends_with (suffix.native ())) collect (entry.path ());
+		}
+
+		for (auto & file : snapshot.files)
+		{
+			const auto size = ReadRegularFile<RegularInput::TunnelConfig> (file.path, snapshot.remaining,
+				[&file] (size_t length)
+				{
+					file.bytes.resize (length);
+					return file.bytes.mutable_view ();
+				});
+			if (file.bytes.as_string_view ().find ('\0') != std::string_view::npos)
+				throw std::runtime_error ("FS: Invalid tunnel configuration text");
+			snapshot.remaining -= size;
+		}
+		return snapshot;
+	}
+
+	size_t ReadRouterKeyFile (const fs_lib::path & path, std::span<uint8_t> buffer)
+	{
+		// Errors must propagate. Only an absent leaf permits first use.
+		return ReadRegularFile<RegularInput::RouterKey> (path, buffer.size (), [buffer] (size_t) { return buffer; });
+	}
+
+	SecureBytes ReadTunnelKeyInput (const std::string & path)
+	{
+		if (path.find ('\0') != path.npos) throw std::runtime_error ("FS: Invalid tunnel key path");
+		SecureBytes bytes;
+		ReadRegularFile<RegularInput::TunnelKey> (path, MAX_TUNNEL_KEY_BYTES,
+			[&bytes] (size_t length)
+			{
+				bytes.resize (length);
+				return bytes.mutable_view ();
+			});
+		return bytes;
+	}
+
+	std::optional<size_t> ReadCacheFile (const std::string & path, std::span<uint8_t> buffer)
+	{
+		if (path.empty () || path.find ('\0') != path.npos || buffer.empty () || buffer.size () > 65536)
+			return std::nullopt;
+		try
+		{
+			return ReadRegularFile<RegularInput::Cache> (path, buffer.size (), [buffer] (size_t) { return buffer; });
+		}
+		catch (const std::runtime_error &)
+		{
+			return std::nullopt;
+		}
 	}
 
 #ifdef _WIN32
@@ -190,7 +374,7 @@ namespace fs
 			PSID sid = &ace->SidStart;
 			if (!IsValidSid (sid)) return false;
 			if (EqualSid (sid, user))
-				found = true;
+				found = found || (ace->Mask & (FILE_READ_DATA | GENERIC_READ | GENERIC_ALL));
 			else if (!IsWellKnownSid (sid, WinLocalSystemSid))
 				return false;
 		}
@@ -211,7 +395,9 @@ namespace fs
 		LPWSTR sid = nullptr;
 		if (!ConvertSidToStringSidW (user->User.Sid, &sid)) return false;
 		auto freeSid = i2p::modern::ScopeExit ([&] { LocalFree (sid); });
-		const std::wstring sddl = L"D:P(A;;FA;;;" + std::wstring (sid) + L")(A;;FA;;;SY)";
+		// An elevated token can default to a group owner. A private file
+		// must be readable by the same service identity after replacement.
+		const std::wstring sddl = L"O:" + std::wstring (sid) + L"D:P(A;;FA;;;" + sid + L")(A;;FA;;;SY)";
 		if (!ConvertStringSecurityDescriptorToSecurityDescriptorW (
 				sddl.c_str (), SDDL_REVISION_1, &descriptor, nullptr))
 			return false;
@@ -219,7 +405,9 @@ namespace fs
 		PACL dacl = nullptr;
 		SECURITY_DESCRIPTOR_CONTROL control = 0;
 		DWORD revision = 0;
-		return GetSecurityDescriptorDacl (descriptor, &present, &dacl, &defaulted) && present && dacl
+		PSID owner = nullptr;
+		return GetSecurityDescriptorOwner (descriptor, &owner, &defaulted) && owner && EqualSid (owner, user->User.Sid)
+			&& GetSecurityDescriptorDacl (descriptor, &present, &dacl, &defaulted) && present && dacl
 			&& GetSecurityDescriptorControl (descriptor, &control, &revision) && (control & SE_DACL_PROTECTED);
 	}
 #endif
@@ -366,6 +554,7 @@ namespace fs
 
 	bool Init ()
 	{
+		if (!HasDataDirectoryName ()) return false;
 		// The root is chosen by the operator. Its two private children
 		// must be directories before cleanup traverses any existing tags.
 		const auto ensurePrivateChild = [] (const fs_lib::path & child)
@@ -424,10 +613,62 @@ namespace fs
 		return static_cast<uint32_t> (std::chrono::system_clock::to_time_t (sctp));
 	}
 
+	// Refuse redirected store entries. Preserve the difference between
+	// an absent leaf and a failure to inspect the filesystem.
+	fs_lib::file_type StorageEntryType (const fs_lib::path & path)
+	{
+		if (!ValidNativePath (path)) return fs_lib::file_type::none;
+#ifdef _WIN32
+		const auto attributes = GetFileAttributesW (path.c_str ());
+		if (attributes == INVALID_FILE_ATTRIBUTES)
+		{
+			const auto error = GetLastError ();
+			if (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND) return fs_lib::file_type::not_found;
+			return fs_lib::file_type::none;
+		}
+		if (attributes & FILE_ATTRIBUTE_REPARSE_POINT) return fs_lib::file_type::symlink;
+#endif
+		std::error_code error;
+		const auto type = fs_lib::symlink_status (path, error).type ();
+		if (error == std::errc::no_such_file_or_directory) return fs_lib::file_type::not_found;
+		return error ? fs_lib::file_type::none : type;
+	}
+
+	FileRemoval RemoveRegularFile (const std::string & path)
+	{
+		if (path.empty () || path.find ('\0') != path.npos) return FileRemoval::Error;
+		try
+		{
+			const fs_lib::path leaf (path);
+			// A missing shard is harmless. A file or link occupying
+			// that directory name must never be treated as absence.
+			if (leaf.has_parent_path ())
+			{
+				const auto parent = StorageEntryType (leaf.parent_path ());
+				if (parent == fs_lib::file_type::not_found) return FileRemoval::Missing;
+				if (parent != fs_lib::file_type::directory) return FileRemoval::Error;
+			}
+			const auto type = StorageEntryType (leaf);
+			if (type == fs_lib::file_type::not_found) return FileRemoval::Missing;
+			if (type != fs_lib::file_type::regular) return FileRemoval::Error;
+			std::error_code error;
+			if (fs_lib::hard_link_count (leaf, error) != 1 || error) return FileRemoval::Error;
+			const bool removed = fs_lib::remove (leaf, error);
+			if (error) return FileRemoval::Error;
+			return removed ? FileRemoval::Removed : FileRemoval::Missing;
+		}
+		catch (const std::system_error &)
+		{
+			// Converting a narrow path can fail before the first status call.
+			return FileRemoval::Error;
+		}
+	}
+
 	bool Remove (const std::string & path)
 	{
-		if (!fs_lib::exists (path)) return false;
-		return fs_lib::remove (path);
+		const auto result = RemoveRegularFile (path);
+		if (result == FileRemoval::Error) LogPrint (eLogError, "FS: File removal failed");
+		return result == FileRemoval::Removed;
 	}
 
 	bool Rename (std::string_view from, std::string_view to)
@@ -445,48 +686,33 @@ namespace fs
 	}
 
 	/*
-	 * @brief Durable, atomic replacement of one file.
+	 * @brief Publish a complete file under a trusted parent.
 	 * @param path target path; the parent directory supplies the temporary
 	 *             file.
 	 * @param contents full new contents (binary safe).
 	 * @param privateWrite create/replace with owner-only permissions and
 	 *                     refuse a directory or reparse target on Windows.
-	 * @return false when the replacement did not commit.
+	 * @param createOnly Refuse an existing target at publication time.
+	 * @return False on error, including uncertain durability after
+	 *         publication. Never assume a failed write rolled back.
 	 *
-	 * The sequence is the same on every platform: write a unique temporary
-	 * file in the target directory, flush it to stable storage, close it,
-	 * then rename it over the target, and finally flush the directory.
-	 * Nothing is ever written into the target name, so a crash leaves
-	 * either the old file or the new one, never a truncated mixture, and a
-	 * concurrent reader never sees a partial document. The temporary name
-	 * includes the PID and a process-wide counter, and POSIX creation uses
-	 * O_EXCL|O_NOFOLLOW so a pre-planted file or symlink cannot be
-	 * followed or overwritten; on POSIX the directory is opened with
-	 * O_DIRECTORY and O_NOFOLLOW and all operations use *at() calls
-	 * relative to it. A name collision is retried with the next counter
-	 * value instead of reusing a temporary that may already belong to
-	 * another writer.
-	 *
-	 * Notes for callers: - The whole write is serialised by one
-	 * process-wide mutex, so a slow disk delays every other atomic writer
-	 * in this process. That is intentional: it keeps the temporary-name
-	 * sequence and the store renames ordered. - On POSIX a successful
-	 * rename followed by a failed directory fsync reports false even
-	 * though the new contents are visible. The durability of that
-	 * replacement is therefore ambiguous, and a caller that tracks dirty
-	 * state must keep it rather than assume the update was lost. - Private
-	 * mode is applied with fchmod() to the already-open temporary before
-	 * the rename, so the secret is never chmod-ed after it became visible
-	 * under its final name.
+	 * Serialize staging and publication in this process. Create an
+	 * exclusive sibling, apply private permissions on the open file
+	 * and flush it before publication. POSIX uses directory-relative
+	 * operations and syncs the directory. Windows uses a write-through
+	 * move. A second creator cannot replace a published identity.
 	 */
-	bool AtomicWriteImpl (std::string_view path, std::string_view contents, bool privateWrite)
+	bool AtomicWriteImpl (std::string_view path, std::string_view contents, bool privateWrite, bool createOnly = false)
 	{
+		if (path.find ('\0') != path.npos) return false;
 		std::lock_guard writerLock (g_AtomicWriteMutex);
 		static std::atomic<uint64_t> sequence { 0 };
 		const fs_lib::path target { std::string (path) };
 		const auto parent = target.parent_path ();
 		if (target.empty () || target.filename ().empty ()) return false;
 #ifdef _WIN32
+		detail::WindowsPrivateDirectory directory;
+		if (createOnly && !directory.Open (parent.empty () ? fs_lib::path (".") : parent)) return false;
 		PSECURITY_DESCRIPTOR privateDescriptor = nullptr;
 		auto freeDescriptor = i2p::modern::ScopeExit (
 			[&]
@@ -506,12 +732,10 @@ namespace fs
 			if (attributes != INVALID_FILE_ATTRIBUTES
 				&& (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
 			{
-				LogPrint (eLogError, "FS: Refusing private replacement of directory/reparse target ", target.string ());
+				LogPrint (eLogError, "FS: Refusing private replacement of directory or reparse target");
 				return false;
 			}
 		}
-#else
-		(void)privateWrite;
 #endif
 		bool written = false;
 		for (unsigned attempt = 0; attempt < 16 && !written; ++attempt)
@@ -524,13 +748,14 @@ namespace fs
 #endif
 			temporary += ".tmp-" + std::to_string (process) + "-" + std::to_string (++sequence);
 #ifdef _WIN32
+			const DWORD access = GENERIC_WRITE | (privateWrite ? READ_CONTROL | FILE_READ_ATTRIBUTES : 0);
 			HANDLE file
-				= CreateFileW (temporary.c_str (), GENERIC_WRITE, 0, privateWrite ? &privateAttributes : nullptr,
+				= CreateFileW (temporary.c_str (), access, 0, privateWrite ? &privateAttributes : nullptr,
 					CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | (privateWrite ? FILE_FLAG_OPEN_REPARSE_POINT : 0), nullptr);
 			if (file == INVALID_HANDLE_VALUE)
 			{
 				if (GetLastError () == ERROR_FILE_EXISTS) continue;
-				LogPrint (eLogError, "FS: Can't create temporary file ", temporary.string ());
+				LogPrint (eLogError, "FS: Can't create temporary file");
 				return false;
 			}
 			bool tempCommitted = false;
@@ -544,6 +769,9 @@ namespace fs
 				{
 					if (file != INVALID_HANDLE_VALUE) CloseHandle (file);
 				});
+			// Check the effective ACL on the open handle before writing any
+			// private bytes. Unsupported filesystems must leave no payload.
+			if (privateWrite && !IsPrivateLeaseInput (file)) return false;
 			written = true;
 			size_t offset = 0;
 			while (offset < contents.size ())
@@ -562,9 +790,8 @@ namespace fs
 				written = false;
 			else
 				file = INVALID_HANDLE_VALUE;
-			if (written
-				&& !MoveFileExW (
-					temporary.c_str (), target.c_str (), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+			const DWORD moveFlags = MOVEFILE_WRITE_THROUGH | (createOnly ? 0u : MOVEFILE_REPLACE_EXISTING);
+			if (written && !MoveFileExW (temporary.c_str (), target.c_str (), moveFlags))
 				written = false;
 			else if (written)
 				tempCommitted = true;
@@ -590,15 +817,16 @@ namespace fs
 			const int dirfd = ::open (directory.c_str (), directoryFlags);
 			if (dirfd < 0)
 			{
-				LogPrint (eLogError, "FS: Can't securely open destination directory ", directory.string (), ": ",
-					strerror (errno));
+				LogPrint (eLogError, "FS: Can't securely open destination directory: ", strerror (errno));
 				return false;
 			}
 			auto closeDirectory = i2p::modern::ScopeExit ([&] { ::close (dirfd); });
 			struct stat directoryStatus;
-			if (::fstat (dirfd, &directoryStatus) != 0 || !S_ISDIR (directoryStatus.st_mode))
+			if (::fstat (dirfd, &directoryStatus) != 0 || !S_ISDIR (directoryStatus.st_mode)
+				|| (createOnly && ((directoryStatus.st_uid && directoryStatus.st_uid != ::geteuid ())
+					|| (directoryStatus.st_mode & 0022))))
 			{
-				LogPrint (eLogError, "FS: Destination parent is not a directory: ", directory.string ());
+				LogPrint (eLogError, "FS: Invalid destination directory");
 				return false;
 			}
 			const auto temporaryName = temporary.filename ().string ();
@@ -615,7 +843,7 @@ namespace fs
 			{
 				const int error = errno;
 				if (error == EEXIST) continue;
-				LogPrint (eLogError, "FS: Can't create temporary file ", temporary.string (), ": ", strerror (error));
+				LogPrint (eLogError, "FS: Can't create temporary file: ", strerror (error));
 				return false;
 			}
 			tempCreated = true;
@@ -638,31 +866,34 @@ namespace fs
 				}
 				offset += static_cast<size_t> (count);
 			}
-			if (written && ::fsync (fd) != 0) written = false;
 			if (written && privateWrite && ::fchmod (fd, S_IRUSR | S_IWUSR) != 0) written = false;
+			if (written && ::fsync (fd) != 0) written = false;
+			if (written && createOnly && !PrivateStagingMatches (dirfd, temporaryName.c_str (), fd, contents.size ()))
+				written = false;
 			if (::close (fd) != 0) written = false;
 			fileOpen = false;
-			if (written && ::renameat (dirfd, temporaryName.c_str (), dirfd, targetName.c_str ()) != 0)
-				written = false;
-			else if (written)
-				tempCommitted = true;
+			if (written)
+			{
+				written = createOnly ? PublishNewPrivateFile (dirfd, temporaryName.c_str (), targetName.c_str ())
+					: ::renameat (dirfd, temporaryName.c_str (), dirfd, targetName.c_str ()) == 0;
+				tempCommitted = written;
+			}
 			if (written)
 			{
 				if (::fsync (dirfd) != 0)
 				{
 					written = false;
-					LogPrint (eLogError, "FS: Replacement committed but directory durability is uncertain for ",
-						target.string ());
+					LogPrint (eLogError, "FS: File published but directory durability is uncertain");
 				}
 			}
 #endif
 			if (!written)
 			{
-				LogPrint (eLogError, "FS: Durable atomic replacement failed for ", target.string ());
+				LogPrint (eLogError, "FS: Durable atomic publication failed");
 				return false;
 			}
 		}
-		if (!written) LogPrint (eLogError, "FS: Unable to allocate temporary file for ", target.string ());
+		if (!written) LogPrint (eLogError, "FS: Unable to allocate temporary file");
 		return written;
 	}
 
@@ -674,6 +905,11 @@ namespace fs
 	bool AtomicWritePrivate (std::string_view path, std::string_view contents)
 	{
 		return AtomicWriteImpl (path, contents, true);
+	}
+
+	bool AtomicCreatePrivate (std::string_view path, std::string_view contents)
+	{
+		return AtomicWriteImpl (path, contents, true, true);
 	}
 
 	bool CreateDirectory (const std::string & path)
@@ -691,20 +927,20 @@ namespace fs
 	{
 		try
 		{
-			if (!fs_lib::exists (root)) fs_lib::create_directories (root);
+			if (StorageEntryType (root) == fs_lib::file_type::not_found) fs_lib::create_directories (root);
+			if (StorageEntryType (root) != fs_lib::file_type::directory) return false;
 
 			for (const auto character : chars)
 			{
 				auto p = root + i2p::fs::dirSep + prefix1 + character;
-				if (fs_lib::exists (p)) continue;
-				if (fs_lib::create_directory (p)) continue; /* ^ throws exception on failure */
-				return false;
+				if (StorageEntryType (p) == fs_lib::file_type::not_found) fs_lib::create_directory (p);
+				if (StorageEntryType (p) != fs_lib::file_type::directory) return false;
 			}
 		}
-		catch (std::exception & ex)
+		catch (const std::exception &)
 		{
-			LogPrint (eLogCritical, "FS: Can't init storage ", root, ": ", ex.what ());
-			ThrowFatal ("Can't init FS storage ", root, ": ", ex.what ());
+			LogPrint (eLogCritical, "FS: Storage initialization failed");
+			ThrowFatal ("FS: Storage initialization failed");
 			return false;
 		}
 		return true;
@@ -735,10 +971,11 @@ namespace fs
 
 	bool HashedStorage::MatchesPath (const fs_lib::path & candidate, const std::string & ident) const
 	{
-		if (ident.empty ()) return false;
+		if (ident.empty () || !ValidNativePath (candidate)) return false;
 		const fs_lib::path expected (Path (ident));
+		if (!ValidNativePath (expected)) return false;
 		if (candidate == expected) return true;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
 		// Init creates the upper-case shard first on a new store.
 		// Only the shard letter can alias. Base64 stays case-sensitive.
 		const auto shard = candidate.parent_path ();
@@ -748,16 +985,17 @@ namespace fs
 		auto alternate = canonical.filename ().native ();
 		if (alternate.empty ()) return false;
 		auto & letter = alternate.back ();
-		if (letter >= L'a' && letter <= L'z')
-			letter = static_cast<wchar_t> (letter - L'a' + L'A');
-		else if (letter >= L'A' && letter <= L'Z')
-			letter = static_cast<wchar_t> (letter - L'A' + L'a');
+		if (letter >= 'a' && letter <= 'z')
+			letter = static_cast<fs_lib::path::value_type> (letter - 'a' + 'A');
+		else if (letter >= 'A' && letter <= 'Z')
+			letter = static_cast<fs_lib::path::value_type> (letter - 'A' + 'a');
 		else
 			return false;
 		if (shard.filename ().native () != alternate) return false;
 
-		// Directories can opt into case sensitivity. Reject distinct
-		// directories and junctions even if the spelling matches.
+		// Both case-sensitive and case-insensitive volumes exist.
+		// Reject distinct directories, junctions and symbolic links.
+#ifdef _WIN32
 		for (const auto * directory : { &shard, &canonical })
 		{
 			const auto attributes = GetFileAttributesW (directory->c_str ());
@@ -768,34 +1006,96 @@ namespace fs
 		std::error_code ec;
 		return fs_lib::equivalent (shard, canonical, ec) && !ec;
 #else
+		struct stat found { }, wanted { };
+		return ::lstat (shard.c_str (), &found) == 0 && S_ISDIR (found.st_mode)
+			&& ::lstat (canonical.c_str (), &wanted) == 0 && S_ISDIR (wanted.st_mode)
+			&& found.st_dev == wanted.st_dev && found.st_ino == wanted.st_ino;
+#endif
+#else
 		return false;
 #endif
 	}
 
-	void HashedStorage::Remove (const std::string & ident)
+	bool HashedStorage::Remove (const std::string & ident)
 	{
-		std::string path = Path (ident);
-		if (!fs_lib::exists (path)) return;
-		fs_lib::remove (path);
-	}
-
-	void HashedStorage::Traverse (std::vector<std::string> & files)
-	{
-		Iterate ([&files] (const std::string & fname) { files.push_back (fname); });
-	}
-
-	void HashedStorage::Iterate (FilenameVisitor v)
-	{
-		fs_lib::path p (root);
-		fs_lib::recursive_directory_iterator it (p);
-		fs_lib::recursive_directory_iterator end;
-
-		for (; it != end; it++)
+		try
 		{
-			if (!fs_lib::is_regular_file (it->status ())) continue;
-			const std::string & t = it->path ().string ();
-			v (t);
+			return StorageEntryType (root) == fs_lib::file_type::directory && i2p::fs::Remove (Path (ident));
 		}
+		catch (const std::system_error &)
+		{
+			return false;
+		}
+	}
+
+	bool HashedStorage::Traverse (std::vector<std::string> & files)
+	{
+		const auto initialSize = files.size ();
+		auto rollback = i2p::modern::ScopeExit ([&files, initialSize] { files.resize (initialSize); });
+		if (!Iterate ([&files] (const std::string & name) { files.push_back (name); })) return false;
+		rollback.dismiss ();
+		return true;
+	}
+
+	bool HashedStorage::Iterate (FilenameVisitor v)
+	{
+		std::error_code error;
+		fs_lib::recursive_directory_iterator it;
+		fs_lib::path::string_type prefix;
+		try
+		{
+			const fs_lib::path directory (root);
+			prefix = fs_lib::path (prefix1).native ();
+			if (StorageEntryType (directory) != fs_lib::file_type::directory) return false;
+			it = fs_lib::recursive_directory_iterator (directory, error);
+			if (error) return false;
+		}
+		catch (const std::system_error &)
+		{
+			return false;
+		}
+		const fs_lib::recursive_directory_iterator end;
+		while (it != end)
+		{
+			const auto type = StorageEntryType (it->path ());
+			if (type == fs_lib::file_type::none || type == fs_lib::file_type::unknown
+				|| type == fs_lib::file_type::not_found)
+				return false;
+			// A worker creates shards lazily. An absent shard is valid,
+			// but a file or link blocking a shard hides its inventory.
+			if (!it.depth () && type != fs_lib::file_type::directory)
+			{
+				const auto namePart = it->path ().filename ().native ();
+				if (namePart.size () == prefix.size () + 1 && namePart.starts_with (prefix)
+					&& static_cast<unsigned> (namePart.back ()) < 128
+					&& i2p::data::IsBase64 (static_cast<char> (namePart.back ())))
+					return false;
+			}
+			// Path() uses one shard level. Never descend into links or
+			// unrelated subtrees within a shard.
+			if (it.depth () || type != fs_lib::file_type::directory) it.disable_recursion_pending ();
+			if (type == fs_lib::file_type::regular)
+			{
+				std::string filename;
+				try
+				{
+					filename = it->path ().string ();
+#ifdef _WIN32
+					// A lossy code-page conversion can name a different leaf.
+					if (fs_lib::path (filename) != it->path ()) return false;
+#endif
+				}
+				catch (const std::system_error &)
+				{
+					return false;
+				}
+				v (filename);
+			}
+			// A failed increment can also set the iterator to end.
+			it.increment (error);
+			if (error) return false;
+		}
+		return true;
 	}
 } // fs
 } // i2p

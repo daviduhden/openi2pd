@@ -15,11 +15,13 @@
 #define TUI_PROTOCOL_H__
 
 #include <array>
-#include <charconv>
+#include "Decimal.h"
 #include <concepts>
 #include <cstdint>
 #include <algorithm>
 #include "Expected.h"
+#include "ApplicationRoute.h"
+#include "TextScalar.h"
 #include "NetworkPlan.h"
 #include "FamilyName.h"
 #include "ManagedServerPolicy.h"
@@ -141,82 +143,9 @@ namespace tui
 
 	namespace detail
 	{
-		struct Utf8Scalar
-		{
-			uint32_t codePoint = 0;
-			size_t length = 1;
-			bool valid = false;
-		};
-
-		// Strict UTF-8 scalar decoder: overlong forms, surrogates,
-		// values above U+10FFFF, stray continuations and truncated tails
-		// are invalid and consume one byte so callers make progress.
-		inline Utf8Scalar DecodeUtf8Scalar (std::string_view text, size_t offset) noexcept
-		{
-			Utf8Scalar scalar;
-			if (offset >= text.size ()) return scalar;
-			const auto lead = static_cast<unsigned char> (text[offset]);
-			if (lead < 0x80)
-			{
-				scalar.codePoint = lead;
-				scalar.valid = true;
-				return scalar;
-			}
-			size_t extra = 0;
-			uint32_t value = 0;
-			unsigned char secondMinimum = 0x80;
-			unsigned char secondMaximum = 0xBF;
-			if (lead >= 0xC2 && lead <= 0xDF)
-			{
-				extra = 1;
-				value = lead & 0x1F;
-			}
-			else if (lead >= 0xE0 && lead <= 0xEF)
-			{
-				extra = 2;
-				value = lead & 0x0F;
-				if (lead == 0xE0)
-					secondMinimum = 0xA0;
-				else if (lead == 0xED)
-					secondMaximum = 0x9F;
-			}
-			else if (lead >= 0xF0 && lead <= 0xF4)
-			{
-				extra = 3;
-				value = lead & 0x07;
-				if (lead == 0xF0)
-					secondMinimum = 0x90;
-				else if (lead == 0xF4)
-					secondMaximum = 0x8F;
-			}
-			else
-				return scalar;
-			if (offset + extra >= text.size ()) return scalar;
-			for (size_t index = 1; index <= extra; ++index)
-			{
-				const auto next = static_cast<unsigned char> (text[offset + index]);
-				if (index == 1)
-				{
-					if (next < secondMinimum || next > secondMaximum) return scalar;
-				}
-				else if ((next & 0xC0) != 0x80)
-					return scalar;
-				value = (value << 6) | (next & 0x3F);
-			}
-			scalar.codePoint = value;
-			scalar.length = extra + 1;
-			scalar.valid = true;
-			return scalar;
-		}
-
-		inline bool IsUnsafeControl (uint32_t codePoint, bool keepTab = false) noexcept
-		{
-			if (codePoint == '\t') return !keepTab;
-			if (codePoint < 0x20) return true;
-			if (codePoint == 0x7F) return true;
-			return codePoint >= 0x80 && codePoint <= 0x9F;
-		}
-
+		using i2p::utf8::Utf8Scalar;
+		using i2p::utf8::DecodeUtf8Scalar;
+		using i2p::utf8::IsUnsafeControl;
 		inline bool IsSafeUtf8Text (std::string_view text) noexcept
 		{
 			for (size_t offset = 0; offset < text.size ();)
@@ -286,6 +215,25 @@ namespace tui
 		for (auto & ch : field)
 			if (ch == '|') ch = ' ';
 		return field;
+	}
+
+	/// A preview authorizes changes to these exact labels. A display
+	/// substitution that is safe for inventory would authorize an alias.
+	inline bool IsReviewableTunnelName (std::string_view name) noexcept
+	{
+		if (name.size () > MAX_TUNNEL_SERVICE_NAME_LENGTH || name.find_first_not_of (' ') == name.npos
+			|| name.find ('|') != name.npos)
+			return false;
+		for (size_t offset = 0; offset < name.size ();)
+		{
+			const auto scalar = detail::DecodeUtf8Scalar (name, offset);
+			if (!scalar.valid || detail::IsUnsafeControl (scalar.codePoint)
+				|| i2p::utf8::IsLineSeparator (scalar.codePoint)
+				|| i2p::utf8::IsDirectionalOrFormatControl (scalar.codePoint))
+				return false;
+			offset += scalar.length;
+		}
+		return true;
 	}
 
 	inline constexpr size_t MAX_TORRENT_RECORDS_PER_REQUEST = 200;
@@ -416,6 +364,47 @@ namespace tui
 		if (value == "i2cp") return AdminServiceId::I2CP;
 		if (value == "i2pcontrol") return AdminServiceId::I2PControl;
 		return std::nullopt;
+	}
+
+	struct RuntimeServiceRow
+	{
+		std::string id;
+		bool running;
+		bool configured;
+	};
+
+	// SERVICES has a bounded runtime inventory separate from both the
+	// proxy rows and the ticket-bearing tunnel page. Never synthesize a
+	// configured state or a writable row from a truncated inventory.
+	inline std::vector<RuntimeServiceRow> ParseRuntimeServices (std::string_view payload)
+	{
+		std::vector<RuntimeServiceRow> rows;
+		bool complete = false;
+		constexpr std::string_view prefix = "runtime.service=";
+		while (!payload.empty ())
+		{
+			const auto end = payload.find ('\n');
+			auto line = payload.substr (0, end);
+			payload.remove_prefix (end == payload.npos ? payload.size () : end + 1);
+			if (line.starts_with ("runtime.service.count="))
+			{
+				if (complete || line != "runtime.service.count=4") return { };
+				complete = true;
+				continue;
+			}
+			if (!line.starts_with (prefix)) continue;
+			line.remove_prefix (prefix.size ());
+			const auto split = line.find ('|');
+			const auto id = line.substr (0, split);
+			if (split == line.npos || !ParseAdminServiceId (id) || line.size () != split + 4
+				|| line[split + 2] != '|' || (line[split + 1] != '0' && line[split + 1] != '1')
+				|| (line.back () != '0' && line.back () != '1')
+				|| std::ranges::find (rows, id, &RuntimeServiceRow::id) != rows.end ())
+				return { };
+			rows.push_back ({ std::string (id), line[split + 1] == '1', line.back () == '1' });
+		}
+		if (!complete || rows.size () != 4) return { };
+		return rows;
 	}
 
 	enum class RequestType
@@ -561,12 +550,14 @@ namespace tui
 		TorrentPolicy,
 		TorrentFileSet,
 		TorrentDht,
-		TorrentTunnels
+		TorrentTunnels,
+		ApplicationRoute
 	};
 
 	struct Request
 	{
 		RequestType type;
+		std::optional<i2p::app::ApplicationRoute> route { };
 		uint64_t after = 0; // LOGS: last sequence seen by the client
 		// Record count for LOGS/PEERS/CONNECTIONS/NETDB-*/ADDRESSBOOK,
 		// ADDRESS-CONFLICTS and TORRENTS.
@@ -586,7 +577,8 @@ namespace tui
 		uint32_t peerCeiling = 0;
 		bool persistLimits = false;
 		int torrentId = 0; // TORRENT-*: engine-assigned torrent id
-		// TORRENT-REMOVE/TORRENT-REMOVE-ALL: explicit exact "files" token
+		// Both removal forms use an optional "if-revision N" guard
+		// followed by the independent, case-sensitive "files" opt-in.
 		bool deleteFiles = false;
 		// ADMIN TRANSIT/ONLINE/SERVICE-SET: requested state.
 		// ADMIN ADDRESS-CONFLICT-ADOPT/KEEP: true adopts, false keeps.
@@ -738,15 +730,10 @@ namespace tui
 			const auto split = text.find ('|', 35);
 			if (split == text.npos) return { };
 			const auto plainBytes = text.substr (35, split - 35), encodedBytes = text.substr (split + 1);
-			auto counter = [] (std::string_view value)
-			{
-				if (value.empty () || (value.size () > 1 && value.front () == '0')) return false;
-				uint64_t bytes { };
-				const auto end = value.data () + value.size ();
-				const auto [ptr, error] = std::from_chars (value.data (), end, bytes);
-				return error == std::errc { } && ptr == end;
-			};
-			if (!counter (plainBytes) || !counter (encodedBytes)) return { };
+			uint64_t bytes { };
+			if (!i2p::util::ReadCanonicalDecimal (plainBytes, bytes)
+				|| !i2p::util::ReadCanonicalDecimal (encodedBytes, bytes))
+				return { };
 			return HTTPGzipReport { text.substr (0, 32), plainBytes, encodedBytes, text[33] == '1' };
 		}
 	};
@@ -769,10 +756,7 @@ namespace tui
 				const auto end = input.find (',');
 				if ((end == input.npos) != (i == 5)) return { };
 				const auto field = input.substr (0, end);
-				if (field.empty () || field.size () > 2 || field == "-0" || (field.size () > 1 && field[0] == '0'))
-					return { };
-				auto [ptr, error] = std::from_chars (field.data (), field.data () + field.size (), result.values[i]);
-				if (error != std::errc { } || ptr != field.data () + field.size ()) return { };
+				if (field.size () > 2 || !i2p::util::ReadCanonicalDecimal (field, result.values[i])) return { };
 				if (end != input.npos) input.remove_prefix (end + 1);
 			}
 			const auto & [in, out, vi, vo, qi, qo] = result.values;
@@ -890,8 +874,7 @@ namespace tui
 			if (text.empty ())
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "empty numeric argument" });
 			uint64_t value = 0;
-			auto result = std::from_chars (text.data (), text.data () + text.size (), value);
-			if (result.ec != std::errc () || result.ptr != text.data () + text.size ())
+			if (!i2p::util::ReadDecimal (text, value))
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid numeric argument" });
 			return value;
 		}
@@ -1244,8 +1227,7 @@ namespace tui
 		case ConfigValueParser::SignedInteger:
 		{
 			int64_t value = 0;
-			const auto result = std::from_chars (input.data (), input.data () + input.size (), value);
-			if (result.ec != std::errc () || result.ptr != input.data () + input.size ()) return false;
+			if (!i2p::util::ReadDecimal (input, value)) return false;
 			if (value < option.minimum || value > option.maximum) return false;
 			normalized = std::to_string (value);
 			return true;
@@ -1253,8 +1235,7 @@ namespace tui
 		case ConfigValueParser::UnsignedInteger:
 		{
 			uint64_t value = 0;
-			const auto result = std::from_chars (input.data (), input.data () + input.size (), value);
-			if (result.ec != std::errc () || result.ptr != input.data () + input.size ()) return false;
+			if (!i2p::util::ReadDecimal (input, value)) return false;
 			if (value < static_cast<uint64_t> (option.minimum) || value > static_cast<uint64_t> (option.maximum))
 				return false;
 			normalized = std::to_string (value);
@@ -1377,9 +1358,7 @@ namespace tui
 			{
 				if (token == "*") return true;
 				if (std::ranges::find (values, token) == values.end ()) return false;
-				const auto end = token.data () + token.size ();
-				auto [ptr, error] = std::from_chars (token.data (), end, output);
-				return error == std::errc { } && ptr == end;
+				return i2p::util::ReadDecimal (token, output);
 			};
 			if (!decode (signatures, filter.substr (0, colon), result.signature)
 				|| !decode (encryption, filter.substr (colon + 1), result.crypto))
@@ -1636,6 +1615,14 @@ namespace tui
 		else if (command == "DESTINATIONS")
 		{
 			request.type = RequestType::Destinations;
+		}
+		else if (command == "APP-ROUTE")
+		{
+			request.route = i2p::app::ApplicationRoute::Parse (rest);
+			if (!request.route)
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid application route" });
+			request.type = RequestType::ApplicationRoute;
+			rest = { };
 		}
 		else if (command == "TUNNEL-CERT" || command == "TUNNEL-OFFLINE")
 		{
@@ -2748,8 +2735,6 @@ namespace tui
 			else if (command == "TORRENT-REMOVE")
 				request.type = RequestType::TorrentRemove;
 			else if (command == "TORRENT-REMOVE-ALL")
-				// Session-wide removal is addressed by the tunnel index alone;
-				// there is no per-torrent id to bind.
 				request.type = RequestType::TorrentRemoveAll;
 			else if (command == "TORRENT-START-ALL")
 				request.type = RequestType::TorrentStartAll;
@@ -2794,14 +2779,29 @@ namespace tui
 			else
 				request.type = RequestType::TorrentDht;
 
-			if (request.type == RequestType::TorrentRemoveAll)
+			if (request.type == RequestType::TorrentRemove || request.type == RequestType::TorrentRemoveAll)
 			{
-				// Bounded exactly like TORRENT-REMOVE: the only accepted
-				// option is the exact token "files"; anything else is
-				// rejected as an unknown remove option.
+				if (request.type == RequestType::TorrentRemove)
+				{
+					auto id = detail::ParseTorrentId (detail::NextToken (rest));
+					if (!id) return i2p::unexpected (id.error ());
+					request.torrentId = *id;
+				}
+				// Old clients can still speak v1. The updated clients put the
+				// guard first so an old server rejects it before any deletion.
 				if (!rest.empty ())
 				{
 					auto option = detail::NextToken (rest);
+					if (option == "if-revision")
+					{
+						const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+						if (!revision || !*revision
+							|| *revision > static_cast<uint64_t> (std::numeric_limits<int64_t>::max ()))
+							return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid list revision" });
+						request.pageRevision = *revision;
+						if (rest.empty ()) return request;
+						option = detail::NextToken (rest);
+					}
 					if (option != "files")
 						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "unknown remove option" });
 					request.deleteFiles = true;
@@ -2875,7 +2875,7 @@ namespace tui
 			else if (request.type == RequestType::TorrentDetail || request.type == RequestType::TorrentStart
 				|| request.type == RequestType::TorrentStop || request.type == RequestType::TorrentPause
 				|| request.type == RequestType::TorrentResume || request.type == RequestType::TorrentReannounce
-				|| request.type == RequestType::TorrentRecheck || request.type == RequestType::TorrentRemove
+				|| request.type == RequestType::TorrentRecheck
 				|| request.type == RequestType::TorrentAddTracker || request.type == RequestType::TorrentRemoveTracker
 				|| request.type == RequestType::TorrentCommentsEnable || request.type == RequestType::TorrentCommentAdd
 				|| request.type == RequestType::TorrentCommentHide || request.type == RequestType::TorrentCommentUnhide
@@ -2963,13 +2963,6 @@ namespace tui
 					if (!argument) return i2p::unexpected (argument.error ());
 					request.argument = std::move (*argument);
 					rest = { };
-				}
-				if (request.type == RequestType::TorrentRemove && !rest.empty ())
-				{
-					auto option = detail::NextToken (rest);
-					if (option != "files")
-						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "unknown remove option" });
-					request.deleteFiles = true;
 				}
 			}
 		}
@@ -3067,7 +3060,7 @@ namespace tui
 		{
 			auto code = detail::ParseUnsigned (detail::NextToken (rest));
 			auto length = detail::ParseUnsigned (detail::NextToken (rest));
-			if (!code || *code > static_cast<uint64_t> (ErrorCode::Internal) || !length
+			if (!code || !*code || *code > static_cast<uint64_t> (ErrorCode::Internal) || !length
 				|| *length > MAX_RESPONSE_PAYLOAD)
 				return i2p::unexpected (ProtocolError { ErrorCode::MalformedRequest, "invalid error response" });
 			header.status = ResponseStatus::Error;
@@ -3148,6 +3141,99 @@ namespace tui
 			return false;
 		}
 		return true;
+	}
+
+	enum class CommandDisposition { Unknown, Ok, Accepted, Error };
+
+	/// Bind an administrative result to the original unframed request.
+	/// Several verbs share one semantic action name in version 1.
+	inline bool MatchesAdminAction (std::string_view action, std::string_view request) noexcept
+	{
+		if (!request.starts_with ("ADMIN ")) return false;
+		request.remove_prefix (6);
+		if (request == "RELOAD TUNNELS") return action == "reload-tunnels";
+		auto verb = request.substr (0, request.find (' '));
+		if (verb == "ADDRESS-CAS") verb = "ADDRESS-REPLACE";
+		else if (verb == "PRIVATE-BIND" || verb == "PRIVATE-REMOVE") verb = "PRIVATE-BINDING";
+		else if (verb == "ACCESS-IMPORT" || verb == "ACCESS-REVOKE") verb = "LEASE-ACCESS";
+		else if (verb == "RESEED-LOCAL") verb = "RESEED";
+		if (verb.empty () || verb.size () != action.size ()) return false;
+		for (size_t i = 0; i < verb.size (); ++i)
+		{
+			const char upper = verb[i];
+			if (upper == '-' && action[i] == '-') continue;
+			if (upper < 'A' || upper > 'Z' || action[i] != upper - 'A' + 'a') return false;
+		}
+		return true;
+	}
+
+	/// An OK frame only acknowledges delivery. A write requires exactly
+	/// one result field. Reject ambiguous fields before a display parser
+	/// can discard them, truncate them or keep a later occurrence.
+	inline CommandDisposition ParseCommandDisposition (std::string_view payload, std::string_view expectedTunnel = { },
+		std::string_view adminRequest = { }) noexcept
+	{
+		using enum CommandDisposition;
+		if (payload.empty () || payload.size () > MAX_RESPONSE_PAYLOAD
+			|| payload.find_first_of ("\r\0", 0, 2) != std::string_view::npos)
+			return Unknown;
+		std::array<std::string_view, 32> names;
+		std::optional<std::string_view> code, admin, tunnel, outcome, stale;
+		size_t count = 0;
+		auto disposition = Unknown;
+		while (!payload.empty ())
+		{
+			const auto end = payload.find ('\n');
+			if (end == std::string_view::npos || count == names.size ()) return Unknown;
+			const auto line = payload.substr (0, end);
+			payload.remove_prefix (end + 1);
+			const auto equals = line.find ('=');
+			const auto name = line.substr (0, equals);
+			if (equals == std::string_view::npos || !ValidFieldName (name)) return Unknown;
+			for (size_t i = 0; i < count; ++i)
+				if (names[i] == name) return Unknown;
+			names[count++] = name;
+			const auto token = line.substr (equals + 1);
+			if (name == "code") code = token;
+			if (name == "admin") admin = token;
+			if (name == "tunnel") tunnel = token;
+			if (name == "outcome") outcome = token;
+			if (name == "page.stale") stale = token;
+			if (name == "command.unknown" || (name == "message" && token == "command outcome unknown"))
+				return Unknown;
+			if (name != "result") continue;
+			if (token == "ok") disposition = Ok;
+			else if (token == "accepted") disposition = Accepted;
+			else if (token == "error") disposition = Error;
+			else return Unknown;
+		}
+		if (stale && (expectedTunnel.empty () || *stale != "1" || disposition != Error)) return Unknown;
+		if (!expectedTunnel.empty ())
+			return adminRequest.empty () && tunnel == expectedTunnel && !admin && !code && !outcome && disposition != Accepted
+				? disposition
+				: Unknown;
+		// The early argument refusal has no administrative metadata.
+		if (disposition == Error && count == 1) return Error;
+		if (!admin || admin->empty () || admin->size () > MAX_FIELD_NAME || tunnel || !code
+			|| admin->front () == '-' || admin->back () == '-'
+			|| admin->find_first_not_of ("abcdefghijklmnopqrstuvwxyz-") != std::string_view::npos
+			|| (!adminRequest.empty () && !MatchesAdminAction (*admin, adminRequest)))
+			return Unknown;
+		// The v1 optional outcome refines a terminal result. A contradictory
+		// or unfamiliar value cannot authorize a follow-up action.
+		if (outcome)
+		{
+			const bool success = *outcome == "started" || *outcome == "stopped" || *outcome == "already-running"
+				|| *outcome == "already-stopped" || *outcome == "noop";
+			const bool failure = *outcome == "disabled" || *outcome == "exists" || *outcome == "unknown";
+			if (!(success && disposition == Ok) && !(failure && disposition == Error)) return Unknown;
+		}
+		if (disposition == Ok && code == "ok") return Ok;
+		if (disposition == Accepted && code == "accepted") return Accepted;
+		if (disposition == Error
+			&& (code == "queue-full" || code == "unavailable" || code == "invalid" || code == "failed"))
+			return Error;
+		return Unknown;
 	}
 
 	/// Append one sanitized, escaped "name=value\n" field. Invalid names

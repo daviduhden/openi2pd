@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <span>
+#include <stdexcept>
 #include "I2PEndian.h"
 #include "Blocklist.h"
 #include "Crypto.h"
@@ -763,6 +764,7 @@ namespace tunnel
 	void TunnelPool::TestTunnels (uint64_t ts)
 	{
 		const uint64_t nowMs = i2p::util::GetMillisecondsSinceEpoch ();
+		const uint64_t nowUs = i2p::util::GetMonotonicMicroseconds ();
 		// Tests are kept across ticks: a reply may legitimately arrive after
 		// this call. Only a test whose own deadline has passed counts as a
 		// failed test.
@@ -771,7 +773,7 @@ namespace tunnel
 			std::unique_lock<std::mutex> l (m_TestsMutex);
 			for (auto it = m_Tests.begin (); it != m_Tests.end ();)
 			{
-				if (it->second.expiration <= nowMs)
+				if (it->second.expiration <= nowUs)
 				{
 					expiredTests.push_back (it->second);
 					it = m_Tests.erase (it);
@@ -788,6 +790,7 @@ namespace tunnel
 		bool createOutbound = false, createInbound = false, inboundRemoved = false;
 		for (auto & test : expiredTests)
 		{
+			if (!IsCurrentTunnelTest (test)) continue;
 			if (test.outbound && !test.outbound->IsFailed () && test.outbound->GetState () != eTunnelStateExpiring)
 			{
 				const int strikes = test.outbound->AddTestStrike ();
@@ -868,6 +871,8 @@ namespace tunnel
 		// new tests
 		auto destination = GetLocalDestination ();
 		if (!destination) return;
+		const auto run = destination->ReplyKeyGeneration ();
+		if (!run) return;
 		std::vector<std::pair<std::shared_ptr<OutboundTunnel>, std::shared_ptr<InboundTunnel>>> newTests;
 		// Snapshots: the containers can be mutated by tunnel build replies
 		// and by DetachTunnels() while this thread works.
@@ -910,7 +915,6 @@ namespace tunnel
 		for (auto & it : newTests)
 		{
 			uint32_t msgID;
-			i2p::crypto::FillRandomBytes ({ reinterpret_cast<uint8_t *> (&msgID), sizeof (msgID) });
 			uint8_t key[32] { };
 			uint64_t tag = 0;
 			auto clearSecrets = i2p::modern::ScopeExit (
@@ -921,25 +925,36 @@ namespace tunnel
 				});
 			// Generate every secret before publishing test/key correlation.
 			// The guard also cleans the key if tag generation throws.
-			i2p::crypto::FillRandomBytes (key);
-			i2p::crypto::FillRandomBytes ({ reinterpret_cast<uint8_t *> (&tag), sizeof (tag) });
+			try
+			{
+				i2p::crypto::FillRandomBytes ({ reinterpret_cast<uint8_t *> (&msgID), sizeof (msgID) });
+				i2p::crypto::FillRandomBytes (key);
+				i2p::crypto::FillRandomBytes ({ reinterpret_cast<uint8_t *> (&tag), sizeof (tag) });
+			}
+			catch (const std::runtime_error &)
+			{
+				LogPrint (eLogError, "TunnelPool: Tunnel test randomness unavailable");
+				break;
+			}
 			auto msg = CreateTunnelTestMsg (msgID);
+			if (!msg) continue;
+			const auto sentTime = bufbe64toh (msg->GetPayload () + TUNNEL_TEST_TIMESTAMP_OFFSET);
 			msg = i2p::garlic::WrapECIESX25519Message (msg, key, tag);
 			if (!msg)
 			{
 				LogPrint (eLogWarning, "TunnelPool: Cannot encrypt tunnel test");
 				continue;
 			}
-			// Message framing can request randomness too. Complete it before
-			// registering either the reply key or the test's failure callback.
-			destination->SubmitECIESx25519Key (key, tag);
+			// Reserve the local test id before admitting reply material.
+			// A duplicate cannot occupy an otherwise unused receive tag.
 			TunnelTest test;
 			test.authority = std::make_shared<const TunnelTestAuthority> ();
+			test.reply.emplace (run);
 			test.outbound = it.first;
 			test.inbound = it.second;
-			test.sentTime = nowMs;
-			test.expiration = nowMs
-				+ GetTunnelTestTimeout (
+			test.sentTime = sentTime;
+			test.expiration = sentTime
+				+ 1000ULL * GetTunnelTestTimeout (
 					it.first->GetNumHops () + it.second->GetNumHops (), i2p::transport::transports.GetLocalDelay ());
 			{
 				std::unique_lock<std::mutex> l (m_TestsMutex);
@@ -955,7 +970,10 @@ namespace tunnel
 				});
 			auto s = shared_from_this ();
 			msg->onDrop = [msgID, authority = test.authority, s] () { s->HandleTunnelTestDrop (msgID, authority); };
-			// send
+			// A failed local registration says nothing about either peer.
+			// The guard retires only this test, without scoring the route.
+			if (!IsCurrentTunnelTest (test) || destination != GetLocalDestination ()
+				|| !destination->AddECIESx25519Key (key, tag, run)) continue;
 			it.first->SendTunnelDataMsgTo (it.second->GetNextIdentHash (), it.second->GetNextTunnelID (), msg);
 			submitted = true;
 		}
@@ -977,12 +995,22 @@ namespace tunnel
 		return retired;
 	}
 
+	bool TunnelPool::IsCurrentTunnelTest (const TunnelTest & test) const
+	{
+		const auto destination = GetLocalDestination ();
+		if (!test.reply) return !destination;
+		return IsActive () && destination && test.reply->IsCurrent (*destination)
+			&& (!test.inbound || test.inbound->GetTunnelPool ().get () == this)
+			&& (!test.outbound || test.outbound->GetTunnelPool ().get () == this);
+	}
+
 	void TunnelPool::HandleTunnelTestDrop (uint32_t msgID, const std::shared_ptr<const TunnelTestAuthority> & authority)
 	{
 		auto retired = RetireTunnelTest (msgID, authority);
 		// A reply, detach or replacement revokes the old drop callback's
 		// authority to remove or penalize any tunnel, even the same pair.
 		if (!retired || !retired->outbound) return;
+		if (!IsCurrentTunnelTest (*retired)) return;
 		retired->outbound->SetState (eTunnelStateFailed);
 		{
 			std::unique_lock<std::mutex> l (m_OutboundTunnelsMutex);
@@ -1028,31 +1056,36 @@ namespace tunnel
 
 	void TunnelPool::ProcessTunnelTest (std::shared_ptr<I2NPMessage> msg)
 	{
+		if (!msg || !msg->HasHeader () || msg->GetTypeID () != eI2NPTunnelTest
+			|| msg->GetSize () != TUNNEL_TEST_SIZE || msg->GetPayloadLength () != TUNNEL_TEST_SIZE || !msg->from)
+			return;
 		const uint8_t * buf = msg->GetPayload ();
-		uint32_t msgID = bufbe32toh (buf);
-		buf += 4;
-		uint64_t timestamp = bufbe64toh (buf);
-
-		ProcessTunnelTest (msgID, timestamp);
+		ProcessTunnelTestEcho (bufbe32toh (buf + TUNNEL_TEST_MSGID_OFFSET),
+			bufbe64toh (buf + TUNNEL_TEST_TIMESTAMP_OFFSET), msg->from.get ());
 	}
 
 	bool TunnelPool::ProcessTunnelTest (uint32_t msgID, uint64_t timestamp)
 	{
-		const auto now = i2p::util::GetMonotonicMicroseconds ();
-		if (timestamp > now || now - timestamp > TUNNEL_POOL_TEST_TIMEOUT_MAX * 1000U) return false;
+		return ProcessTunnelTestEcho (msgID, timestamp, nullptr);
+	}
+
+	bool TunnelPool::ProcessTunnelTestEcho (uint32_t msgID, uint64_t timestamp, const InboundTunnel * inbound)
+	{
+		uint64_t now;
 		TunnelTest test;
-		bool found = false;
 		{
 			std::unique_lock<std::mutex> l (m_TestsMutex);
+			now = i2p::util::GetMonotonicMicroseconds ();
 			auto it = m_Tests.find (msgID);
-			if (it != m_Tests.end ())
-			{
-				found = true;
-				test = it->second;
-				m_Tests.erase (it);
-			}
+			// A delayed echo must not claim a reused ID. Leave a late
+			// test for its own timeout, even before the next pool tick.
+			if (it == m_Tests.end () || it->second.sentTime != timestamp || timestamp > now
+				|| now - timestamp > TUNNEL_POOL_TEST_TIMEOUT_MAX * 1000U || now >= it->second.expiration
+				|| (inbound && it->second.inbound.get () != inbound)) return false;
+			test = std::move (it->second);
+			m_Tests.erase (it);
 		}
-		if (found)
+		if (!IsCurrentTunnelTest (test)) return false;
 		{
 			const auto dlt = static_cast<int> (now - timestamp);
 			LogPrint (eLogDebug, "Tunnels: Test of ", msgID, " successful. ", dlt, " microseconds");
@@ -1101,7 +1134,7 @@ namespace tunnel
 				test.inbound->AddLatencySample (latency);
 			}
 		}
-		return found;
+		return true;
 	}
 
 	bool TunnelPool::IsExploratory () const

@@ -296,6 +296,11 @@ std::shared_ptr<I2NPMessage> CreateLeaseSetDatabaseLookupMsg (const i2p::data::I
 
 bool ParseDatabaseSearchReply (const uint8_t * buf, size_t len, DatabaseSearchReply & reply)
 {
+	return ParseDatabaseSearchReply (buf, len, reply, UINT8_MAX);
+}
+
+bool ParseDatabaseSearchReply (const uint8_t * buf, size_t len, DatabaseSearchReply & reply, size_t maxPeers)
+{
 	if (!buf || len < DATABASE_SEARCH_REPLY_MIN_SIZE) return false;
 	const size_t num = buf[DATABASE_SEARCH_REPLY_COUNT_OFFSET];
 	const size_t peersEnd = DATABASE_SEARCH_REPLY_PEERS_OFFSET + num * 32;
@@ -304,8 +309,9 @@ bool ParseDatabaseSearchReply (const uint8_t * buf, size_t len, DatabaseSearchRe
 	if (peersEnd > len || len - peersEnd < 32) return false;
 	reply.key = i2p::data::IdentHash (buf + DATABASE_SEARCH_REPLY_KEY_OFFSET);
 	reply.peers.clear ();
-	reply.peers.reserve (num);
-	for (size_t i = 0; i < num; i++) reply.peers.emplace_back (buf + DATABASE_SEARCH_REPLY_PEERS_OFFSET + i * 32);
+	const auto retained = std::min (num, maxPeers);
+	reply.peers.reserve (retained);
+	for (size_t i = 0; i < retained; ++i) reply.peers.emplace_back (buf + DATABASE_SEARCH_REPLY_PEERS_OFFSET + i * 32);
 	reply.from = i2p::data::IdentHash (buf + peersEnd);
 	return true;
 }
@@ -721,7 +727,7 @@ bool IsI2NPDispatchDuplicate (const I2NPMessage & msg, uint64_t nowSeconds)
 
 void HandleI2NPMessage (std::shared_ptr<I2NPMessage> msg)
 {
-	if (!msg) return;
+	if (!msg || !msg->HasHeader ()) return;
 	uint8_t typeID = msg->GetTypeID ();
 	// The clove allow-list depends on the origin of the enclosing garlic:
 	// a tunnel-delivered clove is Java's InboundMessageDistributor path, a
@@ -748,6 +754,10 @@ void HandleI2NPMessage (std::shared_ptr<I2NPMessage> msg)
 				msg->GetExpiration (), " (", dropped, " expired messages)");
 		return;
 	}
+	// Hold one route across dispatch. A detached client tunnel must never
+	// acquire the router authority of an unpooled bootstrap tunnel.
+	const auto pool = msg->from ? msg->from->GetTunnelPool () : nullptr;
+	if (msg->from && !pool && msg->from->HadTunnelPool ()) return;
 	if (IsI2NPDispatchDuplicate (*msg, now / 1000))
 	{
 		const uint64_t dropped = GetI2NPDispatchCounters ().duplicate.fetch_add (1) + 1;
@@ -767,8 +777,8 @@ void HandleI2NPMessage (std::shared_ptr<I2NPMessage> msg)
 		break;
 	case eI2NPGarlic:
 	{
-		if (msg->from && msg->from->GetTunnelPool ())
-			msg->from->GetTunnelPool ()->ProcessGarlicMessage (msg);
+		if (pool)
+			pool->ProcessGarlicMessage (msg);
 		else
 			i2p::context.ProcessGarlicMessage (msg);
 		break;
@@ -776,11 +786,11 @@ void HandleI2NPMessage (std::shared_ptr<I2NPMessage> msg)
 	case eI2NPDatabaseStore:
 		// forward to netDb if came directly or through exploratory tunnel as
 		// response to our request
-		if (!msg->from || !msg->from->GetTunnelPool () || msg->from->GetTunnelPool ()->IsExploratory ())
+		if (!pool || pool->IsExploratory ())
 			i2p::data::netdb.PostI2NPMsg (msg);
 		break;
 	case eI2NPDatabaseSearchReply:
-		if (!msg->from || !msg->from->GetTunnelPool () || msg->from->GetTunnelPool ()->IsExploratory ())
+		if (!pool || pool->IsExploratory ())
 			i2p::data::netdb.PostDatabaseSearchReplyMsg (msg);
 		break;
 	case eI2NPDatabaseLookup:
@@ -789,18 +799,19 @@ void HandleI2NPMessage (std::shared_ptr<I2NPMessage> msg)
 		// InboundMessageDistributor, i.e. a garlic or plain message that
 		// crossed a tunnel. `fromTunnel` records exactly that for a clove;
 		// `from` covers a plain tunnel-delivered message.
-		if (IsDatabaseLookupDispatchAllowed (*msg) && i2p::context.IsFloodfill ()) i2p::data::netdb.PostI2NPMsg (msg);
+		if (CanQueueDatabaseLookup (*msg, i2p::context.IsFloodfill (), i2p::context.IsHidden ()))
+			i2p::data::netdb.PostI2NPMsg (msg);
 		break;
 	case eI2NPDeliveryStatus:
 	{
-		if (msg->from && msg->from->GetTunnelPool ())
-			msg->from->GetTunnelPool ()->ProcessDeliveryStatus (msg);
+		if (pool)
+			pool->ProcessDeliveryStatus (msg);
 		else
 			i2p::context.ProcessDeliveryStatusMessage (msg);
 		break;
 	}
 	case eI2NPTunnelTest:
-		if (msg->from && msg->from->GetTunnelPool ()) msg->from->GetTunnelPool ()->ProcessTunnelTest (msg);
+		if (pool) pool->ProcessTunnelTest (msg);
 		break;
 	case eI2NPVariableTunnelBuild:
 	case eI2NPTunnelBuild:
@@ -826,7 +837,7 @@ I2NPMessagesHandler::~I2NPMessagesHandler ()
 
 void I2NPMessagesHandler::PutNextMessage (std::shared_ptr<I2NPMessage> && msg)
 {
-	if (msg)
+	if (msg && msg->HasHeader ())
 	{
 		switch (msg->GetTypeID ())
 		{

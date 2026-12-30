@@ -42,6 +42,11 @@ namespace data
 	inline constexpr uint8_t BLIND_CACHE_AUTH_DH = 1;
 	inline constexpr uint8_t BLIND_CACHE_AUTH_PSK = 3;
 
+	/// Process-local identity of one credential registration. A cached
+	/// answer may retain this empty object, never the registration's
+	/// secrets. Compare it with the current entry on every admission.
+	struct BlindAuthorization final { };
+
 	/// Unblinded signing public key identity. Only Ed25519 and RedDSA
 	/// keys are blindable; the stored array is always 32 bytes.
 	struct BlindCacheKey
@@ -80,6 +85,7 @@ namespace data
 		uint64_t expiration = 0; // absolute Unix seconds; 0 = none
 		IdentHash blindedStoreHash { }; // derived for derivationDate
 		std::string derivationDate; // eight ASCII digits YYYYMMDD
+		std::shared_ptr<const BlindAuthorization> authorization; // never persisted
 	};
 
 	/// Input for AddOrUpdate(). A null destination preserves an

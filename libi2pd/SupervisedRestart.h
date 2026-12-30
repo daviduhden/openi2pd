@@ -8,7 +8,7 @@
 #define I2PD_SUPERVISED_RESTART_H
 
 #include <atomic>
-#include <charconv>
+#include "Decimal.h"
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -33,10 +33,8 @@ public:
 
 	static bool ValidGeneration (std::string_view text)
 	{
-		if (text.empty () || (text.front () == '0' && text.size () > 1)) return false;
 		uint64_t value = 0;
-		auto result = std::from_chars (text.data (), text.data () + text.size (), value);
-		return result.ec == std::errc { } && result.ptr == text.data () + text.size ();
+		return i2p::util::ReadCanonicalDecimal (text, value);
 	}
 
 	static bool SystemdContract (

@@ -43,6 +43,10 @@ namespace transport
 	 */
 	constexpr uint8_t SSU2_HOLE_PUNCH_VERSION = 2;
 
+	/// Validate the port, address, blocklist and ban policy before
+	/// a dial, relay, peer test or connection migration.
+	bool IsValidSSU2PathEndpoint (const boost::asio::ip::udp::endpoint & ep);
+
 	/*
 	 * Whether an out-of-session Peer Test packet may be answered.
 	 *
@@ -88,7 +92,7 @@ namespace transport
 
 		void SendPeerTest (uint8_t msg, const uint8_t * signedData, size_t signedDataLen,
 			std::shared_ptr<const i2p::data::RouterInfo::Address> addr, bool delayed = false);
-		bool ProcessPeerTest (uint8_t * buf, size_t len) override;
+		bool ProcessPeerTest (uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint & sender) override;
 		void Connect () override; // outgoing
 		bool ProcessFirstIncomingMessage (uint64_t connID, uint8_t * buf, size_t len) override; // incoming
 
@@ -102,7 +106,7 @@ namespace transport
 		// Returns false when no packet was built, encrypted or sent; callers
 		// must not schedule resends for such a failure.
 		bool SendPeerTest (uint8_t msg); // send or resend m_SignedData
-		void HandlePeerTest (const uint8_t * buf, size_t len) override;
+		void HandlePeerTest (const uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint * sender) override;
 		void HandleAddress (const uint8_t * buf, size_t len) override;
 
 		void ScheduleResend (uint8_t msg);
@@ -110,6 +114,7 @@ namespace transport
 
 	private:
 		uint8_t m_MsgNumReceived, m_NumResends;
+		const bool m_IsCharlie;
 		bool m_IsConnectedRecently, m_IsStatusChanged;
 		const uint64_t m_LinkGeneration;
 		std::vector<uint8_t> m_SignedData; // for resends

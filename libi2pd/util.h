@@ -358,18 +358,30 @@ namespace util
 	{
 	public:
 		Mapping () = default;
-		Mapping (const Mapping &) = default;
-		Mapping (Mapping &&) = default;
-		Mapping & operator= (const Mapping &) = default;
-		Mapping & operator= (Mapping &&) = default;
-		Mapping (std::initializer_list<std::pair<const std::string, std::string>> options)
-			: m_Options (options)
+		// Delegate first so a throwing insertion still wipes every
+		// previously copied value during constructor unwinding.
+		Mapping (const Mapping & other)
+			: Mapping ()
 		{
+			for (const auto & [key, value] : other.m_Options) Insert (key, value);
+		}
+		Mapping (Mapping &&) = default;
+		~Mapping () { CleanUp (); }
+		Mapping & operator= (Mapping other) noexcept
+		{
+			// Destroy the previous values through the same wiping path.
+			m_Options.swap (other.m_Options);
+			return *this;
+		}
+		Mapping (std::initializer_list<std::pair<const std::string, std::string>> options)
+			: Mapping ()
+		{
+			for (const auto & [key, value] : options) Insert (key, value);
 		}
 
-		/// Parse a 2-byte length-prefixed Mapping. Returns 0 only when
-		/// `len < 2`; otherwise returns the prefix plus the declared
-		/// body length even when the body is truncated or malformed.
+		/// Parse a 2-byte length-prefixed Mapping. Returns 0 for null or
+		/// short input, 2 for an incomplete body, otherwise the prefix
+		/// plus the declared body length even for malformed entries.
 		/// Tolerates malformed and duplicate entries; pre-validate the
 		/// wire bytes when strict rejection is required.
 		size_t FromBuffer (const uint8_t * buf, size_t len);
@@ -395,19 +407,27 @@ namespace util
 		std::string_view operator[] (std::string_view param) const;
 		bool Insert (std::string_view param, std::string_view value);
 		bool Contains (std::string_view param) const;
-		void CleanUp ();
+		/// Erase owned value bytes before releasing storage. Source strings,
+		/// read frames and any external copies have separate owners.
+		void CleanUp () noexcept;
 		bool IsEmpty () const { return m_Options.empty (); }
 
 		static std::string_view ExtractString (const uint8_t * buf, size_t len);
 		static size_t WriteString (std::string_view str, uint8_t * buf, size_t len);
 		static size_t WriteOption (std::string_view param, std::string_view value, uint8_t * buf, size_t len);
 
+		/// Consume one whole value. Missing and malformed options leave the
+		/// caller's default intact. Use Contains to distinguish those cases.
 		template <typename T> bool Get (std::string_view param, T & value) const
 		{
-			auto s = (*this)[param];
+			const auto s = (*this)[param];
 			if (s.empty ()) return false;
-			auto res = std::from_chars (s.data (), s.data () + s.size (), value);
-			return res.ec == std::errc ();
+			T parsed { };
+			const auto end = s.data () + s.size ();
+			const auto result = std::from_chars (s.data (), end, parsed);
+			if (result.ec != std::errc { } || result.ptr != end) return false;
+			value = parsed;
+			return true;
 		}
 		bool Get (std::string_view param, bool & value) const
 		{

@@ -188,7 +188,9 @@ namespace transport
 		/// existing attempt belongs to this router.
 		static bool Pending (const TransportConnectContext & connection, const data::RouterInfo::Address & address)
 		{
-			if (!connection.ssu2 || !connection.router || address.host.is_unspecified () || !address.port) return false;
+			if (!connection.ssu2 || !connection.router || address.host.is_unspecified ()
+				|| address.port <= 0 || address.port > UINT16_MAX)
+				return false;
 			const auto session = connection.ssu2->FindPendingOutgoingSession (
 				boost::asio::ip::udp::endpoint (address.host, static_cast<uint16_t> (address.port)));
 			const auto identity = session ? session->GetRemoteIdentity () : nullptr;

@@ -67,9 +67,20 @@ namespace garlic
 		// a stale clove must not be able to flood the log.
 		I2NPDropCounter g_GarlicParseDrops;
 		I2NPDropCounter g_ElGamalTagBudgetDrops;
+		I2NPDropCounter g_ECIESTagBudgetDrops;
 		I2NPDropCounter g_CloveStaleDrops;
 		I2NPDropCounter g_CloveReplayDrops;
 		I2NPDropCounter g_CloveDestinationDrops;
+
+		bool TagCurrent (uint32_t created, uint64_t now, uint64_t lifetime)
+		{
+			return created <= now && now - created < lifetime;
+		}
+
+		bool IncomingTagCurrent (uint32_t created, uint64_t now)
+		{
+			return TagCurrent (created, now, INCOMING_TAGS_EXPIRATION_TIMEOUT);
+		}
 	} // namespace
 
 	// Java MessageValidator: reject a clove whose expiration is older than
@@ -274,36 +285,87 @@ namespace garlic
 		m_OwnerToken = std::move (token);
 	}
 
-	std::shared_ptr<GarlicRoutingPath> GarlicRoutingSession::GetSharedRoutingPath ()
+	bool GarlicRoutingPath::IsCurrent () const
 	{
+		const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+		const auto seconds = now / 1000;
+		return outboundTunnel && remoteLease && outboundTunnel->IsEstablished () && now < leaseSetExpiry
+			&& now < remoteLease->endDate && seconds >= updateTime && seconds - updateTime <= ROUTING_PATH_EXPIRATION_TIMEOUT;
+	}
+
+	bool GarlicRoutingPath::MatchesLeaseSet (const i2p::data::LeaseSet & leaseSet) const
+	{
+		return leaseSetExpiry == leaseSet.GetExpirationTime () && IsCurrent () && leaseSet.ContainsLease (*remoteLease);
+	}
+
+	std::shared_ptr<const GarlicRoutingPath> GarlicRoutingSession::GetSharedRoutingPath ()
+	{
+		std::shared_ptr<const GarlicRoutingPath> retired;
 		std::lock_guard<std::recursive_mutex> l (m_StateMutex);
-		if (!m_SharedRoutingPath) return nullptr;
-		uint32_t ts = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
-		if (!m_SharedRoutingPath->outboundTunnel || !m_SharedRoutingPath->remoteLease
-			|| !m_SharedRoutingPath->outboundTunnel->IsEstablished ()
-			|| static_cast<uint64_t> (ts) * 1000LL > m_SharedRoutingPath->remoteLease->endDate
-			|| ts > m_SharedRoutingPath->updateTime + ROUTING_PATH_EXPIRATION_TIMEOUT)
-			m_SharedRoutingPath = nullptr;
+		if (m_SharedRoutingPath && !m_SharedRoutingPath->IsCurrent ()) retired = std::move (m_SharedRoutingPath);
 		return m_SharedRoutingPath;
 	}
 
-	void GarlicRoutingSession::SetSharedRoutingPath (std::shared_ptr<GarlicRoutingPath> path)
+	std::shared_ptr<const GarlicRoutingPath> GarlicRoutingSession::SetSharedRoutingPath (
+		const std::shared_ptr<GarlicRoutingPath> & path)
 	{
-		if (path && path->outboundTunnel && path->remoteLease)
-			path->updateTime = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
-		else
-			path = nullptr;
+		auto current = path ? std::make_shared<GarlicRoutingPath> (*path) : nullptr;
+		std::shared_ptr<const GarlicRoutingPath> retired;
 		std::lock_guard<std::recursive_mutex> l (m_StateMutex);
-		m_SharedRoutingPath = path;
+		if (current)
+		{
+			current->updateTime = i2p::util::GetSecondsSinceEpoch ();
+			if (!current->IsCurrent ()) return nullptr;
+		}
+		retired = std::exchange (m_SharedRoutingPath, std::move (current));
+		return m_SharedRoutingPath;
+	}
+
+	bool GarlicRoutingSession::ClearSharedRoutingPath (const std::shared_ptr<const GarlicRoutingPath> & observed)
+	{
+		std::lock_guard<std::recursive_mutex> l (m_StateMutex);
+		if (!observed || observed != m_SharedRoutingPath) return false;
+		m_SharedRoutingPath.reset ();
+		return true;
+	}
+
+	void GarlicRoutingSession::TouchSharedRoutingPath (const std::shared_ptr<const GarlicRoutingPath> & observed)
+	{
+		std::lock_guard<std::recursive_mutex> l (m_StateMutex);
+		if (!observed || m_SharedRoutingPath != observed || !observed->IsCurrent ()) return;
+		const auto now = i2p::util::GetSecondsSinceEpoch ();
+		if (observed->updateTime == now) return;
+		auto refreshed = std::make_shared<GarlicRoutingPath> (*observed);
+		refreshed->updateTime = now;
+		m_SharedRoutingPath = std::move (refreshed);
 	}
 
 	bool GarlicRoutingSession::MessageConfirmed (uint32_t msgID)
 	{
+		return msgID && ConfirmLeaseSetSubmission (msgID);
+	}
+
+	bool GarlicRoutingSession::ConfirmLeaseSetSubmission (uint32_t msgID)
+	{
 		std::lock_guard<std::recursive_mutex> l (m_StateMutex);
-		if (msgID && msgID == m_LeaseSetUpdateMsgID)
+		if (msgID == m_LeaseSetUpdateMsgID)
 		{
-			m_LeaseSetUpdateStatus = eLeaseSetUpToDate;
 			m_LeaseSetUpdateMsgID = 0;
+			// A fresh local publication supersedes the sent one even
+			// before a successor packet has supplied its own token.
+			if (m_LeaseSetUpdateStatus != eLeaseSetSubmitted)
+			{
+				m_LeaseSetSubmissionPath.reset ();
+				return false;
+			}
+			if (i2p::util::GetMillisecondsSinceEpoch () > m_LeaseSetSubmissionTime + LEASESET_CONFIRMATION_TIMEOUT)
+			{
+				m_LeaseSetUpdateStatus = eLeaseSetUpdated;
+				RetireUnconfirmedLeaseSetPath ();
+				return false;
+			}
+			m_LeaseSetUpdateStatus = eLeaseSetUpToDate;
+			m_LeaseSetSubmissionPath.reset ();
 			LogPrint (eLogInfo, "Garlic: LeaseSet update confirmed");
 			return true;
 		}
@@ -315,39 +377,23 @@ namespace garlic
 		uint32_t updateMsgID = 0;
 		{
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
-			if (m_LeaseSetUpdateMsgID && ts * 1000LL > m_LeaseSetSubmissionTime + LEASESET_CONFIRMATION_TIMEOUT)
+			if ((m_LeaseSetUpdateMsgID || m_LeaseSetUpdateStatus == eLeaseSetSubmitted)
+				&& ts * 1000LL > m_LeaseSetSubmissionTime + LEASESET_CONFIRMATION_TIMEOUT)
 			{
 				updateMsgID = m_LeaseSetUpdateMsgID;
 				m_LeaseSetUpdateMsgID = 0;
+				if (m_LeaseSetUpdateStatus == eLeaseSetSubmitted)
+				{
+					m_LeaseSetUpdateStatus = eLeaseSetUpdated;
+					RetireUnconfirmedLeaseSetPath ();
+				}
+				else
+					m_LeaseSetSubmissionPath.reset ();
 			}
 		}
 		// Drop the delivery-status ownership outside the session lock.
 		auto owner = GetOwner ();
-		if (updateMsgID && owner) owner->RemoveDeliveryStatusSession (updateMsgID);
-	}
-
-	std::shared_ptr<I2NPMessage> GarlicRoutingSession::CreateEncryptedDeliveryStatusMsg (uint32_t msgID)
-	{
-		auto msg = CreateDeliveryStatusMsg (msgID);
-		auto owner = GetOwner ();
-		if (owner)
-		{
-			//encrypt
-			uint8_t key[32], tag[32];
-			i2p::modern::ScopeExit eraseMaterial ([&key, &tag] {
-				OPENSSL_cleanse (key, sizeof (key));
-				OPENSSL_cleanse (tag, sizeof (tag));
-			});
-			if (RAND_bytes (key, sizeof (key)) != 1 || RAND_bytes (tag, sizeof (tag)) != 1)
-			{
-				LogPrint (eLogError, "Garlic: Can't generate DeliveryStatus session key");
-				return nullptr;
-			}
-			owner->SubmitSessionKey (key, tag);
-			ElGamalAESSession garlic (key, tag);
-			msg = garlic.WrapSingleMessage (msg);
-		}
-		return msg;
+		if (updateMsgID && owner) owner->RemoveDeliveryStatusSession (updateMsgID, this);
 	}
 
 	std::vector<std::shared_ptr<I2NPMessage>> GarlicRoutingSession::WrapMultipleMessages (
@@ -362,6 +408,7 @@ namespace garlic
 		std::shared_ptr<const i2p::data::RoutingDestination> destination, int numTags, bool attachLeaseSet)
 		: GarlicRoutingSession (owner, attachLeaseSet)
 		, m_Destination (destination)
+		, m_RequiresOwner (owner != nullptr)
 		, m_NumTags (std::clamp (numTags, 0, (int)MAX_ELGAMAL_AES_TAGS))
 	{
 		// create new session tags and session key
@@ -400,12 +447,15 @@ namespace garlic
 		// delivery-status callback below re-enters the owner, so the whole
 		// wrapping path runs under the recursive session lock.
 		std::lock_guard<std::recursive_mutex> l (m_StateMutex);
+		if (msg && !msg->HasHeader ()) return nullptr;
+		if (m_RequiresOwner && !GetOwner ()) return nullptr;
 		if (!m_SessionKeyValid)
 		{
 			LogPrint (eLogError, "Garlic: ElGamal/AES session key is not available");
 			return nullptr;
 		}
 		auto m = NewI2NPMessage ();
+		if (!m) return nullptr;
 		m->Align (12); // in order to get buf aligned to 16 (12 + 4)
 		const size_t baseLen = m->len;
 		const size_t capacity = baseLen <= m->maxLen ? m->maxLen - baseLen : 0;
@@ -430,7 +480,7 @@ namespace garlic
 			uint32_t ts = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
 			while (!m_SessionTags.empty ())
 			{
-				if (ts < m_SessionTags.front ().creationTime + OUTGOING_TAGS_EXPIRATION_TIMEOUT)
+				if (TagCurrent (m_SessionTags.front ().creationTime, ts, OUTGOING_TAGS_EXPIRATION_TIMEOUT))
 				{
 					tag = m_SessionTags.front ();
 					m_SessionTags.pop_front (); // use same tag only once
@@ -457,7 +507,7 @@ namespace garlic
 			}
 			// create ElGamal block. The padding is ignored by the receiver but
 			// is part of the encrypted plaintext, so it must not carry
-			// uninitialised stack contents.
+			// uninitialized stack contents.
 			ElGamalBlock elGamal;
 			i2p::modern::ScopeExit eraseBlock ([&elGamal] { OPENSSL_cleanse (&elGamal, sizeof (elGamal)); });
 			memcpy (elGamal.sessionKey, m_SessionKey, 32);
@@ -468,7 +518,7 @@ namespace garlic
 			}
 			memset (elGamal.padding, 0, sizeof (elGamal.padding));
 			uint8_t iv[32]; // IV is first 16 bytes
-			SHA256 (elGamal.preIV, 32, iv);
+			if (!SHA256 (elGamal.preIV, 32, iv)) return nullptr;
 			if (!m_Destination->Encrypt ((uint8_t *)&elGamal, buf))
 			{
 				LogPrint (eLogError, "Garlic: Destination has no usable ElGamal encryptor");
@@ -488,7 +538,7 @@ namespace garlic
 			// session tag
 			memcpy (buf, tag, 32);
 			uint8_t iv[32]; // IV is first 16 bytes
-			SHA256 (tag, 32, iv);
+			if (!SHA256 (tag, 32, iv)) return nullptr;
 			m_IV = iv;
 			buf += 32;
 			len += 32;
@@ -499,31 +549,12 @@ namespace garlic
 			LogPrint (eLogError, "Garlic: No room for AES block");
 			return nullptr;
 		}
-		const auto priorLeaseSetStatus = GetLeaseSetUpdateStatus ();
-		const auto priorLeaseSetMsgID = GetLeaseSetUpdateMsgID ();
-		const auto priorLeaseSetTime = GetLeaseSetSubmissionTime ();
-		const bool hadUnconfirmedTags = options.deliveryToken && m_UnconfirmedTagsMsgs.contains (options.deliveryToken);
-		const bool hadDeliveryStatus
-			= options.deliveryToken && GetOwner () && GetOwner ()->HasDeliveryStatusToken (options.deliveryToken);
-		const size_t blockSize = CreateAESBlock (buf, capacity - 4 - len, msg, options);
+		PreparedPayload prepared;
+		const auto available = capacity - 4 - len;
+		i2p::modern::ScopeExit eraseOnFailure ([buf, available] { OPENSSL_cleanse (buf, available); });
+		const size_t blockSize = CreateAESBlock (buf, available, m_IV, msg, options, prepared);
 		if (!blockSize)
 		{
-			if (options.deliveryToken)
-			{
-				// CreateAESBlock commits tag and DeliveryStatus ownership only
-				// after all cloves fit. Roll back this call's late failure
-				// without removing a pre-existing token collision.
-				if (!hadUnconfirmedTags) m_UnconfirmedTagsMsgs.erase (options.deliveryToken);
-				if (auto owner = GetOwner ())
-				{
-					if (!hadDeliveryStatus) owner->RemoveDeliveryStatusSession (options.deliveryToken);
-					if (!hadDeliveryStatus && priorLeaseSetMsgID && priorLeaseSetMsgID != options.deliveryToken)
-						owner->TryRegisterDeliveryStatus (shared_from_this (), priorLeaseSetMsgID);
-				}
-				SetLeaseSetUpdateStatus (priorLeaseSetStatus);
-				SetLeaseSetUpdateMsgID (priorLeaseSetMsgID);
-				SetLeaseSetSubmissionTime (priorLeaseSetTime);
-			}
 			LogPrint (eLogError, "Garlic: Can't create AES block");
 			return nullptr;
 		}
@@ -531,6 +562,8 @@ namespace garlic
 		htobe32buf (m->GetPayload (), static_cast<uint32_t> (len));
 		m->len = baseLen + 4 + len;
 		m->FillI2NPMessageHeader (eI2NPGarlic);
+		if (!CommitPreparedPayload (prepared)) return nullptr;
+		eraseOnFailure.dismiss ();
 		return m;
 	}
 
@@ -555,24 +588,26 @@ namespace garlic
 		}
 		if (removed)
 			for (auto & tag : removed->sessionTags) tag.Wipe ();
-		if (auto owner = GetOwner ()) owner->RemoveDeliveryStatusSession (token);
+		if (auto owner = GetOwner ()) owner->RemoveDeliveryStatusSession (token, this);
 		// `removed` is destroyed here outside the session lock after its
 		// one-time tags have been wiped.
 	}
 
-	size_t ElGamalAESSession::CreateAESBlock (
-		uint8_t * buf, size_t capacity, std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options)
+	size_t ElGamalAESSession::CreateAESBlock (uint8_t * buf, size_t capacity, const uint8_t * iv,
+		std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options, PreparedPayload & prepared)
 	{
 		size_t blockSize = 0;
-		auto owner = GetOwner ();
+		prepared.owner = GetOwner ();
+		if (prepared.owner) prepared.replyRun = prepared.owner->ReplyKeyGeneration ();
 		const int count
-			= owner && options.NeedsTags (m_NumTags, m_SessionTags.size ()) ? options.TagCount (m_NumTags) : 0;
+			= prepared.owner && options.NeedsTags (m_NumTags, m_SessionTags.size ()) ? options.TagCount (m_NumTags) : 0;
 		const size_t headerSize = 2 + 4 + 32 + 1; // tag count, payload size, hash, flag
 		const size_t tagsSize = static_cast<size_t> (count) * 32;
 		// Keep room for the worst-case PKCS#7-style block padding below.
 		constexpr size_t maxPadding = 15;
 		if (capacity < headerSize + tagsSize + maxPadding) return 0;
-		auto newTags = count ? GenerateSessionTags (count) : nullptr;
+		auto & newTags = prepared.tags;
+		if (count) newTags = GenerateSessionTags (count);
 		if (count && !newTags) return 0;
 		htobuf16 (buf, newTags ? htobe16 (static_cast<uint16_t> (newTags->sessionTags.size ())) : 0); // tag count
 		blockSize += 2;
@@ -590,14 +625,10 @@ namespace garlic
 		blockSize += 32;
 		buf[blockSize] = 0; // flag
 		blockSize++;
-		// Ownership of newTags moves into CreateGarlicPayload: it either
-		// stores the tags together with the DeliveryStatus message that
-		// confirms them or releases them on failure.
-		size_t len = CreateGarlicPayload (
-			buf + blockSize, capacity - blockSize - maxPadding, msg, std::move (newTags), options);
+		size_t len = CreateGarlicPayload (buf + blockSize, capacity - blockSize - maxPadding, msg, options, prepared);
 		if (!len) return 0;
 		htobe32buf (payloadSize, static_cast<uint32_t> (len));
-		SHA256 (buf + blockSize, len, payloadHash);
+		if (!SHA256 (buf + blockSize, len, payloadHash)) return 0;
 		blockSize += len;
 		const size_t rem = blockSize % 16;
 		if (rem)
@@ -612,7 +643,7 @@ namespace garlic
 			}
 			blockSize += padding;
 		}
-		if (!m_Encryption.EncryptChecked (buf, blockSize, m_IV, buf))
+		if (!m_Encryption.EncryptChecked (buf, blockSize, iv, buf))
 		{
 			LogPrint (eLogError, "Garlic: Can't encrypt the AES block");
 			return 0;
@@ -621,8 +652,7 @@ namespace garlic
 	}
 
 	size_t ElGamalAESSession::CreateGarlicPayload (uint8_t * payload, size_t capacity,
-		std::shared_ptr<const I2NPMessage> msg, std::unique_ptr<UnconfirmedTags> newTags,
-		const GarlicDeliveryOptions & options)
+		std::shared_ptr<const I2NPMessage> msg, const GarlicDeliveryOptions & options, PreparedPayload & prepared)
 	{
 		const bool isDestination = m_Destination ? m_Destination->IsDestination () : false;
 		const size_t mainCloveSize = msg ? 1 + (isDestination ? 32 : 0) + msg->GetLength () + 4 + 8 + 3 : 0;
@@ -633,14 +663,16 @@ namespace garlic
 			return 0; // newTags released by the unique_ptr
 		}
 		size_t optionalCapacity = capacity - reserved;
-		uint64_t ts = i2p::util::GetMillisecondsSinceEpoch ();
-		auto owner = GetOwner ();
+		const uint64_t ts = i2p::util::GetMillisecondsSinceEpoch ();
+		prepared.timestamp = ts;
+		auto & owner = prepared.owner;
 		if (options.deliveryToken && !owner)
 		{
 			LogPrint (eLogError, "Garlic: DeliveryStatus correlation needs a destination owner");
 			return 0;
 		}
-		uint32_t msgID = options.deliveryToken;
+		auto & msgID = prepared.msgID;
+		msgID = options.deliveryToken;
 		if (msgID)
 		{
 			if (!owner || m_UnconfirmedTagsMsgs.contains (msgID) || GetLeaseSetUpdateMsgID () == msgID
@@ -678,31 +710,23 @@ namespace garlic
 		*numCloves = 0;
 		size++;
 
-		bool statusCloveCreated = false;
-		bool leaseSetCloveCreated = false;
 		if (owner)
 		{
-			// resubmit non-confirmed LeaseSet
-			if (GetLeaseSetUpdateStatus () == eLeaseSetSubmitted
-				&& ts > GetLeaseSetSubmissionTime () + LEASESET_CONFIRMATION_TIMEOUT)
-			{
-				SetLeaseSetUpdateStatus (eLeaseSetUpdated);
-				SetSharedRoutingPath (nullptr); // invalidate path since leaseset was not confirmed
-			}
-
-			// attach DeliveryStatus if necessary or explicitly requested
-			const bool attach = options.bundleLeaseSet && GetLeaseSetUpdateStatus () == eLeaseSetUpdated;
+			const auto status = GetLeaseSetUpdateStatus ();
+			prepared.leaseSetExpired = status == eLeaseSetSubmitted
+				&& ts > GetLeaseSetSubmissionTime () + LEASESET_CONFIRMATION_TIMEOUT;
+			const bool attach = options.bundleLeaseSet && (prepared.leaseSetExpired || status == eLeaseSetUpdated);
 			const bool requestStatus = options.deliveryToken != 0;
-			if (newTags || attach || requestStatus)
+			if (prepared.tags || attach || requestStatus)
 			{
 				// clove is DeliveryStatus
-				auto cloveSize = CreateDeliveryStatusClove (payload + size, optionalCapacity, msgID);
+				auto cloveSize = CreateDeliveryStatusClove (payload + size, optionalCapacity, prepared);
 				if (cloveSize > 0) // successive?
 				{
 					size += cloveSize;
 					optionalCapacity -= cloveSize;
 					(*numCloves)++;
-					statusCloveCreated = true;
+					prepared.statusClove = true;
 				}
 				else
 				{
@@ -722,7 +746,7 @@ namespace garlic
 					size += cloveSize;
 					optionalCapacity -= cloveSize;
 					(*numCloves)++;
-					leaseSetCloveCreated = true;
+					prepared.leaseSetClove = true;
 				}
 				else
 					LogPrint (eLogWarning, "Garlic: LeaseSet clove was not created");
@@ -758,47 +782,56 @@ namespace garlic
 		htobe64buf (payload + size, ts + 8000); // Expiration of message, 8 sec
 		size += 8;
 
-		// Commit new tag ownership, DeliveryStatus routing and LeaseSet
-		// submission only after every clove and the trailer were written.
+		return size;
+	}
+
+	bool ElGamalAESSession::CommitPreparedPayload (PreparedPayload & prepared)
+	{
+		// The caller still holds the session lock. Register the reply
+		// before handing off the envelope. A refusal must preserve every
+		// earlier registration, including one with a colliding token.
+		auto & owner = prepared.owner;
+		const auto msgID = prepared.msgID;
+		if ((m_RequiresOwner && !owner) || (owner && GetOwner () != owner.get ())) return false;
 		bool registeredStatus = false;
 		bool insertedTags = false;
-		try
+		i2p::modern::ScopeExit rollback ([&]
+			{
+				if (insertedTags) m_UnconfirmedTagsMsgs.erase (msgID);
+				if (registeredStatus) owner->RemoveDeliveryStatusSession (msgID, this);
+			});
+		if (prepared.statusClove)
 		{
-			if (statusCloveCreated)
+			if (!owner || !owner->TryRegisterDeliveryStatus (shared_from_this (), msgID)) return false;
+			registeredStatus = true;
+			if (prepared.tags)
 			{
-				if (!owner || !owner->TryRegisterDeliveryStatus (shared_from_this (), msgID)) return 0;
-				registeredStatus = true;
+				prepared.tags->msgID = msgID;
+				insertedTags = m_UnconfirmedTagsMsgs.emplace (msgID, std::move (prepared.tags)).second;
+				if (!insertedTags) return false;
 			}
-			if (newTags && statusCloveCreated)
+			if (prepared.replyRun)
 			{
-				newTags->msgID = msgID;
-				auto [it, inserted] = m_UnconfirmedTagsMsgs.emplace (msgID, std::move (newTags));
-				if (!inserted)
-				{
-					if (registeredStatus) owner->RemoveDeliveryStatusSession (msgID);
-					return 0;
-				}
-				insertedTags = true;
+				if (!owner->AddSessionKey (prepared.replyKey, prepared.replyTag, prepared.replyRun)) return false;
 			}
-			if (leaseSetCloveCreated)
-			{
-				const uint32_t previous = GetLeaseSetUpdateMsgID ();
-				if (previous && previous != msgID) owner->RemoveDeliveryStatusSession (previous);
-				SetLeaseSetUpdateStatus (eLeaseSetSubmitted);
-				SetLeaseSetUpdateMsgID (msgID);
-				SetLeaseSetSubmissionTime (ts);
-			}
+			else if (owner->ReplyKeyGeneration () || !owner->SubmitSessionKey (prepared.replyKey, prepared.replyTag))
+				return false;
 		}
-		catch (...)
+		if (prepared.leaseSetExpired)
 		{
-			if (insertedTags) m_UnconfirmedTagsMsgs.erase (msgID);
-			if (registeredStatus)
-				if (auto current = GetOwner ()) current->RemoveDeliveryStatusSession (msgID);
-			throw;
+			SetLeaseSetUpdateStatus (eLeaseSetUpdated);
+			RetireUnconfirmedLeaseSetPath ();
 		}
-		// newTags was either moved into m_UnconfirmedTagsMsgs above or is
-		// released here when no DeliveryStatus clove could be attached.
-		return size;
+		if (prepared.leaseSetClove && prepared.statusClove)
+		{
+			const uint32_t previous = GetLeaseSetUpdateMsgID ();
+			if (previous && previous != msgID) owner->RemoveDeliveryStatusSession (previous, this);
+			SetLeaseSetUpdateStatus (eLeaseSetSubmitted);
+			SetLeaseSetUpdateMsgID (msgID);
+			SetLeaseSetSubmissionTime (prepared.timestamp);
+		}
+		rollback.dismiss ();
+		return true;
 	}
 
 	size_t ElGamalAESSession::CreateGarlicClove (
@@ -839,10 +872,10 @@ namespace garlic
 		return size;
 	}
 
-	size_t ElGamalAESSession::CreateDeliveryStatusClove (uint8_t * buf, size_t capacity, uint32_t msgID)
+	size_t ElGamalAESSession::CreateDeliveryStatusClove (uint8_t * buf, size_t capacity, PreparedPayload & prepared)
 	{
 		size_t size = 0;
-		auto owner = GetOwner ();
+		auto & owner = prepared.owner;
 		if (owner)
 		{
 			auto pool = owner->GetTunnelPool ();
@@ -856,7 +889,10 @@ namespace garlic
 				if (capacity < 512) return 0;
 				// create msg first so the exact capacity check happens before
 				// writing
-				auto msg = CreateEncryptedDeliveryStatusMsg (msgID);
+				auto status = CreateDeliveryStatusMsg (prepared.msgID);
+				if (!status || !prepared.replyKey.Randomize () || !prepared.replyTag.Randomize ()) return 0;
+				ElGamalAESSession garlic (prepared.replyKey, prepared.replyTag);
+				auto msg = garlic.WrapSingleMessage (std::move (status));
 				if (!msg) return 0;
 				const size_t needed = 1 + 32 + 4 + msg->GetLength () + 4 + 8 + 3;
 				if (capacity < needed) return 0;
@@ -931,7 +967,9 @@ namespace garlic
 		if (it != m_UnconfirmedTagsMsgs.end ())
 		{
 			auto & tags = it->second;
-			if (ts < tags->tagsCreationTime + OUTGOING_TAGS_EXPIRATION_TIMEOUT)
+			// A delayed ACK must not admit a set that cleanup would
+			// already have discarded as unconfirmed.
+			if (TagCurrent (tags->tagsCreationTime, ts, OUTGOING_TAGS_CONFIRMATION_TIMEOUT))
 			{
 				// A failed later node must not publish a prefix that a repeated
 				// confirmation could admit again as one-time session tags.
@@ -953,7 +991,7 @@ namespace garlic
 		auto ts = i2p::util::GetSecondsSinceEpoch ();
 		for (auto it = m_SessionTags.begin (); it != m_SessionTags.end ();)
 		{
-			if (ts >= it->creationTime + OUTGOING_TAGS_EXPIRATION_TIMEOUT)
+			if (!TagCurrent (it->creationTime, ts, OUTGOING_TAGS_EXPIRATION_TIMEOUT))
 				it = m_SessionTags.erase (it);
 			else
 				++it;
@@ -971,9 +1009,9 @@ namespace garlic
 		// delete expired unconfirmed tags
 		for (auto it = m_UnconfirmedTagsMsgs.begin (); it != m_UnconfirmedTagsMsgs.end ();)
 		{
-			if (ts >= it->second->tagsCreationTime + OUTGOING_TAGS_CONFIRMATION_TIMEOUT)
+			if (!TagCurrent (it->second->tagsCreationTime, ts, OUTGOING_TAGS_CONFIRMATION_TIMEOUT))
 			{
-				if (auto owner = GetOwner ()) owner->RemoveDeliveryStatusSession (it->first);
+				if (auto owner = GetOwner ()) owner->RemoveDeliveryStatusSession (it->first, this);
 				it = m_UnconfirmedTagsMsgs.erase (it);
 				ret = true;
 			}
@@ -1019,12 +1057,7 @@ namespace garlic
 		// shared-owned destination alive or are drained before this
 		// method returns; a fresh token lets a later restart attach
 		// new sessions.
-		std::shared_ptr<GarlicOwnerToken> retiredToken;
-		{
-			std::lock_guard<std::mutex> lock (m_OwnerTokenMutex);
-			retiredToken = std::move (m_OwnerToken);
-			m_OwnerToken = std::make_shared<GarlicOwnerToken> (this);
-		}
+		auto retiredToken = std::make_shared<GarlicOwnerToken> (this);
 		// Detach and destroy every session outside the locks. The ElGamal map
 		// used to be iterated and cleared without any lock while another
 		// thread could insert into it, and every map was destroyed under its
@@ -1035,6 +1068,13 @@ namespace garlic
 		std::unordered_map<SessionTag, std::shared_ptr<AESDecryption>, std::hash<i2p::data::Tag<32>>> tags;
 		std::unordered_map<uint64_t, ECIESX25519AEADRatchetIndexTagset> ratchetTags;
 		std::deque<std::pair<i2p::data::Tag<32>, uint64_t>> newSessionKeys;
+		// Prepare every potentially allocating container before replacing
+		// the owner. Retirement runs outside all gates on every exit.
+		{
+			std::lock_guard<std::mutex> lock (m_OwnerTokenMutex);
+			retiredToken.swap (m_OwnerToken);
+		}
+		i2p::modern::ScopeExit retire ([&retiredToken] { if (retiredToken) retiredToken->Retire (); });
 		{
 			std::lock_guard<std::mutex> l (m_SessionsMutex);
 			sessions.swap (m_Sessions);
@@ -1060,36 +1100,50 @@ namespace garlic
 			it.second->Terminate ();
 			it.second->SetOwner (nullptr);
 		}
-		if (retiredToken) retiredToken->Retire ();
 		// The local maps and the tag maps are destroyed here, outside every
 		// lock, because a tagset destructor can call back into its session.
 	}
-	void GarlicDestination::AddSessionKey (const uint8_t * key, const uint8_t * tag)
+	bool ReplyKeyScope::IsCurrent (const GarlicDestination & destination) const
 	{
-		if (key && tag)
-		{
-			uint32_t ts = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
-			auto decryption = std::make_shared<AESDecryption> (key);
-			std::lock_guard<std::mutex> l (m_TagsMutex);
-			m_Tags[SessionTag (tag, ts)] = std::move (decryption);
-		}
+		if (!m_Bound) return true;
+		const auto run = m_Run.lock ();
+		return run && run == destination.ReplyKeyGeneration ();
 	}
 
-	void GarlicDestination::MakeRoomForECIESx25519Tag (size_t minSlots, std::vector<ReceiveRatchetTagSetPtr> * removed)
+	bool GarlicDestination::AddSessionKey (const uint8_t * key, const uint8_t * tag)
+	{
+		return AddSessionKey (key, tag, {});
+	}
+
+	bool GarlicDestination::AddSessionKey (const uint8_t * key, const uint8_t * tag,
+		const std::shared_ptr<const void> & run)
+	{
+		if (!key || !tag) return false;
+		const auto ts = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+		auto decryption = std::make_shared<AESDecryption> (key, ReplyKeyScope (run));
+		std::lock_guard<std::mutex> l (m_TagsMutex);
+		if (run && run != ReplyKeyGeneration ()) return false;
+		if (m_Tags.size () >= MAX_INCOMING_ELGAMAL_TAGS) return false;
+		return m_Tags.try_emplace (SessionTag (tag, ts), std::move (decryption)).second;
+	}
+
+	void GarlicDestination::MakeRoomForECIESx25519Tag (size_t minSlots, std::vector<ReceiveRatchetTagSetPtr> & removed,
+		const ReceiveRatchetTagSet * extending)
 	{
 		if (!minSlots) minSlots = 1;
 		if (m_ECIESx25519Tags.size () + minSlots <= MAX_INCOMING_ECIES_TAGS) return;
-		auto drop = [removed] (ECIESX25519AEADRatchetIndexTagset & entry)
+		auto drop = [&removed] (ECIESX25519AEADRatchetIndexTagset & entry)
 		{
 			// Keep the tagset alive until the caller has released m_TagsMutex.
-			if (removed && entry.tagset) removed->push_back (std::move (entry.tagset));
+			if (entry.tagset) removed.push_back (std::move (entry.tagset));
 		};
 		const auto now = i2p::util::GetSecondsSinceEpoch ();
 		for (auto it = m_ECIESx25519Tags.begin (); it != m_ECIESx25519Tags.end ();)
 		{
 			const auto & entry = it->second;
+			const auto * reply = entry.tagset ? entry.tagset->GetReplyScope () : nullptr;
 			if (!entry.tagset || entry.tagset->IsExpired (now) || entry.tagset->IsIndexExpired (entry.index)
-				|| entry.tagset->IsSessionTerminated ())
+				|| entry.tagset->IsSessionTerminated () || (reply && !reply->IsCurrent (*this)))
 			{
 				drop (it->second);
 				it = m_ECIESx25519Tags.erase (it);
@@ -1097,46 +1151,58 @@ namespace garlic
 			else
 				++it;
 		}
-		// The map has no insertion-order metadata. Evicting arbitrary entries
-		// only affects old tag windows; keeping the hard bound is more
-		// important than preserving one abusive session's tags. A later
-		// message fails authentication/decryption instead of blocking all new
-		// handshakes.
-		while (m_ECIESx25519Tags.size () + minSlots > MAX_INCOMING_ECIES_TAGS && !m_ECIESx25519Tags.empty ())
+		// A one-shot reply has no alternate tag window. Evicting it
+		// after admission would turn local pressure into a peer timeout.
+		// Refuse admission if every remaining tag is a live reply.
+		for (auto it = m_ECIESx25519Tags.begin (); it != m_ECIESx25519Tags.end ()
+			&& m_ECIESx25519Tags.size () + minSlots > MAX_INCOMING_ECIES_TAGS;)
 		{
-			auto it = m_ECIESx25519Tags.begin ();
+			// A partial window still needs its first tag. Do not evict
+			// this same window while trying to extend it.
+			if (it->second.tagset->GetReplyScope () || it->second.tagset.get () == extending)
+			{
+				++it;
+				continue;
+			}
 			drop (it->second);
-			m_ECIESx25519Tags.erase (it);
+			it = m_ECIESx25519Tags.erase (it);
 		}
 	}
 
-	void GarlicDestination::AddECIESx25519Key (const uint8_t * key, uint64_t tag)
+	bool GarlicDestination::AddECIESx25519Key (const uint8_t * key, uint64_t tag)
 	{
-		if (!key) return;
-		auto tagset = std::make_shared<SymmetricKeyTagSet> (this, key);
+		return AddECIESx25519Key (key, tag, {});
+	}
+
+	bool GarlicDestination::AddECIESx25519Key (const uint8_t * key, uint64_t tag,
+		const std::shared_ptr<const void> & run)
+	{
+		if (!key) return false;
+		auto tagset = std::make_shared<SymmetricKeyTagSet> (this, key, run);
+		// Release removed tagsets after the mutex. Their destructors
+		// may call back into a session.
 		std::vector<ReceiveRatchetTagSetPtr> removed;
+		std::lock_guard<std::mutex> l (m_TagsMutex);
+		if (run && run != ReplyKeyGeneration ()) return false;
+		if (m_ECIESx25519Tags.contains (tag)) return false;
+		MakeRoomForECIESx25519Tag (1, removed);
+		if (m_ECIESx25519Tags.size () >= MAX_INCOMING_ECIES_TAGS)
 		{
-			std::lock_guard<std::mutex> l (m_TagsMutex);
-			MakeRoomForECIESx25519Tag (1, &removed);
-			if (m_ECIESx25519Tags.size () >= MAX_INCOMING_ECIES_TAGS)
+			if (g_ECIESTagBudgetDrops.Record ())
 				LogPrint (eLogWarning, "Garlic: Incoming ECIES tag budget exceeded");
-			else
-				m_ECIESx25519Tags.emplace (tag, ECIESX25519AEADRatchetIndexTagset { 0, tagset });
+			return false;
 		}
-		// Any removed tagset is released here, outside m_TagsMutex, because
-		// its destructor calls back into the session.
-		removed.clear ();
+		return m_ECIESx25519Tags.emplace (tag, ECIESX25519AEADRatchetIndexTagset { 0, tagset }).second;
 	}
 
 	bool GarlicDestination::SubmitSessionKey (const uint8_t * key, const uint8_t * tag)
 	{
-		AddSessionKey (key, tag);
-		return true;
+		return AddSessionKey (key, tag);
 	}
 
-	void GarlicDestination::SubmitECIESx25519Key (const uint8_t * key, uint64_t tag)
+	bool GarlicDestination::SubmitECIESx25519Key (const uint8_t * key, uint64_t tag)
 	{
-		AddECIESx25519Key (key, tag);
+		return AddECIESx25519Key (key, tag);
 	}
 
 	void GarlicDestination::HandleGarlicMessage (std::shared_ptr<I2NPMessage> msg)
@@ -1154,7 +1220,7 @@ namespace garlic
 		// The shared tag and session maps are still locked because transport
 		// threads insert received session keys and tags from outside that
 		// executor.
-		if (!msg || msg->GetLength () < I2NP_HEADER_SIZE + 4)
+		if (!msg || !msg->HasHeader () || msg->GetPayloadLength () < 4)
 		{
 			if (g_GarlicParseDrops.Record ())
 				LogPrint (eLogWarning, "Garlic: Message is too short for a length prefix");
@@ -1194,15 +1260,18 @@ namespace garlic
 				{
 					// tag found. Use AES; a tag is consumed by exactly one
 					// message even if decryption or the payload later fails.
-					decryption = it->second;
+					if (IncomingTagCurrent (it->first.creationTime, i2p::util::GetSecondsSinceEpoch ())
+						&& it->second && it->second->IsCurrent (*this))
+						decryption = it->second;
 					m_Tags.erase (it);
+					if (!decryption) return;
 				}
 			}
 			if (decryption)
 			{
 				uint8_t iv[32]; // IV is first 16 bytes
-				SHA256 (buf, 32, iv);
-				decryption->Decrypt (buf + 32, length - 32, iv, buf + 32);
+				if (!SHA256 (buf, 32, iv) || !decryption->DecryptChecked (buf + 32, length - 32, iv, buf + 32))
+					return;
 				HandleAESBlock (buf + 32, length - 32, decryption, msg->from);
 				found = true;
 			}
@@ -1217,8 +1286,9 @@ namespace garlic
 				{
 					auto newSessionDecryption = std::make_shared<AESDecryption> (elGamal.sessionKey);
 					uint8_t iv[32]; // IV is first 16 bytes
-					SHA256 (elGamal.preIV, 32, iv);
-					newSessionDecryption->Decrypt (buf + 514, length - 514, iv, buf + 514);
+					if (!SHA256 (elGamal.preIV, 32, iv)
+						|| !newSessionDecryption->DecryptChecked (buf + 514, length - 514, iv, buf + 514))
+						return;
 					HandleAESBlock (buf + 514, length - 514, newSessionDecryption, msg->from);
 				}
 				else if (SupportsRatchets ())
@@ -1260,7 +1330,16 @@ namespace garlic
 			index = it->second.index;
 			m_ECIESx25519Tags.erase (it);
 		}
-		if (!tagset || !tagset->HandleNextMessage (buf, len, index))
+		// Expiration may precede the periodic sweep. A known stale tag
+		// is consumed here and cannot fall through to a new session.
+		const auto * reply = tagset ? tagset->GetReplyScope () : nullptr;
+		if (!tagset || tagset->IsExpired (i2p::util::GetSecondsSinceEpoch ()) || tagset->IsIndexExpired (index)
+			|| tagset->IsSessionTerminated () || (reply && !reply->IsCurrent (*this)))
+		{
+			if (tagset) tagset->DeleteSymmKey (index);
+			return true;
+		}
+		if (!tagset->HandleNextMessage (buf, len, index))
 		{
 			if (g_GarlicParseDrops.Record ())
 				LogPrint (eLogError, "Garlic: Can't handle ECIES-X25519-AEAD-Ratchet message");
@@ -1336,8 +1415,7 @@ namespace garlic
 
 		// payload
 		uint8_t digest[32];
-		SHA256 (buf, payloadSize, digest);
-		if (CRYPTO_memcmp (payloadHash, digest, 32)) // payload hash doesn't match
+		if (!SHA256 (buf, payloadSize, digest) || CRYPTO_memcmp (payloadHash, digest, 32))
 		{
 			if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Wrong payload hash");
 			return;
@@ -1351,6 +1429,9 @@ namespace garlic
 		if (newSessionKey) tagDecryption = std::make_shared<AESDecryption> (newSessionKey);
 		{
 			std::lock_guard<std::mutex> l (m_TagsMutex);
+			// A stop during authentication also revokes the reply's
+			// authority to install tags or deliver its plaintext.
+			if (!decryption->IsCurrent (*this)) return;
 			// A full tag budget must not make the receiver drop an otherwise
 			// authenticated message: skip the tag installation and keep
 			// processing the payload. The peer will fall back to ElGamal or a
@@ -1364,7 +1445,7 @@ namespace garlic
 			else
 			{
 				for (int i = 0; i < tagCount; i++)
-					m_Tags[SessionTag (tagsStart + i * 32, tagsCreationTime)] = tagDecryption;
+					m_Tags.try_emplace (SessionTag (tagsStart + i * 32, tagsCreationTime), tagDecryption);
 			}
 		}
 		HandleGarlicPayload (buf, payloadSize, from);
@@ -1376,7 +1457,7 @@ namespace garlic
 		if (!m_CloveReplayFilter.CheckAndInsert (key, i2p::util::GetSecondsSinceEpoch ())) return false;
 		++GetI2NPDispatchCounters ().replayedClove;
 		if (g_CloveReplayDrops.Record ())
-			LogPrint (eLogWarning, "Garlic: Skipped replayed clove msgID ", msgID, " (",
+			LogPrint (eLogWarning, "Garlic: Skipped replayed clove (",
 				GetI2NPDispatchCounters ().replayedClove.load (), " replayed cloves)");
 		return true;
 	}
@@ -1514,8 +1595,8 @@ namespace garlic
 					if (from) // received through an inbound tunnel
 					{
 						std::shared_ptr<i2p::tunnel::OutboundTunnel> tunnel;
-						if (from->GetTunnelPool ())
-							tunnel = from->GetTunnelPool ()->GetNextOutboundTunnel ();
+						if (auto pool = from->GetTunnelPool ())
+							tunnel = pool->GetNextOutboundTunnel ();
 						else
 							LogPrint (eLogError, "Garlic: Tunnel pool is not set for inbound tunnel");
 						if (tunnel) // we have sent it through an outbound tunnel
@@ -1587,6 +1668,11 @@ namespace garlic
 		std::shared_ptr<const i2p::data::RoutingDestination> destination, bool attachLeaseSet,
 		bool requestNewIfNotFound)
 	{
+		const auto identity = destination ? destination->GetIdentity () : nullptr;
+		if (!identity) return nullptr;
+		const auto * incoming = dynamic_cast<const i2p::data::LeaseSet *> (destination.get ());
+		if (incoming && incoming->IsExpired ()) return nullptr;
+		const auto & ident = identity->GetIdentHash ();
 		const auto cryptoType = destination->GetEncryptionType ();
 		if (cryptoType >= i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
 		{
@@ -1642,8 +1728,10 @@ namespace garlic
 					session = std::make_shared<ECIESX25519AEADRatchetSession> (this, true);
 					session->SetRemoteStaticKey (cryptoType, staticKey);
 				}
-				if (session && destination->IsDestination ())
-					session->SetDestination (destination->GetIdentHash ()); // NS or NSR
+				// The same static key can appear in more than one signed
+				// record. Never reuse another destination's reply route.
+				if (session && destination->IsDestination () && !session->MatchOrSetDestination (ident))
+					return nullptr;
 				return session;
 			}
 			else
@@ -1651,25 +1739,60 @@ namespace garlic
 		}
 		else
 		{
-			ElGamalAESSessionPtr session;
+			ElGamalAESSessionPtr fresh;
+			for (;;)
 			{
-				std::unique_lock<std::mutex> l (m_SessionsMutex);
-				auto it = m_Sessions.find (destination->GetIdentHash ());
-				if (it != m_Sessions.end ()) session = it->second;
+				if (incoming && incoming->IsExpired ()) return nullptr;
+				if (fresh && fresh->GetOwner () != this) return nullptr;
+				ElGamalAESSessionPtr current;
+				{
+					std::lock_guard lock (m_SessionsMutex);
+					auto it = m_Sessions.find (ident);
+					if (it != m_Sessions.end ())
+						current = it->second;
+					else if (fresh)
+					{
+						m_Sessions.emplace (ident, fresh);
+						return fresh;
+					}
+				}
+				if (current)
+				{
+					// Renewal, comparison and replacement serialize with
+					// wrapping. Never acquire session state under the map lock.
+					std::shared_ptr<const i2p::data::RoutingDestination> previous;
+					std::lock_guard state (current->m_StateMutex);
+					if (current->GetOwner () != this) return nullptr;
+					previous = current->m_Destination;
+					if (previous == destination) return current;
+					const auto * stored = dynamic_cast<const i2p::data::LeaseSet *> (previous.get ());
+					if (!incoming || !stored) return !incoming && !stored ? current : nullptr;
+					const bool newer = stored->IsExpired () || incoming->IsFresherThan (*stored);
+					if (!newer && stored->IsFresherThan (*incoming)) return nullptr;
+					if (incoming->HasSameElGamalKey (*stored))
+					{
+						if (newer) current->m_Destination = destination;
+						return current;
+					}
+					if (!newer) return nullptr;
+					if (fresh)
+					{
+						{
+							std::lock_guard lock (m_SessionsMutex);
+							auto it = m_Sessions.find (ident);
+							if (it == m_Sessions.end () || it->second != current) continue;
+							it->second = fresh;
+						}
+						current->SetOwner (nullptr);
+						return fresh;
+					}
+				}
+				// Generate the key outside both locks, then compare again
+				// in case another caller installed a newer signed record.
+				fresh = std::make_shared<ElGamalAESSession> (
+					this, destination, attachLeaseSet ? GetNumTags () : 4, attachLeaseSet);
+				if (!fresh->m_SessionKeyValid) return nullptr;
 			}
-			if (!session)
-			{
-				// Built outside the map lock: the constructor generates the
-				// session key and tag set. Two racing callers can both create a
-				// session and the later insert wins; that is harmless because no
-				// tag from the loser has been announced yet, so nothing can be
-				// encrypted with it.
-				session = std::make_shared<ElGamalAESSession> (this, destination, attachLeaseSet ? m_NumTags : 4,
-					attachLeaseSet); // specified num tags for connections and 4 for LS requests
-				std::unique_lock<std::mutex> l (m_SessionsMutex);
-				m_Sessions[destination->GetIdentHash ()] = session;
-			}
-			return session;
 		}
 		return nullptr;
 	}
@@ -1677,13 +1800,13 @@ namespace garlic
 	void GarlicDestination::CleanupExpiredTags ()
 	{
 		// incoming
-		uint32_t ts = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+		const auto ts = i2p::util::GetSecondsSinceEpoch ();
 		int numExpiredTags = 0;
 		{
 			std::lock_guard<std::mutex> l (m_TagsMutex);
 			for (auto it = m_Tags.begin (); it != m_Tags.end ();)
 			{
-				if (ts > it->first.creationTime + INCOMING_TAGS_EXPIRATION_TIMEOUT)
+				if (!IncomingTagCurrent (it->first.creationTime, ts) || !it->second || !it->second->IsCurrent (*this))
 				{
 					numExpiredTags++;
 					it = m_Tags.erase (it);
@@ -1693,7 +1816,7 @@ namespace garlic
 			}
 		}
 		if (numExpiredTags > 0)
-			LogPrint (eLogDebug, "Garlic: ", numExpiredTags, " tags expired for ", GetIdentHash ().ToBase64 ());
+			LogPrint (eLogDebug, "Garlic: ", numExpiredTags, " tags expired");
 
 		// outgoing
 		{
@@ -1726,7 +1849,7 @@ namespace garlic
 				}
 				if (erased)
 				{
-					LogPrint (eLogInfo, "Garlic: Routing session to ", it.first.ToBase32 (), " deleted");
+					LogPrint (eLogInfo, "Garlic: Routing session deleted");
 					it.second->SetOwner (nullptr);
 				}
 			}
@@ -1774,8 +1897,9 @@ namespace garlic
 			// when removedTagsets is released below.
 			for (auto it = m_ECIESx25519Tags.begin (); it != m_ECIESx25519Tags.end ();)
 			{
+				const auto * reply = it->second.tagset ? it->second.tagset->GetReplyScope () : nullptr;
 				if (!it->second.tagset || it->second.tagset->IsExpired (ts)
-					|| it->second.tagset->IsIndexExpired (it->second.index))
+					|| it->second.tagset->IsIndexExpired (it->second.index) || (reply && !reply->IsCurrent (*this)))
 				{
 					if (it->second.tagset) it->second.tagset->DeleteSymmKey (it->second.index);
 					// Hold the tagset until after the unlock: its destructor
@@ -1816,14 +1940,17 @@ namespace garlic
 		}
 		removedTagsets.clear ();
 		if (numExpiredTags > 0)
-			LogPrint (
-				eLogDebug, "Garlic: ", numExpiredTags, " ECIESx25519 tags expired for ", GetIdentHash ().ToBase64 ());
+			LogPrint (eLogDebug, "Garlic: ", numExpiredTags, " ECIESx25519 tags expired");
 	}
 
-	void GarlicDestination::RemoveDeliveryStatusSession (uint32_t msgID)
+	void GarlicDestination::RemoveDeliveryStatusSession (uint32_t msgID, const GarlicRoutingSession * expected)
 	{
+		GarlicRoutingSessionPtr retired;
 		std::unique_lock<std::mutex> l (m_DeliveryStatusSessionsMutex);
-		m_DeliveryStatusSessions.erase (msgID);
+		auto it = m_DeliveryStatusSessions.find (msgID);
+		if (it == m_DeliveryStatusSessions.end () || (expected && it->second.get () != expected)) return;
+		retired = std::move (it->second);
+		m_DeliveryStatusSessions.erase (it);
 	}
 
 	bool GarlicDestination::TryRegisterDeliveryStatus (GarlicRoutingSessionPtr session, uint32_t msgID)
@@ -1870,7 +1997,7 @@ namespace garlic
 		if (session)
 		{
 			session->MessageConfirmed (msgID);
-			LogPrint (eLogDebug, "Garlic: Message ", msgID, " acknowledged");
+			LogPrint (eLogDebug, "Garlic: Message acknowledged");
 		}
 		if (msgID) HandleDeliveryStatusAcknowledgement (msgID);
 	}
@@ -1912,10 +2039,30 @@ namespace garlic
 		HandleDeliveryStatusMessage (msgID);
 	}
 
+	void GarlicDestination::CollectPersistentTags (std::vector<uint8_t> & contents) const
+	{
+		std::lock_guard<std::mutex> l (m_TagsMutex);
+		if (m_Tags.empty () || m_Tags.size () > MAX_INCOMING_ELGAMAL_TAGS) return;
+		contents.reserve (m_Tags.size () * TAG_RECORD_SIZE);
+		const uint32_t ts = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+		// Preserve the host-order timestamp and the original 68-byte record.
+		auto append = [&contents] (const uint8_t * data, size_t len)
+		{ contents.insert (contents.end (), data, data + len); };
+		for (const auto & it : m_Tags)
+		{
+			if (!IncomingTagCurrent (it.first.creationTime, ts)) continue;
+			// A temporary reply cannot authorize a future service run.
+			if (!it.second || it.second->IsReply ()) continue;
+			append (reinterpret_cast<const uint8_t *> (&it.first.creationTime), sizeof (it.first.creationTime));
+			append (it.first.data (), i2p::data::Tag<32>::len);
+			append (it.second->GetKey ().data (), i2p::crypto::AESKey::len);
+		}
+	}
+
 	void GarlicDestination::SaveTags ()
 	{
 		std::string ident = GetIdentHash ().ToBase32 ();
-		// A session tag authorises exactly one message, so the tag file is
+		// A session tag authorizes exactly one message, so the tag file is
 		// secret material. Build the records under the lock and replace the
 		// file with one private atomic write outside it: opening the final
 		// path, chmod-ing the name and reopening it for truncation would let
@@ -1927,25 +2074,7 @@ namespace garlic
 			{
 				if (!contents.empty ()) OPENSSL_cleanse (contents.data (), contents.size ());
 			});
-		{
-			std::lock_guard<std::mutex> l (m_TagsMutex);
-			if (m_Tags.empty () || m_Tags.size () > MAX_INCOMING_ELGAMAL_TAGS) return;
-			contents.reserve (m_Tags.size () * TAG_RECORD_SIZE);
-			const uint32_t ts = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
-			// 4 bytes timestamp, 32 bytes tag, 32 bytes key. The timestamp is
-			// written in host order, which is the on-disk form LoadTags()
-			// reads back.
-			auto append = [&contents] (const uint8_t * data, size_t len)
-			{ contents.insert (contents.end (), data, data + len); };
-			for (const auto & it : m_Tags)
-			{
-				if (ts >= it.first.creationTime + INCOMING_TAGS_EXPIRATION_TIMEOUT) continue;
-				if (!it.second) continue;
-				append (reinterpret_cast<const uint8_t *> (&it.first.creationTime), sizeof (it.first.creationTime));
-				append (it.first.data (), i2p::data::Tag<32>::len);
-				append (it.second->GetKey ().data (), i2p::crypto::AESKey::len);
-			}
-		}
+		CollectPersistentTags (contents);
 		if (contents.empty ()) return;
 		if (!i2p::data::WriteArtifact (i2p::data::StorageArtifact::GarlicTags, ident, contents))
 			LogPrint (eLogWarning, "Garlic: Unable to save incoming tags");
@@ -1979,7 +2108,7 @@ namespace garlic
 			const auto * record = contents.data () + offset;
 			uint32_t created;
 			std::memcpy (&created, record, sizeof (created));
-			if (created > now || now - created >= INCOMING_TAGS_EXPIRATION_TIMEOUT) continue;
+			if (!IncomingTagCurrent (created, now)) continue;
 			auto decryption = std::make_shared<AESDecryption> (record + 36);
 			std::lock_guard lock (m_TagsMutex);
 			if (m_Tags.size () >= MAX_INCOMING_ELGAMAL_TAGS) break;
@@ -2116,9 +2245,9 @@ namespace garlic
 			}
 			if (IsDuplicateClove (msgID, expiration)) break;
 			ptrdiff_t offset = buf - buf1;
-			if (GetTunnelPool ())
+			if (auto pool = GetTunnelPool ())
 			{
-				auto tunnel = GetTunnelPool ()->GetNextOutboundTunnel ();
+				auto tunnel = pool->GetNextOutboundTunnel ();
 				if (tunnel)
 				{
 					auto msg = CreateI2NPMessage (typeID, buf, len - offset, msgID);
@@ -2188,9 +2317,12 @@ namespace garlic
 		uint64_t tag = 0;
 		{
 			std::lock_guard<std::mutex> l (m_TagsMutex);
-			MakeRoomForECIESx25519Tag (1, &removed);
+			MakeRoomForECIESx25519Tag (1, removed, tagset.get ());
 			if (m_ECIESx25519Tags.size () >= MAX_INCOMING_ECIES_TAGS)
-				LogPrint (eLogWarning, "Garlic: Incoming ECIES tag budget exceeded");
+			{
+				if (g_ECIESTagBudgetDrops.Record ())
+					LogPrint (eLogWarning, "Garlic: Incoming ECIES tag budget exceeded");
+			}
 			else
 			{
 				RatchetTagSet::PreparedSessionTag prepared;

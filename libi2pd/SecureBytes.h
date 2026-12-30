@@ -32,6 +32,25 @@
 
 namespace i2p
 {
+/// Borrow a fixed-size stack buffer for the current scope. Declare the
+/// guard immediately after the array and before handing it to a provider.
+/// Clear() shortens the useful lifetime of a result. The destructor also
+/// covers partial writes, exceptions and subsequent reuse of the array.
+template<std::size_t N>
+class [[nodiscard]] ScopedByteCleanse final
+{
+public:
+	explicit ScopedByteCleanse (uint8_t (&bytes)[N]) noexcept: m_Bytes (bytes) {}
+	ScopedByteCleanse (const ScopedByteCleanse &) = delete;
+	ScopedByteCleanse & operator= (const ScopedByteCleanse &) = delete;
+	~ScopedByteCleanse () noexcept { Clear (); }
+
+	void Clear () const noexcept { OPENSSL_cleanse (m_Bytes, N); }
+
+private:
+	uint8_t (&m_Bytes)[N];
+};
+
 /// RAII owner for secret byte buffers.
 ///
 /// The container owns a contiguous buffer with explicit size and

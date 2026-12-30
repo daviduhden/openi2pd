@@ -73,8 +73,11 @@ namespace garlic
 	// Java 2.13.0 ECIESAEADEngine.MAX_NS_AGE / MAX_NS_FUTURE
 	const uint64_t ECIESX25519_DATETIME_MAX_AGE = 5 * 60; // seconds
 	const uint64_t ECIESX25519_DATETIME_MAX_FUTURE = 2 * 60; // seconds
-	// Java 2.13.0 RatchetSKM.OutboundSession.MAX_SEND_ACKS
+	// Java 2.14.1 RatchetSKM.OutboundSession.MAX_SEND_ACKS
 	const int ECIESX25519_MAX_ACKS_PER_MESSAGE = 16;
+	// getReverseSendKey() checks count > 128 before incrementing. The
+	// initial announcement and 128 retries use the same pending set.
+	inline constexpr uint16_t ECIESX25519_REVERSE_KEY_RETRIES = 128;
 	// Upper bound for ACK requests queued on one session. Java drains at
 	// most MAX_SEND_ACKS per message, so the queue is bounded in practice
 	// too.
@@ -237,6 +240,7 @@ namespace garlic
 		/// Set (or shorten) expiry to @a timeoutSeconds from the current
 		/// wall clock without extending an already earlier deadline.
 		void ExpireAfter (uint64_t timeoutSeconds);
+		bool HasExpiration () const { return m_ExpirationTimestamp.load (std::memory_order_acquire) != 0; }
 		bool IsExpired (uint64_t ts) const;
 		// Java RatchetSKM consumes the first tag of an inbound ES tagset only
 		// once and promotes the matching pending outbound tagset then.
@@ -252,6 +256,7 @@ namespace garlic
 		virtual bool IsIndexExpired (int index) const;
 		virtual bool HandleNextMessage (uint8_t * buf, size_t len, int index);
 		virtual bool IsSessionTerminated () const;
+		virtual const ReplyKeyScope * GetReplyScope () const { return nullptr; }
 
 	private:
 		std::atomic<int> m_TrimBehindIndex { 0 };
@@ -270,12 +275,14 @@ namespace garlic
 	class SymmetricKeyTagSet : public ReceiveRatchetTagSet
 	{
 	public:
-		SymmetricKeyTagSet (GarlicDestination * destination, const uint8_t * key);
+		SymmetricKeyTagSet (GarlicDestination * destination, const uint8_t * key,
+			const std::shared_ptr<const void> & run = {});
 		~SymmetricKeyTagSet () override { OPENSSL_cleanse (m_Key, sizeof (m_Key)); }
 
 		bool IsIndexExpired (int /* index */) const override { return false; };
 		bool HandleNextMessage (uint8_t * buf, size_t len, int index) override;
 		bool IsSessionTerminated () const override { return false; }
+		const ReplyKeyScope * GetReplyScope () const override { return &m_Reply; }
 
 	private:
 		// Bridges this tag set to the destination's owner-lifetime token
@@ -294,6 +301,7 @@ namespace garlic
 			}
 		};
 		OwnerAuthority m_OwnerAuthority;
+		ReplyKeyScope m_Reply;
 		uint8_t m_Key[32];
 	};
 
@@ -482,7 +490,8 @@ namespace garlic
 		bool IsResponseRequired () const
 		{
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
-			return m_State == eSessionStateNewSessionReceived || m_SendReverseKey || !m_AckRequests.empty ();
+			return !IsTerminated ()
+				&& (m_State == eSessionStateNewSessionReceived || m_SendReverseKey || !m_AckRequests.empty ());
 		};
 		// One fallback ACK/NSR timer per session. ACK-request floods must not
 		// allocate an unbounded number of timers.
@@ -493,7 +502,7 @@ namespace garlic
 		bool IsReadyToSend () const override
 		{
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
-			return m_State != eSessionStateNewSessionSent && !IsExhausted ();
+			return !IsTerminated () && m_State != eSessionStateNewSessionSent && !IsExhausted ();
 		}
 		// Java RatchetSKM.consumeNext() creates a new Session when the
 		// outbound tagset is empty. The exhausted object stays alive to
@@ -540,7 +549,7 @@ namespace garlic
 		void SetSendTagset (std::shared_ptr<RatchetTagSet> tagset);
 		void AddPendingReplyTagset (std::shared_ptr<ReceiveRatchetTagSet> receive, std::shared_ptr<RatchetTagSet> send);
 		std::shared_ptr<RatchetTagSet> TakeMatchingPendingSendTagset (
-			const std::shared_ptr<ReceiveRatchetTagSet> & receiveTagset);
+			const std::shared_ptr<ReceiveRatchetTagSet> & receiveTagset, bool confirmsActive);
 		std::shared_ptr<RatchetTagSet> TakeFallbackPendingSendTagset ();
 		void ClearPendingReplyTagsets ();
 		void ExpirePendingReplyTagsets (uint64_t ts);
@@ -559,9 +568,8 @@ namespace garlic
 			const uint8_t * buf, size_t len, const std::shared_ptr<ReceiveRatchetTagSet> & receiveTagset);
 
 		bool NewOutgoingSessionMessage (const uint8_t * payload, size_t len, uint8_t * out, size_t outLen);
-		bool NewSessionReplyMessage (const uint8_t * payload, size_t len, uint8_t * out, size_t outLen);
-		bool NextNewSessionReplyMessage (const uint8_t * payload, size_t len, uint8_t * out, size_t outLen);
-		bool CreateNewSessionReplyMessage (const uint8_t * payload, size_t len, uint8_t * out, size_t outLen);
+		bool CreateNewSessionReplyMessage (const uint8_t * payload, size_t len, uint8_t * out, size_t outLen,
+			uint32_t deliveryToken);
 		bool NewExistingSessionMessage (const uint8_t * payload, size_t len, uint8_t * out, size_t outLen);
 
 		// Local session state staged by CreatePayload and committed only after
@@ -579,6 +587,7 @@ namespace garlic
 			size_t numAcks = 0;
 			bool sendAckRequest = false;
 			bool deliveryAckRequest = false;
+			bool sentReverseKey = false;
 			bool leaseSetExpired = false;
 			bool leaseSetSubmission = false;
 		};
@@ -590,13 +599,22 @@ namespace garlic
 			uint32_t token = 0;
 			uint64_t expires = 0; // monotonic milliseconds
 		};
+		struct PendingReplyAck
+		{
+			uint32_t token = 0;
+			uint64_t expires = 0; // monotonic milliseconds
+			// Each retry creates a distinct split. Only an authenticated
+			// message on this receive set proves delivery of this reply.
+			std::weak_ptr<ReceiveRatchetTagSet> receive;
+		};
 		void PruneDeliveryAcks (uint64_t monotonicMs);
+		bool HasDeliveryToken (uint32_t token) const;
 		bool ReserveDeliveryAck (uint32_t ackId, uint32_t token, uint64_t timeoutMs);
 		void EraseDeliveryAck (uint32_t ackId, uint32_t token);
 		bool ReserveSessionDelivery (int sessionState, uint32_t token, uint64_t timeoutMs);
 		void RollbackSessionDelivery (int sessionState, uint32_t token);
 		void NotifyNewSessionDelivery (uint64_t monotonicMs);
-		void NotifyNSRDeliveries (uint64_t monotonicMs);
+		void NotifyNSRDelivery (const std::shared_ptr<ReceiveRatchetTagSet> & receiveTagset, uint64_t monotonicMs);
 		// ts is wall seconds for session bookkeeping; monotonicMs is the
 		// monotonic millisecond clock used for inbound ACK obligations and
 		// send-expiration comparisons.
@@ -607,13 +625,14 @@ namespace garlic
 			std::shared_ptr<const i2p::data::LocalLeaseSet> ls, uint64_t ts, uint8_t * buf, size_t len);
 		size_t CreatePaddingClove (uint8_t paddingSize, uint8_t * buf, size_t len);
 
-		void GenerateMoreReceiveTags (std::shared_ptr<ReceiveRatchetTagSet> receiveTagset, int numTags);
+		/// A partial receive window is usable only if the first tag fit.
+		bool GenerateMoreReceiveTags (const ReceiveRatchetTagSetPtr & receiveTagset, int numTags);
 		friend struct RatchetKeyTransactionTestAccess;
 		friend struct RatchetSessionKeyTestAccess;
 		// Commit the next key ID only after acquisition succeeds.
 		void NewNextSendRatchet (std::shared_ptr<i2p::crypto::X25519Keys> (*acquire) ());
 
-		std::shared_ptr<I2NPMessage> WrapPayload (const uint8_t * payload, size_t len);
+		std::shared_ptr<I2NPMessage> WrapPayload (const uint8_t * payload, size_t len, uint32_t deliveryToken = 0);
 		uint8_t GetNextPaddingSize (size_t payloadLen);
 
 	private:
@@ -633,6 +652,7 @@ namespace garlic
 		std::atomic<uint64_t> m_SessionCreatedTimestamp { 0 }, m_LastActivityTimestamp { 0 }, // incoming (in seconds)
 			m_LastSentTimestamp { 0 }; // monotonic milliseconds
 		std::shared_ptr<RatchetTagSet> m_SendTagset, m_NSRSendTagset;
+		std::weak_ptr<ReceiveRatchetTagSet> m_NSRReceiveTagset;
 		// Every New Session Reply split that has not seen its first inbound
 		// ES tag yet. Guarded by m_PendingReplyTagsetsMutex; the actual
 		// outbound tagset is only promoted when the matching inbound tagset
@@ -647,12 +667,9 @@ namespace garlic
 		// Bounded by ECIESX25519_MAX_PENDING_ACKS and expired with the
 		// dedicated inbound obligation timeout, never the outbound interval.
 		std::list<std::tuple<uint16_t, int, uint64_t>> m_AckRequests;
-		// Java caps how often a forward/reverse key is re-announced while the
-		// peer has not acknowledged it (MAX_SEND_REVERSE_KEY). That cap could
-		// not be verified against the pinned reference in this environment,
-		// so it is intentionally not guessed: the flags are cleared as soon
-		// as the matching NEXT_KEY or tagset arrives, and the per-session tag
-		// budget already bounds the work a peer can cause.
+		// Exhaustion stops announcements only. A matching authenticated
+		// first tag can still promote the pending set after the last send.
+		uint16_t m_ReverseKeySendCount = 0;
 		bool m_SendReverseKey = false, m_SendForwardKey = false;
 		std::atomic_bool m_IsTerminated { false };
 		std::atomic_bool m_ResponseTimerArmed { false };
@@ -679,7 +696,7 @@ namespace garlic
 		// (tagsetID, index) pair, so several sends can be outstanding at once.
 		std::unordered_map<uint32_t, PendingDeliveryAck> m_DeliveryAcks;
 		PendingDeliveryAck m_NewSessionDelivery { };
-		std::array<PendingDeliveryAck, ECIESX25519_MAX_NSR_DELIVERY_TOKENS> m_NSRDeliveries { };
+		std::array<PendingReplyAck, ECIESX25519_MAX_NSR_DELIVERY_TOKENS> m_NSRDeliveries { };
 		size_t m_NSRDeliveryCount = 0;
 
 	public:
