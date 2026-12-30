@@ -441,6 +441,7 @@ public:
 	enum class Delivery
 	{
 		Rejected,
+		Capped,
 		Unconfirmed,
 		Confirmed
 	};
@@ -453,6 +454,14 @@ public:
 	static bool ConfirmsLog (const Message & reply, uint32_t barrier) noexcept
 	{
 		return barrier > 2 && reply.type == MessageType::Pong && reply.requestId == barrier && reply.payload.empty ();
+	}
+
+	static bool CappedLog (const Message & reply, uint32_t barrier) noexcept
+	{
+		if (barrier <= 2 || reply.type != MessageType::Error || reply.requestId != barrier) return false;
+		const auto decoded = DecodeError (reply.payload);
+		return decoded && std::get<0> (*decoded) == MessageType::LogRecord
+			&& std::get<1> (*decoded) == ErrorCode::Busy;
 	}
 	uint64_t LogDrops () const noexcept { return m_LogDrops.load (std::memory_order_relaxed); }
 

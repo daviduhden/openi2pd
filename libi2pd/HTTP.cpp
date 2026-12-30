@@ -669,21 +669,35 @@ namespace http
 	bool MergeChunkedResponse (std::istream & in, std::ostream & out)
 	{
 		static constexpr size_t MAX_CHUNK_SIZE = 10 * 1024 * 1024;
-		std::string hexLen;
 		std::vector<char> buf;
-		while (!in.eof ())
+		auto readCrlfLine = [&] (std::string & line) -> bool
 		{
-			if (!std::getline (in, hexLen)) return false;
+			if (!std::getline (in, line) || line.empty () || line.back () != '\r') return false;
+			line.pop_back ();
+			return true;
+		};
+		for (;;)
+		{
+			std::string hexLen;
+			if (!readCrlfLine (hexLen)) return false;
 			// Chunk extensions are separated by ';'.
 			if (auto semicolon = hexLen.find (';'); semicolon != std::string::npos) hexLen.resize (semicolon);
-			while (!hexLen.empty () && (hexLen.back () == '\r' || hexLen.back () == ' ' || hexLen.back () == '\t'))
-				hexLen.pop_back ();
+			while (!hexLen.empty () && (hexLen.back () == ' ' || hexLen.back () == '\t')) hexLen.pop_back ();
 			if (hexLen.empty ()) return false;
 
 			size_t len = 0;
 			auto result = std::from_chars (hexLen.data (), hexLen.data () + hexLen.size (), len, 16);
 			if (result.ec != std::errc () || result.ptr != hexLen.data () + hexLen.size ()) return false;
-			if (!len) return true; // end of stream
+			if (!len)
+			{
+				// Consume trailers through the terminating empty CRLF line.
+				std::string trailer;
+				for (;;)
+				{
+					if (!readCrlfLine (trailer)) return false;
+					if (trailer.empty ()) return true;
+				}
+			}
 			if (len > MAX_CHUNK_SIZE) return false; /* too large chunk */
 
 			buf.resize (len);
@@ -692,9 +706,8 @@ namespace http
 				return false;
 			out.write (buf.data (), static_cast<std::streamsize> (len));
 			if (!out) return false;
-			std::getline (in, hexLen); // read \r\n after chunk
+			if (in.get () != '\r' || in.get () != '\n') return false;
 		}
-		return true;
 	}
 
 	std::string CreateBasicAuthorizationString (const std::string & user, const std::string & pass)

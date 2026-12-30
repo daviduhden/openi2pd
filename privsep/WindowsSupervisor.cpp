@@ -709,14 +709,23 @@ WindowsWorkerSupervisor::Delivery WindowsWorkerSupervisor::WriteLog (
 					&& m_Channel->SendUntil ({ MessageType::Ping, barrier, { } }, deadline))
 				{
 					auto reply = m_Channel->ReceiveUntil (deadline);
-					if (reply && *reply && ConfirmsLog (**reply, barrier) && Clock::now () < deadline)
+					if (reply && *reply && Clock::now () < deadline)
 					{
-						revoke.dismiss ();
-						return Delivery::Confirmed;
+						if (ConfirmsLog (**reply, barrier))
+						{
+							revoke.dismiss ();
+							return Delivery::Confirmed;
+						}
+						if (CappedLog (**reply, barrier))
+						{
+							revoke.dismiss ();
+							result = Delivery::Capped;
+						}
 					}
 				}
-				(void)FailTerminal (
-					WindowsWorkerFailureKind::LogDelivery, m_Policy.Generation (), "log write unconfirmed");
+				if (result != Delivery::Capped)
+					(void)FailTerminal (
+						WindowsWorkerFailureKind::LogDelivery, m_Policy.Generation (), "log write unconfirmed");
 			}
 		}
 	}
@@ -732,7 +741,8 @@ WindowsWorkerSupervisor::Delivery WindowsWorkerSupervisor::WriteLog (
 		{
 		}
 	}
-	if (result == Delivery::Rejected) m_LogDrops.fetch_add (1, std::memory_order_relaxed);
+	if (result == Delivery::Rejected || result == Delivery::Capped)
+		m_LogDrops.fetch_add (1, std::memory_order_relaxed);
 	return result;
 }
 

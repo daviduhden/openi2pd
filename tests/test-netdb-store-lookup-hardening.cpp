@@ -106,6 +106,12 @@ struct NetDbLifecycleTestAccess
 	{
 		return database.StoreLeaseSet2 (ident, buf, len, storeType, receipt);
 	}
+	static std::shared_ptr<const RouterInfo> AddRouterInfo (
+		NetDb & database, const IdentHash & ident, const uint8_t * buf, int len, bool & updated, bool & structural)
+	{
+		return database.AddRouterInfo (
+			ident, buf, len, updated, RouterInfoStoreSource::UnsolicitedPublication, &structural);
+	}
 	static bool IsRejected (const auto & result) { return result.outcome == NetDb::LeaseSetStoreOutcome::Rejected; }
 	static bool IsInstalled (const auto & result) { return result.outcome == NetDb::LeaseSetStoreOutcome::Installed; }
 	static bool IsDuplicate (const auto & result) { return result.outcome == NetDb::LeaseSetStoreOutcome::Duplicate; }
@@ -328,6 +334,25 @@ void TestRouterInfoReplacementPreservesValidEntry ()
 	auto original = db.FindRouter (ident);
 	assert (original && !original->IsUnreachable ());
 	assert (db.GetNumRouters () == 1);
+
+	bool duplicateUpdated = true, duplicateStructural = false;
+	auto duplicate = NetDbLifecycleTestAccess::AddRouterInfo (
+		db, ident, originalBuffer.data (), originalBuffer.size (), duplicateUpdated, duplicateStructural);
+	assert (!duplicateUpdated && duplicateStructural && duplicate == original);
+
+	// A valid older RouterInfo is still structurally valid for ACK purposes,
+	// while a corrupted older RouterInfo must not be acknowledged.
+	auto olderBuffer = BuildRouterInfo (keys, now - 120 * 1000, false, "2.13.0");
+	bool olderUpdated = true, olderStructural = false;
+	auto older = NetDbLifecycleTestAccess::AddRouterInfo (
+		db, ident, olderBuffer.data (), olderBuffer.size (), olderUpdated, olderStructural);
+	assert (!olderUpdated && olderStructural && older == original);
+	auto brokenOlder = olderBuffer;
+	brokenOlder.at (brokenOlder.size () - 1) ^= 0x80;
+	bool brokenUpdated = true, brokenStructural = false;
+	auto broken = NetDbLifecycleTestAccess::AddRouterInfo (
+		db, ident, brokenOlder.data (), brokenOlder.size (), brokenUpdated, brokenStructural);
+	assert (!brokenUpdated && !brokenStructural && broken == original);
 
 	// A newer RI from the future is rejected before the stored object is
 	// touched. The old code updated first and then erased the entry.

@@ -70,6 +70,14 @@ Integrated read-only review results without local builds or tests:
 - MSVC compile warnings: replaced constant `if` with `if constexpr` in
   `libi2pd/FS.cpp` and renamed shadowing `session` in
   `libi2pd/SSU2.cpp`.
+- Core review: mask both CIDR endpoints in `Blocklist.cpp` with parser and
+  enforcement assertions; make `MergeChunkedResponse` reject truncated
+  framing, bad terminators and trailers while accepting valid trailers;
+  validate RouterInfo candidates before duplicate/older return and validate
+  own RouterInfo before ACK/observation; accumulate fragmented raw JSON
+  I2PControl requests up to the bounded content limit; classify Windows
+  log-sink budget exhaustion as a counted typed `Error(LogRecord, Busy)`
+  barrier drop instead of terminating worker and supervisor.
 - Added release notes/changelog notes for disabled Android tunnel examples
   and fresh OTR profile semantics. All behavioral fixes remain pending
   authorized manual CI on a published candidate SHA.

@@ -2319,7 +2319,7 @@ namespace util
 				{
 					using Delivery = i2p::privsep::WindowsWorkerSupervisor::Delivery;
 					const auto delivery = sink->WriteLog (static_cast<uint8_t> (level), timestamp, text);
-					if (delivery == Delivery::Rejected)
+					if (delivery == Delivery::Rejected || delivery == Delivery::Capped)
 						i2p::log::Logger ().RecordWorkerDrop ();
 					else
 						i2p::log::Logger ().RecordWorkerDelivery (delivery == Delivery::Confirmed);

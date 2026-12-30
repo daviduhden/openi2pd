@@ -1325,6 +1325,12 @@ int main (int argc, char ** argv)
 	assert (!WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Pong, 3, { } }, 4));
 	assert (!WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Pong, 3, "extra" }, 3));
 	assert (!WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Ping, 3, { } }, 3));
+	const auto cappedError = EncodeError (MessageType::LogRecord, ErrorCode::Busy, "log sink byte budget reached");
+	assert (WindowsWorkerSupervisor::CappedLog ({ MessageType::Error, 3, cappedError }, 3));
+	assert (!WindowsWorkerSupervisor::CappedLog ({ MessageType::Error, 2, cappedError }, 3));
+	assert (!WindowsWorkerSupervisor::CappedLog (
+		{ MessageType::Error, 3, EncodeError (MessageType::Ping, ErrorCode::Busy, "not a log cap") }, 3));
+	assert (!WindowsWorkerSupervisor::CappedLog ({ MessageType::Pong, 3, { } }, 3));
 	TestStablePeriodResetsLadder ();
 	TestFailureClassification ();
 	TestBudgets ();

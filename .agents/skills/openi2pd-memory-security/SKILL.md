@@ -158,6 +158,15 @@ Exercise empty wire fields with a default-constructed string view.
 Even for zero bytes, a null source violates the memcpy contract.
 Preserve the field length prefix and guard the payload copy.
 
+For CIDR blocklists mask both ends of the range (`from = address & ~hostMask`,
+`to = from | hostMask`), not only the low host bits. Parse chunked HTTP
+strictly: require CRLF on every size/trailer line, validate the data
+terminator and the final zero chunk before returning success. Accumulate
+raw JSON control requests across reads up to the configured bound and
+dispatch only a complete top-level document. Validate RouterInfo
+candidates before duplicate/older return and before acknowledging own
+publications so malformed payloads never receive DeliveryStatus.
+
 For SAM administration, retaining a socket owner does not serialize
 Asio operations with close. Read the peer snapshot and atomic type.
 Accepted sockets publish the endpoint before registration. Forwarded

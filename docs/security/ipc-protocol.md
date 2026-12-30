@@ -155,7 +155,7 @@ not compile.
 | `NetworkExchange` | core → network (v6) | Up to eight datagrams, 12177 bytes |
 | `WindowsRouterWrite` | core → Windows storage (v6) | 31 bytes. File ID (u8), length (u16), staging handle (u64), volume (u32), file index (u64), read-only mapping handle (u64), all big-endian. Reply uses `RouterStorageReply`. |
 | `WindowsRouterRead` | core → Windows storage (v6) | Type 37. Same 31-byte layout, existing file handle and writable output mapping. A zero mapping requests size confirmation only. Zeroes after a valid file ID request acknowledgement of an absent leaf. Reply uses `RouterStorageReply`. |
-| `ConfigureWindowsLog` | core → Windows log (v6) | Child-local handle (u64), volume (u32), file index (u64), all big-endian. Request 1 once, then Ping/Pong 2. |
+| `ConfigureWindowsLog` | core → Windows log (v6) | Child-local handle (u64), volume (u32), file index (u64), all big-endian. Request 1 once, then Ping/Pong 2. When the log byte budget is reached, the worker answers the barrier Ping with a typed `Error` (offending `LogRecord`, `Busy`) so the supervisor counts a dropped record without terminating the worker. |
 | `NetworkReply` | network → core (v6) | Sent mask and up to eight datagrams, 12178 bytes |
 | `ConfigureStream` | core → network (v6) | Zero to two TCP bindings, 47 bytes |
 | `StreamExchange` | core → network (v6) | Poll or one numeric connect, 35 bytes |
@@ -471,7 +471,8 @@ channel.
   plus the advisory `Cancel`. The broker protocol only accepts
   configure/spawn/shutdown/ping.
 - `Shutdown` and `Ping` payloads must be empty. A descriptor on `Ping`,
-  `Shutdown` or a log record is rejected.
+  `Shutdown` or a log record is rejected. A capped Windows log record is a
+  counted drop, not a fatal worker or supervisor failure.
 - Router storage reads or writes four fixed filenames; torrent storage accepts
   only bounded paths beneath its delegated root. The v7 read family is limited
   to bounded byte reads of those fixed leaves and returns length, absence or a

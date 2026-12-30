@@ -515,6 +515,16 @@ namespace client
 				return { JSONIdKind::Invalid, { } };
 			}
 		}
+
+		/// True once a complete top-level JSON object or array is present.
+		/// The property_tree parser still validates its full grammar.
+		inline bool IsCompleteJsonDocument (std::string_view document)
+		{
+			size_t index = 0;
+			detail::SkipWhitespace (document, index);
+			if (index >= document.size () || (document[index] != '{' && document[index] != '[')) return false;
+			return detail::SkipValue (document, index);
+		}
 	}
 
 	inline constexpr std::size_t I2P_CONTROL_MAX_CONTENT_LENGTH = 65536;

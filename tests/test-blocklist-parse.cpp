@@ -75,6 +75,10 @@ void TestIpv4 ()
 	auto slash3 = ParseOk ("128.0.0.0/3");
 	assert (slash3.from == 0x80000000u);
 	assert (slash3.to == 0x9FFFFFFFu);
+
+	auto nonCanonical = ParseOk ("203.0.113.200/24");
+	assert (nonCanonical.from == 0xCB007100u);
+	assert (nonCanonical.to == 0xCB0071FFu);
 }
 
 void TestIpv4Rejections ()
@@ -206,6 +210,16 @@ void TestMerge ()
 	assert (crossing->GetNumIPv4Ranges () == 1);
 	assert (crossing->IsAddressBlocked (0x7FFFFFFFu));
 	assert (crossing->IsAddressBlocked (0x82000000u));
+
+	OperatorBlocklistBuilder nonCanonical;
+	assert (nonCanonical.AddLine ("203.0.113.200/24"));
+	auto masked = nonCanonical.Build ();
+	assert (masked && masked->GetNumIPv4Ranges () == 1);
+	assert (masked->IsAddressBlocked (0xCB007100u));
+	assert (masked->IsAddressBlocked (0xCB007107u));
+	assert (masked->IsAddressBlocked (0xCB0071FFu));
+	assert (!masked->IsAddressBlocked (0xCB0070FFu));
+	assert (!masked->IsAddressBlocked (0xCB007200u));
 }
 
 void TestRangeCap ()

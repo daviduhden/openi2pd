@@ -174,6 +174,13 @@ int main ()
 		CheckIdKind (R"([1,2,3])", json::JSONIdKind::Missing, "non-object request");
 		CheckIdKind (R"({"id":})", json::JSONIdKind::Invalid, "malformed id value");
 		CheckIdKind (R"({"id":1,})", json::JSONIdKind::Invalid, "trailing comma request");
+
+		Check (json::IsCompleteJsonDocument (R"({"id":1,"method":"Echo"})"), "complete JSON object");
+		Check (json::IsCompleteJsonDocument ("  [1,2,3]\r\n"), "complete JSON array with whitespace");
+		Check (!json::IsCompleteJsonDocument (R"({"id":1,"method":"Echo")"), "truncated JSON object");
+		Check (!json::IsCompleteJsonDocument (R"({"id":"a\"})"), "unterminated escaped JSON string");
+		Check (!json::IsCompleteJsonDocument (R"(not-json)"), "non-JSON text is not complete");
+		Check (json::IsCompleteJsonDocument (R"({"id":"a\"}b"})"), "escaped quote inside complete object");
 	}
 
 	// --- string escaping

@@ -238,11 +238,18 @@ private:
 /// Single-threaded receiver for one authenticated log generation.
 /// Configure adopts a process-local handle only after validation.
 /// A failed operation requires retirement of the entire worker.
+enum class WindowsLogWriteResult
+{
+	Failed,
+	Written,
+	Capped
+};
+
 class WindowsLogSink final
 {
 public:
 	bool Configure (const Message & message);
-	bool Write (const Message & message);
+	WindowsLogWriteResult Write (const Message & message);
 	bool Ready () const noexcept { return m_File.IsValid (); }
 
 private:

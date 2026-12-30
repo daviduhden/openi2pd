@@ -1041,23 +1041,25 @@ bool WindowsLogSink::Configure (const Message & message)
 	return true;
 }
 
-bool WindowsLogSink::Write (const Message & message)
+WindowsLogWriteResult WindowsLogSink::Write (const Message & message)
 {
-	if (message.type != MessageType::LogRecord || message.requestId != 0 || !m_File.IsValid ()) return false;
+	if (message.type != MessageType::LogRecord || message.requestId != 0 || !m_File.IsValid ())
+		return WindowsLogWriteResult::Failed;
 	auto record = DecodeLogRecord (message.payload);
-	if (!record || std::get<0> (*record) > 5) return false;
+	if (!record || std::get<0> (*record) > 5) return WindowsLogWriteResult::Failed;
 	const auto & [level, timestamp, text] = *record;
 	auto line = std::to_string (timestamp) + " [" + std::to_string (level) + "] "
 		+ SanitizeLogText (RedactLogSecrets (text)) + "\r\n";
 	BY_HANDLE_FILE_INFORMATION info { };
-	if (!GetFileInformationByHandle (m_File.Native (), &info) || info.nNumberOfLinks != 1
-		|| !FitsLogSinkBudget ((static_cast<uint64_t> (info.nFileSizeHigh) << 32) | info.nFileSizeLow, line.size ()))
-		return false;
+	if (!GetFileInformationByHandle (m_File.Native (), &info) || info.nNumberOfLinks != 1)
+		return WindowsLogWriteResult::Failed;
+	if (!FitsLogSinkBudget ((static_cast<uint64_t> (info.nFileSizeHigh) << 32) | info.nFileSizeLow, line.size ()))
+		return WindowsLogWriteResult::Capped;
 	DWORD written = 0;
 	if (!WriteFile (m_File.Native (), line.data (), static_cast<DWORD> (line.size ()), &written, nullptr)
 		|| written != line.size ())
-		return false;
-	return true;
+		return WindowsLogWriteResult::Failed;
+	return WindowsLogWriteResult::Written;
 }
 
 std::wstring EncodeWindowsWorkerNonce (std::string_view nonce)
@@ -2650,6 +2652,7 @@ int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, 
 	channel.SetRole (*role);
 	if (*role == WindowsWorkerRole::ReseedVerifier) return RunWindowsReseedVerifier (channel);
 	WindowsLogSink logFile;
+	bool cappedRecord = false;
 	uint32_t storageRequest = 0;
 	while (true)
 	{
@@ -2670,6 +2673,19 @@ int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, 
 				WorkerFault ("privsep worker: invalid ping");
 				return 1;
 			}
+			if (*role == WindowsWorkerRole::Log && cappedRecord)
+			{
+				cappedRecord = false;
+				if (!channel.Send ({ MessageType::Error, message.requestId,
+										EncodeError (MessageType::LogRecord, ErrorCode::Busy,
+											"log sink byte budget reached") },
+						WORKER_CONTROL_TIMEOUT_MS))
+				{
+					WorkerFault ("privsep worker: cannot send capped-log reply");
+					return 1;
+				}
+				break;
+			}
 			if (!channel.Send ({ MessageType::Pong, message.requestId, { } }, WORKER_CONTROL_TIMEOUT_MS))
 			{
 				WorkerFault ("privsep worker: cannot send pong");
@@ -2684,10 +2700,16 @@ int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, 
 			break;
 		case MessageType::ConfigureWindowsLog:
 			if (*role != WindowsWorkerRole::Log || !logFile.Configure (message)) return 1;
+			cappedRecord = false;
 			break;
 		case MessageType::LogRecord:
-			if (*role != WindowsWorkerRole::Log || !logFile.Write (message)) return 1;
+		{
+			if (*role != WindowsWorkerRole::Log) return 1;
+			const auto result = logFile.Write (message);
+			if (result == WindowsLogWriteResult::Failed) return 1;
+			cappedRecord = result == WindowsLogWriteResult::Capped;
 			break;
+		}
 		case MessageType::Shutdown: return 0;
 		case MessageType::Error: WorkerFault ("privsep worker: supervisor refused a frame"); return 1;
 		default:

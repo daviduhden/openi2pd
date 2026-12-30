@@ -54,5 +54,23 @@ int main ()
 	std::stringstream out5;
 	assert (MergeChunkedResponse (trailing, out5) == false);
 
+	/* Missing final chunk, invalid body terminator and truncated trailer. */
+	std::stringstream missingFinal ("4\r\nHTTP\r\n");
+	std::stringstream out6;
+	assert (MergeChunkedResponse (missingFinal, out6) == false);
+
+	std::stringstream badTerminator ("4\r\nHTTPXX\r\n0\r\n\r\n");
+	std::stringstream out7;
+	assert (MergeChunkedResponse (badTerminator, out7) == false);
+
+	std::stringstream truncatedTrailer ("4\r\nHTTP\r\n0\r\n");
+	std::stringstream out8;
+	assert (MergeChunkedResponse (truncatedTrailer, out8) == false);
+
+	std::stringstream withTrailer ("3\r\nabc\r\n0\r\nX-Test: yes\r\n\r\n");
+	std::stringstream out9;
+	assert (MergeChunkedResponse (withTrailer, out9) == true);
+	assert (out9.str () == "abc");
+
 	return 0;
 }

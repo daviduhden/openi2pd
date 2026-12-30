@@ -223,6 +223,10 @@ namespace client
 			std::shared_ptr<ssl_socket> socket, std::shared_ptr<I2PControlBuffer> buf,
 			std::shared_ptr<boost::asio::steady_timer> deadline, std::shared_ptr<void> connection);
 		template <typename ssl_socket>
+		void ReadRawRequestBody (std::shared_ptr<ssl_socket> socket, std::shared_ptr<std::string> request,
+			std::shared_ptr<I2PControlBuffer> buffer, std::shared_ptr<boost::asio::steady_timer> deadline,
+			std::shared_ptr<void> connection);
+		template <typename ssl_socket>
 		void ProcessRequest (std::shared_ptr<ssl_socket> socket, std::shared_ptr<std::string> request, bool isHtml,
 			std::shared_ptr<boost::asio::steady_timer> deadline, std::shared_ptr<void> connection);
 		template <typename ssl_socket>

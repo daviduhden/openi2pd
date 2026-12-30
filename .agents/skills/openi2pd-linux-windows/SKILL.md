@@ -162,6 +162,9 @@ Keep the ordered record, Ping and matching empty Pong on one pipe
 under one deadline. IDs 1 and 2 belong to setup. A late reply
 cannot confirm delivery on another channel. Classify ambiguity
 separately from rejection and never replay an unconfirmed record.
+When the byte budget is capped, the worker must answer the barrier
+Ping with typed `Error(LogRecord, Busy)` instead of exiting; the
+supervisor counts a drop and keeps the log worker Ready.
 
 For Clang64 unused private fields, inspect the platform guard on
 acquisition as well as transfer and destruction. In `PieceScratch`,

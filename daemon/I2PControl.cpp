@@ -568,20 +568,45 @@ namespace client
 				}
 				ArmControlDeadline (socket, deadline);
 				buf->fill (0);
-				socket->async_read_some (boost::asio::buffer (*buf),
-					[this, socket, request, buf, deadline, connection] (
-						const boost::system::error_code & readError, size_t transferred)
-					{
-						if (readError || !m_IsRunning.load (std::memory_order_acquire)) return;
-						request->append (buf->data (), transferred);
-						ProcessRequest (socket, request, false, deadline, connection);
-					});
+				ReadRawRequestBody (socket, request, buf, deadline, connection);
 			}
 			catch (std::exception &)
 			{
 				LogPrint (eLogError, "I2PControl: Exception while reading request");
 			}
 		}
+	}
+
+	template <typename ssl_socket>
+	void I2PControlService::ReadRawRequestBody (std::shared_ptr<ssl_socket> socket,
+		std::shared_ptr<std::string> request, std::shared_ptr<I2PControlBuffer> buffer,
+		std::shared_ptr<boost::asio::steady_timer> deadline, std::shared_ptr<void> connection)
+	{
+		if (!m_IsRunning.load (std::memory_order_acquire)) return;
+		if (request->size () > I2P_CONTROL_MAX_CONTENT_LENGTH)
+		{
+			LogPrint (eLogError, "I2PControl: Oversized JSON request");
+			return;
+		}
+		if (json::IsCompleteJsonDocument (*request))
+		{
+			ProcessRequest (socket, request, false, deadline, connection);
+			return;
+		}
+		ArmControlDeadline (socket, deadline);
+		socket->async_read_some (boost::asio::buffer (*buffer),
+			[this, socket, request, buffer, deadline, connection] (
+				const boost::system::error_code & readError, size_t transferred)
+			{
+				if (readError || !m_IsRunning.load (std::memory_order_acquire)) return;
+				if (!transferred || request->size () + transferred > I2P_CONTROL_MAX_CONTENT_LENGTH)
+				{
+					LogPrint (eLogError, "I2PControl: Oversized or incomplete JSON request");
+					return;
+				}
+				request->append (buffer->data (), transferred);
+				ReadRawRequestBody (socket, request, buffer, deadline, connection);
+			});
 	}
 
 	template <typename ssl_socket>

@@ -1289,12 +1289,12 @@ static void TestLogFileDelegation ()
 		};
 		WindowsLogSink sink;
 		Message record { MessageType::LogRecord, 0, EncodeLogRecord (3, 10, "line\npassword=fixture") };
-		assert (!sink.Write (record));
+		assert (sink.Write (record) == WindowsLogWriteResult::Failed);
 		assert (!sink.Configure (setup (info.dwVolumeSerialNumber ^ 1U)));
 		assert (sink.Configure (setup (info.dwVolumeSerialNumber)));
 		assert (!sink.Configure (setup (info.dwVolumeSerialNumber)));
-		assert (!sink.Write ({ MessageType::LogRecord, 0, "invalid" }));
-		assert (sink.Write (record));
+		assert (sink.Write ({ MessageType::LogRecord, 0, "invalid" }) == WindowsLogWriteResult::Failed);
+		assert (sink.Write (record) == WindowsLogWriteResult::Written);
 	}
 	{
 		std::ifstream stream (path, std::ios::binary);

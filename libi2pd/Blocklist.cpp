@@ -287,11 +287,12 @@ namespace data
 				if (!address) return i2p::unexpected<std::string_view> (address.error ());
 				auto mask = ParseCidrMask (payload.substr (slash + 1));
 				if (!mask) return i2p::unexpected<std::string_view> (mask.error ());
-				// Java Blocklist.java sets the low 32-mask bits of the address.
+				// Java Blocklist.java masks the start and sets the low
+				// 32-mask bits of the address.
 				const uint32_t hostMask = *mask == 32 ? 0 : (0xFFFFFFFFu >> *mask);
 				entry.kind = OperatorBlocklistEntryKind::Ipv4Range;
-				entry.from = *address;
-				entry.to = *address | hostMask;
+				entry.from = *address & ~hostMask;
+				entry.to = entry.from | hostMask;
 				return entry;
 			}
 

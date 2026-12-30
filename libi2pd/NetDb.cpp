@@ -1259,19 +1259,11 @@ namespace data
 			if (current != m_RouterInfos.end ()) r = current->second;
 		}
 		source = ResolveRouterInfoStoreSource (source, r != nullptr);
-		if (r && !r->IsNewer (buf, len))
-		{
-			r->CancelBufferToDelete (); // since an update received
-			if (CheckLogLevel (eLogDebug)) LogPrint (eLogDebug, "NetDb: RouterInfo is older: ", ident.ToBase64 ());
-			auto requests = GetRequests ();
-			if (requests) requests->RequestComplete (ident, r, replyResponder);
-			return r;
-		}
 
-		// Validate the replacement before changing the stored object. A newer
-		// but malformed, unreachable or far-future RouterInfo must not erase
-		// the valid entry that is already in the map (Java store():
-		// validate() throws before _ds.put()).
+		// Validate the candidate before changing the stored object. A
+		// malformed, unreachable or far-future RouterInfo must not erase the
+		// valid entry and a valid duplicate/older entry must still report
+		// structural validity so its DatabaseStore receives an ACK.
 		auto candidate = std::make_shared<RouterInfo> (buf, len);
 		if (!candidate->GetRouterIdentity () || candidate->GetIdentHash () != ident
 			|| !IsRouterInfoStoreValid (*candidate, now) || IsBlockedRouterInfo (*candidate))
@@ -1288,6 +1280,14 @@ namespace data
 			return nullptr;
 		}
 		if (structurallyValid) *structurallyValid = true;
+		if (r && !r->IsNewer (buf, len))
+		{
+			r->CancelBufferToDelete (); // since an update received
+			if (CheckLogLevel (eLogDebug)) LogPrint (eLogDebug, "NetDb: RouterInfo is older: ", ident.ToBase64 ());
+			auto requests = GetRequests ();
+			if (requests) requests->RequestComplete (ident, r, replyResponder);
+			return r;
+		}
 
 		// Only an unsolicited publication is sampled, independent of
 		// wire reply-token presence. Never charge updates, matched lookup
@@ -3145,16 +3145,6 @@ namespace data
 			acknowledgementSent = sent;
 			if (!acknowledgementTunnel) directAcknowledgement = sent;
 		};
-		// Own RouterInfo publication is observed and acknowledged before the
-		// store-key check, matching the existing publication path.
-		if (ident == local->GetIdentHash ())
-		{
-			sendAcknowledgement ();
-			i2p::context.ObservePublication (*m);
-			ComponentEvent (
-				DiagnosticComponent::NetDb, eLogDebug, "NetDb: Database store with own RouterInfo received, dropped");
-			return;
-		}
 		bool updated = false;
 		bool structurallyValid = false;
 		bool floodfillCorrectionCandidate = false;
@@ -3166,6 +3156,12 @@ namespace data
 		// (3/5/7). Non-floodfills also cache published LeaseSets up to the
 		// role-aware cap and answer local LeaseSet lookups from that cache.
 		uint8_t storeType = buf[DATABASE_STORE_TYPE_OFFSET] & DATABASE_STORE_TYPE_MASK;
+		if (ident == local->GetIdentHash () && storeType)
+		{
+			ComponentEvent (
+				DiagnosticComponent::NetDb, eLogDebug, "NetDb: Database store with own non-RouterInfo received, dropped");
+			return;
+		}
 		if (storeType) // LeaseSet or LeaseSet2
 		{
 			// len is capped by MAX_LS_BUFFER_SIZE here, so the fits-in-int
@@ -3227,6 +3223,23 @@ namespace data
 			if (m_Inflator.InflateChecked (buf + offset, size, uncompressed, sizeof (uncompressed), uncompressedSize)
 				&& uncompressedSize)
 			{
+				if (ident == local->GetIdentHash ())
+				{
+					auto candidate = std::make_shared<RouterInfo> (uncompressed, uncompressedSize);
+					if (!candidate->GetRouterIdentity () || candidate->GetIdentHash () != ident
+						|| !IsRouterInfoStoreValid (*candidate, i2p::util::GetMillisecondsSinceEpoch ())
+						|| IsBlockedRouterInfo (*candidate))
+					{
+						LogPrint (eLogWarning, "NetDb: Own RouterInfo publication is invalid ", ident.ToBase64 ());
+						return;
+					}
+					structurallyValid = true;
+					sendAcknowledgement ();
+					i2p::context.ObservePublication (*m);
+					ComponentEvent (DiagnosticComponent::NetDb, eLogDebug,
+						"NetDb: Database store with own RouterInfo received, dropped");
+					return;
+				}
 				auto requests = GetRequests ();
 				const bool matchedLookupReply = requests && requests->IsPendingRouterInfoLookup (ident);
 				const auto source = ClassifyRouterInfoDatabaseStoreSource (origin, wireReplyToken, matchedLookupReply);
