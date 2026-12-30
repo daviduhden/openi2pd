@@ -231,8 +231,9 @@ public final class SnarkExchange {
         require(!remote.toBase32().equals(trackerHost) && List.of("", "started", "completed", "stopped").contains(event));
         require(left != null && left.matches("0|[1-9][0-9]{0,6}") && Integer.parseInt(left) <= SIZE);
         boolean stop = "stopped".equals(event);
-        if (stop || "completed".equals(event))
-            require("0".equals(left));
+        if (("completed".equals(event) || stop) && !"0".equals(left))
+            throw new IOException("terminal-announce name=" + swarm.name + " event=" + event
+                    + " left=" + left);
         boolean first = !swarm.registered;
         if (first) {
             // Native promotion of an already complete payload can queue the
@@ -399,7 +400,33 @@ public final class SnarkExchange {
     }
 
     private Traffic measure(String marker, Snark seed, Snark sink, long up, long down) throws Exception {
-        await(() -> transferred(seed, true, up) && transferred(sink, false, down));
+        return measure(marker, seed, sink, up, down, 0);
+    }
+
+    private Traffic measure(String marker, Snark seed, Snark sink, long up, long down,
+            long timeoutSeconds) throws Exception {
+        long localDeadline = timeoutSeconds > 0
+                ? System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds) : Long.MAX_VALUE;
+        while (!(transferred(seed, true, up) && transferred(sink, false, down))) {
+            require(!trackerFailed && deadline - System.nanoTime() > 0);
+            if (System.nanoTime() >= localDeadline) {
+                String storageState = sink == null || sink.getStorage() == null ? "none"
+                        : "complete=" + sink.getStorage().complete()
+                        + " bitfield=" + sink.getStorage().getBitField().count()
+                        + " pieces=" + sink.getPieces();
+                throw new IOException("measure-timeout marker=" + marker
+                        + " seedUp=" + (seed == null ? 0 : seed.getUploaded())
+                        + " sinkDown=" + (sink == null ? 0 : sink.getDownloaded())
+                        + " upTarget=" + up + " downTarget=" + down
+                        + " seedPeers=" + (seed == null ? 0 : seed.getPeerList().size())
+                        + " sinkPeers=" + (sink == null ? 0 : sink.getPeerList().size())
+                        + " sinkStopped=" + (sink == null || sink.isStopped())
+                        + " sinkChecking=" + (sink != null && sink.isChecking())
+                        + " storage=" + storageState);
+            }
+            Thread.sleep(100);
+        }
+        require(!trackerFailed && deadline - System.nanoTime() > 0);
         var counts = new Traffic(seed == null ? 0 : seed.getUploaded(), sink == null ? 0 : sink.getDownloaded());
         publish(marker, counts.uploaded() + " " + counts.downloaded());
         return counts;
@@ -432,7 +459,7 @@ public final class SnarkExchange {
         }
         awaitFile("bundle.rediscovered");
         measure("bundle.repaired", seed, sink, baseline.uploaded() + swarm.piece,
-                baseline.downloaded() + swarm.piece);
+                baseline.downloaded() + swarm.piece, 150);
     }
 
     private void exchange(String name, SnarkManager source, SnarkManager target) throws Throwable {
