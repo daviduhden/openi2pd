@@ -1452,9 +1452,12 @@ if(I2PD_WITH_OPENPGP AND TARGET i2pd-mail AND NOT WITH_STATIC
     endif()
     i2pd_enable_sanitizers(i2pd_mail_worker)
     add_library(i2pd_mail_gpgme STATIC "${PROJECT_ROOT}/mail/GpgmeProvider.cpp")
-    target_link_libraries(i2pd_mail_gpgme PUBLIC i2pd_mail_api i2pd_gpgme_provider i2pd_application_support PRIVATE i2pd_warnings)
+    target_link_libraries(i2pd_mail_gpgme
+      PUBLIC i2pd_mail_api i2pd_gpgme_provider i2pd_application_support
+      PRIVATE i2pd_warnings)
     i2pd_apply_dialect(i2pd_mail_gpgme PRIVATE)
-    if(TARGET PkgConfig::I2PD_GPGME AND NOT WIN32 AND I2PD_GPGME_VERSION VERSION_LESS 2)
+    if(TARGET PkgConfig::I2PD_GPGME AND NOT WIN32
+        AND I2PD_GPGME_VERSION VERSION_LESS 2)
       target_compile_definitions(i2pd_mail_gpgme PRIVATE I2PD_GPGME_BACKPORT=1)
     endif()
     if(I2PD_GPGME_IMPORT_READY)
