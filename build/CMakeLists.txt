@@ -61,8 +61,16 @@ if(WIN32)
   endif()
 endif()
 
+option(I2PD_EXPERIMENTAL_UNIX "Allow development builds on FreeBSD, NetBSD and macOS" OFF)
+set(I2PD_UNIX_PORT OFF)
 if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Windows|Linux|OpenBSD|Android)$")
-  message(FATAL_ERROR "openi2pd supports Windows, Linux, OpenBSD and Android")
+  if(NOT I2PD_EXPERIMENTAL_UNIX OR NOT CMAKE_SYSTEM_NAME MATCHES "^(FreeBSD|NetBSD|Darwin)$")
+    message(FATAL_ERROR
+      "openi2pd supports Windows, Linux, OpenBSD and Android. "
+      "For FreeBSD, NetBSD or Darwin development only, set I2PD_EXPERIMENTAL_UNIX=ON.")
+  endif()
+  set(I2PD_UNIX_PORT ON)
+  message(STATUS "Experimental ${CMAKE_SYSTEM_NAME} source build. No supported service or release package.")
 endif()
 
 # CMake's Unix Makefiles generator emits GNU make syntax. OpenBSD's make
@@ -71,6 +79,9 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "OpenBSD" AND CMAKE_GENERATOR MATCHES "Makefiles$")
   message(FATAL_ERROR
     "The ${CMAKE_GENERATOR} generator emits GNU make syntax; use -G Ninja on OpenBSD")
+endif()
+if(I2PD_UNIX_PORT AND CMAKE_SYSTEM_NAME MATCHES "^(FreeBSD|NetBSD)$" AND CMAKE_GENERATOR MATCHES "Makefiles$")
+  message(FATAL_ERROR "Use -G Ninja for the experimental BSD build with base system make")
 endif()
 
 # C++23 is a hard requirement. The portable Expected shim provides the
@@ -96,6 +107,12 @@ option(WITH_LIBRARY         "Install libraries and headers"                ON)
 option(WITH_BINARY          "Build the router executable"                  ON)
 option(I2PD_BUILD_TUI       "Build the TUI (ncursesw on Unix, Win32 on Windows)" ON)
 option(I2PD_BUILD_MAIL      "Build the standalone Unix mail reader and composer" OFF)
+option(I2PD_WITH_OPENPGP    "Enable the optional local GPGME provider for desktop mail" OFF)
+option(I2PD_GPGME_BACKPORT  "The distributor verified its GPGME 1.x security backports including CVE-2026-129975" OFF)
+mark_as_advanced(I2PD_GPGME_BACKPORT)
+option(I2PD_BUILD_IRC       "Build the native IRC client" OFF)
+option(I2PD_WITH_OTR        "Use the system libotr provider for private IRC conversations" OFF)
+option(I2PD_APPLICATIONS_REQUIRED "Require each explicitly selected desktop client and provider" OFF)
 option(I2PD_TUI_REQUIRED    "Fail configuration when the Unix TUI dependency is missing" ON)
 option(I2PD_BUILD_TOOLS     "Build i2pd auxiliary tools"                   ON)
 option(I2PD_INSTALL_DOCS   "Install documentation and branding assets"    ON)
@@ -114,7 +131,12 @@ option(WITH_TORRENTS        "Include the BitTorrent client (default ON; pass -DW
 option(WITH_ADDRSANITIZER   "Build with AddressSanitizer (Unix)"           OFF)
 option(WITH_THREADSANITIZER "Build with ThreadSanitizer (Unix)"            OFF)
 option(WITH_UNDEFSANITIZER  "Build with UndefinedBehaviorSanitizer (Unix)" OFF)
+option(WITH_LEAKSANITIZER   "Link the standalone LeakSanitizer runtime"    OFF)
 option(BUILD_TESTING        "Build unit and protocol tests"                OFF)
+if(I2PD_UNIX_PORT)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/UnixPort.cmake")
+  i2pd_check_unix_port()
+endif()
 option(WITH_FUZZERS         "Build libFuzzer targets (Clang, requires tests)" OFF)
 if(WITH_FUZZERS AND NOT BUILD_TESTING)
   message(FATAL_ERROR "WITH_FUZZERS requires BUILD_TESTING=ON")
@@ -138,7 +160,7 @@ endif()
 # portably: the sanitizer needs its own shared runtime and `-static`
 # conflicts with it. Fail instead of silently producing a partially
 # instrumented binary.
-if(WITH_STATIC AND (WITH_ADDRSANITIZER OR WITH_THREADSANITIZER OR WITH_UNDEFSANITIZER))
+if(WITH_STATIC AND (WITH_ADDRSANITIZER OR WITH_THREADSANITIZER OR WITH_UNDEFSANITIZER OR WITH_LEAKSANITIZER))
   message(FATAL_ERROR "WITH_STATIC cannot be combined with sanitizer options")
 endif()
 if(WITH_STATIC AND I2PD_BUILD_JNI)
@@ -185,6 +207,9 @@ if(NOT I2PD_SERVICE_MANAGER IN_LIST _i2pd_service_managers)
   message(FATAL_ERROR
     "Invalid I2PD_SERVICE_MANAGER='${I2PD_SERVICE_MANAGER}'. "
     "Expected one of: ${_i2pd_service_managers}")
+endif()
+if(I2PD_UNIX_PORT AND NOT I2PD_SERVICE_MANAGER STREQUAL "none")
+  message(FATAL_ERROR "Experimental Unix builds require I2PD_SERVICE_MANAGER=none")
 endif()
 if(NOT I2PD_SERVICE_MANAGER STREQUAL "none"
     AND (ANDROID OR WIN32 OR NOT UNIX))
@@ -837,6 +862,9 @@ if(UNIX)
     "${PROJECT_ROOT}/privsep/Supervisor.cpp"
     "${PROJECT_ROOT}/privsep/Worker.cpp"
   )
+  if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+    list(APPEND PRIVSEP_SOURCES "${PROJECT_ROOT}/privsep/FreeBSDSandbox.cpp")
+  endif()
 endif()
 
 if(WIN32)
@@ -867,18 +895,21 @@ endif()
 add_library(i2pd_warnings INTERFACE)
 # Opt in per project target, without changing imported dependency builds
 # or installed consumers. Dependency headers can still emit diagnostics
-# while a project translation unit includes them.
+# while a project translation unit includes them. Win32 resources are
+# compiled separately and must not receive the C or C++ driver options.
 if(I2PD_WARNINGS_AS_ERRORS)
   if(MSVC)
-    target_compile_options(i2pd_warnings INTERFACE /WX)
+    target_compile_options(i2pd_warnings INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:/WX>")
   else()
-    target_compile_options(i2pd_warnings INTERFACE -Werror)
+    target_compile_options(i2pd_warnings INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:-Werror>")
   endif()
 endif()
 if(MSVC)
-  target_compile_options(i2pd_warnings INTERFACE /W4 /permissive- /Zc:__cplusplus /utf-8)
+  target_compile_options(i2pd_warnings INTERFACE
+    "$<$<COMPILE_LANGUAGE:C,CXX>:/W4;/utf-8>"
+    "$<$<COMPILE_LANGUAGE:CXX>:/permissive-;/Zc:__cplusplus>")
   if(WITH_HARDENING)
-    target_compile_options(i2pd_warnings INTERFACE /GS /sdl /guard:cf)
+    target_compile_options(i2pd_warnings INTERFACE "$<$<COMPILE_LANGUAGE:C,CXX>:/GS;/sdl;/guard:cf>")
     target_link_options(i2pd_warnings INTERFACE /guard:cf /DYNAMICBASE /NXCOMPAT)
     if(CMAKE_SIZEOF_VOID_P EQUAL 8)
       target_link_options(i2pd_warnings INTERFACE /HIGHENTROPYVA)
@@ -886,29 +917,31 @@ if(MSVC)
   endif()
 else()
   target_compile_options(i2pd_warnings INTERFACE
-    -Wall -Wextra -Wpedantic
+    "$<$<COMPILE_LANGUAGE:C,CXX>:-Wall;-Wextra;-Wpedantic>"
   )
   if(WITH_HARDENING)
     target_compile_options(i2pd_warnings INTERFACE
-      -fstack-protector-strong -Wformat -Wformat-security -Werror=format-security
+      "$<$<COMPILE_LANGUAGE:C,CXX>:-fstack-protector-strong;-Wformat;-Wformat-security;-Werror=format-security>"
     )
-    target_compile_definitions(i2pd_warnings INTERFACE _FORTIFY_SOURCE=2)
     if(WIN32)
       # MinGW/Clang64 produce PE images; ELF -z flags are not accepted
       # here.
       target_link_options(i2pd_warnings INTERFACE -Wl,--dynamicbase -Wl,--nxcompat)
-    else()
+    elseif(NOT APPLE)
       target_link_options(i2pd_warnings INTERFACE -Wl,-z,relro -Wl,-z,now)
     endif()
   endif()
 endif()
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Hardening.cmake")
+i2pd_extend_hardening(i2pd_warnings)
+i2pd_check_leak_sanitizer()
+
 function(i2pd_enable_sanitizers target)
-  # The options are documented as Unix/GCC/Clang only. MSVC/clang-cl and
-  # the MinGW runtimes use different sanitizer support; ignore the flags
-  # rather than emitting an invalid or unsupported command line.
+  # Windows runtimes require a separate policy. Refuse an unsupported
+  # request so a build cannot be mistaken for an instrumented result.
   if(WIN32)
-    if(WITH_ADDRSANITIZER OR WITH_THREADSANITIZER OR WITH_UNDEFSANITIZER)
+    if(WITH_ADDRSANITIZER OR WITH_THREADSANITIZER OR WITH_UNDEFSANITIZER OR WITH_LEAKSANITIZER)
       message(FATAL_ERROR
         "Sanitizer options are not supported on this Windows toolchain; "
         "refusing to configure an uninstrumented build.")
@@ -929,6 +962,10 @@ function(i2pd_enable_sanitizers target)
   if(WITH_UNDEFSANITIZER)
     target_compile_options(${target} PRIVATE -fsanitize=undefined -fno-sanitize-recover=all)
     target_link_options(${target} PRIVATE -fsanitize=undefined)
+  endif()
+  if(WITH_LEAKSANITIZER)
+    target_compile_options(${target} PRIVATE -fno-omit-frame-pointer)
+    target_link_options(${target} PRIVATE -fsanitize=leak)
   endif()
 endfunction()
 
@@ -1148,7 +1185,7 @@ elseif(WITH_BINARY)
     # ws2_32/mswsock/iphlpapi/shell32/advapi32 are PUBLIC on libi2pd.
     # Only the GUI/COM libraries used directly by Win32App/NetState are
     # added here.
-    target_link_libraries(i2pd PRIVATE user32 ole32 uuid)
+    target_link_libraries(i2pd PRIVATE user32 ole32 uuid gdi32)
   endif()
   if(WITH_STATIC AND NOT MSVC)
     target_link_options(i2pd PRIVATE -static)
@@ -1160,7 +1197,9 @@ endif()
 # links only the dependency-free language catalog. Both backends share
 # main.cpp, Theme.h and TuiProtocol.h; only the terminal and transport
 # implementations differ.
-if(I2PD_BUILD_TUI)
+# Optional terminal applications use the same wide-character dependency,
+# even on a system where the router management client is disabled.
+if(I2PD_BUILD_TUI OR ((I2PD_BUILD_MAIL OR I2PD_BUILD_IRC) AND UNIX AND NOT ANDROID))
   if(UNIX)
     # CMake's wide-character search only accepts the ncursesw/ header
     # layout. OpenBSD's base ncurses provides wide-character support but
@@ -1194,13 +1233,33 @@ if(I2PD_BUILD_TUI)
     endif()
     unset(CURSES_NEED_WIDE)
     unset(CURSES_NEED_NCURSES)
-    if(I2PD_TUI_REQUIRED AND NOT CURSES_FOUND)
+    if(I2PD_UNIX_PORT)
+      # Some BSD packages put the wide API in libncurses and its
+      # headers in include/ncurses. Keep their search paths together.
+      find_package(PkgConfig QUIET)
+      if(PkgConfig_FOUND)
+        pkg_search_module(I2PD_PORT_CURSES QUIET IMPORTED_TARGET ncursesw ncurses)
+      endif()
+      if(TARGET PkgConfig::I2PD_PORT_CURSES)
+        set(CURSES_INCLUDE_DIRS ${I2PD_PORT_CURSES_INCLUDE_DIRS})
+        set(CURSES_LIBRARIES PkgConfig::I2PD_PORT_CURSES)
+        set(CURSES_FOUND TRUE)
+      endif()
+      if(CURSES_FOUND)
+        i2pd_check_port_terminal(_i2pd_has_wide_ncurses)
+        if(NOT _i2pd_has_wide_ncurses)
+          set(CURSES_FOUND FALSE)
+        endif()
+      endif()
+    endif()
+    if(I2PD_BUILD_TUI AND I2PD_TUI_REQUIRED AND NOT CURSES_FOUND)
       message(FATAL_ERROR
         "The TUI requires an ncursesw-capable library; install ncursesw or configure with -DI2PD_TUI_REQUIRED=OFF")
     endif()
-    if(CURSES_FOUND)
+    if(I2PD_BUILD_TUI AND CURSES_FOUND)
       add_executable(i2pd-tui
         "${TUI_DIR}/main.cpp"
+        "${TUI_DIR}/PreferenceStore.cpp"
         "${TUI_DIR}/TuiClient.cpp"
         "${TUI_DIR}/TerminalUnix.cpp"
       )
@@ -1211,7 +1270,7 @@ if(I2PD_BUILD_TUI)
       target_link_libraries(i2pd-tui PRIVATE
         ${CURSES_LIBRARIES} Boost::headers Threads::Threads ${I2PD_EXTRA_LIBS} libi2pdlang i2pd_warnings)
       i2pd_enable_sanitizers(i2pd-tui)
-    else()
+    elseif(I2PD_BUILD_TUI)
       message(WARNING "ncursesw not found: building without i2pd-tui")
     endif()
   elseif(WIN32)
@@ -1219,6 +1278,7 @@ if(I2PD_BUILD_TUI)
     # deliberately no Curses/PDCurses dependency on Windows.
     add_executable(i2pd-tui
       "${TUI_DIR}/main.cpp"
+      "${TUI_DIR}/PreferenceStore.cpp"
       "${TUI_DIR}/TuiClientWin32.cpp"
       "${TUI_DIR}/TerminalWin32.cpp"
       "${TUI_DIR}/TuiWin32Ipc.cpp"
@@ -1237,16 +1297,152 @@ if(I2PD_BUILD_TUI)
   endif()
 endif()
 
-if(I2PD_BUILD_MAIL)
-  if(NOT UNIX OR ANDROID OR NOT TARGET i2pd-tui OR NOT CURSES_FOUND)
-    message(FATAL_ERROR "I2PD_BUILD_MAIL requires the Unix ncursesw TUI")
-  endif()
-  add_executable(i2pd-mail "${PROJECT_ROOT}/mail/main.cpp")
+if((I2PD_BUILD_MAIL OR I2PD_BUILD_IRC) AND UNIX AND NOT ANDROID AND CURSES_FOUND)
+  add_library(i2pd_application_ipc STATIC
+    "${PROJECT_ROOT}/applications/RouteGuard.cpp" "${TUI_DIR}/TuiClient.cpp")
+  target_compile_features(i2pd_application_ipc PUBLIC cxx_std_23)
+  target_include_directories(i2pd_application_ipc
+    PUBLIC "${PROJECT_ROOT}/applications" "${LIBI2PD_DIR}" "${TUI_DIR}"
+    PRIVATE "${LANG_DIR}")
+  i2pd_apply_dialect(i2pd_application_ipc PRIVATE)
+  target_link_libraries(i2pd_application_ipc PUBLIC Threads::Threads Boost::headers
+    PRIVATE libi2pdlang i2pd_warnings ${I2PD_EXTRA_LIBS})
+  i2pd_enable_sanitizers(i2pd_application_ipc)
+endif()
+
+if(I2PD_BUILD_MAIL AND UNIX AND NOT ANDROID AND CURSES_FOUND)
+  add_executable(i2pd-mail "${PROJECT_ROOT}/mail/main.cpp" "${TUI_DIR}/TerminalUnix.cpp")
   target_compile_features(i2pd-mail PRIVATE cxx_std_23)
+  i2pd_apply_dialect(i2pd-mail PRIVATE)
   target_include_directories(i2pd-mail PRIVATE "${LANG_DIR}" ${CURSES_INCLUDE_DIRS})
   target_link_libraries(i2pd-mail PRIVATE
-    ${CURSES_LIBRARIES} OpenSSL::Crypto libi2pdlang i2pd_warnings)
+    ${CURSES_LIBRARIES} OpenSSL::Crypto libi2pdlang i2pd_application_ipc i2pd_warnings)
   i2pd_enable_sanitizers(i2pd-mail)
+elseif(I2PD_BUILD_MAIL)
+  message(WARNING "Skipping the standalone mail client, which requires Unix and ncursesw")
+endif()
+
+# The provider and its process supervisor belong solely to desktop
+# mail. Do not initialize a keyring, fetch a package or link the crypto
+# provider into a router, Android library or transport worker.
+if(I2PD_WITH_OPENPGP AND TARGET i2pd-mail AND NOT WITH_STATIC
+    AND (CMAKE_SYSTEM_NAME STREQUAL "OpenBSD"
+         OR (CMAKE_SYSTEM_NAME STREQUAL "Linux"
+             AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|aarch64|arm64)$")))
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(I2PD_GPGME QUIET IMPORTED_TARGET gpgme)
+  endif()
+  if(TARGET PkgConfig::I2PD_GPGME
+      AND ((I2PD_GPGME_VERSION VERSION_GREATER_EQUAL 2.3.1 AND I2PD_GPGME_VERSION VERSION_LESS 3)
+           OR (I2PD_GPGME_BACKPORT AND I2PD_GPGME_VERSION VERSION_GREATER_EQUAL 1.18
+               AND I2PD_GPGME_VERSION VERSION_LESS 2)))
+    # Keep the proxy independent of its backend. The IPC fixture provides
+    # its own LocalProvider without linking a keyring library.
+    add_library(i2pd_mail_api INTERFACE)
+    target_compile_features(i2pd_mail_api INTERFACE cxx_std_23)
+    target_compile_definitions(i2pd_mail_api INTERFACE I2PD_HAVE_OPENPGP=1)
+    target_include_directories(i2pd_mail_api INTERFACE "${PROJECT_ROOT}" "${LIBI2PD_DIR}")
+    target_link_libraries(i2pd_mail_api INTERFACE OpenSSL::Crypto Threads::Threads)
+    add_library(i2pd_mail_worker STATIC "${PROJECT_ROOT}/mail/OpenPgpWorker.cpp")
+    target_link_libraries(i2pd_mail_worker PUBLIC i2pd_mail_api PRIVATE i2pd_warnings)
+    i2pd_apply_dialect(i2pd_mail_worker PRIVATE)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      target_sources(i2pd_mail_worker PRIVATE "${PROJECT_ROOT}/privsep/LinuxSandbox.cpp")
+    endif()
+    i2pd_enable_sanitizers(i2pd_mail_worker)
+    add_library(i2pd_mail_gpgme STATIC "${PROJECT_ROOT}/mail/GpgmeProvider.cpp")
+    target_link_libraries(i2pd_mail_gpgme PUBLIC i2pd_mail_api PRIVATE PkgConfig::I2PD_GPGME i2pd_warnings)
+    i2pd_apply_dialect(i2pd_mail_gpgme PRIVATE)
+    if(I2PD_GPGME_VERSION VERSION_LESS 2)
+      target_compile_definitions(i2pd_mail_gpgme PRIVATE I2PD_GPGME_BACKPORT=1)
+    endif()
+    if(I2PD_GPGME_VERSION VERSION_GREATER_EQUAL 1.24)
+      target_compile_definitions(i2pd_mail_gpgme PUBLIC I2PD_HAVE_GPGME_IMPORT=1)
+    endif()
+    i2pd_enable_sanitizers(i2pd_mail_gpgme)
+    # Resolve the process proxy before its LocalProvider implementation.
+    target_link_libraries(i2pd-mail PRIVATE i2pd_mail_worker i2pd_mail_gpgme)
+  endif()
+endif()
+if(I2PD_WITH_OPENPGP AND NOT TARGET i2pd_mail_gpgme)
+  message(WARNING "OpenPGP unavailable. Select dynamic Unix mail on a supported platform with maintained GPGME.")
+endif()
+
+# Keep both the protocol and its optional crypto provider out of the router
+# and the administrative IPC client. The interactive client owns its session.
+if(I2PD_BUILD_IRC)
+  set(IRC_DIR "${PROJECT_ROOT}/irc")
+  add_library(i2pd_irc STATIC "${IRC_DIR}/Protocol.cpp" "${IRC_DIR}/Session.cpp" "${IRC_DIR}/Roster.cpp")
+  if(ANDROID OR BUILD_TESTING)
+    target_sources(i2pd_irc PRIVATE "${IRC_DIR}/IsolatedSession.cpp")
+  endif()
+  target_compile_features(i2pd_irc PUBLIC cxx_std_23)
+  target_include_directories(i2pd_irc PUBLIC "${IRC_DIR}")
+  set_target_properties(i2pd_irc PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  i2pd_apply_dialect(i2pd_irc PRIVATE)
+  target_link_libraries(i2pd_irc PRIVATE OpenSSL::Crypto i2pd_warnings)
+  i2pd_enable_sanitizers(i2pd_irc)
+  if(UNIX AND NOT ANDROID)
+    target_sources(i2pd_irc PRIVATE "${IRC_DIR}/Tunnel.cpp")
+  endif()
+  if(ANDROID AND I2PD_BUILD_JNI)
+    # An isolated application UID hosts the state machine. Keep the
+    # router, network adapter and optional Unix provider out of this DSO.
+    add_library(i2pd_irc_jni SHARED "${PROJECT_ROOT}/android/app/src/main/cpp/IrcSessionAndroid.cpp")
+    set_target_properties(i2pd_irc_jni PROPERTIES OUTPUT_NAME openi2pd_irc
+      CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    target_compile_features(i2pd_irc_jni PRIVATE cxx_std_23)
+    i2pd_apply_dialect(i2pd_irc_jni PRIVATE)
+    target_link_libraries(i2pd_irc_jni PRIVATE i2pd_irc OpenSSL::Crypto i2pd_warnings)
+    target_link_options(i2pd_irc_jni PRIVATE -Wl,--exclude-libs,ALL)
+    i2pd_enable_sanitizers(i2pd_irc_jni)
+  endif()
+  if(I2PD_WITH_OTR AND UNIX AND NOT ANDROID AND NOT WITH_STATIC)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+      pkg_check_modules(I2PD_OTR QUIET IMPORTED_TARGET libotr>=4.1.1 libotr<5 libgcrypt)
+    endif()
+    if(TARGET PkgConfig::I2PD_OTR)
+      target_sources(i2pd_irc PRIVATE "${IRC_DIR}/Otr.cpp")
+      target_link_libraries(i2pd_irc PRIVATE PkgConfig::I2PD_OTR)
+      target_compile_definitions(i2pd_irc PUBLIC I2PD_HAVE_OTR=1)
+    else()
+      message(WARNING "libotr 4.1.1+ and libgcrypt are required for OTR. Protected sends remain unavailable.")
+    endif()
+  elseif(I2PD_WITH_OTR)
+    message(WARNING "The system OTR provider requires a dynamically linked Unix desktop client")
+  endif()
+  if(UNIX AND NOT ANDROID AND CURSES_FOUND)
+    add_executable(i2pd-irc "${IRC_DIR}/main.cpp" "${IRC_DIR}/Runtime.cpp" "${TUI_DIR}/TerminalUnix.cpp")
+    target_include_directories(i2pd-irc PRIVATE "${LANG_DIR}" "${TUI_DIR}" ${CURSES_INCLUDE_DIRS})
+    i2pd_apply_dialect(i2pd-irc PRIVATE)
+    target_link_libraries(i2pd-irc PRIVATE
+      i2pd_irc i2pd_application_ipc libi2pdlang ${CURSES_LIBRARIES} OpenSSL::Crypto i2pd_warnings)
+    i2pd_enable_sanitizers(i2pd-irc)
+  elseif(NOT ANDROID)
+    message(WARNING "Skipping the standalone IRC terminal, which requires Unix and ncursesw")
+  endif()
+elseif(I2PD_WITH_OTR)
+  message(WARNING "Ignoring I2PD_WITH_OTR because I2PD_BUILD_IRC is disabled")
+endif()
+
+# A distribution manifest promises its selected clients and providers.
+# Ordinary configurations can still target the core alone or leave an
+# unavailable optional package out of a development build.
+if(I2PD_APPLICATIONS_REQUIRED)
+  if(I2PD_WITH_OPENPGP AND NOT TARGET i2pd_mail_gpgme)
+    message(FATAL_ERROR "The selected OpenPGP package requires desktop mail and a supported system GPGME provider")
+  endif()
+  if(I2PD_BUILD_MAIL AND NOT TARGET i2pd-mail)
+    message(FATAL_ERROR "The selected mail package requires Unix and ncursesw")
+  endif()
+  if(I2PD_BUILD_IRC AND NOT TARGET i2pd-irc AND NOT TARGET i2pd_irc_jni)
+    message(FATAL_ERROR "The selected IRC package requires Unix and ncursesw or Android JNI")
+  endif()
+  if(I2PD_WITH_OTR AND (NOT TARGET i2pd-irc OR NOT TARGET PkgConfig::I2PD_OTR))
+    message(FATAL_ERROR "The selected OTR package requires IRC, dynamic linking, libotr 4.1.1+ and libgcrypt")
+  endif()
 endif()
 
 # Installation
@@ -1403,6 +1599,16 @@ if(NOT ANDROID)
       DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
       COMPONENT Tui)
   endif()
+  if(TARGET i2pd-mail)
+    install(FILES "${PROJECT_ROOT}/man/i2pd-mail.1"
+      DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
+      COMPONENT Mail)
+  endif()
+  if(TARGET i2pd-irc)
+    install(FILES "${PROJECT_ROOT}/man/i2pd-irc.1"
+      DESTINATION ${CMAKE_INSTALL_MANDIR}/man1
+      COMPONENT Irc)
+  endif()
   if(I2PD_BUILD_TOOLS)
     install(FILES
       "${PROJECT_ROOT}/man/i2pdctl.1"
@@ -1531,6 +1737,12 @@ endif()
 if(TARGET i2pd-tui)
   install(TARGETS i2pd-tui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT Tui)
 endif()
+if(TARGET i2pd-mail)
+  install(TARGETS i2pd-mail RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT Mail)
+endif()
+if(TARGET i2pd-irc)
+  install(TARGETS i2pd-irc RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT Irc)
+endif()
 
 if(I2PD_BUILD_TOOLS)
   add_subdirectory("${PROJECT_ROOT}/tools" "${CMAKE_CURRENT_BINARY_DIR}/tools")
@@ -1570,5 +1782,5 @@ else()
   message(STATUS "TUI                : OFF")
 endif()
 message(STATUS "Tests              : ${BUILD_TESTING}")
-message(STATUS "Sanitizers         : ASan=${WITH_ADDRSANITIZER} TSan=${WITH_THREADSANITIZER} UBSan=${WITH_UNDEFSANITIZER}")
+message(STATUS "Sanitizers         : ASan=${WITH_ADDRSANITIZER} TSan=${WITH_THREADSANITIZER} UBSan=${WITH_UNDEFSANITIZER} LSan=${WITH_LEAKSANITIZER}")
 message(STATUS "---------------------------------------")

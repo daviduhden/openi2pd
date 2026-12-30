@@ -307,7 +307,7 @@ GH_TAGNAME = v$version
 DISTNAME = openi2pd-\${GH_TAGNAME:S/^v//}
 PORT
 
-    for my $page (qw(i2pd i2pd-tui i2pdctl openi2pd-tools)) {
+    for my $page (qw(i2pd i2pd-tui i2pd-mail i2pd-irc i2pdctl openi2pd-tools)) {
         ( my $upper = uc $page ) =~ s/[^A-Z0-9]/_/gx;
         write_file( "$tree/man/$page.1", <<"MAN" );
 .\\" fixture
@@ -719,7 +719,7 @@ like(
     'OpenBSD tag updated'
 );
 
-for my $page (qw(i2pd i2pd-tui i2pdctl openi2pd-tools)) {
+for my $page (qw(i2pd i2pd-tui i2pd-mail i2pd-irc i2pdctl openi2pd-tools)) {
     my $manual = read_file("$write_tree/man/$page.1");
     like( $manual, qr/^\.Os[ ]openi2pd[ ]1[.]2[.]4$/xm,
         "$page manual updated" );
@@ -863,7 +863,8 @@ my @updated_files = (
     $write_artix_base_src,
     $write_artix_init_pkg,
     $write_artix_init_src,
-    ( map { "$write_tree/man/$_.1" } qw(i2pd i2pd-tui i2pdctl openi2pd-tools) ),
+    ( map { "$write_tree/man/$_.1" }
+          qw(i2pd i2pd-tui i2pd-mail i2pd-irc i2pdctl openi2pd-tools) ),
     $write_ctl,
 );
 my %after_first     = map { $_ => read_file($_) } @updated_files;

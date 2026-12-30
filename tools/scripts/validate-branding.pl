@@ -5,9 +5,9 @@
 # openi2pd: validate branding.
 #
 # Validates the branding asset inventory, SVG vector constraints, PNG
-# dimensions, palette definitions and documentation mirror hashes. It
-# only reads files and exits non-zero for every missing or
-# non-conforming asset.
+# dimensions, palette definitions, documentation mirror hashes and
+# localized desktop launchers. It reads files without rendering assets
+# or running the installer.
 #
 
 use strict;
@@ -17,15 +17,18 @@ use File::Spec;
 use Cwd         qw(abs_path);
 use Carp        qw(croak);
 use Digest::SHA ();
+use Encode      qw(decode FB_CROAK);
 use FindBin     qw($Bin);
 
 my $default_root =
   File::Spec->catdir( $Bin, File::Spec->updir, File::Spec->updir );
+my $launchers_only = @ARGV && $ARGV[0] eq '--launchers-only';
+shift @ARGV if $launchers_only;
 my $root = abs_path( defined $ARGV[0] ? $ARGV[0] : $default_root );
 die "branding validation: cannot resolve repository root\n"
   unless defined $root;
 die "branding validation: $root is not the repository root\n"
-  unless -d File::Spec->catdir( $root, 'assets', 'branding' );
+  unless $launchers_only || -d File::Spec->catdir( $root, 'assets', 'branding' );
 my @required = qw(
   assets/branding/logo.svg
   assets/branding/logo.png
@@ -61,6 +64,194 @@ my @required = qw(
 );
 
 my $failed = 0;
+
+sub launcher_error {
+    my ($detail) = @_;
+    print STDERR "launcher: $detail\n";
+    $failed++;
+    return;
+}
+
+sub launcher_source {
+    my ($rel) = @_;
+    my $path = File::Spec->catfile( $root, split m{/}x, $rel );
+    open my $fh, '<:raw', $path or do {
+        launcher_error("cannot read $rel");
+        return '';
+    };
+    local $/ = undef;
+    my $bytes = <$fh> // '';
+    close $fh or croak "close $rel: $!";
+    my $text = eval { decode( 'UTF-8', $bytes, FB_CROAK ) };
+    if ($@) {
+        launcher_error("invalid UTF-8 text in $rel");
+        return '';
+    }
+    $text =~ s/\r\n/\n/gx;
+    my $control = qr/[\x00-\x08\x0B-\x1F\x7F-\x9F]/x;
+    my $bidi    = qr/[\x{061C}\x{200E}\x{200F}]/x;
+    my $separators = qr/[\x{2028}-\x{202E}\x{2066}-\x{2069}\x{FEFF}]/x;
+    if ( $text =~ $control || $text =~ $bidi || $text =~ $separators ) {
+        launcher_error("control character in $rel");
+        return '';
+    }
+    return $text;
+}
+
+sub check_desktop_entry {
+    my $text = launcher_source('contrib/openi2pd.desktop');
+    my %entry;
+    my $in_entry = 0;
+    for my $line ( split /\n/x, $text ) {
+        if ( $line =~ /^\[/x ) {
+            $in_entry = $line eq '[Desktop Entry]';
+            next;
+        }
+        next unless $in_entry && $line =~ /^([A-Za-z0-9_\[\]]+)=(.*)$/x;
+        my ( $key, $value ) = ( $1, $2 );
+        launcher_error("duplicate $key") if exists $entry{$key};
+        $entry{$key} = $value;
+    }
+    my %fixed = (
+        Type => 'Application', Exec => 'i2pd-tui',
+        Icon => 'openi2pd',    Terminal => 'true'
+    );
+    for my $key ( sort keys %fixed ) {
+        launcher_error("desktop $key")
+          unless ( $entry{$key} // '' ) eq $fixed{$key};
+    }
+    # A bare zh entry would select Simplified Chinese in other regions.
+    for my $field (qw(Name GenericName Comment Keywords)) {
+        launcher_error("unscoped Chinese $field")
+          if exists $entry{ $field . '[zh]' };
+        for my $suffix ( '', '[es]', '[ru]', '[zh_CN]', '[zh_SG]' ) {
+            my $key = $field . $suffix;
+            my $value = $entry{$key} // '';
+            if ( $field eq 'Keywords' ) {
+                launcher_error("desktop $key")
+                  unless $value =~ /(?:^|;)I2P;/x
+                  && $value =~ /(?:^|;)i2pd-tui;/x && $value =~ /;$/x;
+                next;
+            }
+            my $token = $field eq 'GenericName' ? 'I2P' : 'openi2pd';
+            launcher_error("desktop $key") unless $value =~ /\b$token\b/x;
+        }
+    }
+    return;
+}
+
+sub check_windows_launchers {
+    my $rc = launcher_source('Win32/Resource.rc');
+    my $version = launcher_source('Win32/Resource.rc2');
+    launcher_error('Windows application icon')
+      unless $rc =~ /^MAINICON\h+ICON\h+"openi2pd\.ico"$/mx;
+    launcher_error('Windows product name')
+      unless $version =~ /^\h*VALUE\h+"ProductName",\h*"openi2pd"$/mx;
+
+    # Inspect literal source entries. Only ISCC can confirm which
+    # language files exist and which preprocessor branches apply.
+    my $setup = launcher_source('build/win_installer.iss');
+    my ( %settings, %messages, %icons, @languages );
+    my $section = '';
+    for my $line ( split /\n/x, $setup ) {
+        if ( $line =~ /^\[(\w+)\]$/x ) {
+            $section = $1;
+            next;
+        }
+        if ( $section eq 'Setup' && $line =~ /^(\w+)=(.*)$/x ) {
+            my ( $key, $value ) = ( $1, $2 );
+            launcher_error("duplicate installer $key") if exists $settings{$key};
+            $settings{$key} = $value;
+        }
+        if ( $section eq 'Languages' && $line =~ /^Name:/x ) {
+            push @languages, $line;
+        }
+        if ( $section eq 'CustomMessages' && $line =~ /^(\w+\.\w+)=(.*)$/x ) {
+            my ( $key, $value ) = ( $1, $2 );
+            launcher_error("duplicate $key") if exists $messages{$key};
+            $messages{$key} = $value;
+        }
+        if ( $section eq 'Icons' && $line =~ /^Name:\h*"\{group\}\\([^"]+)";/x ) {
+            my $name = $1;
+            launcher_error("duplicate $name shortcut") if exists $icons{$name};
+            $icons{$name} = $line;
+        }
+        elsif ( $section eq 'Icons' && $line =~ /^\h*Name:/ix ) {
+            launcher_error('unknown Windows shortcut syntax');
+        }
+    }
+    # These are upgrade identities. The directory and artifact retain
+    # their historical spelling even when visible labels change.
+    my %identity = (
+        AppID                => '{{09F80FCB-ED87-4A5E-8539-16C38DFEC7F8}',
+        AppName              => '{#I2Pd_AppName}',
+        DefaultDirName       => '{pf}\Open I2Pd',
+        DefaultGroupName     => 'openi2pd',
+        OutputBaseFilename   => 'setup_open-i2pd_v{#I2Pd_TextVer}',
+        UninstallDisplayIcon => '{app}\i2pd.exe',
+    );
+    launcher_error('installer product name')
+      unless $setup =~ /^\#define\h+I2Pd_AppName\h+"openi2pd"$/mx;
+    for my $key ( sort keys %identity ) {
+        launcher_error("installer $key")
+          unless ( $settings{$key} // '' ) eq $identity{$key};
+    }
+    my %targets = (
+        Router  => [ 'openi2pd',        '{app}\i2pd.exe' ],
+        Console => [ 'openi2pd TUI',    '{app}\i2pd-tui.exe' ],
+        Manual  => [ 'openi2pd Manual', '{win}\hh.exe' ],
+        Readme  => [ 'Readme',          '{app}\Readme.txt' ],
+    );
+    for my $kind ( sort keys %targets ) {
+        my ( $name, $path ) = @{ $targets{$kind} };
+        my $line = $icons{$name} // '';
+        my $hint = $kind . 'Hint';
+        launcher_error("$name shortcut")
+          unless $line =~ /;\h*Filename:\h*"\Q$path\E"(?:;|$)/x
+          && $line =~ /;\h*Comment:\h*"\{cm:$hint\}"(?:;|$)/x;
+        launcher_error("$name shortcut arguments")
+          if $kind ne 'Manual' && $line =~ /;\h*Parameters\h*:/ix;
+        for my $lang (qw(en es ru zhHans)) {
+            my $key = "$lang.$hint";
+            launcher_error("installer $key")
+              unless ( $messages{$key} // '' ) =~ /\bopeni2pd\b/x;
+        }
+    }
+    launcher_error('installer icon')
+      unless ( $settings{SetupIconFile} // '' ) eq '..\Win32\openi2pd.ico';
+    launcher_error('manual shortcut target')
+      unless index( $icons{'openi2pd Manual'} // '',
+        'Parameters: """{app}\openi2pd.chm"""' ) >= 0;
+    launcher_error('TUI shortcut icon')
+      unless ( $icons{'openi2pd TUI'} // '' ) =~
+      /;\h*IconFilename:\h*"\{app\}\\i2pd\.exe"(?:;|$)/x;
+    my $english = 'Name: "en"; MessagesFile: "compiler:Default.isl"';
+    launcher_error('installer English fallback')
+      unless ( $languages[0] // '' ) eq $english;
+    launcher_error('installer UTF-8 guard')
+      unless $setup =~ /^\Q$english\E\s+\#if\h+PREPROCVER\h+>=\h+0x06030000$/mx
+      && $setup =~ /^\#endif\s+\[CustomMessages\]$/mx;
+    my %files = ( es => 'Spanish', ru => 'Russian', zhHans => 'ChineseSimplified' );
+    for my $lang ( sort keys %files ) {
+        my $expected = qq{Name: "$lang"; MessagesFile: "compiler:Languages\\$files{$lang}.isl"};
+        launcher_error("installer language $lang")
+          unless grep { $_ eq $expected } @languages;
+        my $file = $files{$lang};
+        my $probe = qq{#ifexist AddBackslash(CompilerPath) + "Languages\\$file.isl"};
+        launcher_error("installer language guard $lang")
+          unless $setup =~ /^\h*\Q$probe\E\s+\#define\h+I2Pd_$file\s+\Q$expected\E\s+\#endif$/mx
+          && $setup =~ /^\#ifdef\h+I2Pd_$file\n(?:$lang\.\w+=[^\n]*\n){4}\#endif$/mx;
+    }
+    return;
+}
+
+check_desktop_entry();
+check_windows_launchers();
+if ($launchers_only) {
+    exit 1 if $failed;
+    print "launcher validation passed\n";
+    exit 0;
+}
 
 sub check_inventory {
     for my $rel (@required) {
@@ -454,21 +645,30 @@ exit 0;
 
 =head1 NAME
 
-validate-branding.pl - verify the branding inventory, vector rules and palette
+validate-branding.pl - verify the branding inventory, palette and launchers
 
 =head1 SYNOPSIS
 
     perl tools/scripts/validate-branding.pl [ROOT]
+    perl tools/scripts/validate-branding.pl --launchers-only [ROOT]
 
-ROOT defaults to the repository containing the script and must contain
-F<assets/branding/>. Run it from anywhere; paths are resolved against ROOT and
-never against the current directory.
+ROOT defaults to the repository containing the script. The full check
+requires F<assets/branding/>. All input paths are relative to ROOT.
+
+C<--launchers-only> reads the desktop entry, installer script and
+Windows resource scripts. It accepts a fixture directory without
+F<assets/branding/>. It does not check artwork or preprocess the installer.
 
 =head1 DESCRIPTION
 
 Read-only validator for the visual identity. It fails when:
 
 =over 4
+
+=item *
+
+the desktop entry or Windows shortcuts lose their localized labels,
+target the wrong executable or drop the application icon or product name;
 
 =item *
 
@@ -517,15 +717,16 @@ colour.
 
 =head1 OUTPUT AND EXIT STATUS
 
-Every defect is printed on STDERR as one line; the last STDERR line summarises
-the failure count. Exit 0 with a one-line summary on STDOUT when clean, 1 when
-any defect was found. A ROOT that cannot be resolved or is not a repository
-root aborts through C<die> (typically status 255).
+Each defect is printed on STDERR. The full check also prints the
+failure count. Exit 0 with a one-line summary on STDOUT when clean,
+1 when any defect was found. An unresolved ROOT or a missing branding
+directory in a full check aborts through C<die> (typically status 255).
 
 =head1 DEPENDENCIES
 
-Core Perl only (strict, warnings, File::Spec, Cwd, Digest::SHA, FindBin,
-5.016). No SVG rasteriser, image library or MkDocs run is involved.
+Core Perl only (strict, warnings, File::Spec, Cwd, Carp, Digest::SHA,
+Encode, FindBin, 5.016). No SVG renderer, image library or MkDocs run
+is involved.
 
 =head1 SECURITY AND PORTABILITY
 

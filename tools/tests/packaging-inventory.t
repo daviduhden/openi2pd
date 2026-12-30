@@ -344,7 +344,11 @@ Build-Depends: debhelper-compat (= 13),
                libminiupnpc-dev (>= 2.2.6),
                libssl-dev (>= 3.0.2),
                libncurses-dev,
-               zlib1g-dev
+               pkgconf <pkg.i2pd.irc pkg.i2pd.otr> <pkg.i2pd.mail pkg.i2pd.openpgp>,
+               libotr5-dev (>= 4.1.1) <pkg.i2pd.irc pkg.i2pd.otr>,
+               libgcrypt20-dev <pkg.i2pd.irc pkg.i2pd.otr>,
+               zlib1g-dev,
+               libgpgme-dev (>= 1.24.2-3+deb13u1) <pkg.i2pd.mail pkg.i2pd.openpgp>
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 Homepage: https://github.com/daviduhden/openi2pd
@@ -364,6 +368,40 @@ Breaks: i2pd (<< 2.61.0-3)
 Replaces: i2pd (<< 2.61.0-3)
 Description: TUI for i2pd
  Fixture description.
+
+Package: i2pd-mail
+Architecture: any
+Build-Profiles: <pkg.i2pd.mail !pkg.i2pd.openpgp>
+Depends: \${shlibs:Depends}, \${misc:Depends}
+Suggests: i2pd (= \${binary:Version})
+Conflicts: i2pd-mail-openpgp
+Description: mail client
+
+Package: i2pd-mail-openpgp
+Architecture: amd64 arm64
+Build-Profiles: <pkg.i2pd.mail pkg.i2pd.openpgp>
+Depends: \${shlibs:Depends}, \${misc:Depends}, \${openpgp:Depends},
+         gpg (>= 2.4.6), gpg (<< 3~),
+         gpg-agent (>= 2.4.6), gpg-agent (<< 3~)
+Suggests: i2pd (= \${binary:Version})
+Conflicts: i2pd-mail
+Description: mail client with OpenPGP
+
+Package: i2pd-irc
+Architecture: any
+Build-Profiles: <pkg.i2pd.irc !pkg.i2pd.otr>
+Depends: \${shlibs:Depends}, \${misc:Depends}
+Suggests: i2pd (= \${binary:Version})
+Conflicts: i2pd-irc-otr
+Description: IRC client
+
+Package: i2pd-irc-otr
+Architecture: any
+Build-Profiles: <pkg.i2pd.irc pkg.i2pd.otr>
+Depends: \${shlibs:Depends}, \${misc:Depends}
+Suggests: i2pd (= \${binary:Version})
+Conflicts: i2pd-irc
+Description: IRC client with OTR
 CONTROL
     write_file( $tree, 'debian/changelog', <<"CHANGELOG" );
 i2pd ($product-1) unstable; urgency=medium
@@ -467,6 +505,14 @@ usr/share/applications/openi2pd.desktop
 usr/share/icons/hicolor/scalable/apps/openi2pd.svg
 usr/share/icons/hicolor/256x256/apps/openi2pd.png
 TUIINSTALL
+    for my $name (qw(i2pd-mail i2pd-mail-openpgp i2pd-irc i2pd-irc-otr)) {
+        ( my $binary = $name ) =~ s/-(?:otr|openpgp)\z//x;
+        write_file( $tree, "debian/$name.install", <<"CLIENT" );
+usr/bin/$binary
+usr/share/man/man1/$binary.1
+NOTICE usr/share/doc/$name
+CLIENT
+    }
     write_file( $tree, 'debian/copyright', <<'COPYRIGHT' );
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: openi2pd
@@ -485,7 +531,7 @@ License: Apache-2.0
 COPYRIGHT
     write_file( $tree, 'debian/tests/control', <<'TESTCONTROL' );
 Tests: smoke
-Depends: @, i2pd-tui, perl, openssl, apparmor-utils, desktop-file-utils,
+Depends: i2pd, i2pd-tui, perl, openssl, apparmor-utils, desktop-file-utils,
  systemd | sysvinit-core
 Restrictions: allow-stderr
 TESTCONTROL
@@ -755,7 +801,12 @@ src_install() {
 EBUILD
     write_file( $tree, 'contrib/nix/openi2pd.nix', <<"NIXPKG" );
 { lib, stdenv, cmake, ninja, perl, boost, openssl, zlib, miniupnpc, ncurses
-, src ? ../.., version ? "$product" }:
+, src ? lib.cleanSourceWith {
+    src = ../..;
+    filter = path: _type:
+      !(builtins.elem (baseNameOf path) [ ".git" ".agents" "AGENTS.md" ]);
+  }
+, version ? "$product" }:
 stdenv.mkDerivation {
   pname = "openi2pd";
   inherit version src;
@@ -834,7 +885,12 @@ NIXMOD
   #:export (openi2pd openi2pd-package))
 (define* (openi2pd-package
           #:key
-          (source (local-file "../../" "openi2pd-checkout" #:recursive? #t))
+          (source
+           (local-file "../../" "openi2pd-checkout"
+                       #:recursive? #t
+                       #:select? (lambda (path _stat)
+                                   (not (member (basename path)
+                                                '(".git" ".agents" "AGENTS.md"))))))
           (version "$product"))
   (package
     (name "openi2pd")
@@ -935,6 +991,8 @@ profile i2pd-tui /{usr/,}bin/i2pd-tui flags=(attach_disconnected) {
   owner @{HOME}/.i2pd/ r,
   owner @{HOME}/.i2pd/i2pd.conf r,
   owner @{HOME}/.i2pd/i2pd-tui.sock rw,
+  owner @{HOME}/ r,
+  owner @{HOME}/.openi2pd-tui.{conf,keys,tmp} rw,
   /var/lib/i2pd/i2pd-tui.sock rw,
   /{var/,}run/i2pd/*.sock rw,
   /dev/tty rw,
@@ -998,7 +1056,7 @@ APPARMOR
         make_srcinfo_init( 'openi2pd-openrc', $published )
     );
 
-    for my $page (qw(i2pd i2pd-tui i2pdctl openi2pd-tools)) {
+    for my $page (qw(i2pd i2pd-tui i2pd-mail i2pd-irc i2pdctl openi2pd-tools)) {
         ( my $upper = uc $page ) =~ s/[^A-Z0-9]/_/gx;
         write_file( $tree, "man/$page.1", <<"MAN" );
 .\\" fixture
@@ -1023,7 +1081,7 @@ CTL
       README.md DEBIAN.md DEVUAN.md UBUNTU.md APPARMOR.md ARCH.md ARTIX.md
       PACMAN.md FEDORA.md FEDORA-ATOMIC.md SELINUX.md HOMEBREW.md
       REPRODUCIBILITY.md COMPATIBILITY.md INIT-SYSTEMS.md
-      GENTOO.md NIX.md GUIX.md WINDOWS.md FREEBSD.md MACOS.md
+      GENTOO.md NIX.md GUIX.md WINDOWS.md FREEBSD.md NETBSD.md MACOS.md
     );
     my %new_doc_tokens = (
         'GENTOO.md' =>
@@ -1035,9 +1093,11 @@ CTL
         'WINDOWS.md' =>
 'Source review only. Build and runtime tests are pending. openi2pd.chm i2pdctl runtime-licenses %APPDATA% build_mingw.cmd Windows 10 x86_64',
         'FREEBSD.md' =>
-'Source review only. Build and runtime tests are blocked. CMake FreeBSD rc.d pledge Blocked not supported',
+'Source review only. Build and runtime tests are pending. CMake FreeBSD rc.d pledge Blocked not supported I2PD_EXPERIMENTAL_UNIX Capsicum SCM_CREDS2',
+        'NETBSD.md' =>
+'Source review only. Build and runtime tests are pending. CMake NetBSD rc.d /usr/pkg I2PD_EXPERIMENTAL_UNIX not supported',
         'MACOS.md' =>
-'Source review only. Build and runtime tests are blocked. CMake Darwin launchd depends_on :linux Blocked not supported',
+'Source review only. Build and runtime tests are pending. CMake Darwin launchd depends_on :linux Blocked not supported I2PD_EXPERIMENTAL_UNIX SOCK_SEQPACKET',
     );
     write_file( $tree, 'docs/index.md', "# Fixture documentation\n" );
     my @nav = (
@@ -1205,7 +1265,93 @@ like(
     'duplicate header declaration diagnostic names the field'
 );
 
-# Debian control, changelog, install and rules structure.
+# Optional clients, store inputs and per-user profile boundaries.
+for my $case (
+    [ 'debian/control', 'pkgconf <pkg.i2pd.irc pkg.i2pd.otr>', 'pkgconf',
+      'pkgconf has incorrect provider build dependencies' ],
+    [ 'debian/control', 'libgpgme-dev (>= 1.24.2-3+deb13u1)',
+      'libgpgme-dev (>= 1.24.2-3)',
+      'libgpgme-dev has incorrect provider build dependencies' ],
+    [ 'debian/control', 'libgpgme-dev (>= 1.24.2-3+deb13u1) <pkg.i2pd.mail pkg.i2pd.openpgp>',
+      'libgpgme-dev (>= 1.24.2-3+deb13u1) <pkg.i2pd.mail>',
+      'libgpgme-dev has incorrect provider build dependencies' ],
+    [ 'debian/control', "zlib1g-dev,\n               libgpgme-dev",
+      "zlib1g-dev\nBuild-Depends-Indep: libgpgme-dev",
+      'libgpgme-dev has incorrect provider build dependencies' ],
+    [ 'debian/control', 'zlib1g-dev', 'zlib1g-dev, gpg-agent',
+      'OpenPGP engine packages are runtime dependencies' ],
+    [ 'debian/control', 'Build-Profiles: <pkg.i2pd.mail !pkg.i2pd.openpgp>',
+      'Build-Profiles: <pkg.i2pd.mail>', 'i2pd-mail has incorrect Build-Profiles' ],
+    [ 'debian/control', 'Build-Profiles: <pkg.i2pd.mail pkg.i2pd.openpgp>',
+      'Build-Profiles: <pkg.i2pd.openpgp>', 'i2pd-mail-openpgp has incorrect Build-Profiles' ],
+    [ 'debian/control', 'Conflicts: i2pd-mail-openpgp', 'Breaks: i2pd-mail-openpgp',
+      'i2pd-mail must conflict with i2pd-mail-openpgp' ],
+    [ 'debian/control', 'Architecture: amd64 arm64', 'Architecture: any',
+      'i2pd-mail-openpgp requires Architecture: amd64 arm64' ],
+    [ 'debian/control', '${openpgp:Depends},', 'libgpgme11t64,',
+      'i2pd-mail-openpgp has incorrect runtime dependencies' ],
+    [ 'debian/control', 'gpg (>= 2.4.6)', 'gpg (>= 2.4.5)',
+      'i2pd-mail-openpgp has incorrect runtime dependencies' ],
+    [ 'debian/control', 'gpg-agent (>= 2.4.6)', 'gpg-agent',
+      'i2pd-mail-openpgp has incorrect runtime dependencies' ],
+    [ 'debian/control', 'gpg-agent (<< 3~)', 'gpg-agent (<< 4~)',
+      'i2pd-mail-openpgp has incorrect runtime dependencies' ],
+    [ 'debian/control', 'Suggests: i2pd (= ${binary:Version})', 'Suggests: i2pd',
+      'i2pd-mail must suggest the matching router' ],
+    [ 'debian/control', 'Build-Profiles: <pkg.i2pd.irc !pkg.i2pd.otr>',
+      'Build-Profiles: <pkg.i2pd.irc>', 'i2pd-irc has incorrect Build-Profiles' ],
+    [ 'debian/control', 'Conflicts: i2pd-irc-otr', 'Breaks: i2pd-irc-otr',
+      'i2pd-irc must conflict with i2pd-irc-otr' ],
+    [ 'debian/control', 'Suggests: apparmor, i2pd-tui',
+      'Recommends: i2pd-mail', 'i2pd must not pull in a client or provider' ],
+    [ 'debian/control', 'Suggests: apparmor, i2pd-tui',
+      'Recommends: libgcrypt20', 'i2pd must not pull in a client or provider' ],
+    [ 'debian/control', 'Suggests: apparmor, i2pd-tui',
+      'Recommends: libgpgme11t64', 'i2pd must not pull in a client or provider' ],
+    [ 'debian/control', 'Package: i2pd-tui',
+      "Package: i2pd-tui\nBuild-Profiles: <pkg.i2pd.irc>",
+      'i2pd-tui must be built with every profile' ],
+    [ 'debian/control', "Package: i2pd-mail\nArchitecture: any",
+      "Package: i2pd-mail\nArchitecture: all",
+      'i2pd-mail requires Architecture: any' ],
+    [ 'debian/tests/control', 'Depends: i2pd, i2pd-tui', 'Depends: @, i2pd-tui',
+      'smoke must not require profile-only packages' ],
+    [ 'debian/i2pd-irc-otr.install', 'usr/share/man/man1/i2pd-irc.1',
+      'usr/lib/systemd/system/i2pd.service',
+      'expected only the client binary, manual and NOTICE' ],
+    [ 'debian/i2pd-mail.install', 'usr/bin/i2pd-mail', 'usr/bin/i2pd-irc',
+      'expected only the client binary, manual and NOTICE' ],
+    [ 'debian/i2pd-mail-openpgp.install', 'NOTICE usr/share/doc/i2pd-mail-openpgp',
+      'NOTICE usr/share/doc/i2pd-mail',
+      'expected only the client binary, manual and NOTICE' ],
+    [ 'debian/i2pd.install', 'usr/share/man/man1/i2pd.1',
+      "usr/share/man/man1/i2pd.1\nusr/share/man/man1/i2pd-mail.1",
+      'optional clients need separate packages' ],
+    [ 'debian/i2pd-tui.install', 'usr/bin/i2pd-tui',
+      "usr/bin/i2pd-tui\nusr/bin/i2pd-irc",
+      'optional clients need separate packages' ],
+    [ 'contrib/nix/openi2pd.nix', '".agents"', '".other"',
+      'missing Nix package contract: ".git" ".agents" "AGENTS.md"' ],
+    [ 'contrib/guix/openi2pd.scm', '".agents"', '".other"',
+      'missing Guix package contract: ".git" ".agents" "AGENTS.md"' ],
+    [ 'contrib/apparmor/usr.bin.i2pd-tui', 'owner @{HOME}/ r,',
+      'owner @{HOME}/** rw,',
+      'TUI profile must restrict home file access' ],
+  )
+{
+    my ( $path, $old, $new, $diagnostic ) = @{$case};
+    ( $exit_code, $stdout, $stderr ) = mutated_check(
+        sub {
+            my ($tree) = @_;
+            my $text = read_file("$tree/$path");
+            $text =~ s/\Q$old\E/$new/x or die "missing fixture text in $path";
+            write_file( $tree, $path, $text );
+        }
+    );
+    is( $exit_code, 1, "$path rejects $new" );
+    like( $stderr, literal_pattern($diagnostic), "$path reports $diagnostic" );
+}
+
 ( $exit_code, $stdout, $stderr ) = mutated_check(
     sub {
         my ($tree) = @_;
@@ -2421,18 +2567,18 @@ like(
         my ($tree) = @_;
         my $text = read_file("$tree/docs/packaging/MACOS.md");
         $text =~
-s/Build and runtime tests are blocked/Build and runtime tests are pending/
-          or die "missing blocked platform status\n";
+s/Build[ ]and[ ]runtime[ ]tests[ ]are[ ]pending/Build and runtime tests passed/x
+          or die "missing pending platform status\n";
         write_file( $tree, 'docs/packaging/MACOS.md', $text );
     }
 );
-is( $exit_code, 1, 'blocked platform relabeled as pending exits 1' );
+is( $exit_code, 1, 'experimental port relabeled as tested exits 1' );
 like(
     $stderr,
     literal_pattern(
-'docs/packaging/MACOS.md: missing static-only status: Build and runtime tests are blocked'
+'docs/packaging/MACOS.md: missing static-only status: Build and runtime tests are pending'
     ),
-    'portability notes must distinguish blocked from pending tests'
+    'portability notes must retain pending build and runtime evidence'
 );
 
 ( $exit_code, $stdout, $stderr ) = mutated_check(

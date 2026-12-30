@@ -362,6 +362,7 @@ sub workflow_crash_fixtures {
     for my $relative (
         '.github/workflows', '.github/actions',
         '.github/patches',   'contrib/ci/android',
+        'contrib/ci/unix-port-test.sh',
         'tools/scripts/check-workflows.pl'
       )
     {
@@ -387,12 +388,14 @@ sub workflow_crash_fixtures {
     my ( $code, $out ) = run_checker($checker);
     is( $code, 0,
         'current workflow crash commands expose code locations only' );
-    linux_supervisor_fixtures( $tmp, $checker );
+    supervisor_script_fixtures($tmp) if $code == 0;
+    supervisor_fixtures( $tmp, $checker );
     linux_floor_workflow_fixtures( $tmp, $checker );
     android_workflow_fixtures( $tmp, $checker );
     stage_candidate_workflow_fixtures( $tmp, $checker );
     windows_workflow_fixtures( $tmp, $checker );
     openbsd_workflow_fixtures( $tmp, $checker );
+    unix_port_fixtures( $tmp, $checker );
     crypto_workflow_fixtures( $tmp, $checker );
     validation_workflow_fixtures( $tmp, $checker );
     linux_build_action_fixtures( $tmp, $checker );
@@ -638,25 +641,44 @@ sub reusable_workflow_fixtures {
           . "jobs:\n  probe:\n    runs-on: ubuntu-latest\n"
           . "    timeout-minutes: 5\n"
           . "    steps:\n      - run: echo probe\n" );
-    my $caller_text =
+    my $approval = <<'APPROVAL';
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
+APPROVAL
+    my $header =
         "---\nname: Probe caller\non:\n  workflow_dispatch:\n"
       . "permissions:\n  contents: read\n"
       . "concurrency:\n  group: probe-caller-\${{ github.ref }}\n"
       . "  cancel-in-progress: false\n"
-      . "jobs:\n  call:\n"
-      . "    timeout-minutes: 5\n"
+      . "jobs:\n  supervisor:\n"
+      . "    permissions: {}\n"
+      . "    uses: ./.github/workflows/reusable-supervisor.yml\n"
+      . "    with:\n      entry: probe-caller.yml\n\n";
+    my $caller_text =
+        $header . "  call:\n" . $approval
       . "    uses: ./.github/workflows/reusable-probe.yml\n";
     write_file( $caller, $caller_text );
     ( $code, $out ) = run_checker($checker);
     is( $code, 0, 'dedicated reusable workflow with a manual caller is valid' );
+    # A missing stem must not turn a dispatchable workflow into an
+    # exception to the reviewer gate.
+    my $empty_stem = File::Spec->catfile( $workflows, 'reusable-.yml' );
+    write_file( $empty_stem,
+            "---\nname: Ungated\non:\n  workflow_dispatch:\n"
+          . "permissions:\n  contents: read\n"
+          . "concurrency:\n  group: unguarded\n  cancel-in-progress: false\n"
+          . "jobs:\n  probe:\n    runs-on: ubuntu-latest\n"
+          . "    timeout-minutes: 5\n    steps:\n      - run: echo probe\n" );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'a malformed reusable filename does not bypass approval' );
+    like( $out, qr/reusable-[.]yml:[ ]supervisor[ ]call/x,
+        'the empty stem is treated as an ordinary entry point' );
+    unlink $empty_stem or die "unlink $empty_stem: $!";
     trigger_fixtures( $checker, $caller, $caller_text );
 
     my $orphan =
-        "---\nname: Probe caller\non:\n  workflow_dispatch:\n"
-      . "permissions:\n  contents: read\n"
-      . "concurrency:\n  group: probe-caller-\${{ github.ref }}\n"
-      . "  cancel-in-progress: false\n"
-      . "jobs:\n  noop:\n    runs-on: ubuntu-latest\n"
+        $header . "  noop:\n" . $approval
+      . "    runs-on: ubuntu-latest\n"
       . "    timeout-minutes: 5\n"
       . "    # uses: ./.github/workflows/reusable-probe.yml\n"
       . "    steps:\n      - run: echo noop\n";
@@ -670,6 +692,7 @@ sub reusable_workflow_fixtures {
     my $step =
         $caller_text
       . "  test:\n"
+      . $approval
       . "    runs-on: ubuntu-latest\n    timeout-minutes: 5\n"
       . "    steps:\n      - run: ";
     write_file( $caller, $step . "ctest\n" );
@@ -752,51 +775,168 @@ sub reusable_workflow_fixtures {
         );
     }
 
-    write_file( $caller, $caller_text . "    secrets: inherit\n" );
+    for my $value ( 'inherit', q{'inherit'}, ">-\n      inherit" ) {
+        write_file( $caller, $caller_text . "    secrets: $value\n" );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, 'reusable calls must not inherit secrets' );
+        like( $out, qr/secrets:[ ]inherit[ ]is[ ]forbidden/x,
+            'secrets inherit diagnostic is explicit' );
+    }
+    write_file( $caller, $caller_text . "    timeout-minutes: 5\n" );
     ( $code, $out ) = run_checker($checker);
-    is( $code, 1, 'reusable calls must not inherit secrets' );
-    like(
-        $out,
-        qr/secrets:[ ]inherit[ ]is[ ]forbidden/x,
-        'secrets inherit diagnostic is explicit'
-    );
+    is( $code, 1, 'timeouts belong on runner jobs only' );
+    like( $out, qr/timeout[ ]to[ ]its[ ]runner/x,
+        'invalid timeout is diagnosed on a call job' );
+    my $unknown = $caller_text;
+    $unknown =~ s/reusable-probe[.]yml/reusable-missing.yml/x;
+    write_file( $caller, $unknown );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'missing local reusable target is rejected' );
+    like( $out, qr/call[ ]must[ ]name[ ]a[ ]local/x,
+        'unresolved call diagnostic identifies the caller' );
     unlink $reusable, $caller or die "remove reusable workflow fixtures: $!\n";
     return;
 }
 
-sub linux_supervisor_fixtures {
-    my ( $tmp, $checker ) = @_;
-    my $linux =
-      File::Spec->catfile( $tmp, '.github', 'workflows', 'build-linux.yml' );
-    my $source = read_fixture_file($linux);
-    my @cases = (
-        [ 'validation-supervisor', 'other-environment', 'wrong environment' ],
-        [ 'vars.LINUX_VALIDATION_SHA', 'github.sha', 'self-approved SHA' ],
-        [ ' = "$GITHUB_SHA"', ' != "$GITHUB_SHA"', 'inverted SHA guard' ],
-        [ '|| exit 1', '|| exit 0', 'ignored guard failure' ],
-        [ '    steps:', "    steps:\n      - run: echo early", 'extra supervisor step' ],
-        [ 'if: ${{ inputs.linux_floor_toolchains }}',
-            'if: ${{ always() && inputs.linux_floor_toolchains }}', 'status override' ],
-        [ '  interop:', "  unreviewed:\n    runs-on: ubuntu-latest\n"
-              . "    steps:\n      - run: echo early\n  interop:", 'new unguarded job' ],
+# Exercise the exact shell guard only after the checker has accepted its
+# literal body. Synthetic values replace the entire Actions environment.
+sub supervisor_script_fixtures {
+    my ($tmp) = @_;
+    my $file = File::Spec->catfile( $tmp, '.github', 'workflows',
+        'reusable-supervisor.yml' );
+    my ( undef, $body ) = split /^[ ]{8}run:[ ]\|\n/mx,
+      read_fixture_file($file), 2;
+    ok( defined $body, 'extract the reviewed supervisor command' );
+    return if !defined $body;
+    $body =~ s/^[ ]{10}//mgx;
+    my $script = File::Spec->catfile( $tmp, 'review.sh' );
+    my $output = File::Spec->catfile( $tmp, 'review-output.txt' );
+    write_file( $script, $body );
+    my $source = 'a' x 40;
+    my $older  = 'b' x 40;
+    my $repo   = 'example/fixture';
+    my $ref    = 'refs/heads/main';
+    my %env = (
+        PATH                  => $ENV{PATH},
+        GITHUB_OUTPUT         => $output,
+        GITHUB_EVENT_NAME     => 'workflow_dispatch',
+        GITHUB_REPOSITORY     => $repo,
+        GITHUB_REF            => $ref,
+        GITHUB_WORKFLOW_REF   => "$repo/.github/workflows/build-linux.yml\@$ref",
+        GITHUB_SHA            => $source,
+        GITHUB_WORKFLOW_SHA   => $source,
+        GITHUB_RUN_ATTEMPT    => '1',
+        REQUESTED_ENTRY       => 'build-linux.yml',
+        REVIEWED_ENTRY        => 'build-linux.yml',
+        CANDIDATE_SHA         => $source,
+        REVIEWED_SHA          => $source,
+        REVIEWED_WORKFLOW_SHA => $source,
     );
-    for my $job (qw(system-openssl-floor no-torrents install-components
-        interop mixed-interop tunnel-proxy-interop))
-    {
-        push @cases, [ "  $job:\n    needs: supervisor", "  $job:",
-            "missing dependency in $job" ];
+    my %rebuild = (
+        GITHUB_WORKFLOW_REF => "$repo/.github/workflows/build-windows.yml\@$ref",
+        REQUESTED_ENTRY     => 'build-windows.yml',
+        REVIEWED_ENTRY      => 'build-windows.yml',
+        CANDIDATE_SHA       => $older,
+        REVIEWED_SHA        => $older,
+    );
+    my @cases = (
+        [ 'reviewed dispatch', {}, '1' ],
+        [ 'reviewed Windows rebuild', { %rebuild, GITHUB_RUN_ATTEMPT => '2' }, '2' ],
+        [ 'automatic event', { GITHUB_EVENT_NAME => 'push' } ],
+        [ 'different caller ref', { GITHUB_REF => 'refs/heads/another' } ],
+        [ 'unreviewed entry', { REVIEWED_ENTRY => 'another.yml' } ],
+        [ 'missing approval', { REVIEWED_SHA => q{} } ],
+        [ 'unreviewed candidate', { CANDIDATE_SHA => $older } ],
+        [ 'different workflow', { GITHUB_WORKFLOW_SHA => $older } ],
+        [ 'unreviewed workflow', { REVIEWED_WORKFLOW_SHA => $older } ],
+        [ 'separate Linux source', { CANDIDATE_SHA => $older, REVIEWED_SHA => $older } ],
+        [ 'Windows tag', { %rebuild, CANDIDATE_SHA => 'v1', REVIEWED_SHA => 'v1' } ],
+        [ 'invalid attempt', { GITHUB_RUN_ATTEMPT => '0' } ],
+    );
+  SKIP: {
+        skip 'supervisor fixture requires POSIX bash', 2 * scalar @cases
+          if $^O eq 'MSWin32' || !executable_available('bash');
+        for my $case (@cases) {
+            my ( $label, $overrides, $attempt ) = @{$case};
+            write_file( $output, q{} );
+            local %ENV = ( %env, %{$overrides} );
+            my ($code) = run_command( 'bash', '--noprofile', '--norc', $script );
+            is( $code, defined $attempt ? 0 : 1, "supervisor status for $label" );
+            is( read_fixture_file($output), defined $attempt ? "attempt=$attempt\n" : q{},
+                "supervisor output for $label" );
+        }
     }
+    return;
+}
+
+sub supervisor_mutations {
+    my ( $dir, $checker, $file, @cases ) = @_;
+    my $path   = File::Spec->catfile( $dir, $file );
+    my $source = read_fixture_file($path);
     for my $case (@cases) {
         my ( $before, $after, $label ) = @{$case};
         my $changed = $source;
         ok( $changed =~ s/\Q$before\E/$after/x, "mutate $label" );
-        write_file( $linux, $changed );
+        write_file( $path, $changed );
         my ( $code, $out ) = run_checker($checker);
         is( $code, 1, "reject $label" );
-        like( $out, qr/build-linux\.yml:[ ]supervisor/x,
-            "identify Linux supervisor violation for $label" );
+        like( $out, qr/\Q$file\E:[ ]supervisor/x,
+            "identify supervisor violation for $label" );
     }
-    write_file( $linux, $source );
+    write_file( $path, $source );
+    return;
+}
+
+sub supervisor_fixtures {
+    my ( $tmp, $checker ) = @_;
+    my $dir = File::Spec->catdir( $tmp, '.github', 'workflows' );
+    supervisor_mutations(
+        $dir, $checker, 'reusable-supervisor.yml',
+        [ 'environment: validation-supervisor', 'environment: other', 'wrong environment' ],
+        [ 'vars.VALIDATION_SHA', 'github.sha', 'self-approved SHA' ],
+        [ 'vars.VALIDATION_WORKFLOW ', 'inputs.entry ', 'self-approved caller' ],
+        [ '== "$REVIEWED_WORKFLOW_SHA"', '!= "$REVIEWED_WORKFLOW_SHA"', 'unreviewed workflow' ],
+        [ '== "$REVIEWED_SHA"', '!= "$REVIEWED_SHA"', 'inverted SHA guard' ],
+        [ 'set -euo pipefail', 'set +e', 'ignored guard failure' ],
+        [ '    steps:', "    steps:\n      - run: echo early", 'extra supervisor step' ],
+        [ 'attempt: ${{ steps.approved.outputs.attempt }}', 'attempt: 2', 'forged attempt' ],
+        [ '>> "$GITHUB_OUTPUT"', '> /dev/null', 'missing review output' ],
+    );
+    my @cases = (
+        [ 'entry: build-linux.yml', 'entry: validation.yml', 'another entry' ],
+        [ 'persist-credentials: false', "persist-credentials: false\n          ref: main",
+            'moving branch instead of approved commit' ],
+        [ 'persist-credentials: false', "persist-credentials: false\n          repository: example/other",
+            'different source repository' ],
+        [ '(inputs.linux_floor_toolchains)',
+            '(always() && inputs.linux_floor_toolchains)', 'status override' ],
+        [ '  interop:', "  unreviewed:\n    runs-on: ubuntu-latest\n"
+              . "    steps:\n      - run: echo early\n  interop:", 'new unguarded job' ],
+        [ '  interop:', "  'hidden': {}\n  interop:", 'quoted job key' ],
+        [ '  interop:', "  interop:\n    steps: []\n  interop:", 'duplicate job' ],
+        [ '  interop:', "jobs:\n  interop:", 'duplicate jobs block' ],
+        [ 'outputs.attempt == github.run_attempt', 'outputs.attempt', 'stale approval' ],
+        [ "github.run_attempt }}\n", "github.run_attempt }}\n      || true\n",
+            'folded extension to the condition' ],
+    );
+    for my $job (qw(system-openssl-floor no-torrents install-components
+        interop mixed-interop tunnel-proxy-interop snark-interop))
+    {
+        push @cases, [ "  $job:\n    needs: supervisor", "  $job:",
+            "missing dependency in $job" ];
+    }
+    supervisor_mutations( $dir, $checker, 'build-linux.yml', @cases );
+    supervisor_mutations(
+        $dir, $checker, 'build-windows.yml',
+        [ 'candidate: ${{ inputs.source_ref }}', 'candidate: ${{ github.sha }}',
+            'unreviewed Windows rebuild' ],
+        [ '[supervisor, windows-manual]', 'supervisor', 'missing manual prerequisite' ]
+    );
+    supervisor_mutations(
+        $dir, $checker, 'build-android.yml',
+        [ '[supervisor, android]', 'android', 'unreviewed Android signer' ],
+        [ '&& (!cancelled()', '|| (!cancelled()', 'signer status override' ]
+    );
     return;
 }
 
@@ -1211,6 +1351,22 @@ sub stage_candidate_workflow_fixtures {
         qr/pinned[ ]ZIP[ ]contract[ ]lacks/x,
         'diagnostic identifies the ZIP staging contract'
     );
+    for my $check (
+        q{test "$GITHUB_REF" = refs/heads/main},
+        q{test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"},
+        q{test "$RUNNER_OS" = Windows},
+        q{[[ "$source_commit" == "$SOURCE_REF" ]]},
+        q{test "$(git rev-parse HEAD)" = "$source_commit"}
+      )
+    {
+        my $changed = $action_source;
+        ok( $changed =~ s/\Q$check\E/true/x, 'remove a staging revision check' );
+        write_file( $action, $changed );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, 'candidate bundling rejects missing revision checks' );
+        like( $out, qr/changed[ ]source[ ]revision[ ]guard/x,
+            'the staging guard identifies the missing check' );
+    }
     write_file( $action, $action_source );
     my $windows =
       File::Spec->catfile( $tmp, '.github', 'workflows', 'build-windows.yml' );
@@ -1229,6 +1385,66 @@ sub stage_candidate_workflow_fixtures {
         qr/pinned[ ]rebuild[ ]contract[ ]lacks[ ]path:/x,
         'diagnostic identifies the staging action checkout path'
     );
+    my $head = q{test "$(git rev-parse --verify HEAD)" = "$EXPECTED_SHA"};
+    my @jobs = qw(windows-manual build build-msvc);
+    for my $job (@jobs) {
+        my $changed = $windows_source;
+        my $index = 0;
+        $changed =~ s/\Q$head\E/$jobs[$index++] eq $job ? 'true' : $head/gex;
+        isnt( $changed, $windows_source, "remove the $job checkout check" );
+        write_file( $windows, $changed );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, "reject unverified checkout in $job" );
+        my $expected = "unverified source checkout in $job";
+        like( $out, qr/\Q$expected\E/x, 'another job cannot supply the check' );
+    }
+    for my $check (
+        q{artifact: ${{ steps.upload.outputs.artifact-id }}},
+        q{digest: ${{ steps.manual.outputs.sha256 }}},
+        q{[[ "$MANUAL_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]},
+        q{[[ "$MANUAL_ID" =~ ^[1-9][0-9]*$ ]]},
+        q{artifact-ids: ${{ needs.windows-manual.outputs.artifact }}},
+        q{merge-multiple: true},
+        q{digest-mismatch: error},
+        q{printf '%s  openi2pd.chm\n' "$MANUAL_SHA256" | sha256sum -c -}
+      )
+    {
+        my $changed = $windows_source;
+        ok( $changed =~ s/\Q$check\E/# $check/x, 'comment out one manual check' );
+        write_file( $windows, $changed );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, 'staging requires the approved compiled manual' );
+        like( $out, qr/missing[ ]manual[ ](?:producer|artifact)/x,
+            'the checker identifies the affected manual boundary' );
+    }
+    my $legacy = $windows_source;
+    my $build = 'cmake --build build-msvc --config Release --parallel 2';
+    ok( $legacy =~ s/\Q$build\E\n/$build --target test-torrent-grant\n/x,
+        'require a current-only MSVC target in a historical rebuild' );
+    write_file( $windows, $legacy );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'historical source builds its own MSVC target graph' );
+    like( $out, qr/missing[ ]MSVC[ ]rebuild/x,
+        'the checker identifies the MSVC rebuild branch' );
+    my $unverified = $windows_source;
+    my $verify = q{test "$(git -C .workflow-stage rev-parse --verify HEAD)" = "$GITHUB_SHA"};
+    ok( $unverified =~ s/\Q$verify\E/# $verify/x,
+        'comment out verification of the workflow checkout' );
+    write_file( $windows, $unverified );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'reject a commented staging verification' );
+    like( $out, qr/pinned[ ]rebuild[ ]contract[ ]lacks[ ]test/x,
+        'the checker requires an active check of the bundler commit' );
+    my $early = $windows_source;
+    my $stage = 'Load current staging action for pinned rebuild';
+    my $install = 'Stage Windows install tree';
+    ok( $early =~ s/\Q$stage\E/$install/x, 'move the installation marker' );
+    ok( $early =~ s/\Q$install\E/$stage/x, 'move the staging checkout marker' );
+    write_file( $windows, $early );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'pinned staging cannot alter the tested source before install' );
+    like( $out, qr/missing[ ]or[ ]misplaced[ ]step/x,
+        'staging order is part of the checkout contract' );
     write_file( $windows, $windows_source );
     return;
 }
@@ -1499,6 +1715,172 @@ sub windows_workflow_fixtures {
         );
     }
     write_file( $windows, $source );
+    return;
+}
+
+sub port_report_fixtures {
+    my ($tmp) = @_;
+    my $reader = File::Spec->catfile(
+        $root, 'tests', 'interop', 'check-ctest-verdicts.pl'
+    );
+    my $path = File::Spec->catfile( $tmp, 'native-ctest.xml' );
+    my $good = '<testcase name="test-unix-peer" status="run">'
+      . '<system-out>synthetic-path</system-out></testcase>';
+    for my $fixture (
+        [ $good, 0 ],
+        [ $good . $good, 1 ],
+        [ $good . '<testcase name="test-unrequested" status="run"/>', 1 ],
+        [ $good . '<testcase name="test-unrequested"', 1 ],
+        [ $good . '<testcase status="run"/>', 1 ],
+        [ '<testcase name="test-unix-peer" status="run" status="fail"/>', 1 ],
+        [ '<testcase name="test-unix-peer" status="run" disabled="true"/>', 1 ],
+        [ '<testcase name="test-unix-peer" status="run"><error/></testcase>', 1 ],
+        [ '<testcase name="test-unix-peer" status="fail"/>', 1 ],
+        [ '<testcase name="test-unix-peer" status="notrun"/>', 1 ],
+        [ '<testcase name="test-unix-peer" status="run"><skipped/></testcase>', 1 ],
+        [ '<testcase name="test-unix-peer" status="run"><failure>synthetic-path</failure></testcase>', 1 ],
+        [ '<testcase name="test-unix-peer"/>', 1 ],
+        [ q{}, 1 ]
+      )
+    {
+        my ( $input, $expected ) = @{$fixture};
+        write_file( $path, "<testsuite>$input</testsuite>\n" );
+        my ( $code, $out ) =
+          run_checker( $reader, '--summary-junit', $path, 'test-unix-peer' );
+        is( $code, $expected, 'a visible verdict requires one complete passing case' );
+        like( $out, qr/<testcase[ ]name="test-unix-peer"[ ]status=/x,
+            'retain the required test name and run status' );
+        is( index( $out, '<failure ' ) >= 0 ? 1 : 0, $expected,
+            'the public summary preserves failure' );
+        unlike( $out, qr/synthetic-path|test-unrequested|system-out/x,
+            'no unsolicited names, output or diagnostics in the public report' );
+    }
+    for my $invalid (
+        "<testsuite>$good",
+        qq{<testsuite failures="1">$good</testsuite>},
+        qq{<testsuite tests="1" tests="1">$good</testsuite>},
+        qq{<testsuite tests="invalid">$good</testsuite>},
+        qq{<testsuite tests="2">$good</testsuite>}
+      )
+    {
+        write_file( $path, $invalid );
+        my ($code) = run_checker( $reader, '--summary-junit', $path, 'test-unix-peer' );
+        is( $code, 1, 'reject incomplete or inconsistent suite metadata' );
+    }
+
+    # The Linux Java comparison also consumes this reader. Keep its
+    # mixed-case names and optional status on older reports.
+    my $interop = '<testcase name="interop-reference"/>'
+      . '<testcase name="interop-su3-P256" status="run"/>';
+    for my $duplicate ( 0, 1 ) {
+        my $body = $interop x ( 1 + $duplicate );
+        write_file( $path, "<testsuite>$body</testsuite>" );
+        my ($code) = run_checker( $reader, $path, 'interop-reference', 'interop-su3-P256' );
+        is( $code, $duplicate, 'the Linux reader still requires each named case exactly once' );
+    }
+    unix_inventory_fixtures( $reader, $path );
+    return;
+}
+
+sub unix_inventory_fixtures {
+    my ( $reader, $path ) = @_;
+    my @common = qw(
+      test-unix-port-policy test-unix-peer test-unix-interfaces
+      test-tunnel-storage-scan test-tunnel-config-input
+      test-privsep-protocol test-privsep-credentials
+      test-datastorage-protocol test-netdb-persistence test-routerinfo-update-transaction
+      test-i2pcontrol-socket test-tui-ipc-regression test-tui-pty test-tui-preference-store
+      test-irc-protocol test-irc-session test-irc-isolated test-irc-tunnel test-irc-workspace
+      test-mail test-mail-workspace test-mail-imap test-mail-pgp-mime unix-services-static
+    );
+    for my $os (qw(FreeBSD NetBSD Darwin)) {
+        my @expected = @common;
+        push @expected, 'test-freebsd-capsicum' if $os eq 'FreeBSD';
+        my ( $code, $list ) = run_checker( $reader, '--unix-tests', $os );
+        is( $code, 0, "read the $os test list" );
+        is_deeply( [ split /\r?\n/x, $list ], \@expected, "$os requires its own test set" );
+        my $suite = qq{<?xml version="1.0" encoding="UTF-8"?>\n<testsuite name="fixture"\n}
+          . q{ tests="} . scalar(@expected) . qq{" failures="0" skipped="0">\n};
+        for my $name (@expected) {
+            $suite .= qq{  <testcase name="$name" classname="$name" time="0.1" status="run">\n}
+              . qq{    <properties/><system-out>synthetic-path</system-out>\n  </testcase>\n};
+        }
+        write_file( $path, "$suite</testsuite>\n" );
+        my @args = ( '--summary-junit', $path, '--unix-tests', $os );
+        my ( $guest, $public ) = run_checker( $reader, @args );
+        is( $guest, 0, "$os accepts the complete CTest suite" );
+        unlike( $public, qr/synthetic-path|system-out|classname/x, 'drop all captured metadata' );
+        write_file( $path, $public );
+        my ( $host, $filtered ) = run_checker( $reader, @args );
+        is( $host, 0, 'the host accepts its own guest inventory' );
+        is( $filtered, $public, 'reconstruct the same summary on the host' );
+        my $other = $os eq 'FreeBSD' ? 'NetBSD' : 'FreeBSD';
+        my ($mismatch) =
+          run_checker( $reader, '--summary-junit', $path, '--unix-tests', $other );
+        is( $mismatch, 1, 'a different Capsicum selection fails the host check' );
+    }
+    my ($unknown) = run_checker( $reader, '--unix-tests', 'unknown' );
+    isnt( $unknown, 0, 'an unknown system has no default test selection' );
+    return;
+}
+
+sub unix_port_fixtures {
+    my ( $tmp, $checker ) = @_;
+    my $workflow = '.github/workflows/build-unix-ports.yml';
+    my $action   = '.github/actions/report-unix-port/action.yml';
+    my $driver   = 'contrib/ci/unix-port-test.sh';
+    for my $row (
+        [ $workflow, 'shell: freebsd {0}', 'shell: bash' ],
+        [ $workflow, 'shell: netbsd {0}', 'shell: bash' ],
+        [ $workflow, 'copyback: true',     'copyback: false' ],
+        [ $workflow, 'macos-26-intel',     'macos-26' ],
+        [ $workflow, 'su -l openport -c',  'sh -c' ],
+        [ $workflow, 'perl5 git pkgconf',  'perl5 pkgconf' ],
+        [ $workflow, 'perl git-base pkgconf', 'perl pkgconf' ],
+        [ $workflow, 'exit "$status"', 'exit 0' ],
+        [ $workflow, 'if: always()', 'if: success()' ],
+        [ $driver, '--unix-tests "$system"', '--unix-tests Darwin' ],
+        [ $driver, 'id -u', 'id -g' ],
+        [ $driver, 'ctest --help', 'ctest --version' ],
+        [ $driver, 'share/man/man1/$program.1', 'bin/$program' ],
+        [ $driver, '--tests-from-file', '--exclude-from-file' ],
+        [ $driver, 'ctest --test-dir', 'ctest --output-on-failure --test-dir' ],
+        [ $driver, 'unset CTEST_OUTPUT_ON_FAILURE', 'export CTEST_OUTPUT_ON_FAILURE=1' ],
+        [ $driver, '--no-tests=error', '--no-tests=ignore' ],
+        [ $driver, 'exit "$test_result"', 'exit 0' ],
+        [ $driver, 'exit "$verdict_result"', 'exit 0' ],
+        [ $driver, '--summary-junit', q{} ],
+        [ $action, 'port-reports/ctest.xml', 'port-reports/**' ],
+        [ $action, 'report=port-reports', 'report=port-results' ],
+        [ $action, 'success|failure|cancelled)', '*)' ],
+        [ $action, '${BASH_REMATCH[1]} == "$system"', 'true' ],
+        [ $action, '-le 8192', '-le 16384' ],
+        [ $action, '--summary-junit', q{} ],
+        [ $action, '"$JOB_RESULT" == success', '"$JOB_RESULT" == failure' ],
+        [ $action, '"$verdict_result" == 0', 'true' ],
+        [ $action, 'retention-days: 7', 'retention-days: 90' ]
+      )
+    {
+        my ( $name, $from, $to ) = @{$row};
+        my $file = File::Spec->catfile( $tmp, split m{/}x, $name );
+        my $source = read_fixture_file($file);
+        my $candidate = $source;
+        ok( $candidate =~ s/\Q$from\E/$to/gx, 'mutate a Unix port boundary' );
+        write_file( $file, $candidate );
+        my ( $code, $out ) = run_checker($checker);
+        is( $code, 1, 'reject a weakened port job' );
+        like( $out, qr/Unix[ ]port[ ]evidence/x, 'report the port evidence contract' );
+        write_file( $file, $source );
+    }
+    my $file = File::Spec->catfile( $tmp, split m{/}x, $workflow );
+    my $content = read_fixture_file($file);
+    unlink $file or BAIL_OUT('remove the temporary Unix workflow');
+    my ( $missing, $message ) = run_checker($checker);
+    is( $missing, 1, 'the complete Unix campaign cannot disappear' );
+    like( $message, qr/build-unix-ports[.]yml:[ ]missing[ ]required/x,
+        'identify the missing Unix workflow' );
+    write_file( $file, $content );
+    port_report_fixtures($tmp);
     return;
 }
 
@@ -2012,34 +2394,60 @@ q{warnings_as_errors: ${{ inputs.warnings_as_errors && 'ON' || 'OFF' }}};
 
 sub agent_maintenance_workflow_fixtures {
     my ( $tmp, $checker ) = @_;
-    my ( $code, $out );
-    my $maintenance = File::Spec->catfile( $tmp, '.github', 'workflows',
-        'agent-maintenance.yml' );
-    my $maintenance_source = read_fixture_file($maintenance);
-    for my $missing (
+    my $workflows = File::Spec->catdir( $tmp, '.github', 'workflows' );
+    my @commands = (
         'prove -v tests/agent_knowledge_validator/test_validator.t',
+        'prove -v tests/agent_knowledge_validator/test_workstreams.t',
         'perl scripts/validate-agent-knowledge.pl --scope worktree',
         'perl tools/scripts/check-doc-links.pl docs',
         'perl tools/scripts/check-doxygen-params.pl',
         'perl tools/tests/maintenance-checkers.t',
         'cmake -DPROJECT_ROOT="$PWD" -P tests/check-packaging.cmake'
-      )
-    {
-        my $candidate = $maintenance_source;
-        $candidate =~ s/\Q$missing\E/echo missing-contract/gx;
-        write_file( $maintenance, $candidate );
-        ( $code, $out ) = run_checker($checker);
-        is( $code, 1,
-            'workflow checker rejects missing Perl knowledge coverage' );
+    );
+    for my $file (qw(agent-maintenance.yml validation.yml)) {
+        my $path   = File::Spec->catfile( $workflows, $file );
+        my $source = read_fixture_file($path);
+        for my $missing (@commands) {
+            my $candidate = $source;
+            ok(
+                $candidate =~ s/\Q$missing\E/echo missing-contract/gx,
+                "removed $missing from $file"
+            );
+            write_file( $path, $candidate );
+            my ( $code, $out ) = run_checker($checker);
+            is( $code, 1, "reject missing Perl knowledge coverage in $file" );
+            like(
+                $out,
+                qr/Perl[ ]knowledge[ ]contract[ ]missing/x,
+                'missing Perl gate diagnostic identifies the contract'
+            );
+        }
+        write_file( $path, $source );
+    }
+    my $validation = File::Spec->catfile( $workflows, 'validation.yml' );
+    my $original = read_fixture_file($validation);
+    for my $case (qw(test_validator.t test_workstreams.t)) {
+        my $candidate = $original;
+        my $path      = "tests/agent_knowledge_validator/$case";
+        ok(
+            $candidate =~ s/^[ \t]*\Q$path\E[ \t]+\\\n//mx,
+            "removed only the Perl quality continuation for $case"
+        );
+        write_file( $validation, $candidate );
+        my ( $status, $diagnostic ) = run_checker($checker);
+        is( $status, 1, 'independent quality coverage is mandatory' );
         like(
-            $out,
-            qr/Perl[ ]knowledge[ ]contract[ ]missing/x,
-            'missing Perl gate diagnostic identifies the contract'
+            $diagnostic,
+            qr/Perl[ ]quality[ ]suite[ ]missing:[ ]\Q$path\E/x,
+            'quality diagnostic identifies the missing test'
         );
     }
+    write_file( $validation, $original );
+    my $maintenance = File::Spec->catfile( $workflows, 'agent-maintenance.yml' );
+    my $maintenance_source = read_fixture_file($maintenance);
     write_file( $maintenance,
         $maintenance_source . "      - run: python3 obsolete-checker.py\n" );
-    ( $code, $out ) = run_checker($checker);
+    my ( $code, $out ) = run_checker($checker);
     is( $code, 1, 'maintenance gate cannot reintroduce an alternate runtime' );
     like(
         $out,
@@ -2086,6 +2494,13 @@ sub packaging_workflow_fixtures {
             $packaging,
             $packaging_source,
             'contrib/ci/reproducibility-compare.sh',
+            'contrib/ci/missing-helper.sh',
+            'shellcheck list missing helper'
+        ],
+        [
+            $packaging,
+            $packaging_source,
+            'contrib/ci/unix-port-test.sh',
             'contrib/ci/missing-helper.sh',
             'shellcheck list missing helper'
         ],
@@ -2156,8 +2571,8 @@ sub packaging_workflow_fixtures {
     }
     for my $mutation (
         [
-            'if: ${{ inputs.run_atomic_vm }}',
-            'if: ${{ inputs.run_vm }}',
+            '(inputs.run_atomic_vm)',
+            '(inputs.run_vm)',
             'Fedora Atomic VM job must be opt-in and require KVM'
         ],
         [
@@ -2497,6 +2912,27 @@ sub read_fixture_file {
 workflow_crash_fixtures($root);
 
 # --- check-android-locales.pl plural categories -----------------------
+sub write_theme_resources {
+    my ( $res, $dirs ) = @_;
+    my @themes = qw(system light dark oled);
+    my $choices =
+        '<string-array name="pref_theme_values" translatable="false">'
+      . join( '', map { "<item>$_</item>" } @themes )
+      . '</string-array><string-array name="pref_theme_labels">'
+      . join( '', map { "<item>\@string/pref_theme_$_</item>" } @themes )
+      . '</string-array>';
+    for my $tag ( sort keys %$dirs ) {
+        my $labels = join '',
+          map { qq{<string name="pref_theme_$_">$tag $_</string>} } @themes;
+        my $content = $tag eq 'en' ? $choices : q{};
+        write_file(
+            File::Spec->catfile( $res, $dirs->{$tag}, 'appearance.xml' ),
+            "<resources>$labels$content</resources>"
+        );
+    }
+    return;
+}
+
 sub android_locale_plural_fixtures {
     my $tmp     = tempdir( CLEANUP => 1 );
     my $android = File::Spec->catdir( $tmp,     'android' );
@@ -2578,8 +3014,55 @@ sub android_locale_plural_fixtures {
         File::Spec->catdir( $android, 'fastlane', 'metadata', 'android', $_ ) )
       for qw(en-US es-ES ru-RU zh-CN);
 
+    write_theme_resources( $res, \%dirs );
     my ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
     is( $code, 0, 'locale checker accepts other-only Chinese plurals' );
+    my $appearance = File::Spec->catfile( $res, 'values', 'appearance.xml' );
+    my $choices = read_fixture_file($appearance);
+    for my $prefix ( '<item>', '@string/pref_theme_' ) {
+        my $wrong = $choices;
+        ok( $wrong =~ s/\Q$prefix\Eoled/$prefix . 'dark'/ex,
+            'duplicate one choice while keeping valid XML' );
+        write_file( $appearance, $wrong );
+        ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
+        is( $code, 1, 'a label or value cannot change its theme index' );
+        like( $out, qr/reordered[ ]theme[ ]choices/x, 'theme order error' );
+    }
+    my $localized_values = $choices;
+    ok( $localized_values =~ s/[ ]translatable="false"//x,
+        'expose the stored value array to translation' );
+    write_file( $appearance, $localized_values );
+    ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
+    is( $code, 1, 'stored theme tokens must never be translated' );
+    like( $out, qr/pref_theme_values[ ]must[ ]be[ ]translatable=false/x,
+        'theme token diagnostic' );
+    write_file( $appearance, $choices );
+
+    # Resource names can be distributed across files. The label array
+    # stays in the base configuration and resolves localized strings.
+    my $split = sub {
+        my ($tag) = @_;
+        return File::Spec->catfile( $res, $dirs{$tag}, 'feature.xml' );
+    };
+    for my $tag ( sort keys %dirs ) {
+        my $labels = $tag eq 'en'
+          ? '<string-array name="labels"><item>@string/extra</item></string-array>'
+          : q{};
+        write_file( $split->($tag),
+                qq{<resources><string name="extra">$strings{$tag}</string>}
+              . $labels . '</resources>' );
+    }
+    ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
+    is( $code, 0, 'localized feature files can share a reference array' );
+    write_file( $split->('ru'),
+        '<resources><string name="probe">Дубль</string></resources>' );
+    ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
+    is( $code, 1, 'cross-file duplicates and missing labels fail' );
+    like( $out, qr/duplicate[ ]string[ ]probe/x, 'reports duplicate key' );
+    like( $out, qr/missing[ ]ru[ ]string[ ]extra/x, 'reports missing key' );
+    for my $tag ( sort keys %dirs ) {
+        unlink $split->($tag) or die "unlink locale fixture: $!";
+    }
 
     my $bare_chinese = $valid_filters;
     ok(
@@ -3342,6 +3825,7 @@ sub native_locale_path_fixtures {
         File::Spec->catdir( $android, 'fastlane', 'metadata', 'android', $_ ) )
       for qw(en-US es-ES ru-RU zh-CN);
 
+    write_theme_resources( $res, \%dirs );
     my $ru_path = File::Spec->catfile( $res, $dirs{ru}, 'strings.xml' );
     my ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
     is( $code, 0, 'CRLF fixture baseline is accepted with LF endings' );
@@ -3395,7 +3879,8 @@ sub native_duplicate_key_fixtures {
     for my $source (
         'tui/main.cpp',         'libi2pd_client/HTTPProxy.cpp',
         'daemon/Daemon.cpp',    'tools/autoconf_i2pd.cpp',
-        'tui/TerminalUnix.cpp', 'tui/TerminalWin32.cpp'
+        'tui/TerminalUnix.cpp', 'tui/TerminalWin32.cpp', 'tui/Commands.h',
+        'Win32/Win32App.cpp', 'Win32/DaemonWin32.cpp'
       )
     {
         write_file( File::Spec->catfile( $tmp, split m{/}x, $source ),
@@ -3425,7 +3910,8 @@ sub native_printf_operand_fixtures {
     for my $source (
         'tui/main.cpp',         'libi2pd_client/HTTPProxy.cpp',
         'daemon/Daemon.cpp',    'tools/autoconf_i2pd.cpp',
-        'tui/TerminalUnix.cpp', 'tui/TerminalWin32.cpp'
+        'tui/TerminalUnix.cpp', 'tui/TerminalWin32.cpp', 'tui/Commands.h',
+        'Win32/Win32App.cpp', 'Win32/DaemonWin32.cpp'
       )
     {
         write_file( File::Spec->catfile( $tmp, split m{/}x, $source ),
@@ -4056,9 +4542,14 @@ C<github.event.inputs> interpolation, inline write permissions, continued
 publication commands, missing document/concurrency/timeout/shell metadata and
 unresolved security review refs. The security resolver fixture exercises full
 SHA and short ref resolution plus malformed, unresolved and ambiguous refusal.
-Linux supervision fixtures change the environment, SHA comparison, step
-list, job conditions and individual dependencies. A new job without a
-supervisor dependency must also fail the check.
+Supervision fixtures change the caller, environment, SHA comparison,
+attempt, step list, job conditions and individual dependencies. A new
+job without a supervisor dependency must also fail the check. When POSIX
+Bash is available, a synthetic environment exercises the accepted review
+script and verifies that refusals produce no attempt output. Windows
+fixtures alter individual checkout guards, the MSVC rebuild target
+selection, staging order and the manual artifact identity. They do
+not execute a workflow or access GitHub.
 
 =item *
 

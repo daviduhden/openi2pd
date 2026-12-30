@@ -1,9 +1,7 @@
 ; See the LICENSE file at the top of the project tree for copyright and
 ; license details.
 ;
-; openi2pd: win installer.iss.
-;
-; Configures build and manual CI integration.
+; Package the native router, terminal client and offline manual.
 ;
 
 #define I2Pd_AppName "openi2pd"
@@ -28,7 +26,7 @@ AppPublisher={#I2Pd_Publisher}
 ; product name and all new artwork use openi2pd.
 DefaultDirName={pf}\Open I2Pd
 DefaultGroupName=openi2pd
-UninstallDisplayIcon={app}\I2Pd.exe
+UninstallDisplayIcon={app}\i2pd.exe
 OutputDir=.
 OutputBaseFilename=setup_open-i2pd_v{#I2Pd_TextVer}
 
@@ -54,6 +52,50 @@ VersionInfoVersion={#I2Pd_Ver}
 
 CloseApplications=yes
 
+; Keep English first for unsupported locales. Inno Setup 6.3 added
+; BOM-less UTF-8 support. Older compilers retain the English setup.
+; Use only translations already installed with this compiler.
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
+#if PREPROCVER >= 0x06030000
+  #ifexist AddBackslash(CompilerPath) + "Languages\Spanish.isl"
+    #define I2Pd_Spanish
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
+  #endif
+  #ifexist AddBackslash(CompilerPath) + "Languages\Russian.isl"
+    #define I2Pd_Russian
+Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
+  #endif
+  #ifexist AddBackslash(CompilerPath) + "Languages\ChineseSimplified.isl"
+    #define I2Pd_ChineseSimplified
+Name: "zhHans"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+  #endif
+#endif
+
+[CustomMessages]
+en.RouterHint=Start the openi2pd router
+en.ConsoleHint=Monitor and control your running openi2pd router in a terminal
+en.ManualHint=Open the offline openi2pd manual in English
+en.ReadmeHint=Read the openi2pd project overview in English
+#ifdef I2Pd_Spanish
+es.RouterHint=Inicia el router openi2pd
+es.ConsoleHint=Supervisa y controla desde el terminal tu router openi2pd en ejecución
+es.ManualHint=Abre el manual local de openi2pd en inglés
+es.ReadmeHint=Lee la presentación del proyecto openi2pd en inglés
+#endif
+#ifdef I2Pd_Russian
+ru.RouterHint=Запустить маршрутизатор openi2pd
+ru.ConsoleHint=Следите за работой маршрутизатора openi2pd и управляйте им в терминале
+ru.ManualHint=Открыть локальное руководство по openi2pd на английском языке
+ru.ReadmeHint=Прочитать описание проекта openi2pd на английском языке
+#endif
+#ifdef I2Pd_ChineseSimplified
+zhHans.RouterHint=启动 openi2pd 路由器
+zhHans.ConsoleHint=在终端中监控和管理正在运行的 openi2pd 路由器
+zhHans.ManualHint=打开 openi2pd 英文离线手册
+zhHans.ReadmeHint=阅读 openi2pd 英文项目简介
+#endif
+
 [Files]
 Source: ..\LICENSE; DestDir: {app}; Flags: ignoreversion
 Source: ..\NOTICE; DestDir: {app}; Flags: ignoreversion
@@ -77,9 +119,12 @@ Source: ..\contrib\certificates\*; DestDir: {userappdata}\i2pd\certificates; Fla
 Source: ..\contrib\tunnels.d\*; DestDir: {userappdata}\i2pd\tunnels.d; Flags: onlyifdoesntexist uninsneveruninstall recursesubdirs createallsubdirs
 
 [Icons]
-Name: {group}\openi2pd; Filename: {app}\i2pd.exe
-Name: "{group}\openi2pd Manual"; Filename: "{win}\hh.exe"; Parameters: """{app}\openi2pd.chm"""; WorkingDir: "{app}"
-Name: {group}\Readme; Filename: {app}\Readme.txt
+; Shortcut names are filenames. Localize their descriptions so an
+; upgrade in a different language updates the same shortcuts.
+Name: "{group}\openi2pd"; Filename: "{app}\i2pd.exe"; Comment: "{cm:RouterHint}"
+Name: "{group}\openi2pd TUI"; Filename: "{app}\i2pd-tui.exe"; IconFilename: "{app}\i2pd.exe"; Comment: "{cm:ConsoleHint}"; Flags: createonlyiffileexists
+Name: "{group}\openi2pd Manual"; Filename: "{win}\hh.exe"; Parameters: """{app}\openi2pd.chm"""; WorkingDir: "{app}"; Comment: "{cm:ManualHint}"
+Name: "{group}\Readme"; Filename: "{app}\Readme.txt"; Comment: "{cm:ReadmeHint}"
 
 ; Inno Setup removes its own installed files. Preserve operator files
 ; and other preexisting contents of the selected installation directory.

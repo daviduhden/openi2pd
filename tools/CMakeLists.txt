@@ -111,6 +111,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       "${PROJECT_ROOT}/tests/android-javadoc-regex.t"
       "${PROJECT_ROOT}/scripts/validate-agent-knowledge.pl"
       "${PROJECT_ROOT}/tests/agent_knowledge_validator/test_validator.t"
+      "${PROJECT_ROOT}/tests/agent_knowledge_validator/test_workstreams.t"
       "${PROJECT_ROOT}/tests/agent_knowledge_validator/fixtures/execution-marker.pl"
       "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-doc-links.pl"
       "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-doc-nav.pl"
@@ -140,6 +141,8 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       "${PROJECT_ROOT}/tests/interop/check-ctest-verdicts.pl"
       "${PROJECT_ROOT}/tests/interop/hex-to-binary.pl"
       "${PROJECT_ROOT}/tests/interop/sam-stream-send.pl"
+      "${PROJECT_ROOT}/tests/interop/clients/sam-stream-exchange.pl"
+      "${PROJECT_ROOT}/tests/interop/clients/snark-exchange.pl"
       "${PROJECT_ROOT}/tests/interop/sam-version-probe.pl"
       "${PROJECT_ROOT}/tests/interop/reports/sam-report.pl"
       "${PROJECT_ROOT}/tests/interop/proxy-service-probe.pl"
@@ -150,9 +153,10 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       "${PROJECT_ROOT}/i18n/check-i18n-catalogs.pl")
     # Keep module build inputs explicit. The portability guard compares
     # this inventory with recursive source discovery to detect drift.
-    set(I2PD_AGENT_KNOWLEDGE_MODULES
+    set(I2PD_PERL_MODULES
+      "${PROJECT_ROOT}/tests/interop/lib/Openi2pd/InteropIsolation.pm"
       "${PROJECT_ROOT}/scripts/lib/Openi2pd/AgentKnowledge/TOML.pm")
-    list(APPEND I2PD_PERL_SYNTAX_SCRIPTS ${I2PD_AGENT_KNOWLEDGE_MODULES})
+    list(APPEND I2PD_PERL_SYNTAX_SCRIPTS ${I2PD_PERL_MODULES})
     foreach(script IN LISTS I2PD_PERL_SYNTAX_SCRIPTS)
       get_filename_component(script_name "${script}" NAME)
       if(script MATCHES "[.]pm$")
@@ -169,6 +173,12 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/perl-portability.t")
     add_test(NAME perl-agent-knowledge-contract
       COMMAND "${PERL_EXECUTABLE}" "${PROJECT_ROOT}/tests/agent_knowledge_validator/test_validator.t")
+    add_test(NAME perl-agent-workstreams
+      COMMAND "${PERL_EXECUTABLE}" "${PROJECT_ROOT}/tests/agent_knowledge_validator/test_workstreams.t")
+    set_tests_properties(perl-agent-workstreams PROPERTIES
+      WORKING_DIRECTORY "${PROJECT_ROOT}"
+      LABELS "perl;static;docs"
+      TIMEOUT 30)
     set_tests_properties(perl-agent-knowledge-contract PROPERTIES
       WORKING_DIRECTORY "${PROJECT_ROOT}"
       ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${I2PD_TEST_GIT_BINDIR}"
@@ -192,8 +202,11 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       endif()
       foreach(shell_source IN ITEMS build/make-driver.sh debian/build-driver.sh
           contrib/static/debian/install-payload.sh contrib/openbsd/port/install-examples.sh
+          contrib/ci/unix-port-test.sh contrib/ci/linux-worker-tests.sh
+          contrib/rc.d/i2pd-service
+          contrib/freebsd/i2pd.rc contrib/netbsd/i2pd.rc
           tests/interop/stop-process.sh tests/interop/mixed-router-exchange.sh
-          tests/interop/tunnel-proxy-exchange.sh)
+          tests/interop/tunnel-proxy-exchange.sh tests/interop/snark-exchange.sh)
         string(REPLACE "/" "-" shell_name "${shell_source}")
         add_test(NAME "shell-syntax-${shell_name}"
           COMMAND "${I2PD_POSIX_SHELL}" -n "${PROJECT_ROOT}/${shell_source}")
@@ -296,8 +309,9 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "${PROJECT_ROOT}/tests/android-javadoc-regex.t"
         "${PROJECT_ROOT}/scripts/validate-agent-knowledge.pl"
         "${PROJECT_ROOT}/tests/agent_knowledge_validator/test_validator.t"
+        "${PROJECT_ROOT}/tests/agent_knowledge_validator/test_workstreams.t"
         "${PROJECT_ROOT}/tests/agent_knowledge_validator/fixtures/execution-marker.pl"
-        ${I2PD_AGENT_KNOWLEDGE_MODULES}
+        ${I2PD_PERL_MODULES}
         "${CMAKE_CURRENT_SOURCE_DIR}/scripts/i2pdctl"
         "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-doc-links.pl"
         "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-doc-nav.pl"
@@ -327,6 +341,8 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "${PROJECT_ROOT}/tests/interop/check-ctest-verdicts.pl"
         "${PROJECT_ROOT}/tests/interop/hex-to-binary.pl"
         "${PROJECT_ROOT}/tests/interop/sam-stream-send.pl"
+        "${PROJECT_ROOT}/tests/interop/clients/sam-stream-exchange.pl"
+        "${PROJECT_ROOT}/tests/interop/clients/snark-exchange.pl"
         "${PROJECT_ROOT}/tests/interop/sam-version-probe.pl"
         "${PROJECT_ROOT}/tests/interop/reports/sam-report.pl"
         "${PROJECT_ROOT}/tests/interop/proxy-service-probe.pl"

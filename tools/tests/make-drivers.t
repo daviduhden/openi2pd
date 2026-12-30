@@ -53,7 +53,8 @@ sub read_file {
 
 my $fixture = "$root/tools/tests/fixtures/record-build-command.pl";
 die "missing regular mock fixture\n" if !-f $fixture || -l $fixture;
-for my $name (qw(cmake ctest git dpkg-buildflags install cp)) {
+for my $name (qw(cmake ctest git dpkg-buildflags install cp
+    dpkg-architecture dpkg-query dpkg-vendor dpkg pkgconf)) {
     my $path = "$commands/$name";
     copy( $fixture, $path ) or die "copy recording fixture: $!\n";
     chmod 0700, $path or die "chmod $path: $!\n";
@@ -64,9 +65,12 @@ for my $name (qw(cmake ctest git dpkg-buildflags install cp)) {
 sub invoke {
     my ( $script, $environment, @args ) = @_;
     write_file( $log, '' );
-    my %child_env = ( %ENV, PATH => "$commands:$ENV{PATH}", MOCK_LOG => $log );
+    # A fixed epoch also keeps dpkg-parsechangelog out of the mock runs.
+    my %child_env = ( %ENV, PATH => "$commands:$ENV{PATH}", MOCK_LOG => $log,
+        SOURCE_DATE_EPOCH => '1' );
     delete @child_env{
-        qw(MOCK_FAIL DEB_BUILD_OPTIONS CMAKE_BUILD_PARALLEL_LEVEL DESTDIR)};
+        qw(MOCK_FAIL MOCK_PC_ERROR_AFTER_OUTPUT DEB_BUILD_OPTIONS DEB_BUILD_PROFILES
+          CMAKE_BUILD_PARALLEL_LEVEL DESTDIR)};
     local %ENV = ( %child_env, %{$environment} );
     my $previous = getcwd();
     chdir $workspace or die "chdir $workspace: $!\n";
@@ -255,6 +259,159 @@ subtest 'root install staging and guarded clean' => sub {
       root_driver( 'clean', {}, "$temporary/external build", '' );
     is( $code, 0,
         'external non-ancestor build with a cache remains supported' );
+};
+
+subtest 'Debian optional terminal packages' => sub {
+    for my $case (
+        [ '',                             qw(OFF OFF OFF) ],
+        [ 'pkg.i2pd.mail',                qw(ON OFF OFF) ],
+        [ 'pkg.i2pd.irc',                 qw(OFF ON OFF) ],
+        [ 'pkg.i2pd.mail pkg.i2pd.irc',   qw(ON ON OFF) ],
+        [ 'pkg.i2pd.otr pkg.i2pd.irc',    qw(OFF ON ON) ],
+        [ 'pkg.i2pd.irc pkg.i2pd.mail pkg.i2pd.otr', qw(ON ON ON) ],
+        [ 'pkg.i2pd.mailbox pkg.other.irc', qw(OFF OFF OFF) ],
+      )
+    {
+        my ( $profiles, $mail, $irc, $otr ) = @{$case};
+        my ( $code, $calls ) = invoke( 'debian/build-driver.sh',
+            { DEB_BUILD_PROFILES => $profiles, SOURCE_DATE_EPOCH => '1' },
+            'configure' );
+        is( $code, 0, "accepted profile set [$profiles]" );
+        my @flags =
+          grep { /\A-DI2PD_(?:BUILD_(?:MAIL|IRC)|WITH_(?:OTR|OPENPGP)|GPGME_BACKPORT|APPLICATIONS_REQUIRED)=/x }
+          @{ $calls->[-1]{args} };
+        is_deeply(
+            \@flags,
+            [
+                "-DI2PD_BUILD_MAIL=$mail", "-DI2PD_BUILD_IRC=$irc",
+                '-DI2PD_WITH_OPENPGP=OFF', '-DI2PD_GPGME_BACKPORT=OFF',
+                "-DI2PD_WITH_OTR=$otr",    '-DI2PD_APPLICATIONS_REQUIRED=ON',
+            ],
+            "exact application flags for [$profiles]"
+        );
+    }
+    my ( $code, $calls ) = invoke( 'debian/build-driver.sh',
+        {
+            DEB_BUILD_PROFILES => 'pkg.i2pd.mail pkg.i2pd.otr',
+            SOURCE_DATE_EPOCH  => '1'
+        },
+        'configure' );
+    is( $code, 2, 'OTR without IRC is a configuration error' );
+    is( scalar @{$calls}, 0, 'invalid profile set runs no build command' );
+    ( $code, $calls ) = invoke( 'debian/build-driver.sh',
+        { DEB_BUILD_PROFILES => 'pkg.i2pd.irc pkg.i2pd.openpgp' }, 'configure' );
+    is( $code, 2, 'OpenPGP without mail is a configuration error' );
+    is( scalar @{$calls}, 0, 'missing mail rejected before package queries' );
+    ( $code, $calls ) = invoke( 'debian/build-driver.sh',
+        { DEB_BUILD_PROFILES => 'pkg.i2pd.mail pkg.i2pd.openpgp pkg.i2pd.otr' },
+        'configure' );
+    is( $code, 2, 'valid mail selection cannot authorize OTR without IRC' );
+    is( scalar @{$calls}, 0, 'check all profile pairs before provider queries' );
+};
+
+subtest 'Debian OpenPGP provider selection and runtime dependencies' => sub {
+    my $driver = 'debian/build-driver.sh';
+    my $vars   = "$workspace/debian/i2pd-mail-openpgp.substvars";
+    my %trixie = (
+        DEB_BUILD_PROFILES => 'pkg.i2pd.openpgp pkg.i2pd.mail',
+        MOCK_ARCH          => 'amd64',
+        MOCK_MULTIARCH     => 'x86_64-linux-gnu',
+        MOCK_ABI           => 'libgpgme11t64',
+        MOCK_GPGME_DEV     => 'installed 1.24.2-3+deb13u1',
+        MOCK_GPGME_RUNTIME => 'installed 1.24.2-3+deb13u1',
+        MOCK_GPGME_PC      => '1.24.2',
+        PKG_CONFIG_PATH    => '/untrusted',
+    );
+    my %modern = (
+        DEB_BUILD_PROFILES => 'pkg.i2pd.mail pkg.i2pd.openpgp pkg.i2pd.irc pkg.i2pd.otr',
+        MOCK_ARCH          => 'arm64',
+        MOCK_MULTIARCH     => 'aarch64-linux-gnu',
+        MOCK_ABI           => 'libgpgme45',
+        MOCK_GPGME_DEV     => 'installed 2.3.1-1',
+        MOCK_GPGME_RUNTIME => 'installed 2.3.1-1',
+        MOCK_GPGME_PC      => '2.3.1',
+    );
+    for my $case (
+        [ \%trixie, 'ON', '1.24.2-3+deb13u1', 'OFF' ],
+        [ { %trixie, MOCK_GPGME_DEV => 'installed 1.24.2-3+deb13u2+b1',
+            MOCK_GPGME_RUNTIME => 'installed 1.24.2-3+deb13u2+b1' },
+            'ON', '1.24.2-3+deb13u1', 'OFF' ],
+        [ \%modern, 'OFF', '2.3.1-1', 'ON' ],
+      )
+    {
+        my ( $environment, $backport, $minimum, $otr ) = @{$case};
+        my ( $code, $calls ) = invoke( $driver, $environment, 'configure' );
+        is( $code, 0, 'supported GPGME package accepted' );
+        my $version = $environment->{MOCK_GPGME_DEV};
+        $version =~ s/\Ainstalled[ ]//x;
+        is_deeply(
+            [ map { $_->{args} } grep { $_->{name} eq 'dpkg' } @{$calls} ],
+            [ [ '--compare-versions', $version, 'ge', $minimum ] ],
+            'compare the full package revision against its own security floor'
+        );
+        is( $calls->[-1]{name}, 'cmake', 'configure after provider admission' );
+        my @flags = grep { /\A-DI2PD_(?:WITH_|BUILD_(?:MAIL|IRC)|GPGME_|APPLICATIONS_REQUIRED)/x }
+          @{ $calls->[-1]{args} };
+        is_deeply( \@flags,
+            [ '-DI2PD_BUILD_MAIL=ON', "-DI2PD_BUILD_IRC=$otr",
+              '-DI2PD_WITH_OPENPGP=ON', "-DI2PD_GPGME_BACKPORT=$backport",
+              "-DI2PD_WITH_OTR=$otr", '-DI2PD_APPLICATIONS_REQUIRED=ON' ],
+            'backport and IRC flags follow their own selections' );
+        my $abi = $environment->{MOCK_ABI};
+        my $generated = "shlibs:Depends=libc6 (>= 2.38), $abi (>= 1.18), zlib1g\n";
+        write_file( $vars, $generated );
+        ( $code, $calls ) = invoke( $driver, $environment, 'openpgp-depends' );
+        is( $code, 0, 'linked provider confirmed' );
+        is( read_file($vars), $generated . "openpgp:Depends=$abi (>= $minimum)\n",
+            'preserve shlibs and add the matching runtime minimum' );
+        ( $code, $calls ) = invoke( $driver, $environment, 'openpgp-depends' );
+        is( $code, 0, 'running the same debhelper hook again is safe' );
+        is( read_file($vars), $generated . "openpgp:Depends=$abi (>= $minimum)\n",
+            'a repeated hook writes the security floor only once' );
+        $generated = "misc:Depends=\nshlibs:Depends!=${abi}:$environment->{MOCK_ARCH}\n";
+        write_file( $vars, $generated );
+        ( $code, $calls ) = invoke( $driver, $environment, 'openpgp-depends' );
+        is( $code, 0, 'an unversioned native dependency still needs its floor' );
+        is( read_file($vars), $generated . "openpgp:Depends=$abi (>= $minimum)\n",
+            'a native qualifier does not suppress the minimum version' );
+    }
+
+    for my $case (
+        [ \%trixie, MOCK_ARCH => 'i386', 'requires amd64 or arm64' ],
+        [ \%trixie, MOCK_FAIL => 'dpkg-vendor', 'unverified GPGME' ],
+        [ \%trixie, MOCK_GPGME_DEV => 'installed 1.24.2-3', 'unverified GPGME' ],
+        [ \%trixie, MOCK_GPGME_DEV => 'installed 1.24.2-3+deb13u1local', 'unverified GPGME' ],
+        [ \%trixie, MOCK_GPGME_RUNTIME => 'installed 1.24.2-3', 'packages must match' ],
+        [ \%trixie, MOCK_GPGME_PC => '1.18.0', 'unexpected GPGME pkg-config version' ],
+        [ \%trixie, MOCK_PC_ERROR_AFTER_OUTPUT => '1', 'cannot read GPGME pkg-config version' ],
+        [ \%modern, MOCK_GPGME_DEV => 'installed 3.0.0-1', 'unsupported GPGME series' ],
+        [ { %modern, MOCK_GPGME_DEV => 'installed 2.3.0-1' },
+          MOCK_FAIL => 'dpkg', 'security update required' ],
+      )
+    {
+        my ( $base, $key, $value, $expected ) = @{$case};
+        my ( $code, $calls, $text ) = invoke( $driver,
+            { %{$base}, $key => $value }, 'configure' );
+        is( $code, 2, "provider refusal for $value" );
+        like( $text, qr/\Q$expected\E/x, 'specific refusal reason' );
+        ok( !grep( { $_->{name} eq 'cmake' } @{$calls} ), 'no configure after refusal' );
+    }
+    for my $unexpected (
+        'libgpgme45', 'libgpgme11t64-other', 'libc6', 'libgpgme11t64:arm64',
+        'libgpgme11t64 | libgpgme45', 'libc6 | libgpgme11t64',
+        'libgpgme45, libgpgme11t64', 'libgpgme11t64, libgpgme11t64',
+        "libgpgme11t64\nshlibs:Depends=libc6",
+        "libgpgme11t64\nshlibs:Depends?=libgpgme45",
+        "libgpgme11t64\nopenpgp:Depends!=libgpgme45",
+        "libgpgme11t64\nopenpgp:Depends=libgpgme11t64"
+      )
+    {
+        my $generated = "shlibs:Depends=$unexpected (>= 1.0)\n";
+        write_file( $vars, $generated );
+        my ($code) = invoke( $driver, \%trixie, 'openpgp-depends' );
+        is( $code, 2, 'reject a missing, ambiguous or stale provider dependency' );
+        is( read_file($vars), $generated, 'refusal leaves dependencies alone' );
+    }
 };
 
 subtest 'Debian flags and parallel count' => sub {

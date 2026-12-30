@@ -31,6 +31,44 @@ if ( $name eq 'dpkg-buildflags' ) {
     die "unexpected flags query\n" unless @ARGV == 2 && $ARGV[0] eq '--get';
     print $ENV{ 'MOCK_' . $ARGV[1] } // '';
 }
+elsif ( $name eq 'dpkg-architecture' ) {
+    my %answers = (
+        '-qDEB_HOST_ARCH'      => $ENV{MOCK_ARCH},
+        '-qDEB_HOST_MULTIARCH' => $ENV{MOCK_MULTIARCH},
+    );
+    die "unexpected architecture query\n"
+      unless @ARGV == 1 && defined $answers{ $ARGV[0] };
+    print $answers{ $ARGV[0] };
+}
+elsif ( $name eq 'dpkg-query' ) {
+    die "unexpected provider package query\n"
+      unless @ARGV == 3 && $ARGV[0] eq '-W'
+      && $ARGV[1] eq '-f=${db:Status-Status} ${Version}';
+    my %packages = (
+        "libgpgme-dev:$ENV{MOCK_ARCH}" => $ENV{MOCK_GPGME_DEV},
+        "$ENV{MOCK_ABI}:$ENV{MOCK_ARCH}" => $ENV{MOCK_GPGME_RUNTIME},
+    );
+    die "unexpected provider package\n" unless defined $packages{ $ARGV[2] };
+    print $packages{ $ARGV[2] };
+}
+elsif ( $name eq 'dpkg-vendor' ) {
+    die "unexpected vendor query\n"
+      unless @ARGV == 2 && $ARGV[0] eq '--is' && $ARGV[1] eq 'Debian';
+}
+elsif ( $name eq 'dpkg' ) {
+    die "unexpected package operation\n"
+      unless @ARGV == 4 && $ARGV[0] eq '--compare-versions' && $ARGV[2] eq 'ge';
+}
+elsif ( $name eq 'pkgconf' ) {
+    die "unexpected pkg-config query\n"
+      unless @ARGV == 2 && $ARGV[0] eq '--modversion' && $ARGV[1] eq 'gpgme'
+      && defined $ENV{MOCK_GPGME_PC};
+    die "unexpected package search path\n"
+      unless defined $ENV{PKG_CONFIG_PATH} && !length $ENV{PKG_CONFIG_PATH}
+      && $ENV{PKG_CONFIG_LIBDIR} eq "/usr/lib/$ENV{MOCK_MULTIARCH}/pkgconfig:/usr/share/pkgconfig";
+    print $ENV{MOCK_GPGME_PC};
+    exit 23 if $ENV{MOCK_PC_ERROR_AFTER_OUTPUT};
+}
 exit 0;
 
 __END__
@@ -47,8 +85,13 @@ log. Arguments and the selected environment fields are recorded exactly;
 no build, install, network operation or subprocess is executed.
 
 C<MOCK_FAIL> selects a command name that exits 23. The dpkg-buildflags
-double accepts only C<--get NAME> and returns C<MOCK_NAME>. Other doubles
-return success after recording. Missing log authority or invalid flag
-queries fail before simulating success. Requires Perl core modules only.
+double accepts only C<--get NAME> and returns C<MOCK_NAME>. Provider
+fixtures supply synthetic architecture, package, ABI and pkg-config data.
+Use C<MOCK_PC_ERROR_AFTER_OUTPUT> to simulate pkgconf printing a version
+before reporting an error.
+The dpkg double records the comparison arguments. Use C<MOCK_FAIL> for
+a negative comparison. It never consults an installed package database.
+Other doubles return success after recording. Missing log authority or
+invalid queries fail before simulating success. Requires Perl core modules only.
 
 =cut

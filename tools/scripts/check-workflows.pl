@@ -80,8 +80,9 @@ use FindBin qw($Bin);
       map { $_ => job_blocks( [ split /\n/x, $texts{$_} ] ) } @files;
     push @errors, reusable_workflow_errors( \%blocks_for, \@files );
     push @errors, split_job_errors( $dir, \@files, \%blocks_for );
-    push @errors, linux_supervisor_errors( $texts{'build-linux.yml'},
-        $blocks_for{'build-linux.yml'} ) if exists $texts{'build-linux.yml'};
+    push @errors, supervisor_errors( \%texts, \%blocks_for );
+    push @errors, unix_port_workflow_errors( $root, $blocks_for{'build-unix-ports.yml'} )
+      if exists $blocks_for{'build-unix-ports.yml'};
     push @errors,
       sanitizer_evidence_errors( $blocks_for{'validation.yml'}{'sanitizers'} )
       if exists $blocks_for{'validation.yml'}{'sanitizers'};
@@ -94,7 +95,8 @@ use FindBin qw($Bin);
     push @errors, android_native_errors( $root, \%blocks_for );
     push @errors, android_java_probe_errors( $texts{'build-android.yml'} )
       if exists $texts{'build-android.yml'};
-    push @errors, stage_candidate_errors( $root, $texts{'build-windows.yml'} );
+    push @errors, stage_candidate_errors( $root, $texts{'build-windows.yml'},
+        $blocks_for{'build-windows.yml'} // {} );
 
     # Crash evidence must not collect process memory or argument values.
     # Keep the opt-in debugger command file to this code-location allowlist.
@@ -168,12 +170,17 @@ sub trigger_errors {
     return ( @violations, event_errors( $file, \@triggers, $seen_on ) );
 }
 
+sub reusable_file {
+    my ($file) = @_;
+    return $file =~ /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x ? 1 : 0;
+}
+
 sub event_errors {
     my ( $file, $events, $seen_on ) = @_;
     my @triggers = @{$events};
     my @violations;
     my %seen;
-    my $reusable_file = $file =~ /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x ? 1 : 0;
+    my $reusable_file = reusable_file($file);
     if ( !$seen_on ) {
         push @violations, "$file: missing on: block";
     }
@@ -205,27 +212,42 @@ sub secrets_inherit_errors {
     my ( $file, $text ) = @_;
     my @violations;
     ( my $without_comments = $text ) =~ s/^[ \t]*[#].*$//mgx;
+    my $key = qr/(?:secrets|'secrets'|"secrets")/x;
+    my $scalar = qr/(?:inherit\b|'inherit'|"inherit"|[|>])/x;
     push @violations, "$file: secrets: inherit is forbidden"
-      if $without_comments =~ /^\s*secrets\s*:\s*inherit\b/xm;
+      if $without_comments =~ /^\s*$key\s*:\s*$scalar/xm;
     return @violations;
 }
 
 sub reusable_workflow_errors {
     my ( $jobs, $files ) = @_;
     my @violations;
-    my @manual =
-      grep { $_ !~ /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x } @{$files};
-    for my $file ( grep { /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x } @{$files} ) {
-        my $reference = './.github/workflows/' . $file;
-        my $called    = 0;
-        for my $caller (@manual) {
-            for my $job ( values %{ $jobs->{$caller} } ) {
-                $called = 1 if $job =~ /^[ ]{4}uses:[ ]+\Q$reference\E[ ]*$/mx;
+    my %called;
+    my $prefix = './.github/workflows/';
+    for my $caller ( @{$files} ) {
+        for my $job ( values %{ $jobs->{$caller} } ) {
+            next unless $job =~ /^[ ]{4}uses:[ ]+([^\n]+)/mx;
+            my $reference = $1;
+            my ($target) = $reference =~ /^\Q$prefix\E([\w.-]+)$/x;
+            if (   reusable_file($caller)
+                || !defined $target
+                || !reusable_file($target)
+                || !exists $jobs->{$target} )
+            {
+                push @violations,
+                  "$caller: call must name a local reusable workflow from a manual entry";
+                next;
             }
+            $called{$target} = 1;
+            push @violations,
+              "$caller: reusable call must leave the timeout to its runner"
+              if $job =~ /^[ ]{4}timeout-minutes:/mx;
         }
+    }
+    for my $file ( grep { reusable_file($_) } @{$files} ) {
         push @violations,
           "$file: reusable workflow has no manual workflow_dispatch caller"
-          unless $called;
+          unless $called{$file};
     }
     return @violations;
 }
@@ -241,6 +263,7 @@ sub workflow_perl_errors {
     if ( $file eq 'agent-maintenance.yml' || $file eq 'validation.yml' ) {
         my @commands = (
             'prove -v tests/agent_knowledge_validator/test_validator.t',
+            'prove -v tests/agent_knowledge_validator/test_workstreams.t',
             'perl scripts/validate-agent-knowledge.pl --scope worktree',
             'perl tools/scripts/check-shell-policy.pl',
             'perl tools/scripts/check-workflows.pl',
@@ -285,6 +308,18 @@ q{perl android/tools/check-android-javadoc.pl --root "$PWD/android"},
         }
     }
     if ( $file eq 'validation.yml' ) {
+        # A standalone source check in a different job cannot stand in
+        # for the same file in the opt-in Test::More invocation.
+        my $jobs = job_blocks( [ split /\n/x, $without_comments ] );
+        my $step = indented_named_step( $jobs->{'perl-quality'} // q{},
+            'Run Test::More suites' ) // q{};
+        $step =~ s/\\\n[ \t]+/ /gx;
+        my ($suite) = $step =~ /^[ \t]*prove[ \t]+-v[ \t]+([^|\n]+)/mx;
+        for my $case (qw(test_validator.t test_workstreams.t)) {
+            my $path = "tests/agent_knowledge_validator/$case";
+            push @violations, "$file: Perl quality suite missing: $path"
+              unless defined $suite && $suite =~ /(?:\A|\s)\Q$path\E(?:\s|\z)/x;
+        }
         for my $command (
             q{while IFS= read -r -d '' file; do},
             q{mapfile -d '' -t perl_files},
@@ -297,6 +332,123 @@ q{perl android/tools/check-android-javadoc.pl --root "$PWD/android"},
         }
     }
     return @violations;
+}
+
+# New ports publish status and case verdicts. Raw JUnit and build
+# directories can contain process output or per-run synthetic material.
+sub port_file_contract {
+    my ( $root, $name, @markers ) = @_;
+    my $path = File::Spec->catfile( $root, split m{/}x, $name );
+    open my $input, '<', $path
+      or return "Unix port evidence missing $name";
+    my $text = do { local $/ = undef; <$input> };
+    close $input or return "Unix port evidence unreadable $name";
+    $text =~ s/^[ \t]* [#] [^\n]* //mgx;
+    $text =~ s/\\\n[ \t]*//gx;
+    my @errors;
+    for my $marker (@markers) {
+        push @errors, "Unix port evidence missing $name / $marker"
+          if index( $text, $marker ) < 0;
+    }
+    if ( $name =~ /action[.]yml\z/x ) {
+        my @uploads = $text =~ /^[ ]*uses:[ ]actions\/upload-artifact\@/gmx;
+        my @keys = $text =~ /^[ ]*path:/gmx;
+        my @paths = $text =~ /^[ ]{8}path:[ ]\|\n((?:[ ]{10}[^\n]*\n)+)/gmx;
+        my $allowed = join q{}, map { "          port-reports/$_\n" }
+          qw(source.json status.json ctest.xml);
+        push @errors, 'Unix port evidence requires the exact upload list'
+          unless @uploads == 1 && @keys == 1 && @paths == 1 && $paths[0] eq $allowed;
+    }
+    if ( $name =~ /[.]sh\z/x ) {
+        my @calls = $text =~ /^(ctest[ ]+[^\n]*)$/gmx;
+        my $selected = q{ctest --test-dir "$build" -j 1 --no-tests=error }
+          . q{--tests-from-file "$work/required-tests" --output-junit "$work/cases.xml" || test_result=$?};
+        push @errors, 'Unix port evidence requires the selected CTest command'
+          unless @calls == 2 && $calls[0] eq q{ctest --help > "$work/ctest-help"}
+          && $calls[1] eq $selected;
+    }
+    return @errors;
+}
+
+sub unix_port_workflow_errors {
+    my ( $root, $jobs ) = @_;
+    my @errors;
+    for my $os (qw(FreeBSD NetBSD Darwin)) {
+        my $job = lc $os;
+        my $body = $jobs->{$job} // q{};
+        $body =~ s/^[ \t]* [#] [^\n]* //mgx;
+        push @errors, "Unix port evidence must use the reporting action in $job"
+          if $body =~ m{uses:[ ]+actions/upload-artifact}x;
+        my @markers = (
+            'persist-credentials: false',
+            "sh contrib/ci/unix-port-test.sh $os ",
+            "if: always()\n        uses: ./.github/actions/report-unix-port"
+        );
+        if ( $os eq 'Darwin' ) {
+            push @markers, 'fail-fast: false', 'runner: [macos-26, macos-26-intel]',
+              'macos-26:arm64|macos-26-intel:x86_64',
+              'platform: ${{ matrix.runner }}',
+              'sh contrib/ci/unix-port-test.sh Darwin "$GITHUB_WORKSPACE/port-results"';
+        }
+        else {
+            push @markers,
+              "uses: vmactions/$job-vm@", "custom-shell-name: $job",
+              'copyback: true', 'sync: rsync', "shell: $job {0}", 'arch: x86_64',
+              q{[ "$(uname -m)" = amd64 ]}, q{tar --exclude=./.git -cf "$archive" .},
+              q{su -l openport -c 'cd src && sh contrib/ci/unix-port-test.sh }
+              . $os . q{ "$HOME/reports"' </dev/null || status=$?},
+              q{su -l openport -c 'cat reports/status.json' > port-results/status.json},
+              q{su -l openport -c 'cat reports/ctest.xml' > port-results/ctest.xml},
+              q{[ "$status" -eq 0 ] || exit "$status"};
+            if ( $os eq 'FreeBSD' ) {
+                push @markers, 'fail-fast: false', q{release: ['14.5', '15.2']},
+                  'release: ${{ matrix.release }}', 'envs: PORT_RELEASE',
+                  '"$PORT_RELEASE"-RELEASE*', 'perl5 git pkgconf',
+                  'platform: freebsd-${{ matrix.release }}-amd64';
+            }
+            else {
+                push @markers, q{release: '11.0'}, q{[ "$(uname -r)" = 11.0 ]},
+                  'perl git-base pkgconf', 'platform: netbsd-11.0-amd64';
+            }
+        }
+        for my $marker (@markers) {
+            push @errors, "Unix port evidence missing $job / $marker"
+              if index( $body, $marker ) < 0;
+        }
+    }
+    push @errors, port_file_contract(
+        $root, 'contrib/ci/unix-port-test.sh',
+        q{[ "$(id -u)" -ne 0 ]}, q{[ "$(uname -s)" = "$1" ]}, 'umask 077',
+        'ulimit -c 0', '-DI2PD_EXPERIMENTAL_UNIX=ON', '-DI2PD_SERVICE_MANAGER=none',
+        '-DI2PD_APPLICATIONS_REQUIRED=ON', '-DBUILD_TESTING=ON', '-DI2PD_BUILD_MAIL=ON',
+        '-DI2PD_BUILD_IRC=ON', '-DI2PD_REQUIRE_PERL=ON', '-DWITH_TORRENTS=ON',
+        q{if ! grep -q -e '--tests-from-file' "$work/ctest-help"; then},
+        q{DESTDIR="$stage" cmake --install "$build"},
+        q{for program in i2pd i2pd-tui i2pd-mail i2pd-irc; do},
+        q{test -x "$stage/usr/local/bin/$program"},
+        q{test -s "$stage/usr/local/share/man/man1/$program.1"},
+        q{perl "$source_tree/tests/interop/check-ctest-verdicts.pl" --unix-tests "$system" > "$work/required-tests"},
+        q{perl "$source_tree/tests/interop/check-ctest-verdicts.pl" --summary-junit }
+          . q{"$work/cases.xml" --unix-tests "$system" > "$reports/ctest.xml" || verdict_result=$?},
+        q{[ "$verdict_result" -eq 0 ] || exit "$verdict_result"},
+        q{exit "$test_result"}, 'unset CTEST_OUTPUT_ON_FAILURE', 'phase=complete'
+    );
+    push @errors, port_file_contract(
+        $root, '.github/actions/report-unix-port/action.yml',
+        'GITHUB_SHA', 'GITHUB_RUN_ATTEMPT', 'GITHUB_STEP_SUMMARY',
+        'JOB_RESULT: ${{ job.status }}', 'success|failure|cancelled) ;;',
+        'incoming=port-results', 'report=port-reports', 'mkdir "$report"',
+        q{[[ ${BASH_REMATCH[1]} == "$system" ]]},
+        q{[[ $(wc -c < "$incoming/ctest.xml") -le 8192 ]]},
+        q{perl tests/interop/check-ctest-verdicts.pl --summary-junit }
+          . q{"$incoming/ctest.xml" --unix-tests "$system" > "$report/ctest.xml" || verdict_result=$?},
+        q{if [[ "$JOB_RESULT" == success ]]; then},
+        q{[[ "$phase" == complete && "$result" == 0 && "$verdict_result" == 0 ]]},
+        q{!cancelled() && steps.record.outcome == 'success'},
+        'name: experimental-${{ inputs.platform }}-${{ github.sha }}-${{ github.run_attempt }}',
+        'retention-days: 7', 'if-no-files-found: error'
+    );
+    return @errors;
 }
 
 # OpenBSD steps can also begin with a uses-only YAML item.
@@ -453,11 +605,12 @@ sub undeclared_input_errors {
     my @violations;
 
     # Every `inputs.NAME` reference must be declared by this workflow's own
-    # `workflow_dispatch` inputs. GitHub evaluates an undeclared input as an
+    # dispatch or reusable inputs. GitHub evaluates an undeclared input as an
     # empty value instead of failing the dispatch, so a stale reference (the
     # removed `source_docs` gate is the historical example) would silently
     # disable a job or run it unconditionally.
-    my %declared = map { $_ => 1 } declared_dispatch_inputs($lines);
+    my $trigger = reusable_file($file) ? 'workflow_call' : 'workflow_dispatch';
+    my %declared = map { $_ => 1 } declared_inputs( $lines, $trigger );
     ( my $without_comments = $text ) =~ s/^[ \t]*[#].*$//mgx;
     my %referenced;
     while ( $without_comments =~ /\binputs\.([A-Za-z_][A-Za-z0-9_-]*)/gx ) {
@@ -465,7 +618,7 @@ sub undeclared_input_errors {
     }
     for my $name ( sort keys %referenced ) {
         push @violations,
-          "$file: inputs.$name is not declared under workflow_dispatch"
+          "$file: inputs.$name is not declared under $trigger"
           unless $declared{$name};
     }
     return @violations;
@@ -483,6 +636,7 @@ sub job_blocks {
             next;
         }
         next unless $in_jobs;
+        next if $line =~ /^[#]/x;
         if ( $line =~ /^\S/x ) {
             $in_jobs = 0;
             $current = undef;
@@ -498,12 +652,18 @@ sub job_blocks {
     return \%blocks;
 }
 
-# The input ids declared directly below `on.workflow_dispatch.inputs`.
-sub declared_dispatch_inputs {
-    my ($lines) = @_;
-    my ( @names, $in_inputs );
+# Restrict declarations to the selected trigger. Job-level maps are
+# independent of dispatch inputs and cannot declare another input here.
+sub declared_inputs {
+    my ( $lines, $trigger ) = @_;
+    my ( @names, $in_inputs, $in_trigger );
     for my $line (@$lines) {
-        next if $line =~ /^\s*[#]/x;
+        next if $line =~ /^\s*(?:[#]|$)/x;
+        if ( !$in_trigger ) {
+            $in_trigger = 1 if $line =~ /^[ ]{2}\Q$trigger\E:\s*$/x;
+            next;
+        }
+        last if $line =~ /^[ ]{0,3}\S/x;
         if ( !$in_inputs ) {
             $in_inputs = 1 if $line =~ /^[ ]{4}inputs:\s*$/x;
             next;
@@ -512,7 +672,6 @@ sub declared_dispatch_inputs {
             push @names, $1;
             next;
         }
-        next if $line =~ /^\s*$/x;
         last if $line =~ /^[ ]{0,5}\S/x;    # dedented out of the inputs map
     }
     return @names;
@@ -880,64 +1039,173 @@ sub crypto_tsan_errors {
     return @violations;
 }
 
-# Keep the approval job small enough to compare literally. In particular,
-# no checkout, alternate shell or extra command may precede the SHA guard.
-# This checks the workflow shape, not the environment's reviewer settings.
-sub linux_supervisor_errors {
-    my ( $text, $jobs ) = @_;
+# The sole job allowed before review has no runner steps in the caller.
+# Pin the called workflow as well, including outputs and caller identity.
+# Only GitHub can enforce the external environment's reviewer rules.
+sub supervisor_errors {
+    my ( $texts, $blocks ) = @_;
     my $guard = <<'GUARD';
-    name: Review Linux campaign for ${{ github.sha }}
-    runs-on: ubuntu-latest
+# See the LICENSE file at the top of the project tree for copyright and
+# license details.
+#
+# Configure required reviewers and prevent self-review in GitHub before
+# dispatch. The environment name alone provides no proof of protection.
+---
+name: Validation supervisor
+
+on:
+  workflow_call:
+    inputs:
+      entry:
+        required: true
+        type: string
+      candidate:
+        required: false
+        type: string
+        default: ''
+    outputs:
+      attempt:
+        description: Run attempt that received the review
+        value: ${{ jobs.review.outputs.attempt }}
+
+permissions: {}
+
+concurrency:
+  group: review-${{ github.run_id }}-${{ github.run_attempt }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    name: Review ${{ inputs.entry }} for ${{ inputs.candidate || github.sha }} (attempt ${{ github.run_attempt }})
     environment: validation-supervisor
-    permissions: {}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      attempt: ${{ steps.approved.outputs.attempt }}
     steps:
-      - name: Require the reviewed revision before checkout
+      - name: Require the reviewed caller and source before checkout
+        id: approved
+        shell: bash
         env:
-          REVIEWED_SHA: ${{ vars.LINUX_VALIDATION_SHA }}
+          REQUESTED_ENTRY: ${{ inputs.entry }}
+          CANDIDATE_SHA: ${{ inputs.candidate || github.sha }}
+          REVIEWED_ENTRY: ${{ vars.VALIDATION_WORKFLOW }}
+          REVIEWED_SHA: ${{ vars.VALIDATION_SHA }}
+          REVIEWED_WORKFLOW_SHA: ${{ vars.VALIDATION_WORKFLOW_SHA || vars.VALIDATION_SHA }}
         run: |
-          test -n "$REVIEWED_SHA" && test "$REVIEWED_SHA" = "$GITHUB_SHA" || exit 1
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
+          [[ "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/$REQUESTED_ENTRY@$GITHUB_REF" ]]
+          [[ "$REQUESTED_ENTRY" == "$REVIEWED_ENTRY" ]]
+          [[ "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" && "$GITHUB_SHA" == "$REVIEWED_WORKFLOW_SHA" ]]
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ && "$CANDIDATE_SHA" == "$REVIEWED_SHA" ]]
+          [[ "$REQUESTED_ENTRY" == build-windows.yml || "$CANDIDATE_SHA" == "$GITHUB_SHA" ]]
+          [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 GUARD
     my @errors;
-    my $actual = $jobs->{supervisor} // '';
-    $actual =~ s/\n+\z/\n/x;
-    push @errors, 'build-linux.yml: supervisor SHA guard changed or missing'
-      if $actual ne $guard;
+    my $gate = 'reusable-supervisor.yml';
+    push @errors, "$gate: supervisor guard changed or missing"
+      if ( $texts->{$gate} // q{} ) ne $guard;
+    for my $file ( sort keys %{$texts} ) {
+        next if reusable_file($file);
+        my $jobs = $blocks->{$file};
+        my $call = <<'CALL';
+    permissions: {}
+    uses: ./.github/workflows/reusable-supervisor.yml
+    with:
+CALL
+        $call .= "      entry: $file\n";
+        $call .= '      candidate: ${{ inputs.source_ref }}' . "\n"
+          if $file eq 'build-windows.yml';
+        my $actual = $jobs->{supervisor} // q{};
+        $actual =~ s/\n+\z/\n/x;
+        push @errors, "$file: supervisor call changed or missing"
+          if $actual ne $call;
+        push @errors, supervisor_mapping_errors( $file, $texts->{$file}, $jobs );
+        for my $job ( sort keys %{$jobs} ) {
+            next if $job eq 'supervisor';
+            push @errors,
+              supervisor_dependency_errors( $file, $job, $jobs->{$job} );
+        }
+    }
+    return @errors;
+}
 
-    # Reject layouts that job_blocks cannot see. Linux keeps jobs last.
-    my ( undef, $body ) = split /^jobs:\n/mx, $text, 2;
-    push @errors, 'build-linux.yml: supervisor requires a jobs block'
-      unless defined $body;
+# Reject aliases, inline job maps and duplicate jobs that a physical
+# line reader cannot resolve. Entry workflows keep jobs last.
+sub supervisor_mapping_errors {
+    my ( $file, $text, $jobs ) = @_;
+    my @errors;
+    my ( $header, $body ) = split /^jobs:\n/mx, $text, 2;
+    push @errors, "$file: supervisor requires a plain jobs block"
+      if !defined $body || $header =~ /^(?:jobs|["']jobs["'])\s*:/mx;
     my %seen;
-    for my $line ( split /\n/x, $body // '' ) {
-        next if $line =~ /^\s*$/x || $line =~ /^[ ]{4}/x;
-        push @errors, 'build-linux.yml: supervisor requires plain job keys'
+    for my $line ( split /\n/x, $body // q{} ) {
+        next if $line =~ /^\s*(?:[#]|$)/x || $line =~ /^[ ]{4}/x;
+        push @errors, "$file: supervisor requires plain job keys"
           unless $line =~ /^[ ]{2}([A-Za-z0-9_-]+):$/x
           && exists $jobs->{$1} && !$seen{$1}++;
     }
-
-    # An explicit status function such as always() can bypass the
-    # implicit success() condition on a dependency. Permit only opt-ins.
-    my %inputs = (
-        'system-openssl-floor' => 'linux_floor_toolchains',
-        'mixed-interop'        => 'java_mixed_interop',
-        'tunnel-proxy-interop' => 'java_mixed_interop',
-    );
-    for my $job ( sort keys %{$jobs} ) {
-        next if $job eq 'supervisor';
-        my @lines = split /\n/x, $jobs->{$job};
-        push @errors, "build-linux.yml: supervisor requires plain keys in $job"
-          if grep { /^[ ]{4}[^ #]/x && !/^[ ]{4}[a-z-]+:/x } @lines;
-        my @needs = grep { /^[ ]{4}needs:/x } @lines;
-        my @conditions = grep { /^[ ]{4}if:/x } @lines;
-        my $expected = exists $inputs{$job}
-          ? '    if: ${{ inputs.' . $inputs{$job} . ' }}'
-          : '';
-        push @errors, "build-linux.yml: supervisor dependency missing or bypassed in $job"
-          unless @needs == 1 && $needs[0] eq '    needs: supervisor'
-          && join( "\n", @conditions ) eq $expected;
-    }
     return @errors;
+}
+
+# An explicit status function can bypass implicit success(). Require the
+# previous output to name this attempt even on a partial rerun. The signer
+# also needs to recognize an intentionally skipped APK producer.
+sub supervisor_dependency_errors {
+    my ( $file, $job, $body ) = @_;
+    my $id = "$file/$job";
+    my %prerequisites = (
+        'build-android.yml/android-sign' => 'android',
+        'build-windows.yml/build'        => 'windows-manual',
+        'debian-derivatives.yml/piuparts' => 'debian-derivatives',
+    );
+    my $required = exists $prerequisites{$id}
+      ? "[supervisor, $prerequisites{$id}]" : 'supervisor';
+    my $condition = q{needs.supervisor.result == 'success'}
+      . q{ && needs.supervisor.outputs.attempt == github.run_attempt};
+    my $extra = supervisor_opt_in($id);
+    $condition .= " && ($extra)" if length $extra;
+    my $expected = '    if: ${{ ' . $condition . ' }}';
+    my @lines = split /\n/x, $body;
+    my @errors;
+    push @errors, "$file: supervisor requires plain keys in $job"
+      if grep { /^[ ]{4}[^ #]/x && !/^[ ]{4}[a-z-]+:/x } @lines;
+    my @needs = grep { /^[ ]{4}needs:/x } @lines;
+    my @conditions = grep { /^[ ]{4}if:/x } @lines;
+    # A YAML plain scalar can continue on the next indented line.
+    # Keep both guards first and require a new key immediately after.
+    push @errors, "$file: supervisor dependency missing or bypassed in $job"
+      unless @needs == 1 && @conditions == 1 && @lines >= 3
+      && $lines[0] eq "    needs: $required" && $lines[1] eq $expected
+      && $lines[2] =~ /^[ ]{4}[a-z-]+:/x;
+    return @errors;
+}
+
+sub supervisor_opt_in {
+    my ($id) = @_;
+    my %conditions = (
+        'build-linux.yml/system-openssl-floor' => 'inputs.linux_floor_toolchains',
+        'build-linux.yml/mixed-interop' => 'inputs.java_mixed_interop',
+        'build-linux.yml/tunnel-proxy-interop' => 'inputs.java_mixed_interop',
+        'build-linux.yml/snark-interop' => 'inputs.snark_interop',
+        'arch-artix.yml/arch-clean-chroot' => 'inputs.run_clean_chroot',
+        'debian-derivatives.yml/debian-upgrade-lifecycle' => 'inputs.run_upgrade_lifecycle',
+        'debian-derivatives.yml/ubuntu-upgrade-lifecycle' => 'inputs.run_ubuntu_upgrade_lifecycle',
+        'debian-derivatives.yml/piuparts' => 'inputs.run_piuparts',
+        'rpm-distribution.yml/fedora-vm-validation' => 'inputs.run_vm',
+        'rpm-distribution.yml/fedora-atomic-vm' => 'inputs.run_atomic_vm',
+        'validation.yml/perl-quality' => 'inputs.perl_style == true',
+        'build-android.yml/android-ui' => 'inputs.android_ui == true',
+        'build-android.yml/android' =>
+          q{!(inputs.sign_release && inputs.unsigned_artifact_id != '')},
+        'build-android.yml/android-sign' =>
+          q{!cancelled() && inputs.sign_release && github.ref == 'refs/heads/main'}
+          . q{ && ((inputs.unsigned_artifact_id == '' && needs.android.result == 'success')}
+          . q{ || (inputs.unsigned_artifact_id != '' && needs.android.result == 'skipped'))},
+    );
+    return $conditions{$id} // q{};
 }
 
 sub floor_adapter_errors {
@@ -1043,7 +1311,7 @@ q{cmake -DPROJECT_ROOT="$PWD" -DBINARY_DIR="$RUNNER_TEMP/timer-contract" -P test
     }
     push @violations,
       'validation.yml: timer API contract must not wait on builds'
-      if $timer_guard_job =~ /^\s+needs:/mx;
+      if $timer_guard_job =~ /^[ ]{4}needs:(?![ ]supervisor$)/mx;
 
     for my $legacy (qw(build.yml fuzz.yml)) {
         if ( -f File::Spec->catfile( $dir, $legacy ) ) {
@@ -1169,7 +1437,8 @@ sub opt_in_errors {
         'build-linux.yml' => {
             'system-openssl-floor' => 'linux_floor_toolchains',
             'mixed-interop'        => 'java_mixed_interop',
-            'tunnel-proxy-interop' => 'java_mixed_interop'
+            'tunnel-proxy-interop' => 'java_mixed_interop',
+            'snark-interop'        => 'snark_interop'
         },
         'build-android.yml' =>
           { 'android-ui' => 'android_ui', 'android-sign' => 'sign_release' },
@@ -1332,7 +1601,7 @@ sub android_signing_errors {
     for my $marker (
         q{environment: android-openi2pd-release},
         q{github.ref == 'refs/heads/main'},
-        q{needs: android},
+        q{needs: [supervisor, android]},
         q{inputs.unsigned_artifact_id},
         q{inputs.unsigned_run_id},
         q{inputs.expected_commit},
@@ -1394,7 +1663,7 @@ q{test "$(awk -F/ '$1 == "lib" { print $2 }' <<<"$listing" | sort -u)" = arm64-v
 }
 
 sub stage_candidate_errors {
-    my ( $root, $windows ) = @_;
+    my ( $root, $windows, $jobs ) = @_;
     my @violations;
     my $action_path =
       File::Spec->catfile( $root, '.github', 'actions', 'stage-candidate',
@@ -1403,11 +1672,24 @@ sub stage_candidate_errors {
       or return "stage-candidate: cannot read $action_path: $!";
     my $action = do { local $/ = undef; <$fh> };
     close $fh;
+    my $revision = <<'REVISION';
+        test "$GITHUB_REF" = refs/heads/main
+        test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
+        if [[ -n "$SOURCE_REF" ]]; then
+          test "$RUNNER_OS" = Windows
+          [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]
+          source_commit=$(git rev-parse --verify "${SOURCE_REF}^{commit}")
+          [[ "$source_commit" == "$SOURCE_REF" ]]
+        else
+          source_commit="$GITHUB_SHA"
+        fi
+        test "$(git rev-parse HEAD)" = "$source_commit"
+REVISION
+    push @violations, 'stage-candidate: changed source revision guard'
+      if index( $action, "        set -euo pipefail\n$revision" ) < 0;
     for my $marker (
         q{source_ref:},
         q{SOURCE_REF: ${{ inputs.source_ref }}},
-        q{source_commit=$(git rev-parse --verify "${SOURCE_REF}^{commit}")},
-        q{test "$(git rev-parse HEAD)" = "$source_commit"},
         q{name="openi2pd-$version-$PLATFORM-$source_commit"},
         q{"commit=$source_commit"},
         q{elif [[ "$RUNNER_OS" == Windows ]]; then},
@@ -1421,17 +1703,26 @@ q{sha256sum BUILDINFO LICENSE LICENSE.i2pd-tools NOTICE "$archive" > SHA256SUMS}
           if index( $action, $marker ) < 0;
     }
     $windows //= q{};
-    my $checkout_marker = 'ref: ${{ inputs.source_ref || github.sha }}';
-    my $source_refs     = () = $windows =~ /\Q$checkout_marker\E/gx;
+    push @violations, windows_source_errors($jobs);
+    push @violations, windows_manual_errors($jobs);
+    $windows =~ s/^[ \t]*[#].*$//mgx;
+    my $ref = q{ref: ${{ inputs.source_ref || github.sha }}};
+    my @refs = $windows =~ /^[ ]{10}\Q$ref\E$/mgx;
     push @violations,
       'build-windows.yml: pinned rebuild checkout ref count must be three'
-      if $source_refs != 3;
+      if @refs != 3;
     for my $marker (
         q{source_ref:},
-        q{description: Exact commit or tag for rebuilding a published release},
+        q{description: Reviewed full 40-character commit SHA for a release rebuild},
+        q{if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then},
+        q{$env:SOURCE_REF -cnotmatch '\A[0-9a-f]{40}\z'},
+        q{$revision = git -C $env:GITHUB_WORKSPACE rev-parse --verify HEAD},
+        q{("revision=" + $revision), ("workflow_sha=" + $env:GITHUB_SHA)},
         "path: .workflow-stage\n",
         q{sparse-checkout: .github/actions/stage-candidate},
-        q{.workflow-stage/.github/actions/stage-candidate/action.yml},
+        q{test "$(git -C .workflow-stage rev-parse --verify HEAD)" = "$GITHUB_SHA"},
+        q{cp .workflow-stage/.github/actions/stage-candidate/action.yml},
+        q{cp .workflow-stage/.github/actions/stage-candidate/version.cmake},
         q{source_ref: ${{ inputs.source_ref }}}
       )
     {
@@ -1443,6 +1734,111 @@ q{sha256sum BUILDINFO LICENSE LICENSE.i2pd-tools NOTICE "$archive" > SHA256SUMS}
       'build-windows.yml: Windows candidate packaging must use ZIP, not tar.gz'
       if index( $windows, '.tar.gz' ) >= 0;
     return @violations;
+}
+
+# The script that bundles an older release can come from a newer workflow.
+# Build and test the original checkout before installing that script.
+sub windows_source_errors {
+    my ($jobs) = @_;
+    my @errors;
+    my $source = <<'SOURCE';
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Require the reviewed source commit
+        id: candidate
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.source_ref || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse --verify HEAD)" = "$EXPECTED_SHA"
+SOURCE
+    my $checkout = qr/^[ ]{6}-[ ]uses:[ ]actions\/checkout\@[0-9a-f]{40}/mx;
+    my $ref = q{ref: ${{ inputs.source_ref || github.sha }}};
+    for my $job (qw(windows-manual build build-msvc)) {
+        my $body = $jobs->{$job} // q{};
+        my @pins = $body =~ /^[ ]{10}\Q$ref\E$/mgx;
+        push @errors, "build-windows.yml: unverified source checkout in $job"
+          unless @pins == 1 && $body =~ /$checkout [^\n]* \n \Q$source\E/x;
+        next if $job eq 'windows-manual';
+        my $condition =
+          q{if: ${{ always() && steps.candidate.outcome == 'success' && inputs.heap_diagnostics }}};
+        push @errors, "build-windows.yml: ungated diagnostics in $job"
+          unless $body =~ /^[ ]{8}\Q$condition\E$/mx;
+    }
+    my $msvc = $jobs->{'build-msvc'} // q{};
+    my $rebuild = <<'REBUILD';
+      - name: Build MSVC TUI and tests
+        env:
+          EXPECTED_SHA: ${{ inputs.source_ref || github.sha }}
+        run: |
+          # An older release can predate some of the named test targets.
+          # Build its default graph before applying the same CTest filter.
+          if ($env:EXPECTED_SHA -cne $env:GITHUB_SHA) {
+            "MSVC source $env:EXPECTED_SHA, workflow $env:GITHUB_SHA." >> $env:GITHUB_STEP_SUMMARY
+            'Build the default targets of this source and apply the current CTest filter.' >> $env:GITHUB_STEP_SUMMARY
+            'Only cases in ctest-msvc.xml count as evidence for this source revision.' >> $env:GITHUB_STEP_SUMMARY
+            cmake --build build-msvc --config Release --parallel 2
+            exit $LASTEXITCODE
+          }
+          cmake --build build-msvc --config Release --parallel 2 `
+REBUILD
+    push @errors, 'build-windows.yml: missing MSVC rebuild for older targets'
+      if index( $msvc, $rebuild ) < 0;
+    my $build = $jobs->{build} // q{};
+    my $last = -1;
+    for my $step (
+        'Run CTest', 'Stage Windows install tree',
+        'Require one compiled manual from this attempt',
+        'Include compiled offline help',
+        'Check the staged manual against the producer digest',
+        'Load current staging action for pinned rebuild',
+        'Apply current staging action for pinned rebuild',
+        'Record windows-x86-64-clang-install candidate provenance'
+      )
+    {
+        my $position = index( $build, "      - name: $step\n" );
+        push @errors, "build-windows.yml: missing or misplaced step $step"
+          if $position <= $last;
+        $last = $position;
+    }
+    return @errors;
+}
+
+sub windows_manual_errors {
+    my ($jobs) = @_;
+    my @errors;
+    my $manual = $jobs->{'windows-manual'} // q{};
+    for my $line (
+        q{artifact: ${{ steps.upload.outputs.artifact-id }}},
+        q{digest: ${{ steps.manual.outputs.sha256 }}},
+        q{attempt: ${{ github.run_attempt }}},
+        q{"sha256=$($hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT}
+      )
+    {
+        push @errors, 'build-windows.yml: missing manual producer output'
+          unless $manual =~ /^[ ]+\Q$line\E$/mx;
+    }
+    my $build = $jobs->{build} // q{};
+    for my $line (
+        q{MANUAL_ATTEMPT: ${{ needs.windows-manual.outputs.attempt }}},
+        q{MANUAL_ID: ${{ needs.windows-manual.outputs.artifact }}},
+        q{[[ "$MANUAL_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]},
+        q{[[ "$MANUAL_ID" =~ ^[1-9][0-9]*$ ]]},
+        q{artifact-ids: ${{ needs.windows-manual.outputs.artifact }}},
+        q{merge-multiple: true},
+        q{digest-mismatch: error},
+        q{path: windows-stage/share/doc/i2pd},
+        q{MANUAL_SHA256: ${{ needs.windows-manual.outputs.digest }}},
+        q{[[ "$MANUAL_SHA256" =~ ^[0-9a-f]{64}$ ]]},
+        q{printf '%s  openi2pd.chm\n' "$MANUAL_SHA256" | sha256sum -c -}
+      )
+    {
+        push @errors, 'build-windows.yml: missing manual artifact guard'
+          unless $build =~ /^[ ]+\Q$line\E$/mx;
+    }
+    return @errors;
 }
 
 sub android_split_errors {
@@ -1543,7 +1939,9 @@ sub android_native_errors {
             "-DANDROID_ABI=$abi ",
             '-DANDROID_PLATFORM=android-29 ',
             "-B $directory -G Ninja",
-            "--build $directory --parallel 2 --target i2pd_jni",
+            '-DI2PD_BUILD_IRC=ON ',
+            "--build $directory --parallel 2 --target i2pd_jni i2pd_irc_jni",
+            "file $directory/libopeni2pd_irc.so",
           )
         {
             push @violations,
@@ -1620,10 +2018,13 @@ sub android_java_probe_errors {
     for my $required (
 q{mapfile -t dex_entries < <(grep -E '^classes([0-9]+)?\.dex$' <<<"$listing")},
         q{diff -u "$expected_jni" "$actual_jni"},
+        q{diff -u "$expected_irc" "$actual_jni"},
+        q{check-android-jni-symbols.pl --irc},
+        q{lib/arm64-v8a/libopeni2pd_irc.so},
         q{strings "$dex_file" > "$strings_out"},
 q{grep -Eq 'java/lang/Record|ObjectMethods|SwitchBootstraps|MatchException'},
-        q{--require-unit-tests},
-        q{--require-saf-broker --require-device-tests}
+        q{--require-unit-tests --require-applications},
+        q{--require-saf-broker --require-device-tests --require-applications}
       )
     {
         push @violations,
@@ -1685,7 +2086,7 @@ q{sxe -c ".echo OPENI2PD_STARTUP_EXCEPTION; .lastevent; ln @rip; k 20; q" 0xc000
       unless join( "\n", @actual ) eq join( "\n", @expected );
 
     for my $required (
-        q{if: ${{ always() && inputs.heap_diagnostics }}},
+        q{if: ${{ always() && steps.candidate.outcome == 'success' && inputs.heap_diagnostics }}},
         q{$debugger.WaitForExit(20000)},
         q{& taskkill.exe /PID $debugger.Id /T /F},
 q{$debugArguments = @('-G', '-noshell', '-logo', "`"$log`"", '-cf', "`"$commands`"", "`"$binary`"", '--version')},
@@ -1928,21 +2329,49 @@ sub checkout_credential_errors {
         next
           unless $line =~
           /^\s*(?:-\s+)?uses:\s*actions\/checkout\@[0-9a-f]{40}\b/x;
-        my $found = 0;
+        my @settings;
         for my $next ( $index + 1 .. $#lines ) {
-            last if $lines[$next] =~ /^\s*-\s/x;
-            if ( $lines[$next] =~
-                /^\s*persist-credentials:\s*['"]?false['"]?\s*$/x )
-            {
-                $found = 1;
-                last;
-            }
+            my $setting = $lines[$next];
+            next if $setting =~ /^\s*(?:[#]|$)/x;
+            last if $setting =~ /^[ ]{0,7}\S/x;
+            $setting =~ s/\A[ ]+//x;
+            push @settings, $setting;
         }
         push @violations,
           "$path: actions/checkout must set persist-credentials: false"
-          unless $found;
+          unless grep { $_ eq 'persist-credentials: false' } @settings;
+        push @violations, "$path: supervisor checkout source changed"
+          unless reviewed_checkout( $path, join "\n", @settings );
     }
     return @violations;
+}
+
+# The checkout action defaults to the event commit. Keep other repositories
+# and historical comparison trees in their own reviewed subdirectories.
+sub reviewed_checkout {
+    my ( $file, $inputs ) = @_;
+    my $end = 'persist-credentials: false';
+    my $default = "with:\n$end";
+    return $inputs eq "with:\nfetch-depth: 0\n$end"
+      if $file eq 'agent-maintenance.yml';
+    if ( $file eq 'build-windows.yml' ) {
+        my $candidate = q{ref: ${{ inputs.source_ref || github.sha }}};
+        my $workflow  = q{ref: ${{ github.sha }}};
+        my $action = 'sparse-checkout: .github/actions/stage-candidate';
+        return $inputs eq "with:\n$candidate\n$end"
+          || $inputs eq "with:\n$workflow\npath: .workflow-stage\n$action\n$end";
+    }
+    return 1 if $inputs eq $default;
+    if ( $file eq 'build-android.yml' ) {
+        my $commit = q{ref: ${{ env.VCPKG_COMMIT }}};
+        return $inputs eq
+          "$default\nrepository: microsoft/vcpkg\n$commit\npath: .ci-vcpkg";
+    }
+    if ( $file eq 'release-preparation.yml' ) {
+        my $baseline = 'ebc9f39c1506e5052de67c0719190cdfd6dcc0fa';
+        return $inputs eq "with:\nref: $baseline\npath: source-baseline\n$end";
+    }
+    return 0;
 }
 
 sub permission_errors {
@@ -1958,7 +2387,8 @@ sub permission_errors {
       || $active =~ /\bpermissions\s*:\s*\{[^\r\n\}]*\bwrite-all\b/x
       || $active =~
       /\bpermissions\s*:\s*\{[^\r\n\}]*$key\s*:\s*$write(?=\s|,|\})/x;
-    if (   $path =~ m{[\\/]workflows[\\/]}x
+    if (   $path !~ m{[\\/]}x
+        && $path ne 'reusable-supervisor.yml'
         && $active !~ /^permissions:\n[ ]{2}contents:[ ]read\b/mx )
     {
         push @violations,
@@ -1979,6 +2409,10 @@ sub workflow_metadata_errors {
     my $blocks = job_blocks( [ split /\n/x, $text ] );
     for my $job ( sort keys %{$blocks} ) {
         my $block = $blocks->{$job};
+        # A call job cannot supply a runner timeout. Check the runner
+        # jobs in the called workflow instead.
+        my $local_call = qr{\./\.github/workflows/reusable-}x;
+        next if $block =~ m{^[ ]{4}uses:[ ]${local_call}[\w.-]+\.ya?ml$}mx;
         push @violations, "$file: job '$job' must declare timeout-minutes"
           unless $block =~ /^[ ]{4}timeout-minutes:[ ]*[1-9][0-9]*[ \t]*$/mx;
     }
@@ -2089,6 +2523,7 @@ sub required_workflow_errors {
     my ( $dir, $texts, $blocks_for ) = @_;
     my @violations;
     my %required = (
+        'build-unix-ports.yml' => [qw(freebsd netbsd darwin)],
         'debian-derivatives.yml' =>
           [qw(debian-derivatives debian-upgrade-lifecycle piuparts)],
         'arch-artix.yml'               => [qw(arch-artix arch-clean-chroot)],
@@ -2148,6 +2583,8 @@ sub packaging_contract_errors {
         contrib/ci/debian-derivative-test.sh
         contrib/ci/arch-build-test.sh
         contrib/ci/apparmor-validation.sh
+        contrib/ci/unix-port-test.sh
+        contrib/ci/linux-worker-tests.sh
         contrib/ci/reproducibility-compare.sh)
       )
     {
@@ -2222,7 +2659,7 @@ sub rpm_vm_errors {
     }
     my $cloud = $blocks_for->{'rpm-distribution.yml'}{'fedora-vm-validation'}
       // q{};
-    if (   $cloud !~ /if:\s*\$\{\{\s*inputs\.run_vm\s*\}\}/x
+    if (   $cloud !~ /^[ ]{4}if:.*\(inputs\.run_vm\)[ ]\}\}$/mx
         || index( $cloud, 'vm-evidence/fedora-45/vm-capability.txt' ) < 0
         || index( $cloud, 'contrib/ci/fedora-vm-test.sh' ) < 0 )
     {
@@ -2232,7 +2669,7 @@ sub rpm_vm_errors {
     my $atomic = $blocks_for->{'rpm-distribution.yml'}{'fedora-atomic-vm'}
       // q{};
     if (
-        $atomic !~ /if:\s*\$\{\{\s*inputs\.run_atomic_vm\s*\}\}/x
+        $atomic !~ /^[ ]{4}if:.*\(inputs\.run_atomic_vm\)[ ]\}\}$/mx
         || index( $atomic, 'atomic-vm-evidence/fedora-45/vm-capability.txt' ) <
         0
         || index( $atomic, 'Require KVM access' ) < 0
@@ -2378,6 +2815,14 @@ sub packaging_workflow_contract_errors {
     my %tokens = (
         'debian-derivatives.yml' => [
             'debian:stable',
+            'debian-stable-clients',
+            'debian-stable-openpgp',
+            'debian-testing-openpgp',
+            'debian-stable-otr',
+            'profiles: "pkg.i2pd.mail pkg.i2pd.irc"',
+            'profiles: "pkg.i2pd.mail pkg.i2pd.openpgp"',
+            'profiles: "pkg.i2pd.mail pkg.i2pd.irc pkg.i2pd.otr"',
+            '-e DEB_BUILD_PROFILES',
             'debian:testing',
             'debian:unstable',
             'devuan/devuan:stable',
@@ -2533,7 +2978,8 @@ split over shell or PowerShell continuations are still rejected.
 
 workflow files must keep the C<---> document marker, a non-cancelling
 top-level C<concurrency> block (C<cancel-in-progress: false>) and an explicit
-C<timeout-minutes> on every job. Composite action run steps must declare an
+C<timeout-minutes> on every runner job. Local calls inherit the runner's
+deadline from the reusable workflow. Composite action run steps must declare an
 explicit C<shell>. The manual C<security.yml> dependency-review job must
 validate and resolve both revision inputs to full commit SHAs with
 C<git rev-parse>/bounded C<git fetch> before passing only those SHAs to the
@@ -2550,7 +2996,7 @@ OpenSSL itself.
 =item *
 
 every C<inputs.NAME> reference must be declared by that workflow's own
-C<on.workflow_dispatch.inputs>. GitHub substitutes an empty value for an
+C<on.workflow_dispatch.inputs> or C<on.workflow_call.inputs>. GitHub substitutes an empty value for an
 undeclared input instead of rejecting the dispatch, so a stale reference
 silently disables a job or removes its gate;
 
@@ -2566,10 +3012,22 @@ not return. The expensive opt-in jobs C<android-ui> and C<perl-quality> must
 keep referencing their C<android_ui>/C<perl_style> input gate.
 The Linux floor job must link the cgo package without VCS stamping,
 require the native peer-test symbol and upload the dispatch SHA.
-The Linux supervisor job must compare the environment SHA with the
-dispatch SHA before any checkout. All other Linux jobs require that
-job directly and may only use the listed input conditions. Repository
-reviewer protection remains an external prerequisite.
+Every manual entry must call C<reusable-supervisor.yml> with its own
+file name before any checkout. The reusable workflow compares the
+environment's reviewed entry and exact workflow and source revisions.
+Every other entry job checks its successful result and attempt directly,
+including the isolated signer. The checker accepts only listed input
+conditions and checkout settings. Required reviewers and prevention of
+self-review remain external prerequisites.
+
+=item *
+
+Windows jobs check the source commit after checkout. The Clang64 job uses
+the compiled manual's artifact ID, producing attempt and SHA-256 before
+loading the staging action from the workflow commit. The bundler requires
+the reviewed main revision and allows a distinct source SHA only on Windows.
+MSVC builds the pinned source's default targets in that case, applies
+the same CTest filter and identifies both revisions in the job summary.
 
 =item *
 

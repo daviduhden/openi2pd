@@ -9,6 +9,7 @@
 # network.
 #
 
+cmake_minimum_required(VERSION 3.24)
 include("${CMAKE_CURRENT_LIST_DIR}/../build/cmake/SanitizerReports.cmake")
 
 if(NOT DEFINED TOOLS_DIR)
@@ -16,6 +17,9 @@ if(NOT DEFINED TOOLS_DIR)
 endif()
 if(NOT DEFINED ROUTERINFO_FIXTURE_HELPER OR NOT EXISTS "${ROUTERINFO_FIXTURE_HELPER}")
   message(FATAL_ERROR "ROUTERINFO_FIXTURE_HELPER must name the built fixture helper")
+endif()
+if(NOT IS_ABSOLUTE "${WORK_DIR}" OR NOT IS_DIRECTORY "${WORK_DIR}")
+  message(FATAL_ERROR "WORK_DIR must name the existing absolute test directory")
 endif()
 set(EXE "${CMAKE_EXECUTABLE_SUFFIX}")
 set(WORK "${WORK_DIR}/tools-smoke")
@@ -30,10 +34,12 @@ function(run_tool name)
     OUTPUT_VARIABLE output
     ERROR_VARIABLE error)
   i2pd_require_clean_stderr(error)
-  if(NOT result EQUAL 0)
-    message(FATAL_ERROR "${name} failed (${result}): ${output}${error}")
+  if(NOT result STREQUAL "0")
+    # Native tools may have emitted key material before failing.
+    message(FATAL_ERROR "${name} failed (${result})")
   endif()
   set(LAST_TOOL_OUTPUT "${output}" PARENT_SCOPE)
+  set(LAST_TOOL_ERROR "${error}" PARENT_SCOPE)
 endfunction()
 
 run_tool(keygen keys.dat EDDSA-SHA512-ED25519)
@@ -57,7 +63,8 @@ execute_process(
   COMMAND "${TOOLS_DIR}/i2pbase64${EXE}" -d plain.b64
   WORKING_DIRECTORY "${WORK}"
   RESULT_VARIABLE decode_result
-  OUTPUT_VARIABLE decoded)
+  OUTPUT_VARIABLE decoded ERROR_VARIABLE decode_error)
+i2pd_require_clean_stderr(decode_error)
 if(NOT decode_result EQUAL 0 OR NOT decoded STREQUAL "hello i2pd tools\n")
   message(FATAL_ERROR "i2pbase64 round trip failed")
 endif()
@@ -69,9 +76,10 @@ execute_process(
   COMMAND "${TOOLS_DIR}/verifyhost${EXE}" "${RECORD}"
   WORKING_DIRECTORY "${WORK}"
   RESULT_VARIABLE verify_result
-  OUTPUT_VARIABLE verify_output)
+  OUTPUT_VARIABLE verify_output ERROR_VARIABLE verify_error)
+i2pd_require_clean_stderr(verify_error)
 if(NOT verify_result EQUAL 0)
-  message(FATAL_ERROR "verifyhost rejected regaddr output: ${verify_output}")
+  message(FATAL_ERROR "verifyhost rejected regaddr output")
 endif()
 
 run_tool(offlinekeys offline.dat keys.dat EDDSA-SHA512-ED25519 30)
@@ -93,18 +101,54 @@ if(NOT LAST_TOOL_OUTPUT MATCHES "--firewall=iptables"
   message(FATAL_ERROR "routerinfo help does not document all backends and legacy -f")
 endif()
 
-# Generate a valid, signed RouterInfo with documentation-range v4/v6
-# endpoints through the production LocalRouterInfo serializer. The
-# helper creates ephemeral keys in memory and writes only the public
-# RouterInfo.
-execute_process(COMMAND "${ROUTERINFO_FIXTURE_HELPER}" "${WORK}/valid-routerinfo.dat"
-  WORKING_DIRECTORY "${WORK}"
-  RESULT_VARIABLE fixture_result
-  OUTPUT_VARIABLE fixture_output
-  ERROR_VARIABLE fixture_error)
-i2pd_require_clean_stderr(fixture_error)
-if(NOT fixture_result EQUAL 0 OR NOT EXISTS "${WORK}/valid-routerinfo.dat")
-  message(FATAL_ERROR "RouterInfo fixture helper failed (${fixture_result}): ${fixture_output}${fixture_error}")
+# All profiles use the production LocalRouterInfo serializer and
+# ephemeral keys. Only public descriptor bytes leave the helper.
+function(make_routerinfo filename)
+  execute_process(COMMAND "${ROUTERINFO_FIXTURE_HELPER}" "${WORK}/${filename}" ${ARGN}
+    WORKING_DIRECTORY "${WORK}"
+    RESULT_VARIABLE fixture_result
+    OUTPUT_VARIABLE fixture_output
+    ERROR_VARIABLE fixture_error)
+  i2pd_require_clean_stderr(fixture_error)
+  if(NOT fixture_result STREQUAL "0" OR NOT EXISTS "${WORK}/${filename}")
+    message(FATAL_ERROR "RouterInfo fixture helper failed (${fixture_result})")
+  endif()
+endfunction()
+make_routerinfo(valid-routerinfo.dat)
+
+# A withheld endpoint is still available for diagnostic inspection.
+# Empty rule output must not even include the router hash comment.
+foreach(profile IN ITEMS hidden unreachable private unpublished mesh)
+  make_routerinfo("${profile}-routerinfo.dat" "${profile}")
+  run_tool(routerinfo -6 -p "${profile}-routerinfo.dat")
+  if(profile STREQUAL "hidden" OR profile STREQUAL "unreachable")
+    if(NOT LAST_TOOL_OUTPUT MATCHES "192[.]0[.]2[.]10:12345" OR NOT LAST_TOOL_OUTPUT MATCHES "2001:db8::20:12348")
+      message(FATAL_ERROR "The ${profile} fixture must retain concrete addresses")
+    endif()
+  elseif(profile STREQUAL "private")
+    if(NOT LAST_TOOL_OUTPUT MATCHES "10[.]0[.]0[.]1:12345" OR NOT LAST_TOOL_OUTPUT MATCHES "fd00::1:12348")
+      message(FATAL_ERROR "The private fixture must reach the firewall address policy")
+    endif()
+  elseif(profile STREQUAL "mesh")
+    if(NOT LAST_TOOL_OUTPUT MATCHES "300::1:12350" OR LAST_TOOL_OUTPUT MATCHES "200::1:12349")
+      message(FATAL_ERROR "The mesh slot must require explicit listing selection")
+    endif()
+  elseif(NOT LAST_TOOL_OUTPUT MATCHES "SSU2:")
+    message(FATAL_ERROR "The unpublished fixture must retain an SSU2 slot")
+  endif()
+  run_tool(routerinfo -6 --firewall=pf "${profile}-routerinfo.dat")
+  if(NOT LAST_TOOL_OUTPUT STREQUAL "" OR NOT LAST_TOOL_ERROR MATCHES "no endpoint matched")
+    message(FATAL_ERROR "Unexpected ${profile} firewall output")
+  endif()
+endforeach()
+run_tool(routerinfo -y -p mesh-routerinfo.dat)
+if(NOT LAST_TOOL_OUTPUT MATCHES "NTCP2: 200::1:12349" OR LAST_TOOL_OUTPUT MATCHES "300::1")
+  message(FATAL_ERROR "Mesh listing must work independently of ordinary IPv6")
+endif()
+run_tool(routerinfo -6 -y --firewall=pf mesh-routerinfo.dat)
+if(NOT LAST_TOOL_OUTPUT MATCHES "pass out quick inet6 proto tcp to 200::1 port 12349"
+    OR LAST_TOOL_OUTPUT MATCHES "300::1|proto udp")
+  message(FATAL_ERROR "Mesh opt-in must select only the NTCP2 endpoint")
 endif()
 
 # Positive CLI coverage for IPv6 address selection and both
@@ -118,7 +162,7 @@ foreach(expected
     "SSU2: 2001:db8::20:12348")
   string(FIND "${LAST_TOOL_OUTPUT}" "${expected}" position)
   if(position EQUAL -1)
-    message(FATAL_ERROR "routerinfo -6 -p omitted '${expected}': ${LAST_TOOL_OUTPUT}")
+    message(FATAL_ERROR "routerinfo -6 -p omitted '${expected}'")
   endif()
 endforeach()
 
@@ -130,12 +174,12 @@ run_tool(routerinfo -p valid-routerinfo.dat)
 foreach(expected "NTCP2: 192.0.2.10:12345" "SSU2: 198.51.100.20:12346")
   string(FIND "${LAST_TOOL_OUTPUT}" "${expected}" position)
   if(position EQUAL -1)
-    message(FATAL_ERROR "routerinfo -p omitted '${expected}': ${LAST_TOOL_OUTPUT}")
+    message(FATAL_ERROR "routerinfo -p omitted '${expected}'")
   endif()
 endforeach()
 string(FIND "${LAST_TOOL_OUTPUT}" "2001:db8::" listing_ipv6)
 if(NOT listing_ipv6 EQUAL -1)
-  message(FATAL_ERROR "routerinfo listing selected IPv6 without -6: ${LAST_TOOL_OUTPUT}")
+  message(FATAL_ERROR "routerinfo listing selected IPv6 without -6")
 endif()
 
 run_tool(routerinfo -6 -f valid-routerinfo.dat)
@@ -146,7 +190,7 @@ foreach(expected
     "ip6tables -A OUTPUT -p udp -d 2001:db8::20 --dport 12348 -j ACCEPT")
   string(FIND "${LAST_TOOL_OUTPUT}" "${expected}" position)
   if(position EQUAL -1)
-    message(FATAL_ERROR "routerinfo -6 -f omitted '${expected}': ${LAST_TOOL_OUTPUT}")
+    message(FATAL_ERROR "routerinfo -6 -f omitted '${expected}'")
   endif()
 endforeach()
 
@@ -156,12 +200,12 @@ foreach(expected
     "iptables -A OUTPUT -p udp -d 198.51.100.20 --dport 12346 -j ACCEPT")
   string(FIND "${LAST_TOOL_OUTPUT}" "${expected}" position)
   if(position EQUAL -1)
-    message(FATAL_ERROR "routerinfo --firewall=iptables omitted '${expected}': ${LAST_TOOL_OUTPUT}")
+    message(FATAL_ERROR "routerinfo --firewall=iptables omitted '${expected}'")
   endif()
 endforeach()
 string(FIND "${LAST_TOOL_OUTPUT}" "2001:db8::" ipv6_position)
 if(NOT ipv6_position EQUAL -1)
-  message(FATAL_ERROR "routerinfo selected IPv6 without -6: ${LAST_TOOL_OUTPUT}")
+  message(FATAL_ERROR "routerinfo selected IPv6 without -6")
 endif()
 
 run_tool(routerinfo -6 --firewall=iptables valid-routerinfo.dat)
@@ -172,7 +216,7 @@ foreach(expected
     "ip6tables -A OUTPUT -p udp -d 2001:db8::20 --dport 12348 -j ACCEPT")
   string(FIND "${LAST_TOOL_OUTPUT}" "${expected}" position)
   if(position EQUAL -1)
-    message(FATAL_ERROR "routerinfo --firewall=iptables omitted '${expected}': ${LAST_TOOL_OUTPUT}")
+    message(FATAL_ERROR "routerinfo --firewall=iptables omitted '${expected}'")
   endif()
 endforeach()
 
@@ -180,13 +224,29 @@ endforeach()
 # comment/label and the family-specific fields.
 run_tool(routerinfo --firewall=nftables valid-routerinfo.dat)
 foreach(expected
-    "nft add rule inet filter output ip daddr 192.0.2.10 tcp dport 12345 accept comment \"openi2pd NTCP2 "
-    "nft add rule inet filter output ip daddr 198.51.100.20 udp dport 12346 accept comment \"openi2pd SSU2 ")
+    "nft add rule inet filter output ip daddr 192.0.2.10 tcp dport 12345 accept comment '\"openi2pd NTCP2 "
+    "nft add rule inet filter output ip daddr 198.51.100.20 udp dport 12346 accept comment '\"openi2pd SSU2 ")
   string(FIND "${LAST_TOOL_OUTPUT}" "${expected}" position)
   if(position EQUAL -1)
-    message(FATAL_ERROR "routerinfo --firewall=nftables omitted '${expected}': ${LAST_TOOL_OUTPUT}")
+    message(FATAL_ERROR "routerinfo --firewall=nftables omitted '${expected}'")
   endif()
 endforeach()
+
+run_tool(routerinfo -6 --firewall=nftables --nft-family=ip6 valid-routerinfo.dat valid-routerinfo.dat)
+string(REGEX MATCHALL "nft add rule ip6 filter output ip6 daddr " nft_v6_rules "${LAST_TOOL_OUTPUT}")
+list(LENGTH nft_v6_rules nft_v6_count)
+if(NOT nft_v6_count EQUAL 2 OR LAST_TOOL_OUTPUT MATCHES " ip daddr "
+   OR NOT LAST_TOOL_OUTPUT MATCHES "2001:db8::10 tcp dport 12347"
+   OR NOT LAST_TOOL_OUTPUT MATCHES "2001:db8::20 udp dport 12348")
+  message(FATAL_ERROR "IPv6 nftables output must contain exactly one rule per endpoint")
+endif()
+
+run_tool(routerinfo -6 --firewall=nftables --nft-family=ip --nft-family=ip
+  --nft-table=i2p-peers --nft-chain=output.v2 valid-routerinfo.dat)
+string(FIND "${LAST_TOOL_OUTPUT}" [=[nft add rule ip '"i2p-peers"' '"output.v2"' ip daddr 192.0.2.10 tcp dport 12345 accept comment '"openi2pd NTCP2 ]=] nft_custom)
+if(nft_custom EQUAL -1 OR LAST_TOOL_OUTPUT MATCHES " ip6 daddr ")
+  message(FATAL_ERROR "Custom nftables names and IPv4 selection must survive argument parsing")
+endif()
 
 run_tool(routerinfo --firewall=windows valid-routerinfo.dat)
 foreach(expected
@@ -200,7 +260,7 @@ foreach(expected
     "-RemotePort 12345")
   string(FIND "${LAST_TOOL_OUTPUT}" "${expected}" position)
   if(position EQUAL -1)
-    message(FATAL_ERROR "routerinfo --firewall=windows omitted '${expected}': ${LAST_TOOL_OUTPUT}")
+    message(FATAL_ERROR "routerinfo --firewall=windows omitted '${expected}'")
   endif()
 endforeach()
 
@@ -210,7 +270,7 @@ foreach(expected
     "pass out quick inet proto udp to 198.51.100.20 port 12346 keep state label \"openi2pd SSU2 ")
   string(FIND "${LAST_TOOL_OUTPUT}" "${expected}" position)
   if(position EQUAL -1)
-    message(FATAL_ERROR "routerinfo --firewall=pf omitted '${expected}': ${LAST_TOOL_OUTPUT}")
+    message(FATAL_ERROR "routerinfo --firewall=pf omitted '${expected}'")
   endif()
 endforeach()
 
@@ -220,9 +280,17 @@ foreach(expected
     "pass out quick inet6 proto udp to 2001:db8::20 port 12348 keep state label \"openi2pd SSU2 ")
   string(FIND "${LAST_TOOL_OUTPUT}" "${expected}" position)
   if(position EQUAL -1)
-    message(FATAL_ERROR "routerinfo -6 --firewall=pf omitted '${expected}': ${LAST_TOOL_OUTPUT}")
+    message(FATAL_ERROR "routerinfo -6 --firewall=pf omitted '${expected}'")
   endif()
 endforeach()
+
+# All three profiles name the same endpoints. Only the public descriptor
+# should contribute a header and labels, independent of file order.
+set(public_rules "${LAST_TOOL_OUTPUT}")
+run_tool(routerinfo -6 --firewall=pf hidden-routerinfo.dat valid-routerinfo.dat unreachable-routerinfo.dat)
+if(NOT LAST_TOOL_OUTPUT STREQUAL public_rules OR NOT LAST_TOOL_ERROR STREQUAL "")
+  message(FATAL_ERROR "Withheld addresses changed the selected public rules")
+endif()
 
 # These CLI refusals return 1. A signal or execution error is a defect.
 function(require_rejection result scenario)
@@ -242,86 +310,87 @@ if(NOT usage_result EQUAL 1)
   message(FATAL_ERROR "routerinfo without operands exited ${usage_result}")
 endif()
 if(NOT usage_output STREQUAL "")
-  message(FATAL_ERROR "routerinfo usage error wrote to stdout: ${usage_output}")
+  message(FATAL_ERROR "routerinfo usage error wrote to stdout")
 endif()
 string(FIND "${usage_error}" "usage: " usage_position)
 if(usage_position EQUAL -1)
-  message(FATAL_ERROR "routerinfo usage error did not reach stderr: ${usage_error}")
+  message(FATAL_ERROR "routerinfo usage error did not reach stderr")
 endif()
 string(FIND "${usage_error}" "[-6] [-p] [-y] [--firewall=BACKEND] [NFT OPTIONS]" usage_synopsis)
 if(usage_synopsis EQUAL -1)
-  message(FATAL_ERROR "routerinfo usage error is missing the synopsis: ${usage_error}")
+  message(FATAL_ERROR "routerinfo usage error is missing the synopsis")
 endif()
 
-# A later invalid file must not leave earlier rules on stdout.
+# Require the intended failure, not an unrelated input error. Never
+# copy the child's operands, buffered output or diagnostics to the report.
+function(reject_routerinfo diagnostic)
+  execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}" ${ARGN}
+    WORKING_DIRECTORY "${WORK}"
+    RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
+  i2pd_require_clean_stderr(error)
+  require_rejection("${result}" "routerinfo ${diagnostic}")
+  if(NOT output STREQUAL "" OR NOT error STREQUAL "routerinfo: ${diagnostic}\n")
+    message(FATAL_ERROR "Unexpected routerinfo refusal for ${diagnostic}")
+  endif()
+endfunction()
+
+# Every backend and the address listing must discard a buffered success
+# after an invalid second operand. A refused file is identified by index.
 file(WRITE "${WORK}/malformed-routerinfo.dat" "not a RouterInfo\n")
-execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}" --firewall=iptables
-  valid-routerinfo.dat "${WORK}/malformed-routerinfo.dat"
-  WORKING_DIRECTORY "${WORK}"
-  RESULT_VARIABLE mixed_result OUTPUT_VARIABLE mixed_output ERROR_VARIABLE mixed_error)
-i2pd_require_clean_stderr(mixed_error)
-require_rejection("${mixed_result}" "second malformed RouterInfo")
-if(NOT mixed_output STREQUAL "")
-  message(FATAL_ERROR "routerinfo left partial rules on stdout: ${mixed_output}")
-endif()
-
-execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}" --firewall=bogus
-  RESULT_VARIABLE bad_backend)
-require_rejection("${bad_backend}" "unknown firewall backend")
-
-execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}" --firewall=nftables "--nft-table=bad\;name" keys.dat
-  RESULT_VARIABLE bad_table)
-require_rejection("${bad_table}" "unsafe nftables table")
-
-execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}" -f --firewall=pf keys.dat
-  RESULT_VARIABLE conflicting)
-require_rejection("${conflicting}" "conflicting firewall options")
-
-execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}" -f --firewall=pf
-  RESULT_VARIABLE conflicting_no_operand)
-require_rejection("${conflicting_no_operand}" "conflicting firewall options without operand")
-
-execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}" -f --nft-family=ip keys.dat
-  RESULT_VARIABLE legacy_nft)
-require_rejection("${legacy_nft}" "nftables options with -f")
-
-execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}" --firewall=nftables --nft-family=ip6 keys.dat
-  RESULT_VARIABLE nft_ip6_without_v6)
-require_rejection("${nft_ip6_without_v6}" "IPv6 nftables without -6")
-
-execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}" -y --firewall=pf keys.dat
-  RESULT_VARIABLE yggdrasil_without_v6)
-require_rejection("${yggdrasil_without_v6}" "Yggdrasil output without -6")
-
-execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}" "--nft-family=ip" keys.dat
-  RESULT_VARIABLE nft_without_backend)
-require_rejection("${nft_without_backend}" "nftables option without backend")
-
-execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}" --firewall=nftables --nft-family=inet6 keys.dat
-  RESULT_VARIABLE bad_family)
-require_rejection("${bad_family}" "unknown nftables family")
-
-execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}" --firewall=nftables --nft-chain=input keys.dat
-  RESULT_VARIABLE inbound_chain)
-require_rejection("${inbound_chain}" "inbound nftables chain")
-
-execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}" --firewall=pf "--nft-chain=output" keys.dat
-  RESULT_VARIABLE nft_chain_without_nft)
-require_rejection("${nft_chain_without_nft}" "nftables chain with pf")
-
-# A malformed RouterInfo must be rejected before hash/address access in
-# every backend, including the legacy -f path.
-file(WRITE "${WORK}/malformed-routerinfo.dat" "not a RouterInfo\n")
-foreach(firewall_mode iptables nftables windows pf)
-  execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}"
-    "--firewall=${firewall_mode}" "${WORK}/malformed-routerinfo.dat"
-    RESULT_VARIABLE malformed_routerinfo)
-  require_rejection("${malformed_routerinfo}" "malformed RouterInfo with ${firewall_mode}")
+make_routerinfo(bad-signature.dat bad-signature)
+foreach(mode IN ITEMS -p -f --firewall=iptables --firewall=nftables --firewall=windows --firewall=pf)
+  reject_routerinfo("malformed or invalid RouterInfo at input 2"
+    "${mode}" valid-routerinfo.dat malformed-routerinfo.dat)
+  reject_routerinfo("malformed or invalid RouterInfo at input 2"
+    "${mode}" valid-routerinfo.dat bad-signature.dat)
 endforeach()
-execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}" -f
-  "${WORK}/malformed-routerinfo.dat"
-  RESULT_VARIABLE malformed_legacy)
-require_rejection("${malformed_legacy}" "malformed RouterInfo with -f")
+file(WRITE "${WORK}/empty-routerinfo.dat" "")
+string(REPEAT "x" 4097 oversized)
+file(WRITE "${WORK}/oversized-routerinfo.dat" "${oversized}")
+reject_routerinfo("cannot read input 1" --firewall=pf empty-routerinfo.dat)
+foreach(file IN ITEMS empty-routerinfo.dat oversized-routerinfo.dat missing-routerinfo.dat .)
+  reject_routerinfo("cannot read input 2" --firewall=pf valid-routerinfo.dat "${file}")
+endforeach()
+if(UNIX)
+  file(CREATE_LINK "${WORK}/valid-routerinfo.dat" "${WORK}/symlink.dat" SYMBOLIC)
+  if(NOT IS_SYMLINK "${WORK}/symlink.dat" OR NOT EXISTS "${WORK}/symlink.dat")
+    message(FATAL_ERROR "RouterInfo symlink must point to a readable fixture")
+  endif()
+  file(COPY_FILE "${WORK}/valid-routerinfo.dat" "${WORK}/copy.dat")
+  file(CREATE_LINK "${WORK}/copy.dat" "${WORK}/hardlink.dat")
+  foreach(file IN ITEMS symlink.dat hardlink.dat)
+    reject_routerinfo("cannot read input 2" --firewall=pf valid-routerinfo.dat "${file}")
+  endforeach()
+endif()
+
+reject_routerinfo("unknown firewall backend" --firewall=bogus)
+reject_routerinfo("conflicting firewall backends" --firewall=pf --firewall=windows valid-routerinfo.dat)
+reject_routerinfo("-f cannot be combined with --firewall" -f --firewall=pf valid-routerinfo.dat)
+reject_routerinfo("-f cannot be combined with --firewall" -f --firewall=pf)
+reject_routerinfo("nftables options cannot be combined with -f" -f --nft-family=ip valid-routerinfo.dat)
+reject_routerinfo("-y firewall rules require -6" -y --firewall=pf valid-routerinfo.dat)
+reject_routerinfo("nftables options require --firewall=nftables" --nft-family=ip valid-routerinfo.dat)
+reject_routerinfo("nftables options require --firewall=nftables"
+  --firewall=pf --nft-chain=output valid-routerinfo.dat)
+reject_routerinfo("--nft-family=ip6 requires -6" --firewall=nftables --nft-family=ip6 valid-routerinfo.dat)
+reject_routerinfo("nft family must be inet, ip or ip6" --firewall=nftables --nft-family=inet6 valid-routerinfo.dat)
+reject_routerinfo("invalid nft table or chain name" --firewall=nftables "--nft-table=bad\;name" valid-routerinfo.dat)
+reject_routerinfo("invalid nft table or chain name" --firewall=nftables --nft-chain=input valid-routerinfo.dat)
+reject_routerinfo("conflicting nftables options"
+  -6 --firewall=nftables --nft-family=ip --nft-family=inet valid-routerinfo.dat)
+reject_routerinfo("conflicting nftables options"
+  --firewall=nftables --nft-table=filter --nft-table=other valid-routerinfo.dat)
+reject_routerinfo("conflicting nftables options"
+  --firewall=nftables --nft-chain=output --nft-chain=other valid-routerinfo.dat)
+
+execute_process(COMMAND "${TOOLS_DIR}/routerinfo${EXE}" --unknown=private-operand
+  WORKING_DIRECTORY "${WORK}"
+  RESULT_VARIABLE unknown_result OUTPUT_VARIABLE unknown_output ERROR_VARIABLE unknown_error)
+i2pd_require_clean_stderr(unknown_error)
+require_rejection("${unknown_result}" "unknown routerinfo option")
+if(NOT unknown_output STREQUAL "" OR NOT unknown_error MATCHES "^usage: " OR unknown_error MATCHES "private-operand")
+  message(FATAL_ERROR "Unknown options must give usage without reflecting the operand")
+endif()
 
 # vain: help and validation paths only; never start a search in the
 # smoke test.

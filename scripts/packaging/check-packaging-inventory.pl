@@ -7,7 +7,7 @@
 # Compile-free, read-only structural validation of the maintained
 # Debian, Devuan, Ubuntu, RPM, Homebrew, OpenBSD, AppArmor, Arch,
 # Artix, Gentoo, Nix/NixOS and GNU Guix packaging templates plus the
-# Windows/FreeBSD/macOS distribution documentation. The checker never
+# Windows, BSD and macOS distribution documentation. The checker never
 # builds, installs, writes, downloads or invokes a package manager;
 # missing files are reported as diagnostics and return exit status 1
 # rather than aborting.
@@ -50,7 +50,7 @@ my $NIX_MODULE             = 'contrib/nix/nixos-module.nix';
 my $GUIX_PACKAGE           = 'contrib/guix/openi2pd.scm';
 my $GUIX_SERVICE           = 'contrib/guix/openi2pd-service.scm';
 my @NEW_PACKAGING_DOCS     = qw(
-  GENTOO.md NIX.md GUIX.md WINDOWS.md FREEBSD.md MACOS.md
+  GENTOO.md NIX.md GUIX.md WINDOWS.md FREEBSD.md NETBSD.md MACOS.md
 );
 my $I2PDCTL              = 'tools/scripts/i2pdctl';
 my $DEBIAN_CHANGELOG     = 'debian/changelog';
@@ -58,7 +58,14 @@ my $DEBIAN_CONTROL       = 'debian/control';
 my $DEBIAN_RULES         = 'debian/rules';
 my $DEBIAN_DRIVER        = 'debian/build-driver.sh';
 my $ANDROID_BUILD_GRADLE = 'android/app/build.gradle';
-my @MAN_PAGES            = qw(i2pd i2pd-tui i2pdctl openi2pd-tools);
+my @MAN_PAGES            =
+  qw(i2pd i2pd-tui i2pd-mail i2pd-irc i2pdctl openi2pd-tools);
+my %DEBIAN_CLIENT_PROFILES = (
+    'i2pd-mail'         => '<pkg.i2pd.mail !pkg.i2pd.openpgp>',
+    'i2pd-mail-openpgp' => '<pkg.i2pd.mail pkg.i2pd.openpgp>',
+    'i2pd-irc'          => '<pkg.i2pd.irc !pkg.i2pd.otr>',
+    'i2pd-irc-otr'      => '<pkg.i2pd.irc pkg.i2pd.otr>',
+);
 my @NATIVE_TOOLS         = qw(
   autoconf_i2pd b33address b33offlinekeys famtool i2pbase64 keygen keyinfo
   offlinekeys regaddr regaddr_3ld regaddralias routerinfo vain verifyhost
@@ -68,12 +75,14 @@ my @REQUIRED_PACKAGING_DOCS = qw(
   README.md DEBIAN.md DEVUAN.md UBUNTU.md APPARMOR.md ARCH.md ARTIX.md
   PACMAN.md FEDORA.md FEDORA-ATOMIC.md SELINUX.md HOMEBREW.md
   REPRODUCIBILITY.md COMPATIBILITY.md INIT-SYSTEMS.md
-  GENTOO.md NIX.md GUIX.md WINDOWS.md FREEBSD.md MACOS.md
+  GENTOO.md NIX.md GUIX.md WINDOWS.md FREEBSD.md NETBSD.md MACOS.md
 );
 my @REQUIRED_PACKAGING_FILES = qw(
   LICENSE NOTICE tools/LICENSE docs/LICENSE
   debian/control debian/changelog debian/rules debian/build-driver.sh
   debian/i2pd.install debian/i2pd-tui.install debian/copyright
+  debian/i2pd-mail.install debian/i2pd-mail-openpgp.install
+  debian/i2pd-irc.install debian/i2pd-irc-otr.install
   debian/tests/control debian/tests/smoke debian/i2pd.sysusers
   contrib/rpm/i2pd.spec contrib/rpm/i2pd-git.spec contrib/rpm/source.sha256
   contrib/static/i2pd.spec contrib/homebrew/Formula/openi2pd.rb
@@ -572,6 +581,67 @@ sub validate_debian_source {
     return;
 }
 
+sub validate_debian_clients {
+    my ( $relative, $stanzas, $source ) = @_;
+    my $otr     = $DEBIAN_CLIENT_PROFILES{'i2pd-irc-otr'};
+    my $openpgp = $DEBIAN_CLIENT_PROFILES{'i2pd-mail-openpgp'};
+    # Every client ships an architecture-dependent executable. A provider
+    # declared only for an independent build is absent from dpkg-buildpackage -B.
+    my @build = map { split /\s*,\s*/x, $source->{fields}{$_} // '' }
+      qw(Build-Depends Build-Depends-Arch);
+    my @indep = split /\s*,\s*/x, $source->{fields}{'Build-Depends-Indep'} // '';
+    for my $dependency (
+        "pkgconf $otr $openpgp",
+        "libgpgme-dev (>= 1.24.2-3+deb13u1) $openpgp",
+        "libotr5-dev (>= 4.1.1) $otr",
+        "libgcrypt20-dev $otr"
+      )
+    {
+        my ($name) = split /[ ]/x, $dependency;
+        my @terms = grep { /(?:\A|[|]\s*)\Q$name\E\b/x } @build;
+        add_error( $relative, "$name has incorrect provider build dependencies" )
+          unless @terms == 1 && $terms[0] eq $dependency
+          && !grep { /(?:\A|[|]\s*)\Q$name\E\b/x } @indep;
+    }
+    add_error( $relative, 'OpenPGP engine packages are runtime dependencies' )
+      if grep { /(?:\A|[|]\s*)(?:libgpgme[0-9]|gnupg|gpg\b|gpgconf)/x } ( @build, @indep );
+    my %conflicts = (
+        'i2pd-mail'         => 'i2pd-mail-openpgp',
+        'i2pd-mail-openpgp' => 'i2pd-mail',
+        'i2pd-irc'          => 'i2pd-irc-otr',
+        'i2pd-irc-otr'      => 'i2pd-irc',
+    );
+    for my $name ( sort keys %DEBIAN_CLIENT_PROFILES ) {
+        my $stanza = stanza_by_field( $stanzas, 'Package', $name );
+        if ( !defined $stanza ) {
+            add_error( $relative, "missing Package: $name stanza" );
+            next;
+        }
+        my $fields = $stanza->{fields};
+        my $protected = $name eq 'i2pd-mail-openpgp';
+        my $arch = $protected ? 'amd64 arm64' : 'any';
+        add_error( $relative, "$name requires Architecture: $arch" )
+          unless ( $fields->{Architecture} // '' ) eq $arch;
+        add_error( $relative, "$name has incorrect Build-Profiles" )
+          unless ( $fields->{'Build-Profiles'} // '' ) eq
+          $DEBIAN_CLIENT_PROFILES{$name};
+        my $depends = '${shlibs:Depends}, ${misc:Depends}';
+        $depends .= ', ${openpgp:Depends}, gpg (>= 2.4.6), gpg (<< 3~),'
+          . ' gpg-agent (>= 2.4.6), gpg-agent (<< 3~)'
+          if $protected;
+        add_error( $relative, "$name has incorrect runtime dependencies" )
+          unless ( $fields->{Depends} // '' ) eq $depends
+          && !exists $fields->{Recommends}
+          && !exists $fields->{'Pre-Depends'};
+        add_error( $relative, "$name must suggest the matching router" )
+          unless ( $fields->{Suggests} // '' ) eq 'i2pd (= ${binary:Version})';
+        my $other = $conflicts{$name};
+        add_error( $relative, "$name must conflict with $other" )
+          unless ( $fields->{Conflicts} // '' ) eq $other;
+    }
+    return;
+}
+
 sub validate_debian_control {
     my ( $relative, $text ) = @_;
     my $stanzas = parse_debian_control( $relative, $text );
@@ -581,6 +651,7 @@ sub validate_debian_control {
         return;
     }
     validate_debian_source( $relative, $source );
+    validate_debian_clients( $relative, $stanzas, $source );
 
     my $daemon = stanza_by_field( $stanzas, 'Package', 'i2pd' );
     my $tui    = stanza_by_field( $stanzas, 'Package', 'i2pd-tui' );
@@ -626,11 +697,29 @@ sub validate_debian_control {
           unless dependency_satisfies( $tui->{fields}{Replaces} // '',
             'i2pd', '<<', '2.61.0-3' );
     }
+    my %seen;
+    my $client_package = qr/\bi2pd-(?:mail|irc)\b/x;
+    my $provider_package = qr/\blib(?:otr|gcrypt|gpgme)[0-9a-z]*\b/x;
+    my $gnupg_package = qr/\bgnupg[0-9]*\b/x;
+    my $gpg_package = qr/\b(?:gpg|gpgconf|openpgp:Depends)\b/x;
     for my $stanza ( @{$stanzas} ) {
         next unless defined $stanza->{fields}{Package};
         my $package = $stanza->{fields}{Package};
+        add_error( $relative, "duplicate binary package $package" )
+          if $seen{$package}++;
+        next if exists $DEBIAN_CLIENT_PROFILES{$package};
         add_error( $relative, "unexpected binary package $package" )
           unless $package eq 'i2pd' || $package eq 'i2pd-tui';
+        add_error( $relative, "$package must be built with every profile" )
+          if exists $stanza->{fields}{'Build-Profiles'};
+        for my $field (qw(Pre-Depends Depends Recommends)) {
+            my $value = $stanza->{fields}{$field} // '';
+            add_error( $relative, "$package must not pull in a client or provider" )
+              if $value =~ $client_package
+              || $value =~ $provider_package
+              || $value =~ $gnupg_package
+              || $value =~ $gpg_package;
+        }
     }
     return $stanzas;
 }
@@ -883,6 +972,30 @@ sub validate_debian_payload {
               unless manifest_has_source( $tui_entries, $required );
         }
     }
+    for my $base ( [ 'i2pd', $daemon_entries ], [ 'i2pd-tui', $tui_entries ] ) {
+        my ( $name, $entries ) = @{$base};
+        next unless defined $entries;
+        for my $entry ( @{$entries} ) {
+            add_error( "debian/$name.install",
+                "line $entry->{line}: optional clients need separate packages" )
+              if $entry->{source} =~ m{(?:\A|/)i2pd-(?:mail|irc)(?:[.]1)?\z}x;
+        }
+    }
+    for my $name ( sort keys %DEBIAN_CLIENT_PROFILES ) {
+        my $path = "debian/$name.install";
+        my $text = read_required($path);
+        next unless defined $text;
+        my $entries = parse_install_manifest( $path, $text );
+        ( my $binary = $name ) =~ s/-(?:otr|openpgp)\z//x;
+        my @expected = (
+            "usr/bin/$binary",
+            "usr/share/man/man1/$binary.1",
+            "NOTICE usr/share/doc/$name",
+        );
+        my @actual = map { join ' ', @{ $_->{tokens} } } @{$entries};
+        add_error( $path, 'expected only the client binary, manual and NOTICE' )
+          unless join( "\n", sort @actual ) eq join( "\n", sort @expected );
+    }
     return;
 }
 
@@ -1049,10 +1162,11 @@ sub validate_debian_autopkgtest {
         }
         else {
             my $depends = $smoke_stanza->{fields}{Depends} // '';
-            add_error( 'debian/tests/control', 'smoke Depends must include @' )
-              unless $depends =~ /(?:^|,)\s*\x40\s*(?:,|\z)/x;
+            add_error( 'debian/tests/control',
+                'smoke must not require profile-only packages' )
+              if $depends =~ /(?:\x40|\bi2pd-(?:mail|irc)\b)/x;
             for my $dependency (
-                qw(i2pd-tui perl openssl apparmor-utils desktop-file-utils systemd)
+                qw(i2pd i2pd-tui perl openssl apparmor-utils desktop-file-utils systemd)
               )
             {
                 add_error( 'debian/tests/control',
@@ -1955,6 +2069,8 @@ sub validate_apparmor_rules {
           if $text =~ /^\s*\/\{usr\/,\}bin\/i2pd\s+mr\s*,\s*$/mx;
     }
     elsif ( $relative eq 'contrib/apparmor/usr.bin.i2pd-tui' ) {
+        my $tui_owner_prefix = qr/^\s*owner\s+\@\{HOME\}\/\.openi2pd-tui\./mx;
+        my $tui_owner_suffix = qr/\{conf,keys,tmp\}\s+rw\s*,\s*$/mx;
         for my $required_regex (
             [ qr/^\s*\/etc\/i2pd\/\s+r\s*,\s*$/mx,     '/etc/i2pd/ r' ],
             [ qr/^\s*\/etc\/i2pd\/\*\*\s+r\s*,\s*$/mx, '/etc/i2pd/** r' ],
@@ -1970,6 +2086,11 @@ sub validate_apparmor_rules {
 qr/^\s*owner\s+\@\{HOME\}\/\.i2pd\/i2pd-tui\.sock\s+rw\s*,\s*$/mx,
                 'owner @{HOME}/.i2pd/i2pd-tui.sock rw'
             ],
+            [ qr/^\s*owner\s+\@\{HOME\}\/\s+r\s*,\s*$/mx, 'owner @{HOME}/ r' ],
+            [
+                qr/$tui_owner_prefix $tui_owner_suffix/mx,
+                'owner @{HOME}/.openi2pd-tui.{conf,keys,tmp} rw'
+            ],
             [ qr/^\s*\/dev\/tty\s+rw\s*,\s*$/mx, '/dev/tty rw' ],
           )
         {
@@ -1981,6 +2102,8 @@ qr/^\s*owner\s+\@\{HOME\}\/\.i2pd\/i2pd-tui\.sock\s+rw\s*,\s*$/mx,
             'TUI profile must not grant router state or nameservice access' )
           if $text =~ /^\s*\/var\/lib\/i2pd\/\*\*\s/mx
           || $text =~ /abstractions\/nameservice/x;
+        add_error( $relative, 'TUI profile must restrict home file access' )
+          if $text =~ qr{^\s*(?:owner\s+)?\@\{HOME\}/[^\s]*\*}mx;
     }
     elsif ( $relative eq 'contrib/apparmor/docker-i2pd' ) {
         for my $required_regex (
@@ -3481,7 +3604,9 @@ sub validate_nix {
     if ( defined $package ) {
         for my $token (
             'stdenv.mkDerivation',         'pname = "openi2pd"',
-            'src ? ../..',                 'inherit version src',
+            'src ? lib.cleanSourceWith',   'src = ../..;',
+            'inherit version src',         'builtins.elem (baseNameOf path)',
+            '".git" ".agents" "AGENTS.md"',
             'nativeBuildInputs',           'cmake',
             'ninja',                       'cmakeBuildDir = "build-nix"',
             'cmakeDir = "../build"',       'perl',
@@ -3584,6 +3709,8 @@ sub validate_guix {
             'define* (openi2pd-package',       'define-public openi2pd',
             '(name "openi2pd")',               '(source source)',
             'local-file',                      '#:tests? #f',
+            '#:select?',                       'member (basename path)',
+            '".git" ".agents" "AGENTS.md"',
             'native-inputs',                   'cmake',
             'ninja',                           'perl',
             'inputs',                          'boost',
@@ -3669,20 +3796,22 @@ sub validate_new_packaging_docs {
             'x86_64'
         ],
         'FREEBSD.md' =>
-          [ 'CMake', 'FreeBSD', 'rc.d', 'pledge', 'Blocked', 'not supported' ],
+          [ 'CMake', 'FreeBSD', 'rc.d', 'pledge', 'Blocked', 'not supported',
+            'I2PD_EXPERIMENTAL_UNIX', 'Capsicum', 'SCM_CREDS2' ],
+        'NETBSD.md' =>
+          [ 'CMake', 'NetBSD', 'rc.d', '/usr/pkg', 'I2PD_EXPERIMENTAL_UNIX',
+            'not supported' ],
         'MACOS.md' => [
             'CMake',   'Darwin', 'launchd', 'depends_on :linux',
-            'Blocked', 'not supported'
+            'Blocked', 'not supported', 'I2PD_EXPERIMENTAL_UNIX', 'SOCK_SEQPACKET'
         ],
     );
     for my $name (@NEW_PACKAGING_DOCS) {
         my $relative = "docs/packaging/$name";
         my $text     = read_required($relative);
         next unless defined $text;
-        my $test_status =
-          $name eq 'FREEBSD.md' || $name eq 'MACOS.md' ? 'blocked' : 'pending';
         for my $status ( 'Source review only.',
-            "Build and runtime tests are $test_status" )
+            'Build and runtime tests are pending' )
         {
             require_token( $relative, $text, $status, 'static-only status' );
         }

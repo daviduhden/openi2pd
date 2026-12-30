@@ -28,6 +28,8 @@ function(i2pd_add_windows_manual version output)
     famtool.1
     i2pbase64.1
     i2pd.1
+    i2pd-irc.1
+    i2pd-mail.1
     i2pd-tui.1
     i2pdctl.1
     keygen.1

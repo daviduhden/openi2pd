@@ -97,10 +97,16 @@ firewall configuration.
 ./routerinfo -6 --firewall=pf ~/.i2pd/netDb/r6/routerInfo-blah.dat
 ```
 
-`-6` controls IPv6 selection in all modes. Rules cover NTCP2/TCP and SSU2/UDP;
-private, CGNAT, loopback, link-local, multicast and reserved addresses are
-rejected. See [the complete reference](../docs/tools/routerinfo.md) for
-validation, backend-specific syntax checks and the no-apply policy.
+Replace the example paths with signed RouterInfo files. Use nonempty,
+single-link regular files of at most 4096 bytes each. A hidden or
+unreachable router can appear in the address listing without contributing
+any rules. Use `-6` to include IPv6 in firewall output and `-6 -y` to
+include NTCP2 mesh endpoints. Ordinary rules cover selected public
+NTCP2/TCP and SSU2/UDP endpoints. The tool keeps the example addresses
+available for documentation. It rejects conflicting nftables settings.
+Check the exit status before using saved output. A failed write can leave
+an incomplete file. See [the complete reference](../docs/tools/routerinfo.md)
+for the address policy, rule limits and backend-specific syntax checks.
 
 ### keygen
 

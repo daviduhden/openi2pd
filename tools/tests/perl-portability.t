@@ -83,7 +83,7 @@ find(
             my $name     = basename($path);
             my $relative = repo_relative($path);
             push @perl_modules, $relative
-              if $relative =~ m{ \Ascripts/lib/.*\.pm\z }x;
+              if $relative =~ m{ \A(?:scripts|tests/interop)/lib/.*\.pm\z }x;
             push @python_files, $relative
               if ( $name =~ / \.(?:py|pyw|pyi|pyx|pxd|ipynb)\z /ix
                 || $name =~ / \.py\.in\z /ix
@@ -121,6 +121,7 @@ my @scripts = (
     'build/windows-manual.pl',
     'scripts/validate-agent-knowledge.pl',
     'tests/agent_knowledge_validator/test_validator.t',
+    'tests/agent_knowledge_validator/test_workstreams.t',
     'tests/agent_knowledge_validator/fixtures/execution-marker.pl',
     'tests/i18n-catalog-fixtures.t',
     'tests/android-javadoc-regex.t',
@@ -157,6 +158,8 @@ my @scripts = (
     'tools/tests/fixtures/signal-child.pl',
     'tests/interop/hex-to-binary.pl',
     'tests/interop/sam-stream-send.pl',
+    'tests/interop/clients/sam-stream-exchange.pl',
+    'tests/interop/clients/snark-exchange.pl',
     'tests/interop/sam-version-probe.pl',
     'tests/interop/reports/sam-report.pl',
     'tests/interop/proxy-service-probe.pl',
@@ -171,6 +174,7 @@ my @discovered = map { repo_relative($_) }
     glob( File::Spec->catfile( $root, 'tools', 'tests', 'fixtures', '*.pl' ) ),
     glob( File::Spec->catfile( $root, 'tests',   'interop', '*.pl' ) ),
     glob( File::Spec->catfile( $root, 'tests', 'interop', 'reports', '*.pl' ) ),
+    glob( File::Spec->catfile( $root, 'tests', 'interop', 'clients', '*.pl' ) ),
     glob( File::Spec->catfile( $root, 'android', 'tools',   '*.pl' ) ),
     glob( File::Spec->catfile( $root, 'i18n',    '*.pl' ) )
   );
@@ -232,17 +236,18 @@ SKIP: {
 
 # Modules shipped with the Perl core on OpenBSD/Linux. This also rejects
 # accidental CPAN or runtime downloads. Imports of repository modules
-# are permitted only when their namespace resolves to scripts/lib.
+# are permitted only when their namespace resolves to a maintained module
+# under scripts/lib or the isolated fixture tree in tests/interop/lib.
 my %allowed_module = map { $_ => 1 } qw(
   strict warnings lib constant utf8
   Carp Config Cwd Digest::SHA Encode Errno File::Basename File::Copy File::Find File::Path File::Spec File::Temp
-  Fcntl FindBin Getopt::Long HTTP::Tiny IO::Select IO::Socket::INET IPC::Open3
+  Fcntl FindBin Getopt::Long HTTP::Tiny IO::Select IO::Socket::INET IPC::Open3 Socket
   JSON::PP POSIX Symbol Test::More Time::HiRes
 );
 
 sub module_namespace {
     my ($module) = @_;
-    $module =~ s{ \Ascripts/lib/ }{}x;
+    $module =~ s{ \A(?:scripts|tests/interop)/lib/ }{}x;
     $module =~ s{ \.pm\z }{}x;
     $module =~ s{ / }{::}gx;
     return $module;
@@ -368,7 +373,7 @@ sub check_maintained_script {
 check_maintained_script($_) for @scripts;
 
 my $cmake_i2pdctl     = qr{ "\$\{CMAKE_CURRENT_SOURCE_DIR\}/scripts/i2pdctl" }x;
-my $cmake_module_list = qr/ \$\{I2PD_AGENT_KNOWLEDGE_MODULES\} /x;
+my $cmake_module_list = qr/ \$\{I2PD_PERL_MODULES\} /x;
 my $tools_cmake =
   read_file( File::Spec->catfile( $root, 'tools', 'CMakeLists.txt' ) );
 like(
@@ -431,7 +436,7 @@ is_deeply(
     'the optional Perl::Critic target registers every maintained script'
 );
 my @cmake_modules = cmake_list_entries( $tools_cmake,
-    qr/ set\(I2PD_AGENT_KNOWLEDGE_MODULES(.*?)\)\n /sx );
+    qr/ set\(I2PD_PERL_MODULES(.*?)\)\n /sx );
 is_deeply(
     [ sort @cmake_modules ],
     [ sort @perl_modules ],
@@ -440,12 +445,12 @@ is_deeply(
 like(
     $tools_cmake,
     qr/ list\(APPEND\ I2PD_PERL_SYNTAX_SCRIPTS\ $cmake_module_list\) /x,
-    'validator modules participate in syntax coverage'
+    'maintained modules participate in syntax coverage'
 );
 like(
     $tools_cmake,
     qr/ add_test\(NAME\ perl-critic.*?$cmake_module_list /sx,
-    'validator modules participate in optional style coverage'
+    'maintained modules participate in optional style coverage'
 );
 
 # Build consumers must not regress to Python. Documentation that records the
@@ -464,6 +469,10 @@ my @consumers = (
     '.github/workflows/crypto-tsan.yml',
     '.github/workflows/build-windows.yml',
     '.github/workflows/build-openbsd.yml',
+    '.github/workflows/build-unix-ports.yml',
+    '.github/actions/report-unix-port/action.yml',
+    'contrib/ci/unix-port-test.sh',
+    'contrib/ci/linux-worker-tests.sh',
     '.github/workflows/packaging.yml',
     '.github/workflows/homebrew-formula.yml',
     '.github/workflows/packaging-metadata.yml',
@@ -474,6 +483,7 @@ my @consumers = (
     '.github/workflows/agent-maintenance.yml',
     '.github/workflows/security.yml',
     '.github/workflows/release-preparation.yml',
+    '.github/workflows/reusable-supervisor.yml',
     'debian/rules',
     'debian/control',
     'contrib/rpm/i2pd.spec',
@@ -550,9 +560,9 @@ the maintained script inventory equals the scripts discovered under
 F<tools/scripts/>, F<tools/tests/>, F<tests/interop/>, F<android/tools/>,
 F<i18n/>, F<scripts/>, F<scripts/packaging/>, top-level F<tests/*.t>,
 F<tests/*.pl> and
-F<tests/agent_knowledge_validator/>. Validator
-modules under F<scripts/lib/> are discovered recursively and checked for
-core dependencies and safe source patterns without a program shebang.
+F<tests/agent_knowledge_validator/>. Modules under F<scripts/lib/> and
+F<tests/interop/lib/> are discovered recursively and checked for core
+dependencies and safe source patterns without a program shebang.
 Adding, renaming or removing a script therefore requires updating
 the C<@scripts> list in this file. Both sides are repository-relative paths
 with C</> separators on every platform: C<File::Spec-E<gt>abs2rel> returns the
@@ -565,7 +575,8 @@ each program has a portable Perl shebang; programs and modules enable
 C<strict> and C<warnings> without disabling them again, carry no Python
 shebang, and are executable on POSIX hosts where the layout requires it.
 Imports must name either a core allowlisted module or a maintained
-C<scripts/lib> namespace; this rejects a CPAN or runtime download;
+C<scripts/lib> or C<tests/interop/lib> namespace. This rejects a CPAN or
+runtime download;
 
 =item *
 

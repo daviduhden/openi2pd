@@ -42,7 +42,8 @@ my $STATIC_SPEC            = 'contrib/static/i2pd.spec';
 my $I2PDCTL                = 'tools/scripts/i2pdctl';
 my $DEBIAN_CHANGELOG       = 'debian/changelog';
 my $ANDROID_BUILD_GRADLE   = 'android/app/build.gradle';
-my @MAN_PAGES              = qw(i2pd i2pd-tui i2pdctl openi2pd-tools);
+my @MAN_PAGES              =
+  qw(i2pd i2pd-tui i2pd-mail i2pd-irc i2pdctl openi2pd-tools);
 my @PKGBUILD_ROOTS         = qw(contrib/arch contrib/artix);
 my $PKGREL_PATTERN         = qr/\A[1-9][0-9]*(?:\.[1-9][0-9]*)?\z/x;
 my $DOTTED_VERSION         = qr/[0-9]+\.[0-9]+\.[0-9]+/x;
@@ -87,7 +88,8 @@ Updated by --write:
   contrib/openbsd/port/Makefile
   contrib/arch/**/PKGBUILD and paired .SRCINFO
   contrib/artix/**/PKGBUILD and paired .SRCINFO
-  man/i2pd.1, man/i2pd-tui.1, man/i2pdctl.1, man/openi2pd-tools.1
+  man/i2pd.1, man/i2pd-tui.1, man/i2pd-mail.1, man/i2pd-irc.1,
+  man/i2pdctl.1 and man/openi2pd-tools.1
   tools/scripts/i2pdctl
 
 Checked but never rewritten:
@@ -2653,7 +2655,7 @@ update-packaging-metadata.pl - check or synchronize openi2pd packaging metadata
 The default C<--check> mode reads the tree without modifying it. It parses
 F<libi2pd/version.h> with the same strict product-triple contract as
 F<build/cmake_modules/Version.cmake>, then checks the RPM specs and checksum
-manifest, Homebrew formula, optional tap formula, OpenBSD port tag, four
+manifest, Homebrew formula, optional tap formula, OpenBSD port tag, six
 canonical manual pages, F<i2pdctl> version, Arch and Artix PKGBUILD files with
 their paired F<.SRCINFO> metadata, static RPM template, Debian changelog first
 entry and Android version fields when F<android/app/build.gradle> exists.

@@ -14,6 +14,7 @@
 # bumped-revision upgrade; MODE=repro-build only emits package artifacts for
 # reproducibility comparison. It never starts the router service, loads
 # AppArmor into the kernel, or publishes packages.
+# DEB_BUILD_PROFILES selects optional clients for a disposable build.
 
 set -euo pipefail
 
@@ -60,6 +61,59 @@ case "$run_autopkgtest" in
   0 | 1) ;;
   *) fail "RUN_AUTOPKGTEST must be 0 or 1" ;;
 esac
+
+# Check the requested split independently of debhelper. A missing
+# Build-Profiles field must fail even when the archives agree with
+# dh_listpackages. APT takes a comma list and dpkg exports spaces.
+declare -a lifecycle_packages=(i2pd i2pd-tui) local_debs=() profile_args=()
+mail=0
+openpgp=0
+select_profiles() {
+  local profile irc=0 otr=0 expected
+  local -a profiles=()
+  local requested="${DEB_BUILD_PROFILES:-}"
+  [[ "$requested" != *$'\n'* ]] || fail "invalid multiline profile selection"
+  read -r -a profiles <<<"$requested"
+  for profile in "${profiles[@]}"; do
+    case "$profile" in
+      pkg.i2pd.mail) mail=1 ;;
+      pkg.i2pd.openpgp) openpgp=1 ;;
+      pkg.i2pd.irc) irc=1 ;;
+      pkg.i2pd.otr) otr=1 ;;
+      *) fail "unknown Debian validation profile" ;;
+    esac
+  done
+  if [ "$openpgp" = 1 ]; then
+    [ "$mail" = 1 ] || fail "pkg.i2pd.openpgp requires pkg.i2pd.mail"
+    lifecycle_packages+=(i2pd-mail-openpgp)
+  elif [ "$mail" = 1 ]; then
+    lifecycle_packages+=(i2pd-mail)
+  fi
+  if [ "$otr" = 1 ]; then
+    [ "$irc" = 1 ] || fail "pkg.i2pd.otr requires pkg.i2pd.irc"
+    lifecycle_packages+=(i2pd-irc-otr)
+  elif [ "$irc" = 1 ]; then
+    lifecycle_packages+=(i2pd-irc)
+  fi
+  # A dropped or misrouted workflow variable must not turn a named
+  # profile job into another successful default build.
+  case "$distro_id" in
+    debian-stable | debian-testing) expected="i2pd i2pd-tui" ;;
+    debian-stable-clients) expected="i2pd i2pd-tui i2pd-mail i2pd-irc" ;;
+    debian-stable-otr) expected="i2pd i2pd-tui i2pd-mail i2pd-irc-otr" ;;
+    debian-stable-openpgp | debian-testing-openpgp)
+      expected="i2pd i2pd-tui i2pd-mail-openpgp" ;;
+    *) expected="${lifecycle_packages[*]}" ;;
+  esac
+  [ "${lifecycle_packages[*]}" = "$expected" ] ||
+    fail "client profiles do not match the requested matrix job"
+  export DEB_BUILD_PROFILES="${profiles[*]}"
+  if ((${#profiles[@]} > 0)); then
+    local IFS=,
+    profile_args=(-P"${profiles[*]}")
+  fi
+}
+select_profiles
 
 [ -n "${SOURCE_ARCHIVE:-}" ] || fail "SOURCE_ARCHIVE is required"
 [ -n "${SOURCE_SHA256_FILE:-}" ] || fail "SOURCE_SHA256_FILE is required"
@@ -126,12 +180,16 @@ if [ "$mode" = repro-build ]; then
 else
   work_dir="$(mktemp -d "${TMPDIR:-/tmp}/openi2pd-deb.XXXXXX")"
 fi
+fixture_dir=
 cleanup() {
   local rc=$?
   trap - EXIT
   if [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ] &&
     [ -d "$output_dir" ]; then
     chown -R "$HOST_UID:$HOST_GID" "$output_dir" 2>/dev/null || true
+  fi
+  if [ -n "$fixture_dir" ]; then
+    rm -rf -- "$fixture_dir"
   fi
   rm -rf -- "$work_dir"
   exit "$rc"
@@ -175,7 +233,7 @@ fi
 apt-get -o Acquire::Retries=3 update -qq
 apt-get install -y --no-install-recommends \
   build-essential ca-certificates dpkg-dev debhelper \
-  fakeroot lintian apparmor apparmor-utils desktop-file-utils \
+  fakeroot apparmor apparmor-utils desktop-file-utils \
   openssl perl shellcheck
 
 if [ "$run_autopkgtest" = 1 ] && ! command -v autopkgtest >/dev/null 2>&1; then
@@ -198,7 +256,7 @@ if ! command -v systemd-analyze >/dev/null 2>&1; then
 fi
 
 {
-  for tool in dpkg-buildpackage debuild sbuild pbuilder lintian autopkgtest \
+  for tool in dpkg-buildpackage debuild sbuild pbuilder autopkgtest \
     piuparts; do
     if command -v "$tool" >/dev/null 2>&1; then
       printf '%s=%s\n' "$tool" "$("$tool" --version 2>&1 | head -n 1 || true)"
@@ -259,7 +317,8 @@ install_build_deps() {
   if ! (
     cd "$tree" || exit 1
     # Resolve the local control file without pulling in the devscripts suite.
-    apt-get -y --no-install-recommends build-dep ./ && dpkg-checkbuilddeps
+    apt-get -y --no-install-recommends "${profile_args[@]}" build-dep ./ &&
+      dpkg-checkbuilddeps "${profile_args[@]}"
   ) >"$output_dir/build-deps.log" 2>&1; then
     cat "$output_dir/build-deps.log" >&2
     fail "cannot install Debian build dependencies"
@@ -269,8 +328,8 @@ install_build_deps() {
 build_source_and_binary() {
   local tree=$1 log=$2
   if ! (
-    cd "$tree"
-    dpkg-buildpackage -us -uc -sa
+    cd "$tree" || exit 1
+    dpkg-buildpackage -us -uc -sa "${profile_args[@]}"
   ) 2>&1 | tee "$log"; then
     fail "dpkg-buildpackage failed; see $(basename "$log")"
   fi
@@ -300,6 +359,7 @@ write_metadata() {
     printf 'distro_id=%s\n' "$distro_id"
     printf 'image=%s\n' "$derivative_image"
     printf 'mode=%s\n' "$mode"
+    printf 'build_profiles=%s\n' "$DEB_BUILD_PROFILES"
     printf 'source_name=%s\n' "$TREE_SOURCE"
     printf 'source_version=%s\n' "$TREE_VERSION"
     printf 'debian_version=%s\n' \
@@ -337,6 +397,28 @@ write_metadata() {
   } >"$output_dir/package-files.txt"
 }
 
+# Lintian can depend on the same Perl TLS ABI as devscripts. Resolve it
+# only after preserving the package metadata and binaries. A broken suite
+# must still fail validation, even if the build itself succeeded.
+install_lintian() {
+  local status=0
+  apt-get install -y --no-install-recommends --no-remove lintian 2>&1 |
+    awk '!/:\/\// && !/@/ && /Depends:|Conflicts:|Breaks:|^E: |is selected for install|no choices/' \
+      >"$output_dir/apt-lintian.log" || status=$?
+  if [ "$status" -ne 0 ] || ! command -v lintian >/dev/null 2>&1; then
+    printf 'lintian=unavailable\n' >>"$output_dir/tools.txt"
+    # Keep package names and ABI metadata in the summary, without
+    # printing repository URLs or the full resolver transcript.
+    apt-cache show lintian libwww-mechanize-perl libwww-perl \
+      liblwp-protocol-https-perl libio-socket-ssl-perl libnet-ssleay-perl \
+      perl-openssl-defaults 2>/dev/null |
+      grep -E '^(Package|Version|Depends|Provides):' \
+        >"$output_dir/lintian-dependencies.txt" || true
+    fail "required Lintian unavailable after build (apt status $status); see apt-lintian.log and lintian-dependencies.txt"
+  fi
+  printf 'lintian=%s\n' "$(lintian --version)" >>"$output_dir/tools.txt"
+}
+
 run_lintian() {
   local parent=$1 log=$2 build_log=$3
   local changes
@@ -351,14 +433,104 @@ run_lintian() {
   fi
 }
 
-install_packages() {
+# Check every base or upgrade build against the same selection.
+select_packages() {
   local parent=$1
+  local selected expected deb package actual
+  local -a packages=()
+  expected="$(printf '%s\n' "${lifecycle_packages[@]}" | LC_ALL=C sort)"
+  selected="$(cd "$TREE" && dh_listpackages | LC_ALL=C sort)"
+  [ "$selected" = "$expected" ] ||
+    fail "dh_listpackages differs from the requested client profiles"
   mapfile -d '' -t local_debs < <(
     find "$parent" -maxdepth 1 -type f -name '*.deb' \
       ! -name '*dbgsym*' -print0 | LC_ALL=C sort -z
   )
   ((${#local_debs[@]} > 0)) || fail "no installable .deb files found"
+  for deb in "${local_debs[@]}"; do
+    package="$(dpkg-deb --field "$deb" Package)"
+    packages+=("$package")
+  done
+  actual="$(printf '%s\n' "${packages[@]}" | LC_ALL=C sort)"
+  [ "$actual" = "$selected" ] ||
+    fail "binary package set differs from dh_listpackages"
+}
+
+install_packages() {
+  select_packages "$1"
   apt-get install -y --no-install-recommends "${local_debs[@]}"
+}
+
+# Only the manual container job builds these cases, after the packages
+# are complete. Keep the executable copies root-owned, start each one
+# without privileges and retain only package versions and exit codes.
+check_mail() {
+  local tree=$1 build="$1/build-debian" report="$output_dir/mail.txt"
+  local name status runtime rejected version fixture_uid fixture_gid
+  local -a cases=(test-mail-pgp-mime test-mail-workspace)
+  local -a drop=(setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs)
+  if [ "$openpgp" = 1 ]; then
+    report="$output_dir/openpgp.txt"
+    cases+=(test-mail-pgp-worker test-mail-openpgp)
+    status=0
+    rejected=$(cd "$tree" && DEB_BUILD_PROFILES=pkg.i2pd.openpgp \
+      sh debian/build-driver.sh configure 2>&1) || status=$?
+    [ "$status" -ne 0 ] || fail "OpenPGP without mail was accepted"
+    [[ "$status" = 2 && "$rejected" == *"pkg.i2pd.openpgp requires pkg.i2pd.mail"* ]] ||
+      fail "OpenPGP without mail failed for the wrong reason"
+    version=$(dpkg-query -W -f='${Version}' libgpgme-dev)
+    case "$version" in
+      1.*) runtime=libgpgme11t64 ;;
+      2.*) runtime=libgpgme45 ;;
+      *) fail "unexpected GPGME development package" ;;
+    esac
+    case "$distro_id:$runtime" in
+      debian-stable-openpgp:libgpgme45 | debian-testing-openpgp:libgpgme11t64)
+        fail "GPGME ABI does not match the requested matrix job" ;;
+    esac
+    dpkg-query -W -f='${binary:Package} ${Version} ${Architecture}\n' \
+      libgpgme-dev "$runtime" gpg gpg-agent gpgconf >"$report"
+  else
+    printf 'OpenPGP=OFF\n' >"$report"
+  fi
+  cmake -S "$tree/build" -B "$build" -DBUILD_TESTING=ON
+  cmake --build "$build" --parallel 2 --target "${cases[@]}"
+  # The workspace fixture accepts or rejects the keyring option according
+  # to its own compile definitions. Check that it tested the right branch.
+  ninja -C "$build" -t commands test-mail-workspace |
+    awk -v enabled="$openpgp" '/ -c .*test-mail-workspace[.]cpp$/ {
+           found=1
+           provider=($0 ~ /-DI2PD_HAVE_OPENPGP=1 /)
+         }
+         END { exit (!found || provider != enabled) }' ||
+    fail "mail workspace fixture does not match the requested profile"
+  if [ "$openpgp" = 1 ]; then
+    # Older providers exercise refusal. Both Debian jobs must exercise
+    # actual public import, including a repeated, unchanged certificate.
+    ninja -C "$build" -t commands test-mail-openpgp |
+      awk '/-DI2PD_HAVE_GPGME_IMPORT=1 / && / -c .*test-mail-openpgp[.]cpp$/ { found=1 }
+           END { exit !found }' || fail "public import fixture was compiled out"
+  fi
+  fixture_dir=$(mktemp -d /tmp/openi2pd-mail-tests.XXXXXXXX)
+  chgrp nogroup "$fixture_dir"
+  chmod 0750 "$fixture_dir"
+  install -d -m 0700 -o nobody -g nogroup "$fixture_dir/home"
+  fixture_uid=$("${drop[@]}" id -u)
+  fixture_gid=$("${drop[@]}" id -g)
+  [ "$fixture_uid" -gt 0 ] || fail "mail fixtures require a non-root user"
+  [ "$fixture_gid" -gt 0 ] || fail "mail fixtures require a non-root group"
+  for name in "${cases[@]}"; do
+    install -m 0550 -g nogroup "$build/tests/$name" "$fixture_dir/$name"
+    status=0
+    (
+      cd "$fixture_dir" || exit 1
+      ulimit -c 0 || exit 1
+      timeout --kill-after=5s 150s "${drop[@]}" env -i PATH=/usr/bin:/bin LC_ALL=C \
+        HOME="$fixture_dir/home" "$fixture_dir/$name" </dev/null >/dev/null 2>&1
+    ) || status=$?
+    printf '%s exit=%d\n' "$name" "$status" >>"$report"
+    [ "$status" -eq 0 ] || fail "$name failed or skipped (status $status)"
+  done
 }
 
 validate_installed() {
@@ -402,13 +574,17 @@ validate_installed() {
       >"$output_dir/systemd-analyze.log" 2>&1 ||
       fail "systemd-analyze rejected $unit"
   fi
+  local package version installed
+  version="$(dpkg-parsechangelog -l "$tree/debian/changelog" -S Version)"
   {
-    printf '== installed i2pd ==\n'
-    dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' i2pd
-    dpkg-query -L i2pd
-    printf '== installed i2pd-tui ==\n'
-    dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' i2pd-tui
-    dpkg-query -L i2pd-tui
+    for package in "${lifecycle_packages[@]}"; do
+      printf '== installed %s ==\n' "$package"
+      installed=$(dpkg-query -W -f='${db:Status-Status} ${Version}' "$package")
+      [ "$installed" = "installed $version" ] ||
+        fail "$package is missing or does not match $version"
+      dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' "$package"
+      dpkg-query -L "$package"
+    done
   } >"$output_dir/$log"
   if [ "$run_smoke_now" = 1 ]; then
     if ! sh "$tree/debian/tests/smoke" \
@@ -431,11 +607,25 @@ validate_installed() {
 }
 
 mark_admin_state() {
+  local fixture
   printf '\n# openi2pd ci conffile marker\n' >>/etc/i2pd/i2pd.conf
   install -d -o i2pd -g i2pd -m 0700 /var/lib/i2pd/netDb
   install -o i2pd -g i2pd -m 0600 /dev/null \
     /var/lib/i2pd/netDb/.ci-preserve
   chmod 0750 /var/log/i2pd
+  # With starts denied, no log should exist. Link a private fixture
+  # from a root-owned parent without replacing any destination.
+  fixture=$(mktemp /var/log/.i2pd-admin.XXXXXXXX)
+  printf 'synthetic administrator log\n' >"$fixture"
+  ln -T -- "$fixture" /var/log/i2pd/i2pd.log ||
+    fail "an inactive installation unexpectedly created a log file"
+  rm -- "$fixture"
+  admin_log=$(stat -c '%d:%i:%u:%g:%a:%h:%s' /var/log/i2pd/i2pd.log)
+}
+
+check_admin_log() {
+  [ "$(stat -c '%d:%i:%u:%g:%a:%h:%s' /var/log/i2pd/i2pd.log)" = "$admin_log" ] ||
+    fail "package operation replaced or changed the administrator log"
 }
 
 check_admin_state() {
@@ -447,17 +637,41 @@ check_admin_state() {
     "i2pd:i2pd 600" ] || fail "state file ownership or mode changed"
   [ "$(stat -c '%a' /var/log/i2pd)" = "750" ] ||
     fail "package operation reset the administrator log directory mode"
+  check_admin_log
 }
 
 remove_and_verify() {
-  apt-get remove -y i2pd i2pd-tui
+  local package state binary status
+  local -a remaining=()
+  apt-get remove -y "${lifecycle_packages[@]}"
+  # With no conffiles or postrm, dpkg removes the package record
+  # entirely. Such a local-only package may be unknown to APT now.
+  for package in "${lifecycle_packages[@]}"; do
+    status=0
+    state="$(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null)" || status=$?
+    [ "$status" -le 1 ] || fail "cannot read dpkg state after removal"
+    case "$state" in
+      config-files) remaining+=("$package") ;;
+      not-installed | '') ;;
+      *) fail "unexpected package state after removing $package" ;;
+    esac
+  done
+  for binary in i2pd-mail i2pd-irc; do
+    [ ! -e "/usr/bin/$binary" ] || fail "remove retained $binary"
+    if [ -e "/usr/share/man/man1/$binary.1" ] ||
+      [ -e "/usr/share/man/man1/$binary.1.gz" ]; then
+      fail "remove retained the $binary manual"
+    fi
+  done
   [ -f /etc/i2pd/i2pd.conf ] ||
     fail "remove deleted /etc/i2pd/i2pd.conf"
   [ -f /var/lib/i2pd/netDb/.ci-preserve ] ||
     fail "remove deleted persistent state under /var/lib/i2pd"
+  check_admin_log
   printf '# administrator file survives purge\n' \
     >/etc/i2pd/admin-kept.conf
-  apt-get purge -y i2pd i2pd-tui
+  ((${#remaining[@]} > 0)) || fail "missing conffile records after remove"
+  apt-get purge -y "${remaining[@]}"
   [ ! -e /etc/i2pd/i2pd.conf ] ||
     fail "purge retained package-owned /etc/i2pd/i2pd.conf"
   [ -f /etc/i2pd/admin-kept.conf ] ||
@@ -477,17 +691,17 @@ if [ "$mode" = full ]; then
   prepare_tree base "$work_dir/src"
   install_build_deps "$TREE"
   build_source_and_binary "$TREE" "$output_dir/build.log"
-  run_lintian "$work_dir/src" "$output_dir/lintian.log" "$output_dir/build.log"
   write_metadata "$work_dir/src" "$TREE"
   collect_artifacts "$work_dir/src" "$output_dir/base"
+  install_lintian
+  run_lintian "$work_dir/src" "$output_dir/lintian.log" "$output_dir/build.log"
   install_packages "$work_dir/src"
   validate_installed "$TREE" "installed-files.txt" 1
+  if [ "$mail" = 1 ]; then
+    check_mail "$TREE"
+  fi
   mark_admin_state
-  mapfile -d '' -t reinstall_debs < <(
-    find "$work_dir/src" -maxdepth 1 -type f -name '*.deb' \
-      ! -name '*dbgsym*' -print0 | LC_ALL=C sort -z
-  )
-  dpkg --force-confold -i "${reinstall_debs[@]}"
+  dpkg --force-confold -i "${local_debs[@]}"
   check_admin_state
   chmod 0700 /var/log/i2pd
   validate_installed "$TREE" "reinstalled-files.txt" 0 1
@@ -502,9 +716,10 @@ elif [ "$mode" = upgrade-lifecycle ]; then
   prepare_tree base "$work_dir/src-base"
   install_build_deps "$TREE"
   build_source_and_binary "$TREE" "$output_dir/build.log"
-  run_lintian "$work_dir/src-base" "$output_dir/lintian.log" "$output_dir/build.log"
   write_metadata "$work_dir/src-base" "$TREE"
   collect_artifacts "$work_dir/src-base" "$output_dir/base"
+  install_lintian
+  run_lintian "$work_dir/src-base" "$output_dir/lintian.log" "$output_dir/build.log"
   install_packages "$work_dir/src-base"
   validate_installed "$TREE" "base-installed-files.txt" 1
   mark_admin_state
@@ -543,14 +758,11 @@ elif [ "$mode" = upgrade-lifecycle ]; then
       fail "Debian test NEWS does not match the bumped version"
   fi
   build_source_and_binary "$TREE" "$output_dir/upgrade-build.log"
+  collect_artifacts "$work_dir/src-upgrade" "$output_dir/upgrade"
   run_lintian "$work_dir/src-upgrade" "$output_dir/upgrade-lintian.log" \
     "$output_dir/upgrade-build.log"
-  collect_artifacts "$work_dir/src-upgrade" "$output_dir/upgrade"
-  mapfile -d '' -t upgrade_debs < <(
-    find "$work_dir/src-upgrade" -maxdepth 1 -type f -name '*.deb' \
-      ! -name '*dbgsym*' -print0 | LC_ALL=C sort -z
-  )
-  dpkg --force-confold -i "${upgrade_debs[@]}"
+  select_packages "$work_dir/src-upgrade"
+  dpkg --force-confold -i "${local_debs[@]}"
   installed_version="$(dpkg-query -W -f='${Version}' i2pd)"
   [ "$installed_version" = "$new_version" ] ||
     fail "upgrade installed version $installed_version, expected $new_version"
