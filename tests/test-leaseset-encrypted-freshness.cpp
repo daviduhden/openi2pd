@@ -1263,8 +1263,9 @@ void TestRefreshPreservesBlindingAuthority ()
 	// A rejected I2CP frame can still include private material beyond
 	// the signature. The parser must discard its entire scratch copy.
 	auto rejected = outer;
-	rejected.back () ^= 1;
 	rejected.resize (rejected.size () + 37, 0x7d);
+	assert (rejected.size () > 37);
+	rejected.at (rejected.size () - 38) ^= 1;
 	LeaseSet2 invalid (rejected.front (), rejected.data () + 1, rejected.size () - 1);
 	assert (!invalid.IsValid () && invalid.GetBuffer () && invalid.GetBufferLen ());
 	assert (std::all_of (invalid.GetBuffer (), invalid.GetBuffer () + invalid.GetBufferLen (),

@@ -193,9 +193,6 @@ sub test_proxy_contracts {
         is( $out, '', 'no proxy observations on usage error' );
     }
 
-    my $proxy_probe =
-      File::Spec->catfile( $root, 'tests', 'interop', 'proxy-service-probe.pl' );
-    require $proxy_probe;
     my $java_refusal = "\x05\x02\x00\x03\x07" . "0.0.0.0\0\0"
       . "\x05\x04\x00\x03\x07" . "0.0.0.0\0\0";
     for my $target (
@@ -230,6 +227,9 @@ sub proxy_tail {
     return $reader;
 }
 
+my $proxy_probe =
+  File::Spec->catfile( $root, 'tests', 'interop', 'proxy-service-probe.pl' );
+require $proxy_probe;
 my $stream = File::Spec->catfile( 'clients', 'sam-stream-exchange.pl' );
 my $stream_probe = File::Spec->catfile( $root, 'tests', 'interop', $stream );
 require $stream_probe;

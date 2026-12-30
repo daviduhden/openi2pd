@@ -161,7 +161,7 @@ sub emit_summary {
     return;
 }
 
-my ( $public, $report, $names, $expected ) = parse_arguments();
+my ( $public, $report, $names, $expected ) = parse_arguments(@ARGV);
 my ( $errors, $unsuccessful ) =
   collect_verdicts( $public, $report, $names, $expected );
 if (@{$errors}) {
