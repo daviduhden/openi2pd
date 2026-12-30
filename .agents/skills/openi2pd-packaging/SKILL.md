@@ -16,6 +16,11 @@ and license details.
 Debian derivative jobs resolve the local control file through apt-get
 build-dep and dpkg-checkbuilddeps. Distinguish an unavailable distribution
 ABI from compiler failures. Retain Lintian and required installation checks.
+For Unix clients, match build profiles to package ownership and optional
+dependencies. Follow `pkg.i2pd.openpgp` from `debian/control` through
+`debian/build-driver.sh` before configure and after `dh_shlibdeps`.
+Inspect the matching native library and development package, engine
+floor and unprivileged report. See the [package matrix](references/package-matrix.md).
 
 ## Activate when
 
@@ -66,10 +71,15 @@ migration exists.
   edits through uninstall (`uninsneveruninstall`), stages runtime licences
   under `runtime-licenses/PACKAGES` with verified checksums, excludes
   `i2pdctl` from helper/installer payload, and performs no runtime download.
-- `docs/packaging/WINDOWS.md`, `FREEBSD.md` and `MACOS.md`; FreeBSD and
-  macOS remain blocked by the CMake platform gate and missing rc.d/launchd,
-  account/path and sandbox designs. Do not add a recipe or support claim
-  without a reviewed port and manual evidence. The Windows, Gentoo, Nix and
+- `docs/packaging/WINDOWS.md`, `FREEBSD.md`, `NETBSD.md` and `MACOS.md`. FreeBSD,
+  NetBSD and Darwin have an opt-in development path. Review `UnixPort.cmake`,
+  native account and path constraints and role admission before adapting
+  service files. Inspect `contrib/rc.d/i2pd-service` with both BSD
+  scripts, the launchd plist and `tests/check-unix-services.cmake`. Keep
+  service control under the dedicated UID. Check replacement, ambiguous
+  arguments, refused role settings, timeouts and PID reuse. Never install
+  these templates automatically. Keep release support separate from source selection and
+  update inventory fixtures with evidence changes. The Windows, Gentoo, Nix and
   Guix pages document sensitive runtime state (`i2pcontrol.passwd`,
   `sybil-analysis/` blocklist/reports and Windows `%APPDATA%\i2pd`) for
   private backup/restore guidance.
@@ -323,7 +333,7 @@ of manager startup and of the existing start-limit settings.
   and `windows-runtime.sh` stages licences plus checksums without downloads.
 - Host packaging validation remains pending for Gentoo (`emerge`/`pkgcheck`),
   Nix (`nix-build`/`nixos-rebuild`), Guix (`guix build`/`guix system`),
-  Windows installer upgrade/uninstall and FreeBSD/macOS portability. Mark
+  Windows installer upgrade/uninstall and FreeBSD/NetBSD/macOS portability. Mark
   those lanes pending or blocked; do not infer validation from the
   historical 4.1.0 matrix or from static checker success.
 - Package Makefiles delegate procedural work without changing framework
@@ -459,8 +469,10 @@ of manager startup and of the existing start-limit settings.
 - Modern Fedora specs use `%global _vpath_srcdir build` and plain `%cmake`
   (Fedora already supplies `-S`/`-B`), `%cmake_build`, `%cmake_install`,
   `%ctest`, `%autosetup`, `%license` and `%config(noreplace)`. Do not pass
-  `-S build -B %{_vpath_builddir}` or `WITH_HARDENING=ON` to `%cmake`; the
-  former duplicates flags and the latter redefines `_FORTIFY_SOURCE`.
+  `-S build -B %{_vpath_builddir}` to `%cmake`. Keep Fedora's hardening
+  policy in its distribution flags. The opt-in header on main preserves
+  stronger `_FORTIFY_SOURCE` settings. Check the actual release sources
+  before using that option in a package.
   Source verification runs `sha256sum -c` from `%{_sourcedir}` before
   `%autosetup`; the tracked `source.sha256` pins the published release
   asset, while pre-release CI supplies a temporary manifest for a
@@ -497,8 +509,8 @@ of manager startup and of the existing start-limit settings.
   `TimeoutStopSec=660`, `NoNewPrivileges=yes`, empty
   `CapabilityBoundingSet=`, the `OPENI2PD_RESTART`/status-75 contract and
   the frozen `SyslogIdentifier=open-i2pd`.
-- Homebrew formula is Linux-only (`depends_on :linux`); macOS is rejected by
-  upstream CMake and has no bottles until a validated port exists. Formula
+- The Homebrew formula is Linux-only (`depends_on :linux`). The opt-in
+  Darwin CMake path has no published macOS bottles. Formula
   updates use `tools/scripts/update-packaging-metadata.pl` and the tap copy;
   keep `post_install_steps` non-recursive for existing `var` data, preserve
   config when absent, keep persistent paths outside the Cellar and never

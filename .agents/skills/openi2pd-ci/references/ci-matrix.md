@@ -16,7 +16,7 @@ Use with `SKILL.md`. All jobs are manual; no result here validates a revision.
 | `build-linux-openssl4.yml` | Linux Clang/GCC | latest Homebrew `openssl@4` bottle, full graph/CTest + labels; branch/version verified before build |
 | `build-linux.yml` | system-openssl-floor (opt-in), no-torrents, install-components, interop, mixed-interop (opt-in), tunnel-proxy-interop (opt-in) | distribution floor + unprivileged worker cases; reduced `WITH_TORRENTS=OFF` build/CTest; component staging/consumer; pinned Java reference/vectors; isolated loopback Java/native I2CP and I2PTunnel/proxy matrices |
 | `build-android.yml` | android, android-ui (opt-in), android-sign (opt-in) | Java 25/JNI/APK, unit/Lint, Javadoc; API 29 emulator UI/accessibility; isolated signing |
-| `validation.yml` | source-docs, skills-static, perl-quality (opt-in), sanitizers, fuzz-smoke | Doxygen; compile-free skills/workflow/service/packaging/legal/upstream checks; optional Perl::Critic; ASan+UBSan, UBSan-only and TSan; fifteen libFuzzer targets + bounded smoke |
+| `validation.yml` | source-docs, skills-static, perl-quality (opt-in), sanitizers, fuzz-smoke | Doxygen, compile-free skills/workflow/service/packaging/legal/upstream checks, optional Perl::Critic, ASan, UBSan, combined ASan/UBSan, standalone LSan, TSan and fifteen bounded fuzz targets |
 | `crypto-tsan.yml` | crypto-tsan | shared tsan-openssl composite builds pinned crypto/providers with Clang TSan; focused registry test, linked paths and images retained; full sanitizer TSan row reuses the composite |
 | `build-openbsd.yml` | OpenBSD | LibreSSL build, full CTest, platform tests |
 | `build-windows.yml` | windows-manual, build (MSYS2/Clang64), build-msvc | compiled CHM; full Windows graph/CTest; TUI/API/install |

@@ -13,6 +13,41 @@ and license details.
 
 # openi2pd cryptography
 
+For desktop [PGP/MIME](../../../docs/architecture/mail.md#optional-openpgp-provider)
+separate agent authority, local mailbox identity, certificate validity,
+public fingerprint selection, key trust and the unsigned outer headers.
+Follow `mail/OpenPgp.h` through `OpenPgpWorker.cpp` to `GpgmeProvider.cpp`.
+Inspect the runtime engine as well as GPGME before relying on offline
+lookup or public-only import. Never use a raw engine diagnostic in the
+terminal or artifact. Keep `--openpgp` optional, GPGME out of router
+targets and synthetic homes out of artifacts. Confirm the full recipient
+plan including blind copies before SMTP, reject plaintext fallback and
+preserve the no-private-export contract.
+
+Compare the GPGME development package, runtime SONAME, patch provenance
+and GnuPG version independently. Use the vendor backport opt-in only
+with matching distribution evidence. An upstream `pkg-config` version
+alone cannot prove patch status. Check the [Debian profiles](../../../docs/packaging/DEBIAN.md#optional-build-profiles)
+and both provider reports after changing either dependency.
+
+The optional desktop OTR provider in `irc/Otr.cpp` needs a supported
+distribution build of libotr 4.1.1 or later in the 4.x series and
+libgcrypt. Keep its process-wide setup and allocator hooks outside the
+router, Android and the TUI controller. Serialize all sessions on the
+provider owner thread. Separate the profile by account, exact I2P target
+and port. Require explicit creation and independent comparison of public
+fingerprints. Never infer trust from a nickname. Check forced encryption
+after a failed send, key change, disconnect and fragmented input.
+An interrupted fragment chain must be discarded. Bind trust and session
+actions to the selected query, account, network and current fingerprint.
+Keep the explicit F8 review and freeze private operations while a nick
+change is outstanding. Repeat leak checks with the actual distribution
+provider. Use only its public cleanup API, even when source review
+suggests a provider-side allocation needs investigation.
+Review [provider constraints](../../../docs/architecture/otr.md) and
+`tests/test-irc-otr.cpp` against the distro's public headers. A provider
+round trip gives no evidence about other IRC clients.
+
 When adapting garlic envelopes, select the wrapper from the recipient's
 published key type. Clear temporary key and envelope material on every
 return and exception. Keep one-time wrapping distinct from reply-key
@@ -87,6 +122,11 @@ executing project code, or inspect a real private key.
   invent a bespoke construction or hand-rolled constant-time code.
 - Fail closed for unsupported algorithms, malformed keys, failed verification,
   missing PQ support and missing trust roots. No “best effort” acceptance.
+- For Streaming, verify an explicitly signed packet before acting on
+  its ACK, FROM, transient verifier, MTU or delay. Preserve the original
+  signature bytes on all exits. Keep authenticated unsigned ratchet
+  delivery separate. Compare the initial SYN, retransmission and ordinary
+  packets in `test-streaming-destination-packets`.
 - Validate exact key, signature, nonce and tag lengths before use.
 - Preserve domain separation, transcript binding, replay windows and nonce
   ownership. Never reuse a key/nonce or advance a ratchet before validation.
@@ -98,6 +138,27 @@ executing project code, or inspect a real private key.
 - Document a deliberate incompatibility; do not silently normalize it.
 
 ## Known issues and decisions
+
+For CRY-4501, check static NTCP2 and SSU2 agreement against the exact
+verified pair used for the public key. Each shared-key operation needs
+its own context. Keep the same HKDF input range (up to `INT_MAX`) on
+legacy and fetched paths. Inspect RAII cleanup on failure, including a
+single valid output in the 256-byte pair generators. Follow fixed-key
+retry ownership through `RouterContext.cpp`. A staged replacement must
+belong to the same file and retain its verified pair. Check lost replies,
+competing requests, pending-byte erasure and reload in the two router
+context fixtures. No provider failure authorizes a weaker algorithm.
+
+Trace destination keys from `ClassifyPrivateInput` through
+`LoadPersisted`, `CreateDecryptor` and the signed local LeaseSet.
+Check the full pair with the selected provider. Only a proven absent
+leaf allows creation. For `GenerateCryptoKeyPairInto` exercise short
+spans, rejected types and canary bytes beyond each output. Preserve
+the padded legacy type 4 layout without widening a compact destination.
+Pin the entire key generation through LeaseSet creation. A renewed
+offline signer can have the same public identity as its predecessor.
+For ephemeral idle replacement check every section before registry
+publication and keep offline grants out of that path.
 
 Compare both reseed manifests before publishing parsed anchors or
 revocations. Parse the same bytes that were digested. Two matching
@@ -528,8 +589,13 @@ cannot establish successful export of its private scalar.
   seconds a fully validated older pending tagset may be replaced with
   validate-before-mutate publication. Require at least 128 consumed tags on
   the current inbound ES tagset, publish the pending pointer before
-  generating its tags, and send the reverse key until the first
-  authenticated tag of the new set promotes that exact set. Clear the
+  generating its tags. Stop reverse announcements at the first
+  authenticated tag or after the initial wrap and 128 retries, whichever
+  comes first. Java 2.14.1 `getReverseSendKey` compares before increment.
+  Keep the pending set for late authenticated promotion. Charge only
+  after a completed wrap. Retire a failed packet’s exact delivery token
+  even on exceptions. Check uniqueness across NS, NSR and established
+  sessions under the same lock, and check expiry at ACK time. Clear the
   pending receive timestamp on promotion, reset and termination. Shorten
   the superseded tagset to 30 seconds with monotonic expiry that never
   extends; keep out-of-order old tags decryptable until then. Promote the
@@ -556,9 +622,10 @@ cannot establish successful export of its private scalar.
   only with the public intro key may not change version unless the signed
   RouterInfo advertises that exact maximum; NTCP2 never randomly downgrades a
   PQ peer.
-- The provider `HKDFContext` is stateful and not reentrant. Tag generation uses
-  a per-thread instance (`GetThreadLocalHKDFContext()`); never serialise one
-  context across the router, client and transport threads.
+- Keep `HKDFContext` noncopyable. Tag generation uses a per-thread
+  instance (`GetThreadLocalHKDFContext()`). Probe both initialization
+  modes in sequence on the same helper. Run the restricted OpenSSL
+  provider case in a fresh process before the once-only cache is set.
 - Tunnel build-record encryption is fallible: no ephemeral key, a failed X25519
   agreement or an AEAD error must cleanse the shared secret, zero the whole
   record and fail the build. Never publish a record whose key material was
@@ -580,9 +647,12 @@ cannot establish successful export of its private scalar.
   must not increment a length, transmit or charge bytes after encryption
   failure. Pass the real fixed-buffer capacity to the helper. Bound the SSU2
   frame before sizing any stack buffer from it.
-- X25519 is mandatory for NTCP2, SSU2, ElGamal transport exchange and the
-  ratchet. Probe it with a keygen/raw-public-key round trip and require it in
-  `InitCrypto`; remove a capability field that no caller reads. Ed25519 and
+- NTCP2, SSU2 and the ratchet require X25519. Probe generation, private
+  key reload, public key export and agreement in both directions before
+  accepting the provider. Shared decryptors must isolate the per-call
+  EVP context. Never shallow-copy a provider owner. Check movement
+  through the tunnel hop vector and verify shared callers under TSan.
+  Ed25519 and
   RedDSA encoders are part of the success flag and zero the complete output
   on failure.
 - The NTCP2 AEAD nonce is little-endian with a zeroed 4-byte prefix; the

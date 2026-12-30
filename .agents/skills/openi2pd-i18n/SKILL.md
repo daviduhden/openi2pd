@@ -15,6 +15,14 @@ openi2pd: I18N skill.
 
 # openi2pd internationalization
 
+Keep the desktop catalogs in step with the Win32 status formatter,
+menu and generic tray message. `WindowText.h` accepts explicit multiline
+layout only where needed. Preserve the caller's console encoding.
+The installer selects packaged message files independently. Check
+English fallback, previous-language upgrades and the `zhHans` installer
+identifier against the [Windows guide](../../../docs/packaging/WINDOWS.md).
+Keep `zh_CN` and `zh_SG` desktop entries separate from Android resources.
+
 ## Activate when
 
 Use this skill for user-visible text in the native TUI, HTTP proxy pages, daemon
@@ -107,6 +115,13 @@ the text crosses a protocol/IPC boundary.
   represented by an empty locale list.
 
 ## Known issues and decisions
+
+- The third string in each `tui/Commands.h` registry row is the English
+  description for help, prefix suggestions, action hints and the palette.
+  Keep the first two strings as fixed command IDs and aliases. Exercise
+  the same label in all four locales and through both field widths.
+  Search the visible label and detail independently. Keep protocol
+  operands, command spellings and user text out of the translation map.
 
 - Review base plural quantities and array lengths separately from
   locale parity. Check adjacent C++ literals in trusted TUI tables

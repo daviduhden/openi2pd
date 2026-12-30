@@ -13,22 +13,47 @@ and license details.
 
 # openi2pd manual CI
 
+Treat `build-unix-ports.yml` as development evidence only. Keep the
+shared approval job, exact attempt check and immutable provider revisions
+on each platform. Inspect the VM's inputs and what comes back to the
+runner. Install dependencies before the unprivileged build. The named
+test inventory, CTest selection, verdict parser, host-side summaries,
+`tests/check-build-system.cmake` and workflow mutation fixtures must
+agree. Fail missing, skipped and duplicate cases. Keep raw guest data
+and key material out of public summaries and uploads. An SDK build
+alone never licenses a package or service claim.
+
+The Android full build requires `--require-applications` in both JUnit
+lanes. Keep method names, synthetic negative reports, JNI headers,
+symbols, APK library sets and the signing comparison in sync. The
+standalone IRC library never depends on `libi2pd.so`. A desktop parser
+fixture gives no evidence about the Android service's effective UID.
+
 For the opt-in Linux system compiler lane, inspect both PIE links and
 each named JSON test outcome. A zero exit from the host can bypass Go
 assertions. Keep command guards, negative fixtures and artifact paths
 in sync. Only the supervisor can authorize the selected revision.
 
-Linux requires the separate `validation-supervisor` gate before checkout.
-Check [external rules](../../../docs/ci/SUPERVISOR-APPROVAL.md) and the exact
-`LINUX_VALIDATION_SHA` without authorizing or dispatching a campaign.
+Every manual entry calls `reusable-supervisor.yml` before checkout. Keep
+the runner job's first two keys as `needs` and `if`. Check the gate result,
+current attempt and any listed opt-in together, including on signing jobs.
+Review the [external rules](../../../docs/ci/SUPERVISOR-APPROVAL.md),
+`VALIDATION_WORKFLOW`, `VALIDATION_SHA` and the optional distinct Windows
+`VALIDATION_WORKFLOW_SHA` without authorizing or dispatching a campaign.
 Select both Linux opt-ins when comparing full CTest with the SAM TSV.
+Require `jobs.review.outputs.attempt` to come from the approved step,
+after both SHA comparisons. A job that reuses the result of an earlier
+attempt must skip. Review CHM producer and consumer together. Windows
+checks the manual's ID, attempt and digest as well as the three source
+checkouts. Compare MSVC CTest XML against the targets in the selected
+source, especially for a rebuild from an older commit.
 
 ## Activate when
 
 Use this skill for `.github/workflows/**`, CTest label/workflow integration,
 CI-only checks, sanitizer/fuzzer configuration or `gh` triage. Dynamic
 execution is always manual and requires explicit authorization from the
-coordinator.
+human supervisor.
 
 Read [`../../../AGENTS.md`](../../../AGENTS.md) first. The static-only policy
 applies: an implementation agent may edit workflows and prepare tests, but may
@@ -426,7 +451,8 @@ attempt. Review failed and successful logs before accepting the
 stage-candidate manifests. Stage-candidate emits ZIP archives on Windows
 and tar.gz elsewhere; a pinned Windows rebuild passes `source_ref` and
 must verify that checked-out HEAD and BUILDINFO match that exact commit.
-Run release-preparation.yml with long_soak enabled and never retain the
+For a supervisor-approved release campaign, include release-preparation.yml
+with long_soak enabled and never retain the
 private daemon directory from tests/daemon-recovery.pl. Publication stays
 separate from every build workflow and is performed manually by the
 coordinator after explicit authorization in the active prompt for that
@@ -896,9 +922,14 @@ and termination stack still do not identify the failing initializer.
 - The fuzzer inventory is fifteen targets across `tests/fuzz/*.cpp`,
   `tests/CMakeLists.txt`, `validation.yml` and `docs/testing.md`; the doc list,
   checked-in corpus, per-target cap and dual build/run registration are
-  enforced by `check-build-system.cmake`. The sanitizer matrix is ASan+UBSan,
-  UBSan-only and TSan; the fuzz job runs from `tests/fuzz/corpus/<target>/`
+  enforced by `check-build-system.cmake`. The sanitizer matrix covers ASan,
+  UBSan, combined ASan/UBSan, standalone LSan and TSan. The fuzz job runs from `tests/fuzz/corpus/<target>/`
   with a per-target log and artifact directory.
+- `contrib/ci/linux-worker-tests.sh` repeats the full eight worker cases
+  after dropping supplementary groups. Reduced builds omit only DHT
+  persistence. Keep TSan's provider environment alive in both passes.
+  Require a positive JUnit verdict per name. Discovering a subset from
+  the build directory lets missing registrations pass.
 - SIGPIPE under `pipefail` can turn a matching `grep -q` pipeline into status
   141 (false pass) or a failing check (false fail). Capture `javap`,
   `strings`, `file` or `nm` output to a temporary file before grepping.
@@ -1329,6 +1360,18 @@ enough. Sanitizer and distribution-floor builds enable
 covers all five tunnel transformer modes and the privsep fuzzer covers
 network/stream batch parsing.
 
+The system OpenSSL floor needs evidence of the full GPGME vendor revision
+and a separate `floor-openpgp.xml`. Require both named non-root provider
+tests to run, in addition to the eight general worker cases. A skipped
+OpenPGP result cannot replace either case. Do not archive disposable
+provider homes, keys, message bytes or the helper environment.
+
+Keep two plain mail cases in `mail.txt` for `debian-stable-clients`
+and `debian-stable-otr`. Require four cases in `openpgp.txt` for
+`debian-stable-openpgp` (GPGME 1.x) and `debian-testing-openpgp`
+(GPGME 2.x). Check `contrib/ci/debian-derivative-test.sh` for the
+expected ABI and fixture UID before accepting any report.
+
 Negative fixtures for `check-workflows.pl` must witness each substitution
 before asserting rejection. Under Perl `/x`, literal spaces in workflow
 tokens need character classes or escaped quoting; use full-line markers
@@ -1362,3 +1405,12 @@ default-constructed steady_timer has epoch expiry (`time_point{}`), not
 `time_point::max()`; test resend scheduling by comparing against epoch.
 Shell checkers shared with OpenBSD must use POSIX ERE instead of GNU
 `\b` word boundaries.
+
+Keep `docs/ci/PENDING-VALIDATIONS.md` on the
+`ID/Component/SHA/Workflow/Platform/Priority/Reason/Status` columns and
+default new cases to `AWAITING_SUPERVISOR_APPROVAL`. Split Perl regular
+expressions under `RegularExpressions::ProhibitComplexRegexes` into short
+named `qr//` chunks instead of suppressing the policy. Unix port source
+archives must include hidden repository files except `.git`, and every new
+shell helper or required TUI test belongs to the syntax, checker and
+verdict inventories.

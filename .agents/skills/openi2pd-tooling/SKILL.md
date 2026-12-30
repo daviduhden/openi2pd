@@ -13,9 +13,32 @@ and license details.
 
 # openi2pd tools and Perl
 
+The branding inventory covers the desktop entry, installer and shell
+identifiers. Preserve localized shortcuts and resource references in
+`tools/tests/validate-branding.t`. When adding worker reports, keep
+the public summary restricted to the expected names and explicit
+verdicts. Include shared CI entry points in `perl-portability.t`.
+
 Keep the SAM probe and reporter tables independent. Negative fixtures must
 reject missing evidence and preserve observed mismatches. Register nested
 scripts in both CMake inventories and perl-portability.t discovery.
+
+The tracking tables are inputs to `test_workstreams.t`. Keep their column
+labels, ID separators and the independent phase and evidence vocabularies
+in sync. Reconcile this fixture in both manual workflows, their checker,
+negative cases, CTest and the Perl syntax and style inventories.
+
+Keep the literal no-checkout supervisor contract, the per-entry opt-ins
+and their negative cases in `check-workflows.pl` and
+`maintenance-checkers.t` aligned. Reject prose or folded continuations
+between the job guard and the next key. Check runner timeouts inside the
+called workflow. GitHub does not allow them on a reusable call job.
+When editing the checker, reject an attempt output sourced directly from
+the run context. It must come from the last successful step of revision
+review. Mutate the CHM digest, artifact ID, attempt and each Windows
+checkout separately, including the MSVC default build for older sources.
+Keep synthetic appearance arrays well formed when mutating Android
+theme keys. Check persistent tokens and translated labels independently.
 
 ## Activate when
 
@@ -439,9 +462,10 @@ a false positive. This checker does not resolve C++ symbol tables.
   errors are stderr/non-zero. The same split applies to `famtool`,
   `i2pbase64`, `regaddr_3ld`, `b33address` and `b33offlinekeys`; `verifyhost`'s
   verdict and `vain`'s prefix diagnostic are documented stdout exceptions.
-- `routerinfo` disables the transports reserved-range admission for its own
-  process (it never dials) and reports published addresses; firewall mode
-  skips a well-formed non-public endpoint and fails only on a malformed one.
+- `routerinfo` disables transport reserved-range admission in its own
+  process. It never dials. Firewall mode requires a public signed router
+  and published endpoints, with a separate address policy. Reject empty,
+  oversized and invalid input by position without revealing paths.
   `tools/common/key.hpp` owns `IsBlindableSigningKeyType()`.
 
 - Maintenance scripts that capture a directory must clear `CDPATH` before
@@ -468,11 +492,14 @@ a false positive. This checker does not resolve C++ symbol tables.
   `ip6tables` to make family selection explicit (TOOL-012). The non-installed
   `routerinfo-fixture` helper creates a signed public RouterInfo only in CI;
   `tools-smoke` exercises the production CLI without checked-in private keys.
-- Firewall output is all-or-nothing: `routerinfo` buffers a run and writes
-  stdout only after every input parsed, so a later malformed file cannot leave
-  a partial rule set for a pipeline to apply. Usage errors go to stderr;
-  `--help` stays on stdout. The 4096 budget counts emitted rules after family
-  selection, not skipped endpoints.
+- `routerinfo` buffers the run until every input parses. Malformed input
+  must leave stdout empty. A write failure can leave partial output, so
+  require a successful exit before using a saved file. Keep `--help` on
+  stdout and usage errors on stderr. Count distinct selected endpoints
+  against the 4096-rule budget after deduplication and family filtering.
+- Restrict ordinary IPv6 to `2000::/3` with the reserved ranges below,
+  including `2001::/23`, excluded. Permit `0200::/7` only for NTCP2 with
+  explicit `-6 -y`. Keep the four documentation ranges for signed fixtures.
 - Special-purpose addresses are not public peers: NAT64 `64:ff9b::/96`, 6to4
   `2002::/16`, Teredo `2001::/32`, discard `100::/64`, `3fff::/20`, benchmark
   `198.18/15`, IETF `192.0.0/24` and 6to4 relay `192.88.99/24` are rejected.
@@ -480,12 +507,12 @@ a false positive. This checker does not resolve C++ symbol tables.
   documentation ranges stay allowed because the signed fixture uses them.
 - nft table/chain identifiers reject keywords, a leading `_` and hook names;
   `IsSelectedByFamily` fails closed on an unknown family. PF labels are limited
-  to 64 bytes including the NUL, so a library tag longer than 48 bytes is
-  refused. Windows `-Name` keeps `~` from a base64 prefix and is deterministic
-  but not idempotent: a second apply fails and must be treated as an operator
-  error or preceded by an explicit removal.
-- Renderers revalidate the endpoint at the optional return boundary; a direct
-  `Windows`/`Pf`/`Nftables` call cannot emit a hand-built invalid aggregate.
+  to 64 bytes including the NUL. The public tag can use 48 bytes for
+  NTCP2 or 49 for SSU2. A second apply of a deterministic Windows `-Name`
+  can fail. Keep `~` from the Base64 prefix. Inspect existing rules first.
+- Revalidate manually constructed endpoints in `IptablesLegacy`,
+  `Iptables`, `Windows`, `Pf` and `Nftables`. Keep literal quotes around
+  nftables comments across the shell boundary.
   `EscapePowerShell` strips CR/LF as defense in depth.
 - `references/perl-inventory.md` maps scripts, tests, labels and consumers;
   update it when a script, interpreter requirement or CI consumer changes.

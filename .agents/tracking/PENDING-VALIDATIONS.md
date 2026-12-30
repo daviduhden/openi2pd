@@ -7,6 +7,177 @@ openi2pd: pending manual validation campaign.
 
 # Pending validations
 
+## VALIDATION-0439 through VALIDATION-0448 and VALIDATION-4501
+
+All current changes await a separately authorized manual campaign. Use
+the [active register](TASKS.md) for source paths and acceptance conditions.
+Record the exact revision and actual test selection, including omissions.
+Keep isolated mixed-peer exchanges separate from parser tests. Require
+device evidence for Android rotation, resizing, revoked SAF access and
+large text. Check real Unix and Windows terminals independently. Exercise
+Linux and OpenBSD worker profiles on the relevant kernels. Validate the
+approval workflow against both authorized and denied inputs before relying
+on it. Never grant a campaign approval from an earlier release.
+
+For CORE-4501 exercise `test-tui-protocol` decimal fields, artifact
+profiles, application routes, generation tokens and Windows child modes.
+Keep editable leading zeros distinct from canonical records.
+
+For MAIL-4502 require `test-mail-workspace` and private terminal scenarios
+for locked restores, interrupted publication, account isolation, nested
+trees, Bcc, protected content and delivery uncertainty. Cross-check
+replay with an independent test mailbox. For MEM-4504 exercise disabled,
+refused and conflicting torrent endpoints, existing private destinations
+and new keys. Check CRY-4501 lost replies, concurrent agreement and
+reload with `test-routercontext-update-race` and the static key fixture.
+
+Require HARDEN-4501 on the distribution and Homebrew Linux toolchains.
+Check both ELF fixture mutations and the installed executables. For
+TEST-4501 inspect five separate sanitizer results, including the eight
+mandatory worker cases and seven without BitTorrent in the reduced job.
+Review CRY-4501 under LibreSSL and OpenSSL 3/4. Use the separate
+`test-openssl-capabilities-restricted` invocation only on OpenSSL. Run
+`test-secure-bytes`, `test-routercontext-static-keys`, `test-crypto-audit-bounds`,
+`test-crypto-x25519-noise-elligator-mlkem-audit` and the authenticated
+cipher cases under the matching provider. Retain the mixed-peer checks.
+Exercise CONC-4510 on the SCM and desktop, including shutdown, stopped
+state, a failed startup and a caller that expects a response before exit.
+
+CI-4502 needs manual selection of `build-unix-ports.yml` on one reviewed
+revision. Inspect dependency installation, unprivileged build identity,
+per-kernel mandatory case sets, summary-only publication, host failures
+and denial on rerun without fresh approval. Keep separate SVC-4501
+evidence for rc.d and launchd registration, account, process visibility,
+signals, replacement, upgrade and state preservation. Review MEM-4501
+and TOOLS-4501 with `test-routerinfo-update-transaction`,
+`test-routerinfo-firewall` and `tools-smoke`. Use synthetic signed
+RouterInfo files and text comparisons only. Do not apply firewall rules.
+
+Run STORE-4501 with a non-root identity on Linux and OpenBSD and with a
+restricted Windows account. Include corrupt profiles, read failures,
+replacement during failed writes and both direct and worker storage.
+Exercise PRIV-4502 and CONC-4507 with delayed completions across restart,
+short subscription data, malformed origin records and atomic write errors.
+Include CONC-4508 with two subscribers, a silent timeout, saturated queues,
+UTC rollover across a post and cancellation of only one waiter. For class
+15 check absence, denial, a stored marker and an attempted marker write.
+Require CONT-4506 matrix membership and arithmetic under both manual
+maintenance paths, including the Perl portability and critic jobs.
+For PRIV-4503 use `test-i2cp-session-lifecycle` and `test-udp-ack-lifecycle`
+alongside the encrypted rollover, SAM, address book and cache fixtures.
+Check the second client, a subsession and a replacement credential.
+
+On experimental Unix hosts include `test-unix-port-policy`, `test-unix-peer`,
+`test-i2pcontrol-socket` and `test-tui-pty`. On FreeBSD use a dedicated
+unprivileged identity with only its primary group. Require
+`test-freebsd-capsicum` with kernel capability mode enabled, no tracer,
+negative capability operations returning errors, both storage roles,
+32 KiB transfers, UID/GID/PID mismatch, missing credentials and late
+descriptor refusal. Record capability absence and skipped cases separately.
+Also check live listener backlog and SELinux/AppArmor behavior on Linux.
+Check the timer paths under TSan separately from memory sanitizers.
+For PROTO-4509 use both UTC rollover directions. For PROTO-4510 require
+Streaming packet ownership, send state, destination packets and mixed
+loss and reordering cases. Keep malformed settings, boundary sequences
+and zero speeds in the fixture matrix. For UP-4501 compare competing
+piece priorities, a stale generation, a single piece slot and failed
+storage credit with two distinct peers.
+
+For PGP-4501 compare plain-only, protected and explicitly missing
+providers. Require `test-mail-pgp-mime`, `test-mail-workspace`,
+`test-mail-pgp-worker` and `test-mail-openpgp`. Check the latter two
+without root, with the exact patched GPGME and engine packages recorded.
+Keep expendable homes out of artifacts. Test public-only import on a
+supported engine separately from the older provider's refusal. Include
+OpenBSD, Linux x86-64 and arm64, offline operation, an expired or revoked
+mailbox, a locked secret key, sent copies, Bcc, abort after import and
+uncertain SMTP delivery. Compare RFC 3156 peers in both directions.
+
+For SEC-4501, MEM-4502 and CONC-4502 cover owner checks, first use,
+old padded records, marker spoofing, concurrent creation, partial reads,
+IPC retirement and provider refusal. Include Linux, OpenBSD, Windows
+and Android direct mode where applicable. Inspect cleanup after a crash
+between a successful link and unlink. Require no silent key rotation
+or removal. Use only disposable keys. Exercise compact spans under ASan
+and concurrent renewal under TSan in separate campaigns.
+
+For CONC-4502/4503 and PROTO-4504 include `test-clientcontext-registry`,
+`test-i2p-service-readiness`, `test-datagram-version-dispatch`,
+`test-leaseset-encrypted-freshness`, `test-i2cp-delivery-status`
+and Streaming lifecycle fixtures. Race a lookup against stop,
+resuspension and repeated admission. Rotate a synthetic identity
+with outstanding sends. Confirm that no decrypted LS2 refresh goes
+out as a clear destination lookup. Cover a signed expiry before
+an individual lease expires and a late route update after replacement.
+
+For CLI-4501 and IPC-4504 exercise each exit code in `test-tui-console`
+and over both real local endpoints. Include an absent router, a closed
+output pipe, a delayed side effect, a stale page, a partial batch and
+an internal error after claim. Verify Android import closure before
+JNI, stale Binder callbacks and cancellation on either side of handoff.
+Check that machine output never includes labels, tickets, addresses,
+torrent names, response prose or identity hashes.
+
+For PRIV-4501 confirm the synthetic PID and log aliases preserve the
+original bytes. Check that the designated file cannot fall back to
+stdout, that a restart does not admit a delayed producer from the
+previous session, and that both worker families mark truncated text.
+For AND-4502 exercise no-feature, book, tabletop, multi-window, RTL,
+large fonts and IME behavior on API 29 and current devices. Include the
+Window testing adapter artifact only in the instrumentation dependency
+graph. Repeat FEAT-0442 with revoked grants and no-metadata magnets.
+Record the observed storage after a failed provider commit and recheck
+before resuming or deleting files.
+
+For IPC-4504 include `test-tui-protocol`, `test-tui-ipc-regression`,
+`AdminReplyTest` and `TorrentControlTest`. Exercise a command still queued
+after a timeout, a dropped frame, wrong tunnel, duplicate result and a
+valid reply with mismatched readback. Confirm that no client presents
+an unconfirmed change as applied. Exercise an Android window moved to
+another display with no subsequent folding event.
+
+Include simultaneous terminal and application requests, replaced
+listeners, partial frames, restart and failed TLS setup. Exercise the
+application matrix with and without wide curses and optional providers.
+Use temporary, isolated profiles only. Require byte-exact synthetic
+POP3/SMTP exchanges, no Bcc disclosure, no replay after ambiguous DATA
+and no mail selections across generations. Compare supported IRCv3
+capabilities with real filtered I2P tunnels. Test OTRv3 against an
+independent client, including identity changes and interrupted frames.
+Never generate a production identity in these checks.
+
+IRC-4503 needs `test-irc-isolated`, the two JNI declaration checks,
+`IrcWireTest`, `IrcPresentationTest`, `IrcFragmentTest` and
+`IrcIsolatedServiceTest`. Use both Android ABIs and the API 29 floor.
+Check the manifest with and without the service enabled. Require no
+router library dependency in the IRC DSO, no packet before listener
+confirmation, no replay after a binding loss and no stale sends on
+KICK, nick change, window replacement, death or backgrounding. Inspect
+screen capture with overlapping private views, TalkBack and large fonts.
+Separate proof of a real isolated UID from simulated IPC replies.
+
+PROTO-4508 needs `test-leaseset-encrypted-freshness`,
+`test-streaming-destination-packets` and `test-datagram-version-dispatch`.
+Check sequential signed days, expired routes, revoked secrets, wrong
+authentication, an inner-only cache substitution and release after FIN.
+Confirm no unsolicited public lookup on inbound traffic. Repeat the
+authorized path across mixed routers. IRC-4503 also needs
+`test-irc-session` for CASEMAPPING and a partial KICK on the Binder path.
+
+MEM-4503, CONC-4505 and CONC-4506 need the destination, garlic, ratchet,
+I2CP, SAM, tunnel timing and registry fixtures. Include mismatched B33,
+conflicting publication controls, invalid reload, lookup rollover,
+withdrawn pool ownership, partial tagged delivery, lost acknowledgment
+and delayed callbacks. Check exact peer behavior independently from
+local regressions.
+
+Run `test-log-lifecycle`, `test-log-diagnostic-sink`, `test-privsep-log`
+and `test-tui-ipc-regression` with synthetic markers. Require filtering
+before retention, independent queue snapshots, safe UTF-8 truncation and
+no fallback to disk on a failed delivery. Check worker startup timeout,
+descriptor identity, append-only flags and Linux metadata restrictions.
+Check the OpenBSD imsg adapter separately from the deployed transport.
+
 ## VALIDATION-0435 through VALIDATION-0438
 
 The [source and platform matrix](../../docs/ci/PENDING-VALIDATIONS.md)
@@ -38,7 +209,7 @@ for the Linux and Windows failures. Assess these fixes on a new SHA.
 The documentation edits landed through `f3d996c28` after `2d41b35c2`.
 Carry the checks below forward with REG-422.
 
-| ID | Pending CI tests | Acceptance evidence |
+| ID | AWAITING_SUPERVISOR_APPROVAL | Acceptance evidence |
 |---|---|---|
 | DOC-SPLIT | Agent maintenance and Validation | Instruction contracts, worktree and range checks, navigation, links and locale examples |
 | DOC-SPLIT | Packaging, Linux, OpenBSD and Windows | Installed guide and notice inventory, no internal ledgers, mandoc output and offline CHM topics |
@@ -46,12 +217,12 @@ Carry the checks below forward with REG-422.
 
 ## REG-421
 
-| ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
+| ID | Component | SHA | Workflow | Platform | Priority | Reason | Status |
 |---|---|---|---|---|---|---|---|
-| REG-421 | Native codecs and cgo | 57607effb | Linux, OpenSSL, OpenBSD, Validation | Native | P1 | Complete member checks, mixed peers and SWIG linkage | Pending CI tests |
-| REG-421-W | Pipe admission | 54704998f | Windows | MSVC and MSYS2 | P1 | Require actual invalid client before rearm | Pending CI tests |
-| REG-421-A | SAF | c8cb3653f | Android | API 29 | P1 | Separate executor saturation from provider recovery | Pending CI tests |
-| REG-421-H | ELF paths | 73188fde4 | Homebrew formula | Linux | P1 | Reject empty paths before launch and record CPU | Pending CI tests |
+| REG-421 | Native codecs and cgo | 57607effb | Linux, OpenSSL, OpenBSD, Validation | Native | P1 | Complete member checks, mixed peers and SWIG linkage | AWAITING_SUPERVISOR_APPROVAL |
+| REG-421-W | Pipe admission | 54704998f | Windows | MSVC and MSYS2 | P1 | Require actual invalid client before rearm | AWAITING_SUPERVISOR_APPROVAL |
+| REG-421-A | SAF | c8cb3653f | Android | API 29 | P1 | Separate executor saturation from provider recovery | AWAITING_SUPERVISOR_APPROVAL |
+| REG-421-H | ELF paths | 73188fde4 | Homebrew formula | Linux | P1 | Reject empty paths before launch and record CPU | AWAITING_SUPERVISOR_APPROVAL |
 
 The SHA column identifies the introducing changes. Compare dispatch
 results against the full published head before recording validation.
@@ -61,12 +232,12 @@ results against the full published head before recording validation.
 Local implementation through 99235842d. Include these checks in the
 release matrix on the final published revision.
 
-| ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
+| ID | Component | SHA | Workflow | Platform | Priority | Reason | Status |
 |---|---|---|---|---|---|---|---|
-| DOC-SPLIT-1 | Policies and skills | 99235842d | agent-maintenance.yml | Linux | P1 | Validator worktree and range scopes, Perl contract suite | BLOCKED |
-| DOC-SPLIT-2 | Guides and references | 99235842d | validation.yml | Linux | P1 | Links, navigation, branding, upstream pins, skills, legal and language contracts | BLOCKED |
-| DOC-SPLIT-3 | Installed documentation | 99235842d | packaging.yml, build-linux.yml | Linux | P1 | File inventory, notices, public Markdown and absence of operational tables | BLOCKED |
-| DOC-SPLIT-4 | Native manuals | 99235842d | build-openbsd.yml, build-windows.yml | OpenBSD and Windows | P2 | Review mandoc and HTML Help rendering separately | BLOCKED |
+| DOC-SPLIT-1 | Policies and skills | 99235842d | agent-maintenance.yml | Linux | P1 | Validator worktree and range scopes, Perl contract suite | AWAITING_SUPERVISOR_APPROVAL |
+| DOC-SPLIT-2 | Guides and references | 99235842d | validation.yml | Linux | P1 | Links, navigation, branding, upstream pins, skills, legal and language contracts | AWAITING_SUPERVISOR_APPROVAL |
+| DOC-SPLIT-3 | Installed documentation | 99235842d | packaging.yml, build-linux.yml | Linux | P1 | File inventory, notices, public Markdown and absence of operational tables | AWAITING_SUPERVISOR_APPROVAL |
+| DOC-SPLIT-4 | Native manuals | 99235842d | build-openbsd.yml, build-windows.yml | OpenBSD and Windows | P2 | Review mandoc and HTML Help rendering separately | AWAITING_SUPERVISOR_APPROVAL |
 
 ## REL-420
 
@@ -74,14 +245,14 @@ The [4.2.0 release evidence](../../docs/releases/4.2.0.md#release-evidence)
 supersedes prepublication requests for the scenarios covered below.
 The managed CodeQL exception was limited to the release campaign.
 
-| ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
+| ID | Component | SHA | Workflow | Platform | Priority | Reason | Status |
 |---|---|---|---|---|---|---|---|
-| REL-420 | Full release | 083c2f2357a6ffb9a871787410053f7f80e20a60 | All 18 checklist workflows | All maintained targets | P0 | Signed tag and release evidence | Validated by CI |
-| REL-420-INT | Mixed exchange | 083c2f2357a6ffb9a871787410053f7f80e20a60 | build-linux.yml | Linux OpenSSL 3 and 4 | P0 | Payloads, refusals and exit statuses | Validated by CI |
-| REL-420-APK | Production signing | 083c2f2357a6ffb9a871787410053f7f80e20a60 | build-android.yml | arm64-v8a | P0 | Published SHA and protected reviewer approval | Validated by CI |
-| REL-420-UPGRADE | Daemon recovery | 083c2f2357a6ffb9a871787410053f7f80e20a60 | release-preparation.yml | Linux | P0 | Verify baseline keys and applied bandwidth after two candidate starts | Validated by CI |
-| REL-420-SOCKS | Proxy reply and deadline | 083c2f2357a6ffb9a871787410053f7f80e20a60 | validation.yml, build-linux-openssl3.yml | Linux | P0 | Check long bound names, port truncation and deadline handling | Validated by CI |
-| CFG-BANDWIDTH | Rate limits and generation guards | 083c2f2357a6ffb9a871787410053f7f80e20a60 | validation.yml, build-linux-openssl4.yml | Linux | P1 | Test conversions, congestion above 4 GiB/s and stale timer callbacks | Validated by CI |
+| REL-420 | Full release | 083c2f2357a6ffb9a871787410053f7f80e20a60 | All 18 checklist workflows | All maintained targets | P0 | Signed tag and release evidence | RUNTIME_VALIDATED |
+| REL-420-INT | Mixed exchange | 083c2f2357a6ffb9a871787410053f7f80e20a60 | build-linux.yml | Linux OpenSSL 3 and 4 | P0 | Payloads, refusals and exit statuses | RUNTIME_VALIDATED |
+| REL-420-APK | Production signing | 083c2f2357a6ffb9a871787410053f7f80e20a60 | build-android.yml | arm64-v8a | P0 | Published SHA and protected reviewer approval | RUNTIME_VALIDATED |
+| REL-420-UPGRADE | Daemon recovery | 083c2f2357a6ffb9a871787410053f7f80e20a60 | release-preparation.yml | Linux | P0 | Verify baseline keys and applied bandwidth after two candidate starts | RUNTIME_VALIDATED |
+| REL-420-SOCKS | Proxy reply and deadline | 083c2f2357a6ffb9a871787410053f7f80e20a60 | validation.yml, build-linux-openssl3.yml | Linux | P0 | Check long bound names, port truncation and deadline handling | RUNTIME_VALIDATED |
+| CFG-BANDWIDTH | Rate limits and generation guards | 083c2f2357a6ffb9a871787410053f7f80e20a60 | validation.yml, build-linux-openssl4.yml | Linux | P1 | Test conversions, congestion above 4 GiB/s and stale timer callbacks | RUNTIME_VALIDATED |
 
 ## December 26 follow-up (historical requests)
 
@@ -89,7 +260,7 @@ The SHA identifies the integrated implementation before tracking edits.
 Record the actual published SHA separately when approved. A changed
 implementation requires revalidation.
 
-| ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
+| ID | Component | SHA | Workflow | Platform | Priority | Reason | Status |
 |---|---|---|---|---|---|---|---|
 | DB-DEC26 | Database delivery | 7a06bd20140068ffcd3111ef1ecdfce2b3946fe0 | build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, build-windows.yml | Linux, OpenBSD, Windows | P0 | Lookup and store boundary tests | AWAITING_SUPERVISOR_APPROVAL |
 | LS-DEC26 | LeaseSet credentials | 7a06bd20140068ffcd3111ef1ecdfce2b3946fe0 | validation.yml | Linux sanitizers | P0 | Cache, abandoned handler and request retirement | AWAITING_SUPERVISOR_APPROVAL |
@@ -107,7 +278,7 @@ and source-contract checks are not dynamic validation. Record the exact
 run ID, job, commit SHA, platform and artifact digest when the supervisor
 approves and executes a lane.
 
-| ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
+| ID | Component | SHA | Workflow | Platform | Priority | Reason | Status |
 |---|---|---|---|---|---|---|---|
 | VAL-001 | Native build, full CTest and OpenSSL 3.x/4.x branches | next published `main` | `build-linux.yml`, `build-linux-openssl3.yml`, `build-linux-openssl4.yml` | Linux GCC/Clang | P0 | Validate all current static changes including recent Sybil/Identicon/runtime-service work | AWAITING_SUPERVISOR_APPROVAL |
 | VAL-002 | OpenBSD build, portable tests | next published `main` | `build-openbsd.yml` | OpenBSD amd64 | P0 | Validate libc++/LibreSSL and pledge/unveil changes | AWAITING_SUPERVISOR_APPROVAL |

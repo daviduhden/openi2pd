@@ -91,6 +91,12 @@ by `openi2pd-tui`.
 
 ## Working contract
 
+Resume [cumulative tasks](../tracking/TASKS.md) and check the current
+handoff before assigning files. Keep independent work in parallel inside
+the active program. Update the owning skill after reviewing actual consumers.
+The [coordination rules](../workflows/SUBAGENT-COORDINATION.md) distinguish
+recovered work from independent prompts waiting in a queue.
+
 - Read [`AGENTS.md`](../../AGENTS.md), including `## Mandatory operating
   policy` and the
   [permanent autonomous development policy](../../AGENTS.md#permanent-autonomous-development-policy),

@@ -15,7 +15,7 @@ and license details.
 
 ## Activate when
 
-Use this skill for a bounded upstream review, cherry-picking behavior into the
+Use this skill for a bounded upstream review, adapting behavior to the
 C++23/privsep/native-TUI architecture, updating provenance manifests or
 recording why an upstream commit was omitted. It is not for ordinary feature
 development.
@@ -42,8 +42,10 @@ upstream synchronization is selective.
 
 ## Reference sources
 
-- [`../../../docs/upstream-sync.md`](../../../docs/upstream-sync.md) — imported
-  sources, reviewed commits, rules and reproducible comparison.
+- [Public source guide](../../../docs/upstream-sync.md) — source pins,
+  rules and user-visible effects.
+- [Reference versions](../../context/REFERENCES.md) — stable Java release,
+  source provenance and historical fixture boundaries.
 - [`../../../docs/UPSTREAM-README.md`](../../../docs/UPSTREAM-README.md) —
   upstream documentation mapping.
 - [`../../../contrib/upstream/sync.sh`](../../../contrib/upstream/sync.sh) and
@@ -94,11 +96,22 @@ run tests.
 - Preserve upstream notices and first-party license headers; do not relicense
   imported files.
 
-## Known issues and decisions
+## Reconstruct the review window
 
-- The 213-commit table records initial dispositions. Consult the
-  December 22 adaptation notes for the destination ring and benchmark
-  network boundary tests before reapplying rows 001, 002, 005 or 006.
+- Read the latest boundary and corrections in the
+  [ledger](../../audits/upstream-sync.md). The 213 numbered rows are initial
+  assessments. Later dispositions supersede them without erasing the original
+  rationale. Inspect the present code, tests and consumers again before
+  picking up an older proposal.
+- Resolve `PurpleI2P/i2pd:openssl` through read-only GitHub access. Compare
+  immutable endpoints, include all parents and account for every SHA, even
+  when the change entered the branch months after its author date. Follow
+  [the comparison checklist](references/sync-checklist.md) for pagination,
+  UTC boundaries and independent merge changes.
+- Keep the peeled Java release commit, distinct Java master findings and
+  PurpleI2P's development branch in separate records. Verify the current
+  release and its annotated tag against the reference register. Require
+  evidence for both directions before changing an interoperability claim.
 
 Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
 Keep upstream branch names and release tags as read-only comparison
@@ -106,15 +119,29 @@ inputs. Check the fork's main commit and its own vX.Y.Z namespace
 independently. Never derive the product version from git describe or an
 upstream tag.
 
-- Locate the latest audited SHA across the complete synchronization report,
-  not its first historical section. Classify dependent fixes together: an
-  averaging-formula correction is obsolete if that averaging was deferred;
-  an upstream INI path fix does not apply to native bounded magnet storage.
+## Compare the current consumers
 
-- Read the actual interval constant when importing sampling changes: commit
-  4f357490 describes 3.5 seconds but sets 2500 milliseconds. Preserve the
-  final source semantics and review idle decay and unit-sensitive tests
-  together; intermediate upstream intervals need not become local states.
+- Read the entire dependency chain and the final constant values. A later
+  change can remove the need for an intermediate correction. Peer rates
+  now decay over monotonic time and count actual block lengths. The old
+  2500 ms sampling window and the upstream INI magnet path are historical.
+- For a shared setting, compare the raw value, its effective default and
+  its limit at every consumer. An unset tag window must survive datagram
+  destination creation. A temporary override can affect other callers.
+- For piece scheduling, check highest priority, current piece, rarity,
+  applied progress, random ties and credit fallback separately. A scratch
+  claim or a live lease is insufficient evidence of progress. Count a
+  requested block once across duplicate holders. Exercise the last release,
+  accepted receipt, stale epoch and checksum failure in the owning fixtures.
+- Check both senders and receivers before narrowing a type filter. A
+  DeliveryStatus acknowledgment may reach the tunnel gateway inside a
+  Garlic message. Keep local nested dispatch and tunnel forwarding separate.
+- On storage changes trace startup, cache inspection and removal through
+  both direct and worker-backed paths. An incomplete directory inventory
+  must never trigger reseeding or partial expiry. Distinguish an absent
+  leaf from a failed deletion. Keep path conversion error handling outside
+  visitor calls and omit paths, identities and exception text from logs.
+  Compare the system call actually used with the role's OpenBSD promises.
 
 - Adapt identity-cache fixes to the fork's key-loader classifier, not just
   upstream's exact transient marker. Review lookup and insertion for every
@@ -134,17 +161,6 @@ upstream tag.
   Upstream's fix does not resolve query/fragment-only authority parsing, which
   needs a separate URI grammar review rather than an inferred behavior claim.
 
-- The current Java comparison target is 2.14.1 (2.14.0 remains a historical fixture baseline); earlier 2.13.0 work is
-  historical evidence. Upstream OpenSSL review windows use UTC timestamps,
-  `%aI %cI`, and merge commits do not carry independent tree changes.
-- Never use a moving `--since`/`--until` window that hides the pinned tip.
-  Record removed/obsolete upstream changes explicitly instead of silently
-  dropping them.
-- Browser-console, obsolete GNU make and incompatible packaging changes remain
-  intentionally omitted.
-- Reviewed `openssl` windows and their exact high-water marks live in
-  `.agents/audits/upstream-sync.md`. Resolve the branch again before claiming the last
-  recorded mark is still the tip; preserve earlier window dispositions.
 - Upstream torrent `cancel` replies are unconditional; keep the fork's
   `m_IsFast` gate. Upstream `Makefile.linux` and the Debian quilt series have no
   local target (CMake components and no GNU make), so their fixes are recorded
@@ -158,39 +174,14 @@ upstream tag.
   semantics. The local service uses foreground mode with `supervise-daemon`,
   and helper commands rely on `${name}`; assess both before porting init-file
   edits.
-- Clearing `Packet::from` is required before retaining a reordered streaming
-  packet: it is borrowed ratchet-session state, not packet-owned lifetime.
-  The stream reorder queue currently lacks an isolated regression seam.
+- Clear the borrowed `Packet::from` before retaining a reordered streaming
+  packet. Review ownership transfer, acknowledgment timers, retransmission
+  and release on cancellation against the streaming ownership fixtures.
+- Keep duplicate connection replacement separate from owner-checked removal.
+  The removal guard protects a successor. Replacing an active peer still
+  needs an explicit inactivity policy.
 - No upstream change is validated until the corresponding manual CI lane and
   provenance/vectors are updated.
-
-- A historical reviewed `openssl` window is
-  `e485e138c713dff2ff81bfba112c086da3fe7793` through
-  `2b92f2d487288304aafcf92d484ff322ec52e62b`. Datagram queue clearing, the
-  120 s resume throttle and `piecesAvailable` are adapted; connection
-  replacement is deferred pending identity-keyed removal; the intrusive
-  receive queue and browser display commit are rejected. Keep
-  `.agents/audits/upstream-sync.md`, TODO and the latest audited window together.
-- Browser-console, legacy Makefile and Haiku changes remain incompatible with
-  the fork. Never copy an upstream pooled-packet ownership change without
-  proving the source owner is released.
-- The 2026-12-25 read-only review observed Java master at `c594169` and
-  `PurpleI2P/i2pd:openssl` at `faa9106` (after `711b026c`). Record those
-  revisions separately from the pinned `i2p-2.14.1` target and historical
-  windows; no import, merge, cherry-pick or dynamic upstream validation is
-  claimed. The `e44dd08` decaying peer-rate change now uses actual block
-  length, monotonic timestamps and overflow-safe helpers in `Torrents.h`
-  rather than upstream's nominal block size. Put detailed per-commit
-  dispositions in `.agents/audits/upstream-sync.md` and keep `.agents/tracking/TODO.md` synchronized
-  through the coordinator.
-- The 2026-12-26 follow-up reviewed `PurpleI2P/i2pd:openssl` through
-  `a45a0000` (`7ef6f67f` pending NEXT_KEY 30-second replacement with
-  validate-before-mutate timestamp clear, `a45a0000` non-floodfill cached
-  floodfill RouterInfo reply) and Java master through `92abed93` (which
-  matches `a45a0000`; `fc56ea57`/`506520df` already equivalent and
-  `76f23415` not applicable). Keep these as future/hardening dispositions
-  separate from the stable `i2p-2.14.1` target and record them in
-  `.agents/audits/upstream-sync.md`.
 
 ## Do not
 
@@ -218,8 +209,10 @@ upstream tag.
 
 ## Tracking
 
-Use `UPSTREAM-*` in `.agents/tracking/TODO.md` and the upstream sync document. Record the exact
-commit range, disposition per commit, local files, tests and omitted changes.
+Use the active ID in the [cumulative register](../../tracking/TASKS.md).
+Keep earlier `UPSTREAM-*` records as history. Record exact SHA ranges, per-commit
+decisions, consumers, prepared tests, omitted changes and outstanding evidence
+in the internal ledger. Keep internal task IDs out of public guides.
 Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 
 ## References

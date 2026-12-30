@@ -17,6 +17,12 @@ current local changes. Do not commit or
 push without authorization. When changes exist only locally, prepare the tests
 and leave their execution pending in CI.
 
+Every manual entry delegates approval to `reusable-supervisor.yml`. Each
+execution job must explicitly depend on the supervisor, check success
+and match the current run attempt before any optional input predicate.
+Do not use a partial rerun to carry forward approval. See the
+[external requirements](../../docs/ci/SUPERVISOR-APPROVAL.md).
+
 Do not hide failures with `continue-on-error` or unjustified suppressions.
 When CI reports a failure, fix the cause rather than deleting functionality,
 disabling tests or indiscriminately reverting the new architecture.

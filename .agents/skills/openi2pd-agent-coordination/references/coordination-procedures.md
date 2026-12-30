@@ -40,8 +40,10 @@ authorization boundaries named in
 
 Use the fields and states owned by
 [Task registry and tracking](../../../workflows/SUBAGENT-COORDINATION.md#task-registry-and-tracking).
-Keep this in session-internal tracking; record descendants as rows with a
-parent reference.
+Use this transient record for each worker and its descendants. Add a
+parent reference and a durable [TASKS.md](../../../tracking/TASKS.md)
+ID. Update that work package when a requirement, owner, result, risk or
+next step changes. Keep the outstanding obligation across sessions.
 
 ```markdown
 | ID | Objective | Owner | Dependencies | Scope (files) | State | Result | Pending verifications | Blockers |

@@ -10,7 +10,89 @@ Documents project documentation.
 
 # Master TODO
 
+Use the [cumulative work register](TASKS.md) for current ownership,
+dependencies and next actions across requests. This file owns detailed
+backlog entries and historical IDs. Reconcile dated claims with current
+source and [validation evidence](PENDING-VALIDATIONS.md) before closing them.
+
+## December 30 static review follow-up
+
+The source corrections REG-0439 through REG-0448 in
+[BUILD-REGRESSIONS](../../docs/BUILD-REGRESSIONS.md) have regression
+fixtures prepared: destination pre-start listeners, unterminated address
+origin sidecars, direct-garlic sender authority and go-away RouterInfo,
+CSPRNG failure paths, TUI per-verb receipt fields, Android autostart
+independence, PGP/MIME shared part budget and Unix/CI inventories. Check
+them in the supervisor campaign described by
+[PENDING-VALIDATIONS](../../docs/ci/PENDING-VALIDATIONS.md). No build or
+runtime result exists for the worktree.
+
+## Active cross-component reviews
+
+Recheck Unix MAIL-4502 snapshot lifetime, private directory separation,
+locked recovery, shared file helpers and the no-provider configuration.
+Trace MEM-4504 activation refusal through destination ownership and RPC
+restart. Pair CRY-4501 pending writes with STORE-4501 retry ordering.
+
+Follow CONC-4510 through the Windows desktop wait and service dispatcher.
+Review CRY-4501 and the scoped stack cleanup across the immutable router
+keys, ratchet decryptor and tunnel records. Keep HARDEN-4501 distinct
+from the sanitizer runs in TEST-4501. Review IRC-4501 split replies
+against the terminal and isolated Android service.
+
+Trace PRIV-4503 through same-day reauthorization, cached deliveries,
+retained stream and datagram paths, watcher cancellation and I2CP type 42.
+Keep MEM-4504 preflight checks independent from worker authorization.
+Compare the daemon scan, startup recovery and strict reload on the same
+source set. Check the path contracts for router keys and cache entries
+after changes to the common regular-file reader. Keep experimental
+service template limits synchronized with the daemon.
+For PORT-4502 and PORT-4503 inspect new native peers, FreeBSD rights,
+failed initial configuration versus a restart (CONC-4509), APFS directory
+aliases, lock and socket names and the CI-4502 required native cases.
+Use TOOLS-4501 to track shell quoting and IPv4/IPv6 family policies.
+
+Follow CONC-4508 from each caller through the per-waiter stop token
+and explicit group cancellation. Trace STORE-4501 class 15 through
+missing, unreadable and malformed profiles. Keep the two GPGME package
+families separate in PGP-4501 and PKG-4501. Compare CONT-4506 membership
+with TASKS after each technical state change.
+
+Review PRIV-4502 and CONC-4507 together. A failed storage inspection
+must preserve the last valid address book, and a detached callback must
+lose authority across stop, replacement and restart. For PROTO-4510
+check SYN retries against the actual sent queue, saved data and all
+ACK generations. Recheck PROTO-4509 against both rollover directions.
+
+Follow PGP-4501 through both provider branches, key management and the
+unprivileged offline fixtures. Follow STORE-4501 through each inventory
+caller and PROTO-4509 through explicit blinded lookups at UTC rollover.
+UP-4501 includes partial piece scheduling and saved Streaming packets.
+Use [the master register](TASKS.md) for the application-specific owners.
+
+Follow PROTO-4508 from the signed outer LeaseSet to its aliases, expired
+sessions, incoming UDP, Streaming option validation and FIN retention.
+Check both signed days, including lost or replaced secrets and a stale
+identity alias. Preserve the cache-only lookup on inbound packets.
+
+Review MEM-4503 for constructor, shared destination and signed reload
+behavior. Compare CONC-4506 with the exact reply set. Review IRC-4503 from
+selection and listener admission through native Session and return framing.
+Include the Android foreground lease in every private view replacement.
+Keep the SNARK-4501 mixed-peer scenarios and SVC-4501 package upgrades
+open until an authorized run records their separate results.
+
+Follow CONC-4504 and CONC-4505 for owner replacement during lookup
+and local key insertion. PROTO-4505 tracks UDP endpoint identity and
+each send consumer. MAIL-4503 tracks Android listener setup and SAF.
+Use [TASKS.md](TASKS.md) for the next action and current assignment.
+
 ## FEAT-0435 through FEAT-0438
+
+The later [IPC-4501 through IPC-4503](TASKS.md) updates address the
+Asio overload concern from the build audit, lifecycle review and stale
+socket handling. Keep mixed-identity, capacity and restart validations
+open even when the static checks match.
 
 Keep the native embedding host alive on every refusal. Follow lease
 ownership through rollback and restart, trace each association through
@@ -1140,7 +1222,7 @@ they do not establish 2.14.0 compatibility. See NET-026.
 - [x] **[PRIVSEP-004]** Add `--privsep-worker` exec entry point and parent spawn/configure/shutdown.
   - Status Implemented / static hardening; `test-privsep-log` prepared; bounded in-process restart monitor added.
 - [ ] **[PRIVSEP-005]** Add dedicated supervisor process with pidfd/waitpid, restart backoff and channel policy.
-  - Priority P0; Status Implemented / static, CI pending; a separate supervisor process owns the log worker, forwards `ConfigureLog`/`LogRecord`, and restarts it with 250 ms exponential backoff capped at 30 s, eight consecutive attempts and a 60 s stable-period reset. Exhaustion is fatal and the core's logger queue is bounded. On Linux the supervisor uses capability-only bootstrap (`ApplyLinuxSupervisorSandbox`) because inherited Landlock/seccomp/netns domains would break its exec'ed children; each child applies its role policy. Outside the OpenBSD runtime sandbox the core can replace a dead supervisor; under that sandbox it cannot. The OpenBSD torrent-storage broker is a separate pre-pledge process with an inherited root fd. Router storage and network/crypto workers are not yet under a single supervisor; fork/restart/sandbox dynamic tests pending.
+  - Priority P0; Status Implemented / static, CI pending; a separate supervisor process owns the log worker, forwards `ConfigureLog`/`LogRecord`, and restarts it with 250 ms exponential backoff capped at 30 s, eight consecutive attempts and a 60 s stable-period reset. Exhaustion is fatal and the core's logger queue is bounded. On Linux the log supervisor drops capabilities, sets no-new-privileges and restricts new sockets to AF_UNIX. Each child applies the narrower role policy. Outside the OpenBSD runtime sandbox the core can replace a dead supervisor; under that sandbox it cannot. OpenBSD consumes pre-pledge storage reservations by root identity. The on-demand storage broker is disabled. Router storage and network/crypto workers are not yet under a single supervisor; fork/restart/sandbox dynamic tests pending.
 - [ ] **[PRIVSEP-006]** Implement storage worker with typed allowlisted operations; migrate netDb/profiles/keys persistence.
   - Priority P0; Status In progress / static, CI pending; `router-storage` (four fixed router files), opt-in data-storage (`privsep.artifacts`) and torrent payload/state workers exist with typed bounded requests and no network capability. Some netDb/profile/address-book/destination-key paths remain in the core, and the core still combines other sockets with persistent writes; not global separation.
 - [ ] **[PRIVSEP-007]** Implement network worker owning NTCP2/SSU2 sockets; core must lose direct network access.
@@ -1150,7 +1232,7 @@ they do not establish 2.14.0 compatibility. See NET-026.
 - [ ] **[PRIVSEP-009]** Add per-process OpenBSD pledge/unveil policies for storage/network/core/crypto/supervisor.
   - Priority P0; Status Implemented / static for supervisor/log and role policy builder; storage/network/crypto/admin backends and core migration remain pending. See OPENBSD-SBX-4/5.
 - [ ] **[PRIVSEP-010]** Add Linux seccomp/Landlock/namespaces/pidfd/cgroup limits and negative capability tests.
-  - Priority P1; Status Implemented / static, CI pending; the log/storage/network role profiles include capability/bounding-set drop, Landlock, AF_INET-vs-AF_UNIX seccomp, optional net namespace and cgroup v2 helpers. The log worker applies its full profile; the supervisor applies only `ApplyLinuxSupervisorSandbox` (no-new-privs + capability drop) so exec'ed children can apply broader delegated roles. `test-privsep-linux-sandbox` now covers the supervisor bootstrap and delegated socket capability. Router/torrent/data storage workers use the storage or role profiles, and opt-in Linux direct SSU2/NTCP2 and restricted signer/reseed-verifier workers exist; remaining sockets/persistence stay in the core and runtime validation remains pending.
+  - Priority P1; Status Implemented / static, CI pending; the log/storage/network role profiles include capability/bounding-set drop, Landlock, AF_INET-vs-AF_UNIX seccomp, optional net namespace and cgroup v2 helpers. The log worker applies its full profile; the log supervisor applies `ApplyLinuxSupervisorSandbox` (no-new-privileges, capability drop and AF_UNIX filtering) and retains its launch and reaping authority. `test-privsep-linux-sandbox` now covers the supervisor bootstrap and delegated socket capability. Router/torrent/data storage workers use the storage or role profiles, and opt-in Linux direct SSU2/NTCP2 and restricted signer/reseed-verifier workers exist; remaining sockets/persistence stay in the core and runtime validation remains pending.
 - [ ] **[PRIVSEP-011]** Implement Windows ncalrpc/Named Pipes/Restricted token backend.
   - Priority P2; Status Implemented / static for worker message-mode pipes, protected DACL, peer SID/session checks, restricted token/Job Object and mitigation creation; AppContainer/LPAC and worker/supervisor daemon integration remain pending. No live Windows credential test.
 - [ ] **[PRIVSEP-012]** Define Android process/UID limitations and migration.

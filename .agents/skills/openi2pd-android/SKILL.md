@@ -133,6 +133,41 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Keep the five navigation destinations synchronized with the bottom bar,
+  landscape rail, width resources, saved back stack and tests. More owns
+  secondary screens. Keep the retained incoming torrent outside saved
+  instance state. Apply capture protection to dialogs as well as activities.
+  A theme change must preserve the open configuration draft. Test with
+  TalkBack, large text, split screen, high contrast and reduced motion.
+- Review `UiWindowLayout` and `UiPanes` together. Match the Java
+  callback adapter to the pinned `window`, `window-java` and
+  `window-testing` versions. Keep callbacks activity-scoped, physical
+  fold bounds in window coordinates and margins in logical start order.
+  Keep the More list and current fragment stable on a pure resize.
+  Check Back from a tool entered at Home as well as More. Clear
+  fold bounds on registration when a display can change while stopped.
+  Check no events, activity restart, delayed callbacks, a folding phone,
+  large text, a visible IME and the posture test in
+  `MainActivityNavigationTest`. Do not equate reported width with a
+  separating hinge or synthetic events with device evidence.
+- Review `AdminReply` against `BuildAdminCommandResult`, especially
+  `ADDRESS-CAS` and `PRIVATE-BIND`. A substring cannot confirm a write.
+  Retain the checked frame size, action, code and result. For torrent
+  operations separate snapshots and magnet previews from write receipts,
+  require the original tunnel and cover imports via SAF as well as Binder.
+- `RouterControlOp.TREE` carries a numeric tunnel index and five strings
+  (tunnel name, infohash, URI, transfer ID and positive list revision).
+  Check the named row again after the picker. Require the exact native
+  ticket, ID and revision to prepare a paused row before accepting
+  the tree. Recheck completed metadata before resuming the selected
+  tree, including after a partially failed provider update. A paused
+  magnet without metadata resolves storage on admission.
+  Hold the command slot and the native
+  grant writer through provider completion. Always release the matching
+  ticket in `finally`. Grant changes invalidate prior deletion reviews.
+  The native disk job retires the mapping after successful cleanup. A
+  fragment callback may disappear and cannot release authority.
+
 Treat only -1 as stream EOF. Check progress against the requested
 chunk before copying bytes or updating counters, including after a
 valid prefix. During asset installation, keep one directory snapshot,
@@ -140,10 +175,11 @@ preserve operator files, and publish the exact version marker only
 after all trees succeed. Test interrupted extraction and certificate
 links with BundledAssetsTest and repeat on API 29 storage.
 
-After formatting Java, repeat clang-format in dry-run mode. Long
+Only in approved CI, repeat clang-format in dry-run mode after formatting. Long
 concatenated regex and message literals may wrap again on a second
 pass. Check method signatures across line breaks in native source
-contracts and leave the generated JNI header untouched.
+contracts. Keep declarations, generated JNI header signatures and bridge
+consumers synchronized. Leave regeneration to approved CI.
 
 Bound the physical SAF creation queue separately from the creation
 registry. A canceled owner can free its slot while its closure remains
@@ -198,15 +234,36 @@ values have no direction qualifier.
   Keep the integer resource and check the period mapping in
   `RouterStatusParserTest`.
 
-- For Android mail, trace the exact running client ticket on both
-  sides of numeric loopback connect. The inventory does not expose
-  client destinations. Keep the explicit Postman trust notice, the
-  session opt-in and the no-proxy socket. Only the inventory cursor
-  goes to the router service. Keep password buffers transient, retire
-  the worker on stop and gate every delivery by task identity. The
-  separate SAF text path accepts one confirmed document, never a path
-  or a permanent grant. Exercise MIME and listener rejection in
-  `MailMessageTest` and check provider cancellation on API 29.
+- For optional application tunnels, trace `app-route` through
+  `RouterControlOp`, JNI and `ClientContext::ApplicationRouteTicket`.
+  Bind the exact kind, local port, remote port and destination on both
+  sides of numeric loopback connect with `Proxy.NO_PROXY`. A saved
+  profile, inventory row or previous generation cannot authorize I/O.
+  `ApplicationTunnels` reuses profile, save and retire. Offer a fresh
+  draft or an exact recipe with its current ID and revision. Never
+  overwrite a custom profile, silently reload or retry an uncertain
+  write. Review `ApplicationProfileTest` and all four catalogs.
+- For IRC, require a single-use `bindIsolatedService` instance per
+  generation. Follow `IrcClient`, `IIrcSession`, the private service,
+  `IrcNative`, `IsolatedSession` and `IrcWire`. A new read precedes a
+  selection check. Reject a partial line or pending protocol output
+  before admitting a command. Acknowledge one whole line per exchange.
+  Bind each PRIVMSG and NOTICE to the local decision, verb, target and
+  text even without a new snapshot. Invalidate edits on CASEMAPPING.
+  Preserve nickname, target, phase and policy fences
+  through the two editors. Keep 32 visible events, one command and a
+  bounded snapshot queue. Reject protocol frames before writing any
+  bytes. Do not retain chat drafts across selection or foreground loss.
+  Share secure window claims with mail. Check both APK splits with and
+  without IRC, then cover service retirement on API 29 and current ART.
+- For Android mail, keep the Postman mapping warning and session
+  opt-in. Clear credentials and retire jobs on stop. Check task and
+  window identity before accepting replies. Pin UIDL selections to the
+  listener and recheck them before retrieval. Keep Bcc envelope-only.
+  A confirmed SAF text document never grants a path or a permanent
+  capability. Check `MailMessageTest`, `MailProtocolTest`,
+  `MailLifecycleTest` and `MailDocumentTest` plus provider cancellation
+  on API 29 and rotation before and after the SMTP final marker.
 
 - Check HTTP compression reviews through both Binder and JNI. The
   built-in proxy alias `main` is read-only. Submit the returned ticket
@@ -856,8 +913,9 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   verbs. A UI action rejected by the allowlist is a defect, not a fallback.
 - SAF creation tracker hints use the creation-scoped validator; they must not
   require an engine torrent id, and the admin tracker verb still requires a
-  positive id. `TorrentControl.single` and `Bulk.REMOVE_ALL*` are the typed
-  builders for the torrent detail/session actions.
+  positive id. Use `TorrentControl.single` for start, stop and reannounce.
+  Use `TorrentControl.ListOwner` for both removal forms. The embedded JNI
+  endpoint requires the revision guard even for metadata-only requests.
 - SAF metainfo creation is an AIDL v5 broker job in `:torrent_storage`
   (`beginCreation`/`creationStatus`/`readCreation`/`finishCreation`/
   `cancelCreation`): bound to broker generation, exact `(uid,pid)`, active
@@ -971,9 +1029,10 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   paths. Checking `destroyed` before `Handler.post` leaves a retirement race;
   check the epoch when the queued callback actually runs. A busy SAF queue
   completes with false (grant) or an empty diagnostic (status) for a current
-  owner; retirement drops delivery. These grant/status operations do not own
-  `torrentInFlight` and must not clear another import/export operation's busy
-  state. `TorrentSafCallbackPublisherTest` covers queued and post-retirement
+  owner. Retirement drops delivery. TREE takes `torrentInFlight` for the
+  lookup and persistence transaction. Read-only status and explicit detach
+  must never clear another operation's slot.
+  `TorrentSafCallbackPublisherTest` covers queued and post-retirement
   delivery suppression independently of Android framework scheduling.
 - I2PSnark snapshots are decoded by the bounded `TorrentRow` record, not by
   direct map lookups in the fragment. A non-numeric id is rejected, a bad
@@ -1278,3 +1337,8 @@ require two classes in one XPath report predicate. Keep the workflow
 split-report fixtures synchronized. Sanitizer expectations must account
 for retained ordinary characters as well as replaced controls and lone
 surrogates.
+
+Keep app-private controls such as the autostart marker independent of the
+asynchronous RouterConfigStore load: exclude them from the configuration
+row lock, bind their listener before loading and use a separate callback
+generation so a failed configuration load cannot disable them.

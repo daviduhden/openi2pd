@@ -10,6 +10,239 @@ Documents project documentation.
 
 # Progress log
 
+## December 30 static completion and review pass
+
+A parallel reconnaissance wave covered transports, client protocols and
+torrents, Android/TUI/CLI, build/packaging/CI, optional applications and
+privilege separation, and test/tracking consistency. No build, test,
+validator, workflow or project script was run.
+
+- Fixed destination lifecycle: `ClientDestination::Start()` now uses a
+  separate lifecycle flag so listeners created before start still start
+  the LeaseSet service and every port once. Regression added in
+  `test-streaming-registration`.
+- Fixed address-book origin loading for a final line without a trailing
+  newline; the address book is no longer disabled by that valid input.
+  Regression added in `test-addressbook-persistence`.
+- Propagated authenticated direct-garlic sender and transport authority
+  to cloves while rejecting tunnel-garlic provenance; restored non-floodfill
+  go-away RouterInfo on store acknowledgements and lookup search replies
+  with hidden-mode and self-key exclusions. Updated I2NP, netDb and DSRM
+  fixtures.
+- Caught provider failures in SSU2 Retry, PeerTest, HolePunch and
+  outbound session construction, tunnel tests and per-packet server
+  handling instead of aborting handlers or batches.
+- Tightened `ClientDisposition` to per-verb field allowlists and added
+  regression cases in `test-tui-console`. Android autostart is now a
+  local control independent of asynchronous configuration loading.
+- Enforced the shared 32-part PGP/MIME tree budget across protected
+  content and the signature leaf, with a boundary test in
+  `test-mail-pgp-mime`.
+- Split complex Perl expressions in branding, packaging inventory, proxy
+  probe and Snark exchange scripts; added `linux-worker-tests.sh` to
+  shell inventories; included hidden files except `.git` in Unix port
+  archives; registered the new TUI tests in the Unix verdict inventory.
+- Pinned the Windows data directory for direct-leaf private reads,
+  rejected `..` parent components in the log worker, and reported a
+  missing tracker datagram receiver through normal failure accounting.
+- Normalized `docs/ci/PENDING-VALIDATIONS.md` to the required
+  `ID/Component/SHA/Workflow/Platform/Priority/Reason/Status` schema and
+  added VALIDATION-0439 through VALIDATION-0448. Updated parity
+  validation, proposals, implementation notes, regressions and the
+  active handoff. All dynamic validation remains
+  `AWAITING_SUPERVISOR_APPROVAL`; CodeQL default setup still blocks a
+  push under the repository Git policy.
+
+## Local changes after fa134dfc8 — December 30, 2026
+
+CORE-4501 shares a constrained integral decoder across native route and
+profile readers and the TUI codec. The Windows worker test rejects
+unknown modes and malformed waits instead of applying an implicit delay.
+The source search found no production uses of the listed unbounded C
+conversions in the inspected native directories. This is a manual
+observation, separate from a complete memory-safety review.
+
+MAIL-4502 adds opt-in local draft snapshots, bounded attachments and
+delivery locks in the Unix client. MEM-4504 separates disabled torrent
+inventory from active engines, checks key aliases and listener sharing
+and defers destination publication until startup. CONC-4509 checks the
+artifact kind in the storage configuration reply. CRY-4501 follows each
+transport pair through provider import, pending writes, retries and
+reload. Check these independent source changes against the manual cases.
+
+HARDEN-4501 adds linked flag probes and a Linux ELF executable policy.
+TEST-4501 separates ASan and LSan runs, requires each named non-root
+worker result and keeps the selected TSan provider in the second pass.
+CRY-4501 binds mutable contexts to individual requests when a key can
+be shared. Transport and tunnel scratch now erase partial writes on
+exceptional exits. IRC-4501 associates split replies with sent requests
+and refreshes negotiated features. The desktop review identified a
+Windows host lifecycle gap in CONC-4510. All cases remain unexecuted.
+
+MEM-4501 and STORE-4501 now reject null, empty and oversized RouterInfo
+input without copying it. The parser requires the producer's initialized
+length, including artifact and JNI snapshots. TOOLS-4501 adds a positional
+diagnostic, explicit address selection and per-renderer checks. SVC-4501
+adds experimental service templates outside installation. CI-4502
+prepares manual Unix port trials and separate named case summaries.
+No new workflow ran.
+
+PORT-4502 and PORT-4503 introduce an opt-in experimental CMake path,
+kernel-specific credentials and FreeBSD descriptor-bound storage.
+MEM-4504 moves role admission before data initialization and bounds the
+tunnel option scan. CONC-4509 distinguishes failed first configuration
+from backoff and synchronizes PID snapshots. PRIV-4503 now binds access to
+the current registration across retained routes. All require manual CI.
+
+The [work register](TASKS.md) links the cumulative requests to current
+owners and open cases. Preserve the older registers. No current change
+has a build, runtime, mixed-peer or device result. Historical execution
+52628975072 concerns Perl diagnostics on an older revision. Treat
+52629030827 as a separate Debian package investigation.
+
+- CONT-4506 maps workstream counts to named packages and registers the
+  Perl consistency fixture for authorized manual runs.
+- PORT-4502 prepares FreeBSD worker rights, inherited storage roots,
+  credential transport and role admission. PORT-4503 covers Darwin
+  and NetBSD development builds and Unix endpoint checks. No platform
+  support or release status changes.
+- PRIV-4503 follows authenticated I2CP type 42 registration, connection
+  retirement and cache reuse across b33 and full-hash lookups.
+- CONC-4508 keeps cancellation local to an individual lookup subscriber.
+  STORE-4501 now distinguishes the class 15 absent-profile receipt from
+  a refused read. Signed RI publication and its dirty state share a lock.
+- PROTO-4510 covers the last unsigned sequence, failed NACK allocation,
+  reduced Java window, bounded RTT and unacknowledged SYN retry.
+- PKG-4501 and PGP-4501 prepare Debian stable and testing scenarios for
+  separate provider ABIs and require non-root provider operations.
+
+- STORE-4501 separates an empty inventory from a failed scan and
+  retains retry state on the current RouterInfo. PRIV-4502 bounds
+  address book imports and coordinates source changes with index
+  publication. CONC-4507 retires replaced subscription waits.
+- PROTO-4509 carries the UTC lookup date across caller boundaries.
+  PROTO-4510 separates the unsigned Streaming sequence from the initial
+  sentinel, preserves a reordered first pair and bounds ACK timing.
+  The fixtures include negative and zero destination speeds.
+- UP-4501 prioritizes the current peer's partial piece within a priority
+  tier and preserves progress when higher-ranked work cannot reserve space.
+
+- PGP-4501 adds a separate opt-in Unix keyring process, a typed proxy,
+  GPGME selection, signed and encrypted MIME, account keys, per-draft
+  policy and a four-language terminal review. Only prepared bytes reach
+  SMTP. The Linux floor workflow requires two distinct non-root results
+  plus the portable MIME tests. Review the capability gates, process
+  lifetime, public-only import and provider-dependent scenarios.
+
+- UP-4501 adapts `664bf6a1` at datagram creation. All receive paths
+  already resolve zero to 320 and clamp explicit counts to 320.
+  Remove the redundant write instead of saving and restoring a shared
+  value. Check both cases in `test-torrents-dht-protocol`. SNARK-4501
+  review added tracker stream closure and stopped metainfo barriers.
+- PROTO-4508 retains encrypted publication authority across a cache
+  replacement and a late FIN. Compare the signed store key across UTC
+  rollover without retaining the blinding secret. Refuse public, inner-only
+  or unauthorized replacements. Retain the previous record as a constraint
+  after expiry, never as delivery authority. IRC-4503 review also binds each
+  user line to the reviewed target, text, policy and current name mapping.
+- MEM-4503 makes option conversion transactional and rejects conflicting
+  LeaseSet settings during initial creation and shared use. Decoded client
+  keys and ordering seeds have wiping owners. Review the adapters, inherited
+  I2CP options and negative fixtures with an independent reader.
+- MAIL-4503 adds listener review, UTF-8 SAF preview and UIDL checks across
+  pages. IRC-4503 connects a foreground Android chat view to a new isolated
+  instance of the C++ client. It rechecks the application route, consumes
+  bounded frames, retires callbacks with the view and keeps one outstanding
+  command. The service has no OTR provider. The Android workflow now checks
+  two JNI surfaces, APK exports and application-specific JUnit evidence.
+- PKG-4501 and SVC-4501 separate directory preparation from unprivileged
+  log creation and exercise explicitly selected mail, IRC and OTR profiles.
+  Neither the package checks nor the migration fixtures have run.
+- CONC-4506 compares the outstanding reverse-key announcements in
+  PROP-2082 with the pinned Java source. Review covers delayed acknowledgments
+  and ownership of the exact pending key set. CONC-4505 includes the
+  original generation in lookup retries. Route dispatch holds one pool
+  snapshot and distinguishes a retired owner from a bootstrap tunnel.
+- PROTO-4506 covers I2CP completion across an executor handoff. PROTO-4507
+  covers UDP peer restrictions, independent port ownership, blinded SAM
+  resolution and release of queue reservations on disconnect. SNARK-4502
+  extends this lifecycle through DHT removal and tracker retransmission.
+- CONC-4504 and CONC-4505 bind delayed responses and synchronous key
+  insertion to the current run. Blinded lookup and retained datagram
+  owners cannot authorize a new public lookup after teardown. Review
+  cancellation and token ownership from registration through shutdown.
+- PROTO-4505 separates local send admission from acknowledgment and
+  passes the observed framing through the tunnel registration. The
+  general receiver retains the original full-identity signature.
+- MAIL-4502 covers capability-gated read-only IMAP, POP3 size and
+  stable selection checks and SMTP challenge handling. PKG-4501 adds
+  opt-in client builds for Debian, RPM, Nix and Guix. Verify installed
+  files and dependency closures separately from source configuration.
+- CONC-4502 stages all key sections before registry replacement.
+  Readers retain the same signing snapshot for identity and framing.
+  The local LeaseSet builder serializes timestamps and compares the
+  key generation at commit, including offline renewals.
+- CONC-4503 and PROTO-4504 make shared garlic paths immutable after
+  publication. Read the signed expiry with the individual lease,
+  keep blinded refresh scoped to the destination and detach datagram
+  lookup admission from the send lock.
+- SEC-4501 and MEM-4502 replace path-based key reload and fixed-size
+  cleanup in the compact output path. Private class 25 returns `DK00`
+  only for a missing leaf. Direct and delegated writes preserve an
+  existing identity, even after a competing creation. CONC-4502 covers
+  the separate idle-identity transition.
+- PROTO-4501 and PROTO-4502 bind peer identity on receipt. Ordinary
+  unwrapped replies require the live originating session. Client
+  LeaseSet lookups accept one referral from the active attempt.
+- FEAT-0446 and IPC-4504 require a complete paged preview, exact
+  service labels and matching service IDs on successful transitions.
+- CLI-4501 adds single exchanges via `i2pd-tui` with a fixed grammar,
+  numeric and enumerated public projections and JSON support. The
+  separate `i2pdctl` path is unchanged. Check `test-tui-console`
+  together with the selective Windows test filter.
+- PROTO-4502 records authenticated direct peer identity on NTCP2 and
+  SSU2 delivery without retaining a session in the netDb queue. The
+  reply parser can limit retained referrals while still checking the
+  complete wire length. Peer checks for direct answers and authority
+  to return a decrypted entry are separate from parser admission.
+- IPC-4504 adds typed responses for administrative and torrent writes.
+  An IPC frame, delayed command and completed operation are separate
+  states. Android binds the reply to its operation. Both clients require
+  a matching torrent tunnel. A worker claim can outlive a response
+  deadline. Close the SAF provider before racing cancellation with
+  native submission. See the protocol, admission and Android JVM cases.
+- AND-4502 includes listener replacement, safe pane bounds and navigation
+  back to Home after opening a tool in a wide window. FEAT-0442 retires
+  partial blocks on folder changes before new payload writes.
+- INTEROP-0439 and INTEROP-0440 cover SAM stream setup and cancellation, isolation
+  for synthetic Java peers, service-port selection and exact EOF checks.
+- PRIV-4501 and SEC-4500 share UTF-8 and field redaction for the
+  producer, Unix and Windows log paths and administrative replies.
+  The writer uses an independent snapshot. See the lifecycle, diagnostic
+  sink, worker and TUI fixtures before changing retention or error paths.
+- MAIL-4502 and IRC-4502 add optional Unix terminal workspaces. Distinct
+  CMake components share route checks. Traditional client tunnels carry
+  mail. Filtered IRC tunnels are required for native IRC route checks.
+- FEAT-0441 and FEAT-0442 cover torrent removal by revision and exclusive
+  SAF mapping changes. Check both the command and the queued worker.
+- REG-0443 and FEAT-0444 through FEAT-0447 cover Android traffic and
+  appearance, input profiles, display safety, runtime services and local
+  preferences. Readers and writers use distinct trust boundaries.
+- REG-0448 separates workflow approval from source execution. The
+  environment and its reviewer restrictions still need external evidence.
+- IPC-4501 through IPC-4503 cover Unix listener ownership, a bounded
+  multiplexer for simultaneous clients, the APP-ROUTE generation and
+  I2PControl listener restart. Test both sides of the peer check and
+  the exact listener before allowing any application payload.
+- MAIL-4501, MAIL-4502, IRC-4501 and OTR-4501 now have protocol and
+  provider fixtures. Keep them distinct from UI and process isolation.
+  The provider supports OTRv3 on a POSIX desktop, with one active
+  remote instance per private conversation. Independent clients and
+  cross-platform interoperability await a controlled campaign.
+- SEC-4500, IRC-4501 and DOC-4501 through DOC-4504 have independent
+  implementation and editorial scopes. Consult the work register before
+  assigning follow-up work.
+
 ## REG-0435 through REG-0438 — December 30, 2026
 
 Reviewed successful Linux jobs for SWIG and PIE diagnostics. Changed the

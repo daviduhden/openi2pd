@@ -13,6 +13,23 @@ and license details.
 
 # openi2pd I2P interoperability
 
+For private LeaseSets, compare the authority that admitted the answer
+with the current I2CP registration at the point of use. Test retained
+streams and datagrams after a same-kind credential replacement. Fresh
+authorization can reopen an identical signed publication. It cannot
+grant a different session the original credential. Review
+`CheckGrantLifetime`, `TestBlindedCredentialRotation` and
+`OpenPrivateReply` alongside the live consumers. Test both caller
+directions separately from local cache and source guards.
+
+Trace UDP source, relay, application and destination ports independently.
+The TCP peer controls SOCKS association source admission. A protocol-
+specific listener must respect both halves of a tunnel reservation. Keep
+the blinded record through deferred SAM handoff. For queued datagrams,
+check revocation after wrapping, before the tunnel call. A true local
+send result only reports queue admission. For I2CP, follow both executor
+paths and check the same cache entry and request generation before commit.
+
 Trace each referral through delayed delivery, duplicate requests and
 tunnel withdrawal. Keep the narrowest direct-route permission. Compare
 the request envelope selected for the floodfill separately from the
@@ -141,7 +158,8 @@ absent blocks. Compare pointer and span failure outputs separately.
   hosts/clients config without subscriptions or console), and temporary
   0700/0600 keys; `.b32.i2p` targets avoid public DNS. Negative controls cover
   loopback, private `10.0.0.1` and documentation clearnet `192.0.2.1` with no
-  configured outproxy; failure log heads/tails go to stderr. Java 2.14.1
+  configured outproxy. Keep raw router and client logs out of stderr
+  and artifacts. Require the exact reply bytes and EOF. Java 2.14.1
   requires ElGamal destination certificates for session creation while
   `option.i2cp.leaseSetEncType=4` restricts LeaseSet2 to ECIES X25519;
   Java `startHttpClient()` does not pass a private key file to
@@ -756,6 +774,16 @@ a new advertised network capability.
   Preserve the last snapshot on rejection and revoke reload at Stop.
   Exercise parallel readers and the final-component link checks in
   `test-blocklist-enforce` without resolving names or logging operands.
+- Mixed fixtures require both Java SAM `I2PClient.PROP_TCP_*` properties,
+  verified RouterInfo bytes before seeding and the same peer identities
+  after shutdown. Compare eight HELLO cases per bridge separately from
+  four SAM streams. Require 66,059 bytes each way and clean EOF. Keep
+  the 1234/2345 I2CP payload ports distinct. Java SOCKS5's successive
+  2 and 4 refusals are separate frames on this pinned tag.
+- Match `CanQueueDatabaseLookup` with `NetDb::HandleDatabaseLookupMsg`.
+  Check the origin and local role again after queuing. Explicit RI and
+  LS lookups can reach an ordinary visible router. Preserve live peer
+  context for direct DSRMs and never inherit that authority in a copy.
 - NetDb lookup budget: 14 replies per 120 s reply tunnel when floodfill, 3
   otherwise; a non-floodfill drops EXPL and ANY before the throttle is charged.
 - Tracker accounting matches Java `TrackerClient`: `left` is the whole-torrent
@@ -763,8 +791,17 @@ a new advertised network capability.
   piece to be verified, while local Seeding/promotion remain selection-based.
   Advertised intervals are floored at 15 minutes and raised by a larger
   `min interval`; the internal failure ladder is capped at 30 minutes.
-- Address-book merges keep pre-existing destinations (Java `Daemon.java`);
-  last-wins applies only to duplicate lines inside one source.
+- Address-book merges preserve existing destinations (Java `Daemon.java`).
+  Check conflicting entries within one source separately. Keep source
+  grants tied to the durable index. Ignore stale grants after index loss
+  and treat a failed inspection differently from an empty index. Never
+  promote authority after a lost write acknowledgment.
+- Compare Streaming against Java `Packet.java` with unsigned 32-bit wire
+  sequence numbers. Keep the initial sentinel separate. Exercise packet
+  2 before 1 after the handshake, a saved duplicate, a late canceled
+  acknowledgment and an empty receive gap at the SYN retry limit.
+  Compare the NACK count against actual missing packets. Pacing on a
+  monotonic clock still needs a strictly positive credit interval.
 - Address-book feed origin is not command authenticity. Proposal 112 signed
   entries now use trimmed/lower-case `name=dest` canonical preimages, verify
   `sig`/`oldsig` and stage actions in an explicit local review queue while
@@ -804,10 +841,14 @@ a new advertised network capability.
   Padding and Termination. PeerTest msg 5 never publishes an address; msg 7 is
   corroborated against the Charlie learned in msg 4; msg 4→6 targets pass
   endpoint/reserved/blocklist checks. PeerTest/HolePunch accept `ver` 2..4.
-- SSU2 `Established()` in `SessionConfirmedSent` requires an ACK covering packet
-  0; a version-rejection Retry with token 0 must request a fresh token so the
-  PQ fallback stays reachable. RouterInfo blocks require the single-fragment
-  byte 0x01.
+- In `SessionConfirmedSent`, validate the entire Data payload. An explicit
+  ACK must reach packet zero, possibly after a gap, and stay below the
+  next send number. Authenticated Data without an ACK can confirm a lost
+  first response. Termination takes precedence. Check the original
+  endpoint, encrypted initial fragment, deadline and retry budget before
+  repeating ACK 0 on the responder. A version-rejection Retry with token
+  zero needs a fresh token. Consume a nonzero Retry token only once.
+  RouterInfo blocks require the single-fragment byte 0x01.
 
 - Ratchet NSR selection follows Java `RatchetSKM`: the first inbound tagset
   that receives a tag selects the outbound split; a lost latest NSR must not
@@ -843,9 +884,22 @@ a new advertised network capability.
 - A MetaLeaseSet is valid only with zero revocations and header `expires` equal
   to the latest entry: Java re-serialises that canonical form before verifying.
   Do not restore the old one-way clamp.
-- Reply-key 0x12 is parse-only and fail-closed: Java 2.14.0 has no sender/KDF,
-  reads it into an unused key and answers cleartext; the spec derived form is
-  TBD. Do not invent a KDF, and do not answer cleartext.
+- Reply-key 0x12 remains parse-only in the 2.14.1 comparison. Keep the
+  derived mode closed until a specified KDF and an interoperable sender
+  exist. Do not answer cleartext.
+- Bind a DSRM to the original attempt, its peer and the selected
+  return route. Parsing a full sender field cannot establish authority.
+  Keep the client encrypted-reply path separate. Recheck `DiscoveryPath`
+  on retries and delayed referrals after loss of a tunnel pair.
+  On client sends trace `ContainsLease`, `RefreshPeerLeaseSet` and the
+  exact shared path expiry through both selection and final dispatch.
+  Bind a multi-day `BlindedRenewal` to the earlier and requested public
+  store keys. Carry it only through the synchronous completion for the
+  matching generation. A cache read cannot supply this authority.
+- For the isolated I2PSnark driver, inspect the Java unannouncer and native
+  `FinishTrackerResponse` before changing the stop barrier. Require EOF,
+  unchanged metainfo on the stopped Java receiver and both final stream
+  closures. Keep identity bindings across topics and retain deadlines.
 - Transport request-flood RIs are forwarded only by a floodfill and within the
   3/90 s per-key budget. netDb uses deterministic 1024/1000/4000 caps, not
   Java's probabilistic pdrop.
@@ -1292,3 +1346,10 @@ advertised MTU and the last attempted test. None proves a live mapping.
   member `async_read_some`, not a free `boost::asio::async_read_some`.
   RouterInfo artifact identity-length locals must be mutable before they
   are validated and hashed.
+- A clove of a garlic received directly from an authenticated transport
+  inherits that outer peer and session through `RouterContext`, including
+  nested direct garlic; a clove of tunnel-delivered garlic must never gain
+  netDb reply authority. Non-floodfill store acknowledgements and search
+  replies return the RouterInfo go-away only when visible and not storing
+  our own key. Compare both directions with Java 2.14.1 before claiming
+  wire parity.

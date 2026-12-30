@@ -13,6 +13,15 @@ and license details.
 
 # openi2pd Linux and Windows backends
 
+Trace administratively requested stops into both Windows hosts. The
+SCM dispatcher only posts control requests. `ServiceMain` owns status,
+daemon lifecycle and the final persistence result. Keep the instance
+alive through callbacks. Never block the dispatcher on a join or send
+two `SERVICE_STOPPED` reports. In desktop mode check the daemon flag
+with and without queued messages. Restore the original transit preference
+only on a canceled graceful countdown. Review `test-win32-shutdown-deadline`,
+`test-win32-com-contracts` and the static GUI and service guards together.
+
 ## Activate when
 
 Use this skill for platform-specific IPC, sandbox and process mechanics on
@@ -474,11 +483,11 @@ worker exit; retain both without removing containment to change results.
   test both directions. `WindowsWorkerSupervisor::Start` must validate a
   delegated write root before creating an AppContainer, otherwise a
   fail-closed test leaves one-time profile/runtime handles.
-- Linux log confinement is a read and write boundary: the Log profile sets
-  `restrictFilesystemReads=true`, and `LogWorker` allows only the configured
-  log file (file rule, not its parent) plus an existing regular
-  `/etc/localtime`. Landlock headers/ABI absence fails closed even when
-  `requireLandlock=false`; never restore the old read-open fallback.
+- Linux log workers use a preopened append-only sink or local syslog.
+  The only new read allowed by the Landlock profile is an existing regular
+  `/etc/localtime`. FileLog denies socket creation and truncation. Preserve
+  the log supervisor's AF_UNIX filter across exec and the descriptor-only
+  torrent sizing path. Check required Landlock rights at runtime.
 - `WindowsWorkerSupervisor` no longer returns a raw channel pointer. Use
   `ChannelSnapshot()`, serialized `SendUntil`/`ReceiveUntil`/`CloseChannel`
   and snapshot accessors; `Start()` is single-use and serialized by

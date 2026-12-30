@@ -51,8 +51,10 @@ sections.
 - `.agents/skills/README.md` for skill selection and ownership boundaries.
 - Current `git status --short` and `git diff` as read-only inputs; preserve
   preexisting user changes per [Workflow](../../workflows/STATIC-DEVELOPMENT.md#workflow).
-- The current session task registry, plan and active subagent list before
-  delegating or integrating work.
+- Reconcile the [cumulative register](../../tracking/TASKS.md), handoff,
+  active subagents and actual diff before delegating or integrating.
+  Recover earlier compatible tasks into the active scope. Keep later
+  independent prompts queued until every result has been integrated.
 
 ## Reference sources
 
@@ -179,8 +181,22 @@ when editing this skill.
 
 ## Tracking
 
-Task-registry states: `PENDING`, `RUNNING`, `WAITING`, `COMPLETED`, `FAILED`,
+Transient subagent states: `PENDING`, `RUNNING`, `WAITING`, `COMPLETED`, `FAILED`,
 `BLOCKED`, `CANCELLED`, `INTEGRATED`, `VERIFIED`.
+
+Use the two durable columns in [TASKS.md](../../tracking/TASKS.md) for
+work across sessions. Preserve unresolved proposals and add the reason
+for any replacement. Before compaction, record exclusive paths, completed
+edits, reviewer findings, unresolved dependencies and the next step.
+Use spare capacity on unrelated work inside the active program. Verify
+the actual consumer paths before treating a worker report as integrated.
+
+Reconcile the [coverage matrix](../../tracking/WORKSTREAMS.md) on every
+change in active IDs, area membership or technical state. Count each
+package once in each applicable row. Do not add rows together or treat
+prepared cases as passed. The manual `test_workstreams.t` contract can
+detect arithmetic and membership errors. It cannot verify the claims in
+the evidence column. Keep evidence, authorization and assignments separate.
 
 Maintain objective progress, dependencies, owners, results, pending
 verifications and blockers in the session registry using the reference

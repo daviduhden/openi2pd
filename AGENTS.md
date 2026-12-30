@@ -1,29 +1,27 @@
 <!--
 See the LICENSE file at the top of the project tree for copyright
 and license details.
-
 -->
 
 # openi2pd agent instructions
 
-openi2pd is a native C++23 I2P router with a terminal client and a Java 25
-Android app. Keep the desktop router independent of the JVM. Review the
+Start with the [index](.agents/README.md), [handoff](.agents/tracking/CONTINUATION.md)
+and [cumulative register](.agents/tracking/TASKS.md). Keep [workstream
+coverage](.agents/tracking/WORKSTREAMS.md) aligned with the technical state
+of each work package. Retain every unresolved dependency. Read the
 [architecture](.agents/context/ARCHITECTURE.md) before changing ownership
-or crossing a process boundary.
-
-Start with the [agent index](.agents/README.md) and
-[handoff](.agents/tracking/CONTINUATION.md). These instructions govern
-agents. Human build instructions do not grant agents execution rights.
-Paths in backticks are repository-relative unless stated otherwise.
+or crossing a process boundary. Human instructions confer no execution rights.
 
 ## Mandatory operating policy
 
-One active task at a time. Launch several read-only specialists before
-editing. Give each writer exclusive paths. Review changes independently,
-resolve conflicts and wait for every descendant before answering or
-starting another task. If delegation is unavailable, state the limitation
-and continue authorized static work. Follow the
-[coordination procedure](.agents/workflows/SUBAGENT-COORDINATION.md).
+Compatible instructions accumulate. Resume unfinished work across sessions
+as part of the active task. A later conflict changes only the affected
+requirement. Keep proposals and partial results until a documented resolution.
+Give independent work to parallel writers with exclusive paths. Assign
+separate reviewers. The coordinator reviews each diff, resolves conflicts,
+integrates results and waits for every descendant before closing the task or
+advancing the queue. Record unavailable delegation or queue controls and
+continue the authorized work. Follow [coordination](.agents/workflows/SUBAGENT-COORDINATION.md).
 
 **ONE PROMPT AT A TIME.**
 **MULTIPLE SUBAGENTS PER PROMPT.**
@@ -34,124 +32,83 @@ and continue authorized static work. Follow the
 
 ## Permanent autonomous development policy
 
-These instructions are permanent, apply to the coordinator and every
-subagent, and remain available for future sessions; update this section, the
-applicable Agent Skills and documentation whenever reusable knowledge changes.
-
 - For every implementation change, including small edits, launch several
-  read-only reconnaissance and investigation subagents over independent areas
-  before modifying files; distribute independent implementation units among
-  subagents when work volume justifies it and avoid simultaneous incompatible
-  edits to the same files. Wait for every subagent, integrate its results and
-  pass the synchronization barrier before finalizing the active prompt or
-  starting the next queued prompt.
-- Before modifying files, always consult `.agents/tracking/TODO.md`, `ROADMAP.md`,
-  `.agents/tracking/PROGRESS.md`, `AGENTS.md`, the applicable Agent Skills, compatibility
+  read-only specialists before editing. Inspect `.agents/tracking/TODO.md`,
+  `ROADMAP.md`, `.agents/tracking/PROGRESS.md`, applicable skills, compatibility
   matrices/registers (`docs/FEATURE-PARITY.md`, `docs/INTEROPERABILITY.md`,
-  `docs/torrent/snark-compatibility.md`, `docs/packaging/COMPATIBILITY.md` and
-  owning references), current `git status`/`git diff` and relevant historical
-  GitHub Actions results with read-only `gh`. Continue from the real repository
-  state without repeating completed work.
-- Implement justified improvements directly; do not limit work to reports or
-  proposals unless the user explicitly requests a read-only review. Deep
-  refactorings and ambitious changes are allowed even when later manual CI
-  corrections are needed, provided security, interoperability and correctness
-  are preserved.
-- Local execution is restricted exclusively to static analysis, source
-  inspection, read-only Git, documentation and existing GitHub Actions
-  results. Never compile, configure builds, preprocess, run tests, sanitizers,
-  fuzzers, Gradle, Doxygen/Javadoc generation, package tools, project scripts,
-  validators, generators or compiler `-fsyntax-only` locally. Prepare focused
-  regressions and compile-free checks for manual-only GitHub Actions CI.
-- Inspect relevant historical GitHub Actions errors, warnings, skips and
-  results with read-only `gh` before modifying related code, and search the
-  repository for semantically equivalent patterns to correct justified
-  instances preventively. Never dispatch, rerun, cancel, publish or mutate
-  remote workflows, artifacts, releases, packages or settings without explicit
-  authorization in the active prompt for that specific operation.
-- Never create commits, pushes, tags, releases, publications or worktrees
-  unless the user explicitly authorizes that operation for the active prompt;
-  authorization never carries over to another prompt. Subagents never perform
-  Git or release operations. Use the configured Git identity and never
-  attribute authorship or co-authorship to an agent or add agent, co-author or
-  generated-by trailers.
-- Before an authorized push, check with read-only `gh api
-  repos/<owner>/<repo>/code-scanning/default-setup` whether GitHub-managed
-  CodeQL default setup could trigger automatic verification outside the
-  authorized scope; if it remains configured, leave commits local and record
-  the pending push rather than disabling or changing remote settings.
-- Preserve C++23, Java 25, ncursesw, Material Design 3 Views, Perl, OpenBSD,
-  LibreSSL, OpenSSL support, native IPC and privilege separation. Keep English,
-  Spanish, Russian and Simplified Chinese (`zh-Hans`) as official languages,
-  with English as the source catalog and fallback; preserve openi2pd identity,
-  technical identifiers, paths and persisted formats unless an approved
-  migration exists.
-- The primary objectives are complete functional equivalence and bidirectional
+  `docs/torrent/snark-compatibility.md`, `docs/packaging/COMPATIBILITY.md`),
+  their owning references, current `git status`/`git diff` and relevant historical
+  GitHub Actions results with read-only `gh`. Check consumers and new files.
+- Implement justified changes within scope. Treat each diagnostic as a
+  root-cause investigation trigger. Never consider a correction finished
+  without reviewing equivalent paths and recording regressions. Use
+  [constraints](.agents/context/CONSTRAINTS.md) and [maintenance](.agents/workflows/MAINTENANCE.md).
+- Keep opt-in Unix builds, effective isolation, service installation and
+  release support separate. Check [platform evidence](.agents/skills/openi2pd-packaging/references/package-matrix.md)
+  before changing an advertised support level.
+- Preserve C++23, native IPC, privilege separation, OpenBSD, LibreSSL,
+  OpenSSL 3/4, Perl, optional applications and a JVM-free desktop without
+  browser administration. Keep ncursesw actions reachable under Default,
+  Vi and Emacs. Use Java 25 and Material 3 Expressive Views on Android.
+  Design for phones, tablets, resizing, accessible input and all four
+  languages. English is the fallback for Spanish, Russian and Simplified
+  Chinese. Preserve branding, licenses, technical names and stored formats.
+- Target native functional equivalence and bidirectional
   interoperability with the latest stable I2P Java release (currently pinned
-  to `i2p-2.14.1`; re-check the latest stable tag read-only and update
-  provenance before changing the target). Compare both caller directions,
-  producer/consumer formats and observable behavior; never declare
+  to `i2p-2.14.1`). Recheck [provenance](.agents/context/REFERENCES.md)
+  before changing reference. Trace each direction separately. Never claim
   compatibility or interoperability complete without sufficient evidence,
-  including cross-implementation or manual-CI validation where required. Never
-  weaken security, anonymity, sandboxing, privilege separation, cryptographic
-  checks or untrusted-input limits for compatibility.
-- Update `.agents/tracking/TODO.md`, `ROADMAP.md`, `.agents/tracking/PROGRESS.md`, `AGENTS.md`, affected Agent
-  Skills and documentation after every significant progress. Write repository
-  documentation, code comments, agent instructions and commit messages in
-  technical US English; the coordinator's final user-facing report MUST be in
-  Spanish, including task IDs, changed files, decisions, unresolved findings,
-  tests prepared but not run and required manual validations.
-
-- Track development, interoperability review and supervisor validation
-  separately using the [feature inventory](docs/parity/inventory.md). A
-  workflow gate or recorded SHA cannot authorize execution. For Linux,
-  verify [reviewer prerequisites](docs/ci/SUPERVISOR-APPROVAL.md) separately
-  from source checks. Keep incomplete evidence out of pass counts.
+  including real exchanges where required. Preserve authentication, privacy,
+  key isolation, bounded inputs and sandbox policies.
+  Review sensitive output before it enters a queue, UI, file or test
+  report. Keep listener, session and storage generations distinct.
+  A queued administrative write needs a confirmed outcome before a
+  client reports success. Keep sender and reply routing checks intact
+  when enabling a previously unreachable handler. Review an optional
+  application's listener, operating system authority and UI lifetime
+  independently. A process name alone grants no isolation. Review
+  optional providers against the [key ownership rules](.agents/skills/openi2pd-cryptography/SKILL.md).
+  Preserve explicit opt-in, separate homes and closed failure.
+  Bind recovery to the same owner and operation. Never treat a saved
+  draft or an unconfirmed submission as permission to send again.
+  Require a positive verdict for each mandatory case in the selected
+  configuration. Distinguish toolchain support, linked images and
+  runtime behavior in the [build matrix](.agents/skills/openi2pd-build/references/build-matrix.md).
 
 ## Hard rules
 
-Never run automated analysis or approve your own validation. Local
-commands in human guides are for developers only.
-
-Project scripts, source validators, generators and compile-free checkers;
-reserve all four for manual CI. Treat each diagnostic as a
-root-cause investigation trigger. Never consider a correction finished
-until you have checked equivalent consumers and recorded pending tests.
-When moving guidance, check both the file-specific phrases in
-`.agent-knowledge-validator.toml` and the combined policy text in
-`tests/check-agent-skills.cmake`.
-
-For multi-stage jobs, record the last completed stage and any skipped
-dependents. Compare root and unprivileged test reports by case name.
-Keep source extraction, adapter linkage and package assembly separate
-when attributing validation to a revision.
-
-Respect [engineering constraints](.agents/context/CONSTRAINTS.md),
-[static development](.agents/workflows/STATIC-DEVELOPMENT.md) and
-[CI policy](.agents/workflows/CI-POLICY.md). Protect secrets, lifetime
-authority, platform sandboxes and compatibility. Never log credentials.
-Inspect [pending validations](.agents/tracking/PENDING-VALIDATIONS.md)
-before attributing any evidence to a revision.
-
-Trace startup policy through both the daemon and the embedded API.
-Keep the same data-directory lock from before session cleanup through
-the last persistence drain. Review proxy publication and actual socket
-selection together. A local relay fixture cannot establish Java traffic.
+- Use [manual static inspection](.agents/workflows/STATIC-DEVELOPMENT.md).
+  Never build, configure, preprocess, run tests, benchmarks, sanitizers,
+  validators, generators or compiler `-fsyntax-only` locally. Prepare focused
+  regressions for manual CI. Reserve these operations for authorized CI.
+  Project scripts, source validators, generators and compile-free checkers;
+  all require separate approval. Inspect diffs manually. Include the same
+  restrictions in every delegation. Never log credentials.
+- No self-approval. Only the human supervisor may authorize validation.
+  Never dispatch, rerun, cancel or mutate remote operations without explicit
+  authorization in the active prompt for that specific operation.
+  Keep [CI](.agents/workflows/CI-POLICY.md) manual. Distinguish source,
+  [pending work](.agents/tracking/PENDING-VALIDATIONS.md) and exact-SHA evidence.
 
 ## Stable releases on main
 
-Preserve the working tree. Only the coordinator may perform specifically
-authorized Git writes. Verify origin, main, identity, hooks and automatic
-scanning. No AI attribution, force pushes, release branches or tag
-replacement. See [Git policy](.agents/workflows/GIT-POLICY.md) and
-[release procedure](.agents/workflows/RELEASE-POLICY.md).
-For upgrade evidence, record both the previous release commit and
-the candidate SHA. Keep all synthetic identities out of artifacts.
+Preserve the working tree and Git identity. Only the coordinator may perform
+specifically authorized Git writes, including worktrees and publication.
+An authorization never carries over to another prompt. No agent attribution,
+force push, release branches or tag replacement. Before an authorized push,
+check hooks, automatic triggers and with read-only `gh api
+repos/<owner>/<repo>/code-scanning/default-setup` whether GitHub-managed
+CodeQL could run. Keep the push pending if automatic checks remain enabled.
+Follow [Git policy](.agents/workflows/GIT-POLICY.md) and [releases](.agents/workflows/RELEASE-POLICY.md).
 
 ## Source documentation policy
 
-Keep human guides in docs/ and operational records in .agents/. Preserve
-attribution. Use the [writing rules](.agents/workflows/MAINTENANCE.md#source-documentation-policy).
+Keep human guides in `docs/` and operational records in `.agents/`.
+Follow [source documentation rules](.agents/workflows/MAINTENANCE.md#source-documentation-policy).
+Static corrections and their prepared regressions belong in
+[BUILD-REGRESSIONS](docs/BUILD-REGRESSIONS.md) and the pending matrix in
+[PENDING-VALIDATIONS](docs/ci/PENDING-VALIDATIONS.md); neither is dynamic
+evidence until an authorized manual run records the exact revision.
 
 ## Continuous Agent & Skills Maintenance
 
@@ -165,5 +122,8 @@ A code change without the corresponding agent knowledge maintenance is considere
 
 Never claim completion when the synchronization step has been skipped or has failed.
 
-Use the [maintenance procedure](.agents/workflows/MAINTENANCE.md)
-and [skill index](.agents/skills/README.md). Report pending checks.
+Update tracking, decisions, handoff, this file, affected [skills](.agents/skills/README.md)
+and public documentation after significant changes. Write repository material in
+technical US English; the coordinator's final user-facing report MUST be in
+Spanish, including task IDs, changed files, decisions, unresolved findings,
+tests prepared but not run and required manual validations.

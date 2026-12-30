@@ -13,6 +13,32 @@ and license details.
 
 # openi2pd privilege separation
 
+The daemon preflight and the configuration loader share file limits
+and boolean parsing. They can still observe different revisions.
+Repeat the platform and worker authorization check at use. Keep the
+storage root bound across an exceptional retry and release it on a
+failed first start. A diagnostic PID grants no authority to signal.
+Require direct-child ownership and stable lifetime in exit fixtures.
+Check `test-datastorage-client` and `test-freebsd-capsicum`.
+
+For PORT-4502 follow `PermitsUnixWorker` from parent and exec through
+`RunWorker.cpp`, `Channel.cpp` and `FreeBSDSandbox.cpp`. Only the two
+inherited storage roles use Capsicum. Verify descriptor 4, the fixed
+hello, `procctl`, persistent `SCM_CREDS2` with sender PID and role
+rights before any request. Preserve the refusal of extra descriptors
+in both directions. Check kernel rejection and every restart.
+For PORT-4503 use pathname sockets in peer identity tests. NetBSD and
+FreeBSD socket pairs cannot stand in for the pathname handshake. Never
+infer sequenced packet support on Darwin from the type constant.
+
+Before moving worker requests, trace `PreparePrivsepIdentity` through
+role admission, the directory lock, startup cleanup, privilege drop and
+the first configuration exchange. `WorkerPid()` is a diagnostic
+snapshot only. Keep the lifecycle lock around changes to the child
+handle and process observations. Separate failed initial binding from a
+failed restart of an already authorized root. Check the real NetBSD,
+FreeBSD and Darwin service templates for options overriding policy.
+
 Hold the FS directory lock across daemon fork and final persistence.
 Keep the lock descriptor above worker bootstrap slots. Embedded callers
 share the lock but lack the daemon supervisor. Reject requested worker
@@ -112,6 +138,20 @@ Ask for:
   worker is not global separation.
 
 ## Known issues and decisions
+
+Keep first-time DataStorage configuration transactional. An acknowledgment
+must match the new generation, request ID, operation and zero artifact
+kind. Refusal or failure releases the candidate root. A later recovery
+keeps its existing root. Inspect CONC-4509 and the synthetic client cases
+before changing process replacement, stop or diagnostic PID ownership.
+
+The optional mail provider forks before terminal initialization and
+credential input. Review `mail/OpenPgpWorker.cpp` separately from the
+daemon supervisor. Check inherited descriptors, credentials, sequence,
+bounded cancellation, retirement, EOF and import ambiguity. The helper
+uses the local-socket filter on supported Linux targets. OpenBSD permits
+a local GnuPG engine outside the router pledge. Do not equate the shared
+desktop UID with distinct OS ownership or forward a private key.
 
 For Windows rejection fixtures, queue the invalid hello before starting
 the legitimate client. Retain the malformed peer until rearm so an
@@ -472,8 +512,15 @@ the direct file as a fallback.
   contract: 3 channel, 4 inherited root (OpenBSD), 5 identity, ≥6 closed.
 - `privsep.artifacts` delegates the netDb RouterInfo cache, peer profiles and
   destination private keys to the data-storage worker with canonical names,
-  staging slots and an atomic no-follow replace; the installed writer is the
-  only path and a failure must never fall back to a local write.
+  staging slots and no-follow publication. Destination keys and managed
+  identities are create-only. Check `PublishNewPrivateFile` on Unix and
+  the held Windows parent plus owner/SYSTEM DACL. Installation forbids
+  local fallback, including after a worker retires. Exercise interruption
+  between link and unlink and rejection of the resulting extra link.
+  For private class 25 require the complete 71-byte v8 selector, canonical
+  base32 and one supported type. Check the exact lengths and `DK00`
+  rules in [the IPC inventory](../../../docs/security/ipc-protocol.md#registered-private-inputs).
+  An opaque write name must never imply private-read authority.
   Audit private reads against `ClassifyPrivateInput` independently
   of write classes. Match every caller limit and leaf on both sides.
   Require one open snapshot, consecutive requests, full selector echo
@@ -719,11 +766,24 @@ the direct file as a fallback.
   `Send` therefore permits `Error` in either direction. A supervisor
   configuration failure is handle-neutral only if it validates the delegated
   root before creating a profile/token/job.
-- The Linux log worker profile now enforces read confinement through
-  `readablePaths` (`READ_FILE` for files, `READ_FILE|READ_DIR` for
-  directories) and fails closed when Landlock is unavailable. Allow only the
-  concrete log file and optional regular `/etc/localtime`; never grant the
-  parent directory, `EXECUTE`, or general data/config reads.
+- Retire the log callback before the worker. A callback already copied by
+  the logger must still own its sink. Serialize `Shutdown` with a write
+  or a replacement handshake, reject late writes and never replay an
+  uncertain send. Anchor file paths before daemonization without following
+  symlinks. Pass the original view to the bounded redactor so both POSIX
+  and Windows keep the truncation marker.
+- The Linux log worker fails closed without Landlock. Allow only an
+  optional regular `/etc/localtime` for new reads. The file sink uses
+  a preopened append-only descriptor. Recheck size before promotion.
+  The log supervisor can still exec and reap, but its socket filter
+  allows only AF_UNIX. Keep the final file worker's stricter socket,
+  metadata, resize and flag restrictions. Configuration and readiness
+  share a deadline. Verify shutdown and signal handling on each host.
+  Preserve `libi2pd/LogText.h` at the producer and the receiving sinks.
+- `UnixPeer.h` checks connection credentials on administrative channels.
+  A listener generation issued by `APP-ROUTE` authorizes no mutation.
+  A kernel peer snapshot never substitutes for per-frame verification
+  after credential drops. Keep platform-specific checks in the channel.
 - `WindowsWorkerSupervisor::Channel()` is removed: callers use
   `ChannelSnapshot()` and serialized `SendUntil`/`ReceiveUntil`/`CloseChannel`.
   `Start()` is one-shot under `m_LifecycleMutex`; snapshot accessors avoid
@@ -806,6 +866,13 @@ the direct file as a fallback.
   validation comes from the shared `IsAddressBookState`/`ValidArtifactSize`
   predicates and delegated worker layout. Keep direct/delegated allowlists
   and tests synchronized when adding another address-book leaf.
+- Validate the directory inventory and all address-book shards before
+  allowing writes. Incomplete origin state prevents admission. A missing
+  index revokes any stale source grants before fallback. Refuse further
+  public writes after an uncertain index or authority acknowledgment.
+  On restart read the actual files again through the same active storage
+  authority. Keep refusal, absence and unconfirmed delivery distinct.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, process tests,
@@ -858,3 +925,9 @@ Review Java interval list imports against private input class 16.
 Expand the fixed leaf before the preview digest and reuse those
 explicit rules on apply. Keep the native path grammar separate.
 A malformed later entry must invalidate the entire candidate.
+
+Every worker path walk rejects `..` components. Windows AppContainer
+Network, Crypto and Admin roles have no process backend yet and must fail
+closed with a typed refusal; only Log, fixed-router-storage and
+ReseedVerifier loops are wired. Direct-leaf private reads pin the data
+directory even without intermediate components.

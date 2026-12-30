@@ -17,10 +17,10 @@ Use with `SKILL.md`. It does not replace the architecture document.
 | Supervisor | yes | worker lifecycle + log forwarding | implemented for log; fork/restart tests pending |
 | Storage worker | opt-in exec | bounded payload/metadata/DHT operations | implemented statically; Linux/OpenBSD negative tests pending |
 | Router-storage worker | opt-in exec | read/write four fixed router files under the state root | implemented statically; `privsep.routerstorage` tests pending |
-| Network worker | no | — | pending |
-| Crypto worker | no | — | pending |
+| Network worker | Linux opt-in | selected direct SSU2/NTCP2 sockets | remaining network operations stay in the core |
+| Signing and verification | opt-in roles | restricted signer and reseed verification | general key custody stays in the core |
 | TUI server | thread in core | local IPC | no process boundary |
-| Android router service | same process/service | no router privsep | not claimed |
+| Android router service | separate `:router` process | native router and private state under app UID | no UID boundary with the UI |
 | Android SAF broker | separate `:torrent_storage` process | app-private document/tree authority | implemented statically; device/provider tests pending |
 
 ## Protocol checklist
@@ -60,15 +60,17 @@ Use with `SKILL.md`. It does not replace the architecture document.
 
 ## Platform handoff
 
-- OpenBSD: `pledge`/`unveil`, `imsg`, no directory fd after pledge, inherited
-  root at exec for the storage supervisor. See `openi2pd-openbsd`.
-- Linux: seccomp, Landlock, no-new-privs, capabilities, namespace and pidfd.
-- Windows: named pipes, DACL, restricted token, Job Object, AppContainer
-  probing. See `openi2pd-linux-windows`.
-- Android: the router service is same-process; the SAF broker runs in the
-  non-exported `:torrent_storage` process. This is app-private storage
-  isolation, not router-wide privilege separation; device/provider validation
-  remains pending.
+- On OpenBSD, check inherited roots and reservations before pledge.
+  The on-demand broker is disabled. Active channels use `SOCK_SEQPACKET`.
+  Review the separate `imsg` adapter with `openi2pd-openbsd`.
+- On Linux, trace the log supervisor's AF_UNIX limit through child
+  launch. Preserve the file worker's append flags and its stricter
+  socket policy. Check Landlock, capabilities and pidfd availability.
+- On Windows, check pipe DACLs, restricted tokens, Job Objects and actual
+  AppContainer use with `openi2pd-linux-windows`.
+- On Android, the UI, router and SAF broker share the application UID.
+  The isolated SU3 verifier has a different trust boundary. Check
+  Binder callers, mapping generations and provider revocation on device.
 
 ## Tests to prepare
 

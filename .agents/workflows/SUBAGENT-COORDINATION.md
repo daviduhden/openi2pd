@@ -23,6 +23,14 @@ section, which is the single normative owner.
 
 ### Prompt sequencing and classification
 
+Compatible requirements accumulate across messages and sessions. An
+explicit request to continue outstanding work brings those earlier
+obligations into the active task. Run independent recovered work in
+parallel, including implementation and documentation with separate
+owners. Apply a later conflicting instruction only to the affected
+operation. Never transfer an expired publication or execution grant.
+The sequencing rules below apply to independent work still in the queue.
+
 - Each independent user prompt is one work unit. The coordinator MUST process
   exactly one active independent prompt at a time and MUST NOT begin,
   plan, delegate or mix work from a later independent prompt while the
@@ -119,19 +127,27 @@ responsibility to a subagent.
 
 ### Task registry and tracking
 
-The coordinator MUST maintain an updated registry for the active prompt and
+The coordinator MUST maintain an updated runtime registry for the active prompt and
 its subagents, including every descendant, with at least: identifier;
 objective; owner; dependencies; scope; state; result; pending verifications;
 and blockers. States MUST be equivalent to `PENDING`, `RUNNING`, `WAITING`,
 `COMPLETED`, `FAILED`, `BLOCKED`, `CANCELLED`, `INTEGRATED` and `VERIFIED`.
 
-The registry SHOULD use the environment's internal planning/tracking tools
-and SHOULD NOT add temporary tracking files to the repository unless a task
-requires them. The registry MUST be sufficient to reconstruct the active
-task state after a context compaction, including active subagent identities
-and pending dependencies. `.agents/tracking/TODO.md`/`ROADMAP.md`/`.agents/tracking/PROGRESS.md` remain the
-project's coordinator-owned external tracking files and follow their own
-status vocabulary.
+Use runtime tools for individual worker states. Keep the durable state in
+[TASKS.md](../tracking/TASKS.md). Record the original request, objective,
+constraints, owner, exclusive paths, dependencies, priority, disposition,
+evidence, risks, acceptance tests, blockers and next action there. Preserve
+the coordination and technical states independently. A returned worker
+does not imply implementation, review or validation. A superseded or
+declined proposal needs a reason and a successor when applicable.
+
+After each significant change and before a handoff, reconcile the register
+with the working tree, update [continuation](../tracking/CONTINUATION.md)
+and record reusable [decisions](../context/DECISIONS.md). Keep granular
+issue evidence in TODO and dated history in PROGRESS. Only public goals
+belong in ROADMAP. Never silently remove work. A blocked item leaves all
+independent work eligible for assignment. Review every workstream after
+each round and reassign available capacity to neglected areas.
 
 ### Mandatory synchronization barrier
 
@@ -179,8 +195,8 @@ completed.
 
 Complex prompts SHOULD proceed through: (1) parallel reconnaissance;
 (2) consolidated planning and parallel implementation of independent units;
-(3) integration and diff review; (4) independent review by fresh reviewers
-when complexity warrants; (5) correction and authorized verification; and
+(3) integration and diff review; (4) independent review of every significant
+group by a different specialist; (5) correction and authorized verification; and
 (6) finalization only after the synchronization barrier and completion
 checklist. The coordinator MUST NOT request approval between phases unless
 the user expressly requires it or real authorization is needed.

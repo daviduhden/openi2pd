@@ -11,7 +11,9 @@ private reports out of this tree.
 ## Resume in this order
 
 1. Read [root policy](../AGENTS.md), then the [handoff](tracking/CONTINUATION.md).
-   Inspect the actual branch, local diff and earlier work before planning.
+   Reconcile the [master work register](tracking/TASKS.md) with the actual
+   branch, diff, untracked files and any live assignments before planning.
+   Compatible unfinished requests remain active after interruptions.
 2. Select the affected [project boundaries](context/PROJECT.md),
    [architecture](context/ARCHITECTURE.md), [objectives](context/OBJECTIVES.md),
    [decisions](context/DECISIONS.md), [constraints](context/CONSTRAINTS.md)
@@ -37,11 +39,15 @@ the current owner. Leave the historical outcome intact.
 
 | Question | Primary record | What to keep |
 |---|---|---|
-| What remains to implement? | [TODO](tracking/TODO.md) | Stable ID, priority, owner path, dependencies and acceptance criteria |
+| What is active across sessions? | [Tasks](tracking/TASKS.md) | Origin, scope, owners, dependencies, exact next step and resolution |
+| Which areas still need attention? | [Workstreams](tracking/WORKSTREAMS.md) | Count each active ID once per affected area and keep technical evidence distinct from coordination |
+| What is the detailed subsystem backlog? | [TODO](tracking/TODO.md) | Granular IDs, acceptance criteria and links to the original evidence |
 | What changed? | [Progress](tracking/PROGRESS.md) | Revision, decision and evidence for the same ID |
 | What still needs execution? | [Pending validations](tracking/PENDING-VALIDATIONS.md) | Exact revision, job, platform and uncovered scenarios |
 | Where should work resume? | [Continuation](tracking/CONTINUATION.md) | First unresolved decision and links to the records above |
 
-Keep file assignments and temporary reviewer states in the task registry.
+Keep durable file assignments and pending review in the master register.
+Use runtime state for individual worker turns. A completed worker can
+return a partial implementation. Keep the row until a documented disposition.
 After all reviewers finish, transfer durable findings to their owners.
 Keep unresolved hypotheses separate from confirmed behavior in public guides.

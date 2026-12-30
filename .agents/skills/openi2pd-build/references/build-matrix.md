@@ -28,7 +28,7 @@ Use with `SKILL.md`. This is a static inventory; no configure/build is implied.
 `I2PD_BUILD_TOOLS=ON`, `I2PD_BUILD_JNI=OFF`, `I2PD_INSTALL_DOCS=ON`,
 `WITH_UPNP=ON`, `WITH_TORRENTS=ON`, `WITH_STATIC=OFF`, `WITH_HARDENING=OFF`,
 `BUILD_TESTING=OFF`, `WITH_ADDRSANITIZER=OFF`, `WITH_THREADSANITIZER=OFF`,
-`WITH_UNDEFSANITIZER=OFF`, `WITH_FUZZERS=OFF`, `I2PD_PERL_CRITIC=OFF`,
+`WITH_UNDEFSANITIZER=OFF`, `WITH_LEAKSANITIZER=OFF`, `WITH_FUZZERS=OFF`, `I2PD_PERL_CRITIC=OFF`,
 `I2PD_OPENSSL_EXPECT`, `I2PD_OPENSSL_EXPECT_VERSION`.
 
 Disabling torrents must still configure a coherent core/client/TUI/tools graph
@@ -43,6 +43,8 @@ desktop supervisor.
 | Linux OpenSSL 4.x | Homebrew latest `openssl@4` bottle, Clang/GCC, full graph, `BUILD_TESTING=ON`, TUI | full CTest + labels |
 | Install components | Runtime/Tui/Libraries/Development/Tools/Documentation/Service | staged tree, DESTDIR, consumer package |
 | Linux ASan+UBSan | full graph, sanitizer option | full CTest |
+| Linux ASan | full graph, `WITH_ADDRSANITIZER` | full CTest and named worker cases |
+| Linux LSan | full graph, `WITH_LEAKSANITIZER` alone | runtime link probe, full CTest and named worker cases |
 | Linux UBSan-only | full graph, `WITH_UNDEFSANITIZER` | full CTest |
 | Packaging | static musl build/package and container image | `--version`, static-file and package assertions |
 | Linux TSan | full graph, sanitizer option | full CTest |

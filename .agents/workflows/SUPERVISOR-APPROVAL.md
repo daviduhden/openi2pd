@@ -42,12 +42,11 @@ A local workflow file cannot create or prove GitHub environment rules.
 An administrator must configure the following in repository settings
 before a protected validation campaign:
 
-1. Create protected environments for privileged or expensive validation
-   classes, for example `validation-supervisor` for general build/test
-   campaigns and `android-openi2pd-release` for signing. Require named
-   reviewers, disallow self-review where the plan supports it, and
-   restrict deployment branches to `main` and the approved release tag or
-   commit.
+1. Protect `validation-supervisor` for every manual campaign and
+   `android-openi2pd-release` separately for signing. Require named
+   reviewers, disallow self-review and bypass, and restrict deployments
+   to reviewed branches. Confirm the [per-campaign variables](../../docs/ci/SUPERVISOR-APPROVAL.md)
+   and recorded run attempt. A missing protection blocks dispatch.
 2. Keep signing secrets, release tokens and any provider credentials
    scoped only to the isolated environment or job that needs them. Never
    pass secrets to build, test or checkout steps.

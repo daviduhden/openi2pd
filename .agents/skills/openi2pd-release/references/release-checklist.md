@@ -135,7 +135,7 @@ platforms and architectures actually covered by the maintained CI matrix:
   add an installer only if its maintained CI path exists. The x86
   source-build path is not a maintained release artifact unless a CI lane
   actually builds and verifies it. For a post-publication rebuild, pass
-  `source_ref` equal to the immutable tag or exact commit and verify the
+  `source_ref` equal to the full lowercase SHA of the tagged commit and verify the
   staged archive and BUILDINFO retain that commit.
 - Android: signed production APK(s) verified against the expected
   certificate and version/ABI metadata, plus provenance JSON and checksums.

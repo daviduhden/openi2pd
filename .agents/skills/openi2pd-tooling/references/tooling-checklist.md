@@ -29,7 +29,13 @@ duplicate ad-hoc parsers.
 - Validate address/port before rendering; deduplicate multi-file input;
   reject malformed endpoint records.
 - Never execute a rule. Tests compare rendered text; no root or network.
-- Preserve `--nft-family/table/chain` scoping and quoting.
+- Preserve `--nft-family/table/chain` scoping and shell quoting of nft
+  string literals. Direct calls must enforce the same family, numeric
+  address, transport, port and mesh policy as the CLI. Cover both
+  iptables renderers, PF label widths and IPv6 Windows display names.
+- Count only selected unique endpoints toward 4096. Use a valid signed
+  fixture to distinguish option refusal from a later parser failure.
+  A bad later input leaves stdout empty. A failed write can be partial.
 
 ## Perl scripts
 

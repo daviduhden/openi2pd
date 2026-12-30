@@ -13,6 +13,19 @@ and license details.
 
 # openi2pd TUI and local administration
 
+Use `ConsoleConfig.h` for the bounded client view of the shared file.
+Trace configured `tui.socket` relative to the data directory separately
+from an explicit `--socket`. Unix clients must authenticate the server
+before sending a request. Keep `APP-ROUTE` read-only. Compare both
+listener observations around connect and never reuse an admin ticket
+as evidence that a specific destination is active.
+
+An acknowledged immediate stop starts host teardown. Verify the
+separate final service status before inferring persistence. On Windows,
+trace both `Win32App.cpp` and `Win32Service.cpp`. In IRC, a queued
+command cannot authorize a reply that began before its last byte was
+written. Keep local commands, chat messages and provider traffic distinct.
+
 ## Activate when
 
 Use this skill for the interactive router console, terminal backends, typed TUI
@@ -100,6 +113,76 @@ the console.
   restoration on quit/error.
 
 ## Known issues and decisions
+
+- Check `ParseCommandDisposition` against the exact `runAdmin` action,
+  including legacy aliases, and exercise a real dispatch fixture. Keep
+  the original request available through the synchronous reply. An
+  accepted queue entry has no completed outcome yet. On an uncertain
+  receipt, keep the target and require a refresh before retrying.
+  Bind a torrent receipt to its tunnel. Check single-field service
+  protocols independently. Keep `AdminReply` and JNI in sync.
+
+- Start with `TerminalInput.h` and the platform adapter. Trace the same
+  event through `Keymap::Feed`, the action registry, `App::Perform` and the
+  existing typed review. Confirm Default, Vi and Emacs reach every operation.
+  Text fields, command entry, navigation and confirmations have distinct
+  owners. Regenerate help in memory from the actual bindings. Keep the
+  protected recovery keys, prefix timeout and explicit selection rule.
+- `Preferences::Load` parses a candidate before replacing the active map.
+  Keep the private preferences and non-replacing export independent of
+  the router configuration. Compare both platform adapters and AppArmor
+  when changing file names, masks, replace policy or parent access.
+- Refresh through `SnapshotSchedule` and the single outstanding
+  `SnapshotChannel`. Collect the outstanding result before lending the
+  transport to a write. Drop callbacks when the view changes. Never
+  reapply a command after disconnection. An unavailable or stale owner
+  requires reselection, including after a filter or a directory change.
+- `ui::Table` stores per-view positions and stable IDs. Include visible
+  labels and expanded details in literal searches. Selection is ephemeral
+  and never supplies a revision to the daemon by itself. A torrent removal
+  must carry the list revision captured before the confirmation.
+- Trace a single request through `ConsoleOptions.h`, `ConsoleRequest.h`,
+  `TuiProtocol.h`, the daemon, `TuiClient.h` and `ConsoleReport.h`.
+  Keep `--query` and `--apply` closed to raw frame text, private
+  arguments and arbitrary paths. In `SERVICES` count every repeated
+  `service` record. For `SERVICE-SET` compare its unique ID with the
+  requested target. Preserve pending, rejected and unknown results on
+  both platforms. Keep `test-tui-console`, `man/i2pd-tui.1` and
+  `docs/user-guide/command-line.md` synchronized.
+- Review the active profile in a narrow and a wide frame, after a whole
+  command prefix, after resize in a prompt and on rejected input. Keep
+  memory, POSIX PTY and Windows ConPTY evidence distinct. Never request
+  an agent-run screenshot, emulator, build or validation.
+
+- In `irc/main.cpp` keep draft ownership bound to the conversation
+  serial. Do not display reserved input before command classification.
+  Keep the route checks on shutdown. Require actual registration writes
+  and complete CAP replies before enabling negotiated behavior. Check
+  NAMES membership against the local nickname before publishing a roster.
+  OTR actions must bind the current query and the reviewed fingerprint.
+- Keep `--openpgp` optional in `mail/UiInput.h` and the help synopsis.
+  Bind protection to each draft. Require complete fingerprint and Bcc
+  review before opening SMTP, leave uncertain drafts locked and omit
+  readable encrypted submissions from Sent. A verified inner message
+  never authenticates the envelope. Keep replies and exports explicit.
+- Keep Unix `--drafts` opt-in. The `b` action reviews a new file.
+  Drafts `o` previews a bounded local copy, checks the account and
+  installs the same locked candidate. No automatic unlock, submission,
+  deletion or reuse of the credential prompt. Exercise these paths
+  independently of `--attachments` and optional OpenPGP.
+- For `mail/main.cpp`, keep `--imap` on a confirmed mail route from
+  7661 to an explicit `.i2p` destination on port 143. Allow no external
+  override or automatic POP3 fallback. Check `CAPABILITY` and `AUTH=PLAIN`
+  before transmitting credentials. Reject `STARTTLS` and `LOGINDISABLED`
+  on this adapter. Require read-only `EXAMINE`, exact UIDVALIDITY, UID,
+  size and owner generation before returning the selected message.
+  Keep the tests for split literals, malformed framing, renumbering and
+  complete tagged responses in `test-mail-imap`.
+  Keep the service in the password prompt. Check the same mailbox binding
+  for a numbered selection as for Enter. A dual rev1/rev2 announcement
+  still needs a rev1 response until rev2 is enabled. Reject malformed or
+  multiline SMTP challenges before sending the corresponding credential.
+
 - Compare the submission sequence after every administrative wait
   before consuming or discarding a slot. Keep POSIX display width
   and ncurses output aligned for controls, NUL and malformed bytes.
@@ -122,22 +205,39 @@ for signer warnings and accept legacy rows without a counter.
 Count denials in the shared HTTP policy before releasing its lock.
 Keep origin identities out of service rows.
 
-- Review `mail/main.cpp` separately from the service screens. The
-  optional Unix `i2pd-mail` process only opens two numeric loopback
-  tunnel endpoints. Keep credentials out of daemon commands, argv,
+- Review `mail/main.cpp` and `irc/main.cpp` separately from the service
+  screens. Use `applications/RouteGuard` around each loopback connect
+  and bind selections to the observed generation. Never switch to an
+  external tunnel if the native check fails. Keep credentials out of daemon commands, argv,
   persistent account files and diagnostics. `Pop3Session`/`ListMailbox`
   are read-only (never send DELE) and bound CAPA/STAT/LIST/UIDL and
-  TOP->RETR fallback, dot unstuffing, a 256 KiB message, 2048-byte lines,
-  1024 messages and 70-byte canonical UIDLs. `Headers::Parse` and
+  TOP->RETR fallback, dot unstuffing, a 256 KiB message, 510-byte
+  greeting and status lines before CRLF, 2,048-byte multiline data,
+  1,024 messages and 70-byte canonical UIDLs. Recheck all selected
+  UIDLs and sizes before the first TOP or RETR on a 12-row `h` page.
+  `Headers::Parse` and
   `Message::Parse` bound header blocks/lines, sanitize display controls and
-  expose inert attachment descriptors only; never render HTML, fetch
-  resources or write attachments to disk. Verify these limits and SMTP
-  completion in `test-mail`. Scripted failures cannot establish the
+  expose inert parts. Never render HTML or fetch resources. File I/O
+  requires a separate private root, a local name and explicit approval.
+  Never derive an output path from MIME metadata or overwrite a target.
+  Build reply suggestions from complete root headers independently of
+  display text. Require the current account in To or Cc before Reply all.
+  Exercise CAPA rejection, missing UIDL in a positive list, invalid TOP
+  and selection after a mailbox change as distinct cases.
+  Keep blind recipients out of DATA. Preserve the unknown outcome after
+  a lost acceptance response. Never replay a send automatically. Verify
+  these limits and SMTP completion in `test-mail`. Exercise the private
+  attachment root in `test-mail-workspace`. Scripted failures cannot establish the
   identity of a local listener.
 
 - Service review is local to the current view. Keep the 64-row selection
   separate from the 16-ticket request. Group UDP servers by public
   destination before choosing page breaks, then confirm each page once.
+  Bind the full set of frozen labels to `ServiceBatchCommand`. Require
+  `ReviewPages::Present` after rendering each page, start again after a
+  resize and reject overlong reviews. Trace keyboard, palette and
+  pasted input through `HandlePromptKey` before granting authority.
+  Display both session and identity for destructive transfer prompts.
   A short, malformed or queued reply fences all remaining pages. Preserve
   prior outcomes and distinguish unknown, pending and unsent entries.
   Compare ServiceReview with RuntimeAdminPolicy.ServiceReview on Android.
@@ -281,9 +381,10 @@ display pending or failed settings writes alongside the applied values.
   names, paths, comments and unknown daemon bodies untouched.
 - Shared FitLength and both terminal backends retain zero-width marks after
   a base that exactly fits the column budget. Zero budget emits nothing.
-  Prompt deletion removes one UTF-8 scalar, not a byte or whole grapheme;
-  bounded prefills must not split scalars and invalid input is refused before
-  IPC. Keep CJK, Cyrillic, Spanish, emoji and combining regressions together.
+  Prompt moves and deletion preserve supported combining sequences and
+  flag pairs. Reject isolated leading marks, control bytes and invalid
+  prefills before IPC. Retain tests for CJK, Cyrillic, Spanish, emoji and
+  combining marks. Do not claim full Unicode grapheme segmentation.
 
 - `test-tui-protocol` flushes constant phase names to stderr before each
   group and a completion marker before returning from `main`. For native
@@ -293,9 +394,10 @@ display pending or failed settings writes alongside the applied values.
   for sanitizer or the manual Windows PageHeap/CDB evidence. Never emit
   parser inputs, user values or credential-bearing operands as markers.
 - `Put(text, limit)` is a terminal-column budget, not a byte count. The
-  Windows backend and the layout arithmetic share `tui/TerminalText.h`; the
-  strict decoder rejects overlong/surrogate/out-of-range UTF-8 as one U+FFFD
-  unit. Never add another width table.
+  frame and both backends use `TerminalText.h::DisplayUnit` for scalar
+  sanitization and measurement. The decoder consumes one malformed byte
+  at a time. Display uses a question mark for invalid input. Keep one
+  width table for Windows and the locale-free memory sink.
 - `StopAdminCommandQueue()` releases a waiting `SubmitAdminCommand` with
   `Unavailable`; a still-queued command is dropped and never reported as
   accepted. Local `Server::Start`/`Stop` are single-owner and restartable, and
@@ -324,11 +426,12 @@ display pending or failed settings writes alongside the applied values.
 - UI text is selected through `openi2pd-i18n`; `terminal::Put` takes a column
   budget, tab layout uses `DisplayWidth`, and translated/wide text must not be
   advanced or truncated by byte length.
-- POSIX startup retries `LC_CTYPE` with `C.UTF-8`/`en_US.UTF-8` when `MB_CUR_MAX`
-  is 1, because the renderer decodes UTF-8 with `mbrtowc`/`wcwidth`. Undefine
+- POSIX startup tests an actual UTF-8 scalar with `HasUtf8Locale`. Retry
+  `LC_CTYPE` with `C.UTF-8` and `en_US.UTF-8` before using `wcwidth`. Undefine
   both `KEY_F` and `KEY_F1..KEY_F12` before returning native key codes; curses
   implementations differ on which names are macros.
-- TUI IPC regressions are prepared but no manual CI/live console run exists.
+- Old IPC and terminal test outcomes apply only to their source revisions.
+  Keep PTY input, restoration and genuine interactive use separate.
 - Win32 console callbacks must retain their ABI parameter types. If an event
   argument is intentionally irrelevant to the shared stop behavior, omit its
   parameter name rather than suppressing `-Wunused-parameter`.
@@ -629,3 +732,8 @@ Clock diagnostics are read-only STATE fields
 offset range and 96 h consensus age. Unknown/malformed values must not
 imply synchronized, and these fields never authorize routing, trust or
 floodfill decisions. Do not expose NTP server names or credentials.
+
+Administrative receipt validation is per verb: accept only the fields that
+`BuildAdminCommandResult` emits for that command and return `Unknown` for a
+field from another verb, even when its value is empty. Keep a regression in
+`test-tui-console` for each new administrative verb or field.

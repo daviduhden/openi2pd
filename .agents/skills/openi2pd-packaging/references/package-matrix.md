@@ -28,7 +28,7 @@ published 4.1.0 artifacts are historical validated evidence.
 | Nix/NixOS templates | `contrib/nix/openi2pd.nix`, `contrib/nix/nixos-module.nix`, `README.md` | Local-source package and disabled-by-default `services.openi2pd` module; preserves `i2pd.service`, `i2pd` account/paths, `Type=exec`, `KillMode=mixed`, 660 s stop, `0700` state/runtime/log dirs; no fetcher/hash/lockfile or `/etc`/`/var` ownership; host evaluation/VM validation pending |
 | GNU Guix templates | `contrib/guix/openi2pd.scm`, `contrib/guix/openi2pd-service.scm`, `README.md` | `cmake-build-system` + explicit `-GNinja`, local-file source, no base32 origin/lockfile; Shepherd service preserves `i2pd` identity/paths, `SIGINT`/660 s grace with documented process-group caveat, no `/etc`/`/var` package ownership; host `guix build`/`guix system` validation pending |
 | Windows packaging contract | `docs/packaging/WINDOWS.md`, `build/windows-runtime.sh`, `build/build_mingw.cmd`, `build/win_installer.iss`, `build/windows-manual/` | Maintained Windows 10+ x86_64 ZIP/Inno Setup contract; required compiled `openi2pd.chm`; runtime licence staging with `PACKAGES`/`SHA256SUMS`; `%APPDATA%\i2pd` preservation via `uninsneveruninstall`; no runtime downloads or `i2pdctl` in helper/installer; installer/upgrade validation pending |
-| Blocked portability records | `docs/packaging/FREEBSD.md`, `docs/packaging/MACOS.md` | FreeBSD/macOS remain blocked by the CMake platform gate and missing rc.d/launchd, account/path and sandbox designs; no recipe, bottle or support claim |
+| Experimental Unix ports | `docs/packaging/{FREEBSD,NETBSD,MACOS}.md`, `build/cmake/UnixPort.cmake`, `contrib/{freebsd,netbsd,macos,rc.d}` | Require `I2PD_EXPERIMENTAL_UNIX`, linked probes, `I2PD_SERVICE_MANAGER=none` and native build evidence. Check the uninstalled templates with `tests/check-unix-services.cmake` and separate native account, process and path trials. No production package or bottle claim. |
 | Static build | `contrib/static/package.sh`, `contrib/static/build-musl.sh`, `contrib/static/i2pd.spec` | no runtime downloads; sysusers/tmpfiles and standard systemd macros; Alpine/package pinning and reproducibility gaps open |
 | Docker | `contrib/docker/` | non-root `i2pd` group/account, `0700` `/home/i2pd/data`, root-owned read-only config, `umask 077`/`chdir` entrypoint; no TUI/HTTP console; runtime validation pending |
 | OpenBSD | `contrib/openbsd/`, `contrib/openbsd/port/` | rc.d, login class, config, port/PLIST template; `share/examples/var/i2pd/subscriptions.txt` root-owned read-only; `/var/i2pd` `0700` `_i2pd` state authority; pending `pkg_create`/`pkg_add` |
@@ -107,6 +107,13 @@ compatibility symlinks/dual-read and tests.
 
 ## Validation
 
+- Debian optional clients require `pkg.i2pd.mail` or `pkg.i2pd.irc`.
+  `pkg.i2pd.otr` needs IRC. `pkg.i2pd.openpgp` needs mail. For the latter
+  compare the actual Debian package revision to `1.24.2-3+deb13u1` for
+  the supported trixie security series or `2.3.1-1` for 2.x. Check
+  `libgpgme11t64` and `libgpgme45` separately. Confirm amd64 or arm64,
+  parsed native dependency and the GnuPG engine constraint. Follow
+  [profile selection](../../../../docs/packaging/DEBIAN.md#optional-build-profiles).
 - Debian/Devuan/Ubuntu: `dpkg-buildpackage`, lintian, autopkgtest, `dpkg -L`,
   conffile and upgrade/remove/purge, Devuan SysV/Excalibur and Ubuntu
   universe/`.ddeb` checks. Runs `51612650351` and `51612707008` on

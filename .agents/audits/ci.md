@@ -34,10 +34,11 @@ preparation. Verify workflow inputs and the full SHA on every job.
 The `stage-candidate` composite action labels successful main builds with
 version, target and commit. Windows candidate trees are archived as
 `.zip`, while Linux, OpenBSD and source archives remain `.tar.gz`. Passing
-`source_ref` to the Windows workflow allows a pinned rebuild from an
-immutable tag or exact commit; the workflow overlays the current staging
-action and the action verifies checked-out HEAD before recording that
-commit. Source, staged installation, regular Debian, static Debian and
+`source_ref` to the Windows workflow requires the exact lowercase source
+commit. Resolve any tag before submitting it. After CTest and installation
+the workflow overlays the reviewed staging action, which verifies HEAD
+before recording that commit. Check the manual artifact ID, digest and
+attempt separately. Source, staged installation, regular Debian, static Debian and
 unsigned APK artifacts have distinct scopes. The workflow-specific
 evidence uploads retain their diagnostic names. Check every archive
 against its SHA256SUMS and BUILDINFO independently. A successful sibling

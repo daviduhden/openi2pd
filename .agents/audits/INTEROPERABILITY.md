@@ -10,13 +10,28 @@ Documents project documentation.
 
 # I2P Java interoperability audit
 
+## December 30 source comparison
+
+The older findings below describe their original revisions. PROTO-4501
+supersedes the ACK criterion in NET-108, NET-133 and SSU2-ACK-1.
+An explicit valid range must cover zero. A fully checked ACK-less Data
+packet can confirm a lost ACK. A responder may repeat ACK 0 under
+the endpoint, exact-fragment and budget checks in `ProcessData`.
+Trace the receipt deadline through retirement. Review NTCP2 Options and
+pending address admission against the current source for NET-172.
+PROTO-4502 and CONC-4503 cover attempt-specific DSRM authority, the
+separate private LS2 derivative, immutable shared route publication
+and checks after wrapping. See [the work register](../tracking/TASKS.md).
+These changes require independent mixed-peer and lifecycle evidence.
+
 ## REL-420 mixed exchange gates
 
 The [test matrix](../../docs/interoperability/test-matrix.md) now distinguishes
 Java destination publication, service startup, payload exchange and
 child termination. Require separate results for both directions on the
 same SHA. The Java reference remains i2p-2.14.1 at
-`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` (November 4, 2026).
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` (November 4, 2026 commit,
+November 6 GitHub release).
 
 ## December 26 routing audit
 
@@ -2045,7 +2060,9 @@ service or workflow run exists for this worktree.
   been consumed on the current tagset before a next key is accepted;
   the pending pointer is published before tag generation and the
   reverse key is sent until an authenticated first tag of the new set
-  promotes it. The superseded tagset expires after 30 s through
+  promotes it or the initial announcement and 128 retries are spent.
+  PROP-2082 preserves late promotion after the retry limit. The
+  superseded tagset expires after 30 s through
   monotonic deadline shortening that never extends an existing
   deadline; out-of-order old tags remain readable briefly. Weak
   current/next references avoid session/tagset ownership cycles;

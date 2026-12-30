@@ -8,8 +8,25 @@ openi2pd: Functional parity proposals.
 # Proposal register
 
 Proposals are stored append-only in
-[`data/proposals.tsv`](data/proposals.tsv). The register contains 251
-unique proposal identifiers across 349 batch rows: the legacy
+[`data/proposals.tsv`](data/proposals.tsv). Reconcile status by identifier
+in batch order. Later entries can update an existing proposal.
+
+## Recent deltas
+
+PROP-2082 follows `RatchetSKM.OutboundSession.getReverseSendKey` at
+`i2p-2.14.1`. The Java count starts at zero and the guard rejects only
+counts over 128. A native pending set keeps the same retry allowance.
+An unsuccessful wrap never spends an attempt. A final authenticated
+tag can arrive after the announcements stop. This change has no impact
+on the IPC schema, UI or wire encoding. Preserve the timeout, duplicate
+checks and promotion rules. Follow CONC-4506 and RT-201 for the
+failure and reordering cases. The new row has no build or runtime
+evidence. The preceding December 26 batches include PROP-2081.
+
+## Historical snapshot through December 25
+
+The summary below predates the December 26 and subsequent entries.
+The historical register listed 251 unique proposal identifiers in the
 `initial-2026-10-20` (92), `followup-2026-12-21` (120),
 `native-2026-12-21` (20), `new-2026-12-23` (16),
 `native-2026-12-24` (1), `new-2026-12-24` (28),
@@ -17,7 +34,7 @@ unique proposal identifiers across 349 batch rows: the legacy
 `static-2026-12-25` (20), `static-2026-12-25b` (4),
 `static-2026-12-25c` (2) and `static-2026-12-25d` (7) batches.
 
-The latest status per identifier after the static 2026-12-25d batch is:
+Status by identifier after the static 2026-12-25d batch
 
 | Status | Proposals |
 |---|---:|

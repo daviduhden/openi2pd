@@ -197,6 +197,15 @@ Ask for:
 - OpenBSD compilation, service lifecycle, TUI and storage-broker runtime
   evidence remain pending manual CI.
 
+- Verify the final log worker under `stdio` for both an inherited append
+  descriptor and syslog. Check `sendsyslog` and timezone setup on the
+  actual base system. Do not retain `unix` for a preconfigured file.
+  Keep the imsg adapter's bounded queue checks distinct from production
+  `SOCK_SEQPACKET` traffic. Follow the actual root components on receipt.
+  Validate the outer type and ID as well as the decoded request. A
+  failed write retires the channel and pending descriptors. Before using
+  libutil in a new process, establish a SIGPIPE policy and exercise a
+  disconnected peer. Do not rely on MSG_NOSIGNAL inside libutil.
 - No policy may name `exec` or `error`. The supervisor pledges `stdio proc`;
   its active and reserve log workers are created and configured before the
   policy and the reserve is promoted without spawning. The on-demand storage

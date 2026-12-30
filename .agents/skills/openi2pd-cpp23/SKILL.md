@@ -13,6 +13,20 @@ and license details.
 
 # openi2pd C++23 modernization
 
+Keep provider owners noncopyable. Check move requirements in enclosing
+containers such as the tunnel hop vector. Separate shared immutable
+keys from per-request provider state. For incremental protocols carry
+the send position observed at the first input byte through dispatch.
+An IRC channel roster cannot commit a reply for a later request. Check
+split replies, negotiated changes and cancellation in `test-irc-session`.
+
+Check `I2PEndian.h` against the actual target headers. Darwin and
+Windows use `std::endian` and `std::byteswap`. FreeBSD and NetBSD take
+`sys/endian.h`. Keep `memcpy` for unaligned values. For signed RI
+publication, keep the buffer swap and dirty state under `m_BufferMutex`.
+Trace `TakeUpdatedBuffer`, asynchronous write ownership and retry before
+changing this lock or sharing snapshot data.
+
 ## Activate when
 
 Use this skill for native C++ changes that affect ownership, object lifetime,
@@ -22,6 +36,24 @@ interfaces or resource management. It is the default implementation skill for
 
 Read [`../../../AGENTS.md`](../../../AGENTS.md) first. It is the authoritative
 policy. This skill adds a procedure, not an exception to the static-only rule.
+
+Callback publication and retirement are different lifetime boundaries.
+Capture a shared owner when a deferred observer can outlive its registration.
+Copying a `std::function` can throw before invocation. Prepare immutable
+snapshots outside critical sections and catch failures at the producer
+boundary. Tie admission to a particular run so an interrupted producer
+cannot publish to the next start. See `libi2pd/Log.*` and the Unix daemon
+log callback. Keep the receiver's explicit shutdown check.
+
+For destination renewal hold a full key generation while encoding,
+then compare it at installation under the local LeaseSet gate. Return
+hashes by value when an identity can change. Inspect every reference
+binding and pointer conversion at consumers. A raw pointer extracted
+from a temporary shared owner cannot safely escape the expression.
+For shared delivery paths publish immutable snapshots. Keep the signed
+deadline separate from a tunnel lease's own end time. A stopped
+executor can refuse a lookup inline, so initiate it outside the lock
+used by the callback and reject late results by request identity.
 
 The permanent `Modern language utilization policy` makes broad use of C++23 and
 well-scoped OOP/generic abstractions an explicit objective. Prefer concepts,
@@ -116,6 +148,14 @@ compile, run tests or run project scripts.
   relevant manual CI lane reruns.
 
 ## Known issues and decisions
+
+Use `libi2pd/Decimal.h` for whole integral fields in local profiles
+and IPC. `ReadDecimal` preserves accepted spellings such as `01`.
+`ReadCanonicalDecimal` rejects leading zeros and negative zero. Neither
+publishes a parsed prefix. Keep the existing field and domain limits in
+the consumer. Do not apply a canonical-only parser to external formats
+that allow other representations. See `TestDecimalFields` in
+`tests/test-tui-protocol.cpp` and CORE-4501.
 
 When a service reuses its Asio context, check both canceled waits and
 successful completions queued before shutdown. Bind the latter to the
@@ -603,3 +643,9 @@ flight. Keep control and receive processing nonblocking.
 - In combined lifetime fixtures distinguish a replacement stream
   from a successor probe in both declaration and cancellation.
   Keep a repeated cancellation control and assert one completion.
+
+- Keep a destination's started flag separate from the presence of its
+  default streaming listener: listeners may be registered before service
+  Start, and repeat Start must stay idempotent. Wrap random-byte calls in
+  fallible protocol paths so provider failures return or terminate the
+  affected job instead of aborting an unrelated packet batch.

@@ -22,6 +22,7 @@ so failed comparisons cannot print either operand.
 |---|---|---|
 | `scripts/validate-agent-knowledge.pl`, `scripts/lib/` | Shared AK001-AK006/AKX001 worktree/range/configuration/report contract | Core Perl and argument-list Git; reads only |
 | `tests/agent_knowledge_validator/test_validator.t` | Black-box validator contract with private Git fixtures | Test::More/core modules; fixture copies entry point and module tree |
+| `tests/agent_knowledge_validator/test_workstreams.t` | Work package coverage and status arithmetic | Test::More and core modules. Compares `TASKS.md` with `WORKSTREAMS.md` and exercises malformed tables |
 | `tests/android-javadoc-regex.t` | Extended-regex Javadoc parsing contract | Test::More/core modules; independent top-level test discovery |
 | `tools/scripts/i2pdctl` | I2PControl JSON-RPC client (`exec`, `raw_info`, `info`); HTTPS-only loopback default, no TUI path | Perl core modules; `IO::Socket::SSL` or documented `openssl s_client` fallback |
 | `tools/scripts/validate-branding.pl` | Branding/palette/vector/mirror checks | Perl core modules; reads assets only |
@@ -33,7 +34,9 @@ so failed comparisons cannot print either operand.
 | `scripts/packaging/check-packaging-inventory.pl` | Read-only packaging inventory and contract checker (Debian/RPM/Homebrew/OpenBSD/Arch/Artix/AppArmor/docs) | Core Perl; `--root` fixtures; packaging.yml/validation lanes |
 | `tools/tests/packaging-inventory.t` | Negative mutation fixtures for the packaging inventory checker | Test::More/File::Temp; validation.yml skills-static and perl-quality |
 | `tests/interop/hex-to-binary.pl`, `tests/interop/sam-stream-send.pl` | Named corpus conversion and bounded loopback HELLO diagnostics | Core modules; fixture inputs, explicit output limits |
-| `tests/interop/sam-version-probe.pl`, `tests/interop/reports/sam-report.pl` | Differential SAM HELLO and bounded evidence conversion | IO::Socket::INET, JSON::PP and Fcntl. Distinct loopback listeners and eight ordered replies. |
+| `tests/interop/sam-version-probe.pl`, `tests/interop/reports/sam-report.pl` | SAM HELLO and stream evidence conversion | Distinct loopback listeners. Keep eight ordered version replies separate from four stream pairings. |
+| `tests/interop/clients/sam-stream-exchange.pl`, `tests/interop/lib/Openi2pd/InteropIsolation.pm`, `tests/interop/proxy-service-probe.pl` | Isolated byte and EOF probes | Check topology before connecting. Retain the requested port and exact response without logging data bodies or secret destinations. |
+| `tests/interop/clients/snark-exchange.pl` | Mixed I2PSnark transfer and repair | Check the isolated namespace before connecting. Bind the transfer to both identities and the tunnel index. Keep stage deadlines through the final file and traffic checks. |
 | `tools/tests/make-drivers.t`, `tools/tests/interop-helpers.t` | Driver argv and standalone helper regressions | Private recording fixtures; CI execution only |
 | `tools/tests/fixtures/*.pl`, `tests/agent_knowledge_validator/fixtures/*.pl` | Checked-in executable doubles copied into private test directories | Paths remain data; no generated interpreter source |
 | `android/tools/check-android-locales.pl` | en/es/ru/zh-CN resource parity and locale policy | Perl core modules; reads Android sources |
@@ -42,7 +45,7 @@ so failed comparisons cannot print either operand.
 | `tools/tests/maintenance-checkers.t` | negative fixtures for link/nav/JNI checkers | Test::More/File::Temp/Open3; temporary trees only |
 | `tests/daemon-recovery.pl` | Release preparation and PID recovery | Linux loopback-only namespace and CI user, private disposable state |
 | `tests/interop/check-vectors.pl` | Static/differential fixture and provenance checks | Perl core modules; optional read-only Java checkout |
-| `tests/interop/check-ctest-verdicts.pl` | Exact successful interop JUnit testcase guard | Perl core modules; reads one XML report only |
+| `tests/interop/check-ctest-verdicts.pl` | Required interop and Unix port JUnit verdicts, including case-name summaries | Core Perl. Check the named set, rejects, skips and missing results. Never publish raw port reports. |
 
 No CPAN, Python, Node, network install or hidden download. No script may write
 outside an explicitly assigned temporary output path.
@@ -55,6 +58,7 @@ outside an explicitly assigned temporary output path.
   `perl-update-packaging-metadata`, `perl-packaging-inventory`,
   `android-locale-policy`,
   `android-jni-symbols-static`, `perl-agent-knowledge-contract`,
+  `perl-agent-workstreams`,
   `shell-policy-static`, `perl-make-drivers`, `perl-interop-helpers`.
 - Optional `perl-critic` only when `-DI2PD_PERL_CRITIC=ON` and the analyzer is
   already installed; absence is not a successful style run.

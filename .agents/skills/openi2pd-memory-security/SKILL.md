@@ -13,6 +13,34 @@ and license details.
 
 # openi2pd memory and security
 
+For RouterInfo, check lengths at both ends of a buffer handoff.
+`Buffer` records the initialized extent. Oversize or absent input must
+never copy, including a zero-length copy from a null pointer. Confirm
+the exact count before publishing or parsing a pooled buffer. Follow
+`ReadFromArtifact`, JNI `CopyAddressSnapshot`, `ReadCacheFile` and
+`routerinfo` with `test-routerinfo-update-transaction`, the persistence
+fixture and `tools-smoke`. Never infer usable length from capacity.
+
+Check `UnixSocketPath.h` with both a bound, pre-listen stream and a
+full listener backlog. A refused connect does not prove a stale name.
+Retain inode checks and fail closed on indeterminate probes. For
+FreeBSD use variable-size, per-record `SCM_CREDS2` and reject unrequested
+rights before decoding. Keep state publication inside the owner lock
+and recheck a delegated backend after the last operation, including
+inventory cleanup. A class 15 read refusal blocks profile writes for
+that object. Only a genuine `PP00` absence receipt permits first use.
+
+For Unix administrative IPC, review both halves of the exchange. Require
+checked descriptor flags, the peer's effective UID, absolute deadlines,
+per-connection authority and path cleanup tied to the bound inode.
+Use concrete TCP and local stream overloads on `ssl::stream::next_layer`.
+Asio's `lowest_layer` can lose the stream type. A generic allow overload
+can bypass local peer checks. Pair listener construction and destruction,
+including failed startup, and drain old completions before admitting a
+new generation. Exercise the real transport in `test-i2pcontrol-socket`
+and `test-tui-ipc-regression`. A poll loop can serialize dispatch while
+keeping slow readers in independent bounded slots.
+
 Require a complete current scan for route trust. Parse every router hash
 to exactly 32 bytes and compare its canonical encoding. Install restrictions
 before admitting pools and check local adjacency on custom and reused paths.
@@ -112,6 +140,14 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
   the audit is complete.
 
 ## Known issues and decisions
+
+For private draft copies, trace `mail/StoreDrafts.h` and
+`mail/StoreAttachments.h` through `mail/main.cpp` and
+`tests/test-mail-workspace.cpp`. Enforce separate private trees,
+exact record consumption, account checks and review of the same
+bytes. Do not silently drop Bcc or protection, copy credentials,
+clear the delivery lock on load or retry an uncertain publication.
+Check attachment budgets separately from whole-file limits.
 
 Validate stored gzip lengths, complements and trailers before copying
 even a prefix. Preserve I2CP metadata in MTIME and OS. Use checked
@@ -285,8 +321,11 @@ Recheck peer caps after route selection and use checked inflation:
 the legacy stored-block reader can return a truncated prefix.
 
 For Streaming close, separate the live stream and the retained FIN.
-The final table reserves the local ID and owns only control bytes,
-peer verification material and a weak lease. Match both IDs, ports
+The final table reserves the local ID, control bytes and peer verification
+material. Ordinary leases are weak. Keep a strong reference to a blinded
+publication for the bounded FIN lifetime. An expired record constrains
+replacement but cannot authenticate a packet or authorize a route. Use
+the cache-only lookup during option verification. Match both IDs, ports
 and exact sequence. Check timer tickets after key reuse and stop.
 Do not reset the five-minute deadline on duplicate FIN or ACK.
 See the [Streaming specification](https://i2p.net/en/docs/specs/streaming/)
@@ -608,15 +647,18 @@ so asynchronous lookups complete even when registration is refused.
   rechecks that identity before owner access. The locked scheduling helper
   must not reacquire the gate. Storage CleanUpCache runs inside admission
   and must not reenter book lifecycle/reset operations; review overrides
-  when changing that contract. Subscription timers remain a separate gap.
+  when changing that contract.
 
 - An atomic alive token rejects stale callbacks but cannot retain the owner
   between the load and a member call. AddressBook re-arm posts instead own
   an immutable shared admission gate; Stop revokes owner access through
   that gate, and a separate generation token rejects pre-restart work.
-  Review admission-before-subscription lock ordering and prohibit reentrant
-  lifecycle/external calls under the gate. This covers posts only, not all
-  AddressBook timer callbacks.
+  Review admission-before-subscription lock ordering in posts and timer
+  waits. Replace the wait identity before cancellation. A successful wait
+  already queued can arrive after reset. Detached downloads have a separate
+  admission per run. Retire that admission on stop and reject completions
+  from the previous owner after restart. Never reenter lifecycle operations
+  under these gates.
 
 - Raw failed destinations, unknown first tokens, ignored SAM fields and
   rejected numeric options can carry secrets. Use operation/outcome logs
@@ -632,11 +674,14 @@ so asynchronous lookups complete even when registration is refused.
   service/tunnel threads; it does not publish other destination data. Bound
   timer units before duration conversion and absolute clock addition.
   Serialize the activity timestamp, demand restoration and wait
-  replacement under the idle gate. Take the destination reference
-  mutex last. Sharing must restore both active demand and the idle
+  replacement under the idle gate. Simple demand changes take the
+  reference mutex last. Sharing restores both active demand and the idle
   flag. A reduction keeps one tunnel per direction and never rotates
-  keys. Run any configured identity renewal after full suspension
-  outside the idle gate because stream teardown can call back.
+  keys. For rotation after full suspension, check the idle generation
+  again. Take gates in the order idle, readiness, registry, references,
+  stream map and admission, publication, then record. Revoke admission
+  before swapping keys. Release the gates before stream teardown can
+  call back and defer reactivation until the previous sessions retire.
 
 - Search EINTR loops when reviewing timeout rebasing. Polling again with
   the previous relative timeout renews the budget; partial startup reads
@@ -1003,12 +1048,12 @@ so asynchronous lookups complete even when registration is refused.
   snapshot on rejection and revoking reload at Stop. Runtime bans live in a
   separate bounded mutex-guarded set (1024, memory only). Do not add an
   automatic file watcher or per-query file access.
-- Address-book subscription merges must never re-point a destination that
-  existed before the merge; the conflict counter is bounded and saturating and
-  no conflict file is written. The subscription list is guarded by its own
-  mutex and the io_context re-arm uses a shared stop token; never hold that
-  mutex across network IO and never call `RearmSubscriptionsTimer` off the
-  destination io_context.
+- Address-book subscription merges must preserve existing bindings and
+  queue alternatives in the bounded `merge-conflicts.txt` sidecar.
+  Keep the saturating counter separate from stored review rows. Limit
+  streams before allocating lines. Reject truncated batches before any
+  binding change. Keep the subscription mutex out of network I/O and call
+  `RearmSubscriptionsTimer` on the destination io_context.
 
 - NTCP2's AEAD-failure drain owns one fixed 1041-byte buffer per session and a
   single `m_ReadTimer`; nothing may be written while draining and the timer is
@@ -1188,11 +1233,16 @@ so asynchronous lookups complete even when registration is refused.
   targets compile with `-fno-sanitize-recover=all`; the fuzz job sets
   `ASAN_OPTIONS`/`UBSAN_OPTIONS` at job level and records a per-target
   pass/fail row and log.
-- The sanitizer matrix is ASan+UBSan, UBSan-only and TSan. CTest is serial
-  (300 s per test) in all three; `test-ssu2-payload-blocks` is the pure
+- Keep ASan, UBSan, their combined run, standalone LSan and TSan distinct.
+  CTest is serial with a 300 s per-test default. `test-ssu2-payload-blocks` is the pure
   negative framing matrix for `ValidateSSU2PayloadBlocks`. TSan findings are
   not suppressed; expected race residuals stay tracked instead of hidden by a
   suppression file.
+- For a fixed local byte array, place `ScopedByteCleanse` in the same
+  scope before the first provider call. Release its contents after the
+  last use and preserve the destructor on failures and subsequent writes.
+  Use `SecureBytes` for variable-length owners. Exercise partial writes,
+  exception unwinding and adjacent canaries in `test-secure-bytes`.
 
 - Pass `unsigned char` (or an explicit cast) to `<cctype>` functions such as
   `std::tolower`; a negative `char` is undefined behavior. The proxy header
@@ -1205,18 +1255,25 @@ so asynchronous lookups complete even when registration is refused.
   saved-packet cap (`SEC-033`, `libi2pd/Streaming.cpp`).
 
 
-- The `FS::CreatePrivateFile` helper was removed after repository-wide caller
-  review: destination-key creation and router-key fallback now use
-  `AtomicWritePrivate`, and LeaseSet2 DH/PSK derivation buffers use scoped
-  cleansing. `HashedStorage::Path` now returns empty for an empty identifier;
+- Check `AtomicCreatePrivate` for destination keys and managed identities.
+  Keep `AtomicWritePrivate` for mutable records. Preserve the last valid
+  secret when reading, publishing or deleting fails. Check compact
+  key generation against actual span lengths on provider failure.
+  LeaseSet2 DH/PSK derivation buffers use scoped cleansing.
+  `HashedStorage::Path` returns empty for an empty identifier.
   callers still must provide canonical encoded identities. Preserve
   no-follow/private atomic writes for new secrets. Direct log path sinks now
   use a validated append handle: POSIX walks parent components with
   `openat`/`O_NOFOLLOW`, validates inode/owner/link count, and applies mode
   0600 through the descriptor; Windows rejects reparse ancestors and applies
   a protected owner/SYSTEM DACL to the handle. `test-log-lifecycle` pins
-  symlink/hardlink rejection, file privacy and rotation behavior. This is
-  Implemented / static pending manual CI. `SecureBytes` now provides the
+  symlink/hardlink rejection, file privacy and rotation behavior. On the
+  direct file route both daemon and embedding startup must check
+  `TrySendTo` before loading identities. Keep the error path free of
+  local paths and require the Linux `tests/daemon-recovery.pl` log alias
+  case to leave both names and the original bytes intact. Worker sinks
+  have separate admission checks. Manual CI is pending.
+  `SecureBytes` provides the
   capacity-wipe contract for owned secret containers: full allocated capacity
   is cleansed on destruction, clear, assignment, resize/shrink, reallocation
   and move (including failure paths); bytes beyond `size()` stay zero, moves
@@ -1415,6 +1472,14 @@ so asynchronous lookups complete even when registration is refused.
 
 ## Prepare for CI
 
+Follow a published log record from `Log::Append` through the recent
+ring, diagnostic sink, TUI and worker. Queue a filtered independent
+snapshot, never an externally writable alias. Use `LogText.h` and
+`TextScalar.h` for quoted fields and complete UTF-8 scalars. Exercise
+escaped delimiters, truncated input, exhausted redaction budgets, a
+retained producer pointer and a failing sink. Keep secrets out of the
+original message even if the field is recognized.
+
 For I2PControl HTTP requests, exercise one decimal Content-Length with
 optional surrounding spaces or tabs. Cover zero, duplicates, signs,
 overflow, folded fields and conflicting transfer coding separately from
@@ -1483,3 +1548,10 @@ Keep the order index and map under `m_LeaseSetsMutex` only, and run
 `ManageLeaseSets()` offline as well. Bound each NetDb worker pass to 64
 messages / 20 ms while retaining the FIFO remainder; maintenance must
 still run after every bounded batch.
+
+Protected PGP/MIME content shares the 32-part tree budget with the outer
+root and signature leaf; never parse a protected subtree with an
+independent counter. Windows direct-leaf private reads must pin the
+configured data directory even when the selector has no intermediate
+directory. POSIX worker path walks reject `..` components instead of
+passing them to `openat`.

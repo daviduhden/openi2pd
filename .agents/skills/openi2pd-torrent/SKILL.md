@@ -5,6 +5,12 @@ description: Use when changing the native openi2pd I2PSnark-compatible BitTorren
 
 ## Maintenance & Continuous Learning
 
+For shared datagram sessions inspect Java `dht/KRPC.java` and
+`UDPTrackerClient.java` separately. Select protocols 17/18 for the first,
+19/20 for outgoing tracker phases and 18 for incoming tracker replies.
+Release a refused local send before any peer timeout accounting. Check
+per-attempt grants when a transfer becomes private, retries or stops.
+
 When this skill guides a repository change, review it after implementation. Update procedures, tools, configurations, assumptions, examples and validation steps when they changed or when reusable knowledge improves future work; correct inaccurate guidance and omit one-off execution details. Report synchronization in the task summary. Follow the normative process and Definition of Done in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance).
 <!--
 See the LICENSE file at the top of the project tree for copyright
@@ -12,6 +18,39 @@ and license details.
 -->
 
 # openi2pd torrent engine
+
+Inspect the enable and start-on-load policy before allocating a
+destination. A disabled engine may contribute status metadata only.
+Keep isolation and RPC authentication on the exact boolean parser.
+Reserve the identity privately and publish only a running engine.
+Check duplicate registration, worker refusal and restart against
+`test-tunnel-config-input` and the platform storage cases. Verify
+that stopping a disabled engine cannot write DHT state.
+
+For `isolatedstorage` trace the daemon's early role scan and the
+`ClientContext` parse. Both use `ReadTunnelConfigInputs`. Their snapshots
+can differ if the administrator edits files during startup. The scan
+cannot authorize a worker or its root. Keep the 256-file, 4 MiB and
+1,024-section allowances consistent with reload, including imported
+filters, and review the additional BSD and launchd template preconditions.
+
+Opening a datagram endpoint must preserve the configured inbound tag
+window. Only the ratchet consumer resolves zero to its effective default.
+Avoid a temporary update followed by a stale restore on shared clients.
+In piece selection, compare applied blocks across memory and scratch
+storage after priority and rarity. A pending request alone does not count
+as downloaded data. Retain the random tie breaker. For continuity on the
+same peer check both the generation and a live request or contribution.
+If all top-priority reservations fail, allow a lower-priority partial
+piece to release its slot by completing. Never start a fresh low-priority
+piece on that path. Recheck the epoch under the reservation lock.
+
+In the mixed Snark fixture, bind roles across topics and stop markers
+to the current stage. Wait for EOF after a stop response. Reinstall
+unchanged metainfo on the stopped Java receiver before retrying a
+damaged piece. Check final traffic, files and both stop closures before
+recording a result. Compare `tests/check-snark-interop.cmake` and the
+manual Linux job when an interop contract changes.
 
 Legacy maggot topics share the bare BTIH confirmation path. Reject extra
 fields and discard the optional digest. Preserve fallback after an unavailable
@@ -139,6 +178,21 @@ Do not let them edit, build or run tests.
   filesystem paths cross IPC.
 
 ## Known issues and decisions
+
+For MEM-4504, trace `UsesTransientTunnelKeys` through destination
+selection, idle eligibility and DHT persistence. Disabled sections
+contribute status metadata only. Require a live destination and a
+successful engine start before RPC publication. Inspect loopback address
+and port sharing, duplicate path refusal and full stop across reloads
+in `ClientContext.cpp` and `test-tunnel-config-input.cpp`.
+
+- Validate removal against the displayed list revision under
+  `m_TorrentsMutex`. Acquire the original storage grants before revoking
+  owners. Queue the cleanup on the disk domain before shutdown drains it.
+  A late UI callback cannot decide which grant to release. Check the
+  backend before touching payload data. Release successful reservations
+  only after disk cleanup and permission retirement. Incomplete cleanup
+  leaves the hash quarantined. Review RPC, TUI and Android together.
 
 - Replacing a resume claim must invalidate in-flight reads. Exercise
   both the service cache and the final provider read, including stale
@@ -1282,3 +1336,6 @@ privacy flag when final document validation fails (TF-34FA-01).
 Torrent admission requires a valid reservation root directory; to test
 a later durability-write failure, keep the root valid and block its
 `.openi2pd-state` child rather than making the root a regular file.
+When a tracker datagram receiver or session is unavailable, report it
+through the normal tracker failure/backoff path instead of dropping the
+request silently.

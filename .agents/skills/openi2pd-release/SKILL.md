@@ -136,15 +136,19 @@ skill without abandoning pending tasks.
 - Use `gh release create --draft` first, attach every verified asset,
   inspect the asset list and checksums, then publish as a normal latest
   release; never publish a stable release as a prerelease.
-- `stage-candidate` checks out `refs/heads/main`, so dispatch build
-  workflows with `--ref main` at the exact tagged commit rather than with
-  a tag ref. Device signing uses only the existing protected environment
+- `stage-candidate` requires `refs/heads/main` and checks the existing
+  checkout. For an authorized candidate campaign the workflow dispatch
+  ref is `main`. Device signing uses only the existing protected environment
   and secrets. Windows candidate archives are `.zip`; Linux, OpenBSD and
   source archives remain `.tar.gz`.
 - To regenerate a published Windows archive from its immutable tag,
-  dispatch `Windows` on `main` with `source_ref` set to that tag or exact
-  commit. The jobs check out that ref, the MSYS2 build overlays the
-  current staging action from the dispatched workflow commit, and
+  resolve the signed tag to a commit and use its full lowercase SHA as
+  `source_ref`. Review that SHA and the workflow SHA independently before
+  any authorized dispatch on `main`. Compare both SHAs and the attempt
+  with approval, and check the compiled manual's artifact ID and digest.
+  Record only actual MSVC test cases from `ctest-msvc.xml`. An older
+  source uses its default targets. After tests and installation MSYS2
+  overlays the staging action from the dispatched workflow commit, and
   `stage-candidate` verifies `HEAD` against `source_ref` before writing
   that commit to BUILDINFO and the archive name. Never relabel a build
   from a later unrelated commit as the tag.

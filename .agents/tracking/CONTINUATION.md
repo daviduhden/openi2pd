@@ -5,16 +5,144 @@ and license details.
 
 # Resume work
 
-Start at [AGENTS.md](../../AGENTS.md). The signed release tag
+Start at [AGENTS.md](../../AGENTS.md). The December 30 static review
+pass adds corrections REG-0439 through REG-0448 in
+[BUILD-REGRESSIONS](../../docs/BUILD-REGRESSIONS.md) and pending cases
+VALIDATION-0439 through VALIDATION-0448 in
+[PENDING-VALIDATIONS](../../docs/ci/PENDING-VALIDATIONS.md). The current
+worktree still has no dynamic result; CodeQL default setup remains
+configured, so publication stays local. The signed release tag
 `v4.2.0` fixes the baseline at `083c2f2357a6ffb9a871787410053f7f80e20a60`.
-Current static development starts from main at
+Local main is `fa134dfc8a58e4d332c22641d91a85ad60ddd609` with substantial
+uncommitted and new files. The last inspected origin/main was
 `6a67a2fbdb7d25f0aadf25b4a0f148be5dee5824`. Recheck HEAD and the diff.
 Post-release recipe changes belong on main.
 Earlier Git, lint and CodeQL permissions have expired.
 
-The next review started at local `f22e36ff6`. Preserve the existing
-unpublished commits. Read REG-0435 through REG-0438 for the embedded
-host, directory lock, transport proxy and netDb decisions.
+Preserve all unpublished commits and working files. Start with the
+[work register](TASKS.md), including dependencies and the current
+coordination checkpoint. REG-0435 through REG-0438 cover the embedded
+host, directory lock, transport proxy and netDb decisions. Subsequent
+work adds SAM streams and mixed exchanges, torrent revision checks and
+SAF ownership, the terminal and Android workspaces, supervisor and log
+profiles, optional clients and a separate workflow approval job.
+Review each consumer before replacing any partially integrated file.
+Recover the current assignments from [TASKS](TASKS.md). MEM-4503 covers
+publication settings, invalid input and access controls before creation or
+reuse. Review CONC-4506 against the acknowledgment paths. Follow IRC-4503
+through Android route tickets, isolated session, view protection, APK
+exports and named application reports. The UI, service, transfer and
+synthetic fixtures are connected. Independent review tightened whole-line
+acknowledgments, pending input, target and text checks. PROTO-4508 shares
+blinded refresh policy across Destination, Streaming and Datagram. Inspect
+the signed UTC day and the last FIN authority before changing the cache.
+SNARK-4501 pairs the manual Linux job with the swarm fixture.
+UP-4501 traces partial pieces and storage errors to the December snapshot.
+Follow STORE-4501 through directory traversal, RI retries, profile reload and
+PRIV-4502 through subscription publication, inactive origin grants and
+restart. CONC-4507 covers outstanding waits and detached downloads.
+Keep PROTO-4509 request dates consistent across the external callers.
+CONC-4508 separates individual cancellation from group withdrawal.
+Inspect shared waiters, stopped lookups and UTC ambiguity. PRIV-4503
+checks the scope and lifetime of authenticated I2CP type 42 updates.
+Trace the record authority through renewal, cache hits, retained
+streams and datagram sessions. Reimport needs fresh verification even
+when the signed publication is unchanged. STORE-4501
+class 15 reserves `PP00` for a confirmed absent profile. Inspect both
+the worker and the profile reader before altering the receipt. Update
+[workstream membership](WORKSTREAMS.md) with technical states (CONT-4506).
+PROTO-4510 covers missing data after SYN, 32-bit sequence handling,
+monotonic ACK credit and cancellation. Review both timer and direct ACKs.
+For PGP-4501 follow `mail/Smtp.h` through `PgpMime.h`, `OpenPgpWorker.*`
+and `GpgmeProvider.cpp`. Keep the provider opt-in. The helper must start
+before input or account secrets. Trace the terminal and Linux floor job
+through to the unprivileged provider fixtures. Check the separate Debian
+profile against both supported GPGME branches and the package matrix.
+SVC-4501 and PKG-4501 include opt-in client builds and log migration.
+PORT-4502/4503 are experimental source ports. Keep the opt-in CMake
+gate, peer credential tests, role admission and distribution status in
+sync. Verify FreeBSD descriptor rights and persistent message credentials
+separately from local TUI pathname credentials on all three systems.
+CI-4502 covers disposable identities and a required named test set.
+Follow CONC-4509 across failed initial configure and restart. MEM-4504
+checks admission before data cleanup and keeps tunnel scan bytes bounded.
+Startup and reload now stage one input per selected file through
+`TunnelConfigInput.h`. Check the 256-file and 4 MiB budgets, including
+filter growth, against the new `test-tunnel-config-input`. Revisit
+`test-tunnel-storage-scan` and key/cache semantics after reader changes.
+CI-4502 and the new SVC-4501 templates have independent source reviews
+and need real guest and service checks. Follow HARDEN-4501 through the
+linked Linux ELF images and TEST-4501 through the exact seven or eight
+group-cleared cases. Check CRY-4501 from provider initialization to the
+per-call context, early returns and fixed array guards in both transports.
+Trace retry ownership in `RouterContext.cpp` through the fixed record tests.
+Review `mail/StoreDrafts.h` against explicit Unix saves and locked restores
+in MAIL-4502. This file format has no automatic migration or send authority.
+Check MEM-4504 torrent activation rollback and duplicate RPC paths before
+changing shared destination retention.
+Trace CONC-4510 from an admitted stop request to the Windows host loop.
+CORE-4501 shares `libi2pd/Decimal.h` among local profiles, routes, IPC
+and the Windows idle-child fixture. Preserve canonical versus editable
+number spellings and the production worker argument shape.
+The desktop and installer review found this gap after the language and
+branding changes. The new IRC-4501 regression concerns split replies,
+005 changes and restaging a roster. All three groups need
+actual kernel and service evidence. Follow MEM-4501 through the pooled
+RouterInfo constructor, artifact loader, JNI snapshot, signed fixtures
+and TOOLS-4501. Check for an available independent verdict before relying
+on a named reviewer. The assignments are in TASKS.
+Optional clients use `applications/RouteGuard.*`. Review a new route
+before and after loopback connect. The listener generation is valid
+only on the checked connection. Keep `irc/Otr.cpp` out of the router.
+See IPC-4501 through IPC-4503 for service and listener lifetimes.
+IPC-4504 separates frame delivery from applied writes. Keep the
+administrative code and tunnel receipts in sync across the terminal,
+JNI and Android readers. Return to FEAT-0446 for complete target review.
+For CLI-4501 follow `ConsoleOptions` through the local TUI channel
+and `ConsoleReport.h`. SEC-4501 covers private destination key inputs
+and the distinction between refusal and first use. Check private class 25,
+create-only publication and the span adapter in MEM-4502 together. Follow
+CONC-4502 through idle resume, key replacement and the registry. For
+CONC-4503 inspect `LeaseSetRefresh.h`, `GarlicRoutingPath` and all
+three consumers. Each can drop a path independently. A stopped
+destination can refuse a lookup synchronously. CONC-4504 consolidates
+delayed ratchet replies, blinded refresh and datagram retirement.
+CONC-4505 ties both reply-key submitters to the running publication
+or router service. Keep refusal synchronous. Never count local
+admission failure as evidence against a remote router.
+Follow PROTO-4505 through both halves of `UDPTunnel.cpp` and the
+destination registration gate. Check the per-message protocol and
+local admission result separately from remote acknowledgments.
+Review PROTO-4506 in `I2CP.cpp`, PROTO-4507 in `SOCKS.cpp` and `SAM.cpp`
+and SNARK-4502 in `TorrentsDHT.cpp` and `TorrentsTunnel.cpp` together
+with `DatagramDelivery`. An absent cancellation owner means revocation
+when a caller supplied a grant. A default send has no such condition.
+For PROTO-4502 compare `I2NPProtocol` ingress with `NetDb` role, peer
+and reply policy. Keep DSRMs distinct from tunnel replies. See
+PROTO-4504 for Streaming verifier order and INTEROP-0439 for mixed peers.
+Resume the optional Unix clients at MAIL-4501/4502 and IRC-4501/4502.
+Read `mail/AppWorker.h` and `irc/Runtime.cpp` alongside their terminal
+consumers. The two interfaces share local route checks, but they have
+separate policies for drafts, attachments, queries and profile storage.
+Preserve the distinction between `client` and `ircclient` when editing
+the examples and the checker. The unfiltered example on port 6668
+does not satisfy an IRC ticket.
+The Unix IMAP reader uses its own `client` route at 7661, without
+external mode. `I2PD_APPLICATIONS_REQUIRED` in `build/CMakeLists.txt`
+guards explicit package selections. Include the matching manual.
+MAIL-4503 connects the Android workspace to opt-in listeners.
+Retain an explicit setup step and protect user-managed files.
+
+Fold-aware navigation uses AndroidX Window 1.5.1. Resume at
+`UiWindowLayout`, `UiPanes` and the posture test. A payload selection
+now carries five strings and must call `prepareSafMappingChange` while
+holding the original mapping ticket. Follow recheck and pause through
+the native disk job. The daemon checks direct log admission before
+loading an identity. Inspect the new alias refusal in
+`tests/daemon-recovery.pl` and the redaction boundary on both worker
+platforms. The Windows workflow accepts a source SHA, not a tag name.
+See the [approval contract](../../docs/ci/SUPERVISOR-APPROVAL.md) before
+assessing manual evidence.
 
 Keep this series local while CodeQL default setup is configured. Resume
 from the [parity handoff](../../docs/parity/CONTINUATION.md) and review
@@ -41,5 +169,5 @@ from the [parity handoff](../../docs/parity/CONTINUATION.md) and review
   [Reference sources](../context/REFERENCES.md) distinguish imports,
   experimental Java work and fixture versions.
 
-Choose the next task from [TODO](TODO.md) by [priority](PRIORITIES.md).
+Check [TODO](TODO.md) and [priority](PRIORITIES.md) for individual IDs.
 Keep this handoff short. Move completed history to the progress log.

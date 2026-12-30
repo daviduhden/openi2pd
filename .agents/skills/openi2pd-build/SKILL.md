@@ -13,6 +13,40 @@ and license details.
 
 # openi2pd build system
 
+The [development ports](../../../docs/development/README.md#experimental-unix-ports)
+use `I2PD_EXPERIMENTAL_UNIX` only on FreeBSD, NetBSD and Darwin. Keep
+`build/cmake/UnixPort.cmake` linked probes separate from worker startup
+and native test evidence. Check the real wide ncurses header, byte order,
+peer credentials and kernel rights. Keep ELF flags off Apple link lines.
+Use Ninja on the BSD hosts. No service is selected implicitly.
+Keep the port driver and named Unix cases aligned. The CTest driver
+needs `--tests-from-file` in addition to the project's CMake floor.
+On Windows keep explicit GDI linkage on the desktop target and preserve
+the separate service path.
+
+Trace `I2PD_BUILD_MAIL` and `I2PD_BUILD_IRC` with the admin TUI disabled.
+Applications must never pull in the router archives. Check optional
+provider discovery against the target package database. Keep libotr out
+of the router, Android JNI and the mail process. A no-provider build must
+refuse protected sends. Insist on the actual optional executable and its
+registered test in lanes which request a particular provider.
+Packagers can require selected components with `I2PD_APPLICATIONS_REQUIRED`.
+For `I2PD_WITH_OPENPGP` check worker-before-backend archive order,
+`i2pd_mail_api` usage requirements and the independent synthetic worker
+link. A pkg-config version cannot establish a GPGME 1.x security backport.
+Check the full distribution revision before selecting `I2PD_GPGME_BACKPORT`.
+Review the strict branch even when optional features would normally skip.
+Check the executable and manual under the same isolated install prefix for
+`Mail` and `Irc`. Verify `build/cmake/WindowsManual.cmake` and
+`tests/check-build-system.cmake` for every new `man/` input, including
+pages for commands available only on Unix.
+
+For Android, `i2pd.irc` controls `I2PD_BUILD_IRC` and `i2pd_irc_jni`.
+Keep `IrcSessionAndroid.cpp` separate from the router JNI target.
+Include `IsolatedSession.cpp` for the installed chat library and desktop
+test builds. Check the `--irc` declaration mode, generated header, exported
+symbols and 16 KiB alignment. Review the disabled variant independently.
+
 Check the SWIG bridge at both ends. C argv entries require C storage
 and a null sentinel. Keep the Go slice wrapper distinct from SWIG's
 pointer bindings. Link Go in PIE mode when the host linker requires it
@@ -513,11 +547,21 @@ the prepared target count from the exact published run count.
   `ValidateSSU2PayloadBlocks`/`ParseDatabaseSearchReply` seams are the model
   for socket-free negative matrices; do not require a router for a parser
   contract.
-- The sanitizer matrix is ASan+UBSan, UBSan-only and TSan; sanitizer CTest is
+- Keep ASan, UBSan, combined ASan/UBSan, standalone LSan and TSan in
+  separate trees. `build/cmake/Hardening.cmake` checks that LSan links
+  and rejects other sanitizers in that configuration. Sanitizer CTest is
   serial (`-j 1`) with 300 s per-test budgets, release/platform lanes may use
   `-j 2` only with `RUN_SERIAL`/`RESOURCE_LOCK`. `tools-regressions` has its
   own 600 s budget and `tools-inventory` 30 s, so the 120 s default is not a
   universal cap.
+- Trace `WITH_HARDENING` through `i2pd_warnings` on libraries and
+  executables. Keep architecture probes local to supported toolchains
+  and honor distribution fortification levels. Check the ELF policy
+  against the linked Linux application and installed images. Do not
+  infer hardware enforcement from a flag or an SDK declaration.
+  Include the reduced job with the directory PIC default off. After
+  a successful PIE probe the explicit hardening policy takes precedence.
+  Pass probe-only warning flags to `check_linker_flag` itself on 3.24.
 - The fuzzer inventory is a four-way contract: `tests/fuzz/*.cpp`,
   `tests/CMakeLists.txt`, `.github/workflows/validation.yml` and the target list in
   `docs/testing.md` (enforced by `check-build-system.cmake`). Fifteen targets

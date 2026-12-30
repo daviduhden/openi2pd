@@ -2,15 +2,183 @@
 See the LICENSE file at the top of the project tree for copyright
 and license details.
 
-openi2pd: upstream sync.
-
-Documents project documentation.
-
 -->
 
 # Upstream provenance and synchronization
 
+## UP-4501 review boundary on 2026-12-30
+
+The [openssl branch](https://github.com/PurpleI2P/i2pd/tree/27b219d8572f67720a93ba56717786ff85773ae9)
+still pointed to `27b219d8572f67720a93ba56717786ff85773ae9` (2026-12-29
+22:17:10 UTC). The [complete comparison](https://github.com/PurpleI2P/i2pd/compare/872581fae6e195fa3f6530bd4f61bcd9948747cf...27b219d8572f67720a93ba56717786ff85773ae9)
+reports 399 commits ahead of the parent of `18340106`. The seven GitHub
+comparisons below reconcile the recorded SHA lists, including side branches
+and merges. Each interval excludes its base and includes its tip. Use the
+individual comparisons for enumeration. A first-parent log loses side
+commits, and a shallow mirror may include unrelated earlier history.
+
+| Base | Tip and GitHub comparison | Commits | Ledger sections |
+|---|---|---:|---|
+| `872581fae6e195fa3f6530bd4f61bcd9948747cf` | [`9725b8b227293a796c069ac270fa6b5b47cf9a13`](https://github.com/PurpleI2P/i2pd/compare/872581fae6e195fa3f6530bd4f61bcd9948747cf...9725b8b227293a796c069ac270fa6b5b47cf9a13) | 29 | October 18–21 UTC, 23 initial and six follow-up commits |
+| `9725b8b227293a796c069ac270fa6b5b47cf9a13` | [`5bcf6101a456dc991e44d3d79cb69994c7bae484`](https://github.com/PurpleI2P/i2pd/compare/9725b8b227293a796c069ac270fa6b5b47cf9a13...5bcf6101a456dc991e44d3d79cb69994c7bae484) | 15 | October 22–25 UTC |
+| `5bcf6101a456dc991e44d3d79cb69994c7bae484` | [`ba38945eefe28eec8d02d63241d4903a8c5145b1`](https://github.com/PurpleI2P/i2pd/compare/5bcf6101a456dc991e44d3d79cb69994c7bae484...ba38945eefe28eec8d02d63241d4903a8c5145b1) | 40 | October 25–31, including two February OpenRC commits merged October 26 |
+| `ba38945eefe28eec8d02d63241d4903a8c5145b1` | [`988ef86e6f7790d119c66c53132b8ac223fc94f8`](https://github.com/PurpleI2P/i2pd/compare/ba38945eefe28eec8d02d63241d4903a8c5145b1...988ef86e6f7790d119c66c53132b8ac223fc94f8) | 55 | November 2–14, seven successive groups of 8, 7, 3, 2, 18, 2 and 15 |
+| `988ef86e6f7790d119c66c53132b8ac223fc94f8` | [`fbae70efb8257a52140f6435b2520b9257696d35`](https://github.com/PurpleI2P/i2pd/compare/988ef86e6f7790d119c66c53132b8ac223fc94f8...fbae70efb8257a52140f6435b2520b9257696d35) | 213 | Numbered initial dispositions and subsequent corrections |
+| `fbae70efb8257a52140f6435b2520b9257696d35` | [`a45a00000d22be160018bb94393f0770a806f09c`](https://github.com/PurpleI2P/i2pd/compare/fbae70efb8257a52140f6435b2520b9257696d35...a45a00000d22be160018bb94393f0770a806f09c) | 26 | December 24–26 reviews, 18 commits followed by four pairs |
+| `a45a00000d22be160018bb94393f0770a806f09c` | [`27b219d8572f67720a93ba56717786ff85773ae9`](https://github.com/PurpleI2P/i2pd/compare/a45a00000d22be160018bb94393f0770a806f09c...27b219d8572f67720a93ba56717786ff85773ae9) | 21 | December 26–29, including two November Docker commits merged December 28 |
+
+These are source dispositions. The older tables preserve proposals and
+observations at the time of each review. Apply later decisions first when
+assessing today's consumers. The [public guide](../../docs/upstream-sync.md)
+describes current effects. The [reference register](../context/REFERENCES.md)
+owns the Java target. GitHub's [latest stable release](https://github.com/i2p/i2p.i2p/releases/tag/i2p-2.14.1)
+still identified `i2p-2.14.1`, annotated tag `1e85daffd1d5ab4add91a0fc7af30525dcca2808`
+peeled to `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. Java master findings
+remain separate. No runtime or bidirectional interoperability result follows
+from a source comparison.
+
+### Reconciled historical dispositions
+
+- The October 18–21 UTC counts are 8, 9, 12 and 0. The October 21 check
+  still saw `9725b8b2`. The 29 rows include `35e25db2`, which arrived via
+  `8710fd89`. The local dates of `b31431ba`, `b77073bf` and `05d05ff6`
+  fall on October 21 at UTC−04:00 and October 22 UTC.
+- The HTTP tunnel parser bounds a header at 8192 bytes and 100 lines.
+  The proxy has its own 1 MiB limit and 431 response. Rows 090 and 091 now
+  use the HTTP tunnel state machine in `I2PTunnel.cpp`. A requested upgrade
+  requires both a 101 response and the connection upgrade token. A tunnel
+  parser change grants no browser administration or RPC access.
+- The SSU2 state checks retain the introduced-session exception for a relay
+  response. Rows 132–133 keep the detected MTU as an integer until clamping,
+  and rows 173–174 retain the short TokenRequest for a bounded resend.
+  The general and high-bandwidth peer floors remain 0.9.57 and 0.9.62.
+  Reseeding rejects an explicit request to disable SU3 verification.
+- Packaging rows `38cf542b`, `db761a54`, `2598a94e` and `86dd211a` now
+  have separate consumers. CMake permits ProgramOptions 1.74 when torrents
+  are disabled. Torrent builds and `debian/control` require Boost 1.81 for
+  ProgramOptions, JSON and URL. Both RPM specs use the Fedora condition
+  without the historical F43 upper bound. The legacy Makefile, quilt and
+  browser package paths stay omitted.
+- `9725b8b2` uses bounded public rendezvous registration with a reserved local
+  slot and withdrawal on stop or removal. Keep private swarm suppression,
+  instance retirement, pending-write withholding and the storage authority
+  checks from the October torrent changes. `7aeec49e` now has native endgame
+  scheduling with at most eight remaining pieces, four holders per block and
+  sibling cancellation. `f88def67` and `2473f681` have periodic and event-driven
+  interest refresh. Owner-checked removal exists, but replacing an active
+  incoming peer unconditionally (`09af6d07`) remains deferred. The December
+  `e44dd089` rate decay supersedes the earlier sampling interval.
+- Rows 038, 042–043, 051 and 055 have a native BEP 47 adaptation. File
+  offsets include padding. Synthetic ranges require no payload file, and a
+  whole padding piece must match the zero-filled digest before completion.
+  RPC file, wanted and priority lists skip padding. Preserve verification and
+  the original file mapping when revisiting short final blocks.
+- **003, `664bf6a1`, adapted.** `ClientDestination::CreateDatagramDestination`
+  now leaves the tag setting alone for every caller. The previous request for
+  800 was clamped to 320 and replaced an unset zero. The effective default
+  and maximum are both 320. Removing the write preserves zero and configured
+  sizes without a transient override or an increase in tag volume.
+  `tests/test-torrents-dht-protocol.cpp` covers the default and explicit cases.
+- **004, `50ccc552`, adapted.** `Piece::GetRequestRank` snapshots eligibility,
+  peer count and actually received partial blocks under the piece mutex.
+  A request, buffer allocation or scratch claim alone earns no preference.
+  Count live requested blocks once across duplicate holders and retire the
+  count on application or last release. This lets a partial piece reenter the
+  first pass as soon as its last live request ends. Preserve the active piece
+  at the highest eligible priority only for the current peer and epoch
+  with a live request or real contribution. Then rank by rarity, partial
+  progress and random tie break. When every preferred reservation fails,
+  let a lower-priority partial piece finish and release the sole staging
+  slot. Recheck the candidate epoch at reservation. Sequential selection,
+  endgame, credit fallback, checksum
+  and upload gates stay separate. The Java
+  [piece comparator](https://github.com/i2p/i2p.i2p/blob/a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7/apps/i2psnark/java/src/org/klomp/snark/Piece.java)
+  also orders by priority and then rarity. Its
+  [peer coordinator](https://github.com/i2p/i2p.i2p/blob/a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7/apps/i2psnark/java/src/org/klomp/snark/PeerCoordinator.java)
+  separately schedules partial pieces. Local selection has its own policy.
+  `tests/test-torrents-requests.cpp` and `tests/test-torrent-storage-worker.cpp`
+  cover memory and scratch-backed selection and request lifecycle.
+- **040–041, `5ba569ed` and `69aad8a5`, adapted.** PROTO-4510 prevents a
+  handshake retry limit from resetting a stream with later data buffered
+  behind missing packet 1. Keep the unsigned sequence range distinct from
+  the initial sentinel. Bound the NACK list and pace acknowledgments
+  independently of system clock adjustments. See the saved-packet,
+  stale wait, speed and retry cases in `tests/test-streaming-packet-ownership.cpp`.
+  Retaining a stream owner
+  through packet delivery in `a8f38618` addresses a separate lifetime issue.
+- **210–211, `d3c13331` and `bc354259`, omit the literal type filter.**
+  `ElGamalAESSession::CreateDeliveryStatusClove` can wrap a receipt in a
+  Garlic message before tunnel delivery. Java 2.14.1
+  [builds plain and wrapped receipts](https://github.com/i2p/i2p.i2p/blob/a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7/router/java/src/net/i2p/router/message/OutboundClientMessageJobHelper.java#L228-L260)
+  and [routes tunnel cloves](https://github.com/i2p/i2p.i2p/blob/a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7/router/java/src/net/i2p/router/message/HandleGarlicMessageJob.java#L114).
+  Requiring an outer DeliveryStatus would drop a valid wrapped receipt.
+  Keep PROTO-4503 open for origin, reply routing and nested local delivery
+  (165–166), with separate positive and negative cases in each direction.
+  This finding grants no additional forwarding authority.
+
+### Continuation `a45a0000..27b219d8`
+
+The following sixteen source commits and five merges complete the last
+interval. Author and committer timestamps agree in UTC in this interval.
+
+| Upstream SHA | UTC | Disposition and current consumer |
+|---|---|---|
+| `328104c57df62f0c7305f6e1053f1465a8a2949b` | 2026-11-01T21:58:20Z | Present. The Docker entrypoint preserves an existing certificate path. |
+| `b69be845abfcc63fb8075f21deee1de85066a985` | 2026-11-01T22:31:04Z | Present. The separate symbolic-link predicate also preserves a dangling link. |
+| `fc31300d1711972b4b90146c096bbdf32a60e437` | 2026-12-26T02:44:02Z | Superseded. `NetDbRequests::Explore` and `SelectExplorationPath` use a working tunnel pair even for a connected peer. A partial pair or a loss after first use defers exploration. Direct startup needs neither tunnel, an unrestricted router and a non-floodfill role. |
+| `10833e5f9a4b911ac2a1c7b444a50f6f9f24c8b5` | 2026-12-26T14:20:09Z | Adapted in `25e8c451fa45c875277bb1fdeaa7610fc35bc813`. `QueueDiscoveredRouter` carries direct permission, intersects it on duplicate referrals and preserves the restriction through drain and coalescing. See `tests/test-netdb-dsrm-correlation.cpp`. |
+| `740c15b6cce00c9bf4e680b5b7ec8775252b13d6` | 2026-12-26T21:48:31Z | Omitted. Global HTTP and SOCKS proxies survive `ClientContext::ReloadConfig`. Stopped tunnel destinations have separate cleanup. |
+| `1eba799159223b18594a17ea0246768a98b713dc` | 2026-12-26T22:01:26Z | Merge of `740c15b6`. No additional proxy change. |
+| `b98b7e6d6dc32290bdac048c4ef02daa99f63ce4` | 2026-12-27T21:20:35Z | Omitted. Immediate disconnection on lost interest would also retire optional comment and peer exchange connections. Keep `RefreshInterest`, `PeerInactiveTimeout` and private torrent restrictions. |
+| `4d6eaeee1bf7f1033500184b27f35acab7c1d7a5` | 2026-12-27T23:02:43Z | Present through bounded `m_FileEnds` traversal and `CompletePadding` for all-padding pieces. |
+| `73daff95003ab0b346bda31a7de4608a7a98d094` | 2026-12-28T01:43:47Z | Present. `Piece::BlockReceived` validates the request, epoch and range before accepting memory or staged bytes. |
+| `be283ccc8cabb18b5b2f9e440107c688f5410c7d` | 2026-12-28T05:39:28Z | Partial. Omit XP and toolchain downloads. Defer Unicode round trips on supported MSVC and MinGW across `ParseConfig`, `ReadTunnels`, `ReadSU3File` and `ReadZIPFile` with `d2d2c482` and rows 208–209. Preserve the native magnet file format. |
+| `f973a562a3b7a23a1072de39a7b90b87992fb98b` | 2026-12-28T05:43:03Z | Merge of `328104c5` and `b69be845`. Only create the link when both existence checks fail. |
+| `4c2be0c8967653591bdd53f111715d64f09e432d` | 2026-12-28T13:48:31Z | Present. The torrent `GetInfo` accessor returns a const reference. |
+| `a8f3861895a2d8b5c0352b6091360fc5f4ad8f71` | 2026-12-28T21:32:00Z | Present. Streaming keeps a shared stream owner across packet handling after map lookup and incoming stream setup. |
+| `75468fe6ef58d5ca348fca117f782d1ac0fd9b57` | 2026-12-28T21:33:27Z | Merge of `a8f38618`. Same stream ownership decision. |
+| `b8abc5a593482ff28be4ef891810309204394882` | 2026-12-29T01:17:21Z | Adapted in `0d4c1de96e7d31e56da56d3e3dcaf942716cc185`. Heapify eligible pieces within the torrent limit. Keep alternatives when credit or scratch reservation fails. No performance measurement. |
+| `91a0e6e06a7daf6977523db565290b81e69a162f` | 2026-12-29T15:52:03Z | Present. Streaming allows up to 512 pending IDs before SYN and 64 packets per ID with an owner-bound timer. |
+| `15ded2a63ca7ddd750bab20a12f14948c5bac68b` | 2026-12-29T21:28:11Z | Omit extra OpenBSD promises. `Torrents.cpp` and `privsep/TorrentStorage.cpp` use descriptor `ftruncate` under [stdio](https://man.openbsd.org/pledge.2#stdio). Preserve the worker's restricted profile and the core's separate key-file permissions. |
+| `9117bfeef0cef2063c920395a856c3d13f4eac03` | 2026-12-29T21:44:44Z | Adapted. RouterInfo atomic publication and profile artifact writes already check failure. Direct removal, hashed enumeration and profile reads now preserve error outcomes across their callers. See the startup and removal decisions below. |
+| `f2e7bf5ccbb5db48c6844cfe8afe82e5d0e15b19` | 2026-12-29T21:54:26Z | Merge of `9117bfee`. Same persistence and filesystem decisions. |
+| `b2c629344aea1e07991543529db4e28de7b74680` | 2026-12-29T22:15:56Z | Present. `StreamingDestination::DeleteStream(uint32_t)` acquires the map mutex and posts closure with a strong stream owner and weak destination. |
+| `27b219d8572f67720a93ba56717786ff85773ae9` | 2026-12-29T22:17:10Z | Merge of `b2c62934`. Same lock and owner requirements. |
+
+### Storage error handling for `9117bfee`
+
+- `FS.cpp` distinguishes a removal, an absent entry and a failed inspection
+  or deletion. Direct artifact removal alone accepts absence as success.
+  Keep the specialized destination key and Sybil paths and the installed
+  worker's sole authority. Refuse nonregular and multiply linked leaves.
+- `HashedStorage::Traverse` appends only complete inventories of the root
+  and its single shard level. It rolls back appended paths on failure.
+  Check construction, entry type, path conversion and every increment.
+  Skip links and deeper directories. Visitor exceptions propagate. A
+  permission error cannot be treated as an empty cache.
+- `NetDb::PrepareRouterInfoStorage` precedes profile, blind-cache and blocklist
+  startup. Failure returns to `Daemon.cpp` or `api.cpp` with bootstrap stopped,
+  before a network reseed decision. `VisitStoredRouterInfos` and profile expiry
+  decline an incomplete inventory. Filesystem diagnostics omit the path,
+  identity and exception text. The regression in
+  `tests/test-netdb-persistence.cpp` exercises both direct and delegated
+  inventories, wrong-type roots and shards, missing records, symlinks,
+  hard links, successful deletion and visitor exception propagation.
+- Recheck a reloaded RouterInfo against its signed identity and date.
+  Requeue refused writes only for the current object. Bound profile reads
+  to 16 KiB and stop a failed scan before pruning. Row 021, `1a7c874c`,
+  now uses native counts and saturates withdrawal accounting at zero.
+  Follow STORE-4501 into address-book storage before changing the shared
+  filesystem helper. An inaccessible record cannot authorize fallback.
+
+All local adaptations above are Implemented / static. Pending CI compilation
+and Pending CI tests apply to the corrected source. Linux and Windows runs
+`52628963199` and `52628969197` succeeded at
+`6a67a2fbdb7d25f0aadf25b4a0f148be5dee5824`. Debian packaging run
+`52629030827` failed there. None covers the current worktree.
+
 ## Reviewed router-source commits `988ef86e..fbae70ef` (2026-11-14..2026-12-20, 213 commits)
+
 The `openssl` branch advanced from the last audited source commit
 `988ef86e6f7790d119c66c53132b8ac223fc94f8` to
 `fbae70efb8257a52140f6435b2520b9257696d35`. Each of the 213 commits was
@@ -19,6 +187,7 @@ or cherry-pick was used. This table records every SHA and its disposition.
 Merge rows carry the disposition of their source commits; applicable rows name
 the bounded local follow-up, and all local changes remain Implemented / static
 until manual CI runs on the corrected revision.
+
 | # | Upstream SHA | Subject | Decision | Evidence / local action |
 |---|---|---|---|---|
 | 001 | `e2b984b5c90e58afed2e01f3aad05e2ed3b32b62` | use std::vector for incoming msgs queue | Partially applicable | Not present: `libi2pd/Destination.h:381` still uses `std::list<std::shared_ptr<I2NPMessage>>`; `libi2pd/Destination.cpp:462-510` drains by swapping into a fresh local list. The fork deliberately added bounded drop-old... — Low-priority performance adaptation if combined with 002: use a vector with an explicit head/ring offset, or a deque, while preserving the 256-entry bound, oldest-drop counter, weak `post` and drain loop. Add a bounded queue drop-oldest/drain regression if a test seam is available; otherwise pin the bound and drop behavior with a static source check. No wire/persisted change. |
@@ -238,8 +407,7 @@ until manual CI runs on the corrected revision.
 
 ## openssl continuation through 988ef86e (2026-11-14)
 
-The last audited router-source commit is the final `4f357490` section below,
-not the older `2b92f2d4` section near the document's beginning. The official
+This interval follows the review through `4f357490`. The official
 [comparison of 4f357490 through 988ef86e](https://github.com/PurpleI2P/i2pd/compare/4f357490f7fed257e5a6a64750ebd8b8e5950bf2...988ef86e6f7790d119c66c53132b8ac223fc94f8)
 contains fifteen commits. Each was inspected read-only; no merge or
 cherry-pick was used. Decisions preserve local ownership, storage authority
@@ -399,7 +567,7 @@ run.
 |---|---|---|---|---|
 | Documentation | https://github.com/PurpleI2P/i2pd_docs_en | default (`master`) | `30ddc4c7c74e055fc858ecff3ae6f69d1a73ab5e` | `docs/` (upstream files; fork reports coexist) |
 | Tools | https://github.com/PurpleI2P/i2pd-tools | default (`master`) | `ca7ece8da86aa80b58fce6fa64375bfd75cbf843` | `tools/` |
-| Router source | https://github.com/PurpleI2P/i2pd | `openssl` | reviewed through `faa91061690f7f404bc018d1d5c02379f6a3b83f` | existing main tree; selective adaptation, no bulk import |
+| Router source | https://github.com/PurpleI2P/i2pd | `openssl` | reviewed through `27b219d8572f67720a93ba56717786ff85773ae9` | Selective adaptation in the existing source tree |
 
 ## Reviewed router-source commits (2026-10-18/19/20 UTC)
 
@@ -414,12 +582,10 @@ review; the continuation section below covers the later commits through
 `9725b8b2`. This is a review record, not a merge base or a claim that the fork
 is at upstream 3.0.0.
 
-Do not enumerate the window with `git log --since/--until` alone: it filters
-on the committer timestamp in the local timezone and reproduces the off-by-one
-grouping. Use `%H %aI %cI %s`, convert both timestamps with `date -u`, and
-account for merge commits separately. The table retains eight earlier
-18 October rows for context; **15 commits** fall in this first table (21 in the
-19–20 October UTC window once the continuation section is included).
+Enumerate the complete SHA interval before grouping by UTC. A committer-date
+filter alone cannot recover author dates or earlier work on merged branches.
+The first table contains **23 commits**, eight from October 18 and fifteen
+from October 19–20. The six additional rows bring the total to 29.
 
 | Upstream commit | UTC date | Subject | Local result |
 |---|---|---|---|
@@ -457,7 +623,7 @@ commit adds no independent tree change.
 
 | Upstream commit | UTC date | Subject | Classification and local result |
 |---|---|---|---|
-| `35e25db2008a45c3beb6fba139976571999e17e3` | 2026-10-20T01:26:38Z | Use proper HTTP status codes for proxy errors | Applicable, implemented by static analysis. Proxy-generated 400/500/502/504 pages now use typed status codes; the fork's 1 MiB header-limit paths use 431 and `HTTPCodeToStatus(431)` was added. `HostNotFound` is 502, upstream failures 502, missing I2 stream 504. `GenericProxyInfo` keeps the default 500 as upstream does. Existing nil-socket and bounded-buffer guards were preserved. |
+| `35e25db2008a45c3beb6fba139976571999e17e3` | 2026-10-20T01:26:38Z (committer 01:30:58Z) | Use proper HTTP status codes for proxy errors | Adapted. Proxy-generated 400/500/502/504 pages use typed status codes. The fork's 1 MiB header-limit paths use 431 with `HTTPCodeToStatus(431)`. Host lookup and gateway failures map to 502, a missing I2P stream to 504 and a generic internal failure to 500. Preserve the nil-socket and bounded-buffer guards. |
 | `137dde2f433b2142eec7a2307608d7d082be086f` | 2026-10-20T15:10:48Z | `[rpm] update release spec` | No applicable hunk. The Fedora-only Boost.JSON/URL guards predate this commit (`2598a94e`/`86dd211a`); the Ninja/Mageia matrix is obsolete under `%cmake` + `cmake --build`; the `0%{?rhel} <= 9` condition is false-positive when `%rhel` is undefined and incompatible with the Boost 1.81 torrent floor. |
 | `c5e8e10a6ca88089756a306386bbed7bce761cac` | 2026-10-20T17:33:44Z | `[build] win: add torrent web ui files to package` | Incompatible and obsolete. It packages `contrib/torrents/web`, which the fork deliberately removed; there is no browser console or matching Windows installer structure to update. Copyright-year edits also conflict with the short LICENSE-reference header policy. |
 | `8710fd894136e80afc769a30138ffe99ba461467` | 2026-10-20T19:07:44Z | Merge pull request #2603 from pobregat0/proxy-error-codes | Merge-only. Its tree change is exactly `35e25db2`; disposition is carried by that row. |
@@ -480,8 +646,8 @@ applicable RPM Fedora Boost guard. The 2026-10-20 continuation adds the proxy
 error status classification (including the fork-only 431 header-limit path),
 the DHT rendezvous self-announce with fork caps/seed semantics, and mixed-case
 HTTP tunnel header regressions. No upstream file was copied wholesale and no
-merge or cherry-pick was used. `docs/files-changed.md` records the affected
-local files; `TODO.md` tracks the remaining NetDb, I2PTunnel, torrent,
+merge or cherry-pick was used. [Changed files](files-changed.md) records the affected
+local files. [Tracking](../tracking/TODO.md) covers the remaining NetDb, I2PTunnel, torrent,
 packaging and device validation.
 
 The pinned upstream documentation tree contains **46 files**: 39 Markdown
@@ -565,63 +731,18 @@ add an HTML converter, JavaScript runtime or download step to the daemon build.
 
 ## Reproducible comparison
 
-```sh
-# Confirm whether the pinned upstream branch has moved (no tracked writes).
-git ls-remote https://github.com/PurpleI2P/i2pd_docs_en HEAD refs/heads/master
-
-# Router source: fetch into a read-only tracking ref without touching the
-# worktree, then verify the pin used by this document.
-git fetch --no-tags https://github.com/PurpleI2P/i2pd.git \
-  openssl:refs/remotes/upstream/openssl
-git rev-parse upstream/openssl
-
-# Documentation only: coverage checks plus read-only diffs.
-contrib/upstream/sync.sh --docs
-
-# Tools only
-contrib/upstream/sync.sh --tools
-
-# Both
-contrib/upstream/sync.sh --all
-```
-
-The script:
-
-1. Clones the exact pinned commits into a temporary directory.
-2. Checks that every file in the upstream `docs/` tree is represented in
-   `docs-files.txt`; reports any new upstream file as `UNTRACKED UPSTREAM`.
-3. Rejects a pin that contains `.html`/`.htm` files until they are converted
-   manually to Markdown.
-4. Resolves the two renamed BitTorrent paths through
-   `contrib/upstream/docs-path-map.txt` and verifies every local target exists.
-5. Prints a unified diff for every file listed in `docs-files.txt`,
-   `docs-extra-files.txt` and `tools-files.txt`.
-6. Removes the temporary directory on exit.
-7. **Never writes to the repository.** It exits non-zero for an unclassified
-   upstream file, an HTML source or a missing local target; normal content
-   differences are printed for manual review and do not fail the run.
-
-Review each diff manually. Upstream changes that conflict with fork-specific
-requirements must be rejected or adapted. In particular, never reintroduce:
-
-- GNU make files or submodule instructions;
-- the HTTP administrative console, `[http]` options or browser torrent UI;
-- C++17/C++20-only build paths;
-- hidden downloads during configure/build;
-- external `i2pd` copies instead of the in-tree libraries.
+Use read-only GitHub branch and SHA comparisons and the
+[upstream checklist](../skills/openi2pd-upstream/references/sync-checklist.md).
+Inspect each diff and the local callers manually. Resolve the docs and tools
+pins independently of the router source. The manifests map imported paths
+and preserve the local exceptions. The comparison script, coverage checks
+and link validators require separate authorization under the
+[static development policy](../workflows/STATIC-DEVELOPMENT.md).
 
 ### Link and content check
 
-The documentation is Markdown; `docs/mkdocs.yml` is an optional publication
-configuration. Before accepting a sync, check relative links, images and local
-heading/anchor fragments with the offline checker, and review code examples
-against the local tree and the real source (MkDocs itself is not required):
-
-```sh
-perl tools/scripts/check-doc-links.pl docs
-perl tools/scripts/validate-branding.pl
-git diff --check -- docs contrib/upstream
-```
+Review changed relative links, images, anchors and examples manually
+against the current tree. Leave automated checks to authorized manual CI.
 
 - `docs/about/contributing.md` and `docs/testing.md` describe the static checks.
 - `docs/index.md` is the published documentation home and `docs/README.md` is its source-tree pointer; `docs/developer-guide/README.md`
@@ -633,10 +754,8 @@ git diff --check -- docs contrib/upstream
   RPC, no CORS/preflight, no static web route and no clearnet fallback.
   `docs/torrent/ipc.md` must match `daemon/TuiServerCommon.cpp` and
   `libi2pd/TuiProtocol.h`.
-- TUI keys and views must match `tui/main.cpp` (`TAB_NAMES`, `TAB_KEYS`,
-  `HandleKey`): eleven views, `1`-`9`, `v` for Services and `0` for
-  Connections, `t` transit confirmation, `l` local log threshold, `L` daemon
-  log level, `n` NetDb directory and `/` filtering.
+- Check TUI keys and views against `tui/main.cpp` and the Default, Vi and
+  Emacs bindings. Check English, Spanish, Russian and Simplified Chinese.
 - Android build instructions must match `android/app/build.gradle`,
   `android/gradle/wrapper/gradle-wrapper.properties`, the Android CMake graph
   and `android/tools/java25-probe/check-config.sh`.
@@ -652,35 +771,23 @@ git diff --check -- docs contrib/upstream
 
 ## After a manual sync
 
-1. Update the commit hashes in this document and in
-   `contrib/upstream/sync.sh`, then regenerate `docs-files.txt` from the pinned
-   upstream tree. Do not add fork-owned pages to that manifest.
-2. Add a row to `docs-path-map.txt` when an upstream path is renamed locally;
-   remove stale rows. Run `contrib/upstream/sync.sh --docs` and require
-   `Coverage OK`.
-3. Re-apply C++23, CMake target, TUI, Android, BitTorrent, Perl and security
-   changes. Keep the fork-specific pages listed above authoritative.
-4. Remove duplicate upstream/locally adapted pages instead of retaining two
-   sources of truth; update the MkDocs nav and every index link.
-5. Run the relative-link/image check, branding validation and
-   `git diff --check`. Review anchors after any heading rename.
-6. Update `docs/files-changed.md`, `docs/attribution-audit.md`,
-   `docs/android-modernization.md` (if Android changed), `ROADMAP.md`,
-   `PROGRESS.md` and `TODO.md`.
-7. Let manual CI perform configure/build/CTest and Markdown publication checks;
-   automatic CI remains `workflow_dispatch` only. MkDocs is still optional and
-   is not added to the daemon build or runtime.
+1. Update the reviewed boundary and individual dispositions. Change the
+   documentation or tools manifests only for actual import changes.
+2. Record renamed paths in `contrib/upstream/docs-path-map.txt`. Preserve
+   licenses, local adaptations, navigation and unique canonical pages.
+3. Synchronize the [public guide](../../docs/upstream-sync.md),
+   [attribution](../../docs/attribution-audit.md), [changed files](files-changed.md),
+   applicable skills and coordinator-owned tracking.
+4. Record outstanding checks and the exact revision of any historical
+   evidence. Configuration, builds, tests and automated documentation
+   checks belong to separately authorized manual CI.
 
 ## Post-high-water verification (2026-10-21)
 
-A fresh read-only `git ls-remote` and clone check on 2026-10-21 confirmed that
-`9725b8b227293a796c069ac270fa6b5b47cf9a13` was the `openssl` branch tip at
-that time; the continuation section above supersedes this historical claim.
-`git rev-list --all --not 9725b8b2 --count` was **0** at that time; fifteen
-further commits now exist up to `5bcf6101` and are classified in the
-continuation section above. The six commits in `de32c8c3..9725b8b2` remain the
-first continuation table; no upstream file was copied wholesale and no
-merge/cherry-pick was used.
+The read-only October 21 check saw `9725b8b227293a796c069ac270fa6b5b47cf9a13`
+as the `openssl` branch tip. The six commits in `de32c8c3..9725b8b2` form
+the first continuation. No upstream file was copied wholesale and no merge
+or cherry-pick was used.
 
 The verification pass closed fork-side integration gaps exposed by that
 continuation:
@@ -704,11 +811,11 @@ These are static-only changes pending manual CI compilation/tests; no new
 upstream commit or dynamic interoperability evidence is claimed.
 
 
-## Continuation 9725b8b2..5bcf6101 (2026-10-21..24 UTC)
+## Continuation 9725b8b2..5bcf6101 (2026-10-22..25 UTC)
 
-A fresh `git ls-remote https://github.com/PurpleI2P/i2pd refs/heads/openssl`
-returns `5bcf6101a456dc991e44d3d79cb69994c7bae484`. `9725b8b2` is no longer
-the tip: 15 commits are in the continuation. The range touches only seven
+The 15 commits through `5bcf6101a456dc991e44d3d79cb69994c7bae484` include
+`14261bb7`, authored October 22 at 21:00:42 UTC and committed at 21:14:42 UTC.
+The range touches only seven
 files (`Makefile.linux`, a Debian UPnP patch, `libi2pd/Signature.cpp` and the
 `libi2pd_client/Torrents*` files); no SSU2/NTCP2/I2NP/netDb/Garlic change,
 dependency-floor change, web-console restoration or bulk import is involved.
@@ -743,9 +850,6 @@ without DSA can return a null signature; openi2pd already fails closed there.
 `Signer::SignVerified`, `PrivateKeys`/`OfflinePrivateKeys` propagate failure,
 and LeaseSet2/encrypted LeaseSet self-verify; CRY-236 is Implemented /
 static.)
-
-The old "post-high-water verification (2026-10-21)" section below is retained
-as history. Its tip claim is superseded by this continuation.
 
 ## Follow-up remote window reviewed on 2026-11-04
 
