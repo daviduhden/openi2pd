@@ -445,6 +445,13 @@ public final class SnarkExchange {
             require(sink.isStopped() && storage.recheck() && !storage.complete()
                     && storage.getBitField().count() == sink.getPieces() - 1
                     && !storage.getBitField().get(shared));
+            // In 2.14.1 the first recheck caches completeness from the
+            // pre-recheck piece counter, which makes later writes open the
+            // files read-only. A stable second recheck refreshes that cache
+            // without changing the damaged bitfield.
+            require(!storage.recheck() && !storage.complete()
+                    && storage.getBitField().count() == sink.getPieces() - 1
+                    && !storage.getBitField().get(shared));
             // Let the seeder observe the stopped receiver's closed stream
             // before the repaired peer reconnects; Java rejects a second
             // connection from a peer ID that is still present.
