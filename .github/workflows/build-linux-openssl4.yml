@@ -28,7 +28,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  supervisor:
+    permissions: {}
+    uses: ./.github/workflows/reusable-supervisor.yml
+    with:
+      entry: build-linux-openssl4.yml
+
   build:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Linux (${{ matrix.name }}, OpenSSL 4.x)
     runs-on: ubuntu-latest
     timeout-minutes: 50

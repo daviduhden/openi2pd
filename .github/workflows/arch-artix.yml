@@ -36,7 +36,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  supervisor:
+    permissions: {}
+    uses: ./.github/workflows/reusable-supervisor.yml
+    with:
+      entry: arch-artix.yml
+
   arch-artix:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Arch/Artix packages (${{ matrix.id }})
     runs-on: ubuntu-latest
     timeout-minutes: 300
@@ -175,8 +183,9 @@ jobs:
           retention-days: 7
 
   arch-clean-chroot:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt && (inputs.run_clean_chroot) }}
     name: Arch Linux clean-chroot build
-    if: ${{ inputs.run_clean_chroot }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     env:

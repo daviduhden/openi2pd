@@ -53,9 +53,16 @@ env:
   VCPKG_COMMIT: "9eec002df1cd109f8f104cd966a763daf9751489"
 
 jobs:
+  supervisor:
+    permissions: {}
+    uses: ./.github/workflows/reusable-supervisor.yml
+    with:
+      entry: build-android.yml
+
   android:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt && (!(inputs.sign_release && inputs.unsigned_artifact_id != '')) }}
     name: Android arm64 and x86_64 builds and unit tests
-    if: ${{ !(inputs.sign_release && inputs.unsigned_artifact_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     outputs:
@@ -166,10 +173,11 @@ jobs:
             -DVCPKG_TARGET_TRIPLET=arm64-android \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_shared \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-            -DI2PD_BUILD_JNI=ON -DWITH_BINARY=OFF -DWITH_HARDENING=ON \
+            -DI2PD_BUILD_JNI=ON -DI2PD_BUILD_IRC=ON -DWITH_BINARY=OFF -DWITH_HARDENING=ON \
             -DI2PD_OPENSSL_EXPECT=OpenSSL
-          "$cmake" --build build-android --parallel 2 --target i2pd_jni
+          "$cmake" --build build-android --parallel 2 --target i2pd_jni i2pd_irc_jni
           file build-android/libi2pd.so | grep 'ARM aarch64'
+          file build-android/libopeni2pd_irc.so | grep 'ARM aarch64'
       - name: Cache Android x86_64 dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -192,10 +200,11 @@ jobs:
             -DVCPKG_TARGET_TRIPLET=x64-android \
             -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_shared \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-            -DI2PD_BUILD_JNI=ON -DWITH_BINARY=OFF -DWITH_HARDENING=ON \
+            -DI2PD_BUILD_JNI=ON -DI2PD_BUILD_IRC=ON -DWITH_BINARY=OFF -DWITH_HARDENING=ON \
             -DI2PD_OPENSSL_EXPECT=OpenSSL
-          "$cmake" --build build-android-x86_64 --parallel 2 --target i2pd_jni
+          "$cmake" --build build-android-x86_64 --parallel 2 --target i2pd_jni i2pd_irc_jni
           file build-android-x86_64/libi2pd.so | grep 'x86-64'
+          file build-android-x86_64/libopeni2pd_irc.so | grep 'x86-64'
       - name: Android JVM unit tests
         timeout-minutes: 20
         run: |
@@ -275,6 +284,11 @@ jobs:
           perl android/tools/check-android-jni-symbols.pl
           --generated-header
           android/app/build/generated/openi2pd-jni/debug/dev_uhden_i2pd_router_I2PD_JNI.h
+      - name: Compare the isolated IRC bridge against javac
+        run: >-
+          perl android/tools/check-android-jni-symbols.pl --irc
+          --generated-header
+          android/app/build/generated/openi2pd-jni/debug/dev_uhden_i2pd_router_IrcNative.h
       - name: Generate and check Android Javadoc
         run: |
           cd android
@@ -331,6 +345,10 @@ jobs:
             '<testcase name="displayedRangeIsClampedAndNeverExceedsTotal"/>' \
             '</testsuite>' > "$fixture/TEST-unit-comment.xml"
           sh android/tools/check-junit-reports.sh "$fixture" --require-unit-tests
+          if sh android/tools/check-junit-reports.sh "$fixture" --require-unit-tests --require-applications; then
+            echo "Missing application coverage accepted" >&2
+            exit 1
+          fi
           rm -f "$fixture"/TEST-unit-*.xml
           printf '%s\n' \
             '<testsuite name="dev.uhden.i2pd.router.RouterComponentAuthorityTest" tests="3" errors="0" failures="0">' \
@@ -345,7 +363,7 @@ jobs:
           sh android/tools/check-junit-reports.sh "$fixture" --require-device-tests
           rm -f "$fixture"/TEST-device-*.xml
           sh android/tools/check-junit-reports.sh android/app/build/test-results/testDebugUnitTest \
-            --require-unit-tests
+            --require-unit-tests --require-applications
       - name: Assert Java 25 class-file output
         run: |
           class_file=$(find android/app/build/intermediates/javac/debug -name RouterService.class -print -quit)
@@ -371,8 +389,9 @@ jobs:
           dex_file=$(mktemp)
           strings_out=$(mktemp)
           expected_jni=$(mktemp)
+          expected_irc=$(mktemp)
           actual_jni=$(mktemp)
-          trap 'rm -f "$native" "$dex_file" "$strings_out" "$expected_jni" "$actual_jni"' EXIT
+          trap 'rm -f "$native" "$dex_file" "$strings_out" "$expected_jni" "$expected_irc" "$actual_jni"' EXIT
           verify_dex_entries() {
             local apk=$1 label=$2 listing entry version
             listing=$(unzip -Z1 "$apk")
@@ -401,6 +420,9 @@ jobs:
             ../android/app/src/main/cpp/dev_uhden_i2pd_router_I2PD_JNI.h |
             sort -u > "$expected_jni"
           test -s "$expected_jni"
+          grep -oE 'Java_dev_uhden_i2pd_router_IrcNative_[A-Za-z0-9_]+' \
+            app/src/main/cpp/dev_uhden_i2pd_router_IrcNative.h | sort -u > "$expected_irc"
+          test -s "$expected_irc"
           for variant in debug release; do
             report="app/build/reports/lint-results-$variant.xml"
             test -s "$report"
@@ -448,17 +470,29 @@ jobs:
               listing=$(unzip -Z1 "$apk")
               architectures=$(awk -F/ '$1 == "lib" { print $2 }' <<<"$listing" | sort -u)
               test "$architectures" = "$abi"
-              for library in libi2pd.so libc++_shared.so; do
+              for library in libi2pd.so libopeni2pd_irc.so libc++_shared.so; do
                 entry="lib/$abi/$library"
                 test "$(grep -Fxc "$entry" <<<"$listing")" -eq 1
                 unzip -p "$apk" "$entry" > "$native"
                 file_output=$(file "$native")
                 grep -Fq "$machine" <<<"$file_output"
+                readelf -lW "$native" | gawk '
+                  $1 == "LOAD" { count++; if (strtonum($NF) < 16384) bad = 1 }
+                  END { exit (!count || bad) }'
                 if [[ "$library" == libi2pd.so ]]; then
                   nm -D --defined-only "$native" | awk '{ print $NF }' |
-                    grep '^Java_dev_uhden_i2pd_router_I2PD_1JNI_' |
+                    grep '^Java_dev_uhden_i2pd_router_' |
                     sort -u > "$actual_jni"
                   diff -u "$expected_jni" "$actual_jni"
+                elif [[ "$library" == libopeni2pd_irc.so ]]; then
+                  nm -D --defined-only "$native" | awk '{ print $NF }' |
+                    grep '^Java_dev_uhden_i2pd_router_' |
+                    sort -u > "$actual_jni"
+                  diff -u "$expected_irc" "$actual_jni"
+                  if readelf -dW "$native" | grep -F 'Shared library: [libi2pd.so]'; then
+                    echo "IRC worker depends on the router" >&2
+                    exit 1
+                  fi
                 fi
               done
               grep -Fxq 'assets/i2pd.conf' <<<"$listing"
@@ -518,7 +552,9 @@ jobs:
             if [ -f "$report" ]; then cat "$report"; fi
           done
       - name: Check Android JNI declarations
-        run: perl android/tools/check-android-jni-symbols.pl
+        run: |
+          perl android/tools/check-android-jni-symbols.pl
+          perl android/tools/check-android-jni-symbols.pl --irc
       - name: Stage Android APK artifacts
         if: always()
         run: |
@@ -601,7 +637,7 @@ jobs:
             "$product_version" "$GITHUB_SHA" "$epoch" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
             > android-signing-input/BUILDINFO
           listing=$(unzip -Z1 "${apks[0]}")
-          for library in libi2pd.so libc++_shared.so; do
+          for library in libi2pd.so libopeni2pd_irc.so libc++_shared.so; do
             entry="lib/arm64-v8a/$library"
             grep -Fxq "$entry" <<<"$listing"
             unzip -p "${apks[0]}" "$entry" > "android-signing-input/$library"
@@ -627,9 +663,9 @@ jobs:
           retention-days: 7
 
   android-sign:
+    needs: [supervisor, android]
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt && (!cancelled() && inputs.sign_release && github.ref == 'refs/heads/main' && ((inputs.unsigned_artifact_id == '' && needs.android.result == 'success') || (inputs.unsigned_artifact_id != '' && needs.android.result == 'skipped'))) }}
     name: Sign Android production APK
-    if: ${{ !cancelled() && inputs.sign_release && github.ref == 'refs/heads/main' && ((inputs.unsigned_artifact_id == '' && needs.android.result == 'success') || (inputs.unsigned_artifact_id != '' && needs.android.result == 'skipped')) }}
-    needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: android-openi2pd-release
@@ -721,6 +757,7 @@ jobs:
           listing=$(unzip -Z1 "$apk")
           test "$(awk -F/ '$1 == "lib" { print $2 }' <<<"$listing" | sort -u)" = arm64-v8a
           grep -Fxq 'lib/arm64-v8a/libi2pd.so' <<<"$listing"
+          grep -Fxq 'lib/arm64-v8a/libopeni2pd_irc.so' <<<"$listing"
           grep -Fxq 'lib/arm64-v8a/libc++_shared.so' <<<"$listing"
           if grep -Eiq '^META-INF/.*[.](RSA|DSA|EC|SF)$' <<<"$listing"; then
             echo "Expected an unsigned APK" >&2
@@ -790,12 +827,12 @@ jobs:
           fi
           listing=$(unzip -Z1 "$apk")
           test "$(awk -F/ '$1 == "lib" { print $2 }' <<<"$listing" | sort -u)" = arm64-v8a
-          for library in libi2pd.so libc++_shared.so; do
+          for library in libi2pd.so libopeni2pd_irc.so libc++_shared.so; do
             grep -Fxq "lib/arm64-v8a/$library" <<<"$listing"
           done
           original_badging=$("$tools/aapt2" dump badging signing-input/openi2pd-release-unsigned.apk)
           test "${badging%%$'\n'*}" = "${original_badging%%$'\n'*}"
-          for library in libi2pd.so libc++_shared.so; do
+          for library in libi2pd.so libopeni2pd_irc.so libc++_shared.so; do
             entry="lib/arm64-v8a/$library"
             original_digest=$(unzip -p signing-input/openi2pd-release-unsigned.apk "$entry" | sha256sum)
             signed_digest=$(unzip -p "$apk" "$entry" | sha256sum)
@@ -831,10 +868,11 @@ jobs:
           retention-days: 7
 
   android-ui:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt && (inputs.android_ui == true) }}
     name: Android API 29 UI and accessibility
     # Only the optional emulator job selects x86_64 alone. Its ART
     # evidence applies to the API 29 image and this ABI.
-    if: ${{ inputs.android_ui == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -876,6 +914,7 @@ jobs:
           perl android/tools/compact-vector-paths.pl
           perl android/tools/check-android-locales.pl
           perl android/tools/check-android-jni-symbols.pl
+          perl android/tools/check-android-jni-symbols.pl --irc
           cd android
           ./gradlew --version --no-daemon
       - name: Install SDK, emulator and API 29 image
@@ -955,10 +994,11 @@ jobs:
             -DVCPKG_TARGET_TRIPLET=x64-android \
             -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_shared \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-            -DI2PD_BUILD_JNI=ON -DWITH_BINARY=OFF -DWITH_HARDENING=ON \
+            -DI2PD_BUILD_JNI=ON -DI2PD_BUILD_IRC=ON -DWITH_BINARY=OFF -DWITH_HARDENING=ON \
             -DI2PD_OPENSSL_EXPECT=OpenSSL
-          "$cmake" --build build-android-x86_64 --parallel 2 --target i2pd_jni
+          "$cmake" --build build-android-x86_64 --parallel 2 --target i2pd_jni i2pd_irc_jni
           file build-android-x86_64/libi2pd.so | grep 'x86-64'
+          file build-android-x86_64/libopeni2pd_irc.so | grep 'x86-64'
       - name: Boot API 29 emulator
         timeout-minutes: 12
         run: |
@@ -1038,7 +1078,7 @@ jobs:
             -Pandroid.injected.build.abi=x86_64 \
             -Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"
           sh tools/check-junit-reports.sh app/build/outputs/androidTest-results/connected/debug \
-            --require-saf-broker --require-device-tests
+            --require-saf-broker --require-device-tests --require-applications
       - name: Collect emulator diagnostics on failure
         if: failure()
         timeout-minutes: 1

@@ -48,7 +48,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  supervisor:
+    permissions: {}
+    uses: ./.github/workflows/reusable-supervisor.yml
+    with:
+      entry: debian-derivatives.yml
+
   debian-derivatives:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Debian derivative (${{ matrix.id }})
     runs-on: ubuntu-latest
     timeout-minutes: 150
@@ -60,9 +68,29 @@ jobs:
             image: debian:stable
             pinned: debian:stable@sha256:ff3b1776d1a6a29b419a61ce259cbdfbaf39bf72f4341127efe214cf96d16dbf
             autopkgtest: "1"
+          - id: debian-stable-clients
+            image: debian:stable
+            pinned: debian:stable@sha256:ff3b1776d1a6a29b419a61ce259cbdfbaf39bf72f4341127efe214cf96d16dbf
+            profiles: "pkg.i2pd.mail pkg.i2pd.irc"
+            autopkgtest: "1"
+          - id: debian-stable-openpgp
+            image: debian:stable
+            pinned: debian:stable@sha256:ff3b1776d1a6a29b419a61ce259cbdfbaf39bf72f4341127efe214cf96d16dbf
+            profiles: "pkg.i2pd.mail pkg.i2pd.openpgp"
+            autopkgtest: "1"
+          - id: debian-stable-otr
+            image: debian:stable
+            pinned: debian:stable@sha256:ff3b1776d1a6a29b419a61ce259cbdfbaf39bf72f4341127efe214cf96d16dbf
+            profiles: "pkg.i2pd.mail pkg.i2pd.irc pkg.i2pd.otr"
+            autopkgtest: "1"
           - id: debian-testing
             image: debian:testing
             pinned: debian:testing@sha256:c1ebfea5b7ecaedc38644a60fbd64dea967dd829933a869ca200d1368c81fa74
+            autopkgtest: "1"
+          - id: debian-testing-openpgp
+            image: debian:testing
+            pinned: debian:testing@sha256:c1ebfea5b7ecaedc38644a60fbd64dea967dd829933a869ca200d1368c81fa74
+            profiles: "pkg.i2pd.mail pkg.i2pd.openpgp"
             autopkgtest: "1"
           - id: debian-unstable
             image: debian:unstable
@@ -95,6 +123,7 @@ jobs:
     env:
       DISTRO_ID: ${{ matrix.id }}
       DEBIAN_IMAGE: ${{ inputs.pinned_images && matrix.pinned || matrix.image }}
+      DEB_BUILD_PROFILES: ${{ matrix.profiles || '' }}
       RUN_AUTOPKGTEST: ${{ matrix.autopkgtest }}
       MODE: full
     steps:
@@ -120,6 +149,7 @@ jobs:
             -e DEBIAN_IMAGE="$DEBIAN_IMAGE" \
             -e SOURCE_ARCHIVE -e SOURCE_SHA256_FILE \
             -e SOURCE_REVISION -e SOURCE_DATE_EPOCH -e I2PD_VERSION \
+            -e DEB_BUILD_PROFILES \
             -e RUN_AUTOPKGTEST -e MODE \
             -e OUTPUT_DIR="deb-out/${DISTRO_ID}" \
             -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
@@ -161,8 +191,9 @@ jobs:
           retention-days: 7
 
   debian-upgrade-lifecycle:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt && (inputs.run_upgrade_lifecycle) }}
     name: Debian upgrade lifecycle (Debian stable)
-    if: ${{ inputs.run_upgrade_lifecycle }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
@@ -234,8 +265,9 @@ jobs:
           retention-days: 7
 
   ubuntu-upgrade-lifecycle:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt && (inputs.run_ubuntu_upgrade_lifecycle) }}
     name: Ubuntu upgrade lifecycle (Ubuntu 24.04)
-    if: ${{ inputs.run_ubuntu_upgrade_lifecycle }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
@@ -307,9 +339,9 @@ jobs:
           retention-days: 7
 
   piuparts:
+    needs: [supervisor, debian-derivatives]
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt && (inputs.run_piuparts) }}
     name: Debian piuparts install/remove/purge
-    if: ${{ inputs.run_piuparts }}
-    needs: debian-derivatives
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:

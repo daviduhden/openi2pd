@@ -25,7 +25,11 @@ on:
         type: boolean
         default: false
       java_mixed_interop:
-        description: Run isolated Java 2.14.1 and native mixed-router I2CP and I2PTunnel/proxy exchanges
+        description: Run isolated Java 2.14.1 and native I2CP, SAM STREAM and tunnel/proxy exchanges
+        type: boolean
+        default: false
+      snark_interop:
+        description: Run isolated native and Java 2.14.1 I2PSnark exchanges in both directions
         type: boolean
         default: false
 
@@ -38,22 +42,15 @@ concurrency:
 
 jobs:
   supervisor:
-    name: Review Linux campaign for ${{ github.sha }}
-    runs-on: ubuntu-latest
-    environment: validation-supervisor
     permissions: {}
-    timeout-minutes: 5
-    steps:
-      - name: Require the reviewed revision before checkout
-        env:
-          REVIEWED_SHA: ${{ vars.LINUX_VALIDATION_SHA }}
-        run: |
-          test -n "$REVIEWED_SHA" && test "$REVIEWED_SHA" = "$GITHUB_SHA" || exit 1
+    uses: ./.github/workflows/reusable-supervisor.yml
+    with:
+      entry: build-linux.yml
 
   system-openssl-floor:
     needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt && (inputs.linux_floor_toolchains) }}
     name: ${{ matrix.compiler }} and system OpenSSL 3.0
-    if: ${{ inputs.linux_floor_toolchains }}
     runs-on: ubuntu-latest
     container: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
     timeout-minutes: 90
@@ -76,12 +73,17 @@ jobs:
           packages=(gcc-13 g++-13 cmake ninja-build perl pkgconf openssl util-linux libxml2-utils jq
             libssl-dev libboost-program-options1.83-dev libboost-json1.83-dev
             libboost-url1.83-dev libboost-container1.83-dev libncurses-dev
-            libminiupnpc-dev zlib1g-dev golang-go swig)
+            libminiupnpc-dev zlib1g-dev libotr5-dev libgcrypt20-dev golang-go swig
+            libgpgme-dev gpg gpg-agent)
           if [[ "$FLOOR_COMPILER" == clang-17 ]]; then packages+=(clang-17); fi
           apt-get -o APT::Update::Error-Mode=any update
           apt-get install -y --no-install-recommends -- "${packages[@]}"
           dpkg-query -W -f='${Package}\t${Version}\n' "${packages[@]}" > floor-packages.tsv
-      - name: Build and test the distribution toolchain
+          # Noble retains the upstream 1.18 version in pkg-config.
+          # Require the vendor fix before opting into its 1.x build.
+          dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libgpgme-dev)" ge 1.18.0-4.1ubuntu4.1
+      - name: Build the distribution toolchain
+        id: floor_build
         shell: bash
         run: |
           version=$(/usr/bin/g++-13 -dumpfullversion)
@@ -107,12 +109,51 @@ jobs:
             -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxx" "${compiler_options[@]}" \
             -DCMAKE_MAKE_PROGRAM=/usr/bin/ninja -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON -DI2PD_REQUIRE_PERL=ON -DI2PD_BUILD_TUI=ON \
-            -DI2PD_BUILD_MAIL=ON -DOPENSSL_ROOT_DIR=/usr -DI2PD_OPENSSL_EXPECT=OpenSSL \
+            -DWITH_HARDENING=ON -DWITH_TORRENTS=ON \
+            -DI2PD_BUILD_MAIL=ON -DI2PD_BUILD_IRC=ON -DI2PD_WITH_OTR=ON \
+            -DI2PD_WITH_OPENPGP=ON -DI2PD_GPGME_BACKPORT=ON \
+            -DI2PD_APPLICATIONS_REQUIRED=ON \
+            -DOPENSSL_ROOT_DIR=/usr -DI2PD_OPENSSL_EXPECT=OpenSSL \
             -DI2PD_OPENSSL_EXPECT_VERSION="$openssl_version" 2>&1 | tee floor-configure.log
           /usr/bin/cmake --build build-floor --parallel 2 -- -k 0 2>&1 | tee floor-build.log
+          test -x build-floor/i2pd-irc
+          test -x build-floor/i2pd-mail
+          for name in i2pd i2pd-tui i2pd-irc i2pd-mail; do
+            /usr/bin/cmake -DIMAGE="$PWD/build-floor/$name" -P tests/check-elf-hardening.cmake
+          done
+          test -x build-floor/tests/test-irc-otr
+          test -x build-floor/tests/test-irc-workspace
+          test -x build-floor/tests/test-mail-workspace
+          test -x build-floor/tests/test-mail-imap
+          test -x build-floor/tests/test-mail-pgp-mime
+          test -x build-floor/tests/test-mail-pgp-worker
+          test -x build-floor/tests/test-mail-openpgp
+          for pair in Mail:mail Irc:irc; do
+            component="${pair%:*}"
+            suffix="${pair#*:}"
+            prefix="$RUNNER_TEMP/optional-$component"
+            cmake --install build-floor --prefix "$prefix" --component "$component"
+            test -x "$prefix/bin/i2pd-$suffix"
+            test -f "$prefix/share/man/man1/i2pd-$suffix.1"
+            test ! -e "$prefix/bin/i2pd"
+          done
+      - name: Run the distribution CTest suite
+        shell: bash
+        run: |
           /usr/bin/ctest --test-dir build-floor -j 2 --output-on-failure \
             --no-tests=error --output-junit "$PWD/floor-ctest.xml"
+      - name: Prepare the unprivileged CTest results directory
+        id: floor_results
+        if: ${{ !cancelled() && steps.floor_build.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Keep the original registrations and binaries root-owned.
+          # Only the fresh CTest results directory needs write access.
+          mv build-floor/Testing floor-root-Testing
+          install -d -m 0700 -o nobody -g nogroup build-floor/Testing
       - name: Require all eight non-root worker and storage cases
+        if: ${{ !cancelled() && steps.floor_results.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -120,11 +161,8 @@ jobs:
             test-torrent-storage-worker test-torrent-storage-lifecycle
             test-router-storage test-datastorage-worker test-datastorage-client
             test-torrents-dht-persistence)
-          # Keep the original registrations and binaries root-owned.
-          # Only the fresh CTest results directory needs write access.
-          mv build-floor/Testing floor-root-Testing
-          install -d -m 0700 -o nobody -g nogroup build-floor/Testing
-          drop=(setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs)
+          drop=(setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs
+            --bounding-set=-all --inh-caps=-all --ambient-caps=-all)
           test "$("${drop[@]}" id -u)" -ne 0
           pattern=$(IFS='|'; printf '%s' "${cases[*]}")
           report="$PWD/build-floor/Testing/floor-unprivileged.xml"
@@ -138,6 +176,21 @@ jobs:
               echo "Missing, skipped or failed unprivileged case: $name" >&2
               exit 1
             fi
+          done
+      - name: Require offline mail worker and disposable OpenPGP cases
+        if: ${{ !cancelled() && steps.floor_results.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          drop=(setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs
+            --bounding-set=-all --inh-caps=-all --ambient-caps=-all)
+          report="$PWD/build-floor/Testing/floor-openpgp.xml"
+          "${drop[@]}" /usr/bin/ctest --test-dir build-floor -j 1 --output-on-failure \
+            -R '^test-mail-(openpgp|pgp-worker)$' --no-tests=error --output-junit "$report"
+          test "$(xmllint --nonet --xpath 'count(/testsuite/testcase)' "$report")" = 2
+          for name in test-mail-openpgp test-mail-pgp-worker; do
+            selector="/testsuite/testcase[@name='$name' and @status='run' and not(skipped or failure or error)]"
+            test "$(xmllint --nonet --xpath "count($selector)" "$report")" = 1
           done
       - name: Link the cgo lifecycle adapter against the built core
         shell: bash
@@ -190,6 +243,7 @@ jobs:
 
   no-torrents:
     needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Reduced build without BitTorrent
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -200,54 +254,33 @@ jobs:
       - name: Install latest build tools from Homebrew
         timeout-minutes: 20
         uses: ./.github/actions/brew-toolchain  # zizmor: ignore[self-repository] actionlint 1.7.12 does not accept GitHub $/ self-repository syntax
-      - name: Build and test without BitTorrent
+      - name: Build without BitTorrent
+        id: reduced_build
         run: |
           set -euo pipefail
+          # Exercise the hardening interface with the directory's default
+          # PIC setting explicitly disabled. The executable still needs PIE.
           cmake -S build -B build-no-torrents -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DI2PD_REQUIRE_PERL=ON \
+            -DWITH_HARDENING=ON -DCMAKE_POSITION_INDEPENDENT_CODE=OFF \
             -DWITH_TORRENTS=OFF -DWITH_UPNP=OFF \
             -DI2PD_BUILD_TUI=OFF -DI2PD_BUILD_TOOLS=OFF \
             -DI2PD_OPENSSL_EXPECT=OpenSSL 2>&1 | tee no-torrents-configure.log
           cmake --build build-no-torrents --parallel 2 -- -k 0 2>&1 | tee no-torrents-build.log
+      - name: Run the reduced CTest suite
+        run: |
           ctest --test-dir build-no-torrents -j 2 --output-on-failure \
             --no-tests=error --output-junit "$PWD/no-torrents-ctest.xml"
+      - name: Inspect the reduced Linux executable
+        if: ${{ !cancelled() && steps.reduced_build.outcome == 'success' }}
+        run: cmake -DIMAGE="$PWD/build-no-torrents/i2pd" -P tests/check-elf-hardening.cmake
       - name: Run unprivileged worker and storage cases
+        if: ${{ !cancelled() && steps.reduced_build.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
-          cases=(test-privsep-worker-identity test-privsep-credentials
-            test-torrent-storage-worker test-torrent-storage-lifecycle
-            test-router-storage test-datastorage-worker test-datastorage-client
-            test-torrents-dht-persistence)
-          present=()
-          for name in "${cases[@]}"; do
-            if ctest --test-dir build-no-torrents -N -R "^${name}$" \
-              --no-tests=error >/dev/null 2>&1; then
-              present+=("$name")
-            fi
-          done
-          ((${#present[@]} > 0))
-          pattern=$(IFS='|'; printf '%s' "${present[*]}")
-          ctest_bin=$(command -v ctest)
-          # Keep the runner identity and binary ownership, but remove
-          # supplementary groups so the production worker credential
-          # precondition is satisfied for the real spawn tests.
-          drop=(sudo setpriv --reuid="$(id -u)" --regid="$(id -g)" \
-            --clear-groups --no-new-privs)
-          log="$PWD/no-torrents-unprivileged.log"
-          report="$PWD/no-torrents-unprivileged.xml"
-          "${drop[@]}" env PATH="$PATH" HOME="$HOME" \
-            TMPDIR="${TMPDIR:-/tmp}" \
-            OPENSSL_ROOT_DIR="${OPENSSL_ROOT_DIR:-}" \
-            LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" \
-            OPENSSL_MODULES="${OPENSSL_MODULES:-}" \
-            "$ctest_bin" --test-dir build-no-torrents -j 1 --output-on-failure \
-            -R "^($pattern)$" --no-tests=error --output-junit "$report" \
-            2>&1 | tee "$log"
-          if grep -Fq 'Skipped' "$log"; then
-            echo "unprivileged worker/storage cases skipped; clean-group execution failed" >&2
-            exit 1
-          fi
+          sh contrib/ci/linux-worker-tests.sh build-no-torrents reduced "$PWD/no-torrents-unprivileged.xml" \
+            2>&1 | tee no-torrents-unprivileged.log
       - name: Upload reduced-build evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -265,6 +298,7 @@ jobs:
 
   install-components:
     needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Install components and consumer package
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -281,7 +315,7 @@ jobs:
           cmake -S build -B build-install -G Ninja \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-            -DWITH_LIBRARY=ON -DWITH_BINARY=ON \
+            -DWITH_LIBRARY=ON -DWITH_BINARY=ON -DWITH_HARDENING=ON \
             -DI2PD_BUILD_TUI=ON -DI2PD_BUILD_TOOLS=ON \
             -DI2PD_SERVICE_MANAGER=systemd \
             -DI2PD_OPENSSL_EXPECT=OpenSSL
@@ -300,6 +334,9 @@ jobs:
           test -x "$dest/usr/bin/i2pd"
           test -x "$prefix/bin/i2pd"
           test -x "$prefix/bin/i2pd-tui"
+          for name in i2pd i2pd-tui routerinfo; do
+            cmake -DIMAGE="$prefix/bin/$name" -P tests/check-elf-hardening.cmake
+          done
           test -f "$prefix/include/libi2pd/Log.h"
           test -f "$prefix/lib/cmake/i2pd/i2pdConfig.cmake"
           test -f "$prefix/etc/i2pd/i2pd.conf"
@@ -375,6 +412,7 @@ jobs:
 
   interop:
     needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: I2P Java interoperability (OpenSSL ${{ matrix.major }}.x)
     strategy:
       fail-fast: false
@@ -458,8 +496,8 @@ jobs:
 
   mixed-interop:
     needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt && (inputs.java_mixed_interop) }}
     name: Mixed Java/native router exchange (OpenSSL ${{ matrix.major }}.x)
-    if: ${{ inputs.java_mixed_interop }}
     strategy:
       fail-fast: false
       matrix:
@@ -510,13 +548,13 @@ jobs:
           mkdir -p "$classes"
           javac -proc:none -encoding UTF-8 \
             -cp "$build/build/i2p.jar:$build/build/router.jar:$build/build/sam.jar:$build/build/mstreaming.jar:$build/build/streaming.jar" \
-            -d "$classes" tests/interop/MixedRouterExchange.java
+            -d "$classes" tests/interop/MixedRouterExchange.java tests/interop/InteropIsolation.java
           cmake -S build -B build-mixed -G Ninja \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
             -DI2PD_OPENSSL_EXPECT=OpenSSL -DI2PD_OPENSSL_EXPECT_MAJOR="$INTEROP_MAJOR"
           cmake --build build-mixed --target i2pd --parallel 2
-      - name: Run isolated mixed router I2CP payload exchange
+      - name: Run isolated mixed router I2CP and SAM payload exchanges
         env:
           INTEROP_MAJOR: ${{ matrix.major }}
         run: |
@@ -533,22 +571,28 @@ jobs:
           # address only, with no external interface or gateway.
           sudo ip -n interop addr add 198.51.100.1/32 dev lo scope host
           sudo ip netns exec interop /usr/bin/setpriv \
+            --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
             --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
             /usr/bin/env -i HOME="$HOME" PATH="$PATH" RUNNER_TEMP="$RUNNER_TEMP" \
             LANG=C.UTF-8 LD_LIBRARY_PATH="${LD_LIBRARY_PATH:?}" \
             SAM_EVIDENCE="$RUNNER_TEMP/sam-evidence" NATIVE_SHA="$GITHUB_SHA" \
             JAVA_SHA="$(git -C "$RUNNER_TEMP/i2p-java" rev-parse HEAD)" INTEROP_MAJOR="$INTEROP_MAJOR" \
-            timeout --kill-after=30s 900s tests/interop/mixed-router-exchange.sh \
+            timeout --kill-after=30s 1800s tests/interop/mixed-router-exchange.sh \
             "$PWD/build-mixed/i2pd" "$RUNNER_TEMP/i2p-java" "$classpath" java
       - name: Summarize SAM observations
         if: always()
         run: |
-          if test -f "$RUNNER_TEMP/sam-evidence/report/sam.md"; then
-            cat "$RUNNER_TEMP/sam-evidence/report/sam.md" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo 'SAM evidence missing' >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+          missing=0
+          for series in report stream-report; do
+            summary="$RUNNER_TEMP/sam-evidence/$series/sam.md"
+            if test -s "$summary"; then
+              cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Missing SAM $series" >> "$GITHUB_STEP_SUMMARY"
+              missing=1
+            fi
+          done
+          exit "$missing"
       - name: Preserve SAM evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -560,8 +604,8 @@ jobs:
 
   tunnel-proxy-interop:
     needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt && (inputs.java_mixed_interop) }}
     name: Mixed Java/native I2PTunnel and proxy exchange (OpenSSL ${{ matrix.major }}.x)
-    if: ${{ inputs.java_mixed_interop }}
     strategy:
       fail-fast: false
       matrix:
@@ -618,7 +662,7 @@ jobs:
             fi
           done
           javac -proc:none -encoding UTF-8 -cp "$classpath" \
-            -d "$classes" tests/interop/I2PTunnelExchange.java
+            -d "$classes" tests/interop/I2PTunnelExchange.java tests/interop/InteropIsolation.java
           cmake -S build -B build-tunnel-proxy -G Ninja \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
@@ -647,8 +691,119 @@ jobs:
           # address only, with no external interface or gateway.
           sudo ip -n interop addr add 198.51.100.1/32 dev lo scope host
           sudo ip netns exec interop /usr/bin/setpriv \
+            --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
             --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
             /usr/bin/env -i HOME="$HOME" PATH="$PATH" RUNNER_TEMP="$RUNNER_TEMP" \
             LANG=C.UTF-8 LD_LIBRARY_PATH="${LD_LIBRARY_PATH:?}" \
             timeout --kill-after=30s 2400s tests/interop/tunnel-proxy-exchange.sh \
             "$PWD/build-tunnel-proxy/i2pd" "$RUNNER_TEMP/i2p-java" "$classpath" java
+
+  snark-interop:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt && (inputs.snark_interop) }}
+    name: I2PSnark seed and download (${{ matrix.roles }}, OpenSSL ${{ matrix.major }}.x)
+    strategy:
+      fail-fast: false
+      matrix:
+        major: [3, 4]
+        roles: [JN, NJ, JJ, NN]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      INTEROP_MAJOR: ${{ matrix.major }}
+      SNARK_ROLES: ${{ matrix.roles }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Java and network isolation tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ant gettext perl git ca-certificates iproute2 util-linux
+      - name: Fetch and verify the I2P Java release
+        env:
+          I2P_JAVA_REFERENCE: ${{ runner.temp }}/i2p-java
+        run: |
+          set -euo pipefail
+          git -c init.defaultBranch=main init --quiet "$I2P_JAVA_REFERENCE"
+          git -C "$I2P_JAVA_REFERENCE" remote add origin https://github.com/i2p/i2p.i2p.git
+          git -C "$I2P_JAVA_REFERENCE" fetch --depth 1 origin \
+            refs/tags/i2p-2.14.1:refs/tags/i2p-2.14.1
+          git -C "$I2P_JAVA_REFERENCE" checkout --detach refs/tags/i2p-2.14.1
+          chmod -R a-w "$I2P_JAVA_REFERENCE"
+          tests/interop/check-reference.sh
+          printf 'JAVA_SHA=%s\n' "$(git -C "$I2P_JAVA_REFERENCE" rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Install native OpenSSL toolchain
+        uses: ./.github/actions/brew-toolchain  # zizmor: ignore[self-repository] actionlint 1.7.12 does not accept GitHub $/ self-repository syntax
+        with:
+          openssl: openssl@${{ matrix.major }}
+      - name: Build the I2PSnark exchange and native router
+        run: |
+          set -euo pipefail
+          uname -sm
+          clang++ --version
+          "$OPENSSL_ROOT_DIR/bin/openssl" version
+          java -version
+          javac -version
+          ant -version
+          reference="$RUNNER_TEMP/i2p-java"
+          build="$RUNNER_TEMP/i2p-java-build"
+          classes="$RUNNER_TEMP/snark-classes"
+          cp -a "$reference" "$build"
+          chmod -R u+w "$build"
+          (cd "$build" && ant -q buildCore buildrouter buildStreaming buildSAM)
+          mkdir -p "$classes"
+          classpath="$classes:$build/build/i2p.jar:$build/build/router.jar:$build/build/sam.jar:$build/build/mstreaming.jar:$build/build/streaming.jar"
+          for library in "$build/build/gnu-getopt.jar" "$build/core/java/build/gnu-getopt.jar"; do
+            if [ -f "$library" ]; then
+              classpath="$classpath:$library"
+              break
+            fi
+          done
+          javac -proc:none -encoding UTF-8 -cp "$classpath" -sourcepath "$build/apps/i2psnark/java/src" \
+            -d "$classes" tests/interop/MixedRouterExchange.java tests/interop/InteropIsolation.java tests/interop/SnarkExchange.java
+          printf 'SNARK_CLASSPATH=%s\n' "$classpath" >> "$GITHUB_ENV"
+          cmake -S build -B build-snark -G Ninja \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DWITH_TORRENTS=ON -DI2PD_BUILD_TUI=ON -DI2PD_TUI_REQUIRED=ON \
+            -DI2PD_OPENSSL_EXPECT=OpenSSL -DI2PD_OPENSSL_EXPECT_MAJOR="$INTEROP_MAJOR"
+          cmake --build build-snark --target i2pd --parallel 2
+      - name: Run a private seed and download pair
+        id: exchange
+        run: |
+          set -euo pipefail
+          sudo ip netns add interop
+          trap 'sudo ip netns delete interop' EXIT
+          sudo ip -n interop link set lo up
+          sudo ip -n interop addr add 198.51.100.1/32 dev lo scope host
+          sudo ip netns exec interop /usr/bin/setpriv \
+            --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
+            --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
+            /usr/bin/env -i HOME="$HOME" PATH="$PATH" RUNNER_TEMP="$RUNNER_TEMP" \
+            LANG=C.UTF-8 LD_LIBRARY_PATH="${LD_LIBRARY_PATH:?}" \
+            NATIVE_SHA="$GITHUB_SHA" JAVA_SHA="$JAVA_SHA" INTEROP_MAJOR="$INTEROP_MAJOR" \
+            SNARK_ROLES="$SNARK_ROLES" \
+            timeout --kill-after=100s 1800s sh tests/interop/snark-exchange.sh \
+            "$PWD/build-snark/i2pd" "$RUNNER_TEMP/i2p-java" "$SNARK_CLASSPATH" java
+      - name: Record exchange outcome without user data
+        if: always()
+        env:
+          OUTCOME: ${{ steps.exchange.outcome }}
+        run: |
+          set -euo pipefail
+          case "$SNARK_ROLES" in JN|NJ|JJ|NN) ;; *) exit 1 ;; esac
+          printf 'I2PSnark %s (seed, receiver), OpenSSL %s, native %s, Java %s, exchange %s\n' \
+            "$SNARK_ROLES" "$INTEROP_MAJOR" "$GITHUB_SHA" "${JAVA_SHA:-unverified}" \
+            "${OUTCOME:-skipped}" >> "$GITHUB_STEP_SUMMARY"
+          printf '{"roles":"%s","openssl":"%s","native":"%s","java":"%s","exchange":"%s"}\n' \
+            "$SNARK_ROLES" "$INTEROP_MAJOR" "$GITHUB_SHA" "${JAVA_SHA:-unverified}" \
+            "${OUTCOME:-skipped}" > "$RUNNER_TEMP/snark-result.json"
+      - name: Preserve only the fixed exchange report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: snark-${{ matrix.roles }}-openssl-${{ matrix.major }}
+          path: ${{ runner.temp }}/snark-result.json
+          if-no-files-found: error
+          retention-days: 7

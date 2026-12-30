@@ -1,0 +1,87 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+---
+name: Report experimental Unix tests
+description: Bind native phase and case verdicts to the reviewed revision
+inputs:
+  platform:
+    description: Fixed system and runner label from the manual job matrix
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Record revision and last native phase
+      id: record
+      if: always()
+      shell: bash
+      env:
+        PORT_PLATFORM: ${{ inputs.platform }}
+        JOB_RESULT: ${{ job.status }}
+      run: |
+        set -euo pipefail
+        umask 077
+        case "$PORT_PLATFORM" in
+          freebsd-14.5-amd64|freebsd-15.2-amd64) system=FreeBSD ;;
+          netbsd-11.0-amd64) system=NetBSD ;;
+          macos-26|macos-26-intel) system=Darwin ;;
+          *) exit 1 ;;
+        esac
+        case "$JOB_RESULT" in
+          success|failure|cancelled) ;;
+          *) exit 1 ;;
+        esac
+        [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+        [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+        # The guest and test processes only produce inputs. Reconstruct
+        # each artifact in a fresh directory, even for failed jobs.
+        incoming=port-results
+        report=port-reports
+        [[ ! -L "$incoming" ]]
+        mkdir "$report"
+        for leaf in status.json ctest.xml; do
+          [[ ! -L "$incoming/$leaf" ]]
+          [[ ! -e "$incoming/$leaf" || -f "$incoming/$leaf" ]]
+        done
+        phase=unavailable
+        result=unavailable
+        if [[ -s "$incoming/status.json" ]]; then
+          [[ $(wc -c < "$incoming/status.json") -le 128 ]]
+          record=$(cat "$incoming/status.json")
+          pattern='^\{"system":"(FreeBSD|NetBSD|Darwin)","phase":"(setup|configure|build|stage|ctest|verdicts|complete)","exit":(0|[1-9][0-9]{0,2})\}$'
+          [[ "$record" =~ $pattern ]]
+          [[ ${BASH_REMATCH[1]} == "$system" ]]
+          phase=${BASH_REMATCH[2]}
+          result=${BASH_REMATCH[3]}
+          [[ "$result" -le 255 ]]
+          printf '{"system":"%s","phase":"%s","exit":%s}\n' "$system" "$phase" "$result" > "$report/status.json"
+        fi
+        verdict_result=unavailable
+        if [[ -s "$incoming/ctest.xml" ]]; then
+          [[ $(wc -c < "$incoming/ctest.xml") -le 8192 ]]
+          verdict_result=0
+          perl tests/interop/check-ctest-verdicts.pl --summary-junit \
+            "$incoming/ctest.xml" --unix-tests "$system" > "$report/ctest.xml" || verdict_result=$?
+          [[ "$verdict_result" -le 1 && -s "$report/ctest.xml" ]]
+        fi
+        if [[ "$JOB_RESULT" == success ]]; then
+          [[ "$phase" == complete && "$result" == 0 && "$verdict_result" == 0 ]]
+        fi
+        printf '{"platform":"%s","sha":"%s","attempt":%s,"job":"%s","phase":"%s"}\n' \
+          "$PORT_PLATFORM" "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "$JOB_RESULT" "$phase" > "$report/source.json"
+        {
+          printf '### %s\n\n' "$PORT_PLATFORM"
+          printf 'Reviewed revision `%s`, attempt %s. Last phase `%s`. Build and test steps `%s`.\n' \
+            "$GITHUB_SHA" "$GITHUB_RUN_ATTEMPT" "$phase" "$JOB_RESULT"
+          printf '\nThis job covers a selected native test set. Java interoperability and distribution support require separate evidence.\n'
+        } >> "$GITHUB_STEP_SUMMARY"
+    - name: Upload named test verdicts and phase metadata
+      if: ${{ !cancelled() && steps.record.outcome == 'success' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: experimental-${{ inputs.platform }}-${{ github.sha }}-${{ github.run_attempt }}
+        path: |
+          port-reports/source.json
+          port-reports/status.json
+          port-reports/ctest.xml
+        if-no-files-found: error
+        retention-days: 7

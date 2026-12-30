@@ -29,7 +29,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  supervisor:
+    permissions: {}
+    uses: ./.github/workflows/reusable-supervisor.yml
+    with:
+      entry: homebrew-formula.yml
+
   formula-linux:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Homebrew formula (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60

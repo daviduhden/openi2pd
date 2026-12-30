@@ -6,8 +6,8 @@
 # Packages one already-staged platform tree with license notices,
 # BUILDINFO and SHA256SUMS under a name binding product version,
 # platform and exact commit. A normal main-branch run requires HEAD to
-# equal GITHUB_SHA; source_ref overrides that check for an explicitly
-# pinned rebuild, still requiring HEAD to match the referenced commit.
+# equal GITHUB_SHA. Only the Windows rebuild can supply another reviewed
+# SHA, and HEAD must match that commit.
 # The action only archives and uploads; it does not sign, tag or
 # publish a release.
 
@@ -24,7 +24,7 @@ inputs:
   source_ref:
     required: false
     default: ''
-    description: Exact commit or tag checked out for a pinned release rebuild
+    description: Reviewed full 40-character commit SHA for a release rebuild
 runs:
   using: composite
   steps:
@@ -36,20 +36,21 @@ runs:
         SOURCE_REF: ${{ inputs.source_ref }}
       run: |
         set -euo pipefail
-        # A normal main dispatch must build the exact workflow commit. A
-        # pinned rebuild names a commit or tag and must check out that
-        # same commit; files from two revisions cannot be mixed.
+        test "$GITHUB_REF" = refs/heads/main
+        test "$GITHUB_WORKFLOW_SHA" = "$GITHUB_SHA"
         if [[ -n "$SOURCE_REF" ]]; then
+          test "$RUNNER_OS" = Windows
+          [[ "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]
           source_commit=$(git rev-parse --verify "${SOURCE_REF}^{commit}")
-          test "$(git rev-parse HEAD)" = "$source_commit"
+          [[ "$source_commit" == "$SOURCE_REF" ]]
         else
-          test "$GITHUB_REF" = refs/heads/main
           source_commit="$GITHUB_SHA"
-          test "$(git rev-parse HEAD)" = "$source_commit"
         fi
+        test "$(git rev-parse HEAD)" = "$source_commit"
         [[ "$PLATFORM" =~ ^[a-z0-9-]+$ ]]
         [[ "$TREE" =~ ^[a-z0-9-]+$ ]]
-        test -d "$TREE" && test ! -L "$TREE"
+        test -d "$TREE"
+        test ! -L "$TREE"
         test -n "$(find "$TREE" -type f -size +0c -print -quit)"
         cmake -P .github/actions/stage-candidate/version.cmake
         version=$(cat product-version.txt)

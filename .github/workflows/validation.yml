@@ -39,7 +39,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  supervisor:
+    permissions: {}
+    uses: ./.github/workflows/reusable-supervisor.yml
+    with:
+      entry: validation.yml
+
   source-docs:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: C++ source API documentation
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -84,9 +92,11 @@ jobs:
           retention-days: 7
 
   skills-static:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
+    name: Agent Skills static contract
     # This lane avoids native compilation but includes Perl contracts.
     # Its name does not mean every step is a text-only parser.
-    name: Agent Skills static contract
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -157,14 +167,16 @@ jobs:
       - name: Validate agent knowledge Perl contract
         run: |
           prove -v tests/agent_knowledge_validator/test_validator.t
+          prove -v tests/agent_knowledge_validator/test_workstreams.t
           perl scripts/validate-agent-knowledge.pl --scope worktree
 
   perl-quality:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt && (inputs.perl_style == true) }}
     name: Perl quality (Test::More and Perl::Critic)
     # Opt-in at dispatch time. libperl-critic-perl is a distribution
     # package, not a CPAN download; the job never runs for a normal
     # dispatch.
-    if: ${{ inputs.perl_style == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -193,6 +205,7 @@ jobs:
             tools/tests/update-packaging-metadata.t \
             tools/tests/packaging-inventory.t \
             tests/agent_knowledge_validator/test_validator.t \
+            tests/agent_knowledge_validator/test_workstreams.t \
             tests/i18n-catalog-fixtures.t tests/android-javadoc-regex.t 2>&1 |
             tee perl-test-more.txt
       - name: Run Perl::Critic
@@ -221,6 +234,8 @@ jobs:
 
 
   sanitizers:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Sanitizers (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -228,18 +243,31 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: asan
+            flags: "-DWITH_ADDRSANITIZER=ON"
+            asan_options: "detect_leaks=1:halt_on_error=1:abort_on_error=1"
+            ubsan_options: ""
+            lsan_options: ""
           - name: asan-ubsan
             flags: "-DWITH_ADDRSANITIZER=ON -DWITH_UNDEFSANITIZER=ON"
             asan_options: "detect_leaks=1:halt_on_error=1:abort_on_error=1"
             ubsan_options: "halt_on_error=1:print_stacktrace=1"
+            lsan_options: ""
           - name: ubsan
             flags: "-DWITH_UNDEFSANITIZER=ON"
             asan_options: ""
             ubsan_options: "halt_on_error=1:print_stacktrace=1"
+            lsan_options: ""
           - name: tsan
             flags: "-DWITH_THREADSANITIZER=ON"
             asan_options: ""
             ubsan_options: ""
+            lsan_options: ""
+          - name: lsan
+            flags: "-DWITH_LEAKSANITIZER=ON"
+            asan_options: ""
+            ubsan_options: ""
+            lsan_options: "detect_leaks=1:exitcode=23"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -274,6 +302,7 @@ jobs:
       - name: Build and run sanitizer CTest matrix
         env:
           ASAN_OPTIONS: ${{ matrix.asan_options }}
+          LSAN_OPTIONS: ${{ matrix.lsan_options }}
           UBSAN_OPTIONS: ${{ matrix.ubsan_options }}
           TSAN_OPTIONS: "halt_on_error=1:second_deadlock_stack=1"
           SANITIZER_FLAGS: ${{ matrix.flags }}
@@ -285,6 +314,7 @@ jobs:
           crypto_flags=()
           if [ "$SANITIZER_NAME" = tsan ]; then
             test "$TSAN_OPENSSL_PREFIX" = "$RUNNER_TEMP/crypto-tsan/prefix"
+            export OPENSSL_ROOT_DIR="$TSAN_OPENSSL_PREFIX"
             export LD_LIBRARY_PATH="$TSAN_OPENSSL_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
             export OPENSSL_MODULES="$TSAN_OPENSSL_PREFIX/lib/ossl-modules"
             crypto_flags=(
@@ -298,58 +328,24 @@ jobs:
           cmake -S build -B build-sanitizers -G Ninja \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=Debug \
-            -DBUILD_TESTING=ON -DWITH_UPNP=OFF \
+            -DBUILD_TESTING=ON -DWITH_UPNP=OFF -DWITH_TORRENTS=ON \
             -DI2PD_REQUIRE_PERL=ON \
-            -DI2PD_BUILD_TUI=ON -DI2PD_BUILD_MAIL=ON -DI2PD_OPENSSL_EXPECT=OpenSSL \
+            -DI2PD_BUILD_TUI=ON -DI2PD_BUILD_MAIL=ON -DI2PD_BUILD_IRC=ON \
+            -DI2PD_APPLICATIONS_REQUIRED=ON -DI2PD_WITH_OTR=OFF -DI2PD_OPENSSL_EXPECT=OpenSSL \
             "${sanitizer_flags[@]}" "${crypto_flags[@]}" 2>&1 | tee sanitizer-configure.log
           cmake --build build-sanitizers --parallel 2 -- -k 0 2>&1 | tee sanitizer-build.log
           if [ "$SANITIZER_NAME" = tsan ]; then
             ldd build-sanitizers/tests/test-clientcontext-registry > sanitizer-linked-libraries.txt
             grep -F "$TSAN_OPENSSL_PREFIX/lib/libcrypto.so" sanitizer-linked-libraries.txt
           fi
+          # Keep both passes in the same toolchain environment. A failure
+          # in the broad suite must not suppress the group-cleared cases.
+          suite_status=0
           ctest --test-dir build-sanitizers -j 1 --output-on-failure \
-            --no-tests=error --output-junit "$PWD/ctest-sanitizers-${SANITIZER_NAME}.xml"
-      - name: Run unprivileged worker and storage cases
-        env:
-          ASAN_OPTIONS: ${{ matrix.asan_options }}
-          UBSAN_OPTIONS: ${{ matrix.ubsan_options }}
-          TSAN_OPTIONS: "halt_on_error=1:second_deadlock_stack=1"
-          SANITIZER_NAME: ${{ matrix.name }}
-        run: |
-          set -euo pipefail
-          cases=(test-privsep-worker-identity test-privsep-credentials
-            test-torrent-storage-worker test-torrent-storage-lifecycle
-            test-router-storage test-datastorage-worker test-datastorage-client
-            test-torrents-dht-persistence)
-          present=()
-          for name in "${cases[@]}"; do
-            if ctest --test-dir build-sanitizers -N -R "^${name}$" \
-              --no-tests=error >/dev/null 2>&1; then
-              present+=("$name")
-            fi
-          done
-          ((${#present[@]} > 0))
-          pattern=$(IFS='|'; printf '%s' "${present[*]}")
-          ctest_bin=$(command -v ctest)
-          drop=(sudo setpriv --reuid="$(id -u)" --regid="$(id -g)" \
-            --clear-groups --no-new-privs)
-          log="$PWD/ctest-sanitizers-${SANITIZER_NAME}-unprivileged.log"
-          report="$PWD/ctest-sanitizers-${SANITIZER_NAME}-unprivileged.xml"
-          "${drop[@]}" env PATH="$PATH" HOME="$HOME" \
-            TMPDIR="${TMPDIR:-/tmp}" \
-            LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" \
-            OPENSSL_MODULES="${OPENSSL_MODULES:-}" \
-            ASAN_OPTIONS="${ASAN_OPTIONS:-}" \
-            UBSAN_OPTIONS="${UBSAN_OPTIONS:-}" \
-            TSAN_OPTIONS="${TSAN_OPTIONS:-}" \
-            ASAN_SYMBOLIZER_PATH="${ASAN_SYMBOLIZER_PATH:-}" \
-            "$ctest_bin" --test-dir build-sanitizers -j 1 --output-on-failure \
-            -R "^($pattern)$" --no-tests=error --output-junit "$report" \
-            2>&1 | tee "$log"
-          if grep -Fq 'Skipped' "$log"; then
-            echo "unprivileged worker/storage cases skipped; clean-group execution failed" >&2
-            exit 1
-          fi
+            --no-tests=error --output-junit "$PWD/ctest-sanitizers-${SANITIZER_NAME}.xml" || suite_status=$?
+          base="$PWD/ctest-sanitizers-${SANITIZER_NAME}-unprivileged"
+          sh contrib/ci/linux-worker-tests.sh build-sanitizers full "$base.xml" 2>&1 | tee "$base.log"
+          exit "$suite_status"
       - name: Record sanitizer reproduction identities
         if: always()
         run: |
@@ -420,6 +416,8 @@ jobs:
           retention-days: 7
 
   fuzz-smoke:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Bounded fuzz smoke checks
     runs-on: ubuntu-latest
     # The step budgets below (20 toolchain + 30 build + 10 CTest smoke +

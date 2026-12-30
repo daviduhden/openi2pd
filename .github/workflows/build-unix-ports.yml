@@ -1,0 +1,168 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# Exercise native SDKs and kernels. No release candidates are staged
+# by this development-only workflow.
+---
+name: Experimental Unix ports
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  supervisor:
+    permissions: {}
+    uses: ./.github/workflows/reusable-supervisor.yml
+    with:
+      entry: build-unix-ports.yml
+
+  freebsd:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
+    name: FreeBSD ${{ matrix.release }} amd64
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['14.5', '15.2']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare FreeBSD VM
+        uses: vmactions/freebsd-vm@6039daf7922cbb2e6f15e364505b13e777a06c45  # v1.6.2
+        env:
+          PORT_RELEASE: ${{ matrix.release }}
+        with:
+          release: ${{ matrix.release }}
+          arch: x86_64
+          cpu: 2
+          mem: 6144
+          sync: rsync
+          copyback: true
+          custom-shell-name: freebsd
+          envs: PORT_RELEASE
+          prepare: |
+            set -eu
+            [ "$(uname -m)" = amd64 ]
+            case "$(uname -r)" in
+              "$PORT_RELEASE"-RELEASE*) ;;
+              *) exit 1 ;;
+            esac
+            pkg install -y cmake-core ninja boost-libs perl5 git pkgconf ncurses
+            pw groupadd openport
+            pw useradd openport -m -d /home/openport -g openport -s /bin/sh
+      - name: Check FreeBSD as the disposable user
+        shell: freebsd {0}  # zizmor: ignore[misfeature] custom shell preserves guest failure status and copyback
+        run: |
+          set -eu
+          archive=$(mktemp /tmp/port-source.XXXXXXXX)
+          tar --exclude=./.git -cf "$archive" .
+          su -l openport -c 'umask 077; mkdir src && cd src && tar xf -' < "$archive"
+          rm -f "$archive"
+          status=0
+          su -l openport -c 'cd src && sh contrib/ci/unix-port-test.sh FreeBSD "$HOME/reports"' </dev/null || status=$?
+          mkdir port-results
+          su -l openport -c 'cat reports/status.json' > port-results/status.json
+          if su -l openport -c 'test -s reports/ctest.xml'; then
+            su -l openport -c 'cat reports/ctest.xml' > port-results/ctest.xml
+          fi
+          [ "$status" -eq 0 ] || exit "$status"
+          test -s port-results/ctest.xml
+      - name: Record FreeBSD results
+        if: always()
+        uses: ./.github/actions/report-unix-port  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
+        with:
+          platform: freebsd-${{ matrix.release }}-amd64
+
+  netbsd:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
+    name: NetBSD 11.0 amd64
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare NetBSD VM
+        uses: vmactions/netbsd-vm@21339cf88be0feed8dbf0021713e38f0af80efb0  # v1.5.5
+        with:
+          release: '11.0'
+          arch: x86_64
+          cpu: 2
+          mem: 6144
+          sync: rsync
+          copyback: true
+          custom-shell-name: netbsd
+          prepare: |
+            set -eu
+            [ "$(uname -m)" = amd64 ]
+            [ "$(uname -r)" = 11.0 ]
+            /usr/sbin/pkg_add -u cmake ninja-build gcc14 boost-headers boost-libs perl git-base pkgconf ncurses openssl
+            groupadd openport
+            useradd -m -d /home/openport -g openport -s /bin/sh openport
+      - name: Check NetBSD as the disposable user
+        shell: netbsd {0}  # zizmor: ignore[misfeature] custom shell preserves guest failure status and copyback
+        run: |
+          set -eu
+          archive=$(mktemp /tmp/port-source.XXXXXXXX)
+          tar --exclude=./.git -cf "$archive" .
+          su -l openport -c 'umask 077; mkdir src && cd src && tar xf -' < "$archive"
+          rm -f "$archive"
+          status=0
+          su -l openport -c 'cd src && sh contrib/ci/unix-port-test.sh NetBSD "$HOME/reports"' </dev/null || status=$?
+          mkdir port-results
+          su -l openport -c 'cat reports/status.json' > port-results/status.json
+          if su -l openport -c 'test -s reports/ctest.xml'; then
+            su -l openport -c 'cat reports/ctest.xml' > port-results/ctest.xml
+          fi
+          [ "$status" -eq 0 ] || exit "$status"
+          test -s port-results/ctest.xml
+      - name: Record NetBSD results
+        if: always()
+        uses: ./.github/actions/report-unix-port  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
+        with:
+          platform: netbsd-11.0-amd64
+
+  darwin:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
+    name: macOS on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-26-intel]
+    env:
+      HOMEBREW_NO_ANALYTICS: '1'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install native build dependencies
+        run: brew install cmake ninja boost openssl@3 ncurses pkgconf
+      - name: Check macOS as the runner user
+        env:
+          PORT_RUNNER: ${{ matrix.runner }}
+        run: |
+          case "$PORT_RUNNER:$(uname -m)" in
+            macos-26:arm64|macos-26-intel:x86_64) ;;
+            *) exit 1 ;;
+          esac
+          sh contrib/ci/unix-port-test.sh Darwin "$GITHUB_WORKSPACE/port-results"
+      - name: Record macOS results
+        if: always()
+        uses: ./.github/actions/report-unix-port  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
+        with:
+          platform: ${{ matrix.runner }}

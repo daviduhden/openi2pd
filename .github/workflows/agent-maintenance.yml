@@ -17,7 +17,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  supervisor:
+    permissions: {}
+    uses: ./.github/workflows/reusable-supervisor.yml
+    with:
+      entry: agent-maintenance.yml
+
   instruction-sync:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Agent and skills synchronization
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -32,6 +40,8 @@ jobs:
         run: perl --version
       - name: Run Perl validator contract tests
         run: prove -v tests/agent_knowledge_validator/test_validator.t
+      - name: Check workstream coverage and evidence counts
+        run: prove -v tests/agent_knowledge_validator/test_workstreams.t
       - name: Agent Knowledge Validation
         run: perl scripts/validate-agent-knowledge.pl --scope worktree
       - name: Check Agent Skills contract

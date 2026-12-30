@@ -125,13 +125,22 @@ runs:
           -DI2PD_REQUIRE_PERL=ON \
           -DI2PD_WARNINGS_AS_ERRORS="$STRICT_WARNINGS" \
           -DI2PD_BUILD_TUI=ON -DI2PD_OPENSSL_EXPECT=OpenSSL \
-          -DI2PD_BUILD_MAIL=ON \
+          -DI2PD_BUILD_MAIL=ON -DI2PD_APPLICATIONS_REQUIRED=ON -DWITH_TORRENTS=ON -DWITH_HARDENING=ON \
           -DI2PD_OPENSSL_EXPECT_MAJOR="$OPENSSL_BRANCH_INPUT" \
           2>&1 | tee configure.log
         cmake --build build-output --parallel 2 -- -k 0 2>&1 | tee build.log
 
     # Independent groups need a successful build. The explicit outcome
     # gate preserves their reports after a sibling test failure.
+    - name: Inspect hardened Linux executables
+      if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        for name in i2pd i2pd-tui i2pd-mail tools/routerinfo; do
+          cmake -DIMAGE="$PWD/build-output/$name" -P tests/check-elf-hardening.cmake
+        done
+
     - name: Run all CTest targets
       if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}
       shell: bash
@@ -148,36 +157,8 @@ runs:
         COMPILER_NAME: ${{ inputs.name }}
       run: |
         set -euo pipefail
-        cases=(test-privsep-worker-identity test-privsep-credentials
-          test-torrent-storage-worker test-torrent-storage-lifecycle
-          test-router-storage test-datastorage-worker test-datastorage-client
-          test-torrents-dht-persistence)
-        present=()
-        for name in "${cases[@]}"; do
-          if ctest --test-dir build-output -N -R "^${name}$" \
-            --no-tests=error >/dev/null 2>&1; then
-            present+=("$name")
-          fi
-        done
-        ((${#present[@]} > 0))
-        pattern=$(IFS='|'; printf '%s' "${present[*]}")
-        ctest_bin=$(command -v ctest)
-        drop=(sudo setpriv --reuid="$(id -u)" --regid="$(id -g)" \
-          --clear-groups --no-new-privs)
-        log="$PWD/ctest-${COMPILER_NAME}-unprivileged.log"
-        report="$PWD/ctest-${COMPILER_NAME}-unprivileged.xml"
-        "${drop[@]}" env PATH="$PATH" HOME="$HOME" \
-          TMPDIR="${TMPDIR:-/tmp}" \
-          OPENSSL_ROOT_DIR="${OPENSSL_ROOT_DIR:-}" \
-          LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" \
-          OPENSSL_MODULES="${OPENSSL_MODULES:-}" \
-          "$ctest_bin" --test-dir build-output -j 1 --output-on-failure \
-          -R "^($pattern)$" --no-tests=error --output-junit "$report" \
-          2>&1 | tee "$log"
-        if grep -Fq 'Skipped' "$log"; then
-          echo "unprivileged worker/storage cases skipped; clean-group execution failed" >&2
-          exit 1
-        fi
+        base="$PWD/ctest-${COMPILER_NAME}-unprivileged"
+        sh contrib/ci/linux-worker-tests.sh build-output full "$base.xml" 2>&1 | tee "$base.log"
 
     - name: Run I2PSnark compatibility regressions
       if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}

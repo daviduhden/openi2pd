@@ -29,7 +29,7 @@ on:
         type: boolean
         default: false
       source_ref:
-        description: Exact commit or tag for rebuilding a published release
+        description: Reviewed full 40-character commit SHA for a release rebuild
         type: string
         default: ''
 
@@ -41,10 +41,23 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  supervisor:
+    permissions: {}
+    uses: ./.github/workflows/reusable-supervisor.yml
+    with:
+      entry: build-windows.yml
+      candidate: ${{ inputs.source_ref }}
+
   windows-manual:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Windows compiled manual
     runs-on: windows-2022
     timeout-minutes: 15
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.manual.outputs.sha256 }}
+      attempt: ${{ github.run_attempt }}
     defaults:
       run:
         shell: pwsh
@@ -54,13 +67,21 @@ jobs:
         env:
           SOURCE_REF: ${{ inputs.source_ref }}
         run: |
-          if ($env:SOURCE_REF -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$') {
-            throw 'source_ref is not a bounded git ref or commit SHA'
+          if ($env:SOURCE_REF -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'source_ref must be a full lowercase commit SHA'
           }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
+      - name: Require the reviewed source commit
+        id: candidate
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.source_ref || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse --verify HEAD)" = "$EXPECTED_SHA"
       - name: Check the manual source inventory
         run: |
           $files = git -c core.quotePath=false ls-files
@@ -110,6 +131,7 @@ jobs:
           "OPENI2PD_HHC=$compiler" >> $env:GITHUB_ENV
           "OPENI2PD_7ZIP=$sevenZip" >> $env:GITHUB_ENV
       - name: Build and verify the compiled manual
+        id: manual
         env:
           CYGWIN_ROOT: ${{ steps.cygwin.outputs.root }}
         run: |
@@ -132,6 +154,7 @@ jobs:
           if (-not (Test-Path -LiteralPath $chm -PathType Leaf)) { throw 'Missing compiled manual' }
           $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $chm).Hash
           "$($hash.ToLowerInvariant())  openi2pd.chm" | Out-File manual-evidence/SHA256SUMS
+          "sha256=$($hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
       - name: Reject an unresolved manual cross-reference
         env:
           CYGWIN_ROOT: ${{ steps.cygwin.outputs.root }}
@@ -177,6 +200,7 @@ jobs:
           if ($actual -ne $expected) { throw 'Installed manual differs from compiled manual' }
           Copy-Item -LiteralPath 'manual-evidence/SHA256SUMS' -Destination (Split-Path $installed)
       - name: Upload Windows compiled manual
+        id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: windows-manual
@@ -197,7 +221,8 @@ jobs:
   # MSYS2/Clang64 validates the full dependency set and the Win32 TUI
   # backend with the same toolchain used for the distribution helper.
   build:
-    needs: windows-manual
+    needs: [supervisor, windows-manual]
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Windows MSYS2 Clang64 build and tests
     runs-on: windows-2022
     timeout-minutes: 45
@@ -214,38 +239,22 @@ jobs:
         env:
           SOURCE_REF: ${{ inputs.source_ref }}
         run: |
-          case "$SOURCE_REF" in
-            ''|-*|*[!A-Za-z0-9._/-]*)
-              echo 'source_ref is not a bounded git ref or commit SHA' >&2
-              exit 1
-              ;;
-          esac
-          if [ "${#SOURCE_REF}" -gt 128 ]; then
-            echo 'source_ref is longer than 128 characters' >&2
+          if [[ ! "$SOURCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo 'source_ref must be a full lowercase commit SHA' >&2
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
-      - name: Load current staging action for pinned rebuild
-        if: ${{ inputs.source_ref != '' }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          path: .workflow-stage
-          sparse-checkout: .github/actions/stage-candidate
-          persist-credentials: false
-      - name: Apply current staging action for pinned rebuild
-        if: ${{ inputs.source_ref != '' }}
+      - name: Require the reviewed source commit
+        id: candidate
         shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.source_ref || github.sha }}
         run: |
           set -euo pipefail
-          mkdir -p .github/actions/stage-candidate
-          cp .workflow-stage/.github/actions/stage-candidate/action.yml \
-            .github/actions/stage-candidate/action.yml
-          cp .workflow-stage/.github/actions/stage-candidate/version.cmake \
-            .github/actions/stage-candidate/version.cmake
+          test "$(git rev-parse --verify HEAD)" = "$EXPECTED_SHA"
       - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e  # v2.35.0
         with:
           msystem: CLANG64
@@ -324,7 +333,7 @@ jobs:
             -DVERSION_TIMEOUT=10 -DHELP_TIMEOUT=10 \
             -P tests/check-binary-version.cmake || echo "probe exit: $?"
       - name: Capture bounded router loader and entry evidence
-        if: ${{ always() && inputs.heap_diagnostics }}
+        if: ${{ always() && steps.candidate.outcome == 'success' && inputs.heap_diagnostics }}
         shell: pwsh
         timeout-minutes: 2
         run: |
@@ -388,11 +397,52 @@ jobs:
             /usr/bin/timeout 30 "$bin/i2pd-tui.exe" --version
             /usr/bin/timeout 30 "$bin/i2pd.exe" --version
           )
+      - name: Require one compiled manual from this attempt
+        shell: bash
+        env:
+          MANUAL_ATTEMPT: ${{ needs.windows-manual.outputs.attempt }}
+          MANUAL_ID: ${{ needs.windows-manual.outputs.artifact }}
+        run: |
+          set -euo pipefail
+          [[ "$MANUAL_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]
+          [[ "$MANUAL_ID" =~ ^[1-9][0-9]*$ ]]
       - name: Include compiled offline help
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: windows-manual
+          artifact-ids: ${{ needs.windows-manual.outputs.artifact }}
+          merge-multiple: true
+          digest-mismatch: error
           path: windows-stage/share/doc/i2pd
+      - name: Check the staged manual against the producer digest
+        shell: bash
+        env:
+          MANUAL_SHA256: ${{ needs.windows-manual.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$MANUAL_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          cd windows-stage/share/doc/i2pd
+          printf '%s  openi2pd.chm\n' "$MANUAL_SHA256" | sha256sum -c -
+      # Keep the older checkout intact through build, CTest and install.
+      # Only the bundler comes from the separately reviewed workflow SHA.
+      - name: Load current staging action for pinned rebuild
+        if: ${{ inputs.source_ref != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .workflow-stage
+          sparse-checkout: .github/actions/stage-candidate
+          persist-credentials: false
+      - name: Apply current staging action for pinned rebuild
+        if: ${{ inputs.source_ref != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .workflow-stage rev-parse --verify HEAD)" = "$GITHUB_SHA"
+          mkdir -p .github/actions/stage-candidate
+          cp .workflow-stage/.github/actions/stage-candidate/action.yml \
+            .github/actions/stage-candidate/action.yml
+          cp .workflow-stage/.github/actions/stage-candidate/version.cmake \
+            .github/actions/stage-candidate/version.cmake
       - name: Record windows-x86-64-clang-install candidate provenance
         uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
         with:
@@ -423,6 +473,8 @@ jobs:
   # -DWITH_TORRENTS=OFF. No runtime download is part of the product
   # build.
   build-msvc:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Windows MSVC build and tests
     # windows-latest moved past the VS 2022 image used by the project's
     # documented MSVC generator. Pin the image that provides it.
@@ -437,13 +489,21 @@ jobs:
         env:
           SOURCE_REF: ${{ inputs.source_ref }}
         run: |
-          if ($env:SOURCE_REF -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$') {
-            throw 'source_ref is not a bounded git ref or commit SHA'
+          if ($env:SOURCE_REF -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'source_ref must be a full lowercase commit SHA'
           }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: ${{ inputs.source_ref || github.sha }}
           persist-credentials: false
+      - name: Require the reviewed source commit
+        id: candidate
+        shell: bash
+        env:
+          EXPECTED_SHA: ${{ inputs.source_ref || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse --verify HEAD)" = "$EXPECTED_SHA"
       - name: Locate vcpkg
         run: |
           $vcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
@@ -488,27 +548,39 @@ jobs:
             -DWITH_HARDENING=ON `
             -DWITH_UPNP=OFF
       - name: Build MSVC TUI and tests
+        env:
+          EXPECTED_SHA: ${{ inputs.source_ref || github.sha }}
         run: |
+          # An older release can predate some of the named test targets.
+          # Build its default graph before applying the same CTest filter.
+          if ($env:EXPECTED_SHA -cne $env:GITHUB_SHA) {
+            "MSVC source $env:EXPECTED_SHA, workflow $env:GITHUB_SHA." >> $env:GITHUB_STEP_SUMMARY
+            'Build the default targets of this source and apply the current CTest filter.' >> $env:GITHUB_STEP_SUMMARY
+            'Only cases in ctest-msvc.xml count as evidence for this source revision.' >> $env:GITHUB_STEP_SUMMARY
+            cmake --build build-msvc --config Release --parallel 2
+            exit $LASTEXITCODE
+          }
           cmake --build build-msvc --config Release --parallel 2 `
             --target i2pd i2pd-tui test-tui-protocol test-tui-terminal `
+              test-tui-line-editor test-tui-workspace test-tui-console test-tui-navigation test-tui-pty test-tui-snapshot-channel test-tui-preference-store `
               test-tui-pipe-name test-tui-win32-pipe test-privsep-windows-ipc `
               test-privsep-windows-isolation test-privsep-windows-supervisor `
               test-win32-com-contracts test-win32-shutdown-deadline test-profile-static-lifetime test-release-assertions `
               test-atomic-shared-ptr test-kad-dht test-udp-ack-lifecycle `
               test-ssu2-proxy-lifecycle test-ssu2-socket-lifecycle test-ssu2-receive-lifecycle test-streaming-sendstate `
-              test-streaming-packet-ownership test-streaming-destination-packets test-streaming-registration test-ratchet-tag-publication test-ratchet-key-transaction test-torrents-admission `
+              test-streaming-packet-ownership test-streaming-destination-packets test-streaming-registration test-ratchet-tag-publication test-ratchet-key-transaction test-torrents-admission test-torrent-grant `
               test-torrents-requests test-eddsa test-signature-identity-hardening `
               test-crypto-audit-bounds test-signed-data-bounds test-command-line-policy `
               test-i2p-service-readiness test-tunnel-destination-cache test-destination-leaseset-session test-deadline-mutex test-child-stop-budget `
-              test-sybil-persistence test-sybil-integration
+              test-sybil-persistence test-sybil-integration test-routercontext-static-keys
       - name: Run TUI and worker IPC tests
         id: msvc_tests
         run: |
-          $testPattern = '^(test-(tui-protocol|tui-terminal|tui-pipe-name|tui-win32-pipe|privsep-windows-(ipc|isolation|supervisor)|win32-com-contracts|win32-shutdown-deadline|profile-static-lifetime|' +
+          $testPattern = '^(test-(tui-protocol|tui-terminal|tui-line-editor|tui-workspace|tui-console|tui-navigation|tui-pty|tui-snapshot-channel|tui-preference-store|tui-pipe-name|tui-win32-pipe|privsep-windows-(ipc|isolation|supervisor)|win32-com-contracts|win32-shutdown-deadline|profile-static-lifetime|' +
             'i2p-service-readiness|tunnel-destination-cache|destination-leaseset-session|deadline-mutex|child-stop-budget|atomic-shared-ptr|kad-dht|udp-ack-lifecycle|' +
             'ssu2-proxy-lifecycle|ssu2-socket-lifecycle|ssu2-receive-lifecycle|streaming-sendstate|streaming-packet-ownership|' +
-            'streaming-destination-packets|streaming-registration|ratchet-tag-publication|ratchet-key-transaction|torrents-admission|torrents-requests|eddsa|signature-identity-hardening|' +
-            'crypto-audit-bounds|signed-data-bounds|command-line-policy|release-assertions|sybil-persistence|sybil-integration)|command-line-policy-rejections|i2pd-command-line-policy)$'
+            'streaming-destination-packets|streaming-registration|ratchet-tag-publication|ratchet-key-transaction|torrents-admission|torrent-grant|torrents-requests|eddsa|signature-identity-hardening|' +
+            'crypto-audit-bounds|signed-data-bounds|command-line-policy|release-assertions|sybil-persistence|sybil-integration|routercontext-static-keys)|command-line-policy-rejections|i2pd-command-line-policy)$'
           ctest --test-dir build-msvc -C Release -j 2 --output-on-failure `
             -R $testPattern `
             --no-tests=error --output-junit "$PWD/ctest-msvc.xml"
@@ -520,7 +592,7 @@ jobs:
             throw 'i2pd-tui.exe was not installed'
           }
       - name: Diagnose MSVC heap failures
-        if: ${{ always() && inputs.heap_diagnostics }}
+        if: ${{ always() && steps.candidate.outcome == 'success' && inputs.heap_diagnostics }}
         timeout-minutes: 8
         run: |
           # Use installed SDK tools only. Missing tools are diagnostic
@@ -637,7 +709,12 @@ jobs:
           $binary = Join-Path $env:GITHUB_WORKSPACE 'build-msvc/tests/Release/test-privsep-windows-supervisor.exe'
           if (-not (Test-Path $binary)) { throw 'startup probe image missing' }
           $imageHash = (Get-FileHash -Algorithm SHA256 -Path $binary).Hash
-          @(("revision=" + $env:GITHUB_SHA), ("image_sha256=" + $imageHash)) | Set-Content -Encoding ascii (Join-Path $evidence 'identity.txt')
+          # A rebuild can use a newer diagnostic workflow than its source.
+          $revision = git -C $env:GITHUB_WORKSPACE rev-parse --verify HEAD
+          if ($LASTEXITCODE -ne 0 -or $revision -cnotmatch '\A[0-9a-f]{40}\z') {
+            throw 'Cannot identify the checked-out source commit'
+          }
+          @(("revision=" + $revision), ("workflow_sha=" + $env:GITHUB_SHA), ("image_sha256=" + $imageHash)) | Set-Content -Encoding ascii (Join-Path $evidence 'identity.txt')
           # Public OS symbols distinguish loader internals from exports.
           # Keep this network lookup inside the existing probe deadline.
           $symbolCache = Join-Path $env:RUNNER_TEMP 'openi2pd-os-symbols'
@@ -747,6 +824,14 @@ jobs:
             build-msvc/startup-probe
             build-msvc/tests/Release/*.pdb
             build-msvc/tests/Release/test-tui-protocol.exe
+            build-msvc/tests/Release/test-tui-terminal.exe
+            build-msvc/tests/Release/test-tui-line-editor.exe
+            build-msvc/tests/Release/test-tui-workspace.exe
+            build-msvc/tests/Release/test-tui-console.exe
+            build-msvc/tests/Release/test-tui-navigation.exe
+            build-msvc/tests/Release/test-tui-pty.exe
+            build-msvc/tests/Release/test-tui-snapshot-channel.exe
+            build-msvc/tests/Release/test-tui-preference-store.exe
             build-msvc/tests/Release/test-tui-pipe-name.exe
             build-msvc/tests/Release/test-privsep-windows-isolation.exe
             build-msvc/tests/Release/test-win32-com-contracts.exe
@@ -764,7 +849,9 @@ jobs:
             build-msvc/tests/Release/test-ratchet-tag-publication.exe
             build-msvc/tests/Release/test-ratchet-key-transaction.exe
             build-msvc/tests/Release/test-torrents-admission.exe
+            build-msvc/tests/Release/test-torrent-grant.exe
             build-msvc/tests/Release/test-torrents-requests.exe
+            build-msvc/tests/Release/test-routercontext-static-keys.exe
             build-msvc/tests/Release/test-i2p-service-readiness.exe
             build-msvc/tests/Release/test-deadline-mutex.exe
             build-msvc/tests/Release/test-child-stop-budget.exe

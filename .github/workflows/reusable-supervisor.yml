@@ -1,0 +1,57 @@
+# See the LICENSE file at the top of the project tree for copyright and
+# license details.
+#
+# Configure required reviewers and prevent self-review in GitHub before
+# dispatch. The environment name alone provides no proof of protection.
+---
+name: Validation supervisor
+
+on:
+  workflow_call:
+    inputs:
+      entry:
+        required: true
+        type: string
+      candidate:
+        required: false
+        type: string
+        default: ''
+    outputs:
+      attempt:
+        description: Run attempt that received the review
+        value: ${{ jobs.review.outputs.attempt }}
+
+permissions: {}
+
+concurrency:
+  group: review-${{ github.run_id }}-${{ github.run_attempt }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    name: Review ${{ inputs.entry }} for ${{ inputs.candidate || github.sha }} (attempt ${{ github.run_attempt }})
+    environment: validation-supervisor
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      attempt: ${{ steps.approved.outputs.attempt }}
+    steps:
+      - name: Require the reviewed caller and source before checkout
+        id: approved
+        shell: bash
+        env:
+          REQUESTED_ENTRY: ${{ inputs.entry }}
+          CANDIDATE_SHA: ${{ inputs.candidate || github.sha }}
+          REVIEWED_ENTRY: ${{ vars.VALIDATION_WORKFLOW }}
+          REVIEWED_SHA: ${{ vars.VALIDATION_SHA }}
+          REVIEWED_WORKFLOW_SHA: ${{ vars.VALIDATION_WORKFLOW_SHA || vars.VALIDATION_SHA }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]
+          [[ "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/$REQUESTED_ENTRY@$GITHUB_REF" ]]
+          [[ "$REQUESTED_ENTRY" == "$REVIEWED_ENTRY" ]]
+          [[ "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" && "$GITHUB_SHA" == "$REVIEWED_WORKFLOW_SHA" ]]
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ && "$CANDIDATE_SHA" == "$REVIEWED_SHA" ]]
+          [[ "$REQUESTED_ENTRY" == build-windows.yml || "$CANDIDATE_SHA" == "$GITHUB_SHA" ]]
+          [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          printf 'attempt=%s\n' "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"

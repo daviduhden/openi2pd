@@ -27,7 +27,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  supervisor:
+    permissions: {}
+    uses: ./.github/workflows/reusable-supervisor.yml
+    with:
+      entry: packaging.yml
+
   service-contracts:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Service contracts
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -43,6 +51,7 @@ jobs:
       - name: Validate service contracts and shell syntax
         run: |
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-services.cmake
+          cmake -DPROJECT_ROOT="$PWD" -P tests/check-unix-services.cmake
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-build-system.cmake
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-selinux-policy.cmake
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-packaging.cmake
@@ -90,6 +99,8 @@ jobs:
             contrib/ci/finalize-artifacts.sh \
             contrib/ci/prepare-source-archive.sh \
             contrib/ci/reproducibility-compare.sh \
+            contrib/ci/unix-port-test.sh \
+            contrib/ci/linux-worker-tests.sh \
             contrib/docker/entrypoint.sh \
             contrib/static/package.sh \
             contrib/upstream/sync.sh \
@@ -117,6 +128,8 @@ jobs:
           sh -n debian/tests/smoke
 
   service-install-matrix:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Service component install matrix
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -215,6 +228,8 @@ jobs:
           done
 
   static-musl:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Static musl build and package
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -281,6 +296,8 @@ jobs:
           retention-days: 7
 
   container-image:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Container image
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -297,6 +314,8 @@ jobs:
           docker run --rm --entrypoint /usr/local/bin/i2pd openi2pd:ci --version
 
   debian:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Debian packages
     runs-on: ubuntu-latest
     timeout-minutes: 45

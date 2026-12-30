@@ -32,7 +32,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  supervisor:
+    permissions: {}
+    uses: ./.github/workflows/reusable-supervisor.yml
+    with:
+      entry: security.yml
+
   dependency-review:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Dependency review (manual range)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -155,6 +163,8 @@ jobs:
           comment-summary-in-pr: never
 
   sbom:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: SPDX SBOM export (manual)
     runs-on: ubuntu-latest
     timeout-minutes: 5

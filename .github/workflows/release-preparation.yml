@@ -29,7 +29,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  supervisor:
+    permissions: {}
+    uses: ./.github/workflows/reusable-supervisor.yml
+    with:
+      entry: release-preparation.yml
+
   source:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Verify release metadata and source archives
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -83,6 +91,8 @@ jobs:
           retention-days: 14
 
   recovery:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Check daemon recovery and upgrades
     runs-on: ubuntu-24.04
     timeout-minutes: 90

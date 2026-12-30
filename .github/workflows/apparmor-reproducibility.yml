@@ -31,7 +31,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  supervisor:
+    permissions: {}
+    uses: ./.github/workflows/reusable-supervisor.yml
+    with:
+      entry: apparmor-reproducibility.yml
+
   apparmor:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: AppArmor profile parse and static contract
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -100,6 +108,8 @@ jobs:
           retention-days: 7
 
   debian-reproducibility:
+    needs: supervisor
+    if: ${{ needs.supervisor.result == 'success' && needs.supervisor.outputs.attempt == github.run_attempt }}
     name: Debian package reproducibility comparison
     runs-on: ubuntu-latest
     timeout-minutes: 180
