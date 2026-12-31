@@ -21,12 +21,34 @@ Trace the receipt deadline through retirement. Review NTCP2 Options and
 pending address admission against the current source for NET-172.
 PROTO-4502 and CONC-4503 cover attempt-specific DSRM authority, the
 separate private LS2 derivative, immutable shared route publication
-and checks after wrapping. See [the work register](../tracking/TASKS.md).
+and checks after wrapping. See [the work register](../../tracking/TASKS.md).
 These changes require independent mixed-peer and lifecycle evidence.
+
+## December 30 current-source validation boundary
+
+The table below describes source support. No row implies a successful
+two-way transfer on the development revision. Historical 4.2.0 mixed
+evidence on `083c2f235` (run `52054829563`) covers only the recorded I2CP
+and tunnel/proxy probes and reported `PROXY_PROBE_OK socks-negative reply=2`;
+the tightened probe requires the Java sequence `reply=2,4` plus exact EOF,
+and no current-source run exists. Checked-in parser fixtures retain their
+`i2p-2.13.0` corpus provenance and do not constitute `i2p-2.14.1`
+differential evidence.
+
+Current source corrections from the December 30 static passes are recorded
+in [BUILD-REGRESSIONS](../build-regressions/BUILD-REGRESSIONS.md) as
+REG-0439 through REG-0484, and in
+[pending validations](../ci/PENDING-VALIDATIONS.md) as VALIDATION-0424
+through VALIDATION-0452, VALIDATION-4501 and VALIDATION-4504 through
+VALIDATION-4512. All remain `AWAITING_SUPERVISOR_APPROVAL`. Pending mixed
+scenarios are indexed in the
+[parity validation register](../feature-parity/validation.md#pending-mixed-role-and-migration-scenarios)
+and the
+[interoperability validation guide](../../../docs/interoperability/validation.md#current-target-and-fixture-statuses).
 
 ## REL-420 mixed exchange gates
 
-The [test matrix](../../docs/interoperability/test-matrix.md) now distinguishes
+The [test matrix](../../../docs/interoperability/test-matrix.md) now distinguishes
 Java destination publication, service startup, payload exchange and
 child termination. Require separate results for both directions on the
 same SHA. The Java reference remains i2p-2.14.1 at
@@ -37,7 +59,7 @@ November 6 GitHub release).
 
 DB-DEC26 compares Java 2.14.1 delivery flags and tunnel identifiers in
 both directions. The native vector reader now shares the delivery
-parser with netDb. The [netDb test plan](../../docs/interoperability/netdb.md)
+parser with netDb. The [netDb test plan](../../../docs/interoperability/netdb.md)
 separates static wire review from outstanding live exchanges.
 
 ## 4.1.0 compatibility gates
@@ -62,10 +84,10 @@ interoperability is claimed.
 | SAM, I2CP, Streaming, Datagram and BOB | Bounded framing/session lifecycle, independent I2CP directional burst limits, authenticated Datagram3 promotion, blinding-info validation, command ownership and shutdown paths corrected. | Cover overload, port isolation, replacement, cancellation, restart and real client flows; no live differential result is implied. |
 | Proxies, services and IPC | HTTP/SOCKS parsing/limits, tunnel filter/target handling, proxy handoff teardown, typed IPC refusals/cancellation/stale replies and worker credential/channel checks hardened; scoped roles, not global separation. | Exercise malformed framing, blocked targets, credential redaction, stale/canceled replies, denied capabilities and worker-loss/restart cases. |
 
-The [4.1.0 readiness register](../../docs/release/4.1.0-readiness.md) records the
+The [4.1.0 readiness register](../../../docs/release/4.1.0-readiness.md) records the
 published validation matrix and the distinction between static comparison,
 historical tests and retained dynamic limits. The
-[4.0.0 readiness register](../../docs/release/4.0.0-readiness.md) remains the
+[4.0.0 readiness register](../../../docs/release/4.0.0-readiness.md) remains the
 historical record for the previous release.
 
 The statements above describe the historical published 4.1.0 release.
@@ -93,7 +115,7 @@ None of the current-worktree changes has been validated by manual CI.
 
 PROP-001..014, PROP-101..111, PROP-113..119, PROP-201..214,
 PROP-301..304, PROP-401..421, PROP-501..510, PROP-601..608 and PROP-701..703
-are tracked in the [functional register](FEATURE-PARITY.md).
+are tracked in the [functional register](../feature-parity/FEATURE-PARITY.md).
 The source audit used `i2p-2.14.1` at
 `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. Manual CI uses the same target
 and a separate checkout for historical 2.13.0 captures.
@@ -165,7 +187,7 @@ openi2pd. No Java code was modified.
 
 Functional and administrative coverage (TUI, Android, services, torrents and
 resource limits) is tracked separately in
-[`FEATURE-PARITY.md`](FEATURE-PARITY.md). This document remains the
+[`FEATURE-PARITY.md`](../feature-parity/FEATURE-PARITY.md). This document remains the
 wire-level/interoperability evidence matrix; neither document claims dynamic
 validation without a manual CI or device run.
 
@@ -193,7 +215,7 @@ Canary-backed boundary and malformed-geometry controls are prepared in the
 existing `test-i2cp-blinding-info` target. Implemented / static; Pending CI
 compilation / Pending CI tests. This is a safety correction, not evidence
 of new protocol parity or a full Java 2.14.1 audit. See the complete
-[selective upstream decisions](upstream-sync.md#openssl-continuation-through-988ef86e-2026-11-14).
+[selective upstream decisions](../upstream-sync.md#openssl-continuation-through-988ef86e-2026-11-14).
 
 
 ## Matrix
@@ -561,7 +583,7 @@ NTCP2 outgoing-replay residual have been corrected above.
 
 ## 2026-10-20 functional-parity continuation
 
-The full feature inventory is in [`FEATURE-PARITY.md`](FEATURE-PARITY.md).
+The full feature inventory is in [`FEATURE-PARITY.md`](../feature-parity/FEATURE-PARITY.md).
 This pass added the following static changes; **no build, CTest, sanitizer,
 fuzzer, Java peer, Android device, OpenBSD, Windows or live-network run has
 validated them**:
@@ -1232,8 +1254,8 @@ No claim of "fully compatible" is made until these are executed.
 
 ## Controlled differential harness
 
-See [`tests/interop/README.md`](../../tests/interop/README.md) and
-[`tests/interop/check-reference.sh`](../../tests/interop/check-reference.sh).
+See [`tests/interop/README.md`](../../../tests/interop/README.md) and
+[`tests/interop/check-reference.sh`](../../../tests/interop/check-reference.sh).
 For new differential runs, the harness configuration must match the pinned
 Java 2.14.1 target commit above. Earlier 2.13.0 and 2.14.0 fixtures and results retain their original provenance.
 It requires an isolated loopback network and is a test procedure, not a Java
@@ -1257,7 +1279,7 @@ The native torrent client now shares one bounded metadata assembly between
 connections, with exact block shape/total-size validation and final info-hash
 verification before dictionary publication. This adapts upstream metadata
 multi-peer behavior without changing BEP 9 framing. See
-[the I2PSnark compatibility continuation](interoperability/snark-compatibility.md#shared-metadata-continuation-2026-11-02-static)
+[the I2PSnark compatibility continuation](snark-compatibility.md#shared-metadata-continuation-2026-11-02-static)
 for the pinned specification, request ownership and recovery cases. Static
 implementation is not Java interoperability evidence; live exchange remains
 pending manual CI.
@@ -1448,7 +1470,7 @@ handshake scheduling changes in 3bb2d796.
 PROP-303 compares native Ed25519 and P-521 destination signatures
 with Java stream decoding and independently records the array
 writer result. PROP-702 and PROP-703 use Java SU3 generation and
-both native verification paths. See the [exchange conditions](../../tests/interop/README.md).
+both native verification paths. See the [exchange conditions](../../../tests/interop/README.md).
 The first SU3 run 50717170958 on 6e7f37a6 stopped in the Java
 certificate fixture before any archive reached the native verifier.
 
@@ -1469,7 +1491,7 @@ OpenBSD 50716070995 passed the same tests at 72fbd0a1.
 The I2CP fixture observes status codes 16, 21 and 22 on the socket
 with an ordered barrier, including encrypted Meta and damaged inputs.
 The server fixture checks private trust, IP and host selection, expiry
-and rejection before forwarding. See the [migration guide](../../docs/user-guide/tunnels.md).
+and rejection before forwarding. See the [migration guide](../../../docs/user-guide/tunnels.md).
 These results cover the native fixtures. Live Java clients and
 operator-specific certificates remain independent deployment checks.
 
@@ -1490,7 +1512,7 @@ skips in either `interop-ctest.xml` artifact.
 
 ## December 21 parity follow-up
 
-[Approved register](FEATURE-PARITY.md#december-21-follow-up-approval)
+[Approved register](../feature-parity/FEATURE-PARITY.md#december-21-follow-up-approval)
 covers PROP-003, PROP-005, PROP-006, PROP-007, PROP-008, PROP-009, PROP-010, PROP-012, PROP-108, PROP-109, PROP-302, PROP-304, PROP-401, PROP-402, PROP-403, PROP-404, PROP-405, PROP-406, PROP-407, PROP-408, PROP-409, PROP-410, PROP-411, PROP-412, PROP-413, PROP-414, PROP-415, PROP-416, PROP-417, PROP-418, PROP-419, PROP-420, PROP-421, PROP-501, PROP-502, PROP-503, PROP-504, PROP-505, PROP-506, PROP-507, PROP-508, PROP-509, PROP-510, PROP-602, PROP-603, PROP-604, PROP-605, PROP-606, PROP-607, PROP-701,
 PROP-801..819, PROP-901..926, PROP-1001..1021 and PROP-1101..1104.
 Distinguish local hardening from wire changes. Verify both sender and receiver, per transport and provider. Keep development tag i2p-2.14.1-6 separate.
@@ -1563,7 +1585,7 @@ core. Verify Windows LPAC and Android isolated-service startup separately.
 
 ## December 21 native audit continuation
 
-The [native audit register](FEATURE-PARITY.md#native-audit-continuation-2026-12-21)
+The [native audit register](../feature-parity/FEATURE-PARITY.md#native-audit-continuation-2026-12-21)
 tracks PROP-1201..PROP-1220 against Java 2.14.1
 `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. Post-tag master
 `a17a449bd1fbea25a41afcc1402e5839556e21ef` remains a development
@@ -1639,7 +1661,7 @@ the normal 128 KiB minimum and steady-rate floor in the reply.
 SessionConfirmed validates all blocks before publishing a padding
 snapshot. Short Options preserve a supplied snapshot. Absent Options
 select local defaults. The fixture now distinguishes both using a
-nondefault offer. See [NET-1383](BUILD-REGRESSIONS.md) for CI status.
+nondefault offer. See [NET-1383](../build-regressions/BUILD-REGRESSIONS.md) for CI status.
 
 ## Secret-blinded b33 continuation (static, pending Java vectors)
 
@@ -1939,7 +1961,7 @@ service or workflow run exists for this worktree.
 - Upstream `PurpleI2P/i2pd:openssl` range `af5ec421..711b026c` was
   reviewed read-only; `528eb669` is already implemented locally and the
   remaining dispositions are recorded in
-  [upstream-sync.md](upstream-sync.md). No merge, cherry-pick or import
+  [upstream-sync.md](../upstream-sync.md). No merge, cherry-pick or import
   is claimed.
 - Wire/API version remains `0.9.71` on network ID 2; product remains
   4.1.0 with historical `v4.1.0` assets unchanged. Current worktree IPC
@@ -2186,7 +2208,7 @@ service or workflow run exists for this worktree.
   `test-ntcp2-handshake-bounds`, `test-router-profile-race`.
 
 Prepared test inventory and registration were added in
-`docs/parity/data/tests.tsv` (`TEST-2030`..`TEST-2043`) and
+`.agents/audits/parity/data/tests.tsv` (`TEST-2030`..`TEST-2043`) and
 `tests/CMakeLists.txt`; `tests/check-control-security.cmake` pins the
 new source contracts (it includes `tests/check-ci-runtime-contracts.cmake`,
 which had no separate modification in this worktree batch). No prepared

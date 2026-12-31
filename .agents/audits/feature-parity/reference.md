@@ -26,4 +26,4 @@ Earlier vectors from 2.13.0 and 2.14.0 retain their original provenance.
 
 The 4.1.0 release used wire version 0.9.70 and local IPC version 6.
 The 4.2.0 release uses IPC version 8. Local worker frames and
-the network version evolve independently. See [upstream sources](../upstream-sync.md).
+the network version evolve independently. See [upstream sources](../../../docs/upstream-sync.md).

@@ -9,7 +9,7 @@ openi2pd: regression history index.
 
 The detailed, append-only regression inventories remain in:
 
-- [BUILD-REGRESSIONS.md](../BUILD-REGRESSIONS.md) for build,
+- [BUILD-REGRESSIONS.md](../build-regressions/BUILD-REGRESSIONS.md) for build,
   portability and packaging regressions.
 - [COMPILATION-ERRORS.md](COMPILATION-ERRORS.md) for exact-run compile
   and link diagnostics.

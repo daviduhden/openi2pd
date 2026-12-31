@@ -40,7 +40,7 @@ the [release procedure](../../RELEASE.md). No version branches are maintained.
 
 PROP-001..014, PROP-101..111, PROP-113..119, PROP-201..214,
 PROP-301..304, PROP-401..421, PROP-501..510, PROP-601..608 and PROP-701..703
-are approved. The [register](../audits/FEATURE-PARITY.md) records priorities.
+are approved. The [register](../audits/feature-parity/FEATURE-PARITY.md) records priorities.
 Run transport, client, torrent and provider work in parallel. Stabilize
 the control schema before exposing new commands. Separate queue telemetry
 from watchdog decisions and storage authority from network I/O. Prove
@@ -67,7 +67,7 @@ retirement before delegating signing or persisting live scheduler changes.
 
 PROP-1201..PROP-1220 were approved from a read-only re-audit against
 I2P Java 2.14.1 and the post-tag master tip. The
-[register](../audits/FEATURE-PARITY.md#native-audit-continuation-2026-12-21)
+[register](../audits/feature-parity/FEATURE-PARITY.md#native-audit-continuation-2026-12-21)
 records scope, status and separation of local static implementation
 from CI compilation/tests and device evidence. The trust and
 resource-safety items (Linux log read confinement, LeaseSet cache and
@@ -471,7 +471,7 @@ memory-safety defect left unfixed.
    implementations; I2P-013 is blocked on Java/dependency evidence. The
    2026-10-19 third pass added NET-155..NET-161, LS-119..LS-121,
    DB-113..DB-114, RS-101, SAM-110, DG-105, STR-104 and CRY-202..CRY-203;
-   residual items remain listed in `docs/INTEROPERABILITY.md`. Do not copy Java
+   residual items remain listed in `.agents/audits/interoperability/INTEROPERABILITY.md`. Do not copy Java
    architecture or accidental behavior.
 4. [static fixtures expanded] Expand `tests/interop/` with deterministic valid/malformed
    vectors and controlled loopback procedures.
@@ -832,7 +832,7 @@ compilation and focused tests remain pending.
 
 Read-only subagent reviews covered router/transports/netDb, client services,
 administration, address-book/reseed and I2PSnark/Android against the pinned
-official source and relevant specifications. `docs/FEATURE-PARITY.md` §18 and
+official source and relevant specifications. `.agents/audits/feature-parity/FEATURE-PARITY.md` §18 and
 `tests/interop/FIXTURES.md` §10b record exact source links and regression
 scenarios. Corrected stale claims: subscription source edits and per-tunnel
 start/stop already have typed TUI and Android surfaces; selected-file torrent
@@ -853,7 +853,7 @@ pending.
 A four-way audit of the LeaseSet family, DatabaseLookup reply keys and
 DatabaseSearchReply, RouterInfo freshness/persistence and netDb
 concurrency/floodfill closed the defects recorded in
-`docs/INTEROPERABILITY.md`: direct-garlic DatabaseLookup admission and the
+`.agents/audits/interoperability/INTEROPERABILITY.md`: direct-garlic DatabaseLookup admission and the
 three-state DatabaseStore origin, transport-RI flood admission, bounded queues
 and new-RI admission, durable identity-bound RouterInfo persistence with a
 shutdown flush, generation-based replacement, non-creating profile selection,
@@ -882,7 +882,7 @@ LS replay. No dynamic equivalence is claimed before that run.
 
 Four read-only audits of tunnel construction, tunnel pools/selection/timers,
 I2NP framing/dispatch and garlic/ratchet clove handling closed the defects in
-`docs/INTEROPERABILITY.md`: the unbounded hop count that wrote past the build
+`.agents/audits/interoperability/INTEROPERABILITY.md`: the unbounded hop count that wrote past the build
 record table (a heap out-of-bounds write), fail-closed record encryption with
 exact reply counts, transit build replay filtering with Java build expirations,
 one peer-admission predicate for selection and reuse, pool build accounting and
@@ -1159,7 +1159,7 @@ separation or dynamic capability claim is made before that run.
 
 Four read-only audits of the HTTP/SOCKS proxies, client/server tunnels,
 reseeding/naming/address book and the auxiliary services closed the defects in
-`docs/INTEROPERABILITY.md`: reflected Host and outproxy-credential disclosure in
+`.agents/audits/interoperability/INTEROPERABILITY.md`: reflected Host and outproxy-credential disclosure in
 proxy pages, non-http scheme forwarding, unsanitized proxied responses, missing
 Digest and upstream deadlines, unbounded SOCKS RESOLVE, server-tunnel
 connection leaks on stop, the absent `filterDefinition` and pre-accept
@@ -1195,7 +1195,7 @@ dynamic equivalence is claimed before that run.
 ## SAM, I2CP, streaming and datagram continuation (static, 2026-10-26)
 
 Four read-only audits of the SAM bridge, I2CP client, streaming state machine
-and Datagram1/2/3 closed the defects in `docs/INTEROPERABILITY.md`: the SAM
+and Datagram1/2/3 closed the defects in `.agents/audits/interoperability/INTEROPERABILITY.md`: the SAM
 receive-port conflation that made `RAW RECEIVED`/`DATAGRAM RECEIVED` silent,
 private-key/credential logging, the missing control-plane bounds and HELLO
 deadline, ACCEPT-during-FORWARD hangs, the 2.14.0 per-style subsession
@@ -1233,7 +1233,7 @@ No dynamic equivalence is claimed before that run.
 
 A four-way audit of the ratchet, Elligator2/X25519, ML-KEM/provider
 negotiation and signatures/LeaseSet2 against Java 2.14.0 closed the defects in
-`docs/INTEROPERABILITY.md`: NSR split promotion by the first inbound tag,
+`.agents/audits/interoperability/INTEROPERABILITY.md`: NSR split promotion by the first inbound tag,
 tag-exhaustion restart, strict NSR payloads, the 320-tag window, X25519
 key-generation failure propagation and ownership, Ed25519 secret cleansing and
 canonical-`S` verification, b33 two-byte rejection, RSA RouterInfo rejection,
@@ -1261,7 +1261,7 @@ is claimed before that run.
 
 A four-way audit against the NTCP2/SSU2 specifications and Java 2.14.0 closed
 the transport security and conformance defects recorded in
-`docs/INTEROPERABILITY.md`: the ntcp2-hybrid SessionCreated padding table, the
+`.agents/audits/interoperability/INTEROPERABILITY.md`: the ntcp2-hybrid SessionCreated padding table, the
 data-phase AEAD oracle drain and intra-frame deadline, clock-skew sequencing,
 netID bans/reason 17, the RouterInfo flood flag, a HolePunch block whitelist,
 PeerTest address provenance and msg-4 target validation, PeerTest/inbound
@@ -1413,8 +1413,8 @@ no global completion or validation claim is made.
 Historical reference for that pass: `i2p-2.13.0` at
 `9134f808337b401e8e53c73734c81fab04280c9d`. Current target is 2.14.0;
 NET-026 tracks the pending review. The full functional/administrative matrix is
-[`docs/FEATURE-PARITY.md`](../audits/FEATURE-PARITY.md); wire evidence remains in
-[`docs/INTEROPERABILITY.md`](../audits/INTEROPERABILITY.md).
+[`.agents/audits/feature-parity/FEATURE-PARITY.md`](../audits/feature-parity/FEATURE-PARITY.md); wire evidence remains in
+[`.agents/audits/interoperability/INTEROPERABILITY.md`](../audits/interoperability/INTEROPERABILITY.md).
 
 Status: implemented by static analysis for the scoped increment; pending CI
 compilation; pending CI tests. No local build/test, Java peer, Android device,
@@ -1586,7 +1586,7 @@ no local toolchain invocation is evidence for this increment.
 
 ## Full Java 2.14.0 equivalence program (2026-10-25, static)
 
-The ordered workstreams are recorded in `docs/FEATURE-PARITY.md` §12:
+The ordered workstreams are recorded in `.agents/audits/feature-parity/FEATURE-PARITY.md` §12:
 Streaming admission and `limitAction`; SAM 3.3 subsessions; local proxy
 authentication; server-tunnel filters; operator blocklist; NetDb admission and
 stale refresh; per-tunnel administration; I2PSnark promotion/queue/bandwidth;
@@ -2939,14 +2939,14 @@ tests; optional plan-gated features pending.
 
 ## December 21 parity follow-up
 
-[Approved register](../audits/FEATURE-PARITY.md#december-21-follow-up-approval)
+[Approved register](../audits/feature-parity/FEATURE-PARITY.md#december-21-follow-up-approval)
 covers PROP-003, PROP-005, PROP-006, PROP-007, PROP-008, PROP-009, PROP-010, PROP-012, PROP-108, PROP-109, PROP-302, PROP-304, PROP-401, PROP-402, PROP-403, PROP-404, PROP-405, PROP-406, PROP-407, PROP-408, PROP-409, PROP-410, PROP-411, PROP-412, PROP-413, PROP-414, PROP-415, PROP-416, PROP-417, PROP-418, PROP-419, PROP-420, PROP-421, PROP-501, PROP-502, PROP-503, PROP-504, PROP-505, PROP-506, PROP-507, PROP-508, PROP-509, PROP-510, PROP-602, PROP-603, PROP-604, PROP-605, PROP-606, PROP-607, PROP-701,
 PROP-801..819, PROP-901..926, PROP-1001..1021 and PROP-1101..1104.
 Start with publication, deferred delivery and storage integrity. Review IPC changes before parallel UI integration.
 
 ### Integration sequence after the December follow-up
 
-Use [the per-proposal ledger](PROGRESS.md) and
+Use [the per-proposal ledger](../tracking/PROGRESS.md) and
 [the manual dispatch record](../audits/ci/parity-december.md) together.
 Validate signed publication, deferred delivery and storage ownership
 before enabling additional service profiles. Keep Linux TCP, UDP,
@@ -2986,7 +2986,7 @@ platform sandbox work. These are post-4.0.0 changes on main.
 
 ## Regression follow-up for 138364f51
 
-Use [the regression index](../audits/BUILD-REGRESSIONS.md) to compare targets
+Use [the regression index](../audits/build-regressions/BUILD-REGRESSIONS.md) to compare targets
 beyond the NTCP2 failure. Retain the full sanitizer, strict compiler,
 OpenBSD and Windows gates. Verify Android source package migration on
 both ABIs, including Binder and SAF, and test upgrades with retained
@@ -3285,7 +3285,7 @@ web-seed torrent creation controls; SusiMail, I2PSnark durable magnets/BEP
 12/endgame/layered bandwidth, NET-172/SEC-025, global privilege
 separation and Android/device/enforcing/package runtime evidence. The
 supervisor approval model and pending campaign are in
-`docs/ci/SUPERVISOR-APPROVAL.md` and `docs/ci/PENDING-VALIDATIONS.md`.
+`.agents/audits/ci/SUPERVISOR-APPROVAL.md` and `.agents/audits/ci/PENDING-VALIDATIONS.md`.
 
 Blind-cache integration update: the bounded memory-only cache is shared
 across NetDb, Destination and I2CP with lazy UTC rollover/prune, cached
@@ -3329,7 +3329,7 @@ auto-entry remain open.
   is 8; documentation, parity registers (`static-2026-12-25e`,
   `TEST-2060`..`TEST-2070`), AGENTS and owning skills are synchronized.
   No current-worktree dynamic validation exists; request the manual matrix
-  through `docs/ci/PENDING-VALIDATIONS.md`.
+  through `.agents/audits/ci/PENDING-VALIDATIONS.md`.
 
 ## December 26 static parity and hardening continuation (2026-12-26, static)
 

@@ -113,13 +113,13 @@ was created.
 - `docs/cpp23-migration.md`
 - `docs/build-system.md`
 - `docs/tui-ipc.md`
-- `docs/security-audit.md`
+- `.agents/audits/security/security-audit.md`
 - `docs/testing.md`
 - `docs/files-changed.md` (this file)
 - `docs/attribution-audit.md`
 - `docs/upstream-sync.md`
-- `docs/INTEROPERABILITY.md`
-- `docs/FEATURE-PARITY.md` — functional/administrative parity matrix for
+- `.agents/audits/interoperability/INTEROPERABILITY.md`
+- `.agents/audits/feature-parity/FEATURE-PARITY.md` — functional/administrative parity matrix for
   Java 2.13.0, TUI, Android, torrents and security boundaries
 - `docs/android-modernization.md`
 - `docs/REBRANDING.md`
@@ -309,7 +309,7 @@ The current header policy uses a short `See the LICENSE file at the top of the p
 
 ## Java 2.13.0 static-interop pass
 
-- `docs/INTEROPERABILITY.md` — second audit table, corrections and remaining gaps.
+- `.agents/audits/interoperability/INTEROPERABILITY.md` — second audit table, corrections and remaining gaps.
 - `tests/interop/README.md`, `tests/interop/check-reference.sh` — pinned reference and controlled harness.
 - `libi2pd/SSU2Session.cpp/.h`, `libi2pd/SSU2.cpp`, `libi2pd/RouterInfo.cpp` — SSU2 and RouterInfo transport corrections.
 - `libi2pd/LeaseSet.cpp/.h`, `libi2pd/NetDb.cpp` — LeaseSet store binding/validation and netDb replay/race fixes.
@@ -321,7 +321,7 @@ The current header policy uses a short `See the LICENSE file at the top of the p
 - `TODO.md`, `ROADMAP.md`, `PROGRESS.md` — synchronized with stable I2P-001..I2P-013 workstreams and static/dynamic validation distinctions.
 
 - `tests/interop/FIXTURES.md`, `tests/interop/check-vectors.pl`, `tests/interop/vectors/` — executable static fixture matrix and validator (24 static cases, 1 known checksum gap; no Java output captured).
-- `docs/INTEROPERABILITY.md` — I2P-001..I2P-013 evidence table with Java/C++ references and explicit static/dynamic status.
+- `.agents/audits/interoperability/INTEROPERABILITY.md` — I2P-001..I2P-013 evidence table with Java/C++ references and explicit static/dynamic status.
 
 - `libi2pd/TransitTunnel.cpp`, `libi2pd/SSU2Session.*`, `libi2pd/LeaseSet.cpp/.h`, `libi2pd_client/SAM.cpp` — security-review fixes for OBGW tunnel ID 0, SSU2 reorder/fragment counts, HolePunch DateTime, Meta LS freshness and invalid SAM SEND.
 
@@ -367,7 +367,7 @@ The current header policy uses a short `See the LICENSE file at the top of the p
 
 ## Java 2.13.0 recheck (2026-10-18)
 
-- `docs/INTEROPERABILITY.md` — latest-stable recheck, NTCP2/SSU2/data/client/
+- `.agents/audits/interoperability/INTEROPERABILITY.md` — latest-stable recheck, NTCP2/SSU2/data/client/
   crypto rows `NET-118..NET-133`, `LS-104..LS-108`, `DB-101..DB-103`,
   `TU-101`, `SAM-105..SAM-109`, `DG-104`, `STR-101..STR-103`,
   `I2CP-103/I2CP-104` and `CRY-201`/`RT-201`/`GAR-201`/`B33-201`/`ID-201`/
@@ -466,7 +466,7 @@ The current header policy uses a short `See the LICENSE file at the top of the p
   replayed candidates do not evict a valid cached entry.
 - `tests/test-netdb-store-lookup-hardening.cpp` — added LS1→LS2, LS2→LS1 and
   older-LS2 rejection vectors.
-- `docs/INTEROPERABILITY.md` — DB-110 updated to the cross-type rule.
+- `.agents/audits/interoperability/INTEROPERABILITY.md` — DB-110 updated to the cross-type rule.
 - Static-only status: pending manual CI compilation and tests.
 
 ## Build-system portability pass (static)
@@ -563,7 +563,7 @@ The current header policy uses a short `See the LICENSE file at the top of the p
 | `.github/workflows/fuzz.yml` | Manual bounded libFuzzer smoke workflow for all eight targets. |
 | `.github/workflows/build-windows.yml` | Full MSYS2/Clang64 build and CTest; focused MSVC TUI/API job retained. |
 | `.github/workflows/build-openbsd.yml` | Full OpenBSD CTest remains manual-only. |
-| `docs/ci.md`, `docs/testing.md`, `docs/security-audit.md`, `tests/interop/README.md`, `docs/interop-matrix.md` | Document the expanded matrix, labels, static/reference interop split and pending dynamic status. |
+| `docs/ci.md`, `docs/testing.md`, `.agents/audits/security/security-audit.md`, `tests/interop/README.md`, `docs/interop-matrix.md` | Document the expanded matrix, labels, static/reference interop split and pending dynamic status. |
 
 ## Memory-safety and concurrency corrections (static)
 
@@ -579,7 +579,7 @@ The current header policy uses a short `See the LICENSE file at the top of the p
 | `privsep/Channel.cpp`, `LogWorker.cpp`, `daemon/Daemon.h` | UID/GID SCM credential check, aligned ancillary buffers, fdopen ownership and daemon PID initialization. |
 | `android/app/src/main/cpp/i2pd_android.cpp` | JNI exception boundaries for start/stop/reload/status/data-dir entry points. |
 | `tests/test-ssu2-control-plane.cpp`, `test-routerinfo-update-transaction.cpp`, `test-torrents-security.cpp` | Static regressions for PeerTest block policy, owned RouterInfo snapshots and partial torrent blocks. |
-| `docs/security/memory-safety-2026.md`, `docs/security/README.md`, `docs/security-audit.md`, `TODO.md`, `ROADMAP.md`, `PROGRESS.md` | Findings, corrections, residual risks and pending validation tracking. |
+| `docs/security/memory-safety-2026.md`, `docs/security/README.md`, `.agents/audits/security/security-audit.md`, `TODO.md`, `ROADMAP.md`, `PROGRESS.md` | Findings, corrections, residual risks and pending validation tracking. |
 
 ## RouterContext, torrent containment and TUI config pass (static)
 
@@ -671,7 +671,7 @@ validation was performed.
 | `libi2pd/Garlic.cpp` | Randomize ElGamal/AES block padding instead of encrypting uninitialized heap bytes. |
 | `libi2pd/ECIESX25519AEADRatchetSession.*` | Add a bounded, time-limited router incoming-N duplicate-ephemeral cache after AEAD/payload validation. |
 | `tests/test-leaseset2-java213-regression.cpp`, `tests/test-su3-bounds.cpp`, `tests/test-datagram-options.cpp` | Regression assertions for Meta earliest date, inner encrypted flag, strict SU3 headers and empty gzip payloads. |
-| `docs/INTEROPERABILITY.md`, `tests/interop/FIXTURES.md`, `tests/interop/templates/tunnel-build-time-windows.json`, `tests/interop/vectors/valid/sam-hello-33-only.*` | Third-pass matrix, stale-claim corrections, known-gap marking and SAM 3.3 HELLO fixture. |
+| `.agents/audits/interoperability/INTEROPERABILITY.md`, `tests/interop/FIXTURES.md`, `tests/interop/templates/tunnel-build-time-windows.json`, `tests/interop/vectors/valid/sam-hello-33-only.*` | Third-pass matrix, stale-claim corrections, known-gap marking and SAM 3.3 HELLO fixture. |
 
 ## Crypto/ratchet/PQ static audit (2026-10-19)
 
@@ -682,7 +682,7 @@ validation was performed.
 | `libi2pd/Signature.cpp/.h`, `libi2pd/Identity.cpp` | SigType 8 uses Java-compatible plain Ed25519 over supplied bytes; RedDSA private scalar is cleansed. |
 | `libi2pd/PostQuantum.*`, `libi2pd/RouterInfo.cpp`, `libi2pd/Destination.cpp` | Gated SSU2 `pq` publication/selection and hybrid key advertisement on actual ML-KEM support, including LibreSSL’s missing ML-KEM-512. |
 | `tests/test-eciesx25519-ratchet-session.cpp`, `tests/test-eciesx25519-ratchet-tagsets.cpp`, `tests/test-crypto-x25519-noise-elligator-mlkem-audit.cpp` | NS/NSR/ES payload validation, tag boundary and Elligator2 boundary-1/high-bit regressions. |
-| `docs/INTEROPERABILITY.md`, `TODO.md`, `PROGRESS.md` | CRY-206..CRY-213 matrix/status and residual PQ/browser-vector notes. |
+| `.agents/audits/interoperability/INTEROPERABILITY.md`, `TODO.md`, `PROGRESS.md` | CRY-206..CRY-213 matrix/status and residual PQ/browser-vector notes. |
 
 ## Client-protocol static pass (2026-10-19)
 
@@ -694,7 +694,7 @@ validation was performed.
 | `libi2pd/Datagram.cpp` | Null session guard, no inbound version mutation, fresh-LeaseSet preference, hash-only Datagram3 delivery and 4-byte data length capacity fix. |
 | `libi2pd/Streaming.cpp/.h` | Incoming stream requests a missing LeaseSet asynchronously; inbound SYN MTU applied; offline delegation always authenticated; unsigned CLOSE/RESET without LeaseSet rejected; `ResumeSend` helper. |
 | `tests/test-sam-stream-lifecycle.cpp` | Large-frame buffer assertions and non-expiring queued acceptors. |
-| `docs/INTEROPERABILITY.md`, `TODO.md`, `PROGRESS.md` | Client-protocol status/limitations and NET-025 tracking. |
+| `.agents/audits/interoperability/INTEROPERABILITY.md`, `TODO.md`, `PROGRESS.md` | Client-protocol status/limitations and NET-025 tracking. |
 
 ## Supervisor-process split (2026-10-19)
 
@@ -1042,7 +1042,7 @@ Android/Gradle/device, live TLS/PQ, workflow, commit or push was performed.
 | `libi2pd_client/Torrents.cpp`, `TorrentsDHT.cpp` | Piece-count checks on peer have/choke/terminate paths; empty DHT replies no longer construct a null-data `string_view`. |
 | `daemon/TuiServerCommon.*`, `daemon/Daemon.cpp`, `libi2pd/TuiProtocol.h`, `tui` tests | Cap torrent-detail comments, carry explicit admin message lengths and reject control bytes in rest-of-line arguments. |
 | Android `i2pd_android.cpp`, `DaemonAndroid.cpp`, `TorrentsFragment.java` | Pending-exception-safe SAF/JNI ordering, idempotent native start guard and guarded recheck action. |
-| `tests/test-http-res.cpp`, `tests/test-tui-protocol.cpp`, `TODO.md`, `ROADMAP.md`, `PROGRESS.md`, `AGENTS.md`, `docs/security-audit.md` | Prepared malformed-input cases, recorded fixed/residual findings and pending manual ASan/TSan/fuzz/device validation. |
+| `tests/test-http-res.cpp`, `tests/test-tui-protocol.cpp`, `TODO.md`, `ROADMAP.md`, `PROGRESS.md`, `AGENTS.md`, `.agents/audits/security/security-audit.md` | Prepared malformed-input cases, recorded fixed/residual findings and pending manual ASan/TSan/fuzz/device validation. |
 
 No compiler, sanitizer, fuzzer, device or workflow run was performed.
 
@@ -1054,7 +1054,7 @@ No compiler, sanitizer, fuzzer, device or workflow run was performed.
 | `libi2pd/Transports.*`, `libi2pd/I2PControl.*`, `daemon/Daemon.*`, `daemon/UnixDaemon.cpp` | Atomic lifecycle/shutdown flags, idempotent transport start, ordered timer/server teardown, I2PControl `io_context` restart. |
 | `libi2pd/RouterContext.*`, `libi2pd/TransitTunnel.cpp`, `libi2pd/Family.*` | Caller-owned tunnel-build Noise state, shared-mutex family key map. |
 | `libi2pd/SSU2.cpp`, `SSU2Session.*`, `libi2pd/NTCP2.*` | SSU2 terminal latch/late-handshake rejection and pending-session cleanup; NTCP2 terminated/ready admission checks. |
-| `TODO.md`, `ROADMAP.md`, `PROGRESS.md`, `AGENTS.md`, `docs/security-audit.md`, `docs/testing.md` | Recorded `CONC-001..CONC-005`, prepared TSan/stress follow-ups and residual ownership hotspots. |
+| `TODO.md`, `ROADMAP.md`, `PROGRESS.md`, `AGENTS.md`, `.agents/audits/security/security-audit.md`, `docs/testing.md` | Recorded `CONC-001..CONC-005`, prepared TSan/stress follow-ups and residual ownership hotspots. |
 
 No compiler, TSan/ASan, fuzzer, device or live-peer run was performed.
 
@@ -1080,7 +1080,7 @@ No configure, build, package, workflow dispatch, commit or push was performed.
 | `libi2pd_client/Torrents.*`, `TorrentsTunnel.cpp` | Bounded unknown top-level metainfo retention and re-emission; comment/created-by validation and editing; no lossy rewrite. |
 | `libi2pd_client/TorrentsControl.h`, `libi2pd/TuiProtocol.h`, `daemon/TuiServerCommon.cpp`, `tui/main.cpp` | Metainfo command kinds/parser, TUI detail `e`/`E`, comment/created-by display. |
 | Android `TorrentsFragment`, `TorrentControl`, strings/tests | Metadata dialog, remove-with-data action, metainfo display and command builders. |
-| `tests/*`, `docs/FEATURE-PARITY.md`, `TODO.md`, `PROGRESS.md`, `AGENTS.md`, `docs/tui-ipc.md`, `docs/testing.md`, torrent docs | Tombstone/metainfo regressions and matrix/backlog updates. |
+| `tests/*`, `.agents/audits/feature-parity/FEATURE-PARITY.md`, `TODO.md`, `PROGRESS.md`, `AGENTS.md`, `docs/tui-ipc.md`, `docs/testing.md`, torrent docs | Tombstone/metainfo regressions and matrix/backlog updates. |
 
 No compiler, CTest, sanitizer, fuzzer, Gradle/device, Java peer or workflow run
 was performed; no commit or push.
@@ -1105,7 +1105,7 @@ performed; no commit or push.
 | `libi2pd/SSU2Session.*`, `SSU2.*`, `SSU2OutOfSession.cpp` | Monotonic receive window, wrong-type drop, owner-checked removal, Noise reset, resend throttle, PeerTest source/target/timestamp checks, HolePunch admission and Established-callback handoff. |
 | `libi2pd/NTCP2.*` | Java 2.14.0 msg3p2 459..4048 bounds and banned-termination profile signal. |
 | `tests/test-ntcp2-*`, `tests/test-ssu2-*` | Updated/static assertions and prepared malformed/reordered/loss regressions. |
-| `docs/INTEROPERABILITY.md`, `TODO.md`, `PROGRESS.md`, `AGENTS.md` | Continuation matrix rows, NET-162/163 and tracking updates. |
+| `.agents/audits/interoperability/INTEROPERABILITY.md`, `TODO.md`, `PROGRESS.md`, `AGENTS.md` | Continuation matrix rows, NET-162/163 and tracking updates. |
 
 No compiler, CTest, sanitizer, fuzzer, live relay/PeerTest/MTU/IPv6 or workflow
 run was performed; no commit or push.
@@ -1135,7 +1135,7 @@ performed; no commit or push.
 | `libi2pd/Destination.*` | Bind client DSRM to queried peers, deduplicate and cap followed hashes. |
 | `libi2pd/LeaseSet.*` | Reject RSA blinded LS2, virtual LS2 PopulateLeases, Meta latest-entry expiry, canonical LS1 trim. |
 | `tests/test-tunnel-dsm-policy.cpp`, `tests/test-leaseset2-java213-regression.cpp` | Updated/prepared policy and serialization regressions. |
-| `docs/INTEROPERABILITY.md`, `TODO.md`, `PROGRESS.md`, `AGENTS.md` | DB-115..DB-123, LS-122..LS-125 and NET-165 tracking. |
+| `.agents/audits/interoperability/INTEROPERABILITY.md`, `TODO.md`, `PROGRESS.md`, `AGENTS.md` | DB-115..DB-123, LS-122..LS-125 and NET-165 tracking. |
 
 No compiler, CTest, sanitizer, fuzzer, live floodfill/Java peer or workflow run
 was performed; no commit or push.
@@ -1150,7 +1150,7 @@ was performed; no commit or push.
 | `libi2pd/Garlic.*`, `CryptoKey.*`, `Identity.h`, `LeaseSet.*`, `RouterInfo.*` | Fallible encryption, clove freshness and local length checks, router-session null check. |
 | `libi2pd_client/MatchedDestination.*` | Selector unregistration and lease-set mutex. |
 | `tests/test-tunnel-dsm-policy.cpp`, `tests/test-eciesx25519-ratchet-session.cpp` | Updated API/policy regressions. |
-| `docs/INTEROPERABILITY.md`, `TODO.md`, `PROGRESS.md`, `AGENTS.md` | TU/I2NP/GAR/CONC tracking. |
+| `.agents/audits/interoperability/INTEROPERABILITY.md`, `TODO.md`, `PROGRESS.md`, `AGENTS.md` | TU/I2NP/GAR/CONC tracking. |
 
 No compiler, CTest, sanitizer, fuzzer, live tunnel/Java peer or workflow run
 was performed; no commit or push.
@@ -1174,7 +1174,7 @@ run was performed; no commit or push.
 |---|---|
 | `libi2pd_client/AddressBook.*`, `HTTPProxy.*`, `SOCKS.cpp` | Case-insensitive `.i2p`/`.i2p.alt`, `www.` fallback, blocked clearnet targets, SOCKS IP literals/port rules, subscription bounds and tombstone enforcement. |
 | `libi2pd/Reseed.*`, `Config.cpp` | TLS verification, SU3/ZIP/HTTP caps, entry limits and network bundle freshness; removed expired-cert default host. |
-| `docs/FEATURE-PARITY.md`, `TODO.md` | `PARITY-015`, HTTP/SOCKS/RS/AB tracking and matrix rows. |
+| `.agents/audits/feature-parity/FEATURE-PARITY.md`, `TODO.md` | `PARITY-015`, HTTP/SOCKS/RS/AB tracking and matrix rows. |
 
 No compiler, CTest, sanitizer, fuzzer, Java peer, live proxy/reseed or device
 run was performed; no commit or push.
@@ -1292,7 +1292,7 @@ daemon/socket or workflow run was performed; no commit or push.
 | `daemon/TuiServerCommon.cpp`, `tui/main.cpp` | Torrent summary fields and detail rendering for selected size/privacy/tracker tier; private tracker edits fail closed. |
 | `Android TorrentsFragment.java`, `strings.xml` | List/detail privacy marker and selected-size completion; private tracker edit policy message. |
 | `tests/test-torrents-verify-parity.cpp`, `test-torrents-priorities.cpp`, `test-torrents-engine-interop.cpp`, `test-torrents-creator.cpp`, `test-torrents-security.cpp`, `test-torrents-concurrency.cpp` | Prepared regressions for invalid resume bitfields, mixed final/`.part`, selected completion/full-left, primary-plus-list normalization, public tracker inheritance, private-no-tracker rejection and valid spare-bit test fixtures. |
-| `docs/torrent/snark-compatibility.md`, `docs/torrent/ipc.md`, `docs/torrent/testing.md`, `docs/torrent/security.md`, `docs/FEATURE-PARITY.md`, `TODO.md`, `PROGRESS.md` | Coverage, fields, validation status and remaining boundaries. |
+| `docs/torrent/snark-compatibility.md`, `docs/torrent/ipc.md`, `docs/torrent/testing.md`, `docs/torrent/security.md`, `.agents/audits/feature-parity/FEATURE-PARITY.md`, `TODO.md`, `PROGRESS.md` | Coverage, fields, validation status and remaining boundaries. |
 
 No compiler, CTest, sanitizer, fuzzer, Java peer, live tracker/peer, Android
 device or workflow run was performed; no commit or push.

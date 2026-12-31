@@ -3,7 +3,7 @@
 # Reviewing a validation campaign
 
 Only a supervisor may authorize a run. Before dispatch, record the full
-published commit, workflow revision, inputs, [Java revision](../parity/reference.md),
+published commit, workflow revision, inputs, [Java revision](../feature-parity/reference.md),
 platforms, dependencies, expected evidence and time limits. Treat every
 rerun as a separate decision. Keep signing and publication outside this plan.
 

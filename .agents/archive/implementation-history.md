@@ -237,7 +237,7 @@ verifying remote refs. Do not describe 2.13.0 as the current comparison target.
 
 The reference for that earlier pass was `i2p-2.13.0`, commit
 `9134f808337b401e8e53c73734c81fab04280c9d`. Seven
-read-only recognition passes produced `docs/FEATURE-PARITY.md`. The in-scope
+read-only recognition passes produced `.agents/audits/feature-parity/FEATURE-PARITY.md`. The in-scope
 static increment adds SSU2 migration retries, runtime ML-KEM probing, RSA/SU3
 verification and a fail-closed reseed default, SAM bounded pipelining/control
 grammar, I2CP identity-hash routing keys, case-preserving address-book
@@ -427,11 +427,11 @@ block/unblock dialogs. I2PSnark now preserves bounded unknown top-level metainfo
 (creation date, url-list, encoding and extension keys) across tracker and
 metadata rewrites; comment/created-by editing is exposed on paused torrents via
 TUI and Android, and Android supports remove-with-data. Further Java 2.14.0
-candidates are tracked in `docs/FEATURE-PARITY.md` §10 and `PARITY-014`.
+candidates are tracked in `.agents/audits/feature-parity/FEATURE-PARITY.md` §10 and `PARITY-014`.
 Reseed `netid`/multi-source acceptance, Streaming admission counters, SAM 3.3
 `LISTEN_PROTOCOL`, local HTTP Basic/Digest/SOCKS5 authentication and
 server-tunnel filters were implemented in later static increments; see the
-2026-10-26 continuation below and `docs/FEATURE-PARITY.md`. NetDb
+2026-10-26 continuation below and `.agents/audits/feature-parity/FEATURE-PARITY.md`. NetDb
 admission/refresh, peer/tunnel inventory, layered torrent bandwidth and live
 differential validation remain open. No compiler, CTest, sanitizer,
 fuzzer, Android/Gradle/device, Java peer or workflow validation exists.
@@ -2801,7 +2801,7 @@ negative test pass only because an earlier case retired the signer.
 
 ## Native parity integration
 
-The approved register in docs/FEATURE-PARITY.md supersedes historical
+The approved register in .agents/audits/feature-parity/FEATURE-PARITY.md supersedes historical
 backlog descriptions. Check the per-ID implementation and outstanding
 columns in PROGRESS.md before claiming parity. A loaded trust summary
 is a point-in-time observation. Never reuse its validity flags for
@@ -2893,7 +2893,7 @@ after splitting adjacent configuration and platform guard changes.
 
 The read-only Java 2.14.1 audit approved PROP-1201..PROP-1220; their
 implemented-static inventory, prepared tests and deferred candidates are
-in `docs/FEATURE-PARITY.md` and `PROGRESS.md`. Address-book signed
+in `.agents/audits/feature-parity/FEATURE-PARITY.md` and `PROGRESS.md`. Address-book signed
 Proposal 112 entries now verify canonical preimages and stage actions in
 the explicit local review queue; origin matching alone is never
 authenticity. The product version centralizes in `libi2pd/version.h`; at
@@ -2944,7 +2944,7 @@ work from a rollback of completed effects.
 
 ## Cross-platform regression evidence
 
-Keep [the build regression index](../audits/BUILD-REGRESSIONS.md) connected
+Keep [the build regression index](../audits/build-regressions/BUILD-REGRESSIONS.md) connected
 to the detailed CI histories. Distinguish the first failed target from
 independent targets built later by Ninja. A retained executable and its
 checksum establish build provenance only. Check run and job results
@@ -3333,7 +3333,7 @@ ownership of `/var` state directories on Fedora/static RPM, and no
   pkgconfig/systemd, SELinux portcon, missing KVM) and `51415564251`
   (service-contract SELinux checker CMake regex and Agent Skills
   perl-portcritic inventory) are recorded in `docs/ci.md` and
-  `docs/BUILD-REGRESSIONS.md`. They do not validate the current tree; do not
+  `.agents/audits/build-regressions/BUILD-REGRESSIONS.md`. They do not validate the current tree; do not
   invent outcomes for in-progress or unavailable runs and never publish
   packages, bottles, images or repository metadata from a workflow.
 - The Docker runtime creates a dedicated `i2pd` group/account, a private
@@ -4139,7 +4139,7 @@ for this continuation; all behavior remains source-reviewed only.
   auth/outproxy/hash compatibility, `proxy.i2p` local pages, SOCKS per-port
   outproxies, IRC DCC opt-in, `delayOpen` and arbitrary config writers.
 - Tracking/matrices/skills updated (`TODO.md`, `ROADMAP.md`, `PROGRESS.md`,
-  `CHANGELOG.md`, `docs/FEATURE-PARITY.md`, `docs/INTEROPERABILITY.md`,
+  `CHANGELOG.md`, `.agents/audits/feature-parity/FEATURE-PARITY.md`, `.agents/audits/interoperability/INTEROPERABILITY.md`,
   `docs/testing.md`, `docs/ci.md`, pending/validation registers,
   `tests/interop/{README,FIXTURES}.md`, `openi2pd-ci` and
   `openi2pd-i2p-interop`). No dynamic validation is claimed; historical 4.1.0

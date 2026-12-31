@@ -10,9 +10,59 @@ Documents project documentation.
 
 # I2P Java functional parity matrix
 
+## Recent static corrections
+
+The development tree also carries static corrections pending CI in
+[BUILD-REGRESSIONS](../build-regressions/BUILD-REGRESSIONS.md): destination listeners registered
+before start now activate the LeaseSet service, direct-garlic cloves retain
+sender-bound netDb authority, non-floodfill go-away RouterInfo replies are
+restored, SSU2 and tunnel-test provider failures fail closed per packet or
+job, TUI administrative receipts accept only their own fields, Android
+autostart stays usable during configuration loading, PGP/MIME enforces one
+32-part tree budget, Windows private reads pin the data directory and all
+ancestors, policy-only Windows worker roles refuse before process creation,
+TUI receipts validate accepted/error/unknown/foreign fields, tracker initial
+jitter scales in 50-torrent batches, RPC table headers stay aligned and JSON
+paths use UTF-8, and experimental Unix port archives retain hidden files
+except `.git`. Nested garlic cloves are rejected as a documented hardening
+divergence from Java 2.14.1. A subsequent static pass adds real-state RPC
+fields and strict `torrent-set` errors, bounded asynchronous SAM/BOB local
+hostname resolution, mail contacts/multi-term search/staging recovery,
+OTRv3 SMP and IRCv3 tags, Android autostart recovery and localized store
+metadata, NixOS exit-75 restart/hardening and the Snark fresh-receiver
+harness. The compile/warning, POSIX private-directory and Android setup
+passes add REG-0453 through REG-0455; the cumulative feature/security pass
+adds REG-0456 through REG-0461; the platform isolation, core
+security/privacy and packaging/service review adds REG-0462 through
+REG-0464; and the independent static audit follow-up adds REG-0465 through
+REG-0480 (torrent RPC/comments/DHT/limits/verification/SAF, interop
+harness/registers, TUI/i18n, proxy/SAM/SSU2/LeaseSet/NTCP2/OTR, durability
+helper, Android UI/SAF/status, OpenBSD minimal channel policy and
+packaging/Windows/upstream alignment); the mail/IRC modernization pass adds
+REG-0481 through REG-0484 (SMTP PLAIN/251/252, empty and RFC 2231 MIME,
+safe HTML links, PGP leaf exclusion, RAII mail cleansing, IRCv3 extensions,
+queued transitions, OTR poll robustness, TUI/Android/UI fixes and
+CMake/packaging/interop synchronization); the netDb/LeaseSet/I2CP parity
+closure adds REG-0485 (validation-before-claim pending receipts, zero
+identity refusal, hidden own-hash isolation, LS1 key binding, Java version
+comparator and ASCII-only LS2 properties). Together with the Windows
+optional-app case and the IMAP/OpenPGP/documentation work, these map to
+pending VALIDATION-4504 through VALIDATION-4509 and VALIDATION-4510 through
+VALIDATION-4512 (all `AWAITING_SUPERVISOR_APPROVAL`) in
+[PENDING-VALIDATIONS](../ci/PENDING-VALIDATIONS.md), alongside the wider
+register and explicit mixed-role/migration scenarios in
+[parity validation](validation.md). None of these source corrections
+has runtime evidence yet; historical 4.2.0 runs, the older proxy probe
+detail `socks-negative reply=2`, and the checked-in 2.13.0 parser corpus do not validate
+the current tree or the 2.14.1 target.
+
+See [how features are compared](README.md) and
+[communication between implementations](../interoperability/INTEROPERABILITY.md).
+
+
 ## REL-420 scope
 
-The [4.2.0 notes](../../docs/releases/4.2.0.md) describe native features under
+The [4.2.0 notes](../../../docs/releases/4.2.0.md) describe native features under
 review. Keep Java service parity and live protocol evidence separate.
 The mixed proxy job cannot validate Java torrent transfers or all
 I2PTunnel options.
@@ -23,7 +73,7 @@ DB-DEC26 aligns flagged DatabaseLookup tunnel validation with Java
 2.14.1 and preserves intentional direct DatabaseStore replies.
 LS-DEC26 protects credentials during asynchronous lookup. Both remain
 Pending CI compilation and Pending CI tests. See the
-[netDb comparison](../../docs/interoperability/netdb.md).
+[netDb comparison](../../../docs/interoperability/netdb.md).
 
 ## 4.1.0 stabilization
 
@@ -35,9 +85,9 @@ Retain all open parity rows, gaps and acceptance criteria from the 4.0.0
 baseline; static hardening does not close a feature gap or establish live
 Java interoperability. The pinned comparison target remains Java 2.14.1 at
 `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`, with historical 2.13.0/2.14.0
-provenance retained. The [4.1.0 readiness register](../../docs/release/4.1.0-readiness.md)
+provenance retained. The [4.1.0 readiness register](../../../docs/release/4.1.0-readiness.md)
 records the published validation and retained limits; the historical
-[4.0.0 readiness register](../../docs/release/4.0.0-readiness.md) remains the record
+[4.0.0 readiness register](../../../docs/release/4.0.0-readiness.md) remains the record
 for the previous release.
 
 ## 4.0.0 stabilization
@@ -47,7 +97,7 @@ on December 21, 2026; parity rows remain separate from product release
 status. Recheck tunnel failure paths, router publication and lookup
 retries, SAM delivery, I2PSnark verification and storage completion,
 Android SAF cancellation and TUI input rejection. The
-[readiness register](../../docs/release/4.0.0-readiness.md) records the validated
+[readiness register](../../../docs/release/4.0.0-readiness.md) records the validated
 candidate and retained evidence gaps before expanding support claims.
 
 ## Approved Java 2.14.1 proposals
@@ -59,7 +109,7 @@ of its control interface. The status tracks the approved work separately.
 The dependency column lists integration order by numeric ID. PROP-013
 absorbs the duplicate bootstrap finding, so there is no PROP-112.
 PROP-503 through PROP-510 are native isolation goals.
-See [interoperability evidence](INTEROPERABILITY.md) for reference scope.
+See [interoperability evidence](../interoperability/INTEROPERABILITY.md) for reference scope.
 All 92 items have changes recorded by ID in PROGRESS.md. Seven are
 implemented in the stated static scope. PROP-302 has provider exchange
 evidence but lacks end-to-end sessions. The other 84 retain open work
@@ -167,11 +217,11 @@ locally, including exact Reject parsing and atomic selection epochs. This
 advances request management but does not complete endgame or establish Java
 peer interoperability. Deferred POSIX child ownership and shared SAF transfer
 coverage also advance their respective subsystems; the core is still not
-fully privilege-separated. See [the current Snark increment](interoperability/snark-compatibility.md#outgoing-request-cancellation-continuation-2026-11-14).
+fully privilege-separated. See [the current Snark increment](../interoperability/snark-compatibility.md#outgoing-request-cancellation-continuation-2026-11-14).
 All new code is Implemented / static; Pending CI compilation / Pending CI tests.
 
 This document records the functional comparison between the official I2P Java
-router and openi2pd. It complements [`INTEROPERABILITY.md`](INTEROPERABILITY.md):
+router and openi2pd. It complements [`INTEROPERABILITY.md`](../interoperability/INTEROPERABILITY.md):
 that document records wire-level findings and vectors, while this one records
 the broader user-visible and administrative feature set.
 
@@ -188,7 +238,7 @@ Canary-backed boundary and malformed-geometry controls are prepared in the
 existing `test-i2cp-blinding-info` target. Implemented / static; Pending CI
 compilation / Pending CI tests. This is a safety correction, not evidence
 of new protocol parity or a full Java 2.14.1 audit. See the complete
-[selective upstream decisions](upstream-sync.md#openssl-continuation-through-988ef86e-2026-11-14).
+[selective upstream decisions](../upstream-sync.md#openssl-continuation-through-988ef86e-2026-11-14).
 
 
 ## Reference baseline
@@ -546,7 +596,7 @@ sanitizer, fuzzer, device, live peer/tracker or workflow run exists for them.
 
 A four-way audit of MetaLeaseSet/EncryptedLeaseSet/LeaseSet2, DatabaseLookup
 reply keys and DatabaseSearchReply, RouterInfo freshness/persistence and netDb
-concurrency closed the defects recorded in `docs/INTEROPERABILITY.md`:
+concurrency closed the defects recorded in `.agents/audits/interoperability/INTEROPERABILITY.md`:
 direct-garlic DatabaseLookup admission and the three-state DatabaseStore origin,
 transport-RI flood admission, bounded queues/new-RI admission, durable and
 filename-bound RouterInfo persistence with a shutdown flush, generation-based
@@ -573,7 +623,7 @@ live floodfill run exists for them.
 ## 15. Tunnel, I2NP and garlic continuation (2026-10-26, static)
 
 A four-way audit of tunnel construction, tunnel pools/timers, I2NP dispatch and
-garlic routing closed the defects recorded in `docs/INTEROPERABILITY.md`:
+garlic routing closed the defects recorded in `.agents/audits/interoperability/INTEROPERABILITY.md`:
 the build-record table bound (a real heap out-of-bounds write), fail-closed
 record encryption with exact reply counts, transit build-request replay and
 Java build expirations, one admission predicate for fresh selection and reuse,
@@ -646,7 +696,7 @@ or live tunnel run exists for them.
 ## 16. SAM, I2CP, streaming and datagram continuation (2026-10-26, static)
 
 A four-way audit of the SAM bridge, the I2CP client, the streaming state machine
-and Datagram1/2/3 closed the defects recorded in `docs/INTEROPERABILITY.md`:
+and Datagram1/2/3 closed the defects recorded in `.agents/audits/interoperability/INTEROPERABILITY.md`:
 the SAM receive-port conflation, secret logging and unbounded control plane,
 ACCEPT/FORWARD coexistence, 2.14.0 per-style subsession protocol, b33
 resolution, BlindingInfo consumption with Java HostReply codes, I2CP admission
@@ -726,7 +776,7 @@ client, Java peer or workflow run exists for them.
 A four-way audit of the HTTP/SOCKS proxies, client/server tunnels, reseeding,
 `.i2p`/b32/b33 naming with the address book, and the auxiliary services
 (BOB/I2PControl/NTP/UPnP) plus their administration surface closed the defects
-recorded in `docs/INTEROPERABILITY.md`: reflected content and outproxy
+recorded in `.agents/audits/interoperability/INTEROPERABILITY.md`: reflected content and outproxy
 credential disclosure in proxy pages, non-http scheme forwarding, unsanitized
 proxied responses, missing Digest and upstream deadlines, unbounded SOCKS
 RESOLVE, server-tunnel connection leaks on stop, the absent `filterDefinition`
@@ -800,7 +850,7 @@ for them.
 The audits below use the official `i2p-2.14.0` source pin
 `3c98503c5f14efe7bdd783528ba7f621f12d8081`, inspected read-only with
 `gh api`, plus the protocol specifications linked from
-[`protocols/README.md`](../../docs/protocols/README.md). Java sources were not copied,
+[`protocols/README.md`](../../../docs/protocols/README.md). Java sources were not copied,
 vendored, built or executed. The comparison establishes source-level behavior,
 not runtime interoperability. Each status remains pending manual CI and, where
 applicable, controlled differential tests.
@@ -810,7 +860,7 @@ applicable, controlled differential tests.
 | NetDb lookup admission | [`FloodfillDatabaseLookupMessageHandler.createJob()`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/router/java/src/net/i2p/router/networkdb/kademlia/FloodfillDatabaseLookupMessageHandler.java#L579-L598) drops EXPL/ANY before throttle charging on non-floodfills; direct EXPL/ANY from known floodfills is also refused. | `NetDb::HandleDatabaseLookupMsg()` (`libi2pd/NetDb.cpp`) has the corresponding ordering and local bounds. Compatible by static source comparison; Java peer differential pending. | Exercise both flag/origin combinations and prove a dropped request does not consume the budget. |
 | NetDb go-away and store admission | [`FloodfillDatabaseLookupMessageHandler`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/router/java/src/net/i2p/router/networkdb/kademlia/FloodfillDatabaseLookupMessageHandler.java) and [`KademliaNetworkDatabaseFacade`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/router/java/src/net/i2p/router/networkdb/kademlia/KademliaNetworkDatabaseFacade.java) send a go-away RI when a node stops being floodfill and use probabilistic `LIMIT_ROUTERS` admission. | Missing/partial: local `NetDb` uses deterministic bounded admission and does not send the matching go-away RI on store acknowledgement/lookup responses. Keep deterministic caps until a source-backed policy preserves existing updates, reseed and hard bounds. | Differentially test demotion replies, store count around the limit, existing-key replacement, and bounded memory under churn. `PARITY-020`/`DB-127`. |
 | Floodfill policy | [`FloodfillMonitorJob`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/router/java/src/net/i2p/router/networkdb/kademlia/FloodfillMonitorJob.java#L102-L170) and [`FloodfillNetworkDatabaseFacade`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/router/java/src/net/i2p/router/networkdb/kademlia/FloodfillNetworkDatabaseFacade.java) define `router.floodfillParticipant` as `true`, `false` or `auto`; hidden mode disables it and the default is automatic. | Missing: local `floodfill` is an explicit boolean defaulting to false. A direct alias would be misleading because Java's `auto` is a substantial runtime policy, not a boolean synonym. | Add a deterministic policy state-machine only as a separately scoped feature; test hidden override, explicit modes, restart/uptime, transport and network-health hysteresis. Do not silently map `auto` to false. |
-| NTCP2 resource/ownership policy | Java router transport's established-session admission, 12-byte options and establisher/service socket lifecycle (see `NET-172` and [`INTEROPERABILITY.md`](INTEROPERABILITY.md)). | Partial: C++ lacks the same established-session cap and option negotiation; the exact-IP pending map is bounded but has a coarse expiry sweep, and initiation/close I/O ownership crosses threads. These are implementation/availability differences, not proven wire failures. | Add tests for admission saturation, option negotiation and descriptor close/send races before changing socket ownership. Keep deadlines on every handshake read. |
+| NTCP2 resource/ownership policy | Java router transport's established-session admission, 12-byte options and establisher/service socket lifecycle (see `NET-172` and [`INTEROPERABILITY.md`](../interoperability/INTEROPERABILITY.md)). | Partial: C++ lacks the same established-session cap and option negotiation; the exact-IP pending map is bounded but has a coarse expiry sweep, and initiation/close I/O ownership crosses threads. These are implementation/availability differences, not proven wire failures. | Add tests for admission saturation, option negotiation and descriptor close/send races before changing socket ownership. Keep deadlines on every handshake read. |
 | Address-book feed actions | [Proposal 112](https://i2p.net/en/proposals/112-addressbook-subscription-feed-commands/) defines `sig`, `oldsig`, canonical signed command forms and actions including `adddest`, `addname`, `addsubdomain`, `changedest`, `update`, `remove` and `removeall`; pinned Java [`Daemon.java`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/apps/addressbook/java/src/net/i2p/addressbook/Daemon.java) verifies signatures before mutation. | Implemented / static: `AddressBook.cpp` validates trimmed/lower-case `name=dest` canonical preimages with sorted properties, verifies `sig`/`oldsig` and stages signed commands in the explicit local review queue while preserving source-origin and tombstone checks. Origin equality alone is still never treated as authenticity. | Signed invalid/old-destination/cross-feed regressions are prepared in `test-addressbook-actions`/`test-addressbook-persistence`; signed Proposal 112/Java corpus and manual CI execution remain pending. `AB-107`. |
 | Subscription administration | Pinned Java [`SubscriptionList.java`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/apps/addressbook/java/src/net/i2p/addressbook/SubscriptionList.java) and [`SubscriptionsBean.java`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/apps/susidns/src/java/src/i2p/susi/dns/SubscriptionsBean.java#L97-L159) persist subscription metadata and request a naming-service refresh after edits. | Functionally implemented through bounded TUI requests and Android AddressBook typed JNI/service-worker calls. It intentionally does not provide a generic text-file editor or Java web UI. | Test add/remove/duplicate/invalid URL, persistence failure and refresh semantics; Android policy tests exist, Gradle/device validation remains pending. `PARITY-018`. |
 | Manual reseed administration | Java [`ConfigReseedHandler`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/apps/routerconsole/java/src/net/i2p/router/web/helpers/ConfigReseedHandler.java#L25-L108) accepts a user URL or uploaded ZIP/SU3; [`Reseeder.java`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/router/java/src/net/i2p/router/networkdb/reseed/Reseeder.java#L180-L260) imports bundles. | Partial by design: native administration exposes configured-source, single-flight reseed. User-selected paths/URLs and the Java proxy/URL editor are absent; an unsigned ZIP can inject RouterInfos and arbitrary path/URL authority is not exposed. | Keep the bounded action. Any SAF import or URL-selection feature needs a separate trust/authority design and signed/unsigned fixture policy; do not add arbitrary strings to generic admin IPC. `RS-108`. |
@@ -850,7 +900,7 @@ ServiceAcceptor admission/reentrant-handler lifecycle task CONC-023.
 
 CONT-017 adds native unresolved magnet recovery records and duplicate hint
 merging while preserving administrative pause. The bounded startup and
-durability protocol is specified in [local state](../../docs/torrent/local-state.md).
+durability protocol is specified in [local state](../../../docs/torrent/local-state.md).
 SNARK-012 remains open for advanced peer policy, shaping, endgame and CI
 evidence. CONT-016 observes cancellation at SAF metadata read boundaries and
 serializes process-local grant retirement; this does not interrupt a provider
@@ -935,7 +985,7 @@ router-wide privilege separation remains incomplete.
 These 120 approved work items use the 2.14.1 source at
 a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7 and native baseline
 5d09feff0775743fe0a7159b20db91cd503b148f. For reused IDs the state
-describes the additional work only. See [progress](../tracking/PROGRESS.md)
+describes the additional work only. See [progress](../../tracking/PROGRESS.md)
 for subsequent changes. References include related earlier proposals.
 
 | ID | Scope | Priority | Initial | Related IDs | At approval |
@@ -1064,9 +1114,9 @@ for subsequent changes. References include related earlier proposals.
 ### Follow-up implementation evidence
 
 The table above freezes the state at approval. Each suffix in
-[progress](../tracking/PROGRESS.md#first-parity-batches) names a proposal from
+[progress](../../tracking/PROGRESS.md#first-parity-batches) names a proposal from
 this register. Later rows extend earlier work on the same ID. The
-[run ledger](ci/parity-december.md) records independent checkouts.
+[run ledger](../ci/parity-december.md) records independent checkouts.
 
 There are implementation changes for all 120 IDs. Full parity remains
 open. In particular, PROP-302 compares state and block codecs rather
@@ -1127,7 +1177,7 @@ implemented statically under `PROP-2004`; see the section below.
 
 The I2CP reply now preserves independent inbound and outbound burst
 credit even when one budget is still uninitialized. Normal startup
-currently configures equal credits. See the [source comparison](INTEROPERABILITY.md).
+currently configures equal credits. See the [source comparison](../interoperability/INTEROPERABILITY.md).
 Implemented / static, Pending CI compilation and Pending CI tests.
 This change does not establish full client protocol parity.
 
@@ -1645,7 +1695,7 @@ reviewed read-only as future/experimental context only (including future
 reseed anchors/default source), not as the target. Upstream
 `PurpleI2P/i2pd:openssl` range `af5ec421..711b026c` was reviewed with
 `528eb669` already implemented locally; remaining dispositions are in
-[docs/upstream-sync.md](upstream-sync.md). No source import, merge,
+[docs/upstream-sync.md](../upstream-sync.md). No source import, merge,
 cherry-pick or dynamic comparison is claimed. All changes below are
 Implemented / static, Pending CI compilation and Pending CI tests; no
 current-worktree compiler, CTest, sanitizer, Gradle/device, Java peer,
@@ -1806,7 +1856,7 @@ Completed static slices:
   2.14.1.
 - **Upstream review (`PROP-2067`).** Read-only `openssl`
   `af5ec421..711b026c` review recorded in
-  [docs/upstream-sync.md](upstream-sync.md); `528eb669` already
+  [docs/upstream-sync.md](../upstream-sync.md); `528eb669` already
   implemented locally, remaining commits merge-only/equivalent/
   inapplicable; no import claimed.
 - **Transport/tunnel alignment (`PROP-2068`).** TunnelPool constructor

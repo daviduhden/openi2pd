@@ -1717,7 +1717,7 @@ torrent_session_count, torrent_count and runtime_admin_reseed_status.
 The current Lint requires many. Update both Perl fixture generators
 and retain the unsupported-category control with few. The earlier
 SAM and reduced TUI diagnostics did not recur in the available logs.
-See [external notices](../BUILD-REGRESSIONS.md). Pending CI tests.
+See [external notices](../build-regressions/BUILD-REGRESSIONS.md). Pending CI tests.
 
 ## CW-4984 warnings on 4984bc2bf and static follow-up
 
@@ -1820,7 +1820,7 @@ Arch/Artix `51612639313`; Fedora `51612645099`; and Homebrew
     status is Pending P1/docs reconciliation, not a code-compiler
     warning.
   - Arch/Artix `51612639313` namcap reports empty
-    `usr/src/debug/.../cmake-build` and `usr/share/doc/i2pd/docs/parity/
+    `usr/src/debug/.../cmake-build` and `usr/share/doc/i2pd/.agents/audits/feature-parity/
     data` directories, `$srcdir` references, uninstalled `perl`/`sh`
     shell dependencies, optional-dependency warnings and the recorded
     `openi2pd-tui E: Dependency hicolor-icon-theme` diagnostic. The

@@ -9,7 +9,7 @@ openi2pd: Functional parity program.
 
 This directory is the persistent, machine-readable register for the
 openi2pd functional-parity program against the latest stable I2P Java
-release. It complements [FEATURE-PARITY.md](../FEATURE-PARITY.md) with
+release. It complements [FEATURE-PARITY.md](../feature-parity/FEATURE-PARITY.md) with
 per-feature identifiers, proposal dependencies, validation state and
 continuation notes.
 
@@ -20,13 +20,14 @@ Read [the handoff](../../tracking/CONTINUATION.md) for updated revisions.
 - Reference: I2P Java `i2p-2.14.1`, peeled commit
   `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`, published 2026-11-06.
 - Reference checkout was external and read-only.
-- Product version: openi2pd 4.1.0 remains the current published release.
-  This program does not create a release or tag.
+- Product version: openi2pd 4.2.0 is the latest published stable release;
+  4.3.0 is the development candidate pending validation and publication with
+  no tag or artifacts. This program does not create a release or tag.
 - Current parity worktree: `libi2pd/version.h` advertises I2P wire/API
   version `0.9.71` (matching Java 2.14.1 `PUBLISHED_VERSION`) on network
-  ID 2. The historical 4.1.0 release used `0.9.70`; all post-release
-  changes remain Implemented / static, Pending CI compilation and Pending
-  CI tests until a fresh manual matrix passes.
+  ID 2. The historical 4.1.0 release used `0.9.70`; all worktree changes
+  remain Implemented / static, Pending CI compilation and Pending CI tests
+  until a fresh manual matrix passes.
 - Upstream i2pd comparison: the reviewed `openssl` range is
   `af5ec421baad000ac53c080e4f651529c3c81f05..faa91061690f7f404bc018d1d5c02379f6a3b83f`;
   `e44dd08` (linear decaying peer transfer rates) was adopted statically
@@ -34,9 +35,8 @@ Read [the handoff](../../tracking/CONTINUATION.md) for updated revisions.
   per-commit dispositions in [upstream-sync.md](../upstream-sync.md).
 - Future/reference-only review: Java master `c594169` was inspected
   read-only as future/experimental context; stable acceptance remains
-  pinned to Java 2.14.1. All 2026-12-25 worktree changes and prepared
-  tests are Implemented / static, Pending CI compilation and Pending CI
-  tests.
+  pinned to Java 2.14.1. All current worktree changes and prepared tests
+  are Implemented / static, Pending CI compilation and Pending CI tests.
 - Interoperability harnesses: `interop-vector-peer` (CTest
   `interop-vectors`) runs production I2NP/I2CP/SAM parsers over the
   checked-in vectors without Java; `interop-identity` verifies Java- and
@@ -49,7 +49,7 @@ Read [the handoff](../../tracking/CONTINUATION.md) for updated revisions.
 
 | Document | Purpose |
 |---|---|
-| [reference.md](../../../docs/parity/reference.md) | Verified reference identity, sources and comparison rules |
+| [reference.md](../feature-parity/reference.md) | Verified reference identity, sources and comparison rules |
 | [inventory.md](inventory.md) | Feature inventory summary and TSV schema |
 | [proposals.md](proposals.md) | Proposal lifecycle, priority and approval rules |
 | [dependencies.md](dependencies.md) | Integration ordering and dependency graph |

@@ -11,4 +11,4 @@
 | Explicit trust | Unique installed anchor or canonical hash | Resolve after loading certificates, before any reseed or transport work. |
 | Destination restrictions | Effective options after primary inheritance | Publish a pool only after checking both peer lists. |
 
-See [implementation](implementation.md) and the [platform matrix](../interoperability/platforms.md).
+See [implementation](implementation.md) and the [platform matrix](../../../docs/interoperability/platforms.md).

@@ -87,7 +87,7 @@ policy and no-desktop-JVM rule.
 - Structured register after the 2026-12-25b static continuation:
   138 features, 253 unique proposals in 357 batch rows (combined batch
   status: PARTIAL 220, IMPLEMENTED 91, DISCOVERED 46). Data files:
-  `docs/parity/data/{features,proposals,tests,regressions}.tsv`.
+  `.agents/audits/feature-parity/data/{features,proposals,tests,regressions}.tsv`.
   All current-worktree implementation, feature and prepared-test rows
   remain Implemented / static, Pending CI compilation and Pending CI
   tests; prepared tests are not executed evidence.
@@ -178,7 +178,7 @@ protocol/storage/ratchet/streaming/torrent/address-book/TUI/Android
 targets; `tests/check-control-security.cmake` pins the new source
 contracts. Tracking/parity documentation and registers were synchronized
 to this state (`TODO.md`, `ROADMAP.md`, `PROGRESS.md`, `CHANGELOG.md`,
-`docs/FEATURE-PARITY.md`, `docs/INTEROPERABILITY.md`, `docs/parity/**`);
+`.agents/audits/feature-parity/FEATURE-PARITY.md`, `.agents/audits/interoperability/INTEROPERABILITY.md`, `.agents/audits/feature-parity/**`);
 this is documentation synchronization, not validation.
 
 The December 25b static continuation (`static-2026-12-25b`, 4 transition
@@ -283,7 +283,7 @@ and legacy I2CP type-21 support; add Sybil persisted Java report/
 blocklist compatibility and Android conflict view; complete optional
 web-seed creation controls; continue I2PSnark/transport/privilege
 separation work. Dynamic validation must be requested from the supervisor
-using `docs/ci/PENDING-VALIDATIONS.md`; no workflow was dispatched or
+using `.agents/audits/ci/PENDING-VALIDATIONS.md`; no workflow was dispatched or
 watched by agents.
 
 Blind-cache integration update: `PROP-2005` now includes shared

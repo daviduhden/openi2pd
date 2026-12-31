@@ -66,7 +66,7 @@ For approved parity proposals, prioritize functional equivalence and
 bidirectional interoperability with the latest stable I2P Java release
 (currently pinned to `i2p-2.14.1`; verify remote refs read-only before
 claiming a newer stable target). Keep the audited initial state in
-docs/FEATURE-PARITY.md separate from the implementation status.
+.agents/audits/feature-parity/FEATURE-PARITY.md separate from the implementation status.
 Check both caller directions and producer/consumer formats before claiming
 protocol equivalence; never declare compatibility or interoperability complete
 from source inspection, parser vectors or an earlier revision without

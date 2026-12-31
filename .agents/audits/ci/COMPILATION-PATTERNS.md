@@ -722,7 +722,7 @@ assignment paths in both expected implementations.
 A local using directive in a helper cannot resolve free functions in
 main. Review pointer and span overloads at each call site. A passing
 fuzzer can use the fully qualified name while a separate unit test
-fails to compile. See [BUILD-041](../BUILD-REGRESSIONS.md).
+fails to compile. See [BUILD-041](../build-regressions/BUILD-REGRESSIONS.md).
 
 ## Namespace and literal hazards in newly reached fixtures
 

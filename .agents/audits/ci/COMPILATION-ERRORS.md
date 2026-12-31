@@ -3007,7 +3007,7 @@ compilation and Pending CI tests.
 
 ## BUILD-041 on 138364f51
 
-See [the platform job inventory](../BUILD-REGRESSIONS.md). The TUI
+See [the platform job inventory](../build-regressions/BUILD-REGRESSIONS.md). The TUI
 fixture now compiled. The next blocker, introduced by 52bb68fde,
 was an unqualified ValidateNTCP2SessionConfirmedPayload at lines
 208 and 336 in tests/test-ntcp2-session-confirmed-payload.cpp.

@@ -137,7 +137,7 @@ Prepared but unexecuted:
 - Required campaign order and approval rules are in
   [SUPERVISOR-APPROVAL.md](../../workflows/SUPERVISOR-APPROVAL.md),
   [PENDING-VALIDATIONS.md](../../tracking/PENDING-VALIDATIONS.md) and
-  [VALIDATION-MATRIX.md](../../../docs/ci/VALIDATION-MATRIX.md).
+  [VALIDATION-MATRIX.md](../../../.agents/audits/ci/VALIDATION-MATRIX.md).
 
 The blind-cache integration additionally extends `test-i2cp-blinding-info`,
 `test-i2cp-b33-lookup` and `test-leaseset-encrypted-freshness` for shared

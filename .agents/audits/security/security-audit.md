@@ -242,7 +242,7 @@ See `testing.md` for exact commands and the honest status of each check.
 
 A focused SSU2/NTCP2, Ratchet/Garlic, LeaseSet/netDb, asynchronous client,
 BitTorrent, filesystem, TUI and IPC/JNI review produced confirmed corrections
-in [`docs/security/memory-safety-2026.md`](../../docs/security/memory-safety-2026.md).
+in [`docs/security/memory-safety-2026.md`](../../../docs/security/memory-safety-2026.md).
 The changes are implemented by static analysis only; sanitizer, fuzz, live
 peer, OpenBSD, Windows and Android execution remain pending manual CI. The
 report explicitly lists residual races in SSU2 session ownership, the remaining

@@ -2368,7 +2368,7 @@ compilation and tests for all three curves.
 
 Run 50721665023 on 7f7c3d96 passed all six exchanges. Both provider
 jobs in 50724621480 on fb230bd0 then passed independently. See
-[the exchange results](../INTEROPERABILITY.md#signed-public-data-comparisons).
+[the exchange results](../interoperability/INTEROPERABILITY.md#signed-public-data-comparisons).
 
 ### TF-D5CA-01 — Windows enumerated cache shard spelling
 

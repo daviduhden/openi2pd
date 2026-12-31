@@ -331,6 +331,6 @@ leaves boot and service behavior unverified. For Homebrew and Pacman,
 also record the archive digest selected by the recipe.
 
 Compare results against the [packaging matrix](../../docs/packaging/COMPATIBILITY.md)
-and [regression guide](../../docs/BUILD-REGRESSIONS.md). Keep a failed
+and [testing and regression guide](../../docs/testing.md). Keep a failed
 build separate from a skipped service check and retain the first
 diagnostic along with the logs and artifact checksums.

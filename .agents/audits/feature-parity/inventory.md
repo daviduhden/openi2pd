@@ -2,7 +2,7 @@
 
 # Feature inventory for the current review
 
-These entries extend the [project feature table](../FEATURE-PARITY.md).
+These entries extend the [project feature table](FEATURE-PARITY.md).
 The states apply only to the named operation. See the [Java revision](reference.md)
 and [pending cases](validation.md).
 
@@ -21,3 +21,14 @@ and [pending cases](validation.md).
 
 SAM and netDb decisions belong to the router. The scheduler needs no
 additional user controls. Only topic import changes the control input.
+
+All states above remain static or test-prepared; no current-source run exists.
+The complete pending VALIDATION-0424 through VALIDATION-0452 and
+VALIDATION-4501/4504 through VALIDATION-4509 register, mixed-role scenarios
+and migration rows are in [validation.md](validation.md). Known parity gaps
+tracked there include Android mail's transient tunnel keys and session-only
+drafts/cache, Android IRC's lack of OTR, multi-network or background session
+(and blocked NickServ/ChanServ commands), and the absence of automatic
+native/Java migration for keys, configuration, metainfo and resume state.
+Checked-in parser fixtures remain the historical 2.13.0 corpus, not
+`i2p-2.14.1` target validation.

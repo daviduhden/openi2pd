@@ -97,7 +97,7 @@ Release validation and publication remain pending.
   tests; no fabricated hashes, manifests, lockfiles or downloads.
 - Corrected static audit findings in mail MIME qualification, NetDb
   duplicate-order testing, identity visual matcher forms and focused MSVC
-  Sybil coverage; synchronized AGENTS/skills/docs/parity/tracking and
+  Sybil coverage; synchronized AGENTS/skills/.agents/audits/feature-parity/tracking and
   `check-control-security.cmake` source contracts. All changes remain
   Implemented / static, Pending CI compilation and Pending CI tests; no
   compiler, test runner, package manager or workflow was executed, and push

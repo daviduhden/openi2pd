@@ -7,13 +7,24 @@ openi2pd: manual validation matrix.
 
 # Manual validation matrix
 
-For changes after the release, use the [individual cases](PENDING-VALIDATIONS.md),
-including the December 30 static corrections REG-0439 through REG-0452 in
-[BUILD-REGRESSIONS](../BUILD-REGRESSIONS.md) and their cases VALIDATION-0439
-through VALIDATION-0452 (earlier passes were uncommitted on top of
-`13b3a4b64`; the current release-candidate work is committed locally on
-top of `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` and not pushed, and no
-`v4.3.0` tag or release exists). Push and campaign dispatch remain blocked
+For changes after the release, use the [individual cases](PENDING-VALIDATIONS.md).
+They cover the December 30 static corrections REG-0439 through REG-0485 in
+[BUILD-REGRESSIONS](../build-regressions/BUILD-REGRESSIONS.md): REG-0439 through REG-0452 map
+to VALIDATION-0439 through VALIDATION-0452 (earlier passes were uncommitted
+on top of `13b3a4b64`), REG-0453 through REG-0464 map to
+VALIDATION-4505 through VALIDATION-4507 (with VALIDATION-4504 covering
+Windows optional apps and experimental boundaries), REG-0465 through
+REG-0480 map to VALIDATION-4508, the mail/IRC modernization pass
+REG-0481 through REG-0484 maps to VALIDATION-4509, netDb/LeaseSet/I2CP
+parity corrections REG-0485 map to VALIDATION-4510, selectable IMAP/OpenPGP
+packaging work maps to VALIDATION-4511, and documentation/skills/comment
+review maps to VALIDATION-4512. Earlier rows
+VALIDATION-0424 through VALIDATION-0438 and VALIDATION-4501 also remain
+pending. The latest local candidate is commit `9eea32d8d` on top of
+`d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` plus uncommitted work; it is not
+pushed, and no `v4.3.0` tag or release exists. Every pending row remains
+**AWAITING_SUPERVISOR_APPROVAL**; no validation, test, build, validator or
+workflow has run for this source. Push and campaign dispatch remain blocked
 by managed CodeQL default setup and the unprotected `validation-supervisor`
 environment.
 The Linux system compiler lane must link both the adapter and the test
@@ -23,18 +34,18 @@ cases individually. A successful link cannot establish host behavior.
 Review [approval requirements](SUPERVISOR-APPROVAL.md), [pending cases](PENDING-VALIDATIONS.md)
 and [historical scope](REGRESSION-HISTORY.md) before selecting any jobs.
 
-See [CI](../ci.md) for workflow selection and how to interpret results.
-The historical [4.2.0 release record](../releases/4.2.0.md#release-evidence)
-links each result to a run on `083c2f235`. The
-[4.3.0 candidate record](../releases/4.3.0.md#release-evidence) is pending
-and claims no run, digest or artifact. A successful workflow covers
+See [CI](../../../docs/ci.md) for workflow selection and how to interpret results.
+The historical [4.2.0 release record](../../../docs/releases/4.2.0.md#release-evidence)
+links each result to a run on `083c2f235`; those results do not validate the
+current source. The [4.3.0 candidate record](../../../docs/releases/4.3.0.md#release-evidence)
+is pending and claims no run, digest or artifact. A successful workflow covers
 only the jobs and cases that ran on that commit. Check optional skips
 before applying a result to another configuration.
 
 ## Build and test lanes
 
 The separate `build-unix-ports.yml` workflow is for the
-[experimental source builds](../development/README.md#experimental-unix-ports).
+[experimental source builds](../../../docs/development/README.md#experimental-unix-ports).
 It targets FreeBSD 14.5 and 15.2 on amd64, NetBSD 11.0 on amd64 and
 macOS on Apple Silicon and Intel. Each lane needs a fresh result for
 the selected revision. Record the guest or host identity and the last
@@ -68,14 +79,14 @@ before interpreting the reports.
 | `debian-derivatives.yml`, `debian-stable-clients` and `debian-stable-otr` | `mail.txt` with the MIME and workspace results for a build without OpenPGP. |
 | `debian-derivatives.yml`, `debian-stable-openpgp` and `debian-testing-openpgp` | `openpgp.txt` with those two cases plus `test-mail-pgp-worker` and `test-mail-openpgp`. Check GPGME 1.x and 2.x respectively and the installed dependency floor. |
 
-Use the [Debian profiles](../packaging/DEBIAN.md#optional-build-profiles)
+Use the [Debian profiles](../../../docs/packaging/DEBIAN.md#optional-build-profiles)
 to reproduce the package selection. A skipped case leaves the associated
 behavior untested. Keep the temporary key homes and messages out of
 artifacts.
 
 ### Native Linux evidence after 4.2.0
 
-`validation.yml` schedules [five independent sanitizer configurations](../testing.md)
+`validation.yml` schedules [five independent sanitizer configurations](../../../docs/testing.md)
 on manual dispatch. The sanitizer and OpenSSL jobs repeat eight mandatory
 cases with supplementary groups and capabilities cleared. The reduced
 Linux build repeats seven. Only DHT persistence depends on the BitTorrent
@@ -114,16 +125,27 @@ Windows installer upgrades require separate host validation.
 
 ## Interoperability and platform-specific evidence
 
+The rows below are historical 4.2.0 evidence on `083c2f235` unless marked
+pending. None is current-source or 4.3.0 candidate evidence.
+
 | Area | Lane / prerequisite | Status |
 |---|---|---|
-| Java 2.14.1 <-> openi2pd mixed router | `build-linux.yml` with `java_mixed_interop=true` | I2CP round trips passed with OpenSSL 3 and 4 |
-| Java 2.14.1 <-> openi2pd I2PTunnel HTTP/SOCKS/client-tunnel matrix | `build-linux.yml` with `java_mixed_interop=true` (`tunnel-proxy-interop`) | 18 cases per provider passed, including 12 expected refusals |
-| Production parser vectors | `interop-vectors` CTest target | Passed with OpenSSL 3 and 4 |
-| Identity signing exchange | `tests/interop` Java/native fixtures | Passed with OpenSSL 3 and 4 |
-| Android API 29 UI and SAF | `build-android.yml` `android_ui` input | Emulator job passed in run `52054829465`. Physical devices and third-party providers need separate evidence. |
-| Android signing | Isolated `android-openi2pd-release` environment | Signed arm64-v8a APK in run `52060925355` |
+| Java 2.14.1 <-> openi2pd mixed router | `build-linux.yml` with `java_mixed_interop=true` | Historical 4.2.0 run `52054829563`: I2CP round trips passed with OpenSSL 3 and 4; current source pending supervisor-approved manual run. |
+| Java 2.14.1 <-> openi2pd I2PTunnel HTTP/SOCKS/client-tunnel matrix | `build-linux.yml` with `java_mixed_interop=true` (`tunnel-proxy-interop`) | Historical 4.2.0 run recorded 18 probes per provider, including 12 expected refusals, but its Java SOCKS refusal detail was only `PROXY_PROBE_OK socks-negative reply=2`. The tightened probe now requires the Java sequence `reply=2,4` plus exact EOF and the native single refusal; no current-source run exists. Current-source validation remains pending supervisor approval. |
+| Production parser vectors | `interop-vectors` CTest target | Historical 4.2.0 pass used the checked-in 2.13.0-derived corpus on `083c2f235`; no 2.14.1 fixture re-derivation or current-source differential run exists. Pending formats are listed in [validation](../../../docs/interoperability/validation.md#current-target-and-fixture-statuses). |
+| Identity signing exchange | `tests/interop` Java/native fixtures | Historical 4.2.0 pass with OpenSSL 3 and 4; current source pending. |
+| Android API 29 UI and SAF | `build-android.yml` `android_ui` input | Historical 4.2.0 emulator job passed in run `52054829465`; physical devices, third-party providers and current candidate pending. |
+| Android signing | Isolated `android-openi2pd-release` environment | Historical signed 4.2.0 arm64-v8a APK in run `52060925355`; no 4.3.0 APK, tag, run or capture exists. |
 | Enforcing AppArmor/SELinux | Privileged/VM manual lanes | Pending real enforcing evidence |
-| Package install/upgrade/service | Manual distribution and VM lanes | See [package coverage](../packaging/COMPATIBILITY.md) for container and service limits. |
+| Package install/upgrade/service | Manual distribution and VM lanes | See [package coverage](../../../docs/packaging/COMPATIBILITY.md) for container and service limits. |
+
+Pending mixed-role and migration scenarios (transports/NTCP2/SSU2 role
+swap, proxy and relay; floodfill/LeaseSet/tunnel renewal and go-away; SAM
+FORWARD/ACCEPT/RAW and Datagram2/3; I2CP HostLookup/BlindingInfo; Android
+device mixed-peer/SAF recovery; native/Java migration of keys,
+configuration, metainfo and resume state) are explicit rows in
+[parity validation](../feature-parity/validation.md#pending-mixed-role-and-migration-scenarios).
+None has been executed and no pass is claimed.
 
 ## Reading a result
 
@@ -134,5 +156,5 @@ checks a fixture alone cannot establish that two routers exchanged data.
 
 For each release asset, record the producing run and job, target platform,
 build inputs and digest. Compare the published file with that digest.
-See the [release checklist](../releases/RELEASE-CHECKLIST.md) for the
+See the [release checklist](../../../docs/releases/RELEASE-CHECKLIST.md) for the
 remaining distribution checks.

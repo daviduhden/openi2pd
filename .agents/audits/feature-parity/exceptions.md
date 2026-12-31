@@ -13,9 +13,9 @@
   and correct content. Identical request sequences across clients are
   unnecessary, particularly when several pieces have equal availability.
 
-See [known differences](../interoperability/known-differences.md) for
+See [known differences](../../../docs/interoperability/known-differences.md) for
 other boundaries and [remaining work](remaining-work.md) for missing evidence.
 
 A family retained for RouterInfo verification cannot authorize explicit
 routes after its anchor disappears. Java's candidate list selection differs
-from the [fixed native peer order](../interoperability/tunnels.md).
+from the [fixed native peer order](../../../docs/interoperability/tunnels.md).

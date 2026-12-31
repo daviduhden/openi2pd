@@ -94,7 +94,7 @@ read_file("${PROJECT_ROOT}/contrib/ci/arch-build-test.sh" arch_build_script)
 read_file("${PROJECT_ROOT}/debian/rules" debian_rules)
 read_file("${PROJECT_ROOT}/contrib/ci/debian-derivative-test.sh"
   debian_derivative_script)
-read_file("${PROJECT_ROOT}/docs/parity/README.md" parity_readme)
+read_file("${PROJECT_ROOT}/.agents/audits/feature-parity/README.md" parity_readme)
 read_file("${PROJECT_ROOT}/debian/copyright" debian_copyright)
 read_file("${PROJECT_ROOT}/debian/i2pd.preinst" debian_preinst)
 read_file("${PROJECT_ROOT}/debian/postinst" debian_postinst)

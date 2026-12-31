@@ -19,7 +19,7 @@ All dynamic validation is performed by manually dispatched GitHub Actions
 workflows. Historical local results below are retained for traceability and do
 not validate later worktree changes. The latest complete default manual
 matrix on main `79cf34a95` passed on 2026-12-24 (see
-[BUILD-REGRESSIONS.md](BUILD-REGRESSIONS.md) and
+[BUILD-REGRESSIONS.md](build-regressions/BUILD-REGRESSIONS.md) and
 [the 4.1.0 readiness register](../../docs/release/4.1.0-readiness.md)); the
 uncommitted B1-B17 audit fixes are Implemented / static, Pending CI
 compilation and Pending CI tests, and the coordination-policy commits
@@ -436,6 +436,9 @@ The Java 2.13.0 static-interoperability and 2026-10-20 parity regressions are:
   tracker peer forms/limits, tracker id/min interval, percent-encoded peer id,
   connection-limit relationships and top-level metainfo preservation/edit
   round trips.
+- `test-torrents-rpc.cpp` — loopback JSON-RPC real-state `torrent-get`
+  fields/table output, `session-get` paths/limits/sentinel and strict
+  `torrent-set` error order/scope without partial mutation.
 - `test-torrents-tracker-schedule.cpp` — pure tracker scheduling arithmetic
   (15-minute advertised floor, larger `min interval`, 30-minute failure cap,
   reset on success) plus whole-torrent `left`/`completed` announce progress
@@ -754,7 +757,7 @@ datadir and verify the TUI socket path appears in unveil. This is pending.
 ## I2P Java interoperability
 
 No Java router is available in this environment. Historical sections of
-`docs/INTEROPERABILITY.md` record the 2026-10-18 `i2p-2.13.0` and 2026-10-25
+`.agents/audits/interoperability/INTEROPERABILITY.md` record the 2026-10-18 `i2p-2.13.0` and 2026-10-25
 `i2p-2.14.0` captures; they do not claim verified interoperability. The
 current approved comparison target is `i2p-2.14.1` at
 `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`, with live differential vectors
@@ -1204,7 +1207,7 @@ in one run. A failed prerequisite still blocks its dependents. The
 build retains its failure status and the original job deadline. Full
 CTest requires build success. Match each staged sanitizer image to
 its hash and revision, then inspect JUnit for execution evidence.
-See the [build regression index](BUILD-REGRESSIONS.md).
+See the [build regression index](build-regressions/BUILD-REGRESSIONS.md).
 
 
 ## Comprehensive parity and hardening regressions (2026-12-25, static)

@@ -491,10 +491,10 @@ published revision passes.
 
 - [testing](testing.md)
 - [build system](../../docs/build-system.md)
-- [Developer guide](developer-guide/README.md)
+- [Developer guide](../../docs/developer-guide/README.md)
 - [Supervisor approval model](../workflows/SUPERVISOR-APPROVAL.md)
 - [Pending validations](../tracking/PENDING-VALIDATIONS.md)
-- [Validation matrix](../../docs/ci/VALIDATION-MATRIX.md)
+- [Validation matrix](../../.agents/audits/ci/VALIDATION-MATRIX.md)
 - [Regression history](ci/REGRESSION-HISTORY.md)
 - [Interoperability program](../../docs/interoperability/README.md)
 
@@ -675,7 +675,7 @@ warnings `CW-DEC24-01` through `CW-DEC24-05`; see
 [COMPILATION-WARNINGS.md](ci/COMPILATION-WARNINGS.md). Opt-in
 VM/bootc/UI/signing, clean-chroot, piuparts, Ubuntu upgrade, Perl-quality
 and enforcing-security lanes either were not selected or remain pending;
-see [BUILD-REGRESSIONS.md](BUILD-REGRESSIONS.md) for the exact scope.
+see [BUILD-REGRESSIONS.md](build-regressions/BUILD-REGRESSIONS.md) for the exact scope.
 
 Packaging/service follow-up: `d58a7106c` Packaging run `51632966667`
 failed Service contracts job `159596589372` on the pinned status token in

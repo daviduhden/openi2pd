@@ -3451,7 +3451,7 @@ these transitions. Pending CI compilation and Pending CI tests.
 
 ## RT-1383 static findings
 
-[NET-1383, IPC-1383 and TUI-1383](../BUILD-REGRESSIONS.md) are static
+[NET-1383, IPC-1383 and TUI-1383](../build-regressions/BUILD-REGRESSIONS.md) are static
 findings. Distinguish a missing Options block from one too short to
 update policy, correlate refusals by operation as well as ID, and
 validate slot identity after wait before retiring a result. Runtime

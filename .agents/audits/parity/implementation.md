@@ -14,7 +14,7 @@ see [validation.md](validation.md) for CI evidence.
 ## 2026-12-23 baseline
 
 The preceding packaging and parity continuation is recorded in
-`PROGRESS.md`, `docs/FEATURE-PARITY.md` and the `native-2026-12-21` /
+`PROGRESS.md`, `.agents/audits/feature-parity/FEATURE-PARITY.md` and the `native-2026-12-21` /
 `new-2026-12-23` proposal batches. It includes Android first-run setup
 policy and torrent-intent handling, SSU2 PeerTest block filtering and
 forced-firewall status preservation, legacy netDb TUI listing repair,
@@ -40,7 +40,7 @@ Current uncommitted static batch (`parity-2026-12-24`, proposals
 harnesses, wire/version alignment, I2PControl, address-book fail-closed
 and comments, HostLookup timeout, garlic/tunnel options, reseed trust
 split, compact dates and bounded I2PSnark tracker/peer/BEP9 rules. See
-`docs/FEATURE-PARITY.md` and `PROGRESS.md` for exact components and
+`.agents/audits/feature-parity/FEATURE-PARITY.md` and `PROGRESS.md` for exact components and
 prepared tests. No commit SHA exists for this worktree batch; it remains
 Implemented / static, Pending CI compilation and Pending CI tests.
 
