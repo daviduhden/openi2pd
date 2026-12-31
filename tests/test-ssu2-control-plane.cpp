@@ -1377,13 +1377,13 @@ std::shared_ptr<i2p::data::RouterInfo> Parse (const i2p::data::PrivateKeys & key
 void TestShouldSendToken (const i2p::data::PrivateKeys & keys)
 {
 	const auto options = NonPublishedSSU2Options ("B4", false);
-	assert (ShouldSendSSU2Token (*Parse (keys, options, "R")));
-	assert (ShouldSendSSU2Token (*Parse (keys, options, "Rf")));
-	assert (ShouldSendSSU2Token (*Parse (keys, options, "RO")));
-	assert (!ShouldSendSSU2Token (*Parse (keys, options, "O")));
-	assert (!ShouldSendSSU2Token (*Parse (keys, options, "RL")));
-	assert (!ShouldSendSSU2Token (*Parse (keys, options, "RE")));
-	assert (!ShouldSendSSU2Token (*Parse (keys, options, "RG")));
+	assert (i2p::transport::ShouldSendSSU2Token (*Parse (keys, options, "R")));
+	assert (i2p::transport::ShouldSendSSU2Token (*Parse (keys, options, "Rf")));
+	assert (i2p::transport::ShouldSendSSU2Token (*Parse (keys, options, "RO")));
+	assert (!i2p::transport::ShouldSendSSU2Token (*Parse (keys, options, "O")));
+	assert (!i2p::transport::ShouldSendSSU2Token (*Parse (keys, options, "RL")));
+	assert (!i2p::transport::ShouldSendSSU2Token (*Parse (keys, options, "RE")));
+	assert (!i2p::transport::ShouldSendSSU2Token (*Parse (keys, options, "RG")));
 }
 
 void TestDualFamilyAddressSplit (const i2p::data::PrivateKeys & keys)

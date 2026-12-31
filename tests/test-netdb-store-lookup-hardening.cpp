@@ -69,6 +69,10 @@ struct NetDbLifecycleTestAccess
 	{
 		database.HandleDatabaseStoreMsg (std::move (message));
 	}
+	static void HandleDatabaseLookup (NetDb & database, std::shared_ptr<const i2p::I2NPMessage> message)
+	{
+		database.HandleDatabaseLookupMsg (std::move (message));
+	}
 	static bool LookupThrottleEmpty (const NetDb & database) { return database.m_LookupThrottle.empty (); }
 	static std::shared_ptr<LeaseSet> FindAnswerableLeaseSet (
 		const NetDb & database, const IdentHash & ident, uint64_t nowMs)
@@ -1792,7 +1796,8 @@ void TestHiddenOwnRouterInfoLookup ()
 
 	auto ownLeaseSetQuery = i2p::CreateRouterInfoDatabaseLookupMsg (localHash.data (), peer.data (), 1, false);
 	assert (ownLeaseSetQuery);
-	ownLeaseSetQuery->GetPayload ()[64] = DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP | DATABASE_LOOKUP_DELIVERY_FLAG;
+	ownLeaseSetQuery->GetPayload ()[64]
+		= i2p::DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP | i2p::DATABASE_LOOKUP_DELIVERY_FLAG;
 	ownLeaseSetQuery->UpdateChks ();
 	assert (CanQueueDatabaseLookup (*ownLeaseSetQuery, false, true));
 
@@ -1807,7 +1812,7 @@ void TestHiddenOwnRouterInfoLookup ()
 		for (const auto & record : before)
 			if (record.text == "hidden-lookup-capture-begin") cursor = record.sequence;
 		assert (cursor);
-		db.HandleDatabaseLookupMsg (query);
+		NetDbLifecycleTestAccess::HandleDatabaseLookup (db, query);
 		return logger.GetRecent (cursor, i2p::log::LOG_RECENT_CAPACITY);
 	};
 

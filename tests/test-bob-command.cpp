@@ -93,6 +93,7 @@ struct BOBCommandTestAccess
 		std::lock_guard lock (channel.m_PendingSessionsMutex);
 		return channel.m_PendingSessions.size ();
 	}
+	static bool IsOpen (const BOBCommandSession & session) { return session.m_IsOpen; }
 };
 }
 
@@ -344,7 +345,7 @@ int main ()
 			auto session = makeSession (client);
 			BOBCommandTestAccess::QueueReplies (*session);
 			drain ();
-			Check (session->m_IsOpen, "queued replies keep the session open");
+			Check (BOBCommandTestAccess::IsOpen (*session), "queued replies keep the session open");
 			std::array<char, 64> buffer { };
 			boost::system::error_code ec;
 			const auto count = client.read_some (boost::asio::buffer (buffer), ec);
