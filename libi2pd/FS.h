@@ -191,6 +191,11 @@ namespace fs
 	/* @brief Returns datadir path */
 	const std::string & GetDataDir ();
 
+	/// Render a local path for ordinary diagnostic logs without exposing
+	/// the directory hierarchy or account name. Return a bounded printable
+	/// leaf name, or a fixed placeholder for unsafe or missing leaves.
+	[[nodiscard]] std::string LogPathLabel (std::string_view path);
+
 	/// Reject an unset or NUL-truncated name before direct filesystem
 	/// access. Ownership and directory checks remain with the caller.
 	[[nodiscard]] inline bool HasDataDirectoryName ()

@@ -1174,13 +1174,13 @@ namespace client
 				}
 			}
 
-			LogPrint (eLogInfo, "I2PControl: Saving new cert to ", crt_path);
+			LogPrint (eLogInfo, "I2PControl: Saving new cert to ", i2p::fs::LogPathLabel (crt_path));
 			if (!WritePEMAtomically (crt_path,
 					[certificate = x509.get ()] (BIO * output) { return PEM_write_bio_X509 (output, certificate); }))
 				LogPrint (eLogError, "I2PControl: Can't atomically write cert: ", GetOpenSSLError ());
 		}
 
-		LogPrint (eLogInfo, "I2PControl: Saving cert key to ", key_path);
+		LogPrint (eLogInfo, "I2PControl: Saving cert key to ", i2p::fs::LogPathLabel (key_path));
 		if (!WritePEMAtomically (key_path, [key = pkey.get ()] (BIO * output)
 				{ return PEM_write_bio_PrivateKey (output, key, nullptr, nullptr, 0, nullptr, nullptr); }))
 			LogPrint (eLogError, "I2PControl: Can't atomically write key: ", GetOpenSSLError ());

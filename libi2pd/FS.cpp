@@ -735,15 +735,33 @@ namespace fs
 		return result == FileRemoval::Removed;
 	}
 
+	std::string LogPathLabel (std::string_view path)
+	{
+		while (!path.empty () && (path.back () == '/' || path.back () == '\\')) path.remove_suffix (1);
+		const auto separator = path.find_last_of ("/\\");
+		const auto leaf = separator == std::string_view::npos ? path : path.substr (separator + 1);
+		if (leaf.empty () || leaf == "." || leaf == ".." || leaf.size () > 128) return "<path>";
+		for (const unsigned char ch : leaf)
+			if (ch < 0x21 || ch > 0x7e)
+				return "<path>";
+		return std::string (leaf);
+	}
+
 	bool Rename (std::string_view from, std::string_view to)
 	{
 		try
 		{
 			fs_lib::rename (from, to);
 		}
-		catch (std::exception & ex)
+		catch (const std::filesystem::filesystem_error & error)
 		{
-			LogPrint (eLogError, "FS: Can't rename from ", from, " to ", to, " : ", ex.what ());
+			LogPrint (eLogError, "FS: Can't rename from ", LogPathLabel (from), " to ", LogPathLabel (to),
+				" : error ", error.code ().value ());
+			return false;
+		}
+		catch (const std::exception &)
+		{
+			LogPrint (eLogError, "FS: Can't rename from ", LogPathLabel (from), " to ", LogPathLabel (to));
 			return false;
 		}
 		return true;

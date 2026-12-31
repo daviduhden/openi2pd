@@ -35,6 +35,7 @@
 #include <boost/asio.hpp>
 #include <boost/beast.hpp>
 #include "Log.h"
+#include "FS.h"
 #include "Timestamp.h"
 #include "I2PEndian.h"
 #include "AddressBook.h"
@@ -1030,7 +1031,7 @@ namespace torrents
 							std::filesystem::directory_iterator end;
 							if (ec)
 								LogPrint (eLogError, "TorrentsTunnel: Can't enumerate torrents directory ",
-									self->m_TorrentsDir, " : ", ec.message ());
+									i2p::fs::LogPathLabel (self->m_TorrentsDir.string ()), " : ", ec.message ());
 							while (!ec && it != end)
 							{
 								if (++visits > MAX_STARTUP_VISITS
@@ -1058,18 +1059,19 @@ namespace torrents
 										loaded.push_back (std::move (content));
 									}
 									else
-										LogPrint (eLogError, "TorrentsTunnel: Can't read ", path, ": ",
+										LogPrint (eLogError, "TorrentsTunnel: Can't read ",
+											i2p::fs::LogPathLabel (path.string ()), ": ",
 											error.empty () ? "unsafe torrent file path" : error);
 								}
 								it.increment (ec);
 							}
 							if (ec)
 								LogPrint (eLogError, "TorrentsTunnel: Error while enumerating torrents directory ",
-									self->m_TorrentsDir, " : ", ec.message ());
+									i2p::fs::LogPathLabel (self->m_TorrentsDir.string ()), " : ", ec.message ());
 						}
 						else if (ec && ec != std::errc::no_such_file_or_directory)
 							LogPrint (eLogError, "TorrentsTunnel: Can't inspect torrents directory ",
-								self->m_TorrentsDir, " : ", ec.message ());
+								i2p::fs::LogPathLabel (self->m_TorrentsDir.string ()), " : ", ec.message ());
 						if (!recoveryPolicyComplete || visits >= MAX_STARTUP_VISITS
 							|| loaded.size () + magnets.size () >= MAX_STARTUP_ENTRIES
 							|| bytesRead >= MAX_STARTUP_BYTES)
@@ -1375,7 +1377,8 @@ namespace torrents
 		// IsPathWithinRoot and the no-follow helpers before any file access.
 		if (!IsPathLexicallyWithinRoot (m_TorrentsDir, fullPath))
 		{
-			LogPrint (eLogError, "TorrentsTunnel: Refusing torrent name outside ", m_TorrentsDir);
+			LogPrint (eLogError, "TorrentsTunnel: Refusing torrent name outside ",
+				i2p::fs::LogPathLabel (m_TorrentsDir.string ()));
 			return false;
 		}
 		torrent->SetFullPath (fullPath);
@@ -1408,7 +1411,8 @@ namespace torrents
 		torrentFilePath += ".torrent";
 		if (!IsContainedPath (torrentFilePath, false))
 		{
-			LogPrint (eLogError, "TorrentsTunnel: Refusing to save torrent file outside ", m_TorrentsDir);
+			LogPrint (eLogError, "TorrentsTunnel: Refusing to save torrent file outside ",
+				i2p::fs::LogPathLabel (m_TorrentsDir.string ()));
 			return false;
 		}
 		auto relative = torrentFilePath.lexically_relative (m_TorrentsDir);
@@ -1485,7 +1489,8 @@ namespace torrents
 		}
 		if (!IsContainedPath (torrent->GetFullPath (), true))
 		{
-			LogPrint (eLogError, "TorrentsTunnel: Refusing to initialise torrent outside ", m_TorrentsDir);
+			LogPrint (eLogError, "TorrentsTunnel: Refusing to initialise torrent outside ",
+				i2p::fs::LogPathLabel (m_TorrentsDir.string ()));
 			plan.error = true;
 			return plan;
 		}
@@ -1600,7 +1605,8 @@ namespace torrents
 			}
 			if (!IsContainedPath (entry.fullPath, false))
 			{
-				LogPrint (eLogError, "TorrentsTunnel: Refusing to create file outside ", m_TorrentsDir);
+				LogPrint (eLogError, "TorrentsTunnel: Refusing to create file outside ",
+					i2p::fs::LogPathLabel (m_TorrentsDir.string ()));
 				plan.error = true;
 				plan.files.push_back (std::move (entry));
 				continue;
@@ -1630,7 +1636,8 @@ namespace torrents
 			bool finalExists = std::filesystem::exists (entry.fullPath, ec);
 			if (ec)
 			{
-				LogPrint (eLogError, "TorrentsTunnel: Can't inspect ", entry.fullPath, " : ", ec.message ());
+				LogPrint (eLogError, "TorrentsTunnel: Can't inspect ",
+					i2p::fs::LogPathLabel (entry.fullPath.string ()), " : ", ec.message ());
 				plan.error = true;
 				plan.files.push_back (std::move (entry));
 				continue;
@@ -1645,7 +1652,8 @@ namespace torrents
 				bool partExists = std::filesystem::exists (partFilePath, ec);
 				if (ec)
 				{
-					LogPrint (eLogError, "TorrentsTunnel: Can't inspect ", partFilePath, " : ", ec.message ());
+					LogPrint (eLogError, "TorrentsTunnel: Can't inspect ",
+						i2p::fs::LogPathLabel (partFilePath.string ()), " : ", ec.message ());
 					plan.error = true;
 				}
 				else if (partExists)
@@ -1696,15 +1704,16 @@ namespace torrents
 		resumeFilePath += ".resume";
 		if (!IsContainedPath (resumeFilePath, false))
 		{
-			LogPrint (eLogError, "TorrentsTunnel: Refusing to access resume file outside ", m_TorrentsDir);
+			LogPrint (eLogError, "TorrentsTunnel: Refusing to access resume file outside ",
+				i2p::fs::LogPathLabel (m_TorrentsDir.string ()));
 			plan.error = true;
 			return plan;
 		}
 		std::error_code resumeStatusError;
 		bool resumeExists = std::filesystem::exists (resumeFilePath, resumeStatusError);
 		if (resumeStatusError)
-			LogPrint (eLogWarning, "TorrentsTunnel: Can't inspect resume file ", resumeFilePath, " : ",
-				resumeStatusError.message ());
+			LogPrint (eLogWarning, "TorrentsTunnel: Can't inspect resume file ",
+				i2p::fs::LogPathLabel (resumeFilePath.string ()), " : ", resumeStatusError.message ());
 		if (resumeExists)
 		{
 			if (!torrent->IsComplete ())
@@ -1742,7 +1751,8 @@ namespace torrents
 				if (!readOk)
 				{
 					if (error.empty ()) error = "unsafe resume file path";
-					LogPrint (eLogWarning, "TorrentsTunnel: Ignoring resume file ", resumeFilePath, " : ", error);
+					LogPrint (eLogWarning, "TorrentsTunnel: Ignoring resume file ",
+						i2p::fs::LogPathLabel (resumeFilePath.string ()), " : ", error);
 					invalid = true;
 				}
 				if (invalid)
@@ -2353,7 +2363,8 @@ namespace torrents
 	{
 		if (!IsContainedPath (filePath, false))
 		{
-			LogPrint (eLogError, "TorrentsTunnel: Refusing to create file outside ", m_TorrentsDir);
+			LogPrint (eLogError, "TorrentsTunnel: Refusing to create file outside ",
+				i2p::fs::LogPathLabel (m_TorrentsDir.string ()));
 			return false;
 		}
 		std::error_code statusError;
@@ -2361,14 +2372,16 @@ namespace torrents
 		if (statusError || exists)
 		{
 			if (statusError)
-				LogPrint (eLogError, "TorrentsTunnel: Can't inspect ", filePath, " : ", statusError.message ());
+				LogPrint (eLogError, "TorrentsTunnel: Can't inspect ",
+					i2p::fs::LogPathLabel (filePath.string ()), " : ", statusError.message ());
 			return false;
 		}
 
 		auto relative = filePath.lexically_relative (m_TorrentsDir);
 		if (relative.empty () || !IsSafeRelativePath (relative))
 		{
-			LogPrint (eLogError, "TorrentsTunnel: Refusing unsafe file path ", filePath);
+			LogPrint (eLogError, "TorrentsTunnel: Refusing unsafe file path ",
+				i2p::fs::LogPathLabel (filePath.string ()));
 			return false;
 		}
 		if (m_StorageWorker)
@@ -2391,18 +2404,21 @@ namespace torrents
 		// checked for reparse points before creation.
 		if (!CreateDirectoriesWithinRootNoFollow (m_TorrentsDir, relative.parent_path ()))
 		{
-			LogPrint (eLogError, "TorrentsTunnel: Can't create subdirs for ", filePath);
+			LogPrint (eLogError, "TorrentsTunnel: Can't create subdirs for ",
+				i2p::fs::LogPathLabel (filePath.string ()));
 			return false;
 		}
 		if (!CreateFileWithSizeNoFollow (m_TorrentsDir, relative, reserve))
 		{
-			LogPrint (eLogError, "TorrentsTunnel: Can't create file ", filePath);
+			LogPrint (eLogError, "TorrentsTunnel: Can't create file ",
+				i2p::fs::LogPathLabel (filePath.string ()));
 			return false;
 		}
 		if (!IsContainedPath (filePath, false))
 		{
 			// A replacement is not ours to unlink.
-			LogPrint (eLogError, "TorrentsTunnel: Refusing to use changed file path ", filePath);
+			LogPrint (eLogError, "TorrentsTunnel: Refusing to use changed file path ",
+				i2p::fs::LogPathLabel (filePath.string ()));
 			return false;
 		}
 		return true;
@@ -2486,7 +2502,8 @@ namespace torrents
 						|| !self->IsContainedPath (it->GetFullFilePath (), false))
 					{
 						completed = false;
-						LogPrint (eLogError, "TorrentsTunnel: Refusing to rename through unsafe path ", partFilePath);
+						LogPrint (eLogError, "TorrentsTunnel: Refusing to rename through unsafe path ",
+							i2p::fs::LogPathLabel (partFilePath.string ()));
 						continue;
 					}
 					it->Close ();
@@ -2502,8 +2519,9 @@ namespace torrents
 						// instead of publishing the file (and the torrent) as
 						// complete with missing payload.
 						completed = false;
-						LogPrint (eLogError, "TorrentsTunnel: ", partFilePath,
-							" unavailable; withholding completion of ", it->GetFullFilePath ());
+						LogPrint (eLogError, "TorrentsTunnel: ", i2p::fs::LogPathLabel (partFilePath.string ()),
+							" unavailable; withholding completion of ",
+							i2p::fs::LogPathLabel (it->GetFullFilePath ().string ()));
 						torrent->SetError (eTorrentErrorFilesystem);
 						// Piece state belongs to the service thread; the disk
 						// worker only reports the failure.
@@ -2519,7 +2537,7 @@ namespace torrents
 								{
 									LogPrint (eLogError,
 										"TorrentsTunnel: Marked pieces for re-download after a missing payload in ",
-										torrent->GetFullPath ());
+										i2p::fs::LogPathLabel (torrent->GetFullPath ().string ()));
 									// Persist the withdrawn pieces, so the stale
 									// bitmap cannot survive a restart even
 									// before the next successful write.

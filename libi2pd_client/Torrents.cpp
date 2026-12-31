@@ -1540,7 +1540,7 @@ namespace torrents
 		if (offset > m_FileLength || len > m_FileLength - offset || (len && !buf))
 		{
 			LogPrint (eLogError, "Torrents: Refusing out-of-range write at ", offset, " length ", len, " to ",
-				m_FullFilePath);
+				i2p::fs::LogPathLabel (m_FullFilePath.string ()));
 			return false;
 		}
 		// BEP 47 padding has no payload artifact: never open or create a
@@ -1569,7 +1569,8 @@ namespace torrents
 		}
 		if (!IsRegularFileDescriptor (m_File) || !WriteAt (m_File, offset, buf, len))
 		{
-			LogPrint (eLogError, "Torrents: Failed to write ", len, " bytes at ", offset, " to ", m_FullFilePath);
+			LogPrint (eLogError, "Torrents: Failed to write ", len, " bytes at ", offset, " to ",
+				i2p::fs::LogPathLabel (m_FullFilePath.string ()));
 			return false;
 		}
 		return true;
@@ -1581,7 +1582,7 @@ namespace torrents
 		if (offset > m_FileLength || len > m_FileLength - offset || (len && !buf))
 		{
 			LogPrint (eLogError, "Torrents: Refusing out-of-range read at ", offset, " length ", len, " from ",
-				m_FullFilePath);
+				i2p::fs::LogPathLabel (m_FullFilePath.string ()));
 			return false;
 		}
 		// Padding reads synthesize zero bytes without touching storage.
@@ -1614,7 +1615,8 @@ namespace torrents
 		}
 		if (!IsRegularFileDescriptor (m_File) || !ReadAt (m_File, offset, buf, len))
 		{
-			LogPrint (eLogError, "Torrents: Failed to read ", len, " bytes at ", offset, " from ", m_FullFilePath);
+			LogPrint (eLogError, "Torrents: Failed to read ", len, " bytes at ", offset, " from ",
+				i2p::fs::LogPathLabel (m_FullFilePath.string ()));
 			return false;
 		}
 		return true;
@@ -1687,7 +1689,8 @@ namespace torrents
 			auto relative = filePath.lexically_relative (m_RootDir);
 			if (relative.empty () || !IsSafeRelativePath (relative))
 			{
-				LogPrint (eLogError, "Torrents: Refusing file path outside root ", filePath);
+				LogPrint (eLogError, "Torrents: Refusing file path outside root ",
+					i2p::fs::LogPathLabel (filePath.string ()));
 				m_LastAccessTime = i2p::util::GetMonotonicSeconds ();
 				return;
 			}
@@ -1711,8 +1714,8 @@ namespace torrents
 			errno = EINVAL;
 		}
 		if (m_File < 0)
-			LogPrint (
-				eLogError, "Torrents: Can't open file ", filePath, " : ", std::generic_category ().message (errno));
+			LogPrint (eLogError, "Torrents: Can't open file ", i2p::fs::LogPathLabel (filePath.string ()), " : ",
+				std::generic_category ().message (errno));
 		m_LastAccessTime = i2p::util::GetMonotonicSeconds ();
 	}
 
@@ -5010,7 +5013,8 @@ namespace torrents
 			// availability after a fully promoted torrent.
 			std::string error;
 			if (!RemoveFileNoFollow (resumeFilePath.parent_path (), resumeFilePath.filename (), error))
-				LogPrint (eLogError, "Torrents: Can't remove resume file ", resumeFilePath, " : ", error);
+				LogPrint (eLogError, "Torrents: Can't remove resume file ",
+					i2p::fs::LogPathLabel (resumeFilePath.string ()), " : ", error);
 		}
 		else
 		{
@@ -5019,7 +5023,8 @@ namespace torrents
 			std::string error;
 			if (!WriteFileAtomicNoFollow (resumeFilePath.parent_path (), resumeFilePath.filename (), bitfield.data (),
 					bitfield.size (), error))
-				LogPrint (eLogError, "Torrents: Can't write resume file ", resumeFilePath, " : ", error);
+				LogPrint (eLogError, "Torrents: Can't write resume file ",
+					i2p::fs::LogPathLabel (resumeFilePath.string ()), " : ", error);
 		}
 	}
 
