@@ -472,6 +472,14 @@ void TestControlGrammar ()
 	assert (argument.empty ());
 	assert (ParseSAMControlCommand ("auth USER=x PASSWORD=y", argument) == Command::eSAMControlCommandAuth);
 	assert (argument == "USER=x PASSWORD=y");
+	// openi2pd deliberately refuses every AUTH command fail-closed, while
+	// Java 2.14.1 implements AUTH ENABLE/DISABLE/ADD/REMOVE. The first token
+	// still wins over the subcommand in the local parser.
+	assert (ParseSAMControlCommand ("AUTH ENABLE", argument) == Command::eSAMControlCommandAuth);
+	assert (argument == "ENABLE");
+	assert (ParseSAMControlCommand ("AUTH ADD USER=alice PASSWORD=hunter2", argument)
+		== Command::eSAMControlCommandAuth);
+	assert (argument == "ADD USER=alice PASSWORD=hunter2");
 
 	// Two-word SAM commands are not control commands, and a lone unknown
 	// word
@@ -516,6 +524,10 @@ void TestControlReplies ()
 	assert (MakeSAMControlReply (Command::eSAMControlCommandAuth, "AUTH", "USER=x PASSWORD=y")
 		== std::string (SAM_AUTH_STATUS_I2P_ERROR));
 	assert (MakeSAMControlReply (Command::eSAMControlCommandAuth, "auth", "").find ("PASSWORD") == std::string::npos);
+	const auto authAdd
+		= MakeSAMControlReply (Command::eSAMControlCommandAuth, "AUTH", "ADD USER=alice PASSWORD=hunter2");
+	assert (authAdd == std::string (SAM_AUTH_STATUS_I2P_ERROR));
+	assert (authAdd.find ("alice") == std::string::npos && authAdd.find ("hunter2") == std::string::npos);
 }
 
 void TestUnknownCommandReplies ()

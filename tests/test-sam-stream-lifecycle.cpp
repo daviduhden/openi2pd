@@ -2426,6 +2426,26 @@ void TestSAMForwardOptions ()
 		return active;
 	};
 
+	// AUTH remains deliberately unsupported: every operation is answered
+	// with the fixed error, credentials are never echoed, no auth state is
+	// changed, and the control connection stays usable for the next command.
+	{
+		io_context io;
+		SamTestClient client (io, endpoint);
+		client.Handshake ();
+		for (const char * command : { "AUTH ENABLE\n", "AUTH ADD USER=alice PASSWORD=hunter2\n",
+				 "AUTH DISABLE\n", "AUTH REMOVE USER=alice\n" })
+		{
+			client.Write (command);
+			const auto reply = client.ReadLine ();
+			assert (reply == std::string (SAM_AUTH_STATUS_I2P_ERROR));
+			assert (reply.find ("alice") == std::string::npos);
+			assert (reply.find ("hunter2") == std::string::npos);
+		}
+		client.Write ("PING\n");
+		assert (client.ReadLine () == "PONG\n");
+	}
+
 	// SSL=true fails closed with I2P_ERROR and never arms an acceptor.
 	{
 		// A local plain server must not receive a connection attempt.
