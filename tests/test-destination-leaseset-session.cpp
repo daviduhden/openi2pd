@@ -37,19 +37,19 @@ namespace i2p::tunnel
 {
 struct TunnelBuildTestAccess
 {
-	static bool OpenQueue (Tunnels & tunnels)
+	static bool OpenQueue (Tunnels & tunnelPool)
 	{
-		const bool previous = tunnels.m_IsRunning.exchange (true, std::memory_order_relaxed);
+		const bool previous = tunnelPool.m_IsRunning.exchange (true, std::memory_order_relaxed);
 		return previous;
 	}
-	static void CloseQueue (Tunnels & tunnels, bool previous)
+	static void CloseQueue (Tunnels & tunnelPool, bool previous)
 	{
-		tunnels.m_IsRunning.store (previous, std::memory_order_relaxed);
+		tunnelPool.m_IsRunning.store (previous, std::memory_order_relaxed);
 	}
-	static std::list<std::shared_ptr<I2NPMessage>> Drain (Tunnels & tunnels)
+	static std::list<std::shared_ptr<I2NPMessage>> Drain (Tunnels & tunnelPool)
 	{
 		std::list<std::shared_ptr<I2NPMessage>> queued;
-		tunnels.m_Queue.GetWholeQueue (queued);
+		tunnelPool.m_Queue.GetWholeQueue (queued);
 		return queued;
 	}
 };
@@ -515,14 +515,14 @@ std::vector<uint8_t> MakeStore (const i2p::data::PrivateKeys & keys, uint64_t ex
 void TestShortTunnelCloveOriginAndExpiration (DestinationFixture & destination)
 {
 	using Access = i2p::tunnel::TunnelBuildTestAccess;
-	auto & tunnels = i2p::tunnel::tunnels;
-	const bool previousRunning = Access::OpenQueue (tunnels);
-	Access::Drain (tunnels);
+	auto & tunnelPool = i2p::tunnel::tunnels;
+	const bool previousRunning = Access::OpenQueue (tunnelPool);
+	Access::Drain (tunnelPool);
 	const uint64_t expiration = i2p::util::GetMillisecondsSinceEpoch () + 60'000;
 	const std::vector<uint8_t> payload (8, 0x33);
 
 	destination.ShortTunnelReply (payload, 0x71000001, expiration, false);
-	auto queued = Access::Drain (tunnels);
+	auto queued = Access::Drain (tunnelPool);
 	assert (queued.size () == 1);
 	auto direct = queued.front ();
 	assert (direct && direct->GetTypeID () == i2p::eI2NPShortTunnelBuildReply);
@@ -530,7 +530,7 @@ void TestShortTunnelCloveOriginAndExpiration (DestinationFixture & destination)
 	assert (direct->fromClove && !direct->fromTunnel);
 
 	destination.ShortTunnelReply (payload, 0x71000002, expiration, true);
-	queued = Access::Drain (tunnels);
+	queued = Access::Drain (tunnelPool);
 	assert (queued.size () == 1);
 	auto tunnelOrigin = queued.front ();
 	assert (tunnelOrigin && tunnelOrigin->GetTypeID () == i2p::eI2NPShortTunnelBuildReply);
@@ -543,7 +543,7 @@ void TestShortTunnelCloveOriginAndExpiration (DestinationFixture & destination)
 		0x71000003, expiration);
 	assert (fullDirect);
 	destination.FullCloveMessage (fullDirect, false);
-	queued = Access::Drain (tunnels);
+	queued = Access::Drain (tunnelPool);
 	assert (queued.size () == 1);
 	auto fullDirectMsg = queued.front ();
 	assert (fullDirectMsg && fullDirectMsg->GetMsgID () == 0x71000003);
@@ -554,14 +554,14 @@ void TestShortTunnelCloveOriginAndExpiration (DestinationFixture & destination)
 		0x71000004, expiration);
 	assert (fullTunnel);
 	destination.FullCloveMessage (fullTunnel, true);
-	queued = Access::Drain (tunnels);
+	queued = Access::Drain (tunnelPool);
 	assert (queued.size () == 1);
 	auto fullTunnelMsg = queued.front ();
 	assert (fullTunnelMsg && fullTunnelMsg->GetMsgID () == 0x71000004);
 	assert (fullTunnelMsg->GetExpiration () == expiration);
 	assert (fullTunnelMsg->fromClove && fullTunnelMsg->fromTunnel);
 
-	Access::CloseQueue (tunnels, previousRunning);
+	Access::CloseQueue (tunnelPool, previousRunning);
 }
 }
 

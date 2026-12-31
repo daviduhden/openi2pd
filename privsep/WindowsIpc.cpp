@@ -3457,7 +3457,7 @@ int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, 
 	if (!PinWorkerStandardHandles ())
 	{
 		WorkerFault ("privsep worker: cannot pin standard handles");
-		return 1;
+		return 10;
 	}
 	// The command line is only a claim: the pipe connection is bound to
 	// the
@@ -3467,17 +3467,17 @@ int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, 
 	if (!role)
 	{
 		WorkerFault ("privsep worker: unknown role");
-		return 1;
+		return 11;
 	}
 	if (!WindowsWorkerRoleHasBackend (*role))
 	{
 		WorkerFault ("privsep worker: role has no Windows backend");
-		return 1;
+		return 12;
 	}
 	if (!ValidateCurrentWindowsWorkerToken (*role))
 	{
 		WorkerFault ("privsep worker: token does not match the role isolation policy");
-		return 1;
+		return 13;
 	}
 	const auto pid = ParseWindowsWorkerProcessIdArgument (parentPid);
 	const auto session = ParseWindowsWorkerSessionArgument (parentSession);
@@ -3485,32 +3485,32 @@ int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, 
 	if (!pid || !session || !name || !IsLocalPipeName (*name))
 	{
 		WorkerFault ("privsep worker: invalid supervisor pipe or parent identity");
-		return 1;
+		return 14;
 	}
 	DWORD ownSession = 0;
 	if (!ProcessIdToSessionId (GetCurrentProcessId (), &ownSession) || ownSession != *session)
 	{
 		WorkerFault ("privsep worker: worker session does not match the supervisor");
-		return 1;
+		return 15;
 	}
 	const auto nonce = DecodeWindowsWorkerNonce (nonceHex);
 	if (!nonce)
 	{
 		WorkerFault ("privsep worker: invalid spawn nonce");
-		return 1;
+		return 16;
 	}
 	auto connected = WindowsChannel::ConnectBound (*name, *pid, *session, WORKER_CONNECT_TIMEOUT_MS);
 	if (!connected)
 	{
 		WorkerFault ("privsep worker: cannot connect to the supervisor pipe");
-		return 1;
+		return 17;
 	}
 	auto & channel = *connected;
 	auto hello = EncodeWorkerHelloFrame (*role, *nonce);
 	if (!hello || !channel.Send ({ MessageType::WorkerHello, 0, std::move (*hello) }, WORKER_HELLO_TIMEOUT_MS))
 	{
 		WorkerFault ("privsep worker: cannot send the identity handshake");
-		return 1;
+		return 18;
 	}
 	// The handshake is consumed and accepted before the role applies: the
 	// registry lets only the core receive WorkerHello.
