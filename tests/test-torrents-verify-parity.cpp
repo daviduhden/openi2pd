@@ -396,6 +396,59 @@ static void TestResumeVerificationGate ()
 	assert (!torrent.ApplyVerification (removed.generation, 0, torrent.GetPiece (0).GetBlockEpoch (), false, false));
 }
 
+// Availability/seed-state discovery must wait until the bounded local
+// verification pass stops claiming unproven bytes. Explicit stopped
+// cleanup remains allowed, and the request clears only after the pass ends.
+static void TestVerificationAnnounceGate ()
+{
+	auto fixture = MakeVerifiedTorrent ("announce-gate", true);
+	auto & torrent = *fixture.torrent;
+	assert (!torrent.IsLocalVerificationPending ());
+	assert (torrent.CanAnnounceAvailability (false));
+	assert (torrent.CanAnnounceAvailability (true));
+	torrent.RequestLocalVerification (true, true);
+	assert (torrent.IsLocalVerificationPending ());
+	assert (!torrent.CanAnnounceAvailability (false));
+	assert (torrent.CanAnnounceAvailability (true));
+	assert (!torrent.IsSwarmSeed ());
+	assert (torrent.GetAnnounceProgress ().left > 0 && !torrent.GetAnnounceProgress ().completed);
+	assert (torrent.BeginLocalVerification ());
+	assert (torrent.IsLocalVerificationPending ());
+	assert (!torrent.CanAnnounceAvailability (false));
+	assert (RunLocalVerification (torrent) == 0);
+	// GetNextPieceToVerify() clears the request only after the last piece;
+	// the active chain remains pending until EndLocalVerification().
+	assert (torrent.IsLocalVerificationPending ());
+	assert (!torrent.CanAnnounceAvailability (false));
+	assert (!torrent.IsSwarmSeed ());
+	assert (torrent.GetAnnounceProgress ().left > 0 && !torrent.GetAnnounceProgress ().completed);
+	torrent.EndLocalVerification ();
+	assert (!torrent.IsLocalVerificationPending ());
+	assert (torrent.CanAnnounceAvailability (false));
+	assert (torrent.CanAnnounceAvailability (true));
+	assert (torrent.IsSwarmSeed ());
+	assert (torrent.GetAnnounceProgress ().left == 0 && torrent.GetAnnounceProgress ().completed);
+
+	// RequestLocalVerification(false) on fully verified pieces marks no
+	// piece pending, but the request/active gate still withholds seed state
+	// and left cannot report zero while completed is false.
+	torrent.RequestLocalVerification (false);
+	assert (torrent.IsLocalVerificationPending ());
+	assert (!torrent.IsSwarmSeed ());
+	assert (torrent.GetFullLeft () == torrent.GetLength ());
+	const auto pending = torrent.GetAnnounceProgress ();
+	assert (pending.left == static_cast<int64_t> (torrent.GetLength ()) && !pending.completed);
+	assert (!torrent.CanAnnounceAvailability (false));
+	assert (torrent.BeginLocalVerification ());
+	assert (torrent.GetNextPieceToVerify () == -1);
+	assert (torrent.IsLocalVerificationPending ());
+	assert (!torrent.IsSwarmSeed ());
+	torrent.EndLocalVerification ();
+	assert (!torrent.IsLocalVerificationPending ());
+	assert (torrent.IsSwarmSeed ());
+	assert (torrent.GetAnnounceProgress ().left == 0 && torrent.GetAnnounceProgress ().completed);
+}
+
 // A restart can find one final-named file and one absent file. Only
 // pieces
 // fully backed by existing files are verified; the missing range
@@ -994,13 +1047,19 @@ static void TestConnectionLimitRelations ()
 	assert (fixture.torrent->HasConnectionRoom ());
 	// With no connections there is nothing to rotate and nothing to add.
 	assert (!fixture.torrent->EvictIdleConnection ());
+	static_assert (DEFAULT_MAX_PEERS_PER_TORRENT == 24);
+	static_assert (MAX_PEERS_PER_TORRENT == 40);
+	static_assert (DEFAULT_MAX_PEERS_PER_TORRENT <= MAX_PEERS_PER_TORRENT);
 	static_assert (Torrent::PeerLimitFor (0, 0, MAX_PEERS_PER_TORRENT) == 6);
+	static_assert (Torrent::PeerLimitFor (0, 0, DEFAULT_MAX_PEERS_PER_TORRENT) == 6);
 	static_assert (Torrent::PeerLimitFor (10, 0, 40) == 4);
 	static_assert (Torrent::PeerLimitFor (11, 0, 40) == 10);
 	static_assert (Torrent::PeerLimitFor (25, 0, 40) == 10);
 	static_assert (Torrent::PeerLimitFor (26, 0, 40) == 16);
 	static_assert (Torrent::PeerLimitFor (80, 0, 40) == 16);
 	static_assert (Torrent::PeerLimitFor (81, 0, 200) == MAX_PEERS_PER_TORRENT);
+	static_assert (Torrent::PeerLimitFor (81, 0, DEFAULT_MAX_PEERS_PER_TORRENT) == DEFAULT_MAX_PEERS_PER_TORRENT);
+	static_assert (Torrent::PeerLimitFor (81, 0, MAX_PEERS_PER_TORRENT) == MAX_PEERS_PER_TORRENT);
 	static_assert (Torrent::PeerLimitFor (81, 1, 40) == 6);
 	static_assert (Torrent::PeerLimitFor (81, 16, 40) == 12);
 	static_assert (Torrent::PeerLimitFor (81, 32, 40) == 40);
@@ -1048,6 +1107,7 @@ static void TestConnectionRetirement ()
 int main ()
 {
 	TestResumeVerificationGate ();
+	TestVerificationAnnounceGate ();
 	TestMixedExistingFiles ();
 	TestExistingFinalDataIsHashed ();
 	TestTrackerPeerForms ();

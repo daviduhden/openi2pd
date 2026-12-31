@@ -150,7 +150,39 @@ namespace torrents
 	static_assert (MAX_TORRENT_LENGTH == (uint64_t { 4 } << 40), "MAX_TORRENT_LENGTH must stay at 4 TiB");
 	static_assert (MAX_TORRENT_LENGTH > 0, "MAX_TORRENT_LENGTH must not overflow");
 	static_assert (sizeof (MAX_TORRENT_LENGTH) == sizeof (uint64_t), "limit must be a 64-bit constant");
+	// Java I2PSnark's SnarkManager defaults maxFilesPerTorrent to 2000
+	// (i2psnark.maxFilesPerTorrent). Keep the previous native ceiling as
+	// the bounded absolute maximum so explicit configuration and persisted
+	// local-state records up to 10000 files remain representable, while
+	// imports, creation, admission and existing-torrent loading default to
+	// the Java limit; persisted torrents above 2000 require raising
+	// maxfilespertorrent just as Java requires raising its property.
+	constexpr size_t DEFAULT_MAX_NUM_TORRENT_FILES = 2000;
 	constexpr size_t MAX_NUM_TORRENT_FILES = 10000;
+	static_assert (DEFAULT_MAX_NUM_TORRENT_FILES == 2000, "default file limit must match Java I2PSnark");
+	constexpr bool IsValidNumTorrentFiles (size_t value)
+	{
+		return value >= 1 && value <= MAX_NUM_TORRENT_FILES;
+	}
+	constexpr size_t TorrentFileLimitOrDefault (size_t configured)
+	{
+		return IsValidNumTorrentFiles (configured) ? configured : DEFAULT_MAX_NUM_TORRENT_FILES;
+	}
+	/// Per-job creation limit override read by Torrent::CreateV1 when its
+	/// explicit limit argument is zero. The tunnel scopes this on the disk
+	/// worker around CreateTorrentFromPath without changing creator APIs.
+	size_t CurrentTorrentFileLimit ();
+	class TorrentFileLimitScope
+	{
+	public:
+		explicit TorrentFileLimitScope (size_t limit);
+		~TorrentFileLimitScope ();
+		TorrentFileLimitScope (const TorrentFileLimitScope &) = delete;
+		TorrentFileLimitScope & operator= (const TorrentFileLimitScope &) = delete;
+
+	private:
+		size_t m_Previous = 0;
+	};
 	constexpr size_t MAX_NUM_TRACKERS = 512;
 	constexpr size_t MAX_TRACKER_ANNOUNCE_LENGTH = 2048;
 	constexpr size_t MAX_TORRENT_WEB_SEEDS = 32;
@@ -182,7 +214,12 @@ namespace torrents
 	// responses, PEX, DHT answers nor incoming streams can create an
 	// unbounded set of connections. Rotation evicts only idle established
 	// peers.
+	// Java I2PSnarkUtil.MAX_CONNECTIONS is 24. Keep 40 as the native
+	// explicit-configuration/persisted hard ceiling so existing saved
+	// limits remain valid, but use the Java default for new/default state.
 	constexpr size_t MAX_PEERS_PER_TORRENT = 40;
+	constexpr size_t DEFAULT_MAX_PEERS_PER_TORRENT = 24;
+	static_assert (DEFAULT_MAX_PEERS_PER_TORRENT <= MAX_PEERS_PER_TORRENT, "peer default exceeds hard cap");
 	constexpr size_t MAX_TOTAL_PEERS = 200;
 	// Concurrent outbound dials whose stream is still being established.
 	constexpr size_t MAX_DIALS_PER_TORRENT = 5;
@@ -1473,10 +1510,13 @@ namespace torrents
 		// all paths are relative to name. No filesystem or network operation
 		// is performed. Every created torrent records an automatic
 		// `creation date`; metadata is validated before hashing or building.
+		/// @param maxFilesPerTorrent Explicit file limit, or zero to use the
+		///        active TorrentFileLimitScope/default (2000). Values above
+		///        MAX_NUM_TORRENT_FILES are rejected.
 		static std::shared_ptr<Torrent> CreateV1 (std::string_view name,
 			const std::vector<std::pair<std::filesystem::path, size_t>> & files, size_t pieceLength,
 			const std::vector<InfoHash> & pieceHashes, const TrackerTiers & trackers = { }, bool privateTorrent = false,
-			const CreationMetadata & metadata = { });
+			const CreationMetadata & metadata = { }, size_t maxFilesPerTorrent = 0);
 
 		struct Preview
 		{
@@ -1485,10 +1525,12 @@ namespace torrents
 		};
 		/// Validate borrowed metainfo without allocating peer
 		/// identity, pieces, or hash state. No handles escape.
-		static std::optional<Preview> PreviewMetainfo (std::string_view buf);
+		static std::optional<Preview> PreviewMetainfo (
+			std::string_view buf, size_t maxFilesPerTorrent = DEFAULT_MAX_NUM_TORRENT_FILES);
 
-		Torrent (std::string_view buf);
-		Torrent (const InfoHash & infoHash);
+		Torrent (std::string_view buf, size_t maxFilesPerTorrent = DEFAULT_MAX_NUM_TORRENT_FILES);
+		Torrent (const InfoHash & infoHash, size_t maxFilesPerTorrent = DEFAULT_MAX_NUM_TORRENT_FILES);
+		size_t MaxFilesPerTorrent () const { return m_MaxFilesPerTorrent; }
 		/// Resolve a magnet on its service thread. Verify the complete
 		/// BEP 9 dictionary against the original hash before parsing
 		/// names, files or privacy. A resolved owner cannot be rebound.
@@ -1680,9 +1722,10 @@ namespace torrents
 		const InfoHash & GetInfoHash () const { return m_InfoHash; }
 		// Selected-file left bytes. Skips priority-0 files, whose pieces are
 		// never requested. GetFullLeft() retains the whole-torrent truth used
-		// by tracker accounting and diagnostics, withholding pieces whose
-		// write or local verification is still in flight so announce left
-		// cannot reach 0 while completion is still false.
+		// by tracker accounting and diagnostics, reporting the whole payload
+		// as remaining while local verification is pending and withholding
+		// pieces whose write is still in flight so announce left cannot reach
+		// 0 while completion is still false.
 		size_t GetLeft () const;
 		size_t GetFullLeft () const;
 		// Tracker announce parameters. "left" is the whole-torrent remaining
@@ -1694,8 +1737,9 @@ namespace torrents
 		// progress semantics.
 		AnnounceProgress GetAnnounceProgress () const;
 		/// Service-thread snapshot of whole-swarm payload availability.
-		/// Requires valid metadata and all pieces verified and stored.
-		/// Callers enforce privacy and lifecycle before publication.
+		/// Requires valid metadata, all pieces verified and stored, and no
+		/// pending local verification pass. Callers enforce privacy and
+		/// lifecycle before publication.
 		bool IsSwarmSeed () const;
 		/// Revoke a cached positive DHT seed claim when a
 		/// formerly verified payload can no longer be trusted.
@@ -1883,8 +1927,10 @@ namespace torrents
 		// Service-thread connection accounting. Outbound dials in progress
 		// are accounted for by the tunnel, which also enforces the global
 		// limit.
-		/// Java PeerCoordinator geometry. Keep the native hard cap,
-		/// using Java's reference slope below 32 KiB/s.
+		/// Java PeerCoordinator geometry. The default ceiling is 24 and
+		/// the hard explicit-configuration cap remains 40; the >80-piece
+		/// branch leaves the effective configured ceiling intact. The low
+		/// bandwidth slope uses Java's 24 connection reference constant.
 		static constexpr size_t PeerLimitFor (size_t pieces, uint32_t downloadKiB, size_t ceiling)
 		{
 			auto limit = std::clamp<size_t> (ceiling, 1, MAX_PEERS_PER_TORRENT);
@@ -1919,6 +1965,12 @@ namespace torrents
 		{
 			return m_LocalVerificationRequested.load (std::memory_order_acquire);
 		}
+		/// A request or active pass still withholds availability. Announcing
+		/// or serving as verified before it ends would claim unproven data.
+		bool IsLocalVerificationPending () const;
+		/// Common announce gate: only explicit event=stopped cleanup may
+		/// bypass a pending local verification pass.
+		bool CanAnnounceAvailability (bool stoppedAnnounce) const;
 		// True only for the caller that starts the single verification chain.
 		bool BeginLocalVerification ();
 		/// Copy one coherent sample for service and RPC consumers.
@@ -2036,7 +2088,7 @@ namespace torrents
 			PreviewOnly
 		};
 		explicit Torrent (Purpose purpose = Purpose::Transfer);
-		Torrent (std::string_view buf, Purpose purpose);
+		Torrent (std::string_view buf, Purpose purpose, size_t maxFilesPerTorrent);
 		bool m_PreviewOnly = false;
 		// The optional source is private for isolated provider-failure tests.
 		// Production initialization always selects RAND_bytes.
@@ -2097,6 +2149,7 @@ namespace torrents
 		int m_AnnounceTrackerID; // -1 not set
 		std::filesystem::path m_FullPath;
 		size_t m_Length, m_PieceLength;
+		size_t m_MaxFilesPerTorrent = DEFAULT_MAX_NUM_TORRENT_FILES;
 		std::vector<uint8_t> m_Info; // for BEP9
 		InfoHash m_InfoHash { }; // SHA-1 of the original info bytes, immutable after construction
 		MetadataDownload m_MetadataDownload;
@@ -2148,8 +2201,12 @@ namespace torrents
 	{
 		static constexpr uint32_t MaxKiB = 1024 * 1024;
 		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 20;
-		uint32_t peerCeiling = MAX_PEERS_PER_TORRENT;
+		uint32_t peerCeiling = DEFAULT_MAX_PEERS_PER_TORRENT;
 		bool explicitSlots = false; // Configuration only.
+		// Java-compatible per-torrent file limit, config-only (not in
+		// limits-v1). Default 2000; explicit configuration may raise it to
+		// MAX_NUM_TORRENT_FILES.
+		uint32_t maxFilesPerTorrent = DEFAULT_MAX_NUM_TORRENT_FILES;
 		static constexpr size_t RecordSize = 11;
 		/// Bound rates and explicit slots. Report any reduction.
 		bool Constrain (const TransferLimits & configured);
@@ -2158,8 +2215,9 @@ namespace torrents
 		/// Reject unknown versions, lengths and invalid limits.
 		static std::optional<TransferLimits> Decode (std::string_view bytes);
 		/// Reject malformed or out-of-range decimal configuration.
-		static std::optional<TransferLimits> Parse (
-			std::string_view download, std::string_view upload, std::string_view slots);
+		/// @param maxFiles Decimal maxFilesPerTorrent; omitted keeps 2000.
+		static std::optional<TransferLimits> Parse (std::string_view download, std::string_view upload,
+			std::string_view slots, std::string_view maxFiles = "2000");
 	};
 	static_assert (TransferLimits::MaxKiB == TORRENT_BUDGET_MAX_KIB, "layered limit range must match");
 

@@ -67,8 +67,10 @@ size_t SelectTorrentPieceLength (uint64_t totalBytes, size_t requested = 0);
 /// @warning Run on the storage worker. POSIX opens each descendant
 ///          beneath an anchored directory descriptor with O_NOFOLLOW.
 ///          Windows rejects observed reparse points but retains a
-///          check/open race. The result is not marked complete or
-///          verified for seeding.
+///          check/open race. Traversal stops once the active
+///          CurrentTorrentFileLimit()/TorrentFileLimitScope count would
+///          be exceeded and fails before hashing. The result is not
+///          marked complete or verified for seeding.
 /// @see https://www.bittorrent.org/beps/bep_0003.html
 std::shared_ptr<Torrent> CreateTorrentFromPath (const std::filesystem::path & root,
 	const std::filesystem::path & relativePath, const TorrentCreateOptions & options, std::string & error);

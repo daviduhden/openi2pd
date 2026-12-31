@@ -6,6 +6,7 @@
  * Fixtures need no live peer. Removal tests join the service and disk
  * workers. Checkpoints precede the corresponding allocating operations.
  */
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cassert>
@@ -21,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 #include <boost/asio/executor_work_guard.hpp>
@@ -86,6 +88,39 @@ struct AdmissionCountingStorage final : TorrentPayloadStorage
 		++removes;
 		return false;
 	}
+};
+
+struct VerifyingDocumentStorage final : TorrentPayloadStorage
+{
+	std::unordered_map<std::string, std::vector<uint8_t>> files;
+	std::unordered_map<uint64_t, std::string> handles;
+	uint64_t next = 1;
+	bool UsesFinalNames () const override { return true; }
+	uint64_t Open (const std::filesystem::path & relative, uint64_t length, bool create, std::string & error) override
+	{
+		if (create)
+		{
+			error = "unexpected create";
+			return 0;
+		}
+		const auto name = relative.generic_string ();
+		const auto found = files.find (name);
+		if (found == files.end () || found->second.size () != length) return 0;
+		const auto id = next++;
+		handles.emplace (id, name);
+		return id;
+	}
+	bool Read (uint64_t handle, uint64_t offset, std::span<uint8_t> bytes, std::string &) override
+	{
+		const auto found = handles.find (handle);
+		if (found == handles.end ()) return false;
+		const auto & data = files.at (found->second);
+		if (offset > data.size () || bytes.size () > data.size () - offset) return false;
+		std::copy_n (data.data () + offset, bytes.size (), bytes.data ());
+		return true;
+	}
+	bool Write (uint64_t, uint64_t, std::span<const uint8_t>, std::string &) override { return false; }
+	bool Close (uint64_t handle, std::string &) override { return handles.erase (handle) == 1; }
 };
 
 struct ProbePayloadStorage final : TorrentPayloadStorage
@@ -3245,6 +3280,161 @@ struct TorrentAdmissionTestAccess
 		SetTorrentPayloadStorageFactory ({ });
 	}
 
+	static void LimitDefaultsAndAdmission ()
+	{
+		const TransferLimits defaults;
+		assert (defaults.peerCeiling == DEFAULT_MAX_PEERS_PER_TORRENT);
+		assert (defaults.maxFilesPerTorrent == DEFAULT_MAX_NUM_TORRENT_FILES);
+		assert (DEFAULT_MAX_PEERS_PER_TORRENT == 24);
+		assert (DEFAULT_MAX_NUM_TORRENT_FILES == 2000);
+		const auto parsed = TransferLimits::Parse ("0", "0", "20");
+		assert (parsed && parsed->peerCeiling == DEFAULT_MAX_PEERS_PER_TORRENT
+			&& parsed->maxFilesPerTorrent == DEFAULT_MAX_NUM_TORRENT_FILES);
+		const auto minimum = TransferLimits::Parse ("0", "0", "20", "1");
+		assert (minimum && minimum->maxFilesPerTorrent == 1);
+		const auto raisedText = std::to_string (MAX_NUM_TORRENT_FILES);
+		const auto raised = TransferLimits::Parse ("0", "0", "20", raisedText);
+		assert (raised && raised->maxFilesPerTorrent == MAX_NUM_TORRENT_FILES);
+		for (const auto bad : { "", "0", "-1", "10001", "x", "00000000000" })
+			assert (!TransferLimits::Parse ("0", "0", "20", bad));
+		assert (TorrentFileLimitOrDefault (0) == DEFAULT_MAX_NUM_TORRENT_FILES);
+		assert (TorrentFileLimitOrDefault (MAX_NUM_TORRENT_FILES + 1) == DEFAULT_MAX_NUM_TORRENT_FILES);
+
+		TorrentsTunnel defaultTunnel ("limit-default", nullptr, "/unused-authority", "", false);
+		assert (defaultTunnel.PeerCeiling () == DEFAULT_MAX_PEERS_PER_TORRENT);
+		InitTempDir dir;
+		const auto root = dir.path.string ();
+		TransferLimits configured;
+		configured.peerCeiling = MAX_PEERS_PER_TORRENT;
+		configured.maxFilesPerTorrent = 1;
+		TorrentsTunnel configuredTunnel (
+			"limit-configured", nullptr, root, "", false, "", false, configured);
+		assert (configuredTunnel.PeerCeiling () == MAX_PEERS_PER_TORRENT);
+		assert (configuredTunnel.m_ConfiguredLimits.maxFilesPerTorrent == 1);
+		configuredTunnel.ApplyLimits (configured, false, false);
+		assert (configuredTunnel.m_TransferLimits.maxFilesPerTorrent == 1);
+
+		// The configured file cap is enforced before initialization touches
+		// files even when a caller constructs a larger Torrent directly.
+		auto two = Torrent::CreateV1 (
+			"limit-two", { { "a", 1 }, { "b", 1 } }, MIN_PIECE_LENGTH, { Hash (50) }, { }, false, { }, 2);
+		assert (two && two->GetFiles ().size () == 2);
+		two->SetFullPath (dir.path / "limit-two");
+		TorrentPeerIDTestAccess::SetCapacity (*two, true, true);
+		RegisterTorrent (configuredTunnel, two, 1);
+		auto plan = configuredTunnel.BuildTorrentInitPlan (two);
+		assert (plan.error && plan.files.empty ());
+		// Build only plans; production always commits the live error plan,
+		// which records the filesystem error and releases admission capacity
+		// without publishing files.
+		configuredTunnel.CommitTorrentInitPlan (two, std::move (plan));
+		assert (two->GetError () == eTorrentErrorFilesystem);
+		assert (!TorrentPeerIDTestAccess::CapacityPending (*two));
+		assert (!TorrentPeerIDTestAccess::CapacityManaged (*two));
+		assert (!TorrentPeerIDTestAccess::AnnounceAfterCapacity (*two));
+	}
+
+	static void VerificationDiscoveryGate ()
+	{
+		InitTempDir dir;
+		boost::asio::io_context service;
+		auto tunnel = MakeInitTunnel (service, "verify-gate", dir.path);
+		std::vector<uint8_t> payload (MIN_PIECE_LENGTH);
+		for (size_t i = 0; i < payload.size (); ++i) payload[i] = static_cast<uint8_t> ((i * 17 + 3) & 0xFF);
+		Torrent::InfoHash digest { };
+		SHA1 (payload.data (), payload.size (), digest.data ());
+		auto storage = std::make_shared<VerifyingDocumentStorage> ();
+		storage->files.emplace ("verify-gate/file.bin", payload);
+		SetTorrentPayloadStorageFactory (
+			[storage] (const std::string &, const std::string &) -> std::shared_ptr<TorrentPayloadStorage>
+			{ return storage; });
+		auto torrent = Torrent::CreateV1 (
+			"verify-gate", { { "file.bin", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { digest });
+		assert (torrent && torrent->GetNumPieces () == 1);
+		torrent->SetAnnounce ("udp://verify-tracker.i2p/announce");
+		Torrent::TrackerTiers tiers { { "udp://verify-tracker.i2p/announce" } };
+		assert (torrent->SetTrackerTiers (tiers));
+		assert (tunnel->AddTracker ("udp://verify-tracker.i2p/announce", true) == 0);
+		tunnel->RegisterTorrentTrackers (*torrent, true);
+		torrent->SetFullPath (dir.path / "verify-gate");
+		TorrentPeerIDTestAccess::SetCapacity (*torrent, true, true);
+		RegisterTorrent (*tunnel, torrent, 1);
+		auto & status = tunnel->m_AdminState.at (torrent->GetInfoHash ());
+		status.initialDiscoveryPending = false;
+		status.loaded = true;
+		auto plan = tunnel->BuildTorrentInitPlan (torrent);
+		assert (plan.documentStorage && plan.files.size () == 1 && plan.files.front ().present);
+		tunnel->CommitTorrentInitPlan (torrent, std::move (plan));
+		assert (torrent->IsLocalVerificationPending ());
+		assert (!torrent->CanAnnounceAvailability (false));
+		assert (torrent->CanAnnounceAvailability (true));
+		assert (!torrent->IsSwarmSeed ());
+		assert (torrent->GetAnnounceProgress ().left > 0 && !torrent->GetAnnounceProgress ().completed);
+		assert (!tunnel->CanDiscoverTorrent (torrent));
+		assert (status.announceOnWake);
+		// DHT discovery and tracker-peer admission also stay gated while
+		// local verification withholds availability.
+		TorrentsDHT dht (*tunnel, 1234, "");
+		assert (dht.IsInitialized ());
+		std::vector<i2p::data::IdentHash> dhtPeers (1);
+		dhtPeers.front ().Fill (0x5A);
+		assert (dht.AdmitTrackerPeers (torrent, dhtPeers, MAX_DHT_TRACKER_ADMIT_PEERS) == 0);
+		dht.GetPeersAndAnnounce (torrent);
+		assert (dht.GetNumTorrents () == 0);
+		// A periodic/discovery retry during hashing must neither announce
+		// nor consume the deferred start state.
+		tunnel->DiscoverAddedTorrent (torrent);
+		assert (status.announceOnWake && tunnel->m_TrackerRequests.Size () == 0);
+
+		// A direct tracker request is refused for every availability/seed
+		// state while pending, but explicit stopped cleanup still reaches
+		// the tracker.
+		auto & tracker = tunnel->m_Trackers[0];
+		std::get<2> (tracker) = 0x1234ULL;
+		std::get<3> (tracker) = i2p::util::GetMonotonicMilliseconds () + 60000;
+		std::get<4> (tracker) = 6006;
+		tunnel->m_DatagramAnnounceForTesting = &DatagramAnnounceHook;
+		datagramHookCalls = 0;
+		datagramHookEvents.clear ();
+		assert (!tunnel->RequestTracker (0, torrent, eTrackerAnnounceEventStarted));
+		assert (!tunnel->RequestTracker (0, torrent, eTrackerAnnounceEventNone));
+		assert (!tunnel->RequestTracker (0, torrent, eTrackerAnnounceEventCompleted));
+		assert (datagramHookCalls == 0);
+		assert (tunnel->RequestTracker (0, torrent, eTrackerAnnounceEventStopped));
+		assert (datagramHookCalls == 1 && datagramHookEvent == eTrackerAnnounceEventStopped);
+		std::get<2> (tracker) = 0x1234ULL;
+		std::get<3> (tracker) = i2p::util::GetMonotonicMilliseconds () + 60000;
+		std::get<4> (tracker) = 6006;
+		datagramHookCalls = 0;
+		datagramHookEvents.clear ();
+
+		for (int round = 0; round < 12; ++round)
+		{
+			tunnel->GetDiskIOService ().restart ();
+			while (tunnel->GetDiskIOService ().poll_one ()) { }
+			service.restart ();
+			while (service.poll_one ()) { }
+			if (round > 0 && !torrent->IsLocalVerificationPending () && !status.announceOnWake) break;
+		}
+		assert (!torrent->IsLocalVerificationPending ());
+		assert (!status.announceOnWake);
+		assert (tunnel->CanDiscoverTorrent (torrent));
+		assert (!datagramHookEvents.empty () && datagramHookEvents.front () == eTrackerAnnounceEventStarted);
+		// Drain the completion promotion continuation as well.
+		for (int drain = 0; drain < 2; ++drain)
+		{
+			tunnel->GetDiskIOService ().restart ();
+			while (tunnel->GetDiskIOService ().poll_one ()) { }
+			service.restart ();
+			while (service.poll_one ()) { }
+		}
+		assert (tunnel->m_TrackerRequests.Size () == 0);
+		tunnel->m_DatagramAnnounceForTesting = nullptr;
+		tunnel->ReleaseTorrentTrackers (torrent->GetInfoHash ());
+		UnregisterTorrent (*tunnel, torrent, 1);
+		SetTorrentPayloadStorageFactory ({ });
+	}
+
 	static void CreationWebSeedAdmission ()
 	{
 		TorrentsTunnel tunnel ("creation-web", nullptr, "/unused-authority", "", false);
@@ -3471,6 +3661,8 @@ int main ()
 	i2p::torrents::TorrentAdmissionTestAccess::InitPlanStaleInstance ();
 	i2p::torrents::TorrentAdmissionTestAccess::InitPlanScratchAndResume ();
 	i2p::torrents::TorrentAdmissionTestAccess::InitPlanDocumentCleanup ();
+	i2p::torrents::TorrentAdmissionTestAccess::LimitDefaultsAndAdmission ();
+	i2p::torrents::TorrentAdmissionTestAccess::VerificationDiscoveryGate ();
 	i2p::torrents::TorrentAdmissionTestAccess::CreationWebSeedAdmission ();
 	i2p::torrents::TorrentAdmissionTestAccess::LayeredLimits ();
 	i2p::torrents::TorrentAdmissionTestAccess::PaddingFiles ();

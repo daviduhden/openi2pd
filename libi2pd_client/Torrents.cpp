@@ -70,6 +70,27 @@ namespace i2p
 {
 namespace torrents
 {
+	namespace
+	{
+		thread_local size_t g_TorrentFileLimit = DEFAULT_MAX_NUM_TORRENT_FILES;
+	}
+
+	size_t CurrentTorrentFileLimit ()
+	{
+		return g_TorrentFileLimit;
+	}
+
+	TorrentFileLimitScope::TorrentFileLimitScope (size_t limit)
+		: m_Previous (g_TorrentFileLimit)
+	{
+		g_TorrentFileLimit = TorrentFileLimitOrDefault (limit);
+	}
+
+	TorrentFileLimitScope::~TorrentFileLimitScope ()
+	{
+		g_TorrentFileLimit = m_Previous;
+	}
+
 	struct UploadLoadLedger::BudgetState
 	{
 		// A removed peer may still have canceled reads in the disk queue.
@@ -175,7 +196,7 @@ namespace torrents
 	}
 
 	std::optional<TransferLimits> TransferLimits::Parse (
-		std::string_view download, std::string_view upload, std::string_view slots)
+		std::string_view download, std::string_view upload, std::string_view slots, std::string_view maxFiles)
 	{
 		const auto read = [] (std::string_view text, uint32_t & result)
 		{
@@ -187,7 +208,8 @@ namespace torrents
 		TransferLimits limits;
 		if (!read (download, limits.downloadKiB) || limits.downloadKiB > MaxKiB || !read (upload, limits.uploadKiB)
 			|| limits.uploadKiB > MaxKiB || !read (slots, limits.uploadSlots) || !limits.uploadSlots
-			|| limits.uploadSlots > MAX_TOTAL_PEERS)
+			|| limits.uploadSlots > MAX_TOTAL_PEERS || !read (maxFiles, limits.maxFilesPerTorrent)
+			|| !IsValidNumTorrentFiles (limits.maxFilesPerTorrent))
 			return std::nullopt;
 		return limits;
 	}
@@ -2860,31 +2882,33 @@ namespace torrents
 		m_HasPeerID = true;
 	}
 
-	std::optional<Torrent::Preview> Torrent::PreviewMetainfo (std::string_view buf)
+	std::optional<Torrent::Preview> Torrent::PreviewMetainfo (std::string_view buf, size_t maxFilesPerTorrent)
 	{
-		if (buf.empty () || buf.size () > MAX_TORRENT_METADATA_SIZE) return { };
-		Torrent parsed (buf, Purpose::PreviewOnly);
+		if (!IsValidNumTorrentFiles (maxFilesPerTorrent) || buf.empty () || buf.size () > MAX_TORRENT_METADATA_SIZE)
+			return { };
+		Torrent parsed (buf, Purpose::PreviewOnly, maxFilesPerTorrent);
 		if (parsed.m_Error || parsed.m_Name.empty () || !parsed.m_PieceLength || !parsed.m_Length) return { };
 		return Preview { parsed.m_Length, parsed.m_IsPrivate };
 	}
 
-	Torrent::Torrent (std::string_view buf)
-		: Torrent (buf, Purpose::Transfer)
+	Torrent::Torrent (std::string_view buf, size_t maxFilesPerTorrent)
+		: Torrent (buf, Purpose::Transfer, maxFilesPerTorrent)
 	{
 	}
 
-	Torrent::Torrent (std::string_view buf, Purpose purpose)
+	Torrent::Torrent (std::string_view buf, Purpose purpose, size_t maxFilesPerTorrent)
 		: Torrent (purpose)
 	{
 		// One ceiling covers peer metadata, control/startup import, RPC and
 		// delegated persistence. Reject before parsing or session admission.
-		if (buf.empty () || buf.size () > MAX_TORRENT_METADATA_SIZE)
+		if (!IsValidNumTorrentFiles (maxFilesPerTorrent) || buf.empty () || buf.size () > MAX_TORRENT_METADATA_SIZE)
 		{
 			m_InfoHash.fill (0);
 			m_Error = eTorrentErrorMalformedMetaInfo;
 			m_IsStopped = true;
 			return;
 		}
+		m_MaxFilesPerTorrent = maxFilesPerTorrent;
 		const bool previousPrivate = m_IsPrivate;
 		auto len = ParseDictionary (buf,
 			[this] (std::string_view key, std::string_view buf) -> size_t
@@ -3071,9 +3095,16 @@ namespace torrents
 		m_Comments.SetPrivate (m_IsPrivate);
 	}
 
-	Torrent::Torrent (const InfoHash & infoHash)
+	Torrent::Torrent (const InfoHash & infoHash, size_t maxFilesPerTorrent)
 		: Torrent ()
 	{
+		if (!IsValidNumTorrentFiles (maxFilesPerTorrent))
+		{
+			m_Error = eTorrentErrorMalformedMetaInfo;
+			m_IsStopped = true;
+			return;
+		}
+		m_MaxFilesPerTorrent = maxFilesPerTorrent;
 		m_InfoHash = infoHash;
 	}
 
@@ -3124,7 +3155,7 @@ namespace torrents
 				l, (const uint8_t *)hashes.substr (i * SHA_DIGEST_LENGTH, SHA_DIGEST_LENGTH).data ());
 			totalLen += l;
 		}
-		m_PeerLimit.store (PeerLimitFor (m_Pieces.size (), 0, MAX_PEERS_PER_TORRENT));
+		m_PeerLimit.store (PeerLimitFor (m_Pieces.size (), 0, DEFAULT_MAX_PEERS_PER_TORRENT));
 		return len;
 	}
 
@@ -3471,15 +3502,22 @@ namespace torrents
 	std::shared_ptr<Torrent> Torrent::CreateV1 (std::string_view name,
 		const std::vector<std::pair<std::filesystem::path, size_t>> & files, size_t pieceLength,
 		const std::vector<InfoHash> & pieceHashes, const TrackerTiers & trackers, bool privateTorrent,
-		const CreationMetadata & metadata)
+		const CreationMetadata & metadata, size_t maxFilesPerTorrent)
 	{
-		if (!IsValidTorrentMetaText (metadata.comment, 1024) || !IsValidTorrentMetaText (metadata.createdBy, 255)
+		const size_t maxFiles = maxFilesPerTorrent ? maxFilesPerTorrent : CurrentTorrentFileLimit ();
+		if (!IsValidNumTorrentFiles (maxFiles) || !IsValidTorrentMetaText (metadata.comment, 1024)
+			|| !IsValidTorrentMetaText (metadata.createdBy, 255)
 			|| !IsValidTorrentCreationWebSeeds (metadata.webSeeds, privateTorrent)
 			|| (metadata.creationDate && *metadata.creationDate < 0))
 			return nullptr;
 		const bool hasTracker = std::any_of (
 			trackers.begin (), trackers.end (), [] (const std::vector<std::string> & tier) { return !tier.empty (); });
-		if (name.empty () || AdjustName (name) != name || files.empty () || files.size () > MAX_NUM_TORRENT_FILES
+		if (files.size () > maxFiles)
+		{
+			LogPrint (eLogError, "Torrents: Refusing torrent creation with too many files (limit ", maxFiles, ")");
+			return nullptr;
+		}
+		if (name.empty () || AdjustName (name) != name || files.empty ()
 			|| pieceLength < MIN_PIECE_LENGTH || pieceLength > MAX_PIECE_LENGTH || pieceHashes.empty ()
 			|| pieceHashes.size () > MAX_NUM_TORRENT_PIECES || (privateTorrent && !hasTracker))
 			return nullptr;
@@ -3540,7 +3578,7 @@ namespace torrents
 		if (!encodedCreatedBy.empty ()) outer.emplace_back ("created by", encodedCreatedBy);
 		if (!encodedWebSeeds.empty ()) outer.emplace_back ("url-list", encodedWebSeeds);
 		outer.emplace_back ("creation date", encodedCreationDate);
-		auto result = std::make_shared<Torrent> (CreateDictionary (outer));
+		auto result = std::make_shared<Torrent> (CreateDictionary (outer), maxFiles);
 		if (result->GetError () || !result->IsValid ()) return nullptr;
 		if (!trackers.empty () && !result->SetTrackerTiers (trackers)) return nullptr;
 		for (const auto & tier : result->m_TrackerTiers)
@@ -3714,9 +3752,9 @@ namespace torrents
 					m_Error = eTorrentErrorMalformedMetaInfo;
 					return len;
 				}
-				if (m_Files.size () >= MAX_NUM_TORRENT_FILES)
+				if (m_Files.size () >= m_MaxFilesPerTorrent)
 				{
-					LogPrint (eLogError, "Torrents: Too many files in torrent");
+					LogPrint (eLogError, "Torrents: Too many files in torrent (limit ", m_MaxFilesPerTorrent, ")");
 					m_Error = eTorrentErrorMalformedMetaInfo;
 					return len;
 				}
@@ -3765,6 +3803,10 @@ namespace torrents
 
 	size_t Torrent::GetFullLeft () const
 	{
+		// While local hashing is pending the seed state is unproven. Report
+		// the whole payload as remaining so tracker "left" cannot reach 0
+		// while event=completed is false.
+		if (IsLocalVerificationPending ()) return m_Length;
 		if (IsComplete () && AreAllPiecesVerified ()) return 0;
 		size_t completed = 0;
 		// A piece whose write or local verification is still in flight is
@@ -3801,7 +3843,8 @@ namespace torrents
 
 	bool Torrent::IsSwarmSeed () const
 	{
-		return IsValid () && AreAllPiecesVerified () && GetError () == eTorrentErrorNoError;
+		return IsValid () && AreAllPiecesVerified () && GetError () == eTorrentErrorNoError
+			&& !IsLocalVerificationPending ();
 	}
 
 	int TrackerSchedule::AdvertisedInterval (int64_t intervalSeconds)
@@ -4404,6 +4447,18 @@ namespace torrents
 			++index;
 		}
 		m_IsComplete.store (true, std::memory_order_release);
+	}
+
+	bool Torrent::IsLocalVerificationPending () const
+	{
+		return m_LocalVerificationRequested.load (std::memory_order_acquire)
+			|| m_LocalVerificationActive.load (std::memory_order_acquire);
+	}
+
+	bool Torrent::CanAnnounceAvailability (bool stoppedAnnounce) const
+	{
+		if (stoppedAnnounce) return true;
+		return !IsLocalVerificationPending () && GetError () == eTorrentErrorNoError && !IsRemoved () && !IsStopped ();
 	}
 
 	void Torrent::RequestLocalVerification (bool markAllPieces, bool includeIncomplete)

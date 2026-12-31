@@ -326,20 +326,30 @@ namespace torrents
 		DHTTorrent () = default;
 
 		std::string GetBEncodedPeers (bool noSeeds = false, const i2p::data::IdentHash * exclude = nullptr) const;
-		// local=true reserves one slot for our own rendezvous identity even
-		// when remote announcers have filled the normal per-torrent cap.
+		// The remote cache is capped at MAX_DHT_PEERS_PER_TORRENT. A full
+		// cache admits a new remote peer by evicting the oldest non-local
+		// entry (expired entries first, deterministic hash tie-break), so
+		// remote announcements cannot permanently deny new peers. local=true
+		// reserves one additional slot for our own rendezvous identity; that
+		// protected entry is never evicted by a remote admission, and a
+		// remote announcement cannot refresh or replace it. Returns true only
+		// when a new entry was inserted.
 		bool AddPeer (const i2p::data::IdentHash & peer, bool seed = false, bool local = false);
 		/// Refresh our reserved slot on the service thread. Retain
 		/// only weak session authority. True means insertion.
 		bool AddLocalPeer (const i2p::data::IdentHash & peer, const std::shared_ptr<Torrent> & torrent);
-		/// The caller must also check tunnel membership and the
-		/// private hash registry before starting any network work.
+		/// Publication gate: requires a publishable identity and lifecycle
+		/// state, no filesystem error and no pending local verification.
+		/// The caller must also check tunnel membership and the private
+		/// hash registry before starting any network work.
 		static bool CanAnnounce (const Torrent & torrent)
 		{
-			return torrent.HasPeerID () && !torrent.IsStopped () && !torrent.IsRemoved () && !torrent.IsPrivate ();
+			return CanAnnounceRendezvous (torrent) && torrent.CanAnnounceAvailability (false);
 		}
 		/// Encode owned arguments or return empty on refusal.
-		/// Call on the service thread with an opaque token.
+		/// Call on the service thread with an opaque token. While local
+		/// verification is pending the seed bit is always zero, even if a
+		/// cached rendezvous entry still carries an older seed claim.
 		static std::string AnnounceArguments (const NodeID & id, const Torrent & torrent, std::string_view token);
 		bool RemovePeer (const i2p::data::IdentHash & peer);
 		bool CleanUp (uint64_t ts); // return true if empty
@@ -353,6 +363,13 @@ namespace torrents
 		std::unordered_set<i2p::data::IdentHash> GetPeers () const;
 
 	private:
+		// Leecher rendezvous state may still be encoded or refreshed while
+		// verification is pending, but never as a seed. Publication and
+		// discovery use the stricter CanAnnounce above.
+		static bool CanAnnounceRendezvous (const Torrent & torrent)
+		{
+			return torrent.HasPeerID () && !torrent.IsStopped () && !torrent.IsRemoved () && !torrent.IsPrivate ();
+		}
 		struct Local
 		{
 			i2p::data::IdentHash peer;
@@ -361,7 +378,17 @@ namespace torrents
 		};
 		std::optional<Local> m_Local;
 		bool Visible (const i2p::data::IdentHash & peer, uint64_t now, uint64_t updated, bool seed, bool noSeeds) const;
-		std::unordered_map<i2p::data::IdentHash, std::pair<uint64_t, bool>> m_Peers; // monotonic update time, seed
+		bool AddPeerAt (const i2p::data::IdentHash & peer, bool seed, bool local, uint64_t ts);
+		struct Peer
+		{
+			uint64_t updated = 0;
+			bool seed = false;
+			bool local = false;
+		};
+		// One optional reserved local entry plus at most
+		// MAX_DHT_PEERS_PER_TORRENT evictable remote entries.
+		std::unordered_map<i2p::data::IdentHash, Peer> m_Peers;
+		friend struct DHTTorrentTestAccess;
 	};
 
 	enum KRPCQuery
@@ -714,13 +741,15 @@ namespace torrents
 
 		void SendPingQuery (const i2p::data::IdentHash & toIdent, uint16_t toPort);
 		/// Announce a torrent through the I2P DHT and start a bounded
-		/// get_peers lookup. Private, locally private, stopped and removed
-		/// torrents are ignored, and a rendezvous hit reuses peers that
-		/// already announced here instead of running a full lookup.
-		/// Everything stays on the tunnel service thread.
+		/// get_peers lookup. Private, locally private, stopped, removed,
+		/// errored and verification-pending torrents are ignored, and a
+		/// rendezvous hit reuses peers that already announced here instead
+		/// of running a full lookup. Everything stays on the tunnel service
+		/// thread.
 		void GetPeersAndAnnounce (std::shared_ptr<Torrent> torrent);
 		// Remove only our own rendezvous identity after stop/remove. Remote
-		// announcers remain until their normal expiry.
+		// announcers remain until their normal expiry. This explicit cleanup
+		// stays allowed while local verification is pending.
 		void Unannounce (const Torrent::InfoHash & infoHash);
 		// Metadata disclosed that the swarm is private: remember the hash so
 		// no later get_peers/announce_peer is answered or accepted for it,

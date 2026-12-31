@@ -72,6 +72,13 @@ namespace
 		Descriptor (const Descriptor &) = delete;
 		Descriptor & operator= (const Descriptor &) = delete;
 	};
+	enum class CollectResult
+	{
+		Ok,
+		Cancelled,
+		TooManyFiles,
+		Refused
+	};
 #ifndef _WIN32
 	// Walk path components from the trusted root descriptor. Every
 	// step uses O_NOFOLLOW and intermediate steps O_DIRECTORY;
@@ -100,26 +107,29 @@ namespace
 		return result;
 	}
 	// Depth, entry, file-count and total-size limits fail the whole
-	// walk. Symlinks and non-regular entries also fail closed because
-	// they cannot be hashed reproducibly from a single open file.
-	bool Collect (int root, const std::filesystem::path & path, size_t depth, std::vector<File> & files,
-		size_t & entries, uint64_t & total, const std::function<bool ()> & cancelled)
+	// walk. The configured per-torrent file limit is enforced during
+	// traversal so an oversized tree stops before hashing. Symlinks and
+	// non-regular entries also fail closed because they cannot be hashed
+	// reproducibly from a single open file.
+	CollectResult Collect (int root, const std::filesystem::path & path, size_t depth, size_t maxFiles,
+		std::vector<File> & files, size_t & entries, uint64_t & total, const std::function<bool ()> & cancelled)
 	{
-		if ((cancelled && cancelled ()) || depth > 128 || ++entries > MAX_NUM_TORRENT_FILES * 2) return false;
+		if (cancelled && cancelled ()) return CollectResult::Cancelled;
+		if (depth > 128 || ++entries > MAX_NUM_TORRENT_FILES * 2) return CollectResult::Refused;
 		Descriptor fd (OpenRelative (root, path));
 		struct stat status;
-		if (fd.value < 0 || ::fstat (fd.value, &status)) return false;
+		if (fd.value < 0 || ::fstat (fd.value, &status)) return CollectResult::Refused;
 		if (S_ISREG (status.st_mode))
 		{
-			if (status.st_size < 0 || static_cast<uint64_t> (status.st_size) > MAX_TORRENT_LENGTH - total
-				|| files.size () >= MAX_NUM_TORRENT_FILES)
-				return false;
+			if (files.size () >= maxFiles) return CollectResult::TooManyFiles;
+			if (status.st_size < 0 || static_cast<uint64_t> (status.st_size) > MAX_TORRENT_LENGTH - total)
+				return CollectResult::Refused;
 			total += status.st_size;
 			files.push_back ({ path, static_cast<uint64_t> (status.st_size), status.st_dev, status.st_ino,
 				status.st_mtime, status.st_ctime });
-			return true;
+			return CollectResult::Ok;
 		}
-		if (!S_ISDIR (status.st_mode)) return false;
+		if (!S_ISDIR (status.st_mode)) return CollectResult::Refused;
 		// fdopendir takes ownership. Child opens remain rooted at the trusted
 		// anchor, so a renamed/symlinked intermediate path cannot redirect
 		// IO.
@@ -131,17 +141,19 @@ namespace
 			}
 		};
 		std::unique_ptr<DIR, DirectoryCloser> directory (::fdopendir (fd.value));
-		if (!directory) return false;
+		if (!directory) return CollectResult::Refused;
 		fd.value = -1;
 		errno = 0;
 		while (auto entry = ::readdir (directory.get ()))
 		{
 			std::string name (entry->d_name);
 			if (name == "." || name == "..") continue;
-			if (!Collect (root, path / name, depth + 1, files, entries, total, cancelled)) return false;
+			const auto result
+				= Collect (root, path / name, depth + 1, maxFiles, files, entries, total, cancelled);
+			if (result != CollectResult::Ok) return result;
 			errno = 0;
 		}
-		return errno == 0;
+		return errno == 0 ? CollectResult::Ok : CollectResult::Refused;
 	}
 #else
 	// Windows path checks are name-based and can race a concurrent
@@ -159,35 +171,38 @@ namespace
 		}
 		return true;
 	}
-	bool Collect (const std::filesystem::path & root, const std::filesystem::path & path, size_t depth,
-		std::vector<File> & files, size_t & entries, uint64_t & total, const std::function<bool ()> & cancelled)
+	CollectResult Collect (const std::filesystem::path & root, const std::filesystem::path & path, size_t depth,
+		size_t maxFiles, std::vector<File> & files, size_t & entries, uint64_t & total,
+		const std::function<bool ()> & cancelled)
 	{
-		if ((cancelled && cancelled ()) || depth > 128 || ++entries > MAX_NUM_TORRENT_FILES * 2
-			|| !NoReparse (root, path))
-			return false;
+		if (cancelled && cancelled ()) return CollectResult::Cancelled;
+		if (depth > 128 || ++entries > MAX_NUM_TORRENT_FILES * 2 || !NoReparse (root, path))
+			return CollectResult::Refused;
 		std::error_code ec;
 		auto full = root / path;
 		auto status = std::filesystem::symlink_status (full, ec);
-		if (ec) return false;
+		if (ec) return CollectResult::Refused;
 		if (std::filesystem::is_regular_file (status))
 		{
+			if (files.size () >= maxFiles) return CollectResult::TooManyFiles;
 			auto size = std::filesystem::file_size (full, ec);
-			if (ec || size > MAX_TORRENT_LENGTH - total || files.size () >= MAX_NUM_TORRENT_FILES) return false;
+			if (ec || size > MAX_TORRENT_LENGTH - total) return CollectResult::Refused;
 			total += size;
 			files.push_back ({ path, size });
-			return true;
+			return CollectResult::Ok;
 		}
-		if (!std::filesystem::is_directory (status)) return false;
+		if (!std::filesystem::is_directory (status)) return CollectResult::Refused;
 		std::filesystem::directory_iterator iterator (full, ec), end;
-		if (ec) return false;
+		if (ec) return CollectResult::Refused;
 		while (iterator != end)
 		{
-			if (!Collect (root, path / iterator->path ().filename (), depth + 1, files, entries, total, cancelled))
-				return false;
+			const auto result = Collect (root, path / iterator->path ().filename (), depth + 1, maxFiles, files,
+				entries, total, cancelled);
+			if (result != CollectResult::Ok) return result;
 			iterator.increment (ec);
-			if (ec) return false;
+			if (ec) return CollectResult::Refused;
 		}
-		return true;
+		return CollectResult::Ok;
 	}
 #endif
 }
@@ -247,19 +262,27 @@ try
 		&& (options.pieceLength < MIN_PIECE_LENGTH || options.pieceLength > MAX_PIECE_LENGTH
 			|| (options.pieceLength & (options.pieceLength - 1))))
 		return fail ("invalid piece length");
+	const auto maxFiles = TorrentFileLimitOrDefault (CurrentTorrentFileLimit ());
 	std::vector<File> files;
 	size_t entries = 0;
 	uint64_t total = 0;
 #ifndef _WIN32
 	Descriptor anchor (::open (root.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
 	if (anchor.value < 0) return fail ("cannot open authorized root");
-	if (!Collect (anchor.value, relativePath, 0, files, entries, total, options.cancelled))
+	const auto collected = Collect (
+		anchor.value, relativePath, 0, maxFiles, files, entries, total, options.cancelled);
 #else
-	if (!Collect (root, relativePath, 0, files, entries, total, options.cancelled))
+	const auto collected
+		= Collect (root, relativePath, 0, maxFiles, files, entries, total, options.cancelled);
 #endif
-		return fail (options.cancelled && options.cancelled ()
-				? "creation cancelled"
-				: "source contains inaccessible, unsafe or excessive entries");
+	if (collected != CollectResult::Ok)
+	{
+		if (collected == CollectResult::Cancelled || (options.cancelled && options.cancelled ()))
+			return fail ("creation cancelled");
+		if (collected == CollectResult::TooManyFiles)
+			return fail ("source contains too many files (limit " + std::to_string (maxFiles) + ")");
+		return fail ("source contains inaccessible, unsafe or excessive entries");
+	}
 	if (files.empty () || !total || total > std::numeric_limits<size_t>::max ())
 		return fail ("empty or excessive source size");
 	const auto pieceLength = SelectTorrentPieceLength (total, options.pieceLength);
@@ -359,7 +382,7 @@ try
 	metadata.createdBy = options.createdBy;
 	metadata.webSeeds = options.webSeeds;
 	auto torrent = Torrent::CreateV1 (relativePath.filename ().string (), layout, pieceLength, hashes, options.trackers,
-		options.privateTorrent, metadata);
+		options.privateTorrent, metadata, maxFiles);
 	if (!torrent) return fail ("source names, tracker list or metadata are invalid");
 	return torrent;
 }

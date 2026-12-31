@@ -3500,7 +3500,9 @@ namespace client
 					auto limits
 						= i2p::torrents::TransferLimits::Parse (section.second.get<std::string> ("downloadkib", "0"),
 							section.second.get<std::string> ("uploadkib", "0"),
-							section.second.get<std::string> ("uploadslots", "20"));
+							section.second.get<std::string> ("uploadslots", "20"),
+							section.second.get<std::string> ("maxfilespertorrent",
+								std::to_string (i2p::torrents::DEFAULT_MAX_NUM_TORRENT_FILES)));
 					auto layeredLimits = i2p::torrents::LayeredTransferLimits::Parse (
 						section.second.get<std::string> ("torrentdownloadkib", "0"),
 						section.second.get<std::string> ("torrentuploadkib", "0"),

@@ -121,9 +121,40 @@ struct DHTLifecycleTestAccess
 		auto it = dht.m_Torrents.find (infoHash);
 		if (it != dht.m_Torrents.end () && it->second->CleanUp (ts)) dht.m_Torrents.erase (it);
 	}
+	static void InsertSwarm (TorrentsDHT & dht, const Torrent::InfoHash & infoHash,
+		const std::shared_ptr<DHTTorrent> & swarm)
+	{
+		dht.m_Torrents[infoHash] = swarm;
+	}
 	static bool CanPublish (const TorrentsDHT & dht, const std::shared_ptr<Torrent> & torrent)
 	{
 		return dht.CanPublish (torrent);
+	}
+};
+
+struct DHTTorrentTestAccess
+{
+	static bool AddAt (DHTTorrent & swarm, const i2p::data::IdentHash & peer, uint64_t ts, bool seed = false,
+		bool local = false)
+	{
+		return swarm.AddPeerAt (peer, seed, local, ts);
+	}
+	static size_t Size (const DHTTorrent & swarm) { return swarm.m_Peers.size (); }
+	static bool Contains (const DHTTorrent & swarm, const i2p::data::IdentHash & peer)
+	{
+		return swarm.m_Peers.contains (peer);
+	}
+	static bool IsLocal (const DHTTorrent & swarm, const i2p::data::IdentHash & peer)
+	{
+		auto it = swarm.m_Peers.find (peer);
+		return it != swarm.m_Peers.end () && it->second.local;
+	}
+	static void ForceLocalSeed (DHTTorrent & swarm, const i2p::data::IdentHash & peer,
+		const std::shared_ptr<Torrent> & owner, uint64_t ts)
+	{
+		swarm.m_Peers.clear ();
+		swarm.m_Peers.emplace (peer, DHTTorrent::Peer { ts, true, true });
+		swarm.m_Local = DHTTorrent::Local { peer, owner, owner->SwarmEpoch () };
 	}
 };
 
@@ -1371,6 +1402,227 @@ void TestTrackerPeerAdmission ()
 	assert (!DHTLifecycleTestAccess::HasSwarm (dht, rawInfoHash));
 }
 
+void TestPeerCacheEviction ()
+{
+	const auto makePeer = [] (uint32_t value)
+	{
+		i2p::data::IdentHash peer { };
+		peer[0] = static_cast<uint8_t> (value >> 16);
+		peer[1] = static_cast<uint8_t> (value >> 8);
+		peer[2] = static_cast<uint8_t> (value);
+		peer[3] = 0xE1;
+		peer[31] = 0x5C;
+		return peer;
+	};
+	std::vector<i2p::data::IdentHash> peers;
+	peers.reserve (MAX_DHT_PEERS_PER_TORRENT + 2);
+	for (size_t i = 0; i < MAX_DHT_PEERS_PER_TORRENT + 2; ++i)
+		peers.push_back (makePeer (static_cast<uint32_t> (0x100 + i)));
+
+	// The public admission path still accepts a new peer into a full cache
+	// and stays bounded.
+	DHTTorrent cache;
+	for (size_t i = 0; i < MAX_DHT_PEERS_PER_TORRENT; ++i) assert (cache.AddPeer (peers[i], false));
+	assert (cache.AddPeer (peers[MAX_DHT_PEERS_PER_TORRENT], false));
+	assert (DHTTorrentTestAccess::Size (cache) == MAX_DHT_PEERS_PER_TORRENT);
+	assert (DHTTorrentTestAccess::Contains (cache, peers[MAX_DHT_PEERS_PER_TORRENT]));
+	assert (!DHTTorrentTestAccess::Contains (cache, peers[0]));
+
+	// A full cache evicts expired entries first, then the oldest fresh
+	// entry. Explicit timestamps avoid depending on the monotonic clock.
+	constexpr uint64_t base = 1000000;
+	DHTTorrent eviction;
+	for (size_t i = 0; i < MAX_DHT_PEERS_PER_TORRENT; ++i)
+		assert (DHTTorrentTestAccess::AddAt (eviction, peers[i], base - 100));
+	assert (!DHTTorrentTestAccess::AddAt (
+		eviction, peers[0], base - DHT_TORRENT_PEER_EXPIRATION_TIME - 50));
+	assert (!DHTTorrentTestAccess::AddAt (eviction, peers[1], base - 2000));
+	assert (DHTTorrentTestAccess::AddAt (eviction, peers[MAX_DHT_PEERS_PER_TORRENT], base));
+	assert (DHTTorrentTestAccess::Size (eviction) == MAX_DHT_PEERS_PER_TORRENT);
+	assert (DHTTorrentTestAccess::Contains (eviction, peers[MAX_DHT_PEERS_PER_TORRENT]));
+	assert (!DHTTorrentTestAccess::Contains (eviction, peers[0]));
+	assert (DHTTorrentTestAccess::Contains (eviction, peers[1]));
+	assert (DHTTorrentTestAccess::AddAt (eviction, peers[MAX_DHT_PEERS_PER_TORRENT + 1], base));
+	assert (DHTTorrentTestAccess::Size (eviction) == MAX_DHT_PEERS_PER_TORRENT);
+	assert (DHTTorrentTestAccess::Contains (eviction, peers[MAX_DHT_PEERS_PER_TORRENT]));
+	assert (DHTTorrentTestAccess::Contains (eviction, peers[MAX_DHT_PEERS_PER_TORRENT + 1]));
+	assert (!DHTTorrentTestAccess::Contains (eviction, peers[1]));
+
+	// Equal update times select the lexicographically smallest hash so the
+	// replacement decision is deterministic.
+	DHTTorrent tied;
+	for (size_t i = 0; i < MAX_DHT_PEERS_PER_TORRENT; ++i)
+		assert (DHTTorrentTestAccess::AddAt (tied, peers[i], base));
+	auto smallest = peers[0];
+	for (size_t i = 1; i < MAX_DHT_PEERS_PER_TORRENT; ++i)
+		if (peers[i] < smallest) smallest = peers[i];
+	assert (DHTTorrentTestAccess::AddAt (tied, peers[MAX_DHT_PEERS_PER_TORRENT], base));
+	assert (DHTTorrentTestAccess::Size (tied) == MAX_DHT_PEERS_PER_TORRENT);
+	assert (!DHTTorrentTestAccess::Contains (tied, smallest));
+
+	// The reserved local slot survives a full remote cache, even when its
+	// timestamp looks stale, and a remote admission may not refresh it.
+	DHTTorrent localCache;
+	for (size_t i = 0; i < MAX_DHT_PEERS_PER_TORRENT; ++i)
+		assert (DHTTorrentTestAccess::AddAt (localCache, peers[i], base - 100));
+	const auto localPeer = makePeer (0x900);
+	assert (DHTTorrentTestAccess::AddAt (localCache, localPeer, base, false, true));
+	assert (DHTTorrentTestAccess::Size (localCache) == MAX_DHT_PEERS_PER_TORRENT + 1);
+	assert (DHTTorrentTestAccess::IsLocal (localCache, localPeer));
+	assert (!DHTTorrentTestAccess::AddAt (
+		localCache, localPeer, base - DHT_TORRENT_PEER_EXPIRATION_TIME - 50, false, true));
+	assert (!DHTTorrentTestAccess::AddAt (localCache, peers[0], base - 500));
+	assert (!DHTTorrentTestAccess::AddAt (localCache, localPeer, base, false));
+	assert (DHTTorrentTestAccess::AddAt (localCache, peers[MAX_DHT_PEERS_PER_TORRENT], base));
+	assert (DHTTorrentTestAccess::Size (localCache) == MAX_DHT_PEERS_PER_TORRENT + 1);
+	assert (DHTTorrentTestAccess::Contains (localCache, localPeer));
+	assert (DHTTorrentTestAccess::IsLocal (localCache, localPeer));
+	assert (!DHTTorrentTestAccess::Contains (localCache, peers[0]));
+	assert (DHTTorrentTestAccess::Contains (localCache, peers[MAX_DHT_PEERS_PER_TORRENT]));
+
+	// The owned rendezvous slot follows the same rules and switching our
+	// identity replaces only the old local slot.
+	DHTTorrent owned;
+	for (size_t i = 0; i < MAX_DHT_PEERS_PER_TORRENT; ++i) assert (owned.AddPeer (peers[i], false));
+	auto source = Torrent::CreateV1 ("peer-cache-local", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x97) });
+	assert (source && source->HasPeerID ());
+	source->SetStopped (false);
+	const auto ownedPeer = makePeer (0x901);
+	assert (owned.AddLocalPeer (ownedPeer, source));
+	assert (DHTTorrentTestAccess::Size (owned) == MAX_DHT_PEERS_PER_TORRENT + 1);
+	assert (DHTTorrentTestAccess::IsLocal (owned, ownedPeer));
+	assert (owned.AddPeer (peers[MAX_DHT_PEERS_PER_TORRENT], false));
+	assert (DHTTorrentTestAccess::Size (owned) == MAX_DHT_PEERS_PER_TORRENT + 1);
+	assert (owned.GetPeers ().contains (ownedPeer));
+	assert (!owned.AddPeer (ownedPeer, false));
+	assert (!owned.AddLocalPeer (ownedPeer, source));
+	assert (DHTTorrentTestAccess::Size (owned) == MAX_DHT_PEERS_PER_TORRENT + 1);
+	const auto nextLocal = makePeer (0x902);
+	assert (owned.AddLocalPeer (nextLocal, source));
+	assert (DHTTorrentTestAccess::Size (owned) == MAX_DHT_PEERS_PER_TORRENT + 1);
+	assert (!DHTTorrentTestAccess::Contains (owned, ownedPeer));
+	assert (DHTTorrentTestAccess::Contains (owned, nextLocal));
+
+	// Expiry cleanup still removes stale entries while keeping entries at
+	// the strict TTL boundary, then drops them one second later.
+	DHTTorrent expiry;
+	assert (DHTTorrentTestAccess::AddAt (expiry, peers[0], base - DHT_TORRENT_PEER_EXPIRATION_TIME - 1));
+	assert (DHTTorrentTestAccess::AddAt (expiry, peers[1], base));
+	assert (!expiry.CleanUp (base + DHT_TORRENT_PEER_EXPIRATION_TIME));
+	assert (!DHTTorrentTestAccess::Contains (expiry, peers[0]));
+	assert (DHTTorrentTestAccess::Contains (expiry, peers[1]));
+	assert (expiry.CleanUp (base + DHT_TORRENT_PEER_EXPIRATION_TIME + 1));
+	assert (DHTTorrentTestAccess::Size (expiry) == 0);
+}
+
+void TestVerificationPendingGate ()
+{
+	boost::asio::io_context service;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+	TorrentsTunnel tunnel ("dht-verification-gate", destination, "/unused-authority", "", false);
+	const std::string bytes (MIN_PIECE_LENGTH, 'a');
+	Torrent::InfoHash digest { };
+	SHA1 (reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size (), digest.data ());
+	const auto verifySinglePiece = [] (const std::shared_ptr<Torrent> & torrent, const std::string & data)
+	{
+		assert (torrent && torrent->HasPeerID () && torrent->GetNumPieces () == 1);
+		torrent->SetStopped (false);
+		auto & piece = torrent->GetPiece (0);
+		piece.MarkCorrupt ();
+		auto request = piece.AcquireBlockRequest ();
+		assert (request && request->length == data.size ());
+		assert (piece.BlockReceived (reinterpret_cast<const uint8_t *> (data.data ()), request->length, 0));
+		assert (piece.VerifyHash ());
+		assert (torrent->IsSwarmSeed ());
+	};
+
+	// A cached rendezvous seed loses its seed claim as soon as local
+	// verification is requested, without publishing a seed bit.
+	auto seedTorrent = Torrent::CreateV1 (
+		"dht-verification-seed", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { digest });
+	verifySinglePiece (seedTorrent, bytes);
+	const auto local = MakePeer (0x33);
+	DHTTorrent rendezvous;
+	assert (rendezvous.AddLocalPeer (local, seedTorrent));
+	const auto seeded = DHTTorrent::AnnounceArguments (NodeID { }, *seedTorrent, "fixture");
+	auto [seedFields, seedConsumed] = ExtractDictionary (seeded);
+	assert (seedConsumed == seeded.size () && seedFields.size () == 5);
+	assert (seedFields.at ("seed") == "i1e");
+	assert (!rendezvous.HasPeers (true) && rendezvous.GetBEncodedPeers (true) == "le");
+	seedTorrent->RequestLocalVerification (true, true);
+	assert (seedTorrent->IsLocalVerificationPending () && !seedTorrent->IsSwarmSeed ());
+	assert (!DHTTorrent::CanAnnounce (*seedTorrent));
+	const auto pending = DHTTorrent::AnnounceArguments (NodeID { }, *seedTorrent, "fixture");
+	auto [pendingFields, pendingConsumed] = ExtractDictionary (pending);
+	assert (pendingConsumed == pending.size () && pendingFields.size () == 5);
+	assert (pendingFields.at ("seed") == "i0e");
+	assert (rendezvous.HasPeers (true) && rendezvous.GetBEncodedPeers (true) != "le");
+
+	// The active-only verification flag also hides a cached seed claim
+	// even when the requested flag has been consumed.
+	auto activeTorrent = Torrent::CreateV1 (
+		"dht-verification-active", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { digest });
+	verifySinglePiece (activeTorrent, bytes);
+	activeTorrent->RequestLocalVerification (false, false);
+	assert (activeTorrent->BeginLocalVerification ());
+	assert (activeTorrent->GetNextPieceToVerify () == -1);
+	assert (!activeTorrent->IsLocalVerificationRequested () && activeTorrent->IsLocalVerificationPending ());
+	assert (!activeTorrent->IsSwarmSeed () && !DHTTorrent::CanAnnounce (*activeTorrent));
+	DHTTorrent activeRendezvous;
+	const auto activeLocal = MakePeer (0x34);
+	DHTTorrentTestAccess::ForceLocalSeed (
+		activeRendezvous, activeLocal, activeTorrent, i2p::util::GetMonotonicSeconds ());
+	assert (activeRendezvous.HasPeers (true) && activeRendezvous.GetBEncodedPeers (true) != "le");
+	const auto activeArgs = DHTTorrent::AnnounceArguments (NodeID { }, *activeTorrent, "fixture");
+	auto [activeFields, activeConsumed] = ExtractDictionary (activeArgs);
+	assert (activeConsumed == activeArgs.size () && activeFields.at ("seed") == "i0e");
+
+	// High-level publication and deferred discovery refuse a pending
+	// torrent, including tracker admission and late lookup responses.
+	TorrentAdmissionTestAccess::Register (tunnel, seedTorrent);
+	TorrentsDHT dht (tunnel, 1234, "");
+	DHTLifecycleTestAccess::SetupRouting (dht);
+	assert (!DHTLifecycleTestAccess::CanPublish (dht, seedTorrent));
+	std::vector<i2p::data::IdentHash> trackerPeers { MakePeer (0x51) };
+	assert (dht.AdmitTrackerPeers (seedTorrent, trackerPeers, MAX_DHT_TRACKER_ADMIT_PEERS) == 0);
+	dht.GetPeersAndAnnounce (seedTorrent);
+	assert (dht.GetNumTorrents () == 0);
+	assert (DHTLifecycleTestAccess::CountQueries (dht, eKRPCQueryGetPeers) == 0);
+	assert (DHTLifecycleTestAccess::CountQueries (dht, eKRPCQueryAnnouncePeer) == 0);
+	const auto responder = MakePeer (0x41);
+	auto info = std::make_shared<RequestInfo> (seedTorrent, 1);
+	const GetPeersToken token (8, 't');
+	assert (info->AddNodeToken (
+		std::make_shared<Node> (MakeNodeID (responder, 2345, 0x01), responder, 2345), token));
+	std::vector<std::string_view> noPeers;
+	DHTLifecycleTestAccess::ValuesResponse (dht, info, noPeers, token);
+	assert (!info->announced);
+	assert (dht.GetNumTorrents () == 0);
+	assert (DHTLifecycleTestAccess::CountQueries (dht, eKRPCQueryGetPeers) == 0);
+	assert (DHTLifecycleTestAccess::CountQueries (dht, eKRPCQueryAnnouncePeer) == 0);
+
+	// Stopping a pending torrent still removes our rendezvous slot.
+	auto pendingSwarm = std::make_shared<DHTTorrent> ();
+	assert (pendingSwarm->AddLocalPeer (destination->GetIdentHash (), seedTorrent));
+	DHTLifecycleTestAccess::InsertSwarm (dht, seedTorrent->GetInfoHash (), pendingSwarm);
+	assert (DHTLifecycleTestAccess::HasSwarm (dht, seedTorrent->GetInfoHash ()));
+	seedTorrent->SetStopped (true);
+	assert (!DHTTorrent::CanAnnounce (*seedTorrent));
+	assert (!DHTLifecycleTestAccess::CanPublish (dht, seedTorrent));
+	dht.Unannounce (seedTorrent->GetInfoHash ());
+	assert (!DHTLifecycleTestAccess::HasSwarm (dht, seedTorrent->GetInfoHash ()));
+
+	// Once verification is no longer pending the strict publication gate
+	// reopens for the registered torrent.
+	activeTorrent->EndLocalVerification ();
+	assert (!activeTorrent->IsLocalVerificationPending ());
+	TorrentAdmissionTestAccess::Register (tunnel, activeTorrent);
+	assert (DHTTorrent::CanAnnounce (*activeTorrent));
+	assert (DHTLifecycleTestAccess::CanPublish (dht, activeTorrent));
+}
+
 void TestRawReceiverWeakLifetime ()
 {
 	boost::asio::io_context service;
@@ -1468,6 +1720,8 @@ int main ()
 	TestTimerOwnerAdmission ();
 	TestStopClearsRuntimeState ();
 	TestTrackerPeerAdmission ();
+	TestPeerCacheEviction ();
+	TestVerificationPendingGate ();
 	TestRawDatagramAdmission ();
 	TestRawReceiverWeakLifetime ();
 	return 0;

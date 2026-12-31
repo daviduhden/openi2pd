@@ -17,6 +17,7 @@
 #include <fstream>
 #include <optional>
 #include <string>
+#include <vector>
 #include "Timestamp.h"
 #include "TorrentsCreator.h"
 #ifndef NO_TORRENTS
@@ -103,6 +104,58 @@ int main ()
 	assert (expected && torrent->GetInfoHash () == expected->GetInfoHash ());
 	assert (expected->GetCreationDate ());
 	assert (!torrent->IsComplete ());
+
+	// Creation and metainfo parsing default to Java I2PSnark's 2000-file
+	// limit, while explicit configuration can raise it up to the bounded
+	// native ceiling without breaking existing persisted state limits.
+	{
+		TorrentCreateOptions limitOptions;
+		limitOptions.pieceLength = MIN_PIECE_LENGTH;
+		assert (CurrentTorrentFileLimit () == DEFAULT_MAX_NUM_TORRENT_FILES);
+		{
+			TorrentFileLimitScope limited (2);
+			assert (CurrentTorrentFileLimit () == 2);
+			// The traversal rejects the over-limit tree before hashing or
+			// returning a partial torrent.
+			assert (!CreateTorrentFromPath (root, "payload", limitOptions, error));
+			assert (error.find ("too many files") != std::string::npos);
+			auto singleFile = CreateTorrentFromPath (root, "payload/a", limitOptions, error);
+			assert (singleFile && singleFile->GetFiles ().size () == 1);
+		}
+		{
+			TorrentFileLimitScope exact (3);
+			assert (CurrentTorrentFileLimit () == 3);
+			auto exactTorrent = CreateTorrentFromPath (root, "payload", limitOptions, error);
+			assert (exactTorrent && exactTorrent->GetFiles ().size () == 3);
+		}
+		assert (CurrentTorrentFileLimit () == DEFAULT_MAX_NUM_TORRENT_FILES);
+		{
+			TorrentFileLimitScope raised (DEFAULT_MAX_NUM_TORRENT_FILES + 1);
+			assert (CurrentTorrentFileLimit () == DEFAULT_MAX_NUM_TORRENT_FILES + 1);
+			auto expanded = CreateTorrentFromPath (root, "payload", limitOptions, error);
+			assert (expanded && expanded->GetFiles ().size () == 3);
+		}
+
+		std::vector<std::pair<fs::path, size_t>> manyFiles;
+		for (size_t i = 0; i <= DEFAULT_MAX_NUM_TORRENT_FILES; ++i)
+			manyFiles.emplace_back ("f" + std::to_string (i), 1);
+		Torrent::InfoHash manyHash { };
+		assert (!Torrent::CreateV1 ("many", manyFiles, MIN_PIECE_LENGTH, { manyHash }));
+		assert (!Torrent::CreateV1 ("many", manyFiles, MIN_PIECE_LENGTH, { manyHash }, { }, false, { },
+			MAX_NUM_TORRENT_FILES + 1));
+		auto many = Torrent::CreateV1 ("many", manyFiles, MIN_PIECE_LENGTH, { manyHash }, { }, false, { },
+			DEFAULT_MAX_NUM_TORRENT_FILES + 1);
+		assert (many && many->GetFiles ().size () == DEFAULT_MAX_NUM_TORRENT_FILES + 1);
+		const auto manyContent = many->CreateTorrentFileContent ();
+		Torrent defaultParsed (manyContent);
+		assert (defaultParsed.GetError () == eTorrentErrorMalformedMetaInfo);
+		Torrent configuredParsed (manyContent, DEFAULT_MAX_NUM_TORRENT_FILES + 1);
+		assert (configuredParsed.GetError () == eTorrentErrorNoError
+			&& configuredParsed.GetFiles ().size () == DEFAULT_MAX_NUM_TORRENT_FILES + 1);
+		assert (!Torrent::PreviewMetainfo (manyContent));
+		const auto preview = Torrent::PreviewMetainfo (manyContent, DEFAULT_MAX_NUM_TORRENT_FILES + 1);
+		assert (preview && preview->length == DEFAULT_MAX_NUM_TORRENT_FILES + 1);
+	}
 
 	// Optional creation metadata is validated before hashing, serialized
 	// canonically and does not alter the info hash. Empty fields are omitted.

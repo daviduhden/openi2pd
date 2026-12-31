@@ -326,6 +326,7 @@ namespace torrents
 		m_RawDatagramAdmission = std::make_shared<RawDatagramAdmission> ();
 		m_IdleCapable = dedicatedTransient && !dht;
 		m_UseIsolatedStorage = isolatedStorage;
+		m_PeerCeiling.store (std::clamp<size_t> (limits.peerCeiling, 1, MAX_PEERS_PER_TORRENT));
 		if (!trackers.empty ())
 		{
 			// parse param
@@ -1543,9 +1544,10 @@ namespace torrents
 		}
 
 		const auto & sourceFiles = torrent->GetFiles ();
-		if (sourceFiles.size () > MAX_NUM_TORRENT_FILES)
+		const auto maxFiles = TorrentFileLimitOrDefault (m_ConfiguredLimits.maxFilesPerTorrent);
+		if (sourceFiles.size () > maxFiles)
 		{
-			LogPrint (eLogError, "TorrentsTunnel: Refusing oversized torrent file list");
+			LogPrint (eLogError, "TorrentsTunnel: Refusing oversized torrent file list (limit ", maxFiles, ")");
 			plan.error = true;
 			return plan;
 		}
@@ -2658,7 +2660,16 @@ namespace torrents
 							// Its priority vectors belong to this service thread.
 							if (!torrent->IsComplete () && torrent->AreAllSelectedPiecesVerified ())
 								self->CompleteTorrent (torrent);
-							self->DiscoverAddedTorrent (torrent);
+							auto state = self->m_AdminState.find (hash);
+							if (state != self->m_AdminState.end () && state->second.initialDiscoveryPending)
+								self->DiscoverAddedTorrent (torrent);
+							else if (state != self->m_AdminState.end () && state->second.announceOnWake
+								&& self->CanDiscoverTorrent (torrent))
+							{
+								self->RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
+								if (self->m_DHT && !torrent->IsPrivate ())
+									self->m_DHT->GetPeersAndAnnounce (torrent);
+							}
 						});
 				});
 			return;
@@ -3968,7 +3979,8 @@ namespace torrents
 		m_Fetch.phase = "failed";
 		if (bytes.empty () || bytes.size () > MAX_TORRENT_METADATA_SIZE) return;
 		// No registry, payload or metadata write until confirmation.
-		Torrent preview { std::string_view (bytes) };
+		Torrent preview { std::string_view (bytes),
+			TorrentFileLimitOrDefault (m_ConfiguredLimits.maxFilesPerTorrent) };
 		if (!preview.IsValid () || preview.GetError () != eTorrentErrorNoError) return;
 		m_Fetch.hash = ToHexString (preview.GetInfoHash ());
 		m_Fetch.payload = preview.GetLength ();
@@ -4092,7 +4104,16 @@ namespace torrents
 					std::string error, content;
 					try
 					{
+						TorrentFileLimitScope fileLimit (
+							TorrentFileLimitOrDefault (self->m_ConfiguredLimits.maxFilesPerTorrent));
 						auto torrent = CreateTorrentFromPath (self->m_TorrentsDir, relative, options, error);
+						if (torrent
+							&& torrent->GetFiles ().size ()
+								> TorrentFileLimitOrDefault (self->m_ConfiguredLimits.maxFilesPerTorrent))
+						{
+							error = "too many files in source tree";
+							torrent.reset ();
+						}
 						if (torrent) content = torrent->CreateTorrentFileContent ();
 					}
 					catch (...)
@@ -4177,7 +4198,8 @@ namespace torrents
 		if (locationFailure) *locationFailure = false;
 		if (duplicate) *duplicate = false;
 		if (m_Stopping) return { nullptr, 0 };
-		auto torrent = std::make_shared<Torrent> (torrentFileContent);
+		const auto maxFiles = TorrentFileLimitOrDefault (m_ConfiguredLimits.maxFilesPerTorrent);
+		auto torrent = std::make_shared<Torrent> (torrentFileContent, maxFiles);
 		// An unparseable or incomplete metainfo must not enter the session:
 		// it would otherwise be reported as added and persisted with no
 		// usable files. Startup loading already rejects these with IsValid
@@ -4185,6 +4207,11 @@ namespace torrents
 		if (!torrent || torrent->GetError () != eTorrentErrorNoError || !torrent->IsValid ())
 		{
 			LogPrint (eLogWarning, "TorrentsTunnel: Rejecting invalid torrent file");
+			return { nullptr, 0 };
+		}
+		if (torrent->GetFiles ().size () > maxFiles)
+		{
+			LogPrint (eLogError, "TorrentsTunnel: Refusing torrent with too many files (limit ", maxFiles, ")");
 			return { nullptr, 0 };
 		}
 		// Only retain validated I2P tracker hints in persisted metainfo. The
@@ -4288,7 +4315,7 @@ namespace torrents
 	{
 		if (m_Stopping || m_StartupRecoveryPending || !torrent || !torrent->HasPeerID () || torrent->IsStopped ()
 			|| torrent->IsRemoved () || torrent->m_CapacityPending || torrent->GetError () != eTorrentErrorNoError
-			|| FindTorrent (torrent->GetInfoHash ()) != torrent)
+			|| !torrent->CanAnnounceAvailability (false) || FindTorrent (torrent->GetInfoHash ()) != torrent)
 			return false;
 		auto state = m_AdminState.find (torrent->GetInfoHash ());
 		if (state == m_AdminState.end ()) return true;
@@ -4298,7 +4325,7 @@ namespace torrents
 		// initial started event while insertion authority is pending.
 		if (!initialDiscovery) return !status.initialDiscoveryPending;
 		return status.initialDiscoveryOwner.lock () == torrent && status.initialDiscoveryReady && !status.pending
-			&& !status.dirty && status.error.empty () && !torrent->IsLocalVerificationRequested ();
+			&& !status.dirty && status.error.empty () && !torrent->IsLocalVerificationPending ();
 	}
 
 	bool TorrentsTunnel::NeedsCommentDiscovery (const std::shared_ptr<Torrent> & torrent, uint64_t nowSeconds)
@@ -4407,7 +4434,10 @@ namespace torrents
 					merged.trackers.push_back (tracker);
 			if (EncodeTorrentMagnetState (merged, error).empty ()) return { nullptr, 0 };
 		}
-		auto torrent = existing ? existing : std::make_shared<Torrent> (state.infoHash);
+		auto torrent = existing
+			? existing
+			: std::make_shared<Torrent> (state.infoHash,
+				  TorrentFileLimitOrDefault (m_ConfiguredLimits.maxFilesPerTorrent));
 		if (!torrent->HasPeerID ()) return { nullptr, 0 };
 		Torrent::TrackerTiers tiers;
 		for (const auto & tracker : merged.trackers) tiers.push_back ({ tracker });
@@ -4902,7 +4932,15 @@ namespace torrents
 					}
 					if (action == TorrentCommandKind::Reannounce)
 					{
-						if (!self->CanDiscoverTorrent (torrent)) continue;
+						if (!self->CanDiscoverTorrent (torrent))
+						{
+							if (torrent->IsLocalVerificationPending ())
+							{
+								auto admin = self->m_AdminState.find (torrent->GetInfoHash ());
+								if (admin != self->m_AdminState.end ()) admin->second.announceOnWake = true;
+							}
+							continue;
+						}
 						// An explicit announce supersedes any request still in flight.
 						self->CancelTrackerRequests (torrent->GetInfoHash ());
 						self->RequestTorrentTrackers (torrent, eTrackerAnnounceEventNone);
@@ -5447,7 +5485,7 @@ namespace torrents
 	{
 		if (!m_DHT || !torrent || !torrent->IsValid () || torrent->GetError () != eTorrentErrorNoError
 			|| torrent->IsPrivate () || torrent->IsStopped () || torrent->IsRemoved ()
-			|| !IsTorrentTracker (trackerID, *torrent))
+			|| torrent->IsLocalVerificationPending () || !IsTorrentTracker (trackerID, *torrent))
 			return;
 		auto peers = torrent->GetNonConnectedPeers (trackerID);
 		if (peers.empty ()) return;
@@ -5484,6 +5522,18 @@ namespace torrents
 		if (m_StartupRecoveryPending.load ()) return;
 		if (!torrent || !torrent->HasPeerID () || (torrent->IsStopped () && event != eTrackerAnnounceEventStopped))
 			return;
+		if (event != eTrackerAnnounceEventStopped && torrent->IsLocalVerificationPending ())
+		{
+			// Defer availability/seed-state discovery until the bounded
+			// verification pass publishes a truthful bitmap. Explicit
+			// stopped cleanup remains allowed below.
+			if (event == eTrackerAnnounceEventStarted)
+			{
+				if (auto state = m_AdminState.find (torrent->GetInfoHash ()); state != m_AdminState.end ())
+					state->second.announceOnWake = true;
+			}
+			return;
+		}
 		const bool ready = WakePool ();
 		if (auto state = m_AdminState.find (torrent->GetInfoHash ()); state != m_AdminState.end ())
 		{
@@ -5725,7 +5775,8 @@ namespace torrents
 				const bool stoppedEvent = event == eTrackerAnnounceEventStopped;
 				const bool authorized = stoppedEvent
 					|| (IsTrackerSlotLive (self->m_TrackerSlots, key.trackerID)
-						&& self->IsTorrentTracker (key.trackerID, *torrent));
+						&& self->IsTorrentTracker (key.trackerID, *torrent)
+						&& self->CanDiscoverTorrent (torrent));
 				if (!self->m_TrackerRequests.Find (key, authority) || !authorized
 					|| (!stoppedEvent && torrent->IsStopped ()))
 				{
@@ -6542,7 +6593,7 @@ namespace torrents
 						uint64_t nextUpdateTime = torrent->GetNextDHTUpdateTime () * 1000;
 						if (nextUpdateTime)
 						{
-							if (ts >= nextUpdateTime)
+							if (ts >= nextUpdateTime && (!m_DHT || torrent->IsPrivate () || WakePool ()))
 							{
 								if (m_DHT && !torrent->IsPrivate ()) m_DHT->GetPeersAndAnnounce (torrent);
 								if (torrent->GetLastDHTAnnounceTime ())
@@ -6620,6 +6671,7 @@ namespace torrents
 		if (m_RegistryCheckpointForTesting) m_RegistryCheckpointForTesting (RegistryCheckpoint::StartupRestoreLimits);
 		auto saved = TransferLimits::Decode (record.value_or (""));
 		auto effective = saved.value_or (m_ConfiguredLimits);
+		effective.maxFilesPerTorrent = m_ConfiguredLimits.maxFilesPerTorrent;
 		const bool clamped = effective.Constrain (m_ConfiguredLimits);
 		ApplyLimits (effective, saved.has_value (), clamped);
 		m_LimitsConfigured = !saved;
@@ -6628,6 +6680,7 @@ namespace torrents
 
 	void TorrentsTunnel::ApplyLimits (TransferLimits limits, bool persisted, bool clamped)
 	{
+		limits.maxFilesPerTorrent = TorrentFileLimitOrDefault (m_ConfiguredLimits.maxFilesPerTorrent);
 		const auto torrents = GetTorrents ();
 		const bool wasLimited
 			= m_DownloadBudget.Limited () || m_UploadBudget.Limited () || m_ConfiguredLayeredLimits.Limited ();
@@ -6637,7 +6690,7 @@ namespace torrents
 		m_DownloadBudget.SetLimit (limits.downloadKiB, now);
 		m_UploadBudget.SetLimit (limits.uploadKiB, now);
 		m_TransferLimits = limits;
-		m_PeerCeiling.store (limits.peerCeiling);
+		m_PeerCeiling.store (std::clamp<size_t> (limits.peerCeiling, 1, MAX_PEERS_PER_TORRENT));
 		m_LimitsPersisted = persisted;
 		m_LimitsConfigured = false;
 		m_LimitsError = false;
@@ -7093,7 +7146,10 @@ namespace torrents
 				DiscoverAddedTorrent (torrent);
 				if (auto state = m_AdminState.find (torrent->GetInfoHash ());
 					state != m_AdminState.end () && state->second.announceOnWake && CanDiscoverTorrent (torrent))
+				{
 					RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
+					if (m_DHT && !torrent->IsPrivate ()) m_DHT->GetPeersAndAnnounce (torrent);
+				}
 				if (ts > torrent->GetNextUpdateStatusTime ())
 				{
 					if (!torrent->IsStopped () && (torrent->IsActive () || !torrent->IsComplete ()))
@@ -7657,7 +7713,7 @@ namespace torrents
 			const bool authorized = stoppedEvent
 				? (!current->IsPrivate () || IsTorrentTracker (trackerID, *current))
 				: (!current->IsStopped () && !current->IsRemoved () && FindTorrent (current->GetInfoHash ()) == current
-					  && IsTorrentTracker (trackerID, *current));
+					  && IsTorrentTracker (trackerID, *current) && CanDiscoverTorrent (current));
 			if (authorized) announces.emplace_back (std::move (current), event);
 		};
 		consider (it->second.torrent, it->second.event);
@@ -7951,7 +8007,8 @@ namespace torrents
 		size_t used = bytes.size ();
 		for (const auto & item : m_Inbox) used += item.bytes.size ();
 		if (used > 16 * 1024 * 1024) return;
-		const Torrent candidate (std::string_view (reinterpret_cast<const char *> (bytes.data ()), bytes.size ()));
+		const Torrent candidate (std::string_view (reinterpret_cast<const char *> (bytes.data ()), bytes.size ()),
+			TorrentFileLimitOrDefault (m_ConfiguredLimits.maxFilesPerTorrent));
 		if (!candidate.IsValid () || candidate.GetError () != eTorrentErrorNoError
 			|| candidate.GetName () == ".openi2pd-state")
 			return;

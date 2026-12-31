@@ -563,7 +563,7 @@ namespace torrents
 
 	bool DHTTorrent::AddLocalPeer (const i2p::data::IdentHash & peer, const std::shared_ptr<Torrent> & torrent)
 	{
-		if (!torrent || !CanAnnounce (*torrent))
+		if (!torrent || !CanAnnounceRendezvous (*torrent))
 		{
 			RemovePeer (peer);
 			return false;
@@ -585,11 +585,13 @@ namespace torrents
 		if (m_Local && m_Local->peer == peer)
 		{
 			auto source = m_Local->owner.lock ();
-			if (!source || !CanAnnounce (*source)) return false;
-			// Incoming queries never scan the piece vector.
+			if (!source || !CanAnnounceRendezvous (*source)) return false;
+			// Incoming queries never scan the piece vector. A pending
+			// verification pass or filesystem error hides any cached seed
+			// claim, including while only the active flag remains set.
 			// Only a new local refresh can replace a stale epoch.
-			seed = seed && source->SwarmEpoch () == m_Local->epoch && source->GetError () == eTorrentErrorNoError
-				&& !source->IsLocalVerificationRequested ();
+			seed = seed && source->SwarmEpoch () == m_Local->epoch
+				&& source->CanAnnounceAvailability (false);
 		}
 		return IsFresh (now, updated, seed, noSeeds);
 	}
@@ -602,8 +604,8 @@ namespace torrents
 		std::vector<std::pair<uint64_t, i2p::data::IdentHash>> candidates;
 		candidates.reserve (m_Peers.size ());
 		for (const auto & [peer, state] : m_Peers)
-			if ((!exclude || peer != *exclude) && Visible (peer, now, state.first, state.second, noSeeds))
-				candidates.emplace_back (state.first, peer);
+			if ((!exclude || peer != *exclude) && Visible (peer, now, state.updated, state.seed, noSeeds))
+				candidates.emplace_back (state.updated, peer);
 		std::sort (candidates.begin (), candidates.end (),
 			[] (const auto & left, const auto & right) { return left.first > right.first; });
 		if (candidates.size () > MAX_DHT_VALUES_PER_RESPONSE) candidates.resize (MAX_DHT_VALUES_PER_RESPONSE);
@@ -618,7 +620,7 @@ namespace torrents
 	{
 		const auto now = i2p::util::GetMonotonicSeconds ();
 		return std::any_of (m_Peers.begin (), m_Peers.end (), [this, now, noSeeds] (const auto & entry)
-			{ return Visible (entry.first, now, entry.second.first, entry.second.second, noSeeds); });
+			{ return Visible (entry.first, now, entry.second.updated, entry.second.seed, noSeeds); });
 	}
 
 	std::unordered_set<i2p::data::IdentHash> DHTTorrent::GetPeers () const
@@ -627,23 +629,76 @@ namespace torrents
 		std::unordered_set<i2p::data::IdentHash> peers;
 		peers.reserve (m_Peers.size ());
 		for (const auto & [peer, state] : m_Peers)
-			if (Visible (peer, now, state.first, state.second, false)) peers.insert (peer);
+			if (Visible (peer, now, state.updated, state.seed, false)) peers.insert (peer);
 		return peers;
 	}
 
 	bool DHTTorrent::AddPeer (const i2p::data::IdentHash & peer, bool seed, bool local)
 	{
+		return AddPeerAt (peer, seed, local, i2p::util::GetMonotonicSeconds ());
+	}
+
+	bool DHTTorrent::AddPeerAt (const i2p::data::IdentHash & peer, bool seed, bool local, uint64_t ts)
+	{
 		if (!local && m_Local && m_Local->peer == peer) return false;
-		auto ts = i2p::util::GetMonotonicSeconds ();
+		const auto isProtected = [this] (const auto & entry)
+		{
+			return entry.second.local || (m_Local && m_Local->peer == entry.first);
+		};
 		auto it = m_Peers.find (peer);
 		if (it != m_Peers.end ())
 		{
-			it->second = std::make_pair (ts, seed);
+			if (!local && isProtected (*it)) return false;
+			it->second.updated = ts;
+			it->second.seed = seed;
+			if (local) it->second.local = true;
 			return false;
 		}
-		const size_t limit = MAX_DHT_PEERS_PER_TORRENT + (local ? 1 : 0);
-		if (m_Peers.size () >= limit) return false;
-		m_Peers.emplace (peer, std::make_pair (ts, seed));
+		const auto findVictim = [&] ()
+		{
+			auto victim = m_Peers.end ();
+			for (auto candidate = m_Peers.begin (); candidate != m_Peers.end (); ++candidate)
+			{
+				if (isProtected (*candidate)) continue;
+				if (victim == m_Peers.end ())
+				{
+					victim = candidate;
+					continue;
+				}
+				const bool candidateStale
+					= !IsFresh (ts, candidate->second.updated, candidate->second.seed, false);
+				const bool victimStale = !IsFresh (ts, victim->second.updated, victim->second.seed, false);
+				if (candidateStale != victimStale)
+				{
+					if (candidateStale) victim = candidate;
+					continue;
+				}
+				if (candidate->second.updated < victim->second.updated
+					|| (candidate->second.updated == victim->second.updated
+						&& candidate->first < victim->first))
+					victim = candidate;
+			}
+			return victim;
+		};
+		bool evict = false;
+		if (local)
+			// A single reserved local slot may sit above the remote cap, but
+			// direct local admissions remain bounded as well.
+			evict = m_Peers.size () >= MAX_DHT_PEERS_PER_TORRENT + 1;
+		else
+		{
+			size_t remoteCount = 0;
+			for (const auto & entry : m_Peers)
+				if (!isProtected (entry)) ++remoteCount;
+			evict = remoteCount >= MAX_DHT_PEERS_PER_TORRENT;
+		}
+		if (evict)
+		{
+			const auto victim = findVictim ();
+			if (victim == m_Peers.end ()) return false;
+			m_Peers.erase (victim);
+		}
+		m_Peers.emplace (peer, Peer { ts, seed, local });
 		return true;
 	}
 
@@ -659,7 +714,7 @@ namespace torrents
 		auto it = m_Peers.begin ();
 		while (it != m_Peers.end ())
 		{
-			if (ts > it->second.first + DHT_TORRENT_PEER_EXPIRATION_TIME)
+			if (ts > it->second.updated + DHT_TORRENT_PEER_EXPIRATION_TIME)
 				it = m_Peers.erase (it);
 			else
 				it++;
@@ -1999,12 +2054,15 @@ namespace torrents
 
 	std::string DHTTorrent::AnnounceArguments (const NodeID & id, const Torrent & torrent, std::string_view token)
 	{
-		if (!CanAnnounce (torrent) || token.size () > 64) return { };
+		if (!CanAnnounceRendezvous (torrent) || token.size () > 64) return { };
 		const auto & hash = torrent.GetInfoHash ();
+		// Never advertise seed availability while local verification is
+		// pending or the torrent carries an error.
+		const bool seed = torrent.IsSwarmSeed () && torrent.CanAnnounceAvailability (false);
 		return CreateDictionary (
 			{ { "id", CreateByteString ({ reinterpret_cast<const char *> (id.data ()), id.size () }) },
 				{ "info_hash", CreateByteString ({ reinterpret_cast<const char *> (hash.data ()), hash.size () }) },
-				{ "port", CreateInteger (TORRENT_PORT) }, { "seed", CreateInteger (torrent.IsSwarmSeed () ? 1 : 0) },
+				{ "port", CreateInteger (TORRENT_PORT) }, { "seed", CreateInteger (seed ? 1 : 0) },
 				{ "token", CreateByteString (token) } });
 	}
 
@@ -2393,6 +2451,8 @@ namespace torrents
 		if (!dest) return;
 		auto it = m_Torrents.find (infoHash);
 		if (it == m_Torrents.end ()) return;
+		// Explicit stop/removal cleanup is not gated on verification state:
+		// a pending pass must not strand our rendezvous identity.
 		it->second->RemovePeer (dest->GetIdentHash ());
 		if (it->second->CleanUp (i2p::util::GetMonotonicSeconds ())) m_Torrents.erase (it);
 	}
@@ -2446,6 +2506,9 @@ namespace torrents
 
 	bool TorrentsDHT::CanPublish (const std::shared_ptr<Torrent> & torrent) const
 	{
+		// CanAnnounce also excludes pending local verification and torrent
+		// errors, so deferred lookups and announce continuations stop until
+		// the verification pass publishes a truthful state.
 		return torrent && DHTTorrent::CanAnnounce (*torrent) && !IsLocallyPrivate (torrent->GetInfoHash ())
 			&& m_Tunnel.FindTorrent (torrent->GetInfoHash ()) == torrent;
 	}
@@ -2507,7 +2570,7 @@ namespace torrents
 
 	void TorrentsDHT::GetPeersAndAnnounce (std::shared_ptr<Torrent> torrent)
 	{
-		if (!CanPublish (torrent) || !m_RoutingTable) return;
+		if (!CanPublish (torrent) || !m_RoutingTable || !m_Tunnel.WakePool ()) return;
 
 		// If this torrent's hash is in our own k-bucket, we are one of the
 		// closest DHT nodes for the swarm. Reuse peers that already announced

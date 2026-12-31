@@ -765,6 +765,14 @@ void TestUploadSlotPolicy ()
 	policy.Update (peers, 110);
 	assert (!policy.Selected (cohort.back ()));
 
+	// Java's default effective peer ceiling is 24 while explicit configured
+	// limits may still reach the native hard cap of 40; upload-slot
+	// capacity follows that hard cap.
+	static_assert (DEFAULT_MAX_PEERS_PER_TORRENT == 24 && MAX_PEERS_PER_TORRENT == 40);
+	static_assert (Torrent::PeerLimitFor (81, 0, DEFAULT_MAX_PEERS_PER_TORRENT) == 24);
+	static_assert (Torrent::PeerLimitFor (81, 0, MAX_PEERS_PER_TORRENT) == 40);
+	assert (MAX_PEERS_PER_TORRENT >= DEFAULT_MAX_PEERS_PER_TORRENT);
+
 	// Authenticated identity deduplication does not create extra slots.
 	std::vector<UploadSlotPolicy::Peer> duplicates (MAX_PEERS_PER_TORRENT, MakePeer (7));
 	assert (policy.Update (duplicates, 200).size () == 1);
