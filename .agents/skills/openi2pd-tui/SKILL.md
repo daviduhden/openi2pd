@@ -156,8 +156,9 @@ See `openi2pd-portability` for client/provider boundaries.
   `assets/branding/terminal/{ascii-logo,unicode-logo,compact-ascii,compact-unicode}.txt`
   with mandatory ASCII fallback. Preserve `NO_COLOR`, monochrome/contrast text
   cues, `COLORFGBG` heuristic with explicit bar/selection pairs and the
-  truecolor/256/16/8/mono fallback order. Optional mail/IRC clients share the
-  terminal abstraction; FreeDOS is ASCII-only with no validated visual
+  truecolor/256/16/8/mono fallback order. `i2pd-irc` uses `Theme`/`NO_COLOR`
+  while `i2pd-mail` uses direct monochrome-safe markers without the full
+  `Theme`/contrast fallback; FreeDOS is ASCII-only with no validated visual
   adaptation. Use `openi2pd-terminal-design` for presentation rules and keep
   docs/screenshot hygiene (no private data or legacy purple web-console
   imagery).

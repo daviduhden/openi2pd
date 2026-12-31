@@ -14,12 +14,14 @@
 #include <clocale>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <initializer_list>
 #include <string>
 #include <string_view>
 
 #include "Branding.h"
 #include "Dashboard.h"
+#include "Preferences.h"
 #include "ProgressWatch.h"
 #include "Terminal.h"
 #include "TerminalInput.h"
@@ -28,6 +30,120 @@
 #include "TuiProtocol.h"
 
 using namespace i2p::tui::terminal;
+
+static void WriteEnvironment (const char * name, const char * value)
+{
+#ifdef _WIN32
+	assert (_putenv_s (name, value ? value : "") == 0);
+#else
+	assert ((value ? setenv (name, value, 1) : unsetenv (name)) == 0);
+#endif
+}
+
+class EnvironmentGuard
+{
+public:
+	explicit EnvironmentGuard (const char * name) : m_Name (name)
+	{
+#ifdef _MSC_VER
+		char * raw = nullptr;
+		std::size_t length = 0;
+		if (_dupenv_s (&raw, &length, m_Name) == 0 && raw)
+		{
+			m_WasSet = true;
+			m_Value = raw;
+		}
+		std::free (raw);
+#else
+		if (const auto * value = std::getenv (m_Name))
+		{
+			m_WasSet = true;
+			m_Value = value;
+		}
+#endif
+	}
+	~EnvironmentGuard () { WriteEnvironment (m_Name, m_WasSet ? m_Value.c_str () : nullptr); }
+	EnvironmentGuard (const EnvironmentGuard &) = delete;
+	EnvironmentGuard & operator= (const EnvironmentGuard &) = delete;
+
+private:
+	const char * m_Name;
+	bool m_WasSet = false;
+	std::string m_Value;
+};
+
+// Deterministic terminal capabilities for Theme::Init. The production
+// overload still uses the platform terminal wrappers; this fake only
+// records pair requests and injects allocation failures.
+struct FakeThemeTerminal
+{
+	bool hasColors = true;
+	bool startColor = true;
+	bool defaultColors = false;
+	bool extendedPairs = false;
+	int colors = 8;
+	int pairs = 64;
+	int rejectFirstAttempts = 0;
+	int rejectPair = 0;
+	bool rejectExtended = false;
+
+	int hasColorsCalls = 0;
+	int startColorCalls = 0;
+	int defaultColorCalls = 0;
+	int attempts = 0;
+	int extendedAttempts = 0;
+	int successfulPairs = 0;
+	bool sawDefaultForeground = false;
+	bool sawDefaultBackground = false;
+	int firstForeground = 0;
+	int firstBackground = 0;
+
+	bool HasColors ()
+	{
+		++hasColorsCalls;
+		return hasColors;
+	}
+	bool StartColor ()
+	{
+		++startColorCalls;
+		return startColor;
+	}
+	int ColorCount () const { return colors; }
+	int ColorPairCount () const { return pairs; }
+	bool UseDefaultColors ()
+	{
+		++defaultColorCalls;
+		return defaultColors;
+	}
+	bool SupportsExtendedPairs () const { return extendedPairs; }
+	bool InitPair (int pair, int foreground, int background)
+	{
+		return Allocate (false, pair, foreground, background);
+	}
+	bool InitExtendedPair (int pair, int foreground, int background)
+	{
+		return Allocate (true, pair, foreground, background);
+	}
+
+private:
+	bool Allocate (bool extended, int pair, int foreground, int background)
+	{
+		++attempts;
+		if (extended) ++extendedAttempts;
+		if (extended && rejectExtended) return false;
+		if (attempts <= rejectFirstAttempts) return false;
+		if (rejectPair && pair == rejectPair) return false;
+		if (!successfulPairs)
+		{
+			firstForeground = foreground;
+			firstBackground = background;
+		}
+		++successfulPairs;
+		if (foreground == COLOR_DEFAULT) sawDefaultForeground = true;
+		if (background == COLOR_DEFAULT) sawDefaultBackground = true;
+		return true;
+	}
+};
 
 static void TestColorFgbgParsing ()
 {
@@ -442,16 +558,454 @@ static void TestThemeRoles ()
 	assert (ansi.foreground != ansi.background);
 }
 
+static void TestThemeInitialization ()
+{
+	using i2p::tui::Theme;
+	using i2p::tui::ThemeRole;
+	using namespace i2p::tui::theme_detail;
+	const auto roleCount = static_cast<std::size_t> (ThemeRole::Count);
+
+	EnvironmentGuard noColorGuard ("NO_COLOR");
+	EnvironmentGuard backgroundGuard ("COLORFGBG");
+	WriteEnvironment ("NO_COLOR", nullptr);
+	WriteEnvironment ("COLORFGBG", nullptr);
+
+	// A theme that has not been initialized is safe to query and stays mono.
+	{
+		Theme theme;
+		assert (!theme.HasColors () && std::string_view (theme.CapabilityName ()) == "monochrome");
+		assert (theme.Colors () == 0 && theme.ColorPairs () == 0 && !theme.UsesDefaultColors ());
+		for (std::size_t index = 0; index < roleCount; ++index)
+		{
+			const auto role = static_cast<ThemeRole> (index);
+			assert (theme.Attributes (role) == MonoAttributes (role));
+		}
+	}
+
+	// The production backend without an opened console stays monochrome.
+	{
+		Theme theme;
+		assert (!theme.Init ());
+		assert (!theme.HasColors () && std::string_view (theme.CapabilityName ()) == "monochrome");
+	}
+
+	// Unknown background: dark palette with explicit pairs even when the
+	// terminal supports default colours.
+	{
+		FakeThemeTerminal fake;
+		fake.defaultColors = true;
+		Theme theme;
+		assert (theme.Init ("auto", fake));
+		assert (!theme.LightBackground () && !theme.UsesDefaultColors ());
+		assert (!fake.sawDefaultForeground && !fake.sawDefaultBackground);
+		assert (std::string_view (theme.CapabilityName ()) == "ansi-8");
+	}
+
+	// Invalid COLORFGBG is ignored rather than scavenged for a hint.
+	WriteEnvironment ("COLORFGBG", "0;bogus");
+	{
+		FakeThemeTerminal fake;
+		fake.defaultColors = true;
+		Theme theme;
+		assert (theme.Init ("auto", fake));
+		assert (!theme.LightBackground () && !theme.UsesDefaultColors ());
+		assert (!fake.sawDefaultForeground && !fake.sawDefaultBackground);
+	}
+
+	// A known light background permits default colours and skips LogInfo's
+	// pair so ordinary log lines use the terminal defaults.
+	WriteEnvironment ("COLORFGBG", "0;15");
+	{
+		FakeThemeTerminal fake;
+		fake.defaultColors = true;
+		Theme theme;
+		assert (theme.Init ("auto", fake));
+		assert (theme.LightBackground () && theme.UsesDefaultColors ());
+		assert (fake.sawDefaultBackground);
+		assert (fake.successfulPairs == static_cast<int> (roleCount) - 1);
+		assert (theme.Attributes (ThemeRole::LogInfo) == ATTR_NORMAL);
+	}
+
+	// Explicit dark/light themes ignore COLORFGBG and use explicit pairs.
+	{
+		FakeThemeTerminal fake;
+		fake.defaultColors = true;
+		Theme theme;
+		assert (theme.Init ("dark", fake));
+		assert (!theme.LightBackground () && !theme.UsesDefaultColors ());
+		assert (!fake.sawDefaultForeground && !fake.sawDefaultBackground);
+	}
+	WriteEnvironment ("COLORFGBG", "15;0");
+	{
+		FakeThemeTerminal fake;
+		fake.defaultColors = true;
+		Theme theme;
+		assert (theme.Init ("light", fake));
+		assert (theme.LightBackground () && !theme.UsesDefaultColors ());
+		assert (!fake.sawDefaultForeground && !fake.sawDefaultBackground);
+	}
+
+	// "terminal" opts into default colours and basic eight-colour roles
+	// even without a background hint.
+	WriteEnvironment ("COLORFGBG", nullptr);
+	{
+		FakeThemeTerminal fake;
+		fake.colors = 256;
+		fake.defaultColors = true;
+		Theme theme;
+		assert (theme.Init ("terminal", fake));
+		assert (theme.HasColors () && theme.UsesDefaultColors ());
+		assert (std::string_view (theme.CapabilityName ()) == "ansi-8");
+		assert (fake.sawDefaultBackground);
+	}
+
+	// "compact" selects automatic colours, not a separate palette.
+	WriteEnvironment ("COLORFGBG", "0;15");
+	{
+		FakeThemeTerminal fake;
+		fake.defaultColors = true;
+		Theme theme;
+		assert (theme.Init ("compact", fake));
+		assert (theme.LightBackground () && theme.UsesDefaultColors ());
+		assert (std::string_view (theme.CapabilityName ()) == "ansi-8");
+	}
+
+	// Reinitializing clears every role and capability from the previous run.
+	WriteEnvironment ("COLORFGBG", nullptr);
+	{
+		FakeThemeTerminal fake;
+		Theme theme;
+		assert (theme.Init ("auto", fake));
+		assert (theme.HasColors ());
+		assert (((theme.Attributes (ThemeRole::Title) >> PAIR_SHIFT) & PAIR_MASK) != 0);
+		assert (!theme.Init ("mono", fake));
+		assert (!theme.HasColors () && theme.Colors () == 0 && theme.ColorPairs () == 0);
+		assert (!theme.UsesDefaultColors ());
+		for (std::size_t index = 0; index < roleCount; ++index)
+		{
+			const auto role = static_cast<ThemeRole> (index);
+			assert (theme.Attributes (role) == MonoAttributes (role));
+		}
+		assert (theme.Init ("auto", fake));
+		assert (theme.HasColors ());
+	}
+}
+
+static void TestThemeModes ()
+{
+	using i2p::tui::Theme;
+	using i2p::tui::ThemeRole;
+	using namespace i2p::tui::theme_detail;
+	const auto roleCount = static_cast<std::size_t> (ThemeRole::Count);
+
+	EnvironmentGuard noColorGuard ("NO_COLOR");
+	EnvironmentGuard backgroundGuard ("COLORFGBG");
+	WriteEnvironment ("NO_COLOR", nullptr);
+	WriteEnvironment ("COLORFGBG", nullptr);
+
+	// Monochrome denies colour before probing the terminal backend.
+	{
+		FakeThemeTerminal fake;
+		Theme theme;
+		assert (!theme.Init ("mono", fake));
+		assert (fake.hasColorsCalls == 0 && fake.startColorCalls == 0 && fake.defaultColorCalls == 0);
+		assert (!theme.HasColors () && theme.Colors () == 0 && theme.ColorPairs () == 0);
+		assert (!theme.UsesDefaultColors () && std::string_view (theme.CapabilityName ()) == "monochrome");
+		for (std::size_t index = 0; index < roleCount; ++index)
+		{
+			const auto role = static_cast<ThemeRole> (index);
+			assert (theme.Attributes (role) == MonoAttributes (role));
+		}
+	}
+
+	// Contrast uses explicit high-contrast pairs, bold text and the
+	// monochrome cues without dim attributes.
+	WriteEnvironment ("COLORFGBG", "0;15");
+	{
+		FakeThemeTerminal fake;
+		fake.defaultColors = true;
+		Theme theme;
+		assert (theme.Init ("contrast", fake));
+		assert (theme.HasColors () && theme.LightBackground () && !theme.UsesDefaultColors ());
+		assert (!fake.sawDefaultForeground && !fake.sawDefaultBackground);
+		assert (fake.firstForeground == COLOR_BLACK && fake.firstBackground == COLOR_WHITE);
+		assert (fake.successfulPairs == static_cast<int> (roleCount));
+		assert (std::string_view (theme.CapabilityName ()) == "ansi-8");
+		for (std::size_t index = 0; index < roleCount; ++index)
+		{
+			const auto role = static_cast<ThemeRole> (index);
+			const int attributes = theme.Attributes (role);
+			assert ((attributes & ATTR_BOLD) != 0);
+			assert ((attributes & ATTR_DIM) == 0);
+			assert (((attributes >> PAIR_SHIFT) & PAIR_MASK) != 0);
+		}
+		assert ((theme.Attributes (ThemeRole::HeaderBar) & ATTR_REVERSE) != 0);
+		assert ((theme.Attributes (ThemeRole::Title) & ATTR_REVERSE) != 0);
+		assert ((theme.Attributes (ThemeRole::SelectedTab) & ATTR_REVERSE) != 0);
+		assert ((theme.Attributes (ThemeRole::Focus) & ATTR_UNDERLINE) != 0);
+		assert ((theme.Attributes (ThemeRole::Focus) & ATTR_REVERSE) == 0);
+		assert ((theme.Attributes (ThemeRole::Error) & ATTR_UNDERLINE) != 0);
+		assert ((theme.Attributes (ThemeRole::Warning) & ATTR_UNDERLINE) == 0);
+		assert ((theme.Attributes (ThemeRole::LogCritical) & ATTR_REVERSE) != 0);
+	}
+
+	// Dark contrast reverses the explicit black/white pair polarity.
+	WriteEnvironment ("COLORFGBG", "15;0");
+	{
+		FakeThemeTerminal fake;
+		Theme theme;
+		assert (theme.Init ("contrast", fake));
+		assert (!theme.LightBackground ());
+		assert (fake.firstForeground == COLOR_WHITE && fake.firstBackground == COLOR_BLACK);
+	}
+
+	// Unset and empty NO_COLOR permit colour (the Windows CRT removes an
+	// empty variable); any non-empty value disables it.
+	WriteEnvironment ("COLORFGBG", nullptr);
+	WriteEnvironment ("NO_COLOR", nullptr);
+	{
+		FakeThemeTerminal fake;
+		Theme theme;
+		assert (theme.Init ("auto", fake));
+		assert (theme.HasColors () && fake.hasColorsCalls == 1 && fake.startColorCalls == 1);
+	}
+	WriteEnvironment ("NO_COLOR", "");
+	assert (i2p::tui::theme_detail::EnvironmentValue ("NO_COLOR").empty ());
+	{
+		FakeThemeTerminal fake;
+		Theme theme;
+		assert (theme.Init ("auto", fake));
+		assert (theme.HasColors () && fake.hasColorsCalls == 1 && fake.startColorCalls == 1);
+	}
+	for (const char * value : { "0", "1", " " })
+	{
+		WriteEnvironment ("NO_COLOR", value);
+		assert (i2p::tui::theme_detail::EnvironmentValue ("NO_COLOR") == value);
+		FakeThemeTerminal fake;
+		Theme theme;
+		assert (!theme.Init ("auto", fake));
+		assert (fake.hasColorsCalls == 0 && fake.startColorCalls == 0 && fake.defaultColorCalls == 0);
+		assert (!theme.HasColors () && theme.Colors () == 0 && theme.ColorPairs () == 0);
+		assert (!theme.UsesDefaultColors () && std::string_view (theme.CapabilityName ()) == "monochrome");
+		for (std::size_t index = 0; index < roleCount; ++index)
+		{
+			const auto role = static_cast<ThemeRole> (index);
+			assert (theme.Attributes (role) == MonoAttributes (role));
+		}
+	}
+
+	// NO_COLOR overrides contrast colour while preserving its text cues.
+	WriteEnvironment ("NO_COLOR", "1");
+	{
+		FakeThemeTerminal fake;
+		Theme theme;
+		assert (!theme.Init ("contrast", fake));
+		assert (fake.hasColorsCalls == 0 && fake.startColorCalls == 0);
+		assert (!theme.HasColors () && !theme.UsesDefaultColors ());
+		for (std::size_t index = 0; index < roleCount; ++index)
+		{
+			const auto role = static_cast<ThemeRole> (index);
+			const int attributes = theme.Attributes (role);
+			assert ((attributes & ATTR_BOLD) != 0);
+			assert ((attributes & ATTR_DIM) == 0);
+			assert (((attributes >> PAIR_SHIFT) & PAIR_MASK) == 0);
+		}
+	}
+}
+
+static void TestThemeCapabilities ()
+{
+	using i2p::tui::Theme;
+	using i2p::tui::ThemeRole;
+	using namespace i2p::tui::theme_detail;
+	const auto roleCount = static_cast<int> (ThemeRole::Count);
+	const auto roleCountSize = static_cast<std::size_t> (ThemeRole::Count);
+
+	EnvironmentGuard noColorGuard ("NO_COLOR");
+	EnvironmentGuard backgroundGuard ("COLORFGBG");
+	WriteEnvironment ("NO_COLOR", nullptr);
+	WriteEnvironment ("COLORFGBG", nullptr);
+
+	// Direct colour uses extended pairs and no palette redefinition.
+	{
+		FakeThemeTerminal fake;
+		fake.colors = 0x1000000;
+		fake.extendedPairs = true;
+		Theme theme;
+		assert (theme.Init ("auto", fake));
+		assert (theme.HasColors () && theme.UsesTrueColor ());
+		assert (std::string_view (theme.CapabilityName ()) == "direct-color");
+		assert (theme.Colors () == 0x1000000 && theme.ColorPairs () == 64);
+		assert (fake.extendedAttempts > 0 && fake.successfulPairs == roleCount);
+		for (std::size_t index = 0; index < roleCountSize; ++index)
+		{
+			const auto role = static_cast<ThemeRole> (index);
+			assert (((theme.Attributes (role) >> PAIR_SHIFT) & PAIR_MASK) != 0);
+		}
+	}
+
+	// A failed direct pair allocation degrades to the xterm-256 cube.
+	{
+		FakeThemeTerminal fake;
+		fake.colors = 0x1000000;
+		fake.extendedPairs = true;
+		fake.rejectExtended = true;
+		Theme theme;
+		assert (theme.Init ("auto", fake));
+		assert (!theme.UsesTrueColor () && theme.HasColors ());
+		assert (std::string_view (theme.CapabilityName ()) == "xterm-256");
+		assert (fake.extendedAttempts > 0 && fake.successfulPairs == roleCount);
+	}
+
+	// Direct colour is never selected without backend extended-pair support.
+	{
+		FakeThemeTerminal fake;
+		fake.colors = 0x1000000;
+		fake.extendedPairs = false;
+		Theme theme;
+		assert (theme.Init ("auto", fake));
+		assert (!theme.UsesTrueColor () && std::string_view (theme.CapabilityName ()) == "xterm-256");
+		assert (fake.extendedAttempts == 0 && fake.successfulPairs == roleCount);
+	}
+
+	// A terminal advertising 256 colours but rejecting the first pass falls
+	// back to ANSI-16.
+	{
+		FakeThemeTerminal fake;
+		fake.colors = 256;
+		fake.rejectFirstAttempts = roleCount;
+		Theme theme;
+		assert (theme.Init ("auto", fake));
+		assert (std::string_view (theme.CapabilityName ()) == "ansi-16");
+		assert (fake.attempts == roleCount * 2 && fake.successfulPairs == roleCount);
+	}
+
+	// ANSI-16 pair failure falls back to ANSI-8.
+	{
+		FakeThemeTerminal fake;
+		fake.colors = 16;
+		fake.rejectFirstAttempts = roleCount;
+		Theme theme;
+		assert (theme.Init ("auto", fake));
+		assert (std::string_view (theme.CapabilityName ()) == "ansi-8");
+		assert (fake.attempts == roleCount * 2 && fake.successfulPairs == roleCount);
+	}
+
+	// Complete ANSI-8 pair failure falls back to monochrome cues and clears
+	// the default-colour flag.
+	WriteEnvironment ("COLORFGBG", "0;15");
+	{
+		FakeThemeTerminal fake;
+		fake.colors = 8;
+		fake.defaultColors = true;
+		fake.rejectFirstAttempts = roleCount;
+		Theme theme;
+		assert (!theme.Init ("auto", fake));
+		assert (!theme.HasColors () && !theme.UsesDefaultColors ());
+		assert (std::string_view (theme.CapabilityName ()) == "monochrome");
+		for (std::size_t index = 0; index < roleCountSize; ++index)
+		{
+			const auto role = static_cast<ThemeRole> (index);
+			const int attributes = theme.Attributes (role);
+			assert (attributes == MonoAttributes (role));
+			assert (((attributes >> PAIR_SHIFT) & PAIR_MASK) == 0);
+		}
+	}
+	WriteEnvironment ("COLORFGBG", nullptr);
+
+	// Fewer than eight colours is monochrome and does not probe defaults.
+	{
+		FakeThemeTerminal fake;
+		fake.colors = 4;
+		fake.defaultColors = true;
+		Theme theme;
+		assert (!theme.Init ("auto", fake));
+		assert (!theme.HasColors () && !theme.UsesDefaultColors ());
+		assert (fake.defaultColorCalls == 0);
+		for (std::size_t index = 0; index < roleCountSize; ++index)
+		{
+			const auto role = static_cast<ThemeRole> (index);
+			assert (theme.Attributes (role) == MonoAttributes (role));
+		}
+	}
+
+	// Colour and start_color failures stay monochrome.
+	{
+		FakeThemeTerminal fake;
+		fake.hasColors = false;
+		Theme theme;
+		assert (!theme.Init ("auto", fake));
+		assert (fake.hasColorsCalls == 1 && fake.startColorCalls == 0 && fake.defaultColorCalls == 0);
+		assert (!theme.HasColors () && std::string_view (theme.CapabilityName ()) == "monochrome");
+	}
+	{
+		FakeThemeTerminal fake;
+		fake.startColor = false;
+		Theme theme;
+		assert (!theme.Init ("auto", fake));
+		assert (fake.startColorCalls == 1 && fake.defaultColorCalls == 0);
+		assert (!theme.HasColors () && std::string_view (theme.CapabilityName ()) == "monochrome");
+	}
+
+	// Pair allocation stops at COLOR_PAIRS - 1; later roles keep monochrome
+	// attributes.
+	{
+		FakeThemeTerminal fake;
+		fake.pairs = 4;
+		Theme theme;
+		assert (theme.Init ("auto", fake));
+		assert (theme.HasColors () && fake.successfulPairs == 3);
+		assert (((theme.Attributes (ThemeRole::HeaderBar) >> PAIR_SHIFT) & PAIR_MASK) == 1);
+		assert (((theme.Attributes (ThemeRole::Title) >> PAIR_SHIFT) & PAIR_MASK) == 2);
+		assert (((theme.Attributes (ThemeRole::StatusBar) >> PAIR_SHIFT) & PAIR_MASK) == 3);
+		assert (theme.Attributes (ThemeRole::SelectedRow) == MonoAttributes (ThemeRole::SelectedRow));
+	}
+
+	// A rejected later pair leaves earlier roles coloured and degrades the
+	// remaining roles individually.
+	{
+		FakeThemeTerminal fake;
+		fake.rejectPair = 2;
+		Theme theme;
+		assert (theme.Init ("auto", fake));
+		assert (theme.HasColors () && fake.successfulPairs == 1);
+		assert (((theme.Attributes (ThemeRole::HeaderBar) >> PAIR_SHIFT) & PAIR_MASK) == 1);
+		assert (theme.Attributes (ThemeRole::Title) == MonoAttributes (ThemeRole::Title));
+	}
+}
+
 static void TestBranding ()
 {
 	using namespace i2p::tui;
 	assert (branding::ProductName == "openi2pd");
+	assert (branding::BrandStatement == "Private routing for the I2P network.");
+	assert (branding::BrandStatement.size () <= 40);
 	assert (branding::Logo (true, false) == branding::AsciiLogo);
 	assert (branding::Logo (true, true) == branding::CompactAscii);
 	assert (branding::Logo (false, false) == branding::UnicodeLogo);
 	assert (branding::Logo (false, true) == branding::CompactUnicode);
 
-	auto checkAscii = [] (std::string_view mark, bool full)
+	// These literals mirror assets/branding/terminal/*.txt, which end in a
+	// newline; the embedded marks omit it because the console splits and
+	// counts lines from newline separators itself.
+	assert (branding::AsciiLogo
+		== ".-------------.\n"
+		   "|  .-------.  |\n"
+		   "|  |   o   |  |\n"
+		   "|  '-------'  |\n"
+		   "'-------------'\n"
+		   "   openi2pd");
+	assert (branding::UnicodeLogo
+		== "╭─────────────╮\n"
+		   "│  ╭───────╮  │\n"
+		   "│  │   ●   │  │\n"
+		   "│  ╰───────╯  │\n"
+		   "╰─────────────╯\n"
+		   "   openi2pd");
+	assert (branding::CompactAscii == "[o] openi2pd");
+	assert (branding::CompactUnicode == "◆ openi2pd");
+
+	auto checkAscii = [] (std::string_view mark, int expectedLines, int expectedColumns)
 	{
 		assert (!mark.empty () && mark.find ("openi2pd") != mark.npos);
 		assert (mark.find ('\x1b') == mark.npos && mark.find ('?') == mark.npos);
@@ -470,13 +1024,14 @@ static void TestBranding ()
 		}
 		if (columns > widest) widest = columns;
 		assert (lines == branding::LineCount (mark));
-		assert (widest <= 80);
-		assert (full ? lines <= 25 : lines <= 2);
+		assert (lines == expectedLines && widest == expectedColumns);
+		// Both marks fit the 40x6 minimum and 80x25 default layouts.
+		assert (widest <= 40 && lines <= 6 && widest <= 80 && lines <= 25);
 	};
-	checkAscii (branding::AsciiLogo, true);
-	checkAscii (branding::CompactAscii, false);
+	checkAscii (branding::AsciiLogo, 6, 15);
+	checkAscii (branding::CompactAscii, 1, 12);
 
-	auto checkUnicode = [] (std::string_view mark, bool full)
+	auto checkUnicode = [] (std::string_view mark, int expectedLines, int expectedColumns)
 	{
 		assert (!mark.empty () && mark.find ("openi2pd") != mark.npos);
 		assert (mark.find ('\x1b') == mark.npos);
@@ -500,11 +1055,31 @@ static void TestBranding ()
 		}
 		if (columns > widest) widest = columns;
 		assert (lines == branding::LineCount (mark));
-		assert (widest <= 80);
-		assert (full ? lines <= 25 : lines <= 2);
+		assert (lines == expectedLines && widest == expectedColumns);
+		// Both marks fit the 40x6 minimum and 80x25 default layouts.
+		assert (widest <= 40 && lines <= 6 && widest <= 80 && lines <= 25);
 	};
-	checkUnicode (branding::UnicodeLogo, true);
-	checkUnicode (branding::CompactUnicode, false);
+	checkUnicode (branding::UnicodeLogo, 6, 15);
+	checkUnicode (branding::CompactUnicode, 1, 10);
+}
+
+static void TestAsciiMode ()
+{
+	using i2p::tui::ui::Preferences;
+	Preferences preferences;
+	assert (!preferences.ascii);
+	assert (i2p::tui::branding::Logo (preferences.ascii, false) == i2p::tui::branding::UnicodeLogo);
+	assert (i2p::tui::branding::Logo (preferences.ascii, true) == i2p::tui::branding::CompactUnicode);
+	assert (preferences.Set ("ascii") && preferences.ascii);
+	// ASCII display selects the pure 7-bit fallback marks tested above.
+	assert (i2p::tui::branding::Logo (preferences.ascii, false) == i2p::tui::branding::AsciiLogo);
+	assert (i2p::tui::branding::Logo (preferences.ascii, true) == i2p::tui::branding::CompactAscii);
+	const std::string serialized = preferences.Serialize ();
+	assert (serialized.find ("ascii = true\n") != std::string::npos);
+	Preferences loaded;
+	assert (loaded.Load (serialized) == 0 && loaded.ascii);
+	assert (preferences.Set ("noascii") && !preferences.ascii);
+	assert (i2p::tui::branding::Logo (preferences.ascii, false) == i2p::tui::branding::UnicodeLogo);
 }
 
 static void TestTextDecoding ()
@@ -1018,7 +1593,11 @@ int main ()
 	TestStaleInput ();
 	TestAttributes ();
 	TestThemeRoles ();
+	TestThemeInitialization ();
+	TestThemeModes ();
+	TestThemeCapabilities ();
 	TestBranding ();
+	TestAsciiMode ();
 	TestTextDecoding ();
 	TestRenderBuffers ();
 	TestControlSanitization ();

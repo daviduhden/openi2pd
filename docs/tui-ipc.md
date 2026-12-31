@@ -943,8 +943,11 @@ constants; only `tui/TerminalUnix.cpp` calls ncursesw `start_color()`,
 `use_default_colors()`, `init_pair()` or `init_extended_pair()`, while
 `tui/TerminalWin32.cpp` owns the equivalent virtual-terminal output.
 `tui/Theme.h` is header-only, so the explicit CMake target source list does not
-change.  The text identity is the lowercase word `openi2pd`; the bitmap/vector
-mark is not rendered in a terminal.
+change.  The text identity is the lowercase word `openi2pd`. `tui/Branding.h`
+embeds plain-text marks that match `assets/branding/terminal/*.txt` (the
+canonical files end with a newline; the embedded literals omit it); the
+About/identity panel uses them with an ASCII fallback. No bitmap/vector mark or
+external font is rendered in a terminal.
 
 The palette source is `assets/branding/colors.md`; machine-readable exports
 live in `assets/branding/colors/palette.json`,
@@ -995,14 +998,21 @@ row or tab.  Status aliases share their base entries: `Background=LogInfo`,
 `InsertMode=Success`, `VisualMode=SelectedTab`, `CommandMode=Warning`,
 `Verified=Success`, `Encrypted=Primary` and `Unverified=Warning`.
 
-`PanelBorder` is reserved for framed views; the current views do not draw
-panel frames.  Light and dark token sets are selected with a `COLORFGBG`
-heuristic (falling back to dark when it is absent or unparsable).  A light
-terminal that does not export `COLORFGBG` can set it explicitly, for example
-`COLORFGBG='0;15'`.  Bars and selected rows always have an explicit
-foreground/background pair, so they stay readable even when the heuristic is
-wrong.  In monochrome, errors add underlining to bold so warning and error rows
-remain distinguishable.
+`PanelBorder` is used for the navigation-rail separator and the split details
+panel border when the `borders` preference is enabled; the characters are
+ASCII `|` or Unicode `│`. Other views do not draw complete panel frames.
+Light and dark token sets are selected by the explicit `light`/`dark` theme
+preference or with a `COLORFGBG` heuristic (falling back to dark when it is
+absent or unparsable). The `terminal` theme opts into terminal default colors
+when `use_default_colors()` succeeds. Unless overridden by `mono` or
+`NO_COLOR`, the `contrast` theme allocates explicit high-contrast pairs with
+bold, underline and reverse cues and no dim attributes; `NO_COLOR` still
+preserves those text cues. `mono` or any non-empty `NO_COLOR` bypasses color
+probing and uses monochrome attributes. A light terminal that does not export
+`COLORFGBG` can set it explicitly, for example `COLORFGBG='0;15'`. Bars and
+selected rows always have an explicit foreground/background pair, so they
+stay readable even when the heuristic is wrong. In monochrome, errors add
+underlining to bold so warning and error rows remain distinguishable.
 
 ### Fallback order
 
@@ -1032,8 +1042,11 @@ brand palette exactly.  The ANSI fallbacks are:
 Additional safety rules:
 
 - `use_default_colors()` is attempted after `start_color()`.  `-1`
-  foreground/background is used only when it returned `OK`.  Otherwise the
-  theme uses an explicit black/white pair selected from the background hint.
+  foreground/background is used only when it returned `OK` and either the
+  background is known or the `terminal` preference explicitly opts in;
+  `contrast` never uses default colors.  Otherwise the theme uses an explicit
+  black/white pair selected from the background hint.  A fallback to
+  monochrome clears the default-color flag.
 - Colour pairs are allocated from 1 up to `min(COLOR_PAIRS - 1, 63)`.  A role
   that cannot obtain a pair falls back to its monochrome attributes, so a
   restricted terminal loses colour but not legibility.
@@ -1063,6 +1076,8 @@ Static checks (can be run without a terminal):
 - Confirm `tui/Theme.h` includes `Terminal.h` rather than `<ncurses.h>` and
   that only `tui/TerminalUnix.cpp` makes guarded ncursesw colour calls.
 - Check `tests/test-tui-terminal.cpp` for the `Focus`/`Selection` role matrix,
+  deterministic `Theme::Init` capability/NO_COLOR/`contrast`/`mono`/
+  `terminal` cases, exact `Branding.h` mark literals and widths,
   grapheme-cluster width/truncation and bracketed-paste capability cases.
 - Compile `i2pd-tui` against ncursesw on Linux and OpenBSD (not run in this
   static edit).
@@ -1115,6 +1130,11 @@ loglevel, reseed, shutdown, tunnel reload, bandwidth, share and bounded
 address-book mutations. It also checks that `CONFIG-SET` and key/value
 `CONFIG-APPLY` remain rejected as unknown commands and that the largest
 `config.option.N` field name fits the wire field-name limit.
+`tests/test-tui-terminal.cpp` exercises the `Theme::Init` capability seam,
+unset/empty/non-empty `NO_COLOR`, `contrast` light/dark pair polarity and text
+cues, `mono`/`terminal`/`compact` preferences, direct/256/16/8/monochrome
+degradation, pair-allocation failure, and exact `Branding.h` mark literals and
+dimensions. These are prepared test sources; no live terminal run is claimed.
 `tests/test-tui-live-config.cpp` exercises snapshot actions, preview
 validation, ticket expiry/replay/generation/revision/observed-value checks,
 no-op outcomes and exact delegation to the four live handlers with a fake

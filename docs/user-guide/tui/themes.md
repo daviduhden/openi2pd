@@ -16,9 +16,9 @@ Check a selected row, the status line and any warning text. Use
 | `auto` | Selects light or dark colors using the terminal background hint. The fallback is dark with explicit colors. |
 | `dark` | Uses the dark palette with an explicit background |
 | `light` | Uses the light palette with an explicit background |
-| `contrast` | Emphasizes light and dark contrast, bold text and reverse video, avoiding dim text |
+| `contrast` | Uses explicit high-contrast light/dark color pairs with bold, underline and reverse-video cues; avoids dim text. `NO_COLOR` keeps the text cues and disables color |
 | `mono` | Uses terminal attributes such as bold, underline and reverse video without color pairs |
-| `terminal` | Uses the terminal's default colors and basic eight-color roles where supported |
+| `terminal` | Explicitly selects terminal default colors and basic eight-color roles, even without a `COLORFGBG` hint, where supported |
 | `compact` | Uses automatic colors and suppresses the navigation rail even on wide screens |
 
 A nonempty `NO_COLOR` environment variable disables color regardless

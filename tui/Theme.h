@@ -41,7 +41,9 @@
  * Plain text stays on the terminal's default colours whenever default
  * colours are available and the background is known.  If it is not, an
  * explicit black/white background is chosen so text never becomes
- * invisible.
+ * invisible, unless the caller explicitly selects the "terminal"
+ * preference, which opts into default colours and basic eight-colour
+ * roles.
  */
 
 namespace i2p
@@ -472,6 +474,27 @@ namespace tui
 			const int luminance = (r * 299 + g * 587 + b * 114) / 1000;
 			return luminance >= 140;
 		}
+
+		// Default backend for Theme::Init. It forwards to the abstract
+		// terminal wrappers; the templated Init overload also accepts a
+		// deterministic test implementation with the same operations.
+		struct SystemTerminal
+		{
+			bool HasColors () { return terminal::HasColors (); }
+			bool StartColor () { return terminal::StartColor (); }
+			int ColorCount () { return terminal::ColorCount (); }
+			int ColorPairCount () { return terminal::ColorPairCount (); }
+			bool UseDefaultColors () { return terminal::UseDefaultColors (); }
+			bool InitPair (int pair, int foreground, int background)
+			{
+				return terminal::InitPair (pair, foreground, background);
+			}
+			bool SupportsExtendedPairs () { return terminal::SupportsExtendedPairs (); }
+			bool InitExtendedPair (int pair, int foreground, int background)
+			{
+				return terminal::InitExtendedPair (pair, foreground, background);
+			}
+		};
 	}
 
 	class Theme
@@ -487,9 +510,11 @@ namespace tui
 		 * is not an error; the console keeps working with reverse/bold and
 		 * the caller can report the degraded mode.
 		 *
-		 * Default terminal colours are used only when the background is
-		 * known (COLORFGBG is set).  Without that hint an explicit black or
-		 * white background is chosen from the detected luminance, because
+		 * Default terminal colours are used when the terminal reports
+		 * use_default_colors() and either the background is known
+		 * (COLORFGBG is set) or the caller explicitly selected the
+		 * "terminal" preference.  Without either, an explicit black or white
+		 * background is chosen from the detected luminance, because
 		 * inheriting the terminal default can render dark text on a light
 		 * background or the reverse.
 		 *
@@ -497,10 +522,21 @@ namespace tui
 		 *       monochrome attribute; Attributes() is always safe to call.
 		 * @note m_BackgroundKnown is true only when every field matches the
 		 *       COLORFGBG grammar and names a palette entry. Invalid hints use
-		 *       the dark palette and explicit background colours.
+		 *       the dark palette and explicit background colours unless the
+		 *       "terminal" preference opts into terminal defaults.
 		 * @return True when at least one colour pair was installed.
 		 */
 		bool Init (std::string_view preference = "auto")
+		{
+			theme_detail::SystemTerminal terminalBackend;
+			return Init (preference, terminalBackend);
+		}
+
+		/// Run the same initialization and capability degradation against a
+		/// supplied terminal seam. Production code uses SystemTerminal; the
+		/// overload lets display tests cover every depth without a console.
+		template <typename Backend>
+		bool Init (std::string_view preference, Backend & backend)
 		{
 			m_RolePair.fill (0);
 			m_Colors = 0;
@@ -520,22 +556,24 @@ namespace tui
 			m_Mode = Mode::Monochrome;
 
 			if (preference == "mono" || !theme_detail::EnvironmentValue ("NO_COLOR").empty ()) return false;
-			if (!terminal::HasColors ()) return false;
-			if (!terminal::StartColor ()) return false;
+			if (!backend.HasColors ()) return false;
+			if (!backend.StartColor ()) return false;
 
-			m_Colors = terminal::ColorCount ();
-			m_PairCount = terminal::ColorPairCount ();
-			// Default colours are safe only when the terminal background is
-			// known. Otherwise use explicit pairs so dark text is never drawn
-			// on a light background (or vice versa).
-			m_DefaultColors = terminal::UseDefaultColors () && (m_BackgroundKnown || preference == "terminal");
+			m_Colors = backend.ColorCount ();
+			m_PairCount = backend.ColorPairCount ();
 			if (m_Colors < 8) return false;
+			// Default colours are safe only when the terminal background is
+			// known; the explicit "terminal" preference opts into them.
+			// Contrast always allocates explicit high-contrast pairs, so it
+			// never reports default-colour use either.
+			m_DefaultColors
+				= !m_Contrast && backend.UseDefaultColors () && (m_BackgroundKnown || preference == "terminal");
 
-			m_Mode = SelectMode ();
+			m_Mode = SelectMode (backend);
 			if (preference == "terminal" && m_DefaultColors) m_Mode = Mode::Ansi8;
 			for (;;)
 			{
-				const std::size_t configured = InitPairs ();
+				const std::size_t configured = InitPairs (backend);
 				if (configured > 0 || m_Mode == Mode::Monochrome) break;
 				switch (m_Mode)
 				{
@@ -547,6 +585,7 @@ namespace tui
 				}
 				if (m_Mode == Mode::Monochrome) break;
 			}
+			if (m_Mode == Mode::Monochrome) m_DefaultColors = false;
 			return m_Mode != Mode::Monochrome;
 		}
 
@@ -629,9 +668,10 @@ namespace tui
 
 		static constexpr std::size_t RoleCount = static_cast<std::size_t> (ThemeRole::Count);
 
-		Mode SelectMode () const
+		template <typename Backend>
+		Mode SelectMode (Backend & backend) const
 		{
-			if (m_Colors >= 0x1000000 && terminal::SupportsExtendedPairs ())
+			if (m_Colors >= 0x1000000 && backend.SupportsExtendedPairs ())
 			{
 				// xterm-direct style terminfo uses RGB-packed colour
 				// indices.  Direct colour is passed through
@@ -682,7 +722,8 @@ namespace tui
 			return true;
 		}
 
-		std::size_t InitPairs ()
+		template <typename Backend>
+		std::size_t InitPairs (Backend & backend)
 		{
 			// Pair numbers are allocated lowest-first from 1 and a rejected pair
 			// does not consume a number, so the numbering stays stable across
@@ -710,9 +751,9 @@ namespace tui
 
 				bool ok = false;
 				if (m_Mode == Mode::TrueColor)
-					ok = terminal::InitExtendedPair (pair, foreground, background);
+					ok = backend.InitExtendedPair (pair, foreground, background);
 				else
-					ok = terminal::InitPair (pair, foreground, background);
+					ok = backend.InitPair (pair, foreground, background);
 				if (!ok) continue;
 
 				m_RolePair[index] = static_cast<short> (pair);
