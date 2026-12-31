@@ -23,13 +23,17 @@ and persisted formats remain compatible.
 
 - `i2pd-mail` provides POP3 and read-only IMAP inbox access plus SMTP
   submission over local I2P tunnels, with MIME attachments, bounded
-  folders and `--drafts` saved plain drafts. Drafts stay locked until
-  an explicit delivery check; optional OpenPGP uses GPGME when built
-  with provider support.
+  folders, saved-draft selection, interrupted-staging recovery and
+  per-account contacts. Inbox and draft filters accept multiple terms.
+  Drafts stay locked until an explicit delivery check; optional OpenPGP
+  uses GPGME when built with provider support.
 - `i2pd-irc` provides multi-network IRC with capability and roster
-  handling, reconnect and protected profiles. Optional OTRv3 uses
-  libotr when enabled and never silently falls back to plaintext when
-  encryption is required.
+  handling, IRCv3 `cap-notify`/`message-tags`, reconnect and protected
+  profiles. Optional OTRv3 uses libotr when enabled, supports shared-secret
+  SMP verification and never silently falls back to plaintext when
+  encryption is required. NickServ/ChanServ identification stays blocked
+  because passwords and authentication commands are not entered or logged
+  through the IRC workspace.
 - Both clients remain opt-in CMake and packaging profiles
   (`I2PD_BUILD_MAIL`, `I2PD_BUILD_IRC`, `I2PD_WITH_OPENPGP`,
   `I2PD_WITH_OTR`). Installations without those providers keep the
@@ -109,9 +113,10 @@ because changing a destination identity changes its address.
   for phones, tablets, foldables, multi-window, large text and right-to-left
   presentation. It adds live traffic history, appearance options,
   optional mail/IRC screens, SAF storage improvements and off-thread
-  autostart marker reads. The application ID and production signing
-  identity remain unchanged; `versionName` is 4.3.0 and the base version
-  code is 4030000 (arm64-v8a split 4030003). Bundled IRC and Telegram tunnel
+  autostart marker reads and localized Fastlane store metadata for the
+  four UI locales. The application ID and production signing identity
+  remain unchanged; `versionName` is 4.3.0 and the base version code is
+  4030000 (arm64-v8a split 4030003). Bundled IRC and Telegram tunnel
   examples remain commented out until the operator reviews and enables them.
 
 ## Native BitTorrent
@@ -125,6 +130,10 @@ because changing a destination identity changes its address.
   queue sends a Fast reject and revokes the slot with CHOKE.
 - RPC and facade start, stop and reannounce wait for the asynchronous
   administrative settings load before mutating a valid torrent.
+  `torrent-get` reports real privacy, creation-date and peer-origin fields
+  and omits unsupported telemetry; `session-get` reports real paths,
+  limits and an unknown-capacity sentinel; `torrent-set` rejects
+  unsupported keys with fixed errors before any mutation.
 - Discovery and transfers remain I2P-only. Private swarms keep tracker,
   DHT and exchange restrictions. Live tracker, peer and Java I2PSnark
   shifts remain subject to the validation matrix.

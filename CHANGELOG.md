@@ -10,9 +10,12 @@ openi2pd: Changelog.
 ## 4.3.0 — 2026-12-30
 
 - **Native Unix applications.** Add optional `i2pd-mail` (POP3, read-only
-  IMAP, SMTP, MIME attachments, saved plain drafts and optional OpenPGP)
-  and `i2pd-irc` (multi-network IRCv3/CAP/NAMES, reconnect and optional
-  OTRv3). Both stay opt-in build profiles.
+  IMAP, SMTP, MIME attachments, saved plain drafts, per-account contacts,
+  multi-term search and interrupted-staging recovery, plus optional
+  OpenPGP) and `i2pd-irc` (multi-network IRCv3/CAP/NAMES, `cap-notify`,
+  `message-tags`, reconnect and optional OTRv3 with shared-secret SMP).
+  Both stay opt-in build profiles; NickServ/ChanServ password commands
+  remain blocked by the workspace privacy policy.
 - **Windows optional source paths.** Add shared private-storage, console,
   local-socket, credential and capability adapters plus opt-in native
   Windows mail/IRC paths, a bounded eight-client TUI pipe pool, and
@@ -25,16 +28,17 @@ openi2pd: Changelog.
   Vi and Emacs profiles. Add `--query`, `--apply`, `--json` and
   `--watch-progress` CLI modes.
 - **Android.** Modernize to Material 3 Expressive adaptive views,
-  live traffic history, appearance controls, optional mail/IRC screens
-  and SAF/autostart improvements while retaining Java 25, the existing
-  application ID and production signing identity. Version name 4.3.0,
-  base version code 4030000. Bundled IRC and Telegram tunnel examples stay
-  commented out until the operator reviews and enables them.
+  live traffic history, appearance controls, optional mail/IRC screens,
+  resilient off-thread autostart settings, SAF improvements and localized
+  Fastlane store metadata for the four UI locales while retaining Java 25,
+  the existing application ID and production signing identity. Version
+  name 4.3.0, base version code 4030000. Bundled IRC and Telegram tunnel
+  examples stay commented out until the operator reviews and enables them.
 - **Router and protocols.** Start pre-registered destination listeners,
   preserve direct-garlic netDb authority and non-floodfill go-away
   replies, reject nested garlic cloves, harden SSU2 proxy/provider
-  failures, blinded lookups, Streaming windows/ACKs, SAM options and
-  tunnel reload bounds.
+  failures, blinded lookups, Streaming windows/ACKs, SAM options, bounded
+  asynchronous SAM/BOB local hostname resolution and tunnel reload bounds.
 - **Isolation and stability.** Expand Linux/OpenBSD/Windows/FreeBSD
   sandbox, IPC, credential and worker hardening; fail closed on policy-
   only Windows roles; cleanse transient payloads; add PIE/RELRO/noexec
@@ -42,16 +46,29 @@ openi2pd: Changelog.
 - **BitTorrent and RPC.** Preview legacy I2PSnark topics, rank rare
   pieces within priorities, batch initial tracker jitter, revoke the
   upload slot on a full queue, stabilize `torrent-get` table output and
-  UTF-8 paths, preserve never-announced tracker stats and gate RPC/
-  facade actions on the admin settings load.
+  UTF-8 paths, report real privacy/creation-date/peer-origin fields,
+  reject unsupported `torrent-set` keys atomically, preserve
+  never-announced tracker stats and gate RPC/facade actions on the admin
+  settings load.
 - **Platform and packaging.** Update Debian/Fedora/RPM/OpenBSD recipes
-  and local Gentoo/Guix/Nix templates for 4.3.0. Keep Arch/Artix stable
+  and local Gentoo/Guix/Nix templates for 4.3.0, including the NixOS
+  exit-75 restart contract and canonical service hardening. Keep Arch/Artix stable
   recipes, the Linux Homebrew formula and the RPM source checksum pinned
   to the verified 4.2.0 archive until the published 4.3.0 archive and
   post-publication metadata update are verified. Keep manual-only CI
   approval guards, four UI languages and experimental Unix port evidence
   separate.
 
+- Independent static audit follow-up: derive torrent RPC file lists without
+  filesystem I/O and omit fabricated tracker telemetry; ignore the comment
+  filter hint and align 2005 timestamp floors; evict bounded DHT peers with
+  a protected local slot; default torrent files to 2000 and peers to 24,
+  with configurable `maxfilespertorrent` and verification-pending discovery
+  gates; harden Android SAF cancellation/length and UI lifecycle/accessibility;
+  correct HTTP/SOCKS canonical IPv6/embedded forms, SAM pipelined resolution,
+  SSU2/LeaseSet2/NTCP2/OTR protocol edges, directory durability, TUI status/
+  i18n and packaging/Windows/upstream static contracts. REG-0465–REG-0480,
+  VALIDATION-4508; all runtime/device evidence remains pending.
 - Start destinations whose streaming listeners were registered before
   startup, so LeaseSet publication and per-port listeners become active.
 - Accept a valid final address-book origin line without a trailing newline

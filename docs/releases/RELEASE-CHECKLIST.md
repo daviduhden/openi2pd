@@ -8,7 +8,11 @@ and license details.
 See the [4.2.0 release record](4.2.0.md#release-evidence) for the previous
 published run IDs, skipped jobs and exact scope. This checklist tracks
 the 4.3.0 candidate; every unchecked box remains open until fresh
-evidence exists for the exact candidate SHA.
+evidence exists for the exact candidate SHA. Tags are immutable annotated
+`vX.Y.Z` tags on validated `main`; create no release branches. Use the
+[release process](../maintainers/release-process.md) and
+[reproducible builds](../maintainers/reproducible-builds.md) for the full
+procedure and verification limits.
 
 ## Freeze the candidate
 
@@ -36,8 +40,8 @@ Review successful jobs and failures. Missing evidence keeps the gate open.
   `warnings_as_errors=true`. Check daemon startup, worker admission,
   installed consumers, terminal tools and Windows Help.
 - [ ] `validation.yml` with `perl_style=true`, all sanitizer lanes and
-  fuzz smoke. Inspect TF-1010, leak reports, source docs and catalogs.
-  Include `crypto-tsan.yml` and `agent-maintenance.yml`.
+  fuzz smoke. Inspect leak reports, source documentation and catalogs.
+  Include `crypto-tsan.yml` and the repository contract checks.
 - [ ] `build-android.yml` with `android_ui=true` and `sign_release=true`.
   Leave `expected_commit` and both unsigned IDs empty for a same-run
   build and signature. For a separate signing run supply all three
@@ -68,7 +72,7 @@ coverage separately under the [support matrix](../packaging/COMPATIBILITY.md).
 Require positive evidence before advertising enforcing policies, immutable
 upgrades or live Java torrent exchanges. Keep failures in required jobs
 blocking throughout the campaign. The current Windows workflow does not
-enable or validate optional Windows mail/IRC clients; VALIDATION-4504
+enable or validate optional Windows mail/IRC clients; that validation
 remains pending and those clients are not staged by the release helper.
 
 ## Publish and verify
