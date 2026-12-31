@@ -77,6 +77,7 @@ public final class SetupFragment extends Fragment {
     });
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable completionAttempt = this::attemptPendingCompletion;
     private final ActivityResultLauncher<String[]> permissionRequest = registerForActivityResult(
             new ActivityResultContracts.RequestMultiplePermissions(), ignored -> render());
 
@@ -267,24 +268,49 @@ public final class SetupFragment extends Fragment {
     }
 
     @Override
+    public void onStart() {
+        super.onStart();
+        schedulePendingCompletion();
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
         if (viewDestroyed || !isAdded())
             return;
-        if (pendingCompletion && !saving) {
-            final int expected = generation;
-            mainHandler.post(() -> {
-                if (viewDestroyed || !isAdded() || expected != generation || saving
-                        || !pendingCompletion) {
-                    return;
-                }
-                if (getParentFragmentManager().isStateSaved())
-                    return;
-                if (completeSetup())
-                    pendingCompletion = false;
-            });
-        }
+        schedulePendingCompletion();
         render();
+    }
+
+    @Override
+    public void onStop() {
+        mainHandler.removeCallbacks(completionAttempt);
+        super.onStop();
+    }
+
+    /*
+     * Completion commits a Fragment transaction, which is illegal after the
+     * parent state is saved. Wait for RESUMED and a clean parent manager; only
+     * a resumed fragment retries while state remains saved.
+     */
+    private void schedulePendingCompletion() {
+        if (viewDestroyed || !isAdded() || !pendingCompletion || saving)
+            return;
+        mainHandler.removeCallbacks(completionAttempt);
+        mainHandler.post(completionAttempt);
+    }
+
+    private void attemptPendingCompletion() {
+        if (viewDestroyed || !isAdded() || !pendingCompletion || saving)
+            return;
+        if (!getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)
+                || getParentFragmentManager().isStateSaved()) {
+            if (getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED))
+                mainHandler.postDelayed(completionAttempt, 100L);
+            return;
+        }
+        if (completeSetup())
+            pendingCompletion = false;
     }
 
     @Override
@@ -536,6 +562,7 @@ public final class SetupFragment extends Fragment {
                 if (!getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED)
                         || getParentFragmentManager().isStateSaved()) {
                     pendingCompletion = true;
+                    schedulePendingCompletion();
                     render();
                     return;
                 }

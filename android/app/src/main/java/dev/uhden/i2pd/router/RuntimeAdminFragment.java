@@ -917,6 +917,12 @@ public final class RuntimeAdminFragment extends Fragment {
         }
     }
 
+    static void applyQrAccessibility(android.widget.ImageView qr, String address) {
+        qr.setContentDescription(
+                qr.getContext().getString(R.string.identity_qr_accessibility, address));
+        qr.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+    }
+
     /** Render one public label locally, including the QR quiet zone. */
     static android.graphics.Bitmap addressCode(RuntimeAdminPolicy.Entry service) {
         String address = RuntimeAdminPolicy.publicAddress(service);
@@ -968,7 +974,7 @@ public final class RuntimeAdminFragment extends Fragment {
         content.addView(addressView);
         var qr = new android.widget.ImageView(requireContext());
         qr.setAdjustViewBounds(true);
-        qr.setContentDescription(address);
+        applyQrAccessibility(qr, address);
         qr.setImageBitmap(image);
         content.addView(qr);
 

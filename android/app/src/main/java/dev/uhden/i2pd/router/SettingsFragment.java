@@ -312,8 +312,8 @@ public class SettingsFragment extends PreferenceFragmentCompat {
             boolean visible = false;
             for (int j = 0; j < group.getPreferenceCount(); j++) {
                 var row = group.getPreference(j);
-                boolean match = category || matches(row.getTitle(), term);
-                row.setVisible(!row.isSelectable() || match);
+                boolean match = term.isEmpty() || category || matches(row.getTitle(), term);
+                row.setVisible(match);
                 visible |= match;
             }
             group.setVisible(visible);
@@ -576,14 +576,20 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                 appContext = requireContext();
             }
             final Context markerContext = appContext;
-            CONFIG_IO.execute(() -> {
-                boolean applied = AutoStartController.setEnabled(markerContext, enabledValue, false);
+            Runnable task = () -> {
+                boolean applied;
+                try {
+                    applied = AutoStartController.setEnabled(markerContext, enabledValue, false);
+                } catch (RuntimeException unavailable) {
+                    applied = false;
+                }
+                final boolean result = applied;
                 mainHandler.post(() -> {
                     if (viewDestroyed || !isAdded() || generation != autostartGeneration) {
                         return;
                     }
                     preference.setEnabled(true);
-                    if (!applied) {
+                    if (!result) {
                         Toast.makeText(requireContext(), R.string.pref_autostart_failed,
                                      Toast.LENGTH_SHORT)
                                 .show();
@@ -591,10 +597,23 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                         return;
                     }
                     if (enabledValue && isResumed() && !isStateSaved()) {
-                        AutoStartController.openVendorAutostartSettings(requireContext());
+                        try {
+                            AutoStartController.openVendorAutostartSettings(requireContext());
+                        } catch (RuntimeException ignored) {
+                            // The marker is already saved; the vendor screen is optional.
+                        }
                     }
                 });
-            });
+            };
+            try {
+                CONFIG_IO.execute(task);
+            } catch (RuntimeException unavailable) {
+                preference.setEnabled(true);
+                preference.setChecked(previous);
+                Toast.makeText(requireContext(), R.string.pref_autostart_failed, Toast.LENGTH_SHORT)
+                        .show();
+                return false;
+            }
             return true;
         });
     }
@@ -612,19 +631,47 @@ public class SettingsFragment extends PreferenceFragmentCompat {
             appContext = requireContext();
         }
         final Context markerContext = appContext;
-        final int generation = autostartReadGeneration;
-        CONFIG_IO.execute(() -> {
-            boolean enabled = AutoStartController.isEnabled(markerContext);
+        final int expected = ++autostartReadGeneration;
+        Runnable task = () -> {
+            boolean enabled = false;
+            boolean readable = true;
+            try {
+                enabled = AutoStartController.isEnabled(markerContext);
+            } catch (RuntimeException unavailable) {
+                readable = false;
+            }
+            final boolean value = enabled;
+            final boolean success = readable;
             mainHandler.post(() -> {
-                if (viewDestroyed || !isAdded() || generation != autostartReadGeneration) {
+                if (viewDestroyed || !isAdded() || expected != autostartReadGeneration) {
                     return;
                 }
                 SwitchPreferenceCompat current = findPreference("autostartEnabled");
-                if (current != null && current.isEnabled()) {
-                    current.setChecked(enabled);
+                if (current == null) {
+                    return;
+                }
+                if (!success) {
+                    if (current.isEnabled()) {
+                        Toast.makeText(requireContext(), R.string.pref_autostart_read_failed,
+                                     Toast.LENGTH_SHORT)
+                                .show();
+                    }
+                    return;
+                }
+                if (current.isEnabled()) {
+                    current.setChecked(value);
                 }
             });
-        });
+        };
+        try {
+            CONFIG_IO.execute(task);
+        } catch (RuntimeException unavailable) {
+            if (!viewDestroyed && isAdded() && preference.isEnabled()) {
+                Toast.makeText(requireContext(), R.string.pref_autostart_read_failed,
+                             Toast.LENGTH_SHORT)
+                        .show();
+            }
+        }
     }
 
     private void bindSwitch(@NonNull String key, @NonNull String configKey, boolean defaultValue) {

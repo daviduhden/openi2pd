@@ -341,6 +341,21 @@ Defines native Android application resources.
     <string name="about_license_summary">openi2pd is distributed under the BSD 3-Clause license. Copyright and attribution notices from the upstream i2pd-android project are preserved in the source and license files.</string>
     <string name="about_repository_label">Source repository</string>
     <string name="about_data_unavailable">Not available</string>
+    <string name="about_security_label">Security status</string>
+    <string name="about_security_build_release">Build: release, not debuggable</string>
+    <string name="about_security_build_debug">Build: debuggable debug build</string>
+    <string name="about_security_backup_excluded">Backup and device transfer: excluded</string>
+    <string name="about_security_backup_allowed">Backup: allowed</string>
+    <string name="about_security_cleartext_blocked">Platform cleartext traffic: blocked</string>
+    <string name="about_security_cleartext_allowed">Platform cleartext traffic: allowed</string>
+    <string name="about_security_exports_ok">Exported components: launcher and permission-guarded entries only</string>
+    <string name="about_security_exports_unexpected">Exported components: unexpected configuration</string>
+    <string name="about_security_processes_ok">Process isolation: router and SAF broker separate; SU3 verifier and IRC session isolated</string>
+    <string name="about_security_processes_no_irc">Process isolation: router and SAF broker separate; SU3 verifier isolated</string>
+    <string name="about_security_processes_unexpected">Process isolation: unexpected configuration</string>
+    <string name="about_security_capture_on">Screen capture protection: on</string>
+    <string name="about_security_capture_off">Screen capture protection: off; mail and IRC remain protected</string>
+    <string name="about_security_credentials">Credentials: mail and IRC passwords stay in memory; router keys stay in app-specific storage</string>
     <string name="repository_url" translatable="false">https://github.com/daviduhden/openi2pd</string>
     <string name="license_url" translatable="false">https://github.com/daviduhden/openi2pd/blob/main/LICENSE</string>
 
@@ -384,6 +399,7 @@ Defines native Android application resources.
     <string name="pref_notifications_disabled">Notifications are disabled. Tap to grant access.</string>
     <string name="pref_notifications_unavailable">Notification settings are unavailable.</string>
     <string name="pref_autostart_failed">Could not change the start-at-boot setting.</string>
+    <string name="pref_autostart_read_failed">Could not read the start-at-boot setting.</string>
     <string name="pref_ipv4_title">Enable IPv4</string>
     <string name="pref_ipv6_title">Enable IPv6</string>
     <string name="pref_ntcp2_title">Enable NTCP2</string>
@@ -855,6 +871,7 @@ Defines native Android application resources.
     <string name="identity_icon_unavailable">Identicon unavailable.</string>
     <string name="identity_art_trust_note">Visual patterns are aids for comparing public identities, not proof. Verify the full public address.</string>
     <string name="identity_icon_accessibility">Identicon for %1$s</string>
+    <string name="identity_qr_accessibility">QR code for %1$s</string>
     <string name="identity_art_accessibility">RandomArt for %1$s</string>
     <string name="lease_title">Encrypted destination access</string>
     <string name="lease_import">Import access file</string>

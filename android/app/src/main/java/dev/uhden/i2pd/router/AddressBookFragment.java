@@ -44,9 +44,11 @@ import com.google.android.material.textfield.TextInputLayout;
  * thread except the bridge call itself. List callbacks capture
  * {@link #generation} and writes retain the approving view and
  * session. A late reply cannot update a replacement view. {@link
- * #busy} keeps one mutation in flight. While one request is
- * outstanding every other action returns early, so a double tap cannot
- * enqueue two mutations for the same name.</p>
+ * #busy} keeps one mutation in flight, while the independent list
+ * refresh keeps its slot until both address and subscription reads
+ * complete. While either request is outstanding every mutation returns
+ * early, so a double tap cannot enqueue two mutations for the same
+ * name.</p>
  *
  * <p>Dialogs capture view authority when opened, recheck admission when
  * clicked and are dismissed when that view is destroyed. A dialog from
@@ -64,11 +66,39 @@ public final class AddressBookFragment extends Fragment {
     private static final int MAX_DESTINATION = RuntimeAdminPolicy.MAX_DESTINATION;
     private static final int MAX_SUBSCRIPTION_URL = RuntimeAdminPolicy.MAX_SUBSCRIPTION_URL;
 
+    /* Both list reads must finish before a mutation can replace the busy slot. */
+    static final class RefreshTracker {
+        private int pending;
+
+        boolean begin(int reads) {
+            if (pending != 0 || reads <= 0)
+                return false;
+            pending = reads;
+            return true;
+        }
+
+        boolean complete() {
+            if (pending > 0)
+                --pending;
+            return pending == 0;
+        }
+
+        boolean active() {
+            return pending > 0;
+        }
+
+        void reset() {
+            pending = 0;
+        }
+    }
+
     private RouterViewModel model;
     private LinearLayout rows;
     private LinearLayout subscriptionRows;
     private TextView status;
     private boolean busy;
+    private boolean refreshAddressEmpty;
+    private final RefreshTracker refreshTracker = new RefreshTracker();
     private final UiDialogEpoch dialogs = new UiDialogEpoch();
     /*
      * View generation. Bridge callbacks are asynchronous, so the ones
@@ -175,6 +205,7 @@ public final class AddressBookFragment extends Fragment {
         }
         ++generation;
         busy = false;
+        refreshTracker.reset();
         rows = null;
         subscriptionRows = null;
         status = null;
@@ -196,24 +227,24 @@ public final class AddressBookFragment extends Fragment {
      * Reload address rows and subscription sources, then rebuild both
      * lists.
      *
-     * <p>Main thread. Single-flight through {@link #busy}; the two
-     * bridge callbacks are independent, so either list can render
-     * before the other. Both capture {@link #generation} and discard a
-     * result that arrives after the view was destroyed. Row text is the
-     * daemon's {@code name|destination| blinded} line and is used
-     * verbatim for display only; a row click opens a removal
-     * confirmation instead of mutating the book.</p>
+     * <p>Main thread. Single-flight through {@link #refreshTracker}; the
+     * two bridge callbacks are independent, so either list can render
+     * before the other, but the refresh slot clears only after both
+     * finish. Both capture {@link #generation} and discard a result that
+     * arrives after the view was destroyed. Row text is the daemon's
+     * {@code name|destination| blinded} line and is used verbatim for
+     * display only; a row click opens a removal confirmation instead of
+     * mutating the book.</p>
      */
     private void refresh() {
-        if (busy || status == null)
+        if (blocked() || status == null || !refreshTracker.begin(2))
             return;
-        busy = true;
+        refreshAddressEmpty = false;
         status.setText(R.string.address_book_loading);
         int expected = generation;
         model.readAddressBook(response -> {
             if (expected != generation || status == null || !isAdded())
                 return;
-            busy = false;
             rows.removeAllViews();
             int count = 0;
             for (String line : (response == null ? "" : response).split("\\n")) {
@@ -247,10 +278,8 @@ public final class AddressBookFragment extends Fragment {
                 if (++count >= 200)
                     break;
             }
-            if (count == 0)
-                status.setText(R.string.address_book_empty);
-            else
-                status.setText("");
+            refreshAddressEmpty = count == 0;
+            finishRefreshRead();
         });
         model.readSubscriptions(response -> {
             if (expected != generation || subscriptionRows == null || status == null || !isAdded())
@@ -272,7 +301,17 @@ public final class AddressBookFragment extends Fragment {
                 empty.setText(R.string.address_book_subscriptions_empty);
                 subscriptionRows.addView(empty);
             }
+            finishRefreshRead();
         });
+    }
+
+    private void finishRefreshRead() {
+        if (refreshTracker.complete() && status != null)
+            status.setText(refreshAddressEmpty ? R.string.address_book_empty : "");
+    }
+
+    private boolean blocked() {
+        return busy || refreshTracker.active();
     }
 
     private void addDialog() {
@@ -322,7 +361,7 @@ public final class AddressBookFragment extends Fragment {
      * assumed about their text.</p>
      */
     private void submitAdd(String name, String destination, boolean replace) {
-        if (busy || status == null)
+        if (blocked() || status == null)
             return;
         String cleanName = UiFactory.trimmed(name, MAX_NAME);
         String cleanDestination = UiFactory.trimmed(destination, MAX_DESTINATION);
@@ -398,7 +437,7 @@ public final class AddressBookFragment extends Fragment {
     }
 
     private void searchDialog(String aliases) {
-        if (busy)
+        if (blocked())
             return;
         var token = dialogs.token();
         var choices = aliases == null
@@ -599,7 +638,7 @@ public final class AddressBookFragment extends Fragment {
     }
 
     private void submitSubscription(String url, boolean add) {
-        if (busy || status == null)
+        if (blocked() || status == null)
             return;
         if (!RuntimeAdminPolicy.isValidSubscriptionUrl(url)) {
             status.setText(R.string.address_book_subscription_failed);
@@ -718,7 +757,7 @@ public final class AddressBookFragment extends Fragment {
 
     /** Hold only the current view's temporary document selection. */
     private void chooseDocument(HostsTransfer.Review plan) {
-        if (busy || status == null || !UiFactory.canPresent(this) || pickerOwner != -1)
+        if (blocked() || status == null || !UiFactory.canPresent(this) || pickerOwner != -1)
             return;
         busy = true;
         pickerOwner = generation;
@@ -780,7 +819,7 @@ public final class AddressBookFragment extends Fragment {
     }
 
     private void filterExport() {
-        if (busy || status == null)
+        if (blocked() || status == null)
             return;
         var token = dialogs.token();
         var column = UiFactory.scrollingColumn(requireContext());
@@ -869,7 +908,8 @@ public final class AddressBookFragment extends Fragment {
     }
 
     private void review(String name) {
-        if (busy || status == null || (!name.isEmpty() && !name.matches("[A-Za-z0-9_.-]{1,255}")))
+        if (blocked() || status == null
+                || (!name.isEmpty() && !name.matches("[A-Za-z0-9_.-]{1,255}")))
             return;
         int expected = generation;
         var token = dialogs.token();
@@ -924,7 +964,7 @@ public final class AddressBookFragment extends Fragment {
      * automatically and never offers a resolution.
      */
     private void loadConflicts() {
-        if (busy || status == null)
+        if (blocked() || status == null)
             return;
         busy = true;
         status.setText(R.string.address_book_conflicts_loading);
@@ -1164,7 +1204,7 @@ public final class AddressBookFragment extends Fragment {
     }
 
     // A reply after a stop can release its own view's slot. If resume
-    // already skipped a refresh while busy, read the current session.
+    // already skipped a refresh while blocked, read the current session.
     private boolean finishWrite(UiDialogEpoch.Token token) {
         if (!dialogs.sameView(token))
             return false;
@@ -1177,7 +1217,7 @@ public final class AddressBookFragment extends Fragment {
     }
 
     private boolean maySubmitDialog(UiDialogEpoch.Token token) {
-        return dialogs.maySubmit(token, status != null && UiFactory.canPresent(this), busy);
+        return dialogs.maySubmit(token, status != null && UiFactory.canPresent(this), blocked());
     }
 
     /* Show one dialog owned by the captured view, never its successor. */

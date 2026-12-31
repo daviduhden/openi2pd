@@ -74,6 +74,23 @@ public final class RuntimeAdminParityTest {
     }
 
     @Test
+    public void identityQrCarriesLocalizedAccessibleDescription() {
+        Context context = ApplicationProvider.getApplicationContext();
+        String address = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrsa.b32.i2p";
+        String[] description = new String[1];
+        int[] important = new int[1];
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            var image = new android.widget.ImageView(context);
+            RuntimeAdminFragment.applyQrAccessibility(image, address);
+            description[0] = String.valueOf(image.getContentDescription());
+            important[0] = image.getImportantForAccessibility();
+        });
+        assertEquals(context.getString(R.string.identity_qr_accessibility, address),
+                description[0]);
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, important[0]);
+    }
+
+    @Test
     public void identiconCanvasIsDeterministic() {
         String identity = repeat('a', 52);
         StringBuilder payload = new StringBuilder();

@@ -18,6 +18,8 @@ package dev.uhden.i2pd.router;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -60,6 +62,40 @@ public final class TorrentsFragment extends Fragment {
     static final int[] CREATE_PIECE_BYTES = {16 * 1024, 32 * 1024, 64 * 1024, 128 * 1024,
             256 * 1024, 512 * 1024, 1024 * 1024, 2 * 1024 * 1024, 4 * 1024 * 1024, 8 * 1024 * 1024,
             16 * 1024 * 1024, 32 * 1024 * 1024, 64 * 1024 * 1024};
+    static final class DelayedCallbacks {
+        private final Handler handler;
+        private final java.util.Set<Runnable> pending = new java.util.LinkedHashSet<>();
+
+        DelayedCallbacks(Handler handler) {
+            this.handler = handler;
+        }
+
+        void postDelayed(Runnable task, long delayMillis) {
+            if (task == null || delayMillis < 0L)
+                return;
+            Runnable tracked = new Runnable() {
+                @Override
+                public void run() {
+                    pending.remove(this);
+                    task.run();
+                }
+            };
+            pending.add(tracked);
+            if (!handler.postDelayed(tracked, delayMillis))
+                pending.remove(tracked);
+        }
+
+        void cancelAll() {
+            for (Runnable task : pending)
+                handler.removeCallbacks(task);
+            pending.clear();
+        }
+
+        boolean isEmpty() {
+            return pending.isEmpty();
+        }
+    }
+
     private RouterViewModel model;
     private LinearLayout rows;
     private TextView status;
@@ -67,6 +103,8 @@ public final class TorrentsFragment extends Fragment {
     private boolean busy;
     private int tunnel;
     private final UiDialogEpoch dialogs = new UiDialogEpoch();
+    final DelayedCallbacks delayedCallbacks =
+            new DelayedCallbacks(new Handler(Looper.getMainLooper()));
     private final java.util
             .Map<androidx.appcompat.app.AlertDialog, OwnedDialogBuilder> dialogOwners =
             new java.util.IdentityHashMap<>();
@@ -469,12 +507,14 @@ public final class TorrentsFragment extends Fragment {
 
     @Override
     public void onStop() {
+        delayedCallbacks.cancelAll();
         retireReviews();
         super.onStop();
     }
 
     @Override
     public void onDestroyView() {
+        delayedCallbacks.cancelAll();
         dialogs.retireView();
         if (!changingConfigurations()) {
             clearCommentState();
@@ -2013,7 +2053,7 @@ public final class TorrentsFragment extends Fragment {
     private void watchTracker(OwnedDialogBuilder scope, String id, long revision, int remaining) {
         if (remaining <= 0 || !scope.current())
             return;
-        status.postDelayed(() -> {
+        delayedCallbacks.postDelayed(() -> {
             if (!scope.current() || busy)
                 return;
             request("TORRENT-DETAIL " + tunnel + " " + id, fields -> {
@@ -2225,7 +2265,7 @@ public final class TorrentsFragment extends Fragment {
         if (!previous.active() || !id.matches("[1-9][0-9]{0,9}") || hash.isEmpty()
                 || !revision.matches("[1-9][0-9]{0,18}"))
             return;
-        label.postDelayed(() -> {
+        delayedCallbacks.postDelayed(() -> {
             if (!label.isShown() || !label.isAttachedToWindow() || !owner.current() || busy)
                 return;
             request("TORRENT-DETAIL " + tunnel + " " + id, fields -> {

@@ -80,6 +80,16 @@ public final class UiContractTest {
 
     @Test
     @UiThreadTest
+    public void aboutExposesTheReadOnlySecurityStatusCard() {
+        View view = inflate(R.layout.fragment_about);
+        TextView security = view.findViewById(R.id.text_security_status);
+        assertNotNull(security);
+        assertNotNull(view.findViewById(R.id.text_trust));
+        assertNotNull(view.findViewById(R.id.text_data_directory));
+    }
+
+    @Test
+    @UiThreadTest
     public void statisticsExposesNowAndPeakLabels() {
         View view = inflate(R.layout.fragment_statistics);
         assertNotNull(view.findViewById(R.id.stat_download_now));

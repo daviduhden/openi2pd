@@ -24,12 +24,15 @@ import static org.junit.Assert.assertTrue;
 import android.Manifest;
 import android.content.Context;
 import android.os.Build;
+import android.os.SystemClock;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -77,6 +80,32 @@ public final class TorrentDialogLifecycleTest {
         onView(withText(R.string.torrent_create_private_file))
                 .inRoot(isDialog())
                 .check(matches(isDisplayed()));
+    }
+
+    @Test
+    public void stoppingTheViewCancelsDelayedTorrentCallbacks() {
+        var fragment = new AtomicReference<TorrentsFragment>();
+        var fired = new AtomicBoolean();
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                var torrents = new TorrentsFragment();
+                fragment.set(torrents);
+                activity.getSupportFragmentManager()
+                        .beginTransaction()
+                        .replace(R.id.fragment_container, torrents, "delayed-torrents")
+                        .commitNow();
+                torrents.delayedCallbacks.postDelayed(() -> fired.set(true), 500L);
+                assertFalse(torrents.delayedCallbacks.isEmpty());
+            });
+            scenario.moveToState(Lifecycle.State.CREATED);
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                assertTrue("view stop must clear delayed callbacks",
+                        fragment.get().delayedCallbacks.isEmpty());
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            SystemClock.sleep(600L);
+            assertFalse("canceled callbacks must not update the retired view", fired.get());
+        }
     }
 
     @Test

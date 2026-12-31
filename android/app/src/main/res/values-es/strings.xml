@@ -336,6 +336,21 @@ Defines native Android application resources.
     <string name="about_license_summary">openi2pd se distribuye bajo la licencia BSD 3-Clause. Los avisos de copyright y atribución del proyecto original i2pd-android se conservan en el código fuente y en los archivos de licencia.</string>
     <string name="about_repository_label">Repositorio de código fuente</string>
     <string name="about_data_unavailable">No disponible</string>
+    <string name="about_security_label">Estado de seguridad</string>
+    <string name="about_security_build_release">Compilación: versión, no depurable</string>
+    <string name="about_security_build_debug">Compilación: depuración, depurable</string>
+    <string name="about_security_backup_excluded">Copia de seguridad y transferencia al dispositivo: excluidas</string>
+    <string name="about_security_backup_allowed">Copia de seguridad: permitida</string>
+    <string name="about_security_cleartext_blocked">Tráfico sin cifrar de la plataforma: bloqueado</string>
+    <string name="about_security_cleartext_allowed">Tráfico sin cifrar de la plataforma: permitido</string>
+    <string name="about_security_exports_ok">Componentes exportados: solo el iniciador y entradas protegidas por permisos</string>
+    <string name="about_security_exports_unexpected">Componentes exportados: configuración inesperada</string>
+    <string name="about_security_processes_ok">Aislamiento de procesos: router y broker SAF separados; verificador SU3 y sesión IRC aislados</string>
+    <string name="about_security_processes_no_irc">Aislamiento de procesos: router y broker SAF separados; verificador SU3 aislado</string>
+    <string name="about_security_processes_unexpected">Aislamiento de procesos: configuración inesperada</string>
+    <string name="about_security_capture_on">Protección de capturas de pantalla: activada</string>
+    <string name="about_security_capture_off">Protección de capturas de pantalla: desactivada; correo e IRC siguen protegidos</string>
+    <string name="about_security_credentials">Credenciales: las contraseñas de correo e IRC permanecen en memoria; las claves del router permanecen en almacenamiento específico de la aplicación</string>
 
     <!-- Ajustes -->
     <string name="pref_search">Buscar ajustes</string>
@@ -369,6 +384,7 @@ Defines native Android application resources.
     <string name="pref_notifications_disabled">Las notificaciones están desactivadas. Toca para conceder el acceso.</string>
     <string name="pref_notifications_unavailable">Los ajustes de notificaciones no están disponibles.</string>
     <string name="pref_autostart_failed">No se pudo cambiar el ajuste de inicio al arrancar.</string>
+    <string name="pref_autostart_read_failed">No se pudo leer el ajuste de inicio al arrancar.</string>
     <string name="pref_ipv4_title">Activar IPv4</string>
     <string name="pref_ipv6_title">Activar IPv6</string>
     <string name="pref_ntcp2_title">Activar NTCP2</string>
@@ -837,6 +853,7 @@ Defines native Android application resources.
     <string name="identity_icon_unavailable">Identicon no disponible.</string>
     <string name="identity_art_trust_note">Los patrones visuales son ayudas para comparar identidades públicas, no una prueba. Verifica la dirección pública completa.</string>
     <string name="identity_icon_accessibility">Identicon para %1$s</string>
+    <string name="identity_qr_accessibility">Código QR para %1$s</string>
     <string name="identity_art_accessibility">RandomArt para %1$s</string>
     <string name="lease_title">Acceso a destinos cifrados</string>
     <string name="lease_import">Importar archivo de acceso</string>

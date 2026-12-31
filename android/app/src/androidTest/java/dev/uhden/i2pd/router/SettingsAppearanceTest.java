@@ -35,6 +35,8 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.EditText;
 
+import androidx.appcompat.app.AppCompatDelegate;
+import androidx.core.os.LocaleListCompat;
 import androidx.lifecycle.Lifecycle;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
@@ -87,6 +89,7 @@ public final class SettingsAppearanceTest {
 
     @After
     public void resetAppearance() {
+        AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList());
         if (presentation != null)
             assertTrue(presentation.edit()
                                .remove(UiAppearance.THEME)
@@ -246,6 +249,85 @@ public final class SettingsAppearanceTest {
                 assertFalse(UiAppearance.motionEnabled(activity));
             });
         }
+    }
+
+    @Test
+    public void searchHidesUnmatchedGuidanceRowsUntilCategoryMatches() {
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            openSettings(scenario);
+            scenario.onActivity(activity -> {
+                var fragment = settings(activity);
+                Preference guidance = fragment.findPreference("networkGuidance");
+                Preference row = fragment.findPreference("ipv4EnablePreference");
+                assertNotNull(guidance);
+                assertNotNull(row);
+                EditText search = activity.findViewById(R.id.settings_search);
+                assertTrue(guidance.isVisible());
+                search.setText(activity.getString(R.string.pref_ipv4_title));
+                assertTrue(row.isVisible());
+                assertFalse("guidance rows must follow the search filter",
+                        guidance.isVisible());
+                search.setText(activity.getString(R.string.pref_category_network));
+                assertTrue(guidance.isVisible());
+                assertTrue(row.isVisible());
+                search.setText("");
+                assertTrue(guidance.isVisible());
+            });
+        }
+    }
+
+    @Test
+    public void themeModesAndLocaleRecreationKeepTheSelectedConfiguration() {
+        try {
+            for (String theme : new String[] {"system", "light", "dark", "oled"}) {
+                assertTrue(presentation.edit().putString(UiAppearance.THEME, theme).commit());
+                try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+                    assertTheme(scenario, theme);
+                    scenario.recreate();
+                    assertTheme(scenario, theme);
+                }
+            }
+            AppCompatDelegate.setApplicationLocales(
+                    LocaleListCompat.forLanguageTags("es"));
+            try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+                scenario.onActivity(activity -> assertEquals("es",
+                        activity.getResources().getConfiguration().getLocales().get(0)
+                                .getLanguage()));
+                scenario.recreate();
+                scenario.onActivity(activity -> assertEquals("es",
+                        activity.getResources().getConfiguration().getLocales().get(0)
+                                .getLanguage()));
+            }
+        } finally {
+            AppCompatDelegate.setApplicationLocales(LocaleListCompat.getEmptyLocaleList());
+        }
+    }
+
+    private static void assertTheme(ActivityScenario<MainActivity> scenario, String theme) {
+        scenario.onActivity(activity -> {
+            int night = activity.getResources().getConfiguration().uiMode
+                    & Configuration.UI_MODE_NIGHT_MASK;
+            int surface = MaterialColors.getColor(activity,
+                    com.google.android.material.R.attr.colorSurface, 0);
+            switch (theme) {
+            case "light" -> assertEquals(Configuration.UI_MODE_NIGHT_NO, night);
+            case "dark" -> {
+                assertEquals(Configuration.UI_MODE_NIGHT_YES, night);
+                assertTrue(surface != Color.BLACK);
+            }
+            case "oled" -> {
+                assertEquals(Configuration.UI_MODE_NIGHT_YES, night);
+                assertEquals(Color.BLACK, surface);
+            }
+            default -> assertEquals(ApplicationProvider.getApplicationContext()
+                                            .getResources()
+                                            .getConfiguration()
+                                            .uiMode
+                                    & Configuration.UI_MODE_NIGHT_MASK,
+                    night);
+            }
+            assertEquals(UiAppearance.Theme.from(theme), UiAppearance.read(activity).theme());
+        });
     }
 
     @Test

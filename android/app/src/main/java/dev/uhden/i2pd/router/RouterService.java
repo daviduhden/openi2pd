@@ -2027,8 +2027,9 @@ public class RouterService extends Service {
                         .setForegroundServiceBehavior(
                                 NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                         .setOnlyAlertOnce(true)
+                        .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                        .setShowWhen(false)
                         .setTicker(text)
-                        .setWhen(System.currentTimeMillis())
                         .setContentTitle(localized.getText(R.string.app_name))
                         .setContentText(text)
                         .addAction(R.drawable.ic_stop, localized.getText(R.string.action_stop),

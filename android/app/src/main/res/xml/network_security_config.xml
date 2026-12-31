@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: network security configuration.
+
+Disables platform cleartext traffic and trusts only system certificate
+anchors. Native I2P transports use their own protocol
+crypto; this policy covers Android platform connections and third-party
+components that honor NetworkSecurityPolicy.
+
+-->
+
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

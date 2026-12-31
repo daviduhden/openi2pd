@@ -14,6 +14,7 @@ import static org.junit.Assert.assertTrue;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
@@ -51,20 +52,30 @@ public final class RouterComponentAuthorityTest {
         assertEquals("RouterService must keep stopWithTask=false", 0,
                 router.flags & ServiceInfo.FLAG_STOP_WITH_TASK);
 
+        assertFalse("RouterService must use the normal app UID",
+                (router.flags & ServiceInfo.FLAG_ISOLATED_PROCESS) != 0);
+
         ServiceInfo broker = manager.getServiceInfo(
                 new ComponentName(context, TorrentSafStorageService.class), 0);
         assertFalse("SAF broker must remain non-exported", broker.exported);
         assertEquals(packageName + ":torrent_storage", broker.processName);
         assertEquals("SAF broker must keep stopWithTask=false", 0,
                 broker.flags & ServiceInfo.FLAG_STOP_WITH_TASK);
+        assertFalse("SAF broker uses the shared app UID for persisted SAF grants",
+                (broker.flags & ServiceInfo.FLAG_ISOLATED_PROCESS) != 0);
 
         ServiceInfo verifier =
                 manager.getServiceInfo(new ComponentName(context, Su3VerifierService.class), 0);
         assertFalse("SU3 verifier must remain non-exported", verifier.exported);
+        assertTrue("SU3 verifier must keep its isolated process",
+                (verifier.flags & ServiceInfo.FLAG_ISOLATED_PROCESS) != 0);
+        assertEquals(packageName + ":su3_verifier", verifier.processName);
 
         ServiceInfo irc = manager.getServiceInfo(new ComponentName(context, IrcSessionService.class),
                 PackageManager.MATCH_DISABLED_COMPONENTS);
         assertFalse("IRC session must remain non-exported", irc.exported);
+        assertTrue("IRC session must keep its isolated process",
+                (irc.flags & ServiceInfo.FLAG_ISOLATED_PROCESS) != 0);
         assertEquals(BuildConfig.WITH_IRC, irc.enabled);
         assertEquals(packageName + ":irc_session", irc.processName);
 
@@ -103,6 +114,30 @@ public final class RouterComponentAuthorityTest {
 
     @Test
     public void cleartextPlatformTrafficStaysDisabled() {
-        assertFalse(NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted());
+        NetworkSecurityPolicy policy = NetworkSecurityPolicy.getInstance();
+        assertFalse(policy.isCleartextTrafficPermitted());
+        assertFalse(policy.isCleartextTrafficPermitted("example.invalid"));
+    }
+
+    @Test
+    public void applicationBackupAndSecurityStatusMatchTheManifest() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        ApplicationInfo application = context.getApplicationInfo();
+        assertFalse("Android backup must stay disabled",
+                (application.flags & ApplicationInfo.FLAG_ALLOW_BACKUP) != 0);
+        var status = AndroidSecurityStatus.read(context);
+        assertEquals(
+                (application.flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0, status.debuggable());
+        assertTrue("app data must be excluded from backup", status.backupExcluded());
+        assertTrue("platform cleartext traffic must be blocked", status.cleartextBlocked());
+        assertTrue("only the launcher and permission-guarded entries may export",
+                status.exportedMinimal());
+        assertTrue("router, broker and isolated helpers must match the manifest",
+                status.processIsolationVerified());
+        assertEquals(BuildConfig.WITH_IRC, status.ircIncluded());
+        assertEquals(UiAppearance.protectedScreen(context), status.captureProtected());
+        String rendered = AndroidSecurityStatus.render(context);
+        assertTrue(rendered.contains(context.getString(R.string.about_security_backup_excluded)));
+        assertTrue(rendered.contains(context.getString(R.string.about_security_credentials)));
     }
 }

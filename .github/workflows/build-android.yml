@@ -351,10 +351,11 @@ jobs:
           fi
           rm -f "$fixture"/TEST-unit-*.xml
           printf '%s\n' \
-            '<testsuite name="dev.uhden.i2pd.router.RouterComponentAuthorityTest" tests="3" errors="0" failures="0">' \
+            '<testsuite name="dev.uhden.i2pd.router.RouterComponentAuthorityTest" tests="4" errors="0" failures="0">' \
             '<testcase name="exportedComponentsAreMinimalAndProcessScoped"/>' \
             '<testcase name="routerForegroundTypeMatchesTheApiFloor"/>' \
             '<testcase name="cleartextPlatformTrafficStaysDisabled"/>' \
+            '<testcase name="applicationBackupAndSecurityStatusMatchTheManifest"/>' \
             '</testsuite>' > "$fixture/TEST-device-manifest.xml"
           printf '%s\n' \
             '<testsuite name="dev.uhden.i2pd.router.RouterControlClientDeviceTest" tests="1" errors="0" failures="0">' \

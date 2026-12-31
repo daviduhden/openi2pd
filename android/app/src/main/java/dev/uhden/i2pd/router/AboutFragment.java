@@ -52,6 +52,7 @@ public class AboutFragment extends Fragment {
     @Override
     public void onResume() {
         super.onResume();
+        refreshSecurity(requireView());
         refreshTrust(new ViewModelProvider(requireActivity()).get(RouterViewModel.class),
                 requireView());
     }
@@ -84,6 +85,7 @@ public class AboutFragment extends Fragment {
         TextView abi = view.findViewById(R.id.text_native_abi);
         TextView buildType = view.findViewById(R.id.text_build_type);
         TextView dataDirectory = view.findViewById(R.id.text_data_directory);
+        TextView security = view.findViewById(R.id.text_security_status);
         TextView license = view.findViewById(R.id.text_license);
 
         version.setText(versionText(context));
@@ -91,6 +93,7 @@ public class AboutFragment extends Fragment {
         buildType.setText(
                 isDebuggable(context) ? R.string.about_build_debug : R.string.about_build_release);
         dataDirectory.setText(dataDirectory(context));
+        security.setText(AndroidSecurityStatus.render(context));
         license.setText(R.string.about_license_summary);
         var model = new ViewModelProvider(requireActivity()).get(RouterViewModel.class);
         Runnable refresh = () -> {
@@ -109,6 +112,12 @@ public class AboutFragment extends Fragment {
             if (getView() == view && isResumed())
                 openUrl(getString(R.string.license_url));
         });
+    }
+
+    private void refreshSecurity(View view) {
+        TextView security = view.findViewById(R.id.text_security_status);
+        if (security != null)
+            security.setText(AndroidSecurityStatus.render(requireContext()));
     }
 
     private void refreshTrust(RouterViewModel model, View view) {

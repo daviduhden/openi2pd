@@ -108,8 +108,34 @@ public class TorrentSafStorageService extends Service {
 
     private record Root(Uri uri, boolean writable, Caller owner) {}
 
-    private record File(long root, Uri uri, ParcelFileDescriptor fd, long length, boolean writable,
-            String documentId, Caller owner) {}
+    private static final class File {
+        final long root;
+        final Uri uri;
+        final ParcelFileDescriptor fd;
+        // Declared logical length used for range admission, deletion and
+        // export completion; it is not trusted as the observed size.
+        final long length;
+        // Last verified descriptor size for tree handles. A shorter
+        // existing write-mode document may remain partial or
+        // provider-rounded up to its declared bound and is updated only
+        // after a successful bounded write.
+        volatile long verified;
+        final boolean writable;
+        final String documentId;
+        final Caller owner;
+
+        File(long root, Uri uri, ParcelFileDescriptor fd, long length, long verified,
+                boolean writable, String documentId, Caller owner) {
+            this.root = root;
+            this.uri = uri;
+            this.fd = fd;
+            this.length = length;
+            this.verified = verified;
+            this.writable = writable;
+            this.documentId = documentId;
+            this.owner = owner;
+        }
+    }
 
     /*
      * Broker process identity. The generation is a non-zero CSPRNG
@@ -610,7 +636,8 @@ public class TorrentSafStorageService extends Service {
         // A provider can expose one inode through different document
         // IDs or rebind one document ID to a different inode. An exact
         // reopen must match all three indexes, even within one tree.
-        boolean admit(long root, String relative, String authority, String id, StructStat stat) {
+        boolean admissible(
+                long root, String relative, String authority, String id, StructStat stat) {
             if (root < 0 || !OsConstants.S_ISREG(stat.st_mode) || authority == null
                     || authority.isEmpty() || authority.length() > MAX_TEXT || id == null
                     || id.isEmpty() || id.length() > MAX_TEXT
@@ -625,9 +652,21 @@ public class TorrentSafStorageService extends Service {
             if (existing != null)
                 return existing == inodes.get(identity) && existing == documents.get(document);
             int cost = authority.length() + id.length() + relative.length();
-            if (names.size() >= LIMIT || cost > TEXT_LIMIT - text || inodes.containsKey(identity)
-                    || documents.containsKey(document))
+            return names.size() < LIMIT && cost <= TEXT_LIMIT - text
+                    && !inodes.containsKey(identity) && !documents.containsKey(document);
+        }
+
+        boolean admit(long root, String relative, String authority, String id, StructStat stat) {
+            if (!admissible(root, relative, authority, id, stat))
                 return false;
+            if (root == 0)
+                return true;
+            var identity = new Identity(stat.st_dev, stat.st_ino);
+            var document = new Document(authority, id);
+            var target = new Target(root, relative);
+            if (names.containsKey(target))
+                return true;
+            int cost = authority.length() + id.length() + relative.length();
             var claim = new Claim(identity, document, target, cost);
             names.put(target, claim);
             inodes.put(identity, claim);
@@ -900,7 +939,7 @@ public class TorrentSafStorageService extends Service {
         }
     }
 
-    private boolean admitDocument(long root, String relative, Uri uri, String id, StructStat stat)
+    private boolean documentAlias(Uri uri, String id, StructStat stat)
             throws android.system.ErrnoException {
         if (stat.st_nlink != 1 || uri.getAuthority() == null)
             return false;
@@ -911,7 +950,19 @@ public class TorrentSafStorageService extends Service {
                             || sameDocumentIdentity(stat, Os.fstat(open.fd.getFileDescriptor()))))
                 return false;
         }
-        return claims.admit(root, relative, uri.getAuthority(), id, stat);
+        return true;
+    }
+
+    private boolean documentAdmissible(long root, String relative, Uri uri, String id,
+            StructStat stat) throws android.system.ErrnoException {
+        return documentAlias(uri, id, stat)
+                && claims.admissible(root, relative, uri.getAuthority(), id, stat);
+    }
+
+    private boolean admitDocument(long root, String relative, Uri uri, String id, StructStat stat)
+            throws android.system.ErrnoException {
+        return documentAlias(uri, id, stat)
+                && claims.admit(root, relative, uri.getAuthority(), id, stat);
     }
 
     // Only the broker retains provider IDs and content digests.
@@ -1367,8 +1418,8 @@ public class TorrentSafStorageService extends Service {
                         Os.ftruncate(fd.getFileDescriptor(), 0);
                         long key = id();
                         files.put(key,
-                                new File(0, uri, fd, grant.length(), true, grant.documentId(),
-                                        owner));
+                                new File(0, uri, fd, grant.length(), 0, true,
+                                        grant.documentId(), owner));
                         fd = null;
                         return key;
                     } catch (Exception failure) {
@@ -1494,34 +1545,37 @@ public class TorrentSafStorageService extends Service {
                                 doc, create ? "rw" : "r", current.signal);
                         if (fd == null)
                             return 0;
+                        final ParcelFileDescriptor opened = fd;
                         // Reject pipes and providers without random
                         // access. No unbounded staging fallback.
-                        Os.lseek(fd.getFileDescriptor(), 0, OsConstants.SEEK_SET);
-                        StructStat stat = Os.fstat(fd.getFileDescriptor());
+                        Os.lseek(opened.getFileDescriptor(), 0, OsConstants.SEEK_SET);
+                        StructStat stat = Os.fstat(opened.getFileDescriptor());
                         String documentId = currentDocumentId(doc, current.signal);
                         if (!TorrentSafPolicy.documentIdentityMatches(
-                                    DocumentsContract.getDocumentId(doc), documentId)
-                                || !admitDocument(rootId, relative, doc, documentId, stat))
+                                    DocumentsContract.getDocumentId(doc), documentId))
                             throw new IOException("Document unavailable for this root");
-                        long actual = stat.st_size;
-                        if (!create && actual != length)
-                            throw new IOException("Document size changed");
-                        if (create && actual > length)
-                            throw new IOException("Document exceeds declared length");
+                        if (!documentAdmissible(rootId, relative, doc, documentId, stat))
+                            throw new IOException("Document unavailable for this root");
+                        // Validate the declared bound and cancellation before
+                        // any irreversible provider mutation. A timing-out or
+                        // cancelled open that loses the race after ftruncate
+                        // closes the descriptor and publishes nothing; it does
+                        // not claim the document was rolled back.
+                        long verified = prepareOpenLength(create, length, stat.st_size,
+                                current.signal::isCanceled,
+                                declared -> Os.ftruncate(opened.getFileDescriptor(), declared),
+                                () -> Os.fstat(opened.getFileDescriptor()).st_size);
+                        if (verified < 0)
+                            throw new IOException("Document unavailable for this root");
                         current.signal.throwIfCanceled();
-                        if (TorrentSafPolicy.canExtendExisting(create, actual, length)) {
-                            // A write-mode open may extend an existing
-                            // shorter document. Existing bytes remain
-                            // unverified and are rehashed before
-                            // availability is published. Recheck
-                            // cancellation immediately before mutating the
-                            // provider document.
-                            Os.ftruncate(fd.getFileDescriptor(), length);
-                        }
-                        current.signal.throwIfCanceled();
+                        // Claim only after all fallible validation and
+                        // extension completed, then publish immediately.
+                        if (!admitDocument(rootId, relative, doc, documentId, stat))
+                            throw new IOException("Document unavailable for this root");
                         long key = id();
-                        files.put(
-                                key, new File(rootId, doc, fd, length, create, documentId, owner));
+                        files.put(key,
+                                new File(rootId, doc, opened, length, verified, create, documentId,
+                                        owner));
                         fd = null;
                         return key;
                     } catch (Exception failure) {
@@ -1602,6 +1656,12 @@ public class TorrentSafStorageService extends Service {
                                                     remaining, position)))
                             return false;
                         Os.fsync(file.fd.getFileDescriptor());
+                        long observed = Os.fstat(file.fd.getFileDescriptor()).st_size;
+                        long verified = verifiedWriteSize(
+                                file.length, file.verified, offset, bytes.length, observed);
+                        if (verified < 0)
+                            throw new IOException("Document size changed");
+                        file.verified = verified;
                         return true;
                     } catch (Exception failure) {
                         releaseHandle(handle);
@@ -1653,7 +1713,7 @@ public class TorrentSafStorageService extends Service {
                             if (fresh == null)
                                 return false;
                             if (!sameDocument(Os.fstat(file.fd.getFileDescriptor()),
-                                        Os.fstat(fresh.getFileDescriptor()), file.length))
+                                        Os.fstat(fresh.getFileDescriptor()), file.verified))
                                 return false;
                         }
                         current.signal.throwIfCanceled();
@@ -2057,6 +2117,7 @@ public class TorrentSafStorageService extends Service {
             Uri child = find(tree, doc, parts[i], directory, signal);
             signal.throwIfCanceled();
             if (child == null && create) {
+                signal.throwIfCanceled();
                 child = DocumentsContract.createDocument(getContentResolver(), doc,
                         directory ? DocumentsContract.Document.MIME_TYPE_DIR
                                   : "application/octet-stream",
@@ -2112,6 +2173,80 @@ public class TorrentSafStorageService extends Service {
         return TorrentSafPolicy.validRange(length, offset, count);
     }
 
+    /*
+     * Open admission separates the declared logical length from the
+     * descriptor size observed from the provider. A read must match the
+     * declared length exactly; a write may start shorter, but never
+     * oversized. Negative or out-of-bound declarations fail closed.
+     */
+    static boolean openSizeAllowed(boolean create, long declared, long actual) {
+        return declared >= 0 && declared <= MAX_FILE && actual >= 0 && actual <= declared
+                && (create || actual == declared);
+    }
+
+    @FunctionalInterface
+    interface OpenExtend {
+        void extend(long declared) throws Exception;
+    }
+
+    @FunctionalInterface
+    interface OpenMeasure {
+        long measure() throws Exception;
+    }
+
+    /*
+     * Validate an open before any document mutation and return the
+     * verified descriptor size, or -1 on refusal. A write-mode extension
+     * happens only after the final cancellation and size checks.
+     * Cancellation racing ftruncate suppresses publication and leaves the
+     * irreversible provider mutation in place; no rollback is attempted.
+     */
+    static long prepareOpenLength(boolean create, long declared, long actual,
+            java.util.function.BooleanSupplier canceled, OpenExtend extend, OpenMeasure measure)
+            throws Exception {
+        if (canceled == null || extend == null || measure == null
+                || !openSizeAllowed(create, declared, actual) || canceled.getAsBoolean())
+            return -1;
+        long verified = actual;
+        if (TorrentSafPolicy.canExtendExisting(create, actual, declared)) {
+            extend.extend(declared);
+            if (canceled.getAsBoolean())
+                return -1;
+            long after = measure.measure();
+            if (!openSizeAllowed(create, declared, after) || after < actual)
+                return -1;
+            verified = after;
+        }
+        return canceled.getAsBoolean() ? -1 : verified;
+    }
+
+    // Tree handles verify the exact observed extent tracked separately
+    // from the declared range bound; an unexpected growth, shrink or
+    // oversized provider value fails closed.
+    static boolean treeSizeAuthorized(long declared, long expected, long actual) {
+        return declared >= 0 && declared <= MAX_FILE && expected >= 0 && expected <= declared
+                && actual == expected;
+    }
+
+    /*
+     * A successful bounded write may extend a partial file up to its
+     * declared length; provider rounding is accepted only when the
+     * observed size still covers the written range and never exceeds the
+     * declared bound. Zero-length writes must leave the verified extent
+     * unchanged.
+     */
+    static long verifiedWriteSize(
+            long declared, long previous, long offset, int count, long observed) {
+        if (declared < 0 || declared > MAX_FILE || previous < 0 || previous > declared
+                || offset < 0 || count < 0 || !validRange(declared, offset, count)
+                || observed < 0 || observed > declared)
+            return -1;
+        if (count == 0)
+            return observed == previous ? observed : -1;
+        long end = offset + count;
+        return observed >= previous && observed >= end ? observed : -1;
+    }
+
     private boolean authorized(File file, boolean write, CancellationSignal signal) {
         Root root = roots.get(file.root);
         if (file.root == 0) {
@@ -2138,7 +2273,7 @@ public class TorrentSafStorageService extends Service {
         try {
             StructStat stat = Os.fstat(file.fd.getFileDescriptor());
             return documentIdentity(file, signal) && stat.st_nlink == 1
-                    && stat.st_size == file.length;
+                    && treeSizeAuthorized(file.length, file.verified, stat.st_size);
         } catch (Exception failure) {
             return false;
         }

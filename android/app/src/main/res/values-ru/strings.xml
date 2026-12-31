@@ -337,6 +337,21 @@ Defines native Android application resources.
     <string name="about_license_summary">openi2pd распространяется по лицензии BSD 3-Clause. Уведомления об авторских правах и атрибуции из проекта i2pd-android сохранены в исходных файлах и файлах лицензии.</string>
     <string name="about_repository_label">Репозиторий исходного кода</string>
     <string name="about_data_unavailable">Недоступно</string>
+    <string name="about_security_label">Состояние безопасности</string>
+    <string name="about_security_build_release">Сборка: релизная, без отладки</string>
+    <string name="about_security_build_debug">Сборка: отладочная, с отладкой</string>
+    <string name="about_security_backup_excluded">Резервное копирование и перенос на устройство: исключены</string>
+    <string name="about_security_backup_allowed">Резервное копирование: разрешено</string>
+    <string name="about_security_cleartext_blocked">Открытый трафик платформы: заблокирован</string>
+    <string name="about_security_cleartext_allowed">Открытый трафик платформы: разрешён</string>
+    <string name="about_security_exports_ok">Экспортированные компоненты: только средство запуска и записи, защищённые разрешениями</string>
+    <string name="about_security_exports_unexpected">Экспортированные компоненты: неожиданная конфигурация</string>
+    <string name="about_security_processes_ok">Изоляция процессов: роутер и SAF-брокер разделены; проверщик SU3 и сеанс IRC изолированы</string>
+    <string name="about_security_processes_no_irc">Изоляция процессов: роутер и SAF-брокер разделены; проверщик SU3 изолирован</string>
+    <string name="about_security_processes_unexpected">Изоляция процессов: неожиданная конфигурация</string>
+    <string name="about_security_capture_on">Защита от снимков экрана: включена</string>
+    <string name="about_security_capture_off">Защита от снимков экрана: выключена; почта и IRC остаются защищены</string>
+    <string name="about_security_credentials">Учётные данные: пароли почты и IRC хранятся только в памяти; ключи роутера находятся в хранилище приложения</string>
 
     <!-- Settings -->
     <string name="pref_search">Поиск настроек</string>
@@ -370,6 +385,7 @@ Defines native Android application resources.
     <string name="pref_notifications_disabled">Уведомления отключены. Нажмите, чтобы предоставить доступ.</string>
     <string name="pref_notifications_unavailable">Настройки уведомлений недоступны.</string>
     <string name="pref_autostart_failed">Не удалось изменить настройку запуска при загрузке.</string>
+    <string name="pref_autostart_read_failed">Не удалось прочитать настройку запуска при загрузке.</string>
     <string name="pref_ipv4_title">Включить IPv4</string>
     <string name="pref_ipv6_title">Включить IPv6</string>
     <string name="pref_ntcp2_title">Включить NTCP2</string>
@@ -840,6 +856,7 @@ Defines native Android application resources.
     <string name="identity_icon_unavailable">Identicon недоступен.</string>
     <string name="identity_art_trust_note">Визуальные узоры помогают сравнивать публичные идентификаторы, но не доказывают их подлинность. Проверьте полный публичный адрес.</string>
     <string name="identity_icon_accessibility">Identicon для %1$s</string>
+    <string name="identity_qr_accessibility">QR-код для %1$s</string>
     <string name="identity_art_accessibility">RandomArt для %1$s</string>
     <string name="lease_title">Доступ к зашифрованным адресатам</string>
     <string name="lease_import">Импортировать файл доступа</string>

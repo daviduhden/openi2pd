@@ -298,8 +298,11 @@ final class TorrentSafStorage {
      * replayed.
      */
     static final class Creation {
+        record Binding(Session session, long token) {}
+
         private final java.util.function.BooleanSupplier revoked;
         private volatile boolean canceled;
+        private boolean abandoned;
         private long generation = -1;
         private Session session;
         private long job;
@@ -325,7 +328,7 @@ final class TorrentSafStorage {
             if (admitted == null || token <= 0)
                 return false;
             synchronized (this) {
-                if (canceled() || session != null
+                if (canceled() || abandoned || session != null
                         || (generation >= 0 && generation != admitted.generation))
                     return false;
                 generation = admitted.generation;
@@ -334,6 +337,23 @@ final class TorrentSafStorage {
                 notifyAll();
                 return true;
             }
+        }
+
+        synchronized Binding binding() {
+            return session != null && job > 0 ? new Binding(session, job) : null;
+        }
+
+        /*
+         * The caller is leaving the operation and no later bind may
+         * publish a late token. Returns the already-bound token, if any,
+         * so the caller can cancel it on the admitting broker. A bind
+         * that happens after abandonment is refused and its worker
+         * cancels the token itself.
+         */
+        synchronized Binding abandon() {
+            abandoned = true;
+            notifyAll();
+            return binding();
         }
 
         synchronized Session session() {
@@ -1202,14 +1222,6 @@ final class TorrentSafStorage {
         invalidate(handle);
         return false;
     }
-    private static long nextOperationId() {
-        synchronized (lock) {
-            if (nextOperation == Long.MAX_VALUE)
-                return 0;
-            return nextOperation++;
-        }
-    }
-
     private static int creationState(long value) {
         if (value < TorrentSafStorageService.CREATION_RUNNING
                 || value > TorrentSafStorageService.CREATION_CANCELED)
@@ -1287,8 +1299,6 @@ final class TorrentSafStorage {
         final String[] seedList = spec.webSeeds();
         final String commentText = spec.comment();
         final String createdByText = spec.createdBy();
-        Session bound = null;
-        long job = 0;
         boolean finished = false;
         try {
             Outcome<Long> begin = run(session -> {
@@ -1300,27 +1310,16 @@ final class TorrentSafStorage {
                 if (token <= 0)
                     return 0L;
                 if (!owner.bind(session, token)) {
-                    long cancel = nextOperationId();
-                    if (cancel > 0) {
-                        try {
-                            session.remote.cancelCreation(token, cancel);
-                        } catch (android.os.RemoteException | RuntimeException ignored) {
-                        }
-                    }
+                    cancelCreationOnIpc(session, token);
                     return 0L;
                 }
                 return token;
             }, 0L);
-            Session admitted = owner.session();
-            long admittedJob = owner.job();
-            if (admitted != null && admittedJob > 0) {
-                bound = admitted;
-                job = admittedJob;
-            }
+            Creation.Binding admitted = owner.binding();
             if (begin.failure() != Failure.NONE || begin.value() == null || begin.value() <= 0
-                    || bound == null || job <= 0)
+                    || admitted == null || admitted.token() != begin.value())
                 return null;
-            final long jobToken = job;
+            final long jobToken = admitted.token();
             long deadline = android.os.SystemClock.elapsedRealtime()
                     + TorrentSafStorageService.CREATION_DEADLINE_MS;
             long lastProgress = -1;
@@ -1395,17 +1394,9 @@ final class TorrentSafStorage {
                 }
             }
         } finally {
-            if (!finished && bound != null && job > 0) {
-                long operation = nextOperationId();
-                if (operation > 0) {
-                    try {
-                        bound.remote.cancelCreation(job, operation);
-                    } catch (android.os.RemoteException | RuntimeException ignored) {
-                        if (!bound.remote.asBinder().isBinderAlive())
-                            brokerDied(bound.generation, bound.remote.asBinder());
-                    }
-                }
-            }
+            Creation.Binding abandoned = owner.abandon();
+            if (!finished && abandoned != null)
+                cancelCreationQueued(abandoned.session(), abandoned.token());
         }
     }
 
@@ -1893,6 +1884,85 @@ final class TorrentSafStorage {
             cancelOperation(session);
             return Outcome.of(fallback, Failure.UNAVAILABLE);
         }
+    }
+    @FunctionalInterface
+    interface CreationCancelCall {
+        boolean cancel(Session session, long token, long operation) throws Exception;
+    }
+    /*
+     * Dispatch one creation-token cancellation on the single IPC lane.
+     * The admitting binding is rechecked both before queueing and when
+     * the queued task runs so a replacement broker never receives an old
+     * token. A saturated or retired lane refuses the task instead of
+     * calling Binder on the caller thread.
+     */
+    static boolean queueCreationCancel(java.util.concurrent.Executor lane, Session captured,
+            long token, long operation, java.util.function.BooleanSupplier currentBinding,
+            CreationCancelCall call) {
+        if (lane == null || captured == null || token <= 0 || operation <= 0
+                || currentBinding == null || call == null || !currentBinding.getAsBoolean())
+            return false;
+        try {
+            lane.execute(() -> {
+                if (!currentBinding.getAsBoolean())
+                    return;
+                try {
+                    call.cancel(captured, token, operation);
+                } catch (Exception ignored) {
+                }
+            });
+            return true;
+        } catch (java.util.concurrent.RejectedExecutionException busy) {
+            return false;
+        }
+    }
+    // Caller holds no monitor; allocate a fresh operation token only while
+    // the captured binding is still current.
+    private static long nextCancelOperation(Session captured) {
+        synchronized (lock) {
+            if (captured == null || captured.remote == null || remote != captured.remote
+                    || generation != captured.generation || nextOperation == Long.MAX_VALUE)
+                return 0;
+            return nextOperation++;
+        }
+    }
+    // Already on the single IPC thread: generation-fence the captured
+    // token then present the cancellation on that same broker.
+    private static void cancelCreationOnIpc(Session session, long token) {
+        if (session == null || session.remote == null || token <= 0)
+            return;
+        long operation = nextCancelOperation(session);
+        if (operation <= 0)
+            return;
+        try {
+            session.remote.cancelCreation(token, operation);
+        } catch (android.os.RemoteException | RuntimeException failure) {
+            if (!session.remote.asBinder().isBinderAlive())
+                brokerDied(session.generation, session.remote.asBinder());
+        }
+    }
+    private static void cancelCreationQueued(Session captured, long token) {
+        if (captured == null || captured.remote == null || token <= 0)
+            return;
+        long operation = nextCancelOperation(captured);
+        if (operation <= 0)
+            return;
+        queueCreationCancel(calls, captured, token, operation,
+                () -> {
+                    synchronized (lock) {
+                        return remote == captured.remote && generation == captured.generation;
+                    }
+                },
+                (session, value, cancel) -> {
+                    try {
+                        return session.remote.cancelCreation(value, cancel);
+                    } catch (android.os.RemoteException | RuntimeException failure) {
+                        if (!session.remote.asBinder().isBinderAlive()) {
+                            brokerDied(session.generation, session.remote.asBinder());
+                        }
+                        return false;
+                    }
+                });
     }
     private static void cancelOperation(Session session) {
         BrokerAuthority authority;

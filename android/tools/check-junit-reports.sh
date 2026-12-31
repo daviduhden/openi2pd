@@ -94,7 +94,8 @@ for report in "$dir"/TEST-*.xml; do
             and not(testcase/skipped)
             and testcase[@name="exportedComponentsAreMinimalAndProcessScoped"]
             and testcase[@name="routerForegroundTypeMatchesTheApiFloor"]
-            and testcase[@name="cleartextPlatformTrafficStaysDisabled"]])' "$report")
+            and testcase[@name="cleartextPlatformTrafficStaysDisabled"]
+            and testcase[@name="applicationBackupAndSecurityStatusMatchTheManifest"]])' "$report")
 		if [ "$covered" = true ]; then
 			device_manifest_executed=true
 		fi
@@ -151,6 +152,12 @@ if [ "$require_apps" = true ]; then
 		exit 1
 	fi
 	if [ "$require_unit" = true ]; then
+		require_application_cases AddressBookRefreshTest \
+			refreshStaysActiveUntilBothReadsComplete
+		require_application_cases SecurityStatusTest \
+			hardenedReportSelectsOnlySafeLabels
+		require_application_cases TorrentSafStorageTest \
+			openSizeSeparatesDeclaredLengthFromObservedProviderSize
 		require_application_cases ApplicationProfileTest \
 			mailChoicesMatchBothListenersAndNativeManagement \
 			customIrcRouteCannotRetireAnotherNetworkOrSendMail

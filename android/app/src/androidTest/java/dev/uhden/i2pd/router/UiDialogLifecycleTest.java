@@ -17,6 +17,7 @@ import static org.junit.Assert.*;
 import android.Manifest;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -25,6 +26,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.Fragment;
+import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.Lifecycle;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModelProvider;
@@ -32,6 +34,7 @@ import androidx.test.core.app.ActivityScenario;
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import java.lang.reflect.Field;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -216,6 +219,84 @@ public final class UiDialogLifecycleTest {
                 assertTrue(model.beginPayloadPicker(other));
                 assertSame(other, model.takePayloadPicker());
             });
+        }
+    }
+
+    @Test
+    public void stateSavedSetupCompletionRetriesAfterSavedStateClears() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        SharedPreferences routerState =
+                context.getSharedPreferences("router_state", Context.MODE_PRIVATE);
+        SharedPreferences presentation = context.getSharedPreferences(
+                SetupPolicy.PRESENTATION_PREFERENCES, Context.MODE_PRIVATE);
+        assertTrue(presentation.edit()
+                           .putInt(SetupPolicy.PREF_SETUP_VERSION, 0)
+                           .remove("pending_autostart")
+                           .commit());
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            var setup = new AtomicReference<SetupFragment>();
+            scenario.onActivity(activity -> {
+                try {
+                    Field mode = MainActivity.class.getDeclaredField("setupMode");
+                    mode.setAccessible(true);
+                    mode.setBoolean(activity, true);
+                } catch (ReflectiveOperationException failure) {
+                    throw new AssertionError(failure);
+                }
+                var fragment = new SetupFragment();
+                setup.set(fragment);
+                activity.getSupportFragmentManager()
+                        .beginTransaction()
+                        .replace(R.id.fragment_container, fragment, "setup")
+                        .commitNow();
+                FragmentManager manager = activity.getSupportFragmentManager();
+                try {
+                    Field pending =
+                            SetupFragment.class.getDeclaredField("pendingCompletion");
+                    pending.setAccessible(true);
+                    pending.setBoolean(fragment, true);
+                    Field saved = FragmentManager.class.getDeclaredField("mStateSaved");
+                    saved.setAccessible(true);
+                    saved.setBoolean(manager, true);
+                    fragment.onResume();
+                } catch (ReflectiveOperationException failure) {
+                    throw new AssertionError(failure);
+                }
+            });
+            SystemClock.sleep(250L);
+            assertEquals(0, SetupPolicy.completedVersion(context));
+
+            scenario.onActivity(activity -> {
+                try {
+                    Field saved = FragmentManager.class.getDeclaredField("mStateSaved");
+                    saved.setAccessible(true);
+                    saved.setBoolean(activity.getSupportFragmentManager(), false);
+                } catch (ReflectiveOperationException failure) {
+                    throw new AssertionError(failure);
+                }
+            });
+            boolean completed = false;
+            long deadline = SystemClock.elapsedRealtime() + 5_000L;
+            do {
+                if (SetupPolicy.completedVersion(context) == SetupPolicy.CURRENT_SETUP_VERSION) {
+                    completed = true;
+                    break;
+                }
+                SystemClock.sleep(20L);
+            } while (SystemClock.elapsedRealtime() < deadline);
+            assertTrue("pending setup completion did not retry", completed);
+            scenario.onActivity(activity -> assertNull(
+                    activity.getSupportFragmentManager().findFragmentByTag("setup")));
+        } finally {
+            assertTrue(routerState.edit()
+                               .putBoolean("should_run", false)
+                               .putString("run_phase", "stopped")
+                               .commit());
+            assertTrue(presentation.edit()
+                               .putInt(SetupPolicy.PREF_SETUP_VERSION,
+                                       SetupPolicy.CURRENT_SETUP_VERSION)
+                               .remove("pending_autostart")
+                               .commit());
         }
     }
 

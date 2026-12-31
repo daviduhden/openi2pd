@@ -39,6 +39,7 @@ import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.app.AppCompatDelegate;
 import androidx.appcompat.content.res.AppCompatResources;
 import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.core.view.ViewCompat;
@@ -177,10 +178,19 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void attachBaseContext(Context base) {
-        // AppCompat chooses its configuration while attaching this base.
-        // The Activity itself has no usable Context until super returns.
-        UiAppearance.read(base).theme().apply(getDelegate());
+        // AppCompat reads the process default night mode while deriving the
+        // activity override configuration. Set it before the superclass
+        // creates its delegate and attaches this base context.
+        AppCompatDelegate.setDefaultNightMode(nightMode(UiAppearance.read(base).theme()));
         super.attachBaseContext(base);
+    }
+
+    private static int nightMode(UiAppearance.Theme theme) {
+        return switch (theme) {
+            case SYSTEM -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM;
+            case LIGHT -> AppCompatDelegate.MODE_NIGHT_NO;
+            case DARK, OLED -> AppCompatDelegate.MODE_NIGHT_YES;
+        };
     }
 
     /*

@@ -15,7 +15,14 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+import java.util.ArrayDeque;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 
 public class TorrentSafCreationTest {
@@ -294,6 +301,79 @@ public class TorrentSafCreationTest {
         var revoked = new TorrentSafStorage.Creation(() -> true);
         assertTrue(revoked.canceled());
         assertFalse(revoked.bind(bound, 75));
+    }
+
+    @Test
+    public void abandonedCreationRefusesLateTokenAndReturnsCapturedBinding() {
+        var timeout = new TorrentSafStorage.Creation(() -> false);
+        assertNull("abandonment without a token has nothing to cancel", timeout.abandon());
+        TorrentSafStorage.Session late = new TorrentSafStorage.Session(null, 7, 1);
+        assertFalse("a late token after timeout must be refused", timeout.bind(late, 91));
+        assertNull(timeout.binding());
+
+        var completed = new TorrentSafStorage.Creation(() -> false);
+        TorrentSafStorage.Session admitted = new TorrentSafStorage.Session(null, 8, 2);
+        assertTrue(completed.bind(admitted, 92));
+        TorrentSafStorage.Creation.Binding captured = completed.abandon();
+        assertNotNull(captured);
+        assertSame(admitted, captured.session());
+        assertEquals(92, captured.token());
+        assertFalse(completed.bind(admitted, 93));
+        assertFalse(completed.bind(new TorrentSafStorage.Session(null, 8, 3), 94));
+    }
+
+    @Test
+    public void queuedCreationCancelIsGenerationFencedAndNeverRunsInline() {
+        ArrayDeque<Runnable> queue = new ArrayDeque<>();
+        Executor lane = queue::add;
+        AtomicBoolean current = new AtomicBoolean(true);
+        AtomicInteger calls = new AtomicInteger();
+        TorrentSafStorage.Session captured = new TorrentSafStorage.Session(null, 9, 4);
+        assertTrue(TorrentSafStorage.queueCreationCancel(lane, captured, 101, 102, current::get,
+                (session, token, operation) -> {
+                    assertSame(captured, session);
+                    assertEquals(101, token);
+                    assertEquals(102, operation);
+                    calls.incrementAndGet();
+                    return true;
+                }));
+        assertEquals("cancel must not run inline on the caller thread", 0, calls.get());
+        current.set(false);
+        queue.remove().run();
+        assertEquals("a queued cancel is dropped after a generation change", 0, calls.get());
+
+        current.set(true);
+        assertTrue(TorrentSafStorage.queueCreationCancel(lane, captured, 103, 104, current::get,
+                (session, token, operation) -> {
+                    assertSame(captured, session);
+                    assertEquals(103, token);
+                    assertEquals(104, operation);
+                    calls.incrementAndGet();
+                    return true;
+                }));
+        queue.remove().run();
+        assertEquals(1, calls.get());
+
+        current.set(false);
+        assertFalse(TorrentSafStorage.queueCreationCancel(lane, captured, 105, 106,
+                current::get,
+                (session, token, operation) -> {
+                    fail("a stale generation must not be queued");
+                    return false;
+                }));
+        assertTrue(queue.isEmpty());
+
+        current.set(true);
+        Executor rejecting = task -> {
+            throw new RejectedExecutionException("bounded lane full");
+        };
+        assertFalse(TorrentSafStorage.queueCreationCancel(rejecting, captured, 107, 108,
+                current::get,
+                (session, token, operation) -> {
+                    calls.incrementAndGet();
+                    return true;
+                }));
+        assertEquals("a rejected queue must not bypass the IPC lane", 1, calls.get());
     }
 
     @Test

@@ -334,6 +334,21 @@ Defines native Android application resources.
     <string name="about_license_summary">openi2pd 以 BSD 3-Clause 许可证分发。上游 i2pd-android 项目的版权与署名声明保留在源代码和许可证文件中。</string>
     <string name="about_repository_label">源代码仓库</string>
     <string name="about_data_unavailable">不可用</string>
+    <string name="about_security_label">安全状态</string>
+    <string name="about_security_build_release">构建：发布版，不可调试</string>
+    <string name="about_security_build_debug">构建：调试版，可调试</string>
+    <string name="about_security_backup_excluded">备份和设备迁移：已排除</string>
+    <string name="about_security_backup_allowed">备份：已允许</string>
+    <string name="about_security_cleartext_blocked">平台明文流量：已阻止</string>
+    <string name="about_security_cleartext_allowed">平台明文流量：已允许</string>
+    <string name="about_security_exports_ok">导出组件：仅启动器和受权限保护的条目</string>
+    <string name="about_security_exports_unexpected">导出组件：配置异常</string>
+    <string name="about_security_processes_ok">进程隔离：路由器与 SAF 代理分离；SU3 验证器和 IRC 会话已隔离</string>
+    <string name="about_security_processes_no_irc">进程隔离：路由器与 SAF 代理分离；SU3 验证器已隔离</string>
+    <string name="about_security_processes_unexpected">进程隔离：配置异常</string>
+    <string name="about_security_capture_on">屏幕截图保护：已开启</string>
+    <string name="about_security_capture_off">屏幕截图保护：已关闭；邮件和 IRC 仍受保护</string>
+    <string name="about_security_credentials">凭据：邮件和 IRC 密码仅保存在内存中；路由器密钥保存在应用专属存储中</string>
 
     <!-- Settings -->
     <string name="pref_search">搜索设置</string>
@@ -375,6 +390,7 @@ Defines native Android application resources.
     <string name="pref_notifications_disabled">通知已禁用。点按可授予权限。</string>
     <string name="pref_notifications_unavailable">通知设置不可用。</string>
     <string name="pref_autostart_failed">无法更改开机启动设置。</string>
+    <string name="pref_autostart_read_failed">无法读取开机启动设置。</string>
     <string name="pref_ipv4_title">启用 IPv4</string>
     <string name="pref_ipv6_title">启用 IPv6</string>
     <string name="pref_ntcp2_title">启用 NTCP2</string>
@@ -839,6 +855,7 @@ Defines native Android application resources.
     <string name="identity_icon_unavailable">Identicon 不可用。</string>
     <string name="identity_art_trust_note">视觉图案仅用于辅助比较公开标识，不构成证明。请核对完整的公开地址。</string>
     <string name="identity_icon_accessibility">%1$s 的 Identicon</string>
+    <string name="identity_qr_accessibility">%1$s 的二维码</string>
     <string name="identity_art_accessibility">%1$s 的 RandomArt</string>
     <string name="lease_title">加密目标访问权限</string>
     <string name="lease_import">导入访问文件</string>
