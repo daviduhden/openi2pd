@@ -253,12 +253,13 @@ delaying automatic unchoking after the receiver is replaced. If Java byte
 progress stalls for ten seconds, the measurement resends outstanding
 requests and retries the pinned peer request path so a transient 2.14.1
 pipeline-zero rate response does not leave a connected peer idle until
-the streaming timeout. If a stalled Java transfer has no connected peers,
-the measurement re-adds the destination hash already recorded by the
-tracker through the pinned coordinator path; the receiver drives recovery,
-or the seed when the receiver is native, because the 15-minute tracker
-announce floor would otherwise leave the fixture silent. Reconnects are
-throttled to ten seconds and clear the Java rate estimator.
+the streaming timeout. If a stalled Java transfer has no connected peers
+after tracker discovery, the measurement re-adds the destination hash
+already recorded by the tracker through the pinned coordinator path; the
+receiver drives recovery, or the seed when the receiver is native, because
+the 15-minute tracker announce floor would otherwise leave the fixture
+silent. Reconnects are throttled to ten seconds and clear the Java rate
+estimator.
 
 Each pair runs the three [file fixtures](FIXTURES.md#12-isolated-i2psnark-file-exchange)
 in order. TEST-4706 covers only the M fixture with the hex BTIH magnet;

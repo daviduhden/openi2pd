@@ -543,10 +543,12 @@ budget. The `e811744a8` NJ OpenSSL 3.x run then exposed a Java receiver that
 lost its native seed peer after eleven pieces; because pinned tracker
 announces are floored at 15 minutes (`MIN_TRACKER_ANNOUNCE_INTERVAL`), the
 harness now re-adds the tracker-recorded destination hash through the
-pinned `PeerCoordinator.addPeer` path when a stalled Java transfer has no
-peers, using one initiator (the receiver, or the seed when the receiver is
-native), throttled to ten seconds and clearing the Java estimator on
-reconnect. Status: static
+pinned `PeerCoordinator.addPeer` path after tracker discovery when a
+stalled Java transfer has no peers, using one initiator (the receiver, or
+the seed when the receiver is native), throttled to ten seconds and
+clearing the Java estimator on reconnect. The `1d1b572bd` rerun showed
+that reconnecting before discovery changed the announced left count; the
+`swarm.discovered` gate now prevents pre-discovery peer insertion. Status: static
 only; Pending CI compilation/tests (REG-0489/REG-0490/REG-0514,
 VALIDATION-4515/4536). No green Snark interop run exists; `52887020976`
 is failure evidence for the helper dereference bug fixed in the dirty

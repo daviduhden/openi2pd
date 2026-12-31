@@ -170,8 +170,8 @@ public final class SnarkExchange {
         final SnarkManager sinkManager;
         volatile Hash seed;
         volatile Hash sink;
-        boolean registered;
-        boolean discovered;
+        volatile boolean registered;
+        volatile boolean discovered;
         boolean stopped;
         boolean restarted;
         volatile boolean seedClosed;
@@ -266,7 +266,10 @@ public final class SnarkExchange {
             if (!swarm.discovered) {
                 requireSignal(swarm.name + ".fetch");
                 require("started".equals(event) && values.getOrDefault("numwant", "").matches("[1-9][0-9]{0,2}"));
-                require((swarm.name.equals("metadata") ? "1" : Integer.toString(SIZE)).equals(left));
+                String expectedLeft = swarm.name.equals("metadata") ? "1" : Integer.toString(SIZE);
+                if (!expectedLeft.equals(left))
+                    throw new IOException("initial-announce name=" + swarm.name + " left=" + left
+                            + " expected=" + expectedLeft);
                 require(sinkIdentity == null || sinkIdentity.equals(remote));
                 sinkIdentity = swarm.sink = remote;
             }
@@ -606,7 +609,11 @@ public final class SnarkExchange {
             } else if (now - lastProgressAt >= TimeUnit.SECONDS.toNanos(10)) {
                 retryStalledRequests(seed);
                 retryStalledRequests(sink);
-                if (lastReconnectAt < 0 || now - lastReconnectAt >= TimeUnit.SECONDS.toNanos(10)) {
+                // Wait for the receiver's initial tracker announce before any
+                // direct reconnect; otherwise a fast outbound peer can change
+                // the announced left count before discovery completes.
+                if (swarm.discovered
+                        && (lastReconnectAt < 0 || now - lastReconnectAt >= TimeUnit.SECONDS.toNanos(10))) {
                     // One initiator avoids crossed parallel retries in JJ;
                     // the Java receiver drives reconnects, or the Java seed
                     // when the receiver is native.
