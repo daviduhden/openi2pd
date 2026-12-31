@@ -157,14 +157,44 @@ namespace datagram
 
 	// Datagram2/3 options are a Mapping prefixed by its 16-bit length. A
 	// zero-length Mapping is valid (Java reads the length, then only
-	// parses properties when it is non-zero); Mapping::FromBuffer alone
-	// cannot distinguish that from a parse failure.
+	// parses properties when it is non-zero). Java DataHelper.readProperties
+	// with enforceOrder=true rejects truncated entries, empty or
+	// non-increasing keys (String.compareTo on decoded UTF-16 units) and
+	// duplicate keys, so validate the bytes strictly instead of using
+	// Mapping::FromBuffer's permissive parser.
 	bool ParseDatagramOptions (i2p::util::Mapping & options, const uint8_t * buf, size_t len, size_t & offset)
 	{
-		if (offset > len || len - offset < 2) return false;
-		size_t optionsLen = bufbe16toh (buf + offset);
+		if (!buf || offset > len || len - offset < 2) return false;
+		const size_t optionsLen = bufbe16toh (buf + offset);
 		if (optionsLen > len - offset - 2) return false;
-		if (optionsLen && !options.FromBuffer (optionsLen, buf + offset + 2, optionsLen)) return false;
+		i2p::util::Mapping parsed;
+		const uint8_t * data = buf + offset + 2;
+		size_t pos = 0;
+		std::string_view previous;
+		bool havePrevious = false;
+		while (pos < optionsLen)
+		{
+			const size_t keyLen = data[pos++];
+			if (keyLen > optionsLen - pos) return false;
+			const std::string_view key (reinterpret_cast<const char *> (data + pos), keyLen);
+			pos += keyLen;
+			if (pos >= optionsLen || data[pos++] != '=') return false;
+			if (pos >= optionsLen) return false;
+			const size_t valueLen = data[pos++];
+			if (valueLen > optionsLen - pos) return false;
+			const std::string_view value (reinterpret_cast<const char *> (data + pos), valueLen);
+			pos += valueLen;
+			if (pos >= optionsLen || data[pos++] != ';') return false;
+			// Java starts with an empty previous key, so the first key must
+			// also be non-empty, and every following key strictly greater in
+			// Java String.compareTo (UTF-16 code unit) order.
+			if (key.empty () || (havePrevious && i2p::util::CompareUTF16 (previous, key) >= 0)) return false;
+			if (!parsed.Insert (key, value)) return false;
+			previous = key;
+			havePrevious = true;
+		}
+		if (pos != optionsLen) return false;
+		options = std::move (parsed);
 		offset += 2 + optionsLen;
 		return true;
 	}
@@ -253,8 +283,16 @@ namespace datagram
 						g_UnsupportedFraming.GetCount (), " such sends dropped)");
 				return false;
 			}
-			// Datagram2/3 omit empty options. A nonempty map must
-			// fit in full before signing or building a message.
+			// Datagram1 has no options block (I2PDatagramMaker), and
+			// Datagram2/3 omit empty options. Reject non-empty options for
+			// Datagram1 instead of silently dropping them; a nonempty map
+			// must fit in full before signing or building a message.
+			if (framing == eDatagramV1 && options && !options->IsEmpty ())
+			{
+				if (g_InvalidOptions.Record ())
+					LogPrint (eLogWarning, "Datagram: rejected options (", g_InvalidOptions.GetCount (), " drops)");
+				return false;
+			}
 			std::vector<uint8_t> optionsBuf;
 			if (framing != eDatagramV1 && options && !options->IsEmpty ())
 			{
@@ -564,19 +602,21 @@ namespace datagram
 		}
 
 		size_t offset = identityLen + 2;
-		bool isOptions = false;
+		bool hasOptions = false;
 		// Per-call options: the receiver may hold the pointer for the
 		// duration of the callback only, and a member would be overwritten by
 		// the next datagram while the callback still runs.
 		i2p::util::Mapping options;
 		if (flags[1] & DATAGRAM2_FLAG_OPTIONS)
 		{
-			isOptions = true;
 			if (!ParseDatagramOptions (options, buf, len, offset))
 			{
 				LogPrint (eLogWarning, "Datagram: datagram2 can't read options");
 				return;
 			}
+			// Java Datagram2.load() leaves options null for a zero-length
+			// options block.
+			hasOptions = !options.IsEmpty ();
 		}
 		if (offset > len)
 		{
@@ -630,7 +670,7 @@ namespace datagram
 		auto r = FindReceiver (toPort, i2p::client::PROTOCOL_TYPE_DATAGRAM2);
 		if (r)
 			r->Invoke (identity, i2p::client::PROTOCOL_TYPE_DATAGRAM2, fromPort, toPort,
-				buf + offset, len - offset - signatureLen, isOptions ? &options : nullptr);
+				buf + offset, len - offset - signatureLen, hasOptions ? &options : nullptr);
 		else
 			LogPrint (eLogWarning, "DatagramDestination: no receiver for port ", toPort);
 	}
@@ -670,16 +710,18 @@ namespace datagram
 			}
 		}
 		size_t offset = 34;
-		bool isOptions = false;
+		bool hasOptions = false;
 		i2p::util::Mapping options;
 		if (flags[1] & DATAGRAM3_FLAG_OPTIONS)
 		{
-			isOptions = true;
 			if (!ParseDatagramOptions (options, buf, len, offset))
 			{
 				LogPrint (eLogWarning, "Datagram: datagram3 can't read options");
 				return;
 			}
+			// Java Datagram3.load() leaves options null for a zero-length
+			// options block.
+			hasOptions = !options.IsEmpty ();
 		}
 		if (offset > len)
 		{
@@ -709,7 +751,7 @@ namespace datagram
 
 		auto r = FindHashReceiver (toPort, i2p::client::PROTOCOL_TYPE_DATAGRAM3);
 		if (r)
-			r->Invoke (ident, fromPort, toPort, buf + offset, len - offset, isOptions ? &options : nullptr);
+			r->Invoke (ident, fromPort, toPort, buf + offset, len - offset, hasOptions ? &options : nullptr);
 		else
 		{
 			// Internal consumers such as the torrent tracker still use the
@@ -719,7 +761,7 @@ namespace datagram
 			auto receiver = FindReceiver (toPort, i2p::client::PROTOCOL_TYPE_DATAGRAM3);
 			if (receiver && from && ls)
 				receiver->Invoke (*ls->GetIdentity (), i2p::client::PROTOCOL_TYPE_DATAGRAM3, fromPort, toPort,
-					buf + offset, len - offset, isOptions ? &options : nullptr);
+					buf + offset, len - offset, hasOptions ? &options : nullptr);
 			else
 				LogPrint (eLogWarning, "DatagramDestination: no hash receiver or cached identity for port ", toPort);
 		}

@@ -98,16 +98,19 @@ namespace stream
 	}
 
 	/// Validate a native destination's optional payload ceiling.
+	/// Java ConnectionOptions.setMaxMessageSize() raises values below
+	/// MIN_MESSAGE_SIZE to 512; values above this implementation's
+	/// negotiated ratchet ceiling are refused instead of silently
+	/// advertising an unenforceable size.
 	inline std::optional<size_t> ParseStreamingMessageSize (std::string_view text) noexcept
 	{
 		if (text.empty () || text.size () > 4) return std::nullopt;
 		size_t bytes = 0;
 		const auto end = text.data () + text.size ();
 		const auto result = std::from_chars (text.data (), end, bytes);
-		if (result.ec != std::errc { } || result.ptr != end || bytes < STREAMING_MIN_MTU
-			|| bytes > STREAMING_MTU_RATCHETS)
+		if (result.ec != std::errc { } || result.ptr != end || bytes > STREAMING_MTU_RATCHETS)
 			return std::nullopt;
-		return bytes;
+		return std::max (bytes, STREAMING_MIN_MTU);
 	}
 
 	/// The local profile and peer limits are independent of

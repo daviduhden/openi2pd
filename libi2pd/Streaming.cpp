@@ -1322,6 +1322,13 @@ namespace stream
 			// respect the peer's advertised receive size.
 			peerMtu = std::max<size_t> (maxPacketSize, STREAMING_MIN_MTU);
 		}
+		else if (flags & PACKET_FLAG_SYNCHRONIZE)
+		{
+			// Java ConnectionManager/ConnectionPacketHandler default a SYN
+			// without MAX_PACKET_SIZE to DEFAULT_MAX_MESSAGE_SIZE (1730),
+			// rather than retaining the ratchet maximum.
+			peerMtu = STREAMING_MTU;
+		}
 
 		if (flags & (PACKET_FLAG_CLOSE | PACKET_FLAG_RESET))
 		{

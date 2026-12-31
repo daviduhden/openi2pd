@@ -281,6 +281,93 @@ int main ()
 	offset = sizeof (empty);
 	assert (!ParseDatagramOptions (options, empty, sizeof (empty), offset));
 
+	// Java DataHelper.readProperties(..., enforceOrder=true) requires
+	// complete entries, non-empty strictly increasing keys and no
+	// duplicates. Ordering is Java String.compareTo on decoded UTF-16
+	// code units, not UTF-8 byte order.
+	i2p::util::Mapping sorted;
+	assert (sorted.Insert ("a", "1"));
+	assert (sorted.Insert ("b", "2"));
+	std::array<uint8_t, 32> sortedEncoded { };
+	const auto sortedLen = sorted.ToBufferExact (sortedEncoded);
+	assert (sortedLen && *sortedLen == 14);
+	offset = 0;
+	options.CleanUp ();
+	assert (ParseDatagramOptions (options, sortedEncoded.data (), *sortedLen, offset));
+	assert (offset == *sortedLen && options["a"] == "1" && options["b"] == "2");
+
+	// U+10000 (F0 90 80 80) is a surrogate pair D800 DC00 and sorts before
+	// U+E000 (EE 80 80) by UTF-16 code units, although its UTF-8 bytes sort
+	// after U+E000. Both parsing and outbound Mapping serialization must use
+	// Java's String.compareTo order.
+	const std::string u10000 ("\xF0\x90\x80\x80", 4);
+	const std::string uE000 ("\xEE\x80\x80", 3);
+	const uint8_t javaUtf16Order[] = { 0x00, 0x11, 0x04, 0xF0, 0x90, 0x80, 0x80, '=', 0x01, '1', ';',
+		0x03, 0xEE, 0x80, 0x80, '=', 0x01, '2', ';' };
+	const uint8_t reversedUtf16Order[] = { 0x00, 0x11, 0x03, 0xEE, 0x80, 0x80, '=', 0x01, '2', ';',
+		0x04, 0xF0, 0x90, 0x80, 0x80, '=', 0x01, '1', ';' };
+	offset = 0;
+	options.CleanUp ();
+	assert (ParseDatagramOptions (options, javaUtf16Order, sizeof (javaUtf16Order), offset));
+	assert (offset == sizeof (javaUtf16Order) && options[u10000] == "1" && options[uE000] == "2");
+	offset = 0;
+	options.CleanUp ();
+	assert (!ParseDatagramOptions (options, reversedUtf16Order, sizeof (reversedUtf16Order), offset));
+	assert (offset == 0 && options.IsEmpty ());
+	i2p::util::Mapping utf16Ordered;
+	assert (utf16Ordered.Insert (uE000, "2"));
+	assert (utf16Ordered.Insert (u10000, "1"));
+	std::array<uint8_t, 32> utf16Encoded { };
+	const auto utf16Len = utf16Ordered.ToBufferExact (utf16Encoded);
+	assert (utf16Len && *utf16Len == sizeof (javaUtf16Order));
+	assert (std::memcmp (utf16Encoded.data (), javaUtf16Order, sizeof (javaUtf16Order)) == 0);
+
+	// Malformed UTF-8 decodes with Java's U+FFFD replacement semantics, so
+	// byte-distinct encodings of the same replacement key compare equal.
+	const uint8_t replacementKey[] = { 0x00, 0x06, 0x01, 0xFF, '=', 0x01, '1', ';' };
+	offset = 0;
+	options.CleanUp ();
+	assert (ParseDatagramOptions (options, replacementKey, sizeof (replacementKey), offset));
+	assert (options.Contains (std::string_view ("\xEF\xBF\xBD", 3)));
+	const uint8_t duplicateReplacement[] = { 0x00, 0x0e, 0x01, 0xFF, '=', 0x01, '1', ';',
+		0x03, 0xEF, 0xBF, 0xBD, '=', 0x01, '2', ';' };
+	offset = 0;
+	options.CleanUp ();
+	assert (!ParseDatagramOptions (options, duplicateReplacement, sizeof (duplicateReplacement), offset));
+	i2p::util::Mapping replacementMapping;
+	assert (replacementMapping.Insert (std::string_view ("\xFF", 1), "1"));
+	assert (!replacementMapping.Insert (std::string_view ("\xEF\xBF\xBD", 3), "2"));
+
+	const uint8_t outOfOrder[] = { 0x00, 0x0c, 0x01, 'b', '=', 0x01, '2', ';', 0x01, 'a', '=', 0x01, '1', ';' };
+	const uint8_t duplicateKey[] = { 0x00, 0x0c, 0x01, 'a', '=', 0x01, '1', ';', 0x01, 'a', '=', 0x01, '2', ';' };
+	const uint8_t missingTerminator[] = { 0x00, 0x05, 0x01, 'a', '=', 0x01, '1' };
+	const uint8_t truncatedKey[] = { 0x00, 0x03, 0x05, 'a', '=' };
+	const uint8_t emptyKey[] = { 0x00, 0x04, 0x00, '=', 0x00, ';' };
+	const uint8_t trailingGarbage[] = { 0x00, 0x07, 0x01, 'a', '=', 0x01, '1', ';', 0xff };
+	struct InvalidOptions
+	{
+		const uint8_t * bytes;
+		size_t len;
+	};
+	const InvalidOptions invalid[] = { { outOfOrder, sizeof (outOfOrder) }, { duplicateKey, sizeof (duplicateKey) },
+		{ missingTerminator, sizeof (missingTerminator) }, { truncatedKey, sizeof (truncatedKey) },
+		{ emptyKey, sizeof (emptyKey) }, { trailingGarbage, sizeof (trailingGarbage) } };
+	for (const auto & bad : invalid)
+	{
+		options.CleanUp ();
+		assert (options.Insert ("keep", "1"));
+		offset = 0;
+		assert (!ParseDatagramOptions (options, bad.bytes, bad.len, offset));
+		assert (offset == 0 && options["keep"] == "1" && !options.Contains ("a") && !options.Contains ("b"));
+	}
+
+	// A zero-length mapping is accepted and replaces any prior options.
+	options.CleanUp ();
+	assert (options.Insert ("keep", "1"));
+	offset = 0;
+	assert (ParseDatagramOptions (options, empty, sizeof (empty), offset));
+	assert (offset == 2 && options.IsEmpty ());
+
 	// A valid gzip stream may produce zero uncompressed bytes. Datagram2/3
 	// must deliver that payload rather than treating it as decompression
 	// failure. Minimal empty gzip member: header, one final empty DEFLATE

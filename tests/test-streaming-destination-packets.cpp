@@ -100,6 +100,12 @@ struct StreamPacketOwnershipTestAccess
 	{
 		return stream.ProcessOptions (packet.GetFlags (), &packet);
 	}
+	static void SetPayloadLimit (Stream & stream, size_t limit)
+	{
+		stream.m_MTU = limit;
+		stream.m_PeerMTU = STREAMING_MTU_RATCHETS;
+		stream.m_AnnouncedMTU = 0;
+	}
 	static auto Verifier (const Stream & stream) { return stream.m_TransientVerifier; }
 	static bool IsChoked (const Stream & stream) { return stream.m_IsClientChoked; }
 	static void AwaitFirstAck (Stream & stream, Packet * packet)
@@ -510,6 +516,34 @@ void TestLastAckPayload (const std::shared_ptr<StreamingDestination> & destinati
 	assert (!stream->GetReceiveQueueSize ());
 }
 
+void TestSynMtuDefault (const std::shared_ptr<StreamingDestination> & destination,
+	const i2p::data::PrivateKeys & keys)
+{
+	using Access = StreamPacketOwnershipTestAccess;
+	{
+		auto stream = std::make_shared<Stream> (destination->GetOwner ()->GetService (), destination);
+		Access::SetPayloadLimit (*stream, STREAMING_MTU_RATCHETS);
+		auto * syn = MakeSignedSyn (*destination, keys, 13, 0, 17, PACKET_FLAG_SYNCHRONIZE, true);
+		auto releaseSyn = i2p::modern::ScopeExit ([destination, syn] { destination->DeletePacket (syn); });
+		assert (Access::CheckOptions (*stream, *syn));
+		// A SYN without MAX_PACKET_SIZE uses Java's DEFAULT_MAX_MESSAGE_SIZE.
+		assert (stream->GetPayloadLimit () == STREAMING_MTU);
+		stream->Terminate (false);
+	}
+
+	{
+		auto explicitStream = std::make_shared<Stream> (destination->GetOwner ()->GetService (), destination);
+		Access::SetPayloadLimit (*explicitStream, STREAMING_MTU_RATCHETS);
+		auto * explicitSyn = MakeSignedSyn (*destination, keys, 13, 0, 17,
+			PACKET_FLAG_SYNCHRONIZE | PACKET_FLAG_MAX_PACKET_SIZE_INCLUDED, true);
+		auto releaseExplicitSyn
+			= i2p::modern::ScopeExit ([destination, explicitSyn] { destination->DeletePacket (explicitSyn); });
+		assert (Access::CheckOptions (*explicitStream, *explicitSyn));
+		assert (explicitStream->GetPayloadLimit () == STREAMING_MIN_MTU);
+		explicitStream->Terminate (false);
+	}
+}
+
 void TestSynDestination (const std::shared_ptr<StreamingDestination> & destination,
 	const i2p::data::PrivateKeys & keys)
 {
@@ -738,6 +772,7 @@ void TestNonzeroSynSequence ()
 	TestLeaseSetExpiry (destination, ownerKeys);
 	TestAuthenticatedOptions (destination, ownerKeys);
 	TestLastAckPayload (destination, ownerKeys);
+	TestSynMtuDefault (destination, ownerKeys);
 	TestSynDestination (destination, ownerKeys);
 
 	// A SAM CONNECT must not observe success on an early ACK, out-of-order

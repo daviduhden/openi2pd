@@ -406,7 +406,10 @@ SAM TCP SEND accepts at most 31,744 payload bytes for repliable
 datagrams and 32,768 for RAW. The complete inflated I2P datagram must
 fit in 32,768 bytes. Sender identity, signature, flags, options and
 offline certificate reduce the available payload according to format.
-Datagram3 uses a 32-byte hash and two flag bytes before options.
+Datagram3 uses a 32-byte hash and two flag bytes before options. Datagram2
+and Datagram3 non-empty option mappings must be complete, duplicate-free
+and strictly ordered by Java UTF-16 key comparison; a zero-length mapping
+is valid and yields no options, while Datagram1 rejects non-empty options.
 UDP input has a separate 32,768-byte limit including the SAM header.
 These limits apply before compression and do not guarantee delivery.
 

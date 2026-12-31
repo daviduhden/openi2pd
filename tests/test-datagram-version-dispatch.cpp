@@ -187,6 +187,25 @@ void TestExactOptions ()
 	fixture.session->SetSendObserverForTesting ({ });
 }
 
+void TestDatagram1RejectsOptions ()
+{
+	using namespace i2p::datagram;
+	auto fixture = MakeFixture ();
+	Observe (fixture);
+	i2p::util::Mapping options { { "a", "b" } };
+	const auto rejected = GetDatagramOptionRejections ();
+	assert (!fixture.destination->SendDatagram (fixture.session, nullptr, 0, 1, 2, &options, eDatagramV1));
+	assert (fixture.sent.empty ());
+	assert (GetDatagramOptionRejections () == rejected + 1);
+
+	i2p::util::Mapping empty;
+	assert (fixture.destination->SendDatagram (fixture.session, nullptr, 0, 1, 2, &empty, eDatagramV1));
+	assert (fixture.sent.size () == 1 && fixture.sent.back ().valid);
+	assert (fixture.sent.back ().content.size ()
+		== fixture.keys.GetPublic ()->GetFullLen () + fixture.keys.GetSignatureLen ());
+	fixture.session->SetSendObserverForTesting ({ });
+}
+
 void TestInflatedLimit ()
 {
 	using namespace i2p::datagram;
@@ -817,6 +836,7 @@ int main ()
 {
 	TestInflatedLimit ();
 	TestExactOptions ();
+	TestDatagram1RejectsOptions ();
 	TestPerSendVersion ();
 	TestEmptyAndMissingPayload ();
 	TestSessionVersionSwitch ();

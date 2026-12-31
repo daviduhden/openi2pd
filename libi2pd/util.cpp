@@ -200,6 +200,167 @@ namespace util
 #endif
 	}
 
+	namespace
+	{
+		class UTF8ToUTF16Decoder
+		{
+		public:
+			explicit UTF8ToUTF16Decoder (std::string_view input)
+				: m_Input (input)
+			{
+			}
+
+			bool Next (uint16_t & unit)
+			{
+				if (m_Pending)
+				{
+					m_Pending = false;
+					unit = m_PendingUnit;
+					return true;
+				}
+				while (m_Pos < m_Input.size ())
+				{
+					const auto b0 = Byte (m_Pos);
+					if (b0 < 0x80)
+					{
+						++m_Pos;
+						unit = b0;
+						return true;
+					}
+					if (b0 >= 0xC2 && b0 <= 0xDF)
+					{
+						if (m_Pos + 1 < m_Input.size ())
+						{
+							const auto b1 = Byte (m_Pos + 1);
+							if (b1 >= 0x80 && b1 <= 0xBF)
+							{
+								m_Pos += 2;
+								unit = static_cast<uint16_t> (((b0 & 0x1Fu) << 6) | (b1 & 0x3Fu));
+								return true;
+							}
+						}
+						++m_Pos;
+						unit = 0xFFFD;
+						return true;
+					}
+					if (b0 >= 0xE0 && b0 <= 0xEF)
+					{
+						const unsigned char minSecond = b0 == 0xE0 ? 0xA0 : 0x80;
+						const unsigned char maxSecond = b0 == 0xED ? 0x9F : 0xBF;
+						size_t consumed = 1;
+						if (m_Pos + 1 < m_Input.size ())
+						{
+							const auto b1 = Byte (m_Pos + 1);
+							if (b1 >= 0x80 && b1 <= 0xBF)
+							{
+								if (b1 >= minSecond && b1 <= maxSecond)
+								{
+									consumed = 2;
+									if (m_Pos + 2 < m_Input.size ())
+									{
+										const auto b2 = Byte (m_Pos + 2);
+										if (b2 >= 0x80 && b2 <= 0xBF)
+										{
+											m_Pos += 3;
+											unit = static_cast<uint16_t> (
+												((b0 & 0x0Fu) << 12) | ((b1 & 0x3Fu) << 6) | (b2 & 0x3Fu));
+											return true;
+										}
+									}
+								}
+							}
+						}
+						m_Pos += consumed;
+						unit = 0xFFFD;
+						return true;
+					}
+					if (b0 >= 0xF0 && b0 <= 0xF4)
+					{
+						const unsigned char minSecond = b0 == 0xF0 ? 0x90 : 0x80;
+						const unsigned char maxSecond = b0 == 0xF4 ? 0x8F : 0xBF;
+						size_t consumed = 1;
+						if (m_Pos + 1 < m_Input.size ())
+						{
+							const auto b1 = Byte (m_Pos + 1);
+							if (b1 >= 0x80 && b1 <= 0xBF)
+							{
+								if (b1 >= minSecond && b1 <= maxSecond)
+								{
+									consumed = 2;
+									if (m_Pos + 2 < m_Input.size ())
+									{
+										const auto b2 = Byte (m_Pos + 2);
+										if (b2 >= 0x80 && b2 <= 0xBF)
+										{
+											consumed = 3;
+											if (m_Pos + 3 < m_Input.size ())
+											{
+												const auto b3 = Byte (m_Pos + 3);
+												if (b3 >= 0x80 && b3 <= 0xBF)
+												{
+													m_Pos += 4;
+													uint32_t codePoint = (static_cast<uint32_t> (b0 & 0x07u) << 18)
+														| (static_cast<uint32_t> (b1 & 0x3Fu) << 12)
+														| (static_cast<uint32_t> (b2 & 0x3Fu) << 6)
+														| static_cast<uint32_t> (b3 & 0x3Fu);
+													codePoint -= 0x10000;
+													unit = static_cast<uint16_t> (0xD800 + (codePoint >> 10));
+													m_PendingUnit
+														= static_cast<uint16_t> (0xDC00 + (codePoint & 0x3FF));
+													m_Pending = true;
+													return true;
+												}
+											}
+										}
+									}
+								}
+							}
+						}
+						m_Pos += consumed;
+						unit = 0xFFFD;
+						return true;
+					}
+					++m_Pos;
+					unit = 0xFFFD;
+					return true;
+				}
+				return false;
+			}
+
+		private:
+			uint8_t Byte (size_t index) const { return static_cast<uint8_t> (m_Input[index]); }
+
+			std::string_view m_Input;
+			size_t m_Pos = 0;
+			uint16_t m_PendingUnit = 0;
+			bool m_Pending = false;
+		};
+	}
+
+	std::u16string DecodeUTF8ToUTF16 (std::string_view text)
+	{
+		std::u16string result;
+		result.reserve (text.size ());
+		UTF8ToUTF16Decoder decoder (text);
+		uint16_t unit = 0;
+		while (decoder.Next (unit)) result.push_back (static_cast<char16_t> (unit));
+		return result;
+	}
+
+	int CompareUTF16 (std::string_view left, std::string_view right)
+	{
+		UTF8ToUTF16Decoder lhs (left);
+		UTF8ToUTF16Decoder rhs (right);
+		for (;;)
+		{
+			uint16_t a = 0, b = 0;
+			const bool hasLeft = lhs.Next (a);
+			const bool hasRight = rhs.Next (b);
+			if (!hasLeft || !hasRight) return hasLeft == hasRight ? 0 : (hasLeft ? 1 : -1);
+			if (a != b) return a < b ? -1 : 1;
+		}
+	}
+
 	size_t Mapping::FromBuffer (const uint8_t * buf, size_t len)
 	{
 		if (!buf || len < 2) return 0;

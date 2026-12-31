@@ -412,6 +412,11 @@ int main ()
 	static_assert (PayloadRoom (56, 391, MAX_PACKET_SIZE - 511, 64) == 0);
 	static_assert (!PayloadRoom (56, 391, MAX_PACKET_SIZE - 510, 64));
 	static_assert (!PayloadRoom (56, 391, std::numeric_limits<size_t>::max (), 64));
+	// Java ConnectionOptions.setMaxMessageSize() clamps values below
+	// MIN_MESSAGE_SIZE (512) up to 512.
+	assert (ParseStreamingMessageSize ("0") == 512);
+	assert (ParseStreamingMessageSize ("256") == 512);
+	assert (ParseStreamingMessageSize ("511") == 512);
 	assert (ParseStreamingMessageSize ("512") == 512);
 	assert (ParseStreamingMessageSize ("1812") == 1812);
 	for (const uint32_t last : { 0u, 0x7ffffffeu, 0xfffffffdu })
@@ -458,7 +463,7 @@ int main ()
 		auto checked = std::make_shared<Stream> (*service, local);
 		Access::CheckLimits (*checked, keys, limits.window, limits.delay, limits.retries);
 	}
-	for (auto bad : { "", "-1", "511", "1813", "512x", "32768" }) assert (!ParseStreamingMessageSize (bad));
+	for (auto bad : { "", "-1", "1813", "512x", "10000", "32768" }) assert (!ParseStreamingMessageSize (bad));
 	{
 		auto checked = std::make_shared<Stream> (*service, destination);
 		Access::CheckMTU (*checked, *destination);
@@ -470,6 +475,16 @@ int main ()
 		assert (custom->GetStreamingMessageSize () == 738);
 		assert (custom->GetStreamingInboundSpeed () == i2p::client::DEFAULT_MAX_INBOUND_SPEED);
 		assert (custom->GetStreamingOutboundSpeed () == i2p::client::DEFAULT_MAX_OUTBOUND_SPEED);
+	}
+	{
+		i2p::util::Mapping options;
+		options.Insert (i2p::client::I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE, "511");
+		auto clamped = std::make_shared<i2p::client::ClientDestination> (*service, keys, false, &options);
+		assert (clamped->GetStreamingMessageSize () == STREAMING_MIN_MTU);
+		auto local = std::make_shared<StreamingDestination> (clamped);
+		auto checked = std::make_shared<Stream> (*service, local);
+		assert (checked->GetPayloadLimit () == STREAMING_MIN_MTU);
+		checked->Terminate (false);
 	}
 	{
 		i2p::util::Mapping options;

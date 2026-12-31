@@ -452,8 +452,11 @@ namespace datagram
 	[[nodiscard]] uint64_t GetDatagramOptionRejections ();
 
 	// Parse the optional Datagram2/3 options block (16-bit length followed
-	// by a Mapping). A zero-length Mapping is valid. Exposed for
-	// regression tests.
+	// by a Mapping). A zero-length Mapping is valid. Nonzero mappings must
+	// be complete, strictly key-ordered in Java String.compareTo (UTF-16
+	// code unit) order and duplicate-free like Java
+	// DataHelper.readProperties(enforceOrder=true); invalid input leaves
+	// options and offset unchanged. Exposed for regression tests.
 	bool ParseDatagramOptions (i2p::util::Mapping & options, const uint8_t * buf, size_t len, size_t & offset);
 
 	/// Multiplexes datagram sessions and receiver callbacks by protocol

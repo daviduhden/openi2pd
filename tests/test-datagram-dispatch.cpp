@@ -197,6 +197,92 @@ void TestProtocolKeyedDispatch ()
 	assert (datagram3.Reset ());
 }
 
+std::vector<uint8_t> MakeDatagram2WithOptions (
+	const Sender & sender, const i2p::data::IdentHash & to, const uint8_t * optionsPrefix,
+	const uint8_t * optionsBody, size_t optionsBodyLen, const std::vector<uint8_t> & payload)
+{
+	const uint8_t flags[] = { 0x00, 0x12 };
+	std::vector<uint8_t> signedData (to.data (), to.data () + 32);
+	signedData.insert (signedData.end (), flags, flags + 2);
+	signedData.insert (signedData.end (), optionsPrefix, optionsPrefix + 2);
+	signedData.insert (signedData.end (), optionsBody, optionsBody + optionsBodyLen);
+	signedData.insert (signedData.end (), payload.begin (), payload.end ());
+	std::vector<uint8_t> signature (sender.keys.GetSignatureLen ());
+	sender.keys.Sign (signedData.data (), static_cast<int> (signedData.size ()), signature.data ());
+	std::vector<uint8_t> frame = sender.identityBuffer;
+	frame.insert (frame.end (), flags, flags + 2);
+	frame.insert (frame.end (), optionsPrefix, optionsPrefix + 2);
+	frame.insert (frame.end (), optionsBody, optionsBody + optionsBodyLen);
+	frame.insert (frame.end (), payload.begin (), payload.end ());
+	frame.insert (frame.end (), signature.begin (), signature.end ());
+	return frame;
+}
+
+void TestZeroLengthAndMalformedOptions ()
+{
+	auto fixture = MakeFixture ();
+	auto sender = MakeSender ();
+	bool called = false;
+	bool optionsNull = false;
+	std::vector<uint8_t> received;
+	auto datagram2 = fixture.destination->SetReceiver (
+		[&] (const i2p::data::IdentityEx &, uint16_t, uint16_t, const uint8_t * buf, size_t len,
+			const i2p::util::Mapping * options)
+		{
+			called = true;
+			optionsNull = options == nullptr;
+			received.assign (buf, buf + len);
+		},
+		9200, i2p::client::PROTOCOL_TYPE_DATAGRAM2);
+	auto datagram3 = fixture.destination->SetHashReceiver (
+		[&] (const i2p::data::IdentHash &, uint16_t, uint16_t, const uint8_t * buf, size_t len,
+			const i2p::util::Mapping * options)
+		{
+			called = true;
+			optionsNull = options == nullptr;
+			received.assign (buf, buf + len);
+		},
+		9200, i2p::client::PROTOCOL_TYPE_DATAGRAM3);
+
+	// A zero-length options block is valid and Java leaves options null.
+	const uint8_t zeroOptions[] = { 0x00, 0x00 };
+	Dispatch (fixture, 9200, i2p::client::PROTOCOL_TYPE_DATAGRAM2,
+		MakeDatagram2WithOptions (sender, fixture.keys.GetPublic ()->GetIdentHash (), zeroOptions, zeroOptions, 0, PAYLOAD));
+	assert (called && optionsNull && received == PAYLOAD);
+
+	called = false;
+	optionsNull = false;
+	received.clear ();
+	std::vector<uint8_t> datagram3Frame (sender.identity->GetIdentHash ().data (),
+		sender.identity->GetIdentHash ().data () + 32);
+	const uint8_t version3Options[] = { 0x00, 0x13 };
+	datagram3Frame.insert (datagram3Frame.end (), version3Options, version3Options + 2);
+	datagram3Frame.insert (datagram3Frame.end (), zeroOptions, zeroOptions + 2);
+	datagram3Frame.insert (datagram3Frame.end (), PAYLOAD.begin (), PAYLOAD.end ());
+	Dispatch (fixture, 9200, i2p::client::PROTOCOL_TYPE_DATAGRAM3, datagram3Frame);
+	assert (called && optionsNull && received == PAYLOAD);
+
+	// Malformed or non-canonical options are rejected before delivery.
+	const uint8_t outOfOrderPrefix[] = { 0x00, 0x0c };
+	const uint8_t outOfOrderBody[] = { 0x01, 'b', '=', 0x01, '2', ';', 0x01, 'a', '=', 0x01, '1', ';' };
+	called = false;
+	Dispatch (fixture, 9200, i2p::client::PROTOCOL_TYPE_DATAGRAM2,
+		MakeDatagram2WithOptions (sender, fixture.keys.GetPublic ()->GetIdentHash (), outOfOrderPrefix,
+			outOfOrderBody, sizeof (outOfOrderBody), PAYLOAD));
+	assert (!called);
+	std::vector<uint8_t> malformed3 (sender.identity->GetIdentHash ().data (),
+		sender.identity->GetIdentHash ().data () + 32);
+	malformed3.insert (malformed3.end (), version3Options, version3Options + 2);
+	malformed3.insert (malformed3.end (), outOfOrderPrefix, outOfOrderPrefix + 2);
+	malformed3.insert (malformed3.end (), outOfOrderBody, outOfOrderBody + sizeof (outOfOrderBody));
+	malformed3.insert (malformed3.end (), PAYLOAD.begin (), PAYLOAD.end ());
+	Dispatch (fixture, 9200, i2p::client::PROTOCOL_TYPE_DATAGRAM3, malformed3);
+	assert (!called);
+
+	assert (datagram2.Reset ());
+	assert (datagram3.Reset ());
+}
+
 void TestStyleIsolation ()
 {
 	auto fixture = MakeFixture ();
@@ -465,6 +551,7 @@ void TestUnspecifiedProtocolNormalization ()
 int main ()
 {
 	TestProtocolKeyedDispatch ();
+	TestZeroLengthAndMalformedOptions ();
 	TestStyleIsolation ();
 	TestCatchAllFallback ();
 	TestNoPortPromotion ();

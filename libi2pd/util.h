@@ -351,9 +351,27 @@ namespace util
 
 	void SetThreadName (const char * name);
 
+	/// Decode UTF-8 bytes with Java String/CharsetDecoder replacement
+	/// semantics: malformed sequences become U+FFFD and supplementary
+	/// characters become UTF-16 surrogate pairs.
+	std::u16string DecodeUTF8ToUTF16 (std::string_view text);
+	/// Compare UTF-8 byte strings by the UTF-16 code units Java String
+	/// receives from them, matching String.compareTo order.
+	int CompareUTF16 (std::string_view left, std::string_view right);
+
+	struct MappingKeyLess
+	{
+		using is_transparent = void;
+		bool operator() (std::string_view left, std::string_view right) const
+		{
+			return CompareUTF16 (left, right) < 0;
+		}
+	};
+
 	/// I2P Mapping option codec. The wire form is a 2-byte big-endian
 	/// body size followed by entries of `len(name) name '=' len(value)
-	/// value ';'`, with 1-byte lengths. Encoding is ordered by key.
+	/// value ';'`, with 1-byte lengths. Encoding is ordered by key in
+	/// Java String.compareTo (UTF-16 code unit) order.
 	class Mapping
 	{
 	public:
@@ -444,7 +462,7 @@ namespace util
 		static bool GetBoolParamValue (std::string_view s, bool & value);
 
 	private:
-		std::map<std::string, std::string, std::less<>> m_Options;
+		std::map<std::string, std::string, MappingKeyLess> m_Options;
 
 	public:
 		const decltype (m_Options) & GetOptions () const { return m_Options; }
