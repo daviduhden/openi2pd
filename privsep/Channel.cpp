@@ -245,10 +245,42 @@ i2p::expected<Channel, std::string> Channel::AdoptValidated (int fd, uint32_t ex
 #ifdef SO_ACCEPTCONN
 	int accepting = 0;
 	socklen_t acceptingLength = sizeof (accepting);
-	if (::getsockopt (fd, SOL_SOCKET, SO_ACCEPTCONN, &accepting, &acceptingLength) == 0 && accepting)
+	if (::getsockopt (fd, SOL_SOCKET, SO_ACCEPTCONN, &accepting, &acceptingLength) == 0)
+	{
+		if (acceptingLength != sizeof (accepting) || accepting)
+		{
+			::close (fd);
+			return i2p::unexpected ("adopted descriptor is a listening socket");
+		}
+	}
+	else if (errno == ENOPROTOOPT || errno == EINVAL || errno == ENOTSUP)
+	{
+		// Darwin and NetBSD define SO_ACCEPTCONN but can report it as
+		// unsupported. Prove the socket has a connected AF_UNIX peer
+		// instead of accepting an unconnected descriptor.
+		struct sockaddr_storage peer { };
+		socklen_t peerLength = sizeof (peer);
+		if (::getpeername (fd, reinterpret_cast<sockaddr *> (&peer), &peerLength) != 0
+			|| peerLength < sizeof (sa_family_t) || peer.ss_family != AF_UNIX)
+		{
+			::close (fd);
+			return i2p::unexpected ("adopted descriptor is not a connected endpoint");
+		}
+	}
+	else
+	{
+		const int error = errno;
+		::close (fd);
+		return i2p::unexpected (std::string ("getsockopt(SO_ACCEPTCONN): ") + strerror (error));
+	}
+#else
+	struct sockaddr_storage peer { };
+	socklen_t peerLength = sizeof (peer);
+	if (::getpeername (fd, reinterpret_cast<sockaddr *> (&peer), &peerLength) != 0
+		|| peerLength < sizeof (sa_family_t) || peer.ss_family != AF_UNIX)
 	{
 		::close (fd);
-		return i2p::unexpected ("adopted descriptor is a listening socket");
+		return i2p::unexpected ("adopted descriptor is not a connected endpoint");
 	}
 #endif
 #if defined(__linux__)

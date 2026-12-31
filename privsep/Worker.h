@@ -186,9 +186,13 @@ inline void SanitizeInheritedStdio ()
  * A worker must never write to the operator's terminal, a
  * service-manager log pipe or a socket-activation descriptor it merely
  * inherited, and it must not read the operator's stdin. /dev/null is
- * opened once and duplicated onto each differing descriptor. Returns
- * false when it cannot be opened or duplicated; callers must treat that
- * as fatal instead of continuing with the inherited descriptors.
+ * opened once and duplicated onto each differing descriptor. The
+ * worker contract preserves only descriptors 0..5; foreign descriptors
+ * at and above 6 are closed with close_range/closefrom (or a bounded
+ * close loop fallback) so a manually started or inherited worker cannot
+ * carry sockets or writable files past startup. Returns false when
+ * /dev/null cannot be opened or duplicated; callers must treat that as
+ * fatal instead of continuing with the inherited descriptors.
  */
 bool PinStandardDescriptors ();
 
@@ -480,6 +484,9 @@ public:
 		size_t m_Slot;
 	};
 	/// Reserve before fork; refusal means no child may be created.
+	/// The MAX_OWNED_CHILDREN registry is the process-wide admission
+	/// bound; spawn helpers reserve before allocating the nonce, channel
+	/// pair or inherited-root duplicate.
 	static std::optional<Admission> Reserve () noexcept;
 	/// Adopt a positive child using its still-valid pre-fork admission.
 	/// No allocation or fallible initialization follows child creation.

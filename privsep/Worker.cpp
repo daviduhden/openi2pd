@@ -257,10 +257,16 @@ namespace
 		// Linux: close_range is preferred; fall back to a bounded close
 		// loop. BSD closefrom(3) covers the whole descriptor table and is
 		// usable in the post-fork child.
-#if defined(__linux__) && defined(SYS_close_range)
-		if (syscall (SYS_close_range, static_cast<unsigned int> (lowfd), ~0U, 0) == 0) return;
-#endif
 		if (lowfd < 0) lowfd = 0;
+#if defined(__linux__)
+		// 436 is close_range on both native LP64 ABIs accepted by the
+		// sandbox. Use it when headers predate the syscall.
+#if defined(SYS_close_range)
+		if (syscall (SYS_close_range, static_cast<unsigned int> (lowfd), ~0U, 0) == 0) return;
+#elif (defined(__x86_64__) && !defined(__ILP32__)) || (defined(__aarch64__) && !defined(__ILP32__))
+		if (syscall (436, static_cast<unsigned int> (lowfd), ~0U, 0) == 0) return;
+#endif
+#endif
 		// Callers pass a floor above the preserved worker descriptor, so
 		// no descriptor is special-cased here. Older Linux kernels lack
 		// close_range and a router with a raised limits.openfiles can hold
@@ -274,7 +280,9 @@ namespace
 		struct rlimit limit { };
 		if (getrlimit (RLIMIT_NOFILE, &limit) == 0)
 			ceiling = limit.rlim_cur == RLIM_INFINITY ? (static_cast<rlim_t> (1) << 20) : limit.rlim_cur;
-		for (rlim_t fd = static_cast<rlim_t> (lowfd); fd < ceiling; ++fd) close (static_cast<int> (fd));
+		const rlim_t maxDescriptor = static_cast<rlim_t> (std::numeric_limits<int>::max ());
+		if (ceiling > maxDescriptor) ceiling = maxDescriptor;
+		for (rlim_t fd = static_cast<rlim_t> (lowfd); fd < ceiling; ++fd) ::close (static_cast<int> (fd));
 #endif
 	}
 
@@ -605,6 +613,13 @@ bool PinStandardDescriptors ()
 		}
 	}
 	if (nullFd > 2) ::close (nullFd);
+#if !defined(_WIN32)
+	// The worker contract reserves only descriptors 0..5 (stdio, channel,
+	// optional storage root and one-shot hello). Closing foreign
+	// descriptors here also covers a manually invoked worker and removes
+	// inherited sockets/files before the hello or any frame is read.
+	CloseFrom (6);
+#endif
 	return true;
 }
 
@@ -1220,6 +1235,11 @@ static i2p::expected<ChildProcess, std::string> SpawnWorkerInternal (
 #else
 	const SELinuxExecContext selinuxContext;
 #endif
+	// Reserve the process-wide child slot before allocating the nonce or
+	// channel pair. Exhaustion must refuse the spawn without creating
+	// resources or a child process.
+	auto admission = ChildProcess::Reserve ();
+	if (!admission) return i2p::unexpected (std::string ("worker child ownership limit reached"));
 	// Bind the exec'ed role to this spawn. The nonce is generated here and
 	// travels to the child through fork memory; only the child, which
 	// knows its post-drop identity, writes the record.
@@ -1240,12 +1260,6 @@ static i2p::expected<ChildProcess, std::string> SpawnWorkerInternal (
 	// identity record.
 	const int inheritedRoot = rootFd >= 0 ? ::fcntl (rootFd, F_DUPFD_CLOEXEC, 6) : -1;
 	if (rootFd >= 0 && inheritedRoot < 0) return i2p::unexpected (std::string ("cannot duplicate inherited root"));
-	auto admission = ChildProcess::Reserve ();
-	if (!admission)
-	{
-		if (inheritedRoot >= 0) ::close (inheritedRoot);
-		return i2p::unexpected (std::string ("worker child ownership limit reached"));
-	}
 	const int channelFd = child.Fd ();
 	const int parentChannelFd = parent.Fd ();
 	pid_t pid = fork ();
@@ -1311,6 +1325,11 @@ static i2p::expected<Channel, std::string> SpawnDetachedWorkerInternal (const ch
 #else
 	const SELinuxExecContext selinuxContext;
 #endif
+	// A detached worker still uses a reserved child-ownership slot while
+	// its intermediate is alive; keep the admission before the nonce and
+	// channel pair so the process-wide bound gates both spawn paths.
+	auto admission = ChildProcess::Reserve ();
+	if (!admission) return i2p::unexpected (std::string ("worker child ownership limit reached"));
 	std::array<uint8_t, WORKER_HELLO_NONCE_SIZE> nonce { };
 	StackSecretWipe nonceWipe (nonce);
 	if (!PlatformRandomBytes (nonce.data (), nonce.size ()))
@@ -1330,12 +1349,6 @@ static i2p::expected<Channel, std::string> SpawnDetachedWorkerInternal (const ch
 	}
 	const int inheritedRoot = rootFd >= 0 ? ::fcntl (rootFd, F_DUPFD_CLOEXEC, 6) : -1;
 	if (rootFd >= 0 && inheritedRoot < 0) return i2p::unexpected (std::string ("cannot duplicate worker root"));
-	auto admission = ChildProcess::Reserve ();
-	if (!admission)
-	{
-		if (inheritedRoot >= 0) ::close (inheritedRoot);
-		return i2p::unexpected (std::string ("worker child ownership limit reached"));
-	}
 	const int channelFd = pair->second.Fd ();
 	const int parentChannelFd = pair->first.Fd ();
 	const pid_t intermediate = ::fork ();

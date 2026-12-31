@@ -27,6 +27,7 @@
 #include <string>
 #include <string_view>
 #include <sys/socket.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "privsep/Channel.h"
@@ -47,6 +48,42 @@ constexpr int RECORD_FLAGS = MSG_EOR;
 #else
 constexpr int RECORD_FLAGS = 0;
 #endif
+
+void CheckDescriptorHygiene ()
+{
+#ifndef _WIN32
+	// PinStandardDescriptors is the worker entry point for manual and
+	// exec'ed workers. It must keep the fixed 0..5 slots while closing
+	// every foreign descriptor at or above 6 (close_range/closefrom or the
+	// bounded fallback), even when the child inherited an arbitrary high
+	// descriptor.
+	const pid_t pid = ::fork ();
+	assert (pid >= 0);
+	if (pid == 0)
+	{
+		for (int fd = 0; fd <= 5; ++fd) ::close (fd);
+		const int nullFd = ::open ("/dev/null", O_RDWR);
+		if (nullFd < 0) ::_exit (2);
+		for (int fd = 0; fd <= 5; ++fd)
+			if (::dup2 (nullFd, fd) < 0) ::_exit (3);
+		if (nullFd > 5) ::close (nullFd);
+		const int foreign = ::open ("/dev/null", O_RDONLY);
+		if (foreign < 6) ::_exit (4);
+		const int moved = ::fcntl (foreign, F_DUPFD_CLOEXEC, 10);
+		::close (foreign);
+		if (moved < 10) ::_exit (5);
+		if (!PinStandardDescriptors ()) ::_exit (6);
+		for (int fd = 0; fd <= 5; ++fd)
+			if (::fcntl (fd, F_GETFD) < 0) ::_exit (7);
+		errno = 0;
+		if (::fcntl (moved, F_GETFD) != -1 || errno != EBADF) ::_exit (8);
+		::_exit (0);
+	}
+	int status = 0;
+	assert (::waitpid (pid, &status, 0) == pid);
+	assert (WIFEXITED (status) && WEXITSTATUS (status) == 0);
+#endif
+}
 
 void CheckFailedStorageStart ()
 {
@@ -209,6 +246,31 @@ void CheckUnifiedProtocolViolationBudget ()
 }
 }
 
+void CheckAdoptValidatedRejectsPendingInput ()
+{
+	// A handed-off channel with a queued record could carry the broker's
+	// credentials into the worker before the first genuine reply.
+	auto pair = Channel::CreatePair ();
+	assert (pair.has_value ());
+	assert (pair->first.Send (Message { MessageType::Ping, 901, { } }).has_value ());
+	const int fd = pair->second.Release ();
+	assert (fd >= 0);
+	auto adopted = Channel::AdoptValidated (fd, static_cast<uint32_t> (geteuid ()));
+	assert (!adopted.has_value ());
+#if defined(__FreeBSD__)
+	// FreeBSD has no SO_PEERCRED before the first authenticated record,
+	// so adoption is refused at the peer-identity check on this path.
+	// The explicit pending-record error is checked on the other UNIX
+	// transports.
+	assert (adopted.error ().find ("unexpected uid") != std::string::npos);
+#else
+	assert (adopted.error ().find ("pending record") != std::string::npos);
+#endif
+	// The rejected descriptor is closed exactly once by AdoptValidated.
+	assert (::fcntl (fd, F_GETFD) == -1 && errno == EBADF);
+	pair->first.Close ();
+}
+
 static void CheckNetworkBatches ()
 {
 	NetworkBatch::Address address;
@@ -275,6 +337,7 @@ static void CheckNetworkBatches ()
 
 int main ()
 {
+	CheckDescriptorHygiene ();
 	CheckFailedStorageStart ();
 	CheckNetworkBatches ();
 	// Round trip preserves type, request id and the bounded log fields.
@@ -914,6 +977,7 @@ int main ()
 	assert (*uid == geteuid ());
 #endif
 	CheckUnifiedProtocolViolationBudget ();
+	CheckAdoptValidatedRejectsPendingInput ();
 
 	// A frame whose type has no registry row cannot be answered: the typed
 	// Error names the offending type, and DecodeError rejects an unknown
