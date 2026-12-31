@@ -346,6 +346,17 @@ public:
 		return count;
 	}
 	void ClearMarks () { CancelRegion (); m_Checked.clear (); }
+	// Clear local search, filter and ordinary marks before a session-wide
+	// transfer action. The caller separately decides whether a changed
+	// selected identity must be marked as lost.
+	void ClearProjection ()
+	{
+		m_Search.clear ();
+		m_Reverse = false;
+		m_Matches.clear ();
+		SetFilter ({ });
+		ClearMarks ();
+	}
 	// The user must explicitly request a copy. Nothing touches a device
 	// clipboard, OSC 52, history on disk or unbounded paste buffers.
 	std::optional<std::string> Copy () const

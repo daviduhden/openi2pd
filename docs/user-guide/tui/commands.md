@@ -128,7 +128,8 @@ See [navigation](navigation.md) for focus, row identity and paging.
 
 `:keymap`, `:theme` and `:language` without arguments open the
 corresponding preference. `:reload` concerns the console alone.
-Use `:reload-tunnels` from Status to review a router tunnel reload.
+Use `:reload-tunnels` from Status or Services to review a router tunnel
+reload.
 
 ## Router actions
 
@@ -143,16 +144,26 @@ refuse it. Some actions issue a request immediately. Review the
 | Status | `:arrange`, `:interval`, `:queues` | `arrange-dashboard`, `change-chart-interval`, `show-queues` |
 | Status | `:identity`, `:test4`, `:test6` | `show-public-identity`, `test-ipv4`, `test-ipv6` |
 | Status | `:bandwidth`, `:share`, `:suggest` | `set-bandwidth`, `set-share`, `suggest-bandwidth` |
-| Status | `:reseed`, `:online`, `:transit` | `request-reseed`, `change-online-state`, `change-transit` |
-| Status | `:reload-tunnels`, `:reload-http`, `:reload-sam`, `:reload-blocklist` | `reload-tunnels`, `reload-http-accounts`, `reload-sam-accounts`, `reload-blocklist` |
+| Status | `:online` | `change-online-state` |
+| Status or NetDb | `:reseed` | `request-reseed` (unavailable in the trust and lease-access panels) |
+| Status or Connections | `:transit` | `change-transit` |
+| Status or Services | `:reload-tunnels` | `reload-tunnels` |
+| Status | `:reload-http`, `:reload-sam`, `:reload-blocklist` | `reload-http-accounts`, `reload-sam-accounts`, `reload-blocklist` |
 | Status | `:restart`, `:restart-now` | `restart-router`, `restart-router-now` |
 | Status | `:shutdown`, `:shutdown-now`, `:cancel-shutdown` | `stop-router`, `stop-router-now`, `cancel-router-shutdown` |
 | Services | `:tunnel`, `:service`, `:retire` | `manage-tunnel`, `edit-runtime-service`, `retire-service` |
 | Services | `:pools`, `:start`, `:stop` | `open-pools`, `start-service`, `stop-service` |
 | Services | `:start-group`, `:stop-group`, `:restart-group` | `start-service-group`, `stop-service-group`, `restart-service-group` |
+| Services | `:service-identity`, `:service-offline` | `show-service-identity`, `check-service-offline` |
+| Services | `:service-mark`, `:service-unmark` | `mark-service`, `clear-service-marks` |
+| Services | `:service-previous-page`, `:service-next-page` | `previous-service-page`, `next-service-page` |
 | Services | `:http-agent`, `:http-agent-main`, `:http-compression`, `:http-compression-main` | `http-user-agent`, `http-user-agent-main`, `http-gzip`, `http-gzip-main` |
 | Services | `:certificate` | `service-certificate` |
 | NetDb | `:trust`, `:leases` | `open-trust-store`, `switch-directory` |
+| NetDb | `:netdb-filter`, `:netdb-signature`, `:netdb-encryption` | `cycle-directory-filter`, `cycle-signature-filter`, `cycle-encryption-filter` |
+| NetDb | `:netdb-previous-page`, `:netdb-next-page` | `previous-directory-page`, `next-directory-page` |
+| NetDb | `:access-list`, `:access-import`, `:access-revoke` | `toggle-lease-access`, `import-lease-access`, `revoke-lease-access` |
+| NetDb | `:family`, `:family-save` | `set-family`, `save-family` |
 | NetDb | `:import-reseed`, `:export-reseed`, `:reseed-cancel` | `import-reseed`, `export-reseed`, `cancel-reseed` |
 | NetDb | `:sybil`, `:sybil-all` | `run-sybil-analysis`, `run-sybil-analysis-all` |
 | NetDb | `:ban`, `:unban` | `ban-peer`, `unban-peer` |
@@ -160,8 +171,14 @@ refuse it. Some actions issue a request immediately. Review the
 | Destinations | `:conflicts`, `:import-hosts`, `:export-hosts` | `review-conflicts`, `import-hosts`, `export-hosts` |
 | Destinations | `:subscribe`, `:unsubscribe` | `add-subscription`, `remove-subscription` |
 | Destinations | `:block`, `:unblock` | `block-name`, `unblock-name` |
-| Logs | `:follow`, `:events`, `:log-filter` | `toggle-log-follow`, `open-event-log`, `filter-messages` |
+| Destinations | `:address-review`, `:address-alternatives` | `review-address-changes`, `show-address-alternatives` |
+| Logs | `:follow`, `:events`, `:events-clear`, `:log-filter`, `:log-clear` | `toggle-log-follow`, `open-event-log`, `hide-events`, `filter-messages`, `clear-log-filter` |
 | Logs | `:level`, `:diagnostics`, `:reopen` | `cycle-log-level` (local display), `timed-diagnostics`, `reopen-log` |
+
+The lease-access list, import/revoke and family commands are available only
+in their NetDb panels; signature and encryption filters apply only to the
+router directory. Directory actions do not fall through while a panel is
+open.
 
 ## Transfer commands
 
@@ -174,20 +191,31 @@ transfer. Use the long form `:torrent-files` for the same action.
 |---|---|---|
 | List | `add`, `open`, `filter` | `torrent-add`, `torrent-open`, `torrent-filter` |
 | List | `create`, `advanced` | `torrent-create`, `torrent-create-advanced` |
+| List | `sort`, `reverse-sort`, `clear` | `sort-transfers`, `reverse-transfer-sort`, `clear-transfers` |
+| List | `previous-service`, `next-service` | `previous-transfer-service`, `next-transfer-service` |
+| List | `previous-page`, `next-page` | `previous-transfer-page`, `next-transfer-page` |
+| List | `mark`, `toggle` | `mark-transfer`, `toggle-transfer` |
+| List | `start-all`, `stop-all`, `reannounce-all` | `start-all-transfers`, `stop-all-transfers`, `reannounce-all-transfers` |
 | Public transfer in list | `add-tracker`, `remove-tracker` | `torrent-add-tracker`, `torrent-remove-tracker` |
 | Marked list | `start-selected`, `stop-selected`, `unmark` | `torrent-start-selected`, `torrent-stop-selected`, `torrent-clear-selection` |
 | Session | `limits`, `catalog`, `idle` | `torrent-limits`, `torrent-catalog`, `torrent-idle` |
-| Session | `fetch`, `inbox` | `torrent-fetch`, `torrent-inbox` |
+| Session | `fetch`, `inbox`, `fetch-cancel`, `create-cancel` | `torrent-fetch`, `torrent-inbox`, `cancel-torrent-fetch`, `cancel-torrent-create` |
 | Selection | `start`, `pause`, `verify`, `reannounce` | `torrent-start`, `torrent-pause`, `torrent-verify`, `torrent-reannounce` |
 | Selection | `properties`, `files`, `peers` | `torrent-properties`, `torrent-files`, `torrent-peers` |
 | Selection | `trackers`, `comments` | `torrent-trackers`, `torrent-comments` |
 | Selection | `remove`, `delete-files` | `torrent-remove` keeps local data. `torrent-delete-files` also requests its deletion. |
-| Details | `sequential` | `torrent-change-order` |
+| Details | `close`, `sequential` | `close-transfer-details`, `torrent-change-order` |
+| Details | `edit-tracker`, `web-seeds` | `edit-transfer-tracker`, `review-web-seeds` |
+| Details | `history`, `clear-history` | `toggle-transfer-history`, `clear-transfer-history` |
+| Details | `meta-comment`, `created-by` | `edit-metainfo-comment`, `edit-metainfo-created-by` |
 | Files | `priority` | `torrent-priority` |
 | Public trackers | `magnet` | `torrent-export-magnet` |
+| Comments | `comments-toggle`, `comment-text`, `comment-ratings` | `toggle-torrent-comments`, `toggle-comment-text`, `toggle-comment-ratings` |
 | Comments | `comment`, `rate`, `hide`, `unhide` | `torrent-comment`, `torrent-rate`, `torrent-hide-comment`, `torrent-show-comment` |
 
 `:torrent resume` and `:torrent-resume` are aliases for `:torrent-start`.
 Use the prompted field for an operand. For example, type `:torrent add`,
-press Enter, then supply the magnet in the field. Refer to the
+press Enter, then supply the magnet in the field. The command names and
+shortcuts mirror the [default keybindings](default-keybindings.md) but still
+check the current view, selection, connection and revision. Refer to the
 [torrent guide](../../torrent/tui.md) for service and privacy restrictions.

@@ -183,6 +183,23 @@ void LocalOrder ()
 	assert (table.SetFilter ({ }) && table.Count () == 5 && table.At (0).id == "zh");
 }
 
+void ClearLocalProjection ()
+{
+	std::vector<Row> rows { { "a", "One", "blue", 0 }, { "b", "Two", "red", 1 }, { "c", "Three", "blue", 2 } };
+	Table table;
+	table.Update (rows, 2, true);
+	assert (table.SetFilter ("Two") && table.Find ("Two", true));
+	table.Toggle ();
+	assert (table.Filter () == "Two" && table.Search () == "Two" && table.Reverse ());
+	assert (table.MarkedCount () == 1 && table.MatchCount () == 1);
+	table.ClearProjection ();
+	assert (table.Filter ().empty () && table.Search ().empty () && !table.Reverse ());
+	assert (!table.MatchCount () && !table.MarkedCount () && table.Count () == 3);
+	assert (table.SetFilter ("missing") && !table.Selected ());
+	table.ClearProjection ();
+	assert (table.Count () == 3 && table.Id () == "a" && table.Filter ().empty ());
+}
+
 void CopySelection ()
 {
 	std::vector<Row> rows { { "a", "One", std::string (4096, 'a'), 0 }, { "b", "Two", "b", 1 } };
@@ -212,6 +229,7 @@ int main ()
 	CancelPreview ();
 	ChangedDuringPreview ();
 	LocalOrder ();
+	ClearLocalProjection ();
 	CopySelection ();
 	return 0;
 }

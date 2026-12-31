@@ -530,6 +530,53 @@ void TestPrivateFields ()
 	Type (editor, "pu");
 	assert (editor.Text () == "next");
 }
+
+void TestPrivateHistory ()
+{
+	LineEditor editor;
+	// A public field's kill ring and undo stack must not cross into a
+	// secret field, and edits inside a secret field must not refill them.
+	assert (editor.Reset (Profile::Emacs, "public token"));
+	Key (editor, Ctrl ('a'));
+	Key (editor, Ctrl ('k'));
+	assert (editor.Text ().empty ());
+	assert (editor.Reset (Profile::Emacs, "secret", true));
+	Key (editor, Ctrl ('y'));
+	assert (editor.Text () == "secret");
+	Meta (editor, 'y');
+	assert (editor.Text () == "secret");
+	Key (editor, Ctrl ('x'));
+	Key (editor, 'u');
+	assert (editor.Text () == "secret");
+	Key (editor, Ctrl ('a'));
+	Key (editor, Ctrl ('k'));
+	assert (editor.Text ().empty ());
+	Key (editor, Ctrl ('y'));
+	Meta (editor, 'y');
+	Key (editor, Ctrl ('_'));
+	assert (editor.Text ().empty ());
+	Key (editor, Ctrl ('x'));
+	Key (editor, 'u');
+	assert (editor.Text ().empty ());
+
+	Normal (editor, "secret", true);
+	Key (editor, 'x');
+	assert (editor.Text () == "ecret");
+	Key (editor, 'u');
+	Key (editor, Ctrl ('r'));
+	assert (editor.Text () == "ecret");
+
+	// A new public field starts without the previous field's history.
+	assert (editor.Reset (Profile::Emacs, "first"));
+	Key (editor, Ctrl ('a'));
+	Key (editor, Ctrl ('k'));
+	assert (editor.Reset (Profile::Emacs, "second"));
+	Key (editor, Ctrl ('y'));
+	assert (editor.Text () == "second");
+	Key (editor, Ctrl ('x'));
+	Key (editor, 'u');
+	assert (editor.Text () == "second");
+}
 }
 
 int main ()
@@ -544,5 +591,6 @@ int main ()
 	TestEmacsWords ();
 	TestBoundedEdits ();
 	TestPrivateFields ();
+	TestPrivateHistory ();
 	return 0;
 }

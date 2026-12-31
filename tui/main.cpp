@@ -2695,6 +2695,7 @@ void App::ShowHelp (ui::Profile profile)
 bool App::CanUse (const ui::Command & command) const
 {
 	if (CursorInDetail () && !m_TorrentDetail.loaded
+		&& command.action != ui::Action::CloseTransferDetails
 		&& (command.scope == ui::Scope::Detail || command.action == ui::Action::Priority
 			|| command.action == ui::Action::Activate || command.action == ui::Action::Edit)) return false;
 	if (command.action == ui::Action::Sort)
@@ -2705,37 +2706,65 @@ bool App::CanUse (const ui::Command & command) const
 	if (command.action == ui::Action::Edit && (m_Tab == Tab::Config || m_Tab == Tab::Services
 			|| m_Tab == Tab::Destinations || m_Tab == Tab::Torrents || m_Tab == Tab::Status) && !m_Connected)
 		return false;
-	if (TargetLost () && (command.scope == ui::Scope::Transfer || command.scope == ui::Scope::Detail
+	if (TargetLost () && command.action != ui::Action::CloseTransferDetails
+		&& (command.scope == ui::Scope::Transfer || command.scope == ui::Scope::Detail
 			|| command.scope == ui::Scope::List || command.scope == ui::Scope::Torrent
 			|| command.action == ui::Action::AddTracker || command.action == ui::Action::DropTracker
-			|| command.action == ui::Action::EnableService || command.action == ui::Action::DisableService
+			|| command.action == ui::Action::EditTracker || command.action == ui::Action::EnableService
+			|| command.action == ui::Action::DisableService || command.action == ui::Action::ShowServiceIdentity
+			|| command.action == ui::Action::CheckServiceOffline || command.action == ui::Action::MarkService
 			|| command.action == ui::Action::Edit || command.action == ui::Action::Activate)) return false;
-	if (command.scope == ui::Scope::Directory && m_ShowTrust && command.action != ui::Action::InspectTrust) return false;
+	if (command.scope == ui::Scope::Directory
+		&& !ui::AllowedInNetDbPanel (command.action, m_ShowTrust)) return false;
+	if (command.action == ui::Action::Reseed && m_Tab == Tab::NetDb
+		&& !ui::AllowedInNetDbPanel (command.action, m_ShowTrust)) return false;
+	if ((command.action == ui::Action::CycleSignatureFilter || command.action == ui::Action::CycleEncryptionFilter)
+		&& (m_Tab != Tab::NetDb || m_ShowTrust || m_NetDbView != NetDbView::Routers)) return false;
+	if (command.action == ui::Action::ToggleAccessList && !m_ShowTrust) return false;
+	if ((command.action == ui::Action::ImportAccess || command.action == ui::Action::RevokeAccess)
+		&& (!m_ShowTrust || !m_ShowAccess)) return false;
+	if ((command.action == ui::Action::SetFamily || command.action == ui::Action::SaveFamily)
+		&& (!m_ShowTrust || m_ShowAccess)) return false;
 	if (command.action == ui::Action::Priority)
 		return m_Connected && CursorInDetail () && m_TorrentDetailTab == TorrentDetailTab::Files && m_DetailPage.count
 			&& Current ().Selected () && Current ().Selected ()->source < m_TorrentDetail.files.size ();
 	if (command.action == ui::Action::AddTracker || command.action == ui::Action::DropTracker)
 		return m_Connected && m_Tab == Tab::Torrents && !m_TorrentDetails && SelectedTorrent ()
 			&& !SelectedTorrent ()->privateTorrent;
-	if (command.action == ui::Action::EnableService || command.action == ui::Action::DisableService)
+	if (command.action == ui::Action::EnableService || command.action == ui::Action::DisableService
+		|| command.action == ui::Action::MarkService)
 		return m_Connected && m_Tab == Tab::Services && SelectedTunnelService () && SelectedTunnelService ()->controllable;
+	if (command.action == ui::Action::ClearServiceGroup && m_ServiceGroup.empty ()) return false;
+	if (command.action == ui::Action::PreviousServicePage && !m_ServiceOffset) return false;
+	if (command.action == ui::Action::NextServicePage && m_ServiceOffset + 16 >= m_ServiceTotal) return false;
 	if (command.action == ui::Action::HttpAgent || command.action == ui::Action::HttpGzip
-		|| command.action == ui::Action::ServiceCertificate)
+		|| command.action == ui::Action::ServiceCertificate || command.action == ui::Action::ShowServiceIdentity
+		|| command.action == ui::Action::CheckServiceOffline)
 	{
 		const auto * item = SelectedTunnelService ();
 		if (!item || TargetLost ()) return false;
 		if (command.action == ui::Action::HttpAgent && item->kind != "httpproxy") return false;
+		if (command.action == ui::Action::ShowServiceIdentity
+			&& (!i2p::tui::IsPublicIdentityArtServiceKind (item->kind)
+				|| !i2p::tui::AddressLabel (item->destination) || !i2p::tui::TunnelTicket (item->ticket)))
+			return false;
 		if (command.action == ui::Action::ServiceCertificate && item->kind != "server" && item->kind != "http"
 			&& item->kind != "irc" && item->kind != "httpbidirserver" && item->kind != "tlsclient"
 			&& item->kind != "tlsircclient")
 			return false;
 	}
-	if (command.action == ui::Action::Rate)
+	if (command.action == ui::Action::Rate || command.action == ui::Action::CommentsToggle
+		|| command.action == ui::Action::CommentText || command.action == ui::Action::CommentRatings)
 		return m_Connected && CursorInDetail () && m_TorrentDetailTab == TorrentDetailTab::Comments
 			&& m_TorrentDetail.loaded && !m_TorrentDetail.info.privateTorrent;
-	if (command.action == ui::Action::ExportMagnet)
+	if (command.action == ui::Action::ExportMagnet || command.action == ui::Action::EditTracker)
 		return m_Connected && CursorInDetail () && m_TorrentDetailTab == TorrentDetailTab::Trackers
 			&& m_TorrentDetail.loaded && !m_TorrentDetail.info.privateTorrent;
+	if (command.action == ui::Action::HistoryClear
+		&& (!m_TorrentDetail.loaded || !m_TorrentDetail.info.historyEnabled)) return false;
+	if (command.action == ui::Action::WebSeeds && m_TorrentDetail.loaded
+		&& (m_TorrentDetail.info.privateTorrent || m_TorrentDetail.info.webHost.empty ())) return false;
+	if (command.action == ui::Action::ClearEvents && !m_ShowEvents) return false;
 	if ((command.action == ui::Action::StartMarked || command.action == ui::Action::StopMarked)
 		&& m_Marked.empty ()) return false;
 	if ((command.action == ui::Action::StartGroup || command.action == ui::Action::StopGroup
@@ -3266,6 +3295,13 @@ void App::Perform (ui::Intent intent)
 	const auto * command = ui::Lookup (action);
 	if (command && !CanUse (*command))
 		return SetStatus ("Unavailable in this view or with the current connection", true);
+	if (action == Refresh)
+	{
+		RefreshSoon ();
+		m_NextConnect = m_NextRefresh;
+		if (m_Tab == Tab::Torrents) ScheduleTorrentRefresh (true);
+		return;
+	}
 	if (command && command->shortcut)
 	{
 		if (!m_GlobalSnapshot) m_Consume = { };
@@ -3332,11 +3368,6 @@ void App::Perform (ui::Intent intent)
 			auto previous = m_Navigation.Jump (true, Capture ());
 			if (previous) Navigate (*previous, false);
 		}
-		return;
-	case Refresh:
-		RefreshSoon ();
-		m_NextConnect = m_NextRefresh;
-		if (m_Tab == Tab::Torrents) ScheduleTorrentRefresh (true);
 		return;
 	case Next:
 	case Previous:
@@ -3505,7 +3536,11 @@ void App::Perform (ui::Intent intent)
 		ApplyFilter ({ });
 		table.ClearMarks ();
 		if (m_Tab == Tab::Logs) m_LogFilter.clear ();
-		if (m_Tab == Tab::Torrents && !m_TorrentDetails && !m_TorrentFilter.empty ()) HandleKey ('c');
+		if (m_Tab == Tab::Torrents && !m_TorrentDetails)
+		{
+			m_Marked.clear ();
+			if (!m_TorrentFilter.empty ()) HandleKey ('c');
+		}
 		return SyncSelection ();
 	case Sort:
 		if (m_Tab == Tab::Torrents && !m_TorrentDetails) return CycleTorrentSort ();
@@ -9685,6 +9720,7 @@ void App::DrawOverlay ()
 			if (!CanUse (command)) note = "! " + std::string (tr ("Unavailable in this view or with the current connection"));
 			else if (command.scope != ui::Scope::Local && command.scope != ui::Scope::Log) note += "   [IPC]";
 			if (auto key = m_Prefs.keymap.Hint (Context (), command.action); !key.empty ()) note += "   " + key;
+			else if (command.shortcut) note += "   \\ " + ui::KeyName (command.shortcut);
 		}
 		if (!m_CommandDiagnostic.empty ()) note = "! " + m_CommandDiagnostic;
 	}
@@ -11233,7 +11269,10 @@ void App::DrawHelp (int top, int height, int available)
 		case Scope::Log: view = Tab::Logs; break;
 		case Scope::Directory: view = Tab::NetDb; break;
 		case Scope::Address: view = Tab::Destinations; break;
-		case Scope::Router: view = Tab::Status; break;
+		case Scope::Router:
+		case Scope::RouterOrDirectory:
+		case Scope::RouterOrServices:
+		case Scope::RouterOrConnections: view = Tab::Status; break;
 		default: break;
 		}
 		auto context = Context ();
@@ -11329,7 +11368,7 @@ void App::DrawTorrents (int top, int height, int width)
 	{
 		const auto message = i2p::i18n::tr ("no torrent matches the current filter");
 		PutLine (top + 1, "  " + std::string (message), width);
-		PutLine (top + 2, "  " + ActionHint (ui::Action::ServerFilter) + "   " + ActionHint (ui::Action::Clear), width);
+		PutLine (top + 2, "  " + ActionHint (ui::Action::ServerFilter) + "   " + ActionHint (ui::Action::ClearTransfers), width);
 		return;
 	}
 
@@ -12486,11 +12525,16 @@ void App::HandleKey (int key)
 			case 'S': ToggleTorrentSortDirection (); return;
 			case 'c':
 			case 'C':
+			{
+				const auto previous = Current ().Id ();
+				Current ().ClearProjection ();
+				TargetLost () = TargetLost () || previous != Current ().Id ();
 				m_Marked.clear ();
 				m_TorrentFilter.clear ();
 				RestartTorrentList ();
 				SetStatus ("filter cleared", false);
 				return;
+			}
 			case '[': CycleTorrentTunnel (-1); return;
 			case ']': CycleTorrentTunnel (1); return;
 			case ',':
@@ -12611,20 +12655,23 @@ void App::HandleKey (int key)
 			}
 			case 'x':
 			case 'X':
-				if (!m_TorrentFilter.empty () || !m_Marked.empty ())
+				if (!Current ().Filter ().empty () || Current ().MarkedCount () || !m_TorrentFilter.empty ()
+					|| !m_Marked.empty ())
 					SetStatus ("Use m and +/- for selected transfers", true);
 				else if (RequireTorrentTunnel ())
 					SendTorrentCommand ("TORRENT-START-ALL " + std::to_string (m_TorrentTunnel));
 				return;
 			case 'z':
 			case 'Z':
-				if (!m_TorrentFilter.empty () || !m_Marked.empty ())
+				if (!Current ().Filter ().empty () || Current ().MarkedCount () || !m_TorrentFilter.empty ()
+					|| !m_Marked.empty ())
 					SetStatus ("Use m and +/- for selected transfers", true);
 				else if (RequireTorrentTunnel ())
 					SendTorrentCommand ("TORRENT-STOP-ALL " + std::to_string (m_TorrentTunnel));
 				return;
 			case 18: // Ctrl-R
-				if (!m_TorrentFilter.empty () || !m_Marked.empty ())
+				if (!Current ().Filter ().empty () || Current ().MarkedCount () || !m_TorrentFilter.empty ()
+					|| !m_Marked.empty ())
 					SetStatus ("Clear the filter and selection before a session action", true);
 				else if (RequireTorrentTunnel ())
 					SendTorrentCommand ("TORRENT-REANNOUNCE-ALL " + std::to_string (m_TorrentTunnel));
@@ -13204,12 +13251,12 @@ void App::HandleKey (int key)
 			SetStatus ("No cancellable reseed", true);
 		return;
 	}
-	if (m_Tab == Tab::NetDb && (key == 'i' || key == 'I'))
+	if (m_Tab == Tab::NetDb && !m_ShowTrust && (key == 'i' || key == 'I'))
 	{
 		BeginPrompt (PromptKind::ConfirmLocalReseed, "Import signed i2preseed.su3 from the data directory? [y/N] ");
 		return;
 	}
-	if (m_Tab == Tab::NetDb && (key == 'e' || key == 'E'))
+	if (m_Tab == Tab::NetDb && !m_ShowTrust && (key == 'e' || key == 'E'))
 	{
 		BeginReseedPrompt ();
 		return;
@@ -13406,16 +13453,8 @@ void App::HandleKey (int key)
 	}
 	case 'r':
 	{
-		const auto now = std::chrono::steady_clock::now ();
-		m_NextRefresh = now;
-		m_NextTabRefresh = now;
-		m_NextLogs = now;
-		m_NextNetDbList = now;
-		m_NextBanStatus = now;
-		m_NextBlocklist = now;
-		m_NextSybil = now;
-		m_NextDestinationsAux = now;
-		if (!m_Connected) m_NextConnect = now;
+		RefreshSoon ();
+		if (!m_Connected) m_NextConnect = m_NextRefresh;
 		if (m_Tab == Tab::Torrents) ScheduleTorrentRefresh (true);
 		m_Dirty = true;
 		return;

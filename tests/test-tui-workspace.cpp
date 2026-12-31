@@ -12,6 +12,8 @@
 #include <chrono>
 #include <set>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace
@@ -227,6 +229,185 @@ void PreferencesAndCommands ()
 		auto hidden = ParseArguments (2, bad, service);
 		assert (!hidden && hidden.error () == "unknown option: ?");
 	}
+}
+
+void RegisteredOperations ()
+{
+	const std::pair<Action, int> shortcuts[] = {
+		{ Action::Refresh, 'r' },
+		{ Action::TorrentSort, 's' },
+		{ Action::TorrentSortReverse, 'S' },
+		{ Action::ClearTransfers, 'c' },
+		{ Action::PreviousTransferService, '[' },
+		{ Action::NextTransferService, ']' },
+		{ Action::PreviousTransferPage, ',' },
+		{ Action::NextTransferPage, '.' },
+		{ Action::MarkTransfer, 'm' },
+		{ Action::ToggleTransfer, 'p' },
+		{ Action::StartAllTransfers, 'x' },
+		{ Action::StopAllTransfers, 'z' },
+		{ Action::ReannounceAllTransfers, 18 },
+		{ Action::FetchCancel, 'W' },
+		{ Action::CreateCancel, 'K' },
+		{ Action::CloseTransferDetails, 'q' },
+		{ Action::EditTracker, 't' },
+		{ Action::WebSeeds, 'g' },
+		{ Action::CommentsToggle, 'c' },
+		{ Action::CommentText, 'o' },
+		{ Action::CommentRatings, 'O' },
+		{ Action::HistoryToggle, 'J' },
+		{ Action::HistoryClear, 'Y' },
+		{ Action::MetainfoComment, 'e' },
+		{ Action::MetainfoCreatedBy, 'E' },
+		{ Action::AddMagnet, 'a' },
+		{ Action::AddFile, 'A' },
+		{ Action::Create, 'n' },
+		{ Action::Priority, 'f' },
+		{ Action::Rate, 'j' },
+		{ Action::ShowServiceIdentity, 'p' },
+		{ Action::CheckServiceOffline, 'o' },
+		{ Action::MarkService, 'b' },
+		{ Action::ClearServiceGroup, 'B' },
+		{ Action::PreviousServicePage, '[' },
+		{ Action::NextServicePage, ']' },
+		{ Action::CycleDirectoryFilter, 'f' },
+		{ Action::CycleSignatureFilter, ',' },
+		{ Action::CycleEncryptionFilter, '.' },
+		{ Action::PreviousDirectoryPage, '[' },
+		{ Action::NextDirectoryPage, ']' },
+		{ Action::ToggleAccessList, 'K' },
+		{ Action::ImportAccess, 'I' },
+		{ Action::RevokeAccess, 'X' },
+		{ Action::SetFamily, 'J' },
+		{ Action::SaveFamily, 'Y' },
+		{ Action::ReviewAddresses, 'p' },
+		{ Action::AddressAlternatives, 'j' },
+		{ Action::ClearLogFilter, 'c' },
+		{ Action::ClearEvents, 'x' }
+	};
+	for (const auto & [action, key] : shortcuts)
+	{
+		const auto * command = Lookup (action);
+		assert (command && command->shortcut == key && !command->description.empty ());
+	}
+	for (const auto & command : Registry)
+	{
+		if (command.argument == Argument::Letter || command.argument == Argument::Option) continue;
+		const auto parsed = ParseCommand (command.id);
+		assert (parsed && parsed->action == command.action);
+	}
+	assert (ParseCommand ("set-option number")->action == Action::Set);
+	assert (ParseCommand ("set-bookmark a")->action == Action::Bookmark);
+
+	const std::pair<std::string_view, Action> aliases[] = {
+		{ "torrent sort", Action::TorrentSort },
+		{ "torrent reverse-sort", Action::TorrentSortReverse },
+		{ "torrent clear", Action::ClearTransfers },
+		{ "torrent previous-service", Action::PreviousTransferService },
+		{ "torrent next-service", Action::NextTransferService },
+		{ "torrent previous-page", Action::PreviousTransferPage },
+		{ "torrent next-page", Action::NextTransferPage },
+		{ "torrent mark", Action::MarkTransfer },
+		{ "torrent toggle", Action::ToggleTransfer },
+		{ "torrent start-all", Action::StartAllTransfers },
+		{ "torrent stop-all", Action::StopAllTransfers },
+		{ "torrent reannounce-all", Action::ReannounceAllTransfers },
+		{ "torrent fetch-cancel", Action::FetchCancel },
+		{ "torrent create-cancel", Action::CreateCancel },
+		{ "torrent close", Action::CloseTransferDetails },
+		{ "torrent edit-tracker", Action::EditTracker },
+		{ "torrent web-seeds", Action::WebSeeds },
+		{ "torrent comments-toggle", Action::CommentsToggle },
+		{ "torrent comment-text", Action::CommentText },
+		{ "torrent comment-ratings", Action::CommentRatings },
+		{ "torrent history", Action::HistoryToggle },
+		{ "torrent clear-history", Action::HistoryClear },
+		{ "torrent meta-comment", Action::MetainfoComment },
+		{ "torrent created-by", Action::MetainfoCreatedBy },
+		{ "service-identity", Action::ShowServiceIdentity },
+		{ "service-offline", Action::CheckServiceOffline },
+		{ "service-mark", Action::MarkService },
+		{ "service-unmark", Action::ClearServiceGroup },
+		{ "service-previous-page", Action::PreviousServicePage },
+		{ "service-next-page", Action::NextServicePage },
+		{ "netdb-filter", Action::CycleDirectoryFilter },
+		{ "netdb-signature", Action::CycleSignatureFilter },
+		{ "netdb-encryption", Action::CycleEncryptionFilter },
+		{ "netdb-previous-page", Action::PreviousDirectoryPage },
+		{ "netdb-next-page", Action::NextDirectoryPage },
+		{ "access-list", Action::ToggleAccessList },
+		{ "access-import", Action::ImportAccess },
+		{ "access-revoke", Action::RevokeAccess },
+		{ "family", Action::SetFamily },
+		{ "family-save", Action::SaveFamily },
+		{ "address-review", Action::ReviewAddresses },
+		{ "address-alternatives", Action::AddressAlternatives },
+		{ "log-clear", Action::ClearLogFilter },
+		{ "events-clear", Action::ClearEvents }
+	};
+	for (const auto & [name, action] : aliases)
+	{
+		const auto parsed = ParseCommand (name);
+		assert (parsed && parsed->action == action);
+	}
+	for (const auto * invalid : { "!sh", "sh -c id", "system ls", "| cat", "`id`", "$HOME", "/bin/sh",
+			 "open-help;quit", "eval quit" })
+		assert (!ParseCommand (invalid));
+
+	const auto * reseed = Lookup (Action::Reseed);
+	assert (reseed->Available (View::Status, true, false, false));
+	assert (reseed->Available (View::NetDb, true, false, false));
+	assert (!reseed->Available (View::Peers, true, false, false));
+	assert (AllowedInNetDbPanel (Action::Reseed, false));
+	assert (!AllowedInNetDbPanel (Action::Reseed, true));
+	assert (AllowedInNetDbPanel (Action::InspectTrust, true));
+	assert (!AllowedInNetDbPanel (Action::Ban, true));
+	assert (!AllowedInNetDbPanel (Action::ToggleAccessList, false));
+	assert (AllowedInNetDbPanel (Action::SetFamily, true));
+	assert (AllowedInNetDbPanel (Action::SybilRun, false));
+	const auto * transit = Lookup (Action::Transit);
+	assert (transit->Available (View::Status, true, false, false));
+	assert (transit->Available (View::Connections, true, false, false));
+	assert (!transit->Available (View::Peers, true, false, false));
+	const auto * reload = Lookup (Action::ReloadTunnels);
+	assert (reload->Available (View::Status, true, false, false));
+	assert (reload->Available (View::Services, true, false, false));
+	assert (!reload->Available (View::Peers, true, false, false));
+	assert (Lookup (Action::TorrentSort)->Available (View::Torrents, true, true, false));
+	assert (!Lookup (Action::TorrentSort)->Available (View::Torrents, true, true, true));
+	assert (Lookup (Action::CloseTransferDetails)->Available (View::Torrents, true, true, true));
+	assert (!Lookup (Action::CloseTransferDetails)->Available (View::Torrents, true, true, false));
+	assert (Lookup (Action::ShowServiceIdentity)->Available (View::Services, true, false, false));
+	assert (!Lookup (Action::ShowServiceIdentity)->Available (View::Status, true, false, false));
+	assert (Lookup (Action::SaveFamily)->Available (View::NetDb, true, false, false));
+	assert (Lookup (Action::ClearLogFilter)->Available (View::Logs, false, false, false));
+	assert (!Lookup (Action::ClearLogFilter)->Available (View::Status, true, false, false));
+	assert (KeyName (Lookup (Action::ReannounceAllTransfers)->shortcut) == "C-r");
+
+	Keymap map;
+	KeyContext context;
+	Keymap::Clock::time_point now { };
+	constexpr auto timeout = std::chrono::milliseconds (500);
+	assert (map.Bind ({ { Profile::Default, { }, { }, { } }, ParseSequence ("F7"), Action::TorrentSort }));
+	assert (map.Hint (context, Action::TorrentSort) == "F7");
+	assert (map.Feed (context, terminal::KEY_F7, now, timeout).action == Action::TorrentSort);
+	assert (map.Feed (context, '\\', now, timeout).action == Action::Pending);
+	const auto legacy = map.Feed (context, 's', now, timeout);
+	assert (legacy.action == Action::Legacy && legacy.key == 's');
+	assert (Lookup (Action::TorrentSort)->shortcut == legacy.key);
+	assert (!map.Bind ({ { Profile::Default, { }, { }, { } }, ParseSequence ("F7"), Action::Refresh }));
+	assert (!map.Bind ({ { Profile::Default, { }, { }, { } }, ParseSequence ("F7 F8"), Action::Refresh }));
+	assert (!map.Bind ({ { Profile::Default, { }, { }, { } }, ParseSequence ("C-g"), Action::TorrentSort }));
+	assert (!map.Bind ({ { Profile::Default, { }, { }, { } }, ParseSequence ("M-x"), Action::TorrentSort }));
+	assert (map.Bind ({ { Profile::Vi, View::Logs, { }, { } }, ParseSequence ("F8"), Action::ClearLogFilter }));
+	KeyContext logs { Profile::Vi, View::Logs };
+	assert (map.Hint (logs, Action::ClearLogFilter) == "F8");
+	Keymap emacsMap;
+	KeyContext emacs { Profile::Emacs };
+	assert (emacsMap.Bind ({ { Profile::Emacs, { }, { }, { } }, ParseSequence ("C-x p"), Action::ShowServiceIdentity }));
+	assert (emacsMap.Hint (emacs, Action::ShowServiceIdentity) == "C-x p");
+	assert (emacsMap.Feed (emacs, 24, now, timeout).action == Action::Pending);
+	assert (emacsMap.Feed (emacs, 'p', now, timeout).action == Action::ShowServiceIdentity);
 }
 
 void Lists ()
@@ -455,6 +636,7 @@ int main ()
 {
 	Events ();
 	PreferencesAndCommands ();
+	RegisteredOperations ();
 	Lists ();
 	ReloadReports ();
 	Confirmations ();

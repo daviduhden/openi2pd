@@ -36,7 +36,11 @@ public:
 	LineEditor () = default;
 	LineEditor (const LineEditor &) = delete;
 	LineEditor & operator= (const LineEditor &) = delete;
-	~LineEditor () { WipeSensitive (); }
+	~LineEditor ()
+	{
+		WipeField ();
+		ClearHistory ();
+	}
 
 	/// Open a new field. An invalid prefill rejects the entire field.
 	/// A smaller caller limit cannot be raised by an editing command.
@@ -48,7 +52,8 @@ public:
 		// Copy before retiring the old field in case initial aliases it.
 		Scratch value (sensitive ? limit : 0);
 		if (valid && !initial.empty ()) value.text.assign (initial);
-		WipeSensitive ();
+		WipeField ();
+		ClearHistory ();
 		m_Profile = profile;
 		m_Sensitive = sensitive;
 		m_Limit = limit;
@@ -58,9 +63,6 @@ public:
 		m_Mark.reset ();
 		m_Yank.reset ();
 		m_Typing = false;
-		m_Undo.clear ();
-		m_Redo.clear ();
-		m_Ring.clear ();
 		ClearPrefix ();
 		m_Scalar.fill (0);
 		Index ();
@@ -246,12 +248,26 @@ private:
 		std::size_t limit;
 	};
 
-	void WipeSensitive () noexcept
+	void WipeField () noexcept
 	{
-		if (!m_Sensitive) return;
-		Wipe (m_Text, m_Limit);
+		Wipe (m_Text, m_Text.capacity ());
 		volatile char * partial = m_Scalar.data ();
 		for (std::size_t i = 0; i < m_Scalar.size (); ++i) partial[i] = 0;
+	}
+
+	void WipeStack (std::deque<Snapshot> & stack) noexcept
+	{
+		for (auto & snapshot : stack) Wipe (snapshot.text, snapshot.text.capacity ());
+		stack.clear ();
+	}
+
+	void ClearHistory () noexcept
+	{
+		WipeStack (m_Undo);
+		WipeStack (m_Redo);
+		for (auto & item : m_Ring) Wipe (item, item.capacity ());
+		m_Ring.clear ();
+		m_Yank.reset ();
 	}
 
 	Result Byte (int key)
@@ -344,7 +360,11 @@ private:
 
 	void Save (std::deque<Snapshot> & stack)
 	{
-		if (stack.size () == MaxUndo) stack.pop_front ();
+		if (stack.size () == MaxUndo)
+		{
+			Wipe (stack.front ().text, stack.front ().text.capacity ());
+			stack.pop_front ();
+		}
 		stack.push_back ({ m_Text, m_Point });
 	}
 
@@ -355,9 +375,11 @@ private:
 		while (count-- && !from.empty ())
 		{
 			Save (redo ? m_Undo : m_Redo);
-			m_Text = std::move (from.back ().text);
-			m_Point = from.back ().point;
+			auto snapshot = std::move (from.back ());
 			from.pop_back ();
+			Wipe (m_Text, m_Text.capacity ());
+			m_Text = std::move (snapshot.text);
+			m_Point = snapshot.point;
 		}
 		m_Mark.reset ();
 		Index ();
@@ -376,7 +398,7 @@ private:
 		if (value.size () > room / count || (!offset && LeadingMark (value))) return Reject ();
 		const auto inserted = count * value.size ();
 		if (!m_Sensitive && m_Profile != Profile::Default && (!typing || !m_Typing)) Save (m_Undo);
-		m_Redo.clear ();
+		WipeStack (m_Redo);
 		m_Typing = typing;
 		m_Mark.reset ();
 		m_Yank.reset ();
@@ -399,7 +421,11 @@ private:
 	void Copy (std::size_t first, std::size_t last)
 	{
 		if (m_Sensitive || first == last) return;
-		if (m_Ring.size () == MaxRing) m_Ring.pop_back ();
+		if (m_Ring.size () == MaxRing)
+		{
+			Wipe (m_Ring.back (), m_Ring.back ().capacity ());
+			m_Ring.pop_back ();
+		}
 		m_Ring.emplace_front (Slice (first, last));
 	}
 

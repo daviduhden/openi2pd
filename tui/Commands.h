@@ -59,10 +59,23 @@ enum class Action
 	Events, LogFilter, LogLevel, Diagnostics, Reopen, ServerFilter, CreateAdvanced, AddTracker, DropTracker,
 	Fetch, Inbox, Idle, StartMarked, StopMarked, ClearMarked, Comment, Moderate, RestoreComment, Ordered, ExportMagnet,
 	ReloadHttpAccounts, ReloadSamAccounts, ReloadBlocklist, SybilRun, SybilRunAll, CancelReseed,
-	HttpAgent, HttpAgentMain, HttpGzip, HttpGzipMain, ServiceCertificate
+	HttpAgent, HttpAgentMain, HttpGzip, HttpGzipMain, ServiceCertificate,
+	TorrentSort, TorrentSortReverse, ClearTransfers, PreviousTransferService, NextTransferService,
+	PreviousTransferPage, NextTransferPage, MarkTransfer, ToggleTransfer, StartAllTransfers,
+	StopAllTransfers, ReannounceAllTransfers, CloseTransferDetails, FetchCancel, CreateCancel,
+	EditTracker, WebSeeds, CommentsToggle, CommentText, CommentRatings, HistoryToggle, HistoryClear,
+	MetainfoComment, MetainfoCreatedBy, ShowServiceIdentity, CheckServiceOffline, MarkService,
+	ClearServiceGroup, PreviousServicePage, NextServicePage, CycleDirectoryFilter,
+	CycleSignatureFilter, CycleEncryptionFilter, PreviousDirectoryPage, NextDirectoryPage,
+	ToggleAccessList, ImportAccess, RevokeAccess, SetFamily, SaveFamily, ReviewAddresses,
+	AddressAlternatives, ClearLogFilter, ClearEvents
 };
 
-enum class Scope { Local, Connected, List, Torrent, Transfer, Service, Log, Router, Directory, Address, Detail };
+enum class Scope
+{
+	Local, Connected, List, Torrent, Transfer, Service, Log, Router, Directory, Address, Detail,
+	RouterOrDirectory, RouterOrServices, RouterOrConnections
+};
 enum class Argument { Absent, OptionalProfile, OptionalTheme, Locale, Option, Topic, Letter, Command, Text };
 
 struct Command
@@ -92,10 +105,31 @@ struct Command
 		case Scope::Directory: return view == View::NetDb && connected;
 		case Scope::Address: return view == View::Destinations && connected;
 		case Scope::Detail: return view == View::Torrents && detail && transfer && connected;
+		case Scope::RouterOrDirectory:
+			return (view == View::Status || view == View::NetDb) && connected;
+		case Scope::RouterOrServices:
+			return (view == View::Status || view == View::Services) && connected;
+		case Scope::RouterOrConnections:
+			return (view == View::Status || view == View::Connections) && connected;
 		}
 		return false;
 	}
 };
+
+// Trust and lease-access panels own their keys. Directory operations,
+// including a shared reseed shortcut, must not fall through while either
+// panel is open, and panel-only actions are unavailable in the directory.
+inline constexpr bool AllowedInNetDbPanel (Action action, bool trust)
+{
+	if (trust)
+		return action == Action::InspectTrust || action == Action::ToggleAccessList
+			|| action == Action::ImportAccess || action == Action::RevokeAccess
+			|| action == Action::SetFamily || action == Action::SaveFamily;
+	return action == Action::Reseed || action == Action::InspectTrust
+		|| (action != Action::ToggleAccessList && action != Action::ImportAccess
+			&& action != Action::RevokeAccess && action != Action::SetFamily
+			&& action != Action::SaveFamily);
+}
 
 // Resolve the long M-x name and the shorter colon spelling to one action.
 // The receiving view still checks selection identity, tickets and revisions.
@@ -118,7 +152,7 @@ inline constexpr auto Registry = std::to_array<Command> ({
 	{ Action::DescribeCommand, "describe-command", "describe", "Command reference", Scope::Local, Argument::Command },
 	{ Action::Wizard, "open-quick-start", "welcome", "Getting started" },
 	{ Action::About, "show-about", "about", "About openi2pd" },
-	{ Action::Refresh, "refresh-current-view", "refresh", "Refresh view" },
+	{ Action::Refresh, "refresh-current-view", "refresh", "Refresh view", Scope::Local, Argument::Absent, 'r' },
 	{ Action::Palette, "switch-view", "palette", "Command palette" },
 	{ Action::CommandLine, "execute-command", "", "Enter a command" },
 	{ Action::Back, "previous-location", "back", "Previous location" },
@@ -155,9 +189,9 @@ inline constexpr auto Registry = std::to_array<Command> ({
 	{ Action::Quit, "quit-interface", "quit", "Exit the console" },
 	{ Action::CreateTunnel, "manage-tunnel", "tunnel", "Create or edit a tunnel", Scope::Service },
 	{ Action::EditNetwork, "edit-network", "network", "Network settings", Scope::Connected },
-	{ Action::AddMagnet, "torrent-add", "torrent add", "Add magnet link", Scope::List },
-	{ Action::AddFile, "torrent-open", "torrent open", "Open torrent file", Scope::List },
-	{ Action::Create, "torrent-create", "torrent create", "Create torrent", Scope::List },
+	{ Action::AddMagnet, "torrent-add", "torrent add", "Add magnet link", Scope::List, Argument::Absent, 'a' },
+	{ Action::AddFile, "torrent-open", "torrent open", "Open torrent file", Scope::List, Argument::Absent, 'A' },
+	{ Action::Create, "torrent-create", "torrent create", "Create torrent", Scope::List, Argument::Absent, 'n' },
 	{ Action::Start, "torrent-start", "torrent start", "Start or resume transfer", Scope::Transfer },
 	{ Action::Pause, "torrent-pause", "torrent pause", "Pause transfer", Scope::Transfer },
 	{ Action::Verify, "torrent-verify", "torrent verify", "Check pieces", Scope::Transfer },
@@ -169,8 +203,9 @@ inline constexpr auto Registry = std::to_array<Command> ({
 	{ Action::Properties, "torrent-properties", "torrent properties", "Torrent details", Scope::Transfer },
 	{ Action::Limits, "torrent-limits", "torrent limits", "Transfer limits", Scope::Torrent },
 	{ Action::Catalog, "torrent-catalog", "torrent catalog", "Tracker catalog", Scope::Torrent },
-	{ Action::Priority, "torrent-priority", "torrent priority", "File priority", Scope::Transfer },
-	{ Action::Rate, "torrent-rate", "torrent rate", "Rate a comment", Scope::Transfer },
+	{ Action::Priority, "torrent-priority", "torrent priority", "File priority", Scope::Detail,
+		Argument::Absent, 'f' },
+	{ Action::Rate, "torrent-rate", "torrent rate", "Rate a comment", Scope::Detail, Argument::Absent, 'j' },
 	{ Action::Remove, "torrent-remove", "torrent remove", "Remove transfer and keep files", Scope::Transfer },
 	{ Action::RemoveFiles, "torrent-delete-files", "torrent delete-files", "Remove transfer and data", Scope::Transfer },
 	{ Action::EditDashboard, "arrange-dashboard", "arrange", "Choose dashboard sections", Scope::Router, Argument::Absent, 'D' },
@@ -178,10 +213,12 @@ inline constexpr auto Registry = std::to_array<Command> ({
 	{ Action::EditShare, "set-share", "share", "Share percentage", Scope::Router, Argument::Absent, '%' },
 	{ Action::TestV4, "test-ipv4", "test4", "Check IPv4 connectivity", Scope::Router, Argument::Absent, 'p' },
 	{ Action::TestV6, "test-ipv6", "test6", "Check IPv6 connectivity", Scope::Router, Argument::Absent, 'P' },
-	{ Action::Reseed, "request-reseed", "reseed", "Reseed", Scope::Router, Argument::Absent, 'e' },
+	{ Action::Reseed, "request-reseed", "reseed", "Reseed", Scope::RouterOrDirectory, Argument::Absent, 'e' },
 	{ Action::Online, "change-online-state", "online", "Change connectivity", Scope::Router, Argument::Absent, 'o' },
-	{ Action::Transit, "change-transit", "transit", "Transit tunnels", Scope::Router, Argument::Absent, 't' },
-	{ Action::ReloadTunnels, "reload-tunnels", "reload-tunnels", "Reload tunnels", Scope::Router, Argument::Absent, 'H' },
+	{ Action::Transit, "change-transit", "transit", "Transit tunnels", Scope::RouterOrConnections,
+		Argument::Absent, 't' },
+	{ Action::ReloadTunnels, "reload-tunnels", "reload-tunnels", "Reload tunnels", Scope::RouterOrServices,
+		Argument::Absent, 'H' },
 	{ Action::Restart, "restart-router", "restart", "Review router restart", Scope::Router, Argument::Absent, 'x' },
 	{ Action::Drain, "restart-router-now", "restart-now", "Review immediate restart", Scope::Router, Argument::Absent, 'X' },
 	{ Action::Stop, "stop-router", "shutdown", "Review graceful shutdown", Scope::Router, Argument::Absent, 's' },
@@ -236,8 +273,47 @@ inline constexpr auto Registry = std::to_array<Command> ({
 		Scope::Service, Argument::Absent, 'G' },
 	{ Action::ServiceCertificate, "service-certificate", "certificate", "Certificates", Scope::Service,
 		Argument::Absent, 'c' },
+	{ Action::ShowServiceIdentity, "show-service-identity", "service-identity",
+		"Service address and identity art", Scope::Service, Argument::Absent, 'p' },
+	{ Action::CheckServiceOffline, "check-service-offline", "service-offline", "Check offline signature",
+		Scope::Service, Argument::Absent, 'o' },
+	{ Action::MarkService, "mark-service", "service-mark", "Mark service for batch", Scope::Service,
+		Argument::Absent, 'b' },
+	{ Action::ClearServiceGroup, "clear-service-marks", "service-unmark", "Clear service batch selection",
+		Scope::Service, Argument::Absent, 'B' },
+	{ Action::PreviousServicePage, "previous-service-page", "service-previous-page", "Previous service page",
+		Scope::Service, Argument::Absent, '[' },
+	{ Action::NextServicePage, "next-service-page", "service-next-page", "Next service page", Scope::Service,
+		Argument::Absent, ']' },
+	{ Action::CycleDirectoryFilter, "cycle-directory-filter", "netdb-filter", "Cycle directory filter",
+		Scope::Directory, Argument::Absent, 'f' },
+	{ Action::CycleSignatureFilter, "cycle-signature-filter", "netdb-signature", "Filter router signatures",
+		Scope::Directory, Argument::Absent, ',' },
+	{ Action::CycleEncryptionFilter, "cycle-encryption-filter", "netdb-encryption", "Filter router encryption",
+		Scope::Directory, Argument::Absent, '.' },
+	{ Action::PreviousDirectoryPage, "previous-directory-page", "netdb-previous-page",
+		"Previous directory page", Scope::Directory, Argument::Absent, '[' },
+	{ Action::NextDirectoryPage, "next-directory-page", "netdb-next-page", "Next directory page",
+		Scope::Directory, Argument::Absent, ']' },
+	{ Action::ToggleAccessList, "toggle-lease-access", "access-list", "Lease access list", Scope::Directory,
+		Argument::Absent, 'K' },
+	{ Action::ImportAccess, "import-lease-access", "access-import", "Import private lease access",
+		Scope::Directory, Argument::Absent, 'I' },
+	{ Action::RevokeAccess, "revoke-lease-access", "access-revoke", "Revoke selected lease access",
+		Scope::Directory, Argument::Absent, 'X' },
+	{ Action::SetFamily, "set-family", "family", "Set family membership for this run", Scope::Directory,
+		Argument::Absent, 'J' },
+	{ Action::SaveFamily, "save-family", "family-save", "Save family membership choice", Scope::Directory,
+		Argument::Absent, 'Y' },
+	{ Action::ReviewAddresses, "review-address-changes", "address-review", "Review pending address changes",
+		Scope::Address, Argument::Absent, 'p' },
+	{ Action::AddressAlternatives, "show-address-alternatives", "address-alternatives",
+		"Check name alternatives", Scope::Address, Argument::Absent, 'j' },
 	{ Action::Events, "open-event-log", "events", "Router events", Scope::Log, Argument::Absent, 'e' },
+	{ Action::ClearEvents, "hide-events", "events-clear", "Hide events through current cursor", Scope::Log,
+		Argument::Absent, 'x' },
 	{ Action::LogFilter, "filter-messages", "log-filter", "Filter log messages", Scope::Log, Argument::Absent, '/' },
+	{ Action::ClearLogFilter, "clear-log-filter", "log-clear", "Clear log filter", Scope::Log, Argument::Absent, 'c' },
 	{ Action::LogLevel, "cycle-log-level", "level", "Change local severity", Scope::Log, Argument::Absent, 'l' },
 	{ Action::Diagnostics, "timed-diagnostics", "diagnostics", "Timed diagnostics", Scope::Log, Argument::Absent, 'D' },
 	{ Action::Reopen, "reopen-log", "reopen", "Reopen log", Scope::Log, Argument::Absent, 'O' },
@@ -251,6 +327,54 @@ inline constexpr auto Registry = std::to_array<Command> ({
 	{ Action::StartMarked, "torrent-start-selected", "torrent start-selected", "Start selected transfers", Scope::List, Argument::Absent, '+' },
 	{ Action::StopMarked, "torrent-stop-selected", "torrent stop-selected", "Stop selected transfers", Scope::List, Argument::Absent, '-' },
 	{ Action::ClearMarked, "torrent-clear-selection", "torrent unmark", "Clear transfer selection", Scope::List, Argument::Absent, 'M' },
+	{ Action::TorrentSort, "sort-transfers", "torrent sort", "Change transfer sort column", Scope::List,
+		Argument::Absent, 's' },
+	{ Action::TorrentSortReverse, "reverse-transfer-sort", "torrent reverse-sort", "Reverse transfer sort order",
+		Scope::List, Argument::Absent, 'S' },
+	{ Action::ClearTransfers, "clear-transfers", "torrent clear", "Clear transfer filter and marks", Scope::List,
+		Argument::Absent, 'c' },
+	{ Action::PreviousTransferService, "previous-transfer-service", "torrent previous-service",
+		"Previous torrent service", Scope::List, Argument::Absent, '[' },
+	{ Action::NextTransferService, "next-transfer-service", "torrent next-service", "Next torrent service",
+		Scope::List, Argument::Absent, ']' },
+	{ Action::PreviousTransferPage, "previous-transfer-page", "torrent previous-page", "Previous transfer page",
+		Scope::List, Argument::Absent, ',' },
+	{ Action::NextTransferPage, "next-transfer-page", "torrent next-page", "Next transfer page", Scope::List,
+		Argument::Absent, '.' },
+	{ Action::MarkTransfer, "mark-transfer", "torrent mark", "Mark or unmark selected transfer", Scope::List,
+		Argument::Absent, 'm' },
+	{ Action::ToggleTransfer, "toggle-transfer", "torrent toggle", "Pause or resume selected transfer",
+		Scope::List, Argument::Absent, 'p' },
+	{ Action::StartAllTransfers, "start-all-transfers", "torrent start-all", "Start all transfers in service",
+		Scope::List, Argument::Absent, 'x' },
+	{ Action::StopAllTransfers, "stop-all-transfers", "torrent stop-all", "Stop all transfers in service",
+		Scope::List, Argument::Absent, 'z' },
+	{ Action::ReannounceAllTransfers, "reannounce-all-transfers", "torrent reannounce-all",
+		"Reannounce all transfers in service", Scope::List, Argument::Absent, 18 },
+	{ Action::FetchCancel, "cancel-torrent-fetch", "torrent fetch-cancel", "Cancel metainfo fetch", Scope::Torrent,
+		Argument::Absent, 'W' },
+	{ Action::CreateCancel, "cancel-torrent-create", "torrent create-cancel", "Cancel torrent creation",
+		Scope::Torrent, Argument::Absent, 'K' },
+	{ Action::CloseTransferDetails, "close-transfer-details", "torrent close", "Return to transfer list",
+		Scope::Detail, Argument::Absent, 'q' },
+	{ Action::EditTracker, "edit-transfer-tracker", "torrent edit-tracker", "Edit tracker slot", Scope::Detail,
+		Argument::Absent, 't' },
+	{ Action::WebSeeds, "review-web-seeds", "torrent web-seeds", "Review I2P web seeds", Scope::Detail,
+		Argument::Absent, 'g' },
+	{ Action::CommentsToggle, "toggle-torrent-comments", "torrent comments-toggle", "Enable or disable comments",
+		Scope::Detail, Argument::Absent, 'c' },
+	{ Action::CommentText, "toggle-comment-text", "torrent comment-text", "Toggle comment text display",
+		Scope::Detail, Argument::Absent, 'o' },
+	{ Action::CommentRatings, "toggle-comment-ratings", "torrent comment-ratings",
+		"Toggle comment rating display", Scope::Detail, Argument::Absent, 'O' },
+	{ Action::HistoryToggle, "toggle-transfer-history", "torrent history", "Toggle local transfer history",
+		Scope::Detail, Argument::Absent, 'J' },
+	{ Action::HistoryClear, "clear-transfer-history", "torrent clear-history", "Clear local transfer history",
+		Scope::Detail, Argument::Absent, 'Y' },
+	{ Action::MetainfoComment, "edit-metainfo-comment", "torrent meta-comment", "Edit metainfo comment",
+		Scope::Detail, Argument::Absent, 'e' },
+	{ Action::MetainfoCreatedBy, "edit-metainfo-created-by", "torrent created-by", "Edit metainfo created-by",
+		Scope::Detail, Argument::Absent, 'E' },
 	{ Action::Comment, "torrent-comment", "torrent comment", "Post comment", Scope::Detail, Argument::Absent, 'C' },
 	{ Action::Moderate, "torrent-hide-comment", "torrent hide", "Hide comment", Scope::Detail, Argument::Absent, 'H' },
 	{ Action::RestoreComment, "torrent-show-comment", "torrent unhide", "Restore comment", Scope::Detail, Argument::Absent, 'U' },
