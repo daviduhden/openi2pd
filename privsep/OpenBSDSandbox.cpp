@@ -6,8 +6,11 @@
  *
  * Builds least-privilege pledge and unveil policies per worker role,
  * merges duplicate path rules by unioning their permissions, then
- * applies unveil (locking the list) before pledge. Also builds the
- * router core's startup and runtime pledge windows, parses and validates
+ * applies unveil (locking the list) before pledge. The inherited connected
+ * channel needs only "stdio" for sendmsg(2)/recvmsg(2) without an address or
+ * descriptor passing; only roles that create sockets retain "unix", and
+ * descriptor handoff is strictly opt-in with no "sendfd" grant. Also builds
+ * the router core's startup and runtime pledge windows, parses and validates
  * an operator pledge subset against the required runtime floor, and
  * reports whether a policy grants network, persistent-write or
  * process-creation capability. A rule path that is
@@ -151,6 +154,10 @@ namespace
 
 	// Policy values can be assembled or edited after construction. Check
 	// the role ceiling again before any irreversible kernel operation.
+	// OpenBSD stdio permits sendmsg(2)/recvmsg(2) on an already connected
+	// channel without an address; unix is only needed to create/address
+	// AF_UNIX sockets. Descriptor passing is allowed only where the role
+	// ceiling names recvfd, and no role ceiling permits sendfd.
 	i2p::expected<void, std::string> ValidateWorkerPolicy (const OpenBSDPolicy & policy)
 	{
 		if (!policy.usePledge || !HasPromise (policy.pledge, "stdio"))
@@ -158,7 +165,10 @@ namespace
 		std::string_view allowed;
 		switch (policy.role)
 		{
-		case OpenBSDWorkerRole::Supervisor: allowed = "stdio proc"; break;
+		case OpenBSDWorkerRole::Supervisor:
+			if (policy.useUnveil) return PolicyError ("supervisor must not install unveil rules");
+			allowed = "stdio proc";
+			break;
 		case OpenBSDWorkerRole::Log: allowed = "stdio"; break;
 		case OpenBSDWorkerRole::Storage:
 			if (!policy.useUnveil || policy.unveil.empty ())
@@ -167,7 +177,7 @@ namespace
 			break;
 		case OpenBSDWorkerRole::Network: allowed = "stdio unix inet dns recvfd route mcast"; break;
 		case OpenBSDWorkerRole::Crypto:
-		case OpenBSDWorkerRole::Admin: allowed = "stdio unix"; break;
+		case OpenBSDWorkerRole::Admin: allowed = "stdio"; break;
 		case OpenBSDWorkerRole::StorageBroker: return PolicyError ("storage broker role is disabled");
 		default: return PolicyError ("unknown worker role");
 		}
@@ -251,8 +261,9 @@ i2p::expected<OpenBSDPolicy, std::string> BuildOpenBSDPolicy (
 		// one reserve are configured before this policy is installed. It
 		// never executes a new image, opens a path, connects a socket or
 		// receives a descriptor. "proc" is needed only to waitpid/kill the
-		// children it already owns; "stdio" covers the anonymous
-		// socketpair channels. No unveil rule is required.
+		// children it already owns; "stdio" covers sendmsg(2)/recvmsg(2)
+		// frames on the inherited anonymous socketpair channels without
+		// granting AF_UNIX socket creation. No unveil rule is required.
 		policy.useUnveil = false; // no path access at all
 		AppendPromise (policy.pledge, "stdio");
 		AppendPromise (policy.pledge, "proc");
@@ -266,6 +277,11 @@ i2p::expected<OpenBSDPolicy, std::string> BuildOpenBSDPolicy (
 		return PolicyError ("storage broker role is disabled: it requires the forbidden exec promise");
 
 	case OpenBSDWorkerRole::Log:
+		// The inherited channel remains the only socket and its
+		// sendmsg(2)/recvmsg(2) frames are covered by stdio without creating
+		// or addressing an AF_UNIX socket. An optional log descriptor is
+		// configured before this policy is installed and post-pledge traffic
+		// carries none, so recvfd/sendfd are absent.
 		AppendPromise (policy.pledge, "stdio");
 		if (config.logToSyslog)
 		{
@@ -293,7 +309,9 @@ i2p::expected<OpenBSDPolicy, std::string> BuildOpenBSDPolicy (
 
 	case OpenBSDWorkerRole::Storage:
 		// Every supported storage backend inherits a root and a connected
-		// channel. No runtime descriptor reception or new connection.
+		// channel. Its stdio sendmsg(2)/recvmsg(2) frames need no new socket;
+		// no descriptor is received or sent after pledge, so unix and
+		// recvfd/sendfd are not granted.
 		if (!config.preopenedStorageIpc) return PolicyError ("storage requires an inherited channel");
 		AppendPromise (policy.pledge, "stdio");
 		AppendPromise (policy.pledge, "rpath");
@@ -319,7 +337,10 @@ i2p::expected<OpenBSDPolicy, std::string> BuildOpenBSDPolicy (
 
 	case OpenBSDWorkerRole::Network:
 		// External networking is intentionally paired with no pathname write
-		// capability. mcast is opt-in and used only for UPnP discovery.
+		// capability. The inherited channel's stdio sendmsg/recvmsg frames
+		// need no unix; Network keeps unix for new AF_UNIX/AF_INET socket
+		// creation, and recvfd is opt-in for explicit socket handoff. sendfd
+		// is never granted. mcast is opt-in and used only for UPnP discovery.
 		AppendPromise (policy.pledge, "stdio");
 		AppendPromise (policy.pledge, "unix");
 		AppendPromise (policy.pledge, "inet");
@@ -331,17 +352,19 @@ i2p::expected<OpenBSDPolicy, std::string> BuildOpenBSDPolicy (
 
 	case OpenBSDWorkerRole::Crypto:
 		// Long-term keys must be loaded before this policy is installed, or
-		// supplied through a pre-opened descriptor. There is no network and
-		// no pathname write capability. Operations use bounded key handles.
+		// supplied through a pre-opened descriptor. The inherited channel's
+		// sendmsg(2)/recvmsg(2) frames are covered by stdio; no network,
+		// new socket, pathname or descriptor-passing capability is granted.
+		// Operations use bounded key handles.
 		AppendPromise (policy.pledge, "stdio");
-		AppendPromise (policy.pledge, "unix");
 		break;
 
 	case OpenBSDWorkerRole::Admin:
-		// Administrative reads/allowlisted control only. No external network
-		// and no persistent writes in this process.
+		// Administrative reads/allowlisted control only over the inherited
+		// channel, whose sendmsg(2)/recvmsg(2) frames are covered by stdio.
+		// No external network, new AF_UNIX socket, pathname write or
+		// descriptor passing in this process.
 		AppendPromise (policy.pledge, "stdio");
-		AppendPromise (policy.pledge, "unix");
 		break;
 	}
 
@@ -422,6 +445,12 @@ i2p::expected<int, std::string> OpenPreopenedDirectory (std::string_view path)
 i2p::expected<void, std::string> VerifyOpenBSDStorageRootPath (int directoryFd, std::string_view path)
 {
 	if (directoryFd < 0) return i2p::unexpected ("invalid storage root descriptor");
+	const int flags = ::fcntl (directoryFd, F_GETFL);
+	if (flags < 0 || (flags & O_ACCMODE) != O_RDONLY)
+		return i2p::unexpected ("unusable storage root descriptor");
+#ifdef O_PATH
+	if (flags & O_PATH) return i2p::unexpected ("unusable storage root descriptor");
+#endif
 	struct stat inherited { };
 	if (::fstat (directoryFd, &inherited) != 0 || !S_ISDIR (inherited.st_mode) || inherited.st_uid != ::geteuid ()
 		|| (inherited.st_mode & 0022))
@@ -449,6 +478,11 @@ i2p::expected<void, std::string> ValidatePreopenedDescriptor (int fd, bool direc
 	const int flags = fcntl (fd, F_GETFD);
 	if (flags < 0) return i2p::unexpected ("fcntl(F_GETFD): " + std::string (strerror (errno)));
 	if ((flags & FD_CLOEXEC) == 0) return i2p::unexpected ("pre-opened descriptor is not close-on-exec");
+	const int statusFlags = fcntl (fd, F_GETFL);
+	if (statusFlags < 0) return i2p::unexpected ("fcntl(F_GETFL): " + std::string (strerror (errno)));
+#ifdef O_PATH
+	if (statusFlags & O_PATH) return i2p::unexpected ("pre-opened descriptor is path-only");
+#endif
 	struct stat info { };
 	if (fstat (fd, &info) != 0)
 		return i2p::unexpected ("fstat pre-opened descriptor: " + std::string (strerror (errno)));

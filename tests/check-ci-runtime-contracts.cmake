@@ -492,7 +492,9 @@ require_runtime_order("privsep/OpenBSDImsg.cpp"
   "ImsgChannel::AdoptValidated (int fd" "ImsgChannel::Send (const Message & message"
   "::getpeereid (fd" "MSG_PEEK | MSG_DONTWAIT"
   "if (pending >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK))"
-  "return Adopt (fd)")
+  "auto channel = Adopt (fd)"
+  "channel->SetEnforcementPolicy (EnforcementPolicy::Endpoint)"
+  "return channel")
 require_runtime_source("tests/test-privsep-openbsd-imsg.cpp" "TestIdleHandoff ();")
 require_runtime_source("tests/test-privsep-openbsd-imsg.cpp" "TestBlockedSend (50);")
 require_runtime_source("tests/test-privsep-openbsd-imsg.cpp" "TestDisconnectedSend ();")

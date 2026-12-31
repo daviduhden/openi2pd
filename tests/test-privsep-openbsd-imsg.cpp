@@ -6,17 +6,24 @@
  *
  * Checks the OpenBSD imsg transport against the versioned frame
  * allowlist and payload decoding, including rejection of unknown types.
+ * A pledged child pins the adapter's own promise contract: its
+ * addressless sendmsg(2)/recvmsg(2) I/O, unconditional fd passing and
+ * AdoptValidated() AF_UNIX socket-option inspection require
+ * "stdio unix recvfd sendfd", which no production worker role grants.
  *
  */
 
 #include <cassert>
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <poll.h>
 #include <string>
+#include <string_view>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -25,6 +32,7 @@
 #include <unistd.h>
 
 #include "libi2pd/util.h"
+#include "Modern.h"
 #include "privsep/OpenBSDImsg.h"
 
 using namespace i2p::privsep;
@@ -37,6 +45,162 @@ int main ()
 #else
 namespace
 {
+std::string OversizedPing (uint32_t requestId)
+{
+	PayloadWriter writer;
+	writer.WriteU32 (PROTOCOL_MAGIC);
+	writer.WriteU16 (PROTOCOL_VERSION);
+	writer.WriteU16 (static_cast<uint16_t> (MessageType::Ping));
+	writer.WriteU32 (requestId);
+	writer.WriteU32 (1);
+	writer.WriteU8 ('x');
+	return writer.Data ();
+}
+
+int ReadRawImsg (struct imsgbuf * buffer, int fd, uint32_t & requestId, std::string & payload)
+{
+	const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (1);
+	while (std::chrono::steady_clock::now () < deadline)
+	{
+		struct imsg message { };
+#if defined(I2PD_HAVE_IMSGBUF_GET)
+		const int got = imsgbuf_get (buffer, &message);
+#else
+		const int got = imsg_get (buffer, &message);
+#endif
+		if (got < 0) return -1;
+		if (got > 0)
+		{
+			auto freeMessage = i2p::modern::ScopeExit ([&] { imsg_free (&message); });
+			requestId = imsg_get_id (&message);
+			const size_t length = imsg_get_len (&message);
+			payload.assign (length, '\0');
+			if (length && imsg_get_data (&message, payload.data (), length) != 0) return -1;
+			return 1;
+		}
+		pollfd pfd { fd, POLLIN, 0 };
+		const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds> (
+			deadline - std::chrono::steady_clock::now ());
+		if (remaining.count () <= 0) return 0;
+		const int polled = ::poll (&pfd, 1, static_cast<int> (remaining.count ()));
+		if (polled < 0 && errno == EINTR) continue;
+		if (polled <= 0) return polled;
+		const int read = imsgbuf_read (buffer);
+		if (read == 0) return -2;
+		if (read < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) return -1;
+	}
+	return 0;
+}
+
+void TestEndpointRefusalBudget ()
+{
+	int pair[2] { };
+	assert (socketpair (AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+	assert (::fcntl (pair[1], F_SETFL, ::fcntl (pair[1], F_GETFL) | O_NONBLOCK) == 0);
+	auto receiver = ImsgChannel::AdoptValidated (pair[0], geteuid ());
+	assert (receiver);
+	assert (receiver->GetEnforcementPolicy () == EnforcementPolicy::Endpoint);
+	assert (receiver->ProtocolViolations () == 0);
+	struct imsgbuf sender { };
+	assert (imsgbuf_init (&sender, pair[1]) == 0);
+	for (unsigned attempt = 0; attempt < ImsgChannel::MAX_PROTOCOL_VIOLATIONS; ++attempt)
+	{
+		const uint32_t id = 500 + attempt;
+		const auto raw = OversizedPing (id);
+		assert (imsg_compose (&sender, 0, id, getpid (), -1, raw.data (), raw.size ()) != -1);
+		assert (imsgbuf_write (&sender) == 0 && imsgbuf_queuelen (&sender) == 0);
+		auto idle = receiver->ReceiveUntil (std::chrono::steady_clock::now () + std::chrono::milliseconds (100));
+		assert (idle.has_value () && !idle->has_value ());
+		assert (receiver->IsOpen ());
+		assert (receiver->ProtocolViolations () == attempt + 1);
+		uint32_t replyId = 0;
+		std::string payload;
+		assert (ReadRawImsg (&sender, pair[1], replyId, payload) == 1);
+		assert (replyId == id);
+		auto reply = Decode (payload);
+		assert (reply && reply->type == MessageType::Error && reply->requestId == id);
+		auto decodedError = DecodeError (reply->payload);
+		assert (decodedError);
+		assert (std::get<0> (*decodedError) == MessageType::Ping);
+		// Ping has an empty payload ceiling, so the one-byte body in the
+		// fixture is an attributable TooLarge fault, not Malformed.
+		assert (std::get<1> (*decodedError) == ErrorCode::TooLarge);
+	}
+	const uint32_t id = 600;
+	const auto raw = OversizedPing (id);
+	assert (imsg_compose (&sender, 0, id, getpid (), -1, raw.data (), raw.size ()) != -1);
+	assert (imsgbuf_write (&sender) == 0 && imsgbuf_queuelen (&sender) == 0);
+	auto terminal = receiver->ReceiveUntil (std::chrono::steady_clock::now () + std::chrono::milliseconds (200));
+	assert (!terminal.has_value ());
+	assert (!receiver->IsOpen ());
+	assert (receiver->ProtocolViolations () == ImsgChannel::MAX_PROTOCOL_VIOLATIONS + 1);
+	uint32_t finalReplyId = 0;
+	std::string finalPayload;
+	// Exceeding the budget closes the channel without emitting a ninth
+	// typed Error reply.
+	assert (ReadRawImsg (&sender, pair[1], finalReplyId, finalPayload) != 1);
+	imsgbuf_clear (&sender);
+	close (pair[1]);
+}
+
+void TestEndpointDescriptorRefusal ()
+{
+	int pair[2] { };
+	assert (socketpair (AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+	assert (::fcntl (pair[1], F_SETFL, ::fcntl (pair[1], F_GETFL) | O_NONBLOCK) == 0);
+	auto receiver = ImsgChannel::AdoptValidated (pair[0], geteuid ());
+	assert (receiver);
+	assert (receiver->GetEnforcementPolicy () == EnforcementPolicy::Endpoint);
+	struct imsgbuf sender { };
+	assert (imsgbuf_init (&sender, pair[1]) == 0);
+	imsgbuf_allow_fdpass (&sender);
+	const auto frame = Encode ({ MessageType::Ping, 29, { } });
+	assert (frame);
+	const int before = getdtablecount ();
+	const int fd = open ("/dev/null", O_RDONLY | O_CLOEXEC);
+	assert (fd >= 0);
+	assert (imsg_compose (&sender, 0, 29, getpid (), fd, frame->data (), frame->size ()) != -1);
+	assert (imsgbuf_write (&sender) == 0 && imsgbuf_queuelen (&sender) == 0);
+	auto idle = receiver->ReceiveUntil (std::chrono::steady_clock::now () + std::chrono::milliseconds (100));
+	assert (idle.has_value () && !idle->has_value ());
+	assert (receiver->IsOpen ());
+	assert (receiver->ProtocolViolations () == 1);
+	uint32_t replyId = 0;
+	std::string payload;
+	assert (ReadRawImsg (&sender, pair[1], replyId, payload) == 1);
+	assert (replyId == 29);
+	auto reply = Decode (payload);
+	assert (reply && reply->type == MessageType::Error && reply->requestId == 29);
+	auto decodedError = DecodeError (reply->payload);
+	assert (decodedError && std::get<0> (*decodedError) == MessageType::Ping
+		&& std::get<1> (*decodedError) == ErrorCode::BadField);
+	assert (getdtablecount () == before);
+	receiver->Close ();
+	imsgbuf_clear (&sender);
+	close (pair[1]);
+}
+
+void TestAbsoluteDeadlineSend ()
+{
+	int pair[2] { };
+	assert (socketpair (AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+	const int capacity = 4096;
+	assert (setsockopt (pair[0], SOL_SOCKET, SO_SNDBUF, &capacity, sizeof (capacity)) == 0);
+	auto writer = ImsgChannel::AdoptValidated (pair[0], geteuid ());
+	assert (writer);
+	const Message request { MessageType::TorrentStorageRequest, 17, std::string (4096, 'x') };
+	for (int attempt = 0; attempt < 64; ++attempt)
+	{
+		auto sent = writer->SendUntil (request, std::chrono::steady_clock::now () + std::chrono::milliseconds (30));
+		if (sent) continue;
+		assert (sent.error () == "imsg send timeout");
+		assert (!writer->IsOpen ());
+		assert (fcntl (pair[0], F_GETFD) == -1 && errno == EBADF);
+		close (pair[1]);
+		return;
+	}
+	assert (false);
+}
 void TestIdleHandoff ()
 {
 	for (const int type : { SOCK_STREAM, SOCK_SEQPACKET })
@@ -117,14 +281,53 @@ void TestDisconnectedSend ()
 	assert (result == child && WIFEXITED (status) && WEXITSTATUS (status) == 0);
 }
 
+void TestPledgedDescriptorExchange ()
+{
+	const pid_t child = fork ();
+	assert (child >= 0);
+	if (!child)
+	{
+		char name[] = "/tmp/openi2pd-imsg-pledge-XXXXXX";
+		const int file = mkstemp (name);
+		if (file < 0 || unlink (name) != 0) _exit (2);
+		int pair[2] { };
+		if (socketpair (AF_UNIX, SOCK_STREAM, 0, pair) != 0) _exit (3);
+		// The adapter enables fd passing in both directions and
+		// AdoptValidated() inspects AF_UNIX socket options; these are the
+		// exact promises required for a sandboxed caller.
+		if (::pledge ("stdio unix recvfd sendfd", nullptr) != 0) _exit (4);
+		auto sender = ImsgChannel::AdoptValidated (pair[0], geteuid ());
+		auto receiver = ImsgChannel::Adopt (pair[1]);
+		if (!sender || !receiver) _exit (5);
+		if (!sender->Send (Message { MessageType::ConfigureLogFd, 7, { } }, file)) _exit (6);
+		// A successfully composed descriptor is owned by the imsg queue.
+		if (fcntl (file, F_GETFD) != -1 || errno != EBADF) _exit (7);
+		auto received = receiver->Receive (1000);
+		if (!received || !received->has_value ()) _exit (8);
+		if ((*received)->message.type != MessageType::ConfigureLogFd || (*received)->message.requestId != 7)
+			_exit (9);
+		if ((*received)->fd < 0) _exit (10);
+		close ((*received)->fd);
+		_exit (0);
+	}
+	int status = 0;
+	pid_t result;
+	do result = waitpid (child, &status, 0);
+	while (result < 0 && errno == EINTR);
+	assert (result == child && WIFEXITED (status) && WEXITSTATUS (status) == 0);
+}
+
 void TestRejectedDescriptor ()
 {
 	int pair[2] { };
 	assert (socketpair (AF_UNIX, SOCK_STREAM, 0, pair) == 0);
 	auto receiver = ImsgChannel::AdoptValidated (pair[0], geteuid ());
 	assert (receiver);
+	assert (receiver->GetEnforcementPolicy () == EnforcementPolicy::Endpoint);
 	// Use a native sender so the local encoder's descriptor check
-	// cannot mask a missing check or a leak on the receiving side.
+	// cannot mask a missing check or a leak on the receiving side. An
+	// adopted endpoint answers an attributable descriptor fault once and
+	// keeps serving within the shared violation budget.
 	struct imsgbuf sender { };
 	assert (imsgbuf_init (&sender, pair[1]) == 0);
 	imsgbuf_allow_fdpass (&sender);
@@ -135,11 +338,22 @@ void TestRejectedDescriptor ()
 	assert (fd >= 0);
 	assert (imsg_compose (&sender, 0, 29, getpid (), fd, frame->data (), frame->size ()) != -1);
 	assert (imsgbuf_write (&sender) == 0 && imsgbuf_queuelen (&sender) == 0);
+	const auto refused =
+		receiver->ReceiveUntil (std::chrono::steady_clock::now () + std::chrono::milliseconds (100));
+	assert (refused.has_value () && !refused->has_value ());
+	assert (receiver->IsOpen ());
+	assert (receiver->ProtocolViolations () == 1);
+	uint32_t replyId = 0;
+	std::string payload;
+	assert (ReadRawImsg (&sender, pair[1], replyId, payload) == 1);
+	assert (replyId == 29);
+	auto reply = Decode (payload);
+	assert (reply && reply->type == MessageType::Error && reply->requestId == 29);
+	auto decodedError = DecodeError (reply->payload);
+	assert (decodedError && std::get<0> (*decodedError) == MessageType::Ping
+		&& std::get<1> (*decodedError) == ErrorCode::BadField);
 	assert (getdtablecount () == before);
-	const auto rejected = receiver->Receive (1000);
-	assert (!rejected && rejected.error () == "protocol: descriptor is not allowed on this message type");
-	assert (!receiver->IsOpen () && getdtablecount () == before - 1);
-	assert (fcntl (pair[0], F_GETFD) < 0 && errno == EBADF);
+	receiver->Close ();
 	imsgbuf_clear (&sender);
 	close (pair[1]);
 }
@@ -162,6 +376,30 @@ void TestRejectedEnvelope (uint32_t type, uint32_t id)
 	assert (!rejected && rejected.error () == "protocol: imsg envelope does not match the frame");
 	assert (!receiver->IsOpen () && !receiver->Receive (0));
 	assert (fcntl (pair[0], F_GETFD) < 0 && errno == EBADF);
+	imsgbuf_clear (&sender);
+	close (pair[1]);
+}
+
+void TestMalformedEnvelope ()
+{
+	int pair[2] { };
+	assert (socketpair (AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+	auto receiver = ImsgChannel::AdoptValidated (pair[0], geteuid ());
+	assert (receiver);
+	struct imsgbuf sender { };
+	assert (imsgbuf_init (&sender, pair[1]) == 0);
+	const auto raw = OversizedPing (77);
+	// Recoverable frame fault with a mismatched outer imsg type must
+	// still close fatally without a typed Error reply.
+	assert (imsg_compose (&sender, 1, 77, getpid (), -1, raw.data (), raw.size ()) != -1);
+	assert (imsgbuf_write (&sender) == 0 && imsgbuf_queuelen (&sender) == 0);
+	const auto rejected = receiver->Receive (1000);
+	assert (!rejected && rejected.error () == "protocol: imsg envelope does not match the frame");
+	assert (!receiver->IsOpen ());
+	assert (fcntl (pair[0], F_GETFD) < 0 && errno == EBADF);
+	uint32_t replyId = 0;
+	std::string payload;
+	assert (ReadRawImsg (&sender, pair[1], replyId, payload) != 1);
 	imsgbuf_clear (&sender);
 	close (pair[1]);
 }
@@ -191,7 +429,12 @@ int main ()
 	TestRejectedDescriptor ();
 	TestRejectedEnvelope (1, 29);
 	TestRejectedEnvelope (0, 30);
+	TestMalformedEnvelope ();
 	TestFragmentedEof ();
+	TestEndpointRefusalBudget ();
+	TestEndpointDescriptorRefusal ();
+	TestAbsoluteDeadlineSend ();
+	TestPledgedDescriptorExchange ();
 	int fds[2] = { -1, -1 };
 	assert (socketpair (AF_UNIX, SOCK_STREAM, 0, fds) == 0);
 	auto left = ImsgChannel::AdoptValidated (fds[0], geteuid ());

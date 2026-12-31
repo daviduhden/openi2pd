@@ -1057,7 +1057,9 @@ if(PRIVSEP_SOURCES AND NOT ANDROID)
     # name.
     target_link_libraries(i2pd_privsep PUBLIC util)
     if(I2PD_HAVE_IMSGBUF_GET)
-      target_compile_definitions(i2pd_privsep PRIVATE I2PD_HAVE_IMSGBUF_GET=1)
+      # Public: OpenBSDImsg.h and its test must compile the same accessor
+      # branch as the archive consumer.
+      target_compile_definitions(i2pd_privsep PUBLIC I2PD_HAVE_IMSGBUF_GET=1)
     endif()
   elseif(WIN32)
     # CreateRestrictedToken/CreateProcessAsUser, pipe/named-object

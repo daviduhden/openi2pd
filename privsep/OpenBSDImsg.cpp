@@ -123,6 +123,8 @@ ImsgChannel::~ImsgChannel ()
 
 ImsgChannel::ImsgChannel (ImsgChannel && other) noexcept
 	: m_Fd (other.m_Fd)
+	, m_EnforcementPolicy (other.m_EnforcementPolicy)
+	, m_ProtocolViolations (other.m_ProtocolViolations)
 #ifdef __OpenBSD__
 	, m_Buffer (other.m_Buffer)
 #endif
@@ -139,6 +141,8 @@ ImsgChannel & ImsgChannel::operator= (ImsgChannel && other) noexcept
 	{
 		Close ();
 		m_Fd = other.m_Fd;
+		m_EnforcementPolicy = other.m_EnforcementPolicy;
+		m_ProtocolViolations = other.m_ProtocolViolations;
 #ifdef __OpenBSD__
 		m_Buffer = other.m_Buffer;
 #endif
@@ -169,6 +173,11 @@ void ImsgChannel::Close ()
 
 /// Adopt an inherited imsg-capable descriptor and enable descriptor
 /// passing.
+/// imsgbuf_allow_fdpass() is enabled unconditionally and AdoptValidated()
+/// inspects the AF_UNIX socket (getsockopt is classified under "unix" by
+/// pledge), so a sandboxed caller needs "stdio unix" plus
+/// "recvfd sendfd" (see OpenBSDImsg.h); production worker roles do not
+/// use this adapter.
 /// The caller transfers ownership: on success the channel owns @a fd,
 /// and on every failure path the descriptor is already closed. The
 /// socket is switched to non-blocking because
@@ -277,7 +286,13 @@ i2p::expected<ImsgChannel, std::string> ImsgChannel::AdoptValidated (int fd, uin
 		::close (fd);
 		return i2p::unexpected ("imsg channel is not connected and idle");
 	}
-	return Adopt (fd); // imsgbuf_init enables fd passing; fd ownership passes here.
+	auto channel = Adopt (fd); // imsgbuf_init enables fd passing; fd ownership passes here.
+	if (!channel) return channel;
+	// An adopted channel is a request/reply endpoint: enforce the
+	// registry's descriptor policy and answer attributable faults with a
+	// typed Error, matching Channel::AdoptValidated().
+	channel->SetEnforcementPolicy (EnforcementPolicy::Endpoint);
+	return channel;
 #else
 	if (fd >= 0) ::close (fd);
 	(void)expectedUid;
@@ -311,6 +326,46 @@ i2p::expected<ImsgChannel, std::string> ImsgChannel::AdoptValidated (int fd, uin
 i2p::expected<void, std::string> ImsgChannel::Send (const Message & message, int fd, int timeoutMs)
 {
 #if defined(__OpenBSD__)
+	const bool infinite = IsInfiniteTimeout (timeoutMs);
+	const auto deadline = MakeDeadline (timeoutMs);
+	return SendUntilInternal (message, fd, infinite, deadline);
+#else
+	(void)message;
+	(void)fd;
+	(void)timeoutMs;
+	return i2p::unexpected ("imsg is available only on OpenBSD");
+#endif
+}
+
+i2p::expected<void, std::string> ImsgChannel::SendUntil (
+	const Message & message, std::chrono::steady_clock::time_point deadline)
+{
+#if defined(__OpenBSD__)
+	return SendUntilInternal (message, -1, false, deadline);
+#else
+	(void)message;
+	(void)deadline;
+	return i2p::unexpected ("imsg is available only on OpenBSD");
+#endif
+}
+
+i2p::expected<void, std::string> ImsgChannel::SendUntil (
+	const Message & message, int fd, std::chrono::steady_clock::time_point deadline)
+{
+#if defined(__OpenBSD__)
+	return SendUntilInternal (message, fd, false, deadline);
+#else
+	(void)message;
+	(void)fd;
+	(void)deadline;
+	return i2p::unexpected ("imsg is available only on OpenBSD");
+#endif
+}
+
+i2p::expected<void, std::string> ImsgChannel::SendUntilInternal (
+	const Message & message, int fd, bool infinite, std::chrono::steady_clock::time_point deadline)
+{
+#if defined(__OpenBSD__)
 	if (!IsOpen () || !m_Buffer) return i2p::unexpected ("imsg channel is closed");
 	auto encoded = Encode (message);
 	if (!encoded) return i2p::unexpected (std::string (encoded.error ().text));
@@ -320,8 +375,6 @@ i2p::expected<void, std::string> ImsgChannel::Send (const Message & message, int
 	if (imsg_compose (m_Buffer, 0, message.requestId, getpid (), fd, encoded->data (), encoded->size ()) == -1)
 		return i2p::unexpected (std::string ("imsg_compose: ") + strerror (errno));
 
-	const bool infinite = IsInfiniteTimeout (timeoutMs);
-	const auto deadline = MakeDeadline (timeoutMs);
 	bool attempted = false;
 	while (imsgbuf_queuelen (m_Buffer) > 0)
 	{
@@ -383,9 +436,34 @@ i2p::expected<void, std::string> ImsgChannel::Send (const Message & message, int
 #else
 	(void)message;
 	(void)fd;
-	(void)timeoutMs;
+	(void)infinite;
+	(void)deadline;
 	return i2p::unexpected ("imsg is available only on OpenBSD");
 #endif
+}
+
+bool ImsgChannel::ChargeProtocolViolation ()
+{
+	// Saturate at the terminal value instead of wrapping: a caller that
+	// mistakes a closed channel for a usable one must still observe
+	// failure, not a fresh budget.
+	if (m_ProtocolViolations <= MAX_PROTOCOL_VIOLATIONS) ++m_ProtocolViolations;
+	if (m_ProtocolViolations > MAX_PROTOCOL_VIOLATIONS)
+	{
+		Close ();
+		return false;
+	}
+	return true;
+}
+
+bool ImsgChannel::RejectFrame (
+	const Message & frame, ErrorCode code, std::string_view detail, std::chrono::steady_clock::time_point deadline)
+{
+	if (!ChargeProtocolViolation ()) return false;
+	std::string_view bounded = detail.substr (0, MAX_ERROR_DETAIL);
+	return SendUntilInternal (
+		{ MessageType::Error, frame.requestId, EncodeError (frame.type, code, bounded) }, -1, false, deadline)
+		.has_value ();
 }
 
 /*
@@ -404,9 +482,34 @@ i2p::expected<void, std::string> ImsgChannel::Send (const Message & message, int
 i2p::expected<std::optional<ReceivedMessage>, std::string> ImsgChannel::Receive (int timeoutMs)
 {
 #if defined(__OpenBSD__)
+	return ReceiveUntilInternal (IsInfiniteTimeout (timeoutMs), MakeDeadline (timeoutMs));
+#else
+	(void)timeoutMs;
+	return i2p::unexpected ("imsg is available only on OpenBSD");
+#endif
+}
+
+i2p::expected<std::optional<ReceivedMessage>, std::string> ImsgChannel::ReceiveUntil (
+	std::chrono::steady_clock::time_point deadline)
+{
+#if defined(__OpenBSD__)
+	return ReceiveUntilInternal (false, deadline);
+#else
+	(void)deadline;
+	return i2p::unexpected ("imsg is available only on OpenBSD");
+#endif
+}
+
+i2p::expected<std::optional<ReceivedMessage>, std::string> ImsgChannel::ReceiveUntilInternal (
+	bool infinite, std::chrono::steady_clock::time_point deadline)
+{
+#if defined(__OpenBSD__)
 	if (!IsOpen () || !m_Buffer) return i2p::unexpected ("imsg channel is closed");
-	const bool infinite = IsInfiniteTimeout (timeoutMs);
-	const auto deadline = MakeDeadline (timeoutMs);
+	auto refusalDeadline = [&]
+	{
+		const auto capped = MakeDeadline (250);
+		return infinite ? capped : std::min (deadline, capped);
+	};
 	bool readAttempted = false;
 	auto retire = i2p::modern::ScopeExit ([this] { Close (); });
 	auto timeout = [&retire]
@@ -496,20 +599,56 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> ImsgChannel::Receive 
 					OPENSSL_cleanse (decoded->payload.data (), decoded->payload.size ());
 			});
 		if (!decoded)
+		{
+			if (m_EnforcementPolicy == EnforcementPolicy::Endpoint && IsRecoverableFrameFault (decoded.error ()))
+			{
+				const auto inspection = InspectFrame (payload);
+				const bool attributable = inspection.headerPresent && inspection.magicValid
+					&& inspection.version >= MIN_PROTOCOL_VERSION && inspection.version <= PROTOCOL_VERSION
+					&& inspection.lengthConsistent && IsKnownMessageType (inspection.rawType);
+				if (attributable)
+				{
+					// A malformed payload must not bypass the outer imsg
+					// envelope contract: the outer type and request ID
+					// still have to match the inspected frame.
+					if (imsg_get_type (&message) != 0
+						|| imsg_get_id (&message) != inspection.requestId)
+						return i2p::unexpected ("protocol: imsg envelope does not match the frame");
+					const Message offending { static_cast<MessageType> (inspection.rawType), inspection.requestId,
+						{ } };
+					imsg_free (&message);
+					freeMessage.dismiss ();
+					if (RejectFrame (offending, decoded.error ().code, decoded.error ().text, refusalDeadline ()))
+						continue;
+					return i2p::unexpected (std::string ("protocol: ") + std::string (decoded.error ().text));
+				}
+			}
 			return i2p::unexpected (std::string ("protocol: ") + std::string (decoded.error ().text));
+		}
 		// Send reserves the outer type and mirrors the request ID.
 		// The sender-supplied imsg PID carries no authentication.
 		if (imsg_get_type (&message) != 0 || imsg_get_id (&message) != decoded->requestId)
 			return i2p::unexpected ("protocol: imsg envelope does not match the frame");
 		std::string descriptorError;
 		if (!ValidateRegistryDescriptor (decoded->type, receivedFd, descriptorError))
+		{
+			if (m_EnforcementPolicy == EnforcementPolicy::Endpoint)
+			{
+				imsg_free (&message);
+				freeMessage.dismiss ();
+				if (!RejectFrame (*decoded, ErrorCode::BadField, descriptorError, refusalDeadline ()))
+					return i2p::unexpected (std::string ("protocol: ") + descriptorError);
+				continue;
+			}
 			return i2p::unexpected (std::string ("protocol: ") + descriptorError);
+		}
 		closeReceived.dismiss ();
 		retire.dismiss ();
 		return std::optional<ReceivedMessage> (ReceivedMessage { std::move (*decoded), receivedFd });
 	}
 #else
-	(void)timeoutMs;
+	(void)infinite;
+	(void)deadline;
 	return i2p::unexpected ("imsg is available only on OpenBSD");
 #endif
 }

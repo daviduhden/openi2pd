@@ -10,9 +10,14 @@
  * the single pledge-file parser and preopened descriptor validation.
  * Every role/configuration pair must emit only known pledge(2) promise
  * names and absolute, non-root unveil rules; "exec" and "error" are
- * forbidden. Forked children prove that storage cannot use the network
- * or fork, that the supervisor cannot exec any image, and that unveil
- * cannot be re-opened after the lock.
+ * forbidden. Roles that use the inherited connected channel carry stdio,
+ * which permits sendmsg(2)/recvmsg(2) without an address or descriptor
+ * passing; only Network needs unix for AF_UNIX/AF_INET socket creation,
+ * with descriptor reception only for its opt-in socket handoff and no
+ * sendfd grant. Forked children prove that the role channel still works
+ * after pledge, that storage cannot use the network or fork, that the
+ * supervisor cannot exec any image, and that unveil cannot be re-opened
+ * after the lock.
  *
  */
 
@@ -35,6 +40,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/uio.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -152,8 +158,61 @@ template <typename Body> void ExpectCleanExit (Body body)
 	assert (WEXITSTATUS (status) == 0);
 }
 
+/*
+ * A worker's inherited AF_UNIX channel frames use sendmsg(2)/recvmsg(2)
+ * without an address or SCM_RIGHTS; OpenBSD stdio permits that on the
+ * already-open channel. Prove each buildable role can still exchange a
+ * frame after the role policy is applied without granting unix to roles
+ * that only inherit the connected socket.
+ */
+void ExpectRoleChannelIO (OpenBSDWorkerRole role)
+{
+	ExpectCleanExit ([role] () -> int
+	{
+		int pair[2] = { -1, -1 };
+		if (socketpair (AF_UNIX, SOCK_SEQPACKET, 0, pair) != 0) return 2;
+		OpenBSDPolicyConfig config = BaseConfig ();
+		if (role == OpenBSDWorkerRole::Log) config.logToSyslog = true;
+		if (role == OpenBSDWorkerRole::Storage)
+		{
+			// ValidateWorkerPolicy requires storage to carry at least one
+			// unveil rule; /tmp is an existing absolute path and this test
+			// never opens/stats payload files afterward.
+			config.useUnveil = true;
+			config.dataDir = "/tmp";
+			config.certsDir = "/tmp";
+		}
+		auto policy = BuildOpenBSDPolicy (role, config);
+		if (!policy) return 3;
+		if (!ApplyOpenBSDPolicy (*policy)) return 4;
+		char outgoing = 'x';
+		char incoming = 0;
+		struct iovec outIov { &outgoing, 1 };
+		struct iovec inIov { &incoming, 1 };
+		struct msghdr outMessage { };
+		outMessage.msg_iov = &outIov;
+		outMessage.msg_iovlen = 1;
+		struct msghdr inMessage { };
+		inMessage.msg_iov = &inIov;
+		inMessage.msg_iovlen = 1;
+		ssize_t sent;
+		do sent = ::sendmsg (pair[1], &outMessage, 0);
+		while (sent < 0 && errno == EINTR);
+		if (sent != 1) return 5;
+		ssize_t received;
+		do received = ::recvmsg (pair[0], &inMessage, 0);
+		while (received < 0 && errno == EINTR);
+		if (received != 1 || incoming != outgoing) return 6;
+		close (pair[0]);
+		close (pair[1]);
+		return 0;
+	});
+}
+
 void TestPolicySeparation ()
 {
+	// The inherited channel's sendmsg(2)/recvmsg(2) frames are covered by
+	// stdio; neither new sockets nor descriptor passing belong to storage.
 	auto storage = BuildOpenBSDPolicy (OpenBSDWorkerRole::Storage, BaseConfig ());
 	assert (storage.has_value ());
 	assert (!storage->HasExternalNetwork ());
@@ -162,9 +221,19 @@ void TestPolicySeparation ()
 	assert (!storage->HasLocalIpc ());
 	assert (storage->pledge == "stdio rpath wpath cpath");
 	// The storage role must never carry an external-network promise, even
-	// through a future configuration flag.
-	for (const char * promise : { "inet", "dns", "mcast", "route" })
-		assert (storage->pledge.find (promise) == std::string::npos);
+	// through a future configuration flag, nor descriptor passing.
+	for (const char * promise : { "inet", "dns", "mcast", "route", "recvfd", "sendfd", "proc", "exec", "error" })
+		assert (!HasPromiseText (storage->pledge, promise));
+	auto storageFlags = BaseConfig ();
+	storageFlags.socketHandoff = true;
+	storageFlags.routeInfo = true;
+	storageFlags.upnp = true;
+	storageFlags.dnsLookup = true;
+	auto storageWithFlags = BuildOpenBSDPolicy (OpenBSDWorkerRole::Storage, storageFlags);
+	assert (storageWithFlags.has_value ());
+	assert (storageWithFlags->pledge == "stdio rpath wpath cpath");
+	assert (!HasPromiseText (storageWithFlags->pledge, "recvfd"));
+	assert (!HasPromiseText (storageWithFlags->pledge, "sendfd"));
 	auto missingRoot = BaseConfig ();
 	missingRoot.useUnveil = true;
 	missingRoot.dataDir.clear ();
@@ -184,27 +253,34 @@ void TestPolicySeparation ()
 	assert (!network->HasPersistentWrite ());
 	assert (!network->HasProcessCreation ());
 	assert (network->HasLocalIpc ());
-	assert (network->pledge.find ("recvfd") == std::string::npos);
+	assert (network->pledge == "stdio unix inet dns");
+	assert (!HasPromiseText (network->pledge, "recvfd"));
+	assert (!HasPromiseText (network->pledge, "sendfd"));
 	OpenBSDPolicyConfig handoff = BaseConfig ();
 	handoff.socketHandoff = true;
 	handoff.dnsLookup = false;
 	handoff.routeInfo = true;
 	auto networkHandoff = BuildOpenBSDPolicy (OpenBSDWorkerRole::Network, handoff);
 	assert (networkHandoff.has_value ());
-	assert (networkHandoff->pledge.find ("recvfd") != std::string::npos);
-	assert (networkHandoff->pledge.find ("route") != std::string::npos);
-	assert (networkHandoff->pledge.find ("dns") == std::string::npos);
+	assert (networkHandoff->pledge == "stdio unix inet recvfd route");
+	assert (HasPromiseText (networkHandoff->pledge, "recvfd"));
+	assert (!HasPromiseText (networkHandoff->pledge, "sendfd"));
+	assert (HasPromiseText (networkHandoff->pledge, "route"));
+	assert (!HasPromiseText (networkHandoff->pledge, "dns"));
 
 	auto supervisor = BuildOpenBSDPolicy (OpenBSDWorkerRole::Supervisor, BaseConfig ());
 	assert (supervisor.has_value ());
 	assert (!supervisor->HasExternalNetwork ());
 	assert (!supervisor->HasPersistentWrite ());
 	assert (supervisor->HasProcessCreation ());
-	// "unix" would allow AF_UNIX connect/bind at any pathname without
-	// rpath or cpath; stdio already provides socketpair(2) for the worker
-	// channel.
+	// The inherited control and log-worker channels use sendmsg/recvmsg
+	// covered by stdio; unix would allow new AF_UNIX sockets. Post-pledge
+	// traffic carries no descriptors, so recvfd/sendfd stay absent
+	// alongside proc for its pre-created children.
 	assert (!supervisor->HasLocalIpc ());
 	assert (supervisor->pledge == "stdio proc");
+	assert (!HasPromiseText (supervisor->pledge, "recvfd"));
+	assert (!HasPromiseText (supervisor->pledge, "sendfd"));
 	assert (!supervisor->useUnveil);
 	assert (supervisor->unveil.empty ());
 	assert (!HasPromiseText (supervisor->pledge, "exec"));
@@ -220,12 +296,28 @@ void TestPolicySeparation ()
 	assert (!crypto->HasExternalNetwork ());
 	assert (!crypto->HasPersistentWrite ());
 	assert (!crypto->HasProcessCreation ());
+	// Key handles use pre-opened descriptors and the inherited channel;
+	// stdio covers its sendmsg/recvmsg frames without granting new
+	// AF_UNIX sockets, descriptor passing or pathname/network authority.
+	assert (!crypto->HasLocalIpc ());
+	assert (crypto->pledge == "stdio");
+	assert (!HasPromiseText (crypto->pledge, "recvfd"));
+	assert (!HasPromiseText (crypto->pledge, "sendfd"));
+	assert (crypto->unveil.empty ());
 
 	auto admin = BuildOpenBSDPolicy (OpenBSDWorkerRole::Admin, BaseConfig ());
 	assert (admin.has_value ());
 	assert (!admin->HasExternalNetwork ());
 	assert (!admin->HasPersistentWrite ());
 	assert (!admin->HasProcessCreation ());
+	// Administrative frames use the inherited channel's sendmsg/recvmsg
+	// covered by stdio, with no new sockets, descriptor passing or
+	// path/network authority.
+	assert (!admin->HasLocalIpc ());
+	assert (admin->pledge == "stdio");
+	assert (!HasPromiseText (admin->pledge, "recvfd"));
+	assert (!HasPromiseText (admin->pledge, "sendfd"));
+	assert (admin->unveil.empty ());
 
 	// The single cross-role invariant: external network and persistent
 	// writes never coexist in one process, for every buildable role.
@@ -243,8 +335,27 @@ void TestPolicySeparation ()
 		assert (!(policy->HasExternalNetwork () && policy->HasPersistentWrite ()));
 		// Only the supervisor owns already-created children.
 		if (role != OpenBSDWorkerRole::Supervisor) assert (!policy->HasProcessCreation ());
+		// Every role uses the inherited channel via stdio; only Network
+		// creates sockets and needs unix. No default role receives a
+		// descriptor grant.
+		assert (HasPromiseText (policy->pledge, "stdio"));
+		assert (HasPromiseText (policy->pledge, "unix") == (role == OpenBSDWorkerRole::Network));
+		assert (!HasPromiseText (policy->pledge, "recvfd"));
+		assert (!HasPromiseText (policy->pledge, "sendfd"));
 		assert (!HasPromiseText (policy->pledge, "exec"));
 		assert (!HasPromiseText (policy->pledge, "error"));
+		std::string_view expected;
+		switch (role)
+		{
+		case OpenBSDWorkerRole::Supervisor: expected = "stdio proc"; break;
+		case OpenBSDWorkerRole::Log: expected = "stdio"; break;
+		case OpenBSDWorkerRole::Storage: expected = "stdio rpath wpath cpath"; break;
+		case OpenBSDWorkerRole::Network: expected = "stdio unix inet dns"; break;
+		case OpenBSDWorkerRole::Crypto:
+		case OpenBSDWorkerRole::Admin: expected = "stdio"; break;
+		case OpenBSDWorkerRole::StorageBroker: assert (false); break;
+		}
+		assert (policy->pledge == expected);
 	}
 
 	// The promise table itself is the authority for both a generated
@@ -286,6 +397,9 @@ void TestPolicySeparation ()
 			}
 			assert (policy.has_value ());
 			ExpectReviewablePolicy (*policy);
+			assert (HasPromiseText (policy->pledge, "stdio"));
+			assert (!HasPromiseText (policy->pledge, "recvfd"));
+			assert (!HasPromiseText (policy->pledge, "sendfd"));
 		}
 	}
 
@@ -314,8 +428,29 @@ void TestPolicySeparation ()
 	rootConfig.extraWritePaths.clear ();
 	assert (BuildOpenBSDPolicy (OpenBSDWorkerRole::Storage, rootConfig).has_value ());
 
-	// A log worker that owns its file has no process-creation or network
-	// power.
+	// Repeated storage rules for the same path union permissions instead
+	// of allowing a later read-only rule to replace a broader one.
+	{
+		OpenBSDPolicyConfig overlapping = BaseConfig ();
+		overlapping.useUnveil = true;
+		overlapping.dataDir = "/var/i2pd/store";
+		overlapping.certsDir = "/var/i2pd/store";
+		overlapping.extraReadPaths = { "/var/i2pd/store", "/etc/ssl" };
+		overlapping.extraWritePaths = { "/var/i2pd/store" };
+		auto merged = BuildOpenBSDPolicy (OpenBSDWorkerRole::Storage, overlapping);
+		assert (merged.has_value ());
+		assert (merged->unveil.size () == 2);
+		assert (merged->unveil[0].path == "/var/i2pd/store");
+		assert (merged->unveil[0].permissions.find ('r') != std::string::npos);
+		assert (merged->unveil[0].permissions.find ('w') != std::string::npos);
+		assert (merged->unveil[0].permissions.find ('c') != std::string::npos);
+		assert (merged->unveil[1].path == "/etc/ssl");
+		assert (merged->unveil[1].permissions == "r");
+	}
+
+	// A log worker that owns its file has no process-creation or external
+	// network power. Its inherited channel is covered by stdio and no
+	// descriptor passing survives the pledge.
 	OpenBSDPolicyConfig logConfig;
 	logConfig.useUnveil = true;
 	logConfig.logToSyslog = true;
@@ -326,6 +461,8 @@ void TestPolicySeparation ()
 	assert (!syslogPolicy->HasProcessCreation ());
 	assert (!syslogPolicy->HasLocalIpc ());
 	assert (syslogPolicy->pledge == "stdio");
+	assert (!HasPromiseText (syslogPolicy->pledge, "recvfd"));
+	assert (!HasPromiseText (syslogPolicy->pledge, "sendfd"));
 	assert (syslogPolicy->unveil.empty ());
 	logConfig.preopenedLog = true;
 	assert (!BuildOpenBSDPolicy (OpenBSDWorkerRole::Log, logConfig));
@@ -340,6 +477,8 @@ void TestPolicySeparation ()
 	assert (!fdPolicy->HasPersistentWrite ());
 	assert (!fdPolicy->HasLocalIpc ());
 	assert (fdPolicy->pledge == "stdio");
+	assert (!HasPromiseText (fdPolicy->pledge, "recvfd"));
+	assert (!HasPromiseText (fdPolicy->pledge, "sendfd"));
 	assert (fdPolicy->unveil.empty ());
 	// Match LogWorker's formatting after pledge. Use a named zone so
 	// reading the system localtime file alone cannot satisfy the probe.
@@ -614,14 +753,36 @@ void TestPreopenedDescriptorValidation ()
 	assert (!ValidatePreopenedDescriptor (*directory, false).has_value ());
 	close (*directory);
 
+	assert (!ValidatePreopenedDescriptor (-1, false).has_value ());
+
 	char name[] = "/tmp/openi2pd-privsep-XXXXXX";
 	const int fd = mkstemp (name);
 	assert (fd >= 0);
+	// The inherited descriptor contract requires close-on-exec before the
+	// descriptor can be accepted as a capability.
+	assert (fcntl (fd, F_SETFD, 0) == 0);
+	assert (!ValidatePreopenedDescriptor (fd, false).has_value ());
 	assert (fcntl (fd, F_SETFD, FD_CLOEXEC) == 0);
 	assert (ValidatePreopenedDescriptor (fd, false).has_value ());
 	assert (!ValidatePreopenedDescriptor (fd, true).has_value ());
 	close (fd);
 	unlink (name);
+
+	const int datagram = socket (AF_INET, SOCK_DGRAM, 0);
+	assert (datagram >= 0);
+	assert (fcntl (datagram, F_SETFD, 0) == 0);
+	assert (!ValidatePreopenedSocket (datagram, SOCK_DGRAM, false).has_value ());
+	assert (fcntl (datagram, F_SETFD, FD_CLOEXEC) == 0);
+	assert (ValidatePreopenedSocket (datagram, SOCK_DGRAM, false).has_value ());
+	close (datagram);
+
+#ifdef O_PATH
+	// A path-only descriptor can stat but cannot serve file I/O.
+	const int pathOnly = open ("/tmp", O_PATH | O_DIRECTORY | O_CLOEXEC);
+	assert (pathOnly >= 0);
+	assert (!ValidatePreopenedDescriptor (pathOnly, true).has_value ());
+	close (pathOnly);
+#endif
 }
 
 void TestStorageRootPathIdentity ()
@@ -635,6 +796,13 @@ void TestStorageRootPathIdentity ()
 	const int fd = open (directory.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 	assert (fd >= 0);
 	assert (VerifyOpenBSDStorageRootPath (fd, directory).has_value ());
+#ifdef O_PATH
+	// O_PATH carries no read authority and must not become a storage root.
+	const int pathOnly = open (directory.c_str (), O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	assert (pathOnly >= 0);
+	assert (!VerifyOpenBSDStorageRootPath (pathOnly, directory).has_value ());
+	close (pathOnly);
+#endif
 	// The path must be a concrete absolute path below the root, not a
 	// relative spelling, the filesystem root or a trailing-slash alias.
 	assert (!VerifyOpenBSDStorageRootPath (fd, "/").has_value ());
@@ -679,6 +847,26 @@ void TestStorageCannotUseExternalNetwork ()
 		[]
 		{
 			const int fd = socket (AF_INET, SOCK_STREAM, 0);
+			if (fd >= 0) close (fd);
+		});
+}
+
+void TestLogCannotUseExternalNetwork ()
+{
+	ExpectPledgeViolation (OpenBSDWorkerRole::Log,
+		[]
+		{
+			const int fd = socket (AF_INET, SOCK_STREAM, 0);
+			if (fd >= 0) close (fd);
+		});
+}
+
+void TestRoleCannotUseExternalNetwork (OpenBSDWorkerRole role)
+{
+	ExpectPledgeViolation (role,
+		[]
+		{
+			const int fd = socket (AF_INET, SOCK_DGRAM, 0);
 			if (fd >= 0) close (fd);
 		});
 }
@@ -751,17 +939,19 @@ void TestUnveilLockIsFinal ()
 		malformed.useUnveil = false;
 		if (ApplyOpenBSDPolicy (malformed)) return 7;
 		malformed.useUnveil = true;
-		for (const auto * extra : { "inet", "unix", "recvfd", "proc", "exec", "error", "unveil" })
+		for (const auto * extra : { "unix", "inet", "recvfd", "sendfd", "proc", "exec", "error", "unveil" })
 		{
 			malformed.pledge = std::string ("stdio rpath wpath cpath ") + extra;
 			if (ApplyOpenBSDPolicy (malformed)) return 8;
 		}
 		malformed.role = OpenBSDWorkerRole::Log;
-		malformed.pledge = "stdio";
+		malformed.pledge = "stdio unix";
 		if (ApplyOpenBSDPolicy (malformed)) return 9;
 		malformed.unveil.clear ();
-		malformed.pledge = "stdio unix";
+		malformed.pledge = "stdio unix sendfd";
 		if (ApplyOpenBSDPolicy (malformed)) return 10;
+		// Every candidate above was rejected before the kernel lock/pledge;
+		// unveil is still callable in this deliberately unapplied child.
 		return unveil ("/tmp", "rwc") == 0 ? 0 : 11;
 	});
 
@@ -789,6 +979,45 @@ void TestProcessCreationGate ()
 	ForbidProcessCreation ();
 	assert (IsProcessCreationForbidden ());
 }
+
+/* Hand-assembled policies are re-validated before any kernel change. */
+void TestPolicyValidationRejects()
+{
+	ExpectCleanExit (
+		[] () -> int
+		{
+			OpenBSDPolicy policy;
+			policy.role = OpenBSDWorkerRole::Supervisor;
+			policy.usePledge = true;
+			policy.useUnveil = true;
+			policy.pledge = "stdio proc";
+			if (ApplyOpenBSDPolicy (policy)) return 2;
+			policy.useUnveil = false;
+			policy.pledge = "stdio proc unix sendfd";
+			if (ApplyOpenBSDPolicy (policy)) return 3;
+
+			policy.role = OpenBSDWorkerRole::Crypto;
+			policy.pledge = "stdio unix sendfd";
+			if (ApplyOpenBSDPolicy (policy)) return 4;
+			policy.pledge = "stdio unix";
+			if (ApplyOpenBSDPolicy (policy)) return 5;
+			policy.pledge = "stdio";
+			policy.useUnveil = true;
+			policy.unveil = { { "/etc", "r" } };
+			if (ApplyOpenBSDPolicy (policy)) return 6;
+
+			policy.role = OpenBSDWorkerRole::Admin;
+			policy.useUnveil = false;
+			policy.unveil.clear ();
+			policy.pledge = "stdio unix sendfd";
+			if (ApplyOpenBSDPolicy (policy)) return 7;
+			policy.pledge = "stdio unix recvfd";
+			if (ApplyOpenBSDPolicy (policy)) return 8;
+			policy.pledge = "stdio exec";
+			if (ApplyOpenBSDPolicy (policy)) return 9;
+			return 0;
+		});
+}
 }
 
 int main (int argc, char * argv[])
@@ -802,14 +1031,19 @@ int main (int argc, char * argv[])
 	TestStorageRootPathIdentity ();
 	TestPreopenedSocketValidation ();
 	TestStorageCannotUseExternalNetwork ();
-	ExpectPledgeViolation (OpenBSDWorkerRole::Storage, [] { (void)socket (AF_UNIX, SOCK_DGRAM, 0); });
 	TestStorageCannotFork ();
-	ExpectPledgeViolation (OpenBSDWorkerRole::Log, [] { (void)socket (AF_UNIX, SOCK_DGRAM, 0); });
+	TestLogCannotUseExternalNetwork ();
+	TestRoleCannotUseExternalNetwork (OpenBSDWorkerRole::Crypto);
+	TestRoleCannotUseExternalNetwork (OpenBSDWorkerRole::Admin);
 	TestNetworkCannotWritePersistentFile ();
 	TestSupervisorCannotExec ();
 	TestSupervisorCannotReopenUnveil ();
 	TestUnveilLockIsFinal ();
 	TestProcessCreationGate ();
+	TestPolicyValidationRejects ();
+	for (const auto role : { OpenBSDWorkerRole::Supervisor, OpenBSDWorkerRole::Log, OpenBSDWorkerRole::Storage,
+			 OpenBSDWorkerRole::Network, OpenBSDWorkerRole::Crypto, OpenBSDWorkerRole::Admin })
+		ExpectRoleChannelIO (role);
 	return 0;
 }
 #endif
