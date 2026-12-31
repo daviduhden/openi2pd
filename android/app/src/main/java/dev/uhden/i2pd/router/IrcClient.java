@@ -44,7 +44,7 @@ final class IrcClient implements AutoCloseable, ServiceConnection {
     // Ordinals match irc/Session.h and version 1 of the isolated wire format.
     enum Phase { OFFLINE, CONNECTING, REGISTERING, ONLINE, WAITING, CLOSING, CLOSED }
     enum Kind { MESSAGE, ACTION, NOTICE, JOIN, PART, QUIT, NICK, KICK, TOPIC, NAMES,
-        MODE, REPLY, ERROR, STATUS, OTR }
+        MODE, REPLY, ERROR, STATUS, OTR, INVITE }
     enum Failure { ROUTE, UNAVAILABLE, INVALID, LOST, STOPPED }
 
     record Member(String nick, String prefixes) {}
@@ -69,10 +69,11 @@ final class IrcClient implements AutoCloseable, ServiceConnection {
     // One physical worker even if a Binder call outlives view recreation.
     private static final ThreadPoolExecutor LANE =
             new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, new SynchronousQueue<>());
-    // At most one close in flight and one waiting. If a rapid replacement
-    // fills both slots, the canceled worker still owns its try-with-resources.
-    private static final ThreadPoolExecutor STOP = new ThreadPoolExecutor(0, 1, 30,
-            TimeUnit.SECONDS, new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.DiscardPolicy());
+    // At most one close in flight and one waiting. A rejected close runs
+    // on the caller instead of being discarded so a rapid replacement or
+    // cancel cannot leak the channel descriptor.
+    static final ThreadPoolExecutor STOP = new ThreadPoolExecutor(0, 1, 30,
+            TimeUnit.SECONDS, new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.CallerRunsPolicy());
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final AtomicLong NEXT = new AtomicLong();
     private final long generation = NEXT.incrementAndGet();
@@ -178,13 +179,7 @@ final class IrcClient implements AutoCloseable, ServiceConnection {
         wake();
         var stream = connection.getAndSet(null);
         if (stream != null)
-            STOP.execute(() -> {
-                try {
-                    stream.close();
-                } catch (IOException | RuntimeException ignored) {
-                    // Closing a retired channel cannot reauthorize it.
-                }
-            });
+            closeLater(stream);
         if (registered) {
             registered = false;
             try {
@@ -194,6 +189,18 @@ final class IrcClient implements AutoCloseable, ServiceConnection {
             }
         }
         endpoint = null;
+    }
+
+    static void closeLater(SocketChannel stream) {
+        if (stream == null)
+            return;
+        STOP.execute(() -> {
+            try {
+                stream.close();
+            } catch (IOException | RuntimeException ignored) {
+                // Closing a retired channel cannot reauthorize it.
+            }
+        });
     }
 
     @Override

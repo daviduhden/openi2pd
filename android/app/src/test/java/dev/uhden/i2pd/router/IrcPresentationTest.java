@@ -51,6 +51,8 @@ public final class IrcPresentationTest {
             assertFalse(IrcPresentation.peer(nick));
         assertTrue(IrcPresentation.channel("#" + "界".repeat(16) + "a"));
         assertTrue(IrcPresentation.channel("&сад"));
+        assertTrue(IrcPresentation.channel("+room"));
+        assertTrue(IrcPresentation.channel("!room"));
         for (String value : new String[] {null, "", "#", "room", "#a,b", "#a:b", "#a b",
                      "#a\u00a0b", "#a\u202eb", "#a\u0000b", "#a\ud800", "#a\udc00",
                      "#" + "界".repeat(16) + "ab", "#" + "a".repeat(50)})
@@ -144,6 +146,7 @@ public final class IrcPresentationTest {
             assertTrue(IrcPresentation.matching(events, query).isEmpty());
         assertEquals("433", IrcPresentation.eventBody(event(5, IrcClient.Kind.ERROR, "433")));
         assertEquals("", IrcPresentation.eventBody(event(6, IrcClient.Kind.OTR, "hidden")));
+        assertEquals("#other", IrcPresentation.eventBody(event(7, IrcClient.Kind.INVITE, "#other")));
         assertEquals("a b🌿", IrcPresentation.visible("a\u202e\nb🌿"));
     }
 }

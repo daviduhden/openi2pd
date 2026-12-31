@@ -71,7 +71,8 @@ final class IrcPresentation {
 
     static boolean channel(String value) {
         return clean(value, CHANNEL) && value.length() >= 2
-                && (value.startsWith("#") || value.startsWith("&"))
+                && (value.startsWith("#") || value.startsWith("&")
+                    || value.startsWith("+") || value.startsWith("!"))
                 && value.indexOf(',') < 0 && value.indexOf(':') < 0
                 && value.codePoints().noneMatch(Character::isSpaceChar);
     }
@@ -228,6 +229,7 @@ final class IrcPresentation {
     static String eventBody(IrcClient.Event event) {
         return switch (event.kind()) {
             case OTR -> "";
+            case INVITE -> visible(event.text());
             case ERROR -> event.text().matches("[45][0-9]{2}") ? event.text() : "";
             default -> visible(event.text());
         };

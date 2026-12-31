@@ -16,6 +16,7 @@ import android.Manifest;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.os.Build;
+import android.os.SystemClock;
 import android.view.ContextThemeWrapper;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -40,9 +41,13 @@ import com.google.android.material.checkbox.MaterialCheckBox;
 import com.google.android.material.navigation.NavigationBarView;
 import com.google.android.material.textfield.TextInputLayout;
 
+import java.io.IOException;
+import java.nio.channels.SocketChannel;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.Test;
@@ -291,6 +296,49 @@ public final class IrcFragmentTest {
                 assertNotNull(root.findViewById(R.id.irc_connect));
                 assertNull(root.findViewById(R.id.irc_history));
             });
+        }
+    }
+
+    @Test
+    public void rejectedChannelCloseRunsInsteadOfLeakingTheDescriptor() throws Exception {
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        IrcClient.STOP.execute(() -> {
+            entered.countDown();
+            try {
+                release.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        assertTrue(entered.await(5, TimeUnit.SECONDS));
+        SocketChannel[] channels = new SocketChannel[4];
+        try {
+            for (int i = 0; i < channels.length; ++i)
+                channels[i] = SocketChannel.open();
+            for (SocketChannel channel : channels)
+                IrcClient.closeLater(channel);
+            release.countDown();
+            long deadline = SystemClock.elapsedRealtime() + 5_000L;
+            boolean allClosed;
+            do {
+                allClosed = true;
+                for (SocketChannel channel : channels)
+                    allClosed &= !channel.isOpen();
+                if (allClosed)
+                    break;
+                SystemClock.sleep(10L);
+            } while (SystemClock.elapsedRealtime() < deadline);
+            assertTrue("a rejected channel close was discarded", allClosed);
+        } finally {
+            release.countDown();
+            for (SocketChannel channel : channels)
+                if (channel != null)
+                    try {
+                        channel.close();
+                    } catch (IOException ignored) {
+                        // Best-effort fixture cleanup.
+                    }
         }
     }
 

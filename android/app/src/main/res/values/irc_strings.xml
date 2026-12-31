@@ -89,6 +89,7 @@ license details.
     <string name="irc_reply">Server reply</string>
     <string name="irc_error">IRC error</string>
     <string name="irc_status">IRC activity</string>
+    <string name="irc_invited">Invited</string>
     <string name="irc_no_otr">OTR unavailable</string>
     <string name="irc_hidden">Content hidden</string>
     <string name="irc_time">Server time · %1$s</string>

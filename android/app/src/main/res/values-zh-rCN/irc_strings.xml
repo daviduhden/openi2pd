@@ -88,6 +88,7 @@ license details.
     <string name="irc_reply">服务器回复</string>
     <string name="irc_error">IRC 错误</string>
     <string name="irc_status">IRC 动态</string>
+    <string name="irc_invited">邀请</string>
     <string name="irc_no_otr">OTR 不可用</string>
     <string name="irc_hidden">内容已隐藏</string>
     <string name="irc_time">服务器时间 · %1$s</string>

@@ -616,6 +616,7 @@ final class IrcViews {
             case ERROR -> R.string.irc_error;
             case STATUS -> R.string.irc_status;
             case OTR -> R.string.irc_no_otr;
+            case INVITE -> R.string.irc_invited;
         };
     }
 }

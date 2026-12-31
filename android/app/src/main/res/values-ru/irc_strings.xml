@@ -88,6 +88,7 @@ license details.
     <string name="irc_reply">Ответ сервера</string>
     <string name="irc_error">Ошибка IRC</string>
     <string name="irc_status">Событие IRC</string>
+    <string name="irc_invited">Приглашение</string>
     <string name="irc_no_otr">OTR недоступен</string>
     <string name="irc_hidden">Содержимое скрыто</string>
     <string name="irc_time">Время сервера · %1$s</string>
