@@ -15,9 +15,10 @@ recorded. Do not claim runtime validation from this file.
   `test-privsep-openbsd-imsg`), Linux seccomp/Landlock/capabilities/admission/cgroups
   (`test-privsep-linux-sandbox`, `test-privsep-protocol`), FreeBSD Capsicum
   (`test-freebsd-capsicum`), Windows token/AppContainer/job/pipe ACL and live
-  `RunWindowsWorker` startup with NUL stdio fallback, read-before-impersonate
-  first-frame acceptance and retained timeout rejection
-  (`test-privsep-windows-*`), macOS public sandbox/XPC boundary, Android
+  `RunWindowsWorker` startup with NUL stdio fallback, explicitly applied
+  low-integrity pipe label, read-before-impersonate first-frame acceptance and
+  retained timeout rejection (`test-privsep-windows-*`), macOS public
+  sandbox/XPC boundary, Android
   manifest/JNI/Keystore/SAF/device (`check-android-dialog-authority.cmake`,
   `SecurityStatusTest`, `RouterComponentAuthorityTest`, `UiContractTest`,
   `LocaleResourceTest`).

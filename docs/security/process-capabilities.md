@@ -583,7 +583,11 @@ overlapped I/O deadlines and the common versioned frame. Pipe names must start
 with `\\.\pipe\`; a remote UNC name is rejected. The protected DACL is built
 from SDDL and grants the process user, local `SYSTEM` and the specific
 container SID for a container worker. It excludes Everyone, Authenticated
-Users and anonymous access. The pipe inherits no ACEs.
+Users and anonymous access. The pipe inherits no ACEs. For low-integrity or
+container peers the mandatory label is applied after creation with
+`SetSecurityInfo(..., LABEL_SECURITY_INFORMATION, ...)` on the first-instance
+handle (which carries `WRITE_OWNER`), rather than depending on
+`SeSecurityPrivilege` for an object-creation SACL.
 
 `SO_PEERCRED` has no Windows equivalent for a pipe; the server first reads one
 bounded frame from the connected pipe, then obtains the client PID/session

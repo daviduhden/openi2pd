@@ -59,6 +59,9 @@
 #ifndef SYSTEM_MANDATORY_LABEL_NO_WRITE_UP
 #define SYSTEM_MANDATORY_LABEL_NO_WRITE_UP 0x1L
 #endif
+#ifndef LABEL_SECURITY_INFORMATION
+#define LABEL_SECURITY_INFORMATION 0x00000010L
+#endif
 #ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
 #define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800
 #endif
@@ -1833,6 +1836,32 @@ i2p::expected<WindowsServer, std::string> WindowsServer::Create (
 		LocalFree (descriptor);
 		return i2p::unexpected ("CreateNamedPipe: " + Win32ErrorText (GetLastError ()));
 	}
+	if (lowIntegrityPeer || !extraSid.empty ())
+	{
+		// A new object's SACL requires SeSecurityPrivilege, which the
+		// medium-integrity service does not keep enabled. Apply the mandatory
+		// label explicitly instead. The first-instance pipe handle carries
+		// WRITE_OWNER (the FILE_FLAG_FIRST_PIPE_INSTANCE bit is overloaded in
+		// dwOpenMode), and SetSecurityInfo with LABEL_SECURITY_INFORMATION
+		// needs WRITE_OWNER rather than SeSecurityPrivilege.
+		BOOL saclPresent = FALSE;
+		BOOL saclDefaulted = FALSE;
+		PACL sacl = nullptr;
+		if (!GetSecurityDescriptorSacl (descriptor, &saclPresent, &sacl, &saclDefaulted) || !saclPresent || !sacl)
+		{
+			CloseHandle (pipe);
+			LocalFree (descriptor);
+			return i2p::unexpected ("pipe security descriptor has no low-integrity SACL");
+		}
+		const DWORD labelError = SetSecurityInfo (
+			pipe, SE_KERNEL_OBJECT, LABEL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, sacl);
+		if (labelError != ERROR_SUCCESS)
+		{
+			CloseHandle (pipe);
+			LocalFree (descriptor);
+			return i2p::unexpected ("SetSecurityInfo(pipe low label): " + Win32ErrorText (labelError));
+		}
+	}
 	return WindowsServer (pipe, pipeName, userSid, descriptor);
 }
 
@@ -3571,6 +3600,13 @@ int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, 
 	if (!connected)
 	{
 		WorkerFault ("privsep worker: cannot connect to the supervisor pipe");
+		const std::string & error = connected.error ();
+		if (error.find ("WaitNamedPipe/CreateFile") != std::string::npos) return 20;
+		if (error.find ("SetNamedPipeHandleState") != std::string::npos) return 21;
+		if (error.find ("GetNamedPipeServerProcessId") != std::string::npos) return 22;
+		if (error.find ("GetNamedPipeServerSessionId") != std::string::npos) return 23;
+		if (error.find ("server PID/session") != std::string::npos) return 24;
+		if (error.find ("not local") != std::string::npos) return 25;
 		return 17;
 	}
 	auto & channel = *connected;
