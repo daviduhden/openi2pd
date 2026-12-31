@@ -1516,10 +1516,6 @@ namespace transport
 			memcpy (m_SendIV.buf, m_Sipkeysab + 16, 8);
 			Established (false, handshake);
 			ReceiveLength ();
-
-			// TODO: remove
-			// m_SendQueue.push_back (CreateDeliveryStatusMsg (1));
-			// SendQueue ();
 		}
 	}
 
@@ -2467,20 +2463,24 @@ namespace transport
 				break;
 			}
 			case eNTCP2BlkTermination:
-				// Java NTCP2Payload: the Termination block is exactly 9 bytes
-				// (8-byte receive count + reason). A malformed termination is
-				// fatal, but it is never answered with another Termination: the
-				// peer is already closing and a reply could loop.
-				if (size != 9)
+				// Java NTCP2Payload.processPayload(): a Termination block has at
+				// least the 8-byte receive count and one reason byte. Trailing
+				// extension bytes belong to the declared block and are ignored;
+				// the bounded block reader has already checked them against the
+				// frame. A malformed termination is fatal, but it is never
+				// answered with another Termination: the peer is already closing
+				// and a reply could loop.
+				if (size < 9)
 				{
-					LogPrint (eLogError, "NTCP2: Unexpected termination block size ", size, " from ", m_RemoteEndpoint);
+					LogPrint (eLogError, "NTCP2: Termination block is too short ", size, " from ", m_RemoteEndpoint);
 					Terminate ();
 					m_Handler.Flush ();
 					return;
 				}
 				{
+					const uint64_t received = bufbe64toh (data.data ());
 					const auto reason = static_cast<NTCP2TerminationReason> (data[8]);
-					LogPrint (eLogDebug, "NTCP2: Termination. reason=", (int)reason);
+					LogPrint (eLogDebug, "NTCP2: Termination. reason=", (int)reason, " received=", received);
 					// Java NTCPConnection.gotTermination applies a per-hash
 					// unreachable signal for REASON_BANNED so the next
 					// ConnectToPeer does not retry a router that banned us.
@@ -3676,7 +3676,7 @@ namespace transport
 						conn->SetRemoteEndpoint (ep);
 						conn->ServerLogin (i2p::util::net::IsYggdrasilAddress (ep.address ())
 								? 2
-								: m_Version); // yggdrasil is always 2 for now
+								: m_Version); // Yggdrasil connections always use NTCP2 version 2
 						conn = nullptr;
 					}
 					else
@@ -3853,7 +3853,7 @@ namespace transport
 		{
 		case eSocksProxy:
 		{
-			// TODO: support username/password auth etc
+			// Socks5Handshake offers only the no-authentication method.
 			Socks5Handshake (conn->GetSocket (), conn->GetRemoteEndpoint (),
 				[conn, timer] (const boost::system::error_code & ec)
 				{

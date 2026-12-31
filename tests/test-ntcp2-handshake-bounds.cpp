@@ -15,11 +15,13 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "I2PEndian.h"
 #include "I2NPProtocol.h"
 #include "Identity.h"
+#include "Log.h"
 #include "NTCP2.h"
 #include "Timestamp.h"
 
@@ -28,6 +30,11 @@ namespace i2p::transport
 // Isolate the service-thread registry from global transport callbacks.
 struct NTCP2AdmissionTestAccess
 {
+	static void ProcessFrame (NTCP2Session & session, const uint8_t * frame, size_t len)
+	{
+		session.ProcessNextFrame (frame, len);
+	}
+
 	static void CheckServerLifetime ()
 	{
 		NTCP2Server server;
@@ -379,6 +386,86 @@ void TestLengthReadDeadlineLifetime ()
 	server.GetService ().poll ();
 	assert (session->IsTerminated ());
 }
+
+const char * LogLevelName (LogLevel level)
+{
+	switch (level)
+	{
+	case eLogNone: return "none";
+	case eLogCritical: return "critical";
+	case eLogError: return "error";
+	case eLogWarning: return "warn";
+	case eLogInfo: return "info";
+	case eLogDebug: return "debug";
+	case eNumLogLevels: break;
+	}
+	return "info";
+}
+
+void TestTerminationBlockSizes ()
+{
+	using namespace i2p::transport;
+	auto & logger = i2p::log::Logger ();
+	const auto previousLevel = logger.GetLogLevel ();
+	logger.SetLogLevel ("debug");
+	NTCP2Server server;
+	const auto address = boost::asio::ip::make_address ("192.0.2.1");
+	auto makeSession = [&server, address] ()
+	{
+		auto session = std::make_shared<NTCP2Session> (server);
+		session->SetRemoteEndpoint ({ address, 12345 });
+		return session;
+	};
+	auto run = [&] (const Payload & frame, const std::string & expectedReason, const std::string & rejectedMessage)
+	{
+		auto session = makeSession ();
+		LogPrint (eLogWarning, "ntcp2-termination-capture-begin");
+		const auto before = logger.GetRecent (0, i2p::log::LOG_RECENT_CAPACITY);
+		uint64_t cursor = 0;
+		for (const auto & record : before)
+			if (record.text == "ntcp2-termination-capture-begin") cursor = record.sequence;
+		assert (cursor);
+		NTCP2AdmissionTestAccess::ProcessFrame (*session, frame.data (), frame.size ());
+		assert (session->IsTerminated ());
+		bool sawExpected = false;
+		for (const auto & record : logger.GetRecent (cursor, i2p::log::LOG_RECENT_CAPACITY))
+		{
+			if (!expectedReason.empty () && record.text.find (expectedReason) != std::string::npos) sawExpected = true;
+			assert (record.text.find (rejectedMessage) == std::string::npos);
+		}
+		assert (expectedReason.empty () || sawExpected);
+	};
+
+	// Java NTCP2Payload accepts the first 9 bytes of a Termination block and
+	// ignores trailing extension bytes inside the declared block bounds.
+	Payload exact (9, 0);
+	exact[8] = static_cast<uint8_t> (eNTCP2TerminationReceived);
+	Payload exactFrame;
+	AppendBlock (exactFrame, eNTCP2BlkTermination, exact);
+	run (exactFrame, "NTCP2: Termination. reason=1", "Termination block is too short");
+
+	Payload extended (13, 0);
+	extended[8] = static_cast<uint8_t> (eNTCP2RouterShutdown);
+	for (size_t i = 9; i < extended.size (); ++i) extended[i] = 0xAA;
+	Payload extendedFrame;
+	AppendBlock (extendedFrame, eNTCP2BlkTermination, extended);
+	run (extendedFrame, "NTCP2: Termination. reason=3", "Termination block is too short");
+	run (extendedFrame, "NTCP2: Termination. reason=3", "Unexpected termination block size");
+
+	// A shorter block remains malformed and never decodes a reason byte.
+	Payload truncated (8, 0);
+	Payload truncatedFrame;
+	AppendBlock (truncatedFrame, eNTCP2BlkTermination, truncated);
+	run (truncatedFrame, "", "NTCP2: Termination. reason=");
+	LogPrint (eLogWarning, "ntcp2-termination-short-check");
+	const auto shortRecent = logger.GetRecent (0, i2p::log::LOG_RECENT_CAPACITY);
+	bool sawShort = false;
+	for (const auto & record : shortRecent)
+		if (record.text.find ("NTCP2: Termination block is too short 8") != std::string::npos) sawShort = true;
+	assert (sawShort);
+
+	logger.SetLogLevel (LogLevelName (previousLevel));
+}
 }
 
 int main ()
@@ -414,6 +501,7 @@ int main ()
 	TestEstablishDeadlineLifetime ();
 	TestHandshakeOwnership ();
 	TestLengthReadDeadlineLifetime ();
+	TestTerminationBlockSizes ();
 	// spec/ntcp2-hybrid Maximum Padding: message 1 (SessionRequest).
 	static_assert (i2p::transport::NTCP2GetMaxHandshakePadding (2, false) == 880);
 	static_assert (i2p::transport::NTCP2GetMaxHandshakePadding (3, false) == 880);
