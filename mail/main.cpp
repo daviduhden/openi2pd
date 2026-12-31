@@ -64,6 +64,12 @@ std::string FileLabel (size_t index, std::string_view name, size_t bytes)
 	return "#" + std::to_string (index + 1) + "  " + std::to_string (bytes) + " B  " + std::string (name);
 }
 
+std::string ContactLabel (const Contact & item)
+{
+	const auto address = item.account + "@mail.i2p";
+	return item.name.empty () ? address : item.name + " <" + address + ">";
+}
+
 Screen Frame (std::string_view label)
 {
 	return Screen (label, tr ("Terminal too small"));
@@ -175,13 +181,13 @@ class Console
 		document.append (question).append ("\n\n").append (data);
 		Review review;
 		Editor answer;
-		answer.Reset (Profile::Default, { }, true, 8);
+		answer.Reset (m_Options.profile, { }, true, 8);
 		for (;;)
 		{
 			const auto frame = Frame (tr ("Confirm"));
 			const auto page = frame.Page () ? frame.Page () - 1 : 0;
 			if (review.Resize (frame.height, frame.width) && !answer.Rejected ())
-				answer.Reset (Profile::Default, { }, true, 8);
+				answer.Reset (m_Options.profile, { }, true, 8);
 			const auto lines = Wrap (document, std::max (2, frame.width - 1));
 			const bool last = review.Last (lines.size (), page);
 			for (size_t i = 0; i < page && review.top + i < lines.size (); ++i)
@@ -194,7 +200,7 @@ class Console
 			if (key == term::KEY_RESIZE)
 			{
 				review = { };
-				if (!answer.Rejected ()) answer.Reset (Profile::Default, { }, true, 8);
+				if (!answer.Rejected ()) answer.Reset (m_Options.profile, { }, true, 8);
 				continue;
 			}
 			if (key == term::KEY_PASTE_REJECTED || key == term::KEY_PASTE)
@@ -217,7 +223,7 @@ class Console
 			if (key == term::KEY_PPAGE && review.top)
 			{
 				review.Back (page);
-				answer.Reset (Profile::Default, { }, true, 8);
+				answer.Reset (m_Options.profile, { }, true, 8);
 				continue;
 			}
 			const auto result = answer.Handle (key);
@@ -242,6 +248,7 @@ class Console
 			+ std::string (m_Endpoint.external ? tr ("External I2P tunnel. Verify the listener yourself.")
 				: tr ("Native route check required"));
 		if (imap) context.append ("\n").append (tr ("Use only the password for this IMAP server. No TLS."));
+		if (imap && !m_Options.imapFolder.empty ()) context.append ("\n").append (m_Options.imapFolder);
 		auto secret = std::make_unique<Secret> ();
 		PasswordField field (*secret);
 		auto end = Clock::now () + std::chrono::minutes (2);
@@ -347,14 +354,15 @@ class Console
 			const bool message = mode == Reading::Message || mode == Reading::Envelope;
 			const bool canOpen = mode == Reading::Envelope && ProtectionEnabled ();
 			frame.Footer (status, canOpen ? tr ("p open OpenPGP · x save file · / search · ? help")
-				: mode == Reading::Protected ? tr ("x save file · / search · q close")
-				: message ? tr ("r reply · R reply all · f forward · x save file · / search") : tr ("Enter to close"));
+				: mode == Reading::Protected ? tr ("x save file · / search · ? help · q close")
+				: message ? tr ("r reply · R reply all · f forward · x save file · / search · ? help")
+				: tr ("/ search · ? help · q close"));
 			const int key = frame.Read ();
 			if (CancelKey (key) || key == 'q' || Enter (key)) return 0;
 			if (Navigate (m_Options.profile, key, top, lines.size (), page)) continue;
 			if (message && (key == 'r' || key == 'R' || key == 'f')) return key;
 			if ((canOpen && key == 'p') || (mode != Reading::Text && key == 'x')) return key;
-			if (mode != Reading::Text && (key == '?' || key == term::KEY_F1)) { Help (); continue; }
+			if (key == '?' || key == term::KEY_F1) { Help (); continue; }
 			if (key == '/' || (key == 'n' && !needle.empty ()))
 			{
 				try
@@ -451,13 +459,15 @@ class Console
 	void Help () const
 	{
 		auto document = std::string (tr ("I2P mail · r read · w write · q quit")) + "\n"
-			+ std::string (tr ("a account · x forget · l refresh · m sizes only")) + "\n"
+			+ std::string (tr ("a account · c contacts · x forget · e recovery · l refresh · m sizes only")) + "\n"
 			+ std::string (tr ("Enter inbox · d drafts · s sent · ? help")) + "\n\n"
 			+ std::string (tr ("Enter open · h headers · / filter · l refresh · r number")) + "\n"
 			+ std::string (tr ("r reply · R reply all · f forward · x save file · / search")) + "\n\n"
-			+ std::string (tr ("Enter edit · a attach · x remove file · s send")) + "\n"
+			+ std::string (tr ("Enter edit · a attach · c contact · x remove file · s send")) + "\n"
 			+ std::string (tr ("v preview · q keep draft · D discard")) + "\n"
 			+ std::string (tr ("Enter edit · i insert · a append · x remove")) + "\n\n"
+			+ std::string (tr ("Contacts and search: c inserts a saved account; filters accept several words.")) + "\n"
+			+ std::string (tr ("e checks .openi2pd-mail.part staging files (removes them on Unix).")) + "\n"
 			+ std::string (Retention ()) + "\n"
 			+ std::string (RouteHint ());
 		if (!m_Options.drafts.empty ())
@@ -751,10 +761,11 @@ class Console
 		try
 		{
 			Receive (box, service,
-				[service, selected = box.inbox->Select (index)] (Tunnel & channel, std::string_view account,
-					std::string_view password)
+				[service, folder = m_Options.imapFolder, selected = box.inbox->Select (index)]
+				(Tunnel & channel, std::string_view account, std::string_view password)
 				{
-					if (service == Service::IMAP) return OpenImap (channel, account, password, selected);
+					if (service == Service::IMAP)
+						return OpenImap (channel, account, password, selected, folder);
 					return Open (channel, account, password, selected);
 				});
 		}
@@ -771,9 +782,11 @@ class Console
 		const auto service = m_Options.Incoming ();
 		if (const auto index = box.NumberedIndex (number, service)) return OpenSelected (box, *index);
 		Receive (box, service,
-			[service, number] (Tunnel & channel, std::string_view account, std::string_view password)
+			[service, number, folder = m_Options.imapFolder]
+			(Tunnel & channel, std::string_view account, std::string_view password)
 			{
-				if (service == Service::IMAP) return ReadImap (channel, account, password, number);
+				if (service == Service::IMAP)
+					return ReadImap (channel, account, password, number, folder);
 				return Read (channel, account, password, number);
 			});
 	}
@@ -782,10 +795,12 @@ class Console
 	{
 		const auto service = m_Options.Incoming ();
 		box.inbox = Transaction<Inbox> (service, box.account,
-			[service, headers, previous = box.inbox] (Tunnel & channel, std::string_view account, std::string_view password)
+			[service, headers, folder = m_Options.imapFolder, previous = box.inbox]
+			(Tunnel & channel, std::string_view account, std::string_view password)
 			{
 				const auto * snapshot = previous ? &*previous : nullptr;
-				if (service == Service::IMAP) return ScanImap (channel, account, password, headers, snapshot);
+				if (service == Service::IMAP)
+					return ScanImap (channel, account, password, headers, snapshot, folder);
 				return Scan (channel, account, password, headers, snapshot);
 			});
 	}
@@ -800,7 +815,9 @@ class Console
 			if (!box.inbox || box.inbox->list.messages.empty ()) return Notice (tr ("Empty mailbox"));
 			const auto & inbox = *box.inbox;
 			const auto rows = inbox.Filter (filter);
-			const auto key = Menu (PairLabel (tr ("Inbox"), box.account),
+			const auto folder = m_Options.Incoming () == Service::IMAP && !m_Options.imapFolder.empty ()
+				? std::string_view (m_Options.imapFolder) : std::string_view (tr ("Inbox"));
+			const auto key = Menu (PairLabel (folder, box.account),
 				tr ("Enter open · h headers · / filter · l refresh · r number"), rows.size (), cursor,
 				[&] (size_t i)
 				{
@@ -832,10 +849,12 @@ class Console
 				try
 				{
 					auto page = Transaction<Inbox> (service, box.account,
-						[service, selected = inbox.SelectHeaders (index)] (Tunnel & channel,
+						[service, folder = m_Options.imapFolder,
+							selected = inbox.SelectHeaders (index)] (Tunnel & channel,
 							std::string_view account, std::string_view password)
 						{
-							if (service == Service::IMAP) return LoadImapPage (channel, account, password, selected);
+							if (service == Service::IMAP)
+								return LoadImapPage (channel, account, password, selected, folder);
 							return LoadPage (channel, account, password, selected);
 						});
 					// Either end of the inventory can change on refresh.
@@ -984,8 +1003,27 @@ class Console
 	size_t OpenDraft (Maildrop & box) const
 	{
 		Require (box.drafts.size () < MaxDrafts, Reason::TooLarge);
-		const auto name = Input (tr ("Local filename"), MaxFilename);
-		Require (LocalName (name), Reason::InvalidInput);
+		const auto files = Wait<std::vector<std::string>> (
+			[&store = m_Drafts] (std::stop_token stop) { return PrivateFile::List (store, stop); });
+		if (files.empty ())
+		{
+			Notice (tr ("No saved drafts"));
+			throw Cancel { };
+		}
+		size_t selected = 0;
+		std::string name;
+		for (;;)
+		{
+			const auto key = Menu (PairLabel (tr ("Saved drafts"), box.account),
+				tr ("Enter open · q close"), files.size (), selected,
+				[&] (size_t i) { return files[i]; });
+			if (key == 'q') throw Cancel { };
+			if (key == term::KEY_ENTER)
+			{
+				name = files[selected];
+				break;
+			}
+		}
 		const auto path = m_Options.drafts + "/" + name;
 		Confirm (tr ("Read this saved draft?"), box.account + "@mail.i2p\n\n" + path);
 		auto candidate = Wait<std::unique_ptr<SavedDraft>> (
@@ -999,6 +1037,99 @@ class Console
 		AppendReview (review, box.account, candidate->Preview ());
 		Confirm (tr ("Restore this copy as a locked draft?"), review);
 		return candidate->Restore (box);
+	}
+
+	void Contacts (Maildrop & box) const
+	{
+		size_t cursor = 0;
+		for (;;)
+		{
+			const auto key = Menu (PairLabel (tr ("Contacts"), box.account),
+				tr ("a add · x remove · q close"), box.contacts.size (), cursor,
+				[&] (size_t i) { return ContactLabel (box.contacts[i]); }, { }, tr ("No contacts"));
+			if (key == 'q') return;
+			Attempt ([&]
+			{
+				if (key == 'a')
+				{
+					auto name = Input (tr ("Contact name (optional)"), MaxContactName);
+					const auto account = Input (tr ("Account without @mail.i2p"), 64);
+					cursor = box.SaveContact (std::move (name), account);
+				}
+				else if (key == 'x' && !box.contacts.empty ())
+				{
+					Confirm (tr ("Remove this contact?"), ContactLabel (box.contacts[cursor]));
+					box.RemoveContact (cursor);
+				}
+			});
+		}
+	}
+
+	bool PickContact (const Maildrop & box, std::string & field) const
+	{
+		if (box.contacts.empty ())
+		{
+			Notice (tr ("No contacts"));
+			return false;
+		}
+		size_t selected = 0;
+		for (;;)
+		{
+			const auto key = Menu (PairLabel (tr ("Contacts"), box.account),
+				tr ("Enter add · q close"), box.contacts.size (), selected,
+				[&] (size_t i) { return ContactLabel (box.contacts[i]); });
+			if (key == 'q') return false;
+			if (key == term::KEY_ENTER)
+			{
+				if (!AppendContact (field, box.contacts[selected].account))
+					Notice (tr ("Contact already in this recipient field"));
+				return true;
+			}
+		}
+	}
+
+	void RecoverStages () const
+	{
+		const bool drafts = !m_Options.drafts.empty ();
+		const bool files = !m_Options.directory.empty ();
+		if (!drafts && !files)
+		{
+			Notice (tr ("No private drafts or attachment directory configured."));
+			return;
+		}
+		const auto present = Wait<std::array<bool, 2>> (
+			[&draftsStore = m_Drafts, &filesStore = m_Files, drafts, files] (std::stop_token stop)
+			{
+				std::array<bool, 2> found { };
+				if (drafts) found[0] = PrivateFile::HasStage (draftsStore, stop);
+				if (files) found[1] = PrivateFile::HasStage (filesStore, stop);
+				return found;
+			});
+		if (!present[0] && !present[1])
+		{
+			Notice (tr ("No interrupted staging file found."));
+			return;
+		}
+		std::string review;
+		const text::EraseOnExit clear (review);
+		if (present[0])
+			review.append (m_Options.drafts).append ("/").append (PrivateFile::StageName ()).append ("\n");
+		if (present[1])
+			review.append (m_Options.directory).append ("/").append (PrivateFile::StageName ()).append ("\n");
+		if (!PrivateFile::CanRemoveStage)
+		{
+			review.append ("\n").append (tr ("Remove .openi2pd-mail.part from the private directory manually."));
+			Notice (review);
+			return;
+		}
+		Confirm (tr ("Remove these interrupted staging files?"), review);
+		(void)Wait<bool> ([&draftsStore = m_Drafts, &filesStore = m_Files, present] (std::stop_token stop)
+		{
+			if (present[0]) (void)PrivateFile::RemoveStage (draftsStore, stop);
+			if (present[1]) (void)PrivateFile::RemoveStage (filesStore, stop);
+			return true;
+		}, Effect::Publish);
+		Notice (tr ("Staging files removed. Check saved files yourself."));
 	}
 
 #if defined(I2PD_HAVE_OPENPGP)
@@ -1146,7 +1277,7 @@ class Console
 			if (ProtectionEnabled ()) title = PairLabel (PairLabel ("p", Policy (draft.protection)), title);
 #endif
 			const auto key = Menu (title,
-				tr ("Enter edit · a attach · x remove file · s send"), 5 + content.attachments.size (), cursor,
+				tr ("Enter edit · a attach · c contact · x remove file · s send"), 5 + content.attachments.size (), cursor,
 				[&] (size_t row)
 				{
 					switch (row)
@@ -1174,11 +1305,23 @@ class Console
 				else if (key == 's') finished = Submit (box, index);
 				else if (key == 'v')
 					ReviewLetter (tr ("Drafts"), box.account, content, DraftReview::Preview);
-				else if (key == 'b' && !m_Options.drafts.empty ()) SaveDraft (box, index);
+				else if (key == 'b')
+				{
+					if (!m_Options.drafts.empty ()) SaveDraft (box, index);
+					else Notice (tr ("Saving drafts requires --drafts DIR"));
+				}
 				else if (draft.uncertain) Notice (tr ("No delivery confirmation. Check before retrying."));
 #if defined(I2PD_HAVE_OPENPGP)
-				else if (key == 'p' && ProtectionEnabled ()) SelectPolicy (draft);
+				else if (key == 'p')
+				{
+					if (ProtectionEnabled ()) SelectPolicy (draft);
+					else Notice (tr ("OpenPGP requires --openpgp DIR"));
+				}
+#else
+				else if (key == 'p') Notice (tr ("OpenPGP is not available in this build"));
 #endif
+				else if (key == 'c' && cursor < 3)
+					(void)PickContact (box, cursor == 0 ? content.to : cursor == 1 ? content.cc : content.bcc);
 				else if (key == 'a') Attach (content);
 				else if (key == 'x' && cursor >= 5)
 				{
@@ -1233,14 +1376,8 @@ class Console
 			{ return sent ? box.sent[i] : box.drafts[i].content; };
 			std::vector<size_t> rows;
 			for (size_t i = count; i; --i)
-			{
-				const auto & item = letter (i - 1);
-				if (filter.empty () || detail::Lower (item.subject).find (filter) != filter.npos
-					|| detail::Lower (item.to).find (filter) != filter.npos
-					|| detail::Lower (item.cc).find (filter) != filter.npos
-					|| detail::Lower (item.body).find (filter) != filter.npos)
+				if (LocalMatch (letter (i - 1), filter))
 					rows.push_back (i - 1);
-			}
 			const int key = Menu (PairLabel (title, box.account), tr ("Enter open · / filter · q close"),
 				rows.size (), cursor, [&] (size_t i)
 				{
@@ -1254,7 +1391,7 @@ class Console
 			{
 				if (key == '/')
 				{
-					filter = detail::Lower (Input (tr ("Filter"), 128, filter));
+					filter = Input (tr ("Filter"), 128, filter);
 					cursor = 0;
 				}
 				else if (copies && key == 'o')
@@ -1264,7 +1401,12 @@ class Console
 					cursor = 0;
 					Compose (box, index);
 				}
-				else if (copies && key == 'b' && !rows.empty ()) SaveDraft (box, rows[cursor]);
+				else if (key == 'b' && !sent)
+				{
+					if (copies && !rows.empty ()) SaveDraft (box, rows[cursor]);
+					else if (!copies) Notice (tr ("Saving drafts requires --drafts DIR"));
+				}
+				else if (key == 'o' && !sent && !copies) Notice (tr ("Saving drafts requires --drafts DIR"));
 				else if (key == term::KEY_ENTER && !rows.empty ())
 				{
 					if (sent) ReviewLetter (title, box.account, letter (rows[cursor]), DraftReview::Preview);
@@ -1294,7 +1436,7 @@ public:
 		for (;;)
 		{
 			const int key = Menu (title,
-				tr ("a account · x forget · l refresh · m sizes only"), m_Accounts.Size (), m_Current,
+				tr ("a account · c contacts · x forget · e recovery · l refresh · m sizes only"), m_Accounts.Size (), m_Current,
 				[&] (size_t i)
 				{
 					const auto & box = m_Accounts.At (i);
@@ -1323,16 +1465,31 @@ public:
 					m_Current = 0;
 					return;
 				}
-				if (!(key == 'p' && ProtectionEnabled ()) && key != 'r' && key != 'w' && key != 'l' && key != 'm' && key != 'd'
-					&& key != 's' && key != term::KEY_ENTER && key != 'a') return;
+				if (key == 'p')
+				{
+#if defined(I2PD_HAVE_OPENPGP)
+					if (ProtectionEnabled () && m_Accounts.Size ())
+						PublicKeys (m_Accounts.At (m_Current).account);
+					else if (!ProtectionEnabled ())
+						Notice (tr ("OpenPGP requires --openpgp DIR"));
+#else
+					Notice (tr ("OpenPGP is not available in this build"));
+#endif
+					return;
+				}
+				if (key != 'r' && key != 'w' && key != 'l' && key != 'm' && key != 'd'
+					&& key != 's' && key != term::KEY_ENTER && key != 'a' && key != 'c' && key != 'e') return;
+				if (key == 'e')
+				{
+					RecoverStages ();
+					return;
+				}
 				if (key == 'a' || !m_Accounts.Size ())
 					m_Current = m_Accounts.Add (Input (tr ("Account without @mail.i2p"), 64));
 				auto & box = m_Accounts.At (m_Current);
 				if (key == 'r') ByNumber (box);
 				else if (key == 'w') Write (box);
-#if defined(I2PD_HAVE_OPENPGP)
-				else if (key == 'p') PublicKeys (box.account);
-#endif
+				else if (key == 'c') Contacts (box);
 				else if (key == 'd' || key == 's') Folder (box, key == 's');
 				else if (key != 'a')
 				{
@@ -1353,7 +1510,8 @@ int main (int argc, char ** argv)
 		if (arguments.empty ()) return 1;
 		if (arguments.size () == 2 && arguments[1] == "--help")
 		{
-			std::puts ("i2pd-mail [[--socket ENDPOINT] [--imap DESTINATION.i2p] | --trust-external-tunnel]\n"
+			std::puts ("i2pd-mail [[--socket ENDPOINT] [--imap DESTINATION.i2p [--imap-folder NAME]]\n"
+				"           | --trust-external-tunnel]\n"
 				"          [--attachments DIR] [--drafts DIR]\n"
 #if defined(I2PD_HAVE_OPENPGP)
 				"          [--openpgp DIR]\n"
@@ -1361,7 +1519,7 @@ int main (int argc, char ** argv)
 				"          [--keymap default|vi|emacs] [--lang en|es|ru|zh-Hans]");
 			return 0;
 		}
-		if (arguments.size () > 15) return 2;
+		if (arguments.size () > 17) return 2;
 		// Never read credentials through a redirected POSIX descriptor.
 		// Disable dumps before entering the terminal or opening IPC.
 		i2p::app::ConsoleProcess process;

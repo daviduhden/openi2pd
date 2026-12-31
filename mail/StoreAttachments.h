@@ -22,6 +22,8 @@
 #include <utility>
 #include <vector>
 #ifndef _WIN32
+#include "../libi2pd/FS.h"
+#include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -32,6 +34,7 @@
 
 namespace i2p::mail::workspace
 {
+inline constexpr size_t MaxStoredFiles = 256;
 /// Restrict the local choice to one visible portable filename.
 /// A MIME filename is never an operand of this adapter.
 inline bool LocalName (std::string_view name)
@@ -101,6 +104,49 @@ class PrivateFile final
 {
 	static constexpr std::string_view Temporary = ".openi2pd-mail.part";
 public:
+	static constexpr bool CanRemoveStage = false;
+	static constexpr std::string_view StageName () noexcept { return Temporary; }
+
+	/// The shared Windows backend has no leaf-delete primitive yet.
+	/// Detect an interrupted stage so the UI can give manual guidance.
+	static bool HasStage (const PrivateDirectory & store, std::stop_token stop = { })
+	{
+		Require (!stop.stop_requested ());
+		CheckPrivateStatus (store.Native ().Recheck (stop));
+		std::vector<std::string> names;
+		CheckPrivateStatus (store.Native ().List (names));
+		Require (!stop.stop_requested ());
+		for (const auto & name : names)
+			if (std::string_view (name) == Temporary) return true;
+		return false;
+	}
+
+	/// Windows has no private leaf-delete primitive yet. Refuse an
+	/// interrupted stage instead of reporting cleanup, so the UI keeps
+	/// manual recovery guidance and no file is removed.
+	static bool RemoveStage (const PrivateDirectory & store, std::stop_token stop = { })
+	{
+		CheckPrivateStatus (store.Native ().Recheck (stop));
+		Require (!HasStage (store, stop), Reason::Unsupported);
+		return false;
+	}
+
+	/// Enumerate visible private leaf names for the saved-draft picker.
+	static std::vector<std::string> List (const PrivateDirectory & store, std::stop_token stop = { })
+	{
+		Require (!stop.stop_requested ());
+		CheckPrivateStatus (store.Native ().Recheck (stop));
+		std::vector<std::string> names;
+		CheckPrivateStatus (store.Native ().List (names));
+		Require (!stop.stop_requested ());
+		std::vector<std::string> result;
+		for (auto & name : names)
+			if (LocalName (name)) result.push_back (std::move (name));
+		Require (result.size () <= MaxStoredFiles, Reason::TooLarge);
+		std::sort (result.begin (), result.end ());
+		return result;
+	}
+
 	static Enclosure Read (const PrivateDirectory & store, const std::string & name, size_t room, std::stop_token stop)
 	{
 		Require (LocalName (name) && room <= MaxMessage, Reason::InvalidInput);
@@ -128,6 +174,13 @@ struct AttachmentPolicy
 		const auto mode = info.st_mode & 07777;
 		return S_ISREG (info.st_mode) && info.st_nlink == 1 && info.st_uid == owner
 			&& (mode == 0600 || (!output && mode == 0400));
+	}
+
+	static bool Stage (const struct stat & info, uid_t owner)
+	{
+		const auto mode = info.st_mode & 07777;
+		return S_ISREG (info.st_mode) && (info.st_nlink == 1 || info.st_nlink == 2)
+			&& info.st_uid == owner && mode == 0600;
 	}
 
 	static bool Same (const struct stat & first, const struct stat & second)
@@ -273,6 +326,117 @@ class PrivateFile final
 {
 	static constexpr auto Temporary = ".openi2pd-mail.part";
 public:
+	static constexpr bool CanRemoveStage = true;
+	static constexpr std::string_view StageName () noexcept { return Temporary; }
+
+	static bool HasStage (const PrivateDirectory & store, std::stop_token stop = { })
+	{
+		const int root = store.Current (stop);
+		struct stat info { };
+		if (!::fstatat (root, Temporary, &info, AT_SYMLINK_NOFOLLOW)) return true;
+		Require (errno == ENOENT, Reason::Protocol);
+		return false;
+	}
+
+	/// Remove only a regular owner-only staging leaf. A symlink, directory,
+	/// foreign file or changed inode is refused. A crash between linkat()
+	/// and unlinkat() leaves the staging name with two links: accept that
+	/// pair only when the unique published leaf is a private local file
+	/// with the same inode in this store, then remove only the staging link.
+	static bool RemoveStage (const PrivateDirectory & store, std::stop_token stop = { })
+	{
+		const int root = store.Current (stop);
+		Require (!stop.stop_requested ());
+		const auto owner = ::geteuid ();
+		struct stat before { };
+		if (::fstatat (root, Temporary, &before, AT_SYMLINK_NOFOLLOW))
+		{
+			Require (errno == ENOENT, Reason::Protocol);
+			return false;
+		}
+		Require (AttachmentPolicy::Stage (before, owner), Reason::Protocol);
+		std::string published;
+		if (before.st_nlink == 2)
+		{
+			const int descriptor = ::fcntl (root, F_DUPFD_CLOEXEC, 0);
+			Require (descriptor >= 0);
+			const auto directory = ::fdopendir (descriptor);
+			if (!directory) ::close (descriptor);
+			Require (directory != nullptr, Reason::Protocol);
+			auto closeDirectory = modern::ScopeExit ([directory] { ::closedir (directory); });
+			size_t scanned = 0;
+			for (;;)
+			{
+				Require (!stop.stop_requested ());
+				errno = 0;
+				const auto * entry = ::readdir (directory);
+				if (!entry)
+				{
+					Require (errno == 0, Reason::Protocol);
+					break;
+				}
+				const std::string_view leaf (entry->d_name);
+				if (leaf == "." || leaf == ".." || leaf == Temporary) continue;
+				Require (++scanned <= MaxStoredFiles, Reason::TooLarge);
+				struct stat entryInfo { };
+				if (::fstatat (root, entry->d_name, &entryInfo, AT_SYMLINK_NOFOLLOW) != 0) continue;
+				if (!AttachmentPolicy::Same (before, entryInfo)) continue;
+				Require (LocalName (leaf) && AttachmentPolicy::Stage (entryInfo, owner) && published.empty (),
+					Reason::Protocol);
+				published.assign (leaf);
+			}
+			Require (!published.empty (), Reason::Protocol);
+		}
+		const int fd = ::openat (root, Temporary, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
+		Require (fd >= 0);
+		auto close = modern::ScopeExit ([fd] { ::close (fd); });
+		struct stat info { }, named { };
+		Require (!::fstat (fd, &info) && AttachmentPolicy::Unchanged (before, info));
+		Require (!stop.stop_requested () && !::fstatat (root, Temporary, &named, AT_SYMLINK_NOFOLLOW)
+			&& AttachmentPolicy::Stage (named, owner) && AttachmentPolicy::Unchanged (before, named)
+			&& !::unlinkat (root, Temporary, 0));
+		Require (i2p::fs::SyncDirectory (root));
+		if (!published.empty ())
+		{
+			struct stat finalName { };
+			Require (!::fstatat (root, published.c_str (), &finalName, AT_SYMLINK_NOFOLLOW)
+				&& AttachmentPolicy::Same (before, finalName)
+				&& AttachmentPolicy::Private (finalName, owner, true));
+		}
+		(void)store.Current ({ });
+		return true;
+	}
+
+	/// Enumerate visible private leaf names for the saved-draft picker.
+	static std::vector<std::string> List (const PrivateDirectory & store, std::stop_token stop = { })
+	{
+		const int root = store.Current (stop);
+		const int descriptor = ::fcntl (root, F_DUPFD_CLOEXEC, 0);
+		Require (descriptor >= 0);
+		const auto directory = ::fdopendir (descriptor);
+		if (!directory) ::close (descriptor);
+		Require (directory != nullptr, Reason::Protocol);
+		auto close = modern::ScopeExit ([directory] { ::closedir (directory); });
+		std::vector<std::string> result;
+		for (;;)
+		{
+			Require (!stop.stop_requested ());
+			errno = 0;
+			const auto * entry = ::readdir (directory);
+			if (!entry)
+			{
+				Require (errno == 0, Reason::Protocol);
+				break;
+			}
+			const std::string_view leaf (entry->d_name);
+			if (leaf == "." || leaf == ".." || !LocalName (leaf)) continue;
+			Require (result.size () < MaxStoredFiles, Reason::TooLarge);
+			result.emplace_back (leaf);
+		}
+		std::sort (result.begin (), result.end ());
+		return result;
+	}
+
 	/// Read one private regular file into an owning snapshot. Abort
 	/// on short reads, growth, replacement or revision changes.
 	static Enclosure Read (const PrivateDirectory & store, const std::string & name, size_t room, std::stop_token stop)
@@ -351,7 +515,7 @@ public:
 			&& AttachmentPolicy::Unchanged (written, current)
 			&& !stop.stop_requested () && !::linkat (root, Temporary, root, name.c_str (), 0));
 		cleanup.dismiss ();
-		Require (removeStage () && !::fsync (root) && !::fstat (fd, &written)
+		Require (removeStage () && i2p::fs::SyncDirectory (root) && !::fstat (fd, &written)
 			&& AttachmentPolicy::Private (written, ::geteuid (), true) && written.st_size == size
 			&& !::fstatat (root, name.c_str (), &current, AT_SYMLINK_NOFOLLOW)
 			&& AttachmentPolicy::Unchanged (written, current));

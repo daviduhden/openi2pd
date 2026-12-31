@@ -423,6 +423,119 @@ void DraftExchange ()
 	assert (Refused (Reason::TooLarge, [&] { SavedDraft::Save (root, "excess", "Me", draft, { }); }));
 }
 
+void DirectoryDurability ()
+{
+	// Unsupported directory fsync results do not negate a completed unlink
+	// or publication; genuine errors still fail closed.
+	const auto rejected = [] (int error)
+	{
+		errno = 0;
+		int calls = 0;
+		const bool result = i2p::fs::SyncDirectoryWith (-1,
+			[&] (int descriptor)
+			{
+				assert (descriptor == -1);
+				++calls;
+				errno = error;
+				return -1;
+			});
+		assert (calls == 1);
+		return result;
+	};
+	for (const int error : { EINVAL, ENOTSUP, EROFS })
+	{
+		assert (i2p::fs::IsUnsupportedDirectorySyncError (error));
+		assert (rejected (error));
+	}
+	assert (i2p::fs::SyncDirectoryWith (-1,
+		[] (int descriptor)
+		{
+			assert (descriptor == -1);
+			errno = EINVAL;
+			return 0;
+		}));
+	for (const int error : { EBADF, EACCES, EIO, ENOENT, 0 })
+	{
+		assert (!i2p::fs::IsUnsupportedDirectorySyncError (error));
+		assert (!rejected (error));
+	}
+}
+
+void FileRecovery ()
+{
+	i2p::test::TemporaryDirectory temporary;
+	const auto path = temporary.Path ().string ();
+	const PrivateDirectory root (path);
+	const auto stage = path + "/.openi2pd-mail.part";
+	assert (PrivateFile::StageName () == ".openi2pd-mail.part");
+	assert (PrivateFile::CanRemoveStage);
+	assert (PrivateFile::List (root).empty ());
+	assert (!PrivateFile::HasStage (root));
+	assert (!PrivateFile::RemoveStage (root));
+	const Letter draft (Outgoing { });
+	assert (SavedDraft::Save (root, "copy", "Me", draft, { }));
+	assert (AttachmentStore::Export (root, "file.bin", "bytes", { }));
+	assert (!::symlink ("copy", stage.c_str ()));
+	assert (PrivateFile::HasStage (root));
+	assert (PrivateFile::List (root) == std::vector<std::string> ({ "copy", "file.bin" }));
+	assert (Refused (Reason::Protocol, [&] { (void)PrivateFile::RemoveStage (root); }));
+	struct stat info { };
+	assert (!::lstat (stage.c_str (), &info) && S_ISLNK (info.st_mode));
+	assert (!::unlink (stage.c_str ()));
+
+	const int fd = ::open (stage.c_str (), O_WRONLY | O_CREAT | O_EXCL, 0600);
+	assert (fd >= 0);
+	const std::string partial = "openi2pd-draft 1\n";
+	assert (::write (fd, partial.data (), partial.size ()) == static_cast<ssize_t> (partial.size ()));
+	assert (!::close (fd));
+	assert (PrivateFile::HasStage (root));
+	assert (PrivateFile::List (root) == std::vector<std::string> ({ "copy", "file.bin" }));
+	assert (Refused (Reason::Protocol, [&] { SavedDraft::Save (root, "blocked", "Me", draft, { }); }));
+	assert (!::chmod (stage.c_str (), 0644));
+	assert (Refused (Reason::Protocol, [&] { (void)PrivateFile::RemoveStage (root); }));
+	assert (!::lstat (stage.c_str (), &info) && S_ISREG (info.st_mode));
+	assert (!::chmod (stage.c_str (), 0600));
+	assert (PrivateFile::RemoveStage (root));
+	assert (!PrivateFile::HasStage (root));
+	assert (!PrivateFile::RemoveStage (root));
+	assert (::lstat (stage.c_str (), &info) < 0 && errno == ENOENT);
+	assert (SavedDraft::Save (root, "new", "Me", draft, { }));
+	assert (PrivateFile::List (root) == std::vector<std::string> ({ "copy", "file.bin", "new" }));
+
+	// A crash after linkat() but before unlinking the stage leaves two
+	// links to the same private inode. Recovery removes only the stage
+	// and keeps the published leaf intact.
+	const int linkedStage = ::open (stage.c_str (), O_WRONLY | O_CREAT | O_EXCL, 0600);
+	assert (linkedStage >= 0);
+	const std::string linked = "published draft";
+	assert (::write (linkedStage, linked.data (), linked.size ()) == static_cast<ssize_t> (linked.size ()));
+	assert (!::close (linkedStage));
+	const auto published = path + "/linked.bin";
+	assert (::link (stage.c_str (), published.c_str ()) == 0);
+	assert (PrivateFile::HasStage (root));
+	assert (PrivateFile::RemoveStage (root));
+	assert (::lstat (stage.c_str (), &info) < 0 && errno == ENOENT);
+	assert (!::lstat (published.c_str (), &info) && S_ISREG (info.st_mode) && info.st_nlink == 1
+		&& AttachmentPolicy::Private (info, ::geteuid (), true));
+	const int publishedFd = ::open (published.c_str (), O_RDONLY | O_CLOEXEC);
+	assert (publishedFd >= 0);
+	std::string recovered (linked.size (), '\0');
+	assert (::read (publishedFd, recovered.data (), recovered.size ()) == static_cast<ssize_t> (recovered.size ()));
+	assert (!::close (publishedFd));
+	assert (recovered == linked);
+	assert (!::unlink (published.c_str ()));
+
+	// A second link outside this private store is not a published leaf.
+	const int foreignStage = ::open (stage.c_str (), O_WRONLY | O_CREAT | O_EXCL, 0600);
+	assert (foreignStage >= 0);
+	assert (!::close (foreignStage));
+	const auto outside = path + ".outside-link";
+	assert (::link (stage.c_str (), outside.c_str ()) == 0);
+	assert (Refused (Reason::Protocol, [&] { (void)PrivateFile::RemoveStage (root); }));
+	assert (!::lstat (stage.c_str (), &info) && S_ISREG (info.st_mode));
+	assert (!::unlink (stage.c_str ()) && !::unlink (outside.c_str ()));
+}
+
 void PrivateInput ()
 {
 	Secret value;
@@ -532,6 +645,7 @@ void Folders ()
 	Accounts accounts;
 	assert (accounts.Add ("first") == 0);
 	assert (accounts.Add ("second") == 1 && accounts.Add ("first") == 0);
+	assert (Refused (Reason::InvalidInput, [&] { accounts.Add ("FIRST"); }));
 	assert (Refused (Reason::InvalidInput, [&] { accounts.Add ("x\n"); }));
 	for (size_t i = accounts.Size (); i < MaxAccounts; ++i) accounts.Add ("box" + std::to_string (i));
 	assert (Refused (Reason::TooLarge, [&] { accounts.Add ("extra"); }));
@@ -632,6 +746,42 @@ void Folders ()
 	assert (Refused (Reason::TooLarge, [&] { first.Create (); }));
 	accounts.Forget (0);
 	assert (!accounts.HasDrafts () && accounts.At (0).account == "second");
+}
+
+void Contacts ()
+{
+	Maildrop box ("Me");
+	assert (box.SaveContact ("Alice", "alice") == 0);
+	assert (box.SaveContact ("", "Bob") == 1);
+	assert (box.SaveContact ("Updated", "ALICE") == 0);
+	assert (box.contacts.size () == 2 && box.contacts[0].name == "Updated"
+		&& box.contacts[0].account == "alice" && box.contacts[1].account == "Bob");
+	for (const auto * bad : { "bad\n", "\x1b", "\xff", "\xe2\x81\xa5" })
+		assert (Refused (Reason::InvalidInput, [&] { box.SaveContact (bad, "carol"); }));
+	assert (Refused (Reason::InvalidInput, [&] { box.SaveContact ("Name", "bad account"); }));
+	assert (Refused (Reason::InvalidInput, [&] { box.SaveContact ("Name", ".hidden"); }));
+	assert (Refused (Reason::InvalidInput, [&] { box.SaveContact (std::string (MaxContactName + 1, 'a'), "carol"); }));
+	for (size_t i = box.contacts.size (); i < MaxContacts; ++i)
+		assert (box.SaveContact ("", "user" + std::to_string (i)) == i);
+	assert (Refused (Reason::TooLarge, [&] { box.SaveContact ("", "overflow"); }));
+	box.RemoveContact (0);
+	assert (box.contacts.size () == MaxContacts - 1);
+	assert (Refused (Reason::Stale, [&] { box.RemoveContact (MaxContacts); }));
+
+	std::string field;
+	assert (AppendContact (field, "alice") && field == "alice");
+	assert (!AppendContact (field, "ALICE"));
+	assert (AppendContact (field, "bob") && field == "alice, bob");
+	assert (!AppendContact (field, "bob@mail.i2p"));
+	assert (AppendContact (field, "carol@mail.i2p") && field == "alice, bob, carol@mail.i2p");
+	assert (!AppendContact (field, "CAROL"));
+	assert (Refused (Reason::InvalidInput, [&] { (void)AppendContact (field, "bad name"); }));
+	std::string full;
+	for (size_t i = 0; i < MaxRecipients; ++i)
+		assert (AppendContact (full, "u" + std::to_string (i)));
+	assert (Refused (Reason::TooLarge, [&] { (void)AppendContact (full, "extra"); }));
+	std::string longField (MaxRecipientField - 1, ' ');
+	assert (Refused (Reason::TooLarge, [&] { (void)AppendContact (longField, "ab"); }));
 }
 
 void ReplySafety ()
@@ -769,6 +919,24 @@ void Selections ()
 	assert (previous.Filter ("a") == std::vector<size_t> { 0 });
 	assert (previous.Filter ("b") == std::vector<size_t> { 1 });
 	assert (previous.Filter ("missing").empty ());
+	assert (previous.Filter ("  ").size () == 2);
+	assert (previous.Filter ("a b").empty ());
+	Inbox searched;
+	searched.list.account = "a";
+	searched.list.messages.resize (2);
+	searched.list.messages[0].number = 1;
+	searched.list.messages[0].headers.subject = "Alpha beta";
+	searched.list.messages[0].headers.from = "One";
+	searched.list.messages[1].number = 2;
+	searched.list.messages[1].headers.subject = "Alpha";
+	searched.list.messages[1].headers.from = "Two";
+	assert (searched.Filter ("alpha beta") == std::vector<size_t> { 0 });
+	assert (searched.Filter ("two alpha") == std::vector<size_t> { 1 });
+	assert (searched.Filter ("alpha\tbeta") == std::vector<size_t> { 0 });
+	assert (LocalMatch (Outgoing { "one", "copy", "blind", "Hello World", "line\n", { { "report.bin", "x" } } },
+		"hello blind report.bin"));
+	assert (!LocalMatch (Outgoing { "one", "Hello" }, "hello absent"));
+	assert (LocalMatch (Outgoing { "one" }, "  \t "));
 
 	auto same = ScanReplies ("one", false);
 	const auto next = Scan (same, "a", "x", true, &previous);
@@ -962,9 +1130,12 @@ int main ()
 	PrivateRoots ();
 	DraftRecords ();
 	DraftExchange ();
+	DirectoryDurability ();
+	FileRecovery ();
 	PrivateInput ();
 	Layout ();
 	Folders ();
+	Contacts ();
 	ReplySafety ();
 	ReplyExchange ();
 	Selections ();

@@ -8,6 +8,7 @@
 #pragma once
 
 #include "MailCommon.h"
+#include "Imap.h"
 #include "ApplicationRoute.h"
 #include "../applications/PrivateStorage.h"
 #include "../tui/LineEditor.h"
@@ -27,7 +28,7 @@ using Profile = Editor::Profile;
 
 struct Options
 {
-	std::string socket, directory, language, imap, openpgp, drafts;
+	std::string socket, directory, language, imap, imapFolder, openpgp, drafts;
 	Profile profile = Profile::Default;
 	bool external = false;
 
@@ -63,7 +64,8 @@ struct Options
 			args = args.subspan (1);
 			if (key == "--trust-external-tunnel")
 			{
-				if (options.external || !options.socket.empty () || !options.imap.empty ()) return { };
+				if (options.external || !options.socket.empty () || !options.imap.empty ()
+					|| !options.imapFolder.empty ()) return { };
 				options.external = true;
 				continue;
 			}
@@ -75,6 +77,9 @@ struct Options
 				options.socket = value;
 			else if (key == "--imap" && !options.external && options.imap.empty () && app::ValidDestination (value))
 				options.imap = value;
+			else if (key == "--imap-folder" && !options.external && options.imapFolder.empty ()
+				&& !value.starts_with ('-') && i2p::mail::imap::EncodeMailbox (value).has_value ())
+				options.imapFolder = value;
 			else if (key == "--attachments" && options.directory.empty () && Absolute (value))
 				options.directory = value;
 			else if (key == "--drafts" && options.drafts.empty () && Absolute (value))
@@ -104,6 +109,7 @@ struct Options
 		};
 		if (overlap (options.openpgp, options.directory) || overlap (options.openpgp, options.drafts)
 			|| overlap (options.drafts, options.directory)) return { };
+		if (!options.imapFolder.empty () && options.imap.empty ()) return { };
 		return options;
 	}
 };

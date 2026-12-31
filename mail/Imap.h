@@ -49,10 +49,156 @@ inline size_t Octets (std::string_view value)
 
 inline bool Atom (std::string_view value)
 {
-	return !value.empty () && value.find_first_of ("(){ %*\"\\]") == value.npos;
+	if (value.empty () || value.find_first_of ("(){ %*\"\\]") != value.npos) return false;
+	return std::all_of (value.begin (), value.end (), [] (char c)
+	{
+		const auto byte = static_cast<unsigned char> (c);
+		return byte >= 33 && byte <= 126;
+	});
+}
+
+inline constexpr size_t MaxMailboxName = 256;
+inline constexpr size_t MaxMailboxWire = 1024;
+
+inline bool IsInboxMailbox (std::string_view name)
+{
+	if (name.size () != 5) return false;
+	constexpr std::string_view inbox = "inbox";
+	for (size_t i = 0; i < inbox.size (); ++i)
+	{
+		char c = name[i];
+		if (c >= 'A' && c <= 'Z') c = static_cast<char> (c + 32);
+		if (c != inbox[i]) return false;
+	}
+	return true;
+}
+
+/// A folder operand is printable display-safe UTF-8 without list
+/// wildcards or ambiguous outer spaces. Quotes and backslashes are
+/// allowed and escaped by the command serializer; controls, invalid
+/// UTF-8 and bidirectional overrides are rejected.
+inline bool SafeMailboxName (std::string_view name)
+{
+	if (name.empty () || name.size () > MaxMailboxName) return false;
+	if (name.front () == ' ' || name.back () == ' ') return false;
+	if (name.find_first_of ("*%") != name.npos) return false;
+	return i2p::tui::terminal::text::IsPromptText (name);
+}
+
+/// Canonical client-side mailbox identity. Empty selects the special
+/// INBOX, while every other mailbox remains case-sensitive UTF-8.
+inline std::string MailboxName (std::string_view name)
+{
+	if (name.empty ()) return "INBOX";
+	Require (SafeMailboxName (name), Reason::InvalidInput);
+	return IsInboxMailbox (name) ? std::string ("INBOX") : std::string (name);
+}
+
+/// RFC 3501 section 5.1.3 modified UTF-7 for IMAP4rev1. Input is
+/// display UTF-8; no control or unsupported scalar is encoded.
+inline std::optional<std::string> EncodeMailbox (std::string_view name)
+{
+	namespace text = i2p::tui::terminal::text;
+	if (!SafeMailboxName (name)) return std::nullopt;
+	static constexpr std::string_view alphabet =
+		"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+,";
+	std::string result, run;
+	const auto flush = [&] () -> bool
+	{
+		if (run.empty ()) return true;
+		if (result.size () + 1 + ((run.size () + 2) / 3) * 4 + 1 > MaxMailboxWire) return false;
+		result += '&';
+		for (size_t i = 0; i < run.size (); i += 3)
+		{
+			const size_t left = run.size () - i;
+			const std::uint32_t bits =
+				(static_cast<std::uint32_t> (static_cast<unsigned char> (run[i])) << 16)
+				| (left > 1 ? static_cast<std::uint32_t> (static_cast<unsigned char> (run[i + 1])) << 8 : 0)
+				| (left > 2 ? static_cast<std::uint32_t> (static_cast<unsigned char> (run[i + 2])) : 0);
+			const size_t count = left >= 3 ? 4 : left + 1;
+			for (size_t j = 0; j < count; ++j)
+				result += alphabet[(bits >> (18 - 6 * j)) & 63];
+		}
+		result += '-';
+		run.clear ();
+		return true;
+	};
+	for (size_t offset = 0; offset < name.size ();)
+	{
+		const auto unit = text::Decode (name, offset);
+		offset += unit.length;
+		const auto cp = unit.codePoint;
+		if (cp >= 0x20 && cp <= 0x7E && cp != '&')
+		{
+			if (!flush ()) return std::nullopt;
+			if (result.size () >= MaxMailboxWire) return std::nullopt;
+			result += static_cast<char> (cp);
+		}
+		else if (cp == '&')
+		{
+			if (!flush ()) return std::nullopt;
+			if (result.size () + 2 > MaxMailboxWire) return std::nullopt;
+			result += "&-";
+		}
+		else
+		{
+			const auto appendUnit = [&] (std::uint32_t code) -> bool
+			{
+				if (run.size () + 2 > MaxMailboxWire) return false;
+				run += static_cast<char> ((code >> 8) & 0xFF);
+				run += static_cast<char> (code & 0xFF);
+				return true;
+			};
+			if (cp <= 0xFFFF)
+			{
+				if (!appendUnit (cp)) return std::nullopt;
+			}
+			else
+			{
+				const auto value = cp - 0x10000;
+				if (!appendUnit (0xD800 + (value >> 10))
+					|| !appendUnit (0xDC00 + (value & 0x3FF))) return std::nullopt;
+			}
+		}
+	}
+	if (!flush () || result.size () > MaxMailboxWire) return std::nullopt;
+	return result;
+}
+
+/// Serialize an already validated mailbox argument as an IMAP quoted
+/// string. Only quote and backslash need escaping; no literal is used.
+inline std::string QuoteMailbox (std::string_view mailbox)
+{
+	namespace text = i2p::tui::terminal::text;
+	Require (!mailbox.empty () && mailbox.size () <= MaxMailboxWire
+		&& text::IsValidUtf8 (mailbox), Reason::InvalidInput);
+	std::string result;
+	result.reserve (mailbox.size () + 2);
+	result.push_back ('"');
+	for (const char c : mailbox)
+	{
+		const auto byte = static_cast<unsigned char> (c);
+		Require (byte >= 0x20 && byte != 0x7F, Reason::InvalidInput);
+		if (c == '"' || c == '\\') result.push_back ('\\');
+		result.push_back (c);
+	}
+	result.push_back ('"');
+	return result;
 }
 
 enum class Revision { Rev1, Rev2 };
+
+/// IMAP4rev1 and dual-version sessions use modified UTF-7 until
+/// ENABLE is implemented. IMAP4rev2 alone uses Net-Unicode UTF-8.
+inline std::string MailboxWire (std::string_view name, Revision revision)
+{
+	const auto canonical = MailboxName (name);
+	if (IsInboxMailbox (canonical)) return "INBOX";
+	if (revision == Revision::Rev2) return canonical;
+	const auto encoded = EncodeMailbox (canonical);
+	Require (encoded.has_value (), Reason::InvalidInput);
+	return *encoded;
+}
 
 /// Only a positive pre-authentication list can authorize PLAIN.
 /// A later list can omit authentication mechanisms. Dual-version
@@ -102,26 +248,79 @@ inline void CheckFlags (std::string_view list, FlagList kind)
 	}
 }
 
-/// An EXAMINE of the ASCII name INBOX needs no OLDNAME data.
-/// Limit LIST to a NIL or one quoted hierarchy delimiter and an
-/// atom or quoted mailbox name. Never skip an unsolicited literal.
-inline void CheckInbox (std::string_view list)
+/// Parse one IMAP quoted string with only quote and backslash
+/// escapes. The surrounding line already forbids controls and NUL.
+inline std::string QuotedString (std::string_view & value)
 {
-	const auto close = list.find (')');
-	Require (close != list.npos && list.substr (close).starts_with (") "));
-	CheckFlags (list.substr (0, close + 1), FlagList::Mailbox);
-	list.remove_prefix (close + 2);
-	if (list.starts_with ("nil ")) list.remove_prefix (4);
+	Require (value.starts_with ('"'));
+	value.remove_prefix (1);
+	std::string result;
+	while (!value.empty ())
+	{
+		const char c = value.front ();
+		value.remove_prefix (1);
+		if (c == '"') return result;
+		if (c == '\\')
+		{
+			Require (!value.empty ());
+			const char escaped = value.front ();
+			Require (escaped == '"' || escaped == '\\');
+			result += escaped;
+			value.remove_prefix (1);
+			continue;
+		}
+		const auto byte = static_cast<unsigned char> (c);
+		Require (byte >= 0x20 && byte != 0x7F);
+		result += c;
+	}
+	Require (false);
+	return { };
+}
+
+/// An EXAMINE response LIST needs no OLDNAME data or literals.
+/// Limit structure to a NIL or one quoted hierarchy delimiter and an
+/// atom or quoted mailbox name. Folded and raw views have identical
+/// offsets; only protocol tokens are folded, so custom mailbox names
+/// keep their exact case.
+inline void CheckMailboxList (std::string_view folded, std::string_view raw, std::string_view expected)
+{
+	Require (folded.size () == raw.size ());
+	const auto close = folded.find (')');
+	Require (close != folded.npos && folded.substr (close).starts_with (") "));
+	CheckFlags (folded.substr (0, close + 1), FlagList::Mailbox);
+	size_t position = close + 2;
+	auto delimiter = folded.substr (position);
+	if (delimiter.starts_with ("nil ")) position += 4;
 	else
 	{
-		Require (list.size () >= 4 && list.front () == '"');
-		const bool escaped = list[1] == '\\';
-		Require (escaped ? (list[2] == '"' || list[2] == '\\') : list[1] != '"');
-		list.remove_prefix (escaped ? 3 : 2);
-		Require (list.starts_with ("\" "));
-		list.remove_prefix (2);
+		Require (delimiter.starts_with ('"'));
+		const auto parsed = QuotedString (delimiter);
+		Require (parsed.size () == 1 && delimiter.starts_with (' '));
+		position += folded.size () - position - delimiter.size () + 1;
 	}
-	Require (list == "inbox" || list == "\"inbox\"", Reason::Stale);
+	Require (position <= raw.size ());
+	auto mailbox = raw.substr (position);
+	std::string name;
+	if (mailbox.starts_with ('"'))
+	{
+		name = QuotedString (mailbox);
+		Require (mailbox.empty ());
+	}
+	else
+	{
+		Require (Atom (mailbox));
+		name = std::string (mailbox);
+	}
+	Require (!name.empty ());
+	if (IsInboxMailbox (expected))
+		Require (IsInboxMailbox (name), Reason::Stale);
+	else
+		Require (name == expected, Reason::Stale);
+}
+
+inline void CheckInbox (std::string_view list)
+{
+	CheckMailboxList (list, list, "inbox");
 }
 
 /// Parse protocol syntax only. Discard human-readable response text.
@@ -155,19 +354,36 @@ template <class Channel> class Session final
 	unsigned m_Tag = 0;
 	std::uint32_t m_Validity = 0;
 	MailboxList m_Inbox;
+	std::string m_Mailbox = "INBOX";
 	Revision m_Revision = Revision::Rev1;
 	bool m_Ready = false;
 
-	// Tags are decimal. Fold syntax in place, never message literals.
-	std::string Line ()
+	// Tags are decimal. Validate printable UTF-8 and fold only ASCII
+	// protocol syntax; mailbox names retain their exact case in raw.
+	std::string Line (std::string * raw = nullptr)
 	{
+		namespace text = i2p::tui::terminal::text;
 		auto line = ReadLine (m_Channel);
-		for (auto & c : line)
+		for (size_t offset = 0; offset < line.size ();)
 		{
-			Require (c >= 32 && c <= 126);
-			if (c >= 'A' && c <= 'Z') c = static_cast<char> (c + 32);
+			const auto unit = text::Decode (line, offset);
+			if (unit.length == 1 && static_cast<unsigned char> (line[offset]) >= 0x80)
+				Require (false);
+			Require (unit.codePoint >= 0x20 && unit.codePoint != 0x7F
+				&& !(unit.codePoint >= 0x80 && unit.codePoint <= 0x9F));
+			offset += unit.length;
 		}
+		if (raw) *raw = line;
+		for (auto & c : line)
+			if (c >= 'A' && c <= 'Z') c = static_cast<char> (c + 32);
 		return line;
+	}
+
+	std::string ExamineCommand () const
+	{
+		if (IsInboxMailbox (m_Mailbox)) return "EXAMINE INBOX";
+		const auto wire = MailboxWire (m_Mailbox, m_Revision);
+		return "EXAMINE " + QuoteMailbox (wire);
 	}
 
 	std::string Begin (std::string_view command)
@@ -184,13 +400,15 @@ template <class Channel> class Session final
 	{
 		for (size_t i = 0; ; ++i)
 		{
-			const auto line = Line ();
+			std::string raw;
+			const auto line = Line (&raw);
 			std::string_view reply (line);
 			const auto prefix = Field (reply);
 			if (prefix == "*")
 			{
 				Require (i < limit);
-				receive (reply);
+				const auto offset = line.size () - reply.size ();
+				receive (reply, std::string_view (raw).substr (offset));
 				continue;
 			}
 			Require (prefix == tag);
@@ -205,7 +423,7 @@ template <class Channel> class Session final
 		const auto automatic = StatusCode (std::string_view (greeting).substr (2));
 		if (!automatic.empty ()) CheckCapabilities (automatic);
 		bool found = false;
-		const auto code = Complete (Begin ("CAPABILITY"), 1, [&] (std::string_view reply)
+		const auto code = Complete (Begin ("CAPABILITY"), 1, [&] (std::string_view reply, std::string_view)
 		{
 			m_Revision = CheckCapabilities (reply);
 			found = true;
@@ -246,7 +464,7 @@ template <class Channel> class Session final
 		Plain (name, password);
 		// Accept a separate legacy capability update or the tagged
 		// response code. Neither authorizes further authentication.
-		const auto code = Complete (tag, 1, [this] (std::string_view reply)
+		const auto code = Complete (tag, 1, [this] (std::string_view reply, std::string_view)
 			{ m_Revision = CheckCapabilities (reply, true); }, Reason::Authentication);
 		if (!code.empty ()) m_Revision = CheckCapabilities (code, true);
 	}
@@ -256,7 +474,9 @@ template <class Channel> class Session final
 		std::optional<size_t> count, recent;
 		std::optional<std::uint32_t> next, unseen;
 		bool flags = false, permanent = false, listed = false;
-		const auto completion = Complete (Begin ("EXAMINE INBOX"), 32, [&] (std::string_view reply)
+		const auto expected = MailboxWire (m_Mailbox, m_Revision);
+		const auto completion = Complete (Begin (ExamineCommand ()), 32,
+			[&] (std::string_view reply, std::string_view raw)
 		{
 			if (reply.starts_with ("ok "))
 			{
@@ -294,7 +514,8 @@ template <class Channel> class Session final
 			if (reply.starts_with ("list "))
 			{
 				Require (!std::exchange (listed, true));
-				CheckInbox (reply.substr (5));
+				Require (raw.size () >= 5 && reply.size () == raw.size ());
+				CheckMailboxList (reply.substr (5), raw.substr (5), expected);
 				return;
 			}
 			const auto value = ParseUnsigned (Field (reply));
@@ -336,7 +557,7 @@ template <class Channel> class Session final
 		auto & rows = m_Inbox.messages;
 		if (rows.empty ()) return;
 		const auto code = Complete (Begin ("UID FETCH 1:* (UID RFC822.SIZE)"), rows.size (),
-			[&] (std::string_view reply)
+			[&] (std::string_view reply, std::string_view)
 			{
 				auto & row = FetchRow (reply);
 				Require (row.uid.empty () && reply.ends_with (')'));
@@ -386,7 +607,7 @@ template <class Channel> class Session final
 		const auto length = Octets (reply.substr (1, reply.size () - 2));
 		const auto limit = headers ? std::min (row.size, MaxHeaderBlock + 4) : row.size;
 		Require (length <= limit && length <= MaxMessage, Reason::TooLarge);
-		Require (length && (headers || length == row.size));
+		Require (headers || length == row.size);
 		auto data = m_Channel.Literal (length);
 		Require (data.size () == length && data.find ('\0') == data.npos);
 		const auto tail = Line ();
@@ -408,11 +629,14 @@ public:
 
 	/// The caller binds the account and generation before Inspect.
 	/// Return a view valid until logout. A selected UIDVALIDITY must
-	/// match before any inventory or body request.
-	const MailboxList & Inspect (std::string_view name, std::string_view password, std::uint32_t expected = 0)
+	/// match before any inventory or body request. An empty mailbox
+	/// selects INBOX; all other names require a validated display name.
+	const MailboxList & Inspect (std::string_view name, std::string_view password,
+		std::uint32_t expected = 0, std::string_view mailbox = { })
 	{
 		Credentials (name, password);
 		Require (!m_Tag && !m_Channel.Generation ().empty (), Reason::Stale);
+		m_Mailbox = MailboxName (mailbox);
 		Capabilities ();
 		Authenticate (name, password);
 		m_Inbox.account = name;
@@ -454,7 +678,7 @@ public:
 		}
 		if (pending.empty ()) return;
 		const auto code = Complete (Begin ("UID FETCH " + ids + " (UID BODY.PEEK[HEADER])"), pending.size (),
-			[&] (std::string_view reply)
+			[&] (std::string_view reply, std::string_view)
 			{
 				auto & row = FetchRow (reply);
 				Require (pending.erase (row.uid) == 1, Reason::Stale);
@@ -473,15 +697,15 @@ public:
 	{
 		Require (m_Ready && index < m_Inbox.messages.size (), Reason::Stale);
 		const auto & row = m_Inbox.messages[index];
-		Require (row.size && row.size <= MaxMessage, Reason::TooLarge);
+		Require (row.size <= MaxMessage, Reason::TooLarge);
 		std::string data;
 		const auto code = Complete (Begin ("UID FETCH " + row.uid + " (UID BODY.PEEK[])"), 1,
-			[&] (std::string_view reply)
+			[&] (std::string_view reply, std::string_view)
 			{
 				Require (&FetchRow (reply) == &row, Reason::Stale);
 				data = Literal (reply, row, false);
 			});
-		Require (code.empty () && !data.empty (), Reason::Stale);
+		Require (code.empty (), Reason::Stale);
 		auto message = Message::Parse (data);
 		Require (message.has_value ());
 		return std::move (*message);
@@ -492,7 +716,7 @@ public:
 	{
 		Require (std::exchange (m_Ready, false));
 		bool bye = false;
-		const auto code = Complete (Begin ("LOGOUT"), 1, [&] (std::string_view reply)
+		const auto code = Complete (Begin ("LOGOUT"), 1, [&] (std::string_view reply, std::string_view)
 		{
 			Require (reply.starts_with ("bye "));
 			(void)ResponseCode (reply.substr (4));

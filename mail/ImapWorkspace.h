@@ -14,27 +14,38 @@
 
 namespace i2p::mail::workspace
 {
+/// Bind the listener generation to the canonical mailbox identity.
+/// Selection and header reuse cannot cross a mailbox change.
+inline std::string ImapGeneration (std::string_view generation, std::string_view mailbox)
+{
+	const auto identity = imap::MailboxName (mailbox);
+	Require (!generation.empty (), Reason::Stale);
+	return std::string (generation) + "\n" + identity;
+}
+
 /// Publish only a complete inventory. Reuse an earlier header on
-/// the same native listener for the same account, UIDVALIDITY, UID
-/// and exact size. A changed mailbox epoch forces new requests.
+/// the same native listener for the same account, mailbox, UIDVALIDITY,
+/// UID and exact size. A changed mailbox or epoch forces new requests.
 template <class Channel>
 Inbox ScanImap (Channel & channel, std::string_view name, std::string_view password, bool headers,
-	const Inbox * previous)
+	const Inbox * previous, std::string_view mailbox = { })
 {
+	const auto generation = ImapGeneration (channel.Generation (), mailbox);
 	imap::Session<Channel> session (channel);
-	const auto & list = session.Inspect (name, password);
+	const auto & list = session.Inspect (name, password, 0, mailbox);
 	if (headers)
 	{
 		const bool reuse = previous && previous->uidValidity == session.Validity ()
-			&& previous->generation == channel.Generation () && previous->list.account == name;
+			&& previous->generation == generation && previous->list.account == name;
 		const auto count = std::min (HeaderWindow, list.messages.size ());
 		session.LoadHeaders (list.messages.size () - count, count, reuse ? &previous->list : nullptr);
 	}
-	return { session.Finish (), channel.Generation (), session.Validity () };
+	return { session.Finish (), generation, session.Validity () };
 }
 
 /// Validate a frozen selection before login, including every row
-/// of a requested page. The wire commands use fresh inventory only.
+/// of a requested page. The generation also binds the listener to
+/// the canonical mailbox identity. The wire commands use fresh inventory only.
 inline void CheckImapSelection (std::string_view name, std::string_view generation,
 	std::string_view selected, std::uint32_t validity, std::span<const Summary> rows)
 {
@@ -74,27 +85,29 @@ inline size_t MatchImapSelection (const MailboxList & list, std::span<const Summ
 /// Recheck the selected page and request only its header sections.
 template <class Channel>
 Inbox LoadImapPage (Channel & channel, std::string_view name, std::string_view password,
-	const HeaderSelection & selected)
+	const HeaderSelection & selected, std::string_view mailbox = { })
 {
-	CheckImapSelection (name, channel.Generation (), selected.generation, selected.uidValidity, selected.rows);
+	const auto generation = ImapGeneration (channel.Generation (), mailbox);
+	CheckImapSelection (name, generation, selected.generation, selected.uidValidity, selected.rows);
 	imap::Session<Channel> session (channel);
-	const auto & list = session.Inspect (name, password, selected.uidValidity);
+	const auto & list = session.Inspect (name, password, selected.uidValidity, mailbox);
 	const auto first = MatchImapSelection (list, selected.rows);
 	session.LoadHeaders (first, selected.rows.size ());
-	return { session.Finish (), channel.Generation (), session.Validity () };
+	return { session.Finish (), generation, session.Validity () };
 }
 
 /// An existing selection has no numeric fallback. Even if its UID
 /// moved, keep the number displayed in the original snapshot.
 template <class Channel>
 std::pair<unsigned, Message> OpenImap (Channel & channel, std::string_view name, std::string_view password,
-	const Selection & selected)
+	const Selection & selected, std::string_view mailbox = { })
 {
 	const std::span<const Summary> row (&selected.row, 1);
-	CheckImapSelection (name, channel.Generation (), selected.generation, selected.uidValidity, row);
+	const auto generation = ImapGeneration (channel.Generation (), mailbox);
+	CheckImapSelection (name, generation, selected.generation, selected.uidValidity, row);
 	Require (selected.row.size && selected.row.size <= MaxMessage, Reason::TooLarge);
 	imap::Session<Channel> session (channel);
-	const auto & list = session.Inspect (name, password, selected.uidValidity);
+	const auto & list = session.Inspect (name, password, selected.uidValidity, mailbox);
 	auto message = session.Retrieve (MatchImapSelection (list, row));
 	(void)session.Finish ();
 	return { selected.row.number, std::move (message) };
@@ -104,11 +117,11 @@ std::pair<unsigned, Message> OpenImap (Channel & channel, std::string_view name,
 /// within this session. Zero always requests the current newest UID.
 template <class Channel>
 std::pair<unsigned, Message> ReadImap (Channel & channel, std::string_view name, std::string_view password,
-	unsigned number)
+	unsigned number, std::string_view mailbox = { })
 {
 	Require (number <= MaxMessages, Reason::InvalidInput);
 	imap::Session<Channel> session (channel);
-	const auto & list = session.Inspect (name, password);
+	const auto & list = session.Inspect (name, password, 0, mailbox);
 	if (list.messages.empty ())
 	{
 		(void)session.Finish ();

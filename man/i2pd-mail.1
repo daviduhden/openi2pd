@@ -5,11 +5,12 @@
 .Os openi2pd 4.3.0
 .Sh NAME
 .Nm i2pd-mail
-.Nd read and submit mail through I2P client tunnels in a Unix terminal
+.Nd read and submit mail through I2P client tunnels in a Unix terminal (Win32 console source builds also supported)
 .Sh SYNOPSIS
 .Nm
 .Op Fl -socket Ar path
 .Op Fl -imap Ar destination
+.Op Fl -imap-folder Ar mailbox
 .Op Fl -attachments Ar directory
 .Op Fl -drafts Ar directory
 .Op Fl -openpgp Ar directory
@@ -50,19 +51,40 @@ Reading mail leaves the messages on the server.
 .It Fl -socket Ar path
 Select the local console socket by absolute path.
 .It Fl -imap Ar destination
-Use the named I2P service for a read-only IMAP inbox instead of POP3.
+Use the named I2P service for a read-only IMAP mailbox instead of POP3.
 The server must support IMAP4rev1 or IMAP4rev2 and SASL PLAIN.
 The client rejects STARTTLS and LOGINDISABLED advertisements.
 Outgoing mail still uses Postman SMTP.
 The account name must serve as both the IMAP login and the local
 part of your Postman address.
 Check the service at each password prompt and use separate passwords.
+.It Fl -imap-folder Ar mailbox
+Select one read-only mailbox for
+.Fl -imap
+instead of the default INBOX.
+The value is a display-safe UTF-8 name of at most 256 bytes;
+quotes, backslashes, spaces and non-ASCII names are allowed.
+The client rejects controls, invalid UTF-8, leading or trailing spaces
+and the wildcards
+.Cm *
+and
+.Cm % ,
+escapes quotes and backslashes, encodes IMAP4rev1 names as modified
+UTF-7 and IMAP4rev2-only names as UTF-8, and always uses read-only
+EXAMINE.
+The option requires
+.Fl -imap ,
+cannot be combined with
+.Fl -trust-external-tunnel
+and is fixed for the run; there is no folder picker or remote folder
+write operation.
 .It Fl -trust-external-tunnel
 Use independently verified POP3 and SMTP listeners without router checks.
 This option excludes
-.Fl -socket
+.Fl -socket ,
+.Fl -imap
 and
-.Fl -imap .
+.Fl -imap-folder .
 .It Fl -attachments Ar directory
 Allow file exchange under an existing, absolute, user-owned directory
 with mode 0700 and no symbolic links.
@@ -75,8 +97,8 @@ in an unencrypted file of up to 160 KiB.
 You cannot save a protected draft, a draft with blind copies or one
 whose delivery is uncertain.
 .It Fl -openpgp Ar directory
-Enable the optional GPGME helper when listed by
-.Fl -help .
+Enable the optional GPGME helper when this build includes it and it is listed by
+.Fl -help ; otherwise ordinary plain-text mail remains available.
 Use a private absolute directory outside the attachment tree.
 Its existing per-account subdirectories must match the exact account
 names and contain separate GnuPG homes.
@@ -176,9 +198,16 @@ Replace the example destination with the configured one.
 .Bd -literal -offset indent
 i2pd-mail --imap inbox.example.i2p --keymap vi
 .Ed
+.Pp
+Read a custom read-only IMAP mailbox for the whole run.
+.Bd -literal -offset indent
+i2pd-mail --imap inbox.example.i2p --imap-folder Archive/2026
+.Ed
 .Sh SECURITY
 The mail service receives recoverable credentials and all envelope addresses.
 The client does not add TLS.
+IMAP always uses read-only EXAMINE and never sends SELECT, folder
+mutation commands, APPEND or flag updates.
 Ordinary and signed mail remain readable by the service.
 OpenPGP encryption protects the MIME entity, leaving outer headers visible.
 Treat the sender and subject as unverified, even with a valid signature.

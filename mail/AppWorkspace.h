@@ -10,6 +10,7 @@
 #include "Mail.h"
 #include "OpenPgp.h"
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -23,7 +24,91 @@ namespace i2p::mail::workspace
 inline constexpr size_t MaxAccounts = 4;
 inline constexpr size_t MaxDrafts = 8;
 inline constexpr size_t MaxSent = 8;
+inline constexpr size_t MaxContacts = 64;
+inline constexpr size_t MaxContactName = 64;
 inline constexpr size_t HeaderWindow = MaxPageHeaders;
+
+/// A display label is optional. The account is the only routing
+/// operand and is always validated as a local mail.i2p address.
+struct Contact
+{
+	std::string name, account;
+};
+
+/// Insert one validated contact into an existing recipient field.
+/// Skip an existing address without changing the user's spelling.
+inline bool AppendContact (std::string & field, std::string_view account)
+{
+	std::string_view local (account);
+	if (const auto at = local.find ('@'); at != local.npos)
+	{
+		Require (detail::Lower (local.substr (at)) == "@mail.i2p", Reason::InvalidInput);
+		local = local.substr (0, at);
+	}
+	Require (Account (local), Reason::InvalidInput);
+	const auto folded = detail::Lower (local);
+	size_t count = 0;
+	std::set<std::string> seen;
+	if (!field.empty ())
+	{
+		std::string_view rest (field);
+		for (;;)
+		{
+			const auto comma = rest.find (',');
+			auto address = detail::Trim (rest.substr (0, comma));
+			Require (!address.empty (), Reason::InvalidInput);
+			if (const auto at = address.find ('@'); at != address.npos)
+			{
+				Require (detail::Lower (address.substr (at)) == "@mail.i2p", Reason::InvalidInput);
+				address = address.substr (0, at);
+			}
+			Require (Account (address), Reason::InvalidInput);
+			const auto key = detail::Lower (address);
+			if (key == folded) return false;
+			Require (seen.insert (key).second, Reason::InvalidInput);
+			++count;
+			if (comma == rest.npos) break;
+			rest.remove_prefix (comma + 1);
+		}
+	}
+	Require (count < MaxRecipients, Reason::TooLarge);
+	Require (field.size () + (field.empty () ? 0 : 2) + account.size () <= MaxRecipientField, Reason::TooLarge);
+	if (!field.empty ()) field.append (", ");
+	field.append (account);
+	return true;
+}
+
+/// Split a bounded query into whitespace-separated ASCII-folded terms.
+/// Every term must match at least one local field or metadata value.
+template <class Match>
+inline bool SearchTerms (std::string_view query, Match match)
+{
+	while (!query.empty ())
+	{
+		while (!query.empty () && (query.front () == ' ' || query.front () == '\t')) query.remove_prefix (1);
+		if (query.empty ()) break;
+		const auto end = query.find_first_of (" \t");
+		if (!match (detail::Lower (query.substr (0, end)))) return false;
+		if (end == query.npos) break;
+		query.remove_prefix (end);
+	}
+	return true;
+}
+
+/// Search local drafts and Sent copies without inspecting the disk.
+/// Blind recipients and attachment names stay private to this client.
+inline bool LocalMatch (const Outgoing & item, std::string_view query)
+{
+	return SearchTerms (query, [&item] (std::string_view term)
+	{
+		const std::array<std::string_view, 5> fields { item.subject, item.to, item.cc, item.bcc, item.body };
+		for (const auto field : fields)
+			if (detail::Lower (field).find (term) != std::string::npos) return true;
+		for (const auto & file : item.attachments)
+			if (detail::Lower (file.filename).find (term) != std::string::npos) return true;
+		return false;
+	});
+}
 
 /// Empty input is an explicit request for the newest item. Cancellation
 /// never passes through this parser, including after rejected input.
@@ -93,18 +178,21 @@ struct Inbox
 	}
 
 	/// Return newest first. Search only already available local fields.
+	/// Multiple terms must all match, in any of the visible headers.
 	std::vector<size_t> Filter (std::string_view term) const
 	{
-		const auto needle = detail::Lower (term);
 		std::vector<size_t> result;
 		for (size_t i = list.messages.size (); i; --i)
 		{
 			const auto & h = list.messages[i - 1].headers;
-			const auto contains = [&needle] (std::string_view field)
-			{ return detail::Lower (field).find (needle) != std::string::npos; };
-			if (needle.empty () || contains (h.from) || contains (h.subject) || contains (h.date)
-				|| contains (h.to) || contains (h.cc))
-				result.push_back (i - 1);
+			const bool match = SearchTerms (term, [&h] (std::string_view needle)
+			{
+				const std::array<std::string_view, 5> fields { h.from, h.subject, h.date, h.to, h.cc };
+				for (const auto field : fields)
+					if (detail::Lower (field).find (needle) != std::string::npos) return true;
+				return false;
+			});
+			if (match) result.push_back (i - 1);
 		}
 		return result;
 	}
@@ -356,6 +444,40 @@ private:
 	}
 };
 
+/// Remove sensitive workspace strings before releasing their storage.
+inline void WipeString (std::string & value) noexcept
+{
+	if (!value.empty ()) OPENSSL_cleanse (value.data (), value.size ());
+	value.clear ();
+}
+
+inline void WipeHeaders (Headers & headers) noexcept
+{
+	WipeString (headers.date);
+	WipeString (headers.from);
+	WipeString (headers.to);
+	WipeString (headers.cc);
+	WipeString (headers.replyTo);
+	WipeString (headers.messageId);
+	WipeString (headers.subject);
+	WipeString (headers.contentType);
+}
+
+inline void WipeOutgoing (Outgoing & item) noexcept
+{
+	WipeString (item.to);
+	WipeString (item.cc);
+	WipeString (item.bcc);
+	WipeString (item.subject);
+	WipeString (item.body);
+	for (auto & file : item.attachments)
+	{
+		WipeString (file.filename);
+		WipeString (file.data);
+	}
+	item.attachments.clear ();
+}
+
 /// The UI owns each account. No login password is part of this model.
 /// Keep sent copies local and omit blind addresses from that folder.
 struct Maildrop
@@ -365,12 +487,77 @@ struct Maildrop
 		// Avoid an allocation on the acceptance path after DATA.
 		sent.reserve (MaxSent);
 	}
-	Maildrop (Maildrop &&) noexcept = default;
-	Maildrop & operator= (Maildrop &&) noexcept = default;
+	Maildrop (Maildrop && other) noexcept { *this = std::move (other); }
+	Maildrop & operator= (Maildrop && other) noexcept
+	{
+		if (this == &other) return *this;
+		Clear ();
+		account = std::move (other.account);
+		inbox = std::move (other.inbox);
+		drafts = std::move (other.drafts);
+		sent = std::move (other.sent);
+		contacts = std::move (other.contacts);
+		other.Clear ();
+		return *this;
+	}
+	~Maildrop () { Clear (); }
+
+	void Clear () noexcept
+	{
+		WipeString (account);
+		if (inbox)
+		{
+			WipeString (inbox->generation);
+			WipeString (inbox->list.account);
+			for (auto & message : inbox->list.messages)
+			{
+				WipeString (message.uid);
+				WipeString (message.account);
+				WipeHeaders (message.headers);
+			}
+			inbox->list.messages.clear ();
+			inbox.reset ();
+		}
+		drafts.clear ();
+		for (auto & item : sent) WipeOutgoing (item);
+		sent.clear ();
+		for (auto & item : contacts)
+		{
+			WipeString (item.name);
+			WipeString (item.account);
+		}
+		contacts.clear ();
+	}
+
 	std::string account;
 	std::optional<Inbox> inbox;
 	std::vector<Letter> drafts;
 	std::vector<Outgoing> sent;
+	std::vector<Contact> contacts;
+
+	/// Contacts stay in memory with the account. A repeated account
+	/// case-insensitively updates only its display label.
+	size_t SaveContact (std::string name, std::string contact)
+	{
+		Require (Account (contact) && name.size () <= MaxContactName && Display (name, false) == name,
+			Reason::InvalidInput);
+		const auto folded = detail::Lower (contact);
+		for (size_t i = 0; i < contacts.size (); ++i)
+			if (detail::Lower (contacts[i].account) == folded)
+			{
+				contacts[i].name = std::move (name);
+				return i;
+			}
+		Require (contacts.size () < MaxContacts, Reason::TooLarge);
+		contacts.push_back ({ std::move (name), std::move (contact) });
+		return contacts.size () - 1;
+	}
+
+	void RemoveContact (size_t index)
+	{
+		Require (index < contacts.size (), Reason::Stale);
+		contacts.erase (contacts.begin () + static_cast<std::ptrdiff_t> (index));
+	}
 
 	/// An explicit number in a stable snapshot is a selection.
 	/// Only a blank request, a missing snapshot or a POP3 list
@@ -411,7 +598,11 @@ struct Maildrop
 		auto & content = drafts[index].content;
 		if (!content.bcc.empty ()) OPENSSL_cleanse (content.bcc.data (), content.bcc.size ());
 		content.bcc.clear ();
-		if (sent.size () == MaxSent) sent.erase (sent.begin ());
+		if (sent.size () == MaxSent)
+		{
+			WipeOutgoing (sent.front ());
+			sent.erase (sent.begin ());
+		}
 		sent.push_back (std::move (content));
 		Discard (index);
 	}
@@ -429,7 +620,11 @@ public:
 	{
 		Require (Account (name), Reason::InvalidInput);
 		for (size_t i = 0; i < Size (); ++i)
-			if (At (i).account == name) return i;
+			if (detail::Lower (At (i).account) == detail::Lower (name))
+			{
+				Require (At (i).account == name, Reason::InvalidInput);
+				return i;
+			}
 		Require (Size () < MaxAccounts, Reason::TooLarge);
 		m_Accounts.emplace_back (std::string (name));
 		return Size () - 1;
@@ -438,6 +633,7 @@ public:
 	void Forget (size_t index)
 	{
 		Require (index < Size (), Reason::Stale);
+		At (index).Clear ();
 		m_Accounts.erase (m_Accounts.begin () + static_cast<std::ptrdiff_t> (index));
 	}
 

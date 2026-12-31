@@ -61,6 +61,34 @@ void Routes ()
 	for (const auto * bad : { "", "127.0.0.1", "localhost", "mail.invalid", "a.i2p:143",
 			"imap://a.i2p", "user@a.i2p", "a.i2p\n", "a.b32.i2p", "router.i2p", "a..i2p" })
 		assert (!parse ({ "--imap", bad }));
+
+	const auto withFolder = parse ({ "--imap", "inbox.i2p", "--imap-folder", "Archive/2026" });
+	assert (withFolder && withFolder->imapFolder == "Archive/2026"
+		&& withFolder->Route (Service::IMAP).Encode () == "mail 7661 143 inbox.i2p");
+	const auto reordered = parse ({ "--imap-folder", "My Folder", "--imap", "inbox.i2p" });
+	assert (reordered && reordered->imapFolder == "My Folder");
+	for (const auto * good : { "My Folder", "Sent & Drafts", "Quote\"Back\\Slash", "Archivo ñandú",
+			"日本語", "INBOX", "inbox", "Archive/2026" })
+	{
+		const auto folder = parse ({ "--imap", "inbox.i2p", "--imap-folder", good });
+		assert (folder && folder->imapFolder == good);
+	}
+	const std::string maximumFolder (256, 'a');
+	assert (parse ({ "--imap", "inbox.i2p", "--imap-folder", std::string_view (maximumFolder) }));
+	for (const auto * bad : { "", " ", " Sent", "Sent ", "A*B", "A%B", "A\nB", "A\rB",
+			"A\tB", "A\x7f" "B", "--lang" })
+		assert (!parse ({ "--imap", "inbox.i2p", "--imap-folder", bad }));
+	const std::string nulFolder ("A\0B", 3);
+	const std::string invalidUtf8 ("\xC0\xAF", 2);
+	const std::string longFolder (257, 'a');
+	assert (!parse ({ "--imap", "inbox.i2p", "--imap-folder", std::string_view (nulFolder) }));
+	assert (!parse ({ "--imap", "inbox.i2p", "--imap-folder", std::string_view (invalidUtf8) }));
+	assert (!parse ({ "--imap", "inbox.i2p", "--imap-folder", std::string_view (longFolder) }));
+	assert (!parse ({ "--imap-folder", "Archive" }));
+	assert (!parse ({ "--imap", "inbox.i2p", "--imap-folder" }));
+	assert (!parse ({ "--imap", "inbox.i2p", "--imap-folder", "A", "--imap-folder", "B" }));
+	assert (!parse ({ "--trust-external-tunnel", "--imap-folder", "Archive" }));
+	assert (!parse ({ "--imap-folder", "Archive", "--trust-external-tunnel" }));
 }
 
 // Use the production reader with arbitrary packet boundaries.
@@ -73,7 +101,8 @@ struct Wire
 	size_t fragment;
 	std::string generation = "listener";
 	std::string uids = "9";
-	size_t next = 0, writes = 0, auth = 0, inventories = 0, headers = 0, reads = 0, logouts = 0, literals = 0;
+	std::string examine = "3 EXAMINE INBOX\r\n";
+	size_t next = 0, writes = 0, auth = 0, examines = 0, inventories = 0, headers = 0, reads = 0, logouts = 0, literals = 0;
 	bool challenge = false, terminator = false;
 	ChannelInput input;
 
@@ -102,7 +131,11 @@ struct Wire
 		else if (std::exchange (terminator, false)) assert (command == "\r\n");
 		else if (command == "1 CAPABILITY\r\n") assert (writes == 1);
 		else if (command == "2 AUTHENTICATE PLAIN\r\n") challenge = true;
-		else if (command == "3 EXAMINE INBOX\r\n") assert (auth == 1);
+		else if (command == examine)
+		{
+			++examines;
+			assert (auth == 1);
+		}
 		else if (command == "4 UID FETCH 1:* (UID RFC822.SIZE)\r\n") ++inventories;
 		else if (command == "5 UID FETCH " + uids + " (UID BODY.PEEK[HEADER])\r\n") ++headers;
 		else if (command == "5 UID FETCH " + uids + " (UID BODY.PEEK[])\r\n") ++reads;
@@ -136,12 +169,17 @@ const std::string firstHeader = "Subject: One\r\n\r\n";
 const std::string lastHeader = "Subject: Two\r\n\r\n";
 const std::string message = lastHeader + "Line\r\n.\r\n5 OK still inside the literal\r\nend";
 
-std::string Examine (size_t count, unsigned validity = 17)
+std::string ExamineNamed (size_t count, const std::string & mailbox, unsigned validity = 17)
 {
-	return login + "* FLAGS (\\Seen \\Deleted)\r\n* LIST () \"/\" INBOX\r\n"
+	return login + "* FLAGS (\\Seen \\Deleted)\r\n* LIST () \"/\" " + mailbox + "\r\n"
 		"* OK [PERMANENTFLAGS ()] read only\r\n* " + std::to_string (count) + " EXISTS\r\n* 0 RECENT\r\n"
 		"* OK [UIDNEXT 5000] next\r\n* OK [UIDVALIDITY " + std::to_string (validity)
 		+ "] mailbox\r\n3 OK [READ-ONLY] ready\r\n";
+}
+
+std::string Examine (size_t count, unsigned validity = 17)
+{
+	return ExamineNamed (count, "INBOX", validity);
 }
 
 std::string Row (size_t ordinal, unsigned uid, size_t size)
@@ -448,6 +486,134 @@ void Pages ()
 	assert (inbox.Filter ("two").size () == HeaderWindow);
 }
 
+void Mailboxes ()
+{
+	assert (!imap::EncodeMailbox (""));
+	assert (imap::EncodeMailbox ("Archive/2026") && *imap::EncodeMailbox ("Archive/2026") == "Archive/2026");
+	assert (imap::EncodeMailbox ("Sent & Drafts") && *imap::EncodeMailbox ("Sent & Drafts") == "Sent &- Drafts");
+	assert (imap::EncodeMailbox ("Archivo ñandú")
+		&& *imap::EncodeMailbox ("Archivo ñandú") == "Archivo &APE-and&APo-");
+	assert (!imap::EncodeMailbox ("A*B"));
+	assert (!imap::EncodeMailbox ("A\nB"));
+	assert (imap::QuoteMailbox ("A \"B\" \\ C") == "\"A \\\"B\\\" \\\\ C\"");
+
+	// A custom folder keeps read-only EXAMINE and the bounded inventory.
+	{
+		Wire wire (ExamineNamed (0, "\"Archive/2026\"") + Logout (4));
+		wire.examine = "3 EXAMINE \"Archive/2026\"\r\n";
+		const auto inbox = ScanImap (wire, "u", "x", false, nullptr, "Archive/2026");
+		assert (inbox.list.messages.empty () && inbox.uidValidity == 17);
+		assert (wire.examines == 1 && wire.logouts == 1 && wire.writes == 6);
+		assert (!wire.inventories && !wire.headers && !wire.reads);
+	}
+	{
+		Wire wire (ExamineNamed (0, "Archive") + Logout (4));
+		wire.examine = "3 EXAMINE \"Archive\"\r\n";
+		assert (ScanImap (wire, "u", "x", false, nullptr, "Archive").uidValidity == 17);
+		assert (wire.examines == 1 && wire.logouts == 1);
+	}
+	// INBOX remains special and sends the unchanged bare command.
+	{
+		Wire wire (ExamineNamed (0, "\"InBoX\"") + Logout (4));
+		assert (ScanImap (wire, "u", "x", false, nullptr, "inbox").uidValidity == 17);
+		assert (wire.examines == 1 && wire.logouts == 1);
+	}
+	// Quoting, backslash escaping and modified UTF-7.
+	{
+		const std::string folder = "A \"quoted\" \\ folder";
+		const std::string listed = "\"A \\\"quoted\\\" \\\\ folder\"";
+		Wire wire (ExamineNamed (0, listed) + Logout (4));
+		wire.examine = "3 EXAMINE " + listed + "\r\n";
+		assert (ScanImap (wire, "u", "x", false, nullptr, folder).uidValidity == 17);
+		assert (wire.examines == 1 && wire.logouts == 1);
+	}
+	{
+		Wire wire (ExamineNamed (0, "\"Sent &- Drafts\"") + Logout (4));
+		wire.examine = "3 EXAMINE \"Sent &- Drafts\"\r\n";
+		assert (ScanImap (wire, "u", "x", false, nullptr, "Sent & Drafts").uidValidity == 17);
+		assert (wire.examines == 1 && wire.logouts == 1);
+	}
+	{
+		Wire wire (ExamineNamed (0, "\"Archivo &APE-and&APo-\"") + Logout (4));
+		wire.examine = "3 EXAMINE \"Archivo &APE-and&APo-\"\r\n";
+		assert (ScanImap (wire, "u", "x", false, nullptr, "Archivo ñandú").uidValidity == 17);
+		assert (wire.examines == 1 && wire.logouts == 1);
+	}
+	// IMAP4rev2 alone uses UTF-8 mailbox names without modified UTF-7.
+	{
+		const std::string rev2Login = "* OK ready\r\n* CAPABILITY IMAP4rev2 AUTH=PLAIN\r\n"
+			"1 OK done\r\n+ \r\n2 OK logged in\r\n";
+		Wire wire (rev2Login + "* 0 EXISTS\r\n* FLAGS (\\Seen)\r\n"
+			"* LIST () NIL \"Archivo ñandú\"\r\n"
+			"* OK [PERMANENTFLAGS ()] read only\r\n* OK [UIDNEXT 1] next\r\n"
+			"* OK [UIDVALIDITY 17] mailbox\r\n3 OK [READ-ONLY] ready\r\n" + Logout (4));
+		wire.examine = "3 EXAMINE \"Archivo ñandú\"\r\n";
+		assert (ScanImap (wire, "u", "x", false, nullptr, "Archivo ñandú").uidValidity == 17);
+		assert (wire.examines == 1 && wire.logouts == 1);
+		Wire missing (rev2Login + "* 0 EXISTS\r\n* FLAGS (\\Seen)\r\n"
+			"* OK [PERMANENTFLAGS ()] read only\r\n* OK [UIDNEXT 1] next\r\n"
+			"* OK [UIDVALIDITY 17] mailbox\r\n3 OK [READ-ONLY] ready\r\n" + Logout (4));
+		missing.examine = "3 EXAMINE \"Archive\"\r\n";
+		assert (Refused ([&] { (void)ScanImap (missing, "u", "x", false, nullptr, "Archive"); },
+			Reason::Unsupported));
+		assert (missing.examines == 1 && !missing.inventories && !missing.logouts);
+	}
+	// Selection identity and fresh sessions bind the selected folder.
+	{
+		Wire initial (ExamineNamed (1, "\"Archive/2026\"") + Row (1, 9, message.size ())
+			+ "4 OK done\r\n" + Logout (5));
+		initial.examine = "3 EXAMINE \"Archive/2026\"\r\n";
+		const auto inbox = ScanImap (initial, "u", "x", false, nullptr, "Archive/2026");
+		const auto selected = inbox.Select (0);
+		Wire wrong ("");
+		assert (Refused ([&] { (void)OpenImap (wrong, "u", "x", selected, "Other"); }, Reason::Stale));
+		assert (!wrong.writes);
+		Wire read (ExamineNamed (1, "\"Archive/2026\"") + Row (1, 9, message.size ())
+			+ "4 OK done\r\n" + Data (1, 9, message, false, false) + "5 OK done\r\n" + Logout (6));
+		read.examine = "3 EXAMINE \"Archive/2026\"\r\n";
+		const auto result = OpenImap (read, "u", "x", selected, "Archive/2026");
+		assert (result.first == 1 && result.second.subject == "Two");
+		assert (read.examines == 1 && read.reads == 1 && read.logouts == 1);
+	}
+	{
+		Wire untouched ("");
+		assert (Refused ([&] { (void)ScanImap (untouched, "u", "x", false, nullptr, "A\nB"); },
+			Reason::InvalidInput));
+		assert (!untouched.writes);
+	}
+	// Malformed or mismatched LIST data and EXAMINE completions fail closed.
+	const auto rejectList = [&] (const std::string & listed, std::optional<Reason> reason = std::nullopt)
+	{
+		Wire wire (login + "* FLAGS (\\Seen)\r\n* LIST () \"/\" " + listed + "\r\n"
+			"* OK [PERMANENTFLAGS ()] read only\r\n* 0 EXISTS\r\n* 0 RECENT\r\n"
+			"* OK [UIDNEXT 1] next\r\n* OK [UIDVALIDITY 17] mailbox\r\n"
+			"3 OK [READ-ONLY] ready\r\n" + Logout (4));
+		wire.examine = "3 EXAMINE \"Archive\"\r\n";
+		assert (Refused ([&] { (void)ScanImap (wire, "u", "x", false, nullptr, "Archive"); }, reason));
+		assert (wire.examines == 1 && !wire.inventories && !wire.headers && !wire.reads && !wire.logouts);
+	};
+	rejectList ("\"archive\"", Reason::Stale);
+	rejectList ("\"Drafts\"", Reason::Stale);
+	rejectList ("(\\Noselect) \"/\" \"Archive\"", Reason::Stale);
+	rejectList ("(\\NonExistent) \"/\" \"Archive\"", Reason::Stale);
+	rejectList ("(\\Marked \\Unmarked) \"/\" \"Archive\"", Reason::Stale);
+	rejectList ("() \"/\" {7}");
+	rejectList ("() \"/\" \"Archive\" extra");
+	rejectList ("() \"/\" \"Archive\\q\"");
+	rejectList ("() \"/\" \"Archive");
+	rejectList ("() \"/\" \"\"");
+	rejectList ("() \"//\" \"Archive\"");
+	for (const auto * tail : { "3 OK [READ-WRITE] ready\r\n", "3 OK ready\r\n", "3 NO refused\r\n" })
+	{
+		Wire wire (login + "* FLAGS (\\Seen)\r\n* LIST () \"/\" \"Archive\"\r\n"
+			"* OK [PERMANENTFLAGS ()] read only\r\n* 0 EXISTS\r\n* 0 RECENT\r\n"
+			"* OK [UIDNEXT 1] next\r\n* OK [UIDVALIDITY 17] mailbox\r\n" + std::string (tail));
+		wire.examine = "3 EXAMINE \"Archive\"\r\n";
+		assert (Refused ([&] { (void)ScanImap (wire, "u", "x", false, nullptr, "Archive"); }));
+		assert (wire.examines == 1 && !wire.inventories && !wire.logouts);
+	}
+}
+
 void Framing ()
 {
 	for (const auto * bad : { "BODY[] {0}", "BODY[] {4+}", "BODY[] {99999999999999999999}",
@@ -524,6 +690,7 @@ int main ()
 	Inventory ();
 	Refresh ();
 	Pages ();
+	Mailboxes ();
 	Framing ();
 	MessageExchange ();
 	return 0;
