@@ -49,8 +49,9 @@ final class MailMessage {
     private static final int PAGE_LENGTH = 4096;
     private static final String CRLF = "\r\n";
     String from = "", subject = "", body = "";
-    String replyAccount = "";
+    String replyAccount = "", to = "", cc = "";
     byte[] attachment;
+    private boolean htmlProjection, htmlSeen, textSeen;
     private int parts;
 
     int pageCount() {
@@ -156,9 +157,12 @@ final class MailMessage {
     static MailMessage parse(String wire) throws IOException {
         require(wire.length() <= LIMIT && wire.indexOf('\0') == -1);
         var message = new MailMessage();
+        if (wire.isEmpty())
+            return message;
         try {
             message.part(wire, 0, false);
-            require(!message.body.isEmpty() || message.attachment != null);
+            require(!message.body.isEmpty() || message.attachment != null
+                    || (message.textSeen && !message.htmlSeen));
             return message;
         } catch (IOException | RuntimeException invalid) {
             wipe(message.attachment);
@@ -302,7 +306,8 @@ final class MailMessage {
                 key = line.substring(0, colon).toLowerCase(Locale.ROOT);
                 require(key.matches("[a-z0-9_-]+"));
                 require(!fields.containsKey(key) || (!key.startsWith("content-")
-                        && !key.equals("from") && !key.equals("reply-to") && !key.equals("subject")));
+                        && !key.equals("from") && !key.equals("reply-to") && !key.equals("subject")
+                        && !key.equals("to") && !key.equals("cc")));
                 fields.put(key, line.substring(colon + 1).trim());
             }
         }
@@ -325,6 +330,44 @@ final class MailMessage {
     // A reply is always a new editable draft. Only an unambiguous raw
     // local mailbox, optionally bearing its own account label, can be
     // suggested. Never derive it from a decoded or clipped heading.
+    // Reply All considers only visible, complete local To/Cc operands. The
+    // current account must appear there (a misdelivered message must not fan
+    // out), the original author becomes the To recipient, and Bcc is never
+    // consulted.
+    static String replyAllCopies(MailMessage source, String account) throws IOException {
+        require(account(account) && account(source.replyAccount));
+        String author = source.replyAccount;
+        if (author.equalsIgnoreCase(account))
+            throw new IOException();
+        var seen = new HashSet<String>();
+        seen.add(account.toLowerCase(Locale.ROOT));
+        if (!seen.add(author.toLowerCase(Locale.ROOT)))
+            throw new IOException();
+        var copies = new ArrayList<String>();
+        boolean visible = false;
+        for (String field : new String[] {source.to, source.cc}) {
+            if (field.isEmpty())
+                continue;
+            if (field.length() > 1024)
+                throw new IOException();
+            for (String item : field.split(",", -1)) {
+                String address = mailbox(item);
+                require(!address.isEmpty() && account(address));
+                if (address.equals(account)) {
+                    visible = true;
+                    continue;
+                }
+                String folded = address.toLowerCase(Locale.ROOT);
+                if (!seen.add(folded))
+                    continue;
+                copies.add(address);
+                require(copies.size() <= RECIPIENTS);
+            }
+        }
+        require(visible);
+        return String.join(", ", copies);
+    }
+
     private static String mailbox(String field) {
         String address = field.trim(), label = "";
         int angle = address.indexOf('<');
@@ -339,6 +382,54 @@ final class MailMessage {
             return "";
         String local = address.substring(0, address.length() - "@mail.i2p".length());
         return account(local) && (label.isEmpty() || label.equals(local)) ? local : "";
+    }
+
+    private static boolean continuation(String key, String name) {
+        String prefix = name + "*";
+        if (!key.startsWith(prefix) || key.equals(prefix))
+            return false;
+        String suffix = key.substring(prefix.length());
+        if (suffix.endsWith("*"))
+            suffix = suffix.substring(0, suffix.length() - 1);
+        return suffix.matches("0|[1-9][0-9]?");
+    }
+
+    private static boolean extended(Map<String, String> parameters, String name) {
+        if (parameters.containsKey(name + "*"))
+            return true;
+        for (String key : parameters.keySet())
+            if (continuation(key, name))
+                return true;
+        return false;
+    }
+
+    private static void validateExtended(Map<String, String> parameters, String name) throws IOException {
+        String prefix = name + "*";
+        boolean single = parameters.containsKey(prefix);
+        var parts = new HashMap<Integer, Boolean>();
+        for (var entry : parameters.entrySet()) {
+            if (!continuation(entry.getKey(), name))
+                continue;
+            String suffix = entry.getKey().substring(prefix.length());
+            boolean encoded = suffix.endsWith("*");
+            if (encoded)
+                suffix = suffix.substring(0, suffix.length() - 1);
+            require(suffix.matches("0|[1-9][0-9]?"));
+            int index = Integer.parseInt(suffix);
+            require(index <= 31 && parts.put(index, encoded) == null);
+        }
+        require(!single || parts.isEmpty());
+        if (parts.isEmpty())
+            return;
+        Boolean encoded = parts.get(0);
+        require(encoded != null);
+        for (int i = 0; i < parts.size(); ++i)
+            require(encoded.equals(parts.get(i)));
+        if (encoded) {
+            String first = parameters.get(prefix + "0*");
+            int quote = first.indexOf('\'');
+            require(quote > 0 && first.indexOf('\'', quote + 1) > quote);
+        }
     }
 
     // A quoted parameter can contain semicolons. Treating one as a
@@ -356,8 +447,8 @@ final class MailMessage {
             require(equal > offset && result.size() < 32);
             String key = field.substring(offset, equal).trim().toLowerCase(Locale.ROOT);
             require(key.matches("[a-z0-9_.*-]+") && !result.containsKey(key));
-            require(!key.startsWith("filename*") || key.equals("filename*"));
-            require(!key.startsWith("name*") || key.equals("name*"));
+            require(!key.startsWith("filename*") || key.equals("filename*") || continuation(key, "filename"));
+            require(!key.startsWith("name*") || key.equals("name*") || continuation(key, "name"));
             offset = equal + 1;
             while (offset < field.length() && field.charAt(offset) <= ' ')
                 ++offset;
@@ -387,6 +478,8 @@ final class MailMessage {
                 offset = next;
             }
         }
+        validateExtended(result, "filename");
+        validateExtended(result, "name");
         return result;
     }
 
@@ -402,6 +495,8 @@ final class MailMessage {
             from = heading(fields.getOrDefault("from", ""));
             subject = heading(fields.getOrDefault("subject", ""));
             replyAccount = mailbox(fields.getOrDefault("reply-to", fields.getOrDefault("from", "")));
+            to = fields.getOrDefault("to", "");
+            cc = fields.getOrDefault("cc", "");
         }
         String type = fields.getOrDefault("content-type", digest ? "message/rfc822" : "text/plain");
         String media = type.split(";", 2)[0].trim().toLowerCase(Locale.ROOT);
@@ -409,8 +504,8 @@ final class MailMessage {
         String disposition = rawDisposition.split(";", 2)[0].trim();
         var params = parameters(type);
         var names = parameters(rawDisposition);
-        boolean named = names.containsKey("filename") || names.containsKey("filename*")
-                || params.containsKey("name") || params.containsKey("name*");
+        boolean named = names.containsKey("filename") || extended(names, "filename")
+                || params.containsKey("name") || extended(params, "name");
         boolean inline = disposition.equalsIgnoreCase("inline");
         String data = wire.substring(noHeaders ? 2 : separator + 4);
         String encoding = fields.getOrDefault("content-transfer-encoding", "");
@@ -440,13 +535,33 @@ final class MailMessage {
                     // Unsupported attachments grant no export authority.
                     wipe(candidate);
                 }
-            } else if (!opaque && inline && !named && body.isEmpty()) {
-                byte[] decoded = decode(data, encoding);
-                try {
-                    body = safe(text(decoded, charset), true);
-                } finally {
-                    wipe(decoded);
+            } else if (!opaque && inline && !named) {
+                textSeen = true;
+                if (body.isEmpty() || htmlProjection) {
+                    byte[] decoded = decode(data, encoding);
+                    try {
+                        String plain = safe(text(decoded, charset), true);
+                        if (!plain.isEmpty()) {
+                            body = plain;
+                            htmlProjection = false;
+                        }
+                    } finally {
+                        wipe(decoded);
+                    }
                 }
+            }
+        } else if (media.equals("text/html") && inline && !named) {
+            htmlSeen = true;
+            String charset = params.getOrDefault("charset", "UTF-8");
+            byte[] decoded = decode(data, encoding);
+            try {
+                String projected = MailHtml.text(text(decoded, charset));
+                if (!projected.isEmpty() && body.isEmpty()) {
+                    body = safe(projected, true);
+                    htmlProjection = true;
+                }
+            } finally {
+                wipe(decoded);
             }
         }
     }

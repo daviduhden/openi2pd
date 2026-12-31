@@ -26,6 +26,7 @@ openi2pd: optional I2P mail.
     <string name="mail_unavailable">%1$s · 大小超出允许范围</string>
     <string name="mail_back">返回收件箱</string>
     <string name="mail_reply">回复</string>
+    <string name="mail_reply_all">全部回复</string>
     <string name="mail_forward">转发</string>
     <string name="mail_file">文本附件 · attachment.txt · %1$d B</string>
     <string name="mail_document_provider">文档提供方 · %1$s</string>

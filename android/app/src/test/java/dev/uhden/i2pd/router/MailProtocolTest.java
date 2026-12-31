@@ -46,7 +46,8 @@ public final class MailProtocolTest {
     private static final class Peer extends OutputStream {
         private final ArrayList<String> commands = new ArrayList<>();
         private final ArrayList<byte[]> auth = new ArrayList<>();
-        private boolean password, authenticating;
+        private boolean password;
+        private int authRemaining;
         private String message;
 
         MailWire wire(MailClient.Service service, String ticket, String replies) {
@@ -74,9 +75,9 @@ public final class MailProtocolTest {
                 password = false;
                 return;
             }
-            if (authenticating && bytes.length > 3 && bytes[0] != '*') {
+            if (authRemaining > 0 && bytes.length > 3 && bytes[0] != '*') {
                 auth.add(bytes);
-                authenticating = auth.size() != 2;
+                --authRemaining;
                 return;
             }
             String command = new String(bytes, StandardCharsets.US_ASCII);
@@ -88,7 +89,10 @@ public final class MailProtocolTest {
                 return;
             }
             password = command.equals("PASS ");
-            authenticating = command.equals("AUTH LOGIN\r\n");
+            if (command.equals("AUTH LOGIN\r\n"))
+                authRemaining = 2;
+            else if (command.equals("AUTH PLAIN\r\n"))
+                authRemaining = 1;
             commands.add(command.trim());
         }
 
@@ -147,6 +151,32 @@ public final class MailProtocolTest {
             assertEquals("主题", MailMessage.parse(peer.message).subject);
             assertTrue(peer.has("QUIT"));
         }
+    }
+
+    @Test
+    public void smtpAuthenticatesPlainWhenLoginIsNotAdvertised() throws Exception {
+        var peer = new Peer();
+        var attempt = new MailSmtp();
+        var draft = draft();
+        String plain = "220 ready\r\n250-host\r\n250 AUTH PLAIN\r\n334 \r\n"
+                + "235 ok\r\n250 sender\r\n250 ok\r\n250 ok\r\n354 ready\r\n250 accepted\r\n";
+        attempt.submit(peer.smtp(plain), draft, secret());
+        assertEquals(MailSmtp.Result.ACCEPTED, attempt.finish());
+        assertTrue(peer.has("AUTH PLAIN"));
+        peer.credentials(1);
+        assertTrue(peer.has("MAIL FROM:<fixture@mail.i2p>"));
+    }
+
+    @Test
+    public void smtpAcceptsForwardingAndUnverifiedRecipientReplies() throws Exception {
+        var peer = new Peer();
+        var attempt = new MailSmtp();
+        String replies = "220 ready\r\n250-host\r\n250 AUTH PLAIN\r\n334 \r\n235 ok\r\n250 sender\r\n"
+                + "251 forwarded\r\n252 unverified\r\n354 ready\r\n250 accepted\r\n221 bye\r\n";
+        attempt.submit(peer.smtp(replies), MailMessage.prepare("fixture", "one, two", "", "", "s", "b", null),
+                secret());
+        assertEquals(MailSmtp.Result.ACCEPTED, attempt.finish());
+        assertTrue(peer.has("RCPT TO:<one@mail.i2p>") && peer.has("RCPT TO:<two@mail.i2p>"));
     }
 
     @Test
@@ -228,7 +258,7 @@ public final class MailProtocolTest {
     @Test
     public void capabilityFailureNeverStartsAuthentication() throws Exception {
         for (String reply : new String[] {"250 AUTH LOGIN", "250-host\r\n250 AUTH=LOGIN",
-                     "250-host\r\n250 AUTH PLAIN", "250-host\r\n250 AUTH LOGIN-PLUS",
+                     "250-host\r\n250 AUTH=PLAIN", "250-host\r\n250 AUTH LOGIN-PLUS",
                      "250-host\r\n250-AUTH LOGIN\r\n250 AUTH LOGIN",
                      "250-host\r\n250-SIZE 1\r\n250 AUTH LOGIN",
                      "250-host\r\n250-SIZE 0\r\n250-SIZE 1\r\n250 AUTH LOGIN",
@@ -243,6 +273,7 @@ public final class MailProtocolTest {
                     peer.smtp("220 ready\r\n" + reply + "\r\n"), draft(), secret()));
             assertEquals(MailSmtp.Result.NOT_SENT, attempt.finish());
             assertFalse(peer.has("AUTH LOGIN"));
+            assertFalse(peer.has("AUTH PLAIN"));
             peer.credentials(0);
         }
     }

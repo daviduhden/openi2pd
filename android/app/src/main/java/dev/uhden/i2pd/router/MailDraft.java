@@ -42,6 +42,16 @@ record MailDraft(String user, String to, String cc, String bcc, String title, St
         return draft;
     }
 
+    static MailDraft quoteAll(String user, MailMessage message) throws IOException {
+        String copies = MailMessage.replyAllCopies(message, user);
+        String title = "Re: " + message.subject;
+        MailMessage.require(message.body.length() <= MailMessage.BODY_LIMIT);
+        String body = message.body.isEmpty() ? "" : "\n\n> " + message.body.replace("\n", "\n> ");
+        var draft = new MailDraft(user, message.replyAccount, copies, "", title, body, null);
+        MailMessage.require(draft.fits());
+        return draft;
+    }
+
     @Override
     public String toString() {
         return "MailDraft";

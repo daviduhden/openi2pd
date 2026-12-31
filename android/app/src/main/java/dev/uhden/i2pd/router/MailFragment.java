@@ -492,6 +492,7 @@ public final class MailFragment extends Fragment {
         var navigation = actions(details);
         button(navigation, R.string.mail_back, this::clearMessage);
         button(navigation, R.string.mail_reply, () -> quote(true));
+        button(navigation, R.string.mail_reply_all, () -> quoteAll());
         button(navigation, R.string.mail_forward, () -> quote(false));
         if (message.attachment != null) {
             label(details, getString(R.string.mail_file, message.attachment.length));
@@ -519,6 +520,17 @@ public final class MailFragment extends Fragment {
             return;
         try {
             edit(MailDraft.quote(account, received, reply));
+            status.setText(R.string.mail_review_reply);
+        } catch (IOException invalid) {
+            notice(R.string.mail_quote_limit);
+        }
+    }
+
+    private void quoteAll() {
+        if (!editorAvailable())
+            return;
+        try {
+            edit(MailDraft.quoteAll(account, received));
             status.setText(R.string.mail_review_reply);
         } catch (IOException invalid) {
             notice(R.string.mail_quote_limit);

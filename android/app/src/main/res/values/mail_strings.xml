@@ -26,6 +26,7 @@ openi2pd: optional I2P mail.
     <string name="mail_unavailable">%1$s · Outside size limits</string>
     <string name="mail_back">Back to inbox</string>
     <string name="mail_reply">Reply</string>
+    <string name="mail_reply_all">Reply all</string>
     <string name="mail_forward">Forward</string>
     <string name="mail_file">Text attachment · attachment.txt · %1$d B</string>
     <string name="mail_document_provider">Document provider · %1$s</string>

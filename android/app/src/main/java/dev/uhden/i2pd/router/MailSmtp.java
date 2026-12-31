@@ -34,7 +34,7 @@ final class MailSmtp {
     }
 
     private static final class Extensions {
-        private boolean auth, login, size;
+        private boolean auth, login, plain, size;
         private long limit;
 
         void add(String line) throws IOException {
@@ -53,6 +53,8 @@ final class MailSmtp {
                     require(mechanism.matches("[A-Za-z0-9_-]{1,20}"));
                     if (mechanism.equalsIgnoreCase("login"))
                         login = true;
+                    else if (mechanism.equalsIgnoreCase("plain"))
+                        plain = true;
                 }
             } else if (key.equals("size")) {
                 require(!size);
@@ -125,16 +127,30 @@ final class MailSmtp {
             wire.begin(MailClient.Service.SEND, draft.sender, password);
             expect(wire, 220);
             wire.send("EHLO localhost\r\n");
-            require(reply(wire, extensions) == 250 && extensions.login);
+            require(reply(wire, extensions) == 250 && (extensions.login || extensions.plain));
             require(extensions.limit == 0 || Long.compareUnsigned(extensions.limit, size) >= 0);
-            wire.send("AUTH LOGIN\r\n");
             byte[] account = draft.sender.getBytes(StandardCharsets.US_ASCII);
             try {
-                response(wire, account);
+                if (extensions.login) {
+                    wire.send("AUTH LOGIN\r\n");
+                    response(wire, account);
+                    response(wire, password);
+                } else {
+                    wire.send("AUTH PLAIN\r\n");
+                    // SASL PLAIN: authzid NUL authcid NUL password. The
+                    // leading NUL leaves authorization to the account.
+                    byte[] plain = new byte[account.length + password.length + 2];
+                    System.arraycopy(account, 0, plain, 1, account.length);
+                    System.arraycopy(password, 0, plain, account.length + 2, password.length);
+                    try {
+                        response(wire, plain);
+                    } finally {
+                        Arrays.fill(plain, (byte) 0);
+                    }
+                }
             } finally {
                 Arrays.fill(account, (byte) 0);
             }
-            response(wire, password);
         } finally {
             MailMessage.wipe(password);
         }
@@ -144,7 +160,8 @@ final class MailSmtp {
         expect(wire, 250);
         for (String recipient : draft.recipients) {
             wire.send("RCPT TO:<" + recipient + "@mail.i2p>\r\n");
-            expect(wire, 250);
+            int code = reply(wire, null);
+            require(code == 250 || code == 251 || code == 252);
         }
         wire.send("DATA\r\n");
         expect(wire, 354);

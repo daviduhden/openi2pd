@@ -61,6 +61,24 @@ public final class MailMessageTest {
     }
 
     @Test
+    public void htmlProjectionIsPlainTextAndNeverActive() throws Exception {
+        String wire = "Content-Type: text/html; charset=UTF-8\r\n\r\n"
+                + "<p>A &amp; B</p><a href='https://invalid/'>link</a><br>"
+                + "<script>secret()</script><a href='javascript:alert(1)'>bad</a>"
+                + "<img src='https://remote.example/x'>";
+        var mail = MailMessage.parse(wire);
+        assertEquals("A & B\nlink [https://invalid/]\nbad", mail.body);
+        String preferred = "Content-Type: multipart/alternative; boundary=z\r\n\r\n--z\r\n"
+                + "Content-Type: text/html\r\n\r\n<b>html</b>\r\n"
+                + "--z\r\nContent-Type: text/plain\r\n\r\nplain\r\n--z--\r\n";
+        assertEquals("plain", MailMessage.parse(preferred).body);
+        assertThrows(IOException.class, () -> MailMessage.parse(
+                "Content-Type: text/html\r\n\r\n<script>unclosed"));
+        assertThrows(IOException.class, () -> MailMessage.parse(
+                "Content-Type: text/html\r\n\r\n<a href=\"unfinished>"));
+    }
+
+    @Test
     public void oneBoundedTextDocument() throws Exception {
         byte[] text = new byte[MailMessage.ATTACHMENT];
         Arrays.fill(text, (byte) 'a');
@@ -165,6 +183,39 @@ public final class MailMessageTest {
     }
 
     @Test
+    public void continuedRfc2231FilenameIsAcceptedForNamedAttachment() throws Exception {
+        String wire = "Content-Type: application/octet-stream\r\n"
+                + "Content-Disposition: attachment;\r\n filename*0*=UTF-8''safe; filename*1*=.txt\r\n"
+                + "Content-Transfer-Encoding: base64\r\n\r\nc2FmZQ==\r\n";
+        var mail = MailMessage.parse(wire);
+        assertArrayEquals("safe".getBytes(StandardCharsets.UTF_8), mail.attachment);
+        assertThrows(IOException.class, () -> MailMessage.parse(
+                "Content-Disposition: attachment; filename*=UTF-8''a; filename*0=b\r\n\r\nx"));
+        assertThrows(IOException.class, () -> MailMessage.parse(
+                "Content-Disposition: attachment; filename*0=a; filename*2=b\r\n\r\nx"));
+        assertThrows(IOException.class, () -> MailMessage.parse(
+                "Content-Disposition: attachment; filename*0=a; filename*1*=b\r\n\r\nx"));
+    }
+
+    @Test
+    public void emptyMessagesAndDuplicateVisibleFieldHeadersAreBounded() throws Exception {
+        assertTrue(MailMessage.parse("").body.isEmpty());
+        var headerOnly = MailMessage.parse("Subject: empty\r\nContent-Type: text/plain\r\n\r\n");
+        assertEquals("empty", headerOnly.subject);
+        assertTrue(headerOnly.body.isEmpty());
+        assertThrows(IOException.class, () -> MailMessage.parse(
+                "Content-Type: text/html\r\n\r\n<object>hidden</object>"));
+        var alternative = MailMessage.parse("Content-Type: multipart/alternative; boundary=z\r\n\r\n"
+                + "--z\r\nContent-Type: text/html\r\n\r\n<b>keep</b>\r\n"
+                + "--z\r\nContent-Type: text/plain\r\n\r\n\r\n--z--\r\n");
+        assertEquals("keep", alternative.body);
+        assertThrows(IOException.class, () -> MailMessage.parse(
+                "From: a@mail.i2p\r\nTo: b@mail.i2p\r\nTo: c@mail.i2p\r\n\r\nbody"));
+        assertThrows(IOException.class, () -> MailMessage.parse(
+                "From: a@mail.i2p\r\nCc: b@mail.i2p\r\nCc: c@mail.i2p\r\n\r\nbody"));
+    }
+
+    @Test
     public void digestDefaultsKeepEncapsulatedMailOutOfReplies() throws Exception {
         String prefix = "From: author@mail.i2p\r\nContent-Type: multipart/digest;"
                 + " boundary=\"digest parts\"\r\n\r\n--digest parts\r\n";
@@ -240,6 +291,27 @@ public final class MailMessageTest {
         assertThrows(IOException.class, () -> MailMessage.parse(
                 "Content-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n"
                 + "\r\nc2FmZQ=="));
+    }
+
+    @Test
+    public void replyAllUsesOnlyVisibleCompleteLocalRecipients() throws Exception {
+        var mail = MailMessage.parse(
+                "From: sender@mail.i2p\r\nTo: reader@mail.i2p, other@mail.i2p\r\n"
+                + "Cc: third@mail.i2p, OTHER@mail.i2p\r\n\r\nbody");
+        var all = MailDraft.quoteAll("reader", mail);
+        assertEquals("sender", all.to());
+        assertEquals("other, third", all.cc());
+        assertEquals("Re: ", all.title());
+        assertEquals("\n\n> body", all.body());
+        var absent = MailMessage.parse(
+                "From: sender@mail.i2p\r\nTo: other@mail.i2p\r\n\r\nbody");
+        assertThrows(IOException.class, () -> MailDraft.quoteAll("reader", absent));
+        var ambiguous = MailMessage.parse(
+                "From: sender@mail.i2p\r\nTo: reader@mail.i2p, bad@external.test\r\n\r\nbody");
+        assertThrows(IOException.class, () -> MailDraft.quoteAll("reader", ambiguous));
+        var self = MailMessage.parse(
+                "From: reader@mail.i2p\r\nTo: reader@mail.i2p\r\n\r\nbody");
+        assertThrows(IOException.class, () -> MailDraft.quoteAll("reader", self));
     }
 
     @Test
