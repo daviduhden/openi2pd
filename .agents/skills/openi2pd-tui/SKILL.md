@@ -142,6 +142,11 @@ the console.
 Windows. The Windows TUI named-pipe listener serves a bounded pool of eight
 local clients so `RouteGuard` checks can coexist with an interactive TUI.
 Do not add a second terminal backend, PDCurses fallback or network transport.
+Keep `LineEditor` private-field history isolated: Reset/destruction wipe the
+full text capacity, undo/redo stacks and kill ring, bounded eviction wipes
+removed snapshots/ring entries, secret fields never save undo or copy/yank
+into shared history, and a new public field starts without prior history.
+Exercise `test-tui-line-editor`; secret prompts in mail/IRC rely on it.
 See `openi2pd-portability` for client/provider boundaries.
 
 ## Known issues and decisions
@@ -171,6 +176,20 @@ See `openi2pd-portability` for client/provider boundaries.
   Text fields, command entry, navigation and confirmations have distinct
   owners. Regenerate help in memory from the actual bindings. Keep the
   protected recovery keys, prefix timeout and explicit selection rule.
+- Registry commands need unique long names/aliases, bounded `Argument`
+  grammars and explicit `Scope`/`CanUse` gating; raw-key operations must be
+  registered with shortcuts so Help, palette and custom bindings hit the same
+  typed handler. Keep Status/peer-view combinations (`RouterOrDirectory`,
+  `RouterOrServices`, `RouterOrConnections`) aligned with `CanUse`. NetDb trust
+  and lease-access panels own their keys through `AllowedInNetDbPanel`: no
+  directory fallthrough while a panel is open, panel-only actions unavailable
+  in the directory, and the shared reseed shortcut remains reachable where
+  allowed. Torrent detail actions (`Priority`/`Rate`, tracker/comments/web
+  seeds, `CloseTransferDetails`) stay gated by loaded detail/tab/privacy, and
+  `ClearProjection` clears local search/filter/marks before session-wide
+  actions while marking a changed selected identity as lost. Show registry
+  shortcuts in palette/help and exercise `test-tui-workspace` registered
+  operations plus `test-tui-navigation` projection clearing.
 - `Preferences::Load` parses a candidate before replacing the active map.
   Keep the private preferences and non-replacing export independent of
   the router configuration. Compare both platform adapters and AppArmor
@@ -216,12 +235,15 @@ See `openi2pd-portability` for client/provider boundaries.
   `AUTH PLAIN` exchange only when PLAIN is advertised; accept RCPT
   250/251/252 as positive acceptance and never treat an unknown reply as
   success. The adapter still has no TLS; keep that warning explicit.
-  Accept empty/header-only messages and decode RFC 2231 single/continued
-  display labels with contiguous homogeneous parts. HTML link targets are
-  visible bracketed text only for safe `http(s)`/`mailto` schemes and are
-  never opened. PGP/MIME security leaves validate structurally but never
-  become exportable attachments. `Message` is move-only with destructor
-  cleansing; keep `PgpMime` and workspace submission ownership RAII.
+  Accept empty/header-only messages, empty subject/body fields on wire and
+  zero-byte POP3/IMAP selections without DELE or blind retry. Decode RFC 2231
+  single/continued display labels with contiguous homogeneous parts; they stay
+  display-label-only. HTML link targets are visible bracketed text only for
+  safe `http(s)`/`mailto` schemes and are never opened. PGP/MIME security
+  leaves validate structurally but never become exportable attachments.
+  `Message` is move-only with full metadata/body/attachment/protected-wire
+  `Wipe` on move/destruction; keep `PgpMime` and workspace submission
+  ownership RAII.
 - IRC `--alt-nick` is a one-shot registration fallback on nickname numeric
   errors; unknown `CASEMAPPING` is nonfatal; `CHANTYPES` accepts `+`/`!`;
   queued lines for a retired peer or self part/kick are canceled instead of
@@ -289,25 +311,34 @@ Keep origin identities out of service rows.
   and bind selections to the observed generation. Never switch to an
   external tunnel if the native check fails. Keep credentials out of daemon commands, argv,
   persistent account files and diagnostics. `Pop3Session`/`ListMailbox`
-  are read-only (never send DELE) and bound CAPA/STAT/LIST/UIDL and
-  TOP->RETR fallback, dot unstuffing, a 256 KiB message, 510-byte
-  greeting and status lines before CRLF, 2,048-byte multiline data,
-  1,024 messages and 70-byte canonical UIDLs. Recheck all selected
-  UIDLs and sizes before the first TOP or RETR on a 12-row `h` page.
-  `Headers::Parse` and
-  `Message::Parse` bound header blocks/lines, sanitize display controls and
-  expose inert parts. Never render HTML or fetch resources. File I/O
+  are read-only (never send DELE, never blind-retry an uncertain exchange)
+  and bound CAPA/STAT/LIST/UIDL and TOP->RETR fallback, dot unstuffing, a
+  256 KiB message, 510-byte greeting and status lines before CRLF,
+  2,048-byte multiline data, 1,024 messages and 70-byte canonical UIDLs.
+  A zero-byte message is valid: zero size keeps its UIDL, selection and
+  retrieval without DELE. Recheck all selected UIDLs and sizes before the
+  first TOP or RETR on a 12-row `h` page; a message that grew/changed fails
+  stale. `Headers::Parse` and `Message::Parse` bound header blocks/lines,
+  sanitize controls, bidi and U+2065 to visible replacements, reject unsafe
+  mailbox labels (controls, invalid UTF-8, bidi, U+2065 and leading
+  zero-width units) and expose inert parts. Empty subject/body fields are
+  valid on wire (`Subject:\r\n` and a
+  guarded empty text part inside multipart); `Message` is move-only with
+  `ClearContent` for content and full `Wipe` for all metadata/headers/reply
+  labels on move/destruction. Never render HTML or fetch resources; HTML
+  links stay inert visible text only for safe schemes. File I/O
   requires a separate private root, a local name and explicit approval.
   Never derive an output path from MIME metadata or overwrite a target.
   Build reply suggestions from complete root headers independently of
   display text. Require the current account in To or Cc before Reply all.
-  Exercise CAPA rejection, missing UIDL in a positive list, invalid TOP
-  and selection after a mailbox change as distinct cases.
-  Keep blind recipients out of DATA. Preserve the unknown outcome after
-  a lost acceptance response. Never replay a send automatically. Verify
-  these limits and SMTP completion in `test-mail`. Exercise the private
-  attachment root in `test-mail-workspace`. Scripted failures cannot establish the
-  identity of a local listener.
+  Exercise CAPA rejection, missing UIDL in a positive list, invalid TOP,
+  zero-byte selection/read and selection after a mailbox change as distinct
+  cases. Keep blind recipients out of DATA. Preserve the unknown outcome after
+  a lost acceptance response; never replay a send automatically or DELE
+  blindly. Verify these limits, MIME wipe/display safety and SMTP completion
+  in `test-mail`, `test-mail-imap`, `test-mail-pgp-mime` and workspace
+  fixtures. Exercise the private attachment root in `test-mail-workspace`.
+  Scripted failures cannot establish the identity of a local listener.
 
 - Service review is local to the current view. Keep the 64-row selection
   separate from the 16-ticket request. Group UDP servers by public

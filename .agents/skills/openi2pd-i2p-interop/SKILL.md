@@ -168,6 +168,27 @@ absent blocks. Compare pointer and span failure outputs separately.
   The matrix is prepared, not dynamically validated; inspect the manual
   `tunnel-proxy-interop` job and its isolation pins before claiming evidence.
 
+- Java 2.14.1 tunnel configuration import is normalized before construction:
+  `interface`/`listenPort`/`targetHost`/`targetPort`/`targetDestination`/
+  `spoofedHost`/`privKeyFile`/`sharedClient`/`proxyList`/`outproxyType`/
+  `proxyAuth`/`proxyUsername`/`proxyPassword`/`ipmapping.*` and
+  `option.i2cp.*`/`option.i2p.*`/`option.inbound.*`/`option.outbound.*`/
+  `option.crypto.*`/`option.latency.*` (including `leaseSetOption.*` and
+  `leaseSetClient.*`), exact Java post/HTTP/keepalive options,
+  `option.i2cp.destination.sigType` -> `signaturetype`,
+  `option.targetForPort.*`/`option.spoofedHost.*`, `option.useSSL`, and
+  `option.i2cp.delayOpen` map to flat native keys. Equal aliases collapse;
+  conflicting aliases or direct duplicates and malformed mapped booleans/
+  signature types reject the parse without echoing values. `delayOpen=true`
+  is accepted only for TCP/IRC client destinations with the deferred
+  exclusive-private pool/keepalive lifecycle and fails closed for proxies,
+  UDP and Streamr; `useSSL=true` maps to `listentls` or `ssl` but fails closed
+  for proxies/other types lacking listener TLS; DCC opt-in is consumed while
+  native IRC filters still refuse DCC/XDCC; residual unmapped options stay
+  inert. Regression: `test-tunnel-config-input`, `test-i2ptunnel-targets`,
+  `test-i2ptunnel-stop`. Static only; mixed native/Java configuration
+  migration remains pending.
+
 - Compare I2CP BandwidthLimits fields 3 and 5 under asymmetric
   transport snapshots. Equal startup credits can conceal reuse of
   the larger credit for both directions. Check absent and explicit
@@ -446,13 +467,20 @@ a new advertised network capability.
   copy reports a source extent mismatch. Revisit the precise location
   on reference upgrades. Never adapt the native layout to an exception.
 
-- For SU3 ECDSA, follow the current Java checkout's `SU3File.write`
-  and `verifyAndMigrate` with a fresh reader for each file. Exercise
-  P-256, P-384 and P-521 in separate ephemeral trust roots. Compare
-  the extracted marker byte-for-byte before withholding it from netDb.
-  Count native extraction callbacks on altered content, signature and
-  same-CN wrong-curve anchors. A ZIP failure alone cannot demonstrate
-  signature enforcement. The test drives `ExtractSigned` in process
+- For SU3 ECDSA and DSA-SHA1, follow the current Java checkout's
+  `SU3File.write` and `verifyAndMigrate` with a fresh reader for each
+  file. Exercise P-256, P-384, P-521 and DSA-SHA1 (1024-bit cert) in
+  separate ephemeral trust roots. Compare the extracted marker
+  byte-for-byte before withholding it from netDb. Count native
+  extraction callbacks on altered content, signature and same-CN
+  wrong-curve anchors. A ZIP failure alone cannot demonstrate signature
+  enforcement. DSA-SHA1 hashes the header plus content with SHA-1,
+  accepts a 40-byte raw `r||s` signature converted to canonical DER,
+  verifies the precomputed digest with `EVP_PKEY_verify` and the SHA-1
+  signature MD, and fails closed if the provider refuses DSA/SHA-1;
+  keep RSA raw PKCS#1 and Ed25519/RedDSA digest verification intact.
+  `test-reseed-zip-bounds` pins native acceptance, mutation, wrong-key
+  and double-hash controls. The test drives `ExtractSigned` in process
   and supplies no evidence about the verifier worker's confinement.
   Separate certificate provisioning failures from SU3 results. Keep
   PKCS#8 confined to memory and the anonymous issuer pipe. Check the
@@ -714,6 +742,21 @@ a new advertised network capability.
   storable for the Java 54-minute grace. Tests assert
   `!HasValidAddresses()`, `!IsPublished()`, `!IsReachableBy()`; never
   `IsUnreachable()` (DB-119, corroborated by `test-routerinfo-rsa-reject`).
+- Post-2.14.1 Java `ad5c5e91` address-selection rules are adapted statically
+  while the stable comparison target remains 2.14.1: parser and selection
+  reject IPv4-mapped/embedded IPv4 IPv6 literals (`::ffff:x.x.x.x`, `::w.x.y.z`,
+  `::ffff:0:w.x.y.z` and any host text containing both `:` and `.`), concrete
+  hosts determine family so conflicting caps never create phantom addresses,
+  and all bounded valid candidates (up to 32) remain selectable through
+  `SelectAddress` (matching static key, then endpoint v4 address or v6 /64,
+  then published, deterministic fallback) rather than only the first legacy
+  slot. Family mutations update all candidates. SSU2 Yggdrasil hosts are
+  retained only in the legacy diagnostic slot: they never contribute
+  `eSSU2V6`/published/reachable or strict selection (`GetSSU2V6Address`,
+  `SelectAddress`, SSU2 introducer/PeerTest paths), and
+  `GetDiagnosticSSU2V6Address()` is diagnostic-only for `routerinfo -6`.
+  Regression: `test-routerinfo-java213-parsing`,
+  `test-ssu2-address-negotiation`.
 - An origin-form `Host` without a port is valid and defaults to 80; only
   CONNECT requires an explicit port. `Connection` option tokens are
   case-insensitive, so websocket upgrade detection uses
@@ -735,7 +778,9 @@ a new advertised network capability.
   clears take that lock. Wire fields (`itag`/`ih`/`iexp`) are unchanged.
 - The comparison target is I2P Java 2.14.1
   (`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`); 2.13.0 citations and fixtures
-  are historical and must keep that provenance.
+  are historical and must keep that provenance. Post-2.14.1 `ad5c5e91`
+  adaptations (address selection/embedded IPv4/Yggdrasil SSU2 exclusion) are
+  documented separately and do not relabel stable-target evidence.
 - Outbound transport priority is a Strategy in `TransportConnector.h`:
   `false` advances to the next transport, but a pending SSU2 endpoint reports
   `true` to preserve Java's one-establishment-state behavior.
@@ -803,11 +848,22 @@ a new advertised network capability.
   Compare the NACK count against actual missing packets. Pacing on a
   monotonic clock still needs a strictly positive credit interval.
 - Address-book feed origin is not command authenticity. Proposal 112 signed
-  entries now use trimmed/lower-case `name=dest` canonical preimages, verify
-  `sig`/`oldsig` and stage actions in an explicit local review queue while
-  keeping cross-feed origin and tombstone restrictions. Preserve the review
-  gate (never auto-apply untrusted properties) and add signed Java corpus
-  vectors as evidence; do not describe source ownership as authenticity.
+  entries use trimmed/lower-case `name=dest` canonical preimages and verify
+  `sig`/`oldsig`; signed actions still stage in an explicit local review
+  queue while cross-feed origin and tombstone restrictions remain.
+  Ordinary property-bearing entries (`#!k=v`, including `date`/`expires`
+  metadata) require the same canonical Java signature over name, destination
+  and properties sorted by UTF-16 code units (excluding `sig`) before merge
+  or conflict counting. Verified properties are passive model data, keyed
+  by name and primary identity hash, and persisted as bounded `#prop` comment
+  rows in `entry-sources.txt` without changing the index or hosts export.
+  Keys are capped at 255 UTF-8 bytes and values at 4096 UTF-8 bytes, with a
+  separate native 8 KiB whole-line bound; malformed, unsigned or altered
+  entries fail closed and stale rows are pruned individually.
+  Properties never drive actions, origin, tombstones or export authority;
+  keep the review gate and cite `test-addressbook-actions` and
+  `test-addressbook-persistence`; do not describe source ownership as
+  authenticity.
 - Java floodfill configuration is a runtime policy: `router.floodfillParticipant`
   accepts `true`, `false` and `auto`, defaults to `auto`, and hidden mode
   overrides it. The local false-default boolean is not an equivalent alias;
@@ -884,9 +940,22 @@ a new advertised network capability.
 - A MetaLeaseSet is valid only with zero revocations and header `expires` equal
   to the latest entry: Java re-serialises that canonical form before verifying.
   Do not restore the old one-way clamp.
-- Reply-key 0x12 remains parse-only in the 2.14.1 comparison. Keep the
-  derived mode closed until a specified KDF and an interoperable sender
-  exist. Do not answer cleartext.
+- Reply-key 0x12 remains parse-only in the 2.14.1 comparison:
+  `ParseDatabaseLookupReplyKeyBlock` accepts its 32-byte X25519 public-key
+  form with no tag-count/tag byte, while `ParseDatabaseLookupReplyKey` and
+  `CanEncryptDatabaseLookupReply` reject it. Keep the derived mode closed
+  until a specified KDF and interoperable sender exist; do not answer
+  cleartext or charge lookup throttle for the dropped request.
+- DatabaseLookup exclusions accept 0..512 hashes (16 KiB), reject >512 or a
+  truncated list before allocation/throttle charging without partially
+  resetting a decoded set, and the send factory fails closed above 512
+  instead of emitting count zero. Search replies return at most three
+  referrals (`NETDB_LOOKUP_MAX_ROUTERS_RETURNED`); the larger 16-hash bound
+  remains incoming-reply retention/exploratory selection only. Cached
+  RouterInfo lookups answer any fresh cached entry within the one-hour
+  delay on either role, with hidden/unreachable/route/throttle checks
+  unchanged. Exercise these in `test-netdb-lookup-wire-bounds`,
+  `test-netdb-store-lookup-hardening` and `test-i2np-dispatch-policy`.
 - Bind a DSRM to the original attempt, its peer and the selected
   return route. Parsing a full sender field cannot establish authority.
   Keep the client encrypted-reply path separate. Recheck `DiscoveryPath`
@@ -921,8 +990,25 @@ a new advertised network capability.
 - A clove payload announces 1..32 cloves. A stale or foreign clove is skipped
   and the walk continues; only broken framing stops it. The tunnel-only clove
   allowlist applies to `fromTunnel` garlic; a direct garlic additionally allows
-  `TunnelTest`. ROUTER-mode ratchet cloves are rejected, never forwarded in
-  cleartext.
+  `TunnelTest`. Targeted ROUTER/TUNNEL dispatch uses the stricter
+  `IsAllowedTargetedCloveMessageType` allowlist (DatabaseStore,
+  DatabaseSearchReply, DeliveryStatus, TunnelBuildReply,
+  VariableTunnelBuildReply, ShortTunnelBuildReply) before local or remote
+  action; rejected types increment `disallowedCloveType`. Nested garlic is
+  rejected in every delivery path. ROUTER-mode ECIES and ElGamal cloves
+  addressed to the local router are delivered locally through the clove
+  handler/shared dispatcher preserving origin metadata and original
+  expiration; remote targets forward directly for direct garlic or through an
+  outbound tunnel for tunnel-origin garlic. Remote tunnel-mode forwarding and
+  tunnel-origin ROUTER forwarding extend old expirations to at least now+20 s
+  (`GetCloveForwardExpiration`), while local delivery and direct ROUTER
+  forwarding keep the original expiration. ECIES compact clove headers round
+  `(expiration+500)/1000` with uint32 saturation and reconstruct
+  `seconds*1000+500`, carrying the validated compact expiration through
+  `I2NPCloveExpirationScope`; `CreateI2NPMessage` clamps injected expirations
+  to the compact maximum. Use `I2NPCloveForwardObserverScope` only as a test/
+  diagnostic seam; production dispatch has no observer. Regression:
+  `test-garlic-clove-policy`, `test-i2np-dispatch-policy`.
 - Reuse and fresh selection share `IsRouterUsableForTunnel()`; a failed or
   test-struck path is never recreated. Tunnel tests use a 7.5–15 s per-path
   deadline and three consecutive strikes, and `TestFailed` is never published.
@@ -976,8 +1062,23 @@ a new advertised network capability.
 
 - HTTP proxy pages/logs never echo a client `Host`/path or the configured
   outproxy URL (it can carry `user:pass@`). Only `http`/CONNECT-`https` are
-  proxied; other schemes get 403 before resolution. Proxied responses use the
-  client-response mode to strip hop-by-hop and disclosure headers. Digest is
+  proxied; other schemes get 403 before resolution. `proxy.i2p` is a reserved
+  local fixed-reply host (case-insensitive with trailing dots removed): `/`
+  returns 200 cached text/plain, `/add` and `b32` without a query return
+  409, `/b32` with a query returns 400, other paths 404, and CONNECT or
+  connect-only mode returns 403; it never performs address-book lookup,
+  helper extraction, outproxy selection or mutation. Outproxy exhaustion
+  returns 503 with the proper reason phrase. Address-book lookup failures
+  map ordinary names and short `.b32.i2p` (<60 total) or `.b32.i2p.alt`
+  (<64 total) hostnames to 502, a 52-character b32 label to 504, and
+  malformed 61..63-total-character `.b32.i2p` or other malformed b32 labels
+  to 400. Clearnet
+  requests require a dotted name or IPv6 literal after removing all trailing
+  dots; single-label names are 403 before any resolver. Proxied responses use
+  client-response mode to strip hop-by-hop/disclosure headers and remove
+  `Set-Cookie` Domain attributes for shared public suffixes `i2p`, `b32.i2p`,
+  `i2p.alt` and `b32.i2p.alt` (optional leading dot/quotes, case-insensitive,
+  trailing dots removed) while preserving ordinary site domains. Digest is
   opt-in MD5/SHA-256 with a bounded nonce cache; Basic remains the default.
 - A stopped server tunnel must close its live streams/sockets and be
   restartable (`I2PServiceHandler::Terminate` is virtual; `Stop(bool forced)`).
@@ -1023,7 +1124,12 @@ a new advertised network capability.
   process's socket and requires a same-UID peer. I2PControl password changes
   persist the native PBKDF2-HMAC-SHA256 artifact (not Java bcrypt), return
   the `SettingsSaved` boolean and invalidate tokens; the default password
-  still requires loopback or peer-authenticated local access. NTP needs
+  still requires loopback or peer-authenticated local access. Provisioned
+  I2PControl TLS leaves are validated in memory and never replaced: only a
+  direct-storage pair with both leaves absent may be created create-only
+  (`AtomicCreatePrivate`), delegated leaves remain read-only, and partial,
+  malformed or mismatched pairs fail closed with fixed diagnostics
+  (`test-i2pcontrol-credential`, `control-security-static`). NTP needs
   three agreeing servers for a large jump; UPnP uses a 3 h renewable lease
   and refuses a same-host IGD.
 - SAM `STREAM DIRECTION=CREATE|RECEIVE|BOTH` is a closed enum: CREATE
@@ -1033,10 +1139,16 @@ a new advertised network capability.
   sanitized `<DOMAIN> STATUS RESULT=I2P_ERROR` and keep the connection;
   only a bounded ASCII domain token may be echoed, never operands.
 - Address-book signed entries verify over Java's trimmed/lower-case
-  `name=dest` preimage with sorted properties; ordinary `#!k=v` entries
-  merge without trusting properties and malformed/oversized property
-  text is rejected fail-closed. The explicit local review queue remains
-  mandatory instead of Java's automatic apply.
+  `name=dest` preimage with properties sorted by UTF-16 code units;
+  ordinary property-bearing entries (including `date`/`expires` metadata)
+  require the canonical signature before merge or conflict handling.
+  Verified properties are passive model data persisted as bounded `#prop`
+  rows in `entry-sources.txt` (key ≤255 and value ≤4096 UTF-8 bytes,
+  separate 8 KiB native line bound); malformed, stale or altered rows are
+  rejected or pruned without changing trust/origin/actions. Signed actions
+  still use the explicit local review queue instead of Java's automatic
+  apply. Exercise `test-addressbook-actions` and
+  `test-addressbook-persistence`.
 - Client-auth LeaseSet2 auth derivation must return the
   `AUTH_DATA_FAILED` sentinel on HKDF failure; `0` means no auth only.
   NetDb serves at most 1250 (floodfill) / 750 remote LeaseSets and keeps
@@ -1276,10 +1388,10 @@ a new advertised network capability.
   VersionComparator ordering and selects legacy RequestLeaseSet (21) below
   `0.9.7` versus RequestVariableLeaseSet (37) otherwise; wire responses
   still carry no request generation, so a late response during an active
-  successor is inherently ambiguous. Reviewed Java-master `92abed93`
-  (upstream `a45a0000`) allows non-floodfill routers to answer fresh cached
-  floodfill RouterInfo lookups while own/hidden/unreachable/expiry rules
-  remain.
+  successor is inherently ambiguous. Java 2.14.1 answers any fresh cached
+  RouterInfo within the one-hour expiry delay on either role, regardless of
+  local or requested floodfill capability; own/hidden/unreachable, route
+  and lookup-throttle rules remain outside.
 
 - SSU2 RouterInfo blocks accept an uncompressed RouterInfo when it fits
   exactly (`size + 5 <= len`); request-flood forwarding is granted only for
@@ -1311,8 +1423,14 @@ a new advertised network capability.
   blocking all buffered control commands or moving bytes under an active
   read. Keep loopback pipelined CREATE/ADD/FORWARD regression coverage.
 - Native mail prefers advertised SMTP AUTH LOGIN and accepts AUTH PLAIN as
-  fallback; RCPT 250/251/252 are positive, empty/header-only messages are
-  valid, and HTML projection never opens links. Native IRC `USER`
+  fallback; RCPT 250/251/252 are positive, empty/header-only messages and
+  empty subject/body fields are valid on wire, and HTML projection never
+  opens links. POP3 is read-only with no DELE or blind retry; zero-byte
+  UIDL/size selection and retrieval are valid, and selected UIDLs/sizes are
+  rechecked before TOP/RETR. MIME messages use move-only RAII with full
+  metadata/body/attachment/protected-wire wipe on move/destruction and
+  display-safe labels (safe RFC 2231 continuations are display-only;
+  PGP/MIME security leaves never become exportable attachments). Native IRC `USER`
   normalization follows Java (`hostname`/`localhost`/`*` servername and
   realname after the last colon); Java IRC filters and tunnel examples must
   remain aligned with native DCC/XDCC refusal. OTR remains OTRv3 via libotr

@@ -1442,7 +1442,7 @@ workflow was run.
 - **Files:** `tests/test-base-64.cpp`, `privsep/Protocol.h`, `privsep/WindowsSupervisor.h`, `tools/vanity.hpp`, `tools/tests/cpp-comment-integrity.t`, `.github/workflows/build.yml`.
 - **Local status:** corrected by static analysis; regression prepared. CI on this exact SHA is not validation of the local correction.
 - **Validation pending:** next manual Windows/Linux/OpenBSD/Fuzzing builds and the compile-free comment-integrity CI step. The latest MSVC job was canceled during dependency installation; it did not validate MSVC.
-- **Related warning inventory:** `docs/ci/COMPILATION-WARNINGS.md` CW-001; reusable pattern and search procedure: `docs/ci/COMPILATION-PATTERNS.md`.
+- **Related warning inventory:** `.agents/audits/ci/COMPILATION-WARNINGS.md` CW-001; reusable pattern and search procedure: `.agents/audits/ci/COMPILATION-PATTERNS.md`. Historical entries in this file that mention `docs/ci/` refer to the pre-move location of these internal registers.
 
 ### CE-046 — Transit tunnel test uses unqualified protocol constants
 

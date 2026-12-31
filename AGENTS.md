@@ -144,7 +144,13 @@ workflows, MUST, MUST NOT, SHOULD and MAY are normative.
   before changing reference. Trace each direction separately. Never claim
   compatibility or interoperability complete without sufficient evidence,
   including real exchanges where required. Preserve authentication, privacy,
-  key isolation, bounded inputs and sandbox policies.
+  key isolation, bounded inputs and sandbox policies. Java 2.14.1
+  `tunnels.conf` field/option imports normalize fail-closed before
+  construction; keep `delayOpen` limited to exclusive private TCP/IRC client
+  destinations, reject unsupported `delayOpen`/`useSSL` combinations, keep
+  DCC opt-in inert and residual unmapped options unable to open direct paths.
+  Windows desktop session end allows `WM_QUERYENDSESSION` and closes once on a
+  committed `WM_ENDSESSION` so the entry point runs one ordered daemon stop.
   Review sensitive output before it enters a queue, UI, file or test
   report. Keep listener, session and storage generations distinct.
   A queued administrative write needs a confirmed outcome before a
@@ -186,8 +192,10 @@ An authorization never carries over to another prompt. No agent attribution,
 force push, release branches or tag replacement. Before an authorized push,
 check hooks, automatic triggers and with read-only `gh api
 repos/<owner>/<repo>/code-scanning/default-setup` whether GitHub-managed
-CodeQL could run. Keep the push pending if automatic checks remain enabled.
-Follow [Git policy](.agents/workflows/GIT-POLICY.md) and [releases](.agents/workflows/RELEASE-POLICY.md).
+CodeQL could run. Default setup was disabled on 2026-12-31
+(`state=not-configured`) with explicit user authorization; if automatic checks
+are configured again, keep the push pending and record it. Follow
+[Git policy](.agents/workflows/GIT-POLICY.md) and [releases](.agents/workflows/RELEASE-POLICY.md).
 
 ## Source documentation policy
 

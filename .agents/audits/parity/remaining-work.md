@@ -12,6 +12,36 @@ This list is a prioritized index; the full state is in
 items: subagent audits may add new proposals, especially around
 applications and administrative operations.
 
+## December 31, 2026 current-front update
+
+The dirty descendant of `ccf8b97d2` (final reconciliation snapshot:
+212 paths — 211 tracked modifications plus one untracked Android test;
+concurrent writers may still have been finishing when counted) advances several previously open items
+statically: AddressBook signed ordinary properties/UTF-16 order/persistence
+(STORE-4502), RouterInfo multi-candidate/IPv4-mapped/Yggdrasil selection
+and diagnostic accessor (PROTO-4511), NetDb 0x12 structural parse/512
+exclusions/ordinary-router cached RI/3 referrals/final test fixes
+(PROTO-4511), HTTP proxy `proxy.i2p`/b32/supercookie/credential parity
+(SEC-4508), Linux supervisor namespace/cgroup env wiring (HARDEN-4503),
+Android internal-first data-dir migration plus inverse-audit port/reseed/
+lock fixes (AND-4505), TUI semantic commands/secret history (FEAT-0448),
+I2PControl JSON-RPC/Host/ID parity (IPC-4505), mail zero-byte/empty/full
+wipe/display (MAIL-4504), Streaming/Datagram UTF-16 ordered options
+(PROTO-4512), I2PTunnel Java config parity/delayOpen (PROTO-4513), Windows
+desktop session shutdown (CONC-4510), static package Recommends (PKG-4501),
+SU3 DSA-SHA1 (CRY-4502), Snark helper/harness checks (SNARK-4503),
+final integration scan fixes for HTTP interop 503 expectations, I2PTunnel
+compression fixtures and RouterInfo legacy NTCP2 IPv4 fallback (REG-0513)
+and inverse-audit boundary records (AUD-4501). Prepared rows
+VALIDATION-4515–VALIDATION-4535 are pending authorized CI; existing
+run `52887020976` on `ccf8b97d2` is failure evidence only (Snark helper
+dereference and `test-i2pcontrol-credential.cpp:128` const `X509_NAME`
+compile, fixed uncommitted). Remaining gaps include main lookup dispatch
+callers/proposal-154 derived KDF, per-client sub-DB, mixed-role/Java peer
+exchange, Android device/SAF/UI, Windows/OpenBSD/FreeBSD/macOS native
+evidence, enforcing sandbox and package runtime checks, and full manual
+campaign on an exact published descendant.
+
 ## P0 blockers
 
 - Run the full manual CI matrix on the next published commit; all

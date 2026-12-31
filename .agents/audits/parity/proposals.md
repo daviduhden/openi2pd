@@ -23,10 +23,13 @@ checks and promotion rules. Follow CONC-4506 and RT-201 for the
 failure and reordering cases. The new row has no build or runtime
 evidence. The preceding December 26 batches include PROP-2081.
 
-## Historical snapshot through December 25
+## Historical snapshot through December 25 (not current; retained for history)
 
-The summary below predates the December 26 and subsequent entries.
-The historical register listed 251 unique proposal identifiers in the
+The summary below predates the December 26 and subsequent entries and is
+kept as a labeled historical snapshot only. The current register (December
+31, 2026) has 385 batch rows, 264 unique proposal IDs and 19 batches, with
+latest status PARTIAL 159, IMPLEMENTED 98 and DISCOVERED 7. The historical
+register listed 251 unique proposal identifiers in the
 `initial-2026-10-20` (92), `followup-2026-12-21` (120),
 `native-2026-12-21` (20), `new-2026-12-23` (16),
 `native-2026-12-24` (1), `new-2026-12-24` (28),
@@ -34,7 +37,8 @@ The historical register listed 251 unique proposal identifiers in the
 `static-2026-12-25` (20), `static-2026-12-25b` (4),
 `static-2026-12-25c` (2) and `static-2026-12-25d` (7) batches.
 
-Status by identifier after the static 2026-12-25d batch
+Historical status by identifier after the static 2026-12-25d batch (not
+current; current values are PARTIAL 159, IMPLEMENTED 98, DISCOVERED 7):
 
 | Status | Proposals |
 |---|---:|
@@ -42,7 +46,8 @@ Status by identifier after the static 2026-12-25d batch
 | IMPLEMENTED | 82 |
 | DISCOVERED | 9 |
 
-Priorities cover P0 (15), P1 (107), P2 (95) and P3 (34). All
+Historical priorities covered P0 (15), P1 (107), P2 (95) and P3 (34); the
+current reconciliation has P0 15, P1 109, P2 103 and P3 37. All
 `IMPLEMENTED` rows remain `STATICALLY_REVIEWED` only; none is promoted
 to `VALIDATED` until the corresponding manual CI evidence passes.
 

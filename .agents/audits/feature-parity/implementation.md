@@ -5,6 +5,11 @@
 * [SAM](../../../docs/interoperability/clients.md). Follow `NegotiateSAMHandshake`
   in `libi2pd_client/SAM.h` from bounds to the selected reply. A well-formed
   range can select no version.
+* [I2PTunnel Java config import](../../../docs/user-guide/tunnels.md). Follow
+  `TunnelConfigParser.h` normalization through `ClientContext` construction
+  and `I2PClientTunnel::SetDelayOpen`/`ActivateForLocalConnection`; verify
+  conflict rejection, useSSL/proxy/DCC fail-closed behavior and persistent
+  identity reload ownership.
 * [netDb](../../../docs/interoperability/netdb.md). In `libi2pd/NetDbRequests.cpp`,
   follow `Explore`, `HandleDatabaseSearchReplyMsg`, `QueueDiscoveredRouter`
   and `RequestRouter`. Both drains pass the stored permission to

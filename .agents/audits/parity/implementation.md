@@ -11,6 +11,51 @@ Record implementation increments by proposal identifier, commit and
 affected surface. Static implementation is distinct from validation;
 see [validation.md](validation.md) for CI evidence.
 
+## December 31, 2026 reconciliation snapshot
+
+Current committed history reaches HEAD
+`ccf8b97d2b2de8959c9174c1c4903334d33223b3` (1850 commits, equal to
+`origin/main`) through `de65aa36d`, `d968bb0f3`, `aa8c42e0c`, `7cc373267`,
+`6a2e6d762` (UI/branding), `5009f5ac6` (Snark static parsing), `6de706c2a`
+(SEC-4503 TLS credentials), `d3a176029` (SU3 DSA-SHA1) and `ccf8b97d2`
+(test namespace compile fixes). Earlier entries below that say "No commit
+SHA exists for this uncommitted worktree" describe historical snapshots
+whose content is now included in that committed series; the current
+worktree is a dirty unpublished descendant whose final reconciliation
+snapshot has 212 paths (211 tracked modifications plus one untracked Android
+test; concurrent writers may still have been finishing when counted, so
+recheck `git status`).
+
+Current dirty static increments (all Implemented / static or Partially
+implemented / static, Pending CI compilation and Pending CI tests; no commit
+SHA for the dirty edits): Snark static checker helper/deref and harness
+owner/gid/README fixes (REG-0489/REG-0490); SEC-4503 const `X509_NAME` test
+fix (REG-0491); SU3 DSA-SHA1 committed `d3a176029` (REG-0492); test
+namespace fixes committed `ccf8b97d2` (REG-0493); clove/I2NP/RouterInfo/
+NetDb lookup parity (REG-0494/0495/0498/0503); AddressBook signed ordinary
+properties and persistence (REG-0496); Android internal-first data-dir
+migration/validation/locking/status (REG-0497); HTTP proxy local pages/
+status/b32/supercookie/auth (REG-0499); Linux supervisor network
+namespace/cgroup env wiring (REG-0500); TUI semantic commands/scopes/
+keymap/secret history (REG-0501); I2PControl JSON-RPC Host/IDs/Null/Token
+parity (REG-0502); mail zero-byte/empty/full MIME wipe/display safety
+(REG-0504/0512); Streaming/Datagram UTF-16 ordered options and MTU bounds
+(REG-0505/0512); I2PTunnel Java config parity and delayOpen lifecycle
+(REG-0507); Windows desktop orderly session shutdown (REG-0508); static
+package Recommends (REG-0509); Android inverse-audit port normalization/
+reseed/final lock-fd-tombstone-selection fixes (REG-0510); RouterInfo
+diagnostic accessor and NetDb final test/review fixes (REG-0511); final
+integration scan fixes for HTTP interop native 503 expectations, I2PTunnel
+authenticated/unauthenticated compression fixtures and RouterInfo legacy
+NTCP2 IPv4 fallback (REG-0513); and docs/skills/tracking synchronization
+with inverse-audit boundary records (REG-0506/0512). Prepared validation
+rows are VALIDATION-4515 through VALIDATION-4535; existing CI run
+`52887020976` on `ccf8b97d2` is failure evidence only (Snark static deref
+and I2PControl test const compile, both fixed uncommitted). Parity register
+snapshot: 153 features, 385 proposal rows / 264 unique IDs / 19 batches,
+88 test rows; `data/regressions.tsv` remains historical through REG-0043
+with markdown BUILD-REGRESSIONS holding REG-0435–REG-0513.
+
 ## 2026-12-23 baseline
 
 The preceding packaging and parity continuation is recorded in
@@ -31,7 +76,7 @@ Implementation advances are added here with:
 - regression tests prepared;
 - static risks and pending validation lanes.
 
-Current uncommitted static batch (`parity-2026-12-24`, proposals
+Historical static batch (`parity-2026-12-24`, proposals
 `PROP-2001`, `PROP-2037`, `PROP-2040`, `PROP-2046`..`PROP-2057`; features
 `FEAT-0001`, `FEAT-0004`, `FEAT-0005`, `FEAT-0006`, `FEAT-0012`,
 `FEAT-0113`, `FEAT-0222`, `FEAT-0231`, `FEAT-0232`, `FEAT-0234`,
@@ -41,13 +86,16 @@ harnesses, wire/version alignment, I2PControl, address-book fail-closed
 and comments, HostLookup timeout, garlic/tunnel options, reseed trust
 split, compact dates and bounded I2PSnark tracker/peer/BEP9 rules. See
 `.agents/audits/feature-parity/FEATURE-PARITY.md` and `PROGRESS.md` for exact components and
-prepared tests. No commit SHA exists for this worktree batch; it remains
-Implemented / static, Pending CI compilation and Pending CI tests.
+prepared tests. No commit SHA existed for that historical worktree batch;
+it was later included in the committed series through `ccf8b97d2` and
+remains Implemented / static, Pending CI compilation and Pending CI tests.
 
 ## 2026-12-25 static completion continuation
 
 Status: Implemented / static; Pending CI compilation; Pending CI tests.
-No commit SHA exists for this uncommitted worktree continuation.
+Historical snapshot: no commit SHA existed for that worktree continuation,
+which is now included in the committed series through `ccf8b97d2`; the
+current dirty descendant is disclosed at the top.
 
 - Proposal batch `static-2026-12-25`: status/note transitions for
   `PROP-2018`, `PROP-2025`, `PROP-2034`, `PROP-2040`, `PROP-2049`,
@@ -103,12 +151,15 @@ No commit SHA exists for this uncommitted worktree continuation.
   no source import, merge or dynamic comparison is claimed.
 
 No feature row is promoted to `EQUIVALENT` or `VALIDATED` until its
-dynamic evidence is linked in `validation.md`.
+dynamic evidence is linked in `validation.md`; historical uncommitted
+snapshots in the sections below are now included in the committed series
+through `ccf8b97d2` except the current dirty descendant disclosed above.
 
 ## 2026-12-25b static continuation
 
 Status: Implemented / partially implemented static; Pending CI
-compilation; Pending CI tests. Proposal batch `static-2026-12-25b`
+compilation; Pending CI tests. Historical snapshot (now committed through
+`ccf8b97d2`): proposal batch `static-2026-12-25b`
 updates `PROP-2002` (bounded Sybil analyzer/service/TUI, PARTIAL),
 `PROP-2007` (destination negative cache, IMPLEMENTED), `PROP-2019`
 (runtime service lifecycle, PARTIAL), and `PROP-2026` (Identicon/RandomArt
@@ -122,7 +173,8 @@ residuals, reverse blind cache (`PROP-2005`) and LeaseSet receipt state
 ## 2026-12-25d static continuation
 
 Status: Implemented / partially implemented static; Pending CI
-compilation; Pending CI tests. Proposal batch `static-2026-12-25d`
+compilation; Pending CI tests. Historical snapshot (now committed through
+`ccf8b97d2`): proposal batch `static-2026-12-25d`
 records `PROP-2069` (upstream decaying peer rates, IMPLEMENTED),
 `PROP-2015` (torrent creation metadata and automatic date, IMPLEMENTED
 with web-seed residual), `PROP-2002` partial (profile scoring inputs and
@@ -142,7 +194,7 @@ destination entries in NetDb/Destination; destination-bearing cache
 entries forward send lookups. Java `router.blindcache.dat` persistence
 and explicit empty-secret marker remain open; b33 default entries and cached-destination HostReply shortcut are wired. No dynamic validation exists.
 
-## December 25e static batch
+## December 25e static batch (historical snapshot; now committed through `ccf8b97d2`)
 
 The `static-2026-12-25e` rows record completion of creation web seeds
 (`PROP-2015`), Android conflict presentation (`PROP-2024`), blind-cache

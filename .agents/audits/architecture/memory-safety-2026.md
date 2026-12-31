@@ -303,7 +303,7 @@ No compiler, CTest, sanitizer, fuzzer, workflow, commit or push was performed.
 ## Preventive pass (2026-11-01, static)
 
 The subsystem audit added these lifetime corrections; the operational
-evidence is RT-013..RT-021 in `docs/ci/RUNTIME-ERRORS.md`.
+evidence is RT-013..RT-021 in `.agents/audits/ci/RUNTIME-ERRORS.md`.
 
 - `Stream::Receive` no longer posts a read into the caller's stack frame. The
   completion state is heap-owned by the stream, the abandoned-read handler

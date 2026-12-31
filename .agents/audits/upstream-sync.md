@@ -6,6 +6,52 @@ and license details.
 
 # Upstream provenance and synchronization
 
+## December 31, 2026 reconciliation disposition
+
+Repository state at reconciliation: HEAD
+`ccf8b97d2b2de8959c9174c1c4903334d33223b3` (1850 commits, equal to
+`origin/main`) through the committed series `de65aa36d`, `d968bb0f3`,
+`aa8c42e0c`, `7cc373267`, `6a2e6d762` (UI/branding), `5009f5ac6` (Snark
+static parse), `6de706c2a` (SEC-4503 TLS credentials), `d3a176029` (SU3
+DSA-SHA1) and `ccf8b97d2` (test namespace compile fixes). The current
+worktree is a dirty unpublished descendant; the final static reconciliation
+snapshot has 212 paths (211 tracked modifications plus one untracked
+Android test), with concurrent docs/skills/tracking writers potentially
+still having been finishing when counted, so recheck `git status`. Latest published release remains
+v4.2.0; no `v4.3.0` tag exists; `ccf8b97d2` is pushed to `origin/main`
+with uncommitted changes pending.
+
+- **Java stable target unchanged:** the comparison target remains
+  `i2p-2.14.1` at `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` (annotated tag
+  `1e85daffd1d5ab4add91a0fc7af30525dcca2808`). No Java tree is vendored,
+  built or executed.
+- **Java master `ad5c5e91` (post-2.14.1 hardening disposition, not a target
+  change):** the dirty RouterInfo work selectively adopts `ad5c5e91`'s
+  IPv4-mapped/embedded IPv6 host rejection (`::ffff:x.x.x.x` and other
+  embedded-dotted forms, including legacy i2pd publications), multi-address
+  candidate selection instead of first-slot-only lookup, and SSU2
+  selection/transport exclusion of Yggdrasil hosts (legacy diagnostic slot
+  retained for `routerinfo`). This is future-master hardening recorded as a
+  post-2.14.1 disposition; stable Java 2.14.1 remains the target and the
+  Java master finding does not change the target or create a Java gap.
+- **Java 2.14.1 I2PTunnel config compatibility:** the dirty
+  `TunnelConfigParser.h`/`I2PTunnel` work maps Java 2.14.1
+  `tunnels.conf` type/field/`option.*` aliases fail-closed, including
+  `useSSL`, proxy auth/outproxy, `targetForPort.*`/`spoofedHost.*`,
+  `keepalive.i2p`, consumed DCC opt-in with native DCC rejection retained,
+  and exclusive-private `delayOpen` lifecycle/reload. This is static
+  compatibility work against stable 2.14.1 semantics, not an upstream
+  import or target change; no mixed Java tunnel run exists.
+- **PurpleI2P `openssl` tip unchanged:** still
+  `2b9d7aec32d0db5d69321db43e1a155d03f56479` (authored 2026-12-30 UTC) as
+  reviewed in the section below; the local saved-packet bound remains
+  adapted statically. No newer upstream tip was inspected in this
+  reconciliation.
+- No dynamic validation exists for the dirty front; run `52887020976` on
+  `ccf8b97d2` is failure evidence only (Snark static helper dereference and
+  `test-i2pcontrol-credential.cpp:128` const `X509_NAME` compile, fixed
+  uncommitted); all rows remain pending authorized CI.
+
 ## UP-4501 review boundary on 2026-12-30
 
 The [openssl branch](https://github.com/PurpleI2P/i2pd/tree/2b9d7aec32d0db5d69321db43e1a155d03f56479)
@@ -30,13 +76,15 @@ commits, and a shallow mirror may include unrelated earlier history.
 
 These are source dispositions. The older tables preserve proposals and
 observations at the time of each review. Apply later decisions first when
-assessing today's consumers. In the uncommitted working tree on top of
-`13b3a4b64`, rows 035 (50-torrent initial tracker jitter batching), 092
-(upload queue-full Fast reject plus `SetUploadAllowed(false)` CHOKE) and
-165/166 (reject nested garlic cloves before allocation, with a documented
-hardening divergence from Java 2.14.1) are implemented statically and
-need prepared CI cases VALIDATION-0449/VALIDATION-0452; the December 30
-second-pass rows remain the historical findings. The [public guide](../../docs/upstream-sync.md)
+assessing today's consumers. In the historical working tree on top of
+`13b3a4b64` (now committed through `ccf8b97d2`; current dirty descendant
+disclaimed above), rows 035 (50-torrent initial tracker jitter batching),
+092 (upload queue-full Fast reject plus `SetUploadAllowed(false)` CHOKE)
+and 165/166 (reject nested garlic cloves before allocation, with a
+documented hardening divergence from Java 2.14.1) are implemented
+statically and need prepared CI cases VALIDATION-0449/VALIDATION-0452; the
+December 30 second-pass rows remain the historical findings. The
+[public guide](../../docs/upstream-sync.md)
 describes current effects. The [reference register](../context/REFERENCES.md)
 owns the Java target. GitHub's [latest stable release](https://github.com/i2p/i2p.i2p/releases/tag/i2p-2.14.1)
 still identified `i2p-2.14.1`, annotated tag `1e85daffd1d5ab4add91a0fc7af30525dcca2808`

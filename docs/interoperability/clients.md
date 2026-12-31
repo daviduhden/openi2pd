@@ -107,6 +107,14 @@ the active request. Removing a session retires that request and its
 pending messages. A later send from the same destination can use a
 new session without replaying the old queue.
 
+Datagram2 and Datagram3 option blocks are parsed strictly like Java
+`DataHelper.readProperties(enforceOrder=true)`: a zero-length mapping is
+valid and yields no options, while each non-empty entry must be complete,
+have a non-empty key in strictly increasing Java UTF-16 `String.compareTo`
+order and be duplicate-free. Outgoing mappings use that same order.
+Invalid input is rejected without partial option state, and Datagram1
+rejects non-empty options.
+
 ## Proxies and service tunnels
 
 HTTP, HTTPS CONNECT, SOCKS4/5, IRC and Streamr handlers expose local
@@ -114,3 +122,16 @@ services to applications. An outproxy changes where traffic leaves I2P.
 Check the configured target and outproxy policy before sending sensitive
 data. The [mixed proxy scenario](test-matrix.md) covers a subset of
 these handlers.
+
+The HTTP proxy serves the reserved `proxy.i2p` local host with fixed
+replies (200 for `/`, 409 for `/add` or query-less `/b32`, 400 for query-bearing
+`/b32`, 404 otherwise) before any lookup, without address-book, b32 or
+blinding changes; CONNECT to that host is refused. Single-label clearnet
+names are refused before resolution. Failed b32 lookups map to 502 for
+ordinary/short names, 504 for a 52-character b32 label at the lookup
+threshold and 400 for malformed labels, and a missing outproxy answers 503.
+Proxy and HTTP tunnel response filtering strips `Set-Cookie` supercookies
+whose `Domain` is exactly `i2p`, `b32.i2p`, `i2p.alt` or `b32.i2p.alt`.
+These policies are implemented in the current source but the tightened
+mixed proxy probe still requires a current-revision run; historical 4.2.0
+evidence does not cover them.

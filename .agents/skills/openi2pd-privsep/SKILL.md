@@ -679,8 +679,20 @@ the direct file as a fallback.
 - Linux storage seccomp denies connection/exec/fork syscalls and Landlock denies
   `EXECUTE`; install the socket/capability lockdown before the configure frame.
   Only `*-inherited` roles/broker accept a root; fd 4 is closed otherwise.
-- cgroup-v2 limits, global admission, supervisor-status IPC, unified stop/restart
-  budgets and worker-side core-pid binding remain open (`PRIVSEP-031`).
+- Linux cgroup-v2 limits are optionally wired through
+  `ApplyLinuxConfiguredCgroupV2Limits` in `RunWorker` and role profiles /
+  `ApplyLinuxSupervisorSandbox`. The three environment variables
+  `OPENI2PD_PRIVSEP_CGROUP`, `_MEMORY_MAX` and `_PIDS_MAX` disable wiring only
+  when all are completely unset; any present malformed, empty, incomplete or
+  non-delegated value fails closed without echoing configured values. Limits
+  apply after the capability drop and before Landlock/seccomp. The supervisor is
+  in the privileged pre-exec namespace role table and applies its bootstrap
+  namespace, capability drop, cgroup limits and AF_UNIX filter before children,
+  without claiming a Landlock domain for the exec'ed log child. Cgroup writes are
+  non-transactional: a later failure leaves limits/membership applied, so
+  terminate the worker and retry only with a fresh delegated cgroup. Global
+  admission, supervisor-status IPC, unified stop/restart budgets and worker-side
+  core-pid binding remain open (`PRIVSEP-031`).
 
 - Windows worker IPC is a message-mode Named Pipe authenticated at accept by
   PID/session/user SID/AppContainer SID plus a `WorkerHello` nonce; the role is

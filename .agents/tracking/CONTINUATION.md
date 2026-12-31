@@ -5,19 +5,91 @@ and license details.
 
 # Resume work
 
-## Compaction handoff — December 30 cumulative continuity recovery
+## Compaction handoff — December 31, 2026 reconciliation snapshot
+
+- Reference repository state: HEAD
+  `ccf8b97d2b2de8959c9174c1c4903334d33223b3` (1850 commits), equal to
+  `origin/main`. Reconciled committed series: `de65aa36d`, `d968bb0f3`,
+  `aa8c42e0c`, `7cc373267`, `6a2e6d762` (TUI/terminal/Android/branding/
+  AppStream), `5009f5ac6` (Snark static scenario parsing), `6de706c2a`
+  (SEC-4503 provisioned I2PControl TLS credentials), `d3a176029` (SU3
+  DSA-SHA1 reseed interoperability) and `ccf8b97d2` (regression-test
+  namespace compile fixes). All earlier 2026-12-30 work previously
+  described as uncommitted on `9eea32d8d`, `13b3a4b64` or `80cc108b8`
+  is included in the committed history through that series.
+- Current worktree is a dirty, unpublished descendant of `ccf8b97d2`:
+  the final reconciliation snapshot has 212 paths (211 tracked
+  modifications plus one untracked Android test), and concurrent
+  docs/skills/tracking writers may still have been finishing when counted,
+  so recheck `git status` rather than relying on that lower-bound snapshot.
+  It carries the static front recorded as REG-0489 through REG-0513 and
+  VALIDATION-4515 through VALIDATION-4535, including Snark helper/harness fixes,
+  SEC-4503 test const `X509_NAME` fix, clove/I2NP/NetDb/RouterInfo,
+  AddressBook signed ordinary properties, Android internal-first data-dir
+  migration plus inverse-audit port normalization/reseed/final lock-fd-
+  tombstone-selection review fixes, HTTP proxy parity, Linux supervisor
+  namespace/cgroup env wiring, TUI semantic commands/scopes/keymap/secret
+  history, I2PControl parity/Host/IDs/Null/Token, mail zero-byte/empty/
+  wipe/display, Streaming/Datagram UTF-16 options, I2PTunnel Java config
+  parity, Windows desktop orderly session shutdown, static packaging
+  Recommends, RouterInfo diagnostic accessor/NetDb final test fixes,
+  final docs/skills synchronization with intentional boundary records and
+  final integration scan fixes for HTTP interop native 503 expectations,
+  I2PTunnel authenticated/unauthenticated compression fixtures and
+  RouterInfo legacy NTCP2 IPv4 fallback. No
+  commit, push, tag, workflow, compiler, test, validator, script or
+  generator was performed for this reconciliation; every new row is static
+  and pending authorized CI.
+- Only current-revision CI evidence is failed/incomplete evidence, not a
+  pass: run `52887020976` on `ccf8b97d2` reported supervisor and
+  install-component jobs successful while OpenSSL 3.x/4.x Java interop
+  failed only `snark-interop-static` on the old variable-name dereference
+  (fixed uncommitted) and the reduced build failed
+  `test-i2pcontrol-credential.cpp:128` on the const `X509_NAME` compile
+  error (fixed uncommitted). Earlier run `52883791508` failed compile
+  errors addressed by `ccf8b97d2` and the Snark parse fix `5009f5ac6`.
+  Re-run the full authorized campaign on an exact published descendant.
+- New work packages added to TASKS/MASTER-TODO/WORKSTREAMS:
+  SNARK-4503, SEC-4508, PROTO-4511, PROTO-4512, PROTO-4513, IPC-4505,
+  STORE-4502, AND-4505, HARDEN-4503, MAIL-4504, FEAT-0448, DOC-4505,
+  CRY-4502, TEST-4502, CONC-4510 (updated), PKG-4501 (updated) and
+  AUD-4501 (`REVIEWING · PARTIAL` boundary record). All implementation
+  packages are `REVIEWING · TESTS_PREPARED`; SEC-4503 is
+  implemented/static-reviewed with prepared tests pending CI, not
+  validated. Matrix arithmetic updated for Concurrency (Active 0/Cases 9),
+  Tunnels (6/Cases 4), Client protocols (13/Cases 10), Services (Active
+  0/Cases 3) and Instructions and skills (6/Partial 3). Latest published
+  release remains v4.2.0; no `v4.3.0` tag exists; HEAD `ccf8b97d2` is
+  pushed to `origin/main` with uncommitted changes pending.
+- CodeQL default setup is disabled on 2026-12-31
+  (`state=not-configured`) with explicit user authorization; historical
+  paragraphs below that say it "remains configured" describe the earlier
+  state before that change. Pushes no longer trigger automatic scanning;
+  workflows remain manual-only and validation-supervisor protection,
+  candidate-scoped variables and exact-candidate evidence remain
+  unresolved.
+- Central inventory: [MASTER-TODO](MASTER-TODO.md) embeds the TASKS rows
+  and real WORKSTREAMS matrix (SEC-4507 partial-count bug fixed);
+  [DEPENDENCIES](DEPENDENCIES.md), [DECISIONS](../context/DECISIONS.md),
+  [PENDING-VALIDATIONS](PENDING-VALIDATIONS.md) and the audit registers
+  under `.agents/audits/` remain authoritative.
+
+## Compaction handoff — December 30 cumulative continuity recovery (historical)
 
 - General objective: continue integral openi2pd development in parallel across
   C++23/memory/concurrency/IPC/privsep/security/privacy/portability/OpenBSD/
   crypto, Java parity/interoperability/transports/netDb/routing/client
   protocols, I2PSnark/mail/IRC/OTR/OpenPGP/TUI/keymaps/Android/CLI/i18n/
   branding/upstream/build/tools/packaging/services/tests/CI/docs/skills.
-- Reference repository state: local HEAD `9eea32d8d6688f92bfad91c956e33fa2f7d2e986`;
-  301+ modified/untracked paths from prior uncommitted work; no commit, push,
-  tag, release or workflow dispatch authorized or performed. Pinned I2P Java
-  `i2p-2.14.1` at `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`; upstream
-  `i2pd:openssl` reviewed through `2b9d7aec32d0` (and `27b219d8572f...`
-  recorded in prior ledgers), tools/doc provenance noted in PROGRESS/TODO.
+- Historical repository state at that time: local HEAD
+  `9eea32d8d6688f92bfad91c956e33fa2f7d2e986` with 301+ modified/untracked
+  paths; that snapshot was subsequently committed through `ccf8b97d2` and
+  the current dirty descendant is described in the December 31 handoff
+  above. No commit, push, tag, release or workflow dispatch was authorized
+  or performed for that historical pass. Pinned I2P Java `i2p-2.14.1` at
+  `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`; upstream `i2pd:openssl`
+  reviewed through `2b9d7aec32d0` (and `27b219d8572f...` recorded in prior
+  ledgers), tools/doc provenance noted in PROGRESS/TODO.
 - Central inventory: [MASTER-TODO](MASTER-TODO.md) embeds all TASKS rows and
   the real WORKSTREAMS matrix; [DEPENDENCIES](DEPENDENCIES.md) records chains
   and external blockers; decisions are in `.agents/context/DECISIONS.md`.
@@ -57,11 +129,13 @@ and license details.
   blocked by validation-supervisor protections and missing exact-candidate
   evidence.
 
-## December 30 final integration state (static)
+## December 30 final integration state (historical; now committed through `ccf8b97d2`)
 
-All accumulated static fronts and subagent reports are integrated on the
-uncommitted worktree over local HEAD `9eea32d8d`; no active subagents remain
-and no commit, push, tag, release or workflow dispatch was performed.
+All accumulated static fronts and subagent reports were integrated on the
+then-uncommitted worktree over local HEAD `9eea32d8d`; that work is now
+committed through `ccf8b97d2` and the current dirty snapshot is a descendant.
+No active subagents remain; no commit, push, tag, release or workflow
+dispatch was performed during that historical pass.
 Documentation is separated into public `docs/` guides and internal
 `.agents/audits/` registers, with new compatibility/maintainer/security/user
 pages, updated MkDocs navigation, consolidated full registers and repaired
@@ -82,10 +156,11 @@ CI evidence exists.
 
 ## Latest state (December 30 cumulative continuity recovery and parallel fronts)
 
-The current worktree adds SEC-4507 corrections (REG-0465–REG-0480,
-VALIDATION-4508) and the optional mail/IRC modernization pass
-(REG-0481–REG-0484, VALIDATION-4509) on top of the local `9eea32d8d`
-baseline and prior uncommitted work. The centralized inventory is
+The committed series through `ccf8b97d2` includes SEC-4507 corrections
+(REG-0465–REG-0480, VALIDATION-4508) and the optional mail/IRC
+modernization pass (REG-0481–REG-0484, VALIDATION-4509), together with the
+other 2026-12-30/31 work; the dirty snapshot on top adds REG-0489–REG-0513
+and VALIDATION-4515–VALIDATION-4535. The centralized inventory is
 [MASTER-TODO](MASTER-TODO.md) with [DEPENDENCIES](DEPENDENCIES.md); permanent
 continuity rules are in `AGENTS.md` and the coordination skill. Recovery of
 forgotten tasks, packaging OpenPGP, read-only IMAP folder selection and
@@ -103,8 +178,11 @@ libotr poll frame drain and Android HTML/Reply All/Invite handling. All
 validation remains pending the supervisor on an exact published descendant;
 no build, test, validator, script, workflow, device, emulator or Git write
 ran locally. Do not treat static source review or historical CI as current
-validation. Push remains blocked by managed CodeQL default setup and
-unprotected `validation-supervisor`; no release/tag exists.
+validation. At that historical point push was blocked by managed CodeQL
+default setup and unprotected `validation-supervisor`; CodeQL default setup
+was later disabled on 2026-12-31 (`state=not-configured`), while the
+unprotected `validation-supervisor` still blocks campaigns and no
+release/tag exists.
 
 The December 30 Windows optional-application/portability pass,
 release-preparation documentation pass and compile/warning follow-up are
@@ -127,10 +205,12 @@ release checklist, Android/security/packaging documents and release skills
 were aligned with the candidate and its known limits; recipe checksums
 that depend on a published 4.3.0 archive remain pinned to verified 4.2.0.
 No builds, tests, validators, workflow dispatches, Git writes or releases
-were performed for these passes. Push/tag/publication is blocked because
-GitHub-managed CodeQL default setup remains configured and automatic on
-push, while `validation-supervisor` lacks protection rules and the
-repository variables still point to `build-linux.yml` at `d309dd6ef`.
+were performed for these historical passes. At that historical point
+push/tag/publication was blocked because GitHub-managed CodeQL default
+setup was configured and automatic on push; default setup was disabled on
+2026-12-31 (`state=not-configured`), while `validation-supervisor` still
+lacks protection rules and the repository variables still point to
+`build-linux.yml` at `d309dd6ef`.
 The pending Windows/provider/experimental and release validation cases are
 recorded in [PENDING-VALIDATIONS](PENDING-VALIDATIONS.md) and
 [BLOCKERS](BLOCKERS.md); preserve every earlier work package and its
@@ -140,17 +220,22 @@ Start at [AGENTS.md](../../AGENTS.md). The December 30 static review
 passes add corrections REG-0439 through REG-0452 in
 [BUILD-REGRESSIONS](../../.agents/audits/build-regressions/BUILD-REGRESSIONS.md) and pending cases
 VALIDATION-0439 through VALIDATION-0452 in
-[PENDING-VALIDATIONS](../../.agents/audits/ci/PENDING-VALIDATIONS.md). The committed
-local baseline is `13b3a4b64fe5c8fd0371e110176ba6a8a97d4604`; later
-static work (REG-0449 through REG-0452) is uncommitted on top of it. No
-`v4.3.0` tag or release exists; the signed release tag `v4.2.0` fixes the
-comparison baseline at
-`083c2f2357a6ffb9a871787410053f7f80e20a60`. The last inspected
-origin/main was `6a67a2fbdb7d25f0aadf25b4a0f148be5dee5824`, 39 commits
-behind local main. The worktree still has no dynamic result; CodeQL
-default setup remains configured, so publication stays local. Recheck
-HEAD and the diff. Post-release recipe changes belong on main.
-Earlier Git, lint and CodeQL permissions have expired.
+[PENDING-VALIDATIONS](../../.agents/audits/ci/PENDING-VALIDATIONS.md). The
+historical `13b3a4b64fe5c8fd0371e110176ba6a8a97d4604` baseline and
+`80cc108b8`/`9eea32d8d` snapshots are now included in the committed series
+through `ccf8b97d2` (`de65aa36d`, `d968bb0f3`, `aa8c42e0c`,
+`7cc373267`, `6a2e6d762`, `5009f5ac6`, `6de706c2a`, `d3a176029`,
+`ccf8b97d2`); the current dirty worktree is an unpublished descendant with
+REG-0489–REG-0513 and VALIDATION-4515–VALIDATION-4535. No `v4.3.0` tag or
+release exists; the signed release tag `v4.2.0` fixes the comparison
+baseline at `083c2f2357a6ffb9a871787410053f7f80e20a60`. Current
+origin/main equals HEAD `ccf8b97d2b2de8959c9174c1c4903334d33223b3`
+(1850 commits). The dirty worktree still has no dynamic result; CodeQL
+default setup is disabled (`state=not-configured`) as of 2026-12-31, and
+publication remains local pending validation-supervisor protection,
+candidate-scoped variables and an authorized campaign. Recheck HEAD and
+the diff. Post-release recipe changes belong on main. Earlier Git, lint
+and CodeQL permissions have expired.
 
 Preserve all unpublished commits and working files. Start with the
 [work register](TASKS.md), including dependencies and the current
@@ -277,9 +362,13 @@ platforms. The Windows workflow accepts a source SHA, not a tag name.
 See the [approval contract](../../.agents/audits/ci/SUPERVISOR-APPROVAL.md) before
 assessing manual evidence.
 
-Keep this series local while CodeQL default setup is configured. Resume
-from the [parity handoff](../../.agents/audits/feature-parity/CONTINUATION.md) and review
-[pending cases](../../.agents/audits/ci/PENDING-VALIDATIONS.md) on the selected SHA.
+Keep this series local pending supervisor-authorized validation. CodeQL
+default setup is disabled (`state=not-configured`) as of 2026-12-31;
+historical text in older sections that says it "remains configured" refers
+to the earlier state. Resume from the
+[parity handoff](../../.agents/audits/feature-parity/CONTINUATION.md) and
+review [pending cases](../../.agents/audits/ci/PENDING-VALIDATIONS.md) on
+the selected SHA.
 
 - **FMT-01 and REG-421**. Review the [validation register](PENDING-VALIDATIONS.md)
   before claiming coverage of the reformatted sources. Trace CFG-TRUST
@@ -302,7 +391,8 @@ from the [parity handoff](../../.agents/audits/feature-parity/CONTINUATION.md) a
   [Reference sources](../context/REFERENCES.md) distinguish imports,
   experimental Java work and fixture versions.
 
-The newest uncommitted security pass on top of `9eea32d8d` covers
+The security pass originally prepared on `9eea32d8d` (now committed through
+`ccf8b97d2`) covers
 SEC-4504/AND-4504 status and Android manifest/XML/export hardening,
 HARDEN-4502/PORT-4505 platform worker isolation and portability, SEC-4505
 core audit fixes (SAM read guard, BOB reply queue, canonical numeric proxy
@@ -316,7 +406,8 @@ lists all platform/ASan/TSan/packaging checks. Preserve OpenBSD production
 workflow or Git write was performed; all remain static pending an exact
 published descendant.
 
-An earlier uncommitted pass on local HEAD `9eea32d8d` adds OTRv3 SMP and IRCv3
+The earlier pass on local HEAD `9eea32d8d` (now committed through
+`ccf8b97d2`) adds OTRv3 SMP and IRCv3
 tags, mail contacts/search/staging recovery, real-state RPC fields with
 strict `torrent-set` rejection and a registered `test-torrents-rpc`, bounded
 asynchronous SAM/BOB hostname resolution, Android Settings autostart
@@ -329,7 +420,8 @@ harness API assumptions first. NickServ/ChanServ credential commands,
 broader RPC writes, persistent mail contacts, Windows staging leaf deletion
 and manual host/device/mixed-client evidence remain open.
 
-The latest uncommitted UI modernization on `80cc108b8` covers the active
+The UI modernization on `80cc108b8` (now committed in `de65aa36d` through
+`6a2e6d762`) covers the active
 TUI/Android redesign prompt only (FEAT-0444–0447, AND-4502, DOC-4503). TUI:
 offline/truncated states, explicit semantic Focus/Selection roles, grapheme
 cluster text helpers with U+200D kept sanitized, environment-hinted paste and
@@ -347,8 +439,9 @@ Git write ran; all behavior remains static pending an authorized exact-SHA
 campaign. The queued Vi/Emacs navigation and Android Material 3 Expressive
 prompts remain unexecuted FIFO.
 
-The branding/visual-identity prompt is now implemented statically on the same
-uncommitted worktree (BRAND-4501, DOC-4503). It adds canonical SVG variant,
+The branding/visual-identity prompt is implemented statically in the same
+committed series through `ccf8b97d2` (BRAND-4501, DOC-4503; dirty follow-up
+snapshot disclosed above). It adds canonical SVG variant,
 application-icon, semantic-icon, token, terminal-mark and GitHub artwork
 families; byte-identical docs/guideline mirrors; brand/design/iconography/
 social manuals; TUI Welcome/Privacy/About text marks and `:about`; Mail/IRC

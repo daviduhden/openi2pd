@@ -23,18 +23,27 @@ Read [the handoff](../../tracking/CONTINUATION.md) for updated revisions.
 - Product version: openi2pd 4.2.0 is the latest published stable release;
   4.3.0 is the development candidate pending validation and publication with
   no tag or artifacts. This program does not create a release or tag.
-- Current parity worktree: `libi2pd/version.h` advertises I2P wire/API
-  version `0.9.71` (matching Java 2.14.1 `PUBLISHED_VERSION`) on network
-  ID 2. The historical 4.1.0 release used `0.9.70`; all worktree changes
-  remain Implemented / static, Pending CI compilation and Pending CI tests
-  until a fresh manual matrix passes.
-- Upstream i2pd comparison: the reviewed `openssl` range is
-  `af5ec421baad000ac53c080e4f651529c3c81f05..faa91061690f7f404bc018d1d5c02379f6a3b83f`;
-  `e44dd08` (linear decaying peer transfer rates) was adopted statically
-  with actual-length accounting, and the remaining commits have
-  per-commit dispositions in [upstream-sync.md](../upstream-sync.md).
-- Future/reference-only review: Java master `c594169` was inspected
-  read-only as future/experimental context; stable acceptance remains
+- Current committed series reaches HEAD
+  `ccf8b97d2b2de8959c9174c1c4903334d33223b3` (1850 commits, equal to
+  `origin/main`) through `de65aa36d`, `d968bb0f3`, `aa8c42e0c`,
+  `7cc373267`, `6a2e6d762`, `5009f5ac6`, `6de706c2a`, `d3a176029` and
+  `ccf8b97d2`; the current dirty descendant's final reconciliation
+  snapshot has 212 paths (211 tracked modifications plus one untracked
+  Android test; concurrent writers may still have been finishing when
+  counted) and adds REG-0489–REG-0513 / VALIDATION-4515–VALIDATION-4535. `libi2pd/version.h` advertises I2P
+  wire/API version `0.9.71` (matching Java 2.14.1 `PUBLISHED_VERSION`) on
+  network ID 2. The historical 4.1.0 release used `0.9.70`; all worktree
+  changes remain Implemented / static, Pending CI compilation and Pending CI
+  tests until a fresh manual matrix passes.
+- Current register: 153 features, 385 proposal rows / 264 unique IDs /
+  19 batches, 88 test rows; `data/regressions.tsv` stops historically at
+  REG-0043 and markdown BUILD-REGRESSIONS holds REG-0435–REG-0513.
+- Upstream i2pd comparison: the reviewed `openssl` tip remains
+  `2b9d7aec32d0db5d69321db43e1a155d03f56479`; earlier windows and
+  per-commit dispositions are in [upstream-sync.md](../upstream-sync.md).
+- Future/reference-only review: Java master `ad5c5e91` is recorded as a
+  post-2.14.1 hardening disposition (RouterInfo IPv4-mapped/multi-address/
+  Yggdrasil selection), not a target change; stable acceptance remains
   pinned to Java 2.14.1. All current worktree changes and prepared tests
   are Implemented / static, Pending CI compilation and Pending CI tests.
 - Interoperability harnesses: `interop-vector-peer` (CTest

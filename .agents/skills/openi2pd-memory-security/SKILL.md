@@ -461,6 +461,28 @@ DaemonWrapper epoch again before JNI, wipe native scratch on every
 path and keep list and revoke limited to public descriptors and opaque
 tickets. Test stale owners, cancellation and exceptional cleanup.
 
+Android router storage is internal-first (`getFilesDir()/open-i2pd`);
+legacy external storage is selected only after owner and bounded-tree
+validation (max 100k entries, 256 MiB, depth 32, 32 MiB snapshot) and is
+migrated by `DaemonWrapper.DataDirPolicy` under a process monitor plus
+cross-process `.open-i2pd-data-dir.lock` (O_NOFOLLOW/O_CLOEXEC regular
+owner file). Reject symlinks, foreign owners, unsupported types, unsafe
+stale staging and conflicting internal/external trees. Snapshot the
+validated tree with `openi2pd-legacy-snapshot-v1` and per-file SHA-256 in
+the `.open-i2pd-legacy-snapshot` sidecar, copy into `.open-i2pd-migrate-*`,
+verify bytes, fsync files and
+directories, write the snapshot atomically, verify both trees again,
+then atomically rename the staging directory and sync its parent. On
+copy failure keep the untouched validated external tree selected rather
+than creating a second identity; clean the external copy only through
+the verified `.open-i2pd-cleanup` tombstone and report pending cleanup
+without dropping the snapshot. RouterConfigStore uses the same lock and
+no-follow/atomic private write with directory fsync. Status and
+sanitized data path propagate through RouterSnapshot/RouterControlCodec/
+RouterService and About's worker fallback; malformed status tokens fail
+closed. `RouterDataDirPolicyTest` is pure-JVM coverage only; Android
+Context/device storage behavior remains unverified until manual device CI.
+
 For service sharing, check the server-kind allowlist in the TUNNEL-LIST producer
 and both views. The canonical 52-character hash ends in a or q.
 Keep QR generation in RuntimeAdminFragment behind an explicit action.
@@ -493,13 +515,22 @@ whole v2 index including its footer before exposing entries, and
 preserve the previous version across unchanged shutdown saves.
 A backup may include deleted names and requires explicit recovery.
 
-For signed address-book changes, verify HostTxtEntry over sorted properties.
-The inner key signs without either signature and the outer key includes
-`oldsig`. Removals have no prefix. Reject invalid `#!` records before
-ordinary insertion. Review approval must recheck the original bindings
-including the whole removal set. Keep the legacy feed delete restricted
-to its original source and destination. Expiry and replay records are
-process-local and approvals are not durable across restart.
+For signed address-book changes, verify HostTxtEntry over properties sorted
+by Java UTF-16 code units. The inner key signs without either signature and
+the outer key includes `oldsig`. Removals have no prefix. Reject invalid `#!`
+records before ordinary insertion. Ordinary property-bearing entries
+(including `date`/`expires` metadata) require the canonical signature before
+merge/conflict handling; verified properties are passive model data keyed by
+name and primary identity hash, persisted as bounded `#prop` comment rows in
+`entry-sources.txt`. Enforce key ≤255 and value ≤4096 UTF-8 bytes plus the
+separate native 8 KiB line bound, drop malformed/stale/duplicate rows
+individually and prune them without truncating a write, and never let
+properties change origin, action, tombstone or export authority. Review
+approval must recheck the original bindings including the whole removal set.
+Keep the legacy feed delete restricted to its original source and destination.
+Expiry and replay records are process-local and approvals are not durable
+across restart. Exercise `test-addressbook-actions` and
+`test-addressbook-persistence`.
 
 For `java-v1:` tunnel filters, keep Java's Nth-attempt rejection,
 inclusive millisecond window and first explicit match. Verify a copy
@@ -760,6 +791,19 @@ so asynchronous lookups complete even when registration is refused.
   completion must not clear a newer registration.
 - A legacy whitelist that fails to parse must deny, not open the tunnel.
   Treat every configuration migration as fail-closed and pin it with a test.
+- Java `TunnelConfig`/`option.*` import normalization runs before tunnel
+  validation: equal aliases collapse; conflicting aliases or direct
+  duplicates, malformed mapped booleans/signature types and unsupported
+  `useSSL=true`/`delayOpen=true` types fail the parse/reload without echoing
+  values. `option.i2cp.delayOpen`/`i2cp.delayOpen` (case-insensitive key,
+  trimmed boolean) is accepted only for TCP/IRC client destinations: suspend
+  an exclusive private destination's pool and defer keepalive/idle timers
+  until the first local connection, keep shared/public destinations active,
+  roll back on bind failure and restore demand on stop. Proxy/UDP/Streamr
+  `delayOpen=true` rejects fail-closed. DCC opt-in is consumed while native
+  IRC filters always refuse DCC/XDCC; residual unmapped options remain inert
+  and must never create a direct DCC/reply path. Regression:
+  `test-tunnel-config-input`, `test-i2ptunnel-targets`, `test-i2ptunnel-stop`.
 - A `Stop()` that runs on its own event-loop thread keeps the thread object
   and lets the owner join; detaching is a lifetime defect. A deferred handler
   on an io_context that survives Stop/Start (only `Transports`) needs a weak
@@ -848,6 +892,21 @@ so asynchronous lookups complete even when registration is refused.
   never select another group. Keep I2P names, including .i2p.alt,
   out of the system resolver. Check URL userinfo refusal in both
   the informational and ordinary command-line paths.
+- `proxy.i2p` is a reserved local proxy host with fixed replies and no
+  lookup/helper/outproxy/mutation side effect. Keep local `/` 200,
+  `/add` and bare `/b32` 409, invalid-query `/b32` 400, other paths 404,
+  HEAD body suppression and CONNECT/connect-only 403. Outproxy exhaustion
+  returns 503 with the correct reason phrase. Address-book misses classify
+  ordinary and short `.b32.i2p` (<60 total)/`.b32.i2p.alt` (<64 total)
+  hostnames as 502, a 52-character b32 label as 504 and malformed
+  61..63-total-character `.b32.i2p` or other malformed b32 labels as 400
+  after stripping trailing dots. Refuse single-label clearnet hosts (including
+  trailing-dot forms) before any resolver; only dotted names or IPv6
+  literals may reach an outproxy. Strip response `Set-Cookie` headers whose
+  Domain is the shared `i2p`, `b32.i2p`, `i2p.alt` or `b32.i2p.alt` suffix
+  while preserving ordinary site domains. Cleanse outproxy credentials
+  after building auth headers. Regression: `test-http-proxy-limits`,
+  `test-i2ptunnel-http`.
 - SAM UDP port, protocol and delivery overrides commit together. An omitted
   operand inherits its default, but an invalid or repeated operand
   rejects the whole datagram before destination resolution. Exercise
@@ -890,6 +949,22 @@ so asynchronous lookups complete even when registration is refused.
 - `Terminal.h`'s `Put(text, limit)` is a column budget. UTF-8 decoding and
   width live in `tui/TerminalText.h`; a second table in `main.cpp` or the
   backend drifts and tears the layout.
+- `LineEditor` must cleanse full text capacity on Reset/destruction and
+  wipe undo/redo stacks and the kill ring on Reset, destruction and bounded
+  eviction. Secret fields never save undo snapshots or copy/yank into
+  shared history, and public fields start without a previous field's
+  history. Regression: `test-tui-line-editor` private-history controls;
+  mail/IRC secret prompts rely on this boundary.
+- TUI command registrations need bounded argument grammars, unique
+  names/aliases, explicit `Scope`/`CanUse` gating and registered shortcuts
+  so Help, palette and custom keymaps reach one typed handler. NetDb trust
+  and lease-access panels own their keys through `AllowedInNetDbPanel`;
+  directory operations must not fall through while a panel is open, and
+  panel-only actions stay unavailable in the directory. Torrent list clearing
+  uses `ClearProjection` to clear local search/filter/marks before
+  session-wide actions and treats a changed selected identity as lost.
+  Exercise `test-tui-workspace` registered operations and
+  `test-tui-navigation` projection clearing.
 - `0xc0000374`/SEGFAULT in a test whose sources and linked product units are
   unchanged, with clean audited ownership chains, needs PageHeap or a
   minidump before a fix is claimed. The Windows lane previously turned a
@@ -973,18 +1048,23 @@ so asynchronous lookups complete even when registration is refused.
   falls back to local paths. Exercise malformed/oversized/wrong-owner/link
   artifacts, absent-marker spoofing, ambiguous write rollback and ambiguous
   lock in `test-i2pcontrol-credential`/`test-datastorage-worker`.
-- I2PControl TLS leaves are provisioned input and are never replaced.
+- I2PControl TLS (`SEC-4503`): leaves are provisioned input and are never replaced.
   Existing, partial or delegated leaves are read-only; only a direct-storage
   pair with both leaves absent may create via `AtomicCreatePrivate`
   (`WritePEMAtomically`). Reject symlinks, hardlinks, nonregular files, foreign
   owners, lax POSIX modes or non-private Windows DACLs, oversized/trailing or
-  malformed PEM, encrypted keys, provider errors and read races; classify
-  malformed/non-parseable PEM as `InvalidArtifact` (or `PublicationFailure`
-  when created) and parseable key mismatch as `MismatchedPair`. Install the
-  validated in-memory pair into `SSL_CTX` without reopening paths; diagnostics
-  are fixed and never contain paths, key material or provider error text.
-  Regression: `TestCertificateArtifactPolicy` in
-  `test-i2pcontrol-credential` and `control-security-static`.
+  malformed PEM, encrypted keys, provider errors and read races. Windows leaf
+  reads open with `FILE_SHARE_READ` plus `FILE_FLAG_OPEN_REPARSE_POINT` and
+  recheck volume/file identity, attributes, link count, timestamps and private
+  DACL after the read to close TOCTOU substitution. `ParseI2PControlCertificatePair`
+  classifies malformed/trailing PEM as `InvalidPem` and parseable key mismatch
+  as `Mismatched`; provisioning maps these to `InvalidArtifact` (or
+  `PublicationFailure` for a malformed created pair) and `MismatchedPair`.
+  Install the validated in-memory pair into `SSL_CTX` without reopening paths;
+  diagnostics are fixed and never contain paths, key material or provider
+  error text. Regression: `TestCertificateArtifactPolicy` in
+  `test-i2pcontrol-credential` and `control-security-static` certificate-policy
+  pins.
 - HTTP server-tunnel keep-alive/pipelining is a bounded state machine:
   `I2PHTTPServerSession` retains coalesced bytes only in bounded pending/
   deferred buffers, re-parses every request and opens a fresh backend with
@@ -1112,6 +1192,15 @@ so asynchronous lookups complete even when registration is refused.
 - The netDb inbound queue is bounded (1024) and new RouterInfos are capped
   (1000/4000, updates/reseed exempt); keep `PutIfBelow` and the drop counter,
   and never add an unbounded `Put` path.
+- DatabaseLookup parsing uses `ParseDatabaseLookupExcludedPeers` (0..512
+  hashes, 16 KiB max; reject >512/truncated before allocation or throttle
+  charging and never partially reset an existing set) and
+  `ParseDatabaseLookupReplyKeyBlock`. The 0x12 form is structurally parsed as
+  a 32-byte public key without tag count/tags, but `CanEncryptDatabaseLookupReply`
+  keeps it non-encryptable: drop with fixed diagnostics and never answer
+  cleartext or charge throttle. Cap exploratory/regular search replies at
+  three referrals. Regression: `test-netdb-lookup-wire-bounds`,
+  `test-netdb-store-lookup-hardening`, `test-i2np-dispatch-policy`.
 - `NetDb::Stop` runs one bounded final persistence before clearing maps; do not
   remove it without an equivalent flush, and keep the persistence call after
   producers are quiesced.
@@ -1128,6 +1217,15 @@ so asynchronous lookups complete even when registration is refused.
   build replay table is bounded (4096, 8-minute decay) and the clove replay
   filter is bounded too. Never add an unbounded post path fed by a transport
   thread.
+- Clove dispatch validates framing/count, staleness, destination/router target,
+  nested-garlic rejection and the targeted type allowlist before local or
+  remote action. ROUTER-mode ECIES and ElGamal cloves deliver locally to the
+  local router or forward remotely according to the enclosing garlic's tunnel/
+  direct origin; keep compact expiration reconstruction (`seconds*1000+500`),
+  +20 s minimum only for remote tunnel/origin forwarding, original local/direct
+  expiration, compact writer rounding/saturation and atomic I2NP reconstruction.
+  Bind reply/key authority only to direct transport ingress. Regression:
+  `test-garlic-clove-policy`, `test-i2np-dispatch-policy`.
 - Garlic session state takes `m_StateMutex`; the destination must snapshot
   `m_Sessions`/`m_ECIESx25519Sessions` and call sessions outside
   `m_SessionsMutex`. Holding the map lock while calling a state-locking session
@@ -1219,6 +1317,18 @@ so asynchronous lookups complete even when registration is refused.
   privileged, verify with `capget`, and re-verify in the worker.
 - Storage confinement must deny the connection lifecycle and process creation,
   not only socket creation; a writable Landlock root must not grant `EXECUTE`.
+- Linux optional cgroup-v2 wiring reads `OPENI2PD_PRIVSEP_CGROUP`,
+  `_MEMORY_MAX` and `_PIDS_MAX`: all three completely unset disables it;
+  any present variable (including empty) requires a complete valid absolute
+  non-root delegated cgroup2 path with positive decimal limits and fails
+  closed without echoing configured values. Limits apply after the capability
+  drop and before Landlock/seccomp in worker profiles and the supervisor
+  bootstrap; the privileged pre-exec child creates the optional namespace,
+  and the bootstrap claims no Landlock domain because each exec'ed child
+  installs its own after opening its sink. Writes are non-transactional: a
+  later failure leaves limits/membership applied, so terminate the worker and
+  retry only with a fresh delegated cgroup. Regression:
+  `test-privsep-linux-sandbox`.
 
 - Torrent DHT input has split threading: repliable datagrams are queued and
   parsed on the tunnel service thread; raw sender-less frames are copied/posted
@@ -1497,15 +1607,25 @@ so asynchronous lookups complete even when registration is refused.
   the IRC session, discard a bounded pending provider group when its peer is
   no longer eligible or output is temporarily full instead of disconnecting
   the whole session; malformed provider frames remain fatal.
-- `mail/Mime.h` `Message` is move-only with a destructor that cleanses
-  body, attachment bytes and protected wire; honor its move assignment
-  cleansing and keep `Submission`/MailContent RAII ownership intact.
-  RFC 2231 continuations must have contiguous indices from zero with
-  homogeneous encoding and stay display-label-only; PGP/MIME security
-  leaves are structurally decoded/cleansed without entering the exportable
-  attachment list. On Windows cancellation, wipe decrypted `Opened` bytes,
+- `mail/Mime.h` `Message` is move-only with `ClearContent` for body/attachment
+  labels+bytes/protected wire and a full `Wipe` for from/subject/headers/reply
+  metadata; move construction/assignment and destruction wipe both source and
+  destination (and temporary attachment/header/parameter buffers) while
+  `Submission`/MailContent RAII ownership remains intact. RFC 2231
+  continuations must have contiguous indices from zero with homogeneous
+  encoding and stay display-label-only; PGP/MIME security leaves are
+  structurally decoded/cleansed without entering the exportable attachment
+  list. POP3/IMAP accept zero-byte messages and selections without DELE or
+  blind retry; SMTP accepts empty subject/body headers on wire (including an
+  empty text part inside multipart) and never replays an uncertain send.
+  Display/mailbox safety sanitizes controls, bidirectional overrides and
+  U+2065 with visible replacements; prompt/mailbox predicates reject invalid
+  UTF-8, controls, bidi, U+2065 and leading zero-width units, and quote
+  helpers share that predicate. On Windows cancellation, wipe decrypted `Opened` bytes,
   and on OpenBSD use the libc `closefrom(3)` call rather than the worker
   helper type. Android safe HTML projection remains bounded plain text.
+  Regression: `test-mail`, `test-mail-imap`, `test-mail-pgp-mime`,
+  `test-mail-workspace`.
 
 ## Do not
 

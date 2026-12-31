@@ -53,12 +53,28 @@ summary; each section links to the authoritative detail.
 - Intentional differences from Java `2.14.1` include the
   PBKDF2-HMAC-SHA256 I2PControl credential format, stricter TLS and redirect
   validation for address-book subscriptions, rejection of nested garlic
-  cloves, bounded hostname resolution for SAM UDP/BOB, and stricter torrent
-  comment deduplication and age saturation. The full list is in
+  cloves, fixed non-mutating HTTP proxy `proxy.i2p` helper replies, bounded
+  hostname resolution for SAM UDP/BOB, and stricter torrent comment
+  deduplication and age saturation. The full list is in
   [known differences](../interoperability/known-differences.md).
-- DatabaseLookup reply key `0x12` is rejected fail-closed because the
-  proposal-154 derived KDF is absent; Java accepts that wire form. This is a
-  documented gap, not a compatibility pass.
+- DatabaseLookup reply key `0x12` is structurally parsed as a parse-only
+  32-byte public key, but the native implementation refuses an encrypted
+  response and never falls back to cleartext because the proposal-154
+  derived KDF is absent; Java accepts that wire form. This is a documented
+  gap, not a compatibility pass.
+- Targeted ROUTER/TUNNEL clove filtering and forwarding, three-referral
+  search replies, the 512-hash `DatabaseLookup` exclusion bound,
+  ordinary-router cached RouterInfo replies, and RouterInfo multi-address
+  or embedded-IPv4/Yggdrasil SSU2 selection are static source adaptations
+  only; mixed validation against Java 2.14.1 remains pending.
+- Java 2.14.1 `tunnels.conf` field and `option.*` aliases are normalized
+  statically, with fail-closed rejection of conflicting aliases, malformed
+  mapped switches, unsupported `delayOpen=true` types and proxy/other
+  `useSSL=true` types without listener TLS. `delayOpen` uses the deferred
+  exclusive private client lifecycle only for TCP/IRC client destinations,
+  DCC opt-in remains consumed while DCC/XDCC is always refused, and residual
+  unmapped options stay inert. Mixed native/Java configuration migration and
+  runtime behavior remain pending validation.
 - MetaLeaseSet, Datagram2/Datagram3, SAM 3.3 session/subsession flows, DSRM
   sender binding, tunnel-build time windows and I2CP HostLookup/BlindingInfo
   variants have static or prepared coverage only. See
@@ -95,8 +111,10 @@ mixed run or device result is recorded, and none is a compatibility pass:
   Datagram2/3), I2CP HostLookup/BlindingInfo variants and proxy refusal paths.
 - Android device mixed-peer, SAF recovery, revoked-provider and locale cases.
 - Native/Java migration of keys, configuration, metainfo and resume state.
-  Back up private files and validate any migration separately; there is no
-  automatic import and no silent key rotation.
+  Java tunnel section field/option alias normalization is static parser
+  support only; there is no automatic key/config/metainfo/resume conversion
+  and no silent key rotation. Back up private files and validate any
+  migration separately.
 
 ## Validation and release caveats
 

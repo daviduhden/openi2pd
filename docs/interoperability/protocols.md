@@ -20,7 +20,7 @@ Each row names a separate question for a mixed network. See the
 | [netDb](netdb.md) | Store, lookup, search replies and floodfill handling | Distinguish replies from publications in both stores |
 | [SAM and I2CP](clients.md) | Local bridge and binary client protocol | Connect the same client to both routers and compare replies |
 | [Streaming and datagrams](clients.md) | Streams, Datagram1/2/3 and RAW | Exchange payloads, ports and protocol identifiers in each direction |
-| [I2PTunnel and proxies](clients.md) | HTTP, SOCKS, IRC and Streamr handlers | Verify delivery to the intended service and rejection of disallowed targets |
+| [I2PTunnel and proxies](clients.md) | HTTP, SOCKS, IRC and Streamr handlers | Verify delivery to the intended service, reserved `proxy.i2p` local replies, single-label clearnet refusal, b32 status thresholds, supercookie stripping and rejection of disallowed targets |
 | [Address book and reseed](applications.md) | Subscription and signed bootstrap formats | Check trust stores and stricter HTTPS handling |
 | [I2PControl](applications.md) | JSON management requests | Compare errors and metrics separately from password storage |
 | [I2PSnark](torrents.md) | I2P peer, metadata and tracker messages | Swap seeder and downloader, including private torrents |

@@ -126,6 +126,13 @@ Ask for:
   requirement; keep stored gateway UTF-8 separate from ASCII display. Do not
   present experimental identity as supported or validated.
 
+- Windows desktop router session end is owned by `Win32/Win32App.*` and the
+  router entry point, not optional `mail`/`irc` clients: `WM_QUERYENDSESSION`
+  allows the query, only committed `WM_ENDSESSION` requests one close and
+  immediate stop, and the entry point runs the single ordered `Daemon.stop()`.
+  `DesktopSessionEnd` is checked statically by `test-win32-shutdown-deadline`;
+  Windows logoff/shutdown runtime validation remains pending.
+
 - Windows optional OpenPGP must use `std::condition_variable_any` for a
   stop-token `wait_for`; `std::condition_variable` lacks that overload.
   Ordinary Windows CI does not compile optional mail/IRC/provider targets;

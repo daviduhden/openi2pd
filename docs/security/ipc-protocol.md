@@ -237,7 +237,10 @@ identifier is an input to the protocol.
 The core owns transport, signer selection, certificate and CRL checks.
 It authenticates the original SU3 bytes before transfer. The worker
 rechecks the signature with that exact public key and extracts into
-memory. The core admits a complete response only, then applies its own
+memory. SU3 signature checking covers DSA-SHA1 (when the crypto provider
+permits the SHA-1/DSA operation), RSA, ECDSA and Ed25519/RedDSA; an
+unsupported provider path or signature type fails closed. The core admits
+a complete response only, then applies its own
 per-record expiry, signature, identity and network checks. The core still
 parses the SU3 envelope. A compromised worker could omit or substitute
 independently valid records. Isolation does not prove archive membership
@@ -793,6 +796,10 @@ for `ENOENT` at that fixed leaf; an existing regular file containing
 cleanses incomplete staged credential bytes and its reply buffer. The
 I2PControl TLS certificate/key pair remains separately
 operator-provisioned; only the hashed credential uses kinds 14 and 21.
+In delegated storage mode the certificate/key pair is read-only and must
+be pre-provisioned before startup. Only direct storage mode may create a
+new self-signed pair when both leaves are absent; existing or partial
+pairs are never overwritten, replaced or completed.
 
 Classes 22 and 23 select Sybil artifacts. Class 22 is the fixed
 `sybil-analysis/blocklist-sybil.txt` leaf and synthesizes `SYB0` only for
@@ -895,7 +902,7 @@ still receives and parses the plaintext.
 | Garlic tags, address book, subscriptions | Typed updates through kinds 4–8 | Loading, parsing and lookup |
 | Network plan | Kind 9 publication | Bootstrap read before worker startup |
 | Managed tunnels | Creation and updates through kinds 10–11 and registered reads | Profile enumeration, parsing and activation |
-| Client credentials, service TLS, family signing | Registered reads of operator-provisioned data; I2PControl hashed credential through kind 14/class 21 | Verification, key use, KDF and public trust anchors; certificate/key pair remains pre-provisioned |
+| Client credentials, service TLS, family signing | Registered reads of operator-provisioned data; I2PControl hashed credential through kind 14/class 21 | Verification, key use, KDF and public trust anchors; delegated TLS certificate/key pair must be pre-provisioned (direct mode creates only an absent pair and never replaces one) |
 | Lease access | Explicit import of the fixed input | Volatile key ring and revocation. Removing a ring entry leaves the operator file intact |
 | Operator-named tunnel keys | No arbitrary path operation | Provision existing files for direct reads |
 | Fixed router files, torrent state and logs | Separate options and workers; v7 fixed-file reads serve router startup and signer | Their own bootstrap, recovery and platform limits apply |

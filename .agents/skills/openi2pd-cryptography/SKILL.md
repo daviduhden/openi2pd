@@ -59,8 +59,11 @@ same bounded path, queue it for `Session::Tick`, and fail closed on poll
 corruption; allow OTR after a confirmed nickname change only while keeping
 the same active-fingerprint policy. PGP/MIME signature, control and
 ciphertext leaves are structurally validated but never exported as user
-attachments; wipe decrypted Windows cancellation output and cleanse
-move-only message/submission buffers on every path.
+attachments; wipe decrypted Windows cancellation output and apply full
+metadata/body/attachment/protected-wire `Message::Wipe` plus move-only
+submission cleansing on every path. RFC 2231 display labels stay
+display-only with contiguous homogeneous continuations; reject display-
+unsafe controls, bidi, U+2065 and leading zero-width units.
 
 When adapting garlic envelopes, select the wrapper from the recipient's
 published key type. Clear temporary key and envelope material on every
@@ -146,8 +149,8 @@ executing project code, or inspect a real private key.
   ownership. Never reuse a key/nonce or advance a ratchet before validation.
 - Gate post-quantum advertisement on an actual runtime provider probe; do not
   advertise a type that cannot be used.
-- Verify SU3/RSA/Ed25519 reseed paths by default; no unauthenticated reseed
-  fallback.
+- Verify SU3 (RSA/ECDSA/Ed25519/DSA-SHA1) reseed paths by default; no
+  unauthenticated reseed fallback or provider downgrade.
 - Wipe secrets with existing helpers and never log key material or plaintext.
 - Document a deliberate incompatibility; do not silently normalize it.
 
@@ -275,6 +278,17 @@ LibreSSL and pre-4.1 branch without suppressing deprecations.
 - For SU3 ECDSA check the exact named curve and half-width
   (32/48/66 bytes). Verify the existing digest once. Remove temporary
   deny lists between successive configuration passes in fixtures.
+- For SU3 DSA-SHA1, hash the complete header plus content with SHA-1,
+  require a 1024-bit DSA certificate key, convert the 40-byte raw
+  `r||s` signature (20-byte halves) to canonical DER, and call
+  `EVP_PKEY_verify` with the SHA-1 signature MD over the precomputed
+  digest. If the provider cannot perform DSA/SHA-1 verification, fail
+  closed. Preserve the RSA raw PKCS#1 and Ed25519/RedDSA digest-verify
+  paths. Exercise acceptance, content/signature mutation, wrong-key and
+  double-hash rejection in `test-reseed-zip-bounds`; the Java 2.14.1
+  `SU3File.write`/`verifyAndMigrate` and native `su3-peer` fixtures
+  (`tests/interop/Su3Exchange.java`, `su3-peer.cpp`) cover DSA-SHA1
+  alongside P-256/P-384/P-521.
 - Match the full SU3 signer to one subject CN. Check a distinct
   issuer, conflicting subjects, and the issuer plus serial on local
   deny lists. Keep RSA verification in raw PKCS#1 mode for Java.

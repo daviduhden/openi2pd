@@ -39,9 +39,9 @@ with Java.
 | SAM | Versions 3.0 through 3.3; stream, datagram, raw and subsession commands | Version negotiation, session styles, `ADD`/`REMOVE`, port headers and data transfer |
 | I2CP | Session configuration, HostLookup, BlindingInfo, LeaseSet signing and messages | Session replacement, lease requests and HostLookup/BlindingInfo variants |
 | Streaming and datagrams | Streaming, Datagram1/2/3 and RAW | Connection setup, retransmission, sender identity, payload limits and first contact |
-| Proxies and service tunnels | HTTP, HTTPS CONNECT, SOCKS4/5, IRC and Streamr handlers | Target selection, outproxy behavior and refusal paths |
+| Proxies and service tunnels | HTTP, HTTPS CONNECT, SOCKS4/5, IRC and Streamr handlers | Target selection, reserved `proxy.i2p` local replies, single-label clearnet refusal, outproxy behavior, b32 502/504/400 thresholds, supercookie stripping and refusal paths |
 | I2PControl | Local JSON-RPC over HTTP/TLS or a local socket | Errors, metrics and authentication; password storage differs deliberately |
-| Address book and reseed | Local names, subscriptions and signed SU3 bootstrap | Trust stores, signature handling and HTTPS policy |
+| Address book and reseed | Local names, subscriptions and signed SU3 bootstrap verifying DSA-SHA1 (where provider policy permits), RSA, ECDSA and Ed25519/RedDSA signatures | Trust stores, signature handling and HTTPS policy |
 | BitTorrent over I2P | Native I2PSnark-compatible engine, metadata, trackers, DHT and PEX | Seeder/downloader roles, private torrents, metadata exchange and restart |
 
 The detailed per-interface checks are in
@@ -59,7 +59,17 @@ The detailed per-interface checks are in
   run, Java router exchange or mixed tunnel/proxy run on this revision.
 - Historical `4.2.0` mixed evidence covers I2CP round trips and tunnel/proxy
   probes on the published revision. It does not validate later source changes
-  or the tightened proxy refusal probe.
+  or the tightened proxy refusal probe, reserved `proxy.i2p` local replies,
+  b32 status mapping, supercookie stripping or the post-2.14.1 RouterInfo
+  address-selection adaptation.
+- Java 2.14.1 tunnel configuration field and `option.*` aliases are normalized
+  statically before tunnel validation (`interface`, `listenPort`, `targetHost`,
+  `targetPort`, `targetDestination`, `spoofedHost`, `privKeyFile`,
+  `sharedClient`, `proxyList`, proxy auth/outproxy, signature type,
+  `leaseSetOption`/`leaseSetClient`, `delayOpen`, `useSSL` and residual
+  unmapped options). The parser and instantiation regressions are prepared or
+  static only; mixed native/Java configuration migration and runtime behavior
+  remain pending validation.
 - A parser result establishes behavior for one byte sequence and revision. A
   live exchange establishes only the roles and payloads that completed.
 

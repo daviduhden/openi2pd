@@ -10,6 +10,89 @@ Documents project documentation.
 
 # Progress log
 
+## December 31, 2026 committed-series reconciliation and current dirty snapshot
+
+Static internal reconciliation only; no compiler, configure, test,
+sanitizer, validator, script, generator, emulator, workflow or Git write was
+performed for this prompt. HEAD is
+`ccf8b97d2b2de8959c9174c1c4903334d33223b3` (1850 commits), equal to
+`origin/main`, containing the reconciled committed series `de65aa36d`,
+`d968bb0f3`, `aa8c42e0c`, `7cc373267`, `6a2e6d762` (TUI/terminal/Android/
+branding/AppStream), `5009f5ac6` (Snark static scenario parsing),
+`6de706c2a` (SEC-4503 provisioned I2PControl TLS credentials), `d3a176029`
+(SU3 DSA-SHA1 reseed interoperability) and `ccf8b97d2` (regression-test
+namespace compile fixes). Earlier 2026-12-30 entries below that say
+"uncommitted on `9eea32d8d`/`13b3a4b64`/`80cc108b8`" describe historical
+snapshots now included in that committed history; the current worktree is
+a dirty unpublished descendant of `ccf8b97d2`; the final reconciliation
+snapshot has 212 paths (211 tracked modifications plus one untracked
+Android test), and concurrent docs/skills/tracking writers may still have
+been finishing when counted, so this is a current lower-bound snapshot to
+recheck with `git status` rather than a permanent count.
+
+- Added REG-0489 through REG-0506 and VALIDATION-4515 through
+  VALIDATION-4528 covering Snark static helper/harness corrections,
+  SEC-4503 const `X509_NAME` test fix, SU3 DSA-SHA1, regression-test
+  namespace fixes, clove/I2NP/RouterInfo/NetDb parity, AddressBook signed
+  ordinary properties, Android internal-first data-dir migration, HTTP
+  proxy parity, Linux supervisor namespace/cgroup env wiring, TUI semantic
+  commands/scopes/keymap/secret history, I2PControl parity/Host/IDs/Null/
+  Token, mail zero-byte/empty/full-wipe/display safety, Streaming/Datagram
+  UTF-16 ordered options and docs/skills synchronization.
+- Added work packages SNARK-4503, SEC-4508, PROTO-4511, PROTO-4512,
+  IPC-4505, STORE-4502, AND-4505, HARDEN-4503, MAIL-4504, FEAT-0448,
+  DOC-4505, CRY-4502 and TEST-4502; updated SEC-4503 to
+  `REVIEWING · TESTS_PREPARED` (implemented/static-reviewed, pending CI,
+  not validated). Fixed the SEC-4507 PARTIAL-miscounted-as-Cases bug in
+  WORKSTREAMS and matching MASTER-TODO Spanish summary rows.
+- Updated parity counters to actual TSV data: 153 feature rows (app 72,
+  core 31, router 29, config 11, distribution 7, platform 3; status
+  PARTIAL 65, IMPLEMENTED 45, ARCHITECTURE_SPECIFIC 25, EQUIVALENT 6,
+  DIFFERENT 4, DISCOVERED 4, NOT_EVALUATED 2, MISSING 1, EXPERIMENTAL 1),
+  385 proposal rows / 264 unique IDs / 19 batches (latest status PARTIAL
+  159, IMPLEMENTED 98, DISCOVERED 7), 88 test rows. TSV regressions remain
+  historical through REG-0043; markdown BUILD-REGRESSIONS holds
+  REG-0435–REG-0513 and no rows were fabricated in TSV.
+- Final delta adds REG-0507 through REG-0513 and VALIDATION-4529 through
+  VALIDATION-4535 covering I2PTunnel Java config parity (`TunnelConfigParser.h`,
+  `I2PTunnel.*`, `ClientContext.*`, tunnel tests), Windows desktop orderly
+  session shutdown (`Win32App`, `DesktopSessionEnd`, shutdown-deadline test),
+  static Debian/RPM package Recommends and checker pins, Android
+  inverse-audit port normalization/reseed comment/final data-dir lock/fd/
+  tombstone/selection fixes, RouterInfo diagnostic accessor and NetDb final
+  test/review fixes, the final mail/Streaming/Datagram/TUI/I2PControl/
+  docs-skills review sweep, and final integration scan fixes for HTTP
+  interop native 503 expectations (`proxy-service-probe.pl`,
+  `tunnel-proxy-exchange.sh`, `tests/interop/README.md`), I2PTunnel
+  authenticated proxy compression expectation plus separate unauthenticated
+  compression fixture (`test-i2ptunnel-targets.cpp`) and RouterInfo legacy
+  no-host/no-caps NTCP2 IPv4 fallback with regression
+  (`RouterInfo.cpp`, `test-routerinfo-java213-parsing.cpp`). Adds PROTO-4513 and AUD-4501; updates CONC-4510
+  to `REVIEWING · TESTS_PREPARED`, and refreshes workstream arithmetic
+  (Concurrency Active 0/Cases 9, Tunnels 6/Cases 4, Client protocols
+  13/Cases 10, Services Active 0/Cases 3, Instructions and skills 6/Partial
+  3). All remain static and pending authorized CI; intentional Windows
+  AppContainer/LPAC/optional-app, ReactOS experimental/fail-closed, FreeDOS
+  blocked/remote-only and provider-free router package boundaries remain
+  explicit. Latest published release is v4.2.0; no `v4.3.0` tag exists;
+  HEAD `ccf8b97d2` is pushed to `origin/main` with uncommitted changes
+  pending. No compiler, test, validator, script, generator, workflow, commit
+  or push ran for this reconciliation.
+- Existing CI evidence is failure-only: run `52887020976` on `ccf8b97d2`
+  had supervisor and install-component success, OpenSSL 3.x/4.x Java
+  interop failed only `snark-interop-static` on the old Snark variable-name
+  dereference bug (fixed uncommitted), and the reduced build failed
+  `test-i2pcontrol-credential.cpp:128` on the const `X509_NAME` compile
+  error (fixed uncommitted). Earlier run `52883791508` failed compile
+  errors addressed by `ccf8b97d2` and `5009f5ac6`. No green claim.
+- CodeQL default setup was disabled on 2026-12-31 (`state=not-configured`)
+  with explicit user authorization; earlier entries that say it was
+  configured remain historical. Documentation/audit path note: dated
+  historical entries below may mention `docs/ci/*` or `docs/parity*`,
+  which moved to `.agents/audits/ci/` and `.agents/audits/parity/`; public
+  `docs/ci.md` remains current. Fixed the relative link to
+  [parity-december.md](../audits/ci/parity-december.md).
+
 ## December 31 CodeQL configuration resolution and commit preparation
 
 - Read-only GitHub inspection confirmed CodeQL default setup was
@@ -31,8 +114,10 @@ Documents project documentation.
 
 ## December 30 documentation separation, subagent integration and comment-only review (static)
 
-Static-only integration pass on top of local HEAD `9eea32d8d` and all
-earlier uncommitted work. No compiler, configure, test, sanitizer,
+Static-only integration pass on top of historical local HEAD
+`9eea32d8d` and all earlier uncommitted work (now committed through
+`ccf8b97d2`; current dirty descendant disclaimed in the December 31
+section). No compiler, configure, test, sanitizer,
 validator, script, generator, emulator, workflow or Git write ran locally;
 manual inspection and `git diff --check` were the only checks.
 
@@ -78,8 +163,10 @@ manual inspection and `git diff --check` were the only checks.
 
 The cumulative continuity prompt recovered all earlier tracking, parity,
 interoperability, security, packaging, platform and optional-application
-instructions on the unchanged worktree over local HEAD `9eea32d8d` (301
-modified/untracked paths, no Git writes). No local build, configure, test,
+instructions on the historical unchanged worktree over local HEAD
+`9eea32d8d` (301 modified/untracked paths then, no Git writes; now
+committed through `ccf8b97d2`, current dirty descendant disclaimed above).
+No local build, configure, test,
 sanitizer, validator, script, generator, emulator or workflow ran.
 
 - Created the centralized [MASTER-TODO](MASTER-TODO.md) inventory integrating
@@ -109,7 +196,7 @@ sanitizer, validator, script, generator, emulator or workflow ran.
   (`AWAITING_SUPERVISOR_APPROVAL`); publication, tags, commits and workflow
   dispatch remain prohibited in this prompt.
 
-## December 30 mail/IRC modernization and parity pass (static, uncommitted on 9eea32d8d)
+## December 30 mail/IRC modernization and parity pass (historical snapshot on `9eea32d8d`; now committed through `ccf8b97d2`)
 
 Static-only pass over the optional mail and IRC clients, Android mail/IRC
 views, TUI input profiles, i18n, CMake/packaging and interoperability docs.
@@ -142,7 +229,7 @@ REG-0465–REG-0480 / VALIDATION-4508 remain unchanged.
   Pending matrix additions use VALIDATION-4509; all statuses remain
   `AWAITING_SUPERVISOR_APPROVAL`.
 
-## December 30 independent audit follow-up (static, uncommitted on 9eea32d8d)
+## December 30 independent audit follow-up (historical snapshot on `9eea32d8d`; now committed through `ccf8b97d2`)
 
 Six parallel read-only audits covered router protocols, client protocols,
 I2PSnark, Android/TUI, interop harness/matrices and upstream/platform gaps.
@@ -190,10 +277,11 @@ prepared TESTS_PREPARED follow-up (REG-0465–REG-0480, VALIDATION-4508).
   evidence boundaries). All pending statuses remain
   AWAITING_SUPERVISOR_APPROVAL.
 
-## December 30 security, isolation, privacy and portability pass (uncommitted on 9eea32d8d)
+## December 30 security, isolation, privacy and portability pass (historical snapshot on `9eea32d8d`; now committed through `ccf8b97d2`)
 
-Static-only work on top of local `9eea32d8d` plus the prior uncommitted
-feature pass. No build, configure, test, sanitizer, script, validator,
+Static-only work on top of historical local `9eea32d8d` plus the prior
+feature pass (now committed through `ccf8b97d2`; current dirty descendant
+disclaimed above). No build, configure, test, sanitizer, script, validator,
 emulator, package builder or workflow ran locally; no Git write was made.
 Implementation groups (Android, Linux, OpenBSD/FreeBSD, Windows/macOS) were
 reviewed by separate read-only agents and a core security/privacy and
@@ -240,9 +328,11 @@ workflow/dependency audit; all demonstrated findings were integrated.
   `BUILD-REGRESSIONS` REG-0462–0464 and `VALIDATION-4507`; all rows remain
   static/pending manual validation.
 
-## December 30 cumulative feature and integration pass (uncommitted on 9eea32d8d)
+## December 30 cumulative feature and integration pass (historical snapshot on `9eea32d8d`; now committed through `ccf8b97d2`)
 
-Static-only work on top of local commit `9eea32d8d`; no build, test,
+Static-only work on top of historical local commit `9eea32d8d` (now
+committed through `ccf8b97d2`; current dirty descendant disclaimed above);
+no build, test,
 validator, script, emulator or workflow ran locally and no Git write was
 performed. Multiple disjoint implementation agents plus five independent
 read-only reviewers covered the changes; their integrated results are
@@ -422,7 +512,7 @@ running builds/tests/workflows.
   pending cases are recorded as VALIDATION-4504 in `PENDING-VALIDATIONS.md`
   and `.agents/audits/ci/PENDING-VALIDATIONS.md`.
 
-## December 30 second static pass (uncommitted on 13b3a4b64)
+## December 30 second static pass (historical baseline `13b3a4b64`; now committed through `ccf8b97d2`)
 
 A second read-only review wave covered the working-tree corrections and
 integration contracts. No build, test, workflow or project-script run
@@ -465,8 +555,10 @@ occurred; nothing was committed or pushed.
   VALIDATION-0449 through VALIDATION-0452 in
   [PENDING-VALIDATIONS](../../.agents/audits/ci/PENDING-VALIDATIONS.md), with
   skills, parity continuation, feature parity and tracking synchronized.
-  The baseline remains local main `13b3a4b64`; all later work is
-  uncommitted. No `v4.3.0` tag/release exists, Java remains pinned to
+  The historical baseline was local main `13b3a4b64`; all later work was
+  subsequently committed through `ccf8b97d2` and the current dirty
+  descendant is disclaimed at the top. No `v4.3.0` tag/release exists, Java
+  remains pinned to
   `i2p-2.14.1`, publication remains blocked by configured CodeQL default
   setup, and every dynamic case remains `AWAITING_SUPERVISOR_APPROVAL`.
 
@@ -922,8 +1014,11 @@ ambiguous preference writes and checks native handle ownership
 
 Implemented / static. Pending CI compilation and Pending CI tests.
 The preexisting proxy, tunnel and maintenance edits remain outside
-these commits. CodeQL default setup still reports configured, so the
-commits remain local.
+these commits. At that historical Dec 26 point CodeQL default setup still
+reported configured, so the commits remained local; default setup was
+disabled on 2026-12-31 (`state=not-configured`). Earlier commits are now
+included in the series through `ccf8b97d2` and the current dirty descendant
+is disclaimed at the top.
 
 Chronological, append-only record. New sessions should read this file first,
 then `TODO.md` and `ROADMAP.md`, then verify the code state.
@@ -10849,7 +10944,7 @@ dynamic, device, Java-peer or producer evidence exists yet.
 The [audit register](../audits/feature-parity/FEATURE-PARITY.md#native-audit-continuation-2026-12-21)
 also records deferred candidates that are not part of this implementation
 increment. Manual workflow results will be recorded in
-[docs/ci/parity-december.md](../audits/ci/parity-december.md) after dispatch.
+[parity-december.md](../audits/ci/parity-december.md) after dispatch.
 
 ## 2026-12-21 — openi2pd 4.0.0 stable release publication
 
@@ -11754,8 +11849,12 @@ The current worktree aligns `libi2pd/version.h` wire/API version to I2P
 (`PROP-2001`). Every item below is Implemented / static, Pending CI
 compilation and Pending CI tests; no current-worktree compile, CTest,
 sanitizer, Gradle, Java peer, mixed-router, package or workflow run exists.
-`docs/parity` now records 138 features, 239 unique proposals in 315 batch
-rows, 29 tests rows and 41 regression rows.
+The historical `docs/parity` snapshot then recorded 138 features, 239 unique
+proposals in 315 batch rows, 29 tests rows and 41 regression rows; that path
+moved to `.agents/audits/parity/` and the current December 31 register has
+153 features, 385 proposal rows / 264 unique IDs / 19 batches and 88 test
+rows, with markdown BUILD-REGRESSIONS holding REG-0435–REG-0513 history
+(TSV regressions remain historical through REG-0043).
 
 Harnesses and manual workflow:
 
@@ -12469,8 +12568,9 @@ policy, BlindCache/NetDb/artifact/data-storage/protocol suites, torrent
 scheduler/admission/tracker dispatch/DHT protocol/requests, packaging
 inventory/service contracts, Windows/Android host/contract tests and
 Android JVM/instrumentation SAF creation tests. All are Prepared / Pending
-CI tests; push remains pending while remote CodeQL default setup is
-configured.
+CI tests; at that historical Dec 26 point push remained pending while
+remote CodeQL default setup was configured, which was later disabled on
+2026-12-31 (`state=not-configured`).
 
 ## December 26 permanent autonomous development policy synchronization (2026-12-26, static)
 
@@ -12615,7 +12715,8 @@ only.
 
 ## December 31, 2026 TUI and Android redesign (static only)
 
-The active UI redesign prompt on uncommitted baseline `80cc108b8` integrated
+The active UI redesign prompt on historical baseline `80cc108b8` (now
+committed in `de65aa36d` through `6a2e6d762`) integrated
 exclusive-path TUI and Android implementations plus documentation, tests,
 static guards and independent review corrections REG-0486/REG-0487 with
 prepared case VALIDATION-4513. TUI changes add first-run Welcome handling
@@ -12637,7 +12738,8 @@ Material 3 Expressive and branding prompts remain untouched FIFO.
 
 ## December 31, 2026 branding and visual identity modernization (static only)
 
-The active branding prompt on uncommitted baseline `80cc108b8` added a complete
+The active branding prompt on historical baseline `80cc108b8` (now
+committed in `aa8c42e0c`/`7cc373267`/`6a2e6d762`) added a complete
 static identity system: canonical SVG logo/wordmark/symbol/high-contrast/
 compact/distribution variants, six application icons, 37 scalable and 37
 monochrome semantic icons, design tokens and palette JSON/CSS, terminal

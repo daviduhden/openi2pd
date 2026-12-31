@@ -303,7 +303,10 @@ writable location to `ReadWritePaths`: a custom `datadir`, the directory
 holding `--pidfile`, a custom TUI/IPC socket directory, a `torrentsdir`, a
 custom `logfile` directory, the `addressbook.hostsfile` directory when it is
 outside `datadir`, and the directory holding `i2pcontrol.cert` and
-`i2pcontrol.key` when TLS files are created or rotated there. For example:
+`i2pcontrol.key` when a new pair is created there. Existing TLS leaves are
+never overwritten or rotated: direct storage mode creates a new self-signed
+pair only when both leaves are absent, while delegated storage requires an
+operator-provisioned pair and never creates one. For example:
 
 ```ini
 [Service]

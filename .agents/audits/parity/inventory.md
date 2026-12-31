@@ -15,37 +15,42 @@ state, linked legacy IDs and notes.
 
 ## Current snapshot
 
-The register currently records 138 feature rows across these categories:
+The register (December 31, 2026 reconciliation) records 153 feature rows
+across these categories:
 
 | Category | Rows |
 |---|---:|
-| app | 63 |
-| core | 29 |
-| router | 26 |
+| app | 72 |
+| core | 31 |
+| router | 29 |
 | config | 11 |
-| distribution | 6 |
+| distribution | 7 |
 | platform | 3 |
 
-Latest status distribution (2026-12-25c static continuation; all
-current-worktree implementation rows remain Pending CI compilation and
-Pending CI tests):
+Latest status distribution (static reconciliation; all current dirty
+implementation rows remain Pending CI compilation and Pending CI tests):
 
 | Status | Rows |
 |---|---:|
-| PARTIAL | 64 |
+| PARTIAL | 65 |
+| IMPLEMENTED | 45 |
 | ARCHITECTURE_SPECIFIC | 25 |
-| IMPLEMENTED | 31 |
 | EQUIVALENT | 6 |
 | DIFFERENT | 4 |
 | DISCOVERED | 4 |
-| MISSING | 1 |
 | NOT_EVALUATED | 2 |
+| MISSING | 1 |
 | EXPERIMENTAL | 1 |
 
-These counts are inventory bookkeeping, not a validated equivalence
-percentage. Rows with `STATICALLY_REVIEWED` validation may still be
-`PARTIAL` or need manual CI; rows marked `EQUIVALENT` still require
-current-revision dynamic evidence before a final equivalence claim.
+The companion proposal register has 385 batch rows (264 unique proposal
+IDs, 19 batches; latest status PARTIAL 159, IMPLEMENTED 98, DISCOVERED 7)
+and 88 test rows. These counts are inventory bookkeeping, not a validated
+equivalence percentage. Rows with `STATICALLY_REVIEWED` validation may
+still be `PARTIAL` or need manual CI; rows marked `EQUIVALENT` still
+require current-revision dynamic evidence before a final equivalence
+claim. Historical `data/regressions.tsv` rows stop at REG-0043; markdown
+[BUILD-REGRESSIONS](../build-regressions/BUILD-REGRESSIONS.md) holds
+REG-0435 through REG-0513 and was not fabricated into TSV.
 
 ## Discovery scope
 

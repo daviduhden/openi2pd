@@ -34,10 +34,11 @@ death uses channel EOF; do not rely on `PR_SET_PDEATHSIG` as the only check.
 | Process policy | `privsep/WindowsIpc.*`, `Worker.*` | suspended spawn, no inherited handles, Job Object, restricted token |
 | AppContainer | `privsep/WindowsIpc.*` | probe only; fail closed if unavailable |
 | TUI | `tui/TuiWin32Ipc.*`, `TerminalWin32.*`, `daemon/TuiServerWin32.cpp` | local pipe (up to 8 bounded clients), console/VT lifecycle |
+| Desktop session | `Win32/Win32App.*` | `WM_QUERYENDSESSION` allows query; committed `WM_ENDSESSION` requests one immediate stop/close; single ordered entry-point `Daemon.stop()` (`DesktopSessionEnd`); runtime pending |
 | Optional clients | `applications/{LocalSocket,PrivateStorage,ConsoleRuntime,CredentialStore,PlatformCapabilities,RouteGuard}.*`, `mail/`, `irc/` | protected pipe route check, private DACL/reparse storage, ephemeral passwords, explicit capability probes |
 | Optional providers | `irc/Otr.cpp`, `mail/GpgmeProvider.cpp`, `mail/OpenPgpWorkerWin32.cpp` | dynamic same-UCRT OTR; Windows OpenPGP in-process caveat; fail closed when absent |
 | Experimental hosts | `docs/platforms/{reactos,freedos}.md`, `docs/experimental/` | ReactOS experimental/fail-closed; FreeDOS blocked/remote-backend-required; never validated |
-| Tests | `test-privsep-windows-ipc`, `test-tui-win32-pipe`, `test-tui-terminal`, `test-application-platform`, `test-irc-tunnel` | `test-application-platform`: `ci;platform;security;tui`; `test-irc-tunnel`: `ci;irc;security` |
+| Tests | `test-privsep-windows-ipc`, `test-tui-win32-pipe`, `test-tui-terminal`, `test-win32-shutdown-deadline`, `test-win32-com-contracts`, `test-application-platform`, `test-irc-tunnel` | `test-application-platform`: `ci;platform;security;tui`; `test-irc-tunnel`: `ci;irc;security` |
 
 Failure rules: do not fall back to an unprotected pipe or a global namespace.
 Do not start a TUI as a service. Do not inherit handles across worker spawn.

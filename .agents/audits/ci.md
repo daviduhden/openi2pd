@@ -694,7 +694,27 @@ recorded on `a5361a4e0`; only push-triggered CodeQL default-setup run
 Manual runs on `76cd4c1e9`, `1b1484553` and `3968f3cd1` exposed decoded
 vector staging, Java RSA identity signing, loopback blocklist/readiness,
 moved-from async completion and reduced-build fixture issues. Corrections
-through `0ab2d8347` are recorded in `docs/ci/COMPILATION-ERRORS.md`,
-`docs/ci/TEST-FAILURES.md` and `PROGRESS.md`; final manual matrix validation
-is pending for the current revision. Historical `v4.1.0` and
+through `0ab2d8347` are recorded in `.agents/audits/ci/COMPILATION-ERRORS.md`,
+`.agents/audits/ci/TEST-FAILURES.md` and `PROGRESS.md`; final manual matrix
+validation is pending for the current revision. Historical `v4.1.0` and
 `79cf34a95` evidence remains unchanged.
+
+## December 31, 2026 current-series CI triage (failure evidence only)
+
+Current HEAD is `ccf8b97d2b2de8959c9174c1c4903334d33223b3` (1850 commits,
+equal to `origin/main`); the worktree is a dirty unpublished descendant
+whose final reconciliation snapshot has 212 paths (211 tracked
+modifications plus one untracked Android test; concurrent docs/skills/
+tracking writers may still have been finishing when counted, so recheck
+`git status`). Latest
+published release remains v4.2.0 and no `v4.3.0` tag exists. Run
+`52887020976` on `ccf8b97d2` is not a green campaign:
+supervisor and install-component jobs succeeded, but OpenSSL 3.x/4.x Java
+interop failed only `snark-interop-static` on the old Snark helper
+variable-name dereference (fixed in the dirty worktree, REG-0489) and the
+reduced build failed `test-i2pcontrol-credential.cpp:128` on the const
+`X509_NAME` compile error (fixed in the dirty worktree, REG-0491). Earlier
+run `52883791508` failed compile errors addressed by `ccf8b97d2` and the
+Snark parsing commit `5009f5ac6`. No new workflow was dispatched; all dirty
+fixes remain pending authorized exact-SHA CI (REG-0489–REG-0513,
+VALIDATION-4515–VALIDATION-4535).

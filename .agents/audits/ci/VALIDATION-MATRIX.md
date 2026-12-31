@@ -8,22 +8,52 @@ openi2pd: manual validation matrix.
 # Manual validation matrix
 
 For changes after the release, use the [individual cases](PENDING-VALIDATIONS.md).
-They cover the December 30 static corrections REG-0439 through REG-0485 in
+They cover the static corrections REG-0439 through REG-0513 in
 [BUILD-REGRESSIONS](../build-regressions/BUILD-REGRESSIONS.md): REG-0439 through REG-0452 map
-to VALIDATION-0439 through VALIDATION-0452 (earlier passes were uncommitted
-on top of `13b3a4b64`), REG-0453 through REG-0464 map to
+to VALIDATION-0439 through VALIDATION-0452 (earlier passes were prepared on
+historical baselines such as `13b3a4b64`, now committed through
+`ccf8b97d2`), REG-0453 through REG-0464 map to
 VALIDATION-4505 through VALIDATION-4507 (with VALIDATION-4504 covering
 Windows optional apps and experimental boundaries), REG-0465 through
 REG-0480 map to VALIDATION-4508, the mail/IRC modernization pass
 REG-0481 through REG-0484 maps to VALIDATION-4509, netDb/LeaseSet/I2CP
 parity corrections REG-0485 map to VALIDATION-4510, selectable IMAP/OpenPGP
-packaging work maps to VALIDATION-4511, and documentation/skills/comment
-review maps to VALIDATION-4512. Earlier rows
-VALIDATION-0424 through VALIDATION-0438 and VALIDATION-4501 also remain
-pending. The candidate integration commits are on top of
-`d309dd6ef8da1d821c13eb0cacbd357e8b04bb48`; no `v4.3.0` tag or release
-exists. Every pending row remains **AWAITING_SUPERVISOR_APPROVAL**; no
-validation, test, build, validator or workflow has run for this source.
+packaging work maps to VALIDATION-4511, documentation/skills/comment
+review maps to VALIDATION-4512, TUI/Android redesign corrections
+REG-0486/REG-0487 map to VALIDATION-4513, branding/design-system/packaging
+corrections REG-0488 map to VALIDATION-4514, the current dirty-front
+corrections REG-0489 through REG-0506 map to VALIDATION-4515 through
+VALIDATION-4528 (Snark helper/harness, SEC-4503 TLS credentials, SU3
+DSA-SHA1, test compile fixes, clove/I2NP/RouterInfo/NetDb, AddressBook
+signed properties, Android data-dir migration, HTTP proxy, Linux
+namespace/cgroup, TUI commands/history, I2PControl parity, mail wipe/
+zero-byte, Streaming/Datagram UTF-16 options and docs/skills sync), and
+the final delta REG-0507 through REG-0513 maps to VALIDATION-4529 through
+VALIDATION-4535 (I2PTunnel Java config parity, Windows desktop session
+shutdown, static package Recommends, Android inverse-audit port/reseed/
+data-dir fixes, RouterInfo diagnostic/NetDb final review, final
+mail/Streaming/TUI/I2PControl/docs-skills sweep and final integration scan
+fixes for HTTP interop negative expectations, I2PTunnel compression
+fixtures and RouterInfo legacy NTCP2 IPv4 fallback).
+Earlier rows VALIDATION-0424 through VALIDATION-0438 and VALIDATION-4501
+also remain pending. The committed series through
+`ccf8b97d2b2de8959c9174c1c4903334d33223b3` (HEAD == `origin/main`, 1850
+commits) includes `de65aa36d`/`d968bb0f3`/`aa8c42e0c`/`7cc373267`/
+`6a2e6d762` (UI/branding), `5009f5ac6`, `6de706c2a`, `d3a176029` and
+`ccf8b97d2`; the current dirty snapshot is an unpublished descendant whose
+final reconciliation snapshot has 212 paths (211 tracked
+modifications plus one untracked Android test; concurrent writers may
+still have been finishing when counted). Latest published release is v4.2.0; no `v4.3.0` tag or
+release exists. Every pending row remains
+**AWAITING_SUPERVISOR_APPROVAL**; no clean validation, test, build,
+validator or workflow has run for this source.
+Existing run `52887020976` on `ccf8b97d2` is failure evidence only:
+supervisor/install components succeeded; OpenSSL 3/4 Java interop failed
+only `snark-interop-static` on the old Snark helper dereference (fixed
+uncommitted, REG-0489) and reduced build failed
+`test-i2pcontrol-credential.cpp:128` const `X509_NAME` compile (fixed
+uncommitted, REG-0491). Earlier `52883791508` failed compile errors fixed
+by `ccf8b97d2`/`5009f5ac6`. Do not claim green.
 CodeQL default setup was disabled on 2026-12-31 with explicit user
 authorization, so push scanning is inactive while workflows remain
 manual-only; campaign dispatch remains blocked by the unprotected

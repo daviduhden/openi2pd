@@ -42,8 +42,12 @@ for the source/class-file/runtime distinction.
   `android/tools/java25-probe/check-config.sh`.
 - `android/app/src/main/java/dev/uhden/i2pd/router/` — `RouterCommand`,
   `RouterService`,
-  `RouterRepository`, `RouterViewModel`, `DaemonWrapper`, `I2PD_JNI`,
-  `RouterConfigStore`, `TorrentControl`, `TorrentSaf*`, fragments/activities.
+  `RouterRepository`, `RouterViewModel`, `DaemonWrapper` (including
+  `DataDirPolicy`), `I2PD_JNI`, `RouterConfigStore`, `TorrentControl`,
+  `TorrentSaf*`, fragments/activities.
+- `android/app/src/test/java/dev/uhden/i2pd/router/RouterDataDirPolicyTest.java`
+  covers the pure-JVM data-directory policy; Android `Context` and real device
+  storage behavior remain separate manual checks.
 - `android/app/src/main/cpp/` — `i2pd_android.cpp`, `DaemonAndroid.*`, JNI
   header, `CMakeLists.txt`; `android/app/src/main/aidl/`.
 - Resources under `android/app/src/main/res/` and tests under
@@ -840,6 +844,38 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   merged retained logs before publishing the snapshot list. The
   `control-security-static` contract pins these source boundaries; it is not
   a substitute for Android UI/runtime coverage.
+- Router data storage is internal-first (`getFilesDir()/open-i2pd`); fresh
+  installs never create external router data, and an existing legacy external
+  directory is selected only after bounded owner/tree validation. Migration in
+  `DaemonWrapper.DataDirPolicy` runs under the process monitor and
+  cross-process `.open-i2pd-data-dir.lock` (O_NOFOLLOW/O_CLOEXEC regular
+  owner-only lock file), rejects symlinks, foreign owners, nonregular entries,
+  conflicting internal/external trees and unsafe stale staging, and enforces
+  limits (100,000 entries, 256 MiB, depth 32, 32 MiB snapshot). It snapshots the
+  validated tree with `openi2pd-legacy-snapshot-v1` and per-file SHA-256 in
+  the `.open-i2pd-legacy-snapshot` sidecar, copies into `.open-i2pd-migrate-*`,
+  verifies bytes, fsyncs every copied file
+  and directory, atomically writes the snapshot, revalidates both trees, then
+  atomically renames the staging directory and fsyncs its parent. On copy
+  failure the untouched validated external tree stays selected rather than
+  creating a second internal identity. External cleanup requires a verified
+  snapshot match with synced roots and uses `.open-i2pd-cleanup` tombstone rename/delete
+  with `migratedCleanupPending` reported until durable completion; the snapshot
+  is removed only after cleanup is durable. `RouterConfigStore` uses the same
+  lock, no-follow resolution and atomic private temp/write/rename with directory
+  fsync. `DataDirStatus` and the sanitized path propagate through
+  `RouterSnapshot`, `RouterControlCodec`, `RouterService` and `AboutFragment`
+  (worker fallback under the same lock, reject invalid status tokens, never
+  hard-code an external path). Regression: `RouterDataDirPolicyTest`; it is
+  pure-JVM/static preparation, not device validation.
+- Router listening-port settings display symbolic `auto` and store native `0`:
+  normalize `auto` case-insensitively and strip leading zeros on save/display
+  (`auto`/`AUTO`/`0000` store `0`, display `auto`; `04444` stores/displays
+  `4444`; `65536` and non-digits are invalid). The bundled Android `i2pd.conf`
+  comment documents `reseed.zipfile` as a local ZIP path only, not an HTTPS
+  URL (`reseed.file` remains the HTTPS/SU3 option). Regression:
+  `RouterConfigStoreTest` for the pure-JVM normalization; no Android device
+  validation is claimed.
 - `LogLevel`/`LogFilter` use minimum-severity views (`WARN` includes errors;
   `ALL`/`DEBUG` are unfiltered). Classify native tokens with `Locale.ROOT`.
   Keep native `none/critical/error/warn/info/debug` synchronized with
@@ -1387,6 +1423,17 @@ Android address replacement first requests an add without overwrite.
 After an existing-name reply, fetch and display the current name and
 public label and submit the revision with ADDRESS-CAS. The JNI review
 allowlist must refuse unversioned replacement.
+
+For data-directory diagnostics and migration, keep status resolution off
+the main thread, keep the legacy external fallback visible with its security
+note, and never claim device migration or storage durability from the pure-JVM
+`RouterDataDirPolicyTest` alone.
+
+For listening-port settings, keep `auto` as a display alias for stored native
+`0` and normalize case-insensitive/leading-zero input on save and display;
+never write symbolic `auto` to `i2pd.conf`. Keep the bundled Android
+`i2pd.conf` `reseed.zipfile` comment limited to local ZIP paths (no HTTPS
+URL). Pure-JVM `RouterConfigStoreTest` does not establish device behavior.
 
 For deferred restarts, track the request across worker admission,
 native launch and the terminal DaemonWrapper state. Publish the

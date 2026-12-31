@@ -12,6 +12,7 @@ openi2pd: interoperable formats.
 | Destination key file | Private | Contains secret keys. Share only the public destination |
 | RouterInfo | Public | Signed record, canonical addresses/options, artifact name bound to identity hash |
 | LeaseSet / LeaseSet2 / EncryptedLeaseSet / MetaLeaseSet | Public | Signed records, freshness, encryption/blinding rules |
+| SU3 reseed archive | Public signed update | DSA-SHA1 (where provider policy permits SHA-1/DSA), RSA, ECDSA and Ed25519/RedDSA verification before trust |
 | Metainfo `.torrent` | Share selectively | BEP 3 bencode. Info bytes retained for infohash |
 | Magnet link | Share selectively | I2P-only infohash/metadata rules. No clearnet fallback |
 | Address book files | Mixed | `hosts.txt`, `addresses.csv`, subscriptions, tombstones, origin sidecar |
@@ -23,7 +24,8 @@ local state. Back up private keys, configuration and resume files before
 migration. Never assume a native private file can be copied into a Java
 profile. See [known differences](known-differences.md). Native/Java
 migration of keys, configuration, metainfo and resume state has no automatic
-path and remains a pending scenario in the
+conversion path; Java tunnel section field/`option.*` alias normalization is
+static parser support only. Mixed migration remains a pending scenario in the
 [parity validation register](../compatibility/known-limitations.md#pending-mixed-role-and-migration-scenarios).
 
 ## Evidence status and pending formats
@@ -41,7 +43,7 @@ coverage only and remain pending tests/scenarios:
 |---|---|---|
 | SAM 3.3 | HELLO negotiation vectors include 3.3-only; session/subsession add/remove is Dynamic/Capture | Run SAM 3.3 session, `ADD`/`REMOVE`, FORWARD/ACCEPT/RAW and subsession scenarios on both bridges |
 | MetaLeaseSet (type 7) | Native parse/store/serve code exists statically; Java-generated fixtures are Capture | Capture valid/malformed records and cross-type earliest-date replacement against Java |
-| DLM/DatabaseLookup reply key `0x12` | Checked-in vector is `known_gap`: Java accepts the form; native rejects fail-closed because the proposal-154 derived KDF is absent | Re-derive for 2.14.1 and decide implementation; not a parity pass |
+| DLM/DatabaseLookup reply key `0x12` | Checked-in vector is `known_gap`: Java accepts the 32-byte public-key form; native structurally parses it as parse-only and fails closed with no encrypted reply because the proposal-154 derived KDF is absent | Keep the fail-closed no-encrypted-response behavior; deriving the KDF remains pending and is not a parity pass |
 | DSRM sender binding | Layout vectors checked in; unqueried-sender binding fixture is Capture | Capture sender-binding cases and verify rejection/queue behavior on Java/native floodfills |
 | Tunnel-build time windows | Boundary templates only; encrypted records are Capture | Capture ElGamal/ECIES/short records and test both directions at window limits |
 | I2CP BlindingInfo / HostLookup | Hash HostLookup and BlindingInfo vectors checked in; option/auth variants are Capture/Dynamic | Run types 2/3/4 and type 42 destination/key/host/DH/PSK/secret, timeout, rollover and grant-scope scenarios |

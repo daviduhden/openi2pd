@@ -157,5 +157,40 @@ New/updated prepared tests: `test-sybil-persistence`, `test-sybil-integration`,
 `RouterControlCodecTest`, `RuntimeAdminParityTest`. All remain Pending CI
 tests; no local compilation, test runner, sanitizer, fuzzer, Gradle/device,
 project validator or workflow was run. Protocol is v8 (types 48/49 and
-96-byte private selectors with legacy v6/v7 fences); remote CodeQL default
-setup remains configured and push stays pending.
+96-byte private selectors with legacy v6/v7 fences); at that historical
+point remote CodeQL default setup was configured, and it was disabled on
+2026-12-31 (`state=not-configured`) with explicit user authorization.
+
+## December 31, 2026 current-front validation preparation
+
+Status: static only; Pending CI compilation and Pending CI tests. No
+compiler, CTest, Gradle/device, Java peer, package, sanitizer, validator,
+script or workflow ran for the current dirty descendant of
+`ccf8b97d2b2de8959c9174c1c4903334d33223b3` (1850 commits; `origin/main`).
+Current parity TSV counts: 153 features, 385 proposal rows / 264 unique
+IDs / 19 batches, 88 test rows; `data/regressions.tsv` remains historical
+through REG-0043 while markdown BUILD-REGRESSIONS holds REG-0435–REG-0513.
+
+Pending rows `VALIDATION-4510` through `VALIDATION-4514` cover netDb/
+LeaseSet/I2CP parity, IMAP/OpenPGP packaging, docs/skills, TUI/Android
+redesign and branding. Rows `VALIDATION-4515` through `VALIDATION-4528`
+cover Snark helper/harness, SEC-4503 TLS credentials/test const fix, SU3
+DSA-SHA1, regression-test namespace compile fixes, clove/I2NP/RouterInfo/
+NetDb parity, AddressBook signed properties, Android internal-first
+data-dir migration, HTTP proxy parity, Linux supervisor namespace/cgroup
+env wiring, TUI commands/scopes/secret history, I2PControl parity/Host/
+IDs/Null/Token, mail zero-byte/empty/wipe/display safety, Streaming/
+Datagram UTF-16 options and docs/skills sync; rows `VALIDATION-4529`
+through `VALIDATION-4535` add I2PTunnel Java config parity, Windows
+desktop session shutdown, static package Recommends, Android inverse-audit
+port/reseed/data-dir fixes, RouterInfo diagnostic/NetDb final review,
+the final mail/Streaming/TUI/I2PControl/docs-skills sweep and final
+integration scan fixes for HTTP interop negative expectations, I2PTunnel
+compression fixtures and RouterInfo legacy NTCP2 IPv4 fallback. Existing CI run
+`52887020976` on `ccf8b97d2` is failure evidence only: supervisor and
+install-component jobs succeeded, OpenSSL 3.x/4.x Java interop failed only
+`snark-interop-static` on the old variable-name dereference (fixed
+uncommitted), and the reduced build failed
+`test-i2pcontrol-credential.cpp:128` const `X509_NAME` compile (fixed
+uncommitted). Earlier `52883791508` failed compile errors fixed by
+`ccf8b97d2`/`5009f5ac6`. All rows remain `AWAITING_SUPERVISOR_APPROVAL`.

@@ -35,16 +35,92 @@ and no current-source run exists. Checked-in parser fixtures retain their
 `i2p-2.13.0` corpus provenance and do not constitute `i2p-2.14.1`
 differential evidence.
 
-Current source corrections from the December 30 static passes are recorded
-in [BUILD-REGRESSIONS](../build-regressions/BUILD-REGRESSIONS.md) as
-REG-0439 through REG-0484, and in
+Current source corrections from the December 30 static passes and the
+December 31 reconciliation are recorded in
+[BUILD-REGRESSIONS](../build-regressions/BUILD-REGRESSIONS.md) as
+REG-0439 through REG-0513, and in
 [pending validations](../ci/PENDING-VALIDATIONS.md) as VALIDATION-0424
-through VALIDATION-0452, VALIDATION-4501 and VALIDATION-4504 through
-VALIDATION-4512. All remain `AWAITING_SUPERVISOR_APPROVAL`. Pending mixed
+through VALIDATION-0452, VALIDATION-4501, VALIDATION-4504 through
+VALIDATION-4514, VALIDATION-4515 through VALIDATION-4528 and
+VALIDATION-4529 through VALIDATION-4535. All remain
+`AWAITING_SUPERVISOR_APPROVAL`. The committed series through
+`ccf8b97d2b2de8959c9174c1c4903334d33223b3` (HEAD, 1850 commits, equal to
+`origin/main`) includes `de65aa36d`, `d968bb0f3`, `aa8c42e0c`,
+`7cc373267`, `6a2e6d762`, `5009f5ac6`, `6de706c2a`, `d3a176029` and
+`ccf8b97d2`; the current worktree is a dirty unpublished descendant whose
+final reconciliation snapshot has 212 paths (211 tracked
+modifications plus one untracked Android test; concurrent writers may
+still have been finishing when counted). Latest published release remains v4.2.0; no `v4.3.0` tag
+exists. Existing CI run `52887020976` on `ccf8b97d2` is failure
+evidence only (supervisor/install components succeeded; OpenSSL 3/4 Java
+interop failed only `snark-interop-static` on the old Snark helper
+variable-name dereference, fixed uncommitted; reduced build failed
+`test-i2pcontrol-credential.cpp:128` const `X509_NAME` compile, fixed
+uncommitted); earlier `52883791508` failed compile errors fixed by
+`ccf8b97d2`/`5009f5ac6`. Pending mixed
 scenarios are indexed in the
 [parity validation register](../feature-parity/validation.md#pending-mixed-role-and-migration-scenarios)
 and the
 [interoperability validation guide](../../../docs/interoperability/validation.md#current-target-and-fixture-statuses).
+
+## December 31 current-front interoperability behavior (static, pending CI)
+
+No row below claims a successful exchange; all are static source contracts
+pending authorized CI (REG-0489–REG-0513; VALIDATION-4515–VALIDATION-4535).
+Final integration scan fixed HTTP interop negative expectations to native
+503 (`proxy-service-probe.pl`, `tunnel-proxy-exchange.sh`, `tests/interop/README.md`)
+and RouterInfo legacy NTCP2 IPv4 fallback (REG-0513).
+
+- **ROUTER/ECIES and ElGamal cloves:** destination cloves preserve compact
+  `seconds*1000+500` expiration and enclosing tunnel origin; ROUTER cloves
+  targeting the local router deliver locally, other ROUTER targets forward
+  directly or through an outbound tunnel according to enclosing origin with
+  Java's targeted-clove allow-list (DatabaseStore/SearchReply/DeliveryStatus/
+  tunnel-build replies only), 20 s minimum forwarded lifetime and stale/
+  duplicate rejection. Stale GAR-005 wording that all ROUTER-mode ECIES
+  cloves are rejected is superseded (nested garlic remains rejected).
+- **RouterInfo/IPv4-mapped/Yggdrasil:** parser keeps a bounded multi-address
+  candidate list, rejects IPv4-mapped/embedded IPv6 literals (`::ffff:x.x.x.x`
+  and other embedded-dotted forms), selects deterministically by static key,
+  remote-host match (/64 IPv6 or Yggdrasil subnet), published flag and order,
+  and excludes Yggdrasil hosts from SSU2 transport/selection while retaining
+  a diagnostic CLI slot via `GetDiagnosticSSU2V6Address` (Java master
+  `ad5c5e91` disposition; target remains Java 2.14.1).
+- **NetDb lookup:** 0x12 reply-key block structurally parses a 32-byte
+  X25519 public key with no tag byte, but encrypted reply remains fail-closed
+  because Java 2.14.1 has no sender/KDF (no cleartext fallback); excluded
+  peer lists >512 or truncated fail closed; ordinary routers answer fresh
+  cached RouterInfo requests for either role like Java 2.14.1 (self always,
+  hidden/route/throttle checks retained); search replies cap referrals at 3;
+  final review distinguishes truncated vs parsed-but-unimplemented 0x12
+  diagnostics without enabling encryption and adds locked/excluded-peer test
+  coverage.
+- **AddressBook/SU3/HTTP/I2PControl/mail/Streaming:** signed ordinary
+  host-entry properties verify canonical Java UTF-16 order before merge and
+  persist as passive `#prop` rows (STORE-4502); SU3 DSA-SHA1 uses raw r||s
+  EVP verification while preserving other curves (CRY-4502); `proxy.i2p`
+  serves fixed local `/`, `/add`, `/b32` replies, b32 failures map 502/504/400,
+  single-label clearnet names fail before resolver, no-outproxy returns 503,
+  and `i2p`/`b32.i2p` supercookies are stripped (SEC-4508); I2PControl TLS
+  leaves are never replaced and JSON-RPC adds Host guard/API envelope/required
+  parameter/Token behavior (SEC-4503/IPC-4505); mail accepts zero-byte
+  POP3/IMAP and empty subject/body with full MIME wiping and display-safe
+  mailbox checks (MAIL-4504); Streaming/Datagram options use UTF-16
+  `String.compareTo` ordering, strict Datagram2/3 parsing, Datagram1 option
+  refusal, Java SYN/default-MTU and message-size clamp (PROTO-4512).
+- **I2PTunnel config parity / Android / Windows boundaries:** Java 2.14.1
+  `tunnels.conf` type/field/`option.*` aliases normalize fail-closed in
+  `TunnelConfigParser.h` with conflict rejection/no value echo, useSSL/
+  proxy/DCC negatives, targetForPort/spoofedHost/keepalive mapping and
+  exclusive-private `delayOpen` lifecycle/reload (PROTO-4513; static only,
+  no mixed Java tunnel exchange). Android inverse-audit fixes cover listener
+  port normalization, local-ZIP reseed comment and data-dir lock/fd/
+  tombstone/selection recovery (AND-4505); Windows desktop session end is
+  ordered through `DesktopSessionEnd` (CONC-4510); static package Recommends
+  add CA certificates/logrotate only (PKG-4501). Intentional Windows
+  AppContainer/LPAC/optional-app, ReactOS experimental/fail-closed, FreeDOS
+  blocked/remote-only and provider-free router package boundaries remain
+  recorded under AUD-4501; no runtime/interoperability claim is made.
 
 ## REL-420 mixed exchange gates
 
@@ -91,7 +167,8 @@ historical tests and retained dynamic limits. The
 historical record for the previous release.
 
 The statements above describe the historical published 4.1.0 release.
-The current uncommitted parity worktree advances `libi2pd/version.h`
+The historical parity worktree (now committed through `ccf8b97d2`, with
+the current dirty descendant disclaimed above) advanced `libi2pd/version.h`
 `I2P_VERSION` from `0.9.70` to `0.9.71` to match Java 2.14.1's published
 netdb/API version, keeps network ID 2 and advances IPC to protocol 7
 (historical 4.1.0 used protocol 6), and adds the harnesses, wire-parity
@@ -230,11 +307,11 @@ of new protocol parity or a full Java 2.14.1 audit. See the complete
 | SSU2 MTU / IPv6 | `spec/ssu2` | `MTU.java`, `PeerState2.java`, `SSU2Payload.java` | `SSU2.cpp`, `RouterContext::SetMTU`, `SSU2Session::HandleAddress` | MTU options, ML-KEM minimums, IPv4/IPv6; Address block length must be 6 or 18 bytes | Similar MTU publication and checks; cross-family Address blocks are now ignored before local address/port/status updates | OpenBSD discovery remains platform-sensitive | Possible path-specific MTU failure; wrong-family external address update fixed | P0 (OpenBSD) | Prior fork fixes retained; family check in `HandleAddress` | Static; needs OpenBSD live test and v4/v6 peer test |
 | I2NP header/types/serialization | `spec/i2np` | `core/.../data/i2np/*.java`, `router/.../message/*` | `libi2pd/I2NPProtocol.*` | 16-byte header, type/size/expiration, compression options | Same header and handlers; DatabaseLookup/SearchReply/DatabaseStore now size buffers from bounded counts | Serialization overflow and one-byte count truncation fixed | Compatible (static) | P0 | `test-protocol-bounds` passed in the local 48-test CTest | Needs malformed corpus/fuzz |
 | RouterInfo max size | `spec/common-structures` | `RouterInfo.java`: `MAX_UNCOMPRESSED_SIZE = 4*1024` | `libi2pd/RouterInfo.h`: `MAX_RI_BUFFER_SIZE` | Accepts up to 4096 bytes uncompressed | Cap is 4096; DatabaseStore decompression now accepts exactly 4096 too | **Confirmed difference fixed** | Valid 4096-byte Java RouterInfo no longer rejected at the inflate check | P0 | Cap 4096; `uncompressedSize <= MAX_RI_BUFFER_SIZE` | Static; needs large-RI fixture |
-| RouterInfo parsing/validation | `spec/common-structures` | `RouterInfo.java`: `MAX_ADDRESSES = 16`, `readBytes`; `RouterAddress.java`: `readBytes`; `DataHelper.readProperties` | `RouterInfo.cpp` `ReadFromBuffer`/`ExtractParam`, `RouterInfo.h` `MAX_RI_ADDRESSES` | At most 16 addresses; exact string lengths; sorted, non-duplicate options; introducer indices 0-2 | Strict parser with atomic commit, bounded options, optional `iexp`, NTCP2 `i`/`v`, per-family split, hidden identity, dotted version and file signature checks | Address option desynchronization fixed; property ordering remains intentionally tolerant | Compatible (static); valid Java RIs still accepted | P0 | Bounded option loops and malformed-RI rejection; malformed corpus pending | Static; needs RouterInfo fuzz/malformed fixtures |
+| RouterInfo parsing/validation | `spec/common-structures` | `RouterInfo.java`: `MAX_ADDRESSES = 16`, `readBytes`; `RouterAddress.java`: `readBytes`; `DataHelper.readProperties`; Java master `ad5c5e91` | `RouterInfo.cpp` `ReadFromBuffer`/`ExtractParam`/`SelectAddress`, `RouterInfo.h` `MAX_RI_ADDRESSES`/`AddressList`, `NTCP2.cpp`, `SSU2*.cpp`, `Transports.cpp` | At most 16 addresses; exact string lengths; sorted, non-duplicate options; introducer indices 0-2; post-2.14.1 `ad5c5e91` skips IPv4-mapped/embedded IPv6 and checks every address | Strict parser with atomic commit, bounded options, optional `iexp`, NTCP2 `i`/`v`, per-family split, hidden identity, dotted version and file signature checks; dirty worktree keeps bounded multi-address candidates, rejects embedded IPv4-mapped hosts, selects by static key/remote host/published/wire order, excludes Yggdrasil SSU2 (diagnostic CLI slot retained) | Address option desynchronization fixed; property ordering intentionally tolerant; multi-candidate mutation/caps apply to every candidate; Java `ad5c5e91` is post-2.14.1 hardening not target change | Compatible (static); valid Java RIs still accepted; target remains 2.14.1 | P0 | `test-routerinfo-java213-parsing`, `test-routerinfo-update-transaction`, `test-ssu2-address-negotiation`, `test-ntcp2-handshake-bounds`; malformed corpus pending | Static; needs RouterInfo fuzz/live peer fixtures |
 | LeaseSet/LeaseSet2 | `spec/common-structures` | `core/.../data/LeaseSet.java`, `LeaseSet2.java` | `libi2pd/LeaseSet.*` | Standard and LS2 variants, flags, offline signatures | Standard/LS2/encrypted/Meta paths with candidate-only updates, exact key lengths/preference, strict properties and encrypted/auth/expiry bounds | Off-by-one in LeaseSet expiration extraction fixed | Compatible (static) | P1 | `test-leaseset2-java213-regression`, `test-leaseset-netdb-2.13-freshness` and `test-leaseset2-multikey-negotiation-2026` are registered; not run for the current tree | Needs fuzz/live LS corpus |
 | EncryptedLeaseSet / b33 | `spec/encrypted-leaseset` | `LeaseSet2.java`, `Blinding.java`, `BlindingInfoMessage.java`, `BlindData.java`, `LookupDestJob.java` | `Blinding.cpp`, `LeaseSet2`, `I2CP.cpp`, `AddressBook.cpp` | Blinded keys, per-secret alpha (`FLAG_SECRET`), DH/PSK auth, offline batch; hash lookups do not auto-blind; missing secret/auth fails closed and b33 lookups consume router-global BlindingInfo keyed by unblinded signing key | Same alpha/store-key scheme, secret/base64 validation and fail-closed missing-secret behavior; AddressBook resolves secret-flagged b33 through the public BlindingInfo store, tools accept an optional `--secret-file`, and secret values are never logged. I2CP per-session BlindingInfo publication and host-lookup secret handoff remain static follow-up; SAM secret binding pending. | No behavior gap found in alpha/store-key formula; Java-generated secret-blinded b33/BlindingInfo host-lookup vectors are still pending, so live encrypted-LeaseSet authorization is unproven. | Compatible (static); pending Java vectors | P1 | `test-blinding-secret`, `test-i2cp-b33-lookup`, `test-addressbook-subscription-cadence`, `test-clientcontext-registry`, `tools-regressions` secret vectors | Pending |
 | netDb store/lookup/floodfill | `spec/netdb` | `router/.../networkdb/kademlia/*.java` | `libi2pd/NetDb.*`, `KadDHT.*` | Kademlia lookups, floodfill rules, expiration | Candidate-first replacement, LS1 earliest freshness, strict DLM/DSRM, bounded requests and lifecycle snapshots | Store eviction, replay/retry and lookup-injection gaps fixed | Compatible (static) | P1 | DB-104..DB-112; NetDb tests passed local 48-test CTest | Needs live floodfill lookup |
-| Reseed/SU3 | `spec/su3` | `router/.../util/SU3File.java` | `Reseed.cpp` | SU3 header/signature/ZIP | Checked reads and bounds | C++ hardening only | Compatible (static) | P1 | Malformed fixture pending | Pending |
+| Reseed/SU3 | `spec/su3` | `router/.../util/SU3File.java` | `Reseed.cpp` | SU3 header/signature/ZIP; RSA/ECDSA/EdDSA and DSA-SHA1 signer certificates | Checked reads/bounds; commit `d3a176029` verifies canonical raw r\|\|s DSA-SHA1 SU3 signatures and DSA certificates with EVP APIs, preserving existing curves | DSA-SHA1 interoperability added statically; Java/native `Su3Exchange` covers acceptance and mutation/wrong-key/wrong-digest rejection | Compatible (static); target Java 2.14.1 | P1 | `test-reseed-zip-bounds`, `test-su3-bounds`, Java `Su3Exchange` (REG-0492/VALIDATION-4517) | Pending dynamic Java peer |
 | Tunnel build (short/variable) | `spec/tunnel-creation` | `router/.../tunnel/*.java`, build request records | `TunnelConfig.*`, `Tunnel.*` | Record layouts, reply mapping | Equivalent | None found | Compatible (static) | P1 | Existing tests limited | Needs live tunnels |
 | Garlic / tunnel messages | `spec/tunnel-message`, garlic | `router/.../router/...` message handling, garlic | `Garlic.cpp`, `TransitTunnel.cpp` | Layered messages, delivery instructions | Equivalent | None found | Compatible (static) | P1 | None | Needs live tunnel traffic |
 | ECIES-X25519-AEAD-Ratchet | `spec/ecies` | `router/.../crypto/ratchet/...` (Java 2.14.0 moved the package) | `ECIESX25519AEADRatchetSession.*` | IK/ratchet, tags, AEAD, nonces | Same external format; NS uses a deliberately stricter non-empty Garlic policy (Java accepts an empty clove set) and valid DateTime; NSR/ES payloads are pre-validated before side effects, NSR splits are promoted by the first inbound tag and tag exhaustion restarts the session | NSR/ES partial application and replay-cache lifetime fixed statically | Implemented (static); tests registered but not executed | P0 | `test-eciesx25519-ratchet-session`, `test-eciesx25519-ratchet-tagsets`; no Java vector | Needs CI/cross-vectors |
@@ -314,7 +391,7 @@ This table records the second static pass against the pinned Java 2.13.0 tree.
 | I2CP-101 | HostLookup options | `HostLookupMessage.java:189-207`; `I2PSessionImpl.java:232-257`; proposal 167 | `I2CP.cpp::HostLookupMessageHandler` | Types 2/3/4 request LeaseSet options and b33 lookup | Types 0-4 parsed; b33 asynchronous; standard LS2 options forwarded; mixed-case .B32.I2P recognized | Secret/TYPE_KEY association still incomplete | P1/P2 | Parse 2/3/4, resolve blinded addresses, emit LS2 options | Fixed (static); secret/TYPE_KEY and Java vector pending |
 | I2CP-102 | BlindingInfo | `I2PSessionImpl.java:2234-2242` | `I2CP.cpp` | Sends/uses type 42 | Type-42 parser, bounded cache, direct unblinded-key association and TYPE_DEST/TYPE_KEY merge | Secret-blinded b33 remains fail-closed; TYPE_KEY has no full auth path | P2 | Parse and bound BlindingInfo; do not claim full secret-blinded support | Fixed (static) for association/merge; Java client test pending |
 | NET-111 | MetaLS lookup | `MetaLeaseSet.java:24-25`; `DatabaseEntry.java:52` | `LeaseSet.cpp` type-7 parser | Java stores/serves MetaLS | Parses/validates/stores/serves type 7 | No current publication gap; dynamic Java vector pending | P1 | Meta LS2 parser and netDb path | Fixed (static); Java publication/lookup test pending |
-| NET-112 | DLM reply-key 0x12 | `DatabaseLookupMessage.java:390-424`; proposal 154 (KDF TBD) | `NetDb.cpp::ParseDatabaseLookupReplyKey` | 0x12 is a 32-byte ratchet public key with no tags; Java 2.14.0 still has no sender | Strict 0x02/0x10 parsing; 0x12 rejected fail-closed, never cleartext | No non-normative construction or cleartext fallback | P1 | Parse/validate reply-key block; reject derived-key mode | Fixed (static); store test covers parser |
+| NET-112 | DLM reply-key 0x12 | `DatabaseLookupMessage.java:390-424`; proposal 154 (KDF TBD) | `NetDb.cpp::ParseDatabaseLookupReplyKeyBlock`/`ParseDatabaseLookupReplyKey` | 0x12 is a 32-byte X25519 public key with no tags; Java 2.14.1 still has no sender/KDF | Structural parse accepts the 32-byte public-key form; encryptable parser/reply remains fail-closed, never cleartext | No non-normative construction or cleartext fallback | P1 | Parse/validate reply-key block; reject derived-key reply | Fixed (static); store test covers structural parse and fail-closed reply |
 | NET-113 | DSRM sender binding | `IterativeLookupJob.java:38-45`; `SearchMessageSelector.java:79-86` | `NetDbRequests.cpp` | Requires queried sender/from hash | Requires complete trailing from and queried-sender association | Truncated/fabricated replies rejected | P2 | Full from/count/queried-peer checks | Fixed (static); malformed DSRM test pending |
 | NET-114 | Tunnel build time | `BuildHandler.java:101-104, 776-812` | `TransitTunnel.cpp` | Enforces 8-minute ECIES age and 5-minute future; drops without reply; code 30 for unsupported short layer encryption | Now validates minute windows after decryption; ignores future-duration expiration as Java does | Stale/future requests dropped; zero-payload/flags/IDs guards added | P2 | Minute-window validation and hostile-record drops | Fixed (static); clock-skew and Bloom-filter replay tests pending |
 | NET-115 | Floodfill RI freshness | `HandleDatabaseLookupMessageJob.java:57, 130-140` | `NetDb.cpp::HandleDatabaseLookupMsg` | Serves only current RIs (1 h) | Applies one-hour plus two-minute tolerance to RouterInfo only; self always served | Stale RouterInfo suppressed | P2 | RouterInfo-only freshness check | Fixed (static); aged-RI test pending |
@@ -379,7 +456,7 @@ This table records the second static pass against the pinned Java 2.13.0 tree.
 | RI-014 | Cached RouterInfo file verification | `PersistentDataStore.read` | `RouterInfo.cpp::LoadFile/ReadFromFile` | Verify signature and size on load | Trusted local files; short read possible | Corrupt cache accepted | Medium | Signature verification, size/short-read checks | Fixed (static); update test |
 | RI-015 | RouterInfo reachability masks | `UDPAddress`/`UDPTransport` | `RouterInfo.cpp::ComputeAddressTransports` | Published/reachable require concrete endpoint/introducer | Phantom published/reachable states | Bad peer selection | Medium | Shared mask computation, per-family caps, endpoint checks | Fixed (static); parsing/netdb tests |
 | RI-016 | RouterInfo concurrency ownership | Immutable RI after read in Java | `RouterInfo.h/.cpp` | Immutable/atomic observable state | Racy scalars/profile/buffer mutation | Data race on live RI update | Medium | Atomic scalars, atomic profile `shared_ptr`, buffer mutex | Fixed (static); no deterministic concurrency test |
-| DB-104 | DatabaseLookup reply-key 0x12 | I2NP Reply Encryption table; proposal 154 (derived KDF TBD) | `NetDb.cpp::ParseDatabaseLookupReplyKey` | 0x12 is 32-byte ratchet key, no tags; Java 2.14.0 still has no sender | Earlier treated as ECIES New Session, a non-normative construction | Guessed reply format | P1 | Strict 0x02/0x10 parsing; 0x12 fails closed; never cleartext | Fixed (static); `test-netdb-store-lookup-hardening` passed |
+| DB-104 | DatabaseLookup reply-key 0x12 | I2NP Reply Encryption table; proposal 154 (derived KDF TBD) | `NetDb.cpp::ParseDatabaseLookupReplyKeyBlock`/`ParseDatabaseLookupReplyKey` | 0x12 is 32-byte X25519 public key, no tag byte; Java 2.14.1 has no sender/KDF | Earlier rejected at structural parse; dirty worktree parses structure but keeps encryptable parser fail-closed | Would otherwise guess reply format or answer cleartext | P1 | Structural 0x12 parse (32 bytes), encryptable reply remains fail-closed; never cleartext | Static; `test-netdb-store-lookup-hardening` covers parse-only vs fail-closed reply |
 | DB-105 | Direct exploratory lookup | I2NP flags 0x0C; `ExploreJob.java:103-108` | `NetDbRequests.cpp` direct request | Direct exploration still uses EXPL type | Hardcoded RI type | Wrong discovery response | P1 | Pass `m_IsExploratory` in direct path | Fixed (static); `test-netdb-dsrm-correlation` passed |
 | DB-106 | DatabaseSearchReply parser | I2NP DSRM; `DatabaseSearchReplyMessage.java:61-91` | `I2NPProtocol.cpp::ParseDatabaseSearchReply` | Key/num/peers/from with mandatory trailing from; 255 max | Ad hoc parsing duplicated bounds | Truncation ambiguity | P3 | Strict parser with exact count/from bounds | Fixed (static); `test-netdb-lookup-wire-bounds` passed |
 | DB-107 | DSRM sender binding/replay | I2NP “from is unauthenticated”; Java `SearchReplyJob` | `NetDbRequests.cpp` | Bind to queried peer; one reply per peer | Conditional binding; duplicate replies consumed retries | Lookup injection/retry starvation | P1 | Require requested peer and mark replied peers | Fixed (static); correlation test |
@@ -395,7 +472,7 @@ This table records the second static pass against the pinned Java 2.13.0 tree.
 | LS-108 | EC_P256 LS2 key length | `EncType.java:34`; `LeaseSet2.java:437-462` | `LeaseSet.cpp` | LS2 carries the 64-byte EC point | Used legacy 256-byte key-file size; valid sections discarded | P256 LS2/encryption key interop failure | P2 | LS2-specific 64-byte wire-length helper | Fixed (static); `test-leaseset-netdb-2.13-freshness` covers |
 | DB-101 | DatabaseStore type mask | `DatabaseStoreMessage.java:138` | `NetDb.cpp`, `I2NPProtocol.cpp/.h` | Ignores upper four type bits | Dispatched on raw byte; future bits broke stores/signature type | Forward-compatible stores rejected | P3 | Mask `0x0f` in dispatch, flood copy and `IsRouterInfoMsg` | Fixed (static); high-bit type test passed in local CTest |
 | DB-102 | DatabaseStore reply block | `DatabaseStoreMessage.java:251-266` | `I2NPProtocol.cpp::CreateDatabaseStoreMsg` | Non-zero token always carries 36-byte reply block; no tunnel means zero ID + writer hash | Token without reply block shifted LeaseSet bytes | Corrupt reply parsing | P2 | Always emit the 36-byte reply block | Fixed (static); reply-token fixture pending |
-| DB-103 | DatabaseLookup exclusion cap | `DatabaseLookupMessage.MAX_NUM_PEERS` | `I2NPProtocol.cpp`, `NetDb.cpp` | At most 512 excluded peers | Could serialize/size by message limit | Oversized/divergent lookup | P3 | Cap at 512 on encode and receive | Fixed (static); 512/513 test pending |
+| DB-103 | DatabaseLookup exclusion cap | `DatabaseLookupMessage.MAX_NUM_PEERS` | `I2NPProtocol.cpp`, `NetDb.cpp` | At most 512 excluded peers | Earlier encode reset >512 to zero; receive lacked shared structural bound | Oversized/divergent lookup | P3 | Encode returns nullptr >512; shared `ParseDatabaseLookupExcludedPeers` rejects >512/truncated without partial reset | Static; `test-netdb-lookup-wire-bounds` and `test-netdb-store-lookup-hardening` prepared |
 | TU-101 | Truncated tunnel inputs | I2NP tunnel-data/build-response layout | `Tunnel.cpp` | Rejects empty/short build responses and truncated tunnel/gateway headers | Dereferenced `msg[0]` or 4/6-byte headers without length checks | OOB read on hostile tunnel messages | P1 | Explicit length guards | Fixed (static); malformed tunnel corpus pending |
 | CRY-201 | GOST signature validation | RFC 7091 §6.2; proposal 134 | `Gost.cpp` | Reject `r/s` outside `[1,q-1]`, zero digest/inverse, infinity and off-curve points | All-zero signature could verify; invalid EC operations ignored | Forged GOST signature / invalid point | High | Check every EC operation, range, finite/on-curve point; retry degenerate nonce | Fixed (static); `test-crypto-wire-validation` covers; local CTest passed |
 | RT-201 | Ratchet NEXT_KEY reuse | `RatchetSKM.java:1113-1328`; `RatchetTagSet.java:327-338` | `ECIESX25519AEADRatchetSession.cpp`, `Garlic.cpp` | Same-ID reuse generates; new ID reuses pair; every reuse requests reverse key | Reused key without request was ignored; sender omitted request | DH ratchet stalled after second reuse | High | Track key presence/parity; request on reuse; check `Agree` | Fixed (static); repeated NEXT_KEY loopback pending |
@@ -424,7 +501,7 @@ This table records the second static pass against the pinned Java 2.13.0 tree.
 | ID | Workstream | Current status |
 |---|---|---|
 | I2P-001 | MetaLeaseSet type 7 | Implemented / static; Meta LS2 parser and netDb storage/serving; dynamic Java vectors pending. |
-| I2P-002 | DatabaseLookup reply-key 0x12 | Parsed strictly but rejected fail-closed; proposal 154 derived-key KDF is explicitly TBD and Java 2.14.0 still has no sender. |
+| I2P-002 | DatabaseLookup reply-key 0x12 | Structurally parsed as a 32-byte public key with no tags; encryptable reply remains fail-closed because proposal 154 derived-key KDF/sender is TBD and Java 2.14.1 still has no sender. |
 | I2P-003 | DatabaseSearchReply sender binding | Implemented / static; strict parser, mandatory trailing from, one accepted reply per queried peer, pending-request cap. |
 | I2P-004 | Tunnel-build time windows | Implemented / static; 8-minute age, 5-minute future, Java-style silent drop; code 30 for unsupported layer encryption. Duplicate-build Bloom filter and dynamic tests pending. |
 | I2P-005 | Floodfill RouterInfo freshness | Implemented / static; one-hour RouterInfo freshness plus two-minute tolerance, self hidden/exclusion rules and test coverage. |
@@ -453,7 +530,7 @@ row above is a claim of dynamic interoperability.
 | ID | Functionality | Specification | Java reference (file/function) | C++ reference | Difference found | Consequence | Priority | Correction applied | Static review | Tests prepared | Dynamic validation |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | I2P-001 | Meta LS2 type 7 | proposal 123 | `MetaLeaseSet.readBytes`, `MetaLease.writeBytes/readBytes` | `LeaseSet2::ReadMetaLS2TypeSpecificPart`, `NetDb::AddLeaseSet2` | Type 7 was rejected | Meta LS2 could not be stored/served by i2pd floodfills | P1 | Parser, 40-byte entries, 16-entry/earliest bounds, revocations, expiry/signature/netDb path | Reviewed; bounds/signature and local regression passed | `test-leaseset2-java213-regression` Meta cases | Pending Java-generated vector |
-| I2P-002 | DLM reply key 0x12 | proposal 154 (derived KDF TBD) | `DatabaseLookupMessage.readMessage/writeMessageBody` | `NetDb::ParseDatabaseLookupReplyKey`, `HandleDatabaseLookupMsg` | 0x12 is a 32-byte ratchet public key with no tag; Java 2.14.0 still has no sender and the KDF is TBD | A guessed or cleartext reply would be non-interoperable | P1 | Strict 0x02/0x10; 0x12 rejected fail-closed | Reviewed; Java 2.14.0 still has no caller for the public-key form | Store regression covers parser; dynamic 0x12 impossible against stock Java | No interoperability claim |
+| I2P-002 | DLM reply key 0x12 | proposal 154 (derived KDF TBD) | `DatabaseLookupMessage.readMessage/writeMessageBody` | `NetDb::ParseDatabaseLookupReplyKeyBlock`, `ParseDatabaseLookupReplyKey`, `HandleDatabaseLookupMsg` | 0x12 is a 32-byte X25519 public key with no tag; Java 2.14.1 has no sender/KDF | A guessed or cleartext reply would be non-interoperable | P1 | Structural 32-byte parse accepted; encryptable reply rejected fail-closed, never cleartext | Static; Java 2.14.1 still has no caller for the public-key form | `test-netdb-store-lookup-hardening` covers structural parse and fail-closed reply; no interoperability claim |
 | I2P-003 | DSRM sender binding | Kademlia lookup | `IterativeLookupJob.runJob`, `SearchMessageSelector.isMatch` | `NetDbRequests::HandleDatabaseSearchReplyMsg` | Truncated/unqueried replies accepted | Lookup injection/stale termination | P2 | Strict trailing-from parser, count bounds, queried-peer binding, duplicate suppression, pending cap | Reviewed; local correlation/wire tests passed | `test-netdb-lookup-wire-bounds`, `test-netdb-dsrm-correlation` | Pending live lookup test |
 | I2P-004 | Tunnel build time | tunnel-creation | `BuildHandler.handleReq` | `TransitTunnel.cpp` time helper | No request age/future/replay window | Stale/future builds accepted | P1 | 8-minute ECIES age, 5-minute future, drop semantics; OBGW zero receive ID allowed; flag/short guards | Reviewed | Boundary cases listed in template | Pending clock-skew/live test |
 | I2P-005 | Floodfill RI freshness | netDb | `HandleDatabaseLookupMessageJob` `EXPIRE_DELAY` | `NetDb::HandleDatabaseLookupMsg` | Stale RIs served | Dead router data returned | P2 | One-hour + 2-minute tolerance, self/hidden exclusion and persistence future bound | Reviewed; local store test passed | `test-netdb-store-lookup-hardening` | Pending aged-RI/live Java lookup |
@@ -907,7 +984,8 @@ compiler, CTest, sanitizer, fuzzer or live tunnel ran.
 | CONC-006 | Custom selector lifetime | `MatchedTunnelDestination` registered a raw pointer and never unregistered. | Owner `weak_ptr`, unregister on Stop/destructor, activity re-check. |
 | CONC-007 | Peer config race | Explicit/trusted peer vectors were swapped while the tunnel worker read them. | Copy under `m_PeersConfigMutex` before selection. |
 
-Reply-key `0x12` remains fail-closed (Java 2.14.0 has no sender/KDF). Tunnel
+Reply-key `0x12` is structurally parseable but encrypted reply remains
+fail-closed (Java 2.14.1 has no sender/KDF). Tunnel
 keys, build records and hop Noise state remain core-only; no storage worker or
 IPC snapshot receives them. Residual: adaptive build shaping/backoff,
 RouterInfo copy-on-write, RouterProfile synchronization and live
@@ -1088,7 +1166,7 @@ only; no compiler, CTest, sanitizer, fuzzer, Java peer or live floodfill ran.
 | DB-127 | Replacement generation | `AddRouterInfo` mutated the stored RouterInfo in place under the map lock, re-verifying the signature there. | The already-validated candidate replaces the map entry; readers hold one generation. |
 | I2P-001 | MetaLeaseSet | Java re-serialises a MetaLS2 with `_expires` = latest entry and revocation count 0, so a non-canonical header or any revocation fails Java signature validation. Local accepted both and could flood/serve unverifiable entries. | A MetaLS2 whose header `expires` differs from the latest entry, or that carries revocations, is rejected. The test fixture is rebuilt Java-canonically with negative vectors. |
 | LS-127 | Encrypted LS client replay | A type-5 reply was installed without comparing its signed outer published time with the cached entry. | Strictly-newer replacement; an equal/older authentic reply keeps the cached snapshot. |
-| I2P-002 | Reply key 0x12 | Java 2.14.0 parses 0x12 into an unused key and answers cleartext (reply wrapping only supports 0x02/0x10); the derived KDF is TBD. | Local remains fail-closed: 0x12 is parsed and rejected with no cleartext reply. No non-normative KDF is invented. Test matrix added. |
+| I2P-002 | Reply key 0x12 | Java 2.14.1 parses 0x12 into an unused key and answers cleartext (reply wrapping only supports 0x02/0x10); the derived KDF is TBD. | Local structurally parses the 32-byte key but keeps the encryptable reply fail-closed with no cleartext reply. No non-normative KDF is invented. Test matrix added. |
 | NET-176 | RouterInfo freshness | Only the zero-address 54-minute rule, 2-minute future and 27-hour age were enforced. | Adds the 54-minute `U`-cap and SSU-introducer predicates and the 75-minute SSU-only/no-NTCP rule, gated on one hour of uptime. |
 
 Previously recorded corrections re-checked: DLM/DSRM byte bounds, DSRM
@@ -1127,7 +1205,7 @@ fuzzer, Java peer, live tunnel or workflow ran.
 | TU-112 | Selector lifetime/masks | The raw `ITunnelPeerSelector*` was used after the owner could be released (use-after-free), the three fallback builders passed `false` as a `CompatibleTransports` mask (zero), the inbound queue was unbounded, fragment reassembly used the 8 s I2NP lifetime and stored duplicate old fragments, and `GetLowestLatency*Tunnel(exclude)` could return the excluded tunnel. | `TunnelPeerSelectorHandle` pins a weak owner for the whole call outside the pool mutex; real per-direction masks; `PutIfBelow` queue (8192) with a drop counter; exact 1028-byte tunnel data; 45 s reassembly window; stale fragments dropped; exclusion and first-hop fallback fixed. |
 | I2NP-011 | Dispatch window | `HandleI2NPMessage()` never checked expiration, so a replay of an old netDb/garlic/status message reached its handler; there was no router-wide duplicate suppression (Java `MessageValidator` + `DecayingHashSet`). | 90 s past / 240 s future window applied before the type switch (TunnelData keeps its endpoint/IV policy) plus a bounded two-generation filter keyed by msgID, expiration second and a router salt; cloves use the destination filter; throttled drop counters. |
 | I2NP-012 | Exact lengths | `CreateI2NPMessage()` returned an uninitialised/truncated message on overflow; DeliveryStatus and DataMessage accepted trailing bytes. | Null on overflow with every network caller checking it; DeliveryStatus exactly 12 bytes; DataMessage declared length must cover the whole payload; throttled parse diagnostics. |
-| GAR-005 | Clove grammar/session state | Garlic session state (tagsets, ACK list, paths, lease-set status) had no serialization; the provider HKDF context was shared across threads; the destination garlic queue was unbounded; zero/>32-clove payloads, a `fromTunnel`-only allowlist applied to direct garlic, a destination-hash check that ignored the clove type, and a tag-budget full path that discarded the payload. | Per-session recursive `m_StateMutex` plus a per-thread `HKDFContext`; `CleanUp()` swaps maps and destroys outside locks; 256-entry bounded clove queue; 1..32 cloves; stale/foreign cloves skipped and the walk continues; per-destination clove replay filter; origin-aware allowlist; budget-full still decrypts; `DESTINATION` hash check; ROUTER-mode ratchet cloves rejected explicitly. |
+| GAR-005 | Clove grammar/session state | Garlic session state (tagsets, ACK list, paths, lease-set status) had no serialization; the provider HKDF context was shared across threads; the destination garlic queue was unbounded; zero/>32-clove payloads, a `fromTunnel`-only allowlist applied to direct garlic, a destination-hash check that ignored the clove type, and a tag-budget full path that discarded the payload. | Per-session recursive `m_StateMutex` plus a per-thread `HKDFContext`; `CleanUp()` swaps maps and destroys outside locks; 256-entry bounded clove queue; 1..32 cloves; stale/foreign cloves skipped and the walk continues; per-destination clove replay filter; origin-aware allowlist; budget-full still decrypts; `DESTINATION` hash check; dirty worktree now handles destination ECIES/ElGamal clove expiration/origin, local ROUTER delivery, direct/tunnel forwarding, Java targeted-clove allow-list, 20 s minimum forward lifetime and compact-date rounding (nested garlic remains rejected). |
 | CONC-014 | Lock inversion | With the new session lock, `CleanupExpiredTags()`/`SetLeaseSetUpdated()` held `m_SessionsMutex` while calling session methods that take the state lock, while a self-registering session takes the state lock first — an ABBA deadlock. | Both loops snapshot the map, call the sessions outside the map lock and re-check identity before erasing/terminating; `IsTerminated()`/`IsExhausted()` remain atomic so the tag-budget path stays lock-free. |
 
 Preserved deliberately: existing short/variable record byte layout, HKDF
@@ -1202,6 +1280,7 @@ or workflow ran.
 | ID | Area | Finding | Correction |
 |---|---|---|---|
 | PARITY-019 | HTTP proxy content | Generated error/helper pages interpolated the client `Host` unescaped (reflected HTML/JS), and the 502 page echoed the configured outproxy URL (including `user:pass@`). | Every page value goes through a checked `EscapeHTML`; only a fixed non-secret reason is emitted, and the configured URL/credentials never reach a page or log. |
+| PARITY-019 | HTTP proxy local/status/supercookie (dirty front) | `proxy.i2p` was unresolved/residual, all lookup failures returned 502, single-label clearnet names reached resolver, outproxy failures used 502 and I2P public-suffix cookies passed through; outproxy credentials remained in memory after use. | Fixed local non-mutating `/`, `/add`, `/b32` replies before lookup; b32 failures map 502/504/400; single-label clearnet fails before resolver; missing outproxy returns 503 with correct reason; `i2p`/`b32.i2p`/`i2p.alt`/`b32.i2p.alt` `Set-Cookie` supercookies stripped; outproxy `user`/`pass` cleansed (SEC-4508/REG-0499). |
 | PARITY-019 | HTTP proxy protocol | Non-http(s) schemes (`ftp:`, `mailto:`) were rewritten into a plaintext HTTP GET; proxied responses passed hop-by-hop and proxy-only headers through; relative-form requests lost the port default. | `http`/CONNECT-`https` only (403 otherwise, before resolution); a new client-response mode strips `Proxy-*`, `Connection`, `Keep-Alive`, `TE`, `Trailer` and disclosure headers; relative-form defaults to 80/443; CONNECT IPv6 literals parse. |
 | PARITY-019 | Proxy auth/limits | Basic only, no failure delay, no upstream resolve/connect/response deadlines. | Opt-in RFC 7616 Digest (MD5/SHA-256, bounded nonce cache, `nc` replay, stale) with constant-time compare and a configurable failure delay; cancellable resolve/connect/response-header deadlines (504 on expiry); Basic remains the default. |
 | DG-114 | SOCKS | RESOLVE used an unbounded, unguarded cache with unused timestamps and `std::hash` fake addresses; UDP ASSOCIATE replied with a wildcard and CONNECT with an own-b32/truncated-id trick. | Bounded (256) 10-minute cache under a mutex, keyed SipHash into 255/8; replies are the Java loopback/`127.0.0.1:1` forms. RESOLVE uses fixed `BND.PORT=1` (`SOCKS5_RESOLVE_REPLY_PORT`) rather than echoing the requested port (`PROP-2048`). |
@@ -1210,7 +1289,7 @@ or workflow ran.
 | PARITY-019 | Server-tunnel options | No `targetForPort.<port>` (HTTPS on 443 was forwarded as plaintext HTTP), `spoofedHost`, `rejectInproxy`/`rejectReferer`/`rejectUserAgents`, POST throttling, `enable`/`startOnLoad` or per-tunnel control. | All are parsed and enforced (443/22 reset without a mapping, 403/429 bodies, bounded POST window); stable names plus `GetTunnelServices`/`StartTunnel`/`StopTunnel`, and only port 0 may own the default acceptor. Follow-up aligns Java's boolean `rejectUserAgents` plus `userAgentRejectList` (legacy list accepted, `none` rejects missing UA) and disabled-by-default POST quotas with 300/1200/600 s defaults (`PROP-2049`); keep-alive and pipelined second-request policy are implemented statically in `I2PHTTPServerSession` (`PROP-2061`). |
 | RS-107 | Reseed lifecycle | A stale-but-signature-valid bundle could call `ResetRemoteRouterInfos()` and erase every cached peer; the synchronous reseed blocked the admin thread/Android worker for minutes and TLS read/write had no deadline; proxy credentials were logged. | The reset path is gone (stale entries are skipped and counted); reseed is an owned, stop-token-cancellable job with per-phase/per-host deadlines, `RequestReseed()`/`ReseedState`, `reseed.disable`/`i2p.noReseed`, redacted proxy logs and strict `netid` query handling. |
 | AB-106 | Address book | Index/identity/etag/`deleted.txt` writes were non-atomic and could follow a symlink; add always replaced; feed `#!action=delete` was ignored; destination/host bounds were looser than Java; 304 escalated retries; every miss re-looked-up. | All artifacts use the atomic no-follow writer; `AddAddressChecked` distinguishes `Exists`; feed deletion is restricted to the recorded source origin via a bounded sidecar; Java-compatible length/label rules; 304 keeps the ETag/cadence; bounded negative cache. This does not authenticate feed commands. |
-| AB-107 | Address-book feed signatures | Proposal 112 and Java 2.14 require canonical `sig` verification for signed actions and `oldsig` where an existing destination authorizes a change. Native parsing now verifies trimmed/lower-case `name=dest` canonical preimages with sorted properties and `sig`/`oldsig`, and stages actions in the explicit local review queue instead of auto-applying them. | Implemented / static; Pending CI compilation; Pending CI tests. Preserve the feed-origin restriction and review gate; add signed Proposal 112/Java corpus vectors. Do not describe source ownership as authenticity. |
+| AB-107 | Address-book feed signatures | Proposal 112 and Java 2.14 require canonical `sig` verification for signed actions and `oldsig` where an existing destination authorizes a change. Native parsing verifies trimmed/lower-case `name=dest` canonical preimages with Java UTF-16-sorted properties and `sig`/`oldsig`, stages actions in the explicit local review queue instead of auto-applying them, and in the dirty worktree verifies ordinary property-bearing entries (including date/expires metadata), keeps verified properties passive (bounded Blockfile per-key/per-value limits) and persists them in `#prop` comment rows with load pruning (STORE-4502/REG-0496). | Implemented / static; Pending CI compilation; Pending CI tests. Preserve the feed-origin restriction and review gate; add signed Proposal 112/Java corpus vectors. Do not describe source ownership as authenticity. |
 | SEC-029 | Auxiliary services | BOB returned private keys to any loopback client, had no session/line cap and threw on bad ports; the I2PControl AF_UNIX path was unlinked blindly, mode depended on umask and had no peer check; JSON ids/strings could inject or break the reply; bandwidth accepted negatives; NTP trusted any source and a single packet; UPnP used permanent mappings. | BOB is loopback/same-UID only, capped (16 sessions, 4 KiB line), `from_chars` ports and `getkeys` behind `bob.allowgetkeys`; I2PControl validates the stale socket, `chmod 0600`, removes only its own socket, requires a same-UID peer, escapes ids/strings, validates `API` and returns Java error objects; NTP validates every field and needs three agreeing servers for a large jump; UPnP uses a 3 h renewable lease, replaces mappings and refuses a same-host IGD. |
 | PARITY-021 | Administration | TUI/Android could only read tunnel counters and request a blocking reseed; address add always replaced; Android lacked subscription and ban bridges. | Typed verbs `ADMIN TUNNEL-START/TUNNEL-STOP`, `ADMIN ADDRESS-REPLACE` (plain add answers `exists`), non-blocking `ADMIN RESEED` with `netdb.reseed.*`, `tunnel.service` rows, TUI screens/actions and Android JNI/screens for tunnels, reseed, add-vs-replace, subscriptions and bans. No config writer and no web console. |
 
@@ -1944,9 +2023,10 @@ unchanged from `b41a608d2`.
 ## December 25 static contracts (PROP-2018, 2025, 2034, 2040, 2058..2068, CRY-237)
 
 Status: Implemented / static; Pending CI compilation; Pending CI tests.
-This section records source-level contracts for the current uncommitted
-worktree and supersedes stale open-item wording in earlier static
-sections. It does not validate the historical 4.1.0 release or the
+This section records source-level contracts for the historical December 25
+worktree (now committed through `ccf8b97d2`, with the current dirty
+descendant disclaimed above) and supersedes stale open-item wording in
+earlier static sections. It does not validate the historical 4.1.0 release or the
 earlier `79cf34a95`/`b41a608d2`/`129e44979` runs; those remain
 historical evidence on their exact revisions. No compiler, CTest,
 sanitizer, fuzzer, Gradle/device, Java peer, mixed-router, package,
@@ -2171,6 +2251,14 @@ service or workflow run exists for this worktree.
   replacement) uses private-input class 21 and synthesizes `I2P0` only
   for ENOENT at the exact leaf; a stored marker is rejected. Never log
   passwords, derived keys, salt operands or artifact contents.
+- I2PControl TLS credential leaves (SEC-4503, commit `6de706c2a` plus dirty
+  test fix): provisioned certificate/key PEM leaves are validated before
+  use and never replaced; only both-absent direct storage may create via
+  create-only private publication; partial/foreign/linked/malformed/
+  mismatched input fails closed; delegated storage stays read-only and
+  OpenBSD unveil uses read for existing leaves; the in-memory pair is
+  installed into `SSL_CTX` without reopening paths and diagnostics never
+  contain paths or secret material (REG-0491/VALIDATION-4516).
 - Typed live config (`PROP-2025`) is local TUI IPC, not an I2P wire
   change: closed option allowlist with `live`/`restart-required`
   actions, 30 s single-use CSPRNG ticket (max 32) bound to queue
@@ -2445,6 +2533,11 @@ pinned external checkout and no public network was contacted.
   helper leaves `persistentClientKey` unset and the Java HTTP proxy remains
   transient. Remaining gaps: Java `i2ptunnel.config` import/export,
   full per-tunnel auth/outproxy/hash realm parity, `proxy.i2p` `/add`/`/b32`/
-  theme pages, SOCKS per-port outproxies, IRC DCC opt-in, `delayOpen`, and
-  live manual-CI/Java-peer validation. Historical 4.1.0/earlier evidence does
-  not validate this worktree.
+  theme pages and state-changing actions, SOCKS per-port outproxies, IRC DCC
+  opt-in, `delayOpen`, and live manual-CI/Java-peer validation. The dirty
+  front now serves fixed non-mutating local `proxy.i2p` `/`, `/add`, `/b32`
+  replies, Java b32 502/504/400 mapping, single-label clearnet refusal,
+  503 no-outproxy response, supercookie stripping and credential cleansing
+  (SEC-4508/REG-0499); `/add` and `/b32` remain intentionally non-mutating
+  and theme pages are not implemented. Historical 4.1.0/earlier evidence
+  does not validate this worktree.

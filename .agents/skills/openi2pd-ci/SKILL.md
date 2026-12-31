@@ -145,10 +145,11 @@ workflow, build or test.
   successful sibling jobs. Record exact SHA/run/job IDs and outcomes; never
   treat a cancelled run as validation or claim no workflow was dispatched
   without checking history. Before any authorized push, check
-  `gh api repos/<owner>/<repo>/code-scanning/default-setup` read-only; if
-  CodeQL default setup remains configured and automatic verification is
-  outside the authorized scope, leave commits local and document the pending
-  push.
+  `gh api repos/<owner>/<repo>/code-scanning/default-setup` read-only.
+  GitHub-managed CodeQL default setup was disabled on 2026-12-31
+  (`state=not-configured`) with explicit user authorization; if it becomes
+  configured again and automatic verification is outside the authorized
+  scope, leave commits local and document the pending push.
 - If a run-level log download is empty, query job IDs and retrieve each
   `gh run view RUN_ID --job JOB_ID --log` before declaring a retention gap.
   Keep partial artifacts and full logs distinct; large debug archives can
@@ -984,10 +985,13 @@ and termination stack still do not identify the failing initializer.
   (`netDb/...`), not an unowned root-level file that dpkg may prune with an
   empty package-owned directory.
 
-- GitHub security integration decisions (2026-12-19, static): CodeQL default
-  setup is active remotely with `actions`, `c-cpp`, `go` and `java-kotlin`,
-  default suite and weekly schedule, and is incompatible with an advanced
-  workflow; it was retained and no CodeQL workflow or SARIF upload was added.
+- GitHub security integration decisions (2026-12-19, static; CodeQL state
+  superseded 2026-12-31): CodeQL default setup was then active remotely with
+  `actions`, `c-cpp`, `go` and `java-kotlin`, default suite and weekly
+  schedule, and was incompatible with an advanced workflow; no CodeQL workflow
+  or SARIF upload was added then. Default setup was disabled on 2026-12-31
+  (`state=not-configured`) with explicit user authorization; treat the old
+  configured state and language list as historical.
   Dependency review is exposed only through manual `security.yml` because
   automatic pull-request triggers violate the repository policy. That workflow
   also exports a manual SPDX SBOM through the asynchronous generate/fetch
@@ -1039,8 +1043,9 @@ and termination stack still do not identify the failing initializer.
 - 2026-12-24 audit records: successful logs can still contain first-party
   warnings and capability skips; scan full successful job logs and report
   Fedora `%check` as 211 selected = 203 passed + 8 capability skips (no
-  clean-group rerun), never 211/211. CodeQL default setup now has five
-  languages including `ruby`; `51494472215` was a remote JS/TS configuration
+  clean-group rerun), never 211/211. At that historical point CodeQL default
+  setup had five languages including `ruby` (later disabled 2026-12-31,
+  `state=not-configured`); `51494472215` was a remote JS/TS configuration
   anomaly, not a code failure. The dependency-review failure used a malformed
   39-character SHA, not full-SHA incompatibility; `security.yml` resolves
   existing refs (including all-hex names) before SHA classification and passes
@@ -1111,9 +1116,10 @@ and termination stack still do not identify the failing initializer.
   separate from current worktree state.
   Manual-only repository workflows do not prove a push is quiet: verify
   read-only `gh api repos/<owner>/<repo>/code-scanning/default-setup`
-  before publishing. While GitHub-managed CodeQL default setup remains
-  configured, a push can start an automatic scan outside repository
-  scope; leave commits local and record the pending push instead of
+  before publishing. CodeQL default setup was disabled on 2026-12-31
+  (`state=not-configured`) with explicit user authorization; if it is
+  configured again, a push can start an automatic scan outside repository
+  scope, so leave commits local and record the pending push instead of
   disabling or reconfiguring remote security without authorization.
 
 ## Do not
@@ -1422,6 +1428,14 @@ verdict inventories.
   semicolons in scenario rows before line splitting (TEST-4725 contains
   them), and check the real `-P "${CMAKE_CURRENT_SOURCE_DIR}/..."` inventory
   spelling. Keep `TEST-4801` for the SAM stream report, not TEST-0439.
+  The static checker's helper functions dereference named CMake variables,
+  pins private-directory/no-follow uid+mode checks, Perl control-socket
+  pid/uid/gid equality, the creator-recorded M piece sizes (128 KiB Java
+  `bundle` and 256 KiB native `bundle`/M metadata fixture) and forbids
+  PASS/FAIL scenario verdicts. Checking those strings is not a Snark exchange
+  result; the latest historical Linux run `52772305414` failed five I2PSnark
+  jobs and does not validate the current tree. Keep fresh exact-revision
+  manual evidence separate.
 - Historical 4.2.0 proxy evidence emitted `PROXY_PROBE_OK socks-negative
   reply=2`; the tightened probe requires Java `reply=2,4` plus exact EOF and
   has no current-source run. Parser fixtures remain historical 2.13.0

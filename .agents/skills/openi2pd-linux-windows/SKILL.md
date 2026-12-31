@@ -19,7 +19,13 @@ daemon lifecycle and the final persistence result. Keep the instance
 alive through callbacks. Never block the dispatcher on a join or send
 two `SERVICE_STOPPED` reports. In desktop mode check the daemon flag
 with and without queued messages. Restore the original transit preference
-only on a canceled graceful countdown. Review `test-win32-shutdown-deadline`,
+only on a canceled graceful countdown. The desktop window procedure allows
+`WM_QUERYENDSESSION` (`TRUE`) and on a committed `WM_ENDSESSION` requests one
+immediate shutdown (`Daemon.RequestImmediateShutdown()`), closes the owner
+window and lets `RunWin32App()` return to the single ordered `Daemon.stop()`
+in the entry point; canceled queries and duplicate notifications do not close.
+`DesktopSessionEnd` covers the pure state contract in
+`test-win32-shutdown-deadline`. Review `test-win32-shutdown-deadline`,
 `test-win32-com-contracts` and the static GUI and service guards together.
 
 ## Activate when
@@ -450,8 +456,21 @@ worker exit; retain both without removing containment to change results.
   without granting it; `Storage` restricts reads to the delegated root. The
   socket/capability lockdown is installed before the configure frame.
 - The network namespace is best-effort pre-exec (`CAP_SYS_ADMIN`) and seccomp is
-  the mandatory boundary. cgroup-v2 limits and a global admission cap are not
-  wired; do not claim them.
+  the mandatory boundary; the pre-exec role table includes Supervisor, while
+  `ApplyLinuxSupervisorSandbox` requests the namespace mainly as a best-effort
+  post-exec retry. Optional cgroup-v2 wiring reads
+  `OPENI2PD_PRIVSEP_CGROUP`, `_MEMORY_MAX` and `_PIDS_MAX`: all three
+  completely unset disables it, while any present variable (including empty)
+  must form a complete valid absolute non-root delegated cgroup2 path with
+  positive decimal limits and fails closed otherwise; diagnostics never echo
+  configured values. Worker profiles apply cgroup limits after capability drop
+  and before Landlock/seccomp. The supervisor bootstrap applies namespace,
+  capability drop, cgroup limits and its AF_UNIX socket filter before launching
+  children and makes no Landlock/read-confinement claim (each exec'ed child
+  opens its sink then installs its own role domain). Cgroup writes are
+  non-transactional: a later Landlock/seccomp/socket-filter failure leaves
+  limits and membership applied, so terminate the worker and retry only with a
+  fresh delegated cgroup. A global admission cap remains open.
 
 - Windows transport is a message-mode Named Pipe with a protected DACL, a
   per-spawn random name and `FILE_FLAG_FIRST_PIPE_INSTANCE`. `ncalrpc`/MIDL and
@@ -499,6 +518,14 @@ worker exit; retain both without removing containment to change results.
   logoff and shutdown; it only sets the TUI stop flag and the normal shutdown
   restores console modes. The daemon itself must remain independent of any
   terminal; no console allocation or input read belongs in the router process.
+- Desktop router Windows session end is a separate router lifecycle path:
+  `Win32/Win32App.*` returns `TRUE` for `WM_QUERYENDSESSION` without tearing
+  down, and only committed `WM_ENDSESSION` (`wParam != 0`) requests one
+  `Daemon.RequestImmediateShutdown()` plus window close so `RunWin32App()`
+  returns to the entry point's single ordered `Daemon.stop()`. Canceled
+  session end and duplicate committed messages are no-ops; `DesktopSessionEnd`
+  is covered by `test-win32-shutdown-deadline`. Keep runtime logoff/shutdown
+  validation pending manual Windows CI.
 
 
 - The Windows worker handshake nonce is transported as `std::wstring` hex
@@ -596,10 +623,11 @@ worker exit; retain both without removing containment to change results.
   `test-privsep-log`, with `ipc;security;platform` labels; ASan/UBSan and TSan
   where relevant.
 - Windows: `test-privsep-windows-ipc`, `test-tui-win32-pipe`,
-  `test-tui-terminal`, `test-application-platform` and the optional-client
-  fixtures `test-mail`, `test-mail-imap`, `test-mail-pgp-mime`,
-  `test-irc-protocol`, `test-irc-session`, `test-irc-workspace`,
-  `test-irc-tunnel`; build both MSYS2/Clang64 and MSVC jobs as applicable.
+  `test-tui-terminal`, `test-win32-shutdown-deadline`, `test-win32-com-contracts`,
+  `test-application-platform` and the optional-client fixtures `test-mail`,
+  `test-mail-imap`, `test-mail-pgp-mime`, `test-irc-protocol`,
+  `test-irc-session`, `test-irc-workspace`, `test-irc-tunnel`; build both
+  MSYS2/Clang64 and MSVC jobs as applicable.
 - Keep platform-only tests registered only on their host.
 - Prepare explicit denial cases: wrong SID/session, bad DACL, inherited handle,
   unavailable namespace, seccomp denial and AppContainer failure.

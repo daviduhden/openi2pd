@@ -37,6 +37,82 @@ preview or reload the configuration from the panel or service manager, and
 check that the intended service is running. A reload replaces changed
 listeners and closes their live connections.
 
+Java 2.14.1 configuration import
+--------------------------------
+
+The tunnel parser accepts Java `TunnelController`/`TunnelConfig` field names
+and `option.*` spellings in `tunnels.conf` sections and normalizes them to
+native keys before validation. This is static configuration-import support
+only: it does not convert private key files or other Java configuration and
+has no recorded mixed native/Java runtime validation on this revision.
+
+The normalized aliases are:
+
+- `interface` becomes `address` for client listener types; `listenPort`
+  becomes `port` for client listener types and `streamrclient`, or `proxyport`
+  for `httpbidirserver`; `targetHost` becomes `host` for server backends or
+  `address` for `streamrclient`; `targetPort` becomes `port` for server
+  backends; `targetDestination` becomes `destination` for client destination
+  types; `spoofedHost` becomes `hostoverride` for HTTP server types.
+- `privKeyFile` becomes `keys` for server and non-Java client types, and on a
+  Java client only when `persistentClientKey=true`. Otherwise a Java client
+  keeps its native transient default and drops the field; `streamrclient`
+  drops it. `sharedClient=true` becomes `keys=shareddest` on a Java client
+  only when no mapped key file is present. `proxyList` becomes `outproxy` for
+  `httpproxy`/`httpclient` and `connectclient`; SOCKS leaves its Java list
+  unmapped rather than guessing an upstream port.
+- Proxy authentication maps `proxyAuth`/`option.proxyAuth`,
+  `proxyUsername`/`option.proxyUsername` and
+  `proxyPassword`/`option.proxyPassword` to native `auth.*` keys for HTTP
+  proxy, connect and SOCKS proxies. For HTTP proxy and connect, `true`/`basic`
+  selects Basic and `digest` selects Digest with the fixed `I2P HTTP Proxy`
+  or `I2P SSL Proxy` realm; SOCKS maps only the enabled flag and credentials.
+  Disabling proxy authentication drops stale credentials. A hash-only Digest
+  configuration stays enabled without plaintext credentials, so the native
+  proxy rejects requests rather than falling back to an open listener. SOCKS
+  `outproxyType` maps `connect` and `socks`/`socks5`/`auto` to native
+  `connect` and `socks5`.
+- `option.i2cp.destination.sigType` maps symbolic Java names or decimal codes
+  0–11 to `signaturetype`. The generic Java options `i2cp.*`, `i2p.*`,
+  `inbound.*`, `outbound.*`, `crypto.*` and `latency.*` lose the `option.`
+  prefix, including `leaseSetOption.*`, `leaseSetClient.*` and other lease
+  and streaming settings. The exact Java options `explicitPeers`,
+  `trustedRouters`, `maxPosts`, `maxTotalPosts`, `postCheckTime`,
+  `postBanTime`, `postTotalBanTime`, `rejectInproxy`, `rejectReferer`,
+  `rejectUserAgents`, `userAgentRejectList`, `keepalive.i2p`, `i2pheaders`
+  and `shouldBundleReplyInfo` are also normalized. `option.targetForPort.*`
+  becomes `targetForPort.*`; per-port `option.spoofedHost.*` maps only for
+  HTTP server types and `option.ipmapping.*` only for SOCKS.
+- `option.useSSL`/`useSSL` accepts the usual boolean spellings. It maps to
+  `ssl` for server backends and to `listentls` for `client`/`ircclient`.
+  Enabling it for proxies, UDP, Streamr or other types without listener TLS
+  fails closed; `false` is ignored for those unsupported types. DCC opt-in
+  `option.i2ptunnel.ircclient.enableDCC` is consumed and ignored because the
+  native IRC filters always refuse DCC/XDCC and never forward direct
+  addresses or ports. Modifier options map by type: `enableUniqueLocal` to
+  `enableuniquelocal` for server backends, `i2ptunnel.gzip` to `httpgzip`
+  for HTTP server/proxy/connect, and
+  `i2ptunnel.httpclient.sendUserAgent`/`disableAddressHelper` for HTTP
+  proxy/connect; unsupported modifiers are consumed or left inert.
+- `option.i2cp.delayOpen` and direct `i2cp.delayOpen` (case-insensitive key)
+  normalize to `i2cp.delayOpen` and accept trimmed
+  `true`/`false`/`yes`/`no`/`1`/`0`. `delayOpen=true` is supported only for
+  TCP `client` and `ircclient` destinations; proxy, UDP client, Streamr and
+  other tunnel types reject it fail-closed. For an exclusive private client
+  destination, the listener binds immediately while tunnel-pool demand is
+  suspended and keepalive/idle timers wait until the first local connection
+  activates the tunnel. Shared or public destinations stay active with a
+  warning, a bind failure rolls the suspension back, and stopping restores
+  demand. A persistent-identity reload keeps the deferred state on the
+  replacement listener; changing `delayOpen` while a listener is running is
+  refused.
+
+Equal aliases collapse to one value. Conflicting aliases or direct duplicates,
+malformed mapped booleans or signature types, unsupported `delayOpen=true`
+types and unsupported `useSSL=true` types reject the parse or reload without
+echoing values. Unknown and residual unmapped options stay inert as native
+keys and never create a direct IRC/DCC path.
+
 Managed services
 ----------------
 
@@ -385,6 +461,7 @@ signaturetype       | Signature type for new keys. RSA signatures (4,5,6) are no
 cryptotype          | Crypto type for new keys. Experimental. Should be always 0
 destinationport     | Connect to particular port at destination. 0 by default (targeting first tunnel on server side for destination)
 keepaliveinterval   | Send ping to the destination after this interval in seconds. (default: 0 - no pings)
+i2cp.delayOpen      | Java `option.i2cp.delayOpen` alias (default: false). For `client`/`ircclient` only, bind the local listener immediately but keep an exclusive private destination's tunnel pool suspended and defer keepalive/idle timers until the first local connection. Shared or public destinations stay active. `delayOpen=true` is rejected for proxies, UDP, Streamr and other types.
 keys                | Keys for destination. When same for several tunnels, will be using same destination for every tunnel.
 name                | Stable tunnel name used by the TUI/Android start/stop verbs. Defaults to the INI section name; duplicates are rejected at load.
 enable              | Permit startup when `startOnLoad` also allows it. Defaults to `true`.
@@ -870,6 +947,25 @@ auth.username       | Accepted username, 1..255 bytes; empty fails closed
 auth.password       | Accepted password, 1..255 bytes; never logged or forwarded
 addresshelper       | Enable address helper (default: true)
 
+The reserved local host `proxy.i2p` is answered before any address-book,
+resolver or outproxy lookup. `/` returns 200 `I2P HTTP proxy OK` with a
+one-day cache lifetime and ignores query strings; `/add` returns 409; `/b32`
+without a query returns 409 and with a query returns 400; other paths return
+404. These fixed replies never add address-book entries or update b32 or
+blinding state. CONNECT requests for `proxy.i2p` are refused with 403. Missing
+outproxy configuration answers 503 Service Unavailable.
+
+Clearnet requests require a dotted name or IPv6 literal after removing all
+trailing dots; single-label names such as `intranet` or `intranet.` are
+refused before any resolver. A failed I2P address-book lookup answers 502 for
+ordinary names and short b32 hosts, 504 for a 52-character b32 label at the
+lookup threshold (including an invalid Base32 alphabet), and 400 for
+malformed 61–63-character `.b32.i2p` labels or other wrong-length b32 labels.
+Response filtering for the proxy and HTTP tunnels removes `Set-Cookie`
+headers whose `Domain` is exactly `i2p`, `b32.i2p`, `i2p.alt` or
+`b32.i2p.alt` (optionally dotted, quoted or case-varied), while normal cookies
+such as `Domain=example.i2p` are preserved.
+
 Socks proxy
 -----------
 
@@ -987,7 +1083,7 @@ crypto.tagsToSend             | Number of ElGamal/AES tags to send. 40 by defaul
 crypto.ratchet.inboundTags    | Inbound ratchet tag window. Zero or an omitted value uses 320. The maximum is 320. Opening a datagram listener leaves the configured value unchanged.
 explicitPeers                 | Comma-separated canonical I2P Base64 router hashes, nearest peer first. A nonempty list caps each direction at one tunnel and limits length to the available peers.
 trustedRouters                | Comma-separated canonical I2P Base64 hashes allowed next to this router. The first explicit peer must also be allowed. Invalid lists prevent pool activation. Recreate the destination to change either list.
-i2p.streaming.maxMessageSize | Payload ceiling in bytes on a native Streaming destination. Optional decimal 512..1812. The effective limit also respects the peer, route (1730 or 1812) and space left after SYN options and signatures in a 3072-byte frame. Set on creation. A live shared destination must already match.
+i2p.streaming.maxMessageSize | Payload ceiling in bytes on a native Streaming destination. Optional decimal 0..1812; values 0..511 are clamped to 512 and values above 1812 are rejected. The effective limit also respects the peer, route (1730 or 1812) and space left after SYN options and signatures in a 3072-byte frame. A SYN without a MAX_PACKET_SIZE option defaults the peer limit to 1730 rather than retaining the ratchet maximum. Set on creation. A live shared destination must already match.
 i2p.streaming.initialAckDelay | Initial ACK delay in milliseconds. Defaults to 200 for omitted or negative values. Values above 9,000 use the initial retransmission deadline of 9,000 ms.
 i2p.streaming.answerPings     | Enable sending pongs. 1 or true, 0 or false (default: 1)
 i2p.streaming.maxOutboundSpeed| Max outbound speed of stream in bytes/sec. (default: 1730000000)

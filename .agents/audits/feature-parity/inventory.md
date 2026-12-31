@@ -24,8 +24,11 @@ additional user controls. Only topic import changes the control input.
 
 All states above remain static or test-prepared; no current-source run exists.
 The complete pending VALIDATION-0424 through VALIDATION-0452 and
-VALIDATION-4501/4504 through VALIDATION-4509 register, mixed-role scenarios
-and migration rows are in [validation.md](validation.md). Known parity gaps
+VALIDATION-4501/4504 through VALIDATION-4535 register, mixed-role scenarios
+and migration rows are in [validation.md](validation.md). Current register
+totals are 153 feature rows, 385 proposal rows / 264 unique IDs / 19 batches
+and 88 test rows (see [coverage](../parity/coverage.md)); existing CI run
+`52887020976` on `ccf8b97d2` is failure evidence only. Known parity gaps
 tracked there include Android mail's transient tunnel keys and session-only
 drafts/cache, Android IRC's lack of OTR, multi-network or background session
 (and blocked NickServ/ChanServ commands), and the absence of automatic

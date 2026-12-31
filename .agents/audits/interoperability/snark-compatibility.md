@@ -520,3 +520,18 @@ are documented in source. Prepared tests: `test-torrents-tracker-dispatch`,
 `test-torrents-scheduler` and `check-control-security.cmake`. Implemented /
 static, Pending CI compilation and Pending CI tests; no live tracker, DHT,
 peer or Java differential evidence exists.
+
+## Snark static interop and harness corrections (2026-12-31, static)
+
+`5009f5ac6` replaced regex tab parsing with explicit tab slicing for Snark
+scenario rows. The dirty worktree fixes the static helper variable-name
+dereference that failed `snark-interop-static` in run `52887020976`, adds
+Perl control-socket gid==rgid==egid validation, Java no-follow owner/mode
+(`unix:uid`/`unix:mode`) checks for `lab`, `seed` and `sink` in
+`InteropIsolation`/`SnarkExchange`, and corrects the scenario README to
+distinguish Java-created `bundle` 128 KiB pieces from native-created
+`bundle` and M metadata 256 KiB pieces. `tests/check-snark-interop.cmake`
+pins these contracts. Status: static only; Pending CI compilation/tests
+(REG-0489/REG-0490, VALIDATION-4515). No green Snark interop run exists;
+`52887020976` is failure evidence for the helper dereference bug fixed in
+the dirty worktree.

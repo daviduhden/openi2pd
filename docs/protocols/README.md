@@ -45,13 +45,13 @@ compatibility pages explain what still requires mixed-network validation.
 | Interface | Native support | Selected native limits and notes |
 |---|---|---|
 | NTCP2 / SSU2 | TCP and UDP router transports with hybrid post-quantum negotiation when the provider supports it | Per-source handshake admission and padding options are bounded; provider capability controls advertised options |
-| I2NP, tunnels, netDb | Full/compact headers, database store/lookup, tunnel build and transit processing | Bounded clove policy; `DatabaseLookup` reply key `0x12` is rejected fail-closed because the derived KDF is absent |
+| I2NP, tunnels, netDb | Full/compact headers, database store/lookup, tunnel build and transit processing | Bounded clove policy; `DatabaseLookup` reply key `0x12` is structurally parsed as parse-only but fails closed with no encrypted reply because the derived KDF is absent |
 | SAM | Versions 3.0-3.3 negotiated over `HELLO VERSION` | Up to 64 control connections, 64 pending forwards, 50 queued accepts; SAM `RAW SEND` max 32768 bytes, `DATAGRAM SEND` max 31744 bytes |
 | I2CP | Session control, HostLookup, BlindingInfo, LeaseSet signing and messages | Message ceiling 65535 bytes; bounded send/receive queues and destination/session limits |
 | BOB | Legacy bridge with i2pd command extensions | Enable explicitly (`bob.enabled`); prefer SAM for new clients |
 | I2PControl | JSON-RPC over HTTP/TLS or a local socket | HTTP request body up to 65,536 bytes; one decimal `Content-Length`; no `Transfer-Encoding`; bounded connections/tokens |
 | Streaming / datagrams | Streaming plus Datagram1, Datagram2, Datagram3 and RAW | Streaming retransmission/close/reset; per-peer datagram queues are bounded; RAW payloads are untrusted |
-| SU3 / reseed | Signed update and bootstrap archives | Signature verification and TLS/redirect policy apply before trust |
+| SU3 / reseed | Signed update and bootstrap archives | DSA-SHA1 (where provider policy permits), RSA, ECDSA and Ed25519/RedDSA signature verification and TLS/redirect policy apply before trust |
 | Torrents | BEP 3/9/10/12/15/19 over I2P, DHT/PEX, tracker tiers and comments | I2P-only peers/trackers; bounded metadata, tables, request deadlines and state |
 
 [API references](../devs/api/index.md) describe each local integration

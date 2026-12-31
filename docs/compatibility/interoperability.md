@@ -16,9 +16,9 @@ compact view and links to the detailed matrices.
 | Tunnels and garlic | Build, transit, gateway/endpoint and clove processing | Mixed hops, tunnel replacement, delivery status and sender-bound routing |
 | Client protocols | SAM 3.0-3.3, I2CP, BOB, I2PControl | Same client against both routers, negotiated version, result codes and limits |
 | Streaming and datagrams | Streaming, Datagram1/2/3 and RAW | Payloads, ports, protocols, sender identity, closure and malformed input |
-| Proxies and tunnels | HTTP, HTTPS CONNECT, SOCKS4/5, IRC and Streamr | Target selection, outproxy policy, refusal paths and no unintended direct connection |
+| Proxies and tunnels | HTTP, HTTPS CONNECT, SOCKS4/5, IRC and Streamr | Target selection, reserved `proxy.i2p` local replies, clearnet refusal, b32 thresholds, supercookie stripping, outproxy policy, refusal paths and no unintended direct connection |
 | Torrents | I2PSnark-compatible metadata, peers, trackers, DHT and PEX | Seeder/downloader swap, private swarms, metadata and piece verification after restart |
-| Address book and reseed | Local book, subscriptions and SU3 bootstrap | Trust stores, signature checks, redirects and refusal behavior |
+| Address book and reseed | Local book, subscriptions and SU3 bootstrap with DSA-SHA1 (where provider policy permits), RSA, ECDSA and Ed25519/RedDSA verification | Trust stores, signature checks, redirects and refusal behavior |
 
 ## Known differences
 
@@ -35,6 +35,11 @@ Intentional policy differences are recorded in
 - Nested garlic messages carried inside a clove are rejected in every clove
   path as a hardening divergence from Java, which queues a nested local
   garlic.
+- HTTP proxy `proxy.i2p` helper paths return fixed local replies without
+  address-book or blinding state changes, a deliberate divergence from
+  state-changing helper behavior; missing-outproxy 503, failed-b32
+  502/504/400 thresholds, single-label clearnet refusal and supercookie
+  filtering remain pending current-source mixed validation.
 - SAM UDP-forward and BOB hostname resolution are bounded and fail closed;
   `.i2p`/`.i2p.alt` names are refused before DNS.
 - Torrent comment deduplication ignores timestamps, wire ages saturate at the
@@ -50,14 +55,17 @@ recorded run on the current source with Java `2.14.1`:
   and stream role swaps.
 - MetaLeaseSet parsing, storage and cross-type replacement.
 - DatabaseLookup reply key `0x12`: Java accepts the wire form; native
-  rejects it fail-closed because the proposal-154 derived KDF is not
-  implemented. This is a known gap, not a parity result.
+  structurally parses the 32-byte public-key form as parse-only but fails
+  closed with no encrypted response because the proposal-154 derived KDF
+  is not implemented. This is a known gap, not a parity result.
 - DSRM sender binding, tunnel-build time windows and encrypted build records.
 - I2CP HostLookup and BlindingInfo option/authentication variants.
 - Datagram2 and Datagram3 minimum, options, offline signature and
   first-contact cases.
-- Current-source proxy refusal detail and mixed native/Java key or
-  configuration migration.
+- Current-source proxy refusal detail, `proxy.i2p` local fixed replies,
+  b32 status thresholds, supercookie stripping and mixed native/Java key
+  or configuration migration (Java tunnel section field/option alias
+  normalization is static parser support only).
 
 The detailed status table and reporting rules are in
 [interoperability validation](../interoperability/validation.md) and

@@ -24,9 +24,18 @@ Intentional, documented differences (not interoperability defects):
 - A garlic clove carrying another garlic message (type 11) is rejected
   in every clove delivery path and the generic clove allow-list excludes
   the type, as a hardening divergence from Java 2.14.1, which queues a
-  nested local garlic. Valid direct garlic still propagates outer peer
-  and session authority to its non-garlic cloves; tunnel-delivered garlic
-  never gains netDb reply authority.
+  nested local garlic. ROUTER and TUNNEL clove instructions otherwise
+  follow Java's stricter targeted-clove allowlist before local or forward
+  delivery. Valid direct garlic still propagates outer peer and session
+  authority to its non-garlic cloves; tunnel-delivered garlic never gains
+  netDb reply authority.
+- HTTP proxy `proxy.i2p` helper paths return fixed local 200/409/400/404
+  replies and never add address-book entries, update b32 mappings or
+  mutate blinding/helper state. The proxy otherwise follows Java target
+  policy: reserved local replies before lookup, single-label clearnet
+  refusal before resolution, 502/504/400 missing-b32 classification,
+  503 when no outproxy is available, and removal of `Set-Cookie`
+  supercookies scoped to `i2p`, `b32.i2p`, `i2p.alt` or `b32.i2p.alt`.
 - SAM UDP-forward and BOB `inhost`/`outhost` ASCII hostname resolution is
   bounded (60 s/8 s) and fails the request closed on resolver timeout or
   failure, and refuses `.i2p`/`.i2p.alt` names before DNS; Java's
@@ -45,13 +54,22 @@ Intentional, documented differences (not interoperability defects):
   background session, and NickServ/ChanServ credential commands remain
   blocked.
 - Checked-in parser fixtures retain historical `i2p-2.13.0` provenance, not
-  `i2p-2.14.1` target evidence. DatabaseLookup reply key `0x12` is a
-  fail-closed `known_gap` because the proposal-154 derived KDF is absent, not
-  a validated compatibility result. Current pending formats and mixed-role
-  scenarios are listed in the [validation guide](validation.md) and
-  [parity validation register](../compatibility/known-limitations.md).
+  `i2p-2.14.1` target evidence. DatabaseLookup reply key `0x12` is
+  structurally parsed as a parse-only 32-byte public key, but the native
+  implementation fails closed with no encrypted response because the
+  proposal-154 derived KDF is absent; this remains a `known_gap`, not a
+  validated compatibility result. RouterInfo embedded-IPv4/multi-address
+  selection, targeted-clove forwarding, three-referral cap, 512-exclusion
+  bound and ordinary-router cached RouterInfo replies are static source
+  adaptations pending mixed validation. Current pending formats and
+  mixed-role scenarios are listed in the [validation guide](validation.md)
+  and [parity validation register](../compatibility/known-limitations.md).
 - Native/Java migration of keys, configuration, metainfo and resume state is
-  not automatic; backup and separately validate any migration.
+  not automatic. Java tunnel section fields and `option.*` spellings are
+  normalized fail-closed by the parser (`delayOpen` only for TCP/IRC client
+  destinations, unsupported `useSSL=true`/proxy `delayOpen=true` rejected,
+  DCC opt-in inert, residual unmapped options inert), but this is static
+  parser support only; back up and separately validate any migration.
 
 See the [application comparison](applications.md) for mailbox limitations,
 [netDb](netdb.md) for cache and publication behavior, and
