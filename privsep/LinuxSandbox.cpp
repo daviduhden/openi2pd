@@ -95,6 +95,18 @@ LinuxIsolationSupport ProbeLinuxIsolation ()
 
 #include <vector>
 
+// Keep ambient-capability handling available with older libc headers; the
+// kernel ABI numbers are stable since Linux 4.3.
+#ifndef PR_CAP_AMBIENT
+#define PR_CAP_AMBIENT 47
+#endif
+#ifndef PR_CAP_AMBIENT_IS_SET
+#define PR_CAP_AMBIENT_IS_SET 1
+#endif
+#ifndef PR_CAP_AMBIENT_CLEAR_ALL
+#define PR_CAP_AMBIENT_CLEAR_ALL 4
+#endif
+
 namespace i2p::privsep
 {
 #ifndef CGROUP2_SUPER_MAGIC
@@ -110,38 +122,56 @@ namespace i2p::privsep
 #endif
 namespace
 {
-	// Each level retains the restrictions of the preceding one. The
-	// kernel stacks filters on the calling thread. In particular a file
-	// sink tightens the initial syslog-capable filter after configuration.
-	enum class SocketFilter : uint8_t
+	// The kernel stacks filters on the calling thread, so restrictions are
+	// tracked as independent bits plus a monotonic socket scope. A later
+	// profile may only add restrictions; in particular a network
+	// bootstrap (which leaves sockets open) must not cause a later
+	// local-only request to be skipped.
+	enum class SocketScope : uint8_t
 	{
-		None,
-		LogSupervisor,
-		LogBootstrap,
-		LocalOnly,
-		NoSockets,
-		NoSocketsOrFileResize
+		Any = 0,
+		UnixOnly = 1,
+		None = 2
 	};
-	thread_local SocketFilter g_SeccompInstalled = SocketFilter::None;
+	enum : uint32_t
+	{
+		FilterCommon = 1u << 0,
+		FilterDenyMetadata = 1u << 1,
+		FilterDenyFchmod = 1u << 2,
+		FilterDenyProcess = 1u << 3,
+		FilterDenyFileResize = 1u << 4
+	};
+	struct SocketFilterRestrictions
+	{
+		uint32_t flags = 0;
+		SocketScope sockets = SocketScope::Any;
+	};
+	thread_local SocketFilterRestrictions g_SeccompInstalled;
 #ifdef I2PD_LANDLOCK_HEADERS_AVAILABLE
 	// Linux UAPI linux/landlock.h: ABI 2 adds REFER (bit 13), ABI 3 adds
-	// TRUNCATE (bit 14), and ABI 4 appends handled_access_net with TCP
-	// bits 0 (bind) and 1 (connect). Keep the exact extensible syscall
-	// layout here so older distribution headers do not dictate the running
-	// kernel's policy. The kernel accepts a zero extension on older ABIs;
-	// masks below include each right only when the probed kernel ABI
-	// supports it.
+	// TRUNCATE (bit 14), ABI 4 appends handled_access_net with TCP
+	// bits 0 (bind) and 1 (connect), and ABI 6 appends scoped with
+	// ABSTRACT_UNIX_SOCKET (bit 0) and SIGNAL (bit 1). Keep the exact
+	// extensible syscall layout here so older distribution headers do not
+	// dictate the running kernel's policy. The kernel accepts a zero
+	// extension on older ABIs; masks below include each right only when the
+	// probed kernel ABI supports it, and the shorter attribute is passed
+	// before ABI 6.
 	struct LandlockRulesetAttributes
 	{
 		uint64_t handled_access_fs = 0;
 		uint64_t handled_access_net = 0;
+		uint64_t scoped = 0;
 	};
-	static_assert (sizeof (LandlockRulesetAttributes) == 16);
+	static_assert (sizeof (LandlockRulesetAttributes) == 24);
 	static_assert (offsetof (LandlockRulesetAttributes, handled_access_net) == 8);
+	static_assert (offsetof (LandlockRulesetAttributes, scoped) == 16);
 	constexpr uint64_t LandlockFsRefer = uint64_t { 1 } << 13;
 	constexpr uint64_t LandlockFsTruncate = uint64_t { 1 } << 14;
 	constexpr uint64_t LandlockNetBindTcp = uint64_t { 1 } << 0;
 	constexpr uint64_t LandlockNetConnectTcp = uint64_t { 1 } << 1;
+	constexpr uint64_t LandlockScopeAbstractUnixSocket = uint64_t { 1 } << 0;
+	constexpr uint64_t LandlockScopeSignal = uint64_t { 1 } << 1;
 	static_assert (
 		offsetof (landlock_ruleset_attr, handled_access_fs) == offsetof (LandlockRulesetAttributes, handled_access_fs));
 #ifdef LANDLOCK_ACCESS_FS_REFER
@@ -155,6 +185,11 @@ namespace
 	static_assert (LandlockNetConnectTcp == LANDLOCK_ACCESS_NET_CONNECT_TCP);
 	static_assert (offsetof (landlock_ruleset_attr, handled_access_net)
 		== offsetof (LandlockRulesetAttributes, handled_access_net));
+#endif
+#if defined(LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET) && defined(LANDLOCK_SCOPE_SIGNAL)
+	static_assert (LandlockScopeAbstractUnixSocket == LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET);
+	static_assert (LandlockScopeSignal == LANDLOCK_SCOPE_SIGNAL);
+	static_assert (offsetof (landlock_ruleset_attr, scoped) == offsetof (LandlockRulesetAttributes, scoped));
 #endif
 
 	long LandlockCreateRuleset (void * attr, size_t size, uint32_t flags)
@@ -227,8 +262,106 @@ namespace
 	}
 #endif
 
+	i2p::expected<void, std::string> VerifyAmbientCapabilitiesEmpty ()
+	{
+#if defined(PR_CAP_AMBIENT) && defined(PR_CAP_AMBIENT_IS_SET)
+		for (int capability = 0; capability <= 63; ++capability)
+		{
+			errno = 0;
+			const int state = prctl (PR_CAP_AMBIENT, PR_CAP_AMBIENT_IS_SET, capability, 0, 0);
+			if (state == 0) continue;
+			if (state == 1) return i2p::unexpected ("worker ambient capabilities are not empty");
+			const int error = errno;
+			if (error == EINVAL) continue; // unsupported option or unknown capability
+			return i2p::unexpected (std::string ("PR_CAP_AMBIENT_IS_SET: ") + strerror (error));
+		}
+#endif
+		return { };
+	}
+
+	i2p::expected<void, std::string> ClearAmbientCapabilities ()
+	{
+#if defined(PR_CAP_AMBIENT) && defined(PR_CAP_AMBIENT_CLEAR_ALL)
+		if (prctl (PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0) != 0 && errno != EINVAL && errno != EPERM)
+			return i2p::unexpected (std::string ("PR_CAP_AMBIENT_CLEAR_ALL: ") + strerror (errno));
+#endif
+		// The clear call is allowed to fail on an old kernel, but an
+		// unsupported option must not hide a retained ambient capability.
+		return VerifyAmbientCapabilitiesEmpty ();
+	}
+
+	i2p::expected<void, std::string> VerifyBoundingCapabilities (bool requireEmpty)
+	{
+		bool retained = false;
+#ifdef PR_CAPBSET_READ
+		for (int capability = 0; capability <= 63; ++capability)
+		{
+			errno = 0;
+			const int state = prctl (PR_CAPBSET_READ, capability, 0, 0, 0);
+			if (state == 0) continue;
+			if (state == 1)
+			{
+				if (requireEmpty) return i2p::unexpected ("worker bounding capability set is not empty");
+				retained = true;
+				continue;
+			}
+			const int error = errno;
+			if (error == EINVAL) continue;
+			return i2p::unexpected (std::string ("PR_CAPBSET_READ: ") + strerror (error));
+		}
+#else
+		(void)requireEmpty;
+#endif
+		if (retained)
+		{
+			// An unprivileged service cannot change its inherited bounding
+			// set. Accept that only with the compensating no-new-privs
+			// invariant, which prevents file capabilities or setuid helpers
+			// from turning the retained bits into privileges.
+			if (prctl (PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1)
+				return i2p::unexpected (
+					"cannot clear the inherited capability bounding set without no-new-privileges");
+		}
+		return { };
+	}
+
+	i2p::expected<void, std::string> DropAndVerifyBoundingCapabilities (bool privileged)
+	{
+#ifdef PR_CAPBSET_DROP
+		for (int capability = 0; capability <= 63; ++capability)
+		{
+			if (prctl (PR_CAPBSET_DROP, capability, 0, 0, 0) == 0) continue;
+			const int error = errno;
+			if (error == EINVAL) continue;
+			// EPERM can also mean the bounding set is already empty (or the
+			// caller never held CAP_SETPCAP). Verify the read-back state
+			// below instead of rejecting a safe already-empty set.
+			if (error == EPERM) break;
+			return i2p::unexpected (std::string ("PR_CAPBSET_DROP: ") + strerror (error));
+		}
+#endif
+		return VerifyBoundingCapabilities (privileged);
+	}
+
+	i2p::expected<void, std::string> VerifyActiveCapabilitiesEmpty ()
+	{
+		struct __user_cap_header_struct header { _LINUX_CAPABILITY_VERSION_3, 0 };
+		struct __user_cap_data_struct data[2] { };
+		if (syscall (SYS_capget, &header, data) != 0)
+			return i2p::unexpected (std::string ("capget: ") + strerror (errno));
+		if (data[0].effective || data[0].permitted || data[0].inheritable || data[1].effective || data[1].permitted
+			|| data[1].inheritable)
+			return i2p::unexpected ("worker capabilities are not empty");
+		return { };
+	}
+
 	i2p::expected<void, std::string> DropCapabilities ()
 	{
+		const bool privileged = ::geteuid () == 0;
+		if (auto ambient = ClearAmbientCapabilities (); !ambient) return ambient;
+		// Drop the bounding set before capset: PR_CAPBSET_DROP needs the
+		// still-effective CAP_SETPCAP when the caller is privileged.
+		if (auto bounding = DropAndVerifyBoundingCapabilities (privileged); !bounding) return bounding;
 		struct __user_cap_header_struct header { _LINUX_CAPABILITY_VERSION_3, 0 };
 		struct __user_cap_data_struct data[2] { };
 		if (syscall (SYS_capset, &header, data) != 0)
@@ -236,23 +369,9 @@ namespace
 			// A service manager can deny capset. Verify the actual sets
 			// before accepting EPERM from an unprivileged worker.
 			const int error = errno;
-			if (error != EPERM || geteuid () == 0)
+			if (error != EPERM || privileged)
 				return i2p::unexpected (std::string ("capset: ") + strerror (error));
 		}
-#ifdef PR_CAPBSET_DROP
-		// The privileged launcher drops the bounding set before changing
-		// identity. A worker repeating this operation after capset can
-		// receive EPERM. Check no-new-privileges and the active sets below.
-		for (int capability = 0; capability <= 63; ++capability)
-		{
-			if (prctl (PR_CAPBSET_DROP, capability, 0, 0, 0) != 0 && errno != EPERM && errno != EINVAL)
-				return i2p::unexpected (std::string ("PR_CAPBSET_DROP: ") + strerror (errno));
-		}
-#endif
-#if defined(PR_CAP_AMBIENT) && defined(PR_CAP_AMBIENT_CLEAR_ALL)
-		if (prctl (PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0) != 0 && errno != EINVAL && errno != EPERM)
-			return i2p::unexpected (std::string ("PR_CAP_AMBIENT: ") + strerror (errno));
-#endif
 		return VerifyWorkerPrivileges ();
 	}
 
@@ -267,9 +386,11 @@ namespace
 #endif
 	}
 
-	i2p::expected<void, std::string> InstallSocketFilter (SocketFilter level)
+	i2p::expected<void, std::string> InstallSocketFilter (const SocketFilterRestrictions & requested)
 	{
-		if (g_SeccompInstalled >= level) return { };
+		if ((g_SeccompInstalled.flags & requested.flags) == requested.flags
+			&& g_SeccompInstalled.sockets >= requested.sockets)
+			return { };
 		const auto arch = SeccompArchitecture ();
 		if (!arch) return i2p::unexpected ("seccomp architecture is not supported");
 		const uint32_t deny = SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA);
@@ -285,25 +406,28 @@ namespace
 		filter.push_back (BPF_JUMP (BPF_JMP | BPF_JSET | BPF_K, 0x40000000U, 0, 1));
 		filter.push_back (BPF_STMT (BPF_RET | BPF_K, deny));
 #endif
-		// io_uring can create sockets without SYS_socket; descriptor stealing
-		// likewise must not restore network authority to a storage process.
-#ifdef SYS_io_uring_setup
-		filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_io_uring_setup, 0, 1));
-		filter.push_back (BPF_STMT (BPF_RET | BPF_K, deny));
-#endif
-#ifdef SYS_pidfd_getfd
-		filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_pidfd_getfd, 0, 1));
-		filter.push_back (BPF_STMT (BPF_RET | BPF_K, deny));
-#endif
-#ifdef SYS_ptrace
-		filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_ptrace, 0, 1));
-		filter.push_back (BPF_STMT (BPF_RET | BPF_K, deny));
-#endif
 		auto denySyscall = [&filter] (int syscallNumber)
 		{
 			filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, static_cast<uint32_t> (syscallNumber), 0, 1));
 			filter.push_back (BPF_STMT (BPF_RET | BPF_K, deny));
 		};
+		// io_uring can create sockets without SYS_socket; descriptor stealing
+		// likewise must not restore network authority to a storage process.
+#ifdef SYS_io_uring_setup
+		denySyscall (SYS_io_uring_setup);
+#endif
+#ifdef SYS_io_uring_enter
+		denySyscall (SYS_io_uring_enter);
+#endif
+#ifdef SYS_io_uring_register
+		denySyscall (SYS_io_uring_register);
+#endif
+#ifdef SYS_pidfd_getfd
+		denySyscall (SYS_pidfd_getfd);
+#endif
+#ifdef SYS_ptrace
+		denySyscall (SYS_ptrace);
+#endif
 		// Block the descriptor/process-memory side channels that could undo
 		// a storage worker's filesystem/network split against a same-UID
 		// core.
@@ -312,6 +436,12 @@ namespace
 #endif
 #ifdef SYS_process_vm_writev
 		denySyscall (SYS_process_vm_writev);
+#endif
+#ifdef SYS_process_madvise
+		denySyscall (SYS_process_madvise);
+#endif
+#ifdef SYS_process_mrelease
+		denySyscall (SYS_process_mrelease);
 #endif
 #ifdef SYS_kcmp
 		denySyscall (SYS_kcmp);
@@ -331,7 +461,48 @@ namespace
 #ifdef SYS_perf_event_open
 		denySyscall (SYS_perf_event_open);
 #endif
-		if (level >= SocketFilter::NoSockets)
+		// Mount and namespace transitions are outside every worker role and
+		// would otherwise probe for a user-namespace escape from Landlock.
+#ifdef SYS_unshare
+		denySyscall (SYS_unshare);
+#endif
+#ifdef SYS_setns
+		denySyscall (SYS_setns);
+#endif
+#ifdef SYS_mount
+		denySyscall (SYS_mount);
+#endif
+#ifdef SYS_umount2
+		denySyscall (SYS_umount2);
+#endif
+#ifdef SYS_pivot_root
+		denySyscall (SYS_pivot_root);
+#endif
+#ifdef SYS_chroot
+		denySyscall (SYS_chroot);
+#endif
+#ifdef SYS_mount_setattr
+		denySyscall (SYS_mount_setattr);
+#endif
+#ifdef SYS_open_tree
+		denySyscall (SYS_open_tree);
+#endif
+#ifdef SYS_move_mount
+		denySyscall (SYS_move_mount);
+#endif
+#ifdef SYS_fsopen
+		denySyscall (SYS_fsopen);
+#endif
+#ifdef SYS_fsconfig
+		denySyscall (SYS_fsconfig);
+#endif
+#ifdef SYS_fsmount
+		denySyscall (SYS_fsmount);
+#endif
+#ifdef SYS_fspick
+		denySyscall (SYS_fspick);
+#endif
+		if (requested.sockets == SocketScope::None)
 		{
 			filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 0, 1));
 			filter.push_back (BPF_STMT (BPF_RET | BPF_K, deny));
@@ -360,7 +531,7 @@ namespace
 		}
 		// Storage resizes a pinned torrent file by descriptor. A log
 		// sink only appends and a verifier has no writable file at all.
-		if (level == SocketFilter::NoSocketsOrFileResize)
+		if (requested.flags & FilterDenyFileResize)
 		{
 #ifdef SYS_ftruncate
 			denySyscall (SYS_ftruncate);
@@ -384,13 +555,10 @@ namespace
 		// Landlock governs file opens but does not mediate all metadata
 		// changes. Storage creates entries with the target mode, and
 		// log workers finish fchmod before installing their final filter.
-		if (level >= SocketFilter::LogBootstrap)
+		if (requested.flags & FilterDenyMetadata)
 		{
 #ifdef SYS_chmod
 			denySyscall (SYS_chmod);
-#endif
-#ifdef SYS_fchmod
-			if (level != SocketFilter::LogBootstrap) denySyscall (SYS_fchmod);
 #endif
 #ifdef SYS_fchmodat
 			denySyscall (SYS_fchmodat);
@@ -462,9 +630,12 @@ namespace
 			denySyscall (removexattratNumber);
 			denySyscall (fileSetattrNumber);
 		}
+#ifdef SYS_fchmod
+		if (requested.flags & FilterDenyFchmod) denySyscall (SYS_fchmod);
+#endif
 		// The log supervisor must fork, exec and signal its own children
 		// through pidfds. Workers have no corresponding authority.
-		if (level != SocketFilter::LogSupervisor)
+		if (requested.flags & FilterDenyProcess)
 		{
 			// No worker using this filter resizes a file by pathname.
 			// Landlock only mediates truncate(2) starting with ABI 3.
@@ -496,7 +667,7 @@ namespace
 			denySyscall (SYS_clone3);
 #endif
 		}
-		if (level < SocketFilter::NoSockets)
+		if (requested.sockets == SocketScope::UnixOnly)
 		{
 			// Share one family check between socket and socketpair. Only
 			// AF_UNIX is needed for log forwarding and local syslog.
@@ -511,24 +682,42 @@ namespace
 		struct sock_fprog program { static_cast<unsigned short> (filter.size ()), filter.data () };
 		if (prctl (PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) != 0)
 			return i2p::unexpected (std::string ("PR_SET_SECCOMP: ") + strerror (errno));
-		g_SeccompInstalled = level;
+		g_SeccompInstalled.flags |= requested.flags;
+		if (requested.sockets > g_SeccompInstalled.sockets) g_SeccompInstalled.sockets = requested.sockets;
 		return { };
 	}
 
 	i2p::expected<void, std::string> ApplySocketFilter (const LinuxSandboxProfile & profile, bool bootstrap)
 	{
+		SocketFilterRestrictions requested;
+		requested.flags = FilterCommon;
 		if (profile.denySocketCreation)
-			return InstallSocketFilter (
-				profile.allowPersistentWrites ? SocketFilter::NoSockets : SocketFilter::NoSocketsOrFileResize);
-		if (profile.denyInetSockets)
-			return InstallSocketFilter (bootstrap ? SocketFilter::LogBootstrap : SocketFilter::LocalOnly);
-		return { };
+		{
+			requested.sockets = SocketScope::None;
+			requested.flags |= FilterDenyMetadata | FilterDenyFchmod | FilterDenyProcess;
+			if (!profile.allowPersistentWrites) requested.flags |= FilterDenyFileResize;
+		}
+		else if (profile.denyInetSockets)
+		{
+			requested.sockets = SocketScope::UnixOnly;
+			requested.flags |= FilterDenyMetadata | FilterDenyProcess;
+			if (!bootstrap) requested.flags |= FilterDenyFchmod;
+		}
+		else if (profile.allowNetwork)
+		{
+			requested.flags |= FilterDenyMetadata | FilterDenyFchmod | FilterDenyProcess;
+		}
+		else
+			return { };
+		return InstallSocketFilter (requested);
 	}
 
 	i2p::expected<void, std::string> ValidateWorkerProfile (const LinuxSandboxProfile & profile)
 	{
 		if (profile.allowNetwork && profile.allowPersistentWrites)
 			return i2p::unexpected ("a worker cannot have both network and persistent-write capabilities");
+		if (profile.allowNetwork && (profile.denySocketCreation || profile.denyInetSockets))
+			return i2p::unexpected ("a network worker cannot deny its own sockets");
 		if (profile.denySocketCreation && profile.denyInetSockets)
 			return i2p::unexpected ("a worker cannot both deny all and deny only Internet sockets");
 		if (!profile.allowNetwork && !profile.denySocketCreation && !profile.denyInetSockets)
@@ -568,9 +757,23 @@ namespace
 		if (profile.restrictFilesystemReads)
 			ruleset.handled_access_fs |= LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR;
 		if (!profile.allowNetwork) ruleset.handled_access_net = NetworkMask (abi);
-		if (!ruleset.handled_access_fs && !ruleset.handled_access_net) return { };
+		// ABI 6 scopes IPC to the worker domain: signals may not be sent to
+		// processes outside the domain and, for socket-denied or network
+		// roles, abstract UNIX sockets created outside the domain cannot be
+		// connected to. A local-socket log role keeps the abstract
+		// namespace available for an abstract local syslog endpoint.
+		// Pass the shorter historical attribute on older kernels so their
+		// size validation remains exact.
+		if (abi >= 6)
+		{
+			ruleset.scoped = LandlockScopeSignal;
+			if (profile.denySocketCreation || profile.allowNetwork)
+				ruleset.scoped |= LandlockScopeAbstractUnixSocket;
+		}
+		const size_t rulesetSize = abi >= 6 ? sizeof (ruleset) : offsetof (LandlockRulesetAttributes, scoped);
+		if (!ruleset.handled_access_fs && !ruleset.handled_access_net && !ruleset.scoped) return { };
 
-		const int rulesetFd = static_cast<int> (LandlockCreateRuleset (&ruleset, sizeof (ruleset), 0));
+		const int rulesetFd = static_cast<int> (LandlockCreateRuleset (&ruleset, rulesetSize, 0));
 		if (rulesetFd < 0) return i2p::unexpected (std::string ("landlock_create_ruleset: ") + strerror (errno));
 
 		int failureErrno = 0;
@@ -675,6 +878,7 @@ static bool SealNetworkWorker (bool stream)
 {
 	const auto arch = SeccompArchitecture ();
 	if (!arch) return false;
+	constexpr uint32_t deny = SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA);
 	const sock_filter header[] {
 		BPF_STMT (BPF_LD | BPF_W | BPF_ABS, static_cast<uint32_t> (offsetof (struct seccomp_data, arch))),
 		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, static_cast<uint32_t> (arch), 1, 0),
@@ -718,12 +922,11 @@ static bool SealNetworkWorker (bool stream)
 	// depending on the architecture; both return descriptor
 	// metadata only and cannot open, read or write a path. The
 	// datagram profile sends no descriptor and keeps them denied.
-	// Reserve four filter instructions for the two optional
-	// entries below.
+	// Reserve six filter instructions for the two optional stat entries
+	// and the x32 rejection below.
 	// Installing the final filter must not invoke a heap deleter
 	// afterwards. In particular, allocator instrumentation can depend
 	// on system calls that this role may no longer make.
-	constexpr uint32_t deny = SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA);
 	constexpr uint32_t args = offsetof (struct seccomp_data, args);
 	// Channel checks F_GETFD before passing a borrowed descriptor.
 	// Restrict both creation calls to their exact argument tuples.
@@ -752,9 +955,15 @@ static bool SealNetworkWorker (bool stream)
 		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1),
 		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
 	};
-	std::array<sock_filter, std::size (header) + 2 * std::size (allowed) + 4 + std::size (extra) + 1> filter { };
+	std::array<sock_filter, std::size (header) + 2 * std::size (allowed) + 6 + std::size (extra) + 1> filter { };
 	size_t next = 0;
 	for (const auto & instruction : header) filter[next++] = instruction;
+#if defined(__x86_64__)
+	// Reject the alternate x32 ABI number space explicitly; its numbers
+	// share AUDIT_ARCH_X86_64 but must never alias the native allowlist.
+	filter[next++] = BPF_JUMP (BPF_JMP | BPF_JSET | BPF_K, 0x40000000U, 0, 1);
+	filter[next++] = BPF_STMT (BPF_RET | BPF_K, deny);
+#endif
 	for (uint32_t nr : allowed)
 	{
 		filter[next++] = BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, nr, 0, 1);
@@ -852,20 +1061,8 @@ LinuxSandboxProfile GetLinuxSandboxProfile (WorkerClass workerClass)
 i2p::expected<void, std::string> PrepareCapabilitiesBeforeCredentialDrop ()
 {
 	const bool privileged = ::geteuid () == 0;
-#if defined(PR_CAP_AMBIENT) && defined(PR_CAP_AMBIENT_CLEAR_ALL)
-	if (prctl (PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0) != 0 && errno != EINVAL && errno != EPERM)
-		return i2p::unexpected (std::string ("PR_CAP_AMBIENT_CLEAR_ALL: ") + strerror (errno));
-#endif
-#ifdef PR_CAPBSET_DROP
-	for (int capability = 0; capability <= 63; ++capability)
-	{
-		if (prctl (PR_CAPBSET_DROP, capability, 0, 0, 0) == 0) continue;
-		const int error = errno;
-		if (error == EINVAL) continue; // capability number unknown on this kernel
-		if (error == EPERM && !privileged) break; // unprivileged: set is already empty
-		return i2p::unexpected (std::string ("PR_CAPBSET_DROP: ") + strerror (error));
-	}
-#endif
+	if (auto ambient = ClearAmbientCapabilities (); !ambient) return ambient;
+	if (auto bounding = DropAndVerifyBoundingCapabilities (privileged); !bounding) return bounding;
 	// Effective/permitted are intentionally kept: setgroups/setgid/setuid
 	// below still need CAP_SETGID/CAP_SETUID when the core is root.
 	return { };
@@ -878,25 +1075,17 @@ i2p::expected<void, std::string> ClearCapabilitiesAfterCredentialDrop ()
 	const bool privileged = ::geteuid () == 0;
 	if (syscall (SYS_capset, &header, data) != 0 && (privileged || errno != EPERM))
 		return i2p::unexpected (std::string ("capset: ") + strerror (errno));
-	struct __user_cap_data_struct current[2] { };
-	if (syscall (SYS_capget, &header, current) != 0)
-		return i2p::unexpected (std::string ("capget: ") + strerror (errno));
-	if (current[0].effective || current[0].permitted || current[0].inheritable || current[1].effective
-		|| current[1].permitted || current[1].inheritable)
-		return i2p::unexpected ("worker capabilities are not empty");
-	return { };
+	if (auto active = VerifyActiveCapabilitiesEmpty (); !active) return active;
+	if (auto ambient = VerifyAmbientCapabilitiesEmpty (); !ambient) return ambient;
+	return VerifyBoundingCapabilities (privileged);
 }
 
 i2p::expected<void, std::string> VerifyWorkerPrivileges ()
 {
 	if (prctl (PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) return i2p::unexpected ("worker did not set PR_SET_NO_NEW_PRIVS");
-	struct __user_cap_header_struct header { _LINUX_CAPABILITY_VERSION_3, 0 };
-	struct __user_cap_data_struct data[2] { };
-	if (syscall (SYS_capget, &header, data) != 0) return i2p::unexpected (std::string ("capget: ") + strerror (errno));
-	if (data[0].effective || data[0].permitted || data[0].inheritable || data[1].effective || data[1].permitted
-		|| data[1].inheritable)
-		return i2p::unexpected ("worker capabilities are not empty");
-	return { };
+	if (auto active = VerifyActiveCapabilitiesEmpty (); !active) return active;
+	if (auto ambient = VerifyAmbientCapabilitiesEmpty (); !ambient) return ambient;
+	return VerifyBoundingCapabilities (::geteuid () == 0);
 }
 
 /*
@@ -959,77 +1148,194 @@ i2p::expected<void, std::string> ApplyLinuxSupervisorSandbox ()
 	if (prctl (PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
 		return i2p::unexpected (std::string ("PR_SET_NO_NEW_PRIVS: ") + strerror (errno));
 	if (auto caps = DropCapabilities (); !caps) return caps;
-	return InstallSocketFilter (SocketFilter::LogSupervisor);
+	return InstallSocketFilter (SocketFilterRestrictions { FilterCommon, SocketScope::UnixOnly });
+}
+
+namespace
+{
+	bool IsCgroupWhitespace (char character) noexcept
+	{
+		return character == ' ' || character == '\t' || character == '\n' || character == '\r';
+	}
+
+	bool ControllerListed (std::string_view controllers, std::string_view name) noexcept
+	{
+		size_t position = 0;
+		while (position < controllers.size ())
+		{
+			while (position < controllers.size () && IsCgroupWhitespace (controllers[position])) ++position;
+			const size_t start = position;
+			while (position < controllers.size () && !IsCgroupWhitespace (controllers[position])) ++position;
+			if (position > start && controllers.substr (start, position - start) == name) return true;
+		}
+		return false;
+	}
+
+	bool ReadCgroupControllers (int directory, std::string & controllers)
+	{
+		controllers.clear ();
+		const int fd = openat (directory, "cgroup.controllers", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+		if (fd < 0) return false;
+		std::array<char, 4096> buffer { };
+		size_t used = 0;
+		bool readFailed = false;
+		while (used < buffer.size ())
+		{
+			const ssize_t count = read (fd, buffer.data () + used, buffer.size () - used);
+			if (count < 0 && errno == EINTR) continue;
+			if (count < 0)
+			{
+				readFailed = true;
+				break;
+			}
+			if (count == 0) break;
+			used += static_cast<size_t> (count);
+		}
+		if (!readFailed && used == buffer.size ())
+		{
+			// A full fixed buffer must be at EOF; remaining bytes indicate a
+			// truncated controller list and fail closed.
+			char extra = 0;
+			ssize_t count;
+			do count = read (fd, &extra, 1);
+			while (count < 0 && errno == EINTR);
+			if (count != 0) readFailed = true;
+		}
+		close (fd);
+		if (readFailed) return false;
+		controllers.assign (buffer.data (), used);
+		return true;
+	}
+
+	int OpenCgroupDirectoryWithoutSymlinks (const std::string & path, int & failureErrno)
+	{
+		failureErrno = 0;
+		int current = open ("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+		if (current < 0)
+		{
+			failureErrno = errno;
+			return -1;
+		}
+		bool sawComponent = false;
+		size_t position = 0;
+		while (position < path.size ())
+		{
+			while (position < path.size () && path[position] == '/') ++position;
+			if (position >= path.size ()) break;
+			const size_t slash = path.find ('/', position);
+			const size_t end = slash == std::string::npos ? path.size () : slash;
+			const std::string component = path.substr (position, end - position);
+			if (component == "." || component == "..")
+			{
+				close (current);
+				failureErrno = EINVAL;
+				return -1;
+			}
+			sawComponent = true;
+			const int next
+				= openat (current, component.c_str (), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+			if (next < 0)
+			{
+				failureErrno = errno;
+				close (current);
+				return -1;
+			}
+			close (current);
+			current = next;
+			position = end;
+		}
+		if (!sawComponent)
+		{
+			close (current);
+			failureErrno = EINVAL;
+			return -1;
+		}
+		return current;
+	}
 }
 
 i2p::expected<void, std::string> ApplyLinuxCgroupV2Limits (const LinuxCgroupV2Limits & limits)
 {
-	if (limits.path.empty () || limits.path.front () != '/' || limits.path.find ('\0') != std::string::npos)
-		return i2p::unexpected ("cgroup path must be absolute and NUL-free");
-	const int directory = open (limits.path.c_str (), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-	if (directory < 0) return i2p::unexpected (std::string ("open cgroup directory: ") + strerror (errno));
-	struct statfs filesystem { };
-	if (fstatfs (directory, &filesystem) != 0)
+	if (limits.path.empty () || limits.path.front () != '/' || limits.path.find ('\0') != std::string::npos
+		|| limits.path.find_first_not_of ('/') == std::string::npos)
+		return i2p::unexpected ("cgroup path must name an absolute delegated directory");
+	struct OwnedFd
 	{
-		const int error = errno;
-		close (directory);
-		return i2p::unexpected (std::string ("fstatfs cgroup: ") + strerror (error));
-	}
-	if (static_cast<unsigned long> (filesystem.f_type) != static_cast<unsigned long> (CGROUP2_SUPER_MAGIC))
-	{
-		close (directory);
-		return i2p::unexpected ("cgroup path is not a cgroup v2 filesystem");
-	}
-
-	auto writeControl = [directory] (const char * name, std::string_view value) -> i2p::expected<void, std::string>
-	{
-		const int fd = openat (directory, name, O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
-		if (fd < 0) return i2p::unexpected (std::string ("open cgroup ") + name + ": " + strerror (errno));
-		size_t written = 0;
-		while (written < value.size ())
+		int value = -1;
+		~OwnedFd ()
 		{
-			const ssize_t n = write (fd, value.data () + written, value.size () - written);
-			if (n < 0 && errno == EINTR) continue;
-			if (n <= 0)
-			{
-				const int error = errno;
-				close (fd);
-				return i2p::unexpected (std::string ("write cgroup ") + name + ": " + strerror (error));
-			}
-			written += static_cast<size_t> (n);
+			if (value >= 0) close (value);
 		}
-		close (fd);
+	};
+	int openError = 0;
+	OwnedFd directory;
+	directory.value = OpenCgroupDirectoryWithoutSymlinks (limits.path, openError);
+	if (directory.value < 0)
+		return i2p::unexpected (std::string ("open cgroup directory: ") + strerror (openError));
+	struct statfs filesystem { };
+	if (fstatfs (directory.value, &filesystem) != 0)
+		return i2p::unexpected (std::string ("fstatfs cgroup: ") + strerror (errno));
+	if (static_cast<unsigned long> (filesystem.f_type) != static_cast<unsigned long> (CGROUP2_SUPER_MAGIC))
+		return i2p::unexpected ("cgroup path is not a cgroup v2 filesystem");
+
+	auto openControl = [&directory] (const char * name, OwnedFd & target) -> i2p::expected<void, std::string>
+	{
+		target.value = openat (directory.value, name, O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+		if (target.value < 0)
+			return i2p::unexpected (std::string ("open cgroup ") + name + ": " + strerror (errno));
 		return { };
 	};
-
+	// Open every requested control before writing any limit: a missing
+	// controller or non-delegated directory fails closed without a partial
+	// open/controller-delegation update. Control values are then written in
+	// memory.max, pids.max, cgroup.procs order; a later write failure leaves
+	// earlier limits in place, so callers must terminate the worker and use
+	// a fresh delegated cgroup rather than retrying.
+	OwnedFd memoryLimit, pidsLimit, processMove;
 	if (limits.memoryMax > 0)
 	{
-		auto written = writeControl ("memory.max", std::to_string (limits.memoryMax));
-		if (!written)
-		{
-			close (directory);
-			return written;
-		}
+		auto opened = openControl ("memory.max", memoryLimit);
+		if (!opened) return opened;
 	}
 	if (limits.pidsMax > 0)
 	{
-		auto written = writeControl ("pids.max", std::to_string (limits.pidsMax));
-		if (!written)
-		{
-			close (directory);
-			return written;
-		}
+		auto opened = openControl ("pids.max", pidsLimit);
+		if (!opened) return opened;
 	}
 	if (limits.moveSelf)
 	{
-		auto moved = writeControl ("cgroup.procs", std::to_string (getpid ()));
-		if (!moved)
-		{
-			close (directory);
-			return moved;
-		}
+		auto opened = openControl ("cgroup.procs", processMove);
+		if (!opened) return opened;
 	}
-	close (directory);
+
+	auto writeControl = [] (int fd, const char * name, std::string_view value) -> i2p::expected<void, std::string>
+	{
+		// cgroupfs parses each write as one complete control value. A short
+		// write must fail rather than submitting the remainder as a second
+		// value; only an EINTR before any byte is accepted is retried.
+		ssize_t n = -1;
+		do n = write (fd, value.data (), value.size ());
+		while (n < 0 && errno == EINTR);
+		if (n < 0) return i2p::unexpected (std::string ("write cgroup ") + name + ": " + strerror (errno));
+		if (static_cast<size_t> (n) != value.size ())
+			return i2p::unexpected (std::string ("short write cgroup ") + name);
+		return { };
+	};
+	if (limits.memoryMax > 0)
+	{
+		auto written = writeControl (memoryLimit.value, "memory.max", std::to_string (limits.memoryMax));
+		if (!written) return written;
+	}
+	if (limits.pidsMax > 0)
+	{
+		auto written = writeControl (pidsLimit.value, "pids.max", std::to_string (limits.pidsMax));
+		if (!written) return written;
+	}
+	if (limits.moveSelf)
+	{
+		auto moved = writeControl (processMove.value, "cgroup.procs", std::to_string (getpid ()));
+		if (!moved) return moved;
+	}
 	return { };
 }
 
@@ -1043,7 +1349,12 @@ LinuxIsolationSupport ProbeLinuxIsolation ()
 		support.landlockAbi = abi;
 		support.filesystem = true;
 		support.tcpNetwork = abi >= 4;
+#ifdef I2PD_LANDLOCK_HAS_UDP
 		support.udpNetwork = abi >= 10;
+#else
+		support.udpNetwork = false;
+#endif
+		support.scopedIpc = abi >= 6;
 	}
 #endif
 #ifdef SECCOMP_MODE_FILTER
@@ -1060,7 +1371,22 @@ LinuxIsolationSupport ProbeLinuxIsolation ()
 #else
 	support.networkNamespaces = false;
 #endif
-	support.cgroupV2 = access ("/sys/fs/cgroup/cgroup.controllers", F_OK) == 0;
+	struct statfs cgroupFilesystem { };
+	int cgroupError = 0;
+	const int cgroupDirectory = OpenCgroupDirectoryWithoutSymlinks ("/sys/fs/cgroup", cgroupError);
+	const bool cgroupMounted = cgroupDirectory >= 0 && fstatfs (cgroupDirectory, &cgroupFilesystem) == 0
+		&& static_cast<unsigned long> (cgroupFilesystem.f_type) == static_cast<unsigned long> (CGROUP2_SUPER_MAGIC);
+	if (cgroupMounted)
+	{
+		std::string controllers;
+		if (ReadCgroupControllers (cgroupDirectory, controllers))
+		{
+			support.cgroupV2 = true;
+			support.cgroupV2Memory = ControllerListed (controllers, "memory");
+			support.cgroupV2Pids = ControllerListed (controllers, "pids");
+		}
+	}
+	if (cgroupDirectory >= 0) close (cgroupDirectory);
 	return support;
 }
 }

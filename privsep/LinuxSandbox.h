@@ -116,9 +116,16 @@ bool SealStreamWorker ();
  * resolved first.
  * Both phases reject inconsistent profiles before changing process
  * state. Storage requires socket denial and read confinement. A role
- * without external networking must select a socket filter. The socket
- * filter is installed once per restriction level on the worker thread.
- * A later profile can only add restrictions.
+ * without external networking must select a socket filter. A role with
+ * external networking still receives the common side-channel/process
+ * denial filter before its final transport allowlist is sealed. The
+ * socket filter tracks each installed restriction bit and socket scope
+ * independently on the worker thread; a later profile can only add
+ * restrictions, and re-requesting an already-covered profile is a
+ * no-op. On Landlock ABI 6
+ * and newer, worker domains scope signals to the worker domain;
+ * socket-denied and network roles also scope abstract UNIX sockets (the
+ * local-socket log role keeps abstract syslog available).
  */
 i2p::expected<void, std::string> ApplyLinuxSandbox (const LinuxSandboxProfile & profile);
 // The log supervisor and its descendants may only create AF_UNIX
@@ -129,17 +136,20 @@ i2p::expected<void, std::string> ApplyLinuxSupervisorSandbox ();
 
 /*
  * First capability stage in the forked child, **while it is still
- * privileged**: clear the ambient set and drop every bounding-set bit.
- * The effective/permitted sets are deliberately kept so the following
- * `setgroups`/`setgid`/`setuid` calls still have CAP_SETGID/CAP_SETUID.
+ * privileged**: clear the ambient set, drop every bounding-set bit and
+ * verify both with prctl read-back. The effective/permitted sets are
+ * deliberately kept so the following `setgroups`/`setgid`/`setuid`
+ * calls still have CAP_SETGID/CAP_SETUID. An unprivileged spawner cannot
+ * clear its inherited bounding set; that is accepted only while
+ * no-new-privileges is already set, which prevents new privilege gains.
  */
 i2p::expected<void, std::string> PrepareCapabilitiesBeforeCredentialDrop ();
 /*
  * Second capability stage, after `setuid`: zero the
- * effective/permitted/ inheritable sets and verify with capget. Running
- * this before the credential drop would make setgid/setuid fail;
- * running it only after the drop (the old behaviour) left file
- * capabilities in place.
+ * effective/permitted/ inheritable sets, verify them with capget and
+ * verify the ambient set is empty. Running this before the credential
+ * drop would make setgid/setuid fail; running it only after the drop
+ * (the old behaviour) left file capabilities in place.
  */
 i2p::expected<void, std::string> ClearCapabilitiesAfterCredentialDrop ();
 
@@ -155,15 +165,28 @@ i2p::expected<void, std::string> ClearCapabilitiesAfterCredentialDrop ();
 i2p::expected<void, std::string> ApplyLinuxIpcLockdown (const LinuxSandboxProfile & profile);
 /*
  * Assert the post-exec preconditions before a worker serves a frame:
- * `PR_GET_NO_NEW_PRIVS == 1` and an empty capability set (Linux only).
+ * `PR_GET_NO_NEW_PRIVS == 1`, an empty effective/permitted/inheritable
+ * capability set, an empty ambient set and, for a root process, an empty
+ * capability bounding set (Linux only). A non-root process may retain
+ * inherited bounding bits because dropping them requires CAP_SETPCAP;
+ * no-new-privileges is the compensating invariant and is verified.
  */
 i2p::expected<void, std::string> VerifyWorkerPrivileges ();
 
 /*
  * Optional cgroup v2 limits. The path must name a delegated cgroup
- * directory (not an arbitrary filesystem path). The function writes
- * only the known cgroup control files, with O_NOFOLLOW/O_CLOEXEC, and
- * can move the current process into the cgroup after setting limits.
+ * directory (not an arbitrary filesystem path); traversal rejects
+ * symlinks in every component and requires a cgroup2 filesystem mount.
+ * Requested controls are opened before any limit is written, so a
+ * missing controller or denied delegation fails closed without an
+ * open/controller-delegation partial limit update. Each control value
+ * is written as one complete write (no partial continuation). Writes
+ * then run in memory.max, pids.max, cgroup.procs order; a failure after
+ * an earlier limit was written leaves that limit applied, so a caller
+ * must terminate the worker and use a fresh delegated cgroup instead of
+ * retrying. The function writes only the known cgroup control files,
+ * with O_NOFOLLOW/O_CLOEXEC, and can move the current process into the
+ * cgroup after setting limits.
  *
  * A cgroup is not a substitute for Landlock/seccomp: it is a resource
  * boundary, not a pathname/network capability.
@@ -192,11 +215,17 @@ struct LinuxIsolationSupport
 	bool filesystem = false;
 	bool tcpNetwork = false;
 	bool udpNetwork = false;
+	// Landlock ABI 6 scopes signals and abstract UNIX sockets to the domain.
+	bool scopedIpc = false;
 	bool seccompFilter = false;
 	bool capabilities = false;
 	bool userNamespaces = false;
 	bool networkNamespaces = false;
 	bool cgroupV2 = false;
+	// Root cgroup.controllers lists the controller; delegation to a child
+	// cgroup still depends on subtree_control and file ownership.
+	bool cgroupV2Memory = false;
+	bool cgroupV2Pids = false;
 };
 
 LinuxIsolationSupport ProbeLinuxIsolation ();

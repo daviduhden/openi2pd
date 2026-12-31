@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <cstddef>
 #include <cstdio>
 #include <memory>
 #include <cerrno>
@@ -28,6 +29,7 @@
 #include <signal.h>
 #include <string>
 #include <sys/mman.h>
+#include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -53,6 +55,17 @@ struct ChildResult
 {
 	int status = -1;
 };
+
+template <typename Body>
+ChildResult RunRawChild (Body body)
+{
+	pid_t pid = fork ();
+	assert (pid >= 0);
+	if (pid == 0) _exit (body ());
+	int status = 0;
+	assert (waitpid (pid, &status, 0) == pid);
+	return ChildResult { status };
+}
 
 template <typename Body>
 ChildResult RunChild (const LinuxSandboxProfile & profile, Body body, std::atomic<int> * sealedPhase = nullptr)
@@ -158,10 +171,12 @@ int ExpectStorageDeniesNetwork ()
 
 int ExpectStorageDeniesExec ()
 {
-	char * const argv[] = { const_cast<char *> ("/bin/true"), nullptr };
+	// If the sandbox regresses and execve succeeds, /bin/false exits 1 so
+	// the denial test cannot accidentally observe a successful exit 0.
+	char * const argv[] = { const_cast<char *> ("/bin/false"), nullptr };
 	char * const envp[] = { nullptr };
 	errno = 0;
-	execve ("/bin/true", argv, envp);
+	execve ("/bin/false", argv, envp);
 	return (errno == EACCES || errno == EPERM) ? 0 : 2;
 }
 
@@ -339,6 +354,165 @@ int ExpectWorkerPrivileges ()
 	return verified ? 0 : 2;
 }
 
+int ExpectMissingNoNewPrivsRejected ()
+{
+	if (prctl (PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) == 1)
+	{
+		// The test runner already carries no_new_privs; the kernel cannot
+		// clear it, so report an explicit skip to main().
+		return 77;
+	}
+	auto verified = VerifyWorkerPrivileges ();
+	if (verified) return 2;
+	return verified.error ().find ("PR_SET_NO_NEW_PRIVS") != std::string::npos ? 0 : 3;
+}
+
+int ExpectCapabilityStageContract ()
+{
+	const bool noNewPrivs = prctl (PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) == 1;
+	auto prepared = PrepareCapabilitiesBeforeCredentialDrop ();
+	if (!prepared)
+	{
+		// An unprivileged process cannot clear an inherited bounding set;
+		// the stage must reject that state until no-new-privs is present.
+		if (noNewPrivs) return 2;
+		if (prepared.error ().find ("no-new-privileges") == std::string::npos) return 3;
+		// The rejection path was exercised. Set the compensating invariant
+		// and verify both success stages in the same child.
+		if (prctl (PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return 4;
+		auto retried = PrepareCapabilitiesBeforeCredentialDrop ();
+		if (!retried) return 5;
+		auto cleared = ClearCapabilitiesAfterCredentialDrop ();
+		return cleared ? 0 : 6;
+	}
+	if (!noNewPrivs)
+	{
+		// Success without no-new-privs is only valid when this runner
+		// already had an empty bounding set (for example
+		// setpriv --bounding-set=-all).
+		bool retained = false;
+#ifdef PR_CAPBSET_READ
+		for (int capability = 0; capability <= 63; ++capability)
+		{
+			errno = 0;
+			const int state = prctl (PR_CAPBSET_READ, capability, 0, 0, 0);
+			if (state == 1) retained = true;
+			else if (state < 0 && errno != EINVAL)
+				return 7;
+		}
+#endif
+		if (retained) return 8;
+	}
+	auto cleared = ClearCapabilitiesAfterCredentialDrop ();
+	return cleared ? 0 : 9;
+}
+
+int ExpectStorageDeniesNewProcessSyscalls ()
+{
+#ifdef SYS_process_madvise
+	errno = 0;
+	if (::syscall (SYS_process_madvise, -1L, 0L, 0L, 0L, 0L, 0L) != -1 || errno != EACCES) return 2;
+#endif
+#ifdef SYS_process_mrelease
+	errno = 0;
+	if (::syscall (SYS_process_mrelease, -1L, 0L) != -1 || errno != EACCES) return 3;
+#endif
+#ifdef SYS_io_uring_enter
+	errno = 0;
+	if (::syscall (SYS_io_uring_enter, -1L, 0L, 0L, 0L, 0L, 0L) != -1 || errno != EACCES) return 4;
+#endif
+#ifdef SYS_unshare
+	errno = 0;
+	if (::syscall (SYS_unshare, 0L) != -1 || errno != EACCES) return 5;
+#endif
+#ifdef SYS_io_uring_setup
+	errno = 0;
+	if (::syscall (SYS_io_uring_setup, 1L, static_cast<void *> (nullptr)) != -1 || errno != EACCES) return 6;
+#endif
+#ifdef SYS_mount
+	errno = 0;
+	if (::syscall (SYS_mount, nullptr, nullptr, nullptr, 0L, nullptr) != -1 || errno != EACCES) return 7;
+#endif
+#ifdef SYS_setns
+	errno = 0;
+	if (::syscall (SYS_setns, -1L, 0L) != -1 || errno != EACCES) return 8;
+#endif
+#ifdef SYS_open_tree
+	errno = 0;
+	const long tree = ::syscall (SYS_open_tree, AT_FDCWD, "/", 0L);
+	if (tree >= 0)
+	{
+		close (static_cast<int> (tree));
+		return 9;
+	}
+	if (errno != EACCES) return 10;
+#endif
+#if defined(__x86_64__) && defined(SYS_getpid)
+	// x32 syscall numbers share AUDIT_ARCH_X86_64 and must never alias the
+	// native allowlist.
+	errno = 0;
+	if (::syscall (0x40000000L | SYS_getpid) != -1 || errno != EACCES) return 11;
+#endif
+	return 0;
+}
+
+int ExpectNetworkDeniesProcessAuthority ()
+{
+#if defined(SYS_process_vm_readv)
+	struct iovec local { };
+	struct iovec remote { };
+	errno = 0;
+	if (::syscall (SYS_process_vm_readv, getppid (), &local, 1, &remote, 1, 0) >= 0) return 2;
+	if (errno != EACCES && errno != EPERM) return 3;
+#endif
+#ifdef SYS_kcmp
+	errno = 0;
+	if (::syscall (SYS_kcmp, getpid (), getpid (), 0, 0, 0) != -1 || errno != EACCES) return 4;
+#endif
+	// /bin/false exits 1 if execve unexpectedly succeeds.
+	char * const argv[] = { const_cast<char *> ("/bin/false"), nullptr };
+	char * const envp[] = { nullptr };
+	errno = 0;
+	execve ("/bin/false", argv, envp);
+	if (errno != EACCES && errno != EPERM) return 5;
+	errno = 0;
+	const pid_t child = fork ();
+	if (child == 0) _exit (0);
+	if (child > 0)
+	{
+		int status = 0;
+		waitpid (child, &status, 0);
+		return 6;
+	}
+	if (errno != EACCES && errno != EPERM) return 7;
+	const int fd = socket (AF_INET, SOCK_DGRAM, 0);
+	if (fd < 0) return 8;
+	close (fd);
+	return 0;
+}
+
+int ExpectLandlockScopedAbstractUnix (const std::string & name)
+{
+	const int fd = socket (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (fd < 0) return 2;
+	struct sockaddr_un address { };
+	address.sun_family = AF_UNIX;
+	if (name.size () + 1 > sizeof (address.sun_path))
+	{
+		close (fd);
+		return 3;
+	}
+	address.sun_path[0] = '\0';
+	std::memcpy (address.sun_path + 1, name.data (), name.size ());
+	const socklen_t length = static_cast<socklen_t> (offsetof (struct sockaddr_un, sun_path) + 1 + name.size ());
+	errno = 0;
+	const int result = connect (fd, reinterpret_cast<struct sockaddr *> (&address), length);
+	const int error = errno;
+	close (fd);
+	if (result == 0) return 4;
+	return (error == EACCES || error == EPERM) ? 0 : 5;
+}
+
 int ExpectStorageAllowsWritablePath (const std::string & file)
 {
 	const int fd = open (file.c_str (), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
@@ -390,10 +564,35 @@ int ExpectNetworkDeniesWrite (const std::string & file)
 
 int ExpectNoEffectiveCapabilities ()
 {
+	if (prctl (PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1) return 2;
 	struct __user_cap_header_struct header { _LINUX_CAPABILITY_VERSION_3, 0 };
 	struct __user_cap_data_struct data[2] { };
-	if (syscall (SYS_capget, &header, data) != 0) return 2;
-	if (data[0].effective != 0 || data[0].permitted != 0 || data[1].effective != 0 || data[1].permitted != 0) return 3;
+	if (syscall (SYS_capget, &header, data) != 0) return 3;
+	if (data[0].effective != 0 || data[0].permitted != 0 || data[0].inheritable != 0 || data[1].effective != 0
+		|| data[1].permitted != 0 || data[1].inheritable != 0)
+		return 4;
+#if defined(PR_CAP_AMBIENT) && defined(PR_CAP_AMBIENT_IS_SET)
+	for (int capability = 0; capability <= 63; ++capability)
+	{
+		errno = 0;
+		const int state = prctl (PR_CAP_AMBIENT, PR_CAP_AMBIENT_IS_SET, capability, 0, 0);
+		if (state == 1) return 5;
+		if (state < 0 && errno != EINVAL) return 6;
+	}
+#endif
+#ifdef PR_CAPBSET_READ
+	bool retained = false;
+	for (int capability = 0; capability <= 63; ++capability)
+	{
+		errno = 0;
+		const int state = prctl (PR_CAPBSET_READ, capability, 0, 0, 0);
+		if (state == 1)
+			retained = true;
+		else if (state < 0 && errno != EINVAL)
+			return 7;
+	}
+	if (::geteuid () == 0 && retained) return 8;
+#endif
 	return 0;
 }
 
@@ -465,6 +664,19 @@ int ExpectLogDeniesInetAllowsUnix ()
 	const int unixSocket = socket (AF_UNIX, SOCK_DGRAM, 0);
 	if (unixSocket < 0) return 4;
 	close (unixSocket);
+	return 0;
+}
+
+int ExpectMonotonicSocketFilters ()
+{
+	auto network = GetLinuxSandboxProfile (WorkerClass::Network);
+	if (!ApplyLinuxIpcLockdown (network)) return 2;
+	// The network bootstrap filter leaves sockets unrestricted; it must not
+	// suppress a later local-only filter request on the same thread.
+	if (ExpectNetworkCanCreateSocket () != 0) return 3;
+	auto log = GetLinuxSandboxProfile (WorkerClass::Log);
+	if (!ApplyLinuxIpcLockdown (log)) return 4;
+	if (ExpectLogDeniesInetAllowsUnix () != 0) return 5;
 	return 0;
 }
 
@@ -588,9 +800,35 @@ int main ()
 	unsafeLog = log;
 	unsafeLog.requireNetworkNamespace = true;
 	assertRejected (unsafeLog);
+	auto contradictoryNetwork = network;
+	contradictoryNetwork.denyInetSockets = true;
+	assertRejected (contradictoryNetwork);
+
+	assert (!ApplyLinuxCgroupV2Limits (LinuxCgroupV2Limits { }));
+	assert (!ApplyLinuxCgroupV2Limits (LinuxCgroupV2Limits { "relative", 0, 0, false }));
+	assert (!ApplyLinuxCgroupV2Limits (LinuxCgroupV2Limits { "/", 0, 0, false }));
+	assert (!ApplyLinuxCgroupV2Limits (LinuxCgroupV2Limits { "//", 0, 0, false }));
+	assert (!ApplyLinuxCgroupV2Limits (LinuxCgroupV2Limits { "///", 0, 0, false }));
+	assert (!ApplyLinuxCgroupV2Limits (LinuxCgroupV2Limits { std::string ("/tmp/\0x", 7), 0, 0, false }));
+	const auto missingNoNewPrivs = RunRawChild (&ExpectMissingNoNewPrivsRejected);
+	if (WIFEXITED (missingNoNewPrivs.status) && WEXITSTATUS (missingNoNewPrivs.status) == 77)
+		std::fputs ("SKIP: no-new-privileges already set; rejection branch unavailable\n", stderr);
+	else
+		RequireExitZero (missingNoNewPrivs, "missing no-new-privs rejected");
+	RequireExitZero (RunRawChild (&ExpectCapabilityStageContract), "capability stage contract");
 
 	const auto support = ProbeLinuxIsolation ();
+	assert (support.scopedIpc == (support.landlockAbi >= 6));
+	if (support.cgroupV2)
+	{
+		assert (ApplyLinuxCgroupV2Limits (LinuxCgroupV2Limits { "/sys/fs/cgroup", 0, 0, false }).has_value ());
+	}
+	else
+	{
+		assert (!support.cgroupV2Memory && !support.cgroupV2Pids);
+	}
 	if (!support.seccompFilter) return 77;
+	RequireExitZero (RunRawChild (&ExpectMonotonicSocketFilters), "monotonic socket filters");
 	// The log supervisor installs seccomp independently of Landlock.
 	RequireExitZero (RunSupervisorBootstrapChild (), "supervisor bootstrap");
 
@@ -612,6 +850,15 @@ int main ()
 	// test
 	// meaningless.
 	const std::string outside = std::string (created) + "-outside";
+	assert (!ApplyLinuxCgroupV2Limits (LinuxCgroupV2Limits { created, 0, 0, false }));
+	const std::string cgroupLink = std::string (created) + "/cgroup-link";
+	const std::string sysLink = std::string (created) + "/sys-link";
+	assert (symlink ("/sys/fs/cgroup", cgroupLink.c_str ()) == 0);
+	assert (symlink ("/sys", sysLink.c_str ()) == 0);
+	assert (!ApplyLinuxCgroupV2Limits (LinuxCgroupV2Limits { cgroupLink, 0, 0, false }));
+	assert (!ApplyLinuxCgroupV2Limits (LinuxCgroupV2Limits { sysLink + "/fs/cgroup", 0, 0, false }));
+	assert (unlink (sysLink.c_str ()) == 0);
+	assert (unlink (cgroupLink.c_str ()) == 0);
 
 	// The verifier reuses this policy with no delegated path.
 	const auto verifier = GetLinuxSandboxProfile (WorkerClass::Crypto);
@@ -628,6 +875,7 @@ int main ()
 	RequireExitZero (RunChild (storageProfile, &ExpectStorageDeniesSocketpair), "storage socketpair");
 	RequireExitZero (RunChild (storageProfile, &ExpectStorageDeniesProcessMemory), "storage process memory");
 	RequireExitZero (RunChild (storageProfile, &ExpectStorageDeniesPidfdOpen), "storage pidfd open");
+	RequireExitZero (RunChild (storageProfile, &ExpectStorageDeniesNewProcessSyscalls), "storage process syscalls");
 	RequireExitZero (RunChild (storageProfile, &ExpectStorageDeniesExec), "storage exec");
 	RequireExitZero (RunChild (storageProfile, &ExpectStorageDeniesFork), "storage fork");
 	RequireExitZero (RunChild (storageProfile, &ExpectStorageDeniesOutsideRead), "storage outside read");
@@ -808,6 +1056,26 @@ int main ()
 	unlink (outside.c_str ());
 
 	RequireExitZero (RunChild (networkProfile, &ExpectNetworkCanCreateSocket), "network socket");
+	RequireExitZero (RunChild (networkProfile, &ExpectNetworkDeniesProcessAuthority), "network bootstrap denials");
+	if (support.scopedIpc)
+	{
+		const std::string scopeName = "openi2pd-linux-sandbox-scope-" + std::to_string (getpid ());
+		const int listener = socket (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+		assert (listener >= 0);
+		struct sockaddr_un scopeAddress { };
+		scopeAddress.sun_family = AF_UNIX;
+		assert (scopeName.size () + 1 <= sizeof (scopeAddress.sun_path));
+		scopeAddress.sun_path[0] = '\0';
+		std::memcpy (scopeAddress.sun_path + 1, scopeName.data (), scopeName.size ());
+		const socklen_t scopeLength
+			= static_cast<socklen_t> (offsetof (struct sockaddr_un, sun_path) + 1 + scopeName.size ());
+		assert (bind (listener, reinterpret_cast<struct sockaddr *> (&scopeAddress), scopeLength) == 0);
+		assert (listen (listener, 1) == 0);
+		RequireExitZero (
+			RunChild (networkProfile, [&] { return ExpectLandlockScopedAbstractUnix (scopeName); }),
+			"landlock scoped abstract unix");
+		close (listener);
+	}
 	// The seal denies writes to stderr. Share a numeric phase with
 	// the parent before fork and sample it only after waitpid.
 	using Phase = std::atomic<int>;
