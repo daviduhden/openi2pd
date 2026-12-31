@@ -392,13 +392,13 @@ jobs:
                 echo "failed to stage DLL: $name" >&2
                 return 1
               }
-              cmp -s "$library" "$destination/$name" || {
+              [ "$(sha256sum < "$library")" = "$(sha256sum < "$destination/$name")" ] || {
                 echo "staged DLL differs from source: $name" >&2
                 return 1
               }
             done < "$paths"
             objdump -p "$image" > "$report.pe" || return 1
-            sed -e 's/\r$//' -n 's/^[[:space:]]*DLL Name: //p' \
+            sed -n -e 's/\r$//' -e 's/^[[:space:]]*DLL Name: //p' \
               "$report.pe" > "$report.imports"
             [ -s "$report.imports" ] || {
               echo "missing PE import table for $image" >&2
@@ -586,13 +586,13 @@ jobs:
                 echo "failed to stage DLL: $name" >&2
                 return 1
               }
-              cmp -s "$library" "$destination/$name" || {
+              [ "$(sha256sum < "$library")" = "$(sha256sum < "$destination/$name")" ] || {
                 echo "staged DLL differs from source: $name" >&2
                 return 1
               }
             done < "$paths"
             objdump -p "$image" > "$report.pe" || return 1
-            sed -e 's/\r$//' -n 's/^[[:space:]]*DLL Name: //p' \
+            sed -n -e 's/\r$//' -e 's/^[[:space:]]*DLL Name: //p' \
               "$report.pe" > "$report.imports"
             [ -s "$report.imports" ] || {
               echo "missing PE import table for $image" >&2

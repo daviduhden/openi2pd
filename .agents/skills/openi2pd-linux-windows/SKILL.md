@@ -387,10 +387,12 @@ worker exit; retain both without removing containment to change results.
   minimal environment intentionally has no `PATH`. The staging checker
   ignores unresolved `api-ms-win-*`/`ext-ms-win-*` API-set entries just as
   its PE import pass does, but fails on every other unresolved loader entry
-  or malformed `ldd` line. The startup-probe fixture returns distinct exit
-  codes for argument, handle and minimal-environment checks and prints the
-  child status before its assertion so failures remain diagnosable through
-  the NUL standard handles.
+  or malformed `ldd` line. The MSYS2 base environment may lack diffutils
+  `cmp`; compare staged copies with `sha256sum` and place `sed -n` before
+  `-e` expressions so the staging helper works in the CI shell. The
+  startup-probe fixture returns distinct exit numbers for argument, handle
+  and minimal-environment checks and prints the child status before its
+  assertion so failures remain diagnosable through the NUL standard handles.
 - Restricted worker tokens are validated by effective privileges, disabled/
   deny-only administrative groups, restricting SIDs, low integrity and the
   default DACL, not `TokenElevation`: `LUA_TOKEN` created from an elevated
