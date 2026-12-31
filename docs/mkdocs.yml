@@ -30,6 +30,7 @@ repo_url: https://github.com/daviduhden/openi2pd
 nav:
   - Home: index.md
   - User Guide:
+      - Overview: user-guide/README.md
       - Getting started: user-guide/getting-started.md
       - Installing: user-guide/install.md
       - Running: user-guide/run.md
@@ -51,6 +52,7 @@ nav:
           - Terminal support: user-guide/tui/terminal-compatibility.md
           - Troubleshooting: user-guide/tui/troubleshooting.md
       - Client services: user-guide/services.md
+      - Mail over I2P: user-guide/mail/README.md
       - Terminal mail: user-guide/mail/terminal.md
       - OpenPGP mail: user-guide/mail/openpgp.md
       - Mail on Windows: user-guide/mail/windows.md
@@ -77,7 +79,13 @@ nav:
   - Glossary: glossary.md
   - Administration: administration/README.md
   - Development: development/README.md
-  - Maintainers: maintainers/README.md
+  - Maintainers:
+      - Overview: maintainers/README.md
+      - Versioning: maintainers/versioning.md
+      - Release process: maintainers/release-process.md
+      - Continuous integration: maintainers/continuous-integration.md
+      - Reproducible builds: maintainers/reproducible-builds.md
+      - Upstream synchronization: maintainers/upstream-synchronization.md
   - Technical reference:
       - Branding:
           - Overview: branding/README.md
@@ -91,6 +99,13 @@ nav:
           - IRC: architecture/irc.md
           - OTR: architecture/otr.md
           - Platform capabilities: architecture/platform-capabilities.md
+      - Compatibility:
+          - Overview: compatibility/README.md
+          - Java I2P: compatibility/java-i2p.md
+          - Feature parity: compatibility/feature-parity.md
+          - Interoperability: compatibility/interoperability.md
+          - Supported platforms: compatibility/supported-platforms.md
+          - Known limitations: compatibility/known-limitations.md
           - Mail compatibility: compatibility/mail.md
           - IRC compatibility: compatibility/irc.md
       - Platforms:
@@ -102,8 +117,7 @@ nav:
           - ReactOS: experimental/reactos.md
           - FreeDOS: experimental/freedos.md
           - FreeDOS remote client: experimental/freedos-remote-client.md
-      - Interoperability: INTEROPERABILITY.md
-      - Interoperability program:
+      - Interoperability reference:
           - Overview: interoperability/README.md
           - Reference: interoperability/reference.md
           - Protocols: interoperability/protocols.md
@@ -121,19 +135,6 @@ nav:
           - Test matrix: interoperability/test-matrix.md
           - Known differences: interoperability/known-differences.md
           - Validation: interoperability/validation.md
-      - Functional parity: FEATURE-PARITY.md
-      - Functional parity program:
-          - Overview: parity/README.md
-          - Reference: parity/reference.md
-          - Inventory: parity/inventory.md
-          - Proposals: parity/proposals.md
-          - Dependencies: parity/dependencies.md
-          - Implementation: parity/implementation.md
-          - Coverage: parity/coverage.md
-          - Exceptions: parity/exceptions.md
-          - Validation: parity/validation.md
-          - Remaining work: parity/remaining-work.md
-          - Continuation: parity/CONTINUATION.md
       - Dependencies: dependencies.md
       - C++23: cpp23-migration.md
       - Build system: build-system.md
@@ -157,14 +158,9 @@ nav:
       - Android JNI status: android-jni-status.md
       - Android Java 25: android-java25.md
       - Android release signing: android-release-signing.md
-      - Security audit: security-audit.md
       - Testing: testing.md
       - OpenBSD validation: security/openbsd-validation.md
       - CI policy: ci.md
-      - Validation matrix: ci/VALIDATION-MATRIX.md
-      - Supervisor approval: ci/SUPERVISOR-APPROVAL.md
-      - Pending checks: ci/PENDING-VALIDATIONS.md
-      - Regression history: ci/REGRESSION-HISTORY.md
       - 4.3.0 release notes: releases/4.3.0.md
       - 4.2.0 release notes: releases/4.2.0.md
       - Stable release checklist: releases/RELEASE-CHECKLIST.md
@@ -233,7 +229,6 @@ nav:
   - Developer:
       - Guide: developer-guide/README.md
       - Source documentation: source-documentation.md
-      - Build regressions: BUILD-REGRESSIONS.md
       - Requirements: devs/building/requirements.md
       - Linux and OpenBSD: devs/building/unix.md
       - Windows: devs/building/windows.md
@@ -251,7 +246,12 @@ nav:
   - Protocols: protocols/README.md
   - Security:
       - Overview: security/README.md
+      - Architecture: security/architecture.md
       - Logs and privacy: security/privacy.md
+      - Network privacy: security/network-privacy.md
+      - Secure storage: security/secure-storage.md
+      - Configuration: security/configuration.md
+      - Limitations: security/limitations.md
       - Vulnerability management: security/vulnerability-management.md
       - GitHub security integration: security/github-security.md
       - Privilege separation: security/privilege-separation.md
@@ -260,6 +260,12 @@ nav:
       - Windows worker IPC: security/windows-worker-ipc.md
       - Threat model: security/threat-model.md
       - Memory safety and concurrency: security/memory-safety-2026.md
+      - OpenBSD: security/platforms/openbsd.md
+      - Linux: security/platforms/linux.md
+      - FreeBSD: security/platforms/freebsd.md
+      - Windows: security/platforms/windows.md
+      - macOS: security/platforms/macos.md
+      - Android: security/platforms/android.md
   - About:
       - Community: about/community.md
       - History: about/history.md

@@ -202,16 +202,11 @@ foreach(needle IN ITEMS
     "Administrator actions"
     "generate-report"
     "sha_pinning_required: true"
-    "non_fast_forward"
-    "`actions`, `c-cpp`, `go`, `java-kotlin` and `ruby`"
-    "51494472215"
-    "JavaScript/TypeScript"
-    "javascript-typescript"
-    "cancelled runs"
-    "24 assets"
-    "79cf34a95"
-    "a5361a4e0afafcd8ea3b89a0c8edd15f6bb6783b"
-    "CodeQL-only")
+    "non-fast-forward"
+    "`actions`, `c-cpp`, `go`,"
+    "`java-kotlin` and `ruby`"
+    "default query suite"
+    "not a substitute for manual")
   assert_present("${github_security_docs}" "${needle}"
     "GitHub security documentation contract")
 endforeach()

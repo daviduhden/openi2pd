@@ -7,38 +7,85 @@ and license details.
 
 ![openi2pd](assets/branding/logo-horizontal.svg)
 
-openi2pd connects applications to [I2P](https://i2p.net/), a network
-where routers carry messages through encrypted tunnels. You can browse
-I2P sites, publish a service or share files with other I2P users.
-Only applications configured to use the router send traffic through it.
+## Overview
 
-Start with [your first connection](docs/user-guide/getting-started.md)
-or read the short guide in [Español](docs/es/README.md),
-[Русский](docs/ru/README.md) or [简体中文](docs/zh-Hans/README.md).
+openi2pd is a native C++23 I2P router. [I2P](https://i2p.net/) is an
+overlay network that carries messages between endpoints through encrypted
+tunnels. openi2pd lets you browse I2P sites, publish services and share
+files with other I2P users. It runs as a long-lived router on your machine;
+only applications configured to use its local proxies or tunnels send
+traffic through it.
 
-If your package omits the manuals, use the [online documentation](https://github.com/daviduhden/openi2pd/tree/main/docs).
+The project is a fork of [i2pd](https://github.com/PurpleI2P/i2pd). The
+binary, service and data-path names keep the traditional `i2pd` spelling for
+compatibility with existing installations. The desktop router and terminal
+client do not require a JVM.
+
+Start with [your first connection](docs/user-guide/getting-started.md), or
+read the short guides in [Español](docs/es/README.md),
+[Русский](docs/ru/README.md) and [简体中文](docs/zh-Hans/README.md).
+
+## Features
+
+- Native I2P router with NTCP2 and SSU2 transports, I2NP message routing,
+  tunnel building, netDb and signed reseeding. Post-quantum transport modes
+  are available when the selected cryptographic provider supports them.
+- Local application interfaces for HTTP proxying (`127.0.0.1:4444`), SOCKS5
+  (`127.0.0.1:4447`), SAM, and optional I2CP, BOB and I2PControl services.
+- Native terminal interface (`i2pd-tui`) over a local socket or named pipe.
+  The former HTTP administrative console has been removed.
+- Native BitTorrent over I2P with I2P trackers, DHT and peer exchange, a
+  terminal transfer console and an optional loopback JSON-RPC endpoint.
+- Optional privilege-separation workers and platform sandboxing where
+  supported. The router core still retains network, storage and key
+  authority; review the [security documentation](docs/security/README.md)
+  before deployment.
+- Android application with a foreground router service, local client
+  services, torrents and Storage Access Framework (SAF) storage.
+- Desktop and Android interfaces in English, Spanish, Russian and Simplified
+  Chinese.
+- The 4.3.0 development tree adds optional native Unix mail (`i2pd-mail`) and
+  IRC (`i2pd-irc`) clients, expanded terminal workspace features and Android
+  mail/IRC screens. The native clients are opt-in build components and are
+  not part of the published 4.2.0 packages. Optional Windows mail/IRC source
+  paths are source-reviewed only and are not included by the Windows release
+  helper.
+
+## Supported Platforms
+
+| Platform | Status and installation path |
+|---|---|
+| Linux | Published Debian/Devuan/Ubuntu, Fedora RPM and Arch/Artix packages or source builds; the Linux Homebrew tap builds from source. Fedora Atomic/bootc images are supported through the RPM layout. Local Gentoo, Nix/NixOS and GNU Guix recipes are experimental templates. |
+| OpenBSD amd64 | Published 4.2.0 archive for OpenBSD 8.0, source builds and local rc.d/sandbox files. The port template is a local template and is not published or validated. |
+| Windows x86-64 | Published 4.2.0 ZIP for Windows 10 or newer. The router and TUI use a local named pipe. Optional Windows mail/IRC clients are source-only and not release artifacts. |
+| Android arm64-v8a | Published 4.2.0 signed APK for Android 10 or later. Application ID: `dev.uhden.i2pd`. |
+| Docker | Build a local image from [`contrib/docker/Dockerfile`](contrib/docker/Dockerfile). |
+
+macOS, FreeBSD, NetBSD and Solaris are **not supported release platforms**;
+FreeBSD, NetBSD and macOS have experimental source-build notes only. ReactOS
+is an experimental source boundary and FreeDOS is blocked. See the
+[installation guide](docs/user-guide/install.md) and
+[compatibility matrix](docs/packaging/COMPATIBILITY.md).
 
 ## Installation
 
-[Download the stable release, 4.2.0](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0).
-Match the asset to your operating system and CPU, then verify its checksum
-before installing. The [installation guide](docs/user-guide/install.md)
-distinguishes published packages, source builds and experimental recipes.
+The latest published stable release is **4.2.0**. Download it from the
+[4.2.0 release page](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0),
+choose the asset matching your operating system and CPU, and verify it
+against `SHA256SUMS` and `SHA512SUMS` before installing. On Android, also
+verify the signing certificate of the APK.
 
-| Platform | Choose a 4.2.0 download |
-|---|---|
-| Linux x86-64 | Match the DEB, RPM or Pacman package to your distribution. Install the TUI package separately. |
-| OpenBSD amd64 | Use the OpenBSD archive. The ports template has a separate installation procedure. |
-| Windows x86-64 | Extract the ZIP and run `i2pd.exe` and `i2pd-tui.exe` under the same account. |
-| Android arm64 | Install the signed APK. Check the [Android guide](docs/user-guide/android.md) before updating. |
+The source tree currently identifies itself as **4.3.0**, which is a release
+candidate with publication pending. No `v4.3.0` tag, release assets or
+checksums exist yet, and 4.2.0 checksums must not be used for candidate
+builds. The [installation guide](docs/user-guide/install.md) distinguishes
+published packages, local source builds and experimental recipes. Review the
+[4.2.0 release notes](docs/releases/4.2.0.md) before upgrading and the
+[4.3.0 release notes](docs/releases/4.3.0.md) for the pending candidate.
 
-[FreeBSD](docs/packaging/FREEBSD.md) and [macOS](docs/packaging/MACOS.md)
-have separate portability notes. Review the
-[4.2.0 upgrade instructions](docs/releases/4.2.0.md) before updating.
+## Quick Start
 
-## Quick start
-
-On a Linux machine with the packaged systemd service installed, run
+On a Linux host with the packaged systemd service installed:
 
 ```sh
 sudo systemctl start i2pd
@@ -46,70 +93,158 @@ systemctl status i2pd
 sudo -u i2pd i2pd-tui --service
 ```
 
-Look for an active service, then watch the peer and tunnel counts in the
-[terminal interface](docs/user-guide/terminal-interface.md). First startup
+An active service confirms that the process started, not that the router is
+ready for traffic. Watch peer and tunnel counts in the
+[terminal interface](docs/user-guide/terminal-interface.md); first startup
 can take several minutes. Closing the terminal leaves the router running.
-Stop it with `sudo systemctl stop i2pd`.
+Stop the service with `sudo systemctl stop i2pd`.
 
-To visit an I2P site, set the HTTP proxy in a separate browser profile
-to `127.0.0.1:4444`. For SOCKS5 applications, use `127.0.0.1:4447` and
-send hostnames to the proxy. Keep these listeners local. If a site
-doesn't load, [check connectivity](docs/user-guide/troubleshooting.md)
-before changing your settings.
-See [getting started](docs/user-guide/getting-started.md) for other
-platforms and the [configuration reference](docs/user-guide/configuration.md)
-for changing defaults.
+For a personal foreground instance, run `i2pd --foreground --log=stdout` in
+one terminal and `i2pd-tui` in another terminal under the same account. Use
+`i2pd --version` and `i2pd --help` to check the installed binaries.
 
-## What you can do
+To browse an I2P site, set the HTTP proxy in a separate browser profile to
+`127.0.0.1:4444`. For SOCKS5 applications, use `127.0.0.1:4447` and send
+hostnames to the proxy. Keep these listeners local. If a site does not load,
+[check connectivity](docs/user-guide/troubleshooting.md) before changing
+settings. See [getting started](docs/user-guide/getting-started.md) for
+other platforms and the [user guide](docs/user-guide/README.md) for
+task-oriented instructions.
 
-- [Connect applications and publish services](docs/user-guide/services.md)
-  through HTTP, SOCKS, SAM or a dedicated tunnel.
-- [Manage BitTorrent transfers](docs/user-guide/torrents.md) using the
-  built-in I2P-only client.
-- [Run the Android app](docs/user-guide/android.md) with a foreground
-  service and storage you select.
-- Use the optional desktop [mail](docs/user-guide/mail/terminal.md) and
-  [IRC](docs/user-guide/irc/README.md) clients over dedicated I2P
-  tunnels; the development tree also contains statically reviewed native
-  [Windows mail](docs/user-guide/mail/windows.md) and
-  [Windows IRC](docs/user-guide/irc/windows.md) source paths. The
-  development tree offers optional
-  [OpenPGP for mail](docs/user-guide/mail/openpgp.md) and
-  [OTR for private IRC messages](docs/user-guide/irc/README.md#protect-private-messages).
-- Check the [Windows platform](docs/platforms/windows.md) and
-  [component compatibility](docs/platforms/compatibility.md) pages for
-  experimental ReactOS and blocked FreeDOS statuses.
-- [Administer a router](docs/administration/README.md) with native
-  tools. The desktop router runs natively in C++23 without a JVM.
+## Configuration
 
-For applications written for I2P Java, check the
-[protocol differences](docs/interoperability/known-differences.md)
-before moving a destination or changing its keys.
+The router reads `i2pd.conf` from its data directory (or the path selected
+with `--conf`). Settings use one `key = value` per line, with optional
+sections:
 
-See the [documentation](docs/index.md), [language options](docs/i18n.md),
-[Java compatibility limits](docs/INTEROPERABILITY.md) and
-[troubleshooting guide](docs/user-guide/troubleshooting.md).
-
-## Building and contributing
-
-With the [build dependencies](docs/dependencies.md) installed, a Unix
-build uses CMake and Ninja.
-
-```sh
-cmake -S build -B out -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build out
+```ini
+[httpproxy]
+address = 127.0.0.1
+port = 4444
 ```
 
-See the [build and test guide](docs/development/README.md) and
-[contribution process](https://github.com/daviduhden/openi2pd/blob/main/CONTRIBUTING.md).
+Command-line options override file settings. Restart the router after
+changing the main configuration file; tunnel-only changes can be reloaded
+with the service manager's reload action or `SIGHUP`. Individual client and
+server tunnels are defined in `tunnels.conf`. See the
+[configuration reference](docs/user-guide/configuration.md),
+[tunnel configuration](docs/user-guide/tunnels.md) and
+[sample configuration](contrib/i2pd.conf).
 
-## Help and security
+## Terminal Interface
 
-Use [GitHub issues](https://github.com/daviduhden/openi2pd/issues) for
-ordinary bugs. Report vulnerabilities [privately](https://github.com/daviduhden/openi2pd/blob/main/SECURITY.md).
+`i2pd-tui` is a separate interactive client that connects to the running
+router over a local IPC channel: a mode `0600` Unix socket or a local
+Windows named pipe. Run it as the same account as the router, or with
+`--service` for the standard packaged service layout. It provides status,
+peers, tunnels, netDb, destinations, services, logs, settings and torrent
+controls. Closing the client leaves the router running.
+
+The 4.3.0 candidate adds non-interactive `--query`, `--apply`, `--json` and
+`--watch-progress` modes. Use `i2pd-tui --help` to see which options your
+installed build supports. See the
+[terminal interface guide](docs/user-guide/terminal-interface.md),
+[terminal handbook](docs/user-guide/tui/README.md) and
+[command-line reference](docs/user-guide/command-line.md).
+
+## Android
+
+The published 4.2.0 APK is signed for `arm64-v8a`, supports Android 10 or
+later, and uses application ID `dev.uhden.i2pd`. Updates must use the same
+package ID, production signing identity and a newer version code. The app
+runs a foreground router service, provides local client services and
+torrents, and uses SAF grants for user-selected storage.
+
+The pending 4.3.0 candidate modernizes the interface to Material 3
+Expressive Views and can include optional mail and IRC screens; it is not
+yet published or device-validated. Check the
+[Android guide](docs/user-guide/android.md) and
+[installation and update steps](docs/user-guide/android/setup.md) before
+installing or upgrading.
+
+## BitTorrent over I2P
+
+The native BitTorrent engine exchanges peer traffic, tracker requests and
+discovery messages inside I2P. Ordinary Internet trackers, magnets or DHT
+nodes cannot supply peers. Configure a `torrents` tunnel in `tunnels.conf`
+(or use the Android torrent screen), then open the Torrents view in
+`i2pd-tui` with `4`. An optional Transmission-compatible JSON-RPC endpoint
+is loopback-only and disabled by default. Java I2PSnark interoperability
+requires separate transfer, discovery and metadata checks. See
+[sharing files over I2P](docs/user-guide/torrents.md).
+
+## Compatibility
+
+openi2pd targets interoperability with I2P Java 2.14.1. Compatibility is
+tracked per feature and protocol; complete two-way parity or live
+mixed-router coverage is not claimed. For new tunnels connecting to Java
+2.14.1 Streaming, use the default 256-byte destination encryption key field
+(`cryptotype=0`); Java's Streaming signature check fails with a 32-byte
+type-4 identity key. Existing keys and destinations should be preserved.
+See [feature parity](docs/compatibility/feature-parity.md),
+[Java interoperability](docs/compatibility/interoperability.md),
+[known differences](docs/interoperability/known-differences.md) and
+[I2PSnark compatibility](docs/torrent/snark-compatibility.md).
+
+## Documentation
+
+- [Documentation home](docs/index.md)
+- [User guide](docs/user-guide/README.md) and
+  [FAQ](docs/user-guide/FAQ.md)
+- [Glossary](docs/glossary.md)
+- [Administration](docs/administration/README.md) and
+  [service management](docs/service-management.md)
+- [Security documentation](docs/security/README.md)
+- [Development guide](docs/development/README.md) and
+  [architecture overview](docs/architecture.md)
+- [Packaging guides](docs/packaging/README.md)
+- [Language settings](docs/i18n.md)
+
+If your installation omits the manuals, browse the
+[online documentation](https://github.com/daviduhden/openi2pd/tree/main/docs).
+
+## Building from Source
+
+Install the [build dependencies](docs/dependencies.md). The build requires
+CMake 3.24 or newer, Ninja, a C++23 compiler (GCC 13+, Clang 17+ or MSVC
+19.35+), Boost, OpenSSL 3.0.2+ or LibreSSL 4.0+, zlib, and optional
+MiniUPnPc and ncursesw. The CMake source directory is `build/`; use a
+separate output directory for each toolchain or sanitizer configuration.
+
+```sh
+cmake -S build -B out/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build out/native
+ctest --test-dir out/native --output-on-failure
+```
+
+A POSIX `make` front-end delegates to the same CMake graph. See the
+[build and test guide](docs/development/README.md),
+[CMake and POSIX Make reference](docs/build-system.md) and platform build
+guides for Windows, OpenBSD and Android.
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for
+build and test commands, component boundaries, code conventions, review
+expectations, licensing and AI-assistance disclosure. Discuss new
+dependencies, protocol changes and storage migrations before submitting a
+patch. Current priorities are described in [ROADMAP.md](ROADMAP.md). Use
+[GitHub issues](https://github.com/daviduhden/openi2pd/issues) for ordinary
+bugs and feature proposals.
+
+## Security
+
+Report suspected vulnerabilities privately through
+[GitHub Private Vulnerability Reporting](https://github.com/daviduhden/openi2pd/security/advisories/new).
+Do not include private keys, credentials, live peer identities or unsanitized
+logs in public issues or reports. See [SECURITY.md](SECURITY.md) for the
+supported-version policy, disclosure process and deployment guidance, and
+[the security documentation](docs/security/README.md) for threat model and
+sandbox details.
 
 ## License
 
-openi2pd is a fork of [i2pd](https://github.com/PurpleI2P/i2pd) under
-the [BSD 3-Clause license](LICENSE). See [NOTICE](NOTICE) for upstream
-credits and third-party terms.
+openi2pd is a fork of [i2pd](https://github.com/PurpleI2P/i2pd) distributed
+under the [BSD 3-Clause license](LICENSE). Documentation and imported tools
+retain their own license notices. See [NOTICE](NOTICE) for upstream credits
+and third-party terms.

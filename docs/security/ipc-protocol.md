@@ -494,8 +494,14 @@ channel.
   listening, with the expected peer UID and `FD_CLOEXEC`; Linux enables
   `SO_PASSCRED` before use. There is no generic descriptor-passing API.
 - `WindowsServer::AcceptBound()` binds the accepted pipe to the spawned
-  worker PID/session; SID equality alone remains only for legacy/tests.
-  The Windows log path duplicates the append handle only after authentication.
+  worker PID/session, requires an expected container for every
+  AppContainer role, rejects a container for restricted-token roles and
+  requires the peer's low mandatory integrity level; SID equality alone
+  remains only for legacy/tests. `AcceptBoundTestPeer()` is an explicit
+  same-process test seam that preserves user/PID/session/nonce checks but
+  skips the container/low-integrity spawn requirements and must never be
+  used in production. The Windows log path duplicates the append handle
+  only after authentication.
 
 ## Failure behavior
 
@@ -590,23 +596,28 @@ channel uses `MSG_NOSIGNAL`.
 `ImsgChannel::AdoptValidated()` requires a connected, idle `AF_UNIX`
 stream or sequenced-packet socket with the expected peer UID from
 `getpeereid`. It rejects listeners, EOF and pending input, including
-a single byte of a partial frame. Adoption sets `FD_CLOEXEC` and
-nonblocking mode. Descriptor passing uses `imsgbuf_allow_fdpass`
-with at most one registry-authorized descriptor. Ownership transfers
-on successful compose. The receiver detaches a descriptor with
-`imsg_get_fd`, marks it close-on-exec and closes it on rejection.
-The outer imsg type must be zero and its ID must equal the request ID
-of the enclosed project frame. Peer authentication uses the connection
-credentials. The sender-supplied imsg PID provides no identity proof.
+a single byte of a partial frame. Adoption sets `FD_CLOEXEC`,
+nonblocking mode and the `Endpoint` enforcement policy, matching the
+portable channel's refusal budget and descriptor policy. Descriptor
+passing uses `imsgbuf_allow_fdpass` with at most one
+registry-authorized descriptor. Ownership transfers on successful
+compose. The receiver detaches a descriptor with `imsg_get_fd`, marks
+it close-on-exec and closes it on rejection. The outer imsg type must
+be zero and its ID must equal the request ID of the enclosed project
+frame, including on the recoverable-frame-fault path before a typed
+`Error` denial. Peer authentication uses the connection credentials.
+The sender-supplied imsg PID provides no identity proof.
 
 A send first attempts a nonblocking write. A successful return from
 `imsgbuf_write` can leave unsent data. The adapter checks the queue
 and waits for `POLLOUT` before retrying against the original deadline.
 A zero budget permits one attempt. Failure after compose closes the
 channel because delivery is uncertain. Receive checks buffered frames
-before polling. A timeout preserves a partial frame. EOF, a malformed
-frame or a descriptor policy error closes the channel and discards
-buffered data and descriptors.
+before polling. A timeout preserves a partial frame. EOF, an
+unattributable frame, a malformed imsg envelope or a descriptor policy
+error beyond the endpoint budget closes the channel and discards
+buffered data and descriptors; attributable endpoint faults are
+answered once within the shared budget.
 `test-privsep-openbsd-imsg` covers the adapter in the manual OpenBSD
 lane. Current changes await execution.
 
@@ -634,7 +645,7 @@ provides no evidence about the storage channel.
 | Requirement | OpenBSD | Linux | Windows |
 |---|---|---|---|
 | Local transport | UNIX `SOCK_SEQPACKET` (implemented); native `imsg` adapter prepared/tested in CI | UNIX `SOCK_SEQPACKET` (implemented) | Local message-mode Named Pipe (`PIPE_TYPE_MESSAGE`, `PIPE_REJECT_REMOTE_CLIENTS`) implemented with random per-spawn names, server-authenticated connect, listener re-arm and cancel/drain hardening; opt-in log and fixed-storage workers plus the supervisor use it |
-| Peer identity | `getpeereid(3)` at adoption (implemented) | `SO_PEERCRED` at adoption plus a spawner-set per-frame `SCM_CREDENTIALS` expectation (uid/gid/pid, root-parent allowance) | Client PID/session, token user SID and exact AppContainer SID (when used) via `AcceptBound`; it impersonates briefly to inspect the token, reverts, then consumes one role/nonce `WorkerHello` |
+| Peer identity | `getpeereid(3)` at adoption (implemented) | `SO_PEERCRED` at adoption plus a spawner-set per-frame `SCM_CREDENTIALS` expectation (uid/gid/pid, root-parent allowance) | Client PID/session, low mandatory integrity, token user SID and exact AppContainer SID (required for AppContainer roles) via `AcceptBound`; it impersonates briefly to inspect the token, reverts, then consumes one role/nonce `WorkerHello` |
 | Message boundaries | `SOCK_SEQPACKET`; imsg adapter preserves versioned frame | `SOCK_SEQPACKET` | One message-mode pipe message per versioned frame |
 | Descriptor transfer | `SCM_RIGHTS` for `ConfigureLogFd`; the disabled OpenBSD on-demand torrent-storage broker path would receive its root as inherited fd 4 (directories are not sent through `sendfd` after pledge); pre-created reservations use preconfigured channels | `SCM_RIGHTS` for `ConfigureLogFd`; Linux router storage passes a validated root descriptor | Three NUL standard handles are the only inherited handles. After authentication, `DuplicateHandle` grants the log file or fixed-file handles with operation-specific mapping rights |
 | Process supervision | `waitpid`, signals; separate supervisor process for log worker (implemented) | eager `pidfd` preferred, `waitpid` fallback; separate supervisor process (implemented) | `WindowsWorkerSupervisor` owns one role, generation-fenced pipes, AppContainer/restricted-token spawn, Job Object stops and the shared restart ladder; opt-in log and fixed router storage are wired |
@@ -892,7 +903,7 @@ still receives and parses the plaintext.
 This inventory describes routing at the API boundary. It does not
 remove general filesystem access from the core. The Linux and OpenBSD
 fixtures exercise private inputs through an actual child. Execution
-and operating-system enforcement remain pending manual CI.
+and operating-system enforcement require manual validation on the target host.
 
 ## Storage cancellation and request ordering
 

@@ -7,7 +7,8 @@ and license details.
 
 Logs can reveal when a router was active, which destinations it used
 and how its services are configured. Restrict access to the log directory,
-the journal or syslog, administrative sessions and archived copies. Enable
+the journal or syslog, administrative sessions and archived copies. Treat
+crash dumps, diagnostic bundles and test output the same way. Enable
 debug logging only for the time needed to investigate a problem.
 
 ## Set up a private file
@@ -61,6 +62,16 @@ active across restarts. After the last file fills, further records are
 discarded. Follow the [Unix rotation procedure](../administration/README.md#rotate-a-unix-log)
 for the selected destination.
 
+## Inspect effective security status
+
+The TUI `STATE`/Status view and Android About security card expose only
+read-only, non-secret security observations: platform/isolation summary,
+active optional worker roles, core network/persistent-write legacy flags,
+build debuggability, backup/cleartext/exported-component/process-isolation
+flags, screenshot protection and credential storage boundary. They never
+include keys, passwords, paths or raw configuration values. These views
+describe source/runtime configuration and are not dynamic security proof.
+
 ## Share a diagnostic excerpt
 
 The router filters known fields such as passwords, tokens, authorization
@@ -73,4 +84,7 @@ Copy only the lines needed to explain the problem. Review them locally,
 replace private values with consistent placeholders and check timestamps
 for identifying details. Never upload raw logs, keys, configuration files
 or unreviewed screenshots. Apply the same precautions to crash reports
-and test output.
+and test output. Report a suspected vulnerability or undisclosed incident
+privately through
+[GitHub private reporting](https://github.com/daviduhden/openi2pd/security/advisories/new),
+not in a public issue or log attachment.

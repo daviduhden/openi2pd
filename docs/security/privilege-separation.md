@@ -16,7 +16,7 @@ The router can delegate selected logging, storage, transport, signing
 and reseed operations. **The core still holds keys, opens network
 sockets and writes persistent data.** Check [process capabilities](process-capabilities.md)
 before choosing a role and [worker prerequisites](../administration/README.md#check-worker-prerequisites)
-before restarting a service. Current policy changes need manual CI.
+before restarting a service. Current policy changes require manual validation on the target platform.
 
 On Linux and OpenBSD, the daemon can launch a log supervisor before starting the
 logger and transport threads. The supervisor launches the same
@@ -35,7 +35,12 @@ open by the logger.
   worker before pledging `stdio proc`. Both workers have already
   installed their own policies. The supervisor can promote the
   reserve once. A dead supervisor cannot be replaced under the
-  runtime sandbox. The operator must restart the service.
+  runtime sandbox. The operator must restart the service. Inherited
+  connected channels need only `stdio` (addressless sendmsg/recvmsg);
+  only Network grants `unix` for new socket creation, `recvfd` is opt-in
+  for explicit handoff, and no role grants `sendfd`. The optional imsg
+  adapter enables fd passing and is documented separately; production
+  channels remain `SOCK_SEQPACKET`.
 - On Linux the log supervisor applies no-new-privileges, drops
   capabilities and uses seccomp to restrict new sockets to
   `AF_UNIX`. It retains fork, exec, pidfd operations and its account's
@@ -175,7 +180,9 @@ is independently testable: logging.
 - `privsep/OpenBSDSandbox.{h,cpp}` — per-role pledge/unveil policy builder and
   pre-opened descriptor validation.
 - `privsep/OpenBSDImsg.{h,cpp}` — OpenBSD `imsg` adapter over the versioned
-  frame; it has a manual OpenBSD test lane but is not yet the production log
+  frame; adopted channels use `Endpoint` enforcement, validate the outer
+  envelope on malformed payloads, and retain bounded deadlines/descriptor
+  checks; it has a manual OpenBSD test lane but is not yet the production log
   transport.
 - `privsep/RunWorker.{h,cpp}` — worker entrypoint with explicit channel fd
   argument, spawn-bound 25-byte hello validation on fd 5, socket-fd validation
@@ -250,7 +257,7 @@ still has filesystem permissions and receives sensitive input bytes
 for some operations. The worker's API limits the requests it accepts.
 Protect the whole delegated directory against other local processes.
 
-## OpenBSD supervised start (2026-10-26)
+## OpenBSD supervised start
 
 The OpenBSD core creates every worker while it is still unpledged, then
 installs a first pledge with `unveil` and drops it at runtime. No phase
@@ -358,7 +365,7 @@ The network, general crypto and admin rows remain policy definitions.
 Production worker channels use `SOCK_SEQPACKET`. The manual OpenBSD job
 includes regressions for the [separate imsg adapter](ipc-protocol.md).
 
-## 2026-10-26 increment: capability invariant and data storage
+## Capability invariant and data storage
 
 - **Role identity** combines a one-shot launch record with channel
   checks. The child writes its record after the credential change.
@@ -383,7 +390,7 @@ includes regressions for the [separate imsg adapter](ipc-protocol.md).
   250 ms→30 s backoff with at most 8 consecutive unstable failures. A matched
   operation reply after at least 60 s in the same configured generation
   restores the budget; waiting, configuration and backoff do not. Exhaustion
-  requires an explicit owner restart. These changes remain pending manual CI.
+  requires an explicit owner restart. These behaviors still require manual validation on the target platform.
   Clients return `Busy` at
   request-id exhaustion and never replay an ambiguous write. `router.info` /
   fixed-file save failures retain the last buffer. The supervisor retains

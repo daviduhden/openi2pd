@@ -6,89 +6,98 @@ and license details.
 # Roadmap
 
 The [changelog](CHANGELOG.md) covers delivered changes. These priorities
-describe planned work without promising a release date.
-
-## Route selection and mixed clients
-
-Check fail-closed routing across restarts and session reuse. Compare SAM
-negotiation on both bridges. Extend the isolated network to cover referral
-paths and I2PSnark transfers in both directions. Track [remaining cases](docs/parity/remaining-work.md).
-
-## Reliability and upgrades
-
-Verify the destination pre-start listener lifecycle, the direct-garlic
-netDb sender binding and go-away replies, and the PGP/MIME shared tree
-budget in authorized mixed and optional application runs.
-
-Exercise Windows service stop, desktop input and installer upgrades
-in all four languages. Compare the Linux executable policy before
-and after installation. Check individual provider availability and
-concurrent transport sessions with each supported crypto library.
-
-Compare first startup with reviewed tunnel reloads at the file, byte
-and section limits. Verify behavior during an interrupted update and
-after a worker rejects an input. Check that firewall output follows the
-signed router's publication policy on each supported platform.
-
-Exercise blinded destination renewal across UTC midnight and longer
-device suspension. Check that the signed record and any required secret
-and client grant still agree before accepting new routes. Preserve the
-configured tag window when starting a DHT or tracker listener.
-
-Compare Streaming acknowledgment and retransmission behavior when the
-first data packet is delayed. Exercise multiple clients sharing a lookup
-as one disconnects. Check recovery after a profile or address book read
-fails, including changes to file permissions while the router is running.
-
-Compare daemon and embedded ownership during contested startup, explicit
-configuration rejection, shutdown and retry. Exercise both relay families
-through a full SSU2 session and confirm that a stale datagram cannot
-reach the next association after control-channel loss.
-
-Exercise SSU2 timer retirement across restarts and Android recovery after
-interrupted asset installation. Track Go extraction, native adapter
-linkage and Windows manual assembly independently in the
-[regression inventory](docs/BUILD-REGRESSIONS.md).
-
-Verify recovery from interrupted storage writes and worker exits. Exercise
-long-running routers, preserve existing identities and paused downloads
-during upgrades, and expand Android storage-provider coverage.
-Exercise cancellation under sustained provider stalls and repeat ARM64
-startup checks across CPU generations.
-Extend the Linux daemon upgrade check to cover package-managed state,
-address-book changes and partial torrent downloads.
+describe planned work without promising a release date. The latest published
+stable release is 4.2.0; the 4.3.0 development tree is a release candidate
+pending final validation and publication.
 
 ## I2P compatibility
 
-Compare published I2P Java releases with the native router in both
-directions. Priorities include transport negotiation, tunnel renewal,
-encrypted destination lookups, client delivery and private test networks.
-See [known differences](docs/interoperability/known-differences.md).
+Continue testing the native router against the pinned I2P Java 2.14.1 target
+in both directions, with separate coverage for each sender and receiver.
+Priorities include transport negotiation and proxy/relay roles, tunnel
+renewal, encrypted and blinded destination lookups, client delivery
+(SAM, I2CP, Streaming and datagrams), netDb and floodfill behavior, and
+isolated mixed networks. Keep [known differences](docs/interoperability/known-differences.md)
+and the [feature comparison](docs/compatibility/feature-parity.md) current.
 
-## Administration and isolation
+Historical 4.2.0 mixed-router checks cover selected client and tunnel
+exchanges only; they do not establish complete Java parity or validate the
+current tree. The tightened Java SOCKS negative probe and fixtures for the
+2.14.1 target still require fresh comparison. New tunnels to Java 2.14.1
+Streaming should keep the default 256-byte destination encryption key field
+(`cryptotype=0`) until the identity-key behavior is fully reconciled.
 
-Extend typed local controls, improve accessibility and keep the terminal
-and Android interfaces consistent. Reduce the router's direct network
-and filesystem authority as platform isolation becomes available.
+## Reliability, recovery and upgrades
 
-## Applications and distribution
+Improve recovery from interrupted storage writes and worker exits. Preserve
+existing router identities, destination keys, configuration, address-book
+changes and paused torrent data across upgrades and restores. Continue
+work on:
 
-Qualify the experimental FreeBSD, NetBSD and macOS builds individually.
-Exercise the service identities, local terminal authentication and
-orderly shutdown before deciding which ports can ship. Check kernel
-capability limits and denied operations separately on FreeBSD.
+- startup locking, exclusive data-directory ownership and ordered shutdown;
+- blinded destination renewal across clock changes and device suspension;
+- SSU2 session and timer retirement after restarts or control-channel loss;
+- tunnel reload limits, rejected configuration handling and provider
+  failures that fail closed;
+- Linux package-managed upgrades, Windows installer/service behavior and
+  Android interrupted-installation, permission and SAF recovery;
+- cancellation and bounded work under stalled storage providers.
 
-Compare the optional [mail](docs/user-guide/mail/terminal.md) and
-[IRC](docs/user-guide/irc/README.md) clients with independent peers.
-Priorities include safe recovery of saved drafts, a separate delivery
-check before resubmission, independent
-[PGP/MIME](docs/user-guide/mail/openpgp.md) clients, private conversation
-identity changes and [mobile session recovery](docs/user-guide/irc/android.md).
-Check Android client availability and private view lifetime independently
-from the router. Keep
-optional encryption providers independent of the router.
+## Platform support and isolation
 
-Exercise metadata and file exchange with Java I2PSnark across restarts.
-Improve package upgrade coverage, service supervision and reproducible
-artifacts. Follow the [platform matrix](docs/packaging/COMPATIBILITY.md)
-for the status of each target.
+Keep Linux, OpenBSD, Windows and Android as the supported release platforms
+and describe unsupported or experimental targets accurately.
+
+- **Linux and OpenBSD:** preserve the native service definitions, AppArmor
+  and SELinux policy documentation, OpenBSD `pledge`/`unveil` and LibreSSL
+  support, and build hardening. Extend package-managed service and upgrade
+  checks across the supported init systems.
+- **Windows:** maintain the fail-closed platform capability matrix, local
+  IPC and private-storage boundaries. Validate optional native mail/IRC and
+  provider paths before they can become release artifacts; keep ReactOS
+  experimental and FreeDOS/remote-client builds blocked or fail-closed.
+- **Android:** keep Java 25, adaptive Material 3 Expressive Views and the
+  existing application ID and production signing identity. Improve storage
+  provider coverage, recovery, accessibility and consistency with the
+  desktop interface.
+- **Experimental ports:** qualify FreeBSD, NetBSD and macOS source builds
+  separately before making any packaging or support claim. Continue
+  reproducible-build and package provenance work where practical.
+
+Privilege separation remains opt-in and platform-dependent. Extend typed
+local controls and reduce the router core's direct network and filesystem
+authority as platform isolation becomes available, while keeping the
+current core authority and residual risks documented.
+
+## Applications and BitTorrent
+
+The optional [mail](docs/user-guide/mail/README.md) and
+[IRC](docs/user-guide/irc/README.md) clients progress independently of the
+router. Priorities include independent peer testing, safe recovery of saved
+drafts and a separate delivery check before resubmission, independent
+OpenPGP/PGP-MIME peers, private conversation identity changes and Android
+session recovery. Keep the optional providers disabled unless explicitly
+built and selected.
+
+The native BitTorrent client remains I2P-only. Continue exercising metadata
+and file exchange with Java I2PSnark across restarts, tracker and DHT
+behavior, private swarm restrictions, local-state recovery, optional
+loopback JSON-RPC compatibility and storage isolation. A local import or
+fixture agreement does not establish a successful end-to-end transfer.
+
+## Administration, accessibility and documentation
+
+Improve the terminal and Android administration experience, keyboard
+profiles, search and filtering, privacy controls and accessibility. Keep the
+four interface languages (English, Spanish, Russian and Simplified Chinese)
+consistent across the TUI, Android, tools and documentation. Keep public
+guides and compatibility pages current with implemented options, security
+boundaries and package status.
+
+## Distribution
+
+Maintain the shared Debian-family, Fedora/RPM, Arch/Artix, OpenBSD, Linux
+Homebrew and experimental local recipes. Every distribution path should
+distinguish published artifacts from local recipes and untested targets.
+Follow the [packaging compatibility matrix](docs/packaging/COMPATIBILITY.md)
+and [release notes](docs/releases/4.3.0.md) for current status.

@@ -81,7 +81,10 @@ that principal explicitly. Do not replace this with a `NULL` DACL or
   the deterministic `MakePrivatePipeName()` remains test-only.
 - The pipe DACL is protected and contains only the service user, SYSTEM and,
   when the role uses AppContainer, its exact container SID. There is no
-  Everyone, Authenticated Users or ALL APPLICATION PACKAGES entry.
+  Everyone, Authenticated Users or ALL APPLICATION PACKAGES entry. Low
+  integrity/AppContainer peers require the low-integrity no-write-up
+  mandatory label `S:(ML;;NW;;;LW)`; canonical SID parsing rejects broad
+  groups and malformed package SIDs.
 - An oversized or malformed message-mode record closes the pipe. The receive
   buffer is one byte over the maximum legal frame, so every larger record is
   terminal and cannot become a valid prefix plus a separate tail frame.
@@ -105,7 +108,10 @@ active-process/process/job memory limits and basic UI restrictions.
 `SpawnWindowsWorker`:
 
 - uses the role's restricted token/AppContainer and mandatory Job Object;
-- creates the child suspended with inherited standard handles pinned to NUL;
+- creates the child suspended with inherited standard handles pinned to NUL
+  and an explicit UTF-16 minimal environment (`SystemDrive`, `SystemRoot`,
+  `windir`) plus the system working directory using
+  `CREATE_UNICODE_ENVIRONMENT`; never inherits the caller's environment/CWD;
 - allows only those three NUL handles in `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`
   on every spawn attempt, including the Job attribute fallback;
 - passes the role, local pipe name, parent PID/session and a secret nonce on
@@ -198,7 +204,7 @@ A lost pipe or malformed terminal acknowledgement retires the generation.
 Restart the daemon to restore verification. There is no replay or local
 extraction fallback. Windows pipe tests cover role restrictions and
 refused batches. Execution with the deployed provider and an actual
-low-privilege AppContainer remains pending manual CI.
+low-privilege AppContainer requires manual validation.
 
 ## File logging
 
@@ -240,9 +246,13 @@ The AppContainer capability set is the boundary:
 `privsep.routerstorage=true` requires the storage worker. The supervisor
 pins an existing local data directory on a fixed drive and all ancestors.
 Use a trusted service-owned hierarchy without reparse points, aliases
-or other writers. Existing router files must have a single link, be
-owned by the service user and have a private ACL limited to the user
-and SYSTEM. Failed worker operations never fall back to direct I/O.
+or other writers. The data directory must have a **protected** DACL
+(`SE_DACL_PROTECTED`) containing only explicit full-control allow ACEs
+with at most object/container-inherit flags for the service user and
+SYSTEM; an inherited or non-protected DACL is refused. Existing router
+files must have a single link, be owned by the service user and have a
+private ACL limited to the user and SYSTEM. Failed worker operations
+never fall back to direct I/O.
 
 The four identifiers select `router.keys`, `router.info`, `ntcp2.keys`
 and `ssu2.keys`. For a write the process receives a writable staging file and
@@ -288,13 +298,15 @@ complete security boundary between mutually hostile workers.
 cover:
 
 - protected DACL inspection: no `Everyone`, `Authenticated Users`, anonymous
-  or ALL APPLICATION PACKAGES ACE;
+  or ALL APPLICATION PACKAGES ACE, canonical SID comparison and protected
+  directory DACL rejection of inherited directories;
 - local pipe-name generation, remote/UNC rejection and pre-created-name
   refusal;
 - message-mode Ping round trip, role-bound per-operation refusal, exact
   maximum frame versus one byte over, and recovery after close;
-- peer PID/SID/session inspection, wrong PID/session/nonce/role rejection,
-  AppContainer SID matching and listener re-arm;
+- peer PID/SID/session/integrity inspection, wrong PID/session/nonce/role
+  rejection, AppContainer/capability-SID matching, protected directory DACL
+  validation and listener re-arm;
 - completed-during-cancel delivery and stale-write closure;
 - in-process file and metadata delegation, independent roots, undersized
   buffers, duplicate denial, missing files, stale replies, link refusal
@@ -311,8 +323,8 @@ worker. Those require a dedicated Windows host and the manual workflow.
 
 ## Known limitations
 
-- No Windows compilation/CTest run exists for post-tag local changes; the
-  published 4.0.0 candidate is recorded in the readiness register.
+- No Windows compilation or CTest run is recorded for the current post-4.0.0
+  changes; the published 4.0.0 candidate is recorded in the readiness register.
 - Artifact, payload and network worker backends remain pending.
 - AppContainer profiles are durable and operator-owned; the code never deletes
   one automatically.
@@ -327,16 +339,21 @@ worker. Those require a dedicated Windows host and the manual workflow.
   process itself.
 - `ncalrpc` remains an evaluated alternative, not a second protocol
   implementation. No undocumented ALPC API is used.
-- `SpawnWindowsWorker` still inherits the parent environment and current
-  directory; `DETACHED_PROCESS` and NUL std handles are set, but a minimal
-  environment block and explicit install-directory CWD remain pending.
+- `SpawnWindowsWorker` uses a minimal environment (`SystemDrive`,
+  `SystemRoot`, `windir`) and the system directory as CWD, with NUL standard
+  handles; the parent environment and PATH are not inherited. MSYS2 manual
+  tests therefore stage the toolchain DLL closure beside each test binary
+  instead of weakening the worker environment. The staging checker ignores
+  unresolved Windows API-set entries (`api-ms-win-*`/`ext-ms-win-*`)
+  consistently with its PE import check; every other unresolved loader
+  entry or malformed `ldd` line fails the job.
 - The daemon starts optional file log and fixed router storage workers.
 
-## Manual CI matrix
+## Windows validation matrix
 
-The Windows workflows remain manual-only (`workflow_dispatch`, with
+The Windows workflows are manual-only (`workflow_dispatch`, with
 `workflow_call` only in dedicated reusable workflows invoked manually).
-Prepare these lanes without changing triggers:
+Maintainers dispatch these lanes explicitly on the reviewed revision:
 
 | Lane | Check |
 |---|---|

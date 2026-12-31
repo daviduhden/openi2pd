@@ -13,7 +13,21 @@ Documents project documentation.
 This analysis covers the current tree and the target architecture.
 The [process inventory](process-capabilities.md) distinguishes active
 workers from proposed roles. The current policy changes still require
-platform-specific testing.
+platform-specific runtime testing.
+
+## Security objectives and assumptions
+
+The defenses aim to preserve key confidentiality, keep remote and
+persisted input from escalating into arbitrary file, process or network
+authority, confine delegated roles to their declared operations, and keep
+administrative control local and typed. The model assumes a trusted host
+kernel, a private service account and data directory, and a platform
+sandbox that is installed successfully or refuses the role. It does not
+assume that same-UID processes are hostile to each other, that the host
+is uncompromised, or that I2P alone provides anonymity against
+applications, peers or traffic analysis. A compromised core remains a
+high-impact failure until the migration removes its combined network and
+persistent-write authority.
 
 ## Assets
 
@@ -48,6 +62,36 @@ platform-specific testing.
 | Malicious IPC messages | Frame injection on inherited channel | Type confusion, oversized allocation, command injection | Depends on worker | Protocol v8 registry-driven framing, typed `Error`, exact lengths, per-endpoint role/descriptor policy, strictly increasing storage request IDs, generation fencing, fallible path encoders, peer UID and revalidated adopted channels; v7 adds bounded fixed-router-file reads with echoed generation/file ID and no descriptors; v8 adds bounded data-storage Sybil report listing (types 48/49, 4096 scan/1024 return) and a 96-byte private-input selector with legacy v6/v7 fences; OpenBSD imsg adapter preserves the frame checks up to its 16 KiB frame limit | Fuzzing and live cross-UID validation pending |
 | Queue saturation | Flood of log records/IPC | Memory/CPU pressure, dropped logs | None directly | Bounded frame/text; 1 s sink send timeout closes the channel on backpressure; logger queue capped at 8192 records with 8192-byte truncation and a dropped counter | No disk quota; cumulative drop counter is not surfaced to every administrative client |
 | Worker crash or restart | Loss of a worker or supervisor | Restart storms or missing service | Loss of log records | Linux limits consecutive restart attempts. OpenBSD can promote a single preconfigured reserve and cannot replace a dead supervisor under the runtime policy. | Exhaustion can stop logging. Storage and network workers have separate failure handling. |
+
+## Data classification and persistence
+
+| Class | Examples | Minimum handling |
+|---|---|---|
+| Secret key material | router identity/private keys, destination/LeaseSet private and PSK material, session/ratchet keys, OTR/OpenPGP/mail/IRC credentials | Private owner-only storage, no logs/UI/export/backup defaults, cleanse temporary buffers, fail closed on missing provider or unsafe link/mode/DACL |
+| Private user data | address book, contacts/drafts, torrent comments/ratings, logs describing activity, Android app data | Data minimization, explicit retention/backup guidance, private directories and provider-scoped SAF/app storage; no telemetry or remote assets |
+| Operational state | netDb RouterInfo/LeaseSets/profiles, tunnel/torrent state, tracker history, Sybil artifacts | Bounded typed storage operations, atomic recoverable replacement, generation fencing, reject malformed/linked/foreign targets |
+| Public/wire data | RouterInfo/LeaseSets, I2NP, tracker/peer metadata, signed reseed bundles | Untrusted input validation before trust, no authority from a peer name/address, preserve protocol bounds |
+
+## Component failure consequences
+
+- **Core failure/compromise**: high impact (network + persistent writes +
+  long-term keys); workers can constrain delegated operations but do not
+  contain a compromised core. Migration of remaining state is the primary
+  remediation.
+- **Storage worker failure/compromise**: confined to its delegated root and
+  typed operation vocabulary; no external sockets; malformed replies are
+  refused and ambiguous writes are never replayed.
+- **Network/crypto worker failure**: limited to its declared sockets or
+  signing/verification transcript; a failure stops only that role and never
+  causes fallback to an unsandboxed replacement.
+- **Log worker/supervisor failure**: bounded backoff/reserve promotion;
+  logging loss is counted and never triggers a direct core file fallback.
+- **Admin IPC failure/misuse**: only closed typed operations and bounded
+  fields; no generic shell/path/config writer. Same-UID local access remains
+  inside the trust boundary.
+- **Resolver/name failure**: explicit error; no system-DNS fallback for
+  `.i2p`/b32/b33/internal names. Application-only I2P services have no
+  silent clearnet route.
 
 ## Key-flow constraints
 

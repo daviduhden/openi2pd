@@ -10,14 +10,15 @@ Documents project documentation.
 
 # OpenBSD dynamic validation checklist
 
-**Status: checklist with validated 4.1.0 CI evidence.** The manual OpenBSD
-8.0 workflow passed on the published 4.1.0 release commit
+**Status: reusable checklist with historical 4.1.0 CI evidence.** The manual
+OpenBSD 8.0 workflow passed on the published 4.1.0 release commit
 `ebc9f39c1506e5052de67c0719190cdfd6dcc0fa` (run `51190985222`): Clang and
 LibreSSL build, full CTest, unprivileged credential checks, privileged drop
 check, POSIX Make front end and staged install/port checks succeeded. The
 commands below remain a reusable operator checklist, not a claim that every
 optional runtime scenario or hardware environment was executed; record the
 OpenBSD release, package revision, probe output and logs with every run.
+Results from 4.1.0 do not validate the current tree.
 
 The checklist targets the packaged service (`net/i2pd`) using
 `contrib/openbsd/i2pd.rc` and `i2pd.login`, as `_i2pd`, with
@@ -356,25 +357,25 @@ done
 
 The published `main@800c8627` OpenBSD workflow run `39160543186` is historical
 evidence, not candidate validation. It stopped in `privsep/Worker.cpp` because
-`getexecname()` was not declared through `<cstdlib>`. That earlier increment
-added the OpenBSD `<stdlib.h>` declaration and renamed the private payload
-codec methods to `WriteU8`/`WriteU16`/`WriteU32`/`WriteU64BE`/`WriteString`
-and `ReadU8`/... to avoid OpenBSD/LibreSSL macro/type collisions; the wire
-format was unchanged. The manual OpenBSD workflow builds the complete target
-graph and runs the full CTest suite. The 4.1.0 release was compiled and
-tested on OpenBSD 8.0 in run `51190985222` (commit
+`getexecname()` was not declared through `<cstdlib>`. The fix added the
+OpenBSD `<stdlib.h>` declaration and renamed the private payload codec methods
+to `WriteU8`/`WriteU16`/`WriteU32`/`WriteU64BE`/`WriteString` and
+`ReadU8`/... to avoid OpenBSD/LibreSSL macro/type collisions; the wire format
+was unchanged. The manual OpenBSD workflow builds the complete target graph
+and runs the full CTest suite. The 4.1.0 release was compiled and tested on
+OpenBSD 8.0 in run `51190985222` (commit
 `ebc9f39c1506e5052de67c0719190cdfd6dcc0fa`); earlier pre-release runs remain
 historical evidence.
 
-That earlier continuation also introduced `privsep/OpenBSDSandbox.{h,cpp}`,
+The tree includes `privsep/OpenBSDSandbox.{h,cpp}`,
 `privsep/OpenBSDImsg.{h,cpp}`, `tests/test-privsep-openbsd-policy.cpp` and
 `tests/test-privsep-openbsd-imsg.cpp`. The imsg test links `libutil` on
 OpenBSD. OpenBSD 7.7–7.9 expose `imsg_get()`, while 8.0 replaced it with
-`imsgbuf_get()`; the configure probe sets `I2PD_HAVE_IMSGBUF_GET` and the
-adapter selects the available name. Verify the selected API in the manual
-OpenBSD job after each change. If the selected libutil ABI
-differs from the adapter assumptions, correct it from the CI error rather
-than weakening the version/type checks.
+`imsgbuf_get()`; the configure probe sets `I2PD_HAVE_IMSGBUF_GET` as a
+public definition on `i2pd_privsep` so the adapter and its test compile the
+same accessor branch. Verify the selected API in the manual OpenBSD job after
+each change. If the selected libutil ABI differs from the adapter assumptions,
+correct it from the CI error rather than weakening the version/type checks.
 
 ## 10. Not covered by this checklist
 
@@ -398,29 +399,28 @@ than weakening the version/type checks.
 
 ## Static promise review and remaining boundaries
 
-The 2026-11-04 review compares HEAD `38068e8d` with the preserved local
-continuation. This repository contains one OpenBSD port template, not a
-collection of third-party ports. No external ports tree was modified.
+A static review of the pre-`38068e8d` launcher behavior against the current
+tree found these promise dispositions. The project maintains a single
+OpenBSD port template under `contrib/openbsd`; no external ports tree is
+modified by this review.
 
-| Port / role | Earlier `exec` / `error` | Current static disposition | Required OpenBSD evidence |
+| Port / role | Earlier `exec` / `error` | Current disposition | Required OpenBSD evidence |
 |---|---|---|---|
 | openi2pd core | Startup could grant `exec`; `error` was a known token, with no generated grant found | All children precede first pledge; startup/runtime builders reject both; null execpromises | Startup unwind, reseed, shutdown and long-running workload |
 | Log supervisor | `exec` supported replacement; no generated `error` found | `stdio proc`; one active and one reserve child, both configured before pledge; no replacement exec; promotion honors backoff and restarts readiness accounting | Reserve promotion, child reaping and bounded log loss after exhaustion |
-| Torrent storage broker | `stdio proc exec sendfd`; no generated `error` found | Broker role refused, pre-created storage workers use inherited roots | Worker provisioning pending manual CI |
+| Torrent storage broker | `stdio proc exec sendfd`; no generated `error` found | Broker role refused, pre-created storage workers use inherited roots | Worker provisioning requires manual validation |
 | Storage/log workers | Neither generated promise found | Typed IPC and role-specific storage/log descriptors; install their own policy after startup exec | Descriptor authority, filesystem confinement and negative capability tests |
 | Network/crypto/admin profiles | Neither generated promise found | Policy definitions only; no complete isolated network/router architecture | Actual worker implementation and capability tests |
-| Linux, Windows, Android | No pledge API in these ports | Existing platform confinement is separate; no pledge promise added | Platform-specific CI/device checks, not OpenBSD evidence |
+| Linux, Windows, Android | No pledge API in these ports | Existing platform confinement is separate; no pledge promise added | Platform-specific CI and device checks, not OpenBSD evidence |
 
 `proc` still permits process operations at the kernel boundary; retaining it
 for reaping is not proof of fork prohibition. The one-way shared launcher
 barrier is an additional application invariant, not a kernel replacement.
 The core still has networking and persistent write authority. No general
-launcher service or arbitrary executable/path IPC operation was introduced.
+launcher service or arbitrary executable/path IPC operation is provided.
 
-
-Historical TF-110 note: the correction bounds both UDPTunnel consumers'
-buffer requests to OpenBSD's default 2 MiB socket ceiling. Existing rollback
-controls witness checkpoint entry and exercise UDPSession option admission.
-Exact-run exception attribution still requires the corresponding published
-test output; no pledge/unveil change or ignored socket error is part of that
-correction, and it does not supply candidate runtime evidence.
+The UDPTunnel receive-buffer hardening bounds both consumers' buffer requests
+to OpenBSD's default 2 MiB socket ceiling. Existing rollback controls witness
+checkpoint entry and exercise UDPSession option admission. No pledge/unveil
+change or ignored socket error is part of that correction, and source review
+does not supply runtime evidence.

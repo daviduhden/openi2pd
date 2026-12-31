@@ -29,9 +29,9 @@ include the program name when supplying options. Only an explicit
 `--conf` selects a file. Use the daemon for worker policies.
 See [upgrade precautions](../user-guide/install.md).
 
-## Deferred child ownership continuation
+## Child process ownership and retirement
 
-Implemented / static; Pending CI compilation / Pending CI tests. POSIX ChildProcess owners
+Implemented in source; manual compilation and runtime validation remain pending. POSIX ChildProcess owners
 reserve one of 64 process-local slots before fork. Running and unreaped owned
 children retain the reservation; destructor/move/Disown transfer a positive
 PID/pidfd into deferred retirement without allocation or further signalling.
@@ -48,9 +48,25 @@ is granted. Cgroup v2/cgroup.kill and real D-state coverage remain pending.
 
 Use this table to identify the process that owns a resource. The rows
 describe the source tree. Runtime evidence for the current policies
-is pending. Enabling one worker leaves unrelated operations in the
+requires manual validation. Enabling one worker leaves unrelated operations in the
 core. In particular, a service account with access to the data
 directory remains inside the trust boundary.
+
+The read-only TUI `STATE` snapshot and Status view expose
+`security.platform`, `security.isolation` (`partial` when a worker role
+marker is present, `monolithic` otherwise), the worker-role flags and the
+legacy core `security.core.network`/`security.core.persistent_write` flags.
+Worker flags reflect installed/delegated/confirmed state (`log` requires a
+confirmed sink delivery or acknowledged slot; network UDP/TCP flags report
+configured delegation even while unbound, while `OperationalMetrics`
+network fields retain the bound/unbound distinction), not worker liveness
+or an assertion that each kernel sandbox installed successfully. The
+platform name recognizes `FreeDOS` on DJGPP builds. On Android the
+About security status card reports build debuggability, backup extraction,
+cleartext, exported-component, manifest process-isolation declarations,
+screenshot and credential-storage status; it does not query native seccomp/
+no-new-privs installation. These observations describe the current
+configuration; they are not runtime validation.
 
 | Process | OpenBSD pledge/unveil | Linux | Windows |
 |---|---|---|---|
@@ -59,7 +75,7 @@ directory remains inside the trust boundary.
 | Log supervisor | Configures one active and one reserve worker before `pledge("stdio proc")`. Promotion uses the existing channel. | `ApplyLinuxSupervisorSandbox` drops capabilities, sets no-new-privileges and restricts new sockets to `AF_UNIX`. Retains fork, exec and pidfd operations. No Landlock domain here. | Named pipes and Job Objects for supervised log and fixed-file workers. |
 | Network worker | `OpenBSDSandbox` policy builder: `stdio unix inet`, optional `dns`/`recvfd`/`route` (+ `mcast` only with UPnP), no `wpath/cpath/fattr`; backend migration pending | Optional direct SSU2 datagrams and NTCP2 TCP relays under Landlock/seccomp allowlists (`privsep.network`, `privsep.ntcp2`). Other sockets and transports remain in the core | AppContainer with `internetClient` + `privateNetworkClientServer`, no delegated write root and no persistent-write ACL; backend not migrated |
 | Storage workers | Router storage reads and writes four fixed files. Data storage handles selected netDb, profile, destination and credential files. Torrent storage uses one channel per reservation. All three inherit the channel and root, unveil the verified directory and pledge `stdio rpath wpath cpath`. | Seccomp denies new sockets, connection setup and process creation before configuration. Landlock confines file reads and writes to the delegated root and denies execution. The launcher attempts an empty network namespace when privileged. Cgroup limits remain unwired. | Low-privilege AppContainer without `internetClient` or a persistent directory ACL grant. The parent delegates handles for fixed router files after authentication and performs final replacement. `GrantAppContainerPath` has no production caller. |
-| Crypto worker | `OpenBSDSandbox` policy builder: `stdio unix`, no network/path write; key handles and backend pending | Optional `privsep.routersigner` for pre-provisioned RouterInfo signing and, with SSU2 enabled, relay and peer test control signatures; it requires delegated router storage and the v7 router read capability; optional `privsep.reseedverifier` verifies signed reseed bundles. The core retains general filesystem access | Supervised LPAC reseed-verifier worker is wired (`privsep.reseedverifier`); router-signer and other crypto role backends remain pending |
+| Crypto worker | `OpenBSDSandbox` policy builder: `stdio` (channel already connected; no new sockets), no network/path write; key handles and backend pending | Optional `privsep.routersigner` for pre-provisioned RouterInfo signing and, with SSU2 enabled, relay and peer test control signatures; it requires delegated router storage and the v7 router read capability; optional `privsep.reseedverifier` verifies signed reseed bundles. The core retains general filesystem access | Supervised LPAC reseed-verifier worker is wired (`privsep.reseedverifier`); router-signer and other crypto role backends remain pending |
 | TUI | Separate client; local UNIX socket 0600 | Same | Win32 console over a bounded local named pipe (eight clients) |
 | Optional desktop clients | Mail/IRC use local Unix socket route guard; OTR/OpenPGP providers are separate optional components; OpenPGP helper forks with Linux/OpenBSD confinement | Same boundaries; no router archives or root worker | Mail/IRC use the same protected named pipe, console/VT and private DACL storage; OTR uses a dynamic provider inside `i2pd-irc`; Windows OpenPGP currently runs GPGME inside `i2pd-mail` and lacks the POSIX helper-process boundary. Passwords remain ephemeral in fixed buffers and are not persisted by default |
 
@@ -96,7 +112,7 @@ the same versioned frame and supports `imsgbuf_allow_fdpass`/one descriptor.
 The manual OpenBSD CI job includes adapter regressions. Production
 supervisor and worker channels use `SOCK_SEQPACKET`.
 
-### Capability invariant and worker identity (2026-10-26)
+### Capability invariant and worker identity
 
 `privsep/Capabilities.h` declares every process role and a small capability
 set (`ExternalNetwork`, `PersistentWrite`, `FilesystemRead`, `Signal`, `Exec`,
@@ -224,7 +240,7 @@ enforces the per-type descriptor policy and answers an attributable fault with
 a typed `Error` (at most eight), and an idle receive timeout never closes the
 Windows pipe.
 
-### Windows AppContainer and supervisor (2026-10-26)
+### Windows AppContainer and supervisor
 
 Windows has no per-process network/filesystem switch analogous to Landlock.
 The documented boundary is an AppContainer: storage/log/crypto/admin run in a
@@ -247,10 +263,13 @@ The pipe is message-mode, `PIPE_REJECT_REMOTE_CLIENTS`, protected DACL (service
 user, SYSTEM and the exact container SID), `FILE_FLAG_FIRST_PIPE_INSTANCE`, and
 one frame per record. `AcceptBound` impersonates the client to read
 `TokenUser`/`TokenIsAppContainer`/`TokenAppContainerSid`/`TokenIntegrityLevel`,
-requires the spawned PID/session and, for a container role, the exact container
-SID and matching LPAC/less-privileged-AppContainer status (a peer SID lookup
-failure rejects the channel), then consumes one `WorkerHello` carrying the
-role and the 32-byte CSPRNG nonce before binding the role. `WindowsChannel::Receive` enforces the shared
+requires the spawned PID/session, low mandatory integrity and, for a container
+role, the expected container, exact container SID and matching
+LPAC/less-privileged-AppContainer/capability set (a peer SID lookup failure
+rejects the channel), then consumes one `WorkerHello` carrying the role and
+the 32-byte CSPRNG nonce before binding the role. The same-process
+`AcceptBoundTestPeer()` test seam skips only the container/low-integrity
+spawn checks and is never used in production. `WindowsChannel::Receive` enforces the shared
 registry per role and answers one typed `Error` under the eight-violation
 budget. A completed-during-cancel record is delivered rather than discarded.
 The worker entry (`--privsep-worker`) connects bound to the parent PID/session,
@@ -265,7 +284,7 @@ The budget resets after 60 seconds of stable service. The service drains
 the router runs. The opt-in file logger and fixed router writes use supervised workers.
 Network and general artifact delegation still require integration.
 
-### Linux backend hardening (2026-10-26)
+### Linux backend hardening
 
 - **Peer authentication:** Linux `SO_PEERCRED` is the **socket creator**, so it
   becomes stale when a root core drops a worker to `privsep.user`. Every
@@ -304,7 +323,7 @@ Network and general artifact delegation still require integration.
   records. A worker checks its parent's allowed UID, so the endpoint
   must stay private. The core itself has no worker sandbox.
 
-### Supervised start, worker identity and descriptors (2026-10-26)
+### Supervised start, worker identity and descriptors
 
 The core installs a **first** pledge after every allowed worker exists:
 `stdio rpath wpath cpath fattr inet dns unix flock recvfd`, plus `proc` only
@@ -417,7 +436,7 @@ row, which still includes `ExternalNetwork`.
 
 ### Crypto worker (planned)
 
-- No network; minimal `stdio unix`.
+- No network; minimal `stdio` (the connected IPC channel needs no socket creation; Admin likewise).
 - Key files read during initialization, then `unveil` locked/closed.
 - Operation-specific key handles, no generic "sign arbitrary bytes with any
   key" API without caller/operation authorization.
@@ -568,7 +587,7 @@ Private reads pin the configured data directory and every intermediate
 ancestor handle, including direct-leaf selectors, until the leaf read
 completes. Runtime validation of
 AppContainer/LPAC policy, service accounts, cross-user denial and per-operation
-handle delegation remains pending manual CI; see
+handle delegation requires manual validation; see
 [windows-worker-ipc.md](windows-worker-ipc.md). No full Windows separation is
 claimed.
 
@@ -591,11 +610,16 @@ IRC messages. The user interface process retains the reviewed loopback
 connection and can access conversation content. This split limits the
 authority of the parser. It does not isolate a user from the chat server.
 An isolated process would lose persisted URI grants, so SAF remains in
-the same-UID broker. Process death and independent recovery need device
-evidence. The Activity is not the router owner: `RouterService` is a
+the same-UID broker. The manifest disables platform cleartext traffic
+through a system-anchor-only network security config, excludes private
+cloud/device-transfer backups, marks the foreground notification private
+without timestamps and keeps PendingIntents explicit/immutable. About ->
+Security status is a read-only UI view of these source/runtime flags and
+the process/credential boundary; it exposes no keys. Process death and
+independent recovery need device evidence. The Activity is not the router owner: `RouterService` is a
 foreground service with `stopWithTask=false`, a persisted run intent
 (`run_phase`/graceful deadline/generation) and a boot/package-replace
-restart path. Do not claim global Android privilege separation.
+restart path. This layout is not a global Android privilege-separation boundary.
 
 ## Linux build headers and Landlock ABI
 
@@ -606,12 +630,36 @@ against constants and offsets exposed by installed headers. Missing base
 Landlock headers produce an explicit sandbox-installation error. They never
 convert requested confinement into success. UDP rights remain conditional on
 available build-header declarations. Old/new header and kernel combinations
-are pending manual CI; see [build diagnostics](../BUILD-REGRESSIONS.md).
+require manual validation; see [build diagnostics](../testing.md).
+
+### Linux resource and descriptor hygiene
+
+Linux workers now verify `PR_GET_NO_NEW_PRIVS`, effective/permitted/inheritable
+capabilities, ambient capabilities and the inherited capability bounding set
+before serving; a non-root process with an inherited bounding set is accepted
+only with no-new-privs, while a privileged process must leave the bounding set
+empty. Seccomp adds a bootstrap profile for network workers before
+configuration parsing, denies io_uring/process-helper/mount/namespace family
+calls, rejects contradictory network profiles and the x86_64 x32 ABI.
+Seccomp restrictions are tracked as independent bits and a monotonic socket
+scope so re-requesting a covered profile is a no-op while a stricter later
+profile (for example local-only after a network bootstrap) is always applied.
+Landlock uses the ABI-appropriate ruleset size and adds
+signal/abstract-UNIX-socket scoping where available (preserving local syslog).
+Vendor cgroup v2 controls (`memory.max`, `pids.max`, `cgroup.procs`) are
+pre-opened via no-follow component traversal and applied as a bounded set when
+a writable delegation is available; root and all-slash paths are rejected,
+each control value must be written completely, and a failure after an earlier
+control write is documented as leaving that limit in place rather than
+claiming transactional rollback. Magic/controller probes report capability
+without claiming enforcement. Worker spawn reserves an existing bounded ChildProcess slot
+before nonce/socketpair/root setup and pins descriptors 0–5 while closing
+unrelated descriptors with `close_range`/`closefrom`/bounded fallback.
 
 ### Core write migration inventory
 
 The current core role still has external networking and persistence.
-Track one artifact family at a time through the existing scoped writer
+Migrate one artifact family at a time through the existing scoped writer
 seams. RouterContext fixed files, RouterInfo artifacts and profile writes
 already have delegation paths under the applicable configuration. Startup
 reads and writes through the legacy path still need separate accounting.
