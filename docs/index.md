@@ -34,7 +34,10 @@ The latest published stable release is **4.2.0**. Read the
 [4.2.0 release notes](releases/4.2.0.md) before upgrading. The development
 tree identifies itself as **4.3.0**, a release candidate pending validation
 and publication; see the [4.3.0 release notes](releases/4.3.0.md). Optional
-mail and IRC clients, expanded terminal command modes and Android mail/IRC
-screens belong to the development tree and must be checked against the
-installed binaries and package contents. Earlier release records remain
-available under [release notes](releases/4.2.0.md) and repository history.
+mail and IRC clients, expanded terminal command modes, Android mail/IRC
+screens and the branding/accessibility refresh belong to the development
+tree and must be checked against the installed binaries and package
+contents. No `v4.3.0` tag, release asset, checksum or fresh validation
+campaign result exists yet, and visual/device checks remain pending.
+Earlier release records remain available under
+[release notes](releases/4.2.0.md) and repository history.

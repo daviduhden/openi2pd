@@ -26,7 +26,9 @@ Check the live subscription file under the data directory and the
 The latest published stable release is **4.2.0**. The source tree identifies
 itself as **4.3.0**, a release candidate pending final validation and
 publication. No `v4.3.0` tag, release artifacts or checksums exist yet. The
-source tree packages Debian revision `4.3.0-1` and Fedora/OpenBSD recipes
+candidate includes branding/accessibility, platform-hardening and storage
+changes whose manual visual, runtime and device validation remains pending.
+The source tree packages Debian revision `4.3.0-1` and Fedora/OpenBSD recipes
 target 4.3.0, while several stable recipes remain pinned to the verified
 4.2.0 source archive until the 4.3.0 archive is published and verified. Do
 not use 4.2.0 checksums for candidate builds.
@@ -179,7 +181,12 @@ package `i2pdctl` or a Perl runtime.
 Optional native Windows mail/IRC clients can be built separately from source
 with `-DI2PD_BUILD_MAIL=ON -DI2PD_BUILD_IRC=ON`. They are source-reviewed
 only, are not staged by the release helper and require manual Windows
-compilation and runtime validation before use. See the
+compilation and runtime validation before use. The candidate build and
+installer sources attach per-executable `VERSIONINFO`/icon resources with
+an interim `Win32/openi2pd.ico` resource fallback and add conditional
+Mail/IRC Start menu shortcuts whose shortcut icon falls back to `i2pd.exe`;
+distinct `Win32/openi2pd-{tui,mail,irc}.ico` files remain pending
+generation and Windows validation. See the
 [Windows platform page](../platforms/windows.md),
 [mail](mail/windows.md) and [IRC](irc/windows.md) guides. ReactOS is
 experimental only and FreeDOS is blocked; see
@@ -198,7 +205,12 @@ separate storage and are not update paths.
 
 The 4.3.0 candidate is prepared in the source tree with version code
 `4030003` (base `4030000`, arm64-v8a split `4030003`) and is not published.
-Do not use 4.2.0 checksums or signatures for candidate builds.
+It defaults new router data to app-internal storage and performs a one-time
+validated migration from a legacy external app directory; back up router
+keys before clearing app storage, keep the existing installation until
+About reports a verified status, and treat unsafe or conflicting trees as
+fail-closed. Device migration, shortcut and appearance validation remain
+pending. Do not use 4.2.0 checksums or signatures for candidate builds.
 
 Build the integrated Android app from `android/` with OpenJDK 25, Android SDK
 platform 37, Build Tools 37.0.0, the pinned CMake version and NDK r30 LTS+.

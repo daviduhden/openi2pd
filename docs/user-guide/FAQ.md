@@ -9,9 +9,12 @@ and license details.
 
 The latest published stable release is **4.2.0**. The source tree identifies
 itself as **4.3.0**, a release candidate pending final validation and
-publication; no `v4.3.0` tag or release artifacts exist yet. Run
-`i2pd --version` to check an installed binary. Fixes are delivered through new
-immutable `vX.Y.Z` tags on `main`; older release lines are not maintained.
+publication; no `v4.3.0` tag or release artifacts exist yet. The candidate
+also includes a branding/accessibility refresh, Android storage migration
+and platform hardening whose manual visual, runtime and device checks remain
+pending. Run `i2pd --version` to check an installed binary. Fixes are
+delivered through new immutable `vX.Y.Z` tags on `main`; older release lines
+are not maintained.
 See [SECURITY.md](https://github.com/daviduhden/openi2pd/blob/main/SECURITY.md).
 
 ## Does starting the router route every application through I2P?

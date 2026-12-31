@@ -12,8 +12,10 @@ Windows resources, man pages, packaging metadata and tools derive their
 version strings from that definition. Keep the following aligned for an
 intentional release change:
 
-- `libi2pd/version.h` and the top `CHANGELOG.md` entry;
-- `RELEASE.md` and `docs/releases/<version>.md`;
+- `libi2pd/version.h`, the top `CHANGELOG.md` entry and the `ChangeLog`
+  entry;
+- `RELEASE.md` and `docs/releases/<version>.md`, kept synchronized in
+  content with location-specific links;
 - Android `versionName` and `versionCode` in the Gradle configuration;
 - package recipes, Windows metadata and generated documentation references;
 - the supported-version table in `.github/SECURITY.md` and the root
@@ -25,7 +27,10 @@ published stable release is 4.2.0, recorded in
 `version.h`, a changelog entry or a candidate readiness page is not a
 published release. Name a version as stable, supported or fixed only when the
 matching immutable tag and verified assets exist, or when the fix is on
-`main` as described by the security policy.
+`main` as described by the security policy. Keep the candidate changelog
+headings and release notes explicitly pending publication until a tag and
+verified assets exist; static validators, prepared tests and source review do
+not establish runtime, visual or device validation.
 
 ## Independent version contracts
 
@@ -69,6 +74,7 @@ from the product version:
 accurate while unpublished, and add security fixes under the appropriate
 version without claiming a historical tag was fixed when no matching tag or
 verified asset exists. Release notes describe user-visible changes, upgrade
-steps, retained limitations and verification commands. Historical release
-pages are evidence for their own revision only and do not validate later
-source.
+steps, retained limitations and verification commands; keep `RELEASE.md` and
+`docs/releases/<version>.md` consistent with each other and fix relative
+links for each location. Historical release pages are evidence for their own
+revision only and do not validate later source.

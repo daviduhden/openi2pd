@@ -50,11 +50,14 @@ Read the short guides in [Español](docs/es/README.md),
 - Desktop and Android interfaces in English, Spanish, Russian and Simplified
   Chinese.
 - The 4.3.0 development tree adds optional native Unix mail (`i2pd-mail`) and
-  IRC (`i2pd-irc`) clients, expanded terminal workspace features and Android
-  mail/IRC screens. The native clients are opt-in build components and are
-  not part of the published 4.2.0 packages. Optional Windows mail/IRC source
-  paths are source-reviewed only and are not included by the Windows release
-  helper.
+  IRC (`i2pd-irc`) clients, expanded terminal workspace features, Android
+  mail/IRC screens and static launcher shortcuts, and a refreshed branding
+  and accessibility system (high-contrast/OLED tokens, contrast variants,
+  semantic icons and localized metadata). The native clients are opt-in
+  build components and are not part of the published 4.2.0 packages.
+  Optional Windows mail/IRC source paths are source-reviewed only and are
+  not included by the Windows release helper. Visual and device validation
+  for the candidate branding and UI changes remains pending.
 
 ## Supported Platforms
 
@@ -83,10 +86,13 @@ verify the signing certificate of the APK.
 The source tree currently identifies itself as **4.3.0**, which is a release
 candidate with publication pending. No `v4.3.0` tag, release assets or
 checksums exist yet, and 4.2.0 checksums must not be used for candidate
-builds. The [installation guide](docs/user-guide/install.md) distinguishes
-published packages, local source builds and experimental recipes. Review the
-[4.2.0 release notes](docs/releases/4.2.0.md) before upgrading and the
-[4.3.0 release notes](docs/releases/4.3.0.md) for the pending candidate.
+builds. The candidate's branding/accessibility refresh and platform/storage
+changes also remain pending manual validation, visual/device checks and the
+full CI campaign. The [installation guide](docs/user-guide/install.md)
+distinguishes published packages, local source builds and experimental
+recipes. Review the [4.2.0 release notes](docs/releases/4.2.0.md) before
+upgrading and the [4.3.0 release notes](docs/releases/4.3.0.md) for the
+pending candidate.
 
 ## Quick Start
 
@@ -161,8 +167,10 @@ runs a foreground router service, provides local client services and
 torrents, and uses SAF grants for user-selected storage.
 
 The pending 4.3.0 candidate modernizes the interface to Material 3
-Expressive Views and can include optional mail and IRC screens; it is not
-yet published or device-validated. Check the
+Expressive Views, adds static launcher shortcuts and high-contrast/OLED
+appearance options, defaults new router data to app-internal storage with
+one-time validated legacy migration, and can include optional mail and IRC
+screens; it is not yet published or device-validated. Check the
 [Android guide](docs/user-guide/android.md) and
 [installation and update steps](docs/user-guide/android/setup.md) before
 installing or upgrading.

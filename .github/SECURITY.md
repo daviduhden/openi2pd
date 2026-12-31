@@ -13,7 +13,10 @@ Documents responsible vulnerability disclosure and supported versions.
 
 Security fixes are developed and integrated on the `main` branch. The
 latest published stable release is `4.2.0`; `4.3.0` is the current
-release candidate pending final validation.
+release candidate pending final validation and publication. No `v4.3.0`
+tag or release artifacts exist yet. Candidate hardening, branding,
+accessibility and storage changes remain pending the validation campaign,
+including manual visual and device checks.
 
 | Version / branch | Security updates |
 | --- | --- |

@@ -92,6 +92,7 @@ other applications, [command-line status](command-line.md) for scripts,
 installed binaries.
 
 The latest published stable release is 4.2.0. The 4.3.0 development tree is
-a release candidate pending publication; check
-[installation](install.md) and the [FAQ](FAQ.md) for version and package
-details.
+a release candidate pending final validation and publication; no `v4.3.0`
+tag, release assets or checksums exist yet, and visual/device checks remain
+pending. Check [installation](install.md) and the [FAQ](FAQ.md) for version
+and package details.

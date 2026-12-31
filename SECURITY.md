@@ -13,7 +13,11 @@ Security fixes are developed and integrated on `main`. The latest published
 stable release is **4.2.0**; it is the current security-supported release.
 The development tree identifies itself as **4.3.0**, which is a release
 candidate pending final validation and publication. No `v4.3.0` tag or
-release artifacts exist yet.
+release artifacts exist yet. The candidate contains static security and
+storage hardening (including Linux cgroup/namespace wiring, Windows desktop
+session shutdown, immutable I2PControl TLS leaves and JSON-RPC validation,
+mail/TUI memory wiping and Android internal-first storage migration); none
+of it is validated as a release until the manual campaign completes.
 
 | Version or branch | Security updates |
 |---|---|
@@ -114,8 +118,15 @@ replace individual key files to force regeneration. Restore a consistent
 private backup after a failure.
 
 Publishing a destination or reusing its keys can link activity across
-sessions. Treat `i2pcontrol.passwd` and opt-in `sybil-analysis/` files as
-private secrets and never place them in logs, issues or package artifacts.
+sessions. Treat `i2pcontrol.passwd`, operator-provisioned I2PControl TLS
+certificate/key leaves and opt-in `sybil-analysis/` files as private
+secrets and never place them in logs, issues or package artifacts. In the
+pending 4.3.0 candidate, provisioned I2PControl TLS leaves are immutable
+input and Android router data defaults to app-internal storage with a
+one-time validated migration from a legacy external directory; back up
+router keys before clearing app storage and keep the existing installation
+until migration status is verified. Device and runtime validation remain
+pending.
 
 Keep administrative listeners local: the TUI IPC endpoint is a mode `0600`
 Unix socket or a protected Windows named pipe, and the HTTP administrative

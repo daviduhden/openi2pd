@@ -84,6 +84,9 @@ without ML-KEM:
   `HighestSupportedPQVersion()` gates. A compile-time PQ build never
   advertises a parameter set that the active provider cannot create.
 - `MINIUPNPC_API_VERSION >= 18` for the external-address `UPNP_GetValidIGD` signature; API 17 uses the older call plus `UPNP_GetExternalIPAddress`.
+- SU3 DSA-SHA1 verification uses the selected provider's existing DSA and
+  SHA-1 support and fails closed where provider policy denies them; no new
+  dependency floor is introduced.
 - `BOOST_ASIO_HAS_LOCAL_SOCKETS` for I2PControl's local socket.
 - `__linux__`/`__OpenBSD__` guards for peer credentials, `pledge`/`unveil`,
   `IPV6_ADDR_PREFERENCES`, and platform service directories.
@@ -223,6 +226,12 @@ bootc](packaging/FEDORA-ATOMIC.md), [SELinux policy](packaging/SELINUX.md) and
   do not pull it. SELinux policy remains RPM-owned; CMake does not build or
   install it, and `I2PD_INSTALL_APPARMOR` is an independent Linux AppArmor
   opt-in.
+- **Static packages (`contrib/static/`):** the native Debian control
+  recommends `ca-certificates` and `logrotate`; the static RPM spec
+  `contrib/static/i2pd.spec` requires `logrotate` and recommends
+  `ca-certificates`. These router-only packages add no optional
+  mail/IRC/OpenPGP/OTR provider dependencies. Package-build and clean-host
+  installation validation remains pending.
 - **Linux Homebrew/Linuxbrew (`daviduhden/homebrew-openi2pd`):** The
   Linux-only formula (`depends_on :linux`) uses `cmake`, `ninja`, `boost`
   including compiled JSON/URL, `openssl@4`, `miniupnpc`, `ncurses`,

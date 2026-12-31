@@ -92,12 +92,20 @@ profiles, search and filtering, privacy controls and accessibility. Keep the
 four interface languages (English, Spanish, Russian and Simplified Chinese)
 consistent across the TUI, Android, tools and documentation. Keep public
 guides and compatibility pages current with implemented options, security
-boundaries and package status.
+boundaries and package status. The 4.3.0 candidate adds canonical
+high-contrast/OLED tokens, contrast/semantic icon variants, TUI theme and
+`NO_COLOR` handling, Android static shortcuts and localized AppStream
+metadata; their manual visual, rendering, launcher and device checks
+remain pending and are not established by static validators.
 
 ## Distribution
 
 Maintain the shared Debian-family, Fedora/RPM, Arch/Artix, OpenBSD, Linux
 Homebrew and experimental local recipes. Every distribution path should
 distinguish published artifacts from local recipes and untested targets.
-Follow the [packaging compatibility matrix](docs/packaging/COMPATIBILITY.md)
-and [release notes](docs/releases/4.3.0.md) for current status.
+The 4.3.0 candidate adds localized AppStream metadata with the TUI component
+and static-package `ca-certificates`/`logrotate` recommendations without
+optional client provider dependencies; packaging, AppStream and desktop
+validation remain pending. Follow the
+[packaging compatibility matrix](docs/packaging/COMPATIBILITY.md) and
+[release notes](docs/releases/4.3.0.md) for current status.

@@ -7,7 +7,7 @@ openi2pd: Changelog.
 
 # Changelog
 
-## 4.3.0 — 2026-12-30
+## 4.3.0 — pending publication
 
 - **Native Unix applications.** Add optional `i2pd-mail` (POP3, read-only
   IMAP, SMTP, MIME attachments, saved plain drafts, per-account contacts,
@@ -23,41 +23,93 @@ openi2pd: Changelog.
   clients are statically reviewed only, are not staged by the Windows
   release helper, and require manual Windows validation.
 - **Terminal workspace.** Extend the TUI with split/zoom details,
-  command palette, search/filter/sort, bookmarks, themes, compact and
-  accessible layouts, privacy screen, custom preferences and Default,
-  Vi and Emacs profiles. Add `--query`, `--apply`, `--json` and
+  command palette, semantic commands with panel ownership and direct
+  shortcut hints, search/filter/sort, bookmarks, themes (`contrast` and
+  `terminal` alongside `light`/`dark`/`mono`), `NO_COLOR` text cues,
+  compact and accessible layouts, privacy screen, custom preferences and
+  Default, Vi and Emacs profiles. Wipe line-editor fields and
+  undo/redo/kill-ring histories on field close and secret/public
+  transitions. Add `--query`, `--apply`, `--json` and
   `--watch-progress` CLI modes.
 - **Android.** Modernize to Material 3 Expressive adaptive views,
-  live traffic history, appearance controls, optional mail/IRC screens,
-  resilient off-thread autostart settings, SAF improvements and localized
-  Fastlane store metadata for the four UI locales while retaining Java 25,
-  the existing application ID and production signing identity. Version
-  name 4.3.0, base version code 4030000. Bundled IRC and Telegram tunnel
-  examples stay commented out until the operator reviews and enables them.
+  canonical high-contrast/OLED overlays and surface-container tokens,
+  static launcher shortcuts (Home, Torrents, Mail, IRC, Settings)
+  localized in all four catalogs, live traffic history, appearance
+  controls, optional mail/IRC screens, resilient off-thread autostart
+  settings, SAF improvements and localized Fastlane store metadata for
+  the four UI locales while retaining Java 25, the existing application
+  ID and production signing identity. Default router data to app-internal
+  storage with one-time validated bounded legacy-external migration,
+  cleanup-pending/fail-closed status, port `auto`/leading-zero
+  normalization, worker write recovery and local-ZIP reseed guidance.
+  Version name 4.3.0, base version code 4030000. Bundled IRC and Telegram
+  tunnel examples stay commented out until the operator reviews and
+  enables them. Device, migration, icon and shortcut validation remain
+  pending.
 - **Router and protocols.** Start pre-registered destination listeners,
   preserve direct-garlic netDb authority and non-floodfill go-away
-  replies, reject nested garlic cloves, harden SSU2 proxy/provider
-  failures, blinded lookups, Streaming windows/ACKs, SAM options, bounded
-  asynchronous SAM/BOB local hostname resolution and tunnel reload bounds.
+  replies, reject nested garlic cloves, apply targeted ROUTER/TUNNEL
+  clove allowlists/origin-aware forwarding, cap DatabaseLookup exclusions
+  and search referrals, answer eligible fresh cached RouterInfo lookups,
+  parse reply key `0x12` fail-closed, select all valid RouterInfo
+  candidates while excluding embedded-IPv4 and Yggdrasil SSU2 entries,
+  and harden SSU2 proxy/provider failures, blinded lookups, Streaming
+  windows/ACKs/options, Datagram2/3 UTF-16 option ordering, SAM options,
+  bounded asynchronous SAM/BOB local hostname resolution and tunnel
+  reload bounds.
+- **Proxy, address book and configuration interoperability.** Align HTTP
+  proxy reserved `proxy.i2p` fixed non-mutating replies, single-label
+  clearnet refusal, b32 502/504/400 mapping, missing-outproxy 503 and
+  supercookie `Set-Cookie` stripping with Java. Require canonical
+  signatures for ordinary property-bearing address-book entries and
+  persist verified properties as bounded `#prop` comment rows without
+  granting them authority. Import Java 2.14.1 tunnel field/`option.*`
+  aliases fail-closed, including private-exclusive `delayOpen`, supported
+  `useSSL` mappings, proxy auth/outproxy and inert DCC/residual options.
+  Accept DSA-SHA1 SU3 reseed signatures where the provider permits them.
+  These are static adaptations; mixed Java validation remains pending.
 - **Isolation and stability.** Expand Linux/OpenBSD/Windows/FreeBSD
   sandbox, IPC, credential and worker hardening; fail closed on policy-
-  only Windows roles; cleanse transient payloads; add PIE/RELRO/noexec
-  checks and an independent LeakSanitizer lane.
+  only Windows roles; add opt-in delegated Linux cgroup v2 limits and
+  optional supervisor network namespace; handle Windows desktop
+  `WM_QUERYENDSESSION`/ordered committed `WM_ENDSESSION` shutdown; validate
+  and preserve pre-provisioned I2PControl TLS leaves; harden I2PControl
+  HTTP Host/JSON-RPC params, IDs, envelopes, required operands and
+  conflicting settings; cleanse transient payloads and mail/TUI owned
+  memories; add PIE/RELRO/noexec checks and an independent LeakSanitizer
+  lane.
 - **BitTorrent and RPC.** Preview legacy I2PSnark topics, rank rare
   pieces within priorities, batch initial tracker jitter, revoke the
   upload slot on a full queue, stabilize `torrent-get` table output and
   UTF-8 paths, report real privacy/creation-date/peer-origin fields,
   reject unsupported `torrent-set` keys atomically, preserve
   never-announced tracker stats and gate RPC/facade actions on the admin
-  settings load.
+  settings load. Static Snark interoperability checks now pin
+  scenario-row parsing, helper/Java isolation expectations and
+  creator-recorded piece-size distinctions without claiming a live
+  transfer result.
+- **Branding, accessibility and presentation.** Add high-contrast
+  wordmark/symbol variants, canonical application icons sharing the navy
+  plate and additive badge geometry, 48-icon scalable/monochrome semantic
+  families, canonical light/dark/high-contrast/OLED color theme sets and
+  documentation typography CSS. Embed canonical terminal brand marks and
+  `NO_COLOR`/theme behavior in the TUI, localize Android launcher
+  shortcuts and AppStream metadata for all four UI languages, attach
+  Windows per-executable VERSIONINFO resources with conditional
+  installer shortcuts/icon fallbacks, and correct artwork attribution.
+  Static validators and prepared tests do not establish rendered,
+  visual, icon or device verification; those remain pending.
 - **Platform and packaging.** Update Debian/Fedora/RPM/OpenBSD recipes
   and local Gentoo/Guix/Nix templates for 4.3.0, including the NixOS
-  exit-75 restart contract and canonical service hardening. Keep Arch/Artix stable
-  recipes, the Linux Homebrew formula and the RPM source checksum pinned
-  to the verified 4.2.0 archive until the published 4.3.0 archive and
-  post-publication metadata update are verified. Keep manual-only CI
-  approval guards, four UI languages and experimental Unix port evidence
-  separate.
+  exit-75 restart contract and canonical service hardening. Install
+  localized AppStream metadata with the TUI component and add only
+  `ca-certificates`/`logrotate` recommendations to static package
+  metadata without optional client/provider dependencies. Keep
+  Arch/Artix stable recipes, the Linux Homebrew formula and the RPM
+  source checksum pinned to the verified 4.2.0 archive until the
+  published 4.3.0 archive and post-publication metadata update are
+  verified. Keep manual-only CI approval guards, four UI languages and
+  experimental Unix port evidence separate.
 
 - Independent static audit follow-up: derive torrent RPC file lists without
   filesystem I/O and omit fabricated tracker telemetry; ignore the comment
@@ -99,6 +151,11 @@ openi2pd: Changelog.
   Ignore replies that began before the client finished its request.
 - Extend optional native hardening and provide a separate LeakSanitizer
   build for supported Unix development systems.
+- Fix the I2PControl credential test certificate fixture to use an owned
+  subject name and set both subject and issuer; extend SAM AUTH rejection
+  coverage to check fixed errors without credential echo; tighten Snark
+  scenario-row and helper/Java isolation checks. These are prepared test
+  sources and static checks only.
 
 - Apply the tunnel reload limits at startup. Check the main file and
   all `.conf` fragments before use and recover readable sections from
@@ -138,8 +195,9 @@ openi2pd: Changelog.
 
 See the [release notes](docs/releases/4.3.0.md) for upgrade instructions,
 checksum verification and known limits. Publication is pending; no signed
-`v4.3.0` tag, commit, artifact digest or CI result is claimed until the
-manual validation campaign completes.
+`v4.3.0` tag, commit, artifact digest, checksum or fresh CI result is
+claimed until the manual validation campaign completes, and no branding or
+device visual verification is claimed for the candidate changes.
 
 ## 4.2.0 — 2026-12-27
 

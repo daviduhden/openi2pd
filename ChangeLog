@@ -9,14 +9,18 @@ Configures project configuration and integration.
 # for this file format description,
 # see https://github.com/olivierlacan/keep-a-changelog
 
-## [4.3.0] - 2026-12-30
+## [4.3.0] - pending publication
 
-Native optional mail/IRC clients, TUI workspace profiles, Android
-Material 3 Expressive improvements, platform isolation hardening and
-protocol/torrent/RPC fixes. Existing configuration and persisted formats
+Native optional mail/IRC clients, TUI workspace profiles and semantic
+commands, Android Material 3 Expressive/storage/branding work, canonical
+branding/accessibility assets and tokens, Linux cgroup/namespace and
+Windows session-end hardening, and HTTP proxy, clove/RouterInfo/netDb,
+address-book, I2PControl, Streaming/Datagram, I2PTunnel and reseed
+interoperability fixes. Existing configuration and persisted formats
 remain compatible; see [CHANGELOG.md](CHANGELOG.md) and
 [docs/releases/4.3.0.md](docs/releases/4.3.0.md). Publication is pending;
-no tag, artifact digest or CI result is claimed yet.
+no tag, artifact digest, checksum or fresh CI result is claimed yet, and
+branding/visual/device validation remains pending.
 
 ## [4.2.0] - 2026-12-27
 Native administration previews, I2P compatibility updates, tracker tiers,

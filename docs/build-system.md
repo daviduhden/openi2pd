@@ -270,7 +270,14 @@ configuration files under `SYSCONFDIR/i2pd`, certificates under
 `DATADIR/i2pd`, the man pages matching enabled targets, CMake package files and,
 when selected, a native service definition. On Windows the
 runtime install places `i2pd.exe` and `i2pd-tui.exe` in `CMAKE_INSTALL_BINDIR`;
-DLLs are supplied by the selected toolchain/package manager.
+DLLs are supplied by the selected toolchain/package manager. When an RC
+compiler is available, `Win32/Resource.rc2` and the client
+`Win32/Resource{Tui,Mail,Irc}.rc2` scripts attach per-executable
+`VERSIONINFO` (derived from `libi2pd/version.h`) and icon resources. Distinct
+`Win32/openi2pd-{tui,mail,irc}.ico` binaries are pending generation; until
+then the scripts and installer fall back to `Win32/openi2pd.ico` and the
+`i2pd.exe` shortcut icon. PE resource and installer validation remains
+manual.
 
 ### Install components
 
@@ -569,6 +576,16 @@ service/sandbox files and validation notes are in
   Linux x86_64 and ARM64; it did not build the current source tree. Bottle
   checks remain separate and require their own validation.
 - The Windows helper builds with CMake/Ninja; the Windows XP path was removed.
+  The build and installer sources attach per-executable resources and
+  conditional optional-client shortcuts with an interim icon fallback; the
+  distinct per-application ICO files remain pending generation and Windows
+  validation.
+- Static package metadata under `contrib/static/` stays separate from the
+  maintained recipes: `contrib/static/debian/control` recommends
+  `ca-certificates` and `logrotate`, and `contrib/static/i2pd.spec` requires
+  `logrotate` and recommends `ca-certificates`. Neither adds optional
+  mail/IRC/OpenPGP/OTR provider dependencies, and package-build validation
+  remains pending.
 - Build, test and package workflows use manual entry points.
   Linux native, sanitizer and fuzz jobs install the latest GCC, LLVM, CMake,
   Ninja, Boost, OpenSSL, zlib, MiniUPnPc and ncurses from Homebrew. The Debian
@@ -611,13 +628,17 @@ MSVC-only compatibility paths, and verifies the canonical C++23/component
 options, the `i2pd_privsep` component, the required POSIX Make targets and
 dependency floors (OpenSSL 3.0.2, LibreSSL 4.0, MiniUPnPc 2.2.6/API 17), and
 the RPM specs' CMake/Ninja macro path, unconditional Fedora Boost guard and
-absence of direct make/ninja macros. It also checks the `Security`/AppArmor
-opt-in and destination, the `dinit` service value and default
-`${CMAKE_INSTALL_SYSCONFDIR}/dinit.d` directory, the sample-only Upstart rule,
-the standalone sysusers/tmpfiles options, the s6-rc base-dependency option,
-the relative install destinations, the absence of a CMake install destination
-under `CMAKE_INSTALL_RUNSTATEDIR`, the absence of CMake build timestamps and
-forced dependency prefixes, and the synchronized documentation markers. It
+absence of direct make/ninja macros. It also checks the Windows
+per-executable resource scripts (`Resource*.rc2`) and installer conditional
+optional-client icon/shortcut macros, requiring version macros from
+`libi2pd/version.h` and the interim icon fallback. It checks the
+`Security`/AppArmor opt-in and destination, the `dinit` service value and
+default `${CMAKE_INSTALL_SYSCONFDIR}/dinit.d` directory, the sample-only
+Upstart rule, the standalone sysusers/tmpfiles options, the s6-rc
+base-dependency option, the relative install destinations, the absence of a
+CMake install destination under `CMAKE_INSTALL_RUNSTATEDIR`, the absence of
+CMake build timestamps and forced dependency prefixes, and the synchronized
+documentation markers. It
 scans first-party C++ sources for
 unbounded
 `sprintf`/`strcat`/`strcpy`/`strncpy`-family calls and requires the bounded

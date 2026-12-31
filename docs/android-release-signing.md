@@ -26,7 +26,11 @@ for 4.0.0. Keep the signer consistent and increase the version code.
 The 4.3.0 candidate uses base versionCode `4030000`; splits are
 `4030003` (arm64-v8a), `4030004` (x86_64) and `4030005` (universal).
 The signed 4.3.0 APK remains pending the authorized validation campaign,
-protected approval and publication.
+protected approval and publication. The candidate also adds static
+launcher shortcuts, Material 3 high-contrast/OLED resources and
+internal-first router storage migration; these do not change the package
+ID, version code or signing identity, and their emulator/device rendering,
+shortcut behavior and migration validation remain pending.
 The package ID determines which installation receives the update. The
 Java, AIDL and JNI namespace is `dev.uhden.i2pd.router`.
 

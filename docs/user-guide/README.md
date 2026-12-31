@@ -20,9 +20,11 @@ compatibility notes live in the [documentation index](../index.md).
 | Install and use the Android app | [Android guide](android.md) and [install/update steps](android/setup.md) |
 
 The latest published stable release is **4.2.0**. The source tree is a
-**4.3.0** release candidate pending publication; features such as optional
-mail/IRC clients and non-interactive TUI commands should be checked against
-the binaries and package contents you actually installed.
+**4.3.0** release candidate pending final validation and publication;
+features such as optional mail/IRC clients, non-interactive TUI commands and
+the branding/accessibility refresh should be checked against the binaries
+and package contents you actually installed. Candidate visual, launcher,
+theme and Android storage-migration checks remain pending.
 
 ## Connect applications and configure the router
 
