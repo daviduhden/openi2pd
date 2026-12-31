@@ -66,7 +66,49 @@ namespace tui
 				int foreground = COLOR_DEFAULT;
 				int background = COLOR_DEFAULT;
 				bool configured = false;
+				bool rgb = false;
 			};
+
+			bool AsciiContains (std::string_view value, std::string_view token)
+			{
+				if (token.empty () || token.size () > value.size ()) return false;
+				for (std::size_t offset = 0; offset + token.size () <= value.size (); ++offset)
+				{
+					bool match = true;
+					for (std::size_t index = 0; index < token.size (); ++index)
+					{
+						char a = value[offset + index];
+						char b = token[index];
+						if (a >= 'A' && a <= 'Z') a = static_cast<char> (a + ('a' - 'A'));
+						if (b >= 'A' && b <= 'Z') b = static_cast<char> (b + ('a' - 'A'));
+						if (a != b)
+						{
+							match = false;
+							break;
+						}
+					}
+					if (match) return true;
+				}
+				return false;
+			}
+
+			bool EnvironmentText (const char * name, char * value, DWORD size)
+			{
+				const DWORD length = GetEnvironmentVariableA (name, value, size);
+				return length > 0 && length < size;
+			}
+
+			bool HasTrueColorHint ()
+			{
+				char value[128] = { };
+				if (EnvironmentText ("COLORTERM", value, static_cast<DWORD> (sizeof (value))))
+				{
+					const std::string_view hint (value);
+					if (AsciiContains (hint, "truecolor") || AsciiContains (hint, "24bit")) return true;
+				}
+				char session[128] = { };
+				return EnvironmentText ("WT_SESSION", session, static_cast<DWORD> (sizeof (session)));
+			}
 
 			// One console belongs to the console thread, as with ncurses.
 			// These globals guard initialization; they do not synchronize.
@@ -87,6 +129,7 @@ namespace tui
 			bool g_VirtualInput = false;
 			bool g_MouseAttempted = false;
 			bool g_Redraw = false;
+			bool g_TrueColor = false;
 			CONSOLE_CURSOR_INFO g_SavedCursor { };
 			bool g_CursorSaved = false;
 			input::Decoder g_Decoder;
@@ -252,6 +295,7 @@ namespace tui
 				g_VirtualInput = false;
 				g_MouseAttempted = false;
 				g_Redraw = false;
+				g_TrueColor = false;
 				g_Decoder.Reset ();
 				g_PendingKeys.fill (0);
 				g_PendingCount = 0;
@@ -302,10 +346,19 @@ namespace tui
 				return column;
 			}
 
-			void AppendColor (std::string & sequence, int index, bool foreground)
+			void AppendColor (std::string & sequence, int index, bool foreground, bool rgb)
 			{
 				if (index < 0) return;
-				if (g_ColorCount >= 256)
+				if (rgb)
+				{
+					sequence += foreground ? ";38;2;" : ";48;2;";
+					sequence += std::to_string ((index >> 16) & 0xFF);
+					sequence += ';';
+					sequence += std::to_string ((index >> 8) & 0xFF);
+					sequence += ';';
+					sequence += std::to_string (index & 0xFF);
+				}
+				else if (g_ColorCount >= 256)
 				{
 					sequence += foreground ? ";38;5;" : ";48;5;";
 					sequence += std::to_string (index & 0xFF);
@@ -337,8 +390,8 @@ namespace tui
 				const int pair = (attributes >> PAIR_SHIFT) & PAIR_MASK;
 				if (pair > 0 && pair <= MAX_PAIR && g_Pairs[pair].configured)
 				{
-					AppendColor (sequence, g_Pairs[pair].foreground, true);
-					AppendColor (sequence, g_Pairs[pair].background, false);
+					AppendColor (sequence, g_Pairs[pair].foreground, true, g_Pairs[pair].rgb);
+					AppendColor (sequence, g_Pairs[pair].background, false, g_Pairs[pair].rgb);
 				}
 				sequence += "m";
 				return sequence;
@@ -550,7 +603,8 @@ namespace tui
 				return false;
 			}
 
-			g_ColorCount = 256;
+			g_TrueColor = HasTrueColorHint ();
+			g_ColorCount = g_TrueColor ? 0x1000000 : 256;
 			g_ColorPairCount = MAX_PAIR + 1;
 			g_Pairs.fill (PairSpec { });
 			g_Attribute = ATTR_NORMAL;
@@ -621,13 +675,12 @@ namespace tui
 			// Marks belong only to a base written in this call, even
 			// when that base exactly fills the column budget.
 			if (!g_Initialized || text.empty () || limit == 0 || g_Width <= 0 || g_Height <= 0) return;
+			if (limit > 0) text = text.substr (0, terminal::text::FitLength (text, limit));
 			Cell * base = nullptr;
 			std::size_t offset = 0;
 			while (offset < text.size ())
 			{
 				const auto unit = terminal::text::DisplayUnit (text, offset);
-				if (limit >= 0 && unit.width > limit) break;
-				if (limit >= 0) limit -= unit.width;
 				offset += unit.length;
 
 				const int width = unit.width;
@@ -907,20 +960,25 @@ namespace tui
 			if (!g_Initialized || pair <= 0 || pair > MAX_PAIR) return false;
 			if (foreground < COLOR_DEFAULT || foreground > 255) return false;
 			if (background < COLOR_DEFAULT || background > 255) return false;
-			g_Pairs[pair].foreground = foreground;
-			g_Pairs[pair].background = background;
-			g_Pairs[pair].configured = true;
+			g_Pairs[pair] = { foreground, background, true, false };
 			return true;
+		}
+
+		bool SupportsExtendedPairs ()
+		{
+			return g_Initialized && g_TrueColor;
 		}
 
 		bool InitExtendedPair (int pair, int foreground, int background)
 		{
-			// VT SGR can address the existing 256-colour palette but does
-			// not define palette entries, so direct RGB pairs are not used.
-			(void)pair;
-			(void)foreground;
-			(void)background;
-			return false;
+			// 24-bit SGR is advertised only when the host sets COLORTERM
+			// or Windows Terminal's WT_SESSION hint; other VT consoles
+			// keep the existing 256-colour fallback.
+			if (!g_Initialized || !g_TrueColor || pair <= 0 || pair > MAX_PAIR) return false;
+			if (foreground < COLOR_DEFAULT || foreground > 0xFFFFFF) return false;
+			if (background < COLOR_DEFAULT || background > 0xFFFFFF) return false;
+			g_Pairs[pair] = { foreground, background, true, true };
+			return true;
 		}
 	}
 }

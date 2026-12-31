@@ -25,6 +25,9 @@ struct Preferences
 	bool mouse = false, hints = true, showMode = true, palette = true;
 	bool numbers = false, relative = false, ignoreCase = true, compact = false;
 	bool reduceMotion = false, borders = true, ascii = false, privacy = false;
+	// Persisted first-run marker. Older files omit this key and remain
+	// valid; the Welcome overlay records its dismissal or completion.
+	bool welcomeSeen = false;
 
 	static constexpr size_t FileLimit = 32 * 1024;
 	static constexpr std::array Modes { "normal"sv, "visual"sv, "visual-line"sv, "mark"sv };
@@ -129,6 +132,8 @@ struct Preferences
 				text += flag.key;
 				text += this->*flag.value ? " = true\n" : " = false\n";
 			}
+			text += "welcome-seen = ";
+			text += welcomeSeen ? "true\n" : "false\n";
 		}
 		std::string previous;
 		for (const auto & binding : keymap.Custom ())
@@ -217,6 +222,12 @@ private:
 				this->*flag.value = value == "true";
 				return true;
 			}
+		if (key == "welcome-seen")
+		{
+			if (value != "true" && value != "false") return false;
+			welcomeSeen = value == "true";
+			return true;
+		}
 		return false;
 	}
 };

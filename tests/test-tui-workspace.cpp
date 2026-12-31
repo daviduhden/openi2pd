@@ -147,6 +147,12 @@ void PreferencesAndCommands ()
 	Preferences restored;
 	assert (restored.Load (original) == 0 && restored.Serialize () == original);
 	assert (restored.Load (settings.Serialize (true)) == 0 && restored.keymap.Custom ().size () == 4);
+	Preferences welcome;
+	assert (welcome.Load ("[tui]\nwelcome-seen = true\n") == 0 && welcome.welcomeSeen);
+	assert (welcome.Serialize ().find ("welcome-seen = true\n") != std::string::npos);
+	assert (welcome.Load ("[tui]\nwelcome-seen = maybe\n") > 0 && welcome.welcomeSeen);
+	Preferences legacy;
+	assert (legacy.Load ("[tui]\ntheme = dark\n") == 0 && !legacy.welcomeSeen);
 	KeyContext context { Profile::Vi, View::Peers, Mode::Visual, false };
 	assert (settings.keymap.Feed (context, 'j', { }, 500ms).action == Action::Down);
 	context.mode = Mode::Navigation;
@@ -168,6 +174,21 @@ void PreferencesAndCommands ()
 		assert (Lookup (command.action) == &command);
 		if (!command.alias.empty ()) assert (Lookup (command.alias) == &command);
 	}
+	for (auto action : {Action::ReloadHttpAccounts, Action::ReloadSamAccounts, Action::ReloadBlocklist,
+			 Action::SybilRun, Action::SybilRunAll, Action::CancelReseed, Action::HttpAgent,
+			 Action::HttpAgentMain, Action::HttpGzip, Action::HttpGzipMain, Action::ServiceCertificate})
+	{
+		const auto * command = Lookup (action);
+		assert (command && command->shortcut != 0 && !command->description.empty ());
+	}
+	const auto * about = Lookup ("about");
+	assert (about && about->action == Action::About && about->Available (View::Status, false, false, false));
+	assert (Lookup (Action::ReloadHttpAccounts)->Available (View::Status, true, false, false));
+	assert (!Lookup (Action::ReloadHttpAccounts)->Available (View::Peers, true, false, false));
+	assert (Lookup (Action::SybilRun)->Available (View::NetDb, true, false, false));
+	assert (Lookup (Action::HttpAgent)->Available (View::Services, true, false, false));
+	assert (Lookup (Action::ServiceCertificate)->Available (View::Services, true, false, false));
+	assert (!Lookup (Action::ServiceCertificate)->Available (View::Status, true, false, false));
 	for (auto invalid : { "!", "!rm", "quit all", "torrent remove files", "set other", "theme x", "wq now",
 		"search 'unclosed", "keymap vi\nquit", "filter a b", "search \"one\"two", "source profile" })
 		assert (!ParseCommand (invalid));

@@ -5,9 +5,10 @@
  * openi2pd: Theme.
  *
  * Maps semantic interface roles to the openi2pd palette and allocates
- * terminal colour pairs. Support degrades from direct and 256-colour
- * output through 16- and 8-colour ANSI to monochrome attributes,
- * keeping default terminal colours when they are usable.
+ * terminal colour pairs. Support selects direct or 256-colour output,
+ * 16- and 8-colour ANSI or monochrome attributes from terminal
+ * capabilities and degrades on allocation failure, keeping default
+ * terminal colours when they are usable.
  *
  */
 
@@ -70,8 +71,12 @@ namespace tui
 		LogWarning,
 		LogError,
 		LogCritical,
+		Focus,
+		Selection,
 		Count,
 		// Shared roles have one palette entry regardless of the panel.
+		// Focus and Selection are first-class roles; status aliases below
+		// keep existing callers on the same palette entries.
 		Background = LogInfo,
 		Surface = StatusBar,
 		Elevated = HeaderBar,
@@ -79,8 +84,6 @@ namespace tui
 		Accent = Primary,
 		Text = LogInfo,
 		SecondaryText = Muted,
-		Focus = SelectedTab,
-		Selection = SelectedRow,
 		Information = Secondary,
 		Upload = TorrentUpload,
 		Download = TorrentDownload,
@@ -92,7 +95,10 @@ namespace tui
 		NormalMode = Secondary,
 		InsertMode = Success,
 		VisualMode = SelectedTab,
-		CommandMode = Warning
+		CommandMode = Warning,
+		Verified = Success,
+		Encrypted = Primary,
+		Unverified = Warning
 	};
 
 	namespace theme_detail
@@ -118,6 +124,8 @@ namespace tui
 		constexpr Rgb DarkPrimaryContainer = FromHex (0x00504E);
 		constexpr Rgb DarkOnPrimaryContainer = FromHex (0xC8F5F2);
 		constexpr Rgb DarkSecondary = FromHex (0x7CC7FF);
+		constexpr Rgb DarkOnSecondary = FromHex (0x002F4F);
+		constexpr Rgb DarkFocus = FromHex (0x7CC7FF);
 		constexpr Rgb DarkBackground = FromHex (0x0B141C);
 		constexpr Rgb DarkOnSurface = FromHex (0xE4EDF4);
 		constexpr Rgb DarkSurfaceVariant = FromHex (0x273746);
@@ -135,6 +143,8 @@ namespace tui
 		constexpr Rgb LightPrimaryContainer = FromHex (0xC8F5F2);
 		constexpr Rgb LightOnPrimaryContainer = FromHex (0x003735);
 		constexpr Rgb LightSecondary = FromHex (0x0067B1);
+		constexpr Rgb LightOnSecondary = FromHex (0xFFFFFF);
+		constexpr Rgb LightFocus = FromHex (0x0067B1);
 		constexpr Rgb LightBackground = FromHex (0xF7FAFC);
 		constexpr Rgb LightOnSurface = FromHex (0x162737);
 		constexpr Rgb LightSurfaceVariant = FromHex (0xDCE7EF);
@@ -175,14 +185,18 @@ namespace tui
 			const Rgb error = light ? LightError : DarkError;
 			const Rgb warning = light ? LightWarning : DarkWarning;
 			const Rgb success = light ? LightSuccess : DarkSuccess;
+			const Rgb focus = light ? LightFocus : DarkFocus;
+			const Rgb onFocus = light ? LightOnSecondary : DarkOnSecondary;
 
 			switch (role)
 			{
 			case ThemeRole::HeaderBar: return { onSurface, surfaceVariant };
 			case ThemeRole::Title: return { onSurface, surfaceVariant };
 			case ThemeRole::StatusBar: return { onSurfaceVariant, surfaceVariant };
-			case ThemeRole::SelectedRow: return { onPrimaryContainer, selected };
+			case ThemeRole::SelectedRow:
+			case ThemeRole::Selection: return { onPrimaryContainer, selected };
 			case ThemeRole::SelectedTab: return { onPrimaryContainer, primaryContainer };
+			case ThemeRole::Focus: return { onFocus, focus };
 			case ThemeRole::PanelBorder: return { outline, background, false, true };
 			case ThemeRole::Primary: return { primary, background, false, true };
 			case ThemeRole::Secondary: return { secondary, background, false, true };
@@ -236,7 +250,9 @@ namespace tui
 			case ThemeRole::Title:
 			case ThemeRole::StatusBar: return { brightWhite, blue };
 			case ThemeRole::SelectedRow:
+			case ThemeRole::Selection:
 			case ThemeRole::SelectedTab: return { black, brightCyan };
+			case ThemeRole::Focus: return { light ? brightWhite : black, light ? brightBlue : brightCyan };
 			case ThemeRole::PanelBorder: return { light ? blue : gray, 0, false, true };
 			case ThemeRole::Primary: return { light ? brightBlue : brightCyan, 0, false, true };
 			case ThemeRole::Secondary: return { light ? cyan : brightBlue, 0, false, true };
@@ -269,8 +285,10 @@ namespace tui
 			case ThemeRole::StatusBar: return terminal::ATTR_REVERSE;
 			case ThemeRole::Title:
 			case ThemeRole::SelectedRow:
+			case ThemeRole::Selection:
 			case ThemeRole::SelectedTab:
 			case ThemeRole::LogCritical: return terminal::ATTR_REVERSE | terminal::ATTR_BOLD;
+			case ThemeRole::Focus: return terminal::ATTR_BOLD | terminal::ATTR_UNDERLINE;
 			case ThemeRole::PanelBorder:
 			case ThemeRole::Disabled:
 			case ThemeRole::Muted:
@@ -297,7 +315,9 @@ namespace tui
 			{
 			case ThemeRole::Title:
 			case ThemeRole::SelectedRow:
+			case ThemeRole::Selection:
 			case ThemeRole::SelectedTab:
+			case ThemeRole::Focus:
 			case ThemeRole::Primary:
 			case ThemeRole::Secondary:
 			case ThemeRole::Success:
@@ -590,6 +610,8 @@ namespace tui
 			case ThemeRole::LogWarning: return "log-warning";
 			case ThemeRole::LogError: return "log-error";
 			case ThemeRole::LogCritical: return "log-critical";
+			case ThemeRole::Focus: return "focus";
+			case ThemeRole::Selection: return "selection";
 			case ThemeRole::Count: break;
 			}
 			return "unknown";
@@ -609,12 +631,13 @@ namespace tui
 
 		Mode SelectMode () const
 		{
-			if (m_Colors >= 0x1000000)
+			if (m_Colors >= 0x1000000 && terminal::SupportsExtendedPairs ())
 			{
 				// xterm-direct style terminfo uses RGB-packed colour
 				// indices.  Direct colour is passed through
 				// InitExtendedPair(); we do not redefine palette slots in
-				// the user's terminal palette.
+				// the user's terminal palette.  Without backend support
+				// the ladder continues at the 256-colour step.
 				return Mode::TrueColor;
 			}
 			if (m_Colors >= 256) return Mode::Palette256;

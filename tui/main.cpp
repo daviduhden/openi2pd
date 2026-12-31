@@ -20,6 +20,7 @@
 #include "Presentation.h"
 #include "Navigation.h"
 #include "LineEditor.h"
+#include "Branding.h"
 #include <atomic>
 #include <functional>
 #include <thread>
@@ -146,7 +147,7 @@ void HandleStop (int)
 enum class Overlay
 {
 	None, Commands, Palette, Search, Filter, Preferences, Bindings, DescribeKey, Reference,
-	Messages, Welcome, Exit, Reload, Reset, RouterInfo
+	Messages, Welcome, About, Exit, Reload, Reset, RouterInfo
 };
 
 // The original 1..9 bindings are preserved; Connections is appended as
@@ -327,6 +328,12 @@ struct ServiceRow
 	std::string endpoint;
 	std::string address;
 	bool enabled = false;
+};
+
+struct DestinationRow
+{
+	std::string b32;
+	std::string publicBase64;
 };
 
 // Only the ticket identifies a specific reviewed generation.
@@ -697,13 +704,14 @@ struct Utf8Character
 	int width = 1;
 };
 
-/// The frame and both terminal backends use the same sanitized scalar
-/// and column count. Slice the original text at the consumed byte offset.
+/// The frame and both terminal backends use the same sanitized grapheme
+/// cluster and column count. Slice the original text at the consumed byte
+/// offset.
 Utf8Character NextCharacter (std::string_view text, size_t offset)
 {
 	if (offset >= text.size ()) return { 1, 0 };
-	const auto unit = terminal::text::DisplayUnit (text, offset);
-	return { unit.length, unit.width };
+	const auto cluster = terminal::text::NextGrapheme (text, offset);
+	return { cluster.length ? cluster.length : 1, cluster.width };
 }
 
 /// @brief Total terminal columns occupied by `text`.
@@ -1959,6 +1967,8 @@ private:
 	void TogglePrivacy ();
 	void ApplyPreferences (bool startup);
 	void LoadPreferences (bool startup);
+	void MaybeShowWelcome ();
+	void MarkWelcomeSeen ();
 	bool SavePreferences (bool exportOnly);
 	void EditPreference (int direction);
 	void OpenOverlay (Overlay overlay, std::string_view value = { });
@@ -1966,6 +1976,8 @@ private:
 	void OverlayKey (int key);
 	void SubmitCommand ();
 	void ShowHelp (ui::Profile profile);
+	void DrawBrandPanel (int top, int side, int budget, bool full, bool statement);
+	void DrawAboutOverlay (int side, int budget, int width, int height);
 	void DrawOverlay ();
 	void DrawEditor (const Editor & editor, std::string_view label);
 	void DrawWorkspace ();
@@ -2117,10 +2129,12 @@ private:
 	std::vector<PeerRow> m_Peers;
 	std::vector<PeerRow> m_Connections;
 	std::vector<TunnelRow> m_Tunnels;
+	bool m_PeersTruncated = false, m_ConnectionsTruncated = false, m_TunnelsTruncated = false;
+	uint64_t m_PeersTotal = 0, m_ConnectionsTotal = 0, m_TunnelsTotal = 0;
 	// Local destinations and each address-book auxiliary keep separate
 	// snapshots; DrawDestinations merges them so a fast DESTINATIONS
 	// refresh cannot erase a slower subscription or blocked-name page.
-	std::vector<std::string> m_LocalDestinations;
+	std::vector<DestinationRow> m_LocalDestinations;
 	std::vector<std::string> m_AddressBookRows;
 	std::vector<std::string> m_BlockedAddresses;
 	std::vector<std::string> m_Subscriptions;
@@ -2264,6 +2278,24 @@ private:
 
 // Console preferences belong to the operator. They have no bearing on the
 // endpoint, daemon policy, worker privileges or server-side configuration.
+void App::MaybeShowWelcome ()
+{
+	if (!m_Options.noPreferences && !m_Prefs.welcomeSeen && !m_Curtain && m_Overlay == Overlay::None)
+		OpenOverlay (Overlay::Welcome);
+}
+
+void App::MarkWelcomeSeen ()
+{
+	if (m_Prefs.welcomeSeen) return;
+	m_Prefs.welcomeSeen = true;
+	// Never rewrite the private file merely because the Welcome overlay
+	// closed: that would persist temporary command-line overrides, replace
+	// a malformed file with defaults or discard handwritten comments. The
+	// marker follows the normal explicit :write policy.
+	m_Unsaved = m_SavedPreferences != m_Prefs.Serialize ();
+	m_Dirty = true;
+}
+
 void App::LoadPreferences (bool startup)
 {
 	using Status = ui::PreferenceStore::Status;
@@ -2371,50 +2403,45 @@ void App::TogglePrivacy ()
 	m_PrefixShown = false;
 	if (m_Curtain)
 	{
+		// Detach any in-flight snapshot before clearing cached data. The
+		// worker may still finish its bounded read, but its reply has no
+		// consumer and cannot repopulate the cleared model after reveal.
 		m_Consume = { };
+		m_ReportSnapshot = false;
+		m_GlobalSnapshot = false;
 		if (m_Overlay != Overlay::None) CloseOverlay (true);
 		if (m_Prompt != PromptKind::None) CancelPrompt ();
 		m_IdentityArt.Close ();
-		m_PoolsOpen = false;
-		m_Pools.clear ();
-		m_PoolApply.clear ();
-		m_PoolDraft.clear ();
-		m_TunnelReport = { };
-		m_TunnelPosition = 0;
-		m_GroupAction.clear ();
-		m_GroupPosition = 0;
-		m_ServiceGroup.clear ();
-		m_ServiceDetail.clear ();
-		m_ServiceHeading.clear ();
-		m_TLSService.clear ();
-		m_TLSName.clear ();
-		m_TLSApply.clear ();
-		m_AgentApply.clear ();
-		m_GzipApply.clear ();
-		m_Review = { };
-		m_PendingBatch.clear ();
-		m_BatchReport.clear ();
-		m_FileBatch.clear ();
-		m_PendingFileRevision = m_MarkedFileRevision = 0;
-		m_Register.clear ();
-		m_Notices.clear ();
-		m_History.Clear ();
-		m_SearchHistory.clear ();
+		m_PendingTransit = m_PendingOnline = false;
+		m_PendingTunnelName.clear ();
+		m_ReviewedValue.clear ();
+		m_InputBuffer.Reset ();
+		m_Command.Reset ();
+		m_PreSearch = { };
+		m_LogFilter.clear ();
+		// Drop every daemon-derived snapshot, detail, review and notice.
+		// Refresh is forced again before the console shows live rows.
+		ResetForReconnect ();
 		m_StatusMessage.clear ();
-		m_Navigation = { };
-		m_Restore.reset ();
-		for (size_t index = 0; index < m_Tables.size (); ++index)
-		{
-			auto & table = m_Tables[index];
-			table.CancelRegion ();
-			table.ClearMarks ();
-			table.Find ({ }, false);
-			table.FilterWithTarget ({ }, m_Lost[index]);
-		}
-		m_Marked.clear ();
-		m_MarkedFiles.clear ();
+		m_StatusError = false;
+		m_NextConnect = std::chrono::steady_clock::now ();
 	}
-	else RefreshSoon ();
+	else
+	{
+		// The curtain never keeps stale state. Reconnect or refresh
+		// immediately and clear any status/notice collected while hidden.
+		m_Consume = { };
+		m_ReportSnapshot = true;
+		m_GlobalSnapshot = false;
+		m_Error.clear ();
+		m_Notices.clear ();
+		m_StatusMessage.clear ();
+		m_StatusError = false;
+		m_NextConnect = std::chrono::steady_clock::now ();
+		RefreshSoon ();
+		if (m_Tab == Tab::Torrents) ScheduleTorrentRefresh (true);
+		MaybeShowWelcome ();
+	}
 	m_Dirty = true;
 }
 
@@ -2609,6 +2636,7 @@ void App::ExpireInput (Clock::time_point now)
 
 void App::OpenOverlay (Overlay overlay, std::string_view value)
 {
+	if (m_Overlay == Overlay::Welcome && overlay != Overlay::Welcome) MarkWelcomeSeen ();
 	m_Prefs.keymap.CancelSequence ();
 	m_PrefixShown = false;
 	m_Overlay = overlay;
@@ -2636,6 +2664,7 @@ void App::OpenOverlay (Overlay overlay, std::string_view value)
 
 void App::CloseOverlay (bool restore)
 {
+	if (m_Overlay == Overlay::Welcome) MarkWelcomeSeen ();
 	if (restore && Searching ())
 	{
 		m_Follow = m_SearchFollow;
@@ -2690,6 +2719,17 @@ bool App::CanUse (const ui::Command & command) const
 			&& !SelectedTorrent ()->privateTorrent;
 	if (command.action == ui::Action::EnableService || command.action == ui::Action::DisableService)
 		return m_Connected && m_Tab == Tab::Services && SelectedTunnelService () && SelectedTunnelService ()->controllable;
+	if (command.action == ui::Action::HttpAgent || command.action == ui::Action::HttpGzip
+		|| command.action == ui::Action::ServiceCertificate)
+	{
+		const auto * item = SelectedTunnelService ();
+		if (!item || TargetLost ()) return false;
+		if (command.action == ui::Action::HttpAgent && item->kind != "httpproxy") return false;
+		if (command.action == ui::Action::ServiceCertificate && item->kind != "server" && item->kind != "http"
+			&& item->kind != "irc" && item->kind != "httpbidirserver" && item->kind != "tlsclient"
+			&& item->kind != "tlsircclient")
+			return false;
+	}
 	if (command.action == ui::Action::Rate)
 		return m_Connected && CursorInDetail () && m_TorrentDetailTab == TorrentDetailTab::Comments
 			&& m_TorrentDetail.loaded && !m_TorrentDetail.info.privateTorrent;
@@ -2861,7 +2901,8 @@ void App::OverlayKey (int key)
 			if (welcome)
 			{
 				constexpr std::array steps { ui::Action::Language, ui::Action::Preferences, ui::Action::EditNetwork,
-					ui::Action::Services, ui::Action::Torrents, ui::Action::Config, ui::Action::Bindings };
+					ui::Action::Services, ui::Action::Torrents, ui::Action::Config, ui::Action::Bindings,
+					ui::Action::About };
 				if (choice >= 0 && static_cast<size_t> (choice) < steps.size ()) Perform ({ steps[static_cast<size_t> (choice)] });
 			}
 		}
@@ -3480,6 +3521,7 @@ void App::Perform (ui::Intent intent)
 		if (m_Follow) table.Select (table.Count () - 1);
 		return;
 	case Wizard: return OpenOverlay (Overlay::Welcome);
+	case About: return OpenOverlay (Overlay::About);
 	case Help:
 	case Bindings: return ShowHelp (ui::ParseProfile (intent.argument).value_or (m_Prefs.profile));
 	case DescribeCommand: return OpenOverlay (Overlay::Reference, intent.argument);
@@ -3730,6 +3772,7 @@ void App::CapturePromptContext ()
 int App::Run ()
 {
 	LoadPreferences (true);
+	MaybeShowWelcome ();
 	while (!g_Stop)
 	{
 		Collect ();
@@ -3817,6 +3860,15 @@ void App::ResetForReconnect ()
 	if (Searching () || CommandEntry () || m_Overlay == Overlay::Messages || m_Overlay == Overlay::DescribeKey)
 		CloseOverlay ();
 	m_History.Clear ();
+	m_Error.clear ();
+	m_Profile.fill ({ });
+	m_ProfileColumn = 0;
+	m_PlanPreview.clear ();
+	m_ObservedRates.clear ();
+	m_PreviousPlan.reset ();
+	m_ActivePlan = { };
+	m_StoredPlan = { };
+	m_DraftPlan = { };
 	m_Lost.fill (false);
 	m_DetailId.clear ();
 	m_DetailTop = 0;
@@ -3889,6 +3941,8 @@ void App::ResetForReconnect ()
 	m_Peers.clear ();
 	m_Connections.clear ();
 	m_Tunnels.clear ();
+	m_PeersTruncated = m_ConnectionsTruncated = m_TunnelsTruncated = false;
+	m_PeersTotal = m_ConnectionsTotal = m_TunnelsTotal = 0;
 	m_LocalDestinations.clear ();
 	m_AddressBookRows.clear ();
 	m_BlockedAddresses.clear ();
@@ -4674,29 +4728,54 @@ bool ParsePeerRow (std::string_view value, PeerRow & row)
 void App::ParsePeers (const std::string & payload)
 {
 	m_Peers.clear ();
+	m_PeersTotal = 0;
+	m_PeersTruncated = false;
+	bool sawTruncated = false;
 	for (auto line : Split (payload, '\n'))
 	{
-		if (!line.starts_with ("peer=")) continue;
-		auto value = i2p::tui::UnescapeValue (line.substr (5));
-		PeerRow row;
-		if (!ParsePeerRow (value, row)) continue;
-		m_Peers.push_back (std::move (row));
-		if (m_Peers.size () >= i2p::tui::MAX_PEER_RECORDS_PER_REQUEST) break;
+		if (line.starts_with ("peers.total="))
+			m_PeersTotal = ToU64 (line.substr (12));
+		else if (line.starts_with ("peers.truncated="))
+		{
+			m_PeersTruncated = line.substr (16) == "1";
+			sawTruncated = true;
+		}
+		else if (line.starts_with ("peer="))
+		{
+			auto value = i2p::tui::UnescapeValue (line.substr (5));
+			PeerRow row;
+			if (!ParsePeerRow (value, row)) continue;
+			if (m_Peers.size () < i2p::tui::MAX_PEER_RECORDS_PER_REQUEST) m_Peers.push_back (std::move (row));
+		}
 	}
+	if (!m_PeersTotal) m_PeersTotal = m_Peers.size ();
+	if (!sawTruncated && m_PeersTotal > m_Peers.size ()) m_PeersTruncated = true;
 	m_Dirty = true;
 }
 
 void App::ParseConnections (const std::string & payload)
 {
 	m_Connections.clear ();
+	m_ConnectionsTotal = 0;
+	m_ConnectionsTruncated = false;
+	bool sawTruncated = false;
 	for (auto line : Split (payload, '\n'))
 	{
-		if (!line.starts_with ("connection=")) continue;
-		auto value = i2p::tui::UnescapeValue (line.substr (11));
-		PeerRow row;
-		if (!ParsePeerRow (value, row)) continue;
-		m_Connections.push_back (std::move (row));
-		if (m_Connections.size () >= i2p::tui::MAX_CONNECTION_RECORDS_PER_REQUEST) break;
+		if (line.starts_with ("connections.total="))
+			m_ConnectionsTotal = ToU64 (line.substr (18));
+		else if (line.starts_with ("connections.truncated="))
+		{
+			m_ConnectionsTruncated = line.substr (22) == "1";
+			sawTruncated = true;
+		}
+		else if (line.starts_with ("connection="))
+		{
+			auto value = i2p::tui::UnescapeValue (line.substr (11));
+			PeerRow row;
+			if (!ParsePeerRow (value, row)) continue;
+			if (m_Connections.size () < i2p::tui::MAX_CONNECTION_RECORDS_PER_REQUEST)
+				m_Connections.push_back (std::move (row));
+		}
 	}
 	std::sort (m_Connections.begin (), m_Connections.end (),
 		[] (const PeerRow & left, const PeerRow & right)
@@ -4704,21 +4783,32 @@ void App::ParseConnections (const std::string & payload)
 			if (left.sessions != right.sessions) return left.sessions > right.sessions;
 			return left.hash < right.hash;
 		});
+	if (!m_ConnectionsTotal) m_ConnectionsTotal = m_Connections.size ();
+	if (!sawTruncated && m_ConnectionsTotal > m_Connections.size ()) m_ConnectionsTruncated = true;
 	m_Dirty = true;
 }
 
 void App::ParseTunnels (const std::string & payload)
 {
 	m_Tunnels.clear ();
+	m_TunnelsTotal = 0;
+	m_TunnelsTruncated = false;
 	for (auto line : Split (payload, '\n'))
 	{
-		if (!line.starts_with ("tunnel=")) continue;
-		auto value = i2p::tui::UnescapeValue (line.substr (7));
-		auto parts = Split (value, '|');
-		if (parts.size () != 5) continue;
-		m_Tunnels.push_back (TunnelRow { std::string (parts[0]), std::string (parts[1]), std::string (parts[2]),
-			std::string (parts[3]), std::string (parts[4]) });
+		if (line.starts_with ("tunnels.listed="))
+			m_TunnelsTotal = std::max<uint64_t> (m_TunnelsTotal, ToU64 (line.substr (15)));
+		else if (line.starts_with ("tunnels.truncated="))
+			m_TunnelsTruncated = line.substr (18) == "1";
+		else if (line.starts_with ("tunnel="))
+		{
+			auto value = i2p::tui::UnescapeValue (line.substr (7));
+			auto parts = Split (value, '|');
+			if (parts.size () != 5) continue;
+			m_Tunnels.push_back (TunnelRow { std::string (parts[0]), std::string (parts[1]), std::string (parts[2]),
+				std::string (parts[3]), std::string (parts[4]) });
+		}
 	}
+	if (m_TunnelsTotal < m_Tunnels.size ()) m_TunnelsTotal = m_Tunnels.size ();
 	m_Dirty = true;
 }
 
@@ -4729,9 +4819,18 @@ void App::ParseDestinations (const std::string & payload)
 	{
 		if (!line.starts_with ("destination=")) continue;
 		auto value = i2p::tui::UnescapeValue (line.substr (12));
-		auto separator = value.find ('|');
-		if (separator != std::string::npos) value.resize (separator);
-		if (m_LocalDestinations.size () < 600) m_LocalDestinations.push_back (BoundUtf8 (value, 1024));
+		const auto separator = value.find ('|');
+		DestinationRow row;
+		if (separator == std::string_view::npos)
+			row.b32 = BoundUtf8 (value, 1024);
+		else
+		{
+			row.b32 = BoundUtf8 (value.substr (0, separator), 1024);
+			row.publicBase64 = BoundUtf8 (value.substr (separator + 1), 2048);
+		}
+		if (row.b32.empty () && row.publicBase64.empty ()) continue;
+		if (row.b32.empty ()) row.b32 = row.publicBase64;
+		if (m_LocalDestinations.size () < 600) m_LocalDestinations.push_back (std::move (row));
 	}
 	m_Dirty = true;
 }
@@ -9434,6 +9533,84 @@ void App::DrawPrefix ()
 	}
 }
 
+void App::DrawBrandPanel (int top, int side, int budget, bool full, bool statement)
+{
+	auto centered = [&] (int row, std::string_view text, ThemeRole role)
+	{
+		if (budget < 1) return;
+		const auto fitted = TruncateUtf8 (text, budget, false);
+		const int cells = DisplayWidth (fitted);
+		const int offset = side + std::max (0, (budget - cells) / 2);
+		Paint (row, offset, budget - (offset - side), fitted, role);
+	};
+	const auto logo = i2p::tui::branding::Logo (m_Prefs.ascii, !full);
+	int row = top;
+	std::size_t start = 0;
+	while (start <= logo.size ())
+	{
+		const auto end = logo.find ('\n', start);
+		const auto line = logo.substr (start, end == std::string_view::npos ? std::string_view::npos : end - start);
+		const bool wordmark = line.find (i2p::tui::branding::ProductName) != std::string_view::npos;
+		centered (row++, line, wordmark ? ThemeRole::Title : ThemeRole::Primary);
+		if (end == std::string_view::npos) break;
+		start = end + 1;
+	}
+	if (statement)
+		centered (row, i2p::i18n::tr ("Private routing for the I2P network."), ThemeRole::Secondary);
+}
+
+void App::DrawAboutOverlay (int side, int budget, int width, int height)
+{
+	using i2p::i18n::tr;
+	auto centered = [&] (int row, std::string_view text, ThemeRole role)
+	{
+		if (budget < 1) return;
+		const auto fitted = TruncateUtf8 (text, budget, true);
+		const int cells = DisplayWidth (fitted);
+		const int offset = side + std::max (0, (budget - cells) / 2);
+		Paint (row, offset, budget - (offset - side), fitted, role);
+	};
+	auto info = [&] (int row, std::string_view label, std::string_view value)
+	{
+		const int room = std::max (1, budget - 2);
+		const std::string line = std::string (label) + "  " + std::string (value);
+		Paint (row, side + 2, room, TruncateUtf8 (line, room, true), ThemeRole::Primary);
+	};
+	const std::string heading = " " + std::string (tr ("About openi2pd"));
+	Paint (1, side, budget, TruncateUtf8 (heading, budget, true), ThemeRole::Title);
+	const bool full = width >= 58 && height >= 18;
+	if (full)
+	{
+		const std::size_t logoRows = static_cast<std::size_t> (
+			i2p::tui::branding::LineCount (i2p::tui::branding::Logo (m_Prefs.ascii, false)));
+		DrawBrandPanel (2, side, budget, true, true);
+		const int base = 2 + static_cast<int> (logoRows) + 1;
+		info (base, tr ("Version"), VERSION);
+		info (base + 1, tr ("License"), "BSD-3-Clause");
+		info (base + 2, tr ("Project"), i2p::tui::branding::ProductName);
+	}
+	else if (height >= 9)
+	{
+		DrawBrandPanel (2, side, budget, false, true);
+		info (4, tr ("Version"), VERSION);
+		info (5, tr ("License"), "BSD-3-Clause");
+		info (6, tr ("Project"), i2p::tui::branding::ProductName);
+	}
+	else
+	{
+		const std::string product = " " + std::string (i2p::tui::branding::ProductName) + " " + VERSION;
+		Paint (2, side, budget, TruncateUtf8 (product, budget, true), ThemeRole::Primary);
+		const std::string identity = "  BSD-3-Clause | " + std::string (i2p::tui::branding::ProductName);
+		Paint (3, side, budget, TruncateUtf8 (identity, budget, true), ThemeRole::Secondary);
+	}
+	const int note = height - 2;
+	if (note > 1)
+	{
+		const std::string footer = " " + std::string (tr ("Esc close"));
+		centered (note, footer, ThemeRole::Secondary);
+	}
+}
+
 void App::DrawOverlay ()
 {
 	using i2p::i18n::tr;
@@ -9451,6 +9628,19 @@ void App::DrawOverlay ()
 		return;
 	}
 	for (int row = 1; row < height - 1; ++row) m_Frame.Cover (row);
+	const int side = m_Prefs.compact ? 0 : std::max (0, (width - 100) / 2);
+	const int budget = width - 2 * side;
+	if (m_Overlay == Overlay::About)
+	{
+		m_ChoiceCount = 0;
+		DrawAboutOverlay (side, budget, width, height);
+		return;
+	}
+	const bool welcomeFull = m_Overlay == Overlay::Welcome && width >= 56 && height >= 20;
+	const bool welcomeCompact = m_Overlay == Overlay::Welcome && !welcomeFull && width >= 40 && height >= 15;
+	const int welcomeBrandRows = welcomeFull
+		? i2p::tui::branding::LineCount (i2p::tui::branding::Logo (m_Prefs.ascii, false)) + 1
+		: welcomeCompact ? 2 : 0;
 	struct Entry
 	{
 		std::string name, help;
@@ -9550,7 +9740,10 @@ void App::DrawOverlay ()
 		add ("Torrents", ":torrents");
 		add ("Router settings", ":settings");
 		add ("Keyboard shortcuts", "F1");
-		note = tr ("I2P connects services through tunnels. The router runs separately from this console.");
+		add ("About openi2pd", ":about");
+		add ("Cancel", "Esc");
+		note = std::string (tr ("I2P connects services through tunnels. The router runs separately from this console."))
+			+ "  " + std::string (tr ("Esc close"));
 	}
 	else if (m_Overlay == Overlay::Messages)
 	{
@@ -9598,15 +9791,15 @@ void App::DrawOverlay ()
 	}
 	m_ChoiceCount = static_cast<int> (entries.size ());
 	m_Choice = std::clamp (m_Choice, 0, std::max (0, m_ChoiceCount - 1));
-	const int side = m_Prefs.compact ? 0 : std::max (0, (width - 100) / 2);
-	const int budget = width - 2 * side;
-	m_ChoiceRow = 2;
-	const auto page = std::max (1, height - (commands ? 5 : 4));
+	m_ChoiceRow = 2 + welcomeBrandRows;
+	const auto page = std::max (1, height - (commands ? 5 : 4) - welcomeBrandRows);
 	m_ChoiceTop = std::clamp (m_ChoiceTop, std::max (0, m_Choice - page + 1), m_Choice);
 	m_ChoiceTop = std::min (m_ChoiceTop, std::max (0, m_ChoiceCount - page));
 	m_ChoiceEnd = m_ChoiceRow + std::min (page, m_ChoiceCount - m_ChoiceTop);
 	if (m_ChoiceCount) heading += "   " + std::to_string (m_Choice + 1) + "/" + std::to_string (m_ChoiceCount);
 	Paint (1, side, budget, FitUtf8 (" " + heading, budget), ThemeRole::Title);
+	if (welcomeFull) DrawBrandPanel (2, side, budget, true, true);
+	else if (welcomeCompact) DrawBrandPanel (2, side, budget, false, true);
 	if (!m_ChoiceCount) Paint (m_ChoiceRow, side + 2, budget - 2, tr ("No matching rows"), ThemeRole::SecondaryText);
 	for (int y = m_ChoiceRow; y < m_ChoiceEnd; ++y)
 	{
@@ -9671,9 +9864,27 @@ void App::DrawTorrentContext (int width)
 				+ std::to_string (m_TorrentSession.uploadSlots);
 		if (m_TorrentSessionLoaded)
 			line += " | " + std::string (i2p::i18n::tr ("B Idle policy")) + " " + m_TorrentSession.demand;
-		if (m_TorrentSession.fetchPhase == "reading") line += i2p::i18n::tr (" | Fetching metainfo");
+		if (m_TorrentSession.fetchPhase == "reading")
+		{
+			line += i2p::i18n::tr (" | Fetching metainfo");
+			if (m_TorrentSession.fetchBytes) line += " " + HumanBytes (m_TorrentSession.fetchBytes);
+		}
 		if (m_TorrentSession.fetchPhase == "ready") line += i2p::i18n::tr (" | w Confirm import");
 		if (m_TorrentSession.fetchPhase == "failed") line += i2p::i18n::tr (" | Import failed");
+		if (m_TorrentSession.creationJob)
+		{
+			line += " | " + std::string (i2p::i18n::tr ("Creation job "))
+				+ std::to_string (m_TorrentSession.creationJob) + " "
+				+ (m_TorrentSession.creationPending
+						? std::string (i2p::i18n::tr ("working: "))
+						: m_TorrentSession.creationSuccess ? std::string (i2p::i18n::tr ("complete: "))
+														   : std::string (i2p::i18n::tr ("failed: ")));
+			line += i2p::i18n::tr ("%s / %s | files %s / %s",
+				HumanBytes (m_TorrentSession.creationBytesDone).c_str (),
+				HumanBytes (m_TorrentSession.creationTotalBytes).c_str (),
+				std::to_string (m_TorrentSession.creationFilesDone).c_str (),
+				std::to_string (m_TorrentSession.creationTotalFiles).c_str ());
+		}
 		line += " | DHT ";
 		if (!m_TorrentDhtLoaded)
 			line += i2p::i18n::tr ("loading");
@@ -9691,15 +9902,50 @@ void App::DrawTorrentContext (int width)
 void App::DrawStatus (int top, int height, int width)
 {
 	int row = top;
-	if (!m_StateLoaded && m_Connected)
+	if (!m_StateLoaded)
 	{
-		PutLine (row, "  " + std::string (i2p::i18n::tr ("waiting for the first router state snapshot...")), width,
-			m_Theme.Attributes (ThemeRole::Muted));
+		if (m_Connected)
+			PutLine (row, "  " + std::string (i2p::i18n::tr ("waiting for the first router state snapshot...")), width,
+				m_Theme.Attributes (ThemeRole::Muted));
+		else
+		{
+			PutLine (row++, "  " + std::string (i2p::i18n::tr (m_Connecting ? "Connecting" : "daemon is not connected")),
+				width, m_Theme.Attributes (m_Connecting ? ThemeRole::Connecting : ThemeRole::Disconnected));
+			if (row < top + height)
+				PutLine (row, "  " + std::string (i2p::i18n::tr ("reconnecting automatically - see the footer for details")),
+					width, m_Theme.Attributes (ThemeRole::Muted));
+		}
 		return;
 	}
 	const bool stale = !m_Connected && m_StateLoaded;
 	if (stale)
-		PutLine (row++, "  " + std::string (i2p::i18n::tr ("[stale]")), width, m_Theme.Attributes (ThemeRole::Error));
+		PutLine (row++, "  " + std::string (i2p::i18n::tr ("[stale]")) + "   "
+				+ std::string (i2p::i18n::tr ("daemon is not connected")),
+			width, m_Theme.Attributes (ThemeRole::Error));
+	auto hasStatePrefix = [this] (std::string_view prefix)
+	{
+		for (const auto & entry : m_State)
+			if (entry.first.starts_with (prefix) && !entry.second.empty ()) return true;
+		return false;
+	};
+	auto publicationLine = [this] ()
+	{
+		return "acknowledged=" + Field ("publication.acknowledged") + " verified=" + Field ("publication.verified")
+			+ " unavailable=" + Field ("publication.unavailable") + " timed_out=" + Field ("publication.timed_out")
+			+ " resent=" + Field ("publication.resent") + " pending=" + Field ("publication.pending");
+	};
+	auto adminQueueLine = [this] ()
+	{
+		return "pending=" + Field ("admin.queue.pending") + "/" + Field ("admin.queue.capacity") + " busy="
+			+ Field ("admin.queue.busy") + " running=" + Field ("admin.queue.running");
+	};
+	auto transportSelectionLine = [this] ()
+	{
+		return "ntcp2=" + Field ("transport.selection.ntcp2") + " ssu2=" + Field ("transport.selection.ssu2")
+			+ " mesh=" + Field ("transport.selection.mesh") + " reused=" + Field ("transport.selection.reused")
+			+ " capacity_fallback=" + Field ("transport.selection.capacity_fallback")
+			+ " saturated=" + Field ("transport.selection.saturated");
+	};
 	// The Status page has more rows than a 24-line terminal. Scroll over
 	// the fixed rows; the bandwidth history is only drawn on the first
 	// page so a scrolled view never hides a status field behind it.
@@ -9822,6 +10068,12 @@ void App::DrawStatus (int top, int height, int width)
 		decisions (
 			i2p::i18n::tr ("Transport · offline / ineligible / bandwidth / queue / slow / quota / subnet / accepted"),
 			Field ("selection.2"));
+		if (hasStatePrefix ("publication."))
+			put (std::string (i2p::i18n::tr ("Publication")) + "  " + publicationLine ());
+		if (hasStatePrefix ("admin.queue."))
+			put (std::string (i2p::i18n::tr ("Admin queue")) + "  " + adminQueueLine ());
+		if (hasStatePrefix ("transport.selection."))
+			put (std::string (i2p::i18n::tr ("Transport selection")) + "  " + transportSelectionLine ());
 		std::vector<ui::Row> queues;
 		for (auto & line : lines)
 			queues.push_back ({ "queue/" + std::to_string (queues.size ()), std::move (line), { }, queues.size () });
@@ -9901,6 +10153,10 @@ void App::DrawStatus (int top, int height, int width)
 		std::string (Field ("transport.ntcp2") == "1" ? "NTCP2" : "-") + " / "
 			+ (Field ("transport.ssu2") == "1" ? "SSU2" : "-"));
 	show ("Transport online", Field ("transport.online") == "1" ? i2p::i18n::tr ("yes") : i2p::i18n::tr ("no"));
+	if (hasStatePrefix ("publication.")) lines.emplace_back ("Publication", publicationLine ());
+	if (hasStatePrefix ("admin.queue.")) lines.emplace_back ("Admin queue", adminQueueLine ());
+	if (hasStatePrefix ("transport.selection."))
+		lines.emplace_back ("Transport selection", transportSelectionLine ());
 	// Surface platform/isolation markers and retained legacy core authority
 	// as status facts only; they are not proof of sandbox installation or
 	// worker liveness.
@@ -10132,8 +10388,12 @@ void App::DrawPeerRows (int first, int height, int width, const std::vector<Peer
 
 void App::DrawPeers (int top, int height, int width)
 {
-	std::string title = "  " + std::string (i2p::i18n::tr ("Known peers: ")) + std::to_string (m_Peers.size ()) + " "
-		+ std::string (i2p::i18n::tr ("(bounded snapshot, Up/Down scroll)"));
+	std::string title = "  ";
+	if (m_PeersTruncated) title += std::string (i2p::i18n::tr ("(truncated)")) + " ";
+	title += std::string (i2p::i18n::tr ("Known peers: ")) + std::to_string (m_Peers.size ());
+	if (m_PeersTotal > m_Peers.size ())
+		title += " " + std::string (i2p::i18n::tr ("of ")) + std::to_string (m_PeersTotal);
+	title += " " + std::string (i2p::i18n::tr ("(bounded snapshot, Up/Down scroll)"));
 	if (!m_Connected) title += " " + std::string (i2p::i18n::tr ("[stale]"));
 	PutLine (top, title, width, Style (ThemeRole::Primary));
 	if (m_Peers.empty ())
@@ -10144,8 +10404,12 @@ void App::DrawPeers (int top, int height, int width)
 
 void App::DrawConnections (int top, int height, int width)
 {
-	std::string title = "  " + std::string (i2p::i18n::tr ("Active transport connections: "))
+	std::string title = "  ";
+	if (m_ConnectionsTruncated) title += std::string (i2p::i18n::tr ("(truncated)")) + " ";
+	title += std::string (i2p::i18n::tr ("Active transport connections: "))
 		+ std::to_string (m_Connections.size ());
+	if (m_ConnectionsTotal > m_Connections.size ())
+		title += " " + std::string (i2p::i18n::tr ("of ")) + std::to_string (m_ConnectionsTotal);
 	if (!m_Connected) title = "  " + std::string (i2p::i18n::tr ("Active transport connections: daemon disconnected"));
 	PutLine (top, title, width, Style (ThemeRole::Primary));
 	if (m_Connections.empty ())
@@ -10157,9 +10421,10 @@ void App::DrawConnections (int top, int height, int width)
 void App::DrawTunnels (int top, int height, int width)
 {
 	using i2p::i18n::tr;
-	std::string title = "  " + std::string (tr ("Tunnels: in ")) + Field ("tunnels.inbound") + ", "
-		+ std::string (tr ("out")) + " " + Field ("tunnels.outbound") + ", "
-		+ std::string (tr ("transit")) + " " + Field ("tunnels.transit") + ", "
+	std::string title = "  ";
+	if (m_TunnelsTruncated) title += std::string (tr ("(truncated)")) + " ";
+	title += std::string (tr ("Tunnels: in ")) + Field ("tunnels.inbound") + ", " + std::string (tr ("out")) + " "
+		+ Field ("tunnels.outbound") + ", " + std::string (tr ("transit")) + " " + Field ("tunnels.transit") + ", "
 		+ std::string (tr ("success")) + " " + Field ("tunnels.success") + "%";
 	if (!m_Connected) title += " " + std::string (tr ("[stale]"));
 	PutLine (top, title, width, Style (ThemeRole::Primary));
@@ -10312,6 +10577,7 @@ void App::DrawNetDb (int top, int height, int width)
 		{ lines.push_back ({ "  " + FitUtf8 (i2p::i18n::tr (label), 26) + std::move (text), 0 }); };
 		auto hint
 			= [&] (std::string text) { lines.push_back ({ std::move (text), m_Theme.Attributes (ThemeRole::Muted) }); };
+		auto line = [&] (std::string text) { lines.push_back ({ "  " + std::move (text), 0 }); };
 		if (!m_BanProgress.empty ()) show ("Ban retirement", m_BanProgress);
 		show ("Routers", value ("netdb.routers"));
 		show ("Floodfills", value ("netdb.floodfills"));
@@ -10340,16 +10606,68 @@ void App::DrawNetDb (int top, int height, int width)
 		show ("Last reseed success", millis (value ("netdb.reseed.last_success_ms")));
 		const auto reseedError = value ("netdb.reseed.last_error");
 		show ("Reseed last error", reseedError.empty () ? std::string (i2p::i18n::tr ("none")) : reseedError);
-		show ("Floodfill mode",
-			value ("router.floodfill") == "1" ? std::string (i2p::i18n::tr ("enabled"))
-											  : std::string (i2p::i18n::tr ("disabled")));
+		std::string floodfillMode = value ("router.floodfill") == "1"
+			? std::string (i2p::i18n::tr ("enabled"))
+			: std::string (i2p::i18n::tr ("disabled"));
+		show ("Floodfill mode", floodfillMode);
+		if (!value ("router.automatic_floodfill").empty ())
+			line (std::string (i2p::i18n::tr ("Automatic floodfill")) + "  "
+				+ std::string (value ("router.automatic_floodfill")));
+		if (!value ("router.floodfill_health").empty ())
+			line (std::string (i2p::i18n::tr ("Floodfill health")) + "  "
+				+ std::string (value ("router.floodfill_health")));
 		show ("Hidden mode",
 			value ("router.hidden") == "1" ? std::string (i2p::i18n::tr ("enabled"))
 										   : std::string (i2p::i18n::tr ("disabled")));
 		show ("Family",
 			value ("router.family").empty () ? std::string (i2p::i18n::tr ("none")) : value ("router.family"));
+		if (!value ("netdb.router_age.sampled").empty ())
+		{
+			line (std::string (i2p::i18n::tr ("Router age")) + "  sampled="
+				+ std::string (value ("netdb.router_age.sampled")) + " expired="
+				+ std::string (value ("netdb.router_age.expired")) + " refresh_due="
+				+ std::string (value ("netdb.router_age.refresh_due")) + " oldest="
+				+ millis (value ("netdb.router_age.oldest_ms")));
+			line (std::string (i2p::i18n::tr ("Router age rejects")) + "  capacity="
+				+ std::string (value ("netdb.router_age.rejected_capacity")) + " pressure="
+				+ std::string (value ("netdb.router_age.rejected_pressure")) + " random="
+				+ std::string (value ("netdb.router_age.rejected_random")) + " skipped="
+				+ std::string (value ("netdb.router_age.refresh_skipped")));
+			line (std::string (i2p::i18n::tr ("Router age lookups")) + "  history="
+				+ std::string (value ("netdb.router_age.lookup_history")) + " suppressed="
+				+ std::string (value ("netdb.router_age.lookup_suppressed")) + " evictions="
+				+ std::string (value ("netdb.router_age.pressure_evictions")));
+		}
+		if (!value ("netdb.leaseset_cache.depth").empty ())
+			line (std::string (i2p::i18n::tr ("LeaseSet cache")) + "  depth="
+				+ std::string (value ("netdb.leaseset_cache.depth")) + "/"
+				+ std::string (value ("netdb.leaseset_cache.capacity")) + " evictions="
+				+ std::string (value ("netdb.leaseset_cache.evictions")) + " expired="
+				+ std::string (value ("netdb.leaseset_cache.expired")));
 		show ("Peers / connections", value ("peers.count") + " / " + value ("connections.count"));
 		show ("Tunnel build queue", value ("tunnels.build_queue"));
+		if (!value ("publication.acknowledged").empty ())
+			line (std::string (i2p::i18n::tr ("Publication")) + "  acknowledged="
+				+ std::string (value ("publication.acknowledged")) + " verified="
+				+ std::string (value ("publication.verified")) + " unavailable="
+				+ std::string (value ("publication.unavailable")) + " timed_out="
+				+ std::string (value ("publication.timed_out")) + " resent="
+				+ std::string (value ("publication.resent")) + " pending="
+				+ std::string (value ("publication.pending")));
+		if (!value ("admin.queue.pending").empty ())
+			line (std::string (i2p::i18n::tr ("Admin queue")) + "  pending="
+				+ std::string (value ("admin.queue.pending")) + "/"
+				+ std::string (value ("admin.queue.capacity")) + " busy="
+				+ std::string (value ("admin.queue.busy")) + " running="
+				+ std::string (value ("admin.queue.running")));
+		if (!value ("transport.selection.ntcp2").empty ())
+			line (std::string (i2p::i18n::tr ("Transport selection")) + "  ntcp2="
+				+ std::string (value ("transport.selection.ntcp2")) + " ssu2="
+				+ std::string (value ("transport.selection.ssu2")) + " mesh="
+				+ std::string (value ("transport.selection.mesh")) + " reused="
+				+ std::string (value ("transport.selection.reused")) + " capacity_fallback="
+				+ std::string (value ("transport.selection.capacity_fallback")) + " saturated="
+				+ std::string (value ("transport.selection.saturated")));
 		const int v4Ranges = static_cast<int> (std::min<int64_t> (ToLong (value ("blocklist.ipv4")), 1000000));
 		const int v6Addresses = static_cast<int> (std::min<int64_t> (ToLong (value ("blocklist.ipv6")), 1000000));
 		show ("Blocklist IPv4/CIDR", value ("blocklist.ipv4") + " " + ntr ("range", "ranges", v4Ranges));
@@ -10547,7 +10865,7 @@ void App::DrawDestinations (int top, int height, int width)
 	PutLine (top, title, width, m_Theme.Attributes (ThemeRole::Primary));
 	auto rowAt = [&] (size_t index) -> std::string_view
 	{
-		if (index < counts[0]) return m_LocalDestinations[index];
+		if (index < counts[0]) return m_LocalDestinations[index].b32;
 		index -= counts[0];
 		if (index < counts[1]) return m_AddressBookRows[index];
 		index -= counts[1];
@@ -10562,7 +10880,18 @@ void App::DrawDestinations (int top, int height, int width)
 		const auto text = rowAt (i);
 		const auto section = i < counts[0] ? "local" : i < counts[0] + counts[1] ? "book" :
 			i < counts[0] + counts[1] + counts[2] ? "block" : "subscription";
-		rows.push_back ({ std::string (section) + "/" + std::string (text), std::string (text), { }, i });
+		std::string detail;
+		if (i < counts[0])
+		{
+			// Keep the complete public DESTINATIONS payload available to
+			// the detail pane and the existing local copy action. The
+			// daemon never includes private keys here.
+			const auto & entry = m_LocalDestinations[i];
+			detail = entry.b32;
+			if (!entry.publicBase64.empty () && entry.publicBase64 != entry.b32)
+				detail += "   " + entry.publicBase64;
+		}
+		rows.push_back ({ std::string (section) + "/" + std::string (text), std::string (text), std::move (detail), i });
 	}
 	DrawTable (top + 1, height - 1, width, std::move (rows));
 }
@@ -10703,7 +11032,7 @@ void App::DrawServices (int top, int height, int width)
 	std::string title = "  " + std::string (tr ("Configured client tunnels: "))
 		+ std::to_string (m_ServiceOffset + static_cast<int> (m_TunnelServices.size ())) + "/"
 		+ std::to_string (m_ServiceTotal);
-	if (m_ServiceTotal > 16) title += "   " + std::string (tr ("[ ] pages, Enter opens I2PSnark"));
+	if (m_ServiceTotal > 16) title += "   " + std::string (tr ("[ ] pages, Enter opens Torrents"));
 	if (!m_ServiceGroup.empty ()) title += "   +" + std::to_string (m_ServiceGroup.size ()) + "/64";
 	if (!m_Connected) title += " " + std::string (tr ("[stale]"));
 	PutLine (row++, title, width, Style (ThemeRole::Primary));
@@ -11644,9 +11973,27 @@ void App::Draw ()
 	}
 	if (m_Curtain)
 	{
-		Paint (height / 2 - 1, 2, screenWidth - 4, "openi2pd", ThemeRole::Title);
-		Paint (height / 2, 2, screenWidth - 4, tr ("Privacy screen"), ThemeRole::Primary);
-		Paint (height / 2 + 1, 2, screenWidth - 4, tr ("F11 or C-g to show the console"), ThemeRole::Secondary);
+		const bool branded = screenWidth >= 40 && height >= 12;
+		if (branded)
+		{
+			const bool full = screenWidth >= 56 && height >= 18;
+			const int brandRows
+				= i2p::tui::branding::LineCount (i2p::tui::branding::Logo (m_Prefs.ascii, !full)) + 1;
+			const int total = brandRows + 2;
+			const int top = std::max (2, (height - total) / 2);
+			const int side = m_Prefs.compact ? 0 : std::max (0, (screenWidth - 100) / 2);
+			const int budget = screenWidth - 2 * side;
+			DrawBrandPanel (top, side, budget, full, true);
+			Paint (top + brandRows, 2, screenWidth - 4, tr ("Privacy screen"), ThemeRole::Primary);
+			Paint (top + brandRows + 1, 2, screenWidth - 4, tr ("F11 or C-g to show the console"),
+				ThemeRole::Secondary);
+		}
+		else
+		{
+			Paint (height / 2 - 1, 2, screenWidth - 4, "openi2pd", ThemeRole::Title);
+			Paint (height / 2, 2, screenWidth - 4, tr ("Privacy screen"), ThemeRole::Primary);
+			Paint (height / 2 + 1, 2, screenWidth - 4, tr ("F11 or C-g to show the console"), ThemeRole::Secondary);
+		}
 		if (m_Overlay == Overlay::Exit) DrawOverlay ();
 		m_Frame.Commit (m_Output);
 		return;
@@ -13273,7 +13620,7 @@ int main (int argc, char * argv[])
 	i2p::i18n::SetLanguage (options->language);
 	if (options->showHelp)
 	{
-		std::printf ("i2pd-tui %s - %s\n\n", VERSION,
+		std::printf ("openi2pd i2pd-tui %s - %s\n\n", VERSION,
 			std::string (i2p::i18n::tr ("local console for the openi2pd router")).c_str ());
 		std::printf ("%s\n\n",
 			std::string (i2p::i18n::tr ("Usage: i2pd-tui [--socket PATH] [--datadir PATH] [--conf PATH] [--service]"))
@@ -13309,7 +13656,7 @@ int main (int argc, char * argv[])
 	}
 	if (options->showVersion)
 	{
-		std::printf ("i2pd-tui %s\n", VERSION);
+		std::printf ("openi2pd i2pd-tui %s\n", VERSION);
 		return EXIT_SUCCESS;
 	}
 

@@ -111,6 +111,31 @@ namespace tui
 			input::Decoder g_Input;
 			bool g_BracketedPaste = false;
 			bool g_Redraw = false;
+			int g_ViewHeight = 0;
+			int g_ViewWidth = 0;
+
+			void QueryDimensions (int & height, int & width)
+			{
+				height = 0;
+				width = 0;
+				if (!g_Initialized || stdscr == nullptr) return;
+				getmaxyx (stdscr, height, width);
+				height = std::min (height, MaxRows);
+				width = std::min (width, MaxColumns);
+			}
+
+			int Deliver (int key, int height, int width)
+			{
+				if (key == KEY_RESIZE) return key;
+				if (height == g_ViewHeight && width == g_ViewWidth) return key;
+				return g_Input.DiscardForResize (key);
+			}
+
+			bool EnvironmentPresent (const char * name)
+			{
+				const char * value = std::getenv (name);
+				return value && *value;
+			}
 #if defined(KEY_MOUSE) && defined(BUTTON1_CLICKED) && defined(BUTTON1_DOUBLE_CLICKED)
 			mmask_t g_PreviousMouseMask = 0;
 
@@ -218,7 +243,13 @@ namespace tui
 #endif
 			curs_set (0);
 			timeout (200);
-			if (const auto * term = std::getenv ("TERM"); term && input::SupportsBracketedPaste (term))
+			const char * term = std::getenv ("TERM");
+			const char * program = std::getenv ("TERM_PROGRAM");
+			const bool environmentHint
+				= EnvironmentPresent ("KONSOLE_VERSION") || EnvironmentPresent ("VTE_VERSION")
+				  || EnvironmentPresent ("WEZTERM_EXECUTABLE");
+			if (input::SupportsBracketedPaste (term ? std::string_view (term) : std::string_view { },
+					program ? std::string_view (program) : std::string_view { }, environmentHint))
 			{
 				// Only these fixed input-mode controls bypass the cell
 				// renderer. Neither terminfo names nor text are echoed.
@@ -230,6 +261,7 @@ namespace tui
 					return false;
 				}
 			}
+			QueryDimensions (g_ViewHeight, g_ViewWidth);
 			return true;
 		}
 
@@ -239,6 +271,8 @@ namespace tui
 			EnableMouse (false);
 			g_Input.Reset ();
 			g_Redraw = false;
+			g_ViewHeight = 0;
+			g_ViewWidth = 0;
 			if (g_BracketedPaste)
 			{
 				std::fputs ("\x1b[?2004l", stdout);
@@ -259,12 +293,10 @@ namespace tui
 
 		void Dimensions (int & height, int & width)
 		{
-			height = 0;
-			width = 0;
-			if (!g_Initialized || stdscr == nullptr) return;
-			getmaxyx (stdscr, height, width);
-			height = std::min (height, MaxRows);
-			width = std::min (width, MaxColumns);
+			QueryDimensions (height, width);
+			if (!g_Initialized) return;
+			g_ViewHeight = height;
+			g_ViewWidth = width;
 		}
 
 		void Clear ()
@@ -342,8 +374,13 @@ namespace tui
 		int ReadKey (int timeoutMilliseconds)
 		{
 			if (!g_Initialized) return KEY_NONE;
+			int height = 0, width = 0;
 			const auto pending = g_Input.BeginRead (std::exchange (g_Redraw, false));
-			if (pending != KEY_NONE) return pending;
+			if (pending != KEY_NONE)
+			{
+				QueryDimensions (height, width);
+				return Deliver (pending, height, width);
+			}
 			// ncurses has already waited for the rest of a function
 			// key when it returns Escape. Drain only queued bytes after
 			// the initial wait, preserving partial paste delimiters.
@@ -356,9 +393,10 @@ namespace tui
 					return KEY_NONE;
 				errno = 0;
 				const int native = getch ();
+				QueryDimensions (height, width);
 				if (native == ERR)
 				{
-					if (errno == EINTR) return KEY_NONE;
+					if (errno == EINTR) return Deliver (KEY_NONE, height, width);
 					if (errno == EBADF || errno == EIO) throw std::runtime_error ("Terminal input failed");
 					// Some curses versions also return ERR at EOF
 					// without setting errno. Do not spin forever on
@@ -366,18 +404,16 @@ namespace tui
 					pollfd device { STDIN_FILENO, POLLIN, 0 };
 					if (::poll (&device, 1, 0) > 0 && (device.revents & (POLLERR | POLLHUP | POLLNVAL)))
 						throw std::runtime_error ("Terminal input failed");
-					return g_Input.FlushEscape ();
+					return Deliver (g_Input.FlushEscape (), height, width);
 				}
 				if (!n) timeout (0);
-				int height, width;
-				Dimensions (height, width);
 #if defined(KEY_MOUSE) && defined(BUTTON1_CLICKED) && defined(BUTTON1_DOUBLE_CLICKED)
-				if (native == KEY_MOUSE) return ReadMouse (height, width);
+				if (native == KEY_MOUSE) return Deliver (ReadMouse (height, width), height, width);
 #endif
 				const auto translated = TranslateKey (native);
 				if (translated == KEY_NONE) g_Input.InvalidUnit ();
 				const int key = g_Input.Feed (translated, height, width);
-				if (key != KEY_NONE) return key;
+				if (key != KEY_NONE) return Deliver (key, height, width);
 			}
 			return KEY_NONE;
 		}
@@ -456,13 +492,25 @@ namespace tui
 				!= ERR;
 		}
 
+		bool SupportsExtendedPairs ()
+		{
+#if defined(NCURSES_EXT_COLORS) && defined(NCURSES_EXT_FUNCS) \
+	&& (NCURSES_VERSION_MAJOR > 6 || (NCURSES_VERSION_MAJOR == 6 && NCURSES_VERSION_MINOR >= 1))
+			return g_Initialized;
+#else
+			return false;
+#endif
+		}
+
 		bool InitExtendedPair (int pair, int foreground, int background)
 		{
 			// Earlier headers can define both extensions without
 			// declaring init_extended_pair, which arrived in ncurses 6.1.
 #if defined(NCURSES_EXT_COLORS) && defined(NCURSES_EXT_FUNCS) \
 	&& (NCURSES_VERSION_MAJOR > 6 || (NCURSES_VERSION_MAJOR == 6 && NCURSES_VERSION_MINOR >= 1))
-			if (!g_Initialized || pair <= 0) return false;
+			if (!g_Initialized || pair <= 0 || pair >= COLOR_PAIRS) return false;
+			if (foreground < COLOR_DEFAULT || foreground > 0xFFFFFF) return false;
+			if (background < COLOR_DEFAULT || background > 0xFFFFFF) return false;
 			return init_extended_pair (pair, foreground, background) == OK;
 #else
 			(void)pair;

@@ -25,7 +25,39 @@ struct Screen
 		term::Dimensions (height, width);
 		term::ShowCursor (false);
 		term::Clear ();
-		Line (0, Ready () ? title : narrow, term::ATTR_BOLD);
+		std::string header (title);
+		if (Ready () && title.find ("openi2pd") == std::string_view::npos)
+		{
+			auto cells = [] (std::string_view value)
+			{
+				int columns = 0;
+				for (size_t offset = 0; offset < value.size ();)
+				{
+					const auto grapheme = text::NextGrapheme (value, offset);
+					columns += grapheme.width;
+					offset += grapheme.length;
+				}
+				return columns;
+			};
+			constexpr std::string_view brand = "openi2pd Mail";
+			constexpr std::string_view compact = "openi2pd";
+			const int room = width - 1;
+			const int content = cells (header);
+			const int brandWidth = cells (brand);
+			const int compactWidth = cells (compact);
+			if (content + 2 + brandWidth <= room)
+			{
+				header.append (static_cast<size_t> (room - content - brandWidth), ' ');
+				header.append (brand.data (), brand.size ());
+			}
+			else if (content + 2 + compactWidth <= room)
+			{
+				header.append (static_cast<size_t> (room - content - compactWidth), ' ');
+				header.append (compact.data (), compact.size ());
+			}
+		}
+		if (Ready ()) Line (0, header, term::ATTR_BOLD);
+		else Line (0, narrow, term::ATTR_BOLD);
 	}
 
 	bool Ready () const noexcept { return height >= 8 && width >= 28; }

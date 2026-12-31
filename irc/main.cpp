@@ -48,6 +48,7 @@ void Diagnostic (std::string_view message)
 
 void Usage ()
 {
+	std::puts ("openi2pd IRC - optional terminal client for I2P IRC networks");
 	std::puts ("i2pd-irc [--lang TAG] [--keymap default|vi|emacs] [--socket PATH | --trust-external-tunnel]\n"
 		"          --network NAME DEST.i2p LOCAL_PORT I2P_PORT NICK\n"
 		"          [--alt-nick NICK] [--join CHANNEL] [--connect] [--reconnect]\n"
@@ -149,6 +150,29 @@ int Cells (std::string_view value)
 		offset += unit.length;
 	}
 	return columns;
+}
+
+/// Right-align the product identity in a header row only when every
+/// existing network, state and nickname column still fits.
+std::string BrandHeader (int width, std::string_view content)
+{
+	std::string line (content);
+	if (width < 1 || content.find ("openi2pd") != std::string_view::npos) return line;
+	const int room = width - 1;
+	constexpr std::string_view brand = "openi2pd IRC";
+	constexpr std::string_view compact = "openi2pd";
+	const int contentWidth = Cells (line);
+	if (contentWidth + 2 + Cells (brand) <= room)
+	{
+		line.append (static_cast<std::size_t> (room - contentWidth - Cells (brand)), ' ');
+		line.append (brand.data (), brand.size ());
+	}
+	else if (contentWidth + 2 + Cells (compact) <= room)
+	{
+		line.append (static_cast<std::size_t> (room - contentWidth - Cells (compact)), ' ');
+		line.append (compact.data (), compact.size ());
+	}
+	return line;
 }
 
 /// Build wrapped lines borrowing the immutable event text for this frame.
@@ -521,6 +545,7 @@ private:
 		}
 		if (m_Page == Page::Help)
 		{
+			info ("openi2pd IRC", Role::Title);
 			info (tr ("F1 help · F2 next network · F3 next conversation"), Role::Title);
 			info (tr ("F4 participants · F5 security · F6 directory · F7 unread"));
 			info (tr ("F9 side panels · Tab complete · PgUp/PgDn scroll"));
@@ -675,7 +700,10 @@ private:
 		const auto network = selection.network;
 		if (m_Page == Page::Conversation && !m_Scroll && m_Search.empty ()) m_Visits[network].Seen (*m_View);
 		const auto state = StateName (selection.phase);
-		Put (0, 0, m_Width, Active ().name + " · " + std::string (state) + " · " + selection.nick, Role::HeaderBar);
+		Put (0, 0, m_Width,
+			BrandHeader (m_Width,
+				Active ().name + " · " + std::string (state) + " · " + selection.nick),
+			Role::HeaderBar);
 		std::string title = target;
 		if (m_Page == Page::Conversation)
 		{

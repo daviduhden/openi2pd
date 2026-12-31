@@ -18,6 +18,7 @@
 #include <string>
 #include <string_view>
 
+#include "Branding.h"
 #include "Dashboard.h"
 #include "ProgressWatch.h"
 #include "Terminal.h"
@@ -278,8 +279,18 @@ static void TestBracketedPaste ()
 	static_assert (input::SupportsBracketedPaste ("xterm-256color"));
 	static_assert (input::SupportsBracketedPaste ("screen.xterm-256color"));
 	static_assert (input::SupportsBracketedPaste ("tmux"));
+	static_assert (input::SupportsBracketedPaste ("st-256color"));
+	static_assert (input::SupportsBracketedPaste ("vte-256color"));
+	static_assert (input::SupportsBracketedPaste ("konsole-256color"));
+	static_assert (input::SupportsBracketedPaste ("ghostty"));
+	static_assert (input::SupportsBracketedPaste ("rio"));
+	static_assert (!input::SupportsBracketedPaste ("linux", "xterm", true));
+	static_assert (input::SupportsBracketedPaste ("unknown", "iTerm.app", false));
+	static_assert (input::SupportsBracketedPaste ("unknown", "", true));
 	static_assert (!input::SupportsBracketedPaste ("dumb"));
+	static_assert (!input::SupportsBracketedPaste ("dumb", "xterm", true));
 	static_assert (!input::SupportsBracketedPaste ("xtermish"));
+	static_assert (!input::SupportsBracketedPaste ("unknown"));
 
 	input::Decoder decoder;
 	decoder.SetMouse (true);
@@ -395,6 +406,107 @@ static void TestAttributes ()
 	assert (COLOR_BLUE == 4 && COLOR_MAGENTA == 5 && COLOR_CYAN == 6 && COLOR_WHITE == 7);
 }
 
+static void TestThemeRoles ()
+{
+	using i2p::tui::ThemeRole;
+	using namespace i2p::tui::theme_detail;
+	static_assert (ThemeRole::Verified == ThemeRole::Success);
+	static_assert (ThemeRole::Encrypted == ThemeRole::Primary);
+	static_assert (ThemeRole::Unverified == ThemeRole::Warning);
+	static_assert (ThemeRole::Focus != ThemeRole::SelectedTab);
+	static_assert (ThemeRole::Selection != ThemeRole::SelectedRow);
+	static_assert (static_cast<std::size_t> (ThemeRole::Focus) < static_cast<std::size_t> (ThemeRole::Count));
+	static_assert (static_cast<std::size_t> (ThemeRole::Selection) < static_cast<std::size_t> (ThemeRole::Count));
+	assert (std::string_view (i2p::tui::Theme::RoleName (ThemeRole::Focus)) == "focus");
+	assert (std::string_view (i2p::tui::Theme::RoleName (ThemeRole::Selection)) == "selection");
+
+	const auto lightFocus = SpecFor (ThemeRole::Focus, true);
+	assert (lightFocus.foreground.r == LightOnSecondary.r && lightFocus.foreground.g == LightOnSecondary.g
+		&& lightFocus.foreground.b == LightOnSecondary.b);
+	assert (lightFocus.background.r == LightFocus.r && lightFocus.background.g == LightFocus.g
+		&& lightFocus.background.b == LightFocus.b);
+	const auto darkFocus = SpecFor (ThemeRole::Focus, false);
+	assert (darkFocus.foreground.r == DarkOnSecondary.r && darkFocus.foreground.g == DarkOnSecondary.g
+		&& darkFocus.foreground.b == DarkOnSecondary.b);
+	assert (darkFocus.background.r == DarkFocus.r && darkFocus.background.g == DarkFocus.g
+		&& darkFocus.background.b == DarkFocus.b);
+	const auto selection = SpecFor (ThemeRole::Selection, true);
+	const auto selectedRow = SpecFor (ThemeRole::SelectedRow, true);
+	assert (selection.foreground.r == selectedRow.foreground.r && selection.foreground.g == selectedRow.foreground.g
+		&& selection.foreground.b == selectedRow.foreground.b);
+	assert (selection.background.r == selectedRow.background.r && selection.background.g == selectedRow.background.g
+		&& selection.background.b == selectedRow.background.b);
+	assert ((MonoAttributes (ThemeRole::Focus) & (ATTR_BOLD | ATTR_UNDERLINE)) == (ATTR_BOLD | ATTR_UNDERLINE));
+	assert ((MonoAttributes (ThemeRole::Selection) & (ATTR_BOLD | ATTR_REVERSE)) == (ATTR_BOLD | ATTR_REVERSE));
+	const auto ansi = AnsiFor (ThemeRole::Focus, false, true);
+	assert (ansi.foreground != ansi.background);
+}
+
+static void TestBranding ()
+{
+	using namespace i2p::tui;
+	assert (branding::ProductName == "openi2pd");
+	assert (branding::Logo (true, false) == branding::AsciiLogo);
+	assert (branding::Logo (true, true) == branding::CompactAscii);
+	assert (branding::Logo (false, false) == branding::UnicodeLogo);
+	assert (branding::Logo (false, true) == branding::CompactUnicode);
+
+	auto checkAscii = [] (std::string_view mark, bool full)
+	{
+		assert (!mark.empty () && mark.find ("openi2pd") != mark.npos);
+		assert (mark.find ('\x1b') == mark.npos && mark.find ('?') == mark.npos);
+		int lines = 1, columns = 0, widest = 0;
+		for (const unsigned char byte : mark)
+		{
+			if (byte == '\n')
+			{
+				if (columns > widest) widest = columns;
+				columns = 0;
+				++lines;
+				continue;
+			}
+			assert (byte >= 0x20 && byte <= 0x7E);
+			++columns;
+		}
+		if (columns > widest) widest = columns;
+		assert (lines == branding::LineCount (mark));
+		assert (widest <= 80);
+		assert (full ? lines <= 25 : lines <= 2);
+	};
+	checkAscii (branding::AsciiLogo, true);
+	checkAscii (branding::CompactAscii, false);
+
+	auto checkUnicode = [] (std::string_view mark, bool full)
+	{
+		assert (!mark.empty () && mark.find ("openi2pd") != mark.npos);
+		assert (mark.find ('\x1b') == mark.npos);
+		int lines = 1, columns = 0, widest = 0;
+		for (size_t offset = 0; offset < mark.size ();)
+		{
+			if (mark[offset] == '\n')
+			{
+				if (columns > widest) widest = columns;
+				columns = 0;
+				++lines;
+				++offset;
+				continue;
+			}
+			const auto unit = terminal::text::Decode (mark, offset);
+			assert (terminal::text::Width (unit.codePoint) == 1);
+			assert (!terminal::text::IsRegionalIndicator (unit.codePoint));
+			assert (!(unit.codePoint >= 0x1F000 && unit.codePoint <= 0x1FAFF));
+			++columns;
+			offset += unit.length;
+		}
+		if (columns > widest) widest = columns;
+		assert (lines == branding::LineCount (mark));
+		assert (widest <= 80);
+		assert (full ? lines <= 25 : lines <= 2);
+	};
+	checkUnicode (branding::UnicodeLogo, true);
+	checkUnicode (branding::CompactUnicode, false);
+}
+
 static void TestTextDecoding ()
 {
 	// Both backends decode UTF-8 independently of the host locale.
@@ -460,7 +572,31 @@ static void TestTextDecoding ()
 	assert (text::Width (0x4E2D) == 2);
 	assert (text::Width (0xFF21) == 2); // fullwidth A
 	assert (text::Width (0x1F600) == 2);
+	assert (text::Width (0x1F3FB) == 0); // emoji skin-tone modifier
+	assert (text::Width (0x1F1EA) == 1); // regional indicator
+	assert (text::Width (0x1F1F8) == 1);
 	assert (text::Width (text::REPLACEMENT_CHARACTER) == 1);
+
+	// Emoji modifiers and flag pairs stay whole. U+200D is a sanitized
+	// format control and therefore stays a separate visible replacement.
+	const std::string_view thumbs ("\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBB");
+	const auto modifier = text::NextGrapheme (thumbs, 0);
+	assert (modifier.length == thumbs.size () && modifier.width == 2);
+	const std::string_view flag ("\xF0\x9F\x87\xAA\xF0\x9F\x87\xB8");
+	const auto pair = text::NextGrapheme (flag, 0);
+	assert (pair.length == flag.size () && pair.width == 2);
+	assert (text::FitLength (flag, 1) == 0 && text::FitLength (flag, 2) == flag.size ());
+	assert (text::FitLength (thumbs, 1) == 0 && text::FitLength (thumbs, 2) == thumbs.size ());
+	const std::string_view joined ("A\xE2\x80\x8D" "B");
+	const auto cluster = text::NextGrapheme (joined, 0);
+	assert (cluster.length == 1 && cluster.width == 1);
+	const auto joiner = text::NextGrapheme (joined, 1);
+	assert (joiner.length == 3 && joiner.width == 1);
+	assert (text::FitLength (joined, 2) == 4 && text::FitLength (joined, 3) == joined.size ());
+	const std::string_view acute ("a\xCC\x81");
+	const auto combined = text::NextGrapheme (acute, 0);
+	assert (combined.length == acute.size () && combined.width == 1);
+	assert (text::FitLength (acute, 1) == acute.size ());
 }
 
 static void TestRenderBuffers ()
@@ -881,6 +1017,8 @@ int main ()
 	TestBracketedPaste ();
 	TestStaleInput ();
 	TestAttributes ();
+	TestThemeRoles ();
+	TestBranding ();
 	TestTextDecoding ();
 	TestRenderBuffers ();
 	TestControlSanitization ();

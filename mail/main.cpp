@@ -458,7 +458,8 @@ class Console
 
 	void Help () const
 	{
-		auto document = std::string (tr ("I2P mail · r read · w write · q quit")) + "\n"
+		auto document = std::string ("openi2pd Mail\n")
+			+ std::string (tr ("I2P mail · r read · w write · q quit")) + "\n"
 			+ std::string (tr ("a account · c contacts · x forget · e recovery · l refresh · m sizes only")) + "\n"
 			+ std::string (tr ("Enter inbox · d drafts · s sent · ? help")) + "\n\n"
 			+ std::string (tr ("Enter open · h headers · / filter · l refresh · r number")) + "\n"
@@ -1510,6 +1511,7 @@ int main (int argc, char ** argv)
 		if (arguments.empty ()) return 1;
 		if (arguments.size () == 2 && arguments[1] == "--help")
 		{
+			std::puts ("openi2pd Mail - optional local I2P mail client");
 			std::puts ("i2pd-mail [[--socket ENDPOINT] [--imap DESTINATION.i2p [--imap-folder NAME]]\n"
 				"           | --trust-external-tunnel]\n"
 				"          [--attachments DIR] [--drafts DIR]\n"

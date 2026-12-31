@@ -110,22 +110,45 @@ namespace tui
 				int width = 1;
 			};
 
+			/// A regional indicator symbol; two adjacent scalars form a
+			/// flag cluster in the editor as well as in this module.
+			inline constexpr bool IsRegionalIndicator (std::uint32_t codePoint) noexcept
+			{
+				return codePoint >= 0x1F1E6 && codePoint <= 0x1F1FF;
+			}
+
+			/// An emoji skin-tone modifier modifies the preceding base.
+			inline constexpr bool IsEmojiModifier (std::uint32_t codePoint) noexcept
+			{
+				return codePoint >= 0x1F3FB && codePoint <= 0x1F3FF;
+			}
+
+			/// One displayed scalar joins its cluster without consuming a
+			/// new cell boundary.
+			inline constexpr bool IsGraphemeExtend (const Unit & unit) noexcept
+			{
+				return unit.width == 0 || IsEmojiModifier (unit.codePoint);
+			}
+
 			/*
 			 * Column width of a code point.
 			 *
 			 * A fixed table rather than wcwidth() because the Windows
 			 * console has no locale-backed width function for the
 			 * virtual-terminal stream it receives. Zero-width combining
-			 * ranges count zero columns, East Asian wide/fullwidth ranges
-			 * and emoji count two, and everything else counts one: an
-			 * unknown glyph is charged one column, matching the fallback
-			 * documented in Terminal.h.
+			 * ranges and emoji modifiers count zero columns, a regional
+			 * indicator counts one so a pair occupies two, East Asian
+			 * wide/fullwidth ranges and other emoji count two, and
+			 * everything else counts one: an unknown glyph is charged one
+			 * column, matching the fallback documented in Terminal.h.
 			 *
 			 * @param codePoint decoded code point.
 			 * @return 0, 1 or 2 columns.
 			 */
 			inline int Width (std::uint32_t codePoint)
 			{
+				if (IsEmojiModifier (codePoint)) return 0;
+				if (IsRegionalIndicator (codePoint)) return 1;
 				if ((codePoint >= 0x0300 && codePoint <= 0x036F) || (codePoint >= 0x0483 && codePoint <= 0x0489)
 					|| (codePoint >= 0x1AB0 && codePoint <= 0x1AFF)
 					|| (codePoint >= 0x1DC0 && codePoint <= 0x1DFF) || (codePoint >= 0x20D0 && codePoint <= 0x20FF)
@@ -239,6 +262,10 @@ namespace tui
 				unit.codePoint = DisplayCodePoint (unit.codePoint);
 				if (unit.codePoint < 0x80)
 					unit.width = 1;
+				else if (IsEmojiModifier (unit.codePoint))
+					unit.width = 0;
+				else if (IsRegionalIndicator (unit.codePoint))
+					unit.width = 1;
 #ifndef _WIN32
 				else if (MB_CUR_MAX > 1)
 				{
@@ -259,6 +286,50 @@ namespace tui
 			inline Unit DisplayUnit (std::string_view text, std::size_t offset)
 			{
 				return DisplayUnit (Decode (text, offset));
+			}
+
+			/// One grapheme cluster's byte length and display columns.
+			struct Grapheme
+			{
+				std::size_t length = 0;
+				int width = 0;
+			};
+
+			/*
+			 * Return the next display cluster at `offset`.
+			 *
+			 * Combining marks, emoji modifiers and regional-indicator pairs
+			 * stay with their base so truncation and wrapping never cut a
+			 * valid cluster. The predicates match the editor's grouping
+			 * policy; format controls including U+200D are sanitized to a
+			 * visible replacement by DisplayUnit before layout measures
+			 * them and therefore never join arbitrary text.
+			 *
+			 * @param text UTF-8 text; must outlive the call.
+			 * @param offset start byte; out-of-range yields an empty
+			 * cluster.
+			 * @return cluster byte length and column width.
+			 */
+			inline Grapheme NextGrapheme (std::string_view text, std::size_t offset)
+			{
+				Grapheme result;
+				if (offset >= text.size ()) return result;
+				bool regionalOpen = false;
+				while (offset + result.length < text.size ())
+				{
+					const auto position = offset + result.length;
+					const auto raw = Decode (text, position);
+					const auto display = DisplayUnit (text, position);
+					const bool first = result.length == 0;
+					const bool regional = IsRegionalIndicator (raw.codePoint);
+					const bool regionalPair = !first && regionalOpen && regional;
+					const bool include = first || IsGraphemeExtend (display) || regionalPair;
+					if (!include) break;
+					regionalOpen = first ? regional : false;
+					result.length += display.length;
+					result.width += display.width;
+				}
+				return result;
 			}
 
 			/*
@@ -426,13 +497,14 @@ namespace tui
 			/*
 			 * Length in bytes of the prefix that fits a column budget.
 			 *
-			 * Mirrors the ncurses backend: whole sequences only, a wide
-			 * glyph that would exceed the budget is not written at all,
-			 * and a negative budget means "whole string". A malformed
-			 * byte occupies one column, so rejected input still advances
-			 * the cursor instead of stalling the row.
-			 * Trailing combining marks remain with their fitting base even
-			 * at the exact budget; a zero budget always returns no bytes.
+			 * Mirrors the ncurses backend: whole clusters only, a cluster
+			 * that would exceed the budget is not written at all, and a
+			 * negative budget means "whole string". A malformed byte
+			 * occupies one column, so rejected input still advances the
+			 * cursor instead of stalling the row. Trailing combining
+			 * marks, emoji modifiers and flag pairs stay with their
+			 * fitting base even at the exact budget; a zero budget always
+			 * returns no bytes.
 			 * @param text UTF-8 text; must outlive the call.
 			 * @param limit column budget, or a negative value for none.
 			 * @return byte length of the fitting prefix (0..text.size()).
@@ -444,10 +516,10 @@ namespace tui
 				std::size_t offset = 0;
 				while (offset < text.size ())
 				{
-					const Unit unit = DisplayUnit (text, offset);
-					if (unit.width > limit) break;
-					limit -= unit.width;
-					offset += unit.length;
+					const auto grapheme = NextGrapheme (text, offset);
+					if (grapheme.width > limit) break;
+					limit -= grapheme.width;
+					offset += grapheme.length;
 				}
 				return offset;
 			}

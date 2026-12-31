@@ -1,11 +1,11 @@
 .\" See the LICENSE file at the top of the project tree for copyright
 .\" and license details.
-.Dd December 30, 2026
+.Dd December 31, 2026
 .Dt I2PD-IRC 1
 .Os openi2pd 4.3.0
 .Sh NAME
 .Nm i2pd-irc
-.Nd use IRC over I2P in a Unix terminal (Win32 console source builds also supported)
+.Nd openi2pd IRC: use IRC over I2P in a Unix terminal (Win32 console source builds also supported)
 .Sh SYNOPSIS
 .Nm
 .Op Fl -lang Ar language
@@ -25,9 +25,14 @@
 .Nm
 .Fl h | Fl -help
 .Sh DESCRIPTION
-.Nm
+The openi2pd IRC client, installed as
+.Nm ,
 is an optional interactive client for Unix systems.
 Use a private UTF-8 terminal.
+When the terminal is wide enough, the header also shows the openi2pd IRC
+identity without displacing the network, connection state or nickname.
+.Fl -help
+prints the product name and the unchanged executable and option synopsis.
 For each network configure a dedicated
 .Cm ircclient
 tunnel bound to 127.0.0.1 and run the program under the same account
@@ -91,7 +96,7 @@ with F8.
 Use an existing private parent and an unused directory name.
 Omit tunnel, channel and connection options.
 .It Fl h , Fl -help
-Print usage and exit.
+Print the openi2pd IRC usage and exit.
 Accepted as the sole argument.
 .El
 .Sh COMMANDS
@@ -104,8 +109,8 @@ to request a channel or
 .Ic /query Robin
 to select a private peer.
 Check the active target before sending.
-Use F1 for help, F2 to cycle networks, F3 to cycle conversations,
-F4 for participants and F5 for security details.
+Use F1 for the openi2pd IRC help page, F2 to cycle networks,
+F3 to cycle conversations, F4 for participants and F5 for security details.
 Use
 .Ic /disconnect
 to close the current network and

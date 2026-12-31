@@ -5,7 +5,7 @@
 .\"
 .\" Man page source for the i2pd-tui terminal client.
 .\"
-.Dd December 30, 2026
+.Dd December 31, 2026
 .Dt I2PD-TUI 1
 .Os openi2pd 4.3.0
 .Sh NAME
@@ -42,6 +42,13 @@
 connects to a running
 .Xr i2pd 1
 router on the same host.
+The client reports its product identity as
+.Ql openi2pd i2pd-tui
+in
+.Fl -version
+and
+.Fl -help
+output.
 It uses the
 .Dv I2PDTUI/1
 protocol over a local Unix domain socket or Windows named pipe.
@@ -67,6 +74,11 @@ Interactive use requires a UTF-8 terminal with ncursesw on Unix or an
 attached Windows console with virtual terminal output.
 The minimum size is 40 columns by 6 rows.
 Enlarge the window to read full previews.
+The Welcome, privacy and
+.Ql :about
+surfaces show the openi2pd terminal mark when the window is large enough;
+.Fl -ascii
+selects the plain ASCII mark and text fallback.
 .Sh OPTIONS
 .Bl -tag -width Ds
 .It Fl -socket Ar path
@@ -118,6 +130,7 @@ Use the keyboard to confirm changes.
 Hide the navigation rail.
 .It Fl -ascii
 Use English and replace non-ASCII display characters.
+The Welcome, privacy and About marks use their ASCII variants.
 Verify names in a Unicode display before acting on ambiguous text.
 .It Fl -privacy
 Start with the console hidden.
@@ -168,9 +181,9 @@ or
 .Fl -apply .
 Parse errors or an interrupted write may leave no usable report.
 .It Fl h , Fl -help
-Print usage and exit.
+Print openi2pd i2pd-tui usage and exit.
 .It Fl -version
-Print the client version and exit.
+Print the openi2pd i2pd-tui version and exit.
 .El
 .Sh KEYS
 In navigation, use the following keys with the built-in default profile.
@@ -340,9 +353,11 @@ Use
 .Ql :describe
 to browse commands,
 .Ql :key
-to inspect a binding and
+to inspect a binding,
 .Ql :welcome
-for common tasks.
+for common tasks and
+.Ql :about
+for the product name, version, license and project identity.
 .Pp
 Use
 .Ql :filter

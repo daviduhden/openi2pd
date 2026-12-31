@@ -166,9 +166,11 @@ namespace tui
 		void Move (int row, int column);
 		/*
 		 * Write text at the cursor within `limit` terminal columns. A
-		 * wide CJK glyph can use two columns and a combining mark can
-		 * use none. Each decoded character is included or omitted whole.
-		 * A negative limit disables this per-call budget.
+		 * wide CJK glyph can use two columns and a combining mark or
+		 * emoji modifier can use none. Each grapheme cluster (base plus
+		 * marks, emoji modifier or regional-indicator pair) is included
+		 * or omitted whole; format controls stay sanitized by
+		 * DisplayUnit. A negative limit disables this per-call budget.
 		 *
 		 * Both backends use terminal::text::DisplayUnit. Malformed
 		 * bytes, C0, DEL, C1 and directional controls become '?'.
@@ -222,9 +224,12 @@ namespace tui
 		 * default and is rejected here; the caller (Theme) owns the number
 		 * allocation so a failed allocation is a normal, non-fatal result
 		 * that selects the next degradation step.  InitExtendedPair needs a
-		 * direct-colour build and returns false where it is unavailable.
+		 * direct-colour build on Unix or a detected 24-bit hint on Windows
+		 * and returns false where it is unavailable.
 		 */
 		bool InitPair (int pair, int foreground, int background);
+		/// True when InitExtendedPair can accept packed RGB values.
+		bool SupportsExtendedPairs ();
 		bool InitExtendedPair (int pair, int foreground, int background);
 	}
 }

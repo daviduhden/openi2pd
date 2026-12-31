@@ -29,12 +29,51 @@ namespace i2p::tui::terminal::input
 inline constexpr int MaxRecordsPerRead = 4096;
 
 /// Terminals known to support xterm's bracketed paste mode.
-/// A terminfo name is a hint, never a sequence to send.
-inline constexpr bool SupportsBracketedPaste (std::string_view name)
+/// A terminfo name, program hint or environment flag is advisory only,
+/// never a sequence to send. Basic non-VT terminals stay excluded even
+/// when a surrounding environment leaks a modern terminal hint.
+inline constexpr bool AsciiNameEqual (std::string_view left, std::string_view right) noexcept
+{
+	if (left.size () != right.size ()) return false;
+	for (std::size_t index = 0; index < left.size (); ++index)
+	{
+		char a = left[index];
+		char b = right[index];
+		if (a >= 'A' && a <= 'Z') a = static_cast<char> (a + ('a' - 'A'));
+		if (b >= 'A' && b <= 'Z') b = static_cast<char> (b + ('a' - 'A'));
+		if (a != b) return false;
+	}
+	return true;
+}
+
+inline constexpr bool SupportsBracketedPaste (std::string_view name, std::string_view program = { },
+	bool environmentHint = false)
 {
 	const auto family = name.substr (0, name.find_first_of ("-."));
-	return family == "xterm" || family == "screen" || family == "tmux" || family == "rxvt" || family == "foot"
-		|| family == "alacritty" || family == "wezterm" || family == "kitty";
+	if (family == "xterm" || family == "screen" || family == "tmux" || family == "rxvt" || family == "urxvt"
+		|| family == "foot" || family == "st" || family == "vte" || family == "gnome" || family == "konsole"
+		|| family == "mlterm" || family == "contour" || family == "alacritty" || family == "wezterm"
+		|| family == "kitty" || family == "ghostty" || family == "mintty" || family == "rio")
+		return true;
+	if (family == "dumb" || family == "ansi" || family == "linux" || family == "cons25" || family == "vt52"
+		|| family == "vt100" || family == "vt102" || family == "vt220" || family == "vt320")
+		return false;
+	if (!program.empty ())
+	{
+		const auto programFamily = program.substr (0, program.find_first_of (".-"));
+		if (AsciiNameEqual (programFamily, "iterm") || AsciiNameEqual (programFamily, "vscode")
+			|| AsciiNameEqual (programFamily, "wezterm") || AsciiNameEqual (programFamily, "mintty")
+			|| AsciiNameEqual (programFamily, "ghostty") || AsciiNameEqual (programFamily, "konsole")
+			|| AsciiNameEqual (programFamily, "mlterm") || AsciiNameEqual (programFamily, "foot")
+			|| AsciiNameEqual (programFamily, "alacritty") || AsciiNameEqual (programFamily, "kitty")
+			|| AsciiNameEqual (programFamily, "tmux") || AsciiNameEqual (programFamily, "screen")
+			|| AsciiNameEqual (programFamily, "hyper") || AsciiNameEqual (programFamily, "tabby")
+			|| AsciiNameEqual (programFamily, "contour") || AsciiNameEqual (programFamily, "rio")
+			|| AsciiNameEqual (programFamily, "terminology") || AsciiNameEqual (program, "apple_terminal")
+			|| AsciiNameEqual (program, "windows terminal"))
+			return true;
+	}
+	return environmentHint;
 }
 
 /// Native Windows Alt letters use the same two bytes as Unix Meta.
