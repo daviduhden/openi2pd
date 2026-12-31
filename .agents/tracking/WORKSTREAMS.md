@@ -31,44 +31,44 @@ their reasons and drop out of active membership.
 | C++23 | CORE-4501 MEM-4502 PROTO-4510 | 3 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 | Memory | MEM-4501 MEM-4502 MEM-4503 MEM-4504 | 4 | 0 | 0 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 | Concurrency | CONC-4501 CONC-4502 CONC-4503 CONC-4504 CONC-4505 CONC-4506 CONC-4507 CONC-4508 CONC-4509 CONC-4510 | 10 | 0 | 1 | 1 | 0 | 0 | 8 | 0 | 0 | 0 | 0 |
-| Security | SEC-4500 SEC-4501 SEC-4502 SEC-4503 STORE-4501 HARDEN-4501 MEM-4504 | 7 | 0 | 1 | 0 | 0 | 0 | 5 | 0 | 0 | 0 | 1 |
-| Privacy | PRIV-4501 PRIV-4502 PRIV-4503 SEC-4503 | 4 | 0 | 1 | 1 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
-| Process separation | ARCH-4501 IPC-4501 IPC-4502 PORT-4502 | 4 | 0 | 0 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
+| Security | SEC-4500 SEC-4501 SEC-4502 SEC-4503 SEC-4504 SEC-4505 SEC-4506 STORE-4501 HARDEN-4501 HARDEN-4502 MEM-4504 PORT-4505 AND-4504 SEC-4507 | 14 | 0 | 1 | 0 | 0 | 0 | 12 | 0 | 0 | 0 | 1 |
+| Privacy | PRIV-4501 PRIV-4502 PRIV-4503 SEC-4503 SEC-4504 SEC-4505 SEC-4507 | 7 | 0 | 1 | 1 | 0 | 0 | 5 | 0 | 0 | 0 | 0 |
+| Process separation | ARCH-4501 IPC-4501 IPC-4502 PORT-4502 HARDEN-4502 SEC-4507 | 6 | 0 | 0 | 2 | 0 | 0 | 4 | 0 | 0 | 0 | 0 |
 | IPC | IPC-4501 IPC-4502 IPC-4503 IPC-4504 | 4 | 0 | 0 | 1 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
-| Portability | PORT-4501 PORT-4502 PORT-4503 PORT-4504 HARDEN-4501 BUILD-4501 CI-4502 | 7 | 0 | 0 | 2 | 0 | 1 | 4 | 0 | 0 | 0 | 0 |
-| OpenBSD | PORT-4501 SEC-4500 SVC-4501 | 3 | 0 | 0 | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
+| Portability | PORT-4501 PORT-4502 PORT-4503 PORT-4504 PORT-4505 HARDEN-4501 HARDEN-4502 BUILD-4501 CI-4502 SEC-4507 | 10 | 0 | 0 | 2 | 0 | 1 | 7 | 0 | 0 | 0 | 0 |
+| OpenBSD | PORT-4501 SEC-4500 SVC-4501 HARDEN-4502 SEC-4507 | 5 | 0 | 0 | 2 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
 | Provider integration | CRY-4501 SEC-4501 SEC-4503 CONC-4506 | 4 | 0 | 1 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
-| I2P Java | JAVA-4501 APP-4501 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Interoperability | INTEROP-0439 INTEROP-0440 SNARK-4501 | 3 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
-| Transports | PROTO-4501 PROTO-4502 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| netDb | PROTO-4502 PROTO-4508 PROTO-4509 STORE-4501 | 4 | 0 | 0 | 1 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
-| Tunnels and I2NP | PROTO-4503 CONC-4505 INTEROP-0440 | 3 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
-| Client protocols | PROTO-4504 PROTO-4505 PROTO-4506 PROTO-4507 PROTO-4508 PROTO-4509 PROTO-4510 PRIV-4503 | 8 | 0 | 0 | 2 | 0 | 0 | 6 | 0 | 0 | 0 | 0 |
+| I2P Java | JAVA-4501 APP-4501 SEC-4507 | 3 | 0 | 0 | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
+| Interoperability | INTEROP-0439 INTEROP-0440 SNARK-4501 SEC-4507 | 4 | 0 | 0 | 1 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
+| Transports | PROTO-4501 PROTO-4502 SEC-4507 | 3 | 0 | 0 | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
+| netDb | PROTO-4502 PROTO-4508 PROTO-4509 STORE-4501 SEC-4507 | 5 | 0 | 0 | 1 | 0 | 0 | 4 | 0 | 0 | 0 | 0 |
+| Tunnels and I2NP | PROTO-4503 CONC-4505 INTEROP-0440 SEC-4507 | 4 | 0 | 0 | 1 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
+| Client protocols | PROTO-4504 PROTO-4505 PROTO-4506 PROTO-4507 PROTO-4508 PROTO-4509 PROTO-4510 PRIV-4503 SEC-4505 SEC-4507 | 10 | 0 | 0 | 2 | 0 | 0 | 8 | 0 | 0 | 0 | 0 |
 | Applications | APP-4501 CONC-4507 PRIV-4502 | 3 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
-| I2PSnark | FEAT-0441 FEAT-0442 SNARK-4501 SNARK-4502 UP-4501 | 5 | 0 | 0 | 2 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
-| Mail | MAIL-4501 MAIL-4502 MAIL-4503 PGP-4501 | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| IRC | IRC-4501 IRC-4502 IRC-4503 OTR-4501 | 4 | 0 | 0 | 3 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| OTR | OTR-4501 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| I2PSnark | FEAT-0441 FEAT-0442 SNARK-4501 SNARK-4502 UP-4501 SEC-4505 SEC-4507 | 7 | 0 | 0 | 2 | 0 | 0 | 5 | 0 | 0 | 0 | 0 |
+| Mail | MAIL-4501 MAIL-4502 MAIL-4503 PGP-4501 SEC-4505 SEC-4507 | 6 | 0 | 0 | 4 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
+| IRC | IRC-4501 IRC-4502 IRC-4503 OTR-4501 SEC-4507 | 5 | 0 | 0 | 3 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
+| OTR | OTR-4501 SEC-4507 | 2 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | OpenPGP | PGP-4501 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| TUI | FEAT-0444 FEAT-0445 FEAT-0446 FEAT-0447 | 4 | 0 | 0 | 1 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
+| TUI | FEAT-0444 FEAT-0445 FEAT-0446 FEAT-0447 SEC-4504 SEC-4507 | 6 | 0 | 0 | 1 | 0 | 0 | 5 | 0 | 0 | 0 | 0 |
 | Vi and Emacs | FEAT-0444 FEAT-0445 | 2 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| Android | AND-4501 AND-4502 REG-0443 MAIL-4503 IRC-4503 FEAT-0442 | 6 | 0 | 0 | 4 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
+| Android | AND-4501 AND-4502 AND-4504 REG-0443 MAIL-4503 IRC-4503 FEAT-0442 SEC-4507 | 8 | 0 | 0 | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 0 |
 | Material 3 Expressive | AND-4502 REG-0443 | 2 | 0 | 0 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
-| CLI | CLI-4501 FEAT-0446 IPC-4504 | 3 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
-| Internationalization | I18N-4501 MAIL-4503 IRC-4503 | 3 | 0 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| CLI | CLI-4501 FEAT-0446 IPC-4504 SEC-4504 SEC-4507 | 5 | 0 | 0 | 1 | 0 | 0 | 4 | 0 | 0 | 0 | 0 |
+| Internationalization | I18N-4501 MAIL-4503 IRC-4503 SEC-4507 | 4 | 0 | 0 | 3 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
 | Branding | BRAND-4501 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Upstream | UP-4501 STORE-4501 PROTO-4510 | 3 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
-| Build and dependencies | BUILD-4501 HARDEN-4501 CRY-4501 | 3 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
+| Upstream | UP-4501 STORE-4501 PROTO-4510 SEC-4507 | 4 | 0 | 0 | 1 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
+| Build and dependencies | BUILD-4501 HARDEN-4501 CRY-4501 SEC-4506 SEC-4507 | 5 | 0 | 0 | 1 | 0 | 0 | 4 | 0 | 0 | 0 | 0 |
 | Tools | TOOLS-4501 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Packaging | PKG-4501 SVC-4501 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Services | SVC-4501 SEC-4500 IPC-4501 CONC-4510 | 4 | 0 | 1 | 2 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
+| Packaging | PKG-4501 SVC-4501 SEC-4506 SEC-4507 | 4 | 0 | 0 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
+| Services | SVC-4501 SEC-4500 IPC-4501 CONC-4510 SEC-4506 | 5 | 0 | 1 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 | Releases | REL-4501 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
 | Regressions | REG-4501 REG-0443 REG-0448 | 3 | 0 | 0 | 1 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 | Warnings | REG-4501 BUILD-4501 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
-| Tests | TEST-4501 INTEROP-0439 INTEROP-0440 SNARK-4501 | 4 | 0 | 0 | 2 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
-| Manual CI | REG-0448 VALIDATION-4501 CI-4502 | 3 | 0 | 0 | 0 | 0 | 0 | 2 | 0 | 0 | 0 | 1 |
-| Human documentation | DOC-4501 DOC-4502 DOC-4503 DOC-4504 | 4 | 0 | 0 | 3 | 0 | 1 | 0 | 0 | 0 | 0 | 0 |
-| Instructions and skills | CONT-4500 CONT-4505 CONT-4506 | 3 | 0 | 1 | 1 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
+| Tests | TEST-4501 INTEROP-0439 INTEROP-0440 SNARK-4501 SEC-4507 | 5 | 0 | 0 | 2 | 0 | 0 | 3 | 0 | 0 | 0 | 0 |
+| Manual CI | REG-0448 VALIDATION-4501 CI-4502 SEC-4507 | 4 | 0 | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 0 | 1 |
+| Human documentation | DOC-4501 DOC-4502 DOC-4503 DOC-4504 SEC-4507 | 5 | 0 | 0 | 3 | 0 | 1 | 1 | 0 | 0 | 0 | 0 |
+| Instructions and skills | CONT-4500 CONT-4505 CONT-4506 SEC-4507 | 4 | 0 | 1 | 1 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
 
 ## Keeping the matrix current
 

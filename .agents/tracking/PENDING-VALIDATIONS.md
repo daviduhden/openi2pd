@@ -34,17 +34,79 @@ SetupFragment deferred completion after stopped resume, autostart read/save
 failure paths, rotation and bundled `tunnels.d/*.conf` static contract. No
 local build, test, lint, script or workflow was run.
 
+## VALIDATION-4506 (cumulative optional clients, RPC, resolution, Android and Nix)
+
+Awaiting separately authorized manual validation on an exact published
+descendant of the uncommitted work on `9eea32d8d`: compile and run
+`test-mail-workspace`, new `test-torrents-rpc` (registered in
+`I2PD_TORRENT_TESTS` with security/memory labels), `test-bob-command`,
+`test-sam-stream-lifecycle`, expanded `test-irc-{otr,session,workspace}`,
+and the compile-free `i18n-static`, Android locale and legal-metadata
+checks. Exercise mail contacts/multi-term search/saved-draft picker and
+owner-only staging cleanup, OTRv3 SMP success/failure/abort/timeout and
+the hidden prompt, IRCv3 `cap-notify`/`message-tags`, RPC real fields/table/
+rejection order/no partial mutation, SAM and BOB hostname resolution
+timeout/cancellation/I2P-name refusal, Android Settings autostart
+worker/executor failure recovery and Fastlane locale inventory, NixOS
+exit-75 restart/hardening and Arch/Artix README metadata, plus Snark
+`JJ/JN/NJ/NN` fresh-receiver repair with seed peer-drain barriers. No
+local build, test, lint, script or workflow was run for this change.
+
 ## REL-4501 (4.3.0 release candidate campaign)
 
 No release-candidate validation row is opened until the complete local
 candidate is published on `main`; the current work is committed locally
-on top of `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` and is not pushed. Push is blocked by managed
+on top of `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` (HEAD `9eea32d8d`)
+plus the uncommitted worktree covered by VALIDATION-4506 through
+VALIDATION-4512, and is not pushed. Push is blocked by managed
 CodeQL default setup, and `validation-supervisor` lacks protection rules
 while repository variables remain pinned to `build-linux.yml` and
 `d309dd6ef`. After those external blockers are resolved, record every
 required workflow run ID/attempt, artifact digest, skip and verdict for
 the exact candidate SHA before tagging. Historical 4.2.0 evidence and
 prior failed run `52772305414` do not validate 4.3.0.
+
+## VALIDATION-4510 (netDb, LeaseSet and I2CP parity corrections)
+
+Awaiting separately authorized manual validation on an exact published
+descendant of the uncommitted work on `9eea32d8d`: run
+`test-netdb-store-lookup-hardening`, `test-i2cp-session-lifecycle` and
+`test-leaseset2-java213-regression` (plus `test-leaseset-encrypted-freshness`
+and `test-leaseset2-enc-types`) and verify REG-0485: validation-before-claim
+for pending LeaseSet DatabaseStore receipts, rejected-claim restoration,
+zero-identity rejection, hidden own-hash lookup without cache/search leakage,
+LS1 storage-key identity binding, Java length-first I2CP version ordering
+with fail-closed overflow, and ASCII-only sorted LS2/MetaLeaseSet properties.
+Mixed Java peers remain a separate isolated scenario. No local build, test
+or workflow ran for this change.
+
+## VALIDATION-4511 (read-only selectable IMAP mailbox and opt-in OpenPGP packaging)
+
+Awaiting separately authorized manual validation on an exact published
+descendant of the uncommitted work on `9eea32d8d`: exercise `test-mail-imap`
+with default INBOX and `--imap-folder` UTF-8/modified UTF-7 names, quotes,
+backslashes, spaces, non-ASCII, invalid UTF-8/control/BiDi/wildcard/empty/
+overlong rejections, EXAMINE-only `\Noselect`/`\NonExistent`/case-mismatch
+responses and no POP3 fallback on an approved synthetic IMAP provider; and
+exercise opt-in OpenPGP packaging for Fedora RPM (`--with mail --with
+openpgp`, `i2pd-mail-openpgp`), Nix (`withOpenpgp = true;`) and Guix
+(`#:openpgp? #t`, `gpgme-2`), checking default router-only builds remain
+provider-free and package conflicts, dependencies, manuals and compile-command
+guards match. Fedora 44 remains documented as blocked on its older GPGME.
+No local build, test, checker or workflow ran.
+
+## VALIDATION-4512 (documentation split, navigation, skills and comment-only review)
+
+Awaiting separately authorized manual validation on an exact published
+descendant of the uncommitted documentation/skills work: run documentation
+link/navigation, `agent-maintenance.yml`, `validation.yml` source
+documentation, skills, legal and packaging-public-doc checks, and verify that
+installed Markdown excludes `.agents`/operational tables while public
+compatibility, maintainer, security and user guides resolve; inspect MkDocs
+navigation for the new pages; confirm comment-only changes across reviewed
+C++/Java/tools/docs files did not alter behavior, symbols or interfaces and
+review any functional defects separately. No local build, test, validator,
+script, generator or workflow ran.
 
 ## VALIDATION-0439 through VALIDATION-0452 and VALIDATION-4501
 
@@ -224,20 +286,20 @@ Check the OpenBSD imsg adapter separately from the deployed transport.
 
 ## VALIDATION-0435 through VALIDATION-0438
 
-The [source and platform matrix](../../docs/ci/PENDING-VALIDATIONS.md)
+The [source and platform matrix](../../.agents/audits/ci/PENDING-VALIDATIONS.md)
 covers host entry points, directory contention, SSU2 associations and
 referrals. All require supervisor approval on an exact published revision.
 
 ## VALIDATION-0424 through VALIDATION-0434
 
-Use the [case register](../../docs/ci/PENDING-VALIDATIONS.md) for this group.
-Resolve the Linux [environment prerequisites](../../docs/ci/SUPERVISOR-APPROVAL.md)
+Use the [case register](../../.agents/audits/ci/PENDING-VALIDATIONS.md) for this group.
+Resolve the Linux [environment prerequisites](../../.agents/audits/ci/SUPERVISOR-APPROVAL.md)
 before considering a campaign. All eleven cases await supervisor approval.
 
 ## REG-423 — Pending CI compilation and tests
 
 REG-422 reached main as `b2aa4621b`. Agent Knowledge Validation and
-OpenBSD passed. See the [inventory](../../docs/BUILD-REGRESSIONS.md)
+OpenBSD passed. See the [inventory](../../.agents/audits/build-regressions/BUILD-REGRESSIONS.md)
 for the Linux and Windows failures. Assess these fixes on a new SHA.
 
 | Scope | Manual evidence needed |
@@ -314,6 +376,17 @@ implementation requires revalidation.
 | DB-DEC26-REF | Vector peer | 7a06bd20140068ffcd3111ef1ecdfce2b3946fe0 | build-linux.yml | Linux | P1 | Compare typed DLM corpus and negative cases | AWAITING_SUPERVISOR_APPROVAL |
 | AK-DEC26 | Agent knowledge | 7a06bd20140068ffcd3111ef1ecdfce2b3946fe0 | agent-maintenance.yml, validation.yml | Linux | P2 | Check skills, policy and CI contracts | AWAITING_SUPERVISOR_APPROVAL |
 
+## December 30 security/isolation/privacy campaign
+
+| ID | Component | SHA | Workflow | Platform | Priority | Reason | Status |
+|---|---|---|---|---|---|---|---|
+| VALIDATION-4507 | Security/isolation/privacy/packaging hardening | uncommitted on 9eea32d8d (unpublished) | build-linux.yml, build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, build-windows.yml, build-unix-ports.yml, build-android.yml, packaging.yml, security.yml | Linux, OpenBSD, FreeBSD, Windows, macOS if authorized, Android | P0 | Execute REG-0462–REG-0464 prepared regressions: TUI/Android status and manifest XML/export checks, ReactOS runtime status, Linux seccomp/cgroup/capability negatives, OpenBSD imsg envelope/endpoint/O_PATH and FreeBSD identity/rights tests, Windows token/capability/pipe-SID/protected-DACL/minimal-environment tests with MSVC/MSYS2 DLL staging, SAM/BOB/OTR ASan/TSan, proxy numeric forms, Sybil/mail recovery/log redaction, hardened packaging recipes, Devuan SysV directory validation and SELinux/AppArmor host checks. | AWAITING_SUPERVISOR_APPROVAL |
+| VALIDATION-4508 | Independent static audit follow-up across protocols, torrents, Android, TUI, OpenBSD/Windows/packaging (REG-0465–REG-0480) | uncommitted on 9eea32d8d (unpublished) | build-linux.yml, build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, build-windows.yml, build-unix-ports.yml, build-android.yml, packaging.yml, security.yml, validation.yml | Linux, OpenBSD, FreeBSD, Windows (MSVC/MSYS2 elevated/non-elevated), macOS if authorized, Android API 29/current | P0 | Execute protocol/torrent/SAF/TUI/OpenBSD/Windows/packaging regressions from REG-0465–REG-0480, including `test-torrents-{rpc,comments,dht-protocol,creator,admission,scheduler,verify-parity,security}`, `test-sam-stream-lifecycle`, `test-proxy-auth`, `test-ssu2-{payload-blocks,control-plane}`, `test-leaseset*`, `test-ntcp2-handshake-bounds`, `test-netdb-{clove-origin,store-lookup-hardening}`, `test-irc-{otr,session}` ASan/TSan, directory-sync tests, `test-privsep-openbsd-{policy,imsg}`, Android SAF/UI/a11y/security-status JVM and instrumented suites, packaging/CI/static checkers, i18n/locale checks, MSYS2 DLL closure/PE imports and manual Windows service-account token/SACL validation. All statuses remain `AWAITING_SUPERVISOR_APPROVAL`; no runtime evidence exists. | AWAITING_SUPERVISOR_APPROVAL |
+| VALIDATION-4509 | Mail/IRC modernization and OTR/OpenPGP/UI/CMake/docs synchronization (REG-0481–REG-0484) | uncommitted on 9eea32d8d (unpublished) | build-linux.yml, build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, build-windows.yml, build-unix-ports.yml, build-android.yml, packaging.yml, security.yml, validation.yml | Linux, OpenBSD, FreeBSD, Windows (MSVC/MSYS2), macOS if authorized, Android API 29/current | P1 | Execute mail/IRC/OTR/OpenPGP/UI/CMake/docs regressions from REG-0481–REG-0484 on an exact published descendant: `test-mail*`, `test-irc-*` (including independent OTRv3), `test-i2ptunnel-stop`, `test-application-platform`, Android JVM/instrumented mail/IRC/locale suites, build/packaging/workflow/i18n checkers, safe HTML/RFC 2231/PGP leaves, queued transitions, new IRCv3 caps, OTR poll/SMP/nick/reconnect with no plaintext fallback, OpenBSD/Windows provider paths and four-locale UI. All statuses remain `AWAITING_SUPERVISOR_APPROVAL`; no runtime evidence exists. | AWAITING_SUPERVISOR_APPROVAL |
+
+| VALIDATION-4510 | netDb, LeaseSet and I2CP parity corrections (REG-0485) | uncommitted on 9eea32d8d (unpublished) | build-linux.yml, build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, validation.yml | Linux, OpenBSD, mixed Java peers | P1 | Run `test-netdb-store-lookup-hardening`, `test-i2cp-session-lifecycle`, `test-leaseset2-java213-regression`, `test-leaseset-encrypted-freshness` and `test-leaseset2-enc-types`; verify validation-before-claim pending LeaseSet receipts, rejected-claim restore, zero identity, hidden own-hash cache/search isolation, LS1 key binding, Java version comparator suffix/overflow behavior and ASCII property rejection; mixed peers remain separate. | AWAITING_SUPERVISOR_APPROVAL |
+| VALIDATION-4511 | Read-only selectable IMAP folder and opt-in OpenPGP packaging (MAIL-4502, PKG-4501) | uncommitted on 9eea32d8d (unpublished) | build-linux.yml, packaging.yml, rpm-distribution.yml, manual Nix/Guix host lanes | Linux, Fedora, NixOS, Guix | P1 | Exercise `test-mail-imap` with `--imap-folder` names, UTF-7/UTF-8 encoding, escaping, rejection rules, EXAMINE-only mailbox/LIST checks and no POP3 fallback; validate Fedora RPM `mail-openpgp` conditional/conflict/dependencies, Nix `withOpenpgp`, Guix `gpgme-2` variant, provider-free default builds and Fedora 44 GPGME floor. | AWAITING_SUPERVISOR_APPROVAL |
+| VALIDATION-4512 | Documentation split, navigation, skills and comment-only review (DOC-4501, DOC-4504, CONT-4505) | uncommitted on 9eea32d8d (unpublished) | agent-maintenance.yml, validation.yml, packaging.yml | Linux and installed documentation | P2 | Review docs/MkDocs navigation and relative links, public versus `.agents` separation, installed Markdown excludes operational records, new compatibility/maintainer/security/user pages, skill/AGENTS synchronization and comment-only source edits with no logic/symbol/interface change. | AWAITING_SUPERVISOR_APPROVAL |
 ## Earlier campaigns
 
 The entries below are **Awaiting supervisor approval**. No development
@@ -402,4 +475,4 @@ The published 4.1.0 release and the historical `79cf34a95`,
 records. They do not validate later worktree changes. See
 [the 4.1.0 readiness register](../../docs/release/4.1.0-readiness.md),
 [validation history](../audits/parity/validation.md) and
-[the regression index](../audits/BUILD-REGRESSIONS.md).
+[the regression index](../audits/build-regressions/BUILD-REGRESSIONS.md).

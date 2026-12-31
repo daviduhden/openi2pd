@@ -15,6 +15,113 @@ dependencies and next actions across requests. This file owns detailed
 backlog entries and historical IDs. Reconcile dated claims with current
 source and [validation evidence](PENDING-VALIDATIONS.md) before closing them.
 
+## December 30 documentation split, subagent integration and comment-only review (static)
+
+Public guides are separated from operational records: human documentation
+lives under `docs/` (including the new compatibility, maintainer, security
+and user-guide pages with updated MkDocs navigation and public-only links),
+while internal audit/parity/validation registers live under
+`.agents/audits/{feature-parity,interoperability,build-regressions,security,ci}`.
+The moved registers were merged with the prior internal histories (REG
+entries through REG-0485), duplicate public summaries were removed and all
+internal/public links and checker paths were repaired.
+
+All 13 subagents returned and were integrated: opt-in OpenPGP packaging
+(Fedora RPM/Nix/Guix), bounded read-only selectable IMAP folder
+(`--imap-folder`), netDb/LeaseSet/I2CP parity corrections (REG-0485), the
+inverse audit, MIME/RFC 2231/Android and mail/IRC/OTR reviewers, and
+document/security/maintainer/tool/comment reviewers. Prepared manual cases
+are VALIDATION-4510 (netDb/LeaseSet/I2CP), VALIDATION-4511 (IMAP folder and
+OpenPGP packaging) and VALIDATION-4512 (documentation/navigation/skills and
+comment-only review), all `AWAITING_SUPERVISOR_APPROVAL`. No local build,
+test, validator, script, workflow or Git write ran. Residual gaps and
+external blockers remain unchanged; see [TASKS](TASKS.md),
+[DEPENDENCIES](DEPENDENCIES.md), [BLOCKERS](BLOCKERS.md) and
+[PENDING-VALIDATIONS](PENDING-VALIDATIONS.md).
+
+## December 30 mail/IRC modernization and parity pass (static, uncommitted on 9eea32d8d)
+
+Read-only audits covered mail/SusiMail architecture and protocols, IRC/IRCv3,
+OTR/credentials/privilege separation, TUI/input profiles, Android, CMake/
+packaging/docs/tests and portability references. The resulting static pass is
+recorded as REG-0481–REG-0484 with prepared case VALIDATION-4509 (all
+AWAITING_SUPERVISOR_APPROVAL; no local build, test, validator, script,
+emulator, workflow dispatch or Git write).
+
+- **Mail**: SMTP prefers advertised AUTH LOGIN and falls back to two-step
+  AUTH PLAIN; RCPT accepts 250/251/252; zero-length/header-only messages and
+  empty bodies are admitted; RFC 2231 single/continued display labels are
+  decoded with contiguous homogeneous parts; HTML keeps safe http(s)/mailto
+  links as visible bracketed text and ignores suppressed anchor endings;
+  PGP/MIME security leaves validate structurally but never become exportable
+  attachments; `Message` is move-only with destructor cleansing; Submissions
+  wipe on every path; Sent eviction, contacts, account uniqueness and OpenPGP
+  Windows cancellation/OpenBSD closefrom were corrected. Android mirrors
+  AUTH PLAIN/251/252, safe HTML projection, Reply All (visible recipients
+  only), `MailHtml`, and four-locale strings.
+- **IRC/OTR**: configured `--alt-nick` is a one-shot registration fallback;
+  unknown `CASEMAPPING` is nonfatal; `CHANTYPES` accepts `+`/`!`; queued
+  lines for retired peers/self part/kick are canceled; OTR survives a
+  confirmed nickname change and admits unsolicited bounded private queries;
+  libotr poll-generated frames are captured, validated, fragmented and
+  drained through `Tick`; `MaxFrame` fits direct line limits while outgoing
+  fragments retain their smaller budget; `USER` normalization follows Java;
+  IRCv3 adds `invite-notify`, `chghost`, `userhost-in-names` and
+  `standard-replies`, with host metadata not retained and `Invite` events
+  mapped through the isolated wire/Android presentation and four locales.
+- **TUI/isolation/build/docs**: mail confirmations use the active Vi/Emacs
+  profile, optional disabled features warn instead of silently ignoring,
+  the OpenPGP public-key screen is reachable, IRC selections and page
+  navigation are visible, and `CredentialProtection` reports
+  `BLOCKED_BY_PLATFORM` where no native adapter is wired. CMake gates
+  OpenPGP/OTR on experimental ReactOS and reports optional component status;
+  documentation includes a [mail overview](../../docs/user-guide/mail/README.md),
+  package/dependency manuals and SusiMail/native mail, Java IRC filter,
+  independent OTRv3 and PGP/MIME interoperability scenario rows.
+- **Residual work**: live service/TLS/STARTTLS/STLS, POP3 DELE/SASL/APOP,
+  advanced IMAP, persistent accounts/folders/caches, Android OTR/OpenPGP/
+  multi-network/background sessions and real TUI embedding of the optional
+  clients remain open. All dynamic checks remain pending an authorized exact
+  published descendant.
+
+## December 30 independent static audit follow-up (SEC-4507)
+
+Six parallel read-only audits and independent reviews produced corrections
+recorded as REG-0465–REG-0480 and prepared case VALIDATION-4508 (all
+AWAITING_SUPERVISOR_APPROVAL). Areas: torrent RPC/comments/DHT/limits/
+verification/SAF, interop harness and historical evidence/registers,
+TUI status/i18n/FreeDOS, canonical HTTP/SOCKS IPv6/embedded forms, SAM
+pending-resolution pipelining, SSU2/LeaseSet2/NTCP2 hidden own-key lookup,
+OTR pending SMP frames/session handling, directory durability helper,
+Android UI/accessibility/theme/exported-permission checks, OpenBSD minimal
+stdio channel policy (audit `unix` broadening rejected using official
+pledge mapping and ReseedVerifier evidence), Android/Windows packaging
+checks, MSYS2 DLL closure and upstream `2b9d7aec` ledger alignment.
+Residuals: dynamic validation on an exact published descendant, Android
+device/SAF/accessibility evidence, Windows service-account SACL/token
+runtime behavior, OpenBSD 7.7–8.0 VM checks, parser 2.14.1 differential
+corpus, mixed Java scenarios and broader live I2PSnark coverage remain open.
+No local build/test/validator/script/workflow or Git write occurred.
+
+## December 30 security, isolation, privacy and portability pass (static)
+
+Cumulative static work on top of the uncommitted feature pass over
+`9eea32d8d`: SEC-4504 TUI/CLI effective status distinctions; AND-4504
+Android manifest/XML/export/status hardening; HARDEN-4502 Linux/OpenBSD/
+FreeBSD/Windows isolation and PORT-4505 Windows/macOS portability/
+capability status; SEC-4505 core SAM/BOB/OTR/proxy/Sybil/mail/log/TUI
+audit corrections; SEC-4506 hardened packaging recipes, IRC example
+identity/port separation, SysVinit directory validation and SELinux doc
+version. Prepared cases are REG-0462–REG-0464 and VALIDATION-4507.
+Deferred/residual items: OpenBSD production transport stays
+`SOCK_SEQPACKET` (imsg adapter only, 16 KiB ceiling); Linux cgroup limits
+are not wired into workers and write ordering is not transactional; Windows
+AppContainer/LPAC, runtime service and MSYS2/MSVC validation remain
+pending; macOS has no sandbox/XPC/Keychain backend; Android status is
+manifest-declaration only; mail Windows staging leaf deletion and broader
+live mixed-client evidence remain open. No local build/test/validator/
+workflow or Git write occurred.
+
 ## December 30 compile/warning follow-up pending validation
 
 REG-0453 through REG-0455 record static compile, warning, POSIX private
@@ -33,20 +140,68 @@ risk. No local build, test, validator or workflow dispatch was performed.
 Unresolved non-blocking findings retained from read-only release audits:
 review the missing upstream `contrib/certificates/family/PuszkaPandory.crt`
 trust anchor before importing it and update the OpenBSD PLIST/file-header
-inventory with its exact bytes; review stale `i2pd_docs_en` and `i2pd-tools`
-upstream pins plus copied tunnel example fixes (`signaturetype`, quoted
-values and PSK examples); review Arch/Artix README version/digest drift;
-plan optional-client SELinux/AppArmor confinement and Windows installer
-staging/service registration only with separate manual validation authority;
-Android store metadata remains English-only. The JJ/JN Java-seeder repair
-still reuses one mutated Java `Snark`/peer ID across restart; redesign with a
-fresh Java receiver before rerunning Snark. Windows OpenPGP 30-second
-cancellation deadline and same-UCRT provider closure still need real Windows
-runtime validation. New regressions for CIDR masking, strict chunked HTTP
-framing, RouterInfo duplicate/own ACK validation, fragmented raw JSON control
-requests and Windows capped-log barrier handling are prepared but not run.
-Live Java I2PSnark exchange failure in run `52772305414` and all fresh 4.3.0
+inventory with its exact bytes; the newer `i2pd-tools` master
+`75ced5002170d0224d619ed3c2930e149f991fa2` (verified 2026-12-30) remains
+unimported while `tools/` and `docs/tools/provenance.md` stay on
+`ca7ece8da86aa80b58fce6fa64375bfd75cbf843`; plan optional-client
+SELinux/AppArmor confinement and Windows installer staging/service
+registration only with separate manual validation authority; Android
+Fastlane metadata now has es-ES/ru-RU/zh-CN files but needs editorial
+review before store publication. The Snark JJ/JN harness now re-adds a
+fresh Java receiver from saved metainfo on the manager destination, but it
+needs an authorized manual Linux run before claiming the historical repair
+failure fixed. Windows OpenPGP 30-second cancellation deadline and
+same-UCRT provider closure still need real Windows runtime validation. New
+regressions for CIDR masking, strict chunked HTTP framing, RouterInfo
+duplicate/own ACK validation, fragmented raw JSON control requests and
+Windows capped-log barrier handling are prepared but not run. Live Java
+I2PSnark exchange failure in run `52772305414` and all fresh 4.3.0
 candidate validation remain open.
+
+## December 30 cumulative feature and integration pass (uncommitted on 9eea32d8d)
+
+Static-only implementation across disjoint optional-application, client,
+Android, harness and packaging scopes; no builds, tests, validators or
+workflow commands ran locally and nothing was committed or pushed.
+
+- IRC/OTR: libotr shared-secret SMP (`/otr smp`, `/otr smp-abort`) with
+  hidden prompt, 1..256-byte UTF-8 secrets, 120 s timeout, persisted
+  verification on success and no question text display; IRCv3
+  `cap-notify` and `message-tags`; NickServ/ChanServ and credential
+  commands remain blocked.
+- Mail: per-account in-memory contacts, multi-term inbox/draft search,
+  saved-draft picker `List`, Unix owner-only single-link stage cleanup and
+  Windows manual guidance; `test-mail-workspace` extended.
+- Torrents: `torrent-get` real privacy/creation/origin fields and omitted
+  unsupported telemetry; `session-get` real paths/bounds/sentinel;
+  `torrent-set` strict fixed errors and atomic common-tracker update; new
+  `test-torrents-rpc` registered in `I2PD_TORRENT_TESTS`; tutorial synced.
+- SAM/BOB: asynchronous local hostname resolution for SAM UDP forward and
+  BOB `inhost`/`outhost` with 60 s/8 s deadlines, generation cancellation,
+  revalidation and `.i2p`/`.i2p.alt` refusal before DNS; tests prepared.
+- Android: Settings autostart worker/executor failure recovery with
+  localized read/change errors and generation fencing; static
+  `attachBaseContext` ordering guard; Fastlane locale metadata.
+- Packaging/upstream/docs: NixOS exit-75 restart contract and compatible
+  hardening; Arch/Artix README 4.2.0 metadata; verified docs pin and
+  tunnel/RetroShare example fixes; Fastlane header exceptions and four
+  native catalog additions.
+- Snark interop harness: fresh Java receiver in JJ/NJ lanes, counter
+  baseline offset, native/Java seed peer-drain barriers and local timeout
+  diagnostics.
+
+Independent read-only reviews corrected REG-0456 through REG-0461:
+Snark Java `Throwable`/timeout diagnostics; mail `@mail.i2p` contact
+validation, stage removal recheck and Windows help wording; RPC selection
+precedence/empty trackerAdd; BOB/SAM client-close probes, nickname/stop
+races and numeric-like hostname refusal; IRC SMP secret parsing, timeout/
+protocol abort delivery and `otrl_sm_state_free` cleanup; and blinded
+example/Nix checker/documentation precision. All changes remain static;
+see `PENDING-VALIDATIONS.md` and the current validation register for
+manual cases. Residual feature gaps include NickServ/ChanServ credential
+flows, persistent mail contacts, additional IMAP folders/folders management,
+broader Transmission RPC write features, Windows leaf-delete recovery, and
+live mixed-client/device evidence.
 
 ## December 30 4.3.0 release preparation (REL-4501)
 
@@ -78,13 +233,13 @@ gateway. See `docs/platforms/compatibility.md`,
 ## December 30 static review follow-up
 
 The source corrections REG-0439 through REG-0448 in
-[BUILD-REGRESSIONS](../../docs/BUILD-REGRESSIONS.md) have regression
+[BUILD-REGRESSIONS](../../.agents/audits/build-regressions/BUILD-REGRESSIONS.md) have regression
 fixtures prepared: destination pre-start listeners, unterminated address
 origin sidecars, direct-garlic sender authority and go-away RouterInfo,
 CSPRNG failure paths, TUI per-verb receipt fields, Android autostart
 independence, PGP/MIME shared part budget and Unix/CI inventories. Check
 them in the supervisor campaign described by
-[PENDING-VALIDATIONS](../../docs/ci/PENDING-VALIDATIONS.md). No build or
+[PENDING-VALIDATIONS](../../.agents/audits/ci/PENDING-VALIDATIONS.md). No build or
 runtime result exists for the worktree.
 
 The subsequent uncommitted pass adds REG-0449 through REG-0452 and
@@ -174,13 +329,13 @@ open even when the static checks match.
 Keep the native embedding host alive on every refusal. Follow lease
 ownership through rollback and restart, trace each association through
 TCP EOF and compare tunneled referral traffic under both floodfill roles.
-See [pending validations](../../docs/ci/PENDING-VALIDATIONS.md).
+See [pending validations](../../.agents/audits/ci/PENDING-VALIDATIONS.md).
 
 ## FEAT-0424 through FEAT-0429
 
 Prioritize startup and session rejection, followed by mixed SAM and
 netDb observations. Implement the isolated swarm driver for TEST-4701
-through TEST-4723. Keep the [case register](../../docs/ci/PENDING-VALIDATIONS.md)
+through TEST-4726, including the explicit open TEST-4724–4726 magnet rows. Keep the [case register](../../.agents/audits/ci/PENDING-VALIDATIONS.md)
 separate from any supervisor decision.
 
 ## REG-423 — Pending CI tests
@@ -200,7 +355,7 @@ fixtures. Formatting checks alone cannot confirm those assertions.
 
 ## REG-421 — Post-release regression checks
 
-P1. Implemented / static. Review the [cases](../../docs/BUILD-REGRESSIONS.md)
+P1. Implemented / static. Review the [cases](../../.agents/audits/build-regressions/BUILD-REGRESSIONS.md)
 on one main revision. Keep Neoverse-V3 startup and stalled SAF provider
 recovery open until the corresponding hardware and device cases run.
 
@@ -241,7 +396,7 @@ installed documentation checks. Preserve internal records in sources.
   handle ownership and runtime service snapshots. Exercise process death
   after a failed commit with both possible persisted mappings.
 - BREW-DEC26 — CI failure. Identify the ARM64 verification command
-  and cause using the new bounded probe. See docs/BUILD-REGRESSIONS.md.
+  and cause using the new bounded probe. See .agents/audits/build-regressions/BUILD-REGRESSIONS.md.
 
 ## 2026-12-22 static hardening continuation
 
@@ -320,7 +475,7 @@ installed documentation checks. Preserve internal records in sources.
 
 PROP-001..014, PROP-101..111, PROP-113..119, PROP-201..214,
 PROP-301..304, PROP-401..421, PROP-501..510, PROP-601..608 and PROP-701..703
-are approved. See the [per-item register](../audits/FEATURE-PARITY.md).
+are approved. See the [per-item register](../audits/feature-parity/FEATURE-PARITY.md).
 Keep implementation and CI evidence separate. Start with the P0 delivery,
 DHT, signing, hybrid transcript, TLS and SU3 contracts. Follow the
 dependency column for the remaining items. Status at approval is Pending.
@@ -344,7 +499,7 @@ Track optional torrent v2 persistence separately from v1 migration.
 A read-only comparison with Java 2.14.1 (`a1c317c7`) and the post-tag
 master tip (`a17a449b`, separately classified) approved
 PROP-1201..PROP-1220 in the
-[native audit register](../audits/FEATURE-PARITY.md#native-audit-continuation-2026-12-21).
+[native audit register](../audits/feature-parity/FEATURE-PARITY.md#native-audit-continuation-2026-12-21).
 The rows track implementation, CI compilation and CI tests separately.
 PROP-1201, PROP-1202, PROP-1203, PROP-1204, PROP-1205, PROP-1206,
 PROP-1207, PROP-1208, PROP-1209, PROP-1210, PROP-1211, PROP-1212,
@@ -544,9 +699,11 @@ RT-103 deferred child ownership, RT-104 identity-stack cleanup, CE-092 complete 
 SNARK-006 outgoing CANCEL/Fast correlation and atomic block leases, plus SAF
 exact-transfer coverage are Implemented / static; Pending CI compilation /
 Pending CI tests. TF-109 correction is Implemented / static; Pending CI tests.
-Latest I2P stable remains 2.14.1; the comparison pin remains 2.14.0. Fifteen
-additional upstream commits are classified through 988ef86e; the applicable
-I2CP overflow fix is adapted locally. Device/provider injection, full endgame,
+Latest I2P stable remains 2.14.1; the current comparison pin is 2.14.1
+(`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`), while the earlier 2.14.0 pin
+recorded below is historical. Fifteen additional upstream commits are
+classified through 988ef86e; the applicable I2CP overflow fix is adapted
+locally. Device/provider injection, full endgame,
 strict unsolicited Fast-message policy, cgroups and complete core privilege
 separation remain open. Exact evidence and historical gaps remain in docs/ci.
 
@@ -665,14 +822,15 @@ subsystem owner in the ownership table unless a task says otherwise. The
 
 ## A. I2P Java interoperability
 
-Current comparison target: `i2p-2.14.0`, commit
-`3c98503c5f14efe7bdd783528ba7f621f12d8081` (remote annotated tag peeled on
-2026-10-21). Existing 2.13.0 findings/vectors retain their original provenance;
-they do not establish 2.14.0 compatibility. See NET-026.
+Current comparison target: `i2p-2.14.1`, commit
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` (see `.agents/audits/feature-parity/reference.md`).
+The former `i2p-2.14.0` pin (`3c98503c5f14efe7bdd783528ba7f621f12d8081`) is
+historical; existing 2.13.0 findings/vectors retain their provenance and do
+not establish current-target compatibility. See NET-026 and JAVA-4501.
 
 - [x] **[NET-001]** Record the original I2P Java 2.13.0 comparison checkout (historical).
   - Priority P0; Status Implemented; tag `i2p-2.13.0`, commit `9134f808337b401e8e53c73734c81fab04280c9d`, released 2026-07-24; read-only clone outside the tree (not bundled).
-  - Files: external read-only Java reference; `docs/INTEROPERABILITY.md`, `tests/interop/README.md`.
+  - Files: external read-only Java reference; `.agents/audits/interoperability/INTEROPERABILITY.md`, `tests/interop/README.md`.
   - Acceptance: tag, commit, version, date recorded; no Java code added to fork.
   - Validation: original 2.13.0 reference only; superseded as comparison target by 2.14.0 on 2026-10-21. No 2.14.0 review is attributed to this task.
 - [ ] **[NET-002]** Audit NTCP2 handshake, obfuscation, options, version negotiation and PQ variants against Java.
@@ -690,7 +848,7 @@ they do not establish 2.14.0 compatibility. See NET-026.
   - Validation: prepared reordered/duplicate/loss, wrong-type flood, PeerTest policy and callback-race regressions; no compiler, CTest, TSan/ASan, live relay/PeerTest/MTU/IPv6 run exists.
 - [ ] **[NET-163]** Close the 2026-10-21 NTCP2 msg3p2 and termination parity gaps; track remaining options/delayed-close work.
   - Priority P1/P2; Status implemented by static analysis; pending CI compilation and tests. `m3p2len` now uses Java 2.14.0 bounds 459..4048 (send and receive); `REASON_BANNED` marks the peer unreachable. The delayed-close fail state is now implemented (NET-171); the 12-byte options/padding policy, admission cap and establisher-thread socket ownership remain open (NET-172).
-  - Files: `libi2pd/NTCP2.*`, `tests/test-ntcp2-*`, `docs/INTEROPERABILITY.md`.
+  - Files: `libi2pd/NTCP2.*`, `tests/test-ntcp2-*`, `.agents/audits/interoperability/INTEROPERABILITY.md`.
   - Validation: static asserts prepared for 459/4048; no boundary/session/replay/PQ run.
 
 - [ ] **[NET-168]** SSU2 inbound admission and PeerTest resource bounds.
@@ -724,7 +882,7 @@ they do not establish 2.14.0 compatibility. See NET-026.
   - Priority P1; Status Statically reviewed; client fixes I2P-006..009; dynamic client matrix pending.
 - [ ] **[NET-009]** Audit ECIES-X25519-AEAD-Ratchet, signatures, key derivation and nonces.
   - Priority P0; Status Statically reviewed; ratchet fixes I2P-009/I2P-010 and NET-015; crypto vectors pending.
-- [x] **[NET-010]** Produce `docs/INTEROPERABILITY.md` with Java class/function references.
+- [x] **[NET-010]** Produce `.agents/audits/interoperability/INTEROPERABILITY.md` with Java class/function references.
   - Priority P0; Status Implemented / dynamic validation pending; covers all major areas, not every sub-message.
 - [ ] **[NET-011]** Implement justified fixes for confirmed incompatibilities.
   - Priority P0; Status Implemented / static for I2P-001..012; I2P-013 remains blocked; all dynamic Java/C++ validation pending.
@@ -773,7 +931,7 @@ they do not establish 2.14.0 compatibility. See NET-026.
 
 - [ ] **[PARITY-015]** Apply the 2026-10-21 user-services (HTTP/SOCKS/reseed/address-book) audit.
   - Priority P1/P2; Status implemented by static analysis; pending CI compilation/tests. HTTP-101: case-insensitive `.i2p`/`.i2p.alt` classification and blocking of loopback/private clearnet outproxy targets. SOCKS-101: case-insensitive/underflow-safe `.i2p` classification, IP-literal conversion and port-0/private target rejection. RS-102..RS-106: TLS chain/hostname verification, bounded SU3/ZIP/HTTP sizes and entry counts, and network-bundle freshness. AB-101..AB-105: `.i2p.alt` lookup alias, `www.` fallback, 5 MiB subscription/entry caps, and tombstone enforcement on lookup/jump inserts. TUI/Android per-tunnel inventory/replace action remains open.
-  - Files: `libi2pd_client/HTTPProxy.*`, `SOCKS.cpp`, `AddressBook.*`, `libi2pd/Reseed.*`, `Config.cpp`, `docs/FEATURE-PARITY.md`, docs.
+  - Files: `libi2pd_client/HTTPProxy.*`, `SOCKS.cpp`, `AddressBook.*`, `libi2pd/Reseed.*`, `Config.cpp`, `.agents/audits/feature-parity/FEATURE-PARITY.md`, docs.
   - Validation: prepared classifier, subscription bound, reseed cap/freshness and b32/b33 regressions; no compiler, CTest, sanitizer, fuzzer, Java peer, live proxy/reseed or device run. No commit/push.
 
 - [ ] **[NET-167]** Apply the 2026-10-21 SAM/I2CP/Streaming/Datagram audit.
@@ -1122,7 +1280,7 @@ they do not establish 2.14.0 compatibility. See NET-026.
 ## G. Documentation
 
 - [x] **[DOC-001]** Import i2pd_docs_en Markdown, MkDocs config and local images.
-  - Status Implemented / static; current upstream commit `30ddc4c7c74e055fc858ecff3ae6f69d1a73ab5e`, 46 files. The official tree contains no HTML pages, so the HTML-to-Markdown conversion is a verified no-op for this snapshot.
+  - Status Implemented / static; historical imported snapshot `30ddc4c7c74e055fc858ecff3ae6f69d1a73ab5e`, 46 files. The current comparison pin is `3b734b1cc364ff6972fa37fa28c109ce773e81dd` (verified 2026-12-30); the official tree contains no HTML pages, so the HTML-to-Markdown conversion was a no-op for the imported snapshot.
 - [x] **[DOC-002]** Adapt configuration/build docs for C++23, CMake/POSIX Make, TUI and no web console.
   - Status Implemented / static; C++23/CMake, TUI, BitTorrent, Android, Perl and OpenBSD guides reviewed. The torrent tunnel settings were restored with the removed web option and optional loopback RPC documented.
 - [x] **[DOC-003]** Add per-tool documentation and tool index.
@@ -1131,10 +1289,10 @@ they do not establish 2.14.0 compatibility. See NET-026.
   - Status Implemented.
 - [x] **[DOC-005]** Validate all internal Markdown links and MkDocs navigation.
   - Priority P2; Status Implemented / static; `tools/scripts/check-doc-links.pl docs` passes on 100 Markdown files and validates local heading/anchor fragments. MkDocs publication was not executed.
-- [ ] **[DOC-006]** Complete `docs/INTEROPERABILITY.md` with Java class/function references.
+- [ ] **[DOC-006]** Complete `.agents/audits/interoperability/INTEROPERABILITY.md` with Java class/function references.
   - Priority P0; Status Implemented / static; Java 2.13.0 matrix, I2P evidence table and NET-116..NET-133, LS-104..LS-108, DB-101..DB-103, TU-101, SAM-105..SAM-109, DG-104, STR-101..STR-103, I2CP-103/I2CP-104 and crypto rows updated; dynamic evidence pending.
 - [x] **[DOC-007]** Record upstream docs/tools commits and manual sync procedure.
-  - Status Implemented / static; `docs/upstream-sync.md`, `contrib/upstream/`, pinned docs commit `30ddc4c7c74e055fc858ecff3ae6f69d1a73ab5e`; manual comparison only, no automatic overwrite. `docs-path-map.txt` records the two renamed BitTorrent pages, and `sync.sh --docs` verifies upstream coverage, missing local targets and HTML sources before printing diffs.
+  - Status Implemented / static; `docs/upstream-sync.md`, `contrib/upstream/`, current comparison pin `3b734b1cc364ff6972fa37fa28c109ce773e81dd` and historical imported snapshot `30ddc4c7c74e055fc858ecff3ae6f69d1a73ab5e`; manual comparison only, no automatic overwrite. `docs-path-map.txt` records the two renamed BitTorrent pages, and `sync.sh --docs` verifies upstream coverage, missing local targets and HTML sources before printing diffs.
 - [x] **[DOC-008]** Update Android architecture/JDK 25 documentation and validation status.
   - Priority P1; Status Implemented / static; `docs/devs/building/android.md`, `docs/android-java25.md`, `docs/android-modernization.md` and `android/README.md` describe OpenJDK 25/toolchain pins, D8/R8/ART limits, JNI changes and pending CI.
 - [x] **[DOC-009]** Integrate the current upstream nested torrent guide/RPC reference and remove the flat duplicate.
@@ -1753,7 +1911,7 @@ when there is no older ID.
   - Status Pending CI; historical compiles predate the latest JNI/lifecycle edits.
 - [ ] **[DEF-004]** `routerinfo` firewall backends not yet dynamically syntax-checked.
 - [ ] **[DEF-005]** Full Java I2P differential audit not yet performed.
-  - Status: historical 2.13.0 third static pass added NET-155..NET-161/LS-119..LS-121/DB-113..DB-114/RS-101/SAM-110/DG-105/STR-104/CRY-202..CRY-203. Current comparison target is 2.14.0; NET-026 tracks the new review. The 2026-10-20 parity continuation added `docs/FEATURE-PARITY.md` and PARITY-001..PARITY-008; no dynamic Java/C++ test or build executed.
+  - Status: historical 2.13.0 third static pass added NET-155..NET-161/LS-119..LS-121/DB-113..DB-114/RS-101/SAM-110/DG-105/STR-104/CRY-202..CRY-203. Current comparison target is 2.14.0; NET-026 tracks the new review. The 2026-10-20 parity continuation added `.agents/audits/feature-parity/FEATURE-PARITY.md` and PARITY-001..PARITY-008; no dynamic Java/C++ test or build executed.
 - [ ] **[DEF-006]** Android manifest still allows cleartext? Removed; verify merged manifest.
 - [ ] **[DEF-007]** `tools/vain` raw key-buffer arrays were replaced with zeroing RAII ownership, jthread joins and checked serialization/error paths.
   - Status Implemented / static only; ASan/TSan and one-character search pending.
@@ -2034,13 +2192,13 @@ omissions are in `docs/upstream-sync.md`.
 Status: recognition and scoped implementation are static only. That pass used
 `i2p-2.13.0` at `9134f808337b401e8e53c73734c81fab04280c9d`. The current
 target is 2.14.0; re-auditing these findings is pending under NET-026. Full inventory:
-`docs/FEATURE-PARITY.md`; wire findings: `docs/INTEROPERABILITY.md`.
+`.agents/audits/feature-parity/FEATURE-PARITY.md`; wire findings: `.agents/audits/interoperability/INTEROPERABILITY.md`.
 
 - [ ] **[PARITY-001]** Complete the functional inventory for router, crypto,
   services, I2PSnark, administration/TUI, Android and security.
   - Priority P0; Status implemented by static analysis; reference and status
     categories recorded. No Java source was vendored or executed.
-  - Files: `docs/FEATURE-PARITY.md`, `docs/INTEROPERABILITY.md`.
+  - Files: `.agents/audits/feature-parity/FEATURE-PARITY.md`, `.agents/audits/interoperability/INTEROPERABILITY.md`.
   - Validation: documentation/link and source inspection only.
 - [ ] **[PARITY-002]** Implement SSU2 migration, ML-KEM provider probing,
   RSA/SU3 verification and reseed default hardening.
@@ -2183,7 +2341,7 @@ target is 2.14.0; re-auditing these findings is pending under NET-026. Full inve
   - Residual: daemon bootstrap still waits synchronously for the first reseed; no `Date`-header clock recovery or non-SU3 directory fallback; no live reseed server run.
 - [ ] **[RS-108]** Decide safe manual reseed URL and bundle import parity.
   - Priority P2; Status Pending. Java 2.14 console accepts a user URL or uploaded ZIP/SU3 and has proxy/URL controls. Native admin intentionally offers only configured-source, single-flight reseed; arbitrary URL/path input is not allowed. Before adding SAF import, specify trust rules for unsigned ZIP RouterInfos, provider authority, bounds, authentication, cancellation and status; before URL support, specify I2P-only resolution and proxy credential handling.
-  - Reference: Java `ConfigReseedHandler.java` and `Reseeder.java`, SU3 spec; see `docs/FEATURE-PARITY.md` §18.
+  - Reference: Java `ConfigReseedHandler.java` and `Reseeder.java`, SU3 spec; see `.agents/audits/feature-parity/FEATURE-PARITY.md` §18.
   - Validation: trust-model and signed/unsigned bundle vectors required; no implementation or CI validation exists.
 - [ ] **[AB-106]** Address-book persistence, feed retraction and validation parity.
   - Priority P1; Status Implemented / static; Pending CI compilation; Pending CI tests. All address-book artifacts (index, hosts dump, identities, etags, deleted.txt, entry-source sidecar) use the atomic no-follow writer; `AddAddressChecked` distinguishes `Exists` from replace and `ADMIN ADDRESS-ADD` no longer re-points; `hosts.txt` `#!action=delete` retracts only names whose recorded origin matches the fetching subscription; destination length (516–616) and host-label rules match Java; HTTP 304 keeps the ETag and cadence; a bounded 32-entry/60 s negative cache avoids repeat lookups (b33 never cached).
@@ -2191,7 +2349,7 @@ target is 2.14.0; re-auditing these findings is pending under NET-026. Full inve
   - Residual: feed retraction relies on the `entry-sources.txt` sidecar (deleting it only disables retraction); signed entries verify canonical `sig`/`oldsig` and enter the explicit local review queue (`AB-107`); all artifacts are now mode 0600; signed-feed Java vectors and no live subscription/resolver run remain pending.
 - [ ] **[AB-107]** Implement I2P Proposal 112 signed address-book feed actions.
   - Priority P0; Status Implemented / static; Pending CI compilation; Pending CI tests. Java verifies canonical `sig` and, for destination-changing commands, `oldsig` before applying actions. Local parsing now verifies trimmed/lower-case `name=dest` canonical preimages with sorted properties and `sig`/`oldsig`, and stages signed actions in the explicit local review queue instead of applying them automatically; origin matching alone is not authenticity. Preserve source ownership, tombstones and explicit operator review.
-  - Files: `libi2pd_client/AddressBook.cpp`, address-book tests and `docs/INTEROPERABILITY.md`; coordinate `openi2pd-cryptography` and `openi2pd-i2p-interop` review.
+  - Files: `libi2pd_client/AddressBook.cpp`, address-book tests and `.agents/audits/interoperability/INTEROPERABILITY.md`; coordinate `openi2pd-cryptography` and `openi2pd-i2p-interop` review.
   - Validation: signed/invalid, old-destination authority, canonicalization, cross-feed origin and migration regressions are prepared in `test-addressbook-actions`/`test-addressbook-persistence`; signed Proposal 112/Java corpus and manual CI execution remain pending.
 - [ ] **[SEC-029]** Auxiliary service hardening (BOB, I2PControl, NTP, UPnP).
   - Priority P0/P1; Status Implemented / static; Pending CI compilation; Pending CI tests. BOB is loopback/same-UID only, caps sessions at 16, bounds command lines at 4 KiB, parses ports with `from_chars` and gates `getkeys` behind `bob.allowgetkeys`; its handlers log no operands. The I2PControl AF_UNIX path is validated by type/owner before replacement, restricted to 0600, removed only while it is still the socket this process created, and requires a same-UID peer where credentials exist; JSON ids/strings are escaped, `API` is validated and the Java error objects are emitted; bandwidth values are strictly parsed and independent. NTP replies are validated (source, mode, leap, stratum, root delay/dispersion, origin) and a large offset needs three agreeing servers. UPnP uses a 3-hour renewable lease, replaces superseded mappings and refuses a same-host IGD.
@@ -2240,7 +2398,7 @@ target is 2.14.0; re-auditing these findings is pending under NET-026. Full inve
     `LISTEN_PROTOCOL`/dispatch, OpenBSD `WANTLIB` and `i2pd_privsep`
     capability parity are corrected statically.
   - Ordered full-equivalence workstreams and acceptance criteria are in
-    `docs/FEATURE-PARITY.md` §12. Each one is completed as a whole; no
+    `.agents/audits/feature-parity/FEATURE-PARITY.md` §12. Each one is completed as a whole; no
     partial wire action is presented as equivalence.
   - Files: `libi2pd/Reseed.{h,cpp}`, `libi2pd/StreamingThrottle.h`,
     `libi2pd/Streaming.{h,cpp}`, `libi2pd/Destination.{h,cpp}`,
@@ -2249,7 +2407,7 @@ target is 2.14.0; re-auditing these findings is pending under NET-026. Full inve
     `tests/test-reseed-zip-bounds.cpp`, `tests/test-streaming-throttle.cpp`,
     `tests/test-sam-subsessions.cpp`, `tests/test-proxy-auth.cpp`,
     `contrib/openbsd/port/Makefile`, `tests/check-packaging.cmake`;
-    matrix `docs/FEATURE-PARITY.md` §10 and §12.
+    matrix `.agents/audits/feature-parity/FEATURE-PARITY.md` §10 and §12.
   - Validation: source inspection and `git diff --check` only; no candidate
     was compiled or executed.
 - [ ] **[PARITY-008]** Validate every changed path through manual CI and
@@ -2337,7 +2495,7 @@ target is 2.14.0; re-auditing these findings is pending under NET-026. Full inve
 
 - [ ] **[SEC-016]** Remove unsafe C string formatting/concatenation and resolve Boost.Asio scope-ID diagnostics.
   - Priority P1; Status implemented by static analysis; `AddressFormat.h` provides bounded IPv4/IPv6/endpoint formatting with scope IDs, `LogPrint` no longer instantiates Boost's `sprintf`/`strcat` path, `util.cpp` uses bounded `CopyString`, `I18N` uses a checked single-buffer formatter, SOCKS domain buffers reject zero-length/overflow, and `Family`/`Log`/torrent hex formatting handle truncation explicitly. `BOOST_ASIO_HAS_SNPRINTF=1` selects Asio's bounded `snprintf` fallback for scope IDs, while project formatting avoids its remaining `strcat` path; no `strlcpy`/`strlcat` fallback is used because the supported platforms guarantee the selected primitives.
-  - Files: `libi2pd/AddressFormat.h`, `libi2pd/Log.*`, `libi2pd/util.*`, `libi2pd/Family.cpp`, `libi2pd/Reseed.cpp`, `i18n/I18N.h`, `libi2pd_client/SOCKS.cpp`, `libi2pd_client/SOCKSAddress.h`, `libi2pd_client/Torrents.cpp`, `build/CMakeLists.txt`, `tests/test-address-format.cpp`, `tests/test-util-copy-string.cpp`, `tests/test-i18n-format.cpp`, `tests/test-socks-address.cpp`, `tests/check-build-system.cmake`, `docs/security-audit.md`, `docs/testing.md`, `docs/dependencies.md`, `docs/build-system.md`, `docs/files-changed.md`.
+  - Files: `libi2pd/AddressFormat.h`, `libi2pd/Log.*`, `libi2pd/util.*`, `libi2pd/Family.cpp`, `libi2pd/Reseed.cpp`, `i18n/I18N.h`, `libi2pd_client/SOCKS.cpp`, `libi2pd_client/SOCKSAddress.h`, `libi2pd_client/Torrents.cpp`, `build/CMakeLists.txt`, `tests/test-address-format.cpp`, `tests/test-util-copy-string.cpp`, `tests/test-i18n-format.cpp`, `tests/test-socks-address.cpp`, `tests/check-build-system.cmake`, `.agents/audits/security/security-audit.md`, `docs/testing.md`, `docs/dependencies.md`, `docs/build-system.md`, `docs/files-changed.md`.
   - Validation: source/interface inspection and `git diff --check` only; Linux/OpenBSD/Windows/Android compilation, CTest, ASan/UBSan/TSan, fuzzing and manual CI remain pending. No local build, test or validator was run.
 
 ## Static lifecycle and maintenance continuation (2026-10-22)
@@ -3433,7 +3591,7 @@ Implemented / static, Pending CI compilation and Pending CI tests.
 
 ## December 21 parity follow-up
 
-[Approved register](../audits/FEATURE-PARITY.md#december-21-follow-up-approval)
+[Approved register](../audits/feature-parity/FEATURE-PARITY.md#december-21-follow-up-approval)
 covers PROP-003, PROP-005, PROP-006, PROP-007, PROP-008, PROP-009, PROP-010, PROP-012, PROP-108, PROP-109, PROP-302, PROP-304, PROP-401, PROP-402, PROP-403, PROP-404, PROP-405, PROP-406, PROP-407, PROP-408, PROP-409, PROP-410, PROP-411, PROP-412, PROP-413, PROP-414, PROP-415, PROP-416, PROP-417, PROP-418, PROP-419, PROP-420, PROP-421, PROP-501, PROP-502, PROP-503, PROP-504, PROP-505, PROP-506, PROP-507, PROP-508, PROP-509, PROP-510, PROP-602, PROP-603, PROP-604, PROP-605, PROP-606, PROP-607, PROP-701,
 PROP-801..819, PROP-901..926, PROP-1001..1021 and PROP-1101..1104.
 Pending. Track each incremental requirement independently from previously delivered behavior.
@@ -3625,7 +3783,7 @@ history and previous regression/problem entries stay intact.
 | PARITY-DEC25-11 / PROP-2064 | Implemented / static; Pending CI compilation; Pending CI tests | IPC protocol 7 `RouterStorageReadRequest` 46/`Reply` 47 with fixed file ids 1..4, 32 KiB cap, generation echo, length-only query, Ok/Missing/Rejected, descriptor-free ceilings 9 and 14+32768; daemon reader install/require/revoke and Linux signer delegated-storage requirement; signer retirement bounded 500 ms stop, `Disown` fallback, signature cleanse; `WorkerPid` diagnostics. Tests prepared: extended `test-privsep-protocol`, `test-datastorage-*`, `test-router-storage`, `test-routercontext-update-race`. |
 | PARITY-DEC25-12 / PROP-2065 | Implemented / static; Pending CI compilation; Pending CI tests | `TorrentsTunnel::BuildTorrentInitPlan` disk observation without live mutation and `CommitTorrentInitPlan` service-thread generation/live-instance check, single capacity gate, resume/payload/scratch/path/part/document cleanup commit, test checkpoints. Tests prepared: extended `test-torrents-admission`. |
 | PARITY-DEC25-13 / PROP-2066, PROP-2067, PROP-2068 | Implemented / static; Pending CI compilation; Pending CI tests | Reviewed Java master reseed anchors (`operator_at_tidepeers.org.crt` serial `4C6BCE5AD82673D643B1BE271FC1BAD1`, renewed `creativecowpat_at_mail.i2p.crt` serial `2324573B7F2FDF93A6`), `https://reseed.tidepeers.org/` default URL and OpenBSD PLIST; upstream `openssl` `af5ec421..711b026c` review (`528eb669` already implemented, no import); tunnel quantity clamp 1..16/reconfigure rejection, NTCP2 Yggdrasil `0200::/7` `/128` admission and SSU2 non-creating profile snapshot. Tests prepared: extended `test-su3-bounds`, `test-tunnelpool-build-backoff`, `test-ntcp2-handshake-bounds`, `test-router-profile-race`. |
-| PARITY-DEC25-14 | Implemented / static; Pending CI tests | Synchronize tracking/parity registers and interoperability/feature documentation (`TODO.md`, `ROADMAP.md`, `PROGRESS.md`, `CHANGELOG.md`, `docs/FEATURE-PARITY.md`, `docs/INTEROPERABILITY.md`, `docs/parity/**`): append-only proposal rows `static-2026-12-25` (`PROP-2018`, `2025`, `2034`, `2040`, `2049`, `2050`, `2051`, `2056`, `2057` transitions; new `PROP-2058`..`PROP-2068`), test rows `TEST-2030`..`TEST-2043`, feature status/notes, honest static counters, stale residual removal and new static contracts. Documentation synchronization is not dynamic validation. |
+| PARITY-DEC25-14 | Implemented / static; Pending CI tests | Synchronize tracking/parity registers and interoperability/feature documentation (`TODO.md`, `ROADMAP.md`, `PROGRESS.md`, `CHANGELOG.md`, `.agents/audits/feature-parity/FEATURE-PARITY.md`, `.agents/audits/interoperability/INTEROPERABILITY.md`, `.agents/audits/feature-parity/**`): append-only proposal rows `static-2026-12-25` (`PROP-2018`, `2025`, `2034`, `2040`, `2049`, `2050`, `2051`, `2056`, `2057` transitions; new `PROP-2058`..`PROP-2068`), test rows `TEST-2030`..`TEST-2043`, feature status/notes, honest static counters, stale residual removal and new static contracts. Documentation synchronization is not dynamic validation. |
 | PARITY-DEC25-15 | Pending | Remaining implementation/policy/evidence: `PROP-2002` Sybil; `PROP-2005` reverse blind-data cache, `PROP-2006` LeaseSet receipt/client sub-DB separation, `PROP-2007` client destination negative cache; `PROP-2010`/`PROP-2023` SusiMail; `PROP-2015` creation metadata; `PROP-2016` deferred rekey; `PROP-2019` service lifecycle; `PROP-2024` conflict view; `PROP-2026` Identicon/RandomArt; non-goal/policy decisions `PROP-2011`/`PROP-2012`/`PROP-2028`; I2PSnark durable magnets/BEP 12/endgame/layered bandwidth/live peers; `NET-172`/`SEC-025` transport residuals; global network/router/verifier privilege separation and core write-denying policy; Android device/UI/SAF, SELinux/AppArmor enforcing, service/package runtime; full manual CI matrix and Java differential libraries/tests on the next published commit. |
 
 ## December 25b static continuation status
@@ -3718,7 +3876,7 @@ for this continuation; historical 4.1.0/earlier runs remain historical only.
 
 | ID | State | Scope and acceptance |
 |---|---|---|
-| GOV-012 | Implemented / static; Pending CI tests | Made the permanent autonomous-development policy explicit in `AGENTS.md` (several read-only reconnaissance subagents for every implementation change including small edits, mandatory TODO/ROADMAP/PROGRESS/AGENTS/skills/compatibility-matrix/Git/historical-`gh` preflight, direct justified implementation and deep refactors, static-only local execution including no project scripts/validators/generators/`-fsyntax-only`, active-prompt-scoped Git/workflow/publication authorization without carryover, latest-stable Java equivalence and bidirectional-evidence boundaries, security non-weakening, US English repository artifacts and Spanish final report, tracking/skill updates, and synchronization barrier). Updated the coordination skill/reference, discovery README, all 18 subsystem skills and affected checklists; extended `tests/check-agent-skills.cmake` and `.agent-knowledge-validator.toml` pins; synchronized `docs/testing.md`, `docs/source-documentation.md`, `docs/ci/SUPERVISOR-APPROVAL.md` and read-only CodeQL observation in `docs/security/github-security.md`. No compiler, configure, CTest, Gradle, sanitizer, fuzzer, project script, validator, workflow dispatch, commit or push ran for this policy increment. |
+| GOV-012 | Implemented / static; Pending CI tests | Made the permanent autonomous-development policy explicit in `AGENTS.md` (several read-only reconnaissance subagents for every implementation change including small edits, mandatory TODO/ROADMAP/PROGRESS/AGENTS/skills/compatibility-matrix/Git/historical-`gh` preflight, direct justified implementation and deep refactors, static-only local execution including no project scripts/validators/generators/`-fsyntax-only`, active-prompt-scoped Git/workflow/publication authorization without carryover, latest-stable Java equivalence and bidirectional-evidence boundaries, security non-weakening, US English repository artifacts and Spanish final report, tracking/skill updates, and synchronization barrier). Updated the coordination skill/reference, discovery README, all 18 subsystem skills and affected checklists; extended `tests/check-agent-skills.cmake` and `.agent-knowledge-validator.toml` pins; synchronized `docs/testing.md`, `docs/source-documentation.md`, `.agents/audits/ci/SUPERVISOR-APPROVAL.md` and read-only CodeQL observation in `docs/security/github-security.md`. No compiler, configure, CTest, Gradle, sanitizer, fuzzer, project script, validator, workflow dispatch, commit or push ran for this policy increment. |
 | CI-DEC26-PREFLIGHT | Pending | Read-only `gh` preflight on 2026-12-26 confirmed remote CodeQL default setup remains `state=configured` (`actions`, `c-cpp`, `go`, `java-kotlin`, `ruby`, weekly) with successful push run `51827554483` on `3f38dff16`; the `6e9a06989` manual batch showed five successes, failed Android run `51821696306` (`Android JVM unit tests`) and Homebrew run `51821724284` (arm64 metadata verification), and twelve cancellations. Those failures are historical and untriaged by this policy-only prompt; fresh manual CI on a published revision remains required and no workflow was dispatched. |
 
 ## I2PTunnel and proxy parity continuation (2026-12-26, static)

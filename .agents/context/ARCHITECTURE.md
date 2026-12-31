@@ -17,6 +17,7 @@ data owner, executor, cancellation authority and durable state together.
 | Admin | daemon/TuiServerCommon.cpp, TuiProtocol.h, platform front ends, catalogs and redaction |
 | Build | build/CMakeLists.txt, test registration, installed exports and packaging consumers |
 | Optional applications and portability | `applications/PlatformCapabilities.*`, `PrivateStorage.*`, `LocalSocket.*`, `RouteGuard.*`, `mail/`, `irc/`, `docs/platforms/compatibility.md`; shared adapters, private ACL/path rules, capability statuses, ReactOS/FreeDOS fail-closed boundaries |
+| Security control or sandbox | [security register](../security/README.md), trust/process matrices, IPC/descriptor policy, platform policy, human security guides, pending validation and prepared negative tests |
 
 A process diagram describes authority only where the OS policy and
 resource handoff enforce it. The core retains network and write access.

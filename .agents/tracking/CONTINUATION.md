@@ -5,6 +5,102 @@ and license details.
 
 # Resume work
 
+## Compaction handoff — December 30 cumulative continuity recovery
+
+- General objective: continue integral openi2pd development in parallel across
+  C++23/memory/concurrency/IPC/privsep/security/privacy/portability/OpenBSD/
+  crypto, Java parity/interoperability/transports/netDb/routing/client
+  protocols, I2PSnark/mail/IRC/OTR/OpenPGP/TUI/keymaps/Android/CLI/i18n/
+  branding/upstream/build/tools/packaging/services/tests/CI/docs/skills.
+- Reference repository state: local HEAD `9eea32d8d6688f92bfad91c956e33fa2f7d2e986`;
+  301+ modified/untracked paths from prior uncommitted work; no commit, push,
+  tag, release or workflow dispatch authorized or performed. Pinned I2P Java
+  `i2p-2.14.1` at `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`; upstream
+  `i2pd:openssl` reviewed through `2b9d7aec32d0` (and `27b219d8572f...`
+  recorded in prior ledgers), tools/doc provenance noted in PROGRESS/TODO.
+- Central inventory: [MASTER-TODO](MASTER-TODO.md) embeds all TASKS rows and
+  the real WORKSTREAMS matrix; [DEPENDENCIES](DEPENDENCIES.md) records chains
+  and external blockers; decisions are in `.agents/context/DECISIONS.md`.
+- Completed in the current recovery: continuity policy in `AGENTS.md`,
+  coordination skill and static checker pins; master/dependency registers;
+  explicit recovery of all existing workstreams without deleting partial work.
+- Completed and integrated static fronts: opt-in OpenPGP packaging
+  (Fedora/Nix/Guix), bounded read-only selectable IMAP folder
+  (`--imap-folder`), netDb/LeaseSet/I2CP parity fixes (REG-0485),
+  read-only inverse audit, documentation separation/navigation/comments,
+  and MIME/Android plus mail/IRC/OTR reviewers. All 13 subagents returned;
+  no active subagents remain.
+- Integrated prior mail/IRC pass: REG-0481–REG-0484 / VALIDATION-4509;
+  final integration adds REG-0485 and VALIDATION-4510 through
+  VALIDATION-4512; all dynamic validation remains pending supervisor
+  approval.
+- Documentation/records: public guides under `docs/`; internal audit
+  registers consolidated under `.agents/audits/{feature-parity,
+  interoperability,build-regressions,security,ci}` with duplicate moved
+  summaries removed and links/checkers repaired. `.agents/security/` and
+  all affected skills/AGENTS instructions are synchronized.
+- Prepared tests/validation: `test-mail*`, `test-irc-*`,
+  `test-i2ptunnel-stop`, `test-application-platform`,
+  `test-netdb-store-lookup-hardening`, `test-i2cp-session-lifecycle`,
+  `test-leaseset2-java213-regression`, `test-leaseset*`, Android JVM/device
+  suites, packaging/workflow/i18n/skill/documentation checkers; all rows
+  remain `AWAITING_SUPERVISOR_APPROVAL`.
+- Blockers: managed CodeQL default setup prevents push; `validation-supervisor`
+  lacks protection rules and exact candidate variables; no fresh manual CI,
+  Windows/OpenBSD/FreeBSD/macOS/Android device hosts, provider toolchains,
+  real mixed Java/SusiMail/IRC/OTR peers or Daybreak Blue reports locally.
+- Next actions: preserve the synchronized working tree; run only manual
+  static diff inspection/`git diff --check`; await supervisor authorization
+  for any build/validation or Git write; publication/tag/release remains
+  blocked until the external conflicts are resolved.
+
+## December 30 final integration state (static)
+
+All accumulated static fronts and subagent reports are integrated on the
+uncommitted worktree over local HEAD `9eea32d8d`; no active subagents remain
+and no commit, push, tag, release or workflow dispatch was performed.
+Documentation is separated into public `docs/` guides and internal
+`.agents/audits/` registers, with new compatibility/maintainer/security/user
+pages, updated MkDocs navigation, consolidated full registers and repaired
+links/checkers. Integrated subagent work includes opt-in OpenPGP packaging
+(Fedora RPM/Nix/Guix), read-only selectable IMAP mailbox (`--imap-folder`),
+netDb/LeaseSet/I2CP parity corrections (REG-0485), the inverse audit,
+comment-only source review, and synchronized `.agents/security/`, skills and
+AGENTS instructions. Prepared cases VALIDATION-4510 (netDb/LeaseSet/I2CP),
+VALIDATION-4511 (IMAP folder/OpenPGP packaging) and VALIDATION-4512
+(documentation/navigation/skills/comment review) join the pending register;
+all validation remains `AWAITING_SUPERVISOR_APPROVAL`. No local build,
+configure, test, validator, script, generator, emulator or workflow ran.
+Push/publication stays blocked by configured managed CodeQL default setup
+and the unprotected/incompletely configured `validation-supervisor`
+environment; no exact published candidate or fresh CI evidence exists.
+
+## Latest state (December 30 cumulative continuity recovery and parallel fronts)
+
+The current worktree adds SEC-4507 corrections (REG-0465–REG-0480,
+VALIDATION-4508) and the optional mail/IRC modernization pass
+(REG-0481–REG-0484, VALIDATION-4509) on top of the local `9eea32d8d`
+baseline and prior uncommitted work. The centralized inventory is
+[MASTER-TODO](MASTER-TODO.md) with [DEPENDENCIES](DEPENDENCIES.md); permanent
+continuity rules are in `AGENTS.md` and the coordination skill. Recovery of
+forgotten tasks, packaging OpenPGP, read-only IMAP folder selection and
+netDb/LeaseSet parity are active static fronts; wait for every subagent and
+integrate before finalizing. See [PROGRESS](PROGRESS.md),
+[TASKS](TASKS.md), [BUILD-REGRESSIONS](../../.agents/audits/build-regressions/BUILD-REGRESSIONS.md) and
+[PENDING-VALIDATIONS](PENDING-VALIDATIONS.md). Six parallel static audits plus
+independent reviews covered router/client/torrent/Android/TUI/harness/
+platform/workflow/upstream gaps; demonstrated defects were fixed and the
+unsupported OpenBSD `unix` broadening was rejected in favor of minimal
+`stdio` (only Network retains `unix`). The mail/IRC pass adds SMTP AUTH
+PLAIN/251/252, safe HTML links, RFC 2231 continuations, non-exportable
+PGP/MIME leaves, move-only cleansing, IRC alt-nick/IRCv3/queued transitions,
+libotr poll frame drain and Android HTML/Reply All/Invite handling. All
+validation remains pending the supervisor on an exact published descendant;
+no build, test, validator, script, workflow, device, emulator or Git write
+ran locally. Do not treat static source review or historical CI as current
+validation. Push remains blocked by managed CodeQL default setup and
+unprotected `validation-supervisor`; no release/tag exists.
+
 The December 30 Windows optional-application/portability pass,
 release-preparation documentation pass and compile/warning follow-up are
 committed locally on top of `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48`
@@ -37,9 +133,9 @@ validation barrier.
 
 Start at [AGENTS.md](../../AGENTS.md). The December 30 static review
 passes add corrections REG-0439 through REG-0452 in
-[BUILD-REGRESSIONS](../../docs/BUILD-REGRESSIONS.md) and pending cases
+[BUILD-REGRESSIONS](../../.agents/audits/build-regressions/BUILD-REGRESSIONS.md) and pending cases
 VALIDATION-0439 through VALIDATION-0452 in
-[PENDING-VALIDATIONS](../../docs/ci/PENDING-VALIDATIONS.md). The committed
+[PENDING-VALIDATIONS](../../.agents/audits/ci/PENDING-VALIDATIONS.md). The committed
 local baseline is `13b3a4b64fe5c8fd0371e110176ba6a8a97d4604`; later
 static work (REG-0449 through REG-0452) is uncommitted on top of it. No
 `v4.3.0` tag or release exists; the signed release tag `v4.2.0` fixes the
@@ -173,12 +269,12 @@ the native disk job. The daemon checks direct log admission before
 loading an identity. Inspect the new alias refusal in
 `tests/daemon-recovery.pl` and the redaction boundary on both worker
 platforms. The Windows workflow accepts a source SHA, not a tag name.
-See the [approval contract](../../docs/ci/SUPERVISOR-APPROVAL.md) before
+See the [approval contract](../../.agents/audits/ci/SUPERVISOR-APPROVAL.md) before
 assessing manual evidence.
 
 Keep this series local while CodeQL default setup is configured. Resume
-from the [parity handoff](../../docs/parity/CONTINUATION.md) and review
-[pending cases](../../docs/ci/PENDING-VALIDATIONS.md) on the selected SHA.
+from the [parity handoff](../../.agents/audits/feature-parity/CONTINUATION.md) and review
+[pending cases](../../.agents/audits/ci/PENDING-VALIDATIONS.md) on the selected SHA.
 
 - **FMT-01 and REG-421**. Review the [validation register](PENDING-VALIDATIONS.md)
   before claiming coverage of the reformatted sources. Trace CFG-TRUST
@@ -200,6 +296,33 @@ from the [parity handoff](../../docs/parity/CONTINUATION.md) and review
   The router openssl review reaches `27b219d8572f67720a93ba56717786ff85773ae9`.
   [Reference sources](../context/REFERENCES.md) distinguish imports,
   experimental Java work and fixture versions.
+
+The newest uncommitted security pass on top of `9eea32d8d` covers
+SEC-4504/AND-4504 status and Android manifest/XML/export hardening,
+HARDEN-4502/PORT-4505 platform worker isolation and portability, SEC-4505
+core audit fixes (SAM read guard, BOB reply queue, canonical numeric proxy
+targets, Sybil/mail private storage, `LogPathLabel`, TUI verifier) and
+SEC-4506 packaging/example/service hardening. Independent reviews found and
+integration fixed REG-0462–REG-0464; prepared manual case VALIDATION-4507
+lists all platform/ASan/TSan/packaging checks. Preserve OpenBSD production
+`SOCK_SEQPACKET`, Linux cgroup non-rollback documentation, Windows explicit
+`AcceptBoundTestPeer` test seam/protected directory DACL and macOS
+`BLOCKED_BY_PLATFORM` credential status. No build, test, validator,
+workflow or Git write was performed; all remain static pending an exact
+published descendant.
+
+An earlier uncommitted pass on local HEAD `9eea32d8d` adds OTRv3 SMP and IRCv3
+tags, mail contacts/search/staging recovery, real-state RPC fields with
+strict `torrent-set` rejection and a registered `test-torrents-rpc`, bounded
+asynchronous SAM/BOB hostname resolution, Android Settings autostart
+recovery and localized Fastlane metadata, NixOS exit-75 restart/hardening,
+verified upstream/documentation pins and a fresh Java-receiver Snark repair
+harness. Its prepared case is VALIDATION-4506; all behavior remains static
+pending manual CI on a published descendant. Review the new RPC test
+registration, i18n key parity, Android locale fixture inventory and Java
+harness API assumptions first. NickServ/ChanServ credential commands,
+broader RPC writes, persistent mail contacts, Windows staging leaf deletion
+and manual host/device/mixed-client evidence remain open.
 
 Check [TODO](TODO.md) and [priority](PRIORITIES.md) for individual IDs.
 Keep this handoff short. Move completed history to the progress log.

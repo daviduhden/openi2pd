@@ -5,7 +5,7 @@ and license details.
 
 # Reference sources
 
-- [Java comparison](../../docs/parity/reference.md). Inspect both
+- [Java comparison](../../.agents/audits/feature-parity/reference.md). Inspect both
   upstream tag refs before changing the target. Preserve tag object,
   peeled commit, release date and older fixture provenance separately.
 - [Upstream imports](../../docs/upstream-sync.md) and
