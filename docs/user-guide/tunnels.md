@@ -18,6 +18,24 @@ Use one uniquely named INI section per tunnel. By default the router
 reads `tunnels.conf` from its data directory. A packaged service may
 select a different file and an additional configuration directory.
 Check [`tunconf` and `tunnelsdir`](configuration.md) before editing.
+Place comments on their own line; anything after `=` is read as part of the
+value, including a trailing `# comment`.
+
+For a first tunnel, choose the matching task below:
+
+| Goal | Section |
+|---|---|
+| Forward a local application to an I2P destination | [Client tunnels](#client-tunnels) |
+| Publish a local HTTP or TCP service | [Server/http tunnels](#serverhttp-tunnels) / [Server/generic tunnels](#servergeneric-tunnels) |
+| Run an I2P-only BitTorrent session | [Torrents tunnels](#torrents-tunnels) |
+| Forward UDP or distribute a UDP stream | [UDP Tunnels](#udp-tunnels) |
+| Add an extra HTTP or SOCKS proxy | [HTTP proxy](#http-proxy) / [Socks proxy](#socks-proxy) |
+| Change tunnel key or LeaseSet behaviour | [Signature types](#signature-types) / [LeaseSet](#leaseset) |
+
+Keep a backup of the tunnel files and keys before editing. Save changes,
+preview or reload the configuration from the panel or service manager, and
+check that the intended service is running. A reload replaces changed
+listeners and closes their live connections.
 
 Managed services
 ----------------
@@ -192,8 +210,8 @@ I2P identity. The browser socket carries at most eight requests and an
 8 MiB combined request-header and response budget. Header waits are
 limited to 30 seconds and the full response to 60 seconds. There is no
 pipelining. New connections retain the regular Upgrade and CONNECT paths.
-Browser reuse can correlate visits. Performance against representative
-sites still needs measurement.
+Browser reuse can correlate visits. Keep it disabled unless you need it
+for a trusted site and understand that correlation.
 
 For a custom `httpproxy`, `http` or `httpbidirserver` section, set
 `httpgzip = true` to opt into I2P HTTP content coding. The built-in
@@ -201,7 +219,7 @@ proxy uses `httpproxy.httpgzip`. Both default to false. This is separate
 from Streaming compression. On a paired server the setting covers the
 server response path, not the paired browser proxy.
 
-Use this only for public resources. Compression can expose size changes
+Use `httpgzip` only for public resources. Compression can expose size changes
 and the offer identifies a client capability. The proxy advertises
 `x-i2p-gzip` only for direct, single-use I2P GETs without query strings,
 authentication, cookies, ranges or upgrades. CONNECT, outproxies and
@@ -284,7 +302,7 @@ GOSTR3410-TC26-A-GOSTR3411-512       | 10   | Not compatible with Java router
 RED25519-SHA512                      | 11   | For keys blinding (encrypted LeaseSet)
 
 For a `server`, `http` or `irc` tunnel that publishes an encrypted
-LeaseSet2, use `signatureType=11` (RedDSA) and `i2cp.leaseSetType=5`.
+LeaseSet2, use `signaturetype=11` (RedDSA) and `i2cp.leaseSetType=5`.
 Publication and connecting to a blinded address are separate operations.
 
 Setting `i2cp.leaseSetSecret` publishes a secret-blinded b33 address
@@ -407,7 +425,8 @@ eligibility; gzip responses close instead of reusing the connection. A
 connection is capped at 100 requests with 15 s first-header, 130 s keepalive
 header, 60 s response-header and 300 s I/O-idle deadlines, plus bounded
 backend/client queues. Upgrades forward raw bytes only after a validated 101
-response. The old first-request-only policy gap is closed statically.
+response. The same filtering and quota checks apply to later keep-alive
+requests on the connection.
 
 For the Java interval subset, prefix the definition with `java-v1:`.
 For example, `filterDefinition=java-v1:15/5 default` denies the 15th
@@ -545,7 +564,7 @@ Here's an example of an http tunnel:
 ```ini
 [http-in]
 type = http
-host = 127.0.0.1  
+host = 127.0.0.1
 port = 80
 keys = our-website.dat
 ```
@@ -829,12 +848,16 @@ The HTTP proxy interface can be defined in ``tunnels.conf``.
 Here's an example of a HTTP proxy:
 
 ```ini
-[alt-socks]
+[http-proxy]
 type = httpproxy
 address = 127.0.0.1
-port = 14447
-keys = socks-keys.dat 
+port = 4444
+keys = http-proxy-keys.dat
 ```
+
+If the built-in `[httpproxy]` listener is enabled (default port `4444`), choose a
+different port for the tunnel proxy or disable the built-in listener to avoid a
+bind conflict.
 
 Parameter           | Description
 --------------------|--------------------
@@ -909,6 +932,7 @@ dhtfile             | DHT routing-table file. If empty and the keys are transien
 downloadkib         | Session/tunnel download admission budget in KiB/s; `0` unlimited; runtime-editable through the session command. (default: 0)
 uploadkib           | Session/tunnel upload admission budget in KiB/s; `0` unlimited; runtime-editable through the session command. (default: 0)
 uploadslots         | Maximum interested uploaders across the tunnel, 1..200. (default: 20)
+maxfilespertorrent  | Maximum files admitted per torrent, 1..10000. (default: 2000, matching Java I2PSnark)
 torrentdownloadkib  | Config-only per-torrent download layer beneath the session budget in KiB/s; `0` unlimited. (default: 0)
 torrentuploadkib    | Config-only per-torrent upload layer beneath the session budget in KiB/s; `0` unlimited. (default: 0)
 peerdownloadkib     | Config-only per-peer download layer beneath the torrent budget in KiB/s; `0` unlimited; web seeds skip this layer. (default: 0)
@@ -931,12 +955,11 @@ the key file stays in place. Correct the directory or storage settings
 and retry with that file to keep the same identity. A failed transfer
 engine does not promote an existing private destination to public use.
 
-Validation of a successful public HTTP/UDP tracker response can admit at most
-36 deterministic tracker-discovered 32-byte I2P peer hashes into the local
-I2P DHT record on the torrent service thread (never network-thread mutation);
-self, connected/candidate duplicates, private, stopped and removed swarms are
-filtered, existing DHT TTL/purge behavior and the 128-peer DHT cap remain
-unchanged and no public DHT or DNS fallback is introduced.
+After a successful public HTTP/UDP tracker response, the router may add at
+most 36 new I2P peer hashes from that response to its local I2P DHT record.
+It filters itself, duplicates, private torrents and stopped or removed
+swarms, keeps the existing 128-peer DHT cap and TTL/purge behavior, and never
+falls back to public DHT or DNS discovery.
 
 The former `web` tunnel option and `contrib/torrents/web` assets are not read
 or shipped. The RPC is not a browser console: only POST + `application/json`
@@ -987,7 +1010,7 @@ i2cp.accessList               | Bounded comma/semicolon/whitespace-separated pee
 i2cp.messageReliability       | `none` suppresses all outbound I2CP MessageStatus frames while payload delivery continues.
 i2cp.leaseSetType             | Type of LeaseSet to be sent. 1, 3 or 5. (default: 3)
 i2cp.leaseSetOption.0         | Optional published service record as key=value. Number consecutively from .0 through .9, at most 255 bytes per pair and 2048 encoded bytes total. Only standard or encrypted LS2 destinations may carry these records. Never include secrets. Services sharing a destination must agree.
-i2cp.leaseSetEncType          | Comma separated encryption types to be used in LeaseSet type 3 or 5. (default: 0,4)
+i2cp.leaseSetEncType          | Comma separated encryption types to be used in LeaseSet type 3 or 5. Default is `6,4` when post-quantum support is compiled in and the provider supports it; otherwise `4` for server destinations or `4,0` for clients. Leave defaults unless a peer requires a specific type.
 i2cp.leaseSetPrivKey          | Decryption key for encrypted LeaseSet in base64. PSK or private DH
 i2cp.leaseSetSecret           | Optional encrypted LeaseSet blinding secret as base64 of 1..255 printable UTF-8 bytes (no C0/DEL/C1 controls). Produces a secret-blinded b33 address (FLAG_SECRET); clients must supply the same secret via I2CP BlindingInfo. Never logged; no automatic rotation; changing it requires restarting/republishing the destination. Prefer the tunnel configuration file or a private secret file.
 i2cp.leaseSetAuthType         | Authentication type for encrypted LeaseSet. 0 - no authentication(default), 1 - DH, 2 - PSK
@@ -995,7 +1018,7 @@ i2cp.leaseSetClient.dh.nnn    | Client name:client's public DH in base64, for au
 i2cp.leaseSetClient.psk.nnn   | Client name:client's PSK in base64, for authentication type 2, nnn is integer
 latency.min                   | Minimum tunnel latency in milliseconds (0 = no minimum) (default:0)
 latency.max                   | Maximum tunnel latency in milliseconds (0 = no maximum) (default:0)
-i2cp.dontPublishLeaseSet      | Don't publish LeaseSet if set to true. (default: true)
+i2cp.dontPublishLeaseSet      | Don't publish the LeaseSet when true. Defaults to false for server tunnels that publish a destination and true for destinations that stay local.
 i2cp.closeIdleTime            | Idle timeout in milliseconds after which the client tunnel session stops building tunnels (default: 0 = disabled)
 i2cp.newDestOnResume          | Generate a new destination (keys) when resuming from idle (default: false). This option is ignored unless closeIdleTime > 0.
 
@@ -1011,8 +1034,8 @@ Other examples
 # optional parameters (may be omitted)
 # * keys -- our identity, if unset, will be generated on every startup,
 #     if set and file missing, keys will be generated and placed to this file
-# * address -- local interface to bind
-# * signaturetype -- signature type for new destination. 0 (DSA/SHA1), 1 (EcDSA/SHA256) or 7 (EdDSA/SHA512)
+# * address -- local interface to bind (default: 127.0.0.1)
+# * signaturetype -- signature type for new destination; 7 (EdDSA/SHA512) is the default
 [IRC]
 type = client
 address = 127.0.0.1
