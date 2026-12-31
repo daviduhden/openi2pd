@@ -972,7 +972,8 @@ sub check_svg_security_all {
         [ qr/<!ENTITY/ix,                  'ENTITY' ],
         [ qr/javascript:/ix,               'javascript:' ],
     );
-    for my $rel ( sort collect_branding_svgs() ) {
+    my @svgs = collect_branding_svgs();
+    for my $rel ( sort @svgs ) {
         my $path = File::Spec->catfile( $root, split m{ / }x, $rel );
         next unless -f $path;
         open my $fh, '<', $path
