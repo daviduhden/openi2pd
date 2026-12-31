@@ -51,9 +51,17 @@ For a development checkout, pass `withMail = true;` or
 [Unix client](README.md#optional-unix-clients) in the output.
 `withOtr = true;` requires `withIrc = true;` and adds `pkg-config`
 to the native inputs and `libotr` and `libgcrypt` to the target
-inputs. The three switches default to false. Check each resulting
-output for its selected commands and section 1 manuals. A client
-selection does not enable any service.
+inputs. `withOpenpgp = true;` requires `withMail = true;` and adds
+`pkg-config` to the native inputs plus `gpgme` and `gnupg` to the
+target inputs; the nixpkgs attributes supplying the provider and
+engine must satisfy GPGME 2.3.1+ (< 3) and GnuPG 2.4.6+ (< 3).
+The template does not pass `I2PD_GPGME_BACKPORT=ON`, so a selected
+older 1.x package is rejected by `I2PD_APPLICATIONS_REQUIRED=ON`.
+The four switches default to false. The OpenPGP build exports
+`compile_commands.json` and checks for `I2PD_HAVE_OPENPGP=1` and
+`I2PD_HAVE_GPGME_IMPORT=1`; the default router-only output adds no
+provider inputs. Check each resulting output for its selected commands
+and section 1 manuals. A client selection does not enable any service.
 
 Use a disposable Nix environment to evaluate the local expression.
 
@@ -94,25 +102,40 @@ to send `SIGHUP` to the main process. It reloads tunnel definitions.
 
 The unit contract matches the canonical packaged service for the
 relevant controls: `Type=exec`, `KillSignal=SIGINT`, `KillMode=mixed`,
-`TimeoutStopSec=660`, `Restart=on-failure`, `RestartSec=5`,
-`LimitNOFILE=8192`, `NoNewPrivileges`, `ProtectSystem=strict`,
-`ProtectHome`, `PrivateTmp`, and the frozen journal identifier
-`open-i2pd`. The module omits the canonical unit's
-`OPENI2PD_RESTART=systemd-v1` environment and exit-status-75 restart
-controls, so TUI-driven restart is not available on NixOS; restart through
-systemd instead. It has no readiness notification and does not claim that a
-successful start means the router joined the network. Configuration
-under `/etc/i2pd` is operator-managed and is not package-owned; state
-under `/var/lib/i2pd` persists outside the Nix store. Keep the
-configured directories private and back up keys, `i2pcontrol.passwd`
-and `sybil-analysis/` blocklist/reports when those opt-in features are
-used.
+`TimeoutStopSec=660`, `SendSIGKILL=yes`, `Restart=on-failure`,
+`RestartSec=5`, `StartLimitIntervalSec=300`, `StartLimitBurst=5`,
+`LimitNOFILE=8192`, `NoNewPrivileges`, and the frozen journal identifier
+`open-i2pd`. The module also sets the canonical TUI restart contract:
+`environment.OPENI2PD_RESTART = "systemd-v1"` together with
+`SuccessExitStatus=75` and `RestartForceExitStatus=75`. Keep these three
+settings together; exit status `75` follows a completed ordered shutdown
+and makes systemd start a fresh generation. The unit has no readiness
+notification and does not claim that a successful start means the router
+joined the network. Configuration under `/etc/i2pd` is operator-managed
+and is not package-owned; state under `/var/lib/i2pd` persists outside the
+Nix store. Keep the configured directories private and back up keys,
+`i2pcontrol.passwd` and `sybil-analysis/` blocklist/reports when those
+opt-in features are used.
+
+The unit enables the canonical hardening directives that are compatible
+with the module's paths: `RestrictAddressFamilies=AF_UNIX AF_INET
+AF_INET6 AF_NETLINK`, `ProtectKernelLogs`, `MemoryDenyWriteExecute`,
+`NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`, `PrivateTmp`,
+`ProtectControlGroups`, `ProtectKernelModules`, `ProtectKernelTunables`,
+`ProtectClock`, `ProtectHostname`, `RestrictNamespaces`,
+`RestrictRealtime`, `RestrictSUIDSGID`, `LockPersonality`,
+`SystemCallArchitectures=native` and an empty
+`CapabilityBoundingSet`. As in the canonical unit, `PrivateDevices` and
+`SystemCallFilter` are intentionally omitted; `log = syslog` needs
+`/dev/log` and no tested system-call allow-list exists for OpenSSL,
+networking and the workers.
 
 The template does not install an AppArmor or SELinux policy or a sysusers
 or tmpfiles snippet. The TUI component supplies desktop assets. On NixOS,
-the module itself creates the account and directories when enabled;
-service hardening beyond the listed systemd settings remains pending
-manual validation.
+the module itself creates the account and directories when enabled. The
+listed hardening and restart settings remain **Source review only**;
+build, service startup, TUI restart, diagnostics and hardening validation
+remain pending manual NixOS testing.
 
 ## Upstream `i2pd` conflicts
 

@@ -64,6 +64,14 @@ their section 1 manuals and strict CMake selection. The published
 required.
 
 - `--with mail` adds the `-mail` subpackage.
+- `--with mail --with openpgp` replaces `-mail` with `-mail-openpgp`
+  (`i2pd-mail-openpgp` or `i2pd-git-mail-openpgp`). It requires the
+  Fedora `pkgconfig(gpgme) >= 2.3.1` provider below 3 and the
+  `gnupg2 >= 2.4.6` engine (gpg, gpg-agent and gpgconf) below 3.
+  The spec rejects `--with openpgp` without Mail. The `i2pd-mail-openpgp`
+  protected package
+  conflicts with the plain `-mail` package and the opposite base's
+  mail variants because both own `/usr/bin/i2pd-mail` and its manual.
 - `--with irc` adds the `-irc` subpackage.
 - `--with irc --with otr` builds that IRC client with the system
   `pkgconfig(libotr)` and `pkgconfig(libgcrypt)` providers.
@@ -74,10 +82,21 @@ creation and any Mock rebuild. Each client package contains its binary,
 manual and license notices. The optional packages suggest a matching
 router. Installing them adds no service, socket access or SELinux
 domain. Check the generated library requirements and verify that
-the OTR dependency appears only in the selected IRC variant. Keep
-variants with different build options in separate repositories or
-assign distinct local releases. Build and installation checks for
-these variants are pending.
+the OTR dependency appears only in the selected IRC variant and that
+the GPGME/GnuPG dependencies appear only in the OpenPGP mail variant.
+The specs export `compile_commands.json` for IRC and OpenPGP builds and
+require the `I2PD_HAVE_OTR=1`, `I2PD_HAVE_OPENPGP=1` and
+`I2PD_HAVE_GPGME_IMPORT=1` definitions to match the selected providers.
+Keep variants with different build options in separate repositories or
+assign distinct local releases.
+
+Fedora 45 and Rawhide provide GPGME 2.3.1-1 and GnuPG 2.4.9, which
+satisfy the OpenPGP variant. Fedora 44 currently provides
+`gpgme-2.0.1-6.fc44` with the CVE-2026-129975 backport but remains below
+the CMake and RPM 2.3.1 floor, so the OpenPGP variant is blocked on
+Fedora 44 until an updated GPGME package is available; the default
+router-only and plain-mail builds are unaffected. Build and installation
+checks for these variants are pending.
 
 ### Preserved technical identifiers
 

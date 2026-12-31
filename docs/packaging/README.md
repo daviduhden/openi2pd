@@ -52,13 +52,13 @@ and [IRC](../user-guide/irc/README.md) independently. Each requires wide
 ncurses. Choose a source revision that includes the clients and their
 manuals. The 4.2.0 release packages do not establish availability.
 
-| Selection | Mail | IRC | Optional private messaging for IRC |
-|---|---|---|---|
-| CMake | `I2PD_BUILD_MAIL=ON`, component `Mail` | `I2PD_BUILD_IRC=ON`, component `Irc` | `I2PD_WITH_OTR=ON` |
-| [Debian, Devuan, Ubuntu](DEBIAN.md#optional-build-profiles) | `pkg.i2pd.mail` | `pkg.i2pd.irc` | Add `pkg.i2pd.otr` |
-| [RPM](FEDORA.md#optional-client-builds) | `--with mail` | `--with irc` | Add `--with otr` |
-| [Nix](NIX.md) | `withMail = true;` | `withIrc = true;` | Add `withOtr = true;` |
-| [Guix](GUIX.md) | `#:mail? #t` | `#:irc? #t` | Add `#:otr? #t` |
+| Selection | Mail | IRC | Optional private messaging for IRC | Optional OpenPGP mail |
+|---|---|---|---|---|
+| CMake | `I2PD_BUILD_MAIL=ON`, component `Mail` | `I2PD_BUILD_IRC=ON`, component `Irc` | `I2PD_WITH_OTR=ON` | `I2PD_WITH_OPENPGP=ON` with Mail |
+| [Debian, Devuan, Ubuntu](DEBIAN.md#optional-build-profiles) | `pkg.i2pd.mail` | `pkg.i2pd.irc` | Add `pkg.i2pd.otr` | Add `pkg.i2pd.openpgp` |
+| [RPM](FEDORA.md#optional-client-builds) | `--with mail` | `--with irc` | Add `--with otr` | Add `--with openpgp` |
+| [Nix](NIX.md) | `withMail = true;` | `withIrc = true;` | Add `withOtr = true;` | Add `withOpenpgp = true;` |
+| [Guix](GUIX.md) | `#:mail? #t` | `#:irc? #t` | Add `#:otr? #t` | Add `#:openpgp? #t` |
 
 These settings default to off. Package builds that select clients use
 `I2PD_APPLICATIONS_REQUIRED=ON` so a missing executable or requested
@@ -68,13 +68,26 @@ uses the provider. Keep these interactive programs out of daemon units
 and worker roles. See [running as a login user](../service-management.md#interactive-applications).
 
 For [OpenPGP mail](../user-guide/mail/openpgp.md) enable
-`I2PD_WITH_OPENPGP=ON` with Mail. Debian's `pkg.i2pd.mail` and
-`pkg.i2pd.openpgp` profiles together select `i2pd-mail-openpgp`
-on amd64 or arm64. The plain and protected packages install the
-same executable and conflict. Verify the GPGME security revision,
-the engine package and the generated runtime dependencies against
-the [Debian requirements](DEBIAN.md#optional-build-profiles).
-Other rows in the table describe plain mail.
+`I2PD_WITH_OPENPGP=ON` with Mail. The provider requires dynamic linking,
+a supported Linux x86_64/arm64 (or OpenBSD/Windows) platform and a
+maintained GPGME 2.3.1+ or a distributor-verified 1.18+ 1.x package with
+explicit `I2PD_GPGME_BACKPORT=ON`. Public import also requires GPGME 1.24+
+and a GnuPG 2.4.6+ engine; keep GPGME and GnuPG security updates current.
+Debian's `pkg.i2pd.mail` and `pkg.i2pd.openpgp` profiles together select
+`i2pd-mail-openpgp` on amd64 or arm64. The RPM `--with mail --with openpgp`
+selection builds `i2pd-mail-openpgp` or `i2pd-git-mail-openpgp` instead of
+the plain `-mail` package. Nix uses `withOpenpgp = true;` with `withMail`
+and Guix uses `#:openpgp? #t` with `#:mail?`. Each plain and protected
+variant installs the same executable and conflicts with the other
+variant. Verify the GPGME security revision, the engine package and the
+generated runtime dependencies against the
+[Debian](DEBIAN.md#optional-build-profiles),
+[Fedora](FEDORA.md#optional-client-builds),
+[Nix](NIX.md#package-expression) and
+[Guix](GUIX.md#package-template) requirements. The RPM, Nix and Guix
+OpenPGP variants are statically maintained only; see the per-distribution
+notes for the Fedora 44 GPGME floor and the Guix `gpgme-2` package
+selection.
 
 For IRC, RPM, Nix and Guix check the [CMake compilation database](https://cmake.org/cmake/help/latest/variable/CMAKE_EXPORT_COMPILE_COMMANDS.html)
 for the `I2PD_HAVE_OTR=1` definition. It must match the requested

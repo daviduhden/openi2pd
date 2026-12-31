@@ -99,6 +99,24 @@ sub make_rpm_spec {
       ? "%{!?git_hash:%{error:Define git_hash with the full source commit}}\n%prep\n%autosetup -n openi2pd-%{git_hash}\n"
       : "Source1: source.sha256\n\n%prep\n(cd \"\$(dirname \"%{SOURCE0}\")\" && sha256sum -c \"%{SOURCE1}\")\n%autosetup -n openi2pd-%{version}\nfor required in contrib/selinux/openi2pd.te contrib/selinux/openi2pd.if contrib/selinux/openi2pd.fc docs/packaging/SELINUX.md; do\n  test -f \"\$required\" || exit 1\ndone\n";
     return <<"SPEC";
+%bcond_with mail
+%bcond_with openpgp
+%bcond_with irc
+%bcond_with otr
+%if %{with openpgp} && %{without mail}
+%{error:--with openpgp requires --with mail}
+%endif
+%if %{with otr} && %{without irc}
+%{error:--with otr requires --with irc}
+%endif
+%if %{with irc} || %{with openpgp}
+%global compile_commands 1
+%else
+%global compile_commands 0
+%endif
+%if %{with mail} || %{with irc} || %{with openpgp}
+%global client_flags -DI2PD_BUILD_MAIL=%{with mail} -DI2PD_BUILD_IRC=%{with irc} -DI2PD_WITH_OTR=%{with otr} -DI2PD_WITH_OPENPGP=%{with openpgp} -DI2PD_APPLICATIONS_REQUIRED=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=%{compile_commands}
+%endif
 Name: $name
 Version: $version
 Release: $release
@@ -106,6 +124,12 @@ Summary: Fixture package
 License: BSD-3-Clause
 Source0: $source
 $extra
+%if %{with openpgp}
+BuildRequires: pkgconfig(gpgme) >= 2.3.1
+BuildRequires: pkgconfig(gpgme) < 3
+BuildRequires: gnupg2 >= 2.4.6
+BuildRequires: gnupg2 < 3
+%endif
 %description
 Fixture daemon.
 
@@ -130,6 +154,32 @@ Fixture SELinux.
 Summary: Docs
 %description doc
 Fixture docs.
+
+%if %{with mail} && %{without openpgp}
+%package mail
+Summary: Mail
+Conflicts: %{name}-mail-openpgp
+%description mail
+Fixture mail.
+%endif
+
+%if %{with mail} && %{with openpgp}
+%package mail-openpgp
+Summary: Mail with OpenPGP
+Requires: gnupg2 >= 2.4.6
+Requires: gnupg2 < 3
+Conflicts: %{name}-mail
+%description mail-openpgp
+Fixture protected mail.
+%endif
+
+%build
+%if %{with openpgp}
+grep -Fq 'I2PD_HAVE_OPENPGP=1' "%{_vpath_builddir}/compile_commands.json" || openpgp_status=\$?
+test "\$openpgp_status" -eq 0
+grep -Fq 'I2PD_HAVE_GPGME_IMPORT=1' "%{_vpath_builddir}/compile_commands.json" || import_status=\$?
+test "\$import_status" -eq 0
+%endif
 
 %install
 bzip2 -9 -c contrib/selinux/%{modulename}.pp > policy.pp.bz2
@@ -167,6 +217,20 @@ openi2pd_label_port tcp 4444 openi2pd_http_port_t
 
 %files doc
 %{_licensedir}/%{name}-doc/LICENSE
+
+%if %{with mail} && %{without openpgp}
+%files mail
+%license LICENSE NOTICE
+%{_bindir}/i2pd-mail
+%{_mandir}/man1/i2pd-mail.1*
+%endif
+
+%if %{with mail} && %{with openpgp}
+%files mail-openpgp
+%license LICENSE NOTICE
+%{_bindir}/i2pd-mail
+%{_mandir}/man1/i2pd-mail.1*
+%endif
 SPEC
 }
 
@@ -802,19 +866,24 @@ src_install() {
 EBUILD
     write_file( $tree, 'contrib/nix/openi2pd.nix', <<"NIXPKG" );
 { lib, stdenv, cmake, ninja, perl, boost, openssl, zlib, miniupnpc, ncurses
+, withOpenpgp ? false, pkg-config ? null, gpgme ? null, gnupg ? null
 , src ? lib.cleanSourceWith {
     src = ../..;
     filter = path: _type:
       !(builtins.elem (baseNameOf path) [ ".git" ".agents" "AGENTS.md" ]);
   }
 , version ? "$product" }:
+assert lib.assertMsg (!withOpenpgp || (pkg-config != null && gpgme != null && gnupg != null))
+  "withOpenpgp requires pkg-config, gpgme and gnupg";
+assert lib.assertMsg (!withOpenpgp || withMail) "withOpenpgp requires withMail";
 stdenv.mkDerivation {
   pname = "openi2pd";
   inherit version src;
   cmakeBuildDir = "build-nix";
   cmakeDir = "../build";
-  nativeBuildInputs = [ cmake ninja perl ];
-  buildInputs = [ boost openssl zlib miniupnpc ncurses ];
+  nativeBuildInputs = [ cmake ninja perl ] ++ lib.optional (withOtr || withOpenpgp) pkg-config;
+  buildInputs = [ boost openssl zlib miniupnpc ncurses ]
+    ++ lib.optionals withOpenpgp [ gpgme gnupg ];
   cmakeFlags = [
     "-DBUILD_TESTING=OFF"
     "-DWITH_BINARY=ON"
@@ -824,7 +893,17 @@ stdenv.mkDerivation {
     "-DI2PD_INSTALL_DOCS=ON"
     "-DI2PD_INSTALL_CONFIG=OFF"
     "-DI2PD_SERVICE_MANAGER=none"
+    (lib.cmakeBool "I2PD_WITH_OPENPGP" withOpenpgp)
+    (lib.cmakeBool "CMAKE_EXPORT_COMPILE_COMMANDS" (withIrc || withOpenpgp))
   ];
+  postInstall = lib.optionalString withOpenpgp ''
+    providerStatus=0
+    grep -Fq 'I2PD_HAVE_OPENPGP=1' compile_commands.json || providerStatus=\$?
+    test "\$providerStatus" = 0
+    importStatus=0
+    grep -Fq 'I2PD_HAVE_GPGME_IMPORT=1' compile_commands.json || importStatus=\$?
+    test "\$importStatus" = 0
+  '';
   meta = with lib; { license = licenses.bsd3; platforms = platforms.linux; };
 }
 NIXPKG
@@ -878,6 +957,7 @@ NIXMOD
   #:use-module (gnu packages boost)
   #:use-module (gnu packages cmake)
   #:use-module (gnu packages compression)
+  #:use-module (gnu packages gnupg)
   #:use-module (gnu packages ncurses)
   #:use-module (gnu packages ninja)
   #:use-module (gnu packages perl)
@@ -892,7 +972,10 @@ NIXMOD
                        #:select? (lambda (path _stat)
                                    (not (member (basename path)
                                                 '(".git" ".agents" "AGENTS.md"))))))
-          (version "$product"))
+          (version "$product")
+          (openpgp? #f))
+  (when (and openpgp? (not mail?))
+    (error "OpenPGP requires the mail client"))
   (package
     (name "openi2pd")
     (version version)
@@ -903,7 +986,19 @@ NIXMOD
            #:phases #~(modify-phases %standard-phases
                        (replace 'configure
                          (lambda _ (apply invoke "cmake" "../build" '())))
-                       (replace 'install (lambda _ (invoke "ninja" "install"))))
+                       (replace 'install (lambda _ (invoke "ninja" "install")))
+                       (add-after 'install 'check-client-files
+                         (lambda* (#:key outputs #:allow-other-keys)
+                           (when #\$openpgp?
+                             (let ((provider-status
+                                    (system* "grep" "-Fq" "I2PD_HAVE_OPENPGP=1"
+                                             "compile_commands.json"))
+                                   (import-status
+                                    (system* "grep" "-Fq" "I2PD_HAVE_GPGME_IMPORT=1"
+                                             "compile_commands.json")))
+                               (unless (and (equal? (status:exit-val provider-status) 0)
+                                            (equal? (status:exit-val import-status) 0))
+                                 (error "Unexpected OpenPGP provider selection")))))))
            #:configure-flags
            #~(list "-GNinja"
                    "-DWITH_BINARY=ON"
@@ -912,9 +1007,14 @@ NIXMOD
                    "-DI2PD_BUILD_TOOLS=ON"
                    "-DI2PD_INSTALL_DOCS=ON"
                    "-DI2PD_INSTALL_CONFIG=OFF"
-                   "-DI2PD_SERVICE_MANAGER=none")))
+                   "-DI2PD_SERVICE_MANAGER=none"
+                   #\$(if openpgp? "-DI2PD_WITH_OPENPGP=ON" "-DI2PD_WITH_OPENPGP=OFF")
+                   #\$(if (or irc? openpgp?) "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+                             "-DCMAKE_EXPORT_COMPILE_COMMANDS=OFF"))))
     (native-inputs (list cmake ninja perl))
-    (inputs (list boost miniupnpc ncurses openssl zlib))
+    (inputs (append (list boost miniupnpc ncurses openssl zlib)
+                    (if (or otr? openpgp?) (list (specification->package "pkg-config")) '())
+                    (if openpgp? (list gpgme-2 gnupg) '())))
     (license bsd-3-clause)))
 (define-public openi2pd (openi2pd-package))
 GUIXPKG
@@ -1088,9 +1188,9 @@ CTL
         'GENTOO.md' =>
 'Source review only. Build and runtime tests are pending. contrib/gentoo KEYWORDS="" Manifest acct-user/i2pd !net-vpn/i2pd -DI2PD_SERVICE_MANAGER OpenRC systemd',
         'NIX.md' =>
-'Source review only. Build and runtime tests are pending. contrib/nix WITH_LIBRARY=OFF services.openi2pd i2pd.service KillMode=mixed TimeoutStopSec=660 flake.lock',
+'Source review only. Build and runtime tests are pending. contrib/nix WITH_LIBRARY=OFF services.openi2pd i2pd.service KillMode=mixed TimeoutStopSec=660 flake.lock withOpenpgp = true; gpgme gnupg I2PD_HAVE_OPENPGP=1 2.3.1',
         'GUIX.md' =>
-'Source review only. Build and runtime tests are pending. contrib/guix cmake-build-system shepherd-root-service-type SIGINT 660 local-file 0700',
+'Source review only. Build and runtime tests are pending. contrib/guix cmake-build-system shepherd-root-service-type SIGINT 660 local-file 0700 #:openpgp? #t gpgme-2 gnupg I2PD_HAVE_OPENPGP=1 2.3.1',
         'WINDOWS.md' =>
 'Source review only. Build and runtime tests are pending. openi2pd.chm i2pdctl runtime-licenses %APPDATA% build_mingw.cmd Windows 10 x86_64',
         'FREEBSD.md' =>
@@ -1112,7 +1212,11 @@ CTL
         push @nav, "      - $doc: packaging/$doc";
         my $body =
           $doc eq 'README.md'
-          ? "# $doc\n\nSee [Fedora](FEDORA.md).\n"
+          ? "# $doc\n\nSee [Fedora](FEDORA.md).\nI2PD_WITH_OPENPGP=ON --with openpgp withOpenpgp = true; #:openpgp? #t i2pd-mail-openpgp\n"
+          : $doc eq 'FEDORA.md'
+          ? "# $doc\n\nSee [overview](README.md).\n--with openpgp pkgconfig(gpgme) >= 2.3.1 gnupg2 >= 2.4.6 i2pd-mail-openpgp 2.0.1-6.fc44\n"
+          : $doc eq 'COMPATIBILITY.md'
+          ? "# $doc\n\nSee [overview](README.md).\nOpenPGP gpgme-2 2.0.1-6.fc44\n"
           : "# $doc\n\nSee [overview](README.md).\n";
         if ( exists $new_doc_tokens{$doc} ) {
             $body .= "\n" . $new_doc_tokens{$doc} . "\n";

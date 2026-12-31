@@ -1598,6 +1598,35 @@ sub validate_rpm_spec {
 
     validate_rpm_payload( $relative, $text, $is_static );
 
+    if ( !$is_static ) {
+        for my $token (
+            '%bcond_with openpgp',
+            '%if %{with openpgp} && %{without mail}',
+            '%{error:--with openpgp requires --with mail}',
+            "%if %{with openpgp}\nBuildRequires: pkgconfig(gpgme) >= 2.3.1\nBuildRequires: pkgconfig(gpgme) < 3\nBuildRequires: gnupg2 >= 2.4.6\nBuildRequires: gnupg2 < 3\n%endif",
+            '%if %{with mail} && %{without openpgp}',
+            "%if %{with mail} && %{with openpgp}\n%package mail-openpgp\n",
+            "Requires: gnupg2 >= 2.4.6\nRequires: gnupg2 < 3",
+            'Conflicts: %{name}-mail',
+            'Conflicts: %{name}-mail-openpgp',
+            "%if %{with mail} && %{with openpgp}\n%files mail-openpgp\n%license LICENSE NOTICE\n%{_bindir}/i2pd-mail\n%{_mandir}/man1/i2pd-mail.1*\n%endif",
+            '-DI2PD_WITH_OPENPGP=%{with openpgp}',
+            '%if %{with irc} || %{with openpgp}',
+            '-DCMAKE_EXPORT_COMPILE_COMMANDS=%{compile_commands}',
+            q{grep -Fq 'I2PD_HAVE_OPENPGP=1' "%{_vpath_builddir}/compile_commands.json"},
+            q{grep -Fq 'I2PD_HAVE_GPGME_IMPORT=1' "%{_vpath_builddir}/compile_commands.json"},
+            'test "$openpgp_status" -eq 0',
+            'test "$import_status" -eq 0',
+          )
+        {
+            require_token( $relative, $text, $token,
+                'RPM OpenPGP provider contract' );
+        }
+        add_error( $relative,
+            'RPM specs must switch OpenPGP through the build conditional only' )
+          if index( $text, '-DI2PD_WITH_OPENPGP=ON' ) >= 0;
+    }
+
     return $fields;
 }
 
@@ -3660,7 +3689,15 @@ sub validate_nix {
             '-DWITH_BINARY=ON',            '-DWITH_LIBRARY=OFF',
             '-DI2PD_BUILD_TUI=ON',         '-DI2PD_BUILD_TOOLS=ON',
             '-DI2PD_INSTALL_DOCS=ON',      '-DI2PD_INSTALL_CONFIG=OFF',
-            '-DI2PD_SERVICE_MANAGER=none', '-DBUILD_TESTING=OFF'
+            '-DI2PD_SERVICE_MANAGER=none', '-DBUILD_TESTING=OFF',
+            'withOpenpgp ? false',         'withOpenpgp requires withMail',
+            'withOpenpgp requires pkg-config, gpgme and gnupg',
+            'lib.optional (withOtr || withOpenpgp) pkg-config',
+            'lib.optionals withOpenpgp [ gpgme gnupg ]',
+            '(lib.cmakeBool "I2PD_WITH_OPENPGP" withOpenpgp)',
+            '(lib.cmakeBool "CMAKE_EXPORT_COMPILE_COMMANDS" (withIrc || withOpenpgp))',
+            'I2PD_HAVE_OPENPGP=1',         'I2PD_HAVE_GPGME_IMPORT=1',
+            'test "$importStatus" = 0'
           )
         {
             require_token( $NIX_PACKAGE, $package, $token,
@@ -3763,12 +3800,24 @@ sub validate_guix {
             '"-DWITH_BINARY=ON"',              '"-DWITH_LIBRARY=OFF"',
             '"-DI2PD_BUILD_TUI=ON"',           '"-DI2PD_BUILD_TOOLS=ON"',
             '"-DI2PD_INSTALL_DOCS=ON"',        '"-DI2PD_INSTALL_CONFIG=OFF"',
-            '"-DI2PD_SERVICE_MANAGER=none"'
+            '"-DI2PD_SERVICE_MANAGER=none"',
+            '(gnu packages gnupg)',            '(openpgp? #f)',
+            '(and openpgp? (not mail?))',
+            'OpenPGP requires the mail client',
+            q{#$(if openpgp? "-DI2PD_WITH_OPENPGP=ON" "-DI2PD_WITH_OPENPGP=OFF")},
+            q{#$(if (or irc? openpgp?) "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"},
+            '(if (or otr? openpgp?)',
+            q{(if openpgp? (list gpgme-2 gnupg) '())},
+            'I2PD_HAVE_OPENPGP=1',             'I2PD_HAVE_GPGME_IMPORT=1',
+            'Unexpected OpenPGP provider selection'
           )
         {
             require_token( $GUIX_PACKAGE, $package, $token,
                 'Guix package contract' );
         }
+        add_error( $GUIX_PACKAGE,
+            'Guix OpenPGP must select gpgme-2 instead of the 1.x gpgme alias' )
+          if index( $package, '(specification->package "gpgme")' ) >= 0;
         my @versions = $package =~ /\(version\s+"([0-9]+\.[0-9]+\.[0-9]+)"\)/gx;
         add_error( $GUIX_PACKAGE, 'missing or duplicate version default' )
           unless @versions == 1;
@@ -3814,6 +3863,32 @@ sub validate_guix {
     return;
 }
 
+sub validate_openpgp_packaging_docs {
+    my %required_tokens = (
+        'README.md' => [
+            'I2PD_WITH_OPENPGP=ON', '--with openpgp',
+            'withOpenpgp = true;',  '#:openpgp? #t',
+            'i2pd-mail-openpgp'
+        ],
+        'FEDORA.md' => [
+            '--with openpgp',        'pkgconfig(gpgme) >= 2.3.1',
+            'gnupg2 >= 2.4.6',       'i2pd-mail-openpgp',
+            '2.0.1-6.fc44'
+        ],
+        'COMPATIBILITY.md' => [ 'OpenPGP', 'gpgme-2', '2.0.1-6.fc44' ],
+    );
+    for my $name ( sort keys %required_tokens ) {
+        my $relative = "docs/packaging/$name";
+        my $text     = read_required($relative);
+        next unless defined $text;
+        for my $token ( @{ $required_tokens{$name} } ) {
+            require_token( $relative, $text, $token,
+                'OpenPGP packaging contract' );
+        }
+    }
+    return;
+}
+
 sub validate_new_packaging_docs {
     my %required_tokens = (
         'GENTOO.md' => [
@@ -3826,11 +3901,13 @@ sub validate_new_packaging_docs {
             'contrib/nix',       'WITH_LIBRARY=OFF',
             'services.openi2pd', 'i2pd.service',
             'KillMode=mixed',    'TimeoutStopSec=660',
-            'flake.lock'
+            'flake.lock',        'withOpenpgp = true;',
+            'gpgme',             'gnupg', 'I2PD_HAVE_OPENPGP=1', '2.3.1'
         ],
         'GUIX.md' => [
             'contrib/guix', 'cmake-build-system',
-            'shepherd-root-service-type', 'SIGINT', '660', 'local-file', '0700'
+            'shepherd-root-service-type', 'SIGINT', '660', 'local-file', '0700',
+            '#:openpgp? #t', 'gpgme-2', 'gnupg', 'I2PD_HAVE_OPENPGP=1', '2.3.1'
         ],
         'WINDOWS.md' => [
             'openi2pd.chm',     'i2pdctl',
@@ -4151,6 +4228,7 @@ validate_gentoo($version);
 validate_nix($version);
 validate_guix($version);
 validate_new_packaging_docs();
+validate_openpgp_packaging_docs();
 validate_docs();
 validate_man_and_cli($version);
 validate_android($version);

@@ -47,9 +47,17 @@ For development sources, pass `#:mail? #t` or `#:irc? #t` to
 `openi2pd-package` to include the corresponding
 [Unix client](README.md#optional-unix-clients). Add `#:otr? #t` with
 IRC to resolve `pkg-config` as a native input and `libotr` and
-`libgcrypt` as target inputs. All three options default to false.
-The package checks for the selected commands and manuals after
-installation. These options leave the service configuration unchanged.
+`libgcrypt` as target inputs. Add `#:openpgp? #t` with Mail to resolve
+`pkg-config` as a native input and the `(gnu packages gnupg)` `gpgme-2`
+and `gnupg` packages as target inputs. In the current Guix tree the
+`gpgme` variable still names version 1.24.1, so the template selects
+`gpgme-2` (2.3.1) explicitly and does not pass `I2PD_GPGME_BACKPORT=ON`;
+the selected GPGME must remain 2.3.1+ (< 3) and GnuPG 2.4.6+ (< 3).
+All four options default to false. The package checks for the selected
+commands and manuals after installation, and OpenPGP builds export
+`compile_commands.json` and require `I2PD_HAVE_OPENPGP=1` and
+`I2PD_HAVE_GPGME_IMPORT=1`. The default router-only package adds no
+provider inputs. These options leave the service configuration unchanged.
 
 Use a disposable Guix environment to build the local package.
 

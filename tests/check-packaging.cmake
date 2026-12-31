@@ -152,10 +152,15 @@ foreach(spec IN ITEMS "${rpm}" "${rpm_git}")
   assert_contains("${spec}" "BuildRequires: cmake >= 3.24" "RPM must require CMake 3.24")
   foreach(client IN ITEMS mail irc)
     assert_contains("${spec}" "%bcond_with ${client}" "RPM clients must be opt-in")
-    assert_contains("${spec}" "%if %{with ${client}}\n%package ${client}\n"
+    if(client STREQUAL "mail")
+      set(condition "%if %{with mail} && %{without openpgp}")
+    else()
+      set(condition "%if %{with ${client}}")
+    endif()
+    assert_contains("${spec}" "${condition}\n%package ${client}\n"
       "RPM client package must follow the selected build")
     assert_contains("${spec}"
-      "%if %{with ${client}}\n%files ${client}\n%license LICENSE NOTICE\n%{_bindir}/i2pd-${client}\n%{_mandir}/man1/i2pd-${client}.1*\n%endif"
+      "${condition}\n%files ${client}\n%license LICENSE NOTICE\n%{_bindir}/i2pd-${client}\n%{_mandir}/man1/i2pd-${client}.1*\n%endif"
       "RPM client packages must own only their executable, manual and notices")
     string(TOUPPER "${client}" option)
     assert_contains("${spec}" "-DI2PD_BUILD_${option}=%{with ${client}}"
@@ -164,12 +169,31 @@ foreach(spec IN ITEMS "${rpm}" "${rpm_git}")
   foreach(token IN ITEMS "%bcond_with otr" "%if %{with otr} && %{without irc}"
       "%if %{with otr}\nBuildRequires: pkgconfig(libotr) >= 4.1.1\nBuildRequires: pkgconfig(libotr) < 5\nBuildRequires: pkgconfig(libgcrypt)\n%endif"
       "-DI2PD_WITH_OTR=%{with otr}" "-DI2PD_APPLICATIONS_REQUIRED=ON"
-      "-DCMAKE_EXPORT_COMPILE_COMMANDS=%{with irc}"
+      "%if %{with irc} || %{with openpgp}"
+      "-DCMAKE_EXPORT_COMPILE_COMMANDS=%{compile_commands}"
       [=[grep -Fq 'I2PD_HAVE_OTR=1' "%{_vpath_builddir}/compile_commands.json"]=]
       [=[test "$provider_status" -eq %{without otr}]=]
       "-DI2PD_BUILD_TUI=ON %{?client_flags}")
     assert_contains("${spec}" "${token}" "RPM provider and strict selection")
   endforeach()
+  foreach(token IN ITEMS "%bcond_with openpgp"
+      "%if %{with openpgp} && %{without mail}"
+      "%{error:--with openpgp requires --with mail}"
+      "%if %{with openpgp}\nBuildRequires: pkgconfig(gpgme) >= 2.3.1\nBuildRequires: pkgconfig(gpgme) < 3\nBuildRequires: gnupg2 >= 2.4.6\nBuildRequires: gnupg2 < 3\n%endif"
+      "%if %{with mail} && %{with openpgp}\n%package mail-openpgp\n"
+      "Requires: gnupg2 >= 2.4.6\nRequires: gnupg2 < 3"
+      "Conflicts: %{name}-mail"
+      "Conflicts: %{name}-mail-openpgp"
+      "%if %{with mail} && %{with openpgp}\n%files mail-openpgp\n%license LICENSE NOTICE\n%{_bindir}/i2pd-mail\n%{_mandir}/man1/i2pd-mail.1*\n%endif"
+      "-DI2PD_WITH_OPENPGP=%{with openpgp}"
+      [=[grep -Fq 'I2PD_HAVE_OPENPGP=1' "%{_vpath_builddir}/compile_commands.json"]=]
+      [=[grep -Fq 'I2PD_HAVE_GPGME_IMPORT=1' "%{_vpath_builddir}/compile_commands.json"]=]
+      [=[test "$openpgp_status" -eq 0]=]
+      [=[test "$import_status" -eq 0]=])
+    assert_contains("${spec}" "${token}" "RPM OpenPGP provider contract")
+  endforeach()
+  assert_absent("${spec}" "-DI2PD_WITH_OPENPGP=ON"
+    "RPM specs must switch OpenPGP through the build conditional only")
   assert_contains("${spec}" "BuildRequires: ninja-build" "RPM must require Ninja")
   assert_contains("${spec}" "BuildRequires: boost-json" "RPM must require Boost.JSON headers")
   assert_contains("${spec}" "BuildRequires: boost-url" "RPM must require Boost.URL headers")
@@ -1446,6 +1470,53 @@ foreach(new_packaging_doc IN ITEMS
     "new packaging documentation must not claim CI validation")
   assert_absent("${new_packaging_doc_text}" "live validation passed"
     "new packaging documentation must not claim live validation")
+endforeach()
+read_file("${PROJECT_ROOT}/docs/packaging/README.md" packaging_readme)
+foreach(required IN ITEMS
+    "I2PD_WITH_OPENPGP=ON" "--with openpgp"
+    "withOpenpgp = true;" "#:openpgp? #t" "i2pd-mail-openpgp")
+  assert_contains("${packaging_readme}" "${required}"
+    "packaging overview must expose the OpenPGP selection")
+endforeach()
+read_file("${PROJECT_ROOT}/docs/packaging/FEDORA.md" fedora_packaging_doc)
+foreach(required IN ITEMS
+    "--with openpgp" "pkgconfig(gpgme) >= 2.3.1" "gnupg2 >= 2.4.6"
+    "i2pd-mail-openpgp" "2.0.1-6.fc44")
+  assert_contains("${fedora_packaging_doc}" "${required}"
+    "Fedora OpenPGP packaging contract")
+endforeach()
+read_file("${PROJECT_ROOT}/docs/packaging/NIX.md" nix_packaging_doc)
+foreach(required IN ITEMS
+    "withOpenpgp = true;" "I2PD_HAVE_OPENPGP=1" "gpgme" "gnupg")
+  assert_contains("${nix_packaging_doc}" "${required}"
+    "Nix OpenPGP packaging contract")
+endforeach()
+read_file("${PROJECT_ROOT}/docs/packaging/GUIX.md" guix_packaging_doc)
+foreach(required IN ITEMS
+    "#:openpgp? #t" "gpgme-2" "I2PD_HAVE_OPENPGP=1" "gnupg")
+  assert_contains("${guix_packaging_doc}" "${required}"
+    "Guix OpenPGP packaging contract")
+endforeach()
+read_file("${PROJECT_ROOT}/docs/packaging/COMPATIBILITY.md" compatibility_doc)
+foreach(required IN ITEMS
+    "OpenPGP" "gpgme-2" "2.0.1-6.fc44")
+  assert_contains("${compatibility_doc}" "${required}"
+    "compatibility matrix must track OpenPGP packaging blockers")
+endforeach()
+read_file("${PROJECT_ROOT}/contrib/nix/README.md" nix_readme)
+foreach(required IN ITEMS "withOpenpgp" "gpgme" "gnupg")
+  assert_contains("${nix_readme}" "${required}"
+    "Nix README must document OpenPGP selection")
+endforeach()
+read_file("${PROJECT_ROOT}/contrib/guix/README.md" guix_readme)
+foreach(required IN ITEMS "#:openpgp?" "gpgme-2" "gnupg")
+  assert_contains("${guix_readme}" "${required}"
+    "Guix README must document OpenPGP selection")
+endforeach()
+read_file("${PROJECT_ROOT}/contrib/rpm/README.md" rpm_readme)
+foreach(required IN ITEMS "--with openpgp" "2.3.1" "gnupg2" "i2pd-mail-openpgp")
+  assert_contains("${rpm_readme}" "${required}"
+    "RPM README must document OpenPGP selection")
 endforeach()
 read_file("${PROJECT_ROOT}/docs/packaging/WINDOWS.md" windows_packaging_doc)
 foreach(required IN ITEMS

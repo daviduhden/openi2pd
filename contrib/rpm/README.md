@@ -56,10 +56,14 @@ belong to manual CI or a maintainer's Fedora/Mock environment.
 ## Build inputs and macros
 
 For sources with the optional clients, use `--with mail` or `--with irc`
-to build separate interactive packages. Add `--with otr` to an IRC build
-to require libotr 4.1.1 or later in the 4.x series and libgcrypt. The
-default build leaves all three switches off. See the
-[Fedora client package notes](../../docs/packaging/FEDORA.md#optional-client-builds).
+to build separate interactive packages. Add `--with openpgp` to a Mail
+build to replace the plain `-mail` package with `i2pd-mail-openpgp` or
+`i2pd-git-mail-openpgp`, requiring `pkgconfig(gpgme)` 2.3.1+ below 3 and
+the `gnupg2` engine from 2.4.6 below 3; Fedora 44's current 2.0.1-6.fc44
+backport is below that floor.
+Add `--with otr` to an IRC build to require libotr 4.1.1 or later in the
+4.x series and libgcrypt. The default build leaves all four switches off.
+See the [Fedora client package notes](../../docs/packaging/FEDORA.md#optional-client-builds).
 
 The specs require Fedora 44/45/Rawhide with RPM 4.19+ native sysusers
 handling, `systemd-rpm-macros`, `pkgconfig(systemd)` (provided by the
@@ -135,6 +139,12 @@ buildroot check.
   main package pulls it only through the rich dependency when
   `selinux-policy-targeted` is installed. Scriptlets relabel, install or
   uninstall the module, and apply/remove guarded default port labels.
+- `i2pd-mail` or `i2pd-mail-openpgp` (and the `i2pd-git-` equivalents):
+  selected only with `--with mail`; `--with mail --with openpgp` builds
+  the protected variant with the system GPGME provider and requires
+  `gnupg2` 2.4.6+ below 3. Both variants own the same `i2pd-mail`
+  executable and manual and declare conflicts across the plain/protected
+  and stable/git packages.
 - `i2pd-doc`: noarch filtered `docs/` tree and `assets/branding/` from
   CMake, including `docs/LICENSE`, with its own license copy and
   co-owned `%{_docdir}/%{name}` directory. It conflicts with

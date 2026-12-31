@@ -17,6 +17,7 @@
   #:use-module (gnu packages boost)
   #:use-module (gnu packages cmake)
   #:use-module (gnu packages compression)
+  #:use-module (gnu packages gnupg)
   #:use-module (gnu packages ncurses)
   #:use-module (gnu packages ninja)
   #:use-module (gnu packages perl)
@@ -34,8 +35,11 @@
                                                 '(".git" ".agents" "AGENTS.md"))))))
           (version "4.3.0")
           (mail? #f)
+          (openpgp? #f)
           (irc? #f)
           (otr? #f))
+  (when (and openpgp? (not mail?))
+    (error "OpenPGP requires the mail client"))
   (when (and otr? (not irc?))
     (error "OTR requires the IRC client"))
   (package
@@ -69,6 +73,16 @@
                                        "compile_commands.json")))
                   (unless (equal? (status:exit-val status) (if #$otr? 0 1))
                     (error "Unexpected IRC provider selection"))))
+              (when #$openpgp?
+                (let ((provider-status
+                       (system* "grep" "-Fq" "I2PD_HAVE_OPENPGP=1"
+                                "compile_commands.json"))
+                      (import-status
+                       (system* "grep" "-Fq" "I2PD_HAVE_GPGME_IMPORT=1"
+                                "compile_commands.json")))
+                  (unless (and (equal? (status:exit-val provider-status) 0)
+                               (equal? (status:exit-val import-status) 0))
+                    (error "Unexpected OpenPGP provider selection"))))
               (let ((out (assoc-ref outputs "out")))
                 (for-each
                  (lambda (client)
@@ -89,8 +103,9 @@
               "-DI2PD_TUI_REQUIRED=ON"
               #$(if mail? "-DI2PD_BUILD_MAIL=ON" "-DI2PD_BUILD_MAIL=OFF")
               #$(if irc? "-DI2PD_BUILD_IRC=ON" "-DI2PD_BUILD_IRC=OFF")
+              #$(if openpgp? "-DI2PD_WITH_OPENPGP=ON" "-DI2PD_WITH_OPENPGP=OFF")
               #$(if otr? "-DI2PD_WITH_OTR=ON" "-DI2PD_WITH_OTR=OFF")
-              #$(if irc? "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+              #$(if (or irc? openpgp?) "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
                          "-DCMAKE_EXPORT_COMPILE_COMMANDS=OFF")
               "-DI2PD_APPLICATIONS_REQUIRED=ON"
               "-DI2PD_BUILD_TOOLS=ON"
@@ -99,10 +114,15 @@
               "-DI2PD_SERVICE_MANAGER=none")))
     (native-inputs
      (append (list cmake ninja perl)
-             (if otr? (list (specification->package "pkg-config")) '())))
+             (if (or otr? openpgp?)
+                 (list (specification->package "pkg-config"))
+                 '())))
     (inputs
      (append (list boost miniupnpc ncurses openssl zlib)
-             (if otr? (map specification->package '("libotr" "libgcrypt")) '())))
+             (if otr? (map specification->package '("libotr" "libgcrypt")) '())
+             ;; The gpgme variable still names 1.x; select the
+             ;; maintained 2.3.1+ package explicitly.
+             (if openpgp? (list gpgme-2 gnupg) '())))
     (synopsis "C++ I2P router with native TUI, BitTorrent client and tools")
     (description
      "openi2pd is a C++ I2P router with a native terminal interface, an

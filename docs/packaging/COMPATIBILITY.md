@@ -23,9 +23,13 @@ still needs a run on both distributions. Earlier build and installation
 results in the table apply only to the revisions that produced them.
 
 The [optional Unix clients](README.md#optional-unix-clients) have
-development recipes for the Debian family, RPM, Nix and Guix. Client
-builds, provider selection, package ownership and install or removal
-remain pending. The published 4.2.0 packages and fixed-source recipes
+development recipes for the Debian family, RPM, Nix and Guix. The RPM,
+Nix and Guix OpenPGP mail variants are implemented statically only:
+Fedora 45 and Rawhide provide GPGME 2.3.1 while Fedora 44's patched
+2.0.1-6.fc44 remains below the CMake floor, and Guix selects its
+`gpgme-2` variable because `gpgme` still names 1.24.1. Client builds,
+provider selection, package ownership and install or removal remain
+pending. The published 4.2.0 packages and fixed-source recipes
 for Pacman, Gentoo, Linux Homebrew and OpenBSD do not include this
 development split. The static bundles and Windows installer remain
 outside its scope, and optional Windows clients are source-reviewed only.
@@ -51,7 +55,7 @@ On [`b2aa4621b`](https://github.com/daviduhden/openi2pd/actions/runs/52615803850
 MSVC passed, but mandoc stopped CHM generation and MSYS2 was skipped.
 The [next Windows run on `6a67a2fbd`](https://github.com/daviduhden/openi2pd/actions/runs/52628969197)
 completed the manual, MSVC and MSYS2 jobs. A rebuild with a different
-workflow commit needs [separate provenance](../ci/SUPERVISOR-APPROVAL.md#select-the-approved-revisions).
+workflow commit needs [separate provenance](../maintainers/continuous-integration.md#dispatching-a-workflow).
 
 Start with the [4.2.0 release evidence](../releases/4.2.0.md#release-evidence).
 The tagged source and distribution jobs used the same commit. Check
@@ -116,7 +120,7 @@ leave service operation or upgrades open on that platform.
 | Artix Linux | rolling (dinit) | x86_64 | Pacman (Implemented) | dinit (Implemented) | Pending research | Build validated (083c2f235; strict container checks) | Install validated (083c2f235; strict container checks) | Pending CI | Install validated (pacman revision upgrade; 083c2f235) |
 | Homebrew | Linux (Linuxbrew) | x86_64, arm64 | Homebrew formula (Implemented) | brew services user unit (Implemented) | Pending research (no packaged MAC policy) | Build validated (4.2.0 source via formula; 52f4c4fcd) | Install validated (4.2.0 source via formula; 52f4c4fcd) | Pending CI | Pending CI |
 | Gentoo Linux | rolling | amd64 | Portage overlay ebuild (Implemented; statically reviewed) | OpenRC default; systemd via USE (Implemented; statically reviewed) | Pending research (no packaged MAC policy) | Pending CI | Pending CI | Pending CI | Pending CI |
-| Nix / NixOS | nixpkgs/unstable | x86_64 (template) | Nix expression/NixOS module (Implemented; statically reviewed) | systemd i2pd.service via module (Implemented; statically reviewed) | Pending research (module hardening only) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Nix / NixOS | nixpkgs/unstable | x86_64 (template) | Nix expression/NixOS module (Implemented; statically reviewed) | systemd i2pd.service via module (Implemented; statically reviewed) | Implemented / static (hardening and restart contract; source review only) | Pending CI | Pending CI | Pending CI | Pending CI |
 | GNU Guix | rolling | x86_64 (template) | Guix package/service template (Implemented; statically reviewed) | GNU Shepherd (Implemented; statically reviewed) | Pending research (process-group stop caveat) | Pending CI | Pending CI | Pending CI | Pending CI |
 | Windows | 10/11 | x86_64 | ZIP + Inno Setup installer (Implemented; statically reviewed) | Manual/Windows service; installer does not register or start it (Pending research) | Named Pipe, tokens, Job Objects (Implemented; statically reviewed; runtime Pending CI) | Pending CI | Pending CI | Pending CI | Pending CI |
 | Static musl / container | 4.2.0 source | x86_64 (static), amd64 container | static DEB/RPM + OCI image (Implemented) | systemd (Implemented) | Pending research (AppArmor/SELinux omitted in static packages) | Build validated | Pending CI | Pending CI | Pending CI |

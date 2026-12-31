@@ -18,13 +18,22 @@
 
 # Preserve the default split for snapshots without these clients.
 %bcond_with mail
+%bcond_with openpgp
 %bcond_with irc
 %bcond_with otr
+%if %{with openpgp} && %{without mail}
+%{error:--with openpgp requires --with mail}
+%endif
 %if %{with otr} && %{without irc}
 %{error:--with otr requires --with irc}
 %endif
-%if %{with mail} || %{with irc}
-%global client_flags -DI2PD_BUILD_MAIL=%{with mail} -DI2PD_BUILD_IRC=%{with irc} -DI2PD_WITH_OTR=%{with otr} -DI2PD_APPLICATIONS_REQUIRED=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=%{with irc}
+%if %{with irc} || %{with openpgp}
+%global compile_commands 1
+%else
+%global compile_commands 0
+%endif
+%if %{with mail} || %{with irc} || %{with openpgp}
+%global client_flags -DI2PD_BUILD_MAIL=%{with mail} -DI2PD_BUILD_IRC=%{with irc} -DI2PD_WITH_OTR=%{with otr} -DI2PD_WITH_OPENPGP=%{with openpgp} -DI2PD_APPLICATIONS_REQUIRED=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=%{compile_commands}
 %endif
 
 Name:          i2pd-git
@@ -50,6 +59,12 @@ BuildRequires: boost-url
 BuildRequires: openssl-devel >= 3.0.2
 BuildRequires: miniupnpc-devel >= 2.2.6
 BuildRequires: ncurses-devel
+%if %{with openpgp}
+BuildRequires: pkgconfig(gpgme) >= 2.3.1
+BuildRequires: pkgconfig(gpgme) < 3
+BuildRequires: gnupg2 >= 2.4.6
+BuildRequires: gnupg2 < 3
+%endif
 %if %{with otr}
 BuildRequires: pkgconfig(libotr) >= 4.1.1
 BuildRequires: pkgconfig(libotr) < 5
@@ -109,15 +124,33 @@ manual page, desktop entry and hicolor icons; it does not install a
 service or a second router.
 
 
-%if %{with mail}
+%if %{with mail} && %{without openpgp}
 %package mail
 Summary:       Terminal mail client for I2P
+Conflicts: %{name}-mail-openpgp
 Conflicts: i2pd-mail
+Conflicts: i2pd-mail-openpgp
 Suggests: %{name}%{?_isa} = %{version}-%{release}
 
 %description mail
 Read and compose mail over local I2P tunnels. The interactive client
 uses the local router to check the selected listeners by default.
+%endif
+
+%if %{with mail} && %{with openpgp}
+%package mail-openpgp
+Summary:       Terminal mail client for I2P with OpenPGP
+Requires: gnupg2 >= 2.4.6
+Requires: gnupg2 < 3
+Conflicts: %{name}-mail
+Conflicts: i2pd-mail
+Conflicts: i2pd-mail-openpgp
+Suggests: %{name}%{?_isa} = %{version}-%{release}
+
+%description mail-openpgp
+Read and compose mail over local I2P tunnels with optional OpenPGP
+message protection. This variant uses the system GPGME provider and
+installs the same i2pd-mail command and manual as the plain client.
 %endif
 
 %if %{with irc}
@@ -215,6 +248,15 @@ done
   -DBUILD_TESTING=ON \
   -DI2PD_REQUIRE_PERL=ON
 %cmake_build
+%if %{with openpgp}
+# An older source can accept the OpenPGP flag and ignore the provider.
+openpgp_status=0
+grep -Fq 'I2PD_HAVE_OPENPGP=1' "%{_vpath_builddir}/compile_commands.json" || openpgp_status=$?
+test "$openpgp_status" -eq 0
+import_status=0
+grep -Fq 'I2PD_HAVE_GPGME_IMPORT=1' "%{_vpath_builddir}/compile_commands.json" || import_status=$?
+test "$import_status" -eq 0
+%endif
 %if %{with irc}
 # An older source can accept the IRC flag and ignore the provider.
 provider_status=0
@@ -435,8 +477,15 @@ fi
 %license %{_licensedir}/%{name}-tui/LICENSE
 
 
-%if %{with mail}
+%if %{with mail} && %{without openpgp}
 %files mail
+%license LICENSE NOTICE
+%{_bindir}/i2pd-mail
+%{_mandir}/man1/i2pd-mail.1*
+%endif
+
+%if %{with mail} && %{with openpgp}
+%files mail-openpgp
 %license LICENSE NOTICE
 %{_bindir}/i2pd-mail
 %{_mandir}/man1/i2pd-mail.1*

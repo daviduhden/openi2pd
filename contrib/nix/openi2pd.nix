@@ -20,9 +20,12 @@
 , miniupnpc
 , ncurses
 , withMail ? false
+, withOpenpgp ? false
 , withIrc ? false
 , withOtr ? false
 , pkg-config ? null
+, gpgme ? null
+, gnupg ? null
 , libotr ? null
 , libgcrypt ? null
 , src ? lib.cleanSourceWith {
@@ -33,7 +36,10 @@
 , version ? "4.3.0"
 }:
 
+assert lib.assertMsg (!withOpenpgp || withMail) "withOpenpgp requires withMail";
 assert lib.assertMsg (!withOtr || withIrc) "withOtr requires withIrc";
+assert lib.assertMsg (!withOpenpgp || (pkg-config != null && gpgme != null && gnupg != null))
+  "withOpenpgp requires pkg-config, gpgme and gnupg";
 assert lib.assertMsg (!withOtr || (pkg-config != null && libotr != null && libgcrypt != null))
   "withOtr requires pkg-config, libotr and libgcrypt";
 
@@ -43,9 +49,10 @@ stdenv.mkDerivation {
   cmakeBuildDir = "build-nix";
   cmakeDir = "../build";
 
-  nativeBuildInputs = [ cmake ninja perl ] ++ lib.optional withOtr pkg-config;
+  nativeBuildInputs = [ cmake ninja perl ] ++ lib.optional (withOtr || withOpenpgp) pkg-config;
   buildInputs = [ boost openssl zlib miniupnpc ncurses ]
-    ++ lib.optionals withOtr [ libotr libgcrypt ];
+    ++ lib.optionals withOtr [ libotr libgcrypt ]
+    ++ lib.optionals withOpenpgp [ gpgme gnupg ];
 
   cmakeFlags = [
     "-DCMAKE_BUILD_TYPE=Release"
@@ -58,8 +65,9 @@ stdenv.mkDerivation {
     "-DI2PD_TUI_REQUIRED=ON"
     (lib.cmakeBool "I2PD_BUILD_MAIL" withMail)
     (lib.cmakeBool "I2PD_BUILD_IRC" withIrc)
+    (lib.cmakeBool "I2PD_WITH_OPENPGP" withOpenpgp)
     (lib.cmakeBool "I2PD_WITH_OTR" withOtr)
-    (lib.cmakeBool "CMAKE_EXPORT_COMPILE_COMMANDS" withIrc)
+    (lib.cmakeBool "CMAKE_EXPORT_COMPILE_COMMANDS" (withIrc || withOpenpgp))
     "-DI2PD_APPLICATIONS_REQUIRED=ON"
     "-DI2PD_BUILD_TOOLS=ON"
     "-DI2PD_INSTALL_DOCS=ON"
@@ -71,6 +79,15 @@ stdenv.mkDerivation {
   postInstall = lib.optionalString withMail ''
     test -x "$out/bin/i2pd-mail"
     test -f "$out/share/man/man1/i2pd-mail.1"
+  '' + lib.optionalString withOpenpgp ''
+    # Check the compiled provider and public-import selection
+    # independently of shared library names.
+    providerStatus=0
+    grep -Fq 'I2PD_HAVE_OPENPGP=1' compile_commands.json || providerStatus=$?
+    test "$providerStatus" = 0
+    importStatus=0
+    grep -Fq 'I2PD_HAVE_GPGME_IMPORT=1' compile_commands.json || importStatus=$?
+    test "$importStatus" = 0
   '' + lib.optionalString withIrc ''
     test -x "$out/bin/i2pd-irc"
     test -f "$out/share/man/man1/i2pd-irc.1"
