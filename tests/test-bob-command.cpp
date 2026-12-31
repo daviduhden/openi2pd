@@ -8,20 +8,93 @@
  * bounded line reader rejects a newline-free flood without unbounded
  * growth and keeps a pipelined line queued, an invalid port operand
  * becomes a protocol error instead of a throwing conversion, the
- * concurrent-session cap is enforced, and the private-key reply stays
- * disabled unless the option is explicit. No socket, destination or
- * tunnel is created.
+ * concurrent-session cap is enforced, the private-key reply stays
+ * disabled unless the option is explicit, and local host classification
+ * plus asynchronous resolution/timeout/cancellation paths stay bounded
+ * using loopback sockets and localhost resolver arming without creating a
+ * destination, tunnel or proxy.
  *
  */
 
+#include <array>
 #include <atomic>
+#include <cassert>
+#include <chrono>
 #include <iostream>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
+#include <boost/asio.hpp>
+
 #include "BOB.h"
+#include "Config.h"
+
+namespace i2p::client
+{
+struct BOBCommandTestAccess
+{
+	static void Begin (BOBCommandSession & session, const std::string & inhost, const std::string & outhost)
+	{
+		session.m_InHost = inhost;
+		session.m_OutHost = outhost;
+		BOBCommandSession::HostResolution resolution;
+		assert (session.PrepareStartHosts (resolution));
+		assert (resolution.needIn || resolution.needOut);
+		session.StartHostResolution (std::move (resolution));
+		// Cancel the real localhost lookup so its asynchronous completion
+		// cannot race the injected completion/timeout/teardown fixtures.
+		if (session.m_ResolveResolver) session.m_ResolveResolver->cancel ();
+	}
+
+	static uint64_t Generation (const BOBCommandSession & session) { return session.m_ResolveGeneration; }
+	static bool HasPending (const BOBCommandSession & session) { return session.m_PendingStart.has_value (); }
+	static bool HasResolver (const BOBCommandSession & session)
+	{
+		return static_cast<bool> (session.m_ResolveResolver);
+	}
+	static bool InResolved (const BOBCommandSession & session)
+	{
+		return session.m_PendingStart && session.m_PendingStart->doneIn;
+	}
+	static bool OutResolved (const BOBCommandSession & session)
+	{
+		return session.m_PendingStart && session.m_PendingStart->doneOut;
+	}
+	static std::chrono::steady_clock::time_point Expiry (const BOBCommandSession & session)
+	{
+		return session.m_ResolveTimer.expiry ();
+	}
+	static size_t SendBufferSize (const BOBCommandSession & session)
+	{
+		return session.m_ReplyDraft.size () + session.m_PendingReplyBytes;
+	}
+	static void QueueReplies (BOBCommandSession & session)
+	{
+		session.SendReplyOK ("first");
+		session.SendReplyOK ("second");
+	}
+	static void Resolve (BOBCommandSession & session, uint64_t generation, bool inbound,
+		std::optional<boost::asio::ip::address> address)
+	{
+		session.HandleStartHostResult (generation, inbound, address);
+	}
+	static void Timeout (BOBCommandSession & session, uint64_t generation)
+	{
+		session.HandleStartHostResolutionTimeout ({ }, generation);
+	}
+	static size_t PendingSessions (const BOBCommandChannel & channel)
+	{
+		std::lock_guard lock (channel.m_PendingSessionsMutex);
+		return channel.m_PendingSessions.size ();
+	}
+};
+}
 
 namespace
 {
@@ -38,6 +111,7 @@ void Check (bool condition, const std::string & what)
 int main ()
 {
 	using namespace i2p::client;
+	i2p::config::Init ();
 
 	// --- bounded line reader
 	// ----------------------------------------------
@@ -207,6 +281,181 @@ int main ()
 		for (auto & worker : workers) worker.join ();
 		Check (succeeded.load () > 0, "contended admission still succeeds");
 		Check (shared.active.load () == 0, "contended admission returns to zero");
+	}
+
+	// --- local host classification
+	// -----------------------------------------------
+	{
+		boost::asio::ip::address address;
+		Check (ClassifyBOBHost ("", address) == BOBHostKind::Empty, "empty host is unset");
+		Check (ClassifyBOBHost ("127.0.0.1", address) == BOBHostKind::Literal, "IPv4 literal");
+		Check (address == boost::asio::ip::address_v4::loopback (), "IPv4 literal address is preserved");
+		Check (ClassifyBOBHost ("::1", address) == BOBHostKind::Literal, "IPv6 literal");
+		Check (address == boost::asio::ip::address_v6::loopback (), "IPv6 literal address is preserved");
+		Check (ClassifyBOBHost ("localhost", address) == BOBHostKind::Hostname, "localhost is a hostname");
+		Check (ClassifyBOBHost ("target.example", address) == BOBHostKind::Hostname, "ordinary hostname");
+		Check (ClassifyBOBHost ("a-b.c1", address) == BOBHostKind::Hostname, "hyphenated hostname");
+		Check (IsValidBOBHostname ("localhost"), "valid hostname grammar");
+		Check (!IsValidBOBHostname (""), "empty hostname rejected");
+		Check (!IsValidBOBHostname ("-bad"), "leading hyphen rejected");
+		Check (!IsValidBOBHostname ("bad-"), "trailing hyphen rejected");
+		Check (!IsValidBOBHostname ("a..b"), "empty label rejected");
+		Check (!IsValidBOBHostname ("a."), "trailing dot rejected");
+		Check (!IsValidBOBHostname ("bad host"), "space rejected");
+		Check (!IsValidBOBHostname ("bad_host"), "underscore rejected");
+		Check (!IsValidBOBHostname ("node.i2p"), "I2P name rejected before DNS");
+		Check (!IsValidBOBHostname ("NODE.I2P.ALT"), "I2P alt name rejected before DNS");
+		Check (!IsValidBOBHostname ("127.1"), "numeric shorthand rejected as hostname");
+		Check (!IsValidBOBHostname ("0x7f.0.0.1"), "hex numeric shorthand rejected as hostname");
+		Check (!IsValidBOBHostname (std::string (64, 'a')), "overlong label rejected");
+		Check (!IsValidBOBHostname (std::string (254, 'a')), "overlong name rejected");
+		Check (ClassifyBOBHost ("node.i2p", address) == BOBHostKind::Invalid, "I2P target is invalid");
+		Check (ClassifyBOBHost ("127.1", address) == BOBHostKind::Invalid, "numeric shorthand is rejected");
+		Check (ClassifyBOBHost ("0x7f.0.0.1", address) == BOBHostKind::Invalid, "hex numeric shorthand is rejected");
+		Check (ClassifyBOBHost ("999.999.999.999", address) == BOBHostKind::Invalid, "invalid IPv4 is rejected");
+	}
+
+	// --- synthetic asynchronous host resolution
+	// ------------------------------------------
+	{
+		BOBCommandChannel channel ("127.0.0.1", 0);
+		auto & service = channel.GetService ();
+		boost::asio::ip::tcp::acceptor listener (
+			service, boost::asio::ip::tcp::endpoint (boost::asio::ip::address_v4::loopback (), 0));
+		auto makeSession = [&] (boost::asio::ip::tcp::socket & client)
+		{
+			auto session = std::make_shared<BOBCommandSession> (channel);
+			client.connect (listener.local_endpoint ());
+			listener.accept (session->GetSocket ());
+			return session;
+		};
+		auto drain = [&] ()
+		{
+			service.restart ();
+			while (service.poll_one () != 0)
+			{
+			}
+		};
+
+		// Replies arriving while a write is in flight are queued instead of
+		// overlapping the active buffer or closing the session.
+		{
+			boost::asio::ip::tcp::socket client (service);
+			auto session = makeSession (client);
+			BOBCommandTestAccess::QueueReplies (*session);
+			drain ();
+			Check (session->m_IsOpen, "queued replies keep the session open");
+			std::array<char, 64> buffer { };
+			boost::system::error_code ec;
+			const auto count = client.read_some (boost::asio::buffer (buffer), ec);
+			const std::string replies (buffer.data (), ec ? size_t { 0 } : count);
+			Check (replies == "OK first\nOK second\n", "asynchronous replies are serialized without overlap");
+			session->Terminate ();
+			drain ();
+		}
+
+		// Timeout retires the generation, clears resolver/pending state and
+		// ignores a stale resolver completion without a second reply.
+		{
+			boost::asio::ip::tcp::socket client (service);
+			auto session = makeSession (client);
+			const auto before = std::chrono::steady_clock::now ();
+			BOBCommandTestAccess::Begin (*session, "localhost", "127.0.0.1");
+			const auto generation = BOBCommandTestAccess::Generation (*session);
+			Check (generation != 0, "resolution generation armed");
+			Check (BOBCommandTestAccess::HasPending (*session), "resolution is pending");
+			Check (BOBCommandTestAccess::HasResolver (*session), "resolver is owned while pending");
+			const auto expiry = BOBCommandTestAccess::Expiry (*session);
+			Check (expiry > before, "resolution deadline is in the future");
+			Check (expiry <= before + std::chrono::milliseconds (BOB_HOST_RESOLUTION_TIMEOUT + 1000),
+				"resolution deadline is bounded");
+			Check (BOBCommandTestAccess::PendingSessions (channel) == 1, "pending session is tracked");
+			BOBCommandTestAccess::Timeout (*session, generation);
+			Check (!BOBCommandTestAccess::HasPending (*session), "timeout clears pending resolution");
+			Check (!BOBCommandTestAccess::HasResolver (*session), "timeout releases resolver");
+			Check (BOBCommandTestAccess::Generation (*session) != generation, "timeout retires generation");
+			Check (BOBCommandTestAccess::PendingSessions (channel) == 0, "timeout untracks session");
+			const auto replySize = BOBCommandTestAccess::SendBufferSize (*session);
+			Check (replySize > 0, "timeout queues an error reply");
+			BOBCommandTestAccess::Resolve (*session, generation, true, boost::asio::ip::address_v4::loopback ());
+			Check (BOBCommandTestAccess::SendBufferSize (*session) == replySize, "stale completion is ignored");
+			session->Terminate ();
+			drain ();
+		}
+
+		// Two hostnames resolve sequentially; a failure on the second host
+		// clears the whole operation and rejects later completions.
+		{
+			boost::asio::ip::tcp::socket client (service);
+			auto session = makeSession (client);
+			BOBCommandTestAccess::Begin (*session, "localhost", "localhost");
+			const auto generation = BOBCommandTestAccess::Generation (*session);
+			Check (generation != 0, "two-host resolution armed");
+			BOBCommandTestAccess::Resolve (*session, generation, true, boost::asio::ip::address_v4::loopback ());
+			Check (BOBCommandTestAccess::HasPending (*session), "second host keeps operation pending");
+			Check (BOBCommandTestAccess::HasResolver (*session), "second host arms resolver");
+			Check (BOBCommandTestAccess::InResolved (*session), "first host recorded");
+			Check (!BOBCommandTestAccess::OutResolved (*session), "second host not resolved yet");
+			Check (BOBCommandTestAccess::Generation (*session) == generation, "same operation generation");
+			BOBCommandTestAccess::Resolve (*session, generation, false, std::nullopt);
+			Check (!BOBCommandTestAccess::HasPending (*session), "resolution failure clears pending");
+			Check (!BOBCommandTestAccess::HasResolver (*session), "resolution failure releases resolver");
+			Check (BOBCommandTestAccess::Generation (*session) != generation, "failure retires generation");
+			Check (BOBCommandTestAccess::PendingSessions (channel) == 0, "failure untracks session");
+			const auto replySize = BOBCommandTestAccess::SendBufferSize (*session);
+			Check (replySize > 0, "resolution failure queues an error reply");
+			BOBCommandTestAccess::Resolve (*session, generation, false, boost::asio::ip::address_v6::loopback ());
+			Check (BOBCommandTestAccess::SendBufferSize (*session) == replySize, "stale failure completion ignored");
+			session->Terminate ();
+			drain ();
+		}
+
+		// Terminate and channel Stop cancel a pending resolver immediately.
+		{
+			boost::asio::ip::tcp::socket client (service);
+			auto session = makeSession (client);
+			BOBCommandTestAccess::Begin (*session, "localhost", "127.0.0.1");
+			const auto generation = BOBCommandTestAccess::Generation (*session);
+			Check (BOBCommandTestAccess::PendingSessions (channel) == 1, "terminate fixture tracked");
+			session->Terminate ();
+			Check (!BOBCommandTestAccess::HasPending (*session), "terminate clears pending resolution");
+			Check (!BOBCommandTestAccess::HasResolver (*session), "terminate releases resolver");
+			Check (BOBCommandTestAccess::Generation (*session) != generation, "terminate retires generation");
+			Check (BOBCommandTestAccess::PendingSessions (channel) == 0, "terminate untracks session");
+			BOBCommandTestAccess::Resolve (*session, generation, true, boost::asio::ip::address_v4::loopback ());
+			Check (!BOBCommandTestAccess::HasPending (*session), "terminated completion ignored");
+			drain ();
+		}
+		{
+			boost::asio::ip::tcp::socket client (service);
+			auto session = makeSession (client);
+			BOBCommandTestAccess::Begin (*session, "localhost", "127.0.0.1");
+			Check (BOBCommandTestAccess::HasPending (*session), "client-close fixture pending");
+			Check (BOBCommandTestAccess::PendingSessions (channel) == 1, "client-close fixture tracked");
+			boost::system::error_code ignored;
+			client.close (ignored);
+			drain ();
+			Check (!BOBCommandTestAccess::HasPending (*session), "client close clears pending resolution");
+			Check (!BOBCommandTestAccess::HasResolver (*session), "client close releases resolver");
+			Check (BOBCommandTestAccess::PendingSessions (channel) == 0, "client close untracks session");
+			session->Terminate ();
+			drain ();
+		}
+		{
+			boost::asio::ip::tcp::socket client (service);
+			auto session = makeSession (client);
+			BOBCommandTestAccess::Begin (*session, "localhost", "127.0.0.1");
+			const auto generation = BOBCommandTestAccess::Generation (*session);
+			Check (BOBCommandTestAccess::PendingSessions (channel) == 1, "stop fixture tracked");
+			channel.Stop ();
+			Check (!BOBCommandTestAccess::HasPending (*session), "channel stop clears pending resolution");
+			Check (!BOBCommandTestAccess::HasResolver (*session), "channel stop releases resolver");
+			Check (BOBCommandTestAccess::Generation (*session) != generation, "channel stop retires generation");
+			Check (BOBCommandTestAccess::PendingSessions (channel) == 0, "channel stop clears registry");
+			BOBCommandTestAccess::Resolve (*session, generation, true, boost::asio::ip::address_v4::loopback ());
+			Check (!BOBCommandTestAccess::HasPending (*session), "stopped completion ignored");
+			drain ();
+		}
 	}
 
 	// --- getkeys opt-in

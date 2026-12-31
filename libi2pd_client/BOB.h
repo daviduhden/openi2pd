@@ -19,9 +19,11 @@
 #include <array>
 #include <atomic>
 #include <charconv>
+#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -43,6 +45,8 @@ namespace client
 {
 	const size_t BOB_COMMAND_BUFFER_SIZE = 1024;
 	const int BOB_PING_TIMEOUT = 8000; // in milliseconds
+	// Bound on asynchronous local hostname resolution for inhost/outhost.
+	constexpr int BOB_HOST_RESOLUTION_TIMEOUT = 8000; // in milliseconds
 
 	// A command line is bounded independently of the socket read size: a
 	// peer that never sends a newline is disconnected instead of growing a
@@ -173,6 +177,20 @@ namespace client
 	// negative or out-of-range value becomes a protocol ERROR reply.
 	BOBPortResult ParseBOBPort (std::string_view operand, uint16_t & port);
 
+	enum class BOBHostKind
+	{
+		Empty,
+		Literal,
+		Hostname,
+		Invalid
+	};
+
+	// Local tunnel endpoint classification. IP literals are preserved
+	// without DNS; ASCII hostnames use the bounded grammar and I2P names
+	// are rejected before any system resolver is armed.
+	BOBHostKind ClassifyBOBHost (std::string_view host, boost::asio::ip::address & address);
+	bool IsValidBOBHostname (std::string_view host);
+
 	// Shared, non-blocking session admission counter.
 	struct BOBAdmissionState
 	{
@@ -296,8 +314,10 @@ namespace client
 		void Start ();
 		void Stop ();
 		void StopTunnels ();
-		void CreateInboundTunnel (uint16_t port, const std::string & inhost);
-		void CreateOutboundTunnel (const std::string & outhost, uint16_t port, bool quiet);
+		void CreateInboundTunnel (
+			uint16_t port, const std::string & inhost, const std::string & resolvedInhost);
+		void CreateOutboundTunnel (
+			const std::string & outhost, const std::string & resolvedOuthost, uint16_t port, bool quiet);
 		const std::string & GetNickname () const { return m_Nickname; }
 		const std::string & GetInHost () const { return m_InHost; }
 		const std::string & GetOutHost () const { return m_OutHost; }
@@ -377,12 +397,35 @@ namespace client
 		void SetTunnelTypeCommandHandler (const char * operand, size_t len);
 
 	private:
+		friend struct BOBCommandTestAccess;
+		friend class BOBCommandChannel;
+
+		struct HostResolution
+		{
+			std::string inHost, outHost;
+			std::string inAddress, outAddress;
+			bool needIn = false, needOut = false;
+			bool doneIn = false, doneOut = false;
+		};
+
+		bool PrepareStartHosts (HostResolution & resolution);
+		void StartHostResolution (HostResolution resolution);
+		void ResolveNextStartHost (uint64_t generation);
+		void HandleStartHostResult (uint64_t generation, bool inbound,
+			std::optional<boost::asio::ip::address> address);
+		void HandleStartHostResolutionTimeout (const boost::system::error_code & ecode, uint64_t generation);
+		void FailStartResolution (uint64_t generation, std::string_view message);
+		void CancelStartResolution (bool untrack);
+		void CompleteStart (HostResolution resolution);
+
 		void Receive ();
 		void Read ();
 		void HandleReceivedBytes (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void HandleLine ();
 
 		void Send ();
+		void StartNextReplyWrite ();
+		void ClearQueuedReplies ();
 		void HandleSent (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void SendReplyOK (std::string_view msg);
 		void SendReplyOK (const std::vector<std::string_view> & strings);
@@ -394,9 +437,18 @@ namespace client
 	private:
 		BOBCommandChannel & m_Owner;
 		boost::asio::ip::tcp::socket m_Socket;
+		boost::asio::steady_timer m_ResolveTimer;
+		std::shared_ptr<boost::asio::ip::tcp::resolver> m_ResolveResolver;
+		uint64_t m_ResolveGeneration = 0;
+		std::optional<HostResolution> m_PendingStart;
 		std::array<char, BOB_COMMAND_BUFFER_SIZE> m_ReadBuffer;
+		bool m_ReadInFlight = false;
+		bool m_WriteInFlight = false;
 		BOBCommandLineReader m_LineReader;
-		boost::asio::streambuf m_SendBuffer;
+		std::string m_ReplyDraft;
+		std::string m_ActiveReply;
+		std::deque<std::string> m_ReplyQueue;
+		size_t m_PendingReplyBytes = 0;
 		std::shared_ptr<BOBAdmissionState> m_Admission;
 		bool m_Admitted = false;
 		bool m_IsOpen, m_IsQuiet, m_IsActive;
@@ -448,12 +500,20 @@ namespace client
 		bool IsGetKeysAllowed () const { return m_AllowGetKeys; }
 
 	private:
+		friend class BOBCommandSession;
+		friend struct BOBCommandTestAccess;
+		void TrackPendingSession (const std::shared_ptr<BOBCommandSession> & session);
+		void UntrackPendingSession (const std::shared_ptr<BOBCommandSession> & session);
+
 		void Accept ();
 		void HandleAccept (const boost::system::error_code & ecode, std::shared_ptr<BOBCommandSession> session);
 
 	private:
 		boost::asio::ip::tcp::acceptor m_Acceptor;
 		std::shared_ptr<BOBAdmissionState> m_Admission { std::make_shared<BOBAdmissionState> () };
+		mutable std::mutex m_PendingSessionsMutex;
+		std::set<std::shared_ptr<BOBCommandSession>, std::owner_less<std::shared_ptr<BOBCommandSession>>>
+			m_PendingSessions;
 		bool m_AllowGetKeys = BOB_DEFAULT_ALLOW_GETKEYS;
 		std::map<std::string, std::shared_ptr<BOBDestination>> m_Destinations;
 		std::map<std::string_view, BOBCommandHandler> m_CommandHandlers;

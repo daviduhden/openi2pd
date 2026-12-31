@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cerrno>
+#include <chrono>
 #include <vector>
 #include "Log.h"
 #include "ClientContext.h"
@@ -120,6 +121,62 @@ namespace client
 		if (value > 65535) return BOBPortResult::OutOfRange;
 		port = static_cast<uint16_t> (value);
 		return BOBPortResult::Ok;
+	}
+
+	bool IsValidBOBHostname (std::string_view host)
+	{
+		if (host.empty () || host.size () > 253) return false;
+		if (IsI2PHost (host)) return false;
+		const auto numericLabel = [] (std::string_view label)
+		{
+			const bool hex = label.size () > 2 && label[0] == '0' && (label[1] == 'x' || label[1] == 'X');
+			for (std::size_t i = hex ? 2 : 0; i < label.size (); ++i)
+			{
+				const unsigned char c = label[i];
+				const bool digit = c >= '0' && c <= '9';
+				const bool hexDigit = digit || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+				if (hex ? !hexDigit : !digit) return false;
+			}
+			return true;
+		};
+		bool numericLike = true;
+		std::size_t start = 0;
+		for (;;)
+		{
+			const auto dot = host.find ('.', start);
+			const auto end = dot == std::string_view::npos ? host.size () : dot;
+			const auto length = end - start;
+			if (!length || length > 63) return false;
+			if (host[start] == '-' || host[end - 1] == '-') return false;
+			if (!numericLabel (host.substr (start, length))) numericLike = false;
+			for (std::size_t i = start; i < end; ++i)
+			{
+				const unsigned char c = host[i];
+				if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'))
+					return false;
+			}
+			if (dot == std::string_view::npos) return !numericLike;
+			start = end + 1;
+			if (start >= host.size ()) return false;
+		}
+	}
+
+	BOBHostKind ClassifyBOBHost (std::string_view host, boost::asio::ip::address & address)
+	{
+		address = boost::asio::ip::address ();
+		if (host.empty ()) return BOBHostKind::Empty;
+		boost::system::error_code ec;
+		auto parsed = boost::asio::ip::make_address (host, ec);
+		if (!ec)
+		{
+			address = parsed;
+			return BOBHostKind::Literal;
+		}
+		// Preserve the literal-only refusal for numeric shorthand aliases;
+		// they must not silently become a hostname lookup.
+		if (host.find_first_not_of ("0123456789.") == std::string_view::npos) return BOBHostKind::Invalid;
+		if (!IsValidBOBHostname (host)) return BOBHostKind::Invalid;
+		return BOBHostKind::Hostname;
 	}
 
 	bool TryAcquireBOBSession (BOBAdmissionState & state)
@@ -573,7 +630,8 @@ namespace client
 		}
 	}
 
-	void BOBDestination::CreateInboundTunnel (uint16_t port, const std::string & inhost)
+	void BOBDestination::CreateInboundTunnel (
+		uint16_t port, const std::string & inhost, const std::string & resolvedInhost)
 	{
 		if (!m_InboundTunnel)
 		{
@@ -581,35 +639,37 @@ namespace client
 			m_InPort = port;
 			m_InHost = inhost;
 			boost::asio::ip::tcp::endpoint ep (boost::asio::ip::tcp::v4 (), port);
-			if (!inhost.empty ())
+			if (!resolvedInhost.empty ())
 			{
 				boost::system::error_code ec;
-				auto addr = boost::asio::ip::make_address (inhost, ec);
+				auto addr = boost::asio::ip::make_address (resolvedInhost, ec);
 				if (!ec)
 					ep.address (addr);
 				else
-					LogPrint (eLogError, "BOB: ", ec.message ());
+					LogPrint (eLogError, "BOB: Invalid resolved inhost address");
 			}
 			m_InboundTunnel = std::make_shared<BOBI2PInboundTunnel> (ep, m_LocalDestination);
 		}
 	}
 
-	void BOBDestination::CreateOutboundTunnel (const std::string & outhost, uint16_t port, bool quiet)
+	void BOBDestination::CreateOutboundTunnel (
+		const std::string & outhost, const std::string & resolvedOuthost, uint16_t port, bool quiet)
 	{
 		if (!m_OutboundTunnel)
 		{
 			// update outport and outhost (user can stop tunnel and change)
 			m_OutPort = port;
 			m_OutHost = outhost;
-			m_OutboundTunnel = std::make_shared<BOBI2POutboundTunnel> (outhost, port, m_LocalDestination, quiet);
+			m_OutboundTunnel
+				= std::make_shared<BOBI2POutboundTunnel> (resolvedOuthost, port, m_LocalDestination, quiet);
 		}
 	}
 
 	BOBCommandSession::BOBCommandSession (BOBCommandChannel & owner)
 		: m_Owner (owner)
 		, m_Socket (m_Owner.GetService ())
+		, m_ResolveTimer (m_Owner.GetService ())
 		, m_ReadBuffer { }
-		, m_SendBuffer (BOB_MAX_REPLY_SIZE)
 		, m_IsOpen (true)
 		, m_IsQuiet (false)
 		, m_IsActive (false)
@@ -622,6 +682,7 @@ namespace client
 
 	BOBCommandSession::~BOBCommandSession ()
 	{
+		CancelStartResolution (false);
 		if (m_Admitted && m_Admission) ReleaseBOBSession (*m_Admission);
 	}
 
@@ -636,6 +697,8 @@ namespace client
 
 	void BOBCommandSession::Terminate ()
 	{
+		CancelStartResolution (true);
+		ClearQueuedReplies ();
 		boost::system::error_code ignored;
 		m_Socket.close (ignored);
 		m_IsOpen = false;
@@ -656,6 +719,8 @@ namespace client
 
 	void BOBCommandSession::Read ()
 	{
+		if (m_ReadInFlight || !m_IsOpen) return;
+		m_ReadInFlight = true;
 		m_Socket.async_read_some (boost::asio::buffer (m_ReadBuffer),
 			std::bind (&BOBCommandSession::HandleReceivedBytes, shared_from_this (), std::placeholders::_1,
 				std::placeholders::_2));
@@ -663,6 +728,7 @@ namespace client
 
 	void BOBCommandSession::HandleReceivedBytes (const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
+		m_ReadInFlight = false;
 		if (ecode)
 		{
 			if (ecode != boost::asio::error::operation_aborted)
@@ -678,6 +744,10 @@ namespace client
 			Terminate ();
 			return;
 		}
+		// While start resolves a hostname, or a reply write is outstanding,
+		// keep at most one bounded read and buffer the next line; dispatch
+		// resumes after the write and resolution handoff complete.
+		if (m_PendingStart || m_WriteInFlight) return;
 		Receive ();
 	}
 
@@ -707,13 +777,48 @@ namespace client
 
 	void BOBCommandSession::Send ()
 	{
-		boost::asio::async_write (m_Socket, m_SendBuffer, boost::asio::transfer_all (),
+		if (!m_ReplyDraft.empty ())
+		{
+			if (m_ReplyDraft.size () > BOB_MAX_REPLY_SIZE
+				|| m_PendingReplyBytes > BOB_MAX_REPLY_SIZE - m_ReplyDraft.size ())
+			{
+				// The protocol bounds pending response bytes; a peer that
+				// triggers an unbounded asynchronous reply backlog is closed.
+				Terminate ();
+				return;
+			}
+			m_PendingReplyBytes += m_ReplyDraft.size ();
+			m_ReplyQueue.emplace_back (std::move (m_ReplyDraft));
+			m_ReplyDraft.clear ();
+		}
+		StartNextReplyWrite ();
+	}
+
+	void BOBCommandSession::StartNextReplyWrite ()
+	{
+		if (m_WriteInFlight || m_ReplyQueue.empty ()) return;
+		m_ActiveReply = std::move (m_ReplyQueue.front ());
+		m_ReplyQueue.pop_front ();
+		m_WriteInFlight = true;
+		boost::asio::async_write (m_Socket, boost::asio::buffer (m_ActiveReply), boost::asio::transfer_all (),
 			std::bind (
 				&BOBCommandSession::HandleSent, shared_from_this (), std::placeholders::_1, std::placeholders::_2));
 	}
 
+	void BOBCommandSession::ClearQueuedReplies ()
+	{
+		m_ReplyDraft.clear ();
+		for (const auto & reply : m_ReplyQueue)
+			if (m_PendingReplyBytes >= reply.size ()) m_PendingReplyBytes -= reply.size ();
+		m_ReplyQueue.clear ();
+	}
+
 	void BOBCommandSession::HandleSent (const boost::system::error_code & ecode, std::size_t)
 	{
+		m_WriteInFlight = false;
+		if (m_PendingReplyBytes >= m_ActiveReply.size ()) m_PendingReplyBytes -= m_ActiveReply.size ();
+		else m_PendingReplyBytes = 0;
+		m_ActiveReply.clear ();
 		if (ecode)
 		{
 			LogPrint (eLogError, "BOB: Command channel send error: ", ecode.message ());
@@ -721,7 +826,9 @@ namespace client
 		}
 		else
 		{
-			if (m_IsOpen)
+			if (!m_ReplyQueue.empty ())
+				StartNextReplyWrite ();
+			else if (m_IsOpen)
 				Receive ();
 			else
 				Terminate ();
@@ -730,41 +837,43 @@ namespace client
 
 	void BOBCommandSession::SendReplyOK (std::string_view msg)
 	{
-		std::ostream os (&m_SendBuffer);
-		os << "OK";
-		if (!msg.empty ()) os << " " << msg;
-		os << std::endl;
+		m_ReplyDraft += "OK";
+		if (!msg.empty ())
+		{
+			m_ReplyDraft.push_back (' ');
+			m_ReplyDraft.append (msg);
+		}
+		m_ReplyDraft.push_back ('\n');
 		Send ();
 	}
 
 	void BOBCommandSession::SendReplyOK (const std::vector<std::string_view> & strings)
 	{
-		std::ostream os (&m_SendBuffer);
-		os << "OK";
-		if (!strings.empty ()) os << " ";
-		for (auto & it : strings) os << it;
-		os << std::endl;
+		m_ReplyDraft += "OK";
+		if (!strings.empty ()) m_ReplyDraft.push_back (' ');
+		for (auto & it : strings) m_ReplyDraft.append (it);
+		m_ReplyDraft.push_back ('\n');
 		Send ();
 	}
 
 	void BOBCommandSession::SendReplyError (std::string_view msg)
 	{
-		std::ostream os (&m_SendBuffer);
-		os << "ERROR " << msg << std::endl;
+		m_ReplyDraft += "ERROR ";
+		m_ReplyDraft.append (msg);
+		m_ReplyDraft.push_back ('\n');
 		Send ();
 	}
 
 	void BOBCommandSession::SendVersion ()
 	{
-		std::ostream os (&m_SendBuffer);
-		os << "BOB 00.00.10" << std::endl;
+		m_ReplyDraft += "BOB 00.00.10\n";
 		SendReplyOK (std::string_view ()); // empty string
 	}
 
 	void BOBCommandSession::SendRaw (std::string_view data)
 	{
-		std::ostream os (&m_SendBuffer);
-		os << data << std::endl;
+		m_ReplyDraft.append (data);
+		m_ReplyDraft.push_back ('\n');
 	}
 
 	std::string BOBCommandSession::BuildStatusLine (bool currentTunnel, std::shared_ptr<BOBDestination> dest)
@@ -819,6 +928,11 @@ namespace client
 			SendReplyError ("tunnel is active");
 			return;
 		}
+		if (m_PendingStart)
+		{
+			SendReplyError ("host resolution already pending");
+			return;
+		}
 		if (!m_Keys.GetPublic ()) // keys are set ?
 		{
 			SendReplyError ("Keys must be set.");
@@ -829,28 +943,8 @@ namespace client
 			SendReplyError ("(inhost):inport or outhost:outport must be set.");
 			return;
 		}
-		if (!m_InHost.empty ())
-		{
-			// TODO: FIXME: temporary validation, until hostname support is added
-			boost::system::error_code ec;
-			boost::asio::ip::make_address (m_InHost, ec);
-			if (ec)
-			{
-				SendReplyError ("inhost must be a valid IPv4 address.");
-				return;
-			}
-		}
-		if (!m_OutHost.empty ())
-		{
-			// TODO: FIXME: temporary validation, until hostname support is added
-			boost::system::error_code ec;
-			boost::asio::ip::make_address (m_OutHost, ec);
-			if (ec)
-			{
-				SendReplyError ("outhost must be a IPv4 address.");
-				return;
-			}
-		}
+		HostResolution resolution;
+		if (!PrepareStartHosts (resolution)) return;
 
 		if (m_Options.Contains (I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE)
 			&& !i2p::stream::ParseStreamingMessageSize (m_Options[I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE]))
@@ -858,20 +952,220 @@ namespace client
 			SendReplyError ("Invalid Streaming payload ceiling");
 			return;
 		}
+		if (resolution.needIn || resolution.needOut)
+		{
+			StartHostResolution (std::move (resolution));
+			return;
+		}
+		CompleteStart (std::move (resolution));
+	}
+
+	bool BOBCommandSession::PrepareStartHosts (HostResolution & resolution)
+	{
+		auto classify = [this] (const std::string & host, bool inbound, bool & needResolution,
+								std::string & resolvedAddress, std::string & unresolvedHost)
+		{
+			boost::asio::ip::address address;
+			const auto kind = ClassifyBOBHost (host, address);
+			if (kind == BOBHostKind::Empty)
+			{
+				resolvedAddress.clear ();
+				return true;
+			}
+			if (kind == BOBHostKind::Literal)
+			{
+				resolvedAddress = host;
+				return true;
+			}
+			if (kind == BOBHostKind::Hostname)
+			{
+				needResolution = true;
+				unresolvedHost = host;
+				return true;
+			}
+			SendReplyError (inbound ? "inhost must be a valid IP address or hostname."
+									: "outhost must be a valid IP address or hostname.");
+			return false;
+		};
+		if (!classify (m_InHost, true, resolution.needIn, resolution.inAddress, resolution.inHost)) return false;
+		if (!classify (m_OutHost, false, resolution.needOut, resolution.outAddress, resolution.outHost)) return false;
+		return true;
+	}
+
+	void BOBCommandSession::StartHostResolution (HostResolution resolution)
+	{
+		m_PendingStart = std::move (resolution);
+		m_Owner.TrackPendingSession (shared_from_this ());
+		const auto generation = ++m_ResolveGeneration;
+		m_ResolveTimer.expires_after (std::chrono::milliseconds (BOB_HOST_RESOLUTION_TIMEOUT));
+		m_ResolveTimer.async_wait (
+			[weak = weak_from_this (), generation] (const boost::system::error_code & ecode)
+			{
+				if (auto session = weak.lock ()) session->HandleStartHostResolutionTimeout (ecode, generation);
+			});
+		ResolveNextStartHost (generation);
+		if (!m_LineReader.HasCompleteLine ()) Read ();
+	}
+
+	void BOBCommandSession::ResolveNextStartHost (uint64_t generation)
+	{
+		if (generation != m_ResolveGeneration || !m_PendingStart) return;
+		if (m_ResolveTimer.expiry () <= std::chrono::steady_clock::now ())
+		{
+			HandleStartHostResolutionTimeout ({ }, generation);
+			return;
+		}
+		auto & pending = *m_PendingStart;
+		bool inbound = false;
+		if (pending.needIn && !pending.doneIn)
+			inbound = true;
+		else if (pending.needOut && !pending.doneOut)
+			inbound = false;
+		else
+		{
+			++m_ResolveGeneration;
+			m_ResolveTimer.cancel ();
+			m_ResolveResolver.reset ();
+			auto resolution = std::move (*m_PendingStart);
+			m_PendingStart.reset ();
+			auto self = shared_from_this ();
+			m_Owner.UntrackPendingSession (self);
+			CompleteStart (std::move (resolution));
+			return;
+		}
+		const auto host = inbound ? pending.inHost : pending.outHost;
+		try
+		{
+			auto resolver = std::make_shared<boost::asio::ip::tcp::resolver> (m_Owner.GetService ());
+			m_ResolveResolver = resolver;
+			resolver->async_resolve (host, "",
+				[weak = weak_from_this (), generation, inbound] (const boost::system::error_code & ecode,
+					boost::asio::ip::tcp::resolver::results_type endpoints)
+				{
+					if (ecode == boost::asio::error::operation_aborted) return;
+					if (auto session = weak.lock ())
+					{
+						std::optional<boost::asio::ip::address> address;
+						if (!ecode && !endpoints.empty ())
+							address = endpoints.begin ()->endpoint ().address ();
+						session->HandleStartHostResult (generation, inbound, address);
+					}
+				});
+		}
+		catch (const std::exception &)
+		{
+			HandleStartHostResult (generation, inbound, std::nullopt);
+		}
+	}
+
+	void BOBCommandSession::HandleStartHostResult (
+		uint64_t generation, bool inbound, std::optional<boost::asio::ip::address> address)
+	{
+		if (generation != m_ResolveGeneration || !m_PendingStart) return;
+		if (m_ResolveTimer.expiry () <= std::chrono::steady_clock::now ())
+		{
+			HandleStartHostResolutionTimeout ({ }, generation);
+			return;
+		}
+		m_ResolveResolver.reset ();
+		if (!address)
+		{
+			FailStartResolution (generation, inbound ? "inhost resolution failed" : "outhost resolution failed");
+			return;
+		}
+		auto & pending = *m_PendingStart;
+		if (inbound)
+		{
+			pending.doneIn = true;
+			pending.inAddress = address->to_string ();
+		}
+		else
+		{
+			pending.doneOut = true;
+			pending.outAddress = address->to_string ();
+		}
+		ResolveNextStartHost (generation);
+	}
+
+	void BOBCommandSession::HandleStartHostResolutionTimeout (
+		const boost::system::error_code & ecode, uint64_t generation)
+	{
+		if (ecode || generation != m_ResolveGeneration || !m_PendingStart) return;
+		FailStartResolution (generation, "host resolution timed out");
+	}
+
+	void BOBCommandSession::FailStartResolution (uint64_t generation, std::string_view message)
+	{
+		if (generation != m_ResolveGeneration || !m_PendingStart) return;
+		++m_ResolveGeneration;
+		m_ResolveTimer.cancel ();
+		if (m_ResolveResolver)
+		{
+			m_ResolveResolver->cancel ();
+			m_ResolveResolver.reset ();
+		}
+		m_PendingStart.reset ();
+		auto self = shared_from_this ();
+		m_Owner.UntrackPendingSession (self);
+		SendReplyError (message);
+	}
+
+	void BOBCommandSession::CancelStartResolution (bool untrack)
+	{
+		++m_ResolveGeneration;
+		m_ResolveTimer.cancel ();
+		if (m_ResolveResolver)
+		{
+			m_ResolveResolver->cancel ();
+			m_ResolveResolver.reset ();
+		}
+		const bool hadPending = m_PendingStart.has_value ();
+		m_PendingStart.reset ();
+		if (hadPending && untrack)
+			if (auto self = weak_from_this ().lock ()) m_Owner.UntrackPendingSession (self);
+	}
+
+	void BOBCommandSession::CompleteStart (HostResolution resolution)
+	{
+		if (!m_IsOpen || !m_Socket.is_open ())
+		{
+			Terminate ();
+			return;
+		}
+		const auto existing = m_Owner.FindDestination (m_Nickname);
+		if ((m_CurrentDestination && existing != m_CurrentDestination) || (!m_CurrentDestination && existing))
+		{
+			SendReplyError ("nickname is already active");
+			return;
+		}
+		if (m_Owner.GetProxy (m_Nickname).first)
+		{
+			SendReplyError ("proxy is already active");
+			return;
+		}
 		if (!m_CurrentDestination)
 		{
-			m_CurrentDestination = std::make_shared<BOBDestination> (
-				i2p::client::context.CreateNewLocalDestination (m_Keys, true, &m_Options), // deleted in clear command
-				m_Nickname, m_InHost, m_OutHost, m_InPort, m_OutPort, m_IsQuiet);
+			try
+			{
+				m_CurrentDestination = std::make_shared<BOBDestination> (
+					i2p::client::context.CreateNewLocalDestination (m_Keys, true, &m_Options), // deleted in clear command
+					m_Nickname, m_InHost, m_OutHost, m_InPort, m_OutPort, m_IsQuiet);
+			}
+			catch (const std::exception &)
+			{
+				SendReplyError ("unable to create destination");
+				return;
+			}
 			m_Owner.AddDestination (m_Nickname, m_CurrentDestination);
 		}
 		switch (m_TunnelType)
 		{
 		case TunnelType::STANDARD:
 		{
-			if (m_InPort) m_CurrentDestination->CreateInboundTunnel (m_InPort, m_InHost);
+			if (m_InPort) m_CurrentDestination->CreateInboundTunnel (m_InPort, m_InHost, resolution.inAddress);
 			if (m_OutPort && !m_OutHost.empty ())
-				m_CurrentDestination->CreateOutboundTunnel (m_OutHost, m_OutPort, m_IsQuiet);
+				m_CurrentDestination->CreateOutboundTunnel (
+					m_OutHost, resolution.outAddress, m_OutPort, m_IsQuiet);
 			m_CurrentDestination->Start ();
 			break;
 		}
@@ -879,8 +1173,8 @@ namespace client
 		{
 			try
 			{
-				auto socksProxy = std::make_shared<i2p::proxy::SOCKSProxy> (m_Nickname, m_InHost, m_InPort, false,
-					m_OutHost, m_OutPort, m_CurrentDestination->GetLocalDestination ());
+				auto socksProxy = std::make_shared<i2p::proxy::SOCKSProxy> (m_Nickname, resolution.inAddress,
+					m_InPort, false, resolution.outAddress, m_OutPort, m_CurrentDestination->GetLocalDestination ());
 				socksProxy->Start ();
 				m_Owner.AddProxy (m_Nickname, std::move (socksProxy), "SOCKS");
 			}
@@ -895,8 +1189,8 @@ namespace client
 		{
 			try
 			{
-				auto httpProxy = std::make_shared<i2p::proxy::HTTPProxy> (m_Nickname, m_InHost, m_InPort, m_OutHost,
-					true, true, m_CurrentDestination->GetLocalDestination ());
+				auto httpProxy = std::make_shared<i2p::proxy::HTTPProxy> (m_Nickname, resolution.inAddress,
+					m_InPort, resolution.outAddress, true, true, m_CurrentDestination->GetLocalDestination ());
 				httpProxy->Start ();
 				m_Owner.AddProxy (m_Nickname, std::move (httpProxy), "HTTPPROXY");
 			}
@@ -1471,9 +1765,32 @@ namespace client
 
 	void BOBCommandChannel::Stop ()
 	{
-		for (auto & it : m_Destinations) it.second->Stop ();
-		m_Acceptor.cancel ();
+		// Join the service thread before touching destination, proxy or
+		// pending-session state that handlers mutate.
 		StopIOService ();
+		m_Acceptor.cancel ();
+		decltype (m_PendingSessions) pending;
+		{
+			std::lock_guard lock (m_PendingSessionsMutex);
+			pending.swap (m_PendingSessions);
+		}
+		for (const auto & session : pending)
+			if (session) session->CancelStartResolution (false);
+		for (auto & it : m_Destinations) it.second->Stop ();
+	}
+
+	void BOBCommandChannel::TrackPendingSession (const std::shared_ptr<BOBCommandSession> & session)
+	{
+		if (!session) return;
+		std::lock_guard lock (m_PendingSessionsMutex);
+		m_PendingSessions.insert (session);
+	}
+
+	void BOBCommandChannel::UntrackPendingSession (const std::shared_ptr<BOBCommandSession> & session)
+	{
+		if (!session) return;
+		std::lock_guard lock (m_PendingSessionsMutex);
+		m_PendingSessions.erase (session);
 	}
 
 	void BOBCommandChannel::AddDestination (const std::string & name, std::shared_ptr<BOBDestination> dest)
