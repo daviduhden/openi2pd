@@ -32,8 +32,8 @@ makepkg --printsrcinfo > /tmp/openi2pd-runit.SRCINFO
 diff -u .SRCINFO /tmp/openi2pd-runit.SRCINFO
 namcap PKGBUILD
 makepkg --syncdeps --cleanbuild
-namcap openi2pd-runit-4.1.0-1-any.pkg.tar.zst
-sudo pacman -U ./openi2pd-runit-4.1.0-1-any.pkg.tar.zst
+namcap openi2pd-runit-4.2.0-1-any.pkg.tar.zst
+sudo pacman -U ./openi2pd-runit-4.2.0-1-any.pkg.tar.zst
 sudo pacman -Rns openi2pd-runit
 ```
 

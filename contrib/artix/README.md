@@ -13,7 +13,7 @@ published in the AUR or in an Artix official repository.
 
 | Directory | Package(s) | Purpose |
 |---|---|---|
-| `openi2pd/` | `openi2pd`, `openi2pd-tui`, `openi2pd-tools`, `openi2pd-doc` | Stable 4.1.0 base packages; no init-system files and no systemd dependency. |
+| `openi2pd/` | `openi2pd`, `openi2pd-tui`, `openi2pd-tools`, `openi2pd-doc` | Stable 4.2.0 base packages; no init-system files and no systemd dependency. |
 | `openi2pd-git/` | `openi2pd-git`, `openi2pd-git-tui`, `openi2pd-git-tools`, `openi2pd-git-doc` | Rolling git base packages that provide/conflict with the stable names. |
 | `openi2pd-openrc/` | `openi2pd-openrc` | OpenRC runscript and `/etc/conf.d/i2pd`. |
 | `openi2pd-runit/` | `openi2pd-runit` | runit service tree under `/etc/runit/sv/i2pd`. |

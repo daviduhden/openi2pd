@@ -6,7 +6,7 @@ and license details.
 # openi2pd on Arch Linux
 
 This directory contains the native pacman/makepkg recipe for the stable
-openi2pd 4.1.0 release. It is maintained in-tree and is not claimed to be
+openi2pd 4.2.0 release. It is maintained in-tree and is not claimed to be
 published in the AUR or in an Arch Linux official repository.
 
 ## Package split
@@ -50,10 +50,10 @@ makepkg --printsrcinfo > /tmp/openi2pd.SRCINFO
 diff -u .SRCINFO /tmp/openi2pd.SRCINFO
 namcap PKGBUILD
 makepkg --syncdeps --cleanbuild
-namcap openi2pd-4.1.0-1-x86_64.pkg.tar.zst \
-  openi2pd-tui-4.1.0-1-x86_64.pkg.tar.zst \
-  openi2pd-tools-4.1.0-1-x86_64.pkg.tar.zst \
-  openi2pd-doc-4.1.0-1-any.pkg.tar.zst
+namcap openi2pd-4.2.0-1-x86_64.pkg.tar.zst \
+  openi2pd-tui-4.2.0-1-x86_64.pkg.tar.zst \
+  openi2pd-tools-4.2.0-1-x86_64.pkg.tar.zst \
+  openi2pd-doc-4.2.0-1-any.pkg.tar.zst
 ```
 
 A clean-chroot build can be run with the Arch devtools command
@@ -66,10 +66,10 @@ git variant.
 ## Install, upgrade and remove
 
 ```sh
-sudo pacman -U ./openi2pd-4.1.0-1-x86_64.pkg.tar.zst \
-  ./openi2pd-tui-4.1.0-1-x86_64.pkg.tar.zst \
-  ./openi2pd-tools-4.1.0-1-x86_64.pkg.tar.zst \
-  ./openi2pd-doc-4.1.0-1-any.pkg.tar.zst
+sudo pacman -U ./openi2pd-4.2.0-1-x86_64.pkg.tar.zst \
+  ./openi2pd-tui-4.2.0-1-x86_64.pkg.tar.zst \
+  ./openi2pd-tools-4.2.0-1-x86_64.pkg.tar.zst \
+  ./openi2pd-doc-4.2.0-1-any.pkg.tar.zst
 sudo systemctl enable --now i2pd.service
 sudo pacman -Rns openi2pd-doc openi2pd-tools openi2pd-tui openi2pd
 ```

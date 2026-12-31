@@ -33,8 +33,8 @@ makepkg --printsrcinfo > /tmp/openi2pd-openrc.SRCINFO
 diff -u .SRCINFO /tmp/openi2pd-openrc.SRCINFO
 namcap PKGBUILD
 makepkg --syncdeps --cleanbuild
-namcap openi2pd-openrc-4.1.0-1-any.pkg.tar.zst
-sudo pacman -U ./openi2pd-openrc-4.1.0-1-any.pkg.tar.zst
+namcap openi2pd-openrc-4.2.0-1-any.pkg.tar.zst
+sudo pacman -U ./openi2pd-openrc-4.2.0-1-any.pkg.tar.zst
 sudo pacman -Rns openi2pd-openrc
 ```
 

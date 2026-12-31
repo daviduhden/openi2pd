@@ -7,8 +7,9 @@ and license details.
 
 This directory contains native pacman/makepkg directories for openi2pd:
 
-- [`openi2pd/`](openi2pd/README.md) — stable `v4.1.0` source release,
-  SHA-256 pinned to `c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3`,
+- [`openi2pd/`](openi2pd/README.md) — stable `v4.2.0` source release,
+  SHA-256 pinned to `23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1`,
+  matching `contrib/rpm/source.sha256` and the recipe's `PKGBUILD`,
   built with CMake/Ninja and split into `openi2pd`, `openi2pd-tui`,
   `openi2pd-tools` and `openi2pd-doc`.
 - [`openi2pd-git/`](openi2pd-git/README.md) — rolling git variant with
