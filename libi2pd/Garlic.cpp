@@ -2340,9 +2340,9 @@ namespace garlic
 				break;
 			}
 			if (IsDuplicateClove (msgID, expiration)) break;
-			if (!IsAllowedTargetedCloveMessageType (typeID))
+			if (!IsAllowedTargetedCloveMessageType (static_cast<uint8_t> (typeID)))
 			{
-				RejectTargetedCloveType ("tunnel-mode ECIES", typeID);
+				RejectTargetedCloveType ("tunnel-mode ECIES", static_cast<uint8_t> (typeID));
 				break;
 			}
 			const size_t offset = static_cast<size_t> (buf - buf1);
@@ -2428,9 +2428,9 @@ namespace garlic
 			const bool fromTunnel = IsCurrentI2NPCloveFromTunnel ();
 			// Java InboundMessageDistributor applies its targeted-clove type
 			// filter before local or remote dispatch for both origins.
-			if (!IsAllowedTargetedCloveMessageType (typeID))
+			if (!IsAllowedTargetedCloveMessageType (static_cast<uint8_t> (typeID)))
 			{
-				RejectTargetedCloveType ("router-mode ECIES", typeID);
+				RejectTargetedCloveType ("router-mode ECIES", static_cast<uint8_t> (typeID));
 				break;
 			}
 			const auto localRouter = i2p::context.GetIdentity ();

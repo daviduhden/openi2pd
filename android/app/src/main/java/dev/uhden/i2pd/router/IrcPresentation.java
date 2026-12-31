@@ -174,7 +174,8 @@ final class IrcPresentation {
         int split = rest.indexOf(' ');
         String first = split < 0 ? rest : rest.substring(0, split);
         String tail = split < 0 ? "" : rest.substring(split + 1).trim();
-        String args = channel(first) ? tail : rest;
+        String args = channel(first) && !first.matches("[+-][ovb]|[+-][imnpst]+")
+                ? tail : rest;
         return switch (verb) {
             case "/join", "/switch" -> channel(rest);
             case "/query" -> view.allowPlain() && peer(rest);

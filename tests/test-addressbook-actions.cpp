@@ -79,12 +79,12 @@ public:
 		sources = saved;
 		return true;
 	}
-	bool LoadAddressProperties (AddressBookStorage::AddressProperties & loaded) override
+	bool LoadAddressProperties (i2p::client::AddressBookStorage::AddressProperties & loaded) override
 	{
 		loaded = propertyRows;
 		return true;
 	}
-	bool SaveAddressProperties (const AddressBookStorage::AddressProperties & saved) override
+	bool SaveAddressProperties (const i2p::client::AddressBookStorage::AddressProperties & saved) override
 	{
 		propertySaveAttempts++;
 		if (failPropertySavesRemaining > 0)
@@ -100,7 +100,7 @@ public:
 	std::map<i2p::data::IdentHash, std::shared_ptr<const i2p::data::IdentityEx>> identities;
 	std::vector<std::string> deleted;
 	std::map<std::string, std::string, std::less<>> sources;
-	AddressBookStorage::AddressProperties propertyRows;
+	i2p::client::AddressBookStorage::AddressProperties propertyRows;
 	int saveCount = 0;
 	int propertySaveCount = 0;
 	int propertySaveAttempts = 0;
@@ -109,7 +109,7 @@ public:
 
 struct PropertyPersistenceProbe
 {
-	AddressBookStorage::AddressProperties rows;
+	i2p::client::AddressBookStorage::AddressProperties rows;
 	int attempts = 0;
 	int failuresRemaining = 0;
 };
@@ -122,13 +122,13 @@ public:
 	{
 	}
 
-	bool LoadAddressProperties (AddressBookStorage::AddressProperties & loaded) override
+	bool LoadAddressProperties (i2p::client::AddressBookStorage::AddressProperties & loaded) override
 	{
 		loaded = m_Probe->rows;
 		return true;
 	}
 
-	bool SaveAddressProperties (const AddressBookStorage::AddressProperties & saved) override
+	bool SaveAddressProperties (const i2p::client::AddressBookStorage::AddressProperties & saved) override
 	{
 		++m_Probe->attempts;
 		if (m_Probe->failuresRemaining > 0)
@@ -149,11 +149,11 @@ private:
 class DefaultCallbacksStorage final : public FakeStorage
 {
 public:
-	bool LoadAddressProperties (AddressBookStorage::AddressProperties & props) override
+	bool LoadAddressProperties (i2p::client::AddressBookStorage::AddressProperties & props) override
 	{
 		return AddressBookStorage::LoadAddressProperties (props);
 	}
-	bool SaveAddressProperties (const AddressBookStorage::AddressProperties & props) override
+	bool SaveAddressProperties (const i2p::client::AddressBookStorage::AddressProperties & props) override
 	{
 		return AddressBookStorage::SaveAddressProperties (props);
 	}

@@ -1713,7 +1713,7 @@ namespace data
 		const auto target = v4 ? eNTCP2V4 : eNTCP2V6;
 		EraseAddressCandidates (*candidates, [target] (const Address & address)
 			{ return AddressBelongsToTransportFamily (address, target); });
-		const uint8_t family = v4 ? AddressCaps::eV4 : AddressCaps::eV6;
+		const uint8_t family = static_cast<uint8_t> (v4 ? AddressCaps::eV4 : AddressCaps::eV6);
 		for (auto & address : *candidates)
 			if (address && address->IsNTCP2 ()) address->caps &= ~family;
 		if (v4)
@@ -1802,7 +1802,7 @@ namespace data
 		const auto target = v4 ? eSSU2V4 : eSSU2V6;
 		EraseAddressCandidates (*candidates, [target] (const Address & address)
 			{ return AddressBelongsToTransportFamily (address, target); });
-		const uint8_t family = v4 ? AddressCaps::eV4 : AddressCaps::eV6;
+		const uint8_t family = static_cast<uint8_t> (v4 ? AddressCaps::eV4 : AddressCaps::eV6);
 		for (auto & address : *candidates)
 			if (address && address->IsSSU2 ()) address->caps &= ~family;
 		if (v4)

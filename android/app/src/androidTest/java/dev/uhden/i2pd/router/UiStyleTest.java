@@ -155,7 +155,7 @@ public final class UiStyleTest {
 
             MaterialButton danger = UiFactory.dangerButton(context);
             assertEquals(MaterialColors.getColor(
-                                 danger, com.google.android.material.R.attr.colorError),
+                                 danger, androidx.appcompat.R.attr.colorError),
                     danger.getBackgroundTintList().getDefaultColor());
             assertEquals(MaterialColors.getColor(
                                  danger, com.google.android.material.R.attr.colorOnError),
@@ -169,7 +169,7 @@ public final class UiStyleTest {
                     tonal.getCurrentTextColor());
             MaterialButton outlined = UiFactory.dangerOutlinedButton(context);
             assertEquals(MaterialColors.getColor(
-                                 outlined, com.google.android.material.R.attr.colorError),
+                                 outlined, androidx.appcompat.R.attr.colorError),
                     outlined.getCurrentTextColor());
         }
     }
@@ -207,20 +207,20 @@ public final class UiStyleTest {
             assertEquals(disabled, dangerStroke.getColorForState(
                     new int[] {-android.R.attr.state_enabled}, 0));
             int dim = MaterialColors.getColor(
-                    context, com.google.android.material.R.attr.colorSurfaceDim);
+                    context, com.google.android.material.R.attr.colorSurfaceDim, 0);
             int bright = MaterialColors.getColor(
-                    context, com.google.android.material.R.attr.colorSurfaceBright);
+                    context, com.google.android.material.R.attr.colorSurfaceBright, 0);
             assertEquals(context.getColor(R.color.brand_surface_dim), dim);
             assertEquals(context.getColor(R.color.brand_surface_bright), bright);
             assertEquals(context.getColor(R.color.brand_fixed_primary),
                     MaterialColors.getColor(
-                            context, com.google.android.material.R.attr.colorPrimaryFixed));
+                            context, com.google.android.material.R.attr.colorPrimaryFixed, 0));
             assertEquals(context.getColor(R.color.brand_fixed_secondary),
                     MaterialColors.getColor(
-                            context, com.google.android.material.R.attr.colorSecondaryFixed));
+                            context, com.google.android.material.R.attr.colorSecondaryFixed, 0));
             assertEquals(context.getColor(R.color.brand_fixed_tertiary),
                     MaterialColors.getColor(
-                            context, com.google.android.material.R.attr.colorTertiaryFixed));
+                            context, com.google.android.material.R.attr.colorTertiaryFixed, 0));
         }
         Context day = themed("en", false);
         Context night = themed("en", true);

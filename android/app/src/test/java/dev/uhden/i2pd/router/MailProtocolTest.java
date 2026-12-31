@@ -159,7 +159,7 @@ public final class MailProtocolTest {
         var attempt = new MailSmtp();
         var draft = draft();
         String plain = "220 ready\r\n250-host\r\n250 AUTH PLAIN\r\n334 \r\n"
-                + "235 ok\r\n250 sender\r\n250 ok\r\n250 ok\r\n354 ready\r\n250 accepted\r\n";
+                + "235 ok\r\n250 sender\r\n250 ok\r\n250 ok\r\n250 ok\r\n354 ready\r\n250 accepted\r\n";
         attempt.submit(peer.smtp(plain), draft, secret());
         assertEquals(MailSmtp.Result.ACCEPTED, attempt.finish());
         assertTrue(peer.has("AUTH PLAIN"));

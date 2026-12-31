@@ -343,7 +343,9 @@ values have no direction qualifier.
   the isolated wire ordinals and `IrcPresentation`/`IrcViews` without
   exposing host metadata; keep `irc_invited` and `mail_reply_all` in all four
   locale catalogs and use caller-runs close tasks so retired channels cannot
-  leak descriptors.
+  leak descriptors. Because `+` and `!` are valid extended channel prefixes,
+  `/mode` must not strip `+o`/`-k` style mode flags as channel targets before
+  validating `peer`/mode operands.
 
 - Check HTTP compression reviews through both Binder and JNI. The
   built-in proxy alias `main` is read-only. Submit the returned ticket
