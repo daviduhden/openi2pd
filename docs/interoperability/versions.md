@@ -32,6 +32,15 @@ outside this stable comparison.
   was 184 commits ahead. SAMHandlerFactory retained the asymmetric 3.0
   comparison. Track SAM Unicode handling, SSU retry timing, Streaming
   acknowledgments and netDb lookup policy separately from stable behavior.
+* Java post-2.14.1 commit `ad5c5e91` is adapted statically in RouterInfo
+  parsing and address selection: IPv6 literals containing an embedded
+  IPv4 address are skipped, a concrete host family overrides conflicting
+  address caps, every valid address candidate is considered with
+  deterministic static-key/endpoint/published ranking, and Yggdrasil SSU2
+  entries are diagnostic only and never selectable. The stable comparison
+  target remains Java 2.14.1; this post-2.14.1 adaptation is source-level
+  only and has no recorded mixed-run validation. See
+  [netDb address selection](netdb.md#storage-and-selection).
 * The [Android base repository](https://i2pgit.org/I2P_Developers/i2p.android.base)
   advertised HEAD `18e66758588f47c3b2c07559ceff4757075198f3`. This is a
   discovery reference only. Legacy SAM 1 and 2 remain outside native scope.

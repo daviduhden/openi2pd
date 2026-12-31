@@ -128,11 +128,12 @@ namespace data
 			return (rank >= 1 && rank <= 7) ? caps[rank] : 0;
 		}
 
-		// Derive supported/reachable/published transports from address
-		// objects. Both the RouterInfo parser and UpdateSupportedTransports()
-		// use this, so a parsed RouterInfo and the same object after a local
-		// address update agree.
-		void ComputeAddressTransports (const RouterInfo::Addresses & addresses,
+		// Derive supported/reachable/published transports from every address
+		// candidate (slots or extra same-family entries). Both the RouterInfo
+		// parser and UpdateSupportedTransports() use this, so a parsed
+		// RouterInfo and the same object after an address mutation agree.
+		template <typename Container>
+		void ComputeAddressTransports (const Container & addresses,
 			RouterInfo::CompatibleTransports & supported, RouterInfo::CompatibleTransports & reachable,
 			RouterInfo::CompatibleTransports & published)
 		{
@@ -146,7 +147,11 @@ namespace data
 				switch (address->transportStyle)
 				{
 				case RouterInfo::eTransportNTCP2:
-					if (address->IsV4 ()) transports |= RouterInfo::eNTCP2V4;
+					if (address->IsV4 ())
+						transports |= RouterInfo::eNTCP2V4;
+					else if (address->host.is_unspecified ()
+						&& !(address->caps & (RouterInfo::AddressCaps::eV4 | RouterInfo::AddressCaps::eV6)))
+						transports |= RouterInfo::eNTCP2V4; // legacy default v4 form
 					if (address->IsV6 ())
 						transports |= (i2p::util::net::IsYggdrasilAddress (address->host) ? RouterInfo::eNTCP2V6Mesh
 																						  : RouterInfo::eNTCP2V6);
@@ -160,7 +165,11 @@ namespace data
 					break;
 				case RouterInfo::eTransportSSU2:
 					if (address->IsV4 ()) transports |= RouterInfo::eSSU2V4;
-					if (address->IsV6 ()) transports |= RouterInfo::eSSU2V6;
+					// SSU2 has no Yggdrasil mesh transport; keep a parsed Ygg
+					// address for diagnostic listing but never count it as
+					// eSSU2V6 (Java ad5c5e91 skips mesh in SSU2 selection).
+					if (address->IsV6 () && !i2p::util::net::IsYggdrasilAddress (address->host))
+						transports |= RouterInfo::eSSU2V6;
 					if (address->published && address->port && !address->host.is_unspecified ())
 						published |= transports;
 					if (address->IsReachableSSU ()) reachable |= transports;
@@ -170,6 +179,111 @@ namespace data
 				supported |= transports;
 			}
 			reachable |= published;
+		}
+
+		bool HostTextHasEmbeddedIPv4 (std::string_view host)
+		{
+			return host.find (':') != std::string_view::npos && host.find ('.') != std::string_view::npos;
+		}
+
+		bool IsEmbeddedIPv4Host (const boost::asio::ip::address & host)
+		{
+			RouterInfo::Address probe;
+			probe.host = host;
+			return probe.IsEmbeddedIPv4 ();
+		}
+
+		bool AddressBelongsToTransportFamily (const RouterInfo::Address & address,
+			RouterInfo::SupportedTransports transport)
+		{
+			const bool ntcp2
+				= transport == RouterInfo::eNTCP2V4 || transport == RouterInfo::eNTCP2V6
+				|| transport == RouterInfo::eNTCP2V6Mesh;
+			const bool ssu2 = transport == RouterInfo::eSSU2V4 || transport == RouterInfo::eSSU2V6;
+			if (ntcp2 && !address.IsNTCP2 ()) return false;
+			if (ssu2 && !address.IsSSU2 ()) return false;
+			if (!ntcp2 && !ssu2) return false;
+			if (address.IsEmbeddedIPv4 ()) return false;
+			const bool wantV4 = transport == RouterInfo::eNTCP2V4 || transport == RouterInfo::eSSU2V4;
+			const bool wantMesh = transport == RouterInfo::eNTCP2V6Mesh;
+			if (wantMesh) return address.host.is_v6 () && i2p::util::net::IsYggdrasilAddress (address.host);
+			if (!address.host.is_unspecified ())
+			{
+				if (wantV4) return address.host.is_v4 ();
+				if (!address.host.is_v6 ()) return false;
+				// NTCP2 keeps its Yggdrasil mesh in a separate slot.
+				return !ntcp2 || !i2p::util::net::IsYggdrasilAddress (address.host);
+			}
+			const uint8_t familyMask = static_cast<uint8_t> (address.caps & (RouterInfo::AddressCaps::eV4 | RouterInfo::AddressCaps::eV6));
+			if (!familyMask && ntcp2 && wantV4) return true; // legacy default v4 form
+			return (familyMask & (wantV4 ? RouterInfo::AddressCaps::eV4 : RouterInfo::AddressCaps::eV6)) != 0;
+		}
+
+		template <typename Predicate>
+		void EraseAddressCandidates (RouterInfo::AddressList & candidates, Predicate predicate)
+		{
+			candidates.erase (
+				std::remove_if (candidates.begin (), candidates.end (),
+					[&predicate] (const std::shared_ptr<RouterInfo::Address> & address)
+					{ return !address || predicate (*address); }),
+				candidates.end ());
+		}
+
+		// Java ad5c5e91 (post-2.14.1): inbound RouterInfo address selection
+		// skips IPv4-mapped/embedded IPv4 IPv6 literals sent by old i2pd
+		// routers (::ffff:x.x.x.x, sometimes with mtu=-1), rejects family/caps
+		// mismatches, and checks every address instead of stopping at the
+		// first one. Keep the same rules for parsing and selection here.
+		bool AddressMatchesTransport (const RouterInfo::Address & address,
+			RouterInfo::SupportedTransports transport)
+		{
+			const bool ntcp2 = address.IsNTCP2 ();
+			const bool ssu2 = address.IsSSU2 ();
+			const bool wantV4 = transport == RouterInfo::eNTCP2V4 || transport == RouterInfo::eSSU2V4;
+			const bool wantV6 = transport == RouterInfo::eNTCP2V6 || transport == RouterInfo::eSSU2V6;
+			const bool wantMesh = transport == RouterInfo::eNTCP2V6Mesh;
+			if (ntcp2)
+			{
+				if (transport != RouterInfo::eNTCP2V4 && transport != RouterInfo::eNTCP2V6
+					&& transport != RouterInfo::eNTCP2V6Mesh)
+					return false;
+			}
+			else if (ssu2)
+			{
+				if (transport != RouterInfo::eSSU2V4 && transport != RouterInfo::eSSU2V6) return false;
+			}
+			else
+				return false;
+			if (address.IsEmbeddedIPv4 ()) return false;
+			if (wantMesh)
+				return ntcp2 && address.host.is_v6 () && i2p::util::net::IsYggdrasilAddress (address.host);
+			if (!address.host.is_unspecified ())
+			{
+				if (wantV4) return address.host.is_v4 ();
+				if (!address.host.is_v6 ()) return false;
+				// The ordinary IPv6 slot excludes Yggdrasil for both NTCP2
+				// (separate mesh transport) and SSU2 (no mesh transport).
+				return !i2p::util::net::IsYggdrasilAddress (address.host);
+			}
+			if (!wantV4 && !wantV6) return false;
+			const uint8_t familyMask = static_cast<uint8_t> (
+				address.caps & (RouterInfo::AddressCaps::eV4 | RouterInfo::AddressCaps::eV6));
+			if (!familyMask && ntcp2 && wantV4) return true; // legacy default v4 form
+			return ((address.caps & (wantV4 ? RouterInfo::AddressCaps::eV4 : RouterInfo::AddressCaps::eV6)) != 0);
+		}
+
+		bool SelectionHostMatches (const RouterInfo::Address & address,
+			const boost::asio::ip::address & remote, bool mesh)
+		{
+			if (address.host.is_unspecified ()) return false;
+			if (remote.is_v4 ())
+				return address.host.is_v4 () && address.host == remote;
+			if (!address.host.is_v6 () || !remote.is_v6 ()) return false;
+			const auto remoteBytes = remote.to_v6 ().to_bytes ();
+			const auto hostBytes = address.host.to_v6 ().to_bytes ();
+			if (mesh) return std::memcmp (remoteBytes.data () + 1, hostBytes.data () + 1, 7) == 0;
+			// Java compares the first 8 bytes (/64) for clearnet IPv6.
+			return std::memcmp (remoteBytes.data (), hostBytes.data (), 8) == 0;
 		}
 
 		// A dual-stack firewalled NTCP2 endpoint is one RouterAddress with
@@ -220,6 +334,7 @@ namespace data
 		, m_Congestion (eLowCongestion)
 	{
 		m_Addresses = AddressesPtr (new Addresses ()); // create empty list
+		m_AddressCandidates.Store (std::make_shared<AddressList> ());
 		m_Metadata.Store (std::make_shared<const RouterMetadata> ());
 	}
 
@@ -518,6 +633,10 @@ namespace data
 		// read addresses
 		auto addresses = NewAddresses ();
 		if (!addresses) return false;
+		// Retain every valid address candidate in wire order (bounded by the
+		// 16-address parser limit) for family/endpoint-aware selection.
+		auto candidates = std::make_shared<AddressList> ();
+		candidates->reserve (MAX_RI_ADDRESSES * 2);
 		uint8_t numAddresses = buf[offset++];
 		// Java RouterInfo.readBytes() rejects more than MAX_ADDRESSES (16)
 		// before parsing any address. Keep the same bound so a malformed RI
@@ -592,7 +711,15 @@ namespace data
 					address->host = boost::asio::ip::make_address (value, ecode);
 					if (!ecode && !address->host.is_unspecified ())
 					{
-						if (!i2p::transport::transports.IsInReservedRange (address->host)
+						if (HostTextHasEmbeddedIPv4 (value) || address->IsEmbeddedIPv4 ())
+						{
+							// i2pd <= 0.9.64 publishes ::ffff:x.x.x.x (and other
+							// embedded-dotted IPv6 forms); Java ad5c5e91 skips
+							// any host containing both ':' and '.', and a -1 MTU
+							// must not be misclassified as IPv4.
+							address->transportStyle = eTransportUnknown;
+						}
+						else if (!i2p::transport::transports.IsInReservedRange (address->host)
 							|| i2p::util::net::IsYggdrasilAddress (address->host))
 							isHost = true;
 						else
@@ -838,11 +965,11 @@ namespace data
 						// endpoint.
 						if (address->published)
 						{
-							if (address->host.is_v6 ())
+							if (address->IsV4 ())
+								addressTransports |= eNTCP2V4;
+							else if (address->IsV6 ())
 								addressTransports
 									|= (i2p::util::net::IsYggdrasilAddress (address->host) ? eNTCP2V6Mesh : eNTCP2V6);
-							else
-								addressTransports |= eNTCP2V4;
 						}
 					}
 					else
@@ -869,10 +996,14 @@ namespace data
 					// A concrete endpoint's family is defined by its host. Address
 					// caps are untrusted and must not make a published IPv4 address
 					// selectable as IPv6 (or vice versa), which would make the
-					// session layer connect to the wrong family.
-					if (address->host.is_v4 ())
+					// session layer connect to the wrong family. IsV4()/IsV6()
+					// also reject IPv4-mapped/embedded IPv6 literals. A Yggdrasil
+					// SSU2 host is retained only in the legacy diagnostic slot:
+					// ComputeAddressTransports() and SelectAddress() exclude it
+					// from the eSSU2V6 transport.
+					if (address->IsV4 ())
 						addressTransports |= eSSU2V4;
-					else if (address->host.is_v6 ())
+					else if (address->IsV6 ())
 						addressTransports |= eSSU2V6;
 					address->published = true;
 				}
@@ -918,6 +1049,11 @@ namespace data
 					}
 					auto & slot = (*addresses)[idx];
 					if (!slot || (candidate->published && !slot->published)) slot = candidate;
+					// Keep every eligible address (including later same-family
+					// entries the single legacy slot cannot hold) for ordered
+					// selection.
+					if (candidates->size () < static_cast<size_t> (MAX_RI_ADDRESSES) * 2)
+						candidates->push_back (candidate);
 				}
 			}
 		}
@@ -926,7 +1062,7 @@ namespace data
 		// implementation avoids the parser and later local updates
 		// disagreeing.
 		CompatibleTransports supportedTransports = 0, reachableTransports = 0, publishedTransports = 0;
-		ComputeAddressTransports (*addresses, supportedTransports, reachableTransports, publishedTransports);
+		ComputeAddressTransports (*candidates, supportedTransports, reachableTransports, publishedTransports);
 		// read peers
 		if (offset > len || len - offset < 1) return false;
 		uint8_t numPeers = buf[offset];
@@ -1064,6 +1200,8 @@ namespace data
 		// unsorted caps/version pair cannot re-add it.
 		if (version < NETDB_MIN_PEER_TEST_VERSION)
 		{
+			for (auto & address : *candidates)
+				if (address && address->IsSSU2 ()) address->caps &= ~eSSUTesting;
 			for (auto & address : *addresses)
 				if (address && address->IsSSU2 ()) address->caps &= ~eSSUTesting;
 		}
@@ -1086,6 +1224,7 @@ namespace data
 		m_PublishedTransports.store (publishedTransports);
 		m_Version.store (version);
 		m_Addresses.Store (std::move (addresses));
+		m_AddressCandidates.Store (std::move (candidates));
 		m_IsFloodfill.store ((caps & eFloodfill) != 0);
 		m_IsUnreachable.store (false);
 		// A successfully parsed body is ours: clear any earlier foreign-netId
@@ -1203,12 +1342,102 @@ namespace data
 		return copy;
 	}
 
+	std::pair<RouterInfo::AddressesPtr, RouterInfo::AddressListPtr> RouterInfo::CloneAddressState () const
+	{
+		auto oldAddresses = GetAddresses ();
+		auto oldCandidates = m_AddressCandidates.Load ();
+		auto addresses = NewAddresses ();
+		auto candidates = std::make_shared<AddressList> ();
+		if (!addresses || !candidates) return { nullptr, nullptr };
+		// Preserve sharing between slot objects and candidate objects while
+		// cloning every candidate for copy-on-write mutation.
+		std::vector<std::pair<const Address *, std::shared_ptr<Address>>> cloned;
+		auto clone = [&] (const std::shared_ptr<Address> & source) -> std::shared_ptr<Address>
+		{
+			if (!source) return nullptr;
+			for (const auto & entry : cloned)
+				if (entry.first == source.get ()) return entry.second;
+			auto copy = CloneAddress (*source);
+			if (!copy) return nullptr;
+			cloned.emplace_back (source.get (), copy);
+			return copy;
+		};
+		if (oldCandidates)
+		{
+			candidates->reserve (oldCandidates->size () + eNumTransports);
+			for (const auto & source : *oldCandidates)
+			{
+				auto copy = clone (source);
+				if (!copy) return { nullptr, nullptr };
+				if (std::find (candidates->begin (), candidates->end (), copy) == candidates->end ())
+					candidates->push_back (std::move (copy));
+			}
+		}
+		if (oldAddresses)
+		{
+			for (size_t i = 0; i < static_cast<size_t> (eNumTransports); i++)
+			{
+				const auto & source = (*oldAddresses)[i];
+				if (!source) continue;
+				auto copy = clone (source);
+				if (!copy) return { nullptr, nullptr };
+				(*addresses)[i] = copy;
+				if (std::find (candidates->begin (), candidates->end (), copy) == candidates->end ())
+					candidates->push_back (std::move (copy));
+			}
+		}
+		if (candidates->size () > static_cast<size_t> (MAX_RI_ADDRESSES) * 2)
+			candidates->resize (static_cast<size_t> (MAX_RI_ADDRESSES) * 2);
+		return { std::move (addresses), std::move (candidates) };
+	}
+
 	bool RouterInfo::InstallAddresses (AddressesPtr addresses)
 	{
 		if (!addresses) return false;
+		auto oldAddresses = GetAddresses ();
+		auto oldCandidates = m_AddressCandidates.Load ();
+		auto candidates = std::make_shared<AddressList> ();
+		// Preserve every old candidate. Candidates that were legacy slots are
+		// updated to the caller's cloned slot object; non-slot same-family
+		// candidates are retained unchanged.
+		if (oldCandidates && oldAddresses)
+		{
+			candidates->reserve (oldCandidates->size () + eNumTransports);
+			for (const auto & candidate : *oldCandidates)
+			{
+				if (!candidate) continue;
+				bool wasSlot = false;
+				for (size_t i = 0; i < static_cast<size_t> (eNumTransports); i++)
+				{
+					if ((*oldAddresses)[i] != candidate) continue;
+					wasSlot = true;
+					if ((*addresses)[i]) candidates->push_back ((*addresses)[i]);
+					break;
+				}
+				if (!wasSlot) candidates->push_back (candidate);
+			}
+		}
+		for (size_t i = 0; i < static_cast<size_t> (eNumTransports); i++)
+		{
+			const auto & address = (*addresses)[i];
+			if (!address) continue;
+			if (std::find (candidates->begin (), candidates->end (), address) == candidates->end ())
+				candidates->push_back (address);
+		}
+		if (candidates->size () > static_cast<size_t> (MAX_RI_ADDRESSES) * 2)
+			candidates->resize (static_cast<size_t> (MAX_RI_ADDRESSES) * 2);
+		return InstallAddresses (std::move (addresses), std::move (candidates));
+	}
+
+	bool RouterInfo::InstallAddresses (AddressesPtr addresses, AddressListPtr candidates)
+	{
+		if (!addresses || !candidates) return false;
+		if (candidates->size () > static_cast<size_t> (MAX_RI_ADDRESSES) * 2)
+			candidates->resize (static_cast<size_t> (MAX_RI_ADDRESSES) * 2);
 		CompatibleTransports supported = 0, reachable = 0, published = 0;
-		ComputeAddressTransports (*addresses, supported, reachable, published);
+		ComputeAddressTransports (*candidates, supported, reachable, published);
 		m_Addresses.Store (std::move (addresses));
+		m_AddressCandidates.Store (std::move (candidates));
 		m_SupportedTransports.store (supported);
 		m_ReachableTransports.store (reachable);
 		m_PublishedTransports.store (published);
@@ -1411,10 +1640,13 @@ namespace data
 		// family from our own RouterInfo. Split it exactly like SSU2.
 		bool v4 = caps & AddressCaps::eV4, v6 = caps & AddressCaps::eV6;
 		if (!v4 && !v6) return;
-		auto addresses = CloneAddresses ();
-		if (!addresses) return;
+		auto [addresses, candidates] = CloneAddressState ();
+		if (!addresses || !candidates) return;
 		auto add = [&] (bool isV4)
 		{
+			const auto target = isV4 ? eNTCP2V4 : eNTCP2V6;
+			EraseAddressCandidates (*candidates, [target] (const Address & address)
+				{ return AddressBelongsToTransportFamily (address, target); });
 			auto addr = std::make_shared<Address> ();
 			addr->port = port;
 			addr->transportStyle = eTransportNTCP2;
@@ -1424,10 +1656,8 @@ namespace data
 			addr->published = false;
 			memcpy (addr->s, staticKey, 32);
 			memcpy (addr->i, iv, 16);
-			if (isV4)
-				(*addresses)[eNTCP2V4Idx] = addr;
-			else
-				(*addresses)[eNTCP2V6Idx] = addr;
+			(*addresses)[isV4 ? eNTCP2V4Idx : eNTCP2V6Idx] = addr;
+			candidates->push_back (addr);
 		};
 		if (v4 && v6)
 		{
@@ -1438,12 +1668,15 @@ namespace data
 			add (true);
 		else
 			add (false);
-		InstallAddresses (std::move (addresses));
+		InstallAddresses (std::move (addresses), std::move (candidates));
 	}
 
 	void RouterInfo::AddNTCP2Address (
 		const uint8_t * staticKey, const uint8_t * iv, const boost::asio::ip::address & host, int port)
 	{
+		if (IsEmbeddedIPv4Host (host)) return;
+		auto [addresses, candidates] = CloneAddressState ();
+		if (!addresses || !candidates) return;
 		auto addr = std::make_shared<Address> ();
 		addr->host = host;
 		addr->port = port;
@@ -1458,34 +1691,36 @@ namespace data
 			if (host.is_v4 ()) addr->caps |= eV4;
 			if (host.is_v6 ()) addr->caps |= eV6;
 		}
-		auto addresses = CloneAddresses ();
-		if (!addresses) return;
-		if (addr->IsV4 ()) (*addresses)[eNTCP2V4Idx] = addr;
-		if (addr->IsV6 ())
-		{
-			if (i2p::util::net::IsYggdrasilAddress (addr->host))
-				(*addresses)[eNTCP2V6MeshIdx] = addr;
-			else
-				(*addresses)[eNTCP2V6Idx] = addr;
-		}
-		InstallAddresses (std::move (addresses));
+		const bool mesh = addr->IsV6 () && i2p::util::net::IsYggdrasilAddress (addr->host);
+		const auto target = addr->IsV4 () ? eNTCP2V4 : (mesh ? eNTCP2V6Mesh : eNTCP2V6);
+		if (!addr->IsV4 () && !addr->IsV6 ()) return;
+		EraseAddressCandidates (*candidates, [target] (const Address & address)
+			{ return AddressBelongsToTransportFamily (address, target); });
+		if (addr->IsV4 ())
+			(*addresses)[eNTCP2V4Idx] = addr;
+		else if (mesh)
+			(*addresses)[eNTCP2V6MeshIdx] = addr;
+		else
+			(*addresses)[eNTCP2V6Idx] = addr;
+		candidates->push_back (addr);
+		InstallAddresses (std::move (addresses), std::move (candidates));
 	}
 
 	void RouterInfo::RemoveNTCP2Address (bool v4)
 	{
-		auto addresses = CloneAddresses ();
-		if (!addresses) return;
+		auto [addresses, candidates] = CloneAddressState ();
+		if (!addresses || !candidates) return;
+		const auto target = v4 ? eNTCP2V4 : eNTCP2V6;
+		EraseAddressCandidates (*candidates, [target] (const Address & address)
+			{ return AddressBelongsToTransportFamily (address, target); });
+		const uint8_t family = v4 ? AddressCaps::eV4 : AddressCaps::eV6;
+		for (auto & address : *candidates)
+			if (address && address->IsNTCP2 ()) address->caps &= ~family;
 		if (v4)
-		{
-			if ((*addresses)[eNTCP2V6Idx]) (*addresses)[eNTCP2V6Idx]->caps &= ~AddressCaps::eV4;
 			(*addresses)[eNTCP2V4Idx].reset ();
-		}
 		else
-		{
-			if ((*addresses)[eNTCP2V4Idx]) (*addresses)[eNTCP2V4Idx]->caps &= ~AddressCaps::eV6;
 			(*addresses)[eNTCP2V6Idx].reset ();
-		}
-		InstallAddresses (std::move (addresses));
+		InstallAddresses (std::move (addresses), std::move (candidates));
 	}
 
 	void RouterInfo::AddSSU2Address (const uint8_t * staticKey, const uint8_t * introKey, int port, uint8_t caps)
@@ -1493,10 +1728,13 @@ namespace data
 		bool v4 = caps & AddressCaps::eV4, v6 = caps & AddressCaps::eV6;
 		if (!v4 && !v6) return;
 		bool split = v4 && v6;
-		auto addresses = CloneAddresses ();
-		if (!addresses) return;
+		auto [addresses, candidates] = CloneAddressState ();
+		if (!addresses || !candidates) return;
 		auto add = [&] (bool isV4)
 		{
+			const auto target = isV4 ? eSSU2V4 : eSSU2V6;
+			EraseAddressCandidates (*candidates, [target] (const Address & address)
+				{ return AddressBelongsToTransportFamily (address, target); });
 			auto addr = std::make_shared<Address> ();
 			addr->transportStyle = eTransportSSU2;
 			addr->port = port;
@@ -1506,10 +1744,8 @@ namespace data
 			addr->ssu->mtu = 0;
 			memcpy (addr->s, staticKey, 32);
 			memcpy (addr->i, introKey, 32);
-			if (isV4)
-				(*addresses)[eSSU2V4Idx] = addr;
-			else
-				(*addresses)[eSSU2V6Idx] = addr;
+			(*addresses)[isV4 ? eSSU2V4Idx : eSSU2V6Idx] = addr;
+			candidates->push_back (addr);
 		};
 		if (split)
 		{
@@ -1520,12 +1756,15 @@ namespace data
 			add (true);
 		else
 			add (false);
-		InstallAddresses (std::move (addresses));
+		InstallAddresses (std::move (addresses), std::move (candidates));
 	}
 
 	void RouterInfo::AddSSU2Address (
 		const uint8_t * staticKey, const uint8_t * introKey, const boost::asio::ip::address & host, int port)
 	{
+		if (IsEmbeddedIPv4Host (host)) return;
+		auto [addresses, candidates] = CloneAddressState ();
+		if (!addresses || !candidates) return;
 		auto addr = std::make_shared<Address> ();
 		addr->transportStyle = eTransportSSU2;
 		addr->host = host;
@@ -1544,28 +1783,33 @@ namespace data
 			if (host.is_v4 ()) addr->caps |= eV4;
 			if (host.is_v6 ()) addr->caps |= eV6;
 		}
-		auto addresses = CloneAddresses ();
-		if (!addresses) return;
-		if (addr->IsV4 ()) (*addresses)[eSSU2V4Idx] = addr;
-		if (addr->IsV6 ()) (*addresses)[eSSU2V6Idx] = addr;
-		InstallAddresses (std::move (addresses));
+		if (!addr->IsV4 () && !addr->IsV6 ()) return;
+		const auto target = addr->IsV4 () ? eSSU2V4 : eSSU2V6;
+		EraseAddressCandidates (*candidates, [target] (const Address & address)
+			{ return AddressBelongsToTransportFamily (address, target); });
+		if (addr->IsV4 ())
+			(*addresses)[eSSU2V4Idx] = addr;
+		else
+			(*addresses)[eSSU2V6Idx] = addr;
+		candidates->push_back (addr);
+		InstallAddresses (std::move (addresses), std::move (candidates));
 	}
 
 	void RouterInfo::RemoveSSU2Address (bool v4)
 	{
-		auto addresses = CloneAddresses ();
-		if (!addresses) return;
+		auto [addresses, candidates] = CloneAddressState ();
+		if (!addresses || !candidates) return;
+		const auto target = v4 ? eSSU2V4 : eSSU2V6;
+		EraseAddressCandidates (*candidates, [target] (const Address & address)
+			{ return AddressBelongsToTransportFamily (address, target); });
+		const uint8_t family = v4 ? AddressCaps::eV4 : AddressCaps::eV6;
+		for (auto & address : *candidates)
+			if (address && address->IsSSU2 ()) address->caps &= ~family;
 		if (v4)
-		{
-			if ((*addresses)[eSSU2V6Idx]) (*addresses)[eSSU2V6Idx]->caps &= ~AddressCaps::eV4;
 			(*addresses)[eSSU2V4Idx].reset ();
-		}
 		else
-		{
-			if ((*addresses)[eSSU2V4Idx]) (*addresses)[eSSU2V4Idx]->caps &= ~AddressCaps::eV6;
 			(*addresses)[eSSU2V6Idx].reset ();
-		}
-		InstallAddresses (std::move (addresses));
+		InstallAddresses (std::move (addresses), std::move (candidates));
 	}
 
 	bool RouterInfo::IsNTCP2 (bool v4only) const
@@ -1600,21 +1844,19 @@ namespace data
 	{
 		if (IsV6 ())
 		{
-			auto addresses = CloneAddresses ();
-			if (!addresses) return;
-			if ((*addresses)[eNTCP2V6Idx])
-			{
-				if ((*addresses)[eNTCP2V6Idx]->IsV4 () && (*addresses)[eNTCP2V4Idx])
-					(*addresses)[eNTCP2V4Idx]->caps &= ~AddressCaps::eV6;
-				(*addresses)[eNTCP2V6Idx].reset ();
-			}
-			if ((*addresses)[eSSU2V6Idx])
-			{
-				if ((*addresses)[eSSU2V6Idx]->IsV4 () && (*addresses)[eSSU2V4Idx])
-					(*addresses)[eSSU2V4Idx]->caps &= ~AddressCaps::eV6;
-				(*addresses)[eSSU2V6Idx].reset ();
-			}
-			InstallAddresses (std::move (addresses));
+			auto [addresses, candidates] = CloneAddressState ();
+			if (!addresses || !candidates) return;
+			EraseAddressCandidates (*candidates, [] (const Address & address)
+				{
+					return AddressBelongsToTransportFamily (address, eNTCP2V6)
+						|| AddressBelongsToTransportFamily (address, eSSU2V6);
+				});
+			for (auto & address : *candidates)
+				if (address && (address->IsNTCP2 () || address->IsSSU2 ()))
+					address->caps &= ~AddressCaps::eV6;
+			(*addresses)[eNTCP2V6Idx].reset ();
+			(*addresses)[eSSU2V6Idx].reset ();
+			InstallAddresses (std::move (addresses), std::move (candidates));
 		}
 	}
 
@@ -1622,21 +1864,19 @@ namespace data
 	{
 		if (IsV4 ())
 		{
-			auto addresses = CloneAddresses ();
-			if (!addresses) return;
-			if ((*addresses)[eNTCP2V4Idx])
-			{
-				if ((*addresses)[eNTCP2V4Idx]->IsV6 () && (*addresses)[eNTCP2V6Idx])
-					(*addresses)[eNTCP2V6Idx]->caps &= ~AddressCaps::eV4;
-				(*addresses)[eNTCP2V4Idx].reset ();
-			}
-			if ((*addresses)[eSSU2V4Idx])
-			{
-				if ((*addresses)[eSSU2V4Idx]->IsV6 () && (*addresses)[eSSU2V6Idx])
-					(*addresses)[eSSU2V6Idx]->caps &= ~AddressCaps::eV4;
-				(*addresses)[eSSU2V4Idx].reset ();
-			}
-			InstallAddresses (std::move (addresses));
+			auto [addresses, candidates] = CloneAddressState ();
+			if (!addresses || !candidates) return;
+			EraseAddressCandidates (*candidates, [] (const Address & address)
+				{
+					return AddressBelongsToTransportFamily (address, eNTCP2V4)
+						|| AddressBelongsToTransportFamily (address, eSSU2V4);
+				});
+			for (auto & address : *candidates)
+				if (address && (address->IsNTCP2 () || address->IsSSU2 ()))
+					address->caps &= ~AddressCaps::eV4;
+			(*addresses)[eNTCP2V4Idx].reset ();
+			(*addresses)[eSSU2V4Idx].reset ();
+			InstallAddresses (std::move (addresses), std::move (candidates));
 		}
 	}
 
@@ -1653,21 +1893,98 @@ namespace data
 	{
 		if (IsMesh ())
 		{
-			auto addresses = CloneAddresses ();
-			if (!addresses) return;
+			auto [addresses, candidates] = CloneAddressState ();
+			if (!addresses || !candidates) return;
+			EraseAddressCandidates (*candidates, [] (const Address & address)
+				{ return AddressBelongsToTransportFamily (address, eNTCP2V6Mesh); });
 			(*addresses)[eNTCP2V6MeshIdx].reset ();
-			InstallAddresses (std::move (addresses));
+			InstallAddresses (std::move (addresses), std::move (candidates));
 		}
+	}
+
+	std::shared_ptr<const RouterInfo::Address> RouterInfo::SelectAddress (SupportedTransports transport,
+		const boost::asio::ip::address * remote, const uint8_t * staticKey, bool publishedOnly) const
+	{
+		const uint32_t mask = static_cast<uint32_t> (transport);
+		if (!mask || (mask & (mask - 1)) != 0) return nullptr;
+		const bool mesh = transport == eNTCP2V6Mesh;
+		struct Choice
+		{
+			std::shared_ptr<const Address> address;
+			int keyRank = -1;
+			int hostRank = -1;
+			int publishedRank = -1;
+		} best;
+		auto consider = [&] (const std::shared_ptr<Address> & candidate)
+		{
+			if (!candidate || !AddressMatchesTransport (*candidate, transport)) return;
+			if (candidate->port < 0 || candidate->port > 65535) return;
+			if (publishedOnly)
+			{
+				if (!candidate->published || candidate->port <= 0 || candidate->host.is_unspecified ()) return;
+				if (candidate->IsNTCP2 () && !candidate->IsPublishedNTCP2 ()) return;
+			}
+			const int keyRank = staticKey
+				? (std::memcmp (candidate->s.data (), staticKey, 32) == 0 ? 1 : 0)
+				: 1;
+			int hostRank = 0;
+			if (remote)
+			{
+				if (candidate->host.is_unspecified ())
+					hostRank = 1; // Java picks a no-IP address before a mismatched one
+				else if (SelectionHostMatches (*candidate, *remote, mesh))
+					hostRank = 2;
+			}
+			const int publishedRank = candidate->published ? 1 : 0;
+			if (!best.address || keyRank > best.keyRank
+				|| (keyRank == best.keyRank
+					&& (hostRank > best.hostRank
+						|| (hostRank == best.hostRank && publishedRank > best.publishedRank))))
+			{
+				best.address = candidate;
+				best.keyRank = keyRank;
+				best.hostRank = hostRank;
+				best.publishedRank = publishedRank;
+			}
+		};
+		auto candidates = m_AddressCandidates.Load ();
+		if (candidates)
+			for (const auto & candidate : *candidates) consider (candidate);
+		// Older objects or snapshots installed before candidates existed still
+		// select from their per-family slots in deterministic slot order.
+		if (!best.address)
+		{
+			auto addresses = GetAddresses ();
+			if (addresses)
+				for (const auto & candidate : *addresses) consider (candidate);
+		}
+		return best.address;
 	}
 
 	std::shared_ptr<const RouterInfo::Address> RouterInfo::GetSSU2V4Address () const
 	{
-		return (*GetAddresses ())[eSSU2V4Idx];
+		return SelectAddress (eSSU2V4);
 	}
 
 	std::shared_ptr<const RouterInfo::Address> RouterInfo::GetSSU2V6Address () const
 	{
-		return (*GetAddresses ())[eSSU2V6Idx];
+		return SelectAddress (eSSU2V6);
+	}
+
+	std::shared_ptr<const RouterInfo::Address> RouterInfo::GetDiagnosticSSU2V6Address () const
+	{
+		if (auto selected = SelectAddress (eSSU2V6)) return selected;
+		// SSU2 has no Yggdrasil mesh transport: such an entry is not selectable
+		// and does not contribute eSSU2V6. Keep the legacy diagnostic slot
+		// reachable only for `routerinfo -6` listing expectations.
+		if (auto addresses = GetAddresses ())
+		{
+			const auto & address = (*addresses)[eSSU2V6Idx];
+			if (address && address->IsSSU2 () && address->host.is_v6 ()
+				&& i2p::util::net::IsYggdrasilAddress (address->host))
+				return address;
+		}
+		return nullptr;
 	}
 
 	std::shared_ptr<const RouterInfo::Address> RouterInfo::GetSSU2Address (bool v4) const
@@ -1699,31 +2016,27 @@ namespace data
 
 	std::shared_ptr<const RouterInfo::Address> RouterInfo::GetNTCP2V4Address () const
 	{
-		return (*GetAddresses ())[eNTCP2V4Idx];
+		return SelectAddress (eNTCP2V4);
 	}
 
 	std::shared_ptr<const RouterInfo::Address> RouterInfo::GetNTCP2V6Address () const
 	{
-		return (*GetAddresses ())[eNTCP2V6Idx];
+		return SelectAddress (eNTCP2V6);
 	}
 
 	std::shared_ptr<const RouterInfo::Address> RouterInfo::GetPublishedNTCP2V4Address () const
 	{
-		auto addr = (*GetAddresses ())[eNTCP2V4Idx];
-		if (addr && addr->IsPublishedNTCP2 ()) return addr;
-		return nullptr;
+		return SelectAddress (eNTCP2V4, nullptr, nullptr, true);
 	}
 
 	std::shared_ptr<const RouterInfo::Address> RouterInfo::GetPublishedNTCP2V6Address () const
 	{
-		auto addr = (*GetAddresses ())[eNTCP2V6Idx];
-		if (addr && addr->IsPublishedNTCP2 ()) return addr;
-		return nullptr;
+		return SelectAddress (eNTCP2V6, nullptr, nullptr, true);
 	}
 
 	std::shared_ptr<const RouterInfo::Address> RouterInfo::GetYggdrasilAddress () const
 	{
-		return (*GetAddresses ())[eNTCP2V6MeshIdx];
+		return SelectAddress (eNTCP2V6Mesh);
 	}
 
 	std::shared_ptr<RouterProfile> RouterInfo::GetProfile () const
@@ -1822,43 +2135,63 @@ namespace data
 
 	void RouterInfo::SetUnreachableAddressesTransportCaps (uint8_t transports)
 	{
-		// A split address object belongs to exactly one family slot. Applying
-		// the caller's combined "46" mask to every object would make a
-		// v4-only address claim eV6 while the v6 slot stays empty.
-		auto addresses = CloneAddresses ();
-		if (!addresses) return;
+		// A split address object belongs to exactly one family. Applying the
+		// caller's combined "46" mask to every candidate must preserve each
+		// candidate's own family declaration while updating non-slot
+		// same-family entries too.
+		auto [addresses, candidates] = CloneAddressState ();
+		if (!addresses || !candidates) return;
 		bool changed = false;
-		for (uint8_t i = 0; i < eNumTransports; i++)
+		for (auto & addr : *candidates)
 		{
-			auto & addr = (*addresses)[i];
 			if (!addr || addr->published) continue;
 			uint8_t family = 0;
-			switch (i)
+			for (uint8_t idx = 0; idx < eNumTransports; idx++)
 			{
-			case eNTCP2V4Idx:
-			case eSSU2V4Idx: family = eV4; break;
-			case eNTCP2V6Idx:
-			case eSSU2V6Idx:
-			case eNTCP2V6MeshIdx: family = eV6; break;
-			default: continue;
+				if ((*addresses)[idx] != addr) continue;
+				switch (idx)
+				{
+				case eNTCP2V4Idx:
+				case eSSU2V4Idx: family = eV4; break;
+				case eNTCP2V6Idx:
+				case eSSU2V6Idx:
+				case eNTCP2V6MeshIdx: family = eV6; break;
+				default: break;
+				}
+				break;
 			}
-			const uint8_t caps
-				= static_cast<uint8_t> ((addr->caps & ~(eV4 | eV6)) | ((transports & family) ? family : 0));
+			if (!family && !addr->host.is_unspecified ())
+			{
+				if (addr->host.is_v4 ())
+					family = eV4;
+				else if (addr->host.is_v6 () && !addr->IsEmbeddedIPv4 ())
+					family = eV6;
+			}
+			if (!family)
+			{
+				family = static_cast<uint8_t> (addr->caps & (AddressCaps::eV4 | AddressCaps::eV6));
+				if (!family && addr->IsNTCP2 ()) family = eV4; // legacy default v4 form
+			}
+			const uint8_t caps = static_cast<uint8_t> ((addr->caps & ~(eV4 | eV6)) | (transports & family));
 			if (caps != addr->caps)
 			{
 				addr->caps = caps;
 				changed = true;
 			}
 		}
-		if (changed) InstallAddresses (std::move (addresses));
+		if (changed) InstallAddresses (std::move (addresses), std::move (candidates));
 	}
 
 	void RouterInfo::UpdateSupportedTransports ()
 	{
-		auto addresses = GetAddresses ();
-		if (!addresses) return;
 		CompatibleTransports supported = 0, reachable = 0, published = 0;
-		ComputeAddressTransports (*addresses, supported, reachable, published);
+		auto candidates = m_AddressCandidates.Load ();
+		if (candidates && !candidates->empty ())
+			ComputeAddressTransports (*candidates, supported, reachable, published);
+		else if (auto addresses = GetAddresses ())
+			ComputeAddressTransports (*addresses, supported, reachable, published);
+		else
+			return;
 		m_SupportedTransports.store (supported);
 		m_ReachableTransports.store (reachable);
 		m_PublishedTransports.store (published);
@@ -1867,36 +2200,25 @@ namespace data
 	void RouterInfo::UpdateIntroducers (uint64_t ts)
 	{
 		if (ts * 1000 < m_Timestamp.load () + INTRODUCER_UPDATE_INTERVAL) return;
-		auto current = GetAddresses ();
+		auto current = m_AddressCandidates.Load ();
 		if (!current) return;
-		const auto reachable = m_ReachableTransports.load ();
-		const bool checkV4
-			= (reachable & eSSU2V4) && (*current)[eSSU2V4Idx] && (*current)[eSSU2V4Idx]->UsesIntroducer ();
-		const bool checkV6
-			= (reachable & eSSU2V6) && (*current)[eSSU2V6Idx] && (*current)[eSSU2V6Idx]->UsesIntroducer ();
-		if (!checkV4 && !checkV6) return;
-		auto addresses = CloneAddresses ();
-		if (!addresses) return;
+		bool hasIntroducers = false;
+		for (const auto & address : *current)
+			if (address && address->IsSSU2 () && address->ssu && address->ssu->HasIntroducers ())
+			{
+				hasIntroducers = true;
+				break;
+			}
+		if (!hasIntroducers) return;
+		auto [addresses, candidates] = CloneAddressState ();
+		if (!addresses || !candidates) return;
 		bool changed = false;
-		if (checkV4)
+		for (auto & address : *candidates)
 		{
-			auto addr = (*addresses)[eSSU2V4Idx];
-			if (addr && addr->UsesIntroducer ())
-			{
-				changed |= UpdateIntroducers (addr, ts);
-				if (!addr->UsesIntroducer ()) changed = true; // no more valid introducers
-			}
+			if (!address || !address->IsSSU2 () || !address->ssu || !address->ssu->HasIntroducers ()) continue;
+			if (UpdateIntroducers (address, ts)) changed = true;
 		}
-		if (checkV6)
-		{
-			auto addr = (*addresses)[eSSU2V6Idx];
-			if (addr && addr->UsesIntroducer ())
-			{
-				changed |= UpdateIntroducers (addr, ts);
-				if (!addr->UsesIntroducer ()) changed = true; // no more valid introducers
-			}
-		}
-		if (changed) InstallAddresses (std::move (addresses));
+		if (changed) InstallAddresses (std::move (addresses), std::move (candidates));
 	}
 
 	void RouterInfo::UpdateBuffer (const uint8_t * buf, size_t len)

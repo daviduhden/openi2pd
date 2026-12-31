@@ -207,6 +207,40 @@ const unsigned int I2NP_MESSAGE_LOCAL_EXPIRATION_TIMEOUT_TRANSIT = 4000000; // i
 const unsigned int I2NP_MESSAGE_EXPIRATION_TIMEOUT = 8000; // in milliseconds (as initial RTT)
 const unsigned int I2NP_MESSAGE_CLOCK_SKEW = 60 * 1000; // 1 minute in milliseconds
 
+// Java I2NPMessageImpl.fromRawByteArrayNTCP2() reconstructs a compact
+// 4-byte unsigned seconds date as seconds * 1000 + 500 ms. The full
+// conversion fits in 64 bits without overflow; the compact maximum bounds
+// reconstructed clove expirations before they enter a full I2NP header.
+constexpr uint64_t I2NP_COMPACT_EXPIRATION_MAX = static_cast<uint64_t> (UINT32_MAX) * 1000ULL + 500ULL;
+constexpr uint64_t GetCompactI2NPExpiration (uint32_t seconds) noexcept
+{
+	return static_cast<uint64_t> (seconds) * 1000ULL + 500ULL;
+}
+// Java I2NPMessageImpl.toRawByteArrayNTCP2()/toByteArray(): compact dates
+// use (expiration + 500) / 1000 with saturation to the 32-bit seconds
+// field and without overflowing the millisecond addition.
+constexpr uint32_t GetCompactI2NPExpirationSeconds (uint64_t expiration) noexcept
+{
+	const uint64_t rounded = expiration > UINT64_MAX - 500ULL ? UINT64_MAX : expiration + 500ULL;
+	const uint64_t seconds = rounded / 1000ULL;
+	return static_cast<uint32_t> (seconds > UINT32_MAX ? UINT32_MAX : seconds);
+}
+constexpr uint64_t ClampCompactI2NPExpiration (uint64_t expiration) noexcept
+{
+	return expiration > I2NP_COMPACT_EXPIRATION_MAX ? I2NP_COMPACT_EXPIRATION_MAX : expiration;
+}
+
+// Java InboundMessageDistributor.distribute() extends remotely forwarded
+// clove messages to at least 20 s from now before sending them through an
+// outbound tunnel.
+const uint64_t I2NP_CLOVE_FORWARD_MIN_LIFETIME = 20 * 1000; // milliseconds
+constexpr uint64_t GetCloveForwardExpiration (uint64_t expiration, uint64_t now) noexcept
+{
+	const uint64_t minimum
+		= now > UINT64_MAX - I2NP_CLOVE_FORWARD_MIN_LIFETIME ? UINT64_MAX : now + I2NP_CLOVE_FORWARD_MIN_LIFETIME;
+	return expiration > minimum ? expiration : minimum;
+}
+
 /*
  * Java MessageValidator window applied before an I2NP message reaches a
  * handler: an expiration date older than 90 s or further than 240 s in
@@ -381,6 +415,40 @@ enum class I2NPCloveOrigin : uint8_t
 	TunnelGarlic // clove of a garlic that arrived through an I2NP tunnel
 };
 
+// Thread-local origin of the garlic currently being decrypted on this
+// thread. A compact clove can name a router and must choose direct versus
+// outbound-tunnel forwarding from the enclosing garlic's origin, which is
+// not part of the clove payload. Nested scopes restore the previous value.
+class I2NPCloveOriginScope
+{
+public:
+	explicit I2NPCloveOriginScope (bool fromTunnel) noexcept;
+	~I2NPCloveOriginScope ();
+	I2NPCloveOriginScope (const I2NPCloveOriginScope &) = delete;
+	I2NPCloveOriginScope & operator= (const I2NPCloveOriginScope &) = delete;
+
+private:
+	bool m_PreviousFromTunnel;
+};
+bool IsCurrentI2NPCloveFromTunnel () noexcept;
+
+// Original compact-clove expiration for synchronous I2NP reconstruction.
+// The router and destination clove handlers receive only the payload and
+// message ID, so the validated expiration is carried on this thread while
+// the virtual callback runs. Nested scopes restore the previous value.
+class I2NPCloveExpirationScope
+{
+public:
+	explicit I2NPCloveExpirationScope (uint64_t expiration) noexcept;
+	~I2NPCloveExpirationScope ();
+	I2NPCloveExpirationScope (const I2NPCloveExpirationScope &) = delete;
+	I2NPCloveExpirationScope & operator= (const I2NPCloveExpirationScope &) = delete;
+
+private:
+	std::optional<uint64_t> m_PreviousExpiration;
+};
+std::optional<uint64_t> GetCurrentI2NPCloveExpiration () noexcept;
+
 /// Message view over a byte buffer containing the normal 16-byte I2NP
 /// header. `buf` is borrowed; the allocating I2NPMessageBuffer
 /// specialization owns its storage. The logical message occupies
@@ -536,7 +604,7 @@ struct I2NPMessage
 		memcpy (GetHeader () + I2NP_HEADER_TYPEID_OFFSET, ntcp2 + I2NP_HEADER_TYPEID_OFFSET, 5); // typeid + msgid
 		// Java compact I2NP/NTCP2/SSU2 dates are rounded to the nearest
 		// second and reconstructed at the half-second offset.
-		SetExpiration (static_cast<uint64_t> (bufbe32toh (ntcp2 + I2NP_HEADER_EXPIRATION_OFFSET)) * 1000ULL + 500ULL);
+		SetExpiration (GetCompactI2NPExpiration (bufbe32toh (ntcp2 + I2NP_HEADER_EXPIRATION_OFFSET)));
 		SetSize (static_cast<uint16_t> (len - offset - I2NP_HEADER_SIZE));
 		SetChks (0);
 	}
@@ -544,10 +612,7 @@ struct I2NPMessage
 	{
 		uint8_t * ntcp2 = GetNTCP2Header ();
 		const uint64_t expiration = bufbe64toh (GetHeader () + I2NP_HEADER_EXPIRATION_OFFSET);
-		const uint64_t rounded = expiration > UINT64_MAX - 500ULL ? UINT64_MAX : expiration + 500ULL;
-		const uint64_t seconds = rounded / 1000ULL;
-		htobe32buf (
-			ntcp2 + I2NP_HEADER_EXPIRATION_OFFSET, static_cast<uint32_t> (seconds > UINT32_MAX ? UINT32_MAX : seconds));
+		htobe32buf (ntcp2 + I2NP_HEADER_EXPIRATION_OFFSET, GetCompactI2NPExpirationSeconds (expiration));
 		memcpy (ntcp2 + I2NP_HEADER_TYPEID_OFFSET, GetHeader () + I2NP_HEADER_TYPEID_OFFSET, 5); // typeid + msgid
 	}
 
@@ -637,6 +702,61 @@ constexpr bool IsAllowedCloveMessageType (uint8_t typeID, bool fromTunnel) noexc
 }
 
 /*
+ * Java InboundMessageDistributor.distribute() type filter for ROUTER and
+ * TUNNEL clove instructions. It is stricter than the LOCAL/DESTINATION
+ * clove allow-list above: DataMessage and DatabaseLookup are discarded
+ * before any local or remote dispatch, as are tunnel cells and build
+ * requests. Type 26 is Java OutboundTunnelBuildReply.
+ */
+constexpr bool IsAllowedTargetedCloveMessageType (uint8_t typeID) noexcept
+{
+	switch (typeID)
+	{
+	case eI2NPDatabaseStore:
+	case eI2NPDatabaseSearchReply:
+	case eI2NPDeliveryStatus:
+	case eI2NPTunnelBuildReply:
+	case eI2NPVariableTunnelBuildReply:
+	case eI2NPShortTunnelBuildReply: return true;
+	default: return false;
+	}
+}
+
+enum class I2NPCloveForwardPath : uint8_t
+{
+	Direct = 0,
+	Tunnel
+};
+
+struct I2NPCloveForwardEvent
+{
+	const uint8_t * targetHash;
+	uint32_t targetTunnel;
+	I2NPCloveForwardPath path;
+	const I2NPMessage * message;
+};
+
+using I2NPCloveForwardObserver = std::function<void (const I2NPCloveForwardEvent &)>;
+
+// Optional synchronous observation seam for clove forwarding tests and
+// diagnostics. The production path has no observer installed, so
+// ObserveI2NPCloveForward() returns false and the real transport or tunnel
+// dispatch runs unchanged.
+class I2NPCloveForwardObserverScope
+{
+public:
+	explicit I2NPCloveForwardObserverScope (I2NPCloveForwardObserver observer);
+	~I2NPCloveForwardObserverScope ();
+	I2NPCloveForwardObserverScope (const I2NPCloveForwardObserverScope &) = delete;
+	I2NPCloveForwardObserverScope & operator= (const I2NPCloveForwardObserverScope &) = delete;
+
+private:
+	I2NPCloveForwardObserver m_Observer;
+	I2NPCloveForwardObserver * m_Previous;
+};
+bool ObserveI2NPCloveForward (const I2NPCloveForwardEvent & event);
+
+/*
  * Java DatabaseLookup admission. A directly received message and a
  * clove of a garlic received directly from a peer are dispatched to the
  * netDb. A message or clove that crossed an I2NP tunnel is dropped.
@@ -697,9 +817,13 @@ std::shared_ptr<I2NPMessage> NewI2NPMessage (size_t len);
 
 // Both factories return nullptr when the payload does not fit any I2NP
 // buffer instead of handing back an empty or truncated message that
-// still carries a header and a size field. Callers must check.
+// still carries a header and a size field. Callers must check. The
+// optional expiration preserves a validated compact-clove date in the
+// reconstructed full header and is clamped to the representable compact
+// maximum; nullopt retains the normal now + 8 s header.
 std::shared_ptr<I2NPMessage> CreateI2NPMessage (
-	I2NPMessageType msgType, const uint8_t * buf, size_t len, uint32_t replyMsgID = 0);
+	I2NPMessageType msgType, const uint8_t * buf, size_t len, uint32_t replyMsgID = 0,
+	std::optional<uint64_t> expiration = std::nullopt);
 std::shared_ptr<I2NPMessage> CreateI2NPMessage (
 	const uint8_t * buf, size_t len, std::shared_ptr<i2p::tunnel::InboundTunnel> from = nullptr);
 /// Copy a backed message, preserving its offset and origin metadata.
@@ -720,7 +844,9 @@ std::shared_ptr<I2NPMessage> CreateRouterInfoDatabaseLookupMsg (const uint8_t * 
 	uint32_t replyTunnelID, bool exploratory = false,
 	std::unordered_set<i2p::data::IdentHash> * excludedPeers = nullptr);
 /// Require a nonzero reply tunnel and a 32-byte reply key. Return
-/// nullptr for missing inputs or an invalid tunnel ID.
+/// nullptr for missing inputs, an invalid tunnel ID, or more than
+/// DATABASE_LOOKUP_MAX_NUM_PEERS exclusions (matching Java
+/// DatabaseLookupMessage.writeMessageBody rejection).
 std::shared_ptr<I2NPMessage> CreateLeaseSetDatabaseLookupMsg (const i2p::data::IdentHash & dest,
 	const std::unordered_set<i2p::data::IdentHash> & excludedFloodfills,
 	std::shared_ptr<const i2p::tunnel::InboundTunnel> replyTunnel, const uint8_t * replyKey, uint64_t replyTag);

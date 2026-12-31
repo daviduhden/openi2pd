@@ -82,6 +82,13 @@ namespace garlic
 		{
 			return TagCurrent (created, now, INCOMING_TAGS_EXPIRATION_TIMEOUT);
 		}
+
+		void RejectTargetedCloveType (const char * mode, uint8_t typeID)
+		{
+			++GetI2NPDispatchCounters ().disallowedCloveType;
+			if (g_CloveTypeDrops.Record ())
+				LogPrint (eLogWarning, "Garlic: Dropped ", mode, " clove type ", (int)typeID);
+		}
 	} // namespace
 
 	// Java MessageValidator: reject a clove whose expiration is older than
@@ -1227,6 +1234,10 @@ namespace garlic
 				LogPrint (eLogWarning, "Garlic: Message is too short for a length prefix");
 			return;
 		}
+		// Publish the enclosing garlic's origin for synchronous clove
+		// dispatch, including destination-owned ROUTER cloves that must not
+		// forward directly after arriving through a tunnel.
+		I2NPCloveOriginScope cloveOriginScope (msg->IsTunnelOrigin ());
 		uint8_t * buf = msg->GetPayload ();
 		const size_t payloadLength = msg->GetLength () - I2NP_HEADER_SIZE;
 		uint32_t length = bufbe32toh (buf);
@@ -1471,6 +1482,9 @@ namespace garlic
 			if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Payload is too short");
 			return;
 		}
+		// ElGamal cloves inherit the enclosing tunnel origin; preserve an
+		// already-established origin for synchronous callers as well.
+		I2NPCloveOriginScope cloveOriginScope (from != nullptr || IsCurrentI2NPCloveFromTunnel ());
 		const unsigned int numCloves = buf[0];
 		LogPrint (eLogDebug, "Garlic: ", numCloves, " cloves");
 		if (!IsValidCloveCount (numCloves))
@@ -1588,6 +1602,12 @@ namespace garlic
 				case eGarlicDeliveryTypeTunnel:
 				{
 					LogPrint (eLogDebug, "Garlic: Type tunnel");
+					const uint8_t typeID = message[I2NP_HEADER_TYPEID_OFFSET];
+					if (!IsAllowedTargetedCloveMessageType (typeID))
+					{
+						RejectTargetedCloveType ("tunnel-mode", typeID);
+						break;
+					}
 					// gwHash and gwTunnel sequence is reverted.
 					uint8_t * gwHash = buf;
 					const uint32_t gwTunnel = bufbe32toh (buf + 32);
@@ -1601,6 +1621,9 @@ namespace garlic
 						if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Can't allocate I2NP message");
 						break;
 					}
+					const uint64_t forwardExpiration = GetCloveForwardExpiration (
+						msg->GetExpiration (), static_cast<uint64_t> (i2p::util::GetMillisecondsSinceEpoch ()));
+					if (forwardExpiration != msg->GetExpiration ()) msg->SetExpiration (forwardExpiration);
 					if (from) // received through an inbound tunnel
 					{
 						std::shared_ptr<i2p::tunnel::OutboundTunnel> tunnel;
@@ -1609,37 +1632,84 @@ namespace garlic
 						else
 							LogPrint (eLogError, "Garlic: Tunnel pool is not set for inbound tunnel");
 						if (tunnel) // we have sent it through an outbound tunnel
-							tunnel->SendTunnelDataMsgTo (gwHash, gwTunnel, msg);
+						{
+							if (!ObserveI2NPCloveForward (
+									{ gwHash, gwTunnel, I2NPCloveForwardPath::Tunnel, msg.get () }))
+								tunnel->SendTunnelDataMsgTo (gwHash, gwTunnel, msg);
+						}
 						else
 							LogPrint (eLogWarning, "Garlic: No outbound tunnels available for garlic clove");
 					}
 					else // received directly
-						i2p::transport::transports.SendMessage (
-							gwHash, i2p::CreateTunnelGatewayMsg (gwTunnel, msg)); // send directly
+					{
+						if (!ObserveI2NPCloveForward (
+								{ gwHash, gwTunnel, I2NPCloveForwardPath::Direct, msg.get () }))
+						{
+							auto gateway = i2p::CreateTunnelGatewayMsg (gwTunnel, msg);
+							if (gateway) gateway->SetExpiration (forwardExpiration);
+							i2p::transport::transports.SendMessage (gwHash, gateway);
+						}
+					}
 					break;
 				}
 				case eGarlicDeliveryTypeRouter:
 				{
-					uint8_t * ident = buf; // router hash
-					if (!from) // received directly
+					LogPrint (eLogDebug, "Garlic: Type router");
+					const uint8_t typeID = message[I2NP_HEADER_TYPEID_OFFSET];
+					if (!IsAllowedTargetedCloveMessageType (typeID))
 					{
-						// A repeated ROUTER clove would forward the same message
-						// again; drop it like every other delivery type.
-						if (IsDuplicateClove (bufbe32toh (message + I2NP_HEADER_MSGID_OFFSET),
-								bufbe64toh (message + I2NP_HEADER_EXPIRATION_OFFSET)))
-							break;
-						const size_t messageLength = GetI2NPMessageLength (message, len - messageOffset);
-						auto msg = CreateI2NPMessage (message, messageLength);
-						if (!msg)
+						RejectTargetedCloveType ("router-mode", typeID);
+						break;
+					}
+					uint8_t * ident = buf; // router hash
+					if (IsDuplicateClove (bufbe32toh (message + I2NP_HEADER_MSGID_OFFSET),
+							bufbe64toh (message + I2NP_HEADER_EXPIRATION_OFFSET)))
+						break;
+					const size_t messageLength = GetI2NPMessageLength (message, len - messageOffset);
+					auto msg = CreateI2NPMessage (message, messageLength);
+					if (!msg)
+					{
+						if (g_GarlicParseDrops.Record ())
+							LogPrint (eLogError, "Garlic: Can't allocate I2NP message");
+						break;
+					}
+					const auto localRouter = i2p::context.GetIdentity ();
+					if (localRouter
+						&& !memcmp (ident, localRouter->GetIdentHash ().data (), i2p::data::IdentHash::len))
+					{
+						// A ROUTER clove addressed to the local router is a
+						// local clove delivery, not a forward. Preserve the
+						// original expiration and clove origin metadata.
+						msg->fromClove = true;
+						msg->fromTunnel = from != nullptr || IsCurrentI2NPCloveFromTunnel ();
+						i2p::HandleI2NPMessage (msg);
+						break;
+					}
+					if (from) // received through an inbound tunnel
+					{
+						const uint64_t forwardExpiration = GetCloveForwardExpiration (
+							msg->GetExpiration (), static_cast<uint64_t> (i2p::util::GetMillisecondsSinceEpoch ()));
+						if (forwardExpiration != msg->GetExpiration ()) msg->SetExpiration (forwardExpiration);
+						if (auto pool = from->GetTunnelPool ())
 						{
-							if (g_GarlicParseDrops.Record ())
-								LogPrint (eLogError, "Garlic: Can't allocate I2NP message");
-							break;
+							auto tunnel = pool->GetNextOutboundTunnel ();
+							if (tunnel)
+							{
+								if (!ObserveI2NPCloveForward (
+										{ ident, 0, I2NPCloveForwardPath::Tunnel, msg.get () }))
+									tunnel->SendTunnelDataMsgTo (ident, 0, msg);
+							}
+							else
+								LogPrint (eLogWarning, "Garlic: No outbound tunnels available for router clove");
 						}
-						i2p::transport::transports.SendMessage (ident, msg);
+						else
+							LogPrint (eLogError, "Garlic: Tunnel pool is not set for inbound tunnel");
 					}
 					else
-						LogPrint (eLogWarning, "Garlic: Type router for inbound tunnels not supported");
+					{
+						if (!ObserveI2NPCloveForward ({ ident, 0, I2NPCloveForwardPath::Direct, msg.get () }))
+							i2p::transport::transports.SendMessage (ident, msg);
+					}
 					break;
 				}
 				default: break;
@@ -2204,7 +2274,7 @@ namespace garlic
 			buf++; // typeid
 			uint32_t msgID = bufbe32toh (buf);
 			buf += 4; // msgID
-			const uint64_t expiration = static_cast<uint64_t> (bufbe32toh (buf)) * 1000;
+			const uint64_t expiration = GetCompactI2NPExpiration (bufbe32toh (buf));
 			buf += 4; // expiration
 			if (!IsFreshCloveDate (expiration))
 			{
@@ -2218,9 +2288,14 @@ namespace garlic
 				break;
 			}
 			if (IsDuplicateClove (msgID, expiration)) break;
-			ptrdiff_t offset = buf - buf1;
-			if (offset <= (int)len)
+			const size_t offset = static_cast<size_t> (buf - buf1);
+			if (offset <= len)
+			{
+				// The compact header carried only seconds; preserve Java's
+				// reconstructed message expiration through the handler.
+				I2NPCloveExpirationScope cloveExpirationScope (expiration);
 				HandleCloveI2NPMessage (typeID, buf, len - offset, msgID, from);
+			}
 			else if (g_GarlicParseDrops.Record ())
 				LogPrint (eLogError, "Garlic: Clove is too long");
 			break;
@@ -2254,7 +2329,7 @@ namespace garlic
 			buf++; // typeid
 			uint32_t msgID = bufbe32toh (buf);
 			buf += 4; // msgID
-			const uint64_t expiration = static_cast<uint64_t> (bufbe32toh (buf)) * 1000;
+			const uint64_t expiration = GetCompactI2NPExpiration (bufbe32toh (buf));
 			buf += 4; // expiration
 			if (!IsFreshCloveDate (expiration))
 			{
@@ -2265,19 +2340,32 @@ namespace garlic
 				break;
 			}
 			if (IsDuplicateClove (msgID, expiration)) break;
-			ptrdiff_t offset = buf - buf1;
+			if (!IsAllowedTargetedCloveMessageType (typeID))
+			{
+				RejectTargetedCloveType ("tunnel-mode ECIES", typeID);
+				break;
+			}
+			const size_t offset = static_cast<size_t> (buf - buf1);
+			if (offset > len)
+			{
+				if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Clove is too long");
+				break;
+			}
 			if (auto pool = GetTunnelPool ())
 			{
 				auto tunnel = pool->GetNextOutboundTunnel ();
 				if (tunnel)
 				{
-					auto msg = CreateI2NPMessage (typeID, buf, len - offset, msgID);
+					const uint64_t forwardExpiration = GetCloveForwardExpiration (
+						expiration, static_cast<uint64_t> (i2p::util::GetMillisecondsSinceEpoch ()));
+					auto msg = CreateI2NPMessage (typeID, buf, len - offset, msgID, forwardExpiration);
 					if (!msg)
 					{
 						if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Can't allocate I2NP message");
 						break;
 					}
-					tunnel->SendTunnelDataMsgTo (gwHash, gwTunnel, msg);
+					if (!ObserveI2NPCloveForward ({ gwHash, gwTunnel, I2NPCloveForwardPath::Tunnel, msg.get () }))
+						tunnel->SendTunnelDataMsgTo (gwHash, gwTunnel, msg);
 				}
 				else
 					LogPrint (eLogWarning, "Garlic: No outbound tunnels available for garlic clove");
@@ -2287,13 +2375,135 @@ namespace garlic
 			break;
 		}
 		case eGarlicDeliveryTypeRouter:
-			// Java can carry a ROUTER delivery instruction in a ratchet
-			// garlic, but this destination has no authenticated router
-			// forwarding path: the clove would have to be re-addressed and
-			// re-encrypted for a different router identity. Reject it
-			// explicitly instead of sending the plaintext anywhere.
-			LogPrint (eLogDebug, "Garlic: Rejected router-mode ECIES clove");
+		{
+			LogPrint (eLogDebug, "Garlic: Type router");
+			if (len < 33) // flag + 32-byte router hash
+			{
+				if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Message is too short");
+				break;
+			}
+			const uint8_t * routerHash = buf;
+			buf += 32; // router hash
+			if (flag & 0x10)
+			{
+				if (static_cast<size_t> (buf - buf1) + 4 > len)
+				{
+					if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Delay instruction is truncated");
+					break;
+				}
+				buf += 4; // delivery delay, unused
+			}
+			if (static_cast<size_t> (buf - buf1) + 9 > len) // typeid(1) + msgID(4) + expiration(4)
+			{
+				if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Message is too short");
+				break;
+			}
+			I2NPMessageType typeID = (I2NPMessageType)(buf[0]);
+			if (typeID == eI2NPGarlic)
+			{
+				++GetI2NPDispatchCounters ().disallowedCloveType;
+				if (g_CloveTypeDrops.Record ()) LogPrint (eLogWarning, "Garlic: Rejected nested ECIES garlic clove");
+				break;
+			}
+			buf++; // typeid
+			uint32_t msgID = bufbe32toh (buf);
+			buf += 4; // msgID
+			const uint64_t expiration = GetCompactI2NPExpiration (bufbe32toh (buf));
+			buf += 4; // expiration
+			if (!IsFreshCloveDate (expiration))
+			{
+				++GetI2NPDispatchCounters ().staleClove;
+				if (g_CloveStaleDrops.Record ())
+					LogPrint (eLogWarning, "Garlic: Skipped stale ECIES router clove (",
+						GetI2NPDispatchCounters ().staleClove.load (), " stale cloves)");
+				break;
+			}
+			if (IsDuplicateClove (msgID, expiration)) break;
+			const size_t offset = static_cast<size_t> (buf - buf1);
+			if (offset > len)
+			{
+				if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Clove is too long");
+				break;
+			}
+			const bool fromTunnel = IsCurrentI2NPCloveFromTunnel ();
+			// Java InboundMessageDistributor applies its targeted-clove type
+			// filter before local or remote dispatch for both origins.
+			if (!IsAllowedTargetedCloveMessageType (typeID))
+			{
+				RejectTargetedCloveType ("router-mode ECIES", typeID);
+				break;
+			}
+			const auto localRouter = i2p::context.GetIdentity ();
+			const bool localTarget = localRouter
+				&& !memcmp (routerHash, localRouter->GetIdentHash ().data (), i2p::data::IdentHash::len);
+			if (localTarget)
+			{
+				const auto owner = GetIdentity ();
+				if (owner && owner->GetIdentHash () == localRouter->GetIdentHash ())
+				{
+					// The router owner's clove handler preserves origin
+					// metadata, the clove allow-list and type-specific
+					// dispatch. The expiration scope carries the compact
+					// header date into its I2NP reconstruction.
+					I2NPCloveExpirationScope cloveExpirationScope (expiration);
+					HandleCloveI2NPMessage (typeID, buf, len - offset, msgID, from);
+				}
+				else
+				{
+					// A destination-owned garlic addressed to the local
+					// router must not be delivered to the client. Inject it
+					// into the shared dispatcher with the clove origin so
+					// the same type and tunnel-origin checks apply.
+					auto msg = CreateI2NPMessage (typeID, buf, len - offset, msgID, expiration);
+					if (!msg)
+					{
+						if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Can't allocate I2NP message");
+						break;
+					}
+					msg->fromClove = true;
+					msg->fromTunnel = fromTunnel;
+					i2p::HandleI2NPMessage (msg);
+				}
+				break;
+			}
+			if (fromTunnel)
+			{
+				auto pool = GetTunnelPool ();
+				if (!pool)
+				{
+					LogPrint (eLogError, "Garlic: Tunnel pool is not set for inbound tunnel");
+					break;
+				}
+				auto tunnel = pool->GetNextOutboundTunnel ();
+				if (!tunnel)
+				{
+					LogPrint (eLogWarning, "Garlic: No outbound tunnels available for router clove");
+					break;
+				}
+				const uint64_t forwardExpiration = GetCloveForwardExpiration (
+					expiration, static_cast<uint64_t> (i2p::util::GetMillisecondsSinceEpoch ()));
+				auto msg = CreateI2NPMessage (typeID, buf, len - offset, msgID, forwardExpiration);
+				if (!msg)
+				{
+					if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Can't allocate I2NP message");
+					break;
+				}
+				if (!ObserveI2NPCloveForward ({ routerHash, 0, I2NPCloveForwardPath::Tunnel, msg.get () }))
+					tunnel->SendTunnelDataMsgTo (routerHash, 0, msg);
+			}
+			else
+			{
+				auto msg = CreateI2NPMessage (typeID, buf, len - offset, msgID, expiration);
+				if (!msg)
+				{
+					if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Can't allocate I2NP message");
+					break;
+				}
+				if (!ObserveI2NPCloveForward ({ routerHash, 0, I2NPCloveForwardPath::Direct, msg.get () }))
+					i2p::transport::transports.SendMessage (routerHash, msg);
+			}
 			break;
+		}
 		default:
 			if (g_GarlicParseDrops.Record ())
 				LogPrint (eLogWarning, "Garlic: Unexpected delivery type ", (int)deliveryType);

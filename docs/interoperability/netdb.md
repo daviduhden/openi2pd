@@ -36,6 +36,26 @@ reply. A direct message that specifies a return tunnel is a different
 case. The worker checks the role, excluded peers, freshness, privacy
 and reply policy before answering.
 
+`DatabaseLookup` accepts 0 through 512 excluded peer hashes, matching
+Java's serialization limit. A count above 512 or a truncated hash list
+is rejected before the lookup throttle is charged, and a failed decode
+never partially clears or fills the caller's exclusion set. Native
+lookup builders return no message when more than 512 exclusions would
+be encoded instead of emitting a zero-exclusion request.
+`DatabaseSearchReply` responses cap referrals at three peers for both
+exploratory and closest-floodfill fallback (the larger 16-entry bound is
+only for incoming search-reply parsing and per-destination referral
+retention).
+
+Java 2.14.1 `HandleDatabaseLookupMessageJob` answers the local router's
+own RouterInfo and any fresh cached RouterInfo within the one-hour
+expiry delay, independent of whether the local router or requested record
+is a floodfill. Ordinary routers therefore may answer a targeted
+RouterInfo lookup from cache over an allowed reply route; hidden mode,
+unreachable records, authenticated route/session requirements and lookup
+throttling still apply. This differs from older withholding behavior and
+is a static source adaptation pending mixed-router validation.
+
 On an ordinary router a direct reply without a return tunnel needs
 the authenticated originating peer and its still-registered session.
 Queuing a reply cannot open a new connection. A hidden ordinary router
@@ -74,10 +94,26 @@ and search termination separately with each floodfill implementation.
   matched lookup reply, update and reseed sources. Token-bearing
   DatabaseStore down a client tunnel follows Java incremental rules.
 - DatabaseLookup targeting uses the shared usable-store predicate. Java
-  accepts the reply key `0x12` wire form, but the native implementation
-  rejects it fail-closed because the proposal-154 derived KDF is not
-  implemented. The checked-in vector is a documented `known_gap`, not a
-  completed parity result; see the [fixture inventory](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/FIXTURES.md).
+  2.14.1 structurally accepts reply key `0x12` as a 32-byte X25519 public
+  key with no tag count. The native parser records that form as parse-only
+  but refuses to select an encrypted reply because the proposal-154
+  derived KDF is absent, and never falls back to cleartext; the request is
+  rejected before lookup throttling. The checked-in vector remains a
+  documented `known_gap`, not a completed parity result; see the
+  [fixture inventory](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/FIXTURES.md).
+- RouterInfo parsing retains every valid address candidate in wire order
+  (bounded by the 16-address parser limit) in addition to the legacy
+  per-family slots, and selection evaluates all candidates with
+  deterministic static-key, endpoint/prefix and published ranking.
+  IPv6 literals containing an embedded IPv4 address (for example
+  `::ffff:192.0.2.1` and dotted forms) are skipped for transport selection
+  so they cannot be selected as either family or misclassify an MTU; a
+  concrete host family also overrides conflicting address caps, while
+  host-less entries use their caps. SSU2 has no Yggdrasil mesh transport:
+  a Yggdrasil SSU2 address is retained only for diagnostic listing and
+  never contributes `SSU2V6` or becomes selectable; NTCP2 keeps its
+  separate Yggdrasil mesh slot. This statically adapts Java post-2.14.1
+  `ad5c5e91` without claiming a mixed-run result.
 - LeaseSet receipt metadata (`receivedAsPublished`, `receivedAsReply`,
   optional `receivedBy`) lives in the cache entry. The cache updates
   it under its lock, independently of the shared signed LeaseSet.

@@ -2461,7 +2461,10 @@ namespace transport
 		}
 		ri = ri1;
 
-		auto address = m_RemoteEndpoint.address ().is_v6 () ? ri->GetSSU2V6Address () : ri->GetSSU2V4Address ();
+		const auto remoteAddress = m_RemoteEndpoint.address ();
+		auto address = ri->SelectAddress (
+			remoteAddress.is_v4 () ? i2p::data::RouterInfo::eSSU2V4 : i2p::data::RouterInfo::eSSU2V6,
+			&remoteAddress, S);
 		if (!address)
 		{
 			LogPrint (eLogError, "SSU2: Address not found in SessionConfirmed from ",
@@ -3795,8 +3798,10 @@ namespace transport
 				// peer's RouterInfo update
 				SetRemoteIdentity (newRi->GetIdentity ());
 				m_ShouldSendToken = ShouldSendSSU2Token (*newRi);
-				auto address
-					= m_RemoteEndpoint.address ().is_v6 () ? newRi->GetSSU2V6Address () : newRi->GetSSU2V4Address ();
+				const auto remoteAddress = m_RemoteEndpoint.address ();
+				auto address = newRi->SelectAddress (
+					remoteAddress.is_v4 () ? i2p::data::RouterInfo::eSSU2V4 : i2p::data::RouterInfo::eSSU2V6,
+					&remoteAddress, m_Address ? m_Address->s.data () : nullptr);
 				if (address)
 				{
 					SetAddress (address);
@@ -4351,7 +4356,11 @@ namespace transport
 					{
 						if (m_Server.IsSupported (ep.address ()))
 						{
-							addr = ep.address ().is_v6 () ? r->GetSSU2V6Address () : r->GetSSU2V4Address ();
+							const auto targetAddress = ep.address ();
+							addr = r->SelectAddress (
+								targetAddress.is_v4 () ? i2p::data::RouterInfo::eSSU2V4
+													   : i2p::data::RouterInfo::eSSU2V6,
+								&targetAddress);
 							if (!addr)
 							{
 								LogPrint (eLogWarning, "SSU2: RelayIntro address for endpoint not found");
@@ -4793,7 +4802,14 @@ namespace transport
 						std::shared_ptr<const i2p::data::RouterInfo::Address> addr;
 						const bool endpointValid
 							= ExtractEndpoint (newSignedData.data () + 10, asz, ep) && IsValidPeerTestEndpoint (ep);
-						if (endpointValid) addr = r->GetSSU2Address (ep.address ().is_v4 ());
+						if (endpointValid)
+						{
+							const auto aliceAddress = ep.address ();
+							addr = r->SelectAddress (
+								aliceAddress.is_v4 () ? i2p::data::RouterInfo::eSSU2V4
+													  : i2p::data::RouterInfo::eSSU2V6,
+								&aliceAddress);
+						}
 						const bool supported = endpointValid && m_Server.IsSupported (ep.address ());
 						// This endpoint is where Charlie will send msg 5, so
 						// it must be routable, supported and not blocked.

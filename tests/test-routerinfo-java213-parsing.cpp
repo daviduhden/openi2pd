@@ -11,6 +11,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <memory>
@@ -205,6 +206,19 @@ Params SSU2IntroducerOptions (const std::string & tag, bool includeExpiration)
 	return options;
 }
 
+void SetOption (Params & options, const std::string & key, const std::string & value)
+{
+	for (auto & [name, current] : options)
+	{
+		if (name == key)
+		{
+			current = value;
+			return;
+		}
+	}
+	options.emplace_back (key, value);
+}
+
 std::shared_ptr<const RouterInfo::Address> ParseWithAddress (
 	const PrivateKeys & keys, AddressSpec address, RouterSpec spec = { })
 {
@@ -356,6 +370,138 @@ int main ()
 		ExpectUnusableAddress (keys, spec);
 	}
 
+	// Java ad5c5e91: IPv4-mapped IPv6 literals (i2pd <= 0.9.64
+	// ::ffff:x.x.x.x) are skipped entirely, including the documented
+	// ::ffff:192.0.2.1 case, so they can neither be selected nor cause an
+	// IPv4 MTU misclassification.
+	{
+		RouterSpec spec;
+		auto options = SSU2V4Options ();
+		SetOption (options, "host", "::ffff:192.0.2.1");
+		spec.addresses = { { "SSU2", 8, 0, options } };
+		spec.properties = StandardProperties ();
+		ExpectUnusableAddress (keys, spec);
+	}
+	{
+		RouterSpec spec;
+		auto options = SSU2V4Options ();
+		SetOption (options, "host", "::ffff:8.8.8.8");
+		spec.addresses = { { "SSU2", 8, 0, options } };
+		spec.properties = StandardProperties ();
+		ExpectUnusableAddress (keys, spec);
+	}
+	{
+		RouterSpec spec;
+		auto options = NTCP2PublishedOptions (true, true);
+		SetOption (options, "host", "::ffff:192.0.2.1");
+		spec.addresses = { { "NTCP2", 3, 0, options } };
+		spec.properties = StandardProperties ();
+		ExpectUnusableAddress (keys, spec);
+	}
+	for (const char * host : { "::192.0.2.1", "::ffff:0:192.0.2.1", "::ffff:808:808" })
+	{
+		RouterSpec ssuSpec;
+		auto ssuOptions = SSU2V4Options ();
+		SetOption (ssuOptions, "host", host);
+		ssuSpec.addresses = { { "SSU2", 8, 0, ssuOptions } };
+		ssuSpec.properties = StandardProperties ();
+		ExpectUnusableAddress (keys, ssuSpec);
+
+		RouterSpec ntcpSpec;
+		auto ntcpOptions = NTCP2PublishedOptions (true, true);
+		SetOption (ntcpOptions, "host", host);
+		ntcpSpec.addresses = { { "NTCP2", 3, 0, ntcpOptions } };
+		ntcpSpec.properties = StandardProperties ();
+		ExpectUnusableAddress (keys, ntcpSpec);
+	}
+
+	// A concrete published host determines its family; a conflicting
+	// address capability (for example host=8.8.8.8 with caps=6) must not
+	// create a phantom address for the other family.
+	{
+		RouterSpec spec;
+		spec.addresses = { { "SSU2", 8, 0, SSU2V4Options ("", "", "6") } };
+		spec.properties = StandardProperties ();
+		const auto buffer = SignRouterInfo (keys, BuildBody (spec));
+		RouterInfo router (buffer.data (), buffer.size ());
+		assert (!router.IsUnreachable ());
+		auto address = router.GetSSU2V4Address ();
+		assert (address && address->IsV4 () && !address->IsV6 ());
+		assert (router.GetSSU2V6Address () == nullptr);
+		assert (router.IsV4 () && !router.IsV6 ());
+		assert (router.IsPublished (true) && !router.IsPublished (false));
+		assert (router.SelectAddress (RouterInfo::eSSU2V4) == address);
+		assert (router.SelectAddress (RouterInfo::eSSU2V6) == nullptr);
+	}
+	{
+		RouterSpec spec;
+		auto options = SSU2V6Options ();
+		SetOption (options, "caps", "4");
+		spec.addresses = { { "SSU2", 8, 0, options } };
+		spec.properties = StandardProperties ();
+		const auto buffer = SignRouterInfo (keys, BuildBody (spec));
+		RouterInfo router (buffer.data (), buffer.size ());
+		assert (!router.IsUnreachable ());
+		auto address = router.GetSSU2V6Address ();
+		assert (address && address->IsV6 () && !address->IsV4 ());
+		assert (router.GetSSU2V4Address () == nullptr);
+		assert (router.IsV6 () && !router.IsV4 ());
+		assert (router.SelectAddress (RouterInfo::eSSU2V6) == address);
+		assert (router.SelectAddress (RouterInfo::eSSU2V4) == nullptr);
+	}
+	{
+		RouterSpec spec;
+		auto options = NTCP2PublishedOptions (true, true);
+		SetOption (options, "caps", "6");
+		spec.addresses = { { "NTCP2", 3, 0, options } };
+		spec.properties = StandardProperties ();
+		const auto buffer = SignRouterInfo (keys, BuildBody (spec));
+		RouterInfo router (buffer.data (), buffer.size ());
+		assert (!router.IsUnreachable ());
+		auto address = router.GetNTCP2V4Address ();
+		assert (address && address->IsV4 () && !address->IsV6 ());
+		assert (router.GetPublishedNTCP2V4Address () == address);
+		assert (router.GetNTCP2V6Address () == nullptr);
+		assert (router.GetPublishedNTCP2V6Address () == nullptr);
+	}
+	{
+		// A host-less firewalled address is classified only by its caps;
+		// caps=6 must never make it eligible for the v4 slot.
+		RouterSpec spec;
+		Params options { { "caps", "6" }, { "port", "12345" }, { "s", Base64Key (0x11, 32) },
+			{ "v", "2" } };
+		spec.addresses = { { "NTCP2", 14, 0, options } };
+		spec.properties = StandardProperties ();
+		const auto buffer = SignRouterInfo (keys, BuildBody (spec));
+		RouterInfo router (buffer.data (), buffer.size ());
+		assert (!router.IsUnreachable ());
+		auto address = router.GetNTCP2V6Address ();
+		assert (address && address->IsV6 () && !address->IsV4 ());
+		assert (router.GetNTCP2V4Address () == nullptr);
+		assert (router.SelectAddress (RouterInfo::eNTCP2V4) == nullptr);
+		assert (router.SelectAddress (RouterInfo::eNTCP2V6) == address);
+	}
+	{
+		// Legacy NTCP2 address with no host, no port and no caps is the
+		// historical default IPv4 form: selection must still find it.
+		RouterSpec spec;
+		Params options { { "s", Base64Key (0x11, 32) }, { "v", "2" } };
+		spec.addresses = { { "NTCP2", 14, 0, options } };
+		spec.properties = StandardProperties ();
+		const auto buffer = SignRouterInfo (keys, BuildBody (spec));
+		RouterInfo router (buffer.data (), buffer.size ());
+		assert (!router.IsUnreachable ());
+		auto selected = router.SelectAddress (RouterInfo::eNTCP2V4);
+		assert (selected && selected->IsNTCP2 ());
+		assert (selected->host.is_unspecified ());
+		assert (selected->caps == 0);
+		assert (router.GetNTCP2V4Address () == selected);
+		assert (router.GetNTCP2V6Address () == nullptr);
+		assert (router.GetPublishedNTCP2V4Address () == nullptr);
+		assert (router.HasValidAddresses ());
+		assert (router.IsV4 ());
+	}
+
 	// Proposal 133: iexp is optional. A firewalled SSU2 address with a
 	// valid itag/ih but no iexp remains reachable and peer-testable.
 	{
@@ -417,6 +563,188 @@ int main ()
 		assert (address->published);
 		assert (address->host == boost::asio::ip::make_address ("8.8.8.8"));
 		assert (router.IsPublished (true));
+	}
+
+	// Multiple valid v4/v6 RouterAddress entries parse together, and later
+	// same-family addresses stay available to deterministic selection even
+	// though the legacy per-family slots hold one object (Java ad5c5e91
+	// checks every address instead of failing on the first mismatch).
+	{
+		Params v4A = SSU2V4Options ();
+		Params v4B = v4A;
+		SetOption (v4B, "host", "8.8.4.4");
+		SetOption (v4B, "port", "12346");
+		SetOption (v4B, "s", Base64Key (0x12, 32));
+		RouterSpec spec;
+		spec.addresses = { { "SSU2", 8, 0, SSU2V6Options () }, { "SSU2", 8, 0, v4A }, { "SSU2", 8, 0, v4B } };
+		spec.properties = StandardProperties ();
+		const auto buffer = SignRouterInfo (keys, BuildBody (spec));
+		RouterInfo router (buffer.data (), buffer.size ());
+		assert (!router.IsUnreachable ());
+		auto v6 = router.GetSSU2V6Address ();
+		assert (v6 && v6->host == boost::asio::ip::make_address ("2606:4700:4700::1111"));
+		auto v4 = router.GetSSU2V4Address ();
+		assert (v4 && v4->host == boost::asio::ip::make_address ("8.8.8.8"));
+		const auto peerA = boost::asio::ip::make_address ("8.8.8.8");
+		const auto peerB = boost::asio::ip::make_address ("8.8.4.4");
+		const auto peerOther = boost::asio::ip::make_address ("9.9.9.9");
+		std::array<uint8_t, 32> keyA { };
+		keyA.fill (0x11);
+		std::array<uint8_t, 32> keyB { };
+		keyB.fill (0x12);
+		auto selectedB = router.SelectAddress (RouterInfo::eSSU2V4, &peerB, keyB.data ());
+		assert (selectedB && selectedB->host == peerB && selectedB->port == 12346);
+		auto selectedA = router.SelectAddress (RouterInfo::eSSU2V4, &peerA, keyA.data ());
+		assert (selectedA && selectedA->host == peerA && selectedA->port == 12345);
+		// A matching handshake static key dominates a mismatched host, and
+		// an unknown endpoint falls back deterministically to the first
+		// published entry.
+		auto keyBOnly = router.SelectAddress (RouterInfo::eSSU2V4, &peerA, keyB.data ());
+		assert (keyBOnly == selectedB);
+		// ReplyToPeerTest selects by Alice's endpoint address without a key hint.
+		auto byEndpoint = router.SelectAddress (RouterInfo::eSSU2V4, &peerB, nullptr);
+		assert (byEndpoint == selectedB && byEndpoint->i == selectedB->i);
+		assert (router.SelectAddress (RouterInfo::eSSU2V4, &peerOther, nullptr) == selectedA);
+		assert (router.SelectAddress (RouterInfo::eNTCP2V4) == nullptr);
+		assert (router.SelectAddress (RouterInfo::eAllTransports) == nullptr);
+	}
+	{
+		Params v4A = NTCP2PublishedOptions (true, true);
+		Params v4B = v4A;
+		SetOption (v4B, "host", "8.8.4.4");
+		SetOption (v4B, "port", "12346");
+		SetOption (v4B, "s", Base64Key (0x12, 32));
+		Params v6 = NTCP2PublishedOptions (true, true);
+		SetOption (v6, "host", "2606:4700:4700::1111");
+		RouterSpec spec;
+		spec.addresses = { { "NTCP2", 3, 0, v4A }, { "NTCP2", 3, 0, v4B }, { "NTCP2", 3, 0, v6 } };
+		spec.properties = StandardProperties ();
+		const auto buffer = SignRouterInfo (keys, BuildBody (spec));
+		RouterInfo router (buffer.data (), buffer.size ());
+		assert (!router.IsUnreachable ());
+		auto v6Address = router.GetPublishedNTCP2V6Address ();
+		assert (v6Address && v6Address->host == boost::asio::ip::make_address ("2606:4700:4700::1111"));
+		auto v4Address = router.GetPublishedNTCP2V4Address ();
+		assert (v4Address && v4Address->host == boost::asio::ip::make_address ("8.8.8.8"));
+		const auto peerA = boost::asio::ip::make_address ("8.8.8.8");
+		const auto peerB = boost::asio::ip::make_address ("8.8.4.4");
+		const auto peerV6 = boost::asio::ip::make_address ("2606:4700:4700::99");
+		const auto peerOther = boost::asio::ip::make_address ("9.9.9.9");
+		std::array<uint8_t, 32> keyA { };
+		keyA.fill (0x11);
+		std::array<uint8_t, 32> keyB { };
+		keyB.fill (0x12);
+		auto selectedB = router.SelectAddress (RouterInfo::eNTCP2V4, &peerB, keyB.data ());
+		assert (selectedB && selectedB->host == peerB && selectedB->port == 12346);
+		auto selectedA = router.SelectAddress (RouterInfo::eNTCP2V4, &peerA, keyA.data ());
+		assert (selectedA && selectedA->host == peerA && selectedA->port == 12345);
+		// IPv6 host matching uses the Java /64 prefix comparison.
+		auto selectedV6 = router.SelectAddress (RouterInfo::eNTCP2V6, &peerV6, nullptr);
+		assert (selectedV6 == v6Address);
+		// With no exact endpoint and no static-key hint, the first published
+		// v4 address remains the deterministic fallback.
+		assert (router.SelectAddress (RouterInfo::eNTCP2V4, &peerOther, nullptr) == selectedA);
+		assert (router.SelectAddress (RouterInfo::eNTCP2V4, &peerA, keyB.data ()) == selectedB);
+		assert (router.SelectAddress (RouterInfo::eSSU2V4) == nullptr);
+	}
+
+	// Mutations preserve non-slot same-family candidates and apply cap
+	// filtering to every candidate.
+	{
+		Params optsA = SSU2IntroducerOptions ("1234", true);
+		Params optsB = optsA;
+		SetOption (optsB, "itag0", "5678");
+		SetOption (optsB, "s", Base64Key (0x12, 32));
+		RouterSpec spec;
+		spec.addresses = { { "SSU2", 15, 0, optsA }, { "SSU2", 15, 0, optsB } };
+		spec.properties = StandardProperties ();
+		const auto buffer = SignRouterInfo (keys, BuildBody (spec));
+		RouterInfo router (buffer.data (), buffer.size ());
+		assert (!router.IsUnreachable ());
+		std::array<uint8_t, 32> keyB { };
+		keyB.fill (0x12);
+		auto selectedB = router.SelectAddress (RouterInfo::eSSU2V4, nullptr, keyB.data ());
+		assert (selectedB && selectedB->ssu && selectedB->ssu->introducers.front ().iTag == 5678);
+		router.RemoveSSU2Address (false);
+		auto preservedB = router.SelectAddress (RouterInfo::eSSU2V4, nullptr, keyB.data ());
+		assert (preservedB && preservedB->ssu && preservedB->ssu->introducers.front ().iTag == 5678);
+		// Clearing v4 family caps must also update the non-slot candidate, so
+		// the keyB selection no longer finds an eligible v4 address.
+		router.SetUnreachableAddressesTransportCaps (RouterInfo::AddressCaps::eV6);
+		assert (router.GetSSU2V4Address () == nullptr);
+		assert (router.SelectAddress (RouterInfo::eSSU2V4, nullptr, keyB.data ()) == nullptr);
+	}
+
+	// UpdateIntroducers expires stale introducers on non-slot candidates too.
+	{
+		Params optsA = SSU2IntroducerOptions ("1234", true);
+		Params optsB = optsA;
+		SetOption (optsA, "iexp0", "2000000000");
+		SetOption (optsB, "iexp0", "1900000000");
+		SetOption (optsB, "itag0", "5678");
+		SetOption (optsB, "s", Base64Key (0x12, 32));
+		RouterSpec spec;
+		spec.addresses = { { "SSU2", 15, 0, optsA }, { "SSU2", 15, 0, optsB } };
+		spec.properties = StandardProperties ();
+		const auto buffer = SignRouterInfo (keys, BuildBody (spec));
+		RouterInfo router (buffer.data (), buffer.size ());
+		assert (!router.IsUnreachable ());
+		std::array<uint8_t, 32> keyA { }, keyB { };
+		keyA.fill (0x11);
+		keyB.fill (0x12);
+		auto selectedA = router.SelectAddress (RouterInfo::eSSU2V4, nullptr, keyA.data ());
+		auto selectedB = router.SelectAddress (RouterInfo::eSSU2V4, nullptr, keyB.data ());
+		assert (selectedA && selectedA->UsesIntroducer ());
+		assert (selectedB && selectedB->UsesIntroducer ());
+		router.UpdateIntroducers (1900000100);
+		assert (router.IsReachableBy (RouterInfo::eSSU2V4));
+		assert (router.SelectAddress (RouterInfo::eSSU2V4, nullptr, keyA.data ())->UsesIntroducer ());
+		auto expiredB = router.SelectAddress (RouterInfo::eSSU2V4, nullptr, keyB.data ());
+		assert (expiredB && !expiredB->UsesIntroducer ());
+	}
+
+	// Old router versions must strip the SSU2 testing cap from every
+	// candidate, not only the legacy slot.
+	{
+		Params optsA = SSU2IntroducerOptions ("1234", true);
+		Params optsB = optsA;
+		SetOption (optsB, "itag0", "5678");
+		SetOption (optsB, "s", Base64Key (0x12, 32));
+		RouterSpec spec;
+		spec.addresses = { { "SSU2", 15, 0, optsA }, { "SSU2", 15, 0, optsB } };
+		spec.properties = StandardProperties ("0.9.61");
+		const auto buffer = SignRouterInfo (keys, BuildBody (spec));
+		RouterInfo router (buffer.data (), buffer.size ());
+		assert (!router.IsUnreachable ());
+		std::array<uint8_t, 32> keyA { }, keyB { };
+		keyA.fill (0x11);
+		keyB.fill (0x12);
+		auto slot = router.SelectAddress (RouterInfo::eSSU2V4, nullptr, keyA.data ());
+		auto extra = router.SelectAddress (RouterInfo::eSSU2V4, nullptr, keyB.data ());
+		assert (slot && !(slot->caps & RouterInfo::AddressCaps::eSSUTesting));
+		assert (extra && !(extra->caps & RouterInfo::AddressCaps::eSSUTesting));
+		assert (!router.IsSSU2PeerTesting (true));
+	}
+
+	// SSU2 Yggdrasil hosts do not contribute eSSU2V6 and are never
+	// selectable; the legacy diagnostic slot remains available to the CLI.
+	{
+		auto options = SSU2V6Options ();
+		SetOption (options, "host", "0200:1234:5678:9abc::1");
+		RouterSpec spec;
+		spec.addresses = { { "SSU2", 8, 0, options } };
+		spec.properties = StandardProperties ();
+		const auto buffer = SignRouterInfo (keys, BuildBody (spec));
+		RouterInfo router (buffer.data (), buffer.size ());
+		assert (!router.IsUnreachable ());
+		assert (!router.HasValidAddresses ());
+		assert (!router.IsSSU2V6 ());
+		assert (!router.IsPublished (false));
+		assert (router.SelectAddress (RouterInfo::eSSU2V6) == nullptr);
+		assert (router.GetSSU2Address (false) == nullptr);
+		assert (router.GetSSU2V6Address () == nullptr);
+		auto diagnostic = router.GetDiagnosticSSU2V6Address ();
+		assert (diagnostic && diagnostic->host == boost::asio::ip::make_address ("0200:1234:5678:9abc::1"));
 	}
 
 	// SSU2 pq/MTU selection follows UDPTransport.getSSUVersion(): pq=4

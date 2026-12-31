@@ -164,18 +164,10 @@ util::OperationLatency::Snapshot RouterContext::GetPersistenceLatency () const n
 
 namespace
 {
-	// Origin of the garlic currently being decrypted on this thread.
-	// RouterContext::ProcessGarlicMessage() posts to the router service
-	// and PostGarlicMessage() decrypts synchronously there, so every clove
-	// callback of that garlic runs on the same thread before the enclosing
-	// call returns. A garlic clove cannot carry another garlic message;
-	// HandleCloveI2NPMessage rejects nested garlic to stop recursive
-	// processing. Java makes the same distinction between
-	// HandleGarlicMessageJob and InboundMessageDistributor.
-	thread_local bool g_IncomingGarlicFromTunnel = false;
 	// A garlic received directly from an authenticated transport may
 	// carry netDb messages whose replies must stay bound to that outer
-	// peer. Tunnel-delivered garlic leaves both values empty.
+	// peer. Tunnel-delivered garlic leaves both values empty. The tunnel
+	// origin itself uses the shared I2NPCloveOriginScope source of truth.
 	thread_local std::weak_ptr<i2p::transport::TransportSession> g_IncomingGarlicTransport;
 	thread_local std::shared_ptr<const i2p::data::IdentityEx> g_IncomingGarlicPeer;
 }
@@ -2162,8 +2154,9 @@ void RouterContext::HandleI2NPMessage (const uint8_t * buf, size_t len)
 	{
 		msg->fromClove = true;
 		// The enclosing garlic's tunnel pointer is not visible here; the
-		// decrypt entry point recorded it for the duration of this call.
-		msg->fromTunnel = g_IncomingGarlicFromTunnel;
+		// decrypt entry point published its origin for this synchronous
+		// callback chain.
+		msg->fromTunnel = IsCurrentI2NPCloveFromTunnel ();
 		if (!msg->fromTunnel)
 		{
 			msg->immediateTransport = g_IncomingGarlicTransport;
@@ -2207,7 +2200,7 @@ bool RouterContext::HandleCloveI2NPMessage (I2NPMessageType typeID, const uint8_
 			&& pool->ProcessTunnelTest (
 				bufbe32toh (payload + TUNNEL_TEST_MSGID_OFFSET), bufbe64toh (payload + TUNNEL_TEST_TIMESTAMP_OFFSET));
 	}
-	auto msg = CreateI2NPMessage (typeID, payload, len, msgID);
+	auto msg = CreateI2NPMessage (typeID, payload, len, msgID, GetCurrentI2NPCloveExpiration ());
 	if (!msg)
 	{
 		static I2NPDropCounter cloveAllocationDrops;
@@ -2217,7 +2210,7 @@ bool RouterContext::HandleCloveI2NPMessage (I2NPMessageType typeID, const uint8_
 		return false;
 	}
 	msg->fromClove = true;
-	msg->fromTunnel = g_IncomingGarlicFromTunnel;
+	msg->fromTunnel = IsCurrentI2NPCloveFromTunnel ();
 	if (!msg->fromTunnel)
 	{
 		msg->immediateTransport = g_IncomingGarlicTransport;
@@ -2258,11 +2251,10 @@ void RouterContext::PostGarlicMessage (std::shared_ptr<I2NPMessage> msg)
 	// direct message. Nested garlic cloves are rejected by
 	// HandleCloveI2NPMessage; keep the origin marker correct for every
 	// permitted clove type.
-	const bool previousOrigin = g_IncomingGarlicFromTunnel;
+	const bool fromTunnel = msg->IsTunnelOrigin ();
 	const auto previousTransport = g_IncomingGarlicTransport;
 	const auto previousPeer = g_IncomingGarlicPeer;
-	g_IncomingGarlicFromTunnel = msg->from != nullptr || msg->fromTunnel;
-	if (g_IncomingGarlicFromTunnel)
+	if (fromTunnel)
 	{
 		g_IncomingGarlicTransport.reset ();
 		g_IncomingGarlicPeer.reset ();
@@ -2275,10 +2267,10 @@ void RouterContext::PostGarlicMessage (std::shared_ptr<I2NPMessage> msg)
 	auto restoreOrigin = i2p::modern::ScopeExit (
 		[&]
 		{
-			g_IncomingGarlicFromTunnel = previousOrigin;
 			g_IncomingGarlicTransport = previousTransport;
 			g_IncomingGarlicPeer = previousPeer;
 		});
+	I2NPCloveOriginScope cloveOriginScope (fromTunnel);
 	if (!HandleECIESx25519TagMessage (buf, len)) // try tag first
 	{
 		// then Noise_N one-time decryption

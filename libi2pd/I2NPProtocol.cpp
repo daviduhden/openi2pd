@@ -20,6 +20,7 @@
 #include <atomic>
 #include <algorithm>
 #include <limits>
+#include <utility>
 #include "Base.h"
 #include "Random.h"
 #include "Log.h"
@@ -34,6 +35,69 @@
 
 namespace i2p
 {
+namespace
+{
+	struct I2NPCloveDispatchState
+	{
+		std::optional<uint64_t> expiration;
+		bool fromTunnel = false;
+	};
+
+	thread_local I2NPCloveDispatchState g_CloveDispatchState;
+	thread_local I2NPCloveForwardObserver * g_CloveForwardObserver = nullptr;
+}
+
+I2NPCloveForwardObserverScope::I2NPCloveForwardObserverScope (I2NPCloveForwardObserver observer)
+	: m_Observer (std::move (observer))
+	, m_Previous (g_CloveForwardObserver)
+{
+	g_CloveForwardObserver = &m_Observer;
+}
+
+I2NPCloveForwardObserverScope::~I2NPCloveForwardObserverScope ()
+{
+	g_CloveForwardObserver = m_Previous;
+}
+
+bool ObserveI2NPCloveForward (const I2NPCloveForwardEvent & event)
+{
+	if (!g_CloveForwardObserver) return false;
+	(*g_CloveForwardObserver) (event);
+	return true;
+}
+
+I2NPCloveOriginScope::I2NPCloveOriginScope (bool fromTunnel) noexcept
+	: m_PreviousFromTunnel (g_CloveDispatchState.fromTunnel)
+{
+	g_CloveDispatchState.fromTunnel = fromTunnel;
+}
+
+I2NPCloveOriginScope::~I2NPCloveOriginScope ()
+{
+	g_CloveDispatchState.fromTunnel = m_PreviousFromTunnel;
+}
+
+bool IsCurrentI2NPCloveFromTunnel () noexcept
+{
+	return g_CloveDispatchState.fromTunnel;
+}
+
+I2NPCloveExpirationScope::I2NPCloveExpirationScope (uint64_t expiration) noexcept
+	: m_PreviousExpiration (g_CloveDispatchState.expiration)
+{
+	g_CloveDispatchState.expiration = ClampCompactI2NPExpiration (expiration);
+}
+
+I2NPCloveExpirationScope::~I2NPCloveExpirationScope ()
+{
+	g_CloveDispatchState.expiration = m_PreviousExpiration;
+}
+
+std::optional<uint64_t> GetCurrentI2NPCloveExpiration () noexcept
+{
+	return g_CloveDispatchState.expiration;
+}
+
 std::shared_ptr<I2NPMessage> NewI2NPMessage ()
 {
 	return std::make_shared<I2NPMessageBuffer<I2NP_MAX_MESSAGE_SIZE>> ();
@@ -87,7 +151,8 @@ bool I2NPMessage::IsExpired () const
 }
 
 std::shared_ptr<I2NPMessage> CreateI2NPMessage (
-	I2NPMessageType msgType, const uint8_t * buf, size_t len, uint32_t replyMsgID)
+	I2NPMessageType msgType, const uint8_t * buf, size_t len, uint32_t replyMsgID,
+	std::optional<uint64_t> expiration)
 {
 	// Refuse an oversized payload before allocating: the previous version
 	// kept the truncated bytes and then wrote a header and size field
@@ -107,6 +172,7 @@ std::shared_ptr<I2NPMessage> CreateI2NPMessage (
 		return nullptr;
 	}
 	msg->FillI2NPMessageHeader (msgType, replyMsgID);
+	if (expiration) msg->SetExpiration (ClampCompactI2NPExpiration (*expiration));
 	return msg;
 }
 
@@ -253,8 +319,11 @@ std::shared_ptr<I2NPMessage> CreateLeaseSetDatabaseLookupMsg (const i2p::data::I
 	size_t cnt = excludedFloodfills.size ();
 	if (cnt > DATABASE_LOOKUP_MAX_NUM_PEERS)
 	{
-		LogPrint (eLogWarning, "I2NP: Too many peers to exclude ", cnt, " for DatabaseLookup");
-		cnt = 0;
+		// Java DatabaseLookupMessage.writeMessageBody() rejects a peer
+		// exclusion list larger than MAX_NUM_PEERS (512). Fail closed
+		// instead of silently dropping the list and sending count zero.
+		LogPrint (eLogWarning, "I2NP: Too many peers to exclude ", cnt, " for LeaseSet DatabaseLookup");
+		return nullptr;
 	}
 	// Fixed part: key (32), reply gateway (32), flags (1), tunnel ID (4),
 	// excluded count (2), reply key (32) + tags (1 + 8).

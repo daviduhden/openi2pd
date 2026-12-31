@@ -1973,7 +1973,8 @@ namespace transport
 							(i2p::data::RouterInfo::eSSU2V4 | i2p::data::RouterInfo::eSSU2V6)))
 					{
 						selected = &introducer;
-						addr = address->IsV6 () ? r->GetSSU2V6Address () : r->GetSSU2V4Address ();
+						addr = r->SelectAddress (address->IsV6 () ? i2p::data::RouterInfo::eSSU2V6
+																 : i2p::data::RouterInfo::eSSU2V4);
 						if (addr && addr->IsIntroducer () && IsValidSSU2DialAddress (*addr))
 							break;
 						else
@@ -1982,11 +1983,13 @@ namespace transport
 							// if exists
 							if (address->IsV4 ())
 							{
-								if (i2p::context.SupportsV6 ()) addr = r->GetSSU2V6Address ();
+								if (i2p::context.SupportsV6 ())
+									addr = r->SelectAddress (i2p::data::RouterInfo::eSSU2V6);
 							}
 							else
 							{
-								if (i2p::context.SupportsV4 ()) addr = r->GetSSU2V4Address ();
+								if (i2p::context.SupportsV4 ())
+									addr = r->SelectAddress (i2p::data::RouterInfo::eSSU2V4);
 							}
 							if (addr && addr->IsIntroducer () && IsValidSSU2DialAddress (*addr))
 								break;
@@ -2034,7 +2037,7 @@ namespace transport
 	bool SSU2Server::StartPeerTest (std::shared_ptr<const i2p::data::RouterInfo> router, bool v4)
 	{
 		if (!router) return false;
-		auto addr = v4 ? router->GetSSU2V4Address () : router->GetSSU2V6Address ();
+		auto addr = router->SelectAddress (v4 ? i2p::data::RouterInfo::eSSU2V4 : i2p::data::RouterInfo::eSSU2V6);
 		if (!addr || IsSSU2TestAddressTooClose (addr->host)) return false;
 		auto session = FindSession (router->GetIdentHash ());
 		if (session) return QueuePeerTest (session, router->GetIdentHash (), v4);
@@ -2569,7 +2572,8 @@ namespace transport
 				auto introducer = i2p::data::netdb.GetRandomSSU2Introducer (v4, excluded);
 				if (introducer)
 				{
-					auto address = v4 ? introducer->GetSSU2V4Address () : introducer->GetSSU2V6Address ();
+					auto address = introducer->SelectAddress (
+						v4 ? i2p::data::RouterInfo::eSSU2V4 : i2p::data::RouterInfo::eSSU2V6);
 					excluded.insert (introducer->GetIdentHash ());
 					if (address && !IsSSU2TestAddressTooClose (address->host)) CreateSession (introducer, address);
 				}
@@ -2672,7 +2676,7 @@ namespace transport
 					return;
 				}
 				// we are firewalled
-				auto addr = i2p::context.GetRouterInfo ().GetSSU2V6Address ();
+				auto addr = i2p::context.GetRouterInfo ().SelectAddress (i2p::data::RouterInfo::eSSU2V6);
 				if (addr && addr->ssu && !addr->ssu->HasIntroducers ()) i2p::context.SetUnreachable (false, true); // v6
 
 				UpdateIntroducers (false);

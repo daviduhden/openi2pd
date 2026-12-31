@@ -24,8 +24,10 @@ previous agreement within the local limits.
 
 Each incoming handshake reserves one source slot until admission or
 retirement. The limits are 512 slots, one per IPv4 address or ordinary
-IPv6 /64. IPv4-mapped addresses share the IPv4 key. Yggdrasil peers use
-their full mesh address. These keys affect local admission only.
+IPv6 /64. At this admission table, IPv4-mapped source addresses share the
+IPv4 key. Yggdrasil peers use their full mesh address. These keys affect
+local admission only; RouterInfo address selection separately skips
+embedded IPv4-mapped literals as described below.
 
 ## SSU2
 
@@ -35,6 +37,12 @@ their full mesh address. These keys affect local admission only.
   Each RouterInfo option is one length-prefixed value.
 - IPv4 and IPv6 addresses are independent. Loopback, private, multicast
   and reserved peer-test targets remain refused.
+- RouterInfo parsing and selection examine every valid address candidate
+  rather than stopping at the first entry and skip IPv6 literals that
+  embed an IPv4 address (for example `::ffff:192.0.2.1`) for both families.
+  SSU2 has no Yggdrasil mesh transport: a Yggdrasil SSU2 RouterInfo entry
+  is retained only for diagnostic listing and never contributes
+  `SSU2V6` or becomes selectable.
 - Check shared socket lifetime during simultaneous session teardown
   and peer tests. Session establishment alone gives no evidence about
   relay or hole punching.

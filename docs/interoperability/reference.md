@@ -24,8 +24,9 @@ source/tag evidence only: the fixture bytes and expected results have not
 been re-derived for 2.14.1, and no differential or loopback run is recorded
 for the current source. Keep the historical corpus and current target
 checkouts separate and treat the [fixture matrix](validation.md#current-target-and-fixture-statuses)
-as pending for SAM 3.3, MetaLeaseSet, DLM `0x12`, DSRM, tunnel windows,
-BlindingInfo, Datagram2/3 and the other listed scenarios. See the
+as pending for SAM 3.3, MetaLeaseSet, DLM `0x12` (parse-only, fail-closed
+with no encrypted reply), DSRM, tunnel windows, BlindingInfo, Datagram2/3
+and the other listed scenarios. See the
 [fixture inventory](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/README.md)
 and [FIXTURES](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/FIXTURES.md).
 

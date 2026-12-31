@@ -58,13 +58,14 @@ void AppendParam (std::string & out, std::string_view key, std::string_view valu
 	out.push_back (';');
 }
 
-std::string SSU2Options (const std::string & mtu, const std::string & v, const std::string & pq)
+std::string SSU2Options (const std::string & mtu, const std::string & v, const std::string & pq,
+	const std::string & host = "8.8.8.8")
 {
 	const uint8_t staticKey[32] = { };
 	const uint8_t introKey[32] = { };
 
 	std::string options;
-	AppendParam (options, "host", "8.8.8.8");
+	AppendParam (options, "host", host);
 	AppendParam (options, "port", "12345");
 	if (!mtu.empty ()) AppendParam (options, "mtu", mtu);
 	AppendParam (options, "s", i2p::data::ByteStreamToBase64 (staticKey, sizeof (staticKey)));
@@ -75,7 +76,8 @@ std::string SSU2Options (const std::string & mtu, const std::string & v, const s
 	return options;
 }
 
-std::vector<uint8_t> BuildBody (const std::string & mtu, const std::string & v, const std::string & pq)
+std::vector<uint8_t> BuildBody (const std::string & mtu, const std::string & v, const std::string & pq,
+	const std::string & host = "8.8.8.8")
 {
 	std::vector<uint8_t> body;
 	AppendBe64 (body, 1700000000000ULL); // timestamp in milliseconds
@@ -85,7 +87,7 @@ std::vector<uint8_t> BuildBody (const std::string & mtu, const std::string & v, 
 	AppendBe64 (body, 0); // date
 	AppendString (body, "SSU2");
 
-	const auto addressOptions = SSU2Options (mtu, v, pq);
+	const auto addressOptions = SSU2Options (mtu, v, pq, host);
 	AppendBe16 (body, static_cast<uint16_t> (addressOptions.size ()));
 	body.insert (body.end (), addressOptions.begin (), addressOptions.end ());
 
@@ -115,10 +117,10 @@ std::vector<uint8_t> SignRouterInfo (const i2p::data::PrivateKeys & keys, const 
 	return buffer;
 }
 
-std::shared_ptr<i2p::data::RouterInfo> Parse (
-	const i2p::data::PrivateKeys & keys, const std::string & mtu, const std::string & v, const std::string & pq)
+std::shared_ptr<i2p::data::RouterInfo> Parse (const i2p::data::PrivateKeys & keys, const std::string & mtu,
+	const std::string & v, const std::string & pq, const std::string & host = "8.8.8.8")
 {
-	const auto buffer = SignRouterInfo (keys, BuildBody (mtu, v, pq));
+	const auto buffer = SignRouterInfo (keys, BuildBody (mtu, v, pq, host));
 	return std::make_shared<i2p::data::RouterInfo> (buffer.data (), buffer.size ());
 }
 
@@ -200,6 +202,31 @@ int main ()
 
 	// A malformed MTU is treated as "unspecified" (the default 1500).
 	ExpectAccepted (keys, "-1", "2", "", 2, false);
+
+	// Java ad5c5e91: an IPv4-mapped IPv6 host published with mtu=-1 must be
+	// skipped for both families instead of being misclassified as IPv4.
+	for (const char * host : { "::ffff:192.0.2.1", "::ffff:8.8.8.8", "::192.0.2.1", "::ffff:0:192.0.2.1" })
+	{
+		auto router = Parse (keys, "-1", "2", "", host);
+		assert (!router->IsUnreachable ());
+		assert (router->GetSSU2V4Address () == nullptr);
+		assert (router->GetSSU2V6Address () == nullptr);
+		assert (router->SelectAddress (i2p::data::RouterInfo::eSSU2V4) == nullptr);
+		assert (router->SelectAddress (i2p::data::RouterInfo::eSSU2V6) == nullptr);
+		assert (!router->HasValidAddresses ());
+	}
+
+	// A Yggdrasil SSU2 host is never returned by strict selection even
+	// though the diagnostic accessor retains the legacy slot for listing.
+	{
+		auto router = Parse (keys, "", "2", "", "0200:1234:5678:9abc::1");
+		assert (!router->IsUnreachable ());
+		assert (!router->IsSSU2V6 ());
+		assert (router->GetSSU2V6Address () == nullptr);
+		assert (router->SelectAddress (i2p::data::RouterInfo::eSSU2V6) == nullptr);
+		auto diagnostic = router->GetDiagnosticSSU2V6Address ();
+		assert (diagnostic && diagnostic->host == boost::asio::ip::make_address ("0200:1234:5678:9abc::1"));
+	}
 
 	return 0;
 }

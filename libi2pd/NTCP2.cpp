@@ -1660,10 +1660,12 @@ namespace transport
 		// key and address mismatch before storing the RouterInfo. Rejecting
 		// here also avoids a netDb side effect from an unauthenticated or
 		// mismatched msg3 payload.
-		auto addr = m_RemoteEndpoint.address ().is_v4 ()
-			? ri.GetNTCP2V4Address ()
-			: (i2p::util::net::IsYggdrasilAddress (m_RemoteEndpoint.address ()) ? ri.GetYggdrasilAddress ()
-																				: ri.GetNTCP2V6Address ());
+		const auto remoteAddress = m_RemoteEndpoint.address ();
+		const auto transport = remoteAddress.is_v4 ()
+			? i2p::data::RouterInfo::eNTCP2V4
+			: (i2p::util::net::IsYggdrasilAddress (remoteAddress) ? i2p::data::RouterInfo::eNTCP2V6Mesh
+																  : i2p::data::RouterInfo::eNTCP2V6);
+		auto addr = ri.SelectAddress (transport, &remoteAddress, handshake.establisher->m_RemoteStaticKey);
 		if (!addr)
 		{
 			LogPrint (eLogError, "NTCP2: Address not found in SessionConfirmed");

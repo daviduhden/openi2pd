@@ -314,6 +314,32 @@ void TestAdmissionPrefixes ()
 	assert (!pending.emplace (NTCP2AdmissionAddress (make_address ("::ffff:192.0.2.1")), 4).second);
 }
 
+void TestAddressSelection ()
+{
+	using namespace i2p::data;
+	LocalRouterInfo local;
+	const uint8_t staticKey[32] = { 0x11 };
+	const uint8_t iv[16] = { 0x22 };
+	local.AddNTCP2Address (staticKey, iv, 12345, RouterInfo::AddressCaps::eV4 | RouterInfo::AddressCaps::eV6);
+	auto v4 = local.SelectAddress (RouterInfo::eNTCP2V4);
+	auto v6 = local.SelectAddress (RouterInfo::eNTCP2V6);
+	assert (v4 && v6 && v4 != v6);
+	assert (v4->IsV4 () && !v4->IsV6 () && v4->host.is_unspecified ());
+	assert (v6->IsV6 () && !v6->IsV4 () && v6->host.is_unspecified ());
+	assert (local.GetNTCP2V4Address () == v4);
+	assert (local.GetNTCP2V6Address () == v6);
+	assert (local.GetPublishedNTCP2V4Address () == nullptr);
+	assert (local.GetPublishedNTCP2V6Address () == nullptr);
+	assert (local.GetYggdrasilAddress () == nullptr);
+	// Multi-bit and wrong-protocol masks are rejected rather than guessing.
+	assert (local.SelectAddress (RouterInfo::eAllTransports) == nullptr);
+	assert (local.SelectAddress (RouterInfo::eSSU2V4) == nullptr);
+	// A mapped IPv6 literal is never installed or selected.
+	local.AddNTCP2Address (staticKey, iv, boost::asio::ip::make_address ("::ffff:192.0.2.1"), 23456);
+	assert (local.GetNTCP2V4Address () == v4);
+	assert (local.GetNTCP2V6Address () == v6);
+}
+
 void TestEstablishDeadlineLifetime ()
 {
 	using namespace i2p::transport;
@@ -496,6 +522,7 @@ int main ()
 	}
 #endif
 	TestAdmissionPrefixes ();
+	TestAddressSelection ();
 	i2p::transport::NTCP2AdmissionTestAccess::CheckServerLifetime ();
 	i2p::transport::NTCP2AdmissionTestAccess::Check ();
 	TestEstablishDeadlineLifetime ();

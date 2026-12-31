@@ -468,6 +468,42 @@ int main ()
 		std::filesystem::remove (path);
 	}
 
+	// Local published addresses must also reject IPv4-mapped/embedded IPv6
+	// hosts instead of storing an unusable endpoint.
+	for (const char * host : { "::ffff:8.8.8.8", "::192.0.2.1", "::ffff:0:192.0.2.1", "::ffff:808:808" })
+	{
+		LocalRouterInfo local;
+		local.SetRouterIdentity (keys.GetPublic ());
+		const uint8_t staticKey[32] = { 0x11 };
+		const uint8_t iv[16] = { 0x22 };
+		const uint8_t introKey[32] = { 0x33 };
+		local.AddNTCP2Address (staticKey, iv, boost::asio::ip::make_address (host), 12345);
+		assert (local.GetNTCP2V4Address () == nullptr);
+		assert (local.GetNTCP2V6Address () == nullptr);
+		local.AddSSU2Address (staticKey, introKey, boost::asio::ip::make_address (host), 12345);
+		assert (local.GetSSU2V4Address () == nullptr);
+		assert (local.GetSSU2V6Address () == nullptr);
+		assert (!local.HasValidAddresses ());
+	}
+
+	// Local SSU2 Yggdrasil entries stay diagnostic-only: they are serialized
+	// in the legacy slot but never count as eSSU2V6 or become selectable.
+	{
+		LocalRouterInfo local;
+		local.SetRouterIdentity (keys.GetPublic ());
+		const uint8_t staticKey[32] = { 0x11 };
+		const uint8_t introKey[32] = { 0x33 };
+		local.AddSSU2Address (
+			staticKey, introKey, boost::asio::ip::make_address ("0300::1"), 12350);
+		assert (!local.IsSSU2V6 ());
+		assert (!local.HasValidAddresses ());
+		assert (local.SelectAddress (RouterInfo::eSSU2V6) == nullptr);
+		assert (local.GetSSU2V6Address () == nullptr);
+		auto addresses = local.GetAddresses ();
+		assert (addresses && (*addresses)[RouterInfo::eSSU2V6Idx]);
+		assert (local.GetDiagnosticSSU2V6Address () == (*addresses)[RouterInfo::eSSU2V6Idx]);
+	}
+
 	// Local generation: a firewalled NTCP2 address with caps "46" must
 	// become two independent objects. Mutating the v4 endpoint must not
 	// change the v6 endpoint. The serialized buffer must still contain

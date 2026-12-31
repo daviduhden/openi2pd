@@ -62,7 +62,7 @@ namespace transport
 			case i2p::data::RouterInfo::eNTCP2V4: return router.GetPublishedNTCP2V4Address ();
 			case i2p::data::RouterInfo::eNTCP2V6: return router.GetPublishedNTCP2V6Address ();
 			case i2p::data::RouterInfo::eSSU2V4: return router.GetSSU2V4Address ();
-			case i2p::data::RouterInfo::eSSU2V6: return router.GetSSU2V6Address ();
+			case i2p::data::RouterInfo::eSSU2V6: return router.SelectAddress (i2p::data::RouterInfo::eSSU2V6);
 			case i2p::data::RouterInfo::eNTCP2V6Mesh: return router.GetYggdrasilAddress ();
 			default: return nullptr;
 			}

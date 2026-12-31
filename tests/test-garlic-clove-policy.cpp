@@ -21,9 +21,12 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "Crypto.h"
@@ -32,8 +35,12 @@
 #include "Garlic.h"
 #include "I2NPProtocol.h"
 #include "I2PEndian.h"
+#include "LeaseSet.h"
+#include "NetDb.hpp"
+#include "RouterContext.h"
 #include "Tag.h"
 #include "Timestamp.h"
+#include "Tunnel.h"
 #include "TunnelPool.h"
 
 namespace i2p::garlic
@@ -79,7 +86,85 @@ struct RatchetTagPublicationTestAccess
 		std::lock_guard<std::mutex> l (destination.m_TagsMutex);
 		assert (destination.m_Tags.erase (negotiated) == 1);
 	}
+
+	static void AddIncomingTag (GarlicDestination & destination, const uint8_t * key, const uint8_t * tag)
+	{
+		const auto created = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+		const SessionTag sessionTag (tag, created);
+		std::lock_guard<std::mutex> l (destination.m_TagsMutex);
+		assert (destination.m_Tags.emplace (sessionTag, std::make_shared<AESDecryption> (key)).second);
+	}
 };
+
+struct RatchetKeyTransactionTestAccess
+{
+	static uint32_t CompactGarlicCloveExpirationSeconds (
+		ECIESX25519AEADRatchetSession & session, const std::shared_ptr<const I2NPMessage> & msg, bool alwaysLocal)
+	{
+		std::array<uint8_t, 256> buf { };
+		const auto written = session.CreateGarlicClove (msg, buf.data (), buf.size (), alwaysLocal);
+		assert (written >= 13);
+		return bufbe32toh (buf.data () + 9);
+	}
+
+	static uint32_t CompactLeaseSetCloveExpirationSeconds (ECIESX25519AEADRatchetSession & session,
+		const std::shared_ptr<const i2p::data::LocalLeaseSet> & leaseSet, uint64_t ts)
+	{
+		std::array<uint8_t, 1024> buf { };
+		const auto written = session.CreateLeaseSetClove (leaseSet, ts, buf.data (), buf.size ());
+		assert (written >= 13);
+		return bufbe32toh (buf.data () + 9);
+	}
+};
+}
+
+namespace i2p
+{
+struct RouterPublicationTestAccess
+{
+	static void Initialize (const data::PrivateKeys & keys)
+	{
+		assert (keys.GetPublic ());
+		context.m_Keys = keys;
+		context.GetRouterInfo ().SetRouterIdentity (context.m_Keys.GetPublic ());
+		assert (context.GetIdentity () && context.GetIdentHash () == context.GetRouterInfo ().GetIdentHash ());
+	}
+
+	static void WithdrawKeys ()
+	{
+		context.m_Keys = data::PrivateKeys { };
+	}
+};
+
+namespace data
+{
+struct NetDbLifecycleTestAccess
+{
+	static void OpenAdmission (NetDb & database)
+	{
+		std::lock_guard lock (database.m_QueueAdmissionMutex);
+		database.m_AcceptMessages = true;
+	}
+	static std::list<std::shared_ptr<const I2NPMessage>> Drain (NetDb & database)
+	{
+		std::list<std::shared_ptr<const I2NPMessage>> queued;
+		database.m_Queue.GetWholeQueue (queued);
+		return queued;
+	}
+};
+}
+
+namespace tunnel
+{
+struct TunnelPoolTestAccess
+{
+	static void AddOutbound (TunnelPool & pool, std::shared_ptr<OutboundTunnel> tunnel)
+	{
+		std::lock_guard lock (pool.m_OutboundTunnelsMutex);
+		pool.m_OutboundTunnels.insert (std::move (tunnel));
+	}
+};
+}
 }
 
 namespace
@@ -282,6 +367,82 @@ protected:
 	}
 };
 
+class RouterCloveDestination final : public garlic::GarlicDestination
+{
+public:
+	struct Delivered
+	{
+		i2p::I2NPMessageType typeID;
+		uint32_t msgID;
+		std::optional<uint64_t> expiration;
+		std::vector<uint8_t> payload;
+	};
+
+	std::shared_ptr<const void> run = std::make_shared<const int> (1);
+	std::vector<Delivered> delivered;
+	std::shared_ptr<const i2p::data::IdentityEx> identity;
+	std::shared_ptr<i2p::tunnel::TunnelPool> pool;
+
+	std::shared_ptr<const void> ReplyKeyGeneration () const override { return run; }
+	bool Decrypt (const uint8_t *, uint8_t *, i2p::data::CryptoKeyType) const override { return false; }
+	std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return identity; }
+	std::shared_ptr<const i2p::data::LocalLeaseSet> GetLeaseSet () override { return nullptr; }
+	std::shared_ptr<i2p::tunnel::TunnelPool> GetTunnelPool () const override { return pool; }
+
+protected:
+	void HandleI2NPMessage (const uint8_t *, size_t) override { }
+	bool HandleCloveI2NPMessage (i2p::I2NPMessageType typeID, const uint8_t * payload, size_t len, uint32_t msgID,
+		garlic::ECIESX25519AEADRatchetSession *) override
+	{
+		delivered.push_back (
+			Delivered { typeID, msgID, i2p::GetCurrentI2NPCloveExpiration (),
+				std::vector<uint8_t> (payload, payload + len) });
+		return true;
+	}
+};
+
+class CaptureOutboundTunnel final : public tunnel::OutboundTunnel
+{
+public:
+	struct Block
+	{
+		tunnel::TunnelDeliveryType deliveryType;
+		i2p::data::IdentHash hash;
+		uint32_t tunnelID;
+		std::shared_ptr<I2NPMessage> data;
+	};
+
+	CaptureOutboundTunnel ()
+		: tunnel::OutboundTunnel (std::make_shared<tunnel::ZeroHopsTunnelConfig> ())
+	{
+		SetState (tunnel::eTunnelStateEstablished);
+	}
+
+	void SendTunnelDataMsgs (const std::vector<tunnel::TunnelMessageBlock> & msgs) override
+	{
+		std::lock_guard lock (m_Mutex);
+		for (const auto & msg : msgs)
+			if (msg.data)
+				m_Captured.push_back (Block { msg.deliveryType, msg.hash, msg.tunnelID, msg.data });
+	}
+
+	std::vector<Block> Captured () const
+	{
+		std::lock_guard lock (m_Mutex);
+		return m_Captured;
+	}
+
+	void Clear ()
+	{
+		std::lock_guard lock (m_Mutex);
+		m_Captured.clear ();
+	}
+
+private:
+	mutable std::mutex m_Mutex;
+	std::vector<Block> m_Captured;
+};
+
 void TestReplyKeyGenerations ()
 {
 	OwnerLifetimeDestination destination;
@@ -365,29 +526,103 @@ void TestReplyKeyCapacity ()
 	assert (destination.GetNumIncomingECIESx25519Tags () == 1);
 }
 
-std::vector<uint8_t> BuildSymmetricKeyMessage (
-	const uint8_t * key, uint32_t msgID, uint64_t expirationSeconds, bool withDelay = false)
+std::vector<uint8_t> BuildSymmetricKeyCloveMessage (const uint8_t * key, uint32_t msgID, uint64_t expirationSeconds,
+	uint8_t flag, const std::vector<uint8_t> & instructionFields, i2p::I2NPMessageType typeID = i2p::eI2NPData,
+	const std::vector<uint8_t> & body = { }, uint64_t symmetricTag = 0)
 {
 	std::vector<uint8_t> clove;
-	clove.push_back (withDelay ? 0x10 : 0x00); // local delivery, optional delay
-	if (withDelay) clove.insert (clove.end (), 4, 0);
-	clove.push_back (static_cast<uint8_t> (eI2NPData));
+	clove.push_back (flag);
+	clove.insert (clove.end (), instructionFields.begin (), instructionFields.end ());
+	if (flag & 0x10) clove.insert (clove.end (), 4, 0); // delivery delay, unused
+	clove.push_back (static_cast<uint8_t> (typeID));
 	std::array<uint8_t, 4> encoded { };
 	htobe32buf (encoded.data (), msgID);
 	clove.insert (clove.end (), encoded.begin (), encoded.end ());
 	htobe32buf (encoded.data (), static_cast<uint32_t> (expirationSeconds));
 	clove.insert (clove.end (), encoded.begin (), encoded.end ());
+	clove.insert (clove.end (), body.begin (), body.end ());
 	std::vector<uint8_t> plaintext (3 + clove.size ());
 	plaintext[0] = i2p::garlic::eECIESx25519BlkGalicClove;
 	htobe16buf (plaintext.data () + 1, static_cast<uint16_t> (clove.size ()));
 	memcpy (plaintext.data () + 3, clove.data (), clove.size ());
 	std::vector<uint8_t> msg (8 + plaintext.size () + 16);
-	for (size_t i = 0; i < 8; i++) msg[i] = static_cast<uint8_t> (0xA0 + i);
+	if (symmetricTag)
+		memcpy (msg.data (), &symmetricTag, sizeof (symmetricTag));
+	else
+		for (size_t i = 0; i < 8; i++) msg[i] = static_cast<uint8_t> (0xA0 + i);
 	uint8_t nonce[12] = { };
 	const bool encrypted = i2p::crypto::AEADChaCha20Poly1305 (plaintext.data (), plaintext.size (), msg.data (), 8, key,
 		nonce, msg.data () + 8, plaintext.size () + 16, true);
 	assert (encrypted);
 	return msg;
+}
+
+std::vector<uint8_t> BuildSymmetricKeyMessage (
+	const uint8_t * key, uint32_t msgID, uint64_t expirationSeconds, bool withDelay = false)
+{
+	return BuildSymmetricKeyCloveMessage (
+		key, msgID, expirationSeconds, withDelay ? 0x10 : 0x00, { }, i2p::eI2NPData, { });
+}
+
+std::shared_ptr<I2NPMessage> BuildGarlicEnvelope (
+	const std::vector<uint8_t> & symmetricMessage, uint32_t msgID, bool fromTunnel)
+{
+	std::vector<uint8_t> payload (4 + symmetricMessage.size ());
+	htobe32buf (payload.data (), static_cast<uint32_t> (symmetricMessage.size ()));
+	memcpy (payload.data () + 4, symmetricMessage.data (), symmetricMessage.size ());
+	auto msg = CreateI2NPMessage (eI2NPGarlic, payload.data (), payload.size (), msgID);
+	assert (msg);
+	msg->fromTunnel = fromTunnel;
+	return msg;
+}
+
+std::shared_ptr<I2NPMessage> BuildElGamalRouterCloveEnvelope (const uint8_t * sessionKey, const uint8_t * tag,
+	const uint8_t * routerHash, std::shared_ptr<I2NPMessage> innerMsg, uint32_t cloveID,
+	uint64_t cloveExpiration, bool fromTunnel)
+{
+	assert (sessionKey && tag && routerHash && innerMsg);
+	std::vector<uint8_t> clove;
+	clove.push_back (static_cast<uint8_t> (garlic::eGarlicDeliveryTypeRouter << 5));
+	clove.insert (clove.end (), routerHash, routerHash + i2p::data::IdentHash::len);
+	clove.insert (clove.end (), innerMsg->GetBuffer (), innerMsg->GetBuffer () + innerMsg->GetLength ());
+	std::array<uint8_t, 4> encoded4 { };
+	htobe32buf (encoded4.data (), cloveID);
+	clove.insert (clove.end (), encoded4.begin (), encoded4.end ());
+	std::array<uint8_t, 8> encoded8 { };
+	htobe64buf (encoded8.data (), cloveExpiration);
+	clove.insert (clove.end (), encoded8.begin (), encoded8.end ());
+	clove.insert (clove.end (), 3, 0); // certificate
+
+	std::vector<uint8_t> garlicPayload;
+	garlicPayload.push_back (1); // one clove
+	garlicPayload.insert (garlicPayload.end (), clove.begin (), clove.end ());
+
+	constexpr size_t blockHeader = 2 + 4 + 32 + 1;
+	std::vector<uint8_t> plaintext (blockHeader + garlicPayload.size (), 0);
+	htobe16buf (plaintext.data (), 0); // no announced tags
+	htobe32buf (plaintext.data () + 2, static_cast<uint32_t> (garlicPayload.size ()));
+	assert (SHA256 (garlicPayload.data (), garlicPayload.size (), plaintext.data () + 6));
+	plaintext[38] = 0; // no rekey flag
+	memcpy (plaintext.data () + 39, garlicPayload.data (), garlicPayload.size ());
+	const size_t padded = (plaintext.size () + 15) & ~size_t (15);
+	plaintext.resize (padded, 0);
+
+	uint8_t iv[32];
+	assert (SHA256 (tag, 32, iv));
+	std::vector<uint8_t> ciphertext (plaintext.size ());
+	i2p::crypto::CBCEncryption encryption;
+	encryption.SetKey (sessionKey);
+	assert (encryption.EncryptChecked (plaintext.data (), plaintext.size (), iv, ciphertext.data ()));
+
+	std::vector<uint8_t> payload (4 + 32 + ciphertext.size ());
+	htobe32buf (payload.data (), static_cast<uint32_t> (32 + ciphertext.size ()));
+	memcpy (payload.data () + 4, tag, 32);
+	memcpy (payload.data () + 36, ciphertext.data (), ciphertext.size ());
+	auto outer = CreateI2NPMessage (
+		eI2NPGarlic, payload.data (), payload.size (), innerMsg->GetMsgID () ^ 0x51000000);
+	assert (outer);
+	outer->fromTunnel = fromTunnel;
+	return outer;
 }
 
 void TestSymmetricKeyTagSetOwnerRetirement ()
@@ -426,6 +661,409 @@ void TestECIESCloveDelayInstruction ()
 	auto delayed = BuildSymmetricKeyMessage (key, 0x55555555, expiration, true);
 	assert (tagset->HandleNextMessage (delayed.data (), delayed.size (), 0));
 	assert (destination.deliveredCloves.load (std::memory_order_relaxed) == 1);
+}
+
+void TestECIESCloveExpirationAndRouterDelivery ()
+{
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	i2p::RouterPublicationTestAccess::Initialize (keys);
+	const auto localHash = i2p::context.GetIdentHash ();
+	std::vector<uint8_t> localRouterFields (localHash.data (), localHash.data () + localHash.len);
+	std::vector<uint8_t> remoteRouterFields = localRouterFields;
+	remoteRouterFields[0] ^= 0x01;
+	const i2p::data::IdentHash remoteHash (remoteRouterFields.data ());
+	assert (remoteRouterFields != localRouterFields);
+
+	uint8_t key[32];
+	for (size_t i = 0; i < sizeof (key); i++) key[i] = static_cast<uint8_t> (0x70 + i);
+	const auto nowSeconds = i2p::util::GetSecondsSinceEpoch ();
+	const uint32_t expirationSeconds = static_cast<uint32_t> (nowSeconds + 60);
+	const uint64_t expectedExpiration = i2p::GetCompactI2NPExpiration (expirationSeconds);
+	const uint32_t oldExpirationSeconds = static_cast<uint32_t> (nowSeconds - 70);
+	const uint64_t oldExpiration = i2p::GetCompactI2NPExpiration (oldExpirationSeconds);
+	assert (i2p::IsFreshI2NPExpiration (oldExpiration, i2p::util::GetMillisecondsSinceEpoch ()));
+
+	RouterCloveDestination destination;
+	destination.identity = i2p::context.GetIdentity ();
+	auto capture = std::make_shared<CaptureOutboundTunnel> ();
+	destination.pool = std::make_shared<i2p::tunnel::TunnelPool> (1, 1, 1, 1, 0, 0, false);
+	i2p::tunnel::TunnelPoolTestAccess::AddOutbound (*destination.pool, capture);
+
+	uint64_t nextTag = 0x7100000000000001ULL;
+	auto deliverGarlic = [&] (uint32_t cloveMsgID, uint64_t expirationSecondsValue, uint8_t flag,
+							  const std::vector<uint8_t> & fields, I2NPMessageType typeID,
+							  const std::vector<uint8_t> & body, bool fromTunnel)
+	{
+		const uint64_t tag = nextTag++;
+		auto raw = BuildSymmetricKeyCloveMessage (
+			key, cloveMsgID, expirationSecondsValue, flag, fields, typeID, body, tag);
+		assert (destination.AddECIESx25519Key (key, tag, destination.run));
+		destination.ProcessGarlicMessage (BuildGarlicEnvelope (raw, cloveMsgID ^ 0x40000000, fromTunnel));
+	};
+	const uint8_t routerFlag = static_cast<uint8_t> (garlic::eGarlicDeliveryTypeRouter << 5);
+	const uint8_t destinationFlag = static_cast<uint8_t> (garlic::eGarlicDeliveryTypeDestination << 5);
+	const uint8_t tunnelFlag = static_cast<uint8_t> (garlic::eGarlicDeliveryTypeTunnel << 5);
+
+	struct ForwardCapture
+	{
+		i2p::data::IdentHash target;
+		uint32_t tunnelID;
+		i2p::I2NPCloveForwardPath path;
+		uint64_t expiration;
+		uint8_t typeID;
+		uint32_t msgID;
+	};
+	std::vector<ForwardCapture> forwards;
+	auto observeForwards = [&] (auto && action)
+	{
+		i2p::I2NPCloveForwardObserverScope observer (
+			[&] (const i2p::I2NPCloveForwardEvent & event)
+			{
+				assert (event.targetHash && event.message);
+				forwards.push_back (ForwardCapture { i2p::data::IdentHash (event.targetHash), event.targetTunnel,
+					event.path, event.message->GetExpiration (), event.message->GetTypeID (),
+					event.message->GetMsgID () });
+			});
+		action ();
+	};
+
+	// LOCAL delivery preserves Java's compact seconds * 1000 + 500
+	// expiration in the handler scope and passes the body unchanged.
+	const std::vector<uint8_t> localBody { 1, 2, 3 };
+	deliverGarlic (0x60000001, expirationSeconds, 0x00, { }, i2p::eI2NPData, localBody, false);
+	assert (destination.delivered.size () == 1);
+	assert (destination.delivered.back ().typeID == i2p::eI2NPData);
+	assert (destination.delivered.back ().msgID == 0x60000001);
+	assert (destination.delivered.back ().expiration == expectedExpiration);
+	assert (destination.delivered.back ().payload == localBody);
+
+	// A 70 s old but still fresh LOCAL clove is delivered with its original
+	// expiration, not the tunnel-forwarding extension.
+	destination.delivered.clear ();
+	deliverGarlic (0x6000001C, oldExpirationSeconds, 0x00, { }, i2p::eI2NPData, { 0x21 }, false);
+	assert (destination.delivered.size () == 1);
+	assert (destination.delivered.back ().expiration == oldExpiration);
+
+	// DatabaseSearchReply remains an allowed local clove.
+	destination.delivered.clear ();
+	deliverGarlic (0x60000002, expirationSeconds, 0x00, { }, i2p::eI2NPDatabaseSearchReply, { 0x44 }, false);
+	assert (destination.delivered.size () == 1);
+	assert (destination.delivered.back ().typeID == i2p::eI2NPDatabaseSearchReply);
+	assert (destination.delivered.back ().expiration == expectedExpiration);
+
+	// ROUTER targeting the local router delivers an allowed type locally
+	// through the clove handler, including the optional delay instruction.
+	destination.delivered.clear ();
+	const std::vector<uint8_t> routerBody { 9, 8, 7 };
+	deliverGarlic (0x60000003, expirationSeconds, routerFlag | 0x10, localRouterFields,
+		i2p::eI2NPDeliveryStatus, routerBody, false);
+	assert (destination.delivered.size () == 1);
+	assert (destination.delivered.back ().typeID == i2p::eI2NPDeliveryStatus);
+	assert (destination.delivered.back ().msgID == 0x60000003);
+	assert (destination.delivered.back ().expiration == expectedExpiration);
+	assert (destination.delivered.back ().payload == routerBody);
+
+	// DatabaseSearchReply is also accepted through a local ROUTER clove.
+	destination.delivered.clear ();
+	deliverGarlic (0x6000000B, expirationSeconds, routerFlag, localRouterFields,
+		i2p::eI2NPDatabaseSearchReply, { 0x45 }, false);
+	assert (destination.delivered.size () == 1);
+	assert (destination.delivered.back ().typeID == i2p::eI2NPDatabaseSearchReply);
+	assert (destination.delivered.back ().expiration == expectedExpiration);
+
+	// DataMessage and DatabaseLookup are discarded for ROUTER dispatch even
+	// when the target is the local router, before the clove handler.
+	destination.delivered.clear ();
+	const uint64_t disallowedBefore = i2p::GetI2NPDispatchCounters ().disallowedCloveType.load ();
+	deliverGarlic (0x60000010, expirationSeconds, routerFlag, localRouterFields, i2p::eI2NPData, { 0x10 }, false);
+	deliverGarlic (0x60000011, expirationSeconds, routerFlag, localRouterFields, i2p::eI2NPDatabaseLookup,
+		std::vector<uint8_t> (67, 0), false);
+	assert (destination.delivered.empty ());
+	assert (i2p::GetI2NPDispatchCounters ().disallowedCloveType.load () == disallowedBefore + 2);
+
+	// ROUTER targeting another router forwards an allowed type directly
+	// with its original expiration when the enclosing garlic was direct.
+	destination.delivered.clear ();
+	forwards.clear ();
+	observeForwards (
+		[&]
+		{
+			deliverGarlic (0x60000004, expirationSeconds, routerFlag, remoteRouterFields,
+				i2p::eI2NPDeliveryStatus, { 0x11 }, false);
+		});
+	assert (destination.delivered.empty ());
+	assert (capture->Captured ().empty ());
+	assert (forwards.size () == 1);
+	assert (forwards.back ().target == remoteHash && forwards.back ().tunnelID == 0);
+	assert (forwards.back ().path == i2p::I2NPCloveForwardPath::Direct);
+	assert (forwards.back ().typeID == i2p::eI2NPDeliveryStatus);
+	assert (forwards.back ().msgID == 0x60000004);
+	assert (forwards.back ().expiration == expectedExpiration);
+
+	// A 70 s old direct ROUTER clove keeps its original expiration on the
+	// direct path as well.
+	forwards.clear ();
+	observeForwards (
+		[&]
+		{
+			deliverGarlic (0x6000001D, oldExpirationSeconds, routerFlag, remoteRouterFields,
+				i2p::eI2NPDeliveryStatus, { 0x22 }, false);
+		});
+	assert (forwards.size () == 1 && forwards.back ().expiration == oldExpiration);
+
+	// Direct ROUTER disallowed types never reach transport forwarding.
+	forwards.clear ();
+	const uint64_t disallowedDirectBefore = i2p::GetI2NPDispatchCounters ().disallowedCloveType.load ();
+	observeForwards (
+		[&]
+		{
+			deliverGarlic (0x60000012, expirationSeconds, routerFlag, remoteRouterFields, i2p::eI2NPData,
+				{ 0x12 }, false);
+			deliverGarlic (0x60000013, expirationSeconds, routerFlag, remoteRouterFields, i2p::eI2NPDatabaseLookup,
+				std::vector<uint8_t> (67, 0), false);
+		});
+	assert (forwards.empty ());
+	assert (i2p::GetI2NPDispatchCounters ().disallowedCloveType.load () == disallowedDirectBefore + 2);
+
+	// Tunnel-origin ROUTER forwarding uses the outbound tunnel and extends
+	// a 70 s old valid clove to at least now + 20 s.
+	destination.delivered.clear ();
+	capture->Clear ();
+	const uint64_t beforeOldForward = i2p::util::GetMillisecondsSinceEpoch ();
+	deliverGarlic (0x60000005, oldExpirationSeconds, routerFlag, remoteRouterFields,
+		i2p::eI2NPDeliveryStatus, { 0x12 }, true);
+	const uint64_t afterOldForward = i2p::util::GetMillisecondsSinceEpoch ();
+	auto captured = capture->Captured ();
+	assert (destination.delivered.empty ());
+	assert (captured.size () == 1);
+	assert (captured.back ().deliveryType == i2p::tunnel::eDeliveryTypeRouter);
+	assert (captured.back ().hash == remoteHash && captured.back ().tunnelID == 0);
+	assert (captured.back ().data && captured.back ().data->GetTypeID () == i2p::eI2NPDeliveryStatus);
+	assert (captured.back ().data->GetExpiration () >= beforeOldForward + 20'000);
+	assert (captured.back ().data->GetExpiration () <= afterOldForward + 20'000);
+	assert (captured.back ().data->GetExpiration () > oldExpiration);
+
+	// Tunnel-origin ROUTER with a future expiration above now + 20 s keeps
+	// the original expiration.
+	capture->Clear ();
+	deliverGarlic (0x6000001E, expirationSeconds, routerFlag, remoteRouterFields,
+		i2p::eI2NPDeliveryStatus, { 0x23 }, true);
+	captured = capture->Captured ();
+	assert (captured.size () == 1 && captured.back ().data->GetExpiration () == expectedExpiration);
+
+	// Tunnel-origin ROUTER disallowed types never reach the tunnel pool.
+	capture->Clear ();
+	const uint64_t disallowedTunnelBefore = i2p::GetI2NPDispatchCounters ().disallowedCloveType.load ();
+	deliverGarlic (0x60000014, expirationSeconds, routerFlag, remoteRouterFields, i2p::eI2NPData, { 0x14 }, true);
+	deliverGarlic (0x60000015, expirationSeconds, routerFlag, remoteRouterFields, i2p::eI2NPDatabaseLookup,
+		std::vector<uint8_t> (67, 0), true);
+	assert (capture->Captured ().empty ());
+	assert (i2p::GetI2NPDispatchCounters ().disallowedCloveType.load () == disallowedTunnelBefore + 2);
+
+	// TUNNEL forwarding extends an old valid clove to now + 20 s and uses
+	// the requested gateway hash and tunnel ID.
+	std::vector<uint8_t> tunnelFields = remoteRouterFields;
+	const uint32_t targetTunnel = 0x12345678;
+	std::array<uint8_t, 4> encodedTunnel { };
+	htobe32buf (encodedTunnel.data (), targetTunnel);
+	tunnelFields.insert (tunnelFields.end (), encodedTunnel.begin (), encodedTunnel.end ());
+	capture->Clear ();
+	const uint64_t beforeTunnelForward = i2p::util::GetMillisecondsSinceEpoch ();
+	deliverGarlic (0x60000016, oldExpirationSeconds, tunnelFlag, tunnelFields, i2p::eI2NPDeliveryStatus,
+		{ 0x16 }, true);
+	const uint64_t afterTunnelForward = i2p::util::GetMillisecondsSinceEpoch ();
+	captured = capture->Captured ();
+	assert (captured.size () == 1);
+	assert (captured.back ().deliveryType == i2p::tunnel::eDeliveryTypeTunnel);
+	assert (captured.back ().hash == remoteHash && captured.back ().tunnelID == targetTunnel);
+	assert (captured.back ().data->GetExpiration () >= beforeTunnelForward + 20'000);
+	assert (captured.back ().data->GetExpiration () <= afterTunnelForward + 20'000);
+	assert (captured.back ().data->GetExpiration () > oldExpiration);
+
+	// TUNNEL disallowed types are rejected before any tunnel dispatch.
+	capture->Clear ();
+	const uint64_t disallowedTunnelMessageBefore = i2p::GetI2NPDispatchCounters ().disallowedCloveType.load ();
+	deliverGarlic (0x60000017, expirationSeconds, tunnelFlag, tunnelFields, i2p::eI2NPData, { 0x17 }, true);
+	deliverGarlic (0x60000018, expirationSeconds, tunnelFlag, tunnelFields, i2p::eI2NPDatabaseLookup,
+		std::vector<uint8_t> (67, 0), true);
+	assert (capture->Captured ().empty ());
+	assert (i2p::GetI2NPDispatchCounters ().disallowedCloveType.load () == disallowedTunnelMessageBefore + 2);
+
+	// Nested garlic is rejected before any clove handler runs.
+	destination.delivered.clear ();
+	deliverGarlic (0x60000006, expirationSeconds, routerFlag, localRouterFields, i2p::eI2NPGarlic, { }, false);
+	assert (destination.delivered.empty ());
+
+	// A DESTINATION clove for another destination is still skipped.
+	std::vector<uint8_t> foreignDestination = localRouterFields;
+	foreignDestination[0] ^= 0x02;
+	deliverGarlic (0x60000007, expirationSeconds, destinationFlag, foreignDestination, i2p::eI2NPData,
+		{ 0x13 }, false);
+	assert (destination.delivered.empty ());
+
+	// A stale compact clove is skipped before delivery.
+	deliverGarlic (0x60000008, static_cast<uint32_t> (nowSeconds - I2NP_DISPATCH_MAX_AGE / 1000 - 1), 0x00,
+		{ }, i2p::eI2NPData, { 0x14 }, false);
+	assert (destination.delivered.empty ());
+
+	// A destination-owned garlic addressed to the local router injects into
+	// the shared router dispatcher (observable through netDb admission)
+	// instead of delivering to the client, and propagates fromTunnel.
+	using DbAccess = i2p::data::NetDbLifecycleTestAccess;
+	auto & database = i2p::data::netdb;
+	DbAccess::OpenAdmission (database);
+	DbAccess::Drain (database);
+	destination.delivered.clear ();
+	destination.identity = nullptr;
+	capture->Clear ();
+	const std::vector<uint8_t> databaseStore (i2p::DATABASE_STORE_HEADER_SIZE, 0);
+	deliverGarlic (0x60000020, expirationSeconds, routerFlag, localRouterFields, i2p::eI2NPDatabaseStore,
+		databaseStore, false);
+	assert (destination.delivered.empty ());
+	auto queued = DbAccess::Drain (database);
+	assert (queued.size () == 1);
+	auto queuedMsg = queued.front ();
+	assert (queuedMsg && queuedMsg->GetTypeID () == i2p::eI2NPDatabaseStore);
+	assert (queuedMsg->GetMsgID () == 0x60000020);
+	assert (queuedMsg->GetExpiration () == expectedExpiration);
+	assert (queuedMsg->fromClove && !queuedMsg->fromTunnel);
+
+	deliverGarlic (0x60000021, expirationSeconds, routerFlag, localRouterFields, i2p::eI2NPDatabaseStore,
+		databaseStore, true);
+	assert (destination.delivered.empty ());
+	queued = DbAccess::Drain (database);
+	assert (queued.size () == 1);
+	queuedMsg = queued.front ();
+	assert (queuedMsg && queuedMsg->GetTypeID () == i2p::eI2NPDatabaseStore);
+	assert (queuedMsg->GetMsgID () == 0x60000021);
+	assert (queuedMsg->GetExpiration () == expectedExpiration);
+	assert (queuedMsg->fromClove && queuedMsg->fromTunnel);
+
+	i2p::RouterPublicationTestAccess::WithdrawKeys ();
+}
+
+void TestElGamalRouterLocalTargetDelivery ()
+{
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	i2p::RouterPublicationTestAccess::Initialize (keys);
+	const auto localHash = i2p::context.GetIdentHash ();
+	std::vector<uint8_t> localRouterFields (localHash.data (), localHash.data () + localHash.len);
+
+	RouterCloveDestination destination;
+	destination.identity = i2p::context.GetIdentity ();
+	auto capture = std::make_shared<CaptureOutboundTunnel> ();
+	destination.pool = std::make_shared<i2p::tunnel::TunnelPool> (1, 1, 1, 1, 0, 0, false);
+	i2p::tunnel::TunnelPoolTestAccess::AddOutbound (*destination.pool, capture);
+	auto incoming = std::make_shared<i2p::tunnel::ZeroHopsInboundTunnel> ();
+	incoming->SetTunnelPool (destination.pool);
+
+	uint8_t sessionKey[32], tag[32];
+	for (size_t i = 0; i < sizeof (sessionKey); i++)
+	{
+		sessionKey[i] = static_cast<uint8_t> (0x90 + i);
+		tag[i] = static_cast<uint8_t> (0xA0 + i);
+	}
+	const uint64_t nowMs = i2p::util::GetMillisecondsSinceEpoch ();
+	const uint64_t cloveExpiration = nowMs + 60'000;
+	const uint64_t originalExpiration = nowMs - 60'000;
+	const std::vector<uint8_t> databaseStore (i2p::DATABASE_STORE_HEADER_SIZE, 0);
+
+	using DbAccess = i2p::data::NetDbLifecycleTestAccess;
+	auto & database = i2p::data::netdb;
+	DbAccess::OpenAdmission (database);
+	DbAccess::Drain (database);
+	uint32_t cloveID = 0x72000001;
+	uint32_t innerID = 0x73000001;
+	for (const bool tunnelOrigin : { false, true })
+	{
+		auto inner = CreateI2NPMessage (
+			eI2NPDatabaseStore, databaseStore.data (), databaseStore.size (), innerID, originalExpiration);
+		assert (inner);
+		auto outer = BuildElGamalRouterCloveEnvelope (sessionKey, tag, localRouterFields.data (), inner, cloveID,
+			cloveExpiration, false);
+		if (tunnelOrigin) outer->from = incoming;
+		garlic::RatchetTagPublicationTestAccess::AddIncomingTag (destination, sessionKey, tag);
+		capture->Clear ();
+		size_t forwarded = 0;
+		{
+			i2p::I2NPCloveForwardObserverScope observer (
+				[&] (const i2p::I2NPCloveForwardEvent &) { ++forwarded; });
+			destination.ProcessGarlicMessage (outer);
+		}
+		assert (forwarded == 0);
+		assert (capture->Captured ().empty ());
+		assert (destination.delivered.empty ());
+		auto queued = DbAccess::Drain (database);
+		assert (queued.size () == 1);
+		auto queuedMsg = queued.front ();
+		assert (queuedMsg && queuedMsg->GetTypeID () == i2p::eI2NPDatabaseStore);
+		assert (queuedMsg->GetMsgID () == innerID);
+		assert (queuedMsg->GetExpiration () == originalExpiration);
+		assert (queuedMsg->fromClove && queuedMsg->fromTunnel == tunnelOrigin);
+		++cloveID;
+		++innerID;
+	}
+
+	i2p::RouterPublicationTestAccess::WithdrawKeys ();
+}
+
+void TestCompactCloveWriterRounding ()
+{
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	RouterCloveDestination destination;
+	garlic::ECIESX25519AEADRatchetSession session (&destination, false);
+	const uint8_t payload[4] = { 1, 2, 3, 4 };
+	// Keep the writer test fresh for the receiving clove check while
+	// preserving the +200/+700 ms residues and distinct rounded seconds.
+	const uint64_t baseSecond = i2p::util::GetSecondsSinceEpoch () + 60;
+	const uint64_t baseMs = baseSecond * 1000ULL;
+	const uint64_t expirations[] = { baseMs + 200, baseMs + 700 };
+	assert (i2p::GetCompactI2NPExpirationSeconds (expirations[0])
+		== i2p::GetCompactI2NPExpirationSeconds (expirations[1]) - 1);
+	for (const auto expiration : expirations)
+	{
+		auto msg = CreateI2NPMessage (eI2NPData, payload, sizeof (payload), 0x12345678, expiration);
+		assert (msg);
+		assert (garlic::RatchetKeyTransactionTestAccess::CompactGarlicCloveExpirationSeconds (session, msg, true)
+			== i2p::GetCompactI2NPExpirationSeconds (expiration));
+
+		const uint64_t leaseSetNow = expiration - i2p::I2NP_MESSAGE_EXPIRATION_TIMEOUT;
+		const uint8_t leaseSetBody[4] = { 5, 6, 7, 8 };
+		auto leaseSet = std::make_shared<i2p::data::LocalLeaseSet2> (
+			i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2, keys.GetPublic (), leaseSetBody, sizeof (leaseSetBody));
+		assert (garlic::RatchetKeyTransactionTestAccess::CompactLeaseSetCloveExpirationSeconds (
+					session, leaseSet, leaseSetNow)
+			== i2p::GetCompactI2NPExpirationSeconds (expiration));
+
+		// CreateGarlicPayload writer round-trip through the reader.
+		uint8_t key[32];
+		for (size_t i = 0; i < sizeof (key); i++) key[i] = static_cast<uint8_t> (0x80 + i);
+		const uint64_t tag = 0x55AA55AA00000000ULL + (expiration & 0xff);
+		auto outer = garlic::WrapECIESX25519Message (msg, key, tag);
+		assert (outer);
+		const uint32_t payloadLen = bufbe32toh (outer->GetPayload ());
+		assert (payloadLen > 24);
+		auto tagset = std::make_shared<garlic::SymmetricKeyTagSet> (&destination, key);
+		destination.delivered.clear ();
+		assert (tagset->HandleNextMessage (outer->GetPayload () + 4, payloadLen, 0));
+		assert (destination.delivered.size () == 1);
+		assert (destination.delivered.back ().expiration
+			== i2p::GetCompactI2NPExpiration (i2p::GetCompactI2NPExpirationSeconds (expiration)));
+	}
+	assert (garlic::RatchetKeyTransactionTestAccess::CompactLeaseSetCloveExpirationSeconds (
+				session,
+				std::make_shared<i2p::data::LocalLeaseSet2> (i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2,
+					keys.GetPublic (), payload, sizeof (payload)),
+				UINT64_MAX)
+		== UINT32_MAX);
+	auto saturated = CreateI2NPMessage (eI2NPData, payload, sizeof (payload), 0x12345679);
+	assert (saturated);
+	saturated->SetExpiration (UINT64_MAX);
+	assert (garlic::RatchetKeyTransactionTestAccess::CompactGarlicCloveExpirationSeconds (session, saturated, true)
+		== UINT32_MAX);
 }
 
 void TestECIESOwnerRetirementFailsClosed ()
@@ -516,6 +1154,9 @@ int main ()
 	TestReplyKeyCapacity ();
 	TestSymmetricKeyTagSetOwnerRetirement ();
 	TestECIESCloveDelayInstruction ();
+	TestECIESCloveExpirationAndRouterDelivery ();
+	TestElGamalRouterLocalTargetDelivery ();
+	TestCompactCloveWriterRounding ();
 	TestECIESOwnerRetirementFailsClosed ();
 	return 0;
 }

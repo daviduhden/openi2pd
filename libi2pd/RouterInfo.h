@@ -274,11 +274,51 @@ namespace data
 			bool IsIntroducer () const { return caps & eSSUIntroducer; };
 			bool IsPeerTesting () const { return caps & eSSUTesting; };
 
+			// IPv4-mapped/compatible/translated IPv6 literals (i2pd <= 0.9.64
+			// ::ffff:x.x.x.x and other embedded-dotted forms rejected by Java
+			// InboundEstablishState.gotRI()) must never be classified as either
+			// endpoint family here.
+			bool IsIPv4Mapped () const { return host.is_v6 () && host.to_v6 ().is_v4_mapped (); };
+			bool IsEmbeddedIPv4 () const
+			{
+				if (!host.is_v6 ()) return false;
+				const auto v6 = host.to_v6 ();
+				if (v6.is_v4_mapped ()) return true;
+				const auto bytes = v6.to_bytes ();
+				bool zero12 = true;
+				for (size_t i = 0; i < 12; ++i)
+					if (bytes[i]) { zero12 = false; break; }
+				if (zero12)
+				{
+					bool allZero = true, loopback = bytes[15] == 1;
+					for (size_t i = 0; i < 16; ++i)
+					{
+						if (bytes[i]) allZero = false;
+						if (i < 15 && bytes[i]) loopback = false;
+					}
+					if (!allZero && !loopback) return true; // ::w.x.y.z
+				}
+				// ::ffff:0:w.x.y.z (non-canonical IPv4-translated form).
+				if (bytes[8] == 0xff && bytes[9] == 0xff && bytes[10] == 0 && bytes[11] == 0)
+				{
+					bool zero8 = true;
+					for (size_t i = 0; i < 8; ++i)
+						if (bytes[i]) { zero8 = false; break; }
+					if (zero8) return true;
+				}
+				return false;
+			};
 			// A concrete host determines the family. Address caps only declare
 			// families for non-published/unspecified addresses and must not let
 			// an untrusted "caps=6" turn an IPv4 endpoint into an IPv6 one.
-			bool IsV4 () const { return !host.is_unspecified () ? host.is_v4 () : ((caps & AddressCaps::eV4) != 0); };
-			bool IsV6 () const { return !host.is_unspecified () ? host.is_v6 () : ((caps & AddressCaps::eV6) != 0); };
+			bool IsV4 () const
+			{
+				return !IsEmbeddedIPv4 () && (!host.is_unspecified () ? host.is_v4 () : ((caps & AddressCaps::eV4) != 0));
+			};
+			bool IsV6 () const
+			{
+				return !IsEmbeddedIPv4 () && (!host.is_unspecified () ? host.is_v6 () : ((caps & AddressCaps::eV6) != 0));
+			};
 
 			bool IsSameSubnet (const Address & other)
 			{
@@ -313,6 +353,12 @@ namespace data
 
 		typedef std::array<std::shared_ptr<Address>, eNumTransports> Addresses;
 		typedef std::shared_ptr<Addresses> AddressesPtr;
+		// Bounded ordered list of every parsed/installed address object. The
+		// legacy per-transport slots keep one address per family for existing
+		// serialization and consumers; selection iterates this list so later
+		// valid addresses of the same family (Java ad5c5e91) remain reachable.
+		typedef std::vector<std::shared_ptr<Address>> AddressList;
+		typedef std::shared_ptr<AddressList> AddressListPtr;
 		RouterInfo (const std::string & fullPath);
 		RouterInfo (const RouterInfo &) = delete;
 		RouterInfo & operator= (const RouterInfo &) = delete;
@@ -344,8 +390,24 @@ namespace data
 		std::shared_ptr<const Address> GetPublishedNTCP2V6Address () const;
 		std::shared_ptr<const Address> GetYggdrasilAddress () const;
 		std::shared_ptr<const Address> GetSSU2V4Address () const;
+		/// Strict SSU2 selection: rejects Yggdrasil hosts and never returns a
+		/// non-selectable legacy slot.
 		std::shared_ptr<const Address> GetSSU2V6Address () const;
+		/// Diagnostic-only legacy SSU2 IPv6 view for `routerinfo` listings.
+		/// Never use this for transport selection; it may return an excluded
+		/// Yggdrasil address retained in the legacy slot.
+		std::shared_ptr<const Address> GetDiagnosticSSU2V6Address () const;
 		std::shared_ptr<const Address> GetSSU2Address (bool v4) const;
+		/// Deterministically select one eligible address for a single
+		/// transport/family. Iterates the bounded candidate list, rejects
+		/// IPv4-mapped IPv6 hosts and family/capability mismatches, prefers a
+		/// matching static key (when supplied), a concrete host matching
+		/// @a remote (same v4 address, /64 v6 prefix or Yggdrasil subnet) and
+		/// published addresses, and falls back to the first eligible entry.
+		/// An invalid/non-single transport mask returns null.
+		std::shared_ptr<const Address> SelectAddress (SupportedTransports transport,
+			const boost::asio::ip::address * remote = nullptr, const uint8_t * staticKey = nullptr,
+			bool publishedOnly = false) const;
 
 		void AddNTCP2Address (const uint8_t * staticKey, const uint8_t * iv, int port, uint8_t caps); // non published
 		void AddNTCP2Address (const uint8_t * staticKey, const uint8_t * iv, const boost::asio::ip::address & host,
@@ -614,7 +676,9 @@ namespace data
 		// Copy-on-write helpers. The caller must serialize local
 		// descriptor mutations and must not modify a published snapshot.
 		AddressesPtr CloneAddresses () const;
+		std::pair<AddressesPtr, AddressListPtr> CloneAddressState () const;
 		bool InstallAddresses (AddressesPtr addresses);
+		bool InstallAddresses (AddressesPtr addresses, AddressListPtr candidates);
 
 	private:
 		bool LoadFile (const std::string & fullPath);
@@ -646,6 +710,7 @@ namespace data
 		// the C++20 specialization. The mutable marker is required by const
 		// readers.
 		mutable i2p::util::AtomicSharedPtr<Addresses> m_Addresses;
+		mutable i2p::util::AtomicSharedPtr<AddressList> m_AddressCandidates;
 		std::atomic<bool> m_IsUpdated, m_IsUnreachable, m_IsFloodfill, m_IsBufferScheduledToDelete;
 		// Distinct from m_IsUnreachable: set when the parser saw a non-zero
 		// "netId" property that is not ours (see HasForeignNetId()).

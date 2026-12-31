@@ -335,7 +335,7 @@ namespace data
 			|| (MatchesDirectDatabasePeer (msg, peer) && transports.HasNetDbSession (peer, msg.immediateTransport));
 	}
 
-	bool ParseDatabaseLookupReplyKey (
+	bool ParseDatabaseLookupReplyKeyBlock (
 		const uint8_t * block, size_t len, uint8_t flags, DatabaseLookupReplyKey & replyKey)
 	{
 		replyKey = DatabaseLookupReplyKey { };
@@ -343,10 +343,15 @@ namespace data
 		bool ratchetReply = flags & DATABASE_LOOKUP_RATCHET_FLAG;
 		if (!encryptReply && !ratchetReply) return true;
 		if (!block) return false;
-		// I2NP DatabaseLookup, Reply Encryption. Java 2.14.1 parses
-		// 0x12 as a public key without a session tag. Its reply job
-		// uses only tagged keys. Drop this undefined mode.
-		if (encryptReply && ratchetReply) return false;
+		// Java DatabaseLookupMessage.readMessage(): bits 4 and 1 select
+		// a 32-byte X25519 public key with no tag count or tags.
+		if (encryptReply && ratchetReply)
+		{
+			if (len < 32) return false;
+			memcpy (replyKey.key.data (), block, replyKey.key.size ());
+			replyKey.mode = DatabaseLookupReplyKey::Mode::ECIESDerivedKey;
+			return true;
+		}
 		if (len < 33) return false;
 		uint8_t numTags = block[32];
 		size_t tagLen = ratchetReply ? 8 : 32;
@@ -357,6 +362,32 @@ namespace data
 		memcpy (replyKey.tag.data (), block + 33, tagLen);
 		replyKey.mode
 			= ratchetReply ? DatabaseLookupReplyKey::Mode::ECIESAEAD : DatabaseLookupReplyKey::Mode::ElGamalAES;
+		return true;
+	}
+
+	bool ParseDatabaseLookupReplyKey (
+		const uint8_t * block, size_t len, uint8_t flags, DatabaseLookupReplyKey & replyKey)
+	{
+		if (!ParseDatabaseLookupReplyKeyBlock (block, len, flags, replyKey)
+			|| !CanEncryptDatabaseLookupReply (flags, replyKey))
+		{
+			replyKey = DatabaseLookupReplyKey { };
+			return false;
+		}
+		return true;
+	}
+
+	bool ParseDatabaseLookupExcludedPeers (
+		const uint8_t * block, size_t len, uint16_t count, std::unordered_set<IdentHash> * peers)
+	{
+		if (count > DATABASE_LOOKUP_MAX_NUM_PEERS) return false;
+		const size_t bytes = static_cast<size_t> (count) * IdentHash::len;
+		if ((!block && bytes) || len < bytes) return false;
+		if (!peers) return true;
+		peers->clear ();
+		if (!count) return true;
+		peers->reserve (count);
+		for (size_t i = 0; i < count; ++i) peers->emplace (block + i * IdentHash::len);
 		return true;
 	}
 
@@ -3493,10 +3524,10 @@ namespace data
 		const uint8_t * excluded = buf + (replyTunnelID ? 69 : 65);
 		uint16_t numExcluded = bufbe16toh (excluded);
 		excluded += 2;
-		if (numExcluded > DATABASE_LOOKUP_MAX_NUM_PEERS
-			|| (excluded - buf) + numExcluded * 32 > (int)msg->GetPayloadLength ())
+		const size_t excludedAvailable = msg->GetPayloadLength () - static_cast<size_t> (excluded - buf);
+		if (!ParseDatabaseLookupExcludedPeers (excluded, excludedAvailable, numExcluded))
 		{
-			LogPrint (eLogWarning, "NetDb: Number of excluded peers", numExcluded, " is too much");
+			LogPrint (eLogWarning, "NetDb: Number of excluded peers", numExcluded, " is invalid or too large");
 			return;
 		}
 		if (replyIdent.IsZero ())
@@ -3582,15 +3613,19 @@ namespace data
 				OPENSSL_cleanse (replyKey.key.data (), replyKey.key.size ());
 				OPENSSL_cleanse (replyKey.tag.data (), replyKey.tag.size ());
 			});
-		if (!ParseDatabaseLookupReplyKey (replyKeyBlock, replyKeyAvailable, flag, replyKey)
-			|| !CanEncryptDatabaseLookupReply (flag, replyKey))
+		const bool replyKeyValid
+			= ParseDatabaseLookupReplyKeyBlock (replyKeyBlock, replyKeyAvailable, flag, replyKey);
+		if (!replyKeyValid || !CanEncryptDatabaseLookupReply (flag, replyKey))
 		{
 			if (encryptReply && ratchetReply)
 				// 0x12 (proposal 154): Java 2.14.1 parses this public-key
 				// form but has no sender/KDF and answers in cleartext. Stay
 				// fail-closed and invent nothing. The key bytes are public
 				// and are never logged.
-				LogPrint (eLogWarning, "NetDb: DatabaseLookup derived-key ratchet reply is not implemented, dropped");
+				LogPrint (eLogWarning,
+					replyKeyValid
+						? "NetDb: DatabaseLookup derived-key ratchet reply is not implemented, dropped"
+						: "NetDb: DatabaseLookup derived-key ratchet reply key block is truncated");
 			else if (replyKeyAvailable == 0)
 				LogPrint (eLogWarning, "NetDb: DatabaseLookup reply key block is missing");
 			else if (replyKeyAvailable < 33)
@@ -3621,17 +3656,13 @@ namespace data
 		{
 			LogPrint (eLogDebug, "NetDb: Exploratory lookup, peers excluded=", numExcluded);
 			std::unordered_set<IdentHash> excludedRouters;
-			const uint8_t * excluded_ident = excluded;
-			for (int i = 0; i < numExcluded; i++)
-			{
-				excludedRouters.insert (excluded_ident);
-				excluded_ident += 32;
-			}
+			if (!ParseDatabaseLookupExcludedPeers (excluded, excludedAvailable, numExcluded, &excludedRouters))
+				return;
 			// Java getNearestRouters() adds us; never advertise our own hash in
 			// a search reply (also when we do not declare floodfill).
 			excludedRouters.insert (localHash);
 			replyMsg = CreateDatabaseSearchReply (
-				ident, GetExploratoryNonFloodfill (ident, NETDB_MAX_NUM_SEARCH_REPLY_PEER_HASHES, excludedRouters));
+				ident, GetExploratoryNonFloodfill (ident, NETDB_LOOKUP_MAX_ROUTERS_RETURNED, excludedRouters));
 		}
 		else
 		{
@@ -3645,9 +3676,9 @@ namespace data
 				{
 					// HandleDatabaseLookupMessageJob.EXPIRE_DELAY: do
 					// not send RouterInfos older than one hour, except
-					// our own. Non-floodfills answer only cached
-					// floodfill RouterInfos. Apply this only here, not
-					// to LeaseSet or Meta LS replies. Allow the
+					// our own. Java 2.14.1 answers any fresh cached
+					// RouterInfo on either role. Apply this only here,
+					// not to LeaseSet or Meta LS replies. Allow the
 					// two-minute rejection threshold for clock skew.
 					const bool answerAllQueries = floodfill;
 					const bool requestedFloodfill = router->IsFloodfill ();
@@ -3659,10 +3690,8 @@ namespace data
 						LogPrint (eLogDebug, "NetDb: Requested RouterInfo found");
 						if (PopulateRouterInfoBuffer (router)) replyMsg = CreateDatabaseStoreMsg (router);
 					}
-					else if (answerAllQueries || requestedFloodfill)
-						LogPrint (eLogDebug, "NetDb: Requested RouterInfo is too old");
 					else
-						LogPrint (eLogDebug, "NetDb: Ordinary router withheld cached non-floodfill RouterInfo");
+						LogPrint (eLogDebug, "NetDb: Requested RouterInfo is too old");
 				}
 			}
 
@@ -3693,16 +3722,13 @@ namespace data
 			if (!replyMsg && !hidden)
 			{
 				std::unordered_set<IdentHash> excludedRouters;
-				const uint8_t * exclude_ident = excluded;
-				for (int i = 0; i < numExcluded; i++)
-				{
-					excludedRouters.insert (exclude_ident);
-					exclude_ident += 32;
-				}
+				if (!ParseDatabaseLookupExcludedPeers (excluded, excludedAvailable, numExcluded, &excludedRouters))
+					return;
 				excludedRouters.insert (localHash);
 				// DLM neighbor lists are not store targets: keep this
 				// selection unfiltered by StoreJob capabilities.
-				auto closestFloodfills = GetClosestFloodfills (ident, 3, excludedRouters, false, std::nullopt);
+				auto closestFloodfills = GetClosestFloodfills (
+					ident, NETDB_LOOKUP_MAX_ROUTERS_RETURNED, excludedRouters, false, std::nullopt);
 				if (closestFloodfills.empty ())
 					LogPrint (eLogDebug, "NetDb: No additional floodfills found, peers excluded=", numExcluded);
 				replyMsg = CreateDatabaseSearchReply (ident, closestFloodfills);
@@ -4117,6 +4143,9 @@ namespace data
 		const IdentHash & destination, size_t num, const std::unordered_set<IdentHash> & excluded)
 	{
 		std::vector<IdentHash> ret;
+		// Java HandleDatabaseLookupMessageJob returns at most three
+		// referrals for exploratory and regular search replies.
+		num = std::min (num, NETDB_LOOKUP_MAX_ROUTERS_RETURNED);
 		if (!num) return ret; // empty list
 		// m_ExploratorySelection and m_LastExploratorySelectionUpdateTime are
 		// also reachable from administrative calls; do not rebuild them while

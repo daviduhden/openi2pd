@@ -83,6 +83,10 @@ namespace data
 	const int NETDB_MIN_STORE_TARGET_VERSION = MAKE_VERSION_NUMBER (0, 9, 62); // 0.9.62
 	const int NETDB_MIN_ALLOWED_VERSION = MAKE_VERSION_NUMBER (0, 9, 57); // 0.9.57 (Debian 12 compatibility)
 	const size_t NETDB_MAX_NUM_SEARCH_REPLY_PEER_HASHES = 16;
+	// Java HandleDatabaseLookupMessageJob.MAX_ROUTERS_RETURNED. A search
+	// reply carries at most three referrals; the larger value above is
+	// only the incoming-reply retention and exploratory-queue bound.
+	const size_t NETDB_LOOKUP_MAX_ROUTERS_RETURNED = 3;
 	const size_t NETDB_MAX_EXPLORATORY_SELECTION_SIZE = 500;
 	const int NETDB_EXPLORATORY_SELECTION_UPDATE_INTERVAL = 82; // in seconds. for floodfill
 	const int NETDB_NEXT_DAY_ROUTER_INFO_THRESHOLD = 45; // in minutes
@@ -354,7 +358,10 @@ namespace data
 	 *
 	 * The block starts after the excluded-peer hashes. `mode == None`
 	 * means no key block is present. `tag` holds 32 bytes for ElGamal/AES
-	 * and 8 bytes for ECIES; the remaining bytes are zero.
+	 * and 8 bytes for ECIES; the remaining bytes are zero. 0x12
+	 * (proposal 154) carries only a 32-byte X25519 public key in `key`
+	 * and no tag count; its reply KDF is unspecified, so it is parsed for
+	 * wire compatibility but cannot enable an encrypted reply.
 	 */
 	struct DatabaseLookupReplyKey
 	{
@@ -362,7 +369,8 @@ namespace data
 		{
 			None = 0,
 			ElGamalAES, // 0x02
-			ECIESAEAD // 0x10
+			ECIESAEAD, // 0x10
+			ECIESDerivedKey // 0x12, parse-only
 		};
 
 		Mode mode = Mode::None;
@@ -371,19 +379,41 @@ namespace data
 	};
 
 	/*
-	 * Validate and decode a DatabaseLookup reply-key block.
-	 *
-	 * Returns false for truncated blocks, an invalid tag count, or the
-	 * unimplemented derived-key mode (bits 4 and 1 both set, 0x12). This
-	 * function never selects a cleartext fallback. It is public so the
-	 * wire bounds can be regression-tested without starting the netDb
-	 * thread.
+	 * Validate and decode the complete DatabaseLookup reply-key wire
+	 * block, including the parse-only 0x12 public-key form from Java
+	 * 2.14.1 DatabaseLookupMessage.readMessage(). Returns false for a
+	 * missing/truncated block, an invalid tag count, or truncated tags.
+	 * The caller must still use CanEncryptDatabaseLookupReply() before
+	 * selecting a reply envelope; this parser never enables cleartext.
+	 */
+	bool ParseDatabaseLookupReplyKeyBlock (
+		const uint8_t * block, size_t len, uint8_t flags, DatabaseLookupReplyKey & replyKey);
+
+	/*
+	 * Encryptable reply-key parser. Rejects the parse-only 0x12 derived
+	 * mode (Java 2.14.1 has no sender/KDF and would answer in cleartext)
+	 * and leaves `replyKey.mode == None`. This function never selects a
+	 * cleartext fallback. It is public so the wire bounds can be
+	 * regression-tested without starting the netDb thread.
 	 */
 	bool ParseDatabaseLookupReplyKey (
 		const uint8_t * block, size_t len, uint8_t flags, DatabaseLookupReplyKey & replyKey);
 
-	/// Match both reply bits to the parsed mode. I2NP leaves 0x12
-	/// undefined. Even a previously populated key cannot enable it.
+	/*
+	 * Validate and decode the DatabaseLookup excluded-peer list.
+	 *
+	 * Java DatabaseLookupMessage.counts peers before allocating and
+	 * rejects counts above DATABASE_LOOKUP_MAX_NUM_PEERS (512) or a
+	 * truncated hash list. Rejection never partially resets or fills
+	 * `peers`; a successful decode replaces it, including clearing it
+	 * for a zero count. Bound remains 512 hashes (16 KiB).
+	 */
+	bool ParseDatabaseLookupExcludedPeers (const uint8_t * block, size_t len, uint16_t count,
+		std::unordered_set<IdentHash> * peers = nullptr);
+
+	/// Match both reply bits to the parsed mode. 0x12 is wire-parseable
+	/// but has no specified derived KDF/sender, so it cannot encrypt a
+	/// reply. Even a previously populated key cannot enable it.
 	inline bool CanEncryptDatabaseLookupReply (uint8_t flags, const DatabaseLookupReplyKey & replyKey)
 	{
 		using Mode = DatabaseLookupReplyKey::Mode;
@@ -392,6 +422,7 @@ namespace data
 		case 0: return replyKey.mode == Mode::None;
 		case DATABASE_LOOKUP_ENCRYPTION_FLAG: return replyKey.mode == Mode::ElGamalAES;
 		case DATABASE_LOOKUP_RATCHET_FLAG: return replyKey.mode == Mode::ECIESAEAD;
+		case DATABASE_LOOKUP_ENCRYPTION_FLAG | DATABASE_LOOKUP_RATCHET_FLAG: return false;
 		default: return false;
 		}
 	}
@@ -435,15 +466,19 @@ namespace data
 		const I2NPMessage & msg, const IdentHash & peer, uint32_t replyTunnelID, bool floodfill);
 
 	/*
-	 * Native ordinary routers answer for self and fresh cached floodfills
-	 * only. Java 2.14.1 also allows other fresh cached RouterInfos. The
-	 * caller checks hidden mode, reachability and the reply route.
+	 * Java 2.14.1 HandleDatabaseLookupMessageJob answers our own
+	 * RouterInfo unconditionally and any fresh cached RouterInfo within
+	 * its one-hour EXPIRE_DELAY, independent of local or requested
+	 * floodfill capability. The caller still checks hidden mode,
+	 * reachability, lookup throttle and the authenticated reply route,
+	 * so ordinary routers do not amplify unsolicited direct requests.
 	 */
 	inline bool ShouldAnswerCachedRouterInfo (bool floodfillEnabled, bool isSelf, bool requestedFloodfill,
 		uint64_t timestampMs, uint64_t maxAgeMs, uint64_t nowMs) noexcept
 	{
 		if (isSelf) return true;
-		if (!floodfillEnabled && !requestedFloodfill) return false;
+		(void) floodfillEnabled;
+		(void) requestedFloodfill;
 		return timestampMs >= nowMs || nowMs - timestampMs <= maxAgeMs;
 	}
 

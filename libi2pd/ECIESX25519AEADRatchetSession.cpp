@@ -2654,7 +2654,7 @@ namespace garlic
 		buf++; // flag and delivery instructions
 		*buf = msg->GetTypeID (); // I2NP msg type
 		htobe32buf (buf + 1, msg->GetMsgID ()); // msgID
-		htobe32buf (buf + 5, static_cast<uint32_t> (msg->GetExpiration () / 1000)); // expiration in seconds
+		htobe32buf (buf + 5, GetCompactI2NPExpirationSeconds (msg->GetExpiration ())); // expiration in seconds
 		memcpy (buf + 9, msg->GetPayload (), msg->GetPayloadLength ());
 		return cloveSize + 3;
 	}
@@ -2685,7 +2685,10 @@ namespace garlic
 			return 0;
 		}
 		buf += 4; // msgID
-		htobe32buf (buf, static_cast<uint32_t> ((ts + I2NP_MESSAGE_EXPIRATION_TIMEOUT) / 1000));
+		const uint64_t expiration = ts > UINT64_MAX - I2NP_MESSAGE_EXPIRATION_TIMEOUT
+			? UINT64_MAX
+			: ts + I2NP_MESSAGE_EXPIRATION_TIMEOUT;
+		htobe32buf (buf, GetCompactI2NPExpirationSeconds (expiration));
 		buf += 4; // expiration
 		// payload
 		memcpy (buf + DATABASE_STORE_KEY_OFFSET, ls->GetStoreHash (), 32);
@@ -2877,7 +2880,7 @@ namespace garlic
 		payload[0] = 0; // flag and delivery instructions
 		payload[1] = msg->GetTypeID (); // I2NP msg type
 		htobe32buf (payload + 2, msg->GetMsgID ()); // msgID
-		htobe32buf (payload + 6, static_cast<uint32_t> (msg->GetExpiration () / 1000)); // expiration in seconds
+		htobe32buf (payload + 6, GetCompactI2NPExpirationSeconds (msg->GetExpiration ())); // expiration in seconds
 		memcpy (payload + 10, msg->GetPayload (), msg->GetPayloadLength ());
 		len += cloveSize + 3;
 		payload += cloveSize;

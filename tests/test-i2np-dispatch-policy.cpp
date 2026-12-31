@@ -23,11 +23,13 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <unordered_set>
 
 #include "I2NPProtocol.h"
 #include "NetDb.hpp"
 #include "Destination.h"
 #include "Timestamp.h"
+#include "Tunnel.h"
 
 namespace i2p::data
 {
@@ -335,6 +337,130 @@ void TestCreateI2NPMessageBounds ()
 	ResetDispatchState ();
 }
 
+i2p::data::IdentHash MakeHash (uint32_t value)
+{
+	i2p::data::IdentHash hash;
+	hash.Fill (0);
+	htobe32buf (hash, value);
+	return hash;
+}
+
+void TestLeaseSetLookupExcludedPeerCap ()
+{
+	// Java DatabaseLookupMessage.writeMessageBody() rejects more than
+	// MAX_NUM_PEERS (512) exclusions; it must not reset the count to zero.
+	const auto replyTunnel = std::make_shared<i2p::tunnel::ZeroHopsInboundTunnel> ();
+	assert (replyTunnel->GetNextTunnelID () != 0);
+	const std::array<uint8_t, 32> replyKey { 0x5a };
+	const i2p::data::IdentHash dest = MakeHash (0x12345678);
+
+	std::unordered_set<i2p::data::IdentHash> excluded;
+	for (uint32_t i = 1; i <= DATABASE_LOOKUP_MAX_NUM_PEERS; ++i) excluded.insert (MakeHash (i));
+	auto accepted = CreateLeaseSetDatabaseLookupMsg (dest, excluded, replyTunnel, replyKey.data (), 0x1122334455667788ULL);
+	assert (accepted);
+	assert (accepted->GetTypeID () == eI2NPDatabaseLookup);
+	assert (accepted->GetPayloadLength () == 112 + DATABASE_LOOKUP_MAX_NUM_PEERS * 32);
+	assert (bufbe16toh (accepted->GetPayload () + 69) == DATABASE_LOOKUP_MAX_NUM_PEERS);
+	assert (accepted->GetPayload ()[64]
+		== (DATABASE_LOOKUP_DELIVERY_FLAG | DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP | DATABASE_LOOKUP_RATCHET_FLAG));
+
+	// One more exclusion exceeds Java's serialization limit: fail closed
+	// instead of emitting a zero-exclusion lookup.
+	excluded.insert (MakeHash (DATABASE_LOOKUP_MAX_NUM_PEERS + 1));
+	assert (!CreateLeaseSetDatabaseLookupMsg (dest, excluded, replyTunnel, replyKey.data (), 1));
+	assert (!CreateLeaseSetDatabaseLookupMsg (dest, excluded, replyTunnel, replyKey.data (), 2));
+}
+
+void TestCompactCloveExpiration ()
+{
+	// Java fromRawByteArrayNTCP2(): unsigned seconds * 1000 + 500.
+	assert (GetCompactI2NPExpiration (0) == 500);
+	assert (GetCompactI2NPExpiration (1) == 1500);
+	assert (GetCompactI2NPExpiration (UINT32_MAX) == I2NP_COMPACT_EXPIRATION_MAX);
+	assert (I2NP_COMPACT_EXPIRATION_MAX == 4'294'967'295'500ULL);
+	assert (ClampCompactI2NPExpiration (0) == 0);
+	const uint64_t expiration = i2p::util::GetMillisecondsSinceEpoch () + 60'000;
+	assert (ClampCompactI2NPExpiration (expiration) == expiration);
+	assert (ClampCompactI2NPExpiration (UINT64_MAX) == I2NP_COMPACT_EXPIRATION_MAX);
+
+	// Writer rounding matches Java (expiration + 500) / 1000 with
+	// saturation of both the millisecond addition and uint32 output.
+	assert (GetCompactI2NPExpirationSeconds (0) == 0);
+	assert (GetCompactI2NPExpirationSeconds (499) == 0);
+	assert (GetCompactI2NPExpirationSeconds (500) == 1);
+	assert (GetCompactI2NPExpirationSeconds (1499) == 1);
+	assert (GetCompactI2NPExpirationSeconds (1500) == 2);
+	assert (GetCompactI2NPExpirationSeconds (UINT64_MAX) == UINT32_MAX);
+	assert (GetCompactI2NPExpirationSeconds (I2NP_COMPACT_EXPIRATION_MAX) == UINT32_MAX);
+	const uint32_t roundTripSeconds = 1'700'000'100;
+	const uint64_t reconstructed = GetCompactI2NPExpiration (roundTripSeconds);
+	assert (reconstructed == static_cast<uint64_t> (roundTripSeconds) * 1000ULL + 500ULL);
+	assert (GetCompactI2NPExpirationSeconds (reconstructed) == roundTripSeconds + 1);
+
+	// Java InboundMessageDistributor forwarding keeps an unexpired date or
+	// extends an older clove to now + 20 s without overflow.
+	const uint64_t now = 1'700'000'000'000ULL;
+	assert (GetCloveForwardExpiration (now + 60'000, now) == now + 60'000);
+	assert (GetCloveForwardExpiration (now - 70'000, now) == now + 20'000);
+	assert (GetCloveForwardExpiration (0, UINT64_MAX) == UINT64_MAX);
+
+	// ROUTER/TUNNEL clove type filter matches InboundMessageDistributor.
+	assert (IsAllowedTargetedCloveMessageType (eI2NPDatabaseStore));
+	assert (IsAllowedTargetedCloveMessageType (eI2NPDatabaseSearchReply));
+	assert (IsAllowedTargetedCloveMessageType (eI2NPDeliveryStatus));
+	assert (IsAllowedTargetedCloveMessageType (eI2NPTunnelBuildReply));
+	assert (IsAllowedTargetedCloveMessageType (eI2NPVariableTunnelBuildReply));
+	assert (IsAllowedTargetedCloveMessageType (eI2NPShortTunnelBuildReply));
+	assert (!IsAllowedTargetedCloveMessageType (eI2NPData));
+	assert (!IsAllowedTargetedCloveMessageType (eI2NPDatabaseLookup));
+	assert (!IsAllowedTargetedCloveMessageType (eI2NPTunnelTest));
+	assert (!IsAllowedTargetedCloveMessageType (eI2NPGarlic));
+	assert (!IsAllowedTargetedCloveMessageType (eI2NPTunnelData));
+	assert (!IsAllowedTargetedCloveMessageType (eI2NPTunnelGateway));
+	assert (!IsAllowedTargetedCloveMessageType (eI2NPTunnelBuild));
+	assert (!IsAllowedTargetedCloveMessageType (eI2NPVariableTunnelBuild));
+	assert (!IsAllowedTargetedCloveMessageType (eI2NPShortTunnelBuild));
+
+	const uint8_t payload[1] = { 0x5a };
+	auto preserved = CreateI2NPMessage (eI2NPData, payload, sizeof (payload), 0x10203040, expiration);
+	assert (preserved);
+	assert (preserved->GetExpiration () == expiration);
+	assert (preserved->GetMsgID () == 0x10203040);
+	assert (preserved->GetPayloadLength () == 1 && preserved->GetPayload ()[0] == 0x5a);
+
+	auto clamped = CreateI2NPMessage (eI2NPData, payload, sizeof (payload), 0x10203041, UINT64_MAX);
+	assert (clamped);
+	assert (clamped->GetExpiration () == I2NP_COMPACT_EXPIRATION_MAX);
+
+	// Nullopt retains the normal header expiration.
+	const uint64_t before = i2p::util::GetMillisecondsSinceEpoch ();
+	auto defaulted = CreateI2NPMessage (eI2NPData, payload, sizeof (payload), 0x10203042);
+	assert (defaulted);
+	assert (defaulted->GetExpiration () >= before + I2NP_MESSAGE_EXPIRATION_TIMEOUT - 1000);
+	assert (defaulted->GetExpiration () <= i2p::util::GetMillisecondsSinceEpoch () + I2NP_MESSAGE_EXPIRATION_TIMEOUT + 1000);
+
+	// The synchronous clove scopes carry and restore both fields.
+	assert (!GetCurrentI2NPCloveExpiration ());
+	assert (!IsCurrentI2NPCloveFromTunnel ());
+	{
+		I2NPCloveOriginScope origin (true);
+		assert (IsCurrentI2NPCloveFromTunnel ());
+		{
+			I2NPCloveExpirationScope scope (expiration);
+			assert (GetCurrentI2NPCloveExpiration () && *GetCurrentI2NPCloveExpiration () == expiration);
+			{
+				I2NPCloveExpirationScope nested (UINT64_MAX);
+				assert (GetCurrentI2NPCloveExpiration () == I2NP_COMPACT_EXPIRATION_MAX);
+			}
+			assert (GetCurrentI2NPCloveExpiration () && *GetCurrentI2NPCloveExpiration () == expiration);
+		}
+		assert (!GetCurrentI2NPCloveExpiration ());
+		assert (IsCurrentI2NPCloveFromTunnel ());
+	}
+	assert (!GetCurrentI2NPCloveExpiration ());
+	assert (!IsCurrentI2NPCloveFromTunnel ());
+}
+
 void TestFullHeaderChecksums ()
 {
 	ResetDispatchState ();
@@ -517,6 +643,8 @@ int main ()
 	TestDispatcherDropsExpiredAndDuplicate ();
 	TestLookupRoleAndGeometry ();
 	TestCreateI2NPMessageBounds ();
+	TestLeaseSetLookupExcludedPeerCap ();
+	TestCompactCloveExpiration ();
 	TestFullHeaderChecksums ();
 	TestStrictPayloadLengths ();
 	TestGarlicQueueBound ();

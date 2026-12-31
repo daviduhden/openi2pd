@@ -21,6 +21,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -73,7 +74,23 @@ struct NetDbLifecycleTestAccess
 	{
 		database.HandleDatabaseLookupMsg (std::move (message));
 	}
-	static bool LookupThrottleEmpty (const NetDb & database) { return database.m_LookupThrottle.empty (); }
+	static bool LookupThrottleEmpty (const NetDb & database)
+	{
+		std::lock_guard lock (database.m_ThrottleMutex);
+		return database.m_LookupThrottle.empty ();
+	}
+	static size_t LookupThrottleSize (const NetDb & database)
+	{
+		std::lock_guard lock (database.m_ThrottleMutex);
+		return database.m_LookupThrottle.size ();
+	}
+	static void SetExploratorySelection (
+		NetDb & database, const std::vector<std::shared_ptr<const RouterInfo>> & selection)
+	{
+		std::lock_guard lock (database.m_ExploratorySelectionMutex);
+		database.m_ExploratorySelection = selection;
+		database.m_LastExploratorySelectionUpdateTime = i2p::util::GetMonotonicSeconds ();
+	}
 	static std::shared_ptr<LeaseSet> FindAnswerableLeaseSet (
 		const NetDb & database, const IdentHash & ident, uint64_t nowMs)
 	{
@@ -249,6 +266,25 @@ std::shared_ptr<i2p::I2NPMessage> BuildLeaseSetDatabaseStoreMessage (
 		payload.insert (payload.end (), body, body + bodyLen);
 	}
 	auto message = i2p::CreateI2NPMessage (i2p::eI2NPDatabaseStore, payload.data (), payload.size (), 0x6000);
+	assert (message);
+	return message;
+}
+
+std::shared_ptr<i2p::I2NPMessage> BuildRawDatabaseLookupMessage (const IdentHash & searchKey,
+	const IdentHash & from, uint8_t flags, uint32_t replyTunnelID, uint16_t excludedCount,
+	const std::vector<IdentHash> & excluded, const uint8_t * replyKey = nullptr, size_t replyKeyLen = 0)
+{
+	std::vector<uint8_t> payload;
+	payload.insert (payload.end (), searchKey.data (), searchKey.data () + IdentHash::len);
+	payload.insert (payload.end (), from.data (), from.data () + IdentHash::len);
+	payload.push_back (flags);
+	if (flags & i2p::DATABASE_LOOKUP_DELIVERY_FLAG) AppendBe32 (payload, replyTunnelID);
+	AppendBe16 (payload, excludedCount);
+	for (const auto & peer : excluded)
+		payload.insert (payload.end (), peer.data (), peer.data () + IdentHash::len);
+	if (replyKey && replyKeyLen) payload.insert (payload.end (), replyKey, replyKey + replyKeyLen);
+	auto message
+		= i2p::CreateI2NPMessage (i2p::eI2NPDatabaseLookup, payload.data (), payload.size (), 0x6000);
 	assert (message);
 	return message;
 }
@@ -1701,25 +1737,19 @@ void TestCachedRouterInfoLookupGate ()
 			assert (ShouldAnswerCachedRouterInfo (floodfill, true, requestedFloodfill, future, maxAge, now));
 		}
 	}
-	// Non-floodfill answers only a fresh cached floodfill RouterInfo.
-	assert (ShouldAnswerCachedRouterInfo (false, false, true, now, maxAge, now));
-	assert (ShouldAnswerCachedRouterInfo (false, false, true, now - 1000, maxAge, now));
-	assert (ShouldAnswerCachedRouterInfo (false, false, true, now - maxAge, maxAge, now));
-	assert (ShouldAnswerCachedRouterInfo (false, false, true, future, maxAge, now));
-	assert (!ShouldAnswerCachedRouterInfo (false, false, true, now - maxAge - 1, maxAge, now));
-	assert (!ShouldAnswerCachedRouterInfo (false, false, false, now, maxAge, now));
-	assert (!ShouldAnswerCachedRouterInfo (false, false, false, now - 1000, maxAge, now));
-	assert (!ShouldAnswerCachedRouterInfo (false, false, false, now - maxAge, maxAge, now));
-	assert (!ShouldAnswerCachedRouterInfo (false, false, false, future, maxAge, now));
-	// Floodfill answers either capability within the expiry delay,
-	// including equality and future timestamps without overflow.
-	for (bool requestedFloodfill : { false, true })
+	// Java 2.14.1 answers any fresh cached RouterInfo regardless of the
+	// local role or the requested router's floodfill capability; hidden
+	// and unreachable filtering plus route/throttle limits stay outside.
+	for (bool floodfill : { false, true })
 	{
-		assert (ShouldAnswerCachedRouterInfo (true, false, requestedFloodfill, now, maxAge, now));
-		assert (ShouldAnswerCachedRouterInfo (true, false, requestedFloodfill, now - 1000, maxAge, now));
-		assert (ShouldAnswerCachedRouterInfo (true, false, requestedFloodfill, now - maxAge, maxAge, now));
-		assert (!ShouldAnswerCachedRouterInfo (true, false, requestedFloodfill, now - maxAge - 1, maxAge, now));
-		assert (ShouldAnswerCachedRouterInfo (true, false, requestedFloodfill, future, maxAge, now));
+		for (bool requestedFloodfill : { false, true })
+		{
+			assert (ShouldAnswerCachedRouterInfo (floodfill, false, requestedFloodfill, now, maxAge, now));
+			assert (ShouldAnswerCachedRouterInfo (floodfill, false, requestedFloodfill, now - 1000, maxAge, now));
+			assert (ShouldAnswerCachedRouterInfo (floodfill, false, requestedFloodfill, now - maxAge, maxAge, now));
+			assert (!ShouldAnswerCachedRouterInfo (floodfill, false, requestedFloodfill, now - maxAge - 1, maxAge, now));
+			assert (ShouldAnswerCachedRouterInfo (floodfill, false, requestedFloodfill, future, maxAge, now));
+		}
 	}
 }
 
@@ -1743,6 +1773,24 @@ bool LogContains (const std::vector<i2p::log::LogRecord> & records, std::string_
 	for (const auto & record : records)
 		if (record.text.find (needle) != std::string::npos) return true;
 	return false;
+}
+
+template <typename Action>
+std::vector<i2p::log::LogRecord> CaptureLogs (Action && action)
+{
+	auto & logger = i2p::log::Logger ();
+	const auto previousLevel = logger.GetLogLevel ();
+	logger.SetLogLevel ("debug");
+	LogPrint (eLogWarning, "lookup-capture-begin");
+	const auto before = logger.GetRecent (0, i2p::log::LOG_RECENT_CAPACITY);
+	uint64_t cursor = 0;
+	for (const auto & record : before)
+		if (record.text == "lookup-capture-begin") cursor = record.sequence;
+	assert (cursor);
+	action ();
+	auto records = logger.GetRecent (cursor, i2p::log::LOG_RECENT_CAPACITY);
+	logger.SetLogLevel (LogLevelName (previousLevel));
+	return records;
 }
 
 void TestHiddenOwnRouterInfoLookup ()
@@ -1837,6 +1885,142 @@ void TestHiddenOwnRouterInfoLookup ()
 	logger.SetLogLevel (LogLevelName (previousLevel));
 }
 
+void TestOrdinaryRouterCachedRouterInfoReply ()
+{
+	assert (!i2p::context.IsFloodfill ());
+	i2p::context.SetHidden (false);
+	auto localKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	i2p::RouterPublicationTestAccess::Initialize (localKeys);
+	const auto nowMs = i2p::util::GetMillisecondsSinceEpoch ();
+	NetDb db;
+	IdentHash peer;
+	peer.Fill (0x61);
+
+	auto freshKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto freshHash = freshKeys.GetPublic ()->GetIdentHash ();
+	auto fresh = BuildRouterInfo (freshKeys, nowMs - 10 * 60 * 1000, false, "2.14.0");
+	assert (db.AddRouterInfo (freshHash, fresh.data (), fresh.size ()));
+	auto freshQuery = i2p::CreateRouterInfoDatabaseLookupMsg (freshHash.data (), peer.data (), 1, false);
+	assert (freshQuery);
+	auto freshRecords = CaptureLogs (
+		[&] { NetDbLifecycleTestAccess::HandleDatabaseLookup (db, std::move (freshQuery)); });
+	assert (LogContains (freshRecords, "NetDb: Requested RouterInfo found"));
+	assert (NetDbLifecycleTestAccess::LookupThrottleSize (db) == 1);
+
+	// Stale non-floodfill entries remain withheld while the expiry bound
+	// still applies on an ordinary router.
+	auto staleKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto staleHash = staleKeys.GetPublic ()->GetIdentHash ();
+	auto stale = BuildRouterInfo (staleKeys, nowMs - 70 * 60 * 1000, false, "2.14.0");
+	assert (db.AddRouterInfo (staleHash, stale.data (), stale.size ()));
+	auto staleQuery = i2p::CreateRouterInfoDatabaseLookupMsg (staleHash.data (), peer.data (), 2, false);
+	assert (staleQuery);
+	auto staleRecords = CaptureLogs (
+		[&] { NetDbLifecycleTestAccess::HandleDatabaseLookup (db, std::move (staleQuery)); });
+	assert (!LogContains (staleRecords, "NetDb: Requested RouterInfo found"));
+	assert (LogContains (staleRecords, "NetDb: Requested RouterInfo is too old"));
+	assert (NetDbLifecycleTestAccess::LookupThrottleSize (db) == 2);
+}
+
+void TestExploratoryLookupReplyLimit ()
+{
+	auto localKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	i2p::RouterPublicationTestAccess::Initialize (localKeys);
+	const auto nowMs = i2p::util::GetMillisecondsSinceEpoch ();
+	NetDb db;
+	std::vector<std::shared_ptr<const RouterInfo>> selection;
+	for (uint32_t i = 0; i < 5; ++i)
+	{
+		auto keys
+			= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto hash = keys.GetPublic ()->GetIdentHash ();
+		auto buffer = BuildRouterInfo (keys, nowMs - 60 * 1000, false, "2.14.0");
+		assert (db.AddRouterInfo (hash, buffer.data (), buffer.size ()));
+		auto stored = db.FindRouter (hash);
+		assert (stored);
+		selection.emplace_back (stored);
+	}
+	NetDbLifecycleTestAccess::SetExploratorySelection (db, selection);
+	IdentHash target;
+	target.Fill (0x70);
+	std::unordered_set<IdentHash> excluded;
+	// Java HandleDatabaseLookupMessageJob returns at most three peers
+	// even when the caller supplies a larger bound.
+	auto peers = db.GetExploratoryNonFloodfill (target, NETDB_MAX_NUM_SEARCH_REPLY_PEER_HASHES, excluded);
+	assert (peers.size () == NETDB_LOOKUP_MAX_ROUTERS_RETURNED);
+	assert (db.GetExploratoryNonFloodfill (target, 1, excluded).size () == 1);
+	assert (db.GetExploratoryNonFloodfill (target, 0, excluded).empty ());
+}
+
+void TestDatabaseLookupExclusionAndDerivedReplyBoundaries ()
+{
+	i2p::context.SetHidden (false);
+	auto localKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	i2p::RouterPublicationTestAccess::Initialize (localKeys);
+	NetDb db;
+	IdentHash searchKey;
+	searchKey.Fill (0x51);
+	IdentHash peer;
+	peer.Fill (0x52);
+
+	// Exactly 512 exclusions is valid and is not reset to zero.
+	std::vector<IdentHash> excluded;
+	excluded.reserve (i2p::DATABASE_LOOKUP_MAX_NUM_PEERS);
+	for (uint32_t i = 0; i < i2p::DATABASE_LOOKUP_MAX_NUM_PEERS; ++i)
+	{
+		IdentHash hash;
+		hash.Fill (0);
+		htobe32buf (hash, i + 1);
+		excluded.push_back (hash);
+	}
+	const uint8_t routerInfoDelivery
+		= i2p::DATABASE_LOOKUP_DELIVERY_FLAG | i2p::DATABASE_LOOKUP_TYPE_ROUTERINFO_LOOKUP;
+	auto maxExclusions = BuildRawDatabaseLookupMessage (
+		searchKey, peer, routerInfoDelivery, 1, static_cast<uint16_t> (excluded.size ()), excluded);
+	NetDbLifecycleTestAccess::HandleDatabaseLookup (db, maxExclusions);
+	assert (NetDbLifecycleTestAccess::LookupThrottleSize (db) == 1);
+
+	// 513 exclusions is rejected before the throttle is charged, and a
+	// following zero-exclusion request starts fresh.
+	IdentHash rejectedPeer;
+	rejectedPeer.Fill (0x53);
+	auto tooMany
+		= BuildRawDatabaseLookupMessage (searchKey, rejectedPeer, routerInfoDelivery, 1, 513, { });
+	auto rejectedRecords = CaptureLogs (
+		[&] { NetDbLifecycleTestAccess::HandleDatabaseLookup (db, std::move (tooMany)); });
+	assert (LogContains (rejectedRecords, "invalid or too large"));
+	assert (NetDbLifecycleTestAccess::LookupThrottleSize (db) == 1);
+	auto afterRejected = BuildRawDatabaseLookupMessage (searchKey, rejectedPeer, routerInfoDelivery, 1, 0, { });
+	NetDbLifecycleTestAccess::HandleDatabaseLookup (db, afterRejected);
+	assert (NetDbLifecycleTestAccess::LookupThrottleSize (db) == 2);
+
+	// Parse-only 0x12: the 32-byte key form is recognized but never
+	// answered in cleartext and never charges the lookup budget.
+	IdentHash derivedPeer;
+	derivedPeer.Fill (0x54);
+	std::array<uint8_t, 32> derivedKey { };
+	derivedKey.fill (0x77);
+	const uint8_t derivedFlags
+		= routerInfoDelivery | i2p::DATABASE_LOOKUP_ENCRYPTION_FLAG | i2p::DATABASE_LOOKUP_RATCHET_FLAG;
+	auto derived = BuildRawDatabaseLookupMessage (
+		searchKey, derivedPeer, derivedFlags, 1, 0, { }, derivedKey.data (), derivedKey.size ());
+	auto derivedRecords = CaptureLogs (
+		[&] { NetDbLifecycleTestAccess::HandleDatabaseLookup (db, std::move (derived)); });
+	assert (LogContains (derivedRecords, "derived-key ratchet reply is not implemented"));
+	assert (NetDbLifecycleTestAccess::LookupThrottleSize (db) == 2);
+	auto truncated = BuildRawDatabaseLookupMessage (
+		searchKey, derivedPeer, derivedFlags, 1, 0, { }, derivedKey.data (), derivedKey.size () - 1);
+	auto truncatedRecords = CaptureLogs (
+		[&] { NetDbLifecycleTestAccess::HandleDatabaseLookup (db, std::move (truncated)); });
+	assert (LogContains (truncatedRecords, "reply key block is truncated"));
+	assert (NetDbLifecycleTestAccess::LookupThrottleSize (db) == 2);
+}
+
 void TestDatabaseLookupReplyKeyParser ()
 {
 	DatabaseLookupReplyKey parsed;
@@ -1872,21 +2056,33 @@ void TestDatabaseLookupReplyKeyParser ()
 	assert (!ParseDatabaseLookupReplyKey (block.data (), 33, i2p::DATABASE_LOOKUP_RATCHET_FLAG, parsed));
 	assert (!ParseDatabaseLookupReplyKey (block.data (), 33 + 7, i2p::DATABASE_LOOKUP_RATCHET_FLAG, parsed));
 
-	// 0x12: proposal 154 derived keys are TBD. Java 2.14.1 parses the mode
-	// but has no sender/KDF and answers in cleartext; this implementation
-	// stays fail-closed and must never produce a cleartext reply.
+	// 0x12: proposal 154 carries only a 32-byte X25519 public key and no
+	// tag byte. Java 2.14.1 parses that wire form but has no sender/KDF
+	// and would answer in cleartext; the structural block parser accepts
+	// it as parse-only while the encryptable parser stays fail-closed.
 	const uint8_t derivedKeyFlags = i2p::DATABASE_LOOKUP_ENCRYPTION_FLAG | i2p::DATABASE_LOOKUP_RATCHET_FLAG;
+	DatabaseLookupReplyKey derived;
+	assert (!ParseDatabaseLookupReplyKeyBlock (nullptr, 32, derivedKeyFlags, derived));
+	assert (derived.mode == DatabaseLookupReplyKey::Mode::None);
+	assert (!ParseDatabaseLookupReplyKeyBlock (block.data (), 0, derivedKeyFlags, derived));
+	assert (!ParseDatabaseLookupReplyKeyBlock (block.data (), 31, derivedKeyFlags, derived));
+	assert (derived.mode == DatabaseLookupReplyKey::Mode::None);
 	block[32] = 0;
 	assert (!ParseDatabaseLookupReplyKey (block.data (), 32, derivedKeyFlags, parsed));
 	assert (parsed.mode == DatabaseLookupReplyKey::Mode::None);
 	assert (!CanEncryptDatabaseLookupReply (derivedKeyFlags, parsed));
-	// The same matrix with a spurious count byte: no value of it may be
-	// read as a usable tag count or as an ElGamal/ECIES key block.
+	// The same matrix with a candidate tag-count byte: 0x12 has no tag
+	// count at all, so the byte is trailing data and never a tag list.
 	for (uint8_t count : { uint8_t (1), uint8_t (2), i2p::DATABASE_LOOKUP_MAX_NUM_TAGS, uint8_t (0xFF) })
 	{
 		block[32] = count;
 		for (size_t len : { size_t (32), size_t (33), size_t (33 + 8), size_t (33 + 32) })
 		{
+			assert (ParseDatabaseLookupReplyKeyBlock (block.data (), len, derivedKeyFlags, derived));
+			assert (derived.mode == DatabaseLookupReplyKey::Mode::ECIESDerivedKey);
+			assert (!memcmp (derived.key.data (), block.data (), 32));
+			assert (derived.tag == std::array<uint8_t, 32> { });
+			assert (!CanEncryptDatabaseLookupReply (derivedKeyFlags, derived));
 			assert (!ParseDatabaseLookupReplyKey (block.data (), len, derivedKeyFlags, parsed));
 			assert (parsed.mode == DatabaseLookupReplyKey::Mode::None);
 			assert (!CanEncryptDatabaseLookupReply (derivedKeyFlags, parsed));
@@ -1941,6 +2137,9 @@ int main ()
 	TestLookupReplyRoutePolicy ();
 	TestCachedRouterInfoLookupGate ();
 	TestHiddenOwnRouterInfoLookup ();
+	TestOrdinaryRouterCachedRouterInfoReply ();
+	TestExploratoryLookupReplyLimit ();
+	TestDatabaseLookupExclusionAndDerivedReplyBoundaries ();
 	TestDatabaseLookupReplyKeyParser ();
 	return 0;
 }

@@ -24,6 +24,7 @@
 #include "I2PEndian.h"
 #include "Identity.h"
 #include "LeaseSet.h"
+#include "NetDb.hpp"
 #include "RouterContext.h"
 #include "Tunnel.h"
 #include "TunnelConfig.h"
@@ -93,6 +94,7 @@ void TestLookupFlagConstants ()
 	static_assert (DATABASE_LOOKUP_TYPE_EXPLORATORY_LOOKUP == 0x0c);
 	static_assert (DATABASE_LOOKUP_RATCHET_FLAG == 0x10);
 	static_assert (DATABASE_LOOKUP_MAX_NUM_PEERS == 512);
+	static_assert (NETDB_LOOKUP_MAX_ROUTERS_RETURNED == 3);
 	// 0x02 (AES/session key), 0x10 (ECIES tag) and 0x12 (proposal 154
 	// public-key form) are receiver-side reply-key forms; the bits must
 	// not overlap with the lookup type mask or the tunnel flag.
@@ -275,6 +277,45 @@ void TestLookupExcludedPeerCap ()
 	assert (tunneled->GetPayloadLength () == 71 + DATABASE_LOOKUP_MAX_NUM_PEERS * 32);
 }
 
+void TestLookupExcludedPeerValidation ()
+{
+	// Java DatabaseLookupMessage.readMessage() accepts 0..512 excluded
+	// hashes and rejects >512 or a truncated list before allocating a
+	// peer collection. A rejected update must not partially reset an
+	// existing decoded set; a later zero-count message replaces it.
+	constexpr uint16_t maxPeers = static_cast<uint16_t> (DATABASE_LOOKUP_MAX_NUM_PEERS);
+	std::vector<uint8_t> block (static_cast<size_t> (DATABASE_LOOKUP_MAX_NUM_PEERS) * IdentHash::len);
+	for (uint32_t i = 0; i < DATABASE_LOOKUP_MAX_NUM_PEERS; ++i)
+	{
+		const IdentHash hash = MakeHash (i + 1);
+		memcpy (block.data () + static_cast<size_t> (i) * IdentHash::len, hash.data (), IdentHash::len);
+	}
+	std::unordered_set<IdentHash> parsed;
+	assert (ParseDatabaseLookupExcludedPeers (block.data (), block.size (), maxPeers, &parsed));
+	assert (parsed.size () == DATABASE_LOOKUP_MAX_NUM_PEERS);
+	assert (parsed.count (MakeHash (1)) && parsed.count (MakeHash (512)));
+
+	std::unordered_set<IdentHash> sentinel = parsed;
+	sentinel.insert (MakeHash (9999));
+	const auto sentinelSize = sentinel.size ();
+	assert (!ParseDatabaseLookupExcludedPeers (
+		block.data (), block.size (), static_cast<uint16_t> (maxPeers + 1), &sentinel));
+	assert (sentinel.size () == sentinelSize && sentinel.count (MakeHash (9999)));
+	assert (!ParseDatabaseLookupExcludedPeers (block.data (), block.size () - 1, maxPeers, &sentinel));
+	assert (sentinel.size () == sentinelSize);
+
+	assert (ParseDatabaseLookupExcludedPeers (block.data (), block.size (), 0, &sentinel));
+	assert (sentinel.empty ());
+	assert (ParseDatabaseLookupExcludedPeers (nullptr, 0, 0, &sentinel));
+	assert (sentinel.empty ());
+	assert (!ParseDatabaseLookupExcludedPeers (nullptr, 0, 1, &sentinel));
+	assert (sentinel.empty ());
+	assert (!ParseDatabaseLookupExcludedPeers (block.data (), IdentHash::len - 1, 1, &sentinel));
+	assert (sentinel.empty ());
+	assert (ParseDatabaseLookupExcludedPeers (block.data (), IdentHash::len, 1, &sentinel));
+	assert (sentinel.size () == 1 && sentinel.count (MakeHash (1)));
+}
+
 void TestParseDatabaseSearchReplyValid ()
 {
 	std::vector<uint8_t> body (DATABASE_SEARCH_REPLY_PEERS_OFFSET, 0);
@@ -401,6 +442,7 @@ int main ()
 	TestRouterInfoLookupTunnelLayout ();
 	TestExploratoryLookupDirectLayout ();
 	TestLookupExcludedPeerCap ();
+	TestLookupExcludedPeerValidation ();
 	TestParseDatabaseSearchReplyValid ();
 	TestParseDatabaseSearchReplyBounds ();
 	TestDatabaseSearchReplySerialization ();

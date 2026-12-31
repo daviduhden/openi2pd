@@ -967,6 +967,11 @@ namespace client
 				LogPrint (eLogError, "Destination: Invalid I2NP clove length ", messageLength);
 			return;
 		}
+		// Preserve the full header expiration for types reconstructed by the
+		// clove handler (ShortTunnelBuildReply) instead of assigning now+8s,
+		// and retain the ElGamal path's enclosing clove origin.
+		I2NPCloveOriginScope cloveOriginScope (IsCurrentI2NPCloveFromTunnel ());
+		I2NPCloveExpirationScope cloveExpirationScope (bufbe64toh (buf + I2NP_HEADER_EXPIRATION_OFFSET));
 		LeaseSetDestination::HandleCloveI2NPMessage (
 			typeID, buf + I2NP_HEADER_SIZE, messageLength - I2NP_HEADER_SIZE, msgID, nullptr);
 	}
@@ -996,7 +1001,7 @@ namespace client
 		case eI2NPDatabaseSearchReply: HandleDatabaseSearchReplyMessage (payload, len); break;
 		case eI2NPShortTunnelBuildReply: // might come as garlic encrypted
 		{
-			auto msg = CreateI2NPMessage (typeID, payload, len, msgID);
+			auto msg = CreateI2NPMessage (typeID, payload, len, msgID, GetCurrentI2NPCloveExpiration ());
 			if (!msg)
 			{
 				if (g_CloveParseDrops.Record ())
@@ -1004,6 +1009,7 @@ namespace client
 				return false;
 			}
 			msg->fromClove = true;
+			msg->fromTunnel = IsCurrentI2NPCloveFromTunnel ();
 			i2p::HandleI2NPMessage (msg);
 			break;
 		}

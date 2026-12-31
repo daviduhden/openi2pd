@@ -385,7 +385,9 @@ int main (int argc, char * argv[])
 			if (options.ipv6)
 			{
 				AddAddress (addresses, router.GetPublishedNTCP2V6Address ());
-				AddAddress (addresses, router.GetSSU2V6Address ());
+				// Diagnostic listing must still show a legacy SSU2 Yggdrasil
+				// slot; transport selection uses the strict getter/SelectAddress.
+				AddAddress (addresses, router.GetDiagnosticSSU2V6Address ());
 			}
 			if (options.yggdrasil) AddAddress (addresses, router.GetYggdrasilAddress ());
 
