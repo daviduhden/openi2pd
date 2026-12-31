@@ -38,6 +38,9 @@ this document distinguishes implemented controls from residual risk.
 - safe path components: no empty/`.`/`..`, absolute paths, separators, NUL,
   control characters, overlong components or duplicate/colliding file paths;
 - valid UTF-8 bytes are preserved; unsafe bytes are rejected or sanitized.
+  Windows converts metainfo components explicitly from UTF-8 to UTF-16 for
+  native paths and renders generic names back as UTF-8 instead of using the
+  host ANSI code page; failed conversion is rejected.
 
 Tests in `tests/test-torrent-bencode.cpp` cover malformed/truncated metadata,
 depth/bounds, traversal/absolute paths, duplicate/colliding paths, oversized

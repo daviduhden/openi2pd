@@ -101,7 +101,12 @@ worker restriction.
 
 `CreateRestrictedWorkerToken` creates a `CreateRestrictedToken` handle and
 deletes every privilege enumerated from the parent token (not merely disabling
-already-enabled ones). It adds `LUA_TOKEN` when the parent is elevated.
+already-enabled ones). It adds `LUA_TOKEN` when the parent is elevated. The
+`SidsToRestrict` entries carry zero attributes as required by the API; the
+restricting SIDs are enabled for access checks by Windows. Startup and test
+validation (`ValidateWindowsWorkerTokenForRole`) check the effective
+privileges, restricting SIDs, integrity and default DACL rather than
+trusting `TokenElevation`.
 `CreateWorkerJobObject` creates a Job Object with
 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, `DIE_ON_UNHANDLED_EXCEPTION`, optional
 active-process/process/job memory limits and basic UI restrictions.

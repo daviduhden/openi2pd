@@ -59,6 +59,8 @@ unavailable engine without trying to start a transfer.
 - `test-torrents-priorities`: skip/normal/high boundary pieces, selected
   completion, selected `GetLeft` versus full `GetFullLeft`, file-complete
   promotion inputs and the selected-seeding status.
+- `test-torrent-bencode` also pins UTF-8 metainfo path preservation through
+  `generic_u8string()` so Windows ANSI conversion cannot hide a lossy path.
 - `test-torrents-rpc`: loopback JSON-RPC `torrent-get` real-state fields and
   table formatting, `session-get` UTF-8 paths/limits/sentinel, strict
   unsupported `torrent-set` field rejection without partial mutation and

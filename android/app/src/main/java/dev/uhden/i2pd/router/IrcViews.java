@@ -150,7 +150,10 @@ final class IrcViews {
         });
         bind(R.id.irc_latest, this::latest);
         root.addOnLayoutChangeListener((view, left, top, right, bottom, l, t, r, b) ->
-                resize(right - left));
+        {
+            if (resize(right - left) && view.isAttachedToWindow())
+                view.post(view::requestLayout);
+        });
         IrcForm.protect(root);
         presentIdentity(nick, plain);
         editing(false, false);
@@ -176,7 +179,7 @@ final class IrcViews {
         });
     }
 
-    private void resize(int width) {
+    private boolean resize(int width) {
         var resources = context.getResources();
         float em = TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_SP, 16, resources.getDisplayMetrics());
@@ -187,14 +190,18 @@ final class IrcViews {
         boolean split = width >= side + detail;
         var params = directory.getLayoutParams();
         int next = split ? side : ViewGroup.LayoutParams.MATCH_PARENT;
+        boolean changed = false;
         if (params.width != next) {
             params.width = next;
             directory.setLayoutParams(params);
+            changed = true;
         }
         if (wide != split) {
             wide = split;
             panes();
+            changed = true;
         }
+        return changed;
     }
 
     private void panes() {

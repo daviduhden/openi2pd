@@ -345,7 +345,8 @@ values have no direction qualifier.
   locale catalogs and use caller-runs close tasks so retired channels cannot
   leak descriptors. Because `+` and `!` are valid extended channel prefixes,
   `/mode` must not strip `+o`/`-k` style mode flags as channel targets before
-  validating `peer`/mode operands.
+  validating `peer`/mode operands, while retaining channel-only queries such
+  as `/mode #room` and bare `/mode`.
 
 - Check HTTP compression reviews through both Binder and JNI. The
   built-in proxy alias `main` is read-only. Submit the returned ticket
@@ -813,7 +814,16 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
 - Pinned Material 1.14.0 `TextInputLayout` supports both `setHint(CharSequence)`
   and `setHint(@StringRes int)`. Check the pinned dependency source before
   classifying a resource-ID call as invalid; older API recollection is not
-  evidence of a current source defect.
+  evidence of a current source defect. Its input lives inside the internal
+  `inputFrame`, so tests must find the ancestor layout rather than assuming a
+  direct child. Material's `LoadingIndicator` references
+  `androidx.graphics.shapes`; keep the explicit
+  `androidx.graphics:graphics-shapes:1.1.0` runtime pin in
+  `android/app/build.gradle` instead of relying on the older transitive.
+  `IrcViews` layout resizing posts a relayout when attached and detached test
+  measurement must call `requestLayout()` before each pass; restore a
+  matching activity intent before `ActivityScenario.recreate()` after
+  `onNewIntent()`.
 - `DocumentsProvider` overloads can make a fixture helper call ambiguous when
   a null argument matches both a platform `Bundle` and a helper `String`.
   Cast null to the intended overload type in instrumentation tests rather than

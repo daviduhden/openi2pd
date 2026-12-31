@@ -55,6 +55,9 @@ dependencies {
     implementation 'androidx.window:window-java:1.5.1'
     implementation 'com.google.zxing:core:3.6.0'
     implementation 'com.google.android.material:material:1.14.0'
+    // Material 1.14.0 LoadingIndicator uses androidx.graphics.shapes; keep
+    // the newer runtime artifact explicit instead of its 1.0.1 transitive.
+    implementation 'androidx.graphics:graphics-shapes:1.1.0'
 
     // Manual Android CI runs :i2pd:testDebugUnitTest on the host JDK.
     // The opt-in UI job runs :i2pd:connectedDebugAndroidTest on its

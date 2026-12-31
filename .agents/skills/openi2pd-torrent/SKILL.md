@@ -55,9 +55,9 @@ identity binding; keep the stopped receiver baseline in the aggregate
 download counter and assert the fresh peer ID, piece count and stable
 recheck. Clear the pinned Java bandwidth estimator between fixtures and
 after each baseline without changing the 512 KB/s caps; if byte progress
-stalls for five seconds, retry the pinned peer request path so a
-transient 2.14.1 pipeline-zero response cannot idle the connection until
-the streaming timeout. Give the final recheck 180 seconds within the
+stalls for ten seconds, resend outstanding requests and retry the pinned
+peer request path so a transient 2.14.1 pipeline-zero response cannot
+idle the connection until the streaming timeout. Give the final recheck 180 seconds within the
 1,400-second application budget. Check final traffic, files and both stop
 closures before recording a result. Compare `tests/check-snark-interop.cmake`
 and the manual Linux job when an interop contract changes.
@@ -811,7 +811,14 @@ A typed null completion and an allocation exception are separate paths.
   contract and must stay in `I2PD_TORRENT_TESTS` with security/memory labels.
   Imported bencode byte strings may be invalid display text: share
   `IsValidTorrentMetaText` with editing validation and omit invalid RPC
-  text without modifying the original metainfo or infohash.
+  text without modifying the original metainfo or infohash. Metainfo
+  names and components are UTF-8 bytes: convert them explicitly to a
+  native path on Windows (`TorrentPathFromUtf8`/UTF-16) and render
+  components with `u8string`, never implicit narrow `std::filesystem::path`
+  conversion or `.string()` (host ANSI code page). Creation, parsing,
+  tunnel root paths, control-file import paths, the creator and RPC generic
+  names must agree on this conversion and reject failed conversion instead
+  of substituting bytes.
 
 - The per-torrent DHT peer cache keeps at most
   `MAX_DHT_PEERS_PER_TORRENT` evictable remote entries plus one protected

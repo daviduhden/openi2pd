@@ -536,9 +536,10 @@ two pinned-2.14.1 stalls: a Java receiver pipeline dropped to zero after
 a transient over-limit rate estimate and stayed idle until the streaming
 timeout, and a final native recheck occasionally exceeded its 60-second
 stage. The harness keeps both 512 KB/s Java caps, clears the estimator
-between fixtures and after each baseline, retries stalled peer requests
-after five seconds without byte progress, and allows 180 seconds for the
-final recheck within the 1,400-second application budget. Status: static
+between fixtures and after each baseline, resends outstanding requests and
+retries stalled peer requests after ten seconds without byte progress, and
+allows 180 seconds for the final recheck within the 1,400-second application
+budget. Status: static
 only; Pending CI compilation/tests (REG-0489/REG-0490/REG-0514,
 VALIDATION-4515/4536). No green Snark interop run exists; `52887020976`
 is failure evidence for the helper dereference bug fixed in the dirty

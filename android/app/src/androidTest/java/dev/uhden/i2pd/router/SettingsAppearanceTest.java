@@ -119,6 +119,13 @@ public final class SettingsAppearanceTest {
         return (window.getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0;
     }
 
+    private static TextInputLayout inputLayout(View view) {
+        for (var parent = view.getParent(); parent != null; parent = parent.getParent())
+            if (parent instanceof TextInputLayout layout)
+                return layout;
+        return null;
+    }
+
     @Test
     public void protectionIsImmediateAndCoversSeparateDialogWindows() {
         try (var scenario = ActivityScenario.launch(MainActivity.class)) {
@@ -383,8 +390,9 @@ public final class SettingsAppearanceTest {
             var old = new AtomicReference<View>();
             onView(withId(android.R.id.edit)).inRoot(isDialog()).check((view, failure) -> {
                 assertNotNull(view);
-                assertTrue(view.getParent() instanceof TextInputLayout);
-                assertNotNull(((TextInputLayout) view.getParent()).getError());
+                var layout = inputLayout(view);
+                assertNotNull(layout);
+                assertNotNull(layout.getError());
                 old.set(view);
             });
             scenario.moveToState(Lifecycle.State.CREATED);

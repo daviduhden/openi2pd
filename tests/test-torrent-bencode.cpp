@@ -418,7 +418,8 @@ static void TestPathSanitisation ()
 	auto utf8 = MakeTorrentFile (MultiFileInfo ({ { 1, { "caf\xc3\xa9" } } }, 16384, 1));
 	Torrent utf8Torrent (utf8);
 	assert (utf8Torrent.GetError () == eTorrentErrorNoError);
-	assert (utf8Torrent.GetFiles ().front ()->GetFullFilePath ().generic_string () == "caf\xc3\xa9");
+	const auto utf8Path = utf8Torrent.GetFiles ().front ()->GetFullFilePath ().generic_u8string ();
+	assert (std::string (reinterpret_cast<const char *> (utf8Path.data ()), utf8Path.size ()) == "caf\xc3\xa9");
 }
 
 static void TestCollidingPaths ()

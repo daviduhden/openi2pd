@@ -85,7 +85,8 @@ public final class IrcPresentationTest {
         var blocked = online("#garden", false);
         var allowed = online("#garden", true);
         for (String line : List.of("/join #garden", "/switch #garden", "/close", "/names",
-                     "/list", "/who #garden", "/mode #garden +im", "/mode +o Robin",
+                     "/list", "/who #garden", "/mode", "/mode #garden", "/mode #garden +im",
+                     "/mode +o Robin",
                      "/topic :Flowers", "/me waves", "/msg #garden hello", "/msg #garden /hello",
                      "/clear"))
             assertTrue(IrcPresentation.command(blocked, line));

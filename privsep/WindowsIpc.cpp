@@ -2622,11 +2622,13 @@ i2p::expected<WindowsHandle, std::string> CreateRestrictedWorkerToken (const Win
 	DWORD usersSidSize = static_cast<DWORD> (sizeof (usersSidBuffer));
 	if (!CreateWellKnownSid (WinBuiltinUsersSid, nullptr, usersSidBuffer, &usersSidSize))
 		return i2p::unexpected ("CreateWellKnownSid(Users): " + Win32ErrorText (GetLastError ()));
+	// CreateRestrictedToken requires SidsToRestrict Attributes to be zero;
+	// restricting SIDs are enabled for access checks by the API itself.
 	SID_AND_ATTRIBUTES restricting[2] { };
 	restricting[0].Sid = user->User.Sid;
-	restricting[0].Attributes = SE_GROUP_ENABLED;
+	restricting[0].Attributes = 0;
 	restricting[1].Sid = reinterpret_cast<PSID> (usersSidBuffer);
-	restricting[1].Attributes = SE_GROUP_ENABLED;
+	restricting[1].Attributes = 0;
 
 	DWORD flags = 0;
 	TOKEN_ELEVATION elevation { };

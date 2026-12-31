@@ -146,6 +146,9 @@ public final class MainActivityNavigationTest {
                 var document = model.takeIncomingTorrent();
                 assertNotNull(document);
                 assertTrue(document.matchesDocument(uri.toString()));
+                // Restore the launch intent so ActivityScenario can track
+                // the recreated activity after onNewIntent updates it.
+                activity.setIntent(launch);
             });
             scenario.recreate();
             scenario.onActivity(activity -> {

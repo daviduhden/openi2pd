@@ -9,6 +9,7 @@
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.SocketTimeoutException;
 import java.net.URLDecoder;
@@ -450,13 +451,26 @@ public final class SnarkExchange {
 
     // Pinned 2.14.1 PeerState drops its request pipeline to zero when the
     // estimated rate briefly exceeds 1.3 times the cap, and has no timer to
-    // restart it once the transfer becomes idle. Poke each connected peer
-    // through the package-local request entry point after byte progress stalls.
-    private static final Method PEER_REQUEST = peerRequestMethod();
+    // restart it once the transfer becomes idle. Resend outstanding requests
+    // and refill the pipeline through the private PeerState.request(boolean)
+    // entry point after byte progress stalls.
+    private static final Field PEER_STATE = peerStateField();
+    private static final Method PEER_STATE_REQUEST = peerStateRequestMethod();
 
-    private static Method peerRequestMethod() {
+    private static Field peerStateField() {
         try {
-            Method request = org.klomp.snark.Peer.class.getDeclaredMethod("request");
+            Field state = org.klomp.snark.Peer.class.getDeclaredField("state");
+            state.setAccessible(true);
+            return state;
+        } catch (ReflectiveOperationException unavailable) {
+            throw new ExceptionInInitializerError(unavailable);
+        }
+    }
+
+    private static Method peerStateRequestMethod() {
+        try {
+            Method request = Class.forName("org.klomp.snark.PeerState")
+                    .getDeclaredMethod("request", boolean.class);
             request.setAccessible(true);
             return request;
         } catch (ReflectiveOperationException unavailable) {
@@ -469,7 +483,9 @@ public final class SnarkExchange {
             return;
         for (org.klomp.snark.Peer peer : transfer.getPeerList()) {
             try {
-                PEER_REQUEST.invoke(peer);
+                Object state = PEER_STATE.get(peer);
+                if (state != null)
+                    PEER_STATE_REQUEST.invoke(state, true);
             } catch (ReflectiveOperationException ignored) {
             }
         }
@@ -533,7 +549,7 @@ public final class SnarkExchange {
             if (progress != lastProgress) {
                 lastProgress = progress;
                 lastProgressAt = now;
-            } else if (now - lastProgressAt >= TimeUnit.SECONDS.toNanos(5)) {
+            } else if (now - lastProgressAt >= TimeUnit.SECONDS.toNanos(10)) {
                 retryStalledRequests(seed);
                 retryStalledRequests(sink);
                 lastProgressAt = now;

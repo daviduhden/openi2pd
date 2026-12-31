@@ -137,7 +137,7 @@ namespace torrents
 			std::filesystem::path relative = file.GetMetainfoPath ();
 			if (!torrent.IsSingleFile ())
 			{
-				const std::filesystem::path rootName (torrent.GetName ());
+				const auto rootName = TorrentPathFromUtf8 (torrent.GetName ());
 				if (!IsSafeRelativePath (rootName)) return false;
 				relative = rootName / relative;
 			}

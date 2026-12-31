@@ -612,6 +612,42 @@ namespace torrents
 		}
 	}
 
+	std::filesystem::path TorrentPathFromUtf8 (std::string_view utf8)
+	{
+		if (utf8.empty () || utf8.size () > MAX_TORRENT_PATH_COMPONENT_LENGTH
+			|| utf8.find ('\0') != utf8.npos || utf8 == "." || utf8 == ".."
+			|| utf8.find ('/') != utf8.npos || utf8.find ('\\') != utf8.npos)
+			return { };
+		return TorrentPathFromUtf8Path (utf8);
+	}
+
+	std::filesystem::path TorrentPathFromUtf8Path (std::string_view utf8)
+	{
+		if (utf8.empty () || utf8.size () > 32767 || utf8.find ('\0') != utf8.npos) return { };
+#ifdef _WIN32
+		if (utf8.size () > static_cast<size_t> (std::numeric_limits<int>::max ())) return { };
+		const int length = MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data (),
+			static_cast<int> (utf8.size ()), nullptr, 0);
+		if (length <= 0 || length > 32767) return { };
+		std::wstring wide (static_cast<size_t> (length), L'\0');
+		if (MultiByteToWideChar (CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data (), static_cast<int> (utf8.size ()),
+				wide.data (), length)
+			!= length)
+			return { };
+		return std::filesystem::path (std::move (wide));
+#else
+		return std::filesystem::path (std::string (utf8));
+#endif
+	}
+
+	std::string TorrentPathComponentToUtf8 (const std::filesystem::path & component)
+	{
+		// Windows path::u8string encodes the wide component as UTF-8;
+		// POSIX stores the original bytes directly.
+		const auto utf8 = component.u8string ();
+		return std::string (reinterpret_cast<const char *> (utf8.data ()), utf8.size ());
+	}
+
 	bool IsSafeRelativePath (const std::filesystem::path & path)
 	{
 		if (path.empty () || path.is_absolute () || path.has_root_name () || path.has_root_directory ()) return false;
@@ -3339,13 +3375,19 @@ namespace torrents
 			LogPrint (eLogError, "Torrents: Torrent version ", version, " is not supported");
 			m_Error = eTorrentErrorNonSupportedVersion;
 		}
+		std::filesystem::path singlePath;
+		if (m_Error == eTorrentErrorNoError && m_IsSingleFile && !m_Name.empty ()) // single file
+		{
+			singlePath = TorrentPathFromUtf8 (m_Name);
+			if (singlePath.empty ()) m_Error = eTorrentErrorMalformedMetaInfo;
+		}
 		if (m_PreviewOnly)
 		{
 			if (!m_Error && sawPrivateMarker) m_IsPrivate = privateMarker;
 			return len;
 		}
-		if (m_Error == eTorrentErrorNoError && m_IsSingleFile && !m_Name.empty ()) // single file
-			m_Files.emplace_back (std::make_shared<TorrentFile> (m_Name, m_Length));
+		if (m_Error == eTorrentErrorNoError && !singlePath.empty ())
+			m_Files.emplace_back (std::make_shared<TorrentFile> (singlePath, m_Length));
 		if (m_Error == eTorrentErrorNoError)
 		{
 			// ParseFiles has checked every addition against size_t.
@@ -3517,7 +3559,7 @@ namespace torrents
 			LogPrint (eLogError, "Torrents: Refusing torrent creation with too many files (limit ", maxFiles, ")");
 			return nullptr;
 		}
-		if (name.empty () || AdjustName (name) != name || files.empty ()
+		if (name.empty () || AdjustName (name) != name || TorrentPathFromUtf8 (name).empty () || files.empty ()
 			|| pieceLength < MIN_PIECE_LENGTH || pieceLength > MAX_PIECE_LENGTH || pieceHashes.empty ()
 			|| pieceHashes.size () > MAX_NUM_TORRENT_PIECES || (privateTorrent && !hasTracker))
 			return nullptr;
@@ -3533,7 +3575,7 @@ namespace torrents
 			std::vector<std::string> components;
 			for (const auto & component : path)
 			{
-				auto text = component.string ();
+				auto text = TorrentPathComponentToUtf8 (component);
 				if (AdjustName (text) != text) return nullptr;
 				components.push_back (CreateByteString (text));
 			}
@@ -3666,14 +3708,15 @@ namespace torrents
 							for (const auto & it : subdirs)
 							{
 								auto name = AdjustName (it);
-								if (name.empty ())
+								auto component = TorrentPathFromUtf8 (name);
+								if (name.empty () || component.empty ())
 								{
 									LogPrint (eLogError, "Torrents: Unsafe path component in torrent");
 									filePath.clear ();
 									m_Error = eTorrentErrorMalformedMetaInfo;
 									return l;
 								}
-								filePath /= name;
+								filePath /= component;
 							}
 							return l;
 						}
@@ -3720,7 +3763,7 @@ namespace torrents
 				std::vector<std::string> components;
 				for (const auto & part : filePath)
 				{
-					std::string component = part.string ();
+					std::string component = TorrentPathComponentToUtf8 (part);
 #ifdef _WIN32
 					boost::to_lower (component);
 #endif

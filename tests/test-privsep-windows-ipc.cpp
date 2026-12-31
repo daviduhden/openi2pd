@@ -1472,6 +1472,7 @@ static void TestRouterFileDelegation ()
 		assert (fs::remove (root / "router.keys"));
 		assert (fs::remove (second / "router.keys"));
 	}
+	assert (fs::remove (inherited));
 	assert (fs::remove (second));
 	assert (fs::is_empty (root));
 }

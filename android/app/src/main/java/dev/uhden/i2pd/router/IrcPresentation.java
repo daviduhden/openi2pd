@@ -174,8 +174,8 @@ final class IrcPresentation {
         int split = rest.indexOf(' ');
         String first = split < 0 ? rest : rest.substring(0, split);
         String tail = split < 0 ? "" : rest.substring(split + 1).trim();
-        String args = channel(first) && !first.matches("[+-][ovb]|[+-][imnpst]+")
-                ? tail : rest;
+        String args = split >= 0 && channel(first)
+                && !first.matches("[+-][ovb]|[+-][imnpst]+") ? tail : rest;
         return switch (verb) {
             case "/join", "/switch" -> channel(rest);
             case "/query" -> view.allowPlain() && peer(rest);
@@ -190,9 +190,23 @@ final class IrcPresentation {
             case "/topic" -> args.isEmpty() || args.equals(":") || body(args);
             case "/invite" -> peer(first) && (tail.isEmpty() || channel(tail));
             case "/op", "/deop", "/voice", "/devoice", "/ban", "/unban", "/kick" -> peer(args);
-            case "/mode" -> mode(args);
+            case "/mode" -> modeCommand(view, rest);
             default -> false;
         };
+    }
+
+    private static boolean modeCommand(IrcClient.Snapshot view, String input) {
+        if (input.isEmpty())
+            return true;
+        int split = input.indexOf(' ');
+        String first = split < 0 ? input : input.substring(0, split);
+        String tail = split < 0 ? "" : input.substring(split + 1).trim();
+        boolean modeLike = first.matches("[+-][A-Za-z]+");
+        boolean joinedPlusChannel = first.startsWith("+") && modeLike
+                && view.channels().stream().anyMatch(joined -> joined.equalsIgnoreCase(first));
+        if (channel(first) && (!modeLike || joinedPlusChannel))
+            return tail.isEmpty() || mode(tail);
+        return mode(input);
     }
 
     private static boolean mode(String args) {

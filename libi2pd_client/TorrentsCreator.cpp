@@ -297,7 +297,7 @@ try
 	// changes. The pre/post fstat checks reject a source that changes
 	// while pieces are being read.
 	std::sort (files.begin (), files.end (),
-		[] (const File & a, const File & b) { return a.path.generic_string () < b.path.generic_string (); });
+		[] (const File & a, const File & b) { return a.path.generic_u8string () < b.path.generic_u8string (); });
 	const bool single = files.size () == 1 && files.front ().path == relativePath;
 	std::vector<std::pair<std::filesystem::path, size_t>> layout;
 	std::vector<Torrent::InfoHash> hashes;
@@ -381,8 +381,8 @@ try
 	metadata.comment = options.comment;
 	metadata.createdBy = options.createdBy;
 	metadata.webSeeds = options.webSeeds;
-	auto torrent = Torrent::CreateV1 (relativePath.filename ().string (), layout, pieceLength, hashes, options.trackers,
-		options.privateTorrent, metadata, maxFiles);
+	auto torrent = Torrent::CreateV1 (TorrentPathComponentToUtf8 (relativePath.filename ()), layout, pieceLength, hashes,
+		options.trackers, options.privateTorrent, metadata, maxFiles);
 	if (!torrent) return fail ("source names, tracker list or metadata are invalid");
 	return torrent;
 }

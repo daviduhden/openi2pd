@@ -1232,10 +1232,7 @@ void TestSybilDirectFallback ()
 	assert (fs::is_symlink (reportPath));
 	fs::remove (reportPath);
 #endif
-	{
-		std::ofstream file (reportPath, std::ios::binary);
-		file.put ('x');
-	}
+	assert (i2p::fs::AtomicWritePrivate (reportPath.string (), "x"));
 #ifndef _WIN32
 	fs::permissions (reportPath, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
 #endif

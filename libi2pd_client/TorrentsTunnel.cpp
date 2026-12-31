@@ -1372,7 +1372,9 @@ namespace torrents
 	bool TorrentsTunnel::SetTorrentPathWithinRoot (const std::shared_ptr<Torrent> & torrent) const
 	{
 		if (!torrent || torrent->GetName () == ".openi2pd-state") return false;
-		auto fullPath = m_TorrentsDir / std::filesystem::path (torrent->GetName ());
+		const auto namePath = TorrentPathFromUtf8 (torrent->GetName ());
+		if (namePath.empty ()) return false;
+		auto fullPath = m_TorrentsDir / namePath;
 		// This method runs on the network/control service thread. Only use
 		// lexical path operations here; the storage service revalidates with
 		// IsPathWithinRoot and the no-follow helpers before any file access.
@@ -3291,7 +3293,12 @@ namespace torrents
 				result.uncertain = uncertain;
 				return result;
 			}
-			else return { };
+			else
+			{
+				(void) message;
+				(void) uncertain;
+				return { };
+			}
 		};
 		const auto queued = Clock::now ();
 		auto request = std::make_shared<Request> (std::move (operation));
@@ -3957,7 +3964,9 @@ namespace torrents
 		{
 			std::vector<uint8_t> content;
 			std::string error;
-			if (!ReadTorrentFileForControl (command.argument, content, error)) return { false, error, 0 };
+			const auto path = TorrentPathFromUtf8Path (command.argument);
+			if (path.empty ()) return { false, "invalid torrent file path", 0 };
+			if (!ReadTorrentFileForControl (path, content, error)) return { false, error, 0 };
 			return ImportOnService ({ reinterpret_cast<const char *> (content.data ()), content.size () });
 		}
 		default: return { false, "unsupported command", command.torrentId };
@@ -4049,9 +4058,9 @@ namespace torrents
 		if (!IsValidTorrentMetaText (command.createCreatedBy, 255)) return { false, "invalid creation created-by", 0 };
 		if (!IsValidTorrentCreationWebSeeds (command.createWebSeeds, command.createPrivate))
 			return { false, "invalid creation web seeds", 0 };
-		std::filesystem::path relative { std::string (source) };
+		const auto relative = TorrentPathFromUtf8 (source);
 		if (source.empty () || source == ".openi2pd-state" || source.size () > MAX_CONTROL_ARGUMENT
-			|| !IsSafeRelativePath (relative) || !relative.parent_path ().empty ())
+			|| relative.empty () || !IsSafeRelativePath (relative) || !relative.parent_path ().empty ())
 			return { false, "source must be one file or directory directly in the torrent root", 0 };
 		if (m_Creation.job == std::numeric_limits<uint64_t>::max ()) return { false, "creation job IDs exhausted", 0 };
 		for (const auto & existing : GetTorrents ())
@@ -6681,7 +6690,8 @@ namespace torrents
 
 	void TorrentsTunnel::ApplyLimits (TransferLimits limits, bool persisted, bool clamped)
 	{
-		limits.maxFilesPerTorrent = TorrentFileLimitOrDefault (m_ConfiguredLimits.maxFilesPerTorrent);
+		limits.maxFilesPerTorrent = static_cast<uint32_t> (
+			TorrentFileLimitOrDefault (m_ConfiguredLimits.maxFilesPerTorrent));
 		const auto torrents = GetTorrents ();
 		const bool wasLimited
 			= m_DownloadBudget.Limited () || m_UploadBudget.Limited () || m_ConfiguredLayeredLimits.Limited ();

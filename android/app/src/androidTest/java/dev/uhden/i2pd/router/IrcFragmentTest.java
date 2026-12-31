@@ -88,6 +88,7 @@ public final class IrcFragmentTest {
         int height = Math.round(density * 280);
         // The second pass observes the updated sidebar width.
         for (int pass = 0; pass < 2; ++pass) {
+            root.requestLayout();
             root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
             root.layout(0, 0, width, height);

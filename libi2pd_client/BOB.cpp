@@ -169,11 +169,17 @@ namespace client
 		auto parsed = boost::asio::ip::make_address (host, ec);
 		if (!ec)
 		{
+			// Some Windows parsers accept numeric shorthand, hexadecimal and
+			// leading-zero IPv4 aliases (127.1, 0x7f.0.0.1, 017.0.0.1). Only
+			// a canonical dotted quad is a BOB IPv4 literal; reject aliases on
+			// every platform instead of relying on the local resolver stack.
+			if (parsed.is_v4 () && host != parsed.to_string ()) return BOBHostKind::Invalid;
 			address = parsed;
 			return BOBHostKind::Literal;
 		}
 		// Preserve the literal-only refusal for numeric shorthand aliases;
 		// they must not silently become a hostname lookup.
+		if (host.find (':') != std::string_view::npos) return BOBHostKind::Invalid;
 		if (host.find_first_not_of ("0123456789.") == std::string_view::npos) return BOBHostKind::Invalid;
 		if (!IsValidBOBHostname (host)) return BOBHostKind::Invalid;
 		return BOBHostKind::Hostname;

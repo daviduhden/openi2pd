@@ -250,9 +250,10 @@ rates to 512 KB/s. The harness clears the pinned Java bandwidth-rate
 estimator between fixtures and after each baseline while leaving both
 configured caps unchanged, preventing an over-limit burst estimate from
 delaying automatic unchoking after the receiver is replaced. If Java byte
-progress stalls for five seconds, the measurement retries the pinned
-peer request path so a transient 2.14.1 pipeline-zero rate response does
-not leave a connected peer idle until the streaming timeout.
+progress stalls for ten seconds, the measurement resends outstanding
+requests and retries the pinned peer request path so a transient 2.14.1
+pipeline-zero rate response does not leave a connected peer idle until
+the streaming timeout.
 
 Each pair runs the three [file fixtures](FIXTURES.md#12-isolated-i2psnark-file-exchange)
 in order. TEST-4706 covers only the M fixture with the hex BTIH magnet;

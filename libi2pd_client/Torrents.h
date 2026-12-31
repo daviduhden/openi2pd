@@ -533,6 +533,22 @@ namespace torrents
 	// root.
 	bool IsSafeRelativePath (const std::filesystem::path & path);
 
+	/// Convert one validated UTF-8 metainfo component to a native path.
+	/// Reject empty, dot, separator, overlong and NUL input. Windows uses an
+	/// explicit UTF-8 to UTF-16 conversion with invalid-sequence rejection so
+	/// a torrent name never depends on the host ANSI code page; POSIX keeps
+	/// the validated bytes unchanged.
+	std::filesystem::path TorrentPathFromUtf8 (std::string_view utf8);
+
+	/// Convert a bounded UTF-8 filesystem path (for example a control-file
+	/// argument) without treating it as a single component. Windows performs
+	/// an explicit UTF-8 to UTF-16 conversion; empty, NUL, oversized or
+	/// invalid UTF-8 input returns an empty path.
+	std::filesystem::path TorrentPathFromUtf8Path (std::string_view utf8);
+
+	/// Render one native metainfo path component as UTF-8 bytes.
+	std::string TorrentPathComponentToUtf8 (const std::filesystem::path & component);
+
 	/// True when one path component, taken on its own, names a Win32 DOS
 	/// device instead of a file.
 	///

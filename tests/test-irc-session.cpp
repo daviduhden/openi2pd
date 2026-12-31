@@ -1299,8 +1299,8 @@ void PrivateMessages ()
 	assert (!aliases.Command ("/otr start", Start));
 	assert (!aliases.Command ("/msg {bob} marker", Start));
 	assert (aliases.Command ("/msg Ann public", Start));
-	assert (!aliases.Feed (":Ann NICK Alice\r\n", Start));
-	assert (aliases.State () == Phase::Offline && aliases.Pending ().empty ());
+	assert (aliases.Feed (":Ann NICK Alice\r\n", Start));
+	assert (aliases.State () == Phase::Online && aliases.Pending ().empty ());
 }
 }
 

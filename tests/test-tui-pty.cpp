@@ -393,6 +393,10 @@ void Session (const ConPty & api, const fs::path & observer, const fs::path & ex
 	std::vector<BYTE> storage (bytes);
 	STARTUPINFOEXW startup { };
 	startup.StartupInfo.cb = sizeof (startup);
+	// With STARTF_USESTDHANDLES and NULL handles the kernel does not
+	// duplicate this test process's redirected stdout/stderr into the
+	// observer; ConPTY supplies the pseudo console handles instead.
+	startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
 	startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST> (storage.data ());
 	Require (InitializeProcThreadAttributeList (startup.lpAttributeList, 1, 0, &bytes) != FALSE, "ConPTY attributes");
 	auto release = ScopeExit ([&] { DeleteProcThreadAttributeList (startup.lpAttributeList); });

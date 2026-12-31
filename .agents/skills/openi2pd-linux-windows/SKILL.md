@@ -278,7 +278,10 @@ worker exit; retain both without removing containment to change results.
   keep its backing array alive until process creation. Inspect startup
   handles before child stdio replacement can mask invalid parent values.
   A corrected handle contract does not attribute a pre-authentication DLL
-  initializer failure without child evidence.
+  initializer failure without child evidence. A ConPTY test observer under
+  redirected CTest stdout/stderr must set `STARTF_USESTDHANDLES` with null
+  handles so the kernel does not duplicate the redirected pipes; let ConPTY
+  supply the pseudo console standard handles.
 
 - A worker exit before authentication, failed Ping or failed replacement is
   a failed live regression, not a generic capability skip. Only a directly
@@ -391,6 +394,10 @@ worker exit; retain both without removing containment to change results.
   parent may retain `TokenElevation=1`. AppContainer capability SIDs must be
   an exact enabled, non-deny-only set. Pipe DACLs must parse and canonicalize
   SIDs and reject broad groups/capability SIDs parsed by SID, not only text.
+  `CreateRestrictedToken` requires the `Attributes` members of
+  `SidsToRestrict` to be zero; restricting SIDs are enabled by the API for
+  access checks, and the resulting token is validated through its token
+  information rather than by presetting attributes.
 - `AcceptBound()` requires the expected container for every AppContainer
   role, rejects a container for restricted-token roles and requires the peer
   low-integrity level. `AcceptBoundTestPeer()` is an explicit test-only
