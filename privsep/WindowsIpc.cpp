@@ -2753,7 +2753,7 @@ i2p::expected<WindowsHandle, std::string> CreateRestrictedWorkerToken (const Win
 		privileges.assign (tokenPrivileges->Privileges, tokenPrivileges->Privileges + tokenPrivileges->PrivilegeCount);
 	}
 	LUID changeNotify { };
-	if (!LookupPrivilegeValueW (nullptr, SE_CHANGE_NOTIFY_NAME, &changeNotify))
+	if (!LookupPrivilegeValueW (nullptr, L"SeChangeNotifyPrivilege", &changeNotify))
 		return i2p::unexpected ("LookupPrivilegeValue(SeChangeNotifyPrivilege): " + Win32ErrorText (GetLastError ()));
 	privileges.erase (std::remove_if (privileges.begin (), privileges.end (),
 						  [&changeNotify] (const LUID_AND_ATTRIBUTES & entry) {
