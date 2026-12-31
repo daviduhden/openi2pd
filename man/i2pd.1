@@ -5,7 +5,7 @@
 .\"
 .\" Man page source for the openi2pd router daemon.
 .\"
-.Dd December 27, 2026
+.Dd December 30, 2026
 .Dt I2PD 1
 .Os openi2pd 4.3.0
 .Sh NAME
@@ -38,14 +38,37 @@ Except for
 .Fl -help
 and
 .Fl -version ,
-long command-line options use the same names as configuration keys without
-the leading
-.Ql -- .
+long command-line options use the same names as configuration keys.
+Both single-dash and double-dash long option spellings are accepted.
 Command-line values take precedence over
 .Pa i2pd.conf .
 The
 .Fl -help
 output is the authoritative list for the installed build.
+.Pp
+Boolean options registered as switches, such as
+.Fl -ipv4 ,
+.Fl -nat ,
+.Fl -floodfill ,
+.Fl -notransit ,
+.Fl -daemon ,
+.Fl -foreground ,
+.Fl -service ,
+.Fl -logclftime ,
+.Fl -reservedrange
+and
+.Fl -tunneldiversity ,
+set the value to true when present.
+Use the configuration file to set a default-true option such as
+.Va nat
+or
+.Va ipv4
+to false.
+Other boolean keys accept an explicit
+.Ql =true
+or
+.Ql =false
+operand.
 .Sh OPTIONS
 .Bl -tag -width Ds
 .It Fl h , Fl -help
@@ -55,6 +78,7 @@ Print router, Boost and TLS library versions and exit.
 .It Fl -conf Ar file
 Read the main configuration from
 .Ar file .
+An explicit missing or unreadable file stops startup.
 .It Fl -tunconf Ar file
 Read client and server tunnel definitions from
 .Ar file .
@@ -62,11 +86,12 @@ Read client and server tunnel definitions from
 Read additional tunnel definitions from
 .Ar directory .
 .It Fl -certsdir Ar directory
-Read certificates used for SU3 and family verification from
+Read certificates used for SU3, family and revocation verification from
 .Ar directory .
 .It Fl -datadir Ar directory
 Store router keys, profiles, the network database and local state in
 .Ar directory .
+Select it before configuration lookup.
 .It Fl -pidfile Ar file
 Write the daemon process ID to
 .Ar file .
@@ -85,8 +110,11 @@ Set the minimum level to
 .Ar info ,
 .Ar warn ,
 .Ar error ,
+.Ar critical ,
 or
 .Ar none .
+The configuration default is
+.Ar warn .
 .It Fl -logclftime
 Use full CLF-formatted timestamps in file logs.
 .It Fl -daemon
@@ -97,36 +125,79 @@ Service definitions use this option so the service manager retains the
 router process.
 .It Fl -service
 Use system service directories and defaults.
+On Unix this selects
+.Pa /var/lib/i2pd
+on Linux and
+.Pa /var/i2pd
+on OpenBSD unless
+.Fl -datadir
+is also given.
 .It Fl -lang Ar language
 Select en, es, ru or zh-Hans for localized messages.
 An empty value follows the locale.
+.It Fl -family Ar name
+Join the named router family.
+Enrollment requires matching local certificate and key files.
+.It Fl -netid Ar number
+Select the network ID.
+Main I2P uses network ID 2.
 .It Fl -ipv4 , Fl -ipv6
-Enable or disable the corresponding address family.
+Enable the corresponding address family.
+IPv4 is enabled and IPv6 is disabled by default.
+Disable IPv4 in the configuration file with
+.Va ipv4 = false .
+.It Fl -address4 Ar address , Fl -address6 Ar address
+Bind transport sockets to a local IPv4 or IPv6 address.
 .It Fl -host Ar address
 Publish an external address.
 .It Fl -port Ar port
 Use a fixed incoming transport port.
+The default is automatic selection.
 .It Fl -ifname Ar name , Fl -ifname4 Ar name , Fl -ifname6 Ar name
 Bind transport sockets to a named interface.
 .It Fl -nat
-Assume that the router is behind NAT.
+Enable the NAT assumption, which is the default.
+Set
+.Va nat = false
+in the configuration file to disable it.
+.It Fl -reservedrange
+Check remote RouterInfo records for reserved IP ranges.
+Enabled by default.
+.It Fl -tunneldiversity
+Require tunnel family and subnet diversity.
+Enabled by default.
 .It Fl -bandwidth Ar class
-Select a bandwidth class such as
+Select a bandwidth class
+.Ar K ,
 .Ar L ,
+.Ar M ,
+.Ar N ,
 .Ar O ,
 .Ar P ,
 or
-.Ar X .
+.Ar X ,
+or specify a numeric rate in KB/s.
+.It Fl -share Ar percent
+Limit transit traffic to this percentage of the bandwidth limit.
 .It Fl -floodfill
 Participate in the network database as a floodfill router.
+.It Fl -floodfillauto
+Allow automatic public floodfill participation.
 .It Fl -notransit
 Do not accept transit tunnels at startup.
+.It Fl -stan
+Report limited connectivity.
+.It Fl -transport.inboundkib Ar rate , Fl -transport.outboundkib Ar rate
+Set a transport receive or send budget in KiB/s.
+A value of 0 disables pacing for that direction.
+.It Fl -transport.burstkib Ar kib
+Set the transport burst allowance in KiB.
 .It Fl -ntcp2.enabled Ar bool
 Enable or disable the NTCP2 transport.
-.It Fl -ssu2.enabled Ar bool
-Enable or disable the SSU2 transport.
 .It Fl -ntcp2.port Ar port , Fl -ssu2.port Ar port
 Set transport-specific listening ports.
+.It Fl -ssu2.enabled Ar bool
+Enable or disable the SSU2 transport.
 .It Fl -httpproxy.enabled Ar bool
 Enable or disable the local HTTP proxy.
 .It Fl -httpproxy.address Ar address
@@ -139,6 +210,12 @@ Enable or disable the local SOCKS proxy.
 Bind the SOCKS proxy to a local address.
 .It Fl -socksproxy.port Ar port
 Bind the SOCKS proxy to a local port.
+.It Fl -sam.enabled Ar bool , Fl -sam.address Ar address , Fl -sam.port Ar port
+Enable or configure the SAM bridge.
+.It Fl -bob.enabled Ar bool , Fl -bob.address Ar address , Fl -bob.port Ar port
+Enable or configure the BOB command channel.
+.It Fl -i2cp.enabled Ar bool , Fl -i2cp.address Ar address , Fl -i2cp.port Ar port
+Enable or configure the I2CP service.
 .It Fl -i2pcontrol.enabled Ar bool
 Enable or disable the local I2PControl service.
 .It Fl -i2pcontrol.address Ar address
@@ -158,49 +235,154 @@ I2PControl.conf bcrypt.
 A present artifact is the sole authority and never falls back to plaintext.
 Prefer the configuration file and restrictive permissions over a command line
 that may be visible in the process list.
+.It Fl -httpproxy.auth.username Ar name , Fl -httpproxy.auth.password Ar password
+Configure HTTP proxy authentication in the configuration file.
+Proxy authentication credentials are rejected on the command line.
+.It Fl -socksproxy.auth.username Ar name , Fl -socksproxy.auth.password Ar password
+Configure SOCKS proxy authentication in the configuration file.
+Proxy authentication credentials are rejected on the command line.
 .It Fl -tui.enabled Ar bool
 Enable or disable the local administrative channel.
+It is enabled by default on builds other than Android.
 .It Fl -tui.socket Ar path
 Set the endpoint used by
 .Xr i2pd-tui 1 .
 Windows derives a named pipe from the endpoint.
 .It Fl -privsep.enabled Ar bool
 Enable supported privilege-separation workers.
-The log worker and the opt-in torrent/router storage workers use separate
-processes; networking, crypto and the router core are not separated by this
-option.
+Platform and role support varies; the router core is not separated by this
+option alone.
 .It Fl -privsep.log Ar bool
 Route file logging through the isolated log worker.
 On OpenBSD the supervisor and reserve workers start before sandboxing.
 The runtime policy does not permit executing a replacement image.
+.It Fl -privsep.logrotate Ar bool
+Enable acknowledged two-file rollover for an isolated POSIX log.
+.It Fl -privsep.routerstorage Ar bool
+Delegate fixed router state writes to a storage worker.
+.It Fl -privsep.artifacts Ar bool
+Delegate supported router artifacts and address-book state when workers are
+enabled.
+.It Fl -privsep.reseedverifier Ar bool
+Require an isolated signed reseed extractor where supported.
+.It Fl -privsep.routersigner Ar bool
+Enable the isolated RouterInfo signer on supported Linux configurations.
+.It Fl -privsep.network Ar bool , Fl -privsep.ntcp2 Ar bool
+Enable the direct SSU2 or NTCP2 worker on supported Linux configurations.
+.It Fl -privsep.torrentroots Ar roots
+Set OpenBSD worker reservations relative to the torrents directory.
+.It Fl -privsep.user Ar account , Fl -privsep.group Ar group
+Set the unprivileged worker identity.
+Refer to the configuration and privilege-separation documentation before use.
 .It Fl -reseed.file Ar path-or-url
 Reseed from a local SU3 file or an HTTPS URL.
+.It Fl -reseed.zipfile Ar path
+Reseed from a local ZIP archive.
 .It Fl -reseed.urls Ar urls
 Use the comma-separated reseed service URLs.
 The built-in list begins with
 .Pa https://reseed.tidepeers.org/ .
+.It Fl -reseed.disable , Fl -i2p.noReseed
+Disable automatic and administrative reseeding.
+.It Fl -blocklist.enable Ar bool , Fl -blocklist.file Ar path
+Enable or select the operator blocklist.
+.It Fl -addressbook.enabled Ar bool
+Enable or disable address book lookups and subscriptions.
+.It Fl -trust.enabled Ar bool , Fl -trust.family Ar name , Fl -trust.routers Ar peers
+Configure explicit first-hop trust restrictions.
 .It Fl -i2p.streaming.blacklist Ar peers
 Set the immutable router-wide startup streaming peer blacklist.
 Entries are separated by comma, semicolon or whitespace and may name local
 I2P or b32 destinations.
 An oversized list fails closed and denies all peers.
+.It Fl -ntcp2.published Ar bool , Fl -ssu2.published Ar bool
+Control publication of the corresponding transport address.
+.It Fl -ssu2.proxy Ar url , Fl -ntcp2.proxy Ar url
+Configure an optional transport proxy.
+Credentials in proxy URLs are configuration-file only.
+.It Fl -meshnets.yggdrasil Ar bool
+Enable connectivity over Yggdrasil where supported.
+.It Fl -nettime.enabled Ar bool
+Enable NTP time synchronization.
 .It Fl -upnp.enabled Ar bool
 Enable or disable UPnP port mapping.
+.It Fl -upnp.name Ar name
+Set the name shown in UPnP forwarding lists.
+.It Fl -unix.handle_sigtstp
+Handle SIGTSTP and SIGCONT on Unix.
+.It Fl -openbsd.pledge_enabled Ar bool , Fl -openbsd.unveil_enabled Ar bool
+Control OpenBSD pledge and unveil policy.
+.It Fl -openbsd.pledge_file Ar file , Fl -openbsd.unveil_file Ar file
+Select OpenBSD pledge or unveil rule files.
+.El
+.Sh CONFIGURATION
+The main configuration file uses one
+.Ql key = value
+entry per line.
+Place comments on their own line.
+A section header such as
+.Ql [httpproxy]
+prefixes following keys with the section name and a dot.
+The daemon reads
+.Pa i2pd.conf
+from the data directory when
+.Fl -conf
+is omitted and the default file exists.
+An explicit
+.Fl -conf
+file must exist and parse cleanly.
+Command-line options override values from the main file.
+.Pp
+The same file registers optional features and listeners, including the HTTP
+and SOCKS proxies, SAM, BOB, I2CP, I2PControl, NTCP2, SSU2, reseed,
+blocklist, Sybil analysis, address book, NTP time synchronization and
+privilege-separation workers.
+The
+.Fl -help
+output and
+.Pa contrib/i2pd.conf
+describe the complete option set for the installed build.
+.Pp
+The main configuration file is read at startup.
+A tunnel reload does not reread it.
+Live changes applied through
+.Xr i2pd-tui 1
+do not rewrite the file.
+Keep private credentials, lease-set secrets and proxy authentication values
+in a protected configuration file rather than on the command line.
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev HOME
+Selects the default per-user data directory
+.Pa ~/.i2pd
+on Unix when
+.Fl -datadir
+is not given.
+If unset, the fallback is
+.Pa /tmp/i2pd .
+.It Ev LC_ALL , Ev LC_MESSAGES , Ev LANG
+Select the process locale used when the configured language is empty.
 .El
 .Sh FILES
 .Bl -tag -width Ds
 .It Pa ~/.i2pd/i2pd.conf
 Per-user configuration on Linux and other non-service installations.
 .It Pa /etc/i2pd/i2pd.conf
-System configuration on .Ox and packaged Linux installations.
+Typical system configuration path passed by packaged services.
+.It Pa ~/.i2pd/tunnels.conf , Pa ~/.i2pd/tunnels.d
+Default tunnel file and additional tunnel fragments for a personal router.
 .It Pa /var/lib/i2pd
 Default Linux service data directory.
 .It Pa /var/i2pd
-Default .Ox service data directory.
+Default OpenBSD service data directory.
 .It Pa i2pd.pid
 Process ID file, relative to the data directory unless configured otherwise.
+.It Pa i2pd.log
+Default file log under the data directory when file logging is selected.
 .It Pa i2pd-tui.sock
 Default local TUI socket, relative to the data directory.
+.It Pa i2pcontrol.passwd
+Optional private hashed I2PControl credential artifact.
 .El
 .Sh SIGNALS
 .Bl -tag -width Ds
@@ -215,7 +397,7 @@ See the separate
 .Va privsep.logrotate
 setting for isolated file logging.
 .It Dv SIGINT
-Perform a graceful shutdown, draining transit tunnels.
+Request a graceful shutdown, draining transit tunnels when enabled.
 .It Dv SIGTERM
 Perform an orderly shutdown without the transit-tunnel grace period.
 .It Dv SIGABRT
@@ -227,8 +409,27 @@ Disconnect from the network when
 is enabled.
 .It Dv SIGCONT
 Restore network operation after
-.Dv SIGTSTP .
+.Dv SIGTSTP
+when
+.Va unix.handle_sigtstp
+is enabled.
 .El
+.Sh EXIT STATUS
+.Ex -std
+Normal termination returns zero.
+Startup, configuration, service or runtime failures return nonzero.
+A supervised service restart may use a distinct nonzero status.
+.Sh EXAMPLES
+Run a foreground router with a private data directory:
+.Bd -literal -offset indent
+i2pd --foreground --datadir "$HOME/.i2pd" --log=stdout
+.Ed
+.Pp
+Start the OpenBSD service:
+.Bd -literal -offset indent
+rcctl enable i2pd
+rcctl start i2pd
+.Ed
 .Sh SECURITY
 The daemon must run as an unprivileged user.
 On Unix the local TUI socket has mode 0600 and accepts only peers with the
@@ -237,7 +438,7 @@ The terminal client does not require a web console or I2PControl.
 If you enable I2PControl, keep the listener private and use a unique
 password.
 .Pp
-On .Ox the daemon uses
+On OpenBSD the daemon uses
 .Xr pledge 2
 and
 .Xr unveil 2
@@ -246,22 +447,14 @@ Do not disable or broaden the sandbox to work around a path or service
 configuration error.
 The optional JSON-RPC torrent listener is loopback-only and disabled by
 default; it is not a web console.
-.Sh EXIT STATUS
-.Ex -std
-.Sh EXAMPLES
-Run a foreground router with a private data directory:
-.Bd -literal -offset indent
-i2pd --foreground --datadir "$HOME/.i2pd" --log=stdout
-.Ed
 .Pp
-Start the .Ox service:
-.Bd -literal -offset indent
-rcctl enable i2pd
-rcctl start i2pd
-.Ed
+Treat I2PControl, proxy authentication, lease-set secrets and locally stored
+keys and profiles as sensitive private data.
+Keep configuration files and key files out of shared directories.
 .Sh SEE ALSO
 .Xr i2pd-tui 1 ,
 .Xr i2pdctl 1 ,
+.Xr i2pd-irc 1 ,
 .Xr pledge 2 ,
 .Xr unveil 2 ,
 .Xr rcctl 8

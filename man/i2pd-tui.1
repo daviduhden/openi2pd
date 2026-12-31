@@ -18,7 +18,7 @@
 .Op Fl -conf Ar file
 .Op Fl -service
 .Op Fl -lang Ar language
-.Op Fl -dashboard=IDS
+.Op Fl -dashboard Ns = Ns Ar IDS
 .Op Fl -keymap Ar profile
 .Op Fl -theme Ar name
 .Op Fl -mouse | Fl -no-mouse
@@ -50,6 +50,19 @@ Check the current view, connection and target before acting.
 Some shortcuts send requests immediately.
 Exiting the client leaves the router running.
 .Pp
+With
+.Fl -query
+or
+.Fl -apply ,
+the client sends one request and exits.
+Those options are mutually exclusive and cannot be combined with
+.Fl -help ,
+.Fl -version ,
+.Fl -watch-progress
+or display-only options.
+.Fl -json
+requires one of them.
+.Pp
 Interactive use requires a UTF-8 terminal with ncursesw on Unix or an
 attached Windows console with virtual terminal output.
 The minimum size is 40 columns by 6 rows.
@@ -58,6 +71,7 @@ Enlarge the window to read full previews.
 .Bl -tag -width Ds
 .It Fl -socket Ar path
 Use this local endpoint in preference to the configured socket.
+A relative path resolves against the current working directory.
 On Windows both programs derive a local pipe name from the endpoint.
 .It Fl -datadir Ar directory
 Use
@@ -85,7 +99,7 @@ Select en, es, ru or zh-Hans.
 The explicit language overrides the private language preference,
 the language in a dedicated client configuration and the locale.
 Unsupported tags fall back to English.
-.It Fl -dashboard=IDS
+.It Fl -dashboard Ns = Ns Ar IDS
 Order the optional Status groups using a nonempty subset of RBPTLC.
 The letters stand for router, bandwidth, peers, tunnels, logs and clock.
 Each letter may appear once.
@@ -148,6 +162,10 @@ Discard the selection on stale data or a daemon restart.
 .It Fl -json
 Print the single request's operation, status and fields as a JSON object.
 Field values are strings.
+Requires
+.Fl -query
+or
+.Fl -apply .
 Parse errors or an interrupted write may leave no usable report.
 .It Fl h , Fl -help
 Print usage and exit.
@@ -361,13 +379,23 @@ to leave the client or
 to save preferences and exit on success.
 .Sh ENVIRONMENT
 .Bl -tag -width Ds
+.It Ev HOME
+Selects the private preference directory on Unix.
+.It Ev LC_ALL , Ev LC_MESSAGES , Ev LANG
+Select the process locale when no explicit or configured language is set.
 .It Ev NO_COLOR
 A nonempty value disables color.
 .It Ev COLORFGBG
 A valid foreground and background hint helps select light or dark colors.
+.It Ev TERM
+Selects terminal capabilities and enables bracketed paste when supported.
 .El
 .Sh FILES
 .Bl -tag -width Ds
+.It Pa i2pd.conf
+Router configuration file read for the configured
+.Ql [tui]
+socket and language.
 .It Pa i2pd-tui.sock
 Default Unix socket relative to the router data directory.
 .It Pa ~/.openi2pd-tui.conf
@@ -385,6 +413,8 @@ On Windows both private files use the same names under
 The interactive console reports connection errors on screen and retries.
 It returns zero for normal exit and nonzero for startup or console errors.
 A normal exit does not establish that a router request succeeded.
+The progress observer returns zero when stopped by a signal and nonzero if
+writing its output fails.
 .Pp
 Single requests use the following exit codes.
 .Bl -tag -width Ds -compact
@@ -397,7 +427,8 @@ Request rejected or stale.
 .It 3
 Pending or scheduled.
 .It 4
-Unknown outcome, including an incomplete write receipt.
+Unknown outcome, including a failure to output a write report or an
+incomplete write receipt.
 .El
 .Sh EXAMPLES
 Read a service summary without opening the full-screen console.

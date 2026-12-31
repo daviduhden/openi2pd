@@ -26,7 +26,8 @@
 .Nd native I2P configuration, identity and RouterInfo tools
 .Sh DESCRIPTION
 These commands use the native openi2pd libraries for I2P configuration,
-destination keys, host registration and RouterInfo inspection.
+destination keys, host registration, RouterInfo inspection and offline cache
+export.
 They are separate programs; the
 .Nm openi2pd-tools
 name identifies this manual page, not an executable.
@@ -64,6 +65,10 @@ with a private file containing the base64 value of
 .Va i2cp.leaseSetSecret .
 The file is limited to 1024 bytes and the decoded value to 255 bytes.
 Keep both representations confidential.
+.Fl h
+or
+.Fl -help
+prints usage and exits zero.
 .Ss b33offlinekeys
 .Bd -literal -offset indent
 b33offlinekeys [--secret-file file] output-keys destination-keys [days]
@@ -73,8 +78,13 @@ For a secret-blinded destination, use the same secret file as
 .Cm b33address .
 The output file must differ from the destination key file.
 The destination must use Ed25519 or RedDSA.
-The default is 365 days; the accepted range is 1 through 65535.
+The default is 365 days; the accepted range is 1 through 65535, subject to the
+32-bit expiry range.
 The output file contains secrets and is intended for the router.
+.Fl h
+or
+.Fl -help
+prints usage and exits zero.
 .Ss famtool
 .Bd -literal -offset indent
 famtool [-v] -g -n family -c certificate -k private-key
@@ -94,6 +104,9 @@ is required for every mode.
 prints progress and
 .Fl h
 prints help.
+The historical
+.Fl o Ar outfile
+option is accepted and ignored.
 The generated PEM private key is unencrypted; keep it offline and
 private.
 .Ss i2pbase64
@@ -117,6 +130,10 @@ Create a binary destination private key file.
 The signature type may be an I2P numeric type or a supported name;
 the default is Ed25519, type 7.
 Availability of other algorithms depends on the selected crypto library.
+.Fl h
+or
+.Fl -help
+prints usage and exits zero.
 The output contains private key material.
 .Ss keyinfo
 .Bd -literal -offset indent
@@ -132,6 +149,26 @@ prints the private destination key in base64,
 prints identity details, and
 .Fl b
 prints b33 and offline-key information.
+.Fl v
+takes precedence over
+.Fl d
+and
+.Fl p ,
+and
+.Fl b
+adds its summary to either form.
+Long aliases
+.Fl -verbose ,
+.Fl -destination ,
+.Fl -private ,
+.Fl -blinded
+and
+.Fl -secret-file
+are accepted.
+.Fl h
+or
+.Fl -help
+prints usage and exits zero.
 The
 .Fl -secret-file
 option requires
@@ -148,6 +185,10 @@ The default transient signature is Ed25519 and the default duration is
 365 days.
 The duration must be from 1 through 3650 days.
 The output must not resolve to the input file.
+.Fl h
+or
+.Fl -help
+prints usage and exits zero.
 Keep the main destination key offline and protect the generated key
 file.
 .Ss regaddr
@@ -163,9 +204,13 @@ regaddr_3ld step1 subdomain-keys subdomain > step1.txt
 regaddr_3ld step2 step1.txt domain-keys domain > step2.txt
 regaddr_3ld step3 step2.txt subdomain-keys > record.txt
 .Ed
-Create a signed third-level subdomain record in three steps.
+Create a third-level subdomain registration record in three steps.
+Step1 writes the initial destination record without a signature.
+Step2 adds the old destination, name and date and signs the accumulated
+record.
+Step3 adds the final signature.
 Each step reads the preceding record when applicable and writes only the
-resulting signed record to standard output.
+resulting record to standard output.
 The command has no help option; an invalid invocation prints the step
 grammar to standard error.
 .Ss regaddralias
@@ -180,6 +225,8 @@ The resulting record includes both signatures and may be published.
 routerinfo [-6] [-p] [-y] [-f] routerinfo.dat ...
 routerinfo [-6] [-y] --firewall=backend [options] \
     routerinfo.dat ...
+routerinfo --export-reseed --acknowledge-cache-disclosure \
+    datadir output.zip
 .Ed
 List published transport addresses from one or more RouterInfo files.
 Use signed, nonempty regular files up to 4096 bytes each.
@@ -235,11 +282,27 @@ Conflicting values for the same option are rejected.
 or
 .Fl -help
 prints help.
+.Pp
+The
+.Fl -export-reseed
+mode must be the first argument and requires the exact
+.Fl -acknowledge-cache-disclosure
+operand.
+It writes a new unsigned ZIP containing 50 to 100 public, signed RouterInfo
+records selected from
+.Ar datadir Ns /netDb .
+The export refuses documentation addresses, an existing output path and
+filesystems without hard-link support.
+The output is an unsigned cache disclosure, not a signed SU3 reseed input,
+and is never imported automatically.
+Review the disclosure risk and transfer the result privately.
 .Ss vain
 .Bd -literal -offset indent
 vain [options] pattern
+vain pattern [options]
 .Ed
 Generate an Ed25519 destination matching a base32 prefix.
+The pattern may appear before or after the options.
 .Fl r
 or
 .Fl -reg
@@ -247,7 +310,7 @@ interprets the pattern as a regular expression.
 .Fl t
 or
 .Fl -threads
-sets the worker count from 1 through 1024.
+sets the worker count from 1 through 1024 and defaults to online CPUs.
 .Fl s
 or
 .Fl -signature
@@ -281,9 +344,11 @@ A successful invocation prints
 rejection diagnostics are written to standard error.
 .Ss x25519
 .Bd -literal -offset indent
-x25519 [--help]
+x25519 [-h | --help | --usage]
 .Ed
 Generate an X25519 authentication key pair for encrypted LeaseSets.
+The help options print the corresponding server and client configuration
+fields.
 Standard output includes both
 .Ql PublicKey:
 and

@@ -13,8 +13,10 @@
 .Nd command-line client for the I2PControl service
 .Sh SYNOPSIS
 .Nm
-.Op Fl h
+.Op Fl h | Fl -help
+.Nm
 .Ar command
+.Op Fl h | Fl -help
 .Op Ar arguments ...
 .Sh DESCRIPTION
 .Nm
@@ -23,6 +25,16 @@ For HTTPS it can use IO::Socket::SSL or the system
 .Xr openssl 1
 binary.
 The client never silently downgrades an HTTPS request to cleartext.
+.Pp
+With no command, or with
+.Fl h
+or
+.Fl -help ,
+the client prints main help and exits zero.
+Each command also accepts
+.Fl h
+or
+.Fl -help .
 .Pp
 The service is disabled by default and must be enabled in
 .Pa i2pd.conf
@@ -34,6 +46,8 @@ I2PControl.
 .It Cm exec Op Fl j Ar method Ar parameters
 Execute an I2PControl method with a JSON parameter object.
 .Fl j
+or
+.Fl -json-output
 prints the raw JSON reply.
 .It Cm raw_info Op Ar method ...
 Retrieve raw JSON from
@@ -46,7 +60,7 @@ Print a stable human-readable router, interface, and client-tunnel summary.
 .Sh OPTIONS
 .Bl -tag -width Ds
 .It Fl h , Fl -help
-Print command help and exit.
+Print main help, or command help after a command, and exit.
 .It Fl j , Fl -json-output
 With
 .Cm exec ,
