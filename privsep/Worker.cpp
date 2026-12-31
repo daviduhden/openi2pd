@@ -465,7 +465,6 @@ namespace
 
 	// Forward declarations: the child setup below runs before the
 	// definitions at the bottom of this translation unit.
-	bool RoleWantsNetworkNamespace (WorkerRole role);
 	extern dev_t g_ExecutableDevice;
 	extern ino_t g_ExecutableInode;
 	extern off_t g_ExecutableSize;
@@ -502,7 +501,10 @@ namespace
 		// socket for storage/log; never claim it when the kernel refuses.
 #ifdef SYS_unshare
 #ifdef CLONE_NEWNET
-		if (RoleWantsNetworkNamespace (role)) (void)::syscall (SYS_unshare, CLONE_NEWNET);
+		// Best-effort before the capability drop: this is the only point
+		// where a root core can create the optional worker namespace.
+		// seccomp/Landlock remain the mandatory boundary if it fails.
+		if (WorkerRoleWantsNetworkNamespace (role)) (void)::syscall (SYS_unshare, CLONE_NEWNET);
 #endif
 #endif
 		// Capabilities must be dropped here, while still privileged. Doing it
@@ -645,26 +647,27 @@ bool WorkerRoleTakesInheritedRoot (WorkerRole role)
 	return false;
 }
 
-namespace
+bool WorkerRoleWantsNetworkNamespace (WorkerRole role)
 {
-	/*
-	 * Roles that benefit from an empty network namespace when one is
-	 * available. */
-	[[maybe_unused]] bool RoleWantsNetworkNamespace (WorkerRole role)
+	// The supervisor must be listed here: by the time RunSupervisor
+	// installs ApplyLinuxSupervisorSandbox the exec'ed process has
+	// already lost its capabilities, so its own retry cannot create the
+	// namespace. The pre-exec privileged child performs the usable
+	// unshare first and the supervisor retry is only a best-effort
+	// fallback.
+	switch (role)
 	{
-		switch (role)
-		{
-		case WorkerRole::Log:
-		case WorkerRole::ReseedVerifier:
-		case WorkerRole::RouterSigner:
-		case WorkerRole::RouterStorage:
-		case WorkerRole::RouterStorageInherited:
-		case WorkerRole::DataStorage:
-		case WorkerRole::DataStorageInherited:
-		case WorkerRole::TorrentStorage:
-		case WorkerRole::TorrentStorageInherited: return true;
-		default: return false;
-		}
+	case WorkerRole::Log:
+	case WorkerRole::Supervisor:
+	case WorkerRole::ReseedVerifier:
+	case WorkerRole::RouterSigner:
+	case WorkerRole::RouterStorage:
+	case WorkerRole::RouterStorageInherited:
+	case WorkerRole::DataStorage:
+	case WorkerRole::DataStorageInherited:
+	case WorkerRole::TorrentStorage:
+	case WorkerRole::TorrentStorageInherited: return true;
+	default: return false;
 	}
 }
 

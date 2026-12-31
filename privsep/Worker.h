@@ -105,6 +105,17 @@ constexpr bool PermitsUnixWorker ([[maybe_unused]] WorkerRole role, [[maybe_unus
  * directions.
  */
 bool WorkerRoleTakesInheritedRoot (WorkerRole role);
+/*
+ * True for roles whose spawn child attempts an optional empty network
+ * namespace on Linux while it is still privileged, before the
+ * capability drop, and whose role policy expects that namespace.
+ * Supervisor is intentionally included here because
+ * ApplyLinuxSupervisorSandbox runs after exec has already dropped
+ * capabilities; its own namespace retry is only a best-effort fallback.
+ * Exposed beside WorkerRoleTakesInheritedRoot so production and
+ * regression tests share one role table without a test-only override.
+ */
+bool WorkerRoleWantsNetworkNamespace (WorkerRole role);
 std::optional<WorkerRole> WorkerRoleFromName (std::string_view name);
 
 inline constexpr size_t WORKER_HELLO_NONCE_SIZE = 16;

@@ -190,6 +190,18 @@ int RunWorker (std::string_view role, std::string_view fdArgument)
 	// need no further setuid/setgroups. That keeps the `id` promise out of
 	// every post-exec worker policy.
 	SetWorkerCredentials (WorkerCredentials { false, hello->uid, hello->gid });
+#if defined(__linux__)
+	// Apply explicitly delegated cgroup v2 limits before any role code
+	// can read a frame or open a role resource. Limits are opt-in through
+	// OPENI2PD_PRIVSEP_CGROUP*; a configured-but-invalid delegation fails
+	// closed instead of running the worker outside its requested resource
+	// boundary.
+	if (auto cgroup = ApplyLinuxConfiguredCgroupV2Limits (); !cgroup)
+	{
+		std::fprintf (stderr, "privsep worker: %s\n", cgroup.error ().c_str ());
+		return 1;
+	}
+#endif
 	// Dispatch on the validated identity, not on the raw argument, so the
 	// two cannot diverge if a role is renamed on one side only.
 	switch (hello->role)

@@ -42,7 +42,9 @@ closed only after confirmed reap/exit. New admission, lifecycle calls,
 supervisor iterations and the daemon's existing one-second tick drain it.
 Channel-only detached workers remain reaped by init and use no reservation.
 No new pledge promise, process-creation capability, network or file authority
-is granted. Cgroup v2/cgroup.kill and real D-state coverage remain pending.
+is granted. Delegated cgroup v2 limits are opt-in through the
+`OPENI2PD_PRIVSEP_CGROUP*` environment contract; `cgroup.kill`, automatic
+subgroup creation and real D-state coverage remain pending.
 
 ## Current implementation
 
@@ -72,10 +74,10 @@ configuration; they are not runtime validation.
 |---|---|---|---|
 | Router core | Default runtime promises include `stdio rpath wpath cpath fattr inet dns unix flock recvfd`, plus `mcast` with UPnP. The core grants `/dev/log` `w` only when it owns syslog. An owned log supervisor or reseed verifier also requires `proc` for bounded reaping and signaling. No `exec`. | No seccomp/Landlock. With `privsep.artifacts`, netDb/profile/destination-key, tag and address-book writes go to the data-storage worker. The core keeps its direct write capability. | Normal process |
 | Log worker | Locks unveil and pledges `stdio`. Writes through validated descriptors or `sendsyslog(2)`. No `unix`, `recvfd` or path promises after configuration. | Before configuration, seccomp allows only local socket creation. A file sink then denies all new sockets. Syslog keeps `AF_UNIX`. Required Landlock allows no new file writes and permits only the optional `/etc/localtime` read. | Low-privilege AppContainer without `internetClient`. The parent delegates an append handle after authenticating the pipe. |
-| Log supervisor | Configures one active and one reserve worker before `pledge("stdio proc")`. Promotion uses the existing channel. | `ApplyLinuxSupervisorSandbox` drops capabilities, sets no-new-privileges and restricts new sockets to `AF_UNIX`. Retains fork, exec and pidfd operations. No Landlock domain here. | Named pipes and Job Objects for supervised log and fixed-file workers. |
+| Log supervisor | Configures one active and one reserve worker before `pledge("stdio proc")`. Promotion uses the existing channel. | Worker startup applies delegated cgroup env limits; `ApplyLinuxSupervisorSandbox` drops capabilities, sets no-new-privileges, retries the optional empty network namespace best-effort and restricts new sockets to `AF_UNIX`. Retains fork, exec and pidfd operations. No Landlock domain here; each exec'ed log child installs its own after opening its sink. | Named pipes and Job Objects for supervised log and fixed-file workers. |
 | Network worker | `OpenBSDSandbox` policy builder: `stdio unix inet`, optional `dns`/`recvfd`/`route` (+ `mcast` only with UPnP), no `wpath/cpath/fattr`; backend migration pending | Optional direct SSU2 datagrams and NTCP2 TCP relays under Landlock/seccomp allowlists (`privsep.network`, `privsep.ntcp2`). Other sockets and transports remain in the core | AppContainer with `internetClient` + `privateNetworkClientServer`, no delegated write root and no persistent-write ACL; backend not migrated |
-| Storage workers | Router storage reads and writes four fixed files. Data storage handles selected netDb, profile, destination and credential files. Torrent storage uses one channel per reservation. All three inherit the channel and root, unveil the verified directory and pledge `stdio rpath wpath cpath`. | Seccomp denies new sockets, connection setup and process creation before configuration. Landlock confines file reads and writes to the delegated root and denies execution. The launcher attempts an empty network namespace when privileged. Cgroup limits remain unwired. | Low-privilege AppContainer without `internetClient` or a persistent directory ACL grant. The parent delegates handles for fixed router files after authentication and performs final replacement. `GrantAppContainerPath` has no production caller. |
-| Crypto worker | `OpenBSDSandbox` policy builder: `stdio` (channel already connected; no new sockets), no network/path write; key handles and backend pending | Optional `privsep.routersigner` for pre-provisioned RouterInfo signing and, with SSU2 enabled, relay and peer test control signatures; it requires delegated router storage and the v7 router read capability; optional `privsep.reseedverifier` verifies signed reseed bundles. The core retains general filesystem access | Supervised LPAC reseed-verifier worker is wired (`privsep.reseedverifier`); router-signer and other crypto role backends remain pending |
+| Storage workers | Router storage reads and writes four fixed files. Data storage handles selected netDb, profile, destination and credential files. Torrent storage uses one channel per reservation. All three inherit the channel and root, unveil the verified directory and pledge `stdio rpath wpath cpath`. | Seccomp denies new sockets, connection setup and process creation before configuration. Landlock confines file reads and writes to the delegated root and denies execution. The launcher attempts an empty network namespace when privileged. Optional delegated cgroup v2 limits use the opt-in `OPENI2PD_PRIVSEP_CGROUP*` environment contract rather than automatic wiring. | Low-privilege AppContainer without `internetClient` or a persistent directory ACL grant. The parent delegates handles for fixed router files after authentication and performs final replacement. `GrantAppContainerPath` has no production caller. |
+| Crypto worker | `OpenBSDSandbox` policy builder: `stdio` (channel already connected; no new sockets), no network/path write; key handles and backend pending | Optional `privsep.routersigner` for pre-provisioned RouterInfo signing and, with SSU2 enabled, relay and peer test control signatures; it requires delegated router storage and the v7 router read capability; optional `privsep.reseedverifier` verifies signed reseed bundles, covering DSA-SHA1 (where provider policy permits), RSA, ECDSA and Ed25519/RedDSA SU3 signatures. The core retains general filesystem access | Supervised LPAC reseed-verifier worker is wired (`privsep.reseedverifier`); router-signer and other crypto role backends remain pending |
 | TUI | Separate client; local UNIX socket 0600 | Same | Win32 console over a bounded local named pipe (eight clients) |
 | Optional desktop clients | Mail/IRC use local Unix socket route guard; OTR/OpenPGP providers are separate optional components; OpenPGP helper forks with Linux/OpenBSD confinement | Same boundaries; no router archives or root worker | Mail/IRC use the same protected named pipe, console/VT and private DACL storage; OTR uses a dynamic provider inside `i2pd-irc`; Windows OpenPGP currently runs GPGME inside `i2pd-mail` and lacks the POSIX helper-process boundary. Passwords remain ephemeral in fixed buffers and are not persisted by default |
 
@@ -179,8 +181,11 @@ kind 17 / class 24 for the private 64 KiB `router.blindcache.dat` leaf
 absence markers only for `ENOENT` at their exact fixed leaves and rejects
 an existing file containing those marker bytes, so a stored file cannot
 spoof absence. Pending staged credential/blind-cache chunks and reply
-buffers are cleansed on completion, cancellation and failure. The I2PControl TLS certificate/key pair is a separate
-pre-provisioned input and is not part of kind 14. Report listing is bounded
+buffers are cleansed on completion, cancellation and failure. The I2PControl TLS certificate/key pair is not part of
+kind 14: delegated storage is read-only and requires a pre-provisioned
+pair, while direct storage mode only creates a new self-signed pair when
+both leaves are absent and never overwrites, replaces or completes an
+existing or partial pair. Report listing is bounded
 to 1024 newest-first epochs after a 4096-entry scan; installed artifact
 capabilities without a lister fail closed instead of scanning the core
 filesystem.
@@ -317,7 +322,9 @@ Network and general artifact delegation still require integration.
   on-demand broker protocol accept an inherited root; every other role refuses
   one, and the root must be a directory owned by the worker uid without
   group/world write. `RunWorker` closes fd 4 for any other role.
-- **Residual:** cgroup-v2 limits and a global worker-admission cap are not
+- **Residual:** delegated cgroup-v2 limits are opt-in only through
+  `OPENI2PD_PRIVSEP_CGROUP*` (no configuration key or automatic subgroup
+  creation), and a global worker-admission cap and `cgroup.kill` are not
   wired; the empty network namespace is best-effort because it needs
   `CAP_SYS_ADMIN`. The core checks the direct child's PID on incoming
   records. A worker checks its parent's allowed UID, so the endpoint
@@ -525,8 +532,32 @@ socket creation. TCP rules require ABI 4. UDP rules require ABI 10 and
 corresponding build headers. User namespaces are not created automatically.
 If the optional `unshare(CLONE_NEWNET)` returns `EPERM`, seccomp remains
 mandatory.
-cgroup delegation is deployment-specific and no call site currently applies the
-cgroup helper. The sandbox does not protect against same-UID sibling processes
+
+Optional delegated cgroup v2 limits are configured only through the
+process environment; there is no configuration key, automatic subgroup
+creation or `cgroup.kill` support yet. `OPENI2PD_PRIVSEP_CGROUP` names an
+absolute non-root delegated cgroup v2 directory; traversal rejects
+symlinks in every component and requires a cgroup2 filesystem mount.
+`OPENI2PD_PRIVSEP_CGROUP_MEMORY_MAX` is a positive decimal byte limit
+and `OPENI2PD_PRIVSEP_CGROUP_PIDS_MAX` a positive decimal task limit.
+Wiring is disabled only when all three variables are unset. Any present
+variable, including an empty value, opts in and must be complete and
+valid: a missing path, malformed/zero limit, or failed open/write fails
+closed before role code runs. Controls are pre-opened before any limit is
+written, each value is written once, and the process then moves into the
+delegated cgroup. Writes are non-transactional: a failure after an earlier
+limit write leaves that limit applied, and a later Landlock or seccomp
+failure leaves the cgroup limits and membership in place. Terminate the
+failed worker and retry only with a fresh delegated cgroup rather than
+reusing it or assuming rollback. Diagnostics never echo the configured
+path or values. The supervisor receives the same contract at worker
+startup; its optional empty network namespace is attempted by the
+privileged pre-exec child and retried best-effort, while the supervisor
+installs no Landlock domain because the exec'ed log child opens its sink
+before installing its own role domain. Each log child remains responsible
+for its Landlock confinement after sink setup.
+
+The sandbox does not protect against same-UID sibling processes
 or a compromised core. TCP and direct filesystem paths remain in scope. memfd
 sealing is not used for IPC: the versioned `SOCK_SEQPACKET` frame and one
 `SCM_RIGHTS` descriptor are already bounded, so memfd would add descriptor
@@ -647,12 +678,18 @@ profile (for example local-only after a network bootstrap) is always applied.
 Landlock uses the ABI-appropriate ruleset size and adds
 signal/abstract-UNIX-socket scoping where available (preserving local syslog).
 Vendor cgroup v2 controls (`memory.max`, `pids.max`, `cgroup.procs`) are
-pre-opened via no-follow component traversal and applied as a bounded set when
-a writable delegation is available; root and all-slash paths are rejected,
-each control value must be written completely, and a failure after an earlier
-control write is documented as leaving that limit in place rather than
-claiming transactional rollback. Magic/controller probes report capability
-without claiming enforcement. Worker spawn reserves an existing bounded ChildProcess slot
+opt-in through `OPENI2PD_PRIVSEP_CGROUP`, `OPENI2PD_PRIVSEP_CGROUP_MEMORY_MAX`
+and `OPENI2PD_PRIVSEP_CGROUP_PIDS_MAX`. All three variables unset disables
+wiring; any present variable, including empty, opts in and must be complete
+and valid. The path must be an absolute non-root delegated cgroup v2
+directory and the limits positive decimal values. Controls are pre-opened
+via no-follow component traversal before any write and applied as a bounded
+set; each control value must be written completely, and a failure after an
+earlier control write leaves that limit in place rather than claiming
+transactional rollback (terminate the worker and retry only with a fresh
+delegated cgroup). No `cgroup.kill`, automatic subgroups or configuration
+option is wired yet. Magic/controller probes report capability without
+claiming enforcement. Worker spawn reserves an existing bounded ChildProcess slot
 before nonce/socketpair/root setup and pins descriptors 0–5 while closing
 unrelated descriptors with `close_range`/`closefrom`/bounded fallback.
 

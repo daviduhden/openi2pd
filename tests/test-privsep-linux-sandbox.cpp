@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <memory>
@@ -38,6 +39,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "privsep/Channel.h"
 #include "privsep/LinuxSandbox.h"
 #include "util.h"
 
@@ -365,6 +367,103 @@ int ExpectMissingNoNewPrivsRejected ()
 	auto verified = VerifyWorkerPrivileges ();
 	if (verified) return 2;
 	return verified.error ().find ("PR_SET_NO_NEW_PRIVS") != std::string::npos ? 0 : 3;
+}
+
+int ExpectCgroupEnvironmentContract ()
+{
+	for (const auto * name : { "OPENI2PD_PRIVSEP_CGROUP", "OPENI2PD_PRIVSEP_CGROUP_MEMORY_MAX",
+			 "OPENI2PD_PRIVSEP_CGROUP_PIDS_MAX" })
+		(void)::unsetenv (name);
+	if (!ApplyLinuxConfiguredCgroupV2Limits ()) return 2;
+
+	// A limit without a delegated path is a configuration error, not a
+	// silently ignored request.
+	(void)::setenv ("OPENI2PD_PRIVSEP_CGROUP_MEMORY_MAX", "1024", 1);
+	if (ApplyLinuxConfiguredCgroupV2Limits ()) return 3;
+	(void)::unsetenv ("OPENI2PD_PRIVSEP_CGROUP_MEMORY_MAX");
+
+	// Path shape, traversal, present-empty values and all-slash aliases
+	// fail before any open, and diagnostics never echo the configured
+	// value. Only all three variables completely unset disables wiring.
+	for (const auto * path : { "", "relative", "/", "//", "/tmp/../tmp", "/tmp/./cgroup" })
+	{
+		(void)::setenv ("OPENI2PD_PRIVSEP_CGROUP", path, 1);
+		auto rejected = ApplyLinuxConfiguredCgroupV2Limits ();
+		if (rejected || (*path && rejected.error ().find (path) != std::string::npos)) return 4;
+	}
+	(void)::setenv ("OPENI2PD_PRIVSEP_CGROUP", "/tmp", 1);
+	for (const auto * value : { "", "not-a-number", "-1", "0", "18446744073709551616" })
+	{
+		(void)::setenv ("OPENI2PD_PRIVSEP_CGROUP_MEMORY_MAX", value, 1);
+		auto rejected = ApplyLinuxConfiguredCgroupV2Limits ();
+		if (rejected || (*value && rejected.error ().find (value) != std::string::npos)) return 5;
+	}
+	(void)::unsetenv ("OPENI2PD_PRIVSEP_CGROUP_MEMORY_MAX");
+	for (const auto * value : { "", "not-a-number", "-1", "0", "4294967296" })
+	{
+		(void)::setenv ("OPENI2PD_PRIVSEP_CGROUP_PIDS_MAX", value, 1);
+		auto rejected = ApplyLinuxConfiguredCgroupV2Limits ();
+		if (rejected || (*value && rejected.error ().find (value) != std::string::npos)) return 6;
+	}
+	(void)::setenv ("OPENI2PD_PRIVSEP_CGROUP_PIDS_MAX", "16", 1);
+	// Parsing succeeds here, but /tmp is not a cgroup2 mount, so the
+	// delegated open/write step must still fail closed before any write.
+	if (ApplyLinuxConfiguredCgroupV2Limits ()) return 7;
+	return 0;
+}
+
+int ExpectInvalidCgroupProfileRejected ()
+{
+	const int noNewPrivs = prctl (PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0);
+	auto profile = GetLinuxSandboxProfile (WorkerClass::Log);
+	profile.cgroup.path = "relative";
+	if (ApplyLinuxIpcLockdown (profile)) return 2;
+	if (ApplyLinuxSandbox (profile)) return 3;
+	if (prctl (PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != noNewPrivs) return 4;
+	profile = GetLinuxSandboxProfile (WorkerClass::Log);
+	profile.cgroup.memoryMax = 1024;
+	if (ApplyLinuxIpcLockdown (profile)) return 5;
+	if (ApplyLinuxSandbox (profile)) return 6;
+	if (prctl (PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != noNewPrivs) return 7;
+	// A well-formed path that is not a delegated cgroup2 mount must fail
+	// the full profile rather than continuing without its limit.
+	profile = GetLinuxSandboxProfile (WorkerClass::Log);
+	profile.cgroup.path = "/tmp";
+	if (ApplyLinuxSandbox (profile)) return 8;
+	return 0;
+}
+
+int ExpectInvalidSupervisorProfileRejected ()
+{
+	const int noNewPrivs = prctl (PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0);
+	auto profile = GetLinuxSandboxProfile (WorkerClass::Supervisor);
+	profile.denyInetSockets = false;
+	profile.denySocketCreation = true;
+	if (ApplyLinuxSupervisorSandbox (profile)) return 2;
+	profile = GetLinuxSandboxProfile (WorkerClass::Supervisor);
+	profile.allowNetwork = true;
+	profile.denyInetSockets = false;
+	if (ApplyLinuxSupervisorSandbox (profile)) return 3;
+	profile = GetLinuxSandboxProfile (WorkerClass::Supervisor);
+	profile.readablePaths = { "/etc/localtime" };
+	if (ApplyLinuxSupervisorSandbox (profile)) return 4;
+	profile = GetLinuxSandboxProfile (WorkerClass::Supervisor);
+	profile.cgroup.path = "relative";
+	if (ApplyLinuxSupervisorSandbox (profile)) return 5;
+	profile = GetLinuxSandboxProfile (WorkerClass::Supervisor);
+	profile.cgroup.memoryMax = 1024;
+	if (ApplyLinuxSupervisorSandbox (profile)) return 6;
+	// The supervisor bootstrap makes no Landlock/read-confinement claim;
+	// a custom profile requiring either must be refused, not silently
+	// downgraded.
+	profile = GetLinuxSandboxProfile (WorkerClass::Supervisor);
+	profile.restrictFilesystemReads = true;
+	if (ApplyLinuxSupervisorSandbox (profile)) return 7;
+	profile = GetLinuxSandboxProfile (WorkerClass::Supervisor);
+	profile.requireLandlock = true;
+	if (ApplyLinuxSupervisorSandbox (profile)) return 8;
+	if (prctl (PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != noNewPrivs) return 9;
+	return 0;
 }
 
 int ExpectCapabilityStageContract ()
@@ -696,11 +795,30 @@ int ExpectLogSupervisorBootstrap ()
 	if (ExpectNoEffectiveCapabilities () != 0) return 2;
 	if (ExpectSupervisorAllowsUnixSocketpair () != 0) return 3;
 	if (ExpectLogDeniesInetAllowsUnix () != 0) return 4;
-	const pid_t child = fork ();
-	if (child < 0) return 6;
-	if (child == 0) _exit (ExpectLogDeniesInetAllowsUnix ());
+	// The supervisor filter must preserve SCM_RIGHTS on existing local
+	// sockets so the framed worker channel keeps working after the
+	// capability drop and socket boundary are installed.
+	{
+		auto pair = Channel::CreatePair ();
+		if (!pair) return 8;
+		const int descriptor = ::open ("/dev/null", O_RDONLY | O_CLOEXEC);
+		if (descriptor < 0) return 9;
+		const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (1);
+		auto sent = pair->first.SendWithFdUntil (Message { MessageType::Ping, 41, { } }, descriptor, deadline);
+		::close (descriptor);
+		if (!sent) return 10;
+		auto received = pair->second.ReceiveWithFdUntil (deadline);
+		if (!received || !*received || (**received).message.type != MessageType::Ping
+			|| (**received).message.requestId != 41 || (*received)->fd < 0)
+			return 11;
+		::close ((*received)->fd);
+	}
+	const int beforeFork = fork ();
+	if (beforeFork < 0) return 6;
+	if (beforeFork == 0) _exit (ExpectLogDeniesInetAllowsUnix ());
 	int status = 0;
-	if (waitpid (child, &status, 0) != child || !WIFEXITED (status) || WEXITSTATUS (status) != 0) return 7;
+	if (waitpid (beforeFork, &status, 0) != beforeFork || !WIFEXITED (status) || WEXITSTATUS (status) != 0)
+		return 7;
 	// The child opens the configured sink before installing Landlock.
 	char path[] = "/tmp/openi2pd-supervisor-bootstrap-XXXXXX";
 	const int fd = mkstemp (path);
@@ -768,11 +886,32 @@ int main ()
 	assert (!admin.allowNetwork && !admin.allowPersistentWrites);
 	assert (admin.restrictFilesystemReads);
 	assert (admin.denySocketCreation && !admin.denyInetSockets);
+	assert (admin.isolateNetworkNamespace && !admin.requireNetworkNamespace);
+	assert (admin.requireLandlock);
+	auto crypto = GetLinuxSandboxProfile (WorkerClass::Crypto);
+	assert (!crypto.allowNetwork && !crypto.allowPersistentWrites);
+	assert (crypto.restrictFilesystemReads);
+	assert (crypto.denySocketCreation && !crypto.denyInetSockets);
+	assert (crypto.isolateNetworkNamespace && !crypto.requireNetworkNamespace);
+	assert (crypto.requireLandlock);
 	auto supervisor = GetLinuxSandboxProfile (WorkerClass::Supervisor);
 	assert (!supervisor.allowNetwork);
 	assert (!supervisor.allowPersistentWrites);
 	assert (supervisor.denyInetSockets);
 	assert (!supervisor.denySocketCreation);
+	// The supervisor bootstrap makes no filesystem/Landlock claim; each
+	// exec'ed log child installs its own Landlock domain. The optional
+	// empty network namespace is requested here but performed primarily
+	// by the privileged pre-exec child in Worker.cpp before the capability
+	// drop; ApplyLinuxSupervisorSandbox retries it best-effort.
+	assert (!supervisor.restrictFilesystemReads);
+	assert (!supervisor.requireLandlock);
+	assert (supervisor.isolateNetworkNamespace);
+	assert (!supervisor.requireNetworkNamespace);
+	assert (supervisor.writablePaths.empty () && supervisor.readablePaths.empty ());
+	assert (supervisor.cgroup.path.empty ());
+	assert (storage.cgroup.path.empty () && network.cgroup.path.empty () && log.cgroup.path.empty ()
+		&& fileLog.cgroup.path.empty () && admin.cgroup.path.empty () && crypto.cgroup.path.empty ());
 
 	// The policy constructor must reject a contradictory profile.
 	LinuxSandboxProfile contradictory;
@@ -810,12 +949,17 @@ int main ()
 	assert (!ApplyLinuxCgroupV2Limits (LinuxCgroupV2Limits { "//", 0, 0, false }));
 	assert (!ApplyLinuxCgroupV2Limits (LinuxCgroupV2Limits { "///", 0, 0, false }));
 	assert (!ApplyLinuxCgroupV2Limits (LinuxCgroupV2Limits { std::string ("/tmp/\0x", 7), 0, 0, false }));
+	assert (!ApplyLinuxCgroupV2Limits (LinuxCgroupV2Limits { "/tmp/../tmp", 0, 0, false }));
+	assert (!ApplyLinuxCgroupV2Limits (LinuxCgroupV2Limits { "/tmp/./cgroup", 0, 0, false }));
 	const auto missingNoNewPrivs = RunRawChild (&ExpectMissingNoNewPrivsRejected);
 	if (WIFEXITED (missingNoNewPrivs.status) && WEXITSTATUS (missingNoNewPrivs.status) == 77)
 		std::fputs ("SKIP: no-new-privileges already set; rejection branch unavailable\n", stderr);
 	else
 		RequireExitZero (missingNoNewPrivs, "missing no-new-privs rejected");
 	RequireExitZero (RunRawChild (&ExpectCapabilityStageContract), "capability stage contract");
+	RequireExitZero (RunRawChild (&ExpectCgroupEnvironmentContract), "cgroup environment contract");
+	RequireExitZero (RunRawChild (&ExpectInvalidCgroupProfileRejected), "cgroup profile rejection");
+	RequireExitZero (RunRawChild (&ExpectInvalidSupervisorProfileRejected), "supervisor profile rejection");
 
 	const auto support = ProbeLinuxIsolation ();
 	assert (support.scopedIpc == (support.landlockAbi >= 6));
@@ -1008,7 +1152,6 @@ int main ()
 	}
 
 	LinuxSandboxProfile supervisorProfile = supervisor;
-	supervisorProfile.requireLandlock = false;
 	RequireExitZero (RunChild (supervisorProfile, &ExpectSupervisorAllowsUnixSocketpair), "supervisor socketpair");
 
 	// A writable directory is allowed for storage; write into it in a

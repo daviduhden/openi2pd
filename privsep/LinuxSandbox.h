@@ -24,6 +24,39 @@
 namespace i2p::privsep
 {
 /*
+ * Optional cgroup v2 limits. The path must name a delegated cgroup
+ * directory (not an arbitrary filesystem path); traversal rejects
+ * symlinks in every component and requires a cgroup2 filesystem mount.
+ * Requested controls are opened before any limit is written, so a
+ * missing controller or denied delegation fails closed without an
+ * open/controller-delegation partial limit update. Each control value
+ * is written as one complete write (no partial continuation). Writes
+ * then run in memory.max, pids.max, cgroup.procs order; a failure after
+ * an earlier limit was written leaves that limit applied, so a caller
+ * must terminate the worker and use a fresh delegated cgroup instead of
+ * retrying. The same non-transactional warning applies when a profile
+ * applies cgroup limits and a later Landlock or seccomp step fails: the
+ * earlier limits remain configured in the delegated cgroup and the
+ * process stays moved into it until exit, so the worker must exit and a
+ * retry must use a fresh delegated cgroup rather than assuming the
+ * failed attempt rolled back or that reusing a partially limited cgroup
+ * is safe. The function
+ * writes only the known cgroup control files, with
+ * O_NOFOLLOW/O_CLOEXEC, and can move the current process into the
+ * cgroup after setting limits.
+ *
+ * A cgroup is not a substitute for Landlock/seccomp: it is a resource
+ * boundary, not a pathname/network capability.
+ */
+struct LinuxCgroupV2Limits
+{
+	std::string path;
+	uint64_t memoryMax = 0; // 0 leaves memory.max untouched
+	uint32_t pidsMax = 0; // 0 leaves pids.max untouched
+	bool moveSelf = true;
+};
+
+/*
  * Coarse process classes for the Linux worker sandbox. These are policy
  * classes, not a claim that every backend has already been split out of
  * the router core.
@@ -73,6 +106,18 @@ struct LinuxSandboxProfile
 	// grant READ_FILE only. Execute, write and refer
 	// rights are never granted.
 	std::vector<std::string> readablePaths;
+	/*
+	 * Optional cgroup v2 wiring. An empty path disables it. When set,
+	 * ApplyLinuxSandbox applies the requested limits after the
+	 * capability drop and before Landlock/seccomp; any failure fails
+	 * closed. A cgroup write failure after an earlier limit remains
+	 * non-transactional, and a later Landlock/seccomp failure after a
+	 * successful cgroup write leaves the limits configured in the
+	 * delegated cgroup and the process moved into it; terminate the
+	 * worker and retry only with a fresh delegated cgroup, as documented
+	 * on ApplyLinuxCgroupV2Limits.
+	 */
+	LinuxCgroupV2Limits cgroup;
 };
 
 /*
@@ -84,8 +129,12 @@ struct LinuxSandboxProfile
  * Log, Storage, direct SSU2 and direct NTCP2 Network workers exist.
  * The Crypto profile confines RouterInfo signing and the reseed
  * verifier. Admin is a policy only. The log supervisor uses
- * `ApplyLinuxSupervisorSandbox` so it can still launch replacements.
- * FileLog tightens the Log bootstrap profile after opening the sink.
+ * `ApplyLinuxSupervisorSandbox` so it can still launch replacements;
+ * its profile is a bootstrap policy that explicitly makes no
+ * filesystem/Landlock confinement claim (restrictFilesystemReads and
+ * requireLandlock are false) because each exec'ed log child installs
+ * its own Landlock domain after opening the configured sink. FileLog
+ * tightens the Log bootstrap profile after opening the sink.
  * Neither it nor a verifier may resize files using ftruncate or
  * fallocate. A file sink also cannot clear O_APPEND with F_SETFL.
  * Storage can still resize a delegated torrent descriptor. Final
@@ -122,7 +171,13 @@ bool SealStreamWorker ();
  * socket filter tracks each installed restriction bit and socket scope
  * independently on the worker thread; a later profile can only add
  * restrictions, and re-requesting an already-covered profile is a
- * no-op. On Landlock ABI 6
+ * no-op. When the profile carries a cgroup path, its limits are applied
+ * after the capability drop and before Landlock/seccomp, so failure
+ * never falls back to an unrestricted worker. If the cgroup write
+ * succeeds and a later Landlock or seccomp step fails, the cgroup
+ * limits and membership remain applied; the worker must exit, and a
+ * retry must use a fresh delegated cgroup rather than assuming rollback
+ * or reusing that partially applied cgroup. On Landlock ABI 6
  * and newer, worker domains scope signals to the worker domain;
  * socket-denied and network roles also scope abstract UNIX sockets (the
  * local-socket log role keeps abstract syslog available).
@@ -131,8 +186,26 @@ i2p::expected<void, std::string> ApplyLinuxSandbox (const LinuxSandboxProfile & 
 // The log supervisor and its descendants may only create AF_UNIX
 // sockets. It retains fork, exec and pidfd operations for replacements.
 // The daemon spawns network workers independently. No filesystem
-// confinement is claimed for this supervisor.
+// confinement is claimed for this supervisor: applying Landlock here
+// would be inherited by the exec'ed log child and would block opening
+// the configured sink before that child installs its own role domain.
+// The supervisor profile's optional network namespace and cgroup limits
+// are applied before any child is launched.
 i2p::expected<void, std::string> ApplyLinuxSupervisorSandbox ();
+/*
+ * Apply the supervisor bootstrap subset of @a profile. It rejects a
+ * profile that permits network/persistent writes, requests deny-all
+ * sockets, requires Landlock/read confinement or carries path rules
+ * that this bootstrap cannot enforce, rather than silently installing a
+ * weaker or mismatched policy. The default Supervisor profile matches
+ * this bootstrap contract and makes no filesystem/Landlock confinement
+ * claim; each child installs its own role profile. Process-creation
+ * denial remains excluded because the supervisor needs bounded
+ * fork/exec/pidfd replacement authority. The supervisor's network
+ * namespace is primarily created by the privileged pre-exec child in
+ * Worker.cpp; the helper retries it best-effort when permitted.
+ */
+i2p::expected<void, std::string> ApplyLinuxSupervisorSandbox (const LinuxSandboxProfile & profile);
 
 /*
  * First capability stage in the forked child, **while it is still
@@ -173,33 +246,26 @@ i2p::expected<void, std::string> ApplyLinuxIpcLockdown (const LinuxSandboxProfil
  */
 i2p::expected<void, std::string> VerifyWorkerPrivileges ();
 
-/*
- * Optional cgroup v2 limits. The path must name a delegated cgroup
- * directory (not an arbitrary filesystem path); traversal rejects
- * symlinks in every component and requires a cgroup2 filesystem mount.
- * Requested controls are opened before any limit is written, so a
- * missing controller or denied delegation fails closed without an
- * open/controller-delegation partial limit update. Each control value
- * is written as one complete write (no partial continuation). Writes
- * then run in memory.max, pids.max, cgroup.procs order; a failure after
- * an earlier limit was written leaves that limit applied, so a caller
- * must terminate the worker and use a fresh delegated cgroup instead of
- * retrying. The function writes only the known cgroup control files,
- * with O_NOFOLLOW/O_CLOEXEC, and can move the current process into the
- * cgroup after setting limits.
- *
- * A cgroup is not a substitute for Landlock/seccomp: it is a resource
- * boundary, not a pathname/network capability.
- */
-struct LinuxCgroupV2Limits
-{
-	std::string path;
-	uint64_t memoryMax = 0; // 0 leaves memory.max untouched
-	uint32_t pidsMax = 0; // 0 leaves pids.max untouched
-	bool moveSelf = true;
-};
-
 i2p::expected<void, std::string> ApplyLinuxCgroupV2Limits (const LinuxCgroupV2Limits & limits);
+/*
+ * Apply explicitly delegated cgroup v2 limits configured through the
+ * environment. Wiring is disabled only when all three variables are
+ * completely unset (`getenv` returns nullptr); no cgroup enforcement is
+ * claimed in that case. If any variable is present, including an
+ * empty string, the configuration must be complete and valid:
+ *   OPENI2PD_PRIVSEP_CGROUP            absolute delegated cgroup2 path
+ *   OPENI2PD_PRIVSEP_CGROUP_MEMORY_MAX decimal bytes (> 0)
+ *   OPENI2PD_PRIVSEP_CGROUP_PIDS_MAX   decimal task count (> 0)
+ * A present-empty path or limit, a limit without a path, any malformed
+ * value, or a failed open/write fails closed instead of silently
+ * disabling or partially ignoring the request. The current process is
+ * moved into the delegated cgroup after the requested limits are
+ * written so descendants inherit membership; a later Landlock/seccomp
+ * failure leaves that cgroup state applied, so terminate the worker and
+ * retry only with a fresh delegated cgroup. Diagnostics never echo the
+ * configured path or value.
+ */
+i2p::expected<void, std::string> ApplyLinuxConfiguredCgroupV2Limits ();
 
 /*
  * Evaluation result for diagnostics and tests. It never enables a

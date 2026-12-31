@@ -36,7 +36,17 @@ i2p::expected<void, std::string> ApplyLinuxSupervisorSandbox ()
 	return i2p::unexpected ("Linux sandbox is not available on this platform");
 }
 
+i2p::expected<void, std::string> ApplyLinuxSupervisorSandbox (const LinuxSandboxProfile &)
+{
+	return i2p::unexpected ("Linux sandbox is not available on this platform");
+}
+
 i2p::expected<void, std::string> ApplyLinuxCgroupV2Limits (const LinuxCgroupV2Limits &)
+{
+	return i2p::unexpected ("cgroup v2 is not available on this platform");
+}
+
+i2p::expected<void, std::string> ApplyLinuxConfiguredCgroupV2Limits ()
 {
 	return i2p::unexpected ("cgroup v2 is not available on this platform");
 }
@@ -70,12 +80,15 @@ LinuxIsolationSupport ProbeLinuxIsolation ()
 #else
 
 #include <array>
+#include <charconv>
 #include <iterator>
 #include <cerrno>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <string_view>
+#include <system_error>
 #include <linux/audit.h>
 #include <linux/capability.h>
 #include <linux/filter.h>
@@ -712,6 +725,25 @@ namespace
 		return InstallSocketFilter (requested);
 	}
 
+	bool IsValidCgroupPath (std::string_view path)
+	{
+		if (path.empty () || path.front () != '/' || path.find ('\0') != std::string_view::npos) return false;
+		bool sawComponent = false;
+		size_t position = 0;
+		while (position < path.size ())
+		{
+			while (position < path.size () && path[position] == '/') ++position;
+			if (position >= path.size ()) break;
+			const size_t slash = path.find ('/', position);
+			const size_t end = slash == std::string_view::npos ? path.size () : slash;
+			const auto component = path.substr (position, end - position);
+			if (component == "." || component == "..") return false;
+			sawComponent = true;
+			position = end;
+		}
+		return sawComponent;
+	}
+
 	i2p::expected<void, std::string> ValidateWorkerProfile (const LinuxSandboxProfile & profile)
 	{
 		if (profile.allowNetwork && profile.allowPersistentWrites)
@@ -730,6 +762,13 @@ namespace
 			return i2p::unexpected ("readable paths require filesystem read restriction");
 		if (profile.requireNetworkNamespace && !profile.isolateNetworkNamespace)
 			return i2p::unexpected ("a required network namespace must be requested");
+		if (profile.cgroup.path.empty ())
+		{
+			if (profile.cgroup.memoryMax != 0 || profile.cgroup.pidsMax != 0)
+				return i2p::unexpected ("cgroup limits require a delegated path");
+		}
+		else if (!IsValidCgroupPath (profile.cgroup.path))
+			return i2p::unexpected ("cgroup path must name an absolute delegated directory");
 		return { };
 	}
 
@@ -1042,17 +1081,24 @@ LinuxSandboxProfile GetLinuxSandboxProfile (WorkerClass workerClass)
 		// The administrative backend is IPC-only and has no filesystem
 		// authority; keep read confinement independent of the supervisor.
 		profile.restrictFilesystemReads = true;
-		[[fallthrough]];
-	case WorkerClass::Supervisor:
 		profile.allowNetwork = false;
 		profile.allowPersistentWrites = false;
 		profile.isolateNetworkNamespace = true;
-		// The supervisor needs a fresh AF_UNIX socketpair for each log
-		// child; other roles do not need any socket.
-		if (workerClass == WorkerClass::Supervisor)
-			profile.denyInetSockets = true;
-		else
-			profile.denySocketCreation = true;
+		profile.denySocketCreation = true;
+		break;
+	case WorkerClass::Supervisor:
+		// Supervisor bootstrap policy: no filesystem/Landlock claim
+		// because the exec'ed log child opens its sink before installing
+		// its own Landlock domain. The optional empty network namespace is
+		// requested here and performed primarily by the privileged
+		// pre-exec child in Worker.cpp; the supervisor retry is
+		// best-effort. It needs a fresh AF_UNIX socketpair per log child.
+		profile.allowNetwork = false;
+		profile.allowPersistentWrites = false;
+		profile.restrictFilesystemReads = false;
+		profile.requireLandlock = false;
+		profile.isolateNetworkNamespace = true;
+		profile.denyInetSockets = true;
 		break;
 	}
 	return profile;
@@ -1109,11 +1155,15 @@ i2p::expected<void, std::string> ApplyLinuxIpcLockdown (const LinuxSandboxProfil
 /*
  * Install a complete worker profile. The order is deliberate:
  * no-new-privs first (so nothing later can regain privilege), then the
- * optional empty network namespace, then the capability drop, then
- * Landlock (which needs the delegated paths to exist), then seccomp. A
- * seccomp filter cannot be removed and Landlock can only tighten, so a
- * partially applied profile fails closed by returning an error rather
- * than serving with the remaining steps skipped.
+ * optional empty network namespace, then the capability drop, then any
+ * configured delegated cgroup v2 limits, then Landlock (which needs the
+ * delegated paths to exist), then seccomp. A seccomp filter cannot be
+ * removed and Landlock can only tighten, so a partially applied profile
+ * fails closed by returning an error rather than serving with the
+ * remaining steps skipped. If cgroup limits or cgroup.procs were written
+ * and a later Landlock or seccomp step fails, that cgroup state remains
+ * applied and the process must exit; do not retry with the same
+ * partially applied delegated cgroup, use a fresh one instead.
  * A best-effort namespace is not a boundary claim: when
  * unshare(CLONE_NEWNET) fails without requireNetworkNamespace, seccomp
  * remains the enforced network policy for that worker.
@@ -1133,6 +1183,10 @@ i2p::expected<void, std::string> ApplyLinuxSandbox (const LinuxSandboxProfile & 
 #endif
 	}
 	if (auto caps = DropCapabilities (); !caps) return caps;
+	if (!profile.cgroup.path.empty ())
+	{
+		if (auto cgroup = ApplyLinuxCgroupV2Limits (profile.cgroup); !cgroup) return cgroup;
+	}
 	if (auto landlock = ApplyLandlock (profile); !landlock) return landlock;
 	return ApplySocketFilter (profile, false);
 }
@@ -1143,12 +1197,48 @@ i2p::expected<void, std::string> ApplyLinuxSandbox (const LinuxSandboxProfile & 
  * here would also constrain the executable and the log files opened
  * by each child, so the child installs Landlock after sink setup.
  */
-i2p::expected<void, std::string> ApplyLinuxSupervisorSandbox ()
+i2p::expected<void, std::string> ApplyLinuxSupervisorSandbox (const LinuxSandboxProfile & profile)
 {
+	if (auto checked = ValidateWorkerProfile (profile); !checked) return checked;
+	// The supervisor bootstrap only owns the AF_UNIX socket and child
+	// launch boundary and makes no filesystem/Landlock confinement claim.
+	// Refuse a profile whose requested network, write, socket, Landlock,
+	// read-confinement or path authority cannot be represented instead of
+	// silently applying a mismatched or weaker policy.
+	if (profile.allowNetwork || profile.allowPersistentWrites || !profile.denyInetSockets || profile.denySocketCreation
+		|| profile.restrictFilesystemReads || profile.requireLandlock || !profile.writablePaths.empty ()
+		|| !profile.readablePaths.empty ())
+		return i2p::unexpected ("invalid Linux supervisor sandbox profile");
 	if (prctl (PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
 		return i2p::unexpected (std::string ("PR_SET_NO_NEW_PRIVS: ") + strerror (errno));
+	if (profile.isolateNetworkNamespace)
+	{
+#ifdef CLONE_NEWNET
+		if (unshare (CLONE_NEWNET) != 0 && profile.requireNetworkNamespace)
+			return i2p::unexpected (std::string ("unshare(CLONE_NEWNET): ") + strerror (errno));
+#else
+		if (profile.requireNetworkNamespace) return i2p::unexpected ("CLONE_NEWNET is not available on this kernel");
+#endif
+	}
 	if (auto caps = DropCapabilities (); !caps) return caps;
+	if (!profile.cgroup.path.empty ())
+	{
+		if (auto cgroup = ApplyLinuxCgroupV2Limits (profile.cgroup); !cgroup) return cgroup;
+	}
+	// Do not install Landlock or process-creation denial here: a
+	// Landlock domain would be inherited by the exec'ed log child and
+	// block opening its configured sink before the child installs its
+	// own role profile, and the supervisor needs fork/exec/pidfd for
+	// bounded log-worker replacement. If the following socket-filter
+	// installation fails after a successful cgroup write, the cgroup
+	// limits/membership remain applied; the supervisor exits and must
+	// not be retried against the same partially applied delegated cgroup.
 	return InstallSocketFilter (SocketFilterRestrictions { FilterCommon, SocketScope::UnixOnly });
+}
+
+i2p::expected<void, std::string> ApplyLinuxSupervisorSandbox ()
+{
+	return ApplyLinuxSupervisorSandbox (GetLinuxSandboxProfile (WorkerClass::Supervisor));
 }
 
 namespace
@@ -1256,8 +1346,7 @@ namespace
 
 i2p::expected<void, std::string> ApplyLinuxCgroupV2Limits (const LinuxCgroupV2Limits & limits)
 {
-	if (limits.path.empty () || limits.path.front () != '/' || limits.path.find ('\0') != std::string::npos
-		|| limits.path.find_first_not_of ('/') == std::string::npos)
+	if (!IsValidCgroupPath (limits.path))
 		return i2p::unexpected ("cgroup path must name an absolute delegated directory");
 	struct OwnedFd
 	{
@@ -1337,6 +1426,51 @@ i2p::expected<void, std::string> ApplyLinuxCgroupV2Limits (const LinuxCgroupV2Li
 		if (!moved) return moved;
 	}
 	return { };
+}
+
+i2p::expected<void, std::string> ApplyLinuxConfiguredCgroupV2Limits ()
+{
+	const char * configuredPath = std::getenv ("OPENI2PD_PRIVSEP_CGROUP");
+	const char * configuredMemory = std::getenv ("OPENI2PD_PRIVSEP_CGROUP_MEMORY_MAX");
+	const char * configuredPids = std::getenv ("OPENI2PD_PRIVSEP_CGROUP_PIDS_MAX");
+	const bool hasPath = configuredPath != nullptr;
+	const bool hasMemory = configuredMemory != nullptr;
+	const bool hasPids = configuredPids != nullptr;
+	// Disable only when all three variables are completely unset. Any
+	// present variable (including a present-empty path or limit) opts in
+	// and must be complete and valid, failing closed otherwise.
+	if (!hasPath && !hasMemory && !hasPids) return { };
+	if (!hasPath) return i2p::unexpected ("cgroup v2 limits require OPENI2PD_PRIVSEP_CGROUP");
+	LinuxCgroupV2Limits limits;
+	limits.path = configuredPath;
+	if (!IsValidCgroupPath (limits.path))
+		return i2p::unexpected ("delegated cgroup v2 path must be absolute and non-root");
+	auto parseDecimalU64 = [] (const char * text, uint64_t & value) -> bool
+	{
+		if (!text || !*text) return false;
+		const std::string_view view (text);
+		uint64_t parsed = 0;
+		const auto result = std::from_chars (view.data (), view.data () + view.size (), parsed);
+		if (result.ec != std::errc () || result.ptr != view.data () + view.size () || parsed == 0) return false;
+		value = parsed;
+		return true;
+	};
+	auto parseDecimalU32 = [] (const char * text, uint32_t & value) -> bool
+	{
+		if (!text || !*text) return false;
+		const std::string_view view (text);
+		uint32_t parsed = 0;
+		const auto result = std::from_chars (view.data (), view.data () + view.size (), parsed);
+		if (result.ec != std::errc () || result.ptr != view.data () + view.size () || parsed == 0) return false;
+		value = parsed;
+		return true;
+	};
+	if (configuredMemory && !parseDecimalU64 (configuredMemory, limits.memoryMax))
+		return i2p::unexpected ("invalid OPENI2PD_PRIVSEP_CGROUP_MEMORY_MAX value");
+	if (configuredPids && !parseDecimalU32 (configuredPids, limits.pidsMax))
+		return i2p::unexpected ("invalid OPENI2PD_PRIVSEP_CGROUP_PIDS_MAX value");
+	limits.moveSelf = true;
+	return ApplyLinuxCgroupV2Limits (limits);
 }
 
 LinuxIsolationSupport ProbeLinuxIsolation ()

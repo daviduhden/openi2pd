@@ -36,7 +36,11 @@ namespace i2p::privsep
  * endpoint of the control socketpair. The supervisor owns the log
  * worker process and forwards structured records. It never opens the
  * log file. The Linux supervisor retains the filesystem rights of its
- * account. OpenBSD removes path access after preparing both workers.
+ * account (Landlock is intentionally installed only by the exec'ed
+ * child), while applying its optional network namespace, delegated
+ * cgroup v2 limits and AF_UNIX-only seccomp filter before launching or
+ * replacing children. OpenBSD removes path access after preparing both
+ * workers.
  */
 int RunSupervisor (int fd);
 

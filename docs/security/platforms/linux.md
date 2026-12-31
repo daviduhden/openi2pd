@@ -44,13 +44,29 @@ socket restrictions where supported, while preserving local syslog), and
 track independent seccomp restriction bits so a later profile can only add
 and never skip a stricter request. Seccomp denies io_uring,
 process-helper, mount and namespace operations and rejects the x32 ABI.
-When cgroup v2 controls are delegated, the worker pre-opens bounded
-memory/pids controls with root and all-slash path rejection, no-follow
-traversal and complete single-value writes; an ordering failure leaves an
-earlier limit in place rather than claiming rollback. Worker spawn reserves
-a bounded child slot before setup, closes unrelated descriptors and pins
-descriptors 0–5. The worker is single-threaded after sandbox installation;
-the client pump thread runs in the parent.
+Delegated cgroup v2 limits are opt-in through `OPENI2PD_PRIVSEP_CGROUP*`:
+wiring is disabled only when all three variables are unset, and any present
+variable, including an empty value, opts in and must be valid or the worker
+fails closed before role code runs. `OPENI2PD_PRIVSEP_CGROUP` must name an
+absolute non-root delegated cgroup v2 directory, while
+`OPENI2PD_PRIVSEP_CGROUP_MEMORY_MAX` and
+`OPENI2PD_PRIVSEP_CGROUP_PIDS_MAX` are positive decimal values. Controls are
+pre-opened with no-follow traversal and complete single-value writes before
+the process moves into the cgroup. Writes are non-transactional: a failure
+after an earlier limit write leaves that limit applied, and a later
+Landlock or seccomp failure leaves the cgroup limits and membership in
+place, so terminate the worker and retry only with a fresh delegated
+cgroup. Diagnostics never echo the configured path or values. There is no
+`cgroup.kill`, automatic subgroup creation or configuration option yet.
+The supervisor's optional empty network namespace is attempted by the
+privileged pre-exec child and retried best-effort; the supervisor installs
+no Landlock domain because an inherited domain would block the exec'ed log
+child from opening its sink, keeps its AF_UNIX-only seccomp filter and
+fork/exec/pidfd authority, and each log child installs its own Landlock
+domain after sink setup. Worker spawn reserves a bounded child slot before
+setup, closes unrelated descriptors and pins descriptors 0–5. The worker is
+single-threaded after sandbox installation; the client pump thread runs in
+the parent.
 
 POSIX persistence uses the shared directory-sync policy across
 Sybil/mail/worker/torrent filesystem paths so an unsupported directory
@@ -60,7 +76,8 @@ durability remains strict.
 ## Limits
 
 The core still has legacy combined network/write authority and no worker
-sandbox. cgroup-v2 enforcement, empty network namespaces where
+sandbox. Delegated cgroup v2 limits require explicit environment opt-in;
+`cgroup.kill`, automatic subgroups, empty network namespaces where
 `CAP_SYS_ADMIN` is absent, kernel-ABI differences and same-UID sibling
 processes remain limitations. These behaviors require manual validation on
 target kernels. Current capability and validation details are in

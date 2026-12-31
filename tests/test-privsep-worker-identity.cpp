@@ -471,6 +471,19 @@ int main (int argc, char ** argv)
 	for (auto role : { WorkerRole::RouterStorageInherited, WorkerRole::TorrentStorageInherited,
 			 WorkerRole::DataStorageInherited, WorkerRole::TorrentStorageSupervisor })
 		assert (WorkerRoleTakesInheritedRoot (role));
+	// The early privileged network-namespace table is a role contract:
+	// Supervisor must stay included because its post-exec sandbox retry
+	// has already lost CAP_SYS_ADMIN, while Network must keep its external
+	// transport namespace and TorrentStorageSupervisor is not a Linux
+	// worker namespace role.
+	for (auto role : { WorkerRole::Log, WorkerRole::Supervisor, WorkerRole::ReseedVerifier,
+			 WorkerRole::RouterSigner, WorkerRole::RouterStorage, WorkerRole::RouterStorageInherited,
+			 WorkerRole::DataStorage, WorkerRole::DataStorageInherited, WorkerRole::TorrentStorage,
+			 WorkerRole::TorrentStorageInherited })
+		assert (WorkerRoleWantsNetworkNamespace (role));
+	assert (!WorkerRoleWantsNetworkNamespace (WorkerRole::Network));
+	assert (!WorkerRoleWantsNetworkNamespace (WorkerRole::TorrentStorageSupervisor));
+	assert (!WorkerRoleWantsNetworkNamespace (static_cast<WorkerRole> (0)));
 	{
 		auto wrongRoot = SpawnWorkerWithRoot ("log", { }, 0);
 		assert (!wrongRoot.has_value ());

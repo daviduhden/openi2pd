@@ -416,7 +416,11 @@ includes regressions for the [separate imsg adapter](ipc-protocol.md).
 4. Validate the [OpenBSD lifecycle](openbsd-validation.md), Linux
    kernel restrictions, [Windows process policy](windows-worker-ipc.md)
    and [Android UID boundaries](process-capabilities.md#android)
-   separately. Existing Linux cgroup helpers still need integration.
+   separately. Linux delegated cgroup v2 limits are opt-in only through the
+   `OPENI2PD_PRIVSEP_CGROUP*` environment contract (no configuration key,
+   automatic subgroups or `cgroup.kill` yet), with non-transactional
+   failure semantics described in
+   [process capabilities](process-capabilities.md#linux-kernel-floors-and-failure-modes).
 
 See the [capability inventory](process-capabilities.md),
 [IPC contract](ipc-protocol.md) and [threat model](threat-model.md).

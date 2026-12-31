@@ -889,7 +889,11 @@ int RunSupervisor (int fd)
 #else
 #if defined(__linux__)
 	// Only log workers descend from this process. Apply their common
-	// socket boundary before accepting configuration. The daemon starts
+	// optional network namespace, capability drop, delegated cgroup
+	// limits and AF_UNIX socket boundary before accepting configuration
+	// or spawning a child. Landlock stays with the exec'ed child because
+	// the supervisor must keep exec and the child must open its configured
+	// sink before installing its own role domain. The daemon starts
 	// storage and network workers outside this inherited filter.
 	auto sandbox = ApplyLinuxSupervisorSandbox ();
 	if (!sandbox)
