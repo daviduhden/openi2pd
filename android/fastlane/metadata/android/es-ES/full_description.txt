@@ -1,0 +1,9 @@
+<b>I2P</b> (Invisible Internet Protocol, Protocolo de Internet Invisible) es una capa de red anónima universal.
+Todas las comunicaciones sobre I2P son anónimas y están cifradas de extremo a extremo; los participantes no revelan sus direcciones IP reales.
+
+<b>Cliente I2P</b> es el software utilizado para crear y usar redes I2P anónimas.
+Estas redes se usan habitualmente para aplicaciones anónimas de igual a igual (intercambio de archivos, criptomonedas) y aplicaciones anónimas cliente-servidor (sitios web, mensajería instantánea, servidores de chat).
+
+<b>I2P</b> permite que personas de todo el mundo se comuniquen y compartan información sin restricciones.
+
+Para obtener más información sobre <b>I2P</b>, puedes leer el <a href="https://en.m.wikipedia.org/wiki/I2P">artículo en Wikipedia</a>.
