@@ -17,6 +17,31 @@
   #error Pass the four-part Windows version as I2Pd_Ver
 #endif
 
+; Distinct per-application ICO binaries are pending generation from the
+; canonical application SVGs under assets/branding/icons/app/ (see the
+; pending icon generation note in build/CMakeLists.txt). When a generated
+; Win32/openi2pd-<app>.ico exists, install it and use it for that
+; application's shortcut; otherwise retain the existing i2pd.exe icon
+; fallback. The installer identity and artifact names stay unchanged.
+#ifexist AddBackslash(SourcePath) + "..\Win32\openi2pd-tui.ico"
+  #define I2Pd_TuiIcon "{app}\openi2pd-tui.ico"
+  #define I2Pd_HasTuiIcon
+#else
+  #define I2Pd_TuiIcon "{app}\i2pd.exe"
+#endif
+#ifexist AddBackslash(SourcePath) + "..\Win32\openi2pd-mail.ico"
+  #define I2Pd_MailIcon "{app}\openi2pd-mail.ico"
+  #define I2Pd_HasMailIcon
+#else
+  #define I2Pd_MailIcon "{app}\i2pd.exe"
+#endif
+#ifexist AddBackslash(SourcePath) + "..\Win32\openi2pd-irc.ico"
+  #define I2Pd_IrcIcon "{app}\openi2pd-irc.ico"
+  #define I2Pd_HasIrcIcon
+#else
+  #define I2Pd_IrcIcon "{app}\i2pd.exe"
+#endif
+
 [Setup]
 AppName={#I2Pd_AppName}
 AppVersion={#I2Pd_TextVer}
@@ -75,23 +100,31 @@ Name: "zhHans"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 [CustomMessages]
 en.RouterHint=Start the openi2pd router
 en.ConsoleHint=Monitor and control your running openi2pd router in a terminal
+en.MailHint=Open the standalone openi2pd mail client
+en.IrcHint=Open the openi2pd IRC client
 en.ManualHint=Open the offline openi2pd manual in English
 en.ReadmeHint=Read the openi2pd project overview in English
 #ifdef I2Pd_Spanish
 es.RouterHint=Inicia el router openi2pd
 es.ConsoleHint=Supervisa y controla desde el terminal tu router openi2pd en ejecución
+es.MailHint=Abre el cliente de correo independiente de openi2pd
+es.IrcHint=Abre el cliente IRC de openi2pd
 es.ManualHint=Abre el manual local de openi2pd en inglés
 es.ReadmeHint=Lee la presentación del proyecto openi2pd en inglés
 #endif
 #ifdef I2Pd_Russian
 ru.RouterHint=Запустить маршрутизатор openi2pd
 ru.ConsoleHint=Следите за работой маршрутизатора openi2pd и управляйте им в терминале
+ru.MailHint=Открыть отдельный почтовый клиент openi2pd
+ru.IrcHint=Открыть IRC-клиент openi2pd
 ru.ManualHint=Открыть локальное руководство по openi2pd на английском языке
 ru.ReadmeHint=Прочитать описание проекта openi2pd на английском языке
 #endif
 #ifdef I2Pd_ChineseSimplified
 zhHans.RouterHint=启动 openi2pd 路由器
 zhHans.ConsoleHint=在终端中监控和管理正在运行的 openi2pd 路由器
+zhHans.MailHint=打开 openi2pd 独立邮件客户端
+zhHans.IrcHint=打开 openi2pd IRC 客户端
 zhHans.ManualHint=打开 openi2pd 英文离线手册
 zhHans.ReadmeHint=阅读 openi2pd 英文项目简介
 #endif
@@ -103,6 +136,15 @@ Source: ..\build-output\stage32\i2pd.exe; DestDir: {app}; DestName: i2pd.exe; Fl
 Source: ..\build-output\stage64\i2pd.exe; DestDir: {app}; DestName: i2pd.exe; Flags: ignoreversion; Check: IsWin64; MinVersion: 10.0
 Source: ..\build-output\stage32\i2pd-tui.exe; DestDir: {app}; DestName: i2pd-tui.exe; Flags: ignoreversion; Check: not IsWin64; MinVersion: 10.0
 Source: ..\build-output\stage64\i2pd-tui.exe; DestDir: {app}; DestName: i2pd-tui.exe; Flags: ignoreversion; Check: IsWin64; MinVersion: 10.0
+#ifdef I2Pd_HasTuiIcon
+Source: ..\Win32\openi2pd-tui.ico; DestDir: {app}; DestName: openi2pd-tui.ico; Flags: ignoreversion
+#endif
+#ifdef I2Pd_HasMailIcon
+Source: ..\Win32\openi2pd-mail.ico; DestDir: {app}; DestName: openi2pd-mail.ico; Flags: ignoreversion
+#endif
+#ifdef I2Pd_HasIrcIcon
+Source: ..\Win32\openi2pd-irc.ico; DestDir: {app}; DestName: openi2pd-irc.ico; Flags: ignoreversion
+#endif
 Source: ..\build-output\stage32\tools_x32\*.exe; DestDir: {app}; Flags: ignoreversion; Check: not IsWin64; MinVersion: 10.0
 Source: ..\build-output\stage64\tools_x64\*.exe; DestDir: {app}; Flags: ignoreversion; Check: IsWin64; MinVersion: 10.0
 Source: ..\build-output\stage32\*.dll; DestDir: {app}; Flags: ignoreversion; Check: not IsWin64; MinVersion: 10.0
@@ -122,7 +164,9 @@ Source: ..\contrib\tunnels.d\*; DestDir: {userappdata}\i2pd\tunnels.d; Flags: on
 ; Shortcut names are filenames. Localize their descriptions so an
 ; upgrade in a different language updates the same shortcuts.
 Name: "{group}\openi2pd"; Filename: "{app}\i2pd.exe"; Comment: "{cm:RouterHint}"
-Name: "{group}\openi2pd TUI"; Filename: "{app}\i2pd-tui.exe"; IconFilename: "{app}\i2pd.exe"; Comment: "{cm:ConsoleHint}"; Flags: createonlyiffileexists
+Name: "{group}\openi2pd TUI"; Filename: "{app}\i2pd-tui.exe"; IconFilename: {#I2Pd_TuiIcon}; Comment: "{cm:ConsoleHint}"; Flags: createonlyiffileexists
+Name: "{group}\openi2pd Mail"; Filename: "{app}\i2pd-mail.exe"; IconFilename: {#I2Pd_MailIcon}; Comment: "{cm:MailHint}"; Flags: createonlyiffileexists
+Name: "{group}\openi2pd IRC"; Filename: "{app}\i2pd-irc.exe"; IconFilename: {#I2Pd_IrcIcon}; Comment: "{cm:IrcHint}"; Flags: createonlyiffileexists
 Name: "{group}\openi2pd Manual"; Filename: "{win}\hh.exe"; Parameters: """{app}\openi2pd.chm"""; WorkingDir: "{app}"; Comment: "{cm:ManualHint}"
 Name: "{group}\Readme"; Filename: "{app}\Readme.txt"; Comment: "{cm:ReadmeHint}"
 

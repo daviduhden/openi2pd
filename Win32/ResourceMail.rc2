@@ -1,0 +1,66 @@
+/*
+ * See the LICENSE file at the top of the project tree for copyright
+ * and license details.
+ *
+ * openi2pd: ResourceMail.
+ *
+ * Defines the application icon and English (United States) VERSIONINFO
+ * block for i2pd-mail.exe. File and product versions derive from
+ * version.h. Until a distinct openi2pd-mail.ico is generated from
+ * assets/branding/icons/app/openi2pd-mail.svg (see the pending icon
+ * generation note in build/CMakeLists.txt), the build embeds the interim
+ * openi2pd.ico; defining I2PD_APP_ICON_MAIL selects the distinct icon.
+ *
+ */
+
+#ifdef APSTUDIO_INVOKED
+#error this file is not editable by Microsoft Visual C++
+#endif //APSTUDIO_INVOKED
+
+#include "resource.h"
+#include "winres.h"
+#include "../libi2pd/version.h"
+
+#if !defined(AFX_RESOURCE_DLL) || defined(AFX_TARG_ENU)
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+#pragma code_page(1252)
+
+#if defined(I2PD_APP_ICON_MAIL)
+MAINICON ICON "openi2pd-mail.ico"
+#else
+MAINICON ICON "openi2pd.ico"
+#endif
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION I2PD_VERSION_MAJOR,I2PD_VERSION_MINOR,I2PD_VERSION_MICRO,I2PD_VERSION_PATCH
+ PRODUCTVERSION I2PD_VERSION_MAJOR,I2PD_VERSION_MINOR,I2PD_VERSION_MICRO,I2PD_VERSION_PATCH
+ FILEFLAGSMASK 0x3fL
+#ifdef _DEBUG
+ FILEFLAGS 0x1L
+#else
+ FILEFLAGS 0x0L
+#endif
+ FILEOS 0x40004L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "openi2pd"
+            VALUE "FileDescription", "openi2pd mail client"
+            VALUE "FileVersion", I2PD_VERSION
+            VALUE "InternalName", "i2pd-mail"
+            VALUE "LegalCopyright", "Copyright (C) 2013-2026, The PurpleI2P Project; Copyright (C) 2026, David Uhden Collado"
+            VALUE "OriginalFilename", "i2pd-mail.exe"
+            VALUE "ProductName", "openi2pd"
+            VALUE "ProductVersion", I2PD_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
+#endif // English (United States) resources

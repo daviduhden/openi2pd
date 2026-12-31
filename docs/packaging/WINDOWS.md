@@ -53,8 +53,10 @@ of the current installer contract, and service behavior under a
 different account remains a separate validation item. Optional native
 `i2pd-mail.exe`/`i2pd-irc.exe` clients can be built from source with
 `I2PD_BUILD_MAIL=ON`/`I2PD_BUILD_IRC=ON`; they are statically reviewed and
-are not yet staged by this helper or installer (their provider DLLs),
-licences and payload require a separate packaging validation. See
+are not yet staged by this helper or installer (their provider DLLs,
+licences and payload require a separate packaging validation). The installer
+source registers conditional Start menu entries for those executables when
+present. See
 [Building on Windows](../devs/building/windows.md) and
 [TUI on Windows](../TUI-WINDOWS.md).
 
@@ -67,17 +69,34 @@ shortcut even if the installer language changes.
 | Shortcut | Purpose |
 |---|---|
 | **openi2pd** | Start the router with the current user's configuration. |
-| **openi2pd TUI** | Connect to the running router through the user's local named pipe. The shortcut uses the icon in `i2pd.exe`. |
+| **openi2pd TUI** | Connect to the running router through the user's local named pipe. |
+| **openi2pd Mail** | Open `i2pd-mail.exe` when the optional client is installed. |
+| **openi2pd IRC** | Open `i2pd-irc.exe` when the optional client is installed. |
 | **openi2pd Manual** | Open the installed English manual in Windows HTML Help. |
 | **Readme** | Open the installed project overview. |
 
-For a service or a custom data directory, launch `i2pd-tui.exe` from
-a terminal with the [matching endpoint options](../TUI-WINDOWS.md).
-The shortcut supplies no options and grants no extra pipe access.
-Shortcut and shell icons come from `Win32/openi2pd.ico` derived from
-`assets/branding/symbol.svg`; the visible product name is `openi2pd` while
-the installer directory `Open I2Pd`, AppID and `setup_open-i2pd_v...` artifact
-prefix remain frozen upgrade identities. Follow the
+The TUI, Mail and IRC entries use `createonlyiffileexists`, so an optional
+client shortcut appears only when its executable is present. For a service or
+a custom data directory, launch `i2pd-tui.exe` from a terminal with the
+[matching endpoint options](../TUI-WINDOWS.md). The shortcut supplies no
+options and grants no extra pipe access.
+
+When a Windows resource compiler is available, the build attaches English
+(United States) `VERSIONINFO` resources derived from `libi2pd/version.h`
+through `Win32/Resource.rc2` for the router and `Win32/ResourceTui.rc2`,
+`Win32/ResourceMail.rc2` and `Win32/ResourceIrc.rc2` for `i2pd-tui.exe`,
+`i2pd-mail.exe` and `i2pd-irc.exe`. All currently embed the interim
+`Win32/openi2pd.ico`
+derived from `assets/branding/symbol.svg`. Distinct per-application
+`Win32/openi2pd-{tui,mail,irc}.ico` files are pending generation from the
+canonical application SVGs under `assets/branding/icons/app/` in authorized
+tooling; when a distinct file exists, the matching `I2PD_APP_ICON_*` macro
+selects it in the resource script and the installer installs and prefers it.
+Until then, each client's shortcut falls back to the `i2pd.exe` icon (the
+router and Setup keep using `Win32/openi2pd.ico`). The visible product name is
+`openi2pd` while the installer directory `Open I2Pd`, AppID and
+`setup_open-i2pd_v...` artifact prefix remain frozen upgrade identities.
+Follow the
 [brand guidelines](../design/BRAND-GUIDELINES.md) and
 [iconography](../design/ICONOGRAPHY.md#platform-mapping) when revising
 installer or desktop artwork.
@@ -103,7 +122,8 @@ The helper does not download them.
 | Russian | `ru` | `Languages\Russian.isl` |
 | Simplified Chinese | `zhHans` | `Languages\ChineseSimplified.isl` |
 
-The installer language controls Setup and the shortcut descriptions.
+The installer language controls Setup and the shortcut descriptions,
+including the Mail and IRC hints when those optional executables are present.
 The desktop router uses its `lang` setting for the notification area,
 status window and prompts. The router preserves the caller's console
 code pages. Windows supplies standard dialog button labels. The
@@ -247,8 +267,10 @@ Use a disposable Windows installation to rehearse an upgrade.
 5. Verify `i2pd.exe --version`, `i2pd-tui.exe --version`, the manual's
    Start menu shortcut and CHM contents, runtime DLL resolution, the
    existing router identity, configured clients/tunnels and storage
-   access. Check that no Perl runtime or `i2pdctl` requirement was
-   introduced into the release ZIP/installer.
+   access. Inspect each executable's PE `VERSIONINFO` and icon resource, and
+   confirm the installer shortcut icon fallback both with and without the
+   optional per-application ICO files. Check that no Perl runtime or
+   `i2pdctl` requirement was introduced into the release ZIP/installer.
 6. Uninstall through Windows Apps/Inno Setup and verify that the
    installed binaries, CHM and Start menu entries are removed while
    `%APPDATA%\i2pd` configuration and state remain. Remove userappdata

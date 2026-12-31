@@ -101,11 +101,66 @@ foreach(package_metadata IN ITEMS "${rpm_spec}" "${rpm_git_spec}" "${static_spec
 endforeach()
 assert_present("${homebrew_formula}" "license \"BSD-3-Clause\"" "Homebrew formula SPDX license")
 
-# The Windows resource is a legal notice, not a build detail.
+# The Windows resources are legal notices, not build details. Every
+# executable resource script must carry the same company/product
+# identity, executable metadata, licence holders and version macros.
 assert_present("${win_resource}" "The PurpleI2P Project" "Windows LegalCopyright upstream holder")
 assert_present("${win_resource}" "David Uhden Collado" "Windows LegalCopyright fork holder")
 assert_present("${win_installer}" "The PurpleI2P Project" "Windows installer copyright upstream holder")
 assert_present("${win_installer}" "David Uhden Collado" "Windows installer copyright fork holder")
+
+set(windows_resource_specs
+  "Resource.rc2|i2pd|i2pd.exe|openi2pd I2P router"
+  "ResourceTui.rc2|i2pd-tui|i2pd-tui.exe|openi2pd terminal user interface"
+  "ResourceMail.rc2|i2pd-mail|i2pd-mail.exe|openi2pd mail client"
+  "ResourceIrc.rc2|i2pd-irc|i2pd-irc.exe|openi2pd IRC client")
+foreach(spec IN LISTS windows_resource_specs)
+  string(REPLACE "|" ";" fields "${spec}")
+  list(GET fields 0 resource_name)
+  list(GET fields 1 internal_name)
+  list(GET fields 2 original_filename)
+  list(GET fields 3 file_description)
+  read_required("${PROJECT_ROOT}/Win32/${resource_name}" windows_resource)
+  assert_present("${windows_resource}"
+    "See the LICENSE file at the top of the project tree"
+    "Windows ${resource_name} short LICENSE reference")
+  assert_absent("${windows_resource}" "SPDX-License-Identifier"
+    "Windows ${resource_name} must use the short LICENSE reference")
+  if(resource_name STREQUAL "Resource.rc2")
+    assert_present("${windows_resource}" "#include \"version.h\""
+      "Windows ${resource_name} version.h include")
+  else()
+    assert_present("${windows_resource}" "#include \"../libi2pd/version.h\""
+      "Windows ${resource_name} version.h include")
+  endif()
+  assert_present("${windows_resource}"
+    "FILEVERSION I2PD_VERSION_MAJOR,I2PD_VERSION_MINOR,I2PD_VERSION_MICRO,I2PD_VERSION_PATCH"
+    "Windows ${resource_name} file version macros")
+  assert_present("${windows_resource}"
+    "PRODUCTVERSION I2PD_VERSION_MAJOR,I2PD_VERSION_MINOR,I2PD_VERSION_MICRO,I2PD_VERSION_PATCH"
+    "Windows ${resource_name} product version macros")
+  assert_present("${windows_resource}" [=[VALUE "CompanyName", "openi2pd"]=]
+    "Windows ${resource_name} company identity")
+  assert_present("${windows_resource}" [=[VALUE "ProductName", "openi2pd"]=]
+    "Windows ${resource_name} product identity")
+  assert_present("${windows_resource}"
+    "VALUE \"FileDescription\", \"${file_description}\""
+    "Windows ${resource_name} file description")
+  assert_present("${windows_resource}" "VALUE \"InternalName\", \"${internal_name}\""
+    "Windows ${resource_name} internal name")
+  assert_present("${windows_resource}"
+    "VALUE \"OriginalFilename\", \"${original_filename}\""
+    "Windows ${resource_name} original filename")
+  assert_present("${windows_resource}" [=[VALUE "FileVersion", I2PD_VERSION]=]
+    "Windows ${resource_name} file version string")
+  assert_present("${windows_resource}" [=[VALUE "ProductVersion", I2PD_VERSION]=]
+    "Windows ${resource_name} product version string")
+  assert_present("${windows_resource}"
+    [=[VALUE "LegalCopyright", "Copyright (C) 2013-2026, The PurpleI2P Project; Copyright (C) 2026, David Uhden Collado"]=]
+    "Windows ${resource_name} full legal copyright")
+  assert_present("${windows_resource}" [=[VALUE "Translation", 0x409, 1200]=]
+    "Windows ${resource_name} English translation block")
+endforeach()
 
 # The notice inventory and project license scope must stay explicit.
 foreach(needle IN ITEMS "BSD-3-Clause" "tools/LICENSE" "android/LICENSE"

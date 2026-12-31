@@ -334,6 +334,84 @@ foreach(required IN ITEMS "MINIUPNPC_API_VERSION" "LESS 17")
   endif()
 endforeach()
 
+# Windows PE resources: every maintained executable target has its own
+# VERSIONINFO block derived from version.h, and the resource scripts are
+# only attached below the WIN32/RC guard. Distinct application ICOs are
+# pending; the existing openi2pd.ico is the interim fallback.
+foreach(required IN ITEMS
+    "function(i2pd_attach_windows_resource"
+    "if(NOT WIN32 OR NOT CMAKE_RC_COMPILER)"
+    "LANGUAGE RC"
+    "i2pd_attach_windows_resource(i2pd-tui"
+    "Win32/ResourceTui.rc2"
+    "i2pd_attach_windows_resource(i2pd-mail"
+    "Win32/ResourceMail.rc2"
+    "i2pd_attach_windows_resource(i2pd-irc"
+    "Win32/ResourceIrc.rc2")
+  assert_present("${top_cmake_text}" "${required}"
+    "Windows executable resource attachment")
+endforeach()
+assert_present("${top_cmake_text}"
+  "OBJECT_DEPENDS \"\${PROJECT_ROOT}/Win32/openi2pd.ico;\${PROJECT_ROOT}/libi2pd/version.h\""
+  "Windows router resource must track its icon and version.h")
+
+set(windows_resource_specs
+  "Resource.rc2|i2pd.exe|openi2pd I2P router|i2pd|I2PD_APP_ICON_ROUTER"
+  "ResourceTui.rc2|i2pd-tui.exe|openi2pd terminal user interface|i2pd-tui|I2PD_APP_ICON_TUI"
+  "ResourceMail.rc2|i2pd-mail.exe|openi2pd mail client|i2pd-mail|I2PD_APP_ICON_MAIL"
+  "ResourceIrc.rc2|i2pd-irc.exe|openi2pd IRC client|i2pd-irc|I2PD_APP_ICON_IRC")
+foreach(spec IN LISTS windows_resource_specs)
+  string(REPLACE "|" ";" fields "${spec}")
+  list(GET fields 0 resource_name)
+  list(GET fields 1 original_filename)
+  list(GET fields 2 file_description)
+  list(GET fields 3 internal_name)
+  list(GET fields 4 app_icon_define)
+  read_required("${PROJECT_ROOT}/Win32/${resource_name}" windows_resource)
+  assert_present("${windows_resource}"
+    "PRODUCTVERSION I2PD_VERSION_MAJOR,I2PD_VERSION_MINOR,I2PD_VERSION_MICRO,I2PD_VERSION_PATCH"
+    "Windows ${resource_name} product version")
+  assert_present("${windows_resource}" [=[VALUE "CompanyName", "openi2pd"]=]
+    "Windows ${resource_name} company identity")
+  assert_present("${windows_resource}" [=[VALUE "ProductName", "openi2pd"]=]
+    "Windows ${resource_name} product identity")
+  assert_present("${windows_resource}" "VALUE \"FileDescription\", \"${file_description}\""
+    "Windows ${resource_name} file description")
+  assert_present("${windows_resource}" "VALUE \"InternalName\", \"${internal_name}\""
+    "Windows ${resource_name} internal name")
+  assert_present("${windows_resource}" "VALUE \"OriginalFilename\", \"${original_filename}\""
+    "Windows ${resource_name} original filename")
+  assert_present("${windows_resource}"
+    [=[VALUE "LegalCopyright", "Copyright (C) 2013-2026, The PurpleI2P Project; Copyright (C) 2026, David Uhden Collado"]=]
+    "Windows ${resource_name} legal copyright")
+  assert_present("${windows_resource}" "VALUE \"ProductVersion\", I2PD_VERSION"
+    "Windows ${resource_name} product version string")
+  if(NOT resource_name STREQUAL "Resource.rc2")
+    string(REPLACE "i2pd" "openi2pd" app_icon "${internal_name}")
+    assert_present("${windows_resource}" [=[MAINICON ICON "openi2pd.ico"]=]
+      "Windows ${resource_name} interim icon fallback")
+    assert_present("${windows_resource}" "MAINICON ICON \"${app_icon}.ico\""
+      "Windows ${resource_name} distinct icon path")
+    assert_present("${windows_resource}" "defined(${app_icon_define})"
+      "Windows ${resource_name} distinct icon selector")
+  endif()
+endforeach()
+set(windows_installer_text "")
+read_required("${PROJECT_ROOT}/build/win_installer.iss" windows_installer_text)
+foreach(required IN ITEMS
+    [=[#ifexist AddBackslash(SourcePath) + "..\Win32\openi2pd-tui.ico"]=]
+    [=[#ifexist AddBackslash(SourcePath) + "..\Win32\openi2pd-mail.ico"]=]
+    [=[#ifexist AddBackslash(SourcePath) + "..\Win32\openi2pd-irc.ico"]=]
+    [=[#define I2Pd_TuiIcon "{app}\i2pd.exe"]=]
+    [=[#define I2Pd_MailIcon "{app}\i2pd.exe"]=]
+    [=[#define I2Pd_IrcIcon "{app}\i2pd.exe"]=]
+    [=[IconFilename: {#I2Pd_TuiIcon}]=]
+    [=[IconFilename: {#I2Pd_MailIcon}]=]
+    [=[IconFilename: {#I2Pd_IrcIcon}]=])
+  assert_present("${windows_installer_text}" "${required}"
+    "Windows installer application icon selection")
+endforeach()
+
 assert_present("${root_make}" ".PHONY:" "POSIX Makefile must declare phony targets")
 assert_present("${root_make}" "install: build" "POSIX make install must build first")
 assert_present("${presets_text}" "\"generator\": \"Ninja\"" "CMake presets must default to Ninja")

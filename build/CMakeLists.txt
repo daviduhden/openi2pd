@@ -46,20 +46,64 @@ project(
 
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/product-version.txt" "${PROJECT_VERSION}\n")
 
-# Win32/Resource.rc carries the executable icon and version block.
-# Without the RC language CMake ignores it as a non-compilable source.
-# enable_language() has no working OPTIONAL mode, so probe with
-# CheckLanguage and enable RC only when a resource compiler is
-# available.
+# Win32/Resource.rc carries the router executable icon and includes
+# Win32/Resource.rc2; ResourceTui.rc2, ResourceMail.rc2 and
+# ResourceIrc.rc2 carry icons and VERSIONINFO blocks for the optional
+# Windows clients. Without the RC language CMake ignores them as
+# non-compilable sources. enable_language() has no working OPTIONAL mode,
+# so probe with CheckLanguage and enable RC only when a resource compiler
+# is available.
 if(WIN32)
   include(CheckLanguage)
   check_language(RC)
   if(CMAKE_RC_COMPILER)
     enable_language(RC)
   else()
-    message(WARNING "No Windows resource compiler found: building i2pd without icon/version resources")
+    message(WARNING "No Windows resource compiler found: building Windows executables without icon/version resources")
   endif()
 endif()
+
+# Attach one executable resource script only for Windows targets that have
+# an RC compiler. CMake only recognizes .rc files by default, so the
+# Resource*.rc2 scripts are assigned the RC language explicitly. Distinct
+# per-application ICO binaries are pending generation from the canonical
+# application SVGs without modifying assets/branding/logo-original.png:
+#
+#   for app in tui mail irc; do
+#     tmp=$(mktemp -d "${TMPDIR:-/tmp}/openi2pd-$app-ico.XXXXXX")
+#     for s in 16 24 32 48 64 128 256; do
+#       rsvg-convert -w "$s" -h "$s" \
+#         "assets/branding/icons/app/openi2pd-$app.svg" \
+#         -o "$tmp/openi2pd-$app-$s.png"
+#     done
+#     magick \
+#       "$tmp/openi2pd-$app-16.png" "$tmp/openi2pd-$app-24.png" \
+#       "$tmp/openi2pd-$app-32.png" "$tmp/openi2pd-$app-48.png" \
+#       "$tmp/openi2pd-$app-64.png" "$tmp/openi2pd-$app-128.png" \
+#       "$tmp/openi2pd-$app-256.png" "Win32/openi2pd-$app.ico"
+#     rm -rf "$tmp"
+#   done
+#
+# Until those Win32/openi2pd-{tui,mail,irc}.ico binaries exist, each client
+# embeds the existing Win32/openi2pd.ico as the interim icon. When a
+# distinct file is present, the matching I2PD_APP_ICON_* macro selects it
+# in Resource*.rc2 and the installer also prefers it.
+function(i2pd_attach_windows_resource target resource_file fallback_icon app_icon app_icon_define)
+  if(NOT WIN32 OR NOT CMAKE_RC_COMPILER)
+    return()
+  endif()
+  set(_i2pd_resource_icon "${fallback_icon}")
+  set(_i2pd_resource_definitions "")
+  if(EXISTS "${app_icon}")
+    set(_i2pd_resource_icon "${app_icon}")
+    set(_i2pd_resource_definitions "${app_icon_define}")
+  endif()
+  set_source_files_properties("${resource_file}" PROPERTIES
+    LANGUAGE RC
+    COMPILE_DEFINITIONS "${_i2pd_resource_definitions}"
+    OBJECT_DEPENDS "${_i2pd_resource_icon};${PROJECT_ROOT}/libi2pd/version.h;${PROJECT_ROOT}/Win32/resource.h;${PROJECT_ROOT}/Win32/winres.h")
+  target_sources(${target} PRIVATE "${resource_file}")
+endfunction()
 
 option(I2PD_EXPERIMENTAL_REACTOS "Enable experimental Win32 compatibility paths for ReactOS source builds" OFF)
 option(I2PD_EXPERIMENTAL_FREEDOS "Select the experimental FreeDOS configuration gate (currently fails closed)" OFF)
@@ -914,7 +958,7 @@ if(WIN32)
   if(CMAKE_RC_COMPILER)
     list(APPEND DAEMON_SOURCES "${PROJECT_ROOT}/Win32/Resource.rc")
     set_source_files_properties("${PROJECT_ROOT}/Win32/Resource.rc" PROPERTIES
-      OBJECT_DEPENDS "${PROJECT_ROOT}/Win32/openi2pd.ico")
+      OBJECT_DEPENDS "${PROJECT_ROOT}/Win32/openi2pd.ico;${PROJECT_ROOT}/Win32/Resource.rc2;${PROJECT_ROOT}/libi2pd/version.h;${PROJECT_ROOT}/Win32/resource.h;${PROJECT_ROOT}/Win32/winres.h")
   endif()
 endif()
 
@@ -1328,6 +1372,11 @@ if(I2PD_BUILD_TUI OR ((I2PD_BUILD_MAIL OR I2PD_BUILD_IRC) AND UNIX AND NOT ANDRO
     target_link_libraries(i2pd-tui PRIVATE
       Boost::headers advapi32 shell32 ws2_32 Threads::Threads ${I2PD_EXTRA_LIBS} libi2pdlang i2pd_warnings)
     i2pd_enable_sanitizers(i2pd-tui)
+    i2pd_attach_windows_resource(i2pd-tui
+      "${PROJECT_ROOT}/Win32/ResourceTui.rc2"
+      "${PROJECT_ROOT}/Win32/openi2pd.ico"
+      "${PROJECT_ROOT}/Win32/openi2pd-tui.ico"
+      I2PD_APP_ICON_TUI)
   endif()
 endif()
 
@@ -1389,6 +1438,11 @@ elseif(I2PD_BUILD_MAIL AND WIN32)
   target_link_libraries(i2pd-mail PRIVATE
     OpenSSL::Crypto libi2pdlang i2pd_application_ipc i2pd_warnings)
   i2pd_enable_sanitizers(i2pd-mail)
+  i2pd_attach_windows_resource(i2pd-mail
+    "${PROJECT_ROOT}/Win32/ResourceMail.rc2"
+    "${PROJECT_ROOT}/Win32/openi2pd.ico"
+    "${PROJECT_ROOT}/Win32/openi2pd-mail.ico"
+    I2PD_APP_ICON_MAIL)
 elseif(I2PD_BUILD_MAIL)
   if(ANDROID)
     message(WARNING "The standalone desktop mail client is not built on Android; the Android Views mail client is independent")
@@ -1562,6 +1616,11 @@ if(I2PD_BUILD_IRC)
     target_link_libraries(i2pd-irc PRIVATE
       i2pd_irc i2pd_application_ipc libi2pdlang OpenSSL::Crypto i2pd_warnings)
     i2pd_enable_sanitizers(i2pd-irc)
+    i2pd_attach_windows_resource(i2pd-irc
+      "${PROJECT_ROOT}/Win32/ResourceIrc.rc2"
+      "${PROJECT_ROOT}/Win32/openi2pd.ico"
+      "${PROJECT_ROOT}/Win32/openi2pd-irc.ico"
+      I2PD_APP_ICON_IRC)
   elseif(NOT ANDROID)
     message(WARNING "Skipping the standalone IRC terminal, which requires ncursesw on Unix or a Win32 console")
   endif()
