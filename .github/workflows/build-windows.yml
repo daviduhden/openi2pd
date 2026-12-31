@@ -569,7 +569,7 @@ jobs:
               test-atomic-shared-ptr test-kad-dht test-udp-ack-lifecycle `
               test-ssu2-proxy-lifecycle test-ssu2-socket-lifecycle test-ssu2-receive-lifecycle test-streaming-sendstate `
               test-streaming-packet-ownership test-streaming-destination-packets test-streaming-registration test-ratchet-tag-publication test-ratchet-key-transaction test-torrents-admission test-torrent-grant `
-              test-torrents-requests test-eddsa test-signature-identity-hardening `
+              test-torrents-requests test-torrents-rpc test-eddsa test-signature-identity-hardening `
               test-crypto-audit-bounds test-signed-data-bounds test-command-line-policy `
               test-i2p-service-readiness test-tunnel-destination-cache test-destination-leaseset-session test-deadline-mutex test-child-stop-budget `
               test-sybil-persistence test-sybil-integration test-routercontext-static-keys
@@ -851,6 +851,7 @@ jobs:
             build-msvc/tests/Release/test-torrents-admission.exe
             build-msvc/tests/Release/test-torrent-grant.exe
             build-msvc/tests/Release/test-torrents-requests.exe
+            build-msvc/tests/Release/test-torrents-rpc.exe
             build-msvc/tests/Release/test-routercontext-static-keys.exe
             build-msvc/tests/Release/test-i2p-service-readiness.exe
             build-msvc/tests/Release/test-deadline-mutex.exe

@@ -122,6 +122,30 @@ namespace torrents
 		// torrent lookups/commands or repeat the same id thousands of times.
 		constexpr size_t MAX_RPC_TORRENT_IDS = 1024;
 
+		std::string RPCUtf8GenericPath (const std::filesystem::path & path)
+		{
+			const auto utf8 = path.generic_u8string ();
+			return std::string (reinterpret_cast<const char *> (utf8.data ()), utf8.size ());
+		}
+
+		// Derive the Transmission-visible relative file name from the
+		// validated metainfo layout stored by Torrent. Never consult the
+		// mutable full path: status RPCs must not probe the filesystem,
+		// follow symlinks or throw on missing or raced leaves.
+		bool RPCFileRelativeName (const Torrent & torrent, const TorrentFile & file, std::string & name)
+		{
+			std::filesystem::path relative = file.GetMetainfoPath ();
+			if (!torrent.IsSingleFile ())
+			{
+				const std::filesystem::path rootName (torrent.GetName ());
+				if (!IsSafeRelativePath (rootName)) return false;
+				relative = rootName / relative;
+			}
+			if (!IsSafeRelativePath (relative)) return false;
+			name = RPCUtf8GenericPath (relative);
+			return !name.empty ();
+		}
+
 		bool IsValidCredential (std::string_view credential)
 		{
 			return !credential.empty () && credential.size () <= MAX_RPC_CREDENTIAL_LENGTH
@@ -187,6 +211,49 @@ namespace torrents
 		struct ServiceTaskVoid
 		{
 		};
+
+		// Unsupported torrent-set keys are rejected before any tracker or
+		// other session state changes. Known keys return a fixed category
+		// message without reflecting arbitrary request text into the reply.
+		// These operations stay rejected because no atomic RPC-safe setter
+		// exists in the current engine surface:
+		// - File priorities need the admin-settings load gate, payload
+		//   capacity scheduling and persisted local-state write owned by the
+		//   native control path; calling Torrent::SetFilePriorities directly
+		//   from RPC would bypass all three and could lose the edit.
+		// - Sequential download has no public Torrent setter; m_InOrder is
+		//   changed only through the revision-checked control command.
+		// - Per-torrent transfer and peer limits have no per-torrent setter;
+		//   limits are tunnel-wide with revisioned, asynchronous persistence.
+		// - Relocation has no storage API; a tunnel fixes each torrent root.
+		// - Per-torrent tracker edits use the private asynchronous metainfo
+		//   rewrite path rather than a synchronous batch operation.
+		std::string_view TorrentSetUnsupportedFieldError (std::string_view field)
+		{
+			if (field == "files-wanted" || field == "files-unwanted" || field == "priority-low"
+				|| field == "priority-normal" || field == "priority-high")
+				return "File priority changes are not supported by the torrents RPC";
+			if (field == "labels")
+				return "Torrent labels are not supported";
+			if (field == "peer-limit")
+				return "Per-torrent peer limits are not supported";
+			if (field == "queuePosition")
+				return "Torrent queues are not supported";
+			if (field == "seedRatioLimit" || field == "seedRatioMode" || field == "seedRatioLimited")
+				return "Seed ratio limits are not supported";
+			if (field == "seedIdleLimit" || field == "seedIdleMode")
+				return "Seed idle limits are not supported";
+			if (field == "downloadDir")
+				return "Torrent relocation is not supported";
+			if (field == "bandwidthPriority" || field == "downloadLimit" || field == "downloadLimited"
+				|| field == "uploadLimit" || field == "uploadLimited" || field == "honorsSessionLimits")
+				return "Per-torrent transfer limits are not supported";
+			if (field == "trackerRemove" || field == "trackerReplace" || field == "trackerList")
+				return "Per-torrent tracker edits are not supported";
+			if (field == "sequentialDownload")
+				return "Sequential download is not supported";
+			return "Unsupported torrent-set field";
+		}
 
 		// JSON dispatch is already on the torrent service thread.
 		template <typename F> auto RunEngineOperation (F && operation)
@@ -404,7 +471,7 @@ namespace torrents
 		response["lpd-enabled"] = false;
 		response["peer-limit-global"] = MAX_TOTAL_PEERS;
 		response["peer-limit-per-torrent"] = m_Tunnel->PeerCeiling ();
-		response["peer-port"] = 6881;
+		response["peer-port"] = TORRENT_PORT;
 		response["peer-port-random-on-start"] = false;
 		response["pex-enabled"] = true;
 		response["port-forwarding-enabled"] = false;
@@ -420,8 +487,9 @@ namespace torrents
 		response["script-torrent-done-filename"] = "";
 		response["script-torrent-done-seeding-enabled"] = false;
 		response["script-torrent-done-seeding-filename"] = "";
-		response["seed-queue-enabled"] = false; // TODO:
-		response["seed-queue-size"] = 10; // TODO:
+		// Seed-queue controls are not implemented; report the disabled defaults.
+		response["seed-queue-enabled"] = false;
+		response["seed-queue-size"] = 10;
 		response["seedRatioLimit"] = 2;
 		response["seedRatioLimited"] = false;
 		response["speed-limit-down"] = 100;
@@ -739,20 +807,42 @@ namespace torrents
 				[] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->GetUploaded ()); } },
 			{ "downloadedEver",
 				[] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->GetDownloaded ()); } },
-			{ "isStalled", [] (std::shared_ptr<Torrent>) { return boost::json::value (false); } }, // TODO:
-			{ "labels", [] (std::shared_ptr<Torrent>) { return boost::json::array (); } },
-			{ "queuePosition", [] (std::shared_ptr<Torrent>) { return boost::json::value (1); } },
+			{ "isPrivate", [] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->IsPrivate ()); } },
+			{ "dateCreated",
+				[] (std::shared_ptr<Torrent> torrent) -> boost::json::value
+				{
+					const auto & createdAt = torrent->GetCreationDate ();
+					return createdAt ? boost::json::value (*createdAt) : boost::json::value ();
+				} },
+			{ "peersFrom",
+				[] (std::shared_ptr<Torrent> torrent)
+				{
+					uint64_t fromTracker = 0, fromIncoming = 0, fromPex = 0, fromDht = 0;
+					for (const auto & connection : torrent->GetConnections ())
+					{
+						if (!connection) continue;
+						switch (connection->GetOrigin ())
+						{
+						case ePeerConnectionOriginTracker: ++fromTracker; break;
+						case ePeerConnectionOriginIncoming: ++fromIncoming; break;
+						case ePeerConnectionOriginPEX: ++fromPex; break;
+						case ePeerConnectionOriginDHT: ++fromDht; break;
+						}
+					}
+					boost::json::object peersFrom;
+					peersFrom["fromTracker"] = fromTracker;
+					peersFrom["fromIncoming"] = fromIncoming;
+					peersFrom["fromPex"] = fromPex;
+					peersFrom["fromDht"] = fromDht;
+					// The engine has no LPD or manual peer source.
+					peersFrom["fromLpd"] = 0;
+					peersFrom["fromManual"] = 0;
+					return boost::json::value (std::move (peersFrom));
+				} },
+			// Unsupported telemetry (isStalled, labels, queuePosition and
+			// seed-ratio settings) is omitted instead of inventing values.
 			{ "recheckProgress", [] (std::shared_ptr<Torrent> torrent)
 				{ return boost::json::value (torrent->Verification ().Fraction ()); } },
-
-			// follow the global settings
-			// TR_RATIOLIMIT_GLOBAL = 0,
-			// override the global settings, seeding until a certain ratio
-			// TR_RATIOLIMIT_SINGLE = 1,
-			// override the global settings, seeding regardless of ratio
-			// TR_RATIOLIMIT_UNLIMITED = 2
-			{ "seedRatioMode", [] (std::shared_ptr<Torrent>) { return boost::json::value (0); } },
-			{ "seedRatioLimit", [] (std::shared_ptr<Torrent>) { return boost::json::value (0); } },
 
 			{ "webseedsSendingToUs", [] (std::shared_ptr<Torrent> torrent)
 				{ return boost::json::value (torrent->IsWebSeedActive () ? 1 : 0); } },
@@ -878,18 +968,20 @@ namespace torrents
 			i2p::http::URL announceURL;
 			announceURL.parse (announce);
 			tracker["host"] = announceURL.host;
-			tracker["announceState"] = 1;
-			tracker["scrapeState"] = 0;
 			const auto lastAnnounce = torrent->GetLastTrackerUpdateTime (i);
+			const auto trackerError = torrent->GetTrackerError (i);
+			const auto nextRequestTime = torrent->GetNextTrackerRequestTime (i);
+			// announceState is a Transmission enum: 0 inactive, 1 waiting,
+			// 2 queued, 3 active. Only stopped/no-schedule and waiting are
+			// observable here; never invent queued or active states.
+			tracker["announceState"] = (!torrent->IsStopped () && nextRequestTime > ts) ? 1 : 0;
 			tracker["hasAnnounced"] = lastAnnounce != 0;
-			tracker["hasScraped"] = false;
 			tracker["isBackup"] = false;
 			tracker["downloadCount"] = -1;
 			tracker["tier"] = *tier;
 			tracker["seederCount"] = torrent->GetNumSeeders (i);
 			tracker["leecherCount"] = torrent->GetNumLeechers (i);
 			tracker["lastAnnouncePeerCount"] = torrent->GetNumPeers (i);
-			auto trackerError = torrent->GetTrackerError (i);
 			if (!trackerError.empty ())
 			{
 				tracker["lastAnnounceResult"] = trackerError;
@@ -905,18 +997,20 @@ namespace torrents
 				tracker["lastAnnounceResult"] = "Success";
 				tracker["lastAnnounceSucceeded"] = true;
 			}
-			tracker["lastAnnounceTimedOut"] = false;
-			auto nextRequestTime = torrent->GetNextTrackerRequestTime (i);
-			tracker["nextAnnounceTime"]
-				= ((nextRequestTime && nextRequestTime > ts ? nextRequestTime - ts : 0) + tsSinceEpoch) / 1000;
+			// No scrape implementation or per-request start/timeout state is
+			// stored, so omit scrapeState, hasScraped, lastScrape*,
+			// nextScrapeTime, lastScrapeSucceeded, lastScrapeTimedOut,
+			// lastAnnounceStartTime and lastAnnounceTimedOut rather than
+			// fabricating placeholders.
+			// Only a future monotonic schedule maps to a meaningful Unix
+			// time; an unset or overdue deadline reports 0 instead of
+			// claiming the announce is scheduled for right now.
+			if (nextRequestTime > ts)
+				tracker["nextAnnounceTime"]
+					= static_cast<int64_t> ((tsSinceEpoch + (nextRequestTime - ts)) / 1000);
+			else
+				tracker["nextAnnounceTime"] = int64_t { 0 };
 			tracker["lastAnnounceTime"] = lastAnnounce;
-			tracker["lastAnnounceStartTime"] = lastAnnounce; // TODO: no start timestamp is stored yet
-			tracker["lastScrapeTime"] = 0;
-			tracker["lastScrapeStartTime"] = 0;
-			tracker["nextScrapeTime"] = 0;
-			tracker["lastScrapeResult"] = "";
-			tracker["lastScrapeTimedOut"] = false;
-			tracker["lastScrapeSucceeded"] = true;
 			trackers.push_back (tracker);
 		}
 		return trackers;
@@ -926,20 +1020,20 @@ namespace torrents
 	{
 		boost::json::array files;
 		const auto & torrentFiles = torrent->GetFiles ();
-		const auto & torrentsDir = m_Tunnel->GetTorrentsDir ();
 		auto filesCompleted = torrent->GetFilesCompleted ();
 		size_t ind = 0;
 		for (const auto & it : torrentFiles)
 		{
 			// BEP 47 padding entries have no user-visible payload file, but
 			// their index still participates in the completed-bytes vector.
-			if (!it->IsPadding ())
+			std::string name;
+			if (it && !it->IsPadding () && RPCFileRelativeName (*torrent, *it, name))
 			{
 				boost::json::object file;
-				file["name"] = RPCUtf8Path (std::filesystem::relative (it->GetFullFilePath (), torrentsDir));
+				file["name"] = std::move (name);
 				file["length"] = it->GetFileLength ();
 				file["bytesCompleted"] = (ind < filesCompleted.size ()) ? filesCompleted[ind] : 0;
-				files.push_back (file);
+				files.push_back (std::move (file));
 			}
 			ind++;
 		}
@@ -1061,8 +1155,9 @@ namespace torrents
 		stats["downloadSpeed"] = outcome.value.downloadRate;
 		stats["uploadSpeed"] = outcome.value.uploadRate;
 		stats["sessionCount"] = 1;
-		stats["filesAdded"] = 0; // TODO:
-		stats["secondsActive"] = 0; // TODO:
+		// Session-scoped file-add and active-time counters are not tracked.
+		stats["filesAdded"] = 0;
+		stats["secondsActive"] = 0;
 		response["torrentCount"] = outcome.value.torrentCount;
 		response["pausedTorrentCount"] = outcome.value.stopped;
 		response["activeTorrentCount"] = outcome.value.torrentCount - outcome.value.stopped;
@@ -1106,15 +1201,16 @@ namespace torrents
 	std::string JSONRPCHandler::HandleTorrentSet (boost::json::object && jsonRequest)
 	{
 		auto arguments = jsonRequest.at ("arguments").as_object ();
-		if (arguments.contains ("trackerAdd"))
+		const bool hasTrackerAdd = arguments.contains ("trackerAdd");
+		std::vector<std::string_view> validatedTrackers;
+		if (hasTrackerAdd)
 		{
 			if (!arguments.at ("trackerAdd").is_array ())
 				return ErrorResponse (GetTag (jsonRequest), "Invalid Request");
 			const auto & trackers = arguments.at ("trackerAdd").as_array ();
 			if (trackers.size () > MAX_RPC_TRACKERS_PER_REQUEST)
 				return ErrorResponse (GetTag (jsonRequest), "Too many trackers");
-			std::vector<std::string_view> validated;
-			validated.reserve (trackers.size ());
+			validatedTrackers.reserve (trackers.size ());
 			for (const auto & it : trackers)
 			{
 				if (!it.is_string ()) return ErrorResponse (GetTag (jsonRequest), "Invalid Request");
@@ -1129,11 +1225,53 @@ namespace torrents
 				if ((url.schema != "http" && url.schema != "udp") || !IsI2PTrackerHost (url.host) || !url.user.empty ()
 					|| !url.pass.empty () || url.ipv6)
 					return ErrorResponse (GetTag (jsonRequest), "Tracker is not a valid I2P announce URL");
-				validated.push_back (announce);
+				validatedTrackers.push_back (announce);
 			}
-			if (!m_Tunnel->AddCommonTrackers (validated))
-				return ErrorResponse (GetTag (jsonRequest), "Tracker registry is full");
 		}
+		std::vector<int> torrentIds;
+		const bool hasIds = arguments.contains ("ids");
+		if (!GetTorrentIds (arguments, torrentIds)) return ErrorResponse (GetTag (jsonRequest), "Invalid torrent ids");
+		bool selectionNoop = false;
+		if (hasTrackerAdd && !validatedTrackers.empty () && hasIds)
+		{
+			// trackerAdd edits the tunnel-wide common tracker list, not an
+			// individual torrent membership. An empty or all-missing selection
+			// is a no-op; a partial selection must not widen to every torrent.
+			if (torrentIds.empty ())
+				selectionNoop = true;
+			else
+			{
+				std::unordered_set<int> selectedIds (torrentIds.begin (), torrentIds.end ());
+				const auto currentIds = m_Tunnel->GetTorrentIDs ();
+				bool selectsAny = false, selectsAll = !currentIds.empty ();
+				for (auto id : currentIds)
+				{
+					if (selectedIds.contains (id))
+						selectsAny = true;
+					else
+						selectsAll = false;
+				}
+				if (selectsAny && !selectsAll)
+					return ErrorResponse (GetTag (jsonRequest), "trackerAdd applies to all torrents");
+				if (!selectsAny) selectionNoop = true;
+			}
+		}
+		// Reject every unsupported field before mutating the tracker registry.
+		// Only trackerAdd and ids are understood.
+		for (const auto & entry : arguments)
+		{
+			const auto key = entry.key ();
+			const std::string_view field (key.data (), key.size ());
+			if (field == "trackerAdd" || field == "ids") continue;
+			return ErrorResponse (GetTag (jsonRequest), TorrentSetUnsupportedFieldError (field));
+		}
+		if (!hasTrackerAdd || validatedTrackers.empty () || selectionNoop)
+		{
+			boost::json::object response; // no tracker update requested or selected
+			return SuccessResponse (GetTag (jsonRequest), std::move (response));
+		}
+		if (!m_Tunnel->AddCommonTrackers (validatedTrackers))
+			return ErrorResponse (GetTag (jsonRequest), "Tracker registry is full");
 		boost::json::object response; // always empty
 		return SuccessResponse (GetTag (jsonRequest), std::move (response));
 	}

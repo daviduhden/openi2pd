@@ -124,6 +124,7 @@ set(I2PD_TORRENT_TESTS
   test-torrent-payload-storage
   test-torrents-state
   test-torrents-priorities
+  test-torrents-rpc
   test-torrents-magnet
   test-torrents-engine-interop
   test-torrents-dht-interop
@@ -634,6 +635,7 @@ foreach(test IN LISTS I2PD_TESTS)
       OR test STREQUAL "test-ratchet-tag-publication"
       OR test STREQUAL "test-ratchet-key-transaction"
       OR test STREQUAL "test-torrents-admission"
+      OR test STREQUAL "test-torrents-rpc"
       OR test STREQUAL "test-torrent-grant"
       OR test STREQUAL "test-torrents-engine-interop"
       OR test STREQUAL "test-torrents-state"
