@@ -27,8 +27,13 @@ cmake --build build-output --target i2pd-mail
 Connect the client to a routed local `mail` tunnel (POP3 port 7660, SMTP
 7659, or read-only IMAP 7661) as described in the
 [mail terminal guide](terminal.md). The Windows client uses the same
-`--socket ENDPOINT`, `--imap DESTINATION.i2p`, `--attachments DIR`,
-`--drafts DIR`, `--keymap default|vi|emacs` and `--lang` options. Endpoints
+`--socket ENDPOINT`, `--imap DESTINATION.i2p`,
+`--imap-folder NAME`, `--attachments DIR`, `--drafts DIR`,
+`--keymap default|vi|emacs` and `--lang` options. The optional IMAP
+folder follows the same validation, quoting/UTF-7/UTF-8, read-only
+EXAMINE, mailbox-bound selection and no-write rules as Unix, defaults
+to INBOX, requires `--imap` and is rejected with
+`--trust-external-tunnel`. Endpoints
 and private directories must be drive-qualified local paths; special device
 names, UNC paths, alternate data streams and `.`/`..` components are rejected.
 
@@ -48,7 +53,13 @@ client use a protected owner/SYSTEM DACL. Create directories privately and do no
 them with other accounts. Creation, reading and replacement verify the
 pinned directory identity and ACL/reparse state through the shared Win32
 private-storage backend. The draft file format remains
-`openi2pd-draft 1`; restored drafts stay locked until reviewed.
+`openi2pd-draft 1`; restored drafts stay locked until reviewed. The
+saved-draft picker lists validated leaf names through that backend.
+If an interrupted save leaves `.openi2pd-mail.part`, recovery reports
+the path but the shared backend does not yet expose leaf deletion on
+Windows; remove that staging file manually after inspecting it. Contacts
+and multi-term local search stay in memory like other non-persistent
+workspace state.
 
 ## Passwords and OpenPGP
 

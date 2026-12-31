@@ -72,6 +72,10 @@ address or other value.
 | `:execute-command` | `execute-command` | Command field |
 | `:messages` | `show-messages` | Recent console notices |
 
+This catalog belongs to the router console. Optional `i2pd-mail` and
+`i2pd-irc` clients are separate executables with their own command languages
+and do not add `:mail`, `:irc` or `:otr` actions to `i2pd-tui`.
+
 ## Movement, selections and panels
 
 | Commands | Full names in the same order |

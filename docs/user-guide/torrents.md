@@ -98,7 +98,62 @@ and any worker reservations. Keep the original until the restored selection
 and verified data match. This is an offline migration, with no promise of
 live relocation or Java resume-file compatibility.
 
-The client has its own session state and controls. Java I2PSnark comparison
-requires separate evidence for metadata exchange, discovery, transfers and
-comments. A successful local import establishes only that the file could be read.
-See [troubleshooting](troubleshooting.md) for stalled transfers.
+## Optional JSON-RPC
+
+A torrents tunnel can also expose the optional loopback-only
+Transmission-compatible JSON-RPC endpoint described in the
+[Torrents JSON-RPC API](../tutorials/Filesharing/built-in-torrent/torrents-rpc.md).
+It is disabled by default and is not needed for the console. Only `POST` with
+`application/json` is accepted; non-loopback binding, browser CORS and
+clearnet discovery are absent.
+
+`torrent-get` returns only fields backed by engine state. In addition to the
+documented transfer, file, peer and tracker fields, `isPrivate` reports the
+metainfo privacy marker, `dateCreated` reports the metainfo creation date
+when present, and `peersFrom` counts live connections by their known engine
+origin (`fromTracker`, `fromIncoming`, `fromPex`, `fromDht`; LPD and manual
+peer sources do not exist in the engine and stay zero). Unsupported
+Transmission telemetry (`isStalled`, `labels`, `queuePosition`,
+`seedRatioMode`, `seedRatioLimit`) and unknown fields are omitted in object
+format and remain `null` in `table` format instead of returning invented
+defaults.
+
+`session-get` reports the tunnel's UTF-8 download and incomplete directories,
+`download-dir-free-space: -1` when capacity is unknown, `dht-enabled` from
+the listening I2P DHT, `peer-limit-global` from the engine bound,
+`peer-limit-per-torrent` from the tunnel's configured operator ceiling, the
+torrent protocol `peer-port`, and the configured data directory, version and
+units. Settings for unsupported Transmission features stay at inert
+compatibility defaults with their enabling flags off.
+
+`torrent-set` accepts only `trackerAdd` and optional `ids`. `trackerAdd`
+checks every bounded I2P HTTP/UDP announce URL before one atomic tunnel-wide
+common-tracker update; clearnet hosts, credentials and malformed entries are
+rejected. Because common trackers apply to all torrents, an empty `ids` array
+or an all-missing selection is a no-op, selecting every current torrent is
+accepted, and a partial selection is rejected. Every other key is rejected
+rather than silently ignored: seeding ratio/idle limits, queues, labels,
+per-torrent peer or transfer limits, relocation, per-torrent tracker edits,
+sequential download and file selection/priority arrays are unsupported. Use
+the native console or Android controls for file priorities and local
+settings. A failed request does not change the tracker registry or torrent
+state.
+
+## Differences from Java I2PSnark
+
+The native client uses its own engine, console, Android screens and local
+storage. It does not import Java I2PSnark resume or configuration files.
+Plan a fresh verification when moving existing payload data. Trackers,
+discovery and peers are I2P-only; clearnet trackers and public BitTorrent DHT
+nodes are rejected or ignored. The default tracker policy is flat; the
+opt-in `ordered` policy and I2P DHT/PEX behavior are described in the
+[tunnel settings](tunnels.md#torrents-tunnels). Comments and ratings use
+unverified pseudonyms and may be moderated or deduplicated differently from
+Java. Android storage uses SAF grants and native app storage rather than a
+Java desktop directory layout.
+
+The native version and interoperability checks do not establish that every
+Java I2PSnark feature or live swarm case behaves identically. Check the
+[compatibility matrix](../torrent/snark-compatibility.md) for the technical
+comparison, and see [troubleshooting](troubleshooting.md) for stalled
+transfers.

@@ -13,6 +13,11 @@ The instructions here cover the console with `--keymap` in
 options differ. The client can administer the router, including stopping
 it. Keep the terminal and local IPC endpoint private.
 
+Mail and IRC are separate optional clients (`i2pd-mail` and `i2pd-irc`),
+with their own terminal guides and `--keymap` profiles. They are not views
+or commands inside `i2pd-tui`; `:mail`, `:irc` and `:otr` are not registered
+in the router console's palette or `M-x` command set.
+
 ## Find a view
 
 Press `F1` for the shortcuts that apply here. Press `Ctrl-g` to close

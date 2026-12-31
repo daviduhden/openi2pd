@@ -16,14 +16,20 @@ router.
    a family, use [famtool](../tools/famtool.md) in a private directory.
    Protect the private signing key separately from the public certificate.
 2. Install only the public `.crt` in the `family` subdirectory of the
-   certificate directory. Keep the matching key in
+   certificate directory (by default `<data-directory>/certificates/family`;
+   `certsdir` changes the certificate root). Keep the matching key in
    `<data-directory>/family/<name>.key` with private permissions for
-   the service account. Never place it in a certificate bundle.
+   the service account. Never place the key in a certificate bundle.
+   The certificate must be a current self-signed P-256 certificate with
+   subject and issuer CN `<name>.family.i2p.net`.
 3. Set the global option `family = example` using the actual family name
    in place of `example`. Restart the router. Verify the resulting
-   RouterInfo using the public certificate and famtool.
+   RouterInfo using the public certificate and
+   `famtool -V -n example -c family.crt -f router.info`.
 
 Startup can fail when the configured identity cannot be signed or when
 using delegated router signing. Check paths, permissions and the signing
-mode. Remove the option and restart to withdraw membership. Keep the
-key protected. Remote routers decide which certificates to trust.
+mode. Remove the option and restart to withdraw membership. Keep the key
+protected and backed up separately from the public certificate. Remote
+routers decide which certificates to trust; joining a family publicly
+links the participating router identities.

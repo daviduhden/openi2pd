@@ -39,6 +39,32 @@ Unless a section describes a live action, restart after editing the main
 file. A tunnel reload does not reread it. A live change in the TUI can be
 temporary. To keep it, update the corresponding startup setting too.
 
+### Security checklist
+
+Review these choices before exposing a router to other users or networks:
+
+- Keep HTTP, SOCKS, SAM, BOB, I2CP, I2PControl and the TUI endpoint on
+  loopback unless a separate access policy protects them. Changing a bind
+  address can expose an administrative or proxy service.
+- Set `httpproxy.auth.enabled` or `socksproxy.auth.enabled` when other local
+  users can reach the listener. Keep credentials in the protected
+  configuration file, not on the command line.
+- Keep `httpproxy.addresshelper` disabled on a shared HTTP proxy unless you
+  accept that a jump URL can add an address-book mapping. An outproxy sees
+  traffic leaving I2P and adds another party to the route.
+- Keep `reseed.verify = true`; disabling SU3 verification prevents startup.
+  Keep reseed and family certificates owned by the service and not writable
+  by other users.
+- Use `sam.auth`/`sam.tls` or `i2cp.auth`/`i2cp.tls` for non-loopback
+  application listeners, and install only the generated verifier files.
+- Change the default `i2pcontrol.password` before enabling I2PControl.
+  Prefer the derived `i2pcontrol.passwd` artifact and a private listener.
+- Protect the data directory, key files, torrent roots and backups. Enable
+  privilege-separation roles only after provisioning their accounts and
+  paths; a missing worker fails closed.
+- On OpenBSD keep pledge and unveil enabled. On Linux, service-manager
+  hardening is additional defence and does not isolate the router core.
+
 ## Available options
 
 Use `i2pd --help` to see the keys registered by the installed build. The
@@ -405,6 +431,19 @@ accepting new connections. Clients must verify the server's trust
 chain and configured host or IP. Use the independent application
 tokens above for client authentication.
 
+#### Forward hostnames
+
+`STREAM FORWARD` and the `DATAGRAM`/`RAW` UDP-forward `PORT` endpoint
+accept an IPv4 or IPv6 literal or a bounded ASCII hostname in `HOST`.
+An omitted `HOST` keeps using the control connection's remote address.
+IPv4/IPv6 literals stay synchronous. Hostnames are resolved
+asynchronously with a 60-second bound before the reply or session
+registration commits; a timeout, failure, client teardown or bridge stop
+cancels and retires the resolver. Names ending in `.i2p` or `.i2p.alt`
+and malformed hostnames are rejected without a system DNS lookup. UDP
+forwarding and `STREAM FORWARD` remain disabled when `sam.auth` or
+`sam.tls` is enabled.
+
 ### BOB interface
 
 Option                                 | Description
@@ -413,6 +452,18 @@ bob.enabled                            | If BOB is enabled. (default: false)
 bob.address | Local address. Defaults to `127.0.0.1`. Keep BOB on loopback.
 bob.port | TCP port, default 2827. Requires `bob.enabled=true`.
 bob.allowgetkeys                       | Allow the BOB `getkeys` command to return a destination's private keys. Fail-closed by default. BOB is a loopback-only legacy extra and accepts local peers only.
+
+In `start`, `inhost` and `outhost` accept IPv4/IPv6 literals or a bounded
+ASCII hostname; command handlers store the operand and validate or resolve it
+when `start` runs. Literals keep the historical synchronous behavior;
+hostnames resolve asynchronously with an 8-second bound before the
+destination, tunnel or proxy is created. A timeout, resolution failure,
+client teardown or channel stop cancels and retires the resolver.
+Malformed names and `.i2p`/`.i2p.alt` destinations are rejected without
+a system DNS lookup. The configured names remain visible in `status`
+and command sessions remain loopback-only and same-user restricted. The
+`sam.address` and `bob.address` listener bind options remain literal IP
+addresses; this resolver applies only to per-command forward endpoints.
 
 ### I2CP interface
 
@@ -435,8 +486,10 @@ daemon does not register it as an `i2pd.conf` key. The primary session
 requests delivery status by default. Subsessions inherit its choice.
 
 Use the [local provisioning procedure](#provision-local-application-tokens)
-with `i2cp` as the service. Install `i2cp-clients/i2cp.auth` in the
-router data directory. SAM and I2CP verifiers are independent.
+with `i2cp` as the service. Install the generated `i2cp.auth` as a regular
+private file in the router data directory; keep the `i2cp-clients` staging
+directory out of the router data directory. SAM and I2CP verifiers are
+independent.
 Set the application's `i2cp.username` and `i2cp.password` through
 its private settings. Java clients can repeat both fields in the
 signed SessionConfig. The authenticated principal cannot change.
@@ -499,8 +552,8 @@ destination delivery happens before tunnel readiness and reports
 LocalSuccess/LocalFailure; sending to the same session reports Loopback; a
 missing or expired LeaseSet and missing local tunnels report their specific
 terminal codes. BestEffortFailure and NetworkFailure remain client retry
-hints, not a second native settlement. Detailed static coverage is in
-`test-i2cp-delivery-status`; no live Java exchange is claimed.
+hints, not a second native settlement. Client handling of individual delivery statuses can differ; check the status
+in the client you use.
 
 ### I2PControl interface
 
@@ -563,7 +616,7 @@ artifact contents are never logged.
 
 Option                                 | Description
 -------------------------------------- | --------------------------------------
-upnp.enabled                           | Enable or disable UPnP. Default false for the CLI and true for the Windows GUI and Android app when UPnP is compiled. Android links MiniUPnPc in the JNI target and ships `upnp.enabled = true`; Android 17+ also requires the local-network runtime permission.
+upnp.enabled                           | Enable or disable UPnP. Default false for the CLI and true for the Windows GUI and Android app when UPnP is available. Android builds ship `upnp.enabled = true`; Android 17+ also requires the local-network runtime permission.
 upnp.name                              | Name openi2pd appears in UPnP forwardings list. (default: openi2pd)
 
 ### Cryptography
@@ -597,8 +650,8 @@ as complete manifests before a new trust snapshot is published; malformed,
 unreadable or out-of-window trust files fail closed. The bundled inventory
 includes `operator_at_tidepeers.org.crt` (for the new default source) and the
 renewed `creativecowpat_at_mail.i2p.crt`. These additions follow the Java
-master reseed inventory; the pinned compatibility target remains Java 2.14.1,
-and no dynamic reseed validation is claimed.
+master reseed inventory; the pinned compatibility target remains Java 2.14.1.
+Reseed results depend on your network path and the configured sources.
 
 ### Operator blocklist
 
@@ -889,14 +942,13 @@ With `unix.handle_sigtstp=true`, sending `SIGTSTP` (usually Ctrl+Z in the
 foreground terminal) takes the transports offline. Send `SIGCONT` to the
 same process to bring them back online. Allow time to rebuild expired tunnels.
 
-Local address book
------------------
+## Local address book
 
 The router reads `addressbook/local.csv` under the data directory.
 A router hosting a second-level name can answer requests for its subdomains.
 This lookup uses a router-specific datagram exchange. Clients should not assume other implementations support it.
 
-### Policy and forwarding details
+## SAM account rotation
 
 From the private POSIX directory containing `sam.auth`, run the source utility
 from the checkout by its absolute path with `rotate USER` or `revoke USER`:
@@ -911,6 +963,8 @@ privately and retire the staging directory before another rotation. Revocation
 cannot remove the last account. Request SAM reload on the Status tab (K)
 or in Android runtime administration. Check for an increased revision.
 A malformed candidate leaves the old accounts active.
+
+## Policy and forwarding details
 
 `socksproxy.outproxytype` (tunnel key `outproxytype`) defaults to `auto`.
 This selects SOCKS5 for an I2P outproxy and the local route otherwise.

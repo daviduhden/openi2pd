@@ -75,6 +75,7 @@ Options following a network belong to that network.
 
 | Option | Effect |
 |---|---|
+| `--alt-nick Finch2` | Nickname to request once if the server reports the primary nickname in use during registration. |
 | `--join '#garden'` | Join after registration. Repeat for each desired channel. Quote the channel name in the shell. |
 | `--connect` | Start this connection on launch. |
 | `--reconnect` | Retry a lost connection with increasing delays. Check the route after repeated failures. |
@@ -82,7 +83,9 @@ Options following a network belong to that network.
 
 `--lang en`, `--lang es`, `--lang ru` and `--lang zh-Hans` select the
 interface language. Use `--keymap default`, `--keymap vi` or
-`--keymap emacs` to select the line editor. Command names stay the same.
+`--keymap emacs` to select the line editor; page scrolling also follows
+the profile, while security confirmation remains **F8**. Command names stay
+the same.
 Labels and nicknames in the launch command can appear in process lists
 and shell history. Keep credentials out of arguments and messages.
 
@@ -166,6 +169,14 @@ the directory and backups. Never send these files in a bug report.
 4. After verifying the current fingerprint, use `/otr untrust` to revoke
    that decision or `/otr stop` to end the session. Investigate changed
    identities before sending again.
+5. With an encrypted conversation open, you can instead compare a shared
+   secret: type `/otr smp`, enter the agreed secret at the hidden prompt
+   and press Enter. Never put the secret on the normal command line. F5
+   shows SMP state and `/otr smp-abort` stops an attempt. A successful
+   shared-secret comparison verifies the active fingerprint; answering a
+   peer's question instead proves your identity to that peer without
+   verifying the peer. A mismatch or timeout leaves existing trust
+   unchanged and never sends plaintext.
 
 Use `/otr policy` to inspect the network policy. A change such as
 `/otr policy verified` requires confirmation. It affects all private

@@ -128,8 +128,8 @@ changing the daemon's logging level, edit `loglevel` in Config.
 | `g`, `G` | Review HTTP gzip on the selected service or main proxy |
 
 Use Up and Down to review a service group. At the final entry on a
-review page, `a` opens a confirmation in the development console. Check
-every name, endpoint and state with Page Down, then confirm or cancel.
+review page, `a` opens the confirmation prompt. Check every name, endpoint
+and state with Page Down, then confirm or cancel.
 Check the results before continuing. Esc in the confirmation returns
 to the list. Esc in the list clears the group. It cannot undo completed
 pages. See [tunnels](../tunnels.md) and [services](../services.md)

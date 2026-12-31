@@ -65,9 +65,18 @@ the previous trust list. Profiles remain unencrypted at rest by design; keep
 them private and back them up carefully. See the
 [Windows OTR guide](otr.md) and [OTR architecture](../../architecture/otr.md).
 
+## Shared-secret authentication
+
+With an OTR-encrypted query open, `/otr smp` opens a masked prompt for the
+shared secret on Windows as well. `/otr smp-abort` cancels an active SMP
+attempt. Secrets entered at the masked prompt are never placed in chat
+text, scrollback or profile files; do not type a literal secret on the
+normal command line, where it would be visible before rejection.
+
 ## Limitations
 
-- No SASL/password editor, OTRv4, SMP or group encryption is implemented.
+- No SASL/password editor, OTRv4 or group encryption is implemented. SMP
+  uses the same masked shared-secret prompt as the Unix terminal client.
 - Manual Windows validation is still required for console resize/paste,
   Unicode paths, pipe admission, provider DLL/licence staging and OTR
   fingerprint workflows.

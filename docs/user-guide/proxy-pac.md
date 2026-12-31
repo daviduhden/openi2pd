@@ -37,6 +37,6 @@ other local users share the machine.
 
 PAC only selects a proxy; it does not change DNS resolution or protect
 non-I2P traffic. Some browsers cache PAC results, so restart the browser
-or reload its proxy settings after editing the file. The template is
-static and has not been dynamically validated in a specific browser in
-this repository's CI.
+or reload its proxy settings after editing the file. Browser support for
+local PAC files and automatic proxy detection varies; test the setup with a
+known I2P service before relying on it.

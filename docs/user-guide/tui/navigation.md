@@ -98,11 +98,10 @@ following. Press End in the log table to return to the end and follow.
 
 A form takes over keyboard input. Read the prompt at the top and the
 field near the bottom. If **PgDn** appears, use Page Down to review all
-pages of the prompt. Enter can submit only on the last page. In the
-development console, changing the width or height restarts this review.
-The console shows the selected service, settings or transfer details
-above the confirmation field. If **Terminal too small** appears, enlarge
-the window or cancel the operation.
+pages of the prompt. Enter can submit only on the last page. Changing the
+window width or height restarts this review. The console shows the selected
+service, settings or transfer details above the confirmation field. If
+**Terminal too small** appears, enlarge the window or cancel the operation.
 
 In the default editor, Left and Right move the cursor, Home and End jump
 to the ends, Backspace removes the preceding character and **Delete

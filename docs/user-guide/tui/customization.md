@@ -166,7 +166,7 @@ from each row. Omitted qualifiers match every applicable context.
 | Qualifier | Values |
 |---|---|
 | Profile | `default`, `vi`, `emacs` |
-| View | `dashboard`, `peers`, `tunnels`, `torrents`, `netdb`, `logs`, `services`, `help`, `addressbook`, `settings`, `connections` |
+| View | `dashboard`, `peers`, `tunnels`, `torrents`, `netdb`, `logs`, `services`, `help`, `addressbook`, `settings`, `connections`; optional mail/IRC clients are separate executables and have no router-console view qualifiers |
 | Selection mode | `normal`, `visual`, `visual-line`, `mark` |
 | Transfer context | `list`, `detail` |
 

@@ -77,8 +77,10 @@ the message body.
 
 The complete encoded message must fit in 256 KiB. Only a plain text
 body and the first supported text attachment can be shown or saved.
-The client does not render HTML, follow links or fetch remote images.
-An HTML-only message with no supported attachment cannot be opened.
+The client does not render active HTML, follow links or fetch remote images.
+HTML parts are reduced to plain text; safe `http`, `https` and `mailto` link
+targets remain visible in brackets and are never opened automatically. An
+HTML-only message with no visible text or supported attachment cannot be opened.
 Messages enclosed in a MIME digest stay out of the displayed body
 and any reply or forward.
 

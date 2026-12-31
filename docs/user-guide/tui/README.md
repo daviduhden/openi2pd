@@ -24,6 +24,7 @@ the client whose `--help` lists `--keymap`, `--theme` and `--no-preferences`.
 | Rely on text cues, use a different input method or hide the screen | [Accessibility and privacy](accessibility.md) |
 | Check terminal requirements, SSH, mouse and paste support | [Terminal compatibility](terminal-compatibility.md) |
 | Recover from a connection, input or save problem | [Troubleshooting](troubleshooting.md) |
+| Use the optional mail or IRC terminal clients | [Mail](../mail/terminal.md) and [IRC](../irc/README.md) are separate executables, not `i2pd-tui` views |
 
 ## Read a shortcut
 

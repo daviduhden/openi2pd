@@ -43,7 +43,7 @@ Treat activity counts, versions and network settings as private.
 | `peers`, `tunnels` | Peer and connection counts, or tunnel counts, build queues and success rate |
 | `stats` | Cumulative traffic and recent receive, send and transit rates |
 | `diagnostics` | IP errors, tests, log loss counters and administrative queue occupancy |
-| `isolation` | Router signer state, delegated operations and log confirmations. These fields cannot establish complete OS isolation. |
+| `isolation` | Router signer state, delegated operations, log confirmations and read-only platform, worker and core-authority fields. The report describes configured and active roles; it is not an operating-system security audit and cannot establish complete isolation. |
 | `netdb` | Known routers, floodfills, LeaseSets and local roles |
 | `services` | Profile counts, truncation and the running and configured flags for four built-in services |
 | `destinations` | Count, total and truncation flag for local destinations |
