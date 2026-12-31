@@ -8,6 +8,7 @@
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
 import java.security.spec.ECGenParameterSpec;
@@ -20,6 +21,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import javax.security.auth.x500.X500Principal;
 import net.i2p.crypto.CertUtil;
+import net.i2p.crypto.CryptoConstants;
 import net.i2p.crypto.SU3File;
 import net.i2p.crypto.SigType;
 
@@ -32,19 +34,29 @@ public final class Su3Exchange {
             throw new IllegalStateException(phase);
     }
 
+    private static KeyPair generateEc(String curve) throws Exception {
+        var generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec(curve));
+        return generator.generateKeyPair();
+    }
+
+    private static KeyPair generateDsa() throws Exception {
+        var generator = KeyPairGenerator.getInstance("DSA");
+        generator.initialize(CryptoConstants.DSA_SHA1_SPEC);
+        return generator.generateKeyPair();
+    }
+
     /** Keep PKCS#8 in memory and the anonymous input pipe only. */
     private static PrivateKey generate(Path directory, SigType algorithm, String binary)
             throws Exception {
-        require(algorithm.isAvailable(), "required curve unavailable");
-        String curve = switch (algorithm) {
-            case ECDSA_SHA256_P256 -> "secp256r1";
-            case ECDSA_SHA384_P384 -> "secp384r1";
-            case ECDSA_SHA512_P521 -> "secp521r1";
-            default -> throw new IllegalArgumentException("unsupported curve");
+        require(algorithm.isAvailable(), "required signature type unavailable");
+        KeyPair pair = switch (algorithm) {
+            case ECDSA_SHA256_P256 -> generateEc("secp256r1");
+            case ECDSA_SHA384_P384 -> generateEc("secp384r1");
+            case ECDSA_SHA512_P521 -> generateEc("secp521r1");
+            case DSA_SHA1 -> generateDsa();
+            default -> throw new IllegalArgumentException("unsupported signature type");
         };
-        var generator = KeyPairGenerator.getInstance("EC");
-        generator.initialize(new ECGenParameterSpec(curve));
-        var pair = generator.generateKeyPair();
         Files.createDirectories(directory);
         var file = directory.resolve(SIGNER + ".crt").toFile();
         issue(directory, binary, file.toPath(), pair.getPrivate().getEncoded(), true);
@@ -96,13 +108,17 @@ public final class Su3Exchange {
         System.setProperty("i2p.dir.config", root.toString());
         SigType[] curves = {
                 SigType.ECDSA_SHA256_P256, SigType.ECDSA_SHA384_P384, SigType.ECDSA_SHA512_P521};
-        var algorithm = curves[code - 1];
-        int[] widths = {64, 96, 132};
-        int width = widths[code - 1];
-        require(algorithm.getCode() == code && algorithm.getSigLen() == width, "curve contract");
+        require(code >= 0 && code <= curves.length, "case range");
+        var algorithm = code == 0 ? SigType.DSA_SHA1 : curves[code - 1];
+        int width = algorithm.getSigLen();
+        require(algorithm.getCode() == code && algorithm.getSigLen() == width, "signature contract");
+        for (String leaf : new String[] {
+                "payload.zip", "signed.su3", "checked.zip", "rejected.zip", "content.su3", "signature.su3"})
+            Files.deleteIfExists(root.resolve(leaf));
         issue(root, binary, root.resolve("invalid.out"), new byte[] {0x30, 0x01}, false);
         var key = generate(root.resolve("certificates/reseed"), algorithm, binary);
-        generate(root.resolve("other/reseed"), curves[code % curves.length], binary);
+        var otherAlgorithm = algorithm == SigType.DSA_SHA1 ? SigType.DSA_SHA1 : curves[code % curves.length];
+        generate(root.resolve("other/reseed"), otherAlgorithm, binary);
 
         // A stored member makes the signed ZIP reproducible at the
         // extraction boundary. Its marker must never enter the netDb.
@@ -170,7 +186,11 @@ public final class Su3Exchange {
                 PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"));
         Path root = Files.createTempDirectory("openi2pd-su3-", mode);
         try {
-            exchange(root, args[0], Integer.parseInt(args[1]));
+            int code = Integer.parseInt(args[1]);
+            exchange(root, args[0], code);
+            // Cover DSA-SHA1 alongside every existing ECDSA invocation so the
+            // selected CI matrix exercises both paths without a separate case.
+            if (code != 0) exchange(root, args[0], 0);
         } catch (Exception failure) {
             // Provider exception text is outside the fixture's control.
             // Retain the failing class and code locations only.

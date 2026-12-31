@@ -7,9 +7,10 @@
  * Implements network bootstrap from SU3-signed ZIP bundles, either
  * local files or HTTPS/Yggdrasil reseed servers with optional HTTP or
  * SOCKS proxies and redirects. SU3 headers, content and ZIP entries are
- * length-bounded, RSA, ECDSA and Ed25519 signatures are checked against
- * loaded certificates (verification defaults to enabled), and accepted
- * RouterInfos are imported with duplicate and expiry filtering.
+ * length-bounded, DSA-SHA1, RSA, ECDSA and Ed25519/RedDSA signatures are
+ * checked against loaded certificates (verification defaults to enabled),
+ * and accepted RouterInfos are imported with duplicate and expiry
+ * filtering.
  *
  */
 
@@ -51,6 +52,7 @@
 #include <openssl/pem.h>
 #include <openssl/rsa.h>
 #include <openssl/ec.h>
+#include <openssl/dsa.h>
 #include <zlib.h>
 
 #include "Crypto.h"
@@ -959,13 +961,15 @@ namespace data
 			}
 		}
 
-		// SU3File verifies the digest of the header and content. RSA uses the
-		// raw PKCS#1 v1.5 operation over that digest (NONEwithRSA in Java),
-		// and EdDSA verifies the digest bytes directly.
+		// SU3File hashes the header and content, then verifies the signature
+		// over that digest. DSA uses SHA-1 and raw r||s (NONEwithDSA in Java),
+		// RSA uses raw PKCS#1 v1.5 (NONEwithRSA in Java), and EdDSA verifies
+		// the digest bytes directly.
 		const EVP_MD * GetSU3Digest (SigningKeyType type)
 		{
 			switch (type)
 			{
+			case SIGNING_KEY_TYPE_DSA_SHA1: return EVP_sha1 ();
 			case SIGNING_KEY_TYPE_ECDSA_SHA256_P256:
 			case SIGNING_KEY_TYPE_RSA_SHA256_2048: return EVP_sha256 ();
 			case SIGNING_KEY_TYPE_ECDSA_SHA384_P384:
@@ -1016,6 +1020,39 @@ namespace data
 			std::vector<uint8_t> der (static_cast<size_t> (size));
 			auto out = der.data ();
 			if (i2d_ECDSA_SIG (pair.get (), &out) != size) return false;
+			std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> ctx (
+				EVP_PKEY_CTX_new (key, nullptr), EVP_PKEY_CTX_free);
+			return ctx && EVP_PKEY_verify_init (ctx.get ()) == 1 && EVP_PKEY_CTX_set_signature_md (ctx.get (), md) > 0
+				&& EVP_PKEY_verify (ctx.get (), der.data (), der.size (), digest, length) == 1;
+		}
+
+		bool IsSU3DSAType (SigningKeyType type)
+		{
+			return type == SIGNING_KEY_TYPE_DSA_SHA1;
+		}
+
+		// Java signs the precomputed SHA-1 digest with NONEwithDSA and stores
+		// fixed-width r||s. Convert that big-endian pair to canonical DER and
+		// verify only the supplied digest with the certificate's DSA key. If
+		// the provider cannot perform DSA/SHA-1 verification, this returns
+		// false and the SU3 is rejected.
+		bool VerifySU3DSA (EVP_PKEY * key, const EVP_MD * md, const uint8_t * signature, int width,
+			const uint8_t * digest, unsigned int length)
+		{
+			if (!key || !signature || !md || !digest || width != static_cast<int> (i2p::crypto::DSA_SIGNATURE_LENGTH / 2)
+				|| length != 20 || EVP_PKEY_base_id (key) != EVP_PKEY_DSA)
+				return false;
+			std::unique_ptr<DSA_SIG, decltype (&DSA_SIG_free)> pair (DSA_SIG_new (), DSA_SIG_free);
+			std::unique_ptr<BIGNUM, decltype (&BN_free)> r (BN_bin2bn (signature, width, nullptr), BN_free);
+			std::unique_ptr<BIGNUM, decltype (&BN_free)> s (BN_bin2bn (signature + width, width, nullptr), BN_free);
+			if (!pair || !r || !s || DSA_SIG_set0 (pair.get (), r.get (), s.get ()) != 1) return false;
+			r.release ();
+			s.release ();
+			const int size = i2d_DSA_SIG (pair.get (), nullptr);
+			if (size <= 0) return false;
+			std::vector<uint8_t> der (static_cast<size_t> (size));
+			auto out = der.data ();
+			if (i2d_DSA_SIG (pair.get (), &out) != size) return false;
 			std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> ctx (
 				EVP_PKEY_CTX_new (key, nullptr), EVP_PKEY_CTX_free);
 			return ctx && EVP_PKEY_verify_init (ctx.get ()) == 1 && EVP_PKEY_CTX_set_signature_md (ctx.get (), md) > 0
@@ -1176,6 +1213,7 @@ namespace data
 			{
 				const EVP_MD * digestAlgorithm = GetSU3Digest (signatureType);
 				const bool eddsa = IsSU3EdDSAType (signatureType);
+				const bool dsa = IsSU3DSAType (signatureType);
 				auto key = it->second.key.get ();
 				// Recheck the anchor window at use so a long-lived
 				// trust snapshot cannot outlive a certificate valid
@@ -1193,12 +1231,15 @@ namespace data
 							X509_CRL_get0_lastUpdate (list.get ()), X509_CRL_get0_nextUpdate (list.get ())))
 						return failure ("signature");
 				if ((eddsa && EVP_PKEY_base_id (key) != EVP_PKEY_ED25519)
+					|| (dsa
+						&& (EVP_PKEY_base_id (key) != EVP_PKEY_DSA
+							|| EVP_PKEY_bits (key) != static_cast<int> (i2p::crypto::DSA_PUBLIC_KEY_LENGTH) * 8))
 					|| (IsSU3RSAType (signatureType)
 						&& (EVP_PKEY_base_id (key) != EVP_PKEY_RSA
 							|| EVP_PKEY_bits (key) != static_cast<int> (signatureLength) * 8)))
 					return failure ("signature");
 				const auto curve = SU3Curve (signatureType);
-				if (!digestAlgorithm || (!eddsa && curve == NID_undef && !IsSU3RSAType (signatureType)))
+				if (!digestAlgorithm || (!eddsa && !dsa && curve == NID_undef && !IsSU3RSAType (signatureType)))
 					// Fail closed for signer types this build cannot check.
 					LogPrint (eLogWarning, "Reseed: Signature type ", signatureType, " is not supported");
 				else
@@ -1232,6 +1273,9 @@ namespace data
 
 					if (curve != NID_undef)
 						verified = VerifySU3EC (key, curve, digestAlgorithm, signature.data (), signatureLength / 2,
+							digest.data (), digestLength);
+					else if (dsa)
+						verified = VerifySU3DSA (key, digestAlgorithm, signature.data (), signatureLength / 2,
 							digest.data (), digestLength);
 					else if (eddsa)
 					{
@@ -1601,7 +1645,8 @@ namespace data
 		std::shared_ptr<EVP_PKEY> key (X509_get_pubkey (cert.get ()), EVP_PKEY_free);
 		if (!key) return;
 		const int family = EVP_PKEY_base_id (key.get ());
-		if (family != EVP_PKEY_ED25519 && family != EVP_PKEY_RSA && family != EVP_PKEY_EC) return;
+		if (family != EVP_PKEY_ED25519 && family != EVP_PKEY_RSA && family != EVP_PKEY_EC && family != EVP_PKEY_DSA)
+			return;
 		// Record snapshot-time validity for inventory diagnostics
 		// and later filtering; ProcessSU3Stream checks the live window
 		// again.

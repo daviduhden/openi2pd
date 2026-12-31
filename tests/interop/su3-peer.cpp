@@ -2,7 +2,8 @@
  * See the LICENSE file at the top of the project tree for copyright
  * and license details.
  *
- * openi2pd: CI-only verifier of Java-generated ECDSA SU3 files.
+ * openi2pd: CI-only verifier of Java-generated ECDSA and DSA-SHA1 SU3
+ * files.
  */
 #include <array>
 #include <cerrno>
@@ -54,9 +55,14 @@ bool IssueCertificate ()
 		d2i_PKCS8_PRIV_KEY_INFO (nullptr, &cursor, static_cast<long> (used)), PKCS8_PRIV_KEY_INFO_free);
 	if (!input || cursor != bytes.data () + used) return false;
 	std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> key (EVP_PKCS82PKEY (input.get ()), EVP_PKEY_free);
-	if (!key || EVP_PKEY_base_id (key.get ()) != EVP_PKEY_EC) return false;
+	if (!key) return false;
+	const auto family = EVP_PKEY_base_id (key.get ());
 	const auto bits = EVP_PKEY_bits (key.get ());
-	const auto * md = bits == 256 ? EVP_sha256 () : bits == 384 ? EVP_sha384 () : bits == 521 ? EVP_sha512 () : nullptr;
+	const EVP_MD * md = nullptr;
+	if (family == EVP_PKEY_EC)
+		md = bits == 256 ? EVP_sha256 () : bits == 384 ? EVP_sha384 () : bits == 521 ? EVP_sha512 () : nullptr;
+	else if (family == EVP_PKEY_DSA && bits == 1024)
+		md = EVP_sha1 ();
 	if (!md) return false;
 	std::unique_ptr<X509, decltype (&X509_free)> cert (X509_new (), X509_free);
 	std::unique_ptr<X509_NAME, decltype (&X509_NAME_free)> name (X509_NAME_new (), X509_NAME_free);
@@ -112,9 +118,9 @@ bool Check (uint8_t code)
 	Reseeder reader (observer);
 	if (reader.LoadCertificates () != 1) return false;
 	const auto bytes = Load ("signed.su3");
-	constexpr std::array<size_t, 3> sizes { 64, 96, 132 };
-	if (bytes.size () < 1024 || bytes[8] || static_cast<uint8_t> (bytes[9]) != code || bytes[10]
-		|| static_cast<uint8_t> (bytes[11]) != sizes[code - 1])
+	constexpr std::array<size_t, 4> sizes { 40, 64, 96, 132 };
+	if (code > 3 || bytes.size () < 1024 || bytes[8] || static_cast<uint8_t> (bytes[9]) != code || bytes[10]
+		|| static_cast<uint8_t> (bytes[11]) != sizes[code])
 		return false;
 	std::puts ("SU3 native trust and extraction");
 	const auto result = reader.ImportLocal (ReseedSource::Document, bytes, { });
@@ -150,7 +156,7 @@ bool Check (uint8_t code)
 int main (int argc, char ** argv)
 {
 	if (argc == 2 && std::string_view (argv[1]) == "--certificate") return IssueCertificate () ? 0 : 1;
-	if (argc != 2 || std::string_view (argv[1]).size () != 1 || argv[1][0] < '1' || argv[1][0] > '3') return 2;
+	if (argc != 2 || std::string_view (argv[1]).size () != 1 || argv[1][0] < '0' || argv[1][0] > '3') return 2;
 	if (!Check (static_cast<uint8_t> (argv[1][0] - '0')))
 	{
 		std::fputs ("Java SU3 differential failed\n", stderr);
