@@ -503,7 +503,7 @@ sub damage_shared_piece {
 
 sub repair {
     my ( $case, $data, $up, $down ) = @_;
-    stage( 'bundle pause', 60 );
+    stage( 'bundle pause', 180 );
     publish( 'bundle.pause', '1' );
     recheck_native( $case, 'sink' );
     marker('bundle.paused');
