@@ -111,18 +111,21 @@ sub compact {
                 $operands[$index] -= $index % 2 ? $y : $x;
             }
         }
-        $result .=
-          $command eq $previous_command && $kind ne 'M' && $kind ne 'Z'
-          ? ' '
-          : $command;
+        my $omitted =
+          $command eq $previous_command && $kind ne 'M' && $kind ne 'Z';
         my $joined = '';
         for my $value (@operands) {
             my $text = decimal($value);
             # A minus sign is an implicit operand separator in SVG path data.
-            $joined .= ' ' if length($joined) && $text !~ /\A-/x;
+            if ( length($joined) ) {
+                $joined .= ' ' if $text !~ /\A-/x;
+            }
+            elsif ( $omitted && length($result) && $text !~ /\A-/x ) {
+                $joined .= ' ';
+            }
             $joined .= $text;
         }
-        $result .= $joined;
+        $result .= ( $omitted ? '' : $command ) . $joined;
         if ( $kind eq 'Z' ) {
             ( $x, $y ) = ( $start_x, $start_y );
         }

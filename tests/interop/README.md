@@ -246,7 +246,10 @@ are excluded. Java uses `SnarkManager` with explicit additions and its
 normal 2.14.1 LeaseSet encryption selection. Native and tracker LeaseSets
 use type 4. Each native application tunnel has a separate transient identity.
 The lab sets both router rates to 2,048 KB/s and both Java application
-rates to 512 KB/s.
+rates to 512 KB/s. The harness clears the pinned Java bandwidth-rate
+estimator between fixtures and after each baseline while leaving both
+configured caps unchanged, preventing an over-limit burst estimate from
+delaying automatic unchoking after the receiver is replaced.
 
 Each pair runs the three [file fixtures](FIXTURES.md#12-isolated-i2psnark-file-exchange)
 in order. TEST-4706 covers only the M fixture with the hex BTIH magnet;

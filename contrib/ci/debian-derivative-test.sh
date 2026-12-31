@@ -234,7 +234,7 @@ apt-get -o Acquire::Retries=3 update -qq
 apt-get install -y --no-install-recommends \
   build-essential ca-certificates dpkg-dev debhelper \
   fakeroot apparmor apparmor-utils desktop-file-utils \
-  openssl perl shellcheck
+  git openssl perl shellcheck
 
 if [ "$run_autopkgtest" = 1 ] && ! command -v autopkgtest >/dev/null 2>&1; then
   if ! apt-get install -y --no-install-recommends autopkgtest \

@@ -173,7 +173,7 @@ for package in i2pd-mail i2pd-mail-openpgp i2pd-irc i2pd-irc-otr; do
 	paths=$(dpkg-query -L "$package")
 	printf '%s\n' "$paths" | grep -Fxq "/usr/bin/$command_name" ||
 		fail "$package does not own its executable"
-	printf '%s\n' "$paths" | grep -Eq "^/usr/share/man/man1/$command_name[.]1([.]gz)?$" ||
+	printf '%s\n' "$paths" | grep -Eq "^/usr/share/man/man1/${command_name}[.]1([.]gz)?$" ||
 		fail "$package does not own its manual"
 	if printf '%s\n' "$paths" | grep -Eq '^/(etc|var|run)(/|$)|/(systemd|sysusers\.d|tmpfiles\.d|\.agents)/|/AGENTS\.md(\.gz)?$'; then
 		fail "$package contains service files, private state or operational records"

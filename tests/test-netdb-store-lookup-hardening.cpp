@@ -1219,7 +1219,7 @@ void TestPendingLeaseSetLookupLifecycle ()
 	for (size_t i = 0; i < MAX_NUM_PENDING_LEASESET_LOOKUPS; ++i)
 	{
 		uint8_t raw[IdentHash::len] { };
-		raw[0] = static_cast<uint8_t> (i >> 24);
+		raw[0] = 1;
 		raw[1] = static_cast<uint8_t> (i >> 16);
 		raw[2] = static_cast<uint8_t> (i >> 8);
 		raw[3] = static_cast<uint8_t> (i);
@@ -1231,6 +1231,7 @@ void TestPendingLeaseSetLookupLifecycle ()
 	fullKey.Fill (0xEE);
 	assert (!capacityDb.BeginPendingLeaseSetLookup (fullKey, capacityDeadline));
 	uint8_t expiredRaw[IdentHash::len] { };
+	expiredRaw[0] = 1;
 	IdentHash expiredKey (expiredRaw);
 	Access::SetPendingLeaseSetLookupDeadline (capacityDb, expiredKey, Clock::now ());
 	assert (capacityDb.BeginPendingLeaseSetLookup (fullKey, capacityDeadline));

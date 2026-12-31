@@ -31,6 +31,7 @@ import net.i2p.client.streaming.I2PSocket;
 import net.i2p.client.streaming.I2PSocketManager;
 import net.i2p.client.streaming.I2PSocketManagerFactory;
 import net.i2p.data.Hash;
+import org.klomp.snark.BandwidthManager;
 import org.klomp.snark.MagnetURI;
 import org.klomp.snark.MetaInfo;
 import org.klomp.snark.Snark;
@@ -436,6 +437,16 @@ public final class SnarkExchange {
     private record Traffic(long uploaded, long downloaded) {
     }
 
+    // Pinned 2.14.1 SyntheticREDQueue can retain an over-limit burst estimate
+    // across a quiet phase and delay automatic unchoking. Reset the estimator
+    // between fixtures and after each baseline while keeping both 512 KB/s caps.
+    private static void resetBandwidth(SnarkManager source, SnarkManager target) {
+        for (SnarkManager manager : new SnarkManager[] { source, target }) {
+            if (manager != null && manager.getBandwidthListener() instanceof BandwidthManager bandwidth)
+                bandwidth.clear();
+        }
+    }
+
     private Traffic measure(String marker, Snark seed, Snark sink, long up, long down) throws Exception {
         return measure(marker, seed, sink, up, down, 390, 0);
     }
@@ -545,6 +556,7 @@ public final class SnarkExchange {
         var swarm = new Swarm(name, HexFormat.of().parseHex(hash), source, target);
         require(swarms.putIfAbsent(hash, swarm) == null);
         publish(name + ".armed", "1");
+        resetBandwidth(source, target);
         var seed = start(swarm, source, true);
         awaitFile(name + ".fetch");
         var sink = start(swarm, target, false);
@@ -562,6 +574,7 @@ public final class SnarkExchange {
             publish("metadata.received", Integer.toString(received.getInfoBytesLength()));
         }
         var baseline = measure(name + ".traffic", seed, sink, SIZE, SIZE);
+        resetBandwidth(source, target);
         if (name.equals("bundle"))
             sink = repair(swarm, seed, sink, baseline, target);
         awaitFile(name + ".finish");

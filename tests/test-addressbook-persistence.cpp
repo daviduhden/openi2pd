@@ -280,7 +280,7 @@ void TestNoIndexPropertyPruning (const fs::path & root)
 	assert (fs::exists (sourcesPath));
 	auto validSources = ReadFile (sourcesPath);
 	assert (validSources.find ("#prop\tnoindexprops.i2p") != std::string::npos);
-	assert (validSources.find ("noindexprops.i2p\t") == std::string::npos);
+	assert (validSources.find ("\nnoindexprops.i2p\t") == std::string::npos);
 	std::error_code ignored;
 	fs::remove (indexPath, ignored);
 	fs::remove (storage / "addresses.csv.previous", ignored);

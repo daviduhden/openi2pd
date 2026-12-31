@@ -2913,7 +2913,7 @@ void TestSAMUdpForwardHostResolution ()
 			{
 				bridge.AddSocket (control);
 				Access::ConfigureSession (*control, "udp-master");
-				Access::SetVersion (*control, MAX_SAM_VERSION);
+				Access::PrepareControl (*control);
 				Access::AddSubsession (*control,
 					"STYLE=RAW ID=udp-sub LISTEN_PORT=9011 PORT=1234 HOST=localhost");
 				const auto generation = Access::UdpForwardGeneration (*control);

@@ -1045,7 +1045,7 @@ void TransitionsAndExtensions ()
 	Expect (extensions, "CAP END\r\n");
 	assert (extensions.Feed (":srv 001 Client :Welcome\r\n", Start));
 	Expect (extensions, "JOIN #room\r\n");
-	assert (extensions.Feed (":Client JOIN #room\r\n:srv 353 Client = #room :@Ann!user@host +Bob!u@h\r\n"
+	assert (extensions.Feed (":Client JOIN #room\r\n:srv 353 Client = #room :Client!u@h @Ann!user@host +Bob!u@h\r\n"
 		":srv 366 Client #room :End\r\n", Start));
 	assert (extensions.MembersComplete ("#room") && extensions.Members ("#room").size () == 3);
 	assert (extensions.Members ("#room")[1].nick == "Ann" && extensions.Members ("#room")[2].nick == "Bob");

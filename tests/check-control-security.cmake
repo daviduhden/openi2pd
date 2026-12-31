@@ -4119,7 +4119,7 @@ endforeach()
 foreach(required IN ITEMS
     "bool SSU2Session::SendFirewallPing (uint64_t nowMs)"
     "IsSSU2FirewallPingPayload"
-    "if (sent && recordActivity) UpdateNumSentBytes (len + 32);")
+    "if (sent && recordActivity) UpdateNumSentBytes (plaintextLen + 32);")
   string(FIND "${dec26_ssu2_session_source}" "${required}" dec26_ssu2_session_contract)
   if(dec26_ssu2_session_contract EQUAL -1)
     message(FATAL_ERROR "SSU2 firewall ping activity contract missing: ${required}")

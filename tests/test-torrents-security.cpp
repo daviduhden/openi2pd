@@ -1254,17 +1254,21 @@ void TestDHTPeerBounds ()
 {
 	DHTTorrent torrent;
 	size_t added = 0;
+	i2p::data::IdentHash recent;
 	for (size_t i = 0; i < MAX_DHT_PEERS_PER_TORRENT + 32; i++)
 	{
 		i2p::data::IdentHash peer { };
 		peer[0] = (uint8_t)(i >> 8);
 		peer[1] = (uint8_t)i;
-		if (torrent.AddPeer (peer)) added++;
+		if (torrent.AddPeer (peer))
+		{
+			added++;
+			recent = peer;
+		}
 	}
 	assert (added == MAX_DHT_PEERS_PER_TORRENT + 32);
 	// Re-adding an existing peer refreshes it but does not grow the map.
-	i2p::data::IdentHash peer { };
-	assert (!torrent.AddPeer (peer));
+	assert (!torrent.AddPeer (recent));
 	// One reserved slot lets the rendezvous identity publish itself even
 	// when remote announcers have filled the normal cap.
 	i2p::data::IdentHash local { };

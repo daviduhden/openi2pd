@@ -358,7 +358,7 @@ public:
 		std::string published;
 		if (before.st_nlink == 2)
 		{
-			const int descriptor = ::fcntl (root, F_DUPFD_CLOEXEC, 0);
+			const int descriptor = ::openat (root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 			Require (descriptor >= 0);
 			const auto directory = ::fdopendir (descriptor);
 			if (!directory) ::close (descriptor);
@@ -411,7 +411,7 @@ public:
 	static std::vector<std::string> List (const PrivateDirectory & store, std::stop_token stop = { })
 	{
 		const int root = store.Current (stop);
-		const int descriptor = ::fcntl (root, F_DUPFD_CLOEXEC, 0);
+		const int descriptor = ::openat (root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 		Require (descriptor >= 0);
 		const auto directory = ::fdopendir (descriptor);
 		if (!directory) ::close (descriptor);

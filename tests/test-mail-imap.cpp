@@ -590,7 +590,7 @@ void Mailboxes ()
 	// Malformed or mismatched LIST data and EXAMINE completions fail closed.
 	const auto rejectList = [&] (const std::string & listed, std::optional<Reason> reason = std::nullopt)
 	{
-		Wire wire (login + "* FLAGS (\\Seen)\r\n* LIST () \"/\" " + listed + "\r\n"
+		Wire wire (login + "* FLAGS (\\Seen)\r\n* LIST " + listed + "\r\n"
 			"* OK [PERMANENTFLAGS ()] read only\r\n* 0 EXISTS\r\n* 0 RECENT\r\n"
 			"* OK [UIDNEXT 1] next\r\n* OK [UIDVALIDITY 17] mailbox\r\n"
 			"3 OK [READ-ONLY] ready\r\n" + Logout (4));
@@ -598,8 +598,8 @@ void Mailboxes ()
 		assert (Refused ([&] { (void)ScanImap (wire, "u", "x", false, nullptr, "Archive"); }, reason));
 		assert (wire.examines == 1 && !wire.inventories && !wire.headers && !wire.reads && !wire.logouts);
 	};
-	rejectList ("\"archive\"", Reason::Stale);
-	rejectList ("\"Drafts\"", Reason::Stale);
+	rejectList ("() \"/\" \"archive\"", Reason::Stale);
+	rejectList ("() \"/\" \"Drafts\"", Reason::Stale);
 	rejectList ("(\\Noselect) \"/\" \"Archive\"", Reason::Stale);
 	rejectList ("(\\NonExistent) \"/\" \"Archive\"", Reason::Stale);
 	rejectList ("(\\Marked \\Unmarked) \"/\" \"Archive\"", Reason::Stale);
