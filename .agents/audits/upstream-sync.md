@@ -8,10 +8,11 @@ and license details.
 
 ## UP-4501 review boundary on 2026-12-30
 
-The [openssl branch](https://github.com/PurpleI2P/i2pd/tree/27b219d8572f67720a93ba56717786ff85773ae9)
-still pointed to `27b219d8572f67720a93ba56717786ff85773ae9` (2026-12-29
-22:17:10 UTC). The [complete comparison](https://github.com/PurpleI2P/i2pd/compare/872581fae6e195fa3f6530bd4f61bcd9948747cf...27b219d8572f67720a93ba56717786ff85773ae9)
-reports 399 commits ahead of the parent of `18340106`. The seven GitHub
+The [openssl branch](https://github.com/PurpleI2P/i2pd/tree/2b9d7aec32d0db5d69321db43e1a155d03f56479)
+now points to `2b9d7aec32d0db5d69321db43e1a155d03f56479` (authored
+2026-12-30 16:06:13 UTC, committed 16:07:58 UTC), one commit after
+`27b219d8572f67720a93ba56717786ff85773ae9`. The [complete comparison](https://github.com/PurpleI2P/i2pd/compare/872581fae6e195fa3f6530bd4f61bcd9948747cf...2b9d7aec32d0db5d69321db43e1a155d03f56479)
+reports 400 commits ahead of the parent of `18340106`. The seven GitHub
 comparisons below reconcile the recorded SHA lists, including side branches
 and merges. Each interval excludes its base and includes its tip. Use the
 individual comparisons for enumeration. A first-parent log loses side
@@ -25,7 +26,7 @@ commits, and a shallow mirror may include unrelated earlier history.
 | `ba38945eefe28eec8d02d63241d4903a8c5145b1` | [`988ef86e6f7790d119c66c53132b8ac223fc94f8`](https://github.com/PurpleI2P/i2pd/compare/ba38945eefe28eec8d02d63241d4903a8c5145b1...988ef86e6f7790d119c66c53132b8ac223fc94f8) | 55 | November 2–14, seven successive groups of 8, 7, 3, 2, 18, 2 and 15 |
 | `988ef86e6f7790d119c66c53132b8ac223fc94f8` | [`fbae70efb8257a52140f6435b2520b9257696d35`](https://github.com/PurpleI2P/i2pd/compare/988ef86e6f7790d119c66c53132b8ac223fc94f8...fbae70efb8257a52140f6435b2520b9257696d35) | 213 | Numbered initial dispositions and subsequent corrections |
 | `fbae70efb8257a52140f6435b2520b9257696d35` | [`a45a00000d22be160018bb94393f0770a806f09c`](https://github.com/PurpleI2P/i2pd/compare/fbae70efb8257a52140f6435b2520b9257696d35...a45a00000d22be160018bb94393f0770a806f09c) | 26 | December 24–26 reviews, 18 commits followed by four pairs |
-| `a45a00000d22be160018bb94393f0770a806f09c` | [`27b219d8572f67720a93ba56717786ff85773ae9`](https://github.com/PurpleI2P/i2pd/compare/a45a00000d22be160018bb94393f0770a806f09c...27b219d8572f67720a93ba56717786ff85773ae9) | 21 | December 26–29, including two November Docker commits merged December 28 |
+| `a45a00000d22be160018bb94393f0770a806f09c` | [`2b9d7aec32d0db5d69321db43e1a155d03f56479`](https://github.com/PurpleI2P/i2pd/compare/a45a00000d22be160018bb94393f0770a806f09c...2b9d7aec32d0db5d69321db43e1a155d03f56479) | 22 | December 26–30, including two November Docker commits merged December 28 and the bounded saved-packet change |
 
 These are source dispositions. The older tables preserve proposals and
 observations at the time of each review. Apply later decisions first when
@@ -150,6 +151,12 @@ interval. Author and committer timestamps agree in UTC in this interval.
 | `f2e7bf5ccbb5db48c6844cfe8afe82e5d0e15b19` | 2026-12-29T21:54:26Z | Merge of `9117bfee`. Same persistence and filesystem decisions. |
 | `b2c629344aea1e07991543529db4e28de7b74680` | 2026-12-29T22:15:56Z | Present. `StreamingDestination::DeleteStream(uint32_t)` acquires the map mutex and posts closure with a strong stream owner and weak destination. |
 | `27b219d8572f67720a93ba56717786ff85773ae9` | 2026-12-29T22:17:10Z | Merge of `b2c62934`. Same lock and owner requirements. |
+
+### Continuation `27b219d8..2b9d7aec`
+
+| Upstream SHA | UTC | Disposition and current consumer |
+|---|---|---|
+| `2b9d7aec32d0db5d69321db43e1a155d03f56479` | 2026-12-30T16:06:13Z (committer 16:07:58Z) | Present/adapted. `limit number of saved packets for incoming stream without SYN` is already enforced locally: `libi2pd/Streaming.h` sets `MAX_SAVED_PACKETS_PER_STREAM = 64`, `libi2pd/Streaming.cpp` `SaveIncomingPacket` bounds and rejects excess saved packets per receive stream ID, and `tests/test-streaming-destination-packets.cpp` checks the limit. The local source is current at this bound; no runtime result is claimed. |
 
 ### Storage error handling for `9117bfee`
 
@@ -571,9 +578,9 @@ run.
 
 | Project | URL | Branch | Commit | Imported into |
 |---|---|---|---|---|
-| Documentation | https://github.com/PurpleI2P/i2pd_docs_en | default (`master`) | `30ddc4c7c74e055fc858ecff3ae6f69d1a73ab5e` | `docs/` (upstream files; fork reports coexist) |
-| Tools | https://github.com/PurpleI2P/i2pd-tools | default (`master`) | `ca7ece8da86aa80b58fce6fa64375bfd75cbf843` | `tools/` |
-| Router source | https://github.com/PurpleI2P/i2pd | `openssl` | reviewed through `27b219d8572f67720a93ba56717786ff85773ae9` | Selective adaptation in the existing source tree |
+| Documentation | https://github.com/PurpleI2P/i2pd_docs_en | default (`master`) | comparison pin `3b734b1cc364ff6972fa37fa28c109ce773e81dd` (2026-12-30 verification) | `docs/` (earlier reviewed upstream snapshot plus fork edits and manually ported tunnel-example fixes) |
+| Tools | https://github.com/PurpleI2P/i2pd-tools | default (`master`) | `ca7ece8da86aa80b58fce6fa64375bfd75cbf843` | `tools/` (newer upstream master `75ced5002170d0224d619ed3c2930e149f991fa2` verified 2026-12-30 but not imported) |
+| Router source | https://github.com/PurpleI2P/i2pd | `openssl` | reviewed through `2b9d7aec32d0db5d69321db43e1a155d03f56479` | Selective adaptation in the existing source tree |
 
 ## Reviewed router-source commits (2026-10-18/19/20 UTC)
 
@@ -733,7 +740,7 @@ add an HTML converter, JavaScript runtime or download step to the daemon build.
 | CMake and POSIX make | `docs/build-system.md`, `docs/dependencies.md`, `docs/devs/building/unix.md` |
 | Perl | `docs/development/perl-migration.md`, `docs/tools/i2pdctl.md`, `tools/scripts/` |
 | OpenBSD | `docs/security/openbsd-validation.md`, `contrib/openbsd/`, `privsep/OpenBSDSandbox.*` |
-| Current Java interoperability | `docs/INTEROPERABILITY.md` (the legacy `interop-matrix.md` was removed as a duplicate) |
+| Current Java interoperability | `.agents/audits/interoperability/INTEROPERABILITY.md` (the legacy `interop-matrix.md` was removed as a duplicate) |
 
 ## Reproducible comparison
 
@@ -1139,3 +1146,31 @@ executed, and no merge or cherry-pick was performed.
 Status: Implemented / static dispositions and the `92abed93` adaptation;
 Pending CI compilation and Pending CI tests. No release or dynamic
 validation is claimed.
+
+## December 30 upstream pin and example review (static)
+
+Read-only GitHub API inspection on 2026-12-30 confirmed the upstream tips:
+`i2pd_docs_en` `master` at
+`3b734b1cc364ff6972fa37fa28c109ce773e81dd` (2026-11-21) and
+`i2pd-tools` `master` at
+`75ced5002170d0224d619ed3c2930e149f991fa2` (2026-12-30). The
+documentation comparison pin in `contrib/upstream/sync.sh` and
+`docs/upstream-sync.md` now tracks the verified documentation tip; the
+tools pin remains on the imported `ca7ece8d` snapshot until `tools/`,
+`docs/tools/provenance.md`, `tools/README.md` and the import manifest are
+refreshed together.
+
+Local copied tunnel guides were synchronized with upstream fixes
+`a7448684345d` and `0f5a0a9e7b86`: `signaturetype` spelling, comments on
+their own lines because everything after `=` is part of the value, I2P
+base64 PSK examples using `-` and `~`, a corrected HTTP proxy example and
+trailing-space cleanup. `docs/tutorials/retroshare.md` received the same
+own-line comment rule. The router `openssl` branch advanced by one commit
+from `27b219d8572f67720a93ba56717786ff85773ae9` to
+`2b9d7aec32d0db5d69321db43e1a155d03f56479` (`limit number of saved packets
+for incoming stream without SYN`, 2026-12-30 UTC). The local tree already
+adapts this bound through `MAX_SAVED_PACKETS_PER_STREAM = 64`,
+`StreamingDestination::SaveIncomingPacket` and
+`tests/test-streaming-destination-packets.cpp`; no runtime evidence is
+claimed. No upstream tree was vendored, built or executed; all documentation
+edits remain static and pending normal documentation checks.

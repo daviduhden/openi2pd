@@ -28,8 +28,13 @@
 set -eu
 
 DOCS_REPO=https://github.com/PurpleI2P/i2pd_docs_en
-DOCS_COMMIT=30ddc4c7c74e055fc858ecff3ae6f69d1a73ab5e
+# Verified 2026-12-30 (master commit dated 2026-11-21).
+DOCS_COMMIT=3b734b1cc364ff6972fa37fa28c109ce773e81dd
 TOOLS_REPO=https://github.com/PurpleI2P/i2pd-tools
+# Imported tools snapshot used by docs/tools/provenance.md. Latest upstream
+# master verified 2026-12-30 is 75ced5002170d0224d619ed3c2930e149f991fa2;
+# keep this comparison pin on the imported snapshot until tools and
+# provenance are refreshed.
 TOOLS_COMMIT=ca7ece8da86aa80b58fce6fa64375bfd75cbf843
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)

@@ -6,18 +6,18 @@ and license details.
 # Upstream sources and maintenance
 
 openi2pd adapts selected changes from the `openssl` branch of
-[PurpleI2P/i2pd](https://github.com/PurpleI2P/i2pd/tree/27b219d8572f67720a93ba56717786ff85773ae9).
-The source review through December 29, 2026 ends at
-`27b219d8572f67720a93ba56717786ff85773ae9`. This revision identifies
+[PurpleI2P/i2pd](https://github.com/PurpleI2P/i2pd/tree/2b9d7aec32d0db5d69321db43e1a155d03f56479).
+The source review through December 30, 2026 ends at
+`2b9d7aec32d0db5d69321db43e1a155d03f56479`. This revision identifies
 the upstream comparison. For shipped behavior, check the
 [release record](releases/4.2.0.md). For exchanges with Java, see the
-[reference version](parity/reference.md) and
-[interoperability matrix](INTEROPERABILITY.md).
+[reference version](compatibility/java-i2p.md) and
+[interoperability matrix](compatibility/interoperability.md).
 
 ## What changed in the native router
 
 The [October 18–21 review](https://github.com/PurpleI2P/i2pd/compare/872581fae6e195fa3f6530bd4f61bcd9948747cf...9725b8b227293a796c069ac270fa6b5b47cf9a13)
-and [later changes](https://github.com/PurpleI2P/i2pd/compare/9725b8b227293a796c069ac270fa6b5b47cf9a13...27b219d8572f67720a93ba56717786ff85773ae9)
+and [later changes](https://github.com/PurpleI2P/i2pd/compare/9725b8b227293a796c069ac270fa6b5b47cf9a13...2b9d7aec32d0db5d69321db43e1a155d03f56479)
 affect these development-tree behaviors.
 
 | Area | Effect |
@@ -29,7 +29,7 @@ affect these development-tree behaviors.
 | [Stored router information](user-guide/configuration.md) | Startup stops if the router cannot enumerate its cache. Check the data directory and its permissions before restarting. An empty, readable cache can still trigger normal reseeding. |
 | [Torrent discovery](user-guide/torrents.md) | A public torrent can register locally when this node is a rendezvous point. Stopping or removing the torrent withdraws that registration. Private torrents stay out of DHT and peer exchange. |
 | [Piece selection](torrent/snark-compatibility.md) | In rarest-first mode, the client can continue a piece already in progress with that peer. Among equally rare pieces at the highest eligible priority it favors partial downloads. If storage cannot reserve another piece, an existing lower-priority partial piece can finish and free its slot. |
-| [Streaming](https://i2p.net/en/docs/specs/streaming/) | When the first data packet arrives late, buffered later packets prevent the initial handshake timeout from discarding the stream. |
+| [Streaming](https://i2p.net/en/docs/specs/streaming/) | When the first data packet arrives late, buffered later packets prevent the initial handshake timeout from discarding the stream. Incoming streams without SYN retain at most 64 saved packets per stream ID. |
 
 The [terminal](user-guide/terminal-interface.md) and
 [Android](user-guide/android.md) provide native administration.
@@ -37,12 +37,24 @@ Upstream browser-console assets, legacy makefiles and product versions
 stay outside these updates. See the [package matrix](packaging/COMPATIBILITY.md)
 for compiler requirements and platform coverage.
 
-## Imported sources
+## Upstream source pins
 
-| Project | URL | Branch | Commit | Imported into |
+| Project | URL | Branch | Commit | Local tree |
 |---|---|---|---|---|
-| Documentation | [i2pd_docs_en](https://github.com/PurpleI2P/i2pd_docs_en/tree/30ddc4c7c74e055fc858ecff3ae6f69d1a73ab5e) | `master` | `30ddc4c7c74e055fc858ecff3ae6f69d1a73ab5e` | `docs/` |
+| Documentation | [i2pd_docs_en](https://github.com/PurpleI2P/i2pd_docs_en/tree/3b734b1cc364ff6972fa37fa28c109ce773e81dd) | `master` | `3b734b1cc364ff6972fa37fa28c109ce773e81dd` | `docs/` (earlier reviewed upstream snapshot plus fork edits and manually ported tunnel-example fixes) |
 | Tools | [i2pd-tools](https://github.com/PurpleI2P/i2pd-tools/tree/ca7ece8da86aa80b58fce6fa64375bfd75cbf843) | `master` | `ca7ece8da86aa80b58fce6fa64375bfd75cbf843` | `tools/` |
+
+Read-only GitHub verification on December 30, 2026 found `i2pd_docs_en`
+`master` at `3b734b1cc364ff6972fa37fa28c109ce773e81dd` (November 21, 2026)
+and `i2pd-tools` `master` at
+`75ced5002170d0224d619ed3c2930e149f991fa2` (December 30, 2026). The
+documentation comparison pin in `contrib/upstream/sync.sh` follows the
+verified documentation tip; `sync.sh --docs` reports the remaining
+upstream file diffs for manual review. The tools import, comparison pin
+and [tool provenance](tools/provenance.md) remain at the reviewed
+`ca7ece8da86aa80b58fce6fa64375bfd75cbf843` snapshot until the newer tool
+changes and import manifests are reviewed; do not claim that newer tip is
+imported.
 
 ## Imported-file rules
 
@@ -59,3 +71,15 @@ for compiler requirements and platform coverage.
 - Review changes to examples against the current configuration parser,
   packages and translated guides. Preserve the local navigation in
   `docs/mkdocs.yml`. MkDocs is optional for publishing the guides.
+
+## Public provenance and internal records
+
+This page records public technical provenance: upstream repositories,
+branches, reviewed commits, local path mappings and observable behavior
+differences. Maintenance procedures, licensing obligations and attribution
+rules are summarized in
+[upstream synchronization](maintainers/upstream-synchronization.md).
+Internal audit, task and validation identifiers belong in maintainer records,
+not in this public provenance page. A reviewed upstream tip that has not been
+imported and reviewed is documented as a comparison target only; do not claim
+that newer changes are shipped.
