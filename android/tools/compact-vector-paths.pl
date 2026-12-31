@@ -7,6 +7,7 @@
 
 use strict;
 use warnings;
+use Carp       qw(croak);
 use FindBin;
 use File::Spec;
 use File::Temp   qw(tempfile);
@@ -118,7 +119,7 @@ sub compact {
         for my $value (@operands) {
             my $text = decimal($value);
             # A minus sign is an implicit operand separator in SVG path data.
-            $joined .= ' ' if length($joined) && $text !~ /\A-/;
+            $joined .= ' ' if length($joined) && $text !~ /\A-/x;
             $joined .= $text;
         }
         $result .= $joined;
@@ -162,10 +163,10 @@ sub split_contours {
 sub validate_lossless {
     my ( $expected, $compact, $limit_message, $geometry_message ) = @_;
     for my $index ( 0 .. $#{$compact} ) {
-        length( $compact->[$index] ) < 3000 or die $limit_message;
+        length( $compact->[$index] ) < 3000 or croak $limit_message;
         command_key( absolute_commands( $compact->[$index] ) ) eq
           command_key( $expected->[$index] )
-          or die $geometry_message;
+          or croak $geometry_message;
     }
     return;
 }
@@ -214,8 +215,9 @@ for my $name (
     }
     my $index   = 0;
     my $updated = $text;
-    $updated =~ s/ android:pathData="[^"]+" /
-        'android:pathData="' . $expected_compact[$index++] . '"'/gex;
+    $updated =~ s{android:pathData="[^"]+"}{
+        'android:pathData="' . $expected_compact[$index++] . '"'
+    }gex;
     push @outputs, [ $path, $text, $updated ];
 }
 

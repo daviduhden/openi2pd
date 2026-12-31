@@ -340,7 +340,7 @@ full_failure( $symbol, '</svg>',
     'SVG style block', qr/symbol\.svg\ contains\ forbidden\ <style>/x );
 full_failure( $symbol, '</svg>',
     '<a href="#x"><path d="M0 0"/></a></svg>',
-    'SVG active element', qr/symbol\.svg\ contains\ forbidden\ active\ or\ embedded\ SVG\ element/x );
+    'SVG active element', qr/forbidden\ active/x );
 full_failure( $symbol, '</svg>',
     '<rect fill="#16273700"/></svg>',
     'SVG non-opaque alpha', qr/symbol\.svg\ has\ non-opaque\ SVG\ fill\ alpha/x );

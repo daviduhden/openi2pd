@@ -23,6 +23,7 @@
 #include <future>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <optional>
 #include <string>
@@ -111,6 +112,16 @@ struct StreamReceiveTestAccess
 
 namespace i2p::client
 {
+// The destination keeps the LeaseSet installer protected; the test installs
+// a current local record to complete the asynchronous readiness handshake.
+struct LeaseSetLookupTestAccess
+{
+	static void Install (LeaseSetDestination & destination, std::shared_ptr<const i2p::data::LocalLeaseSet> leases)
+	{
+		destination.SetLeaseSet (std::move (leases));
+	}
+};
+
 struct SAMDatagramTestAccess
 {
 	static bool Replace (SAMBridge & bridge, std::string_view records)
@@ -237,7 +248,7 @@ struct SAMDatagramTestAccess
 		assert (leaseSet->LocalLeaseSet::GetBuffer () && leaseSet->LocalLeaseSet::GetBufferLen ());
 		leaseSet->SetExpirationTime ((static_cast<uint64_t> (i2p::util::GetSecondsSinceEpoch ()) + 300) * 1000ULL);
 		destination->SetPublic (false);
-		destination->SetLeaseSet (leaseSet);
+		LeaseSetLookupTestAccess::Install (*destination, leaseSet);
 		auto pool = destination->GetTunnelPool ();
 		assert (pool);
 		if (!pool->HasOutboundTunnels ())

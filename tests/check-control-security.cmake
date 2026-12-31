@@ -4071,9 +4071,10 @@ foreach(required IN ITEMS
   endif()
 endforeach()
 foreach(required IN ITEMS
-    "MakeLeaseSetDatabaseStoreReceipt (pending.has_value ())"
+    "PendingLeaseSetLookupClaim claim;"
+    "claim.generation ? MakeLeaseSetDatabaseStoreReceipt (true)"
     "LeaseSetStoreOutcome::Duplicate"
-    "CompletePendingLeaseSetLookup (ident, *pending);")
+    "RestorePendingLeaseSetLookup (ident, claim);")
   string(FIND "${dec26_netdb_source}" "${required}" dec26_pending_source_contract)
   if(dec26_pending_source_contract EQUAL -1)
     message(FATAL_ERROR "NetDb LeaseSet outcome contract missing: ${required}")
