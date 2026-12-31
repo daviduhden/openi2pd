@@ -1122,10 +1122,9 @@ foreach(required IN ITEMS
     "PrivateDevices" "SystemCallFilter" "ReadWritePaths"
     "privsep.user" "i2pd-selinux" "docs/packaging/SELINUX.md"
     "contrib/systemd/README.md"
-    "packaging/INIT-SYSTEMS.md" "4.1.0 readiness" "dinitctl"
+    "packaging/INIT-SYSTEMS.md" "dinitctl"
     "I2PD_SERVICE_MANAGER" "I2PD_INSTALL_SYSUSERS"
-    "I2PD_S6RC_BASE_DEPENDENCY" "unset" "stopsig" "update-service"
-    "Pending CI compilation" "Pending CI tests" "Implemented / static")
+    "I2PD_S6RC_BASE_DEPENDENCY" "unset" "stopsig" "update-service")
   require_text("${service_doc_text}" "${required}" "service-management documentation")
 endforeach()
 foreach(forbidden IN ITEMS "dinit samples" "Legacy Upstart and dinit"

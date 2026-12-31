@@ -90,7 +90,7 @@ inline std::string HtmlHref (std::string_view tag)
 		{
 			return value.size () >= prefix.size ()
 				&& std::equal (prefix.begin (), prefix.end (), value.begin (),
-					[] (char a, char b) { return a == lower (b); });
+					[&lower] (char a, char b) { return a == lower (b); });
 		};
 		if (!scheme ("http://") && !scheme ("https://") && !scheme ("mailto:")) return { };
 		return value;
