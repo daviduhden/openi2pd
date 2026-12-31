@@ -53,6 +53,21 @@ endforeach()
 if(torrent MATCHES "new MaterialAlertDialogBuilder")
   message(FATAL_ERROR "Torrent dialogs must use their owned builder")
 endif()
+foreach(required IN ITEMS
+    "final DelayedCallbacks delayedCallbacks"
+    "delayedCallbacks.postDelayed"
+    "delayedCallbacks.cancelAll();")
+  string(FIND "${torrent}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Torrent delayed callbacks must be retained and canceled: ${required}")
+  endif()
+endforeach()
+string(REGEX MATCHALL "delayedCallbacks[.]cancelAll[(][)];" torrent_delayed_cancels "${torrent}")
+list(LENGTH torrent_delayed_cancels torrent_delayed_cancel_count)
+if(torrent_delayed_cancel_count LESS 2
+    OR torrent MATCHES "status[.]postDelayed|label[.]postDelayed")
+  message(FATAL_ERROR "Torrent delayed callbacks must be canceled on stop and view teardown")
+endif()
 
 # The detail lookup must identify its own snapshot. A matching pair of
 # fields in the list response alone cannot authorize a returned picker.
@@ -162,6 +177,17 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "Address book reply lost its approving view or session: ${required}")
   endif()
 endforeach()
+foreach(required IN ITEMS
+    "staticfinalclassRefreshTracker{"
+    "if(blocked()||status==null||!refreshTracker.begin(2))return;"
+    "if(refreshTracker.complete()&&status!=null)"
+    "returnbusy||refreshTracker.active();"
+    "dialogs.maySubmit(token,status!=null&&UiFactory.canPresent(this),blocked())")
+  string(FIND "${address_compact}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Address book refresh must block mutations until both reads finish: ${required}")
+  endif()
+endforeach()
 foreach(required IN ITEMS "TorrentControl.reply(command, response)"
     "TorrentControl.receipt(Integer.toString(result.tunnel()), result.response())"
     "TorrentControl.receipt(Integer.toString(selected.tunnel()), response)")
@@ -262,6 +288,19 @@ if(NOT app_profile MATCHES "item[.]equals[(]recipe[(]item[.]id[(][)], item[.]rev
   message(FATAL_ERROR "Application profiles require an exact saved recipe and a reachably wired review")
 endif()
 file(READ "${java}/IrcFragment.java" irc)
+file(READ "${java}/IrcClient.java" irc_client)
+foreach(required IN ITEMS
+    "new ThreadPoolExecutor.CallerRunsPolicy()"
+    "static void closeLater(SocketChannel stream)"
+    "closeLater(stream);")
+  string(FIND "${irc_client}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "IRC close must never discard a channel release task: ${required}")
+  endif()
+endforeach()
+if(irc_client MATCHES "DiscardPolicy")
+  message(FATAL_ERROR "IRC close must not discard channel release tasks")
+endif()
 file(READ "${java}/UiAppearance.java" appearance)
 if(NOT mail MATCHES "window[.]addFlags[(]WindowManager[.]LayoutParams[.]FLAG_SECURE[)]"
     OR NOT appearance MATCHES "views[.]mayClear[(]protectedScreen[(]activity[)][)]")
@@ -343,6 +382,41 @@ foreach(tunnel IN LISTS bundled_tunnels)
     endif()
   endforeach()
 endforeach()
+file(READ "${PROJECT_ROOT}/android/app/src/main/assets/tunnels.conf" android_tunnels_config)
+foreach(required IN ITEMS
+    "destination = irc.ilita.i2p"
+    "#port = 6668"
+    "#keys = irc-keys.dat"
+    "destination = irc.postman.i2p"
+    "#port = 6669"
+    "#keys = irc-irc2p-keys.dat")
+  string(FIND "${android_tunnels_config}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Android IRC tunnel example contract missing: ${required}")
+  endif()
+endforeach()
+foreach(irc_example IN ITEMS IRC-Ilita.conf IRC-Irc2P.conf)
+  file(READ "${PROJECT_ROOT}/android/app/src/main/assets/tunnels.d/${irc_example}" irc_source)
+  if(irc_example STREQUAL "IRC-Ilita.conf")
+    foreach(required IN ITEMS "destination = irc.ilita.i2p" "#port = 6668" "#keys = irc-keys.dat")
+      string(FIND "${irc_source}" "${required}" found)
+      if(found LESS 0)
+        message(FATAL_ERROR "Android ${irc_example} missing: ${required}")
+      endif()
+    endforeach()
+  else()
+    foreach(required IN ITEMS "destination = irc.postman.i2p" "#port = 6669" "#keys = irc-irc2p-keys.dat")
+      string(FIND "${irc_source}" "${required}" found)
+      if(found LESS 0)
+        message(FATAL_ERROR "Android ${irc_example} missing: ${required}")
+      endif()
+    endforeach()
+    string(FIND "${irc_source}" "#keys = irc-keys.dat" reused_key)
+    if(NOT reused_key LESS 0)
+      message(FATAL_ERROR "Android ${irc_example} must not reuse the ILITA key file")
+    endif()
+  endif()
+endforeach()
 file(READ "${java}/SetupFragment.java" setup)
 if(setup MATCHES "autoStart = AutoStartController[.]isEnabled")
   message(FATAL_ERROR "Setup autostart marker must not be read synchronously on the UI thread")
@@ -356,24 +430,374 @@ foreach(required IN ITEMS "AutoStartController.isEnabled(app)"
     message(FATAL_ERROR "Setup autostart must stay off-thread and generation-fenced: ${required}")
   endif()
 endforeach()
+string(REGEX REPLACE "[ \t\r\n]+" "" setup_compact "${setup}")
+foreach(required IN ITEMS
+    "privatefinalRunnablecompletionAttempt=this::attemptPendingCompletion;"
+    "mainHandler.removeCallbacks(completionAttempt);"
+    "if(completeSetup())pendingCompletion=false;")
+  string(FIND "${setup_compact}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Setup completion retry must stay lifecycle-safe and clear only on success: ${required}")
+  endif()
+endforeach()
+string(REGEX REPLACE "[ \t\r\n]+" "" settings_compact "${settings}")
 foreach(required IN ITEMS "bindAutostart(false);" "refreshAutostart();"
-    "boolean enabled = AutoStartController.isEnabled(markerContext)"
-    "generation != autostartReadGeneration" "++autostartReadGeneration;"
-    "boolean applied = AutoStartController.setEnabled(markerContext, enabledValue, false)")
+    "final int generation = ++autostartGeneration;"
+    "final int expected = ++autostartReadGeneration;"
+    "generation != autostartGeneration" "expected != autostartReadGeneration"
+    "++autostartReadGeneration;")
   string(FIND "${settings}" "${required}" found)
   if(found LESS 0)
     message(FATAL_ERROR "Autostart settings must stay off-thread and generation-fenced: ${required}")
   endif()
 endforeach()
+foreach(required IN ITEMS
+    "try{enabled=AutoStartController.isEnabled(markerContext);}catch(RuntimeExceptionunavailable){readable=false;}"
+    "try{applied=AutoStartController.setEnabled(markerContext,enabledValue,false);}catch(RuntimeExceptionunavailable){applied=false;}"
+    "preference.setEnabled(true);if(!result){Toast.makeText(requireContext(),R.string.pref_autostart_failed,Toast.LENGTH_SHORT).show();preference.setChecked(previous);return;}"
+    "try{CONFIG_IO.execute(task);}catch(RuntimeExceptionunavailable){preference.setEnabled(true);preference.setChecked(previous);Toast.makeText(requireContext(),R.string.pref_autostart_failed,Toast.LENGTH_SHORT).show();returnfalse;}"
+    "if(!success){if(current.isEnabled()){Toast.makeText(requireContext(),R.string.pref_autostart_read_failed,Toast.LENGTH_SHORT).show();}return;}"
+    "try{CONFIG_IO.execute(task);}catch(RuntimeExceptionunavailable){if(!viewDestroyed&&isAdded()&&preference.isEnabled()){Toast.makeText(requireContext(),R.string.pref_autostart_read_failed,Toast.LENGTH_SHORT).show();}}")
+  string(FIND "${settings_compact}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Autostart settings must recover from worker and executor failures: ${required}")
+  endif()
+endforeach()
+string(FIND "${activity_compact}"
+  "protectedvoidattachBaseContext(Contextbase){" attach_base_start)
+if(attach_base_start LESS 0)
+  message(FATAL_ERROR "MainActivity must define attachBaseContext")
+endif()
+string(SUBSTRING "${activity_compact}" ${attach_base_start} 512 attach_base_method)
+string(FIND "${attach_base_method}"
+  "AppCompatDelegate.setDefaultNightMode(nightMode(UiAppearance.read(base).theme()));super.attachBaseContext(base);"
+  attach_base_order)
+if(attach_base_order LESS 0)
+  message(FATAL_ERROR
+    "MainActivity must set the AppCompat night mode before attaching the base context")
+endif()
+if(attach_base_method MATCHES "getDelegate[(][)]")
+  message(FATAL_ERROR
+    "MainActivity must not obtain its AppCompat delegate before attaching the base context")
+endif()
+foreach(catalog IN ITEMS values values-es values-ru values-zh-rCN)
+  file(READ "${PROJECT_ROOT}/android/app/src/main/res/${catalog}/strings.xml" android_catalog)
+  foreach(required IN ITEMS "pref_autostart_failed" "pref_autostart_read_failed"
+      "identity_qr_accessibility")
+    string(FIND "${android_catalog}" "name=\"${required}\"" found)
+    if(found LESS 0)
+      message(FATAL_ERROR "Android ${catalog} missing localized feedback/accessibility string: ${required}")
+    endif()
+  endforeach()
+endforeach()
+file(READ "${java}/RuntimeAdminFragment.java" runtime_admin)
+foreach(required IN ITEMS
+    "static void applyQrAccessibility("
+    "R.string.identity_qr_accessibility"
+    "View.IMPORTANT_FOR_ACCESSIBILITY_YES"
+    "applyQrAccessibility(qr, address);")
+  string(FIND "${runtime_admin}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Runtime admin QR must carry a localized accessible description: ${required}")
+  endif()
+endforeach()
+foreach(store_locale IN ITEMS en-US es-ES ru-RU zh-CN)
+  foreach(store_file IN ITEMS title.txt short_description.txt full_description.txt)
+    set(store_relative
+      "android/fastlane/metadata/android/${store_locale}/${store_file}")
+    if(NOT EXISTS "${PROJECT_ROOT}/${store_relative}")
+      message(FATAL_ERROR "Missing Android store metadata: ${store_relative}")
+    endif()
+    file(READ "${PROJECT_ROOT}/${store_relative}" store_text)
+    string(STRIP "${store_text}" store_trimmed)
+    if(store_trimmed STREQUAL "")
+      message(FATAL_ERROR "Empty Android store metadata: ${store_relative}")
+    endif()
+    if(store_file STREQUAL "title.txt" AND NOT store_trimmed STREQUAL "openi2pd")
+      message(FATAL_ERROR "Android store title must stay the openi2pd brand: ${store_relative}")
+    endif()
+    if(NOT store_file STREQUAL "title.txt")
+      string(FIND "${store_text}" "I2P" store_brand)
+      if(store_brand LESS 0)
+        message(FATAL_ERROR "Android store text must retain the I2P product term: ${store_relative}")
+      endif()
+    endif()
+  endforeach()
+endforeach()
 foreach(test_path IN ITEMS
     "android/app/src/test/java/dev/uhden/i2pd/router/AdminReplyTest.java"
+    "android/app/src/test/java/dev/uhden/i2pd/router/AddressBookRefreshTest.java"
     "android/app/src/test/java/dev/uhden/i2pd/router/TorrentControlTest.java"
     "android/app/src/test/java/dev/uhden/i2pd/router/UiPanesTest.java"
     "android/app/src/test/java/dev/uhden/i2pd/router/UiConfirmationAuthorityTest.java"
+    "android/app/src/test/java/dev/uhden/i2pd/router/SecurityStatusTest.java"
+    "android/app/src/test/java/dev/uhden/i2pd/router/TorrentSafStorageTest.java"
     "android/app/src/androidTest/java/dev/uhden/i2pd/router/MainActivityConfirmationTest.java"
     "android/app/src/androidTest/java/dev/uhden/i2pd/router/MainActivityNavigationTest.java"
     "android/app/src/androidTest/java/dev/uhden/i2pd/router/SettingsAppearanceTest.java")
   if(NOT EXISTS "${PROJECT_ROOT}/${test_path}")
     message(FATAL_ERROR "Missing Android activity regression: ${test_path}")
+  endif()
+endforeach()
+
+# Installed-manifest privacy and isolation controls: no backup, no
+# cleartext platform traffic, no extracted native libraries, isolated
+# helpers and only the launcher plus permission-guarded exports.
+file(READ "${PROJECT_ROOT}/android/app/src/main/AndroidManifest.xml" android_manifest)
+foreach(required IN ITEMS
+    "android:allowBackup=\"false\""
+    "android:dataExtractionRules=\"@xml/data_extraction_rules\""
+    "android:extractNativeLibs=\"false\""
+    "android:fullBackupContent=\"@xml/backup_rules\""
+    "android:networkSecurityConfig=\"@xml/network_security_config\""
+    "android:usesCleartextTraffic=\"false\"")
+  string(FIND "${android_manifest}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Android manifest lacks privacy hardening: ${required}")
+  endif()
+endforeach()
+if(android_manifest MATCHES "android:debuggable=\"true\""
+    OR android_manifest MATCHES "usesCleartextTraffic=\"true\"")
+  message(FATAL_ERROR "Android manifest must not enable debugging or cleartext traffic")
+endif()
+foreach(service_rule IN ITEMS
+    "IrcSessionService[^>]*isolatedProcess=\"true\"[^>]*exported=\"false\""
+    "Su3VerifierService[^>]*isolatedProcess=\"true\"[^>]*exported=\"false\""
+    "TorrentSafStorageService[^>]*exported=\"false\""
+    "RouterService[^>]*exported=\"false\"")
+  if(NOT android_manifest MATCHES "${service_rule}")
+    message(FATAL_ERROR "Android service isolation/export contract changed: ${service_rule}")
+  endif()
+endforeach()
+string(REGEX MATCHALL "android:exported=\"true\"" android_exports "${android_manifest}")
+list(LENGTH android_exports android_export_count)
+if(NOT android_export_count EQUAL 2)
+  message(FATAL_ERROR "Only the launcher activity and permission-guarded tile may be exported")
+endif()
+if(android_manifest MATCHES "<activity-alias")
+  message(FATAL_ERROR "Android manifest must not introduce exported activity aliases")
+endif()
+foreach(component_tag IN ITEMS activity service receiver provider)
+  string(REGEX MATCHALL "<${component_tag}[ \t\r\n][^>]*>" component_blocks "${android_manifest}")
+  foreach(block IN LISTS component_blocks)
+    if(NOT block MATCHES "android:exported=\"true\"")
+      continue()
+    endif()
+    if(component_tag STREQUAL "activity")
+      if(NOT block MATCHES "android:name=\"[.]MainActivity\""
+          OR block MATCHES "android:permission=")
+        message(FATAL_ERROR "Only MainActivity without a permission may export an activity")
+      endif()
+    elseif(component_tag STREQUAL "service")
+      if(NOT block MATCHES "android:name=\"[.]I2PdQSTileService\""
+          OR NOT block MATCHES
+              "android:permission=\"android[.]permission[.]BIND_QUICK_SETTINGS_TILE\"")
+        message(FATAL_ERROR "Only the permission-guarded QS tile may export a service")
+      endif()
+    else()
+      message(FATAL_ERROR "Android manifest must not export a ${component_tag}")
+    endif()
+  endforeach()
+endforeach()
+
+file(READ "${PROJECT_ROOT}/android/app/src/main/res/xml/network_security_config.xml"
+    network_security_config)
+string(REGEX REPLACE "[ \t\r\n]+" "" network_compact "${network_security_config}")
+foreach(required IN ITEMS
+    "<base-configcleartextTrafficPermitted=\"false\">"
+    "<trust-anchors><certificatessrc=\"system\"/>"
+    "</trust-anchors></base-config>")
+  string(FIND "${network_compact}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Android network security config lacks ${required}")
+  endif()
+endforeach()
+if(network_security_config MATCHES "src=\"user\"" OR network_security_config MATCHES "debug-overrides")
+  message(FATAL_ERROR "Android network security config must not trust user anchors or debug overrides")
+endif()
+if(network_security_config MATCHES
+    "cleartextTrafficPermitted[ \t\r\n]*=[ \t\r\n]*\"([Tt][Rr][Uu][Ee]|[^fF]|[fF][^aA]|[fF][aA][^lL]|[fF][aA][lL][^sS]|[fF][aA][lL][sS][^eE])[^\"]*\"")
+  message(FATAL_ERROR "Android network security config must not permit cleartext traffic anywhere")
+endif()
+
+file(READ "${PROJECT_ROOT}/android/app/src/main/res/xml/backup_rules.xml" backup_rules)
+string(REGEX REPLACE "[ \t\r\n]+" "" backup_compact "${backup_rules}")
+foreach(domain IN ITEMS root file database sharedpref external
+    device_root device_file device_database device_sharedpref)
+  string(FIND "${backup_compact}" "<excludedomain=\"${domain}\"path=\".\"/>" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Android backup_rules.xml must exclude ${domain}")
+  endif()
+endforeach()
+
+# Android 12+ separates cloud backup and device-to-device transfer into
+# independently declared sections; both must exclude every domain.
+file(READ "${PROJECT_ROOT}/android/app/src/main/res/xml/data_extraction_rules.xml"
+    data_extraction_rules)
+string(REGEX REPLACE "[ \t\r\n]+" "" extraction_compact "${data_extraction_rules}")
+foreach(section IN ITEMS cloud-backup device-transfer)
+  string(FIND "${extraction_compact}" "<${section}>" section_begin)
+  string(FIND "${extraction_compact}" "</${section}>" section_end)
+  if(section_begin LESS 0 OR section_end LESS_EQUAL section_begin)
+    message(FATAL_ERROR "Android data_extraction_rules.xml lacks ${section}")
+  endif()
+  math(EXPR section_length "${section_end} - ${section_begin}")
+  string(SUBSTRING "${extraction_compact}" ${section_begin} ${section_length} section_body)
+  foreach(domain IN ITEMS root file database sharedpref external
+      device_root device_file device_database device_sharedpref)
+    string(FIND "${section_body}"
+        "<excludedomain=\"${domain}\"path=\".\"/>" found)
+    if(found LESS 0)
+      message(FATAL_ERROR "Android ${section} must exclude ${domain}")
+    endif()
+  endforeach()
+endforeach()
+
+# The native process-role gate and seccomp sandbox must fail closed for
+# the SAF broker and isolated SU3 verifier.
+file(READ "${PROJECT_ROOT}/android/app/src/main/cpp/i2pd_android.cpp" android_jni)
+foreach(required IN ITEMS
+    "PR_SET_NO_NEW_PRIVS"
+    "SECCOMP_SET_MODE_FILTER"
+    "SECCOMP_FILTER_FLAG_TSYNC"
+    "SECCOMP_RET_KILL"
+    "__NR_ptrace"
+    "__NR_process_vm_readv"
+    "InstallAndroidProcessSandbox"
+    "restrictSafStorageProcess"
+    "initializeSu3Verifier")
+  string(FIND "${android_jni}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Android native sandbox contract missing: ${required}")
+  endif()
+endforeach()
+file(READ "${java}/Su3VerifierService.java" su3_service)
+file(READ "${java}/IrcSessionService.java" irc_service)
+foreach(required IN ITEMS "Process.myUid()" "Manifest.permission.INTERNET"
+    "PackageManager.PERMISSION_DENIED")
+  string(FIND "${su3_service}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "SU3 verifier must reject non-isolated network-capable processes: ${required}")
+  endif()
+  string(FIND "${irc_service}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "IRC helper must reject non-isolated network-capable processes: ${required}")
+  endif()
+endforeach()
+
+# Notification actions stay immutable and private; no clipboard or
+# WebView bridge may return to the Android UI.
+string(REGEX REPLACE "[ \t\r\n]+" "" router_compact "${router}")
+foreach(required IN ITEMS
+    "PendingIntent.getService(this,1,newIntent(this,RouterService.class).setAction(ACTION_STOP),FLAG_IMMUTABLE|FLAG_UPDATE_CURRENT)"
+    "PendingIntent.getService(this,draining?3:2,newIntent(this,RouterService.class).setAction(draining?ACTION_CANCEL_GRACEFUL_STOP:ACTION_GRACEFUL_STOP),FLAG_IMMUTABLE|FLAG_UPDATE_CURRENT)"
+    "PendingIntent.getActivity(this,0,launch,FLAG_IMMUTABLE|FLAG_UPDATE_CURRENT)"
+    ".setVisibility(NotificationCompat.VISIBILITY_PRIVATE)"
+    ".setShowWhen(false)")
+  string(FIND "${router_compact}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Android notification privacy contract missing: ${required}")
+  endif()
+endforeach()
+if(router_compact MATCHES "FLAG_MUTABLE")
+  message(FATAL_ERROR "Android PendingIntents must remain immutable")
+endif()
+file(GLOB_RECURSE android_java_sources
+    "${PROJECT_ROOT}/android/app/src/main/java/*.java")
+foreach(source IN LISTS android_java_sources)
+  file(READ "${source}" source_text)
+  if(source_text MATCHES "android[.]content[.]ClipboardManager"
+      OR source_text MATCHES "android[.]webkit[.]WebView"
+      OR source_text MATCHES "addJavascriptInterface[(]")
+    message(FATAL_ERROR "Android source introduces clipboard or WebView authority: ${source}")
+  endif()
+endforeach()
+
+# Read-only effective security status is rendered in About and localized.
+file(READ "${java}/AboutFragment.java" about_fragment)
+file(READ "${PROJECT_ROOT}/android/app/src/main/res/layout/fragment_about.xml" about_layout)
+foreach(required IN ITEMS
+    "R.id.text_security_status"
+    "AndroidSecurityStatus.render(context)"
+    "AndroidSecurityStatus.render(requireContext())")
+  string(FIND "${about_fragment}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "About security status surface missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "android:id=\"@+id/text_security_status\""
+    "android:accessibilityHeading=\"true\""
+    "android:text=\"@string/about_security_label\"")
+  string(FIND "${about_layout}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "About security status layout missing: ${required}")
+  endif()
+endforeach()
+file(READ "${java}/SecurityStatus.java" security_status)
+file(READ "${java}/AndroidSecurityStatus.java" android_security_status)
+foreach(required IN ITEMS
+    "record Snapshot("
+    "about_security_processes_no_irc"
+    "about_security_exports_unexpected"
+    "about_security_capture_off")
+  string(FIND "${security_status}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "SecurityStatus classification missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "ApplicationInfo.FLAG_ALLOW_BACKUP"
+    "NetworkSecurityPolicy.getInstance()"
+    "ServiceInfo.FLAG_ISOLATED_PROCESS"
+    "ServiceInfo.FLAG_STOP_WITH_TASK"
+    "android.permission.BIND_QUICK_SETTINGS_TILE"
+    "UiAppearance.protectedScreen(app)"
+    "base == PermissionInfo.PROTECTION_SIGNATURE"
+    "base == PermissionInfo.PROTECTION_SIGNATURE_OR_SYSTEM")
+  string(FIND "${android_security_status}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "AndroidSecurityStatus inspection missing: ${required}")
+  endif()
+endforeach()
+string(FIND "${android_security_status}"
+    "flags & PermissionInfo.PROTECTION_FLAG_PRIVILEGED" privileged_group)
+if(NOT privileged_group LESS 0)
+  message(FATAL_ERROR "Android exported-permission check must not treat PRIVILEGED as a strong base level")
+endif()
+foreach(catalog IN ITEMS values values-es values-ru values-zh-rCN)
+  file(READ "${PROJECT_ROOT}/android/app/src/main/res/${catalog}/strings.xml" android_catalog)
+  foreach(required IN ITEMS
+      "about_security_label"
+      "about_security_build_release"
+      "about_security_build_debug"
+      "about_security_backup_excluded"
+      "about_security_backup_allowed"
+      "about_security_cleartext_blocked"
+      "about_security_cleartext_allowed"
+      "about_security_exports_ok"
+      "about_security_exports_unexpected"
+      "about_security_processes_ok"
+      "about_security_processes_no_irc"
+      "about_security_processes_unexpected"
+      "about_security_capture_on"
+      "about_security_capture_off"
+      "about_security_credentials")
+    string(FIND "${android_catalog}" "name=\"${required}\"" found)
+    if(found LESS 0)
+      message(FATAL_ERROR "Android ${catalog} missing security status string: ${required}")
+    endif()
+  endforeach()
+endforeach()
+file(READ "${PROJECT_ROOT}/android/app/src/androidTest/java/dev/uhden/i2pd/router/RouterComponentAuthorityTest.java"
+    component_authority)
+foreach(required IN ITEMS
+    "ServiceInfo.FLAG_ISOLATED_PROCESS"
+    "ApplicationInfo.FLAG_ALLOW_BACKUP"
+    "AndroidSecurityStatus.read(context)"
+    "AndroidSecurityStatus.render(context)")
+  string(FIND "${component_authority}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Android device manifest regression missing: ${required}")
   endif()
 endforeach()

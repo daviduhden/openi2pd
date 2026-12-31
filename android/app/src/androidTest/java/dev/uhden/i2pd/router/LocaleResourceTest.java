@@ -92,6 +92,13 @@ public final class LocaleResourceTest {
             R.string.router_status_firewalled,
             R.string.identity_art_title,
             R.string.identity_icon_title,
+            R.string.identity_qr_accessibility,
+            R.string.about_security_label,
+            R.string.about_security_backup_excluded,
+            R.string.about_security_processes_ok,
+            R.string.about_security_credentials,
+            R.string.mail_reply_all,
+            R.string.irc_invited,
     };
 
     @Test
@@ -119,6 +126,8 @@ public final class LocaleResourceTest {
                     localized.getString(R.string.identity_art_title));
             assertNotEquals(tag, englishContext.getString(R.string.identity_icon_title),
                     localized.getString(R.string.identity_icon_title));
+            assertNotEquals(tag, englishContext.getString(R.string.identity_qr_accessibility),
+                    localized.getString(R.string.identity_qr_accessibility));
             for (int id : new int[] {R.string.torrent_reannounce, R.string.torrent_storage_stale,
                          R.string.torrent_storage_permission_required})
                 assertNotEquals(tag, englishContext.getString(id), localized.getString(id));
