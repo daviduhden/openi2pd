@@ -446,6 +446,17 @@ int main ()
 			Check (BOBCommandTestAccess::PendingSessions (channel) == 1, "client-close fixture tracked");
 			boost::system::error_code ignored;
 			client.close (ignored);
+			// The peer FIN may arrive asynchronously on BSD sockets; pump
+			// the service until the read handler observes close or a bound.
+			const auto closeDeadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+			while (BOBCommandTestAccess::HasPending (*session)
+				&& std::chrono::steady_clock::now () < closeDeadline)
+			{
+				service.restart ();
+				service.poll_one ();
+				if (BOBCommandTestAccess::HasPending (*session))
+					std::this_thread::sleep_for (std::chrono::milliseconds (10));
+			}
 			drain ();
 			Check (!BOBCommandTestAccess::HasPending (*session), "client close clears pending resolution");
 			Check (!BOBCommandTestAccess::HasResolver (*session), "client close releases resolver");

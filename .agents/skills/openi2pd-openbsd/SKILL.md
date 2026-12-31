@@ -281,10 +281,13 @@ Ask for:
 - Update `test-privsep-openbsd-policy`, `test-privsep-openbsd-imsg`,
   `test-torrent-storage-openbsd` and any transport tests.
 - Label platform tests `ipc;security;platform`; they register only on OpenBSD.
-  OpenBSD raises small `listen(2)` backlogs to `sominconn` and accepts up to
-  three times the queue limit, so backlog-saturation fixtures need enough
-  client sockets for that floor and must unlink their scratch socket before
-  a failed assertion can mask the original reason in directory cleanup.
+  OpenBSD raises small `listen(2)` backlogs to `sominconn` (80) and accepts
+  up to three times the queue limit, so backlog-saturation fixtures need a
+  raised soft descriptor limit and enough client sockets for that floor, and
+  must unlink their scratch socket before a failed assertion can mask the
+  original reason in directory cleanup. Asynchronous EOF after closing a
+  local client may need an io_context pump with a bounded deadline before
+  asserting the server observed teardown.
 - Keep `build-openbsd.yml` manual; do not edit its trigger.
 - Prepare the validation checklist: build, full CTest, service lifecycle,
   pidfile, sandbox paths, TUI/log worker, signals/shutdown, SSU2/MTU and

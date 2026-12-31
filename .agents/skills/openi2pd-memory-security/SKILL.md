@@ -1505,7 +1505,9 @@ so asynchronous lookups complete even when registration is refused.
   stop/destruction. `.i2p`/`.i2p.alt` and invalid numeric/hex shorthand never
   reach the system resolver. The BOB command fixture uses a private test
   seam to own an idle resolver without arming a system lookup, so injected
-  completion/timeout/teardown fixtures cannot race a real localhost result.
+  completion/timeout/teardown fixtures cannot race a real localhost result;
+  the client-close fixture also pumps the service until an asynchronous peer
+  FIN is observed or its bounded deadline expires.
   SOCKS UDP relay
   registrations are reset and the trusted port released once on teardown.
   NTCP2 establishment uses a total session deferred deadline, and SSU2

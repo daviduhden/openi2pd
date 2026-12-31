@@ -16,6 +16,7 @@
 #include <cstring>
 #include <poll.h>
 #include <string>
+#include <sys/resource.h>
 
 namespace
 {
@@ -44,10 +45,17 @@ void CheckBacklog (const sockaddr_un & address, const i2p::ipc::SocketIdentity &
 {
 	// Hold every connection open until a nonblocking connect fails.
 	// One successful connect does not establish a full accept queue.
-	// OpenBSD raises small listen backlogs to sominconn and allows
-	// sonewconn() up to three times the resulting queue limit, so keep
-	// enough room to saturate the queue on every platform.
-	std::array<int, 256> clients;
+	// OpenBSD raises small listen backlogs to sominconn (80) and
+	// sonewconn() allows up to three times that limit, so raise the soft
+	// descriptor limit and keep enough room to saturate every platform.
+	struct rlimit files { };
+	Require (::getrlimit (RLIMIT_NOFILE, &files) == 0, "read descriptor limit");
+	if (files.rlim_cur < 512)
+	{
+		files.rlim_cur = files.rlim_max < 512 ? files.rlim_max : 512;
+		(void) ::setrlimit (RLIMIT_NOFILE, &files);
+	}
+	std::array<int, 512> clients;
 	clients.fill (-1);
 	auto close = ScopeExit ([&]
 	{

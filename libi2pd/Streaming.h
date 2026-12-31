@@ -805,11 +805,11 @@ namespace stream
 
 		using ReceiveClock = std::chrono::steady_clock;
 		template <typename Buffer, typename ReceiveHandler>
-		void WaitForReceive (const Buffer & buffer, ReceiveHandler && handler, ReceiveClock::time_point deadline);
+		void WaitForReceive (const Buffer & buffer, ReceiveHandler && handler, ReceiveClock::time_point receiveDeadline);
 
 		template <typename Buffer, typename ReceiveHandler>
 		void HandleReceiveTimer (const boost::system::error_code & ecode, Buffer & buffer, ReceiveHandler && handler,
-			ReceiveClock::time_point deadline);
+			ReceiveClock::time_point receiveDeadline);
 
 		// Closing still drains data. Once FIN or RESET is issued,
 		// already-ready timers must not restart packet processing.
@@ -1480,9 +1480,9 @@ namespace stream
 	void Stream::AsyncReceive (const Buffer & buffer, ReceiveHandler && handler, int timeout, size_t minSize)
 	{
 		auto s = shared_from_this ();
-		const auto deadline = ReceiveClock::now () + std::chrono::seconds (std::max (timeout, 0));
+		const auto receiveDeadline = ReceiveClock::now () + std::chrono::seconds (std::max (timeout, 0));
 		boost::asio::post (m_Service,
-			[s, buffer, handler = std::forward<ReceiveHandler> (handler), deadline, minSize] () mutable
+			[s, buffer, handler = std::forward<ReceiveHandler> (handler), receiveDeadline, minSize] () mutable
 			{
 				if (!buffer.size ())
 				{
@@ -1499,41 +1499,41 @@ namespace stream
 				if (!s->m_ReceiveQueue.empty ()
 					|| (s->m_Status.load () != eStreamStatusNew && s->m_Status.load () != eStreamStatusOpen))
 					s->HandleReceiveTimer (boost::asio::error::make_error_code (boost::asio::error::operation_aborted),
-						buffer, std::move (handler), deadline);
+						buffer, std::move (handler), receiveDeadline);
 				else
-					s->WaitForReceive (buffer, std::move (handler), deadline);
+					s->WaitForReceive (buffer, std::move (handler), receiveDeadline);
 			});
 	}
 
 	template <typename Buffer, typename ReceiveHandler>
-	void Stream::WaitForReceive (const Buffer & buffer, ReceiveHandler && handler, ReceiveClock::time_point deadline)
+	void Stream::WaitForReceive (const Buffer & buffer, ReceiveHandler && handler, ReceiveClock::time_point receiveDeadline)
 	{
 		// Owner queue delays and lease refresh work count against the
 		// original timeout. A late intermediate tick cannot extend it.
 		m_ReceiveTimer.expires_at (
-			std::min (deadline, ReceiveClock::now () + std::chrono::seconds (MAX_RECEIVE_TIMEOUT)));
+			std::min (receiveDeadline, ReceiveClock::now () + std::chrono::seconds (MAX_RECEIVE_TIMEOUT)));
 		m_ReceiveTimer.async_wait (
 			[s = shared_from_this (), buffer, handler = std::forward<ReceiveHandler> (handler),
-				generation = m_ReceiveGeneration, deadline] (const boost::system::error_code & ec) mutable
+				generation = m_ReceiveGeneration, receiveDeadline] (const boost::system::error_code & ec) mutable
 			{
 				if (generation != s->m_ReceiveGeneration)
 				{
 					handler (boost::asio::error::make_error_code (boost::asio::error::operation_aborted), 0);
 					return;
 				}
-				s->HandleReceiveTimer (ec, buffer, std::move (handler), deadline);
+				s->HandleReceiveTimer (ec, buffer, std::move (handler), receiveDeadline);
 			});
 	}
 
 	template <typename Buffer, typename ReceiveHandler>
 	void Stream::HandleReceiveTimer (const boost::system::error_code & ecode, Buffer & buffer, ReceiveHandler && handler,
-		ReceiveClock::time_point deadline)
+		ReceiveClock::time_point receiveDeadline)
 	{
 		// Expiry can already be queued when the final packet or RESET
 		// cancels the timer. Inspect stream state even on timer success.
 		const auto status = m_Status.load ();
 		const bool terminal = status != eStreamStatusOpen && status != eStreamStatusNew;
-		const bool expired = ReceiveClock::now () >= deadline;
+		const bool expired = ReceiveClock::now () >= receiveDeadline;
 		if (ecode == boost::asio::error::operation_aborted || terminal
 			|| (!m_ReceiveQueue.empty () && (!m_SizeToReceive || expired)))
 		{
@@ -1578,7 +1578,7 @@ namespace stream
 		{
 			// Rearm before refreshing leases. A synchronous close during
 			// the refresh must wake this same read.
-			WaitForReceive (buffer, std::forward<ReceiveHandler> (handler), deadline);
+			WaitForReceive (buffer, std::forward<ReceiveHandler> (handler), receiveDeadline);
 			SendUpdatedLeaseSet ();
 		}
 	}
