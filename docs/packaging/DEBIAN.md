@@ -31,7 +31,9 @@ corresponding upstream orig tarball beside the packaging tree; a binary-only
 build from the checked-out tree runs `dpkg-buildpackage` with `-b` and does
 not require an orig tarball. The separate static Debian bundle under
 `contrib/static/debian/` is a native `3.0 (native)` source package with its
-own manifests and maintainer scripts; do not merge the two trees.
+own manifests and maintainer scripts; do not merge the two trees. Its control
+declares `Recommends: ca-certificates, logrotate` alongside its minimal static
+binary dependencies; package-build validation remains pending.
 
 [`debian/control`](https://github.com/daviduhden/openi2pd/blob/main/debian/control) declares:
 

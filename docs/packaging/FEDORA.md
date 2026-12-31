@@ -425,4 +425,5 @@ For a spec update, keep the systemd scriptlet dependencies, sysusers and
 tmpfiles lists, policy tools and desktop file checks aligned across both
 specs. Keep configuration under `/etc/i2pd` and runtime state under
 `/var`. Review the bundled licenses and policy files of the separate
-static RPM independently.
+static RPM independently; `contrib/static/i2pd.spec` requires `logrotate`
+and recommends `ca-certificates`.

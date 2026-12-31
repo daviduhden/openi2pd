@@ -866,3 +866,10 @@ and list every bundled component. The static RPM branch/spec remains a
 maintained but unvalidated path outside the current manual packaging job
 and is not a published release artifact unless a dedicated CI lane is
 added and evidence recorded.
+
+Static package metadata keeps optional runtime integrations declared:
+`contrib/static/debian/control` recommends `ca-certificates, logrotate`,
+while `contrib/static/i2pd.spec` requires `logrotate` and recommends
+`ca-certificates`. Keep `tests/check-packaging.cmake` assertions aligned and
+do not present package-build or install validation as current runtime
+evidence.

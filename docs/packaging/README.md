@@ -172,7 +172,9 @@ never include them in logs, reports or package payloads.
   service integration.
 - `contrib/static/` contains the prebuilt static musl build/package scripts,
   a separate `contrib/static/debian/` source tree (native `3.0 (native)`
-  format, separate maintainer scripts) and `contrib/static/i2pd.spec`.
+  format, separate maintainer scripts; its control recommends
+  `ca-certificates` and `logrotate`) and `contrib/static/i2pd.spec` (which
+  requires `logrotate` and recommends `ca-certificates`).
 - `contrib/rpm/` contains the Fedora stable and rolling specs, release
   checksum and maintainer notes.
 - `contrib/selinux/` contains the `openi2pd` targeted policy module and its

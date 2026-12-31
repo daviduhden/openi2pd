@@ -325,6 +325,8 @@ assert_absent("${static_rpm_spec}" "useradd " "static RPM must not run useradd")
 assert_absent("${static_rpm_spec}" "groupadd " "static RPM must not run groupadd")
 assert_contains("${static_rpm_spec}" "%license %{_licensedir}/i2pd/BUNDLED-NOTICES"
   "static RPM must mark BUNDLED-NOTICES as a license")
+assert_contains("${static_rpm_spec}" "Recommends: ca-certificates"
+  "static RPM must recommend CA certificates")
 assert_absent("${static_package}" "contrib/debian/i2pd.tmpfile" "static package must not use removed path")
 assert_contains("${static_package}" "i2pd (%s)" "static package must use a native version")
 assert_absent("${static_package}" "i2pd (%s-1)" "static native package must not add a Debian revision")
@@ -335,6 +337,8 @@ assert_absent("${static_debian_control}" "Rules-Requires-Root: binary-targets"
   "static package still uses the obsolete binary-targets value")
 assert_contains("${static_debian_control}" "Pre-Depends: \${misc:Pre-Depends}, init-system-helpers (>= 1.54~)"
   "static package must require init-system-helpers for generated maintainer scripts")
+assert_contains("${static_debian_control}" "Recommends: ca-certificates, logrotate"
+  "static package must recommend CA certificates and logrotate for its installed fragment")
 
 assert_contains("${debian_control}" "Pre-Depends: \${misc:Pre-Depends}, init-system-helpers (>= 1.54~)"
   "main package must keep generated pre-dependencies and require invoke-rc.d flag support")

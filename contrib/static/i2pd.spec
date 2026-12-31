@@ -25,6 +25,7 @@ BuildRequires: systemd-rpm-macros
 Requires: systemd
 %{?systemd_requires}
 Requires: logrotate
+Recommends: ca-certificates
 
 %description
 openi2pd is an I2P router written in C++. This fully static binary (musl,
