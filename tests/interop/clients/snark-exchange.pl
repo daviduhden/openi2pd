@@ -506,6 +506,17 @@ sub repair {
     recheck_native( $case, 'sink' );
     marker('bundle.paused');
     marker('bundle.stopped');
+    # A native seed must also observe the stopped receiver's closed stream
+    # before the replaced peer reconnects. The Java seed drains its peer
+    # list before publishing bundle.paused.
+    if ( exists $tunnel{seed} ) {
+        await(
+            sub {
+                my $row = detail( $case, 'seed' );
+                return number( $row, 'detail.peers' ) == 0 ? 1 : 0;
+            }
+        );
+    }
     verify_files( $case, 'sink', $data );
     damage_shared_piece($data);
     stage( 'bundle rediscovery', 180 );

@@ -87,6 +87,7 @@ use FindBin qw($Bin);
       sanitizer_evidence_errors( $blocks_for{'validation.yml'}{'sanitizers'} )
       if exists $blocks_for{'validation.yml'}{'sanitizers'};
     push @errors, opt_in_errors( \%blocks_for );
+    push @errors, static_interop_wiring_errors( \%blocks_for );
 
     if ( my $android = $blocks_for{'build-android.yml'} ) {
         push @errors, android_ui_errors( $android->{'android-ui'} // '' );
@@ -300,7 +301,8 @@ q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-selinux-policy.cmake},
               'perl scripts/packaging/check-packaging-inventory.pl',
               'perl android/tools/check-android-locales.pl',
 q{perl android/tools/check-android-javadoc.pl --root "$PWD/android"},
-              q{perl android/tools/check-android-jni-symbols.pl --root "$PWD"};
+              q{perl android/tools/check-android-jni-symbols.pl --root "$PWD"},
+              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-snark-interop.cmake};
         }
         for my $command (@commands) {
             push @violations, "$file: Perl knowledge contract missing: $command"
@@ -1213,6 +1215,43 @@ sub supervisor_opt_in {
           . q{ || (inputs.unsigned_artifact_id != '' && needs.android.result == 'skipped'))},
     );
     return $conditions{$id} // q{};
+}
+
+sub static_interop_wiring_errors {
+    my ($blocks_for) = @_;
+    my @violations;
+    my $snark_check =
+      q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-snark-interop.cmake};
+    my $skills = $blocks_for->{'validation.yml'}{'skills-static'} // q{};
+    push @violations,
+      'validation.yml: skills-static must run tests/check-snark-interop.cmake'
+      if index( $skills, $snark_check ) < 0;
+
+    my $interop = $blocks_for->{'build-linux.yml'}{'interop'} // q{};
+    my $joined = $interop;
+    $joined =~ s/\\\r?\n[ \t]*/ /gx;
+    my $selection =
+      q{-R '^(interop-(reference|reference-vectors|vectors|hybrid|identity|su3-P(256|384|521)|static)|snark-interop-static)$'};
+    for my $required (
+        '-DI2PD_REQUIRE_PERL=ON',
+        $selection,
+        'perl tests/interop/check-ctest-verdicts.pl interop-ctest.xml'
+      )
+    {
+        push @violations,
+          "build-linux.yml: interop job missing static interop wiring: $required"
+          if index( $joined, $required ) < 0;
+    }
+    my ($verdicts) =
+      $joined =~
+      /perl[ ]tests\/interop\/check-ctest-verdicts\.pl[ ]interop-ctest\.xml[ ]([^\n]*)/x;
+    for my $name ( 'interop-static', 'snark-interop-static' ) {
+        push @violations,
+          "build-linux.yml: interop verdict list missing $name"
+          if !defined $verdicts
+          || $verdicts !~ /(?:^|\s)\Q$name\E(?:\s|\z)/x;
+    }
+    return @violations;
 }
 
 sub floor_adapter_errors {
@@ -3020,6 +3059,10 @@ C<skills-static>, C<perl-quality>, C<sanitizers>, C<fuzz-smoke>). A pinned
 job that appears in another workflow fails, and F<build.yml>/F<fuzz.yml> must
 not return. The expensive opt-in jobs C<android-ui> and C<perl-quality> must
 keep referencing their C<android_ui>/C<perl_style> input gate.
+F<validation.yml> C<skills-static> must run the compile-free Snark
+interoperability contract directly, and the F<build-linux.yml> C<interop>
+job must require Perl, select C<interop-static> and C<snark-interop-static>,
+and list both in its exact CTest verdict guard.
 The Linux floor job must link the cgo package without VCS stamping,
 require the native peer-test symbol and upload the dispatch SHA.
 Every manual entry must call C<reusable-supervisor.yml> with its own

@@ -18,8 +18,9 @@ against them.
 
 Java is **not** a build or runtime dependency of openi2pd. Nothing here is
 compiled into the router or downloaded at runtime. The checked-in fixture
-validator is registered as the static CTest test `interop-static`; the
-pure-parser binary `interop-vector-peer` is registered as `interop-vectors`
+validator is registered as the static CTest test `interop-static`, and
+`snark-interop-static` checks the isolated Snark driver and scenario contract;
+the pure-parser binary `interop-vector-peer` is registered as `interop-vectors`
 and, with a separate historical fixture checkout, `interop-reference-vectors`.
 The pinned Java checkout and the mixed-router exchange remain opt-in because
 they require an external, read-only reference tree. Use an isolated
@@ -150,10 +151,14 @@ verdict set through `tests/interop/check-ctest-verdicts.pl`. The
 `i2np-dblookup-ratchet-pubkey` case remains a documented known gap until the
 proposal-154 derived-key KDF is implemented.
 
-The static fixtures run in CTest as `interop-static` and in the manual Linux
-CI job. The `interop` CI job clones the current 2.14.1 target and historical
-2.13.0 corpus source into separate temporary read-only directories, runs
-`check-reference.sh` for the target and checks corpus provenance against 2.13.0.
+The static fixtures run in CTest as `interop-static`, and
+`snark-interop-static` runs the source-only Snark contract. The manual Linux
+`interop` CI job includes both `interop-static` and `snark-interop-static` in
+its exact CTest selection and verdict list; the validation `skills-static`
+job invokes `tests/check-snark-interop.cmake` directly. The `interop` CI job
+clones the current 2.14.1 target and historical 2.13.0 corpus source into
+separate temporary read-only directories, runs `check-reference.sh` for the
+target and checks corpus provenance against 2.13.0.
 
 ## Private router pair and SAM streams
 
@@ -244,21 +249,43 @@ The lab sets both router rates to 2,048 KB/s and both Java application
 rates to 512 KB/s.
 
 Each pair runs the three [file fixtures](FIXTURES.md#12-isolated-i2psnark-file-exchange)
-in order. The application budget is 1,400 seconds. Session setup gets at
+in order. TEST-4706 covers only the M fixture with the hex BTIH magnet;
+Base32 (TEST-4724), legacy `maggot://` topics (TEST-4725) and the S magnet
+(TEST-4726) are explicit open rows not exercised by this driver. The
+application budget is 1,400 seconds. Session setup gets at
 most 300 seconds. Each fixture allows 200 for seeding, 180 for discovery,
 180 for magnet metadata when applicable, 420 for payload and 60 for the
 final recheck. The shared-piece repair allows another 60 seconds to stop
 the receiver, 180 for rediscovery and 180 for repair, all within the
-application budget. A timeout, malformed reply,
-uncertain administrative outcome, unexpected child exit or different final
-identity fails the job.
+application budget. Java applies a local 390-second deadline to ordinary
+payload and magnet-metadata traffic measurements, and a local 180-second
+deadline to repair measurements. A local measurement timeout records
+bounded peer, choke/interest, completion, bitfield and piece counts. A
+timeout, malformed reply, uncertain administrative outcome,
+unexpected child exit or different final identity fails the job.
 
 The tracker waits for receiver EOF after the stop response before
-signaling `bundle.stopped`. The Java receiver reinstalls the same
-metainfo while stopped to separate the new tracker list from the
-asynchronous unannounce. Both final stop streams must close before a
-pair passes the file check. The shell has 100 seconds after the outer
-timeout to stop four children and remove private files.
+signaling `bundle.stopped`. Before the damaged payload is published, the
+stationary seeder must also observe the old peer gone: the Java seed
+drains its peer list before `bundle.paused`, and the Perl driver waits for
+a native seed's `detail.peers` to reach zero after `bundle.stopped`. In
+the Java-receiver lanes (JJ and NJ), the stopped receiver is removed from
+its `SnarkManager`, and a fresh `Snark` is re-added from the saved
+`.torrent` after `bundle.damaged`; the replacement, its full storage
+recheck and its first repair announce share the 180-second rediscovery
+stage. The fresh receiver has a new
+BitTorrent peer ID on the same manager destination, preserving the
+tracker identity binding, and fresh coordinator, tracker and storage
+state. Its full storage check and stable recheck must find exactly the
+damaged shared piece missing before it starts; the download counter is
+offset by the stopped receiver's baseline so the repaired traffic record
+still asserts the aggregate total plus one piece. The old stopped
+receiver is removed before the replacement is admitted, and the final
+stop and recheck close only the replacement receiver and the seed before
+a pair passes the file check. Failures retain bounded redacted
+diagnostics without printing paths, destination records or keys. The
+shell has 100 seconds after the outer timeout to stop four children and
+remove private files.
 
 `SNARK_TRANSFER` records synthetic paths, sizes, topic, info length, piece
 checks, traffic, repair bytes, SHA-256 and elapsed milliseconds. Wait for
@@ -266,7 +293,10 @@ checks, traffic, repair bytes, SHA-256 and elapsed milliseconds. Wait for
 stop and both final signed identities match their seeds. Only the fixed
 `snark-result.json` outcome report is uploaded. Keep work directories,
 raw diagnostics, destination records and torrent files out of artifacts.
-The `snark-interop-static` CTest checks source wiring. The live trials and
+The `snark-interop-static` CTest checks source wiring and scenario
+consistency; `validation.yml` `skills-static` runs the same checker directly,
+and the Linux `interop` job selects `snark-interop-static` alongside
+`interop-static`. These are static source checks only. The live trials and
 the [remaining scenario assertions](scenarios/README.md) await approval.
 
 ## Signed destination exchange
@@ -387,6 +417,15 @@ from the first. Both Java frames carry `0.0.0.0` and port zero as a domain
 address. Native sends one domain address echoing the target and port.
 The probe requires the exact sequence for the selected client side.
 
+A historical matrix result in
+[the validation matrix](../../.agents/audits/ci/VALIDATION-MATRIX.md) predates the
+tightened probe: that earlier run checked refusal codes, while the current
+`proxy-service-probe.pl` requires the exact per-side HTTP status or complete
+SOCKS5 refusal byte sequence, reads through EOF, rejects extra bytes and checks
+that the unused local HTTP backend receives no connection. The historical
+result does not validate this tightened probe or the current source tree; no
+current-tree probe run is claimed.
+
 The probe caps HTTP headers and bodies separately at 64 KiB and uses
 150-second positive and 30-second negative deadlines. Positive probes
 can retry while tunnels are starting. Malformed HTTP 200 responses,
@@ -478,7 +517,7 @@ Each case has a 120-second deadline. Missing curve support fails the
 case. The job disables core dumps and removes its private temporary tree
 on exit. Each provider job uploads only its JUnit file. Run 50724621480
 passed all six cases on OpenSSL 3.5.10 and 4.1.1 at fb230bd0.
-See [interoperability evidence](../../docs/INTEROPERABILITY.md).
+See [interoperability evidence](../../.agents/audits/interoperability/INTEROPERABILITY.md).
 
 ## Fixture policy
 
@@ -731,7 +770,7 @@ still need Java-generated vectors and dynamic runs. Their fixtures are listed as
 4. Build the Java reference outside the checkout with its own tooling.
 5. Capture the **Capture** fixtures in `FIXTURES.md` with throw-away keys.
 6. Execute the loopback matrix and record results; update
-   `docs/INTEROPERABILITY.md` from the coordinator side.
+   `.agents/audits/interoperability/INTEROPERABILITY.md` from the coordinator side.
 
 Until those steps are done, every dynamic result is **not executed** and no
 compatibility claim is validated by this directory.

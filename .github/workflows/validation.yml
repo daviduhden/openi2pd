@@ -156,6 +156,8 @@ jobs:
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-selinux-policy.cmake
       - name: Validate manual workflow contracts without compiling
         run: perl tools/scripts/check-workflows.pl
+      - name: Validate Snark interoperability contracts without compiling
+        run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-snark-interop.cmake
       - name: Validate packaging metadata contracts without compiling
         run: |
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-packaging.cmake

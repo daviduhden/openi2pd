@@ -333,6 +333,14 @@ public final class SnarkExchange {
         }
     }
 
+    private void requireMetainfo(Swarm swarm, MetaInfo info) throws IOException {
+        require(announce.equals(info.getAnnounce()) && info.getWebSeedURLs() == null
+                && (info.getAnnounceList() == null || info.getAnnounceList().equals(List.of(List.of(announce))))
+                && Arrays.equals(info.getInfoHash(), swarm.topic) && swarm.name.equals(info.getName())
+                && info.getTotalLength() == SIZE && info.getPieceLength(0) == swarm.piece
+                && info.isPrivate() != swarm.name.equals("metadata"));
+    }
+
     private Snark start(Swarm swarm, SnarkManager manager, boolean source) throws Throwable {
         if (manager == null)
             return null;
@@ -360,11 +368,7 @@ public final class SnarkExchange {
                         : root.resolve("seed").resolve(swarm.name + ".torrent");
                 info = new MetaInfo(new ByteArrayInputStream(InteropIsolation.readFixtureFile(input, 8192)));
             }
-            require(announce.equals(info.getAnnounce()) && info.getWebSeedURLs() == null
-                    && (info.getAnnounceList() == null || info.getAnnounceList().equals(List.of(List.of(announce))))
-                    && Arrays.equals(info.getInfoHash(), swarm.topic) && swarm.name.equals(info.getName())
-                    && info.getTotalLength() == SIZE && info.getPieceLength(0) == swarm.piece
-                    && info.isPrivate() != swarm.name.equals("metadata"));
+            requireMetainfo(swarm, info);
             require(manager.addTorrent(info, null, output.toString(), target.toFile(), true));
             transfer = manager.getTorrentByInfoHash(swarm.topic);
             require(transfer != null && transfer.getStorage().complete() == source);
@@ -377,6 +381,39 @@ public final class SnarkExchange {
         transfer.startTorrent();
         require(!transfer.isStopped());
         return transfer;
+    }
+
+    private Snark replaceReceiver(Swarm swarm, SnarkManager manager, Snark old) throws Throwable {
+        require(manager != null && old != null);
+        var data = manager.getDataDir().toPath();
+        Path target = data.resolve(swarm.name);
+        Path saved = data.resolve(swarm.name + ".torrent");
+        String savedName = saved.toFile().getCanonicalPath();
+        require(Files.isRegularFile(saved, LinkOption.NOFOLLOW_LINKS));
+        // Parse the saved metainfo before removing the stopped receiver.
+        MetaInfo info = new MetaInfo(new ByteArrayInputStream(InteropIsolation.readFixtureFile(saved, 8192)));
+        requireMetainfo(swarm, info);
+        require(old.isStopped() && Arrays.equals(old.getInfoHash(), swarm.topic));
+        // Remove every manager index and status entry for the old receiver,
+        // then recreate the canonical saved .torrent and Snark.
+        manager.stopTorrent(old, true);
+        require(manager.getTorrentByInfoHash(swarm.topic) == null
+                && manager.getTorrent(savedName) == null);
+        require(Files.isRegularFile(saved, LinkOption.NOFOLLOW_LINKS));
+        Files.delete(saved);
+        require(manager.addTorrent(info, null, savedName, target.toFile(), true));
+        Snark fresh = manager.getTorrentByInfoHash(swarm.topic);
+        require(fresh != null && fresh != old && fresh.getStorage() != null
+                && fresh.isStopped() && !fresh.isChecking()
+                && manager.getTorrent(savedName) == fresh
+                && Arrays.equals(fresh.getInfoHash(), swarm.topic)
+                && !Arrays.equals(fresh.getID(), old.getID()));
+        requireMetainfo(swarm, fresh.getMetaInfo());
+        // The manager keeps the same destination, preserving the tracker
+        // role binding, while the fresh Snark has a new peer id and fresh
+        // coordinator, tracker and storage state.
+        require(identity(manager).equals(swarm.sink));
+        return fresh;
     }
 
     private static boolean transferred(Snark transfer, boolean seed, long minimum) {
@@ -400,7 +437,7 @@ public final class SnarkExchange {
     }
 
     private Traffic measure(String marker, Snark seed, Snark sink, long up, long down) throws Exception {
-        return measure(marker, seed, sink, up, down, 0);
+        return measure(marker, seed, sink, up, down, 390, 0);
     }
 
     private static String peerState(Snark transfer) {
@@ -431,10 +468,12 @@ public final class SnarkExchange {
     }
 
     private Traffic measure(String marker, Snark seed, Snark sink, long up, long down,
-            long timeoutSeconds) throws Exception {
+            long timeoutSeconds, long sinkBase) throws Exception {
+        long downDelta = down - sinkBase;
+        require(downDelta >= 0);
         long localDeadline = timeoutSeconds > 0
                 ? System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds) : Long.MAX_VALUE;
-        while (!(transferred(seed, true, up) && transferred(sink, false, down))) {
+        while (!(transferred(seed, true, up) && transferred(sink, false, downDelta))) {
             require(!trackerFailed && deadline - System.nanoTime() > 0);
             if (System.nanoTime() >= localDeadline) {
                 String storageState = sink == null || sink.getStorage() == null ? "none"
@@ -450,12 +489,14 @@ public final class SnarkExchange {
             Thread.sleep(100);
         }
         require(!trackerFailed && deadline - System.nanoTime() > 0);
-        var counts = new Traffic(seed == null ? 0 : seed.getUploaded(), sink == null ? 0 : sink.getDownloaded());
+        var counts = new Traffic(seed == null ? 0 : seed.getUploaded(),
+                sink == null ? 0 : sinkBase + sink.getDownloaded());
         publish(marker, counts.uploaded() + " " + counts.downloaded());
         return counts;
     }
 
-    private void repair(Swarm swarm, Snark seed, Snark sink, Traffic baseline) throws Exception {
+    private Snark repair(Swarm swarm, Snark seed, Snark sink, Traffic baseline,
+            SnarkManager target) throws Throwable {
         // Only the stopped receiver's first byte of nested/b.bin changes.
         // The rejected piece must include the last seven bytes of a.bin.
         awaitFile("bundle.pause");
@@ -468,29 +509,32 @@ public final class SnarkExchange {
         publish("bundle.paused", "1");
         awaitFile("bundle.damaged");
         if (sink != null) {
+            sink = replaceReceiver(swarm, target, sink);
             var storage = sink.getStorage();
             int shared = 1_048_583 / swarm.piece;
-            require(sink.isStopped() && storage.recheck() && !storage.complete()
+            require(sink.isStopped() && !storage.complete()
                     && storage.getBitField().count() == sink.getPieces() - 1
                     && !storage.getBitField().get(shared));
-            // In 2.14.1 the first recheck caches completeness from the
-            // pre-recheck piece counter, which makes later writes open the
-            // files read-only. A stable second recheck refreshes that cache
-            // without changing the damaged bitfield.
+            // In 2.14.1 a recheck on an existing complete Storage can cache
+            // completeness before lowering the piece counter, which makes
+            // later writes open the files read-only. A fresh Storage created
+            // from the saved .torrent after the damage starts with the missing
+            // piece; a stable recheck confirms that state and keeps writes
+            // writable without reusing the old receiver's Snark or tracker.
             require(!storage.recheck() && !storage.complete()
                     && storage.getBitField().count() == sink.getPieces() - 1
                     && !storage.getBitField().get(shared));
-            // In 2.14.1 the asynchronous unannouncer resets its tracker
-            // entry after closing the stream. Rebuild that list with
-            // identical metainfo while stopped so a late reset cannot
-            // race the next started event or retain the old interval.
+            // The fresh Snark has no TrackerClient yet and already owns the
+            // saved metainfo; keep this explicit handoff as a static guard
+            // before its first start.
             sink.replaceMetaInfo(sink.getMetaInfo());
             sink.startTorrent();
             require(!sink.isStopped());
         }
         awaitFile("bundle.rediscovered");
         measure("bundle.repaired", seed, sink, baseline.uploaded() + swarm.piece,
-                baseline.downloaded() + swarm.piece, 180);
+                baseline.downloaded() + swarm.piece, 180, baseline.downloaded());
+        return sink;
     }
 
     private void exchange(String name, SnarkManager source, SnarkManager target) throws Throwable {
@@ -507,8 +551,9 @@ public final class SnarkExchange {
         if (sink != null && name.equals("metadata")) {
             // gotMetaInfo() updates the manager's canonical filename index
             // only after it has closed the newly written torrent file.
+            Snark receivedSink = sink;
             String saved = root.resolve("sink").resolve(name + ".torrent").toString();
-            await(() -> target.getTorrent(saved) == sink);
+            await(() -> target.getTorrent(saved) == receivedSink);
             require(sink.getMetaInfo() != null && sink.getStorage() != null);
             MetaInfo received = sink.getMetaInfo();
             require(Arrays.equals(received.getInfoHash(), swarm.topic) && name.equals(received.getName())
@@ -516,9 +561,9 @@ public final class SnarkExchange {
                     && !received.isPrivate() && received.getWebSeedURLs() == null);
             publish("metadata.received", Integer.toString(received.getInfoBytesLength()));
         }
-        var baseline = measure(name + ".traffic", seed, sink, SIZE, SIZE, 390);
+        var baseline = measure(name + ".traffic", seed, sink, SIZE, SIZE);
         if (name.equals("bundle"))
-            repair(swarm, seed, sink, baseline);
+            sink = repair(swarm, seed, sink, baseline, target);
         awaitFile(name + ".finish");
         recheck(sink, swarm);
         recheck(seed, swarm);
@@ -597,10 +642,10 @@ public final class SnarkExchange {
                 return;
             var text = new StringBuilder(failure.getClass().getSimpleName());
             String detail = failure.getMessage();
-            if (detail != null && !detail.isEmpty() && detail.length() <= 400
+            if (detail != null && !detail.isEmpty() && detail.length() <= 512
                     && detail.chars().allMatch(ch ->
                             (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
-                                    || (ch >= '0' && ch <= '9') || " _.:=,[]".indexOf(ch) >= 0))
+                                    || (ch >= '0' && ch <= '9') || " _.:=,[]-".indexOf(ch) >= 0))
                 text.append(" detail=").append(detail);
             StackTraceElement[] frames = failure.getStackTrace();
             for (int i = 0; i < Math.min(frames.length, 4); ++i) {

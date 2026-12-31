@@ -468,7 +468,7 @@ jobs:
           javac -version
           cmake -S build -B build-interop -G Ninja \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DI2PD_REQUIRE_PERL=ON \
             -DI2PD_INTEROP_REFERENCE="$RUNNER_TEMP/i2p-java" \
             -DI2PD_INTEROP_FIXTURE_REFERENCE="$RUNNER_TEMP/i2p-java-fixtures" \
             -DI2PD_INTEROP_HYBRID=ON -DI2PD_INTEROP_IDENTITY=ON -DI2PD_INTEROP_SU3=ON \
@@ -479,12 +479,13 @@ jobs:
           profile=$(mktemp -d "$RUNNER_TEMP/interop.XXXXXXXX")
           trap 'rm -rf -- "$profile"' EXIT
           export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$profile"
-          ctest --test-dir build-interop -j 1 -V -R '^interop-(reference|reference-vectors|vectors|hybrid|identity|su3-P(256|384|521))$' \
+          ctest --test-dir build-interop -j 1 -V -R '^(interop-(reference|reference-vectors|vectors|hybrid|identity|su3-P(256|384|521)|static)|snark-interop-static)$' \
             --no-tests=error --output-junit "$PWD/interop-ctest.xml"
           perl tests/interop/check-ctest-verdicts.pl interop-ctest.xml \
             interop-reference interop-reference-vectors interop-vectors \
-            interop-hybrid interop-identity \
-            interop-su3-P256 interop-su3-P384 interop-su3-P521
+            interop-hybrid interop-identity interop-static \
+            interop-su3-P256 interop-su3-P384 interop-su3-P521 \
+            snark-interop-static
       - name: Upload interop verdicts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

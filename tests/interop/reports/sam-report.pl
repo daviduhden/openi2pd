@@ -233,7 +233,7 @@ $invalid = 1 if $row_invalid;
 my ( $errors, $result );
 ( $invalid, $errors, $result ) =
   finalize_verdicts( $stream, $status, $failures, $cases, $invalid );
-my $scenario = $stream ? 'TEST-0439' : 'TEST-0424';
+my $scenario = $stream ? 'TEST-4801' : 'TEST-0424';
 my $operation = $stream ? 'STREAM' : 'HELLO';
 my %meta = (
     scenario => $scenario, java_sha => $java, native_sha => $native,

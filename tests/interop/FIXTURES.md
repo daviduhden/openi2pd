@@ -198,7 +198,7 @@ loopback capture; none has been executed.
 
 The [private router pair](README.md#private-router-pair-and-sam-streams)
 adds separate Java 2.14.1 and native HELLO observations (TEST-0424) and
-four SAM 3.2 STREAM routes (TEST-0439). The stream fixture checks the
+four SAM 3.2 STREAM routes (TEST-4801). The stream fixture checks the
 session's public identity, peer header, port pair, two 66,059-byte binary
 transfers and exact EOF. The approved Linux job must produce both
 [reports](reports/README.md) for the candidate revision. No session key
@@ -279,9 +279,10 @@ These are in-process/static cases; none has been executed against Java.
 ## 10b. Full functional-parity differential scenarios (2026-10-31)
 
 These are test specifications for future manual CI/device lanes, not checked-in
-Java output. They are derived from the pinned 2.14.0 sources and, where
-applicable, the normative protocol specification. Do not promote them to
-passing status until a controlled Java/native run records both outcomes.
+Java output. They were derived from the 2.14.0 sources and, where
+applicable, the normative protocol specification; they have not been re-derived
+for the current 2.14.1 target. Do not promote them to passing status until a
+controlled Java/native run records both outcomes.
 
 | Scenario | Status | Java source / specification | Native target and assertion |
 |---|---|---|---|
@@ -315,7 +316,12 @@ because its client path ignores a key file. The initial type-4 identity failed J
 The revised fixture uses type-0 identity keys. None of these rows has been
 promoted to passing status. The opt-in
 `tunnel-proxy-interop` job, Perl/CMake inventory and static isolation pins are
-prepared; only manual execution remains pending.
+prepared; only manual execution remains pending. A historical matrix result
+in [the validation matrix](../../.agents/audits/ci/VALIDATION-MATRIX.md) predates the
+tightened `proxy-service-probe.pl`, which now checks the exact per-side HTTP
+status or complete SOCKS5 refusal byte sequence through EOF, rejects extra
+bytes and checks the unused backend port. That historical result is not
+evidence for the tightened probe or this worktree.
 
 | Scenario | Status | Java source / harness | Native target and assertion |
 |---|---|---|---|
@@ -325,7 +331,7 @@ prepared; only manual execution remains pending.
 | `i2ptunnel-java-http-proxy-to-native-http` | Dynamic pending (prepared, not executed) | Java `I2PTunnelHTTPClient` and Java router | Native `I2PTunnelHTTPServer` -> native loopback HTTP backend; exact body `openi2pd-native-http-ok\n` through `proxy-service-probe.pl http-proxy`. |
 | `i2ptunnel-java-socks-to-native-tcp` | Dynamic pending (prepared, not executed) | Java `I2PSOCKSTunnel` and Java router | Native `I2PTunnelServer` TCP tunnel -> native loopback TCP backend; exact `PONG openi2pd-native-tcp-ok\n` through `proxy-service-probe.pl socks`. |
 | `i2ptunnel-java-client-to-native-tcp` | Dynamic pending (prepared, not executed) | Java `I2PTunnelClient` and Java router | Native `I2PTunnelServer` TCP tunnel -> native loopback TCP backend; exact `PONG openi2pd-native-tcp-ok\n` through `proxy-service-probe.pl tcp-tunnel`. |
-| `i2ptunnel-proxy-negative-rejection` | Dynamic pending (prepared, not executed) | Java `I2PTunnelHTTPClient`, `I2PSOCKSTunnel`; native `HTTPProxy`, `SOCKSProxy` | Six negative controls per side for loopback `127.0.0.1`, private `10.0.0.1` and documentation clearnet `192.0.2.1` with no outproxy: require the implementation-specific HTTP and SOCKS5 refusal codes in the matrix. |
+| `i2ptunnel-proxy-negative-rejection` | Dynamic pending (prepared, not executed) | Java `I2PTunnelHTTPClient`, `I2PSOCKSTunnel`; native `HTTPProxy`, `SOCKSProxy` | Six negative controls per side for loopback `127.0.0.1`, private `10.0.0.1` and documentation clearnet `192.0.2.1` with no outproxy: require the exact per-side HTTP status or complete SOCKS5 refusal byte sequence through EOF, reject extra bytes and check that the unused local HTTP backend receives no connection. |
 
 ## 12. Isolated I2PSnark file exchange
 
@@ -335,6 +341,9 @@ with one seed and one receiver per topic, on netid 42. Each ordered pair
 uses the same two application sessions across three independent topics.
 The receiver starts without the corresponding files or metainfo. Java
 class names below refer to `org.klomp.snark` in the pinned 2.14.1 release.
+TEST-4706 pins only the M fixture with the hex BTIH magnet; Base32
+(TEST-4724), legacy `maggot://` topics (TEST-4725) and the S magnet
+(TEST-4726) remain explicit open rows not implemented by this driver.
 
 | Input | Operations | Required observations |
 |---|---|---|

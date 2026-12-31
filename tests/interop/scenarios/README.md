@@ -13,8 +13,11 @@ separate from the verdict on a full row.
 
 | Cases | Driver coverage and limits |
 |---|---|
-| TEST-4701–4704 | Exercise both creators, exchange the resulting metainfo and transfer files from the only seed. Check both directions and both controls. |
-| TEST-4706–4708 | Resolve a hex magnet for M and check the recovered info bytes. Observe tracker referral on S and rediscovery on M. Base32, legacy syntax, S magnets, pre-payload event timing and a separate S reconnect remain open. |
+| TEST-4701, TEST-4702 | Exercise both creators, exchange the resulting metainfo and transfer files from the only seed. Check both directions and both controls. |
+| TEST-4703, TEST-4704 | Transfer the S fixture from the only seed in both directions and with both controls. |
+| TEST-4706 | Resolve only the M fixture's hex BTIH magnet and check the recovered info bytes. Base32 magnets, legacy `maggot://` topics and S magnets are separate open rows TEST-4724, TEST-4725 and TEST-4726. |
+| TEST-4707 | Request M metadata from the sole peer and check the recovered info bytes before payload admission. Pre-payload event timing remains open. |
+| TEST-4708 | Observe tracker referral on S and rediscovery on M. A separate S reconnect remains open. |
 | TEST-4711 | Transfer private S and M with the primary tracker. Public-discovery observers and negotiated extension traces remain open. |
 | TEST-4713 | Verify the two shared boundaries, including the fixed 256 KiB layout for M. |
 | TEST-4717 | Invalidate one piece on a stopped receiver and reacquire it from the same seed. A partial-session restart after file loss still needs its own trial. |
@@ -23,6 +26,9 @@ separate from the verdict on a full row.
 TEST-4705, TEST-4709–4710, TEST-4712, TEST-4714–4716 and TEST-4718–4722
 still need separate arrangements for multiple peers, discovery, scheduling,
 in-flight pause, bad peer data, social extensions and Android storage.
+TEST-4724 (Base32 magnet), TEST-4725 (legacy `maggot://` topic) and
+TEST-4726 (S magnet) explicitly cover the magnet forms and fixture left out
+of TEST-4706; none is implemented by the current driver.
 The driver checks the two senders at its tracker. During the magnet
 trial the peers may negotiate PEX because the torrent omits the private
 flag. No intermediary supplies peers. The driver cannot observe every
@@ -86,7 +92,7 @@ None of these latter states establishes compatibility. See the [peer
 limits](../../../docs/interoperability/torrents.md) and [SAF recovery
 contract](../../../docs/torrent/saf-storage.md).
 
-For TEST-4706 also paste a synthetic legacy `maggot://` topic with and
+For TEST-4725 paste a synthetic legacy `maggot://` topic with and
 without a 40-hex suffix. Use a separate controlled DHT with no tracker.
 Cancel the native preview first and require zero discovery attempts.
 Repeat with confirmation and compare the resulting BTIH and payload.

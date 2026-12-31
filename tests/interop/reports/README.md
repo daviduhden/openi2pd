@@ -5,8 +5,9 @@
 The [mixed supervisor](../mixed-router-exchange.sh) uses `sam-report.pl`
 twice per approved run. The [HELLO probe](../sam-version-probe.pl)
 produces TEST-0424 observations and the [stream client](../clients/sam-stream-exchange.pl)
-produces TEST-0439 observations. The reporter reads local TSV files and
-never contacts either bridge. No sample results are bundled.
+produces TEST-4801 observations. The reporter reads local TSV files and
+never contacts either bridge. No sample results are bundled. These IDs name
+report contracts only; they are not execution evidence for the current tree.
 
 ```text
 perl tests/interop/reports/sam-report.pl [--stream] TSV NEW_DIR STATUS NATIVE_SHA JAVA_SHA PLATFORM ARCH COMPILER PROVIDER SECONDS
@@ -16,7 +17,10 @@ Capture stdout directly in a fresh regular TSV file, keep stderr separate
 and preserve the probe's own exit status even when it fails. Use a private
 workspace and a new output directory under an existing trusted parent.
 The SHA arguments are full lowercase Git commits for openi2pd and the
-[pinned Java release](../../../docs/parity/reference.md), in that order.
+current [pinned Java release](../../../.agents/audits/feature-parity/reference.md), in that
+order. The reporter pins the `i2p-2.14.1` comparison target
+(`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`), not the historical `i2p-2.13.0`
+fixture corpus.
 The next four arguments identify the native build and accept 1 to 64 ASCII
 letters, digits, periods, underscores, plus signs or hyphens. Record the
 probe's total elapsed time in whole seconds from 0 to 3600.

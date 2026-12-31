@@ -487,7 +487,7 @@ for my $case (
     my $md = read_report( $dir, 'sam.md' );
     unlike( $json . $xml . $md . $out . $err, qr/REPLY_SECRET|PASS/x, 'only confirmed counts can pass' );
     my $data = decode_json($json);
-    is( $data->{scenario}, 'TEST-0439', 'stream evidence remains separate from HELLO' );
+    is( $data->{scenario}, 'TEST-4801', 'stream evidence remains separate from HELLO' );
     is( $data->{probe_status}, $status, 'original stream probe status retained' );
     is( $data->{result}, $status == 124 ? 'TIMEOUT' : 'INFRASTRUCTURE_ERROR', 'stream evidence classified' );
     is( scalar @{ $data->{cases} }, 4, 'both mixed directions and both controls represented' );
