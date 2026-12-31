@@ -8,8 +8,10 @@
  * TCP or UNIX stream connections and parsing bounded HTTP/JSON-RPC
  * requests. Passwords are compared in constant time, issued tokens
  * expire after one hour and every non-Authenticate method requires a
- * valid token. A self-signed certificate is generated when the
- * configured files are missing, unreadable or not a matching key pair.
+ * valid token. A self-signed certificate is generated only when both
+ * configured TLS leaves are absent in direct storage mode. An existing
+ * partial, linked, foreign, lax, malformed or mismatched pair fails
+ * closed and is never replaced.
  *
  */
 
@@ -56,17 +58,29 @@
 
 namespace
 {
-template <typename Writer> bool WritePEMAtomically (std::string_view path, Writer && writer)
+template <typename Writer> bool EncodePEM (Writer && writer, size_t maxBytes, std::string & pem)
 {
+	pem.clear ();
 	std::unique_ptr<BIO, decltype (&BIO_free)> output (BIO_new (BIO_s_mem ()), BIO_free);
-	if (!output || writer (output.get ()) != 1) return false;
+	if (!output) return false;
+	const bool encoded = writer (output.get ()) == 1;
 	char * bytes = nullptr;
 	const long length = BIO_get_mem_data (output.get (), &bytes);
-	if (length <= 0 || !bytes) return false;
-	const bool written = i2p::fs::AtomicWritePrivate (path, std::string_view (bytes, static_cast<size_t> (length)));
-	// This helper carries the private-key PEM as well as the certificate.
-	OPENSSL_cleanse (bytes, static_cast<size_t> (length));
-	return written;
+	const bool valid = encoded && length > 0 && bytes
+		&& static_cast<size_t> (length) <= maxBytes;
+	if (valid) pem.assign (bytes, static_cast<size_t> (length));
+	else if (!bytes) pem.clear ();
+	// The BIO may carry private-key material even when publication fails.
+	if (bytes && length > 0) OPENSSL_cleanse (bytes, static_cast<size_t> (length));
+	return valid;
+}
+
+// Publish a new private PEM leaf atomically. Create-only publication
+// refuses an existing target even when it appears after the absence
+// check, so neither leaf is ever overwritten or replaced.
+bool WritePEMAtomically (std::string_view path, std::string_view pem)
+{
+	return i2p::fs::AtomicCreatePrivate (path, pem);
 }
 
 // Return the first queued OpenSSL error and drain the queue, so a later
@@ -197,13 +211,27 @@ namespace client
 
 		if (!i2pcp_crt.empty () && i2pcp_crt[0] != '/') i2pcp_crt = i2p::fs::DataDirPath (i2pcp_crt);
 		if (!i2pcp_key.empty () && i2pcp_key[0] != '/') i2pcp_key = i2p::fs::DataDirPath (i2pcp_key);
-		if (!i2p::fs::Exists (i2pcp_crt) || !i2p::fs::Exists (i2pcp_key))
+		I2PControlCertificateLeaf certificateLeaf, keyLeaf;
+		const auto certificateStatus = ResolveI2PControlCertificate (delegatedStorage, i2pcp_crt, i2pcp_key,
+			certificateLeaf, keyLeaf,
+			[this, &i2pcp_crt, &i2pcp_key] () { return CreateCertificate (i2pcp_crt.c_str (), i2pcp_key.c_str ()); });
+		if (certificateStatus != I2PControlCertificateProvisionStatus::Loaded
+			&& certificateStatus != I2PControlCertificateProvisionStatus::Created)
 		{
-			LogPrint (eLogInfo, "I2PControl: Creating TLS credentials");
-			CreateCertificate (i2pcp_crt.c_str (), i2pcp_key.c_str ());
+			LogPrint (eLogError, I2PControlCertificateProvisionMessage (certificateStatus));
+			throw std::runtime_error ("I2PControl cannot load its TLS certificate and key");
 		}
+		if (certificateStatus == I2PControlCertificateProvisionStatus::Created)
+			LogPrint (eLogInfo, I2PControlCertificateProvisionMessage (certificateStatus));
 		else
-			LogPrint (eLogDebug, "I2PControl: Using provisioned TLS credentials");
+			LogPrint (eLogDebug, I2PControlCertificateProvisionMessage (certificateStatus));
+		auto certificatePair = ParseI2PControlCertificatePair (certificateLeaf.bytes, keyLeaf.bytes);
+		if (!certificatePair)
+		{
+			ERR_clear_error ();
+			LogPrint (eLogError, "I2PControl: Unable to parse TLS credentials");
+			throw std::runtime_error ("I2PControl cannot load its TLS certificate and key");
+		}
 		m_SSLContext.set_options (boost::asio::ssl::context::default_workarounds | boost::asio::ssl::context::no_sslv2
 			| boost::asio::ssl::context::no_sslv3 | boost::asio::ssl::context::no_tlsv1
 			| boost::asio::ssl::context::no_tlsv1_1 | boost::asio::ssl::context::single_dh_use);
@@ -212,36 +240,13 @@ namespace client
 		// listeners.
 		if (SSL_CTX_set_min_proto_version (m_SSLContext.native_handle (), TLS1_2_VERSION) != 1)
 			throw std::runtime_error ("I2PControl cannot set the TLS 1.2 minimum version");
-		boost::system::error_code ec;
-		m_SSLContext.use_certificate_file (i2pcp_crt, boost::asio::ssl::context::pem, ec);
-		if (!ec) m_SSLContext.use_private_key_file (i2pcp_key, boost::asio::ssl::context::pem, ec);
-		if (!ec && SSL_CTX_check_private_key (m_SSLContext.native_handle ()) != 1)
+		// Install the validated in-memory pair; never reopen either path
+		// after inspection.
+		if (!InstallI2PControlCertificatePair (m_SSLContext.native_handle (), certificatePair))
 		{
-			LogPrint (eLogWarning, "I2PControl: certificate and private key do not match; recreating");
-			ec = boost::system::error_code (boost::system::errc::invalid_argument, boost::system::generic_category ());
-		}
-		if (ec)
-		{
-			LogPrint (eLogInfo, "I2PControl: Failed to load ceritifcate: ", ec.message (), ". Recreating");
-			CreateCertificate (i2pcp_crt.c_str (), i2pcp_key.c_str ());
-			m_SSLContext.use_certificate_file (i2pcp_crt, boost::asio::ssl::context::pem, ec);
-			if (!ec) m_SSLContext.use_private_key_file (i2pcp_key, boost::asio::ssl::context::pem, ec);
-			if (!ec && SSL_CTX_check_private_key (m_SSLContext.native_handle ()) != 1)
-			{
-				LogPrint (eLogError, "I2PControl: regenerated certificate and key still do not match");
-				ec = boost::system::error_code (
-					boost::system::errc::invalid_argument, boost::system::generic_category ());
-			}
-			if (ec)
-			{
-				// A listener whose certificate and key cannot be loaded cannot
-				// complete one TLS handshake: every control client would be
-				// rejected after the endpoint was published as working. Fail the
-				// construction so the caller stops the start instead of running
-				// a control service that never answers.
-				LogPrint (eLogError, "I2PControl: Can't load certificates: ", ec.message ());
-				throw std::runtime_error ("I2PControl cannot load its TLS certificate and key");
-			}
+			(void)GetOpenSSLError ();
+			LogPrint (eLogError, "I2PControl: Unable to install TLS credentials");
+			throw std::runtime_error ("I2PControl cannot load its TLS certificate and key");
 		}
 
 		// handlers
@@ -1089,19 +1094,24 @@ namespace client
 	}
 
 	// certificate
-	void I2PControlService::CreateCertificate (const char * crt_path, const char * key_path)
+	I2PControlCertificateCreateOutcome I2PControlService::CreateCertificate (
+		const char * crt_path, const char * key_path)
 	{
-		// Neither configured path grants storage-worker authority.
-		// This also covers recovery from a mismatched existing pair.
-		if (i2p::data::RequiresArtifactStorage ())
-			throw std::runtime_error ("Delegated storage requires provisioned I2PControl credentials");
+		// Neither configured path grants storage-worker authority. Existing
+		// leaves are never replaced; delegated storage remains read-only.
+		if (i2p::data::RequiresArtifactStorage ()) return I2PControlCertificateCreateOutcome::PublicationFailure;
+		if (!crt_path || !key_path) return I2PControlCertificateCreateOutcome::PublicationFailure;
+		const std::string_view crtPath (crt_path);
+		const std::string_view keyPath (key_path);
+		if (crtPath.empty () || keyPath.empty () || crtPath == keyPath)
+			return I2PControlCertificateCreateOutcome::PublicationFailure;
 		std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> pkey (nullptr, EVP_PKEY_free);
 #ifndef LIBRESSL_VERSION_NUMBER // OpenSSL 3.0.2 is the minimum
 		pkey.reset (EVP_RSA_gen (4096)); // e = 65537
 		if (!pkey)
 		{
-			LogPrint (eLogError, "I2PControl: Can't create RSA key for certificate: ", GetOpenSSLError ());
-			return;
+			(void)GetOpenSSLError ();
+			return I2PControlCertificateCreateOutcome::ProviderFailure;
 		}
 #else
 		pkey.reset (EVP_PKEY_new ());
@@ -1109,26 +1119,33 @@ namespace client
 		std::unique_ptr<BIGNUM, decltype (&BN_free)> e (BN_dup (i2p::crypto::GetRSAE ()), BN_free);
 		if (!pkey || !rsa || !e || RSA_generate_key_ex (rsa.get (), 4096, e.get (), nullptr) != 1)
 		{
-			LogPrint (eLogError, "I2PControl: Can't create RSA key for certificate: ", GetOpenSSLError ());
-			return;
+			(void)GetOpenSSLError ();
+			return I2PControlCertificateCreateOutcome::ProviderFailure;
 		}
 		if (EVP_PKEY_assign_RSA (pkey.get (), rsa.get ()) != 1)
 		{
-			LogPrint (eLogError, "I2PControl: Can't assign RSA key for certificate: ", GetOpenSSLError ());
-			return;
+			(void)GetOpenSSLError ();
+			return I2PControlCertificateCreateOutcome::ProviderFailure;
 		}
 		rsa.release (); // pkey owns the RSA key now
 #endif
 
-		// The certificate is released after it has been written and before
-		// the private key is saved, matching the previous explicit free
-		// order.
+		// Encode both PEM leaves before publishing anything: a provider or
+		// encoding failure must not leave even one new leaf behind.
+		std::string certificatePem;
+		std::string keyPem;
+		auto wipePem = i2p::modern::ScopeExit (
+			[&] () noexcept
+			{
+				if (!certificatePem.empty ()) OPENSSL_cleanse (certificatePem.data (), certificatePem.size ());
+				if (!keyPem.empty ()) OPENSSL_cleanse (keyPem.data (), keyPem.size ());
+			});
 		{
 			std::unique_ptr<X509, decltype (&X509_free)> x509 (X509_new (), X509_free);
 			if (!x509)
 			{
-				LogPrint (eLogError, "I2PControl: Can't create certificate: ", GetOpenSSLError ());
-				return;
+				(void)GetOpenSSLError ();
+				return I2PControlCertificateCreateOutcome::ProviderFailure;
 			}
 			if (ASN1_INTEGER_set (X509_get_serialNumber (x509.get ()), 1) != 1
 				|| !X509_gmtime_adj (X509_getm_notBefore (x509.get ()), 0)
@@ -1136,8 +1153,8 @@ namespace client
 					I2P_CONTROL_CERTIFICATE_VALIDITY * 24 * 60 * 60) // expiration
 				|| X509_set_pubkey (x509.get (), pkey.get ()) != 1) // public key
 			{
-				LogPrint (eLogError, "I2PControl: Can't initialize certificate: ", GetOpenSSLError ());
-				return;
+				(void)GetOpenSSLError ();
+				return I2PControlCertificateCreateOutcome::ProviderFailure;
 			}
 
 			// The subject is a private copy; it is released right after signing.
@@ -1146,8 +1163,8 @@ namespace client
 					X509_NAME_dup (X509_get_subject_name (x509.get ())), X509_NAME_free);
 				if (!name)
 				{
-					LogPrint (eLogError, "I2PControl: Can't duplicate certificate subject: ", GetOpenSSLError ());
-					return;
+					(void)GetOpenSSLError ();
+					return I2PControlCertificateCreateOutcome::ProviderFailure;
 				}
 				if (X509_NAME_add_entry_by_txt (name.get (), "C", MBSTRING_ASC, (unsigned char *)"A1", -1, -1, 0)
 						!= 1 // country (Anonymous proxy)
@@ -1158,32 +1175,43 @@ namespace client
 						   (unsigned char *)I2P_CONTROL_CERTIFICATE_COMMON_NAME, -1, -1, 0)
 						!= 1) // common name
 				{
-					LogPrint (eLogError, "I2PControl: Can't set certificate subject: ", GetOpenSSLError ());
-					return;
+					(void)GetOpenSSLError ();
+					return I2PControlCertificateCreateOutcome::ProviderFailure;
 				}
 				if (X509_set_subject_name (x509.get (), name.get ()) != 1
 					|| X509_set_issuer_name (x509.get (), name.get ()) != 1) // set issuer to ourselves
 				{
-					LogPrint (eLogError, "I2PControl: Can't set certificate names: ", GetOpenSSLError ());
-					return;
+					(void)GetOpenSSLError ();
+					return I2PControlCertificateCreateOutcome::ProviderFailure;
 				}
 				if (X509_sign (x509.get (), pkey.get (), EVP_sha256 ()) == 0) // last param must be NULL for EdDSA
 				{
-					LogPrint (eLogError, "I2PControl: Can't sign certificate: ", GetOpenSSLError ());
-					return;
+					(void)GetOpenSSLError ();
+					return I2PControlCertificateCreateOutcome::ProviderFailure;
 				}
 			}
 
-			LogPrint (eLogInfo, "I2PControl: Saving new cert to ", i2p::fs::LogPathLabel (crt_path));
-			if (!WritePEMAtomically (crt_path,
-					[certificate = x509.get ()] (BIO * output) { return PEM_write_bio_X509 (output, certificate); }))
-				LogPrint (eLogError, "I2PControl: Can't atomically write cert: ", GetOpenSSLError ());
+			if (!EncodePEM (
+					[certificate = x509.get ()] (BIO * output) { return PEM_write_bio_X509 (output, certificate); },
+					I2P_CONTROL_CERTIFICATE_PEM_MAX_BYTES, certificatePem))
+			{
+				(void)GetOpenSSLError ();
+				return I2PControlCertificateCreateOutcome::ProviderFailure;
+			}
 		}
-
-		LogPrint (eLogInfo, "I2PControl: Saving cert key to ", i2p::fs::LogPathLabel (key_path));
-		if (!WritePEMAtomically (key_path, [key = pkey.get ()] (BIO * output)
-				{ return PEM_write_bio_PrivateKey (output, key, nullptr, nullptr, 0, nullptr, nullptr); }))
-			LogPrint (eLogError, "I2PControl: Can't atomically write key: ", GetOpenSSLError ());
+		if (!EncodePEM (
+				[key = pkey.get ()] (BIO * output)
+				{ return PEM_write_bio_PrivateKey (output, key, nullptr, nullptr, 0, nullptr, nullptr); },
+				I2P_CONTROL_PRIVATE_KEY_PEM_MAX_BYTES, keyPem))
+		{
+			(void)GetOpenSSLError ();
+			return I2PControlCertificateCreateOutcome::ProviderFailure;
+		}
+		if (!WritePEMAtomically (crtPath, certificatePem))
+			return I2PControlCertificateCreateOutcome::PublicationFailure;
+		if (!WritePEMAtomically (keyPath, keyPem))
+			return I2PControlCertificateCreateOutcome::PublicationFailure;
+		return I2PControlCertificateCreateOutcome::Created;
 	}
 }
 }

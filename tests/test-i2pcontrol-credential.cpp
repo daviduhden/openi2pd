@@ -10,7 +10,10 @@
  * replacement, legacy-plaintext precedence, password-change state
  * transitions and fail-closed ambiguous write handling. It uses only
  * temporary files and local KDF operations; no service, network,
- * daemon or real secret is created.
+ * daemon or real secret is created. It also covers the I2PControl TLS
+ * certificate policy: provisioned leaves are inspected without links,
+ * replacement or path/secret diagnostics, and only an absent direct
+ * storage pair may be created with create-only publication.
  */
 
 #include <algorithm>
@@ -21,19 +24,24 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <openssl/bn.h>
+#include <openssl/rsa.h>
 
 #ifndef _WIN32
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #include "Log.h"
 #include "PersistentStorage.h"
 #include "../daemon/I2PControlCredential.h"
+#include "../daemon/I2PControlCertificate.h"
 
 namespace
 {
@@ -76,6 +84,77 @@ void WriteText (const std::filesystem::path & path, std::string_view text)
 #ifndef _WIN32
 	Check (::chmod (path.c_str (), 0600) == 0, "fixture file private mode");
 #endif
+}
+
+void WritePrivateFixture (const std::filesystem::path & path, std::string_view text)
+{
+	Check (i2p::fs::AtomicWritePrivate (path.string (), text), "private fixture file written");
+#ifndef _WIN32
+	Check (::chmod (path.c_str (), 0600) == 0, "private fixture file mode");
+#endif
+}
+
+std::string ReadText (const std::filesystem::path & path)
+{
+	std::ifstream input (path, std::ios::binary);
+	return std::string (std::istreambuf_iterator<char> (input), std::istreambuf_iterator<char> ());
+}
+
+bool GenerateCertificateFixture (std::string & certificatePem, std::string & keyPem)
+{
+	certificatePem.clear ();
+	keyPem.clear ();
+	std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> pkey (nullptr, EVP_PKEY_free);
+#ifndef LIBRESSL_VERSION_NUMBER
+	pkey.reset (EVP_RSA_gen (2048));
+	if (!pkey) return false;
+#else
+	pkey.reset (EVP_PKEY_new ());
+	std::unique_ptr<RSA, decltype (&RSA_free)> rsa (RSA_new (), RSA_free);
+	std::unique_ptr<BIGNUM, decltype (&BN_free)> e (BN_new (), BN_free);
+	if (!pkey || !rsa || !e || BN_set_word (e.get (), RSA_F4) != 1
+		|| RSA_generate_key_ex (rsa.get (), 2048, e.get (), nullptr) != 1)
+		return false;
+	if (EVP_PKEY_assign_RSA (pkey.get (), rsa.get ()) != 1) return false;
+	rsa.release ();
+#endif
+	std::unique_ptr<X509, decltype (&X509_free)> certificate (X509_new (), X509_free);
+	if (!certificate) return false;
+	if (ASN1_INTEGER_set (X509_get_serialNumber (certificate.get ()), 1) != 1
+		|| !X509_gmtime_adj (X509_getm_notBefore (certificate.get ()), 0)
+		|| !X509_gmtime_adj (X509_getm_notAfter (certificate.get ()), 24 * 60 * 60)
+		|| X509_set_pubkey (certificate.get (), pkey.get ()) != 1)
+		return false;
+	X509_NAME * subject = X509_get_subject_name (certificate.get ());
+	if (!subject
+		|| X509_NAME_add_entry_by_txt (
+			   subject, "CN", MBSTRING_ASC, (unsigned char *)"test.i2pcontrol", -1, -1, 0)
+			!= 1
+		|| X509_set_issuer_name (certificate.get (), subject) != 1
+		|| X509_sign (certificate.get (), pkey.get (), EVP_sha256 ()) == 0)
+		return false;
+	const auto encode = [] (auto writer, std::string & output) -> bool
+	{
+		std::unique_ptr<BIO, decltype (&BIO_free)> bio (BIO_new (BIO_s_mem ()), BIO_free);
+		if (!bio || writer (bio.get ()) != 1) return false;
+		char * bytes = nullptr;
+		const long length = BIO_get_mem_data (bio.get (), &bytes);
+		if (length <= 0 || !bytes) return false;
+		output.assign (bytes, static_cast<size_t> (length));
+		OPENSSL_cleanse (bytes, static_cast<size_t> (length));
+		return true;
+	};
+	if (!encode (
+			[certificate = certificate.get ()] (BIO * output)
+			{ return PEM_write_bio_X509 (output, certificate); },
+			certificatePem))
+		return false;
+	if (!encode (
+			[key = pkey.get ()] (BIO * output)
+			{ return PEM_write_bio_PrivateKey (output, key, nullptr, nullptr, 0, nullptr, nullptr); },
+			keyPem))
+		return false;
+	return !certificatePem.empty () && !keyPem.empty ();
 }
 
 std::array<std::string, 5> SplitArtifact (const std::string & encoded)
@@ -780,6 +859,388 @@ void TestDelegatedCredentialStorage ()
 	data::ClearArtifactStorage ();
 }
 
+void TestCertificateArtifactPolicy ()
+{
+	using namespace i2p::client;
+	namespace fs = std::filesystem;
+	using LeafStatus = I2PControlCertificateLeafStatus;
+	using Outcome = I2PControlCertificateCreateOutcome;
+	using Status = I2PControlCertificateProvisionStatus;
+	TemporaryDirectory temporary ("openi2pd-i2pcontrol-certificate");
+	const auto certPath = temporary.path / "i2pcontrol.crt.pem";
+	const auto keyPath = temporary.path / "i2pcontrol.key.pem";
+	std::string certPem, keyPem;
+	Check (GenerateCertificateFixture (certPem, keyPem), "certificate fixture created");
+	if (certPem.empty () || keyPem.empty ()) return;
+	std::string otherCertPem, otherKeyPem;
+	Check (GenerateCertificateFixture (otherCertPem, otherKeyPem), "second certificate fixture created");
+	if (otherCertPem.empty () || otherKeyPem.empty ()) return;
+	const auto clearPair = [&] ()
+	{
+		std::error_code ec;
+		fs::remove (certPath, ec);
+		fs::remove (keyPath, ec);
+	};
+	const auto writePair = [&] (std::string_view certificate, std::string_view key)
+	{
+		WritePrivateFixture (certPath, certificate);
+		WritePrivateFixture (keyPath, key);
+	};
+	I2PControlCertificateLeaf certificateLeaf, keyLeaf;
+	int calls = 0;
+	const auto noCreate = [&calls] () -> Outcome
+	{
+		++calls;
+		return Outcome::ProviderFailure;
+	};
+
+	// Direct parsing classifies malformed PEM separately from key mismatch.
+	{
+		using ParseStatus = I2PControlCertificateParseStatus;
+		const auto valid = ParseI2PControlCertificatePair (certPem, keyPem);
+		Check (valid.status == ParseStatus::Valid && static_cast<bool> (valid),
+			"valid PEM pair parses and matches");
+		const auto mismatch = ParseI2PControlCertificatePair (certPem, otherKeyPem);
+		Check (mismatch.status == ParseStatus::Mismatched && !static_cast<bool> (mismatch),
+			"parseable mismatched pair classifies as mismatched");
+		const auto malformedCertificate = ParseI2PControlCertificatePair ("malformed certificate\n", keyPem);
+		Check (malformedCertificate.status == ParseStatus::InvalidPem
+				&& !static_cast<bool> (malformedCertificate),
+			"malformed certificate classifies as invalid PEM");
+		const auto malformedKey = ParseI2PControlCertificatePair (certPem, "malformed private key\n");
+		Check (malformedKey.status == ParseStatus::InvalidPem && !static_cast<bool> (malformedKey),
+			"malformed private key classifies as invalid PEM");
+		Check (ParseI2PControlCertificatePair (certPem + "trailing\n", keyPem).status == ParseStatus::InvalidPem,
+			"trailing certificate data classifies as invalid PEM");
+		Check (ParseI2PControlCertificatePair (certPem, keyPem + "trailing\n").status == ParseStatus::InvalidPem,
+			"trailing private-key data classifies as invalid PEM");
+		SSL_CTX * context = SSL_CTX_new (TLS_server_method ());
+		Check (context != nullptr, "test TLS context created");
+		if (context)
+		{
+			Check (InstallI2PControlCertificatePair (context, valid),
+				"validated in-memory pair installs into an SSL context");
+			Check (SSL_CTX_check_private_key (context) == 1, "installed TLS context keeps the matching key");
+			Check (!InstallI2PControlCertificatePair (context, mismatch),
+				"mismatched pair cannot install into an SSL context");
+			SSL_CTX_free (context);
+			ERR_clear_error ();
+		}
+	}
+
+	// Every status diagnostic is fixed and carries no path or PEM content.
+	for (const auto status :
+		{ Status::Loaded, Status::Created, Status::InvalidArtifact, Status::PartialArtifact,
+			Status::MismatchedPair, Status::DelegatedReadOnly, Status::ProviderFailure,
+			Status::PublicationFailure })
+	{
+		const auto message = I2PControlCertificateProvisionMessage (status);
+		Check (!message.empty (), "certificate status has a diagnostic");
+		Check (message.find ('/') == std::string_view::npos
+				&& message.find ('\\') == std::string_view::npos,
+			"certificate diagnostic omits path separators");
+		Check (message.find ("PRIVATE KEY") == std::string_view::npos
+				&& message.find ("BEGIN") == std::string_view::npos,
+			"certificate diagnostic omits PEM or secret content");
+	}
+
+	// An absent direct-storage pair is created once and then loaded.
+	{
+		clearPair ();
+		calls = 0;
+		const auto status = ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (),
+			certificateLeaf, keyLeaf,
+			[&] () -> Outcome
+			{
+				++calls;
+				if (!i2p::fs::AtomicCreatePrivate (certPath.string (), certPem))
+					return Outcome::PublicationFailure;
+				return i2p::fs::AtomicCreatePrivate (keyPath.string (), keyPem) ? Outcome::Created
+																				: Outcome::PublicationFailure;
+			});
+		Check (status == Status::Created, "absent TLS pair is created in direct storage");
+		Check (calls == 1, "absent TLS pair invokes creation once");
+		Check (certificateLeaf.status == LeafStatus::Loaded && keyLeaf.status == LeafStatus::Loaded,
+			"created TLS leaves are reloaded and validated");
+		Check (ReadText (certPath) == certPem && ReadText (keyPath) == keyPem,
+			"created TLS leaves match the fixture");
+#ifndef _WIN32
+		struct stat certificateStatus { }, keyStatus { };
+		Check (::stat (certPath.c_str (), &certificateStatus) == 0
+				&& (certificateStatus.st_mode & 0777) == 0600,
+			"created certificate is private");
+		Check (::stat (keyPath.c_str (), &keyStatus) == 0 && (keyStatus.st_mode & 0777) == 0600,
+			"created private key is private");
+#endif
+		calls = 0;
+		const auto loaded = ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (),
+			certificateLeaf, keyLeaf, noCreate);
+		Check (loaded == Status::Loaded && calls == 0, "existing valid TLS pair loads without creation");
+	}
+
+	// Partial pairs fail closed and never create the missing leaf.
+	{
+		clearPair ();
+		WritePrivateFixture (certPath, certPem);
+		calls = 0;
+		const auto certificateOnly = ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (),
+			certificateLeaf, keyLeaf, noCreate);
+		Check (certificateOnly == Status::PartialArtifact && calls == 0,
+			"certificate-only pair fails closed without creation");
+		Check (!fs::exists (keyPath) && ReadText (certPath) == certPem,
+			"certificate-only pair preserves the existing certificate and creates no key");
+
+		clearPair ();
+		WritePrivateFixture (keyPath, otherKeyPem);
+		calls = 0;
+		const auto staleKeyOnly = ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (),
+			certificateLeaf, keyLeaf, noCreate);
+		Check (staleKeyOnly == Status::PartialArtifact && calls == 0,
+			"stale-key-only pair fails closed without creation");
+		Check (!fs::exists (certPath) && ReadText (keyPath) == otherKeyPem,
+			"stale-key-only pair preserves the existing key");
+	}
+
+	// Mismatched and malformed provisioned pairs are never replaced.
+	{
+		clearPair ();
+		writePair (certPem, otherKeyPem);
+		calls = 0;
+		const auto mismatch = ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (),
+			certificateLeaf, keyLeaf, noCreate);
+		Check (mismatch == Status::MismatchedPair && calls == 0,
+			"mismatched TLS pair fails closed without creation");
+		Check (ReadText (certPath) == certPem && ReadText (keyPath) == otherKeyPem,
+			"mismatched TLS pair is not replaced");
+
+		clearPair ();
+		writePair ("malformed certificate\n", keyPem);
+		calls = 0;
+		const auto malformedCertificate = ResolveI2PControlCertificate (false, certPath.string (),
+			keyPath.string (), certificateLeaf, keyLeaf, noCreate);
+		Check (malformedCertificate == Status::InvalidArtifact && calls == 0,
+			"malformed certificate fails closed without creation");
+		Check (ReadText (certPath) == "malformed certificate\n" && ReadText (keyPath) == keyPem,
+			"malformed certificate is not replaced");
+
+		clearPair ();
+		writePair (certPem, "malformed private key\n");
+		calls = 0;
+		const auto malformedKey = ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (),
+			certificateLeaf, keyLeaf, noCreate);
+		Check (malformedKey == Status::InvalidArtifact && calls == 0,
+			"malformed private key fails closed without creation");
+		Check (ReadText (certPath) == certPem && ReadText (keyPath) == "malformed private key\n",
+			"malformed private key is not replaced");
+
+		clearPair ();
+		WritePrivateFixture (certPath, certPem);
+		calls = 0;
+		const auto samePath = ResolveI2PControlCertificate (false, certPath.string (), certPath.string (),
+			certificateLeaf, keyLeaf, noCreate);
+		Check (samePath == Status::InvalidArtifact && calls == 0, "aliased certificate/key path fails closed");
+		Check (ReadText (certPath) == certPem, "aliased certificate/key path is not changed");
+	}
+
+#ifndef _WIN32
+	// Links, directories, lax modes and foreign ownership fail closed.
+	{
+		clearPair ();
+		writePair (certPem, keyPem);
+		const auto linkPath = temporary.path / "certificate-link";
+		fs::create_symlink (certPath.filename (), linkPath);
+		calls = 0;
+		const auto linked = ResolveI2PControlCertificate (false, linkPath.string (), keyPath.string (),
+			certificateLeaf, keyLeaf, noCreate);
+		Check (linked == Status::InvalidArtifact && calls == 0, "symlinked TLS leaf fails closed");
+		Check (ReadText (certPath) == certPem && ReadText (keyPath) == keyPem,
+			"symlinked TLS leaf leaves provisioned files unchanged");
+
+		const auto hardlinkPath = temporary.path / "key-hardlink";
+		fs::create_hard_link (keyPath, hardlinkPath);
+		calls = 0;
+		const auto hardened = ResolveI2PControlCertificate (false, certPath.string (), hardlinkPath.string (),
+			certificateLeaf, keyLeaf, noCreate);
+		Check (hardened == Status::InvalidArtifact && calls == 0, "multiply-linked TLS leaf fails closed");
+
+		clearPair ();
+		fs::create_directory (certPath);
+		WritePrivateFixture (keyPath, keyPem);
+		calls = 0;
+		const auto directoryLeaf = ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (),
+			certificateLeaf, keyLeaf, noCreate);
+		Check (directoryLeaf == Status::InvalidArtifact && calls == 0, "nonregular TLS leaf fails closed");
+		clearPair ();
+
+		writePair (certPem, keyPem);
+		Check (::chmod (certPath.c_str (), 0644) == 0, "lax certificate mode set");
+		calls = 0;
+		const auto laxCertificate = ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (),
+			certificateLeaf, keyLeaf, noCreate);
+		Check (laxCertificate == Status::InvalidArtifact && calls == 0,
+			"group/world-readable certificate fails closed");
+		Check (::chmod (certPath.c_str (), 0600) == 0, "certificate mode restored");
+
+		Check (::chmod (keyPath.c_str (), 0644) == 0, "lax key mode set");
+		calls = 0;
+		const auto laxKey = ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (),
+			certificateLeaf, keyLeaf, noCreate);
+		Check (laxKey == Status::InvalidArtifact && calls == 0, "group/world-readable key fails closed");
+		Check (::chmod (keyPath.c_str (), 0400) == 0, "owner-read-only key mode set");
+		calls = 0;
+		const auto readonlyKey = ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (),
+			certificateLeaf, keyLeaf, noCreate);
+		Check (readonlyKey == Status::Loaded && calls == 0, "owner-read-only key is accepted");
+		Check (::chmod (keyPath.c_str (), 0600) == 0, "key mode restored");
+
+		if (::geteuid () == 0)
+		{
+			if (::chown (certPath.c_str (), 65534, 65534) == 0)
+			{
+				calls = 0;
+				const auto foreignOwner
+					= ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (),
+						certificateLeaf, keyLeaf, noCreate);
+				Check (foreignOwner == Status::InvalidArtifact && calls == 0,
+					"foreign-owned TLS leaf fails closed");
+				Check (::chown (certPath.c_str (), 0, 0) == 0, "certificate ownership restored");
+			}
+		}
+		else
+			std::cout << "skip: foreign-owner certificate rejection needs root" << std::endl;
+	}
+#endif
+
+	// Provider and publication failures leave no replacement or complete pair.
+	{
+		clearPair ();
+		calls = 0;
+		const auto providerFailure = ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (),
+			certificateLeaf, keyLeaf,
+			[&calls] () -> Outcome
+			{
+				++calls;
+				return Outcome::ProviderFailure;
+			});
+		Check (providerFailure == Status::ProviderFailure && calls == 1,
+			"provider failure fails closed after one attempt");
+		Check (!fs::exists (certPath) && !fs::exists (keyPath),
+			"provider failure publishes no TLS leaf");
+
+		clearPair ();
+		calls = 0;
+		const auto publicationFailure
+			= ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (), certificateLeaf,
+				keyLeaf,
+				[&calls] () -> Outcome
+				{
+					++calls;
+					return Outcome::PublicationFailure;
+				});
+		Check (publicationFailure == Status::PublicationFailure && calls == 1,
+			"publication failure fails closed after one attempt");
+		Check (!fs::exists (certPath) && !fs::exists (keyPath),
+			"publication failure publishes no TLS leaf");
+
+		clearPair ();
+		calls = 0;
+		const auto partialCreation
+			= ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (), certificateLeaf,
+				keyLeaf,
+				[&] () -> Outcome
+				{
+					++calls;
+					return i2p::fs::AtomicCreatePrivate (certPath.string (), certPem)
+						? Outcome::Created
+						: Outcome::PublicationFailure;
+				});
+		Check (partialCreation == Status::PublicationFailure && calls == 1,
+			"partial creation fails closed");
+		Check (fs::exists (certPath) && !fs::exists (keyPath),
+			"partial creation leaves only the already-published certificate");
+
+		clearPair ();
+		calls = 0;
+		const auto malformedCreation
+			= ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (), certificateLeaf,
+				keyLeaf,
+				[&] () -> Outcome
+				{
+					++calls;
+					const bool first = i2p::fs::AtomicCreatePrivate (certPath.string (), certPem);
+					const bool second = i2p::fs::AtomicCreatePrivate (keyPath.string (), "malformed key\n");
+					return first && second ? Outcome::Created : Outcome::PublicationFailure;
+				});
+		Check (malformedCreation == Status::PublicationFailure && calls == 1,
+			"malformed created pair fails closed");
+
+		clearPair ();
+		calls = 0;
+		const auto mismatchedCreation
+			= ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (), certificateLeaf,
+				keyLeaf,
+				[&] () -> Outcome
+				{
+					++calls;
+					const bool first = i2p::fs::AtomicCreatePrivate (certPath.string (), certPem);
+					const bool second = i2p::fs::AtomicCreatePrivate (keyPath.string (), otherKeyPem);
+					return first && second ? Outcome::Created : Outcome::PublicationFailure;
+				});
+		Check (mismatchedCreation == Status::MismatchedPair && calls == 1,
+			"parseable mismatched created pair classifies as mismatched");
+	}
+
+	// Create-only publication refuses a target that appears after the check.
+	{
+		clearPair ();
+		calls = 0;
+		const auto raced = ResolveI2PControlCertificate (false, certPath.string (), keyPath.string (),
+			certificateLeaf, keyLeaf,
+			[&] () -> Outcome
+			{
+				++calls;
+				WritePrivateFixture (certPath, certPem);
+				Check (!i2p::fs::AtomicCreatePrivate (certPath.string (), "replacement"),
+					"create-only publication refuses an existing target");
+				return Outcome::PublicationFailure;
+			});
+		Check (raced == Status::PublicationFailure && calls == 1, "publication race fails closed");
+		Check (ReadText (certPath) == certPem && !fs::exists (keyPath),
+			"publication race preserves the winner and creates no key");
+	}
+
+	// Delegated artifact storage remains read-only for absent and existing pairs.
+	{
+		clearPair ();
+		calls = 0;
+		const auto delegatedAbsent = ResolveI2PControlCertificate (true, certPath.string (), keyPath.string (),
+			certificateLeaf, keyLeaf,
+			[&calls] () -> Outcome
+			{
+				++calls;
+				return Outcome::Created;
+			});
+		Check (delegatedAbsent == Status::DelegatedReadOnly && calls == 0,
+			"delegated absent TLS pair remains read-only");
+		Check (!fs::exists (certPath) && !fs::exists (keyPath),
+			"delegated absent TLS pair creates no files");
+
+		writePair (certPem, keyPem);
+		calls = 0;
+		const auto delegatedLoaded = ResolveI2PControlCertificate (true, certPath.string (), keyPath.string (),
+			certificateLeaf, keyLeaf,
+			[&calls] () -> Outcome
+			{
+				++calls;
+				return Outcome::Created;
+			});
+		Check (delegatedLoaded == Status::Loaded && calls == 0,
+			"delegated existing TLS pair loads read-only");
+		Check (ReadText (certPath) == certPem && ReadText (keyPath) == keyPem,
+			"delegated existing TLS pair is unchanged");
+	}
+}
+
 void TestNoSecretLogging ()
 {
 	using Credential = i2p::client::I2PControlCredential;
@@ -842,6 +1303,7 @@ int main ()
 	TestDefaultPasswordPolicy ();
 	TestPasswordChange ();
 	TestDelegatedCredentialStorage ();
+	TestCertificateArtifactPolicy ();
 	TestNoSecretLogging ();
 	TestSettingsSavedResponse ();
 	if (failures)

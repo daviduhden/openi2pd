@@ -579,6 +579,21 @@ endpoints it cannot identify. Only a refused connection to the same
 owned socket permits stale-path cleanup. Never use a shared writable
 directory for the socket.
 
+The TLS certificate/key pair configured by `i2pcontrol.cert` and
+`i2pcontrol.key` is provisioned input. Existing leaves are never overwritten
+or replaced: a complete pair must contain one valid certificate PEM and one
+matching, unencrypted private-key PEM; each leaf must be a private,
+single-link regular file owned by the service user (`0600` or `0400` on
+POSIX, a protected private DACL on Windows) and bounded in size. Symlinks,
+hardlinks, nonregular files, foreign ownership, lax permissions, trailing PEM
+data, malformed or encrypted input, and mismatched pairs fail startup closed.
+Only when both leaves are absent in direct storage mode does the service
+create a new self-signed pair with create-only private publication (`0600`);
+a partial pair is never completed by creating the missing leaf. With
+`privsep.artifacts` delegated storage remains read-only and requires a
+pre-provisioned pair. Certificate diagnostics are fixed and never include
+paths, key material or provider error text.
+
 The administrative password is stored in the private fixed leaf
 `i2pcontrol.passwd` (maximum 1,024 bytes). The native record is one
 LF-terminated canonical line:

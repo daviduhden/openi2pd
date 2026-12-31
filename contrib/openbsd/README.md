@@ -66,9 +66,15 @@ Additional notes:
   canonicalization and are not treated as filesystem paths during unveil
   setup; a local path is unveiled read-only. Dynamic reseed remains a
   validation item, not a claimed result.
-- `i2pcontrol` certificate/key paths and an I2PControl UNIX socket, when
-  configured, are unveiled with `rwc`. A SOCKS outproxy without a port (a
-  local socket) is unveiled with `w`.
+- `i2pcontrol` TLS certificate/key leaves are provisioned input. Existing,
+  partial or delegated leaves are unveiled read-only (`r`) and never replaced;
+  only a direct-storage pair with both leaves absent is unveiled `rwc` for
+  create-only startup provisioning. Provisioned leaves must be private
+  single-link regular files owned by the service user (`0600` or `0400`);
+  linked, foreign, lax, malformed, mismatched, encrypted or partial inputs
+  fail startup closed. An I2PControl UNIX socket, when configured, is
+  unveiled with `rwc`. A SOCKS outproxy without a port (a local socket) is
+  unveiled with `w`.
 - `openbsd.unveil_file` lists extra paths, one per line; each is unveiled with
   `rwc`. Use absolute paths. `openbsd.pledge_file` is a fail-closed **true
   subset selector**, not an additive list: when present, the selected tokens

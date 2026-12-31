@@ -973,6 +973,18 @@ so asynchronous lookups complete even when registration is refused.
   falls back to local paths. Exercise malformed/oversized/wrong-owner/link
   artifacts, absent-marker spoofing, ambiguous write rollback and ambiguous
   lock in `test-i2pcontrol-credential`/`test-datastorage-worker`.
+- I2PControl TLS leaves are provisioned input and are never replaced.
+  Existing, partial or delegated leaves are read-only; only a direct-storage
+  pair with both leaves absent may create via `AtomicCreatePrivate`
+  (`WritePEMAtomically`). Reject symlinks, hardlinks, nonregular files, foreign
+  owners, lax POSIX modes or non-private Windows DACLs, oversized/trailing or
+  malformed PEM, encrypted keys, provider errors and read races; classify
+  malformed/non-parseable PEM as `InvalidArtifact` (or `PublicationFailure`
+  when created) and parseable key mismatch as `MismatchedPair`. Install the
+  validated in-memory pair into `SSL_CTX` without reopening paths; diagnostics
+  are fixed and never contain paths, key material or provider error text.
+  Regression: `TestCertificateArtifactPolicy` in
+  `test-i2pcontrol-credential` and `control-security-static`.
 - HTTP server-tunnel keep-alive/pipelining is a bounded state machine:
   `I2PHTTPServerSession` retains coalesced bytes only in bounded pending/
   deferred buffers, re-parses every request and opens a fresh backend with
@@ -1005,8 +1017,9 @@ so asynchronous lookups complete even when registration is refused.
   handler publication; `STOP`/`CLEAR` may otherwise release the last owner or
   publish work after draining. I2PControl uses bounded admission, per-operation
   deadlines, asynchronous bounded HTTP reads, capped tokens/authentication and
-  atomic PEM replacement. `control-security-static` pins these seams; runtime
-  TLS slow-client and BOB teardown coverage remains pending manual CI.
+  create-only TLS PEM provisioning without replacing existing leaves.
+  `control-security-static` pins these seams; runtime TLS slow-client and BOB
+  teardown coverage remains pending manual CI.
 
 - CONC-011 registration tokens prevent stale teardown from removing another
   Datagram owner. External reset drains outside registry locks; callback reset

@@ -24,6 +24,8 @@ file(READ "${PROJECT_ROOT}/libi2pd_client/BOB.cpp" bob)
 file(READ "${PROJECT_ROOT}/daemon/I2PControl.cpp" control)
 file(READ "${PROJECT_ROOT}/daemon/I2PControl.h" control_header)
 file(READ "${PROJECT_ROOT}/daemon/I2PControlCredential.h" i2pcontrol_credential)
+file(READ "${PROJECT_ROOT}/daemon/I2PControlCertificate.h" i2pcontrol_certificate)
+file(READ "${PROJECT_ROOT}/daemon/UnixDaemon.cpp" unix_daemon)
 
 if(bob MATCHES "setkeys[^\n]*operand")
   message(FATAL_ERROR "BOB setkeys must never log or format its secret operand")
@@ -70,6 +72,83 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "Missing I2PControl security contract: ${required}")
   endif()
 endforeach()
+
+# I2PControl TLS leaves are provisioned input and are never replaced.
+foreach(required IN ITEMS
+    "ResolveI2PControlCertificate"
+    "I2PControlCertificateProvisionMessage"
+    "I2PControlCertificateParseStatus::InvalidPem"
+    "I2PControlCertificateParseStatus::Mismatched"
+    "DelegatedReadOnly"
+    "InstallI2PControlCertificatePair")
+  string(FIND "${i2pcontrol_certificate}" "${required}" position)
+  if(position EQUAL -1)
+    message(FATAL_ERROR "Missing I2PControl certificate policy contract: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "ResolveI2PControlCertificate"
+    "WritePEMAtomically"
+    "AtomicCreatePrivate"
+    "I2PControlCertificateProvisionMessage"
+    "InstallI2PControlCertificatePair"
+    "if (i2p::data::RequiresArtifactStorage ())")
+  string(FIND "${control}" "${required}" position)
+  if(position EQUAL -1)
+    message(FATAL_ERROR "Missing I2PControl certificate publication contract: ${required}")
+  endif()
+endforeach()
+set(tls_replacement_pattern "AtomicWritePrivate")
+set(tls_replacement_example "i2p::fs::AtomicWritePrivate (crtPath, pem)")
+if(NOT tls_replacement_example MATCHES "${tls_replacement_pattern}")
+  message(FATAL_ERROR "I2PControl TLS replacement guard missed a synthetic operand")
+endif()
+if("${control}${i2pcontrol_certificate}" MATCHES "${tls_replacement_pattern}")
+  message(FATAL_ERROR "I2PControl TLS leaves must use create-only AtomicCreatePrivate, not AtomicWritePrivate")
+endif()
+set(certificate_path_log_pattern "LogPathLabel")
+set(certificate_path_log_example "LogPrint (eLogError, i2p::fs::LogPathLabel (crtPath))")
+if(NOT certificate_path_log_example MATCHES "${certificate_path_log_pattern}")
+  message(FATAL_ERROR "I2PControl certificate path-log guard missed a synthetic operand")
+endif()
+if("${control}${i2pcontrol_certificate}" MATCHES "${certificate_path_log_pattern}")
+  message(FATAL_ERROR "I2PControl certificate diagnostics must not use LogPathLabel")
+endif()
+set(certificate_operand_log_pattern "LogPrint[^;]*(i2pcp_crt|i2pcp_key|crt_path|key_path)")
+set(certificate_operand_log_example "LogPrint (eLogError, \"bad path\", crt_path)")
+if(NOT certificate_operand_log_example MATCHES "${certificate_operand_log_pattern}")
+  message(FATAL_ERROR "I2PControl certificate operand-log guard missed a synthetic operand")
+endif()
+if("${control}${i2pcontrol_certificate}" MATCHES "${certificate_operand_log_pattern}")
+  message(FATAL_ERROR "I2PControl certificate diagnostics must not log path operands")
+endif()
+string(FIND "${i2pcontrol_certificate}" "if (delegatedStorage) return fail (Status::DelegatedReadOnly);" delegated_position)
+if(delegated_position EQUAL -1)
+  message(FATAL_ERROR "Delegated I2PControl TLS credentials must remain read-only")
+endif()
+string(FIND "${control}" "if (i2p::data::RequiresArtifactStorage ())" artifact_position)
+if(artifact_position EQUAL -1)
+  message(FATAL_ERROR "I2PControl TLS creation must refuse delegated artifact storage")
+endif()
+
+foreach(required IN ITEMS
+    "const bool canCreate = bothAbsent && !(privsepEnabled && delegatedArtifacts);"
+    "const char * permissions = canCreate ? \"rwc\" : \"r\";"
+    "if (!path.empty () && !allow (path, permissions)) return abortStart ();"
+    "!leafPresent (certificatePath) && !leafPresent (keyPath)")
+  string(FIND "${unix_daemon}" "${required}" position)
+  if(position EQUAL -1)
+    message(FATAL_ERROR "Missing OpenBSD I2PControl unveil contract: ${required}")
+  endif()
+endforeach()
+set(unconditional_tls_rwc_pattern "allow \\((certificatePath|keyPath), \"rwc\"\\)")
+set(unconditional_tls_rwc_example "allow (certificatePath, \"rwc\")")
+if(NOT unconditional_tls_rwc_example MATCHES "${unconditional_tls_rwc_pattern}")
+  message(FATAL_ERROR "OpenBSD I2PControl unveil guard missed a synthetic operand")
+endif()
+if(unix_daemon MATCHES "${unconditional_tls_rwc_pattern}")
+  message(FATAL_ERROR "OpenBSD I2PControl TLS leaves must not be unconditionally unveiled rwc")
+endif()
 
 file(READ "${PROJECT_ROOT}/libi2pd/Streaming.cpp" streaming)
 file(READ "${PROJECT_ROOT}/libi2pd/Streaming.h" streaming_header)

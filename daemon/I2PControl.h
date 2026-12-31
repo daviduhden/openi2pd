@@ -42,6 +42,7 @@
 #endif
 #include "I2PControlHandlers.h"
 #include "I2PControlCredential.h"
+#include "I2PControlCertificate.h"
 
 namespace i2p
 {
@@ -236,7 +237,7 @@ namespace client
 		void SendResponse (std::shared_ptr<ssl_socket> socket, std::ostringstream & response, bool isHtml,
 			std::shared_ptr<boost::asio::steady_timer> deadline, std::shared_ptr<void> connection);
 
-		void CreateCertificate (const char * crt_path, const char * key_path);
+		I2PControlCertificateCreateOutcome CreateCertificate (const char * crt_path, const char * key_path);
 		void OpenListener ();
 		void RetireConnections ();
 

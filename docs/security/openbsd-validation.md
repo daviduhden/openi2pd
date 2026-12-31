@@ -151,6 +151,18 @@ Run each case from a fresh configuration copy and record `lastcomm` flags
   daemon `chdir()`.
 - `i2pcontrol.enabled = true` with a file certificate/key and with a UNIX
   socket (port 0); a SOCKS outproxy with no port (UNIX socket) must connect.
+- I2PControl TLS leaves: existing, partial or delegated `i2pcontrol.cert` and
+  `i2pcontrol.key` paths must be read-only (`r`) under unveil; only a
+  direct-storage pair with both leaves absent may receive `rwc` for
+  create-only startup provisioning. Generation must create both leaves as
+  private single-link regular files (`0600`, owned by the service user) without
+  ever replacing an existing leaf. Partial, malformed or trailing-data PEM,
+  encrypted keys, parseable-but-mismatched pairs, symlinks, hardlinks,
+  nonregular files, foreign owners and lax modes must fail startup closed with
+  fixed diagnostics that omit paths and key material. With `privsep.artifacts`
+  the leaves remain read-only and must already be provisioned; a missing leaf
+  must fail closed without local creation. Verify the absence of `U`/`P`
+  violations and unchanged file bytes for every negative case.
 - UPnP enabled must not produce a pledge violation (`mcast`);
   `/var/run/minissdpd.sock` must be the only extra socket path used.
 - `openbsd.unveil_file` with one extra absolute path.

@@ -965,13 +965,31 @@ namespace util
 			i2p::config::GetOption ("i2pcontrol.enabled", control);
 			if (control)
 			{
-				for (const char * option : { "i2pcontrol.cert", "i2pcontrol.key" })
+				std::string certificatePath;
+				std::string keyPath;
+				i2p::config::GetOption ("i2pcontrol.cert", certificatePath);
+				i2p::config::GetOption ("i2pcontrol.key", keyPath);
+				if (!certificatePath.empty () && certificatePath.front () != '/')
+					certificatePath = i2p::fs::DataDirPath (certificatePath);
+				if (!keyPath.empty () && keyPath.front () != '/') keyPath = i2p::fs::DataDirPath (keyPath);
+				auto leafPresent = [] (const std::string & path)
 				{
-					std::string path;
-					i2p::config::GetOption (option, path);
-					if (!path.empty () && path.front () != '/') path = i2p::fs::DataDirPath (path);
-					if (!allow (path, "rwc")) return abortStart ();
-				}
+					if (path.empty ()) return false;
+					if (path.find ('\0') != path.npos) return true;
+					struct stat status { };
+					return lstat (path.c_str (), &status) == 0;
+				};
+				const bool bothAbsent = !certificatePath.empty () && !keyPath.empty ()
+					&& certificatePath != keyPath && !leafPresent (certificatePath) && !leafPresent (keyPath);
+				bool delegatedArtifacts = false;
+				i2p::config::GetOption ("privsep.artifacts", delegatedArtifacts);
+				// The core creates TLS leaves only when both are absent and
+				// storage is direct. Existing, partial and delegated leaves
+				// stay read-only so a provisioned identity cannot be replaced.
+				const bool canCreate = bothAbsent && !(privsepEnabled && delegatedArtifacts);
+				const char * permissions = canCreate ? "rwc" : "r";
+				for (const auto & path : { certificatePath, keyPath })
+					if (!path.empty () && !allow (path, permissions)) return abortStart ();
 				uint16_t port;
 				i2p::config::GetOption ("i2pcontrol.port", port);
 				if (!port)
