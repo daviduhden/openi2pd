@@ -400,7 +400,11 @@ worker exit; retain both without removing containment to change results.
   `CreateRestrictedToken` requires the `Attributes` members of
   `SidsToRestrict` to be zero; restricting SIDs are enabled by the API for
   access checks, and the resulting token is validated through its token
-  information rather than by presetting attributes.
+  information rather than by presetting attributes. Include Everyone and
+  Restricted Code alongside the user and Builtin Users: the Windows loader
+  needs them to open the world-readable `\KnownDlls` namespace, otherwise a
+  low-integrity child exits with `0xC0000022` (STATUS_ACCESS_DENIED) before
+  main; private pipe and default DACLs still exclude both SIDs.
 - `AcceptBound()` requires the expected container for every AppContainer
   role, rejects a container for restricted-token roles and requires the peer
   low-integrity level. `AcceptBoundTestPeer()` is an explicit test-only

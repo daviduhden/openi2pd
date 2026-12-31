@@ -974,8 +974,10 @@ direct IPC spawn refuse policy-only roles before creating an AppContainer,
 pipe or process, and AppContainer path grants refuse reparse points.
 Windows worker pipes use canonical SID validation and a low-integrity
 no-write-up SACL when serving low-integrity/AppContainer peers; restricted
-tokens validate enabled privileges/admin denial, restricting SIDs, low
-integrity and a private default DACL rather than `TokenElevation`.
+tokens validate enabled privileges/admin denial, the user/Builtin
+Users/Everyone/Restricted Code restricting SID set (the last two let the
+loader open `\KnownDlls`; private DACLs still exclude them), low integrity
+and a private default DACL rather than `TokenElevation`.
 `CreateProcessW`/`CreateProcessAsUserW` must include
 `CREATE_UNICODE_ENVIRONMENT` with the minimal system-only environment and
 system working directory. Real service-account SACL acceptance and token

@@ -745,6 +745,20 @@ namespace
 			error = "CreateWellKnownSid(Users): " + Win32ErrorText (GetLastError ());
 			return false;
 		}
+		BYTE worldBuffer[SECURITY_MAX_SID_SIZE] { };
+		DWORD worldSize = static_cast<DWORD> (sizeof (worldBuffer));
+		if (!CreateWellKnownSid (WinWorldSid, nullptr, worldBuffer, &worldSize))
+		{
+			error = "CreateWellKnownSid(Everyone): " + Win32ErrorText (GetLastError ());
+			return false;
+		}
+		BYTE restrictedBuffer[SECURITY_MAX_SID_SIZE] { };
+		DWORD restrictedSize = static_cast<DWORD> (sizeof (restrictedBuffer));
+		if (!CreateWellKnownSid (WinRestrictedCodeSid, nullptr, restrictedBuffer, &restrictedSize))
+		{
+			error = "CreateWellKnownSid(Restricted): " + Win32ErrorText (GetLastError ());
+			return false;
+		}
 		DWORD size = 0;
 		if (!GetTokenInformation (token, ::TokenRestrictedSids, nullptr, 0, &size)
 			&& GetLastError () != ERROR_INSUFFICIENT_BUFFER)
@@ -778,6 +792,8 @@ namespace
 		}
 		bool userFound = false;
 		bool usersFound = false;
+		bool worldFound = false;
+		bool restrictedFound = false;
 		for (DWORD index = 0; index < groups->GroupCount; ++index)
 		{
 			PSID sid = groups->Groups[index].Sid;
@@ -796,12 +812,22 @@ namespace
 				usersFound = true;
 				continue;
 			}
+			if (EqualSid (sid, reinterpret_cast<PSID> (worldBuffer)))
+			{
+				worldFound = true;
+				continue;
+			}
+			if (EqualSid (sid, reinterpret_cast<PSID> (restrictedBuffer)))
+			{
+				restrictedFound = true;
+				continue;
+			}
 			error = "worker restricted SID list contains an unexpected SID";
 			return false;
 		}
-		if (!userFound || !usersFound)
+		if (!userFound || !usersFound || !worldFound || !restrictedFound)
 		{
-			error = "worker restricted token does not carry the user and Users restricting SIDs";
+			error = "worker restricted token does not carry the user, Users, Everyone and Restricted restricting SIDs";
 			return false;
 		}
 		return true;
@@ -2622,13 +2648,30 @@ i2p::expected<WindowsHandle, std::string> CreateRestrictedWorkerToken (const Win
 	DWORD usersSidSize = static_cast<DWORD> (sizeof (usersSidBuffer));
 	if (!CreateWellKnownSid (WinBuiltinUsersSid, nullptr, usersSidBuffer, &usersSidSize))
 		return i2p::unexpected ("CreateWellKnownSid(Users): " + Win32ErrorText (GetLastError ()));
+	BYTE worldSidBuffer[SECURITY_MAX_SID_SIZE] { };
+	DWORD worldSidSize = static_cast<DWORD> (sizeof (worldSidBuffer));
+	if (!CreateWellKnownSid (WinWorldSid, nullptr, worldSidBuffer, &worldSidSize))
+		return i2p::unexpected ("CreateWellKnownSid(Everyone): " + Win32ErrorText (GetLastError ()));
+	BYTE restrictedSidBuffer[SECURITY_MAX_SID_SIZE] { };
+	DWORD restrictedSidSize = static_cast<DWORD> (sizeof (restrictedSidBuffer));
+	if (!CreateWellKnownSid (WinRestrictedCodeSid, nullptr, restrictedSidBuffer, &restrictedSidSize))
+		return i2p::unexpected ("CreateWellKnownSid(Restricted): " + Win32ErrorText (GetLastError ()));
+	// \KnownDlls grants only Everyone and Restricted Code, not Users, so the
+	// Windows loader exits STATUS_ACCESS_DENIED before main without those
+	// restricting SIDs. Keep the private default DACL and pipe DACL free of
+	// Everyone/Restricted; this list only admits world-readable system objects
+	// that the loader needs and preserves the user/Users restrictions.
 	// CreateRestrictedToken requires SidsToRestrict Attributes to be zero;
 	// restricting SIDs are enabled for access checks by the API itself.
-	SID_AND_ATTRIBUTES restricting[2] { };
+	SID_AND_ATTRIBUTES restricting[4] { };
 	restricting[0].Sid = user->User.Sid;
 	restricting[0].Attributes = 0;
 	restricting[1].Sid = reinterpret_cast<PSID> (usersSidBuffer);
 	restricting[1].Attributes = 0;
+	restricting[2].Sid = reinterpret_cast<PSID> (worldSidBuffer);
+	restricting[2].Attributes = 0;
+	restricting[3].Sid = reinterpret_cast<PSID> (restrictedSidBuffer);
+	restricting[3].Attributes = 0;
 
 	DWORD flags = 0;
 	TOKEN_ELEVATION elevation { };
@@ -2638,7 +2681,7 @@ i2p::expected<WindowsHandle, std::string> CreateRestrictedWorkerToken (const Win
 		flags |= LUA_TOKEN;
 	HANDLE restricted = nullptr;
 	if (!CreateRestrictedToken (token, flags, 0, nullptr, static_cast<DWORD> (privileges.size ()),
-			privileges.empty () ? nullptr : privileges.data (), 2, restricting, &restricted))
+			privileges.empty () ? nullptr : privileges.data (), 4, restricting, &restricted))
 		return i2p::unexpected ("CreateRestrictedToken: " + Win32ErrorText (GetLastError ()));
 	if (!restricted) return i2p::unexpected ("CreateRestrictedToken returned no token");
 	WindowsHandle result (restricted);

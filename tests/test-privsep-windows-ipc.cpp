@@ -211,19 +211,24 @@ void CheckRestrictedTokenHardening (HANDLE token)
 		auto * groups = reinterpret_cast<const TOKEN_GROUPS *> (buffer.data ());
 		bool userFound = false;
 		bool usersFound = false;
+		bool worldFound = false;
+		bool restrictedFound = false;
 		for (DWORD index = 0; index < groups->GroupCount; ++index)
 		{
 			PSID sid = groups->Groups[index].Sid;
 			assert (sid && IsValidSid (sid));
 			if (EqualSid (sid, expectedUser))
 				userFound = true;
-			else
-			{
-				assert (SidInWellKnown (sid, WinBuiltinUsersSid));
+			else if (SidInWellKnown (sid, WinBuiltinUsersSid))
 				usersFound = true;
-			}
+			else if (SidInWellKnown (sid, WinWorldSid))
+				worldFound = true;
+			else if (SidInWellKnown (sid, WinRestrictedCodeSid))
+				restrictedFound = true;
+			else
+				assert (false);
 		}
-		assert (userFound && usersFound);
+		assert (userFound && usersFound && worldFound && restrictedFound);
 	}
 
 	{

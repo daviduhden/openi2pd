@@ -20,7 +20,8 @@ containment and process mitigation attributes (ASLR/DEP/CFG/stack
 protection).
 
 Restricted tokens are validated by effective privileges, disabled or
-deny-only administrative groups, restricting SIDs, low integrity and
+deny-only administrative groups, the user/Builtin Users/Everyone/Restricted
+Code restricting SID set, low integrity and
 default DACL rather than by `TokenElevation`, so a `LUA_TOKEN` from an
 elevated parent remains acceptable. Workers inherit no general handles and
 use a minimal system-only UTF-16 environment (`CREATE_UNICODE_ENVIRONMENT`,

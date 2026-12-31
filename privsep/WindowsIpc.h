@@ -285,8 +285,10 @@ private:
  * Restricted token for a non-AppContainer worker role.
  *
  * Every privilege the parent holds is deleted (not merely disabled),
- * the restricting SID set is narrowed to the user and Builtin Users,
- * the default DACL is replaced with a protected user/SYSTEM DACL, low
+ * the restricting SID set is narrowed to the user, Builtin Users,
+ * Everyone and Restricted Code (the latter two are required for the
+ * Windows loader to open \KnownDlls), the default DACL is replaced with
+ * a protected user/SYSTEM DACL, low
  * mandatory integrity is applied when requested, and LUA_TOKEN is added
  * when the parent is elevated, so the worker cannot re-enable a
  * privilege or inherit a broad object default. An AppContainer or LPAC

@@ -103,7 +103,10 @@ worker restriction.
 deletes every privilege enumerated from the parent token (not merely disabling
 already-enabled ones). It adds `LUA_TOKEN` when the parent is elevated. The
 `SidsToRestrict` entries carry zero attributes as required by the API; the
-restricting SIDs are enabled for access checks by Windows. Startup and test
+restricting SIDs (user, Builtin Users, Everyone and Restricted Code) are
+enabled for access checks by Windows. Everyone and Restricted Code are
+needed for the process loader to open the world-readable `\KnownDlls`
+namespace; private pipe and default DACLs still exclude both. Startup and test
 validation (`ValidateWindowsWorkerTokenForRole`) check the effective
 privileges, restricting SIDs, integrity and default DACL rather than
 trusting `TokenElevation`.
