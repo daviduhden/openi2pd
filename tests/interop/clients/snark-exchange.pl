@@ -136,8 +136,10 @@ sub control_socket {
     connect $socket, Socket::pack_sockaddr_un($path) or die "Snark control connection failed\n";
     my $credentials = getsockopt $socket, Socket::SOL_SOCKET(), 17;
     die "Snark control credentials unavailable\n" unless defined $credentials && length($credentials) == 12;
-    my ( $pid, $uid ) = unpack 'iII', $credentials;
-    die "Snark control owner changed\n" unless $pid == $native_pid && $uid == $>;
+    my ( $pid, $uid, $gid ) = unpack 'iII', $credentials;
+    die "Snark control owner changed\n"
+      unless $pid == $native_pid && $uid == $>
+      && $gid == $( && $gid == $);
     return $socket;
 }
 

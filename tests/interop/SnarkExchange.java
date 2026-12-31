@@ -665,6 +665,9 @@ public final class SnarkExchange {
             require(args.length == 3 && args[0].equals("--isolated-netid-42") && args[2].matches("[JN]{2}"));
             Path root = Path.of(args[1]).toAbsolutePath().normalize();
             require(root.getFileName().toString().equals("lab") && root.toRealPath().equals(root));
+            InteropIsolation.requirePrivateDirectory(root);
+            InteropIsolation.requirePrivateDirectory(root.resolve("seed"));
+            InteropIsolation.requirePrivateDirectory(root.resolve("sink"));
             InteropIsolation.setStandaloneDirectories(root);
             InteropIsolation.prepareClientFiles(root);
             System.setProperty("time.disabled", "true");

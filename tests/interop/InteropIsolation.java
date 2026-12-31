@@ -151,6 +151,34 @@ final class InteropIsolation {
             throw new IOException("empty client configuration required");
     }
 
+    // Match the Perl driver's lstat containment: the directory itself,
+    // not a symlink, must be owned by this effective UID with no group or
+    // other permission bits.
+    static void requirePrivateDirectory(Path directory) throws IOException {
+        if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("unsafe private directory");
+        var uid = Files.getAttribute(directory, "unix:uid", LinkOption.NOFOLLOW_LINKS);
+        var mode = Files.getAttribute(directory, "unix:mode", LinkOption.NOFOLLOW_LINKS);
+        if (!(uid instanceof Number owner) || !(mode instanceof Number bits)
+                || owner.longValue() != effectiveUid()
+                || (bits.intValue() & 0077) != 0)
+            throw new IOException("unsafe private directory");
+    }
+
+    private static long effectiveUid() throws IOException {
+        String uid = null;
+        for (String line : Files.readAllLines(Path.of("/proc/self/status"))) {
+            if (!line.startsWith("Uid:"))
+                continue;
+            if (uid != null)
+                throw new IOException("duplicate process status field");
+            uid = line.substring(4).strip();
+        }
+        if (uid == null || !UNPRIVILEGED_IDS.matcher(uid).matches())
+            throw new IOException("unprivileged process required");
+        return Long.parseLong(uid.split("\\s+")[1]);
+    }
+
     // Java loads both the legacy file and clients.config.d on each start.
     // Reject a populated profile even when the main client file is empty.
     static void prepareClientFiles(Path root) throws IOException {

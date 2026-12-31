@@ -51,7 +51,11 @@ Both clients must account for the replacement piece and the receiver must
 restore the exact data after restarting that torrent. Recovery across a
 process restart, public-discovery suppression, multi-peer behavior, comments,
 ratings and device storage need [separate evidence](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/scenarios/README.md).
-The prepared driver has no recorded transfer result yet.
+The prepared driver has no recorded transfer result yet. Static
+interoperability checks pin scenario-row parsing, helper/Java isolation
+expectations and the creator-recorded piece-size distinction (128 KiB for
+Java-created `bundle`, 256 KiB for native-created `bundle` and the M metadata
+fixture); they provide no runtime transfer evidence.
 
 ## Tracker selection
 

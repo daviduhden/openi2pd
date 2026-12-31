@@ -19,7 +19,7 @@ separate from the verdict on a full row.
 | TEST-4707 | Request M metadata from the sole peer and check the recovered info bytes before payload admission. Pre-payload event timing remains open. |
 | TEST-4708 | Observe tracker referral on S and rediscovery on M. A separate S reconnect remains open. |
 | TEST-4711 | Transfer private S and M with the primary tracker. Public-discovery observers and negotiated extension traces remain open. |
-| TEST-4713 | Verify the two shared boundaries, including the fixed 256 KiB layout for M. |
+| TEST-4713 | Verify the two shared boundaries with M's creator-recorded piece size: 128 KiB for Java-created `bundle`, and 256 KiB for native-created `bundle` and the M metadata fixture. |
 | TEST-4717 | Invalidate one piece on a stopped receiver and reacquire it from the same seed. A partial-session restart after file loss still needs its own trial. |
 | TEST-4723 | Build each Linux role pair with OpenSSL 3.x and 4.x. Mixed providers, LibreSSL and capability traces remain open. |
 
