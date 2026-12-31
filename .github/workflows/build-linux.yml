@@ -360,6 +360,7 @@ jobs:
           test -f "$prefix/share/doc/i2pd/LICENSE.i2pd-tools"
           test -f "$prefix/share/applications/openi2pd.desktop"
           grep -q '^Exec=i2pd-tui$' "$prefix/share/applications/openi2pd.desktop"
+          test -f "$prefix/share/metainfo/openi2pd.metainfo.xml"
           test -f "$prefix/share/icons/hicolor/scalable/apps/openi2pd.svg"
           test -f "$prefix/share/icons/hicolor/256x256/apps/openi2pd.png"
           for tool in autoconf_i2pd b33address b33offlinekeys famtool i2pbase64 keygen keyinfo offlinekeys regaddr regaddr_3ld regaddralias routerinfo vain verifyhost x25519; do

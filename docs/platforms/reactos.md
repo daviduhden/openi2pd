@@ -51,5 +51,8 @@ The requested source gate is documented in
 [Experimental ReactOS](../experimental/reactos.md). Do not add ReactOS to
 release artifacts, the supported-platform table or dynamic CI matrices until
 a specifically authorized toolchain, capability review, negative security
-tests and runtime report exist. FreeDOS is independently documented in
+tests and runtime report exist. Do not create ReactOS branding, installer
+artwork, desktop icon claims or visual mockups that imply a validated
+platform; follow the
+[experimental identity constraints](../design/BRAND-GUIDELINES.md#experimental-reactos-and-freedos-constraints). FreeDOS is independently documented in
 [FreeDOS](freedos.md).

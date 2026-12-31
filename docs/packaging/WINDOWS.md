@@ -74,6 +74,13 @@ shortcut even if the installer language changes.
 For a service or a custom data directory, launch `i2pd-tui.exe` from
 a terminal with the [matching endpoint options](../TUI-WINDOWS.md).
 The shortcut supplies no options and grants no extra pipe access.
+Shortcut and shell icons come from `Win32/openi2pd.ico` derived from
+`assets/branding/symbol.svg`; the visible product name is `openi2pd` while
+the installer directory `Open I2Pd`, AppID and `setup_open-i2pd_v...` artifact
+prefix remain frozen upgrade identities. Follow the
+[brand guidelines](../design/BRAND-GUIDELINES.md) and
+[iconography](../design/ICONOGRAPHY.md#platform-mapping) when revising
+installer or desktop artwork.
 
 On a fresh installation, Setup checks the Windows display language and
 [falls back to English](https://jrsoftware.org/inno-setup/documentation/topic_languagessection.htm)

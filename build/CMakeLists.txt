@@ -1662,13 +1662,16 @@ if(WITH_BINARY)
     COMPONENT Runtime)
 endif()
 
-# The TUI is a client, not a service. Its desktop launcher and icons are
-# installed with the Tui component so a packager can ship i2pd-tui
-# separately without adding a second router instance or a second service
-# definition.
+# The TUI is a client, not a service. Its desktop launcher, AppStream
+# metadata and icons are installed with the Tui component so a packager can
+# ship i2pd-tui separately without adding a second router instance or a
+# second service definition.
 if(TARGET i2pd-tui AND UNIX)
   install(FILES "${PROJECT_ROOT}/contrib/openi2pd.desktop"
     DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
+    COMPONENT Tui)
+  install(FILES "${PROJECT_ROOT}/contrib/openi2pd.metainfo.xml"
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo
     COMPONENT Tui)
   install(FILES "${PROJECT_ROOT}/assets/branding/symbol.svg"
     DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps

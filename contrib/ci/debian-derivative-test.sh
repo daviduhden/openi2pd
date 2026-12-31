@@ -549,6 +549,13 @@ validate_installed() {
   desktop-file-validate /usr/share/applications/openi2pd.desktop \
     >"$output_dir/desktop-file-validate.log" 2>&1 ||
     fail "desktop-file-validate rejected the TUI launcher"
+  [ -f /usr/share/metainfo/openi2pd.metainfo.xml ] ||
+    fail "AppStream metadata is missing from i2pd-tui"
+  if command -v appstreamcli >/dev/null 2>&1; then
+    appstreamcli validate --no-net /usr/share/metainfo/openi2pd.metainfo.xml \
+      >"$output_dir/appstreamcli-validate.log" 2>&1 ||
+      fail "appstreamcli rejected the AppStream metadata"
+  fi
   sh -n /etc/init.d/i2pd || fail "/etc/init.d/i2pd has invalid shell syntax"
   sh -n /var/lib/dpkg/info/i2pd.postinst ||
     fail "i2pd postinst has invalid shell syntax"

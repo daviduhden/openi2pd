@@ -36,7 +36,7 @@
 Name:          i2pd
 Version:       4.3.0
 Release:       1%{?dist}
-Summary:       C++ daemon for accessing the I2P network
+Summary:       openi2pd C++ daemon for accessing the I2P network
 Conflicts:     i2pd-git
 
 License:       BSD-3-Clause
@@ -100,7 +100,7 @@ Requires: (%{name}-selinux if selinux-policy-%{selinuxtype})
 
 
 %description
-C++ implementation of I2P.
+openi2pd is a C++ implementation of the I2P anonymity network.
 
 This package contains the router daemon, default configuration and
 read-only certificates, the service unit with account and runtime
@@ -117,8 +117,8 @@ Conflicts: i2pd-git-tui
 %description tui
 Terminal user interface for monitoring and controlling the openi2pd
 router over its local IPC channel. This package contains the TUI binary,
-manual page, desktop entry and hicolor icons; it does not install a
-service or a second router.
+manual page, desktop entry, AppStream metadata and hicolor icons; it does
+not install a service or a second router.
 
 
 %if %{with mail} && %{without openpgp}
@@ -317,6 +317,10 @@ printf '%s\n' \
 export OPENSSL_CONF="$test_openssl_conf"
 %ctest --output-on-failure --no-tests=error --timeout 300 -L unit
 desktop-file-validate %{buildroot}%{_datadir}/applications/openi2pd.desktop
+if command -v appstreamcli >/dev/null 2>&1; then
+  appstreamcli validate --no-net \
+    %{buildroot}%{_datadir}/metainfo/openi2pd.metainfo.xml
+fi
 
 
 %post
@@ -473,6 +477,7 @@ fi
 %{_bindir}/i2pd-tui
 %{_mandir}/man1/i2pd-tui.1*
 %{_datadir}/applications/openi2pd.desktop
+%{_datadir}/metainfo/openi2pd.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/apps/openi2pd.svg
 %{_datadir}/icons/hicolor/256x256/apps/openi2pd.png
 %dir %{_licensedir}/%{name}-tui

@@ -174,9 +174,11 @@ optional workers do and do not isolate.
 
 ## Conflicts with the core i2pd formula
 
-The Homebrew core formula named `i2pd` is upstream PurpleI2P. Openi2pd and
+The Homebrew core formula named `i2pd` is upstream PurpleI2P. `openi2pd` and
 upstream i2pd both provide the `i2pd` executable and related paths, so install
-one of them, not both. Check the currently installed formulas before
+one of them, not both. The tap's package artwork derives from the canonical
+`assets/branding/symbol.svg` and follows the
+[brand guidelines](../design/BRAND-GUIDELINES.md). Check the currently installed formulas before
 switching:
 
 ```sh

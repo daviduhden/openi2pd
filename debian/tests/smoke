@@ -95,14 +95,18 @@ require_exec /usr/bin/i2pd-tui
 timeout 30 /usr/bin/i2pd-tui --version >/dev/null 2>&1 ||
 	fail "i2pd-tui --version failed"
 require_file /usr/share/applications/openi2pd.desktop
+require_file /usr/share/metainfo/openi2pd.metainfo.xml
 require_file /usr/share/icons/hicolor/scalable/apps/openi2pd.svg
 require_file /usr/share/icons/hicolor/256x256/apps/openi2pd.png
 if dpkg-query -L i2pd | grep -qx '/usr/bin/i2pd-tui'; then
 	fail "i2pd contains /usr/bin/i2pd-tui"
 fi
-if dpkg-query -L i2pd | grep -qE '/usr/share/applications/openi2pd\.desktop|/icons/hicolor/'; then
+if dpkg-query -L i2pd |
+	grep -qE '/usr/share/applications/openi2pd\.desktop|/usr/share/metainfo/openi2pd\.metainfo\.xml|/icons/hicolor/'; then
 	fail "i2pd contains TUI desktop assets"
 fi
+dpkg-query -L i2pd-tui | grep -qx '/usr/share/metainfo/openi2pd.metainfo.xml' ||
+	fail "i2pd-tui does not own the AppStream metadata"
 tui_etc=$(dpkg-query -L i2pd-tui | grep '^/etc/' |
 	grep -vxE '/etc|/etc/apparmor\.d|/etc/apparmor\.d/usr\.bin\.i2pd-tui' || true)
 if [ -n "$tui_etc" ]; then
@@ -180,6 +184,16 @@ if grep -q '^Exec=i2pd$' /usr/share/applications/openi2pd.desktop; then
 fi
 grep -q '^Exec=i2pd-tui$' /usr/share/applications/openi2pd.desktop ||
 	fail "desktop entry does not launch i2pd-tui"
+grep -q '^Icon=openi2pd$' /usr/share/applications/openi2pd.desktop ||
+	fail "desktop entry does not use the openi2pd icon"
+grep -Fq '<id>openi2pd.desktop</id>' /usr/share/metainfo/openi2pd.metainfo.xml ||
+	fail "AppStream metadata id does not match the desktop entry"
+grep -Fq '<launchable type="desktop-id">openi2pd.desktop</launchable>' \
+	/usr/share/metainfo/openi2pd.metainfo.xml ||
+	fail "AppStream metadata launchable does not match the desktop entry"
+grep -Fq '<icon type="stock">openi2pd</icon>' \
+	/usr/share/metainfo/openi2pd.metainfo.xml ||
+	fail "AppStream metadata icon does not match the desktop entry"
 
 # Exact-version pairing between the TUI and the daemon.
 i2pd_version=$(dpkg-query -W -f='${Version}' i2pd)
@@ -409,6 +423,10 @@ fi
 if command -v desktop-file-validate >/dev/null 2>&1; then
 	desktop-file-validate /usr/share/applications/openi2pd.desktop ||
 		fail "desktop-file-validate rejected the launcher"
+fi
+if command -v appstreamcli >/dev/null 2>&1; then
+	appstreamcli validate --no-net /usr/share/metainfo/openi2pd.metainfo.xml ||
+		fail "appstreamcli rejected the AppStream metadata"
 fi
 
 # Manpages follow the package split.

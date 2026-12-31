@@ -4,9 +4,10 @@
  *
  * openi2pd: Resource.
  *
- * Defines the VERSIONINFO block embedded in Windows binaries, deriving
- * file and product versions from version.h and identifying openi2pd as
- * the product.
+ * Defines the VERSIONINFO block embedded in the Windows router binary,
+ * deriving file and product versions from version.h and identifying
+ * openi2pd as the product. A separate i2pd-tui.exe resource remains
+ * pending because CMake attaches Win32/Resource.rc only to i2pd.
  *
  */
 
@@ -38,7 +39,7 @@ BEGIN
             VALUE "FileVersion", I2PD_VERSION
             VALUE "InternalName", CODENAME
             VALUE "LegalCopyright", "Copyright (C) 2013-2026, The PurpleI2P Project; Copyright (C) 2026, David Uhden Collado"
-            VALUE "OriginalFilename", "i2pd"
+            VALUE "OriginalFilename", "i2pd.exe"
             VALUE "ProductName", "openi2pd"
             VALUE "ProductVersion", I2PD_VERSION
         END

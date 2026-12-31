@@ -121,8 +121,9 @@ buildroot check.
   spec requires `systemd` for its macros and scriptlets. Note that
   `/etc/i2pd/subscriptions.txt` is a packaged sample; the live
   subscription store is under the data directory.
-- `i2pd-tui`: `/usr/bin/i2pd-tui`, `i2pd-tui.1`, desktop entry, scalable
-  SVG and 256 PNG icons, and its own license copy. It requires
+- `i2pd-tui`: `/usr/bin/i2pd-tui`, `i2pd-tui.1`, desktop entry,
+  `openi2pd.metainfo.xml` AppStream metadata, scalable SVG and 256 PNG
+  icons, and its own license copy. It requires
   `%{name}%{?_isa}` at the same version/release plus `hicolor-icon-theme`,
   conflicts with `i2pd-git-tui`, and ships no service.
 - `i2pd-tools`: the fifteen native tools plus `i2pdctl`, their manual
@@ -158,8 +159,10 @@ router daemon. The git spec mirrors the subpackage split as
 `i2pd-git-tui`, `i2pd-git-tools`, `i2pd-git-selinux` and `i2pd-git-doc`,
 with its own `%{_docdir}/%{name}` and license directories and reciprocal
 `Conflicts` against the stable subpackages. `%check` runs the offline
-`unit` CTest label with `--no-tests=error` and validates the installed
-desktop entry with `desktop-file-validate`.
+`unit` CTest label with `--no-tests=error`, validates the installed
+desktop entry with `desktop-file-validate` and validates
+`openi2pd.metainfo.xml` with `appstreamcli validate --no-net` when
+`appstreamcli` is already available.
 
 ## Fedora Atomic
 

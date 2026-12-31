@@ -1,8 +1,9 @@
 # systemd provides systemd-analyze on systemd hosts; sysvinit-core keeps
 # the dependency set resolvable on Devuan and other non-systemd systems.
-# apparmor-utils and desktop-file-utils provide the optional profile and
-# desktop validators used by the smoke test when they are available; the
-# test still never requires a running service manager or AppArmor service.
+# apparmor-utils and desktop-file-utils provide the profile and desktop
+# validators used by the smoke test when they are available. appstreamcli is
+# used for optional AppStream metadata validation only when already installed;
+# the test still never requires a running service manager or AppArmor service.
 # Name the two default binaries explicitly. The source also declares
 # profile-only packages, including mutually exclusive mail and IRC variants.
 Tests: smoke

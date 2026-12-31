@@ -59,7 +59,7 @@ Preserved installed identifiers remain:
 The package set follows the shared payload split: daemon/configuration/
 certificates/man page/licenses, `i2pd-tui` client/desktop assets with no
 service, auxiliary tools/`i2pdctl` with man pages, filtered documentation/
-branding, plus one init-variant package. The base recipes set
+branding (canonical icons follow the [brand guidelines](../design/BRAND-GUIDELINES.md)), plus one init-variant package. The base recipes set
 `options=('!debug')` so no implicit `-debug` package is emitted, and map
 `${srcdir}` to `/usr/src/openi2pd` in `CFLAGS` and `CXXFLAGS` with
 `-ffile-prefix-map`, `-fdebug-prefix-map` and `-fmacro-prefix-map`; the

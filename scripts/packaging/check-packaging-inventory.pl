@@ -29,6 +29,8 @@ my $SHA256_PATTERN         = qr/\A[0-9a-fA-F]{64}\z/x;
 my $PKGREL_PATTERN         = qr/\A[1-9][0-9]*(?:\.[1-9][0-9]*)?\z/x;
 my $numeric_version        = qr/[0-9]+\.[0-9]+\.[0-9]+/x;
 my $project_url            = 'https://github.com/daviduhden/openi2pd';
+my $DESKTOP_ENTRY          = 'contrib/openi2pd.desktop';
+my $APPSTREAM_METADATA     = 'contrib/openi2pd.metainfo.xml';
 my $init_name              = qr/init|openrc|runit|s6|dinit|service/x;
 my $init_identity          = qr/(?<![A-Za-z])$init_name(?![A-Za-z])/x;
 my $PRODUCT_VERSION_HEADER = 'libi2pd/version.h';
@@ -86,6 +88,7 @@ my @REQUIRED_PACKAGING_FILES = qw(
   debian/tests/control debian/tests/smoke debian/i2pd.sysusers
   contrib/rpm/i2pd.spec contrib/rpm/i2pd-git.spec contrib/rpm/source.sha256
   contrib/static/i2pd.spec contrib/homebrew/Formula/openi2pd.rb
+  contrib/openi2pd.desktop contrib/openi2pd.metainfo.xml
   contrib/openbsd/port/Makefile contrib/openbsd/port/PLIST
   contrib/openbsd/port/install-examples.sh
   contrib/apparmor/usr.bin.i2pd
@@ -946,11 +949,12 @@ sub validate_debian_daemon_entries {
                 "line $entry->{line}: standalone CC notice is forbidden" );
         }
         if (   $entry->{source} eq 'openi2pd.desktop'
+            || $entry->{source} eq 'openi2pd.metainfo.xml'
             || $entry->{source} =~
-            m{\A.?/?usr/share/applications/openi2pd[.]desktop\z}x )
+            m{\A.?/?usr/share/(?:applications/openi2pd[.]desktop|metainfo/openi2pd[.]metainfo[.]xml)\z}x )
         {
             add_error( 'debian/i2pd.install',
-"line $entry->{line}: daemon package must not own the TUI desktop entry"
+"line $entry->{line}: daemon package must not own the TUI desktop metadata"
             );
         }
         if ( $entry->{source} =~ /i2pd-tui[.]1\z/x ) {
@@ -975,6 +979,7 @@ sub validate_debian_tui_entries {
         usr/bin/i2pd-tui
         usr/share/man/man1/i2pd-tui.1
         usr/share/applications/openi2pd.desktop
+        usr/share/metainfo/openi2pd.metainfo.xml
         usr/share/icons/hicolor/scalable/apps/openi2pd.svg
         usr/share/icons/hicolor/256x256/apps/openi2pd.png
         )
@@ -1163,6 +1168,11 @@ sub validate_debian_smoke {
                 'AppArmor profile syntax check'
             ],
             [ qr/desktop-file-validate\b/x, 'desktop entry validation' ],
+            [
+                qr/require_file\s+\/usr\/share\/metainfo\/openi2pd[.]metainfo[.]xml\b/x,
+                'AppStream metadata check'
+            ],
+            [ qr/appstreamcli\s+validate\b/x, 'AppStream metadata validation' ],
             [
                 qr/require_document\s+\/usr\/share\/doc\/i2pd\/README\.md\b/x,
                 'README documentation check'
@@ -1552,10 +1562,18 @@ sub validate_rpm_payload {
           unless $text =~ /tools\/LICENSE/x
           && $text =~ /%\{_licensedir\}\/%\{name\}-tools\/LICENSE/x;
         add_error( $relative,
-            'RPM must package desktop entry and scalable icon in TUI %files' )
+'RPM must package desktop entry, AppStream metadata and scalable icon in TUI %files'
+          )
           unless $text =~ /%\{_datadir\}\/applications\/openi2pd[.]desktop/x
           && $text =~
+          m{%\{_datadir\}/metainfo/openi2pd[.]metainfo[.]xml}x
+          && $text =~
           m{%\{_datadir\}/icons/hicolor/scalable/apps/openi2pd[.]svg}x;
+        add_error( $relative,
+'RPM %check must validate AppStream metadata when appstreamcli is available'
+          )
+          unless $text =~ /command\s+-v\s+appstreamcli\b/x
+          && $text =~ /appstreamcli\s+validate\s+--no-net\b/x;
         add_error( $relative, 'RPM %doc must not collide on tools/LICENSE' )
           if $text =~ /%doc\s+LICENSE\s+NOTICE\s+README[.]md\s+tools\/LICENSE/x;
     }
@@ -1982,6 +2000,7 @@ sub validate_openbsd_plist {
         share/doc/i2pd/NOTICE
         share/doc/i2pd/LICENSE.i2pd-tools
         share/applications/openi2pd.desktop
+        share/metainfo/openi2pd.metainfo.xml
         share/icons/hicolor/scalable/apps/openi2pd.svg
         share/icons/hicolor/256x256/apps/openi2pd.png
         man/man1/i2pd.1
@@ -4189,6 +4208,66 @@ sub validate_license_notice_paths {
     return;
 }
 
+sub validate_appstream_metadata {
+    my $desktop = read_required($DESKTOP_ENTRY);
+    if ( defined $desktop ) {
+        for my $required (
+            [ qr/^Type=Application\s*$/mx, 'Type=Application' ],
+            [ qr/^Exec=i2pd-tui\s*$/mx,     'Exec=i2pd-tui' ],
+            [ qr/^Icon=openi2pd\s*$/mx,     'Icon=openi2pd' ],
+          )
+        {
+            add_error( $DESKTOP_ENTRY,
+                "missing desktop entry field $required->[1]" )
+              unless $desktop =~ $required->[0];
+        }
+    }
+    my $metadata = read_required($APPSTREAM_METADATA);
+    return unless defined $metadata;
+
+    add_error( $APPSTREAM_METADATA,
+        'must reference the project LICENSE in a header comment' )
+      unless $metadata =~
+      /\A(?:\s*<\?xml[^>]*\?>\s*)?<!--.*?\bLICENSE\b.*?-->/sx;
+
+    my $desktop_id = basename($DESKTOP_ENTRY);
+    for my $token (
+        '<component type="desktop-application">',
+        '</component>',
+        "<id>$desktop_id</id>",
+        '<metadata_license>FSFAP</metadata_license>',
+        '<project_license>BSD-3-Clause</project_license>',
+        '<name>',
+        '<summary>',
+        '<description>',
+        '</description>',
+        "<launchable type=\"desktop-id\">$desktop_id</launchable>",
+        '<provides>',
+        '<binary>i2pd-tui</binary>',
+        '</provides>',
+        '<icon type="stock">openi2pd</icon>',
+        "<url type=\"homepage\">$project_url</url>",
+        "<url type=\"bugtracker\">$project_url/issues</url>",
+      )
+    {
+        require_token( $APPSTREAM_METADATA, $metadata, $token,
+            'AppStream metadata element' );
+    }
+    add_error( $APPSTREAM_METADATA, 'must not invent screenshots' )
+      if $metadata =~ /<screenshots\b/ix;
+    add_error( $APPSTREAM_METADATA, 'must not embed images or scripts' )
+      if $metadata =~ /<(?:image|script)\b|data:image/ix;
+
+    my %allowed_url = map { $_ => 1 } ( $project_url, "$project_url/issues" );
+    while ( $metadata =~ m{(https?://[^\s<>"']+)}gx ) {
+        my $url = $1;
+        $url =~ s{[/.,;:]+\z}{}x;
+        add_error( $APPSTREAM_METADATA, "unexpected URL $url" )
+          unless $allowed_url{$url};
+    }
+    return;
+}
+
 my $default_root =
   abs_path( File::Spec->catdir( $Bin, File::Spec->updir, File::Spec->updir ) );
 my ( $root_arg, $help_flag );
@@ -4226,6 +4305,7 @@ if ( !defined $version ) {
 }
 
 validate_license_notice_paths();
+validate_appstream_metadata();
 check_script_texts();
 my ( $source_digest, $archive_version ) = validate_rpm($version);
 validate_debian($version);

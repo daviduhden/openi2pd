@@ -85,6 +85,9 @@ read_file("${PROJECT_ROOT}/debian/changelog" debian_changelog)
 read_file("${PROJECT_ROOT}/debian/control" debian_control)
 read_file("${PROJECT_ROOT}/debian/i2pd.install" debian_i2pd_install)
 read_file("${PROJECT_ROOT}/debian/i2pd-tui.install" debian_tui_install)
+read_file("${PROJECT_ROOT}/contrib/openi2pd.desktop" desktop_entry)
+read_file("${PROJECT_ROOT}/contrib/openi2pd.metainfo.xml" appstream_metadata)
+read_file("${PROJECT_ROOT}/contrib/artwork/README.md" artwork_readme)
 read_file("${PROJECT_ROOT}/debian/i2pd.lintian-overrides" debian_i2pd_lintian)
 read_file("${PROJECT_ROOT}/debian/i2pd-tui.lintian-overrides" debian_tui_lintian)
 read_file("${PROJECT_ROOT}/.github/workflows/packaging.yml" packaging_workflow)
@@ -230,6 +233,10 @@ foreach(spec IN ITEMS "${rpm}" "${rpm_git}")
   assert_absent("${spec}" "CC-BY-SA-4.0" "RPM metadata must not retain the replaced CC license")
   assert_contains("${spec}" "%{_datadir}/applications/openi2pd.desktop"
     "RPM %files must own the desktop entry")
+  assert_contains("${spec}" "%{_datadir}/metainfo/openi2pd.metainfo.xml"
+    "RPM %files must own the AppStream metadata")
+  assert_contains("${spec}" "appstreamcli validate --no-net"
+    "RPM %check must validate AppStream metadata when available")
   assert_contains("${spec}" "%{_datadir}/icons/hicolor/scalable/apps/openi2pd.svg"
     "RPM %files must own the scalable icon")
   assert_absent("${spec}" "%doc LICENSE NOTICE README.md tools/LICENSE"
@@ -365,10 +372,56 @@ assert_absent("${debian_i2pd_install}" "CC-BY-SA-4.0"
   "daemon package must not install a standalone CC notice")
 assert_absent("${debian_i2pd_install}" "openi2pd.desktop"
   "daemon package must not own the TUI desktop entry")
+assert_absent("${debian_i2pd_install}" "openi2pd.metainfo.xml"
+  "daemon package must not own the TUI AppStream metadata")
 assert_contains("${debian_tui_install}" "openi2pd.desktop"
   "TUI package must own the desktop entry")
+assert_contains("${debian_tui_install}" "usr/share/metainfo/openi2pd.metainfo.xml"
+  "TUI package must own the AppStream metadata")
+assert_contains("${debian_tests_smoke}"
+  "require_file /usr/share/metainfo/openi2pd.metainfo.xml"
+  "Debian smoke test must check the installed AppStream metadata")
+assert_contains("${debian_tests_smoke}" "appstreamcli validate --no-net"
+  "Debian smoke test must validate AppStream metadata when available")
 assert_contains("${debian_watch}" "archive/(?:refs/tags/)?v("
   "uscan must accept GitHub archive URLs")
+
+# AppStream metadata and desktop/assets consistency. The component ID
+# and stock icon name must match contrib/openi2pd.desktop, and the
+# metadata must not invent screenshots or non-project links.
+foreach(required IN ITEMS
+    "<component type=\"desktop-application\">"
+    "<id>openi2pd.desktop</id>"
+    "<metadata_license>FSFAP</metadata_license>"
+    "<project_license>BSD-3-Clause</project_license>"
+    "<launchable type=\"desktop-id\">openi2pd.desktop</launchable>"
+    "<icon type=\"stock\">openi2pd</icon>"
+    "<binary>i2pd-tui</binary>"
+    "<url type=\"homepage\">https://github.com/daviduhden/openi2pd</url>"
+    "See the LICENSE file at the top of the project tree")
+  assert_contains("${appstream_metadata}" "${required}"
+    "AppStream metadata must describe the TUI component factually")
+endforeach()
+assert_absent("${appstream_metadata}" "<screenshots"
+  "AppStream metadata must not invent screenshots")
+assert_absent("${appstream_metadata}" "<image"
+  "AppStream metadata must not embed images")
+assert_contains("${desktop_entry}" "Exec=i2pd-tui"
+  "desktop entry must launch i2pd-tui")
+assert_contains("${desktop_entry}" "Icon=openi2pd"
+  "desktop entry must use the openi2pd icon")
+assert_contains("${top_cmake}" "contrib/openi2pd.metainfo.xml"
+  "CMake must install the TUI AppStream metadata")
+assert_contains("${top_cmake}" "DESTINATION \${CMAKE_INSTALL_DATADIR}/metainfo"
+  "AppStream metadata must install under DATADIR/metainfo")
+assert_contains("${artwork_readme}" "icons/hicolor/scalable/apps/openi2pd.svg"
+  "artwork README must document the canonical installed SVG name")
+assert_contains("${artwork_readme}" "raster fallback"
+  "artwork README must identify the 256 PNG raster fallback")
+assert_contains("${artwork_readme}" "not installed by CMake"
+  "artwork README must mark the legacy SVG filename as uninstalled")
+assert_absent("${artwork_readme}" "/tmp/openi2pd-*.png"
+  "artwork regeneration must not use a broad temporary glob")
 
 assert_contains("${openbsd_port_make}" "-DI2PD_SERVICE_MANAGER=none"
   "OpenBSD port must not install a second service through CMake")
@@ -416,6 +469,8 @@ assert_contains("${openbsd_plist}" "share/i2pd/certificates"
   "OpenBSD PLIST must ship the certificate tree")
 assert_contains("${openbsd_plist}" "share/applications/openi2pd.desktop"
   "OpenBSD PLIST must ship the TUI desktop launcher")
+assert_contains("${openbsd_plist}" "share/metainfo/openi2pd.metainfo.xml"
+  "OpenBSD PLIST must ship the TUI AppStream metadata")
 assert_contains("${openbsd_plist}" "share/icons/hicolor/scalable/apps/openi2pd.svg"
   "OpenBSD PLIST must ship the scalable TUI icon")
 assert_contains("${openbsd_plist}" "share/icons/hicolor/256x256/apps/openi2pd.png"
@@ -1448,6 +1503,10 @@ assert_absent("${torrent_rpc_version}" "280ace12f8"
 read_file("${PROJECT_ROOT}/Win32/Resource.rc2" resource)
 assert_contains("${resource}" "PRODUCTVERSION I2PD_VERSION_MAJOR,I2PD_VERSION_MINOR,I2PD_VERSION_MICRO,I2PD_VERSION_PATCH"
   "Windows product version must be independent of the wire version")
+assert_contains("${resource}" "VALUE \"OriginalFilename\", \"i2pd.exe\""
+  "Windows executable original filename must match i2pd.exe")
+assert_contains("${resource}" "VALUE \"ProductName\", \"openi2pd\""
+  "Windows product identity must remain openi2pd")
 read_file("${PROJECT_ROOT}/build/win_installer.iss" installer)
 assert_absent("${installer}" "filesandordirs; Name: {app}" "Preserve unrelated user files")
 

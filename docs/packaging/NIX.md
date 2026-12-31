@@ -131,7 +131,10 @@ AF_INET6 AF_NETLINK`, `ProtectKernelLogs`, `MemoryDenyWriteExecute`,
 networking and the workers.
 
 The template does not install an AppArmor or SELinux policy or a sysusers
-or tmpfiles snippet. The TUI component supplies desktop assets. On NixOS,
+or tmpfiles snippet. The TUI component supplies desktop assets derived from
+the canonical openi2pd symbol; see the
+[brand guidelines](../design/BRAND-GUIDELINES.md) and
+[iconography](../design/ICONOGRAPHY.md). On NixOS,
 the module itself creates the account and directories when enabled. The
 listed hardening and restart settings remain **Source review only**;
 build, service startup, TUI restart, diagnostics and hardening validation

@@ -965,6 +965,13 @@ validate_installed() {
       fail "missing installed man page: $manpage"
     fi
   done
+  [ -f /usr/share/metainfo/openi2pd.metainfo.xml ] ||
+    fail "missing installed AppStream metadata"
+  if command -v appstreamcli >/dev/null 2>&1; then
+    appstreamcli validate --no-net /usr/share/metainfo/openi2pd.metainfo.xml \
+      >"$output_dir/appstreamcli-validate.log" 2>&1 ||
+      fail "appstreamcli rejected the AppStream metadata"
+  fi
   getent passwd i2pd >/dev/null || fail "missing i2pd account"
   getent group i2pd >/dev/null || fail "missing i2pd group"
   for dir in /var/lib/i2pd /run/i2pd; do

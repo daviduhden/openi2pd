@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: openi2pd.metainfo.xml.
+
+AppStream metadata for the optional i2pd-tui terminal client. The
+component ID matches contrib/openi2pd.desktop; visible text and links
+come from the existing project documentation and packaging metadata.
+-->
+<component type="desktop-application">
+  <id>openi2pd.desktop</id>
+  <metadata_license>FSFAP</metadata_license>
+  <project_license>BSD-3-Clause</project_license>
+  <name>openi2pd TUI</name>
+  <summary>Monitor and control the running openi2pd router in a terminal</summary>
+  <description>
+    <p>
+      openi2pd is a native C++23 I2P router. The i2pd-tui client is the
+      native terminal interface for monitoring and controlling a running
+      router over its local socket or named pipe.
+    </p>
+    <p>
+      i2pd-tui connects to the openi2pd router and does not start a second
+      router or a service.
+    </p>
+  </description>
+  <launchable type="desktop-id">openi2pd.desktop</launchable>
+  <provides>
+    <binary>i2pd-tui</binary>
+  </provides>
+  <url type="homepage">https://github.com/daviduhden/openi2pd</url>
+  <url type="bugtracker">https://github.com/daviduhden/openi2pd/issues</url>
+  <icon type="stock">openi2pd</icon>
+  <categories>
+    <category>Network</category>
+    <category>P2P</category>
+  </categories>
+  <keywords>
+    <keyword>I2P</keyword>
+    <keyword>i2pd-tui</keyword>
+    <keyword>anonymous</keyword>
+    <keyword>privacy</keyword>
+    <keyword>router</keyword>
+    <keyword>console</keyword>
+    <keyword>terminal</keyword>
+  </keywords>
+</component>

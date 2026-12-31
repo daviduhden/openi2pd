@@ -106,7 +106,12 @@ archives, installation tests and reports.
 
 Packaging preserves the established technical identities so existing
 installations remain upgrade-compatible. The product name `openi2pd` remains
-visible in documentation, desktop integration and branding assets.
+visible in documentation, desktop integration and branding assets. Desktop
+and installer artwork derives from the canonical symbol in `assets/branding/`
+and follows the [brand guidelines](../design/BRAND-GUIDELINES.md),
+[iconography](../design/ICONOGRAPHY.md) and
+[asset inventory](../branding/assets.md); packages must not introduce
+independent brand colors or replace the supplied reference artwork.
 The Unix paths below are the packaged Linux defaults unless a row
 names another platform. Check the installed service arguments before
 moving state or changing account permissions.

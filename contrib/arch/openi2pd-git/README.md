@@ -15,7 +15,9 @@ the AUR or in an Arch Linux official repository.
 - `openi2pd-git`: router daemon, configuration/certificates, systemd unit,
   sysusers/tmpfiles policy, logrotate fragment, manual page and licenses.
 - `openi2pd-git-tui`: TUI binary, manual page, desktop entry, icons and
-  license copy; depends on the exact `openi2pd-git` build.
+  license copy; depends on the exact `openi2pd-git` build. Candidate 4.3
+  sources also install `/usr/share/metainfo/openi2pd.metainfo.xml`; the
+  pinned commit keeps its original payload until refreshed.
 - `openi2pd-git-tools`: native tools, `i2pdctl`, manuals, tools README and
   tools license; independent of the router package and requires `perl`.
 - `openi2pd-git-doc`: documentation and branding assets, preserving the

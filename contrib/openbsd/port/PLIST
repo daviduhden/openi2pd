@@ -49,6 +49,7 @@ share/doc/i2pd/LICENSE
 share/doc/i2pd/NOTICE
 share/doc/i2pd/LICENSE.i2pd-tools
 share/applications/openi2pd.desktop
+share/metainfo/openi2pd.metainfo.xml
 share/icons/hicolor/256x256/apps/openi2pd.png
 share/icons/hicolor/scalable/apps/openi2pd.svg
 man/man1/i2pd.1

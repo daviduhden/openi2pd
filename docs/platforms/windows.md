@@ -12,6 +12,13 @@ OpenPGP paths added to this source tree are **source reviewed only**
 interactive validation before any packaging or compatibility claim. See the
 [component matrix](compatibility.md) for the exact per-component state.
 
+Windows icons and visible labels derive from the canonical openi2pd assets:
+`Win32/openi2pd.ico`, Start menu names and the installer contract are described
+in [Windows packaging](../packaging/WINDOWS.md) and the
+[brand guidelines](../design/BRAND-GUIDELINES.md#desktop-windows-and-packaging).
+Keep the frozen installer directory, AppID and `setup_open-i2pd_v...` prefix
+unchanged while using the official `openi2pd` product casing.
+
 ## Shared application infrastructure
 
 Optional Windows clients are separate console executables. They never link

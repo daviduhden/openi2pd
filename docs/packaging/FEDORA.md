@@ -41,10 +41,10 @@ the SELinux policy `i2pd-selinux` and the documentation `i2pd-doc`.
 | Package | Contents |
 |---|---|
 | `i2pd` | Router daemon, systemd unit, sysusers/tmpfiles snippets, sample configuration, read-only certificates, logrotate fragment, `i2pd(1)` manual page, README, changelog and license notices |
-| `i2pd-tui` | Interactive ncurses `i2pd-tui`, desktop launcher, icons, `i2pd-tui(1)` manual page and license |
+| `i2pd-tui` | Interactive ncurses `i2pd-tui`, desktop launcher, AppStream metadata (`openi2pd.metainfo.xml` in candidate 4.3 sources), icons derived from the canonical openi2pd symbol, `i2pd-tui(1)` manual page and license |
 | `i2pd-tools` | Native auxiliary tools, `i2pdctl`, their manual pages, tools README and tools license; does not depend on the router package |
 | `i2pd-selinux` | Noarch SELinux targeted policy module, policy development interface, `SELINUX.md` notes and license; requires `i2pd` and `selinux-policy-targeted` |
-| `i2pd-doc` | Noarch filtered project documentation tree, branding assets and documentation license; does not depend on the router daemon |
+| `i2pd-doc` | Noarch filtered project documentation tree, branding assets and documentation license; does not depend on the router daemon. Brand/artwork rules are in the [brand guidelines](../design/BRAND-GUIDELINES.md) and [asset inventory](../branding/assets.md). |
 
 There is no `i2pd-libs` or `i2pd-devel` subpackage: the RPM build configures
 `WITH_LIBRARY=OFF`, so only internal archives are used and no public library

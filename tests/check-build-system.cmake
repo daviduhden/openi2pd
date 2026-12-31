@@ -361,6 +361,9 @@ assert_present("${top_cmake_text}"
   "LIBRARY DESTINATION \${CMAKE_INSTALL_LIBDIR} COMPONENT Libraries"
   "shared library artifacts must be assigned to the Libraries component")
 assert_present("${top_cmake_text}" "COMPONENT Tui" "the TUI needs a separate install component")
+assert_present("${top_cmake_text}"
+  "install(FILES \"\${PROJECT_ROOT}/contrib/openi2pd.metainfo.xml\"\n    DESTINATION \${CMAKE_INSTALL_DATADIR}/metainfo\n    COMPONENT Tui)"
+  "the TUI AppStream metadata must install with the Tui component")
 assert_present("${top_cmake_text}" "COMPONENT Runtime" "the router needs a Runtime component")
 assert_present("${top_cmake_text}" "COMPONENT Tools" "the tools need a Tools component")
 assert_present("${top_cmake_text}" "COMPONENT Documentation"

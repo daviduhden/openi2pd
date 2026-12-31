@@ -11,7 +11,10 @@ systemd dependency:
 - `openi2pd`: router daemon, configuration/certificates, logrotate
   fragment, `i2pd.1`, `sysusers.d`/`tmpfiles.d` policy, license and notice
   in `/usr/share/licenses/openi2pd/`.
-- `openi2pd-tui`: TUI binary, manual, desktop entry, icons and license.
+- `openi2pd-tui`: TUI binary, manual, desktop entry, icons and license;
+  candidate 4.3 sources also install
+  `/usr/share/metainfo/openi2pd.metainfo.xml` (the pinned 4.2.0 source
+  keeps the 4.2.0 payload).
 - `openi2pd-tools`: native tools, `i2pdctl`, manuals, tools README and
   tools license; independent of the daemon and requiring `perl`.
 - `openi2pd-doc`: filtered docs, branding assets, README/changelog,

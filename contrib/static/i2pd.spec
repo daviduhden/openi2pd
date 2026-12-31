@@ -15,7 +15,7 @@
 Name:           i2pd
 Version:        %{ver}
 Release:        %{rel}
-Summary:        I2P router written in C++ (static build)
+Summary:        openi2pd I2P router written in C++ (static build)
 License:        BSD-3-Clause AND Apache-2.0 AND BSL-1.0 AND Zlib AND MIT AND GPL-3.0-or-later WITH GCC-exception-3.1
 URL:            https://github.com/daviduhden/openi2pd
 Source0:        i2pd-%{_target_cpu}
@@ -27,8 +27,9 @@ Requires: systemd
 Requires: logrotate
 
 %description
-I2P router written in C++. Fully static binary (musl, bundled OpenSSL,
-Boost, zlib and miniupnpc) that does not depend on the distribution release.
+openi2pd is an I2P router written in C++. This fully static binary (musl,
+bundled OpenSSL, Boost, zlib and miniupnpc) does not depend on the
+distribution release.
 
 %prep
 %build

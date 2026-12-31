@@ -415,6 +415,8 @@ require_pkg_path "i2pd license" "$main_rpm" \
 require_pkg_path "i2pd-tui binary" "$tui_rpm" '^/usr/bin/i2pd-tui$'
 require_pkg_path "i2pd-tui desktop entry" "$tui_rpm" \
   '^/usr/share/applications/openi2pd\.desktop$'
+require_pkg_path "i2pd-tui AppStream metadata" "$tui_rpm" \
+  '^/usr/share/metainfo/openi2pd\.metainfo\.xml$'
 require_pkg_path "i2pd-tui icon" "$tui_rpm" \
   '^/usr/share/icons/hicolor/.+/openi2pd\.(svg|png)$'
 require_pkg_path "i2pd-tui manual" "$tui_rpm" \
@@ -581,6 +583,13 @@ desktop_file="$desktop_dir/usr/share/applications/openi2pd.desktop"
   fail "desktop entry missing from i2pd-tui RPM payload"
 desktop-file-validate "$desktop_file" 2>&1 |
   tee "$output_dir/desktop-file-validate.log"
+metadata_file="$desktop_dir/usr/share/metainfo/openi2pd.metainfo.xml"
+[ -f "$metadata_file" ] ||
+  fail "AppStream metadata missing from i2pd-tui RPM payload"
+if command -v appstreamcli >/dev/null 2>&1; then
+  appstreamcli validate --no-net "$metadata_file" 2>&1 |
+    tee "$output_dir/appstreamcli-validate.log"
+fi
 
 write_buildinfo
 
@@ -595,9 +604,9 @@ write_buildinfo
     )
     checksum_files+=("${upgrade_files[@]}")
   fi
-  for metadata in BUILDINFO config-files.txt desktop-file-validate.log \
-    package-files.txt package-scripts.txt provides-requires.txt \
-    rpmlint.log rpm-verify.txt; do
+  for metadata in BUILDINFO appstreamcli-validate.log config-files.txt \
+    desktop-file-validate.log package-files.txt package-scripts.txt \
+    provides-requires.txt rpmlint.log rpm-verify.txt; do
     if [ -f "$metadata" ]; then
       checksum_files+=("$metadata")
     fi

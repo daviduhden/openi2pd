@@ -22,7 +22,10 @@ the 4.3.0 archive does not exist yet; update them only after the
 published archive and reviewed metadata update exist. The 4.2.0 tagged
 tree still references the previous archive because the final source
 digest became available only after the archive was built.
-The TUI depends on `hicolor-icon-theme`. The recipes use
+The TUI depends on `hicolor-icon-theme`. The installed icons derive from the
+canonical symbol in `assets/branding/` and follow the
+[brand guidelines](../design/BRAND-GUIDELINES.md) and
+[iconography](../design/ICONOGRAPHY.md). The recipes use
 `options=('!debug')` to avoid an implicit debug package and map temporary
 build paths to stable prefixes. The validation helper rejects namcap
 errors, unexpected packages and embedded build paths.
@@ -132,8 +135,9 @@ split components follow the project payload:
 
 - router daemon, configuration, certificates, service definitions,
   sysusers/tmpfiles snippets, man page and licenses;
-- `i2pd-tui` consumer binary, man page, desktop entry and icons, with no
-  service or `/etc` files;
+- `i2pd-tui` consumer binary, man page, desktop entry, AppStream metainfo
+  (present in candidate 4.3 sources; pinned 4.2.0 recipes keep the 4.2.0
+  payload without it) and icons, with no service or `/etc` files;
 - auxiliary native tools and `i2pdctl` with their man pages, independent
   of the daemon;
 - filtered documentation/branding, independent of the daemon.

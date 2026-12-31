@@ -187,6 +187,13 @@ install -D -m 0644 LICENSE %{buildroot}%{_licensedir}/%{name}/LICENSE
 install -D -m 0644 NOTICE %{buildroot}%{_licensedir}/%{name}/NOTICE
 install -D -m 0644 tools/LICENSE %{buildroot}%{_licensedir}/%{name}-tools/LICENSE
 
+%check
+desktop-file-validate %{buildroot}%{_datadir}/applications/openi2pd.desktop
+if command -v appstreamcli >/dev/null 2>&1; then
+  appstreamcli validate --no-net \\
+    %{buildroot}%{_datadir}/metainfo/openi2pd.metainfo.xml
+fi
+
 %post
 %systemd_post i2pd.service
 %tmpfiles_create i2pd.conf
@@ -207,6 +214,7 @@ openi2pd_label_port tcp 4444 openi2pd_http_port_t
 
 %files tui
 %{_datadir}/applications/openi2pd.desktop
+%{_datadir}/metainfo/openi2pd.metainfo.xml
 %{_datadir}/icons/hicolor/scalable/apps/openi2pd.svg
 
 %files tools
@@ -567,6 +575,7 @@ INSTALL
 usr/bin/i2pd-tui
 usr/share/man/man1/i2pd-tui.1
 usr/share/applications/openi2pd.desktop
+usr/share/metainfo/openi2pd.metainfo.xml
 usr/share/icons/hicolor/scalable/apps/openi2pd.svg
 usr/share/icons/hicolor/256x256/apps/openi2pd.png
 TUIINSTALL
@@ -606,8 +615,12 @@ set -eu
 require_file /etc/apparmor.d/usr.bin.i2pd
 require_document /usr/share/doc/i2pd/README.md
 check_changelog /usr/share/doc/i2pd/changelog.gz
+require_file /usr/share/metainfo/openi2pd.metainfo.xml
 # verify LICENSE.i2pd-tools payload
 desktop-file-validate /usr/share/applications/openi2pd.desktop
+if command -v appstreamcli >/dev/null 2>&1; then
+  appstreamcli validate --no-net /usr/share/metainfo/openi2pd.metainfo.xml
+fi
 apparmor_parser -Q -T /etc/apparmor.d/usr.bin.i2pd
 SMOKE
     write_file( $tree, 'debian/i2pd.sysusers', "u i2pd - \"i2pd\"\n" );
@@ -746,6 +759,7 @@ share/doc/i2pd/LICENSE
 share/doc/i2pd/NOTICE
 share/doc/i2pd/LICENSE.i2pd-tools
 share/applications/openi2pd.desktop
+share/metainfo/openi2pd.metainfo.xml
 share/icons/hicolor/256x256/apps/openi2pd.png
 share/icons/hicolor/scalable/apps/openi2pd.svg
 man/man1/i2pd.1
@@ -782,13 +796,47 @@ INSTALLER
     write_file(
         $tree,
         'contrib/openbsd/port/pkg/DESCR',
-        "C++ implementation fixture\n"
+        "openi2pd is a C++ implementation fixture\n"
     );
     write_file(
         $tree,
         'contrib/openbsd/port/pkg/var-i2pd.README',
         "state marker\n"
     );
+    write_file( $tree, 'contrib/openi2pd.desktop', <<'DESKTOP' );
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+[Desktop Entry]
+Type=Application
+Name=openi2pd TUI
+Exec=i2pd-tui
+Icon=openi2pd
+Terminal=true
+DESKTOP
+    write_file( $tree, 'contrib/openi2pd.metainfo.xml', <<'METAINFO' );
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+-->
+<component type="desktop-application">
+  <id>openi2pd.desktop</id>
+  <metadata_license>FSFAP</metadata_license>
+  <project_license>BSD-3-Clause</project_license>
+  <name>openi2pd TUI</name>
+  <summary>Fixture summary</summary>
+  <description>
+    <p>Fixture description.</p>
+  </description>
+  <launchable type="desktop-id">openi2pd.desktop</launchable>
+  <provides>
+    <binary>i2pd-tui</binary>
+  </provides>
+  <url type="homepage">https://github.com/daviduhden/openi2pd</url>
+  <url type="bugtracker">https://github.com/daviduhden/openi2pd/issues</url>
+  <icon type="stock">openi2pd</icon>
+</component>
+METAINFO
 
     for my $sample (
         qw(
@@ -1356,8 +1404,77 @@ sub mutated_check {
     return ( $exit_code, $stdout, $stderr );
 }
 
-# Version parity and strict header parsing.
+# AppStream metadata and desktop launcher consistency.
 my ( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/openi2pd.metainfo.xml");
+        $text =~ s{<id>openi2pd[.]desktop</id>}{<id>other.desktop</id>}x;
+        write_file( $tree, 'contrib/openi2pd.metainfo.xml', $text );
+    }
+);
+is( $exit_code, 1, 'AppStream component ID mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'contrib/openi2pd.metainfo.xml', '<id>openi2pd.desktop</id>'
+    ),
+    'AppStream checker requires the desktop-matching component ID'
+);
+
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/openi2pd.metainfo.xml");
+        $text =~ s{
+            <metadata_license>FSFAP</metadata_license>
+        }{<metadata_license>CC0-1.0</metadata_license>}x;
+        write_file( $tree, 'contrib/openi2pd.metainfo.xml', $text );
+    }
+);
+is( $exit_code, 1, 'AppStream metadata license mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'contrib/openi2pd.metainfo.xml',
+        '<metadata_license>FSFAP</metadata_license>'
+    ),
+    'AppStream checker requires FSFAP metadata licensing'
+);
+
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/openi2pd.metainfo.xml");
+        $text =~
+          s{https://github.com/daviduhden/openi2pd/issues}{https://example.invalid/issues}x;
+        write_file( $tree, 'contrib/openi2pd.metainfo.xml', $text );
+    }
+);
+is( $exit_code, 1, 'AppStream invented URL exits 1' );
+like(
+    $stderr,
+    literal_pattern('contrib/openi2pd.metainfo.xml', 'unexpected URL'),
+    'AppStream checker rejects URLs outside the existing project links'
+);
+
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/openi2pd.desktop");
+        $text =~ s/^Icon=openi2pd$/Icon=i2pd/mx;
+        write_file( $tree, 'contrib/openi2pd.desktop', $text );
+    }
+);
+is( $exit_code, 1, 'desktop icon mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern('contrib/openi2pd.desktop', 'Icon=openi2pd'),
+    'checker cross-checks the desktop stock icon name'
+);
+
+# Version parity and strict header parsing.
+( $exit_code, $stdout, $stderr ) = mutated_check(
     sub {
         my ($tree) = @_;
         my $text = read_file("$tree/contrib/openbsd/port/Makefile");
@@ -1452,6 +1569,10 @@ for my $case (
     [ 'debian/i2pd-tui.install', 'usr/bin/i2pd-tui',
       "usr/bin/i2pd-tui\nusr/bin/i2pd-irc",
       'optional clients need separate packages' ],
+    [ 'debian/i2pd-tui.install',
+      'usr/share/metainfo/openi2pd.metainfo.xml',
+      'usr/share/metainfo/other.metainfo.xml',
+      'missing required payload entry usr/share/metainfo/openi2pd.metainfo.xml' ],
     [ 'contrib/nix/openi2pd.nix', '".agents"', '".other"',
       'missing Nix package contract: ".git" ".agents" "AGENTS.md"' ],
     [ 'contrib/guix/openi2pd.scm', '".agents"', '".other"',
@@ -1799,6 +1920,23 @@ like(
 ( $exit_code, $stdout, $stderr ) = mutated_check(
     sub {
         my ($tree) = @_;
+        my $text = read_file("$tree/contrib/rpm/i2pd.spec");
+        $text =~ s/^%\{_datadir\}\/metainfo\/openi2pd\.metainfo\.xml\n//mx;
+        write_file( $tree, 'contrib/rpm/i2pd.spec', $text );
+    }
+);
+is( $exit_code, 1, 'RPM missing AppStream metadata exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'RPM must package desktop entry, AppStream metadata and scalable icon'
+    ),
+    'RPM parser requires the TUI AppStream metadata in %files'
+);
+
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
         my $text = read_file("$tree/contrib/static/i2pd.spec");
         $text =~ s/^\t?License:[ ].*$/License: BSD-3-Clause/mx;
         write_file( $tree, 'contrib/static/i2pd.spec', $text );
@@ -1903,6 +2041,23 @@ like(
     literal_pattern(
         'missing required payload entry share/examples/etc/i2pd/i2pd.conf'),
     'OpenBSD PLIST parser diagnoses missing sample mirror'
+);
+
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/openbsd/port/PLIST");
+        $text =~ s/^share\/metainfo\/openi2pd\.metainfo\.xml\n//mx;
+        write_file( $tree, 'contrib/openbsd/port/PLIST', $text );
+    }
+);
+is( $exit_code, 1, 'OpenBSD PLIST missing AppStream metadata exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'missing required payload entry share/metainfo/openi2pd.metainfo.xml'
+    ),
+    'OpenBSD PLIST parser requires the TUI AppStream metadata'
 );
 
 # Arch and Artix PKGBUILD/.SRCINFO metadata.

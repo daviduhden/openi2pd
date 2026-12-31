@@ -7,7 +7,7 @@
 # consumed by the repository CMake build, and no package validation is
 # implied by its presence.
 
-COMMENT = client for the I2P anonymous network
+COMMENT = openi2pd client for the I2P anonymous network
 
 GH_ACCOUNT = daviduhden
 GH_PROJECT = openi2pd

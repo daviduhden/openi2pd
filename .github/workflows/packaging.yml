@@ -378,6 +378,7 @@ jobs:
             exit 1
           fi
           grep -q '/usr/share/applications/openi2pd.desktop' /tmp/i2pd-tui-files
+          grep -qx /usr/share/metainfo/openi2pd.metainfo.xml /tmp/i2pd-tui-files
           grep -qx /etc/apparmor.d/usr.bin.i2pd-tui /tmp/i2pd-tui-files
           unexpected_tui=$(
             grep -E '^/etc/|/systemd/|/init\.d/' /tmp/i2pd-tui-files |

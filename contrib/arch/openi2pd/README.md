@@ -15,7 +15,9 @@ published in the AUR or in an Arch Linux official repository.
   systemd unit, sysusers/tmpfiles policy, logrotate fragment, `i2pd.1` and
   the router license/notice in `/usr/share/licenses/openi2pd/`.
 - `openi2pd-tui`: `/usr/bin/i2pd-tui`, its manual page, desktop entry,
-  hicolor icons and its license copy.
+  hicolor icons and its license copy; candidate 4.3 sources also install
+  `/usr/share/metainfo/openi2pd.metainfo.xml`, while the pinned 4.2.0
+  source keeps the 4.2.0 payload.
 - `openi2pd-tools`: the native auxiliary tools, `i2pdctl`, their manual
   pages, tools README and upstream tools license. It is independent of the
   daemon package and depends on `perl`.
