@@ -29,6 +29,7 @@
 #include "I2PEndian.h"
 #include "Identity.h"
 #include "LeaseSet.h"
+#include "Log.h"
 #include "NetDb.hpp"
 #include "RouterContext.h"
 #include "RouterInfo.h"
@@ -68,6 +69,7 @@ struct NetDbLifecycleTestAccess
 	{
 		database.HandleDatabaseStoreMsg (std::move (message));
 	}
+	static bool LookupThrottleEmpty (const NetDb & database) { return database.m_LookupThrottle.empty (); }
 	static std::shared_ptr<LeaseSet> FindAnswerableLeaseSet (
 		const NetDb & database, const IdentHash & ident, uint64_t nowMs)
 	{
@@ -475,6 +477,24 @@ void TestLeaseSet1StoreAndReplacement ()
 	auto updated = db.FindLeaseSet (ident);
 	assert (updated && updated != stored);
 	assert (updated->GetExpirationTime () > stored->GetExpirationTime ());
+}
+
+void TestLeaseSet1StoreKeyBinding ()
+{
+	NetDb db;
+	auto ownerKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto signerKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto ownerIdent = ownerKeys.GetPublic ()->GetIdentHash ();
+	const auto signerIdent = signerKeys.GetPublic ()->GetIdentHash ();
+	const auto nowMs = i2p::util::GetMillisecondsSinceEpoch ();
+	auto foreign = BuildLeaseSet1 (signerKeys, { nowMs + 5 * 60 * 1000, nowMs + 10 * 60 * 1000 });
+	assert (!db.AddLeaseSet (ownerIdent, foreign.data (), foreign.size ()));
+	assert (!db.AddLeaseSet (signerIdent, foreign.data (), foreign.size ()));
+	assert (!db.FindLeaseSet (ownerIdent));
+	assert (!db.FindLeaseSet (signerIdent));
+	assert (!db.GetLeaseSetReceipt (ownerIdent));
 }
 
 void TestLeaseSet2ReplacementAndReplay ()
@@ -1191,6 +1211,75 @@ void TestPendingLeaseSetLookupLifecycle ()
 	assert (!exhaustedDb.BeginPendingLeaseSetLookup (keyC, base + 10 * minute));
 	assert (Access::PendingLeaseSetLookupGeneration (exhaustedDb) == std::numeric_limits<uint64_t>::max ());
 	assert (Access::PendingLeaseSetLookupCount (exhaustedDb) == 0);
+
+	// A zero identity cannot occupy the pending table.
+	IdentHash zeroIdent;
+	zeroIdent.Fill (0);
+	assert (!exhaustedDb.BeginPendingLeaseSetLookup (zeroIdent, base + 10 * minute));
+	assert (Access::PendingLeaseSetLookupCount (exhaustedDb) == 0);
+}
+
+void TestPendingLeaseSetExpiryAndRejectedRestore ()
+{
+	using Access = i2p::data::NetDbLifecycleTestAccess;
+	using Clock = std::chrono::steady_clock;
+	auto routerKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	i2p::RouterPublicationTestAccess::Initialize (routerKeys);
+	const auto nowMs = i2p::util::GetMillisecondsSinceEpoch ();
+	const auto nowSec = static_cast<uint32_t> (nowMs / 1000);
+	const auto pendingDeadline = Clock::now () + std::chrono::minutes (10);
+
+	// A pending lookup that expires before commit is classified unsolicited
+	// (RAP, not RAR) and the expired entry is removed.
+	{
+		NetDb db;
+		auto keys
+			= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto ident = keys.GetPublic ()->GetIdentHash ();
+		auto ls2 = BuildLeaseSet2 (keys, nowSec - 60, nowSec + 300);
+		auto generation = db.BeginPendingLeaseSetLookup (ident, pendingDeadline);
+		assert (generation);
+		Access::SetPendingLeaseSetLookupDeadline (db, ident, Clock::now ());
+		Access::HandleDatabaseStore (db,
+			BuildLeaseSetDatabaseStoreMessage (
+				ident, NETDB_STORE_TYPE_STANDARD_LEASESET2, ls2.data () + 1, ls2.size () - 1));
+		auto stored = db.FindLeaseSet (ident);
+		assert (stored && stored->IsValid ());
+		auto receipt = db.GetLeaseSetReceipt (ident);
+		assert (receipt && receipt->receivedAsPublished && !receipt->receivedAsReply);
+		assert (Access::FindAnswerableLeaseSet (db, ident, nowMs) == stored);
+		assert (!db.GetPendingLeaseSetLookupGeneration (ident, Clock::now ()));
+		assert (Access::PendingLeaseSetLookupCount (db) == 0);
+	}
+
+	// A store rejected by cache capacity restores the exact claimed
+	// pending generation and leaves no cache entry or receipt.
+	{
+		NetDb db;
+		Access::SetLeaseSetCap (db, 1);
+		auto firstKeys
+			= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto firstIdent = firstKeys.GetPublic ()->GetIdentHash ();
+		auto first = BuildLeaseSet2 (firstKeys, nowSec - 60, nowSec + 300);
+		assert (db.AddLeaseSet2 (firstIdent, first.data () + 1, first.size () - 1, NETDB_STORE_TYPE_STANDARD_LEASESET2,
+			MakeLeaseSetDatabaseStoreReceipt (true)));
+		auto secondKeys
+			= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto secondIdent = secondKeys.GetPublic ()->GetIdentHash ();
+		auto second = BuildLeaseSet2 (secondKeys, nowSec - 60, nowSec + 300);
+		auto generation = db.BeginPendingLeaseSetLookup (secondIdent, pendingDeadline);
+		assert (generation);
+		Access::HandleDatabaseStore (db,
+			BuildLeaseSetDatabaseStoreMessage (
+				secondIdent, NETDB_STORE_TYPE_STANDARD_LEASESET2, second.data () + 1, second.size () - 1));
+		assert (!db.FindLeaseSet (secondIdent));
+		assert (!db.GetLeaseSetReceipt (secondIdent));
+		assert (db.FindLeaseSet (firstIdent));
+		assert (db.GetPendingLeaseSetLookupGeneration (secondIdent, Clock::now ()) == generation);
+		assert (Access::PendingLeaseSetLookupCount (db) == 1);
+		assert (db.CancelPendingLeaseSetLookup (secondIdent, *generation));
+	}
 }
 
 void TestLeaseSetPendingDatabaseStoreReceipts ()
@@ -1630,6 +1719,119 @@ void TestCachedRouterInfoLookupGate ()
 	}
 }
 
+const char * LogLevelName (LogLevel level)
+{
+	switch (level)
+	{
+	case eLogNone: return "none";
+	case eLogCritical: return "critical";
+	case eLogError: return "error";
+	case eLogWarning: return "warn";
+	case eLogInfo: return "info";
+	case eLogDebug: return "debug";
+	case eNumLogLevels: break;
+	}
+	return "info";
+}
+
+bool LogContains (const std::vector<i2p::log::LogRecord> & records, std::string_view needle)
+{
+	for (const auto & record : records)
+		if (record.text.find (needle) != std::string::npos) return true;
+	return false;
+}
+
+void TestHiddenOwnRouterInfoLookup ()
+{
+	assert (!i2p::context.IsFloodfill ());
+	auto routerKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	i2p::RouterPublicationTestAccess::Initialize (routerKeys);
+	const auto localHash = i2p::context.GetIdentHash ();
+	const auto nowMs = i2p::util::GetMillisecondsSinceEpoch ();
+	const auto nowSec = static_cast<uint32_t> (nowMs / 1000);
+
+	NetDb db;
+	auto ownBuffer = BuildRouterInfo (routerKeys, nowMs - 60 * 1000, false, "2.13.0");
+	assert (db.AddRouterInfo (localHash, ownBuffer.data (), ownBuffer.size ()));
+	auto own = db.FindRouter (localHash);
+	assert (own && own->GetIdentHash () == localHash);
+
+	auto otherKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto otherHash = otherKeys.GetPublic ()->GetIdentHash ();
+	auto otherBuffer = BuildRouterInfo (otherKeys, nowMs - 60 * 1000, true, "2.13.0");
+	assert (db.AddRouterInfo (otherHash, otherBuffer.data (), otherBuffer.size ()));
+	assert (db.FindRouter (otherHash));
+
+	// A published LeaseSet keyed by the local hash would be exposed if a
+	// hidden own-hash LeaseSet lookup consulted the cache.
+	auto ownLeaseSet = BuildLeaseSet2 (routerKeys, nowSec - 60, nowSec + 300);
+	assert (db.AddLeaseSet2 (localHash, ownLeaseSet.data () + 1, ownLeaseSet.size () - 1,
+		NETDB_STORE_TYPE_STANDARD_LEASESET2));
+
+	IdentHash peer;
+	peer.Fill (0x5A);
+	auto ownQuery = i2p::CreateRouterInfoDatabaseLookupMsg (localHash.data (), peer.data (), 1, false);
+	assert (ownQuery && ownQuery->GetPayloadLength () >= 67);
+	auto otherQuery = i2p::CreateRouterInfoDatabaseLookupMsg (otherHash.data (), peer.data (), 1, false);
+	assert (otherQuery);
+
+	// Admission accepts only an explicit own-hash lookup for a hidden
+	// ordinary router; tunnel origin and other keys stay rejected.
+	assert (CanQueueDatabaseLookup (*ownQuery, false, true));
+	assert (CanQueueDatabaseLookup (*ownQuery, false, false));
+	assert (!CanQueueDatabaseLookup (*otherQuery, false, true));
+	assert (!CanQueueDatabaseLookup (*otherQuery, true, true));
+	assert (CanQueueDatabaseLookup (*otherQuery, false, false));
+	ownQuery->fromTunnel = true;
+	assert (!CanQueueDatabaseLookup (*ownQuery, false, true));
+	ownQuery->fromTunnel = false;
+	auto exploratory = i2p::CreateRouterInfoDatabaseLookupMsg (localHash.data (), peer.data (), 1, true);
+	assert (exploratory && !CanQueueDatabaseLookup (*exploratory, false, true));
+
+	auto ownLeaseSetQuery = i2p::CreateRouterInfoDatabaseLookupMsg (localHash.data (), peer.data (), 1, false);
+	assert (ownLeaseSetQuery);
+	ownLeaseSetQuery->GetPayload ()[64] = DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP | DATABASE_LOOKUP_DELIVERY_FLAG;
+	ownLeaseSetQuery->UpdateChks ();
+	assert (CanQueueDatabaseLookup (*ownLeaseSetQuery, false, true));
+
+	auto & logger = i2p::log::Logger ();
+	const auto previousLevel = logger.GetLogLevel ();
+	logger.SetLogLevel ("debug");
+	auto capture = [&] (const std::shared_ptr<const i2p::I2NPMessage> & query)
+	{
+		LogPrint (eLogWarning, "hidden-lookup-capture-begin");
+		const auto before = logger.GetRecent (0, i2p::log::LOG_RECENT_CAPACITY);
+		uint64_t cursor = 0;
+		for (const auto & record : before)
+			if (record.text == "hidden-lookup-capture-begin") cursor = record.sequence;
+		assert (cursor);
+		db.HandleDatabaseLookupMsg (query);
+		return logger.GetRecent (cursor, i2p::log::LOG_RECENT_CAPACITY);
+	};
+
+	i2p::context.SetHidden (true);
+	// Java HandleDatabaseLookupMessageJob answers own-hash lookups even from
+	// a hidden non-floodfill router; the existing own-RouterInfo path returns
+	// it without charging the lookup throttle.
+	const auto ownRecords = capture (ownQuery);
+	assert (LogContains (ownRecords, "NetDb: Requested RouterInfo found"));
+	assert (NetDbLifecycleTestAccess::LookupThrottleEmpty (db));
+	// Other keys stay dropped before any cache lookup or search reply.
+	const auto otherRecords = capture (otherQuery);
+	assert (!LogContains (otherRecords, "NetDb: Requested RouterInfo found"));
+	assert (!LogContains (otherRecords, "NetDb: No additional floodfills found"));
+	// A hidden own-hash LeaseSet lookup must not expose a cached LeaseSet or
+	// fall through to a closest-floodfill search reply.
+	const auto leaseSetRecords = capture (ownLeaseSetQuery);
+	assert (!LogContains (leaseSetRecords, "NetDb: Requested LeaseSet found"));
+	assert (!LogContains (leaseSetRecords, "NetDb: Requested RouterInfo found"));
+	assert (!LogContains (leaseSetRecords, "NetDb: No additional floodfills found"));
+	i2p::context.SetHidden (false);
+	logger.SetLogLevel (LogLevelName (previousLevel));
+}
+
 void TestDatabaseLookupReplyKeyParser ()
 {
 	DatabaseLookupReplyKey parsed;
@@ -1712,6 +1914,7 @@ int main ()
 	TestRouterInfoReplacementPreservesValidEntry ();
 	TestFloodfillMembershipFollowsEligibility ();
 	TestLeaseSet1StoreAndReplacement ();
+	TestLeaseSet1StoreKeyBinding ();
 	TestLeaseSet2ReplacementAndReplay ();
 	TestLeaseSetCrossTypeFreshness ();
 	TestLeaseSetCacheCapacity ();
@@ -1725,12 +1928,14 @@ int main ()
 	TestMetaLeaseSetNetDbAdmission ();
 	TestNonFloodfillLeaseSetStore ();
 	TestPendingLeaseSetLookupLifecycle ();
+	TestPendingLeaseSetExpiryAndRejectedRestore ();
 	TestLeaseSetPendingDatabaseStoreReceipts ();
 	TestPendingLeaseSetRejectedStores ();
 	TestPendingLeaseSetDuplicateAndOlder ();
 	TestRequestDestinationBuildsCompletion ();
 	TestLookupReplyRoutePolicy ();
 	TestCachedRouterInfoLookupGate ();
+	TestHiddenOwnRouterInfoLookup ();
 	TestDatabaseLookupReplyKeyParser ();
 	return 0;
 }

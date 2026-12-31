@@ -975,6 +975,11 @@ namespace data
 			uint64_t generation = 0;
 			std::chrono::steady_clock::time_point deadline;
 		};
+		struct PendingLeaseSetLookupClaim
+		{
+			uint64_t generation = 0;
+			std::chrono::steady_clock::time_point deadline;
+		};
 		enum class LeaseSetStoreOutcome : uint8_t
 		{
 			Rejected = 0,
@@ -997,13 +1002,21 @@ namespace data
 		// Clear entries only; the monotonic generation persists across
 		// Stop/Start. Caller holds no other NetDb lock.
 		void ClearPendingLeaseSetLookups ();
+		// Atomically retire an active pending lookup for a DatabaseStore
+		// commit. The caller restores it if the store is rejected. Leaf lock
+		// only; never nests with another NetDb lock.
+		std::optional<PendingLeaseSetLookupClaim> ClaimPendingLeaseSetLookup (const IdentHash & ident);
+		bool RestorePendingLeaseSetLookup (const IdentHash & ident, const PendingLeaseSetLookupClaim & claim);
 		// Validate before merge or install and report the cached/stored
 		// pointer to callers that need the exact outcome. Public bool
-		// overloads stay true only for Installed.
-		LeaseSetStoreResult StoreLeaseSet (
-			const IdentHash & ident, const uint8_t * buf, int len, const LeaseSetReceipt & receipt);
-		LeaseSetStoreResult StoreLeaseSet2 (
-			const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType, const LeaseSetReceipt & receipt);
+		// overloads stay true only for Installed. A non-null lookupClaim
+		// classifies the receipt from the active pending table after
+		// validation and claims that generation before the cache update; the
+		// caller restores the claim if the store is Rejected.
+		LeaseSetStoreResult StoreLeaseSet (const IdentHash & ident, const uint8_t * buf, int len,
+			const LeaseSetReceipt & receipt, PendingLeaseSetLookupClaim * lookupClaim = nullptr);
+		LeaseSetStoreResult StoreLeaseSet2 (const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType,
+			const LeaseSetReceipt & receipt, PendingLeaseSetLookupClaim * lookupClaim = nullptr);
 		// Fetch pointer and receipt under one lock, then evaluate outside.
 		std::shared_ptr<LeaseSet> FindAnswerableLeaseSetForLookup (const IdentHash & ident, uint64_t nowMs) const;
 

@@ -1548,8 +1548,8 @@ namespace data
 		return StoreLeaseSet (ident, buf, len, receipt).outcome == LeaseSetStoreOutcome::Installed;
 	}
 
-	NetDb::LeaseSetStoreResult NetDb::StoreLeaseSet (
-		const IdentHash & ident, const uint8_t * buf, int len, const LeaseSetReceipt & receipt)
+	NetDb::LeaseSetStoreResult NetDb::StoreLeaseSet (const IdentHash & ident, const uint8_t * buf, int len,
+		const LeaseSetReceipt & receipt, PendingLeaseSetLookupClaim * lookupClaim)
 	{
 		LeaseSetStoreResult result;
 		if (!m_AcceptUpdates.load (std::memory_order_relaxed))
@@ -1571,6 +1571,18 @@ namespace data
 			return result;
 		}
 
+		LeaseSetReceipt effectiveReceipt = receipt;
+		if (lookupClaim)
+		{
+			*lookupClaim = PendingLeaseSetLookupClaim { };
+			if (auto claim = ClaimPendingLeaseSetLookup (ident))
+			{
+				*lookupClaim = *claim;
+				effectiveReceipt = MakeLeaseSetDatabaseStoreReceipt (true);
+			}
+			else
+				effectiveReceipt = MakeLeaseSetDatabaseStoreReceipt (false);
+		}
 		// LS1 is always public. Only LS2 carries a publication flag.
 		std::lock_guard<std::mutex> lock (m_LeaseSetsMutex);
 		if (!m_AcceptUpdates.load (std::memory_order_relaxed)) return result;
@@ -1583,14 +1595,14 @@ namespace data
 				// Java isNewer(): LS1 uses the earliest lease date; a valid
 				// stored entry is never evicted by an older or replayed
 				// replacement, but its receipt flags still merge.
-				if (!it->second.MergeReceipt (*leaseSet, receipt)) return result;
+				if (!it->second.MergeReceipt (*leaseSet, effectiveReceipt)) return result;
 				LogPrint (eLogDebug, "NetDb: Duplicate or older LeaseSet");
 				result.outcome = LeaseSetStoreOutcome::Duplicate;
 				result.leaseSet = it->second.leaseSet;
 				return result;
 			}
 		}
-		if (!InstallLeaseSetLocked (ident, leaseSet, receipt, now)) return result;
+		if (!InstallLeaseSetLocked (ident, leaseSet, effectiveReceipt, now)) return result;
 		LogPrint (eLogDebug, "NetDb: LeaseSet installed");
 		result.outcome = LeaseSetStoreOutcome::Installed;
 		result.leaseSet = leaseSet;
@@ -1776,8 +1788,8 @@ namespace data
 		return StoreLeaseSet2 (ident, buf, len, storeType, receipt).outcome == LeaseSetStoreOutcome::Installed;
 	}
 
-	NetDb::LeaseSetStoreResult NetDb::StoreLeaseSet2 (
-		const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType, const LeaseSetReceipt & receipt)
+	NetDb::LeaseSetStoreResult NetDb::StoreLeaseSet2 (const IdentHash & ident, const uint8_t * buf, int len,
+		uint8_t storeType, const LeaseSetReceipt & receipt, PendingLeaseSetLookupClaim * lookupClaim)
 	{
 		LeaseSetStoreResult result;
 		if (!m_AcceptUpdates.load (std::memory_order_relaxed))
@@ -1831,6 +1843,18 @@ namespace data
 				}
 			}
 		}
+		LeaseSetReceipt effectiveReceipt = receipt;
+		if (lookupClaim)
+		{
+			*lookupClaim = PendingLeaseSetLookupClaim { };
+			if (auto claim = ClaimPendingLeaseSetLookup (ident))
+			{
+				*lookupClaim = *claim;
+				effectiveReceipt = MakeLeaseSetDatabaseStoreReceipt (true);
+			}
+			else
+				effectiveReceipt = MakeLeaseSetDatabaseStoreReceipt (false);
+		}
 		std::shared_ptr<const IdentityEx> attachDestination;
 		bool createBlindingDestination = false;
 		{
@@ -1850,13 +1874,13 @@ namespace data
 				// retain the existing object, order entry and expiry.
 				if (it != m_LeaseSets.end () && it->second.leaseSet)
 				{
-					if (!it->second.MergeReceipt (*leaseSet, receipt)) return result;
+					if (!it->second.MergeReceipt (*leaseSet, effectiveReceipt)) return result;
 					result.outcome = LeaseSetStoreOutcome::Duplicate;
 					result.leaseSet = it->second.leaseSet;
 				}
 				return result;
 			}
-			if (!InstallLeaseSetLocked (ident, leaseSet, receipt, now)) return result;
+			if (!InstallLeaseSetLocked (ident, leaseSet, effectiveReceipt, now)) return result;
 			result.outcome = LeaseSetStoreOutcome::Installed;
 			result.leaseSet = leaseSet;
 			if (storeType == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
@@ -1894,9 +1918,39 @@ namespace data
 		return result;
 	}
 
+	std::optional<NetDb::PendingLeaseSetLookupClaim> NetDb::ClaimPendingLeaseSetLookup (const IdentHash & ident)
+	{
+		if (ident.IsZero ()) return std::nullopt;
+		const auto now = std::chrono::steady_clock::now ();
+		std::lock_guard lock (m_PendingLeaseSetLookupsMutex);
+		auto it = m_PendingLeaseSetLookups.find (ident);
+		if (it == m_PendingLeaseSetLookups.end ()) return std::nullopt;
+		if (now >= it->second.deadline)
+		{
+			m_PendingLeaseSetLookups.erase (it);
+			return std::nullopt;
+		}
+		PendingLeaseSetLookupClaim claim { it->second.generation, it->second.deadline };
+		m_PendingLeaseSetLookups.erase (it);
+		return claim;
+	}
+
+	bool NetDb::RestorePendingLeaseSetLookup (const IdentHash & ident, const PendingLeaseSetLookupClaim & claim)
+	{
+		if (ident.IsZero () || !claim.generation || !m_AcceptUpdates.load (std::memory_order_relaxed)) return false;
+		const auto now = std::chrono::steady_clock::now ();
+		if (now >= claim.deadline) return false;
+		std::lock_guard lock (m_PendingLeaseSetLookupsMutex);
+		if (m_PendingLeaseSetLookups.contains (ident)
+			|| m_PendingLeaseSetLookups.size () >= MAX_NUM_PENDING_LEASESET_LOOKUPS)
+			return false;
+		return m_PendingLeaseSetLookups.emplace (ident, PendingLeaseSetLookup { claim.generation, claim.deadline }).second;
+	}
+
 	std::optional<uint64_t> NetDb::BeginPendingLeaseSetLookup (
 		const IdentHash & ident, std::chrono::steady_clock::time_point deadline)
 	{
+		if (ident.IsZero ()) return std::nullopt;
 		// Leaf lock only: no other NetDb lock, validation or callback.
 		const auto now = std::chrono::steady_clock::now ();
 		std::lock_guard lock (m_PendingLeaseSetLookupsMutex);
@@ -3173,18 +3227,26 @@ namespace data
 			}
 			if (AcceptsUnsolicitedDatabaseStore (origin)) // any origin; only the ack is origin-gated
 			{
-				// Snapshot the pending generation before validation. A
-				// matched reply is reply-only (RAR=true, RAP=false);
-				// unsolicited is RAP=true, RAR=false. Never infer RAR
-				// from the reply token, origin, flood state or type.
-				// Main lookup dispatch remains a PROP-2006 residual.
-				const auto pending = GetPendingLeaseSetLookupGeneration (ident);
-				const LeaseSetReceipt receipt = MakeLeaseSetDatabaseStoreReceipt (pending.has_value ());
+				// Validation completes before the pending generation is
+				// claimed. A matched reply is reply-only (RAR=true, RAP=false);
+				// unsolicited or expired/replaced is RAP=true, RAR=false.
+				// Never infer RAR from the reply token, origin, flood state or
+				// type. A rejected store restores the claim below. Main lookup
+				// dispatch remains a PROP-2006 residual.
+				PendingLeaseSetLookupClaim claim;
 				LeaseSetStoreResult result;
 				if (storeType == NETDB_STORE_TYPE_LEASESET)
-					result = StoreLeaseSet (ident, buf + offset, static_cast<int> (len - offset), receipt);
+					result = StoreLeaseSet (
+						ident, buf + offset, static_cast<int> (len - offset), LeaseSetReceipt { }, &claim);
 				else
-					result = StoreLeaseSet2 (ident, buf + offset, static_cast<int> (len - offset), storeType, receipt);
+					result = StoreLeaseSet2 (ident, buf + offset, static_cast<int> (len - offset), storeType,
+						LeaseSetReceipt { }, &claim);
+				if (result.outcome == LeaseSetStoreOutcome::Rejected && claim.generation)
+					RestorePendingLeaseSetLookup (ident, claim);
+				const LeaseSetReceipt receipt
+					= claim.generation ? MakeLeaseSetDatabaseStoreReceipt (true)
+									   : MakeLeaseSetDatabaseStoreReceipt (
+											 false, result.leaseSet && result.leaseSet->IsPublic ());
 				structurallyValid = result.outcome != LeaseSetStoreOutcome::Rejected;
 				// A reply token cannot turn a matched reply into a
 				// publication. Keep the exact verified object for flooding.
@@ -3194,14 +3256,6 @@ namespace data
 					acceptedLeaseSet = result.leaseSet;
 					updated = true;
 				}
-				// Only installed or valid duplicate stores complete the
-				// pending lookup. The exact generation fences expiry or
-				// replacement during validation; rejected stores neither
-				// complete nor merge receipt state.
-				if (pending
-					&& (result.outcome == LeaseSetStoreOutcome::Installed
-						|| result.outcome == LeaseSetStoreOutcome::Duplicate))
-					CompletePendingLeaseSetLookup (ident, *pending);
 			}
 		}
 		else // RouterInfo
@@ -3444,9 +3498,10 @@ namespace data
 			LogPrint (eLogWarning, "NetDb: DatabaseLookup has a zero reply hash");
 			return;
 		}
-		// A hidden ordinary router never exposes its cache or self.
-		// Retain the existing floodfill exception for its own key.
-		if (hidden && (!floodfill || ident != localHash))
+		// Java HandleDatabaseLookupMessageJob.runJob(): a hidden router
+		// answers only a lookup for its own hash; every other key is dropped
+		// before touching the cache or emitting a search reply.
+		if (hidden && ident != localHash)
 		{
 			ComponentEvent (DiagnosticComponent::NetDb, eLogDebug, "NetDb: DatabaseLookup ignored in hidden mode");
 			return;
@@ -3544,14 +3599,19 @@ namespace data
 			}
 			return;
 		}
-		if ((!floodfill || ident != localHash) && ShouldThrottleLookup (replyIdent, replyTunnelID))
+		// Java FloodfillDatabaseLookupMessageHandler.createJob() admits an
+		// own-hash lookup without charging the lookup throttle regardless of
+		// the local role.
+		if (ident != localHash && ShouldThrottleLookup (replyIdent, replyTunnelID))
 		{
 			LogPrint (eLogDebug, "NetDb: DatabaseLookup throttled");
 			return;
 		}
 
 		std::shared_ptr<I2NPMessage> replyMsg;
-		if (lookupType == DATABASE_LOOKUP_TYPE_EXPLORATORY_LOOKUP)
+		// A hidden router never emits a closest-peer search reply, including
+		// for an own-hash exploratory lookup on a hidden floodfill.
+		if (!hidden && lookupType == DATABASE_LOOKUP_TYPE_EXPLORATORY_LOOKUP)
 		{
 			LogPrint (eLogDebug, "NetDb: Exploratory lookup, peers excluded=", numExcluded);
 			std::unordered_set<IdentHash> excludedRouters;
@@ -3574,7 +3634,8 @@ namespace data
 			{
 				// try to find router
 				auto router = FindRouter (ident);
-				if (router && !router->IsUnreachable () && !router->IsHidden ())
+				const bool isSelf = ident == localHash;
+				if (router && (isSelf || (!router->IsUnreachable () && !router->IsHidden ())))
 				{
 					// HandleDatabaseLookupMessageJob.EXPIRE_DELAY: do
 					// not send RouterInfos older than one hour, except
@@ -3582,7 +3643,6 @@ namespace data
 					// floodfill RouterInfos. Apply this only here, not
 					// to LeaseSet or Meta LS replies. Allow the
 					// two-minute rejection threshold for clock skew.
-					const bool isSelf = ident == localHash;
 					const bool answerAllQueries = floodfill;
 					const bool requestedFloodfill = router->IsFloodfill ();
 					uint64_t maxAge = (uint64_t)NETDB_FLOODFILL_EXPIRATION_TIMEOUT * 1000LL
@@ -3600,15 +3660,16 @@ namespace data
 				}
 			}
 
-			if (!replyMsg
+			if (!replyMsg && !hidden
 				&& (lookupType == DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP
 					|| lookupType == DATABASE_LOOKUP_TYPE_NORMAL_LOOKUP))
 			{
 				// Fetch pointer and receipt under one cache lock, then check
 				// published state and freshness outside it. Both roles answer
 				// only a current public LeaseSet received as a publication
-				// (RAP); otherwise fall through to the closest-floodfill
-				// search reply.
+				// (RAP); a visible router otherwise falls through to the
+				// closest-floodfill search reply. Hidden lookups never consult
+				// the cache.
 				auto leaseSet = FindAnswerableLeaseSetForLookup (ident, nowMs);
 				if (!leaseSet)
 				{
@@ -3621,7 +3682,9 @@ namespace data
 				}
 			}
 
-			if (!replyMsg)
+			// A hidden own-hash lookup without a local RouterInfo never returns
+			// a closest-floodfill search reply or any other peer hashes.
+			if (!replyMsg && !hidden)
 			{
 				std::unordered_set<IdentHash> excludedRouters;
 				const uint8_t * exclude_ident = excluded;
@@ -4140,5 +4203,15 @@ namespace data
 		}
 		return r->LoadBuffer (path);
 	}
+}
+
+bool IsLocalDatabaseLookupTarget (const I2NPMessage & msg) noexcept
+{
+	if (!msg.HasHeader () || msg.GetPayloadLength () < data::IdentHash::len) return false;
+	const auto local = context.GetIdentity ();
+	if (!local) return false;
+	const auto & localHash = local->GetIdentHash ();
+	if (localHash.IsZero ()) return false;
+	return std::equal (localHash.data (), localHash.data () + data::IdentHash::len, msg.GetPayload ());
 }
 }

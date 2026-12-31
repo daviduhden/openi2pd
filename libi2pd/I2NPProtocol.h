@@ -671,12 +671,19 @@ constexpr bool IsDatabaseLookupTypeAllowed (bool floodfill, uint8_t flags) noexc
 	return floodfill || type == DATABASE_LOOKUP_TYPE_ROUTERINFO_LOOKUP || type == DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP;
 }
 
+/// True when the DatabaseLookup payload targets this router's own hash.
+/// Implemented in NetDb.cpp so this header does not pull RouterContext in.
+bool IsLocalDatabaseLookupTarget (const I2NPMessage & msg) noexcept;
+
 inline bool CanQueueDatabaseLookup (const I2NPMessage & msg, bool floodfill, bool hidden) noexcept
 {
 	// Two hashes, a flag byte and at least the two-byte exclusion count.
-	// The worker validates the tunnel field, keys and peer list again.
+	// The worker validates the tunnel field, keys and peer list again. A
+	// hidden router admits only a lookup for its own hash; the worker still
+	// applies the role/type rule and decides whether a reply can be built.
 	return msg.HasHeader () && msg.GetPayloadLength () >= 67 && IsDatabaseLookupDispatchAllowed (msg)
-		&& (floodfill || !hidden) && IsDatabaseLookupTypeAllowed (floodfill, msg.GetPayload ()[64]);
+		&& (!hidden || IsLocalDatabaseLookupTarget (msg))
+		&& IsDatabaseLookupTypeAllowed (floodfill, msg.GetPayload ()[64]);
 }
 
 std::shared_ptr<I2NPMessage> NewI2NPMessage ();
