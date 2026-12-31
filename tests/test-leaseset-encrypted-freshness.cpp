@@ -644,6 +644,44 @@ void TestOuterTimestampSurvivesBothParses ()
 	assert (!IsLeaseSetCurrentForNetDb (*copy, olderDecrypted.GetExpirationTime () + LEASESET2_CLOCK_FUDGE));
 }
 
+void TestLocalEncryptedOuterExpirationAcrossMidnight ()
+{
+	// Publishing just before UTC midnight must keep the inner signed
+	// lifetime instead of truncating the outer expires field at midnight.
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	const auto now = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+	auto innerBytes = BuildStandardLeaseSet2 (keys, now - 60, 300, now + 300);
+	auto makeInner = [&] ()
+	{
+		return std::make_shared<LocalLeaseSet2> (NETDB_STORE_TYPE_STANDARD_LEASESET2, keys.GetPublic (),
+			innerBytes.data () + 1, innerBytes.size () - 1);
+	};
+	bool checked = false;
+	for (int attempt = 0; attempt < 2 && !checked; ++attempt)
+	{
+		const uint64_t publishedNow = i2p::util::GetSecondsSinceEpoch ();
+		const uint64_t nextMidnight = (publishedNow / 86400 + 1) * 86400;
+		const uint64_t targetExpiration = nextMidnight + 600;
+		auto inner = makeInner ();
+		inner->SetExpirationTime (targetExpiration * 1000ULL);
+		LocalEncryptedLeaseSet2 encrypted (inner, keys, ENCRYPTED_LEASESET_AUTH_TYPE_NONE, nullptr);
+		assert (encrypted.GetBuffer () != nullptr && encrypted.GetBufferLen () >= 40);
+		const uint8_t * header = encrypted.GetBuffer ();
+		const uint32_t published = bufbe32toh (header + 2 + 32);
+		const uint16_t expires = bufbe16toh (header + 2 + 32 + 4);
+		if (published / 86400 != publishedNow / 86400) continue;
+		const uint64_t delta = targetExpiration > published ? targetExpiration - published : 0;
+		const uint64_t expected = std::min<uint64_t> (delta, 0xFFFF);
+		assert (expires == static_cast<uint16_t> (expected));
+		assert (encrypted.GetExpirationTime () == (static_cast<uint64_t> (published) + expected) * 1000ULL);
+		assert (encrypted.GetExpirationTime () == inner->GetExpirationTime ()
+			|| expected == 0xFFFF); // only the 16-bit maximum may shorten it
+		checked = true;
+	}
+	assert (checked);
+}
+
 void TestOlderReplyDoesNotReplaceNewer ()
 {
 	auto keys = PrivateKeys::CreateRandomKeys (
@@ -1827,6 +1865,7 @@ int main ()
 	TestBlindedLookupAcrossMidnight (true);
 	TestRefreshPreservesBlindingAuthority ();
 	TestOuterTimestampSurvivesBothParses ();
+	TestLocalEncryptedOuterExpirationAcrossMidnight ();
 	TestOlderReplyDoesNotReplaceNewer ();
 	TestClientAuthHKDFFailureReturnsSentinel ();
 	TestDecryptedLeaseSetKeepsOuterLayout ();

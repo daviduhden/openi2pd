@@ -2170,12 +2170,17 @@ namespace data
 		offset += static_cast<int> (publicKeyLen); // Blinded Public Key
 		htobe32buf (m_Buffer.get () + offset, static_cast<uint32_t> (timestamp));
 		offset += 4; // published timestamp (seconds)
-		auto nextMidnight = (timestamp / 86400LL + 1) * 86400LL; // 86400 = 24*3600 seconds
-		auto expirationTime = ls->GetExpirationTime () / 1000LL;
-		if (expirationTime > nextMidnight) expirationTime = nextMidnight;
-		SetExpirationTime (expirationTime * 1000LL);
-		htobe16buf (m_Buffer.get () + offset,
-			static_cast<uint16_t> (expirationTime > timestamp ? expirationTime - timestamp : 0));
+		// Java EncryptedLeaseSet.writeHeader() writes (_expires - _published)
+		// / 1000 without capping the signed outer lifetime at the next UTC
+		// midnight; the daily date only selects the blinding key. Preserve
+		// the inner expiration and cap only at the representable 16-bit
+		// wire maximum so a long lifetime cannot wrap to a tiny/zero expiry.
+		const uint64_t expirationTime = ls->GetExpirationTime () / 1000LL;
+		const uint64_t expires
+			= expirationTime > timestamp ? std::min<uint64_t> (expirationTime - timestamp, 0xFFFF) : 0;
+		// Keep the local deadline identical to the signed wire value.
+		SetExpirationTime ((static_cast<uint64_t> (timestamp) + expires) * 1000LL);
+		htobe16buf (m_Buffer.get () + offset, static_cast<uint16_t> (expires));
 		offset += 2; // expires
 		uint16_t flags = offlineKeys.IsOfflineSignature () ? LEASESET2_FLAG_OFFLINE_KEYS : 0;
 		htobe16buf (m_Buffer.get () + offset, flags);

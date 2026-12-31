@@ -694,6 +694,15 @@ void TestEncryptedOuterAndInnerLayers ()
 	// buf[-1].
 	LocalEncryptedLeaseSet2 encrypted (inner, keys, ENCRYPTED_LEASESET_AUTH_TYPE_NONE, nullptr);
 	assert (encrypted.GetBuffer () != nullptr);
+	// The outer signed header keeps the inner expiration relative to the
+	// outer published timestamp. It must not be capped to the next UTC
+	// midnight and must not emit expires=0 for a live inner LeaseSet.
+	const uint8_t * encryptedHeader = encrypted.GetBuffer ();
+	const uint32_t encryptedPublished = bufbe32toh (encryptedHeader + 2 + 32);
+	const uint16_t encryptedExpires = bufbe16toh (encryptedHeader + 2 + 32 + 4);
+	assert (inner->GetExpirationTime () / 1000 > encryptedPublished);
+	assert (encryptedExpires == static_cast<uint16_t> (inner->GetExpirationTime () / 1000 - encryptedPublished));
+	assert (encrypted.GetExpirationTime () == inner->GetExpirationTime ());
 	LeaseSet2 outer (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, encrypted.GetBuffer (), encrypted.GetBufferLen (), false);
 	assert (outer.IsValid ());
 	assert (outer.GetStoreType () == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2);
@@ -709,6 +718,58 @@ void TestEncryptedOuterAndInnerLayers ()
 	assert (decrypted.GetExpirationTime () <= copied.GetExpirationTime ());
 	assert (decrypted.GetNonExpiredLeases ().size () == 1);
 	assert (decrypted.IsPublishedEncrypted ());
+}
+
+void TestEncryptedOuterExpirationBounds ()
+{
+	// The outer expiration is bounded only by the 16-bit wire field, not
+	// by the daily blinding date. An inner lifetime beyond the representable
+	// maximum clamps to 0xFFFF instead of wrapping to a tiny/zero value.
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto now = static_cast<uint32_t> (i2p::util::GetMillisecondsSinceEpoch () / 1000);
+	std::vector<uint8_t> key (32, 0x7F);
+	auto innerBuffer = BuildLeaseSet2 (keys, now - 60, 300, 0,
+		{ { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, key } }, { now + 300 });
+	auto makeInner = [&] ()
+	{
+		return std::make_shared<LocalLeaseSet2> (NETDB_STORE_TYPE_STANDARD_LEASESET2, keys.GetPublic (),
+			innerBuffer.data () + 1, innerBuffer.size () - 1);
+	};
+	// Cover both 16-bit clamping and crossing a UTC midnight deterministically
+	// relative to the actual publication second used by the constructor.
+	bool checkedMidnight = false;
+	for (int attempt = 0; attempt < 2 && !checkedMidnight; ++attempt)
+	{
+		const uint64_t publishedNow = i2p::util::GetSecondsSinceEpoch ();
+		const uint64_t nextMidnight = (publishedNow / 86400 + 1) * 86400;
+		const uint64_t targetExpiration = nextMidnight + 600;
+		auto inner = makeInner ();
+		inner->SetExpirationTime (targetExpiration * 1000ULL);
+		LocalEncryptedLeaseSet2 encrypted (inner, keys, ENCRYPTED_LEASESET_AUTH_TYPE_NONE, nullptr);
+		assert (encrypted.GetBuffer () != nullptr && encrypted.GetBufferLen () >= 40);
+		const uint8_t * buf = encrypted.GetBuffer ();
+		const uint32_t published = bufbe32toh (buf + 2 + 32);
+		const uint16_t expires = bufbe16toh (buf + 2 + 32 + 4);
+		if (published / 86400 != publishedNow / 86400) continue; // crossed UTC midnight
+		const uint64_t delta = targetExpiration > published ? targetExpiration - published : 0;
+		const uint64_t expected = std::min<uint64_t> (delta, 0xFFFF);
+		assert (expires == static_cast<uint16_t> (expected));
+		assert (encrypted.GetExpirationTime () == (static_cast<uint64_t> (published) + expected) * 1000ULL);
+		checkedMidnight = true;
+	}
+	assert (checkedMidnight);
+
+	auto inner = makeInner ();
+	const uint64_t nowSeconds = i2p::util::GetSecondsSinceEpoch ();
+	inner->SetExpirationTime ((nowSeconds + 200000ULL) * 1000ULL);
+	LocalEncryptedLeaseSet2 capped (inner, keys, ENCRYPTED_LEASESET_AUTH_TYPE_NONE, nullptr);
+	assert (capped.GetBuffer () != nullptr && capped.GetBufferLen () >= 40);
+	const uint8_t * buf = capped.GetBuffer ();
+	const uint32_t published = bufbe32toh (buf + 2 + 32);
+	const uint16_t expires = bufbe16toh (buf + 2 + 32 + 4);
+	assert (expires == 0xFFFF);
+	assert (capped.GetExpirationTime () == (static_cast<uint64_t> (published) + 0xFFFF) * 1000ULL);
 }
 
 void TestAuthProtectedInnerNeedsSecret ()
@@ -759,6 +820,7 @@ int main ()
 	TestEncryptedBlindedRsaRejected ();
 	TestMetaLeaseValidation ();
 	TestEncryptedOuterAndInnerLayers ();
+	TestEncryptedOuterExpirationBounds ();
 	TestAuthProtectedInnerNeedsSecret ();
 	TestNullAndEmptyBuffers ();
 	return 0;
