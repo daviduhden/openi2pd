@@ -35,14 +35,23 @@ scripts, validators and generators remain forbidden.
 ## Inspect first
 
 - `assets/branding/icons/app/openi2pd-*.svg` (router, TUI, CLI, torrents,
-  mail, IRC), `assets/branding/icons/scalable/*.svg`,
-  `assets/branding/icons/monochrome/*.svg`, `icon-small.svg`,
-  `icon-distribution.svg` and the symbol/logo variants.
+  mail, IRC; 64×64 navy plate, canonical symbol geometry and additive badge),
+  `assets/branding/icons/scalable/*.svg` and
+  `assets/branding/icons/monochrome/*.svg` (48 semantic icons each, including
+  the 11 added `battery`, `check`, `contacts`, `dashboard`, `graceful`,
+  `info`, `logs-empty`, `more`, `reload`, `search` and `transfers`),
+  `icon-small.svg`, `icon-distribution.svg` and the symbol/logo/wordmark
+  variants including `wordmark-light.svg`, `wordmark-monochrome.svg`,
+  `logo-horizontal-monochrome-light.svg`,
+  `logo-horizontal-high-contrast.svg` and `symbol-high-contrast.svg`.
 - `docs/design/ICONOGRAPHY.md`, `docs/design/BRAND-GUIDELINES.md`,
   `docs/design/DESIGN-SYSTEM.md` and their guideline mirrors.
-- Android vector/mipmap resources, `Win32/openi2pd.ico`,
-  `contrib/artwork/`, `docs/img/favicon.ico`, desktop entry, docs/README
-  references and the asset inventory `docs/branding/assets.md`.
+- Android vector/mipmap resources and `res/xml/shortcuts.xml` (launcher/logo
+  vectors derive from `symbol.svg`; action drawables are Material-style themed
+  vectors and not all generated from canonical families), `Win32/openi2pd.ico`,
+  `Win32/Resource*.rc2` with pending per-app ICOs, `contrib/artwork/`,
+  `docs/img/favicon.ico`, desktop entry, docs/README references and the asset
+  inventory `docs/branding/assets.md`.
 - `tools/scripts/validate-branding.pl` source for current static coverage
   (inspect only; do not run).
 
@@ -64,7 +73,9 @@ Apply the preflight with several read-only specialists and inspect:
 1. exact family/files, viewBox/grid, stroke/fill, margins and canonical fills;
 2. forbidden SVG content (raster, text, font, script, remote URL);
 3. platform derivative source mapping (Android adaptive/monochrome/
-   notification/tile/shortcuts, Windows ICO, Linux hicolor, docs favicon);
+   notification/tile/shortcuts and Material-style action drawables, Windows
+   per-executable resources and pending per-app ICO fallback, Linux hicolor,
+   docs favicon);
 4. optional app badge naming and whether the client is published/validated;
 5. accessibility labels/descriptions and 3:1 contrast/target sizes;
 6. docs/asset mirror and pending visual/device checks.
@@ -91,18 +102,29 @@ tests or compilers `-fsyntax-only`.
   optical margin, integer/half-unit geometry and consistent stroke (1.5–2
   units, round caps/joins) or filled path style. Monochrome icons are
   single-ink/tintable shapes; brand fills resolve to canonical palette values
-  or approved `currentColor`/platform tint behavior.
+  or approved `currentColor`/platform tint behavior. The canonical scalable
+  and monochrome families each contain 48 semantic icons; do not invent an
+  ad-hoc glyph when a canonical entry exists.
 - Do not mix unrelated icon libraries or inconsistent stroke/fill styles in a
   surface. Add missing icons as reviewed canonical SVGs and inventory entries
   rather than ad-hoc glyphs.
-- Keep app icons (`icons/app/openi2pd-*.svg`) on the shared 64×64 plate and
-  palette; optional mail/IRC badges are additive inside the safe area and do
-  not alter the core mark. Do not imply unpublished or unvalidated support.
-- Platform mapping: Android adaptive/foreground/background/API 33+ monochrome,
-  monochrome notification and Quick Settings tile, scalable/monochrome
-  shortcuts, toolbar/About awareness; Windows ICO 16/24/32/48/64/128/256 px;
-  Linux hicolor `openi2pd`; docs favicon; TUI uses semantic roles/text, not
-  bitmap icons; FreeDOS ASCII-only/no validated adaptation.
+- Keep app icons (`icons/app/openi2pd-*.svg`) on the shared 64×64 navy plate
+  with canonical symbol geometry and one distinct additive 20 px badge inside
+  the safe area; optional mail/IRC badges are additive and do not alter or
+  obscure the core mark. Do not imply unpublished or unvalidated support.
+- Platform mapping: Android launcher foreground/background, API 33+
+  monochrome, splash, notification and Quick Settings tile and toolbar marks
+  derive from `symbol.svg`; Android action and static shortcut drawables are
+  existing Material-style theme-tinted vectors (for example `ic_dashboard`,
+  `ic_transfers`, `ic_mail`, `ic_irc`, `ic_settings`) and are not all
+  generated exports of the canonical scalable/monochrome families. On Windows
+  builds with an RC compiler, executables embed `VERSIONINFO` and interim
+  `Win32/openi2pd.ico` via `Win32/Resource*.rc2`; distinct
+  `Win32/openi2pd-{tui,mail,irc}.ico` files are pending generation from
+  canonical app SVGs and installer shortcuts fall back to `i2pd.exe` until
+  present. Linux hicolor `openi2pd`; docs favicon;
+  TUI uses semantic roles/text, not bitmap icons; FreeDOS ASCII-only/no
+  validated adaptation.
 - Provide localized accessible names for meaningful icon controls in all four
   languages; mark decorative icons decorative; never encode state only in
   icon color/shape/animation. Keep 48 dp Android targets, 24 CSS px pointer
@@ -112,22 +134,33 @@ tests or compilers `-fsyntax-only`.
 
 ## Known issues and decisions
 
-- The branding validator checks the expanded canonical/mirror inventory,
-  every required scalable/monochrome/app SVG's vector/security constraints and
-  canonical fills, and palette/token/literal consistency according to its
-  current source; it still does not validate platform rendering, launcher
-  masking, notification/tile legibility or TalkBack behavior. Read its source
-  and `docs/branding/assets.md`.
+- The branding validator checks the expanded canonical/mirror inventory
+  (including the 48 scalable and 48 monochrome icons and expanded root
+  variants), every required SVG's vector/security constraints and canonical
+  fills, and palette/theme/token/literal consistency according to its current
+  source. Generic theme-tinted Android UI action drawables are deliberately
+  skipped from fill checks. It does not validate Android action-drawable
+  parity, platform rendering, launcher masking, notification/tile legibility,
+  shortcut routing or TalkBack behavior. Read its source and
+  `docs/branding/assets.md`.
 - Optional mail/IRC app icons exist in the development tree
-  (`openi2pd-mail.svg`, `openi2pd-irc.svg`), but those clients are not part of
-  published 4.2.0 packages; avoid store/release claims.
+  (`openi2pd-mail.svg`, `openi2pd-irc.svg`) with the canonical symbol-plus-badge
+  design; package inclusion remains an explicit opt-in profile and must not be
+  inferred from the icon presence. `Win32/openi2pd-{tui,mail,irc}.ico` binaries
+  are still pending generation; only `Win32/openi2pd.ico` exists.
+- Android static launcher shortcuts reuse existing theme-tinted action
+  drawables rather than separate canonical family exports; `MainActivity`
+  consumes and routes the `OPEN_*` actions once with rotation/setup handling.
+  There is no home-screen app widget; `Widget.OpenI2Pd.*` names are Material
+  component styles.
 - `icon-small.svg` is a 64×64 compact symbol for small-size identity, distinct
   from the 24×24 action-icon grid.
 - ReactOS/FreeDOS have no release iconography or validated adaptation;
   FreeDOS may use only the lowercase `openi2pd` text or
   `terminal/compact-ascii.txt`.
 - Static SVG checks do not prove optical alignment, launcher masking,
-  notification legibility, themed-icon tinting or TalkBack behavior.
+  notification legibility, themed-icon tinting, shortcut rendering or
+  TalkBack behavior.
 
 ## Do not
 
@@ -146,10 +179,12 @@ tests or compilers `-fsyntax-only`.
 - Prepare manual-CI view of the branding/link/nav validators and relevant
   Android/TUI/packaging checks without running them locally.
 - Inspect SVG geometry and forbidden tags, viewBoxes, palette fills,
-  dimensions of generated resources, references, labels and mirror equality
-  statically.
+  dimensions of generated resources, Windows resource scripts and icon
+  fallback, Android drawable tinting/references, shortcut labels and mirror
+  equality statically.
 - List visual/device icon checks (adaptive/monochrome/themes, notification/
-  tile/shortcuts, Windows ICO sizes, Linux icons, docs favicon) as pending.
+  tile/shortcuts, Windows PE resources/ICO sizes, Linux icons, docs favicon) as
+  pending.
 
 ## Tracking
 

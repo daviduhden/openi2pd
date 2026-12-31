@@ -38,16 +38,24 @@ emulators and local compiler `-fsyntax-only` (as well as builds/generators).
 ## Inspect first
 
 - `android/app/src/main/res/values/colors.xml`,
-  `values-night/colors.xml`, `values/styles.xml`, `values/dimens.xml`,
-  `values/strings.xml` and the `values-es`/`values-ru`/`values-zh-rCN` catalogs.
+  `values-night/colors.xml`, `values/themes.xml`, `values-v31/themes.xml`,
+  `values/appearance.xml`, `values/motion.xml`, `values/styles.xml`,
+  `values/dimens.xml`, `values/strings.xml` and the
+  `values-es`/`values-ru`/`values-zh-rCN` catalogs.
 - `android/app/src/main/res/drawable/ic_logo*.xml`,
   `ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml`,
   `bg_logo_plate.xml`, `mipmap-anydpi/ic_launcher.xml`,
-  `mipmap-anydpi-v33/ic_launcher.xml` and notification/tile resources.
+  `mipmap-anydpi-v33/ic_launcher.xml`, notification/tile resources and
+  theme-tinted action drawables (`ic_*.xml`).
+- `android/app/src/main/res/xml/shortcuts.xml`,
+  `android/app/src/main/AndroidManifest.xml` shortcut metadata and
+  `android/app/src/test/java/dev/uhden/i2pd/router/AndroidBrandingResourcesTest.java`.
 - `UiAppearance.java`, `SettingsFragment.java`, `UiFactory.java`,
-  `MainActivity.java` and About/shortcut resources for appearance behavior.
+  `MainActivity.java` and About/shortcut resources for appearance and
+  shortcut behavior.
 - `assets/branding/symbol*.svg`, `assets/branding/icons/app/openi2pd-*.svg`,
-  `icons/monochrome/*.svg`, `assets/branding/colors.md`, `design-tokens.json`.
+  `icons/scalable/*.svg`, `icons/monochrome/*.svg`,
+  `assets/branding/colors.md`, `design-tokens.json`.
 - `android/fastlane/metadata/android/`, `docs/android-modernization.md`,
   `docs/user-guide/android/recovery.md`, `docs/design/BRAND-GUIDELINES.md`,
   `docs/design/ICONOGRAPHY.md` and `docs/design/DESIGN-SYSTEM.md`.
@@ -97,21 +105,35 @@ validators or compilers `-fsyntax-only`.
   `tertiary`, `surface`/`background`/`on-surface`/`on-background`,
   `surface-variant`/`on-surface-variant`, `outline`/`outline-variant`,
   `error`/`on-error`, `surface-container-*`, `selected`/`focus`. Do not add
-  independent brand hex values in XML or Java.
-- Appearance: support system, light, dark and OLED black; high contrast uses
-  stronger text/control/outlines and takes precedence over optional dynamic
-  color; dynamic color preserves the brand accent where used and must not
-  weaken contrast; OLED keeps raised surfaces distinct from black. Motion
-  requires animator capability and the app motion preference; disable
-  indeterminate/decorative motion when reduced motion applies.
+  independent brand hex values in XML or Java. `brand_surface_container*`
+  must map to canonical `surface-container*` tokens
+  (`brand_surface_container` is `#DCE7EF` light and `#273746` night), not
+  substitute background/surface-variant.
+- Appearance: support system, light, dark and OLED black using the canonical
+  `light`, `dark` and `oled` theme sets; high contrast uses the canonical
+  `high-contrast` roles (`ThemeOverlay.OpenI2Pd.HighContrast`) and takes
+  precedence over optional dynamic color. Dynamic color preserves the brand
+  accent where used and must not weaken contrast; OLED uses pure black
+  background/surface/lowest container while keeping raised surfaces, outlines
+  and accents distinct. Motion requires animator capability and the app motion
+  preference; disable indeterminate/decorative motion when reduced motion
+  applies.
 - Launcher: adaptive icon foreground/background on the canonical
   `ic-launcher-background` plate with the symbol inside the 72 dp safe zone;
   API 33+ monochrome/themed layer; no legacy PNG mipmap fallback; splash uses
   platform API 31+ attributes. Notification and Quick Settings tile icons use
   the monochrome symbol with transparent padding, never a color launcher
-  bitmap. Shortcuts use distinct scalable/monochrome icons and translated
-  labels. Toolbar/About use a light/dark-aware symbol or horizontal lockup and
-  preserve license/attribution text.
+  bitmap. Static shortcuts are registered in `res/xml/shortcuts.xml` via
+  `android.app.shortcuts` metadata on `MainActivity`: five entries (`home`,
+  `torrents`, `mail`, `irc`, `settings`) with localized short/long labels in
+  all four catalogs and existing theme-tinted vector icons
+  (`ic_dashboard`, `ic_transfers`, `ic_mail`, `ic_irc`, `ic_settings`). Their
+  `OPEN_*` intent actions are consumed once by `MainActivity`, persisted
+  across rotation/async setup decisions and routed to Home/Torrents/Mail/IRC/
+  Settings when available. There is no home-screen app widget;
+  `Widget.OpenI2Pd.*` names are Material component styles. The toolbar uses the theme-tinted monochrome symbol and About uses
+  `ic_logo` on `bg_logo_plate` with semantic text roles and preserved
+  license/attribution text.
 - Accessibility: TalkBack content descriptions all four locales, decorative
   icons marked decorative, 48 dp touch targets, 3:1 non-text/focus contrast,
   font scaling up to 200%, RTL, no status conveyed only by icon color or
@@ -121,8 +143,15 @@ validators or compilers `-fsyntax-only`.
   claims and no private data; screenshots must be sanitized and show current
   openi2pd imagery, not old purple i2pd web-console UI. Translation/store
   validation and editorial review remain pending until manually performed.
+- Launcher foreground/background/monochrome, splash, toolbar, notification
+  and Quick Settings marks derive from canonical `symbol.svg` (`ic_logo*`,
+  `ic_launcher_*`, `bg_logo_plate`). Android action and shortcut drawables are
+  Material-style theme-tinted vectors; they are not all generated exports of
+  the canonical scalable/monochrome families, and the branding validator
+  deliberately skips them from fill checks. Do not claim path parity or add
+  hardcoded brand hex.
 - No runtime icon fonts, downloaded assets, external fonts or tracking
-  images; all icon resources derive from canonical vector sources.
+  images.
 - Keep the legal header and existing Java 25/Android conventions from
   `openi2pd-android` and `openi2pd-i18n`.
 
@@ -133,11 +162,18 @@ validators or compilers `-fsyntax-only`.
   label is lowercase `openi2pd`.
 - Existing `UiAppearance` reads system/light/dark/OLED choices before
   inflation; high contrast overrides dynamic color; dynamic color retains the
-  brand accent; motion checks animator scale and the app preference. Preserve
+  brand accent; OLED uses the canonical `oled` set with pure-black base
+  surfaces; motion checks animator scale and the app preference. Preserve
   these behaviors and their tests; device verification remains pending.
 - Existing launcher resources include adaptive and API 33 monochrome layers
   without legacy PNG mipmaps; minSdk is 29. Keep new resource qualifiers and
-  `values-*` catalogs aligned with all four locales.
+  `values-*` catalogs aligned with all four locales. Android surface-container
+  resources were corrected to the canonical `surface-container` values
+  (`#DCE7EF` light and `#273746` night); preserve them.
+- Static shortcut resources and labels are covered by the prepared
+  `AndroidBrandingResourcesTest` source contract. `MainActivity` consumes the
+  `OPEN_*` actions safely with rotation/setup handling; device/launcher
+  verification remains pending. No app widget exists.
 - Fastlane metadata is fixture/editorial work; do not claim store publication
   or visual acceptance from static inspection. The I18N and Android skills own
   translation parity and service/lifecycle contracts.
@@ -163,11 +199,13 @@ validators or compilers `-fsyntax-only`.
 - Prepare manual-CI Android JVM/Lint and device lanes plus the branding,
   locale and docs checks without running them locally.
 - Inspect XML/vector syntax, palette values, resource references/qualifiers,
-  all four locale catalogs, Fastlane metadata and icon/source mapping
-  statically.
-- Record launcher/themed icon, notification/tile, shortcut, themes (system/
-  light/dark/OLED/high contrast/dynamic), large text/RTL/TalkBack, reduced
-  motion and screenshot/store checks as pending device/manual validation.
+  all four locale catalogs, Fastlane metadata, static shortcut metadata and
+  icon/source mapping statically.
+- Record launcher/themed icon, notification/tile, static shortcut labels/
+  icons and implemented routing, themes (system/light/dark/OLED/high
+  contrast/dynamic), surface-container surfaces, large text/RTL/TalkBack,
+  reduced motion and screenshot/store checks as pending device/manual
+  validation. Do not claim visual or device validation.
 
 ## Tracking
 

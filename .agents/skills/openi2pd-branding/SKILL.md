@@ -40,20 +40,32 @@ apply.
 ## Inspect first
 
 - `assets/branding/` inventory: root legacy assets, `wordmark.svg`,
-  `logo-vertical.svg`, horizontal/symbol light-dark-monochrome variants,
+  `wordmark-light.svg`, `wordmark-monochrome.svg`, `logo-vertical.svg`,
+  horizontal/symbol light-dark-monochrome variants, the explicit
+  `logo-horizontal-monochrome-light.svg`,
+  `logo-horizontal-high-contrast.svg`, `symbol-high-contrast.svg`,
   `logo-high-contrast.svg`, `icon-small.svg`, `icon-distribution.svg`,
-  `icons/{app,scalable,monochrome}/`, `colors/`, `design-tokens.json`,
-  `github/`, `terminal/` and `guidelines/`.
+  `icons/{app,scalable,monochrome}/` (six app icons on the shared
+  symbol-plus-badge design; 48 scalable and 48 monochrome semantic icons),
+  `colors/`, `design-tokens.json`, `github/`, `terminal/` and `guidelines/`.
 - `assets/branding/colors.md` (numeric palette source) and the
   `assets/branding/colors/palette.json`, `palette.css` and
-  `design-tokens.json` exports.
+  `design-tokens.json` exports with the `light`, `dark`, `high-contrast` and
+  `oled` theme sets.
 - `docs/design/BRAND-GUIDELINES.md`, `docs/design/DESIGN-SYSTEM.md`,
   `docs/design/ICONOGRAPHY.md`, `docs/design/SOCIAL-PREVIEW.md`,
   `docs/branding/*`, `docs/REBRANDING.md`, `docs/assets/README.md`,
-  `docs/stylesheets/brand.css`, `docs/mkdocs.yml` and `NOTICE`.
+  `docs/stylesheets/brand.css`, `docs/mkdocs.yml`,
+  `contrib/openi2pd.metainfo.xml` (localized AppStream metadata), `NOTICE` and
+  `debian/copyright`.
 - Generated platform assets: `contrib/artwork/`, `contrib/openi2pd.desktop`,
-  `Win32/openi2pd.ico`, `docs/img/logo.png`, `docs/img/favicon.ico` and
-  Android launcher/vector resources.
+  `Win32/openi2pd.ico`, `Win32/Resource.rc2`,
+  `Win32/Resource{Tui,Mail,Irc}.rc2` (per-executable `VERSIONINFO` and
+  interim icon selection), `docs/img/logo.png`, `docs/img/favicon.ico` and
+  Android launcher/vector resources. Distinct
+  `Win32/openi2pd-{tui,mail,irc}.ico` binaries are pending generation from
+  the canonical application SVGs; the resource scripts and installer use the
+  documented `i2pd.exe` icon fallback until they exist.
 - `tools/scripts/validate-branding.pl`, `tools/scripts/sync-branding-assets.sh`
   (inspect only; do not run) and the current tests/docs that describe their
   coverage.
@@ -107,16 +119,29 @@ Do not let specialists run renderers, `validate-branding.pl`,
   retained Windows installer directory/artifact names and legacy packaging
   artwork filename). Never recase or translate `openi2pd`.
 - Numeric palette values live only in `assets/branding/colors.md`; exports
-  and platform files must match. Use semantic roles for text/controls; teal
-  and blue are graphic accents and do not meet 4.5:1 normal-text contrast on
-  white. Target 4.5:1 text and 3:1 UI/graphics (WCAG 2.2 AA).
+  and platform files must match. The palette and machine exports define four
+  theme sets: `light`, `dark`, `high-contrast` and `oled` (OLED uses pure
+  black background/surface/lowest container with distinct raised containers
+  and outlines; high contrast shares the navy/white geometry and stronger
+  roles). Use semantic roles for text/controls; teal and blue are graphic
+  accents and do not meet 4.5:1 normal-text contrast on white. Target 4.5:1
+  text and 3:1 UI/graphics (WCAG 2.2 AA). `docs/stylesheets/brand.css`
+  consumes canonical `--oi-font-*` typography variables derived from
+  `design-tokens.json` without importing any font.
 - SVG masters must stay real vector geometry with a `viewBox`; no embedded
   raster, `data:image`, `<text>`, `font-family`, `@font-face`, `<script>` or
   remote `xlink:href`. Do not auto-trace pixels into huge polygon counts.
-- Provide explicit light/dark/monochrome/high-contrast variants; do not rely on
-  CSS filters or automatic inversion. Keep clear space (~13% symbol height)
-  and minimum sizes (vertical 96 px, horizontal 160 px, symbol 16 px, wordmark
-  72 px).
+- Provide explicit light/dark/monochrome/high-contrast variants, including
+  `wordmark-light.svg`, `wordmark-monochrome.svg`,
+  `logo-horizontal-monochrome-light.svg`,
+  `logo-horizontal-high-contrast.svg` and `symbol-high-contrast.svg`; do not
+  rely on CSS filters or automatic inversion. Keep clear space (~13% symbol
+  height) and minimum sizes (vertical 96 px, horizontal 160 px, symbol 16 px,
+  wordmark 72 px).
+- Application icons (`icons/app/openi2pd-*.svg`) use the shared 64×64 navy
+  plate, canonical symbol geometry and one distinct additive badge inside the
+  safe area; the badge never replaces or obscures the core mark. Optional
+  mail/IRC badges do not imply published release support.
 - README uses `assets/branding/github/banner.svg` (or horizontal lockup) with
   alt text; social preview source is 1280×640 and is rasterized/uploaded only
   manually in authorized tooling. No external fonts, icon fonts, tracking
@@ -133,12 +158,30 @@ Do not let specialists run renderers, `validate-branding.pl`,
 
 ## Known issues and decisions
 
-- The validator now checks the expanded inventory and recursive mirror,
-  SVG vector/security constraints and canonical fills, documented aliases and
-  pinned digests, palette/design-token JSON/CSS exports and literals, platform
-  palette literals and localized launcher strings according to its current
-  source; confirm the script before claiming coverage. Static checks still do
-  not render assets or prove Android/TUI/docs/social/device rendering.
+- The validator checks the expanded inventory and recursive mirror, SVG
+  vector/security constraints and canonical fills, documented aliases and
+  pinned digests, the `light`/`dark`/`high-contrast`/`oled` semantic roles and
+  token groups in palette JSON/CSS and `design-tokens.json`, CSS color
+  literals, platform palette literals, brand-vector fills, generic theme-tinted
+  Android action icons deliberately skipped from fill checks, and localized
+  desktop/Windows launcher strings according to its current source. It does
+  not validate typography CSS parity, per-executable Windows PE resources,
+  AppStream localization, rendering or device behavior; confirm the script
+  before claiming coverage.
+- `debian/copyright` attributes `assets/branding/*` and the
+  `docs/assets/branding/*` mirror to the openi2pd project (David Uhden Collado
+  and project contributors) as openi2pd-provided artwork under BSD-3-Clause,
+  not upstream i2pd assets. Keep the C2PA/provenance comment and the no
+  exclusive human-authorship statement for the supplied `logo-original.png`.
+- On Windows builds with a resource compiler, `i2pd.exe`, `i2pd-tui.exe`,
+  `i2pd-mail.exe` and `i2pd-irc.exe` embed `VERSIONINFO` resources derived
+  from `version.h`; the three client executables currently embed the interim
+  `Win32/openi2pd.ico`. Distinct `Win32/openi2pd-{tui,mail,irc}.ico` files are
+  pending generation from the canonical application SVGs, and the installer
+  falls back to the `i2pd.exe` icon until they exist.
+- `contrib/openi2pd.metainfo.xml` carries Spanish, Russian and Simplified
+  Chinese `<summary>`/description entries alongside English; AppStream schema
+  validation belongs to the packaging/manual CI lane and is not run locally.
 - `docs/mkdocs.yml` uses `assets/branding/logo-horizontal-light.svg` on the navy
   Read the Docs sidebar; the body lockup uses a canonical white contrast plate
   in `docs/stylesheets/brand.css` to remain readable in light and dark themes.
@@ -168,12 +211,13 @@ Do not let specialists run renderers, `validate-branding.pl`,
 - Prepare manual-CI runs of `perl tools/scripts/validate-branding.pl`,
   `perl tools/scripts/check-doc-links.pl docs` and
   `perl tools/scripts/check-doc-nav.pl` without executing them locally.
-- Inspect `git diff --check`, relative links, anchor targets, palette literals,
-  SVG forbidden elements, PNG/ICO dimensions and mirror byte equality by
-  reading files.
+- Inspect `git diff --check`, relative links, anchor targets, palette/theme
+  literals, SVG forbidden elements, PNG/ICO dimensions, Windows resource
+  scripts/installer fallback and mirror byte equality by reading files.
 - Record visual checks (GitHub light/dark README, social crop, MkDocs light/dark,
-  Windows/Linux/Android icon rendering, store metadata) as pending manual
-  validation, not as performed.
+  Windows/Linux/Android icon rendering, Windows PE resources, AppStream
+  metadata validation, store metadata) as pending manual validation, not as
+  performed.
 
 ## Tracking
 

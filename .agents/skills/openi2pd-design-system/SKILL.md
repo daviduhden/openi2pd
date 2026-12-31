@@ -42,8 +42,9 @@ compiler `-fsyntax-only`, builds, scripts, validators and generators.
   `docs/assets/branding/guidelines/DESIGN-SYSTEM.md` (byte-identical copies);
   `docs/stylesheets/brand.css`, `docs/mkdocs.yml`.
 - `docs/user-guide/tui/themes.md`, `docs/tui-ipc.md` (`tui/Theme.h` contract),
-  `android/app/src/main/res/values*/colors.xml` and styles,
-  `libi2pd_client/HTTPProxy.cpp`, packaging/Windows defaults.
+  `android/app/src/main/res/values*/colors.xml`, `values*/themes.xml`,
+  `values/appearance.xml`, `values/motion.xml` and styles,
+  `libi2pd_client/HTTPProxy.cpp`, packaging/Windows resource defaults.
 - `docs/testing.md`, `docs/branding/colors.md`, `docs/branding/assets.md` and
   current validation notes.
 
@@ -89,13 +90,25 @@ renderers, Gradle, ncurses or compilers `-fsyntax-only`.
   Platform code uses semantic `--oi-*`, Android theme attributes, `ThemeRole`
   or equivalent role names. Approximate ANSI/8/16-color values are documented
   approximations, not brand tokens.
-- Keep light and dark role sets complete. Maintain doc CSS using variables
-  derived from canonical palette values, including contrast plates via a
-  canonical token; use `color-mix`/variables rather than raw `rgba`/hex
-  literals. No external font/script imports.
+- Keep all four role sets complete: `light`, `dark`, `high-contrast` and
+  `oled`. `palette.css` exposes the explicit variant blocks as
+  `:root[data-theme="high-contrast"]` and `:root[data-theme="oled"]`.
+  `high-contrast` strengthens foreground/outline/focus roles and collapses
+  low containers onto the darkest surface; `oled` uses pure-black background,
+  surface and lowest container while keeping raised containers and outlines
+  distinct. Maintain doc CSS using variables derived from canonical palette
+  values, including contrast plates via a canonical token and canonical
+  `--oi-font-*` typography variables; use `color-mix`/variables rather than
+  raw `rgba`/hex literals. No external font/script imports.
+- Android `brand_surface_container` maps to the canonical `surface-container`
+  role (`#DCE7EF` light, `#273746` night), and all `surface-container-*`
+  resources must match `colors.md`; do not substitute `background` or
+  `surface-variant` for the container role.
 - Use the platform system UI/monospace stacks and platform Windows fonts; never
   bundle a webfont or icon font. Display text in brand SVGs is converted to
-  paths.
+  paths. `docs/stylesheets/brand.css` exposes `--oi-font-sans`,
+  `--oi-font-mono`, size, weight, line-height and letter-spacing variables
+  derived from the canonical type roles without importing fonts.
 - Spacing/shape/motion/elevation use the reference scales in the design-system
   doc and token export; motion is functional, optional and disabled by reduced
   motion. Never add decorative animation to docs or brand art.
@@ -103,8 +116,11 @@ renderers, Gradle, ncurses or compilers `-fsyntax-only`.
   rings are visible (2 px outline, offset) and at least 3:1 against adjacent
   colors. Disabled content has explanatory text where needed.
 - Android mapping: `colorPrimary`/`onPrimary` -> `primary`/`on-primary`, etc.;
-  high contrast overrides optional dynamic color; dynamic color preserves
-  brand accent contrast. OLED keeps raised surfaces distinct from black.
+  `ThemeOverlay.OpenI2Pd.HighContrast` resolves stronger roles from the
+  canonical palette, `Oled` overrides background/surface/lowest container to
+  pure black while keeping raised surfaces distinct, and `HighContrast` takes
+  precedence over optional dynamic color. Dynamic color preserves brand accent
+  contrast.
 - TUI mapping uses `on-surface`, `surface-variant`, `selected`,
   `primary-container`, `focus`/`on-secondary`, errors/warnings/success and
   text cues; respect `NO_COLOR` and monochrome/8/16/256/truecolor fallbacks.
@@ -114,19 +130,28 @@ renderers, Gradle, ncurses or compilers `-fsyntax-only`.
 
 ## Known issues and decisions
 
-- `docs/stylesheets/brand.css` defines canonical `--oi-*` variables for light
-  and dark, derives input/plate/focus tokens, and avoids `#FFFFFF`/`rgba`
-  literals outside the canonical variable declarations. The Read the Docs
-  sidebar uses the navy token and a light-on-dark logo asset; the content
-  lockup uses a canonical white plate class.
+- `docs/stylesheets/brand.css` defines canonical `--oi-*` color variables for
+  light and dark plus `--oi-font-*` typography variables mapped to canonical
+  type roles in `rem` equivalents; it derives input/plate/focus tokens and
+  avoids `#FFFFFF`/`rgba` literals outside canonical declarations. The Read
+  the Docs sidebar uses the navy token and a light-on-dark logo asset; the
+  content lockup uses a canonical white plate class. The document stylesheet
+  does not consume the `high-contrast`/`oled` data-theme blocks from
+  `palette.css`.
 - The branding validator's regex checks `--oi-*` hex declarations against
-  `colors.md`; keep every value canonical even when adding new derived tokens.
+  `colors.md`, requires all four themes and semantic roles in palette JSON/CSS
+  and `design-tokens.json`, and checks CSS hex literals; keep every color
+  value canonical even when adding new derived tokens. It does not validate
+  typography variable parity or rendered font behavior.
 - The design-token JSON/CSS exports, guideline mirrors and expanded palette
   files are validated statically by the branding checker according to its
-  current source (roles, token groups, JSON/CSS parsing, canonical literals and
-  mirror equality); rendering and device appearance remain manual checks.
+  current source (four theme sets, required roles/token groups, JSON/CSS
+  parsing, canonical color literals and mirror equality); rendering, contrast
+  and device appearance remain manual checks.
 - Contrast ratios recorded in `colors.md` are reference pairs; any new pair
-  needs its own WCAG calculation and manual rendering check.
+  needs its own WCAG calculation and manual rendering check. High-contrast and
+  OLED role values are recorded in `colors.md`; do not compute unverified
+  ratios in prose.
 - ReactOS/FreeDOS require no design tokens beyond plain ASCII text; do not
   create color, theme or icon requirements for them.
 
@@ -149,9 +174,11 @@ renderers, Gradle, ncurses or compilers `-fsyntax-only`.
   `perl tools/scripts/check-doc-links.pl docs`,
   `perl tools/scripts/check-doc-nav.pl` and the relevant Android/TUI manual
   lanes without executing them locally.
-- Inspect CSS/token syntax, test expectations, contrast references, docs
-  anchors and mirror equality by static review.
-- Record visual/theme/device checks as pending manual validation.
+- Inspect CSS/token syntax, typography variables, Android overlay/color
+  mappings, test expectations, contrast references, docs anchors and mirror
+  equality by static review.
+- Record visual/theme/device checks (including high-contrast/OLED variants and
+  docs typography) as pending manual validation.
 
 ## Tracking
 

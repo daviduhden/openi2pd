@@ -20,7 +20,7 @@ and conflict with its names:
   be used with the git base; check upstream service-file changes when
   switching variants.
 
-The source is `OpenI2PD`'s git repository pinned to the reviewed commit in
+The source is the `openi2pd` git repository pinned to the reviewed commit in
 the `#commit=` source fragment, with no fixed source checksum (`SKIP`).
 `pkgver()` removes the `v` tag prefix and emits
 `RELEASE.rREVISION.gHASH` during a build; the static `pkgver` and `.SRCINFO`
