@@ -100,8 +100,9 @@ that principal explicitly. Do not replace this with a `NULL` DACL or
   `CreateNamedPipe` it applies the label explicitly with
   `SetSecurityInfo(..., LABEL_SECURITY_INFORMATION, ...)` on the first
   instance's handle, whose `FILE_FLAG_FIRST_PIPE_INSTANCE` bit also grants
-  `WRITE_OWNER`. Canonical SID parsing rejects broad groups and malformed
-  package SIDs.
+  `WRITE_OWNER`, and reads the mandatory label back before publishing the
+  listener. Canonical SID parsing rejects broad groups and malformed package
+  SIDs.
 - An oversized or malformed message-mode record closes the pipe. The receive
   buffer is one byte over the maximum legal frame, so every larger record is
   terminal and cannot become a valid prefix plus a separate tail frame.

@@ -505,8 +505,9 @@ worker exit; retain both without removing containment to change results.
   low-integrity mandatory label after creation with
   `SetSecurityInfo(..., LABEL_SECURITY_INFORMATION, ...)` on that first handle:
   its flag also grants `WRITE_OWNER`, while an object-creation SACL needs
-  `SeSecurityPrivilege` and may be ignored. `ncalrpc`/MIDL and raw
-  ALPC/`Nt*` port APIs are rejected; do not introduce them.
+  `SeSecurityPrivilege` and may be ignored. Read the mandatory label back
+  with `GetSecurityInfo` before publishing the listener. `ncalrpc`/MIDL and
+  raw ALPC/`Nt*` port APIs are rejected; do not introduce them.
 - A worker proves its spawn with `WorkerHello` (protocol v5: role + 32-byte
   nonce) after `ConnectBound`; the server first reads that bounded first frame
   from the pipe, then impersonates the client and checks user SID,

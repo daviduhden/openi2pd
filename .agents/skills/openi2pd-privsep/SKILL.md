@@ -984,9 +984,9 @@ Windows worker pipes use canonical SID validation and a low-integrity
 no-write-up mandatory label when serving low-integrity/AppContainer peers.
 Apply the label explicitly with
 `SetSecurityInfo(..., LABEL_SECURITY_INFORMATION, ...)` on the first-instance
-pipe handle (the `FILE_FLAG_FIRST_PIPE_INSTANCE` bit also grants `WRITE_OWNER`);
-object-creation SACLs require `SeSecurityPrivilege`, which is not enabled.
-Restricted
+pipe handle (the `FILE_FLAG_FIRST_PIPE_INSTANCE` bit also grants `WRITE_OWNER`)
+and read the label back before listening; object-creation SACLs require
+`SeSecurityPrivilege`, which is not enabled. Restricted
 tokens validate enabled privileges/admin denial, the user/Builtin
 Users/Everyone/Restricted Code restricting SID set (the last two let the
 loader open `\KnownDlls`; private DACLs still exclude them), low integrity

@@ -460,8 +460,9 @@ public:
 	 * no-write-up; an AppContainer SID always requires that label because a
 	 * lowbox client cannot write to a medium-integrity object. The label is
 	 * applied explicitly with SetSecurityInfo(LABEL_SECURITY_INFORMATION) on
-	 * the first-instance handle (which also carries WRITE_OWNER), so no
-	 * SeSecurityPrivilege is required. The name must be free:
+	 * the first-instance handle (which also carries WRITE_OWNER) and read back
+	 * before listening, so no SeSecurityPrivilege is required. The name must
+	 * be free:
 	 * FILE_FLAG_FIRST_PIPE_INSTANCE fails instead of joining a squatted name.
 	 *
 	 * Exactly one instance exists and a successful accept consumes it: a

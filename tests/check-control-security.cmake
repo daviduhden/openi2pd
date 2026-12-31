@@ -1430,6 +1430,8 @@ foreach(required IN ITEMS
     "SetSecurityInfo ("
     "LABEL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, sacl)"
     "SetSecurityInfo(pipe low label):"
+    "HasLowIntegrityMandatoryLabel (readSacl)"
+    "pipe low-integrity label readback failed"
     "TokenIsAppContainer"
     "PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES"
     "DuplicateHandle"

@@ -379,6 +379,28 @@ namespace
 		return true;
 	}
 
+	bool HasLowIntegrityMandatoryLabel (PACL sacl)
+	{
+		if (!sacl) return false;
+		ACL_SIZE_INFORMATION info { };
+		if (!GetAclInformation (sacl, &info, sizeof (info), AclSizeInformation)) return false;
+		bool lowLabel = false;
+		for (DWORD index = 0; index < info.AceCount; ++index)
+		{
+			void * raw = nullptr;
+			if (!GetAce (sacl, index, &raw) || !raw) return false;
+			const auto * header = static_cast<const ACE_HEADER *> (raw);
+			if (header->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE) return false;
+			const auto * ace = static_cast<const SYSTEM_MANDATORY_LABEL_ACE *> (raw);
+			PSID labelSid = reinterpret_cast<PSID> (const_cast<DWORD *> (&ace->SidStart));
+			if ((ace->Mask & SYSTEM_MANDATORY_LABEL_NO_WRITE_UP) == 0
+				|| !SidMatchesWellKnownSid (labelSid, L"S-1-16-4096"))
+				continue;
+			lowLabel = true;
+		}
+		return lowLabel;
+	}
+
 	bool BuildPipeSecurity (const std::wstring & userSid, const std::wstring & extraSid, bool lowIntegrityPeer,
 		PSECURITY_DESCRIPTOR & descriptor, std::string & error)
 	{
@@ -1861,6 +1883,17 @@ i2p::expected<WindowsServer, std::string> WindowsServer::Create (
 			LocalFree (descriptor);
 			return i2p::unexpected ("SetSecurityInfo(pipe low label): " + Win32ErrorText (labelError));
 		}
+		PSECURITY_DESCRIPTOR readDescriptor = nullptr;
+		PACL readSacl = nullptr;
+		const DWORD readError = GetSecurityInfo (
+			pipe, SE_KERNEL_OBJECT, LABEL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, &readSacl, &readDescriptor);
+		LocalPtr readGuard (readDescriptor);
+		if (readError != ERROR_SUCCESS || !HasLowIntegrityMandatoryLabel (readSacl))
+		{
+			CloseHandle (pipe);
+			LocalFree (descriptor);
+			return i2p::unexpected ("pipe low-integrity label readback failed");
+		}
 	}
 	return WindowsServer (pipe, pipeName, userSid, descriptor);
 }
@@ -2189,7 +2222,8 @@ i2p::expected<WindowsChannel, std::string> WindowsChannel::ConnectBound (
 		lastError = GetLastError ();
 		if (std::chrono::steady_clock::now () >= deadline) break;
 		if (lastError != ERROR_PIPE_BUSY && lastError != ERROR_FILE_NOT_FOUND)
-			return i2p::unexpected ("CreateFile(worker pipe): " + Win32ErrorText (lastError));
+			return i2p::unexpected (
+				"CreateFile(worker pipe) error " + std::to_string (lastError) + ": " + Win32ErrorText (lastError));
 		const DWORD remaining = RemainingDeadlineMs (deadline);
 		if (!remaining) break;
 		WaitNamedPipeW (pipeName.c_str (), std::min<DWORD> (remaining, 100));
@@ -3601,6 +3635,21 @@ int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, 
 	{
 		WorkerFault ("privsep worker: cannot connect to the supervisor pipe");
 		const std::string & error = connected.error ();
+		static constexpr const char * createPrefix = "CreateFile(worker pipe) error ";
+		if (error.rfind (createPrefix, 0) == 0)
+		{
+			unsigned long code = 0;
+			bool haveDigit = false;
+			for (size_t index = std::char_traits<char>::length (createPrefix); index < error.size () && error[index] != ':';
+				 ++index)
+			{
+				if (error[index] < '0' || error[index] > '9') return 26;
+				code = code * 10 + static_cast<unsigned long> (error[index] - '0');
+				if (code > 999) return 26;
+				haveDigit = true;
+			}
+			return haveDigit ? static_cast<int> (1000 + code) : 26;
+		}
 		if (error.find ("WaitNamedPipe/CreateFile") != std::string::npos) return 20;
 		if (error.find ("SetNamedPipeHandleState") != std::string::npos) return 21;
 		if (error.find ("GetNamedPipeServerProcessId") != std::string::npos) return 22;

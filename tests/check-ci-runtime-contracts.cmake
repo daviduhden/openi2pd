@@ -88,6 +88,10 @@ require_runtime_source("privsep/WindowsIpc.cpp"
   "LABEL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, sacl)")
 require_runtime_source("privsep/WindowsIpc.cpp"
   "SetSecurityInfo(pipe low label):")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "pipe low-integrity label readback failed")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "CreateFile(worker pipe) error ")
 require_runtime_source("tests/test-privsep-windows-ipc.cpp"
   "Sleep (500);\n\t\t\tSendHello (channel, WindowsWorkerRole::Storage, nonce, 7);")
 require_runtime_source("privsep/WindowsIpc.cpp"
