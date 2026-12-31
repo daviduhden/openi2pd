@@ -25,7 +25,7 @@ constexpr Session::Time Start { };
 
 Configuration Profile ()
 {
-	return { "chat.test.i2p", 6669, "Client", { "#room" }, false, Privacy::RequireOtr };
+	return { "chat.test.i2p", 6669, "Client", { "#room" }, false, Privacy::RequireOtr, { } };
 }
 
 void Expect (Session & session, std::string_view line)

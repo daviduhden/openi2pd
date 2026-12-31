@@ -23,7 +23,7 @@ using Frame = std::span<const std::uint8_t>;
 
 Configuration Profile (Privacy privacy = Privacy::Block)
 {
-	return { "chat.test.i2p", 6669, "Client", { "#room" }, false, privacy };
+	return { "chat.test.i2p", 6669, "Client", { "#room" }, false, privacy, { } };
 }
 
 std::uint64_t Long (Frame data)

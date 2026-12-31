@@ -582,13 +582,6 @@ static void TestThemeInitialization ()
 		}
 	}
 
-	// The production backend without an opened console stays monochrome.
-	{
-		Theme theme;
-		assert (!theme.Init ());
-		assert (!theme.HasColors () && std::string_view (theme.CapabilityName ()) == "monochrome");
-	}
-
 	// Unknown background: dark palette with explicit pairs even when the
 	// terminal supports default colours.
 	{

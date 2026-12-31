@@ -194,10 +194,11 @@ namespace client
 		{
 			std::lock_guard lock (destination.m_LeaseSetRequestMutex);
 			destination.m_NextLeaseSetRequestGeneration = generation;
-			auto & receipt = destination.m_PendingLeaseSetRequest.emplace ();
+			I2CPDestination::LeaseSetRequestReceipt receipt { };
 			receipt.generation = generation;
 			receipt.deadline = std::chrono::steady_clock::now ();
 			if (!expired) receipt.deadline += std::chrono::seconds (60);
+			destination.m_PendingLeaseSetRequest = std::move (receipt);
 		}
 
 		static void ExpireDelivery (I2CPDestination & destination, uint32_t token)

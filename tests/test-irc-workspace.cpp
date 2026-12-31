@@ -112,7 +112,7 @@ void TestReview ()
 
 void TestReopenedQuery ()
 {
-	Session session ({ "chat.i2p", 6668, "Guest", { }, false, Privacy::RequireOtr });
+	Session session ({ "chat.i2p", 6668, "Guest", { }, false, Privacy::RequireOtr, { } });
 	assert (session.Command ("/connect"));
 	session.Opened (Session::Clock::now ());
 	while (!session.Pending ().empty ()) session.Consume (session.Pending ().size ());

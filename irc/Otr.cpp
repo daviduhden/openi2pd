@@ -334,7 +334,8 @@ struct Batch
 		if (!header.Read (wire) || header.from != local || !header.to) return false;
 		const std::string peerName (peer);
 		Batch one { user, account, peerName, local, header.to };
-		if (!one.Matches (account, Protocol, peer) || !one.Add (wire, false) || one.failed || one.frames.empty ())
+		if (!one.Matches (account.c_str (), Protocol, peer) || !one.Add (wire, false) || one.failed
+			|| one.frames.empty ())
 			return false;
 		auto & frames = (*pollPending)[peer];
 		frames.insert (frames.end (), std::make_move_iterator (one.frames.begin ()),

@@ -946,8 +946,8 @@ void Selections ()
 	assert (searched.Filter ("alpha\tbeta") == std::vector<size_t> { 0 });
 	assert (LocalMatch (Outgoing { "one", "copy", "blind", "Hello World", "line\n", { { "report.bin", "x" } } },
 		"hello blind report.bin"));
-	assert (!LocalMatch (Outgoing { "one", "Hello" }, "hello absent"));
-	assert (LocalMatch (Outgoing { "one" }, "  \t "));
+	assert (!LocalMatch (Outgoing { "one", "", "", "Hello", "", { } }, "hello absent"));
+	assert (LocalMatch (Outgoing { "one", "", "", "", "", { } }, "  \t "));
 
 	auto same = ScanReplies ("one", false);
 	const auto next = Scan (same, "a", "x", true, &previous);

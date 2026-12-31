@@ -158,7 +158,7 @@ struct Peer
 			direction == WaitFor::Write ? &writes : nullptr, nullptr, &interval);
 		assert (ready >= 0 || LastSocketError () == WSAEINTR);
 #else
-		pollfd item { fd, direction == WaitFor::Read ? POLLIN : POLLOUT, 0 };
+		pollfd item { fd, static_cast<short> (direction == WaitFor::Read ? POLLIN : POLLOUT), 0 };
 		const int ready = poll (&item, 1, 5);
 		assert (ready >= 0 || errno == EINTR);
 #endif
@@ -225,7 +225,7 @@ struct Peer
 void Exchange ()
 {
 	Peer peer;
-	Session session ({ "irc.test.i2p", peer.port, "Fixture", { "#test" }, false, Privacy::Block });
+	Session session ({ "irc.test.i2p", peer.port, "Fixture", { "#test" }, false, Privacy::Block, { } });
 	unsigned int checks = 0;
 	Tunnel tunnel ([&] (const Configuration & config, bool connected)
 		{
@@ -270,7 +270,7 @@ void Exchange ()
 void BeforeConnectRefused ()
 {
 	Peer peer;
-	const Configuration config { "irc.test.i2p", peer.port, "Fixture", { }, false, Privacy::Block };
+	const Configuration config { "irc.test.i2p", peer.port, "Fixture", { }, false, Privacy::Block, { } };
 	enum class Reason { Absent, Denied, Unavailable, Stopped };
 	for (const auto reason : { Reason::Absent, Reason::Denied, Reason::Unavailable, Reason::Stopped })
 	{
@@ -308,7 +308,7 @@ void BeforeConnectRefused ()
 void AfterConnectRefused (bool cancel)
 {
 	Peer peer;
-	const Configuration config { "irc.test.i2p", peer.port, "Fixture", { }, false, Privacy::Block };
+	const Configuration config { "irc.test.i2p", peer.port, "Fixture", { }, false, Privacy::Block, { } };
 	std::stop_source stop;
 	Session changed (config);
 	unsigned int calls = 0;
@@ -342,7 +342,7 @@ void AfterConnectRefused (bool cancel)
 void Replacement ()
 {
 	Peer peer;
-	const Configuration config { "irc.test.i2p", peer.port, "Fixture", { }, false, Privacy::Block };
+	const Configuration config { "irc.test.i2p", peer.port, "Fixture", { }, false, Privacy::Block, { } };
 	std::optional<Session> slot;
 	unsigned int checks = 0;
 	Tunnel tunnel ([&] (const Configuration &, bool connected)
@@ -368,7 +368,7 @@ void ConnectionFailure ()
 	// Retain the bound TCP port without listening. No process can take
 	// the route between selecting the port and observing a failed dial.
 	Peer peer (false);
-	Session session ({ "irc.test.i2p", peer.port, "Fixture", { }, false, Privacy::Block });
+	Session session ({ "irc.test.i2p", peer.port, "Fixture", { }, false, Privacy::Block, { } });
 	unsigned int checks = 0;
 	Tunnel tunnel ([&] (const Configuration &, bool connected)
 		{

@@ -27,8 +27,8 @@ using namespace openi2pd::irc;
 using namespace std::string_view_literals;
 namespace fs = std::filesystem;
 
-const Configuration Alice { "chat.test.i2p", 6669, "Alice", { }, false, Privacy::VerifiedOnly };
-const Configuration Bob { "chat.test.i2p", 6669, "Bob", { }, false, Privacy::RequireOtr };
+const Configuration Alice { "chat.test.i2p", 6669, "Alice", { }, false, Privacy::VerifiedOnly, { } };
+const Configuration Bob { "chat.test.i2p", 6669, "Bob", { }, false, Privacy::RequireOtr, { } };
 constexpr auto Create = OtrIdentity::CreateConfirmed;
 constexpr auto Start = Operation::Start, Decrypt = Operation::Decrypt, Encrypt = Operation::Encrypt;
 constexpr auto Verify = Operation::Verify, Untrust = Operation::Untrust, End = Operation::End;

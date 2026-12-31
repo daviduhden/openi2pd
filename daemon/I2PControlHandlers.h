@@ -566,24 +566,24 @@ namespace client
 			{
 				detail::SkipWhitespace (document, index);
 				if (index >= document.size ())
-					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
+					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid, { } };
 				if (document[index] == '}')
 				{
 					// A trailing comma is not valid JSON.
-					if (afterComma) return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
+					if (afterComma) return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid, { } };
 					++index;
 					return result;
 				}
 				std::string name;
 				if (!detail::ParseString (document, index, name))
-					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
+					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid, { } };
 				detail::SkipWhitespace (document, index);
 				if (index >= document.size () || document[index] != ':')
-					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
+					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid, { } };
 				++index;
 				detail::SkipWhitespace (document, index);
 				if (index >= document.size ())
-					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
+					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid, { } };
 
 				JSONIdKind kind = JSONIdKind::Invalid;
 				std::string value;
@@ -592,7 +592,7 @@ namespace client
 				{
 					kind = JSONIdKind::String;
 					if (!detail::ParseString (document, index, value))
-						return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
+						return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid, { } };
 				}
 				else if (first == '{' || first == '[')
 				{
@@ -600,10 +600,10 @@ namespace client
 					if (first == '{' && name == "params" && result.params == JSONParamsKind::Missing)
 					{
 						if (!detail::ScanNullParams (document, index, result.nullParams))
-							return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
+							return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid, { } };
 					}
 					else if (!detail::SkipValue (document, index))
-						return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
+						return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid, { } };
 				}
 				else if (first == 't' || first == 'f' || first == 'n')
 				{
@@ -615,7 +615,7 @@ namespace client
 					else if (value == "null")
 						kind = JSONIdKind::Null;
 					else
-						return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
+						return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid, { } };
 				}
 				else if (first == '-' || (first >= '0' && first <= '9'))
 				{
@@ -631,12 +631,12 @@ namespace client
 						++index;
 					}
 					if (index == start)
-						return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
+						return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid, { } };
 					value.assign (document.substr (start, index - start));
 					kind = integral ? JSONIdKind::Integer : JSONIdKind::Float;
 				}
 				else
-					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
+					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid, { } };
 
 				if (name == "id")
 				{
@@ -655,7 +655,7 @@ namespace client
 
 				detail::SkipWhitespace (document, index);
 				if (index >= document.size ())
-					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
+					return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid, { } };
 				if (document[index] == ',')
 				{
 					++index;
@@ -667,7 +667,7 @@ namespace client
 					++index;
 					return result;
 				}
-				return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid };
+				return { JSONRequestId { JSONIdKind::Invalid, { } }, JSONParamsKind::Invalid, { } };
 			}
 		}
 

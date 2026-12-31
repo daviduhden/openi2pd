@@ -413,7 +413,6 @@ namespace proxy
 		// so a loopback/private or noncanonical numeric host cannot hide
 		// behind a port suffix. Malformed bracket or port syntax is refused
 		// rather than falling through as an unresolvable host name.
-		bool bracketed = false;
 		if (!value.empty () && value.front () == '[')
 		{
 			const auto close = value.find (']');
@@ -430,7 +429,6 @@ namespace proxy
 				if (number == 0 || number > 65535) return true;
 			}
 			value = value.substr (1, close - 1);
-			bracketed = true;
 			// Brackets in a URL authority only wrap an IPv6 literal. Do not
 			// let a bracketed DNS name bypass the canonical IPv6 check.
 			std::array<std::uint8_t, 16> bytes { };

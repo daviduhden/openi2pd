@@ -697,8 +697,6 @@ void TestOrdinaryPropertyCanonicalEdges ()
 	auto storage = std::make_unique<FakeStorage> ();
 	auto * fake = storage.get ();
 	i2p::client::AddressBook book (std::move (storage));
-	auto signedLine = [&] (const std::string & canonical)
-	{ return canonical + "#sig=" + SignRecord (keys, canonical); };
 	auto load = [&] (const std::string & line)
 	{ return book.LoadHostsFromStream (std::istringstream (line + "\n"), true, "source.i2p"); };
 
