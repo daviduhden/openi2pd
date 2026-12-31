@@ -92,6 +92,14 @@ require_runtime_source("privsep/WindowsIpc.cpp"
   "pipe low-integrity label readback failed")
 require_runtime_source("privsep/WindowsIpc.cpp"
   "CreateFile(worker pipe) error ")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "privileges.erase (std::remove_if")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "AdjustTokenPrivileges(SeChangeNotifyPrivilege)")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "worker token SeChangeNotifyPrivilege is not enabled")
+require_runtime_source("tests/test-privsep-windows-ipc.cpp"
+  "assert (changeNotifyFound);")
 require_runtime_source("tests/test-privsep-windows-ipc.cpp"
   "Sleep (500);\n\t\t\tSendHello (channel, WindowsWorkerRole::Storage, nonce, 7);")
 require_runtime_source("privsep/WindowsIpc.cpp"

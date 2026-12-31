@@ -400,10 +400,13 @@ worker exit; retain both without removing containment to change results.
   startup-probe fixture returns distinct exit numbers for argument, handle
   and minimal-environment checks and prints the child status before its
   assertion so failures remain diagnosable through the NUL standard handles.
-- Restricted worker tokens are validated by effective privileges, disabled/
-  deny-only administrative groups, restricting SIDs, low integrity and the
-  default DACL, not `TokenElevation`: `LUA_TOKEN` created from an elevated
-  parent may retain `TokenElevation=1`. AppContainer capability SIDs must be
+- Restricted worker tokens delete every parent privilege except the enabled
+  benign `SeChangeNotifyPrivilege`, which Windows named-pipe `CreateFile`
+  requires; reject any other retained privilege. They are validated by
+  effective privileges, disabled/deny-only administrative groups, restricting
+  SIDs, low integrity and the default DACL, not `TokenElevation`: `LUA_TOKEN`
+  created from an elevated parent may retain `TokenElevation=1`. AppContainer
+  capability SIDs must be
   an exact enabled, non-deny-only set. Pipe DACLs must parse and canonicalize
   SIDs and reject broad groups/capability SIDs parsed by SID, not only text.
   `CreateRestrictedToken` requires the `Attributes` members of

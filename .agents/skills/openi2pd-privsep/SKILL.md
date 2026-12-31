@@ -987,10 +987,13 @@ Apply the label explicitly with
 pipe handle (the `FILE_FLAG_FIRST_PIPE_INSTANCE` bit also grants `WRITE_OWNER`)
 and read the label back before listening; object-creation SACLs require
 `SeSecurityPrivilege`, which is not enabled. Restricted
-tokens validate enabled privileges/admin denial, the user/Builtin
-Users/Everyone/Restricted Code restricting SID set (the last two let the
-loader open `\KnownDlls`; private DACLs still exclude them), low integrity
-and a private default DACL rather than `TokenElevation`.
+tokens delete every parent privilege except the enabled
+`SeChangeNotifyPrivilege`, which Windows named-pipe `CreateFile` requires;
+validation rejects any other retained privilege, disables administrative
+groups, checks the user/Builtin Users/Everyone/Restricted Code restricting
+SID set (the last two let the loader open `\KnownDlls`; private DACLs still
+exclude them), low integrity and a private default DACL rather than
+`TokenElevation`.
 `CreateProcessW`/`CreateProcessAsUserW` must include
 `CREATE_UNICODE_ENVIRONMENT` with the minimal system-only environment and
 system working directory. `RunWindowsWorker` pins stdio to NUL; when a

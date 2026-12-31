@@ -196,14 +196,16 @@ void CheckRestrictedTokenHardening (HANDLE token)
 		const auto buffer = QueryTokenBuffer (token, TokenPrivileges);
 		auto * privileges = reinterpret_cast<const TOKEN_PRIVILEGES *> (buffer.data ());
 		LUID changeNotify { };
-		const bool hasChangeNotify
-			= LookupPrivilegeValueW (nullptr, L"SeChangeNotifyPrivilege", &changeNotify) != FALSE;
+		assert (LookupPrivilegeValueW (nullptr, L"SeChangeNotifyPrivilege", &changeNotify));
+		bool changeNotifyFound = false;
 		for (DWORD index = 0; index < privileges->PrivilegeCount; ++index)
 		{
 			const auto & entry = privileges->Privileges[index];
-			assert (hasChangeNotify && entry.Luid.LowPart == changeNotify.LowPart
-				&& entry.Luid.HighPart == changeNotify.HighPart);
+			assert (entry.Luid.LowPart == changeNotify.LowPart && entry.Luid.HighPart == changeNotify.HighPart);
+			assert ((entry.Attributes & SE_PRIVILEGE_ENABLED) != 0);
+			changeNotifyFound = true;
 		}
+		assert (changeNotifyFound);
 	}
 
 	{

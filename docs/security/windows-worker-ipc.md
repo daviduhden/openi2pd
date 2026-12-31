@@ -119,15 +119,18 @@ worker restriction.
 
 `CreateRestrictedWorkerToken` creates a `CreateRestrictedToken` handle and
 deletes every privilege enumerated from the parent token (not merely disabling
-already-enabled ones). It adds `LUA_TOKEN` when the parent is elevated. The
-`SidsToRestrict` entries carry zero attributes as required by the API; the
-restricting SIDs (user, Builtin Users, Everyone and Restricted Code) are
-enabled for access checks by Windows. Everyone and Restricted Code are
-needed for the process loader to open the world-readable `\KnownDlls`
+already-enabled ones) except `SeChangeNotifyPrivilege`, which it keeps enabled
+because Windows named-pipe `CreateFile` requires that traversal privilege.
+No other privilege is retained. It adds `LUA_TOKEN` when the parent is
+elevated. The `SidsToRestrict` entries carry zero attributes as required by
+the API; the restricting SIDs (user, Builtin Users, Everyone and Restricted
+Code) are enabled for access checks by Windows. Everyone and Restricted Code
+are needed for the process loader to open the world-readable `\KnownDlls`
 namespace; private pipe and default DACLs still exclude both. Startup and test
-validation (`ValidateWindowsWorkerTokenForRole`) check the effective
-privileges, restricting SIDs, integrity and default DACL rather than
-trusting `TokenElevation`.
+validation (`ValidateWindowsWorkerTokenForRole`) requires the enabled
+change-notify privilege, rejects any other retained privilege, and checks
+restricting SIDs, integrity and default DACL rather than trusting
+`TokenElevation`.
 `CreateWorkerJobObject` creates a Job Object with
 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, `DIE_ON_UNHANDLED_EXCEPTION`, optional
 active-process/process/job memory limits and basic UI restrictions.

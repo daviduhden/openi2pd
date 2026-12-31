@@ -706,9 +706,12 @@ namespace
 		return CreateWellKnownSid (type, nullptr, buffer, &size) && EqualSid (sid, buffer) != FALSE;
 	}
 
-	/* Reject every retained privilege except the benign change-notify
-	 * traversal exemption: the worker token must not be able to re-enable a
-	 * useful privilege by opening its own token. */
+	/*
+	 * Require the benign SeChangeNotifyPrivilege enabled (Windows named-pipe
+	 * CreateFile requires it) and reject every other retained privilege: the
+	 * worker must not be able to re-enable a useful privilege by opening its
+	 * own token.
+	 */
 	bool TokenHasNoPrivileges (HANDLE token, std::string & error)
 	{
 		DWORD size = 0;
@@ -742,15 +745,31 @@ namespace
 			return false;
 		}
 		LUID changeNotify { };
-		const bool hasChangeNotify
-			= LookupPrivilegeValueW (nullptr, L"SeChangeNotifyPrivilege", &changeNotify) != FALSE;
+		if (!LookupPrivilegeValueW (nullptr, L"SeChangeNotifyPrivilege", &changeNotify))
+		{
+			error = "LookupPrivilegeValue(SeChangeNotifyPrivilege): " + Win32ErrorText (GetLastError ());
+			return false;
+		}
+		bool changeNotifyFound = false;
 		for (DWORD index = 0; index < privileges->PrivilegeCount; ++index)
 		{
 			const auto & entry = privileges->Privileges[index];
-			if (hasChangeNotify && entry.Luid.LowPart == changeNotify.LowPart
-				&& entry.Luid.HighPart == changeNotify.HighPart)
+			if (entry.Luid.LowPart == changeNotify.LowPart && entry.Luid.HighPart == changeNotify.HighPart)
+			{
+				if ((entry.Attributes & SE_PRIVILEGE_ENABLED) == 0)
+				{
+					error = "worker token SeChangeNotifyPrivilege is not enabled";
+					return false;
+				}
+				changeNotifyFound = true;
 				continue;
+			}
 			error = "worker token retained one or more usable privileges";
+			return false;
+		}
+		if (!changeNotifyFound)
+		{
+			error = "worker token is missing SeChangeNotifyPrivilege";
 			return false;
 		}
 		return true;
@@ -2704,13 +2723,15 @@ i2p::expected<WindowsHandle, std::string> CreateRestrictedWorkerToken (const Win
 		return i2p::unexpected (
 			"AppContainer/LPAC worker token creation is not implemented; refusing to weaken the policy");
 	HANDLE token = nullptr;
-	if (!OpenProcessToken (
-			GetCurrentProcess (), TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, &token))
+	if (!OpenProcessToken (GetCurrentProcess (),
+			TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT | TOKEN_ADJUST_PRIVILEGES,
+			&token))
 		return i2p::unexpected ("OpenProcessToken: " + Win32ErrorText (GetLastError ()));
 	ScopedHandle original (token);
-	// Enumerate and delete every privilege explicitly. DISABLE_MAX_PRIVILEGE
-	// only disables privileges, and failing to read the list must not leave
-	// the worker with the parent's privileges.
+	// Enumerate and delete every privilege explicitly except the benign
+	// SeChangeNotifyPrivilege, which the worker needs enabled to open its
+	// supervisor named pipe. DISABLE_MAX_PRIVILEGE only disables privileges,
+	// and failing to read the list must not leave the parent's privileges.
 	DWORD privilegeBytes = 0;
 	if (!GetTokenInformation (token, ::TokenPrivileges, nullptr, 0, &privilegeBytes)
 		&& GetLastError () != ERROR_INSUFFICIENT_BUFFER)
@@ -2731,6 +2752,15 @@ i2p::expected<WindowsHandle, std::string> CreateRestrictedWorkerToken (const Win
 			return i2p::unexpected ("GetTokenInformation(TokenPrivileges) returned a malformed list");
 		privileges.assign (tokenPrivileges->Privileges, tokenPrivileges->Privileges + tokenPrivileges->PrivilegeCount);
 	}
+	LUID changeNotify { };
+	if (!LookupPrivilegeValueW (nullptr, SE_CHANGE_NOTIFY_NAME, &changeNotify))
+		return i2p::unexpected ("LookupPrivilegeValue(SeChangeNotifyPrivilege): " + Win32ErrorText (GetLastError ()));
+	privileges.erase (std::remove_if (privileges.begin (), privileges.end (),
+						  [&changeNotify] (const LUID_AND_ATTRIBUTES & entry) {
+							  return entry.Luid.LowPart == changeNotify.LowPart
+								  && entry.Luid.HighPart == changeNotify.HighPart;
+						  }),
+		privileges.end ());
 	// Read the token user SID once; it anchors both the restricting SID set
 	// and the protected default DACL for objects the worker creates.
 	DWORD userBytes = 0;
@@ -2787,6 +2817,18 @@ i2p::expected<WindowsHandle, std::string> CreateRestrictedWorkerToken (const Win
 		return i2p::unexpected ("CreateRestrictedToken: " + Win32ErrorText (GetLastError ()));
 	if (!restricted) return i2p::unexpected ("CreateRestrictedToken returned no token");
 	WindowsHandle result (restricted);
+	{
+		// Named pipe CreateFile requires the restrictive traversal privilege
+		// enabled; no other privilege is retained.
+		TOKEN_PRIVILEGES enable { };
+		enable.PrivilegeCount = 1;
+		enable.Privileges[0].Luid = changeNotify;
+		enable.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+		if (!AdjustTokenPrivileges (result.Native (), FALSE, &enable, 0, nullptr, nullptr))
+			return i2p::unexpected ("AdjustTokenPrivileges(SeChangeNotifyPrivilege): " + Win32ErrorText (GetLastError ()));
+		if (GetLastError () == ERROR_NOT_ALL_ASSIGNED)
+			return i2p::unexpected ("SeChangeNotifyPrivilege was not retained by the restricted worker token");
+	}
 	// Replace the inherited default DACL with a protected user/SYSTEM DACL.
 	// Objects the worker creates then cannot inherit broader launcher ACEs.
 	{

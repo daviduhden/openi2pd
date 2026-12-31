@@ -256,7 +256,10 @@ delegates parent-backed per-operation file handles after authentication (an
 append-only log handle; fixed-file staging, read and mapping handles).
 `GrantAppContainerPath` is a standalone helper with no production caller,
 refuses reparse-point paths, and is exercised only by the isolation test.
-The supervisor uses a restricted token because it must spawn children.
+The supervisor uses a restricted token because it must spawn children;
+restricted worker tokens remove every parent privilege except the enabled
+`SeChangeNotifyPrivilege` traversal privilege required by named-pipe
+`CreateFile`.
 `WindowsIsolation.cpp` is the single role authority and rejects any role
 that combines an Internet capability with a write root; `SpawnWindowsWorker`
 requires an absolute executable path without NUL/device ambiguity and refuses
