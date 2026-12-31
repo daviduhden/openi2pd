@@ -476,7 +476,7 @@ public:
 		assert (HandleCloveI2NPMessage (i2p::eI2NPShortTunnelBuildReply, payload.data (), payload.size (),
 			msgID, nullptr));
 	}
-	void FullCloveMessage (const std::shared_ptr<I2NPMessage> & msg, bool fromTunnel)
+	void FullCloveMessage (const std::shared_ptr<i2p::I2NPMessage> & msg, bool fromTunnel)
 	{
 		i2p::I2NPCloveOriginScope origin (fromTunnel);
 		HandleI2NPMessage (msg->GetBuffer (), msg->GetLength ());

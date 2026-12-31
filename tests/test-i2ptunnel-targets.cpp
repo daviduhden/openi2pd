@@ -1103,8 +1103,10 @@ int main ()
 					irc = candidate;
 				else if (auto candidate = std::dynamic_pointer_cast<i2p::proxy::HTTPProxy> (item.second))
 				{
-					if (candidate->GetName () == std::string ("java-proxy")) proxy = candidate;
-					else if (candidate->GetName () == std::string ("java-proxy-open")) openProxy = candidate;
+					const char * name
+						= static_cast<const i2p::client::TCPIPAcceptor *> (candidate.get ())->GetName ();
+					if (name == std::string ("java-proxy")) proxy = candidate;
+					else if (name == std::string ("java-proxy-open")) openProxy = candidate;
 				}
 				else if (auto candidate = std::dynamic_pointer_cast<i2p::proxy::SOCKSProxy> (item.second))
 					socks = candidate;

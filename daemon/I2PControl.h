@@ -71,8 +71,8 @@ namespace client
 	class I2PControlError : public std::runtime_error
 	{
 	public:
-		I2PControlError (int code, const std::string & message)
-			: std::runtime_error (message)
+		I2PControlError (int code, std::string_view message)
+			: std::runtime_error (std::string (message))
 			, m_Code (code)
 		{
 		}

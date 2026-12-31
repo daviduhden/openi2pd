@@ -74,12 +74,12 @@ struct NetDbLifecycleTestAccess
 	{
 		database.HandleDatabaseLookupMsg (std::move (message));
 	}
-	static bool LookupThrottleEmpty (const NetDb & database)
+	static bool LookupThrottleEmpty (NetDb & database)
 	{
 		std::lock_guard lock (database.m_ThrottleMutex);
 		return database.m_LookupThrottle.empty ();
 	}
-	static size_t LookupThrottleSize (const NetDb & database)
+	static size_t LookupThrottleSize (NetDb & database)
 	{
 		std::lock_guard lock (database.m_ThrottleMutex);
 		return database.m_LookupThrottle.size ();
@@ -2081,7 +2081,7 @@ void TestDatabaseLookupReplyKeyParser ()
 			assert (ParseDatabaseLookupReplyKeyBlock (block.data (), len, derivedKeyFlags, derived));
 			assert (derived.mode == DatabaseLookupReplyKey::Mode::ECIESDerivedKey);
 			assert (!memcmp (derived.key.data (), block.data (), 32));
-			assert (derived.tag == std::array<uint8_t, 32> { });
+			assert ((derived.tag == std::array<uint8_t, 32> { }));
 			assert (!CanEncryptDatabaseLookupReply (derivedKeyFlags, derived));
 			assert (!ParseDatabaseLookupReplyKey (block.data (), len, derivedKeyFlags, parsed));
 			assert (parsed.mode == DatabaseLookupReplyKey::Mode::None);
