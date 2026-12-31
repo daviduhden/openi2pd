@@ -186,8 +186,8 @@ grep -q '^Exec=i2pd-tui$' /usr/share/applications/openi2pd.desktop ||
 	fail "desktop entry does not launch i2pd-tui"
 grep -q '^Icon=openi2pd$' /usr/share/applications/openi2pd.desktop ||
 	fail "desktop entry does not use the openi2pd icon"
-grep -Fq '<id>openi2pd.desktop</id>' /usr/share/metainfo/openi2pd.metainfo.xml ||
-	fail "AppStream metadata id does not match the desktop entry"
+grep -Fq '<id>dev.uhden.i2pd</id>' /usr/share/metainfo/openi2pd.metainfo.xml ||
+	fail "AppStream metadata component id is not the reverse-DNS application id"
 grep -Fq '<launchable type="desktop-id">openi2pd.desktop</launchable>' \
 	/usr/share/metainfo/openi2pd.metainfo.xml ||
 	fail "AppStream metadata launchable does not match the desktop entry"

@@ -352,8 +352,8 @@ foreach(required IN ITEMS
     "Windows executable resource attachment")
 endforeach()
 assert_present("${top_cmake_text}"
-  "OBJECT_DEPENDS \"\${PROJECT_ROOT}/Win32/openi2pd.ico;\${PROJECT_ROOT}/libi2pd/version.h\""
-  "Windows router resource must track its icon and version.h")
+  "OBJECT_DEPENDS \"\${PROJECT_ROOT}/Win32/openi2pd.ico;\${PROJECT_ROOT}/Win32/Resource.rc2;\${PROJECT_ROOT}/libi2pd/version.h;\${PROJECT_ROOT}/Win32/resource.h;\${PROJECT_ROOT}/Win32/winres.h\""
+  "Windows router resource must track its icon, nested version resource and headers")
 
 set(windows_resource_specs
   "Resource.rc2|i2pd.exe|openi2pd I2P router|i2pd|I2PD_APP_ICON_ROUTER"

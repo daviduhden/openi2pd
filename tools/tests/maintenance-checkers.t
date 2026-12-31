@@ -1700,7 +1700,12 @@ sub windows_workflow_fixtures {
         [ 'OPENI2PD_MODAL; ? @$ra; k 20',            'OPENI2PD_MODAL; dv' ],
         [ 'WaitForExit(20000)',                      'WaitForExit()' ],
         [ q{@('-G', '-noshell', '-logo'},            q{@('-G', '-o', '-logo'} ],
-        [ q{steps.msys2_build.outcome == 'success'}, 'false' ]
+        [
+            q{- name: Run CTest
+        if: ${{ always() && steps.msys2_build.outcome == 'success' }}},
+            q{- name: Run CTest
+        if: false}
+        ]
       )
     {
         my ( $before, $after ) = @{$boundary};

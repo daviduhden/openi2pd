@@ -6,18 +6,19 @@ and license details.
 openi2pd: openi2pd.metainfo.xml.
 
 AppStream metadata for the optional i2pd-tui terminal client. The
-component ID matches contrib/openi2pd.desktop; visible text and links
+reverse-DNS component ID uses the project application ID while the
+launchable selects contrib/openi2pd.desktop; visible text and links
 come from the existing project documentation and packaging metadata.
 -->
 <component type="desktop-application">
-  <id>openi2pd.desktop</id>
+  <id>dev.uhden.i2pd</id>
   <metadata_license>FSFAP</metadata_license>
   <project_license>BSD-3-Clause</project_license>
   <name>openi2pd TUI</name>
   <summary>Monitor and control the running openi2pd router in a terminal</summary>
   <summary xml:lang="es">Supervisa y controla desde el terminal el router openi2pd en ejecución</summary>
   <summary xml:lang="ru">Следите за работой маршрутизатора openi2pd и управляйте им в терминале</summary>
-  <summary xml:lang="zh_CN">在终端中监控和管理正在运行的 openi2pd 路由器</summary>
+  <summary xml:lang="zh-CN">在终端中监控和管理正在运行的 openi2pd 路由器</summary>
   <description>
     <p>
       openi2pd is a native C++23 I2P router. The i2pd-tui client is the
@@ -46,11 +47,11 @@ come from the existing project documentation and packaging metadata.
       i2pd-tui подключается к маршрутизатору openi2pd и не запускает второй
       маршрутизатор или службу.
     </p>
-    <p xml:lang="zh_CN">
+    <p xml:lang="zh-CN">
       openi2pd 是使用 C++23 编写的原生 I2P 路由器。i2pd-tui 客户端是原生
       终端界面，用于通过本地套接字或命名管道监控和管理正在运行的路由器。
     </p>
-    <p xml:lang="zh_CN">
+    <p xml:lang="zh-CN">
       i2pd-tui 连接到 openi2pd 路由器，不会启动第二个路由器或服务。
     </p>
   </description>

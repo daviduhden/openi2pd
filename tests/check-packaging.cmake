@@ -10,6 +10,9 @@
 
 # Repository inventories must not traverse directory symlinks.
 cmake_policy(SET CMP0009 NEW)
+# Compare quoted strings literally so variable names such as "destination"
+# remain function parameter values only when dereferenced explicitly.
+cmake_policy(SET CMP0054 NEW)
 
 if(NOT PROJECT_ROOT)
   message(FATAL_ERROR "PROJECT_ROOT is required")
@@ -390,12 +393,13 @@ assert_contains("${debian_tests_smoke}" "appstreamcli validate --no-net"
 assert_contains("${debian_watch}" "archive/(?:refs/tags/)?v("
   "uscan must accept GitHub archive URLs")
 
-# AppStream metadata and desktop/assets consistency. The component ID
-# and stock icon name must match contrib/openi2pd.desktop, and the
+# AppStream metadata and desktop/assets consistency. The reverse-DNS
+# component ID uses the project application ID, the launchable selects
+# contrib/openi2pd.desktop and the stock icon name matches, while the
 # metadata must not invent screenshots or non-project links.
 foreach(required IN ITEMS
     "<component type=\"desktop-application\">"
-    "<id>openi2pd.desktop</id>"
+    "<id>dev.uhden.i2pd</id>"
     "<metadata_license>FSFAP</metadata_license>"
     "<project_license>BSD-3-Clause</project_license>"
     "<launchable type=\"desktop-id\">openi2pd.desktop</launchable>"

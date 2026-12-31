@@ -820,7 +820,7 @@ See the LICENSE file at the top of the project tree for copyright
 and license details.
 -->
 <component type="desktop-application">
-  <id>openi2pd.desktop</id>
+  <id>dev.uhden.i2pd</id>
   <metadata_license>FSFAP</metadata_license>
   <project_license>BSD-3-Clause</project_license>
   <name>openi2pd TUI</name>
@@ -968,6 +968,9 @@ let cfg = config.services.openi2pd; in {
     systemd.services.i2pd = {
       description = "openi2pd I2P router";
       wantedBy = [ "multi-user.target" ];
+      startLimitIntervalSec = 300;
+      startLimitBurst = 5;
+      environment.OPENI2PD_RESTART = "systemd-v1";
       serviceConfig = {
         Type = "exec";
         User = "i2pd";
@@ -984,10 +987,17 @@ let cfg = config.services.openi2pd; in {
         KillSignal = "SIGINT";
         KillMode = "mixed";
         TimeoutStopSec = 660;
+        SendSIGKILL = true;
+        SuccessExitStatus = [ 75 ];
+        RestartForceExitStatus = [ 75 ];
         Restart = "on-failure";
         LimitNOFILE = 8192;
         NoNewPrivileges = true;
+        RestrictAddressFamilies = [ "AF_UNIX" "AF_INET" "AF_INET6" "AF_NETLINK" ];
+        ProtectKernelLogs = true;
+        MemoryDenyWriteExecute = true;
         ProtectSystem = "strict";
+        CapabilityBoundingSet = "";
         ReadWritePaths = [ "/var/lib/i2pd" "/run/i2pd" ];
         SyslogIdentifier = "open-i2pd";
       };
@@ -1409,7 +1419,7 @@ my ( $exit_code, $stdout, $stderr ) = mutated_check(
     sub {
         my ($tree) = @_;
         my $text = read_file("$tree/contrib/openi2pd.metainfo.xml");
-        $text =~ s{<id>openi2pd[.]desktop</id>}{<id>other.desktop</id>}x;
+        $text =~ s{<id>dev[.]uhden[.]i2pd</id>}{<id>other.i2pd</id>}x;
         write_file( $tree, 'contrib/openi2pd.metainfo.xml', $text );
     }
 );
@@ -1417,9 +1427,9 @@ is( $exit_code, 1, 'AppStream component ID mismatch exits 1' );
 like(
     $stderr,
     literal_pattern(
-        'contrib/openi2pd.metainfo.xml', '<id>openi2pd.desktop</id>'
+        'contrib/openi2pd.metainfo.xml', '<id>dev.uhden.i2pd</id>'
     ),
-    'AppStream checker requires the desktop-matching component ID'
+    'AppStream checker requires the reverse-DNS component ID'
 );
 
 ( $exit_code, $stdout, $stderr ) = mutated_check(

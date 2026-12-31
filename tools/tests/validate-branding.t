@@ -24,6 +24,7 @@ use File::Temp qw(tempdir);
 use FindBin    qw($Bin);
 use IO::Select ();
 use IPC::Open3 qw(open3);
+use Symbol qw(gensym);
 use Test::More;
 
 my $script = File::Spec->catfile( $Bin, File::Spec->updir, 'scripts',
@@ -32,8 +33,10 @@ ok( -f $script, 'validate-branding.pl exists' );
 
 sub capture_validator {
     my @arguments = @_;
-    my $pid =
-      open3( my $input, my $output, my $error, $^X, $script, @arguments );
+    my $input  = gensym;
+    my $output = gensym;
+    my $error  = gensym;
+    my $pid    = open3( $input, $output, $error, $^X, $script, @arguments );
     close $input or croak "close validator input: $!";
     binmode $output, ':raw' or croak "set validator output mode: $!";
     binmode $error,  ':raw' or croak "set validator error mode: $!";

@@ -2149,9 +2149,12 @@ q{$debugArguments = @('-G', '-noshell', '-logo', "`"$log`"", '-cf', "`"$commands
           'build-windows.yml: missing bounded startup diagnostic contract'
           if index( $step, $required ) < 0;
     }
+    my ($ctest) =
+      $windows =~ /([ ]{6}-[ ]name:[ ]Run[ ]CTest\n.*?)(?=[ ]{6}-[ ]name:|\z)/sx;
     push @violations,
       'build-windows.yml: startup diagnostics must preserve CTest'
-      if index( $windows,
+      if !defined $ctest
+      || index( $ctest,
         q{if: ${{ always() && steps.msys2_build.outcome == 'success' }}} ) < 0;
     push @violations, 'build-windows.yml: missing startup diagnostic artifact'
       unless $windows =~ /^\s*build-output\/startup-debugger\s*$/mx;

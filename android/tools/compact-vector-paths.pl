@@ -136,7 +136,33 @@ my $master =
   read_text( File::Spec->catfile( $root, 'assets', 'branding', 'symbol.svg' ) );
 my @master_paths = $master =~ / <path\b [^>]* \bd="([^"]+)" /gx;
 @master_paths == 4 or die "canonical symbol path inventory changed\n";
-my @commands      = map { absolute_commands($_) } @master_paths;
+my @commands = map { absolute_commands($_) } @master_paths;
+
+sub split_contours {
+    my ($commands) = @_;
+    my ( @contours, @current );
+    for my $item ( @{$commands} ) {
+        push @current, $item;
+        if ( $item->[0] eq 'Z' ) {
+            push @contours, [@current];
+            @current = ();
+        }
+    }
+    @current == 0 or die "canonical path lacks a close command\n";
+    return @contours;
+}
+
+my @node_contours = split_contours( $commands[3] );
+@node_contours == 3 or die "canonical node contour inventory changed\n";
+# The monochrome vectors fold one node cutout from the fourth master
+# path into each colored silhouette path, preserving evenOdd semantics.
+my @mono_commands = (
+    [ @{ $commands[0] }, @{ $node_contours[2] } ],
+    [ @{ $commands[1] }, @{ $node_contours[1] } ],
+    [ @{ $commands[2] }, @{ $node_contours[0] } ],
+);
+my @mono_compact_paths = map { compact($_) } @mono_commands;
+
 my @compact_paths = map { compact($_) } @commands;
 for my $index ( 0 .. $#compact_paths ) {
     length( $compact_paths[$index] ) < 3000
@@ -144,6 +170,13 @@ for my $index ( 0 .. $#compact_paths ) {
     command_key( absolute_commands( $compact_paths[$index] ) ) eq
       command_key( $commands[$index] )
       or die "producer changed canonical vector geometry\n";
+}
+for my $index ( 0 .. $#mono_compact_paths ) {
+    length( $mono_compact_paths[$index] ) < 3000
+      or die "lossless monochrome path still exceeds reviewed Lint bound\n";
+    command_key( absolute_commands( $mono_compact_paths[$index] ) ) eq
+      command_key( $mono_commands[$index] )
+      or die "producer changed canonical monochrome geometry\n";
 }
 
 my @outputs;
@@ -153,19 +186,22 @@ for my $name (
 {
     my $path = File::Spec->catfile( $root, 'android', 'app', 'src', 'main',
         'res', 'drawable', "$name.xml" );
-    my $text     = read_text($path);
-    my @paths    = $text =~ / android:pathData="([^"]+)" /gx;
-    my $expected = $name =~ / monochrome \z /x ? 3 : 4;
+    my $text = read_text($path);
+    my @paths = $text =~ / android:pathData="([^"]+)" /gx;
+    my $monochrome = $name =~ / monochrome \z /x;
+    my $expected   = $monochrome ? 3 : 4;
+    my @expected_commands = $monochrome ? @mono_commands : @commands;
+    my @expected_compact  = $monochrome ? @mono_compact_paths : @compact_paths;
     @paths == $expected or die "Android symbol path inventory changed\n";
     for my $index ( 0 .. $#paths ) {
         command_key( absolute_commands( $paths[$index] ) ) eq
-          command_key( $commands[$index] )
+          command_key( $expected_commands[$index] )
           or die "Android vector differs from canonical symbol\n";
     }
     my $index   = 0;
     my $updated = $text;
     $updated =~ s/ android:pathData="[^"]+" /
-        'android:pathData="' . $compact_paths[$index++] . '"'/gex;
+        'android:pathData="' . $expected_compact[$index++] . '"'/gex;
     push @outputs, [ $path, $text, $updated ];
 }
 

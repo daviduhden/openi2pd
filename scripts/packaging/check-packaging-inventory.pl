@@ -1570,14 +1570,16 @@ sub validate_rpm_payload {
             'RPM must package tools LICENSE under licensedir' )
           unless $text =~ /tools\/LICENSE/x
           && $text =~ /%\{_licensedir\}\/%\{name\}-tools\/LICENSE/x;
+        my ($tui_files) = $text =~ /^%files\s+tui\s*\n(.*?)(?=^%|\z)/msx;
+        $tui_files = '' unless defined $tui_files;
         add_error( $relative,
 'RPM must package desktop entry, AppStream metadata and scalable icon in TUI %files'
           )
-          unless $text =~ /%\{_datadir\}\/applications\/openi2pd[.]desktop/x
-          && $text =~
-          m{%\{_datadir\}/metainfo/openi2pd[.]metainfo[.]xml}x
-          && $text =~
-          m{%\{_datadir\}/icons/hicolor/scalable/apps/openi2pd[.]svg}x;
+          unless $tui_files =~ /^%\{_datadir\}\/applications\/openi2pd[.]desktop\s*$/mx
+          && $tui_files =~
+          /^%\{_datadir\}\/metainfo\/openi2pd[.]metainfo[.]xml\s*$/mx
+          && $tui_files =~
+          /^%\{_datadir\}\/icons\/hicolor\/scalable\/apps\/openi2pd[.]svg\s*$/mx;
         add_error( $relative,
 'RPM %check must validate AppStream metadata when appstreamcli is available'
           )
@@ -4243,7 +4245,7 @@ sub validate_appstream_metadata {
     for my $token (
         '<component type="desktop-application">',
         '</component>',
-        "<id>$desktop_id</id>",
+        '<id>dev.uhden.i2pd</id>',
         '<metadata_license>FSFAP</metadata_license>',
         '<project_license>BSD-3-Clause</project_license>',
         '<name>',

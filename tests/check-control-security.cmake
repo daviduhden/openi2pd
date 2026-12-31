@@ -1795,7 +1795,7 @@ endif()
 # and the retained Android log list is bounded before it is published.
 foreach(required IN ITEMS
     "private void submitSubscription(String url, boolean add)"
-    "if (busy || status == null)"
+    "if (blocked() || status == null)"
     "busy = true;"
     "model.subscriptionCommand(url, add, outcome ->"
     "submitSubscription(url, false)")
