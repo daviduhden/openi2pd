@@ -118,15 +118,18 @@ int main ()
 	assert (manyWire.size () <= MAX_COMMENT_MESSAGE_BYTES);
 	assert (manyEncoded && manyEncoded->comments.size () == MAX_COMMENT_COUNT);
 	assert (manyEncoded->comments.front ().owner == "u0" && manyEncoded->comments.back ().owner == "u255");
-	// An age greater than the local clock floors the time at epoch 0
-	// instead of underflowing; encoding at a small clock emits age=now.
+	// An age past the local clock floors at Java's 2005 epoch instead of
+	// underflowing or storing epoch 0; a pre-2005 local clock still stores
+	// that floor and re-encodes as age 0 rather than wrapping.
+	constexpr uint64_t commentTimeEpoch = 1104537600;
 	const auto agedEntry = CreateDictionary ({ { "like", CreateInteger (0) }, { "owner", CreateByteString ("clock") },
 		{ "text", CreateByteString ("old") }, { "timestamp", CreateInteger (1000) } });
 	auto agedReply = DecodeTorrentComments (
 		CreateDictionary ({ { "comments", CreateList ({ agedEntry }) }, { "msg_type", CreateInteger (1) } }), 1);
-	assert (agedReply && agedReply->comments.size () == 1 && agedReply->comments.front ().time == 0);
+	assert (agedReply && agedReply->comments.size () == 1
+		&& agedReply->comments.front ().time == commentTimeEpoch);
 	auto reencoded = EncodeTorrentComments (agedReply->comments, 1);
-	assert (reencoded.find ("9:timestampi1e") != std::string::npos);
+	assert (reencoded.find ("9:timestampi0e") != std::string::npos);
 	auto encoded = EncodeTorrentComments ({ original }, now);
 	auto decoded = DecodeTorrentComments (encoded, now);
 	assert (decoded && !decoded->request && decoded->comments.size () == 1);
@@ -137,9 +140,9 @@ int main ()
 	assert (!DecodeTorrentComments (CreateDictionary ({ { "msg_type", CreateInteger (1) } }), now));
 	assert (!DecodeTorrentComments (encoded + "garbage", now));
 	assert (!DecodeTorrentComments (std::string (MAX_COMMENT_MESSAGE_BYTES + 1, 'a'), now));
-	// The filter is an ignored optimisation hint: Java sends 64 zero bytes
-	// and any 0..64-byte hint is accepted. It never changes the reply, and
-	// only an over-long hint or malformed bencode invalidates the request.
+	// Java ignores the filter entirely: its type, content and length never
+	// invalidate an otherwise valid request. Only the whole envelope bound
+	// and bencode structure remain enforced.
 	auto requestWithFilter = [] (std::string_view filter)
 	{
 		return CreateDictionary ({ { "filter", CreateByteString (filter) }, { "msg_type", CreateInteger (0) },
@@ -149,10 +152,15 @@ int main ()
 	assert (shortFilter && shortFilter->request && shortFilter->requested == MAX_COMMENT_MESSAGE_COUNT);
 	assert (DecodeTorrentComments (requestWithFilter (std::string ()), now));
 	assert (DecodeTorrentComments (requestWithFilter (std::string (64, 'f')), now));
-	assert (!DecodeTorrentComments (requestWithFilter (std::string (65, 'f')), now));
-	assert (!DecodeTorrentComments (requestWithFilter (std::string (MAX_COMMENT_COUNT, 'f')), now));
-	assert (!DecodeTorrentComments (
-		CreateDictionary ({ { "filter", CreateInteger (5) }, { "msg_type", CreateInteger (0) } }), now));
+	assert (DecodeTorrentComments (requestWithFilter (std::string (65, 'f')), now));
+	assert (DecodeTorrentComments (requestWithFilter (std::string (MAX_COMMENT_COUNT, 'f')), now));
+	auto integerFilter = DecodeTorrentComments (
+		CreateDictionary ({ { "filter", CreateInteger (5) }, { "msg_type", CreateInteger (0) } }), now);
+	assert (integerFilter && integerFilter->request && integerFilter->requested == DEFAULT_COMMENT_REQUEST_COUNT);
+	assert (DecodeTorrentComments (
+		CreateDictionary ({ { "filter", CreateList ({ CreateInteger (5) }) }, { "msg_type", CreateInteger (0) },
+			{ "num", CreateInteger (3) } }),
+		now));
 	auto invalid = original;
 	invalid.text = "\033[31mterminal";
 	// The reply itself must still decode: only the invalid entry is
@@ -170,6 +178,43 @@ int main ()
 	auto javaReply = DecodeTorrentComments (javaFields, now);
 	assert (javaReply && javaReply->comments.size () == 1);
 	assert (javaReply->comments[0].time == now - 10 && javaReply->comments[0].rating == 5);
+	// Wire fixture with a normal comment, a negative ("future") age and an
+	// age larger than the receive clock. Java maps the negative age to now
+	// and floors the oversized age at Comment.TIME_OFFSET (2005-01-01Z),
+	// never to epoch 0; newest-first re-encoding preserves that order.
+	auto javaFutureFields = std::string (
+		"d8:commentsl"
+		"d4:likei5e5:owner1:x4:text1:y9:timestampi10ee"
+		"d4:likei1e5:owner6:future4:text5:ahead9:timestampi-30ee"
+		"d4:likei2e5:owner3:old4:text4:past9:timestampi2000000000ee"
+		"e8:msg_typei1ee");
+	auto javaFutureReply = DecodeTorrentComments (javaFutureFields, now);
+	assert (javaFutureReply && javaFutureReply->comments.size () == 3);
+	assert (javaFutureReply->comments[0].time == now - 10 && javaFutureReply->comments[0].rating == 5
+		&& javaFutureReply->comments[0].owner == "x");
+	assert (javaFutureReply->comments[1].time == now && javaFutureReply->comments[1].rating == 1
+		&& javaFutureReply->comments[1].owner == "future");
+	assert (javaFutureReply->comments[2].time == 1104537600 && javaFutureReply->comments[2].rating == 2
+		&& javaFutureReply->comments[2].owner == "old");
+	auto javaFutureWire = EncodeTorrentComments (javaFutureReply->comments, now);
+	assert (javaFutureWire.find ("9:timestampi0e") != std::string::npos);
+	assert (javaFutureWire.find ("9:timestampi10e") != std::string::npos);
+	assert (javaFutureWire.find ("9:timestampi695462400e") != std::string::npos);
+	const auto futureOwner = javaFutureWire.find ("5:owner6:future");
+	const auto normalOwner = javaFutureWire.find ("5:owner1:x");
+	const auto oldOwner = javaFutureWire.find ("5:owner3:old");
+	assert (futureOwner != std::string::npos && normalOwner != std::string::npos && oldOwner != std::string::npos);
+	assert (futureOwner < normalOwner && normalOwner < oldOwner);
+	// Timestamp-independent dedupe is an intentional hardening divergence:
+	// the same normalized content at a different receive time is still a
+	// duplicate and cannot revive a hidden entry.
+	TorrentCommentStore futureDedupe;
+	futureDedupe.SetEnabled (true);
+	TorrentComment dedupeBase { "dedupe", "same content", 1, now - 50, false };
+	assert (futureDedupe.Add (dedupeBase));
+	dedupeBase.time = now;
+	dedupeBase.rating = 5;
+	assert (!futureDedupe.Add (dedupeBase));
 	invalid = original;
 	invalid.owner = std::string (33, 'x');
 	auto rejectedOwner = DecodeTorrentComments (EncodeTorrentComments ({ invalid }, now), now);

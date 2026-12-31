@@ -9,9 +9,12 @@
  * with normalized deduplication, hidden-entry retention, anonymous and
  * pseudonymous visible quotas and rating aggregation. Malformed frames
  * are rejected; an invalid entry is skipped without discarding a valid
- * entry from the same peer reply. The persistence decoder clamps a
- * future timestamp to the local clock rather than discarding the whole
- * state.
+ * entry from the same peer reply. Wire ages are applied relative to the
+ * receive time with Java's 2005 epoch floor, and the persistence decoder
+ * clamps a future timestamp to the local clock rather than discarding
+ * the whole state. Content deduplication intentionally ignores the
+ * timestamp (stricter than Java's four-hour bucket) so replay cannot
+ * reinsert a hidden or differently rated comment.
  *
  */
 
@@ -29,6 +32,10 @@ namespace i2p::torrents
 {
 namespace
 {
+	// Java Comment.TIME_OFFSET is 2005-01-01T00:00:00Z. Native timestamps
+	// remain Unix epoch seconds, but wire ages that would land before this
+	// floor clamp to it, matching Java's Comment constructor.
+	inline constexpr uint64_t COMMENT_TIME_EPOCH = 1104537600;
 	// Validate UTF-8 and return Java-compatible UTF-16 code units, without
 	// accepting surrogate encodings, overlong encodings or terminal
 	// controls.
@@ -169,16 +176,11 @@ std::optional<TorrentCommentMessage> DecodeTorrentComments (std::string_view enc
 		// A Java peer may request up to CommentSet.MAX_SIZE (256); the reply
 		// encoder enforces the 16 KiB wire budget independently.
 		message.requested = std::min<uint64_t> (count, MAX_COMMENT_COUNT);
-		if (auto it = fields.find ("filter"); it != fields.end ())
-		{
-			// The filter is an optimisation hint for the requester's own cache
-			// and is not authenticated. Java sends 64 zero bytes, and a peer may
-			// send any 0..64-byte hint; content is ignored either way. Only a
-			// hint longer than the documented size or malformed bencode makes
-			// the request itself invalid.
-			auto [filter, n] = ExtractByteString (it->second);
-			if (!n || n != it->second.size () || filter.size () > 64) return std::nullopt;
-		}
+		// `filter` is an ignored optimisation hint: Java never reads it, and
+		// its type, content and length must not invalidate an otherwise valid
+		// request. The whole bencoded envelope is still structurally parsed
+		// and bounded by MAX_COMMENT_MESSAGE_BYTES above, so the hint stays
+		// bounded without a separate field rule.
 		return message;
 	}
 	if (type != 1 || !fields.count ("comments")) return std::nullopt;
@@ -210,10 +212,16 @@ std::optional<TorrentCommentMessage> DecodeTorrentComments (std::string_view enc
 				for (char & ch : target)
 					if (ch == '\r' || ch == '\n' || ch == '\t') ch = ' ';
 			}
-			// Java clamps ratings to 0..5 and negative ages to "now".
+			// Java clamps ratings to 0..5, maps negative ages (future peer
+			// clocks) to "now", and floors any timestamp before 2005 at the
+			// Comment.TIME_OFFSET epoch. Integers outside Java's int range are
+			// saturated rather than narrowed: wrapping an attacker-controlled
+			// age into a small apparent age would only help spoof recency.
 			comment.rating = static_cast<uint8_t> (std::clamp<int64_t> (rating, 0, 5));
 			age = std::clamp<int64_t> (age, 0, std::numeric_limits<int32_t>::max ());
-			comment.time = static_cast<uint64_t> (age) > now ? 0 : now - age;
+			const auto ageSeconds = static_cast<uint64_t> (age);
+			const auto time = ageSeconds >= now ? uint64_t { 0 } : now - ageSeconds;
+			comment.time = std::max (time, COMMENT_TIME_EPOCH);
 			if (ValidComment (comment)) message.comments.push_back (std::move (comment));
 			return size;
 		});
@@ -233,7 +241,9 @@ std::string EncodeTorrentComments (const std::vector<TorrentComment> & comments,
 	selected.reserve (comments.size ());
 	for (const auto & comment : comments)
 		if (!comment.hidden && ValidComment (comment)) selected.push_back (&comment);
-	// Java publishes the newest N, not the first N inserted.
+	// Java publishes the newest N, not the first N inserted (reverse
+	// chronological order). Equal receive times use a deterministic
+	// local-id tie break instead of Java's rating/name/text ordering.
 	std::sort (selected.begin (), selected.end (),
 		[] (const TorrentComment * left, const TorrentComment * right)
 		{

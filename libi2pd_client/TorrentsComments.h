@@ -115,10 +115,16 @@ struct TorrentCommentMessage
 /// Decode a bounded ut_comment payload and convert ages using @a now.
 /// Wire edge decisions: a missing request "num" defaults to 20, a
 /// negative count rejects the message, a count above 256 is clamped and
-/// `num=0` is a valid request for an empty reply. A reply list is
-/// decoded up to 256 valid entries; additional entries are structurally
-/// consumed and ignored. An age greater than @a now clamps to local
-/// epoch time 0 instead of underflowing.
+/// `num=0` is a valid request for an empty reply. The optional request
+/// `filter` hint is ignored regardless of its type, content or length,
+/// like Java; only the overall MAX_COMMENT_MESSAGE_BYTES payload bound
+/// and bencode structure apply. A reply list is decoded up to 256 valid
+/// entries; additional entries are structurally consumed and ignored.
+/// A negative age clamps to @a now and an age that would place the
+/// comment before 2005 clamps to 1104537600 (Java Comment.TIME_OFFSET),
+/// instead of underflowing to 0. Stored times remain Unix seconds and
+/// content deduplication deliberately ignores timestamps, unlike Java's
+/// four-hour/rating bucket equality, to prevent content replay.
 /// @return nullopt for an invalid envelope; invalid individual
 ///         comment entries can be skipped so other usable entries in
 ///         the same message survive.
