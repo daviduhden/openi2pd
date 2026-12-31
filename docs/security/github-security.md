@@ -100,7 +100,7 @@ repository ruleset view before relying on this table.
 | Dependabot version updates | Active, driven by `.github/dependabot.yml` | Dispatch affected manual workflows on the merged revision before merging a dependency update. |
 | Secret scanning and push protection | Enabled | Review alerts individually; never dismiss without analysis. |
 | Secret scanning optional features | Non-provider patterns and validity checks depend on the GitHub plan | Enable through the UI when available; do not add path exclusions that hide credentials. |
-| Code scanning alerts | CodeQL default setup for configured languages | Review future alerts individually. |
+| Code scanning alerts | CodeQL default setup disabled; manual workflows and static contracts cover the repository | Review future alerts individually if a manual-only workflow is added. |
 | Repository security advisories | Published advisories only after coordinated disclosure | Follow [vulnerability management](vulnerability-management.md). |
 | Default workflow token permissions | Read-only | Keep read-only defaults; grant write only to a specific trusted job. |
 | Fork pull request workflow approval | First-time contributors require approval | Keep approval enabled; manual-only workflows avoid fork execution. |
@@ -111,15 +111,13 @@ repository ruleset view before relying on this table.
 
 ### CodeQL default setup and manual workflows
 
-GitHub-managed CodeQL default setup scans `actions`, `c-cpp`, `go`,
-`java-kotlin` and `ruby` with the default query suite on its own schedule
-and on pushes or pull requests. That automatic trigger is independent of
-the project's manual-only build and test workflows. Default setup and an
-advanced workflow using SARIF upload are mutually incompatible, so do not
-add `.github/workflows/codeql.yml` while default setup is active.
+GitHub-managed CodeQL default setup was disabled on 2026-12-31
+(`state=not-configured`) so pushes do not start automatic scanning and the
+repository's workflow policy remains manual-only. The previously configured
+automatic default-setup languages were `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby` (default query suite).
+No `.github/workflows/codeql.yml` is included.
 
-If the project later chooses manual-only CodeQL, switch deliberately:
-disable default setup in repository settings, add a manual-only advanced
+If the project later chooses manual-only CodeQL, add a manual-only advanced
 workflow using SHA-pinned `github/codeql-action` steps with explicit
 C/C++ and Java build commands, verify Go and Ruby extraction, and update
 workflow contract checks before publishing. Do not add Python setup or
@@ -198,8 +196,9 @@ administrator should confirm the following through the GitHub UI or API:
 
 1. Enable Private Vulnerability Reporting and confirm
    `.github/SECURITY.md` is recognized as the security policy.
-2. Enable Dependabot alerts, security updates, secret scanning, push
-   protection and CodeQL default setup for the supported languages.
+2. Enable Dependabot alerts, security updates, secret scanning and push
+   protection. Keep CodeQL default setup disabled while workflows remain
+   manual-only, or add the reviewed manual-only advanced workflow first.
    Review every alert rather than hiding it with an ignore rule or path
    exclusion.
 3. Enable `sha_pinning_required` and keep the `main` ruleset active with

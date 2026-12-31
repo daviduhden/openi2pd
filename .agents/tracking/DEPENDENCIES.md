@@ -17,7 +17,7 @@ explicit dependency is satisfied or the supervisor authorizes validation.
 
 | Blocker | Affected work | Required evidence / next action |
 |---|---|---|
-| Managed CodeQL default setup remains configured on `daviduhden/openi2pd` | `REL-4501`, any push/tag/release/publication | Read-only `gh api repos/daviduhden/openi2pd/code-scanning/default-setup` check before any authorized push; keep local while configured. No workflow dispatch or publication in this prompt. |
+| CodeQL default setup (resolved 2026-12-31) | `REL-4501`, any push/tag/release/publication | Default setup was changed to `state=not-configured` with explicit user authorization; automatic push scanning is inactive. Recheck read-only before each authorized push; validation-supervisor protections and campaign variables remain required for validation and publication. |
 | `validation-supervisor` lacks protection rules and variables are pinned to an older revision | `VALIDATION-4501`, all `VALIDATION-*` cases | Supervisor must configure protected independent review and exact candidate SHA variables before any manual campaign; record exact run/SHA/artifact. |
 | No clean committed 4.3.0 candidate SHA, fresh manual CI campaign, tag or verified artifacts | `REL-4501`, release/package/runtime claims | Keep candidate documentation local and provisional; do not tag/publish; distinguish historical 4.2.0/earlier evidence. |
 | Daybreak Blue reports unavailable for `pgp_worker` and `review_grants_retained` | `SEC-4502`, provider/isolation review | Obtain through authorized authenticated channel; do not invent findings or infer verdict from unavailable reports. |

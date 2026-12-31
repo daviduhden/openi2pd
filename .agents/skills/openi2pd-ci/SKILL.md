@@ -230,12 +230,12 @@ workflow, build or test.
   the `VCPKG_COMMIT` env pin and both checkout steps synchronized. CMake
   system libraries, packaging manifests, and Android SDK/NDK/CMake versions
   are manual maintenance inputs.
-- CodeQL default setup is currently configured remotely; do not add an
-  advanced `.github/workflows/codeql.yml` or CodeQL SARIF upload while it is
-  active because GitHub treats default and advanced setup as incompatible.
-  Any switch to a manual-only CodeQL workflow requires disabling default
-  setup as an administrator, explicit build commands for C++/Android, and
-  updates to the workflow checker and CI skill first.
+- CodeQL default setup is disabled remotely (`state=not-configured` since
+  2026-12-31, with explicit user authorization) to keep workflows manual-only;
+  no `.github/workflows/codeql.yml` is committed. If a manual-only CodeQL
+  workflow is later chosen, pin `github/codeql-action` by SHA, provide
+  explicit C++/Android build commands, verify Go and Ruby extraction, and
+  update the workflow checker and CI skill before publishing.
 - Private vulnerability reporting is the supported security channel and is
   linked from `.github/SECURITY.md`, `.github/ISSUE_TEMPLATE/config.yml`, and
   the documentation entry points. Keep ordinary issues enabled; never put

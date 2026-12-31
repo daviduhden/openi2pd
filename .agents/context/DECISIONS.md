@@ -29,6 +29,8 @@ and license details.
 | PROTO-4502 / LeaseSet parity and I2CP comparator | Pending LeaseSet DatabaseStore replies validate before claiming/restoring a generation; zero identities are rejected; hidden routers answer only their own hash without cache/search leakage; LS1 stores bind the identity to the requested key; I2CP client versions follow Java length-first ordering with overflow failing to the legacy format; LS2/MetaLeaseSet properties require sorted 7-bit ASCII keys/values because Java's non-UTF-8 reserialization cannot verify non-ASCII bytes. | Java wire/property behavior changes or a derived reply-key `0x12` KDF is implemented |
 | DOC-4501 / CONT-4505 / DOC-4504 | Human guides live under `docs/` and link only public pages; operational audits, parity/validation registers and internal approval matrices live under `.agents/audits/{feature-parity,interoperability,build-regressions,security,ci}`; source-comment edits remain behavior-neutral and separate from functional fixes. | Documentation publication layout or audit ownership is intentionally changed |
 
+| REL-4501 / CodeQL configuration | On 2026-12-31, with explicit user authorization, GitHub CodeQL default setup was changed to `state=not-configured` so pushes do not start automatic scanning and repository workflows remain manual-only. No advanced CodeQL workflow is committed. Re-enable default setup or add a manual-only CodeQL workflow only through a deliberate policy and checker update. |
+
 Read [the design records](../../docs/architecture/README.md). Permanent
 constraints include no desktop JVM, browser administration or clearnet
 BitTorrent path. Version pins, CI runners and package availability are

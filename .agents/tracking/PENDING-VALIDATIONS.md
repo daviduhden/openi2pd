@@ -54,17 +54,19 @@ local build, test, lint, script or workflow was run for this change.
 
 ## REL-4501 (4.3.0 release candidate campaign)
 
-No release-candidate validation row is opened until the complete local
-candidate is published on `main`; the current work is committed locally
-on top of `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` (HEAD `9eea32d8d`)
-plus the uncommitted worktree covered by VALIDATION-4506 through
-VALIDATION-4512, and is not pushed. Push is blocked by managed
-CodeQL default setup, and `validation-supervisor` lacks protection rules
-while repository variables remain pinned to `build-linux.yml` and
-`d309dd6ef`. After those external blockers are resolved, record every
-required workflow run ID/attempt, artifact digest, skip and verdict for
-the exact candidate SHA before tagging. Historical 4.2.0 evidence and
-prior failed run `52772305414` do not validate 4.3.0.
+No release-candidate validation row is opened until the complete candidate
+is published on `main` and the supervisor approves a campaign. The December
+30–31 integration commits are committed on the local `main` branch on top of
+`d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` and cover VALIDATION-4506 through
+VALIDATION-4512. CodeQL default setup was disabled on 2026-12-31
+(`state=not-configured`) with explicit user authorization, so pushes no
+longer trigger automatic CodeQL analysis; manual-only workflows remain.
+`validation-supervisor` still lacks protection rules while repository
+variables remain pinned to `build-linux.yml` and `d309dd6ef`, so campaign
+dispatch remains blocked. After protection is configured, record every
+required workflow run ID/attempt, artifact digest, skip and verdict for the
+exact candidate SHA before tagging. Historical 4.2.0 evidence and prior
+failed run `52772305414` do not validate 4.3.0.
 
 ## VALIDATION-4510 (netDb, LeaseSet and I2CP parity corrections)
 

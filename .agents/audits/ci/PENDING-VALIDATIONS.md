@@ -10,12 +10,12 @@ containing the recorded worktree changes, and `uncommitted on 13b3a4b64`
 means a descendant containing that worktree (never the baseline SHA alone).
 Select that full descendant and apply the
 [approval prerequisites](SUPERVISOR-APPROVAL.md). No candidate is
-approved by this table. The current release-candidate work is committed
-locally on top of `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` (HEAD
-`9eea32d8d`) plus uncommitted work in the working tree, and is not
-pushed; push is blocked by managed CodeQL default setup and
-`validation-supervisor` lacks protection rules, so no 4.3.0 campaign row
-is approved or opened yet. The December 30 static corrections REG-0453
+approved by this table. The current release-candidate work is committed on
+top of `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48`; CodeQL default setup was
+disabled on 2026-12-31 (`state=not-configured`) with explicit user
+authorization, so pushes no longer start automatic CodeQL analysis. The
+unprotected `validation-supervisor` still lacks protection rules, so no
+4.3.0 campaign row is approved or opened yet. The December 30 static corrections REG-0453
 through REG-0464 map to VALIDATION-4505 through VALIDATION-4507, with the
 independent audit follow-up REG-0465 through REG-0480 mapped to
 VALIDATION-4508 alongside the Windows optional-app case VALIDATION-4504;

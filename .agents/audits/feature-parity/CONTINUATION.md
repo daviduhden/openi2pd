@@ -48,9 +48,10 @@ comparison baseline remains local `9eea32d8d` (which contains the earlier
 `13b3a4b64` work and the local release commits) plus the current
 uncommitted edits. No build, test, validator, workflow, device or
 mixed-peer result exists for these changes; every pending row remains
-`AWAITING_SUPERVISOR_APPROVAL`. Publication is still withheld because
-GitHub-managed CodeQL default setup remains configured, per the repository
-Git policy. The [parity validation register](validation.md) now lists every
+`AWAITING_SUPERVISOR_APPROVAL`. CodeQL default setup was disabled on
+2026-12-31 (`state=not-configured`) with explicit user authorization, so
+automatic push scanning is inactive while workflows remain manual-only;
+validation-supervisor protection remains pending. The [parity validation register](validation.md) now lists every
 pending VALIDATION ID plus explicit pending mixed-role/migration scenarios
 and Android optional-client gaps; checked-in fixtures remain the historical
 2.13.0 corpus rather than 2.14.1 target evidence, and the 4.2.0 proxy run

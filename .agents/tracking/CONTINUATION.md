@@ -45,14 +45,17 @@ and license details.
   `test-leaseset2-java213-regression`, `test-leaseset*`, Android JVM/device
   suites, packaging/workflow/i18n/skill/documentation checkers; all rows
   remain `AWAITING_SUPERVISOR_APPROVAL`.
-- Blockers: managed CodeQL default setup prevents push; `validation-supervisor`
-  lacks protection rules and exact candidate variables; no fresh manual CI,
-  Windows/OpenBSD/FreeBSD/macOS/Android device hosts, provider toolchains,
-  real mixed Java/SusiMail/IRC/OTR peers or Daybreak Blue reports locally.
-- Next actions: preserve the synchronized working tree; run only manual
-  static diff inspection/`git diff --check`; await supervisor authorization
-  for any build/validation or Git write; publication/tag/release remains
-  blocked until the external conflicts are resolved.
+- Blockers: CodeQL default setup was disabled on 2026-12-31 (`state=not-configured`)
+  with explicit user authorization, removing the automatic push-scan block;
+  `validation-supervisor` still lacks protection rules and exact candidate
+  variables; no fresh manual CI, Windows/OpenBSD/FreeBSD/macOS/Android device
+  hosts, provider toolchains, real mixed Java/SusiMail/IRC/OTR peers or
+  Daybreak Blue reports exist locally.
+- Next actions: push the reviewed signed commits only after confirming the
+  read-only CodeQL state and fast-forward remote; await supervisor
+  authorization for validation and tag/publication. Publication remains
+  blocked by validation-supervisor protections and missing exact-candidate
+  evidence.
 
 ## December 30 final integration state (static)
 
@@ -71,9 +74,11 @@ VALIDATION-4511 (IMAP folder/OpenPGP packaging) and VALIDATION-4512
 (documentation/navigation/skills/comment review) join the pending register;
 all validation remains `AWAITING_SUPERVISOR_APPROVAL`. No local build,
 configure, test, validator, script, generator, emulator or workflow ran.
-Push/publication stays blocked by configured managed CodeQL default setup
-and the unprotected/incompletely configured `validation-supervisor`
-environment; no exact published candidate or fresh CI evidence exists.
+CodeQL default setup was disabled on 2026-12-31 (`state=not-configured`)
+with explicit user authorization, so automatic push scanning is inactive;
+the unprotected/incompletely configured `validation-supervisor` environment
+still blocks validation campaigns, and no exact published candidate or fresh
+CI evidence exists.
 
 ## Latest state (December 30 cumulative continuity recovery and parallel fronts)
 

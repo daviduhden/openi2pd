@@ -45,8 +45,9 @@ runs only in manually dispatched GitHub Actions.
   recipes, the Linux Homebrew formula and `contrib/rpm/source.sha256`
   pinned to the verified 4.2.0 archive until the published 4.3.0 archive
   digest and reviewed metadata update exist. Do not dispatch while managed
-  CodeQL default setup or unprotected `validation-supervisor` blocks push
-  and approval; record the block instead of bypassing protections.
+  unprotected `validation-supervisor` blocks approval; CodeQL default setup
+  was disabled on 2026-12-31 (`state=not-configured`) so pushes no longer
+  start automatic scans. Record any block instead of bypassing protections.
 
 ## 2. Commit and publish the candidate
 
@@ -56,12 +57,13 @@ runs only in manually dispatched GitHub Actions.
   small coherent commits using the configured user identity. Do not add agent
   authorship or co-author trailers; authorization does not carry over.
 - Before any authorized push, check
-  `gh api repos/<owner>/<repo>/code-scanning/default-setup` read-only; if
-  CodeQL default setup remains configured and automatic analysis is outside
-  the authorized scope, leave commits local and record the pending push. Push
-  only `main` with a normal fast-forward push (`git push origin main`) after
-  explicit active-prompt authorization. Never force-push, create a version
-  branch or rewrite published history.
+  `gh api repos/<owner>/<repo>/code-scanning/default-setup` read-only; the
+  current state is `not-configured` (disabled 2026-12-31). If it becomes
+  configured again and automatic analysis is outside the authorized scope,
+  leave commits local and record the pending push. Push only `main` with a
+  normal fast-forward push (`git push origin main`) after explicit
+  active-prompt authorization. Never force-push, create a version branch or
+  rewrite published history.
 - Record the exact candidate SHA and leave `main` at that SHA while
   validation runs.
 

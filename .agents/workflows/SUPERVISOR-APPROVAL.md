@@ -77,10 +77,13 @@ with read-only `gh api repos/<owner>/<repo>/code-scanning/default-setup`.
 If automatic scanning remains configured and the current instruction
 requires a push with no automatic execution, leave the commits local and
 document the pending push instead of claiming a manual-only guarantee.
-Rechecked read-only on 2026-12-26: default setup still reports
+Rechecked read-only on 2026-12-26: default setup then reported
 `state=configured` with languages `actions`, `c-cpp`, `go`, `java-kotlin`
-and `ruby`, weekly schedule; the December 26 commits therefore remain
-local and no push was performed.
+and `ruby`, weekly schedule. On 2026-12-31, with explicit user authorization,
+default setup was changed to `state=not-configured`; a read-only GET confirmed
+automatic push scanning and the weekly schedule are inactive. Repository
+workflows remain manual-only; do not re-enable automatic CodeQL without
+resolving that policy.
 
 ## Campaign approval record
 

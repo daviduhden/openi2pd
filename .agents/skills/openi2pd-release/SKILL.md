@@ -192,9 +192,11 @@ by the Windows release helper; ReactOS/FreeDOS remain excluded from release
 artifacts until separately validated. Arch/Artix stable recipes, the Linux
 Homebrew formula and the RPM `source.sha256` manifest remain pinned to the
 verified 4.2.0 archive until the published 4.3.0 archive is verified and
-the post-publication metadata update is reviewed. Push/tag/publication is
-blocked while managed CodeQL default setup remains configured and until
-`validation-supervisor` protections and campaign variables are approved.
+the post-publication metadata update is reviewed. Push is no longer blocked by CodeQL
+default setup, which was disabled on 2026-12-31 (`state=not-configured`);
+tag/publication remains blocked until `validation-supervisor` protections
+and campaign variables are approved and the manual campaign passes on the
+exact published candidate.
 
 - openi2pd 4.2.0 is published at
   <https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0> with 104

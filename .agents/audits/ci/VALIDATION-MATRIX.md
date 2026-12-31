@@ -20,13 +20,15 @@ parity corrections REG-0485 map to VALIDATION-4510, selectable IMAP/OpenPGP
 packaging work maps to VALIDATION-4511, and documentation/skills/comment
 review maps to VALIDATION-4512. Earlier rows
 VALIDATION-0424 through VALIDATION-0438 and VALIDATION-4501 also remain
-pending. The latest local candidate is commit `9eea32d8d` on top of
-`d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` plus uncommitted work; it is not
-pushed, and no `v4.3.0` tag or release exists. Every pending row remains
-**AWAITING_SUPERVISOR_APPROVAL**; no validation, test, build, validator or
-workflow has run for this source. Push and campaign dispatch remain blocked
-by managed CodeQL default setup and the unprotected `validation-supervisor`
-environment.
+pending. The candidate integration commits are on top of
+`d309dd6ef8da1d821c13eb0cacbd357e8b04bb48`; no `v4.3.0` tag or release
+exists. Every pending row remains **AWAITING_SUPERVISOR_APPROVAL**; no
+validation, test, build, validator or workflow has run for this source.
+CodeQL default setup was disabled on 2026-12-31 with explicit user
+authorization, so push scanning is inactive while workflows remain
+manual-only; campaign dispatch remains blocked by the unprotected
+`validation-supervisor` environment and missing exact-candidate campaign
+variables.
 The Linux system compiler lane must link both the adapter and the test
 binary as PIE. Inspect the argument, configuration and directory lease
 cases individually. A successful link cannot establish host behavior.

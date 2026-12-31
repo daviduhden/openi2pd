@@ -10,6 +10,25 @@ Documents project documentation.
 
 # Progress log
 
+## December 31 CodeQL configuration resolution and commit preparation
+
+- Read-only GitHub inspection confirmed CodeQL default setup was
+  `state=configured` with automatic push scanning and languages `actions`,
+  `c-cpp`, `go`, `java-kotlin` and `ruby`.
+- With explicit user authorization, the repository's GitHub CodeQL default
+  setup was changed to `state=not-configured` via a read-only-verified API
+  check afterward. Automatic CodeQL push/schedule analysis is inactive; the
+  repository workflows remain manual-only and no advanced CodeQL workflow was
+  added. This removed the CodeQL push blocker while preserving the manual-only
+  workflow policy.
+- The complete static worktree was organized into signed atomic commits using
+  the configured Git identity and signing key (51 commits created on top of the
+  previous local commits). Working tree status was verified clean before the
+  push step; no local build, test, validator, script, generator or workflow ran.
+- `validation-supervisor` protections and candidate-scoped variables remain
+  unresolved, so manual validation campaigns and release publication remain
+  pending supervisor configuration on an exact published candidate.
+
 ## December 30 documentation separation, subagent integration and comment-only review (static)
 
 Static-only integration pass on top of local HEAD `9eea32d8d` and all

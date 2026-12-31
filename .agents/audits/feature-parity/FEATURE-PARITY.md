@@ -2292,7 +2292,8 @@ marked separately.
   matcher code forms, `std::uintmax_t{1}` link comparisons, focused MSVC
   Sybil coverage; `check-control-security.cmake` Dec 26 source pins; AGENTS/
   skills/docs/parity rows/TODO/PROGRESS synchronized. No dynamic validation
-  exists; push pending while remote CodeQL default setup remains configured.
+  exists; CodeQL default setup was disabled on 2026-12-31 and validation
+  remains pending supervisor approval.
 
 ## December 26 I2PTunnel/proxy parity continuation (static)
 
