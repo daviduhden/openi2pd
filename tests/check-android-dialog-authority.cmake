@@ -188,6 +188,50 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "Address book refresh must block mutations until both reads finish: ${required}")
   endif()
 endforeach()
+foreach(required IN ITEMS
+    "HostsExportFilter.command("
+    "hosts_scope_all"
+    "hosts_prefix_invalid"
+    "UiFactory.choiceGroup("
+    "if (!dialog.isShowing() || !maySubmitDialog(")
+  string(FIND "${address_book}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Address book export must use the structured wire filter: ${required}")
+  endif()
+endforeach()
+foreach(owner IN ITEMS LogsFragment AddressBookFragment RuntimeAdminFragment)
+  file(READ "${java}/${owner}.java" source)
+  foreach(required IN ITEMS
+      "UiAppearance.acquirePrivate(requireActivity(), this);"
+      "UiAppearance.releasePrivate(requireActivity(), this);")
+    string(FIND "${source}" "${required}" found)
+    if(found LESS 0)
+      message(FATAL_ERROR "${owner} must hold a paired private capture claim: ${required}")
+    endif()
+  endforeach()
+endforeach()
+file(READ "${java}/SettingsFragment.java" settings)
+foreach(required IN ITEMS
+    "SettingsRestart.canConfirm"
+    "SettingsRestart.canOffer"
+    "SettingsRestart.shouldDefer"
+    "localNetworkPermission.launch(PERMISSION_ACCESS_LOCAL_NETWORK)"
+    "pref_local_network_open_settings"
+    "UiAppearance.protect(dialog);")
+  string(FIND "${settings}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Settings restart or local-network recovery contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "TorrentInputPolicy.pageNumber("
+    "TorrentInputPolicy.searchFilter("
+    "UiFactory.setFieldError(")
+  string(FIND "${torrent}" "${required}" found)
+  if(found LESS 0)
+    message(FATAL_ERROR "Torrent bounded input contract missing: ${required}")
+  endif()
+endforeach()
 foreach(required IN ITEMS "TorrentControl.reply(command, response)"
     "TorrentControl.receipt(Integer.toString(result.tunnel()), result.response())"
     "TorrentControl.receipt(Integer.toString(selected.tunnel()), response)")

@@ -58,7 +58,9 @@ No release-candidate validation row is opened until the complete candidate
 is published on `main` and the supervisor approves a campaign. The December
 30–31 integration commits are committed on the local `main` branch on top of
 `d309dd6ef8da1d821c13eb0cacbd357e8b04bb48` and cover VALIDATION-4506 through
-VALIDATION-4512. CodeQL default setup was disabled on 2026-12-31
+VALIDATION-4512; the later uncommitted TUI/Android redesign and branding
+work remains unpublished on `80cc108b8` and opens VALIDATION-4513 and
+VALIDATION-4514. CodeQL default setup was disabled on 2026-12-31
 (`state=not-configured`) with explicit user authorization, so pushes no
 longer trigger automatic CodeQL analysis; manual-only workflows remain.
 `validation-supervisor` still lacks protection rules while repository
@@ -109,6 +111,42 @@ navigation for the new pages; confirm comment-only changes across reviewed
 C++/Java/tools/docs files did not alter behavior, symbols or interfaces and
 review any functional defects separately. No local build, test, validator,
 script, generator or workflow ran.
+
+## VALIDATION-4513 (TUI and Android redesign review corrections)
+
+Awaiting separately authorized manual validation on an exact published
+descendant of the uncommitted TUI/Android redesign work: compile and run
+`test-tui-terminal`, `test-tui-workspace`, `test-tui-line-editor`,
+`test-tui-pty` and the native/control static checks for REG-0486; verify
+Focus/Selection and monochrome/contrast/truecolor roles, grapheme-cluster
+width/truncation, bracketed-paste and Windows truecolor hints, privacy
+snapshot clearing and fresh reveal, explicit `:write` Welcome persistence,
+narrow-screen truncation markers, destination base64 detail and translated
+diagnostics. For REG-0487: build Android with Java 25, run the JVM suites
+including `SettingsRestartTest`, `HostsExportFilterTest` and
+`TorrentInputPolicyTest`, run the opt-in `android_ui` device lane including
+`SettingsAppearanceTest.logsClaimCaptureProtectionWhileVisible`, and verify
+the new JUnit-report/fixture requirements, stale-click refusal, protected
+local-network dialog, API 29/37 recovery, danger styles, four-locale catalog
+parity, and TalkBack/large-text/fold behavior. No local build, test, checker
+or workflow ran for this work.
+
+## VALIDATION-4514 (branding system, design tokens and packaging review corrections)
+
+Awaiting separately authorized manual validation on an exact published descendant
+of the uncommitted branding overhaul: run `perl tools/scripts/validate-branding.pl`,
+`prove tools/tests/validate-branding.t`, `sh -n tools/scripts/sync-branding-assets.sh`,
+`perl-portability`, `check-doc-nav.pl`, documentation link/MkDocs checks,
+`check-packaging.cmake`, `check-build-system.cmake`, packaging-inventory
+fixtures, TUI `test-tui-terminal`/`test-tui-workspace`/`test-tui-pty` with
+ASCII/Unicode/About/theme/width checks, Android JVM/Lint/build and API 29/37
+instrumentation covering adaptive/monochrome icons, `LoadingIndicator`,
+reduced-motion `MaterialButtonGroup`, checked-choice cues, danger focus tokens,
+OLED/high contrast/dynamic color, TalkBack/200% font/RTL/folds, and
+`appstreamcli`/desktop/Windows PE/package payload checks. Review brand
+provenance/C2PA wording, canonical-vs-mirror inventories, icon contrast and
+GitHub safe areas visually/manually; no local tool, build, test, renderer or
+workflow ran for this work.
 
 ## VALIDATION-0439 through VALIDATION-0452 and VALIDATION-4501
 
@@ -389,6 +427,8 @@ implementation requires revalidation.
 | VALIDATION-4510 | netDb, LeaseSet and I2CP parity corrections (REG-0485) | uncommitted on 9eea32d8d (unpublished) | build-linux.yml, build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, validation.yml | Linux, OpenBSD, mixed Java peers | P1 | Run `test-netdb-store-lookup-hardening`, `test-i2cp-session-lifecycle`, `test-leaseset2-java213-regression`, `test-leaseset-encrypted-freshness` and `test-leaseset2-enc-types`; verify validation-before-claim pending LeaseSet receipts, rejected-claim restore, zero identity, hidden own-hash cache/search isolation, LS1 key binding, Java version comparator suffix/overflow behavior and ASCII property rejection; mixed peers remain separate. | AWAITING_SUPERVISOR_APPROVAL |
 | VALIDATION-4511 | Read-only selectable IMAP folder and opt-in OpenPGP packaging (MAIL-4502, PKG-4501) | uncommitted on 9eea32d8d (unpublished) | build-linux.yml, packaging.yml, rpm-distribution.yml, manual Nix/Guix host lanes | Linux, Fedora, NixOS, Guix | P1 | Exercise `test-mail-imap` with `--imap-folder` names, UTF-7/UTF-8 encoding, escaping, rejection rules, EXAMINE-only mailbox/LIST checks and no POP3 fallback; validate Fedora RPM `mail-openpgp` conditional/conflict/dependencies, Nix `withOpenpgp`, Guix `gpgme-2` variant, provider-free default builds and Fedora 44 GPGME floor. | AWAITING_SUPERVISOR_APPROVAL |
 | VALIDATION-4512 | Documentation split, navigation, skills and comment-only review (DOC-4501, DOC-4504, CONT-4505) | uncommitted on 9eea32d8d (unpublished) | agent-maintenance.yml, validation.yml, packaging.yml | Linux and installed documentation | P2 | Review docs/MkDocs navigation and relative links, public versus `.agents` separation, installed Markdown excludes operational records, new compatibility/maintainer/security/user pages, skill/AGENTS synchronization and comment-only source edits with no logic/symbol/interface change. | AWAITING_SUPERVISOR_APPROVAL |
+| VALIDATION-4513 | TUI and Android redesign review corrections (REG-0486, REG-0487) | uncommitted on 80cc108b8 (unpublished) | build-linux.yml, build-windows.yml, build-openbsd.yml, build-android.yml, validation.yml; no workflow dispatch | Linux, OpenBSD, Windows MSVC/MSYS2, Android API 29/current | P1 | Run TUI/native suites `test-tui-terminal`, `test-tui-workspace`, `test-tui-line-editor`, `test-tui-pty`, control/security static checks, Android JVM suites (`SettingsRestartTest`, `HostsExportFilterTest`, `TorrentInputPolicyTest` and existing), opt-in `android_ui` instrumentation (`SettingsAppearanceTest.logsClaimCaptureProtectionWhileVisible`, UI/accessibility), and verify all REG-0486/REG-0487 behaviors plus four-locale catalog parity and manual terminal/device checks. | AWAITING_SUPERVISOR_APPROVAL |
+| VALIDATION-4514 | Branding system, design tokens, icons and packaging review corrections (BRAND-4501, REG-0488) | uncommitted on 80cc108b8 (unpublished) | build-linux.yml, build-windows.yml, build-openbsd.yml, build-android.yml, packaging.yml, validation.yml, agent-maintenance.yml; no workflow dispatch | Linux, OpenBSD, Windows MSVC/MSYS2, Android API 29/current, package consumers | P1 | Run `validate-branding.pl`, `validate-branding.t`, shell syntax/sync script checks, `perl-portability`, `check-doc-nav.pl`, docs/MkDocs link checks, `check-packaging.cmake`, `check-build-system.cmake`, packaging-inventory fixtures, TUI terminal/workspace/PTY tests, Android JVM/Lint/build/instrumented UI for REG-0488, AppStream/desktop/PE checks and manual visual review of all logo/icon/theme/GitHub assets; no dynamic evidence exists. | AWAITING_SUPERVISOR_APPROVAL |
 ## Earlier campaigns
 
 The entries below are **Awaiting supervisor approval**. No development

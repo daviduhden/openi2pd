@@ -12612,3 +12612,48 @@ only.
   outproxies, IRC DCC opt-in, `delayOpen`, real CI compilation/tests and live
   Java peer execution. Historical 4.1.0/earlier runs do not validate this
   worktree.
+
+## December 31, 2026 TUI and Android redesign (static only)
+
+The active UI redesign prompt on uncommitted baseline `80cc108b8` integrated
+exclusive-path TUI and Android implementations plus documentation, tests,
+static guards and independent review corrections REG-0486/REG-0487 with
+prepared case VALIDATION-4513. TUI changes add first-run Welcome handling
+that requires explicit `:write`, privacy snapshot clearing and fresh reveal,
+registered reload/Sybil/cancel/HTTP-agent/gzip/certificate actions,
+destination base64 detail, offline/truncated indicators, NetDb/publication/
+queue/selection/age/cache diagnostics, torrent creation/fetch progress,
+explicit Focus/Selection roles, grapheme-cluster and format-control handling,
+extended paste hints and Windows truecolor hints. Android changes add
+SettingsRestart admission, protected/replaced local-network recovery,
+UiFactory Material components and danger styles, structured HOSTS-EXPORT
+controls, inline field validation, bounded torrent search/page input,
+Logs/Address Book/Runtime admin capture claims, localized technical labels,
+and mandatory JUnit-report checks for the new JVM/device cases. Updated user,
+IPC, i18n, Windows and Android documentation and owning skills. No local
+compiler, Gradle, test, checker, generator, workflow or remote operation ran;
+all validation remains pending supervisor approval. Queued Vi/Emacs, Android
+Material 3 Expressive and branding prompts remain untouched FIFO.
+
+## December 31, 2026 branding and visual identity modernization (static only)
+
+The active branding prompt on uncommitted baseline `80cc108b8` added a complete
+static identity system: canonical SVG logo/wordmark/symbol/high-contrast/
+compact/distribution variants, six application icons, 37 scalable and 37
+monochrome semantic icons, design tokens and palette JSON/CSS, terminal
+ASCII/Unicode marks, GitHub banner/social-preview vectors, guidelines mirrors,
+and design/branding/social/iconography documentation. TUI Welcome/Privacy/
+About branding and `:about` plus Mail/IRC text identity were integrated; Android
+received monochrome launcher hole fixes, roundIcon, focus/disabled/fixed/surface
+roles, OLED/high-contrast/reduced-motion completeness, `LoadingIndicator`,
+checked-choice cues and danger-focus fixes; AppStream metadata and packaging
+consumers were wired with PKGBUILD pin compatibility and CI assertions.
+Five new agent skills (branding, design-system, iconography, Android Material
+Expressive, terminal-design) and AGENTS/constraints/docs were synchronized.
+Independent reviews found and integration fixed issues recorded as REG-0488,
+with prepared case VALIDATION-4514. `logo-original.png` remains byte-identical
+with its C2PA/generative-origin metadata; frozen identifiers and prior prompts'
+changes were preserved. No compiler, generator, test, validator, renderer,
+workflow, emulator or Git write ran; all visual/device/store/social/package
+checks remain pending authorization. The queued Vi/Emacs and Android Material 3
+Expressive prompts remain unexecuted FIFO.

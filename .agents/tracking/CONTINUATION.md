@@ -329,5 +329,37 @@ harness API assumptions first. NickServ/ChanServ credential commands,
 broader RPC writes, persistent mail contacts, Windows staging leaf deletion
 and manual host/device/mixed-client evidence remain open.
 
+The latest uncommitted UI modernization on `80cc108b8` covers the active
+TUI/Android redesign prompt only (FEAT-0444–0447, AND-4502, DOC-4503). TUI:
+offline/truncated states, explicit semantic Focus/Selection roles, grapheme
+cluster text helpers with U+200D kept sanitized, environment-hinted paste and
+Windows truecolor, privacy snapshot clearing, Welcome marker requiring
+explicit `:write`, registered raw-key actions, NetDb/publication/admin/queue
+diagnostics, destination base64 detail and sanitized notices. Android:
+`SettingsRestart`, protected/replaced local-network dialog recovery,
+`UiFactory` Material components and danger roles, structured Address Book
+export filter, bounded torrent inputs, Logs/Address Book/Runtime admin
+capture claims, localized technical labels and JUnit-report fixture
+requirements. Independent TUI/Android reviews found and integration fixed
+the defects recorded as REG-0486/REG-0487 with prepared case
+VALIDATION-4513. No compile, Gradle, test, checker, workflow, emulator or
+Git write ran; all behavior remains static pending an authorized exact-SHA
+campaign. The queued Vi/Emacs navigation and Android Material 3 Expressive
+prompts remain unexecuted FIFO.
+
+The branding/visual-identity prompt is now implemented statically on the same
+uncommitted worktree (BRAND-4501, DOC-4503). It adds canonical SVG variant,
+application-icon, semantic-icon, token, terminal-mark and GitHub artwork
+families; byte-identical docs/guideline mirrors; brand/design/iconography/
+social manuals; TUI Welcome/Privacy/About text marks and `:about`; Mail/IRC
+text identity; Android adaptive/monochrome/theme/Expressive motion polish; and
+AppStream metadata with packaging/CI consumers. Five new branding/design skills
+and AGENTS/constraints were synchronized. Independent reviews fixed REG-0488
+with prepared case VALIDATION-4514. Preserve supplied `logo-original.png`
+(SHA-256 `9e8dc2d7...`, C2PA/generative-origin metadata) and all frozen
+technical identifiers. No compiler, generator, test, validator, renderer,
+workflow or Git write ran; all visual/store/package/device checks remain
+manual pending an authorized exact-SHA campaign.
+
 Check [TODO](TODO.md) and [priority](PRIORITIES.md) for individual IDs.
 Keep this handoff short. Move completed history to the progress log.
