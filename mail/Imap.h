@@ -709,13 +709,15 @@ public:
 		const auto & row = m_Inbox.messages[index];
 		Require (row.size <= MaxMessage, Reason::TooLarge);
 		std::string data;
+		bool received = false;
 		const auto code = Complete (Begin ("UID FETCH " + row.uid + " (UID BODY.PEEK[])"), 1,
 			[&] (std::string_view reply, std::string_view)
 			{
 				Require (&FetchRow (reply) == &row, Reason::Stale);
 				data = Literal (reply, row, false);
+				received = true;
 			});
-		Require (code.empty (), Reason::Stale);
+		Require (received && code.empty (), Reason::Stale);
 		auto message = Message::Parse (data);
 		Require (message.has_value ());
 		return std::move (*message);

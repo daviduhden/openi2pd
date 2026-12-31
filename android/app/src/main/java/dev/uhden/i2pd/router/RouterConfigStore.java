@@ -713,7 +713,7 @@ public final class RouterConfigStore {
             }
             if (temporary != null) {
                 try {
-                    android.system.Os.unlink(temporary.getAbsolutePath());
+                    android.system.Os.remove(temporary.getAbsolutePath());
                 } catch (android.system.ErrnoException ignored) {
                     // Best effort cleanup of the temporary file.
                 }

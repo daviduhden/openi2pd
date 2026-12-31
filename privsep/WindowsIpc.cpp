@@ -618,11 +618,11 @@ namespace
 		return difference == 0;
 	}
 
-	bool SidToString (PSID sid, std::wstring & out)
+	bool SidToString (const void * sid, std::wstring & out)
 	{
 		if (!sid) return false;
 		LPWSTR text = nullptr;
-		if (!ConvertSidToStringSidW (sid, &text)) return false;
+		if (!ConvertSidToStringSidW (const_cast<PSID> (sid), &text)) return false;
 		LocalPtr guard (text);
 		out.assign (text);
 		return true;
@@ -717,7 +717,8 @@ namespace
 			return false;
 		}
 		LUID changeNotify { };
-		const bool hasChangeNotify = LookupPrivilegeValueW (nullptr, SE_CHANGE_NOTIFY_NAME, &changeNotify) != FALSE;
+		const bool hasChangeNotify
+			= LookupPrivilegeValueW (nullptr, L"SeChangeNotifyPrivilege", &changeNotify) != FALSE;
 		for (DWORD index = 0; index < privileges->PrivilegeCount; ++index)
 		{
 			const auto & entry = privileges->Privileges[index];

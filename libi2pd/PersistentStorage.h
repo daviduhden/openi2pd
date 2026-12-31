@@ -259,7 +259,8 @@ constexpr bool ValidDestinationKeySize (char type, size_t size) noexcept
 constexpr bool ValidDestinationKeyRecord (std::string_view selector, size_t size) noexcept
 {
 	constexpr size_t type = DESTINATION_KEY_INPUT_PREFIX.size () + DESTINATION_KEY_NAME_SIZE - 1;
-	return IsDestinationKeyInput (selector) && ValidDestinationKeySize (selector[type], size);
+	if (!IsDestinationKeyInput (selector)) return false;
+	return selector.size () > type && ValidDestinationKeySize (selector[type], size);
 }
 
 /// Closed selectors for the data worker. Only fixed directories

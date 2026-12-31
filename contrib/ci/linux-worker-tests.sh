@@ -7,6 +7,8 @@
 
 set -eu
 umask 077
+# Disable core dumps where the platform supports the XSI form.
+# shellcheck disable=SC3045
 ulimit -c 0
 [ "$#" -eq 3 ]
 build=$1

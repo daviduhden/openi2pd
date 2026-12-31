@@ -107,6 +107,43 @@ public:
 	int failPropertySavesRemaining = 0;
 };
 
+struct PropertyPersistenceProbe
+{
+	AddressBookStorage::AddressProperties rows;
+	int attempts = 0;
+	int failuresRemaining = 0;
+};
+
+class PropertyRetryStorage final : public FakeStorage
+{
+public:
+	explicit PropertyRetryStorage (std::shared_ptr<PropertyPersistenceProbe> probe)
+		: m_Probe (std::move (probe))
+	{
+	}
+
+	bool LoadAddressProperties (AddressBookStorage::AddressProperties & loaded) override
+	{
+		loaded = m_Probe->rows;
+		return true;
+	}
+
+	bool SaveAddressProperties (const AddressBookStorage::AddressProperties & saved) override
+	{
+		++m_Probe->attempts;
+		if (m_Probe->failuresRemaining > 0)
+		{
+			--m_Probe->failuresRemaining;
+			return false;
+		}
+		m_Probe->rows = saved;
+		return true;
+	}
+
+private:
+	std::shared_ptr<PropertyPersistenceProbe> m_Probe;
+};
+
 // Exercises the AddressBookStorage default property callbacks without
 // persisting anything: the running model must still keep the properties.
 class DefaultCallbacksStorage final : public FakeStorage
@@ -774,38 +811,36 @@ void TestPropertyPersistenceRetryAndDefaults ()
 	// A transient property-save failure is retried at Stop; the persisted
 	// map is updated only after a successful write.
 	{
-		auto storage = std::make_unique<FakeStorage> ();
-		auto * fake = storage.get ();
-		fake->failPropertySavesRemaining = 1;
-		i2p::client::AddressBook book (std::move (storage));
+		auto probe = std::make_shared<PropertyPersistenceProbe> ();
+		probe->failuresRemaining = 1;
+		i2p::client::AddressBook book (std::make_unique<PropertyRetryStorage> (probe));
 		const auto body = "retry.i2p=" + dest + "#!k=v";
 		assert (book.LoadHostsFromStream (
 			std::istringstream (signedLine (keys, body) + "\n"), true, "source.i2p"));
 		assert (book.FindAddress ("retry.i2p")->GetProperty ("k") == "v");
-		assert (fake->propertyRows.empty () && fake->propertySaveAttempts == 1);
+		assert (probe->rows.empty () && probe->attempts == 1);
 		book.Stop ();
-		assert (fake->propertySaveAttempts == 2);
+		assert (probe->attempts == 2);
 		const auto key = std::make_pair (std::string ("retry.i2p"), Hash (keys));
-		assert (fake->propertyRows.contains (key) && fake->propertyRows.at (key).at ("k") == "v");
+		assert (probe->rows.contains (key) && probe->rows.at (key).at ("k") == "v");
 	}
 
 	// If the retry at Stop also fails, the previous complete sidecar is kept
 	// and the shutdown records an explicit failure instead of silently
 	// dropping the properties.
 	{
-		auto storage = std::make_unique<FakeStorage> ();
-		auto * fake = storage.get ();
-		fake->failPropertySavesRemaining = 2;
+		auto probe = std::make_shared<PropertyPersistenceProbe> ();
+		probe->failuresRemaining = 2;
 		auto & logger = i2p::log::Logger ();
 		const auto before = logger.GetRecent (0, i2p::log::LOG_RECENT_CAPACITY);
 		const uint64_t cursor = before.empty () ? 0 : before.back ().sequence;
-		i2p::client::AddressBook book (std::move (storage));
+		i2p::client::AddressBook book (std::make_unique<PropertyRetryStorage> (probe));
 		const auto body = "retryfail.i2p=" + dest + "#!k=v";
 		assert (book.LoadHostsFromStream (
 			std::istringstream (signedLine (keys, body) + "\n"), true, "source.i2p"));
-		assert (fake->propertyRows.empty () && fake->propertySaveAttempts == 1);
+		assert (probe->rows.empty () && probe->attempts == 1);
 		book.Stop ();
-		assert (fake->propertySaveAttempts == 2 && fake->propertyRows.empty ());
+		assert (probe->attempts == 2 && probe->rows.empty ());
 		bool logged = false;
 		for (const auto & record : logger.GetRecent (cursor, i2p::log::LOG_RECENT_CAPACITY))
 			if (record.text.find ("Entry properties remain unpersisted at shutdown") != std::string::npos)

@@ -9,6 +9,7 @@
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.lang.reflect.Method;
 import java.net.SocketTimeoutException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -447,6 +448,33 @@ public final class SnarkExchange {
         }
     }
 
+    // Pinned 2.14.1 PeerState drops its request pipeline to zero when the
+    // estimated rate briefly exceeds 1.3 times the cap, and has no timer to
+    // restart it once the transfer becomes idle. Poke each connected peer
+    // through the package-local request entry point after byte progress stalls.
+    private static final Method PEER_REQUEST = peerRequestMethod();
+
+    private static Method peerRequestMethod() {
+        try {
+            Method request = org.klomp.snark.Peer.class.getDeclaredMethod("request");
+            request.setAccessible(true);
+            return request;
+        } catch (ReflectiveOperationException unavailable) {
+            throw new ExceptionInInitializerError(unavailable);
+        }
+    }
+
+    private static void retryStalledRequests(Snark transfer) {
+        if (transfer == null)
+            return;
+        for (org.klomp.snark.Peer peer : transfer.getPeerList()) {
+            try {
+                PEER_REQUEST.invoke(peer);
+            } catch (ReflectiveOperationException ignored) {
+            }
+        }
+    }
+
     private Traffic measure(String marker, Snark seed, Snark sink, long up, long down) throws Exception {
         return measure(marker, seed, sink, up, down, 390, 0);
     }
@@ -484,9 +512,12 @@ public final class SnarkExchange {
         require(downDelta >= 0);
         long localDeadline = timeoutSeconds > 0
                 ? System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds) : Long.MAX_VALUE;
+        long lastProgress = -1;
+        long lastProgressAt = System.nanoTime();
         while (!(transferred(seed, true, up) && transferred(sink, false, downDelta))) {
             require(!trackerFailed && deadline - System.nanoTime() > 0);
-            if (System.nanoTime() >= localDeadline) {
+            long now = System.nanoTime();
+            if (now >= localDeadline) {
                 String storageState = sink == null || sink.getStorage() == null ? "none"
                         : "complete=" + sink.getStorage().complete()
                         + " bitfield=" + sink.getStorage().getBitField().count()
@@ -496,6 +527,16 @@ public final class SnarkExchange {
                         + " seed[" + peerState(seed) + "]"
                         + " sink[" + peerState(sink) + "]"
                         + " storage=" + storageState);
+            }
+            long progress = (seed == null ? 0 : seed.getUploaded() + seed.getDownloaded())
+                    + (sink == null ? 0 : sink.getUploaded() + sink.getDownloaded());
+            if (progress != lastProgress) {
+                lastProgress = progress;
+                lastProgressAt = now;
+            } else if (now - lastProgressAt >= TimeUnit.SECONDS.toNanos(5)) {
+                retryStalledRequests(seed);
+                retryStalledRequests(sink);
+                lastProgressAt = now;
             }
             Thread.sleep(100);
         }

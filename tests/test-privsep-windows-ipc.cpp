@@ -36,9 +36,6 @@
 #ifndef SECURITY_MANDATORY_LOW_RID
 #define SECURITY_MANDATORY_LOW_RID 0x00001000
 #endif
-#ifndef SE_CHANGE_NOTIFY_NAME
-#define SE_CHANGE_NOTIFY_NAME L"SeChangeNotifyPrivilege"
-#endif
 
 #include <cassert>
 #include <atomic>
@@ -199,7 +196,8 @@ void CheckRestrictedTokenHardening (HANDLE token)
 		const auto buffer = QueryTokenBuffer (token, TokenPrivileges);
 		auto * privileges = reinterpret_cast<const TOKEN_PRIVILEGES *> (buffer.data ());
 		LUID changeNotify { };
-		const bool hasChangeNotify = LookupPrivilegeValueW (nullptr, SE_CHANGE_NOTIFY_NAME, &changeNotify) != FALSE;
+		const bool hasChangeNotify
+			= LookupPrivilegeValueW (nullptr, L"SeChangeNotifyPrivilege", &changeNotify) != FALSE;
 		for (DWORD index = 0; index < privileges->PrivilegeCount; ++index)
 		{
 			const auto & entry = privileges->Privileges[index];

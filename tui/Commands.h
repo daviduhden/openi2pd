@@ -454,7 +454,8 @@ inline constexpr bool ValidArgument (Argument type, std::string_view arg)
 	case Argument::Topic: return arg.empty () || arg == "keybindings" || contains (ProfileIds);
 	case Argument::Letter: return arg.size () == 1 && arg.front () >= 'a' && arg.front () <= 'z';
 	case Argument::Option:
-		if (arg.starts_with ("no")) arg.remove_prefix (2);
+		if (arg.size () >= 2 && arg[0] == 'n' && arg[1] == 'o')
+			arg.remove_prefix (2);
 		return std::ranges::find (Options, arg) != Options.end ();
 	case Argument::Command: return arg.empty () || Lookup (arg);
 	case Argument::Text: return arg.size () <= 160;

@@ -250,7 +250,9 @@ final class AndroidSecurityStatus {
             }
             if (info.providers != null) {
                 for (ProviderInfo provider : info.providers)
-                    if (provider.exported && !strongPermission(manager, provider.permission))
+                    if (provider.exported
+                            && (!strongPermission(manager, provider.readPermission)
+                                    || !strongPermission(manager, provider.writePermission)))
                         return false;
             }
             return launcherSeen && tileSeen;

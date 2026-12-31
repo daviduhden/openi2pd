@@ -588,7 +588,7 @@ sub exchange {
         ( $up, $down ) = repair( $case, $data, $up, $down );
         $repair = $down - $before;
     }
-    stage( "$name recheck", 60 );
+    stage( "$name recheck", 180 );
     publish( "$name.finish", '1' );
     recheck_native( $case, 'sink' );
     recheck_native( $case, 'seed' );

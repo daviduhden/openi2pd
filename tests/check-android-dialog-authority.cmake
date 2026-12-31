@@ -6,6 +6,8 @@
 if(NOT PROJECT_ROOT)
   message(FATAL_ERROR "PROJECT_ROOT is required")
 endif()
+cmake_policy(PUSH)
+cmake_policy(SET CMP0054 NEW)
 set(java "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router")
 file(READ "${java}/UiDialogEpoch.java" epoch)
 foreach(required IN ITEMS "MAX_DIALOGS = 8;" "Token current;"
@@ -845,3 +847,4 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "Android device manifest regression missing: ${required}")
   endif()
 endforeach()
+cmake_policy(POP)

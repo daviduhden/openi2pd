@@ -53,9 +53,14 @@ lanes remove the stopped `Snark` from its `SnarkManager` and re-add a fresh
 one from the saved metainfo, keeping the manager destination for tracker
 identity binding; keep the stopped receiver baseline in the aggregate
 download counter and assert the fresh peer ID, piece count and stable
-recheck. Check final traffic, files and both stop closures before
-recording a result. Compare `tests/check-snark-interop.cmake` and the
-manual Linux job when an interop contract changes.
+recheck. Clear the pinned Java bandwidth estimator between fixtures and
+after each baseline without changing the 512 KB/s caps; if byte progress
+stalls for five seconds, retry the pinned peer request path so a
+transient 2.14.1 pipeline-zero response cannot idle the connection until
+the streaming timeout. Give the final recheck 180 seconds within the
+1,400-second application budget. Check final traffic, files and both stop
+closures before recording a result. Compare `tests/check-snark-interop.cmake`
+and the manual Linux job when an interop contract changes.
 
 Legacy maggot topics share the bare BTIH confirmation path. Reject extra
 fields and discard the optional digest. Preserve fallback after an unavailable

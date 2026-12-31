@@ -45,6 +45,10 @@ int main ()
 
 #include <windows.h>
 
+#ifndef ERROR_ENV_VAR_NOT_FOUND
+#define ERROR_ENV_VAR_NOT_FOUND 203L
+#endif
+
 #include <atomic>
 #include <cassert>
 #include <chrono>

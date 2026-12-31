@@ -286,15 +286,15 @@ namespace data
 				if (v6.is_v4_mapped ()) return true;
 				const auto bytes = v6.to_bytes ();
 				bool zero12 = true;
-				for (size_t i = 0; i < 12; ++i)
-					if (bytes[i]) { zero12 = false; break; }
+				for (size_t index = 0; index < 12; ++index)
+					if (bytes[index]) { zero12 = false; break; }
 				if (zero12)
 				{
 					bool allZero = true, loopback = bytes[15] == 1;
-					for (size_t i = 0; i < 16; ++i)
+					for (size_t index = 0; index < 16; ++index)
 					{
-						if (bytes[i]) allZero = false;
-						if (i < 15 && bytes[i]) loopback = false;
+						if (bytes[index]) allZero = false;
+						if (index < 15 && bytes[index]) loopback = false;
 					}
 					if (!allZero && !loopback) return true; // ::w.x.y.z
 				}
@@ -302,8 +302,8 @@ namespace data
 				if (bytes[8] == 0xff && bytes[9] == 0xff && bytes[10] == 0 && bytes[11] == 0)
 				{
 					bool zero8 = true;
-					for (size_t i = 0; i < 8; ++i)
-						if (bytes[i]) { zero8 = false; break; }
+					for (size_t index = 0; index < 8; ++index)
+						if (bytes[index]) { zero8 = false; break; }
 					if (zero8) return true;
 				}
 				return false;

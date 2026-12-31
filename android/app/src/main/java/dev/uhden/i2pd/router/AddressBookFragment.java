@@ -313,8 +313,12 @@ public final class AddressBookFragment extends Fragment {
     }
 
     private void finishRefreshRead() {
-        if (refreshTracker.complete() && status != null)
-            status.setText(refreshAddressEmpty ? R.string.address_book_empty : "");
+        if (!refreshTracker.complete() || status == null)
+            return;
+        if (refreshAddressEmpty)
+            status.setText(R.string.address_book_empty);
+        else
+            status.setText("");
     }
 
     private boolean blocked() {

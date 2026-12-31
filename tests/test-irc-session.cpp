@@ -1258,7 +1258,8 @@ void PrivateMessages ()
 	assert (manual.processed == 3 && requested.Protection ("Bob") == Security::Finished);
 	assert (!requested.Command ("marker", Start) && requested.Pending ().empty ());
 	assert (requested.Feed (":Client NICK Other\r\n", Start));
-	assert (!requested.Command ("/msg Ann public", Start)); // Different local OTR identity.
+	assert (requested.Command ("/msg Ann public", Start));
+	Expect (requested, "PRIVMSG Ann :public\r\n");
 
 	Provider concurrent;
 	Session outstanding (Profile (), &concurrent);

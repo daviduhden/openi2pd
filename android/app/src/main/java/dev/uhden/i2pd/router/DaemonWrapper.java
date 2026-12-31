@@ -307,10 +307,11 @@ public class DaemonWrapper {
      */
     static File defaultDataDir(Context context) throws IOException {
         Objects.requireNonNull(context, "context");
-        Context appContext = context.getApplicationContext();
-        if (appContext == null) {
-            appContext = context;
+        Context resolved = context.getApplicationContext();
+        if (resolved == null) {
+            resolved = context;
         }
+        final Context appContext = resolved;
         return withDataDirLock(appContext,
                 () -> resolveDataDirSelection(appContext).dataDir());
     }
@@ -489,10 +490,11 @@ public class DaemonWrapper {
             throw new IOException("daemon data directory is not initialised");
         }
 
-        Context appContext = context.getApplicationContext();
-        if (appContext == null) {
-            appContext = context;
+        Context resolved = context.getApplicationContext();
+        if (resolved == null) {
+            resolved = context;
         }
+        final Context appContext = resolved;
         return withDataDirLock(appContext, () -> {
             DataDirPolicy.Selection selection = resolveDataDirSelection(appContext);
             File base = new File(configuredDir).getCanonicalFile();

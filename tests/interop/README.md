@@ -249,7 +249,10 @@ The lab sets both router rates to 2,048 KB/s and both Java application
 rates to 512 KB/s. The harness clears the pinned Java bandwidth-rate
 estimator between fixtures and after each baseline while leaving both
 configured caps unchanged, preventing an over-limit burst estimate from
-delaying automatic unchoking after the receiver is replaced.
+delaying automatic unchoking after the receiver is replaced. If Java byte
+progress stalls for five seconds, the measurement retries the pinned
+peer request path so a transient 2.14.1 pipeline-zero rate response does
+not leave a connected peer idle until the streaming timeout.
 
 Each pair runs the three [file fixtures](FIXTURES.md#12-isolated-i2psnark-file-exchange)
 in order. TEST-4706 covers only the M fixture with the hex BTIH magnet;
@@ -257,7 +260,7 @@ Base32 (TEST-4724), legacy `maggot://` topics (TEST-4725) and the S magnet
 (TEST-4726) are explicit open rows not exercised by this driver. The
 application budget is 1,400 seconds. Session setup gets at
 most 300 seconds. Each fixture allows 200 for seeding, 180 for discovery,
-180 for magnet metadata when applicable, 420 for payload and 60 for the
+180 for magnet metadata when applicable, 420 for payload and 180 for the
 final recheck. The shared-piece repair allows another 60 seconds to stop
 the receiver, 180 for rediscovery and 180 for repair, all within the
 application budget. Java applies a local 390-second deadline to ordinary
