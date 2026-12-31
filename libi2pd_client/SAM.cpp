@@ -330,6 +330,7 @@ namespace client
 		, m_Timer (m_Owner.GetService ())
 		, m_ControlDeadline (m_Owner.GetService ())
 		, m_ProbeTimer (m_Owner.GetService ())
+		, m_ResolverTimer (m_Owner.GetService ())
 		, m_BufferOffset (0)
 		, m_InputSize (0)
 		, m_IsWriting (false)
@@ -351,6 +352,9 @@ namespace client
 		OPENSSL_cleanse (m_InputBuffer, sizeof (m_InputBuffer));
 		OPENSSL_cleanse (m_Buffer, sizeof (m_Buffer));
 		m_Stream = nullptr;
+		if (m_UdpForwardResolver) m_UdpForwardResolver->cancel ();
+		m_ResolverTimer.cancel ();
+		m_UdpForwardPending.reset ();
 		// Terminate() normally released the slot; a socket dropped without it
 		// (io_context already stopped) must not leak the admission count.
 		ReleaseControlConnection ();
@@ -363,6 +367,7 @@ namespace client
 		const auto previousType = m_SocketType.load ();
 		if (previousType == SAMSocketType::eSAMSocketTypeTerminated) return;
 		m_SocketType = SAMSocketType::eSAMSocketTypeTerminated;
+		m_IsProbeRead = false;
 		ResetAllDatagramReceivers ();
 		CancelControlDeadline ();
 		++m_ProbeGeneration;
@@ -375,6 +380,7 @@ namespace client
 			m_ForwardResolver->cancel ();
 			m_ForwardResolver.reset ();
 		}
+		CancelUdpForwardResolution ();
 		ReleaseControlConnection ();
 		m_Wire.CancelWrite ();
 
@@ -761,6 +767,31 @@ namespace client
 		OPENSSL_cleanse (m_InputBuffer + m_InputSize, len);
 	}
 
+	bool SAMSocket::AppendControlRead (size_t bytes)
+	{
+		const size_t offset = m_ControlReadOffset;
+		const size_t current = m_InputSize;
+		const size_t capacity = sizeof (m_InputBuffer);
+		if (current > offset || offset > capacity || bytes > capacity - offset || bytes > capacity - current)
+		{
+			LogPrint (eLogError, "SAM: Control input buffer is full");
+			Terminate ("SAM: control input overflow");
+			return false;
+		}
+		if (offset != current)
+		{
+			// Parsing only consumes a prefix before m_ControlReadOffset, so
+			// current <= offset and the read bytes still start at offset.
+			memmove (m_InputBuffer + current, m_InputBuffer + offset, bytes);
+			const size_t newEnd = current + bytes;
+			const size_t staleStart = std::max (offset, newEnd);
+			const size_t staleEnd = offset + bytes;
+			if (staleStart < staleEnd) OPENSSL_cleanse (m_InputBuffer + staleStart, staleEnd - staleStart);
+		}
+		m_InputSize = current + bytes;
+		return true;
+	}
+
 	size_t SAMSocket::GetSAMSendLimit () const
 	{
 		// SAMv1Handler.checkDatagramSize()/checkSize(): a DATAGRAM SEND frame
@@ -862,6 +893,14 @@ namespace client
 				SendStreamData (reinterpret_cast<const uint8_t *> (m_Buffer), length);
 				OPENSSL_cleanse (m_Buffer, length);
 			}
+			// A probe or ACCEPT read may have completed after the socket
+			// became a stream while the reply or prefix was still pending.
+			if (m_InputSize)
+			{
+				const auto length = std::exchange (m_InputSize, size_t { 0 });
+				SendStreamData (reinterpret_cast<const uint8_t *> (m_InputBuffer), length);
+				OPENSSL_cleanse (m_InputBuffer, length);
+			}
 			Receive ();
 			return;
 		}
@@ -892,13 +931,21 @@ namespace client
 			if (!m_IsContinueRequested) break;
 		}
 		m_IsDispatching = false;
+		if (m_IsCommandPending && !m_IsReplyQueued && !m_IsReading
+			&& (m_UdpForwardPending.has_value () || m_ForwardResolver)
+			&& (m_SocketType == SAMSocketType::eSAMSocketTypeUnknown
+				|| m_SocketType == SAMSocketType::eSAMSocketTypeSession))
+			Receive ();
 	}
 
 	bool SAMSocket::ProcessOneBufferedFrame ()
 	{
-		// A queued reply or a command awaiting an asynchronous reply keeps
-		// protocol order: later commands must not produce replies first.
-		if (m_IsReplyQueued || m_IsCommandPending) return false;
+		// A queued reply, a deferred command or an outstanding ordinary read
+		// keeps protocol order and prevents moving the input buffer while
+		// the kernel read targets it. The pending-resolution teardown probe
+		// targets the tail at m_ControlReadOffset, so already-buffered
+		// complete frames before that offset may still parse sequentially.
+		if (m_IsReplyQueued || m_IsCommandPending || (m_IsReading && !m_IsProbeRead)) return false;
 		// Only a control socket (before or after SESSION CREATE) parses
 		// commands. Acceptors retain application bytes until a stream
 		// arrives. Forwarders monitor the socket for closure.
@@ -1155,6 +1202,7 @@ namespace client
 	void SAMSocket::HandleMessage (const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
 		m_IsReading = false;
+		m_IsProbeRead = false;
 		if (m_SocketType == SAMSocketType::eSAMSocketTypeTerminated || m_Owner.m_Stopping.load ()) return;
 		// A TCP half-close can race the last bytes from a closed stream.
 		if (ecode == boost::asio::error::eof && m_SocketType == SAMSocketType::eSAMSocketTypeStream
@@ -1164,24 +1212,44 @@ namespace client
 		{
 			LogPrint (eLogError, "SAM: Read error: ", ecode.message ());
 			if (ecode != boost::asio::error::operation_aborted) Terminate ("SAM: read error");
+			return;
 		}
-		else if (!bytes_transferred)
-			Terminate ("SAM: connection closed");
-		else if (m_SocketType == SAMSocketType::eSAMSocketTypeAcceptor)
+		if (!bytes_transferred)
 		{
-			m_InputSize += bytes_transferred;
+			Terminate ("SAM: connection closed");
+			return;
+		}
+		if (m_SocketType == SAMSocketType::eSAMSocketTypeAcceptor)
+		{
+			if (!AppendControlRead (bytes_transferred)) return;
 			Receive ();
 		}
 		else if (m_SocketType == SAMSocketType::eSAMSocketTypeStream)
 		{
-			// Adoption already sent the prefix. This read still targets
-			// the nonoverlapping tail in the same buffer.
-			SendStreamData (reinterpret_cast<const uint8_t *> (m_InputBuffer + m_ControlReadOffset), bytes_transferred);
-			Receive ();
+			// A probe (or ACCEPT read) may complete after the socket became
+			// a stream. Append its tail after any buffered prefix and only
+			// forward it once the STATUS reply and CONNECT prefix are done.
+			if (!AppendControlRead (bytes_transferred)) return;
+			if (!m_IsReplyQueued && !m_IsCommandPending && !m_BufferOffset)
+			{
+				if (m_InputSize)
+				{
+					const auto length = std::exchange (m_InputSize, size_t { 0 });
+					SendStreamData (reinterpret_cast<const uint8_t *> (m_InputBuffer), length);
+					OPENSSL_cleanse (m_InputBuffer, length);
+				}
+				Receive ();
+			}
+		}
+		else if (m_SocketType == SAMSocketType::eSAMSocketTypeForward)
+		{
+			// Forwarders discard unexpected control bytes, but the passive
+			// read must stay armed so peer EOF releases the acceptor.
+			ReceiveForwardMonitor ();
 		}
 		else
 		{
-			m_InputSize += bytes_transferred;
+			if (!AppendControlRead (bytes_transferred)) return;
 			ProcessBufferedCommands ();
 		}
 	}
@@ -1325,49 +1393,30 @@ namespace client
 			&& SAMIsParamTrue (params, SAM_PARAM_HEADER);
 
 		std::shared_ptr<boost::asio::ip::udp::endpoint> forward = nullptr;
+		uint16_t udpForwardPort = 0;
+		std::string udpForwardHostname;
+		bool resolveUdpForward = false;
 		if ((type == SAMSessionType::eSAMSessionTypeDatagram || type == SAMSessionType::eSAMSessionTypeRaw)
 			&& params.Contains (SAM_PARAM_PORT))
 		{
-			if (m_Owner.RequiresAuthentication () || m_Owner.RequiresTLS ())
-			{
-				SendSessionI2PError ("UDP forwarding disabled");
-				return;
-			}
 			// udp forward selected. Like SAMv3RawSession.getSocketAddress(),
 			// HOST defaults to the control connection's remote address. SAM v3
 			// (`SESSION CREATE`) defines PORT as this local forwarding endpoint
 			// and LISTEN_PORT as the I2CP receive port, so PORT never selects
 			// the receiver registration below.
-			uint16_t port = 0;
-			if (!ParseSAMPort (params, SAM_PARAM_PORT, port))
+			switch (PrepareUdpForwardTarget (params, udpForwardPort, forward, udpForwardHostname,
+				resolveUdpForward))
 			{
-				SendSessionI2PError ("Invalid port");
+			case UdpForwardTargetResult::Ok: break;
+			case UdpForwardTargetResult::Disabled: SendSessionI2PError ("UDP forwarding disabled"); return;
+			case UdpForwardTargetResult::InvalidPort: SendSessionI2PError ("Invalid port"); return;
+			case UdpForwardTargetResult::InvalidHost:
+				SendSessionI2PError ("Invalid IP Address in HOST");
+				return;
+			case UdpForwardTargetResult::RemoteEndpoint:
+				SendSessionI2PError ("Socket error: cannot get remote endpoint");
 				return;
 			}
-			boost::system::error_code e;
-			boost::asio::ip::address addr;
-			if (params.Contains (SAM_PARAM_HOST))
-			{
-				// TODO: support hostnames in udp forward
-				addr = boost::asio::ip::make_address (params[SAM_PARAM_HOST], e);
-				if (e)
-				{
-					// not an ip address
-					SendSessionI2PError ("Invalid IP Address in HOST");
-					return;
-				}
-			}
-			else
-			{
-				auto ep = m_Socket.remote_endpoint (e);
-				if (e)
-				{
-					SendSessionI2PError ("Socket error: cannot get remote endpoint");
-					return;
-				}
-				addr = ep.address ();
-			}
-			forward = std::make_shared<boost::asio::ip::udp::endpoint> (addr, port);
 		}
 
 		//ensure we actually received a destination
@@ -1409,14 +1458,54 @@ namespace client
 			}
 		}
 
+		SAMSessionCreateRequest request;
+		request.id.assign (id);
+		request.type = type;
+		request.direction = direction;
+		request.datagramVersion = datagramVersion;
+		request.params = std::move (params);
+		request.fromPort = fromPort;
+		request.toPort = toPort;
+		request.listenPort = listenPort;
+		request.protocol = protocol;
+		request.receiveProtocol = receiveProtocol;
+		request.header = header;
+		if (!resolveUdpForward)
+		{
+			CompleteSessionCreate (std::move (request), std::move (forward));
+			return;
+		}
+		SAMUdpForwardPending pending;
+		pending.operation = SAMUdpForwardPending::Operation::eCreate;
+		pending.host = std::move (udpForwardHostname);
+		pending.port = udpForwardPort;
+		pending.create = std::move (request);
+		StartUdpForwardResolution (std::move (pending));
+	}
+
+	void SAMSocket::CompleteSessionCreate (
+		SAMSessionCreateRequest request, std::shared_ptr<boost::asio::ip::udp::endpoint> forward)
+	{
+		if (m_SocketType != SAMSocketType::eSAMSocketTypeUnknown)
+		{
+			SendSessionI2PError ("Session already exists");
+			return;
+		}
+		const std::string_view id = request.id;
+		if (m_Owner.FindSession (id, m_Principal.load ()))
+		{
+			SendMessageReply (SAM_SESSION_CREATE_DUPLICATED_ID, false);
+			return;
+		}
+		const std::string_view destination = request.params[SAM_PARAM_DESTINATION];
 		// Construct the result once. Only creation failures belong
 		// to this exception boundary, leaving reply handling outside.
 		std::optional<SAMSessionCreateResult> outcome;
 		try
 		{
-			outcome.emplace (
-				m_Owner.CreateSession (id, type, SAMCommandEquals (destination, SAM_VALUE_TRANSIENT) ? "" : destination,
-					params, m_Principal.load (), direction));
+			outcome.emplace (m_Owner.CreateSession (id, request.type,
+				SAMCommandEquals (destination, SAM_VALUE_TRANSIENT) ? "" : destination, request.params,
+				m_Principal.load (), request.direction));
 		}
 		catch (const std::exception &)
 		{
@@ -1428,16 +1517,17 @@ namespace client
 		if (created)
 		{
 			auto session = *created;
-			session->FromPort = fromPort;
-			session->ToPort = toPort;
-			session->Protocol = protocol;
-			session->Header = header;
-			session->ListenPort = listenPort;
-			if (type == SAMSessionType::eSAMSessionTypeDatagram || type == SAMSessionType::eSAMSessionTypeRaw)
+			session->FromPort = request.fromPort;
+			session->ToPort = request.toPort;
+			session->Protocol = request.protocol;
+			session->Header = request.header;
+			session->ListenPort = request.listenPort;
+			if (request.type == SAMSessionType::eSAMSessionTypeDatagram
+				|| request.type == SAMSessionType::eSAMSessionTypeRaw)
 			{
-				session->DatagramVersion = datagramVersion;
-				session->UDPEndpoint = forward;
-				if (!BindDatagramReceiver (session, receiveProtocol))
+				session->DatagramVersion = request.datagramVersion;
+				session->UDPEndpoint = std::move (forward);
+				if (!BindDatagramReceiver (session, request.receiveProtocol))
 				{
 					// Revoke UDP sends immediately. Bind this socket to
 					// the ID only on success so its delayed close cannot
@@ -2031,17 +2121,26 @@ namespace client
 		m_IsCommandPending = true;
 		const auto weak = weak_from_this ();
 		const std::weak_ptr<SAMSession> weakSession = session;
-		m_ForwardResolver = std::make_shared<boost::asio::ip::tcp::resolver> (m_Owner.GetService ());
+		const std::string sessionId (id);
 		const auto generation = ArmForwardDeadline ();
-		m_ForwardResolver->async_resolve (hostName, std::to_string (port),
-			[weak, weakSession, listenPort, id = std::string (id), silent, generation] (
-				const boost::system::error_code & ec, boost::asio::ip::tcp::resolver::results_type endpoints)
-			{
-				std::optional<boost::asio::ip::tcp::endpoint> endpoint;
-				if (!ec && !endpoints.empty ()) endpoint = endpoints.begin ()->endpoint ();
-				if (auto s = weak.lock ())
-					s->HandleStreamForwardResolved (weakSession, listenPort, id, silent, generation, endpoint);
-			});
+		try
+		{
+			m_ForwardResolver = std::make_shared<boost::asio::ip::tcp::resolver> (m_Owner.GetService ());
+			m_ForwardResolver->async_resolve (hostName, std::to_string (port),
+				[weak, weakSession, listenPort, id = sessionId, silent, generation] (
+					const boost::system::error_code & ec, boost::asio::ip::tcp::resolver::results_type endpoints)
+				{
+					std::optional<boost::asio::ip::tcp::endpoint> endpoint;
+					if (!ec && !endpoints.empty ()) endpoint = endpoints.begin ()->endpoint ();
+					if (auto s = weak.lock ())
+						s->HandleStreamForwardResolved (weakSession, listenPort, id, silent, generation, endpoint);
+				});
+		}
+		catch (const std::exception &)
+		{
+			m_ForwardResolver.reset ();
+			HandleStreamForwardResolved (weakSession, listenPort, sessionId, silent, generation, std::nullopt);
+		}
 	}
 
 	uint64_t SAMSocket::ArmForwardDeadline ()
@@ -2503,7 +2602,8 @@ namespace client
 				SendSubsessionError (id, "SESSION ADD may not contain DESTINATION");
 				return;
 			}
-			if (masterSession->subsessions.count (id) > 0)
+			if (masterSession->subsessions.count (id) > 0
+				|| m_Owner.FindSession (id, m_Principal.load ()))
 			{
 				SendSubsessionError (id, "Duplicate ID " + std::string (id));
 				return;
@@ -2564,43 +2664,30 @@ namespace client
 				&& SAMIsParamTrue (params, SAM_PARAM_HEADER);
 
 			std::shared_ptr<boost::asio::ip::udp::endpoint> forward = nullptr;
+			uint16_t udpForwardPort = 0;
+			std::string udpForwardHostname;
+			bool resolveUdpForward = false;
 			if ((type == SAMSessionType::eSAMSessionTypeDatagram || type == SAMSessionType::eSAMSessionTypeRaw)
 				&& params.Contains (SAM_PARAM_PORT))
 			{
-				if (m_Owner.RequiresAuthentication () || m_Owner.RequiresTLS ())
+				// udp forward selected; HOST defaults to the control peer
+				switch (PrepareUdpForwardTarget (params, udpForwardPort, forward, udpForwardHostname,
+					resolveUdpForward))
 				{
+				case UdpForwardTargetResult::Ok: break;
+				case UdpForwardTargetResult::Disabled:
 					SendSubsessionError (id, "UDP forwarding disabled");
 					return;
-				}
-				// udp forward selected; HOST defaults to the control peer
-				uint16_t port = 0;
-				if (!ParseSAMPort (params, SAM_PARAM_PORT, port))
-				{
+				case UdpForwardTargetResult::InvalidPort:
 					SendSubsessionError (id, "Invalid port");
 					return;
+				case UdpForwardTargetResult::InvalidHost:
+					SendSubsessionError (id, "Invalid IP Address in HOST");
+					return;
+				case UdpForwardTargetResult::RemoteEndpoint:
+					SendSubsessionError (id, "Socket error: cannot get remote endpoint");
+					return;
 				}
-				boost::system::error_code e;
-				boost::asio::ip::address addr;
-				if (params.Contains (SAM_PARAM_HOST))
-				{
-					addr = boost::asio::ip::make_address (params[SAM_PARAM_HOST], e);
-					if (e)
-					{
-						SendSubsessionError (id, "Invalid IP Address in HOST");
-						return;
-					}
-				}
-				else
-				{
-					auto ep = m_Socket.remote_endpoint (e);
-					if (e)
-					{
-						SendSubsessionError (id, "Socket error: cannot get remote endpoint");
-						return;
-					}
-					addr = ep.address ();
-				}
-				forward = std::make_shared<boost::asio::ip::udp::endpoint> (addr, port);
 			}
 
 			// traffic from I2P is routed by port, LISTEN_PORT defaults to
@@ -2644,48 +2731,262 @@ namespace client
 				SendSubsessionError (id, "Incompatible tunnel peer policy");
 				return;
 			}
-			// STREAM subsessions route incoming connections by LISTEN_PORT;
-			// FROM_PORT remains the outgoing source port.
-			auto subsession = std::make_shared<SAMSubSession> (masterSession, id, type, listenPort, receiveProtocol);
-			if (!subsession->AcquireListenPort ())
+			// Validate every remaining option before a hostname can arm an
+			// asynchronous resolver, and recheck mutable port ownership when
+			// the resolver completes.
+			if (type == SAMSessionType::eSAMSessionTypeStream && listenPort
+				&& primaryDestination->GetStreamingDestination (listenPort))
 			{
 				SendSubsessionError (id, "Streaming listen port is unavailable");
 				return;
 			}
-			if (type != SAMSessionType::eSAMSessionTypeStream && !subsession->Delivery.ApplyDefaults (params))
+			if (type != SAMSessionType::eSAMSessionTypeStream)
 			{
-				SendSubsessionError (id, "Invalid datagram delivery options");
+				SAMDeliveryOptions delivery = masterSession->Delivery;
+				if (!delivery.ApplyDefaults (params))
+				{
+					SendSubsessionError (id, "Invalid datagram delivery options");
+					return;
+				}
+			}
+
+			SAMSubsessionAddRequest request;
+			request.master = masterSession;
+			request.id.assign (id);
+			request.type = type;
+			request.datagramVersion = datagramVersion;
+			request.params = std::move (params);
+			request.fromPort = fromPort;
+			request.toPort = toPort;
+			request.listenPort = listenPort;
+			request.protocol = protocol;
+			request.receiveProtocol = receiveProtocol;
+			request.header = header;
+			if (!resolveUdpForward)
+			{
+				CompleteSubsessionAdd (std::move (request), std::move (forward));
 				return;
 			}
-			if (m_Owner.AddSession (subsession))
-			{
-				subsession->FromPort = fromPort;
-				subsession->ToPort = toPort;
-				subsession->Protocol = protocol;
-				subsession->Header = header;
-				if (type == SAMSessionType::eSAMSessionTypeDatagram || type == SAMSessionType::eSAMSessionTypeRaw)
-				{
-					subsession->DatagramVersion = datagramVersion;
-					subsession->UDPEndpoint = forward;
-					if (!BindDatagramReceiver (subsession, receiveProtocol))
-					{
-						m_Owner.CloseSession (id, m_Principal.load ());
-						SendSubsessionError (id, "Datagram listener unavailable");
-						return;
-					}
-				}
-				masterSession->subsessions.insert (std::string (id));
-				SendSubsessionStatusOk (id);
-			}
-			else
-			{
-				// A different session won the global ID after port admission.
-				subsession->StopLocalDestination ();
-				SendSubsessionError (id, "Duplicate ID " + std::string (id));
-			}
+			m_IsCommandPending = true;
+			SAMUdpForwardPending pending;
+			pending.operation = SAMUdpForwardPending::Operation::eAdd;
+			pending.host = std::move (udpForwardHostname);
+			pending.port = udpForwardPort;
+			pending.add = std::move (request);
+			StartUdpForwardResolution (std::move (pending));
 		}
 		else
 			SendSubsessionError (id, "Wrong session type");
+	}
+
+	void SAMSocket::CompleteSubsessionAdd (
+		SAMSubsessionAddRequest request, std::shared_ptr<boost::asio::ip::udp::endpoint> forward)
+	{
+		const std::string & id = request.id;
+		auto masterSession = request.master.lock ();
+		if (!masterSession || masterSession->closed.load ()
+			|| m_Owner.FindSession (m_ID, m_Principal.load ()) != masterSession)
+		{
+			SendSubsessionError (id, "Wrong session type");
+			return;
+		}
+		if (masterSession->subsessions.count (id) > 0)
+		{
+			SendSubsessionError (id, "Duplicate ID " + id);
+			return;
+		}
+		const auto candidateKey = MakeSAMSubsessionKey (request.type, request.receiveProtocol, request.listenPort);
+		for (const auto & existingId : masterSession->subsessions)
+		{
+			auto existing = m_Owner.FindSession (existingId, m_Principal.load ());
+			auto sub = std::dynamic_pointer_cast<SAMSubSession> (existing);
+			if (sub && MakeSAMSubsessionKey (sub->Type, sub->inProtocol, sub->inPort) == candidateKey)
+			{
+				SendSubsessionError (id, "Duplicate protocol and port");
+				return;
+			}
+		}
+		auto primaryDestination = masterSession->GetLocalDestination ();
+		if (!primaryDestination || !primaryDestination->MatchesPeerPolicy (request.params)
+			|| !primaryDestination->MatchesLeaseSetPolicy (request.params))
+		{
+			SendSubsessionError (id, "Incompatible tunnel peer policy");
+			return;
+		}
+		// STREAM subsessions route incoming connections by LISTEN_PORT;
+		// FROM_PORT remains the outgoing source port.
+		auto subsession
+			= std::make_shared<SAMSubSession> (masterSession, id, request.type, request.listenPort, request.receiveProtocol);
+		if (!subsession->AcquireListenPort ())
+		{
+			SendSubsessionError (id, "Streaming listen port is unavailable");
+			return;
+		}
+		if (request.type != SAMSessionType::eSAMSessionTypeStream && !subsession->Delivery.ApplyDefaults (request.params))
+		{
+			SendSubsessionError (id, "Invalid datagram delivery options");
+			return;
+		}
+		if (m_Owner.AddSession (subsession))
+		{
+			subsession->FromPort = request.fromPort;
+			subsession->ToPort = request.toPort;
+			subsession->Protocol = request.protocol;
+			subsession->Header = request.header;
+			if (request.type == SAMSessionType::eSAMSessionTypeDatagram
+				|| request.type == SAMSessionType::eSAMSessionTypeRaw)
+			{
+				subsession->DatagramVersion = request.datagramVersion;
+				subsession->UDPEndpoint = std::move (forward);
+				if (!BindDatagramReceiver (subsession, request.receiveProtocol))
+				{
+					m_Owner.CloseSession (id, m_Principal.load ());
+					SendSubsessionError (id, "Datagram listener unavailable");
+					return;
+				}
+			}
+			masterSession->subsessions.insert (id);
+			SendSubsessionStatusOk (id);
+		}
+		else
+		{
+			// A different session won the global ID after port admission.
+			subsession->StopLocalDestination ();
+			SendSubsessionError (id, "Duplicate ID " + id);
+		}
+	}
+
+	SAMSocket::UdpForwardTargetResult SAMSocket::PrepareUdpForwardTarget (const i2p::util::Mapping & params,
+		uint16_t & port, std::shared_ptr<boost::asio::ip::udp::endpoint> & endpoint, std::string & hostname,
+		bool & needsResolution)
+	{
+		endpoint.reset ();
+		hostname.clear ();
+		needsResolution = false;
+		if (m_Owner.RequiresAuthentication () || m_Owner.RequiresTLS ()) return UdpForwardTargetResult::Disabled;
+		if (!ParseSAMPort (params, SAM_PARAM_PORT, port)) return UdpForwardTargetResult::InvalidPort;
+		boost::system::error_code e;
+		boost::asio::ip::address addr;
+		if (params.Contains (SAM_PARAM_HOST))
+		{
+			const auto host = params[SAM_PARAM_HOST];
+			addr = boost::asio::ip::make_address (host, e);
+			if (e)
+			{
+				// Keep invalid numeric shorthand a literal error rather than
+				// turning it into a hostname query.
+				if (host.find_first_not_of ("0123456789.") == std::string_view::npos)
+					return UdpForwardTargetResult::InvalidHost;
+				if (!IsValidSAMForwardHostname (host)) return UdpForwardTargetResult::InvalidHost;
+				hostname.assign (host);
+				needsResolution = true;
+				return UdpForwardTargetResult::Ok;
+			}
+		}
+		else
+		{
+			auto ep = m_Socket.remote_endpoint (e);
+			if (e) return UdpForwardTargetResult::RemoteEndpoint;
+			addr = ep.address ();
+		}
+		endpoint = std::make_shared<boost::asio::ip::udp::endpoint> (addr, port);
+		return UdpForwardTargetResult::Ok;
+	}
+
+	void SAMSocket::StartUdpForwardResolution (SAMUdpForwardPending pending)
+	{
+		m_UdpForwardPending = std::move (pending);
+		const auto generation = ++m_UdpForwardGeneration;
+		m_ResolverTimer.expires_after (std::chrono::milliseconds (SAM_HOST_RESOLUTION_TIMEOUT));
+		m_ResolverTimer.async_wait (
+			[weak = weak_from_this (), generation] (const boost::system::error_code & ecode)
+			{
+				if (ecode) return;
+				if (auto socket = weak.lock ()) socket->HandleUdpForwardResolveTimeout (generation);
+			});
+		try
+		{
+			auto resolver = std::make_shared<boost::asio::ip::tcp::resolver> (m_Owner.GetService ());
+			m_UdpForwardResolver = resolver;
+			resolver->async_resolve (m_UdpForwardPending->host, std::to_string (m_UdpForwardPending->port),
+				[weak = weak_from_this (), generation] (const boost::system::error_code & ecode,
+					boost::asio::ip::tcp::resolver::results_type endpoints)
+				{
+					std::optional<boost::asio::ip::address> address;
+					if (!ecode && !endpoints.empty ()) address = endpoints.begin ()->endpoint ().address ();
+					if (auto socket = weak.lock ()) socket->HandleUdpForwardResolved (generation, address);
+				});
+		}
+		catch (const std::exception &)
+		{
+			HandleUdpForwardResolved (generation, std::nullopt);
+		}
+	}
+
+	bool SAMSocket::FinishUdpForwardOperation (uint64_t generation)
+	{
+		if (generation != m_UdpForwardGeneration || m_SocketType == SAMSocketType::eSAMSocketTypeTerminated
+			|| m_Owner.IsStopping ())
+			return false;
+		++m_UdpForwardGeneration;
+		m_ResolverTimer.cancel ();
+		return true;
+	}
+
+	void SAMSocket::HandleUdpForwardResolved (
+		uint64_t generation, std::optional<boost::asio::ip::address> address)
+	{
+		if (!m_UdpForwardPending || generation != m_UdpForwardGeneration) return;
+		if (m_ResolverTimer.expiry () <= std::chrono::steady_clock::now ())
+			return HandleUdpForwardResolveTimeout (generation);
+		if (!FinishUdpForwardOperation (generation)) return;
+		m_UdpForwardResolver.reset ();
+		auto pending = std::move (*m_UdpForwardPending);
+		m_UdpForwardPending.reset ();
+		if (!address)
+		{
+			LogPrint (eLogWarning, "SAM: UDP forward host resolution failed");
+			if (pending.operation == SAMUdpForwardPending::Operation::eCreate)
+				SendSessionI2PError ("Host resolution failed");
+			else
+				SendSubsessionError (pending.add.id, "Host resolution failed");
+			return;
+		}
+		auto forward = std::make_shared<boost::asio::ip::udp::endpoint> (*address, pending.port);
+		if (pending.operation == SAMUdpForwardPending::Operation::eCreate)
+			CompleteSessionCreate (std::move (pending.create), std::move (forward));
+		else
+			CompleteSubsessionAdd (std::move (pending.add), std::move (forward));
+	}
+
+	void SAMSocket::HandleUdpForwardResolveTimeout (uint64_t generation)
+	{
+		if (!m_UdpForwardPending || generation != m_UdpForwardGeneration) return;
+		if (!FinishUdpForwardOperation (generation)) return;
+		if (m_UdpForwardResolver)
+		{
+			m_UdpForwardResolver->cancel ();
+			m_UdpForwardResolver.reset ();
+		}
+		auto pending = std::move (*m_UdpForwardPending);
+		m_UdpForwardPending.reset ();
+		LogPrint (eLogWarning, "SAM: UDP forward host resolution timed out");
+		if (pending.operation == SAMUdpForwardPending::Operation::eCreate)
+			SendSessionI2PError ("Host resolution timed out");
+		else
+			SendSubsessionError (pending.add.id, "Host resolution timed out");
+	}
+
+	void SAMSocket::CancelUdpForwardResolution ()
+	{
+		++m_UdpForwardGeneration;
+		m_ResolverTimer.cancel ();
+		if (m_UdpForwardResolver)
+		{
+			m_UdpForwardResolver->cancel ();
+			m_UdpForwardResolver.reset ();
+		}
+		m_UdpForwardPending.reset ();
 	}
 
 	void SAMSocket::ProcessSessionRemove (std::string_view buf)
@@ -2810,6 +3111,7 @@ namespace client
 				return;
 			const size_t bufSize
 				= std::min (SAM_SOCKET_BUFFER_SIZE, SAM_STREAM_MAX_SEND_BUFFER_SIZE - m_PendingStreamSendBytes);
+			m_IsProbeRead = false;
 			m_IsReceiving = true;
 			m_Wire.ReadSome (m_Socket, boost::asio::buffer (m_Buffer, bufSize),
 				std::bind (
@@ -2818,7 +3120,11 @@ namespace client
 		else
 		{
 			const bool accepting = m_SocketType == SAMSocketType::eSAMSocketTypeAcceptor;
-			if (m_IsReading || (!accepting && (m_IsReplyQueued || m_IsCommandPending))) return;
+			const bool pendingProbe = !accepting && m_IsCommandPending && !m_IsReplyQueued
+				&& (m_SocketType == SAMSocketType::eSAMSocketTypeUnknown
+					|| m_SocketType == SAMSocketType::eSAMSocketTypeSession)
+				&& (m_UdpForwardPending.has_value () || m_ForwardResolver);
+			if (m_IsReading || (!accepting && (m_IsReplyQueued || (m_IsCommandPending && !pendingProbe)))) return;
 			if (!accepting && m_SocketType != SAMSocketType::eSAMSocketTypeUnknown
 				&& m_SocketType != SAMSocketType::eSAMSocketTypeSession)
 				return;
@@ -2836,6 +3142,8 @@ namespace client
 			// Active session probes are a separate opt-in policy.
 			if (accepting)
 				CancelControlDeadline ();
+			else if (pendingProbe)
+				CancelControlDeadline ();
 			else if (!m_IsHandshakeDone)
 				ArmControlDeadline (SAM_CONTROL_HELLO_TIMEOUT, "HELLO timeout");
 			else if (m_InputSize)
@@ -2850,6 +3158,7 @@ namespace client
 				if (m_Probe.expected.empty ()) ArmSessionProbe ();
 			}
 			m_IsReading = true;
+			m_IsProbeRead = pendingProbe;
 			m_ControlReadOffset = m_InputSize;
 			m_Wire.ReadSome (m_Socket, boost::asio::buffer (m_InputBuffer + m_ControlReadOffset, capacity),
 				std::bind (
@@ -2862,6 +3171,7 @@ namespace client
 		if (m_SocketType != SAMSocketType::eSAMSocketTypeForward || m_Owner.m_Stopping.load ()) return;
 		if (m_IsReading) return;
 		m_IsReading = true;
+		m_IsProbeRead = false;
 		m_Wire.ReadSome (m_Socket, boost::asio::buffer (m_Buffer, 1),
 			std::bind (
 				&SAMSocket::HandleForwardMonitor, shared_from_this (), std::placeholders::_1, std::placeholders::_2));

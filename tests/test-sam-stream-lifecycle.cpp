@@ -122,6 +122,37 @@ struct SAMDatagramTestAccess
 	}
 	static void Unlisten (SAMSocket & socket) { socket.ResetAllDatagramReceivers (); }
 	static void Create (SAMSocket & socket, std::string_view options) { socket.ProcessSessionCreate (options); }
+	static void AddSubsession (SAMSocket & socket, std::string_view options) { socket.ProcessSessionAdd (options); }
+	static void SetVersion (SAMSocket & socket, int version) { socket.m_Version = version; }
+	static void PrepareControl (SAMSocket & socket)
+	{
+		socket.m_IsHandshakeDone = true;
+		socket.m_Version = MAX_SAM_VERSION;
+	}
+	static bool ProbeReading (const SAMSocket & socket)
+	{
+		return socket.m_IsReading && socket.m_IsProbeRead;
+	}
+	static size_t BufferedControl (const SAMSocket & socket) { return socket.m_InputSize; }
+	static uint64_t UdpForwardGeneration (const SAMSocket & socket) { return socket.m_UdpForwardGeneration; }
+	static bool HasPendingUdpForward (const SAMSocket & socket) { return socket.m_UdpForwardPending.has_value (); }
+	static bool HasUdpForwardResolver (const SAMSocket & socket)
+	{
+		return static_cast<bool> (socket.m_UdpForwardResolver);
+	}
+	static void ElapseUdpForward (SAMSocket & socket)
+	{
+		socket.m_ResolverTimer.expires_at (std::chrono::steady_clock::now ());
+	}
+	static void ResolveUdpForward (SAMSocket & socket, uint64_t generation,
+		std::optional<boost::asio::ip::address> address)
+	{
+		socket.HandleUdpForwardResolved (generation, address);
+	}
+	static void ExpireUdpForward (SAMSocket & socket, uint64_t generation)
+	{
+		socket.HandleUdpForwardResolveTimeout (generation);
+	}
 	static auto DatagramPosts (const SAMBridge & bridge) { return bridge.m_DatagramPosts; }
 	static auto StreamAcceptor (SAMSocket & socket, const std::shared_ptr<SAMSession> & session,
 		std::optional<boost::asio::ip::tcp::endpoint> forward = { })
@@ -234,6 +265,25 @@ struct SAMDatagramTestAccess
 		assert (!socket.m_IsReading && !socket.m_InputSize && bytes.size () <= SAM_SOCKET_BUFFER_SIZE);
 		std::copy (bytes.begin (), bytes.end (), socket.m_InputBuffer);
 		socket.HandleMessage ({ }, bytes.size ());
+	}
+	static void AssertReadGuardsBufferedCommand (SAMSocket & socket)
+	{
+		assert (socket.m_SocketType == SAMSocketType::eSAMSocketTypeUnknown);
+		socket.m_IsHandshakeDone = true;
+		static constexpr std::string_view command = "PING\n";
+		std::copy (command.begin (), command.end (), socket.m_InputBuffer);
+		socket.m_InputSize = command.size ();
+		socket.m_IsReading = true;
+		socket.m_IsCommandPending = false;
+		socket.m_IsReplyQueued = false;
+		socket.ProcessBufferedCommands ();
+		// The pending kernel read targets m_InputBuffer; buffered commands
+		// must wait instead of being consumed and acknowledged out of order.
+		assert (socket.m_InputSize == command.size ());
+		assert (socket.m_IsReading);
+		assert (socket.m_WriteQueue.empty ());
+		socket.m_InputSize = 0;
+		socket.m_IsReading = false;
 	}
 	static void LateControlFrame (SAMSocket & socket)
 	{
@@ -2337,6 +2387,12 @@ void TestSAMForwardOptions ()
 	assert (!IsValidSAMForwardHostname ("a."));
 	assert (!IsValidSAMForwardHostname ("bad host"));
 	assert (!IsValidSAMForwardHostname ("bad_host"));
+	assert (!IsValidSAMForwardHostname ("node.i2p"));
+	assert (!IsValidSAMForwardHostname ("NODE.I2P.ALT"));
+	assert (!IsValidSAMForwardHostname ("AAAA.B32.I2P"));
+	assert (!IsValidSAMForwardHostname ("127.1"));
+	assert (!IsValidSAMForwardHostname ("1234"));
+	assert (!IsValidSAMForwardHostname ("0x7f.0.0.1"));
 	assert (!IsValidSAMForwardHostname (std::string (64, 'a')));
 	assert (!IsValidSAMForwardHostname (std::string (254, 'a')));
 
@@ -2414,6 +2470,38 @@ void TestSAMForwardOptions ()
 		std::this_thread::sleep_for (std::chrono::milliseconds (5));
 	assert (!forwarding ());
 	TestSAMForwardCompletions (bridge, target, endpoint);
+
+	// A pipelined command behind a hostname-resolving STREAM FORWARD is not
+	// answered by the forwarder, but the outstanding probe must hand over to
+	// the passive EOF monitor after discarding trailing bytes so closing the
+	// client still releases the forward acceptor.
+	{
+		using Access = SAMDatagramTestAccess;
+		io_context io;
+		ip::tcp::acceptor listener (io, ip::tcp::endpoint (ip::address_v4::loopback (), 0));
+		SamTestClient client (io, listener.local_endpoint ());
+		auto forwarder = std::make_shared<SAMSocket> (bridge);
+		listener.accept (forwarder->GetSocket ());
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				bridge.AddSocket (forwarder);
+				Access::PrepareControl (*forwarder);
+				Access::FeedControl (*forwarder, "STREAM FORWARD ID=target PORT=1234 HOST=localhost\nPING\n");
+				const auto generation = Access::ForwardGeneration (*forwarder);
+				assert (generation);
+				assert (Access::ProbeReading (*forwarder));
+				assert (Access::BufferedControl (*forwarder) == 5);
+				Access::ResolveForward (
+					*forwarder, target, generation, ip::tcp::endpoint (ip::address_v4::loopback (), 1234));
+			});
+		assert (client.ReadLine () == "STREAM STATUS RESULT=OK\n");
+		assert (forwarding ());
+		client.Write ("XPING\n");
+		client.socket.close ();
+		WaitForSAM (bridge, [&] () { return !target->IsForwarding (target->ListenPort); });
+	}
+
 	RunOnSAMService (bridge,
 		[&bridge, target] ()
 		{
@@ -2421,6 +2509,405 @@ void TestSAMForwardOptions ()
 			auto dest = target->GetLocalDestination ();
 			if (dest && dest->GetRefCounter () == 0) context.DeleteLocalDestination (dest);
 		});
+	bridge.Stop ();
+}
+
+void TestSAMUdpForwardHostResolution ()
+{
+	using namespace boost::asio;
+	using Access = SAMDatagramTestAccess;
+	SAMBridge bridge ("127.0.0.1", 0, 0, true);
+	const auto endpoint = bridge.GetEndpoint ();
+	bridge.Start ();
+	auto makeKeys = []
+	{
+		return i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	};
+	auto openControl = [&] (io_context & io, ip::tcp::acceptor & listener,
+							 std::shared_ptr<SAMSocket> & control, std::unique_ptr<SamTestClient> & client)
+	{
+		client = std::make_unique<SamTestClient> (io, listener.local_endpoint ());
+		control = std::make_shared<SAMSocket> (bridge);
+		listener.accept (control->GetSocket ());
+	};
+
+	// SESSION CREATE with a localhost hostname arms the real local resolver
+	// and stays pending until the injected completion; it accepts an IPv6
+	// result, ignores a stale completion with the retired generation and
+	// arms a bounded read probe for client teardown.
+	{
+		io_context io;
+		ip::tcp::acceptor listener (io, ip::tcp::endpoint (ip::address_v4::loopback (), 0));
+		std::shared_ptr<SAMSocket> control;
+		std::unique_ptr<SamTestClient> client;
+		openControl (io, listener, control, client);
+		const auto keys = makeKeys ();
+		const std::string command
+			= "STYLE=RAW ID=udp-host DESTINATION=" + keys.ToBase64 () + " PORT=1234 HOST=localhost";
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				bridge.AddSocket (control);
+				Access::Create (*control, command);
+				const auto generation = Access::UdpForwardGeneration (*control);
+				assert (generation);
+				assert (Access::HasPendingUdpForward (*control));
+				assert (Access::HasUdpForwardResolver (*control));
+				Access::ResolveUdpForward (*control, generation, ip::address_v6::loopback ());
+				assert (!Access::HasPendingUdpForward (*control));
+				assert (!Access::HasUdpForwardResolver (*control));
+				Access::ResolveUdpForward (*control, generation, ip::address_v4::loopback ());
+				auto session = bridge.FindSession ("udp-host");
+				assert (session && session->UDPEndpoint);
+				assert (session->UDPEndpoint->address () == ip::address_v6::loopback ());
+				assert (session->UDPEndpoint->port () == 1234);
+			});
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				auto session = bridge.FindSession ("udp-host");
+				assert (session);
+				auto dest = session->GetLocalDestination ();
+				control->Terminate ("test cleanup");
+				if (dest && dest->GetRefCounter () == 0) context.DeleteLocalDestination (dest);
+			});
+	}
+
+	// A real loopback client pipelines SESSION CREATE HOST=localhost and
+	// PING in one write. The real resolver completes the first command and
+	// the buffered second command must still receive its reply without the
+	// client sending any additional bytes.
+	{
+		io_context io;
+		SamTestClient client (io, endpoint);
+		client.Handshake ();
+		const auto keys = makeKeys ();
+		client.Write ("SESSION CREATE STYLE=RAW ID=udp-pipe-real DESTINATION=" + keys.ToBase64 ()
+			+ " PORT=1234 HOST=localhost\nPING\n");
+		auto status = client.ReadLine ();
+		assert (status.starts_with ("SESSION STATUS RESULT=OK"));
+		assert (client.ReadLine () == "PONG\n");
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				auto session = bridge.FindSession ("udp-pipe-real");
+				assert (session);
+				auto dest = session->GetLocalDestination ();
+				for (const auto & socket : bridge.ListSockets ("udp-pipe-real")) socket->Terminate ("test cleanup");
+				bridge.CloseSession ("udp-pipe-real");
+				if (dest && dest->GetRefCounter () == 0) context.DeleteLocalDestination (dest);
+			});
+	}
+
+	// Injected completion: two commands read together with the first
+	// SESSION CREATE pending arm the teardown probe after the buffered
+	// PING. Resolving the hostname must release the buffered command and
+	// the still-armed probe must later accept a fresh command at the
+	// shifted input offset without losing or overwriting bytes.
+	{
+		io_context io;
+		ip::tcp::acceptor listener (io, ip::tcp::endpoint (ip::address_v4::loopback (), 0));
+		std::shared_ptr<SAMSocket> control;
+		std::unique_ptr<SamTestClient> client;
+		openControl (io, listener, control, client);
+		const auto keys = makeKeys ();
+		const std::string pipeline
+			= "SESSION CREATE STYLE=RAW ID=udp-pipe DESTINATION=" + keys.ToBase64 ()
+			+ " PORT=1234 HOST=localhost\nPING\n";
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				bridge.AddSocket (control);
+				Access::PrepareControl (*control);
+				Access::FeedControl (*control, pipeline);
+				const auto generation = Access::UdpForwardGeneration (*control);
+				assert (generation && Access::HasPendingUdpForward (*control));
+				assert (Access::ProbeReading (*control));
+				assert (Access::BufferedControl (*control) == 5);
+				Access::ResolveUdpForward (*control, generation, ip::address_v4::loopback ());
+				assert (!Access::HasPendingUdpForward (*control));
+			});
+		assert (client->ReadLine ().starts_with ("SESSION STATUS RESULT=OK"));
+		assert (client->ReadLine () == "PONG\n");
+		client->Write ("PING\n");
+		assert (client->ReadLine () == "PONG\n");
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				auto session = bridge.FindSession ("udp-pipe");
+				assert (session);
+				auto dest = session->GetLocalDestination ();
+				control->Terminate ("test cleanup");
+				if (dest && dest->GetRefCounter () == 0) context.DeleteLocalDestination (dest);
+			});
+	}
+
+	// Closing a client with a buffered pipelined command still completes
+	// the teardown probe, cancels the pending resolver and releases the
+	// control connection without creating a session.
+	{
+		io_context io;
+		ip::tcp::acceptor listener (io, ip::tcp::endpoint (ip::address_v4::loopback (), 0));
+		std::shared_ptr<SAMSocket> control;
+		std::unique_ptr<SamTestClient> client;
+		openControl (io, listener, control, client);
+		const auto keys = makeKeys ();
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				bridge.AddSocket (control);
+				Access::PrepareControl (*control);
+				Access::FeedControl (*control,
+					"SESSION CREATE STYLE=RAW ID=udp-pipe-close DESTINATION=" + keys.ToBase64 ()
+						+ " PORT=1234 HOST=localhost\nPING\n");
+				assert (Access::ProbeReading (*control));
+				assert (Access::BufferedControl (*control) == 5);
+			});
+		client->socket.close ();
+		WaitForSAM (bridge,
+			[&] ()
+			{
+				return control->GetSocketType () == SAMSocketType::eSAMSocketTypeTerminated
+					&& !Access::HasPendingUdpForward (*control) && !Access::HasUdpForwardResolver (*control);
+			});
+		assert (!bridge.FindSession ("udp-pipe-close"));
+	}
+
+	// Resolution timeout closes the pending command with an error, rejects
+	// a stale resolver callback and creates no session.
+	{
+		io_context io;
+		ip::tcp::acceptor listener (io, ip::tcp::endpoint (ip::address_v4::loopback (), 0));
+		std::shared_ptr<SAMSocket> control;
+		std::unique_ptr<SamTestClient> client;
+		openControl (io, listener, control, client);
+		const auto keys = makeKeys ();
+		const std::string command
+			= "STYLE=RAW ID=udp-timeout DESTINATION=" + keys.ToBase64 () + " PORT=1234 HOST=localhost";
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				bridge.AddSocket (control);
+				Access::Create (*control, command);
+				const auto generation = Access::UdpForwardGeneration (*control);
+				assert (generation);
+				Access::ElapseUdpForward (*control);
+				Access::ResolveUdpForward (*control, generation, ip::address_v4::loopback ());
+				assert (!Access::HasPendingUdpForward (*control));
+				assert (!Access::HasUdpForwardResolver (*control));
+				Access::ResolveUdpForward (*control, generation, ip::address_v4::loopback ());
+				assert (Access::PendingWrites (*control) == 1);
+				assert (!bridge.FindSession ("udp-timeout"));
+			});
+		assert (client->ReadLine () == "SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"Host resolution timed out\"\n");
+		RunOnSAMService (bridge, [&] () { control->Terminate ("test cleanup"); });
+	}
+
+	// Resolver failure returns the failure reply without creating a session;
+	// malformed and I2P names fail synchronously without arming a resolver.
+	{
+		io_context io;
+		ip::tcp::acceptor listener (io, ip::tcp::endpoint (ip::address_v4::loopback (), 0));
+		std::shared_ptr<SAMSocket> failing;
+		std::unique_ptr<SamTestClient> failingClient;
+		openControl (io, listener, failing, failingClient);
+		const auto keys = makeKeys ();
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				bridge.AddSocket (failing);
+				Access::Create (*failing,
+					"STYLE=RAW ID=udp-fail DESTINATION=" + keys.ToBase64 () + " PORT=1234 HOST=localhost");
+				const auto generation = Access::UdpForwardGeneration (*failing);
+				assert (generation);
+				Access::ResolveUdpForward (*failing, generation, std::nullopt);
+				assert (!Access::HasPendingUdpForward (*failing));
+				assert (!bridge.FindSession ("udp-fail"));
+			});
+		assert (failingClient->ReadLine ()
+			== "SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"Host resolution failed\"\n");
+		RunOnSAMService (bridge, [&] () { failing->Terminate ("test cleanup"); });
+
+		std::shared_ptr<SAMSocket> rejected;
+		std::unique_ptr<SamTestClient> rejectedClient;
+		openControl (io, listener, rejected, rejectedClient);
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				bridge.AddSocket (rejected);
+				Access::Create (*rejected,
+					"STYLE=RAW ID=udp-bad DESTINATION=" + keys.ToBase64 () + " PORT=1234 HOST=node.i2p");
+				assert (!Access::UdpForwardGeneration (*rejected));
+				assert (!Access::HasPendingUdpForward (*rejected));
+				assert (!Access::HasUdpForwardResolver (*rejected));
+			});
+		assert (rejectedClient->ReadLine ()
+			== "SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"Invalid IP Address in HOST\"\n");
+		RunOnSAMService (bridge, [&] () { rejected->Terminate ("test cleanup"); });
+	}
+
+	// Existing IPv6 literal handling remains synchronous (no resolver).
+	{
+		io_context io;
+		ip::tcp::acceptor listener (io, ip::tcp::endpoint (ip::address_v4::loopback (), 0));
+		std::shared_ptr<SAMSocket> control;
+		std::unique_ptr<SamTestClient> client;
+		openControl (io, listener, control, client);
+		const auto keys = makeKeys ();
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				bridge.AddSocket (control);
+				Access::Create (*control,
+					"STYLE=RAW ID=udp-ipv6 DESTINATION=" + keys.ToBase64 () + " PORT=4321 HOST=::1");
+				assert (!Access::UdpForwardGeneration (*control));
+				assert (!Access::HasPendingUdpForward (*control));
+				auto session = bridge.FindSession ("udp-ipv6");
+				assert (session && session->UDPEndpoint);
+				assert (session->UDPEndpoint->address () == ip::address_v6::loopback ());
+				assert (session->UDPEndpoint->port () == 4321);
+			});
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				auto session = bridge.FindSession ("udp-ipv6");
+				assert (session);
+				auto dest = session->GetLocalDestination ();
+				control->Terminate ("test cleanup");
+				if (dest && dest->GetRefCounter () == 0) context.DeleteLocalDestination (dest);
+			});
+	}
+
+	// Terminate retires a pending resolution; the old completion is ignored.
+	{
+		io_context io;
+		ip::tcp::acceptor listener (io, ip::tcp::endpoint (ip::address_v4::loopback (), 0));
+		std::shared_ptr<SAMSocket> control;
+		std::unique_ptr<SamTestClient> client;
+		openControl (io, listener, control, client);
+		const auto keys = makeKeys ();
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				bridge.AddSocket (control);
+				Access::Create (*control,
+					"STYLE=RAW ID=udp-cancel DESTINATION=" + keys.ToBase64 () + " PORT=1234 HOST=localhost");
+				const auto generation = Access::UdpForwardGeneration (*control);
+				assert (generation && Access::HasPendingUdpForward (*control));
+				control->Terminate ("cancelled");
+				assert (!Access::HasPendingUdpForward (*control));
+				assert (!Access::HasUdpForwardResolver (*control));
+				Access::ResolveUdpForward (*control, generation, ip::address_v4::loopback ());
+				assert (!bridge.FindSession ("udp-cancel"));
+			});
+	}
+
+	// SESSION ADD UDP forward: synthetic success records the subsession
+	// endpoint, timeout fails without registering the ID, and the socket
+	// stays usable for the next command.
+	{
+		std::shared_ptr<SAMSession> master;
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				const auto keys = makeKeys ();
+				i2p::util::Mapping params;
+				auto created = bridge.CreateSession (
+					"udp-master", SAMSessionType::eSAMSessionTypeMaster, keys.ToBase64 (), params);
+				assert (created);
+				master = *created;
+			});
+		io_context io;
+		ip::tcp::acceptor listener (io, ip::tcp::endpoint (ip::address_v4::loopback (), 0));
+		std::shared_ptr<SAMSocket> control;
+		std::unique_ptr<SamTestClient> client;
+		openControl (io, listener, control, client);
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				bridge.AddSocket (control);
+				Access::ConfigureSession (*control, "udp-master");
+				Access::SetVersion (*control, MAX_SAM_VERSION);
+				Access::AddSubsession (*control,
+					"STYLE=RAW ID=udp-sub LISTEN_PORT=9011 PORT=1234 HOST=localhost");
+				const auto generation = Access::UdpForwardGeneration (*control);
+				assert (generation && Access::HasPendingUdpForward (*control));
+				Access::ResolveUdpForward (*control, generation, ip::address_v4::loopback ());
+				assert (!Access::HasPendingUdpForward (*control));
+				auto sub = bridge.FindSession ("udp-sub");
+				assert (sub && sub->UDPEndpoint);
+				assert (sub->UDPEndpoint->address () == ip::address_v4::loopback ());
+				assert (sub->UDPEndpoint->port () == 1234);
+			});
+		assert (client->ReadLine () == "SESSION STATUS RESULT=OK ID=\"udp-sub\"\n");
+		WaitForSAM (bridge, [&] () { return Access::PendingWrites (*control) == 0; });
+
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				Access::AddSubsession (*control,
+					"STYLE=RAW ID=udp-sub2 LISTEN_PORT=9012 PORT=2345 HOST=localhost");
+				const auto generation = Access::UdpForwardGeneration (*control);
+				assert (generation && Access::HasPendingUdpForward (*control));
+				Access::ExpireUdpForward (*control, generation);
+				Access::ResolveUdpForward (*control, generation, ip::address_v4::loopback ());
+				assert (!Access::HasPendingUdpForward (*control));
+				assert (!bridge.FindSession ("udp-sub2"));
+			});
+		assert (client->ReadLine ()
+			== "SESSION STATUS RESULT=I2P_ERROR ID=\"udp-sub2\" MESSAGE=\"Host resolution timed out\"\n");
+
+		// SESSION ADD with a pending hostname resolution and a pipelined
+		// PING: resolving the first command must process the buffered second
+		// command while the teardown probe remains armed at the tail offset.
+		{
+			std::shared_ptr<SAMSocket> piped;
+			std::unique_ptr<SamTestClient> pipedClient;
+			openControl (io, listener, piped, pipedClient);
+			RunOnSAMService (bridge,
+				[&] ()
+				{
+					bridge.AddSocket (piped);
+					Access::ConfigureSession (*piped, "udp-master");
+					Access::PrepareControl (*piped);
+					Access::FeedControl (*piped,
+						"SESSION ADD STYLE=RAW ID=udp-pipe-add LISTEN_PORT=9013 PORT=3456 HOST=localhost\nPING\n");
+					const auto generation = Access::UdpForwardGeneration (*piped);
+					assert (generation && Access::HasPendingUdpForward (*piped));
+					assert (Access::ProbeReading (*piped));
+					assert (Access::BufferedControl (*piped) == 5);
+					Access::ResolveUdpForward (*piped, generation, ip::address_v4::loopback ());
+					assert (!Access::HasPendingUdpForward (*piped));
+				});
+			assert (pipedClient->ReadLine () == "SESSION STATUS RESULT=OK ID=\"udp-pipe-add\"\n");
+			assert (pipedClient->ReadLine () == "PONG\n");
+			RunOnSAMService (bridge,
+				[&] ()
+				{
+					auto masterSession = std::dynamic_pointer_cast<SAMMasterSession> (bridge.FindSession ("udp-master"));
+					assert (masterSession);
+					assert (masterSession->subsessions.erase ("udp-pipe-add"));
+					Access::SetID (*piped, "");
+					piped->Terminate ("test cleanup");
+					bridge.CloseSession ("udp-pipe-add");
+				});
+		}
+
+		RunOnSAMService (bridge,
+			[&] ()
+			{
+				auto masterSession = std::dynamic_pointer_cast<SAMMasterSession> (bridge.FindSession ("udp-master"));
+				assert (masterSession);
+				masterSession->subsessions.erase ("udp-sub");
+				bridge.CloseSession ("udp-sub");
+				control->Terminate ("test cleanup");
+				bridge.CloseSession ("udp-master");
+				auto dest = master ? master->GetLocalDestination () : nullptr;
+				if (dest && dest->GetRefCounter () == 0) context.DeleteLocalDestination (dest);
+			});
+	}
+
 	bridge.Stop ();
 }
 
@@ -2972,6 +3459,7 @@ int main ()
 	TestSAMAcceptorRefresh ();
 	TestSAMForwardRejectsBusySocket ();
 	TestSAMForwardOptions ();
+	TestSAMUdpForwardHostResolution ();
 	TestSAMMultiThreadStream ();
 	TestSAMCallbackShutdown ();
 	TestDatagramAdmission ();
@@ -3010,6 +3498,7 @@ int main ()
 
 	std::vector<std::shared_ptr<SAMSocket>> sockets;
 	for (size_t i = 0; i < 60; i++) sockets.emplace_back (std::make_shared<SAMSocket> (bridge));
+	SAMDatagramTestAccess::AssertReadGuardsBufferedCommand (*sockets[0]);
 
 	const uint64_t now = i2p::util::GetSecondsSinceEpoch ();
 	for (size_t i = 0; i < SAM_SESSION_MAX_ACCEPT_QUEUE_SIZE; i++) assert (session.EnqueueAccept (sockets[i], now));

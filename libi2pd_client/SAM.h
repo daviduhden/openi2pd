@@ -226,6 +226,9 @@ namespace client
 	constexpr int SAM_VERSION_33 = MAKE_SAM_VERSION_NUMBER (3, 3); // SAM 3.3
 	// SAMv3StreamSession.connect(): default I2PSocket connect timeout
 	constexpr int SAM_STREAM_CONNECT_TIMEOUT = 60 * 1000; // milliseconds
+	// Local forward HOST names resolve asynchronously before a command
+	// commits. The deadline covers the complete resolver lifetime.
+	constexpr int SAM_HOST_RESOLUTION_TIMEOUT = 60 * 1000; // milliseconds
 
 	// One-word control commands accepted by SAMv3Handler.handle() before
 	// the two-word SAM dispatch. Java's SAMUtils.parseParams() upper-cases
@@ -701,12 +704,29 @@ namespace client
 		return SAMIsParamTrue (params, SAM_PARAM_SSL);
 	}
 
-	// STREAM FORWARD HOST names use the IP-literal fast path in the
-	// command handler and this bounded ASCII hostname grammar otherwise.
-	// The caller resolves the name asynchronously with a deadline.
+	// Local endpoint HOST names (STREAM FORWARD and UDP forward) use the
+	// IP-literal fast path in the command handler and this bounded ASCII
+	// hostname grammar otherwise. I2P destination names are never sent to
+	// the system resolver, and the caller resolves the name asynchronously
+	// with a deadline.
 	inline bool IsValidSAMForwardHostname (std::string_view host)
 	{
 		if (host.empty () || host.size () > 253) return false;
+		if (host.size () >= 4 && SAMCommandEquals (host.substr (host.size () - 4), ".i2p")) return false;
+		if (host.size () >= 8 && SAMCommandEquals (host.substr (host.size () - 8), ".i2p.alt")) return false;
+		const auto numericLabel = [] (std::string_view label)
+		{
+			const bool hex = label.size () > 2 && label[0] == '0' && (label[1] == 'x' || label[1] == 'X');
+			for (std::size_t i = hex ? 2 : 0; i < label.size (); ++i)
+			{
+				const unsigned char c = label[i];
+				const bool digit = c >= '0' && c <= '9';
+				const bool hexDigit = digit || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+				if (hex ? !hexDigit : !digit) return false;
+			}
+			return true;
+		};
+		bool numericLike = true;
 		std::size_t start = 0;
 		for (;;)
 		{
@@ -715,13 +735,14 @@ namespace client
 			const auto length = end - start;
 			if (!length || length > 63) return false;
 			if (host[start] == '-' || host[end - 1] == '-') return false;
+			if (!numericLabel (host.substr (start, length))) numericLike = false;
 			for (std::size_t i = start; i < end; ++i)
 			{
 				const unsigned char c = host[i];
 				if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'))
 					return false;
 			}
-			if (dot == std::string_view::npos) return true;
+			if (dot == std::string_view::npos) return !numericLike;
 			start = end + 1;
 			if (start >= host.size ()) return false;
 		}
@@ -1061,8 +1082,28 @@ namespace client
 		}
 	};
 
+	enum class SAMSessionType
+	{
+		eSAMSessionTypeUnknown,
+		eSAMSessionTypeStream,
+		eSAMSessionTypeDatagram,
+		eSAMSessionTypeRaw,
+		eSAMSessionTypeMaster
+	};
+
+	// STREAM DIRECTION from SAMv1Handler/SAMStreamSession. CONNECT is
+	// allowed unless RECEIVE; incoming accepts/forwarding are allowed
+	// unless CREATE.
+	enum class SAMStreamDirection
+	{
+		eSAMStreamDirectionBoth,
+		eSAMStreamDirectionCreate,
+		eSAMStreamDirectionReceive
+	};
+
 	class SAMBridge;
 	struct SAMSession;
+	struct SAMMasterSession;
 	/// One SAM TCP control or stream socket. Its Asio objects borrow
 	/// the bridge executor. Only local operations may retain the socket.
 	/// Foreign callbacks post through a revocable gate and acquire the
@@ -1113,6 +1154,54 @@ namespace client
 		friend class SAMBridge;
 		void SetID (std::string_view id);
 
+		struct SAMSessionCreateRequest
+		{
+			std::string id;
+			SAMSessionType type = SAMSessionType::eSAMSessionTypeUnknown;
+			SAMStreamDirection direction = SAMStreamDirection::eSAMStreamDirectionBoth;
+			i2p::datagram::DatagramVersion datagramVersion = i2p::datagram::eDatagramV1;
+			i2p::util::Mapping params;
+			uint16_t fromPort = 0, toPort = 0, listenPort = 0;
+			uint8_t protocol = 0, receiveProtocol = 0;
+			bool header = false;
+		};
+
+		struct SAMSubsessionAddRequest
+		{
+			std::weak_ptr<SAMMasterSession> master;
+			std::string id;
+			SAMSessionType type = SAMSessionType::eSAMSessionTypeUnknown;
+			i2p::datagram::DatagramVersion datagramVersion = i2p::datagram::eDatagramV1;
+			i2p::util::Mapping params;
+			uint16_t fromPort = 0, toPort = 0, listenPort = 0;
+			uint8_t protocol = 0, receiveProtocol = 0;
+			bool header = false;
+		};
+
+		struct SAMUdpForwardPending
+		{
+			enum class Operation
+			{
+				eCreate,
+				eAdd
+			};
+
+			Operation operation = Operation::eCreate;
+			std::string host;
+			uint16_t port = 0;
+			SAMSessionCreateRequest create;
+			SAMSubsessionAddRequest add;
+		};
+
+		enum class UdpForwardTargetResult
+		{
+			Ok,
+			Disabled,
+			InvalidPort,
+			InvalidHost,
+			RemoteEndpoint
+		};
+
 	private:
 		// Control-protocol parsing. The SAM service thread is the only owner
 		// of the input buffer; every entry point appends at most
@@ -1127,6 +1216,10 @@ namespace client
 		// then.
 		bool GetCommandParams (std::string_view buf, i2p::util::Mapping & params);
 		void ConsumeInput (size_t len);
+		// Move a completed control/ACCEPT/probe read from its original
+		// m_ControlReadOffset after any still-buffered prefix. Returns false
+		// after terminating on a bound violation.
+		bool AppendControlRead (std::size_t bytes_transferred);
 		void ContinueProcessing ();
 		size_t GetSAMSendLimit () const;
 
@@ -1198,6 +1291,18 @@ namespace client
 			std::string sessionID, uint8_t protocol, uint16_t fromPort, uint16_t toPort, std::vector<uint8_t> payload);
 
 		void ProcessSessionCreate (std::string_view buf);
+		void CompleteSessionCreate (SAMSessionCreateRequest request,
+			std::shared_ptr<boost::asio::ip::udp::endpoint> forward);
+		void CompleteSubsessionAdd (SAMSubsessionAddRequest request,
+			std::shared_ptr<boost::asio::ip::udp::endpoint> forward);
+		UdpForwardTargetResult PrepareUdpForwardTarget (const i2p::util::Mapping & params, uint16_t & port,
+			std::shared_ptr<boost::asio::ip::udp::endpoint> & endpoint, std::string & hostname,
+			bool & needsResolution);
+		void StartUdpForwardResolution (SAMUdpForwardPending pending);
+		bool FinishUdpForwardOperation (uint64_t generation);
+		void HandleUdpForwardResolved (uint64_t generation, std::optional<boost::asio::ip::address> address);
+		void HandleUdpForwardResolveTimeout (uint64_t generation);
+		void CancelUdpForwardResolution ();
 		void ProcessStreamConnect (std::string_view buf, const char * payload, size_t rem);
 		void ProcessStreamAccept (std::string_view buf);
 		void ProcessStreamForward (std::string_view buf);
@@ -1270,6 +1375,7 @@ namespace client
 		// lifecycle, and must not be overwritten by a control deadline.
 		boost::asio::steady_timer m_ControlDeadline;
 		boost::asio::steady_timer m_ProbeTimer;
+		boost::asio::steady_timer m_ResolverTimer;
 		SAMSessionProbe m_Probe;
 		uint64_t m_ProbeGeneration = 0;
 		uint64_t m_DeadlineGeneration = 0;
@@ -1310,8 +1416,13 @@ namespace client
 		bool m_IsI2PReceiving = false; // one outstanding I2P-side read
 		bool m_I2PReadDeferred = false; // wait for preceding TCP/TLS writes
 		bool m_IsReading = false; // one outstanding control or ACCEPT read
-		// The ACCEPT read may finish after adoption consumed the buffered
-		// prefix. The tail still starts at this original offset.
+		// The outstanding read is the teardown probe armed while a hostname
+		// resolution is pending. Its target starts at m_ControlReadOffset,
+		// so buffered complete commands before that offset may still parse.
+		bool m_IsProbeRead = false;
+		// The ACCEPT read (or a pending-resolution probe) may finish after
+		// parsing consumed the buffered prefix. The tail still starts at
+		// this original offset.
 		size_t m_ControlReadOffset = 0;
 		bool m_IsHandshakeDone = false;
 		bool m_IsDispatching = false; // inside ProcessBufferedCommands
@@ -1325,6 +1436,12 @@ namespace client
 		// its own timer. The winner and Terminate retire the generation.
 		std::shared_ptr<boost::asio::ip::tcp::resolver> m_ForwardResolver;
 		uint64_t m_ForwardGeneration = 0;
+		// SESSION CREATE/ADD UDP-forward host resolution. The resolver,
+		// timer and pending operands are owned only while the command is
+		// awaiting its reply; cancellation retires the generation.
+		std::shared_ptr<boost::asio::ip::tcp::resolver> m_UdpForwardResolver;
+		uint64_t m_UdpForwardGeneration = 0;
+		std::optional<SAMUdpForwardPending> m_UdpForwardPending;
 		// Both the FORWARD listener and its callback use weak owners.
 		// A stale token never clears a successor's registration.
 		std::weak_ptr<i2p::stream::StreamingDestination> m_ForwardAcceptorDestination;
@@ -1403,25 +1520,6 @@ namespace client
 		if (processed > 0) return len - processed;
 		return paramsOffset + len;
 	}
-
-	enum class SAMSessionType
-	{
-		eSAMSessionTypeUnknown,
-		eSAMSessionTypeStream,
-		eSAMSessionTypeDatagram,
-		eSAMSessionTypeRaw,
-		eSAMSessionTypeMaster
-	};
-
-	// STREAM DIRECTION from SAMv1Handler/SAMStreamSession. CONNECT is
-	// allowed unless RECEIVE; incoming accepts/forwarding are allowed
-	// unless CREATE.
-	enum class SAMStreamDirection
-	{
-		eSAMStreamDirectionBoth,
-		eSAMStreamDirectionCreate,
-		eSAMStreamDirectionReceive
-	};
 
 	inline bool ParseSAMStreamDirection (std::string_view value, SAMStreamDirection & direction)
 	{
@@ -1567,7 +1665,7 @@ namespace client
 		SAMStreamDirection Direction = SAMStreamDirection::eSAMStreamDirectionBoth;
 		i2p::datagram::DatagramVersion DatagramVersion;
 
-		std::shared_ptr<boost::asio::ip::udp::endpoint> UDPEndpoint; // TODO: move
+		std::shared_ptr<boost::asio::ip::udp::endpoint> UDPEndpoint;
 		// Effective listen port selecting the I2CP receivers and the
 		// port-scoped streaming destination: LISTEN_PORT for a single session
 		// (default 0, PORT only names the local UDP forward endpoint) and
