@@ -367,10 +367,27 @@ jobs:
                 return 1
               }
               canonical=$(realpath -e -- "$host_path") || return 1
-              [ "$(dirname "$canonical")" = /clang64/bin ] || {
-                echo "DLL outside /clang64/bin for $image: $host_path" >&2
-                return 1
-              }
+              if [ "$(dirname "$canonical")" != /clang64/bin ]; then
+                # ldd may resolve a runtime copy staged beside an earlier
+                # executable in the same directory; verify it matches the
+                # original toolchain DLL before staging from that source.
+                name=${canonical##*/}
+                source_dll=/clang64/bin/$name
+                [ -f "$source_dll" ] && [ ! -L "$source_dll" ] || {
+                  echo "DLL outside /clang64/bin for $image: $host_path" >&2
+                  return 1
+                }
+                source_dll=$(realpath -e -- "$source_dll") || return 1
+                [ "$(dirname "$source_dll")" = /clang64/bin ] || {
+                  echo "DLL outside /clang64/bin for $image: $host_path" >&2
+                  return 1
+                }
+                [ "$(sha256sum < "$canonical")" = "$(sha256sum < "$source_dll")" ] || {
+                  echo "staged DLL differs from source: $name" >&2
+                  return 1
+                }
+                canonical=$source_dll
+              fi
               case ${canonical##*/} in
                 *.[dD][lL][lL]) ;;
                 *)
@@ -561,10 +578,27 @@ jobs:
                 return 1
               }
               canonical=$(realpath -e -- "$host_path") || return 1
-              [ "$(dirname "$canonical")" = /clang64/bin ] || {
-                echo "DLL outside /clang64/bin for $image: $host_path" >&2
-                return 1
-              }
+              if [ "$(dirname "$canonical")" != /clang64/bin ]; then
+                # ldd may resolve a runtime copy staged beside an earlier
+                # executable in the same directory; verify it matches the
+                # original toolchain DLL before staging from that source.
+                name=${canonical##*/}
+                source_dll=/clang64/bin/$name
+                [ -f "$source_dll" ] && [ ! -L "$source_dll" ] || {
+                  echo "DLL outside /clang64/bin for $image: $host_path" >&2
+                  return 1
+                }
+                source_dll=$(realpath -e -- "$source_dll") || return 1
+                [ "$(dirname "$source_dll")" = /clang64/bin ] || {
+                  echo "DLL outside /clang64/bin for $image: $host_path" >&2
+                  return 1
+                }
+                [ "$(sha256sum < "$canonical")" = "$(sha256sum < "$source_dll")" ] || {
+                  echo "staged DLL differs from source: $name" >&2
+                  return 1
+                }
+                canonical=$source_dll
+              fi
               case ${canonical##*/} in
                 *.[dD][lL][lL]) ;;
                 *)

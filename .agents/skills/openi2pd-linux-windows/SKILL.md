@@ -389,7 +389,10 @@ worker exit; retain both without removing containment to change results.
   its PE import pass does, but fails on every other unresolved loader entry
   or malformed `ldd` line. The MSYS2 base environment may lack diffutils
   `cmp`; compare staged copies with `sha256sum` and place `sed -n` before
-  `-e` expressions so the staging helper works in the CI shell. The
+  `-e` expressions so the staging helper works in the CI shell. Repeated
+  staging passes resolve already-copied DLLs beside an executable; require
+  them to match `/clang64/bin/<name>` before restaging from the toolchain
+  source so the second pass does not reject its own first-pass output. The
   startup-probe fixture returns distinct exit numbers for argument, handle
   and minimal-environment checks and prints the child status before its
   assertion so failures remain diagnosable through the NUL standard handles.
