@@ -14,10 +14,13 @@
  *
  */
 
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -77,6 +80,17 @@ void AppendSignature (std::vector<uint8_t> & buffer, const PrivateKeys & keys)
 	assert (!signature.empty ());
 	keys.Sign (buffer.data (), static_cast<int> (buffer.size ()), signature.data ());
 	buffer.insert (buffer.end (), signature.begin (), signature.end ());
+}
+
+void AppendProperty (std::vector<uint8_t> & properties, std::string_view key, std::string_view value)
+{
+	assert (key.size () <= 255 && value.size () <= 255);
+	properties.push_back (static_cast<uint8_t> (key.size ()));
+	properties.insert (properties.end (), key.begin (), key.end ());
+	properties.push_back ('=');
+	properties.push_back (static_cast<uint8_t> (value.size ()));
+	properties.insert (properties.end (), value.begin (), value.end ());
+	properties.push_back (';');
 }
 
 std::vector<uint8_t> BuildLeaseSet1 (const PrivateKeys & keys, const std::vector<uint64_t> & leaseEnds)
@@ -453,6 +467,49 @@ void TestLeaseSet2KeySections ()
 			keys, now - 60, 300, 0, { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, key } }, { now + 300 }, properties);
 		auto leaseSet = ParseLeaseSet2 (buffer);
 		assert (leaseSet.IsValid ());
+	}
+
+	// Java LeaseSet2/MetaLeaseSet re-serialise OrderedProperties with the
+	// non-UTF-8 DataHelper.writeString(), which emits the low byte of each
+	// UTF-16 char. Only 7-bit ASCII keys and values round-trip through Java
+	// signature verification; non-ASCII valid UTF-8 must fail closed.
+	{
+		std::vector<uint8_t> key (32, 0x7E);
+		std::vector<uint8_t> asciiOrder;
+		AppendProperty (asciiOrder, "a", "1");
+		AppendProperty (asciiOrder, "b", "2");
+		auto accepted = BuildLeaseSet2 (
+			keys, now - 60, 300, 0, { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, key } }, { now + 300 }, asciiOrder);
+		auto leaseSet = ParseLeaseSet2 (accepted);
+		assert (leaseSet.IsValid ());
+		assert (leaseSet.GetProperties ()["a"] == "1");
+		assert (leaseSet.GetProperties ()["b"] == "2");
+
+		const std::string supplementary ("\xF0\x90\x80\x80", 4); // U+10000
+		const std::string privateUseBmp ("\xEE\x80\x80", 3); // U+E000
+		std::vector<uint8_t> nonAsciiKey;
+		AppendProperty (nonAsciiKey, supplementary, "1");
+		auto uniKey = BuildLeaseSet2 (
+			keys, now - 60, 300, 0, { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, key } }, { now + 300 }, nonAsciiKey);
+		assert (!ParseLeaseSet2 (uniKey).IsValid ());
+		std::vector<uint8_t> nonAsciiValue;
+		AppendProperty (nonAsciiValue, "a", privateUseBmp);
+		auto uniValue = BuildLeaseSet2 (
+			keys, now - 60, 300, 0, { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, key } }, { now + 300 }, nonAsciiValue);
+		assert (!ParseLeaseSet2 (uniValue).IsValid ());
+
+		// Duplicate ASCII keys still fail and malformed UTF-8 is rejected.
+		std::vector<uint8_t> duplicate;
+		AppendProperty (duplicate, "a", "1");
+		AppendProperty (duplicate, "a", "2");
+		auto duplicated = BuildLeaseSet2 (
+			keys, now - 60, 300, 0, { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, key } }, { now + 300 }, duplicate);
+		assert (!ParseLeaseSet2 (duplicated).IsValid ());
+		std::vector<uint8_t> malformed;
+		AppendProperty (malformed, std::string ("\xC3\x28", 2), "1");
+		auto malformedBuffer = BuildLeaseSet2 (
+			keys, now - 60, 300, 0, { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, key } }, { now + 300 }, malformed);
+		assert (!ParseLeaseSet2 (malformedBuffer).IsValid ());
 	}
 }
 

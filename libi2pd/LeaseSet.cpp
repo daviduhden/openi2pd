@@ -88,6 +88,11 @@ namespace data
 		// branches. It is never set outside a regression.
 		std::atomic<bool> g_ClientAuthHKDFFailure { false };
 
+		bool IsAsciiProperty (std::string_view value)
+		{
+			return std::all_of (value.begin (), value.end (), [] (char c) { return static_cast<uint8_t> (c) < 0x80; });
+		}
+
 		// Mapping::FromBuffer() tolerates a malformed or duplicate entry and
 		// returns the declared size anyway. Java's
 		// DataHelper.readProperties() throws DataFormatException for both, so
@@ -97,11 +102,13 @@ namespace data
 			if (!size) return true;
 			if (len < (size_t)size + 2) return false;
 			size_t offset = 2, end = (size_t)size + 2;
-			// Java re-serialises OrderedProperties sorted by key before
-			// verifying the signature, so an unsorted mapping cannot be
-			// canonical. Reject it here rather than accepting bytes that
-			// every Java peer fails to verify.
-			std::string_view previous;
+			// LeaseSet2/MetaLeaseSet in Java re-serialise OrderedProperties
+			// through DataHelper.writeProperties(..., utf8=false), whose
+			// writeString emits the low byte of each UTF-16 char. Only 7-bit
+			// ASCII keys and values round-trip byte-for-byte and verify on a
+			// Java peer. Reject non-ASCII, unsorted or duplicate mappings
+			// fail-closed before inserting any option.
+			std::string_view previousKey;
 			bool havePrevious = false;
 			while (offset < end)
 			{
@@ -109,8 +116,9 @@ namespace data
 				if (keyLen > end - offset) return false;
 				auto key = std::string_view (reinterpret_cast<const char *> (buf + offset), keyLen);
 				offset += keyLen;
-				if (havePrevious && !(previous < key)) return false;
-				previous = key;
+				if (!IsAsciiProperty (key)) return false;
+				if (havePrevious && !(previousKey < key)) return false;
+				previousKey = key;
 				havePrevious = true;
 				if (offset >= end || buf[offset] != '=') return false;
 				offset++;
@@ -119,6 +127,7 @@ namespace data
 				if (valueLen > end - offset) return false;
 				auto value = std::string_view (reinterpret_cast<const char *> (buf + offset), valueLen);
 				offset += valueLen;
+				if (!IsAsciiProperty (value)) return false;
 				if (offset >= end || buf[offset] != ';') return false;
 				offset++;
 				if (!mapping.Insert (key, value)) return false; // duplicate key
