@@ -125,12 +125,13 @@ bool GenerateCertificateFixture (std::string & certificatePem, std::string & key
 		|| !X509_gmtime_adj (X509_getm_notAfter (certificate.get ()), 24 * 60 * 60)
 		|| X509_set_pubkey (certificate.get (), pkey.get ()) != 1)
 		return false;
-	X509_NAME * subject = X509_get_subject_name (certificate.get ());
+	std::unique_ptr<X509_NAME, decltype (&X509_NAME_free)> subject (X509_NAME_new (), X509_NAME_free);
 	if (!subject
 		|| X509_NAME_add_entry_by_txt (
-			   subject, "CN", MBSTRING_ASC, (unsigned char *)"test.i2pcontrol", -1, -1, 0)
+			   subject.get (), "CN", MBSTRING_ASC, (unsigned char *)"test.i2pcontrol", -1, -1, 0)
 			!= 1
-		|| X509_set_issuer_name (certificate.get (), subject) != 1
+		|| X509_set_subject_name (certificate.get (), subject.get ()) != 1
+		|| X509_set_issuer_name (certificate.get (), subject.get ()) != 1
 		|| X509_sign (certificate.get (), pkey.get (), EVP_sha256 ()) == 0)
 		return false;
 	const auto encode = [] (auto writer, std::string & output) -> bool
