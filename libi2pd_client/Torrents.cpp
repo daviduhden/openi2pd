@@ -53,6 +53,7 @@
 #include <unistd.h>
 #endif
 #include "Log.h"
+#include "FS.h"
 #include "Modern.h"
 #include "Base.h"
 #include "Identity.h"
@@ -887,7 +888,7 @@ namespace torrents
 		// Missing derived state needs no durability write. A successful
 		// unlink is durable only after its containing directory has been
 		// synced.
-		bool ok = result == 0 ? ::fsync (directory) == 0 : code == ENOENT;
+		bool ok = result == 0 ? i2p::fs::SyncDirectory (directory) : code == ENOENT;
 		::close (directory);
 		if (!ok) error = "cannot remove file or synchronize removal";
 		return ok;
@@ -992,6 +993,8 @@ namespace torrents
 			CloseFile (directory);
 			return fail ("cannot create atomic staging file");
 		}
+		// Regular-file durability remains strict; only the parent directory
+		// sync below uses the directory-only portability policy.
 		bool ok = WriteAll (fd, data, len) && ::fsync (fd) == 0;
 		if (::close (fd)) ok = false;
 		if (ok) ok = safeTarget () && ::renameat (directory, temporary.c_str (), directory, leaf.c_str ()) == 0;
@@ -1001,7 +1004,7 @@ namespace torrents
 			CloseFile (directory);
 			return fail ("atomic file replacement failed");
 		}
-		ok = ::fsync (directory) == 0;
+		ok = i2p::fs::SyncDirectory (directory);
 		CloseFile (directory);
 		if (!ok) return fail ("replacement completed but parent sync failed");
 		return true;
@@ -1052,6 +1055,8 @@ namespace torrents
 			return !recoverOnly && errno == ENOENT && !::fstatat (directory, to.c_str (), &target, AT_SYMLINK_NOFOLLOW)
 				&& valid (target) && target.st_nlink == 1;
 		auto retire = i2p::modern::ScopeExit ([fd] { ::close (fd); });
+		// The staged file sync stays strict; the directory syncs below use
+		// the directory-only portability policy.
 		if (::fstat (fd, &source) || !valid (source) || source.st_nlink < 1 || source.st_nlink > 2
 			|| (recoverOnly && (source.st_nlink != 2 || source.st_uid != ::geteuid ())) || ::fsync (fd))
 			return false;
@@ -1062,7 +1067,8 @@ namespace torrents
 		{ return valid (info) && info.st_nlink == 2 && info.st_dev == source.st_dev && info.st_ino == source.st_ino; };
 		return !::fstatat (directory, to.c_str (), &target, AT_SYMLINK_NOFOLLOW) && matches (target)
 			&& !::fstatat (directory, from.c_str (), &current, AT_SYMLINK_NOFOLLOW) && matches (current)
-			&& !::fsync (directory) && !::unlinkat (directory, from.c_str (), 0) && !::fsync (directory);
+			&& i2p::fs::SyncDirectory (directory) && !::unlinkat (directory, from.c_str (), 0)
+			&& i2p::fs::SyncDirectory (directory);
 #endif
 	}
 

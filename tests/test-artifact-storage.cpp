@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cerrno>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -211,6 +212,44 @@ void TestCapabilityInvariant ()
 	static_assert (SupportsArtifactConfiguration (true, true, true));
 	assert (!IsCapabilitySetCompatible (network | artifactWrite));
 }
+
+#ifndef _WIN32
+void TestDirectorySyncPolicy ()
+{
+	const auto rejected = [] (int error)
+	{
+		errno = 0;
+		int calls = 0;
+		const bool result = i2p::fs::SyncDirectoryWith (-1,
+			[&] (int descriptor)
+			{
+				assert (descriptor == -1);
+				++calls;
+				errno = error;
+				return -1;
+			});
+		assert (calls == 1);
+		return result;
+	};
+	for (const int error : { EINVAL, ENOTSUP, EROFS })
+	{
+		assert (i2p::fs::IsUnsupportedDirectorySyncError (error));
+		assert (rejected (error));
+	}
+	assert (i2p::fs::SyncDirectoryWith (-1,
+		[] (int descriptor)
+		{
+			assert (descriptor == -1);
+			errno = EINVAL;
+			return 0;
+		}));
+	for (const int error : { EBADF, EACCES, EIO, ENOENT, 0 })
+	{
+		assert (!i2p::fs::IsUnsupportedDirectorySyncError (error));
+		assert (!rejected (error));
+	}
+}
+#endif
 
 void TestNameFormats ()
 {
@@ -1003,6 +1042,17 @@ void TestSybilDirectFallback ()
 #endif
 	assert (i2p::fs::ReadPrivateLeaf (blocklistSelector.c_str (), SYBIL_STORAGE_BLOCKLIST_MAX,
 		[&] (std::string_view input) { return input == AsString (payload); }));
+#ifndef _WIN32
+	// A non-private leaf or directory must not be removed.
+	fs::permissions (blocklistPath, fs::perms::group_read, fs::perm_options::add);
+	assert (!RemoveArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf));
+	assert (fs::exists (blocklistPath));
+	fs::permissions (blocklistPath, fs::perms::group_read, fs::perm_options::remove);
+	fs::permissions (sybilDir, fs::perms::group_read, fs::perm_options::add);
+	assert (!RemoveArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf));
+	assert (fs::exists (blocklistPath));
+	fs::permissions (sybilDir, fs::perms::group_read, fs::perm_options::remove);
+#endif
 	assert (RemoveArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf));
 	assert (!fs::exists (blocklistPath));
 	assert (RemoveArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf));
@@ -1108,6 +1158,7 @@ void TestSybilDirectFallback ()
 	if (::geteuid () == 0 && ::chown (sybilDir.c_str (), 12345, static_cast<gid_t> (-1)) == 0)
 	{
 		assert (!WriteArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf, payload));
+		assert (!RemoveArtifact (StorageArtifact::SybilReport, reportName));
 		assert (::chown (sybilDir.c_str (), 0, static_cast<gid_t> (-1)) == 0);
 	}
 	// Symlinked parents are refused by writes, reads, removal and listing.
@@ -1348,6 +1399,9 @@ int main ()
 	assert (NetworkPlan::Recommend (100) == 80 && !NetworkPlan::Recommend (0));
 	assert (!i2p::data::ValidArtifactSize (i2p::data::StorageArtifact::NetworkPlan, "network-plan-v1", 129));
 	TestCapabilityInvariant ();
+#ifndef _WIN32
+	TestDirectorySyncPolicy ();
+#endif
 	TestNameFormats ();
 	TestWriterReceivesArtifact ();
 	TestNoFallbackOnWriterFailure ();

@@ -6,6 +6,7 @@
  */
 
 #include "PrivateStorage.h"
+#include "../libi2pd/FS.h"
 #include "../libi2pd/Modern.h"
 
 #include <algorithm>
@@ -1140,9 +1141,9 @@ StorageStatus PrivateDirectory::Open (std::string_view path, bool create, std::s
 			{
 				const int syncDirectory = ::openat (directory, ".", O_RDONLY | O_CLOEXEC | O_DIRECTORY);
 				if (syncDirectory < 0) return StorageStatus::WriteError;
-				const int syncResult = ::fsync (syncDirectory);
+				const bool synced = i2p::fs::SyncDirectory (syncDirectory);
 				::close (syncDirectory);
-				if (syncResult) return StorageStatus::WriteError;
+				if (!synced) return StorageStatus::WriteError;
 				createdNow = true;
 			}
 			else if (errno != EEXIST)
@@ -1268,6 +1269,8 @@ StorageStatus PrivateDirectory::PublishStream (std::string_view name, std::strin
 		std::fclose (file);
 		return stop.stop_requested () ? StorageStatus::Unsafe : StorageStatus::WriteError;
 	}
+	// Regular-file durability remains strict; the directory policy below
+	// applies only to directory descriptors.
 	if (::fsync (fd))
 	{
 		std::fclose (file);
@@ -1303,7 +1306,7 @@ StorageStatus PrivateDirectory::PublishStream (std::string_view name, std::strin
 		|| current.st_mode != written.st_mode || current.st_uid != written.st_uid
 		|| current.st_size != written.st_size)
 		return StorageStatus::WriteError;
-	if (::fsync (m_Directory)) return StorageStatus::WriteError;
+	if (!i2p::fs::SyncDirectory (m_Directory)) return StorageStatus::WriteError;
 	return Recheck (stop) == StorageStatus::Ok ? StorageStatus::Ok : StorageStatus::WriteError;
 }
 
@@ -1439,6 +1442,8 @@ StorageStatus PrivateDirectory::Publish (std::string_view name, std::string_view
 		if (count <= 0) return StorageStatus::WriteError;
 		remaining.remove_prefix (static_cast<std::size_t> (count));
 	}
+	// Regular-file durability remains strict; the directory policy below
+	// applies only to directory descriptors.
 	if (::fsync (fd))
 		return StorageStatus::WriteError;
 	close.dismiss ();
@@ -1471,7 +1476,7 @@ StorageStatus PrivateDirectory::Publish (std::string_view name, std::string_view
 		|| current.st_mode != written.st_mode || current.st_uid != written.st_uid
 		|| current.st_size != static_cast<off_t> (data.size ()))
 		return StorageStatus::WriteError;
-	if (::fsync (m_Directory))
+	if (!i2p::fs::SyncDirectory (m_Directory))
 		return StorageStatus::WriteError;
 	return Recheck (stop) == StorageStatus::Ok ? StorageStatus::Ok : StorageStatus::WriteError;
 }

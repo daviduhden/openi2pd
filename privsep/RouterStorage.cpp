@@ -26,6 +26,7 @@
 #include "RouterStorage.h"
 #include "Credentials.h"
 #include "DataStorage.h"
+#include "FS.h"
 #include "Modern.h"
 #include "Protocol.h"
 #include "Worker.h"
@@ -121,6 +122,8 @@ namespace
 			}
 			done += static_cast<size_t> (count);
 		}
+		// Regular-file durability remains strict; only the directory sync
+		// after publication applies the portability policy.
 		bool durable = ::fsync (output.value) == 0;
 #if defined(__FreeBSD__)
 		durable = durable && i2p::fs::PrivateStagingMatches (root, temporary.c_str (), output.value, bytes.size ());
@@ -131,7 +134,7 @@ namespace
 			::unlinkat (root, temporary.c_str (), 0);
 			return false;
 		}
-		return ::fsync (root) == 0;
+		return i2p::fs::SyncDirectory (root);
 	}
 	void ReadFixedFile (
 		int root, uint8_t id, uint32_t limit, RouterStorageReadStatus & status, uint32_t & length, std::string & data)

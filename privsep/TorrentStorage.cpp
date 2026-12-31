@@ -29,6 +29,7 @@
 #include "TorrentStorageInbox.h"
 #include "Channel.h"
 #include "Credentials.h"
+#include "FS.h"
 #include "LinuxSandbox.h"
 #include "OpenBSDSandbox.h"
 #include <set>
@@ -164,6 +165,8 @@ namespace
 		if (!recoverOnly && file.fd < 0 && openError == ENOENT)
 			return ::fstatat (targetParent.fd, to.c_str (), &destination, AT_SYMLINK_NOFOLLOW) == 0
 				&& ValidPayload (destination, length) && destination.st_nlink == 1;
+		// The payload file sync stays strict; the parent directory syncs
+		// below use the directory-only portability policy.
 		if (file.fd < 0 || ::fstat (file.fd, &original) || !ValidPayload (original, length) || original.st_nlink < 1
 			|| original.st_nlink > 2 || (recoverOnly && original.st_nlink != 2) || ::fsync (file.fd))
 			return false;
@@ -180,8 +183,8 @@ namespace
 			return false;
 		// Commit the destination entry before removing staging, then sync
 		// removal.
-		if (::fsync (targetParent.fd) || ::unlinkat (sourceParent.fd, from.c_str (), 0)) return false;
-		return ::fsync (sourceParent.fd) == 0;
+		if (!i2p::fs::SyncDirectory (targetParent.fd) || ::unlinkat (sourceParent.fd, from.c_str (), 0)) return false;
+		return i2p::fs::SyncDirectory (sourceParent.fd);
 	}
 	bool RemovePayload (int root, std::string_view path, uint64_t length, bool directory)
 	{
@@ -202,7 +205,8 @@ namespace
 			return false;
 		// Directories must be empty. Never traverse recursively on a delete
 		// request.
-		return ::unlinkat (parent.fd, leaf.c_str (), directory ? AT_REMOVEDIR : 0) == 0 && ::fsync (parent.fd) == 0;
+		return ::unlinkat (parent.fd, leaf.c_str (), directory ? AT_REMOVEDIR : 0) == 0
+			&& i2p::fs::SyncDirectory (parent.fd);
 	}
 	constexpr uint64_t MetadataLimit = 8 * 1024 * 1024;
 	constexpr uint64_t MetadataPathLimit (std::string_view path)
@@ -308,12 +312,14 @@ namespace
 		}
 		bool Commit ()
 		{
+			// Regular-file durability remains strict; only the directory
+			// sync after publication applies the portability policy.
 			bool ok = file >= 0 && written == length && ::fsync (file) == 0 && SafeTarget ()
 				&& ::renameat (parent, temporary.c_str (), parent, target.c_str ()) == 0;
 			if (ok)
 			{
 				temporary.clear ();
-				ok = ::fsync (parent) == 0;
+				ok = i2p::fs::SyncDirectory (parent);
 			}
 			Clear ();
 			return ok;
@@ -336,7 +342,7 @@ namespace
 		if (!S_ISREG (status.st_mode) || status.st_uid != ::geteuid () || status.st_nlink != 1 || status.st_size < 0
 			|| static_cast<uint64_t> (status.st_size) > MetadataLimit)
 			return false;
-		return ::unlinkat (parent.fd, leaf.c_str (), 0) == 0 && ::fsync (parent.fd) == 0;
+		return ::unlinkat (parent.fd, leaf.c_str (), 0) == 0 && i2p::fs::SyncDirectory (parent.fd);
 	}
 	int OpenPayload (int root, std::string_view path, uint64_t length, bool create)
 	{
@@ -828,7 +834,8 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 						}
 						success = done == *length;
 						// A successful write acknowledgement is durable, not merely
-						// copied into page cache.
+						// copied into page cache. Regular-file durability stays
+						// strict; the directory policy does not apply here.
 						if (success && writing && ::fsync (found->second.fd)) success = false;
 					}
 				}

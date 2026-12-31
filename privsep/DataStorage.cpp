@@ -77,6 +77,7 @@ bool StorageClientRestart::CanAttempt (std::chrono::steady_clock::time_point now
 #include <mutex>
 #include <optional>
 #include <openssl/crypto.h>
+#include "FS.h"
 #include "Modern.h"
 #include "PrivateFilePublication.h"
 #include <sys/stat.h>
@@ -480,6 +481,8 @@ namespace
 #else
 		const bool verifyStaging = createOnly;
 #endif
+		// Regular-file durability remains strict; only SyncDirectory below
+		// applies the directory-only portability policy.
 		const bool durable = ::fsync (output.value) == 0
 			&& (!verifyStaging || i2p::fs::PrivateStagingMatches (directory, staging.c_str (), output.value, bytes.size ()));
 		const bool closed = ::close (output.Release ()) == 0;
@@ -500,7 +503,7 @@ namespace
 			::unlinkat (directory, staging.c_str (), 0);
 			return false;
 		}
-		return ::fsync (directory) == 0;
+		return i2p::fs::SyncDirectory (directory);
 	}
 
 	bool RemoveArtifact (int root, const TargetLayout & layout, i2p::data::StorageArtifact kind)
@@ -537,7 +540,7 @@ namespace
 		if (!AcceptsArtifactTarget (S_ISREG (target.st_mode), target.st_uid, ::geteuid (), target.st_nlink))
 			return false;
 		if (kind == i2p::data::StorageArtifact::DestinationKeys && (target.st_mode & 0077)) return false;
-		return ::unlinkat (directory, layout.file.c_str (), 0) == 0 && ::fsync (directory) == 0;
+		return ::unlinkat (directory, layout.file.c_str (), 0) == 0 && i2p::fs::SyncDirectory (directory);
 	}
 
 	/*

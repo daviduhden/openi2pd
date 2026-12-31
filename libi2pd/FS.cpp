@@ -391,6 +391,60 @@ namespace fs
 		return found;
 	}
 
+	bool IsPrivateDirectoryInput (void * directory)
+	{
+		BY_HANDLE_FILE_INFORMATION info { };
+		if (!directory || GetFileType (directory) != FILE_TYPE_DISK
+			|| !GetFileInformationByHandle (directory, &info)
+			|| !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+			|| (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+			return false;
+		DWORD flags = 0;
+		if (!GetVolumeInformationByHandleW (directory, nullptr, 0, nullptr, nullptr, &flags, nullptr, 0)
+			|| !(flags & FILE_PERSISTENT_ACLS))
+			return false;
+		HANDLE token = nullptr;
+		if (!OpenProcessToken (GetCurrentProcess (), TOKEN_QUERY, &token)) return false;
+		auto closeToken = i2p::modern::ScopeExit ([&] { CloseHandle (token); });
+		DWORD size = 0;
+		GetTokenInformation (token, TokenUser, nullptr, 0, &size);
+		if (GetLastError () != ERROR_INSUFFICIENT_BUFFER || !size) return false;
+		std::vector<BYTE> bytes (size);
+		if (!GetTokenInformation (token, TokenUser, bytes.data (), size, &size)) return false;
+		const auto user = reinterpret_cast<TOKEN_USER *> (bytes.data ())->User.Sid;
+		PSID owner = nullptr;
+		PACL acl = nullptr;
+		PSECURITY_DESCRIPTOR descriptor = nullptr;
+		if (GetSecurityInfo (directory, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
+				nullptr, &acl, nullptr, &descriptor)
+			!= ERROR_SUCCESS)
+			return false;
+		auto release = i2p::modern::ScopeExit ([&] { LocalFree (descriptor); });
+		SECURITY_DESCRIPTOR_CONTROL control = 0;
+		DWORD revision = 0;
+		if (!owner || !EqualSid (owner, user) || !acl || !IsValidAcl (acl)
+			|| !GetSecurityDescriptorControl (descriptor, &control, &revision) || !(control & SE_DACL_PROTECTED))
+			return false;
+		bool foundUser = false;
+		for (DWORD i = 0; i < acl->AceCount; ++i)
+		{
+			void * raw = nullptr;
+			if (!GetAce (acl, i, &raw) || !raw) return false;
+			const auto ace = static_cast<ACCESS_ALLOWED_ACE *> (raw);
+			if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE
+				|| (ace->Header.AceFlags & ~(OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)) != 0
+				|| (ace->Mask & FILE_ALL_ACCESS) != FILE_ALL_ACCESS)
+				return false;
+			PSID sid = &ace->SidStart;
+			if (!IsValidSid (sid)) return false;
+			if (EqualSid (sid, user))
+				foundUser = true;
+			else if (!IsWellKnownSid (sid, WinLocalSystemSid))
+				return false;
+		}
+		return foundUser;
+	}
+
 	bool BuildPrivateFileSecurity (PSECURITY_DESCRIPTOR & descriptor)
 	{
 		HANDLE token = nullptr;
@@ -709,7 +763,9 @@ namespace fs
 	 * Serialize staging and publication in this process. Create an
 	 * exclusive sibling, apply private permissions on the open file
 	 * and flush it before publication. POSIX uses directory-relative
-	 * operations and syncs the directory. Windows uses a write-through
+	 * operations and SyncDirectory() for the parent; unsupported
+	 * directory sync results do not revoke an already published file,
+	 * while file fsync remains strict. Windows uses a write-through
 	 * move. A second creator cannot replace a published identity.
 	 */
 	bool AtomicWriteImpl (std::string_view path, std::string_view contents, bool privateWrite, bool createOnly = false)
@@ -890,7 +946,7 @@ namespace fs
 			}
 			if (written)
 			{
-				if (::fsync (dirfd) != 0)
+				if (!SyncDirectory (dirfd))
 				{
 					written = false;
 					LogPrint (eLogError, "FS: File published but directory durability is uncertain");

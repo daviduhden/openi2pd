@@ -97,11 +97,27 @@ public:
 
 	// Keep traversal probes and sibling files inside the private tree even if a
 	// worker accidentally accepts a request for its parent.
+	/// Create a directory that satisfies the platform private-directory
+	/// contract (protected user/SYSTEM DACL on Windows; inherited POSIX
+	/// mkdir semantics elsewhere).
+	void CreatePrivateSubdirectory (const std::filesystem::path & path) const
+	{
+#ifdef _WIN32
+		PSECURITY_DESCRIPTOR descriptor = PrivateSecurity ();
+		auto release = i2p::modern::ScopeExit ([&] { LocalFree (descriptor); });
+		SECURITY_ATTRIBUTES attributes { sizeof (SECURITY_ATTRIBUTES), descriptor, FALSE };
+		if (!CreateDirectoryW (path.c_str (), &attributes))
+			throw std::runtime_error ("Cannot create private test subdirectory");
+#else
+		if (!std::filesystem::create_directory (path))
+			throw std::runtime_error ("Cannot create test subdirectory");
+#endif
+	}
+
 	[[nodiscard]] std::filesystem::path CreateWorkerRoot () const
 	{
 		const auto root = m_Path / "worker";
-		if (!std::filesystem::create_directory (root, m_Path))
-			throw std::runtime_error ("Worker test root already exists");
+		CreatePrivateSubdirectory (root);
 		return root;
 	}
 

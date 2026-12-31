@@ -27,6 +27,8 @@
 #include <vector>
 #ifdef _WIN32
 #include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
 #include "PrivateFilePublication.h"
 #else
 #include <dirent.h>
@@ -267,7 +269,45 @@ namespace
 		return DirectDirectoryState::Ok;
 	}
 #else
-	bool ValidateWindowsPrivateDirectory (const std::filesystem::path & path, bool create, bool & missing)
+	// Protected owner/SYSTEM DACL with object and container inheritance,
+	// matching IsPrivateDirectoryInput() when existing directories are validated.
+	bool BuildPrivateDirectorySecurity (PSECURITY_DESCRIPTOR & descriptor)
+	{
+		HANDLE token = nullptr;
+		if (!OpenProcessToken (GetCurrentProcess (), TOKEN_QUERY, &token)) return false;
+		auto closeToken = i2p::modern::ScopeExit ([&] { CloseHandle (token); });
+		DWORD size = 0;
+		GetTokenInformation (token, TokenUser, nullptr, 0, &size);
+		if (GetLastError () != ERROR_INSUFFICIENT_BUFFER || !size) return false;
+		std::vector<BYTE> bytes (size);
+		if (!GetTokenInformation (token, TokenUser, bytes.data (), size, &size)) return false;
+		const auto user = reinterpret_cast<TOKEN_USER *> (bytes.data ())->User.Sid;
+		LPWSTR sid = nullptr;
+		if (!ConvertSidToStringSidW (user, &sid)) return false;
+		auto releaseSid = i2p::modern::ScopeExit ([&] { LocalFree (sid); });
+		const std::wstring sddl
+			= L"O:" + std::wstring (sid) + L"D:P(A;OICI;FA;;;" + sid + L")(A;OICI;FA;;;SY)";
+		if (!ConvertStringSecurityDescriptorToSecurityDescriptorW (
+				sddl.c_str (), SDDL_REVISION_1, &descriptor, nullptr))
+			return false;
+		BOOL present = FALSE, defaulted = FALSE;
+		PACL acl = nullptr;
+		PSID owner = nullptr;
+		SECURITY_DESCRIPTOR_CONTROL control = 0;
+		DWORD revision = 0;
+		const bool valid = GetSecurityDescriptorOwner (descriptor, &owner, &defaulted) && owner && EqualSid (owner, user)
+			&& GetSecurityDescriptorDacl (descriptor, &present, &acl, &defaulted) && present && acl
+			&& GetSecurityDescriptorControl (descriptor, &control, &revision) && (control & SE_DACL_PROTECTED);
+		if (!valid)
+		{
+			LocalFree (descriptor);
+			descriptor = nullptr;
+		}
+		return valid;
+	}
+
+	bool ValidateWindowsPrivateDirectory (
+		const std::filesystem::path & path, bool create, bool & missing, bool requirePrivate = false)
 	{
 		missing = false;
 		DWORD attributes = GetFileAttributesW (path.c_str ());
@@ -280,20 +320,32 @@ namespace
 				missing = true;
 				return false;
 			}
-			if (!CreateDirectoryW (path.c_str (), nullptr) && GetLastError () != ERROR_ALREADY_EXISTS) return false;
+			if (requirePrivate)
+			{
+				PSECURITY_DESCRIPTOR descriptor = nullptr;
+				if (!BuildPrivateDirectorySecurity (descriptor)) return false;
+				auto release = i2p::modern::ScopeExit ([&] { LocalFree (descriptor); });
+				SECURITY_ATTRIBUTES security { sizeof (SECURITY_ATTRIBUTES), descriptor, FALSE };
+				if (!CreateDirectoryW (path.c_str (), &security) && GetLastError () != ERROR_ALREADY_EXISTS)
+					return false;
+			}
+			else if (!CreateDirectoryW (path.c_str (), nullptr) && GetLastError () != ERROR_ALREADY_EXISTS)
+				return false;
 			attributes = GetFileAttributesW (path.c_str ());
 			if (attributes == INVALID_FILE_ATTRIBUTES) return false;
 		}
 		if (!(attributes & FILE_ATTRIBUTE_DIRECTORY) || (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+		const DWORD access = FILE_READ_ATTRIBUTES | (requirePrivate ? READ_CONTROL : 0);
 		const HANDLE handle
-			= CreateFileW (path.c_str (), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+			= CreateFileW (path.c_str (), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
 				nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 		if (handle == INVALID_HANDLE_VALUE) return false;
+		auto closeHandle = i2p::modern::ScopeExit ([handle] { CloseHandle (handle); });
 		BY_HANDLE_FILE_INFORMATION info { };
 		const bool valid = GetFileType (handle) == FILE_TYPE_DISK && GetFileInformationByHandle (handle, &info)
 			&& (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0
-			&& (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
-		CloseHandle (handle);
+			&& (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0
+			&& (!requirePrivate || i2p::fs::IsPrivateDirectoryInput (handle));
 		return valid;
 	}
 
@@ -301,11 +353,11 @@ namespace
 	{
 		missing = false;
 		base = std::filesystem::path (i2p::fs::GetDataDir ()) / std::filesystem::path (std::string (SYBIL_STORAGE_DIR));
-		if (!ValidateWindowsPrivateDirectory (base, create, missing)) return false;
+		if (!ValidateWindowsPrivateDirectory (base, create, missing, true)) return false;
 		if (kind == StorageArtifact::SybilReport || create)
 		{
 			const auto results = base / std::filesystem::path (std::string (SYBIL_STORAGE_REPORT_SUBDIR));
-			if (!ValidateWindowsPrivateDirectory (results, create, missing)) return false;
+			if (!ValidateWindowsPrivateDirectory (results, create, missing, true)) return false;
 			if (kind == StorageArtifact::SybilReport) base = results;
 		}
 		return true;
@@ -546,7 +598,8 @@ namespace
 			if (!S_ISREG (status.st_mode) || status.st_nlink != 1 || status.st_uid != ::geteuid ()
 				|| (status.st_mode & 0077))
 				return false;
-			return ::unlinkat (child.value, leaf.c_str (), 0) == 0 && ::fsync (child.value) == 0;
+			return ::unlinkat (child.value, leaf.c_str (), 0) == 0
+				&& i2p::fs::SyncDirectory (child.value);
 #else
 			const std::filesystem::path target (path);
 			const auto parent = target.parent_path ();
@@ -574,14 +627,17 @@ namespace
 				: std::string (name);
 #ifndef _WIN32
 			int directory = -1;
-			const auto state = OpenDirectSybilDirectory (kind, false, false, true, directory);
+			const auto state = OpenDirectSybilDirectory (kind, false, true, false, directory);
 			if (state == DirectDirectoryState::Missing) return true;
 			if (state != DirectDirectoryState::Ok) return false;
 			DirectDirectoryFd guard { directory };
 			struct stat status { };
 			if (::fstatat (directory, leaf.c_str (), &status, AT_SYMLINK_NOFOLLOW) != 0) return errno == ENOENT;
-			if (!S_ISREG (status.st_mode) || status.st_nlink != 1 || status.st_uid != ::geteuid ()) return false;
-			return ::unlinkat (directory, leaf.c_str (), 0) == 0;
+			if (!S_ISREG (status.st_mode) || status.st_nlink != 1 || status.st_uid != ::geteuid ()
+				|| (status.st_mode & 0077) != 0)
+				return false;
+			if (::unlinkat (directory, leaf.c_str (), 0) != 0) return false;
+			return i2p::fs::SyncDirectory (directory);
 #else
 			std::filesystem::path base;
 			bool missing = false;
@@ -593,7 +649,17 @@ namespace
 			if (ec || !std::filesystem::is_regular_file (status)
 				|| std::filesystem::hard_link_count (target, ec) != std::uintmax_t { 1 } || ec)
 				return false;
-			return std::filesystem::remove (target, ec) && !ec;
+			const HANDLE file = CreateFileW (target.c_str (), DELETE | READ_CONTROL | FILE_READ_ATTRIBUTES,
+				FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+			if (file == INVALID_HANDLE_VALUE) return false;
+			auto closeFile = i2p::modern::ScopeExit ([file] { CloseHandle (file); });
+			BY_HANDLE_FILE_INFORMATION info { };
+			if (GetFileType (file) != FILE_TYPE_DISK || !GetFileInformationByHandle (file, &info)
+				|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+				|| info.nNumberOfLinks != 1 || !i2p::fs::IsPrivateLeaseInput (file))
+				return false;
+			FILE_DISPOSITION_INFO removal { TRUE };
+			return SetFileInformationByHandle (file, FileDispositionInfo, &removal, sizeof (removal)) != FALSE;
 #endif
 		}
 		// Missing is idempotent. A failed inspection or a redirected

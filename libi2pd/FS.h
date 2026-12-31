@@ -14,6 +14,7 @@
 #ifndef FS_H__
 #define FS_H__
 
+#include <cerrno>
 #include <vector>
 #include <string>
 #include <iostream>
@@ -24,12 +25,45 @@
 #include <string_view>
 #include <span>
 #include <inttypes.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 namespace i2p
 {
 namespace fs
 {
 	extern std::string dirSep;
+
+#ifndef _WIN32
+	/// Directory fsync() is unsupported on some platforms/filesystems
+	/// (EINVAL, ENOTSUP or EROFS). Those results must not turn an already
+	/// completed namespace change (unlink, link or rename) into a failure.
+	/// Every other error, including EBADF, remains a real durability error.
+	/// This policy is directory-only: file fsync() always requires zero.
+	[[nodiscard]] constexpr bool IsUnsupportedDirectorySyncError (int error) noexcept
+	{
+		return error == EINVAL || error == ENOTSUP || error == EROFS;
+	}
+
+	/// Apply the directory durability policy to an injected sync operation
+	/// so tests can exercise both branches deterministically.
+	template <typename Sync>
+	[[nodiscard]] inline bool SyncDirectoryWith (int directory, Sync && sync) noexcept
+	{
+		if (sync (directory) == 0) return true;
+		const int error = errno;
+		return IsUnsupportedDirectorySyncError (error);
+	}
+
+	/// Sync a directory descriptor after a namespace change. Return true for
+	/// a completed sync or an unsupported directory sync; fail for every
+	/// other error. Never use this helper for regular-file durability.
+	[[nodiscard]] inline bool SyncDirectory (int directory) noexcept
+	{
+		return SyncDirectoryWith (directory, [] (int fd) noexcept { return ::fsync (fd); });
+	}
+#endif
 
 	/// Hold the same data-directory lease for daemon and embedded routers.
 	/// Acquire once, after path selection and before Init or any identity
@@ -70,6 +104,10 @@ namespace fs
 	/// ACLs, service ownership and a protected service/SYSTEM DACL.
 	/// This does not validate the leaf type or its parent directories.
 	bool IsPrivateLeaseInput (void * file);
+	/// Borrow a directory handle with READ_CONTROL. Require persistent
+	/// ACLs, service ownership and a protected service/SYSTEM DACL with
+	/// only container/object inheritance flags.
+	bool IsPrivateDirectoryInput (void * directory);
 #endif
 
 	/*
