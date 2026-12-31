@@ -50,8 +50,8 @@ compiler `-fsyntax-only`, in every delegation.
 - `mail/`, `irc/`, `tui/Terminal*`, `tui/TuiClient*`, `daemon/TuiServerWin32.cpp`.
 - `build/CMakeLists.txt`, `tests/CMakeLists.txt`, `docs/platforms/`,
   `docs/experimental/`, `docs/user-guide/{mail,irc}/`.
-- `.agents/skills/openi2pd-linux-windows/references/platform-matrix.md` and
-  the current tracking/validation registers.
+- The `openi2pd-linux-windows` platform matrix and the current
+  tracking/validation registers.
 
 ## Reference sources
 

@@ -31,6 +31,17 @@ die "branding validation: cannot resolve repository root\n"
   unless defined $root;
 die "branding validation: $root is not the repository root\n"
   unless $launchers_only || -d File::Spec->catdir( $root, 'assets', 'branding' );
+sub mirror_branding_paths {
+    my ($sources) = @_;
+    my @mirrors;
+    for my $rel (@$sources) {
+        ( my $mirror = $rel ) =~
+          s{^assets/branding/}{docs/assets/branding/}x;
+        push @mirrors, $mirror;
+    }
+    return @mirrors;
+}
+
 my @required = qw(
   assets/branding/logo.svg
   assets/branding/logo.png
@@ -129,11 +140,7 @@ my @new_icon_assets = (
 my @all_new_branding =
   ( @new_branding_canonical, @future_branding_assets, @new_icon_assets );
 push @required, @all_new_branding;
-push @required,
-  map {
-    ( my $mirror = $_ ) =~ s{^assets/branding/}{docs/assets/branding/};
-    $mirror;
-  } @all_new_branding;
+push @required, mirror_branding_paths( \@all_new_branding );
 
 my $failed = 0;
 
@@ -309,14 +316,60 @@ sub check_windows_languages {
     return;
 }
 
-sub check_windows_launchers {
-    my $rc = launcher_source('Win32/Resource.rc');
+sub check_windows_core_resources {
+    my $rc      = launcher_source('Win32/Resource.rc');
     my $version = launcher_source('Win32/Resource.rc2');
     launcher_error('Windows application icon')
       unless $rc =~ /^MAINICON\h+ICON\h+"openi2pd\.ico"$/mx;
     launcher_error('Windows product name')
       unless $version =~ /^\h*VALUE\h+"ProductName",\h*"openi2pd"$/mx;
+    return;
+}
 
+sub has_line_sequence {
+    my ( $text, $patterns ) = @_;
+    my @lines = split /\n/x, $text, -1;
+    my $last_start = @lines - @$patterns;
+    for my $start ( 0 .. $last_start ) {
+        my $matched = 1;
+        for my $offset ( 0 .. $#$patterns ) {
+            if ( $lines[ $start + $offset ] !~ $patterns->[$offset] ) {
+                $matched = 0;
+                last;
+            }
+        }
+        return 1 if $matched;
+    }
+    return 0;
+}
+
+sub check_windows_optional_resource {
+    my ( $rel, $spec ) = @_;
+    my ( $description, $original, $internal, $define, $ico ) = @$spec;
+    my $text = launcher_source($rel);
+    launcher_error("$rel product name")
+      unless $text =~ /^\h*VALUE\h+"ProductName",\h*"openi2pd"$/mx;
+    launcher_error("$rel file description")
+      unless $text =~ /^\h*VALUE\h+"FileDescription",\h*"\Q$description\E"$/mx;
+    launcher_error("$rel original filename")
+      unless $text =~ /^\h*VALUE\h+"OriginalFilename",\h*"\Q$original\E"$/mx;
+    launcher_error("$rel internal name")
+      unless $text =~ /^\h*VALUE\h+"InternalName",\h*"\Q$internal\E"$/mx;
+
+    my $mainicon = qr/^\h*MAINICON\h+ICON\h+/mx;
+    my @icon_block = (
+        qr/^\#if\h+defined\(\Q$define\E\)\h*$/mx,
+        qr/$mainicon"\Q$ico\E"\h*$/mx,
+        qr/^\h*\#else\h*$/mx,
+        qr/$mainicon"openi2pd\.ico"\h*$/mx,
+        qr/^\h*\#endif\h*$/mx,
+    );
+    launcher_error("$rel icon fallback")
+      unless has_line_sequence( $text, \@icon_block );
+    return;
+}
+
+sub check_windows_optional_resources {
     my %optional_resources = (
         'Win32/ResourceTui.rc2' => [
             'openi2pd terminal user interface', 'i2pd-tui.exe',
@@ -332,32 +385,13 @@ sub check_windows_launchers {
         ],
     );
     for my $rel ( sort keys %optional_resources ) {
-        my ( $description, $original, $internal, $define, $ico ) =
-          @{ $optional_resources{$rel} };
-        my $text = launcher_source($rel);
-        launcher_error("$rel product name")
-          unless $text =~ /^\h*VALUE\h+"ProductName",\h*"openi2pd"$/mx;
-        launcher_error("$rel file description")
-          unless $text =~ /^\h*VALUE\h+"FileDescription",\h*"\Q$description\E"$/mx;
-        launcher_error("$rel original filename")
-          unless $text =~ /^\h*VALUE\h+"OriginalFilename",\h*"\Q$original\E"$/mx;
-        launcher_error("$rel internal name")
-          unless $text =~ /^\h*VALUE\h+"InternalName",\h*"\Q$internal\E"$/mx;
-        my $icon_block = qr/
-          ^\#if\h+defined\(\Q$define\E\)\h*\n
-          \h*MAINICON\h+ICON\h+"\Q$ico\E"\h*\n
-          \h*\#else\h*\n
-          \h*MAINICON\h+ICON\h+"openi2pd\.ico"\h*\n
-          \h*\#endif\h*$
-        /mx;
-        launcher_error("$rel icon fallback") unless $text =~ $icon_block;
+        check_windows_optional_resource( $rel, $optional_resources{$rel} );
     }
+    return;
+}
 
-    # Inspect literal source entries. Only ISCC can confirm which
-    # language files exist and which preprocessor branches apply.
-    my $setup = launcher_source('build/win_installer.iss');
-    my ( $settings, $messages, $icons, $languages ) =
-      parse_windows_installer($setup);
+sub check_windows_installer_identity {
+    my ( $setup, $settings ) = @_;
     # These are upgrade identities. The directory and artifact retain
     # their historical spelling even when visible labels change.
     my %identity = (
@@ -374,37 +408,52 @@ sub check_windows_launchers {
         launcher_error("installer $key")
           unless ( $settings->{$key} // '' ) eq $identity{$key};
     }
-    check_windows_shortcuts( $icons, $messages );
+    launcher_error('installer icon')
+      unless ( $settings->{SetupIconFile} // '' ) eq '..\Win32\openi2pd.ico';
+    return;
+}
 
+sub check_windows_installer_icon_block {
+    my ( $setup, $kind, $spec ) = @_;
+    my ( $ico, $var, $has ) = @$spec;
+    my $probe    = 'AddBackslash(SourcePath) + "..\\Win32\\' . $ico . '"';
+    my $distinct = '{app}\\' . $ico;
+    my $fallback = '{app}\\i2pd.exe';
+    my $define   = qr/^\h*\#define\h+/mx;
+    my $ending   = qr/\h*$/mx;
+    my @selection_block = (
+        qr/^\#ifexist\h+\Q$probe\E\h*$/mx,
+        qr/$define\Q$var\E\h+"\Q$distinct\E"$ending/mx,
+        qr/$define\Q$has\E$ending/mx,
+        qr/^\#else$ending/mx,
+        qr/$define\Q$var\E\h+"\Q$fallback\E"$ending/mx,
+        qr/^\#endif$ending/mx,
+    );
+    launcher_error("installer $kind icon fallback")
+      unless has_line_sequence( $setup, \@selection_block );
+    my $source_line =
+      "Source: ..\\Win32\\$ico; DestDir: {app}; DestName: $ico; Flags: ignoreversion";
+    my @source_block = (
+        qr/^\#ifdef\h+\Q$has\E\h*$/mx,
+        qr/^\h*\Q$source_line\E\h*$/mx,
+        qr/^\#endif\h*$/mx,
+    );
+    launcher_error("installer $kind icon source")
+      unless has_line_sequence( $setup, \@source_block );
+    return;
+}
+
+sub check_windows_installer_icons {
+    my ($setup) = @_;
     my %installer_icons = (
         TUI  => [ 'openi2pd-tui.ico',  'I2Pd_TuiIcon',  'I2Pd_HasTuiIcon' ],
         Mail => [ 'openi2pd-mail.ico', 'I2Pd_MailIcon', 'I2Pd_HasMailIcon' ],
         IRC  => [ 'openi2pd-irc.ico',  'I2Pd_IrcIcon',  'I2Pd_HasIrcIcon' ],
     );
     for my $kind ( sort keys %installer_icons ) {
-        my ( $ico, $var, $has ) = @{ $installer_icons{$kind} };
-        my $probe    = 'AddBackslash(SourcePath) + "..\\Win32\\' . $ico . '"';
-        my $distinct = '{app}\\' . $ico;
-        my $fallback = '{app}\\i2pd.exe';
-        my $selection_block = qr/
-          ^\#ifexist\h+\Q$probe\E\h*\n
-          \h*\#define\h+\Q$var\E\h+"\Q$distinct\E"\h*\n
-          \h*\#define\h+\Q$has\E\h*\n
-          \#else\h*\n
-          \h*\#define\h+\Q$var\E\h+"\Q$fallback\E"\h*\n
-          \#endif\h*$
-        /mx;
-        launcher_error("installer $kind icon fallback")
-          unless $setup =~ $selection_block;
-        my $source_line =
-          "Source: ..\\Win32\\$ico; DestDir: {app}; DestName: $ico; Flags: ignoreversion";
-        my $source_block = qr/
-          ^\#ifdef\h+\Q$has\E\h*\n
-          \h*\Q$source_line\E\h*\n
-          \#endif\h*$
-        /mx;
-        launcher_error("installer $kind icon source")
-          unless $setup =~ $source_block;
+        check_windows_installer_icon_block(
+            $setup, $kind, $installer_icons{$kind}
+        );
     }
     my %expected_ico = map { $_->[0] => 1 } values %installer_icons;
     while ( $setup =~ /\.\.\\Win32\\(openi2pd-[A-Za-z0-9_-]+\.ico)/gx ) {
@@ -412,14 +461,11 @@ sub check_windows_launchers {
         launcher_error("unexpected Win32 icon reference $ico")
           unless $expected_ico{$ico};
     }
+    return;
+}
 
-    launcher_error('installer icon')
-      unless ( $settings->{SetupIconFile} // '' ) eq '..\Win32\openi2pd.ico';
-    if ( index( $icons->{'openi2pd Manual'} // '',
-            'Parameters: """{app}\openi2pd.chm"""' ) < 0 )
-    {
-        launcher_error('manual shortcut target');
-    }
+sub check_windows_installer_languages {
+    my ( $setup, $languages ) = @_;
     my $english = 'Name: "en"; MessagesFile: "compiler:Default.isl"';
     launcher_error('installer English fallback')
       unless ( $languages->[0] // '' ) eq $english;
@@ -427,6 +473,27 @@ sub check_windows_launchers {
       unless $setup =~ /^\Q$english\E\s+\#if\h+PREPROCVER\h+>=\h+0x06030000$/mx
       && $setup =~ /^\#endif\s+\[CustomMessages\]$/mx;
     check_windows_languages( $setup, $languages );
+    return;
+}
+
+sub check_windows_launchers {
+    check_windows_core_resources();
+    check_windows_optional_resources();
+
+    # Inspect literal source entries. Only ISCC can confirm which
+    # language files exist and which preprocessor branches apply.
+    my $setup = launcher_source('build/win_installer.iss');
+    my ( $settings, $messages, $icons, $languages ) =
+      parse_windows_installer($setup);
+    check_windows_installer_identity( $setup, $settings );
+    check_windows_shortcuts( $icons, $messages );
+    check_windows_installer_icons($setup);
+    if ( index( $icons->{'openi2pd Manual'} // '',
+            'Parameters: """{app}\openi2pd.chm"""' ) < 0 )
+    {
+        launcher_error('manual shortcut target');
+    }
+    check_windows_installer_languages( $setup, $languages );
     return;
 }
 
@@ -783,7 +850,7 @@ sub read_rel_text {
     return $text;
 }
 
-sub check_svg_security_all {
+sub collect_branding_svgs {
     my @svgs;
     my $branding_dir = File::Spec->catdir( $root, 'assets', 'branding' );
     if ( -d $branding_dir ) {
@@ -807,6 +874,82 @@ sub check_svg_security_all {
         );
     }
     push @svgs, 'contrib/artwork/open-i2pd-icon.svg';
+    return @svgs;
+}
+
+sub check_svg_forbidden_content {
+    my ( $rel, $text, $forbidden ) = @_;
+    for my $pair (@$forbidden) {
+        my ( $pattern, $label ) = @$pair;
+        if ( $text =~ $pattern ) {
+            print STDERR "$rel contains forbidden $label\n";
+            $failed++;
+        }
+    }
+    return;
+}
+
+sub check_svg_structure {
+    my ( $rel, $text ) = @_;
+    my $roots = () = $text =~ /<svg\b/ix;
+    my $svg_open = qr/<svg\b[^>]*/ix;
+    my $xmlns_attr = qr/xmlns\s*=\s*["']/ix;
+    my $svg_ns = qr/http:\/\/www\.w3\.org\/2000\/svg["']/ix;
+    my $svg_namespace = qr/$svg_open $xmlns_attr $svg_ns/ix;
+    my $shape_a = qr/<(?:path|rect|circle)\b/ix;
+    my $shape_b = qr/<(?:ellipse|line)\b/ix;
+    my $shape_c = qr/<(?:polyline|polygon)\b/ix;
+    my $shape_tag = qr/$shape_a|$shape_b|$shape_c/ix;
+    my $has_namespace = $text =~ $svg_namespace;
+    my $has_viewbox = $text =~ / viewBox\s*=\s*["'] [^"']+ ["'] /ix;
+    my $has_shape = $text =~ $shape_tag;
+    if (   $roots != 1
+        || $text !~ m{ </svg> }ix
+        || !$has_viewbox
+        || !$has_namespace
+        || !$has_shape )
+    {
+        print STDERR
+          "$rel is not a standalone SVG vector document with a viewBox\n";
+        $failed++;
+    }
+    return;
+}
+
+sub check_svg_colors {
+    my ( $rel, $text ) = @_;
+    while ( $text =~ /\b(fill|stroke)\s*=\s*["']([^"']*)["']/gix ) {
+        my ( $attr, $value ) = ( $1, $2 );
+        next if $value eq 'none';
+        my ( $rgb, $alpha );
+        if ( $value =~ /^ \# ([0-9A-Fa-f]{6}) (?: ([0-9A-Fa-f]{2}) )? $/x ) {
+            ( $rgb, $alpha ) = ( uc $1, $2 );
+        }
+        else {
+            print STDERR "$rel has non-palette $attr value $value\n";
+            $failed++;
+            next;
+        }
+        if ( defined $alpha && $alpha ne 'FF' ) {
+            print STDERR "$rel has non-opaque SVG $attr alpha in $value\n";
+            $failed++;
+            next;
+        }
+        my $hex = "#$rgb";
+        if ( !$canonical{$hex} ) {
+            print STDERR
+              "$rel contains non-canonical SVG $attr $hex\n";
+            $failed++;
+        }
+    }
+    return;
+}
+
+sub check_svg_security_all {
+    my $active_a = qr/<(?:a|animate|animateMotion)\b/ix;
+    my $active_b = qr/<(?:animateTransform|set|feImage)\b/ix;
+    my $active_c = qr/<(?:iframe|object|embed)\b/ix;
+    my $active_svg = qr/$active_a|$active_b|$active_c/ix;
     my @forbidden = (
         [ qr/<script\b/ix,                 '<script>' ],
         [ qr/<text\b/ix,                   '<text>' ],
@@ -820,16 +963,16 @@ sub check_svg_security_all {
         [ qr/\bdata:/ix,                   'data URI' ],
         [ qr/\@font-face/ix,               '@font-face' ],
         [ qr/font-family/ix,               'font-family' ],
-        [ qr/\b(?:xlink:)?href\s*=\s*["'](?!#)/ix, 'non-fragment href' ],
-        [ qr/url\(\s*["']?(?!#)/ix,        'non-fragment url()' ],
+        [ qr/\b(?:xlink:)?href\s*=\s*["'](?!\#)/ix,
+            'non-fragment href' ],
+        [ qr/url\(\s*["']?(?!\#)/ix,       'non-fragment url()' ],
         [ qr/<\?xml-stylesheet/ix,         'xml-stylesheet' ],
-        [ qr/<(?:a|animate|animateMotion|animateTransform|set|feImage|iframe|object|embed)\b/ix,
-            'active or embedded SVG element' ],
+        [ $active_svg,                     'active or embedded SVG element' ],
         [ qr/<!DOCTYPE/ix,                 'DOCTYPE' ],
         [ qr/<!ENTITY/ix,                  'ENTITY' ],
         [ qr/javascript:/ix,               'javascript:' ],
     );
-    for my $rel ( sort @svgs ) {
+    for my $rel ( sort collect_branding_svgs() ) {
         my $path = File::Spec->catfile( $root, split m{ / }x, $rel );
         next unless -f $path;
         open my $fh, '<', $path
@@ -837,45 +980,9 @@ sub check_svg_security_all {
         local $/ = undef;
         my $text = <$fh>;
         close $fh;
-        for my $pair (@forbidden) {
-            my ( $pattern, $label ) = @$pair;
-            if ( $text =~ $pattern ) {
-                print STDERR "$rel contains forbidden $label\n";
-                $failed++;
-            }
-        }
-        my $roots = () = $text =~ /<svg\b/ix;
-        if (   $roots != 1
-            || $text !~ m{ </svg> }ix
-            || $text !~ / viewBox\s*=\s*["'] [^"']+ ["'] /ix
-            || $text !~ / <svg\b [^>]* xmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["'] /ix
-            || $text !~ / <(?:path|rect|circle|ellipse|line|polyline|polygon)\b /ix )
-        {
-            print STDERR
-              "$rel is not a standalone SVG vector document with a viewBox\n";
-            $failed++;
-        }
-        while ( $text =~ /\b(fill|stroke)\s*=\s*["']([^"']*)["']/gix ) {
-            my ( $attr, $value ) = ( $1, $2 );
-            next if $value eq 'none';
-            if ( $value !~ /^ \# ([0-9A-Fa-f]{6}) (?: ([0-9A-Fa-f]{2}) )? $/x ) {
-                print STDERR "$rel has non-palette $attr value $value\n";
-                $failed++;
-                next;
-            }
-            my ( $rgb, $alpha ) = ( uc $1, $2 );
-            if ( defined $alpha && $alpha ne 'FF' ) {
-                print STDERR "$rel has non-opaque SVG $attr alpha in $value\n";
-                $failed++;
-                next;
-            }
-            my $hex = "#$rgb";
-            if ( !$canonical{$hex} ) {
-                print STDERR
-                  "$rel contains non-canonical SVG $attr $hex\n";
-                $failed++;
-            }
-        }
+        check_svg_forbidden_content( $rel, $text, \@forbidden );
+        check_svg_structure( $rel, $text );
+        check_svg_colors( $rel, $text );
     }
     return;
 }
@@ -937,70 +1044,221 @@ my @required_semantic_roles = qw(
 
 my @required_themes = qw(light dark high-contrast oled);
 
+sub check_palette_brand {
+    my ( $palette_rel, $palette ) = @_;
+    my %core = (
+        'openi2pd-teal'  => '#00B2B4',
+        'openi2pd-blue'  => '#078DE4',
+        'openi2pd-navy'  => '#162737',
+        'openi2pd-white' => '#FFFFFF',
+    );
+    if ( ref $palette->{brand} ne 'HASH' ) {
+        print STDERR "$palette_rel is missing the brand palette\n";
+        $failed++;
+        return;
+    }
+    for my $name ( sort keys %core ) {
+        my $value = $palette->{brand}{$name};
+        if ( !defined $value || uc($value) ne $core{$name} ) {
+            print STDERR
+              "$palette_rel brand token $name must be $core{$name}\n";
+            $failed++;
+        }
+    }
+    return;
+}
+
+sub check_palette_role_kinds {
+    my ( $palette_rel, $palette ) = @_;
+    my $kinds = $palette->{roleKinds};
+    if (   ref $kinds ne 'HASH'
+        || ref $kinds->{brandGraphicAccents} ne 'ARRAY'
+        || ref $kinds->{functionalRoles} ne 'ARRAY' )
+    {
+        print STDERR
+"$palette_rel must distinguish brand graphic accents from functional roles\n";
+        $failed++;
+    }
+    return;
+}
+
+sub check_palette_themes {
+    my ( $palette_rel, $palette ) = @_;
+    my $themes = $palette->{themes};
+    if ( ref $themes ne 'HASH' ) {
+        print STDERR "$palette_rel is missing required theme sets\n";
+        $failed++;
+        return;
+    }
+    for my $theme (@required_themes) {
+        my $tokens = $themes->{$theme};
+        if ( ref $tokens ne 'HASH' ) {
+            print STDERR "$palette_rel is missing $theme theme\n";
+            $failed++;
+            next;
+        }
+        for my $role (@required_semantic_roles) {
+            if ( !exists $tokens->{$role} ) {
+                print STDERR
+                  "$palette_rel missing $theme semantic role $role\n";
+                $failed++;
+            }
+            elsif ( ref $tokens->{$role}
+                || $tokens->{$role} !~ /^ \# [0-9A-Fa-f]{6} $/x )
+            {
+                print STDERR
+                  "$palette_rel has invalid $theme semantic role $role\n";
+                $failed++;
+            }
+        }
+    }
+    return;
+}
+
+sub check_palette_css {
+    my ( $css_rel, $css ) = @_;
+    for my $role (@required_semantic_roles) {
+        my $count = () = $css =~ /--oi-\Q$role\E\s*:/gx;
+        if ( $count < scalar @required_themes ) {
+            print STDERR
+              "$css_rel must define --oi-$role for every required theme\n";
+            $failed++;
+        }
+    }
+    my %theme_selector = (
+        'high-contrast' => ':root[data-theme="high-contrast"]',
+        'oled'          => ':root[data-theme="oled"]',
+    );
+    for my $theme ( sort keys %theme_selector ) {
+        my $needle = $theme_selector{$theme};
+        if ( index( $css, $needle ) < 0 ) {
+            print STDERR
+              "$css_rel must define the $theme theme block ($needle)\n";
+            $failed++;
+        }
+    }
+    return;
+}
+
+sub check_token_groups {
+    my ( $tokens_rel, $tokens ) = @_;
+    my @groups = qw(
+      colors typography spacing dimensions shapes borders elevation
+      motion interactiveStates semanticRoles iconography platformMappings
+    );
+    for my $key (@groups) {
+        if ( !exists $tokens->{$key} ) {
+            print STDERR "$tokens_rel missing $key tokens\n";
+            $failed++;
+        }
+    }
+    return;
+}
+
+sub check_token_theme_role {
+    my ( $tokens_rel, $context ) = @_;
+    my $tokens_for_theme = $context->{tokens};
+    my $palette_theme    = $context->{palette_theme};
+    my $theme            = $context->{theme};
+    my $role             = $context->{role};
+    if ( !exists $tokens_for_theme->{$role} ) {
+        print STDERR "$tokens_rel missing $theme role $role\n";
+        $failed++;
+        return;
+    }
+    my $value = $tokens_for_theme->{$role};
+    if ( ref $value || $value !~ /^ \# [0-9A-Fa-f]{6} $/x ) {
+        print STDERR "$tokens_rel has invalid $theme role $role\n";
+        $failed++;
+        return;
+    }
+    if ( ref $palette_theme eq 'HASH'
+        && defined $palette_theme->{$role}
+        && uc($value) ne uc( $palette_theme->{$role} ) )
+    {
+        print STDERR
+          "$tokens_rel $theme role $role differs from palette.json\n";
+        $failed++;
+    }
+    return;
+}
+
+sub check_token_themes {
+    my ( $tokens_rel, $tokens, $palette ) = @_;
+    my $token_themes = $tokens->{colors} && ref $tokens->{colors} eq 'HASH'
+      ? $tokens->{colors}->{themes} : undef;
+    if ( ref $token_themes ne 'HASH' ) {
+        print STDERR "$tokens_rel missing colour theme tokens\n";
+        $failed++;
+        return;
+    }
+    for my $theme (@required_themes) {
+        my $tokens_for_theme = $token_themes->{$theme};
+        if ( ref $tokens_for_theme ne 'HASH' ) {
+            print STDERR "$tokens_rel missing $theme colour tokens\n";
+            $failed++;
+            next;
+        }
+        my $palette_theme;
+        if ( ref $palette eq 'HASH'
+            && ref $palette->{themes} eq 'HASH'
+            && ref $palette->{themes}{$theme} eq 'HASH' )
+        {
+            $palette_theme = $palette->{themes}{$theme};
+        }
+        for my $role (@required_semantic_roles) {
+            check_token_theme_role(
+                $tokens_rel,
+                {   tokens        => $tokens_for_theme,
+                    palette_theme => $palette_theme,
+                    theme         => $theme,
+                    role          => $role,
+                }
+            );
+        }
+    }
+    return;
+}
+
+sub check_iconography_metadata {
+    my ( $tokens_rel, $tokens ) = @_;
+    my $iconography = $tokens->{iconography};
+    if ( ref $iconography ne 'HASH' ) {
+        print STDERR "$tokens_rel has invalid iconography metadata\n";
+        $failed++;
+        return;
+    }
+    my $canonical_icons = $iconography->{canonical};
+    if (   ref $canonical_icons ne 'HASH'
+        || !defined $canonical_icons->{viewBox}
+        || !defined $canonical_icons->{strokeWidth}
+        || ( $canonical_icons->{lineCap} // '' ) ne 'round'
+        || ( $canonical_icons->{lineJoin} // '' ) ne 'round'
+        || ref $canonical_icons->{semanticSet} ne 'ARRAY' )
+    {
+        print STDERR
+          "$tokens_rel iconography canonical metadata is incomplete\n";
+        $failed++;
+        return;
+    }
+    my %have = map { $_ => 1 } @{ $canonical_icons->{semanticSet} };
+    for my $icon (@semantic_icons) {
+        if ( !$have{$icon} ) {
+            print STDERR
+              "$tokens_rel iconography semanticSet missing $icon\n";
+            $failed++;
+        }
+    }
+    return;
+}
+
 sub check_token_assets {
     my $palette_rel = 'assets/branding/colors/palette.json';
     my $palette     = decode_json_rel($palette_rel);
     if ( ref $palette eq 'HASH' ) {
-        my %core = (
-            'openi2pd-teal' => '#00B2B4',
-            'openi2pd-blue' => '#078DE4',
-            'openi2pd-navy' => '#162737',
-            'openi2pd-white' => '#FFFFFF',
-        );
-        if ( ref $palette->{brand} ne 'HASH' ) {
-            print STDERR "$palette_rel is missing the brand palette\n";
-            $failed++;
-        }
-        else {
-            for my $name ( sort keys %core ) {
-                my $value = $palette->{brand}{$name};
-                if ( !defined $value
-                    || uc($value) ne $core{$name} )
-                {
-                    print STDERR
-                      "$palette_rel brand token $name must be $core{$name}\n";
-                    $failed++;
-                }
-            }
-        }
-        my $kinds = $palette->{roleKinds};
-        if (   ref $kinds ne 'HASH'
-            || ref $kinds->{brandGraphicAccents} ne 'ARRAY'
-            || ref $kinds->{functionalRoles} ne 'ARRAY' )
-        {
-            print STDERR
-"$palette_rel must distinguish brand graphic accents from functional roles\n";
-            $failed++;
-        }
-        my $themes = $palette->{themes};
-        if ( ref $themes ne 'HASH' ) {
-            print STDERR "$palette_rel is missing required theme sets\n";
-            $failed++;
-        }
-        else {
-            for my $theme (@required_themes) {
-                my $tokens = $themes->{$theme};
-                if ( ref $tokens ne 'HASH' ) {
-                    print STDERR "$palette_rel is missing $theme theme\n";
-                    $failed++;
-                    next;
-                }
-                for my $role (@required_semantic_roles) {
-                    if ( !exists $tokens->{$role} ) {
-                        print STDERR
-"$palette_rel missing $theme semantic role $role\n";
-                        $failed++;
-                    }
-                    elsif ( ref $tokens->{$role}
-                        || $tokens->{$role} !~ /^ \# [0-9A-Fa-f]{6} $/x )
-                    {
-                        print STDERR
-"$palette_rel has invalid $theme semantic role $role\n";
-                        $failed++;
-                    }
-                }
-            }
-        }
+        check_palette_brand( $palette_rel, $palette );
+        check_palette_role_kinds( $palette_rel, $palette );
+        check_palette_themes( $palette_rel, $palette );
         walk_json_hex( $palette_rel, $palette );
     }
     elsif ( defined $palette ) {
@@ -1010,112 +1268,14 @@ sub check_token_assets {
 
     my $css_rel = 'assets/branding/colors/palette.css';
     my $css     = read_rel_text($css_rel);
-    if ( defined $css ) {
-        for my $role (@required_semantic_roles) {
-            my $count = () = $css =~ /--oi-\Q$role\E\s*:/gx;
-            if ( $count < scalar @required_themes ) {
-                print STDERR
-"$css_rel must define --oi-$role for every required theme\n";
-                $failed++;
-            }
-        }
-        my %theme_selector = (
-            'high-contrast' => ':root[data-theme="high-contrast"]',
-            'oled'          => ':root[data-theme="oled"]',
-        );
-        for my $theme ( sort keys %theme_selector ) {
-            my $needle = $theme_selector{$theme};
-            if ( index( $css, $needle ) < 0 ) {
-                print STDERR
-"$css_rel must define the $theme theme block ($needle)\n";
-                $failed++;
-            }
-        }
-    }
+    check_palette_css( $css_rel, $css ) if defined $css;
 
     my $tokens_rel = 'assets/branding/design-tokens.json';
     my $tokens     = decode_json_rel($tokens_rel);
     if ( ref $tokens eq 'HASH' ) {
-        for my $key (
-            qw(
-            colors typography spacing dimensions shapes borders elevation
-            motion interactiveStates semanticRoles iconography platformMappings
-            )
-          )
-        {
-            if ( !exists $tokens->{$key} ) {
-                print STDERR "$tokens_rel missing $key tokens\n";
-                $failed++;
-            }
-        }
-        my $token_themes = $tokens->{colors} && ref $tokens->{colors} eq 'HASH'
-          ? $tokens->{colors}->{themes} : undef;
-        if ( ref $token_themes ne 'HASH' ) {
-            print STDERR "$tokens_rel missing colour theme tokens\n";
-            $failed++;
-        }
-        else {
-            for my $theme (@required_themes) {
-                my $tokens_for_theme = $token_themes->{$theme};
-                if ( ref $tokens_for_theme ne 'HASH' ) {
-                    print STDERR "$tokens_rel missing $theme colour tokens\n";
-                    $failed++;
-                    next;
-                }
-                for my $role (@required_semantic_roles) {
-                    if ( !exists $tokens_for_theme->{$role} ) {
-                        print STDERR "$tokens_rel missing $theme role $role\n";
-                        $failed++;
-                    }
-                    elsif ( ref $tokens_for_theme->{$role}
-                        || $tokens_for_theme->{$role} !~ /^ \# [0-9A-Fa-f]{6} $/x )
-                    {
-                        print STDERR "$tokens_rel has invalid $theme role $role\n";
-                        $failed++;
-                    }
-                    elsif ( ref $palette eq 'HASH'
-                        && ref $palette->{themes} eq 'HASH'
-                        && ref $palette->{themes}{$theme} eq 'HASH'
-                        && defined $palette->{themes}{$theme}{$role}
-                        && uc( $tokens_for_theme->{$role} )
-                        ne uc( $palette->{themes}{$theme}{$role} ) )
-                    {
-                        print STDERR
-"$tokens_rel $theme role $role differs from palette.json\n";
-                        $failed++;
-                    }
-                }
-            }
-        }
-        my $iconography = $tokens->{iconography};
-        if ( ref $iconography ne 'HASH' ) {
-            print STDERR "$tokens_rel has invalid iconography metadata\n";
-            $failed++;
-        }
-        else {
-            my $canonical_icons = $iconography->{canonical};
-            if (   ref $canonical_icons ne 'HASH'
-                || !defined $canonical_icons->{viewBox}
-                || !defined $canonical_icons->{strokeWidth}
-                || ( $canonical_icons->{lineCap} // '' ) ne 'round'
-                || ( $canonical_icons->{lineJoin} // '' ) ne 'round'
-                || ref $canonical_icons->{semanticSet} ne 'ARRAY' )
-            {
-                print STDERR
-"$tokens_rel iconography canonical metadata is incomplete\n";
-                $failed++;
-            }
-            else {
-                my %have = map { $_ => 1 } @{ $canonical_icons->{semanticSet} };
-                for my $icon (@semantic_icons) {
-                    if ( !$have{$icon} ) {
-                        print STDERR
-"$tokens_rel iconography semanticSet missing $icon\n";
-                        $failed++;
-                    }
-                }
-            }
-        }
+        check_token_groups( $tokens_rel, $tokens );
+        check_token_themes( $tokens_rel, $tokens, $palette );
+        check_iconography_metadata( $tokens_rel, $tokens );
         walk_json_hex( $tokens_rel, $tokens );
     }
     elsif ( defined $tokens ) {
@@ -1130,7 +1290,7 @@ sub check_css_literals {
     my $text = read_rel_text($rel);
     return unless defined $text;
     my $count = 0;
-    while ( $text =~ /#([0-9A-Fa-f]+)/gx ) {
+    while ( $text =~ /\#([0-9A-Fa-f]+)/gx ) {
         my $digits = $1;
         $count++;
         if ( length($digits) != 6 ) {
@@ -1224,22 +1384,24 @@ sub tree_files {
 sub check_mirrors {
 
     # Compare the complete recursive inventories in both directions.
-    my %canonical = tree_files('assets/branding');
-    my %mirror    = tree_files('docs/assets/branding');
-    for my $rel ( sort keys %canonical ) {
-        if ( !exists $mirror{$rel} ) {
+    my %canonical_files = tree_files('assets/branding');
+    my %mirror_files    = tree_files('docs/assets/branding');
+    for my $rel ( sort keys %canonical_files ) {
+        if ( !exists $mirror_files{$rel} ) {
             print STDERR "docs/assets/branding/$rel is missing\n";
             $failed++;
             next;
         }
-        if ( file_hash( $canonical{$rel} ) ne file_hash( $mirror{$rel} ) ) {
+        if ( file_hash( $canonical_files{$rel} )
+            ne file_hash( $mirror_files{$rel} ) )
+        {
             print STDERR
               "docs/assets/branding/$rel differs from assets/branding/$rel\n";
             $failed++;
         }
     }
-    for my $rel ( sort keys %mirror ) {
-        if ( !exists $canonical{$rel} ) {
+    for my $rel ( sort keys %mirror_files ) {
+        if ( !exists $canonical_files{$rel} ) {
             print STDERR
               "docs/assets/branding/$rel is not present in assets/branding\n";
             $failed++;

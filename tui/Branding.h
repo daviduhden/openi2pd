@@ -4,7 +4,7 @@
  *
  * openi2pd: terminal brand marks shared by the console and its display
  * tests. Each mark is plain text with no ANSI escapes and mirrors the
- * lines in assets/branding/terminal/*.txt; the canonical files end with
+ * canonical terminal text assets; those files end with
  * a newline, while the embedded marks omit it because the console splits
  * and counts lines from newline separators itself. The ASCII variants
  * are the deterministic fallback for --ascii and terminals without

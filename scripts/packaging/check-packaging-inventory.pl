@@ -916,6 +916,15 @@ sub parse_make_rules {
 
 sub validate_debian_daemon_entries {
     my ($entries) = @_;
+    my $desktop_metadata_entry =
+      qr{applications/openi2pd[.]desktop}x;
+    my $metainfo_metadata_entry =
+      qr{metainfo/openi2pd[.]metainfo[.]xml}x;
+    my $desktop_metadata_path = qr{
+        \A.?/?
+        usr/share/
+        (?: $desktop_metadata_entry | $metainfo_metadata_entry )\z
+    }x;
     for my $required (
         qw(
         usr/share/doc/i2pd/changelog
@@ -950,8 +959,7 @@ sub validate_debian_daemon_entries {
         }
         if (   $entry->{source} eq 'openi2pd.desktop'
             || $entry->{source} eq 'openi2pd.metainfo.xml'
-            || $entry->{source} =~
-            m{\A.?/?usr/share/(?:applications/openi2pd[.]desktop|metainfo/openi2pd[.]metainfo[.]xml)\z}x )
+            || $entry->{source} =~ $desktop_metadata_path )
         {
             add_error( 'debian/i2pd.install',
 "line $entry->{line}: daemon package must not own the TUI desktop metadata"
@@ -1158,6 +1166,10 @@ sub validate_debian_smoke {
     if ( defined $smoke ) {
         check_no_python_or_inline( 'debian/tests/smoke', $smoke, 'shell' );
         my $profile_path      = qr{/etc/apparmor[.]d/usr[.]bin[.]i2pd\b}x;
+        my $appstream_metadata =
+          qr{/usr/share/metainfo/openi2pd[.]metainfo[.]xml\b}x;
+        my $appstream_check =
+          qr{require_file\s+$appstream_metadata}x;
         my @required_patterns = (
             [
                 qr/require_file\s+$profile_path/x,
@@ -1168,10 +1180,7 @@ sub validate_debian_smoke {
                 'AppArmor profile syntax check'
             ],
             [ qr/desktop-file-validate\b/x, 'desktop entry validation' ],
-            [
-                qr/require_file\s+\/usr\/share\/metainfo\/openi2pd[.]metainfo[.]xml\b/x,
-                'AppStream metadata check'
-            ],
+            [ $appstream_check, 'AppStream metadata check' ],
             [ qr/appstreamcli\s+validate\b/x, 'AppStream metadata validation' ],
             [
                 qr/require_document\s+\/usr\/share\/doc\/i2pd\/README\.md\b/x,

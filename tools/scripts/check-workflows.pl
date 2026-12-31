@@ -1230,6 +1230,12 @@ sub static_interop_wiring_errors {
     my $interop = $blocks_for->{'build-linux.yml'}{'interop'} // q{};
     my $joined = $interop;
     $joined =~ s/\\\r?\n[ \t]*/ /gx;
+    my $verdict_script =
+      qr{tests/interop/check-ctest-verdicts[.]pl}x;
+    my $verdict_xml = qr{interop-ctest[.]xml}x;
+    my $verdict_pattern = qr{
+        perl [ ] $verdict_script [ ] $verdict_xml [ ] ([^\n]*)
+    }x;
     my $selection =
       q{-R '^(interop-(reference|reference-vectors|vectors|hybrid|identity|su3-P(256|384|521)|static)|snark-interop-static)$'};
     for my $required (
@@ -1242,9 +1248,7 @@ sub static_interop_wiring_errors {
           "build-linux.yml: interop job missing static interop wiring: $required"
           if index( $joined, $required ) < 0;
     }
-    my ($verdicts) =
-      $joined =~
-      /perl[ ]tests\/interop\/check-ctest-verdicts\.pl[ ]interop-ctest\.xml[ ]([^\n]*)/x;
+    my ($verdicts) = $joined =~ $verdict_pattern;
     for my $name ( 'interop-static', 'snark-interop-static' ) {
         push @violations,
           "build-linux.yml: interop verdict list missing $name"
