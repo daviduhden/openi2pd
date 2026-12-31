@@ -29,10 +29,22 @@
  * policy file prevents admission until the operator repairs it.
  *
  * Signed feed actions follow Java HostTxtParser canonicalization
- * (trimmed lower-case name, trimmed destination, sorted properties)
- * but are staged for explicit local review instead of being applied
- * automatically. Ordinary property-bearing host entries are parsed
- * under Java's bounded syntax and their properties are ignored.
+ * (trimmed lower-case name, trimmed destination, Java String.compareTo
+ * UTF-16 code-unit property order) but are staged for explicit local
+ * review instead of being applied automatically. Ordinary property-
+ * bearing host entries, including entries whose only metadata is
+ * date/expires, must verify the same canonical signature as Java Daemon's
+ * mustValidate path; unsigned or altered entries are rejected before
+ * conflict counting. Their verified properties are kept on the Address
+ * model for resolution and persisted by the filesystem storage in
+ * bounded, backward-compatible comment rows of entry-sources.txt.
+ * Java HostTxtEntry/HostTxtParser themselves impose no whole-property-
+ * text length limit; native parsing keeps a documented 8 KiB whole-line
+ * resource bound and adopts Java BlockfileNamingService's per-key
+ * (255 UTF-8 bytes) and per-value (4096 UTF-8 bytes) serialization
+ * bounds. Properties never influence origin, tombstone, action review,
+ * conflict authority or export decisions. Custom storages that do not
+ * implement the optional property callbacks keep them in memory only.
  * Subscription ETag/Last-Modified metadata is keyed by the resolved
  * destination identity, independent of the URL host's letter case.
  * Last-fetched timestamps use a bounded, private atomic sidecar in the
@@ -125,6 +137,15 @@ namespace client
 	const size_t MAX_MERGE_CONFLICTS_PER_NAME = 8;
 	const size_t MAX_MERGE_CONFLICT_SOURCE_LENGTH = 255;
 
+	/// Java String.compareTo ordering: compare UTF-16 code units after
+	/// decoding UTF-8. This differs from UTF-8 byte order for some
+	/// supplementary code points and BMP private-use characters.
+	struct JavaStringLess
+	{
+		using is_transparent = void;
+		bool operator() (std::string_view left, std::string_view right) const;
+	};
+
 	struct Address
 	{
 		enum
@@ -137,6 +158,18 @@ namespace client
 		static constexpr size_t MaxAlternatives = 7;
 		std::vector<i2p::data::IdentHash> alternatives;
 		std::shared_ptr<i2p::data::BlindedPublicKey> blindedPublicKey;
+		/// Verified subscription metadata received with the binding.
+		/// This is passive data: no decision path trusts it, and it is
+		/// bound to the name plus primary identity hash. It is independent
+		/// of equality, which remains destination-only like Java's
+		/// HostTxtEntry.equals.
+		using Properties = std::map<std::string, std::string, JavaStringLess>;
+		Properties properties;
+		std::string GetProperty (std::string_view key) const
+		{
+			auto it = properties.find (key);
+			return it == properties.end () ? std::string () : it->second;
+		}
 
 		/// Resolve the required secret synchronously. The key is a
 		/// borrowed probe for its signing key and flags only.
@@ -513,6 +546,27 @@ namespace client
 			return true;
 		}
 
+		// Verified ordinary-entry properties, keyed by normalized name
+		// and primary identity hash so a stale row cannot attach to a
+		// re-pointed binding. The default keeps custom storages usable:
+		// absent callbacks leave the properties in the running model.
+		// The filesystem backend persists them in bounded comment rows of
+		// entry-sources.txt without changing the index or hosts.txt formats.
+		using AddressProperties = std::map<std::pair<std::string, i2p::data::IdentHash>, Address::Properties>;
+		virtual bool LoadAddressProperties (AddressProperties & properties)
+		{
+			properties.clear ();
+			return true;
+		}
+		virtual bool SaveAddressProperties (const AddressProperties & properties)
+		{
+			(void)properties;
+			return true;
+		}
+		/// True when the last load saw malformed/duplicate metadata comments
+		/// that must be rewritten even if the cleaned map equals memory.
+		virtual bool AddressPropertiesRequireRewrite () const { return false; }
+
 		// Bounded merge-conflict rows. The filesystem backend persists
 		// them in the merge-conflicts.txt address-book sidecar; custom
 		// storages may leave the no-op default.
@@ -776,6 +830,7 @@ namespace client
 		void LoadHosts ();
 		bool LoadDeletedHosts ();
 		bool LoadAddressSources ();
+		bool LoadAddressProperties ();
 		void LoadMergeConflicts ();
 		void LoadSubscriptions ();
 		void LoadLocal ();

@@ -25,10 +25,11 @@
 #include "Base.h"
 #include "Timestamp.h"
 #include "Identity.h"
+#include "Log.h"
 
 namespace
 {
-class FakeStorage final : public i2p::client::AddressBookStorage
+class FakeStorage : public i2p::client::AddressBookStorage
 {
 public:
 	std::shared_ptr<const i2p::data::IdentityEx> GetAddress (const i2p::data::IdentHash & ident) override
@@ -78,11 +79,47 @@ public:
 		sources = saved;
 		return true;
 	}
+	bool LoadAddressProperties (AddressBookStorage::AddressProperties & loaded) override
+	{
+		loaded = propertyRows;
+		return true;
+	}
+	bool SaveAddressProperties (const AddressBookStorage::AddressProperties & saved) override
+	{
+		propertySaveAttempts++;
+		if (failPropertySavesRemaining > 0)
+		{
+			--failPropertySavesRemaining;
+			return false;
+		}
+		propertyRows = saved;
+		propertySaveCount++;
+		return true;
+	}
 
 	std::map<i2p::data::IdentHash, std::shared_ptr<const i2p::data::IdentityEx>> identities;
 	std::vector<std::string> deleted;
 	std::map<std::string, std::string, std::less<>> sources;
+	AddressBookStorage::AddressProperties propertyRows;
 	int saveCount = 0;
+	int propertySaveCount = 0;
+	int propertySaveAttempts = 0;
+	int failPropertySavesRemaining = 0;
+};
+
+// Exercises the AddressBookStorage default property callbacks without
+// persisting anything: the running model must still keep the properties.
+class DefaultCallbacksStorage final : public FakeStorage
+{
+public:
+	bool LoadAddressProperties (AddressBookStorage::AddressProperties & props) override
+	{
+		return AddressBookStorage::LoadAddressProperties (props);
+	}
+	bool SaveAddressProperties (const AddressBookStorage::AddressProperties & props) override
+	{
+		return AddressBookStorage::SaveAddressProperties (props);
+	}
 };
 
 i2p::data::PrivateKeys MakeKeys ()
@@ -306,7 +343,7 @@ void TestSignedActions ()
 	const auto update = plain + "#!action=update#date=" + now;
 	assert (feed (update).empty ());
 	assert (feed (update + "#sig=" + SignRecord (second, update)).empty ());
-	const auto ancient = plain + "#!date=1";
+	const auto ancient = plain + "#!action=update#date=1";
 	assert (feed (ancient + "#sig=" + SignRecord (first, ancient)).empty ());
 	assert (feed (update + "#date=" + now + "#sig=" + SignRecord (first, update)).empty ());
 	assert (!book.FindAddress ("one.i2p"));
@@ -331,7 +368,7 @@ void TestSignedActions ()
 	const auto purge = "#!action=removeall#date=" + now + "#dest=" + Base64 (second);
 	approve (purge, second, Action::RemoveAll);
 	assert (!book.FindAddress ("one.i2p") && !book.FindAddress ("sub.one.i2p"));
-	const auto candidate = "new.i2p=" + Base64 (first) + "#!date=" + now;
+	const auto candidate = "new.i2p=" + Base64 (first) + "#!action=update#date=" + now;
 	auto rows = feed (candidate + "#sig=" + SignRecord (first, candidate));
 	assert (rows.size () == 1 && !book.FindAddress ("new.i2p"));
 	assert (book.AddAddress ("new.i2p", Base64 (second), false) == Result::Ok);
@@ -380,10 +417,13 @@ void TestSignedCanonicalizationAndBounds ()
 	const auto liveCanonical
 		= "live-expiry.i2p=" + Base64 (second) + "#!date=" + now + "#expires=" + std::to_string (nowValue + 3600);
 	const auto liveLine = liveCanonical + "#sig=" + SignRecord (second, liveCanonical);
-	rows = feed (liveLine);
-	assert (rows.size () == 1 && rows[0].action == Action::Add && rows[0].name == "live-expiry.i2p");
-	assert (book.ResolveHostAction (rows[0].id, false) == Result::Ok);
-	assert (!book.FindAddress ("live-expiry.i2p"));
+	// Java Daemon treats date/expires-only metadata as ordinary properties
+	// (action is null), so a signature-valid entry merges directly.
+	assert (feed (liveLine).empty ());
+	const auto liveAddress = book.FindAddress ("live-expiry.i2p");
+	assert (liveAddress && liveAddress->identHash == Hash (second));
+	assert (liveAddress->GetProperty ("date") == now
+		&& liveAddress->GetProperty ("expires") == std::to_string (nowValue + 3600));
 	const auto unknownLine = "unknown.i2p=" + Base64 (second) + "#!action=update#date=" + now + "#extra=1#sig="
 		+ SignRecord (second, "unknown.i2p=" + Base64 (second) + "#!action=update#date=" + now + "#extra=1");
 	assert (feed (unknownLine).empty ());
@@ -427,17 +467,17 @@ void TestSignedCanonicalizationAndBounds ()
 	assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
 	assert (book.GetDestinations ("alias.example.i2p", 0, 8).size () == 2);
 
-	// A tombstone blocks a signed add before it can be queued; an explicit
-	// unblock allows the same canonical action to enter review.
+	// A tombstone blocks a signed ordinary date-only entry too; an explicit
+	// unblock allows the same canonical entry to merge without review.
 	const auto blockedCanonical = "canon.example.i2p=" + Base64 (second) + "#!date=" + now;
 	const auto blockedLine = blockedCanonical + "#sig=" + SignRecord (second, blockedCanonical);
 	assert (feed (blockedLine).empty ());
 	assert (!book.FindAddress ("canon.example.i2p"));
 	assert (book.UnblockAddress ("canon.example.i2p") == Result::Ok);
-	rows = feed (blockedLine);
-	assert (rows.size () == 1 && rows[0].action == Action::Add && rows[0].name == "canon.example.i2p");
-	assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
+	assert (feed (blockedLine).empty ());
 	assert (book.FindAddress ("canon.example.i2p")->identHash == Hash (second));
+	assert (book.FindAddress ("canon.example.i2p")->GetProperty ("date") == now);
+	assert (book.GetPendingHostActions (16).empty ());
 }
 
 void TestOrdinaryPropertiesAndBounds ()
@@ -450,15 +490,36 @@ void TestOrdinaryPropertiesAndBounds ()
 	auto load = [&] (const std::string & line)
 	{ return book.LoadHostsFromStream (std::istringstream (line + "\n"), true, "source.i2p"); };
 
-	// Ordinary (#!k=v) entries merge as plain names; their properties are
-	// validated and then ignored, never trusted as metadata.
-	assert (load ("props.i2p=" + dest + "#!key=value#note=hello"));
-	assert (book.FindAddress ("props.i2p")->identHash == hash);
-	assert (load ("  Mixed.Props.I2P  =  " + dest + "  #!key=value"));
-	assert (book.FindAddress ("mixed.props.i2p")->identHash == hash);
+	auto other = MakeKeys ();
+	auto signedLine = [&] (const std::string & canonical)
+	{ return canonical + "#sig=" + SignRecord (keys, canonical); };
+	// Ordinary (#!k=v) entries require the Java canonical signature over
+	// name=dest plus sorted properties (sig omitted). Verified properties
+	// are retained on the model and remain passive.
+	const auto propsCanonical = "props.i2p=" + dest + "#!key=value#note=hello";
+	assert (load (signedLine (propsCanonical)));
+	auto props = book.FindAddress ("props.i2p");
+	assert (props && props->identHash == hash);
+	assert (props->GetProperty ("key") == "value" && props->GetProperty ("note") == "hello");
+	// Mixed-case/whitespace input verifies over Java's canonical form.
+	const auto mixedCanonical = "mixed.props.i2p=" + dest + "#!key=value";
+	assert (load ("  Mixed.Props.I2P  =  " + dest + "  #!key=value#sig=" + SignRecord (keys, mixedCanonical)));
+	assert (book.FindAddress ("mixed.props.i2p")->GetProperty ("key") == "value");
 	// Java's split drops trailing empty property fields.
-	assert (load ("trailing.i2p=" + dest + "#!key=value#"));
-	assert (book.FindAddress ("trailing.i2p"));
+	assert (load (signedLine ("trailing.i2p=" + dest + "#!key=value") + "#"));
+	assert (book.FindAddress ("trailing.i2p")->GetProperty ("key") == "value");
+
+	// Missing, unsigned, wrong-signer and altered signatures are rejected
+	// before a binding or conflict is created.
+	assert (load ("unsigned.i2p=" + dest + "#!key=value"));
+	assert (!book.FindAddress ("unsigned.i2p"));
+	assert (load ("altered.i2p=" + dest + "#!key=value#sig="
+		+ SignRecord (keys, "altered.i2p=" + dest + "#!key=other")));
+	assert (!book.FindAddress ("altered.i2p"));
+	assert (load ("wrongsigner.i2p=" + dest + "#!key=value#sig="
+		+ SignRecord (other, "wrongsigner.i2p=" + dest + "#!key=value")));
+	assert (!book.FindAddress ("wrongsigner.i2p"));
+	assert (book.GetPendingHostActions (16).empty ());
 
 	// Malformed, empty or duplicate properties reject the complete line;
 	// they never degrade into a plain name=dest merge.
@@ -485,24 +546,35 @@ void TestOrdinaryPropertiesAndBounds ()
 	assert (book.GetPendingHostActions (16).empty ());
 	const auto reviewBody = "review-only.i2p=" + dest + "#!date=" + now;
 	assert (load (reviewBody + "#sig=" + SignRecord (keys, reviewBody)));
-	assert (!book.FindAddress ("review-only.i2p"));
-	auto rows = book.GetPendingHostActions (16);
-	assert (rows.size () == 1 && rows[0].name == "review-only.i2p");
+	auto reviewed = book.FindAddress ("review-only.i2p");
+	assert (reviewed && reviewed->GetProperty ("date") == now);
+	assert (book.GetPendingHostActions (16).empty ());
+	// Timing metadata alone and beside ordinary properties follows Java's
+	// ordinary-entry path (action is null), so both merge when signed.
+	const auto datedBody = "dated.i2p=" + dest + "#!date=" + now + "#key=value";
+	assert (load (datedBody + "#sig=" + SignRecord (keys, datedBody)));
+	assert (book.FindAddress ("dated.i2p")->GetProperty ("key") == "value");
 
-	// Java's exclusive 4096-character property text bound.
-	auto propsOfLength = [] (size_t length)
-	{
-		std::string props ("a=");
-		props.append (length - 2, 'x');
-		return props;
-	};
-	assert (propsOfLength (4095).size () == 4095);
-	assert (load ("props4095.i2p=" + dest + "#!" + propsOfLength (4095)));
-	assert (book.FindAddress ("props4095.i2p"));
-	assert (load ("props4096.i2p=" + dest + "#!" + propsOfLength (4096)));
-	assert (!book.FindAddress ("props4096.i2p"));
-	assert (load ("props4097.i2p=" + dest + "#!" + propsOfLength (4097)));
-	assert (!book.FindAddress ("props4097.i2p"));
+	// Java HostTxtParser has no whole-property-text 4096 limit; Java
+	// Blockfile serialization limits each value to 4096 UTF-8 bytes and each
+	// key to 255 UTF-8 bytes. Native keeps its separate 8 KiB line bound.
+	const auto value1800 = std::string (1800, 'v');
+	const auto multiProps = "a=" + value1800 + "#b=" + value1800 + "#c=" + value1800;
+	assert (multiProps.size () > 4096);
+	assert (load (signedLine ("multiprops.i2p=" + dest + "#!" + multiProps)));
+	assert (book.FindAddress ("multiprops.i2p")->GetProperty ("c") == value1800);
+	const auto maxValue = std::string (4096, 'x');
+	assert (load (signedLine ("value4096.i2p=" + dest + "#!v=" + maxValue)));
+	assert (book.FindAddress ("value4096.i2p")->GetProperty ("v") == maxValue);
+	const auto tooLargeValue = std::string (4097, 'x');
+	assert (load (signedLine ("value4097.i2p=" + dest + "#!v=" + tooLargeValue)));
+	assert (!book.FindAddress ("value4097.i2p"));
+	const auto maxKey = std::string (255, 'k');
+	assert (load (signedLine ("key255.i2p=" + dest + "#!" + maxKey + "=v")));
+	assert (book.FindAddress ("key255.i2p")->GetProperty (maxKey) == "v");
+	const auto tooLargeKey = std::string (256, 'k');
+	assert (load (signedLine ("key256.i2p=" + dest + "#!" + tooLargeKey + "=v")));
+	assert (!book.FindAddress ("key256.i2p"));
 
 	// Hostname bound: 67 characters accepted, 68 rejected.
 	const std::string name67 = std::string (63, 'a') + ".i2p";
@@ -520,10 +592,228 @@ void TestOrdinaryPropertiesAndBounds ()
 	assert (load ("dest617.i2p=" + std::string (617, 'A')));
 	assert (!book.FindAddress ("dest617.i2p"));
 
-	// Tombstones still win over an ordinary property-bearing entry.
+	// Tombstones still win over a signed ordinary property-bearing entry.
 	assert (book.BlockAddress ("props-blocked.i2p") == i2p::client::AddressBookMutationResult::Ok);
-	assert (load ("props-blocked.i2p=" + dest + "#!key=value"));
+	assert (load (signedLine ("props-blocked.i2p=" + dest + "#!key=value")));
 	assert (!book.FindAddress ("props-blocked.i2p"));
+
+	// Hosts.txt startup/fallback imports use the same requirement: signed
+	// property entries import with metadata, unsigned ones are rejected.
+	std::istringstream localSigned (
+		signedLine ("localprops.i2p=" + dest + "#!key=local") + "\n");
+	assert (book.LoadHostsFromStream (std::move (localSigned), false));
+	assert (book.FindAddress ("localprops.i2p")->GetProperty ("key") == "local");
+	std::istringstream localUnsigned ("localunsigned.i2p=" + dest + "#!key=local\n");
+	assert (book.LoadHostsFromStream (std::move (localUnsigned), false));
+	assert (!book.FindAddress ("localunsigned.i2p"));
+}
+
+void TestOrdinaryPropertyStorageAndDedup ()
+{
+	using Result = i2p::client::AddressBookMutationResult;
+	auto keyA = MakeKeys (), keyB = MakeKeys (), keyC = MakeKeys (), curated = MakeKeys ();
+	const auto destA = Base64 (keyA), destB = Base64 (keyB), destC = Base64 (keyC);
+	auto storage = std::make_unique<FakeStorage> ();
+	auto * fake = storage.get ();
+	i2p::client::AddressBook book (std::move (storage));
+	auto feed = [&] (const std::string & text)
+	{ return book.LoadHostsFromStream (std::istringstream (text + "\n"), true, "source.i2p"); };
+	auto signedLine = [&] (const i2p::data::PrivateKeys & key, const std::string & canonical)
+	{ return canonical + "#sig=" + SignRecord (key, canonical); };
+
+	const auto bodyA = "alpha.i2p=" + destA + "#!kind=site#label=hello";
+	assert (feed (signedLine (keyA, bodyA)));
+	auto alpha = book.FindAddress ("ALPHA.I2P");
+	assert (alpha && alpha->identHash == Hash (keyA));
+	assert (alpha->GetProperty ("kind") == "site" && alpha->GetProperty ("label") == "hello");
+	assert (alpha->GetProperty ("sig") == SignRecord (keyA, bodyA));
+	assert (book.GetAddress ("alpha.i2p")->GetProperty ("kind") == "site");
+	assert (book.GetTunnelAddress ("alpha.i2p")->GetProperty ("label") == "hello");
+	assert (fake->propertyRows.size () == 1);
+	const auto alphaKey = std::make_pair (std::string ("alpha.i2p"), Hash (keyA));
+	assert (fake->propertyRows.contains (alphaKey));
+	assert (fake->propertyRows.at (alphaKey).size () == 3
+		&& fake->propertyRows.at (alphaKey).at ("kind") == "site");
+
+	// Repeating the same binding is a deduplicated no-op; the first signed
+	// properties stay attached and no second storage row is written.
+	const int propertySaves = fake->propertySaveCount;
+	assert (feed (signedLine (keyA, bodyA)));
+	assert (fake->propertySaveCount == propertySaves);
+	assert (fake->propertyRows.size () == 1);
+	const auto dupFirst = "dup.i2p=" + destA + "#!k=one";
+	const auto dupSecond = "dup.i2p=" + destA + "#!k=two";
+	assert (feed (signedLine (keyA, dupFirst) + "\n" + signedLine (keyA, dupSecond)));
+	assert (book.FindAddress ("dup.i2p")->GetProperty ("k") == "one");
+	const auto dupKey = std::make_pair (std::string ("dup.i2p"), Hash (keyA));
+	assert (fake->propertyRows.size () == 2 && fake->propertyRows.contains (dupKey)
+		&& fake->propertyRows.at (dupKey).size () == 2);
+
+	// A duplicate name with a different destination still follows
+	// last-wins inside one batch, replacing both binding and properties
+	// while pruning the old hash-keyed row.
+	const auto swapOld = "swap.i2p=" + destA + "#!k=old";
+	const auto swapNew = "swap.i2p=" + destB + "#!k=new";
+	assert (feed (signedLine (keyA, swapOld) + "\n" + signedLine (keyB, swapNew)));
+	auto swapped = book.FindAddress ("swap.i2p");
+	assert (swapped && swapped->identHash == Hash (keyB) && swapped->GetProperty ("k") == "new");
+	assert (!fake->propertyRows.contains (std::make_pair (std::string ("swap.i2p"), Hash (keyA))));
+	const auto swapKey = std::make_pair (std::string ("swap.i2p"), Hash (keyB));
+	assert (fake->propertyRows.contains (swapKey) && fake->propertyRows.at (swapKey).at ("k") == "new");
+
+	// An explicit local replace re-points the name and drops old properties;
+	// the same destination remains an idempotent no-op preserving them.
+	assert (book.AddAddressChecked ("alpha.i2p", destA, false) == i2p::client::AddressAddResult::Ok);
+	assert (book.FindAddress ("alpha.i2p")->GetProperty ("kind") == "site");
+	assert (book.AddAddressChecked ("alpha.i2p", destC, true) == i2p::client::AddressAddResult::Ok);
+	assert (book.FindAddress ("alpha.i2p")->properties.empty ());
+	assert (!fake->propertyRows.contains (alphaKey));
+	assert (!fake->propertyRows.contains (std::make_pair (std::string ("alpha.i2p"), Hash (keyC))));
+
+	// A signed ordinary offer that conflicts with a curated name is still
+	// a conflict, never attaching its properties to the curated binding; an
+	// unsigned or altered offer is rejected before conflict accounting.
+	assert (book.AddAddressChecked ("kept.i2p", Base64 (curated), false) == i2p::client::AddressAddResult::Ok);
+	const auto conflictBody = "kept.i2p=" + destA + "#!k=v";
+	const auto conflictsBefore = book.GetMergeConflicts ();
+	assert (feed (conflictBody));
+	assert (book.GetMergeConflicts () == conflictsBefore);
+	assert (book.GetConflicts (10).entries.empty ());
+	assert (feed (signedLine (keyA, conflictBody)));
+	assert (book.GetMergeConflicts () == conflictsBefore + 1);
+	assert (book.FindAddress ("kept.i2p")->identHash == Hash (curated));
+	assert (book.FindAddress ("kept.i2p")->properties.empty ());
+	assert (!fake->propertyRows.contains (std::make_pair (std::string ("kept.i2p"), Hash (curated))));
+
+	// Removing the binding drops its stored properties as well.
+	assert (book.RemoveAddress ("dup.i2p") == Result::Ok);
+	assert (!fake->propertyRows.contains (dupKey));
+}
+
+void TestOrdinaryPropertyCanonicalEdges ()
+{
+	auto keys = MakeKeys ();
+	const auto dest = Base64 (keys);
+	auto storage = std::make_unique<FakeStorage> ();
+	auto * fake = storage.get ();
+	i2p::client::AddressBook book (std::move (storage));
+	auto signedLine = [&] (const std::string & canonical)
+	{ return canonical + "#sig=" + SignRecord (keys, canonical); };
+	auto load = [&] (const std::string & line)
+	{ return book.LoadHostsFromStream (std::istringstream (line + "\n"), true, "source.i2p"); };
+
+	// Unordered input verifies over Java's sorted preimage and preserves all
+	// properties.
+	const auto unorderedCanonical = "unordered.i2p=" + dest + "#!alpha=one#zeta=two";
+	assert (load ("unordered.i2p=" + dest + "#!zeta=two#alpha=one#sig="
+		+ SignRecord (keys, unorderedCanonical)));
+	auto unordered = book.FindAddress ("unordered.i2p");
+	assert (unordered && unordered->GetProperty ("alpha") == "one"
+		&& unordered->GetProperty ("zeta") == "two");
+
+	// Java String.compareTo orders UTF-16 code units: U+10000 (surrogate
+	// D800 DC00) precedes U+E000, opposite to UTF-8 byte order.
+	const std::string top = "\xF0\x90\x80\x80";
+	const std::string privateUse = "\xEE\x80\x80";
+	assert (i2p::client::JavaStringLess { } (top, privateUse));
+	assert (!i2p::client::JavaStringLess { } (privateUse, top));
+	const auto unicodeCanonical
+		= "unicode.i2p=" + dest + "#!a=1#" + top + "=top#" + privateUse + "=private";
+	const auto unicodeRaw
+		= "unicode.i2p=" + dest + "#!" + privateUse + "=private#" + top + "=top#a=1";
+	assert (load (unicodeRaw + "#sig=" + SignRecord (keys, unicodeCanonical)));
+	auto unicode = book.FindAddress ("unicode.i2p");
+	assert (unicode && unicode->GetProperty ("a") == "1"
+		&& unicode->GetProperty (top) == "top" && unicode->GetProperty (privateUse) == "private");
+	const auto wrongOrderBody
+		= "unicode-wrong.i2p=" + dest + "#!a=1#" + privateUse + "=private#" + top + "=top";
+	assert (load (wrongOrderBody + "#sig=" + SignRecord (keys, wrongOrderBody)));
+	assert (!book.FindAddress ("unicode-wrong.i2p"));
+
+	// Leading/trailing spaces inside keys and values survive Java's whole
+	// property-text trim; validation must not re-trim a reserialized line.
+	const std::string spaceKey = " b";
+	const auto spaceCanonical = "edgespaces.i2p=" + dest + "#!" + spaceKey + "=2#a=1#zz=tail ";
+	const auto spaceRaw = "edgespaces.i2p=" + dest + "#!a=1#" + spaceKey + "=2#zz=tail ";
+	assert (load (spaceRaw + "#sig=" + SignRecord (keys, spaceCanonical)));
+	auto edges = book.FindAddress ("edgespaces.i2p");
+	assert (edges && edges->GetProperty (spaceKey) == "2"
+		&& edges->GetProperty ("a") == "1" && edges->GetProperty ("zz") == "tail ");
+	assert (fake->propertyRows.contains (std::make_pair (std::string ("edgespaces.i2p"), Hash (keys))));
+	assert (fake->propertyRows.at (std::make_pair (std::string ("edgespaces.i2p"), Hash (keys)))
+			.at (spaceKey) == "2");
+
+	// Java trims only the whole property text edges; an internal key/space
+	// in the middle is ordinary data. Outer raw leading spaces are removed
+	// while a value's trailing spaces before #sig remain significant.
+	const auto outerCanonical = "trimouter.i2p=" + dest + "#!key=value  ";
+	const auto outerRaw = "trimouter.i2p=" + dest + "#!  key=value  #sig="
+		+ SignRecord (keys, outerCanonical);
+	assert (load (outerRaw));
+	assert (book.FindAddress ("trimouter.i2p")->GetProperty ("key") == "value  ");
+}
+
+void TestPropertyPersistenceRetryAndDefaults ()
+{
+	auto keys = MakeKeys ();
+	const auto dest = Base64 (keys);
+	auto signedLine = [&] (const i2p::data::PrivateKeys & key, const std::string & canonical)
+	{ return canonical + "#sig=" + SignRecord (key, canonical); };
+
+	// Default storage callbacks keep the running model without failing and
+	// without claiming persistence.
+	{
+		auto storage = std::make_unique<DefaultCallbacksStorage> ();
+		auto * raw = storage.get ();
+		i2p::client::AddressBook book (std::move (storage));
+		const auto body = "defaultcb.i2p=" + dest + "#!k=v";
+		assert (book.LoadHostsFromStream (
+			std::istringstream (signedLine (keys, body) + "\n"), true, "source.i2p"));
+		assert (book.FindAddress ("defaultcb.i2p")->GetProperty ("k") == "v");
+		assert (raw->propertyRows.empty () && raw->propertySaveAttempts == 0);
+	}
+
+	// A transient property-save failure is retried at Stop; the persisted
+	// map is updated only after a successful write.
+	{
+		auto storage = std::make_unique<FakeStorage> ();
+		auto * fake = storage.get ();
+		fake->failPropertySavesRemaining = 1;
+		i2p::client::AddressBook book (std::move (storage));
+		const auto body = "retry.i2p=" + dest + "#!k=v";
+		assert (book.LoadHostsFromStream (
+			std::istringstream (signedLine (keys, body) + "\n"), true, "source.i2p"));
+		assert (book.FindAddress ("retry.i2p")->GetProperty ("k") == "v");
+		assert (fake->propertyRows.empty () && fake->propertySaveAttempts == 1);
+		book.Stop ();
+		assert (fake->propertySaveAttempts == 2);
+		const auto key = std::make_pair (std::string ("retry.i2p"), Hash (keys));
+		assert (fake->propertyRows.contains (key) && fake->propertyRows.at (key).at ("k") == "v");
+	}
+
+	// If the retry at Stop also fails, the previous complete sidecar is kept
+	// and the shutdown records an explicit failure instead of silently
+	// dropping the properties.
+	{
+		auto storage = std::make_unique<FakeStorage> ();
+		auto * fake = storage.get ();
+		fake->failPropertySavesRemaining = 2;
+		auto & logger = i2p::log::Logger ();
+		const auto before = logger.GetRecent (0, i2p::log::LOG_RECENT_CAPACITY);
+		const uint64_t cursor = before.empty () ? 0 : before.back ().sequence;
+		i2p::client::AddressBook book (std::move (storage));
+		const auto body = "retryfail.i2p=" + dest + "#!k=v";
+		assert (book.LoadHostsFromStream (
+			std::istringstream (signedLine (keys, body) + "\n"), true, "source.i2p"));
+		assert (fake->propertyRows.empty () && fake->propertySaveAttempts == 1);
+		book.Stop ();
+		assert (fake->propertySaveAttempts == 2 && fake->propertyRows.empty ());
+		bool logged = false;
+		for (const auto & record : logger.GetRecent (cursor, i2p::log::LOG_RECENT_CAPACITY))
+			if (record.text.find ("Entry properties remain unpersisted at shutdown") != std::string::npos)
+				logged = true;
+		assert (logged);
+	}
 }
 
 void TestRetractionOutsideFeed ()
@@ -614,6 +904,9 @@ int main ()
 	TestSignedActions ();
 	TestSignedCanonicalizationAndBounds ();
 	TestOrdinaryPropertiesAndBounds ();
+	TestOrdinaryPropertyStorageAndDedup ();
+	TestOrdinaryPropertyCanonicalEdges ();
+	TestPropertyPersistenceRetryAndDefaults ();
 	TestFeedRetraction ();
 	TestRetractionOutsideFeed ();
 	TestChangeDestinationClearsAlternatives ();

@@ -38,10 +38,23 @@
  * administrative remove.
  *
  * Host lines accept Java's trimmed/lower-cased name and trimmed
- * destination for signed Proposal 112 verification. Property-bearing
- * ordinary entries are parsed under Java's 4096-character exclusive
- * bound but their properties are ignored; signed-action metadata stays
- * in the explicit local review queue and is never auto-applied.
+ * destination for signed Proposal 112 verification. Ordinary entries
+ * carrying properties (including date/expires-only metadata, matching
+ * Java Daemon's action==null path) require a valid canonical signature
+ * over name=destination plus properties ordered by Java String.compareTo
+ * UTF-16 code units (excluding sig); missing or altered signatures reject
+ * the entry before merge/conflict handling, matching Java Daemon's
+ * mustValidate behavior. Java HostTxtEntry/HostTxtParser have no whole-
+ * property-text 4096 limit; native parsing uses the Java Blockfile
+ * serialization per-key (255 UTF-8 bytes) and per-value (4096 UTF-8
+ * bytes) bounds plus a separate native 8 KiB whole-line resource bound.
+ * Verified ordinary properties are passive model data, keyed by name and
+ * primary identity hash and persisted by the filesystem backend in
+ * bounded #prop comment rows of entry-sources.txt; they never drive
+ * actions, origins, tombstones or exports. Malformed/stale rows are
+ * dropped individually and pruned on load; writes fail closed rather
+ * than truncating. Signed-action metadata stays in the explicit local
+ * review queue and is never auto-applied.
  *
  * Subscription ETag/Last-Modified records are keyed by the resolved
  * destination identity, so mixed-case subscription hosts share one
@@ -107,6 +120,88 @@ namespace i2p
 {
 namespace client
 {
+	bool JavaStringLess::operator() (std::string_view left, std::string_view right) const
+	{
+		struct Reader
+		{
+			std::string_view text;
+			size_t pos = 0;
+			uint16_t low = 0;
+			bool hasLow = false;
+
+			bool Next (uint16_t & unit)
+			{
+				if (hasLow)
+				{
+					unit = low;
+					hasLow = false;
+					return true;
+				}
+				if (pos >= text.size ()) return false;
+				const auto byte = static_cast<unsigned char> (text[pos]);
+				uint32_t code = 0xFFFD;
+				size_t length = 1;
+				auto continuation = [this] (size_t offset)
+				{
+					return pos + offset < text.size ()
+						&& (static_cast<unsigned char> (text[pos + offset]) & 0xc0) == 0x80;
+				};
+				if (byte < 0x80)
+					code = byte;
+				else if (byte >= 0xc2 && byte <= 0xdf && continuation (1))
+				{
+					code = ((byte & 0x1fu) << 6)
+						| (static_cast<unsigned char> (text[pos + 1]) & 0x3fu);
+					length = 2;
+				}
+				else if (byte >= 0xe0 && byte <= 0xef && continuation (1) && continuation (2))
+				{
+					const uint32_t candidate = ((byte & 0x0fu) << 12)
+						| ((static_cast<unsigned char> (text[pos + 1]) & 0x3fu) << 6)
+						| (static_cast<unsigned char> (text[pos + 2]) & 0x3fu);
+					if (candidate >= 0x800 && !(candidate >= 0xd800 && candidate <= 0xdfff))
+					{
+						code = candidate;
+						length = 3;
+					}
+				}
+				else if (byte >= 0xf0 && byte <= 0xf4 && continuation (1) && continuation (2)
+					&& continuation (3))
+				{
+					const uint32_t candidate = ((byte & 0x07u) << 18)
+						| ((static_cast<unsigned char> (text[pos + 1]) & 0x3fu) << 12)
+						| ((static_cast<unsigned char> (text[pos + 2]) & 0x3fu) << 6)
+						| (static_cast<unsigned char> (text[pos + 3]) & 0x3fu);
+					if (candidate >= 0x10000 && candidate <= 0x10ffff)
+					{
+						code = candidate;
+						length = 4;
+					}
+				}
+				pos += length;
+				if (code > 0xffff)
+				{
+					code -= 0x10000;
+					unit = static_cast<uint16_t> (0xd800 + (code >> 10));
+					low = static_cast<uint16_t> (0xdc00 + (code & 0x3ff));
+					hasLow = true;
+				}
+				else
+					unit = static_cast<uint16_t> (code);
+				return true;
+			}
+		};
+		Reader first { left }, second { right };
+		for (;;)
+		{
+			uint16_t a = 0, b = 0;
+			const bool hasA = first.Next (a);
+			const bool hasB = second.Next (b);
+			if (!hasA || !hasB) return !hasA && hasB;
+			if (a != b) return a < b;
+		}
+	}
+
 	namespace
 	{
 		using i2p::data::StorageArtifact;
@@ -221,12 +316,15 @@ namespace client
 		// the timer belongs to the destination's io_context and must not be
 		// armed with a zero delay from another thread.
 		constexpr std::chrono::seconds SUBSCRIPTION_RELOAD_DELAY { 1 };
-		// Java HostTxtParser rejects property text at 4096 characters
-		// (the limit is exclusive) and bounds the host name and base64
-		// destination separately. The whole-line guard stays above those
-		// limits so a maximum-length valid entry is not truncated before
-		// the field rules apply.
-		constexpr size_t MAX_HOST_PROPS_LENGTH = 4096;
+		// Java HostTxtEntry.parseProps/HostTxtParser impose no whole-property
+		// text length limit. Java BlockfileNamingService serialization limits
+		// each property key to 255 UTF-8 bytes and each value to 4096 UTF-8
+		// bytes (inclusive) and the serialized properties block to 65535
+		// bytes. Native parsing adopts the per-key/per-value serialization
+		// bounds for portability while keeping its own 8 KiB whole-line
+		// resource bound (documented as native, not a Java parser limit).
+		constexpr size_t MAX_HOST_PROPERTY_KEY_BYTES = 255;
+		constexpr size_t MAX_HOST_PROPERTY_VALUE_BYTES = 4096;
 		constexpr size_t MAX_HOST_LINE = 8 * 1024;
 		constexpr size_t MAX_SIGNED_ACTIONS = 128;
 		constexpr uint64_t SIGNED_LIFETIME = 7 * 86400;
@@ -660,8 +758,9 @@ namespace client
 
 		struct HostLine
 		{
+			using PropertyMap = std::map<std::string_view, std::string_view, JavaStringLess>;
 			std::string name, destination;
-			std::map<std::string_view, std::string_view> properties;
+			PropertyMap properties;
 			bool hasPrefix = false;
 
 			std::string_view Get (std::string_view key) const
@@ -680,16 +779,17 @@ namespace client
 				return value.substr (start, end - start);
 			}
 
-			// HostTxtEntry.parseProps: trim the whole property text, split
-			// on '#', require non-empty unique keys and non-empty values.
-			// The text length is checked before trimming to match Java's
-			// exclusive 4096-character limit. Trailing empty split fields
-			// are ignored like Java String.split(). Unlike Java's fallback
-			// to a property-less entry, oversized or malformed text rejects
-			// the complete line so it cannot become an accepted entry.
-			static bool ParseProperties (std::string_view text, std::map<std::string_view, std::string_view> & output)
+			// HostTxtEntry.parseProps: trim the whole property text (Java
+			// String.trim), split on '#', require non-empty unique keys and
+			// non-empty values, and preserve internal key/value spaces.
+			// Trailing empty split fields are ignored like Java String.split().
+			// Native per-key/per-value byte bounds match Java Blockfile
+			// serialization; the whole line bound is a separate native limit.
+			// Unlike Java's fallback to a property-less entry, oversized or
+			// malformed text rejects the complete line so it cannot become an
+			// accepted entry.
+			static bool ParseProperties (std::string_view text, PropertyMap & output)
 			{
-				if (text.size () >= MAX_HOST_PROPS_LENGTH) return false;
 				text = Trim (text);
 				if (text.empty ()) return false;
 				size_t effective = text.size ();
@@ -706,7 +806,12 @@ namespace client
 					if (pair.empty ()) return false;
 					const auto eq = pair.find ('=');
 					if (eq == std::string_view::npos || !eq || eq + 1 >= pair.size ()) return false;
-					if (!output.emplace (pair.substr (0, eq), pair.substr (eq + 1)).second) return false;
+					const auto key = pair.substr (0, eq);
+					const auto value = pair.substr (eq + 1);
+					if (key.size () > MAX_HOST_PROPERTY_KEY_BYTES
+						|| value.size () > MAX_HOST_PROPERTY_VALUE_BYTES)
+						return false;
+					if (!output.emplace (key, value).second) return false;
 					found = true;
 					if (end == std::string_view::npos) break;
 					start = end + 1;
@@ -723,15 +828,22 @@ namespace client
 			bool HasActionProperty () const
 			{
 				for (const auto & property : properties)
-					if (IsActionProperty (property.first)) return true;
+				{
+					const auto key = property.first;
+					// sig/date/expires are ordinary-entry metadata too;
+					// Java Daemon selects an action only from "action" or
+					// command-specific property forms, never timing alone.
+					if (key == "sig" || key == "date" || key == "expires") continue;
+					if (IsActionProperty (key)) return true;
+				}
 				return false;
 			}
 
 			// Signed action records keep the strict Java property
 			// allowlist. Ordinary property-bearing entries are validated
-			// syntactically above but may carry arbitrary keys; their
-			// properties are ignored by the merge so untrusted values can
-			// never change trust, origin or tombstone decisions.
+			// syntactically above and signature-checked before merge; their
+			// verified properties are passive model/storage data and never
+			// change trust, origin, action or tombstone decisions.
 			bool ValidateActionProperties () const
 			{
 				if (hasPrefix && (!Get ("name").empty () || !Get ("dest").empty ())) return false;
@@ -832,6 +944,107 @@ namespace client
 				return identity;
 			}
 		};
+
+		constexpr size_t MAX_STORED_PROPERTY_BLOB = MAX_HOST_LINE * 2;
+
+		// Validate stored properties directly without reconstructing a text
+		// line and trimming it again: a Java-signed entry may legitimately
+		// contain leading/trailing spaces inside a key or value, and sorting
+		// can move such a property to the reconstructed line edges.
+		bool ValidStoredProperties (const Address::Properties & properties)
+		{
+			if (properties.empty ()) return false;
+			auto hasForbidden = [] (std::string_view part)
+			{
+				return std::ranges::any_of (part,
+					[] (unsigned char c) { return c == '#' || c == '\0' || c == '\r' || c == '\n'; });
+			};
+			size_t canonicalSize = 0;
+			for (const auto & [key, value] : properties)
+			{
+				if (key.empty () || value.empty () || key.find ('=') != std::string_view::npos
+					|| hasForbidden (key) || hasForbidden (value))
+					return false;
+				if (key.size () > MAX_HOST_PROPERTY_KEY_BYTES
+					|| value.size () > MAX_HOST_PROPERTY_VALUE_BYTES)
+					return false;
+				canonicalSize += key.size () + value.size () + 2;
+				if (canonicalSize >= MAX_HOST_LINE) return false;
+			}
+			return true;
+		}
+
+		std::string EncodeAddressProperties (const Address::Properties & properties)
+		{
+			if (!ValidStoredProperties (properties)) return { };
+			std::string blob;
+			for (const auto & [key, value] : properties)
+			{
+				blob.append (std::to_string (key.size ())).push_back (':');
+				blob.append (key);
+				blob.append (std::to_string (value.size ())).push_back (':');
+				blob.append (value);
+				if (blob.size () > MAX_STORED_PROPERTY_BLOB) return { };
+			}
+			return i2p::data::ByteStreamToBase64 (reinterpret_cast<const uint8_t *> (blob.data ()), blob.size ());
+		}
+
+		bool DecodeAddressProperties (std::string_view encoded, Address::Properties & properties)
+		{
+			properties.clear ();
+			if (encoded.empty () || encoded.size () % 4 || encoded.size () > MAX_STORED_PROPERTY_BLOB * 2) return false;
+			size_t padding = 0;
+			if (encoded.ends_with ("=="))
+				padding = 2;
+			else if (encoded.ends_with ('='))
+				padding = 1;
+			const auto rawSize = encoded.size () / 4 * 3 - padding;
+			if (!rawSize || rawSize > MAX_STORED_PROPERTY_BLOB) return false;
+			std::string raw (rawSize, '\0');
+			if (i2p::data::Base64ToByteStream (
+					encoded, reinterpret_cast<uint8_t *> (raw.data ()), raw.size ()) != raw.size ())
+				return false;
+			if (i2p::data::ByteStreamToBase64 (reinterpret_cast<const uint8_t *> (raw.data ()), raw.size ()) != encoded)
+				return false;
+			const std::string_view input (raw);
+			size_t pos = 0;
+			auto readLength = [&input, &pos] (size_t & length)
+			{
+				size_t value = 0;
+				bool any = false;
+				while (pos < input.size () && input[pos] >= '0' && input[pos] <= '9')
+				{
+					any = true;
+					if (value > 100000) return false;
+					value = value * 10 + static_cast<size_t> (input[pos++] - '0');
+				}
+				if (!any || pos >= input.size () || input[pos++] != ':' || !value)
+					return false;
+				length = value;
+				return true;
+			};
+			std::string_view previous;
+			bool hasPrevious = false;
+			while (pos < input.size ())
+			{
+				size_t keyLength = 0, valueLength = 0;
+				if (!readLength (keyLength) || keyLength > input.size () - pos) return false;
+				const auto key = input.substr (pos, keyLength);
+				pos += keyLength;
+				if (!readLength (valueLength) || valueLength > input.size () - pos) return false;
+				const auto value = input.substr (pos, valueLength);
+				pos += valueLength;
+				// Canonical order is Java String.compareTo UTF-16 order,
+				// matching the signed preimage.
+				JavaStringLess less;
+				if (hasPrevious && !less (previous, key)) return false;
+				previous = key;
+				hasPrevious = true;
+				if (!properties.emplace (std::string (key), std::string (value)).second) return false;
+			}
+			return ValidStoredProperties (properties);
+		}
+
 		// A batch owns all input retained for the later locked merge.
 		struct HostBatch
 		{
@@ -840,6 +1053,7 @@ namespace client
 				std::string name;
 				std::shared_ptr<const i2p::data::IdentityEx> identity;
 				bool retract;
+				Address::Properties properties;
 			};
 			std::vector<Offer> offers;
 			std::vector<std::string> actions;
@@ -900,8 +1114,24 @@ namespace client
 					if (input.eof ()) return false;
 					continue;
 				}
+				// Java Daemon sets mustValidate whenever hprops is non-null:
+				// an ordinary property-bearing entry requires the exact
+				// canonical sig over name=dest plus sorted props (sig omitted).
+				if (!parsed.properties.empty () && !retract
+					&& !parsed.Verify (*identity, parsed.Canonical (false), parsed.Get ("sig")))
+					continue;
 				if (batch.offers.size () == MAX_SUBSCRIPTION_ENTRIES) return false;
-				batch.offers.push_back ({ NormalizeHostName (parsed.name), std::move (identity), retract });
+				HostBatch::Offer offer;
+				offer.name = NormalizeHostName (parsed.name);
+				offer.identity = std::move (identity);
+				offer.retract = retract;
+				if (!retract && !parsed.properties.empty ())
+				{
+					for (const auto & [key, value] : parsed.properties)
+						offer.properties.emplace (std::string (key), std::string (value));
+					if (!ValidStoredProperties (offer.properties)) continue;
+				}
+				batch.offers.push_back (std::move (offer));
 			}
 		}
 
@@ -1910,6 +2140,23 @@ namespace client
 		return m_Storage && m_Storage->SaveDeletedHosts (m_DeletedHosts);
 	}
 
+	namespace
+	{
+		AddressBookStorage::AddressProperties CollectAddressProperties (const AddressBookStorage::Addresses & addresses)
+		{
+			AddressBookStorage::AddressProperties properties;
+			for (const auto & [name, address] : addresses)
+			{
+				if (!address || !address->IsIdentHash () || address->properties.empty ()) continue;
+				if (name.empty () || name.size () > 67 || !IsValidHostName (name) || NormalizeHostName (name) != name)
+					continue;
+				if (!ValidStoredProperties (address->properties)) continue;
+				properties.emplace (std::make_pair (name, address->identHash), address->properties);
+			}
+			return properties;
+		}
+	}
+
 	bool AddressBook::CommitPublicLocked (AddressBookStorage::Addresses & next, Origins origins,
 		std::vector<std::string> deleted)
 	{
@@ -1981,6 +2228,13 @@ namespace client
 				origins.swap (retained);
 				LogPrint (eLogWarning, "Addressbook: Could not confirm new subscription origins");
 			}
+			// Verified ordinary-entry properties are passive metadata:
+			// publication already succeeded, so a persistence failure only
+			// falls back to the in-memory model rather than rejecting a
+			// binding or origin update.
+			if (!m_Storage->PublicWriteUnconfirmed ()
+				&& !m_Storage->SaveAddressProperties (CollectAddressProperties (next)))
+				LogPrint (eLogWarning, "Addressbook: Could not persist entry properties");
 		}
 		m_Addresses.swap (next);
 		m_AddressSources.swap (origins);
@@ -2037,6 +2291,43 @@ namespace client
 		if (!m_AddressSources.empty ())
 			LogPrint (eLogInfo, "Addressbook: ", m_AddressSources.size (), " subscription origins loaded");
 		if (stale) LogPrint (eLogInfo, "Addressbook: ", stale, " stale subscription origins retired");
+		return true;
+	}
+
+	bool AddressBook::LoadAddressProperties ()
+	{
+		AddressBookStorage::AddressProperties loaded;
+		if (!m_Storage->LoadAddressProperties (loaded))
+		{
+			LogPrint (eLogWarning, "Addressbook: Stored entry properties unavailable; ignoring them");
+			return false;
+		}
+		std::lock_guard<std::mutex> l (m_AddressBookMutex);
+		AddressBookStorage::AddressProperties applied;
+		bool rewrite = m_Storage->AddressPropertiesRequireRewrite ();
+		for (const auto & [key, properties] : loaded)
+		{
+			if (!ValidStoredProperties (properties) || !IsValidHostName (key.first)
+				|| NormalizeHostName (key.first) != key.first)
+			{
+				rewrite = true;
+				continue;
+			}
+			auto it = m_Addresses.find (key.first);
+			if (it == m_Addresses.end () || !it->second || !it->second->IsIdentHash ()
+				|| it->second->identHash != key.second)
+			{
+				rewrite = true;
+				continue;
+			}
+			applied.emplace (key, properties);
+			auto updated = std::make_shared<Address> (*it->second);
+			updated->properties = properties;
+			it->second = std::move (updated);
+		}
+		m_SearchRevision = 0;
+		if (rewrite && !m_Storage->SaveAddressProperties (applied))
+			LogPrint (eLogWarning, "Addressbook: Could not prune stale stored entry properties");
 		return true;
 	}
 
@@ -2333,6 +2624,9 @@ namespace client
 		bool SaveDeletedHosts (const std::vector<std::string> & patterns) override;
 		bool LoadAddressSources (std::map<std::string, std::string, std::less<>> & sources) override;
 		bool SaveAddressSources (const std::map<std::string, std::string, std::less<>> & sources) override;
+		bool LoadAddressProperties (AddressBookStorage::AddressProperties & properties) override;
+		bool SaveAddressProperties (const AddressBookStorage::AddressProperties & properties) override;
+		bool AddressPropertiesRequireRewrite () const override { return m_AddressPropertiesNeedsRewrite; }
 		bool LoadMergeConflicts (std::vector<AddressBookStorage::ConflictRecord> & conflicts) override;
 		bool SaveMergeConflicts (const std::vector<AddressBookStorage::ConflictRecord> & conflicts) override;
 		std::optional<std::string> ReadNote (const NoteKey & key) const override;
@@ -2341,7 +2635,13 @@ namespace client
 	private:
 		using Notes = std::map<NoteKey, std::string>;
 		bool WritePublicState (std::string_view leaf, std::string_view contents);
+		bool WriteAddressMetadata (const std::map<std::string, std::string, std::less<>> & sources,
+			const AddressBookStorage::AddressProperties & properties);
 		bool m_PublicWriteUnconfirmed = false;
+		std::map<std::string, std::string, std::less<>> m_AddressOrigins;
+		AddressBookStorage::AddressProperties m_AddressProperties;
+		bool m_AddressPropertiesLoaded = false;
+		bool m_AddressPropertiesNeedsRewrite = false;
 		int SaveIndex (const Addresses & addresses);
 		bool ExportHosts (const Addresses & addresses);
 		static constexpr size_t MaxNotes = 256;
@@ -3132,6 +3432,10 @@ namespace client
 	bool AddressBookFilesystemStorage::LoadAddressSources (std::map<std::string, std::string, std::less<>> & sources)
 	{
 		sources.clear ();
+		m_AddressOrigins.clear ();
+		m_AddressProperties.clear ();
+		m_AddressPropertiesLoaded = true;
+		m_AddressPropertiesNeedsRewrite = false;
 		const auto type = i2p::fs::StorageEntryType (sourcesPath);
 		if (type == fs_lib::file_type::not_found) return true;
 		if (type != fs_lib::file_type::regular) return false;
@@ -3141,6 +3445,8 @@ namespace client
 			LogPrint (eLogWarning, "Addressbook: Entry origins unavailable or over the size limit");
 			return false;
 		}
+		AddressBookStorage::AddressProperties loadedProperties;
+		bool droppedProperties = false;
 		std::string_view remaining (contents);
 		while (!remaining.empty ())
 		{
@@ -3151,6 +3457,50 @@ namespace client
 			else
 				remaining.remove_prefix (end + 1);
 			if (line.ends_with ('\r')) line.remove_suffix (1);
+			if (line.starts_with ("#prop"))
+			{
+				// Backward-compatible metadata comments: older readers
+				// ignore every '#' line, so origins and the index format
+				// remain unchanged. A malformed or duplicate row is dropped
+				// individually and triggers a rewrite of the cleaned rows;
+				// it never invalidates the other valid rows.
+				if (!line.starts_with ("#prop\t"))
+				{
+					droppedProperties = true;
+					continue;
+				}
+				const auto first = line.find ('\t', 6);
+				if (first == std::string_view::npos)
+				{
+					droppedProperties = true;
+					continue;
+				}
+				const auto second = line.find ('\t', first + 1);
+				if (second == std::string_view::npos || line.find ('\t', second + 1) != std::string_view::npos)
+				{
+					droppedProperties = true;
+					continue;
+				}
+				const auto name = line.substr (6, first - 6);
+				const auto label = line.substr (first + 1, second - first - 1);
+				const auto encoded = line.substr (second + 1);
+				i2p::data::IdentHash hash;
+				if (name.size () > 67 || !IsValidHostName (name) || NormalizeHostName (name) != name
+					|| label.size () != 52 || hash.FromBase32 (label) != hash.len || hash.ToBase32 () != label
+					|| loadedProperties.size () >= MAX_ADDRESS_SOURCE_ENTRIES)
+				{
+					droppedProperties = true;
+					continue;
+				}
+				Address::Properties properties;
+				if (!DecodeAddressProperties (encoded, properties)
+					|| !loadedProperties.emplace (std::make_pair (std::string (name), hash), std::move (properties)).second)
+				{
+					droppedProperties = true;
+					continue;
+				}
+				continue;
+			}
 			if (line.empty () || line.starts_with ('#')) continue;
 			std::string name, origin;
 			if (sources.size () >= MAX_ADDRESS_SOURCE_ENTRIES || !ParseAddressSourceLine (line, name, origin)
@@ -3160,14 +3510,30 @@ namespace client
 			if (host.empty () || !EqualIgnoreCase (host, origin) || !sources.emplace (name, std::move (host)).second)
 				return false;
 		}
+		m_AddressOrigins = sources;
+		m_AddressProperties = std::move (loadedProperties);
+		m_AddressPropertiesNeedsRewrite = droppedProperties;
+		if (droppedProperties)
+			LogPrint (eLogWarning, "Addressbook: Dropped malformed or duplicate stored entry property rows");
 		return true;
 	}
 
-	bool AddressBookFilesystemStorage::SaveAddressSources (
-		const std::map<std::string, std::string, std::less<>> & sources)
+	bool AddressBookFilesystemStorage::LoadAddressProperties (AddressBookStorage::AddressProperties & properties)
 	{
-		// A partial acknowledgment would grant the running book more feed
-		// authority than a restarted one. Keep the previous file intact.
+		properties.clear ();
+		if (!m_AddressPropertiesLoaded)
+		{
+			std::map<std::string, std::string, std::less<>> sources;
+			if (!LoadAddressSources (sources)) return false;
+		}
+		properties = m_AddressProperties;
+		return true;
+	}
+
+	bool AddressBookFilesystemStorage::WriteAddressMetadata (
+		const std::map<std::string, std::string, std::less<>> & sources,
+		const AddressBookStorage::AddressProperties & properties)
+	{
 		if (sources.size () > MAX_ADDRESS_SOURCE_ENTRIES) return false;
 		std::string contents (SOURCE_HEADER);
 		for (const auto & [name, origin] : sources)
@@ -3178,11 +3544,59 @@ namespace client
 			contents.append (name).push_back ('\t');
 			contents.append (origin).push_back ('\n');
 		}
+		size_t rows = 0;
+		for (const auto & [key, rowProperties] : properties)
+		{
+			if (rowProperties.empty ()) continue;
+			const auto & name = key.first;
+			if (name.empty () || name.size () > 67 || !IsValidHostName (name)
+				|| NormalizeHostName (name) != name || !ValidStoredProperties (rowProperties))
+				return false;
+			const auto encoded = EncodeAddressProperties (rowProperties);
+			if (encoded.empty ()) return false;
+			const auto hash = key.second.ToBase32 ();
+			if (hash.size () != 52) return false;
+			std::string row;
+			row.reserve (8 + name.size () + hash.size () + encoded.size ());
+			row.append ("#prop\t").append (name).push_back ('\t');
+			row.append (hash).push_back ('\t');
+			row.append (encoded).push_back ('\n');
+			if (rows >= MAX_ADDRESS_SOURCE_ENTRIES || row.size () > MAX_ADDRESS_SOURCE_FILE - contents.size ())
+			{
+				LogPrint (eLogWarning, "Addressbook: Entry property limit exceeded; refusing truncated metadata write");
+				return false;
+			}
+			contents.append (row);
+			++rows;
+		}
 		if (!WritePublicState ("entry-sources.txt", contents))
 		{
-			LogPrint (eLogWarning, "Addressbook: Could not replace entry origins");
+			LogPrint (eLogWarning, "Addressbook: Could not replace entry origins and metadata");
 			return false;
 		}
+		return true;
+	}
+
+	bool AddressBookFilesystemStorage::SaveAddressSources (
+		const std::map<std::string, std::string, std::less<>> & sources)
+	{
+		// A partial acknowledgment would grant the running book more feed
+		// authority than a restarted one. Keep the previous file intact.
+		if (sources.size () > MAX_ADDRESS_SOURCE_ENTRIES) return false;
+		if (!WriteAddressMetadata (sources, m_AddressProperties)) return false;
+		m_AddressOrigins = sources;
+		m_AddressPropertiesLoaded = true;
+		m_AddressPropertiesNeedsRewrite = false;
+		return true;
+	}
+
+	bool AddressBookFilesystemStorage::SaveAddressProperties (const AddressBookStorage::AddressProperties & properties)
+	{
+		if (!m_AddressPropertiesNeedsRewrite && properties == m_AddressProperties) return true;
+		if (!WriteAddressMetadata (m_AddressOrigins, properties)) return false;
+		m_AddressProperties = properties;
+		m_AddressPropertiesLoaded = true;
+		m_AddressPropertiesNeedsRewrite = false;
 		return true;
 	}
 
@@ -4219,7 +4633,22 @@ namespace client
 			// Do not materialise an empty index when no index existed at
 			// startup. Otherwise a clean shutdown would make an empty
 			// addresses.csv authoritative and permanently mask hosts.txt.
-			if (m_IsLoaded && m_Storage && !m_Storage->PublicWriteUnconfirmed ()) m_Storage->Save (m_Addresses);
+			if (m_IsLoaded && m_Storage && !m_Storage->PublicWriteUnconfirmed ())
+			{
+				const auto saved = m_Storage->Save (m_Addresses);
+				if (saved >= 0 && !m_Storage->PublicWriteUnconfirmed ())
+				{
+					// Retry properties independently so a transient sidecar
+					// failure is not silently lost at shutdown. Failure keeps
+					// the previous complete sidecar and is logged explicitly.
+					if (!m_Storage->SaveAddressProperties (CollectAddressProperties (m_Addresses)))
+						LogPrint (eLogWarning,
+							"Addressbook: Entry properties remain unpersisted at shutdown");
+				}
+				else
+					LogPrint (eLogWarning,
+						"Addressbook: Entry properties were not retried after index save failure");
+			}
 			m_IsLoaded.store (false);
 			m_Private.reset ();
 			m_HostsPlans.clear ();
@@ -5126,7 +5555,12 @@ namespace client
 			replacement->alternatives, [choice] (const auto & hash) { return hash.ToBase32 () == choice; });
 		if (pos == replacement->alternatives.end ()) return Result::NotFound;
 		if (select)
+		{
 			std::swap (replacement->identHash, *pos);
+			// Properties were verified for the former primary destination;
+			// never attach them to a different primary identity.
+			replacement->properties.clear ();
+		}
 		else
 			replacement->alternatives.erase (pos);
 		auto next = m_Addresses;
@@ -5362,10 +5796,27 @@ namespace client
 		{
 			// An existing empty index is authoritative: the last entry was
 			// explicitly removed and must not be resurrected from hosts.txt.
+			LoadAddressProperties ();
 			m_IsLoaded = true;
 			LoadMergeConflicts ();
 			return;
 		}
+
+		// No authoritative index exists yet. Prune malformed/duplicate #prop
+		// rows while keeping all valid property rows and the current origin
+		// policy; without a binding index we cannot call valid rows obsolete
+		// yet. Do not create an entry-sources file when none exists.
+		AddressBookStorage::AddressProperties persistedProperties;
+		if (m_Storage->LoadAddressProperties (persistedProperties))
+		{
+			if (!persistedProperties.empty () || m_Storage->AddressPropertiesRequireRewrite ())
+			{
+				if (!m_Storage->SaveAddressProperties (persistedProperties))
+					LogPrint (eLogWarning, "Addressbook: Could not prune stored entry properties before fallback");
+			}
+		}
+		else
+			LogPrint (eLogWarning, "Addressbook: Stored entry properties unavailable; ignoring them");
 
 		// The fallback must have a complete, bounded regular snapshot too.
 		const auto fallback = i2p::fs::DataDirPath ("hosts.txt");
@@ -5376,6 +5827,29 @@ namespace client
 			if (fallbackType != fs_lib::file_type::regular || !ReadRegularSnapshot (fallback, MAX_LOCAL_HOSTS, contents)
 				|| !LoadHostsFromStream (std::istringstream (std::move (contents)), false))
 				LogPrint (eLogWarning, "Addressbook: Could not import the local hosts file");
+		}
+		if (indexed < 0 && m_IsLoaded && !persistedProperties.empty ())
+		{
+			// A plain fallback hosts.txt line commits without properties and
+			// must not erase valid sidecar metadata for the same signed
+			// binding; restore it when the imported binding has none.
+			bool restored = false;
+			{
+				std::lock_guard<std::mutex> l (m_AddressBookMutex);
+				for (const auto & [key, properties] : persistedProperties)
+				{
+					auto it = m_Addresses.find (key.first);
+					if (it == m_Addresses.end () || !it->second || !it->second->IsIdentHash ()
+						|| it->second->identHash != key.second || !it->second->properties.empty ())
+						continue;
+					auto updated = std::make_shared<Address> (*it->second);
+					updated->properties = properties;
+					it->second = std::move (updated);
+					restored = true;
+				}
+			}
+			if (restored && !m_Storage->SaveAddressProperties (CollectAddressProperties (m_Addresses)))
+				LogPrint (eLogWarning, "Addressbook: Could not persist restored entry properties");
 		}
 		if (m_IsLoaded)
 			LoadMergeConflicts ();
@@ -5595,7 +6069,11 @@ namespace client
 			else if (row.action == HostActionType::ChangeName)
 				address->alternatives = m_Addresses.at (row.previousName)->alternatives;
 			else if (row.action == HostActionType::Update && action.wasPresent)
-				address->alternatives = m_Addresses.at (row.name)->alternatives;
+			{
+				const auto & previous = m_Addresses.at (row.name);
+				address->alternatives = previous->alternatives;
+				address->properties = previous->properties;
+			}
 			// A changedest removes every previous destination for the name,
 			// matching Java's router.put() replacement semantics.
 			next[row.name] = std::move (address);
@@ -5681,7 +6159,9 @@ namespace client
 				}
 				if (offer.identity->GetSigningKeyType () == i2p::data::SIGNING_KEY_TYPE_DSA_SHA1) continue;
 			}
-			next[key] = std::make_shared<Address> (hash);
+			auto address = std::make_shared<Address> (hash);
+			address->properties = offer.properties;
+			next[key] = std::move (address);
 			added[key] = &offer;
 			if (feed) origins[key] = label;
 		}

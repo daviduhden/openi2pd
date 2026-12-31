@@ -253,6 +253,76 @@ void TestDelegatedRecovery (const fs::path & root, const std::string & destinati
 	}
 	i2p::data::ClearArtifactStorage ();
 }
+
+void TestNoIndexPropertyPruning (const fs::path & root)
+{
+	using namespace i2p::client;
+	fs::create_directories (root);
+	i2p::fs::DetectDataDir (root.string (), false);
+	InitialiseConfig (root, root / "hosts-dump.txt");
+	const auto storage = root / "addressbook";
+	const auto sourcesPath = storage / "entry-sources.txt";
+	const auto indexPath = storage / "addresses.csv";
+	const auto keys = MakeKeys ();
+	const auto destination = Base64 (keys);
+	{
+		AddressBook book;
+		book.Start ();
+		const std::string body = "noindexprops.i2p=" + destination + "#!alpha=one";
+		std::vector<uint8_t> bytes (keys.GetSignatureLen ());
+		assert (keys.SignVerified (
+			{ reinterpret_cast<const uint8_t *> (body.data ()), body.size () }, bytes));
+		const auto sig = i2p::data::ByteStreamToBase64 (bytes.data (), bytes.size ());
+		assert (book.LoadHostsFromStream (std::istringstream (body + "#sig=" + sig + "\n"), false));
+		assert (book.FindAddress ("noindexprops.i2p")->GetProperty ("alpha") == "one");
+		book.Stop ();
+	}
+	assert (fs::exists (sourcesPath));
+	auto validSources = ReadFile (sourcesPath);
+	assert (validSources.find ("#prop\tnoindexprops.i2p") != std::string::npos);
+	assert (validSources.find ("noindexprops.i2p\t") == std::string::npos);
+	std::error_code ignored;
+	fs::remove (indexPath, ignored);
+	fs::remove (storage / "addresses.csv.previous", ignored);
+	if (validSources.empty () || validSources.back () != '\n') validSources.push_back ('\n');
+	WriteFile (sourcesPath, validSources + "#prop\tbroken\n");
+	// No index and no fallback: the malformed row is pruned, the valid
+	// property row survives, and no unrelated index file is created.
+	{
+		AddressBook book;
+		book.Start ();
+		assert (book.IsEnabled ());
+		assert (!book.FindAddress ("noindexprops.i2p"));
+		const auto pruned = ReadFile (sourcesPath);
+		assert (pruned.find ("#prop\tbroken") == std::string::npos);
+		assert (pruned.find ("#prop\tnoindexprops.i2p") != std::string::npos);
+		assert (!fs::exists (indexPath));
+		book.Stop ();
+	}
+	// A fallback hosts.txt plain line must not discard the valid sidecar
+	// properties for the matching binding.
+	WriteFile (root / "hosts.txt", "noindexprops.i2p=" + destination + "\n");
+	{
+		AddressBook book;
+		book.Start ();
+		assert (book.IsEnabled ());
+		const auto address = book.FindAddress ("noindexprops.i2p");
+		assert (address && address->identHash == keys.GetPublic ()->GetIdentHash ());
+		assert (address->GetProperty ("alpha") == "one");
+		const auto persisted = ReadFile (sourcesPath);
+		assert (persisted.find ("#prop\tbroken") == std::string::npos);
+		assert (persisted.find ("#prop\tnoindexprops.i2p") != std::string::npos);
+		book.Stop ();
+	}
+	{
+		AddressBook book;
+		book.Start ();
+		const auto address = book.FindAddress ("noindexprops.i2p");
+		assert (address && address->GetProperty ("alpha") == "one");
+		book.Stop ();
+	}
+}
+
 } // namespace
 
 int main ()
@@ -607,6 +677,128 @@ int main ()
 		assert (fs::exists (identityPath));
 		book.Stop ();
 	}
+	// Verified ordinary-entry properties round-trip through bounded #prop
+	// comments in entry-sources.txt without changing the index or hosts dump.
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		const auto propKeys = MakeKeys ();
+		const auto propDestination = Base64 (propKeys);
+		const auto body = "signedprops.i2p=" + propDestination + "#!alpha=one#zeta=two";
+		const auto sig = sign (propKeys, body);
+		assert (book.LoadHostsFromStream (
+			std::istringstream (body + "#sig=" + sig + "\n"), true, "stats.i2p"));
+		const auto resolved = book.FindAddress ("signedprops.i2p");
+		assert (resolved && resolved->GetProperty ("alpha") == "one"
+			&& resolved->GetProperty ("zeta") == "two" && resolved->GetProperty ("sig") == sig);
+		// Unicode Java UTF-16 ordering and internal space preservation must
+		// survive the persistence encoder/decoder.
+		const std::string top = "\xF0\x90\x80\x80";
+		const std::string privateUse = "\xEE\x80\x80";
+		const auto unicodeCanonical
+			= "unicodeprops.i2p=" + propDestination + "#!a=1#" + top + "=top#" + privateUse + "=private";
+		const auto unicodeRaw
+			= "unicodeprops.i2p=" + propDestination + "#!" + privateUse + "=private#" + top + "=top#a=1";
+		assert (book.LoadHostsFromStream (std::istringstream (
+			unicodeRaw + "#sig=" + sign (propKeys, unicodeCanonical) + "\n"), true, "stats.i2p"));
+		const std::string spaceKey = " b";
+		const auto edgeCanonical
+			= "edgeprops.i2p=" + propDestination + "#!" + spaceKey + "=2#a=1#zz=tail ";
+		const auto edgeRaw = "edgeprops.i2p=" + propDestination + "#!a=1#" + spaceKey + "=2#zz=tail ";
+		assert (book.LoadHostsFromStream (std::istringstream (
+			edgeRaw + "#sig=" + sign (propKeys, edgeCanonical) + "\n"), true, "stats.i2p"));
+		const auto unicodeResolved = book.FindAddress ("unicodeprops.i2p");
+		assert (unicodeResolved && unicodeResolved->GetProperty (top) == "top"
+			&& unicodeResolved->GetProperty (privateUse) == "private");
+		const auto edgeResolved = book.FindAddress ("edgeprops.i2p");
+		assert (edgeResolved && edgeResolved->GetProperty (spaceKey) == "2"
+			&& edgeResolved->GetProperty ("zz") == "tail ");
+		const auto sources = ReadFile (sourcesPath);
+		assert (sources.find ("signedprops.i2p\tstats.i2p\n") != std::string::npos);
+		assert (sources.find ("#prop\t") != std::string::npos);
+		assert (ReadFile (indexPath).find ("signedprops.i2p," + propKeys.GetPublic ()->GetIdentHash ().ToBase32 ())
+			!= std::string::npos);
+		assert (ReadFile (indexPath).find ("#prop") == std::string::npos);
+		assert (ReadFile (hostsDump).find ("signedprops.i2p=" + propDestination + "\n") != std::string::npos);
+		book.Stop ();
+	}
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		const auto resolved = book.FindAddress ("signedprops.i2p");
+		assert (resolved && resolved->GetProperty ("alpha") == "one"
+			&& resolved->GetProperty ("zeta") == "two");
+		const std::string top = "\xF0\x90\x80\x80";
+		const std::string privateUse = "\xEE\x80\x80";
+		const auto unicodeResolved = book.FindAddress ("unicodeprops.i2p");
+		assert (unicodeResolved && unicodeResolved->GetProperty (top) == "top"
+			&& unicodeResolved->GetProperty (privateUse) == "private");
+		const auto edgeResolved = book.FindAddress ("edgeprops.i2p");
+		assert (edgeResolved && edgeResolved->GetProperty (" b") == "2"
+			&& edgeResolved->GetProperty ("zz") == "tail ");
+		// A local replacement drops the verified subscription properties
+		// and their persisted rows.
+		const auto replacement = MakeKeys ();
+		assert (book.AddAddressChecked ("signedprops.i2p", Base64 (replacement), true)
+			== i2p::client::AddressAddResult::Ok);
+		assert (book.FindAddress ("signedprops.i2p")->properties.empty ());
+		const auto afterReplace = ReadFile (sourcesPath);
+		assert (afterReplace.find ("#prop\tsignedprops.i2p") == std::string::npos);
+		assert (afterReplace.find ("#prop\tedgeprops.i2p") != std::string::npos);
+		assert (afterReplace.find ("#prop\tunicodeprops.i2p") != std::string::npos);
+		book.Stop ();
+	}
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (book.FindAddress ("signedprops.i2p")->properties.empty ());
+		book.Stop ();
+	}
+	// One valid property row survives beside malformed and stale rows; the
+	// cleaned sidecar is persisted immediately, preserving origins.
+	{
+		auto sources = ReadFile (sourcesPath);
+		const auto marker = std::string ("#prop\tedgeprops.i2p");
+		const auto pos = sources.find (marker);
+		assert (pos != std::string::npos);
+		const auto lineEnd = sources.find ('\n', pos);
+		assert (lineEnd != std::string::npos);
+		const auto validLine = sources.substr (pos, lineEnd - pos);
+		auto staleLine = validLine;
+		const auto namePos = staleLine.find ("edgeprops.i2p");
+		assert (namePos != std::string::npos);
+		staleLine.replace (namePos, std::string ("edgeprops.i2p").size (), "staleprops.i2p");
+		if (sources.empty () || sources.back () != '\n') sources.push_back ('\n');
+		sources.append (staleLine).append ("\n#prop\tbroken\n");
+		WriteFile (sourcesPath, sources);
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (book.IsEnabled () && book.FindAddress ("multi.i2p"));
+		assert (!book.FindAddress ("staleprops.i2p"));
+		const auto edgeResolved = book.FindAddress ("edgeprops.i2p");
+		assert (edgeResolved && edgeResolved->GetProperty (" b") == "2"
+			&& edgeResolved->GetProperty ("zz") == "tail ");
+		const std::string top = "\xF0\x90\x80\x80";
+		const std::string privateUse = "\xEE\x80\x80";
+		const auto unicodeResolved = book.FindAddress ("unicodeprops.i2p");
+		assert (unicodeResolved && unicodeResolved->GetProperty (top) == "top"
+			&& unicodeResolved->GetProperty (privateUse) == "private");
+		const auto pruned = ReadFile (sourcesPath);
+		assert (pruned.find ("staleprops.i2p") == std::string::npos);
+		assert (pruned.find ("#prop\tbroken") == std::string::npos);
+		assert (pruned.find ("#prop\tedgeprops.i2p") != std::string::npos);
+		assert (pruned.find ("#prop\tsignedprops.i2p") == std::string::npos);
+		assert (pruned.find ("edgeprops.i2p\tstats.i2p") != std::string::npos);
+		book.Stop ();
+	}
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		const auto edgeResolved = book.FindAddress ("edgeprops.i2p");
+		assert (edgeResolved && edgeResolved->GetProperty (" b") == "2"
+			&& edgeResolved->GetProperty ("zz") == "tail ");
+		book.Stop ();
+	}
 	const auto recoverable = ReadFile (backup);
 	const auto damaged = ReadFile (indexPath) + "#alt " + b32 + "\n";
 	WriteFile (indexPath, damaged);
@@ -854,6 +1046,48 @@ int main ()
 		book.Stop ();
 		assert (ReadFile (indexPath) == "index.i2p," + b32 + "\n");
 	}
+	// Property metadata overflow must fail the write and keep the previous
+	// complete sidecar rather than truncating and marking it persisted.
+	{
+		const auto overflowKeys = MakeKeys ();
+		const auto overflowDest = Base64 (overflowKeys);
+		const std::string overflowValue (4000, 'x');
+		std::string stream;
+		constexpr size_t overflowEntries = 200;
+		for (size_t i = 0; i < overflowEntries; ++i)
+		{
+			const auto name = "overflow" + std::to_string (i) + ".i2p";
+			const auto body = name + "=" + overflowDest + "#!v=" + overflowValue;
+			stream.append (body).append ("#sig=").append (sign (overflowKeys, body)).push_back ('\n');
+		}
+		auto countPropertyRows = [] (const std::string & text)
+		{
+			size_t count = 0, pos = 0;
+			while ((pos = text.find ("#prop\t", pos)) != std::string::npos)
+			{
+				++count;
+				pos += 6;
+			}
+			return count;
+		};
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (book.LoadHostsFromStream (std::istringstream (std::move (stream)), true, "stats.i2p"));
+		assert (book.FindAddress ("overflow0.i2p")->GetProperty ("v") == overflowValue);
+		const auto sourcesAfter = ReadFile (sourcesPath);
+		assert (sourcesAfter.size () <= 1024 * 1024);
+		assert (sourcesAfter.find ("#prop\toverflow") == std::string::npos);
+		assert (countPropertyRows (sourcesAfter) == 0);
+		assert (sourcesAfter.find ("overflow0.i2p\tstats.i2p\n") != std::string::npos);
+		book.Stop ();
+		assert (ReadFile (sourcesPath) == sourcesAfter);
+		i2p::client::AddressBook reloaded;
+		reloaded.Start ();
+		assert (reloaded.FindAddress ("overflow0.i2p"));
+		assert (reloaded.FindAddress ("overflow0.i2p")->properties.empty ());
+		reloaded.Stop ();
+	}
+	TestNoIndexPropertyPruning (root / "noindex");
 	TestAuthorityRecovery (root / "authority", destination);
 	TestDelegatedRecovery (root / "delegated", destination);
 	std::error_code ignored;
