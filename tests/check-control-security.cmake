@@ -1764,6 +1764,77 @@ string(FIND "${tui_server_common}" "queue.running = true;" admin_publish)
 if(admin_reset GREATER_EQUAL 0 OR admin_launch LESS 0 OR admin_publish LESS_EQUAL admin_launch)
   message(FATAL_ERROR "Administrative queue reused an ID or published before thread creation")
 endif()
+foreach(required IN ITEMS
+    "\"security.platform\""
+    "\"security.isolation\""
+    "\"security.core.network\""
+    "\"security.core.persistent_write\""
+    "\"security.worker.log\""
+    "\"security.worker.artifacts\""
+    "\"security.worker.router_storage\""
+    "\"security.worker.signer\""
+    "\"security.worker.reseed\""
+    "\"security.worker.network_udp\""
+    "\"security.worker.network_tcp\"")
+  string(FIND "${tui_server_common}" "${required}" tui_security_status)
+  if(tui_security_status EQUAL -1)
+    message(FATAL_ERROR "TUI STATE must expose effective isolation status: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "securityPlatform = \"FreeDOS\""
+    "defined(__DJGPP__)"
+    "i2p::config::GetOption (\"privsep.network\", delegateUDP)"
+    "i2p::config::GetOption (\"privsep.ntcp2\", delegateTCP)"
+    "const bool networkUDPWorker = delegateUDP;"
+    "const bool networkTCPWorker = delegateTCP;")
+  string(FIND "${tui_server_common}" "${required}" tui_security_platform)
+  if(tui_security_platform EQUAL -1)
+    message(FATAL_ERROR "TUI STATE isolation markers must follow platform/delegation policy: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "show (i2p::i18n::tr (\"Platform\")"
+    "show (i2p::i18n::tr (\"Isolation\")"
+    "show (i2p::i18n::tr (\"Active workers\")"
+    "show (i2p::i18n::tr (\"Core network and writes\")")
+  string(FIND "${tui_main}" "${required}" tui_security_display)
+  if(tui_security_display EQUAL -1)
+    message(FATAL_ERROR "TUI Status must display effective isolation status: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "i2p::i18n::tr (\"log\")"
+    "i2p::i18n::tr (\"artifacts\")"
+    "i2p::i18n::tr (\"router-storage\")"
+    "i2p::i18n::tr (\"signer\")"
+    "i2p::i18n::tr (\"reseed\")"
+    "i2p::i18n::tr (\"network-udp\")"
+    "i2p::i18n::tr (\"network-tcp\")")
+  string(FIND "${tui_main}" "${required}" tui_security_worker_label)
+  if(tui_security_worker_label EQUAL -1)
+    message(FATAL_ERROR "TUI Status must translate worker role labels: ${required}")
+  endif()
+endforeach()
+file(READ "${PROJECT_ROOT}/tui/ConsoleReport.h" tui_console_report)
+foreach(required IN ITEMS
+    "security.platform"
+    "security.isolation"
+    "security.core.network"
+    "security.core.persistent_write"
+    "security.worker.log"
+    "security.worker.artifacts"
+    "security.worker.router_storage"
+    "security.worker.signer"
+    "security.worker.reseed"
+    "security.worker.network_udp"
+    "security.worker.network_tcp"
+    "\"FreeDOS\"")
+  string(FIND "${tui_console_report}" "${required}" tui_security_report)
+  if(tui_security_report EQUAL -1)
+    message(FATAL_ERROR "CLI isolation report must expose ${required}")
+  endif()
+endforeach()
 
 file(READ "${PROJECT_ROOT}/tui/TuiClient.cpp" tui_client_unix)
 foreach(endpoint IN ITEMS tui_server_unix tui_client_unix)

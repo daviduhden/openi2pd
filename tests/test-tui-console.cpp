@@ -109,7 +109,11 @@ void State ()
 		"tunnels.queue=0\ntunnels.build_queue=1\ntraffic.received=100\ntraffic.sent=200\ntraffic.transit=0\n"
 		"bandwidth.in=1\nbandwidth.out=2\nbandwidth.transit=0\nbandwidth.in15=1\nbandwidth.out15=2\n"
 		"router.signer=2\nrouter.signer.rejects=0\nrouter.signer.ssu2=0\nstorage.fixed.writer=0\n"
-		"storage.artifact.writer=0\nlog.level=3\nlog.dropped=0\nlog.local.dropped=0\nlog.worker.dropped=0\n"
+		"storage.artifact.writer=0\nsecurity.platform=Linux\nsecurity.isolation=partial\n"
+		"security.core.network=1\nsecurity.core.persistent_write=1\nsecurity.worker.log=1\n"
+		"security.worker.artifacts=0\nsecurity.worker.router_storage=0\nsecurity.worker.signer=0\n"
+		"security.worker.reseed=0\nsecurity.worker.network_udp=0\nsecurity.worker.network_tcp=0\n"
+		"log.level=3\nlog.dropped=0\nlog.local.dropped=0\nlog.worker.dropped=0\n"
 		"log.worker.confirmed=0\nlog.worker.unknown=0\nadmin.queue.running=1\nadmin.queue.busy=0\n"
 		"admin.queue.pending=1\nadmin.queue.capacity=8\nrestart.generation=private\nrouter.hash=private\n";
 	for (const auto * name : { "status", "info", "tunnels", "stats", "diagnostics", "isolation" })
@@ -124,6 +128,64 @@ void State ()
 	assert (isolation);
 	assert (Report::Read (*isolation, snapshot + "storage.fixed.delegated=1\n").Result () == Status::Ok);
 	assert (Report::Read (*isolation, snapshot + "storage.fixed.delegated=2\n").Result () == Status::Unknown);
+	const auto security = Report::Read (*isolation, snapshot);
+	assert (security.Result () == Status::Ok && security.Values ().at ("security.platform") == "Linux"
+		&& security.Values ().at ("security.isolation") == "partial"
+		&& security.Values ().at ("security.core.network") == "1"
+		&& security.Values ().at ("security.worker.log") == "1"
+		&& security.Values ().at ("security.worker.network_udp") == "0"
+		&& security.Values ().at ("security.worker.network_tcp") == "0");
+	auto replaceField = [&] (std::string payload, std::string_view from, std::string_view to)
+	{
+		const auto position = payload.find (from);
+		assert (position != std::string::npos);
+		payload.replace (position, from.size (), to);
+		return payload;
+	};
+	for (const auto * platform :
+		{ "Linux", "OpenBSD", "FreeBSD", "NetBSD", "Windows", "ReactOS", "Android", "macOS", "FreeDOS", "Unknown" })
+	{
+		const auto report = Report::Read (
+			*isolation, replaceField (snapshot, "security.platform=Linux", std::string ("security.platform=") + platform));
+		assert (report.Result () == Status::Ok && report.Values ().at ("security.platform") == platform);
+	}
+	assert (Report::Read (*isolation, replaceField (snapshot, "security.platform=Linux", "security.platform=Plan9"))
+				.Result ()
+		== Status::Unknown);
+	// A delegated network worker is reported even while its listener is not
+	// bound. OperationalMetrics network.udp/network.tcp retain the separate
+	// 0/1/2 (absent/bound/delegated-unbound) detail.
+	const auto noLog = replaceField (snapshot, "security.worker.log=1", "security.worker.log=0");
+	const auto monolithic
+		= Report::Read (*isolation, replaceField (noLog, "security.isolation=partial", "security.isolation=monolithic"));
+	assert (monolithic.Result () == Status::Ok && monolithic.Values ().at ("security.isolation") == "monolithic"
+		&& monolithic.Values ().at ("security.worker.log") == "0"
+		&& monolithic.Values ().at ("security.worker.network_udp") == "0"
+		&& monolithic.Values ().at ("security.worker.network_tcp") == "0");
+	const auto unboundUDP
+		= replaceField (noLog, "security.worker.network_udp=0", "security.worker.network_udp=1");
+	const auto udpReport = Report::Read (*isolation, unboundUDP + "network.udp=2\nnetwork.tcp=2\n");
+	assert (udpReport.Result () == Status::Ok && udpReport.Values ().at ("security.isolation") == "partial"
+		&& udpReport.Values ().at ("security.worker.network_udp") == "1"
+		&& udpReport.Values ().at ("security.worker.network_tcp") == "0");
+	const auto unboundTCP
+		= replaceField (noLog, "security.worker.network_tcp=0", "security.worker.network_tcp=1");
+	const auto tcpReport = Report::Read (*isolation, unboundTCP);
+	assert (tcpReport.Result () == Status::Ok && tcpReport.Values ().at ("security.isolation") == "partial"
+		&& tcpReport.Values ().at ("security.worker.network_udp") == "0"
+		&& tcpReport.Values ().at ("security.worker.network_tcp") == "1");
+	assert (Report::Read (*isolation,
+				replaceField (unboundUDP, "security.worker.network_udp=1", "security.worker.network_udp=2"))
+				.Result ()
+		== Status::Unknown);
+	assert (Report::Read (*isolation, replaceField (snapshot, "security.isolation=partial", "security.isolation=unknown"))
+				.Result ()
+		== Status::Unknown);
+	const auto legacyIsolation
+		= Report::Read (*isolation,
+			"router.signer=0\nrouter.signer.rejects=0\nrouter.signer.ssu2=0\nstorage.fixed.writer=0\n"
+			"storage.artifact.writer=0\nlog.worker.confirmed=0\nlog.worker.unknown=0\n");
+	assert (legacyIsolation.Result () == Status::Ok);
 	const auto netdb = Operation::Parse (false, "netdb");
 	assert (netdb);
 	const auto report = Report::Read (*netdb, "netdb.routers=3\nnetdb.floodfills=1\nnetdb.leasesets=3\n"

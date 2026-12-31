@@ -2267,6 +2267,12 @@ namespace data
 		return true;
 	}
 
+	bool NetDb::HasReseedVerifier ()
+	{
+		std::lock_guard lock (m_ReseedMutex);
+		return static_cast<bool> (m_ReseedVerifier);
+	}
+
 	TrustInventory NetDb::GetReseedTrust () const
 	{
 		TrustInventory result;

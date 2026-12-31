@@ -9901,6 +9901,38 @@ void App::DrawStatus (int top, int height, int width)
 		std::string (Field ("transport.ntcp2") == "1" ? "NTCP2" : "-") + " / "
 			+ (Field ("transport.ssu2") == "1" ? "SSU2" : "-"));
 	show ("Transport online", Field ("transport.online") == "1" ? i2p::i18n::tr ("yes") : i2p::i18n::tr ("no"));
+	// Surface platform/isolation markers and retained legacy core authority
+	// as status facts only; they are not proof of sandbox installation or
+	// worker liveness.
+	if (!Field ("security.platform").empty ())
+	{
+		const auto & platform = Field ("security.platform");
+		const auto & isolation = Field ("security.isolation");
+		show (i2p::i18n::tr ("Platform"),
+			platform == "Unknown" ? i2p::i18n::tr ("Unknown") : std::string_view (platform));
+		show (i2p::i18n::tr ("Isolation"),
+			isolation == "partial" ? i2p::i18n::tr ("partial") : i2p::i18n::tr ("monolithic"));
+		std::string workers;
+		auto addWorker = [&] (std::string_view key, std::string_view label)
+		{
+			if (Field (key) != "1") return;
+			if (!workers.empty ()) workers += ", ";
+			workers.append (label);
+		};
+		addWorker ("security.worker.log", i2p::i18n::tr ("log"));
+		addWorker ("security.worker.artifacts", i2p::i18n::tr ("artifacts"));
+		addWorker ("security.worker.router_storage", i2p::i18n::tr ("router-storage"));
+		addWorker ("security.worker.signer", i2p::i18n::tr ("signer"));
+		addWorker ("security.worker.reseed", i2p::i18n::tr ("reseed"));
+		addWorker ("security.worker.network_udp", i2p::i18n::tr ("network-udp"));
+		addWorker ("security.worker.network_tcp", i2p::i18n::tr ("network-tcp"));
+		if (workers.empty ()) workers = std::string (i2p::i18n::tr ("none"));
+		show (i2p::i18n::tr ("Active workers"), workers);
+		show (i2p::i18n::tr ("Core network and writes"),
+			Field ("security.core.network") == "1" && Field ("security.core.persistent_write") == "1"
+				? i2p::i18n::tr ("yes")
+				: i2p::i18n::tr ("no"));
+	}
 	for (char group : m_Prefs.dashboard.Order ())
 	{
 		switch (group)

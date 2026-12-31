@@ -793,6 +793,9 @@ namespace data
 		/// inherits this owner until Stop joins and retires it.
 		/// Null revokes only outside an active run.
 		bool SetReseedVerifier (std::shared_ptr<ReseedVerifier> verifier);
+		/// True when an isolated signed-reseed verifier is installed for
+		/// this netDb run. Safe for read-only status views.
+		bool HasReseedVerifier ();
 		// Test seam: replaces the transport, clock and source decisions so a
 		// regression never needs a network or a configuration file.
 		void SetReseedTestHooks (const ReseedTestHooks & hooks);

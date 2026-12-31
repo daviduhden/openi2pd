@@ -40,6 +40,10 @@
 #include <utility>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include "AddressBook.h"
 #include "Blocklist.h"
 #include "Profiling.h"
@@ -699,6 +703,63 @@ namespace tui
 			AppendField (payload, "transport.ntcp2", transports.IsBoundNTCP2 ());
 			AppendField (payload, "transport.ssu2", transports.IsBoundSSU2 ());
 			AppendField (payload, "transport.online", transports.IsOnline ());
+			const char * securityPlatform = "Unknown";
+#if defined(_WIN32)
+			{
+				// Match applications/PlatformCapabilities.cpp: ReactOS is
+				// detected at runtime, not inferred from _WIN32 alone.
+				HKEY key = nullptr;
+				const bool reactos
+					= RegOpenKeyExW (HKEY_LOCAL_MACHINE, L"SOFTWARE\\ReactOS", 0, KEY_QUERY_VALUE, &key)
+					== ERROR_SUCCESS;
+				if (key) RegCloseKey (key);
+				securityPlatform = reactos ? "ReactOS" : "Windows";
+			}
+#elif defined(__OpenBSD__)
+			securityPlatform = "OpenBSD";
+#elif defined(__FreeBSD__)
+			securityPlatform = "FreeBSD";
+#elif defined(__NetBSD__)
+			securityPlatform = "NetBSD";
+#elif defined(__APPLE__)
+			securityPlatform = "macOS";
+#elif defined(__ANDROID__)
+			securityPlatform = "Android";
+#elif defined(__linux__)
+			securityPlatform = "Linux";
+#elif defined(__DJGPP__)
+			securityPlatform = "FreeDOS";
+#endif
+			// A log worker role is reported only after a confirmed delivery
+			// (Unix slot acknowledgement or Windows confirmed send), not
+			// merely because a sink was requested. Other worker markers report
+			// installed or delegated configuration, matching OperationalMetrics
+			// network.udp/network.tcp where 1 means bound and 2 means delegated
+			// but not currently bound; they are not liveness or sandbox proof.
+			const bool logWorker = i2p::log::Logger ().WorkerSlot () != 0
+				|| i2p::log::Logger ().WorkerConfirmed () > 0;
+			const bool artifactWorker = i2p::data::IsArtifactStorageInstalled ();
+			const bool routerStorageWorker = i2p::data::HasRouterPersistenceWriter ();
+			const bool signerWorker = i2p::context.DelegatesSigning ();
+			const bool reseedWorker = i2p::data::netdb.HasReseedVerifier ();
+			bool delegateUDP = false, delegateTCP = false;
+			i2p::config::GetOption ("privsep.network", delegateUDP);
+			i2p::config::GetOption ("privsep.ntcp2", delegateTCP);
+			const bool networkUDPWorker = delegateUDP;
+			const bool networkTCPWorker = delegateTCP;
+			const bool anyWorker = logWorker || artifactWorker || routerStorageWorker || signerWorker
+				|| reseedWorker || networkUDPWorker || networkTCPWorker;
+			AppendField (payload, "security.platform", securityPlatform);
+			AppendField (payload, "security.isolation", anyWorker ? "partial" : "monolithic");
+			AppendField (payload, "security.core.network", true);
+			AppendField (payload, "security.core.persistent_write", true);
+			AppendField (payload, "security.worker.log", logWorker);
+			AppendField (payload, "security.worker.artifacts", artifactWorker);
+			AppendField (payload, "security.worker.router_storage", routerStorageWorker);
+			AppendField (payload, "security.worker.signer", signerWorker);
+			AppendField (payload, "security.worker.reseed", reseedWorker);
+			AppendField (payload, "security.worker.network_udp", networkUDPWorker);
+			AppendField (payload, "security.worker.network_tcp", networkTCPWorker);
 			AppendField (payload, "bandwidth.in", transports.GetInBandwidth ());
 			AppendField (payload, "bandwidth.out", transports.GetOutBandwidth ());
 			AppendField (payload, "bandwidth.transit", transports.GetTransitBandwidth ());

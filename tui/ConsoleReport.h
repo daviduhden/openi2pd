@@ -255,10 +255,24 @@ namespace i2p::tui::console
 				return Numbers (raw, { "traffic.received", "traffic.sent", "traffic.transit", "bandwidth.in",
 					"bandwidth.out", "bandwidth.transit", "bandwidth.in15", "bandwidth.out15" });
 			if (name == "isolation")
-				return Choice (raw, "router.signer", { "0", "1", "2" })
-					&& Numbers (raw, { "router.signer.rejects", "log.worker.confirmed", "log.worker.unknown" })
-					&& Bits (raw, { "router.signer.ssu2", "storage.fixed.writer", "storage.artifact.writer" })
-					&& (!raw.contains ("storage.fixed.delegated") || Bits (raw, { "storage.fixed.delegated" }));
+			{
+				if (!Choice (raw, "router.signer", { "0", "1", "2" })
+					|| !Numbers (raw, { "router.signer.rejects", "log.worker.confirmed", "log.worker.unknown" })
+					|| !Bits (raw, { "router.signer.ssu2", "storage.fixed.writer", "storage.artifact.writer" })
+					|| (raw.contains ("storage.fixed.delegated") && !Bits (raw, { "storage.fixed.delegated" })))
+					return false;
+				// security.* is optional for compatibility with older daemons.
+				// When present, validate the closed platform/isolation
+				// vocabulary and every core/worker bit before display.
+				if (!raw.contains ("security.platform")) return true;
+				return Choice (raw, "security.platform",
+						   { "Linux", "OpenBSD", "FreeBSD", "NetBSD", "Windows", "ReactOS", "Android", "macOS",
+							   "FreeDOS", "Unknown" })
+					&& Choice (raw, "security.isolation", { "partial", "monolithic" })
+					&& Bits (raw, { "security.core.network", "security.core.persistent_write", "security.worker.log",
+						"security.worker.artifacts", "security.worker.router_storage", "security.worker.signer",
+						"security.worker.reseed", "security.worker.network_udp", "security.worker.network_tcp" });
+			}
 			if (name == "diagnostics")
 			{
 				for (const auto key : { "network.error4", "network.error6" })
