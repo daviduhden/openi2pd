@@ -47,6 +47,20 @@ an open `i2pd-tui.exe` or several IRC route checks do not monopolize the one
 listener. The DACL, `PIPE_REJECT_REMOTE_CLIENTS`, per-connection deadlines and
 request limits are unchanged.
 
+## Desktop session shutdown
+
+The `i2pd.exe` desktop window procedure answers `WM_QUERYENDSESSION` with
+`TRUE`, because another application can still cancel the request and the
+router must not tear down a session that keeps running. A committed
+`WM_ENDSESSION` (`wParam != 0`) calls `Daemon.RequestImmediateShutdown()`,
+closes the owner window and lets `RunWin32App()` return to the single ordered
+`Daemon.stop()` call in the shared entry point so state is drained and flushed
+once. A canceled session end (`wParam == FALSE`) and duplicate committed
+notifications do not request another close. `DesktopSessionEnd` captures the
+allowed-query and single-close contract and is exercised by
+`test-win32-shutdown-deadline`; Windows desktop logoff/shutdown runtime
+validation remains pending manual CI.
+
 ## Native mail and IRC
 
 Build the optional clients with:

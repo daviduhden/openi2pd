@@ -123,6 +123,14 @@ and requests shutdown after ten minutes even if tunnels remain.
 **Cancel graceful shutdown** restores the transit setting in effect
 when the countdown started. **Exit now** skips this wait.
 
+Windows logoff or shutdown first sends the session query, which the desktop
+router allows. A committed session end requests an immediate stop, closes the
+owner window and relies on the entry point's single ordered daemon stop to
+drain and flush state once; a canceled query or duplicate notification does
+not trigger another close. The `DesktopSessionEnd` contract is covered
+statically by `test-win32-shutdown-deadline`; desktop logoff/shutdown runtime
+validation remains pending.
+
 ## Compiled manual (`openi2pd.chm`) requirement
 
 `openi2pd.chm` is a required distribution input, not optional

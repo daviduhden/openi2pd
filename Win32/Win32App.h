@@ -19,6 +19,27 @@ namespace i2p
 {
 namespace win32
 {
+	/*
+	 * Session-end handling for the desktop window procedure.
+	 * WM_QUERYENDSESSION permits the session change; only a committed
+	 * WM_ENDSESSION (wParam TRUE) requests one window close so the
+	 * entry point can run the ordered daemon stop.
+	 */
+	class DesktopSessionEnd final
+	{
+	public:
+		static constexpr bool AllowQuery () noexcept { return true; }
+		constexpr bool RequestClose (bool ending) noexcept
+		{
+			if (!ending || m_Requested) return false;
+			m_Requested = true;
+			return true;
+		}
+
+	private:
+		bool m_Requested = false;
+	};
+
 	/// Create the desktop window and subscribe to network events.
 	/// Call on the thread that will run RunWin32App(), outside SCM
 	/// service mode. Return false on a matching instance or failure

@@ -61,6 +61,7 @@ namespace win32
 	static std::atomic<HWND> g_Window { nullptr };
 	static std::atomic<ULONGLONG> g_GracefulShutdownEndtime { 0 };
 	static bool g_RestoreTransit = false;
+	static DesktopSessionEnd g_SessionEnd;
 
 	// The title also identifies the single-instance window.
 	static constexpr wchar_t WindowTitle[] = L"openi2pd";
@@ -195,6 +196,27 @@ namespace win32
 		case WM_ROUTER_ERROR:
 		{
 			if (g_Window.load () == hWnd) ShowRouterError (hWnd);
+			return 0;
+		}
+		case WM_QUERYENDSESSION:
+		{
+			// Another application can still cancel the request. Allow the
+			// session change and wait for the committed result instead of
+			// tearing down a desktop that may keep running.
+			return g_SessionEnd.AllowQuery () ? TRUE : FALSE;
+		}
+		case WM_ENDSESSION:
+		{
+			// The session owner does not wait for the desktop's graceful
+			// timer. Request an immediate stop and close the owner on this
+			// thread so RunWin32App() returns; i2pd.cpp then calls
+			// Daemon.stop() once to drain and flush state.
+			if (g_Window.load () == hWnd && g_SessionEnd.RequestClose (wParam != 0))
+			{
+				Daemon.RequestImmediateShutdown ();
+				EndMenu ();
+				DestroyWindow (hWnd);
+			}
 			return 0;
 		}
 		case WM_DESTROY:

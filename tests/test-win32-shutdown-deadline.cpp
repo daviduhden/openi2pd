@@ -14,6 +14,19 @@
 
 #include "Win32/GracefulShutdown.h"
 #include "Win32/ServiceControl.h"
+#include "Win32/Win32App.h"
+
+static void TestDesktopSessionEnd ()
+{
+	using i2p::win32::DesktopSessionEnd;
+	DesktopSessionEnd session;
+	assert (session.AllowQuery ());
+	// A canceled session end leaves the desktop running and does not
+	// consume the one close request.
+	assert (!session.RequestClose (false));
+	assert (session.RequestClose (true));
+	assert (!session.RequestClose (true));
+}
 
 static void TestHostShutdown ()
 {
@@ -98,6 +111,7 @@ static void TestServiceControl ()
 
 int main ()
 {
+	TestDesktopSessionEnd ();
 	TestHostShutdown ();
 	TestServiceControl ();
 	using i2p::win32::GetGracefulShutdownRemainingMilliseconds;

@@ -78,7 +78,11 @@ i2pd-tui.exe --datadir="C:\i2pd"
 The two processes communicate over a local named pipe, not a TCP port. A
 service running as `LocalSystem` and a desktop TUI running as another user
 need an explicit service-account/DACL decision; the TUI is not a service.
-See [TUI on Windows](../TUI-WINDOWS.md).
+On the Windows desktop router, a committed Windows logoff or shutdown request
+stops the router immediately and closes the owner window so the entry point
+runs one ordered daemon stop; a canceled session query leaves it running.
+See [TUI on Windows](../TUI-WINDOWS.md) and
+[Windows platform support](../platforms/windows.md#desktop-session-shutdown).
 
 There is no HTTP administrative console at port 7070. Use the local terminal
 client, or an explicitly configured private I2PControl endpoint if you
