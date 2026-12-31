@@ -1425,6 +1425,8 @@ foreach(required IN ITEMS
     "ImpersonateNamedPipeClient"
     "OpenThreadToken (GetCurrentThread (), TOKEN_QUERY, TRUE, &token)"
     "ERROR_ACCESS_DENIED) output = openNull (GENERIC_READ)"
+    "InheritedWorkerStandardHandlesAreSafeSink"
+    "if (GetConsoleMode (handle, &mode)) return false;"
     "TokenIsAppContainer"
     "PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES"
     "DuplicateHandle"

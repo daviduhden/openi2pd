@@ -76,12 +76,12 @@ require_runtime_source("privsep/WindowsIpc.cpp"
   "OpenThreadToken (GetCurrentThread (), TOKEN_QUERY, TRUE, &token)")
 require_runtime_source("privsep/WindowsIpc.cpp"
   "GetLastError () == ERROR_ACCESS_DENIED) output = openNull (GENERIC_READ)")
-require_runtime_order("privsep/WindowsIpc.cpp"
-  "WindowsServer::AcceptBoundInternal (" "WindowsChannel::~WindowsChannel ()"
-  "ReceiveWorkerHelloClaim (candidate, helloDeadline, claim, rejection)"
-  "QueryPipeClient (candidate.Native (), fatal)"
-  "MatchesWorkerHello (claim, role, *nonce, helloError)"
-  "lastRejection = rejection" "timeoutMessage ()")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "if (input == INVALID_HANDLE_VALUE) return InheritedWorkerStandardHandlesAreSafeSink ();")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "if (GetFileType (handle) != FILE_TYPE_CHAR) return false;")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "if (GetConsoleMode (handle, &mode)) return false;")
 require_runtime_source("tests/test-privsep-windows-ipc.cpp"
   "Sleep (500);\n\t\t\tSendHello (channel, WindowsWorkerRole::Storage, nonce, 7);")
 require_runtime_source("privsep/WindowsIpc.cpp"
@@ -328,6 +328,13 @@ function(require_runtime_order path begin end)
     string(SUBSTRING "${remaining}" ${next} -1 remaining)
   endforeach()
 endfunction()
+
+require_runtime_order("privsep/WindowsIpc.cpp"
+  "WindowsServer::AcceptBoundInternal (" "WindowsChannel::~WindowsChannel ()"
+  "ReceiveWorkerHelloClaim (candidate, helloDeadline, claim, rejection)"
+  "QueryPipeClient (candidate.Native (), fatal)"
+  "MatchesWorkerHello (claim, role, *nonce, helloError)"
+  "lastRejection = rejection" "timeoutMessage ()")
 
 require_runtime_source("libi2pd/NTCP2.cpp"
   "IsEstablished () && !RetiredByBan () && NeedsNetDbPeer (nextMsg->GetTypeID ())")

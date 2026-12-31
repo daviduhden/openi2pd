@@ -604,10 +604,11 @@ token because it spawns children. Spawn requires a suspended process, a
 mandatory Job Object, `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` admitting only the
 three NUL standard handles, `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` with
 the LPAC all-applications opt-out for containers, mitigation policy where
-available, and a random per-spawn pipe name. The worker entry repins stdio
-to NUL and may use a read-only NUL handle for stdout/stderr when a
-low-integrity write-up open of the unlabelled device is denied; stdio is
-never a worker log sink or IPC channel. Any role/root/container mismatch
+available, and a random per-spawn pipe name. The worker entry pins stdio
+to NUL and uses a read-only NUL handle for stdout/stderr or accepts validated
+inherited non-console character-device handles when a low-integrity fresh
+open of the unlabelled device is denied; stdio is never a worker log sink or
+IPC channel. Any role/root/container mismatch
 fails closed; no restricted-token fallback is allowed for a container role.
 The log worker receives a duplicated append handle after peer binding;
 fixed router files use the staged handle protocol. Canceled overlapped I/O is

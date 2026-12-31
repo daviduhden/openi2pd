@@ -989,10 +989,12 @@ and a private default DACL rather than `TokenElevation`.
 `CreateProcessW`/`CreateProcessAsUserW` must include
 `CREATE_UNICODE_ENVIRONMENT` with the minimal system-only environment and
 system working directory. `RunWindowsWorker` pins stdio to NUL; when a
-low-integrity worker cannot open the unlabelled device for write, it must use
-a read-only NUL handle rather than inherit a terminal or service pipe or
-weaken the integrity level. Real service-account SACL acceptance and token
-layout remain manual Windows validation.
+low-integrity worker cannot open the unlabelled device for write, it uses a
+read-only NUL handle, and when a fresh open is denied altogether it may keep
+the supervisor's inherited handles only after validating all three as
+non-console character-device handles. Never retain a terminal, console, pipe
+or file, and never weaken the integrity level. Real service-account SACL
+acceptance and token layout remain manual Windows validation.
 - On OpenBSD, `stdio` alone covers `sendmsg(2)`/`recvmsg(2)` on an inherited
   connected channel without an address or descriptor passing; do not grant
   `unix` to Supervisor/Log/Storage/Crypto/Admin roles that create no sockets.

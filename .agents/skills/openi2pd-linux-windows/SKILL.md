@@ -414,9 +414,11 @@ worker exit; retain both without removing containment to change results.
   needs them to open the world-readable `\KnownDlls` namespace, otherwise a
   low-integrity child exits with `0xC0000022` (STATUS_ACCESS_DENIED) before
   main; private pipe and default DACLs still exclude both SIDs. `RunWindowsWorker`
-  pins stdio to NUL without inheriting a terminal or service pipe; when a
+  pins stdio to NUL without retaining a terminal or service pipe; when a
   low-integrity write-up open of unlabelled `\Device\Null` is denied, use a
-  read-only NUL handle instead of weakening the integrity level.
+  read-only NUL handle, and when any fresh open is denied accept the
+  supervisor's inherited handles only after validating all three as
+  non-console character-device handles. Never weaken the integrity level.
 - `AcceptBound()` requires the expected container for every AppContainer
   role, rejects a container for restricted-token roles and requires the peer
   low-integrity level. `AcceptBoundTestPeer()` is an explicit test-only

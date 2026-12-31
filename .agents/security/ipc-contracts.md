@@ -42,9 +42,10 @@ Canonical human reference:
   validated for type/mode/ownership/single link and closed on every
   rejection path. Unix worker layout keeps 0/1/2=/dev/null, 3=channel,
   4=optional delegated root, 5=one-shot identity and closes >=6. Windows
-  worker entry repins 0/1/2 to NUL, using a read-only NUL handle for
-  stdout/stderr when a low-integrity write-up open is denied; stdio is never
-  a log sink or IPC channel.
+  worker entry pins 0/1/2 to NUL, using a read-only NUL handle for
+  stdout/stderr when a low-integrity write-up open is denied, or retaining the
+  spawn's inherited 0/1/2 only when all three validate as non-console
+  character-device handles; stdio is never a log sink or IPC channel.
 - Bounded behavior: per-operation timeouts, frame/text/path/error bounds,
   single-flight request IDs, generation fencing, no replay after ambiguous
   writes, one bounded cancellation/violation budget, backpressure and

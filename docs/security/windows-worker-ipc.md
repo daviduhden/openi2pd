@@ -145,12 +145,15 @@ reconnects by name; standard handles are an explicit startup capability,
 not an IPC channel. The allowlist and its backing storage remain alive
 until process creation completes. Failure to install it aborts the spawn.
 
-`RunWindowsWorker` repins its standard handles to NUL before parsing the
-worker arguments. A low-integrity worker may be denied a write-up open of an
-unlabelled `\Device\Null`; in that case stdout and stderr use a read-only NUL
-handle instead. This remains fail-closed because workers never use stdio as
-a log sink or IPC channel, so accidental output cannot reach an inherited
-terminal or service-manager pipe.
+`RunWindowsWorker` pins its standard handles to NUL before parsing the worker
+arguments. A low-integrity worker may be denied a write-up open of an
+unlabelled `\Device\Null`; stdout and stderr then use a read-only NUL handle
+when a read-only open succeeds. If a fresh open is denied altogether, the
+supervisor's inherited standard handles are accepted only when all three
+validate as non-console character-device handles; the spawn handle allowlist
+supplies NUL there. This remains fail-closed because workers never use stdio
+as a log sink or IPC channel, so a console, pipe or file is rejected and
+accidental output cannot reach an inherited terminal or service-manager pipe.
 
 The 64 MiB process/job memory limit rejects excessive commit requests; it
 does not automatically terminate the Job. A DLL initialization failure can

@@ -3427,16 +3427,39 @@ namespace
 		OutputDebugStringA ("\n");
 	}
 
+	bool InheritedWorkerStandardHandlesAreSafeSink ()
+	{
+		// The supervisor's explicit handle list supplies NUL handles. A
+		// directly invoked worker must not keep an operator terminal, console,
+		// pipe or file here. NUL and similar character devices are not
+		// consoles; GetConsoleMode rejects an interactive terminal.
+		STARTUPINFOW startup { };
+		GetStartupInfoW (&startup);
+		if (!(startup.dwFlags & STARTF_USESTDHANDLES)) return false;
+		const HANDLE handles[] = { startup.hStdInput, startup.hStdOutput, startup.hStdError };
+		for (HANDLE handle : handles)
+		{
+			if (!handle || handle == INVALID_HANDLE_VALUE) return false;
+			DWORD flags = 0;
+			if (!GetHandleInformation (handle, &flags)) return false;
+			if (GetFileType (handle) != FILE_TYPE_CHAR) return false;
+			DWORD mode = 0;
+			if (GetConsoleMode (handle, &mode)) return false;
+		}
+		return true;
+	}
+
 	bool PinWorkerStandardHandles ()
 	{
 		// A directly invoked worker must not inherit the operator's terminal
 		// or a service-manager log pipe. There is no descriptor channel on
 		// Windows, so stdio is a pure liability for every role. The worker
 		// runs at low mandatory integrity; \Device\Null is unlabelled
-		// (medium) on some Windows builds, so opening it for write is denied
-		// there. The worker never writes stdio, so a read-only NUL handle is
-		// the fail-closed fallback that still replaces any inherited terminal
-		// or log pipe.
+		// (medium) on some Windows builds, so opening it can be denied there.
+		// In that case accept the supervisor's inherited NUL handles only after
+		// validating all three as non-console character-device handles. The
+		// worker never writes stdio, so a read-only NUL output handle is also a
+		// fail-closed fallback when a fresh open succeeds only for reading.
 		SECURITY_ATTRIBUTES attributes { };
 		attributes.nLength = sizeof (attributes);
 		attributes.bInheritHandle = FALSE;
@@ -3445,13 +3468,13 @@ namespace
 				nullptr);
 		};
 		HANDLE input = openNull (GENERIC_READ);
-		if (input == INVALID_HANDLE_VALUE) return false;
+		if (input == INVALID_HANDLE_VALUE) return InheritedWorkerStandardHandlesAreSafeSink ();
 		HANDLE output = openNull (GENERIC_WRITE);
 		if (output == INVALID_HANDLE_VALUE && GetLastError () == ERROR_ACCESS_DENIED) output = openNull (GENERIC_READ);
 		if (output == INVALID_HANDLE_VALUE)
 		{
 			CloseHandle (input);
-			return false;
+			return InheritedWorkerStandardHandlesAreSafeSink ();
 		}
 		if (!SetStdHandle (STD_INPUT_HANDLE, input) || !SetStdHandle (STD_OUTPUT_HANDLE, output)
 			|| !SetStdHandle (STD_ERROR_HANDLE, output))

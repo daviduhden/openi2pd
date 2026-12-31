@@ -678,10 +678,10 @@ i2p::expected<std::wstring, std::string> MakePrivatePipeName (std::string_view e
 i2p::expected<std::wstring, std::string> MakeRandomPipeName ();
 
 /*
- * Entry point of an exec'ed Windows worker. It pins standard
- * descriptors to
- * NUL (falling back to a read-only NUL handle when a low-integrity write-up
- * open is denied), connects to the supervisor pipe bound to the given parent
+ * Entry point of an exec'ed Windows worker. It pins standard descriptors to
+ * NUL (falling back to a read-only NUL handle or validated inherited
+ * non-console character-device handles when a low-integrity fresh open is
+ * denied), connects to the supervisor pipe bound to the given parent
  * PID/session, sends the WorkerHello frame with the spawn nonce, binds the
  * role and serves only control frames. It never initialises or runs the
  * router: a role without a Windows data-plane backend answers a data frame
