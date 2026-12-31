@@ -47,6 +47,11 @@ my @required = qw(
   docs/img/logo.png
   docs/img/favicon.ico
   Win32/openi2pd.ico
+  Win32/Resource.rc
+  Win32/Resource.rc2
+  Win32/ResourceTui.rc2
+  Win32/ResourceMail.rc2
+  Win32/ResourceIrc.rc2
   android/app/src/main/res/mipmap-anydpi/ic_launcher.xml
   android/app/src/main/res/mipmap-anydpi-v33/ic_launcher.xml
   docs/branding/README.md
@@ -67,22 +72,28 @@ my @required = qw(
 
 my @semantic_icons = qw(
   router network transport peers tunnels destinations services address-book
-  statistics diagnostics logs settings security privacy mail irc torrents
-  storage notifications help about start stop connect disconnect sync download
-  upload pause resume verify encryption signature verified unverified warning
-  error
+  statistics diagnostics logs logs-empty dashboard more search reload battery
+  check info graceful contacts transfers settings security privacy mail irc
+  torrents storage notifications help about start stop connect disconnect sync
+  download upload pause resume verify encryption signature verified unverified
+  warning error
 );
 
 my @new_branding_canonical = qw(
   assets/branding/wordmark.svg
+  assets/branding/wordmark-light.svg
+  assets/branding/wordmark-monochrome.svg
   assets/branding/logo-vertical.svg
   assets/branding/logo-horizontal-light.svg
   assets/branding/logo-horizontal-dark.svg
   assets/branding/logo-horizontal-monochrome.svg
+  assets/branding/logo-horizontal-monochrome-light.svg
+  assets/branding/logo-horizontal-high-contrast.svg
   assets/branding/symbol-light.svg
   assets/branding/symbol-dark.svg
   assets/branding/symbol-monochrome.svg
   assets/branding/symbol-monochrome-light.svg
+  assets/branding/symbol-high-contrast.svg
   assets/branding/logo-monochrome-light.svg
   assets/branding/logo-high-contrast.svg
   assets/branding/icon-small.svg
@@ -235,23 +246,41 @@ sub parse_windows_installer {
     return ( \%settings, \%messages, \%icons, \@languages );
 }
 
+my @windows_message_names =
+  qw(RouterHint ConsoleHint MailHint IrcHint ManualHint ReadmeHint);
+
 sub check_windows_shortcuts {
     my ( $icons, $messages ) = @_;
     my %targets = (
-        Router  => [ 'openi2pd',        '{app}\i2pd.exe' ],
-        Console => [ 'openi2pd TUI',    '{app}\i2pd-tui.exe' ],
-        Manual  => [ 'openi2pd Manual', '{win}\hh.exe' ],
-        Readme  => [ 'Readme',          '{app}\Readme.txt' ],
+        Router  => [ 'openi2pd',        '{app}\i2pd.exe',     'RouterHint',  undef ],
+        Console => [ 'openi2pd TUI',    '{app}\i2pd-tui.exe', 'ConsoleHint', 'Tui' ],
+        Mail    => [ 'openi2pd Mail',   '{app}\i2pd-mail.exe', 'MailHint',   'Mail' ],
+        Irc     => [ 'openi2pd IRC',    '{app}\i2pd-irc.exe', 'IrcHint',    'Irc' ],
+        Manual  => [ 'openi2pd Manual', '{win}\hh.exe',       'ManualHint',  undef ],
+        Readme  => [ 'Readme',          '{app}\Readme.txt',   'ReadmeHint',  undef ],
     );
+    my %expected_names = map { $targets{$_}[0] => 1 } keys %targets;
     for my $kind ( sort keys %targets ) {
-        my ( $name, $path ) = @{ $targets{$kind} };
+        my ( $name, $path, $hint, $icon_kind ) = @{ $targets{$kind} };
         my $line = $icons->{$name} // '';
-        my $hint = $kind . 'Hint';
         launcher_error("$name shortcut")
           unless $line =~ /;\h*Filename:\h*"\Q$path\E"(?:;|$)/x
-          && $line =~ /;\h*Comment:\h*"\{cm:$hint\}"(?:;|$)/x;
+          && $line =~ /;\h*Comment:\h*"\{cm:\Q$hint\E\}"(?:;|$)/x;
         launcher_error("$name shortcut arguments")
           if $kind ne 'Manual' && $line =~ /;\h*Parameters\h*:/ix;
+        if ( defined $icon_kind ) {
+            my $macro = "I2Pd_${icon_kind}Icon";
+            launcher_error("$name shortcut icon")
+              unless $line =~ /;\h*IconFilename:\h*\{\#\Q$macro\E\}(?:;|$)/x;
+            launcher_error("$name shortcut flags")
+              unless $line =~ /;\h*Flags:\h*[^;]*\bcreateonlyiffileexists\b/x;
+        }
+    }
+    for my $name ( sort keys %$icons ) {
+        next if $expected_names{$name};
+        launcher_error("unexpected Windows shortcut $name");
+    }
+    for my $hint (@windows_message_names) {
         for my $lang (qw(en es ru zhHans)) {
             my $key = "$lang.$hint";
             launcher_error("installer $key")
@@ -275,7 +304,7 @@ sub check_windows_languages {
         my $language_guard = qr/$language_define$language_end/mx;
         launcher_error("installer language guard $lang")
           unless $setup =~ $language_guard
-          && $setup =~ /^\#ifdef\h+I2Pd_$file\n(?:$lang\.\w+=[^\n]*\n){4}\#endif$/mx;
+          && $setup =~ /^\#ifdef\h+I2Pd_$file\n(?:$lang\.\w+=[^\n]*\n){6}\#endif$/mx;
     }
     return;
 }
@@ -287,6 +316,42 @@ sub check_windows_launchers {
       unless $rc =~ /^MAINICON\h+ICON\h+"openi2pd\.ico"$/mx;
     launcher_error('Windows product name')
       unless $version =~ /^\h*VALUE\h+"ProductName",\h*"openi2pd"$/mx;
+
+    my %optional_resources = (
+        'Win32/ResourceTui.rc2' => [
+            'openi2pd terminal user interface', 'i2pd-tui.exe',
+            'i2pd-tui', 'I2PD_APP_ICON_TUI', 'openi2pd-tui.ico',
+        ],
+        'Win32/ResourceMail.rc2' => [
+            'openi2pd mail client', 'i2pd-mail.exe',
+            'i2pd-mail', 'I2PD_APP_ICON_MAIL', 'openi2pd-mail.ico',
+        ],
+        'Win32/ResourceIrc.rc2' => [
+            'openi2pd IRC client', 'i2pd-irc.exe',
+            'i2pd-irc', 'I2PD_APP_ICON_IRC', 'openi2pd-irc.ico',
+        ],
+    );
+    for my $rel ( sort keys %optional_resources ) {
+        my ( $description, $original, $internal, $define, $ico ) =
+          @{ $optional_resources{$rel} };
+        my $text = launcher_source($rel);
+        launcher_error("$rel product name")
+          unless $text =~ /^\h*VALUE\h+"ProductName",\h*"openi2pd"$/mx;
+        launcher_error("$rel file description")
+          unless $text =~ /^\h*VALUE\h+"FileDescription",\h*"\Q$description\E"$/mx;
+        launcher_error("$rel original filename")
+          unless $text =~ /^\h*VALUE\h+"OriginalFilename",\h*"\Q$original\E"$/mx;
+        launcher_error("$rel internal name")
+          unless $text =~ /^\h*VALUE\h+"InternalName",\h*"\Q$internal\E"$/mx;
+        my $icon_block = qr/
+          ^\#if\h+defined\(\Q$define\E\)\h*\n
+          \h*MAINICON\h+ICON\h+"\Q$ico\E"\h*\n
+          \h*\#else\h*\n
+          \h*MAINICON\h+ICON\h+"openi2pd\.ico"\h*\n
+          \h*\#endif\h*$
+        /mx;
+        launcher_error("$rel icon fallback") unless $text =~ $icon_block;
+    }
 
     # Inspect literal source entries. Only ISCC can confirm which
     # language files exist and which preprocessor branches apply.
@@ -310,6 +375,44 @@ sub check_windows_launchers {
           unless ( $settings->{$key} // '' ) eq $identity{$key};
     }
     check_windows_shortcuts( $icons, $messages );
+
+    my %installer_icons = (
+        TUI  => [ 'openi2pd-tui.ico',  'I2Pd_TuiIcon',  'I2Pd_HasTuiIcon' ],
+        Mail => [ 'openi2pd-mail.ico', 'I2Pd_MailIcon', 'I2Pd_HasMailIcon' ],
+        IRC  => [ 'openi2pd-irc.ico',  'I2Pd_IrcIcon',  'I2Pd_HasIrcIcon' ],
+    );
+    for my $kind ( sort keys %installer_icons ) {
+        my ( $ico, $var, $has ) = @{ $installer_icons{$kind} };
+        my $probe    = 'AddBackslash(SourcePath) + "..\\Win32\\' . $ico . '"';
+        my $distinct = '{app}\\' . $ico;
+        my $fallback = '{app}\\i2pd.exe';
+        my $selection_block = qr/
+          ^\#ifexist\h+\Q$probe\E\h*\n
+          \h*\#define\h+\Q$var\E\h+"\Q$distinct\E"\h*\n
+          \h*\#define\h+\Q$has\E\h*\n
+          \#else\h*\n
+          \h*\#define\h+\Q$var\E\h+"\Q$fallback\E"\h*\n
+          \#endif\h*$
+        /mx;
+        launcher_error("installer $kind icon fallback")
+          unless $setup =~ $selection_block;
+        my $source_line =
+          "Source: ..\\Win32\\$ico; DestDir: {app}; DestName: $ico; Flags: ignoreversion";
+        my $source_block = qr/
+          ^\#ifdef\h+\Q$has\E\h*\n
+          \h*\Q$source_line\E\h*\n
+          \#endif\h*$
+        /mx;
+        launcher_error("installer $kind icon source")
+          unless $setup =~ $source_block;
+    }
+    my %expected_ico = map { $_->[0] => 1 } values %installer_icons;
+    while ( $setup =~ /\.\.\\Win32\\(openi2pd-[A-Za-z0-9_-]+\.ico)/gx ) {
+        my $ico = $1;
+        launcher_error("unexpected Win32 icon reference $ico")
+          unless $expected_ico{$ico};
+    }
+
     launcher_error('installer icon')
       unless ( $settings->{SetupIconFile} // '' ) eq '..\Win32\openi2pd.ico';
     if ( index( $icons->{'openi2pd Manual'} // '',
@@ -317,9 +420,6 @@ sub check_windows_launchers {
     {
         launcher_error('manual shortcut target');
     }
-    launcher_error('TUI shortcut icon')
-      unless ( $icons->{'openi2pd TUI'} // '' ) =~
-      /;\h*IconFilename:\h*"\{app\}\\i2pd\.exe"(?:;|$)/x;
     my $english = 'Name: "en"; MessagesFile: "compiler:Default.isl"';
     launcher_error('installer English fallback')
       unless ( $languages->[0] // '' ) eq $english;
@@ -835,6 +935,8 @@ my @required_semantic_roles = qw(
   ic-launcher-background chart-download chart-upload chart-grid
 );
 
+my @required_themes = qw(light dark high-contrast oled);
+
 sub check_token_assets {
     my $palette_rel = 'assets/branding/colors/palette.json';
     my $palette     = decode_json_rel($palette_rel);
@@ -872,11 +974,11 @@ sub check_token_assets {
         }
         my $themes = $palette->{themes};
         if ( ref $themes ne 'HASH' ) {
-            print STDERR "$palette_rel is missing light/dark themes\n";
+            print STDERR "$palette_rel is missing required theme sets\n";
             $failed++;
         }
         else {
-            for my $theme (qw(light dark)) {
+            for my $theme (@required_themes) {
                 my $tokens = $themes->{$theme};
                 if ( ref $tokens ne 'HASH' ) {
                     print STDERR "$palette_rel is missing $theme theme\n";
@@ -911,9 +1013,21 @@ sub check_token_assets {
     if ( defined $css ) {
         for my $role (@required_semantic_roles) {
             my $count = () = $css =~ /--oi-\Q$role\E\s*:/gx;
-            if ( $count < 2 ) {
+            if ( $count < scalar @required_themes ) {
                 print STDERR
-"$css_rel must define --oi-$role for light and dark themes\n";
+"$css_rel must define --oi-$role for every required theme\n";
+                $failed++;
+            }
+        }
+        my %theme_selector = (
+            'high-contrast' => ':root[data-theme="high-contrast"]',
+            'oled'          => ':root[data-theme="oled"]',
+        );
+        for my $theme ( sort keys %theme_selector ) {
+            my $needle = $theme_selector{$theme};
+            if ( index( $css, $needle ) < 0 ) {
+                print STDERR
+"$css_rel must define the $theme theme block ($needle)\n";
                 $failed++;
             }
         }
@@ -941,7 +1055,7 @@ sub check_token_assets {
             $failed++;
         }
         else {
-            for my $theme (qw(light dark)) {
+            for my $theme (@required_themes) {
                 my $tokens_for_theme = $token_themes->{$theme};
                 if ( ref $tokens_for_theme ne 'HASH' ) {
                     print STDERR "$tokens_rel missing $theme colour tokens\n";
@@ -1185,15 +1299,16 @@ Read-only validator for the visual identity. It fails when:
 =item *
 
 the desktop entry or Windows shortcuts lose their localized labels,
-target the wrong executable or drop the application icon or product name;
+target the wrong executable, drop the application icon or product name, or
+reference an unexpected shortcut, icon or installer fallback;
 
 =item *
 
 a required asset is missing (canonical SVG variants, the wordmark, app and
 semantic icon sets, the GitHub artwork sources, machine-readable palette and
 design tokens, the known terminal and guideline assets, the MkDocs mirror
-under F<docs/assets/branding/>, the Windows ICO, the Android adaptive-icon
-descriptors, or the branding pages);
+under F<docs/assets/branding/>, the Windows ICO and resource scripts, the
+Android adaptive-icon descriptors, or the branding pages);
 
 =item *
 
@@ -1217,8 +1332,8 @@ byte-identical alias of F<logo.svg> or F<symbol.svg>;
 
 F<assets/branding/colors/palette.json>, F<assets/branding/colors/palette.css>
 or F<assets/branding/design-tokens.json> is missing, malformed or omits a
-required semantic role or token group, or a CSS file contains a non-canonical
-or non-six-digit colour literal;
+required light, dark, high-contrast or OLED semantic role or token group, or a
+CSS file contains a non-canonical or non-six-digit colour literal;
 
 =item *
 
@@ -1259,8 +1374,8 @@ action icons are deliberately not checked because they use a theme tint, not
 a brand colour.
 
 F<assets/branding/colors/palette.json> and F<assets/branding/colors/palette.css>
-must provide every required light/dark semantic role, while
-F<assets/branding/design-tokens.json> must provide the colour, typography,
+must provide every required light, dark, high-contrast and OLED semantic role,
+while F<assets/branding/design-tokens.json> must provide the colour, typography,
 spacing, dimension, shape, border, elevation, motion, interaction, semantic,
 iconography and platform-mapping groups. JSON is parsed with core JSON::PP.
 The mirror sync helper is F<tools/scripts/sync-branding-assets.sh>; this

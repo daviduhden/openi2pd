@@ -15,6 +15,9 @@ come from the existing project documentation and packaging metadata.
   <project_license>BSD-3-Clause</project_license>
   <name>openi2pd TUI</name>
   <summary>Monitor and control the running openi2pd router in a terminal</summary>
+  <summary xml:lang="es">Supervisa y controla desde el terminal el router openi2pd en ejecución</summary>
+  <summary xml:lang="ru">Следите за работой маршрутизатора openi2pd и управляйте им в терминале</summary>
+  <summary xml:lang="zh_CN">在终端中监控和管理正在运行的 openi2pd 路由器</summary>
   <description>
     <p>
       openi2pd is a native C++23 I2P router. The i2pd-tui client is the
@@ -24,6 +27,31 @@ come from the existing project documentation and packaging metadata.
     <p>
       i2pd-tui connects to the openi2pd router and does not start a second
       router or a service.
+    </p>
+    <p xml:lang="es">
+      openi2pd es un router I2P nativo en C++23. El cliente i2pd-tui es la
+      interfaz de terminal nativa para supervisar y controlar un router en
+      ejecución a través de su socket local o canal con nombre.
+    </p>
+    <p xml:lang="es">
+      i2pd-tui se conecta al router openi2pd y no inicia un segundo router ni
+      un servicio.
+    </p>
+    <p xml:lang="ru">
+      openi2pd — нативный маршрутизатор I2P на C++23. Клиент i2pd-tui — это
+      нативный терминальный интерфейс для мониторинга и управления работающим
+      маршрутизатором через локальный сокет или именованный канал.
+    </p>
+    <p xml:lang="ru">
+      i2pd-tui подключается к маршрутизатору openi2pd и не запускает второй
+      маршрутизатор или службу.
+    </p>
+    <p xml:lang="zh_CN">
+      openi2pd 是使用 C++23 编写的原生 I2P 路由器。i2pd-tui 客户端是原生
+      终端界面，用于通过本地套接字或命名管道监控和管理正在运行的路由器。
+    </p>
+    <p xml:lang="zh_CN">
+      i2pd-tui 连接到 openi2pd 路由器，不会启动第二个路由器或服务。
     </p>
   </description>
   <launchable type="desktop-id">openi2pd.desktop</launchable>

@@ -1,0 +1,18 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: reload icon.
+
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-labelledby="title"><title id="title">reload</title>
+<metadata>
+Copyright (c) 2026, David Uhden Collado
+SPDX-License-Identifier: BSD-3-Clause
+</metadata>
+<g fill="none" stroke="#162737" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<path d="M20 11a8 8 0 00-14.3-4L4 9"/>
+<path d="M4 5v4h4"/>
+<circle cx="12" cy="12" r="1.5" fill="#007C7A" stroke="none"/>
+</g>
+</svg>

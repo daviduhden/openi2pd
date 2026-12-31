@@ -23,10 +23,14 @@ Never edit a mirror copy as an independent original.
 | `logo.svg` | SVG, transparent | Retained vertical lockup, 1254×1254 viewBox |
 | `logo-vertical.svg` | SVG, transparent | Documented byte-identical alias of `logo.svg` |
 | `wordmark.svg` | SVG, transparent | Standalone lowercase wordmark |
+| `wordmark-light.svg` | SVG, transparent | Wordmark with light-on-dark fills for navy/dark surfaces |
+| `wordmark-monochrome.svg` | SVG, transparent | Single-ink navy wordmark for light backgrounds |
 | `logo-horizontal.svg` | SVG, transparent | Retained horizontal lockup, 1280×480 viewBox |
 | `logo-horizontal-light.svg` | SVG, transparent | Light-on-dark horizontal lockup for navy/dark surfaces |
 | `logo-horizontal-dark.svg` | SVG, transparent | Dark-on-light horizontal lockup for light surfaces |
 | `logo-horizontal-monochrome.svg` | SVG, transparent | Single-ink horizontal lockup |
+| `logo-horizontal-monochrome-light.svg` | SVG, transparent | Single-ink white horizontal lockup for dark backgrounds |
+| `logo-horizontal-high-contrast.svg` | SVG, transparent | High-contrast horizontal lockup on the navy/white monochrome geometry |
 | `logo-light.svg` | SVG, transparent | Retained variant for dark backgrounds |
 | `logo-dark.svg` | SVG, transparent | Retained variant for light backgrounds |
 | `logo-monochrome.svg` | SVG, transparent | Retained single-ink lockup; white node openings |
@@ -35,18 +39,19 @@ Never edit a mirror copy as an independent original.
 | `symbol.svg` | SVG, transparent | Square 1024×1024 standalone mark |
 | `symbol-light.svg`, `symbol-dark.svg` | SVG, transparent | Contrast-specific standalone symbols; `symbol-dark.svg` is the documented byte-identical alias of `symbol.svg` |
 | `symbol-monochrome.svg`, `symbol-monochrome-light.svg` | SVG, transparent | Single-ink standalone symbols |
+| `symbol-high-contrast.svg` | SVG, transparent | High-contrast standalone symbol on the navy/white monochrome geometry |
 | `icon-small.svg` | SVG, 64×64 output, 1024 canonical viewBox | Canonical-symbol export for small UI/launcher use |
 | `icon-distribution.svg` | SVG, 512×512 output, 1024 canonical viewBox | Canonical-symbol export for distribution/store/installer generation |
-| `icons/app/openi2pd-*.svg` | SVG, 64×64 viewBox | Router, TUI, CLI, torrents, mail and IRC application icons with shared palette |
-| `icons/scalable/*.svg` | SVG, 24×24 viewBox | 37 semantic UI/action icons (router, network, transport, peers, tunnels, destinations, services, address book, statistics, diagnostics, logs, settings, security, privacy, mail, IRC, torrents, storage, notifications, help, about, start/stop/connect/sync/transfer/trust/state actions) |
-| `icons/monochrome/*.svg` | SVG, monochrome | Tintable UI/status family for high contrast, themed Android icons and monochrome surfaces |
+| `icons/app/openi2pd-*.svg` | SVG, 64×64 viewBox | Router, TUI, CLI, torrents, mail and IRC application icons sharing the canonical symbol geometry and navy plate, each with a distinct additive badge |
+| `icons/scalable/*.svg` | SVG, 24×24 viewBox | 48 semantic UI/action icons (the existing router/client/status actions plus `dashboard`, `more`, `search`, `reload`, `battery`, `check`, `info`, `graceful`, `logs-empty`, `contacts` and `transfers`) |
+| `icons/monochrome/*.svg` | SVG, monochrome | 48-icon tintable UI/status family matching the scalable set for high contrast, themed Android icons and monochrome surfaces |
 | `logo.png` | PNG, transparent | Rasterized from `logo.svg` at 1254×1254 |
 | `symbol.png` | PNG, transparent | Rasterized from `symbol.svg` at 1024×1024 |
 | `logo-original.png` | PNG, RGBA | Supplied original reference, 1254×1254, unchanged with C2PA/generative-origin metadata |
-| `colors.md` | Markdown | Canonical color tokens, semantic roles and contrast checks |
-| `colors/palette.json` | JSON | Machine-readable palette export matching `colors.md` |
-| `colors/palette.css` | CSS | Palette custom-property export matching `colors.md` |
-| `design-tokens.json` | JSON | Machine-readable design tokens, role maps and scales |
+| `colors.md` | Markdown | Canonical color tokens, light/dark/high-contrast/OLED semantic roles and contrast checks |
+| `colors/palette.json` | JSON | Machine-readable palette export with `light`, `dark`, `high-contrast` and `oled` theme sets matching `colors.md` |
+| `colors/palette.css` | CSS | Palette custom-property export for the four theme sets matching `colors.md` |
+| `design-tokens.json` | JSON | Machine-readable design tokens, four color theme sets, role maps and scales |
 | `github/banner.svg` | SVG, 1280×360 | README/documentation wide banner source |
 | `github/social-preview.svg` | SVG, 1280×640 | Repository social-preview source; manual raster upload only |
 | `terminal/ascii-logo.txt`, `terminal/unicode-logo.txt` | Text | Optional full text marks with ASCII and Unicode variants |
@@ -70,6 +75,8 @@ thousands of polygons.
 | `contrib/artwork/openi2pd-256.png` | `assets/branding/symbol.svg` | 256×256 hicolor packaging icon |
 | `contrib/artwork/open-i2pd-icon.svg` | `assets/branding/symbol.svg` | Legacy packaging filename; byte-identical vector copy. CMake installs the canonical `symbol.svg` as `openi2pd.svg` |
 | `Win32/openi2pd.ico` | `assets/branding/symbol.svg` | 16–256 px Windows executable/installer icon (16, 24, 32, 48, 64, 128, 256) |
+| `Win32/Resource.rc`, `Win32/Resource.rc2` | `Win32/openi2pd.ico` | Windows router icon/version resources; `Resource.rc` includes `Resource.rc2` |
+| `Win32/ResourceTui.rc2`, `Win32/ResourceMail.rc2`, `Win32/ResourceIrc.rc2` | `assets/branding/icons/app/openi2pd-{tui,mail,irc}.svg` / `Win32/openi2pd.ico` fallback | Per-application Windows VERSIONINFO and conditional icon resources for `i2pd-tui`, `i2pd-mail` and `i2pd-irc`; distinct `openi2pd-{tui,mail,irc}.ico` files remain pending generation and embed the interim `openi2pd.ico` when absent |
 | Android `mipmap-anydpi/ic_launcher.xml`, `mipmap-anydpi-v33/ic_launcher.xml` | `assets/branding/symbol.svg` / icon sources | Adaptive and Android 13+ themed icon (minSdk 29; no legacy PNG mipmaps) |
 | Android `drawable/ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml` | `assets/branding/symbol.svg` / icon sources | Adaptive and themed icon layers |
 | Android `drawable/ic_logo*.xml` | `assets/branding/symbol.svg` / icon sources | In-app, toolbar, notification and tile marks |
@@ -78,9 +85,18 @@ thousands of polygons.
 The [desktop entry](../../contrib/openi2pd.desktop) starts `i2pd-tui`
 in a terminal. Its translated labels refer to the openi2pd router and
 the icon name stays `openi2pd`. The [Windows installer](../packaging/WINDOWS.md#start-menu-and-desktop-languages)
-uses consistent shortcut filenames across languages. Preserve the
-installer ID, existing data paths, single-instance window class and
-`i2pdService` identifier when revising visible text.
+uses consistent shortcut filenames across languages: `openi2pd`,
+`openi2pd TUI`, `openi2pd Mail`, `openi2pd IRC`, `openi2pd Manual` and
+`Readme`. Optional-application shortcuts use `createonlyiffileexists`,
+`IconFilename` macros `{#I2Pd_TuiIcon}`, `{#I2Pd_MailIcon}` and
+`{#I2Pd_IrcIcon}`, and `#ifexist` fallback to `{app}\i2pd.exe` when the
+pending distinct `openi2pd-{tui,mail,irc}.ico` files are not generated.
+Localized shortcut comments use the `RouterHint`, `ConsoleHint`,
+`MailHint`, `IrcHint`, `ManualHint` and `ReadmeHint` messages in English,
+Spanish, Russian and Simplified Chinese. Preserve the installer ID,
+existing data paths, single-instance window class, `i2pdService` identifier
+and technical executable names `i2pd-mail`/`i2pd-irc` when revising visible
+text.
 
 ## Mirror workflow
 
@@ -138,9 +154,9 @@ Current static coverage, as implemented by the script source:
 - checks the required expanded asset inventory (retained root masters, new
   logo/symbol/wordmark variants, icon-small/distribution, app and
   scalable/monochrome icon sets, palette/design-token exports, GitHub art,
-  terminal text marks and the three guideline files) plus the docs mirror,
-  rejecting missing required files and missing, different or extra mirror
-  files while preserving the pinned original;
+  terminal text marks, Windows resource scripts and the three guideline
+  files) plus the docs mirror, rejecting missing required files and missing,
+  different or extra mirror files while preserving the pinned original;
 - requires the SVG documents to be standalone vector geometry with `<svg>`,
   `<path>`/shapes and `viewBox` and rejects embedded raster/data URIs, fonts,
   style blocks, gradients, scripts, remote references, `foreignObject` and
@@ -150,14 +166,15 @@ Current static coverage, as implemented by the script source:
   `logo.svg`, `symbol-dark.svg` to `symbol.svg`, and the legacy packaging SVG
   copy to `symbol.svg`);
 - parses `colors/palette.json`, `colors/palette.css` and `design-tokens.json`
-  for required light/dark semantic roles, token groups, malformed JSON and
-  canonical hex literals, and validates CSS color literals in
-  `docs/stylesheets/brand.css` and `palette.css`;
+  for the required light, dark, high-contrast and OLED semantic roles, token
+  groups, malformed JSON and canonical hex literals, and validates CSS color
+  literals in `docs/stylesheets/brand.css` and `palette.css`;
 - checks palette literals in Android XML, `tui/Theme.h`,
   `docs/stylesheets/brand.css` and `libi2pd_client/HTTPProxy.cpp` against
   `assets/branding/colors.md`, and checks brand SVG/Android vector fills; and
 - validates the localized desktop and Windows shortcut/installer launcher
-  strings.
+  strings, Windows resource identity scripts, conditional optional-client
+  icon installation and fallback selection.
 
 The validator is still static only. It does not render SVGs, inspect raster
 pixels or validate Android launcher/themed-icon behavior, TUI monochrome/

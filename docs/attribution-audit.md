@@ -67,7 +67,7 @@ PurpleI2P header. New fork-only files use the short `LICENSE` reference.
 | `docs/file-headers.md`, `docs/torrent/snark-compatibility.md` | Project-authored documentation under BSD-3-Clause, with matching SPDX identifiers |
 | `docs/about/license.md` | Documentation license text |
 | `tools/LICENSE` | BSD license for imported tools (as published upstream) |
-| `Win32/Resource.rc2`, `build/win_installer.iss`, `build/build_mingw.cmd` | `LegalCopyright` / copyright notices |
+| `Win32/Resource.rc2`, `Win32/ResourceTui.rc2`, `Win32/ResourceMail.rc2`, `Win32/ResourceIrc.rc2`, `build/win_installer.iss`, `build/build_mingw.cmd` | `LegalCopyright` / copyright notices |
 | `debian/control`, current `debian/changelog` entry and `contrib/rpm/*.spec` `%changelog` entries | Required package maintainer contact, expressed as the openi2pd maintainers role; historical entries remain provenance |
 | Historical `debian/changelog` and `contrib/rpm/*.spec` `%changelog` entries | Historical attribution and packaging provenance |
 | `ChangeLog` | Historical project record |

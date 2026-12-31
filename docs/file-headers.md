@@ -47,9 +47,15 @@ for third-party licenses. The supplied logo-original.png is unchanged.
 | `android/fastlane/metadata/android/zh-CN/short_description.txt` | Exact-format package, store or protocol fixture data; retained without extra records. |
 | `android/fastlane/metadata/android/zh-CN/title.txt` | Exact-format package, store or protocol fixture data; retained without extra records. |
 | `android/gradle/wrapper/gradle-wrapper.jar` | Binary asset; an inline text header would corrupt its format. |
+| `assets/branding/colors/palette.json` | Machine-readable JSON palette; comment headers are not part of its format. |
+| `assets/branding/design-tokens.json` | Machine-readable JSON design tokens; comment headers are not part of its format. |
 | `assets/branding/logo-original.png` | Binary asset; an inline text header would corrupt its format. |
 | `assets/branding/logo.png` | Binary asset; an inline text header would corrupt its format. |
 | `assets/branding/symbol.png` | Binary asset; an inline text header would corrupt its format. |
+| `assets/branding/terminal/ascii-logo.txt` | Exact terminal text mark; an inline text header would alter rendered output. |
+| `assets/branding/terminal/compact-ascii.txt` | Exact terminal text mark; an inline text header would alter rendered output. |
+| `assets/branding/terminal/compact-unicode.txt` | Exact terminal text mark; an inline text header would alter rendered output. |
+| `assets/branding/terminal/unicode-logo.txt` | Exact terminal text mark; an inline text header would alter rendered output. |
 | `contrib/artwork/openi2pd-256.png` | Binary asset; an inline text header would corrupt its format. |
 | `contrib/certificates/family/gostcoin.crt` | Certificate or structured/exact-byte data; comment headers are not part of its format. |
 | `contrib/certificates/family/i2p-dev.crt` | Certificate or structured/exact-byte data; comment headers are not part of its format. |
@@ -99,9 +105,15 @@ for third-party licenses. The supplied logo-original.png is unchanged.
 | `debian/i2pd.tmpfile` | Symbolic link; target provenance is retained. |
 | `debian/source/format` | Exact-format package, store or protocol fixture data; retained without extra records. |
 | `docs/LICENSE` | Legal/provenance text; retained with the documentation license terms and attribution. |
+| `docs/assets/branding/colors/palette.json` | Machine-readable JSON palette mirror; comment headers are not part of its format. |
+| `docs/assets/branding/design-tokens.json` | Machine-readable JSON design-token mirror; comment headers are not part of its format. |
 | `docs/assets/branding/logo-original.png` | Binary asset; an inline text header would corrupt its format. |
 | `docs/assets/branding/logo.png` | Binary asset; an inline text header would corrupt its format. |
 | `docs/assets/branding/symbol.png` | Binary asset; an inline text header would corrupt its format. |
+| `docs/assets/branding/terminal/ascii-logo.txt` | Exact terminal text mark mirror; an inline text header would alter rendered output. |
+| `docs/assets/branding/terminal/compact-ascii.txt` | Exact terminal text mark mirror; an inline text header would alter rendered output. |
+| `docs/assets/branding/terminal/compact-unicode.txt` | Exact terminal text mark mirror; an inline text header would alter rendered output. |
+| `docs/assets/branding/terminal/unicode-logo.txt` | Exact terminal text mark mirror; an inline text header would alter rendered output. |
 | `docs/img/favicon.ico` | Binary asset; an inline text header would corrupt its format. |
 | `docs/img/logo.png` | Binary asset; an inline text header would corrupt its format. |
 | `docs/tutorials/media/http-1.png` | Binary asset; an inline text header would corrupt its format. |

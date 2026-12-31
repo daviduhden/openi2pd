@@ -126,3 +126,115 @@
     --oi-chart-grid: #273746;
   }
 }
+
+/* Explicit high-contrast theme tokens (Android HighContrast overlay). */
+:root[data-theme="high-contrast"] {
+  --oi-primary: #C8F5F2;
+  --oi-on-primary: #101C26;
+  --oi-primary-container: #00504E;
+  --oi-on-primary-container: #C8F5F2;
+  --oi-secondary: #D3E9FF;
+  --oi-on-secondary: #101C26;
+  --oi-secondary-container: #004A73;
+  --oi-on-secondary-container: #D3E9FF;
+  --oi-tertiary: #DCE7EF;
+  --oi-on-tertiary: #101C26;
+  --oi-tertiary-container: #273746;
+  --oi-on-tertiary-container: #DCE7EF;
+  --oi-accent: #C8F5F2;
+  --oi-background: #0B141C;
+  --oi-on-background: #E4EDF4;
+  --oi-surface: #0B141C;
+  --oi-on-surface: #E4EDF4;
+  --oi-surface-variant: #273746;
+  --oi-on-surface-variant: #E4EDF4;
+  --oi-surface-container: #0B141C;
+  --oi-surface-container-lowest: #0B141C;
+  --oi-surface-container-low: #0B141C;
+  --oi-surface-container-high: #273746;
+  --oi-surface-container-highest: #273746;
+  --oi-outline: #E4EDF4;
+  --oi-outline-variant: #91A2B1;
+  --oi-text: #E4EDF4;
+  --oi-text-muted: #E4EDF4;
+  --oi-focus: #D3E9FF;
+  --oi-selected: #123B3A;
+  --oi-selection: #123B3A;
+  --oi-disabled: #4A5A69;
+  --oi-success: #7ADFA0;
+  --oi-warning: #FFD48A;
+  --oi-error: #FFDAD6;
+  --oi-on-error: #101C26;
+  --oi-error-container: #93000A;
+  --oi-on-error-container: #FFDAD6;
+  --oi-information: #D3E9FF;
+  --oi-upload: #7CC7FF;
+  --oi-download: #59D8D4;
+  --oi-connecting: #FFD48A;
+  --oi-connected: #7ADFA0;
+  --oi-disconnected: #91A2B1;
+  --oi-degraded: #FFD48A;
+  --oi-verified: #7ADFA0;
+  --oi-encrypted: #C8F5F2;
+  --oi-unverified: #FFDAD6;
+  --oi-ic-launcher-background: #FFFFFF;
+  --oi-chart-download: #59D8D4;
+  --oi-chart-upload: #7CC7FF;
+  --oi-chart-grid: #273746;
+}
+
+/* Explicit OLED theme tokens (Android OLED black overlay). */
+:root[data-theme="oled"] {
+  --oi-primary: #59D8D4;
+  --oi-on-primary: #003735;
+  --oi-primary-container: #00504E;
+  --oi-on-primary-container: #C8F5F2;
+  --oi-secondary: #7CC7FF;
+  --oi-on-secondary: #002F4F;
+  --oi-secondary-container: #004A73;
+  --oi-on-secondary-container: #D3E9FF;
+  --oi-tertiary: #B7C7D6;
+  --oi-on-tertiary: #1B2B3A;
+  --oi-tertiary-container: #273746;
+  --oi-on-tertiary-container: #DCE7EF;
+  --oi-accent: #59D8D4;
+  --oi-background: #000000;
+  --oi-on-background: #E4EDF4;
+  --oi-surface: #000000;
+  --oi-on-surface: #E4EDF4;
+  --oi-surface-variant: #273746;
+  --oi-on-surface-variant: #C3D1DC;
+  --oi-surface-container: #273746;
+  --oi-surface-container-lowest: #000000;
+  --oi-surface-container-low: #101C26;
+  --oi-surface-container-high: #273746;
+  --oi-surface-container-highest: #273746;
+  --oi-outline: #91A2B1;
+  --oi-outline-variant: #273746;
+  --oi-text: #E4EDF4;
+  --oi-text-muted: #C3D1DC;
+  --oi-focus: #7CC7FF;
+  --oi-selected: #123B3A;
+  --oi-selection: #123B3A;
+  --oi-disabled: #4A5A69;
+  --oi-success: #7ADFA0;
+  --oi-warning: #FFD48A;
+  --oi-error: #FFB4AB;
+  --oi-on-error: #690005;
+  --oi-error-container: #93000A;
+  --oi-on-error-container: #FFDAD6;
+  --oi-information: #7CC7FF;
+  --oi-upload: #7CC7FF;
+  --oi-download: #59D8D4;
+  --oi-connecting: #FFD48A;
+  --oi-connected: #7ADFA0;
+  --oi-disconnected: #91A2B1;
+  --oi-degraded: #FFD48A;
+  --oi-verified: #7ADFA0;
+  --oi-encrypted: #59D8D4;
+  --oi-unverified: #FFB4AB;
+  --oi-ic-launcher-background: #FFFFFF;
+  --oi-chart-download: #59D8D4;
+  --oi-chart-upload: #7CC7FF;
+  --oi-chart-grid: #273746;
+}

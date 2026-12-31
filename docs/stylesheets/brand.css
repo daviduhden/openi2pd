@@ -13,11 +13,44 @@
 /*
  * Canonical light tokens. Numeric values mirror assets/branding/colors.md;
  * that file (with colors/palette.json, colors/palette.css and
- * design-tokens.json) is canonical. Keep both the light and dark token sets
- * complete so components do not fall back to a literal.
+ * design-tokens.json) is canonical and defines light, dark, high-contrast and
+ * OLED theme sets. The documentation consumes the light/dark sets through
+ * prefers-color-scheme here and the canonical typography tokens below; keep
+ * both colour sets complete so components do not fall back to a literal.
  */
 :root {
   color-scheme: light dark;
+
+  /* Canonical typography tokens from assets/branding/design-tokens.json.
+   * Pixel roles are expressed as rem equivalents so documented text remains
+   * resizable with the user's browser font size. No remote font is used. */
+  --oi-font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
+  --oi-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --oi-font-size-display: 2rem;
+  --oi-font-size-headline: 1.625rem;
+  --oi-font-size-title: 1.25rem;
+  --oi-font-size-body: 0.9375rem;
+  --oi-font-size-label: 0.8125rem;
+  --oi-font-size-caption: 0.75rem;
+  --oi-font-size-mono: 0.8125rem;
+  --oi-font-weight-display: 700;
+  --oi-font-weight-headline: 600;
+  --oi-font-weight-title: 600;
+  --oi-font-weight-body: 400;
+  --oi-font-weight-label: 600;
+  --oi-font-weight-caption: 400;
+  --oi-font-weight-mono: 400;
+  --oi-line-height-display: 1.2;
+  --oi-line-height-headline: 1.25;
+  --oi-line-height-title: 1.3;
+  --oi-line-height-body: 1.5;
+  --oi-line-height-label: 1.35;
+  --oi-line-height-caption: 1.4;
+  --oi-line-height-mono: 1.45;
+  --oi-letter-spacing-body: 0;
+  --oi-letter-spacing-label: 0.01em;
+  --oi-letter-spacing-caption: 0.01em;
+  --oi-letter-spacing-mono: 0;
 
   /* Core logo palette */
   --oi-teal: #00B2B4;
@@ -73,6 +106,11 @@
 
 body,
 .rst-content {
+  font-family: var(--oi-font-sans);
+  font-size: var(--oi-font-size-body);
+  font-weight: var(--oi-font-weight-body);
+  line-height: var(--oi-line-height-body);
+  letter-spacing: var(--oi-letter-spacing-body);
   color: var(--oi-on-surface);
   background: var(--oi-background);
 }
@@ -81,6 +119,13 @@ body,
 .wy-side-nav-search {
   background-color: var(--oi-nav-surface);
   color: var(--oi-on-dark);
+}
+
+.wy-nav-top,
+.wy-side-nav-search,
+.wy-nav-side,
+.wy-menu-vertical {
+  font-family: var(--oi-font-sans);
 }
 
 .wy-nav-top a,
@@ -96,6 +141,8 @@ body,
 }
 
 .wy-side-nav-search input[type="text"] {
+  font-family: var(--oi-font-sans);
+  font-size: var(--oi-font-size-body);
   background: var(--oi-input-surface);
   border-color: var(--oi-on-dark);
   color: var(--oi-on-dark);
@@ -147,16 +194,53 @@ body,
 .rst-content h4,
 .rst-content h5,
 .rst-content h6 {
+  font-family: var(--oi-font-sans);
+  letter-spacing: 0;
   color: var(--oi-on-surface);
+}
+
+.rst-content h1 {
+  font-size: var(--oi-font-size-display);
+  font-weight: var(--oi-font-weight-display);
+  line-height: var(--oi-line-height-display);
+}
+
+.rst-content h2 {
+  font-size: var(--oi-font-size-headline);
+  font-weight: var(--oi-font-weight-headline);
+  line-height: var(--oi-line-height-headline);
+}
+
+.rst-content h3 {
+  font-size: var(--oi-font-size-title);
+  font-weight: var(--oi-font-weight-title);
+  line-height: var(--oi-line-height-title);
+}
+
+.rst-content h4,
+.rst-content h5,
+.rst-content h6 {
+  font-size: var(--oi-font-size-label);
+  font-weight: var(--oi-font-weight-label);
+  line-height: var(--oi-line-height-label);
+  letter-spacing: var(--oi-letter-spacing-label);
 }
 
 .rst-content code,
 .rst-content tt {
+  font-family: var(--oi-font-mono);
+  font-size: var(--oi-font-size-mono);
+  line-height: var(--oi-line-height-mono);
+  letter-spacing: var(--oi-letter-spacing-mono);
   background: var(--oi-primary-container);
   color: var(--oi-on-primary-container);
 }
 
 .rst-content pre {
+  font-family: var(--oi-font-mono);
+  font-size: var(--oi-font-size-mono);
+  line-height: var(--oi-line-height-mono);
+  letter-spacing: var(--oi-letter-spacing-mono);
   background: var(--oi-surface-container-high);
   color: var(--oi-on-surface);
   border-color: var(--oi-outline-variant);
@@ -168,6 +252,11 @@ body,
 }
 
 .rst-content table.docutils thead th {
+  font-family: var(--oi-font-sans);
+  font-size: var(--oi-font-size-label);
+  font-weight: var(--oi-font-weight-label);
+  line-height: var(--oi-line-height-label);
+  letter-spacing: var(--oi-letter-spacing-label);
   background: var(--oi-surface-container-high);
   color: var(--oi-on-surface);
 }
@@ -213,7 +302,14 @@ body,
 }
 
 .rst-content .footnote,
-.rst-content .footnotes {
+.rst-content .footnotes,
+.rst-content .caption,
+.rst-content figcaption {
+  font-family: var(--oi-font-sans);
+  font-size: var(--oi-font-size-caption);
+  font-weight: var(--oi-font-weight-caption);
+  line-height: var(--oi-line-height-caption);
+  letter-spacing: var(--oi-letter-spacing-caption);
   border-color: var(--oi-outline-variant);
   color: var(--oi-on-surface-variant);
 }

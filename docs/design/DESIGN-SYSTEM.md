@@ -22,7 +22,7 @@ The companion [brand guidelines](BRAND-GUIDELINES.md) and
 | Palette and contrast narrative | `assets/branding/colors.md` | Humans, platform owners, documentation |
 | Machine-readable palette | `assets/branding/colors/palette.json`, `assets/branding/colors/palette.css` | Generated/static palette consumers and design tooling |
 | Design token export | `assets/branding/design-tokens.json` | Cross-platform tokens, role maps, spacing, shape, motion and state definitions |
-| Documentation CSS | `docs/stylesheets/brand.css` | MkDocs/Read the Docs theme, self-contained `--oi-*` variables |
+| Documentation CSS | `docs/stylesheets/brand.css` | MkDocs/Read the Docs theme, self-contained `--oi-*` colour and `--oi-font-*` typography variables |
 | Android resources | `android/app/src/main/res/values*/` and vector drawables | Java 25 Material 3 Expressive Views |
 | Terminal theme | `tui/Theme.h` and the terminal adapters | ncursesw POSIX and Win32 console/VT |
 | Packaging assets | `contrib/artwork/`, `contrib/openi2pd.desktop`, `Win32/openi2pd.ico` | Linux hicolor/desktop and Windows installer |
@@ -38,6 +38,8 @@ brand token.
 The documentation mirror `docs/assets/branding/` must remain byte-identical to
 `assets/branding/`. Do not edit mirror copies independently. The design system
 has no external font, icon font, CDN, JavaScript or network runtime dependency.
+The machine-readable colour exports define four theme sets: `light`, `dark`,
+`high-contrast` and `oled`.
 
 ## Color tokens
 
@@ -139,6 +141,23 @@ contrast on white. Use the semantic roles below for text, icons and controls.
 | `surface-container-high` | `#273746` | High container |
 | `surface-container-highest` | `#273746` | Highest container |
 
+### Theme variant tokens
+
+`colors.md`, `colors/palette.json`, `colors/palette.css` and
+`design-tokens.json` provide the same complete semantic role set under the
+four theme keys `light`, `dark`, `high-contrast` and `oled`. The canonical
+tables in `assets/branding/colors.md` carry the exact values. `palette.css`
+exposes the explicit variant blocks as `:root[data-theme="high-contrast"]` and
+`:root[data-theme="oled"]` in addition to the light `:root` and
+`prefers-color-scheme: dark` sets.
+
+| Theme key | Role differences from the base light/dark sets |
+|---|---|
+| `light` | Base light palette above. |
+| `dark` | Base dark palette above. |
+| `high-contrast` | Dark-base Android `HighContrast` overlay mapping: stronger `primary` (`#C8F5F2`), `secondary` (`#D3E9FF`), `tertiary` (`#DCE7EF`), `outline`/`on-surface-variant` (`#E4EDF4`) and `focus` (`#D3E9FF`); low containers and surface collapse to `#0B141C`, while high containers and chart/status roles remain distinct. TUI `contrast` uses terminal white/black slots with bold/underline emphasis. |
+| `oled` | Dark palette with pure-black `background`, `surface` and `surface-container-lowest` (`#000000`); raised containers (`#101C26`, `#273746`), outlines and semantic accents remain distinct. |
+
 ### Contrast and paired use
 
 Light text pairs recorded in `assets/branding/colors.md` include
@@ -186,7 +205,10 @@ Reference type roles in `design-tokens.json`:
 
 Concrete sizes adapt to the platform (sp, dp, rem or terminal cells). Keep
 heading levels hierarchical without skipping levels and never use color alone
-to signal emphasis.
+to signal emphasis. `docs/stylesheets/brand.css` consumes these roles as
+`--oi-font-sans`, `--oi-font-mono`, `--oi-font-size-*`, `--oi-font-weight-*`,
+`--oi-line-height-*` and `--oi-letter-spacing-*` custom properties, without
+importing any font or remote stylesheet.
 
 ## Spacing, dimensions and layout
 
@@ -307,18 +329,23 @@ hex values in layouts.
 
 Appearance rules:
 
-- Support system, light, dark and OLED black. OLED uses pure black
-  backgrounds while keeping raised containers and outlines distinct.
-- High contrast is a user-selectable palette with stronger outlines and
-  text, and takes precedence over optional dynamic color.
+- Support system, light, dark and OLED black using the canonical `light`,
+  `dark` and `oled` theme sets. OLED uses pure black backgrounds while
+  keeping raised containers and outlines distinct.
+- High contrast is a user-selectable palette using the canonical
+  `high-contrast` theme set with stronger outlines and text, and takes
+  precedence over optional dynamic color.
 - Dynamic color, where the Android version supports it, may derive
   surrounding containers from the wallpaper but must retain the brand accent
   identity and must not weaken text, control, icon or focus contrast. It is
   optional and never a requirement for brand correctness.
 - Adaptive icons, monochrome/themed icons, notification icons, Quick Settings
-  tile icons, shortcuts, the splash screen and the About screen use assets
-  derived from `assets/branding/` (see
-  [iconography](ICONOGRAPHY.md#platform-mapping)).
+  tile icons, the splash screen and the About screen use assets derived from
+  `assets/branding/`; static shortcut labels are localized and use existing
+  theme-tinted Material-style destination vectors with `OPEN_*` actions routed
+  by `MainActivity` (see
+  [iconography](ICONOGRAPHY.md#platform-mapping)). No home-screen app widget
+  exists.
 - Track the launcher background, foreground and monochrome layers as distinct
   resources. Do not add legacy PNG mipmap fallbacks when the project minimum
   API and material guidance exclude them.
@@ -336,9 +363,9 @@ user-facing theme guide in `docs/user-guide/tui/themes.md`.
 |---|---|
 | `auto` | Chooses light/dark from the terminal background hint (`COLORFGBG`, final index); falls back to dark with explicit pairs. |
 | `dark` / `light` | Uses the canonical dark/light semantic roles with explicit bar/selection pairs. |
-| `contrast` | Emphasizes light/dark contrast, bold text and reverse video; avoids dim text. |
-| `mono` | Uses bold, underline, reverse video and text labels with no color pairs. |
-| `terminal` | Uses the terminal's default colors and basic eight-color roles where supported. |
+| `contrast` | Uses explicit high-contrast light/dark color pairs plus bold/underline/reverse cues; avoids dim text. `NO_COLOR` keeps those text cues and disables color. |
+| `mono` | Uses bold, underline, reverse video and text labels with no color pairs; never reports default colors as installed. |
+| `terminal` | Explicitly selects terminal default colors and basic eight-color roles even without `COLORFGBG` where supported. |
 | `compact` | Automatic colors with navigation rail suppressed; does not change the color theme. |
 
 Capability fallback:
@@ -379,12 +406,13 @@ compact ASCII and never replace status content.
   do not rename binaries, units or `/etc/i2pd` paths for branding. Refer to
   `docs/packaging/README.md` for preserved identifiers.
 - **Documentation CSS:** `docs/stylesheets/brand.css` is a static,
-  self-contained stylesheet using `--oi-*` custom properties derived from the
-  canonical palette. It supports `prefers-color-scheme: dark`, uses the
-  documented surface/text/focus/error roles and adds no external font or
-  script import. It may add a white contrast plate for lockups on arbitrary
-  surfaces, using a canonical palette variable rather than an unregistered
-  literal.
+  self-contained stylesheet using `--oi-*` colour and `--oi-font-*` typography
+  custom properties derived from the canonical palette and type roles. It
+  supports `prefers-color-scheme: dark`, uses the documented
+  surface/text/focus/error roles and adds no external font, CDN, `@import` or
+  script dependency. It may add a white contrast plate for lockups on
+  arbitrary surfaces, using a canonical palette variable rather than an
+  unregistered literal.
 - **MkDocs:** the theme logo on the navy sidebar is the light-on-dark asset
   (`assets/branding/logo-horizontal-light.svg`) or a canonical light plate;
   never the normal dark-wordmark lockup directly on navy. The favicon comes

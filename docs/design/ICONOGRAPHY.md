@@ -20,10 +20,10 @@ packs or runtime icon dependencies.
 
 | Family | Canonical assets | Purpose |
 |---|---|---|
-| Brand symbol | `symbol.svg`, `symbol-light.svg`, `symbol-dark.svg`, `symbol-monochrome.svg`, `symbol-monochrome-light.svg` | Primary openi2pd mark for launchers, headers, splash and compact identity placements. |
-| Brand lockups | `logo-vertical.svg`, `logo-horizontal*.svg`, `logo-monochrome*.svg`, `wordmark.svg`, `logo-high-contrast.svg` | Full identity, not action icons. Use as specified in the brand guidelines. |
+| Brand symbol | `symbol.svg`, `symbol-light.svg`, `symbol-dark.svg`, `symbol-monochrome.svg`, `symbol-monochrome-light.svg`, `symbol-high-contrast.svg` | Primary openi2pd mark for launchers, headers, splash and compact identity placements. |
+| Brand lockups | `logo-vertical.svg`, `logo-horizontal*.svg`, `logo-monochrome*.svg`, `wordmark.svg`, `wordmark-light.svg`, `wordmark-monochrome.svg`, `logo-high-contrast.svg`, `logo-horizontal-high-contrast.svg` | Full identity, not action icons. Use as specified in the brand guidelines. |
 | Small and distribution marks | `icon-small.svg` (64×64 compact symbol), `icon-distribution.svg` (512×512 square distribution source) | Small-size UI identity and package/installer/store generation inputs. |
-| Application icons | `icons/app/openi2pd-{router,tui,cli,torrents,mail,irc}.svg` | 64×64 application icons with the canonical navy plate/palette; usable at 24, 32, 48, 64, 128, 256 and 512 px derivative sizes. |
+| Application icons | `icons/app/openi2pd-{router,tui,cli,torrents,mail,irc}.svg` | 64×64 application icons with the canonical navy plate, canonical symbol geometry and a distinct additive badge; usable at 24, 32, 48, 64, 128, 256 and 512 px derivative sizes. |
 | Scalable UI icons | `icons/scalable/*.svg` | Action, navigation, status and toolbar icons on a shared design grid. |
 | Monochrome UI/status icons | `icons/monochrome/*.svg` | Tintable single-ink icons for selected states, Android notification/tile icons, high contrast and monochrome outputs. |
 | Platform derivatives | `Win32/openi2pd.ico`, `contrib/artwork/openi2pd-256.png`, Android vector drawables, `docs/img/favicon.ico` | Derived from canonical vector masters for a specific platform; do not hand-edit binaries. |
@@ -31,13 +31,21 @@ packs or runtime icon dependencies.
 Do not mix an unrelated icon library into a brand surface. When a needed
 action icon is absent, add a reviewed vector file to the canonical family and
 the asset inventory rather than embedding an ad-hoc inline character or
-downloading a third-party glyph.
+downloading a third-party glyph. The scalable and monochrome families cover
+the router and clients, including `dashboard`, `more`, `search`, `reload`,
+`battery`, `check`, `info`, `graceful`, `logs-empty`, `contacts` and
+`transfers` used by the native UI.
 
 ## Geometry and drawing rules
 
 - **Action and UI icons:** use a 24×24 `viewBox` with a 24-unit grid and a
   nominal 2-unit optical margin. Keep geometry on integer or half-unit
   coordinates where possible so 16, 20, 24, 32 and 48 px renders stay crisp.
+- **Application icons:** use a 64×64 `viewBox` with the canonical navy plate,
+  the canonical symbol geometry scaled into the upper-left safe area
+  (`symbol.svg` light-on-dark fills), and one distinct additive 20 px badge
+  in the lower-right corner. The badge never replaces or obscures the core
+  mark and stays inside the plate's safe area.
 - **Stroke/fill:** the canonical token metadata uses 2-unit strokes with round
   caps and joins for stroke-based scalable/monochrome icons; filled icons use
   closed paths. Be consistent within one icon family. Do not mix a stroked
@@ -118,24 +126,24 @@ accessible name.
 ## Optional application badges
 
 Optional `i2pd-mail` and `i2pd-irc` clients are development-tree applications,
-not published 4.2.0 packages. If canonical badge/app icons are present under
-`assets/branding/icons/app/openi2pd-*.svg`, they use the shared symbol and
-palette with an additive mail or IRC badge inside the app-icon safe area.
-Badges must not replace the core mark, alter chevron geometry, introduce a
-separate palette or imply ReactOS/FreeDOS/Windows support that has not been
-validated. Visible labels and accessible names use the localized application
-name plus `openi2pd`; technical executable names remain `i2pd-mail` and
-`i2pd-irc`.
+not published 4.2.0 packages. The canonical icons under
+`assets/branding/icons/app/openi2pd-*.svg` all share the canonical symbol
+geometry and palette with an additive router, TUI, CLI, torrents, mail or IRC
+badge inside the app-icon safe area. Badges must not replace the core mark,
+alter chevron geometry, introduce a separate palette or imply
+ReactOS/FreeDOS/Windows support that has not been validated. Visible labels
+and accessible names use the localized application name plus `openi2pd`;
+technical executable names remain `i2pd-mail` and `i2pd-irc`.
 
 ## Platform mapping
 
 | Platform/surface | Asset source | Rules |
 |---|---|---|
-| Android launcher | `assets/branding/symbol.svg` and `assets/branding/icons/app/openi2pd-*.svg` derivatives | Adaptive foreground/background, API 33+ monochrome/themed layer, canonical launcher plate, no legacy PNG fallback. |
+| Android launcher | `assets/branding/symbol.svg` (derived adaptive layers); `icons/app/openi2pd-*.svg` are distribution/app-family masters | Adaptive foreground/background, API 33+ monochrome/themed layer, canonical launcher plate, no legacy PNG fallback. |
 | Android notifications and Quick Settings tile | `assets/branding/icons/monochrome/*.svg` / symbol monochrome derivative | Single tintable silhouette with transparent padding; status bar/tile tint applied by the platform. |
-| Android shortcuts and About | `assets/branding/icons/scalable/*.svg` or horizontal/symbol lockup | Translated labels, 48 dp targets, readable at large font scale. |
+| Android shortcuts and About | Existing theme-tinted Material-style destination vectors for shortcuts; `symbol-light.svg`/`symbol-dark.svg` or themed monochrome mark for About/toolbar | Translated labels, 48 dp targets, readable at large font scale; action drawables are not claimed as direct canonical-family exports. |
 | Android toolbar | `symbol-light.svg`/`symbol-dark.svg` or theme-tinted monochrome variant | Choose by surface and theme; do not put a dark wordmark on a dark toolbar. |
-| Windows executable/installer/shell | `Win32/openi2pd.ico` from `symbol.svg` | 16–256 px entries; Start menu shortcuts keep the frozen labels and target executables. |
+| Windows executable/installer/shell | `Win32/openi2pd.ico` from `symbol.svg`; per-app `Win32/openi2pd-{tui,mail,irc}.ico` pending generation | 16–256 px entries; PE VERSIONINFO resources exist per executable; installer uses `i2pd.exe` fallback until distinct ICOs exist; Start menu labels and targets remain frozen. |
 | Linux desktop/packages | `assets/branding/symbol.svg` (installed as `openi2pd.svg`), `contrib/artwork/openi2pd-256.png`; `contrib/artwork/open-i2pd-icon.svg` is a legacy byte-identical alias only | Desktop entry keeps `Icon=openi2pd`; package metadata follows the packaging guides. |
 | Documentation favicon/header | `docs/img/favicon.ico`, light-on-dark logo or `assets/branding/symbol-light.svg` | MkDocs logo on navy sidebar uses the light variant or a white plate; no normal dark logo on navy. |
 | GitHub/README | `assets/branding/github/banner.svg`, `assets/branding/logo-horizontal*.svg` | Alt text required; no remote icon fonts or tracking badges. |
@@ -178,10 +186,10 @@ name plus `openi2pd`; technical executable names remain `i2pd-mail` and
   `tools/scripts/sync-branding-assets.sh` in an authorized change environment.
   Do not run the helper, rasterizers or generators in a static-only session.
 - Static validators check the explicit asset inventory, SVG path/viewBox and
-  forbidden-content rules, binary dimensions, pinned digests, palette literals
-  and mirror equality according to their current source. They do not render
-  icons or verify platform launchers, notification rendering, tinting,
-  TalkBack labels or high-contrast behavior. Those remain manual visual and
-  device validation items.
+  forbidden-content rules, binary dimensions, pinned digests, palette/theme
+  token exports and literals, and mirror equality according to their current
+  source. They do not render icons or verify platform launchers, notification
+  rendering, tinting, TalkBack labels or high-contrast behavior. Those remain
+  manual visual and device validation items.
 - Update this document, `docs/branding/assets.md`, iconography-related
   platform docs and checks together when adding an icon family.

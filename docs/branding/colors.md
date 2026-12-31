@@ -10,7 +10,8 @@ Documents project documentation.
 
 # Colors
 
-The canonical numeric palette and all semantic light/dark roles live in
+The canonical numeric palette and all semantic `light`, `dark`,
+`high-contrast` and `oled` roles live in
 [`assets/branding/colors.md`](../assets/branding/colors.md), with
 machine-readable exports in
 `assets/branding/colors/palette.json`,
@@ -36,9 +37,9 @@ and packaging.
 The normalized teal and blue are graphic accents and do not record literal
 pixel samples from the supplied reference artwork. Do not use them as
 normal-size text on white; use the semantic `primary`/`secondary` tokens from
-the canonical file. That file also records the light/dark error, warning,
-success, selection, focus, disabled and surface roles, 3:1 non-text guidance,
-contrast ratios and the machine-readable token exports.
+the canonical file. That file also records the light/dark/high-contrast/OLED
+error, warning, success, selection, focus, disabled and surface roles, 3:1
+non-text guidance, contrast ratios and the machine-readable token exports.
 
 ## Contrast and accessibility
 
@@ -53,10 +54,13 @@ monochrome, high-contrast and 8/16-color terminal modes.
 
 - **Light/dark:** use the corresponding semantic role set; do not invert
   logo artwork automatically.
-- **OLED black (Android):** keep raised containers and outlines distinct from
-  pure black and preserve brand accents and readable text.
-- **High contrast:** stronger text, controls and outlines; it takes precedence
-  over optional dynamic color and uses the explicit high-contrast roles.
+- **OLED black (Android):** use the explicit `oled` theme set; pure black
+  applies to `background`, `surface` and `surface-container-lowest` while
+  raised containers and outlines remain distinct and brand accents/text remain
+  readable.
+- **High contrast:** use the explicit `high-contrast` theme set with stronger
+  text, controls and outlines; it takes precedence over optional dynamic color
+  and matches the Android `HighContrast` overlay and TUI `contrast` policy.
 - **Dynamic color (Android):** optional container/color derivation may retain
   the brand accent identity where supported, but must not weaken contrast,
   focus visibility or legibility. It is not required for correctness.
@@ -76,7 +80,7 @@ monochrome, high-contrast and 8/16-color terminal modes.
 | ncurses TUI | `tui/Theme.h` |
 | Documentation CSS | `docs/stylesheets/brand.css` |
 | Documentation active sidebar logo and retained header/favicon | MkDocs sidebar: `assets/branding/logo-horizontal-light.svg`; retained `docs/img/logo.png` (512×512 derived header raster), `docs/img/favicon.ico` |
-| Windows executable/installer icon | `Win32/openi2pd.ico` |
+| Windows executable/installer and optional-client icon resources | `Win32/openi2pd.ico`, `Win32/Resource.rc`, `Win32/Resource.rc2`, `Win32/ResourceTui.rc2`, `Win32/ResourceMail.rc2`, `Win32/ResourceIrc.rc2` |
 | Desktop/packaging icons | `assets/branding/symbol.svg` (installed as `openi2pd.svg`), `contrib/artwork/openi2pd-256.png`; `contrib/artwork/open-i2pd-icon.svg` is a legacy byte-identical alias only |
 | Application icon family | `assets/branding/icons/app/openi2pd-{router,tui,cli,torrents,mail,irc}.svg` |
 | Semantic UI icon set | `assets/branding/icons/scalable/*.svg`, `assets/branding/icons/monochrome/*.svg` |
@@ -86,8 +90,9 @@ monochrome, high-contrast and 8/16-color terminal modes.
 
 `tools/scripts/validate-branding.pl` parses
 `colors/palette.json`, `colors/palette.css` and `design-tokens.json` for the
-required light/dark semantic roles and token groups, checks CSS hex literals in
-`docs/stylesheets/brand.css` and `palette.css`, and checks palette declarations
+required light, dark, high-contrast and OLED semantic roles and token groups,
+checks CSS hex literals in `docs/stylesheets/brand.css` and `palette.css`, and
+checks palette declarations
 and brand-vector fills in the listed platform source files against the
 canonical palette, rejecting values not listed in `colors.md`. The check is
 static: binary icons are checked for existence and pinned dimensions, not

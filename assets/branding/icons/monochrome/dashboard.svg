@@ -1,0 +1,19 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: dashboard monochrome icon.
+
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-labelledby="title"><title id="title">dashboard</title>
+<metadata>
+Copyright (c) 2026, David Uhden Collado
+SPDX-License-Identifier: BSD-3-Clause
+</metadata>
+<g fill="none" stroke="#162737" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+<rect x="3" y="3" width="8" height="8" rx="1.5"/>
+<rect x="13" y="3" width="8" height="5" rx="1.5"/>
+<rect x="13" y="10" width="8" height="11" rx="1.5"/>
+<rect x="3" y="13" width="8" height="8" rx="1.5" fill="#162737" stroke="none"/>
+</g>
+</svg>

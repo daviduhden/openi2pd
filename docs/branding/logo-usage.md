@@ -19,11 +19,11 @@ identity manual. This page summarizes placement for the assets in
 | Variant | Assets | Use |
 |---|---|---|
 | Vertical lockup | `logo-vertical.svg`, retained `logo.svg` | Symbol above the lowercase wordmark. Use when there is enough vertical space: README headers, splash/identity pages and release artwork. |
-| Horizontal lockup | `logo-horizontal.svg` (transparent), `logo-horizontal-dark.svg` (light backgrounds), `logo-horizontal-light.svg` (dark backgrounds), `logo-horizontal-monochrome.svg` | Wide headers, desktop packaging, documentation headers and banners. |
-| Wordmark | `wordmark.svg` | Text-forward layouts with a separate symbol placement. Do not render the wordmark below 72 px / 18 mm wide. |
-| Symbol | `symbol.svg`, `symbol-dark.svg`, `symbol-light.svg` | Small sizes, Android launcher/adaptive/themed icons, favicons, notification/tile icons and compact headers. Do not add text inside the symbol. |
-| Monochrome | `logo-monochrome.svg`, `logo-monochrome-light.svg`, `logo-horizontal-monochrome.svg`, `symbol-monochrome.svg`, `symbol-monochrome-light.svg` | Single-ink reproduction, stamps, engraving, fax, high-contrast print or constrained surfaces. Use the light monochrome variants on dark stock. The static SVG masters use flat opaque ink fills (navy with white node openings for light backgrounds, white for dark backgrounds); transparent platform knockouts come from platform vector resources such as Android monochrome layers. |
-| High contrast | `logo-high-contrast.svg` | High-contrast documentation, print or accessibility contexts where the accent colors are insufficient; uses the same navy/white monochrome geometry as the single-ink lockup. |
+| Horizontal lockup | `logo-horizontal.svg` (transparent), `logo-horizontal-dark.svg` (light backgrounds), `logo-horizontal-light.svg` (dark backgrounds), `logo-horizontal-monochrome.svg`, `logo-horizontal-monochrome-light.svg` (dark backgrounds), `logo-horizontal-high-contrast.svg` | Wide headers, desktop packaging, documentation headers and banners. |
+| Wordmark | `wordmark.svg`, `wordmark-light.svg` (dark backgrounds), `wordmark-monochrome.svg` | Text-forward layouts with a separate symbol placement. Do not render the wordmark below 72 px / 18 mm wide. |
+| Symbol | `symbol.svg`, `symbol-dark.svg`, `symbol-light.svg`, `symbol-high-contrast.svg` | Small sizes, Android launcher/adaptive/themed icons, favicons, notification/tile icons and compact headers. Do not add text inside the symbol. |
+| Monochrome | `logo-monochrome.svg`, `logo-monochrome-light.svg`, `logo-horizontal-monochrome.svg`, `logo-horizontal-monochrome-light.svg`, `symbol-monochrome.svg`, `symbol-monochrome-light.svg` | Single-ink reproduction, stamps, engraving, fax, high-contrast print or constrained surfaces. Use the light monochrome variants on dark stock. The static SVG masters use flat opaque ink fills (navy with white node openings for light backgrounds, white for dark backgrounds); transparent platform knockouts come from platform vector resources such as Android monochrome layers. |
+| High contrast | `logo-high-contrast.svg`, `logo-horizontal-high-contrast.svg`, `symbol-high-contrast.svg` | High-contrast documentation, print or accessibility contexts where the accent colors are insufficient; uses the same navy/white monochrome geometry as the single-ink lockup. |
 | Compact/small | `icon-small.svg` (64×64), `icon-distribution.svg` (512×512) | Small-size identity and package/store/installer generation inputs. |
 | Application family | `icons/app/openi2pd-*.svg` | Router, TUI, CLI, torrents, mail and IRC application icons with the canonical palette. |
 | GitHub art | `github/banner.svg` (1280×360), `github/social-preview.svg` (1280×640) | README banner and repository social-preview source; follow [social preview](../design/SOCIAL-PREVIEW.md). |
@@ -32,7 +32,8 @@ identity manual. This page summarizes placement for the assets in
 
 The transparent `logo.svg` and `logo-horizontal.svg` masters are intended for
 surfaces where the surrounding background already provides contrast. Use the
-explicit light/dark asset rather than applying CSS filters or altering fills.
+explicit light/dark/monochrome/high-contrast asset rather than applying CSS
+filters or altering fills.
 
 ## Clear space
 
@@ -58,10 +59,12 @@ or compact mark; do not shrink the full lockup.
 
 - Use `logo-dark.svg` / `logo-horizontal-dark.svg` / `symbol-dark.svg` on
   white and light surfaces.
-- Use `logo-light.svg` / `logo-horizontal-light.svg` / `symbol-light.svg` on
-  navy and dark surfaces.
-- Use monochrome or high-contrast variants when color is unavailable or
-  contrast is insufficient.
+- Use `logo-light.svg` / `logo-horizontal-light.svg` / `symbol-light.svg` /
+  `wordmark-light.svg` on navy and dark surfaces.
+- Use monochrome (`wordmark-monochrome.svg`, `logo-horizontal-monochrome*.svg`,
+  `symbol-monochrome*.svg`) or high-contrast (`logo-high-contrast.svg`,
+  `logo-horizontal-high-contrast.svg`, `symbol-high-contrast.svg`) variants
+  when color is unavailable or contrast is insufficient.
 - Do not place blue-only or teal-only elements on a similar hue without a
   neutral container.
 - Light, dark, OLED black, high-contrast and dynamic-color surfaces must
@@ -92,8 +95,12 @@ existing configuration and data paths) remain unchanged for compatibility.
   and 8/16/256/truecolor fallbacks. See [TUI themes](../user-guide/tui/themes.md)
   and [TUI IPC](../tui-ipc.md#theme-and-terminal-capabilities).
 - Optional `i2pd-mail` and `i2pd-irc` clients use the shared terminal and
-  optional app-icon families. They are development-tree applications, not
-  published 4.2.0 packages, and do not invent a separate mark.
+  optional app-icon families. Their Windows Start menu labels are
+  `openi2pd Mail` and `openi2pd IRC` with localized comments, conditional
+  shortcut icons and an `#ifexist` fallback to `{app}\i2pd.exe` when the
+  pending distinct ICO files are absent. They are development-tree
+  applications, not published 4.2.0 packages, and do not invent a separate
+  mark.
 - ReactOS and FreeDOS are experimental, non-validated boundaries. FreeDOS text
   identity is ASCII only (`openi2pd` / `terminal/compact-ascii.txt`); no
   Unicode, color, bitmap or validated adaptation is claimed.

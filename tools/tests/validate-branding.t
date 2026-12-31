@@ -135,7 +135,11 @@ sub copy_tree {
     return;
 }
 
-for my $rel ( $desktop, $installer, 'Win32/Resource.rc', 'Win32/Resource.rc2' ) {
+for my $rel (
+    $desktop, $installer, 'Win32/Resource.rc', 'Win32/Resource.rc2',
+    'Win32/ResourceTui.rc2', 'Win32/ResourceMail.rc2', 'Win32/ResourceIrc.rc2'
+  )
+{
     my ( $dir, $file ) = split m{/}x, $rel;
     make_path( File::Spec->catdir( $tmp, $dir ) );
     my $path = File::Spec->catfile( $root, $dir, $file );
@@ -185,17 +189,62 @@ for my $case (
     [ $installer, '#ifexist AddBackslash(CompilerPath) + "Languages\Spanish.isl"',
         '#if 1', 'installer language guard es' ],
     [ $installer, 'zhHans.ManualHint=', ';zhHans.ManualHint=', 'installer zhHans.ManualHint' ],
+    [ $installer, 'es.IrcHint=', ';es.IrcHint=', 'installer es.IrcHint' ],
+    [ $installer, 'independiente de openi2pd', 'independiente de',
+        'installer es.MailHint' ],
+    [ $installer, 'Open the standalone openi2pd mail client',
+        'Open the standalone mail client', 'installer en.MailHint' ],
     [ $installer, '{cm:ConsoleHint}', '{cm:RouterHint}', 'openi2pd TUI shortcut' ],
     [ $installer, 'Filename: "{app}\i2pd-tui.exe"', 'Filename: "{app}\i2pd.exe"',
         'openi2pd TUI shortcut' ],
     [ $installer, 'Comment: "{cm:ConsoleHint}"',
         'Comment: "{cm:ConsoleHint}"; Parameters: "--service"',
         'openi2pd TUI shortcut arguments' ],
-    [ $installer, 'IconFilename: "{app}\i2pd.exe"', 'IconFilename: "other.exe"',
-        'TUI shortcut icon' ],
+    [ $installer, 'Name: "{group}\openi2pd Mail"', ';Name: "{group}\openi2pd Mail"',
+        'openi2pd Mail shortcut' ],
+    [ $installer, 'Comment: "{cm:MailHint}"', 'Comment: "Open the mail client"',
+        'openi2pd Mail shortcut' ],
+    [ $installer, 'Comment: "{cm:IrcHint}"', 'Comment: "{cm:MailHint}"',
+        'openi2pd IRC shortcut' ],
+    [ $installer, 'Comment: "{cm:MailHint}"; Flags: createonlyiffileexists',
+        'Comment: "{cm:MailHint}"', 'openi2pd Mail shortcut flags' ],
+    [ $installer, '[Icons]' . "\n",
+        '[Icons]' . "\n"
+          . 'Name: "{group}\openi2pd Extra"; Filename: "{app}\i2pd.exe"; Comment: "{cm:RouterHint}"'
+          . "\n",
+        'unexpected Windows shortcut openi2pd Extra' ],
+    [ $installer, 'IconFilename: {#I2Pd_TuiIcon}', 'IconFilename: {#I2Pd_MailIcon}',
+        'openi2pd TUI shortcut icon' ],
+    [ $installer, 'IconFilename: {#I2Pd_MailIcon}', 'IconFilename: "{app}\i2pd.exe"',
+        'openi2pd Mail shortcut icon' ],
+    [ $installer, 'IconFilename: {#I2Pd_IrcIcon}', 'IconFilename: {#I2Pd_TuiIcon}',
+        'openi2pd IRC shortcut icon' ],
+    [ $installer, '#define I2Pd_TuiIcon "{app}\i2pd.exe"',
+        '#define I2Pd_TuiIcon "{app}\other.exe"', 'installer TUI icon fallback' ],
+    [ $installer, '#define I2Pd_MailIcon "{app}\i2pd.exe"',
+        '#define I2Pd_MailIcon "{app}\i2pd-tui.exe"', 'installer Mail icon fallback' ],
+    [ $installer, '#define I2Pd_IrcIcon "{app}\i2pd.exe"',
+        '#define I2Pd_IrcIcon "{app}\other.exe"', 'installer IRC icon fallback' ],
+    [ $installer, '#ifdef I2Pd_HasMailIcon', '#ifdef I2Pd_HasMailIconDisabled',
+        'installer Mail icon source' ],
+    [ $installer,
+        'Source: ..\Win32\openi2pd-irc.ico; DestDir: {app}; DestName: openi2pd-irc.ico; Flags: ignoreversion',
+        'Source: ..\Win32\openi2pd-extra.ico; DestDir: {app}; DestName: openi2pd-extra.ico; Flags: ignoreversion',
+        'unexpected Win32 icon reference openi2pd-extra.ico' ],
     [ 'Win32/Resource.rc', 'openi2pd.ico', 'other.ico', 'Windows application icon' ],
     [ 'Win32/Resource.rc2', '"ProductName", "openi2pd"', '"ProductName", "i2pd"',
         'Windows product name' ],
+    [ 'Win32/ResourceTui.rc2', 'VALUE "ProductName", "openi2pd"',
+        'VALUE "ProductName", "i2pd"', 'Win32/ResourceTui.rc2 product name' ],
+    [ 'Win32/ResourceTui.rc2', 'MAINICON ICON "openi2pd-tui.ico"',
+        'MAINICON ICON "openi2pd-other.ico"', 'Win32/ResourceTui.rc2 icon fallback' ],
+    [ 'Win32/ResourceMail.rc2', 'MAINICON ICON "openi2pd.ico"',
+        'MAINICON ICON "other.ico"', 'Win32/ResourceMail.rc2 icon fallback' ],
+    [ 'Win32/ResourceMail.rc2', 'VALUE "OriginalFilename", "i2pd-mail.exe"',
+        'VALUE "OriginalFilename", "i2pd-other.exe"',
+        'Win32/ResourceMail.rc2 original filename' ],
+    [ 'Win32/ResourceIrc.rc2', 'defined(I2PD_APP_ICON_IRC)',
+        'defined(I2PD_APP_ICON_OTHER)', 'Win32/ResourceIrc.rc2 icon fallback' ],
   )
 {
     my ( $rel, $old, $new, $diagnostic ) = @$case;
@@ -206,6 +255,17 @@ for my $case (
     is( $status, 1 << 8, "reject $diagnostic" );
     like( $output, qr/launcher:\s+\Q$diagnostic\E/x, "identify $diagnostic" );
     write_fixture( $rel, $source{$rel} );
+}
+
+{
+    my $missing_rel = 'Win32/ResourceMail.rc2';
+    my $path = File::Spec->catfile( $tmp, split m{/}x, $missing_rel );
+    unlink $path or croak "unlink $path: $!";
+    ( $status, $output ) = capture_validator( '--launchers-only', $tmp );
+    is( $status, 1 << 8, 'reject missing Windows resource script' );
+    like( $output, qr/launcher:\s+cannot read \Q$missing_rel\E/x,
+        'identify missing Windows resource script' );
+    write_fixture( $missing_rel, $source{$missing_rel} );
 }
 
 # Build a complete isolated copy so full-validator regressions can mutate

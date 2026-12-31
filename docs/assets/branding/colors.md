@@ -158,6 +158,142 @@ values and introduce no new hex codes.
 | `encrypted` | `#59D8D4` | Encrypted/secure status alias of primary |
 | `unverified` | `#FFB4AB` | Unverified/error status alias of error |
 
+## Theme token sets
+
+The machine-readable palette and design tokens provide four explicit theme
+sets: `light`, `dark`, `high-contrast` and `oled`. Platform selectors must use
+one of these sets rather than inventing a fifth theme. `docs/stylesheets/brand.css`
+consumes the light and dark sets through `prefers-color-scheme` and records the
+same canonical typography tokens.
+
+### Semantic tokens — high-contrast theme
+
+The `high-contrast` set records the stronger dark-base roles used by the
+Android `ThemeOverlay.OpenI2Pd.HighContrast` overlay. It promotes
+`on-*-container`/`on-surface`/`on-background` foregrounds, maps activated and
+focused controls to the stronger primary/secondary roles, and collapses
+low-elevation surfaces onto the darkest container while keeping high
+containers and outlines distinct. On a light base the overlay resolves the
+same mapping from the light `on-*-container` values; the TUI `contrast` theme
+uses terminal white/black slots with bold and underline attributes rather than
+introducing new hex literals.
+
+| Token | Value | Use |
+|---|---|---|
+| `primary` | `#C8F5F2` | Strong primary actions and activated controls |
+| `on-primary` | `#101C26` | Content on primary |
+| `primary-container` | `#00504E` | Filled selected states |
+| `on-primary-container` | `#C8F5F2` | Content on primary container |
+| `secondary` | `#D3E9FF` | Strong secondary actions and focus |
+| `on-secondary` | `#101C26` | Content on secondary |
+| `secondary-container` | `#004A73` | Secondary filled states |
+| `on-secondary-container` | `#D3E9FF` | Content on secondary container |
+| `tertiary` | `#DCE7EF` | Strong neutral text |
+| `on-tertiary` | `#101C26` | Content on tertiary |
+| `tertiary-container` | `#273746` | Neutral containers |
+| `on-tertiary-container` | `#DCE7EF` | Content on neutral containers |
+| `accent` | `#C8F5F2` | Functional accent alias of primary |
+| `background` | `#0B141C` | App background |
+| `on-background` | `#E4EDF4` | Text on background |
+| `surface` | `#0B141C` | Cards, sheets, dialogs |
+| `on-surface` | `#E4EDF4` | Primary text |
+| `surface-variant` | `#273746` | Dividers, inactive fills |
+| `on-surface-variant` | `#E4EDF4` | Stronger secondary text |
+| `surface-container` | `#0B141C` | Low-elevation container |
+| `surface-container-lowest` | `#0B141C` | Lowest container |
+| `surface-container-low` | `#0B141C` | Low container |
+| `surface-container-high` | `#273746` | High container |
+| `surface-container-highest` | `#273746` | Highest container |
+| `outline` | `#E4EDF4` | Strong borders and outlines |
+| `outline-variant` | `#91A2B1` | Decorative dividers |
+| `text` | `#E4EDF4` | Primary text alias of on-surface |
+| `text-muted` | `#E4EDF4` | Secondary text alias of on-surface-variant |
+| `focus` | `#D3E9FF` | Keyboard/accessibility focus |
+| `selected` | `#123B3A` | Selected rows/tabs |
+| `selection` | `#123B3A` | Selected state alias of selected |
+| `disabled` | `#4A5A69` | Disabled content |
+| `success` | `#7ADFA0` | Success/connected state |
+| `warning` | `#FFD48A` | Warnings |
+| `error` | `#FFDAD6` | Errors |
+| `on-error` | `#101C26` | Content on error |
+| `error-container` | `#93000A` | Error containers |
+| `on-error-container` | `#FFDAD6` | Content on error containers |
+| `information` | `#D3E9FF` | Informational status alias of secondary |
+| `upload` | `#7CC7FF` | Upload status/series alias of chart-upload |
+| `download` | `#59D8D4` | Download status/series alias of chart-download |
+| `connecting` | `#FFD48A` | Connecting/in-progress state alias of warning |
+| `connected` | `#7ADFA0` | Connected state alias of success |
+| `disconnected` | `#91A2B1` | Disconnected/inactive state alias of outline |
+| `degraded` | `#FFD48A` | Degraded/caution state alias of warning |
+| `verified` | `#7ADFA0` | Verified status alias of success |
+| `encrypted` | `#C8F5F2` | Encrypted/secure status alias of primary |
+| `unverified` | `#FFDAD6` | Unverified/error status alias of error |
+| `ic-launcher-background` | `#FFFFFF` | Android launcher/splash plate |
+| `chart-download` | `#59D8D4` | Download chart series |
+| `chart-upload` | `#7CC7FF` | Upload chart series |
+| `chart-grid` | `#273746` | Chart grid lines |
+
+### Semantic tokens — oled theme
+
+The `oled` set records the Android OLED black overlay on the dark palette:
+background, surface and the lowest container are pure black while raised
+containers, outlines and semantic accents remain distinct.
+
+| Token | Value | Use |
+|---|---|---|
+| `primary` | `#59D8D4` | Primary actions, selected controls |
+| `on-primary` | `#003735` | Content on primary |
+| `primary-container` | `#00504E` | Filled selected states |
+| `on-primary-container` | `#C8F5F2` | Content on primary container |
+| `secondary` | `#7CC7FF` | Secondary actions and focus |
+| `on-secondary` | `#002F4F` | Content on secondary |
+| `secondary-container` | `#004A73` | Secondary filled states |
+| `on-secondary-container` | `#D3E9FF` | Content on secondary container |
+| `tertiary` | `#B7C7D6` | Strong secondary text |
+| `on-tertiary` | `#1B2B3A` | Content on tertiary |
+| `tertiary-container` | `#273746` | Neutral containers |
+| `on-tertiary-container` | `#DCE7EF` | Content on neutral containers |
+| `accent` | `#59D8D4` | Functional accent alias of primary |
+| `background` | `#000000` | Pure black app background |
+| `on-background` | `#E4EDF4` | Text on background |
+| `surface` | `#000000` | Pure black cards, sheets, dialogs |
+| `on-surface` | `#E4EDF4` | Primary text |
+| `surface-variant` | `#273746` | Dividers, inactive fills |
+| `on-surface-variant` | `#C3D1DC` | Secondary text |
+| `surface-container` | `#273746` | Raised container |
+| `surface-container-lowest` | `#000000` | Pure black lowest container |
+| `surface-container-low` | `#101C26` | Raised low container |
+| `surface-container-high` | `#273746` | High container |
+| `surface-container-highest` | `#273746` | Highest container |
+| `outline` | `#91A2B1` | Borders and outlines |
+| `outline-variant` | `#273746` | Decorative dividers |
+| `text` | `#E4EDF4` | Primary text alias of on-surface |
+| `text-muted` | `#C3D1DC` | Secondary text alias of on-surface-variant |
+| `focus` | `#7CC7FF` | Keyboard/accessibility focus |
+| `selected` | `#123B3A` | Selected rows/tabs |
+| `selection` | `#123B3A` | Selected state alias of selected |
+| `disabled` | `#4A5A69` | Disabled content |
+| `success` | `#7ADFA0` | Success/connected state |
+| `warning` | `#FFD48A` | Warnings |
+| `error` | `#FFB4AB` | Errors |
+| `on-error` | `#690005` | Content on error |
+| `error-container` | `#93000A` | Error containers |
+| `on-error-container` | `#FFDAD6` | Content on error containers |
+| `information` | `#7CC7FF` | Informational status alias of secondary |
+| `upload` | `#7CC7FF` | Upload status/series alias of chart-upload |
+| `download` | `#59D8D4` | Download status/series alias of chart-download |
+| `connecting` | `#FFD48A` | Connecting/in-progress state alias of warning |
+| `connected` | `#7ADFA0` | Connected state alias of success |
+| `disconnected` | `#91A2B1` | Disconnected/inactive state alias of outline |
+| `degraded` | `#FFD48A` | Degraded/caution state alias of warning |
+| `verified` | `#7ADFA0` | Verified status alias of success |
+| `encrypted` | `#59D8D4` | Encrypted/secure status alias of primary |
+| `unverified` | `#FFB4AB` | Unverified/error status alias of error |
+| `ic-launcher-background` | `#FFFFFF` | Android launcher/splash plate |
+| `chart-download` | `#59D8D4` | Download chart series |
+| `chart-upload` | `#7CC7FF` | Upload chart series |
+| `chart-grid` | `#273746` | Chart grid lines |
+
 ## Contrast checks
 
 The following pairs were calculated with the WCAG relative-luminance formula:
@@ -210,18 +346,19 @@ The core palette was normalized from the supplied reference artwork into
 six-digit uppercase sRGB hex values, then used to reconstruct the SVG masters
 as cubic Bézier paths. The original supplied PNG is preserved unchanged,
 including its embedded provenance/C2PA and generative-origin metadata, and
-the reconstructed SVGs neither embed it nor any font. The light and dark
-semantic roles and the alias tables above were derived for accessible
-contrast and reuse existing values; aliases add no new hex codes.
+the reconstructed SVGs neither embed it nor any font. The light, dark,
+high-contrast and OLED semantic roles and the alias tables above were derived
+for accessible contrast and reuse existing values; only the OLED pure-black
+surface adds the `#000000` token, and aliases add no new hex codes.
 
 `assets/branding/colors/palette.json` and
-`assets/branding/colors/palette.css` mirror the core palette and semantic
-roles in machine-readable and custom-property form.
+`assets/branding/colors/palette.css` mirror the core palette and the four
+theme sets in machine-readable and custom-property form.
 `assets/branding/design-tokens.json` adds typography, spacing, dimensions,
 shapes, borders, elevation, motion, interaction states, iconography metadata
 and platform mappings. `tools/scripts/validate-branding.pl` checks their
-presence, required roles/groups and canonical hex membership; this Markdown
-file remains canonical for exact token-to-value mapping.
+presence, required themes/roles/groups and canonical hex membership; this
+Markdown file remains canonical for exact token-to-value mapping.
 The original reference digest is pinned in the validator. Derived binary PNG
 and ICO files are checked for existence and fixed dimensions; only the supplied
 original has a pinned digest, and none are checked for per-pixel colour equality.

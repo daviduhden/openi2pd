@@ -10,9 +10,16 @@ Copyright: 2013-2026 The PurpleI2P Project
 License: BSD-3-Clause
 
 Files: assets/branding/*
-Copyright: 2013-2026 The PurpleI2P Project
-           2026 David Uhden Collado
+Copyright: 2026 David Uhden Collado
+           2026 openi2pd project contributors
 License: BSD-3-Clause
+Comment: openi2pd-provided identity artwork and reference material; not
+ upstream i2pd assets. The supplied reference
+ assets/branding/logo-original.png is retained unchanged with its embedded
+ C2PA/generative-origin metadata, and no exclusive human-authorship claim is
+ made for that supplied reference. The vector masters are normalized
+ reconstructions derived from it, and the palette, tokens, derived icons and
+ rasters are distributed under the project BSD-3-Clause terms.
 
 Files: docs/*
 Copyright: 2017-2026 The PurpleI2P Project
@@ -30,9 +37,13 @@ Comment: tools/LICENSE carries the original i2pd-reseed BSD-3-Clause notice.
 
 Files: docs/assets/branding/*
 Copyright: 2026 David Uhden Collado
+           2026 openi2pd project contributors
 License: BSD-3-Clause
-Comment: MkDocs mirror of the canonical assets/branding tree; keep both copies
- byte-identical.
+Comment: Byte-identical MkDocs mirror of the openi2pd-provided
+ assets/branding tree; keep both copies byte-identical. The mirror shares the
+ same provenance and license as assets/branding, including the unchanged
+ supplied logo-original.png reference with its embedded C2PA/generative-origin
+ metadata and the normalized vector derivatives.
 
 Files: contrib/certificates/*
 Copyright: The respective certificate issuers

@@ -43,10 +43,14 @@ independent original.
 | Primary vertical lockup | [`assets/branding/logo-vertical.svg`](../assets/branding/logo-vertical.svg) (byte-identical alias of `logo.svg`) |
 | Retained vertical lockup | [`assets/branding/logo.svg`](../assets/branding/logo.svg) |
 | Wordmark | [`assets/branding/wordmark.svg`](../assets/branding/wordmark.svg) |
+| Wordmark for dark backgrounds | [`assets/branding/wordmark-light.svg`](../assets/branding/wordmark-light.svg) |
+| Monochrome wordmark | [`assets/branding/wordmark-monochrome.svg`](../assets/branding/wordmark-monochrome.svg) |
 | Horizontal lockup (transparent) | [`assets/branding/logo-horizontal.svg`](../assets/branding/logo-horizontal.svg) |
 | Horizontal lockup for light backgrounds | [`assets/branding/logo-horizontal-dark.svg`](../assets/branding/logo-horizontal-dark.svg) |
 | Horizontal lockup for dark backgrounds | [`assets/branding/logo-horizontal-light.svg`](../assets/branding/logo-horizontal-light.svg) |
 | Horizontal monochrome lockup | [`assets/branding/logo-horizontal-monochrome.svg`](../assets/branding/logo-horizontal-monochrome.svg) |
+| Horizontal monochrome lockup for dark backgrounds | [`assets/branding/logo-horizontal-monochrome-light.svg`](../assets/branding/logo-horizontal-monochrome-light.svg) |
+| High-contrast horizontal lockup | [`assets/branding/logo-horizontal-high-contrast.svg`](../assets/branding/logo-horizontal-high-contrast.svg) |
 | Standalone symbol | [`assets/branding/symbol.svg`](../assets/branding/symbol.svg) |
 | Symbol for light backgrounds | [`assets/branding/symbol-dark.svg`](../assets/branding/symbol-dark.svg) (byte-identical alias of `symbol.svg`) |
 | Symbol for dark backgrounds | [`assets/branding/symbol-light.svg`](../assets/branding/symbol-light.svg) |
@@ -54,6 +58,7 @@ independent original.
 | Monochrome symbol for dark backgrounds | [`assets/branding/symbol-monochrome-light.svg`](../assets/branding/symbol-monochrome-light.svg) |
 | Monochrome lockup for dark backgrounds | [`assets/branding/logo-monochrome-light.svg`](../assets/branding/logo-monochrome-light.svg) |
 | High-contrast lockup | [`assets/branding/logo-high-contrast.svg`](../assets/branding/logo-high-contrast.svg) |
+| High-contrast symbol | [`assets/branding/symbol-high-contrast.svg`](../assets/branding/symbol-high-contrast.svg) |
 | Compact small-size symbol | [`assets/branding/icon-small.svg`](../assets/branding/icon-small.svg) |
 | Distribution icon source | [`assets/branding/icon-distribution.svg`](../assets/branding/icon-distribution.svg) |
 | Application icon family | [`assets/branding/icons/app/`](../assets/branding/icons/app/) |
@@ -72,7 +77,7 @@ embed a PNG, live text, a font, script or remote reference and do not require a
 font at render time. `logo.png` and `symbol.png` are derived from the SVG
 masters; `logo-original.png` is the supplied reference and must remain
 byte-unchanged. Legacy root names are retained for existing consumers; use
-the explicit light/dark/monochrome variants for new placements.
+the explicit light/dark/monochrome/high-contrast variants for new placements.
 
 See [colors](colors.md), [logo usage](logo-usage.md),
 [asset inventory and validation](assets.md), the

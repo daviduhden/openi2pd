@@ -98,11 +98,13 @@ The retained root assets keep existing links and downstream consumers working:
 The expanded canonical identity pack lives beside them under
 `assets/branding/`:
 
-- `wordmark.svg`, `logo-vertical.svg`;
+- `wordmark.svg`, `wordmark-light.svg`, `wordmark-monochrome.svg`,
+  `logo-vertical.svg`;
 - `logo-horizontal-light.svg`, `logo-horizontal-dark.svg`,
-  `logo-horizontal-monochrome.svg`;
+  `logo-horizontal-monochrome.svg`, `logo-horizontal-monochrome-light.svg`,
+  `logo-horizontal-high-contrast.svg`;
 - `symbol-light.svg`, `symbol-dark.svg`, `symbol-monochrome.svg`,
-  `symbol-monochrome-light.svg`;
+  `symbol-monochrome-light.svg`, `symbol-high-contrast.svg`;
 - `logo-monochrome-light.svg`, `logo-high-contrast.svg`;
 - `icon-small.svg`, `icon-distribution.svg`;
 - `icons/app/openi2pd-*.svg`, `icons/scalable/*.svg`,
@@ -125,18 +127,19 @@ paths; do not create ad-hoc renamed copies for new surfaces.
 |---|---|---|
 | Vertical lockup | `logo-vertical.svg`, `logo.svg` | Transparent full symbol-over-wordmark lockup for splash pages, identity pages and square or tall spaces. |
 | Horizontal lockup | `logo-horizontal.svg`, `logo-horizontal-light.svg`, `logo-horizontal-dark.svg` | Wide headers, README and documentation banners, desktop and packaging about surfaces. Use the light variant on navy/dark surfaces and the dark variant on light surfaces. |
-| Monochrome horizontal | `logo-horizontal-monochrome.svg`, `logo-monochrome.svg`, `logo-monochrome-light.svg` | Single-ink print, engraving, stamps or constrained surfaces. The light monochrome variant is for dark stock. The canonical static SVG masters use flat opaque ink fills (navy with white node openings for light backgrounds, white for dark backgrounds); true transparent knockouts are produced by platform vector resources such as Android monochrome layers, not by assuming transparent SVG cutouts. |
-| High contrast | `logo-high-contrast.svg` | High-contrast documentation, print or accessibility contexts where the normal accents are insufficient. |
-| Standalone symbol | `symbol.svg`, `symbol-light.svg`, `symbol-dark.svg`, `symbol-monochrome.svg`, `symbol-monochrome-light.svg` | Compact headers, favicons, launcher art, notification and tile icons and other places where the wordmark would be illegible. |
-| Wordmark only | `wordmark.svg` | Text-forward surfaces with a separate symbol placement. Do not substitute the wordmark for the full mark in primary identity placements. |
+| Monochrome horizontal | `logo-horizontal-monochrome.svg`, `logo-horizontal-monochrome-light.svg`, `logo-monochrome.svg`, `logo-monochrome-light.svg` | Single-ink print, engraving, stamps or constrained surfaces. The light monochrome variants are for dark stock. The canonical static SVG masters use flat opaque ink fills (navy with white node openings for light backgrounds, white for dark backgrounds); true transparent knockouts are produced by platform vector resources such as Android monochrome layers, not by assuming transparent SVG cutouts. |
+| High contrast | `logo-high-contrast.svg`, `logo-horizontal-high-contrast.svg`, `symbol-high-contrast.svg` | High-contrast documentation, print or accessibility contexts where the normal accents are insufficient. The assets share the navy/white monochrome geometry and add no separate palette. |
+| Standalone symbol | `symbol.svg`, `symbol-light.svg`, `symbol-dark.svg`, `symbol-monochrome.svg`, `symbol-monochrome-light.svg`, `symbol-high-contrast.svg` | Compact headers, favicons, launcher art, notification and tile icons and other places where the wordmark would be illegible. |
+| Wordmark only | `wordmark.svg`, `wordmark-light.svg`, `wordmark-monochrome.svg` | Text-forward surfaces with a separate symbol placement. Use `wordmark-light.svg` on navy/dark surfaces and `wordmark-monochrome.svg` for single-ink light backgrounds. Do not substitute the wordmark for the full mark in primary identity placements. |
 | Small icon | `icon-small.svg`, `icons/scalable/*.svg` | 16–32 px application, toolbar and docs UI contexts. |
 | Distribution icon | `icon-distribution.svg`, `icons/app/openi2pd-*.svg` | Installer, store, package and application-icon generation inputs. |
 | GitHub art | `github/banner.svg`, `github/social-preview.svg` | README banner and repository social preview source. |
 | Terminal art | `terminal/*.txt` | Optional text identity for terminal and documentation surfaces; ASCII and Unicode variants have explicit fallbacks. |
 
 Use the retained root variants when a consumer already references them. Use
-the explicitly named light/dark/monochrome variants for new placements rather
-than applying CSS filters, opacity or background hacks to a normal lockup.
+the explicitly named light/dark/monochrome/high-contrast variants for new
+placements rather than applying CSS filters, opacity or background hacks to a
+normal lockup.
 
 ## Clear space and minimum sizes
 
@@ -158,9 +161,9 @@ small-size optical sizing. They must not alter the mark's proportions.
 
 ## Color palette and contrast
 
-The canonical numeric palette and full light/dark semantic tables live in
-`assets/branding/colors.md`, with machine-readable exports in
-`assets/branding/colors/palette.json`,
+The canonical numeric palette and full light, dark, high-contrast and OLED
+semantic tables live in `assets/branding/colors.md`, with machine-readable
+exports in `assets/branding/colors/palette.json`,
 `assets/branding/colors/palette.css` and
 `assets/branding/design-tokens.json`. Platform files must reference semantic
 tokens rather than inventing hex values. See
@@ -223,14 +226,16 @@ into a primary brand surface. No runtime icon-font dependency is allowed.
 - **Light and dark:** use the semantic light or dark token set; do not
   automatically invert logo colors, which would break the teal/blue/navy
   relationships.
-- **OLED black:** keep raised surfaces distinct from pure black; preserve
-  brand accents and readable outlines. Do not put a dark wordmark directly on
-  a black surface.
-- **High contrast:** use the stronger high-contrast platform roles (TUI
+- **OLED black:** use the canonical `oled` token set. It keeps raised
+  containers, outlines and accents distinct while background, surface and the
+  lowest container are pure black. Do not put a dark wordmark directly on a
+  black surface.
+- **High contrast:** use the canonical `high-contrast` token set (TUI
   `contrast`, Android `HighContrast` overlay) and the single-ink
-  `logo-high-contrast.svg` lockup, which shares the navy/white monochrome
-  geometry rather than introducing a separate palette. High contrast takes precedence over optional
-  dynamic color.
+  `logo-high-contrast.svg` / `logo-horizontal-high-contrast.svg` /
+  `symbol-high-contrast.svg` assets, which share the navy/white monochrome
+  geometry rather than introducing a separate palette. High contrast takes
+  precedence over optional dynamic color.
 - **Dynamic color (Android):** optional dynamic palette use must retain the
   brand accent identity where supported and must not weaken contrast. High
   contrast overrides dynamic color.
@@ -262,9 +267,10 @@ the terminal cannot render it.
 - The TUI supports `auto`, `dark`, `light`, `contrast`, `mono`, `terminal` and
   `compact` choices. `COLORFGBG` is a heuristic, not a guarantee; bars and
   selected rows need explicit readable pairs.
-- Optional `i2pd-mail` and `i2pd-irc` clients share the same terminal
-  abstraction and fallback rules. They do not require a separate visual
-  identity and do not ship a bitmap logo.
+- Optional `i2pd-mail` and `i2pd-irc` clients follow the same terminal
+  accessibility rules and never ship a bitmap logo. `i2pd-irc` uses the
+  `Theme` abstraction; `i2pd-mail` uses direct terminal attributes and
+  monochrome-safe marks. They do not require a separate visual identity.
 - Documentation and tests must not claim pixel or glyph equivalence across
   terminals.
 
@@ -288,8 +294,10 @@ not fetch assets or fonts at runtime.
 - **Notifications and Quick Settings tile:** use a monochrome notification or
   tile icon derived from the symbol with the required transparent padding;
   do not use a full-color launcher bitmap.
-- **Shortcuts:** use distinct monochrome/scalable icons where the launcher
-  supports them, with translated labels in all four languages.
+- **Shortcuts:** static launcher shortcuts use theme-tinted destination vectors
+  with translated short/long labels in all four languages; `MainActivity`
+  consumes the `OPEN_*` actions with setup-safe routing. No home-screen app
+  widget is implemented.
 - **Splash:** use the platform splash attributes on API 31+ and the canonical
   launcher plate on earlier supported APIs; respect reduced motion.
 - **Appearance:** support system, light, dark, OLED black and high contrast;
@@ -326,10 +334,14 @@ or Windows release support unless validated separately.
   copy of `assets/branding/symbol.svg`; `contrib/artwork/openi2pd-256.png` is
   the 256×256 hicolor derivative.
 - The Windows executable and installer icon is `Win32/openi2pd.ico` with
-  16, 24, 32, 48, 64, 128 and 256 px entries derived from the symbol. The
-  Windows version resource keeps the product name `openi2pd`.
-- Start menu labels use `openi2pd`, `openi2pd TUI`, `openi2pd Manual` and
-  `Readme`. The installer directory `Open I2Pd`, AppID and
+  16, 24, 32, 48, 64, 128 and 256 px entries derived from the symbol.
+  Per-executable VERSIONINFO resources exist for `i2pd`, `i2pd-tui`,
+  `i2pd-mail` and `i2pd-irc`; distinct `openi2pd-{tui,mail,irc}.ico` binaries
+  remain pending generation from the canonical application SVGs, so the
+  installer uses a documented fallback to `i2pd.exe` until those files exist.
+- Start menu labels use `openi2pd`, `openi2pd TUI`, `openi2pd Mail`,
+  `openi2pd IRC`, `openi2pd Manual` and `Readme`; optional Mail/IRC shortcuts
+  are created only when their executables exist. The installer directory `Open I2Pd`, AppID and
   `setup_open-i2pd_v...` artifact prefix are frozen technical identifiers; do
   not rename them without an install/upgrade migration.
 - Preserve `i2pd.service`, `i2pd.conf`, `/etc/i2pd`, `i2pd` binary names and
@@ -434,8 +446,9 @@ assistive technology, contrast measurement and device checks in manual CI.
    from a static-only agent session.
 2. `assets/branding/colors.md` is the numeric palette source.
    `colors/palette.json`, `colors/palette.css` and `design-tokens.json` are
-   machine-readable exports and must agree with it. Platform code and platform
-   resources consume semantic tokens, never independent brand hex values.
+   machine-readable exports and must agree with it for the `light`, `dark`,
+   `high-contrast` and `oled` theme sets. Platform code and platform resources
+   consume semantic tokens, never independent brand hex values.
 3. Keep SVG masters as real vector geometry: paths and a `viewBox`, with no
    embedded raster image, data URI, font, text, script or remote reference.
    Do not autotrace pixels into thousands of polygons.
