@@ -1510,6 +1510,13 @@ namespace torrents
 		// all paths are relative to name. No filesystem or network operation
 		// is performed. Every created torrent records an automatic
 		// `creation date`; metadata is validated before hashing or building.
+		/// @param name Torrent name and metainfo root directory.
+		/// @param files Ordered relative file paths and sizes.
+		/// @param pieceLength Torrent piece size in bytes.
+		/// @param pieceHashes Ordered piece hashes covering the file list.
+		/// @param trackers Optional ordered tracker tiers.
+		/// @param privateTorrent Whether to mark the torrent private.
+		/// @param metadata Optional creation metadata.
 		/// @param maxFilesPerTorrent Explicit file limit, or zero to use the
 		///        active TorrentFileLimitScope/default (2000). Values above
 		///        MAX_NUM_TORRENT_FILES are rejected.
