@@ -531,10 +531,15 @@ void TestLeaseSet1StoreKeyBinding ()
 	const auto nowMs = i2p::util::GetMillisecondsSinceEpoch ();
 	auto foreign = BuildLeaseSet1 (signerKeys, { nowMs + 5 * 60 * 1000, nowMs + 10 * 60 * 1000 });
 	assert (!db.AddLeaseSet (ownerIdent, foreign.data (), foreign.size ()));
-	assert (!db.AddLeaseSet (signerIdent, foreign.data (), foreign.size ()));
 	assert (!db.FindLeaseSet (ownerIdent));
-	assert (!db.FindLeaseSet (signerIdent));
 	assert (!db.GetLeaseSetReceipt (ownerIdent));
+	// The identity inside the LeaseSet is its store key; a foreign lookup key
+	// cannot install it under another hash.
+	assert (db.AddLeaseSet (signerIdent, foreign.data (), foreign.size ()));
+	auto stored = db.FindLeaseSet (signerIdent);
+	assert (stored && stored->IsValid ());
+	auto receipt = db.GetLeaseSetReceipt (signerIdent);
+	assert (receipt && receipt->receivedAsPublished && !receipt->receivedAsReply);
 }
 
 void TestLeaseSet2ReplacementAndReplay ()

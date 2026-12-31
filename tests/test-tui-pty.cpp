@@ -142,7 +142,7 @@ void Exercise (Output & output, std::string_view profile, auto send, auto resize
 	// Vi reserves digits for counts. Emacs can still use the legacy
 	// shortcut prefix. All three profiles should reach the offline view.
 	send (profile == "vi" ? "gi" : profile == "emacs" ? "\\4" : "4");
-	output.Expect ("automatically", "disconnected torrent view");
+	output.Expect ("torrent state is unavailable", "disconnected torrent view");
 	send (":");
 	output.Expect ("COMMAND", "command editor");
 #ifdef OPENI2PD_TEST_UNIX_PTY

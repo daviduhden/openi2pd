@@ -677,6 +677,38 @@ int main ()
 		assert (fs::exists (identityPath));
 		book.Stop ();
 	}
+	const auto recoverable = ReadFile (backup);
+	const auto damaged = ReadFile (indexPath) + "#alt " + b32 + "\n";
+	WriteFile (indexPath, damaged);
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (!book.FindAddress ("multi.i2p"));
+		assert (book.AddAddress ("multi.i2p", destination, false) == Result::Unavailable);
+		book.Stop ();
+		assert (ReadFile (indexPath) == damaged && ReadFile (backup) == recoverable);
+	}
+	WriteFile (indexPath, recoverable);
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (book.GetDestinations ("multi.i2p", 0, 8).size () == 2);
+		const auto restored = book.GetNote ("multi.i2p", b32, 0);
+		assert (restored && restored->text.empty ());
+		book.InsertAddress ("single.i2p", destination);
+		book.InsertAddress ("single.i2p", Base64 (alternate));
+		assert (book.FindAddress ("single.i2p")->ToBase32 () == b32);
+		book.InsertAddress ("single.i2p", Base64 (alternate), true);
+		assert (book.FindAddress ("single.i2p")->ToBase32 () == choice);
+		auto detail = book.GetNote ("single.i2p", choice, 0);
+		assert (detail && book.SetNote ("single.i2p", choice, detail->revision, note) == Result::Ok);
+		detail = book.GetNote ("single.i2p", choice, 0);
+		assert (detail && detail->text == note);
+		assert (book.SetNote ("single.i2p", choice, detail->revision, { }) == Result::Ok);
+		assert (ReadFile (notes).find (note) == std::string::npos);
+		book.Stop ();
+	}
+
 	// Verified ordinary-entry properties round-trip through bounded #prop
 	// comments in entry-sources.txt without changing the index or hosts dump.
 	{
@@ -797,37 +829,6 @@ int main ()
 		const auto edgeResolved = book.FindAddress ("edgeprops.i2p");
 		assert (edgeResolved && edgeResolved->GetProperty (" b") == "2"
 			&& edgeResolved->GetProperty ("zz") == "tail ");
-		book.Stop ();
-	}
-	const auto recoverable = ReadFile (backup);
-	const auto damaged = ReadFile (indexPath) + "#alt " + b32 + "\n";
-	WriteFile (indexPath, damaged);
-	{
-		i2p::client::AddressBook book;
-		book.Start ();
-		assert (!book.FindAddress ("multi.i2p"));
-		assert (book.AddAddress ("multi.i2p", destination, false) == Result::Unavailable);
-		book.Stop ();
-		assert (ReadFile (indexPath) == damaged && ReadFile (backup) == recoverable);
-	}
-	WriteFile (indexPath, recoverable);
-	{
-		i2p::client::AddressBook book;
-		book.Start ();
-		assert (book.GetDestinations ("multi.i2p", 0, 8).size () == 2);
-		const auto restored = book.GetNote ("multi.i2p", b32, 0);
-		assert (restored && restored->text.empty ());
-		book.InsertAddress ("single.i2p", destination);
-		book.InsertAddress ("single.i2p", Base64 (alternate));
-		assert (book.FindAddress ("single.i2p")->ToBase32 () == b32);
-		book.InsertAddress ("single.i2p", Base64 (alternate), true);
-		assert (book.FindAddress ("single.i2p")->ToBase32 () == choice);
-		auto detail = book.GetNote ("single.i2p", choice, 0);
-		assert (detail && book.SetNote ("single.i2p", choice, detail->revision, note) == Result::Ok);
-		detail = book.GetNote ("single.i2p", choice, 0);
-		assert (detail && detail->text == note);
-		assert (book.SetNote ("single.i2p", choice, detail->revision, { }) == Result::Ok);
-		assert (ReadFile (notes).find (note) == std::string::npos);
 		book.Stop ();
 	}
 

@@ -426,8 +426,10 @@ namespace detail
 			reinterpret_cast<const unsigned char *> (raw.bytes.data ()), static_cast<int> (raw.used));
 		Require (written > 0 && static_cast<size_t> (written) == length);
 		encoded.used = length;
-		channel.Send (encoded.View ());
-		channel.Send ("\r\n");
+		std::string line (encoded.View ());
+		const auto clear = modern::ScopeExit ([&] { OPENSSL_cleanse (line.data (), line.size ()); });
+		line += "\r\n";
+		channel.Send (line);
 	}
 }
 

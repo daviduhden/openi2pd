@@ -18,6 +18,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <future>
 #include <iostream>
@@ -42,11 +43,27 @@
 #include "Config.h"
 #include "Crypto.h"
 #include "Gzip.h"
+#include "LeaseSet.h"
 #include "Modern.h"
 #include "SecureBytes.h"
 #include "Timestamp.h"
 #include "Tunnel.h"
+#include "TunnelPool.h"
 #include "io-context-drain.h"
+
+namespace i2p::tunnel
+{
+// The test owns a real pool so SAM session readiness checks see an
+// established outbound tunnel without a running router.
+struct TunnelPoolTestAccess
+{
+	static void AddOutbound (TunnelPool & pool, std::shared_ptr<OutboundTunnel> tunnel)
+	{
+		std::lock_guard<std::mutex> l (pool.m_OutboundTunnelsMutex);
+		pool.m_OutboundTunnels.insert (std::move (tunnel));
+	}
+};
+}
 
 namespace i2p::stream
 {
@@ -202,6 +219,40 @@ struct SAMDatagramTestAccess
 	static bool HasWrites (const SAMSocket & socket) { return !socket.m_WriteQueue.empty (); }
 
 	static void SetID (SAMSocket & socket, std::string_view id) { socket.SetID (id); }
+
+	/// Give a freshly created session a current local LeaseSet and an
+	/// established outbound tunnel, then deliver the pending readiness reply.
+	static void MakeSessionReady (SAMBridge & bridge, const std::string & id)
+	{
+		auto session = bridge.FindSession (id);
+		assert (session);
+		auto destination = session->GetLocalDestination ();
+		assert (destination && destination->GetIdentity ());
+		using namespace i2p::data;
+		std::array<uint8_t, 256> encryptionKey { };
+		if (const uint8_t * key = destination->GetIdentity ()->GetEncryptionPublicKey ())
+			memcpy (encryptionKey.data (), key, encryptionKey.size ());
+		auto leaseSet = std::make_shared<LocalLeaseSet> (destination->GetIdentity (), encryptionKey.data (),
+			std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> { });
+		assert (leaseSet->LocalLeaseSet::GetBuffer () && leaseSet->LocalLeaseSet::GetBufferLen ());
+		leaseSet->SetExpirationTime ((static_cast<uint64_t> (i2p::util::GetSecondsSinceEpoch ()) + 300) * 1000ULL);
+		destination->SetPublic (false);
+		destination->SetLeaseSet (leaseSet);
+		auto pool = destination->GetTunnelPool ();
+		assert (pool);
+		if (!pool->HasOutboundTunnels ())
+		{
+			auto outbound = std::make_shared<i2p::tunnel::ZeroHopsOutboundTunnel> ();
+			outbound->SetState (i2p::tunnel::eTunnelStateEstablished);
+			i2p::tunnel::TunnelPoolTestAccess::AddOutbound (*pool, outbound);
+		}
+		for (const auto & socket : bridge.ListSockets (id))
+		{
+			if (socket->GetSocketType () != SAMSocketType::eSAMSocketTypeSession) continue;
+			socket->m_Timer.cancel ();
+			socket->HandleSessionReadinessCheckTimer ({ });
+		}
+	}
 
 	static void ConfigureAcceptor (SAMSocket & socket, std::string_view id, uint16_t port)
 	{
@@ -2605,6 +2656,8 @@ void TestSAMUdpForwardHostResolution ()
 		const auto keys = makeKeys ();
 		client.Write ("SESSION CREATE STYLE=RAW ID=udp-pipe-real DESTINATION=" + keys.ToBase64 ()
 			+ " PORT=1234 HOST=localhost\nPING\n");
+		WaitForSAM (bridge, [&] () { return static_cast<bool> (bridge.FindSession ("udp-pipe-real")); });
+		RunOnSAMService (bridge, [&] () { Access::MakeSessionReady (bridge, "udp-pipe-real"); });
 		auto status = client.ReadLine ();
 		assert (status.starts_with ("SESSION STATUS RESULT=OK"));
 		assert (client.ReadLine () == "PONG\n");
@@ -2647,6 +2700,7 @@ void TestSAMUdpForwardHostResolution ()
 				assert (Access::BufferedControl (*control) == 5);
 				Access::ResolveUdpForward (*control, generation, ip::address_v4::loopback ());
 				assert (!Access::HasPendingUdpForward (*control));
+				Access::MakeSessionReady (bridge, "udp-pipe");
 			});
 		assert (client->ReadLine ().starts_with ("SESSION STATUS RESULT=OK"));
 		assert (client->ReadLine () == "PONG\n");

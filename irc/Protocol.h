@@ -33,6 +33,7 @@ bool IsDestination (std::string_view value);
 bool IsNick (std::string_view value);
 bool IsPrivatePeer (std::string_view nick);
 bool IsChannel (std::string_view value);
+bool IsModeString (std::string_view value);
 bool IsText (std::string_view value);
 bool IsChatText (std::string_view value);
 /// Reject ambiguous commands and credential operands before rendering,

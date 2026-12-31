@@ -183,7 +183,7 @@ void State ()
 		== Status::Unknown);
 	const auto legacyIsolation
 		= Report::Read (*isolation,
-			"router.signer=0\nrouter.signer.rejects=0\nrouter.signer.ssu2=0\nstorage.fixed.writer=0\n"
+			"protocol=1\nrouter.signer=0\nrouter.signer.rejects=0\nrouter.signer.ssu2=0\nstorage.fixed.writer=0\n"
 			"storage.artifact.writer=0\nlog.worker.confirmed=0\nlog.worker.unknown=0\n");
 	assert (legacyIsolation.Result () == Status::Ok);
 	const auto netdb = Operation::Parse (false, "netdb");

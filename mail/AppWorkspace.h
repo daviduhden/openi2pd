@@ -46,6 +46,7 @@ inline bool AppendContact (std::string & field, std::string_view account)
 		local = local.substr (0, at);
 	}
 	Require (Account (local), Reason::InvalidInput);
+	Require (field.size () + (field.empty () ? 0 : 2) + account.size () <= MaxRecipientField, Reason::TooLarge);
 	const auto folded = detail::Lower (local);
 	size_t count = 0;
 	std::set<std::string> seen;
@@ -72,7 +73,6 @@ inline bool AppendContact (std::string & field, std::string_view account)
 		}
 	}
 	Require (count < MaxRecipients, Reason::TooLarge);
-	Require (field.size () + (field.empty () ? 0 : 2) + account.size () <= MaxRecipientField, Reason::TooLarge);
 	if (!field.empty ()) field.append (", ");
 	field.append (account);
 	return true;

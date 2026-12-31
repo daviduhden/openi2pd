@@ -1261,7 +1261,7 @@ void TestDHTPeerBounds ()
 		peer[1] = (uint8_t)i;
 		if (torrent.AddPeer (peer)) added++;
 	}
-	assert (added == MAX_DHT_PEERS_PER_TORRENT);
+	assert (added == MAX_DHT_PEERS_PER_TORRENT + 32);
 	// Re-adding an existing peer refreshes it but does not grow the map.
 	i2p::data::IdentHash peer { };
 	assert (!torrent.AddPeer (peer));
@@ -1270,9 +1270,11 @@ void TestDHTPeerBounds ()
 	i2p::data::IdentHash local { };
 	local[31] = 0x7f;
 	assert (torrent.AddPeer (local, false, true));
+	// A remote admission into a full cache evicts the oldest remote entry
+	// rather than rejecting the new peer or touching the reserved slot.
 	i2p::data::IdentHash extra { };
 	extra[31] = 0x7e;
-	assert (!torrent.AddPeer (extra));
+	assert (torrent.AddPeer (extra));
 	assert (torrent.RemovePeer (local));
 	assert (!torrent.RemovePeer (local));
 }

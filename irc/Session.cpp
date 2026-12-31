@@ -1206,7 +1206,7 @@ bool Session::ChannelCommand (std::string_view command, std::string_view argumen
 		return IsNick (first) && Writable (channel)
 			&& Queue ("INVITE " + std::string (first) + " " + std::string (channel), channel);
 	}
-	if (IsChannel (first))
+	if (IsChannel (first) && (!IsModeString (first) || (command == "mode" && Writable (first))))
 	{
 		channel = first;
 		arguments = rest;

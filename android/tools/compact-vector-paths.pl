@@ -114,7 +114,14 @@ sub compact {
           $command eq $previous_command && $kind ne 'M' && $kind ne 'Z'
           ? ' '
           : $command;
-        $result .= join ' ', map { decimal($_) } @operands;
+        my $joined = '';
+        for my $value (@operands) {
+            my $text = decimal($value);
+            # A minus sign is an implicit operand separator in SVG path data.
+            $joined .= ' ' if length($joined) && $text !~ /\A-/;
+            $joined .= $text;
+        }
+        $result .= $joined;
         if ( $kind eq 'Z' ) {
             ( $x, $y ) = ( $start_x, $start_y );
         }
@@ -261,8 +268,9 @@ C<--write> updates only path literals in those templates after validating all
 inputs. It never modifies the SVG master, groups, transforms, colors or fills.
 
 Absolute cubic and line coordinates become relative coordinates using exact
-integer hundredths; repeated command letters and redundant decimal zeroes are
-omitted. Unsupported commands or precision require an explicit producer review.
+integer hundredths; repeated command letters, separators before negative
+operands and redundant decimal zeroes are omitted. Unsupported commands or
+precision require an explicit producer review.
 This preserves mathematical geometry, including even-odd holes. It does not
 prove pixel-identical floating-point rasterization or replace Android Lint and
 rendering validation in manual CI.

@@ -291,10 +291,19 @@ void SmpTimeout (OtrProvider & alice, OtrProvider & bob)
 	const auto ask2 = Deliver (bob, "alice", second);
 	assert (ask2.frames.empty () && bob.Smp ("alice").state == SmpState::Requested);
 	const auto reply = bob.Process (Encrypt, "alice", "fixture decrypt");
-	assert (reply.ok && reply.frames.size () == 1 && !reply.plaintext);
+	assert (reply.ok && !reply.frames.empty () && !reply.plaintext);
+	assert (bob.Smp ("alice").state == SmpState::Requested);
 
 	SetOtrTestClockOffset (std::chrono::seconds (121));
-	const auto decrypted = alice.Process (Decrypt, "bob", reply.frames.front ());
+	PrivateResult decrypted;
+	decrypted.ok = true;
+	for (const auto & frame : reply.frames)
+	{
+		auto part = alice.Process (Decrypt, "bob", frame);
+		assert (part.ok && (!part.plaintext || !decrypted.plaintext));
+		if (part.plaintext) decrypted.plaintext = std::move (*part.plaintext);
+		decrypted.frames.insert (decrypted.frames.end (), part.frames.begin (), part.frames.end ());
+	}
 	SetOtrTestClockOffset (std::chrono::seconds (0));
 	assert (decrypted.ok && !decrypted.frames.empty () && decrypted.plaintext == "fixture decrypt");
 	assert (alice.Smp ("bob").state == SmpState::Failed);

@@ -254,7 +254,7 @@ inline void CheckFlags (std::string_view list, FlagList kind)
 	{
 		Require (!seen.contains ("\\noselect") && !seen.contains ("\\nonexistent"), Reason::Stale);
 		Require (!(seen.contains ("\\marked") && seen.contains ("\\unmarked"))
-			&& !(seen.contains ("\\haschildren") && seen.contains ("\\hasnochildren")));
+			&& !(seen.contains ("\\haschildren") && seen.contains ("\\hasnochildren")), Reason::Stale);
 	}
 }
 

@@ -109,8 +109,13 @@ public:
 		if (!CreateDirectoryW (path.c_str (), &attributes))
 			throw std::runtime_error ("Cannot create private test subdirectory");
 #else
-		if (!std::filesystem::create_directory (path))
+		if (::mkdir (path.c_str (), 0700) != 0)
 			throw std::runtime_error ("Cannot create test subdirectory");
+		if (::chmod (path.c_str (), 0700) != 0)
+		{
+			(void) ::rmdir (path.c_str ());
+			throw std::runtime_error ("Cannot secure test subdirectory");
+		}
 #endif
 	}
 

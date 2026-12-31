@@ -165,6 +165,12 @@ bool IsChannel (std::string_view value)
 		&& value.find_first_of (" ,:") == value.npos && IsText (value);
 }
 
+bool IsModeString (std::string_view value)
+{
+	return value.size () >= 2 && (value.front () == '+' || value.front () == '-')
+		&& std::ranges::all_of (value.substr (1), [] (char c) { return Letters.find (c) != Letters.npos; });
+}
+
 bool IsText (std::string_view value)
 {
 	namespace text = i2p::tui::terminal::text;
@@ -215,7 +221,10 @@ bool ReservedInput (std::string_view line)
 	if (is ("mode") || is ("topic"))
 	{
 		auto rest = line;
-		if (IsChannel (TakeWord (rest))) line = rest;
+		const auto first = TakeWord (rest);
+		// A mode string also starts with '+' or '-' and can look like a
+		// server-advertised channel prefix. Keep it in the mode position.
+		if (IsChannel (first) && !IsModeString (first)) line = rest;
 		if (is ("topic")) return Credential (line);
 		return TakeWord (line).find ('k') != std::string_view::npos;
 	}

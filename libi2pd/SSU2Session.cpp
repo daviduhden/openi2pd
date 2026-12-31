@@ -5515,22 +5515,25 @@ namespace transport
 		uint8_t * buf, size_t len, std::shared_ptr<const i2p::data::RouterInfo::Buffer> riBuffer)
 	{
 		if (!riBuffer || len < 5) return 0;
-		buf[0] = eSSU2BlkRouterInfo;
 		size_t size = riBuffer->GetBufferLen ();
+		uint8_t flag = 0;
 		if (size + 5 <= len)
 		{
 			memcpy (buf + 5, riBuffer->data (), size);
-			buf[3] = 0; // flag
 		}
 		else
 		{
+			std::vector<uint8_t> compressed (len - 5);
 			i2p::data::GzipDeflator deflator;
 			deflator.SetCompressionLevel (9);
-			size = deflator.Deflate (riBuffer->data (), riBuffer->GetBufferLen (), buf + 5, len - 5);
-			if (!size) return 0; // doesn't fit
-			buf[3] = SSU2_ROUTER_INFO_FLAG_GZIP; // flag
+			size = deflator.Deflate (riBuffer->data (), riBuffer->GetBufferLen (), compressed.data (), compressed.size ());
+			if (!size) return 0; // doesn't fit; leave the caller's buffer unchanged
+			memcpy (buf + 5, compressed.data (), size);
+			flag = SSU2_ROUTER_INFO_FLAG_GZIP;
 		}
+		buf[0] = eSSU2BlkRouterInfo;
 		htobe16buf (buf + 1, static_cast<uint16_t> (size + 2)); // size
+		buf[3] = flag;
 		buf[4] = 1; // frag
 		return size + 5;
 	}
