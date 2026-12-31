@@ -125,6 +125,18 @@ Defines native Android application resources.
     <string name="action_open_license">查看许可证</string>
     <string name="action_continue">继续</string>
 
+    <!-- Launcher shortcuts -->
+    <string name="shortcut_home_short">主页</string>
+    <string name="shortcut_home_long">打开主页</string>
+    <string name="shortcut_torrents_short">种子任务</string>
+    <string name="shortcut_torrents_long">打开种子任务</string>
+    <string name="shortcut_mail_short">I2P 邮件</string>
+    <string name="shortcut_mail_long">打开 I2P 邮件</string>
+    <string name="shortcut_irc_short">IRC 聊天</string>
+    <string name="shortcut_irc_long">通过 I2P 使用 IRC</string>
+    <string name="shortcut_settings_short">设置</string>
+    <string name="shortcut_settings_long">打开设置</string>
+
     <!-- Router states and dashboard -->
     <string name="state_connected">已连接</string>
     <string name="state_degraded">降级</string>

@@ -48,13 +48,11 @@ Defines native Android application resources.
     <color name="brand_outline">#5C6E7E</color>
     <color name="brand_outline_variant">#DCE7EF</color>
 
-    <!-- Material 3 surface containers. The palette has no extra
-        container tokens; these map to surface, background and
-        surface-variant so the theme never invents independent brand
-        values. -->
+    <!-- Material 3 surface containers mapped to the canonical
+        surface-container-* tokens. -->
     <color name="brand_surface_container_lowest">#FFFFFF</color>
     <color name="brand_surface_container_low">#FFFFFF</color>
-    <color name="brand_surface_container">#F7FAFC</color>
+    <color name="brand_surface_container">#DCE7EF</color>
     <color name="brand_surface_container_high">#DCE7EF</color>
     <color name="brand_surface_container_highest">#DCE7EF</color>
 

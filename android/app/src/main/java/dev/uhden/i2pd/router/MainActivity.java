@@ -86,6 +86,14 @@ public class MainActivity extends AppCompatActivity {
     private static final String TAG_MORE = "more";
     private static final String TAG_SETUP = "setup";
     private static final String STATE_INCOMING_HANDLED = "incoming_torrent_handled";
+    private static final String STATE_SHORTCUT_HANDLED = "shortcut_action_handled";
+    private static final String STATE_PENDING_SHORTCUT = "pending_shortcut_action";
+    private static final String ACTION_OPEN_HOME = "org.openi2pd.router.action.OPEN_HOME";
+    private static final String ACTION_OPEN_TORRENTS = "org.openi2pd.router.action.OPEN_TORRENTS";
+    private static final String ACTION_OPEN_MAIL = "org.openi2pd.router.action.OPEN_MAIL";
+    private static final String ACTION_OPEN_IRC = "org.openi2pd.router.action.OPEN_IRC";
+    private static final String ACTION_OPEN_SETTINGS =
+            "org.openi2pd.router.action.OPEN_SETTINGS";
 
     /*
      * The same actions back a full-width list and a persistent list pane.
@@ -122,6 +130,9 @@ public class MainActivity extends AppCompatActivity {
     private boolean setupDecisionPending;
     private boolean setupDecisionDeferred;
     private boolean incomingTorrentHandled;
+    private boolean shortcutActionHandled;
+    @Nullable
+    private String pendingShortcutAction;
     private MaterialToolbar toolbar;
     private NavigationBarView navigationView;
     private UiWindowLayout windowLayout;
@@ -273,6 +284,9 @@ public class MainActivity extends AppCompatActivity {
                     savedInstanceState.getBoolean(STATE_START_AFTER_PERMISSION, false);
             // Legacy state without a marker cannot authorize a fresh VIEW.
             incomingTorrentHandled = savedInstanceState.getBoolean(STATE_INCOMING_HANDLED, true);
+            shortcutActionHandled =
+                    savedInstanceState.getBoolean(STATE_SHORTCUT_HANDLED, true);
+            pendingShortcutAction = savedInstanceState.getString(STATE_PENDING_SHORTCUT);
         }
 
         FragmentManager fragments = getSupportFragmentManager();
@@ -300,6 +314,9 @@ public class MainActivity extends AppCompatActivity {
         }
         if (!incomingTorrentHandled)
             consumeIncomingTorrent(getIntent());
+        if (!shortcutActionHandled)
+            consumeShortcutAction(getIntent());
+        applyPendingShortcut();
 
         fragments.addOnBackStackChangedListener(this::updateNavigationState);
 
@@ -370,6 +387,7 @@ public class MainActivity extends AppCompatActivity {
                 beginFirstLaunch(true);
                 if (viewModel.peekIncomingTorrent() != null)
                     openTransfers();
+                applyPendingShortcut();
             }
         });
     }
@@ -440,6 +458,7 @@ public class MainActivity extends AppCompatActivity {
         invalidateOptionsMenu();
         if (viewModel.peekIncomingTorrent() != null)
             openTransfers();
+        applyPendingShortcut();
         return true;
     }
 
@@ -489,11 +508,79 @@ public class MainActivity extends AppCompatActivity {
             openTransfers();
     }
 
+    /*
+     * Launcher shortcuts deliver explicit actions to this activity. Take
+     * the action once, clear it from the intent and keep only one pending
+     * destination so task recreation cannot replay it.
+     */
+    private void consumeShortcutAction(@Nullable Intent intent) {
+        shortcutActionHandled = true;
+        String action = takeShortcutAction(intent);
+        if (action == null)
+            return;
+        pendingShortcutAction = action;
+        applyPendingShortcut();
+    }
+
+    @Nullable
+    private static String takeShortcutAction(@Nullable Intent intent) {
+        if (intent == null)
+            return null;
+        String action = intent.getAction();
+        if (!isShortcutAction(action))
+            return null;
+        intent.setAction(null);
+        return action;
+    }
+
+    private static boolean isShortcutAction(@Nullable String action) {
+        return ACTION_OPEN_HOME.equals(action) || ACTION_OPEN_TORRENTS.equals(action)
+                || ACTION_OPEN_MAIL.equals(action) || ACTION_OPEN_IRC.equals(action)
+                || ACTION_OPEN_SETTINGS.equals(action);
+    }
+
+    /*
+     * Apply the pending shortcut only once navigation can commit. While
+     * setup or its asynchronous decision is pending, keep the wizard or
+     * current screen intact; setup completion retries the action.
+     */
+    private void applyPendingShortcut() {
+        if (pendingShortcutAction == null)
+            return;
+        FragmentManager fragments = getSupportFragmentManager();
+        if (setupMode || setupDecisionPending || setupDecisionDeferred || fragments.isStateSaved())
+            return;
+        String action = pendingShortcutAction;
+        pendingShortcutAction = null;
+        switch (action) {
+            case ACTION_OPEN_HOME -> showDestination(R.id.nav_home);
+            case ACTION_OPEN_TORRENTS -> openTransfers();
+            case ACTION_OPEN_MAIL -> {
+                if (BuildConfig.WITH_MAIL)
+                    openDetail(Tool.MAIL);
+            }
+            case ACTION_OPEN_IRC -> {
+                if (BuildConfig.WITH_IRC)
+                    openDetail(Tool.IRC);
+            }
+            case ACTION_OPEN_SETTINGS -> openDetail(Tool.SETTINGS);
+            default -> {
+                // Unknown actions are consumed without navigation.
+            }
+        }
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
         consumeIncomingTorrent(intent);
+        shortcutActionHandled = true;
+        String shortcut = takeShortcutAction(intent);
+        if (shortcut != null) {
+            pendingShortcutAction = shortcut;
+            applyPendingShortcut();
+        }
     }
 
     /*
@@ -1077,6 +1164,7 @@ public class MainActivity extends AppCompatActivity {
             setupDecisionDeferred = false;
             requestSetupDecision();
         }
+        applyPendingShortcut();
     }
 
     /*
@@ -1118,6 +1206,11 @@ public class MainActivity extends AppCompatActivity {
         // The ViewModel retains a pending grant or magnet across rotation.
         // Never persist its URI or replay a launch intent after process death.
         outState.putBoolean(STATE_INCOMING_HANDLED, incomingTorrentHandled);
+        outState.putBoolean(STATE_SHORTCUT_HANDLED, shortcutActionHandled);
+        if (pendingShortcutAction != null)
+            outState.putString(STATE_PENDING_SHORTCUT, pendingShortcutAction);
+        else
+            outState.remove(STATE_PENDING_SHORTCUT);
         super.onSaveInstanceState(outState);
     }
 }

@@ -22,7 +22,8 @@ or submodule.
 
 Use the [Java 25 toolchain matrix](../docs/android-java25.md#toolchain-matrix)
 when preparing the build host. Android runs the resulting DEX on ART.
-The app uses native Material 3 Views. The [adaptive shell](../docs/android-modernization.md#navigation-and-presentation)
+The app uses native Material 3 Expressive Views and static launcher
+shortcuts; it has no home-screen app widget. The [adaptive shell](../docs/android-modernization.md#navigation-and-presentation)
 uses the Java adapter for Jetpack WindowManager. APK outputs go under
 `app/build/outputs/apk/`. The production signer accepts only the
 `arm64-v8a` release split. The `x86_64` target supports emulator coverage.

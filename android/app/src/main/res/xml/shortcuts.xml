@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: launcher shortcuts.
+
+Static shortcuts for the main destinations. Labels are localized in all
+four catalogs and icons reuse existing theme-tinted destination vectors.
+-->
+
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_dashboard"
+        android:shortcutId="home"
+        android:shortcutLongLabel="@string/shortcut_home_long"
+        android:shortcutShortLabel="@string/shortcut_home_short">
+        <intent
+            android:action="org.openi2pd.router.action.OPEN_HOME"
+            android:targetClass="dev.uhden.i2pd.router.MainActivity"
+            android:targetPackage="dev.uhden.i2pd" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_transfers"
+        android:shortcutId="torrents"
+        android:shortcutLongLabel="@string/shortcut_torrents_long"
+        android:shortcutShortLabel="@string/shortcut_torrents_short">
+        <intent
+            android:action="org.openi2pd.router.action.OPEN_TORRENTS"
+            android:targetClass="dev.uhden.i2pd.router.MainActivity"
+            android:targetPackage="dev.uhden.i2pd" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_mail"
+        android:shortcutId="mail"
+        android:shortcutLongLabel="@string/shortcut_mail_long"
+        android:shortcutShortLabel="@string/shortcut_mail_short">
+        <intent
+            android:action="org.openi2pd.router.action.OPEN_MAIL"
+            android:targetClass="dev.uhden.i2pd.router.MainActivity"
+            android:targetPackage="dev.uhden.i2pd" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_irc"
+        android:shortcutId="irc"
+        android:shortcutLongLabel="@string/shortcut_irc_long"
+        android:shortcutShortLabel="@string/shortcut_irc_short">
+        <intent
+            android:action="org.openi2pd.router.action.OPEN_IRC"
+            android:targetClass="dev.uhden.i2pd.router.MainActivity"
+            android:targetPackage="dev.uhden.i2pd" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_settings"
+        android:shortcutId="settings"
+        android:shortcutLongLabel="@string/shortcut_settings_long"
+        android:shortcutShortLabel="@string/shortcut_settings_short">
+        <intent
+            android:action="org.openi2pd.router.action.OPEN_SETTINGS"
+            android:targetClass="dev.uhden.i2pd.router.MainActivity"
+            android:targetPackage="dev.uhden.i2pd" />
+    </shortcut>
+</shortcuts>

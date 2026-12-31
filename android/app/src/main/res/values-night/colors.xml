@@ -53,7 +53,7 @@ Defines native Android application resources.
     <!-- Material 3 surface containers mapped to palette tokens. -->
     <color name="brand_surface_container_lowest">#0B141C</color>
     <color name="brand_surface_container_low">#101C26</color>
-    <color name="brand_surface_container">#101C26</color>
+    <color name="brand_surface_container">#273746</color>
     <color name="brand_surface_container_high">#273746</color>
     <color name="brand_surface_container_highest">#273746</color>
 

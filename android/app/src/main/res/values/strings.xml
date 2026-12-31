@@ -141,6 +141,18 @@ Defines native Android application resources.
     <string name="action_open_license">View license</string>
     <string name="action_continue">Continue</string>
 
+    <!-- Launcher shortcuts -->
+    <string name="shortcut_home_short">Home</string>
+    <string name="shortcut_home_long">Open Home</string>
+    <string name="shortcut_torrents_short">Torrents</string>
+    <string name="shortcut_torrents_long">Open Torrents</string>
+    <string name="shortcut_mail_short">I2P mail</string>
+    <string name="shortcut_mail_long">Open I2P mail</string>
+    <string name="shortcut_irc_short">IRC</string>
+    <string name="shortcut_irc_long">Open IRC over I2P</string>
+    <string name="shortcut_settings_short">Settings</string>
+    <string name="shortcut_settings_long">Open Settings</string>
+
     <!-- Router states and dashboard -->
     <string name="state_connected">Connected</string>
     <string name="state_degraded">Degraded</string>

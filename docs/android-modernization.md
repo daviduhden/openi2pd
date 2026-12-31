@@ -106,6 +106,19 @@ I2P mail, IRC over I2P (development builds with `WITH_IRC`), Runtime
 administration and About. Keep destination IDs and back-stack names stable
 across resizing and activity recreation.
 
+Static launcher shortcuts are registered through `res/xml/shortcuts.xml`
+using the `android.app.shortcuts` metadata on `MainActivity`. The five
+entries (`home`, `torrents`, `mail`, `irc` and `settings`) have localized
+short and long labels in all four catalogs and reuse existing theme-tinted
+drawables (`ic_dashboard`, `ic_transfers`, `ic_mail`, `ic_irc` and
+`ic_settings`). Each declares an explicit
+`org.openi2pd.router.action.OPEN_*` intent targeting `MainActivity`.
+`MainActivity` consumes each action once, persists a pending action across
+rotation/async setup decisions and routes Home, Torrents, Mail (when built),
+IRC (when built) and Settings safely after setup resolves. No home-screen app
+widget is implemented; `Widget.OpenI2Pd.*` resource names are Material
+component styles, not app widgets.
+
 `UiWindowLayout` applies system bar, display cutout and keyboard insets
 once at the activity root. It observes separating and occluding folds
 with the [Jetpack WindowManager Java adapter](https://developer.android.com/reference/androidx/window/java/layout/WindowInfoTrackerCallbackAdapter)
@@ -161,22 +174,38 @@ while the keyboard is visible. Network status labels and tunnel actions
 stack when their translated text needs more room.
 
 `UiAppearance` reads system, light, dark and OLED choices before
-inflation. High contrast takes precedence over optional dynamic color.
-Dynamic color retains the brand accent. Motion requires both Android
-animators and the app's motion preference. The status card shows
-text throughout startup and shutdown. Its indeterminate indicator
-appears only during published transitions when motion is enabled.
+inflation and applies the corresponding theme overlays. High contrast uses
+the canonical `high-contrast` theme set and takes precedence over optional
+dynamic color. Dynamic color retains the brand accent. OLED uses the
+canonical `oled` theme set: background, surface and the lowest container are
+pure black while raised containers, outlines and semantic accents remain
+distinct. The Android `brand_surface_container*` resources map to the
+canonical `surface-container*` tokens (`brand_surface_container` is `#DCE7EF`
+in light and `#273746` in night); no independent hex values are added.
+Motion requires both Android animators and the app's motion preference. The
+status card shows text throughout startup and shutdown. Its indeterminate
+indicator appears only during published transitions when motion is enabled.
 
-The symbol comes from `assets/branding/symbol.svg` and the canonical
-application/icon families under `assets/branding/icons/` (including
-`icons/app/openi2pd-*.svg`, `icons/scalable/*.svg` and
-`icons/monochrome/*.svg`). The adaptive launcher uses a foreground layer and
-an opaque canonical background plate; API 33 adds the monochrome layer. The
-splash uses platform attributes on API 31 and later. Notification and Quick
-Settings tile icons use the monochrome symbol. Shortcuts use distinct
-scalable/monochrome icons and translated labels, and the toolbar/About
-surfaces use a light/dark-aware lockup or symbol. Keep these distinct from
-wallpaper-dependent surfaces. Follow the
+The branding inputs are `assets/branding/symbol.svg` and the canonical
+application/icon families under `assets/branding/icons/`:
+`icons/app/openi2pd-*.svg` share the 64×64 navy plate with canonical symbol
+geometry and an additive badge, while `icons/scalable/*.svg` and
+`icons/monochrome/*.svg` contain 48 semantic icons each. Android launcher
+foreground/background, the API 33+ monochrome layer, splash, toolbar,
+notification and Quick Settings marks derive from `symbol.svg`
+(`ic_launcher_foreground`, `ic_launcher_monochrome`, `ic_logo`,
+`ic_logo_monochrome` and `bg_logo_plate`). Action and shortcut drawables are
+Android Material-style `vector` resources tinted with theme attributes (for
+example `ic_dashboard`, `ic_transfers`, `ic_mail`, `ic_irc` and
+`ic_settings`); they are not all generated exports of the canonical
+scalable/monochrome families, and the static validator deliberately skips
+generic theme-tinted UI action drawables. The adaptive launcher uses a
+foreground layer and an opaque canonical background plate; API 33 adds the
+monochrome layer. The splash uses platform attributes on API 31 and later.
+Notification and Quick Settings tile icons use the monochrome symbol. Keep
+launcher and wallpaper-dependent surfaces distinct. The toolbar uses the
+theme-tinted monochrome symbol; About uses `ic_logo` on `bg_logo_plate` with
+semantic text roles and preserved license/attribution text. Follow the
 [brand guidelines](design/BRAND-GUIDELINES.md#android-material-3-expressive-rules),
 [design-system role mapping](design/DESIGN-SYSTEM.md#role-mapping-to-android-material-3-expressive)
 and [iconography](design/ICONOGRAPHY.md#platform-mapping); no runtime icon
@@ -307,6 +336,7 @@ the same four locales: `en-US`, `es-ES`, `ru-RU` and `zh-CN`. Each has
 the unchanged `openi2pd` title, a short description and the existing I2P
 description translated without adding claims or download links. Keep
 those listings aligned with the English source and the in-app catalogs.
+Static shortcut short/long labels follow the same four resource catalogs.
 
 ## Activity context and night mode
 
@@ -330,8 +360,11 @@ emulator, signing and device evidence for subsequent revisions.
 
 Review `UiContractTest`, `TrafficPresentationTest`, `LiveTrafficHistoryTest`,
 `RouterStatusParserTest`, `UiDialogEpochTest`, `UiDialogLifecycleTest`,
-`MainActivityConfirmationTest`, `SettingsAppearanceTest` and
-`LocaleResourceTest` alongside the changed paths. The compile-free
+`MainActivityConfirmationTest`, `SettingsAppearanceTest`,
+`AndroidBrandingResourcesTest` and `LocaleResourceTest` alongside the changed
+paths. `AndroidBrandingResourcesTest` is a pure-JVM source contract for the
+canonical Android color roles and static shortcut metadata; it does not
+validate rendered icons or device behavior. The compile-free
 guards `tests/check-android-dialog-authority.cmake` and
 `android/tools/check-android-locales.pl` pin autostart worker recovery,
 the four-catalog feedback strings, the Fastlane locale inventory,
