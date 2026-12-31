@@ -46,10 +46,11 @@ struct BOBCommandTestAccess
 		BOBCommandSession::HostResolution resolution;
 		assert (session.PrepareStartHosts (resolution));
 		assert (resolution.needIn || resolution.needOut);
+		// Keep resolver ownership/cancellation behavior while avoiding a
+		// system lookup whose completion can race the injected fixtures.
+		session.m_DisableResolverLookupForTest = true;
 		session.StartHostResolution (std::move (resolution));
-		// Cancel the real localhost lookup so its asynchronous completion
-		// cannot race the injected completion/timeout/teardown fixtures.
-		if (session.m_ResolveResolver) session.m_ResolveResolver->cancel ();
+		assert (session.m_ResolveResolver);
 	}
 
 	static uint64_t Generation (const BOBCommandSession & session) { return session.m_ResolveGeneration; }

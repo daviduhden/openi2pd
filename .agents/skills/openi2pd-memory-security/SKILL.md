@@ -1503,7 +1503,10 @@ so asynchronous lookups complete even when registration is refused.
   sequential hostname queries, one bounded read, a pending-session registry,
   nickname/proxy revalidation before commit and cancellation on
   stop/destruction. `.i2p`/`.i2p.alt` and invalid numeric/hex shorthand never
-  reach the system resolver. SOCKS UDP relay
+  reach the system resolver. The BOB command fixture uses a private test
+  seam to own an idle resolver without arming a system lookup, so injected
+  completion/timeout/teardown fixtures cannot race a real localhost result.
+  SOCKS UDP relay
   registrations are reset and the trusted port released once on teardown.
   NTCP2 establishment uses a total session deferred deadline, and SSU2
   fragment expiry uses immutable first-fragment time.

@@ -440,6 +440,10 @@ namespace client
 		boost::asio::steady_timer m_ResolveTimer;
 		std::shared_ptr<boost::asio::ip::tcp::resolver> m_ResolveResolver;
 		uint64_t m_ResolveGeneration = 0;
+		// Test seam: own an idle resolver object without arming a system
+		// lookup so injected completion/timeout/teardown fixtures stay
+		// deterministic on every platform.
+		bool m_DisableResolverLookupForTest = false;
 		std::optional<HostResolution> m_PendingStart;
 		std::array<char, BOB_COMMAND_BUFFER_SIZE> m_ReadBuffer;
 		bool m_ReadInFlight = false;

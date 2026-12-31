@@ -44,7 +44,10 @@ void CheckBacklog (const sockaddr_un & address, const i2p::ipc::SocketIdentity &
 {
 	// Hold every connection open until a nonblocking connect fails.
 	// One successful connect does not establish a full accept queue.
-	std::array<int, 16> clients;
+	// OpenBSD raises small listen backlogs to sominconn and allows
+	// sonewconn() up to three times the resulting queue limit, so keep
+	// enough room to saturate the queue on every platform.
+	std::array<int, 256> clients;
 	clients.fill (-1);
 	auto close = ScopeExit ([&]
 	{

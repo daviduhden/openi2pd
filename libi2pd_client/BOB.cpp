@@ -1040,6 +1040,12 @@ namespace client
 			return;
 		}
 		const auto host = inbound ? pending.inHost : pending.outHost;
+		if (m_DisableResolverLookupForTest)
+		{
+			if (!m_ResolveResolver)
+				m_ResolveResolver = std::make_shared<boost::asio::ip::tcp::resolver> (m_Owner.GetService ());
+			return;
+		}
 		try
 		{
 			auto resolver = std::make_shared<boost::asio::ip::tcp::resolver> (m_Owner.GetService ());

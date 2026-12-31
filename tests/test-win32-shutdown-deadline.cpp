@@ -49,9 +49,14 @@ static void TestHostShutdown ()
 
 	HostShutdown failed;
 	struct DrainFailure {};
+	volatile bool throwOnDrain = true;
 	try
 	{
-		failed.Stop ([] () -> bool { throw DrainFailure {}; });
+		failed.Stop ([&] () -> bool
+		{
+			if (throwOnDrain) throw DrainFailure {};
+			return true;
+		});
 		assert (false);
 	}
 	catch (const DrainFailure &)
