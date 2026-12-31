@@ -1570,16 +1570,20 @@ sub validate_rpm_payload {
             'RPM must package tools LICENSE under licensedir' )
           unless $text =~ /tools\/LICENSE/x
           && $text =~ /%\{_licensedir\}\/%\{name\}-tools\/LICENSE/x;
-        my ($tui_files) = $text =~ /^%files\s+tui\s*\n(.*?)(?=^%|\z)/msx;
+        my ($tui_files) = $text =~ /^%files\s+tui\s*\n(.*?)(?=^%files\b|\z)/msx;
         $tui_files = '' unless defined $tui_files;
+        my %tui_entries;
+        for my $line ( split /\n/x, $tui_files ) {
+            $line =~ s/\A\s+//x;
+            $line =~ s/\s+\z//x;
+            $tui_entries{$line} = 1 if length $line;
+        }
         add_error( $relative,
 'RPM must package desktop entry, AppStream metadata and scalable icon in TUI %files'
           )
-          unless $tui_files =~ /^%\{_datadir\}\/applications\/openi2pd[.]desktop\s*$/mx
-          && $tui_files =~
-          /^%\{_datadir\}\/metainfo\/openi2pd[.]metainfo[.]xml\s*$/mx
-          && $tui_files =~
-          /^%\{_datadir\}\/icons\/hicolor\/scalable\/apps\/openi2pd[.]svg\s*$/mx;
+          unless $tui_entries{'%{_datadir}/applications/openi2pd.desktop'}
+          && $tui_entries{'%{_datadir}/metainfo/openi2pd.metainfo.xml'}
+          && $tui_entries{'%{_datadir}/icons/hicolor/scalable/apps/openi2pd.svg'};
         add_error( $relative,
 'RPM %check must validate AppStream metadata when appstreamcli is available'
           )

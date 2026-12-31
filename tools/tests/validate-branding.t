@@ -266,7 +266,7 @@ for my $case (
     unlink $path or croak "unlink $path: $!";
     ( $status, $output ) = capture_validator( '--launchers-only', $tmp );
     is( $status, 1 << 8, 'reject missing Windows resource script' );
-    like( $output, qr/launcher:\s+cannot read \Q$missing_rel\E/x,
+    like( $output, qr/launcher:\s+cannot\ read\ \Q$missing_rel\E/x,
         'identify missing Windows resource script' );
     write_fixture( $missing_rel, $source{$missing_rel} );
 }
@@ -322,55 +322,55 @@ sub full_failure {
 
 my $symbol = 'assets/branding/symbol.svg';
 full_failure( $symbol, '</svg>', '<script>1</script></svg>',
-    'SVG script', qr/symbol\.svg contains forbidden <script>/x );
+    'SVG script', qr/symbol\.svg\ contains\ forbidden\ <script>/x );
 full_failure( $symbol, '</svg>', '<text>1</text></svg>',
-    'SVG text', qr/symbol\.svg contains forbidden <text>/x );
+    'SVG text', qr/symbol\.svg\ contains\ forbidden\ <text>/x );
 full_failure( $symbol, '</svg>', '<image href="x.png"/></svg>',
-    'SVG image', qr/symbol\.svg contains forbidden <image>/x );
+    'SVG image', qr/symbol\.svg\ contains\ forbidden\ <image>/x );
 full_failure( $symbol, '</svg>', '<foreignObject/></svg>',
-    'SVG foreignObject', qr/symbol\.svg contains forbidden <foreignObject>/x );
+    'SVG foreignObject', qr/symbol\.svg\ contains\ forbidden\ <foreignObject>/x );
 full_failure( $symbol, '</svg>',
     '<use href="https://example.invalid/x"/></svg>',
-    'SVG external href', qr/symbol\.svg contains forbidden non-fragment href/x );
+    'SVG external href', qr/symbol\.svg\ contains\ forbidden\ non-fragment\ href/x );
 full_failure( $symbol, '</svg>',
     '<rect fill="url(http://example.invalid/g)"/></svg>',
-    'SVG external url', qr/symbol\.svg contains forbidden non-fragment url/x );
+    'SVG external url', qr/symbol\.svg\ contains\ forbidden\ non-fragment\ url/x );
 full_failure( $symbol, '</svg>',
     '<style>path{fill:#162737}</style></svg>',
-    'SVG style block', qr/symbol\.svg contains forbidden <style>/x );
+    'SVG style block', qr/symbol\.svg\ contains\ forbidden\ <style>/x );
 full_failure( $symbol, '</svg>',
     '<a href="#x"><path d="M0 0"/></a></svg>',
-    'SVG active element', qr/symbol\.svg contains forbidden active or embedded SVG element/x );
+    'SVG active element', qr/symbol\.svg\ contains\ forbidden\ active\ or\ embedded\ SVG\ element/x );
 full_failure( $symbol, '</svg>',
     '<rect fill="#16273700"/></svg>',
-    'SVG non-opaque alpha', qr/symbol\.svg has non-opaque SVG fill alpha/x );
+    'SVG non-opaque alpha', qr/symbol\.svg\ has\ non-opaque\ SVG\ fill\ alpha/x );
 full_failure( $symbol, '</svg>',
     '<image href="data:image/png;base64,AA"/></svg>',
-    'SVG data URI', qr/symbol\.svg contains forbidden data URI/x );
+    'SVG data URI', qr/symbol\.svg\ contains\ forbidden\ data\ URI/x );
 full_failure( $symbol, 'fill="#00B2B4"', 'fill="#123456"',
     'SVG non-palette fill',
-    qr/symbol\.svg contains non-canonical SVG fill \#123456/x );
+    qr/symbol\.svg\ contains\ non-canonical\ SVG\ fill\ \#123456/x );
 full_failure( 'assets/branding/icons/scalable/router.svg',
     'stroke="#162737"', 'stroke="#123456"',
     'SVG non-palette stroke',
-    qr/router\.svg contains non-canonical SVG stroke \#123456/x );
+    qr/router\.svg\ contains\ non-canonical\ SVG\ stroke\ \#123456/x );
 full_failure( 'assets/branding/logo-vertical.svg', '</svg>',
     '<!-- drift --></svg>', 'logo-vertical alias',
-    qr/logo-vertical\.svg must alias assets\/branding\/logo\.svg/x );
+    qr/logo-vertical\.svg\ must\ alias\ assets\/branding\/logo\.svg/x );
 full_failure( 'assets/branding/colors/palette.json',
     '"accent": "#007C7A"', '"accent-removed": "#007C7A"',
     'missing light semantic role',
-    qr/palette\.json missing light semantic role accent/x );
+    qr/palette\.json\ missing\ light\ semantic\ role\ accent/x );
 full_failure( 'assets/branding/design-tokens.json',
     '"iconography": {', '"iconography-removed": {',
     'missing design token group',
-    qr/design-tokens\.json missing iconography tokens/x );
+    qr/design-tokens\.json\ missing\ iconography\ tokens/x );
 full_failure( 'docs/stylesheets/brand.css',
     '#007C7A', '#123456', 'non-canonical CSS literal',
-    qr/brand\.css contains non-canonical CSS colour \#123456/x );
+    qr/brand\.css\ contains\ non-canonical\ CSS\ colour\ \#123456/x );
 full_failure( 'assets/branding/colors/palette.css',
     '#007C7A', '#07C', 'non-six-digit CSS literal',
-    qr/palette\.css contains non-six-digit CSS colour \#07C/x );
+    qr/palette\.css\ contains\ non-six-digit\ CSS\ colour\ \#07C/x );
 
 my $mirror_logo = read_full('docs/assets/branding/logo.svg');
 {
@@ -378,7 +378,7 @@ my $mirror_logo = read_full('docs/assets/branding/logo.svg');
     unlink $path or croak "unlink $path: $!";
     ( $status, $output ) = capture_validator($tmp);
     is( $status, 1 << 8, 'reject missing mirror file' );
-    like( $output, qr{docs/assets/branding/logo\.svg is missing}x,
+    like( $output, qr{docs/assets/branding/logo\.svg\ is\ missing}x,
         'identify missing mirror file' );
     write_full( 'docs/assets/branding/logo.svg', $mirror_logo );
 }
@@ -391,7 +391,7 @@ my $mirror_logo = read_full('docs/assets/branding/logo.svg');
     ( $status, $output ) = capture_validator($tmp);
     is( $status, 1 << 8, 'reject extra mirror file' );
     like( $output,
-        qr{is not present in assets/branding}x,
+        qr{is\ not\ present\ in\ assets/branding}x,
         'identify extra mirror file' );
     my $path = File::Spec->catfile( $tmp, qw(docs assets branding extra.svg) );
     unlink $path or croak "unlink $path: $!";

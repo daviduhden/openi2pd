@@ -3623,7 +3623,7 @@ foreach(required IN ITEMS
 endforeach()
 normalize_control_calls("${lease_receipt_netdb_source}" lease_receipt_netdb_calls)
 foreach(required IN ITEMS
-    "it->second.MergeReceipt (*leaseSet, receipt)"
+    "it->second.MergeReceipt (*leaseSet, effectiveReceipt)"
     "FindAnswerableLeaseSetForLookup (ident, nowMs)"
     "ShouldAnswerCachedRouterInfo (answerAllQueries, isSelf"
     "stored->second.receipt.receivedAsReply"

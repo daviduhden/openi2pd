@@ -1701,10 +1701,11 @@ sub windows_workflow_fixtures {
         [ 'WaitForExit(20000)',                      'WaitForExit()' ],
         [ q{@('-G', '-noshell', '-logo'},            q{@('-G', '-o', '-logo'} ],
         [
-            q{- name: Run CTest
-        if: ${{ always() && steps.msys2_build.outcome == 'success' }}},
-            q{- name: Run CTest
-        if: false}
+            join( "\n",
+                q{- name: Run CTest},
+                q{        if: ${{ always() && steps.msys2_build.outcome == 'success' }}}
+            ),
+            join( "\n", q{- name: Run CTest}, q{        if: false} )
         ]
       )
     {

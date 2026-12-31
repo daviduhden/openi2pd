@@ -2222,6 +2222,9 @@ namespace torrents
 		/// Reject unknown versions, lengths and invalid limits.
 		static std::optional<TransferLimits> Decode (std::string_view bytes);
 		/// Reject malformed or out-of-range decimal configuration.
+		/// @param download Decimal download limit in KiB/s.
+		/// @param upload Decimal upload limit in KiB/s.
+		/// @param slots Decimal upload slot count.
 		/// @param maxFiles Decimal maxFilesPerTorrent; omitted keeps 2000.
 		static std::optional<TransferLimits> Parse (std::string_view download, std::string_view upload,
 			std::string_view slots, std::string_view maxFiles = "2000");

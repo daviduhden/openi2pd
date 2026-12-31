@@ -152,6 +152,17 @@ sub split_contours {
     return @contours;
 }
 
+sub validate_lossless {
+    my ( $expected, $compact, $limit_message, $geometry_message ) = @_;
+    for my $index ( 0 .. $#{$compact} ) {
+        length( $compact->[$index] ) < 3000 or die $limit_message;
+        command_key( absolute_commands( $compact->[$index] ) ) eq
+          command_key( $expected->[$index] )
+          or die $geometry_message;
+    }
+    return;
+}
+
 my @node_contours = split_contours( $commands[3] );
 @node_contours == 3 or die "canonical node contour inventory changed\n";
 # The monochrome vectors fold one node cutout from the fourth master
@@ -164,20 +175,16 @@ my @mono_commands = (
 my @mono_compact_paths = map { compact($_) } @mono_commands;
 
 my @compact_paths = map { compact($_) } @commands;
-for my $index ( 0 .. $#compact_paths ) {
-    length( $compact_paths[$index] ) < 3000
-      or die "lossless path still exceeds reviewed Lint bound\n";
-    command_key( absolute_commands( $compact_paths[$index] ) ) eq
-      command_key( $commands[$index] )
-      or die "producer changed canonical vector geometry\n";
-}
-for my $index ( 0 .. $#mono_compact_paths ) {
-    length( $mono_compact_paths[$index] ) < 3000
-      or die "lossless monochrome path still exceeds reviewed Lint bound\n";
-    command_key( absolute_commands( $mono_compact_paths[$index] ) ) eq
-      command_key( $mono_commands[$index] )
-      or die "producer changed canonical monochrome geometry\n";
-}
+validate_lossless(
+    \@commands, \@compact_paths,
+    "lossless path still exceeds reviewed Lint bound\n",
+    "producer changed canonical vector geometry\n"
+);
+validate_lossless(
+    \@mono_commands, \@mono_compact_paths,
+    "lossless monochrome path still exceeds reviewed Lint bound\n",
+    "producer changed canonical monochrome geometry\n"
+);
 
 my @outputs;
 for my $name (
