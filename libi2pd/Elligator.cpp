@@ -24,7 +24,7 @@ namespace crypto
 
 	Elligator2::Elligator2 ()
 	{
-		// TODO: share with Ed22519
+		// Field constants match Ed25519; keep the two definitions aligned.
 		p = BN_new ();
 		// 2^255-19
 		BN_set_bit (p, 255); // 2^255

@@ -2082,7 +2082,7 @@ bool RouterContext::Load ()
 		if (oldIdentity) m_RouterInfo.SetRouterIdentity (GetIdentity ()); // from new keys
 		m_IsFloodfill.store (m_RouterInfo.IsDeclaredFloodfill (), std::memory_order_relaxed);
 		m_RouterInfo.SetProperty ("router.version", I2P_VERSION);
-		m_RouterInfo.DeleteProperty ("coreVersion"); // TODO: remove later
+		m_RouterInfo.DeleteProperty ("coreVersion"); // drop retired property before re-signing
 		// The cached descriptor cannot authorize a new membership.
 		// Startup must verify the configured name and installed pair.
 		m_RouterInfo.DeleteProperty (i2p::data::ROUTER_INFO_PROPERTY_FAMILY);

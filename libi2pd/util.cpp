@@ -834,7 +834,8 @@ namespace util
 
 		bool IsLocalAddress (const boost::asio::ip::address & addr)
 		{
-			auto mtu = // TODO: implement better
+			// Treat an address as local when the platform reports an interface MTU for it.
+			auto mtu =
 #ifdef _WIN32
 				GetMTUWindows (addr, 0);
 #else

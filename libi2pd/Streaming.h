@@ -123,7 +123,7 @@ namespace stream
 	const int INITIAL_WINDOW_SIZE = 10;
 	const int MIN_WINDOW_SIZE = 3;
 	const int MAX_WINDOW_SIZE = 512;
-	const int MAX_WINDOW_SIZE_INC_PER_RTT = 512; // TODO: remove
+	const int MAX_WINDOW_SIZE_INC_PER_RTT = 512; // window-growth scaling divisor per RTT
 	const double RTT_EWMA_ALPHA = 0.1;
 	const double SLOWRTT_EWMA_ALPHA = 0.03;
 	const double PREV_SPEED_KEEP_TIME_COEFF

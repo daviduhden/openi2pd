@@ -153,7 +153,7 @@ namespace tunnel
 		htobe32buf (tunnelMsg->GetPayload (), GetNextTunnelID ());
 		// update header, expiration and size remain the same
 		tunnelMsg->SetMsgID (i2p::tunnel::tunnels.GetRng ()); // assign new msgID
-		tunnelMsg->UpdateChks (); // new checksum TODO: remove later
+		tunnelMsg->UpdateChks (); // recompute after replacing the message ID
 		m_TunnelDataMsgs.push_back (tunnelMsg);
 	}
 

@@ -879,7 +879,7 @@ namespace crypto
 		// stage 2
 		while (l >= 64)
 		{
-			memcpy (m.buf, buf + l - 64, 64); // TODO
+			memcpy (m.buf, buf + l - 64, 64);
 			h = gN (N, h, m);
 			N.Add (512);
 			s = m + s;

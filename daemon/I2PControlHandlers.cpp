@@ -738,7 +738,7 @@ namespace client
 		auto bob = i2p::client::context.GetBOBCommandChannel ();
 		if (bob)
 		{
-			/* TODO more info */
+			// Only availability is reported; no BOB session state is included.
 			pt.put ("enabled", true);
 		}
 		else
@@ -753,7 +753,7 @@ namespace client
 		auto i2cp = i2p::client::context.GetI2CPServer ();
 		if (i2cp)
 		{
-			/* TODO more info */
+			// Only availability is reported; no I2CP session state is included.
 			pt.put ("enabled", true);
 		}
 		else

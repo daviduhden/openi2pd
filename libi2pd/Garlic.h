@@ -734,7 +734,7 @@ namespace garlic
 		virtual void ProcessDeliveryStatusMessage (std::shared_ptr<I2NPMessage> msg);
 		virtual void SetLeaseSetUpdated (bool post = false);
 
-		virtual std::shared_ptr<const i2p::data::LocalLeaseSet> GetLeaseSet () = 0; // TODO
+		virtual std::shared_ptr<const i2p::data::LocalLeaseSet> GetLeaseSet () = 0;
 		virtual std::shared_ptr<i2p::tunnel::TunnelPool> GetTunnelPool () const = 0;
 		virtual i2p::data::CryptoKeyType GetRatchetsHighestCryptoType () const
 		{

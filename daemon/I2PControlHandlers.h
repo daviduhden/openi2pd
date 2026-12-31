@@ -966,7 +966,6 @@ namespace client
 		I2PControlHandlers ();
 
 		// methods
-		// TODO: make protected
 		void RouterInfoHandler (const boost::property_tree::ptree & params, std::ostringstream & results);
 		/// Authenticated GetRate for the fixed traffic catalog.
 		void GetRateHandler (const boost::property_tree::ptree & params, std::ostringstream & results);

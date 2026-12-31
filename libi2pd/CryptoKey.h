@@ -51,7 +51,7 @@ namespace crypto
 		CryptoKeyDecryptor & operator= (const CryptoKeyDecryptor &) = delete;
 		virtual ~CryptoKeyDecryptor () { };
 		virtual bool Decrypt (const uint8_t * encrypted, uint8_t * data) = 0;
-		virtual size_t GetPublicKeyLen () const = 0; // we need it to set key in LS2
+		virtual size_t GetPublicKeyLen () const = 0; // public key length written into LS2 key entries
 	};
 
 	// ElGamal

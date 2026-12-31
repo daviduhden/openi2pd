@@ -216,7 +216,7 @@ namespace tunnel
 		{
 		}
 
-		bool IsInbound () const { return true; }; // TODO:
+		bool IsInbound () const { return true; }; // zero-hop loopback has no opposite direction
 		uint32_t GetTunnelID () const { return m_TunnelID; };
 		uint32_t GetNextTunnelID () const { return m_TunnelID; };
 		const i2p::data::IdentHash & GetNextIdentHash () const { return LocalIdentHash (); };

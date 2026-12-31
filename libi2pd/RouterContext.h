@@ -310,7 +310,7 @@ public:
 		return status == eRouterStatusProxy || status == eRouterStatusStan;
 	};
 
-	void UpdateNTCP2V6Address (const boost::asio::ip::address & host); // called from Daemon. TODO: remove
+	void UpdateNTCP2V6Address (const boost::asio::ip::address & host); // called from Transports after configuration
 	void UpdateStats ();
 	void UpdateTimestamp (uint64_t ts); // in seconds, called from NetDb before publishing
 

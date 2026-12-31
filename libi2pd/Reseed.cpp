@@ -1994,8 +1994,8 @@ namespace data
 			}
 			else
 			{
-				// assume socks if not http, is checked before this for other types
-				// TODO: support username/password auth etc
+				// assume socks if not http, is checked before this for other types;
+				// Socks5Handshake offers only the no-authentication method
 				bool success = false;
 				boost::system::error_code socksError;
 				boost::asio::steady_timer timer (service);

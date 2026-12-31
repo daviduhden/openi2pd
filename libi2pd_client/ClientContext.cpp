@@ -3006,8 +3006,7 @@ namespace client
 					CheckStreamingProfile (options, localDestination);
 					if (type == I2P_TUNNELS_SECTION_TYPE_UDPCLIENT)
 					{
-						// udp client
-						// TODO: hostnames
+						// udp client; the endpoint must be an IP literal, not a hostname
 						boost::asio::ip::udp::endpoint end (boost::asio::ip::make_address (address), port);
 						if (!localDestination) localDestination = GetSharedLocalDestination ();
 
@@ -3283,8 +3282,7 @@ namespace client
 					CheckStreamingProfile (options, localDestination);
 					if (type == I2P_TUNNELS_SECTION_TYPE_UDPSERVER)
 					{
-						// udp server tunnel
-						// TODO: hostnames
+						// udp server tunnel; the endpoint must be an IP literal, not a hostname
 						boost::asio::ip::udp::endpoint endpoint (boost::asio::ip::make_address (host), port);
 						if (address.empty ())
 						{

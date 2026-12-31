@@ -1957,7 +1957,6 @@ namespace stream
 			std::unique_ptr<Packet> current (m_LocalDestination.NewPacket ());
 			auto * p = current.get ();
 			uint8_t * packet = p->GetBuffer ();
-			// TODO: implement setters
 			size_t size = 0;
 			htobe32buf (packet + size, m_SendStreamID);
 			size += 4; // sendStreamID

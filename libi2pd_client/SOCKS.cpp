@@ -1241,8 +1241,7 @@ namespace proxy
 	void SOCKSHandler::SocksRequestSuccess ()
 	{
 		boost::asio::const_buffer response (nullptr, 0);
-		// TODO: this should depend on things like the command type and
-		// callbacks may change
+		// Success reply format depends on the negotiated SOCKS version.
 		switch (m_socksv)
 		{
 		case SOCKS4:
@@ -2052,7 +2051,7 @@ namespace proxy
 			break;
 		case SOCKS5:
 			LogPrint (eLogInfo, "SOCKS: v5 connection success");
-			//HACK only 16 bits passed in port as SOCKS5 doesn't allow for more
+			// SOCKS5 encodes the bound port as a 16-bit big-endian field.
 			response = GenerateSOCKS5Response (SOCKS5_OK, ADDR_DNS, m_address, m_port);
 			break;
 		}

@@ -2295,7 +2295,6 @@ namespace client
 		return m_Entries.size ();
 	}
 
-	// TODO: this is actually proxy class
 	class AddressBookFilesystemStorage : public AddressBookStorage
 	{
 	public:
@@ -6677,7 +6676,7 @@ namespace client
 		std::shared_ptr<const Address> addr;
 		auto dot = address.find ('.');
 		if (dot != std::string::npos) addr = FindAddress (address.substr (dot + 1));
-		if (!addr || !addr->IsIdentHash ()) // TODO:
+		if (!addr || !addr->IsIdentHash ())
 		{
 			LogPrint (eLogError, "Addressbook: Resolver domain not found");
 			return;

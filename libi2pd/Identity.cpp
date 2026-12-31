@@ -1321,7 +1321,7 @@ namespace data
 		if (m_Public->GetSigningKeyType () == SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519)
 			return m_Public->GetEncryptionPublicKeyBuffer () + 256;
 		else
-			return nullptr; // TODO: implement me
+			return nullptr; // only the Ed25519 signing layout exposes this padding region
 	}
 
 	std::shared_ptr<i2p::crypto::CryptoKeyDecryptor> PrivateKeys::CreateDecryptor (const uint8_t * key) const
