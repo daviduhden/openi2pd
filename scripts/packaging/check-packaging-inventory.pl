@@ -1545,6 +1545,18 @@ sub validate_rpm_selinux {
     return;
 }
 
+sub rpm_tui_entries {
+    my ($text) = @_;
+    my ($tui_files) = $text =~ /^%files\s+tui\s*\n(.*?)(?=^%files\b|\z)/msx;
+    my %entries;
+    for my $line ( split /\n/x, $tui_files // '' ) {
+        $line =~ s/\A\s+//x;
+        $line =~ s/\s+\z//x;
+        $entries{$line} = 1 if length $line;
+    }
+    return %entries;
+}
+
 sub validate_rpm_payload {
     my ( $relative, $text, $is_static ) = @_;
     add_error( $relative, 'missing %license markings' )
@@ -1570,14 +1582,7 @@ sub validate_rpm_payload {
             'RPM must package tools LICENSE under licensedir' )
           unless $text =~ /tools\/LICENSE/x
           && $text =~ /%\{_licensedir\}\/%\{name\}-tools\/LICENSE/x;
-        my ($tui_files) = $text =~ /^%files\s+tui\s*\n(.*?)(?=^%files\b|\z)/msx;
-        $tui_files = '' unless defined $tui_files;
-        my %tui_entries;
-        for my $line ( split /\n/x, $tui_files ) {
-            $line =~ s/\A\s+//x;
-            $line =~ s/\s+\z//x;
-            $tui_entries{$line} = 1 if length $line;
-        }
+        my %tui_entries = rpm_tui_entries($text);
         add_error( $relative,
 'RPM must package desktop entry, AppStream metadata and scalable icon in TUI %files'
           )
