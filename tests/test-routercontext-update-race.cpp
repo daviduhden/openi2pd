@@ -16,9 +16,10 @@
 #include <array>
 #include <algorithm>
 #include "Timestamp.h"
-#include <barrier>
 #include <cassert>
 #include <chrono>
+#include <condition_variable>
+#include <cstdio>
 #include <cstring>
 #include <future>
 #include <memory>
@@ -884,7 +885,41 @@ struct RouterPersistenceTestAccess
 			auto & info = router.GetRouterInfo ();
 			constexpr int NUM_READERS = 2;
 			constexpr int NUM_ITERATIONS = 7 * 8;
-			std::barrier phase (NUM_READERS + 1);
+			// Use a condition-variable gate instead of std::barrier: the
+			// sanitizer runtime mixes thread barriers with an instrumented
+			// standard library and atomic wait/notify is not a portable TSan
+			// synchronization primitive. Every wait is also bounded so a broken
+			// peer reports a failure instead of consuming the CTest timeout.
+			class Gate
+			{
+			public:
+				explicit Gate (int participants)
+					: m_Participants (participants)
+				{
+				}
+				bool Wait ()
+				{
+					std::unique_lock lock (m_Mutex);
+					const int generation = m_Generation;
+					if (++m_Arrived == m_Participants)
+					{
+						m_Arrived = 0;
+						++m_Generation;
+						m_Condition.notify_all ();
+						return true;
+					}
+					return m_Condition.wait_for (lock, std::chrono::seconds (30),
+						[&] () { return m_Generation != generation; });
+				}
+
+			private:
+				const int m_Participants;
+				std::mutex m_Mutex;
+				std::condition_variable m_Condition;
+				int m_Arrived = 0;
+				int m_Generation = 0;
+			};
+			Gate phase (NUM_READERS + 1);
 			std::atomic<bool> failed { false };
 			std::atomic<bool> mutationDone { false };
 			const auto reader = [&] ()
@@ -895,15 +930,29 @@ struct RouterPersistenceTestAccess
 					if (!snapshot) failed.store (true, std::memory_order_relaxed);
 					Fingerprint before { };
 					if (snapshot) before = HashAddresses (*snapshot);
-					phase.arrive_and_wait ();
+					if (!phase.Wait ())
+					{
+						failed.store (true, std::memory_order_relaxed);
+						return;
+					}
+					const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (30);
 					while (!mutationDone.load (std::memory_order_acquire))
 					{
 						if (snapshot && HashAddresses (*snapshot) != before)
 							failed.store (true, std::memory_order_relaxed);
+						if (std::chrono::steady_clock::now () >= deadline)
+						{
+							failed.store (true, std::memory_order_relaxed);
+							return;
+						}
 						std::this_thread::yield ();
 					}
 					if (snapshot && HashAddresses (*snapshot) != before) failed.store (true, std::memory_order_relaxed);
-					phase.arrive_and_wait ();
+					if (!phase.Wait ())
+					{
+						failed.store (true, std::memory_order_relaxed);
+						return;
+					}
 				}
 			};
 			std::vector<std::thread> readers;
@@ -912,7 +961,11 @@ struct RouterPersistenceTestAccess
 			for (int i = 0; i < NUM_ITERATIONS; ++i)
 			{
 				mutationDone.store (false, std::memory_order_release);
-				phase.arrive_and_wait ();
+				if (!phase.Wait ())
+				{
+					failed.store (true, std::memory_order_relaxed);
+					break;
+				}
 				const int cycle = i / 7;
 				try
 				{
@@ -942,7 +995,11 @@ struct RouterPersistenceTestAccess
 					failed.store (true, std::memory_order_relaxed);
 				}
 				mutationDone.store (true, std::memory_order_release);
-				phase.arrive_and_wait ();
+				if (!phase.Wait ())
+				{
+					failed.store (true, std::memory_order_relaxed);
+					break;
+				}
 			}
 			for (auto & thread : readers) thread.join ();
 			assert (!failed.load (std::memory_order_relaxed));
@@ -955,12 +1012,20 @@ struct RouterPersistenceTestAccess
 
 int main ()
 {
+	const auto mark = [] (const char * phase) { std::fprintf (stderr, "test-routercontext-update-race: %s\n", phase); };
+	mark ("control signature");
 	i2p::RouterPersistenceTestAccess::CheckControlSignature ();
+	mark ("reads");
 	i2p::RouterPersistenceTestAccess::CheckReads ();
+	mark ("delegated storage guard");
 	i2p::RouterPersistenceTestAccess::CheckDelegatedStorageGuard ();
+	mark ("fixed key writes");
 	i2p::RouterPersistenceTestAccess::CheckFixedKeyWrites ();
+	mark ("drain");
 	i2p::RouterPersistenceTestAccess::CheckDrain ();
+	mark ("forced firewalled");
 	i2p::RouterPersistenceTestAccess::CheckForcedFirewalled ();
+	mark ("locking race");
 	i2p::RouterContext router;
 	std::atomic<bool> start (false), failed (false);
 	constexpr int NUM_ITERATIONS = 256;
@@ -1009,7 +1074,10 @@ int main ()
 	snapshotter.join ();
 	if (failed.load (std::memory_order_relaxed)) return 1;
 
+	mark ("address isolation");
 	i2p::RouterPersistenceTestAccess::CheckAddressSnapshotIsolation ();
+	mark ("address concurrency");
 	i2p::RouterPersistenceTestAccess::CheckAddressSnapshotConcurrency ();
+	mark ("complete");
 	return 0;
 }
