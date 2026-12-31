@@ -50,6 +50,18 @@
 #ifndef JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION
 #define JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION 0x00000400
 #endif
+#ifndef SECURITY_MANDATORY_LOW_RID
+#define SECURITY_MANDATORY_LOW_RID 0x00001000
+#endif
+#ifndef SE_GROUP_INTEGRITY
+#define SE_GROUP_INTEGRITY 0x00000020L
+#endif
+#ifndef SYSTEM_MANDATORY_LABEL_NO_WRITE_UP
+#define SYSTEM_MANDATORY_LABEL_NO_WRITE_UP 0x1L
+#endif
+#ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
+#define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800
+#endif
 
 // Mitigation bits and process-creation attributes that older SDK
 // headers do
@@ -111,6 +123,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <iomanip>
 #include <limits>
@@ -189,6 +202,15 @@ namespace
 		}
 	};
 	using ScopedHandle = std::unique_ptr<void, HandleCloser>;
+
+	bool SidMatchesWellKnownSid (PSID sid, const wchar_t * stringSid)
+	{
+		if (!sid || !stringSid || !IsValidSid (sid)) return false;
+		PSID expected = nullptr;
+		if (!ConvertStringSidToSidW (stringSid, &expected)) return false;
+		LocalPtr guard (expected);
+		return expected && EqualSid (sid, expected) != FALSE;
+	}
 
 	std::string Win32ErrorText (DWORD error)
 	{
@@ -354,33 +376,17 @@ namespace
 		return true;
 	}
 
-	bool BuildPipeSecurity (const std::wstring & userSid, const std::wstring & extraSid,
+	bool BuildPipeSecurity (const std::wstring & userSid, const std::wstring & extraSid, bool lowIntegrityPeer,
 		PSECURITY_DESCRIPTOR & descriptor, std::string & error)
 	{
-		if (userSid.empty ())
+		auto sddl = BuildWindowsPipeSddl (userSid, extraSid, lowIntegrityPeer);
+		if (!sddl)
 		{
-			error = "empty process user SID";
+			error = sddl.error ();
 			return false;
 		}
-		// Protected DACL: only the service user and SYSTEM. Administrators
-		// are
-		// not added implicitly; a deployment that needs an administrator must
-		// grant that explicitly through the service account model. An
-		// AppContainer worker gets exactly one additional ACE for its own
-		// SID.
-		// There is no Everyone, Authenticated Users or anonymous ACE.
-		std::wstring sddl = L"D:P(A;;GA;;;" + userSid + L")(A;;GA;;;SY)";
-		if (!extraSid.empty ())
-		{
-			if (!IsValidSidString (extraSid))
-			{
-				error = "invalid extra pipe DACL SID";
-				return false;
-			}
-			sddl += L"(A;;GA;;;" + extraSid + L")";
-		}
 		if (!ConvertStringSecurityDescriptorToSecurityDescriptorW (
-				sddl.c_str (), SDDL_REVISION_1, &descriptor, nullptr))
+				sddl->c_str (), SDDL_REVISION_1, &descriptor, nullptr))
 		{
 			error = "ConvertStringSecurityDescriptorToSecurityDescriptor: " + Win32ErrorText (GetLastError ());
 			return false;
@@ -407,6 +413,60 @@ namespace
 			LocalFree (descriptor);
 			descriptor = nullptr;
 			return false;
+		}
+		if (lowIntegrityPeer || !extraSid.empty ())
+		{
+			BOOL saclPresent = FALSE;
+			BOOL saclDefaulted = FALSE;
+			PACL sacl = nullptr;
+			if (!GetSecurityDescriptorSacl (descriptor, &saclPresent, &sacl, &saclDefaulted) || !saclPresent || !sacl)
+			{
+				error = "pipe security descriptor has no low-integrity SACL";
+				LocalFree (descriptor);
+				descriptor = nullptr;
+				return false;
+			}
+			bool lowLabel = false;
+			ACL_SIZE_INFORMATION info { };
+			if (!GetAclInformation (sacl, &info, sizeof (info), AclSizeInformation))
+			{
+				error = "pipe security descriptor SACL is unreadable";
+				LocalFree (descriptor);
+				descriptor = nullptr;
+				return false;
+			}
+			for (DWORD index = 0; index < info.AceCount; ++index)
+			{
+				void * raw = nullptr;
+				if (!GetAce (sacl, index, &raw) || !raw)
+				{
+					error = "pipe security descriptor SACL ACE is unreadable";
+					LocalFree (descriptor);
+					descriptor = nullptr;
+					return false;
+				}
+				const auto * header = static_cast<const ACE_HEADER *> (raw);
+				if (header->AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE)
+				{
+					error = "pipe security descriptor SACL contains a non-label ACE";
+					LocalFree (descriptor);
+					descriptor = nullptr;
+					return false;
+				}
+				const auto * ace = static_cast<const SYSTEM_MANDATORY_LABEL_ACE *> (raw);
+				PSID labelSid = reinterpret_cast<PSID> (const_cast<DWORD *> (&ace->SidStart));
+				if ((ace->Mask & SYSTEM_MANDATORY_LABEL_NO_WRITE_UP) == 0
+					|| !SidMatchesWellKnownSid (labelSid, L"S-1-16-4096"))
+					continue;
+				lowLabel = true;
+			}
+			if (!lowLabel)
+			{
+				error = "pipe security descriptor lacks the low-integrity no-write-up label";
+				LocalFree (descriptor);
+				descriptor = nullptr;
+				return false;
+			}
 		}
 		return true;
 	}
@@ -613,6 +673,379 @@ namespace
 		return true;
 	}
 
+	bool SidMatchesWellKnownType (PSID sid, WELL_KNOWN_SID_TYPE type)
+	{
+		if (!sid || !IsValidSid (sid)) return false;
+		BYTE buffer[SECURITY_MAX_SID_SIZE] { };
+		DWORD size = static_cast<DWORD> (sizeof (buffer));
+		return CreateWellKnownSid (type, nullptr, buffer, &size) && EqualSid (sid, buffer) != FALSE;
+	}
+
+	/* Reject every retained privilege except the benign change-notify
+	 * traversal exemption: the worker token must not be able to re-enable a
+	 * useful privilege by opening its own token. */
+	bool TokenHasNoPrivileges (HANDLE token, std::string & error)
+	{
+		DWORD size = 0;
+		if (!GetTokenInformation (token, ::TokenPrivileges, nullptr, 0, &size))
+		{
+			const DWORD code = GetLastError ();
+			if (code != ERROR_INSUFFICIENT_BUFFER)
+			{
+				error = "GetTokenInformation(TokenPrivileges,size): " + Win32ErrorText (code);
+				return false;
+			}
+		}
+		if (size < sizeof (TOKEN_PRIVILEGES)) size = sizeof (TOKEN_PRIVILEGES);
+		std::vector<BYTE> buffer (size);
+		DWORD returned = size;
+		if (!GetTokenInformation (token, ::TokenPrivileges, buffer.data (), size, &returned))
+		{
+			error = "GetTokenInformation(TokenPrivileges): " + Win32ErrorText (GetLastError ());
+			return false;
+		}
+		if (returned < offsetof (TOKEN_PRIVILEGES, Privileges))
+		{
+			error = "worker token privilege list is truncated";
+			return false;
+		}
+		const auto * privileges = reinterpret_cast<const TOKEN_PRIVILEGES *> (buffer.data ());
+		const size_t maximumCount = (returned - offsetof (TOKEN_PRIVILEGES, Privileges)) / sizeof (LUID_AND_ATTRIBUTES);
+		if (privileges->PrivilegeCount > maximumCount)
+		{
+			error = "worker token privilege list is malformed";
+			return false;
+		}
+		LUID changeNotify { };
+		const bool hasChangeNotify = LookupPrivilegeValueW (nullptr, SE_CHANGE_NOTIFY_NAME, &changeNotify) != FALSE;
+		for (DWORD index = 0; index < privileges->PrivilegeCount; ++index)
+		{
+			const auto & entry = privileges->Privileges[index];
+			if (hasChangeNotify && entry.Luid.LowPart == changeNotify.LowPart
+				&& entry.Luid.HighPart == changeNotify.HighPart)
+				continue;
+			error = "worker token retained one or more usable privileges";
+			return false;
+		}
+		return true;
+	}
+
+	bool TokenHasSafeRestrictingSids (HANDLE token, PSID userSid, std::string & error)
+	{
+		if (!userSid || !IsValidSid (userSid))
+		{
+			error = "worker token has no valid user SID";
+			return false;
+		}
+		BYTE usersBuffer[SECURITY_MAX_SID_SIZE] { };
+		DWORD usersSize = static_cast<DWORD> (sizeof (usersBuffer));
+		if (!CreateWellKnownSid (WinBuiltinUsersSid, nullptr, usersBuffer, &usersSize))
+		{
+			error = "CreateWellKnownSid(Users): " + Win32ErrorText (GetLastError ());
+			return false;
+		}
+		DWORD size = 0;
+		if (!GetTokenInformation (token, ::TokenRestrictedSids, nullptr, 0, &size)
+			&& GetLastError () != ERROR_INSUFFICIENT_BUFFER)
+		{
+			error = "GetTokenInformation(TokenRestrictedSids,size): " + Win32ErrorText (GetLastError ());
+			return false;
+		}
+		if (size < sizeof (TOKEN_GROUPS))
+		{
+			error = "worker restricted token has no restricting SID list";
+			return false;
+		}
+		std::vector<BYTE> buffer (size);
+		DWORD returned = size;
+		if (!GetTokenInformation (token, ::TokenRestrictedSids, buffer.data (), size, &returned))
+		{
+			error = "GetTokenInformation(TokenRestrictedSids): " + Win32ErrorText (GetLastError ());
+			return false;
+		}
+		if (returned < sizeof (TOKEN_GROUPS))
+		{
+			error = "worker restricted SID list is truncated";
+			return false;
+		}
+		const auto * groups = reinterpret_cast<const TOKEN_GROUPS *> (buffer.data ());
+		const size_t maximumCount = (returned - offsetof (TOKEN_GROUPS, Groups)) / sizeof (SID_AND_ATTRIBUTES);
+		if (groups->GroupCount > maximumCount)
+		{
+			error = "worker restricted SID list is malformed";
+			return false;
+		}
+		bool userFound = false;
+		bool usersFound = false;
+		for (DWORD index = 0; index < groups->GroupCount; ++index)
+		{
+			PSID sid = groups->Groups[index].Sid;
+			if (!sid || !IsValidSid (sid))
+			{
+				error = "worker restricted SID entry is invalid";
+				return false;
+			}
+			if (EqualSid (sid, userSid))
+			{
+				userFound = true;
+				continue;
+			}
+			if (EqualSid (sid, reinterpret_cast<PSID> (usersBuffer)))
+			{
+				usersFound = true;
+				continue;
+			}
+			error = "worker restricted SID list contains an unexpected SID";
+			return false;
+		}
+		if (!userFound || !usersFound)
+		{
+			error = "worker restricted token does not carry the user and Users restricting SIDs";
+			return false;
+		}
+		return true;
+	}
+
+	bool TokenHasPrivateDefaultDacl (HANDLE token, PSID userSid, std::string & error)
+	{
+		if (!userSid || !IsValidSid (userSid))
+		{
+			error = "worker token has no valid user SID";
+			return false;
+		}
+		DWORD size = 0;
+		if (!GetTokenInformation (token, ::TokenDefaultDacl, nullptr, 0, &size)
+			&& GetLastError () != ERROR_INSUFFICIENT_BUFFER)
+		{
+			error = "GetTokenInformation(TokenDefaultDacl,size): " + Win32ErrorText (GetLastError ());
+			return false;
+		}
+		if (size < sizeof (TOKEN_DEFAULT_DACL))
+		{
+			error = "worker token has no default DACL";
+			return false;
+		}
+		std::vector<BYTE> buffer (size);
+		DWORD returned = size;
+		if (!GetTokenInformation (token, ::TokenDefaultDacl, buffer.data (), size, &returned))
+		{
+			error = "GetTokenInformation(TokenDefaultDacl): " + Win32ErrorText (GetLastError ());
+			return false;
+		}
+		if (returned < sizeof (TOKEN_DEFAULT_DACL))
+		{
+			error = "worker token default DACL is truncated";
+			return false;
+		}
+		const auto * info = reinterpret_cast<const TOKEN_DEFAULT_DACL *> (buffer.data ());
+		PACL dacl = info->DefaultDacl;
+		if (!dacl)
+		{
+			error = "worker token default DACL is null";
+			return false;
+		}
+		ACL_SIZE_INFORMATION aclInfo { };
+		if (!GetAclInformation (dacl, &aclInfo, sizeof (aclInfo), AclSizeInformation))
+		{
+			error = "worker token default DACL is unreadable";
+			return false;
+		}
+		bool userFound = false;
+		bool systemFound = false;
+		for (DWORD index = 0; index < aclInfo.AceCount; ++index)
+		{
+			void * raw = nullptr;
+			if (!GetAce (dacl, index, &raw) || !raw)
+			{
+				error = "worker token default DACL ACE is unreadable";
+				return false;
+			}
+			const auto * ace = static_cast<const ACCESS_ALLOWED_ACE *> (raw);
+			if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE)
+			{
+				error = "worker token default DACL contains a non-allow ACE";
+				return false;
+			}
+			PSID sid = reinterpret_cast<PSID> (const_cast<DWORD *> (&ace->SidStart));
+			const bool isUser = EqualSid (sid, userSid) != FALSE;
+			const bool isSystem = SidMatchesWellKnownSid (sid, L"S-1-5-18");
+			if (isUser) userFound = true;
+			if (isSystem) systemFound = true;
+			if (!isUser && !isSystem)
+			{
+				error = "worker token default DACL grants an unexpected principal";
+				return false;
+			}
+		}
+		if (!userFound || !systemFound)
+		{
+			error = "worker token default DACL must grant both the user and SYSTEM";
+			return false;
+		}
+		return true;
+	}
+
+	bool TokenCapabilitiesMatch (HANDLE token, bool expectInternet, bool expectPrivateNetwork, std::string & error)
+	{
+		DWORD size = 0;
+		const BOOL sized = GetTokenInformation (token, ::TokenCapabilities, nullptr, 0, &size);
+		if (!sized && GetLastError () != ERROR_INSUFFICIENT_BUFFER)
+		{
+			error = "GetTokenInformation(TokenCapabilities,size): " + Win32ErrorText (GetLastError ());
+			return false;
+		}
+		if (sized && size == 0)
+		{
+			if (expectInternet || expectPrivateNetwork)
+			{
+				error = "worker token capability SIDs do not match the role policy";
+				return false;
+			}
+			return true;
+		}
+		if (size < offsetof (TOKEN_GROUPS, Groups)) size = offsetof (TOKEN_GROUPS, Groups);
+		std::vector<BYTE> buffer (size);
+		DWORD returned = size;
+		bool read = false;
+		for (unsigned attempt = 0; attempt < 2; ++attempt)
+		{
+			if (GetTokenInformation (token, ::TokenCapabilities, buffer.data (), size, &returned))
+			{
+				read = true;
+				break;
+			}
+			if (GetLastError () != ERROR_INSUFFICIENT_BUFFER) break;
+			if (returned < offsetof (TOKEN_GROUPS, Groups)) returned = offsetof (TOKEN_GROUPS, Groups);
+			size = returned;
+			buffer.resize (size);
+		}
+		if (!read)
+		{
+			error = "GetTokenInformation(TokenCapabilities): " + Win32ErrorText (GetLastError ());
+			return false;
+		}
+		if (returned == 0)
+		{
+			if (expectInternet || expectPrivateNetwork)
+			{
+				error = "worker token capability SIDs do not match the role policy";
+				return false;
+			}
+			return true;
+		}
+		if (returned < offsetof (TOKEN_GROUPS, Groups))
+		{
+			error = "worker token capability list is truncated";
+			return false;
+		}
+		const auto * groups = reinterpret_cast<const TOKEN_GROUPS *> (buffer.data ());
+		const size_t maximumCount = (returned - offsetof (TOKEN_GROUPS, Groups)) / sizeof (SID_AND_ATTRIBUTES);
+		if (groups->GroupCount > maximumCount)
+		{
+			error = "worker token capability list is malformed";
+			return false;
+		}
+		unsigned internetCount = 0;
+		unsigned privateNetworkCount = 0;
+		for (DWORD index = 0; index < groups->GroupCount; ++index)
+		{
+			const auto & entry = groups->Groups[index];
+			PSID sid = entry.Sid;
+			if (!sid || !IsValidSid (sid))
+			{
+				error = "worker token capability entry is invalid";
+				return false;
+			}
+			const bool internet = SidMatchesWellKnownType (sid, WinCapabilityInternetClientSid);
+			const bool privateNetwork = SidMatchesWellKnownType (sid, WinCapabilityPrivateNetworkClientServerSid);
+			if (!internet && !privateNetwork)
+			{
+				error = "worker token carries an unexpected capability SID";
+				return false;
+			}
+			if ((entry.Attributes & SE_GROUP_ENABLED) == 0 || (entry.Attributes & SE_GROUP_USE_FOR_DENY_ONLY) != 0)
+			{
+				error = "worker token capability is not enabled";
+				return false;
+			}
+			if (internet) ++internetCount;
+			if (privateNetwork) ++privateNetworkCount;
+		}
+		const unsigned expectedInternet = expectInternet ? 1u : 0u;
+		const unsigned expectedPrivateNetwork = expectPrivateNetwork ? 1u : 0u;
+		if (internetCount != expectedInternet || privateNetworkCount != expectedPrivateNetwork)
+		{
+			error = "worker token capability SIDs do not match the role policy";
+			return false;
+		}
+		return true;
+	}
+
+	bool TokenHasNoEnabledAdminSids (HANDLE token, std::string & error)
+	{
+		DWORD size = 0;
+		const BOOL sized = GetTokenInformation (token, ::TokenGroups, nullptr, 0, &size);
+		if (!sized && GetLastError () != ERROR_INSUFFICIENT_BUFFER)
+		{
+			error = "GetTokenInformation(TokenGroups,size): " + Win32ErrorText (GetLastError ());
+			return false;
+		}
+		if (sized && size == 0) return true;
+		if (size < offsetof (TOKEN_GROUPS, Groups)) size = offsetof (TOKEN_GROUPS, Groups);
+		std::vector<BYTE> buffer (size);
+		DWORD returned = size;
+		bool read = false;
+		for (unsigned attempt = 0; attempt < 2; ++attempt)
+		{
+			if (GetTokenInformation (token, ::TokenGroups, buffer.data (), size, &returned))
+			{
+				read = true;
+				break;
+			}
+			if (GetLastError () != ERROR_INSUFFICIENT_BUFFER) break;
+			if (returned < offsetof (TOKEN_GROUPS, Groups)) returned = offsetof (TOKEN_GROUPS, Groups);
+			size = returned;
+			buffer.resize (size);
+		}
+		if (!read)
+		{
+			error = "GetTokenInformation(TokenGroups): " + Win32ErrorText (GetLastError ());
+			return false;
+		}
+		if (returned == 0) return true;
+		if (returned < offsetof (TOKEN_GROUPS, Groups))
+		{
+			error = "worker token group list is truncated";
+			return false;
+		}
+		const auto * groups = reinterpret_cast<const TOKEN_GROUPS *> (buffer.data ());
+		const size_t maximumCount = (returned - offsetof (TOKEN_GROUPS, Groups)) / sizeof (SID_AND_ATTRIBUTES);
+		if (groups->GroupCount > maximumCount)
+		{
+			error = "worker token group list is malformed";
+			return false;
+		}
+		for (DWORD index = 0; index < groups->GroupCount; ++index)
+		{
+			const auto & entry = groups->Groups[index];
+			PSID sid = entry.Sid;
+			if (!sid || !IsValidSid (sid))
+			{
+				error = "worker token group entry is invalid";
+				return false;
+			}
+			const bool elevatedGroup = SidMatchesWellKnownSid (sid, L"S-1-5-32-544")
+				|| SidMatchesWellKnownSid (sid, L"S-1-5-32-547");
+			if (elevatedGroup && (entry.Attributes & SE_GROUP_ENABLED) != 0
+				&& (entry.Attributes & SE_GROUP_USE_FOR_DENY_ONLY) == 0)
+			{
+				error = "worker token retains an enabled administrative group";
+				return false;
+			}
+		}
+		return true;
+	}
+
 	/*
 	 * Read the identity of the client end of a connected message-mode
 	 * pipe.
@@ -703,6 +1136,65 @@ namespace
 	}
 }
 
+i2p::expected<std::wstring, std::string> BuildWindowsPipeSddl (
+	const std::wstring & userSid, const std::wstring & extraSid, bool lowIntegrityPeer)
+{
+	if (userSid.empty ()) return i2p::unexpected ("empty process user SID");
+	if (!IsValidSidString (userSid)) return i2p::unexpected ("invalid process user SID");
+	auto canonical = [] (PSID sid, std::wstring & text) -> bool
+	{
+		if (!sid || !IsValidSid (sid)) return false;
+		LPWSTR encoded = nullptr;
+		if (!ConvertSidToStringSidW (sid, &encoded) || !encoded) return false;
+		text.assign (encoded);
+		LocalFree (encoded);
+		return !text.empty ();
+	};
+	auto broad = [] (PSID sid) -> bool
+	{
+		for (const wchar_t * wellKnown : { L"S-1-1-0", L"S-1-5-7", L"S-1-5-11", L"S-1-5-4", L"S-1-5-2",
+				 L"S-1-2-0", L"S-1-5-32-544", L"S-1-5-32-545", L"S-1-5-32-546", L"S-1-5-32-547", L"S-1-15-2-1",
+				 L"S-1-15-2-2" })
+			if (SidMatchesWellKnownSid (sid, wellKnown)) return true;
+		return false;
+	};
+	PSID parsedUser = nullptr;
+	if (!ConvertStringSidToSidW (userSid.c_str (), &parsedUser) || !parsedUser)
+		return i2p::unexpected ("pipe DACL user SID cannot be parsed");
+	LocalPtr userGuard (parsedUser);
+	if (!IsValidSid (parsedUser)) return i2p::unexpected ("pipe DACL user SID is malformed");
+	if (broad (parsedUser)) return i2p::unexpected ("pipe DACL user SID is a broad well-known group");
+	std::wstring canonicalUser;
+	if (!canonical (parsedUser, canonicalUser)) return i2p::unexpected ("pipe DACL user SID cannot be encoded");
+	std::wstring canonicalExtra;
+	if (!extraSid.empty ())
+	{
+		if (!IsValidSidString (extraSid)) return i2p::unexpected ("invalid extra pipe DACL SID");
+		PSID parsed = nullptr;
+		if (!ConvertStringSidToSidW (extraSid.c_str (), &parsed) || !parsed)
+			return i2p::unexpected ("extra pipe DACL SID cannot be parsed");
+		LocalPtr guard (parsed);
+		if (!IsValidSid (parsed)) return i2p::unexpected ("extra pipe DACL SID is malformed");
+		const SID_IDENTIFIER_AUTHORITY * authority = GetSidIdentifierAuthority (parsed);
+		const auto * count = GetSidSubAuthorityCount (parsed);
+		if (!authority || !count || *count < 8 || authority->Value[5] != 15
+			|| *GetSidSubAuthority (parsed, 0) != 2)
+			return i2p::unexpected ("extra pipe DACL SID is not an AppContainer package SID");
+		if (broad (parsed)) return i2p::unexpected ("extra pipe DACL SID is a broad application package SID");
+		if (!canonical (parsed, canonicalExtra))
+			return i2p::unexpected ("extra pipe DACL SID cannot be encoded");
+	}
+	// Protected DACL: only the service user, SYSTEM and at most one
+	// AppContainer package SID. There is no Everyone, Authenticated Users,
+	// anonymous or ALL APPLICATION PACKAGES ACE. A low-integrity peer needs
+	// an explicit low mandatory label with no-write-up; without it the
+	// kernel rejects its writes to a default medium-integrity pipe.
+	std::wstring sddl = L"D:P(A;;GA;;;" + canonicalUser + L")(A;;GA;;;SY)";
+	if (!canonicalExtra.empty ()) sddl += L"(A;;GA;;;" + canonicalExtra + L")";
+	if (lowIntegrityPeer || !canonicalExtra.empty ()) sddl += L"S:(ML;;NW;;;LW)";
+	return sddl;
+}
+
 WindowsHandle::~WindowsHandle ()
 {
 	Reset ();
@@ -773,6 +1265,9 @@ static bool IsPrivateFile (HANDLE file, const std::wstring & sid)
 		!= ERROR_SUCCESS)
 		return false;
 	LocalPtr fileSecurity (actual);
+	SECURITY_DESCRIPTOR_CONTROL control = 0;
+	DWORD revision = 0;
+	if (!GetSecurityDescriptorControl (actual, &control, &revision) || !(control & SE_DACL_PROTECTED)) return false;
 	std::wstring name;
 	if (!acl || !SidToString (fileOwner, name) || name != sid) return false;
 	for (DWORD i = 0; i < acl->AceCount; ++i)
@@ -784,6 +1279,49 @@ static bool IsPrivateFile (HANDLE file, const std::wstring & sid)
 			return false;
 	}
 	return true;
+}
+
+static bool IsPrivateDirectory (HANDLE directory, const std::wstring & sid)
+{
+	BY_HANDLE_FILE_INFORMATION info { };
+	if (GetFileType (directory) != FILE_TYPE_DISK || !GetFileInformationByHandle (directory, &info)
+		|| !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+		|| (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+		return false;
+	PSECURITY_DESCRIPTOR actual = nullptr;
+	PSID owner = nullptr;
+	PACL acl = nullptr;
+	if (GetSecurityInfo (directory, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner,
+			nullptr, &acl, nullptr, &actual)
+		!= ERROR_SUCCESS)
+		return false;
+	LocalPtr guard (actual);
+	SECURITY_DESCRIPTOR_CONTROL control = 0;
+	DWORD revision = 0;
+	if (!GetSecurityDescriptorControl (actual, &control, &revision) || !(control & SE_DACL_PROTECTED)) return false;
+	std::wstring name;
+	if (!acl || !SidToString (owner, name) || name != sid) return false;
+	bool sawUser = false;
+	for (DWORD i = 0; i < acl->AceCount; ++i)
+	{
+		void * raw = nullptr;
+		if (!GetAce (acl, i, &raw) || !raw) return false;
+		const auto * ace = static_cast<ACCESS_ALLOWED_ACE *> (raw);
+		if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE
+			|| (ace->Header.AceFlags & ~(OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE)) != 0
+			|| (ace->Mask & FILE_ALL_ACCESS) != FILE_ALL_ACCESS
+			|| !SidToString (&ace->SidStart, name) || (name != sid && name != L"S-1-5-18"))
+			return false;
+		if (name == sid) sawUser = true;
+	}
+	return sawUser;
+}
+
+static bool IsNonInheritableHandle (HANDLE handle)
+{
+	DWORD flags = 0;
+	return handle && handle != INVALID_HANDLE_VALUE && GetHandleInformation (handle, &flags)
+		&& (flags & HANDLE_FLAG_INHERIT) == 0;
 }
 
 static i2p::expected<WindowsHandle, std::string> OpenPrivateFile (const std::wstring & path, bool stage)
@@ -832,8 +1370,15 @@ bool WindowsRouterStorage::Bind (const std::wstring & directory)
 	if (!m_Root.empty () || directory.size () <= 3) return false;
 	auto pins = PinParents (directory + L"\\.openi2pd-router.keys.new");
 	if (!pins || pins->empty ()) return false;
+	std::string error;
+	const auto sid = CurrentUserSid (error);
+	if (sid.empty ()) return false;
+	WindowsHandle root (CreateFileW (directory.c_str (), FILE_READ_ATTRIBUTES | READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE,
+		nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+	if (!root.IsValid () || !IsPrivateDirectory (root.Native (), sid)) return false;
 	m_Root = directory + L"\\";
 	m_Pins = std::move (*pins);
+	m_Pins.push_back (std::move (root));
 	return true;
 }
 
@@ -998,6 +1543,8 @@ bool WindowsRouterStorage::Serve (const Message & message, uint32_t & lastReques
 	lastRequest = message.requestId;
 	WindowsHandle output (reinterpret_cast<HANDLE> (static_cast<uintptr_t> (*file)));
 	WindowsHandle section (reinterpret_cast<HANDLE> (static_cast<uintptr_t> (*view)));
+	if (!IsNonInheritableHandle (output.Native ()) || (*view && !IsNonInheritableHandle (section.Native ())))
+		return false;
 	BY_HANDLE_FILE_INFORMATION info { };
 	if (GetFileType (output.Native ()) != FILE_TYPE_DISK || !GetFileInformationByHandle (output.Native (), &info)
 		|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || info.nFileSizeLow != (reading ? *length : 0u)
@@ -1030,6 +1577,7 @@ bool WindowsLogSink::Configure (const Message & message)
 		|| !reader.Done ())
 		return false;
 	auto handle = reinterpret_cast<HANDLE> (static_cast<uintptr_t> (*value));
+	if (!IsNonInheritableHandle (handle)) return false;
 	BY_HANDLE_FILE_INFORMATION info { };
 	if (GetFileType (handle) != FILE_TYPE_DISK || !GetFileInformationByHandle (handle, &info)
 		|| info.nNumberOfLinks != 1
@@ -1211,16 +1759,14 @@ WindowsServer & WindowsServer::operator= (WindowsServer && other) noexcept
 }
 
 i2p::expected<WindowsServer, std::string> WindowsServer::Create (
-	const std::wstring & pipeName, const std::wstring & extraSid)
+	const std::wstring & pipeName, const std::wstring & extraSid, bool lowIntegrityPeer)
 {
 	if (!IsLocalPipeName (pipeName)) return i2p::unexpected ("worker pipe name is not local \\\\.\\pipe\\...");
-	if (!extraSid.empty () && !IsValidSidString (extraSid))
-		return i2p::unexpected ("worker pipe DACL SID is not a valid SID string");
 	std::string error;
 	const std::wstring userSid = CurrentUserSid (error);
 	if (userSid.empty ()) return i2p::unexpected (error);
 	PSECURITY_DESCRIPTOR descriptor = nullptr;
-	if (!BuildPipeSecurity (userSid, extraSid, descriptor, error)) return i2p::unexpected (error);
+	if (!BuildPipeSecurity (userSid, extraSid, lowIntegrityPeer, descriptor, error)) return i2p::unexpected (error);
 
 	SECURITY_ATTRIBUTES attributes { };
 	attributes.nLength = sizeof (attributes);
@@ -1337,6 +1883,20 @@ i2p::expected<WindowsChannel, std::string> WindowsServer::AcceptBound (DWORD tim
 	DWORD expectedSessionId, WindowsWorkerRole role, const std::wstring & nonceHex,
 	const WindowsAppContainer * container)
 {
+	return AcceptBoundInternal (timeoutMs, expectedProcessId, expectedSessionId, role, nonceHex, container, false);
+}
+
+i2p::expected<WindowsChannel, std::string> WindowsServer::AcceptBoundTestPeer (DWORD timeoutMs,
+	DWORD expectedProcessId, DWORD expectedSessionId, WindowsWorkerRole role, const std::wstring & nonceHex,
+	const WindowsAppContainer *)
+{
+	return AcceptBoundInternal (timeoutMs, expectedProcessId, expectedSessionId, role, nonceHex, nullptr, true);
+}
+
+i2p::expected<WindowsChannel, std::string> WindowsServer::AcceptBoundInternal (DWORD timeoutMs,
+	DWORD expectedProcessId, DWORD expectedSessionId, WindowsWorkerRole role, const std::wstring & nonceHex,
+	const WindowsAppContainer * container, bool testUnconfinedPeer)
+{
 	if (m_Pipe == INVALID_HANDLE_VALUE) return i2p::unexpected ("worker pipe is closed");
 	// The PID is mandatory: zero would silently accept any same-user
 	// process that guessed the pipe name. Session zero is the valid
@@ -1350,6 +1910,14 @@ i2p::expected<WindowsChannel, std::string> WindowsServer::AcceptBound (DWORD tim
 	if (!nonce) return i2p::unexpected ("worker accept nonce: " + nonce.error ());
 	if (container && !container->IsValid ()) return i2p::unexpected ("expected worker AppContainer is not valid");
 	const bool containerExpected = container != nullptr;
+	const auto roleIsolation = GetWindowsRoleIsolation (role);
+	if (!testUnconfinedPeer)
+	{
+		if (roleIsolation.appContainer && !container)
+			return i2p::unexpected ("AppContainer worker role requires an expected container");
+		if (!roleIsolation.appContainer && container)
+			return i2p::unexpected ("restricted-token worker role must not expect an AppContainer");
+	}
 
 	const auto deadline = DeadlineAfter (timeoutMs);
 	unsigned rejected = 0;
@@ -1389,12 +1957,14 @@ i2p::expected<WindowsChannel, std::string> WindowsServer::AcceptBound (DWORD tim
 			rejection = "worker pipe peer PID does not match the spawned worker";
 		else if (peer->sessionId != expectedSessionId)
 			rejection = "worker pipe peer session does not match the spawned worker";
-		else if (peer->appContainer != containerExpected)
+		else if (!testUnconfinedPeer && peer->appContainer != containerExpected)
 			rejection = "worker pipe peer AppContainer state does not match the spawn policy";
 		else if (containerExpected && peer->lowPrivilegeAppContainer != container->LowPrivilege ())
 			rejection = "worker pipe peer AppContainer privilege level does not match";
 		else if (containerExpected && peer->appContainerSid != container->SidString ())
 			rejection = "worker pipe peer AppContainer SID does not match";
+		else if (!testUnconfinedPeer && peer->integrityLevel != SECURITY_MANDATORY_LOW_RID)
+			rejection = "worker pipe peer integrity level does not match the spawn policy";
 		if (rejection.empty ())
 		{
 			// Peer inspection and the hello share the original accept budget.
@@ -1852,6 +2422,75 @@ bool WindowsAllowsOperation (WindowsWorkerRole role, MessageType type)
 	return false;
 }
 
+i2p::expected<void, std::string> ValidateWindowsWorkerTokenForRole (HANDLE token, WindowsWorkerRole role)
+{
+	if (!token || token == INVALID_HANDLE_VALUE)
+		return i2p::unexpected ("worker token handle is invalid");
+	if (!IsKnownRole (role)) return i2p::unexpected ("worker token validation requires a known role");
+	const auto isolation = GetWindowsRoleIsolation (role);
+	DWORD userBytes = 0;
+	GetTokenInformation (token, TokenUser, nullptr, 0, &userBytes);
+	if (GetLastError () != ERROR_INSUFFICIENT_BUFFER || userBytes < sizeof (TOKEN_USER))
+		return i2p::unexpected ("GetTokenInformation(TokenUser,size): " + Win32ErrorText (GetLastError ()));
+	std::vector<unsigned char> userBuffer (userBytes);
+	if (!GetTokenInformation (token, TokenUser, userBuffer.data (), userBytes, &userBytes))
+		return i2p::unexpected ("GetTokenInformation(TokenUser): " + Win32ErrorText (GetLastError ()));
+	auto * user = reinterpret_cast<TOKEN_USER *> (userBuffer.data ());
+	if (!user->User.Sid || !IsValidSid (user->User.Sid))
+		return i2p::unexpected ("worker token has no valid user SID");
+	TOKEN_TYPE tokenType = TokenPrimary;
+	DWORD typeLength = sizeof (tokenType);
+	if (!GetTokenInformation (token, TokenType, &tokenType, typeLength, &typeLength) || tokenType != TokenPrimary)
+		return i2p::unexpected ("worker token is not a primary token");
+	// Do not use TokenElevation as the restriction boundary: a restricted
+	// LUA_TOKEN created from an elevated parent can retain TokenElevation=1.
+	// Validate the effective privileges, administrative group state,
+	// restricting SIDs, integrity and default DACL instead.
+	DWORD integrity = 0;
+	if (!TokenIntegrityLevel (token, integrity) || integrity != SECURITY_MANDATORY_LOW_RID)
+		return i2p::unexpected ("worker token integrity is not the low mandatory level");
+	DWORD flag = 0;
+	const bool appContainer = TokenDword (token, TokenIsAppContainer, flag) && flag != 0;
+	if (isolation.appContainer)
+	{
+		if (!appContainer)
+			return i2p::unexpected ("AppContainer role requires a lowbox worker token");
+		DWORD lowFlag = 0;
+		const bool lowPrivilege = TokenDword (token, I2PD_TOKEN_IS_LESS_PRIVILEGED_APPCONTAINER, lowFlag) && lowFlag != 0;
+		if (lowPrivilege != isolation.lowPrivilegeAppContainer)
+			return i2p::unexpected ("worker token LPAC state does not match the role policy");
+		std::wstring appContainerSid;
+		if (!TokenAppContainerSid (token, appContainerSid))
+			return i2p::unexpected ("worker token has no readable AppContainer SID");
+		auto expectedSid = DeriveWindowsAppContainerSidString (role);
+		if (!expectedSid) return i2p::unexpected (expectedSid.error ());
+		if (appContainerSid != *expectedSid)
+			return i2p::unexpected ("worker token AppContainer SID does not match the role profile");
+		std::string capabilityError;
+		if (!TokenCapabilitiesMatch (
+				token, isolation.internetClient, isolation.privateNetworkClientServer, capabilityError))
+			return i2p::unexpected (capabilityError);
+		return { };
+	}
+	if (appContainer)
+		return i2p::unexpected ("restricted-token role must not run inside an AppContainer");
+	std::string error;
+	if (!TokenHasNoPrivileges (token, error)) return i2p::unexpected (error);
+	if (!TokenHasNoEnabledAdminSids (token, error)) return i2p::unexpected (error);
+	if (!TokenHasSafeRestrictingSids (token, user->User.Sid, error)) return i2p::unexpected (error);
+	if (!TokenHasPrivateDefaultDacl (token, user->User.Sid, error)) return i2p::unexpected (error);
+	return { };
+}
+
+i2p::expected<void, std::string> ValidateCurrentWindowsWorkerToken (WindowsWorkerRole role)
+{
+	HANDLE token = nullptr;
+	if (!OpenProcessToken (GetCurrentProcess (), TOKEN_QUERY, &token) || !token)
+		return i2p::unexpected ("OpenProcessToken(worker): " + Win32ErrorText (GetLastError ()));
+	ScopedHandle guard (token);
+	return ValidateWindowsWorkerTokenForRole (token, role);
+}
+
 WindowsWorkerPolicy GetWindowsWorkerPolicy (WindowsWorkerRole role)
 {
 	WindowsWorkerPolicy policy;
@@ -1898,6 +2537,11 @@ WindowsWorkerPolicy GetWindowsWorkerPolicy (WindowsWorkerRole role)
 		policy.processLimit = 1;
 		break;
 	}
+	const auto isolation = GetWindowsRoleIsolation (role);
+	policy.useRestrictedToken = isolation.restrictedToken;
+	policy.useAppContainer = isolation.appContainer;
+	policy.useLowPrivilegeAppContainer = isolation.lowPrivilegeAppContainer;
+	policy.lowIntegrity = isolation.lowIntegrity;
 	return policy;
 }
 
@@ -1906,7 +2550,7 @@ WindowsIsolationSupport ProbeWindowsIsolation ()
 	WindowsIsolationSupport support;
 	const HMODULE kernel = GetModuleHandleW (L"kernel32.dll");
 	const HMODULE advapi = GetModuleHandleW (L"advapi32.dll");
-	const HMODULE userenv = LoadLibraryW (L"userenv.dll");
+	const HMODULE userenv = LoadLibraryExW (L"userenv.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
 	support.restrictedTokens = advapi && GetProcAddress (advapi, "CreateRestrictedToken");
 	support.jobObjects = kernel && GetProcAddress (kernel, "CreateJobObjectW");
 	support.appContainer = userenv && GetProcAddress (userenv, "CreateAppContainerProfile")
@@ -1931,23 +2575,59 @@ i2p::expected<WindowsHandle, std::string> CreateRestrictedWorkerToken (const Win
 		return i2p::unexpected (
 			"AppContainer/LPAC worker token creation is not implemented; refusing to weaken the policy");
 	HANDLE token = nullptr;
-	if (!OpenProcessToken (GetCurrentProcess (), TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY, &token))
+	if (!OpenProcessToken (
+			GetCurrentProcess (), TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY | TOKEN_QUERY | TOKEN_ADJUST_DEFAULT, &token))
 		return i2p::unexpected ("OpenProcessToken: " + Win32ErrorText (GetLastError ()));
 	ScopedHandle original (token);
-	// DISABLE_MAX_PRIVILEGE only disables privileges that were already
-	// enabled. Delete every privilege so the worker cannot re-enable one.
+	// Enumerate and delete every privilege explicitly. DISABLE_MAX_PRIVILEGE
+	// only disables privileges, and failing to read the list must not leave
+	// the worker with the parent's privileges.
 	DWORD privilegeBytes = 0;
-	GetTokenInformation (token, TokenPrivileges, nullptr, 0, &privilegeBytes);
+	if (!GetTokenInformation (token, ::TokenPrivileges, nullptr, 0, &privilegeBytes)
+		&& GetLastError () != ERROR_INSUFFICIENT_BUFFER)
+		return i2p::unexpected ("GetTokenInformation(TokenPrivileges,size): " + Win32ErrorText (GetLastError ()));
+	if (privilegeBytes < sizeof (TOKEN_PRIVILEGES)) privilegeBytes = sizeof (TOKEN_PRIVILEGES);
 	std::vector<LUID_AND_ATTRIBUTES> privileges;
-	if (privilegeBytes >= sizeof (TOKEN_PRIVILEGES))
 	{
 		std::vector<unsigned char> buffer (privilegeBytes);
-		if (!GetTokenInformation (token, TokenPrivileges, buffer.data (), privilegeBytes, &privilegeBytes))
+		DWORD returned = privilegeBytes;
+		if (!GetTokenInformation (token, ::TokenPrivileges, buffer.data (), privilegeBytes, &returned))
 			return i2p::unexpected ("GetTokenInformation(TokenPrivileges): " + Win32ErrorText (GetLastError ()));
+		if (returned < offsetof (TOKEN_PRIVILEGES, Privileges))
+			return i2p::unexpected ("GetTokenInformation(TokenPrivileges) returned a truncated list");
 		auto * tokenPrivileges = reinterpret_cast<TOKEN_PRIVILEGES *> (buffer.data ());
+		const size_t maximumCount
+			= (returned - offsetof (TOKEN_PRIVILEGES, Privileges)) / sizeof (LUID_AND_ATTRIBUTES);
+		if (tokenPrivileges->PrivilegeCount > maximumCount)
+			return i2p::unexpected ("GetTokenInformation(TokenPrivileges) returned a malformed list");
 		privileges.assign (tokenPrivileges->Privileges, tokenPrivileges->Privileges + tokenPrivileges->PrivilegeCount);
 	}
-	DWORD flags = DISABLE_MAX_PRIVILEGE;
+	// Read the token user SID once; it anchors both the restricting SID set
+	// and the protected default DACL for objects the worker creates.
+	DWORD userBytes = 0;
+	GetTokenInformation (token, TokenUser, nullptr, 0, &userBytes);
+	if (GetLastError () != ERROR_INSUFFICIENT_BUFFER || userBytes < sizeof (TOKEN_USER))
+		return i2p::unexpected ("GetTokenInformation(TokenUser,size): " + Win32ErrorText (GetLastError ()));
+	std::vector<unsigned char> userBuffer (userBytes);
+	if (!GetTokenInformation (token, TokenUser, userBuffer.data (), userBytes, &userBytes))
+		return i2p::unexpected ("GetTokenInformation(TokenUser): " + Win32ErrorText (GetLastError ()));
+	auto * user = reinterpret_cast<TOKEN_USER *> (userBuffer.data ());
+	if (!user->User.Sid || !IsValidSid (user->User.Sid))
+		return i2p::unexpected ("worker token has no valid user SID");
+	std::wstring userSidText;
+	if (!SidToString (user->User.Sid, userSidText))
+		return i2p::unexpected ("ConvertSidToStringSid(worker user): " + Win32ErrorText (GetLastError ()));
+	BYTE usersSidBuffer[SECURITY_MAX_SID_SIZE] { };
+	DWORD usersSidSize = static_cast<DWORD> (sizeof (usersSidBuffer));
+	if (!CreateWellKnownSid (WinBuiltinUsersSid, nullptr, usersSidBuffer, &usersSidSize))
+		return i2p::unexpected ("CreateWellKnownSid(Users): " + Win32ErrorText (GetLastError ()));
+	SID_AND_ATTRIBUTES restricting[2] { };
+	restricting[0].Sid = user->User.Sid;
+	restricting[0].Attributes = SE_GROUP_ENABLED;
+	restricting[1].Sid = reinterpret_cast<PSID> (usersSidBuffer);
+	restricting[1].Attributes = SE_GROUP_ENABLED;
+
+	DWORD flags = 0;
 	TOKEN_ELEVATION elevation { };
 	DWORD elevationLength = sizeof (elevation);
 	if (GetTokenInformation (token, TokenElevation, &elevation, elevationLength, &elevationLength)
@@ -1955,10 +2635,48 @@ i2p::expected<WindowsHandle, std::string> CreateRestrictedWorkerToken (const Win
 		flags |= LUA_TOKEN;
 	HANDLE restricted = nullptr;
 	if (!CreateRestrictedToken (token, flags, 0, nullptr, static_cast<DWORD> (privileges.size ()),
-			privileges.empty () ? nullptr : privileges.data (), 0, nullptr, &restricted))
+			privileges.empty () ? nullptr : privileges.data (), 2, restricting, &restricted))
 		return i2p::unexpected ("CreateRestrictedToken: " + Win32ErrorText (GetLastError ()));
 	if (!restricted) return i2p::unexpected ("CreateRestrictedToken returned no token");
-	return WindowsHandle (restricted);
+	WindowsHandle result (restricted);
+	// Replace the inherited default DACL with a protected user/SYSTEM DACL.
+	// Objects the worker creates then cannot inherit broader launcher ACEs.
+	{
+		const std::wstring defaultSddl = L"D:P(A;;GA;;;" + userSidText + L")(A;;GA;;;SY)";
+		PSECURITY_DESCRIPTOR descriptor = nullptr;
+		if (!ConvertStringSecurityDescriptorToSecurityDescriptorW (
+				defaultSddl.c_str (), SDDL_REVISION_1, &descriptor, nullptr))
+			return i2p::unexpected (
+				"ConvertStringSecurityDescriptorToSecurityDescriptor(default DACL): " + Win32ErrorText (GetLastError ()));
+		LocalPtr guard (descriptor);
+		BOOL present = FALSE;
+		BOOL defaulted = FALSE;
+		PACL dacl = nullptr;
+		if (!descriptor || !GetSecurityDescriptorDacl (descriptor, &present, &dacl, &defaulted) || !present || !dacl)
+			return i2p::unexpected ("worker default DACL has no user/SYSTEM ACL");
+		TOKEN_DEFAULT_DACL info { };
+		info.DefaultDacl = dacl;
+		if (!SetTokenInformation (result.Native (), ::TokenDefaultDacl, &info, sizeof (info)))
+			return i2p::unexpected ("SetTokenInformation(TokenDefaultDacl): " + Win32ErrorText (GetLastError ()));
+	}
+	if (policy.lowIntegrity)
+	{
+		PSID lowSid = nullptr;
+		if (!ConvertStringSidToSidW (L"S-1-16-4096", &lowSid) || !lowSid)
+			return i2p::unexpected ("cannot build the low-integrity label SID");
+		LocalPtr guard (lowSid);
+		const DWORD sidLength = GetLengthSid (lowSid);
+		const DWORD labelSize = static_cast<DWORD> (sizeof (TOKEN_MANDATORY_LABEL) + sidLength);
+		std::vector<unsigned char> labelBuffer (labelSize);
+		auto * label = reinterpret_cast<TOKEN_MANDATORY_LABEL *> (labelBuffer.data ());
+		label->Label.Attributes = SE_GROUP_INTEGRITY;
+		label->Label.Sid = reinterpret_cast<PSID> (labelBuffer.data () + sizeof (TOKEN_MANDATORY_LABEL));
+		if (!CopySid (sidLength, label->Label.Sid, lowSid))
+			return i2p::unexpected ("CopySid(low integrity): " + Win32ErrorText (GetLastError ()));
+		if (!SetTokenInformation (result.Native (), ::TokenIntegrityLevel, label, labelSize))
+			return i2p::unexpected ("SetTokenInformation(TokenIntegrityLevel): " + Win32ErrorText (GetLastError ()));
+	}
+	return result;
 }
 
 // Creation fails closed: a job that cannot carry the limits is closed
@@ -2047,6 +2765,71 @@ namespace
 		StartupProbeNoWindow
 	};
 
+	bool ReadTrustedSystemPath (UINT (WINAPI * query) (LPWSTR, UINT), std::wstring & path, std::string & error)
+	{
+		std::vector<wchar_t> buffer (32768, L'\0');
+		const UINT length = query (buffer.data (), static_cast<UINT> (buffer.size ()));
+		if (length == 0 || length >= buffer.size ())
+		{
+			error = "cannot resolve a trusted Windows system path";
+			return false;
+		}
+		path.assign (buffer.data (), length);
+		if (path.size () >= 3 && (path.back () == L'\\' || path.back () == L'/')) path.pop_back ();
+		if (path.size () < 3 || (path[1] != L':' && !(path[0] == L'\\' && path[1] == L'\\'))
+			|| path.find (L'\0') != std::wstring::npos)
+		{
+			error = "trusted Windows system path is not absolute";
+			return false;
+		}
+		return true;
+	}
+
+	// The worker receives no inherited environment or current directory. Its
+	// environment contains only trusted system paths the loader or CRT may
+	// consult, and its current directory is the system directory rather than
+	// the service or launcher directory.
+	bool BuildMinimalWorkerEnvironment (std::vector<wchar_t> & block, std::wstring & workingDirectory, std::string & error)
+	{
+		std::wstring windowsDirectory;
+		if (!ReadTrustedSystemPath (GetWindowsDirectoryW, windowsDirectory, error)) return false;
+		std::wstring systemDirectory;
+		if (!ReadTrustedSystemPath (GetSystemDirectoryW, systemDirectory, error)) return false;
+		if (windowsDirectory.size () < 2 || windowsDirectory[1] != L':')
+		{
+			error = "Windows directory is not on a local drive";
+			return false;
+		}
+		const DWORD attributes = GetFileAttributesW (systemDirectory.c_str ());
+		if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)
+			|| (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+		{
+			error = "trusted system working directory is unavailable";
+			return false;
+		}
+		const std::pair<std::wstring, std::wstring> entries[] = {
+			{ L"SystemDrive", windowsDirectory.substr (0, 2) },
+			{ L"SystemRoot", windowsDirectory },
+			{ L"windir", windowsDirectory },
+		};
+		block.clear ();
+		for (const auto & entry : entries)
+		{
+			if (entry.second.find (L'\0') != std::wstring::npos)
+			{
+				error = "system environment value contains an embedded NUL";
+				return false;
+			}
+			block.insert (block.end (), entry.first.begin (), entry.first.end ());
+			block.push_back (L'=');
+			block.insert (block.end (), entry.second.begin (), entry.second.end ());
+			block.push_back (L'\0');
+		}
+		block.push_back (L'\0');
+		workingDirectory = std::move (systemDirectory);
+		return true;
+	}
+
 	// The probe changes only the fixed command grammar, not containment.
 	// It has no pipe, authentication nonce or operation-dispatch authority.
 	i2p::expected<WindowsWorkerProcess, std::string> SpawnContainedWindowsProcess (WindowsSpawnMode mode,
@@ -2103,6 +2886,13 @@ namespace
 		// fails
 		// closed instead of silently degrading to a weaker boundary.
 		const WindowsRoleIsolation isolation = GetWindowsRoleIsolation (role);
+		if (isolation.restrictedToken != policy.useRestrictedToken
+			|| isolation.appContainer != policy.useAppContainer
+			|| isolation.lowPrivilegeAppContainer != policy.useLowPrivilegeAppContainer
+			|| isolation.lowIntegrity != policy.lowIntegrity
+			|| isolation.internetClient != policy.allowNetwork
+			|| isolation.persistentWrites != policy.allowPersistentWrites)
+			return i2p::unexpected ("worker policy does not match the role isolation table");
 		const bool useContainer = container != nullptr;
 		if (isolation.appContainer || isolation.lowPrivilegeAppContainer)
 		{
@@ -2111,7 +2901,12 @@ namespace
 		}
 		else if (useContainer)
 			return i2p::unexpected ("worker role does not accept an AppContainer process");
-		if (useContainer && !container->IsValid ()) return i2p::unexpected ("worker AppContainer is not valid");
+		if (useContainer)
+		{
+			if (!container->IsValid ()) return i2p::unexpected ("worker AppContainer is not valid");
+			auto validated = ValidateWindowsAppContainerForRole (*container, role);
+			if (!validated) return i2p::unexpected (validated.error ());
+		}
 		if (isolation.internetClient && !useContainer)
 			return i2p::unexpected ("network worker requires an AppContainer with an Internet capability");
 		if (isolation.persistentWrites)
@@ -2142,6 +2937,12 @@ namespace
 			if (!created) return i2p::unexpected (created.error ());
 			token = std::move (*created);
 		}
+
+		std::vector<wchar_t> environmentBlock;
+		std::wstring workingDirectory;
+		std::string environmentError;
+		if (!BuildMinimalWorkerEnvironment (environmentBlock, workingDirectory, environmentError))
+			return i2p::unexpected (environmentError);
 
 		const std::wstring commandLine = workerMode
 			? L"\"" + executable + L"\" --privsep-worker " + RoleName (role) + L" " + pipeName + L" "
@@ -2358,10 +3159,12 @@ namespace
 				| (extended ? EXTENDED_STARTUPINFO_PRESENT : 0u);
 			if (useContainer)
 				created = CreateProcessW (executable.c_str (), mutableCommandLine.data (), nullptr, nullptr, TRUE,
-					creationFlags, nullptr, nullptr, &startup.StartupInfo, &processInfo);
+					creationFlags, environmentBlock.data (), workingDirectory.c_str (), &startup.StartupInfo,
+					&processInfo);
 			else
 				created = CreateProcessAsUserW (token.Native (), executable.c_str (), mutableCommandLine.data (),
-					nullptr, nullptr, TRUE, creationFlags, nullptr, nullptr, &startup.StartupInfo, &processInfo);
+					nullptr, nullptr, TRUE, creationFlags, environmentBlock.data (), workingDirectory.c_str (),
+					&startup.StartupInfo, &processInfo);
 			// The list dies with this iteration; CreateProcess has copied what
 			// it needs by the time it returns.
 			startup.lpAttributeList = nullptr;
@@ -2620,12 +3423,28 @@ int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, 
 		WorkerFault ("privsep worker: unknown role");
 		return 1;
 	}
+	if (!WindowsWorkerRoleHasBackend (*role))
+	{
+		WorkerFault ("privsep worker: role has no Windows backend");
+		return 1;
+	}
+	if (!ValidateCurrentWindowsWorkerToken (*role))
+	{
+		WorkerFault ("privsep worker: token does not match the role isolation policy");
+		return 1;
+	}
 	const auto pid = ParseWindowsWorkerProcessIdArgument (parentPid);
 	const auto session = ParseWindowsWorkerSessionArgument (parentSession);
 	const auto name = WidenAscii (pipeName);
 	if (!pid || !session || !name || !IsLocalPipeName (*name))
 	{
 		WorkerFault ("privsep worker: invalid supervisor pipe or parent identity");
+		return 1;
+	}
+	DWORD ownSession = 0;
+	if (!ProcessIdToSessionId (GetCurrentProcessId (), &ownSession) || ownSession != *session)
+	{
+		WorkerFault ("privsep worker: worker session does not match the supervisor");
 		return 1;
 	}
 	const auto nonce = DecodeWindowsWorkerNonce (nonceHex);

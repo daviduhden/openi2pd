@@ -165,6 +165,8 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::Start ()
 	{
 		auto container = CreateWindowsAppContainer (m_Config.role);
 		if (!container) return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, container.error ());
+		auto validated = ValidateWindowsAppContainerForRole (*container, m_Config.role);
+		if (!validated) return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, validated.error ());
 		m_Container.emplace (std::move (*container));
 	}
 	const uint32_t generation = m_Policy.BeginGeneration ();
@@ -217,7 +219,8 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::SpawnGeneration (uint3
 	}
 	const WindowsAppContainer * container = m_Container ? &*m_Container : nullptr;
 	const std::wstring containerSid = WindowsAppContainerSidString (container);
-	auto server = WindowsServer::Create (pipeName, containerSid);
+	const auto isolation = GetWindowsRoleIsolation (m_Config.role);
+	auto server = WindowsServer::Create (pipeName, containerSid, isolation.lowIntegrity);
 	if (!server) return FailTerminal (WindowsWorkerFailureKind::Spawn, generation, server.error ());
 	m_Server.emplace (std::move (*server));
 	m_PipeName = pipeName;
@@ -294,8 +297,11 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::SpawnGeneration (uint3
 		// Transfer authority only after AcceptBound verified the
 		// launched PID, session, user, container, role and nonce.
 		BY_HANDLE_FILE_INFORMATION info { };
+		DWORD logHandleFlags = 0;
 		HANDLE remote = nullptr;
 		if (!GetFileInformationByHandle (m_LogFile.Native (), &info) || info.nNumberOfLinks != 1
+			|| !GetHandleInformation (m_LogFile.Native (), &logHandleFlags)
+			|| (logHandleFlags & HANDLE_FLAG_INHERIT) != 0
 			|| !DuplicateHandle (GetCurrentProcess (), m_LogFile.Native (), m_Worker->process.Native (), &remote,
 				FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FALSE, 0))
 			return FailTerminal (WindowsWorkerFailureKind::Accept, generation, "log file delegation failed");

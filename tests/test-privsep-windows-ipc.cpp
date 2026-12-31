@@ -33,6 +33,13 @@
 #include <aclapi.h>
 #include <sddl.h>
 
+#ifndef SECURITY_MANDATORY_LOW_RID
+#define SECURITY_MANDATORY_LOW_RID 0x00001000
+#endif
+#ifndef SE_CHANGE_NOTIFY_NAME
+#define SE_CHANGE_NOTIFY_NAME L"SeChangeNotifyPrivilege"
+#endif
+
 #include <cassert>
 #include <atomic>
 #include <chrono>
@@ -50,8 +57,10 @@
 #include <vector>
 
 #include "privsep/WindowsIpc.h"
+#include "privsep/WindowsIsolation.h"
 #include "privsep/ReseedVerifier.h"
 #include "TemporaryDirectory.h"
+#include "Modern.h"
 
 using namespace i2p::privsep;
 
@@ -105,6 +114,143 @@ DWORD CurrentSessionId ()
 	(void)resolved;
 	assert (resolved);
 	return session;
+}
+
+std::wstring CurrentUserSidText ()
+{
+	HANDLE token = nullptr;
+	assert (OpenProcessToken (GetCurrentProcess (), TOKEN_QUERY, &token));
+	DWORD size = 0;
+	GetTokenInformation (token, TokenUser, nullptr, 0, &size);
+	assert (GetLastError () == ERROR_INSUFFICIENT_BUFFER && size >= sizeof (TOKEN_USER));
+	std::vector<BYTE> buffer (size);
+	assert (GetTokenInformation (token, TokenUser, buffer.data (), size, &size));
+	LPWSTR text = nullptr;
+	assert (ConvertSidToStringSidW (reinterpret_cast<TOKEN_USER *> (buffer.data ())->User.Sid, &text));
+	std::wstring result (text);
+	LocalFree (text);
+	CloseHandle (token);
+	return result;
+}
+
+std::vector<BYTE> QueryTokenBuffer (HANDLE token, TOKEN_INFORMATION_CLASS infoClass)
+{
+	DWORD size = 0;
+	if (!GetTokenInformation (token, infoClass, nullptr, 0, &size))
+		assert (GetLastError () == ERROR_INSUFFICIENT_BUFFER);
+	if (size < 512) size = 512;
+	for (unsigned attempt = 0; attempt < 4; ++attempt)
+	{
+		std::vector<BYTE> buffer (size);
+		DWORD returned = size;
+		if (GetTokenInformation (token, infoClass, buffer.data (), size, &returned)) return buffer;
+		assert (GetLastError () == ERROR_INSUFFICIENT_BUFFER);
+		if (returned <= size) size *= 2;
+		else size = returned;
+	}
+	assert (false);
+	return { };
+}
+
+bool SidInWellKnown (PSID sid, WELL_KNOWN_SID_TYPE type)
+{
+	BYTE buffer[SECURITY_MAX_SID_SIZE] { };
+	DWORD size = static_cast<DWORD> (sizeof (buffer));
+	return CreateWellKnownSid (type, nullptr, buffer, &size) && EqualSid (sid, buffer);
+}
+
+void CheckRestrictedTokenHardening (HANDLE token)
+{
+	const std::wstring userSidText = CurrentUserSidText ();
+	PSID expectedUser = nullptr;
+	assert (ConvertStringSidToSidW (userSidText.c_str (), &expectedUser));
+	auto releaseUser = i2p::modern::ScopeExit ([expectedUser] { LocalFree (expectedUser); });
+
+	DWORD integrity = 0;
+	{
+		const auto buffer = QueryTokenBuffer (token, TokenIntegrityLevel);
+		auto * label = reinterpret_cast<const TOKEN_MANDATORY_LABEL *> (buffer.data ());
+		assert (label->Label.Sid && IsValidSid (label->Label.Sid));
+		const auto * count = GetSidSubAuthorityCount (label->Label.Sid);
+		assert (count && *count > 0);
+		integrity = *GetSidSubAuthority (label->Label.Sid, *count - 1);
+	}
+	assert (integrity == SECURITY_MANDATORY_LOW_RID);
+
+	// LUA_TOKEN on an elevated parent may retain TokenElevation; the
+	// restriction contract is verified through privileges, group state,
+	// restricting SIDs, low integrity and the default DACL instead.
+	{
+		const auto buffer = QueryTokenBuffer (token, TokenGroups);
+		auto * groups = reinterpret_cast<const TOKEN_GROUPS *> (buffer.data ());
+		for (DWORD index = 0; index < groups->GroupCount; ++index)
+		{
+			PSID sid = groups->Groups[index].Sid;
+			assert (sid && IsValidSid (sid));
+			const bool adminGroup = SidInWellKnown (sid, WinBuiltinAdministratorsSid)
+				|| SidInWellKnown (sid, WinBuiltinPowerUsersSid);
+			if (adminGroup)
+				assert ((groups->Groups[index].Attributes & SE_GROUP_USE_FOR_DENY_ONLY) != 0
+					|| (groups->Groups[index].Attributes & SE_GROUP_ENABLED) == 0);
+		}
+	}
+
+	{
+		const auto buffer = QueryTokenBuffer (token, TokenPrivileges);
+		auto * privileges = reinterpret_cast<const TOKEN_PRIVILEGES *> (buffer.data ());
+		LUID changeNotify { };
+		const bool hasChangeNotify = LookupPrivilegeValueW (nullptr, SE_CHANGE_NOTIFY_NAME, &changeNotify) != FALSE;
+		for (DWORD index = 0; index < privileges->PrivilegeCount; ++index)
+		{
+			const auto & entry = privileges->Privileges[index];
+			assert (hasChangeNotify && entry.Luid.LowPart == changeNotify.LowPart
+				&& entry.Luid.HighPart == changeNotify.HighPart);
+		}
+	}
+
+	{
+		const auto buffer = QueryTokenBuffer (token, TokenRestrictedSids);
+		auto * groups = reinterpret_cast<const TOKEN_GROUPS *> (buffer.data ());
+		bool userFound = false;
+		bool usersFound = false;
+		for (DWORD index = 0; index < groups->GroupCount; ++index)
+		{
+			PSID sid = groups->Groups[index].Sid;
+			assert (sid && IsValidSid (sid));
+			if (EqualSid (sid, expectedUser))
+				userFound = true;
+			else
+			{
+				assert (SidInWellKnown (sid, WinBuiltinUsersSid));
+				usersFound = true;
+			}
+		}
+		assert (userFound && usersFound);
+	}
+
+	{
+		const auto buffer = QueryTokenBuffer (token, TokenDefaultDacl);
+		auto * info = reinterpret_cast<const TOKEN_DEFAULT_DACL *> (buffer.data ());
+		assert (info->DefaultDacl);
+		ACL_SIZE_INFORMATION aclInfo { };
+		assert (GetAclInformation (info->DefaultDacl, &aclInfo, sizeof (aclInfo), AclSizeInformation));
+		bool userFound = false;
+		bool systemFound = false;
+		for (DWORD index = 0; index < aclInfo.AceCount; ++index)
+		{
+			void * raw = nullptr;
+			assert (GetAce (info->DefaultDacl, index, &raw));
+			auto * ace = static_cast<ACCESS_ALLOWED_ACE *> (raw);
+			assert (ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE);
+			PSID sid = reinterpret_cast<PSID> (&ace->SidStart);
+			const bool isUser = EqualSid (sid, expectedUser) != FALSE;
+			const bool isSystem = SidInWellKnown (sid, WinLocalSystemSid);
+			if (isUser) userFound = true;
+			if (isSystem) systemFound = true;
+			assert (isUser || isSystem);
+		}
+		assert (userFound && systemFound);
+	}
 }
 
 std::wstring MakeTestPipeName (const wchar_t * suffix)
@@ -231,6 +377,10 @@ void TestPolicyAndRoles ()
 		assert (policy.allowNetwork == (role == WindowsWorkerRole::Network));
 		assert (policy.allowPersistentWrites == (role == WindowsWorkerRole::Storage || role == WindowsWorkerRole::Log));
 		assert (policy.processLimit == (role == WindowsWorkerRole::Supervisor ? 2u : 1u));
+		const auto isolation = GetWindowsRoleIsolation (role);
+		assert (policy.useAppContainer == isolation.appContainer);
+		assert (policy.useLowPrivilegeAppContainer == isolation.lowPrivilegeAppContainer);
+		assert (policy.lowIntegrity && isolation.lowIntegrity);
 
 		// Every worker accepts control frames. A handshake and a core
 		// reply are never receivable by a worker endpoint. The typed Error
@@ -284,9 +434,23 @@ void TestPolicyAndRoles ()
 	assert (support.restrictedTokens);
 	assert (support.jobObjects);
 
-	auto token = CreateRestrictedWorkerToken (GetWindowsWorkerPolicy (WindowsWorkerRole::Storage));
+	// AppContainer roles never degrade to a restricted token, and a policy
+	// that disables the restricted token is refused.
+	assert (!CreateRestrictedWorkerToken (GetWindowsWorkerPolicy (WindowsWorkerRole::Storage)).has_value ());
+	auto unrestricted = GetWindowsWorkerPolicy (WindowsWorkerRole::Supervisor);
+	unrestricted.useRestrictedToken = false;
+	assert (!CreateRestrictedWorkerToken (unrestricted).has_value ());
+	auto token = CreateRestrictedWorkerToken (GetWindowsWorkerPolicy (WindowsWorkerRole::Supervisor));
 	assert (token.has_value ());
 	assert (token->IsValid ());
+	CheckRestrictedTokenHardening (token->Native ());
+	assert (ValidateWindowsWorkerTokenForRole (token->Native (), WindowsWorkerRole::Supervisor).has_value ());
+	// A restricted token cannot satisfy an AppContainer role and a normal
+	// process token is not admitted as a restricted worker token.
+	assert (!ValidateWindowsWorkerTokenForRole (token->Native (), WindowsWorkerRole::Storage).has_value ());
+	assert (!ValidateWindowsWorkerTokenForRole (token->Native (), WindowsWorkerRole::Network).has_value ());
+	assert (!ValidateWindowsWorkerTokenForRole (nullptr, WindowsWorkerRole::Supervisor).has_value ());
+	assert (!ValidateCurrentWindowsWorkerToken (WindowsWorkerRole::Supervisor).has_value ());
 	auto job = CreateWorkerJobObject (GetWindowsWorkerPolicy (WindowsWorkerRole::Storage));
 	assert (job.has_value ());
 	assert (job->IsValid ());
@@ -409,9 +573,46 @@ void TestPrivatePipeNameAndSquatting ()
 	CloseHandle (squatter);
 }
 
+void TestPipeSddlAndMandatoryLabel ()
+{
+	const std::wstring userSid = CurrentUserSidText ();
+	const auto plain = BuildWindowsPipeSddl (userSid, std::wstring { }, false);
+	assert (plain.has_value ());
+	assert (plain->find (L"D:P(A;;GA;;;" + userSid + L")(A;;GA;;;SY)") != std::wstring::npos);
+	assert (plain->find (L"(ML;;NW;;;LW)") == std::wstring::npos);
+
+	const auto low = BuildWindowsPipeSddl (userSid, std::wstring { }, true);
+	assert (low.has_value ());
+	assert (low->find (L"S:(ML;;NW;;;LW)") != std::wstring::npos);
+
+	const std::wstring appSid
+		= L"S-1-15-2-1234567890-123456789-1234567890-1234567890-1234567890-1234567890-1234567890";
+	const auto container = BuildWindowsPipeSddl (userSid, appSid, false);
+	assert (container.has_value ());
+	assert (container->find (appSid) != std::wstring::npos);
+	assert (container->find (L"S:(ML;;NW;;;LW)") != std::wstring::npos);
+
+	// Broad groups, application-package groups and malformed values never
+	// reach the SDDL parser as an extra ACE.
+	assert (!BuildWindowsPipeSddl (userSid, L"S-1-1-0", true).has_value ());
+	assert (!BuildWindowsPipeSddl (userSid, L"S-1-5-11", true).has_value ());
+	assert (!BuildWindowsPipeSddl (userSid, L"S-1-5-7", true).has_value ());
+	assert (!BuildWindowsPipeSddl (userSid, L"S-1-15-2-1", true).has_value ());
+	assert (!BuildWindowsPipeSddl (userSid, L"S-1-15-2-2", true).has_value ());
+	assert (!BuildWindowsPipeSddl (userSid, L"S-1-5-21-1111111111-2222222222-3333333333-1001", true).has_value ());
+	assert (!BuildWindowsPipeSddl (userSid, appSid + L")(A;;GA;;;WD", true).has_value ());
+	assert (!BuildWindowsPipeSddl (L"S-1-1-0", std::wstring { }, false).has_value ());
+	assert (!BuildWindowsPipeSddl (L"S-1-5-32-544", std::wstring { }, false).has_value ());
+	assert (!BuildWindowsPipeSddl (L"S-1-5-32-545", std::wstring { }, false).has_value ());
+	assert (!BuildWindowsPipeSddl (L"S-1-5-4", std::wstring { }, false).has_value ());
+	assert (!BuildWindowsPipeSddl (L"S-1-01-0", std::wstring { }, false).has_value ());
+	assert (!BuildWindowsPipeSddl (L"", std::wstring { }, false).has_value ());
+}
+
 void TestDaclWithExtraSid ()
 {
-	const std::wstring extraSid = L"S-1-5-21-1111111111-2222222222-3333333333-1001";
+	const std::wstring extraSid
+		= L"S-1-15-2-1234567890-123456789-1234567890-1234567890-1234567890-1234567890-1234567890";
 	const std::wstring name = MakeTestPipeName (L"dacl");
 	auto server = WindowsServer::Create (name, extraSid);
 	assert (server.has_value ());
@@ -431,6 +632,10 @@ void TestDaclWithExtraSid ()
 	assert (!notSid.has_value ());
 	auto withSemicolon = WindowsServer::Create (MakeTestPipeName (L"dacl-semicolon"), L"S-1-5-21-1;A");
 	assert (!withSemicolon.has_value ());
+	auto broadPackage = WindowsServer::Create (MakeTestPipeName (L"dacl-app-packages"), L"S-1-15-2-1");
+	assert (!broadPackage.has_value ());
+	auto broadEveryone = WindowsServer::Create (MakeTestPipeName (L"dacl-everyone"), L"S-1-1-0");
+	assert (!broadEveryone.has_value ());
 }
 
 void TestBindRequiresExplicitIdentity ()
@@ -441,21 +646,27 @@ void TestBindRequiresExplicitIdentity ()
 	const std::wstring nonce = TestNonceHexA ();
 	// A zero PID is a programming error, never "any peer".
 	assert (
-		!server->AcceptBound (100, 0, CurrentSessionId (), WindowsWorkerRole::Storage, nonce, nullptr).has_value ());
+		!server->AcceptBoundTestPeer (100, 0, CurrentSessionId (), WindowsWorkerRole::Storage, nonce, nullptr).has_value ());
+	// Production strict accept requires an expected AppContainer for a
+	// container role and cannot skip the low-integrity spawn boundary.
+	auto strictContainer = server->AcceptBound (
+		100, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage, nonce, nullptr);
+	assert (!strictContainer.has_value ());
+	assert (strictContainer.error ().find ("expected container") != std::string::npos);
 	// Session zero is the valid service session: it passes identity
 	// validation and reaches the listener wait instead of being rejected
 	// as an omitted value. A zero-ms budget returns the timeout error.
-	auto zeroSession = server->AcceptBound (0, GetCurrentProcessId (), 0, WindowsWorkerRole::Storage, nonce, nullptr);
+	auto zeroSession = server->AcceptBoundTestPeer (0, GetCurrentProcessId (), 0, WindowsWorkerRole::Storage, nonce, nullptr);
 	assert (!zeroSession.has_value ());
 	assert (zeroSession.error ().find ("requires the spawn PID") == std::string::npos);
 	assert (zeroSession.error ().find ("accept timeout") != std::string::npos);
 	// A malformed nonce is refused before the listener is touched.
 	assert (!server
-			->AcceptBound (
+			->AcceptBoundTestPeer (
 				100, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage, L"abcd", nullptr)
 			.has_value ());
 	assert (!server
-			->AcceptBound (100, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage,
+			->AcceptBoundTestPeer (100, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage,
 				std::wstring (WINDOWS_WORKER_NONCE_SIZE * 2, '0'), nullptr)
 			.has_value ());
 }
@@ -492,7 +703,7 @@ void TestAcceptBoundHappyPath ()
 	std::thread worker (StartTestWorker (
 		name, [&nonce] (WindowsChannel & channel) { SendHello (channel, WindowsWorkerRole::Storage, nonce, 7); },
 		client));
-	auto accepted = server->AcceptBound (
+	auto accepted = server->AcceptBoundTestPeer (
 		5000, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage, nonceHex, nullptr);
 	worker.join ();
 	assert (accepted.has_value ());
@@ -547,7 +758,7 @@ void TestHelloRejectionsAndRearm ()
 		std::thread good (StartTestWorker (
 			name, [&nonce] (WindowsChannel & channel) { SendHello (channel, WindowsWorkerRole::Storage, nonce); },
 			client));
-		auto accepted = server->AcceptBound (
+		auto accepted = server->AcceptBoundTestPeer (
 			5000, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage, nonceHex, nullptr);
 		good.join ();
 		assert (accepted.has_value ());
@@ -583,7 +794,7 @@ void TestHelloRejectionsAndRearm ()
 		assert (server.has_value ());
 		auto client = connectCandidate (name);
 		SendHello (client, WindowsWorkerRole::Storage, nonce);
-		auto accepted = server->AcceptBound (
+		auto accepted = server->AcceptBoundTestPeer (
 			500, GetCurrentProcessId () + 1, CurrentSessionId (), WindowsWorkerRole::Storage, nonceHex, nullptr);
 		assert (!accepted.has_value ());
 	}
@@ -594,7 +805,7 @@ void TestHelloRejectionsAndRearm ()
 		assert (server.has_value ());
 		auto client = connectCandidate (name);
 		SendHello (client, WindowsWorkerRole::Storage, nonce);
-		auto accepted = server->AcceptBound (
+		auto accepted = server->AcceptBoundTestPeer (
 			500, GetCurrentProcessId (), CurrentSessionId () + 1, WindowsWorkerRole::Storage, nonceHex, nullptr);
 		assert (!accepted.has_value ());
 	}
@@ -628,7 +839,7 @@ void TestMalformedHelloRearmsListener ()
 			SendHello (*connected, WindowsWorkerRole::Storage, nonce);
 			client = std::make_unique<WindowsChannel> (std::move (*connected));
 		});
-	auto accepted = server->AcceptBound (
+	auto accepted = server->AcceptBoundTestPeer (
 		5000, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage, TestNonceHexA (), nullptr);
 	worker.join ();
 	assert (accepted.has_value ());
@@ -666,7 +877,7 @@ void TestDuplicateHelloIsRefused ()
 			SendHello (channel, WindowsWorkerRole::Storage, nonce, 2);
 		},
 		client));
-	auto accepted = server->AcceptBound (
+	auto accepted = server->AcceptBoundTestPeer (
 		5000, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage, nonceHex, nullptr);
 	worker.join ();
 	assert (accepted.has_value ());
@@ -714,7 +925,7 @@ void TestAuthorizationAndDescriptorRefusal ()
 	std::unique_ptr<WindowsChannel> client;
 	std::thread worker (StartTestWorker (
 		name, [&nonce] (WindowsChannel & channel) { SendHello (channel, WindowsWorkerRole::Storage, nonce); }, client));
-	auto accepted = server->AcceptBound (
+	auto accepted = server->AcceptBoundTestPeer (
 		5000, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage, nonceHex, nullptr);
 	worker.join ();
 	assert (accepted.has_value ());
@@ -819,7 +1030,7 @@ void TestFrameBounds ()
 	std::unique_ptr<WindowsChannel> client;
 	std::thread worker (StartTestWorker (
 		name, [&nonce] (WindowsChannel & channel) { SendHello (channel, WindowsWorkerRole::Storage, nonce); }, client));
-	auto accepted = server->AcceptBound (
+	auto accepted = server->AcceptBoundTestPeer (
 		5000, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage, nonceHex, nullptr);
 	worker.join ();
 	assert (accepted.has_value ());
@@ -891,7 +1102,7 @@ void TestMaximumFrameBoundary ()
 	std::unique_ptr<WindowsChannel> client;
 	std::thread worker (StartTestWorker (
 		name, [&nonce] (WindowsChannel & channel) { SendHello (channel, WindowsWorkerRole::Storage, nonce); }, client));
-	auto accepted = server->AcceptBound (
+	auto accepted = server->AcceptBoundTestPeer (
 		5000, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage, nonceHex, nullptr);
 	worker.join ();
 	assert (accepted.has_value ());
@@ -1174,9 +1385,13 @@ static void TestRouterFileDelegation ()
 	const i2p::test::TemporaryDirectory temporary;
 	const auto root = temporary.CreateWorkerRoot ();
 	const auto second = root / "second";
-	assert (fs::create_directory (second));
+	temporary.CreatePrivateSubdirectory (second);
+	// A directory with inherited, non-protected DACL is refused.
+	const auto inherited = root / "inherited";
+	assert (fs::create_directory (inherited));
 	{
-		WindowsRouterStorage a, b;
+		WindowsRouterStorage a, b, c;
+		assert (!c.Bind (inherited.native ()));
 		assert (!a.Bind ((root / "..").native ()));
 		assert (a.Bind (root.native ()));
 		assert (!a.Bind (second.native ()));
@@ -1279,10 +1494,10 @@ static void TestLogFileDelegation ()
 		HANDLE duplicate = nullptr;
 		assert (DuplicateHandle (GetCurrentProcess (), file->Native (), GetCurrentProcess (), &duplicate,
 			FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FALSE, 0));
-		const auto setup = [&] (DWORD volume)
+		const auto setup = [&] (HANDLE handle, DWORD volume)
 		{
 			PayloadWriter payload;
-			payload.WriteU64BE (static_cast<uint64_t> (reinterpret_cast<uintptr_t> (duplicate)));
+			payload.WriteU64BE (static_cast<uint64_t> (reinterpret_cast<uintptr_t> (handle)));
 			payload.WriteU32 (volume);
 			payload.WriteU64BE ((static_cast<uint64_t> (info.nFileIndexHigh) << 32) | info.nFileIndexLow);
 			return Message { MessageType::ConfigureWindowsLog, 1, payload.Data () };
@@ -1290,9 +1505,28 @@ static void TestLogFileDelegation ()
 		WindowsLogSink sink;
 		Message record { MessageType::LogRecord, 0, EncodeLogRecord (3, 10, "line\npassword=fixture") };
 		assert (sink.Write (record) == WindowsLogWriteResult::Failed);
-		assert (!sink.Configure (setup (info.dwVolumeSerialNumber ^ 1U)));
-		assert (sink.Configure (setup (info.dwVolumeSerialNumber)));
-		assert (!sink.Configure (setup (info.dwVolumeSerialNumber)));
+		assert (!sink.Configure (setup (duplicate, info.dwVolumeSerialNumber ^ 1U)));
+		CloseHandle (duplicate);
+		HANDLE duplicateAgain = nullptr;
+		assert (DuplicateHandle (GetCurrentProcess (), file->Native (), GetCurrentProcess (), &duplicateAgain,
+			FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FALSE, 0));
+		assert (!sink.Configure (setup (duplicateAgain, info.dwVolumeSerialNumber ^ 1U)));
+		CloseHandle (duplicateAgain);
+		HANDLE inherited = nullptr;
+		assert (DuplicateHandle (GetCurrentProcess (), file->Native (), GetCurrentProcess (), &inherited,
+			FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, TRUE, 0));
+		WindowsLogSink inheritedSink;
+		assert (!inheritedSink.Configure (setup (inherited, info.dwVolumeSerialNumber)));
+		CloseHandle (inherited);
+		HANDLE sinkHandle = nullptr;
+		assert (DuplicateHandle (GetCurrentProcess (), file->Native (), GetCurrentProcess (), &sinkHandle,
+			FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FALSE, 0));
+		assert (sink.Configure (setup (sinkHandle, info.dwVolumeSerialNumber)));
+		HANDLE secondHandle = nullptr;
+		assert (DuplicateHandle (GetCurrentProcess (), file->Native (), GetCurrentProcess (), &secondHandle,
+			FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FALSE, 0));
+		assert (!sink.Configure (setup (secondHandle, info.dwVolumeSerialNumber)));
+		CloseHandle (secondHandle);
 		assert (sink.Write ({ MessageType::LogRecord, 0, "invalid" }) == WindowsLogWriteResult::Failed);
 		assert (sink.Write (record) == WindowsLogWriteResult::Written);
 	}
@@ -1322,6 +1556,7 @@ int main ()
 	TestNonceCodec ();
 	TestWorkerHelloCodec ();
 	TestPrivatePipeNameAndSquatting ();
+	TestPipeSddlAndMandatoryLabel ();
 	TestDaclWithExtraSid ();
 	TestBindRequiresExplicitIdentity ();
 	TestSessionZeroArgumentParsing ();

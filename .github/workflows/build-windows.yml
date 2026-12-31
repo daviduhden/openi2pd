@@ -300,6 +300,125 @@ jobs:
       # prints the captured output.
       - name: Diagnose the informational startup path
         run: |  # zizmor: ignore[misfeature] required by the MSYS2 Clang64 toolchain supplied by setup-msys2
+          set -eu
+          # Resolve every loader entry, reject unresolved or malformed
+          # output, and stage only canonical, non-symlink /clang64/bin
+          # DLLs. Independent PE import verification catches a missing
+          # closure after copying.
+          stage_msys2_runtime_dlls() {
+            image=$1
+            destination=$2
+            report=$3
+            paths=$4
+            system_dir=$(cygpath -u -S)
+            windows_dir=$(cygpath -u -W)
+            system_lower=$(printf '%s' "$system_dir" | tr '[:upper:]' '[:lower:]')
+            windows_lower=$(printf '%s' "$windows_dir" | tr '[:upper:]' '[:lower:]')
+            [ -f "$image" ] || { echo "missing executable: $image" >&2; return 1; }
+            if ! ldd "$image" > "$report" 2>&1; then
+              echo "ldd failed for $image" >&2
+              return 1
+            fi
+            [ -s "$report" ] || { echo "empty ldd report for $image" >&2; return 1; }
+            tr -d '\r' < "$report" > "$report.lf"
+            : > "$paths"
+            while IFS= read -r line || [ -n "$line" ]; do
+              case $line in
+                '') continue ;;
+                *api-ms-win-*"=> not found"*|*ext-ms-win-*"=> not found"*)
+                  continue
+                  ;;
+                *"=> not found"*)
+                  echo "unresolved DLL for $image: $line" >&2
+                  return 1
+                  ;;
+                *" => "*)
+                  path=${line#* => }
+                  case $path in
+                    *" (0x"*")") path=${path%% (0x*} ;;
+                    *)
+                      echo "malformed ldd entry for $image: $line" >&2
+                      return 1
+                      ;;
+                  esac
+                  ;;
+                /*" (0x"*")")
+                  path=${line%% (0x*}
+                  ;;
+                *)
+                  echo "unrecognized ldd entry for $image: $line" >&2
+                  return 1
+                  ;;
+              esac
+              host_path=$(cygpath -u "$path") || return 1
+              [ -f "$host_path" ] || {
+                echo "missing DLL for $image: $host_path" >&2
+                return 1
+              }
+              dir=${host_path%/*}
+              dir_lower=$(printf '%s' "$dir" | tr '[:upper:]' '[:lower:]')
+              case $dir_lower in
+                "$system_lower"|"$windows_lower/syswow64"|"$windows_lower/system32")
+                  continue
+                  ;;
+              esac
+              [ ! -L "$host_path" ] || {
+                echo "DLL is a symlink for $image: $host_path" >&2
+                return 1
+              }
+              canonical=$(realpath -e -- "$host_path") || return 1
+              [ "$(dirname "$canonical")" = /clang64/bin ] || {
+                echo "DLL outside /clang64/bin for $image: $host_path" >&2
+                return 1
+              }
+              case ${canonical##*/} in
+                *.[dD][lL][lL]) ;;
+                *)
+                  echo "unexpected runtime file for $image: $canonical" >&2
+                  return 1
+                  ;;
+              esac
+              printf '%s\n' "$canonical" >> "$paths"
+            done < "$report.lf"
+            sort -u "$paths" -o "$paths"
+            while IFS= read -r library; do
+              name=${library##*/}
+              [ -f "$library" ] || {
+                echo "missing staged source DLL: $library" >&2
+                return 1
+              }
+              cp -p "$library" "$destination/$name" || return 1
+              [ -f "$destination/$name" ] || {
+                echo "failed to stage DLL: $name" >&2
+                return 1
+              }
+              cmp -s "$library" "$destination/$name" || {
+                echo "staged DLL differs from source: $name" >&2
+                return 1
+              }
+            done < "$paths"
+            objdump -p "$image" > "$report.pe" || return 1
+            sed -e 's/\r$//' -n 's/^[[:space:]]*DLL Name: //p' \
+              "$report.pe" > "$report.imports"
+            [ -s "$report.imports" ] || {
+              echo "missing PE import table for $image" >&2
+              return 1
+            }
+            while IFS= read -r name; do
+              [ -n "$name" ] || continue
+              case $name in
+                api-ms-win-*|ext-ms-win-*) continue ;;
+              esac
+              if [ -f "$destination/$name" ] ||
+                 [ -f "$system_dir/$name" ] ||
+                 [ -f "$windows_dir/System32/$name" ] ||
+                 [ -f "$windows_dir/SysWOW64/$name" ]; then
+                continue
+              fi
+              echo "unresolved PE import for $image: $name" >&2
+              return 1
+            done < "$report.imports"
+          }
           # Capture the package inventory before any CTest step: a failing
           # suite must still arrive with the exact dependency set that ran.
           pacman -Q > build-output/msys2-packages.txt
@@ -309,17 +428,13 @@ jobs:
           echo "== imported DLLs =="
           grep -i 'DLL Name' build-output/router-pe.txt || echo "import table unavailable"
           echo "== runtime resolution =="
-          ldd build-output/i2pd.exe > build-output/router-dlls.txt || echo "ldd unavailable"
-          cat build-output/router-dlls.txt
           # Retain the exact image and resolved toolchain DLLs; the TUI
           # does not link router libraries and is not an equivalent image.
           mkdir -p build-output/startup-images
           cp -p build-output/i2pd.exe build-output/startup-images/
-          awk '$2 == "=>" && $3 ~ /^\/clang64\/bin\// { print $3 }' \
-            build-output/router-dlls.txt | sort -u > build-output/router-dll-paths.txt
-          while IFS= read -r library; do
-            cp -p "$library" build-output/startup-images/
-          done < build-output/router-dll-paths.txt
+          stage_msys2_runtime_dlls build-output/i2pd.exe build-output/startup-images \
+            build-output/router-dlls.txt build-output/router-dll-paths.txt
+          cat build-output/router-dlls.txt
           echo "== TUI console control (different library closure) =="
           if timeout 15 ./build-output/i2pd-tui.exe --version; then
             echo "i2pd-tui exit: 0"
@@ -374,6 +489,140 @@ jobs:
           if (-not (Test-Path $log)) { throw 'missing startup debugger log' }
           # This diagnostic launch cannot replace the ordinary probe or
           # CTest result; both still execute with their original budgets.
+      - name: Stage MSYS2 runtime DLL closure for test binaries
+        if: ${{ always() && steps.msys2_build.outcome == 'success' }}
+        run: |  # zizmor: ignore[misfeature] required by the MSYS2 Clang64 toolchain supplied by setup-msys2
+          set -eu
+          # Each run block has its own shell, so this helper is repeated from
+          # the startup diagnostic step.
+          # Resolve every loader entry, reject unresolved or malformed
+          # output, and stage only canonical, non-symlink /clang64/bin
+          # DLLs. Independent PE import verification catches a missing
+          # closure after copying.
+          stage_msys2_runtime_dlls() {
+            image=$1
+            destination=$2
+            report=$3
+            paths=$4
+            system_dir=$(cygpath -u -S)
+            windows_dir=$(cygpath -u -W)
+            system_lower=$(printf '%s' "$system_dir" | tr '[:upper:]' '[:lower:]')
+            windows_lower=$(printf '%s' "$windows_dir" | tr '[:upper:]' '[:lower:]')
+            [ -f "$image" ] || { echo "missing executable: $image" >&2; return 1; }
+            if ! ldd "$image" > "$report" 2>&1; then
+              echo "ldd failed for $image" >&2
+              return 1
+            fi
+            [ -s "$report" ] || { echo "empty ldd report for $image" >&2; return 1; }
+            tr -d '\r' < "$report" > "$report.lf"
+            : > "$paths"
+            while IFS= read -r line || [ -n "$line" ]; do
+              case $line in
+                '') continue ;;
+                *api-ms-win-*"=> not found"*|*ext-ms-win-*"=> not found"*)
+                  continue
+                  ;;
+                *"=> not found"*)
+                  echo "unresolved DLL for $image: $line" >&2
+                  return 1
+                  ;;
+                *" => "*)
+                  path=${line#* => }
+                  case $path in
+                    *" (0x"*")") path=${path%% (0x*} ;;
+                    *)
+                      echo "malformed ldd entry for $image: $line" >&2
+                      return 1
+                      ;;
+                  esac
+                  ;;
+                /*" (0x"*")")
+                  path=${line%% (0x*}
+                  ;;
+                *)
+                  echo "unrecognized ldd entry for $image: $line" >&2
+                  return 1
+                  ;;
+              esac
+              host_path=$(cygpath -u "$path") || return 1
+              [ -f "$host_path" ] || {
+                echo "missing DLL for $image: $host_path" >&2
+                return 1
+              }
+              dir=${host_path%/*}
+              dir_lower=$(printf '%s' "$dir" | tr '[:upper:]' '[:lower:]')
+              case $dir_lower in
+                "$system_lower"|"$windows_lower/syswow64"|"$windows_lower/system32")
+                  continue
+                  ;;
+              esac
+              [ ! -L "$host_path" ] || {
+                echo "DLL is a symlink for $image: $host_path" >&2
+                return 1
+              }
+              canonical=$(realpath -e -- "$host_path") || return 1
+              [ "$(dirname "$canonical")" = /clang64/bin ] || {
+                echo "DLL outside /clang64/bin for $image: $host_path" >&2
+                return 1
+              }
+              case ${canonical##*/} in
+                *.[dD][lL][lL]) ;;
+                *)
+                  echo "unexpected runtime file for $image: $canonical" >&2
+                  return 1
+                  ;;
+              esac
+              printf '%s\n' "$canonical" >> "$paths"
+            done < "$report.lf"
+            sort -u "$paths" -o "$paths"
+            while IFS= read -r library; do
+              name=${library##*/}
+              [ -f "$library" ] || {
+                echo "missing staged source DLL: $library" >&2
+                return 1
+              }
+              cp -p "$library" "$destination/$name" || return 1
+              [ -f "$destination/$name" ] || {
+                echo "failed to stage DLL: $name" >&2
+                return 1
+              }
+              cmp -s "$library" "$destination/$name" || {
+                echo "staged DLL differs from source: $name" >&2
+                return 1
+              }
+            done < "$paths"
+            objdump -p "$image" > "$report.pe" || return 1
+            sed -e 's/\r$//' -n 's/^[[:space:]]*DLL Name: //p' \
+              "$report.pe" > "$report.imports"
+            [ -s "$report.imports" ] || {
+              echo "missing PE import table for $image" >&2
+              return 1
+            }
+            while IFS= read -r name; do
+              [ -n "$name" ] || continue
+              case $name in
+                api-ms-win-*|ext-ms-win-*) continue ;;
+              esac
+              if [ -f "$destination/$name" ] ||
+                 [ -f "$system_dir/$name" ] ||
+                 [ -f "$windows_dir/System32/$name" ] ||
+                 [ -f "$windows_dir/SysWOW64/$name" ]; then
+                continue
+              fi
+              echo "unresolved PE import for $image: $name" >&2
+              return 1
+            done < "$report.imports"
+          }
+          # The minimal worker environment intentionally has no PATH. Put the
+          # toolchain runtime DLLs beside each test executable so a worker
+          # child can load them through the Windows application directory.
+          find build-output -type f -name '*.exe' -print > build-output/exe-inventory.txt
+          test -s build-output/exe-inventory.txt
+          while IFS= read -r executable; do
+            directory=$(dirname "$executable")
+            stage_msys2_runtime_dlls "$executable" "$directory" \
+              build-output/exe-dlls.txt build-output/exe-dll-paths.txt
+          done < build-output/exe-inventory.txt
       - name: Run CTest
         if: ${{ always() && steps.msys2_build.outcome == 'success' }}
         run: |  # zizmor: ignore[misfeature] required by the MSYS2 Clang64 toolchain supplied by setup-msys2

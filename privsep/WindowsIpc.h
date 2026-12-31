@@ -110,6 +110,13 @@ struct WindowsWorkerPolicy
 	bool useRestrictedToken = true;
 	bool useAppContainer = false;
 	bool useLowPrivilegeAppContainer = false;
+	/*
+	 * Request the low mandatory integrity level for a restricted token.
+	 * AppContainer tokens already carry low integrity; the supervisor's
+	 * restricted token is reduced explicitly instead of inheriting the
+	 * caller's integrity level.
+	 */
+	bool lowIntegrity = false;
 	bool useJobObject = true;
 	bool useMitigationPolicy = true;
 	uint64_t memoryLimit = 0;
@@ -140,6 +147,24 @@ WindowsWorkerPolicy GetWindowsWorkerPolicy (WindowsWorkerRole role);
  * with a bounded typed refusal.
  */
 bool WindowsAllowsOperation (WindowsWorkerRole role, MessageType type);
+
+/*
+ * Build the protected pipe SDDL descriptor text. The DACL contains only
+ * the process user, local SYSTEM and an optional AppContainer package SID.
+ * A low-integrity mandatory label with no-write-up is attached when the
+ * peer is a low-integrity AppContainer or restricted-token worker.
+ */
+i2p::expected<std::wstring, std::string> BuildWindowsPipeSddl (
+	const std::wstring & userSid, const std::wstring & extraSid, bool lowIntegrityPeer);
+
+/*
+ * Validate one process token against the role isolation policy. The token
+ * must carry the expected AppContainer identity/capability SIDs or the
+ * restricted token's low integrity, restricting SIDs and default DACL.
+ * Unknown roles, missing mechanisms and malformed tokens fail closed.
+ */
+i2p::expected<void, std::string> ValidateWindowsWorkerTokenForRole (HANDLE token, WindowsWorkerRole role);
+i2p::expected<void, std::string> ValidateCurrentWindowsWorkerToken (WindowsWorkerRole role);
 
 /* Nonce size of the WorkerHello frame, in bytes. */
 inline constexpr size_t WINDOWS_WORKER_NONCE_SIZE = 32;
@@ -259,15 +284,14 @@ private:
 /*
  * Restricted token for a non-AppContainer worker role.
  *
- * Every privilege the parent holds is deleted (not merely disabled) and
- * LUA_TOKEN
- * is added when the parent is elevated, so the worker cannot re-enable
- * one. An
- * AppContainer or LPAC policy is refused here: those roles must be
- * created
- * through their real container identity, never by silently degrading to
- * a
- * restricted token.
+ * Every privilege the parent holds is deleted (not merely disabled),
+ * the restricting SID set is narrowed to the user and Builtin Users,
+ * the default DACL is replaced with a protected user/SYSTEM DACL, low
+ * mandatory integrity is applied when requested, and LUA_TOKEN is added
+ * when the parent is elevated, so the worker cannot re-enable a
+ * privilege or inherit a broad object default. An AppContainer or LPAC
+ * policy is refused here: those roles must be created through their real
+ * container identity, never by silently degrading to a restricted token.
  */
 i2p::expected<WindowsHandle, std::string> CreateRestrictedWorkerToken (const WindowsWorkerPolicy & policy);
 /*
@@ -427,13 +451,14 @@ public:
 	WindowsServer & operator= (const WindowsServer &) = delete;
 
 	/*
-	 * Create the single pipe instance. `extraSid` is a container SID
-	 * string
-	 * (`S-1-...`) granted full access in addition to the service user and
-	 * SYSTEM; an empty value keeps the two-ACE DACL. The name must be
-	 * free:
-	 * FILE_FLAG_FIRST_PIPE_INSTANCE fails instead of joining a squatted
-	 * name.
+	 * Create the single pipe instance. `extraSid` is an AppContainer
+	 * package SID string (`S-1-15-2-...`) granted full access in addition
+	 * to the service user and SYSTEM; an empty value keeps the two-ACE
+	 * DACL. `lowIntegrityPeer` adds the low-integrity mandatory label with
+	 * no-write-up; an AppContainer SID always requires that label because a
+	 * lowbox client cannot write to a medium-integrity object. The name must
+	 * be free: FILE_FLAG_FIRST_PIPE_INSTANCE fails instead of joining a
+	 * squatted name.
 	 *
 	 * Exactly one instance exists and a successful accept consumes it: a
 	 * replacement worker needs a new server (and, in production, a new
@@ -441,7 +466,7 @@ public:
 	 * name), which is what keeps one listener bound to one spawn.
 	 */
 	static i2p::expected<WindowsServer, std::string> Create (
-		const std::wstring & pipeName, const std::wstring & extraSid = { });
+		const std::wstring & pipeName, const std::wstring & extraSid = { }, bool lowIntegrityPeer = false);
 
 	/*
 	 * Test-only legacy accept. It binds the same user SID but verifies no
@@ -469,6 +494,15 @@ public:
 	i2p::expected<class WindowsChannel, std::string> AcceptBound (DWORD timeoutMs, DWORD expectedProcessId,
 		DWORD expectedSessionId, WindowsWorkerRole role, const std::wstring & nonceHex,
 		const WindowsAppContainer * container);
+	/*
+	 * Test-only same-process peer accept. It keeps the user SID,
+	 * PID/session, nonce and WorkerHello checks but skips the
+	 * AppContainer-identity and low-integrity spawn requirements that a
+	 * real spawned worker must satisfy. Production must never call it.
+	 */
+	i2p::expected<class WindowsChannel, std::string> AcceptBoundTestPeer (DWORD timeoutMs,
+		DWORD expectedProcessId, DWORD expectedSessionId, WindowsWorkerRole role, const std::wstring & nonceHex,
+		const WindowsAppContainer * ignored = nullptr);
 
 	HANDLE Native () const { return m_Pipe; }
 	const std::wstring & Name () const { return m_Name; }
@@ -481,6 +515,10 @@ private:
 		, m_Security (security)
 	{
 	}
+
+	i2p::expected<class WindowsChannel, std::string> AcceptBoundInternal (DWORD timeoutMs,
+		DWORD expectedProcessId, DWORD expectedSessionId, WindowsWorkerRole role, const std::wstring & nonceHex,
+		const WindowsAppContainer * container, bool testUnconfinedPeer);
 
 	/* One bounded ConnectNamedPipe() on the armed instance. */
 	i2p::expected<bool, std::string> WaitForConnectionUntil (WindowsDeadline deadline);

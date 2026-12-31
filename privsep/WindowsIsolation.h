@@ -70,6 +70,8 @@ public:
 	const std::wstring & SidString () const;
 	PSID Sid () const;
 	bool LowPrivilege () const;
+	/* True when this profile was created for exactly @a role. */
+	bool MatchesRole (WindowsWorkerRole role) const;
 	/* Capability SIDs for PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES. */
 	const std::vector<SID_AND_ATTRIBUTES> & Capabilities () const;
 
@@ -95,6 +97,22 @@ private:
  * capability SIDs.
  */
 i2p::expected<WindowsAppContainer, std::string> CreateWindowsAppContainer (WindowsWorkerRole role);
+
+/*
+ * Validate that @a container is a valid AppContainer for exactly @a role:
+ * same profile role, matching LPAC mode and the exact capability SID set
+ * from the role table. A container built for another role is refused so
+ * a capability or write root cannot be borrowed across roles.
+ */
+i2p::expected<void, std::string> ValidateWindowsAppContainerForRole (
+	const WindowsAppContainer & container, WindowsWorkerRole role);
+
+/*
+ * Derive the durable profile SID string for @a role without creating or
+ * deleting the profile. Used by the worker entry point to compare its own
+ * token AppContainer SID with the role it was spawned for.
+ */
+i2p::expected<std::wstring, std::string> DeriveWindowsAppContainerSidString (WindowsWorkerRole role);
 
 /*
  * Grant `path` to the container SID. `write` adds GENERIC_WRITE and

@@ -161,8 +161,10 @@ void TestRoleTableInvariant ()
 		// a restricted token alone is not a filesystem/network boundary.
 		if (isolation.internetClient || isolation.privateNetworkClientServer || isolation.persistentWrites)
 			assert (isolation.appContainer);
-		// Privileges are dropped with and without the container.
+		// Privileges are dropped with and without the container and every
+		// worker token is reduced to the low mandatory integrity level.
 		assert (isolation.restrictedToken);
+		assert (isolation.lowIntegrity);
 		// A low-privilege AppContainer is capability-free.
 		if (isolation.lowPrivilegeAppContainer)
 			assert (!isolation.internetClient && !isolation.privateNetworkClientServer);
@@ -267,6 +269,13 @@ void TestAppContainerCreation ()
 	assert (storage->Name () == L"openi2pd.storage");
 	assert (storage->SidString ().rfind (L"S-1-15-2-", 0) == 0);
 	assert (storage->LowPrivilege ());
+	assert (storage->MatchesRole (WindowsWorkerRole::Storage));
+	assert (!storage->MatchesRole (WindowsWorkerRole::Network));
+	assert (ValidateWindowsAppContainerForRole (*storage, WindowsWorkerRole::Storage).has_value ());
+	assert (!ValidateWindowsAppContainerForRole (*storage, WindowsWorkerRole::Network).has_value ());
+	const auto derivedStorage = DeriveWindowsAppContainerSidString (WindowsWorkerRole::Storage);
+	assert (derivedStorage.has_value ());
+	assert (*derivedStorage == storage->SidString ());
 	// Capability-free: a low-privilege AppContainer must not carry
 	// capability
 	// SIDs.
@@ -278,6 +287,13 @@ void TestAppContainerCreation ()
 	assert (!network->LowPrivilege ());
 	assert (network->Name () == L"openi2pd.network");
 	assert (network->SidString () != storage->SidString ());
+	assert (network->MatchesRole (WindowsWorkerRole::Network));
+	assert (!network->MatchesRole (WindowsWorkerRole::Storage));
+	assert (ValidateWindowsAppContainerForRole (*network, WindowsWorkerRole::Network).has_value ());
+	assert (!ValidateWindowsAppContainerForRole (*network, WindowsWorkerRole::Storage).has_value ());
+	const auto derivedNetwork = DeriveWindowsAppContainerSidString (WindowsWorkerRole::Network);
+	assert (derivedNetwork.has_value ());
+	assert (*derivedNetwork == network->SidString ());
 	// The network role carries exactly the Internet client and
 	// private-network capability SIDs from the role table.
 	assert (network->Capabilities ().size () == 2);
@@ -308,6 +324,7 @@ void TestAppContainerCreation ()
 	const auto supervisor = CreateWindowsAppContainer (WindowsWorkerRole::Supervisor);
 	assert (!supervisor.has_value ());
 	assert (!supervisor.error ().empty ());
+	assert (!DeriveWindowsAppContainerSidString (WindowsWorkerRole::Supervisor).has_value ());
 }
 
 /*
@@ -367,6 +384,7 @@ void TestAppContainerSidOwnership ()
 	const PSID networkSid = network->Sid ();
 	WindowsAppContainer moved = std::move (*network);
 	assert (moved.IsValid ());
+	assert (moved.MatchesRole (WindowsWorkerRole::Network));
 	assert (moved.Sid () == networkSid);
 	assert (IsValidSid (moved.Sid ()));
 	assert (moved.Capabilities ().size () == 2);
@@ -424,6 +442,8 @@ void TestPathGrant ()
 	// and cannot authorize a grant.
 	const WindowsAppContainer unbuilt;
 	assert (!unbuilt.IsValid ());
+	assert (!unbuilt.MatchesRole (WindowsWorkerRole::Storage));
+	assert (!ValidateWindowsAppContainerForRole (unbuilt, WindowsWorkerRole::Storage).has_value ());
 	assert (!unbuilt.Sid ());
 	assert (unbuilt.SidString ().empty ());
 	assert (WindowsAppContainerSidString (&unbuilt).empty ());

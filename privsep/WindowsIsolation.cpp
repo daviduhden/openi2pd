@@ -40,6 +40,10 @@
 #include <sddl.h>
 #include <userenv.h>
 
+#ifndef SE_GROUP_USE_FOR_DENY_ONLY
+#define SE_GROUP_USE_FOR_DENY_ONLY 0x00000010L
+#endif
+
 #include <array>
 #include <iomanip>
 #include <memory>
@@ -249,13 +253,14 @@ namespace
 		WindowsRoleIsolation isolation { };
 		isolation.appContainer = appContainer;
 		isolation.lowPrivilegeAppContainer = appContainer && lowPrivilege;
-		// An AppContainer worker also receives a restricted token: the token
-		// is a second reduction, never the boundary on its own.
+		// An AppContainer worker also carries the restricted-token policy
+		// flag: its container token is already restricted, and the plain
+		// control role receives an explicit restricted token.
 		isolation.restrictedToken = true;
-		// An AppContainer token already carries Low integrity; a plain
-		// restricted token keeps the caller's level (reduced by LUA_TOKEN
-		// only).
-		isolation.lowIntegrity = appContainer;
+		// Every worker runs at low mandatory integrity. AppContainer tokens
+		// carry it implicitly; the restricted-token supervisor role is
+		// lowered explicitly in CreateRestrictedWorkerToken().
+		isolation.lowIntegrity = true;
 		isolation.internetClient = appContainer && internetClient;
 		isolation.privateNetworkClientServer = appContainer && privateNetworkClientServer;
 		isolation.persistentWrites = appContainer && persistentWrites;
@@ -340,7 +345,8 @@ WindowsRoleIsolation GetWindowsRoleIsolation (WindowsWorkerRole role)
  */
 struct WindowsAppContainer::Impl
 {
-	explicit Impl (WindowsWorkerRole role)
+	explicit Impl (WindowsWorkerRole role_)
+		: role (role_)
 	{
 		const auto isolation = GetWindowsRoleIsolation (role);
 		if (!isolation.appContainer)
@@ -393,11 +399,23 @@ struct WindowsAppContainer::Impl
 				// The profile is durable and operator-owned. Reuse it by
 				// deriving its SID; never delete or recreate it here
 				// (DeleteAppContainerProfile is an explicit operator action
-				// after decommissioning every worker).
-				profileSid.reset (created);
+				// after decommissioning every worker). If the creation API
+				// returned a SID together with ALREADY_EXISTS, require it to
+				// equal the SID derived from the deterministic profile name.
+				SidPtr existingCreated (created);
 				created = nullptr;
 				result = DeriveAppContainerSidFromAppContainerName (name.c_str (), &created);
 				profileSid.reset (created);
+				if (SUCCEEDED (result) && existingCreated
+					&& (!profileSid || !IsValidSid (static_cast<PSID> (existingCreated.get ()))
+						|| !IsValidSid (static_cast<PSID> (profileSid.get ()))
+						|| !EqualSid (static_cast<PSID> (existingCreated.get ()),
+							static_cast<PSID> (profileSid.get ()))))
+				{
+					error = std::string ("AppContainer profile for role '") + NarrowAscii (RoleToken (role))
+						+ "' returned a SID that disagrees with its deterministic name";
+					return;
+				}
 			}
 			else
 				profileSid.reset (created);
@@ -456,6 +474,7 @@ struct WindowsAppContainer::Impl
 	Impl (const Impl &) = delete;
 	Impl & operator= (const Impl &) = delete;
 
+	WindowsWorkerRole role = WindowsWorkerRole::Supervisor;
 	std::wstring name;
 	std::wstring sidString;
 	PSID sid = nullptr;
@@ -521,6 +540,11 @@ bool WindowsAppContainer::LowPrivilege () const
 	return m_Impl && m_Impl->lowPrivilege;
 }
 
+bool WindowsAppContainer::MatchesRole (WindowsWorkerRole role) const
+{
+	return m_Impl && m_Impl->valid && m_Impl->role == role;
+}
+
 const std::vector<SID_AND_ATTRIBUTES> & WindowsAppContainer::Capabilities () const
 {
 	static const std::vector<SID_AND_ATTRIBUTES> empty;
@@ -533,6 +557,81 @@ i2p::expected<WindowsAppContainer, std::string> CreateWindowsAppContainer (Windo
 	std::string error;
 	if (!WindowsAppContainer::Create (role, container, error)) return i2p::unexpected (std::move (error));
 	return container;
+}
+
+i2p::expected<std::wstring, std::string> DeriveWindowsAppContainerSidString (WindowsWorkerRole role)
+{
+	const auto isolation = GetWindowsRoleIsolation (role);
+	if (!isolation.appContainer)
+		return i2p::unexpected ("worker role does not use an AppContainer profile");
+	const std::wstring profileName = ProfileName (role);
+	PSID derived = nullptr;
+	const HRESULT result = DeriveAppContainerSidFromAppContainerName (profileName.c_str (), &derived);
+	SidPtr guard (derived);
+	if (FAILED (result))
+		return i2p::unexpected (std::string ("DeriveAppContainerSidFromAppContainerName: ") + HResultText (result));
+	if (!derived || !IsValidSid (derived) || GetLengthSid (derived) == 0)
+		return i2p::unexpected ("derived AppContainer profile SID is invalid");
+	LPWSTR text = nullptr;
+	if (!ConvertSidToStringSidW (derived, &text))
+		return i2p::unexpected ("ConvertSidToStringSid: " + Win32ErrorText (GetLastError ()));
+	LocalPtr textGuard (text);
+	std::wstring sidText (text);
+	if (sidText.rfind (L"S-1-15-2-", 0) != 0)
+		return i2p::unexpected ("derived AppContainer profile SID is not a package SID");
+	return sidText;
+}
+
+namespace
+{
+	bool SidMatchesWellKnown (PSID sid, WELL_KNOWN_SID_TYPE type)
+	{
+		BYTE buffer[SECURITY_MAX_SID_SIZE] { };
+		DWORD size = static_cast<DWORD> (sizeof (buffer));
+		return CreateWellKnownSid (type, nullptr, buffer, &size) && EqualSid (sid, buffer);
+	}
+}
+
+i2p::expected<void, std::string> ValidateWindowsAppContainerForRole (
+	const WindowsAppContainer & container, WindowsWorkerRole role)
+{
+	if (!container.IsValid () || !container.Sid () || !IsValidSid (container.Sid ()))
+		return i2p::unexpected ("worker AppContainer identity is not valid");
+	const auto isolation = GetWindowsRoleIsolation (role);
+	if (!isolation.appContainer)
+		return i2p::unexpected ("worker role does not accept an AppContainer identity");
+	if (!container.MatchesRole (role))
+		return i2p::unexpected ("worker AppContainer profile role does not match the requested role");
+	if (container.LowPrivilege () != isolation.lowPrivilegeAppContainer)
+		return i2p::unexpected ("worker AppContainer privilege level does not match the role policy");
+	if (container.Name () != ProfileName (role))
+		return i2p::unexpected ("worker AppContainer profile name does not match the role policy");
+	auto derivedSid = DeriveWindowsAppContainerSidString (role);
+	if (!derivedSid) return i2p::unexpected (derivedSid.error ());
+	if (container.SidString () != *derivedSid)
+		return i2p::unexpected ("worker AppContainer SID does not match the deterministic role profile");
+	const size_t expectedCount = (isolation.internetClient ? 1u : 0u)
+		+ (isolation.privateNetworkClientServer ? 1u : 0u);
+	const auto & capabilities = container.Capabilities ();
+	if (capabilities.size () != expectedCount)
+		return i2p::unexpected ("worker AppContainer capability set does not match the role policy");
+	size_t index = 0;
+	const auto requireCapability = [&] (WELL_KNOWN_SID_TYPE type) -> bool
+	{
+		if (index >= capabilities.size()) return false;
+		const auto & entry = capabilities[index++];
+		if (!entry.Sid || !IsValidSid (entry.Sid) || !SidMatchesWellKnown (entry.Sid, type)) return false;
+		if ((entry.Attributes & SE_GROUP_ENABLED) == 0) return false;
+		if ((entry.Attributes & SE_GROUP_USE_FOR_DENY_ONLY) != 0) return false;
+		return true;
+	};
+	if (isolation.internetClient && !requireCapability (WinCapabilityInternetClientSid))
+		return i2p::unexpected ("worker AppContainer is missing the Internet client capability SID");
+	if (isolation.privateNetworkClientServer && !requireCapability (WinCapabilityPrivateNetworkClientServerSid))
+		return i2p::unexpected ("worker AppContainer is missing the private-network capability SID");
+	if (index != capabilities.size ())
+		return i2p::unexpected ("worker AppContainer has an unexpected capability SID");
+	return { };
 }
 
 // The grant is additive and scoped to one object: SetEntriesInAcl

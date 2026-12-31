@@ -107,6 +107,74 @@ bool HasUsableWorkerStandardHandles ()
 	return true;
 }
 
+bool HasMinimalWorkerEnvironment ()
+{
+	struct Entry
+	{
+		std::wstring name;
+		std::wstring value;
+	};
+	std::vector<Entry> entries;
+	LPWCH block = GetEnvironmentStringsW ();
+	if (!block) return false;
+	const wchar_t * cursor = block;
+	while (*cursor)
+	{
+		const std::wstring_view text (cursor);
+		const auto equals = text.find (L'=');
+		if (equals == std::wstring_view::npos || text.front () == L'=')
+		{
+			FreeEnvironmentStringsW (block);
+			return false;
+		}
+		entries.push_back ({ std::wstring (text.substr (0, equals)), std::wstring (text.substr (equals + 1)) });
+		cursor += text.size () + 1;
+	}
+	FreeEnvironmentStringsW (block);
+	std::vector<wchar_t> windows (32768, L'\0');
+	const UINT windowsLength = GetWindowsDirectoryW (windows.data (), static_cast<UINT> (windows.size ()));
+	if (!windowsLength || windowsLength >= windows.size ()) return false;
+	std::wstring windowsPath (windows.data (), windowsLength);
+	if (windowsPath.size () >= 3 && windowsPath.back () == L'\\') windowsPath.pop_back ();
+	bool sawSystemRoot = false;
+	bool sawWindir = false;
+	bool sawSystemDrive = false;
+	for (const auto & entry : entries)
+	{
+		if (entry.name == L"SystemRoot" || entry.name == L"windir")
+		{
+			if (entry.value.empty ()
+				|| CompareStringOrdinal (entry.value.c_str (), static_cast<int> (entry.value.size ()),
+					   windowsPath.c_str (), static_cast<int> (windowsPath.size ()), TRUE)
+					!= CSTR_EQUAL)
+				return false;
+			if (entry.name == L"SystemRoot")
+				sawSystemRoot = true;
+			else
+				sawWindir = true;
+		}
+		else if (entry.name == L"SystemDrive")
+		{
+			if (entry.value.size () != 2 || entry.value[1] != L':'
+				|| CompareStringOrdinal (entry.value.c_str (), 2, windowsPath.c_str (), 2, TRUE) != CSTR_EQUAL)
+				return false;
+			sawSystemDrive = true;
+		}
+		else
+			return false;
+	}
+	if (entries.size () != 3 || !sawSystemRoot || !sawWindir || !sawSystemDrive) return false;
+	std::vector<wchar_t> current (32768, L'\0');
+	const DWORD currentLength = GetCurrentDirectoryW (static_cast<DWORD> (current.size ()), current.data ());
+	std::vector<wchar_t> system (32768, L'\0');
+	const UINT systemLength = GetSystemDirectoryW (system.data (), static_cast<UINT> (system.size ()));
+	if (currentLength == 0 || currentLength >= current.size () || systemLength == 0 || systemLength >= system.size ())
+		return false;
+	return CompareStringOrdinal (current.data (), static_cast<int> (currentLength), system.data (),
+			   static_cast<int> (systemLength), TRUE)
+		== CSTR_EQUAL;
+}
+
 int RunWorkerInitializationProbe (
 	const std::wstring & executable, WindowsStartupProbeConsole console, Clock::time_point deadline)
 {
@@ -488,6 +556,7 @@ void TestRoleIdentityPolicy ()
 		// and no role may combine network with persistent writes.
 		const auto policy = GetWindowsWorkerPolicy (role);
 		assert (!(policy.allowNetwork && policy.allowPersistentWrites));
+		assert (policy.lowIntegrity);
 	}
 }
 
@@ -788,6 +857,44 @@ void TestUnsupportedWorkerRolesRefused ()
 		}
 		assert (HandleCount () == baseline);
 	}
+}
+
+/*
+ * The child receives only the trusted system environment and an explicit
+ * system working directory, never the caller's environment or current
+ * directory. The marker variable proves a parent environment value does not
+ * leak into the startup probe.
+ */
+void TestMinimalWorkerEnvironment ()
+{
+	const auto executable = SelfExecutable ();
+	assert (!executable.empty ());
+	const wchar_t * marker = L"OPENI2PD_TEST_INHERITED_ENV";
+	std::wstring previous;
+	bool hadPrevious = false;
+	const DWORD previousLength = GetEnvironmentVariableW (marker, nullptr, 0);
+	if (previousLength > 0)
+	{
+		std::vector<wchar_t> buffer (previousLength + 1, L'\0');
+		const DWORD copied = GetEnvironmentVariableW (marker, buffer.data (), static_cast<DWORD> (buffer.size ()));
+		assert (copied > 0 && copied <= previousLength);
+		previous.assign (buffer.data (), copied);
+		hadPrevious = true;
+	}
+	else
+	{
+		const DWORD error = GetLastError ();
+		assert (error == ERROR_ENV_VAR_NOT_FOUND || error == ERROR_SUCCESS);
+		hadPrevious = error == ERROR_SUCCESS;
+	}
+	assert (SetEnvironmentVariableW (marker, L"must-not-leak"));
+	auto spawned = SpawnWindowsWorkerStartupProbe (executable, WindowsStartupProbeConsole::WorkerDefault);
+	assert (spawned.has_value ());
+	const bool exited = spawned->Wait (10000);
+	if (!exited) assert (spawned->TerminateAndWait (2000));
+	assert (exited && spawned->ExitCode () == 0);
+	if (!hadPrevious) assert (SetEnvironmentVariableW (marker, nullptr));
+	else assert (SetEnvironmentVariableW (marker, previous.c_str ()));
 }
 
 /*
@@ -1290,7 +1397,7 @@ int main (int argc, char ** argv)
 	if (argc > 1 && std::strcmp (argv[1], "--diagnose-worker-initialization") == 0)
 		return argc == 2 ? DiagnoseWorkerInitialization () : 2;
 	if (argc > 1 && std::strcmp (argv[1], "--windows-startup-probe") == 0)
-		return argc == 2 && HasUsableWorkerStandardHandles () ? 0 : 3;
+		return argc == 2 && HasUsableWorkerStandardHandles () && HasMinimalWorkerEnvironment () ? 0 : 3;
 	// Helper roles: the supervisor spawns this binary as a real worker and
 	// the Job Object tests spawn it as an idle child. The worker role is
 	// forwarded to the production entry point instead of a local
@@ -1344,6 +1451,7 @@ int main (int argc, char ** argv)
 	TestDestructorStop ();
 	TestUnsupportedWorkerRolesRefused ();
 	TestFailedSpawnLeavesNoHandles ();
+	TestMinimalWorkerEnvironment ();
 	TestSpawnAcceptsSessionZero ();
 	TestServiceDrainContract ();
 	TestFixtureOutcomeClassification ();

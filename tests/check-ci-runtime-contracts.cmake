@@ -1104,10 +1104,55 @@ require_runtime_source("privsep/WindowsIpc.cpp"
 require_runtime_source("privsep/WindowsIpc.cpp"
   "created = CreateProcessW (executable.c_str (), mutableCommandLine.data (), nullptr, nullptr, TRUE,")
 require_runtime_source("privsep/WindowsIpc.cpp"
-  "nullptr, TRUE, creationFlags, nullptr, nullptr, &startup.StartupInfo, &processInfo);")
+  "creationFlags, environmentBlock.data (), workingDirectory.c_str (), &startup.StartupInfo,")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "created = CreateProcessAsUserW (token.Native (), executable.c_str (), mutableCommandLine.data (),")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "nullptr, nullptr, TRUE, creationFlags, environmentBlock.data (), workingDirectory.c_str (),")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "&processInfo);")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "bool BuildMinimalWorkerEnvironment (std::vector<wchar_t> & block, std::wstring & workingDirectory")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "const DWORD creationFlags = consoleFlag | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "if (!BuildMinimalWorkerEnvironment (environmentBlock, workingDirectory, environmentError))")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "return i2p::unexpected (environmentError);")
+require_runtime_source("privsep/WindowsIpc.cpp"
+  "block.push_back (L'\\0');\n\t\tworkingDirectory = std::move (systemDirectory);")
+require_runtime_order("privsep/WindowsIpc.cpp"
+  "bool BuildMinimalWorkerEnvironment (std::vector<wchar_t> & block, std::wstring & workingDirectory"
+  "// The probe changes only the fixed command grammar"
+  "const std::pair<std::wstring, std::wstring> entries[] = {"
+  "{ L\"SystemDrive\", windowsDirectory.substr (0, 2) },"
+  "{ L\"SystemRoot\", windowsDirectory },"
+  "{ L\"windir\", windowsDirectory },"
+  "block.push_back (L'\\0');"
+  "workingDirectory = std::move (systemDirectory);")
+require_runtime_order("privsep/WindowsIpc.cpp"
+  "const DWORD creationFlags = consoleFlag | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT"
+  "// The list dies with this iteration"
+  "CreateProcessW (" "CreateProcessAsUserW (")
+file(READ "${PROJECT_ROOT}/privsep/WindowsIpc.cpp" windows_minimal_env_source)
+string(FIND "${windows_minimal_env_source}"
+  "bool BuildMinimalWorkerEnvironment (std::vector<wchar_t> & block, std::wstring & workingDirectory" env_begin)
+string(FIND "${windows_minimal_env_source}"
+  "// The probe changes only the fixed command grammar" env_end)
+if(env_begin LESS 0 OR env_end LESS_EQUAL env_begin)
+  message(FATAL_ERROR "Cannot inspect minimal worker environment contract")
+endif()
+math(EXPR env_length "${env_end} - ${env_begin}")
+string(SUBSTRING "${windows_minimal_env_source}" ${env_begin} ${env_length} env_region)
+if(env_region MATCHES
+    "GetEnvironmentVariable|GetEnvironmentStrings|GetCurrentDirectory|CreateEnvironmentBlock|ExpandEnvironmentStrings")
+  message(FATAL_ERROR "Worker environment must not inherit parent environment or current directory")
+endif()
 require_runtime_order("tests/test-privsep-windows-supervisor.cpp"
   "if (argument == \"--privsep-worker\")" "return RunWindowsWorker ("
   "if (!HasUsableWorkerStandardHandles ()) return 3;")
+require_runtime_source("tests/test-privsep-windows-supervisor.cpp"
+  "TestMinimalWorkerEnvironment ();")
 
 # Failed EC predicates and arithmetic may not authorize a signature.
 require_runtime_order("libi2pd/Gost.cpp"
@@ -1195,7 +1240,7 @@ require_runtime_order("tests/test-privsep-windows-supervisor.cpp"
 require_runtime_order("tests/test-privsep-windows-supervisor.cpp"
   "int main (int argc, char ** argv)" "const std::string_view argument = argv[1];"
   "--diagnose-worker-initialization" "return argc == 2 ? DiagnoseWorkerInitialization () : 2;"
-  "--windows-startup-probe" "return argc == 2 && HasUsableWorkerStandardHandles () ? 0 : 3;")
+  "--windows-startup-probe" "return argc == 2 && HasUsableWorkerStandardHandles () && HasMinimalWorkerEnvironment () ? 0 : 3;")
 require_runtime_order("tests/test-privsep-windows-supervisor.cpp"
   "const std::string_view argument = argv[1];" "TestRestartLadder ();"
   "--wait-child" "argc != 3" "ReadCanonicalDecimal (argv[2], waitMs)"
