@@ -197,6 +197,8 @@ RuntimeCapabilities DetectRuntimeCapabilities ()
 	// this false rather than inferring COM support from file APIs.
 	capabilities.networkListManager = false;
 #else
+	// Compile-time families match TuiServerCommon's security.platform labels
+	// and PlatformName(); ReactOS remains a Windows runtime probe.
 #if defined(__ANDROID__)
 	capabilities.family = PlatformFamily::Android;
 #elif defined(__OpenBSD__)
@@ -209,6 +211,8 @@ RuntimeCapabilities DetectRuntimeCapabilities ()
 	capabilities.family = PlatformFamily::MacOS;
 #elif defined(__linux__)
 	capabilities.family = PlatformFamily::Linux;
+#elif defined(__DJGPP__)
+	capabilities.family = PlatformFamily::FreeDOS;
 #else
 	capabilities.family = PlatformFamily::Unknown;
 #endif
@@ -321,16 +325,17 @@ Availability ComponentAvailability (PlatformFamily family, Component component)
 			return A::Implemented;
 		case C::Otr:
 		case C::OpenPgp:
-		case C::CredentialProtection:
+			return A::BlockedByPlatform;
 		case C::PrivilegeSeparation:
 			return A::Partial;
+		case C::CredentialProtection:
+			return A::BlockedByPlatform;
 		default: return A::NotEvaluated;
 		}
 	case PlatformFamily::Linux:
 	case PlatformFamily::OpenBSD:
 	case PlatformFamily::FreeBSD:
 	case PlatformFamily::NetBSD:
-	case PlatformFamily::MacOS:
 		switch (component)
 		{
 		case C::Router:
@@ -342,8 +347,8 @@ Availability ComponentAvailability (PlatformFamily family, Component component)
 		case C::Torrents:
 		case C::Ipc:
 		case C::Storage:
-		case C::PrivilegeSeparation:
 			return A::Implemented;
+		case C::PrivilegeSeparation:
 		case C::Mail:
 		case C::Smtp:
 		case C::Pop3:
@@ -354,7 +359,39 @@ Availability ComponentAvailability (PlatformFamily family, Component component)
 		case C::Otr:
 			return A::Partial;
 		case C::CredentialProtection:
-			return A::Partial;
+			return A::BlockedByPlatform;
+		default: return A::NotEvaluated;
+		}
+	case PlatformFamily::MacOS:
+		// macOS is an experimental source-only development path. It has no
+		// enabled worker isolation profile and no native build/runtime
+		// validation; keep every claim below the implemented tier.
+		switch (component)
+		{
+		case C::Router:
+		case C::Cli:
+		case C::Tui:
+		case C::DefaultKeymap:
+		case C::ViKeymap:
+		case C::EmacsKeymap:
+		case C::Torrents:
+		case C::Ipc:
+		case C::Storage:
+		case C::Mail:
+		case C::Smtp:
+		case C::Pop3:
+		case C::Imap:
+		case C::OpenPgp:
+		case C::Irc:
+		case C::IrcV3:
+		case C::Otr:
+			return A::ExperimentalUntested;
+		case C::CredentialProtection:
+			// No validated Keychain/native credential adapter exists on
+			// this experimental path; mail/IRC keep secrets in memory only.
+			return A::BlockedByPlatform;
+		case C::PrivilegeSeparation:
+			return A::BlockedByPlatform;
 		default: return A::NotEvaluated;
 		}
 	case PlatformFamily::Unknown:

@@ -38,13 +38,49 @@ void CapabilityMatrix ()
 	assert (ComponentAvailability (Family::FreeDOS, Component::Router) == Availability::BlockedByPlatform);
 	assert (ComponentAvailability (Family::FreeDOS, Component::Mail) == Availability::RemoteBackendRequired);
 	assert (ComponentAvailability (Family::FreeDOS, Component::Otr) == Availability::BlockedBySecurity);
+	// macOS is a source-only experimental development platform: no
+	// component may claim the implemented tier and isolated workers are
+	// unavailable.
+	assert (ComponentAvailability (Family::MacOS, Component::Router) == Availability::ExperimentalUntested);
+	assert (ComponentAvailability (Family::MacOS, Component::Mail) == Availability::ExperimentalUntested);
+	assert (ComponentAvailability (Family::MacOS, Component::PrivilegeSeparation) == Availability::BlockedByPlatform);
+	assert (ComponentAvailability (Family::MacOS, Component::CredentialProtection) == Availability::BlockedByPlatform);
+	assert (ComponentAvailability (Family::Android, Component::CredentialProtection) == Availability::BlockedByPlatform);
+	assert (ComponentAvailability (Family::Android, Component::Otr) == Availability::BlockedByPlatform);
+	assert (ComponentAvailability (Family::Android, Component::OpenPgp) == Availability::BlockedByPlatform);
+	assert (ComponentAvailability (Family::Android, Component::PrivilegeSeparation) == Availability::Partial);
+	assert (ComponentAvailability (Family::Linux, Component::CredentialProtection) == Availability::BlockedByPlatform);
+	assert (ComponentAvailability (Family::Linux, Component::PrivilegeSeparation) == Availability::Partial);
+	assert (ComponentAvailability (Family::OpenBSD, Component::CredentialProtection) == Availability::BlockedByPlatform);
+	assert (ComponentAvailability (Family::OpenBSD, Component::PrivilegeSeparation) == Availability::Partial);
 	for (std::size_t i = 0; i < COMPONENT_COUNT; ++i)
 	{
 		assert (ComponentName (ComponentAt (i)) != nullptr);
 		assert (ComponentAvailability (Family::Windows, ComponentAt (i)) != Availability::NotEvaluated);
+		assert (ComponentAvailability (Family::MacOS, ComponentAt (i)) != Availability::NotEvaluated);
+		const auto mac = ComponentAvailability (Family::MacOS, ComponentAt (i));
+		assert (mac != Availability::Implemented && mac != Availability::StaticallyReviewed);
 	}
 	assert (std::string_view (AvailabilityName (Availability::BlockedBySecurity)) == "BLOCKED_BY_SECURITY");
 	assert (std::string_view (PlatformName (Family::ReactOS)) == "ReactOS");
+	assert (std::string_view (PlatformName (Family::FreeDOS)) == "FreeDOS");
+}
+
+void RuntimeCapabilityContract ()
+{
+	const auto capabilities = DetectRuntimeCapabilities ();
+	// FreeDOS is selected at compile time for DJGPP only; other hosts must
+	// never report it through the runtime probe.
+#ifdef __DJGPP__
+	assert (capabilities.family == PlatformFamily::FreeDOS);
+#else
+	assert (capabilities.family != PlatformFamily::FreeDOS);
+#endif
+	// These macOS mechanisms have no validated runtime probe or signed
+	// configuration yet; they must stay false so callers fail closed.
+	assert (!capabilities.macAppSandbox);
+	assert (!capabilities.macXpcService);
+	assert (!capabilities.macKeychainCredentials);
 }
 
 void PathSyntax ()
@@ -118,6 +154,7 @@ void StorageRoundTrip ()
 int main ()
 {
 	CapabilityMatrix ();
+	RuntimeCapabilityContract ();
 	PathSyntax ();
 	StorageRoundTrip ();
 }

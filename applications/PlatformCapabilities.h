@@ -102,6 +102,14 @@ struct RuntimeCapabilities
 	bool persistentAcls = false;
 	bool extendedFileInformation = false;
 	bool networkListManager = false;
+	/*
+	 * macOS mechanisms have no public, non-invasive runtime probe in this
+	 * layer. They stay false so callers fail closed; an experimental launchd
+	 * or entitlement template is not runtime evidence of confinement.
+	 */
+	bool macAppSandbox = false;
+	bool macXpcService = false;
+	bool macKeychainCredentials = false;
 };
 
 /// Probe the current process. Does not initialize Winsock, COM or a
