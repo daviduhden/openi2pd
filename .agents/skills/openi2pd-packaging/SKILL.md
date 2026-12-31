@@ -783,6 +783,10 @@ of manager startup and of the existing start-limit settings.
   is an invalid escape and makes the assertion search for different text;
   only `\"`, `\$` and `\\` need escaping for this kind of contract.
 
+- The documentation install rule must include `PATTERN "*.txt"` alongside the
+  Markdown/image patterns so `docs/assets/branding/terminal/*.txt` are installed;
+  otherwise `openi2pd-doc` ships an empty directory and namcap's zero-warning
+  budget fails the Arch/Artix package jobs.
 - Namcap 3.6 run as root resolves `#!/usr/bin/env perl` through `/usr/sbin`
   (a symlink to `/usr/bin` on Arch) and reports `perl` as uninstalled/not
   needed (FS#66430); invoke `/usr/bin/namcap` with `PATH=/usr/bin:/bin`.

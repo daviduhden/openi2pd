@@ -157,7 +157,9 @@ validators or `-fsyntax-only`.
 - `assets/branding/terminal/*.txt` are canonical text identity resources and
   `tui/Branding.h` mirrors them for the About/identity panel; the TUI keeps
   functional status primary and renders no bitmap/vector logo. Text marks
-  must not replace functional content.
+  must not replace functional content. The `docs/assets/branding/terminal/`
+  mirror must be installed by the `*.txt` documentation pattern so packages do
+  not contain an empty terminal-mark directory.
 - Runtime terminal/compositor behavior is not validated by static inspection;
   record monochrome/8/16/256/truecolor, resize, Windows console and optional
   client checks as pending manual validation. In particular, mail's text-marker

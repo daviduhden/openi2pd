@@ -1659,6 +1659,8 @@ assert_contains("${top_cmake}" "install(DIRECTORY \"\${PROJECT_ROOT}/docs/\""
   "documentation must install the public guides")
 assert_contains("${top_cmake}" "FILES_MATCHING PATTERN \"*.md\""
   "documentation must include Markdown pages")
+assert_contains("${top_cmake}" "PATTERN \"*.txt\""
+  "documentation must include plain-text branding marks")
 foreach(internal IN ITEMS ".agents" "AGENTS.md")
   assert_contains("${top_cmake}" "PATTERN \"${internal}\" EXCLUDE"
     "documentation must exclude agent instructions")
