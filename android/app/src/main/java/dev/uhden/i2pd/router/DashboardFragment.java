@@ -362,11 +362,12 @@ public class DashboardFragment extends Fragment {
         UiFormat.setTextIfChanged(statusSubtitle, UiFormat.statusSubtitle(context, snapshot));
         String detail = UiFormat.routerDetail(requireContext(), snapshot);
         if (UiFormat.hasLiveMetrics(snapshot) && snapshot.stalled() != 0) {
-            String[] queues = {"netDb", "Tunnel", "Build", "Log"};
+            int[] queues = {R.string.dashboard_queue_netdb, R.string.dashboard_queue_tunnel,
+                    R.string.dashboard_queue_build, R.string.dashboard_queue_log};
             StringBuilder warning = new StringBuilder(getString(R.string.router_metric_0));
             for (int i = 0; i < queues.length; ++i)
                 if ((snapshot.stalled() & (1 << i)) != 0)
-                    warning.append(' ').append(queues[i]);
+                    warning.append(' ').append(getString(queues[i]));
             detail = detail.isEmpty() ? warning.toString() : detail + "\n" + warning;
         }
         boolean staleSampler = samplerWatch.observe(android.os.SystemClock.elapsedRealtime(),
@@ -375,11 +376,14 @@ public class DashboardFragment extends Fragment {
             String warning = getString(R.string.sampler_stalled);
             detail = detail.isEmpty() ? warning : detail + "\n" + warning;
         } else if (hasData && snapshot.unresponsive() != 0) {
-            String[] services = {"NTCP2/SSU2", "SAM", "I2CP", "netDb", "Tunnel", "Build", "Log"};
+            int[] services = {R.string.dashboard_service_ntcp2_ssu2, R.string.services_sam,
+                    R.string.services_i2cp, R.string.dashboard_queue_netdb,
+                    R.string.dashboard_queue_tunnel, R.string.dashboard_queue_build,
+                    R.string.dashboard_queue_log};
             StringBuilder warning = new StringBuilder(getString(R.string.progress_stalled));
             for (int i = 0; i < services.length; ++i)
                 if ((snapshot.unresponsive() & (1 << i)) != 0)
-                    warning.append(' ').append(services[i]);
+                    warning.append(' ').append(getString(services[i]));
             detail = detail.isEmpty() ? warning.toString() : detail + "\n" + warning;
         }
         if (UiFormat.hasLiveMetrics(snapshot) && snapshot.memoryPressure() > 0) {

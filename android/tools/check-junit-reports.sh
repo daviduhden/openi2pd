@@ -26,8 +26,12 @@ done
 broker_executed=false
 unit_op_executed=false
 unit_comment_executed=false
+unit_settings_executed=false
+unit_hosts_executed=false
+unit_torrent_executed=false
 device_manifest_executed=false
 device_client_executed=false
+device_settings_executed=false
 executed=false
 for report in "$dir"/TEST-*.xml; do
 	if [ ! -f "$report" ]; then
@@ -87,6 +91,32 @@ for report in "$dir"/TEST-*.xml; do
 		if [ "$covered" = true ]; then
 			unit_comment_executed=true
 		fi
+		covered=$(xmllint --nonet --xpath 'boolean(
+          //testsuite[@name="dev.uhden.i2pd.router.SettingsRestartTest"
+            and not(testcase/skipped)
+            and testcase[@name="switchAndListSavesNeedNoEditorToOfferRestart"]
+            and testcase[@name="staleOrBackgroundViewsCannotConfirmRestart"]
+            and testcase[@name="closingEditorDefersAndShowingDialogPreventsStacking"]])' "$report")
+		if [ "$covered" = true ]; then
+			unit_settings_executed=true
+		fi
+		covered=$(xmllint --nonet --xpath 'boolean(
+          //testsuite[@name="dev.uhden.i2pd.router.HostsExportFilterTest"
+            and not(testcase/skipped)
+            and testcase[@name="buildsTheExistingWireCommandForEachScope"]
+            and testcase[@name="rejectsUnboundedOrWhitespacePrefixes"]])' "$report")
+		if [ "$covered" = true ]; then
+			unit_hosts_executed=true
+		fi
+		covered=$(xmllint --nonet --xpath 'boolean(
+          //testsuite[@name="dev.uhden.i2pd.router.TorrentInputPolicyTest"
+            and not(testcase/skipped)
+            and testcase[@name="pageNumbersMapToBoundedOffsets"]
+            and testcase[@name="rejectsInvalidAndOutOfRangePageNumbers"]
+            and testcase[@name="searchFilterTrimsAndEnforcesTheWireBound"]])' "$report")
+		if [ "$covered" = true ]; then
+			unit_torrent_executed=true
+		fi
 	fi
 	if [ "$require_device" = true ]; then
 		covered=$(xmllint --nonet --xpath 'boolean(
@@ -106,6 +136,13 @@ for report in "$dir"/TEST-*.xml; do
 		if [ "$covered" = true ]; then
 			device_client_executed=true
 		fi
+		covered=$(xmllint --nonet --xpath 'boolean(
+          //testsuite[@name="dev.uhden.i2pd.router.SettingsAppearanceTest"
+            and not(testcase/skipped)
+            and testcase[@name="logsClaimCaptureProtectionWhileVisible"]])' "$report")
+		if [ "$covered" = true ]; then
+			device_settings_executed=true
+		fi
 	fi
 done
 if [ "$require_broker" = true ] && [ "$broker_executed" != true ]; then
@@ -113,12 +150,15 @@ if [ "$require_broker" = true ] && [ "$broker_executed" != true ]; then
 	exit 1
 fi
 if [ "$require_unit" = true ] &&
-	{ [ "$unit_op_executed" != true ] || [ "$unit_comment_executed" != true ]; }; then
+	{ [ "$unit_op_executed" != true ] || [ "$unit_comment_executed" != true ] ||
+		[ "$unit_settings_executed" != true ] || [ "$unit_hosts_executed" != true ] ||
+		[ "$unit_torrent_executed" != true ]; }; then
 	echo "Missing executed Android unit regression coverage in $dir" >&2
 	exit 1
 fi
 if [ "$require_device" = true ] &&
-	{ [ "$device_manifest_executed" != true ] || [ "$device_client_executed" != true ]; }; then
+	{ [ "$device_manifest_executed" != true ] || [ "$device_client_executed" != true ] ||
+		[ "$device_settings_executed" != true ]; }; then
 	echo "Missing executed Android device authority coverage in $dir" >&2
 	exit 1
 fi

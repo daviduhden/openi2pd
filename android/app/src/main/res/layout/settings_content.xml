@@ -42,10 +42,14 @@ openi2pd: search and AndroidX preference list.
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:accessibilityLiveRegion="polite"
+        android:drawablePadding="@dimen/margin_small"
+        android:gravity="center"
         android:padding="@dimen/screen_padding"
         android:text="@string/pref_search_empty"
-        android:textAppearance="@style/TextAppearance.Material3.BodyLarge"
-        android:visibility="gone" />
+        android:textAppearance="@style/TextAppearance.OpenI2Pd.EmptyState"
+        android:visibility="gone"
+        app:drawableTint="?attr/colorOnSurfaceVariant"
+        app:drawableTopCompat="@drawable/ic_search" />
 
     <!-- Bound the initial preference list even in a short window.
          It can then expand to fill a taller viewport. -->

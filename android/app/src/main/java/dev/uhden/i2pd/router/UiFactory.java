@@ -5,16 +5,17 @@
  * openi2pd: shared Material 3 view factory.
  *
  * The programmatic screens (torrents, address book and runtime admin)
- * build their rows in Java. Centralizing the touch-target and padding
- * contract here keeps them from drifting away from the XML screens,
- * which already use {@code @dimen/touch_target} and logical
- * (RTL-aware) padding.
+ * build their rows in Java. Centralizing the touch-target, padding,
+ * typography and state semantics here keeps them from drifting away
+ * from the XML screens, which already use {@code @dimen/touch_target}
+ * and logical (RTL-aware) padding.
  */
 
 package dev.uhden.i2pd.router;
 
 import android.content.Context;
 import android.content.DialogInterface;
+import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -27,18 +28,27 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 
 import androidx.annotation.AttrRes;
+import androidx.annotation.DrawableRes;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
+import androidx.appcompat.content.res.AppCompatResources;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.Lifecycle;
 
 import com.google.android.material.button.MaterialButton;
+import com.google.android.material.button.MaterialButtonGroup;
 import com.google.android.material.card.MaterialCardView;
+import com.google.android.material.color.MaterialColors;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.loadingindicator.LoadingIndicator;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 import com.google.android.material.textview.MaterialTextView;
+
+import java.util.function.IntConsumer;
 
 /*
  * Shared Material Views construction for programmatic screens. Callers
@@ -81,6 +91,83 @@ final class UiFactory {
         field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         field.setFilters(new InputFilter[] {new InputFilter.LengthFilter(limit + 2)});
         return field;
+    }
+
+    /** A labelled, bounded field container and its input. */
+    record Field(TextInputLayout layout, TextInputEditText input) {}
+
+    static Field field(Context context, @StringRes int hint, int limit, boolean numeric) {
+        return field(context, context.getString(hint), limit, numeric);
+    }
+
+    static Field field(Context context, CharSequence hint, int limit, boolean numeric) {
+        TextInputLayout layout = new TextInputLayout(context);
+        layout.setHint(hint);
+        var input = technicalField(layout, limit, numeric);
+        layout.addView(input);
+        return new Field(layout, input);
+    }
+
+    /** Show an inline field error without changing the submitted value. */
+    static void setFieldError(Field field, @Nullable CharSequence message) {
+        if (field != null)
+            field.layout().setError(message);
+    }
+
+    static void clearFieldError(Field field) {
+        setFieldError(field, null);
+    }
+
+    /**
+     * Single-choice buttons inside a real MaterialButtonGroup. The group
+     * lays out the controls and tracks selection; a checked-state stroke,
+     * shape change and check icon keep the choice visible without relying
+     * on color alone, while reduced motion disables the size-change spring.
+     */
+    record ChoiceGroup(MaterialButtonGroup group, MaterialButton[] buttons) {}
+
+    private static void showChoiceCheck(MaterialButton button, boolean checked) {
+        if (checked)
+            button.setIconResource(R.drawable.ic_check);
+        else
+            button.setIcon(null);
+    }
+
+    static ChoiceGroup choiceGroup(
+            Context context, CharSequence[] labels, int selected, @Nullable IntConsumer onSelected) {
+        MaterialButtonGroup group = new MaterialButtonGroup(context);
+        group.setOrientation(LinearLayout.VERTICAL);
+        MaterialButton[] buttons = new MaterialButton[labels.length];
+        int checked = labels.length == 0 ? -1 : Math.max(0, Math.min(selected, labels.length - 1));
+        int[] current = {checked};
+        for (int i = 0; i < labels.length; ++i) {
+            MaterialButton button = outlinedButton(context);
+            button.setText(labels[i]);
+            button.setCheckable(true);
+            button.setChecked(i == checked);
+            showChoiceCheck(button, i == checked);
+            final int index = i;
+            button.setOnClickListener(view -> {
+                if (current[0] == index) {
+                    button.setChecked(true);
+                    showChoiceCheck(button, true);
+                    return;
+                }
+                current[0] = index;
+                for (int j = 0; j < buttons.length; ++j)
+                    if (buttons[j] != null) {
+                        buttons[j].setChecked(j == index);
+                        showChoiceCheck(buttons[j], j == index);
+                    }
+                if (onSelected != null)
+                    onSelected.accept(index);
+            });
+            buttons[i] = button;
+            button.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            group.addView(button);
+        }
+        return new ChoiceGroup(group, buttons);
     }
 
     // Whitespace at the cutoff must not turn a truncated prefix into
@@ -201,6 +288,46 @@ final class UiFactory {
         return button(context, androidx.appcompat.R.attr.borderlessButtonStyle);
     }
 
+    /** Destructive filled action using the theme's error and on-error roles. */
+    static MaterialButton dangerButton(Context context) {
+        MaterialButton button = primaryButton(context);
+        applyDanger(button, false);
+        return button;
+    }
+
+    /** Destructive tonal action using error-container roles. */
+    static MaterialButton dangerTonalButton(Context context) {
+        MaterialButton button = button(context);
+        applyDanger(button, true);
+        return button;
+    }
+
+    /** Destructive outlined action for secondary/destructive rows. */
+    static MaterialButton dangerOutlinedButton(Context context) {
+        MaterialButton button = outlinedButton(context);
+        Context styled = button.getContext();
+        var text = ContextCompat.getColorStateList(
+                styled, R.color.danger_outlined_button_text);
+        button.setTextColor(text);
+        button.setIconTint(text);
+        button.setStrokeColor(ContextCompat.getColorStateList(
+                styled, R.color.danger_outlined_button_stroke));
+        return button;
+    }
+
+    private static void applyDanger(MaterialButton button, boolean tonal) {
+        Context context = button.getContext();
+        button.setBackgroundTintList(ContextCompat.getColorStateList(context,
+                tonal ? R.color.danger_tonal_button_background
+                      : R.color.danger_button_background));
+        var text = ContextCompat.getColorStateList(context,
+                tonal ? R.color.danger_tonal_button_text : R.color.danger_button_text);
+        button.setTextColor(text);
+        button.setIconTint(text);
+        button.setStrokeColor(ContextCompat.getColorStateList(context,
+                tonal ? R.color.danger_tonal_button_stroke : R.color.danger_button_stroke));
+    }
+
     // Let the same theme attributes supply shape, state colors, typography
     // and logical padding in XML and Java. Fixed radii mask pressed shapes.
     private static MaterialButton button(Context context, @AttrRes int style) {
@@ -223,11 +350,105 @@ final class UiFactory {
         return heading;
     }
 
+    /** A section heading with leading vertical separation from the previous block. */
+    static MaterialTextView sectionHeading(Context context, CharSequence title) {
+        var heading = heading(context, title);
+        int top = context.getResources().getDimensionPixelSize(R.dimen.section_spacing);
+        heading.setPaddingRelative(0, top, 0,
+                context.getResources().getDimensionPixelSize(R.dimen.margin_small));
+        return heading;
+    }
+
     static MaterialTextView body(Context context, CharSequence text) {
         var body = new MaterialTextView(context);
         body.setTextAppearance(R.style.TextAppearance_OpenI2Pd_Body);
         body.setText(text);
         return body;
+    }
+
+    /** Supporting copy uses the secondary text role without announcing updates. */
+    static MaterialTextView supportingText(Context context, CharSequence text) {
+        var supporting = new MaterialTextView(context);
+        supporting.setTextAppearance(R.style.TextAppearance_OpenI2Pd_Supporting);
+        supporting.setText(text);
+        return supporting;
+    }
+
+    /** Inline error copy using the theme's error foreground role. */
+    static MaterialTextView errorText(Context context, CharSequence text) {
+        var error = new MaterialTextView(context);
+        error.setTextAppearance(R.style.TextAppearance_OpenI2Pd_Error);
+        error.setText(text);
+        return error;
+    }
+
+    /** Polite live-region status text for programmatic screens. */
+    static MaterialTextView statusText(Context context, CharSequence text) {
+        var status = new MaterialTextView(context);
+        status.setTextAppearance(R.style.TextAppearance_OpenI2Pd_Body);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        status.setText(text);
+        return status;
+    }
+
+    static MaterialTextView emptyState(Context context, CharSequence text) {
+        return emptyState(context, text, 0);
+    }
+
+    /** Empty state with a decorative leading icon; the message stays authoritative. */
+    static MaterialTextView emptyState(
+            Context context, CharSequence text, @DrawableRes int iconRes) {
+        var empty = new MaterialTextView(context);
+        empty.setTextAppearance(R.style.TextAppearance_OpenI2Pd_EmptyState);
+        empty.setGravity(Gravity.CENTER);
+        int inset = context.getResources().getDimensionPixelSize(R.dimen.margin_medium);
+        empty.setPaddingRelative(inset, inset, inset, inset);
+        empty.setScreenReaderFocusable(true);
+        if (iconRes != 0) {
+            Drawable icon = AppCompatResources.getDrawable(context, iconRes);
+            if (icon != null) {
+                Drawable tinted = DrawableCompat.wrap(icon.mutate());
+                DrawableCompat.setTint(tinted,
+                        MaterialColors.getColor(context,
+                                com.google.android.material.R.attr.colorOnSurfaceVariant,
+                                ContextCompat.getColor(
+                                        context, R.color.brand_on_surface_variant)));
+                int iconSize =
+                        context.getResources().getDimensionPixelSize(R.dimen.empty_state_icon_size);
+                tinted.setBounds(0, 0, iconSize, iconSize);
+                empty.setCompoundDrawablesRelative(null, tinted, null, null);
+                empty.setCompoundDrawablePadding(
+                        context.getResources().getDimensionPixelSize(R.dimen.margin_small));
+            }
+        }
+        empty.setText(text);
+        return empty;
+    }
+
+    /**
+     * Progress row with an accessible text label. Reduced-motion users
+     * keep the loading text without an indeterminate animation.
+     */
+    static LinearLayout loadingRow(Context context, CharSequence message) {
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        int size = context.getResources().getDimensionPixelSize(R.dimen.progress_indicator_size);
+        LoadingIndicator progress = new LoadingIndicator(context);
+        progress.setIndicatorSize(size);
+        progress.setContainerWidth(size);
+        progress.setContainerHeight(size);
+        progress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        progress.setVisibility(UiAppearance.motionEnabled(context) ? View.VISIBLE : View.GONE);
+        LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(size, size);
+        progressParams.setMarginEnd(
+                context.getResources().getDimensionPixelSize(R.dimen.margin_small));
+        row.addView(progress, progressParams);
+        var text = statusText(context, message);
+        text.setLayoutParams(
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(text);
+        return row;
     }
 
     /** The caller supplies one child and owns its individual actions. */

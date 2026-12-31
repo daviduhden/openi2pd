@@ -29,11 +29,13 @@ Defines native Android application resources.
         android:paddingBottom="@dimen/screen_padding_bottom">
 
         <ImageView
+            android:id="@+id/about_logo"
             android:layout_width="@dimen/about_logo_size"
             android:layout_height="@dimen/about_logo_size"
             android:layout_gravity="center_horizontal"
             android:layout_marginBottom="@dimen/margin_medium"
             android:background="@drawable/bg_logo_plate"
+            android:contentDescription="@null"
             android:importantForAccessibility="no"
             android:padding="@dimen/about_logo_padding"
             android:src="@drawable/ic_logo" />

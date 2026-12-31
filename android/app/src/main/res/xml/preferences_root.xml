@@ -92,6 +92,13 @@ Defines native Android application resources.
             android:summary="@string/pref_network_guidance"
             app:iconSpaceReserved="false" />
 
+        <androidx.preference.Preference
+            android:key="localNetworkPermission"
+            android:persistent="false"
+            android:summary="@string/pref_local_network_denied"
+            android:title="@string/pref_local_network_title"
+            app:iconSpaceReserved="false" />
+
         <androidx.preference.SwitchPreferenceCompat
             android:defaultValue="true"
             android:key="ipv4EnablePreference"

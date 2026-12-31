@@ -49,6 +49,7 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import com.google.android.material.color.DynamicColors;
 import com.google.android.material.color.MaterialColors;
 import com.google.android.material.materialswitch.MaterialSwitch;
+import com.google.android.material.textfield.TextInputLayout;
 
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -161,6 +162,24 @@ public final class SettingsAppearanceTest {
                 assertTrue(secure(dialog.getWindow()));
                 dialog.dismiss();
                 assertTrue(secure(activity.getWindow()));
+            });
+        }
+    }
+
+    @Test
+    public void logsClaimCaptureProtectionWhileVisible() {
+        try (var scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> {
+                assertFalse(UiAppearance.read(activity).protect());
+                assertFalse(secure(activity.getWindow()));
+                activity.openLogs();
+                activity.getSupportFragmentManager().executePendingTransactions();
+                assertTrue("logs must be protected even when the global preference is off",
+                        secure(activity.getWindow()));
+                activity.getSupportFragmentManager().popBackStackImmediate();
+                activity.getSupportFragmentManager().executePendingTransactions();
+                assertFalse("leaving logs must release the window claim",
+                        secure(activity.getWindow()));
             });
         }
     }
@@ -364,7 +383,8 @@ public final class SettingsAppearanceTest {
             var old = new AtomicReference<View>();
             onView(withId(android.R.id.edit)).inRoot(isDialog()).check((view, failure) -> {
                 assertNotNull(view);
-                assertNotNull(((EditText) view).getError());
+                assertTrue(view.getParent() instanceof TextInputLayout);
+                assertNotNull(((TextInputLayout) view.getParent()).getError());
                 old.set(view);
             });
             scenario.moveToState(Lifecycle.State.CREATED);

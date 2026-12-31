@@ -33,6 +33,8 @@ Defines native Android application resources.
         <item name="colorOnBackground">@color/brand_on_background</item>
         <item name="colorSurface">@color/brand_surface</item>
         <item name="colorOnSurface">@color/brand_on_surface</item>
+        <item name="colorSurfaceDim">@color/brand_surface_dim</item>
+        <item name="colorSurfaceBright">@color/brand_surface_bright</item>
         <item name="colorSurfaceInverse">@color/brand_on_surface</item>
         <item name="colorOnSurfaceInverse">@color/brand_surface</item>
         <item name="colorPrimaryInverse">@color/brand_inverse_primary</item>
@@ -43,6 +45,18 @@ Defines native Android application resources.
         <item name="colorSurfaceContainer">@color/brand_surface_container</item>
         <item name="colorSurfaceContainerHigh">@color/brand_surface_container_high</item>
         <item name="colorSurfaceContainerHighest">@color/brand_surface_container_highest</item>
+        <item name="colorPrimaryFixed">@color/brand_fixed_primary</item>
+        <item name="colorPrimaryFixedDim">@color/brand_fixed_primary_dim</item>
+        <item name="colorOnPrimaryFixed">@color/brand_on_fixed_primary</item>
+        <item name="colorOnPrimaryFixedVariant">@color/brand_on_fixed_primary_variant</item>
+        <item name="colorSecondaryFixed">@color/brand_fixed_secondary</item>
+        <item name="colorSecondaryFixedDim">@color/brand_fixed_secondary_dim</item>
+        <item name="colorOnSecondaryFixed">@color/brand_on_fixed_secondary</item>
+        <item name="colorOnSecondaryFixedVariant">@color/brand_on_fixed_secondary_variant</item>
+        <item name="colorTertiaryFixed">@color/brand_fixed_tertiary</item>
+        <item name="colorTertiaryFixedDim">@color/brand_fixed_tertiary_dim</item>
+        <item name="colorOnTertiaryFixed">@color/brand_on_fixed_tertiary</item>
+        <item name="colorOnTertiaryFixedVariant">@color/brand_on_fixed_tertiary_variant</item>
         <item name="colorOutline">@color/brand_outline</item>
         <item name="colorOutlineVariant">@color/brand_outline_variant</item>
         <item name="colorControlActivated">?attr/colorPrimary</item>

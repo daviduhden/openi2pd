@@ -171,6 +171,7 @@ public final class RuntimeAdminFragment extends Fragment {
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
             @Nullable Bundle state) {
+        UiAppearance.acquirePrivate(requireActivity(), this);
         dialogs.openView();
         model = new ViewModelProvider(requireActivity()).get(RouterViewModel.class);
         int owner = generation;
@@ -178,18 +179,15 @@ public final class RuntimeAdminFragment extends Fragment {
         ScrollView scroll = column.scroll();
         LinearLayout content = column.content();
 
-        TextView bounds = new TextView(requireContext());
-        bounds.setText(R.string.runtime_admin_bounds);
-        content.addView(bounds);
+        content.addView(UiFactory.supportingText(
+                requireContext(), getString(R.string.runtime_admin_bounds)));
 
-        status = new TextView(requireContext());
-        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        status = UiFactory.statusText(requireContext(), "");
         content.addView(status);
 
         content.addView(sectionTitle(R.string.runtime_admin_tunnels_title));
-        TextView tunnelHint = new TextView(requireContext());
-        tunnelHint.setText(R.string.runtime_admin_tunnels_hint);
-        content.addView(tunnelHint);
+        content.addView(UiFactory.supportingText(
+                requireContext(), getString(R.string.runtime_admin_tunnels_hint)));
         MaterialButton refresh = UiFactory.button(requireContext());
         refresh.setText(R.string.address_book_refresh);
         refresh.setOnClickListener(ignored -> refresh());
@@ -248,7 +246,7 @@ public final class RuntimeAdminFragment extends Fragment {
         content.addView(review);
 
         content.addView(sectionTitle(R.string.runtime_admin_reseed_title));
-        reseedStatus = new TextView(requireContext());
+        reseedStatus = UiFactory.statusText(requireContext(), "");
         content.addView(reseedStatus);
         MaterialButton reseed = UiFactory.button(requireContext());
         reseed.setText(R.string.runtime_admin_reseed_now);
@@ -269,7 +267,7 @@ public final class RuntimeAdminFragment extends Fragment {
             }
         });
         content.addView(local);
-        var cancelReseed = UiFactory.button(requireContext());
+        var cancelReseed = UiFactory.dangerTonalButton(requireContext());
         cancelReseed.setText(R.string.am_reseed_cancel);
         cancelReseed.setOnClickListener(v -> cancelReseed(dialogs.token()));
         content.addView(cancelReseed);
@@ -298,9 +296,8 @@ public final class RuntimeAdminFragment extends Fragment {
         content.addView(exportZip);
 
         content.addView(sectionTitle(R.string.runtime_admin_controls_title));
-        TextView controlsHint = new TextView(requireContext());
-        controlsHint.setText(R.string.runtime_admin_controls_hint);
-        content.addView(controlsHint);
+        content.addView(UiFactory.supportingText(
+                requireContext(), getString(R.string.runtime_admin_controls_hint)));
         MaterialButton transit = UiFactory.button(requireContext());
         transit.setText(R.string.runtime_admin_transit_action);
         transit.setOnClickListener(ignored -> transitDialog(true));
@@ -319,19 +316,16 @@ public final class RuntimeAdminFragment extends Fragment {
         content.addView(share);
 
         content.addView(sectionTitle(R.string.runtime_admin_services_title));
-        TextView servicesHint = new TextView(requireContext());
-        servicesHint.setText(R.string.runtime_admin_services_hint);
-        content.addView(servicesHint);
+        content.addView(UiFactory.supportingText(
+                requireContext(), getString(R.string.runtime_admin_services_hint)));
         serviceRows = new LinearLayout(requireContext());
         serviceRows.setOrientation(LinearLayout.VERTICAL);
         content.addView(serviceRows);
 
         content.addView(sectionTitle(R.string.runtime_admin_sybil_title));
-        TextView sybilHint = new TextView(requireContext());
-        sybilHint.setText(R.string.runtime_admin_sybil_hint);
-        content.addView(sybilHint);
-        sybilStatus = new TextView(requireContext());
-        sybilStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        content.addView(UiFactory.supportingText(
+                requireContext(), getString(R.string.runtime_admin_sybil_hint)));
+        sybilStatus = UiFactory.statusText(requireContext(), "");
         content.addView(sybilStatus);
         MaterialButton runSybil = UiFactory.button(requireContext());
         runSybil.setText(R.string.runtime_admin_sybil_run);
@@ -346,10 +340,9 @@ public final class RuntimeAdminFragment extends Fragment {
         content.addView(sybilRows);
 
         content.addView(sectionTitle(R.string.runtime_admin_bans_title));
-        TextView banHint = new TextView(requireContext());
-        banHint.setText(R.string.runtime_admin_bans_hint);
-        content.addView(banHint);
-        banStatus = new TextView(requireContext());
+        content.addView(UiFactory.supportingText(
+                requireContext(), getString(R.string.runtime_admin_bans_hint)));
+        banStatus = UiFactory.statusText(requireContext(), "");
         content.addView(banStatus);
         MaterialButton ban = UiFactory.button(requireContext());
         ban.setText(R.string.runtime_admin_ban_action);
@@ -403,14 +396,12 @@ public final class RuntimeAdminFragment extends Fragment {
         ++banGeneration;
         ++servicesGeneration;
         ++sybilGeneration;
+        UiAppearance.releasePrivate(requireActivity(), this);
         super.onDestroyView();
     }
 
     private TextView sectionTitle(int label) {
-        TextView title = UiFactory.heading(requireContext(), getString(label));
-        int gap = getResources().getDimensionPixelSize(R.dimen.margin_small);
-        title.setPaddingRelative(0, gap, 0, gap);
-        return title;
+        return UiFactory.sectionHeading(requireContext(), getString(label));
     }
 
     /*
@@ -537,20 +528,20 @@ public final class RuntimeAdminFragment extends Fragment {
             return;
         serviceRows.removeAllViews();
         if (services.isEmpty()) {
-            TextView unavailable = new TextView(requireContext());
-            unavailable.setText(R.string.runtime_admin_services_unavailable);
-            serviceRows.addView(unavailable);
+            serviceRows.addView(UiFactory.emptyState(requireContext(),
+                    getString(R.string.runtime_admin_services_unavailable)));
             return;
         }
         for (var service : services) {
             LinearLayout row = new LinearLayout(requireContext());
             row.setOrientation(LinearLayout.VERTICAL);
-            TextView label = new TextView(requireContext());
             String name = serviceLabel(service.id());
-            label.setText(getString(R.string.runtime_admin_service_row, name,
-                    getString(service.running() ? R.string.runtime_admin_state_running
-                                                : R.string.runtime_admin_state_stopped),
-                    getString(service.configured() ? R.string.value_yes : R.string.value_no)));
+            TextView label = UiFactory.body(requireContext(),
+                    getString(R.string.runtime_admin_service_row, name,
+                            getString(service.running() ? R.string.runtime_admin_state_running
+                                                        : R.string.runtime_admin_state_stopped),
+                            getString(service.configured() ? R.string.value_yes
+                                                           : R.string.value_no)));
             row.addView(label);
             MaterialButton toggle = UiFactory.button(requireContext());
             boolean start = !service.running();
@@ -562,14 +553,15 @@ public final class RuntimeAdminFragment extends Fragment {
         }
     }
 
-    private static String serviceLabel(String id) {
-        return switch (id == null ? "" : id) {
-            case "sam" -> "SAM";
-            case "bob" -> "BOB";
-            case "i2cp" -> "I2CP";
-            case "i2pcontrol" -> "I2PControl";
-            default -> "?";
+    private String serviceLabel(String id) {
+        int label = switch (id == null ? "" : id) {
+            case "sam" -> R.string.services_sam;
+            case "bob" -> R.string.services_bob;
+            case "i2cp" -> R.string.services_i2cp;
+            case "i2pcontrol" -> R.string.services_i2pcontrol;
+            default -> 0;
         };
+        return label == 0 ? "?" : getString(label);
     }
 
     private void confirmServiceToggle(String id, boolean enabled) {
@@ -639,22 +631,17 @@ public final class RuntimeAdminFragment extends Fragment {
         }
         sybilStatus.setText(text);
         if (sybil.rows().isEmpty()) {
-            TextView empty = new TextView(requireContext());
-            empty.setText(R.string.runtime_admin_sybil_empty);
-            sybilRows.addView(empty);
+            sybilRows.addView(UiFactory.emptyState(requireContext(),
+                    getString(R.string.runtime_admin_sybil_empty)));
             return;
         }
         for (var entry : sybil.rows()) {
-            TextView row = new TextView(requireContext());
             String reasons = String.join("\n", entry.reasons());
-            if (reasons.isEmpty()) {
-                row.setText(getString(
-                        R.string.runtime_admin_sybil_entry, entry.hash(), entry.points()));
-            } else {
-                row.setText(getString(R.string.runtime_admin_sybil_entry_reasons, entry.hash(),
-                        entry.points(), reasons));
-            }
-            sybilRows.addView(row);
+            String label = reasons.isEmpty()
+                    ? getString(R.string.runtime_admin_sybil_entry, entry.hash(), entry.points())
+                    : getString(R.string.runtime_admin_sybil_entry_reasons, entry.hash(),
+                              entry.points(), reasons);
+            sybilRows.addView(UiFactory.body(requireContext(), label));
         }
     }
 
@@ -815,8 +802,7 @@ public final class RuntimeAdminFragment extends Fragment {
         for (var service : page.services()) {
             LinearLayout row = new LinearLayout(requireContext());
             row.setOrientation(LinearLayout.VERTICAL);
-            TextView label = new TextView(requireContext());
-            label.setText(
+            TextView label = UiFactory.body(requireContext(),
                     getString(R.string.runtime_admin_tunnel_row, service.name(), service.kind(),
                             getString(service.running() ? R.string.runtime_admin_state_running
                                                         : R.string.runtime_admin_state_stopped)));
@@ -843,8 +829,7 @@ public final class RuntimeAdminFragment extends Fragment {
             row.addView(label);
             String address = RuntimeAdminPolicy.publicAddress(service);
             if (!address.isEmpty()) {
-                var text = new TextView(requireContext());
-                text.setText(address);
+                var text = UiFactory.body(requireContext(), address);
                 text.setTextIsSelectable(true);
                 row.addView(text);
                 var share = UiFactory.button(requireContext());
@@ -911,9 +896,8 @@ public final class RuntimeAdminFragment extends Fragment {
             rows.addView(next);
         }
         if (page.services().isEmpty()) {
-            TextView empty = new TextView(requireContext());
-            empty.setText(R.string.runtime_admin_tunnels_empty);
-            rows.addView(empty);
+            rows.addView(UiFactory.emptyState(
+                    requireContext(), getString(R.string.runtime_admin_tunnels_empty)));
         }
     }
 
@@ -968,8 +952,7 @@ public final class RuntimeAdminFragment extends Fragment {
         final int expected = generation;
         UiFactory.Column column = UiFactory.scrollingColumn(requireContext());
         LinearLayout content = column.content();
-        TextView addressView = new TextView(requireContext());
-        addressView.setText(address);
+        TextView addressView = UiFactory.body(requireContext(), address);
         addressView.setTextIsSelectable(true);
         content.addView(addressView);
         var qr = new android.widget.ImageView(requireContext());
@@ -985,24 +968,22 @@ public final class RuntimeAdminFragment extends Fragment {
         content.addView(icon,
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT));
-        TextView iconStatus = new TextView(requireContext());
+        TextView iconStatus = UiFactory.supportingText(requireContext(), "");
         content.addView(iconStatus);
 
         content.addView(sectionTitle(R.string.identity_art_title));
-        TextView artHint = new TextView(requireContext());
-        artHint.setText(R.string.identity_art_hint);
-        content.addView(artHint);
-        TextView art = new TextView(requireContext());
+        content.addView(UiFactory.supportingText(
+                requireContext(), getString(R.string.identity_art_hint)));
+        TextView art = UiFactory.body(requireContext(), "");
         art.setTypeface(android.graphics.Typeface.MONOSPACE);
         art.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11);
         art.setHorizontallyScrolling(true);
         art.setContentDescription(getString(R.string.identity_art_accessibility, address));
         content.addView(art);
-        TextView artStatus = new TextView(requireContext());
+        TextView artStatus = UiFactory.supportingText(requireContext(), "");
         content.addView(artStatus);
-        TextView trust = new TextView(requireContext());
-        trust.setText(R.string.identity_art_trust_note);
-        content.addView(trust);
+        content.addView(UiFactory.supportingText(
+                requireContext(), getString(R.string.identity_art_trust_note)));
 
         showDialog(token,
                 UiFactory.review(requireContext())
@@ -1754,13 +1735,10 @@ public final class RuntimeAdminFragment extends Fragment {
 
     private TextInputEditText profileField(
             LinearLayout content, int hint, String value, int limit, boolean numeric) {
-        var layout = new TextInputLayout(requireContext());
-        layout.setHint(getString(hint));
-        var input = UiFactory.technicalField(layout, limit, numeric);
-        input.setText(value);
-        layout.addView(input);
-        content.addView(layout);
-        return input;
+        var field = UiFactory.field(requireContext(), hint, limit, numeric);
+        field.input().setText(value);
+        content.addView(field.layout());
+        return field.input();
     }
 
     private void routerFilters(UiDialogEpoch.Token token) {
@@ -1864,9 +1842,8 @@ public final class RuntimeAdminFragment extends Fragment {
                 return;
             }
             var column = UiFactory.scrollingColumn(requireContext());
-            var hint = new TextView(requireContext());
-            hint.setText(page.rows().isEmpty() ? R.string.pool_none : R.string.pool_order);
-            column.content().addView(hint);
+            column.content().addView(UiFactory.supportingText(requireContext(),
+                    getString(page.rows().isEmpty() ? R.string.pool_none : R.string.pool_order)));
             for (int i = 0; i < page.rows().size(); ++i) {
                 int ordinal = offset + i + 1;
                 var item = page.rows().get(i);

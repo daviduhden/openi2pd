@@ -74,7 +74,7 @@ Defines native Android application resources.
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/service_banner_retry"
-                style="@style/Widget.Material3.Button.TextButton"
+                style="@style/Widget.OpenI2Pd.TextButton"
                 android:layout_width="@dimen/touch_target"
                 android:layout_height="@dimen/touch_target"
                 android:contentDescription="@string/action_retry"

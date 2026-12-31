@@ -19,6 +19,8 @@ package dev.uhden.i2pd.router;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -31,12 +33,15 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatDelegate;
 import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.os.LocaleListCompat;
 import androidx.lifecycle.ViewModel;
 import androidx.lifecycle.ViewModelProvider;
@@ -74,6 +79,8 @@ public class SettingsFragment extends PreferenceFragmentCompat {
     // PreferenceFragmentCompat saves even nonpersistent EditTextPreference
     // values in this child bundle. Router settings must come from the store.
     private static final String PREFERENCE_HIERARCHY = "android:preferences";
+    private static final String PERMISSION_ACCESS_LOCAL_NETWORK =
+            "android.permission.ACCESS_LOCAL_NETWORK";
 
     private static final ExecutorService CONFIG_IO = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "i2pd-settings-io");
@@ -107,10 +114,23 @@ public class SettingsFragment extends PreferenceFragmentCompat {
     private Map<String, String> configValues = Collections.emptyMap();
     private Draft draft;
     private AlertDialog editor;
+    private AlertDialog restartDialog;
+    private boolean restartPending;
     private TextInputEditText field;
     private final Map<String, Kind> editKinds = new HashMap<>();
     private boolean viewDestroyed;
     private final UiDialogEpoch dialogs = new UiDialogEpoch();
+    private final ActivityResultLauncher<String> localNetworkPermission =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
+                if (!isAdded() || getView() == null || viewDestroyed || !isResumed())
+                    return;
+                refreshLocalNetworkPermission();
+                Toast.makeText(requireContext(),
+                             granted ? R.string.pref_local_network_granted
+                                     : R.string.pref_local_network_denied,
+                             Toast.LENGTH_SHORT)
+                        .show();
+            });
     /*
      * View generation. Every asynchronous configuration load or save
      * captures the current value and is applied only while it still
@@ -166,6 +186,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
         bindSearch(view);
         bindAppearance();
         bindLanguagePreference();
+        bindLocalNetworkPermission();
         enableConfigRows(false);
         // Autostart is an app-private marker, not RouterConfigStore state.
         // Register its listener without touching the filesystem on the UI
@@ -193,7 +214,11 @@ public class SettingsFragment extends PreferenceFragmentCompat {
         }
         editor = null;
         field = null;
+        restartPending = false;
         dialogs.dismissDialogs();
+        if (restartDialog != null && restartDialog.isShowing())
+            restartDialog.dismiss();
+        restartDialog = null;
     }
 
     @Override
@@ -222,6 +247,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
         super.onResume();
         refreshAutostart();
         bindNotificationSettings();
+        refreshLocalNetworkPermission();
         restoreEditor();
     }
 
@@ -264,6 +290,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                 var row = group.getPreference(j);
                 if (row.isSelectable() && !"notificationSettings".equals(row.getKey())
                         && !"autostartEnabled".equals(row.getKey())
+                        && !"localNetworkPermission".equals(row.getKey())
                         && !"uiLanguagePreference".equals(row.getKey())
                         && !row.getKey().startsWith("ui_"))
                     row.setEnabled(enabled);
@@ -391,6 +418,13 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                 editor = null;
                 field = null;
                 draft.close();
+                if (restartPending) {
+                    restartPending = false;
+                    mainHandler.post(() -> {
+                        if (!viewDestroyed && isAdded() && isResumed())
+                            showRestartDialog();
+                    });
+                }
             }
         });
         dialog.show();
@@ -429,9 +463,10 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                 return;
             String value = UiFactory.trimmed(String.valueOf(input.getText()), 512);
             if (!isValid(value, kind)) {
-                input.setError(getString(validationMessage(kind)));
+                box.setError(getString(validationMessage(kind)));
                 return;
             }
+            box.setError(null);
             if (!value.equals(preference.getText())) {
                 if (!preference.callChangeListener(value))
                     return;
@@ -552,6 +587,112 @@ public class SettingsFragment extends PreferenceFragmentCompat {
             }
             return true;
         });
+    }
+
+    /*
+     * Android 17 asks for local-network access before UPnP/SSDP can
+     * reach the gateway. The startup prompt runs once; this row keeps a
+     * discoverable status and lets the operator request the permission
+     * again or jump to the app's system settings after a denial.
+     */
+    private void bindLocalNetworkPermission() {
+        Preference preference = findPreference("localNetworkPermission");
+        if (preference == null)
+            return;
+        refreshLocalNetworkPermission();
+        preference.setOnPreferenceClickListener(ignored -> {
+            if (!isResumed() || isStateSaved())
+                return false;
+            if (Build.VERSION.SDK_INT < 37) {
+                Toast.makeText(requireContext(), R.string.pref_local_network_not_required,
+                             Toast.LENGTH_SHORT)
+                        .show();
+                return true;
+            }
+            if (hasLocalNetworkPermission()) {
+                Toast.makeText(requireContext(), R.string.pref_local_network_granted,
+                             Toast.LENGTH_SHORT)
+                        .show();
+                return true;
+            }
+            showLocalNetworkDialog();
+            return true;
+        });
+    }
+
+    private void refreshLocalNetworkPermission() {
+        if (getPreferenceScreen() == null)
+            return;
+        Preference preference = findPreference("localNetworkPermission");
+        if (preference == null)
+            return;
+        int summary;
+        if (Build.VERSION.SDK_INT < 37)
+            summary = R.string.pref_local_network_not_required;
+        else if (hasLocalNetworkPermission())
+            summary = R.string.pref_local_network_granted;
+        else
+            summary = R.string.pref_local_network_denied;
+        preference.setSummary(summary);
+    }
+
+    private boolean hasLocalNetworkPermission() {
+        return Build.VERSION.SDK_INT >= 37
+                && ContextCompat.checkSelfPermission(
+                           requireContext(), PERMISSION_ACCESS_LOCAL_NETWORK)
+                        == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void showLocalNetworkDialog() {
+        var token = dialogs.token();
+        if (!dialogs.isCurrent(token) || !isResumed() || isStateSaved())
+            return;
+        var dialog = UiFactory.review(requireContext())
+                             .setTitle(R.string.pref_local_network_title)
+                             .setMessage(R.string.pref_local_network_dialog)
+                             .setNegativeButton(R.string.action_cancel, null)
+                             .setNeutralButton(R.string.pref_local_network_open_settings,
+                                     (source, which) -> openAppSettings())
+                             .setPositiveButton(R.string.pref_local_network_request,
+                                     (source, which) -> requestLocalNetworkPermission())
+                             .create();
+        UiAppearance.protect(dialog);
+        var registration = dialogs.replace(token, dialog::dismiss);
+        if (registration == null)
+            return;
+        dialog.setOnDismissListener(ignored -> dialogs.dismissed(registration));
+        try {
+            dialog.show();
+        } catch (RuntimeException failure) {
+            dialogs.dismissed(registration);
+            throw failure;
+        }
+    }
+
+    private void requestLocalNetworkPermission() {
+        if (!isAdded() || isStateSaved())
+            return;
+        try {
+            localNetworkPermission.launch(PERMISSION_ACCESS_LOCAL_NETWORK);
+        } catch (RuntimeException unavailable) {
+            Toast.makeText(requireContext(), R.string.pref_local_network_unavailable,
+                         Toast.LENGTH_SHORT)
+                    .show();
+        }
+    }
+
+    private void openAppSettings() {
+        if (!isAdded() || isStateSaved())
+            return;
+        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + requireContext().getPackageName()));
+        try {
+            startActivity(intent);
+        } catch (RuntimeException unavailable) {
+            Toast.makeText(requireContext(), R.string.pref_local_network_unavailable,
+                         Toast.LENGTH_SHORT)
+                    .show();
+        }
     }
 
     private void bindAutostart(boolean enabled) {
@@ -1006,18 +1147,32 @@ public class SettingsFragment extends PreferenceFragmentCompat {
      */
     private void showRestartDialog() {
         var token = dialogs.token();
-        if (!(getActivity() instanceof MainActivity activity) || !canRestart(token))
+        if (!(getActivity() instanceof MainActivity activity) || !dialogs.isCurrent(token))
             return;
+        boolean canConfirm = canRestart(token);
+        boolean editorShowing = editor != null && editor.isShowing();
+        boolean dialogShowing = restartDialog != null && restartDialog.isShowing();
+        if (SettingsRestart.shouldDefer(canConfirm, editorShowing, dialogShowing)) {
+            restartPending = true;
+            return;
+        }
+        if (!SettingsRestart.canOffer(canConfirm, editorShowing, dialogShowing))
+            return;
+        restartPending = false;
         var dialog = activity.confirm(R.string.pref_restart_required_title,
                 R.string.pref_restart_required_message, R.string.pref_restart_now,
                 () -> canRestart(token), viewModel::restartRouter);
-        if (dialog != null)
+        if (dialog != null) {
+            restartDialog = dialog;
             dialog.getButton(DialogInterface.BUTTON_NEGATIVE).setText(R.string.pref_later);
+        }
     }
 
     private boolean canRestart(UiDialogEpoch.Token token) {
-        return dialogs.maySubmit(
-                       token, isResumed() && !isStateSaved(), editor != null && editor.isShowing())
-                && UiFormat.canRestart(viewModel.getSnapshot().getValue());
+        RouterViewModel local = viewModel;
+        boolean routerCanRestart =
+                local != null && UiFormat.canRestart(local.getSnapshot().getValue());
+        return SettingsRestart.canConfirm(dialogs.isCurrent(token), isResumed(), isStateSaved(),
+                isAdded() && getView() != null && local != null, routerCanRestart);
     }
 }

@@ -344,6 +344,23 @@ jobs:
             '<testcase name="staleEmptyPageCorrectsToLastRetainedPage"/>' \
             '<testcase name="displayedRangeIsClampedAndNeverExceedsTotal"/>' \
             '</testsuite>' > "$fixture/TEST-unit-comment.xml"
+          printf '%s\n' \
+            '<testsuite name="dev.uhden.i2pd.router.SettingsRestartTest" tests="3" errors="0" failures="0">' \
+            '<testcase name="switchAndListSavesNeedNoEditorToOfferRestart"/>' \
+            '<testcase name="staleOrBackgroundViewsCannotConfirmRestart"/>' \
+            '<testcase name="closingEditorDefersAndShowingDialogPreventsStacking"/>' \
+            '</testsuite>' > "$fixture/TEST-unit-settings.xml"
+          printf '%s\n' \
+            '<testsuite name="dev.uhden.i2pd.router.HostsExportFilterTest" tests="2" errors="0" failures="0">' \
+            '<testcase name="buildsTheExistingWireCommandForEachScope"/>' \
+            '<testcase name="rejectsUnboundedOrWhitespacePrefixes"/>' \
+            '</testsuite>' > "$fixture/TEST-unit-hosts.xml"
+          printf '%s\n' \
+            '<testsuite name="dev.uhden.i2pd.router.TorrentInputPolicyTest" tests="3" errors="0" failures="0">' \
+            '<testcase name="pageNumbersMapToBoundedOffsets"/>' \
+            '<testcase name="rejectsInvalidAndOutOfRangePageNumbers"/>' \
+            '<testcase name="searchFilterTrimsAndEnforcesTheWireBound"/>' \
+            '</testsuite>' > "$fixture/TEST-unit-torrent.xml"
           sh android/tools/check-junit-reports.sh "$fixture" --require-unit-tests
           if sh android/tools/check-junit-reports.sh "$fixture" --require-unit-tests --require-applications; then
             echo "Missing application coverage accepted" >&2
@@ -361,6 +378,10 @@ jobs:
             '<testsuite name="dev.uhden.i2pd.router.RouterControlClientDeviceTest" tests="1" errors="0" failures="0">' \
             '<testcase name="binderFailureFailsPendingOnceAndFencesLaterRequests"/>' \
             '</testsuite>' > "$fixture/TEST-device-client.xml"
+          printf '%s\n' \
+            '<testsuite name="dev.uhden.i2pd.router.SettingsAppearanceTest" tests="1" errors="0" failures="0">' \
+            '<testcase name="logsClaimCaptureProtectionWhileVisible"/>' \
+            '</testsuite>' > "$fixture/TEST-device-settings.xml"
           sh android/tools/check-junit-reports.sh "$fixture" --require-device-tests
           rm -f "$fixture"/TEST-device-*.xml
           sh android/tools/check-junit-reports.sh android/app/build/test-results/testDebugUnitTest \

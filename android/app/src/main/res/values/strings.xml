@@ -93,6 +93,17 @@ Defines native Android application resources.
     <string name="services_bob" translatable="false">BOB</string>
     <string name="services_sam" translatable="false">SAM</string>
     <string name="services_i2cp" translatable="false">I2CP</string>
+    <string name="services_i2pcontrol" translatable="false">I2PControl</string>
+    <string name="dashboard_queue_netdb" translatable="false">netDb</string>
+    <string name="dashboard_queue_tunnel" translatable="false">Tunnel</string>
+    <string name="dashboard_queue_build" translatable="false">Build</string>
+    <string name="dashboard_queue_log" translatable="false">Log</string>
+    <string name="dashboard_service_ntcp2_ssu2" translatable="false">NTCP2/SSU2</string>
+    <string name="log_window_netdb" translatable="false">netDb</string>
+    <string name="log_window_tunnel" translatable="false">Tunnel</string>
+    <string name="log_window_i2psnark" translatable="false">I2PSnark</string>
+    <string name="log_window_streaming" translatable="false">Streaming</string>
+    <string name="term_routerinfo" translatable="false">RouterInfo</string>
 
     <string name="menu_item_battery_optimizations_str">Battery Optimizations</string>
     <string name="battery_optimizations_enabled">Battery optimizations enabled</string>
@@ -398,6 +409,14 @@ Defines native Android application resources.
     <string name="pref_notifications_enabled">Notifications are enabled. Tap to manage.</string>
     <string name="pref_notifications_disabled">Notifications are disabled. Tap to grant access.</string>
     <string name="pref_notifications_unavailable">Notification settings are unavailable.</string>
+    <string name="pref_local_network_title">Local network access</string>
+    <string name="pref_local_network_granted">Granted. UPnP can reach the local gateway.</string>
+    <string name="pref_local_network_denied">Not granted. UPnP port mapping is unavailable. Tap to allow access or open app settings.</string>
+    <string name="pref_local_network_not_required">Not required on this Android version.</string>
+    <string name="pref_local_network_dialog">Local network access lets UPnP configure the gateway on Android 17 and later. You can request it again or open the system settings for this app.</string>
+    <string name="pref_local_network_request">Request permission</string>
+    <string name="pref_local_network_open_settings">Open app settings</string>
+    <string name="pref_local_network_unavailable">Could not open the permission prompt or app settings.</string>
     <string name="pref_autostart_failed">Could not change the start-at-boot setting.</string>
     <string name="pref_autostart_read_failed">Could not read the start-at-boot setting.</string>
     <string name="pref_ipv4_title">Enable IPv4</string>
@@ -1048,7 +1067,13 @@ Defines native Android application resources.
     <string name="book_review">Review signed changes</string>
     <string name="hosts_import">Import hosts.txt</string>
     <string name="hosts_export">Export hosts.txt</string>
-    <string name="hosts_scope">a all, f feeds, u other + prefix or *</string>
+    <string name="hosts_scope">Entry source</string>
+    <string name="hosts_scope_all">All entries</string>
+    <string name="hosts_scope_feeds">Subscriptions</string>
+    <string name="hosts_scope_other">Other sources</string>
+    <string name="hosts_prefix">Name prefix (or * for all)</string>
+    <string name="hosts_prefix_helper">Wildcard * exports every matching name.</string>
+    <string name="hosts_prefix_invalid">Use * or a prefix of up to 255 letters, digits, dots, hyphens or underscores.</string>
     <string name="hosts_review">Review transfer</string>
     <string name="hosts_alternatives">Include alternative destinations</string>
     <string name="hosts_saved">Export saved</string>
@@ -1117,6 +1142,10 @@ Defines native Android application resources.
     <string name="torrent_sort_size">Size</string>
     <string name="torrent_sort_ratio">Share ratio</string>
     <string name="torrent_jump">Go to page</string>
+    <string name="torrent_jump_page_hint">Page number</string>
+    <string name="torrent_jump_page_range">Page 1–%1$d</string>
+    <string name="torrent_jump_invalid">Enter a page number from 1 to %1$d.</string>
+    <string name="torrent_search_page_helper">Leave blank to clear the filter.</string>
     <string name="torrent_filter_invalid">Enter up to 256 UTF-8 bytes without control characters</string>
     <string name="torrent_web_retry">Retry in %1$s</string>
     <string name="torrent_magnet_sources">Include trackers</string>

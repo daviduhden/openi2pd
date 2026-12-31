@@ -4,18 +4,49 @@
     <integer name="navigation_duration">150</integer>
 
     <!-- A shape selector drives a spring independently of duration tokens.
-         Use a fixed shape and retain the focus stroke and pressed color. -->
+         Use a fixed shape and retain the focus stroke and pressed color.
+         Material 1.14.0 resolves motionSpring* through the stiffness and
+         damping pair in the referenced style; a very high critically
+         damped stiffness keeps those components effectively static. -->
     <attr name="openi2pdActionShape" format="reference" />
     <attr name="openi2pdRowShape" format="reference" />
+    <item name="reduced_motion_spring_stiffness" type="dimen" format="float">100000</item>
+    <item name="reduced_motion_spring_damping" type="dimen" format="float">1</item>
+    <style name="Motion.OpenI2Pd.ReducedMotion.Spring" parent="">
+        <item name="stiffness">@dimen/reduced_motion_spring_stiffness</item>
+        <item name="damping">@dimen/reduced_motion_spring_damping</item>
+    </style>
+    <style name="Widget.OpenI2Pd.ReducedMotion.ButtonGroup" parent="Widget.Material3Expressive.MaterialButtonGroup">
+        <item name="buttonSizeChange">@null</item>
+    </style>
     <style name="ThemeOverlay.OpenI2Pd.ReducedMotion" parent="">
         <item name="android:windowContentTransitions">false</item>
+        <item name="materialButtonGroupStyle">@style/Widget.OpenI2Pd.ReducedMotion.ButtonGroup</item>
         <item name="openi2pdActionShape">@style/ShapeAppearance.Material3.Corner.Full</item>
         <item name="openi2pdRowShape">@style/ShapeAppearance.Material3.Corner.Large</item>
-        <!-- Material text fields, navigation labels and selection indicators. -->
+        <!-- Material text fields, navigation labels, selection indicators,
+             progress and the Expressive component motion tokens. -->
+        <item name="motionDurationShort1">0</item>
         <item name="motionDurationShort2">0</item>
         <item name="motionDurationShort3">0</item>
         <item name="motionDurationShort4">0</item>
+        <item name="motionDurationMedium1">0</item>
+        <item name="motionDurationMedium2">0</item>
+        <item name="motionDurationMedium3">0</item>
         <item name="motionDurationMedium4">0</item>
+        <item name="motionDurationLong1">0</item>
         <item name="motionDurationLong2">0</item>
+        <item name="motionDurationLong3">0</item>
+        <item name="motionDurationLong4">0</item>
+        <item name="motionDurationExtraLong1">0</item>
+        <item name="motionDurationExtraLong2">0</item>
+        <item name="motionDurationExtraLong3">0</item>
+        <item name="motionDurationExtraLong4">0</item>
+        <item name="motionSpringFastSpatial">@style/Motion.OpenI2Pd.ReducedMotion.Spring</item>
+        <item name="motionSpringFastEffects">@style/Motion.OpenI2Pd.ReducedMotion.Spring</item>
+        <item name="motionSpringDefaultSpatial">@style/Motion.OpenI2Pd.ReducedMotion.Spring</item>
+        <item name="motionSpringDefaultEffects">@style/Motion.OpenI2Pd.ReducedMotion.Spring</item>
+        <item name="motionSpringSlowSpatial">@style/Motion.OpenI2Pd.ReducedMotion.Spring</item>
+        <item name="motionSpringSlowEffects">@style/Motion.OpenI2Pd.ReducedMotion.Spring</item>
     </style>
 </resources>

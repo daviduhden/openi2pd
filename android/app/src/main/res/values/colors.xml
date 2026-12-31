@@ -43,6 +43,8 @@ Defines native Android application resources.
     <color name="brand_on_surface">#162737</color>
     <color name="brand_surface_variant">#DCE7EF</color>
     <color name="brand_on_surface_variant">#3F5263</color>
+    <color name="brand_surface_dim">#DCE7EF</color>
+    <color name="brand_surface_bright">#FFFFFF</color>
     <color name="brand_outline">#5C6E7E</color>
     <color name="brand_outline_variant">#DCE7EF</color>
 
@@ -56,8 +58,26 @@ Defines native Android application resources.
     <color name="brand_surface_container_high">#DCE7EF</color>
     <color name="brand_surface_container_highest">#DCE7EF</color>
 
+    <!-- Fixed roles use the canonical light container values in both
+        themes. The palette has no separate fixed tones, so these stay
+        stable rather than flipping to dark containers. -->
+    <color name="brand_fixed_primary">#C8F5F2</color>
+    <color name="brand_fixed_primary_dim">#C8F5F2</color>
+    <color name="brand_on_fixed_primary">#003735</color>
+    <color name="brand_on_fixed_primary_variant">#003735</color>
+    <color name="brand_fixed_secondary">#D3E9FF</color>
+    <color name="brand_fixed_secondary_dim">#D3E9FF</color>
+    <color name="brand_on_fixed_secondary">#002F4F</color>
+    <color name="brand_on_fixed_secondary_variant">#002F4F</color>
+    <color name="brand_fixed_tertiary">#DCE7EF</color>
+    <color name="brand_fixed_tertiary_dim">#DCE7EF</color>
+    <color name="brand_on_fixed_tertiary">#162737</color>
+    <color name="brand_on_fixed_tertiary_variant">#162737</color>
+
     <!-- Interaction and semantic state roles. -->
     <color name="brand_selected">#D6F4F1</color>
+    <color name="brand_focus">#0067B1</color>
+    <color name="brand_disabled">#A7B5C0</color>
     <color name="brand_error">#B3261E</color>
     <color name="brand_on_error">#FFFFFF</color>
     <!-- Material 3 error containers; the palette defines the error

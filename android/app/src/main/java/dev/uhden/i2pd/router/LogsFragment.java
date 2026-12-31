@@ -105,6 +105,7 @@ public class LogsFragment extends Fragment {
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
             @Nullable Bundle savedInstanceState) {
+        UiAppearance.acquirePrivate(requireActivity(), this);
         return inflater.inflate(R.layout.fragment_logs, container, false);
     }
 
@@ -401,8 +402,13 @@ public class LogsFragment extends Fragment {
         viewModel.addressReview("LOG-WINDOWS", reply -> {
             if (!dialogs.finish(token, button))
                 return;
-            String[] names = {
-                    "NTCP2", "SSU2", "netDb", "Tunnel", "I2PSnark", "SAM", "I2CP", "Streaming"};
+            int[] nameIds = {R.string.network_ntcp2, R.string.network_ssu2,
+                    R.string.log_window_netdb, R.string.log_window_tunnel,
+                    R.string.log_window_i2psnark, R.string.services_sam, R.string.services_i2cp,
+                    R.string.log_window_streaming};
+            String[] names = new String[nameIds.length];
+            for (int i = 0; i < nameIds.length; ++i)
+                names[i] = getString(nameIds[i]);
             String[] lines = reply == null ? new String[0] : reply.split("\n");
             if (lines.length != names.length)
                 return;
@@ -473,6 +479,7 @@ public class LogsFragment extends Fragment {
         eventData = "";
         serviceConnected = false;
         viewModel = null;
+        UiAppearance.releasePrivate(requireActivity(), this);
         super.onDestroyView();
     }
 

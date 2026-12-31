@@ -32,11 +32,14 @@ openi2pd: presentation preferences and increased contrast.
         <item name="colorOnPrimaryContainer">@color/brand_on_primary_container</item>
     </style>
 
-    <!-- OLED always uses night resources. Keep raised surfaces distinct. -->
+    <!-- OLED always uses night resources. Keep raised surfaces distinct.
+         Override the dim/bright base roles so new Material components do
+         not flash gray before their container is composed. -->
     <style name="ThemeOverlay.OpenI2Pd.Oled" parent="">
         <item name="android:colorBackground">@android:color/black</item>
         <item name="colorSurface">@android:color/black</item>
         <item name="colorSurfaceDim">@android:color/black</item>
+        <item name="colorSurfaceBright">@android:color/black</item>
         <item name="colorSurfaceContainerLowest">@android:color/black</item>
     </style>
 
@@ -52,6 +55,20 @@ openi2pd: presentation preferences and increased contrast.
         <item name="colorError">@color/brand_on_error_container</item>
         <item name="colorOnError">@color/brand_surface</item>
         <item name="colorSurface">@color/brand_surface_container_lowest</item>
+        <item name="colorSurfaceDim">@color/brand_surface_container_lowest</item>
+        <item name="colorSurfaceBright">@color/brand_surface_container_lowest</item>
+        <item name="colorSurfaceInverse">@color/brand_on_surface</item>
+        <item name="colorOnSurfaceInverse">@color/brand_surface</item>
+        <item name="colorPrimaryInverse">@color/brand_inverse_primary</item>
+        <item name="android:colorBackground">@color/brand_surface_container_lowest</item>
+        <item name="colorSurfaceContainerLowest">@color/brand_surface_container_lowest</item>
+        <item name="colorSurfaceContainerLow">@color/brand_surface_container_lowest</item>
+        <item name="colorSurfaceContainer">@color/brand_surface_container_lowest</item>
+        <item name="colorSurfaceContainerHigh">@color/brand_surface_container_high</item>
+        <item name="colorSurfaceContainerHighest">@color/brand_surface_container_high</item>
+        <item name="colorSurfaceVariant">@color/brand_surface_container_high</item>
+        <item name="colorOnSurface">@color/brand_on_surface</item>
+        <item name="colorOnBackground">@color/brand_on_background</item>
         <item name="colorOnSurfaceVariant">@color/brand_on_surface</item>
         <item name="colorOutline">@color/brand_on_surface</item>
         <item name="colorOutlineVariant">@color/brand_outline</item>

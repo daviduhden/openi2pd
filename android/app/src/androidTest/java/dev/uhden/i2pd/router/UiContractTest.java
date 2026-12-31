@@ -20,12 +20,14 @@ import static org.junit.Assert.assertTrue;
 import android.content.Context;
 import android.content.res.Configuration;
 import android.content.res.TypedArray;
+import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.TextView;
 
+import androidx.appcompat.content.res.AppCompatResources;
 import androidx.core.view.ViewCompat;
 import androidx.test.annotation.UiThreadTest;
 import androidx.test.core.app.ApplicationProvider;
@@ -86,6 +88,12 @@ public final class UiContractTest {
         assertNotNull(security);
         assertNotNull(view.findViewById(R.id.text_trust));
         assertNotNull(view.findViewById(R.id.text_data_directory));
+        View logo = view.findViewById(R.id.about_logo);
+        assertNotNull(logo);
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO,
+                logo.getImportantForAccessibility());
+        assertNull(logo.getContentDescription());
+        assertNotNull(logo.getBackground());
     }
 
     @Test
@@ -159,6 +167,33 @@ public final class UiContractTest {
         assertEquals(night.getColor(R.color.brand_surface), nightSurface);
         assertTrue(
                 "the night surface must differ from the day surface", daySurface != nightSurface);
+    }
+
+    @Test
+    @UiThreadTest
+    public void aboutPlateAndMonochromeMarksStayAvailableInBothModes() {
+        for (int mode : new int[] {Configuration.UI_MODE_NIGHT_NO,
+                     Configuration.UI_MODE_NIGHT_YES}) {
+            Context context = resolution(mode);
+            assertEquals(Color.WHITE, context.getColor(R.color.ic_launcher_background));
+            assertNotNull(AppCompatResources.getDrawable(context, R.drawable.ic_logo));
+            assertNotNull(AppCompatResources.getDrawable(context, R.drawable.ic_logo_monochrome));
+            assertNotNull(AppCompatResources.getDrawable(context, R.drawable.ic_launcher_foreground));
+            assertNotNull(
+                    AppCompatResources.getDrawable(context, R.drawable.ic_launcher_monochrome));
+            assertNotNull(AppCompatResources.getDrawable(context, R.drawable.bg_logo_plate));
+        }
+    }
+
+    @Test
+    @UiThreadTest
+    public void settingsEmptyStateKeepsTextAndDecorativeIcon() {
+        View view = inflate(R.layout.settings_content);
+        TextView empty = view.findViewById(R.id.settings_empty);
+        assertNotNull(empty);
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, empty.getAccessibilityLiveRegion());
+        assertNotNull(empty.getCompoundDrawablesRelative()[1]);
+        assertTrue(empty.getText().length() > 0);
     }
 
     @Test

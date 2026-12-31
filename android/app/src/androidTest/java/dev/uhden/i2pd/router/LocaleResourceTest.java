@@ -99,6 +99,9 @@ public final class LocaleResourceTest {
             R.string.about_security_credentials,
             R.string.mail_reply_all,
             R.string.irc_invited,
+            R.string.pref_local_network_title,
+            R.string.hosts_scope_all,
+            R.string.torrent_jump_page_hint,
     };
 
     @Test

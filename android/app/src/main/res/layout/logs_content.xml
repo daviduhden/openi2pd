@@ -149,7 +149,7 @@ Defines native Android application resources.
         android:gravity="center"
         android:padding="@dimen/margin_medium"
         android:text="@string/logs_empty"
-        android:textAppearance="@style/TextAppearance.OpenI2Pd.Body"
+        android:textAppearance="@style/TextAppearance.OpenI2Pd.EmptyState"
         android:textColor="?attr/colorOnSurfaceVariant"
         android:visibility="gone"
         tools:visibility="visible" />
@@ -163,7 +163,7 @@ Defines native Android application resources.
         android:text="@string/log_window" />
     <com.google.android.material.button.MaterialButton
         android:id="@+id/button_clear_logs"
-        style="@style/Widget.OpenI2Pd.OutlinedButton"
+        style="@style/Widget.OpenI2Pd.DangerOutlinedButton"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="@dimen/margin_small"
