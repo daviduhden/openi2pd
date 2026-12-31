@@ -477,7 +477,8 @@ void TestBlockedClearnetTargets ()
 	for (const char * host : { "0.0.0.0", "10.1.2.3", "100.64.0.1", "127.0.0.1", "127.1.2.3", "169.254.169.254",
 			 "172.16.0.1", "172.31.255.255", "192.0.0.1", "192.168.1.1", "198.18.0.1", "198.19.255.255", "224.0.0.1",
 			 "255.255.255.255", "localhost", "localhost.", "app.localhost", "LOCALHOST", "127.1", "127.0.0.1.",
-			 "2130706433", "0" })
+			 "2130706433", "0", "0x7f.0.0.1", "0x7f000001", "0177.0.0.1", "0177.0.0.1:80",
+			 "127.0.0.1:80", "localhost:80", "[::1]:80", "0x0a000001", "0x08080808" })
 		assert (i2p::proxy::IsBlockedClearnetTarget (host));
 
 	// IPv6 loopback, unspecified, link-local, unique-local and multicast,
@@ -489,7 +490,19 @@ void TestBlockedClearnetTargets ()
 	// address. A second, divergent classifier used to accept these while
 	// the outproxy connected to loopback.
 	for (const char * host : { "::ffff:127.0.0.1", "::ffff:10.0.0.1", "::ffff:192.168.0.1", "::ffff:169.254.169.254",
-			 "::127.0.0.1", "[::ffff:127.0.0.1]" })
+			 "::127.0.0.1", "[::ffff:127.0.0.1]", "::ffff:7f00:1", "::ffff:127.0.0.1.",
+			 "::ffff:0:127.0.0.1", "2002:7f00:1::" })
+		assert (i2p::proxy::IsBlockedClearnetTarget (host));
+
+	// Noncanonical embedded IPv4 spellings, zone identifiers and malformed
+	// bracket/port authority forms fail closed before any resolver sees the
+	// original text.
+	for (const char * host : { "::ffff:0177.0.0.1", "::ffff:127.1", "[::ffff:0177.0.0.1]:80",
+			 "::ffff:0x7f.0.0.1", "::0177.0.0.1", "::127.1", "::ffff:127.0.0.01", "::ffff:0:0177.0.0.1",
+			 "::ffff:127.0.0.1:80", "[::ffff:127.1]:443", "[::ffff:0x7f.0.0.1]:443", "fe80::1%eth0",
+			 "[fe80::1%25eth0]:80", "2001:db8::1%eth0", "64:ff9b::127.1", "64:ff9b::0177.0.0.1",
+			 "64:ff9b::0x7f.0.0.1", "[::1]:0", "[::1]:65536", "[::1]:abc", "[::1",
+			 "[example.com]", "[example.com]:80" })
 		assert (i2p::proxy::IsBlockedClearnetTarget (host));
 
 	// The NAT64 well-known prefix embeds IPv4 in the last four bytes; the
@@ -501,8 +514,79 @@ void TestBlockedClearnetTargets ()
 	// Globally reachable literals and plain names stay allowed; a name is
 	// resolved by the outproxy, so it cannot be classified here.
 	for (const char * host : { "1.1.1.1", "8.8.8.8", "198.20.0.0", "93.184.216.34", "2606:4700:4700::1111",
-			 "::ffff:8.8.8.8", "64:ff9b::808:808", "example.com", "example.i2p", "", "not-an-address", "8.8.8.8:80" })
+			 "[2606:4700:4700::1111]:443", "::ffff:8.8.8.8", "[::ffff:8.8.8.8]:80", "::ffff:808:808",
+			 "::ffff:0:8.8.8.8", "64:ff9b::808:808", "64:ff9b::8.8.8.8", "[64:ff9b::808:808]:443",
+			 "2002:0808:0808::", "example.com", "example.i2p", "", "not-an-address", "8.8.8.8:80" })
 		assert (!i2p::proxy::IsBlockedClearnetTarget (host));
+}
+
+void TestProxyAuthorityNumericTargets ()
+{
+	using i2p::proxy::ClassifyRequestTarget;
+	using i2p::proxy::IsBlockedClearnetTarget;
+	using i2p::proxy::ProxyTargetError;
+
+	// Canonical public IPv6 CONNECT and absolute forms keep their existing
+	// parse and remain reachable.
+	const auto publicConnect = ClassifyRequestTarget ("CONNECT", "[2606:4700:4700::1111]:443", { }, true);
+	assert (publicConnect.IsValid ());
+	assert (publicConnect.useConnect && publicConnect.scheme == "https");
+	assert (publicConnect.host == "2606:4700:4700::1111" && publicConnect.port == 443);
+	assert (!IsBlockedClearnetTarget (publicConnect.host));
+	const auto publicAbsolute = ClassifyRequestTarget ("GET", "http://[2606:4700:4700::1111]/", { });
+	assert (publicAbsolute.IsValid ());
+	assert (publicAbsolute.host == "2606:4700:4700::1111" && publicAbsolute.port == 80);
+	assert (!IsBlockedClearnetTarget (publicAbsolute.host));
+
+	// Canonical embedded IPv4 authorities parse, then the host classifier
+	// refuses the decoded loopback bytes before any outproxy handshake.
+	const auto loopbackConnect = ClassifyRequestTarget ("CONNECT", "[::ffff:127.0.0.1]:443", { }, true);
+	assert (loopbackConnect.IsValid ());
+	assert (loopbackConnect.host == "::ffff:127.0.0.1" && loopbackConnect.port == 443);
+	assert (IsBlockedClearnetTarget (loopbackConnect.host));
+	const auto loopbackAbsolute = ClassifyRequestTarget ("GET", "http://[::ffff:127.0.0.1]/", { });
+	assert (loopbackAbsolute.IsValid ());
+	assert (loopbackAbsolute.host == "::ffff:127.0.0.1" && loopbackAbsolute.port == 80);
+	assert (IsBlockedClearnetTarget (loopbackAbsolute.host));
+	const auto loopbackOrigin = ClassifyRequestTarget ("GET", "/", "[::ffff:127.0.0.1]:80");
+	assert (loopbackOrigin.IsValid ());
+	assert (loopbackOrigin.host == "::ffff:127.0.0.1" && loopbackOrigin.port == 80);
+	assert (IsBlockedClearnetTarget (loopbackOrigin.host));
+
+	// Noncanonical or ambiguous embedded numeric authorities are rejected
+	// as malformed at parse time.
+	for (const char * target : { "[::ffff:0177.0.0.1]:443", "[::ffff:127.1]:443", "[::ffff:0x7f.0.0.1]:443",
+			 "[::ffff:127.0.0.01]:443", "[fe80::1%eth0]:443", "[fe80::1%25eth0]:443", "[::1" })
+	{
+		const auto result = ClassifyRequestTarget ("CONNECT", target, { }, true);
+		assert (!result.IsValid ());
+		assert (result.error == ProxyTargetError::Malformed);
+	}
+	for (const char * target : { "http://[::ffff:0177.0.0.1]/", "http://[::ffff:127.1]/",
+			 "http://[::ffff:0x7f.0.0.1]/", "http://[::ffff:127.0.0.01]/", "http://[fe80::1%25eth0]/" })
+	{
+		const auto result = ClassifyRequestTarget ("GET", target, { });
+		assert (!result.IsValid ());
+		assert (result.error == ProxyTargetError::Malformed);
+	}
+	for (const char * host :
+		{ "[::ffff:0177.0.0.1]:80", "[::ffff:127.1]:80", "[::ffff:0x7f.0.0.1]:80", "[fe80::1%eth0]:80" })
+	{
+		const auto result = ClassifyRequestTarget ("GET", "/", host);
+		assert (!result.IsValid ());
+		assert (result.error == ProxyTargetError::Malformed);
+	}
+
+	// Syntactically valid noncanonical IPv4 authorities still parse as a
+	// host name, but the shared classifier blocks them before egress.
+	const auto noncanonicalV4Connect = ClassifyRequestTarget ("CONNECT", "0177.0.0.1:443", { }, true);
+	assert (noncanonicalV4Connect.IsValid ());
+	assert (noncanonicalV4Connect.host == "0177.0.0.1" && noncanonicalV4Connect.port == 443);
+	assert (IsBlockedClearnetTarget (noncanonicalV4Connect.host));
+	const auto noncanonicalV4Origin = ClassifyRequestTarget ("GET", "/", "127.1:80");
+	assert (noncanonicalV4Origin.IsValid ());
+	assert (noncanonicalV4Origin.host == "127.1" && noncanonicalV4Origin.port == 80);
+	assert (IsBlockedClearnetTarget (noncanonicalV4Origin.host));
 }
 
 void TestSocksFieldBounds ()
@@ -583,7 +667,9 @@ void TestStreamingExit ()
 	}
 	for (const auto mode : { Mode::Socks5, Mode::Connect })
 	{
-		for (const auto host : { "127.0.0.1", "127.1", "localhost", "localhost.", "::1", "site.i2p", "x\r\nY: z" })
+		for (const auto host : { "127.0.0.1", "127.1", "localhost", "localhost.", "::1", "site.i2p",
+				 "::ffff:127.0.0.1", "::ffff:0177.0.0.1", "::ffff:127.1", "::ffff:0x7f.0.0.1",
+				 "fe80::1%eth0", "x\r\nY: z" })
 		{
 			Handshake bad;
 			assert (bad.Start (mode, host, 443) == Step::Failed);
@@ -1422,6 +1508,7 @@ int main ()
 	TestChallengeResponse ();
 	TestNoCredentialForwarding ();
 	TestBlockedClearnetTargets ();
+	TestProxyAuthorityNumericTargets ();
 	TestSocksFieldBounds ();
 	TestSocksUserPass ();
 	TestSocksTransportReply ();

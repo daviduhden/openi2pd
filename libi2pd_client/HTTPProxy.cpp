@@ -178,62 +178,297 @@ namespace proxy
 
 	namespace
 	{
-		// inet_aton-style 1..4 part decimal IPv4 notation (for example
-		// `127.1` or the integer form `2130706433`). Resolvers accept
-		// these spellings for the same loopback/private hosts.
-		bool ParseLegacyIpv4 (std::string_view host, std::array<std::uint8_t, 4> & bytes) noexcept
+		// Noncanonical numeric literals (decimal shorthand, octal, hex,
+		// mixed forms) are interpreted differently by resolver/outproxy
+		// implementations. Require the canonical four-part decimal IPv4
+		// spelling for any otherwise numeric host and reject invalid or
+		// alternate spellings before resolution.
+		bool ParseCanonicalIpv4 (std::string_view host, std::array<std::uint8_t, 4> & bytes) noexcept
 		{
 			if (host.empty () || host.size () > 15) return false;
-			std::array<std::uint32_t, 4> parts { };
-			std::size_t count = 0, start = 0;
-			while (true)
+			std::size_t start = 0;
+			for (std::size_t i = 0; i < 4; ++i)
 			{
-				const auto dot = host.find ('.', start);
+				const auto dot = i == 3 ? std::string_view::npos : host.find ('.', start);
+				if ((i == 3 && dot != std::string_view::npos) || (i != 3 && dot == std::string_view::npos)) return false;
 				const auto token
 					= host.substr (start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
-				if (token.empty () || token.size () > 10 || count >= parts.size ()) return false;
-				std::uint64_t value = 0;
+				if (token.empty () || token.size () > 3) return false;
+				if (token.size () > 1 && token.front () == '0') return false;
+				unsigned int value = 0;
 				for (const char ch : token)
 				{
 					if (ch < '0' || ch > '9') return false;
-					value = value * 10 + static_cast<std::uint64_t> (ch - '0');
-					if (value > 0xffffffffULL) return false;
+					value = value * 10 + static_cast<unsigned int> (ch - '0');
 				}
-				parts[count++] = static_cast<std::uint32_t> (value);
-				if (dot == std::string_view::npos) break;
-				start = dot + 1;
+				if (value > 255) return false;
+				bytes[i] = static_cast<std::uint8_t> (value);
+				if (i != 3) start = dot + 1;
 			}
-			if (!count) return false;
-			// Every part except the last is one octet; the last fills the
-			// remaining bytes. A single integer is the complete address.
-			for (std::size_t i = 0; i + 1 < count; ++i)
-				if (parts[i] > 0xff) return false;
-			const unsigned int leadingOctets = static_cast<unsigned int> (count - 1);
-			if (parts[count - 1] > (0xffffffffULL >> (leadingOctets * 8))) return false;
-			std::uint32_t address = parts[count - 1];
-			for (std::size_t i = 0; i + 1 < count; ++i) address |= parts[i] << (8 * (3 - i));
-			bytes[0] = static_cast<std::uint8_t> (address >> 24);
-			bytes[1] = static_cast<std::uint8_t> (address >> 16);
-			bytes[2] = static_cast<std::uint8_t> (address >> 8);
-			bytes[3] = static_cast<std::uint8_t> (address);
 			return true;
+		}
+
+		bool IsNumericLikeHostname (std::string_view host) noexcept
+		{
+			if (host.empty ()) return false;
+			std::size_t start = 0;
+			for (;;)
+			{
+				const auto dot = host.find ('.', start);
+				const auto label
+					= host.substr (start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
+				if (label.empty ()) return false;
+				bool digits = true;
+				for (const char ch : label)
+					if (ch < '0' || ch > '9')
+					{
+						digits = false;
+						break;
+					}
+				if (!digits)
+				{
+					if (label.size () < 2 || label[0] != '0' || (label[1] != 'x' && label[1] != 'X'))
+						return false;
+					for (std::size_t i = 2; i < label.size (); ++i)
+					{
+						const char ch = label[i];
+						if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')))
+							return false;
+					}
+				}
+				if (dot == std::string_view::npos) return true;
+				start = dot + 1;
+				if (start >= host.size ()) return false;
+			}
+		}
+
+		bool ParseIpv6Group (std::string_view token, std::uint16_t & value) noexcept
+		{
+			if (token.empty () || token.size () > 4) return false;
+			unsigned int result = 0;
+			for (const char ch : token)
+			{
+				unsigned int digit = 0;
+				if (ch >= '0' && ch <= '9')
+					digit = static_cast<unsigned int> (ch - '0');
+				else if (ch >= 'a' && ch <= 'f')
+					digit = static_cast<unsigned int> (ch - 'a' + 10);
+				else if (ch >= 'A' && ch <= 'F')
+					digit = static_cast<unsigned int> (ch - 'A' + 10);
+				else
+					return false;
+				result = (result << 4) | digit;
+			}
+			value = static_cast<std::uint16_t> (result);
+			return true;
+		}
+
+		bool ParseIpv6Side (std::string_view side, bool allowEmbeddedIpv4,
+			std::array<std::uint16_t, 8> & words, std::size_t & count) noexcept
+		{
+			count = 0;
+			if (side.empty ()) return true;
+			std::size_t start = 0;
+			for (;;)
+			{
+				const auto colon = side.find (':', start);
+				const auto token
+					= side.substr (start, colon == std::string_view::npos ? std::string_view::npos : colon - start);
+				if (token.empty ()) return false;
+				if (token.find ('.') != std::string_view::npos)
+				{
+					// An embedded IPv4 suffix must be the final canonical
+					// four-part decimal token. Noncanonical octal, hex or
+					// shorthand spellings are refused instead of being fed
+					// to a platform parser with different rules.
+					if (!allowEmbeddedIpv4 || colon != std::string_view::npos) return false;
+					std::array<std::uint8_t, 4> v4 { };
+					if (!ParseCanonicalIpv4 (token, v4)) return false;
+					if (count > 6) return false;
+					words[count++] = static_cast<std::uint16_t> ((static_cast<unsigned int> (v4[0]) << 8) | v4[1]);
+					words[count++] = static_cast<std::uint16_t> ((static_cast<unsigned int> (v4[2]) << 8) | v4[3]);
+				}
+				else
+				{
+					std::uint16_t word = 0;
+					if (!ParseIpv6Group (token, word)) return false;
+					if (count >= 8) return false;
+					words[count++] = word;
+				}
+				if (colon == std::string_view::npos) break;
+				start = colon + 1;
+			}
+			return true;
+		}
+
+		// Strict textual IPv6 parser. Zone identifiers and malformed or
+		// ambiguous embedded IPv4 spellings are rejected so the caller can
+		// classify the same 16 bytes every platform/outproxy would use.
+		bool ParseCanonicalIpv6 (std::string_view host, std::array<std::uint8_t, 16> & bytes) noexcept
+		{
+			if (host.empty () || host.size () > 45) return false;
+			for (const char ch : host)
+			{
+				const bool allowed = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')
+					|| (ch >= 'A' && ch <= 'F') || ch == ':' || ch == '.';
+				if (!allowed) return false;
+			}
+			if (host.find (':') == std::string_view::npos) return false;
+
+			std::array<std::uint16_t, 8> leftWords { }, rightWords { }, words { };
+			std::size_t leftCount = 0, rightCount = 0;
+			const auto compressedAt = host.find ("::");
+			if (compressedAt != std::string_view::npos)
+			{
+				if (host.find ("::", compressedAt + 1) != std::string_view::npos) return false;
+				const auto left = host.substr (0, compressedAt);
+				const auto right = host.substr (compressedAt + 2);
+				if (!ParseIpv6Side (left, false, leftWords, leftCount)) return false;
+				if (!ParseIpv6Side (right, !right.empty (), rightWords, rightCount)) return false;
+				if (leftCount + rightCount >= 8) return false;
+				for (std::size_t i = 0; i < leftCount; ++i) words[i] = leftWords[i];
+				for (std::size_t i = 0; i < rightCount; ++i) words[8 - rightCount + i] = rightWords[i];
+			}
+			else
+			{
+				if (!ParseIpv6Side (host, true, words, leftCount)) return false;
+				if (leftCount != 8) return false;
+			}
+			for (std::size_t i = 0; i < words.size (); ++i)
+			{
+				bytes[i * 2] = static_cast<std::uint8_t> (words[i] >> 8);
+				bytes[i * 2 + 1] = static_cast<std::uint8_t> (words[i] & 0xff);
+			}
+			return true;
+		}
+
+		bool IsBlockedIpv6Bytes (const std::array<std::uint8_t, 16> & b) noexcept
+		{
+			const auto * p = b.data ();
+			bool allZero = true;
+			for (const auto byte : b)
+				if (byte != 0)
+				{
+					allZero = false;
+					break;
+				}
+			if (allZero) return true;
+			bool loopback = p[15] == 1;
+			for (std::size_t i = 0; i < 15 && loopback; ++i)
+				if (p[i] != 0) loopback = false;
+			if (loopback) return true;
+			if (p[0] == 0xff) return true; // multicast ff00::/8
+			if (p[0] == 0xfe && (p[1] & 0xc0) == 0x80) return true; // link-local fe80::/10
+			if ((p[0] & 0xfe) == 0xfc) return true; // unique-local fc00::/7
+
+			// NAT64 well-known prefix 64:ff9b::/96 embeds an IPv4 address in
+			// the last four bytes; the local-use 64:ff9b:1::/48 has an
+			// operator-defined embedding, so refuse it entirely.
+			if (p[0] == 0x00 && p[1] == 0x64 && p[2] == 0xff && p[3] == 0x9b)
+			{
+				if (p[4] == 0x00 && p[5] == 0x01) return true;
+				bool wellKnown = true;
+				for (std::size_t i = 4; i < 12; ++i)
+					if (p[i] != 0)
+					{
+						wellKnown = false;
+						break;
+					}
+				if (wellKnown) return IsBlockedIpv4Bytes (p + 12);
+			}
+
+			bool zeroTen = true;
+			for (std::size_t i = 0; i < 10; ++i)
+				if (p[i] != 0)
+				{
+					zeroTen = false;
+					break;
+				}
+			// ::ffff:a.b.c.d (v4-mapped) and ::a.b.c.d (v4-compatible).
+			if (zeroTen && ((p[10] == 0xff && p[11] == 0xff) || (p[10] == 0 && p[11] == 0)))
+				return IsBlockedIpv4Bytes (p + 12);
+
+			// ::ffff:0:a.b.c.d (IPv4-translated).
+			bool zeroEight = true;
+			for (std::size_t i = 0; i < 8; ++i)
+				if (p[i] != 0)
+				{
+					zeroEight = false;
+					break;
+				}
+			if (zeroEight && p[8] == 0xff && p[9] == 0xff && p[10] == 0 && p[11] == 0)
+				return IsBlockedIpv4Bytes (p + 12);
+
+			// 6to4 2002::/16 embeds the next IPv4 address in bytes 2..5.
+			if (p[0] == 0x20 && p[1] == 0x02) return IsBlockedIpv4Bytes (p + 2);
+			return false;
 		}
 	} // namespace
 
 	bool IsBlockedClearnetTarget (std::string_view host)
 	{
 		std::string value (host);
-		if (value.size () >= 2 && value.front () == '[' && value.back () == ']')
-			value = value.substr (1, value.size () - 2);
+		// Strip a syntactically valid numeric port or bracketed authority
+		// so a loopback/private or noncanonical numeric host cannot hide
+		// behind a port suffix. Malformed bracket or port syntax is refused
+		// rather than falling through as an unresolvable host name.
+		bool bracketed = false;
+		if (!value.empty () && value.front () == '[')
+		{
+			const auto close = value.find (']');
+			if (close == std::string::npos) return true;
+			const std::string_view suffix (value.data () + close + 1, value.size () - close - 1);
+			if (!suffix.empty ())
+			{
+				if (suffix.front () != ':' || suffix.size () < 2 || suffix.size () > 6) return true;
+				const auto port = suffix.substr (1);
+				if (port.find_first_not_of ("0123456789") != std::string_view::npos) return true;
+				unsigned int number = 0;
+				for (const char ch : port)
+					number = number * 10 + static_cast<unsigned int> (ch - '0');
+				if (number == 0 || number > 65535) return true;
+			}
+			value = value.substr (1, close - 1);
+			bracketed = true;
+			// Brackets in a URL authority only wrap an IPv6 literal. Do not
+			// let a bracketed DNS name bypass the canonical IPv6 check.
+			std::array<std::uint8_t, 16> bytes { };
+			if (!ParseCanonicalIpv6 (value, bytes)) return true;
+			return IsBlockedIpv6Bytes (bytes);
+		}
+		else
+		{
+			const auto colon = value.find (':');
+			if (colon != std::string::npos && value.find (':', colon + 1) == std::string::npos)
+			{
+				const auto port = std::string_view (value).substr (colon + 1);
+				if (port.empty () || port.size () > 5 || port.find_first_not_of ("0123456789") != std::string_view::npos)
+					return true;
+				unsigned int number = 0;
+				for (const char ch : port)
+					number = number * 10 + static_cast<unsigned int> (ch - '0');
+				if (number == 0 || number > 65535) return true;
+				value.resize (colon);
+			}
+		}
 		while (!value.empty () && value.back () == '.') value.pop_back ();
+		if (value.empty ()) return false;
 		if (boost::iequals (value, "localhost") || i2p::client::HasSuffixIgnoreCase (value, ".localhost")) return true;
-		// Resolvers treat numeric shorthand (`127.1`, `2130706433`)
-		// like dotted IPv4; classify it before falling through to host
-		// name handling.
-		if (value.find_first_not_of ("0123456789.") == std::string::npos)
+		if (value.find ('%') != std::string::npos) return true;
+		if (value.find (':') != std::string::npos)
+		{
+			std::array<std::uint8_t, 16> bytes { };
+			if (!ParseCanonicalIpv6 (value, bytes)) return true;
+			return IsBlockedIpv6Bytes (bytes);
+		}
+		// Resolvers treat numeric shorthand (`127.1`, `2130706433`),
+		// octal (`0177.0.0.1`) and hexadecimal (`0x7f.0.0.1`) spellings
+		// as IPv4; only canonical dotted decimal may proceed as a literal.
+		if (IsNumericLikeHostname (value))
 		{
 			std::array<std::uint8_t, 4> shorthand { };
-			if (ParseLegacyIpv4 (value, shorthand)) return IsBlockedIpv4Bytes (shorthand.data ());
+			if (!ParseCanonicalIpv4 (value, shorthand)) return true;
+			return IsBlockedIpv4Bytes (shorthand.data ());
 		}
 		boost::system::error_code ec;
 		auto address = boost::asio::ip::make_address (value, ec);
@@ -243,35 +478,6 @@ namespace proxy
 			const auto v4 = address.to_v4 ().to_bytes ();
 			return IsBlockedIpv4Bytes (v4.data ());
 		}
-		auto b = address.to_v6 ().to_bytes ();
-		if (address.to_v6 ().is_loopback () || address.to_v6 ().is_unspecified () || address.to_v6 ().is_multicast ()
-			|| (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) || (b[0] & 0xfe) == 0xfc)
-			return true;
-		// NAT64 well-known prefix 64:ff9b::/96 embeds an IPv4 address in the
-		// last four bytes; the local-use 64:ff9b:1::/48 has an
-		// operator-defined embedding, so refuse it entirely.
-		if (b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b)
-		{
-			if (b[4] == 0x00 && b[5] == 0x01) return true;
-			bool wellKnown = b[4] == 0 && b[5] == 0 && b[6] == 0 && b[7] == 0 && b[8] == 0 && b[9] == 0 && b[10] == 0
-				&& b[11] == 0;
-			if (wellKnown) return IsBlockedIpv4Bytes (b.data () + 12);
-		}
-		// An IPv4-embedded IPv6 spelling reaches the same host as the plain
-		// IPv4 address, but Asio classifies only the 16-byte form, so
-		// `::ffff:127.0.0.1` and `::127.0.0.1` used to pass this check while
-		// the outproxy connected to loopback. Decode the embedded address and
-		// apply the IPv4 rules to it. `::` and `::1` are already refused above.
-		bool zeroPrefix = true;
-		for (unsigned int i = 0; i < 10; ++i)
-			if (b[i] != 0)
-			{
-				zeroPrefix = false;
-				break;
-			}
-		if (!zeroPrefix) return false;
-		// ::ffff:a.b.c.d (v4-mapped) and ::a.b.c.d (v4-compatible).
-		if ((b[10] == 0xff && b[11] == 0xff) || (b[10] == 0 && b[11] == 0)) return IsBlockedIpv4Bytes (b.data () + 12);
 		return false;
 	}
 
@@ -433,13 +639,8 @@ namespace proxy
 
 		bool IsValidIpv6Literal (std::string_view value) noexcept
 		{
-			if (value.size () < 2 || value.size () > 45) return false;
-			for (const char ch : value)
-			{
-				const bool hex = (ch >= '0' && ch <= '9') || (LowerASCII (ch) >= 'a' && LowerASCII (ch) <= 'f');
-				if (!hex && ch != ':' && ch != '.') return false;
-			}
-			return value.find (':') != std::string_view::npos;
+			std::array<std::uint8_t, 16> bytes { };
+			return ParseCanonicalIpv6 (value, bytes);
 		}
 
 		/*
@@ -788,7 +989,7 @@ namespace proxy
 				result.error = ProxyTargetError::Malformed;
 				return result;
 			}
-			if (!url.ipv6 && !IsValidHostName (url.host))
+			if (url.ipv6 ? !IsValidIpv6Literal (url.host) : !IsValidHostName (url.host))
 			{
 				result.error = ProxyTargetError::Malformed;
 				return result;
@@ -829,7 +1030,7 @@ namespace proxy
 			result.error = ProxyTargetError::Malformed;
 			return result;
 		}
-		if (!url.ipv6 && !IsValidHostName (url.host))
+		if (url.ipv6 ? !IsValidIpv6Literal (url.host) : !IsValidHostName (url.host))
 		{
 			result.error = ProxyTargetError::Malformed;
 			return result;
@@ -2696,7 +2897,9 @@ namespace proxy
 		m_ClientRequestURL = m_RequestURL;
 		m_ClientRequestURL.schema = "";
 		m_ClientRequestURL.host = "";
-		std::string origURI = m_ClientRequest.uri; // TODO: what do we need to change uri for?
+		// HTTP proxies expect absolute-form; an I2P outproxy below restores
+		// the original origin-form request target.
+		std::string origURI = m_ClientRequest.uri;
 		m_ClientRequest.uri = m_ClientRequestURL.to_string ();
 
 		m_ClientRequest.write (m_ClientRequestBuffer);
