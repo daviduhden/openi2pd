@@ -234,8 +234,12 @@ instance state.
 `RouterConfigStore` validates bounded INI input and applies atomic file
 replacement. Settings and the setup wizard read and write the autostart
 marker on a worker with generation fencing and reject callbacks from
-retired views. Preserve existing keys and distinguish live changes, tunnel
-reloads and restarts.
+retired views. In Settings, the read and write workers catch runtime
+failures and recover from `CONFIG_IO` executor rejection. A rejected or
+failed write re-enables the row, restores the previously displayed value
+and reports the localized change failure; a failed read leaves the row
+usable and reports the localized read failure. Preserve existing keys and
+distinguish live changes, tunnel reloads and restarts.
 Router data lives under the app-specific `open-i2pd` directory. Torrent
 payload grants are separate from router configuration. See the
 [SAF broker reference](torrent/saf-storage.md) for grant and recovery
@@ -260,19 +264,41 @@ An empty list follows Android. Format visible numbers with the active
 resource locale. Classify technical tokens with `Locale.ROOT`. Keep
 addresses, file names, log text and wire values unchanged.
 
+Fastlane store metadata under `android/fastlane/metadata/android/` ships
+the same four locales: `en-US`, `es-ES`, `ru-RU` and `zh-CN`. Each has
+the unchanged `openi2pd` title, a short description and the existing I2P
+description translated without adding claims or download links. Keep
+those listings aligned with the English source and the in-app catalogs.
+
+## Activity context and night mode
+
+`MainActivity.attachBaseContext` reads the saved night-mode preference
+and applies it with `AppCompatDelegate.setDefaultNightMode(...)` before
+calling `super.attachBaseContext(base)`. It does not call `getDelegate()`
+before AppCompat has attached the activity base context. The per-activity
+theme overlays, dynamic color, contrast and motion preferences are applied
+in `onCreate` through `UiAppearance.prepare` after the base is attached.
+Keep this ordering; static inspection of the pinned dependency does not
+replace device validation: verify cold start, each saved theme on API 29
+and a current API, rotation, recreation and per-app locale changes.
+
 ## Verification by platform
 
 The [4.2.0 Android build](https://github.com/daviduhden/openi2pd/actions/runs/52054829465)
 and [production signer](https://github.com/daviduhden/openi2pd/actions/runs/52060925355)
 belong to the [published release](releases/4.2.0.md#release-evidence).
-Use the [validation matrix](ci/VALIDATION-MATRIX.md) to separate build,
+Use the [validation matrix](maintainers/continuous-integration.md) to separate build,
 emulator, signing and device evidence for subsequent revisions.
 
 Review `UiContractTest`, `TrafficPresentationTest`, `LiveTrafficHistoryTest`,
 `RouterStatusParserTest`, `UiDialogEpochTest`, `UiDialogLifecycleTest`,
 `MainActivityConfirmationTest`, `SettingsAppearanceTest` and
-`LocaleResourceTest` alongside the changed paths. Exercise boot,
-notification denial, rotation,
-process death, an expired drain, callback retirement, stale confirmations,
-real provider failures, TalkBack and in-place updates on the relevant
-devices. Record which cases ran and which remain open.
+`LocaleResourceTest` alongside the changed paths. The compile-free
+guards `tests/check-android-dialog-authority.cmake` and
+`android/tools/check-android-locales.pl` pin autostart worker recovery,
+the four-catalog feedback strings, the Fastlane locale inventory,
+night-mode attachment ordering and locale parity. Exercise boot,
+notification denial, rotation, process death, autostart failure paths,
+an expired drain, callback retirement, stale confirmations, real provider
+failures, TalkBack and in-place updates on the relevant devices. Record
+which cases ran and which remain open.

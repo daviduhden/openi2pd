@@ -97,7 +97,7 @@ A successful host compilation alone leaves all three questions open.
 ## Verification stages
 
 The [Android workflow](https://github.com/daviduhden/openi2pd/blob/main/.github/workflows/build-android.yml)
-records distinct results. Follow [supervisor review](ci/SUPERVISOR-APPROVAL.md)
+records distinct results. Follow [supervisor review](maintainers/continuous-integration.md)
 before scheduling a campaign.
 
 1. **Source review.** The configuration guard checks the toolchain,

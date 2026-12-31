@@ -14,7 +14,7 @@ unavailable.
 | Existing interface | Implementation | Owner / limits |
 |---|---|---|
 | `tui/Terminal.h` | `TerminalUnix.cpp` (ncursesw) / `TerminalWin32.cpp` (Win32 VT) | Presentation only; single console thread |
-| `applications/RouteGuard.*` | `tui/TuiClient.cpp` / `TuiClientWin32.cpp` | Two `APP-ROUTE` checks around loopback connect; local listener only |
+| `applications/RouteGuard.*` | `applications/RouteGuard.cpp` with `tui/TuiClient.cpp` / `TuiClientWin32.cpp` transport | Two `APP-ROUTE` checks around loopback connect; local listener only |
 | `applications/LocalSocket.*` | POSIX sockets / Winsock2 | Nonblocking, non-inheritable IPv4 loopback; one absolute deadline; no resolver |
 | `applications/PrivateStorage.*` | pinned POSIX descriptors / Win32 DACL handles | Owner-only private roots, no-follow/reparse rejection, atomic create/replace, cleanse on failure |
 | `applications/ConsoleRuntime.*` | POSIX signal/rlimit / Win32 console handler + UTF-8 args | Process startup and restoration before terminal init |

@@ -59,6 +59,10 @@ unavailable engine without trying to start a transfer.
 - `test-torrents-priorities`: skip/normal/high boundary pieces, selected
   completion, selected `GetLeft` versus full `GetFullLeft`, file-complete
   promotion inputs and the selected-seeding status.
+- `test-torrents-rpc`: loopback JSON-RPC `torrent-get` real-state fields and
+  table formatting, `session-get` UTF-8 paths/limits/sentinel, strict
+  unsupported `torrent-set` field rejection without partial mutation and
+  `trackerAdd`/`ids` scope and error-order rules.
 - `test-torrents-dht-interop`: secure compact nodes, token presence/expiry,
   XOR nearest selection, request/response caps, worst-case state filenames and
   bounded peer-value replies; `test-torrents-dht-persistence` covers delegated

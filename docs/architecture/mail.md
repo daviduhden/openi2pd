@@ -26,9 +26,9 @@ address book entry can change its mapping.
 The tunnel shares one 45-second deadline across connection, reads and
 writes. A cancellation or failed exchange retires the channel. The
 protocol layer has no automatic reconnect or alternate service.
-POP3 `USER` and `PASS`, IMAP `AUTHENTICATE PLAIN` and SMTP `AUTH LOGIN`
-disclose the credentials to their respective providers. Base64 is
-reversible. These operations provide no additional TLS or end-to-end
+POP3 `USER` and `PASS`, IMAP `AUTHENTICATE PLAIN` and SMTP `AUTH LOGIN` or
+`AUTH PLAIN` disclose the credentials to their respective providers. Base64
+is reversible. These operations provide no additional TLS or end-to-end
 protection.
 
 The caller owns password input. A synchronous login borrows it for
@@ -97,10 +97,30 @@ page. Only a complete refresh replaces the displayed snapshot.
 The terminal client selects one incoming protocol at startup.
 Both Unix and Windows accept `--imap`, which supplies the exact I2P
 comparison key for a native mail route from loopback port 7661 to remote
-port 143. Every IMAP operation
+port 143. `--imap-folder NAME` optionally selects one read-only mailbox
+other than INBOX for that IMAP mode; absence means INBOX. The option
+requires `--imap`, is accepted at most once, does not change the
+APP-ROUTE destination key and cannot be combined with external tunnel
+trust. The selected mailbox is fixed for the process; changing it requires
+restarting the client. Every IMAP operation
 requires a nonempty listener generation. Neither external tunnel trust
 nor a failed IMAP operation authorizes another incoming route. SMTP
 retains its fixed Postman destination and a fresh password prompt.
+
+`--imap-folder` takes a printable, display-safe UTF-8 mailbox name of at
+most 256 bytes. Empty values, invalid UTF-8, controls, bidirectional
+format overrides, leading or trailing spaces, and the list wildcards `*`
+and `%` are rejected before startup. Quotes, backslashes, ampersands,
+spaces and non-ASCII names are supported. The value is a display name,
+not a raw command fragment: IMAP4rev1 and dual-version sessions encode it
+with modified UTF-7 ([RFC 3501 section 5.1.3](https://www.rfc-editor.org/rfc/rfc3501.html#section-5.1.3),
+including `&-` for an ampersand), while IMAP4rev2-only sessions use
+Net-Unicode UTF-8 ([RFC 9051 section 5.1](https://www.rfc-editor.org/rfc/rfc9051.html#section-5.1)).
+The client then sends the validated mailbox as a quoted string with only
+`"` and `\` escaped; it never emits a mailbox literal. INBOX is the
+case-insensitive default alias and keeps the bare `EXAMINE INBOX` form.
+All other mailbox names are case-sensitive UTF-8 display names with a
+1,024-byte bounded wire/quoted representation.
 
 `mail/Imap.h` implements a bounded subset of
 [IMAP4rev1](https://www.rfc-editor.org/rfc/rfc3501.html) and
@@ -114,36 +134,44 @@ elicits a response. [PLAIN](https://www.rfc-editor.org/rfc/rfc4616.html#section-
 relies on protection supplied by the underlying I2P route. Anyone
 controlling either endpoint can recover the password.
 
-1. [EXAMINE INBOX](https://www.rfc-editor.org/rfc/rfc9051.html#section-6.3.3)
-   must supply FLAGS, EXISTS, a nonzero UIDVALIDITY and a tagged
-   `[READ-ONLY]` completion. [Rev1](https://www.rfc-editor.org/rfc/rfc3501.html#section-6.3.2)
+1. [EXAMINE](https://www.rfc-editor.org/rfc/rfc9051.html#section-6.3.3)
+   of the selected mailbox must supply FLAGS, EXISTS, a nonzero
+   UIDVALIDITY and a tagged `[READ-ONLY]` completion. The client never
+   sends SELECT or a read-write command. [Rev1](https://www.rfc-editor.org/rfc/rfc3501.html#section-6.3.2)
    also requires RECENT. A server offering both revisions stays in
    [rev1 mode](https://www.rfc-editor.org/rfc/rfc9051.html#appendix-A)
    because the client does not send ENABLE. With rev2 alone, the
-   client requires PERMANENTFLAGS, UIDNEXT and a LIST for a selectable
-   INBOX. A single legacy RECENT count is optional in rev2. LIST accepts
-   NIL or one quoted hierarchy delimiter and the bare or quoted name,
-   with no trailing attributes or literals.
+   client requires PERMANENTFLAGS, UIDNEXT and an untagged LIST for the
+   selected mailbox. A single legacy RECENT count is optional in rev2.
+   The client does not issue LIST to discover or enumerate folders. Any
+   LIST returned by EXAMINE accepts NIL or one quoted hierarchy delimiter
+   and a bare or quoted mailbox name, with no extended data, trailing
+   tokens or literals. Mailbox attributes reject `\Noselect`,
+   `\NonExistent` and contradictory state. A returned mailbox must match
+   the selected name exactly, except that INBOX remains case-insensitive.
    An empty mailbox skips FETCH. A nonempty one requires a
    complete `UID FETCH 1:* (UID RFC822.SIZE)` inventory. The number
    after the asterisk in a FETCH reply is a sequence number. The client
    checks each position once and requires strictly increasing nonzero
    [UIDs](https://www.rfc-editor.org/rfc/rfc9051.html#section-2.3.1.1)
    in sequence order. A supplied UIDNEXT must exceed every UID.
-2. `mail/ImapWorkspace.h` binds a selection to its account, listener
-   generation, INBOX UIDVALIDITY, UID and size. Reopening a selection
-   or loading a page checks all those identities against a fresh
-   inventory before requesting any content. A renumbered UID can still
-   match. A new UIDVALIDITY discards cache reuse on refresh and stops an
-   old selection before the inventory request. A metadata-only scan
-   never downloads headers or messages.
+2. `mail/ImapWorkspace.h` binds a selection to its account, a composite
+   listener-generation and canonical-mailbox identity, selected-mailbox
+   UIDVALIDITY, UID and size. Reopening a selection or loading a page
+   checks all those identities against a fresh inventory before
+   requesting any content. A selection or header cache from another
+   folder therefore fails even when the account and listener match. A
+   renumbered UID can still match. A new UIDVALIDITY discards cache reuse
+   on refresh and stops an old selection before the inventory request. A
+   metadata-only scan never downloads headers or messages.
 3. A refresh can reuse matching headers. An explicit page requests
    every eligible UID in one `BODY.PEEK[HEADER]` command.
    A read requests `BODY.PEEK[]` for one UID.
    [PEEK](https://www.rfc-editor.org/rfc/rfc9051.html#section-6.4.5)
    avoids setting the read flag. The only other selected-state
    operation is LOGOUT. There is no remote deletion, flag update,
-   automatic retry or persistent mailbox state.
+   folder creation/deletion/rename/copy/move, APPEND, automatic retry or
+   persistent mailbox state.
 4. `mail/ChannelInput.h` consumes the exact
    [literal length](https://www.rfc-editor.org/rfc/rfc9051.html#section-4.3)
    from the same buffer as the surrounding lines. Literal data can
@@ -191,14 +219,16 @@ The provider sees every recipient. The encoder uses UTC and a fixed
 The client parses complete [SMTP replies](https://www.rfc-editor.org/rfc/rfc5321.html#section-4.2).
 The greeting line of the EHLO response cannot grant a capability.
 The [AUTH extension](https://www.rfc-editor.org/rfc/rfc4954.html#section-3)
-must advertise LOGIN. Before each credential the client requires a
+must advertise LOGIN or PLAIN; LOGIN is preferred when both are offered.
+Before each credential the client requires a
 single-line 334 [challenge](https://www.rfc-editor.org/rfc/rfc4954.html#section-4).
 It accepts a bare 334 as an empty challenge for compatibility. It
 cancels a multiline challenge or noncanonical base64 with `*` and
 discards the channel. An advertised [SIZE](https://www.rfc-editor.org/rfc/rfc1870.html)
 limit applies to encoded headers, MIME content and CRLF, excluding the
 SMTP terminator. The client checks the limit before authentication and
-declares the exact size on `MAIL FROM` when supported.
+declares the exact size on `MAIL FROM` when supported. Each recipient
+accepts a positive 250, 251 or 252 reply before DATA.
 
 | Last event | Outcome |
 |---|---|
@@ -227,6 +257,34 @@ and SMTP submission remain separate decisions. The copy has no authority
 to select a route, read another file, load keys or submit credentials.
 For the format and retention rules see the
 [terminal guide](../user-guide/mail/terminal.md).
+
+`PrivateFile::List` exposes only sorted portable leaf names (at most 256)
+from the configured drafts directory; the picker never follows a link or
+trusts a name as provenance. `PrivateFile::HasStage` and, on Unix,
+`PrivateFile::RemoveStage` handle an interrupted
+`.openi2pd-mail.part`. Removal requires the pinned private root, a
+regular file owned by the effective user, one link and mode `0600`;
+symlinks, directories, shared or foreign entries are refused and no
+published leaf is removed. The Windows shared backend exposes detection
+and listing but has no leaf-delete primitive, so cleanup is a documented
+manual step there. Staging cleanup never retries a save or changes a
+draft's delivery lock.
+
+## Local workspace state
+
+`mail/AppWorkspace.h` keeps accounts, drafts, Sent copies, inbox metadata
+and contacts in memory. Each account admits up to 64 contacts with a
+bounded, display-safe optional label and a validated local `mail.i2p`
+account. Contact insertion appends to an existing recipient field once,
+case-insensitively, without granting routing or submission authority.
+Forgetting an account or quitting erases its contacts.
+
+Header and local-folder filters split the bounded query into
+whitespace-separated terms; every term must match at least one local
+field. The inbox searches only display headers already in memory; local
+folders additionally search Bcc and attachment filenames without reading
+attachment files. No filter triggers a network request or reads remote
+content.
 
 ## Optional OpenPGP provider
 
@@ -307,11 +365,14 @@ interoperability evidence.
 
 `mail/Mime.h` keeps display headers, a text body and opaque attachment
 bytes separate. Plain text takes priority over an HTML alternative.
-The HTML fallback extracts text without loading resources, handling
-links or executing scripts. It omits tags, attributes, comments and
-selected non-body elements. It does not evaluate CSS. Hidden text can
-therefore be visible. The client filters terminal controls after
-decoding. Sender names and addresses remain unverified display text.
+The HTML fallback extracts text without loading resources or executing
+scripts. It omits tags, attributes, comments and selected non-body elements.
+Safe `http`, `https` and `mailto` anchor targets are retained as visible
+bracketed text and are never opened automatically. It does not evaluate CSS.
+Hidden text can therefore be visible. The client filters terminal controls
+after decoding. Sender names and addresses remain unverified display text.
+Valid messages with headers and an empty body, including zero-octet POP3
+responses, remain readable.
 
 An attachment name is a display hint. The protocol layer never uses it
 as a path. Any export needs a separately chosen destination and explicit
@@ -322,8 +383,9 @@ user action. See [RFC 2183 section 2.3](https://www.rfc-editor.org/rfc/rfc2183.h
 | Maildrop | 1,024 messages, UIDLs of 1–70 printable non-space ASCII bytes |
 | POP3 greeting and status lines | 510 printable ASCII bytes before CRLF |
 | POP3 multiline data | 2,048 bytes per line before CRLF, 256 for each capability |
-| IMAP control lines | 2,048 printable ASCII bytes before CRLF, up to 64 capabilities of 256 bytes each |
-| IMAP INBOX | 1,024 rows, 32 untagged EXAMINE responses, 12 headers per page |
+| IMAP control lines | 2,048 printable UTF-8 bytes before CRLF, up to 64 capabilities of 256 bytes each |
+| IMAP mailbox | 1,024 rows, 32 untagged EXAMINE responses, 12 headers per page |
+| IMAP folder operand | 256-byte display UTF-8, quoted/escaped, 1,024-byte wire/quoted bound, no literals |
 | IMAP header literal | 16 KiB plus the four-byte separator, within the message size |
 | SMTP reply | 32 lines of up to 510 bytes before CRLF |
 | Wire message | 256 KiB including headers and line endings |
@@ -333,6 +395,8 @@ user action. See [RFC 2183 section 2.3](https://www.rfc-editor.org/rfc/rfc2183.h
 | Outgoing text | 512 UTF-8 bytes for the subject, 16 KiB for the body before newline conversion |
 | Outgoing recipients | 32 total, 2,560 input bytes per list |
 | Outgoing files | 28 files, 128 KiB combined before base64 encoding (the signed MIME tree limit reserves the outer root and signature leaf) |
+| Local workspace | 4 accounts, 64 contacts per account, 64-byte contact labels, 8 drafts and 8 Sent copies per account |
+| Private-file picker | 256 portable leaf names per configured private directory |
 
 The [SusiMail comparison](../compatibility/mail.md) identifies format
 differences and the limits of the current interoperability evidence.

@@ -37,7 +37,7 @@ separates the build from the signing job. Review the workflow at the
 exact candidate commit. The following steps describe the current source.
 Historical runs can have different gates and inputs.
 
-1. Complete [supervisor review](ci/SUPERVISOR-APPROVAL.md) for the
+1. Complete [supervisor review](maintainers/continuous-integration.md) for the
    candidate on `main`. Confirm the external environment protections
    before any manual dispatch. The review applies to a single run
    attempt. A rerun needs a new review.

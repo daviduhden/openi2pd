@@ -48,10 +48,10 @@ external router. There is no automatic transition to that mode.
 | Owner | Contract |
 |---|---|
 | `irc/Workspace.h` | Validate up to eight accounts, distinct labels, listener ports and profile paths. Bind each submission to the selected network, epoch, target, local nick, case mapping, policy, phase and fingerprint. |
-| `irc/main.cpp` | Render bounded snapshots, edit one line and request confirmation for changes to policy or trust. Never interpret incoming text as a command. |
+| `irc/main.cpp` | Render bounded snapshots, edit one line, use a separate masked prompt for SMP shared secrets and request confirmation for changes to policy or trust. Never interpret incoming text as a command. |
 | `irc/Runtime.cpp` | A single owner thread opens requested profiles before connecting. It polls sessions, checks the submitted selection again and publishes immutable snapshots. A bounded mailbox prevents an input backlog. |
 | `irc/Tunnel.cpp` | Own a nonblocking loopback socket through `applications/LocalSocket` (POSIX or Winsock2), recheck route admission on connect and retire the socket after disconnect or cancellation. |
-| `irc/Session.cpp` | Own registration, negotiated features, deadlines, channels, queries, outgoing frames and events. Discard old connection state before reconnecting. |
+| `irc/Session.cpp` | Own registration, negotiated features (`cap-notify`, `message-tags` and the older supported extensions), deadlines, channels, queries, SMP command dispatch, outgoing frames and events. Discard old connection state before reconnecting. |
 | `irc/Protocol.cpp` and `irc/Roster.cpp` | Decode borrowed fields while the line buffer is alive. Copy accepted data into bounded event or roster storage. Track case folding and channel prefixes. |
 | `irc/Otr.cpp` | With a provider, manage private sessions and protected profile files within the application process using the shared private-storage backend (POSIX modes/descriptor locking or Windows DACL/reparse checks and `.openi2pd.lock`). Keep long-term and ephemeral keys out of the router. |
 
@@ -100,7 +100,10 @@ connection. Changing the policy or route requires a new connection.
 ## Bounds and recovery
 
 A network has up to 16 channels, 64 private query slots, 512 recent
-events and 64 queued packets. The client tracks up to 512 participants
+events and 64 queued packets. SMP shared secrets are limited to 256 UTF-8
+bytes, one active attempt per private conversation and a 120-second
+deadline; the desktop UI enters them in a separate masked editor prompt
+(shown as `****`) and never stores them in events or history. The client tracks up to 512 participants
 per room and 2,048 in total. Partial IRC lines expire after 30 seconds.
 Queued lines expire independently. Reconnect is opt-in. The delay
 starts at two seconds and increases for at most five consecutive retries.

@@ -44,7 +44,7 @@ provenance.
 - Java package directory and all imports/manifest entries updated.
 - JNI header and exported function symbols updated to
   `Java_dev_uhden_i2pd_router_I2PD_1JNI_*`.
-- App label and visible identity use `openi2pd`; the in-app UI ships en/es/ru/zh-CN. Fastlane metadata may be localized separately.
+- App label and visible identity use `openi2pd`; the in-app UI ships en/es/ru/zh-CN. Fastlane metadata mirrors the same four locales (`en-US`, `es-ES`, `ru-RU`, `zh-CN`); translations stay subject to editorial review before store publication.
 - App-specific data directory `i2pd` → `open-i2pd`.
 - The native interface uses app-specific storage and selected document grants.
 - Official openi2pd symbol, adaptive icon and splash resources are generated

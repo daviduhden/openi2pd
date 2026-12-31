@@ -40,6 +40,37 @@ of an accepted message.
    verified decision only after the peer is verified again. To end the
    encrypted exchange, use `/otr stop`.
 
+## Shared-secret authentication (SMP)
+
+With an encrypted conversation open, both people can run `/otr smp` and
+enter the same short-lived shared secret at the separate masked prompt.
+The secret is never shown in the chat, event history or command
+completion, and the client refuses a literal secret argument in the
+normal editor. Use `/otr smp-abort` to stop an active exchange. A peer
+may also request SMP first; F5 or `/otr status` shows the selected peer's
+SMP state and progress. A peer's question text is not displayed or
+copied: the client only records that a question was asked. Do not initiate
+question mode; the client exposes shared-secret mode only.
+
+Successful shared-secret comparison promotes the active fingerprint to
+verified and persists that decision with the same atomic trust-file
+replacement as `/otr verify`. A mismatch, abort or protocol error leaves
+the existing fingerprint trust unchanged and never falls back to
+plaintext. If the peer asks a question, answering it proves your identity
+to the peer but does not authenticate the peer to you, so success in that
+role does not verify the peer. SMP attempts expire after 120 seconds;
+each conversation has at most one active attempt and the client rejects
+a second start while one is active, while allowing a retry after failure
+or completion. Secrets are limited to 256 UTF-8 bytes. The provider copies a
+secret only for the library call, cleanses its own buffer and stores no
+secret in events, files or snapshots. libotr hashes the secret with the
+fingerprints and session ID; its temporary hash buffer remains under the
+library's allocation and cleanup rules, which the adapter does not replace.
+Terminal SMP events, local abort, timeout, reset, forget and disconnect call
+`otrl_sm_state_free` so the secret-derived GCrypt MPIs do not survive an
+attempt; a timeout also emits an `SMP_ABORT` TLV so an independent peer does
+not wait indefinitely.
+
 The required-encryption policy allows an encrypted conversation with an
 unverified peer. It cannot establish who controls that key. The verified
 policy suppresses unverified text and requires a fresh send after
@@ -137,13 +168,13 @@ The client uses a restricted profile of the
 |---|---|
 | Negotiation | Only the exact `?OTRv3?` query is accepted. No whitespace offer, explanatory text, v1 or v2. Both parties must support this profile. |
 | Instances | One remote instance per active conversation. Tags last one IRC connection. Other clients can expect persistent installation tags. |
-| Fragmentation | Up to 64 ordered fragments per body, 350 bytes each on input and 256 on output to reserve room for IRC prefixes and tags. Reject inconsistent counts, reordered fragments and conflicting inner and outer instance tags. An intervening unfragmented private message from that peer discards the partial body. |
-| Timeouts | A partial fragment chain has 30 seconds. Negotiation has 60 seconds, including any final Signature reply held for a changed fingerprint. Repeat the handshake if the comparison takes longer. |
-| Trust | Up to 64 remembered peers per open profile. Only the exact active public fingerprint can be verified. SMP, file transfer and extra symmetric key requests are unsupported. |
+| Fragmentation | Up to 64 ordered fragments per body. Incoming direct frames are bounded by the 510-byte IRC line budget (practical payload is smaller after prefix/target), incoming fragments are bounded by that same line budget, and outgoing fragments use 256 bytes to reserve room for IRC prefixes and tags. LibOTR poll-generated frames are validated and queued through the same bounded path. Reject inconsistent counts, reordered fragments and conflicting inner and outer instance tags. An intervening unfragmented private message from that peer discards the partial body. |
+| Timeouts | A partial fragment chain has 30 seconds. Negotiation has 60 seconds, including any final Signature reply held for a changed fingerprint. SMP has 120 seconds per attempt. Repeat the handshake or comparison if it takes longer. |
+| Trust | Up to 64 remembered peers per open profile. Only the exact active public fingerprint can be verified. SMP uses libotr's `otrl_message_initiate_smp`, `otrl_message_respond_smp` and `otrl_message_abort_smp` shared-secret flow; question text is not displayed and question mode is not initiated by this client. File transfer, extra symmetric key and application-specific TLV requests remain unsupported. |
 
 The synthetic `test-irc-otr` fixture exercises two providers through
-in-memory IRC sessions, replacement keys, cancellation and profile
-refusals. It cannot establish interoperability with another implementation
+in-memory IRC sessions, replacement keys, cancellation, SMP success,
+mismatch, abort and profile refusals. It cannot establish interoperability with another implementation
 or the behavior of a live tunnel. Check both roles against an independent
 client in an isolated environment, including tag handling, long lines,
 reconnects and a changed key. Check allocation and cleanup across repeated

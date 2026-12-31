@@ -323,5 +323,5 @@ exhaustion and consent lost during a picker. Record the revision,
 provider and Android API level. Use the
 [storage comparison cases](testing.md#compare-android-storage-behavior)
 to reproduce the different failures. The
-[validation matrix](../ci/VALIDATION-MATRIX.md) separates emulator
+[validation matrix](../maintainers/continuous-integration.md) separates emulator
 evidence from physical device and third-party provider coverage.

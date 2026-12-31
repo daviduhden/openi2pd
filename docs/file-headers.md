@@ -37,6 +37,15 @@ for third-party licenses. The supplied logo-original.png is unchanged.
 | `android/fastlane/metadata/android/en-US/full_description.txt` | Exact-format package, store or protocol fixture data; retained without extra records. |
 | `android/fastlane/metadata/android/en-US/short_description.txt` | Exact-format package, store or protocol fixture data; retained without extra records. |
 | `android/fastlane/metadata/android/en-US/title.txt` | Exact-format package, store or protocol fixture data; retained without extra records. |
+| `android/fastlane/metadata/android/es-ES/full_description.txt` | Exact-format package, store or protocol fixture data; retained without extra records. |
+| `android/fastlane/metadata/android/es-ES/short_description.txt` | Exact-format package, store or protocol fixture data; retained without extra records. |
+| `android/fastlane/metadata/android/es-ES/title.txt` | Exact-format package, store or protocol fixture data; retained without extra records. |
+| `android/fastlane/metadata/android/ru-RU/full_description.txt` | Exact-format package, store or protocol fixture data; retained without extra records. |
+| `android/fastlane/metadata/android/ru-RU/short_description.txt` | Exact-format package, store or protocol fixture data; retained without extra records. |
+| `android/fastlane/metadata/android/ru-RU/title.txt` | Exact-format package, store or protocol fixture data; retained without extra records. |
+| `android/fastlane/metadata/android/zh-CN/full_description.txt` | Exact-format package, store or protocol fixture data; retained without extra records. |
+| `android/fastlane/metadata/android/zh-CN/short_description.txt` | Exact-format package, store or protocol fixture data; retained without extra records. |
+| `android/fastlane/metadata/android/zh-CN/title.txt` | Exact-format package, store or protocol fixture data; retained without extra records. |
 | `android/gradle/wrapper/gradle-wrapper.jar` | Binary asset; an inline text header would corrupt its format. |
 | `assets/branding/logo-original.png` | Binary asset; an inline text header would corrupt its format. |
 | `assets/branding/logo.png` | Binary asset; an inline text header would corrupt its format. |

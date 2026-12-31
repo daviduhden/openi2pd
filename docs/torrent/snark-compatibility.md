@@ -14,12 +14,13 @@ Documents project documentation.
 # I2PSnark compatibility
 
 [Legacy topic import](../interoperability/torrents.md) is a strict subset.
-All 23 [isolated swarm cases](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/scenarios/snark.tsv)
-remain unexecuted.
+All 26 [isolated swarm cases](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/scenarios/snark.tsv)
+remain unexecuted. Base32 topics, legacy topics and S-magnet recovery are
+tracked separately from the hex magnet the current driver exercises.
 
 See [using torrents](../user-guide/torrents.md) for ordinary transfers.
 This comparison describes the native source and the
-[Java reference](../parity/reference.md). The native implementation has
+[Java reference](../compatibility/java-i2p.md). The native implementation has
 its own storage, user interfaces and scheduling. A successful local
 transfer cannot establish cross-client compatibility.
 
@@ -72,6 +73,7 @@ these unsigned decimal options at creation.
 | `downloadkib` | 0 | 0 to 1048576 KiB/s of requested payload, zero unlimited |
 | `uploadkib` | 0 | 0 to 1048576 KiB/s of admitted upload payload, zero unlimited |
 | `uploadslots` | 20 | 1 to 200 interested uploaders across the tunnel |
+| `maxfilespertorrent` | 2000 | 1 to 10000 files per torrent; default matches Java `i2psnark.maxFilesPerTorrent` and applies to loading existing torrents as well as new imports; raise it to load a previously accepted torrent above 2000 files, as in Java |
 | `torrentdownloadkib` | 0 | Config-only per-torrent download layer, 0..1048576 KiB/s, zero unlimited |
 | `torrentuploadkib` | 0 | Config-only per-torrent upload layer, 0..1048576 KiB/s, zero unlimited |
 | `peerdownloadkib` | 0 | Config-only per-peer download layer, 0..1048576 KiB/s; web seeds skip it |

@@ -306,6 +306,25 @@ fixed admin queue and never modifies the in-memory option map (`m_Options`) or
 pair or any trailing token is rejected.
 
 Any argument after `CONFIG` is rejected with error code 4 (`BadArgument`).
+`STATE` also includes a read-only effective-isolation summary for the
+TUI status view: `security.platform` names the operating-system family
+(compile-time elsewhere; runtime-detected `ReactOS` on Windows);
+`security.isolation` is
+`partial` when at least one optional worker role marker is present and
+`monolithic` otherwise; `security.core.network` and
+`security.core.persistent_write` remain `1` while the core retains both
+authorities; and `security.worker.{log,artifacts,router_storage,signer,
+reseed,network_udp,network_tcp}` record the installed, delegated or
+confirmed runtime role (`log` requires a confirmed sink delivery or
+acknowledged slot; network UDP/TCP markers report configured delegation
+even while a listener is not currently bound, matching the separate
+`OperationalMetrics` `network.udp`/`network.tcp` 0/1/2 detail). The
+platform name also recognizes `FreeDOS` on DJGPP builds. These fields
+expose the current architecture, not a liveness, sandbox-installation or
+validation claim; the TUI Status view renders the labels through the
+localized catalog as Platform, Isolation, Active workers and Core network
+and writes.
+
 `STATE` exposes `restart.generation` and `restart.pending` only with
 the [systemd restart contract](service-management.md#restart-from-the-tui).
 The unsigned decimal generation is public correlation data and may be
@@ -1043,7 +1062,7 @@ No live TUI session or visual comparison has been executed for this change.
 ## Known limitations
 
 - Tunnel/router status fields are read through existing accessors that are not
-  all atomic. TSan validation is pending; see `security-audit.md`.
+  all atomic. TSan validation is pending; see `security/README.md`.
 - Version 1 has the closed typed administrative set described above, executed
   through a fixed daemon-owned queue. Floodfill changes, arbitrary configuration
   writing, arbitrary/generic path or URL operations and generic command
