@@ -2571,7 +2571,8 @@ namespace torrents
 								|| priorities != torrent->GetFilePriorities ()
 								|| !torrent->AreAllSelectedPiecesVerified ())
 								return;
-							LogPrint (eLogInfo, "TorrentsTunnel: Download complete ", torrent->GetFullPath ());
+							LogPrint (eLogInfo, "TorrentsTunnel: Download complete ",
+								ToHexString (torrent->GetInfoHash ()));
 							torrent->SetSelectedComplete ();
 							// The resume bitfield remains for skipped/unwanted
 							// ranges; SaveTorrentResumeFile removes it only when
