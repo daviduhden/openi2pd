@@ -7,6 +7,33 @@ Start with the least disruptive step. Read the status on **Home** and check
 **Network** before changing settings. Keep the existing installation while
 you investigate a failed update or an unavailable data directory.
 
+## Router data directory and migration
+
+Fresh installations keep router keys, configuration and netDb in
+app-internal private storage (`getFilesDir()/open-i2pd`). An older
+installation with validated data in the app-specific legacy external
+directory is migrated once on the next start. The app checks ownership,
+rejects symbolic links, foreign entries and unsafe or oversized trees,
+copies into a synced staging directory, writes a bounded snapshot marker,
+verifies the copied bytes and moves the staging directory into place
+atomically. It removes the legacy external copy only after the internal
+tree is durable and the external tree still matches the snapshot. If a
+copy fails before commit while the legacy tree still validates, the
+untouched legacy external directory remains selected as a fallback instead
+of creating a second identity in internal storage; a later durability or
+cleanup failure keeps the internal data and reports cleanup pending.
+Both directories populated without a matching migration snapshot,
+post-migration changes, file-ownership failures or unsafe paths fail
+closed and prevent startup instead of merging or overwriting data.
+
+The selected path and status appear on **About**: awaiting validation,
+internal fresh/existing, migrated, migrated with legacy cleanup pending,
+legacy external fallback, or unsafe. **Back up router keys before clearing
+app storage.** If the status says legacy external data remains, keep the
+original installation and data until you have verified or recovered the
+keys. This policy, its pure-JVM tests and translated status strings are
+source-level implementation only; no device migration run is claimed here.
+
 ## Before an update or device change
 
 Android can remove app-specific files when you clear storage or uninstall.
@@ -98,6 +125,7 @@ information before confirming.
 | One destination fails | Try another trusted I2P destination. Check the address against an independent source. Replacing an address book entry redirects future lookups. |
 | The router stops with the screen off | Review [battery restrictions and startup choices](setup.md#background-use-and-battery). Check Android's notification settings and available storage. |
 | Settings appear unchanged | Read the save result. Some changes need a router restart or tunnel reload. Review pending changes and check the service state afterward. |
+| Reseed from a local archive fails | Check that the `reseed.zipfile` value is a readable local ZIP path from a trusted source, not an HTTPS URL; use `reseed.file` for an HTTPS `.su3` source. |
 
 ## Storage problems
 

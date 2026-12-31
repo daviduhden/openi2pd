@@ -48,7 +48,8 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         List<AddressInfo> addresses, ServiceStates services, long graceRemainingMillis,
         String errorText, String startResult, List<String> ratePages, List<String> metrics,
         int stalled, String hybrid, int unresponsive, int memoryPressure,
-        boolean concentrationWarning, String events, String reachability) {
+        boolean concentrationWarning, String events, String reachability,
+        DaemonWrapper.DataDirStatus dataDirStatus, String dataDirPath) {
     /** Legacy fixed diagnostics before the clock rows were appended. */
     static final int BASE_METRIC_ROWS = 24;
 
@@ -191,6 +192,37 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         return false;
     }
 
+    /** Backward-compatible constructor with pending data-directory status. */
+    public RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, boolean online,
+            String routerStatus, int routerStatusCode, String routerError, long uptimeSeconds,
+            int peers, int routers, int inboundTunnels, int outboundTunnels, int transitTunnels,
+            boolean reseeding, boolean ntcp2, boolean ssu2, long inRate, long outRate,
+            long inRate15, long outRate15, long totalReceived, long totalSent, long totalTransit,
+            List<AddressInfo> addresses, ServiceStates services, long graceRemainingMillis,
+            String errorText, String startResult, List<String> ratePages, List<String> metrics,
+            int stalled, String hybrid, int unresponsive, int memoryPressure,
+            boolean concentrationWarning, String events, String reachability) {
+        this(state, nativeStarted, online, routerStatus, routerStatusCode, routerError,
+                uptimeSeconds, peers, routers, inboundTunnels, outboundTunnels, transitTunnels,
+                reseeding, ntcp2, ssu2, inRate, outRate, inRate15, outRate15, totalReceived,
+                totalSent, totalTransit, addresses, services, graceRemainingMillis, errorText,
+                startResult, ratePages, metrics, stalled, hybrid, unresponsive, memoryPressure,
+                concentrationWarning, events, reachability,
+                DaemonWrapper.DataDirStatus.pending, "");
+    }
+
+    /** Copy this snapshot with the current router data-directory diagnostics. */
+    public RouterSnapshot withDataDir(
+            DaemonWrapper.DataDirStatus status, String path) {
+        return new RouterSnapshot(state, nativeStarted, online, routerStatus, routerStatusCode,
+                routerError, uptimeSeconds, peers, routers, inboundTunnels, outboundTunnels,
+                transitTunnels, reseeding, ntcp2, ssu2, inRate, outRate, inRate15, outRate15,
+                totalReceived, totalSent, totalTransit, addresses, services,
+                graceRemainingMillis, errorText, startResult, ratePages, metrics, stalled,
+                hybrid, unresponsive, memoryPressure, concentrationWarning, events,
+                reachability, status, path);
+    }
+
     /** Build a snapshot from a producer without aggregate traffic history. */
     public RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, boolean online,
             String routerStatus, int routerStatusCode, String routerError, long uptimeSeconds,
@@ -204,7 +236,7 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
                 reseeding, ntcp2, ssu2, inRate, outRate, inRate15, outRate15, totalReceived,
                 totalSent, totalTransit, addresses, services, graceRemainingMillis, errorText,
                 startResult, Collections.emptyList(), Collections.emptyList(), 0, "", 0, 0, false,
-                "", "");
+                "", "", DaemonWrapper.DataDirStatus.pending, "");
     }
 
     /** Duration of one closed native bucket. Live ranges are separate. */
@@ -304,6 +336,11 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
             events = "";
         if (reachability == null || reachability.length() > 192 || !reachability.matches("[0-9/]+"))
             reachability = "";
+        if (dataDirStatus == null)
+            dataDirStatus = DaemonWrapper.DataDirStatus.pending;
+        if (dataDirPath == null || dataDirPath.length() > 1024
+                || dataDirPath.indexOf('\n') >= 0 || dataDirPath.indexOf('\r') >= 0)
+            dataDirPath = "";
         if (memoryPressure < 0 || memoryPressure > 3)
             memoryPressure = 0;
         if (hybrid == null || !hybrid.matches("[CPDAM+.-]{12}"))

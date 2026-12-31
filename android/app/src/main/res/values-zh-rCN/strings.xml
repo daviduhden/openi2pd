@@ -334,6 +334,13 @@ Defines native Android application resources.
     <string name="about_license_summary">openi2pd 以 BSD 3-Clause 许可证分发。上游 i2pd-android 项目的版权与署名声明保留在源代码和许可证文件中。</string>
     <string name="about_repository_label">源代码仓库</string>
     <string name="about_data_unavailable">不可用</string>
+    <string name="data_dir_status_pending">路由器数据目录正在等待有界校验。</string>
+    <string name="data_dir_status_internal_fresh">路由器数据将使用应用内部私有存储。</string>
+    <string name="data_dir_status_internal_existing">路由器数据使用应用内部私有存储。</string>
+    <string name="data_dir_status_migrated">路由器数据已迁移到应用内部私有存储，旧的外部副本已删除。</string>
+    <string name="data_dir_status_cleanup_pending">路由器数据已迁移到应用内部私有存储，但无法完全删除旧的外部副本。</string>
+    <string name="data_dir_status_legacy_external">由于内部迁移未完成，旧的路由器数据仍保留在应用专属外部存储中。清除应用存储前请备份路由器密钥。</string>
+    <string name="data_dir_status_unsafe">路由器数据目录未通过安全路径检查，路由器将不会启动。</string>
     <string name="about_security_label">安全状态</string>
     <string name="about_security_build_release">构建：发布版，不可调试</string>
     <string name="about_security_build_debug">构建：调试版，可调试</string>

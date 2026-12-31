@@ -112,6 +112,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
     private RouterViewModel viewModel;
     private RouterConfigStore store;
     private Map<String, String> configValues = Collections.emptyMap();
+    private String storedPortValue = "auto";
     private Draft draft;
     private AlertDialog editor;
     private AlertDialog restartDialog;
@@ -467,7 +468,11 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                 return;
             }
             box.setError(null);
-            if (!value.equals(preference.getText())) {
+            boolean changed = !value.equals(preference.getText());
+            boolean normalizeUnchangedPort = kind == Kind.ROUTER_PORT
+                    && "auto".equalsIgnoreCase(value)
+                    && !"0".equals(storedPortValue == null ? "" : storedPortValue.trim());
+            if (changed || normalizeUnchangedPort) {
                 if (!preference.callChangeListener(value))
                     return;
                 preference.setText(value);
@@ -514,13 +519,15 @@ public class SettingsFragment extends PreferenceFragmentCompat {
             values.put("sam.port", localStore.getString("sam.port", "7656"));
             values.put("upnp.enabled", localStore.getString("upnp.enabled", "true"));
             values.put("upnp.name", localStore.getString("upnp.name", "openi2pd"));
-            values.put("port", localStore.getString("port", "auto"));
+            final String loadedPort = localStore.getString("port", "auto");
+            values.put("port", RouterConfigStore.displayRouterPort(loadedPort));
 
             mainHandler.post(() -> {
                 if (viewDestroyed || !isAdded() || generation != loadGeneration) {
                     return;
                 }
                 store = localStore;
+                storedPortValue = loadedPort;
                 configValues = values;
                 bindPreferences();
                 enableConfigRows(true);
@@ -1008,9 +1015,22 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                         .show();
                 return false;
             }
+            String storedValue = kind == Kind.ROUTER_PORT
+                    ? RouterConfigStore.normalizeRouterPortForStorage(value)
+                    : value;
+            String displayValue = kind == Kind.ROUTER_PORT
+                    ? RouterConfigStore.displayRouterPort(storedValue)
+                    : value;
             String previous = preference.getText();
-            return persist(preference, configKey, value,
-                    () -> showApplyMode(configKey), () -> preference.setText(previous));
+            return persist(preference, configKey, storedValue,
+                    () -> {
+                        if (kind == Kind.ROUTER_PORT) {
+                            storedPortValue = storedValue;
+                            preference.setText(displayValue);
+                        }
+                        showApplyMode(configKey);
+                    },
+                    () -> preference.setText(previous));
         });
     }
 
@@ -1059,7 +1079,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
             return false;
         }
         return switch (kind) {
-            case ROUTER_PORT -> "auto".equals(value) || isPort(value);
+            case ROUTER_PORT -> "auto".equalsIgnoreCase(value) || isPort(value);
             case PORT -> isPort(value);
             case ADDRESS -> isAddress(value);
             case POSITIVE_INTEGER -> isPositiveInteger(value);
@@ -1068,16 +1088,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
     }
 
     private static boolean isPort(@NonNull String value) {
-        if (value.isEmpty() || value.length() > 5) {
-            return false;
-        }
-        for (int i = 0; i < value.length(); i++) {
-            if (value.charAt(i) < '0' || value.charAt(i) > '9') {
-                return false;
-            }
-        }
-        int port = Integer.parseInt(value);
-        return port >= 0 && port <= 65535;
+        return RouterConfigStore.isValidPort(value);
     }
 
     private static boolean isPositiveInteger(@NonNull String value) {

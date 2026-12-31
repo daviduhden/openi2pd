@@ -263,9 +263,16 @@ Keep search text, draft values and pending approvals out of saved
 instance state.
 
 `RouterConfigStore` validates bounded INI input and applies atomic file
-replacement. Settings and the setup wizard read and write the autostart
-marker on a worker with generation fencing and reject callbacks from
-retired views. In Settings, the read and write workers catch runtime
+replacement. Listening-port settings normalize the symbolic `auto` value
+case-insensitively and strip leading zeros: saving `auto` writes native `0`,
+a stored `0` or legacy symbolic value displays as `auto`, and `04444`
+displays as `4444`; values above `65535` or non-numeric text are rejected
+(`RouterConfigStoreTest` covers the pure-JVM normalization; device validation
+remains pending). The bundled Android `i2pd.conf` comment documents
+`reseed.zipfile` as a local ZIP path only, not an HTTPS URL; `reseed.file`
+remains the HTTPS/SU3 option. Settings and the setup wizard read and write
+the autostart marker on a worker with generation fencing and reject callbacks
+from retired views. In Settings, the read and write workers catch runtime
 failures and recover from `CONFIG_IO` executor rejection. A rejected or
 failed write re-enables the row, restores the previously displayed value
 and reports the localized change failure; a failed read leaves the row

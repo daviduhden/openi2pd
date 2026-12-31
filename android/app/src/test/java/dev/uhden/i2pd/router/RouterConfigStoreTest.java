@@ -13,6 +13,7 @@
 
 package dev.uhden.i2pd.router;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -51,6 +52,53 @@ public class RouterConfigStoreTest {
     @Test
     public void acceptsTheMaximumBoundedValueLength() {
         assertTrue(RouterConfigStore.isSafeValue("x".repeat(512)));
+    }
+
+    @Test
+    public void normalizesListeningPortAutoAndZeroRoundTrip() {
+        assertEquals("0", RouterConfigStore.normalizeRouterPortForStorage("auto"));
+        assertEquals("0", RouterConfigStore.normalizeRouterPortForStorage("AUTO"));
+        assertEquals("0", RouterConfigStore.normalizeRouterPortForStorage("0"));
+        assertEquals("0", RouterConfigStore.normalizeRouterPortForStorage("0000"));
+        assertEquals("0", RouterConfigStore.normalizeRouterPortForStorage("000000"));
+        assertEquals("4444", RouterConfigStore.normalizeRouterPortForStorage("04444"));
+        assertEquals("4444", RouterConfigStore.normalizeRouterPortForStorage("00004444"));
+        assertEquals("000065536", RouterConfigStore.normalizeRouterPortForStorage("000065536"));
+        assertEquals("65535", RouterConfigStore.normalizeRouterPortForStorage("65535"));
+        assertEquals("", RouterConfigStore.normalizeRouterPortForStorage(null));
+
+        assertTrue(RouterConfigStore.isValidPort("0"));
+        assertTrue(RouterConfigStore.isValidPort("000000"));
+        assertTrue(RouterConfigStore.isValidPort("00004444"));
+        assertTrue(RouterConfigStore.isValidPort("65535"));
+        assertFalse(RouterConfigStore.isValidPort("000065536"));
+        assertFalse(RouterConfigStore.isValidPort("65536"));
+        assertFalse(RouterConfigStore.isValidPort("auto"));
+        assertFalse(RouterConfigStore.isValidPort("-1"));
+        assertFalse(RouterConfigStore.isValidPort(""));
+        assertFalse(RouterConfigStore.isValidPort(null));
+
+        assertEquals("auto", RouterConfigStore.displayRouterPort("0"));
+        assertEquals("auto", RouterConfigStore.displayRouterPort("0000"));
+        assertEquals("auto", RouterConfigStore.displayRouterPort("000000"));
+        assertEquals("auto", RouterConfigStore.displayRouterPort(null));
+        assertEquals("auto", RouterConfigStore.displayRouterPort(""));
+        assertEquals("auto", RouterConfigStore.displayRouterPort("auto"));
+        assertEquals("auto", RouterConfigStore.displayRouterPort("AUTO"));
+        assertEquals("4444", RouterConfigStore.displayRouterPort("4444"));
+        assertEquals("4444", RouterConfigStore.displayRouterPort("00004444"));
+
+        assertEquals("0", RouterConfigStore.normalizeRouterPortForStorage(
+                RouterConfigStore.displayRouterPort("0")));
+        assertEquals("auto", RouterConfigStore.displayRouterPort(
+                RouterConfigStore.normalizeRouterPortForStorage("auto")));
+        assertEquals("auto", RouterConfigStore.displayRouterPort(
+                RouterConfigStore.normalizeRouterPortForStorage(
+                        RouterConfigStore.displayRouterPort("0"))));
+        assertEquals("4444", RouterConfigStore.displayRouterPort(
+                RouterConfigStore.normalizeRouterPortForStorage("4444")));
+        assertTrue(RouterConfigStore.isSafeValue(
+                RouterConfigStore.normalizeRouterPortForStorage("auto")));
     }
 
     @Test

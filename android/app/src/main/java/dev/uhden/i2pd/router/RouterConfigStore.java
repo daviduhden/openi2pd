@@ -19,21 +19,30 @@ import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.security.SecureRandom;
 import java.util.Locale;
 import java.util.Objects;
 
 /*
  * Central safe access to the daemon's {@code i2pd.conf}.
  *
- * <p>Only app-specific storage is accepted. Reads are size bounded and
- * writes are atomic (write + fsync + rename). The editor is line based
- * so comments and unknown options are preserved; it never serialises
- * the whole INI through a object model that could drop keys.</p>
+ * <p>The selected router data directory follows the shared
+ * internal-first storage policy: fresh installs use app-internal
+ * storage, while a validated legacy external installation remains
+ * selected until the daemon migrates it atomically. Reads are size
+ * bounded and writes are atomic (write + fsync + rename). The editor is
+ * line based so comments and unknown options are preserved; it never
+ * serialises the whole INI through a object model that could drop
+ * keys.</p>
  *
  * <p>Keys and values are validated to prevent section/option injection.
  * Keys that name key material, passwords or other secrets are refused
@@ -43,10 +52,11 @@ import java.util.Objects;
 public final class RouterConfigStore {
     private static final String TAG = "RouterConfigStore";
     private static final String CONFIG_FILE_NAME = "i2pd.conf";
-    private static final String TEMP_SUFFIX = ".tmp";
+    private static final String TEMP_SUFFIX = ".tmp-";
     private static final long MAX_CONFIG_BYTES = 1024L * 1024L;
     private static final int MAX_KEY_LENGTH = 128;
     private static final int MAX_VALUE_LENGTH = 512;
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private static volatile RouterConfigStore instance;
 
@@ -61,28 +71,23 @@ public final class RouterConfigStore {
     }
 
     private final Context appContext;
-    private final File configFile;
-
-    // Guarded by the synchronized getString/setOption methods. Repeated
-    // getters for one settings screen then read the bounded file once.
-    private String cachedText;
-    private long cachedModified = Long.MIN_VALUE;
-    private long cachedLength = -1L;
+    private volatile DaemonWrapper.DataDirStatus dataDirStatus =
+            DaemonWrapper.DataDirStatus.pending;
 
     private RouterConfigStore(Context context) {
         Context app = context.getApplicationContext();
         this.appContext = app == null ? context : app;
-        this.configFile = resolveConfigFile(appContext);
     }
 
     /*
      * Process-wide store for the daemon's {@code i2pd.conf}, created
      * once under the class lock and bound to the application context.
      *
-     * <p>The returned instance is a file-backed cache: reads and writes
-     * go to the configuration file, so call them from a worker. The
-     * settings screen keeps all access on one background executor and
-     * only touches views back on the main thread.</p>
+     * <p>Every read and write acquires the cross-process router data
+     * lock and opens the selected file with no-follow checks, so call
+     * them from a worker. The settings screen keeps all access on one
+     * background executor and only touches views back on the main
+     * thread.</p>
      */
     public static RouterConfigStore get(Context context) {
         Objects.requireNonNull(context, "context");
@@ -101,21 +106,97 @@ public final class RouterConfigStore {
 
     /* Read a string option, or {@code def} when absent/invalid. */
     public synchronized String getString(String key, String def) {
-        if (!isSafeKey(key) || isSecretKey(key) || configFile == null) {
+        if (!isSafeKey(key) || isSecretKey(key)) {
             return def;
         }
-        key = canonicalKey(key);
-        String text = readConfigText();
-        if (text == null) {
+        final String canonical = canonicalKey(key);
+        try {
+            return DaemonWrapper.withDataDirLock(appContext, () -> {
+                File configFile = resolveConfigFileLocked();
+                String text = readConfigText(configFile);
+                String value = findLastValue(text, canonical);
+                return value == null ? def : value;
+            });
+        } catch (IOException | RuntimeException failure) {
+            markUnsafe();
             return def;
         }
-        String value = findLastValue(text, key);
-        return value == null ? def : value;
     }
 
     /* Read a boolean option, or {@code def} when absent/invalid. */
     public synchronized boolean getBoolean(String key, boolean def) {
         return parseBoolean(getString(key, null), def);
+    }
+
+    /*
+     * Normalize the Settings listening-port display value to the numeric
+     * value the native Config parser expects. The daemon parses
+     * {@code port} as uint16_t where 0 selects automatic port selection;
+     * symbolic {@code auto} must never be written to i2pd.conf.
+     */
+    public static String normalizeRouterPortForStorage(String value) {
+        if (value == null) {
+            return "";
+        }
+        String trimmed = value.trim();
+        if ("auto".equalsIgnoreCase(trimmed)) {
+            return "0";
+        }
+        if (isValidPort(trimmed)) {
+            return Integer.toString(Integer.parseInt(significantPortDigits(trimmed)));
+        }
+        return trimmed;
+    }
+
+    /** Validate a numeric uint16_t port after stripping leading zeros. */
+    public static boolean isValidPort(String value) {
+        if (value == null || value.isEmpty() || !allDigits(value)) {
+            return false;
+        }
+        String significant = significantPortDigits(value);
+        if (significant.length() > 5) {
+            return false;
+        }
+        int port = Integer.parseInt(significant);
+        return port >= 0 && port <= 65535;
+    }
+
+    private static String significantPortDigits(String digits) {
+        int first = 0;
+        while (first < digits.length() - 1 && digits.charAt(first) == '0') {
+            first++;
+        }
+        return digits.substring(first);
+    }
+
+    /*
+     * Convert a stored native port value back to the Settings display
+     * value. A stored 0 is automatic port selection; legacy symbolic
+     * values remain displayable and normalize to 0 on the next save.
+     */
+    public static String displayRouterPort(String stored) {
+        if (stored == null) {
+            return "auto";
+        }
+        String trimmed = stored.trim();
+        if (trimmed.isEmpty() || "auto".equalsIgnoreCase(trimmed)) {
+            return "auto";
+        }
+        String normalized = normalizeRouterPortForStorage(trimmed);
+        if ("0".equals(normalized)) {
+            return "auto";
+        }
+        return isValidPort(trimmed) ? normalized : trimmed;
+    }
+
+    private static boolean allDigits(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
     }
 
     /*
@@ -140,41 +221,55 @@ public final class RouterConfigStore {
      * input, oversized files or I/O failure.
      */
     public synchronized boolean setOption(String key, String value) {
-        if (!isSafeKey(key) || !isSafeValue(value) || isSecretKey(key) || configFile == null) {
+        if (!isSafeKey(key) || !isSafeValue(value) || isSecretKey(key)) {
             return false;
         }
-        key = canonicalKey(key);
+        final String canonical = canonicalKey(key);
+        if ("port".equals(canonical)) {
+            value = normalizeRouterPortForStorage(value);
+        }
+        final String storedValue = value;
+        try {
+            return DaemonWrapper.withDataDirLock(appContext, () -> {
+                File configFile = resolveConfigFileLocked();
+                String text = readConfigText(configFile);
+                if (text.isEmpty()
+                        && !Files.isRegularFile(
+                                configFile.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                    // First edit before the service copied the bundled
+                    // assets. Seed from the asset so the write does not
+                    // hide the entire default configuration.
+                    String seed = readBundledConfig();
+                    if (seed != null) {
+                        text = seed;
+                    }
+                }
+                String updated = updateOption(text, canonical, storedValue);
+                if (updated == null) {
+                    return false;
+                }
+                byte[] bytes = updated.getBytes(StandardCharsets.UTF_8);
+                if (bytes.length > MAX_CONFIG_BYTES) {
+                    Log.e(TAG, "refusing to write oversized configuration");
+                    return false;
+                }
+                writeAtomically(configFile, bytes);
+                return true;
+            });
+        } catch (IOException | RuntimeException failure) {
+            markUnsafe();
+            return false;
+        }
+    }
 
-        String text = readConfigText();
-        if (text == null) {
-            return false;
-        }
-        if (text.isEmpty() && !configFile.isFile()) {
-            // First edit before the service copied the bundled assets.
-            // Seed from the asset so the write does not hide the entire
-            // default configuration from the router.
-            String seed = readBundledConfig();
-            if (seed != null) {
-                text = seed;
-            }
-        }
+    /** Current selected router data-directory status for diagnostics. */
+    public DaemonWrapper.DataDirStatus getDataDirStatus() {
+        return dataDirStatus;
+    }
 
-        String updated = updateOption(text, key, value);
-        if (updated == null) {
-            return false;
-        }
-        byte[] bytes = updated.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > MAX_CONFIG_BYTES) {
-            Log.e(TAG, "refusing to write oversized configuration");
-            return false;
-        }
-        if (!writeAtomically(bytes)) {
-            return false;
-        }
-        cachedText = updated;
-        cachedModified = configFile.lastModified();
-        cachedLength = bytes.length;
-        return true;
+    /** Localized resource for the selected data-directory status. */
+    public int getDataDirStatusResourceId() {
+        return dataDirStatus.getStatusStringResourceId();
     }
 
     /**
@@ -277,36 +372,9 @@ public final class RouterConfigStore {
                 || lower.endsWith(".keys") || "keys".equals(lower) || lower.contains("auth");
     }
 
-    private String readConfigText() {
-        File file = configFile;
-        if (file == null) {
-            return null;
-        }
-        if (!file.isFile()) {
-            cachedText = "";
-            cachedModified = Long.MIN_VALUE;
-            cachedLength = -1L;
-            return "";
-        }
-        long length = file.length();
-        if (length > MAX_CONFIG_BYTES) {
-            Log.e(TAG, "configuration file is too large");
-            return null;
-        }
-        long modified = file.lastModified();
-        if (cachedText != null && modified == cachedModified && length == cachedLength) {
-            return cachedText;
-        }
-        try (FileInputStream in = new FileInputStream(file)) {
-            String text = readBounded(in);
-            cachedText = text;
-            cachedModified = modified;
-            cachedLength = length;
-            return text;
-        } catch (IOException e) {
-            Log.e(TAG, "unable to read configuration", e);
-            return null;
-        }
+    private String readConfigText(File file) throws IOException {
+        byte[] bytes = readRegularOrNull(file, MAX_CONFIG_BYTES);
+        return bytes == null ? "" : new String(bytes, StandardCharsets.UTF_8);
     }
 
     private String readBundledConfig() {
@@ -450,80 +518,239 @@ public final class RouterConfigStore {
         return result.toString();
     }
 
-    private boolean writeAtomically(byte[] bytes) {
-        File file = configFile;
-        if (file == null) {
-            return false;
+    private File resolveConfigFileLocked() throws IOException {
+        DaemonWrapper.DataDirPolicy.Selection selection =
+                DaemonWrapper.resolveDataDirSelection(appContext);
+        dataDirStatus = selection.status();
+        if (!DaemonWrapper.isInsideAppStorage(appContext, selection.dataDir())) {
+            throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                    "configuration directory escaped app storage");
         }
-        File directory = file.getParentFile();
-        if (directory == null || (!directory.isDirectory() && !directory.mkdirs())) {
-            Log.e(TAG, "configuration directory is not available");
-            return false;
-        }
-        File temporary = new File(directory, file.getName() + TEMP_SUFFIX);
+        return DaemonWrapper.resolveDataFileInDirectory(
+                selection.dataDir(), CONFIG_FILE_NAME, DaemonWrapper.appOwnerCheck());
+    }
+
+    private void markUnsafe() {
+        dataDirStatus = DaemonWrapper.DataDirStatus.unsafe;
+        Log.w(TAG, "router configuration storage rejected");
+    }
+
+    private static byte[] readRegularOrNull(File file, long maxBytes) throws IOException {
+        final int readFlags = android.system.OsConstants.O_RDONLY
+                | android.system.OsConstants.O_NOFOLLOW
+                | android.system.OsConstants.O_CLOEXEC;
+        FileDescriptor descriptor = null;
         try {
-            try (FileOutputStream out = new FileOutputStream(temporary)) {
-                out.write(bytes);
-                out.flush();
-                out.getFD().sync();
+            try {
+                descriptor = android.system.Os.open(file.getAbsolutePath(), readFlags, 0);
+            } catch (android.system.ErrnoException error) {
+                if (error.errno == android.system.OsConstants.ENOENT) {
+                    return null;
+                }
+                throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                        "unable to open configuration", error);
             }
-            // rename(2) is atomic and replaces an existing target on
-            // Android app-private filesystems. Do not fall back to a
-            // non-atomic copy.
-            if (!temporary.renameTo(file)) {
-                Log.e(TAG, "atomic configuration replace failed");
-                return false;
+            android.system.StructStat stat = android.system.Os.fstat(descriptor);
+            if (!android.system.OsConstants.S_ISREG(stat.st_mode)) {
+                throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                        "configuration is not a regular file");
             }
-            return true;
-        } catch (IOException e) {
-            Log.e(TAG, "unable to write configuration", e);
-            return false;
+            if (stat.st_uid != android.os.Process.myUid()) {
+                throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                        "configuration owner mismatch");
+            }
+            if (stat.st_size < 0L || stat.st_size > maxBytes) {
+                throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                        "configuration exceeds size limit");
+            }
+            ByteArrayOutputStream output = new ByteArrayOutputStream(
+                    (int) Math.min(stat.st_size, 8192L));
+            byte[] buffer = new byte[8192];
+            long total = 0L;
+            FileInputStream input = new FileInputStream(descriptor);
+            descriptor = null;
+            try (input) {
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (count <= 0 || count > buffer.length) {
+                        throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                                "invalid configuration read count");
+                    }
+                    total += count;
+                    if (total > maxBytes) {
+                        throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                                "configuration exceeds size limit");
+                    }
+                    output.write(buffer, 0, count);
+                }
+            }
+            if (total != stat.st_size) {
+                throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                        "configuration changed during read");
+            }
+            return output.toByteArray();
+        } catch (android.system.ErrnoException error) {
+            throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                    "unable to inspect configuration", error);
+        } catch (DaemonWrapper.DataDirPolicy.UnsafeDataException unsafe) {
+            throw unsafe;
+        } catch (IOException | RuntimeException failure) {
+            throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                    "unable to read configuration", failure);
         } finally {
-            if (temporary.exists() && !temporary.delete()) {
-                Log.w(TAG, "unable to delete temporary configuration file");
+            if (descriptor != null) {
+                closeDescriptorQuietly(descriptor);
             }
         }
     }
 
-    private static File resolveConfigFile(Context appContext) {
-        File file = new File(DaemonWrapper.defaultDataDir(appContext), CONFIG_FILE_NAME);
+    private static void writeAtomically(File file, byte[] bytes) throws IOException {
+        File directory = file.getParentFile();
+        if (directory == null) {
+            throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                    "configuration directory is unavailable");
+        }
+        boolean createdDirectory = false;
         try {
-            file = file.getCanonicalFile();
-        } catch (IOException e) {
-            Log.e(TAG, "unable to resolve configuration path", e);
-            return null;
+            createdDirectory = !directory.isDirectory();
+            if (createdDirectory && !directory.mkdirs()) {
+                throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                        "configuration directory is unavailable");
+            }
+            BasicFileAttributes dirAttrs = Files.readAttributes(
+                    directory.toPath(), BasicFileAttributes.class,
+                    LinkOption.NOFOLLOW_LINKS);
+            if (dirAttrs.isSymbolicLink() || !dirAttrs.isDirectory()) {
+                throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                        "configuration directory is not a regular directory");
+            }
+            if (!DaemonWrapper.appOwnerCheck().isOwnedByApp(directory.toPath())) {
+                throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                        "configuration directory owner mismatch");
+            }
+        } catch (DaemonWrapper.DataDirPolicy.UnsafeDataException unsafe) {
+            throw unsafe;
+        } catch (IOException | RuntimeException failure) {
+            throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                    "unable to validate configuration directory", failure);
         }
-        if (!isInsideAppStorage(appContext, file.getParentFile())) {
-            Log.e(TAG, "configuration path escaped app storage");
-            return null;
+
+        /*
+         * File contents are fsynced before the atomic rename. Once the
+         * rename succeeds the write is committed and cannot be rolled
+         * back; directory/parent fsync failures are logged warnings, not
+         * save failures. If a directory fsync fails, the replaced file is
+         * visible immediately but its rename metadata may not survive a
+         * power loss.
+         */
+        File temporary = null;
+        FileDescriptor descriptor = null;
+        boolean committed = false;
+        try {
+            String token = Long.toHexString(RANDOM.nextLong())
+                    + Long.toHexString(RANDOM.nextLong());
+            temporary = new File(directory, file.getName() + TEMP_SUFFIX + token);
+            final int flags = android.system.OsConstants.O_WRONLY
+                    | android.system.OsConstants.O_CREAT
+                    | android.system.OsConstants.O_EXCL
+                    | android.system.OsConstants.O_NOFOLLOW
+                    | android.system.OsConstants.O_CLOEXEC;
+            descriptor = android.system.Os.open(
+                    temporary.getAbsolutePath(), flags, 0600);
+            android.system.StructStat stat = android.system.Os.fstat(descriptor);
+            if (!android.system.OsConstants.S_ISREG(stat.st_mode)
+                    || stat.st_uid != android.os.Process.myUid()
+                    || (stat.st_mode & 0777) != 0600) {
+                throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                        "unsafe configuration temporary file");
+            }
+            FileOutputStream output = new FileOutputStream(descriptor);
+            descriptor = null;
+            try (output) {
+                output.write(bytes);
+                output.flush();
+                output.getFD().sync();
+            }
+            android.system.Os.rename(
+                    temporary.getAbsolutePath(), file.getAbsolutePath());
+            committed = true;
+            temporary = null;
+            try {
+                fsyncDirectory(directory);
+            } catch (IOException | RuntimeException failure) {
+                Log.w(TAG, "configuration directory sync was not confirmed after replace");
+            }
+            if (createdDirectory && directory.getParentFile() != null) {
+                try {
+                    fsyncDirectory(directory.getParentFile());
+                } catch (IOException | RuntimeException failure) {
+                    Log.w(TAG, "configuration parent directory sync was not confirmed");
+                }
+            }
+        } catch (android.system.ErrnoException error) {
+            if (committed) {
+                Log.w(TAG, "post-rename configuration handling failed");
+                return;
+            }
+            throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                    "unable to write configuration", error);
+        } catch (DaemonWrapper.DataDirPolicy.UnsafeDataException unsafe) {
+            if (committed) {
+                Log.w(TAG, "post-rename configuration handling failed");
+                return;
+            }
+            throw unsafe;
+        } catch (IOException | RuntimeException failure) {
+            if (committed) {
+                Log.w(TAG, "post-rename configuration handling failed");
+                return;
+            }
+            throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                    "unable to write configuration", failure);
+        } finally {
+            if (descriptor != null) {
+                closeDescriptorQuietly(descriptor);
+            }
+            if (temporary != null) {
+                try {
+                    android.system.Os.unlink(temporary.getAbsolutePath());
+                } catch (android.system.ErrnoException ignored) {
+                    // Best effort cleanup of the temporary file.
+                }
+            }
         }
-        return file;
     }
 
-    private static boolean isInsideAppStorage(Context context, File candidate) {
-        if (candidate == null) {
-            return false;
-        }
+    private static void fsyncDirectory(File directory) throws IOException {
+        final int flags = android.system.OsConstants.O_RDONLY
+                | android.system.OsConstants.O_NOFOLLOW
+                | android.system.OsConstants.O_CLOEXEC;
+        FileDescriptor descriptor = null;
         try {
-            String path = candidate.getCanonicalPath();
-            File internal = context.getFilesDir();
-            if (internal != null) {
-                String root = internal.getCanonicalPath();
-                if (path.equals(root) || path.startsWith(root + File.separator)) {
-                    return true;
-                }
+            descriptor = android.system.Os.open(directory.getAbsolutePath(), flags, 0);
+            android.system.StructStat stat = android.system.Os.fstat(descriptor);
+            if (!android.system.OsConstants.S_ISDIR(stat.st_mode)
+                    || stat.st_uid != android.os.Process.myUid()) {
+                throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                        "unsafe configuration directory");
             }
-            File external = context.getExternalFilesDir(null);
-            if (external != null) {
-                String root = external.getCanonicalPath();
-                if (path.equals(root) || path.startsWith(root + File.separator)) {
-                    return true;
-                }
+            android.system.Os.fsync(descriptor);
+        } catch (android.system.ErrnoException error) {
+            throw new DaemonWrapper.DataDirPolicy.UnsafeDataException(
+                    "unable to sync configuration directory", error);
+        } finally {
+            if (descriptor != null) {
+                closeDescriptorQuietly(descriptor);
             }
-        } catch (IOException e) {
-            Log.e(TAG, "unable to validate storage path", e);
         }
-        return false;
+    }
+
+    private static void closeDescriptorQuietly(FileDescriptor descriptor) {
+        try {
+            android.system.Os.close(descriptor);
+        } catch (android.system.ErrnoException ignored) {
+            // Best effort after the non-owning stream wrapper is closed.
+        }
     }
 
     private static boolean isSectionHeader(String trimmed) {

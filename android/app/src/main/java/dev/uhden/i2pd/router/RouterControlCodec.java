@@ -83,6 +83,8 @@ final class RouterControlCodec {
         out.writeBoolean(value.concentrationWarning());
         out.writeUTF(value.events());
         out.writeUTF(value.reachability());
+        out.writeUTF(value.dataDirStatus().name());
+        out.writeUTF(value.dataDirPath());
         if (bytes.size() > RouterControlOp.MAX_BYTES)
             throw new IOException();
         return bytes.toByteArray();
@@ -105,10 +107,19 @@ final class RouterControlCodec {
                         in.readBoolean(), in.readBoolean()),
                 in.readLong(), in.readUTF(), in.readUTF(), strings(in, 5),
                 strings(in, RouterSnapshot.METRIC_ROWS), in.readInt(), in.readUTF(), in.readInt(),
-                in.readInt(), in.readBoolean(), in.readUTF(), in.readUTF());
+                in.readInt(), in.readBoolean(), in.readUTF(), in.readUTF(),
+                dataDirStatus(in.readUTF()), in.readUTF());
         if (in.available() != 0)
             throw new IOException();
         return result;
+    }
+
+    private static DaemonWrapper.DataDirStatus dataDirStatus(String token) throws IOException {
+        try {
+            return DaemonWrapper.DataDirStatus.valueOf(token);
+        } catch (IllegalArgumentException malformed) {
+            throw new IOException("invalid data-directory status", malformed);
+        }
     }
 
     private static DataInputStream input(byte[] bytes) throws IOException {

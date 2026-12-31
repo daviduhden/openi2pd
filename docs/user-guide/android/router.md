@@ -124,6 +124,18 @@ line. A new session or long break can clear the live history. Choose a time
 range to return to the live view. The optional [local archive](recovery.md#local-history)
 adds longer periods.
 
+## Settings and local files
+
+In **Settings**, the router listening port displays automatic selection as
+`auto`. Saving `auto` in any letter case writes `0`, which the native router
+reads as automatic selection. A stored `0` or a legacy symbolic value
+displays as `auto` again; leading zeros in a numeric port are removed on
+display and save (for example, `04444` becomes `4444`). Values above `65535`
+or non-numeric text are rejected.
+
+For `reseed.zipfile`, enter only a local ZIP file path. An HTTPS URL belongs
+to `reseed.file`, not `reseed.zipfile`.
+
 ## Stop or restart
 
 Choose **Graceful stop** to let transit tunnels drain. You can choose

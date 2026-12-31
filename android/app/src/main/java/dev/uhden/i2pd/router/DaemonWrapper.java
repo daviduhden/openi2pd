@@ -4,13 +4,13 @@
  *
  * openi2pd: DaemonWrapper.
  *
- * Process-wide owner of the native daemon: asset extraction into
- * app-specific storage, start on a dedicated thread, stop, restart,
- * tunnel reload, netDb reseed, runtime log level, the graceful-shutdown
- * deadline and connectivity callbacks forwarded to JNI. State
- * transitions are lock-guarded and listeners are invoked after the
- * monitor is released. The owner must unregister its listener when
- * destroyed.
+ * Process-wide owner of the native daemon: internal-first router data
+ * storage with bounded legacy migration, asset extraction, start on a
+ * dedicated thread, stop, restart, tunnel reload, netDb reseed, runtime
+ * log level, the graceful-shutdown deadline and connectivity callbacks
+ * forwarded to JNI. State transitions are lock-guarded and listeners
+ * are invoked after the monitor is released. The owner must unregister
+ * its listener when destroyed.
  *
  */
 
@@ -19,10 +19,27 @@ package dev.uhden.i2pd.router;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executor;
@@ -86,6 +103,32 @@ public class DaemonWrapper {
             StateChange(State oldState, State newState, List<StateUpdateListener> listeners) {}
 
     /**
+     * Outcome of selecting the router data directory. The daemon and
+     * the configuration editor share this state so a legacy external
+     * installation is never silently orphaned or mixed with internal
+     * storage.
+     */
+    public enum DataDirStatus {
+        pending(R.string.data_dir_status_pending),
+        internalFresh(R.string.data_dir_status_internal_fresh),
+        internalExisting(R.string.data_dir_status_internal_existing),
+        migrated(R.string.data_dir_status_migrated),
+        migratedCleanupPending(R.string.data_dir_status_cleanup_pending),
+        legacyExternalFallback(R.string.data_dir_status_legacy_external),
+        unsafe(R.string.data_dir_status_unsafe);
+
+        private final int statusStringResourceId;
+
+        DataDirStatus(int statusStringResourceId) {
+            this.statusStringResourceId = statusStringResourceId;
+        }
+
+        public int getStatusStringResourceId() {
+            return statusStringResourceId;
+        }
+    }
+
+    /**
      * Lifecycle state published to listeners.
      *
      * <p>{@link #isStartedOkay()} switches over every constant on
@@ -129,6 +172,8 @@ public class DaemonWrapper {
     private final AssetManager assetManager;
     private final ConnectivityManager connectivityManager;
     private final List<File> appStorageRoots;
+    private final File internalFilesRoot;
+    private final File externalFilesRoot;
     private final File torrentStorage;
     private final Set<StateUpdateListener> stateUpdateListeners = new LinkedHashSet<>();
     private final Object assetsLock = new Object();
@@ -147,6 +192,7 @@ public class DaemonWrapper {
     private final Executor networkStateExecutor;
 
     private volatile File dataDir;
+    private volatile DataDirStatus dataDirStatus = DataDirStatus.pending;
     private volatile State state = State.uninitialized;
     private long leaseGeneration;
     private volatile Throwable lastThrowable;
@@ -224,20 +270,21 @@ public class DaemonWrapper {
         this.networkStateExecutor =
                 networkStateExecutor != null ? networkStateExecutor : Runnable::run;
 
-        File external = appContext.getExternalFilesDir(null);
-        this.dataDir = defaultDataDir(appContext);
-
-        List<File> roots = new ArrayList<>(2);
         File internalFiles = appContext.getFilesDir();
         if (internalFiles == null) {
             throw new IllegalStateException("internal storage unavailable");
         }
+        this.internalFilesRoot = internalFiles;
+        this.externalFilesRoot = appContext.getExternalFilesDir(null);
         this.torrentStorage = new File(internalFiles, "torrents");
+        List<File> roots = new ArrayList<>(1);
         roots.add(internalFiles);
-        if (external != null) {
-            roots.add(external);
-        }
         this.appStorageRoots = Collections.unmodifiableList(roots);
+
+        // Selection and bounded validation run on the start or
+        // diagnostics worker, never on the caller/main thread.
+        this.dataDir = null;
+        this.dataDirStatus = DataDirStatus.pending;
 
         if (autoStart) {
             setState(State.starting);
@@ -251,16 +298,135 @@ public class DaemonWrapper {
      * Default app-private data directory. Shared with {@link
      * RouterConfigStore} so configuration edits and the native router
      * always agree on the path.
+     *
+     * <p>Fresh installations use app-internal {@code getFilesDir()}.
+     * An existing legacy external directory is only selected when its
+     * validated router data is present and internal storage is absent;
+     * migration itself runs on the daemon start worker through {@link
+     * DataDirPolicy#prepare}.</p>
      */
-    static File defaultDataDir(Context context) {
+    static File defaultDataDir(Context context) throws IOException {
         Objects.requireNonNull(context, "context");
         Context appContext = context.getApplicationContext();
         if (appContext == null) {
             appContext = context;
         }
+        return withDataDirLock(appContext,
+                () -> resolveDataDirSelection(appContext).dataDir());
+    }
+
+    /*
+     * Resolve the selected directory without taking the process/file
+     * lock. Callers that read or write router data must hold
+     * withDataDirLock across resolution and I/O so migration and the
+     * configuration editor cannot interleave.
+     */
+    static DataDirPolicy.Selection resolveDataDirSelection(Context context) throws IOException {
+        Objects.requireNonNull(context, "context");
+        Context appContext = context.getApplicationContext();
+        if (appContext == null) {
+            appContext = context;
+        }
+        File internal = appContext.getFilesDir();
+        if (internal == null) {
+            throw new IOException("internal storage unavailable");
+        }
         File external = appContext.getExternalFilesDir(null);
-        File base = external != null ? external : appContext.getFilesDir();
-        return new File(base, DATA_DIR_NAME).getAbsoluteFile();
+        return DataDirPolicy.resolve(
+                internal.toPath(),
+                external == null ? null : external.toPath(),
+                appOwnerCheck());
+    }
+
+    static <T> T withDataDirLock(Context context, DataDirPolicy.DataAction<T> action)
+            throws IOException {
+        Objects.requireNonNull(context, "context");
+        Objects.requireNonNull(action, "action");
+        Context appContext = context.getApplicationContext();
+        if (appContext == null) {
+            appContext = context;
+        }
+        File internal = appContext.getFilesDir();
+        if (internal == null) {
+            throw new IOException("internal storage unavailable");
+        }
+        return DataDirPolicy.withLock(internal.toPath(), appOwnerCheck(),
+                DataDirPolicy.androidLocker(), action);
+    }
+
+    static DataDirPolicy.OwnerCheck appOwnerCheck() {
+        final int appUid = android.os.Process.myUid();
+        return path -> {
+            try {
+                android.system.StructStat stat = android.system.Os.lstat(path.toString());
+                return stat != null && stat.st_uid == appUid;
+            } catch (android.system.ErrnoException error) {
+                throw new IOException("unable to verify file owner", error);
+            }
+        };
+    }
+
+    public DataDirStatus getDataDirStatus() {
+        return dataDirStatus;
+    }
+
+    public int getDataDirStatusResourceId() {
+        return dataDirStatus.getStatusStringResourceId();
+    }
+
+    public String getDataDirPath() {
+        File selected = dataDir;
+        return selected == null ? "" : selected.getAbsolutePath();
+    }
+
+    public boolean isUsingLegacyExternalStorage() {
+        return dataDirStatus == DataDirStatus.legacyExternalFallback;
+    }
+
+    /*
+     * Read-only diagnostics refresh for the service poll worker. It
+     * validates legacy external data under the cross-process lock and
+     * fails closed to the unsafe status without touching native state.
+     */
+    void refreshDataDirSelectionForDiagnostics() {
+        if (dataDirStatus != DataDirStatus.pending) {
+            return;
+        }
+        try {
+            DataDirPolicy.withLock(
+                    internalFilesRoot.toPath(), appOwnerCheck(),
+                    DataDirPolicy.androidLocker(),
+                    () -> {
+                        if (dataDirStatus != DataDirStatus.pending) {
+                            return null;
+                        }
+                        try {
+                            DataDirPolicy.Selection selection = DataDirPolicy.resolve(
+                                    internalFilesRoot.toPath(),
+                                    externalFilesRoot == null
+                                            ? null
+                                            : externalFilesRoot.toPath(),
+                                    appOwnerCheck());
+                            publishDataDirSelection(selection);
+                        } catch (IOException | RuntimeException failure) {
+                            dataDir = null;
+                            dataDirStatus = DataDirStatus.unsafe;
+                            Log.w(TAG, "router data directory validation failed", failure);
+                        }
+                        return null;
+                    });
+        } catch (IOException | RuntimeException failure) {
+            if (dataDirStatus == DataDirStatus.pending) {
+                dataDir = null;
+                dataDirStatus = DataDirStatus.unsafe;
+            }
+            Log.w(TAG, "router data directory lock failed", failure);
+        }
+    }
+
+    private void publishDataDirSelection(DataDirPolicy.Selection selection) {
+        dataDir = selection.dataDir();
+        dataDirStatus = selection.status();
     }
 
     public void addStateChangeListener(StateUpdateListener listener) {
@@ -323,23 +489,134 @@ public class DaemonWrapper {
             throw new IOException("daemon data directory is not initialised");
         }
 
-        File base = new File(configuredDir).getCanonicalFile();
         Context appContext = context.getApplicationContext();
         if (appContext == null) {
             appContext = context;
         }
-        if (!isInsideAppStorage(appContext, base)) {
-            throw new IOException("daemon data directory is outside app-specific storage");
-        }
-
-        File file = new File(base, fileName).getCanonicalFile();
-        if (!base.equals(file.getParentFile())) {
-            throw new IOException("refusing file outside the daemon data directory");
-        }
-        return file;
+        return withDataDirLock(appContext, () -> {
+            DataDirPolicy.Selection selection = resolveDataDirSelection(appContext);
+            File base = new File(configuredDir).getCanonicalFile();
+            File selected = selection.dataDir().getCanonicalFile();
+            if (!base.equals(selected)) {
+                throw new DataDirPolicy.UnsafeDataException(
+                        "daemon data directory does not match selected app storage");
+            }
+            if (!isInsideAppStorage(appContext, base)) {
+                throw new DataDirPolicy.UnsafeDataException(
+                        "daemon data directory is outside app-specific storage");
+            }
+            return resolveDataFileInDirectory(base, fileName, appOwnerCheck());
+        });
     }
 
-    private static boolean isInsideAppStorage(Context context, File candidate) throws IOException {
+    /*
+     * Resolve one immediate child of an already validated router data
+     * directory. Rejects traversal, symbolic links, non-regular entries
+     * and foreign-owned directories or files without changing the file.
+     */
+    static File resolveDataFileInDirectory(File dataDir, String fileName) throws IOException {
+        return resolveDataFileInDirectory(dataDir, fileName, appOwnerCheck());
+    }
+
+    static File resolveDataFileInDirectory(
+            File dataDir, String fileName, DataDirPolicy.OwnerCheck owner) throws IOException {
+        Objects.requireNonNull(dataDir, "dataDir");
+        Objects.requireNonNull(fileName, "fileName");
+        Objects.requireNonNull(owner, "owner");
+        if (fileName.isEmpty() || fileName.equals(".") || fileName.equals("..")
+                || fileName.indexOf('/') >= 0 || fileName.indexOf('\\') >= 0) {
+            throw new DataDirPolicy.UnsafeDataException(
+                    "refusing unsafe daemon data file name");
+        }
+        try {
+            if (Files.isSymbolicLink(dataDir.toPath())) {
+                throw new DataDirPolicy.UnsafeDataException(
+                        "refusing symbolic-link daemon data directory");
+            }
+            File base = dataDir.getCanonicalFile();
+            Path basePath = base.toPath();
+            boolean directoryExists = Files.exists(basePath, LinkOption.NOFOLLOW_LINKS);
+            Path checkedDirectory;
+            if (directoryExists) {
+                BasicFileAttributes attrs = readAttributesNoFollow(basePath);
+                if (attrs.isSymbolicLink() || !attrs.isDirectory()) {
+                    throw new DataDirPolicy.UnsafeDataException(
+                            "router data directory is not a regular directory");
+                }
+                checkedDirectory = basePath;
+            } else {
+                Path parent = basePath.getParent();
+                if (parent == null) {
+                    throw new DataDirPolicy.UnsafeDataException(
+                            "router data directory has no parent");
+                }
+                BasicFileAttributes parentAttrs = readAttributesNoFollow(parent);
+                if (parentAttrs.isSymbolicLink() || !parentAttrs.isDirectory()) {
+                    throw new DataDirPolicy.UnsafeDataException(
+                            "router data parent is not a regular directory");
+                }
+                verifiedOwner(parent, owner);
+                if (Files.exists(basePath, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new DataDirPolicy.UnsafeDataException(
+                            "router data directory changed during validation");
+                }
+                checkedDirectory = parent;
+            }
+            if (directoryExists) {
+                verifiedOwner(checkedDirectory, owner);
+            }
+            File file = new File(base, fileName).getCanonicalFile();
+            if (!base.equals(file.getParentFile())) {
+                throw new DataDirPolicy.UnsafeDataException(
+                        "refusing file outside the daemon data directory");
+            }
+            Path path = file.toPath();
+            if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
+                BasicFileAttributes attrs = readAttributesNoFollow(path);
+                if (attrs.isSymbolicLink() || !attrs.isRegularFile()) {
+                    throw new DataDirPolicy.UnsafeDataException(
+                            "refusing unsafe daemon data file");
+                }
+                verifiedOwner(path, owner);
+            }
+            return file;
+        } catch (DataDirPolicy.UnsafeDataException unsafe) {
+            throw unsafe;
+        } catch (RuntimeException failure) {
+            throw new DataDirPolicy.UnsafeDataException(
+                    "router data path validation failed", failure);
+        }
+    }
+
+    private static BasicFileAttributes readAttributesNoFollow(Path path) throws IOException {
+        try {
+            return Files.readAttributes(
+                    path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException failure) {
+            throw new DataDirPolicy.UnsafeDataException(
+                    "unable to inspect router data path", failure);
+        } catch (RuntimeException failure) {
+            throw new DataDirPolicy.UnsafeDataException(
+                    "unable to inspect router data path", failure);
+        }
+    }
+
+    private static void verifiedOwner(Path path, DataDirPolicy.OwnerCheck owner)
+            throws IOException {
+        final boolean owned;
+        try {
+            owned = owner.isOwnedByApp(path);
+        } catch (IOException | RuntimeException failure) {
+            throw new DataDirPolicy.UnsafeDataException(
+                    "unable to verify router data owner", failure);
+        }
+        if (!owned) {
+            throw new DataDirPolicy.UnsafeDataException(
+                    "router data is not owned by this application");
+        }
+    }
+
+    static boolean isInsideAppStorage(Context context, File candidate) throws IOException {
         String candidatePath = candidate.getCanonicalPath();
         List<File> roots = new ArrayList<>(2);
         File internal = context.getFilesDir();
@@ -361,8 +638,9 @@ public class DaemonWrapper {
     }
 
     /*
-     * Change the native data directory. Only app-specific storage is
-     * accepted. Returns {@code false} when the path is rejected.
+     * Change the native data directory. Only app-internal storage is
+     * accepted so an explicit path change cannot re-enable external
+     * key storage. Returns {@code false} when the path is rejected.
      */
     public boolean changeDataDir(String newDataDir, Boolean updateAssets) {
         if (newDataDir == null || newDataDir.trim().isEmpty()) {
@@ -371,9 +649,19 @@ public class DaemonWrapper {
         }
         final File candidate;
         try {
-            candidate = new File(newDataDir).getCanonicalFile();
+            final File raw = new File(newDataDir);
+            if (Files.isSymbolicLink(raw.toPath())) {
+                Log.w(TAG, "refusing symbolic-link data directory");
+                return false;
+            }
+            candidate = raw.getCanonicalFile();
             if (!isInsideOwnStorage(candidate)) {
-                Log.w(TAG, "refusing data directory outside app-specific storage");
+                Log.w(TAG, "refusing data directory outside app-internal storage");
+                return false;
+            }
+            if (Files.exists(candidate.toPath(), LinkOption.NOFOLLOW_LINKS)
+                    && !Files.isDirectory(candidate.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                Log.w(TAG, "refusing non-directory data path");
                 return false;
             }
         } catch (IOException e) {
@@ -385,6 +673,9 @@ public class DaemonWrapper {
             synchronized (lock) {
                 I2PD_JNI.setDataDir(candidate.getAbsolutePath());
                 dataDir = candidate;
+                dataDirStatus = Files.isDirectory(candidate.toPath(), LinkOption.NOFOLLOW_LINKS)
+                        ? DataDirStatus.internalExisting
+                        : DataDirStatus.internalFresh;
             }
         } catch (RuntimeException | LinkageError e) {
             Log.e(TAG, "unable to set data directory", e);
@@ -557,9 +848,12 @@ public class DaemonWrapper {
     private void startDaemonBlocking() {
         lastThrowable = null;
         StateChange change = null;
+        File startupDataDir = null;
         try {
-            processAssets();
-            prepareTorrentSession();
+            DataDirPolicy.Selection prepared = prepareDataDirForStart();
+            startupDataDir = prepared.dataDir();
+            processAssets(startupDataDir);
+            prepareTorrentSession(startupDataDir);
             I2PD_JNI.loadLibraries();
             // Claim the router process role before the first
             // router-capable native entry point. A process already
@@ -593,7 +887,10 @@ public class DaemonWrapper {
             }
             String result = null;
             if (proceed) {
-                I2PD_JNI.setDataDir(dataDir.getAbsolutePath());
+                if (startupDataDir == null) {
+                    throw new IOException("router data directory unavailable");
+                }
+                I2PD_JNI.setDataDir(startupDataDir.getAbsolutePath());
                 result = I2PD_JNI.startDaemon();
             }
             synchronized (lock) {
@@ -630,6 +927,49 @@ public class DaemonWrapper {
         }
 
         finishStart(change, started);
+    }
+
+    /*
+     * Run on the daemon start worker before any native call or asset
+     * write. Fresh installs select internal storage; an existing
+     * validated legacy external directory is migrated atomically, or
+     * remains selected only as an owner-checked fallback when the copy
+     * cannot complete.
+     */
+    private DataDirPolicy.Selection prepareDataDirForStart() throws IOException {
+        try {
+            return DataDirPolicy.withLock(
+                    internalFilesRoot.toPath(), appOwnerCheck(),
+                    DataDirPolicy.androidLocker(),
+                    () -> {
+                        try {
+                            DataDirPolicy.Selection selection = DataDirPolicy.prepare(
+                                    internalFilesRoot.toPath(),
+                                    externalFilesRoot == null
+                                            ? null
+                                            : externalFilesRoot.toPath(),
+                                    appOwnerCheck());
+                            publishDataDirSelection(selection);
+                            Log.i(TAG, "router data directory status: " + dataDirStatus);
+                            return selection;
+                        } catch (IOException | RuntimeException failure) {
+                            dataDir = null;
+                            dataDirStatus = DataDirStatus.unsafe;
+                            if (failure instanceof IOException io) {
+                                throw io;
+                            }
+                            throw new IOException(
+                                    "router data directory preparation failed", failure);
+                        }
+                    });
+        } catch (IOException | RuntimeException failure) {
+            dataDir = null;
+            dataDirStatus = DataDirStatus.unsafe;
+            if (failure instanceof IOException io) {
+                throw io;
+            }
+            throw new IOException("router data directory lock failed", failure);
+        }
     }
 
     public void reloadTunnelsConfigs() {
@@ -1257,13 +1597,16 @@ public class DaemonWrapper {
      * Install a native session once, without enabling JSON-RPC or a web
      * listener.
      */
-    private void prepareTorrentSession() throws IOException {
+    private void prepareTorrentSession(File targetDir) throws IOException {
+        if (targetDir == null) {
+            throw new IOException("Router data directory unavailable");
+        }
         synchronized (assetsLock) {
-            File directory = new File(dataDir, "tunnels.d");
+            File directory = new File(targetDir, "tunnels.d");
             if (!directory.exists() && !directory.mkdirs()) {
                 throw new IOException("Unable to create tunnel configuration directory");
             }
-            if (isSymbolicLink(directory) || !isInsideDataDir(directory)) {
+            if (isSymbolicLink(directory) || !isInsideDataDir(targetDir, directory)) {
                 throw new IOException("Unsafe torrent configuration directory");
             }
             // Piece storage stays app-private. SAF export/import
@@ -1281,14 +1624,16 @@ public class DaemonWrapper {
                     + "# SPDX-License-Identifier: BSD-3-Clause\n"
                     + "[AndroidTorrents]\ntype = torrents\nkeys = android-torrents.dat\n"
                     + "torrentsdir = " + downloads.getAbsolutePath() + "\ndht = true\n";
+            java.io.FileDescriptor descriptor = null;
             try {
                 int openFlags = android.system.OsConstants.O_CREAT
                         | android.system.OsConstants.O_EXCL | android.system.OsConstants.O_WRONLY
                         | android.system.OsConstants.O_NOFOLLOW
                         | android.system.OsConstants.O_CLOEXEC;
-                java.io.FileDescriptor descriptor =
-                        android.system.Os.open(config.getAbsolutePath(), openFlags, 0600);
-                try (FileOutputStream output = new FileOutputStream(descriptor)) {
+                descriptor = android.system.Os.open(config.getAbsolutePath(), openFlags, 0600);
+                FileOutputStream output = new FileOutputStream(descriptor);
+                descriptor = null;
+                try (output) {
                     output.write(content.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                     output.getFD().sync();
                 }
@@ -1305,6 +1650,14 @@ public class DaemonWrapper {
                     }
                 } catch (android.system.ErrnoException error) {
                     throw new IOException("Unable to inspect torrent configuration", error);
+                }
+            } finally {
+                if (descriptor != null) {
+                    try {
+                        android.system.Os.close(descriptor);
+                    } catch (android.system.ErrnoException ignored) {
+                        // Best effort after the stream is closed.
+                    }
                 }
             }
         }
@@ -1331,23 +1684,1343 @@ public class DaemonWrapper {
      * thread or on the caller of {@link #changeDataDir}.</p>
      */
     private void processAssets() {
+        processAssets(dataDir);
+    }
+
+    private void processAssets(File targetDir) {
+        if (targetDir == null) {
+            Log.e(TAG, "Asset installation skipped: router data directory unavailable");
+            return;
+        }
         synchronized (assetsLock) {
             try {
                 new BundledAssets(assetManager::list, assetManager::open)
-                        .install(dataDir, BuildConfig.VERSION_NAME);
+                        .install(targetDir, BuildConfig.VERSION_NAME);
             } catch (IOException | SecurityException error) {
                 Log.e(TAG, "Asset installation incomplete, will retry on next start", error);
             }
         }
     }
 
-    private boolean isInsideDataDir(File file) {
+    private static boolean isInsideDataDir(File baseDir, File file) {
+        if (baseDir == null || file == null) {
+            return false;
+        }
         try {
-            String base = dataDir.getCanonicalPath();
+            String base = baseDir.getCanonicalPath();
             String candidate = file.getCanonicalPath();
             return candidate.equals(base) || candidate.startsWith(base + File.separator);
         } catch (IOException e) {
             return false;
+        }
+    }
+
+    /*
+     * Internal-first storage policy for router keys, configuration and
+     * netDb. Fresh installs stay in app-internal storage. Existing
+     * legacy external data is selected only after an owner check and
+     * bounded tree validation, and is migrated with a synced staging
+     * tree plus an atomic directory rename. On copy failure the
+     * untouched external directory remains selected rather than
+     * creating a second identity in internal storage.
+     */
+    static final class DataDirPolicy {
+        static final String SNAPSHOT_NAME = ".open-i2pd-legacy-snapshot";
+        static final String SNAPSHOT_TEMP_PREFIX = ".open-i2pd-snapshot-tmp-";
+        static final String STAGING_PREFIX = ".open-i2pd-migrate-";
+        static final String LOCK_NAME = ".open-i2pd-data-dir.lock";
+        static final String TOMBSTONE_NAME = ".open-i2pd-cleanup";
+        static final String SNAPSHOT_MAGIC = "openi2pd-legacy-snapshot-v1\n";
+        static final Limits DEFAULT_LIMITS = new Limits(
+                100_000, 256L * 1024L * 1024L, 32, 32L * 1024L * 1024L);
+        private static final Object PROCESS_LOCK = new Object();
+
+        record Limits(int maxEntries, long maxBytes, int maxDepth, long maxSnapshotBytes) {
+            Limits {
+                if (maxEntries <= 0 || maxBytes <= 0 || maxDepth <= 0
+                        || maxSnapshotBytes <= 0) {
+                    throw new IllegalArgumentException("invalid router data limits");
+                }
+            }
+        }
+
+        @FunctionalInterface
+        interface OwnerCheck {
+            boolean isOwnedByApp(Path path) throws IOException;
+        }
+
+        @FunctionalInterface
+        interface Locker {
+            LockHandle acquire(Path lockFile, OwnerCheck owner) throws IOException;
+        }
+
+        @FunctionalInterface
+        interface LockHandle extends AutoCloseable {
+            @Override
+            void close() throws IOException;
+        }
+
+        @FunctionalInterface
+        interface DataAction<T> {
+            T run() throws IOException;
+        }
+
+        @FunctionalInterface
+        interface CopyObserver {
+            void beforeCopy(Path source) throws IOException;
+        }
+
+        @FunctionalInterface
+        interface DeleteObserver {
+            void beforeDelete(Path path) throws IOException;
+        }
+
+        record Selection(File dataDir, DataDirStatus status) {}
+
+        private record EntryStamp(boolean directory, long size, String digest) {}
+
+        private record TreeSnapshot(byte[] bytes, Map<String, EntryStamp> entries) {}
+
+        static final class UnsafeDataException extends IOException {
+            UnsafeDataException(String message) {
+                super(message);
+            }
+
+            UnsafeDataException(String message, Throwable cause) {
+                super(message, cause);
+            }
+        }
+
+        private static final class Counter {
+            long entries;
+            long bytes;
+        }
+
+        private static final CopyObserver NO_COPY_OBSERVER = source -> {};
+        private static final DeleteObserver NO_DELETE_OBSERVER = path -> {};
+
+        private DataDirPolicy() {}
+
+        static <T> T withLock(Path internalBase, OwnerCheck owner, Locker locker,
+                DataAction<T> action) throws IOException {
+            Objects.requireNonNull(owner, "owner");
+            Objects.requireNonNull(locker, "locker");
+            Objects.requireNonNull(action, "action");
+            try {
+                synchronized (PROCESS_LOCK) {
+                    Path root = requireRoot(internalBase, "internal");
+                    Path lockFile = root.resolve(LOCK_NAME);
+                    try (LockHandle handle = locker.acquire(lockFile, owner)) {
+                        return action.run();
+                    }
+                }
+            } catch (UnsafeDataException unsafe) {
+                throw unsafe;
+            } catch (IOException failure) {
+                throw failure;
+            } catch (RuntimeException failure) {
+                throw new UnsafeDataException(
+                        "router data directory lock or action failed", failure);
+            }
+        }
+
+        static Locker androidLocker() {
+            return DataDirPolicy::acquireChannelLock;
+        }
+
+        static Locker nioLocker() {
+            return DataDirPolicy::acquireChannelLock;
+        }
+
+        /*
+         * Cross-process lock using a writable FileChannel opened with
+         * O_NOFOLLOW plus owner/regular validation. The lock file stays
+         * app-internal; retaining it avoids unlink/recreate races.
+         */
+        private static LockHandle acquireChannelLock(Path lockFile, OwnerCheck owner)
+                throws IOException {
+            FileChannel channel = null;
+            try {
+                channel = FileChannel.open(lockFile,
+                        StandardOpenOption.CREATE, StandardOpenOption.READ,
+                        StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+                BasicFileAttributes attrs = Files.readAttributes(
+                        lockFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (attrs.isSymbolicLink() || !attrs.isRegularFile()) {
+                    throw new UnsafeDataException("unsafe router data lock file");
+                }
+                verifiedOwner(lockFile, owner);
+                final FileChannel lockedChannel = channel;
+                final FileLock lock = lockedChannel.lock();
+                return () -> {
+                    IOException failure = null;
+                    try {
+                        lock.release();
+                    } catch (IOException error) {
+                        failure = error;
+                    }
+                    try {
+                        lockedChannel.close();
+                    } catch (IOException error) {
+                        if (failure == null) {
+                            failure = error;
+                        }
+                    }
+                    if (failure != null) {
+                        throw failure;
+                    }
+                };
+            } catch (UnsafeDataException unsafe) {
+                closeChannelQuietly(channel);
+                throw unsafe;
+            } catch (IOException | RuntimeException failure) {
+                closeChannelQuietly(channel);
+                throw new UnsafeDataException(
+                        "unable to open router data lock", failure);
+            }
+        }
+
+        private static void closeChannelQuietly(FileChannel channel) {
+            if (channel == null) {
+                return;
+            }
+            try {
+                channel.close();
+            } catch (IOException ignored) {
+                // Preserve the original coordination failure.
+            }
+        }
+
+        static Selection resolve(Path internalBase, Path externalBase, OwnerCheck owner)
+                throws IOException {
+            return resolve(internalBase, externalBase, owner, DEFAULT_LIMITS);
+        }
+
+        static Selection resolve(Path internalBase, Path externalBase, OwnerCheck owner,
+                Limits limits) throws IOException {
+            Objects.requireNonNull(owner, "owner");
+            Objects.requireNonNull(limits, "limits");
+            try {
+                Path internalRoot = requireRoot(internalBase, "internal");
+                Path internalData = internalRoot.resolve(DATA_DIR_NAME);
+                Path snapshotFile = internalRoot.resolve(SNAPSHOT_NAME);
+                boolean internalExists = inspectDirectory(internalData, owner);
+                Path externalData = null;
+                boolean externalHasData = false;
+                if (externalBase != null) {
+                    Path externalRoot = requireRoot(externalBase, "external");
+                    externalData = externalRoot.resolve(DATA_DIR_NAME);
+                    if (inspectDirectory(externalData, owner)) {
+                        externalHasData = hasEntries(externalData, limits);
+                    }
+                }
+                boolean snapshotExists = inspectSnapshotFile(snapshotFile, owner, limits);
+                if (internalExists) {
+                    if (externalHasData) {
+                        if (!snapshotExists || externalData == null) {
+                            throw new UnsafeDataException(
+                                    "both internal and legacy external router data directories contain data");
+                        }
+                        byte[] snapshotBytes = readSnapshotFile(snapshotFile, owner, limits);
+                        TreeSnapshot current = snapshotTree(externalData, owner, limits);
+                        if (!java.util.Arrays.equals(current.bytes(), snapshotBytes)) {
+                            throw new UnsafeDataException(
+                                    "legacy external router data changed after migration");
+                        }
+                    }
+                    return new Selection(
+                            internalData.toFile(), DataDirStatus.internalExisting);
+                }
+                if (externalHasData && externalData != null) {
+                    validateTree(externalData, owner, limits);
+                    return new Selection(
+                            externalData.toFile(), DataDirStatus.legacyExternalFallback);
+                }
+                return new Selection(internalData.toFile(), DataDirStatus.internalFresh);
+            } catch (UnsafeDataException unsafe) {
+                throw unsafe;
+            } catch (IOException failure) {
+                throw failure;
+            } catch (RuntimeException failure) {
+                throw new UnsafeDataException(
+                        "router data directory validation failed", failure);
+            }
+        }
+
+        static Selection prepare(Path internalBase, Path externalBase, OwnerCheck owner)
+                throws IOException {
+            return prepare(internalBase, externalBase, owner, DEFAULT_LIMITS,
+                    NO_COPY_OBSERVER, NO_DELETE_OBSERVER);
+        }
+
+        static Selection prepare(Path internalBase, Path externalBase, OwnerCheck owner,
+                Limits limits, CopyObserver observer) throws IOException {
+            return prepare(internalBase, externalBase, owner, limits, observer,
+                    NO_DELETE_OBSERVER);
+        }
+
+        static Selection prepare(Path internalBase, Path externalBase, OwnerCheck owner,
+                Limits limits, CopyObserver copyObserver, DeleteObserver deleteObserver)
+                throws IOException {
+            Objects.requireNonNull(owner, "owner");
+            Objects.requireNonNull(limits, "limits");
+            Objects.requireNonNull(copyObserver, "copyObserver");
+            Objects.requireNonNull(deleteObserver, "deleteObserver");
+            try {
+                return prepareChecked(internalBase, externalBase, owner, limits,
+                        copyObserver, deleteObserver);
+            } catch (UnsafeDataException unsafe) {
+                throw unsafe;
+            } catch (IOException failure) {
+                throw failure;
+            } catch (RuntimeException failure) {
+                throw new UnsafeDataException(
+                        "router data directory preparation failed", failure);
+            }
+        }
+
+        private static Selection prepareChecked(Path internalBase, Path externalBase,
+                OwnerCheck owner, Limits limits, CopyObserver observer,
+                DeleteObserver deleteObserver) throws IOException {
+            Path internalRoot = requireRoot(internalBase, "internal");
+            Path internalData = internalRoot.resolve(DATA_DIR_NAME);
+            Path snapshotFile = internalRoot.resolve(SNAPSHOT_NAME);
+            Path externalData = null;
+            Path externalTombstone = null;
+            if (externalBase != null) {
+                Path externalRoot = requireRoot(externalBase, "external");
+                externalData = externalRoot.resolve(DATA_DIR_NAME);
+                externalTombstone = externalRoot.resolve(TOMBSTONE_NAME);
+            }
+
+            reclaimStaleStaging(internalRoot, owner, limits);
+            boolean internalExists = inspectDirectory(internalData, owner);
+            if (internalExists) {
+                validateTree(internalData, owner, limits);
+            }
+            boolean snapshotExists = inspectSnapshotFile(snapshotFile, owner, limits);
+            boolean externalExists = inspectDirectory(externalData, owner);
+            boolean externalHasData = externalExists && hasEntries(externalData, limits);
+            boolean tombstoneExists = inspectDirectory(externalTombstone, owner);
+            boolean tombstoneHasData =
+                    tombstoneExists && hasEntries(externalTombstone, limits);
+
+            if (!internalExists) {
+                if (snapshotExists) {
+                    removeSnapshotFile(snapshotFile, owner, limits, internalRoot);
+                    snapshotExists = false;
+                }
+                if (tombstoneExists) {
+                    throw new UnsafeDataException(
+                            "legacy cleanup tombstone exists without internal router data");
+                }
+                if (!externalHasData || externalData == null) {
+                    return new Selection(internalData.toFile(), DataDirStatus.internalFresh);
+                }
+                return migrateLegacyExternal(internalRoot, internalData, externalData,
+                        externalTombstone, snapshotFile, owner, limits, observer,
+                        deleteObserver);
+            }
+
+            if (tombstoneExists && externalHasData) {
+                throw new UnsafeDataException(
+                        "legacy external router data and cleanup tombstone both exist");
+            }
+            if (tombstoneExists) {
+                if (!snapshotExists) {
+                    throw new UnsafeDataException(
+                            "legacy cleanup tombstone exists without migration snapshot");
+                }
+                if (!tombstoneHasData) {
+                    boolean cleaned = removeEmptyTombstone(
+                            externalTombstone, owner, limits, deleteObserver);
+                    if (!cleaned) {
+                        return new Selection(internalData.toFile(),
+                                DataDirStatus.migratedCleanupPending);
+                    }
+                    return finishSnapshotRemoval(snapshotFile, internalRoot, owner, limits,
+                            internalData);
+                }
+                byte[] snapshotBytes = readSnapshotFile(snapshotFile, owner, limits);
+                boolean cleaned = cleanupTombstoneVerified(externalTombstone, snapshotFile,
+                        internalRoot, snapshotBytes, owner, limits, deleteObserver);
+                return new Selection(internalData.toFile(),
+                        cleaned ? DataDirStatus.internalExisting
+                                : DataDirStatus.migratedCleanupPending);
+            }
+            if (externalHasData) {
+                if (!snapshotExists) {
+                    throw new UnsafeDataException(
+                            "both internal and legacy external router data directories contain data");
+                }
+                byte[] snapshotBytes = readSnapshotFile(snapshotFile, owner, limits);
+                boolean cleaned = cleanupVerifiedExternal(externalData, externalTombstone,
+                        snapshotFile, internalRoot, snapshotBytes, owner, limits,
+                        deleteObserver);
+                return new Selection(internalData.toFile(),
+                        cleaned ? DataDirStatus.internalExisting
+                                : DataDirStatus.migratedCleanupPending);
+            }
+            if (snapshotExists) {
+                return finishSnapshotRemoval(snapshotFile, internalRoot, owner, limits,
+                        internalData);
+            }
+            return new Selection(internalData.toFile(), DataDirStatus.internalExisting);
+        }
+
+        private static Selection migrateLegacyExternal(Path internalRoot, Path internalData,
+                Path externalData, Path externalTombstone, Path snapshotFile,
+                OwnerCheck owner, Limits limits, CopyObserver observer,
+                DeleteObserver deleteObserver) throws IOException {
+            final TreeSnapshot snapshot;
+            try {
+                snapshot = snapshotTree(externalData, owner, limits);
+            } catch (UnsafeDataException unsafe) {
+                throw unsafe;
+            } catch (IOException failure) {
+                Log.w(TAG, "legacy router data validation failed", failure);
+                validateTree(externalData, owner, limits);
+                return new Selection(externalData.toFile(),
+                        DataDirStatus.legacyExternalFallback);
+            }
+
+            Path staging = null;
+            boolean sidecarWritten = false;
+            boolean moved = false;
+            try {
+                staging = createStaging(internalRoot, owner);
+                copyTree(externalData, staging, owner, limits, snapshot.entries(),
+                        observer, new Counter(), 0, "");
+                verifyTreeBytes(staging, snapshot.bytes(), owner, limits);
+                syncTreeDirectories(staging);
+                writeSnapshotAtomic(snapshotFile, snapshot.bytes(), owner, limits);
+                sidecarWritten = true;
+                verifyTreeBytes(externalData, snapshot.bytes(), owner, limits);
+                try {
+                    Files.move(staging, internalData, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException unavailable) {
+                    throw new IOException("atomic router data migration is unavailable",
+                            unavailable);
+                }
+                staging = null;
+                moved = true;
+            } catch (UnsafeDataException unsafe) {
+                if (!moved) {
+                    deleteStagingQuietly(staging);
+                    if (sidecarWritten) {
+                        removeSnapshotQuietly(snapshotFile, owner, limits, internalRoot);
+                    }
+                    if (Files.exists(internalData, LinkOption.NOFOLLOW_LINKS)) {
+                        throw new UnsafeDataException(
+                                "internal router data directory appeared during migration",
+                                unsafe);
+                    }
+                }
+                throw unsafe;
+            } catch (IOException failure) {
+                if (!moved) {
+                    deleteStagingQuietly(staging);
+                    if (sidecarWritten) {
+                        removeSnapshotQuietly(snapshotFile, owner, limits, internalRoot);
+                    }
+                    if (Files.exists(internalData, LinkOption.NOFOLLOW_LINKS)) {
+                        throw new UnsafeDataException(
+                                "internal router data directory appeared during migration",
+                                failure);
+                    }
+                    Log.w(TAG, "legacy router data migration failed; revalidating external directory",
+                            failure);
+                    validateTree(externalData, owner, limits);
+                    return new Selection(externalData.toFile(),
+                            DataDirStatus.legacyExternalFallback);
+                }
+                throw new UnsafeDataException(
+                        "router data migration failed after committing internal data", failure);
+            } finally {
+                if (staging != null) {
+                    deleteStagingQuietly(staging);
+                }
+            }
+
+            try {
+                syncDirectoryOrThrow(internalRoot);
+            } catch (IOException failure) {
+                Log.w(TAG, "internal router data directory sync failed; skipping legacy cleanup",
+                        failure);
+                return new Selection(internalData.toFile(),
+                        DataDirStatus.migratedCleanupPending);
+            }
+            boolean cleaned = cleanupVerifiedExternal(externalData, externalTombstone,
+                    snapshotFile, internalRoot, snapshot.bytes(), owner, limits,
+                    deleteObserver);
+            return new Selection(internalData.toFile(),
+                    cleaned ? DataDirStatus.migrated
+                            : DataDirStatus.migratedCleanupPending);
+        }
+
+        private static Selection finishSnapshotRemoval(Path snapshotFile, Path internalRoot,
+                OwnerCheck owner, Limits limits, Path internalData) throws IOException {
+            try {
+                removeSnapshotFile(snapshotFile, owner, limits, internalRoot);
+                return new Selection(internalData.toFile(), DataDirStatus.internalExisting);
+            } catch (IOException failure) {
+                Log.w(TAG, "unable to remove router migration snapshot marker", failure);
+                return new Selection(internalData.toFile(),
+                        DataDirStatus.migratedCleanupPending);
+            }
+        }
+
+        private static boolean cleanupVerifiedExternal(Path externalData, Path externalTombstone,
+                Path snapshotFile, Path internalRoot, byte[] snapshotBytes,
+                OwnerCheck owner, Limits limits, DeleteObserver deleteObserver)
+                throws IOException {
+            TreeSnapshot current;
+            try {
+                current = snapshotTree(externalData, owner, limits);
+            } catch (UnsafeDataException unsafe) {
+                throw unsafe;
+            } catch (IOException failure) {
+                throw new UnsafeDataException(
+                        "unable to verify legacy external router data", failure);
+            }
+            if (!java.util.Arrays.equals(current.bytes(), snapshotBytes)) {
+                throw new UnsafeDataException(
+                        "legacy external router data changed after migration");
+            }
+            try {
+                syncDirectoryOrThrow(internalRoot);
+            } catch (IOException failure) {
+                Log.w(TAG, "internal router data directory sync failed; skipping cleanup",
+                        failure);
+                return false;
+            }
+            if (externalTombstone == null) {
+                return false;
+            }
+            if (Files.exists(externalTombstone, LinkOption.NOFOLLOW_LINKS)) {
+                throw new UnsafeDataException(
+                        "legacy cleanup tombstone already exists before rename");
+            }
+            try {
+                Files.move(externalData, externalTombstone, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException failure) {
+                Log.w(TAG, "unable to rename legacy external router data for cleanup", failure);
+                return false;
+            }
+            try {
+                syncDirectoryOrThrow(externalTombstone.getParent());
+            } catch (IOException failure) {
+                Log.w(TAG, "legacy cleanup rename was not durable; keeping keys", failure);
+                return false;
+            }
+            final TreeSnapshot tombstoneSnapshot;
+            try {
+                tombstoneSnapshot = snapshotTree(externalTombstone, owner, limits);
+            } catch (UnsafeDataException unsafe) {
+                throw unsafe;
+            } catch (IOException failure) {
+                throw new UnsafeDataException(
+                        "unable to verify legacy cleanup tree", failure);
+            }
+            if (!java.util.Arrays.equals(tombstoneSnapshot.bytes(), snapshotBytes)) {
+                throw new UnsafeDataException(
+                        "legacy cleanup tree changed after rename");
+            }
+            try {
+                deleteTree(externalTombstone, owner, limits, deleteObserver);
+            } catch (UnsafeDataException unsafe) {
+                throw unsafe;
+            } catch (IOException failure) {
+                Log.w(TAG, "legacy external router data cleanup incomplete", failure);
+                return false;
+            }
+            try {
+                syncDirectoryOrThrow(externalTombstone.getParent());
+            } catch (IOException failure) {
+                Log.w(TAG, "legacy cleanup deletion was not durable; keeping marker", failure);
+                return false;
+            }
+            try {
+                removeSnapshotFile(snapshotFile, owner, limits, internalRoot);
+            } catch (IOException failure) {
+                Log.w(TAG, "unable to remove router migration snapshot marker", failure);
+                return false;
+            }
+            return true;
+        }
+
+        private static boolean cleanupTombstoneVerified(Path tombstone, Path snapshotFile,
+                Path internalRoot, byte[] snapshotBytes, OwnerCheck owner, Limits limits,
+                DeleteObserver deleteObserver) throws IOException {
+            final TreeSnapshot current;
+            try {
+                current = snapshotTree(tombstone, owner, limits);
+            } catch (UnsafeDataException unsafe) {
+                throw unsafe;
+            } catch (IOException failure) {
+                throw new UnsafeDataException(
+                        "unable to verify legacy cleanup tombstone", failure);
+            }
+            if (!isSnapshotSubset(current.entries(), parseSnapshot(snapshotBytes, limits))) {
+                throw new UnsafeDataException(
+                        "legacy cleanup tombstone changed after migration");
+            }
+            try {
+                syncDirectoryOrThrow(internalRoot);
+            } catch (IOException failure) {
+                Log.w(TAG, "internal router data directory sync failed; skipping cleanup",
+                        failure);
+                return false;
+            }
+            try {
+                deleteTree(tombstone, owner, limits, deleteObserver);
+            } catch (UnsafeDataException unsafe) {
+                throw unsafe;
+            } catch (IOException failure) {
+                Log.w(TAG, "legacy cleanup tombstone removal incomplete", failure);
+                return false;
+            }
+            try {
+                syncDirectoryOrThrow(tombstone.getParent());
+            } catch (IOException failure) {
+                Log.w(TAG, "legacy cleanup tombstone deletion was not durable; keeping marker",
+                        failure);
+                return false;
+            }
+            try {
+                removeSnapshotFile(snapshotFile, owner, limits, internalRoot);
+            } catch (IOException failure) {
+                Log.w(TAG, "unable to remove router migration snapshot marker", failure);
+                return false;
+            }
+            return true;
+        }
+
+        private static boolean removeEmptyTombstone(Path tombstone, OwnerCheck owner,
+                Limits limits, DeleteObserver deleteObserver) {
+            try {
+                deleteTree(tombstone, owner, limits, deleteObserver);
+                syncDirectoryOrThrow(tombstone.getParent());
+                return true;
+            } catch (IOException | RuntimeException failure) {
+                Log.w(TAG, "empty legacy cleanup tombstone removal failed", failure);
+                return false;
+            }
+        }
+
+        private static Path requireRoot(Path base, String label) throws IOException {
+            if (base == null) {
+                throw new UnsafeDataException(label + " storage root is unavailable");
+            }
+            try {
+                Path root = base.toFile().getCanonicalFile().toPath();
+                if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new UnsafeDataException(label + " storage root is unavailable");
+                }
+                return root;
+            } catch (UnsafeDataException unsafe) {
+                throw unsafe;
+            } catch (IOException | RuntimeException failure) {
+                throw new UnsafeDataException(label + " storage root is unavailable", failure);
+            }
+        }
+
+        private static boolean inspectDirectory(Path dataDir, OwnerCheck owner)
+                throws IOException {
+            if (dataDir == null || !Files.exists(dataDir, LinkOption.NOFOLLOW_LINKS)) {
+                return false;
+            }
+            BasicFileAttributes attrs = readAttrs(dataDir);
+            if (attrs.isSymbolicLink() || !attrs.isDirectory()) {
+                throw new UnsafeDataException(
+                        "router data directory is not a regular directory");
+            }
+            verifiedOwner(dataDir, owner);
+            return true;
+        }
+
+        private static boolean hasEntries(Path directory, Limits limits) throws IOException {
+            Objects.requireNonNull(limits, "limits");
+            try (DirectoryStream<Path> children = Files.newDirectoryStream(directory)) {
+                try {
+                    return children.iterator().hasNext();
+                } catch (RuntimeException failure) {
+                    throw new UnsafeDataException(
+                            "unable to inspect router data directory", failure);
+                }
+            } catch (IOException failure) {
+                throw new UnsafeDataException(
+                        "unable to inspect router data directory", failure);
+            }
+        }
+
+        private static List<Path> listChildren(Path directory) throws IOException {
+            List<Path> children = new ArrayList<>();
+            try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory)) {
+                for (Path child : stream) {
+                    children.add(child);
+                }
+            } catch (RuntimeException failure) {
+                throw new UnsafeDataException(
+                        "unable to list router data directory", failure);
+            } catch (IOException failure) {
+                throw new UnsafeDataException(
+                        "unable to list router data directory", failure);
+            }
+            children.sort(Comparator.comparing(path -> path.getFileName().toString()));
+            return children;
+        }
+
+        private static BasicFileAttributes readAttrs(Path path) throws IOException {
+            try {
+                return Files.readAttributes(
+                        path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            } catch (IOException | RuntimeException failure) {
+                throw new UnsafeDataException("unable to inspect router data", failure);
+            }
+        }
+
+        private static void verifiedOwner(Path path, OwnerCheck owner) throws IOException {
+            final boolean owned;
+            try {
+                owned = owner.isOwnedByApp(path);
+            } catch (IOException | RuntimeException failure) {
+                throw new UnsafeDataException(
+                        "unable to verify router data owner", failure);
+            }
+            if (!owned) {
+                throw new UnsafeDataException(
+                        "router data is not owned by this application");
+            }
+        }
+
+        private static boolean inspectSnapshotFile(
+                Path snapshotFile, OwnerCheck owner, Limits limits) throws IOException {
+            if (!Files.exists(snapshotFile, LinkOption.NOFOLLOW_LINKS)) {
+                return false;
+            }
+            BasicFileAttributes attrs = readAttrs(snapshotFile);
+            if (attrs.isSymbolicLink() || !attrs.isRegularFile()) {
+                throw new UnsafeDataException(
+                        "router migration snapshot is not a regular file");
+            }
+            verifiedOwner(snapshotFile, owner);
+            if (attrs.size() < 0L || attrs.size() > limits.maxSnapshotBytes()) {
+                throw new UnsafeDataException(
+                        "router migration snapshot exceeds size limit");
+            }
+            return true;
+        }
+
+        private static byte[] readSnapshotFile(
+                Path snapshotFile, OwnerCheck owner, Limits limits) throws IOException {
+            byte[] bytes = readBoundedFile(
+                    snapshotFile, owner, limits.maxSnapshotBytes(), "migration snapshot");
+            byte[] magic = SNAPSHOT_MAGIC.getBytes(
+                    java.nio.charset.StandardCharsets.US_ASCII);
+            if (bytes.length < magic.length) {
+                throw new UnsafeDataException("invalid router migration snapshot");
+            }
+            for (int i = 0; i < magic.length; i++) {
+                if (bytes[i] != magic[i]) {
+                    throw new UnsafeDataException("invalid router migration snapshot");
+                }
+            }
+            return bytes;
+        }
+
+        private static Map<String, EntryStamp> parseSnapshot(byte[] bytes, Limits limits)
+                throws IOException {
+            if (bytes == null) {
+                throw new UnsafeDataException("missing router migration snapshot");
+            }
+            String text = new String(
+                    bytes, java.nio.charset.StandardCharsets.US_ASCII);
+            if (!text.startsWith(SNAPSHOT_MAGIC)) {
+                throw new UnsafeDataException("invalid router migration snapshot");
+            }
+            String body = text.substring(SNAPSHOT_MAGIC.length());
+            if (body.isEmpty() || !body.endsWith("\n")) {
+                throw new UnsafeDataException("invalid router migration snapshot");
+            }
+            String[] lines = body.substring(0, body.length() - 1).split("\n", -1);
+            if (lines.length == 0 || lines.length > limits.maxEntries()) {
+                throw new UnsafeDataException("invalid router migration snapshot");
+            }
+            Map<String, EntryStamp> entries = new HashMap<>();
+            for (String line : lines) {
+                if (line.isEmpty()) {
+                    throw new UnsafeDataException("invalid router migration snapshot line");
+                }
+                final String encoded;
+                final EntryStamp stamp;
+                if (line.startsWith("D ")) {
+                    encoded = line.substring(2);
+                    stamp = new EntryStamp(true, 0L, "");
+                } else if (line.startsWith("F ")) {
+                    String[] parts = line.split(" ", 4);
+                    if (parts.length != 4 || parts[1].isEmpty() || parts[2].isEmpty()
+                            || parts[3].isEmpty()) {
+                        throw new UnsafeDataException("invalid router migration snapshot file");
+                    }
+                    final long size;
+                    try {
+                        size = Long.parseLong(parts[1]);
+                    } catch (NumberFormatException malformed) {
+                        throw new UnsafeDataException(
+                                "invalid router migration snapshot size", malformed);
+                    }
+                    if (size < 0L || size > limits.maxBytes()) {
+                        throw new UnsafeDataException("invalid router migration snapshot size");
+                    }
+                    if (!parts[2].matches("[0-9a-f]{64}")) {
+                        throw new UnsafeDataException("invalid router migration snapshot digest");
+                    }
+                    encoded = parts[3];
+                    stamp = new EntryStamp(false, size, parts[2]);
+                } else {
+                    throw new UnsafeDataException("invalid router migration snapshot entry");
+                }
+                if (encoded.isEmpty()) {
+                    throw new UnsafeDataException("invalid router migration snapshot path");
+                }
+                final String relative;
+                try {
+                    relative = new String(Base64.getUrlDecoder().decode(encoded),
+                            java.nio.charset.StandardCharsets.UTF_8);
+                } catch (IllegalArgumentException malformed) {
+                    throw new UnsafeDataException(
+                            "invalid router migration snapshot path", malformed);
+                }
+                if (relative.isEmpty() || entries.put(relative, stamp) != null) {
+                    throw new UnsafeDataException("invalid router migration snapshot path");
+                }
+            }
+            return entries;
+        }
+
+        private static boolean isSnapshotSubset(
+                Map<String, EntryStamp> current, Map<String, EntryStamp> expected) {
+            if (current == null || expected == null || current.isEmpty()) {
+                return false;
+            }
+            for (Map.Entry<String, EntryStamp> item : current.entrySet()) {
+                EntryStamp allowed = expected.get(item.getKey());
+                if (allowed == null) {
+                    return false;
+                }
+                EntryStamp actual = item.getValue();
+                if (actual == null || actual.directory() != allowed.directory()) {
+                    return false;
+                }
+                if (!actual.directory()
+                        && (actual.size() != allowed.size()
+                                || !actual.digest().equals(allowed.digest()))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static byte[] readBoundedFile(Path file, OwnerCheck owner, long maxBytes,
+                String label) throws IOException {
+            BasicFileAttributes attrs = readAttrs(file);
+            if (attrs.isSymbolicLink() || !attrs.isRegularFile()) {
+                throw new UnsafeDataException(label + " is not a regular file");
+            }
+            verifiedOwner(file, owner);
+            if (attrs.size() < 0L || attrs.size() > maxBytes) {
+                throw new UnsafeDataException(label + " exceeds size limit");
+            }
+            long total = 0L;
+            byte[] buffer = new byte[8192];
+            java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+            try (InputStream input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (count <= 0 || count > buffer.length) {
+                        throw new UnsafeDataException(label + " read count invalid");
+                    }
+                    total += count;
+                    if (total > maxBytes) {
+                        throw new UnsafeDataException(label + " exceeds size limit");
+                    }
+                    output.write(buffer, 0, count);
+                }
+            } catch (UnsafeDataException unsafe) {
+                throw unsafe;
+            } catch (IOException | RuntimeException failure) {
+                throw new UnsafeDataException("unable to read " + label, failure);
+            }
+            if (total != attrs.size()) {
+                throw new UnsafeDataException(label + " changed during read");
+            }
+            return output.toByteArray();
+        }
+
+        private static void writeSnapshotAtomic(Path snapshotFile, byte[] bytes,
+                OwnerCheck owner, Limits limits) throws IOException {
+            if (bytes.length > limits.maxSnapshotBytes()) {
+                throw new UnsafeDataException("router migration snapshot exceeds limit");
+            }
+            Path temporary = null;
+            try {
+                temporary = Files.createTempFile(
+                        snapshotFile.getParent(), SNAPSHOT_TEMP_PREFIX, ".tmp");
+                BasicFileAttributes attrs = readAttrs(temporary);
+                if (attrs.isSymbolicLink() || !attrs.isRegularFile()) {
+                    throw new UnsafeDataException("unsafe migration snapshot temporary");
+                }
+                verifiedOwner(temporary, owner);
+                try (FileOutputStream output = new FileOutputStream(temporary.toFile())) {
+                    output.write(bytes);
+                    output.flush();
+                    output.getFD().sync();
+                }
+                try {
+                    Files.move(temporary, snapshotFile, StandardCopyOption.ATOMIC_MOVE);
+                } catch (AtomicMoveNotSupportedException unavailable) {
+                    throw new IOException(
+                            "atomic router migration snapshot rename is unavailable",
+                            unavailable);
+                }
+                temporary = null;
+                syncDirectoryOrThrow(snapshotFile.getParent());
+            } catch (UnsafeDataException unsafe) {
+                throw unsafe;
+            } catch (IOException failure) {
+                throw failure;
+            } catch (RuntimeException failure) {
+                throw new UnsafeDataException(
+                        "unable to persist router migration snapshot", failure);
+            } finally {
+                if (temporary != null) {
+                    try {
+                        Files.deleteIfExists(temporary);
+                    } catch (IOException | RuntimeException ignored) {
+                        // Best effort before the next stale-staging reclaim.
+                    }
+                }
+            }
+        }
+
+        private static void removeSnapshotFile(Path snapshotFile, OwnerCheck owner,
+                Limits limits, Path internalRoot) throws IOException {
+            if (!Files.exists(snapshotFile, LinkOption.NOFOLLOW_LINKS)) {
+                return;
+            }
+            BasicFileAttributes attrs = readAttrs(snapshotFile);
+            if (attrs.isSymbolicLink() || !attrs.isRegularFile()) {
+                throw new UnsafeDataException(
+                        "router migration snapshot is not a regular file");
+            }
+            verifiedOwner(snapshotFile, owner);
+            if (attrs.size() < 0L || attrs.size() > limits.maxSnapshotBytes()) {
+                throw new UnsafeDataException(
+                        "router migration snapshot exceeds size limit");
+            }
+            try {
+                Files.delete(snapshotFile);
+                syncDirectoryOrThrow(internalRoot);
+            } catch (IOException | RuntimeException failure) {
+                throw new UnsafeDataException(
+                        "unable to remove router migration snapshot", failure);
+            }
+        }
+
+        private static void removeSnapshotQuietly(Path snapshotFile, OwnerCheck owner,
+                Limits limits, Path internalRoot) {
+            try {
+                removeSnapshotFile(snapshotFile, owner, limits, internalRoot);
+            } catch (IOException | RuntimeException failure) {
+                Log.w(TAG, "unable to remove stale router migration snapshot", failure);
+            }
+        }
+
+        private static void reclaimStaleStaging(
+                Path internalRoot, OwnerCheck owner, Limits limits) throws IOException {
+            boolean changed = false;
+            for (Path child : listChildren(internalRoot)) {
+                String name = child.getFileName().toString();
+                if (!name.startsWith(STAGING_PREFIX)
+                        && !name.startsWith(SNAPSHOT_TEMP_PREFIX)) {
+                    continue;
+                }
+                BasicFileAttributes attrs = readAttrs(child);
+                if (attrs.isSymbolicLink()) {
+                    throw new UnsafeDataException("unsafe stale migration entry");
+                }
+                if (attrs.isDirectory()) {
+                    validateTree(child, owner, limits);
+                    deleteTree(child, owner, limits);
+                } else if (attrs.isRegularFile()) {
+                    verifiedOwner(child, owner);
+                    if (attrs.size() < 0L || attrs.size() > limits.maxBytes()) {
+                        throw new UnsafeDataException(
+                                "stale migration entry exceeds size limit");
+                    }
+                    try {
+                        Files.delete(child);
+                    } catch (IOException | RuntimeException failure) {
+                        throw new UnsafeDataException(
+                                "unable to reclaim stale migration entry", failure);
+                    }
+                } else {
+                    throw new UnsafeDataException("unsafe stale migration entry type");
+                }
+                changed = true;
+            }
+            if (changed) {
+                try {
+                    syncDirectoryOrThrow(internalRoot);
+                } catch (IOException failure) {
+                    throw new UnsafeDataException(
+                            "unable to sync reclaimed migration staging", failure);
+                }
+            }
+        }
+
+        private static void validateTree(Path root, OwnerCheck owner, Limits limits)
+                throws IOException {
+            validateEntry(root, owner, new Counter(), 0, limits);
+        }
+
+        private static void validateEntry(Path path, OwnerCheck owner, Counter counter,
+                int depth, Limits limits) throws IOException {
+            BasicFileAttributes attrs = checkedAttributes(path, owner, counter, depth, limits);
+            if (attrs.isDirectory()) {
+                for (Path child : listChildren(path)) {
+                    validateEntry(child, owner, counter, depth + 1, limits);
+                }
+                return;
+            }
+            counter.bytes += attrs.size();
+            if (counter.bytes < 0L || counter.bytes > limits.maxBytes()) {
+                throw new UnsafeDataException("router data exceeds maximum size");
+            }
+        }
+
+        private static BasicFileAttributes checkedAttributes(Path path, OwnerCheck owner,
+                Counter counter, int depth, Limits limits) throws IOException {
+            if (depth > limits.maxDepth()) {
+                throw new UnsafeDataException("router data exceeds maximum depth");
+            }
+            counter.entries++;
+            if (counter.entries > limits.maxEntries()) {
+                throw new UnsafeDataException("router data exceeds maximum entry count");
+            }
+            BasicFileAttributes attrs = readAttrs(path);
+            if (attrs.isSymbolicLink()) {
+                throw new UnsafeDataException("router data contains a symbolic link");
+            }
+            verifiedOwner(path, owner);
+            if (!attrs.isDirectory() && !attrs.isRegularFile()) {
+                throw new UnsafeDataException(
+                        "router data contains an unsupported file type");
+            }
+            if (attrs.isRegularFile()
+                    && (attrs.size() < 0L || attrs.size() > limits.maxBytes())) {
+                throw new UnsafeDataException("router data exceeds maximum size");
+            }
+            return attrs;
+        }
+
+        static byte[] snapshotForTest(Path root, OwnerCheck owner, Limits limits)
+                throws IOException {
+            return snapshotTree(root, owner, limits).bytes();
+        }
+
+        private static TreeSnapshot snapshotTree(
+                Path root, OwnerCheck owner, Limits limits) throws IOException {
+            Map<String, EntryStamp> entries = new HashMap<>();
+            java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+            output.write(SNAPSHOT_MAGIC.getBytes(
+                    java.nio.charset.StandardCharsets.US_ASCII));
+            snapshotEntry(root, root, owner, limits, new Counter(), 0, entries, output);
+            if (output.size() > limits.maxSnapshotBytes()) {
+                throw new UnsafeDataException("router data snapshot exceeds maximum size");
+            }
+            return new TreeSnapshot(output.toByteArray(), entries);
+        }
+
+        private static void snapshotEntry(Path root, Path path, OwnerCheck owner,
+                Limits limits, Counter counter, int depth, Map<String, EntryStamp> entries,
+                java.io.ByteArrayOutputStream output) throws IOException {
+            BasicFileAttributes attrs = checkedAttributes(path, owner, counter, depth, limits);
+            String relative = relativePath(root, path);
+            String encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    relative.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            if (attrs.isDirectory()) {
+                entries.put(relative, new EntryStamp(true, 0L, ""));
+                writeAscii(output, "D " + encoded + "\n");
+                for (Path child : listChildren(path)) {
+                    snapshotEntry(root, child, owner, limits, counter, depth + 1,
+                            entries, output);
+                }
+            } else {
+                String digest = hashFile(path, attrs, limits, counter);
+                entries.put(relative, new EntryStamp(false, attrs.size(), digest));
+                writeAscii(output, "F " + attrs.size() + " " + digest + " " + encoded + "\n");
+            }
+            if (output.size() > limits.maxSnapshotBytes()) {
+                throw new UnsafeDataException("router data snapshot exceeds maximum size");
+            }
+        }
+
+        private static void writeAscii(java.io.ByteArrayOutputStream output, String line)
+                throws IOException {
+            output.write(line.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        }
+
+        private static String relativePath(Path root, Path path) {
+            String value = root.relativize(path).toString();
+            if (File.separatorChar != '/') {
+                value = value.replace(File.separatorChar, '/');
+            }
+            return value.isEmpty() ? "." : value;
+        }
+
+        private static String hashFile(Path path, BasicFileAttributes attrs,
+                Limits limits, Counter counter) throws IOException {
+            final MessageDigest digest;
+            try {
+                digest = MessageDigest.getInstance("SHA-256");
+            } catch (NoSuchAlgorithmException unavailable) {
+                throw new UnsafeDataException("SHA-256 unavailable", unavailable);
+            }
+            long total = 0L;
+            byte[] buffer = new byte[8192];
+            try (InputStream input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (count <= 0 || count > buffer.length) {
+                        throw new UnsafeDataException("router data read count invalid");
+                    }
+                    digest.update(buffer, 0, count);
+                    total += count;
+                    counter.bytes += count;
+                    if (total > limits.maxBytes() || counter.bytes < 0L
+                            || counter.bytes > limits.maxBytes()) {
+                        throw new UnsafeDataException("router data exceeds maximum size");
+                    }
+                }
+            } catch (UnsafeDataException unsafe) {
+                throw unsafe;
+            } catch (IOException failure) {
+                throw failure;
+            } catch (RuntimeException failure) {
+                throw new UnsafeDataException("unable to read router data", failure);
+            }
+            if (total != attrs.size()) {
+                throw new IOException("router data changed during validation");
+            }
+            return hex(digest.digest());
+        }
+
+        private static String hex(byte[] bytes) {
+            StringBuilder result = new StringBuilder(bytes.length * 2);
+            for (byte value : bytes) {
+                result.append(Character.forDigit((value >>> 4) & 0x0f, 16));
+                result.append(Character.forDigit(value & 0x0f, 16));
+            }
+            return result.toString();
+        }
+
+        private static void verifyTreeBytes(Path root, byte[] expected,
+                OwnerCheck owner, Limits limits) throws IOException {
+            TreeSnapshot current = snapshotTree(root, owner, limits);
+            if (!java.util.Arrays.equals(current.bytes(), expected)) {
+                throw new IOException("router data changed during migration");
+            }
+        }
+
+        private static Path createStaging(Path internalRoot, OwnerCheck owner)
+                throws IOException {
+            Path staging;
+            try {
+                staging = Files.createTempDirectory(internalRoot, STAGING_PREFIX);
+            } catch (IOException failure) {
+                throw failure;
+            } catch (RuntimeException failure) {
+                throw new UnsafeDataException("unable to create migration staging", failure);
+            }
+            try {
+                BasicFileAttributes attrs = readAttrs(staging);
+                if (attrs.isSymbolicLink() || !attrs.isDirectory()) {
+                    throw new UnsafeDataException("unsafe migration staging directory");
+                }
+                verifiedOwner(staging, owner);
+                return staging;
+            } catch (IOException failure) {
+                deleteStagingQuietly(staging);
+                throw failure;
+            }
+        }
+
+        private static void copyTree(Path sourceDir, Path targetDir,
+                OwnerCheck owner, Limits limits, Map<String, EntryStamp> expected,
+                CopyObserver observer, Counter counter, int depth, String prefix)
+                throws IOException {
+            for (Path child : listChildren(sourceDir)) {
+                BasicFileAttributes attrs =
+                        checkedAttributes(child, owner, counter, depth + 1, limits);
+                String name = child.getFileName().toString();
+                if (name.isEmpty() || name.equals(".") || name.equals("..")) {
+                    throw new UnsafeDataException("invalid router data name");
+                }
+                String relative = prefix.isEmpty() ? name : prefix + "/" + name;
+                EntryStamp stamp = expected.get(relative);
+                if (stamp == null || stamp.directory() != attrs.isDirectory()) {
+                    throw new IOException("router data changed during copy");
+                }
+                Path target = targetDir.resolve(name);
+                if (attrs.isDirectory()) {
+                    try {
+                        Files.createDirectory(target);
+                    } catch (IOException failure) {
+                        throw failure;
+                    } catch (RuntimeException failure) {
+                        throw new UnsafeDataException(
+                                "unable to create migration directory", failure);
+                    }
+                    copyTree(child, target, owner, limits, expected,
+                            observer, counter, depth + 1, relative);
+                } else {
+                    observer.beforeCopy(child);
+                    copyFile(child, target, attrs, stamp, limits, counter);
+                }
+            }
+        }
+
+        private static void copyFile(Path source, Path target, BasicFileAttributes attrs,
+                EntryStamp stamp, Limits limits, Counter counter) throws IOException {
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("duplicate router data target");
+            }
+            if (stamp == null || stamp.directory()
+                    || stamp.size() != attrs.size()) {
+                throw new IOException("router data changed during copy");
+            }
+            final MessageDigest digest;
+            try {
+                digest = MessageDigest.getInstance("SHA-256");
+            } catch (NoSuchAlgorithmException unavailable) {
+                throw new UnsafeDataException("SHA-256 unavailable", unavailable);
+            }
+            long copied = 0L;
+            try (InputStream input = Files.newInputStream(source, LinkOption.NOFOLLOW_LINKS);
+                    FileOutputStream output = new FileOutputStream(target.toFile())) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = input.read(buffer)) != -1) {
+                    if (count <= 0 || count > buffer.length) {
+                        throw new UnsafeDataException("router data read count invalid");
+                    }
+                    copied += count;
+                    counter.bytes += count;
+                    if (copied > limits.maxBytes() || counter.bytes < 0L
+                            || counter.bytes > limits.maxBytes()) {
+                        throw new UnsafeDataException("router data exceeds maximum size");
+                    }
+                    digest.update(buffer, 0, count);
+                    output.write(buffer, 0, count);
+                }
+                output.flush();
+                output.getFD().sync();
+            } catch (UnsafeDataException unsafe) {
+                throw unsafe;
+            } catch (IOException failure) {
+                throw failure;
+            } catch (RuntimeException failure) {
+                throw new UnsafeDataException("unable to copy router data", failure);
+            }
+            if (copied != attrs.size() || copied != stamp.size()
+                    || !hex(digest.digest()).equals(stamp.digest())) {
+                throw new IOException("router data changed during copy");
+            }
+        }
+
+        private static void syncTreeDirectories(Path directory) throws IOException {
+            BasicFileAttributes attrs = readAttrs(directory);
+            if (attrs.isSymbolicLink() || !attrs.isDirectory()) {
+                throw new UnsafeDataException("unsafe migration staging directory");
+            }
+            for (Path child : listChildren(directory)) {
+                BasicFileAttributes childAttrs = readAttrs(child);
+                if (childAttrs.isSymbolicLink()) {
+                    throw new UnsafeDataException("unsafe migration staging entry");
+                }
+                if (childAttrs.isDirectory()) {
+                    syncTreeDirectories(child);
+                } else if (!childAttrs.isRegularFile()) {
+                    throw new UnsafeDataException("unsafe migration staging entry type");
+                }
+            }
+            syncDirectoryOrThrow(directory);
+        }
+
+        private static void syncDirectoryOrThrow(Path directory) throws IOException {
+            try (FileChannel channel = FileChannel.open(directory, StandardOpenOption.READ)) {
+                channel.force(true);
+            } catch (IOException | RuntimeException failure) {
+                throw new IOException("unable to sync router data directory", failure);
+            }
+        }
+
+        private static void deleteTree(Path root, OwnerCheck owner, Limits limits)
+                throws IOException {
+            deleteTree(root, owner, limits, NO_DELETE_OBSERVER);
+        }
+
+        private static void deleteTree(Path root, OwnerCheck owner, Limits limits,
+                DeleteObserver observer) throws IOException {
+            Objects.requireNonNull(observer, "observer");
+            deleteEntry(root, owner, new Counter(), 0, limits, observer);
+        }
+
+        private static void deleteEntry(Path path, OwnerCheck owner, Counter counter,
+                int depth, Limits limits, DeleteObserver observer) throws IOException {
+            BasicFileAttributes attrs = checkedAttributes(path, owner, counter, depth, limits);
+            if (attrs.isDirectory()) {
+                for (Path child : listChildren(path)) {
+                    deleteEntry(child, owner, counter, depth + 1, limits, observer);
+                }
+            }
+            observer.beforeDelete(path);
+            try {
+                Files.delete(path);
+            } catch (UnsafeDataException unsafe) {
+                throw unsafe;
+            } catch (IOException | RuntimeException failure) {
+                throw new UnsafeDataException("unable to delete router data entry", failure);
+            }
+        }
+
+        private static void deleteStagingQuietly(Path staging) {
+            if (staging == null) {
+                return;
+            }
+            try {
+                if (!Files.exists(staging, LinkOption.NOFOLLOW_LINKS)) {
+                    return;
+                }
+                deleteStagingEntry(staging);
+            } catch (IOException | RuntimeException failure) {
+                Log.w(TAG, "unable to remove migration staging directory", failure);
+            }
+        }
+
+        private static void deleteStagingEntry(Path path) throws IOException {
+            BasicFileAttributes attrs = readAttrs(path);
+            if (attrs.isSymbolicLink()) {
+                throw new UnsafeDataException("unsafe migration staging entry");
+            }
+            if (attrs.isDirectory()) {
+                for (Path child : listChildren(path)) {
+                    deleteStagingEntry(child);
+                }
+            }
+            Files.deleteIfExists(path);
         }
     }
 

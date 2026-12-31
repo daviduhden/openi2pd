@@ -1756,6 +1756,9 @@ public class RouterService extends Service {
                     false, logsEpoch);
         }
 
+        if (local.getDataDirStatus() == DaemonWrapper.DataDirStatus.pending) {
+            local.refreshDataDirSelectionForDiagnostics();
+        }
         DaemonWrapper.State state = local.getState();
         String errorText = describe(local.getLastThrowable());
         ServiceStates services = ServiceStates.NONE;
@@ -1803,6 +1806,7 @@ public class RouterService extends Service {
             snapshot = RouterStatusParser.parseStatus(
                     rawStatus, state, services, grace, errorText, local.getDaemonStartResult());
         }
+        snapshot = snapshot.withDataDir(local.getDataDirStatus(), local.getDataDirPath());
 
         List<LogEntry> logs = lastLogs;
         boolean logsChanged = false;
@@ -1890,7 +1894,8 @@ public class RouterService extends Service {
         }
         return RouterSnapshot.empty(local.getState(),
                 deferredRestoreErrorText(describe(local.getLastThrowable())),
-                local.getDaemonStartResult(), local.getGracefulStopRemainingMillis());
+                local.getDaemonStartResult(), local.getGracefulStopRemainingMillis())
+                .withDataDir(local.getDataDirStatus(), local.getDataDirPath());
     }
 
     private RouterSnapshot localSnapshotWithError(String errorText) {
@@ -1900,7 +1905,8 @@ public class RouterService extends Service {
             return RouterSnapshot.empty(DaemonWrapper.State.uninitialized, merged, "", 0L);
         }
         return RouterSnapshot.empty(local.getState(), merged, local.getDaemonStartResult(),
-                local.getGracefulStopRemainingMillis());
+                local.getGracefulStopRemainingMillis())
+                .withDataDir(local.getDataDirStatus(), local.getDataDirPath());
     }
 
     // -----------------------------------------------------------------

@@ -337,6 +337,13 @@ Defines native Android application resources.
     <string name="about_license_summary">openi2pd распространяется по лицензии BSD 3-Clause. Уведомления об авторских правах и атрибуции из проекта i2pd-android сохранены в исходных файлах и файлах лицензии.</string>
     <string name="about_repository_label">Репозиторий исходного кода</string>
     <string name="about_data_unavailable">Недоступно</string>
+    <string name="data_dir_status_pending">Каталог данных роутера ожидает ограниченной проверки.</string>
+    <string name="data_dir_status_internal_fresh">Данные роутера будут храниться во внутреннем приватном хранилище приложения.</string>
+    <string name="data_dir_status_internal_existing">Данные роутера хранятся во внутреннем приватном хранилище приложения.</string>
+    <string name="data_dir_status_migrated">Данные роутера перенесены во внутреннее приватное хранилище приложения, а устаревшая внешняя копия удалена.</string>
+    <string name="data_dir_status_cleanup_pending">Данные роутера перенесены во внутреннее приватное хранилище приложения, но устаревшую внешнюю копию не удалось удалить полностью.</string>
+    <string name="data_dir_status_legacy_external">Устаревшие данные роутера остаются во внешнем хранилище приложения, поскольку внутренний перенос не завершён. Создайте резервную копию ключей роутера перед очисткой данных приложения.</string>
+    <string name="data_dir_status_unsafe">Каталог данных роутера не прошёл проверку безопасности путей, и роутер не будет запущен.</string>
     <string name="about_security_label">Состояние безопасности</string>
     <string name="about_security_build_release">Сборка: релизная, без отладки</string>
     <string name="about_security_build_debug">Сборка: отладочная, с отладкой</string>

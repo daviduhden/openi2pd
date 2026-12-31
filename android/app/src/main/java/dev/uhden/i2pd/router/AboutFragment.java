@@ -35,19 +35,23 @@ import androidx.core.content.pm.PackageInfoCompat;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 
-import java.io.File;
+import java.io.IOException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import com.google.android.material.textfield.TextInputLayout;
 
 /*
  * Application identity and license information. No secrets, keys or
  * native pointers are displayed. The ABI shown is the device ABI; the
- * daemon data directory follows the application-specific storage
- * layout.
+ * daemon data directory comes from the shared internal-first policy or
+ * the service snapshot on a worker thread, never from a duplicated
+ * external-storage path.
  */
 public class AboutFragment extends Fragment {
-    private static final String DATA_DIRECTORY_NAME = "open-i2pd";
     private final UiDialogEpoch dialogs = new UiDialogEpoch();
+    private ExecutorService dataDirExecutor;
+    private volatile boolean serviceDataDirSeen;
 
     @Override
     public void onResume() {
@@ -66,6 +70,10 @@ public class AboutFragment extends Fragment {
     @Override
     public void onDestroyView() {
         dialogs.retireView();
+        if (dataDirExecutor != null) {
+            dataDirExecutor.shutdownNow();
+            dataDirExecutor = null;
+        }
         super.onDestroyView();
     }
 
@@ -92,7 +100,7 @@ public class AboutFragment extends Fragment {
         abi.setText(abiText());
         buildType.setText(
                 isDebuggable(context) ? R.string.about_build_debug : R.string.about_build_release);
-        dataDirectory.setText(dataDirectory(context));
+        dataDirectory.setText(R.string.about_data_unavailable);
         security.setText(AndroidSecurityStatus.render(context));
         license.setText(R.string.about_license_summary);
         var model = new ViewModelProvider(requireActivity()).get(RouterViewModel.class);
@@ -103,7 +111,55 @@ public class AboutFragment extends Fragment {
                 dialogs.retireView();
         };
         model.getServiceConnected().observe(getViewLifecycleOwner(), ignored -> refresh.run());
+        serviceDataDirSeen = false;
+        model.getSnapshot().observe(getViewLifecycleOwner(), snapshot -> {
+            if (snapshot == null)
+                return;
+            DaemonWrapper.DataDirStatus status = snapshot.dataDirStatus();
+            if (status == null)
+                status = DaemonWrapper.DataDirStatus.pending;
+            String path = snapshot.dataDirPath();
+            if (path == null)
+                path = "";
+            if (status == DaemonWrapper.DataDirStatus.pending && path.isEmpty())
+                return;
+            serviceDataDirSeen = true;
+            dataDirectory.setText(formatDataDir(
+                    context, path, status.getStatusStringResourceId()));
+        });
         UiTransientDialogs.watchRouter(this, model, refresh);
+        dataDirExecutor = Executors.newSingleThreadExecutor();
+        Context appContext = context.getApplicationContext();
+        if (appContext == null)
+            appContext = context;
+        final Context resolverContext = appContext;
+        try {
+            dataDirExecutor.execute(() -> {
+                String path = "";
+                int status = R.string.data_dir_status_unsafe;
+                try {
+                    DaemonWrapper.DataDirPolicy.Selection selection =
+                            DaemonWrapper.withDataDirLock(resolverContext,
+                                    () -> DaemonWrapper.resolveDataDirSelection(resolverContext));
+                    path = selection.dataDir().getAbsolutePath();
+                    status = selection.status().getStatusStringResourceId();
+                } catch (IOException | RuntimeException failure) {
+                    path = "";
+                    status = R.string.data_dir_status_unsafe;
+                }
+                final String resolvedPath = path;
+                final int resolvedStatus = status;
+                view.post(() -> {
+                    if (!isAdded() || getView() != view || serviceDataDirSeen)
+                        return;
+                    if (dataDirectory != null)
+                        dataDirectory.setText(formatDataDir(
+                                context, resolvedPath, resolvedStatus));
+                });
+            });
+        } catch (RuntimeException ignored) {
+            dataDirectory.setText(R.string.about_data_unavailable);
+        }
         view.findViewById(R.id.button_open_repository).setOnClickListener(ignored -> {
             if (getView() == view && isResumed())
                 openUrl(getString(R.string.repository_url));
@@ -286,15 +342,13 @@ public class AboutFragment extends Fragment {
     }
 
     @NonNull
-    private String dataDirectory(@NonNull Context context) {
-        File base = context.getExternalFilesDir(null);
-        if (base == null) {
-            base = context.getFilesDir();
+    private static String formatDataDir(
+            @NonNull Context context, @NonNull String path, int statusResourceId) {
+        String status = context.getString(statusResourceId);
+        if (path.isEmpty()) {
+            return context.getString(R.string.about_data_unavailable) + "\n" + status;
         }
-        if (base == null) {
-            return getString(R.string.about_data_unavailable);
-        }
-        return new File(base, DATA_DIRECTORY_NAME).getAbsolutePath();
+        return path + "\n" + status;
     }
 
     private void openUrl(@NonNull String url) {

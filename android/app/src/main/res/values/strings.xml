@@ -352,6 +352,13 @@ Defines native Android application resources.
     <string name="about_license_summary">openi2pd is distributed under the BSD 3-Clause license. Copyright and attribution notices from the upstream i2pd-android project are preserved in the source and license files.</string>
     <string name="about_repository_label">Source repository</string>
     <string name="about_data_unavailable">Not available</string>
+    <string name="data_dir_status_pending">Router data directory is awaiting bounded validation.</string>
+    <string name="data_dir_status_internal_fresh">Router data will use app-internal private storage.</string>
+    <string name="data_dir_status_internal_existing">Router data uses app-internal private storage.</string>
+    <string name="data_dir_status_migrated">Router data was migrated to app-internal private storage and the legacy external copy was removed.</string>
+    <string name="data_dir_status_cleanup_pending">Router data was migrated to app-internal private storage, but the legacy external copy could not be fully removed.</string>
+    <string name="data_dir_status_legacy_external">Legacy router data remains in app-specific external storage because internal migration did not complete. Back up router keys before clearing app storage.</string>
+    <string name="data_dir_status_unsafe">Router data directory failed the security path check and the router will not start.</string>
     <string name="about_security_label">Security status</string>
     <string name="about_security_build_release">Build: release, not debuggable</string>
     <string name="about_security_build_debug">Build: debuggable debug build</string>
