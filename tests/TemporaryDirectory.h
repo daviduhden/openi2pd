@@ -8,6 +8,7 @@
 #define OPENI2PD_TEST_TEMPORARY_DIRECTORY_H
 
 #include <cassert>
+#include <cstdio>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -90,6 +91,7 @@ public:
 #endif
 		std::error_code error;
 		std::filesystem::remove_all (m_Path, error);
+		if (error) std::fprintf (stderr, "temporary directory cleanup error %d\n", error.value ());
 		assert (!error);
 	}
 

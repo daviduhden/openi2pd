@@ -823,7 +823,11 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   `IrcViews` layout resizing posts a relayout when attached and detached test
   measurement must call `requestLayout()` before each pass; restore a
   matching activity intent before `ActivityScenario.recreate()` after
-  `onNewIntent()`.
+  `onNewIntent()`. Pinned `MaterialButtonGroup` always owns a trailing
+  `GONE` overflow-button child even with overflow disabled; new buttons
+  insert before it, so tests must count the group's children including
+  that overflow and assert label positions rather than assuming only the
+  labels are present.
 - `DocumentsProvider` overloads can make a fixture helper call ambiguous when
   a null argument matches both a platform `Bundle` and a helper `String`.
   Cast null to the intended overload type in instrumentation tests rather than

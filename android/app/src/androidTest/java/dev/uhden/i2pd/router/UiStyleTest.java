@@ -146,7 +146,13 @@ public final class UiStyleTest {
                     new CharSequence[] {context.getString(R.string.hosts_scope_all),
                             context.getString(R.string.hosts_scope_feeds)},
                     0, null);
-            assertEquals(2, choices.group().getChildCount());
+            // MaterialButtonGroup always owns a trailing GONE overflow
+            // button, even with overflow disabled; only the labels are
+            // selectable choices and new buttons insert before it.
+            assertEquals(3, choices.group().getChildCount());
+            assertEquals(choices.buttons()[0], choices.group().getChildAt(0));
+            assertEquals(choices.buttons()[1], choices.group().getChildAt(1));
+            assertEquals(View.GONE, choices.group().getChildAt(2).getVisibility());
             choices.buttons()[1].performClick();
             assertFalse(choices.buttons()[0].isChecked());
             assertTrue(choices.buttons()[1].isChecked());

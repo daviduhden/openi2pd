@@ -302,12 +302,12 @@ namespace client
 	}
 
 	/// Install a validated in-memory pair into an existing TLS context.
-	inline bool InstallI2PControlCertificatePair (SSL_CTX * context, const I2PControlCertificatePair & pair) noexcept
+	inline bool InstallI2PControlCertificatePair (SSL_CTX * tlsContext, const I2PControlCertificatePair & pair) noexcept
 	{
-		if (!context || !pair) return false;
-		return SSL_CTX_use_certificate (context, pair.certificate.get ()) == 1
-			&& SSL_CTX_use_PrivateKey (context, pair.privateKey.get ()) == 1
-			&& SSL_CTX_check_private_key (context) == 1;
+		if (!tlsContext || !pair) return false;
+		return SSL_CTX_use_certificate (tlsContext, pair.certificate.get ()) == 1
+			&& SSL_CTX_use_PrivateKey (tlsContext, pair.privateKey.get ()) == 1
+			&& SSL_CTX_check_private_key (tlsContext) == 1;
 	}
 
 	enum class I2PControlCertificateCreateOutcome : uint8_t

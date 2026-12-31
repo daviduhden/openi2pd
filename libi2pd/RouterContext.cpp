@@ -664,6 +664,11 @@ void RouterContext::UpdateCaps (uint8_t caps)
 void RouterContext::NewNTCP2Keys ()
 {
 	std::lock_guard<std::mutex> l (m_StaticKeysMutex);
+	NewNTCP2KeysLocked ();
+}
+
+void RouterContext::NewNTCP2KeysLocked ()
+{
 	if (m_NTCP2Keys)
 	{
 		if (!m_NTCP2StaticKeys) throw std::runtime_error ("Router: missing NTCP2 static key");
@@ -692,6 +697,11 @@ void RouterContext::NewNTCP2Keys ()
 void RouterContext::NewSSU2Keys ()
 {
 	std::lock_guard<std::mutex> l (m_StaticKeysMutex);
+	NewSSU2KeysLocked ();
+}
+
+void RouterContext::NewSSU2KeysLocked ()
+{
 	if (m_SSU2Keys)
 	{
 		if (!m_SSU2StaticKeys) throw std::runtime_error ("Router: missing SSU2 static key");
@@ -2395,13 +2405,17 @@ bool RouterContext::DecryptTunnelShortRequestRecord (
 
 const i2p::crypto::X25519Keys & RouterContext::GetNTCP2StaticKeys ()
 {
-	std::call_once (m_NTCP2KeysOnce, &RouterContext::NewNTCP2Keys, this);
+	std::lock_guard<std::mutex> l (m_StaticKeysMutex);
+	NewNTCP2KeysLocked ();
+	if (!m_NTCP2StaticKeys) throw std::runtime_error ("Router: missing NTCP2 static key");
 	return *m_NTCP2StaticKeys;
 }
 
 const i2p::crypto::X25519Keys & RouterContext::GetSSU2StaticKeys ()
 {
-	std::call_once (m_SSU2KeysOnce, &RouterContext::NewSSU2Keys, this);
+	std::lock_guard<std::mutex> l (m_StaticKeysMutex);
+	NewSSU2KeysLocked ();
+	if (!m_SSU2StaticKeys) throw std::runtime_error ("Router: missing SSU2 static key");
 	return *m_SSU2StaticKeys;
 }
 

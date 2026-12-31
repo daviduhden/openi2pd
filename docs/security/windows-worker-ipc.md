@@ -146,8 +146,11 @@ The supervisor test image has two exact diagnostic entries:
   Process creation itself is a synchronous Windows API; the enclosing
   manual CI debugger also needs an outer deadline.
 - The child receives only `--windows-startup-probe` and exits after checking
-  startup standard handles. It never connects to a pipe, generates a nonce
-  or enters the worker protocol. Both entries return before ordinary tests.
+  startup standard handles and the minimal system environment/working
+  directory. Distinct nonzero exit codes identify argument, handle and
+  environment failures without printing environment data. It never connects
+  to a pipe, generates a nonce or enters the worker protocol. Both entries
+  return before ordinary tests.
 
 `SpawnWindowsWorkerStartupProbe` uses the same contained creation path and
 default supervisor policy as the live fixture: restricted token, Job limits,

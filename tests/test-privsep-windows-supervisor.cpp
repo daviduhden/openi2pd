@@ -96,23 +96,40 @@ DWORD HandleCount ()
 // Inspect the inherited handles before the worker repins its stdio.
 // Invalid parent-only values must fail this check rather than be hidden
 // by RunWindowsWorker opening new handles after CRT initialization.
-bool HasUsableWorkerStandardHandles ()
+bool HasUsableWorkerStandardHandles (int * failure = nullptr)
 {
 	STARTUPINFOW startup { };
 	GetStartupInfoW (&startup);
-	if (!(startup.dwFlags & STARTF_USESTDHANDLES)) return false;
-	for (HANDLE handle : { startup.hStdInput, startup.hStdOutput, startup.hStdError })
+	if (!(startup.dwFlags & STARTF_USESTDHANDLES))
+	{
+		if (failure) *failure = 11;
+		return false;
+	}
+	const HANDLE handles[] = { startup.hStdInput, startup.hStdOutput, startup.hStdError };
+	for (int index = 0; index < 3; ++index)
 	{
 		DWORD flags = 0;
-		if (!handle || handle == INVALID_HANDLE_VALUE || !GetHandleInformation (handle, &flags)
-			|| GetFileType (handle) != FILE_TYPE_CHAR)
+		if (!handles[index] || handles[index] == INVALID_HANDLE_VALUE
+			|| !GetHandleInformation (handles[index], &flags))
+		{
+			if (failure) *failure = 12 + index;
 			return false;
+		}
+		if (GetFileType (handles[index]) != FILE_TYPE_CHAR)
+		{
+			if (failure) *failure = 15 + index;
+			return false;
+		}
 	}
 	return true;
 }
 
-bool HasMinimalWorkerEnvironment ()
+bool HasMinimalWorkerEnvironment (int * failure = nullptr)
 {
+	auto fail = [failure] (int code) {
+		if (failure) *failure = code;
+		return false;
+	};
 	struct Entry
 	{
 		std::wstring name;
@@ -120,7 +137,7 @@ bool HasMinimalWorkerEnvironment ()
 	};
 	std::vector<Entry> entries;
 	LPWCH block = GetEnvironmentStringsW ();
-	if (!block) return false;
+	if (!block) return fail (20);
 	const wchar_t * cursor = block;
 	while (*cursor)
 	{
@@ -129,7 +146,7 @@ bool HasMinimalWorkerEnvironment ()
 		if (equals == std::wstring_view::npos || text.front () == L'=')
 		{
 			FreeEnvironmentStringsW (block);
-			return false;
+			return fail (21);
 		}
 		entries.push_back ({ std::wstring (text.substr (0, equals)), std::wstring (text.substr (equals + 1)) });
 		cursor += text.size () + 1;
@@ -137,7 +154,7 @@ bool HasMinimalWorkerEnvironment ()
 	FreeEnvironmentStringsW (block);
 	std::vector<wchar_t> windows (32768, L'\0');
 	const UINT windowsLength = GetWindowsDirectoryW (windows.data (), static_cast<UINT> (windows.size ()));
-	if (!windowsLength || windowsLength >= windows.size ()) return false;
+	if (!windowsLength || windowsLength >= windows.size ()) return fail (22);
 	std::wstring windowsPath (windows.data (), windowsLength);
 	if (windowsPath.size () >= 3 && windowsPath.back () == L'\\') windowsPath.pop_back ();
 	bool sawSystemRoot = false;
@@ -151,7 +168,7 @@ bool HasMinimalWorkerEnvironment ()
 				|| CompareStringOrdinal (entry.value.c_str (), static_cast<int> (entry.value.size ()),
 					   windowsPath.c_str (), static_cast<int> (windowsPath.size ()), TRUE)
 					!= CSTR_EQUAL)
-				return false;
+				return fail (23);
 			if (entry.name == L"SystemRoot")
 				sawSystemRoot = true;
 			else
@@ -161,22 +178,24 @@ bool HasMinimalWorkerEnvironment ()
 		{
 			if (entry.value.size () != 2 || entry.value[1] != L':'
 				|| CompareStringOrdinal (entry.value.c_str (), 2, windowsPath.c_str (), 2, TRUE) != CSTR_EQUAL)
-				return false;
+				return fail (24);
 			sawSystemDrive = true;
 		}
 		else
-			return false;
+			return fail (28);
 	}
-	if (entries.size () != 3 || !sawSystemRoot || !sawWindir || !sawSystemDrive) return false;
+	if (entries.size () != 3 || !sawSystemRoot || !sawWindir || !sawSystemDrive) return fail (25);
 	std::vector<wchar_t> current (32768, L'\0');
 	const DWORD currentLength = GetCurrentDirectoryW (static_cast<DWORD> (current.size ()), current.data ());
 	std::vector<wchar_t> system (32768, L'\0');
 	const UINT systemLength = GetSystemDirectoryW (system.data (), static_cast<UINT> (system.size ()));
 	if (currentLength == 0 || currentLength >= current.size () || systemLength == 0 || systemLength >= system.size ())
-		return false;
-	return CompareStringOrdinal (current.data (), static_cast<int> (currentLength), system.data (),
-			   static_cast<int> (systemLength), TRUE)
-		== CSTR_EQUAL;
+		return fail (26);
+	if (CompareStringOrdinal (current.data (), static_cast<int> (currentLength), system.data (),
+			static_cast<int> (systemLength), TRUE)
+		!= CSTR_EQUAL)
+		return fail (27);
+	return true;
 }
 
 int RunWorkerInitializationProbe (
@@ -896,7 +915,14 @@ void TestMinimalWorkerEnvironment ()
 	assert (spawned.has_value ());
 	const bool exited = spawned->Wait (10000);
 	if (!exited) assert (spawned->TerminateAndWait (2000));
-	assert (exited && spawned->ExitCode () == 0);
+	const DWORD exitCode = exited ? spawned->ExitCode () : ERROR_PROCESS_ABORTED;
+	if (!exited || exitCode != 0)
+	{
+		std::printf ("startup probe exited=%u exit=%lu\n", exited ? 1u : 0u,
+			static_cast<unsigned long> (exitCode));
+		std::fflush (stdout);
+	}
+	assert (exited && exitCode == 0);
 	if (!hadPrevious) assert (SetEnvironmentVariableW (marker, nullptr));
 	else assert (SetEnvironmentVariableW (marker, previous.c_str ()));
 }
@@ -1401,7 +1427,15 @@ int main (int argc, char ** argv)
 	if (argc > 1 && std::strcmp (argv[1], "--diagnose-worker-initialization") == 0)
 		return argc == 2 ? DiagnoseWorkerInitialization () : 2;
 	if (argc > 1 && std::strcmp (argv[1], "--windows-startup-probe") == 0)
-		return argc == 2 && HasUsableWorkerStandardHandles () && HasMinimalWorkerEnvironment () ? 0 : 3;
+	{
+		// Distinct exit codes keep a failed probe diagnosable through the NUL
+		// standard handles without exposing child environment contents.
+		if (argc != 2) return 10;
+		int failure = 0;
+		if (!HasUsableWorkerStandardHandles (&failure)) return failure;
+		if (!HasMinimalWorkerEnvironment (&failure)) return failure;
+		return 0;
+	}
 	// Helper roles: the supervisor spawns this binary as a real worker and
 	// the Job Object tests spawn it as an idle child. The worker role is
 	// forwarded to the production entry point instead of a local

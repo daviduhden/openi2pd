@@ -363,7 +363,9 @@ private:
 		i2p::data::RouterInfo::Addresses & addresses, int port, bool publish, bool v4, bool v6, bool ygg, int version);
 	void UpdateCaps (uint8_t caps);
 	void NewNTCP2Keys ();
+	void NewNTCP2KeysLocked ();
 	void NewSSU2Keys ();
+	void NewSSU2KeysLocked ();
 	void UpdateNTCP2Keys ();
 	void UpdateSSU2Keys ();
 	// False permits first startup. Invalid existing keys throw.
@@ -443,7 +445,6 @@ private:
 	std::atomic<bool> m_Testing, m_TestingV6;
 	std::atomic<int> m_NetID;
 	std::mutex m_StaticKeysMutex;
-	std::once_flag m_NTCP2KeysOnce, m_SSU2KeysOnce;
 	std::unique_ptr<NTCP2PrivateKeys> m_NTCP2Keys;
 	std::unique_ptr<SSU2PrivateKeys> m_SSU2Keys;
 	// Install each verified provider key with its raw record under

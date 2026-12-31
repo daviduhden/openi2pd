@@ -1240,7 +1240,8 @@ require_runtime_order("tests/test-privsep-windows-supervisor.cpp"
 require_runtime_order("tests/test-privsep-windows-supervisor.cpp"
   "int main (int argc, char ** argv)" "const std::string_view argument = argv[1];"
   "--diagnose-worker-initialization" "return argc == 2 ? DiagnoseWorkerInitialization () : 2;"
-  "--windows-startup-probe" "return argc == 2 && HasUsableWorkerStandardHandles () && HasMinimalWorkerEnvironment () ? 0 : 3;")
+  "--windows-startup-probe" "if (argc != 2) return 10;" "if (!HasUsableWorkerStandardHandles (&failure)) return failure;"
+  "if (!HasMinimalWorkerEnvironment (&failure)) return failure;" "return 0;")
 require_runtime_order("tests/test-privsep-windows-supervisor.cpp"
   "const std::string_view argument = argv[1];" "TestRestartLadder ();"
   "--wait-child" "argc != 3" "ReadCanonicalDecimal (argv[2], waitMs)"

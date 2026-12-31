@@ -971,8 +971,11 @@ a new advertised network capability.
   closures. Keep identity bindings across topics and retain deadlines.
   Preserve the 512 KB/s Java caps; clear the pinned estimator only as the
   harness documents, resend outstanding requests and retry stalled pinned
-  peer requests after a ten-second zero-progress window, and keep the
-  180-second final recheck budget inside the overall application deadline.
+  peer requests after a ten-second zero-progress window, re-add a
+  tracker-recorded destination hash for a peerless stalled Java transfer
+  through the pinned coordinator with a ten-second throttle and estimator
+  clear, and keep the 180-second final recheck budget inside the overall
+  application deadline.
 - Transport request-flood RIs are forwarded only by a floodfill and within the
   3/90 s per-key budget. netDb uses deterministic 1024/1000/4000 caps, not
   Java's probabilistic pdrop.

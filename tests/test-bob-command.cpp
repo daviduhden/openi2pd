@@ -114,6 +114,7 @@ int main ()
 	using namespace i2p::client;
 	i2p::config::Init ();
 
+	std::cerr << "bob-checkpoint line-reader" << std::endl;
 	// --- bounded line reader
 	// ----------------------------------------------
 	{
@@ -227,6 +228,7 @@ int main ()
 		}
 	}
 
+	std::cerr << "bob-checkpoint port" << std::endl;
 	// --- port operand
 	// ------------------------------------------------------
 	{
@@ -242,6 +244,7 @@ int main ()
 		Check (ParseBOBPort ("8080", port) == BOBPortResult::Ok && port == 8080, "ordinary port is accepted");
 	}
 
+	std::cerr << "bob-checkpoint admission" << std::endl;
 	// --- session admission
 	// -------------------------------------------------
 	{
@@ -284,6 +287,7 @@ int main ()
 		Check (shared.active.load () == 0, "contended admission returns to zero");
 	}
 
+	std::cerr << "bob-checkpoint classify" << std::endl;
 	// --- local host classification
 	// -----------------------------------------------
 	{
@@ -316,6 +320,7 @@ int main ()
 		Check (ClassifyBOBHost ("999.999.999.999", address) == BOBHostKind::Invalid, "invalid IPv4 is rejected");
 	}
 
+	std::cerr << "bob-checkpoint resolution" << std::endl;
 	// --- synthetic asynchronous host resolution
 	// ------------------------------------------
 	{
@@ -340,6 +345,7 @@ int main ()
 
 		// Replies arriving while a write is in flight are queued instead of
 		// overlapping the active buffer or closing the session.
+		std::cerr << "bob-checkpoint queued-replies" << std::endl;
 		{
 			boost::asio::ip::tcp::socket client (service);
 			auto session = makeSession (client);
@@ -357,6 +363,7 @@ int main ()
 
 		// Timeout retires the generation, clears resolver/pending state and
 		// ignores a stale resolver completion without a second reply.
+		std::cerr << "bob-checkpoint timeout" << std::endl;
 		{
 			boost::asio::ip::tcp::socket client (service);
 			auto session = makeSession (client);
@@ -386,6 +393,7 @@ int main ()
 
 		// Two hostnames resolve sequentially; a failure on the second host
 		// clears the whole operation and rejects later completions.
+		std::cerr << "bob-checkpoint two-hosts" << std::endl;
 		{
 			boost::asio::ip::tcp::socket client (service);
 			auto session = makeSession (client);
@@ -412,6 +420,7 @@ int main ()
 		}
 
 		// Terminate and channel Stop cancel a pending resolver immediately.
+		std::cerr << "bob-checkpoint terminate" << std::endl;
 		{
 			boost::asio::ip::tcp::socket client (service);
 			auto session = makeSession (client);
@@ -427,6 +436,7 @@ int main ()
 			Check (!BOBCommandTestAccess::HasPending (*session), "terminated completion ignored");
 			drain ();
 		}
+		std::cerr << "bob-checkpoint client-close" << std::endl;
 		{
 			boost::asio::ip::tcp::socket client (service);
 			auto session = makeSession (client);
@@ -442,6 +452,7 @@ int main ()
 			session->Terminate ();
 			drain ();
 		}
+		std::cerr << "bob-checkpoint stop" << std::endl;
 		{
 			boost::asio::ip::tcp::socket client (service);
 			auto session = makeSession (client);
@@ -459,6 +470,7 @@ int main ()
 		}
 	}
 
+	std::cerr << "bob-checkpoint getkeys" << std::endl;
 	// --- getkeys opt-in
 	// ----------------------------------------------------
 	{

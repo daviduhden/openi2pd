@@ -290,6 +290,10 @@ together. A queued successful wait can outlive a stopped executor.
   Preserve the latest snapshot on refusal or exception and retire only
   the matching write. Failed initialization joins and discards instead
   of retrying. Exercise both paths in `test-routercontext-update-race`.
+  The lazily generated NTCP2/SSU2 static keys use `m_StaticKeysMutex`
+  with lock-assuming `New*KeysLocked` helpers rather than
+  `std::call_once`, so a failed persistence write can be retried without
+  relying on the standard once-flag retry path under TSan.
 
 - A pooled netDb request may outlive its message but must never
   outlive its pool. Lock weak drop references only on the request

@@ -539,7 +539,14 @@ stage. The harness keeps both 512 KB/s Java caps, clears the estimator
 between fixtures and after each baseline, resends outstanding requests and
 retries stalled peer requests after ten seconds without byte progress, and
 allows 180 seconds for the final recheck within the 1,400-second application
-budget. Status: static
+budget. The `e811744a8` NJ OpenSSL 3.x run then exposed a Java receiver that
+lost its native seed peer after eleven pieces; because pinned tracker
+announces are floored at 15 minutes (`MIN_TRACKER_ANNOUNCE_INTERVAL`), the
+harness now re-adds the tracker-recorded destination hash through the
+pinned `PeerCoordinator.addPeer` path when a stalled Java transfer has no
+peers, using one initiator (the receiver, or the seed when the receiver is
+native), throttled to ten seconds and clearing the Java estimator on
+reconnect. Status: static
 only; Pending CI compilation/tests (REG-0489/REG-0490/REG-0514,
 VALIDATION-4515/4536). No green Snark interop run exists; `52887020976`
 is failure evidence for the helper dereference bug fixed in the dirty

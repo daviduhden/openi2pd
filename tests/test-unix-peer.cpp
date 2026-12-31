@@ -100,6 +100,9 @@ try
 	Require (listener >= 0, "create listener");
 	auto close = ScopeExit ([&] { ::close (listener); });
 	Require (::bind (listener, endpoint, sizeof (address)) == 0, "bind listener");
+	// Keep a failed assertion from leaving the socket path in the scratch
+	// directory and masking the real failure in the destructor cleanup.
+	auto removeSocket = ScopeExit ([&] { (void) ::unlink (path.c_str ()); });
 	Require (::chmod (path.c_str (), 0660) == 0, "set initial permissions");
 	const auto identity = IdentifySocketPath (path);
 	Require (identity.valid && !identity.privateMode, "observe initial permissions");
@@ -127,6 +130,7 @@ try
 	}
 	CheckBacklog (address, identity);
 	Require (RemoveSocketPath (path, identity), "remove owned listener");
+	removeSocket.dismiss ();
 	restore.dismiss ();
 	Require (returnToCwd (), "restore working directory");
 	return 0;

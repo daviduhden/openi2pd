@@ -57,7 +57,12 @@ recheck. Clear the pinned Java bandwidth estimator between fixtures and
 after each baseline without changing the 512 KB/s caps; if byte progress
 stalls for ten seconds, resend outstanding requests and retry the pinned
 peer request path so a transient 2.14.1 pipeline-zero response cannot
-idle the connection until the streaming timeout. Give the final recheck 180 seconds within the
+idle the connection until the streaming timeout. When a stalled Java
+transfer has no connected peers, re-add the tracker-recorded destination
+hash through the pinned coordinator path with one initiator (the receiver,
+or the seed when the receiver is native), throttled to ten seconds and
+clearing the Java estimator, since the tracker floors announces at 15
+minutes. Give the final recheck 180 seconds within the
 1,400-second application budget. Check final traffic, files and both stop
 closures before recording a result. Compare `tests/check-snark-interop.cmake`
 and the manual Linux job when an interop contract changes.

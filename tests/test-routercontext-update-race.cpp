@@ -176,6 +176,12 @@ struct RouterPersistenceTestAccess
 	static void CheckFixedKeyWrites ()
 	{
 		using File = data::RouterPersistentFile;
+		const auto mark = [] (const char * phase)
+		{
+			std::fprintf (stderr, "test-routercontext-update-race: fixed key %s\n", phase);
+			std::fflush (stderr);
+		};
+		mark ("pending");
 		// Only the retry owns a retained copy. Observe its full
 		// capacity after erasure, without keeping any private bytes.
 		static const uint8_t * retained = nullptr;
@@ -235,15 +241,18 @@ struct RouterPersistenceTestAccess
 		assert (refused (File::NTCP2Keys) && attempts == 2 && retained);
 		assert (!router.m_NTCP2Keys && !router.m_NTCP2StaticKeys);
 		// A second file cannot take the slot while the first is pending.
+		mark ("slot");
 		assert (refused (File::SSU2Keys) && attempts == 2 && retained);
 		assert (!router.m_SSU2Keys && !router.m_SSU2StaticKeys);
 		accept = true;
+		mark ("install");
 		const auto & installed = router.GetNTCP2StaticKeys ();
 		assert (!retained && attempts == 3 && installed.HasPrivateKey ());
 		assert (!std::memcmp (installed.GetPublicKey (), publicKey.data (), publicKey.size ()));
 		assert (router.DrainPersistence () && attempts == 3);
 
 		// Rollback wipes an unacknowledged write without sending it.
+		mark ("rollback");
 		expected = File::SSU2Keys;
 		attempts = 0;
 		accept = false;
@@ -252,6 +261,7 @@ struct RouterPersistenceTestAccess
 		assert (!retained && router.DrainPersistence () && attempts == 2);
 
 		// If a replacement throws after submission, never replay the old key.
+		mark ("replacement");
 		attempts = 0;
 		throwOnReplacement = true;
 		assert (refused (expected) && attempts == 2 && retained);
@@ -261,6 +271,7 @@ struct RouterPersistenceTestAccess
 		throwOnReplacement = false;
 
 		// A successful explicit drain retires exactly one copy.
+		mark ("drain");
 		attempts = 0;
 		assert (refused (expected) && attempts == 2 && retained);
 		accept = true;
@@ -1012,7 +1023,11 @@ struct RouterPersistenceTestAccess
 
 int main ()
 {
-	const auto mark = [] (const char * phase) { std::fprintf (stderr, "test-routercontext-update-race: %s\n", phase); };
+	const auto mark = [] (const char * phase)
+	{
+		std::fprintf (stderr, "test-routercontext-update-race: %s\n", phase);
+		std::fflush (stderr);
+	};
 	mark ("control signature");
 	i2p::RouterPersistenceTestAccess::CheckControlSignature ();
 	mark ("reads");

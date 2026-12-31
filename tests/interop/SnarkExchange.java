@@ -36,6 +36,8 @@ import net.i2p.data.Hash;
 import org.klomp.snark.BandwidthManager;
 import org.klomp.snark.MagnetURI;
 import org.klomp.snark.MetaInfo;
+import org.klomp.snark.Peer;
+import org.klomp.snark.PeerID;
 import org.klomp.snark.Snark;
 import org.klomp.snark.SnarkManager;
 import org.klomp.snark.Storage;
@@ -115,7 +117,7 @@ public final class SnarkExchange {
         return opts;
     }
 
-    private record Peer(SnarkManager manager) implements AutoCloseable {
+    private record ManagerHandle(SnarkManager manager) implements AutoCloseable {
         @Override
         public void close() {
             // The directory monitor was never started. Shut down the
@@ -125,9 +127,9 @@ public final class SnarkExchange {
         }
     }
 
-    private Peer openPeer(String role, char implementation) throws Exception {
+    private ManagerHandle openPeer(String role, char implementation) throws Exception {
         if (implementation == 'N')
-            return new Peer(null);
+            return new ManagerHandle(null);
         // Embed the manager without a directory monitor. Only explicit
         // addTorrent/addMagnet calls below may admit a transfer.
         var manager = new SnarkManager(I2PAppContext.getGlobalContext(), "/" + role, role);
@@ -144,7 +146,7 @@ public final class SnarkExchange {
         // I2PSnarkUtil.connect() applies its own 2.14.1 LeaseSet preferences.
         util.setI2CPConfig("127.0.0.1", I2CP_PORT, options());
         require(!util.shouldUseOpenTrackers() && !util.shouldUseDHT() && util.getBackupTrackers().isEmpty());
-        var peer = new Peer(manager);
+        var peer = new ManagerHandle(manager);
         try {
             require(util.connect() && util.getDHT() == null);
             return peer;
@@ -164,8 +166,10 @@ public final class SnarkExchange {
         final String name;
         final byte[] topic;
         final int piece;
-        Hash seed;
-        Hash sink;
+        final SnarkManager seedManager;
+        final SnarkManager sinkManager;
+        volatile Hash seed;
+        volatile Hash sink;
         boolean registered;
         boolean discovered;
         boolean stopped;
@@ -176,6 +180,8 @@ public final class SnarkExchange {
         Swarm(String name, byte[] topic, SnarkManager source, SnarkManager target) {
             this.name = name;
             this.topic = topic;
+            seedManager = source;
+            sinkManager = target;
             piece = name.equals("bundle") && source != null ? 131_072 : 262_144;
             seed = identity(source);
             sink = identity(target);
@@ -442,11 +448,14 @@ public final class SnarkExchange {
     // Pinned 2.14.1 SyntheticREDQueue can retain an over-limit burst estimate
     // across a quiet phase and delay automatic unchoking. Reset the estimator
     // between fixtures and after each baseline while keeping both 512 KB/s caps.
+    private static void clearBandwidth(SnarkManager manager) {
+        if (manager != null && manager.getBandwidthListener() instanceof BandwidthManager bandwidth)
+            bandwidth.clear();
+    }
+
     private static void resetBandwidth(SnarkManager source, SnarkManager target) {
-        for (SnarkManager manager : new SnarkManager[] { source, target }) {
-            if (manager != null && manager.getBandwidthListener() instanceof BandwidthManager bandwidth)
-                bandwidth.clear();
-        }
+        clearBandwidth(source);
+        clearBandwidth(target);
     }
 
     // Pinned 2.14.1 PeerState drops its request pipeline to zero when the
@@ -456,6 +465,8 @@ public final class SnarkExchange {
     // entry point after byte progress stalls.
     private static final Field PEER_STATE = peerStateField();
     private static final Method PEER_STATE_REQUEST = peerStateRequestMethod();
+    private static final Field SNARK_COORDINATOR = snarkCoordinatorField();
+    private static final Method COORDINATOR_ADD_PEER = coordinatorAddPeerMethod();
 
     private static Field peerStateField() {
         try {
@@ -481,7 +492,7 @@ public final class SnarkExchange {
     private static void retryStalledRequests(Snark transfer) {
         if (transfer == null)
             return;
-        for (org.klomp.snark.Peer peer : transfer.getPeerList()) {
+        for (Peer peer : transfer.getPeerList()) {
             try {
                 Object state = PEER_STATE.get(peer);
                 if (state != null)
@@ -491,8 +502,50 @@ public final class SnarkExchange {
         }
     }
 
-    private Traffic measure(String marker, Snark seed, Snark sink, long up, long down) throws Exception {
-        return measure(marker, seed, sink, up, down, 390, 0);
+    private static Field snarkCoordinatorField() {
+        try {
+            Field coordinator = Snark.class.getDeclaredField("coordinator");
+            coordinator.setAccessible(true);
+            return coordinator;
+        } catch (ReflectiveOperationException unavailable) {
+            throw new ExceptionInInitializerError(unavailable);
+        }
+    }
+
+    private static Method coordinatorAddPeerMethod() {
+        try {
+            Method addPeer = Class.forName("org.klomp.snark.PeerCoordinator")
+                    .getDeclaredMethod("addPeer", Peer.class);
+            addPeer.setAccessible(true);
+            return addPeer;
+        } catch (ReflectiveOperationException unavailable) {
+            throw new ExceptionInInitializerError(unavailable);
+        }
+    }
+
+    // The pinned tracker floors announces at 15 minutes, so a lost Java
+    // peer cannot recover through the tracker inside one fixture. Re-add
+    // the destination recorded by the tracker through the same coordinator
+    // path the tracker uses when a stalled transfer has no peers.
+    private void reconnectJavaPeer(Snark transfer, SnarkManager manager, Hash remote) {
+        if (transfer == null || manager == null || remote == null
+                || transfer.isStopped() || transfer.isChecking()
+                || !transfer.getPeerList().isEmpty())
+            return;
+        try {
+            Object coordinator = SNARK_COORDINATOR.get(transfer);
+            if (coordinator == null)
+                return;
+            Peer peer = new Peer(new PeerID(remote.getData(), manager.util()),
+                    transfer.getID(), transfer.getInfoHash(), transfer.getMetaInfo());
+            if (Boolean.TRUE.equals(COORDINATOR_ADD_PEER.invoke(coordinator, peer)))
+                clearBandwidth(manager);
+        } catch (ReflectiveOperationException | InvalidBEncodingException ignored) {
+        }
+    }
+
+    private Traffic measure(String marker, Swarm swarm, Snark seed, Snark sink, long up, long down) throws Exception {
+        return measure(marker, swarm, seed, sink, up, down, 390, 0);
     }
 
     private static String peerState(Snark transfer) {
@@ -522,7 +575,7 @@ public final class SnarkExchange {
                 + " stopped=" + transfer.isStopped() + " checking=" + transfer.isChecking();
     }
 
-    private Traffic measure(String marker, Snark seed, Snark sink, long up, long down,
+    private Traffic measure(String marker, Swarm swarm, Snark seed, Snark sink, long up, long down,
             long timeoutSeconds, long sinkBase) throws Exception {
         long downDelta = down - sinkBase;
         require(downDelta >= 0);
@@ -530,6 +583,7 @@ public final class SnarkExchange {
                 ? System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds) : Long.MAX_VALUE;
         long lastProgress = -1;
         long lastProgressAt = System.nanoTime();
+        long lastReconnectAt = -1;
         while (!(transferred(seed, true, up) && transferred(sink, false, downDelta))) {
             require(!trackerFailed && deadline - System.nanoTime() > 0);
             long now = System.nanoTime();
@@ -552,6 +606,16 @@ public final class SnarkExchange {
             } else if (now - lastProgressAt >= TimeUnit.SECONDS.toNanos(10)) {
                 retryStalledRequests(seed);
                 retryStalledRequests(sink);
+                if (lastReconnectAt < 0 || now - lastReconnectAt >= TimeUnit.SECONDS.toNanos(10)) {
+                    // One initiator avoids crossed parallel retries in JJ;
+                    // the Java receiver drives reconnects, or the Java seed
+                    // when the receiver is native.
+                    if (swarm.sinkManager != null)
+                        reconnectJavaPeer(sink, swarm.sinkManager, swarm.seed);
+                    else
+                        reconnectJavaPeer(seed, swarm.seedManager, swarm.sink);
+                    lastReconnectAt = now;
+                }
                 lastProgressAt = now;
             }
             Thread.sleep(100);
@@ -600,7 +664,7 @@ public final class SnarkExchange {
             require(!sink.isStopped());
         }
         awaitFile("bundle.rediscovered");
-        measure("bundle.repaired", seed, sink, baseline.uploaded() + swarm.piece,
+        measure("bundle.repaired", swarm, seed, sink, baseline.uploaded() + swarm.piece,
                 baseline.downloaded() + swarm.piece, 180, baseline.downloaded());
         return sink;
     }
@@ -630,7 +694,7 @@ public final class SnarkExchange {
                     && !received.isPrivate() && received.getWebSeedURLs() == null);
             publish("metadata.received", Integer.toString(received.getInfoBytesLength()));
         }
-        var baseline = measure(name + ".traffic", seed, sink, SIZE, SIZE);
+        var baseline = measure(name + ".traffic", swarm, seed, sink, SIZE, SIZE);
         resetBandwidth(source, target);
         if (name.equals("bundle"))
             sink = repair(swarm, seed, sink, baseline, target);
@@ -662,7 +726,7 @@ public final class SnarkExchange {
             require(TrackerClient.isValidAnnounce(announce));
             worker.start();
             await(() -> listening);
-            Peer sender = null, receiver = null;
+            ManagerHandle sender = null, receiver = null;
             try {
                 sender = openPeer("seed", roles.charAt(0));
                 receiver = openPeer("sink", roles.charAt(1));
